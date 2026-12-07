@@ -703,6 +703,8 @@ fn sf_structural(
                     .is_some_and(|gt| gt.is_partial());
             let apart = if partial {
                 Some("The structural variant has a partial genotype. Confirm the genotype before interpreting it.".into())
+            } else if x.exon_edge {
+                Some("Both breakpoints sit at exon edges, the pattern of spliced cDNA or a processed pseudogene rather than a genomic deletion. Check the reads before interpreting it.".into())
             } else {
                 match x.clinical_common.as_deref() {
                     Some("yes") => Some("A similar common structural variant overlaps this call. Confirm the breakpoints and coding effect before interpreting it.".into()),

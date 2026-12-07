@@ -1,0 +1,1 @@
+- A class 4 or 5 deletion in an ACMG secondary-findings gene whose two breakpoints sit on exon edges (step 5's `Exon_edge` yes) is no longer counted as a secondary finding to act on. That pattern comes from spliced cDNA or a processed pseudogene. Such a deletion is now listed apart and asks for a read check.

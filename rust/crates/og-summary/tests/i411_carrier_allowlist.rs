@@ -54,6 +54,7 @@ fn deletion(sv: &str, gt: &str, ps: &str, gene: &str) -> SvRow {
         support: None,
         common: false,
         clinical_common: None,
+        exon_edge: false,
     }
 }
 
@@ -801,6 +802,32 @@ fn partial_structural_genotype_stays_for_review() {
         if rows.len() == 1 && matches!(&object(&rows[0])["reason"], Value::Str(reason)
             if reason.contains("genotype")))
     );
+}
+
+#[test]
+fn exon_edge_structural_call_stays_for_review() {
+    let structural = |exon_edge| {
+        let mut sv = deletion("chr17:100000-100100", "0/1", ".", "BRCA1");
+        sv.clinical_common = Some("no".into());
+        sv.exon_edge = exon_edge;
+        acmg_sf(&Inputs {
+            assets: ASSETS,
+            hits: None,
+            clinical: None,
+            deletions: &DeletionInputs {
+                annotsv: Ok(Some(vec![sv])),
+                step35: Ok(None),
+            },
+        })
+        .unwrap()
+    };
+    let genomic = structural(false);
+    let edge = structural(true);
+    assert!(matches!(&object(&genomic)["structural"], Value::Array(rows) if rows.len() == 1));
+    assert!(matches!(&object(&edge)["structural"], Value::Array(rows) if rows.is_empty()));
+    assert!(matches!(&object(&edge)["not_reported"], Value::Array(rows)
+        if rows.len() == 1 && matches!(&object(&rows[0])["reason"], Value::Str(reason)
+            if reason.contains("exon edges"))));
 }
 
 #[test]

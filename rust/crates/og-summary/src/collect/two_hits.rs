@@ -47,6 +47,9 @@ pub struct SvRow {
     /// BED record at identical boundaries.
     pub common: bool,
     pub clinical_common: Option<String>,
+    /// Step 05's `Exon_edge`: a deletion whose breakpoints both sit at exon
+    /// boundaries, the pattern of spliced cDNA or a processed pseudogene.
+    pub exon_edge: bool,
 }
 
 impl SvRow {
@@ -173,6 +176,7 @@ pub(super) fn read_annotsv_with_rows(
                 support,
                 common: evidence(CLINICAL_COMMON_EXACT).flatten() == Some("yes"),
                 clinical_common: evidence(CLINICAL_COMMON).flatten().map(str::to_owned),
+                exon_edge: cell(r, "Exon_edge") == Some("yes"),
             }
         })
         .filter(|x| matches!(x.class(), "4" | "5"))
@@ -1110,6 +1114,20 @@ mod tests {
             .unwrap();
         std::fs::remove_dir_all(d).unwrap();
         rows
+    }
+
+    #[test]
+    fn the_reader_keeps_the_exon_edge_flag() {
+        let rows = annotsv(
+            "exon-edge",
+            "ID\tSV_chrom\tSV_start\tSV_end\tSV_type\tACMG_class\tCaller\tExon_edge\tPopulation_AF\tCommon\tGene_name\tSource_filter\tDisrupted_genes\tFORMAT\tS1\n\
+             1\t17\t100\t200\tDEL\t5\tmanta\tyes\t\tno\tBRCA1\tPASS\tBRCA1\tGT\t0/1\n\
+             2\t17\t300\t400\tDEL\t5\tmanta\tno\t\tno\tBRCA1\tPASS\tBRCA1\tGT\t0/1\n",
+        );
+        assert_eq!(
+            rows.iter().map(|row| row.exon_edge).collect::<Vec<_>>(),
+            [true, false]
+        );
     }
 
     #[test]
