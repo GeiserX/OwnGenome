@@ -3174,3 +3174,97 @@ fn unread_step36_leaves_an_untyped_hla_locus_not_assessed() {
     assert_eq!(st(coverage(&b, "HLA-B")[0], &["state"]), "partial");
     assert!(fact(&b, "hla", "HLA-B").is_empty());
 }
+
+/// The zygosity and GT each hit at `positions` exports with, for a sample
+/// whose declared sex is `sex` and whose sections add `extra`.
+fn x_calls(
+    name: &str,
+    sex: &str,
+    extra: &str,
+    hits: &[(u64, &str, &str)],
+) -> Vec<(String, String)> {
+    let records: Vec<String> = hits
+        .iter()
+        .map(|(pos, gene, zyg)| hit("chrX", *pos, gene, zyg, "Pathogenic", 2, None))
+        .collect();
+    let sections = format!(
+        r#""clinvar":{{"state":"ok","data":{{"hits":[{}]}}}}{extra}"#,
+        records.join(",")
+    );
+    let dir = folder(name, &sections);
+    let path = dir.join("summary.json");
+    let text = std::fs::read_to_string(&path).unwrap().replace(
+        r#""declared_sex":"female""#,
+        &format!(r#""declared_sex":"{sex}""#),
+    );
+    std::fs::write(&path, text).unwrap();
+    let b = build(SAMPLE, &dir, &panels(), &mut genome()).expect("builds");
+    hits.iter()
+        .map(|(pos, gene, _)| {
+            let f = facts(&b)
+                .iter()
+                .find(|f| {
+                    st(f, &["gene"]) == *gene
+                        && get(&arr(f, "variants")[0], &["pos"])
+                            == Some(&Value::Int(i128::from(*pos)))
+                })
+                .unwrap_or_else(|| panic!("no fact for {gene} {pos}: {:?}", facts(&b)));
+            let g = &arr(f, "variants")[0];
+            (
+                st(g, &["genotype", "zygosity"]).to_owned(),
+                st(g, &["genotype", "gt"]).to_owned(),
+            )
+        })
+        .collect()
+}
+
+/// A male has one copy of chrX outside the PARs. DeepVariant's haploid call
+/// there is GT 1/1, which reads "hom"; the export says hemizygous, GT 1. A
+/// PAR1 call stays hom, a het call is never recoded, and a female's call, a
+/// sex the sources dispute or an XXY reading keep the caller's genotype.
+#[test]
+fn a_male_s_haploid_x_call_exports_as_hemizygous() {
+    let hits = [
+        (32_000_001, "DMD", "hom"),
+        (32_000_005, "DMD", "het"),
+        (640_000, "SHOX", "hom"),
+    ];
+    let hemi = ("hemi".to_owned(), "1".to_owned());
+    let hom = ("hom".to_owned(), "1/1".to_owned());
+    let het = ("het".to_owned(), "0/1".to_owned());
+    assert_eq!(
+        x_calls("hemi-male", "male", "", &hits),
+        [hemi.clone(), het.clone(), hom.clone()]
+    );
+    assert_eq!(
+        x_calls(
+            "hemi-male-checked",
+            "male",
+            r#","sex_check":{"state":"ok","data":{"inferred_sex":"male","cn_chrX":"1","cn_chrY":"1","karyotype":null}}"#,
+            &hits
+        ),
+        [hemi, het.clone(), hom.clone()]
+    );
+    assert_eq!(
+        x_calls("hemi-female", "female", "", &hits),
+        [hom.clone(), het.clone(), hom.clone()]
+    );
+    assert_eq!(
+        x_calls(
+            "hemi-disputed",
+            "male",
+            r#","sex_check":{"state":"ok","data":{"inferred_sex":"female","cn_chrX":"2","cn_chrY":"0","karyotype":null}}"#,
+            &hits
+        ),
+        [hom.clone(), het.clone(), hom.clone()]
+    );
+    assert_eq!(
+        x_calls(
+            "hemi-xxy",
+            "male",
+            r#","sex_check":{"state":"ok","data":{"inferred_sex":"male","cn_chrX":"2","cn_chrY":"1","karyotype":"47,XXY"}}"#,
+            &hits
+        ),
+        [hom.clone(), het, hom]
+    );
+}
