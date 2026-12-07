@@ -312,7 +312,7 @@ for mode in absent refreshed; do
   printf 'earlier comparison\n' > "$COMPARISON"
   : > "$FAKE_DOCKER_LOG"
   run_expect 1 "$name" "${SCRIPTS}/27-cpic-lookup.sh" sample1
-  output_has "$name" 'PharmCAT report .* is older than its input VCF'
+  output_has "$name" 'PharmCAT report .* is older than its input .*sample1\.vcf\.gz'
   output_has "$name" 'Run step 07 again before step 27'
   if grep -q 'og pgx cpic-report' "$FAKE_DOCKER_LOG"; then
     fail "step 27 ran the parser with a PharmCAT report from before the VCF"
@@ -325,6 +325,30 @@ touch -t 202601011208 "$BASH_JSON"
 run_expect 0 cpic-fresh-pharmcat "${SCRIPTS}/27-cpic-lookup.sh" sample1
 docker_log_has 'og pgx cpic-report .*--pypgx /genome/sample1/pypgx/sample1_pypgx_summary.tsv' \
   "step 27 did not resume with a fresh report and a current PyPGx summary"
+# Step 07 reads the companion gVCF when there is one: a gVCF or its index
+# added or replaced after the report makes the report stale, with the VCF
+# unchanged.
+GVCF="${G}/sample1/vcf/sample1.g.vcf.gz"
+had_gvcf=false
+[ -e "$GVCF" ] && had_gvcf=true
+for input in "$GVCF" "${GVCF}.tbi"; do
+  [ -e "$input" ] || : > "$input"
+  name="cpic-stale-pharmcat-${input##*.}"
+  printf 'earlier recommendations\n' > "$REC"
+  touch -t 202601011209 "$input"
+  : > "$FAKE_DOCKER_LOG"
+  run_expect 1 "$name" "${SCRIPTS}/27-cpic-lookup.sh" sample1
+  output_has "$name" "PharmCAT report .* is older than its input ${input}"
+  output_has "$name" 'Run step 07 again before step 27'
+  if grep -q 'og pgx cpic-report' "$FAKE_DOCKER_LOG"; then
+    fail "step 27 ran the parser with a PharmCAT report from before ${input}"
+  fi
+  [ ! -e "$REC" ] || fail "step 27 left earlier recommendations after refusing a report older than ${input}"
+  touch -t 202601011100 "$input"
+done
+if ! $had_gvcf; then
+  rm -f "$GVCF" "${GVCF}.tbi"
+fi
 touch -t 202601011100 "$VCF"
 touch -t 202601011203 "$BASH_JSON"
 touch -t 202601011204 "$summary"
