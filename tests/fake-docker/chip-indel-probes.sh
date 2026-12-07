@@ -18,7 +18,9 @@ for f in reference_hg19/human_g1k_v37.fasta reference_hg19/human_g1k_v37.fasta.f
   reference/test38.fasta reference/test38.fasta.fai reference/test38.dict; do
   printf 'placeholder\n' > "${G}/${f}"
 done
-printf 'chain 3000 chrM 3000 + 0 3000 chrM 3000 + 0 3000 1\n3000\n\n' | gzip -c > "${G}/liftover/hg19ToHg38.over.chain.gz"
+# The chrM chain has a one-base gap: hg19 chrM 301 has no rCRS position, and
+# every hg19 chrM position above it moves down by one.
+printf 'chain 3000 chrM 3000 + 0 3000 chrM 2999 + 0 2999 1\n300\t1\t0\n2699\n\n' | gzip -c > "${G}/liftover/hg19ToHg38.over.chain.gz"
 
 # bcftools convert prints its counts to stderr, which the script reads for the
 # build check, and bcftools stats its SN lines for the summary; the other calls
@@ -37,8 +39,10 @@ chmod +x "${CASE_WORK}/hook-chip"
 export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/hook-chip"
 
 # --- 23andMe: a deletion carrier (DI), a normal deletion probe (II), a
-# homozygous insertion probe (DD) and a hemizygous X call (D), beside SNPs and
-# a no-call.
+# homozygous insertion probe (DD), a hemizygous X call (D) and two MT deletion
+# probes (D), beside SNPs and a no-call. The I/D rows leave before the MT remap:
+# the MT probe in the chain gap (301) is listed, not dropped, and the one past
+# the gap (400) keeps its vendor position, while the MT SNP at 350 moves to 349.
 mkdir -p "${G}/S1/raw"
 printf '# rsid\tchromosome\tposition\tgenotype\n' > "${G}/S1/raw/S1_raw.txt"
 printf '%s\t%s\t%s\t%s\n' \
@@ -48,10 +52,13 @@ printf '%s\t%s\t%s\t%s\n' \
   rs9000004 1 404 -- \
   i9000005 2 505 DD \
   rs9000006 2 606 CT \
-  i9000007 X 707 D >> "${G}/S1/raw/S1_raw.txt"
+  i9000007 X 707 D \
+  i9000008 MT 301 D \
+  rs9000009 MT 350 A \
+  i9000010 MT 400 D >> "${G}/S1/raw/S1_raw.txt"
 run_expect 0 23andme "${SCRIPTS}/chip-to-vcf.sh" S1 23andme
 
-want=$(printf 'rsid\tchrom\tpos\tcall\ni9000002\t1\t202\tDI\ni9000003\t1\t303\tII\ni9000005\t2\t505\tDD\ni9000007\tX\t707\tD')
+want=$(printf 'rsid\tchrom\tpos\tcall\ni9000002\t1\t202\tDI\ni9000003\t1\t303\tII\ni9000005\t2\t505\tDD\ni9000007\tX\t707\tD\ni9000008\tMT\t301\tD\ni9000010\tMT\t400\tD')
 [ -f "${G}/S1/raw/S1_unsupported_indels.tsv" ] || fail "23andme: no raw/S1_unsupported_indels.tsv"
 got=$(cat "${G}/S1/raw/S1_unsupported_indels.tsv")
 [ "$got" = "$want" ] || fail "23andme: the indel list differs (want, then got):
@@ -61,11 +68,14 @@ ${got}"
 if grep -qE $'\t[^\t]*[ID][^\t]*$' "${G}/S1/raw/S1_tsv2vcf.tsv"; then
   fail "23andme: an I/D row reached the TSV bcftools reads: $(cat "${G}/S1/raw/S1_tsv2vcf.tsv")"
 fi
-[ "$(cut -f1 "${G}/S1/raw/S1_tsv2vcf.tsv" | paste -sd' ' -)" = "rs9000001 rs9000004 rs9000006" ] \
+[ "$(cut -f1 "${G}/S1/raw/S1_tsv2vcf.tsv" | paste -sd' ' -)" = "rs9000001 rs9000004 rs9000006 rs9000009" ] \
   || fail "23andme: the TSV bcftools reads should keep the SNP rows and the no-call: $(cat "${G}/S1/raw/S1_tsv2vcf.tsv")"
-output_has 23andme '^WARNING: 4 indel probe\(s\) with I/D genotypes cannot be converted and are NOT assessed'
-output_has 23andme 'Input: 3 genotyped positions'
-output_has 23andme '^  Indel probes \(I/D genotypes\): 4 not assessed, listed in .*/S1/raw/S1_unsupported_indels\.tsv$'
+grep -qx $'rs9000009\tMT\t349\tA' "${G}/S1/raw/S1_tsv2vcf.tsv" \
+  || fail "23andme: the MT SNP should move from hg19 chrM 350 to rCRS 349: $(cat "${G}/S1/raw/S1_tsv2vcf.tsv")"
+output_has 23andme '^WARNING: 6 indel probe\(s\) with I/D genotypes cannot be converted and are NOT assessed'
+output_has 23andme 'Input: 4 genotyped positions'
+output_has 23andme '^  23andMe MT: 1 site\(s\) moved from hg19 chrM to rCRS positions, 0 in a chain gap dropped'
+output_has 23andme '^  Indel probes \(I/D genotypes\): 6 not assessed, listed in .*/S1/raw/S1_unsupported_indels\.tsv$'
 
 # --- AncestryDNA: the I and D allele columns are joined (D + I = DI) and go to
 # the same list.

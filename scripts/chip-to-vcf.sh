@@ -129,6 +129,27 @@ if [ -f "$BUILD_FILE" ]; then
   fi
 fi
 
+# Insertion and deletion probes. 23andMe and AncestryDNA write a called indel
+# as I and D letters (II, DI, DD), not as bases. bcftools' two-letter (AA)
+# genotype reader skips such a row and only counts it in "Rows skipped", and
+# the letters do not say which bases were inserted or deleted, nor whether I or
+# D is the reference state of that probe. So the converter cannot place them:
+# each one goes to ${SAMPLE}_unsupported_indels.tsv with the vendor's own
+# chromosome, position and call, and the summary counts it as not assessed.
+# The rows leave right after the vendor file is read, before any position is
+# changed (the 23andMe MT remap would move an MT probe, or drop it in a chain
+# gap). Some of these probes are clinically important (the BRCA1 and BRCA2
+# founder deletions, CFTR p.Phe508del), so a clean screen of the VCF says
+# nothing about them.
+INDEL_TSV="${RAW_DIR}/${SAMPLE}_unsupported_indels.tsv"
+printf 'rsid\tchrom\tpos\tcall\n' > "$INDEL_TSV"
+split_indel_probes() {
+  awk -F'\t' -v OFS='\t' -v indels="$INDEL_TSV" '
+    $4 ~ /[ID]/ { print $1, $2, $3, $4 >> indels; next }
+    { print }' "$CHIP_TSV" > "${CHIP_TSV}.snv"
+  mv -f "${CHIP_TSV}.snv" "$CHIP_TSV"
+}
+
 case "$FORMAT" in
   myheritage)
     INPUT="${RAW_DIR}/MyHeritage_raw_dna_data.csv"
@@ -144,6 +165,7 @@ case "$FORMAT" in
     tr -d '\r' < "$INPUT" | sed 's/"//g' | awk -F',' -v OFS='\t' '
       /^#/ || NF == 0 || tolower($1) == "rsid" { next }
       { print $1, $2, $3, $4 }' > "$CHIP_TSV"
+    split_indel_probes
     ;;
   23andme)
     if [ ! -f "$RAW_TSV" ]; then
@@ -156,6 +178,7 @@ case "$FORMAT" in
     # its first line a comment: the mark is dropped before both reads.
     BOM=$'\xEF\xBB\xBF'
     LC_ALL=C sed "1s/^${BOM}//" "$RAW_TSV" | grep -v '^#' | tr -d '\r' > "$CHIP_TSV"
+    split_indel_probes
     # 23andMe numbers its MT sites on hg19's chrM (the Yoruba sequence,
     # 16,571 bases), not on the rCRS that stage 1 reads REF from: its v5 site
     # list puts m.3243 at 3244. Each MT position moves to the rCRS through the
@@ -221,6 +244,7 @@ case "$FORMAT" in
         if (a == "0" || b == "0") { a = "-"; b = "-" }
         print $1, c, $3, a b
       }' > "$CHIP_TSV"
+    split_indel_probes
     ;;
   *)
     echo "ERROR: Unknown format '${FORMAT}'. Use: auto, 23andme, myheritage, ancestrydna" >&2
@@ -234,21 +258,6 @@ esac
 LC_ALL=C sort -t "$(printf '\t')" -k2,2 -k3,3n "$CHIP_TSV" > "${CHIP_TSV}.sorted"
 mv -f "${CHIP_TSV}.sorted" "$CHIP_TSV"
 
-# Insertion and deletion probes. 23andMe and AncestryDNA write a called indel
-# as I and D letters (II, DI, DD), not as bases. bcftools' two-letter (AA)
-# genotype reader skips such a row and only counts it in "Rows skipped", and
-# the letters do not say which bases were inserted or deleted, nor whether I or
-# D is the reference state of that probe. So the converter cannot place them:
-# each one goes to ${SAMPLE}_unsupported_indels.tsv and the summary counts it
-# as not assessed. Some of these probes are clinically important (the BRCA1 and
-# BRCA2 founder deletions, CFTR p.Phe508del), so a clean screen of the VCF says
-# nothing about them.
-INDEL_TSV="${RAW_DIR}/${SAMPLE}_unsupported_indels.tsv"
-awk -F'\t' -v OFS='\t' -v indels="$INDEL_TSV" '
-  BEGIN { print "rsid", "chrom", "pos", "call" > indels }
-  $4 ~ /[ID]/ { print $1, $2, $3, $4 > indels; next }
-  { print }' "$CHIP_TSV" > "${CHIP_TSV}.snv"
-mv -f "${CHIP_TSV}.snv" "$CHIP_TSV"
 INDEL_COUNT=$(($(wc -l < "$INDEL_TSV") - 1))
 if [ "$INDEL_COUNT" -gt 0 ]; then
   echo "WARNING: ${INDEL_COUNT} indel probe(s) with I/D genotypes cannot be converted and are NOT assessed." >&2
