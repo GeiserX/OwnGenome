@@ -21,10 +21,15 @@ chr22\t42122284\t42152960\tCYP2D6
 ";
 
 /// A clean call: no warning, weighted distance 0.2, 12 of 900 reads
-/// unexplained.
-const CLEAN: &str = r#"{"genotype": "HG00733.1,NA19240.2", "quality": 27.8, "total_reads": 900, "unexpl_reads": 12, "weight_dist": 0.2, "options": 120, "dist_type": "edit"}"#;
+/// unexplained, with no `dist_type`: the minimizer distance the authors'
+/// filter was set on (Locityper before 1.7.0).
+const CLEAN: &str = r#"{"genotype": "HG00733.1,NA19240.2", "quality": 27.8, "total_reads": 900, "unexpl_reads": 12, "weight_dist": 0.2, "options": 120}"#;
 /// The same call with a weighted distance of 31.5, above the authors' 30.
-const FAR: &str = r#"{"genotype": "HG00733.1,NA19240.2", "quality": 27.8, "total_reads": 900, "unexpl_reads": 12, "weight_dist": 31.5, "options": 120, "dist_type": "edit"}"#;
+const FAR: &str = r#"{"genotype": "HG00733.1,NA19240.2", "quality": 27.8, "total_reads": 900, "unexpl_reads": 12, "weight_dist": 31.5, "options": 120}"#;
+/// [`CLEAN`] and [`FAR`] as Locityper 1.7.0 and later write them from a
+/// database with haplotype alignments: an edit distance.
+const CLEAN_EDIT: &str = r#"{"genotype": "HG00733.1,NA19240.2", "quality": 27.8, "total_reads": 900, "unexpl_reads": 12, "weight_dist": 0.2, "options": 120, "dist_type": "edit"}"#;
+const FAR_EDIT: &str = r#"{"genotype": "HG00733.1,NA19240.2", "quality": 27.8, "total_reads": 900, "unexpl_reads": 12, "weight_dist": 31.5, "options": 120, "dist_type": "edit"}"#;
 
 struct Dir(PathBuf);
 
@@ -191,5 +196,31 @@ fn only_hla_and_kir_calls_count_as_passing() {
     assert!(
         stdout.starts_with("5 of 5 loci called, 1 pass the authors' filter, 2 uncalibrated"),
         "{stdout}"
+    );
+}
+
+/// The cut of 30 was set on a minimizer distance: an edit distance at HLA
+/// and KIR reads uncalibrated, never a pass, saying what the rule alone gives.
+#[test]
+fn an_edit_distance_leaves_hla_and_kir_uncalibrated() {
+    let d = Dir::new("edit");
+    let (stdout, rows) = report(&d, |_| CLEAN_EDIT);
+    assert!(rows.iter().all(|r| r[1] == "uncalibrated"), "{rows:?}");
+    let edit = "the authors set this filter on a minimizer distance, and this weighted distance is an edit distance (dist_type edit)";
+    for r in rows.iter().filter(|r| r[0].starts_with("HLA-") || r[0] == "KIR") {
+        assert_eq!(r[2], format!("{edit}; by its rule alone it passes"), "{r:?}");
+    }
+    assert_eq!(
+        stdout,
+        "5 of 5 loci called, 0 pass the authors' filter, 2 uncalibrated (outside HLA and KIR), \
+         3 uncalibrated (HLA and KIR on another distance)\n"
+    );
+    let d = Dir::new("edit-far");
+    let (_, rows) = report(&d, |_| FAR_EDIT);
+    let hla = rows.iter().find(|r| r[0] == "HLA-DQB1").unwrap();
+    assert_eq!(hla[1], "uncalibrated");
+    assert_eq!(
+        hla[2],
+        format!("{edit}; by its rule alone it fails: weighted distance 31.50 is above 30")
     );
 }
