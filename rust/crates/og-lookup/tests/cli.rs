@@ -401,3 +401,52 @@ fn opted_out_lookup_refuses_old_summaries_and_hides_secondary_clinvar() {
     assert!(out.contains("Breast cancer"));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_site_query_does_not_prove_a_split_record_whose_twin_came_from_outside_its_span() {
+    // bcftools norm -m -any -f split chr7:5 AA>A,CA 1/2 into CA>C 1/0, left
+    // aligned to chr7:2, and A>C 0/1 at chr7:5. The sample also has its own
+    // CA>C 0/1 at chr7:2. A site query at chr7:2 reads only its own span, so
+    // it sees the local call alone: neither CA>C row may print a REF copy.
+    let dir = std::env::temp_dir().join(format!("og-lookup-split-twin-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (gvcf, annotated) = (dir.join("g.vcf"), dir.join("ann.vcf"));
+    let header = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+    std::fs::write(
+        &gvcf,
+        format!(
+            "{header}chr7\t2\t.\tCA\tC,<*>\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50\n\
+             chr7\t5\t.\tAA\tA,CA,<*>\t50\tPASS\t.\tGT:DP:GQ\t1/2:30:50\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        &annotated,
+        format!(
+            "{header}chr7\t2\t.\tCA\tC\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50\n\
+             chr7\t2\t.\tCA\tC\t50\tPASS\t.\tGT:DP:GQ\t1/0:30:50\n\
+             chr7\t5\t.\tA\tC\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50\n"
+        ),
+    )
+    .unwrap();
+    let (g, a) = (gvcf.to_str().unwrap(), annotated.to_str().unwrap());
+    let (rc, out) = report(
+        "site",
+        "chr7:2",
+        "chr7",
+        2,
+        2,
+        &["--gvcf", g, "--annotated", a],
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(rc, 0, "{out}");
+    let rows: Vec<&str> = out.lines().filter(|l| l.contains("chr7:2 CA>C ")).collect();
+    assert_eq!(rows.len(), 2, "{out}");
+    for row in rows {
+        assert!(
+            row.contains(" C carried (the other copy is not known: 2 records of the annotated VCF hold this REF and ALT"),
+            "{row}"
+        );
+        assert!(!row.contains("CA/C") && !row.contains("C/CA"), "{row}");
+    }
+}
