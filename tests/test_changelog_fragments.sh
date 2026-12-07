@@ -318,7 +318,7 @@ if [ ! -e "${T}/changelog.d/older.md" ] && [ ! -e "${T}/changelog.d/newer.md" ] 
 else
   bad "join: fragments left behind: $(ls "${T}/changelog.d")"
 fi
-if g diff --cached --name-status | grep -qx $'D\tchangelog.d/newer.md'; then ok "join: the removal is staged"; else bad "join: removal not staged: $(g diff --cached --name-status)"; fi
+if g diff --cached --name-status | grep -x $'D\tchangelog.d/newer.md' > /dev/null; then ok "join: the removal is staged"; else bad "join: removal not staged: $(g diff --cached --name-status)"; fi
 expect 0 "join: nothing left to join" join
 cause "no fragments to join"
 g checkout -q -f "$BASE" 2> /dev/null

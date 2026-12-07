@@ -56,16 +56,16 @@ check_info() {
   echo "${1}: $(cd "$2" 2>/dev/null && find . -type f | LC_ALL=C sort | tr '\n' ' ')"
   head -n 3 "$2/execution_trace.txt" 2>/dev/null
   check "${1}: pgsc_calc's trace, report and timeline are published in ${2#"${G}/"}" info_ok "$2"
-  rm -rf "$c" && cp -r "$2" "$c" 2>/dev/null
+  rm -rf "$c" && cp -R "$2" "$c" 2>/dev/null
   sed -i '2 s/\t/ HG002\t/4' "${c}/execution_trace.txt" 2>/dev/null
   check "${1}: control: a trace naming the sample is refused" refused trace_ok "${c}/execution_trace.txt"
-  rm -rf "$c" && cp -r "$2" "$c" 2>/dev/null
+  rm -rf "$c" && cp -R "$2" "$c" 2>/dev/null
   sed -i '1 s/$/\tworkdir/' "${c}/execution_trace.txt" 2>/dev/null
   check "${1}: control: a trace with another column is refused" refused trace_ok "${c}/execution_trace.txt"
-  rm -rf "$c" && cp -r "$2" "$c" 2>/dev/null
+  rm -rf "$c" && cp -R "$2" "$c" 2>/dev/null
   sed -i '/FORMAT_SCOREFILES/d' "${c}/execution_trace.txt" 2>/dev/null
   check "${1}: control: a trace without FORMAT_SCOREFILES is refused" refused trace_ok "${c}/execution_trace.txt"
-  rm -rf "$c" && cp -r "$2" "$c" 2>/dev/null
+  rm -rf "$c" && cp -R "$2" "$c" 2>/dev/null
   touch "${c}/pipeline_dag_2026-01-01_00-00-00.html"
   check "${1}: control: another file in pipeline_info is refused" refused info_ok "$c"
   rm -rf "$c"

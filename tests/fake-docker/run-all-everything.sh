@@ -100,7 +100,7 @@ run_rc female env EVERYTHING=true IMPUTATION=true "${SCRIPTS}/run-all.sh" sample
 [ "$(nfcalls)" -eq $((n + 1)) ] || fail "nextflow did not run for a female sample"
 output_has female '^  37 Y haplogroup \(Yleaf\) +skipped +\(female sample: no Y chromosome\)$'
 output_has female '^  45 Y-STR markers \(HipSTR\) +skipped +\(female sample: no Y chromosome\)$'
-if tools_arg | grep -qE '^y_(haplogroup|str)$'; then fail "a Y step reached --tools for a female sample: $(last)"; fi
+if tools_arg | grep -E '^y_(haplogroup|str)$' > /dev/null; then fail "a Y step reached --tools for a female sample: $(last)"; fi
 mv "${CASE_WORK}/yleaf-away" "${G}/reference/yleaf-${YLEAF_DATA_VERSION}"
 
 # Without the classic BWA index: GRIDSS (script 04b, after the pipeline) would fail hours in, so the run stops first.
@@ -127,7 +127,7 @@ chmod +x "${CASE_WORK}/not-hifi"
 run_rc not-hifi env EVERYTHING=true FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/not-hifi" "${SCRIPTS}/run-all.sh" sample1 male
 [ "$(nfcalls)" -eq $((n + 2)) ] || fail "nextflow did not run with a BAM that is not PacBio HiFi"
 output_has not-hifi '^  35b Paraphase \(PacBio HiFi\) +skipped +\(not PacBio HiFi: a read group of the BAM is not PL:PACBIO\)$'
-if tools_arg | grep -qx paraphase; then fail "paraphase reached --tools for a BAM that is not PacBio HiFi"; fi
+if tools_arg | grep -x paraphase > /dev/null; then fail "paraphase reached --tools for a BAM that is not PacBio HiFi"; fi
 docker_log_has 'og paraphase check-bam /genome/sample1/aligned/sample1_sorted\.bam' "run-all.sh did not check the BAM with og paraphase check-bam"
 
 # EVERYTHING names the steps and sets the switches itself: another value is refused before anything runs.

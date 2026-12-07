@@ -186,7 +186,7 @@ fi
 # The module prints its process block with one printf; step 25 echoes the line
 # inside its { ... } > images.config group.
 MOD_WANT="\"\\\$OWN_LINE\" '}' > images.config"
-if grep -F "printf '%s\\\\n' 'process {'" "$MODULE" | grep -qF "$MOD_WANT"; then
+if grep -F "printf '%s\\\\n' 'process {'" "$MODULE" | grep -F "$MOD_WANT" > /dev/null; then
   ok "the module puts OWN_LINE into images.config's process block"
 else
   bad "the module does not put OWN_LINE into images.config's process block"
@@ -218,7 +218,7 @@ process PLANTED_TASK {
 }
 NF
 PL=$(module_line "$P") || PL=''
-if names "$PL" | grep -qx PLANTED_TASK && [ "$(step_line "$P" || true)" = "$PL" ]; then
+if names "$PL" | grep -x PLANTED_TASK > /dev/null && [ "$(step_line "$P" || true)" = "$PL" ]; then
   ok "a planted process with its own 'finish' is named by both blocks"
 else
   bad "a planted process with its own 'finish' is not named: '${PL}'"

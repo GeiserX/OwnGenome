@@ -77,7 +77,7 @@ marker="$GENOME_DIR/$sample/.owngenome-incomplete"
 case "$mode" in
     max-time-invalid)
         test "$rc" -ne 0
-        if ! grep -F -- '--max_time' "$work/launch.log" | grep -Fq '48.h' ||
+        if ! grep -F -- '--max_time' "$work/launch.log" | grep -F '48.h' > /dev/null ||
             grep -Fq 'IllegalArgumentException' "$launch/.nextflow.log"; then
             tail -n 15 "$work/launch.log"
             exit 1
