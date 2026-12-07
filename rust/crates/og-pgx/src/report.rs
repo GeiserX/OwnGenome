@@ -75,6 +75,11 @@ pub struct GeneCall {
     /// define an allele (see [`unread_positions`]). An allele defined there
     /// could not be called, so the call may hide it.
     pub unread: Vec<String>,
+    /// The labels PharmCAT looked guidance up with, from its
+    /// `recommendationDiplotypes`, when it lists them beside differing
+    /// `sourceDiplotypes` (a DPYD or RYR1 lowest-function call, a CYP2D6
+    /// `x3` written `x≥3`); empty otherwise. See [`GeneCall::lookup_labels`].
+    pub lookup: Vec<String>,
 }
 
 /// How many unread positions the phenotype's mark names before `and N more`.
@@ -94,6 +99,19 @@ impl GeneCall {
             note: None,
             scores: Vec::new(),
             unread: Vec::new(),
+            lookup: Vec::new(),
+        }
+    }
+
+    /// The labels drug annotations are matched on: PharmCAT's
+    /// recommendation diplotypes when it gave them separately, else the
+    /// called diplotypes. `labels` stays the call as observed, for display
+    /// and for comparing with the other callers.
+    pub fn lookup_labels(&self) -> &[String] {
+        if self.lookup.is_empty() {
+            &self.labels
+        } else {
+            &self.lookup
         }
     }
 
@@ -431,11 +449,20 @@ fn diplotype_call(
     if !matches!(g, Value::Object(_)) {
         return None;
     }
-    let source =
-        truthy_field(g, "sourceDiplotypes").or_else(|| truthy_field(g, "recommendationDiplotypes"));
-    let dips: Vec<&Value> = match source {
-        Some(Value::Array(a)) => a.iter().filter(|d| matches!(d, Value::Object(_))).collect(),
-        _ => Vec::new(),
+    let objects = |key: &str| -> Vec<&Value> {
+        match truthy_field(g, key) {
+            Some(Value::Array(a)) => a.iter().filter(|d| matches!(d, Value::Object(_))).collect(),
+            _ => Vec::new(),
+        }
+    };
+    // PharmCAT calls the gene in sourceDiplotypes and looks its guidance up
+    // with recommendationDiplotypes; for most genes the two are the same.
+    let (dips, rec) = match (
+        objects("sourceDiplotypes"),
+        objects("recommendationDiplotypes"),
+    ) {
+        (source, rec) if source.is_empty() => (rec, Vec::new()),
+        both => both,
     };
     let mut parsed: Vec<_> = dips.iter().map(|d| one_diplotype(d)).collect();
     if allow_scalar && parsed.is_empty() {
@@ -462,7 +489,7 @@ fn diplotype_call(
             }
         };
 
-    let source = build_gene_call(name, g, &dips, parsed);
+    let source = build_gene_call(name, g, &dips, parsed, &rec);
     if needs_review {
         // Keep the first held source that named a diplotype, even if an
         // earlier entry supplied only marker evidence.
@@ -475,18 +502,38 @@ fn diplotype_call(
     }
 }
 
+/// Whether PharmCAT's recommendation diplotypes give the phenotype and the
+/// activity score: it lists them beside the source ones and each names a
+/// phenotype (PharmCAT assigns guidance from them).
+fn phenotype_from_rec(rec: &[&Value]) -> bool {
+    !rec.is_empty()
+        && rec.iter().all(|d| {
+            truthy_field(d, "phenotypes").is_some() || truthy_field(d, "phenotype").is_some()
+        })
+}
+
 fn build_gene_call(
     name: String,
     g: &Value,
     dips: &[&Value],
     parsed: Vec<(String, String, bool)>,
+    rec: &[&Value],
 ) -> Option<GeneCall> {
-    let (first_label, first_phenotype, called) = parsed.first()?.clone();
+    let (first_label, _, called) = parsed.first()?.clone();
     if dips.is_empty() {
+        let first_phenotype = parsed[0].1.clone();
         return Some(GeneCall::single(name, first_label, first_phenotype, called));
     }
+    let lookup: Vec<String> = rec.iter().map(|d| one_diplotype(d).0).collect();
+    let (pheno_dips, pheno_parsed): (&[&Value], Vec<(String, String, bool)>) =
+        if phenotype_from_rec(rec) {
+            (rec, rec.iter().map(|d| one_diplotype(d)).collect())
+        } else {
+            (dips, parsed.clone())
+        };
+    let first_phenotype = pheno_parsed[0].1.clone();
     let mut phenotypes: Vec<String> = Vec::new();
-    for (_, p, _) in &parsed {
+    for (_, p, _) in &pheno_parsed {
         if !phenotypes.contains(p) {
             phenotypes.push(p.clone());
         }
@@ -495,13 +542,13 @@ fn build_gene_call(
     let mut phenotype = first_phenotype;
     if parsed.len() > 1 {
         label = format!("{label} (1 of {} possible)", parsed.len());
-        if phenotypes.len() > 1 {
-            let more = if phenotypes.len() > 5 { ", ..." } else { "" };
-            phenotype = format!(
-                "ambiguous: one of {}{more}",
-                phenotypes[..phenotypes.len().min(5)].join(", ")
-            );
-        }
+    }
+    if phenotypes.len() > 1 {
+        let more = if phenotypes.len() > 5 { ", ..." } else { "" };
+        phenotype = format!(
+            "ambiguous: one of {}{more}",
+            phenotypes[..phenotypes.len().min(5)].join(", ")
+        );
     }
     let outside = matches!(field(g, "callSource"), Some(Value::Str(s)) if s == "OUTSIDE");
     // An outside call reads no position; PharmCAT marks none of its
@@ -521,10 +568,11 @@ fn build_gene_call(
         labels: parsed.into_iter().map(|p| p.0).collect(),
         phenotypes,
         note: None,
-        scores: dips
+        scores: pheno_dips
             .iter()
             .map(|d| field(d, "activityScore").and_then(score))
             .collect(),
+        lookup,
     })
 }
 

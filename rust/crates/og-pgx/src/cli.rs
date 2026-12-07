@@ -656,6 +656,12 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
     for c in &listed {
         lines.push(format!("  {} -- {}:", c.gene, c.shown()));
         lines.push(format!("    Diplotype: {}", c.diplotype));
+        if c.lookup_labels() != c.labels.as_slice() {
+            lines.push(format!(
+                "    PharmCAT looked its guidance up as: {}",
+                c.lookup_labels().join(" or ")
+            ));
+        }
         lines.extend(drug_lines(c, &guidance, &related));
         lines.push(
             "    Action: Consult CPIC guidelines at https://cpicpgx.org/guidelines/".to_owned(),

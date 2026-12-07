@@ -300,12 +300,12 @@ fn matching_label<'a>(call: &GeneCall, label: &str, entries: &'a [Guidance]) -> 
 
 /// Recommendations must apply to every diplotype the report could have called.
 pub fn matching<'a>(call: &GeneCall, entries: &'a [Guidance]) -> MatchedGuidance<'a> {
-    let mut matches = call
-        .labels
+    let labels = call.lookup_labels();
+    let mut matches = labels
         .iter()
         .map(|label| matching_label(call, label, entries));
     let first = matches.next().unwrap_or_default();
-    if call.labels.len() <= 1 {
+    if labels.len() <= 1 {
         return MatchedGuidance {
             common: first,
             varying: Vec::new(),
@@ -536,8 +536,8 @@ pub fn drug_level_phenotype(call: &GeneCall, guidance: &GuidanceMap) -> Option<S
         return None;
     }
     let entries = guidance.get(&call.gene).map_or(&[][..], Vec::as_slice);
-    let per_label: Vec<BTreeSet<_>> = call
-        .labels
+    let labels = call.lookup_labels();
+    let per_label: Vec<BTreeSet<_>> = labels
         .iter()
         .map(|label| {
             entries
@@ -552,7 +552,7 @@ pub fn drug_level_phenotype(call: &GeneCall, guidance: &GuidanceMap) -> Option<S
     }
     let for_labels: Vec<&Guidance> = entries
         .iter()
-        .filter(|e| call.labels.iter().any(|l| e.labels.contains(l)))
+        .filter(|e| labels.iter().any(|l| e.labels.contains(l)))
         .collect();
     let used: Vec<&Guidance> = if for_labels.is_empty() {
         entries.iter().collect()

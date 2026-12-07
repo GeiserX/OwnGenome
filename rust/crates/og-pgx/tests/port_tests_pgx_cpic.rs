@@ -763,6 +763,115 @@ fn flat_nested_list_and_recommendation_layouts_parse() {
     }
 }
 
+/// A CPIC annotation for one diplotype label of `gene`.
+fn labelled(gene: &str, label: &str, phen: &str, text: &str) -> Value {
+    o(vec![
+        ("phenotypes", o(vec![(gene, s(phen))])),
+        ("classification", s("Strong")),
+        ("drugRecommendation", s(text)),
+        (
+            "genotypes",
+            a(vec![o(vec![(
+                "diplotypes",
+                a(vec![o(vec![("gene", s(gene)), ("label", s(label))])]),
+            )])]),
+        ),
+    ])
+}
+
+/// A gene PharmCAT calls in `sourceDiplotypes` and looks up with a
+/// different `recommendationDiplotypes` label.
+fn two_lists(source: &str, source_phen: Option<&str>, rec: &str, phen: &str, score: f64) -> Value {
+    let phens = |p: Option<&str>| a(p.map(s).into_iter().collect());
+    o(vec![
+        (
+            "sourceDiplotypes",
+            a(vec![o(vec![
+                ("label", s(source)),
+                ("phenotypes", phens(source_phen)),
+            ])]),
+        ),
+        (
+            "recommendationDiplotypes",
+            a(vec![o(vec![
+                ("label", s(rec)),
+                ("phenotypes", phens(Some(phen))),
+                ("activityScore", Value::Float(score)),
+            ])]),
+        ),
+    ])
+}
+
+#[test]
+fn guidance_is_looked_up_with_the_recommendation_diplotype() {
+    // PharmCAT's phased DPYD example: the source keeps both no-function
+    // variants on one copy; the lookup uses the lowest-function one.
+    let work = Scratch::new("recdip");
+    let source = "[c.1905+1G>A (*2A) + c.2933A>G]/c.498G>A";
+    let lookup = "c.1905+1G>A (*2A)/c.498G>A";
+    let text = "Reduce the starting dose by 50% followed by titration of dose based on toxicity.";
+    let data = with(
+        genes(vec![(
+            "DPYD",
+            two_lists(source, None, lookup, "Intermediate Metabolizer", 1.0),
+        )]),
+        "drugs",
+        cpic_drugs(
+            "capecitabine",
+            vec![labelled("DPYD", lookup, "Intermediate Metabolizer", text)],
+        ),
+    );
+    let r = plain(&work, "RECDIP", &data);
+    let b = block(&r.rec, "DPYD");
+    assert!(
+        r.rc == 0
+            && b.contains(&format!("Diplotype: {source}"))
+            && b.contains(&format!("PharmCAT looked its guidance up as: {lookup}"))
+            && b.contains(&format!("- capecitabine [CPIC, Strong]: {text}")),
+        "a phased DPYD keeps its observed diplotype and the guidance PharmCAT matched: {b}"
+    );
+    assert_eq!(
+        r.rows,
+        [strs(&[
+            "DPYD",
+            source,
+            "Intermediate Metabolizer",
+            "non-normal"
+        ])],
+        "the phenotype comes from the recommendation diplotype"
+    );
+    // A CYP2D6 outside call: *1x3 is looked up as *1x≥3.
+    let codeine = "Avoid codeine use because of potential for toxicity.";
+    let data = with(
+        genes(vec![(
+            "CYP2D6",
+            two_lists(
+                "*1/*1x3",
+                Some("Ultrarapid Metabolizer"),
+                "*1/*1x≥3",
+                "Ultrarapid Metabolizer",
+                3.0,
+            ),
+        )]),
+        "drugs",
+        cpic_drugs(
+            "codeine",
+            vec![labelled(
+                "CYP2D6",
+                "*1/*1x≥3",
+                "Ultrarapid Metabolizer",
+                codeine,
+            )],
+        ),
+    );
+    let r = plain(&work, "RECDIPD6", &data);
+    assert!(
+        block(&r.rec, "CYP2D6").contains(&format!("- codeine [CPIC, Strong]: {codeine}")),
+        "CYP2D6 *1/*1x3 gets the guidance PharmCAT matched to *1/*1x≥3: {}",
+        r.rec
+    );
+}
+
 // --- 4. PharmCAT no result, a pypgx call -------------------------------------------
 
 #[test]
