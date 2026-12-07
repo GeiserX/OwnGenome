@@ -1,0 +1,1 @@
+- The ACMG secondary-findings card now says that its class 4/5 structural-variant count covers only BRCA1, BRCA2, MLH1, MSH2 (with a deletion of the 3' end of EPCAM) and LDLR, and points to the AnnotSV section for structural variants in the other genes.
