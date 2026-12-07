@@ -390,8 +390,8 @@ fn trimmed(pos: u64, ref_: &str, alt: &str) -> (u64, String, String) {
 ///
 /// - A source with one ALT whose genotype is the record's: the record's own
 ///   genotype, whose 0 is REF.
-/// - A source with more ALTs and a usable genotype that holds this ALT:
-///   the source's genotype.
+/// - A source with more ALTs and a usable genotype that holds this ALT and
+///   splits into the record's genotype: the source's genotype.
 /// - Otherwise the source is not known: `bcftools norm -f` also left-aligns
 ///   each split record on its own, so it can move away from its call, and a
 ///   lookup reads only the calls over its own span. When another record of
@@ -452,7 +452,23 @@ fn ann_genotype(r: &Rec, gvcf: &Region, ann: &Region) -> Result<(String, String)
         }
         [(g, j)] => {
             let (gidx, _) = g.gt()?;
+            // The record's genotype as the split writes it from this call:
+            // this ALT as 1, any other allele as 0. When it is not the
+            // record's genotype (an annotation from another run, say), the
+            // call is not proven to be the record's source.
+            let projected = gidx
+                .iter()
+                .map(|i| i.map(|i| i128::from(i == *j)))
+                .collect::<Vec<_>>();
+            let splits_to_record = sorted(projected) == sorted(idx.clone());
             match call_problem(g) {
+                None if gidx.contains(&Some(*j)) && !splits_to_record => format!(
+                    "its call {}:{} {}>{} in the genotype file has a genotype that does not split into this record's, so the annotation may come from another run",
+                    contig_name(&g.chrom),
+                    g.pos,
+                    g.ref_,
+                    g.real_alts().join(",")
+                ),
                 None if gidx.contains(&Some(*j)) => {
                     let (gbases, gphased) = g.bases()?;
                     let called: Vec<i128> = gidx.iter().flatten().copied().collect();
@@ -1152,6 +1168,17 @@ mod tests {
         for line in lines(100, "chr7:100 A>T ", &gvcf, &ann) {
             assert!(line.contains(&format!(" T {unknown}")), "{line}");
             assert!(!line.contains("C/G") && !line.contains("A/T"), "{line}");
+        }
+
+        // A source whose genotype does not split into the record's (1/1
+        // gives A>C 1/1, not 0/1) is not the record's call: an annotation
+        // from an earlier run, say. Its genotype is not printed.
+        let gvcf = region(&["chr7\t100\t.\tA\tC,G,<*>\t50\tPASS\t.\tGT:DP:GQ\t1/1:30:50"]);
+        let ann = region(&["chr7\t100\t.\tA\tC\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50"]);
+        for line in lines(100, "chr7:100 A>C ", &gvcf, &ann) {
+            assert!(line.contains(&format!(" C {unknown}")), "{line}");
+            assert!(line.contains("does not split into this record's"), "{line}");
+            assert!(!line.contains("C/C") && !line.contains("A/C"), "{line}");
         }
 
         // A source call without a usable genotype is not printed.
