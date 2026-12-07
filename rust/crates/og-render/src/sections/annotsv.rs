@@ -1,6 +1,6 @@
 //! Step 05's AnnotSV class 4 and 5 SVs, with how many callers saw each
 //! (step 22's consensus), the exon-edge and benign-set checks, and the
-//! calls step 05's rules moved to class 3 with the reason.
+//! calls step 05's rules set aside, with AnnotSV's class and the reason.
 //!
 //! It is one block of the structural-variants section, beside the SV
 //! callers' counts (`sv_callers`): [`text`] and [`html`] write the AnnotSV
@@ -179,29 +179,32 @@ fn or_text(x: &D<'_>, key: &str, default: &str) -> Result<String, Malformed> {
     }
 }
 
-/// One SV step 05's rules moved to class 3: where, from which class, and
-/// why.
+/// One SV step 05's rules set aside: where, AnnotSV's class, and why. The
+/// rules doubt the call or its region; they do not reclassify the variant,
+/// so the table's `ACMG_class` of 3 is not shown as a class.
 pub fn moved_text(x: &D<'_>) -> Result<String, Malformed> {
     Ok(format!(
-        "{} {}  {}  AnnotSV class {} -> {}  ({}: {})",
+        "{} {}  {}  AnnotSV class {}, set aside  ({}: {})",
         x.s("type")?,
         x.s("sv")?,
         genes_text(x)?,
         x.s("annotsv_class")?,
-        x.s("acmg_class")?,
         or_text(x, "rule", "rule not named")?,
         or_text(x, "rule_detail", "no detail")?
     ))
 }
 
-/// What the count of the SVs step 05's rules moved from class 4 or 5 to
-/// class 3 is called, in both reports and on the live card.
-pub const MOVED_LABEL: &str = "Moved to class 3 by step 05's rules, not counted above";
+/// What the count of the class 4 or 5 SVs step 05's rules set aside is
+/// called, in both reports and on the live card.
+pub const MOVED_LABEL: &str = "Set aside by step 05's rules, not counted above";
 
-/// The line over the moved SVs, one [`moved_text`] each, in the text report
-/// and on the live card.
-pub const MOVED_HEAD: &str =
-    "Moved to class 3 by step 05's rules (from AnnotSV's class, with the reason):";
+/// The line over the SVs set aside, one [`moved_text`] each, in the text
+/// report and on the live card.
+pub const MOVED_HEAD: &str = "Set aside by step 05's rules (AnnotSV's class, with the reason; a rule doubts \
+    the call or its region and does not reclassify the variant):";
+
+/// The HTML heading over the SVs set aside.
+pub const MOVED_H3: &str = "Set aside by step 05's rules (not reclassified)";
 
 /// What the count of step 05's `clinical_common` is called, in both
 /// reports and on the live card.
@@ -406,15 +409,12 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     }
     let down = d.opt("downgraded")?;
     if let Some(down) = &down {
-        body.push(Line::Raw(
-            "    <h3>Moved to class 3 by step 05's rules</h3>".to_owned(),
-        ));
+        body.push(Line::Raw(format!("    <h3>{MOVED_H3}</h3>")));
         let mut cells = Vec::new();
         for x in down.items()? {
             cells.push(vec![
                 Cell::Text(sv_cell(&x)?),
                 Cell::Text(x.s("annotsv_class")?),
-                Cell::Text(x.s("acmg_class")?),
                 Cell::Text(genes_text(&x)?),
                 Cell::Text(or_text(&x, "rule", "not named")?),
                 Cell::Text(or_text(&x, "rule_detail", "no detail")?),
@@ -422,7 +422,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             ]);
         }
         body.push(Line::Table(Table {
-            head: ["SV", "AnnotSV class", "Class", "Genes", "Rule", "Why"]
+            head: ["SV", "AnnotSV class", "Genes", "Rule", "Why"]
                 .map(str::to_owned)
                 .to_vec(),
             rows: cells,
@@ -511,11 +511,11 @@ mod tests {
             viewer("chr3:7")
         );
         let down = format!(
-            "    <table><tr><th>SV</th><th>AnnotSV class</th><th>Class</th><th>Genes</th><th>Rule</th>\
+            "    <table><tr><th>SV</th><th>AnnotSV class</th><th>Genes</th><th>Rule</th>\
              <th>Why</th><th>Viewer</th></tr>\
-             <tr><td>DUP chr2:10-90</td><td>4</td><td>3</td><td>no gene</td><td>not named</td>\
+             <tr><td>DUP chr2:10-90</td><td>4</td><td>no gene</td><td>not named</td>\
              <td>no detail</td>{}</tr>\
-             <tr><td>DEL chr2:500-900</td><td>5</td><td>3</td><td>X&amp;Y</td><td>B2</td>\
+             <tr><td>DEL chr2:500-900</td><td>5</td><td>X&amp;Y</td><td>B2</td>\
              <td>common &lt;AF&gt; &amp; benign</td>{}</tr></table>",
             viewer("chr2:10-90"),
             viewer("chr2:500-900")
@@ -524,7 +524,7 @@ mod tests {
         let at = |l: &str| lines.iter().position(|x| *x == l);
         let (r, h, d, v) = (
             at(&rows).expect(&p),
-            at("    <h3>Moved to class 3 by step 05's rules</h3>").expect(&p),
+            at("    <h3>Set aside by step 05's rules (not reclassified)</h3>").expect(&p),
             at(&down).expect(&p),
             at(VIEWER_NOTE).expect(&p),
         );

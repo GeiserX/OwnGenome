@@ -108,7 +108,7 @@ check_eq "step 05's rule moved MOVED to class 3 in the full set" \
 # The three sections, as patterns on a report (grep -E).
 RULES_HTML='<h3>Genotype rules \(several sites read together\)</h3>'
 RULES_ROW='<td>G/G, G/G, C/C</td><td>PAV/PAV \(no phase needed\)</td>'
-MOVED_HTML="<h3>Moved to class 3 by step 05's rules</h3>"
+MOVED_HTML="<h3>Set aside by step 05's rules (not reclassified)</h3>"
 MOVED_ROW='<td>DEL 20:20000000-20450000</td><td>4</td><td>3</td><td>FIXM1</td><td>ig_tr_locus</td>'
 NG_ROW='<td>MUC1</td><td>20/25</td><td>not graded</td>'
 MOTIF='SAMD12 motif count: pathogenic_motif'
@@ -137,13 +137,13 @@ html_checks "control: bash HTML without the tables" "${G}/bare/${T}/${T}_report.
 TXT=$(cat "${G}/full/${T}/${T}_report.txt" 2>/dev/null)
 check "text: the TAS2R38 rule line" has '\(TAS2R38 rs713598, rs1726866, rs10246939\): PAV/PAV \(no phase needed\)\. ' "$TXT"
 check "text: the class 4-5 count leaves MOVED out" has 'Class 4-5 SVs: 1 ' "$TXT"
-check "text: MOVED listed apart with the rule" has 'DEL 20:20000000-20450000  FIXM1  AnnotSV class 4 -> 3  \(ig_tr_locus: ' "$TXT"
+check "text: MOVED listed apart with the rule" has 'DEL 20:20000000-20450000  FIXM1  AnnotSV class 4, set aside  \(ig_tr_locus: ' "$TXT"
 check "text: MUC1 not graded with the catalog's reason" \
   has 'Not graded \(no thresholds in the catalog\): 1 \(MUC1: the reference repeat is 1200 bases' "$TXT"
 check "text: the SAMD12 motif count" has "$MOTIF" "$TXT"
 TXT0=$(cat "${G}/bare/${T}/${T}_report.txt" 2>/dev/null)
 check "control: text without the tables has no rule line, no moved call, no not-graded locus" \
-  lacks 'PAV/PAV \(no phase needed\)|Moved to class 3|Not graded \(no thresholds' "$TXT0"
+  lacks 'PAV/PAV \(no phase needed\)|Set aside by step 05|Not graded \(no thresholds' "$TXT0"
 check "control: text without the rule table counts both calls" has 'Class 4-5 SVs: 2 ' "$TXT0"
 
 # --- 2. HTML_REPORT on the same files ------------------------------------------------------

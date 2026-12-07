@@ -121,12 +121,13 @@ fn an_mhc_class_5_sv_moved_to_3_shows_both_classes_and_the_rule() {
         "{mhc}"
     );
     assert!(
-        mhc.contains(" AnnotSV class 5 -> 3 (mhc: 100% inside the MHC"),
+        mhc.contains(" AnnotSV class 5, set aside (mhc: 100% inside the MHC"),
         "{mhc}"
     );
     assert!(
-        lines[at + 2]
-            .starts_with("DUP chr4:3074000-3075000 GENET AnnotSV class 4 -> 3 (tandem_repeat:"),
+        lines[at + 2].starts_with(
+            "DUP chr4:3074000-3075000 GENET AnnotSV class 4, set aside (tandem_repeat:"
+        ),
         "{lines:?}"
     );
 }
