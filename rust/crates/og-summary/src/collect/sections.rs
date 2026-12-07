@@ -189,11 +189,21 @@ impl Coverage {
         };
         let capture = matches!((length(&region), length(&total)), (Some(r), Some(t)) if r.saturating_mul(2) < t);
         let on_target = exome || capture;
+        let summed = if on_target { length(&region) } else { None };
         let row = if on_target { region } else { total };
-        let mean_depth = match row.and_then(|(_, m)| m) {
+        let mut mean_depth = match row.and_then(|(_, m)| m) {
             Some(m) if !m.is_empty() => Some(float(&m).map_err(|e| py_error("ValueError", &e))?),
             _ => None,
         };
+        // mosdepth leaves a target on a contig with no reads out of
+        // `total_region`, though it writes the target to regions.bed.gz with
+        // depth 0. Every target base belongs in the capture's mean.
+        if let (Some(m), Some(summed)) = (mean_depth, summed)
+            && let Some(all) = capture_length(path)?
+            && all > summed
+        {
+            mean_depth = Some((m * summed as f64 / all as f64 * 100.0).round() / 100.0);
+        }
         Ok(Coverage {
             mean_depth,
             on_target,
@@ -207,6 +217,39 @@ impl Coverage {
         }
         obj(pairs)
     }
+}
+
+/// The bases of every capture target in mosdepth's `<prefix>.regions.bed.gz`
+/// beside the summary `<prefix>.mosdepth.summary.txt`; `None` when there
+/// is no such file.
+fn capture_length(summary: &str) -> Result<Option<u64>, String> {
+    let Some(prefix) = summary.strip_suffix(".mosdepth.summary.txt") else {
+        return Ok(None);
+    };
+    let regions = format!("{prefix}.regions.bed.gz");
+    if !std::path::Path::new(&regions).is_file() {
+        return Ok(None);
+    }
+    let name = basename(&regions);
+    let mut lines = text_lines(&regions).map_err(|e| os_note(&e))?;
+    let mut line = String::new();
+    let mut all: u64 = 0;
+    while lines
+        .read_line(&mut line)
+        .map_err(|e| py_error("OSError", &e.to_string()))?
+    {
+        let body = line.trim_end_matches(['\n', '\r']);
+        if body.is_empty() || body.starts_with('#') {
+            continue;
+        }
+        let c: Vec<&str> = body.split('\t').collect();
+        let bound = |i: usize| c.get(i).and_then(|v| v.parse::<u64>().ok());
+        let (Some(start), Some(end)) = (bound(1), bound(2)) else {
+            return Err(format!("{name}: a row has no start and end"));
+        };
+        all += end.saturating_sub(start);
+    }
+    Ok(Some(all))
 }
 
 // --- selected steps that left no result ------------------------------------------
