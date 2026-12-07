@@ -2,7 +2,7 @@
 //! and one call path that parses the arguments, runs the tool, writes the
 //! audit line and sends the answer. The tools never see the protocol.
 
-use crate::audit::{Audit, Line, now_utc};
+use crate::audit::{Audit, Line};
 use crate::config::Share;
 use crate::tools::findings::{self, FindingsInput, FindingsOutput};
 use crate::tools::status::{self, StatusInput, StatusOutput};
@@ -199,7 +199,7 @@ impl ServerHandler for Server {
             return Err(McpError::invalid_params("unknown tool", None));
         };
         let line = Line {
-            utc: now_utc(),
+            utc: og_live::server::utc_now(),
             client: &client,
             client_version: &version,
             tool: &request.name,
