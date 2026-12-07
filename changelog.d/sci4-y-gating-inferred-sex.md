@@ -1,0 +1,1 @@
+- The Y haplogroup and Y-STR guides now say that the Nextflow pipeline runs these steps on the declared samplesheet sex and the scripts on the sex inferred from the reads, and when the two differ: with `--sex_check warn`, for a row with no declared sex, and on an exome run.

@@ -30,7 +30,7 @@ Pinned in `versions.env`; [Image versions](versions.md) lists the current tag.
 - `${SAMPLE}/vcf/${SAMPLE}.vcf.gz` from step 03, for the private-SNP list only. Without it the rest of the step runs and that one file is skipped with a line saying so.
 - `${SAMPLE}/indexcov/indexcov-indexcov.ped` from step 16: the sex indexcov infers from the reads. The step runs only when it is male, and asks for no sex of its own. A female or undetermined sample is skipped with one line and exit 0.
 
-In the Nextflow pipeline (`y_haplogroup` in `--tools`) the process runs for the rows whose samplesheet sex is male. `INDEXCOV` has checked that sex against the reads before any BAM step starts, and a mismatch stops the run (unless `--sex_check warn`).
+In the Nextflow pipeline (`y_haplogroup` in `--tools`) the process runs for the rows whose samplesheet sex is male. `INDEXCOV` has checked that sex against the reads before any BAM step starts, and a mismatch stops the run (unless `--sex_check warn`). So the two paths can differ: the script follows the sex inferred from the reads, and Nextflow the declared sex. With `--sex_check warn` Nextflow runs the step for a row declared male even when indexcov infers female, and skips a row declared female even when indexcov infers male. It also skips a row with no declared sex, and an exome run (`--model_type WES`) has no indexcov check, so there the declared sex alone decides.
 
 ## Command
 
