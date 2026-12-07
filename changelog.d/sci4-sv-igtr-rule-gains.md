@@ -1,0 +1,1 @@
+- Step 5's `ig_tr_locus` rule now moves only deletions, inversions and breakends inside the IG and TR loci to class 3. V(D)J recombination cuts DNA out and adds no copies, so a duplication there, such as a PRSS1 gain inside TRB, keeps AnnotSV's class 4 or 5.
