@@ -79,7 +79,7 @@ The step writes `${SAMPLE}_compound_het_pairs.tsv`, one row per pair: GENE, CHRO
 
 In a Nextflow run the `COMPHET_PHASE` process does the same (same script, `PYPGX_IMAGE`) after `SLIVAR`, on its compound-het VCF and the sample's BAM; a sample without a BAM gets every pair `unknown`. It publishes `slivar/<id>_compound_het_pairs.tsv`. `HTML_REPORT` gets the table, so the Nextflow report shows the pairs by phase too.
 
-**Important:** `cis` and `unknown` pairs are not two-hit findings. A `trans` pair is a candidate worth a look in a gene that fits your health history, and confirming it still needs a clinical test.
+**Important:** `cis` and `unknown` pairs are not two-hit findings. A `trans` pair only says the two variants sit on different copies. When both are classified pathogenic or likely pathogenic for the same recessive condition, take the pair to a clinician even without symptoms or family history. Otherwise a `trans` pair is a candidate worth a look in a gene that fits your health history. Confirming any pair still needs a clinical test.
 
 ## Gene Constraint Enrichment
 

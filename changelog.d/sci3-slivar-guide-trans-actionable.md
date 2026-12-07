@@ -1,0 +1,1 @@
+- The secondary-findings guide and the step 31 page no longer say that a `trans` pair matters only in a gene that fits your health history. When both variants are pathogenic or likely pathogenic for the same recessive condition, the pages now say to take the pair to a clinician even without symptoms or family history.
