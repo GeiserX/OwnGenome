@@ -1489,3 +1489,51 @@ fn ok_reads_in_words_on_the_page_and_as_written_in_the_state() {
             .all(|r| st(at(r, &["verdict"])) == "ok")
     );
 }
+
+/// The family table's HLA cells say what the report says of each locus: a
+/// quality-0 locus with many tied candidates is "no confident call", not
+/// the three candidates collect kept shown as typed alleles; a low-quality
+/// call is marked low confidence; conflicting T1K rows say so rather than
+/// "not typed"; and HLA-HFE keeps its label.
+#[test]
+fn the_family_hla_cells_keep_the_reports_caveats() {
+    let mut a = abc()["A"].clone().unwrap();
+    set(
+        &mut a,
+        &["sections", "hla"],
+        j(r#"{"state": "ok", "data": {"loci": [
+            {"gene": "HLA-A", "alleles": ["A*01:01", "A*02:01"], "quality": ["40", "38"],
+             "low_confidence": false, "candidates": [1, 1]},
+            {"gene": "HLA-DRB5", "alleles": ["DRB5*01:01,DRB5*01:02,DRB5*01:03"], "quality": ["0"],
+             "low_confidence": true, "candidates": [12]},
+            {"gene": "HLA-DRB3", "alleles": ["DRB3*02:02"], "quality": ["0"],
+             "low_confidence": true, "candidates": [1]},
+            {"gene": "HLA-DQA1", "alleles": [], "quality": [], "low_confidence": false,
+             "candidates": [], "conflicting_t1k_rows": true},
+            {"gene": "HLA-HFE", "alleles": ["HFE*001"], "quality": ["30"], "low_confidence": false,
+             "candidates": [1], "label": "T1K sequence allele, not the HFE C282Y/H63D genotype"},
+            {"gene": "HLA-C", "alleles": [], "quality": [], "low_confidence": false, "candidates": []}
+        ]}}"#),
+    );
+    let sb = side_by_side(&names(&["A"]), &sums(&[("A", Some(a))]));
+    let cell = |gene: &str| values(&sb, "HLA", gene).join("|");
+    assert_eq!(cell("HLA-A"), "A*01:01 (quality 40) / A*02:01 (quality 38)");
+    let drb5 = cell("HLA-DRB5");
+    assert!(
+        drb5.starts_with("no confident call (12 candidates, quality 0)"),
+        "{drb5}"
+    );
+    assert!(!drb5.contains("DRB5*01:01"), "{drb5}");
+    assert_eq!(
+        cell("HLA-DRB3"),
+        "DRB3*02:02 (quality 0); low confidence (T1K quality 0 or below)"
+    );
+    let dqa1 = cell("HLA-DQA1");
+    assert!(dqa1.contains("T1K reported conflicting rows"), "{dqa1}");
+    assert_eq!(
+        cell("HLA-HFE"),
+        "HFE*001 (quality 30) [T1K sequence allele, not the HFE C282Y/H63D genotype]"
+    );
+    // A locus with no allele and no conflict is still "not typed".
+    assert_eq!(cell("HLA-C"), "not typed");
+}

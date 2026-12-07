@@ -1,0 +1,1 @@
+- The live site's family side-by-side table now shows each HLA locus the way the reports do: with its T1K quality, "no confident call" for a quality-0 locus with many tied candidates, the low-confidence and conflicting-rows marks, and the HLA-HFE label. Before, it printed the bare allele list, so a quality-0 locus showed three kept candidates as if they were typed alleles.

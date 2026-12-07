@@ -1135,11 +1135,15 @@ fn side_values(summary: Option<&Value>) -> Got<Vec<Cell>> {
                 _ => return Err(Malformed),
             }
         }
-        let typed = names.join(" ");
-        let value = if typed.is_empty() {
+        // The report's own text for a locus: each allele with its T1K
+        // quality, "no confident call" for a quality-0 locus with many tied
+        // candidates, the low-confidence and conflicting-rows marks, and
+        // the HLA-HFE label. A bare allele list read as typed.
+        let conflicting = truthy(at(&l, "conflicting_t1k_rows")?);
+        let value = if names.is_empty() && !conflicting {
             s("not typed")
         } else {
-            Value::Str(typed)
+            Value::Str(og_render::sections::hla::hla_text(&l).map_err(|_| Malformed)?)
         };
         out.push((
             "HLA".into(),
