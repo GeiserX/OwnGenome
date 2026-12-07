@@ -371,6 +371,13 @@ fn decode_entities(s: &str) -> String {
     out
 }
 
+/// CPIC's NAT2 hydralazine doses (Table 2 of its 2025 guideline) cover
+/// oral hydralazine in adults with resistant hypertension; PharmCAT labels
+/// them `general`.
+const HYDRALAZINE_SCOPE: &str = "        These doses are CPIC's for oral hydralazine in adults with resistant hypertension. \
+    CPIC found too little evidence for NAT2-based dosing in heart failure \
+    (https://doi.org/10.1002/cpt.70071).";
+
 const RECOMMENDATION_CREDIT: &str = "      Recommendation text from CPIC (https://cpicpgx.org/, CC0 1.0) via PharmCAT. \
     PharmCAT also carries PharmGKB (ClinPGx) content under CC BY-SA 4.0 \
     (https://creativecommons.org/licenses/by-sa/4.0/).";
@@ -458,7 +465,9 @@ pub fn drug_lines(
                 String::new()
             };
             let mut head = format!("      - {} [CPIC{class}]", e.drug);
-            if !e.population.is_empty() {
+            // CPIC's `general` names no indication: printed, it reads as
+            // if the row applied to every use of the drug.
+            if !e.population.is_empty() && !e.population.eq_ignore_ascii_case("general") {
                 head.push_str(&format!(" ({})", e.population));
             }
             if !e.rec.is_empty() {
@@ -468,6 +477,9 @@ pub fn drug_lines(
                 has_recommendation = true;
             }
             lines.push(head);
+            if gene == "NAT2" && e.drug.eq_ignore_ascii_case("hydralazine") && !e.rec.is_empty() {
+                lines.push(HYDRALAZINE_SCOPE.to_owned());
+            }
         }
         if has_recommendation {
             lines.push(RECOMMENDATION_CREDIT.to_owned());
