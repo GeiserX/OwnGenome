@@ -16,7 +16,6 @@ fault-wrong-reference = []
 pycompat.workspace = true
 og-io.workspace = true
 og-filters.workspace = true
-og-setup.workspace = true
 og-intervals.workspace = true
 flate2.workspace = true
 memchr.workspace = true
