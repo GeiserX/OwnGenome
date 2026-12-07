@@ -101,6 +101,8 @@ enum Weak {
     Gq(String),
     /// The caller's FILTER value.
     Filtered(String),
+    /// Two records at the position call different non-reference genotypes.
+    Conflict(String, String),
 }
 impl Weak {
     /// The record's GQ and FILTER columns: `None` when the call is readable.
@@ -116,6 +118,9 @@ impl Weak {
         match self {
             Self::Gq(q) => format!("genotype quality {q}, below {MIN_GQ}"),
             Self::Filtered(f) => format!("the caller filtered the call: {f}"),
+            Self::Conflict(a, b) => {
+                format!("two records at this position disagree: {a} and {b}")
+            }
         }
     }
 }
@@ -643,8 +648,27 @@ fn read_genotypes(path: &str, sites: &[&Site]) -> Result<Genotypes> {
         }
         let mut al: Vec<_> = c[4].split(['/', '|']).map(str::to_owned).collect();
         let snv = al.iter().all(|a| a.chars().count() == 1);
-        if result.get(&key).is_some_and(|old: &SiteGt| old.snv || !snv) {
-            continue;
+        // Several SNV records at one position (a split multiallelic site, an
+        // all-sites file): a record that calls a non-reference allele wins
+        // over a reference record, whatever their order, and two that call
+        // different non-reference genotypes leave the site unread.
+        let alt = |v: &[String]| v.iter().any(|a| a != c[2]);
+        if let Some(old) = result.get_mut(&key) {
+            let old: &mut SiteGt = old;
+            if !snv || (old.snv && !alt(&al)) {
+                continue;
+            }
+            if old.snv && alt(&old.alleles) {
+                let mut a = al.clone();
+                let mut b = old.alleles.clone();
+                a.sort();
+                b.sort();
+                if a != b {
+                    old.weak = Some(Weak::Conflict(old.alleles.join("/"), al.join("/")));
+                    old.status = Status::LowGq;
+                }
+                continue;
+            }
         }
         al.sort_by_key(|a| {
             (
@@ -1768,6 +1792,44 @@ mod tests {
             phase_vcf(&path, "S", &rules, &genotypes(r, &[1, 2])).unwrap(),
             0
         );
+    }
+    /// A split multiallelic site (C>G,T 0/2 written as C>G 0/0 and C>T 0/1)
+    /// reads the same in either order as the unsplit record: the record that
+    /// calls a non-reference allele wins over the reference record. Two
+    /// records that call different non-reference genotypes are not read.
+    #[test]
+    fn a_non_reference_record_wins_over_a_reference_record_at_one_position() {
+        let (rows, rules) = assets();
+        let rule = |id: &str| rules.iter().find(|r| r.id == id).unwrap();
+        let sites: Vec<&Site> = rows
+            .iter()
+            .chain(rules.iter().flat_map(|r| &r.sites))
+            .collect();
+        let scratch = Scratch::new();
+        let read = |text: &str| {
+            let path = scratch.put("g", text);
+            rule_line(
+                rule("SERPINA1"),
+                &read_genotypes(&path, &sites).unwrap(),
+                None,
+            )
+        };
+        // rs17580 (S) reference; rs28929474 (Z) heterozygous.
+        let s = "chr14\t94380925\tT\tA\tT/T\t50\n";
+        let z_ref = "chr14\t94378610\tC\tG\tC/C\t50\n";
+        let z_alt = "chr14\t94378610\tC\tT\tC/T\t50\n";
+        let unsplit = read(&format!("{s}chr14\t94378610\tC\tT\tC/T\t50\n"));
+        assert_eq!(unsplit["status"], "called");
+        for text in [format!("{s}{z_ref}{z_alt}"), format!("{s}{z_alt}{z_ref}")] {
+            let line = read(&text);
+            assert_eq!(line["status"], "called", "{text}");
+            assert_eq!(line["result"], unsplit["result"], "{text}");
+            assert_eq!(line["genotypes"], "T/T,C/T", "{text}");
+        }
+        // C/G and C/T at one position: they disagree, so the site is not read.
+        let line = read(&format!("{s}chr14\t94378610\tC\tG\tC/G\t50\n{z_alt}"));
+        assert_eq!((&line["status"][..], &line["result"][..]), ("low_gq", "."));
+        assert!(line["reading"].contains("disagree"), "{}", line["reading"]);
     }
     /// The call floor (decision D10): a site whose GQ is below 20, or whose
     /// record the caller filtered, is not read. GQ 20, a missing GQ and
