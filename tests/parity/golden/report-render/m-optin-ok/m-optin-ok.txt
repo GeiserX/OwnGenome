@@ -124,7 +124,7 @@
   F_ROH is the share of the autosomes (outside the bands) in runs of 5 MB or more. The band is the row of docs/11-roh-analysis.md's table it is nearest to: an average, and neighbouring rows overlap, so it is consistent with that relationship, not a proof of it.
   Left out in centromere and heterochromatin bands: 46.5 MB
   Segments on chrX/chrY, not counted: 1
-  Autosomes only: chrX and chrY are left out, and so is the part of a segment in a centromere or heterochromatin band (GRCh38 cytoband acen, gvar, stalk), where few markers map. No population allele frequencies were used (bcftools roh --AF-dflt 0.4): read the total and the short segments as rough; the long segments are the signal.
+  Autosomes only: chrX and chrY are left out, and so is the part of a segment in a centromere or heterochromatin band (GRCh38 cytoband acen, gvar, stalk), where few markers map. No population allele frequencies were used (bcftools roh --AF-dflt 0.4): read the total and the short segments as rough. Flat frequencies can also split a long run into short ones, so F_ROH and the relationship band can read low: a low F_ROH here does not rule out related parents. An allele-frequency panel gives a firmer reading (docs/11-roh-analysis.md).
 
 ################################################################################
 #  6. TRAITS AND SCORES: What do studies say about my traits and risk scores?

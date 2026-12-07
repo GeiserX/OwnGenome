@@ -205,7 +205,10 @@ macro_rules! roh_note {
 
 pub const ROH_NOTE: &str = roh_note!(
     "No population allele frequencies were used (bcftools roh --AF-dflt 0.4): \
-    read the total and the short segments as rough; the long segments are the signal."
+    read the total and the short segments as rough. Flat frequencies can also split a long \
+    run into short ones, so F_ROH and the relationship band can read low: a low F_ROH here \
+    does not rule out related parents. An allele-frequency panel gives a firmer reading \
+    (docs/11-roh-analysis.md)."
 );
 const ROH_GLOBAL_NOTE: &str = roh_note!("Allele frequencies came from the global panel.");
 const ROH_GLOBAL_NO_TABLE_NOTE: &str = roh_note!(

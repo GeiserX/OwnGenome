@@ -1403,6 +1403,33 @@ fn roh_af_flat_report_is_byte_identical_to_the_legacy_report() {
     });
 }
 
+/// Flat allele frequencies can split a real long run into short ones (the
+/// HG00096 chr22 run in docs/11-roh-analysis.md), so F_ROH and the band can
+/// read low: the note must not call the long segments the signal.
+#[test]
+fn roh_flat_af_note_says_long_runs_can_be_split() {
+    let d = Sample::new("report-roh-flat-af-split", "S");
+    put_masked_roh(&d);
+    let roh = fs::read_to_string(d.path(ROH)).unwrap();
+    d.put(
+        ROH,
+        format!("# AF used: 0.4 at every site (--AF-dflt 0.4)\n{roh}"),
+    );
+    with_reports(&d, |txt, html| {
+        for report in [txt, html] {
+            has(
+                report,
+                &[
+                    "can also split a long run into short ones",
+                    "F_ROH and the relationship band can read low",
+                    "does not rule out related parents",
+                ],
+            );
+            assert!(!report.contains("the long segments are the signal"));
+        }
+    });
+}
+
 #[test]
 fn roh_reports_distinguish_an_upd_hint_from_a_relationship_band() {
     let d = Sample::new("report-roh-upd", "S");

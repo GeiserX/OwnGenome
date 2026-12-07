@@ -166,7 +166,7 @@ The flag's `note` describes long chromosome-focused ROH and suggests investigati
 
 ## Important Notes
 - The script auto-detects chip data (no FORMAT/PL tag) and adds `-G30` for genotype-only mode
-- With the panel, bcftools roh uses gnomAD frequencies at the panel's sites only (see [Allele frequencies](#allele-frequencies)); without it, `--AF-dflt 0.4` gives every site an AF of 0.4, whatever the record's `INFO/AC` and `INFO/AN` say. That inflates the short segments; the long segments are the signal.
+- With the panel, bcftools roh uses gnomAD frequencies at the panel's sites only (see [Allele frequencies](#allele-frequencies)); without it, `--AF-dflt 0.4` gives every site an AF of 0.4, whatever the record's `INFO/AC` and `INFO/AN` say. That inflates the short segments, and it can split a real long run into short ones, so F_ROH and the relationship band can read low (see [the HG00096 run](#independent-check-of-the-hg00096-run)).
 - The centromere and heterochromatin bands (above) are taken out of every count; the step and the reports do it, so there is nothing to subtract by hand
 - Long runs concentrated on one chromosome may indicate uniparental disomy; the reports flag a chromosome whose segments of 5 Mb or more add up to at least 20 Mb and to more than half of the length of all such autosomal segments (above). The flag requires sites on all 22 autosomes. Check copy number and acquired LOH, and confirm with the parents' genotypes. A methylation test assesses an imprinting defect
 - ROH within known disease gene regions warrants checking for homozygous pathogenic variants
