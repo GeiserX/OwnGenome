@@ -334,6 +334,12 @@ pub struct Blocks {
     pub stretches: Vec<Vec<f64>>,
     /// The single-copy part of the sex chromosome.
     pub sex: Vec<f64>,
+    /// The 200 kb stretches the sex chromosome's blocks lie in.
+    pub sex_stretches: std::collections::BTreeSet<i128>,
+    /// Windows of chr1-22, and those with reads.
+    pub auto_windows: (u64, u64),
+    /// Windows of the sex chromosome's single-copy part, and those with reads.
+    pub sex_windows: (u64, u64),
 }
 
 /// The current block while the windows stream by.
@@ -353,6 +359,8 @@ impl Blocks {
         let m = median(open.depths.iter().copied());
         if open.is_sex {
             self.sex.push(m);
+            self.sex_stretches
+                .insert((open.block * BLOCK).div_euclid(STRETCH));
             return;
         }
         self.auto.push(m);
@@ -407,9 +415,16 @@ pub fn depth_blocks(path: &str, sex: Sex) -> Result<Blocks, ReadError> {
             continue;
         };
         let dp = float(d)?;
+        let counts = if is_sex {
+            &mut blocks.sex_windows
+        } else {
+            &mut blocks.auto_windows
+        };
+        counts.0 += 1;
         if dp <= 0.0 {
             continue;
         }
+        counts.1 += 1;
         if !dp.is_finite() {
             return Err(ReadError::value(format!(
                 "line {n}: a depth of {}, not a finite number",
@@ -457,11 +472,34 @@ pub struct Depth {
     pub high: f64,
 }
 
+/// Why there is no estimate when the sex chromosome's single-copy part is
+/// in the windows but has almost no reads while the autosomes are read
+/// across them (a whole genome, not a slice): `None` otherwise. Depth alone
+/// cannot tell a near-complete loss in the blood from no such chromosome in
+/// the sample or its reads left out of the BAM, so nothing is estimated.
+fn no_reads_on_sex(b: &Blocks, sex: Sex) -> Option<String> {
+    let ((at, ar), (st, sr)) = (b.auto_windows, b.sex_windows);
+    let whole = at > 0 && ar * 5 >= at * 4;
+    let empty = st >= 200 && sr * 10 <= st;
+    (whole && empty).then(|| {
+        let c = sex.chrom();
+        format!(
+            "chr{c}'s single-copy part has almost no reads ({sr} of its {st} windows) while \
+             chr1-22 are read across the genome: a near-complete loss of chr{c} in the blood \
+             cells, no chr{c} in the sample, or its reads left out of the BAM; depth cannot tell \
+             these apart, so no loss is estimated"
+        )
+    })
+}
+
 /// The depth estimate, or why there is none.
 pub fn depth_estimate(path: &str, sex: Sex) -> Result<Result<Depth, String>, ReadError> {
     let b = depth_blocks(path, sex)?;
     let (auto, sx) = (&b.auto, &b.sex);
     if auto.len() < MIN_BLOCKS || sx.len() < MIN_BLOCKS {
+        if let Some(why) = no_reads_on_sex(&b, sex) {
+            return Ok(Err(why));
+        }
         return Ok(Err(format!(
             "too few 10 kb blocks with reads: {} on chr{}'s single-copy part and {} on chr1-22 \
              (each needs {MIN_BLOCKS}; a targeted or sliced BAM may have none)",
@@ -470,6 +508,26 @@ pub fn depth_estimate(path: &str, sex: Sex) -> Result<Result<Depth, String>, Rea
             auto.len()
         )));
     }
+    // chrY's single-copy part is ten pieces over 24 Mb, and a slice of it
+    // reads local dosage, not the chromosome's. (chrX's estimate also has
+    // the allele fractions, and the test fixtures hold one slice of it.)
+    if sex.chrom() == "Y" && b.sex_stretches.len() < MIN_STRETCHES {
+        return Ok(Err(format!(
+            "the {} 10 kb blocks with reads on chr{}'s single-copy part lie in {} stretches of \
+             200 kb (needs {MIN_STRETCHES}): a slice of the chromosome cannot stand for all of it \
+             (a targeted or sliced BAM)",
+            sx.len(),
+            sex.chrom(),
+            b.sex_stretches.len()
+        )));
+    }
+    Ok(depth_from_blocks(&b, sex))
+}
+
+/// The estimate from blocks that passed the checks on how many there are
+/// and how far the sex chromosome's spread, or why there is none.
+pub(crate) fn depth_from_blocks(b: &Blocks, sex: Sex) -> Result<Depth, String> {
+    let (auto, sx) = (&b.auto, &b.sex);
     let (ma, sea) = median_se(auto);
     let (ms, ses) = median_se(sx);
     let levels: Vec<f64> = b
@@ -479,11 +537,11 @@ pub fn depth_estimate(path: &str, sex: Sex) -> Result<Result<Depth, String>, Rea
         .map(|v| median(v.iter().copied()) / ma)
         .collect();
     if levels.len() < MIN_STRETCHES {
-        return Ok(Err(format!(
+        return Err(format!(
             "{} stretches of 200 kb with {MIN_BLOCKS} or more blocks on chr1-22 \
              (needs {MIN_STRETCHES} to measure how depth drifts along the genome)",
             levels.len()
-        )));
+        ));
     }
     let mid = median(levels.iter().copied());
     let drift = 1.4826 * median(levels.iter().map(|x| (x - mid).abs()));
@@ -500,13 +558,13 @@ pub fn depth_estimate(path: &str, sex: Sex) -> Result<Result<Depth, String>, Rea
     };
     let f = sex.copies() * (1.0 - r / sex.expected());
     let se_f = sex.copies() * se_r / sex.expected();
-    Ok(Ok(Depth {
+    Ok(Depth {
         ratio: r,
         blocks: sx.len(),
         loss: f,
         low: f - Z95 * se_f,
         high: f + Z95 * se_f,
-    }))
+    })
 }
 
 /// `num / den` correctly rounded, as Python's int true division gives it.
