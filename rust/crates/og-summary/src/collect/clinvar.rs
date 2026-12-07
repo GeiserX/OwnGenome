@@ -304,7 +304,15 @@ impl Hit {
             HashMap::new()
         };
         let dp = digits(fmt.get("DP").copied());
-        let gq = digits(fmt.get("GQ").copied());
+        // A fractional GQ (FreeBayes writes GQ as a Float) keeps its whole
+        // part: the floor is a whole number, so `12.5 < 20` exactly when
+        // `12 < 20`, and the call is judged as `og clinvar hits` judges it.
+        let gq = digits(fmt.get("GQ").copied()).or_else(|| {
+            fmt.get("GQ")
+                .filter(|v| og_clinvar::text::is_quality(v.as_bytes()))
+                .and_then(|v| v.split('.').next())
+                .and_then(|whole| crate::int(whole).ok())
+        });
         let array = array || r[7].split(';').any(|item| item == ARRAY_ROW);
         let call_evidence = unverified_call(array, gq.is_some(), dp.is_some());
         let pos = text::pos(r)?;
@@ -1134,6 +1142,30 @@ mod tests {
         let bare = conditions(&info_map("CLNDN=Medullary_thyroid_carcinoma")).unwrap();
         assert_eq!(bare[0].name, "Medullary thyroid carcinoma");
         assert!(bare[0].ids.is_empty());
+    }
+
+    /// FreeBayes writes GQ as a Float: a GQ of 12.5 under the default floor
+    /// of 30 is a low-confidence call, not a call judged on depth alone.
+    #[test]
+    fn a_fractional_gq_is_judged_against_the_floor() {
+        let rec = |gq: &str| -> Vec<String> {
+            format!(
+                "chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1;CLNSIG=Pathogenic;\
+                 CLNREVSTAT=reviewed_by_expert_panel\tGT:GQ:DP\t0/1:{gq}:35"
+            )
+            .split('\t')
+            .map(str::to_owned)
+            .collect()
+        };
+        let weak = Hit::parse(&rec("12.5"), Floor::default()).unwrap();
+        assert_eq!(weak.gq, Some(12));
+        assert!(weak.low_confidence);
+        assert_eq!(weak.call_evidence, None);
+        let edge = Hit::parse(&rec("29.9"), Floor::default()).unwrap();
+        assert!(edge.low_confidence);
+        let strong = Hit::parse(&rec("35.0"), Floor::default()).unwrap();
+        assert_eq!(strong.gq, Some(35));
+        assert!(!strong.low_confidence);
     }
 
     #[test]

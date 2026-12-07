@@ -18,8 +18,8 @@
 //! part lacks a value the VCF measures (a `##FORMAT` line defines it as a
 //! whole number, `Type=Integer`, or the other part has it while no line
 //! defines it). A metric defined with another type, such as FreeBayes's
-//! `Type=Float` GQ, is never read as 0: a part without a whole number there
-//! leaves it off the combined record. So a combined allele of weak or unmeasured parts is a
+//! `Type=Float` GQ, is never read as 0: a part without a value there leaves
+//! it off the combined record, and a fractional GQ such as `12.5` is a value. So a combined allele of weak or unmeasured parts is a
 //! low-confidence call to `og clinvar hits` and the reports, and leaves the
 //! headline count as any low-confidence call does.
 //!

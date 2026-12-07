@@ -8,14 +8,15 @@
 //!   GENEINFO symbols, comma-joined (`.` when none); SIGNIFICANCE and
 //!   REVIEW_STATUS are CLNSIG and CLNREVSTAT with `_` as spaces (`.` when
 //!   absent); COMBINED_ALLELE from [`combined_note`].
-//! - DP and GQ are FORMAT/DP and FORMAT/GQ when they are whole numbers,
-//!   else `.`; LOW_CONFIDENCE is `yes` for array probes, when both metrics
+//! - DP and GQ are FORMAT/DP and FORMAT/GQ when they are whole numbers
+//!   (GQ also with a fraction, the `Type=Float` GQ FreeBayes writes), else
+//!   `.`; LOW_CONFIDENCE is `yes` for array probes, when both metrics
 //!   are absent, or when either is below the call floor
 //!   (`##PGP_CALL_FLOOR=GQ=..,DP=..`, GQ 30 and DP 10 without the line).
 
 use std::io::{self, BufRead, Write};
 
-use crate::text::{is_digits, nth, split};
+use crate::text::{is_digits, is_quality, nth, split};
 use crate::{CallFloor, ReviewStatus, array_source, combined_note, unverified_call, zygosity};
 
 /// `_` as spaces, or `.` for an empty value.
@@ -67,7 +68,7 @@ fn row_with_source(line: &[u8], floor: &CallFloor, array: bool, show_evidence: b
         let v = nth(&sample, i + 1);
         if k == b"DP" && is_digits(v) {
             dp = v;
-        } else if k == b"GQ" && is_digits(v) {
+        } else if k == b"GQ" && is_quality(v) {
             gq = v;
         }
     }
@@ -197,6 +198,16 @@ chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1\tGT:GQ:DP\t0/1:60:35\n";
             assert_eq!(columns.len(), 14);
             assert_eq!(&columns[12..], &["yes", expected]);
         }
+    }
+
+    /// FreeBayes writes GQ as a Float. A fractional GQ is compared with the
+    /// floor like a whole one, so a weak call with good depth stays low.
+    #[test]
+    fn a_fractional_gq_is_judged_against_the_floor() {
+        let row = "chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1\tGT:GQ:DP\t0/1:";
+        assert!(r(&format!("{row}2.5:30")).ends_with("\t30\t2.5\tyes"));
+        assert!(r(&format!("{row}29.9:30")).ends_with("\t30\t29.9\tyes"));
+        assert!(r(&format!("{row}35.0:30")).ends_with("\t30\t35.0\tno"));
     }
 
     #[test]

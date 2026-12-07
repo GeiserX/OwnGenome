@@ -26,6 +26,25 @@ pub fn is_digits(s: &[u8]) -> bool {
     !s.is_empty() && s.iter().all(u8::is_ascii_digit)
 }
 
+/// True for a genotype quality as the readers take it: digits with an
+/// optional fraction (`35`, `12.5`, the `Type=Float` GQ FreeBayes writes),
+/// never a sign, an exponent, `nan` or `inf`.
+pub fn is_quality(s: &[u8]) -> bool {
+    match s.iter().position(|&c| c == b'.') {
+        Some(i) => is_digits(&s[..i]) && is_digits(&s[i + 1..]),
+        None => is_digits(s),
+    }
+}
+
+/// Compares two qualities ([`is_quality`]) by the numbers they write.
+pub fn cmp_quality(a: &[u8], b: &[u8]) -> Ordering {
+    if is_digits(a) && is_digits(b) {
+        return cmp_digits(a, b);
+    }
+    let n = |s: &[u8]| number(s).unwrap_or(0.0);
+    n(a).partial_cmp(&n(b)).unwrap_or(Ordering::Equal)
+}
+
 /// Compares two strings of digits by the numbers they write (leading zeros
 /// do not count; an empty string is 0).
 pub fn cmp_digits(a: &[u8], b: &[u8]) -> Ordering {
