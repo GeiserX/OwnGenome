@@ -305,14 +305,8 @@ impl Hit {
         };
         let dp = digits(fmt.get("DP").copied());
         // A fractional GQ (FreeBayes writes GQ as a Float) keeps its whole
-        // part: the floor is a whole number, so `12.5 < 20` exactly when
-        // `12 < 20`, and the call is judged as `og clinvar hits` judges it.
-        let gq = digits(fmt.get("GQ").copied()).or_else(|| {
-            fmt.get("GQ")
-                .filter(|v| og_clinvar::text::is_quality(v.as_bytes()))
-                .and_then(|v| v.split('.').next())
-                .and_then(|whole| crate::int(whole).ok())
-        });
+        // part ([`text::gq`]).
+        let gq = text::gq(fmt.get("GQ").copied());
         let array = array || r[7].split(';').any(|item| item == ARRAY_ROW);
         let call_evidence = unverified_call(array, gq.is_some(), dp.is_some());
         let pos = text::pos(r)?;
@@ -1163,6 +1157,10 @@ mod tests {
         assert_eq!(weak.call_evidence, None);
         let edge = Hit::parse(&rec("29.9"), Floor::default()).unwrap();
         assert!(edge.low_confidence);
+        // bcftools may re-encode 0.000025 as 2.5e-05.
+        let tiny = Hit::parse(&rec("2.5e-05"), Floor::default()).unwrap();
+        assert_eq!(tiny.gq, Some(0));
+        assert!(tiny.low_confidence);
         let strong = Hit::parse(&rec("35.0"), Floor::default()).unwrap();
         assert_eq!(strong.gq, Some(35));
         assert!(!strong.low_confidence);

@@ -412,7 +412,8 @@ mod tests {
     #[test]
     fn a_fractional_gq_is_judged_against_the_floor() {
         let real = REAL[6].trim_end().replacen("22\t", "chr22\t", 1);
-        for (gq, low) in [("2.5", "yes"), ("35.0", "no")] {
+        // bcftools may re-encode 0.000025 as 2.5e-05: a GQ, and a weak one.
+        for (gq, low) in [("2.5", "yes"), ("2.5e-05", "yes"), ("35.0", "no")] {
             let line = format!("{real}\tGT:GQ:DP\t0/1:{gq}:30");
             let got = String::from_utf8(row(line.as_bytes(), &CallFloor::default())).unwrap();
             assert!(

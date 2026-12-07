@@ -208,6 +208,8 @@ chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1\tGT:GQ:DP\t0/1:60:35\n";
         assert!(r(&format!("{row}2.5:30")).ends_with("\t30\t2.5\tyes"));
         assert!(r(&format!("{row}29.9:30")).ends_with("\t30\t29.9\tyes"));
         assert!(r(&format!("{row}35.0:30")).ends_with("\t30\t35.0\tno"));
+        // bcftools may re-encode 0.000025 as 2.5e-05: still a weak GQ.
+        assert!(r(&format!("{row}2.5e-05:30")).ends_with("\t30\t2.5e-05\tyes"));
     }
 
     #[test]

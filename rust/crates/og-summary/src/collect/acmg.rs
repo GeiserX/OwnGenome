@@ -231,7 +231,8 @@ pub fn call_check(
     Option<String>,
 ) {
     let f = format_map(fmt, sample);
-    let gq = digits(f.get("GQ").copied());
+    // A fractional GQ is judged too ([`text::gq`]), as in the ClinVar hits.
+    let gq = text::gq(f.get("GQ").copied());
     let dp = digits(f.get("DP").copied());
     let ad = f.get("AD").copied().unwrap_or("");
     let mut why = Vec::new();
@@ -1871,6 +1872,22 @@ mod tests {
         let prefixed = call_check("GT:GQ:DP:AD", "/0|1:60:30:29,1", &floor);
         assert!(ordinary.0);
         assert_eq!(ordinary, prefixed);
+    }
+
+    /// A HIGH-impact candidate with a weak decimal GQ (FreeBayes writes GQ
+    /// as a Float) fails the call floor even with good depth and balanced
+    /// reads.
+    #[test]
+    fn a_fractional_gq_is_judged_against_the_floor() {
+        let f = ClinicalFloor::default();
+        for gq in ["12.5", "2.5e-05", "29.9"] {
+            let (weak, why, ..) = call_check("GT:GQ:DP:AD", &format!("0/1:{gq}:30:15,15"), &f);
+            assert!(weak, "{gq}");
+            assert!(why.iter().any(|w| w.starts_with("GQ ")), "{gq}: {why:?}");
+        }
+        let (weak, _, gq, ..) = call_check("GT:GQ:DP:AD", "0/1:35.5:30:15,15", &f);
+        assert!(!weak);
+        assert_eq!(gq, Some(35));
     }
 
     #[test]
