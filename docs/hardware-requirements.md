@@ -6,7 +6,7 @@ Everything you need to know about disk space, RAM, CPU, and runtime before start
 
 - **1 sample:** 500 GB free disk from a BAM, about 700 GB from FASTQ ([disk](#total-disk-requirements)), 16 GB RAM ([RAM](#ram-requirements)), 4+ CPU cores
 - **2 samples:** 1 TB free disk, 32 GB RAM, 8+ CPU cores (recommended)
-- **First-time setup downloads:** ~73 GB for the default run, ~248 GB with the optional annotation databases ([table](#shared-reference-data-one-time))
+- **First-time setup:** ~80 GB to download for the default run, ~255 GB with the optional annotation databases ([table](#shared-reference-data-one-time)). It writes about 160 GB into `GENOME_DIR` (data plus the raw downloads it keeps) and about 65 GB of Docker images, and `validate-setup.sh` then wants 200 GB still free: about 425 GB free before a first setup ([minimum](#total-disk-requirements))
 - **Time per sample:** a default `run-all.sh` from FASTQ took about 20-21 h on a 16-thread server, measured on 30-40x genomes; on 8 CPUs plan for more than a day (not measured). DeepVariant is most of it: 8 h 50 min to 13 h 30 min ([runtime](#runtime-per-step))
 - **GRIDSS (step 4b, opt-in):** needs a 32 GB container on its own, so 32 GB of RAM or more
 
@@ -41,7 +41,7 @@ A run from FASTQ needs more space than a run from a BAM. Until you delete `<samp
 
 ### Shared Reference Data (One-Time)
 
-One row per download, in GB as `wget` and `du -h` count them (1 GB = 2^30 bytes); the download sizes were read from each server on 2026-10-02 (the two step 17 rows on 2026-10-03). Each total is the sum of the rows above it; the `setup.sh` line is the sum of the rows it names. [Reference setup](00-reference-setup.md) has the commands, under a heading per database with the same size.
+One row per download, in GB as `wget` and `du -h` count them (1 GB = 2^30 bytes); the download sizes were read from each server on 2026-10-02 (the two step 17 rows on 2026-10-03). The Docker images were measured on 2026-12-07: the download is the sum of the distinct linux/amd64 layers of the 41 images `versions.env` pins, read from each registry, and the disk size is what `docker system df` reported after a default `setup.sh` on a fresh Ubuntu 24.04 server (64.66 GB, which counts 1 GB = 10^9 bytes, so about 60 GB here). Each total is the sum of the rows above it; the `setup.sh` line is the sum of the rows it names. [Reference setup](00-reference-setup.md) has the commands, under a heading per database with the same size.
 
 **Default run** (`setup.sh` downloads all these rows. `--no-clinical-data` skips both VEP caches and the PCGR bundle):
 
@@ -53,11 +53,11 @@ One row per download, in GB as `wget` and `du -h` count them (1 GB = 2^30 bytes)
 | VEP cache, release 116 | ~26 GB | ~30 GB | step 13 |
 | PCGR/CPSR ref data bundle (20260620) | ~7 GB | ~7 GB | step 17 |
 | VEP cache, release 115 | ~24 GB | ~28 GB | step 17 (CPSR's own VEP) |
-| Docker images | ~10-15 GB | ~10-15 GB | every step |
-| **Total, default run** | **~73-78 GB** | **~98-103 GB** | |
-| With `--no-clinical-data` (first three rows + Docker images) | ~16-21 GB | ~33-38 GB | |
+| Docker images (41, where Docker keeps its data) | ~17 GB | ~60 GB | every step |
+| **Total, default run** | **~80 GB** | **~148 GB** | |
+| With `--no-clinical-data` (first three rows + Docker images) | ~23 GB | ~83 GB | |
 
-While a VEP cache installs, the tarball and the unpacked tree are on disk together (`install_vep_cache` in `scripts/lib/common.sh`; the tarball then stays in the downloads folder): 56 GB peak for release 116 and 52 GB for release 115. The bundle needs 15 GB peak. Setup adds a 5 GB margin to each check and warns when it skips an item. The three clinical downloads add about 57 GB to transfer and 65 GB on disk. Allow 1 to 3 hours. To retry only these downloads, run `./scripts/setup.sh --clinical-data "$GENOME_DIR"`.
+While a VEP cache installs, the tarball and the unpacked tree are on disk together (`install_vep_cache` in `scripts/lib/common.sh`; the tarball then stays in the downloads folder): 56 GB peak for release 116 and 52 GB for release 115. The bundle needs 15 GB peak. Setup adds a 5 GB margin to each check and warns when it skips an item. The three clinical downloads add about 57 GB to transfer and 65 GB on disk. How long they take depends on one public server: both VEP caches (about 50 GB) come from `ftp.ensembl.org`, and its speed varies a lot by location. Allow from about an hour to two days or more; one cloud server got about 300 kB/s on the VEP 116 cache, which is more than a day for that file alone. An interrupted download is kept and resumes when setup runs again. To finish everything else first, run `./scripts/setup.sh --no-clinical-data "$GENOME_DIR"`; later, `./scripts/setup.sh --clinical-data "$GENOME_DIR"` installs or retries only these downloads.
 
 **Optional** (only for the step named):
 
@@ -94,18 +94,20 @@ The REVEL authors make the scores freely available for non-commercial use. The [
 
 | Scenario | Download Size |
 |---|---|
-| Default run | ~73-78 GB |
-| Default run + annotation databases | ~248-253 GB |
+| Default run | ~80 GB |
+| Default run + annotation databases | ~255 GB |
 
 Setup keeps the raw downloads in the downloads folder ([The downloads folder](00-reference-setup.md#the-downloads-folder)), so they stay on disk after the install: about 69 GB for a plain setup and about 344 GB for `--everything`. `bin/og setup plan` prints the figure for your options and the free disk. `setup.sh --no-keep-downloads` deletes each one once it is installed, and `bin/og setup prune` deletes them later.
 
 ### Total Disk Requirements
 
+Setup, `validate-setup.sh` and this table use the same numbers. `validate-setup.sh` checks the free space on the disk that holds `GENOME_DIR` and on Nextflow's work directory: under 200 GB it fails (on a resume of an earlier run it only warns), and under 500 GB it warns. That 200 GB is what must still be free after setup. A first default setup writes about 90 GB of data and about 70 GB of raw downloads it keeps into `GENOME_DIR`, and about 65 GB of Docker images as `docker system df` counts them (on the same disk when Docker keeps its data there). So a first setup that should pass `validate-setup.sh` needs about 425 GB free when it starts; `setup.sh` warns when it sees less. `--no-keep-downloads` saves the 70 GB, and data already installed counts toward the total.
+
 | Scenario | Minimum Free Space |
 |---|---|
-| 1 sample, core steps only (2-3-6-7) with the step scripts | 200 GB |
+| Free space `validate-setup.sh` requires after setup (1 sample, core steps only, 2-3-6-7, with the step scripts) | 200 GB |
 | 1 sample from a BAM, full pipeline | 500 GB |
-| 1 sample from FASTQ with `run-all.sh`, until `<sample>/nextflow/work` is deleted | 700 GB (the estimated peak above plus ~100 GB of default reference data is ~560 GB; the rest is room for the sort's temporary files, not measured) |
+| 1 sample from FASTQ with `run-all.sh`, until `<sample>/nextflow/work` is deleted | 700 GB (the estimated peak above plus ~150 GB of default reference data and images is ~610 GB; the rest is room for the sort's temporary files, not measured) |
 | 2 samples, full pipeline, `work/` deleted after each FASTQ run | 1 TB |
 | 2 samples + keeping intermediates | 1.5 TB |
 
@@ -372,7 +374,7 @@ Nextflow starts a task only when its CPUs and memory fit in what is left of the 
 
 ### One-Time Downloads
 
-About 73 GB for a default run and 248 GB with the annotation databases; the [table above](#shared-reference-data-one-time) has every download. The VEP caches come from slow servers, so use `wget -c` to resume.
+About 80 GB for a default run and 255 GB with the annotation databases; the [table above](#shared-reference-data-one-time) has every download. Both VEP caches come from one public server, `ftp.ensembl.org`, whose speed varies a lot by location. Setup resumes an interrupted download when it runs again; by hand, use `wget -c`.
 
 ### Ongoing Downloads
 
