@@ -153,7 +153,7 @@ impl fmt::Display for Why {
             Why::InsideDeletion => "inside a deletion or a longer allele",
             Why::RefMismatch => "reference base differs from the site table",
             Why::Filtered => "filtered call",
-            Why::WeakReference => "weak reference call (GQ below 20, or filtered)",
+            Why::WeakReference => "weak reference call (GQ below 20, zero depth, or filtered)",
             Why::Symbolic => "symbolic allele",
             Why::NoRecord => "no gVCF record",
             Why::ChrYFemale => "chrY site of a female sample",
@@ -482,14 +482,18 @@ impl Rec<'_> {
 
     /// Why a reference answer from this record is not confident: a FILTER
     /// other than PASS, `.` or DeepVariant's `RefCall` (its label for a
-    /// candidate it called reference), or a GQ below [`MIN_GQ`]. A GQ that
-    /// is missing or `.` stays readable (D10).
+    /// candidate it called reference), a GQ below [`MIN_GQ`], or an explicit
+    /// depth of 0 (`DP` at a site, `MIN_DP` over a reference block): no read
+    /// is behind it. A GQ or depth that is missing or `.` stays readable (D10).
     fn weak_reference(&self) -> bool {
         !matches!(self.filter, b"PASS" | b"." | b"RefCall")
             || self
                 .format(b"GQ")
                 .and_then(int)
                 .is_some_and(|gq| gq < MIN_GQ)
+            || [b"DP".as_slice(), b"MIN_DP"]
+                .into_iter()
+                .any(|k| self.format(k).and_then(int) == Some(0))
     }
 }
 
@@ -1788,7 +1792,33 @@ mod tests {
         for (id, g) in ids.zip(want) {
             assert_eq!(call(&calls, &id), g, "{id}");
         }
-        let row = "no_call: weak reference call (GQ below 20, or filtered)\t4";
+        let row = "no_call: weak reference call (GQ below 20, zero depth, or filtered)\t4";
+        assert!(tsv.lines().any(|l| l == row), "{row} in {tsv}");
+    }
+
+    #[test]
+    fn a_zero_depth_reference_call_is_no_genotype() {
+        // A reference answer with no reads behind it is no genotype, whatever
+        // its GQ says or when it has none: explicit DP 0 at a site, or
+        // MIN_DP 0 on a reference block. Depth above 0 stays readable, and a
+        // variant call keeps its bases at DP 0.
+        let body = [
+            "chr20\t90\t.\tA\t<*>\t0\t.\tEND=120\tGT:GQ:MIN_DP\t0/0:30:0",
+            "chr20\t150\t.\tC\t<*>\t0\t.\tEND=155\tGT:MIN_DP\t0/0:0",
+            "chr20\t160\t.\tG\t<*>\t0\t.\tEND=165\tGT:GQ:MIN_DP\t0/0:30:4",
+            "chr20\t170\t.\tT\tC,<*>\t30\tPASS\t.\tGT:GQ:DP\t0/0:30:0",
+            "chr20\t180\t.\tA\tT,<*>\t30\tPASS\t.\tGT:DP\t0/0:0",
+            "chr20\t200\t.\tC\tT,<*>\t30\tPASS\t.\tGT:GQ:DP\t0/0:30:12",
+            "chr20\t212\t.\tG\tA,<*>\t30\tPASS\t.\tGT:GQ:DP\t0/1:30:0",
+        ];
+        let text = format!("{HEAD}\tS\n{}\n", body.join("\n"));
+        let (calls, tsv) = run_text("zero-depth", &text, "S").expect("export");
+        let ids = (101..=107).map(|n| format!("rs{n}"));
+        let want = ["--", "--", "GG", "--", "--", "CC", "AG"];
+        for (id, g) in ids.zip(want) {
+            assert_eq!(call(&calls, &id), g, "{id}");
+        }
+        let row = "no_call: weak reference call (GQ below 20, zero depth, or filtered)\t4";
         assert!(tsv.lines().any(|l| l == row), "{row} in {tsv}");
     }
 
