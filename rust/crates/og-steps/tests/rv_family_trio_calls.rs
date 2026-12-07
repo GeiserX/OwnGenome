@@ -13,6 +13,8 @@
 //!    that parent.
 //! 3. Parental reads: a parent called 0/0 with reads on the new allele (a
 //!    mosaic parent) keeps a de novo candidate out of `pass`.
+//! 4. No inherited allele: a child with two copies and no inherited allele
+//!    (1/1 from two 0/0 parents) is named in the report; a son's X is not.
 
 use std::collections::HashMap;
 use std::fs;
@@ -609,4 +611,73 @@ fn a_parents_reads_on_the_new_allele_keep_it_out_of_pass() {
         vec![("1/2".to_owned(), "low".to_owned())],
         "two reads on the new ALT of a 1/2 in the mother: not pass"
     );
+}
+
+// ---- 4. no inherited allele at a site with two copies ----------------------
+
+#[test]
+fn a_homozygous_new_allele_is_named_in_the_report() {
+    let d = scratch("hom-alt");
+    let m = members(&d, "female");
+    let vcf = joint_vcf(
+        &d,
+        &[
+            // 1/1 from two 0/0 parents
+            (
+                "chr2",
+                7_000_000,
+                "A",
+                "G",
+                ["1/1:0,30:30:99", GOOD_REF, GOOD_REF],
+            ),
+            // two new alleles
+            (
+                "chr2",
+                7_000_100,
+                "C",
+                "A,T",
+                ["1/2:0,15,15:30:99", GOOD_REF, GOOD_REF],
+            ),
+            // one new allele beside an inherited one
+            (
+                "chr2",
+                7_000_200,
+                "A",
+                "G",
+                ["0/1:15,15:30:99", GOOD_REF, GOOD_REF],
+            ),
+        ],
+    );
+    let out = report(&d, &m, &vcf, None);
+    for p in [7_000_000, 7_000_100, 7_000_200] {
+        assert_eq!(de_novo_at(&out, "chr2", p)[0].1, "pass", "chr2:{p}");
+    }
+    let md = fs::read_to_string(out.join("family_report.md")).unwrap();
+    assert!(
+        md.contains(
+            "2 of these 3 are at a site where kid has two copies and neither copy is inherited \
+             (for example 1/1 from two 0/0 parents). One new mutation changes one copy, so a \
+             missed call in a parent, a deletion in a parent, uniparental disomy or a sample \
+             mix-up is more likely there."
+        ),
+        "{md}"
+    );
+
+    // a son's X outside the PARs has one copy, even when called 1/1
+    let d = scratch("hom-alt-son-x");
+    let m = members(&d, "male");
+    let vcf = joint_vcf(
+        &d,
+        &[(
+            "chrX",
+            20_000_000,
+            "A",
+            "T",
+            ["1/1:0,30:30:99", "./.:.:.:.", GOOD_REF],
+        )],
+    );
+    let out = report(&d, &m, &vcf, None);
+    assert_eq!(de_novo_at(&out, "chrX", 20_000_000)[0].1, "pass");
+    let md = fs::read_to_string(out.join("family_report.md")).unwrap();
+    assert!(!md.contains("neither copy is inherited"), "{md}");
 }

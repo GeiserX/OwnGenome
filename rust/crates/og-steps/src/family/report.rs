@@ -272,6 +272,10 @@ struct Child {
     mcol: usize,
     n: Counts,
     de_novo: Vec<Vec<String>>,
+    /// `pass` de novo candidates at a site where the child has two copies
+    /// and carries no inherited allele (1/1 from two 0/0 parents, or two
+    /// new alleles): more than one new mutation would be needed
+    de_novo_none_inherited: usize,
     /// compound heterozygote candidates: genes, variant, origin, and the
     /// VCF line it came from (the two ALTs of one 1/2 call share it)
     cands: Vec<(Genes, String, Option<&'static str>, u64)>,
@@ -512,6 +516,13 @@ impl Pass<'_> {
                 .collect();
             if !novel.is_empty() {
                 let row = de_novo_row(ch, cols, format, gi, &novel, &cset, need, calls, path)?;
+                if need.father
+                    && need.mother
+                    && cset.iter().all(|a| novel.contains(a))
+                    && row.last().is_some_and(|q| q == "pass")
+                {
+                    ch.de_novo_none_inherited += 1;
+                }
                 ch.de_novo.push(row);
             }
         }
@@ -715,6 +726,7 @@ pub fn run(a: &Args) -> Result<()> {
             mcol: 0,
             n: Counts::default(),
             de_novo: Vec::new(),
+            de_novo_none_inherited: 0,
             cands: Vec::new(),
             blocks: HashMap::new(),
             phased_hets: 0,
@@ -1034,6 +1046,16 @@ fn markdown(
                 .iter()
                 .filter(|r| r.last().is_some_and(|q| q == "pass"))
                 .count();
+            let none_inherited = match ch.de_novo_none_inherited {
+                0 => String::new(),
+                n => format!(
+                    " {n} of these {good} are at a site where {} has two copies and neither copy \
+                     is inherited (for example 1/1 from two 0/0 parents). One new mutation changes \
+                     one copy, so a missed call in a parent, a deletion in a parent, uniparental \
+                     disomy or a sample mix-up is more likely there.",
+                    ch.name
+                ),
+            };
             l.extend([
                 String::new(),
                 format!(
@@ -1041,7 +1063,7 @@ fn markdown(
                      depth >= {MIN_DP} in the child and in each parent who passes the site on (on a son's X \
                      outside the pseudoautosomal regions the mother, on his Y the father), fewer than \
                      {PARENT_ALT_READS} reads and under {}% of the reads on the new allele in each such \
-                     parent and, for a heterozygous call, an allele balance of {} to {} (`de_novo.tsv`). \
+                     parent and, for a heterozygous call, an allele balance of {} to {} (`de_novo.tsv`).{none_inherited} \
                      Most candidates of a genome are genotype errors; a candidate that matters needs \
                      confirming by another method.",
                     ch.de_novo.len(),

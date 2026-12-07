@@ -85,7 +85,7 @@ It reads the `family.vcf.gz` and `pedigree.tsv` the earlier run left in `$GENOME
    - in each such parent, fewer than 2 reads and under 5% of the reads on the new allele (the parent's `AD`; a parent with no `AD` is not checked). A parent called homozygous reference with reads on the new allele can be mosaic for it;
    - when the child is heterozygous, 25% to 75% of the child's reads on the new allele.
 
-   Most candidates of a whole genome are genotype errors: confirm one that matters by another method.
+   A child with two copies at the site and no inherited allele (1/1 from two 0/0 parents, or two new alleles) can still be `pass`, but `family_report.md` counts these candidates: one new mutation changes one copy, so a missed call in a parent, a deletion in a parent, uniparental disomy or a sample mix-up is more likely. Most candidates of a whole genome are genotype errors: confirm one that matters by another method.
 
    When step 23 (the clinical filter) ran for a child, every pair of its candidate variants the child carries heterozygous in one gene is listed in `compound_het.tsv`. A call with two different ALTs (`1/2`, as GLnexus writes a site with two ALTs) is heterozygous too: each of its ALTs that is a candidate counts on its own. Its two ALTs sit on different copies, so they are a pair in trans even when the parents do not tell which came from whom. The pairs are `in trans` when one came from each parent (both copies of the gene are hit), `in cis` when both came from one parent, `unknown` when the genotypes do not tell.
 

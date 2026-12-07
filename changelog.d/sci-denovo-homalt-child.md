@@ -1,0 +1,1 @@
+- `family_report.md` now counts the `pass` de novo candidates where the child has two copies and no inherited allele (1/1 from two 0/0 parents, or two new alleles), and says that one new mutation cannot make them: a missed call in a parent, a deletion in a parent, uniparental disomy or a sample mix-up is more likely.
