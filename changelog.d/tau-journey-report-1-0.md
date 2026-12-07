@@ -1,0 +1,1 @@
+- The user journeys page now reports the 2026-12-07 walk of v1.0.0, including the MCP server, and no longer shows up in the docs site search.
