@@ -1,0 +1,1 @@
+- Correct the results guide, which said every Y-STR count in the reports is on FamilyTreeDNA's scale: only the 24 markers with a published counting rule are, and the other called markers stay on the reference's scale.
