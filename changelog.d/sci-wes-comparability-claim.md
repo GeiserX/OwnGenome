@@ -1,0 +1,1 @@
+- The WES guide no longer says an exome finds the same coding variants as a genome; it says capture is uneven and a negative holds only where step 16b shows the gene was covered, and names ACMG SF v3.3.
