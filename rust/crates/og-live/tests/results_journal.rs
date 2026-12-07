@@ -25,7 +25,7 @@ const JOURNAL: &str = r#"{"sample":"JOURNAL","sections":{
          "stars":2,"inheritance":"AR","genotype":"hom","clinical_assessment":{"version":4,"outcome":"hom","witness":["c.9C>T"]}}]}},
     "expansions":{"state":"ok","data":{"loci":[
         {"locus":"LOCUS1","repeat_count":"30/250","status":"pre_mutation,full_mutation",
-         "ci":"29-31/240-260","allele_sizing":"spanning/flanking"}]}},
+         "pathologic_min":"200","ci":"29-31/240-260","allele_sizing":"spanning/flanking"}]}},
     "cpic":{"state":"ok","data":{"genes":[
         {"gene":"GENEE","diplotype":"*2/*2","phenotype":"Poor Metabolizer","status":"non-normal"},
         {"gene":"GENEF","diplotype":"*1/*1","phenotype":"Normal Metabolizer","status":"normal"}]}},

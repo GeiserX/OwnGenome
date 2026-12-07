@@ -93,6 +93,29 @@ fn supported_expansions(locus: &Value) -> usize {
         .count()
 }
 
+/// Whether some called allele's 95% interval starts at or above the
+/// catalog's pathologic cutoff: the estimate alone, or an interval that
+/// reaches down into the normal range, does not establish an expansion.
+fn interval_reaches_cutoff(locus: &Value) -> bool {
+    let Ok(min) = string(locus, "pathologic_min").parse::<u64>() else {
+        return false;
+    };
+    let intervals: Vec<_> = string(locus, "ci").split('/').collect();
+    let sizing: Vec<_> = string(locus, "allele_sizing").split('/').collect();
+    intervals.iter().enumerate().any(|(i, ci)| {
+        let called = match sizing.as_slice() {
+            [one] => *one,
+            many => many.get(i).copied().unwrap_or(""),
+        };
+        called != "no_call"
+            && ci
+                .split('-')
+                .next()
+                .and_then(|n| n.parse::<u64>().ok())
+                .is_some_and(|n| n >= min)
+    })
+}
+
 pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
     let mut out = Adapter::default();
     match id {
@@ -624,9 +647,18 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             };
             let needs_second = recessive && expansion_count < 2;
             let note = repeats::clinical_text(l)?;
+            // Without a locus policy, Stranger's full-mutation grade acts
+            // only when an allele's interval clears the cutoff: a flanking,
+            // single-read or wide estimate leaves the size unresolved.
+            let unresolved = clinical.is_empty()
+                && note.is_none()
+                && full.is_some()
+                && !needs_second
+                && !interval_reaches_cutoff(l);
             let act = (clinical == "action"
                 || clinical.is_empty() && note.is_none() && full.is_some())
-                && !needs_second;
+                && !needs_second
+                && !unresolved;
             let next = if act {
                 "See a clinical geneticist."
             } else {
@@ -659,6 +691,15 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                     format!("{name} repeat evidence to review"),
                     format!(
                         "{name} has {count} estimated repeats. {result}. The associated recessive condition requires a disease-causing change on both copies."
+                    ),
+                )
+            } else if unresolved {
+                let ci = text_or(val(l, "ci"), "not given");
+                (
+                    format!("{name} repeat size not resolved"),
+                    format!(
+                        "{name} has {count} estimated repeats: Stranger reads it as \"{what}\", but no allele's 95% interval ({ci}) lies wholly above the cutoff of {}, so short reads do not establish the expansion. A targeted repeat test can settle the size. {next}",
+                        text(val(l, "pathologic_min"))
                     ),
                 )
             } else {
@@ -1272,6 +1313,28 @@ mod tests {
         let widget = shown.extra.get("widget").unwrap();
         assert!(get(&list(val(widget, "loci"))[0], "penetrance").is_none());
         let found = findings_of(&summary);
+        assert_eq!(found[0].title, "HTT repeat in the full-mutation range");
+    }
+
+    /// A full-mutation grade from a flanking-only estimate whose interval
+    /// reaches down into the normal range is not an Act finding.
+    #[test]
+    fn live_unresolved_full_mutation_size_is_review_not_act() {
+        let summary = parse(
+            r#""expansions": {"state": "ok", "data": {"records": 1, "stranger": true,
+                "loci": [{"locus": "HTT", "repeat_count": "17/42", "status": "full_mutation",
+                "normal_max": "26", "pathologic_min": "36", "ci": "17-17/25-60",
+                "sizing": "flanking_only", "allele_sizing": "sized/flanking_only",
+                "zone": ""}], "unsized": [], "intermediate": []}}"#,
+        );
+        let found = findings_of(&summary);
+        assert_eq!(found[0].level, Level::Review);
+        assert_eq!(found[0].title, "HTT repeat size not resolved");
+        assert!(found[0].text.contains("(17-17/25-60)"), "{}", found[0].text);
+
+        // The control: the same call with an interval above the cutoff acts.
+        let found = findings_of(&htt(FULL, ""));
+        assert_eq!(found[0].level, Level::Act);
         assert_eq!(found[0].title, "HTT repeat in the full-mutation range");
     }
 
