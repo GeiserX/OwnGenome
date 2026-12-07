@@ -109,7 +109,7 @@ Your genome data is sensitive personal information. This pipeline runs locally a
 
 ## Support this project
 
-**Disclosure.** The links below are affiliate links: if you buy or sign up through them, the maintainer earns a commission at no extra cost to you.
+**Disclosure.** The three links in the list below are affiliate links: if you buy or sign up through them, the maintainer earns a commission at no extra cost to you.
 
 - [Dante Labs](https://dantelabs.com?via=owngenome): 30X whole genome sequencing. The code `OWNGENOME` takes 10% off your first order.
 - [Hostinger VPS](https://www.hostinger.com/vps-hosting?REFERRALCODE=ZETQINFOOMAB): 20% off your first plan.

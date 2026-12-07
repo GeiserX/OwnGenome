@@ -1,1 +1,1 @@
-- The README and the vendor guide now carry affiliate links to the sequencing vendors, with a disclosure. A purchase through them funds the project at no extra cost to the buyer.
+- The vendor guide and the README now link to Dante Labs through its affiliate programme, with a disclosure, and the README gains a Support this project section with the project's other affiliate and sponsor links. A purchase through these links funds the project at no extra cost to the buyer.
