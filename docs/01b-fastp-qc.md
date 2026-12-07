@@ -106,7 +106,7 @@ fastp is I/O-bound, not CPU-bound. Threads beyond 8-16 provide minimal improveme
 Open `<sample>_fastp.html` in a browser to see:
 - **Before/after filtering summary** — total reads, bases, Q20/Q30 rates
 - **Quality score distribution** — per-base quality across read positions
-- **Base content** — A/T/G/C/N proportions (should be ~25% each, flat across positions)
+- **Base content** — A/T/G/C/N proportions. Human DNA is about 41% GC, so expect roughly 29-30% each of A and T and 20-21% each of G and C, broadly flat across positions after the first few bases. N (an unknown base) is reported apart and should stay near zero. These are rough expectations, not pass/fail cutoffs
 - **Adapter content** — fraction of reads with detected adapters
 - **Insert size distribution** — fragment length peak (typically 300-500bp for WGS)
 - **Duplication rate** — estimated from the first 1M reads
