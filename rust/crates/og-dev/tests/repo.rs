@@ -243,6 +243,62 @@ fn static_controls_are_refused() {
     }
 }
 
+/// The copy's file `rel` with the list from `start` to the first `end`
+/// after it replaced by `list`.
+fn set_list(d: &Path, rel: &str, start: &str, end: char, list: &str) {
+    let path = d.join(rel);
+    let src = fs::read_to_string(&path).unwrap();
+    let from = src.find(start).unwrap();
+    let to = from + src[from..].find(end).unwrap() + 1;
+    fs::write(&path, format!("{}{list}{}", &src[..from], &src[to..])).unwrap();
+}
+
+/// The static check has no floor on main.nf's known_tools or run-all.sh's
+/// SWITCHES: a missing list and an empty list are "found no", and a short
+/// list is read as it is, so each name it lacks is gone.
+#[test]
+fn static_check_reads_a_missing_empty_or_short_list() {
+    const TOOLS: (&str, &str, char) = ("main.nf", "def known_tools = [", ']');
+    const SWITCHES: (&str, &str, char) = ("scripts/run-all.sh", "SWITCHES=(", ')');
+    let no_tools = r"found no tools in main\.nf known_tools: the reader no longer matches the code";
+    let no_switches =
+        r"found no switchs in scripts/run-all\.sh SWITCHES: the reader no longer matches the code";
+    let cases = [
+        (TOOLS, "def tool_names = ['pharmcat']", no_tools, r"tool \S+ .* is gone"),
+        (TOOLS, "def known_tools = []", no_tools, r"tool \S+ .* is gone"),
+        (
+            TOOLS,
+            "def known_tools = ['pharmcat']",
+            r"BREAKING: the stable tool cpic \(contract line \d+\) is gone from main\.nf known_tools",
+            "found no tools",
+        ),
+        (SWITCHES, "SW=(GENOME_DIR)", no_switches, r"switch \S+ .* is gone"),
+        (SWITCHES, "SWITCHES=()", no_switches, r"switch \S+ .* is gone"),
+        (
+            SWITCHES,
+            "SWITCHES=(GENOME_DIR)",
+            r"BREAKING: the stable switch SKIP_TRIM \(contract line \d+\) is gone from scripts/run-all\.sh SWITCHES",
+            "found no switchs",
+        ),
+    ];
+    for ((rel, start, end), list, want, not) in cases {
+        let tmp = Tmp::new("lists");
+        let d = code_copy(&tmp);
+        set_list(&d, rel, start, end, list);
+        let (rc, out) = contract(&[
+            "--static",
+            "--repo",
+            &s(&d),
+            "--contract",
+            &s(&contract_path()),
+        ]);
+        assert!(
+            rc == 1 && has(&out, want) && !has(&out, not),
+            "{list}: rc={rc}, want {want:?}, not {not:?}: {out}"
+        );
+    }
+}
+
 /// Removes param `name` from every group of the copy's schema.
 fn drop_param(d: &Path, name: &str) {
     let path = d.join("nextflow_schema.json");

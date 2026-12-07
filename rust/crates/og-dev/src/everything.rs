@@ -28,6 +28,8 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 
+use crate::contract::lists::{self, Missing};
+
 const USAGE: &str = "usage: og dev everything-check [--repo DIR]\n";
 const LIST: &str = "assets/everything.tsv";
 const KINDS: [&str; 6] = ["tool", "switch", "setup", "input", "image", "excluded"];
@@ -102,17 +104,10 @@ fn read_rows(text: &str) -> Result<Vec<Row>, String> {
 
 /// The quoted words of `def known_tools = [ ... ]` in `main.nf`.
 fn known_tools(main_nf: &str) -> Result<BTreeSet<String>, String> {
-    let start = main_nf
-        .find("def known_tools = [")
-        .ok_or("main.nf: no `def known_tools = [`")?;
-    let rest = &main_nf[start + "def known_tools = [".len()..];
-    let end = rest.find(']').ok_or("main.nf: known_tools has no `]`")?;
-    let names: BTreeSet<String> = rest[..end]
-        .split('\'')
-        .skip(1)
-        .step_by(2)
-        .map(str::to_owned)
-        .collect();
+    let names = lists::known_tools(main_nf).map_err(|m| match m {
+        Missing::Start => "main.nf: no `def known_tools = [`",
+        Missing::End => "main.nf: known_tools has no `]`",
+    })?;
     if names.len() < 10 {
         return Err(format!(
             "main.nf: known_tools read as {} names: that is the list read wrong",
@@ -182,14 +177,10 @@ fn optional_params(config: &str) -> Result<BTreeSet<String>, String> {
 
 /// The words of `SWITCHES=( ... )` in `run-all.sh`.
 fn switches(run_all: &str) -> Result<BTreeSet<String>, String> {
-    let start = run_all
-        .find("SWITCHES=(")
-        .ok_or("scripts/run-all.sh: no `SWITCHES=(`")?;
-    let rest = &run_all[start + "SWITCHES=(".len()..];
-    let end = rest
-        .find(')')
-        .ok_or("scripts/run-all.sh: SWITCHES has no `)`")?;
-    let words: BTreeSet<String> = rest[..end].split_whitespace().map(str::to_owned).collect();
+    let words = lists::switches(run_all).map_err(|m| match m {
+        Missing::Start => "scripts/run-all.sh: no `SWITCHES=(`",
+        Missing::End => "scripts/run-all.sh: SWITCHES has no `)`",
+    })?;
     if words.len() < 10 {
         return Err(format!(
             "scripts/run-all.sh: SWITCHES read as {} names: that is the list read wrong",
@@ -638,6 +629,46 @@ mod tests {
         let d = copy("test-all");
         edit(&d, "conf/test_all.config", ",locityper", "");
         assert_fails(&d, "conf/test_all.config: tools lacks 'locityper'");
+    }
+
+    /// A list read wrong stops the check (exit 2) with its own reason: a
+    /// missing or unclosed list, and a list below ten names (empty too).
+    #[test]
+    fn a_list_read_wrong_is_an_error() {
+        let cases = [
+            ("main.nf", "def tools = ['vep']\n", "main.nf: no `def known_tools = [`"),
+            ("main.nf", "def known_tools = ['vep'\n", "main.nf: known_tools has no `]`"),
+            ("main.nf", "def known_tools = []\n", "main.nf: known_tools read as 0 names"),
+            (
+                "main.nf",
+                "def known_tools = ['vep', 'roh']\n",
+                "main.nf: known_tools read as 2 names",
+            ),
+            ("scripts/run-all.sh", "SW=(A)\n", "scripts/run-all.sh: no `SWITCHES=(`"),
+            (
+                "scripts/run-all.sh",
+                "SWITCHES=(A B\n",
+                "scripts/run-all.sh: SWITCHES has no `)`",
+            ),
+            (
+                "scripts/run-all.sh",
+                "SWITCHES=()\n",
+                "scripts/run-all.sh: SWITCHES read as 0 names",
+            ),
+            (
+                "scripts/run-all.sh",
+                "SWITCHES=(A B)\n",
+                "scripts/run-all.sh: SWITCHES read as 2 names",
+            ),
+        ];
+        for (i, (rel, text, want)) in cases.into_iter().enumerate() {
+            let d = copy(&format!("list-{i}"));
+            fs::write(d.join(rel), text).unwrap();
+            let (code, out) = run(&d);
+            let _ = fs::remove_dir_all(&d);
+            assert_eq!(code, 2, "{rel} {text:?}: {out}");
+            assert!(out.contains(want), "no {want:?} in:\n{out}");
+        }
     }
 
     #[test]
