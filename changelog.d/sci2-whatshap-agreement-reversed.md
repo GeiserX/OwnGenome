@@ -1,0 +1,1 @@
+- The family report's check of WhatsHap's phase against the genotype origin counts only the sites with the father's allele first, as WhatsHap writes a child phased by pedigree. Before, it took the better of the two orders in each phase block, so a phase with the parents swapped still read as 100% agreement.
