@@ -4,7 +4,8 @@
 # (the fixture's HLA genes hold many heterozygous variants).
 set -e
 printf 'HG002\tHG002\t0\t0\t0\t-9\n' > sample.ped
-slivar compound-hets --allow-non-trios --vcf /in/sample.vcf.gz --ped sample.ped > step31.vcf
+slivar compound-hets --allow-non-trios --skip intergenic_region,upstream_gene,downstream_gene \
+  --vcf /in/sample.vcf.gz --ped sample.ped > step31.vcf
 slivar expr --vcf /in/sample.vcf.gz --ped sample.ped --pass-only \
   --sample-expr 'comphet_side:sample.het' -o tagged.vcf
 slivar compound-hets --allow-non-trios --vcf tagged.vcf --ped sample.ped > comphet.vcf
