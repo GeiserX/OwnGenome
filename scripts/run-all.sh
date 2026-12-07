@@ -73,7 +73,7 @@ STALL_GRACE_SECONDS=${OWNGENOME_STALL_GRACE_SECONDS:-3600}
 # would lose every post. A URL that holds the token (http://host:port/<token>) is split here: the token goes to
 # OWNGENOME_LIVE_TOKEN, and OWNGENOME_LIVE_URL keeps http://host:port, the only form the recorded command, the output,
 # live.config and every curl argument hold. The value is never printed: it may hold the token.
-# The host and token patterns sit in variables, so the download URL check (scripts/ci/check-links.sh) does not read
+# The host and token patterns sit in variables, so the download URL check (og dev links) does not read
 # the pattern as a URL to fetch.
 LIVE_HOST='[A-Za-z0-9.:_-]+' LIVE_TOKEN_RE='[A-Za-z0-9_-]{43}'
 if [ -n "${OWNGENOME_LIVE_URL:-}" ]; then
