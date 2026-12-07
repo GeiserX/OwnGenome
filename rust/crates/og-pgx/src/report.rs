@@ -75,6 +75,24 @@ pub struct GeneCall {
     /// define an allele (see [`unread_positions`]). An allele defined there
     /// could not be called, so the call may hide it.
     pub unread: Vec<String>,
+    /// Said after the phenotype when PharmCAT's unphased call can hide a
+    /// result of another phenotype (see [`unphased_caveat`]).
+    pub phase_caveat: Option<&'static str>,
+}
+
+/// PharmCAT's TPMT `*1/*3A` from unphased calls: the same two variants on
+/// different copies are `*3B/*3C`, a poor metabolizer, and PharmCAT returns
+/// only the top-scoring `*1/*3A` (PharmCAT, allele matching of unphased
+/// data; CPIC thiopurine guideline, 2025 update, Tables 2 and 3).
+pub const TPMT_UNPHASED_CAVEAT: &str = "unphased: may be *3B and *3C on different copies, a Poor Metabolizer; ask for a phased test or TPMT activity before dosing";
+
+/// The caveat for a call PharmCAT made from unphased data whose variants,
+/// on different copies, give a result of another phenotype. Only TPMT
+/// `*1/*3A` for now.
+pub fn unphased_caveat(gene: &str, g: &Value, labels: &[String]) -> Option<&'static str> {
+    let unphased = matches!(field(g, "phased"), Some(Value::Bool(false)));
+    let one_3a = labels.len() == 1 && matches!(labels[0].as_str(), "*1/*3A" | "*3A/*1");
+    (gene == "TPMT" && unphased && one_3a).then_some(TPMT_UNPHASED_CAVEAT)
 }
 
 /// How many unread positions the phenotype's mark names before `and N more`.
@@ -94,6 +112,7 @@ impl GeneCall {
             note: None,
             scores: Vec::new(),
             unread: Vec::new(),
+            phase_caveat: None,
         }
     }
 
@@ -112,6 +131,9 @@ impl GeneCall {
                 names.push_str(&format!(" and {} more", self.unread.len() - UNREAD_SHOWN));
             }
             s.push_str(&format!(" [incomplete: positions not read: {names}]"));
+        }
+        if let Some(caveat) = self.phase_caveat {
+            s.push_str(&format!(" [{caveat}]"));
         }
         s
     }
@@ -511,14 +533,21 @@ fn build_gene_call(
     } else {
         Vec::new()
     };
+    let labels: Vec<String> = parsed.into_iter().map(|p| p.0).collect();
+    let phase_caveat = if called && !outside {
+        unphased_caveat(&name, g, &labels)
+    } else {
+        None
+    };
     Some(GeneCall {
         gene: name,
         outside,
         unread,
+        phase_caveat,
         diplotype: label,
         phenotype,
         called,
-        labels: parsed.into_iter().map(|p| p.0).collect(),
+        labels,
         phenotypes,
         note: None,
         scores: dips
@@ -668,6 +697,28 @@ mod tests {
         format!(
             r#"{{"sourceDiplotypes": [{{"allele1": {{"name": "{a1}"}}, "allele2": {{"name": "{a2}"}}, "label": "{a1}/{a2}", "phenotypes": ["{phen}"]}}]}}"#
         )
+    }
+
+    #[test]
+    fn an_unphased_tpmt_star1_star3a_says_it_may_be_a_poor_metabolizer() {
+        let tpmt = |phased: bool, a2: &str| {
+            let one = dip("*1", a2, "Intermediate Metabolizer");
+            let json = format!(
+                r#"{{"genes": {{"TPMT": {}, "phased": {phased}}}}}}}"#,
+                &one[..one.len() - 1]
+            );
+            calls(&json).remove(0)
+        };
+        let c = tpmt(false, "*3A");
+        assert_eq!(
+            c.shown(),
+            "Intermediate Metabolizer [unphased: may be *3B and *3C on different copies, a Poor Metabolizer; ask for a phased test or TPMT activity before dosing]"
+        );
+        assert_eq!(c.status(), Status::NonNormal);
+        // Phased, the two variants are on one copy: *1/*3A stands.
+        assert_eq!(tpmt(true, "*3A").shown(), "Intermediate Metabolizer");
+        // *3C is one variant: no other pair hides behind it.
+        assert_eq!(tpmt(false, "*3C").shown(), "Intermediate Metabolizer");
     }
 
     #[test]

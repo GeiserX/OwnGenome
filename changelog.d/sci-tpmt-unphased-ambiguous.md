@@ -1,0 +1,1 @@
+- Step 27 now marks a TPMT `*1/*3A` called from unphased data: the same variants on different copies are `*3B/*3C`, a poor metabolizer.

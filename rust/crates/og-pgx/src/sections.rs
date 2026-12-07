@@ -939,6 +939,7 @@ mod tests {
             note: None,
             scores: Vec::new(),
             unread: Vec::new(),
+            phase_caveat: None,
         };
         let mut pypgx = HashMap::new();
         pypgx.insert(
@@ -971,6 +972,7 @@ mod tests {
             note: None,
             scores: Vec::new(),
             unread: Vec::new(),
+            phase_caveat: None,
         }];
         let rows = vec![ConsensusRow {
             gene: "CYP2D6".to_owned(),
