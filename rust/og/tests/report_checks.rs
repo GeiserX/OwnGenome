@@ -879,13 +879,14 @@ fn prs_table_reads_pgsc_calc_and_the_reports_show_sex_specific_scores() {
         let (_, tx, ht) = render(&dd);
         if tag == "f" {
             assert!(
-                tx.contains("PGS000662  not applicable to the declared sex (male-specific score)")
-                    && ht.contains(
-                        "<td>not applicable to the declared sex (male-specific score)</td>"
-                    )
+                tx.contains(
+                    "PGS000662  percentile withheld for the declared sex (reported for male samples only)"
+                ) && ht.contains(
+                    "<td>percentile withheld for the declared sex (reported for male samples only)</td>"
+                )
                     && !tx.contains("percentile 94.4")
                     && !ht.contains("<td>94.4 (EUR)</td>"),
-                "4c: declared female: both reports print not applicable, no percentile:\n{tx}"
+                "4c: declared female: both reports withhold the percentile:\n{tx}"
             );
         } else {
             assert!(

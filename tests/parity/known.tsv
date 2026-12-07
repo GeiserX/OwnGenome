@@ -793,3 +793,6 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+report-render	a-prs-sex	a-prs-sex.txt	A score of the other sex reads "percentile withheld for the declared sex", not "not applicable": the score can have published evaluations in that sex.
+report-render	a-prs-sex	a-prs-sex.html	A score of the other sex reads "percentile withheld for the declared sex", not "not applicable": the score can have published evaluations in that sex.
+report-charts	a-prs-sex	a-prs-sex_charts.json	A score of the other sex reads "percentile withheld for the declared sex", not "not applicable": the score can have published evaluations in that sex.

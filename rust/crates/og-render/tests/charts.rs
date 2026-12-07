@@ -786,14 +786,16 @@ fn frozen() -> Vec<(&'static str, Value)> {
 
 /// The FNV-1a of the charts JSON `bin/report_charts.py` wrote at commit
 /// 65095e97 for each frozen summary (render_report.py --charts-json). A
-/// deliberate change to a chart changes its vector: say so in the PR.
+/// deliberate change to a chart changes its vector: say so in the PR. Five
+/// changed when a score of the other sex read "percentile withheld for the
+/// declared sex" in place of "not applicable to the declared sex".
 const ORACLE: [(&str, u64); 6] = [
-    ("fixture", 0x0fb8_e455_9f1d_5688),
-    ("no-hit", 0x97e4_dae4_149c_3c39),
+    ("fixture", 0xba08_b4dc_3cd6_b63c),
+    ("no-hit", 0x706a_b46f_eac9_d5f5),
     ("no-panel", 0xd855_b5d4_785b_2c3a),
-    ("no-sites", 0xa570_9eae_3ca9_1850),
-    ("sv-mca", 0x003a_8f9c_2441_ba65),
-    ("edge", 0xca4a_fec8_1f14_13d8),
+    ("no-sites", 0xcb5a_03f4_1553_6bc4),
+    ("sv-mca", 0xba76_f973_f349_0aa1),
+    ("edge", 0xf4d5_0506_c2a5_2fcc),
 ];
 
 #[test]

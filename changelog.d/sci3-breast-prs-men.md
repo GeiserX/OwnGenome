@@ -1,0 +1,1 @@
+- A man's report no longer calls the breast-cancer score (PGS000004) "not applicable": it says the percentile is withheld for the declared sex, and docs/25-prs.md says the score was evaluated for male breast cancer. The `Sex_Check` value and the withheld percentile are unchanged.

@@ -8,8 +8,11 @@
 //! scoring files `og prs format` wrote give each score's total, label, chrX
 //! rows, sex, strand-ambiguous rows and PGS Catalog evaluations.
 //!
-//! - A score for the other sex keeps its sum and loses its percentile: a
-//!   percentile for an organ the person does not have reads as a risk.
+//! - A score for the other sex keeps its sum and loses its percentile: the
+//!   report gives a percentile only for the sex the score's reference
+//!   evaluation was made in. This is the report's scope, not a claim that
+//!   the score says nothing for the other sex (PGS000004 has published
+//!   evaluations in male breast cancer).
 //! - The effect is shown only for the group the sample was placed in, and
 //!   only when the score was evaluated there.
 //! - With a panel, chrX rows the panel run did not match are reported as

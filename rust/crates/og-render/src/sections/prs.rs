@@ -19,7 +19,7 @@ use crate::{html, text};
 const PATH: &str = "sections.prs.data";
 const ROW: &str = "sections.prs.data.scores[]";
 
-/// What a score of the other sex says in place of a percentile.
+/// The Sex_Check of a score whose percentile is withheld for the declared sex.
 pub const NOT_APPLICABLE: &str = "not applicable to the declared sex";
 
 /// Part of the line under the scores, so not a caveat of its own.
@@ -72,7 +72,11 @@ fn scores(d: &Value) -> Result<Vec<Value>, Malformed> {
 pub fn percentile(r: &Value) -> Result<String, Malformed> {
     if other_sex(r)? {
         let sex = py_or(on(r, "applies_to")?, "sex")?;
-        return Ok(format!("{NOT_APPLICABLE} ({sex}-specific score)"));
+        // Withheld, not "does not apply": PGS000004 has published evaluations
+        // in male breast cancer (PGS Catalog PPM001945).
+        return Ok(format!(
+            "percentile withheld for the declared sex (reported for {sex} samples only)"
+        ));
     }
     match on(r, "percentile")? {
         Some(p) => Ok(format!(
@@ -166,7 +170,7 @@ fn sex_note(rs: &[Value]) -> Result<String, Malformed> {
     }
     Ok(format!(
         " No sex was declared, so these sex-specific scores are shown for any sex: {}. Give the \
-         sex to mark a score of the other sex not applicable (docs/25-prs.md).",
+         sex to withhold the percentile of a score for the other sex (docs/25-prs.md).",
         named.join(", ")
     ))
 }

@@ -1562,6 +1562,21 @@ fn prs_effect_is_withheld_when_a_score_does_not_apply_to_the_declared_sex() {
 }
 
 #[test]
+fn prs_score_of_the_other_sex_reads_withheld_not_inapplicable() {
+    // PGS000004 has published evaluations in male breast cancer, so a man's
+    // report must say the percentile is withheld, never that the score does
+    // not apply to him.
+    use og_render::sections::prs::percentile;
+    let score = loads(r#"{"pgs_id":"PGS000004","applies_to":"female","percentile":"NA","group":"EUR","sex_check":"not applicable to the declared sex"}"#).unwrap();
+    let cell = percentile(&score).unwrap();
+    assert!(!cell.contains("not applicable"), "{cell}");
+    assert_eq!(
+        cell,
+        "percentile withheld for the declared sex (reported for female samples only)"
+    );
+}
+
+#[test]
 fn both_reports_name_cnvpytor_filters_and_counts() {
     let d = Sample::new("report-cnvpytor", "S");
     put_cnv_calls(&d);
