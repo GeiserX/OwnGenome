@@ -39,9 +39,7 @@ Each allele is present, absent or not assessable from the read depth over it. A 
 - A, AZF regions: not applicable (no Y chromosome)
 - B, del(GJB6-D13S1830): **absent** (read depth, step 35: 2 of 2 copies)
 - B, CFTRdele2,3: **absent** (read depth, step 35: 2 of 2 copies); CNVpytor (step 18) calls a deletion here
-- B, HBB exon 3 deletion: **present** (read depth, step 35: 1 of 2 copies)
-- B, HBB 619 bp deletion: **present** (read depth, step 35: 1 of 2 copies)
-- B, Sicilian (delta-beta)0 deletion: **present** (read depth, step 35: 1 of 2 copies); CNVpytor (step 18) calls no deletion here
+- B, HBB deletion signal: **present** (read depth, step 35: HBB exon 3 deletion row, 1 of 2 copies; HBB 619 bp deletion row, 1 of 2 copies; Sicilian (delta-beta)0 deletion row, 1 of 2 copies; these rows overlap, so read depth does not say which deletion this is or whether there is more than one); Sicilian (delta-beta)0 deletion: CNVpytor (step 18) calls no deletion here
 - B, AZFa deletion: **absent** (read depth, step 35: 1 of 1 copies)
 - B, AZFb deletion: **absent** (read depth, step 35: 1 of 1 copies)
 - B, AZFc deletion (DAZ copies; gr/gr and b2/b3 leave two of four): **present** (read depth, step 35: 2 of 4 copies); CNVpytor (step 18) calls no deletion here
