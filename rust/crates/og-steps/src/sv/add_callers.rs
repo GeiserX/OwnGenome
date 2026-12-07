@@ -112,9 +112,9 @@ const STANDARD_INFO: [(&str, &str); 7] = [
 /// call counts when its e-value (`pytorP1`) is below [`MAX_EVAL`] and its
 /// share of MAPQ 0 reads (`pytorQ0`) below [`MAX_Q0`]. Step 22's
 /// `og sv survivor-prep --caller cnvpytor` applies the same two numbers.
-pub(crate) const MAX_EVAL: f64 = 0.01;
+pub const MAX_EVAL: f64 = 0.01;
 /// See [`MAX_EVAL`].
-pub(crate) const MAX_Q0: f64 = 0.5;
+pub const MAX_Q0: f64 = 0.5;
 
 /// The header line of INFO OVERLAPS, written when an added record has it.
 const OVERLAPS_INFO: &str = "##INFO=<ID=OVERLAPS,Number=.,Type=String,Description=\"The IDs of the calls that overlap this added Delly call by --min-overlap but do not reach where it reaches: it may span coding sequence they do not\">";
