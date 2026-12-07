@@ -318,9 +318,21 @@ pub mod apol1 {
                 ));
                 continue;
             }
+            // An explicit depth of 0 (FORMAT/DP, or a block's MIN_DP) holds
+            // no read: a reference record covers nothing, and a G2 call is
+            // not read. A missing depth stays readable.
+            let no_reads = ["DP", "MIN_DP"]
+                .iter()
+                .any(|k| field(k).parse::<f64>().is_ok_and(|v| v == 0.0));
+            if no_reads && !reference {
+                problems.push(format!("a call at {}:{pos} with no reads (depth 0)", r[0]));
+                continue;
+            }
             if reference {
-                covered.push((pos, end));
-                gqs.push(gq);
+                if !no_reads {
+                    covered.push((pos, end));
+                    gqs.push(gq);
+                }
                 continue;
             }
             let mut n = 0;
@@ -833,6 +845,45 @@ pub mod apol1 {
             // Two G2 copies at GQ 5 no longer read G2/G2 when G1 is not read.
             let weak = read_g2(&[gq(rec(POS, REF, ALT, "1/1", "."), "5")], false);
             assert_eq!(combine(".", "low_gq", &weak).0, ".");
+        }
+
+        /// A record with an explicit depth of 0 holds no read: a reference
+        /// block with MIN_DP 0 (or DP 0) covers nothing, even without a GQ,
+        /// and a G2 call at DP 0 is not read. A missing depth stays readable.
+        #[test]
+        fn zero_depth_records_over_the_span_are_not_read() {
+            let fmt = |mut r: Vec<String>, keys: &str, vals: &str| {
+                r[8] = keys.to_owned();
+                r[9] = vals.to_owned();
+                r
+            };
+            for (keys, vals) in [
+                ("GT:MIN_DP", "0/0:0"),
+                ("GT:GQ:MIN_DP", "0/0:.:0"),
+                ("GT:DP:GQ:MIN_DP", "0/0:0:50:0"),
+                ("GT:DP", "0/0:0"),
+            ] {
+                let g = read_g2(&[fmt(block(36_266_100), keys, vals)], true);
+                assert_eq!((g.status, g.copies), ("not_covered", None), "{vals}");
+            }
+            let g = read_g2(
+                &[fmt(rec(POS, REF, ALT, "1/1", "."), "GT:DP", "1/1:0")],
+                false,
+            );
+            assert_eq!((g.status, g.copies), ("not_read", None), "{g:?}");
+            assert!(g.text.contains("no reads"), "{g:?}");
+            // Controls: a covered block, and one with no depth field.
+            for (keys, vals) in [
+                ("GT:MIN_DP", "0/0:12"),
+                ("GT", "0/0"),
+                ("GT:MIN_DP", "0/0:."),
+            ] {
+                let g = read_g2(&[fmt(block(36_266_100), keys, vals)], true);
+                assert_eq!((g.status, g.copies), ("called", Some(0)), "{vals}");
+            }
+            // With one G1 copy, a zero-depth block leaves APOL1 unresolved.
+            let g = read_g2(&[fmt(block(36_266_100), "GT:MIN_DP", "0/0:0")], true);
+            assert_eq!(combine("G0/G1", "called", &g).0, ".");
         }
 
         #[test]
