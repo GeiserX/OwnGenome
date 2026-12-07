@@ -85,7 +85,7 @@ See [docs/interpreting-results.md](interpreting-results.md) for score thresholds
 ## Query Examples
 
 ```bash
-# Variants with CADD PHRED >= 20 (top 1% most deleterious)
+# Variants with CADD PHRED >= 20 (top 1% of predicted effects; a rank for review, not a classification)
 bcftools view -i 'INFO/CADD_PHRED>=20' ${SAMPLE}_annotated.vcf.gz | head
 
 # AlphaMissense likely pathogenic variants
