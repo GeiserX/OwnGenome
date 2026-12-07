@@ -959,6 +959,9 @@ fn region_rules(
 pub struct ConsensusSupport {
     names: Vec<String>,
     members: HashMap<MemberKey, Option<Rc<[String]>>>,
+    /// Each voter's call of the same event, from `FORMAT/CO`: its caller
+    /// and its start and end, `None` when `CO` cannot be read.
+    spans: HashMap<MemberKey, Option<Rc<[VoterSpan]>>>,
     /// Callers that voted in an event whose member ID cannot be read: a
     /// record of theirs that no key names may still be in an event.
     unnamed: HashSet<String>,
@@ -977,6 +980,21 @@ pub enum Membership<'a> {
     /// column of the consensus, its ID is a member of two events, or a vote
     /// of its caller carries no ID this can read.
     Unknown,
+}
+
+/// One voter of a consensus event: its caller, and the start and end of its
+/// own call as `FORMAT/CO` gives them (`None` when they cannot be read).
+pub type VoterSpan = (String, Option<(i64, i64)>);
+
+/// `CO` of a same-contig call, `CHROM_POS-CHROM_POS2`: its two positions.
+fn co_span(entry: &str, chrom: &str) -> Option<(i64, i64)> {
+    let rest = entry.strip_prefix(chrom)?.strip_prefix('_')?;
+    let (start, mate) = rest.split_once('-')?;
+    let (other, end) = mate.rsplit_once('_')?;
+    if other != chrom {
+        return None;
+    }
+    Some((start.parse().ok()?, end.parse().ok()?))
 }
 
 #[derive(Eq, Hash, PartialEq)]
@@ -1048,6 +1066,20 @@ impl ConsensusSupport {
             .filter(|&(_, &bit)| bit == b'1')
             .map(|(name, _)| name.clone())
             .collect();
+        let co_index = rest
+            .first()
+            .and_then(|format| format.split(':').position(|key| key == "CO"));
+        let spans: Rc<[VoterSpan]> = self
+            .names
+            .iter()
+            .zip(samples)
+            .zip(bits)
+            .filter(|&(_, &bit)| bit == b'1')
+            .map(|((name, sample), _)| {
+                let co = co_index.and_then(|i| sample.split(':').nth(i));
+                (name.clone(), co.and_then(|co| co_span(co, chrom)))
+            })
+            .collect();
         for ((caller, sample), &bit) in self.names.iter().zip(samples).zip(bits) {
             if bit != b'1' {
                 continue;
@@ -1059,6 +1091,10 @@ impl ConsensusSupport {
                         // A source ID in two events has no unique one.
                         .and_modify(|old| *old = None)
                         .or_insert_with(|| Some(Rc::clone(&callers)));
+                    self.spans
+                        .entry(MemberKey::new(chrom, kind, caller, id))
+                        .and_modify(|old| *old = None)
+                        .or_insert_with(|| Some(Rc::clone(&spans)));
                 }
                 _ => {
                     self.unnamed.insert(caller.clone());
@@ -1079,6 +1115,27 @@ impl ConsensusSupport {
             None if self.unnamed.contains(caller) => Membership::Unknown,
             None => Membership::NotMember,
         }
+    }
+
+    /// The voters' own calls of the event the source record `id` of
+    /// `caller` votes in; `None` unless [`Self::membership`] reads
+    /// [`Membership::Member`].
+    pub fn voter_spans(
+        &self,
+        chrom: &str,
+        kind: &str,
+        caller: &str,
+        id: &str,
+    ) -> Option<&[VoterSpan]> {
+        if !matches!(
+            self.membership(chrom, kind, caller, id),
+            Membership::Member(_)
+        ) {
+            return None;
+        }
+        self.spans
+            .get(&MemberKey::new(chrom, kind, caller, id))?
+            .as_deref()
     }
 }
 

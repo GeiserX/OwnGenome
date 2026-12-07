@@ -2148,6 +2148,9 @@
                "type": "string"
               }
              },
+             "support_note": {
+              "type": "string"
+             },
              "exon_edge": {
               "enum": [
                "yes",

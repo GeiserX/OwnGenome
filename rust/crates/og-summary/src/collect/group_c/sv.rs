@@ -163,13 +163,62 @@ pub fn cnvpytor_sex_filter(v: &mut Value, declared_sex: Option<&str>) {
 
 // --- step 05, AnnotSV class 4 and 5 ---------------------------------------------
 
-/// Support and callers from the SURVIVOR event containing the source call.
-/// A row in no event has its own caller alone. Both values are null when
-/// the membership is not known ([`Membership::Unknown`]) and without a
-/// consensus file.
-fn consensus_support(rows: &[DictRow], path: Option<&str>) -> Result<Vec<(Value, Value)>, String> {
+/// How many bases of a deletion or duplication another voter's call may
+/// leave out before its vote counts for the region only: an SV is 50 bp or
+/// more, and a coding exon is about that size or larger.
+const SUPPORT_SPAN_BP: i64 = 50;
+
+/// For a deletion or duplication in an event, which other voters' calls
+/// leave out `SUPPORT_SPAN_BP` or more of the row's span, and by how many
+/// bases. The 50% overlap rule of step 22 groups such calls, but they may
+/// not remove (or add) the same exons. `None` when every voter covers the
+/// row, or a voter's span is not known.
+fn support_note(row: &DictRow, consensus: &ConsensusSupport) -> Option<String> {
+    let cell = |key| row.get(key).flatten().unwrap_or_default();
+    let kind = cell("SV_type").to_ascii_uppercase();
+    let what = if kind == "DEL" {
+        "delete"
+    } else if kind.starts_with("DUP") {
+        "duplicate"
+    } else {
+        return None;
+    };
+    let (start, end) = (number(cell("SV_start"))?, number(cell("SV_end"))?);
+    let (start, end) = (start.min(end) as i64, start.max(end) as i64);
+    let own = cell("Caller");
+    let voters = consensus.voter_spans(cell("SV_chrom"), cell("SV_type"), own, cell("ID"))?;
+    let mut short = Vec::new();
+    for (caller, span) in voters.iter().filter(|(c, _)| c != own) {
+        let (a, b) = span.map(|(a, b)| (a.min(b), a.max(b)))?;
+        let left_out = ((a - start).max(0) + (end - b).max(0)).min(end - start);
+        if left_out >= SUPPORT_SPAN_BP {
+            short.push(format!(
+                "{caller}'s call leaves out {left_out} bp of this one"
+            ));
+        }
+    }
+    let they = if short.len() == 1 { "it" } else { "they" };
+    (!short.is_empty()).then(|| {
+        format!(
+            "support for the region only: {}, so {they} may not {what} the same exons",
+            short.join(", ")
+        )
+    })
+}
+
+/// Support and callers from the SURVIVOR event containing the source call,
+/// and [`support_note`]. A row in no event has its own caller alone. Support
+/// and callers are null when the membership is not known
+/// ([`Membership::Unknown`]) and without a consensus file.
+fn consensus_support(
+    rows: &[DictRow],
+    path: Option<&str>,
+) -> Result<Vec<(Value, Value, Option<String>)>, String> {
     let Some(path) = path.filter(|p| crate::is_file(p)) else {
-        return Ok(rows.iter().map(|_| (Value::Null, Value::Null)).collect());
+        return Ok(rows
+            .iter()
+            .map(|_| (Value::Null, Value::Null, None))
+            .collect());
     };
     let mut consensus = ConsensusSupport::default();
     for line in lines(path)? {
@@ -185,9 +234,13 @@ fn consensus_support(rows: &[DictRow], path: Option<&str>) -> Result<Vec<(Value,
                 cell("Caller"),
                 cell("ID"),
             ) {
-                Membership::Member(callers) => (count(callers.len()), s(&callers.join(","))),
-                Membership::NotMember => (int(1), s(&super::util::or(row, "Caller", "."))),
-                Membership::Unknown => (Value::Null, Value::Null),
+                Membership::Member(callers) => (
+                    count(callers.len()),
+                    s(&callers.join(",")),
+                    support_note(row, &consensus),
+                ),
+                Membership::NotMember => (int(1), s(&super::util::or(row, "Caller", ".")), None),
+                Membership::Unknown => (Value::Null, Value::Null, None),
             }
         })
         .collect())
@@ -303,7 +356,7 @@ pub fn annotsv(c: &Ctx<'_>) -> Out {
     let clinical_common_exact = evidence_column(CLINICAL_COMMON_EXACT);
     let mut keep = Vec::new();
     let mut moved = Vec::new();
-    for (r, (sp, callers)) in t.rows.iter().zip(support) {
+    for (r, (sp, callers, note)) in t.rows.iter().zip(support) {
         // A row cut short reads None there, as Python's DictReader gives it.
         let cell =
             |k: &str| -> Result<String, String> { Ok(at(r, k)?.unwrap_or("None").to_owned()) };
@@ -360,6 +413,11 @@ pub fn annotsv(c: &Ctx<'_>) -> Out {
             .set("common", Value::Bool(at(r, "Common")? == Some("yes")));
         let row = if let Some(projected) = projected_deletion(r) {
             row.set("projected_deletion", Value::Bool(projected))
+        } else {
+            row
+        };
+        let row = if let Some(note) = &note {
+            row.set("support_note", s(note))
         } else {
             row
         };
@@ -729,6 +787,65 @@ mod tests {
     }
 
     #[test]
+    fn support_from_a_call_that_leaves_out_part_of_the_row_is_for_the_region_only() {
+        use crate::collect::{Group, Input, collect};
+        use crate::testutil::Dir;
+
+        // Two 1 kb deletions offset by 400 bp share 600 bp: step 22 groups
+        // them (overlap >= half the longer call), but Delly's call leaves
+        // out the first 400 bp of Manta's, where an exon can lie. A Delly
+        // call within a few bases of Manta's is support for the same loss.
+        let dir = Dir::new("annotsv-support-region-only");
+        dir.put_gz(
+            "S/sv_merged/S_sv_consensus.vcf.gz",
+            concat!(
+                "##fileformat=VCFv4.2\n",
+                "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tmanta\tdelly\n",
+                "chr20\t1000\tE1\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=2000;SUPP=2;SUPP_VEC=11\tGT:TY:ID:CO\t0/1:DEL:OFFSET:chr20_1000-chr20_2000\t0/1:DEL:D1:chr20_1400-chr20_2400\n",
+                "chr20\t10000\tE2\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=11000;SUPP=2;SUPP_VEC=11\tGT:TY:ID:CO\t0/1:DEL:SAME:chr20_10000-chr20_11000\t0/1:DEL:D2:chr20_10010-chr20_10995\n",
+            ),
+        );
+        dir.put(
+            "S/annotsv/S_sv_class4_5_checked.tsv",
+            format!(
+                "{REPORT_HEADER}{}{}",
+                "OFFSET\t20\t1000\t2000\tDEL\t5\tmanta\tG1\tno\t\t\t\tno\t5\t\t\n",
+                "SAME\t20\t10000\t11000\tDEL\t5\tmanta\tG2\tno\t\t\t\tno\t5\t\t\n",
+            ),
+        );
+        let summary = collect(&Input {
+            sample: "S".into(),
+            sample_dir: dir.path("S"),
+            declared_sex: None,
+            assets: dir.path("assets"),
+            group: Group::C,
+            tables: dir.path("bin"),
+        })
+        .unwrap()
+        .to_json();
+        let section = report_field(report_field(&summary, "sections"), "annotsv");
+        let rows = report_rows(report_field(section, "data"), "rows");
+        let row = |sv: &str| {
+            rows.iter()
+                .find(|r| report_field(r, "sv") == &s(sv))
+                .unwrap_or_else(|| panic!("no row {sv}"))
+        };
+        let offset = row("20:1000-2000");
+        assert_eq!(report_field(offset, "support"), &int(2));
+        assert_eq!(
+            report_field(offset, "support_note"),
+            &s(
+                "support for the region only: delly's call leaves out 400 bp of this one, so it may not delete the same exons"
+            )
+        );
+        let Value::Object(same) = row("20:10000-11000") else {
+            panic!("a row is an object")
+        };
+        assert_eq!(same["support"], int(2));
+        assert!(!same.contains_key("support_note"), "{same:?}");
+    }
+
+    #[test]
     fn the_benign_match_reaches_the_summary_only_when_step_05_wrote_it() {
         use crate::collect::{Group, Input, collect};
         use crate::testutil::Dir;
@@ -974,9 +1091,9 @@ mod tests {
             ),
             (
                 &[
-                    (int(2), s("manta,delly")),
-                    (int(1), s("manta")),
-                    (Value::Null, Value::Null)
+                    (int(2), s("manta,delly"), None),
+                    (int(1), s("manta"), None),
+                    (Value::Null, Value::Null, None)
                 ][..],
                 Some(2),
                 Some(1),
