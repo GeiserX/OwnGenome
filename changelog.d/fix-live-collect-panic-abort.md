@@ -1,0 +1,1 @@
+- og live serve no longer stops when reading a sample's summary hits an internal error on the request thread: the page shows that summary as not read and the server keeps running, as it was meant to.
