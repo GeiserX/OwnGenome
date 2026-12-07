@@ -52,7 +52,7 @@ pub const PORTED: &[Ported] = &[
 
 /// setup.sh's URLs of the panels that versions.env does not hold; setup.sh
 /// keeps the same lines while it has its bash installers (tests/panels.rs
-/// compares them, and scripts/ci/check-links.sh asks setup.sh's).
+/// compares them, and `og dev links` asks setup.sh's).
 pub const HG19_TO_HG38_CHAIN_URL: &str =
     "https://hgdownload.soe.ucsc.edu/goldenPath/hg19/liftOver/hg19ToHg38.over.chain.gz";
 pub const ANCESTRY_FINE_META_URL: &str = "https://storage.googleapis.com/gcp-public-data--gnomad/release/3.1/secondary_analyses/hgdp_1kg_v2/metadata_and_qc/gnomad_meta_updated.tsv";

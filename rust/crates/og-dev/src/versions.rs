@@ -1,6 +1,6 @@
 //! `og dev versions check-run` and `og dev versions expand`: the version
 //! checks of `scripts/ci/gen-containers-config.sh --check-versions` and
-//! `scripts/ci/check-links.sh` that were Python.
+//! `og dev links` that were Python.
 //!
 //! ```text
 //! og dev versions check-run --config conf/containers.config FILE [PROCESS...]
