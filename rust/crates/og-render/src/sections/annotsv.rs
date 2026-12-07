@@ -38,7 +38,12 @@ pub fn support_text(x: &D<'_>, consensus: bool) -> Result<String, Malformed> {
     }
     let callers = x.at("support_callers")?.items()?;
     let names: Vec<&str> = callers.iter().map(D::string).collect::<Result<_, _>>()?;
-    Ok(format!("{} callers ({})", s.text()?, names.join(", ")))
+    let mut out = format!("{} callers ({})", s.text()?, names.join(", "));
+    // The callers' calls overlap by half or more but differ at an end.
+    if let Some(note) = x.opt("support_note")? {
+        out += &format!("; {}", note.string()?);
+    }
+    Ok(out)
 }
 
 /// The first three genes, and how many more.
