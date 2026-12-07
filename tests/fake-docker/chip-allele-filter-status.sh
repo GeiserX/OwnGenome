@@ -37,8 +37,9 @@ HOOK
 chmod +x "${CASE_WORK}/hook-chip"
 export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/hook-chip"
 
-# The query's columns after DP, in the step and in the module.
-QUERY_TAIL='\[%DP\][^%]*%INFO/AS_FilterStatus[^%]*%INFO/OG_SPLIT'
+# The query's columns after DP, in the step and in the module; -u lets a VCF
+# without the AS_FilterStatus header through to og chip report's fallback.
+QUERY_TAIL='bcftools query -u -f [^ ]*\[%DP\][^%]*%INFO/AS_FilterStatus[^%]*%INFO/OG_SPLIT'
 NUMBER_DOT='s/<ID=AS_FilterStatus,Number=A,/<ID=AS_FilterStatus,Number=\.,/'
 
 : > "$FAKE_DOCKER_LOG"
