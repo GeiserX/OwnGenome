@@ -119,7 +119,7 @@ graph LR
 | 8 | [HLA Typing](08-hla-typing.md) | T1K (+ OptiType with `HLA_QC=true`) | `T1K_IMAGE` (+ `OPTITYPE_IMAGE`) | Optional |
 | 9 | [STR Expansions](09-str-expansions.md) | ExpansionHunter | `EXPANSIONHUNTER_IMAGE` | Recommended |
 | 9b | [STR Annotation](09b-stranger.md) | Stranger (+ the RFC1 motif count) | `STRANGER_IMAGE` (+ `PYPGX_IMAGE` when Stranger flags RFC1) | If step 9 run |
-| 10 | [Telomere Length](10-telomere-analysis.md) | TelomereHunter | `TELOMEREHUNTER_IMAGE` | Optional |
+| 10 | [Relative Telomere Content](10-telomere-analysis.md) | TelomereHunter | `TELOMEREHUNTER_IMAGE` | Optional |
 | 11 | [ROH Analysis](11-roh-analysis.md) | bcftools roh | `BCFTOOLS_IMAGE` | Recommended |
 | 12 | [Mito Haplogroup](12-mito-haplogroup.md) | haplogrep3 + haplocheck | `HAPLOGREP3_IMAGE` + `HAPLOCHECK_IMAGE` | Optional (reads step 20's calls when they exist) |
 | 13 | [VEP Annotation](13-vep-annotation.md) | VEP | `VEP_IMAGE` | Recommended |
