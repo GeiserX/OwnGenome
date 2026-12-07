@@ -33,7 +33,15 @@ GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 . "$(dirname "$0")/lib/common.sh"
 validate_sample "$SAMPLE"
 SEX=$(sample_sex "${2:-}")
-PAR_BED="${PGP_ROOT}/assets/par_grch38.bed"
+# Clair3 v2.0.6 decides a site's ploidy (haploid_mode_decider in
+# preprocess/MergeVcf.py) by looking up the one-based VCF POS in a tree of
+# zero-based, half-open BED intervals, without the minus one that its own
+# is_position_in_bed applies. With assets/par_grch38.bed the last base of
+# each PAR would be called haploid and the base before each PAR diploid. Its
+# copy with every start and end one higher puts the PAR edges back where they
+# are. Drop it for assets/par_grch38.bed once a Clair3 release looks the
+# position up with is_position_in_bed.
+PAR_BED="${PGP_ROOT}/assets/par_grch38_clair3.bed"
 PLATFORM=${PLATFORM:?Set PLATFORM to ont or hifi}
 SAMPLE_DIR="${GENOME_DIR}/${SAMPLE}"
 ALIGN_DIR=${ALIGN_DIR:-aligned_longread}
@@ -86,14 +94,14 @@ echo "Model: ${MODEL_PATH}"
 # pseudoautosomal regions stay diploid.
 SEX_ARGS=()
 case "$SEX" in
-  male) SEX_ARGS=(--gender=male --par_regions_bed=/pgp/par_grch38.bed) ;;
+  male) SEX_ARGS=(--gender=male --par_regions_bed=/pgp/par_grch38_clair3.bed) ;;
   female) SEX_ARGS=(--gender=female) ;;
 esac
 
 echo "[1/1] Running Clair3 (this takes 2-4 hours for 30X long-read WGS)..."
 run_in \
   --cpus "${THREADS}" --memory 32g \
-  -v "${PAR_BED}:/pgp/par_grch38.bed:ro" \
+  -v "${PAR_BED}:/pgp/par_grch38_clair3.bed:ro" \
   "$CLAIR3_IMAGE" \
   /opt/bin/run_clair3.sh \
     --bam_fn="/genome/${SAMPLE}/${ALIGN_DIR}/${SAMPLE}_sorted.bam" \

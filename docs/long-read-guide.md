@@ -161,6 +161,8 @@ BASECALL_MODEL=dna_r10.4.1_e8.2_400bps_sup@v5.0.0 PLATFORM=ont ./scripts/02b-ali
 
 Choose Clair3 or DeepVariant. Set `SEX=male` for a known XY complement or `SEX=female` for a known XX complement. The male setting applies haploid handling outside GRCh38's pseudoautosomal regions on X and Y. These settings assume typical chromosome complements.
 
+For Clair3 the script passes `assets/par_grch38_clair3.bed`, the PAR BED with every start and end one higher. Clair3 v2.0.6 looks up each one-based VCF position in the zero-based BED without converting it, so the standard BED would call the last base of each PAR haploid and the base before each PAR diploid. The shifted copy puts the PAR edges where they are. It goes away once a Clair3 release converts the position.
+
 If the chromosome complement is unknown, set `SEX=""`. DeepVariant then uses diploid X and Y settings. Clair3 uses a sex declaration recorded for the sample by `run-all.sh` if available and otherwise uses diploid settings too. Treat non-PAR X and Y zygosity from a diploid default run as unresolved until you check chromosome copy number and rerun with the appropriate setting.
 
 #### Option A: Clair3 (recommended for long reads)
