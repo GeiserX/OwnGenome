@@ -111,7 +111,7 @@ while [ -n "$url" ] && [ "$url" != null ]; do   # the answer comes in pages; fol
 done
 ```
 
-Only additive scores are accepted (no `dosage_*_weight` columns, no `is_dominant` or `is_recessive` rows); step 25 stops on any other.
+Only additive scores are accepted (no `dosage_*_weight` columns; no `is_dominant`, `is_recessive`, `is_interaction`, `is_haplotype` or `is_diplotype` rows; no rows with an `inclusion_criteria`); step 25 stops on any other. The catalog gives interaction and haplotype terms no single GRCh38 position, so scoring the other rows alone would be a different model under the same id.
 
 ## What the Script Does Internally
 
