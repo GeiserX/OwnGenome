@@ -154,7 +154,7 @@ og live family svg "$GENOME_DIR/my_family" > pedigree.svg   # the same drawing, 
 
 ## Carrier Screening for Partners
 
-The most immediately useful multi-sample analysis: checking whether both partners carry pathogenic variants in the **same recessive gene**. If both are heterozygous carriers, each child has a 25% chance of inheriting two pathogenic copies; the chance is higher when a partner has two (see below).
+The most immediately useful multi-sample analysis: checking whether both partners carry pathogenic variants in the **same recessive gene**. If both carry a pathogenic or likely pathogenic variant for the same autosomal recessive condition and both are heterozygous carriers, each child has a 25% chance of inheriting two pathogenic copies; the chance is higher when a partner has two (see below).
 
 [Step 39](39-couple.md) does this for two partners of a pedigree: the recessive genes where both carry a change, counting ClinVar hits, Delly deletions of 50 bp or more over an exon (a long one only when read depth shows the loss, and none that matches a common deletion of AnnotSV's benign set), SMN1 copy loss and FMR1 and FXN expansions, the X-linked findings, and what the screen does not see. The cross-check below is the same comparison by hand, for ClinVar hits only.
 
@@ -168,7 +168,7 @@ PARTNER_B="sample_b"
 # Gene symbols of each partner's ClinVar hits (step 6 writes them with ClinVar's GENEINFO)
 for SAMPLE in $PARTNER_A $PARTNER_B; do
   docker run --rm -v "${GENOME_DIR}:/genome" "${BCFTOOLS_IMAGE}" \
-    bcftools query -f '%CHROM\t%POS\t%REF\t%ALT\t%INFO/GENEINFO\t%INFO/CLNSIG\t[%GT]\n' \
+    bcftools query -f '%CHROM\t%POS\t%REF\t%ALT\t%INFO/GENEINFO\t%INFO/CLNSIG\t%INFO/CLNDN\t[%GT]\n' \
       /genome/${SAMPLE}/clinvar/${SAMPLE}_clinvar_hits.vcf \
     > /tmp/${SAMPLE}_clinvar_genes.txt
 done
@@ -190,11 +190,11 @@ comm -12 /tmp/${PARTNER_A}_genes.txt /tmp/${PARTNER_B}_genes.txt
 
 **If both gene files have lines and the intersection is empty:** No shared recessive carrier risk was found among the small variants in ClinVar. This is the most common result. It does not cover copy-number carriers such as SMA (see below).
 
-**If genes appear in both lists:** Check whether:
-1. Both variants are in the **same gene** (not just nearby genes)
-2. Both are classified as **Pathogenic** or **Likely pathogenic** (not VUS)
-3. The gene follows **autosomal recessive** inheritance (check OMIM or ClinVar)
-4. Each partner's genotype, from the `GT` column. Both heterozygous (`0/1`, carriers): a 1 in 4 chance per pregnancy that a child inherits two pathogenic copies. A partner with two pathogenic copies, homozygous (`1/1`) or two different variants in the gene on different copies (in trans, which needs phasing or the partner's parents to confirm) and for the same condition, passes one on to every child: 1 in 2 with a carrier partner, every child with another such partner. That partner may also be affected. Do not set such a pair aside: it is the higher risk. Whether a child with two copies is affected, and how, depends on the condition's penetrance. See a genetic counsellor.
+**If genes appear in both lists:** Check each of these. The chances in point 4 apply only when points 1 to 3 hold for every variant they count, in both partners:
+1. Both partners' variants are in the **same gene** (not just nearby genes)
+2. Every variant counted, in each partner, is classified as **Pathogenic** or **Likely pathogenic** (not VUS) for the **same autosomal recessive condition** (ClinVar's condition, the `CLNDN` column). One gene can cause different conditions, some of them dominant; a shared gene name alone does not make a shared risk
+3. That condition follows **autosomal recessive** inheritance (check OMIM or ClinVar)
+4. Each partner's genotype, from the genotype (`GT`, a FORMAT field shown in the last column). Both heterozygous (carriers; for example `0/1`, or `0|1` when phased, or `0/2` for the second ALT allele of a record): a 1 in 4 chance per pregnancy that a child inherits two pathogenic copies. A partner with two pathogenic copies, homozygous (for example `1/1`) or two different variants in the gene on different copies (in trans, which needs phasing or the partner's parents to confirm), passes one on to every child: 1 in 2 with a carrier partner, every child with another such partner. That partner may also be affected. Do not set such a pair aside: it is the higher risk. Whether a child with two copies is affected, and how, depends on the condition's penetrance. See a genetic counsellor.
 
 ### Common Carrier Genes (Not Usually a Concern)
 
