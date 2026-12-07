@@ -1,0 +1,1 @@
+- A run with Paraphase (step 35b) no longer turns every homozygous, hemizygous or in-trans call of the genome into "result unclear". The open question about Paraphase's copy numbers now applies only to the regions Paraphase reads, and a run that selected Paraphase but skipped step 35b (no PacBio HiFi BAM) adds none.
