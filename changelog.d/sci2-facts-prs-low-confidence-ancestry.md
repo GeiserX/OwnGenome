@@ -1,0 +1,1 @@
+- The OwnHealth export (`og facts`) now gives a polygenic score low confidence when the match to its reference group is low confidence (pgsc_calc's flag, or a genetic ancestry between two groups), and says so in the basis and the limitations, as the reports already warn. Before, such a percentile could be exported at medium with no caveat.
