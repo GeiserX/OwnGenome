@@ -211,23 +211,11 @@ fn read_coverage(path: &str) -> Result<IndexMap<String, Cov>, Error> {
     Ok(rows)
 }
 
-/// chr1 to chr22, with or without the prefix.
-fn autosome(name: &str) -> bool {
-    let n = name.strip_prefix("chr").unwrap_or(name);
-    let b = n.as_bytes();
-    match b {
-        [d] => (b'1'..=b'9').contains(d),
-        [b'1', d] => d.is_ascii_digit(),
-        [b'2', d] => (b'0'..=b'2').contains(d),
-        _ => false,
-    }
-}
-
 /// Mean depth over chr1 to chr22's bases with at least one read.
 fn human_depth(cov: &IndexMap<String, Cov>) -> Option<f64> {
     let (mut total, mut covered) = (0.0f64, 0.0f64);
     for (name, r) in cov {
-        if autosome(name) && r.covbases > 0 {
+        if crate::autosome(name) && r.covbases > 0 {
             total += r.meandepth * r.length as f64;
             covered += r.covbases as f64;
         }
@@ -889,7 +877,6 @@ mod tests {
         assert_eq!(short_title("Some genomes"), "Some genomes");
         assert_eq!(short_name("NC_001664.4", "x"), "HHV-6A");
         assert_eq!(short_name("NC_1", ", complete genome"), "NC_1");
-        assert!(autosome("chr22") && autosome("7") && !autosome("chr23") && !autosome("chr0"));
     }
 
     #[test]

@@ -165,6 +165,17 @@ pub(crate) fn float(s: &str) -> Option<f64> {
     pycompat::num::parse_float(s).ok()
 }
 
+/// chr1 to chr22, with or without the prefix.
+pub(crate) fn autosome(name: &str) -> bool {
+    let n = name.strip_prefix("chr").unwrap_or(name);
+    match n.as_bytes() {
+        [d] => (b'1'..=b'9').contains(d),
+        [b'1', d] => d.is_ascii_digit(),
+        [b'2', d] => (b'0'..=b'2').contains(d),
+        _ => false,
+    }
+}
+
 /// What a tool's run gave: its stdout text, or the message and exit code it
 /// stops with.
 pub(crate) type Outcome = Result<String, (Error, u8)>;
@@ -225,6 +236,18 @@ pub(crate) fn unknown_verb(area: &str, verbs: &str, verb: Option<&str>, err: &mu
         }
     }
     2
+}
+
+#[cfg(test)]
+mod tests {
+    use super::autosome;
+
+    #[test]
+    fn autosomes_are_chr1_to_chr22_with_or_without_the_prefix() {
+        assert!(autosome("chr22") && autosome("1") && autosome("7") && autosome("chr10"));
+        assert!(!autosome("chr23") && !autosome("chrX") && !autosome("chr0"));
+        assert!(!autosome("chr01") && !autosome("chrchr1") && !autosome(""));
+    }
 }
 
 #[cfg(test)]
