@@ -19,11 +19,15 @@
 #         cnps.bed (the panel's common germline CNVs) is MoChA's --cnp list
 #         MOCHA_PHASED_VCF=<file inside GENOME_DIR>: a VCF already phased (GT
 #         with '|'), read instead of the sample's; no Beagle run, no panel
-#         needed (without the folder's cnps.bed MoChA runs with no --cnp list)
+#         needed (without the folder's cnps.bed MoChA runs with no --cnp list).
+#         Its FORMAT/PS is read: phase in more than one read-backed block on a
+#         chromosome makes the sample not assessed, as MoChA needs phase along
+#         the whole chromosome (a population panel or a trio gives it)
 # Output: mosaic/<sample>_mocha.tsv          one row per MoChA call, reported or not and why
 #         mosaic/<sample>_mocha_summary.tsv  status, depth, heterozygous sites, the floor
 #         mosaic/<sample>_mocha_calls_raw.tsv, _mocha_stats.tsv  MoChA's own tables
-#         mosaic/<sample>_mocha_sites.tsv     per chromosome: span, sites, hets, phased hets
+#         mosaic/<sample>_mocha_sites.tsv     per chromosome: span, sites, hets, phased hets,
+#                                             and the phase sets (FORMAT/PS) the phased hets lie in
 set -euo pipefail
 
 SAMPLE=${1:?Usage: $0 <sample_name>}
@@ -70,19 +74,22 @@ V=$(cpath "$VCF") WC=$(cpath "$W") D=$(cpath "$DATA") O=$(cpath "$P")
 
 # 1. The biallelic PASS SNVs of chr1 to chr22 with GT and AD; a genotype under
 # 10 reads or GQ 20 set missing (MoChA's README); INFO/GC from the reference
-# (mochatools). phase_in.vcf.gz holds the genotypes Beagle phases.
+# (mochatools). phase_in.vcf.gz holds the genotypes Beagle phases. An input
+# VCF already phased keeps FORMAT/PS, the phase set of each phased genotype.
+KEEP="^FMT/GT,^FMT/AD"
+[ "$PHASING" = beagle ] || KEEP+=",^FMT/PS"
 echo "[1/4] Biallelic SNVs of chr1 to chr22, GC content (bcftools +mochatools)..."
 AUTO=$(printf 'chr%s,' $(seq 1 22)); AUTO=${AUTO%,}
-# shellcheck disable=SC2016  # $1 to $4 belong to the inner bash
+# shellcheck disable=SC2016  # $1 to $5 belong to the inner bash
 run_in --cpus 2 --memory 4g "$MOCHA_IMAGE" bash -euo pipefail -c '
     bcftools view --no-version -f PASS,. -m2 -M2 -v snps -t "$4" -Ou "$1" \
       | bcftools filter --no-version -e "FMT/DP<10 | FMT/GQ<20" --set-GT . -Ou \
-      | bcftools annotate --no-version -x ID,QUAL,FILTER,INFO,^FMT/GT,^FMT/AD -Ou \
+      | bcftools annotate --no-version -x "ID,QUAL,FILTER,INFO,$5" -Ou \
       | bcftools +mochatools --no-version -Ob -o "$2/prep.bcf" - -- -t GC -f "$3"
     bcftools index -f "$2/prep.bcf"
     bcftools view --no-version -e "GT=\"mis\"" -Oz -o "$2/phase_in.vcf.gz" "$2/prep.bcf"
     bcftools index -f -t "$2/phase_in.vcf.gz"
-    bcftools index -s "$2/prep.bcf" | cut -f1 > "$2/chroms.txt"' _ "$V" "$WC" "$REF_FASTA_C" "$AUTO"
+    bcftools index -s "$2/prep.bcf" | cut -f1 > "$2/chroms.txt"' _ "$V" "$WC" "$REF_FASTA_C" "$AUTO" "$KEEP"
 CHROMS=$(tr '\n' ' ' < "${W}/chroms.txt")
 [ -n "${CHROMS// /}" ] || { echo "ERROR: no biallelic PASS SNV on chr1 to chr22 in ${VCF}" >&2; exit 1; }
 
@@ -112,11 +119,14 @@ fi
 # 3. The phased genotypes onto the prepared sites of every chromosome, then
 # MoChA (WGS mode: AD). A chromosome Beagle did not phase keeps its unphased
 # genotypes, so its row in the sites table shows its phased share.
-# SITES_AWK sums each chromosome: first and last position, sites, hets, phased hets.
+# SITES_AWK sums each chromosome: first and last position, sites, hets, phased
+# hets, and the phase sets of the phased hets: the distinct values of a
+# fourth field, FORMAT/PS, where "." or none is the one set of a VCF phased
+# along the whole chromosome (VCF 4.5, PS).
 # shellcheck disable=SC2016  # awk's fields, not shell variables
-SITES_AWK='$1 != c { if (c != "") print c, a, b, n, h, ph; c = $1; a = $2; n = h = ph = 0 }
-  { b = $2; n++; if ($3 ~ /^(0[|\/]1|1[|\/]0)$/) { h++; if ($3 ~ /[|]/) ph++ } }
-  END { if (c != "") print c, a, b, n, h, ph }'
+SITES_AWK='$1 != c { if (c != "") print c, a, b, n, h, ph, k; c = $1; a = $2; n = h = ph = k = 0; split("", s) }
+  { b = $2; n++; if ($3 ~ /^(0[|\/]1|1[|\/]0)$/) { h++; if ($3 ~ /[|]/) { ph++; ps = ($4 == "" ? "." : $4); if (!(ps in s)) { s[ps] = 1; k++ } } } }
+  END { if (c != "") print c, a, b, n, h, ph, k }'
 echo "[3/4] MoChA (bcftools +mocha, ${MOCHA_VERSION})..."
 # shellcheck disable=SC2016  # $1 to $7 belong to the inner bash
 run_in --cpus 2 --memory 8g "$MOCHA_IMAGE" bash -euo pipefail -c '
@@ -135,13 +145,21 @@ run_in --cpus 2 --memory 8g "$MOCHA_IMAGE" bash -euo pipefail -c '
       bcftools index -f "$w/phased_gt.bcf"
       bcftools annotate --no-version -a "$w/phased_gt.bcf" -c FMT/GT -Ob -o "$w/phased.bcf" "$w/prep.bcf"
     else
-      bcftools view --no-version -Ob -o "$w/phased.bcf" "$w/prep.bcf"
+      # The phase sets are read here, then dropped: MoChA reads GT and AD.
+      bcftools view -h "$w/prep.bcf" > "$w/prep.hdr"
+      if grep -q "^##FORMAT=<ID=PS," "$w/prep.hdr"; then
+        bcftools query -f "%CHROM\t%POS[\t%GT\t%PS]\n" "$w/prep.bcf" > "$w/sites.txt"
+        bcftools annotate --no-version -x FMT/PS -Ob -o "$w/phased.bcf" "$w/prep.bcf"
+      else
+        bcftools view --no-version -Ob -o "$w/phased.bcf" "$w/prep.bcf"
+      fi
     fi
     bcftools index -f "$w/phased.bcf"
+    [ -s "$w/sites.txt" ] || bcftools query -f "%CHROM\t%POS[\t%GT]\n" "$w/phased.bcf" > "$w/sites.txt"
     cnp=(); [ -z "$7" ] || cnp=(--cnp "$7")
     bcftools +mocha --genome GRCh38 --no-version --mhc "$4" --kir "$5" "${cnp[@]}" \
       --calls "$3_mocha_calls_raw.tsv" --stats "$3_mocha_stats.tsv" --log "$w/mocha.log" "$w/phased.bcf"
-    bcftools query -f "%CHROM\t%POS[\t%GT]\n" "$w/phased.bcf" | awk -F "\t" -v OFS="\t" "$6" > "$3_mocha_sites.tsv"
+    awk -F "\t" -v OFS="\t" "$6" "$w/sites.txt" > "$3_mocha_sites.tsv"
     grep -i -m 1 "^mocha [0-9]" "$w/mocha.log" > "$w/mocha_version.txt" || true' \
   _ "$WC" "$PHASING" "$O" "$MHC" "$KIR" "$SITES_AWK" "$CNP"
 echo "  $(cat "${W}/mocha_version.txt")"
