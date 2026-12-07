@@ -1,0 +1,1 @@
+- Internal: `og setup`, `og fresh` and `og recheck` share one copy of each small shell helper, the ClinVar age limit and the GitHub raw URL, and the `og dev` fixture writers share one CPython random generator and one set of table plumbing; nothing they print or write changes.

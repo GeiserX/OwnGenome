@@ -160,6 +160,38 @@ pub fn dirname(p: &str) -> String {
     }
 }
 
+/// `$(cat FILE 2>/dev/null)`: its text without trailing newlines, "" when
+/// it cannot be read.
+pub fn cat(f: &Path) -> String {
+    std::fs::read(f)
+        .map(|b| {
+            String::from_utf8_lossy(&b)
+                .trim_end_matches('\n')
+                .to_owned()
+        })
+        .unwrap_or_default()
+}
+
+/// `[ A -nt B ]`: A is there and was modified after B (or B is missing).
+pub fn newer(a: &Path, b: &Path) -> bool {
+    let Ok(ma) = std::fs::metadata(a).and_then(|m| m.modified()) else {
+        return false;
+    };
+    match std::fs::metadata(b).and_then(|m| m.modified()) {
+        Ok(mb) => ma > mb,
+        Err(_) => true,
+    }
+}
+
+/// The sha256 of BYTES as lowercase hex (`... | _digest sha256 -`).
+pub fn sha256_of(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 /// The check adopt gives fetch: `fetch URL FILE [KIND VALUE]`.
 pub struct Check<'a> {
     pub url: &'a str,

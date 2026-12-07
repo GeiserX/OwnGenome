@@ -23,7 +23,7 @@
 //! The kept downloads, `mv`, `rm -rf` and `mkdir -p` go through
 //! [`super::keep`], as in every other installer og runs.
 
-use super::keep::{self, Check};
+use super::keep::{self, Check, cat};
 use super::{Ported, Run, nonempty, sha256, shell_quote, small};
 use crate::components::{ANNOTATION_SCORE_TERMS, ANNOTSV_TERMS, EXOMISER_TERMS};
 use crate::disk::{self, Probe};
@@ -75,17 +75,6 @@ fn p(s: &str) -> PathBuf {
 fn flush(out: &mut dyn Write, err: &mut dyn Write) {
     let _ = out.flush();
     let _ = err.flush();
-}
-
-/// `$(cat FILE 2>/dev/null)`: the file without its trailing newlines, ""
-/// when it cannot be read.
-fn cat(p: &Path) -> String {
-    let t = fs::read(p).unwrap_or_default();
-    let mut t = String::from_utf8_lossy(&t).into_owned();
-    while t.ends_with('\n') {
-        t.pop();
-    }
-    t
 }
 
 fn file_name(p: &Path) -> String {

@@ -746,17 +746,17 @@ fn archaic_sites_index_recovers_truncated_tbi_and_publishes_atomically() {
     ver.push_str(&format!("ARCHAIC_1KG_SITES_MD5=\"{sites_md5}\"\n"));
     ver.push_str(&format!(
         "ARCHAIC_CHAIN_SHA256=\"{}\"\n",
-        p::sha256_of(b"chain\n")
+        install::keep::sha256_of(b"chain\n")
     ));
     ver.push_str(&format!(
         "ARCHAIC_STRICT_MASK_SHA256=\"{}\"\n",
-        p::sha256_of(b"chr22\t0\t10\n")
+        install::keep::sha256_of(b"chr22\t0\t10\n")
     ));
     ver.push_str(&format!(
         "ARCHAIC_SEGDUPS_SHA256=\"{}\"\n",
-        p::sha256_of(b"seg\n")
+        install::keep::sha256_of(b"seg\n")
     ));
-    let md5list_sha = p::sha256_of(b"md5list\n");
+    let md5list_sha = install::keep::sha256_of(b"md5list\n");
     for k in [
         "ARCHAIC_ALTAI_MD5SUMS_SHA256",
         "ARCHAIC_VINDIJA_MD5SUMS_SHA256",
@@ -975,12 +975,12 @@ fn consumer_and_ancient_og_calls_preserve_container_caps() {
     }
     ver.push_str(&format!(
         "CONSUMER_SITES_SHA256=\"{}\"\n",
-        p::sha256_of(b"tpl\n")
+        install::keep::sha256_of(b"tpl\n")
     ));
     ver.push_str(&format!("CONSUMER_DBSNP_MD5=\"{db_md5}\"\n"));
     ver.push_str(&format!(
         "HG19_TO_HG38_CHAIN_SHA256=\"{}\"\n",
-        p::sha256_of(b"chain\n")
+        install::keep::sha256_of(b"chain\n")
     ));
     write(&checkout.join("versions.env"), ver.as_bytes());
 

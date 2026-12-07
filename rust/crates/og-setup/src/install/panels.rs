@@ -16,7 +16,8 @@
 //! that changed by one character would rebuild every existing install
 //! (tests/panels.rs compares each with the string setup.sh builds).
 
-use super::{Ported, Run, keep, nonempty, sha256};
+use super::keep::{self, cat, sha256_of};
+use super::{Ported, Run, nonempty, sha256};
 use crate::engine::{Place, RunIn};
 use crate::fetch::{self, Sources};
 use crate::images::{self, Engine};
@@ -188,18 +189,6 @@ fn warn(out: &mut dyn Write, msg: &str) -> u8 {
     1
 }
 
-/// `$(cat FILE)`: the file without its trailing newlines, "" when it
-/// cannot be read.
-pub fn cat(f: &Path) -> String {
-    fs::read(f)
-        .map(|b| {
-            String::from_utf8_lossy(&b)
-                .trim_end_matches('\n')
-                .to_owned()
-        })
-        .unwrap_or_default()
-}
-
 /// `$(wc -l < FILE | tr -d ' ')`: its newlines, "" when it cannot be read.
 pub fn wc_l(f: &Path) -> String {
     fs::read(f)
@@ -305,13 +294,6 @@ fn has_sha(f: &Path, want: &str) -> bool {
 /// `[ -s F ] && [ "$(_digest md5 F)" = WANT ]`.
 fn has_md5(f: &Path, want: &str) -> bool {
     nonempty(f) && fetch::digest(fetch::Kind::Md5, f).unwrap_or_default() == want
-}
-
-/// The sha256 of TEXT (`_digest sha256 <(printf ...)`).
-pub fn sha256_of(text: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    let h = Sha256::digest(text);
-    h.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// The names in DIR matching the glob PREFIX*SUFFIX, sorted as bash sorts

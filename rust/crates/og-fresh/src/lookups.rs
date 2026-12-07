@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::LazyLock;
 
-pub const CLINVAR_MAX_AGE_DAYS: i64 = 35;
+pub use og_setup::check::CLINVAR_MAX_AGE_DAYS;
 /// pypgx 0.27.0 pulled pandas 3.0 and broke every gene (the hold note in
 /// versions.env), so it never counts as a version the held pin could move to.
 pub const PYPGX_BROKEN: &[&str] = &["0.27.0"];
