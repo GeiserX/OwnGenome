@@ -102,9 +102,16 @@ for V in full thin; do
     awk -v ol="$ol" -v oh="$oh" -v nl="$nl" -v nh="$nh" \
     'BEGIN {if (ol == "." || nl == ".") exit !(ol == nl && oh == nh); exit !(nl + 0 <= ol + 0 && nh + 0 >= oh + 0)}'
   check_golden "$V: normalized LPA matches the golden" "$NEW/lpa.golden.now.tsv" "$NEW/lpa.now.tsv"
-  for f in bloodtype.rhd evidence.rhd hba; do
+  for f in bloodtype.rhd evidence.rhd; do
     check_golden "$V: the $f table matches the golden" "$WANT/$f.tsv" "$NEW/$f.tsv"
   done
+  # Step 35 reads four genes as a total since the old tree (a deletion
+  # balanced by a triplication also gives four; CHANGELOG): the old tree's
+  # message for four gets today's words, and every other row stays its own.
+  awk -F'\t' -v OFS='\t' -v four="four alpha-globin genes in total: no net loss; a deletion balanced by a triplication on the other chromosome, and point variants such as Hb Constant Spring, are not excluded" \
+    '$1 == "message" && $2 == "four alpha-globin genes (aa/aa): no deletion seen" {$2 = four} {print}' \
+    "${WANT}/hba.tsv" > "${NEW}/hba.golden.now.tsv"
+  check_golden "$V: the hba table matches the golden" "$NEW/hba.golden.now.tsv" "$NEW/hba.tsv"
 done
 check "control: the comparison sees a difference (full against thin)" bash -c '! cmp -s "$1" "$2"' _ \
   "${T}/new-full/lpa.tsv" "${T}/new-thin/lpa.tsv"
