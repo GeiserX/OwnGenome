@@ -124,6 +124,11 @@ fn regions(g: Genome) -> String {
 /// Depth that drifts: each 200 kb stretch of chr1-22 at its own level (sd
 /// 8%); chrY only on 2.78-3.00 Mb, at `y_level` times one copy.
 fn drift_regions(y_level: f64) -> String {
+    drift_regions_y(y_level, &[(2_781_479, 3_000_000)])
+}
+
+/// [`drift_regions`] with chrY's reads on `ys` instead.
+fn drift_regions_y(y_level: f64, ys: &[(u64, u64)]) -> String {
     let mut rng = Rng(5);
     let mut o = String::new();
     for (chrom, start) in [("chr1", 1_000_000), ("chr2", 5_000_000)] {
@@ -132,16 +137,22 @@ fn drift_regions(y_level: f64) -> String {
             windows(&mut o, chrom, s, s + 200_000, level, &mut rng);
         }
     }
-    windows(
-        &mut o,
-        "chrY",
-        2_781_479,
-        3_000_000,
-        15.0 * y_level,
-        &mut rng,
-    );
+    for &(start, end) in ys {
+        windows(&mut o, "chrY", start, end, 15.0 * y_level, &mut rng);
+    }
     o
 }
+
+/// chrY's reads on 50 kb in each of six 200 kb stretches of its
+/// single-copy part.
+const Y_SPREAD: &[(u64, u64)] = &[
+    (2_800_000, 2_850_000),
+    (6_800_000, 6_850_000),
+    (7_000_000, 7_050_000),
+    (7_200_000, 7_250_000),
+    (7_400_000, 7_450_000),
+    (11_200_000, 11_250_000),
+];
 
 /// Heterozygous SNVs: chr1 at 0.5, chrX at 0.5 ± d; `spread` adds a
 /// per-site spread of the true fraction on every chromosome (a noisy
@@ -249,7 +260,7 @@ fn a_man_with_one_y_reads_half_and_no_loss() {
 #[test]
 fn drift_along_the_genome_widens_the_range() {
     let d = Dir::new("drift");
-    let path = d.put("drift.bed", &drift_regions(1.13));
+    let path = d.put("drift.bed", &drift_regions_y(1.13, Y_SPREAD));
     let r = run(&table("male", "male"), Some(&path), None);
     assert!(r.zero_inside(), "{r:?}");
     assert_eq!(r.get("mosaic_call"), "not_detected");
@@ -260,6 +271,53 @@ fn drift_along_the_genome_widens_the_range() {
     let f = 1.0 - 2.0 * ms / ma;
     let se_f = 2.0 * ms / ma * ((ses / ms).powi(2) + (sea / ma).powi(2)).sqrt();
     assert!(f + 1.96 * se_f < 0.0, "{f} {se_f}");
+}
+
+/// One narrow slice of chrY, at 9x against 30x autosomes, would read as
+/// 40% loss of the whole chromosome: it is not estimated. The same depth
+/// spread along the chromosome is.
+#[test]
+fn a_narrow_slice_of_y_is_not_estimated() {
+    let d = Dir::new("yslice");
+    let slice = d.put(
+        "slice.bed",
+        &drift_regions_y(0.6, &[(2_800_000, 2_900_000)]),
+    );
+    let r = run(&table("male", "male"), Some(&slice), None);
+    assert_eq!(r.get("mosaic_call"), "not_estimated", "{r:?}");
+    assert!(
+        r.get("mosaic_reason")
+            .contains("lie in 1 stretches of 200 kb (needs 5)"),
+        "{r:?}"
+    );
+    let spread = d.put("spread.bed", &drift_regions_y(0.6, Y_SPREAD));
+    let r = run(&table("male", "male"), Some(&spread), None);
+    assert_eq!(r.get("mosaic_call"), "detected", "{r:?}");
+}
+
+/// A whole genome whose chrY single-copy part is in the windows with no
+/// reads: depth cannot tell a near-complete loss from no Y or Y reads left
+/// out, and the reason says so instead of blaming a sliced BAM.
+#[test]
+fn a_y_with_no_reads_on_a_whole_genome_names_what_it_may_be() {
+    let d = Dir::new("noy");
+    let g = Genome {
+        y_depth: 0.0,
+        ..MAN
+    };
+    let r = run(
+        &table("male", "male"),
+        Some(&d.put("noy.bed", &regions(g))),
+        None,
+    );
+    assert_eq!(r.get("mosaic_call"), "not_estimated", "{r:?}");
+    let why = r.get("mosaic_reason");
+    assert!(why.contains("almost no reads"), "{why}");
+    assert!(
+        why.contains("near-complete loss of chrY") && why.contains("no chrY in the sample"),
+        "{why}"
+    );
+    assert!(!why.contains("too few 10 kb blocks"), "{why}");
 }
 
 #[test]
@@ -553,9 +611,10 @@ fn the_estimates_match_cpython_to_the_last_bit() {
             high: 0.3250477022498521,
         }
     );
-    let dep = depth_estimate(&d.put("depth.bed", &drift_regions(1.13)), Sex::Male)
-        .unwrap()
-        .unwrap();
+    // The estimate itself, from the blocks: the fixture's chrY is one
+    // 220 kb slice, which depth_estimate now refuses as too narrow.
+    let blocks = depth_blocks(&d.put("depth.bed", &drift_regions(1.13)), Sex::Male).unwrap();
+    let dep = depth_from_blocks(&blocks, Sex::Male).unwrap();
     assert_eq!(
         dep,
         Depth {
