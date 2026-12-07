@@ -3,7 +3,7 @@
 //! sensitive gene spans, the GRCh38 refget identifiers, the APOE sites, the
 //! two LPA sites of the traits panel and the site of each one-site PGx gene.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use og_summary::collect::acmg::{Phenotype, phenotypes};
@@ -70,6 +70,9 @@ pub struct Panels {
     pub lpa: Vec<Site>,
     /// The site of each one-site PGx gene, which a PGx fact cites.
     pub pgx_sites: Vec<(String, Site)>,
+    /// The genes whose own depth step 16b measures
+    /// (`assets/callability_genes.tsv`).
+    pub measured: HashSet<String>,
 }
 
 /// The PGx genes PharmCAT calls from one site, GRCh38 (PharmCAT's allele
@@ -159,6 +162,14 @@ impl Panels {
                 condition: col(&r, "condition", &f)?.to_owned(),
                 set_aside,
             });
+        }
+        // Without the catalogue no gene counts as measured: every assessed
+        // gene then says it rests on the mean depth.
+        let f = assets.join("callability_genes.tsv");
+        if f.is_file() {
+            for r in rows(&f)? {
+                p.measured.insert(col(&r, "gene", &f)?.to_owned());
+            }
         }
         let f = oh.join("sensitive_genes.tsv");
         for r in rows(&f)? {

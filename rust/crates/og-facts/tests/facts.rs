@@ -2349,6 +2349,24 @@ fn a_left_out_hit_makes_a_not_assessed_gene_partial() {
     assert!(note.contains("4.2") && note.contains("left out"), "{note}");
 }
 
+/// Step 16b measures the depth of its catalogue of hard-to-map genes only.
+/// A panel gene outside it (BRCA1) is assessed from the genome's mean depth
+/// alone, and its row says so; a measured gene (STK11) has no such note.
+#[test]
+fn an_unmeasured_gene_says_it_rests_on_the_mean_depth() {
+    let (b, _) = run("unmeasured", &full_sections());
+    let brca1 = coverage(&b, "BRCA1")[0];
+    assert_eq!(st(brca1, &["state"]), "assessed");
+    let note = st(brca1, &["note"]);
+    assert!(
+        note.contains("mean depth of 31.5") && note.contains("own depth was not measured"),
+        "{brca1:?}"
+    );
+    let stk11 = coverage(&b, "STK11")[0];
+    assert_eq!(st(stk11, &["state"]), "assessed");
+    assert_eq!(get(stk11, &["note"]), None, "{stk11:?}");
+}
+
 #[test]
 fn a_sample_name_longer_than_ownhealth_holds_is_refused() {
     let long = "S".repeat(65);

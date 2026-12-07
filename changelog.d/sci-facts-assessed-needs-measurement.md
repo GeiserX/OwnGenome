@@ -1,0 +1,1 @@
+- The OwnHealth coverage map now says, for each assessed gene whose own depth step 16b does not measure, that it was assessed from the genome's mean depth alone.

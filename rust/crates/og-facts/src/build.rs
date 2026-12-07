@@ -2111,6 +2111,21 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
                 None,
                 Some(note.clone()),
             ),
+            // Step 16b measures only its catalogue of hard-to-map genes. For
+            // any other gene the genome's mean depth is the only evidence,
+            // and the row says so.
+            (None, None) if !ctx.panels.measured.contains(gene) => cov(
+                gene,
+                panel,
+                "assessed",
+                None,
+                None,
+                depth.map(|d| {
+                    format!(
+                        "assessed from the genome's mean depth of {d}; this gene's own depth was not measured (step 16b measures only its catalogue of hard-to-map genes), so a gap in its reads would not show here"
+                    )
+                }),
+            ),
             (None, None) => cov(gene, panel, "assessed", None, None, None),
         }
     };
