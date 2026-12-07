@@ -578,3 +578,92 @@ fn a_table_that_is_not_utf8_names_its_own_line() {
         "line 4 is not UTF-8"
     );
 }
+
+/// A woman's windows with chrX read in one stretch of each of
+/// [`X_BINS`] (Xp 20.0-21.3 Mb, proximal Xq 73.2-74.5 Mb, distal Xq
+/// 130.0-131.3 Mb), each at its own depth.
+fn x3_regions(depths: [f64; 3]) -> String {
+    let mut rng = Rng(11);
+    let mut o = String::new();
+    windows(&mut o, "chr1", 1_000_000, 4_000_000, 30.0, &mut rng);
+    windows(&mut o, "chr2", 5_000_000, 6_000_000, 30.0, &mut rng);
+    for (start, depth) in [20_000_000, 73_200_000, 130_000_000]
+        .into_iter()
+        .zip(depths)
+    {
+        windows(&mut o, "chrX", start, start + 1_300_000, depth, &mut rng);
+    }
+    o
+}
+
+/// Heterozygous SNVs: 20,000 on chr1 at 0.5, and 3,000 in each of the
+/// three chrX stretches of [`x3_regions`] at 0.5 ± that stretch's `d`.
+fn x3_vcf(ds: [f64; 3]) -> String {
+    let mut rng = Rng(12);
+    let mut side = Rng(13);
+    let mut o = String::from(
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n",
+    );
+    let mut site = |o: &mut String, chrom: &str, pos: u64, p: f64| {
+        let n = rng.range(20, 40);
+        let a = (0..n).filter(|_| rng.uniform() < p).count() as u64;
+        let _ = writeln!(
+            o,
+            "{chrom}\t{pos}\t.\tA\tG\t40\tPASS\t.\tGT:AD:DP\t0/1:{},{a}:{n}",
+            n - a
+        );
+    };
+    for i in 0..20_000 {
+        site(&mut o, "chr1", 1_000_000 + 100 * i, 0.5);
+    }
+    for (start, d) in [20_000_000, 73_200_000, 130_000_000].into_iter().zip(ds) {
+        for i in 0..3000 {
+            let p = if side.uniform() < 0.5 {
+                0.5 + d
+            } else {
+                0.5 - d
+            };
+            site(&mut o, "chrX", start + 1 + 400 * i, p);
+        }
+    }
+    o
+}
+
+#[test]
+fn a_shift_in_part_of_chrx_is_not_a_whole_x_loss() {
+    // One X lost in 30% of the cells: depth 0.85 of two copies and allele
+    // fractions at 0.5 ± d30 along all of chrX.
+    let d = Dir::new("segx");
+    let d30 = 0.3 / (2.0 * (2.0 - 0.3));
+    let whole = run(
+        &table("female", "female"),
+        Some(&d.put("whole.bed", &x3_regions([25.5; 3]))),
+        Some(&d.put("whole.vcf", &x3_vcf([d30; 3]))),
+    );
+    assert_eq!(whole.get("mosaic_call"), "detected", "{whole:?}");
+    assert!(whole.near("mosaic_loss_depth", 0.30, 0.05), "{whole:?}");
+    // The same change in distal Xq only, as a deletion there would make it:
+    // pooled, the allele fractions read a loss above the floor, but Xp and
+    // proximal Xq read none, so it is no loss of a whole X.
+    let part = run(
+        &table("female", "female"),
+        Some(&d.put("part.bed", &x3_regions([30.0, 30.0, 25.5]))),
+        Some(&d.put("part.vcf", &x3_vcf([0.0, 0.0, d30]))),
+    );
+    assert_eq!(part.get("mosaic_call"), "regional", "{part:?}");
+    let why = part.get("mosaic_reason");
+    assert!(why.contains("not a loss of a whole X"), "{why}");
+    assert!(why.contains("distal Xq"), "{why}");
+    for k in [
+        "mosaic_loss_af",
+        "mosaic_loss_depth",
+        "mosaic_loss_depth_low",
+    ] {
+        assert_eq!(part.get(k), "", "{k}: {part:?}");
+    }
+    // Control: the pooled estimate alone reads a loss above the floor.
+    let pooled = af_estimate(&d.put("p.vcf", &x3_vcf([0.0, 0.0, d30])))
+        .unwrap()
+        .unwrap();
+    assert!(pooled.low > FLOOR, "{pooled:?}");
+}
