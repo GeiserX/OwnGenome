@@ -29,6 +29,7 @@ If you have raw data from a consumer genotyping service instead of whole genome 
 1. Go to **DNA > Manage DNA Kits**
 2. Click **Download Raw DNA data**
 3. You get a `.csv` file (~15 MB zipped)
+4. Kits MyHeritage processed from January 2026 are low-coverage (about 2x) whole genome sequencing, not an array. Their raw data file's genotypes are likely mostly imputed, and the separate CRAM is not a 30x input: see the [vendor guide](vendor-guide.md#23andme-ancestrydna-myheritage)
 
 ### AncestryDNA
 1. Go to **Settings > DNA Membership Details**

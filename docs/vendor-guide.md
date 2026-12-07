@@ -210,6 +210,8 @@ Basecalling from raw POD5/FAST5 signal (Dorado) happens before the pipeline. See
 
 These services use genotyping chips that test ~600,000-700,000 specific positions. This is **not whole genome sequencing** -- it covers ~0.02% of your genome.
 
+> **MyHeritage kits from January 2026:** MyHeritage processes every new kit with low-coverage whole genome sequencing (about 2x) instead of the array. DNA Health kits stay on the GSA array, and older kits are not reprocessed. A WGS kit can download the usual raw data file (CSV/TXT) and a separate CRAM of aligned reads (about 2 GB). The CRAM is not a 30x input: at 2x most positions are covered by zero to a few reads, too few for the pipeline's callers, and it has not been tried with this pipeline. MyHeritage does not say how the raw data file's genotypes are derived from 2x reads; most are likely imputed, not read directly. Treat them as predictions, with at least the limits of the [chip data guide](chip-data-guide.md).
+
 For detailed conversion instructions, which pipeline steps work, imputation guidance, and what to realistically expect from chip data, see the **[chip data guide](chip-data-guide.md)**.
 
 ---
