@@ -1,0 +1,1 @@
+- A supported homozygous pathogenic call in a gene the ACMG card reports on one allele (such as LDLR or BRCA2) now counts as a secondary finding when the copy-number evidence for its site is incomplete. It used to read as genotype "unknown" and fall to review. The row keeps genotype hom with a note that two copies cannot be told from one copy beside a deletion.
