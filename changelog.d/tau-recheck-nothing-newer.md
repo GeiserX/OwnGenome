@@ -1,0 +1,1 @@
+- `og recheck --rerun` no longer starts a full `run-all.sh` when nothing installed here is newer than what the run used: it says so and exits 0. Its last line now counts newer upstream releases that are not downloaded yet instead of saying "Nothing here is newer", and a ClinVar line explains an NCBI date a day or two after the file's own.
