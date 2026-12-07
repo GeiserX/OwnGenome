@@ -89,7 +89,8 @@ pub fn count(l: &Value) -> Result<String, Malformed> {
     Ok(out.join("/"))
 }
 
-/// ExpansionHunter's FILTER of a record that did not pass it (`LowDepth`).
+/// ExpansionHunter's FILTER of a record that did not pass it (`LowDepth`,
+/// or `.` when no filter was applied).
 pub fn failed_filter(l: &Value) -> Result<Option<String>, Malformed> {
     let f = text_or_empty(l, "filter")?;
     Ok((!f.is_empty()).then_some(f))
@@ -99,10 +100,15 @@ pub fn failed_filter(l: &Value) -> Result<Option<String>, Malformed> {
 /// graded from its count; the raw grade stays beside it as evidence.
 fn filtered_status(l: &Value, filter: &str) -> Result<String, Malformed> {
     let raw = text_or_empty(l, "status")?;
-    Ok(if raw.is_empty() {
-        format!("not assessed (ExpansionHunter filter {filter})")
+    let why = if filter == "." {
+        "no ExpansionHunter filter result, FILTER .".to_owned()
     } else {
-        format!("not assessed (ExpansionHunter filter {filter}; Stranger: {raw})")
+        format!("ExpansionHunter filter {filter}")
+    };
+    Ok(if raw.is_empty() {
+        format!("not assessed ({why})")
+    } else {
+        format!("not assessed ({why}; Stranger: {raw})")
     })
 }
 
@@ -196,12 +202,12 @@ pub fn reading_status(d: &Value, l: &Value) -> Result<String, Malformed> {
     if taf1_reference_repeat(l)? {
         return Ok("reference repeat only".to_owned());
     }
-    let stored = clinical_status(l)?;
-    if matches!(stored.as_str(), "" | "normal")
-        && let Some(f) = failed_filter(l)?
-    {
+    // A call ExpansionHunter did not pass is not assessed under any locus
+    // policy; the locus note (clinical_text) is still shown beside it.
+    if let Some(f) = failed_filter(l)? {
         return filtered_status(l, &f);
     }
+    let stored = clinical_status(l)?;
     let clinical = if withheld_in_saved_summary(d, l)? {
         "not clinically graded"
     } else {
