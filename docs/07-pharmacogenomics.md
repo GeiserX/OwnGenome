@@ -129,7 +129,7 @@ docker run --rm \
 | CYP2C19 | SSRIs, PPIs, clopidogrel | One \*17 with one normal allele = rapid metabolizer → citalopram and escitalopram clear faster |
 | CYP2D6 | 25% of all drugs, opioids, tamoxifen | Not called from a VCF; an outside call from step 36 when pypgx and Cyrius agree |
 | UGT1A1 | Irinotecan, bilirubin clearance | Two \*28 alleles are associated with Gilbert's syndrome |
-| DPYD | 5-FU, capecitabine (chemo) | Poor = lethal toxicity |
+| DPYD | 5-FU, capecitabine (chemo) | Poor: risk of severe or fatal toxicity, CPIC usually advises avoiding the drug; intermediate: raised risk, reduced starting dose (CPIC, by activity score) |
 | NAT2 | Isoniazid, hydralazine | Slow acetylator = increased toxicity |
 
 ## Limitations

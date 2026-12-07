@@ -1,0 +1,1 @@
+- The pharmacogenomics guides now describe DPYD toxicity as a risk, not a certainty, and name intermediate metabolizers too: CPIC advises them a reduced starting dose of fluoropyrimidines. The results guide's UGT1A1 row now names the irinotecan and atazanavir risks for poor metabolizers.
