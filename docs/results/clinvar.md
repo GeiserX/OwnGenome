@@ -114,15 +114,17 @@ If you ran step 30, your VCF now includes quantitative pathogenicity scores beyo
 
 ### CADD (Combined Annotation Dependent Depletion)
 
-Scores **all** variant types (coding, non-coding, splice, regulatory). Uses a PHRED-like scale where higher = more deleterious.
+Scores **all** variant types (coding, non-coding, splice, regulatory). The PHRED score is a rank: it says how a variant's predicted effect compares with every possible single-base change in the genome, where higher = more deleterious. It is not a classification. The CADD authors advise against one cutoff for benign or pathogenic.
 
-| CADD PHRED | Interpretation | Context |
+| CADD PHRED | Rank among all possible single-base changes | How to use it |
 |---|---|---|
-| < 10 | Likely benign | Bottom 90% of genome variation |
-| 10-20 | Uncertain | Top 10%, but most are still benign |
-| 20-25 | Potentially deleterious | Top 1% — investigate if in a disease gene |
-| 25-30 | Likely deleterious | Top 0.3% — strong candidate for pathogenicity |
-| > 30 | Highly deleterious | Top 0.1% — likely damaging if in a constrained gene |
+| < 10 | Outside the top 10% | Lower priority. Not evidence that the variant is benign |
+| 10-20 | Top 10% to top 1% | Lower priority |
+| 20-25 | Top 1% to top 0.3% | Steps 23 and 31 use 20 as the cutoff for their review lists of rare variants |
+| 25-30 | Top 0.3% to top 0.1% | Higher priority for review |
+| > 30 | Top 0.1% | Highest priority for review |
+
+For **missense** variants only, ClinGen calibrated CADD as PP3/BP4 evidence (Table 2 of [Pejaver et al. 2022](https://doi.org/10.1016/j.ajhg.2022.10.013)): above 0.15 to 17.3 is BP4_Moderate and above 17.3 to 22.7 BP4_Supporting (evidence toward benign), 22.7 to below 25.3 gives no evidence, 25.3 to below 28.1 is PP3_Supporting and 28.1 or above PP3_Moderate. No CADD score reached PP3_Strong. That calibration did not use the CADD v1.7 scores the pipeline installs, and nothing calibrates CADD for non-coding, splice or indel variants.
 
 **When to use CADD:** Best for non-coding and splice-region variants where SIFT/PolyPhen don't apply. For missense variants, REVEL and AlphaMissense are more specific.
 
@@ -184,7 +186,7 @@ These are per-gene metrics (not per-variant) added to the clinical filter summar
 | pLI >= 0.9 | Loss-of-function intolerant | Same as LOEUF but older metric. LOEUF is preferred. |
 | mis_Z > 3.09 | Constrained for missense | Gene is intolerant to missense mutations — a REVEL-high missense here is more concerning |
 
-**Combining scores:** A rare variant (gnomAD AF < 0.01%) with CADD > 25, in a constrained gene (LOEUF < 0.35), with ClinVar pathogenic classification, is a high-confidence pathogenic finding. Any one of these alone is insufficient.
+**Combining scores:** A rare variant (gnomAD AF < 0.01%) with a high CADD rank, in a constrained gene (LOEUF above), with a ClinVar pathogenic classification, deserves the closest review. Even together they are not a diagnosis: take such a variant to a clinician or a genetic counsellor. Any one of these alone is insufficient.
 
 ---
 
