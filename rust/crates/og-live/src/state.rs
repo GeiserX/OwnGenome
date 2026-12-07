@@ -51,7 +51,7 @@ pub(crate) fn s(text: &str) -> Value {
     Value::Str(text.to_owned())
 }
 
-pub(crate) fn obj<const N: usize>(pairs: [(&str, Value); N]) -> Value {
+pub(crate) fn obj<'a>(pairs: impl IntoIterator<Item = (&'a str, Value)>) -> Value {
     Value::Object(pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
 }
 
