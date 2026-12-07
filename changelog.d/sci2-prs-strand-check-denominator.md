@@ -1,0 +1,1 @@
+- Step 25's `Variants_Total` and `Matched_Pct` now count a score's strand-ambiguous rows also when a failed strand check left them out of the file given to pgsc_calc (`PRS_KEEP_AMBIGUOUS=true`). Before, the total shrank by those rows, so the opt-in run could show a higher share than the default run for the same score (for PGS002257, up to 749 of 749 instead of 749 of 884).
