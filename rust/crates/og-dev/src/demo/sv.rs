@@ -216,7 +216,7 @@ pub const HBA_TABLE: &str = concat!(
     "flank_left_depth\t31.2\n",
     "flank_right_depth\t30.4\n",
     "mapq0_share\t0.240\n",
-    "message\tfour alpha-globin genes (aa/aa): no deletion seen\n",
+    "message\tfour alpha-globin genes in total: no net loss; a deletion balanced by a triplication on the other chromosome, and point variants such as Hb Constant Spring, are not excluded\n",
 );
 
 /// Paraphase's JSON for one region.

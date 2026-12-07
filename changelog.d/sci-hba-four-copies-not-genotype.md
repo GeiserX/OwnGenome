@@ -1,0 +1,1 @@
+- Step 35's alpha-globin count no longer reads four genes as `aa/aa` with no deletion. Depth gives only a total, so four now reads as no net loss, and the reading says that a deletion balanced by a triplication on the other chromosome, and point variants such as Hb Constant Spring, are not excluded. Three genes reads as one gene lost with the phase not read.
