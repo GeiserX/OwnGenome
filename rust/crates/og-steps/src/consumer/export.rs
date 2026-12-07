@@ -190,6 +190,9 @@ struct Site {
     ref38: u8,
     minus: bool,
     call: Call,
+    /// The call came from a reference block (or from inside a record that
+    /// starts before the site), not from a variant record at the site.
+    from_block: bool,
 }
 
 /// The site table: its `## key: value` lines and its sites in file order.
@@ -335,6 +338,7 @@ fn read_table(path: &str) -> Result<Table, Fail> {
             ref38: *ref38,
             minus: c[6] == "-",
             call: Call::Unset,
+            from_block: false,
         });
     }
     if t.sites.is_empty() {
@@ -383,8 +387,6 @@ fn in_par(par: &Par, contig: &str, pos: u32) -> bool {
 struct Tally {
     reference_checked: u64,
     reference_mismatch: u64,
-    from_blocks: u64,
-    from_variants: u64,
 }
 
 /// Python's `str.find(sub, start)` for one byte: -1 when absent.
@@ -854,9 +856,7 @@ impl Walk {
                             gvcf_contig(s.chrom)
                         ));
                     }
-                    tally.from_blocks += 1;
-                } else {
-                    tally.from_variants += 1;
+                    s.from_block = true;
                 }
             }
         }
@@ -1389,6 +1389,14 @@ pub fn export(a: &ExportArgs, workers: NonZero<usize>) -> Result<String, Fail> {
         .iter()
         .filter(|s| matches!(s.call, Call::Bases { .. }))
         .count();
+    // Counted after finalise: a call the sex or ploidy rules turned into a
+    // no-call is in neither source, so the two add up to `called`.
+    let from_blocks = table
+        .sites
+        .iter()
+        .filter(|s| s.from_block && matches!(s.call, Call::Bases { .. }))
+        .count();
+    let from_variants = called - from_blocks;
     let n = table.sites.len();
     let mut reasons: Vec<(String, u64)> = Vec::new();
     for s in &table.sites {
@@ -1407,8 +1415,8 @@ pub fn export(a: &ExportArgs, workers: NonZero<usize>) -> Result<String, Fail> {
         ("sites", n.to_string()),
         ("called", called.to_string()),
         ("no_call", (n - called).to_string()),
-        ("from_reference_blocks", tally.from_blocks.to_string()),
-        ("from_variant_records", tally.from_variants.to_string()),
+        ("from_reference_blocks", from_blocks.to_string()),
+        ("from_variant_records", from_variants.to_string()),
         ("reference_checked", checked.to_string()),
         ("reference_mismatch", bad.to_string()),
         (
@@ -1447,7 +1455,7 @@ pub fn export(a: &ExportArgs, workers: NonZero<usize>) -> Result<String, Fail> {
     out.push_str(&format!(
         "Called: {called} ({}%), {} of them from reference blocks; no-call (--): {}\n",
         pycompat::fmt::fixed(pct, 1),
-        tally.from_blocks,
+        from_blocks,
         n - called
     ));
     for (k, v) in &reasons {
@@ -1621,6 +1629,28 @@ mod tests {
                 .count(),
             0
         );
+    }
+
+    #[test]
+    fn the_sources_add_up_to_the_calls_written() {
+        // A call the sex or ploidy rules turn into '--' (a female's chrY, a
+        // male's haploid heterozygote) is counted in neither source. The
+        // edge fixture has both; no other test writes its output folder.
+        for sex in ["female", "male"] {
+            let (gvcf, sites) = ("edge.g.vcf.gz", "edge-sites.tsv.gz");
+            let (_, tsv) = run(gvcf, sites, sex).expect("export");
+            let get = |k: &str| -> u64 {
+                tsv.lines()
+                    .find_map(|l| l.strip_prefix(&format!("{k}\t")))
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or_else(|| panic!("{k} in {tsv}"))
+            };
+            assert_eq!(
+                get("from_reference_blocks") + get("from_variant_records"),
+                get("called"),
+                "{gvcf} {sex}: {tsv}"
+            );
+        }
     }
 
     #[test]

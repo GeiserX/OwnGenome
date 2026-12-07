@@ -40,7 +40,7 @@ pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
             py(or(d, "no_call", &zero)?)?
         ),
         format!(
-            "Homozygous reference from the gVCF's reference blocks: {}",
+            "Genotypes from the gVCF's reference blocks: {}",
             py(or(d, "from_reference_blocks", &zero)?)?
         ),
         format!(
