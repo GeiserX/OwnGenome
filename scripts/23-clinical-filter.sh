@@ -121,7 +121,10 @@ has_field() { grep -qx -- "$1" <<< "$VEP_FIELDS"; }
 for f in IMPACT SYMBOL Consequence; do
   has_field "$f" || { echo "ERROR: the CSQ annotation has no ${f} field." >&2; exit 1; }
 done
-VCF_HEADER=$(run_in "${BCFTOOLS_IMAGE}" bcftools view -h "$CONTAINER_INPUT" 2>/dev/null || true)
+# A header that cannot be read stops the step: read as empty it would turn
+# every score filter off without a word.
+VCF_HEADER=$(run_in "${BCFTOOLS_IMAGE}" bcftools view -h "$CONTAINER_INPUT") ||
+  { echo "ERROR: cannot read the header of ${INPUT}" >&2; exit 1; }
 has_info() { grep -q "^##INFO=<ID=$1," <<< "$VCF_HEADER"; }
 
 # Frequency: MAX_AF, or the gnomAD exome and genome fields VEP was asked for.
