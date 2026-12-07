@@ -1237,9 +1237,15 @@ fn system_rhd(sites: &Genotyped, rhd: &RhdDepth, row: &Locus) -> Result<Row, Err
         }
     }
     let exon = |e: i64| exons.iter().find(|(x, _)| *x == e).map(|(_, c)| *c);
+    // An exon 3 to 7 the pseudogene copies alone can explain leaves no intact
+    // copy of it for the RHD the D+ call counts on: an RHD-RHCE hybrid (such
+    // as RHD*03N.01) in trans to RHD*08N.01. Without pseudogene copies that
+    // means an exon with no RHD reads at all.
+    let in_trans = !pseudogene_unknown && n_psi > 0 && n_psi < call;
+    let floor = if in_trans { n_psi as f64 + 0.5 } else { 0.5 };
     let hybrid: Vec<i64> = RHD_HYBRID_EXONS
         .into_iter()
-        .filter(|e| call >= 1 && exon(*e).unwrap_or(1.0) < 0.5)
+        .filter(|e| call >= 1 && exon(*e).is_some_and(|c| c < floor))
         .collect();
     let mut sorted: Vec<(i64, f64)> = Vec::new();
     for &(e, c) in exons {
@@ -1266,17 +1272,31 @@ fn system_rhd(sites: &Genotyped, rhd: &RhdDepth, row: &Locus) -> Result<Row, Err
     };
     if !hybrid.is_empty() {
         let list: Vec<String> = hybrid.iter().map(i64::to_string).collect();
+        let s = if hybrid.len() > 1 { "s" } else { "" };
+        let (basis, what) = if in_trans {
+            (
+                format!("RHD copies by read depth {c2}"),
+                format!(
+                    "RHD exon{s} {} at no more copies than the RHD*08N.01 markers count ({n_psi}) while the gene has {c2} copies: the RHD copy that is not the pseudogene lacks {}, the pattern of an RHD-RHCE hybrid gene (such as RHD*03N.01) or a partial deletion",
+                    list.join(", "),
+                    if hybrid.len() > 1 { "them" } else { "it" }
+                ),
+            )
+        } else {
+            (
+                basis,
+                format!(
+                    "RHD exon{s} {} without RHD reads while the gene has {c2} copies: the pattern of an RHD-RHCE hybrid gene (such as RHD*03N.01) or a partial deletion",
+                    list.join(", ")
+                ),
+            )
+        };
         return Ok(Row::new(
             "RhD",
             NOT_DETERMINED,
             basis,
             NOT_DETERMINED,
-            format!(
-                "RHD exon{} {} without RHD reads while the gene has {c2} copies: the pattern of an RHD-RHCE hybrid gene (such as RHD*03N.01) or a partial deletion. Copies per exon: {}",
-                if hybrid.len() > 1 { "s" } else { "" },
-                list.join(", "),
-                exon_txt.join(", ")
-            ),
+            format!("{what}. Copies per exon: {}", exon_txt.join(", ")),
         ));
     }
     if pseudogene_unknown {

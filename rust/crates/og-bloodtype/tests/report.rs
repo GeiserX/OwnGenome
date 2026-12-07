@@ -180,6 +180,31 @@ fn rhd_hybrid_needs_an_exon_under_half_a_copy() {
 }
 
 #[test]
+fn rhd_hybrid_in_trans_to_the_pseudogene() {
+    // Two RHD copies by depth, one of them RHD*08N.01 (markers 0/1), and
+    // exons 4 to 7 at one copy: the copy that lacks them (an RHD-CE(4-7)-D
+    // hybrid such as RHD*03N.01) is the one the D+ call counted on.
+    let d = dir("hybrid-psi");
+    let exons = |c: f64| (4..=7).map(|e| (e, c)).collect::<HashMap<i64, f64>>();
+    let psi = [rec("RHD_PSI_DUP", "0/1"), rec("RHD_PSI_609", "0/1")];
+    let t = run(&d, &psi, Some(depth(&d, 1.7, &exons(1.0))));
+    assert_eq!(t["RhD"][0], "not determined");
+    assert_eq!(t["RhD"][2], "not determined");
+    assert!(t["RhD"][3].contains("exons 4, 5, 6, 7"), "{}", t["RhD"][3]);
+    assert!(t["RhD"][3].contains("RHD*03N.01"), "{}", t["RhD"][3]);
+    // The same exons at two copies: RHD/RHD*08N.01 stays D+.
+    let t = run(&d, &psi, Some(depth(&d, 2.0, &exons(2.0))));
+    assert_eq!(
+        t["RhD"][..2],
+        ["D+", "RHD/RHD*08N.01 (RHD copies by read depth 2.00)"]
+    );
+    // Without the pseudogene, one intact RHD still covers exons 4 to 7: D+.
+    let none = [rec("RHD_PSI_DUP", "0/0"), rec("RHD_PSI_609", "0/0")];
+    let t = run(&d, &none, Some(depth(&d, 1.7, &exons(1.0))));
+    assert_eq!(t["RhD"][0], "D+");
+}
+
+#[test]
 fn rhd_deleted_on_both_chromosomes() {
     let d = dir("rhd0");
     let t = run(&d, &[], Some(depth(&d, 0.0, &HashMap::new())));

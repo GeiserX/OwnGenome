@@ -1,0 +1,1 @@
+- Blood groups: RhD is now not determined, instead of D-positive, when one RHD copy is the RHD*08N.01 pseudogene and exons 3 to 7 have no more copies than the pseudogene accounts for. The other copy then lacks those exons, as an RHD-RHCE hybrid such as RHD*03N.01 does, and both alleles may be D-negative.
