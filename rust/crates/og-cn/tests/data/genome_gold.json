@@ -17,7 +17,7 @@
         "estimate": "4.00",
         "alpha_globin_genes": "4",
         "status": "called",
-        "message": "four alpha-globin genes (aa/aa): no deletion seen"
+        "message": "four alpha-globin genes in total: no net loss; a deletion balanced by a triplication on the other chromosome, and point variants such as Hb Constant Spring, are not excluded"
       }
     ],
     [
@@ -37,7 +37,7 @@
         "estimate": "3.00",
         "alpha_globin_genes": "3",
         "status": "called",
-        "message": "three alpha-globin genes: one gene lost on one chromosome (-a/aa, as -a3.7 or -a4.2), a silent carrier; unconfirmed: this short-read count has been checked on one real genome only (HG002, four genes), so a count under four needs a clinical test before it means anything"
+        "message": "three alpha-globin genes in total: one gene lost (phase not read; most often one gene lost on one chromosome, as -a3.7 or -a4.2, a silent carrier); unconfirmed: this short-read count has been checked on one real genome only (HG002, four genes), so a count under four needs a clinical test before it means anything"
       }
     ],
     [
@@ -237,7 +237,7 @@
         "estimate": "3.87",
         "alpha_globin_genes": "4",
         "status": "called",
-        "message": "four alpha-globin genes (aa/aa): no deletion seen"
+        "message": "four alpha-globin genes in total: no net loss; a deletion balanced by a triplication on the other chromosome, and point variants such as Hb Constant Spring, are not excluded"
       }
     ]
   ],
