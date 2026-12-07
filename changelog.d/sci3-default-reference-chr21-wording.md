@@ -1,0 +1,1 @@
+- The reference setup and "not reported" pages no longer say that U2AF1, KCNE1, CBS and CRYAA are "not read at all" on the default reference. Most of their reads get mapping quality 0, so most variants there are missed (0 to 16% found on HG002), step 16b says per sample whether the genes could be read, and the masked reference recovers most of them.
