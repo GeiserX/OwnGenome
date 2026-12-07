@@ -1424,6 +1424,51 @@ fn extra_repeats_without_5t_or_a_pharmcat_call() {
 }
 
 #[test]
+fn extra_repeats_leave_5t_open_when_a_poly_t_interval_holds_it() {
+    // A 6T/7T call whose first interval runs from 5T to 7T: 5T is not ruled out.
+    let d = Sample::new("extra-repeats-ci", "S");
+    put_extra_repeats(
+        &d,
+        ExtraRepeats {
+            tg: "11/12",
+            tg_ci: "11-11/11-12",
+            t: "6/7",
+            t_ci: "5-7/7-7",
+            ugt: "7/7",
+            r117h: Some("G/A"),
+            ..ExtraRepeats::default()
+        },
+    );
+    let summary = d.collect();
+    let cftr = repeat_reading(&summary, "CFTR");
+    expect(cftr, "five_t", r#""unresolved""#);
+    expect(cftr, "phase", r#""unknown""#);
+    let reading = string(cftr, "reading");
+    assert!(reading.starts_with("5T not settled (6T/7T, 95% interval 5-7/7-7)"));
+    assert!(reading.contains("TG interval of 11-12 spans TG11 and TG12"));
+    assert!(!reading.contains("No 5T copy"));
+
+    // Exact intervals (the control): no 5T copy, as before.
+    let d = Sample::new("extra-repeats-ci-exact", "S");
+    put_extra_repeats(
+        &d,
+        ExtraRepeats {
+            tg: "11/12",
+            tg_ci: "11-11/12-12",
+            t: "7/7",
+            t_ci: "7-7/7-7",
+            ugt: "7/7",
+            r117h: Some("G/A"),
+            ..ExtraRepeats::default()
+        },
+    );
+    let summary = d.collect();
+    let cftr = repeat_reading(&summary, "CFTR");
+    expect(cftr, "five_t", "false");
+    assert!(string(cftr, "reading").starts_with("No 5T copy (7T/7T)"));
+}
+
+#[test]
 fn extra_repeats_keep_unknown_phase_and_pharmcat_disagreement() {
     let d = Sample::new("extra-repeats-exc", "S");
     put_extra_repeats(

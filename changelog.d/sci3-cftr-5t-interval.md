@@ -1,0 +1,1 @@
+- The CFTR poly-T reading of the STR section no longer says "No 5T copy" when ExpansionHunter's 95% interval for a poly-T allele holds 5T and another length. It now says 5T is not settled, sets `five_t` to `unresolved`, and keeps R117H's phase unknown. A TG interval that spans TG11 and TG12 is named on the 5T line.

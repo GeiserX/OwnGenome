@@ -567,6 +567,9 @@ pub fn put_stranger(d: &Sample) {
 pub struct ExtraRepeats<'a> {
     pub tg: &'a str,
     pub t: &'a str,
+    /// REPCI of the TG and poly-T records; empty writes no REPCI.
+    pub tg_ci: &'a str,
+    pub t_ci: &'a str,
     pub ugt: &'a str,
     pub r117h: Option<&'a str>,
     pub pharmcat: Option<&'a str>,
@@ -581,17 +584,34 @@ pub fn put_extra_repeats(d: &Sample, input: ExtraRepeats<'_>) {
     let format = "GT:REPCN";
     let genotype = "0/1";
     let mut rows = VCF.to_owned();
-    for (chrom, pos, reference, end, locus, id, counts) in [
+    for (chrom, pos, reference, end, locus, id, counts, ci) in [
         (
-            "chr7", 117548606, 'T', 117548628, "CFTR", "CFTR_TG", input.tg,
+            "chr7",
+            117548606,
+            'T',
+            117548628,
+            "CFTR",
+            "CFTR_TG",
+            input.tg,
+            input.tg_ci,
         ),
-        ("chr7", 117548628, 'T', 117548635, "CFTR", "CFTR_T", input.t),
         (
-            "chr2", 233760234, 'A', 233760248, "UGT1A1", "UGT1A1", input.ugt,
+            "chr7", 117548628, 'T', 117548635, "CFTR", "CFTR_T", input.t, input.t_ci,
+        ),
+        (
+            "chr2", 233760234, 'A', 233760248, "UGT1A1", "UGT1A1", input.ugt, "",
         ),
     ] {
+        let (format, cells) = if ci.is_empty() {
+            (format.to_owned(), format!("{genotype}:{counts}"))
+        } else {
+            (
+                format!("{format}:REPCI"),
+                format!("{genotype}:{counts}:{ci}"),
+            )
+        };
         if !counts.is_empty() {
-            writeln!(rows, "{chrom}\t{pos}\t.\t{reference}\t<STR>\t.\tPASS\tEND={end};REPID={locus};VARID={id}\t{format}\t{genotype}:{counts}").unwrap();
+            writeln!(rows, "{chrom}\t{pos}\t.\t{reference}\t<STR>\t.\tPASS\tEND={end};REPID={locus};VARID={id}\t{format}\t{cells}").unwrap();
         }
     }
     d.put(STR, &rows);

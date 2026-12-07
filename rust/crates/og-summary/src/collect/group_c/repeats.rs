@@ -1174,6 +1174,8 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
 struct Sized {
     repeat_count: Value,
     sizing: Option<Sizing>,
+    /// ExpansionHunter's REPCI, one `lo-hi` per allele.
+    ci: Value,
 }
 
 /// `{locus: l}` over loci in this order, the last of a name kept.
@@ -1189,6 +1191,7 @@ fn by_locus<'a>(loci: impl Iterator<Item = (&'a String, &'a Obj)>) -> IndexMap<S
             Sized {
                 repeat_count: get("repeat_count"),
                 sizing,
+                ci: get("ci"),
             },
         )
     })
@@ -1212,6 +1215,19 @@ fn counts(item: Option<&Sized>) -> Option<[i128; 2]> {
         [Some(a), Some(b)] => Some(if a <= b { [a, b] } else { [b, a] }),
         _ => None,
     }
+}
+
+/// The REPCI intervals of a record, one `(lo, hi)` per allele that has one.
+fn intervals(item: &Sized) -> Vec<(i128, i128)> {
+    let Value::Str(ci) = &item.ci else {
+        return Vec::new();
+    };
+    ci.split('/')
+        .filter_map(|x| {
+            let (lo, hi) = x.split_once('-')?;
+            Some((str_int(lo)?, str_int(hi)?))
+        })
+        .collect()
 }
 
 fn text_of(v: &Value) -> String {
@@ -1354,6 +1370,55 @@ fn cftr(c: &Ctx<'_>, by: &IndexMap<String, Sized>, traits: State) -> Value {
     };
     let (r117, why, note) = r117h(c, traits);
     let r117_text = s(r117.as_deref().filter(|x| !x.is_empty()).unwrap_or("."));
+    // A poly-T interval that holds 5T and another length leaves 5T open,
+    // whatever the point estimates say; a TG interval across 11 and 12
+    // leaves open whether a 5T copy carries the higher-penetrance TG12.
+    let five_open = intervals(t)
+        .iter()
+        .any(|&(lo, hi)| lo <= 5 && 5 <= hi && lo < hi);
+    let tg_open: Vec<String> = intervals(tg)
+        .iter()
+        .filter(|&&(lo, hi)| lo <= 11 && 12 <= hi)
+        .map(|(lo, hi)| format!("{lo}-{hi}"))
+        .collect();
+    let tg_note = if tg_open.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " The TG count is not settled either: a TG interval of {} spans TG11 and TG12.",
+            tg_open.join(" and ")
+        )
+    };
+    if five_open {
+        let mut line = format!(
+            "5T not settled ({}T/{}T, 95% interval {}): a poly-T interval holds 5T and another length, so the counts neither show nor rule out a 5T copy. 5T is a variable-penetrance allele, more often disease-causing with TG12 or TG13 on the same copy, and R117H with 5T in cis is CF-causing; a targeted CFTR test settles the tract.{tg_note}",
+            b[0],
+            b[1],
+            text_of(&t.ci)
+        );
+        let phase = match &r117 {
+            None => {
+                line += &format!(" R117H was not read ({why}).");
+                "not_read"
+            }
+            Some(g) if a_copies(g) == 0 => {
+                line += &format!(" No R117H copy.{note}");
+                "not_needed"
+            }
+            Some(g) => {
+                line += &format!(
+                    " R117H ({g}) is read, but whether it sits with a 5T copy is not known.{note}"
+                );
+                "unknown"
+            }
+        };
+        return out
+            .set("five_t", s("unresolved"))
+            .set("phase", s(phase))
+            .set("r117h", r117_text)
+            .set("reading", s(&(line + &odd)))
+            .val();
+    }
     if five == 0 {
         let mut line = format!(
             "No 5T copy ({}T/{}T): the tract adds no 5T allele of its own. The poly-T length still matters beside R117H, which is milder and of variable penetrance on a 7T or 9T copy and CF-causing with 5T in cis.",
@@ -1445,7 +1510,7 @@ fn cftr(c: &Ctx<'_>, by: &IndexMap<String, Sized>, traits: State) -> Value {
     out.set("five_t", Value::Bool(true))
         .set("phase", s(phase))
         .set("r117h", r117_text)
-        .set("reading", s(&(line + &text + &odd)))
+        .set("reading", s(&(line + &tg_note + &text + &odd)))
         .val()
 }
 
