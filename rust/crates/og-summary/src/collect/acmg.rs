@@ -661,6 +661,7 @@ fn sf_structural(
             format!("chr{chrom}")
         };
         let mut hits: IndexMap<String, Option<String>> = IndexMap::new();
+        let mut keeps_3_prime = HashSet::new();
         for g in x.disrupted_genes.iter().filter(|g| x.genes.contains(g)) {
             if rules.get(g).is_some_and(|r| r.sv_cn) {
                 hits.insert(g.clone(), None);
@@ -682,6 +683,12 @@ fn sf_structural(
                     && !hits.contains_key(g)
                 {
                     hits.insert(g.clone(), Some(name.clone()));
+                    // Only a deletion of EPCAM's 3' end (its last exon
+                    // through the end of the transcript) silences MSH2: a
+                    // deletion that keeps the end is held for review.
+                    if bn < *re {
+                        keeps_3_prime.insert(g.clone());
+                    }
                 }
             }
         }
@@ -701,7 +708,13 @@ fn sf_structural(
                 x.gt.as_deref()
                     .and_then(|gt| Gt::parse(gt.as_bytes()))
                     .is_some_and(|gt| gt.is_partial());
-            let apart = if partial {
+            let apart = if keeps_3_prime.contains(&g) {
+                Some(format!(
+                    "This deletion overlaps the last exons of EPCAM but keeps the gene's 3' end. \
+                     Only a deletion of EPCAM's 3' end is known to silence {g}: check the \
+                     breakpoints before reading it as a {g} finding."
+                ))
+            } else if partial {
                 Some("The structural variant has a partial genotype. Confirm the genotype before interpreting it.".into())
             } else {
                 match x.clinical_common.as_deref() {
@@ -1542,6 +1555,50 @@ mod tests {
             &context,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn an_epcam_deletion_counts_for_msh2_only_when_it_removes_the_3_prime_end() {
+        use super::super::two_hits::SvRow;
+        let rules = acmg_sf_rules(SF_CASE_ASSETS).unwrap();
+        let end = rules["MSH2"].sv_regions[0].2;
+        let del = |start: i128, stop: i128| SvRow {
+            sv: format!("chr2:{start}-{stop}"),
+            sv_type: Some("DEL".into()),
+            gt: Some("0/1".into()),
+            ps: None,
+            acmg_class: Some("4".into()),
+            genes: vec!["EPCAM".into()],
+            filter_passed: Some(true),
+            disrupted_genes: vec!["EPCAM".into()],
+            caller: Some("manta".into()),
+            support: None,
+            common: false,
+            clinical_common: Some("no".into()),
+        };
+        let run = |row: SvRow| {
+            let inp = DeletionInputs {
+                annotsv: Ok(Some(vec![row])),
+                step35: Ok(None),
+            };
+            let (cands, checked, note) = sf_structural(&inp, &rules);
+            assert!(checked && note.is_none());
+            cands
+                .into_iter()
+                .filter(|c| c.gene == "MSH2")
+                .map(|c| c.apart)
+                .collect::<Vec<_>>()
+        };
+        // Through the 3' end: an MSH2 finding.
+        assert_eq!(run(del(47_386_000, 47_388_000)), vec![None]);
+        assert_eq!(run(del(47_386_000, end)), vec![None]);
+        // Exon 8 only, the 3' end kept: no MSH2 finding, only review.
+        let partial = run(del(47_385_200, 47_385_400));
+        assert_eq!(partial.len(), 1);
+        let why = partial[0]
+            .as_deref()
+            .expect("a partial EPCAM deletion is held for review");
+        assert!(why.contains("3' end"), "{why}");
     }
 
     fn qualifying_sf_row(gene: &str, condition: &str, id: Option<&str>) -> Value {

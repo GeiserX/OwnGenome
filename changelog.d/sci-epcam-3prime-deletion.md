@@ -1,0 +1,1 @@
+- The ACMG secondary-findings card counts an EPCAM deletion as an MSH2 (Lynch syndrome) finding only when it reaches EPCAM's 3′ end; a deletion of exon 8 or 9 that keeps the end used to count and is now listed for review, since only loss of the 3′ end is known to silence MSH2.
