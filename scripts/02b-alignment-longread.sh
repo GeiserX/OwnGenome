@@ -200,11 +200,36 @@ if [[ "$INPUT_RELPATH" == *.bam ]]; then
   # delivery) is streamed through samtools fastq; -T MM,ML puts the base
   # modification tags in the read comment and minimap2 -y copies them back.
   echo "       Unaligned BAM input: converting to FASTQ on the fly (MM/ML tags kept)."
-  run_in \
-    --cpus 2 --memory 4g \
-    "$SAMTOOLS_IMAGE" \
-    samtools fastq -T MM,ML "/genome/${INPUT_RELPATH}" \
-  | _align_and_sort - -y
+  if [ "$PLATFORM" = ont ]; then
+    # A Dorado duplex BAM holds each duplex read (dx:i:1) and also the two
+    # simplex reads it was made from (dx:i:-1): one molecule three times.
+    # Those parents are left out, so a molecule counts once in the depth and
+    # in the support of a call. Simplex reads without a duplex (dx:i:0) and
+    # reads with no dx tag stay. The filter is !([dx]==-1), not [dx]!=-1:
+    # samtools drops a read with no dx tag on the second.
+    DX_PARENTS=$(run_in \
+      --cpus 2 --memory 1g \
+      "$SAMTOOLS_IMAGE" \
+      samtools view -c -@ 2 -e '[dx]==-1' "/genome/${INPUT_RELPATH}")
+    if [ "${DX_PARENTS:-0}" != 0 ]; then
+      echo "       Dorado duplex BAM: leaving out ${DX_PARENTS} simplex reads (dx:i:-1) whose duplex read is in the file."
+    fi
+    run_in \
+      --cpus 2 --memory 1g \
+      "$SAMTOOLS_IMAGE" \
+      samtools view -u -e '!([dx]==-1)' "/genome/${INPUT_RELPATH}" \
+    | run_in -i \
+      --cpus 2 --memory 4g \
+      "$SAMTOOLS_IMAGE" \
+      samtools fastq -T MM,ML - \
+    | _align_and_sort - -y
+  else
+    run_in \
+      --cpus 2 --memory 4g \
+      "$SAMTOOLS_IMAGE" \
+      samtools fastq -T MM,ML "/genome/${INPUT_RELPATH}" \
+    | _align_and_sort - -y
+  fi
 else
   _align_and_sort "/genome/${INPUT_RELPATH}"
 fi

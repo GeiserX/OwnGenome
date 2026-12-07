@@ -155,6 +155,8 @@ For ONT reads the script also records the basecaller model in the aligned BAM's 
 BASECALL_MODEL=dna_r10.4.1_e8.2_400bps_sup@v5.0.0 PLATFORM=ont ./scripts/02b-alignment-longread.sh your_sample
 ```
 
+A Dorado duplex BAM holds each duplex read (`dx:i:1`) and also the two simplex reads it was built from (`dx:i:-1`), so one DNA molecule is there three times. For an ONT unaligned BAM the script leaves out the `dx:i:-1` reads before alignment and says how many it left out. Duplex reads, simplex reads without a duplex (`dx:i:0`) and reads with no `dx` tag stay, so each molecule counts once in the depth and in the support for a call. A FASTQ has no `dx` tag, so the script cannot do this for FASTQ input. If your FASTQ came from Dorado duplex basecalling, remove the simplex parents first, for example with `samtools view -u -e '!([dx]==-1)' calls.bam | samtools fastq - > reads.fastq`, or give the script the unaligned BAM.
+
 > **Note:** The INPUT path must be **physically** inside `GENOME_DIR` because Docker only mounts that directory. Symlinks that point outside `GENOME_DIR` will not work — Docker cannot follow them. Copy or move the file instead.
 
 ### Step 3: Variant Calling (SNPs + Indels)

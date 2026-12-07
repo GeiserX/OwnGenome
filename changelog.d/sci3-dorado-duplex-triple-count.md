@@ -1,0 +1,1 @@
+- Step 02b now leaves out the simplex parent reads (`dx:i:-1`) of Dorado duplex reads in an ONT unaligned BAM before alignment, so one DNA molecule no longer counts three times in the depth and in the read support for a call. The long-read guide says how to do the same for a FASTQ.

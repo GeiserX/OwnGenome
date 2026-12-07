@@ -210,3 +210,33 @@ run_rc longread-bad-bam env PLATFORM=ont FAKE_TAG=second FAKE_QC=fail "${SCRIPTS
 [ "$(cat "$BAM")" = "$before" ] || fail "a long-read BAM that failed quickcheck replaced the earlier one"
 [ -f "${BAM}.bai" ] || fail "a long-read BAM that failed quickcheck removed the earlier index"
 [ -z "$(leftovers)" ] || fail "temporary files left after quickcheck failed in step 02b: $(leftovers)"
+
+# An ONT unaligned BAM: the simplex parents of Dorado duplex reads
+# (dx:i:-1) are left out before alignment, so a molecule counts once; reads
+# with no dx tag stay (!([dx]==-1), not [dx]!=-1). A HiFi BAM has no dx tag
+# and is converted whole.
+printf 'BAM\001\n' > "${GENOME_DIR}/sample1/fastq/sample1_ubam.bam"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 longread-ubam-ont env PLATFORM=ont BASECALL_MODEL=dna_r10.4.1_e8.2_400bps_sup@v5.0.0 \
+  INPUT="${GENOME_DIR}/sample1/fastq/sample1_ubam.bam" "${SCRIPTS}/02b-alignment-longread.sh" sample1
+# The fake docker log shell-quotes each argument (\[dx\], MM\,ML), hence the
+# optional backslashes (\\?) in the patterns below.
+docker_log_has 'samtools view -c -@ 2 -e \\?\[dx\\?\]==-1 /genome/sample1/fastq/sample1_ubam\.bam' \
+  "step 02b did not count the duplex parents (dx:i:-1) of an ONT unaligned BAM"
+docker_log_has 'samtools view -u -e \\?!\\?\(\\?\[dx\\?\]==-1\\?\) /genome/sample1/fastq/sample1_ubam\.bam' \
+  "step 02b did not leave out the duplex parents with !([dx]==-1) before alignment"
+docker_log_has 'samtools fastq -T MM\\?,ML - *$' \
+  "step 02b did not convert the filtered ONT reads to FASTQ from the pipe"
+output_has longread-ubam-ont 'leaving out 2 simplex reads \(dx:i:-1\)'
+if grep -qE 'dx\\?\]\\?!=' "$FAKE_DOCKER_LOG"; then
+  fail "step 02b filters with [dx]!=-1, which drops every read with no dx tag"
+fi
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 longread-ubam-hifi env PLATFORM=hifi \
+  INPUT="${GENOME_DIR}/sample1/fastq/sample1_ubam.bam" "${SCRIPTS}/02b-alignment-longread.sh" sample1
+docker_log_has 'samtools fastq -T MM\\?,ML /genome/sample1/fastq/sample1_ubam\.bam' \
+  "step 02b did not convert a HiFi unaligned BAM whole"
+if grep -q '\[dx' "$FAKE_DOCKER_LOG"; then
+  fail "step 02b ran the ONT duplex filter on a HiFi BAM"
+fi
+output_lacks longread-ubam-hifi 'leaving out'
