@@ -130,7 +130,19 @@ process SLIVAR_PRIORITIZE {
     fi
 
     # --- Filter 3: clinvar_pathogenic (ranked too, for the summary columns) ---
-    if [ "\${HAS_CLINSIG}" -eq 1 ]; then
+    # As CLINICAL_FILTER: ClinVar_CLNSIG is the --clinvar file VEP annotated
+    # with --custom, so it follows a ClinVar refresh; CLIN_SIG comes from the
+    # cache release and is the fallback.
+    if has_csq ClinVar_CLNSIG; then
+        echo "ClinVar tier: ClinVar_CLNSIG (the --clinvar file, through VEP --custom)" >&2
+        bcftools view -f PASS ${vcf} | \\
+            bcftools +split-vep - -c ClinVar_CLNSIG \\
+                -i 'ClinVar_CLNSIG~"athogenic" && ClinVar_CLNSIG!~"onflicting"' \\
+            | rank all | bcftools view -Oz -o ${meta.id}_clinvar_path.vcf.gz
+        bcftools index -t ${meta.id}_clinvar_path.vcf.gz
+        MERGE_FILES="\${MERGE_FILES} ${meta.id}_clinvar_path.vcf.gz"
+    elif [ "\${HAS_CLINSIG}" -eq 1 ]; then
+        echo "ClinVar tier: VEP's cached CLIN_SIG (set --clinvar for the current ClinVar file)" >&2
         bcftools view -f PASS ${vcf} | \\
             bcftools +split-vep - -c CLIN_SIG \\
                 -i 'CLIN_SIG~"pathogenic" && CLIN_SIG!~"conflicting"' \\
@@ -138,7 +150,7 @@ process SLIVAR_PRIORITIZE {
         bcftools index -t ${meta.id}_clinvar_path.vcf.gz
         MERGE_FILES="\${MERGE_FILES} ${meta.id}_clinvar_path.vcf.gz"
     else
-        echo "ClinVar tier skipped (CLIN_SIG not in the CSQ fields)"
+        echo "ClinVar tier skipped (neither ClinVar_CLNSIG nor CLIN_SIG in the CSQ fields)"
     fi
 
     # --- Merge tiers into prioritized VCF ---
