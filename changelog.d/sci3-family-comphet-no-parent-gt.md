@@ -1,0 +1,1 @@
+- The family report no longer drops a child's compound heterozygote candidates at a site where no sequenced parent has a call. The child's pairs in a gene are listed with phase `unknown` there, and the two ALTs of a `1/2` call stay a pair `in trans`. A son's X or Y outside the pseudoautosomal regions still gives no pair.

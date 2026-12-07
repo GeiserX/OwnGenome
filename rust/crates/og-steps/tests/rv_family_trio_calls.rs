@@ -6,7 +6,9 @@
 //!    each ALT that is a candidate is paired with its origin, so a 1/2 from a
 //!    0/1 father and a 0/2 mother is one pair in trans. The two ALTs of one
 //!    1/2 call are in trans even when the parents do not show where each
-//!    came from. A 0/1 child gives the same pairs as before.
+//!    came from. A 0/1 child gives the same pairs as before. A site where
+//!    no parent has a call still gives the child's pairs, with no origin,
+//!    except on a son's single X.
 //! 2. A son's sex chromosomes outside the PARs: his Y comes from his father
 //!    and his X from his mother, so a de novo call there needs only that
 //!    parent's call, and the depth and quality floors apply only to him and
@@ -609,4 +611,125 @@ fn a_parents_reads_on_the_new_allele_keep_it_out_of_pass() {
         vec![("1/2".to_owned(), "low".to_owned())],
         "two reads on the new ALT of a 1/2 in the mother: not pass"
     );
+}
+
+#[test]
+fn candidates_pair_when_the_parents_have_no_call_at_one_site() {
+    // the parents are sequenced but have no call at the second site: the
+    // child's pair in the gene stays, with no origin and phase unknown
+    let d = scratch("no-parent-call-pair");
+    let m = members(&d, "female");
+    let vcf = joint_vcf(
+        &d,
+        &[
+            (
+                "chr1",
+                1_000_000,
+                "C",
+                "A",
+                ["0/1:15,15:30:99", "0/1:15,15:30:99", "0/0:30,0:30:99"],
+            ),
+            (
+                "chr1",
+                1_000_100,
+                "G",
+                "T",
+                ["0/1:15,15:30:99", "./.:0,0:0:0", "./.:0,0:0:0"],
+            ),
+        ],
+    );
+    let c = candidates(
+        &d,
+        &[
+            ("chr1", 1_000_000, "C", "A", "G1"),
+            ("chr1", 1_000_100, "G", "T", "G1"),
+        ],
+    );
+    let out = report(&d, &m, &vcf, Some(&c));
+    assert_eq!(
+        pairs(&out),
+        vec![vec![
+            "kid".to_owned(),
+            "G1".into(),
+            "chr1:1000000:C>A".into(),
+            "chr1:1000100:G>T".into(),
+            "father".into(),
+            ".".into(),
+            "unknown".into(),
+        ]],
+        "a site with no parent call still pairs, phase unknown"
+    );
+}
+
+#[test]
+fn a_two_alt_call_is_in_trans_when_the_parents_have_no_call() {
+    let d = scratch("two-alt-no-parent-call");
+    let m = members(&d, "male");
+    let vcf = joint_vcf(
+        &d,
+        &[(
+            "chr1",
+            1_000_000,
+            "C",
+            "A,G",
+            ["1/2:0,15,15:30:99", "./.:0,0,0:0:0", "./.:0,0,0:0:0"],
+        )],
+    );
+    let c = candidates(
+        &d,
+        &[
+            ("chr1", 1_000_000, "C", "A", "G1"),
+            ("chr1", 1_000_000, "C", "G", "G1"),
+        ],
+    );
+    let out = report(&d, &m, &vcf, Some(&c));
+    assert_eq!(
+        pairs(&out),
+        vec![vec![
+            "kid".to_owned(),
+            "G1".into(),
+            "chr1:1000000:C>A".into(),
+            "chr1:1000000:C>G".into(),
+            ".".into(),
+            ".".into(),
+            "in trans".into(),
+        ]],
+        "a 1/2 child with no parent call: one pair in trans"
+    );
+}
+
+#[test]
+fn a_sons_x_does_not_pair_when_the_parents_have_no_call() {
+    // a son has one X outside the PARs: a heterozygous call there is not two
+    // copies, so it gives no pair even with no parent call to check it
+    let d = scratch("son-x-no-parent-call");
+    let m = members(&d, "male");
+    let vcf = joint_vcf(
+        &d,
+        &[
+            (
+                "chrX",
+                50_000_000,
+                "C",
+                "A",
+                ["0/1:15,15:30:99", "./.:0,0:0:0", "./.:0,0:0:0"],
+            ),
+            (
+                "chrX",
+                50_000_100,
+                "G",
+                "T",
+                ["0/1:15,15:30:99", "./.:0,0:0:0", "./.:0,0:0:0"],
+            ),
+        ],
+    );
+    let c = candidates(
+        &d,
+        &[
+            ("chrX", 50_000_000, "C", "A", "G1"),
+            ("chrX", 50_000_100, "G", "T", "G1"),
+        ],
+    );
+    let out = report(&d, &m, &vcf, Some(&c));
+    assert!(pairs(&out).is_empty(), "no pair on a son's single X");
 }

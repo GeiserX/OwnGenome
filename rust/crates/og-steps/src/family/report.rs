@@ -349,11 +349,17 @@ impl Pass<'_> {
         };
         // a sequenced parent with no call here tells nothing
         let (f_known, m_known) = (fset.is_some(), mset.is_some());
-        if !f_known && !m_known {
-            return Ok(());
-        }
         let is_x = chrom == b"chrX";
         let sexchr = (is_x || chrom == b"chrY") && !self.par.contains(&text(chrom), pos);
+        if !f_known && !m_known {
+            // the child's own candidates still pair, with no origin: two
+            // copies on the autosomes and a female's X (a male's X or Y is
+            // one copy, an unknown sex does not tell)
+            if !sexchr || (is_x && ch.sex.as_deref() == Some("female")) {
+                self.add_cands(ch, cols, pos, &cg, (None, None), line)?;
+            }
+            return Ok(());
+        }
         let mut how = None;
         let (mut frm_f, mut frm_m) = (None::<u32>, None::<u32>);
         if sexchr {
@@ -515,9 +521,26 @@ impl Pass<'_> {
                 ch.de_novo.push(row);
             }
         }
+        self.add_cands(ch, cols, pos, &cg, (frm_f, frm_m), line)?;
+        Ok(())
+    }
+
+    /// Add the child's compound heterozygote candidates at this site, with
+    /// the parent each ALT came from when the genotypes tell.
+    fn add_cands(
+        &self,
+        ch: &mut Child,
+        cols: &[&[u8]],
+        pos: i64,
+        cg: &[u32],
+        (frm_f, frm_m): (Option<u32>, Option<u32>),
+        line: u64,
+    ) -> std::result::Result<(), Die> {
+        let (path, chrom) = (self.path, cols[0]);
         // compound heterozygote candidates: each ALT of a call with two
         // different alleles, 0/1 or 1/2 (GLnexus leaves multiallelic records
         // unsplit, the candidate VCF has one record per ALT)
+        let cset = set(cg);
         if cg.len() == 2
             && cset.len() == 2
             && let Some(table) = self.cands.get(&ch.name)
