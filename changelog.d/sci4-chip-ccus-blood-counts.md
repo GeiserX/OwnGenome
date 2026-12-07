@@ -1,0 +1,1 @@
+- Step 49's guide now gives the WHO rule for CHIP: no unexplained low blood count and no diagnosed blood disorder, instead of "a normal blood count and no blood cancer". It adds that a clone with a persistent unexplained low count is CCUS, which a haematologist assesses, and that a genome cannot tell the two apart.
