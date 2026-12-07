@@ -304,6 +304,16 @@ stop_nextflow() {
   fi
 }
 
+launch_nextflow() {
+  local runtime=$1 run_id=$2 docker_bin=$3
+  shift 3
+  if [ -n "$docker_bin" ]; then
+    export OWNGENOME_NEXTFLOW_RUN=$run_id OWNGENOME_DOCKER_BIN=$docker_bin OWNGENOME_DOCKER_RUN_DIR=$runtime
+    export PATH="$runtime:$PATH"
+  fi
+  exec nextflow "$@"
+}
+
 run_nextflow() {
   local launch_dir=$1 limit=$2 outdir=$3 sample=$4 grace=$5 log=${NXF_LOG_FILE:-.nextflow.log} started runtime run_id docker_bin
   local nextflow_pid="" watchdog_pid="" owner=$BASHPID stop=0 stopping=0 rc=0 watchdog_interrupt=0 driver_interrupted=0 job_flags=$-
