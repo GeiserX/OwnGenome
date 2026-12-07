@@ -787,8 +787,8 @@ impl Run {
         fetch(&r, &knobs, err).is_ok()
     }
 
-    /// `_get URL -` of common.sh with its errors discarded: the body, or
-    /// `None` when the transfer failed.
+    /// One transfer of URL with no retry (`og setup fetch --get URL -`), its
+    /// errors discarded: the body, or `None` when the transfer failed.
     pub fn get_quiet(&self, url: &str) -> Option<Vec<u8>> {
         let knobs = Knobs::from(&self.vars.lookup()).ok()?;
         fetch::get_quiet(url, &knobs)
