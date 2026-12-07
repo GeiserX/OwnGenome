@@ -121,7 +121,7 @@ fn viral_reads_below_threshold_do_not_read_as_a_positive_or_a_negative() {
     for report in reports("viral", data) {
         assert!(report.contains("below threshold"));
         assert!(report.contains("under the 10 a call needs"));
-        assert!(report.contains("no integration detected"));
+        assert!(report.contains("no full-length integration detected"));
         assert!(!report.contains("No read on any"));
     }
 }
@@ -138,6 +138,9 @@ fn chip_explains_why_the_whole_gene_has_no_read_support_limit() {
     }
 }
 
+/// A summary written before the negative was scoped says "no integrated
+/// HHV-6"; the reports read it as the scoped negative, whatever the other
+/// rows hold.
 #[test]
 fn ebv_reads_below_threshold_preserve_the_hhv6_headline() {
     let data = r#"{"hhv6": "no integrated HHV-6", "human_depth": "30.00", "genomes": 24, "found": [
@@ -147,8 +150,10 @@ fn ebv_reads_below_threshold_preserve_the_hhv6_headline() {
     let [text, html] = reports("viral", data);
     assert_eq!(
         [
-            text.contains("HHV-6: no integrated HHV-6"),
-            html.contains(r#"HHV-6</span><span class="value">no integrated HHV-6</span>"#),
+            text.contains("HHV-6: no full-length integration detected"),
+            html.contains(
+                r#"HHV-6</span><span class="value">no full-length integration detected</span>"#
+            ),
         ],
         [true, true]
     );

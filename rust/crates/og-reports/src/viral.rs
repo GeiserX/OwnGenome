@@ -629,13 +629,16 @@ fn call_row(acc: &str, e: &Evidence) -> (ViralCall, String) {
             "Illumina's phiX control: none of its reads reached this sample's data.".into(),
         );
     }
+    // The depth alone counts every aligned base, filtered or not: the call
+    // also needs the reads a call of viral DNA needs.
     if let (Some(_), Some(rel)) = (hhv6(b), e.relative)
         && rel >= ICI_RELATIVE_DEPTH
+        && reads >= MIN_READS
     {
         return (
             ViralCall::Ici,
             format!(
-                "Depth over the genome at {} of the human depth (Liu et al. 2020 call integration at {} or more; one copy per cell gives about 0.5). Inherited integrated HHV-6 is in every cell and is passed on to about half of the children; it can make a blood test read as an active HHV-6 infection.",
+                "Depth over the genome at {} of the human depth (Liu et al. 2020 screen for integration at {} or more; one copy per cell gives about 0.5). Consistent with integrated HHV-6 in most cells; this is usually inherited, which a clinical test confirms (a droplet digital PCR ratio, or DNA from hair follicles or nails). Integrated HHV-6 can make a blood test read as an active HHV-6 infection.",
                 crate::fixed(rel, 2),
                 crate::fixed(ICI_RELATIVE_DEPTH, 2)
             ),
@@ -663,7 +666,7 @@ fn call_row(acc: &str, e: &Evidence) -> (ViralCall, String) {
     }
     let note = if hhv6(b).is_some() {
         if e.relative.is_some() {
-            "Below the integration threshold of Liu et al. 2020: not the one-copy-per-cell pattern of inherited HHV-6."
+            "Below the integration threshold of Liu et al. 2020: no full-length integration detected. A partial integration (one direct repeat, solo-DR) is not detected this way."
         } else {
             "No human depth (no read on chr1 to chr22): integration is not assessed."
         }
@@ -915,7 +918,7 @@ mod tests {
     #[test]
     fn red_first_the_ici_threshold_is_inclusive() {
         assert_eq!(
-            call_row("NC_000898.1", &ev(0, 0, 2000, Some(0.30))).0,
+            call_row("NC_000898.1", &ev(10, 2000, 2000, Some(0.30))).0,
             ViralCall::Ici
         );
         assert_eq!(
@@ -926,6 +929,34 @@ mod tests {
             call_row("NC_001422.1", &ev(3, 0, 500, None)).0,
             ViralCall::LabControl
         );
+    }
+
+    /// Red first: the depth counts every aligned base, so an integration
+    /// also needs the 10 counted reads of any call; with fewer it is not
+    /// called, and its note says no integration is called.
+    #[test]
+    fn red_first_an_integration_needs_counted_reads() {
+        assert_eq!(
+            call_row("NC_000898.1", &ev(0, 0, 2000, Some(0.50))).0,
+            ViralCall::NotFound
+        );
+        assert_eq!(
+            call_row("NC_000898.1", &ev(9, 1350, 2000, Some(0.50))).0,
+            ViralCall::BelowThreshold
+        );
+        let (call, note) = call_row("NC_000898.1", &ev(10, 1500, 2000, Some(0.50)));
+        assert_eq!(call, ViralCall::Ici);
+        assert!(
+            note.contains("Consistent with integrated HHV-6 in most cells; this is usually inherited, which a clinical test confirms"),
+            "{note}"
+        );
+        assert!(!note.contains("is in every cell"), "{note}");
+        let (_, note) = call_row("NC_000898.1", &ev(50, 1500, 2000, Some(0.10)));
+        assert!(
+            note.contains("no full-length integration detected"),
+            "{note}"
+        );
+        assert!(note.contains("solo-DR"), "{note}");
     }
 
     /// Red first (#411 trait-54): 1 to 9 counted reads read "below threshold"

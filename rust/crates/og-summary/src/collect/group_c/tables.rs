@@ -1199,6 +1199,10 @@ pub fn locityper_post(v: &mut Value, hla_state: State, hla: Option<&Value>, othe
 
 // --- step 47 --------------------------------------------------------------------
 
+/// The human depth under which an HHV-6 negative is not assessed (see
+/// the integration rule in og-reports' viral.rs).
+const HHV6_MIN_HUMAN_DEPTH: f64 = 5.0;
+
 pub fn viral(c: &Ctx<'_>) -> Out {
     let Some(p) = c.find1(format!("viral/{}_viral.tsv", c.s())) else {
         return Ok(None);
@@ -1241,14 +1245,21 @@ pub fn viral(c: &Ctx<'_>) -> Out {
         .map(|r| get(r, "virus"))
         .collect();
     let human = get(&keep[0], "human_depth");
+    // One integrated copy gives a viral depth of about half the human depth
+    // h. The mode of that depth (ties go to the lower depth) is at least
+    // h/2 - 1, so from h = 5 on it reaches the 0.30 of the call (0.5 - 1/h
+    // >= 0.3); below that it can fall short, and a negative rules nothing out.
+    let shallow = human.parse::<f64>().is_ok_and(|h| h < HHV6_MIN_HUMAN_DEPTH);
     let hhv6 = if !ici.is_empty() {
         format!("inherited integrated {} likely", ici.join(" and "))
     } else if keep.iter().any(|r| get(r, "call") == "not assessed") {
         "not assessed (the BAM has no unplaced unmapped reads)".to_owned()
     } else if human == "." {
         "not assessed (no human depth)".to_owned()
+    } else if shallow {
+        "not assessed (human depth under 5x)".to_owned()
     } else {
-        "no integrated HHV-6".to_owned()
+        "no full-length integration detected".to_owned()
     };
     let found: Vec<Value> = keep
         .iter()
@@ -1741,7 +1752,25 @@ mod tests {
         );
         assert_eq!(
             hhv6_line(&row("HHV-6B", "not found")),
-            Value::Str("no integrated HHV-6".into())
+            Value::Str("no full-length integration detected".into())
+        );
+    }
+
+    /// Red first: under 5x human depth one integrated copy can give a mode
+    /// under 0.30, so a negative there is not assessed; a negative never
+    /// says there is no integrated HHV-6.
+    #[test]
+    fn red_first_a_shallow_negative_is_not_assessed() {
+        let row = |human: &str| {
+            format!("HHV-6B\tNC\t2000\t0\t0.0000\t0.000\t0\t{human}\t0.000\t.\tnot found\t\n")
+        };
+        assert_eq!(
+            hhv6_line(&row("4.99")),
+            Value::Str("not assessed (human depth under 5x)".into())
+        );
+        assert_eq!(
+            hhv6_line(&row("5.00")),
+            Value::Str("no full-length integration detected".into())
         );
     }
 

@@ -254,7 +254,7 @@ mod tests {
         assert!(
             viral
                 .facts
-                .contains(&strings(["HHV-6", "no integration detected"]))
+                .contains(&strings(["HHV-6", "no full-length integration detected"]))
         );
     }
 

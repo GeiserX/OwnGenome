@@ -298,7 +298,7 @@ fn viral_hhv6_line_without_a_human_depth_and_without_integration() {
     let d = Dir::new("viral-hhv6");
     for (human, want) in [
         (".", "not assessed (no human depth)"),
-        ("30.00", "no integrated HHV-6"),
+        ("30.00", "no full-length integration detected"),
     ] {
         d.put(
             "S/viral/S_viral.tsv",

@@ -249,7 +249,7 @@
 ---
   HHV-6: not assessed (no human depth)
   No read on any of the 1 viral genomes.
-  From the reads that do not map to the human genome, realigned to a fixed set of human viral genomes. Not a test for an infection: most adults carry herpesviruses that stay in their cells, and reagents carry viral DNA too. HHV-6 integration follows Liu et al. 2020 (depth over the viral genome at 0.30 of the human depth or more). Every genome: viral/<sample>_viral.tsv.
+  From the reads that do not map to the human genome, realigned to a fixed set of human viral genomes. Not a test for an infection: most adults carry herpesviruses that stay in their cells, and reagents carry viral DNA too. HHV-6 integration follows Liu et al. 2020 (depth over the viral genome at 0.30 of the human depth or more, with 10 counted reads): a screen, which a clinical test confirms. A partial integration (solo-DR) is not detected, and under 5x human depth a negative is not assessed. Every genome: viral/<sample>_viral.tsv.
 
 ## Raw-Data Export (23andMe v5 layout)
 ---

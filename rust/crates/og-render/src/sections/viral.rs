@@ -34,16 +34,13 @@ fn none_assessed(d: &Section<'_>) -> Result<bool, Malformed> {
 
 const BELOW_THRESHOLD: &str = "below threshold";
 
-/// The integration result, scoped to the reads when threshold data is available.
-pub fn hhv6_reading<'a>(reading: &'a str, found: &[Value]) -> &'a str {
-    if reading == "no integrated HHV-6"
-        && found.iter().any(|row| {
-            matches!(row, Value::Object(fields)
-                if matches!(fields.get("virus"), Some(Value::Str(virus)) if virus.starts_with("HHV-6"))
-                    && is_str(fields.get("call"), BELOW_THRESHOLD))
-        })
-    {
-        "no integration detected"
+/// The integration result. A summary written before the negative was
+/// scoped says "no integrated HHV-6", more than the depth rule can tell: a
+/// partial integration, or one under the depth the rule needs, is not
+/// detected. It reads as the negative step 47 writes now.
+pub fn hhv6_reading<'a>(reading: &'a str, _found: &[Value]) -> &'a str {
+    if reading == "no integrated HHV-6" {
+        "no full-length integration detected"
     } else {
         reading
     }

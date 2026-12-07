@@ -253,11 +253,16 @@ fn a_pile_up_has_no_copies_per_cell() {
 /// has the higher depth.
 #[test]
 fn both_hhv6_species_pass_and_both_are_called() {
+    let hits: String = [A, B]
+        .iter()
+        .flat_map(|acc| (0..13).map(move |i| read(acc, 0, 1 + i * 150, 150)))
+        .collect();
     let o = run(
         "both",
         Case {
             depth: HashMap::from([(A, depth(|_| 15)), (B, depth(|_| 15))]),
             aligned: HashMap::from([(A, 400), (B, 400)]),
+            hits,
             ..Case::default()
         },
     );
