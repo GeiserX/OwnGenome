@@ -20,7 +20,7 @@
 use std::io::{self, BufRead, Write};
 
 use crate::text::{info_get, is_digits, nth, split};
-use crate::{CallFloor, ReviewStatus, zygosity};
+use crate::{CallFloor, ReviewStatus, zygosity_at};
 
 /// The columns of step 06's `<sample>_clinvar_conflicting.tsv`.
 pub const COLUMNS: &str = "chrom\tpos\tref\talt\tgenotype\tgene\tclinvar_id\tstars\treview_status\tsubmissions\tplp_submissions\tcondition\tcondition_ids\tdp\tgq\tlow_confidence";
@@ -226,7 +226,7 @@ pub fn row(line: &[u8], floor: &CallFloor) -> Vec<u8> {
         nth(&f, 2),
         nth(&f, 4),
         nth(&f, 5),
-        &zygosity(gt),
+        &zygosity_at(nth(&f, 1), nth(&f, 2), gt),
         &gene,
         if id.is_empty() { &b"."[..] } else { id },
         ReviewStatus::parse(rev).stars().to_string().as_bytes(),

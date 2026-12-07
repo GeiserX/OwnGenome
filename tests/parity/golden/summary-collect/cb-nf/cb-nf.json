@@ -219,7 +219,7 @@
       "pos": 101398000,
       "ref": "C",
       "alt": "T",
-      "genotype": "1",
+      "genotype": "hemizygous",
       "gene": "GLA",
       "significance": "Pathogenic",
       "review_status": "no assertion criteria provided",

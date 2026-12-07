@@ -87,6 +87,75 @@ pub fn zygosity(gt: &[u8]) -> Vec<u8> {
     }
 }
 
+/// True on chrX or chrY outside the pseudoautosomal regions, where an XY
+/// sample has one copy. Never chrM: a mitochondrial call has no diploid
+/// copy count.
+pub fn sex_chrom_one_copy(chrom: &[u8], pos: u64) -> bool {
+    matches!(chrom.strip_prefix(b"chr").unwrap_or(chrom), b"X" | b"Y")
+        && og_io::one_copy(chrom, pos)
+}
+
+/// [`zygosity`] at a locus: a haploid call with an alt allele (`1`, `|1`)
+/// on chrX or chrY outside the pseudoautosomal regions is `hemizygous`,
+/// the caller's own statement that there is one copy. Anywhere else the
+/// GT is worded as [`zygosity`] words it.
+pub fn zygosity_at(chrom: &[u8], pos: &[u8], gt: &[u8]) -> Vec<u8> {
+    let haploid_alt =
+        Gt::parse(gt).is_some_and(|g| matches!(g.alleles.as_slice(), [Some(a)] if *a > 0));
+    match text::whole(pos) {
+        Some(p) if haploid_alt && sex_chrom_one_copy(chrom, p) => b"hemizygous".to_vec(),
+        _ => zygosity(gt),
+    }
+}
+
+/// What is known of a sample's X copies, for the wording of its calls on
+/// chrX and chrY outside the pseudoautosomal regions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SexCopies {
+    /// One X: a call with no reference allele there is the only copy.
+    One,
+    /// Two X: a call with no reference allele there is two copies.
+    Two,
+    /// Not known, or the measured and declared sex disagree.
+    Unknown,
+}
+
+impl SexCopies {
+    /// From the measured X copy number (when there is one, within `tol`
+    /// of a whole number) and the declared sex. A sample declared male is
+    /// called with haploid chrX and chrY, so its `1/1` there is one copy;
+    /// on a measured second X that encoding no longer says how many
+    /// copies carry the allele, and the count is not known.
+    pub fn of(measured_x: Option<f64>, declared: Option<&str>, tol: f64) -> SexCopies {
+        let male = declared.is_some_and(|s| s.eq_ignore_ascii_case("male"));
+        let female = declared.is_some_and(|s| s.eq_ignore_ascii_case("female"));
+        match measured_x {
+            Some(x) if (x - 1.0).abs() <= tol => SexCopies::One,
+            Some(x) if (x - 2.0).abs() <= tol && !male => SexCopies::Two,
+            Some(_) => SexCopies::Unknown,
+            None if male => SexCopies::One,
+            None if female => SexCopies::Two,
+            None => SexCopies::Unknown,
+        }
+    }
+}
+
+/// A genotype word (`hom`, from [`zygosity`]) for a call on chrX or chrY
+/// outside the pseudoautosomal regions, given the sample's X copies:
+/// `hemizygous` on one X (a diploid-encoded `1/1`, as DeepVariant writes a
+/// haploid call), `hom` on two, and no copy count when that is not known.
+/// Any other word or locus comes back as given.
+pub fn sex_chrom_words(chrom: &[u8], pos: u64, word: &[u8], copies: SexCopies) -> Vec<u8> {
+    if word != b"hom" || !sex_chrom_one_copy(chrom, pos) {
+        return word.to_vec();
+    }
+    match copies {
+        SexCopies::One => b"hemizygous".to_vec(),
+        SexCopies::Two => b"hom".to_vec(),
+        SexCopies::Unknown => b"no reference allele called (X and Y copies not known)".to_vec(),
+    }
+}
+
 /// One alternate allele and one missing allele: `1/.`, `./1`, `1|.`.
 pub fn half_call(gt: &[u8]) -> bool {
     Gt::parse(gt).is_some_and(
@@ -255,6 +324,63 @@ mod tests {
         );
         assert_eq!(zygosity(b"0/."), b"0/.");
         assert_eq!(zygosity(b"1/2"), b"1/2");
+    }
+
+    #[test]
+    fn a_haploid_call_on_one_copy_x_or_y_is_hemizygous() {
+        // chrX and chrY outside the pseudoautosomal regions.
+        assert_eq!(zygosity_at(b"chrX", b"101399747", b"1"), b"hemizygous");
+        assert_eq!(zygosity_at(b"chrX", b"101399747", b"|1"), b"hemizygous");
+        assert_eq!(zygosity_at(b"chrY", b"12000000", b"1"), b"hemizygous");
+        // A reference or diploid call keeps its words; a diploid 1/1 needs
+        // the sample's X copies (sex_chrom_words).
+        assert_eq!(zygosity_at(b"chrX", b"101399747", b"0"), b"0");
+        assert_eq!(zygosity_at(b"chrX", b"101399747", b"0/1"), b"het");
+        assert_eq!(zygosity_at(b"chrX", b"101399747", b"1/1"), b"hom");
+        // Inside a PAR, on chrM and on an autosome the GT is as written.
+        assert_eq!(zygosity_at(b"chrX", b"100000", b"1"), b"1");
+        assert_eq!(zygosity_at(b"chrM", b"3243", b"1"), b"1");
+        assert_eq!(zygosity_at(b"chr1", b"100", b"1"), b"1");
+    }
+
+    #[test]
+    fn a_hom_call_on_one_copy_x_or_y_follows_the_sample_x_copies() {
+        let x = |pos, word: &[u8], c| sex_chrom_words(b"chrX", pos, word, c);
+        assert_eq!(x(101_399_747, b"hom", SexCopies::One), b"hemizygous");
+        assert_eq!(
+            sex_chrom_words(b"chrY", 12_000_000, b"hom", SexCopies::One),
+            b"hemizygous"
+        );
+        assert_eq!(x(101_399_747, b"hom", SexCopies::Two), b"hom");
+        assert_eq!(
+            x(101_399_747, b"hom", SexCopies::Unknown),
+            b"no reference allele called (X and Y copies not known)"
+        );
+        assert_eq!(x(101_399_747, b"het", SexCopies::One), b"het");
+        // A PAR, chrM and an autosome keep hom.
+        assert_eq!(x(100_000, b"hom", SexCopies::One), b"hom");
+        assert_eq!(
+            sex_chrom_words(b"chrM", 3243, b"hom", SexCopies::One),
+            b"hom"
+        );
+        assert_eq!(
+            sex_chrom_words(b"chr1", 100, b"hom", SexCopies::One),
+            b"hom"
+        );
+    }
+
+    #[test]
+    fn the_sample_x_copies_come_from_the_measure_then_the_declared_sex() {
+        let of = |x, d| SexCopies::of(x, d, 0.3);
+        assert_eq!(of(None, Some("male")), SexCopies::One);
+        assert_eq!(of(None, Some("female")), SexCopies::Two);
+        assert_eq!(of(None, None), SexCopies::Unknown);
+        assert_eq!(of(Some(1.05), None), SexCopies::One);
+        assert_eq!(of(Some(0.95), Some("female")), SexCopies::One);
+        assert_eq!(of(Some(1.98), Some("female")), SexCopies::Two);
+        // A sample called with haploid X but measured with two X.
+        assert_eq!(of(Some(1.98), Some("male")), SexCopies::Unknown);
+        assert_eq!(of(Some(1.5), Some("male")), SexCopies::Unknown);
     }
 
     #[test]

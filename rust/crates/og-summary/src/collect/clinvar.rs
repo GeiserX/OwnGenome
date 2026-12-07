@@ -13,7 +13,9 @@
 use super::text::{self, ReadError, digits, format_map, gt_of, info_map, py_max};
 use indexmap::IndexMap;
 pub use og_clinvar::array_source;
-use og_clinvar::{ReviewStatus, combined_note, unverified_call, zygosity};
+use og_clinvar::{
+    ReviewStatus, SexCopies, combined_note, sex_chrom_words, unverified_call, zygosity, zygosity_at,
+};
 use pycompat::json::Value;
 use std::collections::HashMap;
 
@@ -557,8 +559,32 @@ fn cdna_scan(path: &str) -> Result<Value, String> {
     ]))
 }
 
+/// A table's genotype word (`column`) for its row's locus and the
+/// sample's X copies: see [`sex_chrom_words`]. `given` when nothing changes.
+fn sex_chrom_value(
+    r: &pycompat::csv::DictRow,
+    column: &str,
+    pos: i128,
+    copies: SexCopies,
+    given: Value,
+) -> Value {
+    let (Some(chrom), Some(word), Ok(pos)) = (
+        text::cell(r, "chrom"),
+        text::cell(r, column),
+        u64::try_from(pos),
+    ) else {
+        return given;
+    };
+    let worded = sex_chrom_words(chrom.as_bytes(), pos, word.as_bytes(), copies);
+    if worded == word.as_bytes() {
+        given
+    } else {
+        Value::Str(String::from_utf8_lossy(&worded).into_owned())
+    }
+}
+
 /// `clinvar_deep_intronic`: one row per always-report site.
-fn deep_intronic(path: &str, hide: bool) -> Result<Value, String> {
+fn deep_intronic(path: &str, hide: bool, copies: SexCopies) -> Result<Value, String> {
     let rows = text::rows(path).map_err(|e| match e {
         ReadError::Os(_) => e.unreadable(path),
         ReadError::Other(n) => n,
@@ -587,7 +613,10 @@ fn deep_intronic(path: &str, hide: bool) -> Result<Value, String> {
             ("gene", or("gene", ".")),
             ("hgvs", or("hgvs", "")),
             ("clinvar_id", or("clinvar_id", "")),
-            ("call", or("call", "no call")),
+            (
+                "call",
+                sex_chrom_value(r, "call", pos, copies, or("call", "no call")),
+            ),
             ("detail", or("detail", "")),
         ]));
     }
@@ -598,7 +627,7 @@ fn deep_intronic(path: &str, hide: bool) -> Result<Value, String> {
 /// that some labs call pathogenic. A first line `# not checked: ...` (no
 /// subset was installed) gives `checked` false with that note and a null
 /// count, so it never reads as zero records.
-fn conflicting(path: &str, hide: bool) -> Result<Value, String> {
+fn conflicting(path: &str, hide: bool, copies: SexCopies) -> Result<Value, String> {
     let lines = text::lines(path).map_err(|e| e.unreadable(path))?;
     let note = lines
         .first()
@@ -629,7 +658,10 @@ fn conflicting(path: &str, hide: bool) -> Result<Value, String> {
             ("pos", Value::Int(pos)),
             ("ref", s("ref")),
             ("alt", s("alt")),
-            ("genotype", s("genotype")),
+            (
+                "genotype",
+                sex_chrom_value(&r, "genotype", pos, copies, s("genotype")),
+            ),
             ("gene", s("gene")),
             ("clinvar_id", s("clinvar_id")),
             ("stars", n("stars")),
@@ -685,7 +717,7 @@ mod conflicting_tests {
                 "{HEAD}chr22\t100\tC\tT\thet\tNF2\t9900101\t1\tcriteria provided, conflicting classifications\tPathogenic(2), Uncertain_significance(1)\t2\tNeurofibromatosis, type 2\tMONDO:MONDO:0007039,OMIM:101000\t30\t20\tyes\n"
             ),
         );
-        let Value::Object(v) = conflicting(&p, false).unwrap() else {
+        let Value::Object(v) = conflicting(&p, false, SexCopies::Unknown).unwrap() else {
             panic!("not an object")
         };
         assert_eq!(v["checked"], Value::Bool(true));
@@ -713,7 +745,7 @@ mod conflicting_tests {
         );
         assert_eq!(r["low_confidence"], Value::Bool(true));
         let p = write("empty.tsv", HEAD);
-        let Value::Object(v) = conflicting(&p, false).unwrap() else {
+        let Value::Object(v) = conflicting(&p, false, SexCopies::Unknown).unwrap() else {
             panic!("not an object")
         };
         assert_eq!(v["count"], Value::Int(0));
@@ -725,7 +757,7 @@ mod conflicting_tests {
             "skip.tsv",
             &format!("# not checked: run setup.sh --refresh clinvar\n{HEAD}"),
         );
-        let Value::Object(v) = conflicting(&p, false).unwrap() else {
+        let Value::Object(v) = conflicting(&p, false, SexCopies::Unknown).unwrap() else {
             panic!("not an object")
         };
         assert_eq!(v["checked"], Value::Bool(false));
@@ -908,7 +940,14 @@ impl ClinVar {
         side: &dyn Fn(&str) -> Option<(String, String)>,
         s: &str,
     ) -> Result<ClinVar, String> {
-        Self::read_with_visibility(hits, side, s, false, &super::scan::FolderIndex::default())
+        Self::read_with_visibility(
+            hits,
+            side,
+            s,
+            false,
+            &super::scan::FolderIndex::default(),
+            SexCopies::Unknown,
+        )
     }
 
     pub(super) fn read_with_visibility(
@@ -917,6 +956,7 @@ impl ClinVar {
         s: &str,
         hide: bool,
         index: &super::scan::FolderIndex,
+        copies: SexCopies,
     ) -> Result<ClinVar, String> {
         let (floor, recs) = match &hits.read {
             Ok((f, r)) => (*f, r),
@@ -924,7 +964,14 @@ impl ClinVar {
         };
         let mut rows = Vec::new();
         for r in recs {
-            rows.push(Hit::parse(r, floor)?);
+            let mut hit = Hit::parse(r, floor)?;
+            // The table words a call on chrX or chrY outside the
+            // pseudoautosomal regions by the sample's X copies.
+            let gt = gt_of(r);
+            let at = zygosity_at(hit.chrom.as_bytes(), r[1].as_bytes(), gt.as_bytes());
+            let worded = sex_chrom_words(hit.chrom.as_bytes(), hit.pos as u64, &at, copies);
+            hit.genotype = String::from_utf8_lossy(&worded).into_owned();
+            rows.push(hit);
         }
         rows.sort_by(|a, b| {
             b.stars
@@ -951,11 +998,11 @@ impl ClinVar {
             None => None,
         };
         let deep_intronic = match side(&format!("clinvar/{s}_clinvar_deep_intronic.tsv")) {
-            Some((p, _)) => Some(deep_intronic(&p, hide)?),
+            Some((p, _)) => Some(deep_intronic(&p, hide, copies)?),
             None => None,
         };
         let conflicting = match side(&format!("clinvar/{s}_clinvar_conflicting.tsv")) {
-            Some((p, _)) => Some(conflicting(&p, hide)?),
+            Some((p, _)) => Some(conflicting(&p, hide, copies)?),
             None => None,
         };
         Ok(ClinVar {

@@ -87,21 +87,7 @@ pub fn collect(input: &Input) -> Result<Summary, String> {
     let folder = Folder::open(input)?;
     let sections = read(input, &folder);
     let cyp2d6 = cyp2d6(input, &folder.index, &sections);
-    let s = pycompat::mtime::escape(&input.sample);
-    // The run block is group a's: the declared sex from the command line,
-    // the run status, the manifest or step 33's table, the first that has one.
-    let qc_declared = folder
-        .index
-        .first(&[format!("qc/{s}_sample_qc.tsv")])
-        .and_then(|rel| {
-            let p = crate::join(&input.sample_dir, rel);
-            let rows = super::sections::read_tsv(&p).ok()?;
-            SampleQc::read(&p, &rows)
-                .ok()?
-                .declared_sex()
-                .map(str::to_owned)
-        });
-    let declared_sex = super::declared(input, &folder, qc_declared.as_deref());
+    let declared_sex = declared_sex(input, &folder);
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64());
@@ -115,6 +101,24 @@ pub fn collect(input: &Input) -> Result<Summary, String> {
         sections,
         cyp2d6,
     })
+}
+
+/// The run block is group a's: the declared sex from the command line, the
+/// run status, the manifest or step 33's table, the first that has one.
+fn declared_sex(input: &Input, folder: &Folder) -> Option<String> {
+    let s = pycompat::mtime::escape(&input.sample);
+    let qc_declared = folder
+        .index
+        .first(&[format!("qc/{s}_sample_qc.tsv")])
+        .and_then(|rel| {
+            let p = crate::join(&input.sample_dir, rel);
+            let rows = super::sections::read_tsv(&p).ok()?;
+            SampleQc::read(&p, &rows)
+                .ok()?
+                .declared_sex()
+                .map(str::to_owned)
+        });
+    super::declared(input, folder, qc_declared.as_deref())
 }
 
 fn add_overlaps(
@@ -519,8 +523,19 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
     // One section at a time, so the peak memory is the biggest section's.
     let clinvar: Read = match &hits {
         None => Ok(None),
-        Some(h) => ClinVar::read_with_visibility(h, &side, &s, hide, index)
-            .and_then(|data| with_mtime(&h.path, h.rel.clone(), Data::ClinVar(data))),
+        Some(h) => ClinVar::read_with_visibility(
+            h,
+            &side,
+            &s,
+            hide,
+            index,
+            og_clinvar::SexCopies::of(
+                context.copies.0,
+                declared_sex(input, folder).as_deref(),
+                super::sections::KARYOTYPE_TOL,
+            ),
+        )
+        .and_then(|data| with_mtime(&h.path, h.rel.clone(), Data::ClinVar(data))),
     };
     let clinical_vcf = clinical_vcf_at
         .as_ref()

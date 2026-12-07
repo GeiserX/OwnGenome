@@ -4,7 +4,7 @@
 //! SIGNIFICANCE REVIEW_STATUS COMBINED_ALLELE DP GQ LOW_CONFIDENCE.
 //! The optional 14th column gives the clinical confirmation reason, if any.
 //!
-//! - STARS from [`ReviewStatus`]; GENOTYPE from [`zygosity`]; GENE the
+//! - STARS from [`ReviewStatus`]; GENOTYPE from [`zygosity_at`]; GENE the
 //!   GENEINFO symbols, comma-joined (`.` when none); SIGNIFICANCE and
 //!   REVIEW_STATUS are CLNSIG and CLNREVSTAT with `_` as spaces (`.` when
 //!   absent); COMBINED_ALLELE from [`combined_note`].
@@ -16,7 +16,7 @@
 use std::io::{self, BufRead, Write};
 
 use crate::text::{is_digits, nth, split};
-use crate::{CallFloor, ReviewStatus, array_source, combined_note, unverified_call, zygosity};
+use crate::{CallFloor, ReviewStatus, array_source, combined_note, unverified_call, zygosity_at};
 
 /// `_` as spaces, or `.` for an empty value.
 fn words(v: &[u8]) -> Vec<u8> {
@@ -83,7 +83,7 @@ fn row_with_source(line: &[u8], floor: &CallFloor, array: bool, show_evidence: b
         nth(&f, 2),
         nth(&f, 4),
         nth(&f, 5),
-        &zygosity(gt),
+        &zygosity_at(nth(&f, 1), nth(&f, 2), gt),
         &gene,
         &words(clnsig),
         &words(rev),

@@ -158,11 +158,7 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             let d = D::new(h, "ClinVar hit");
             let significance = val(h, "significance");
             let genotype = val(h, "genotype");
-            let copies = match str_val(genotype) {
-                "hom" => "two copies".into(),
-                "het" => "one copy".into(),
-                _ => text_or(genotype, "genotype not given"),
-            };
+            let copies = copies(h, genotype);
             let key = ["gene", "chrom", "pos", "ref", "alt"].map(|k| text_or_null(val(h, k)));
             let (heading, detail) = if let Some(reason) = d.opt("call_evidence")? {
                 (
@@ -213,6 +209,33 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             finding.af = val(h, "af").clone();
             Ok(Some(finding))
         });
+    }
+}
+
+/// What the genotype word says of the copies that carry the change. A
+/// mitochondrial call has no diploid copy count. A `hom` on chrX or chrY
+/// outside the pseudoautosomal regions comes from a summary that did not
+/// know the sample's X copies: one copy on a single X, two on two X.
+fn copies(h: &Value, genotype: &Value) -> String {
+    let chrom = text(val(h, "chrom"));
+    let mito = matches!(chrom.strip_prefix("chr").unwrap_or(&chrom), "M" | "MT");
+    let sex_chrom = matches!(chrom.strip_prefix("chr").unwrap_or(&chrom), "X" | "Y")
+        && match val(h, "pos") {
+            Value::Int(p) => u64::try_from(*p).is_ok_and(|p| og_io::one_copy(chrom.as_bytes(), p)),
+            _ => true,
+        };
+    match str_val(genotype) {
+        "hom" | "het" | "hemizygous" if mito => {
+            "it in its mitochondrial DNA (a copy count does not apply there)".into()
+        }
+        "hom" if sex_chrom => {
+            "no reference copy here (the only copy on a single X or on Y, both copies on two X)"
+                .into()
+        }
+        "hom" => "two copies".into(),
+        "het" => "one copy".into(),
+        "hemizygous" => "one copy (hemizygous: the only copy this genome has)".into(),
+        _ => text_or(genotype, "genotype not given"),
     }
 }
 
@@ -311,6 +334,76 @@ mod tests {
         assert!(!facts.contains(&strings([held, "2"])), "{facts:?}");
         assert!(facts.contains(&strings([held, "1"])), "{facts:?}");
         assert!(facts.contains(&strings([numeric, "1"])), "{facts:?}");
+    }
+
+    #[test]
+    fn copies_follow_the_locus_and_never_say_two_on_one_x() {
+        let summary = Summary::parse(
+            r#"{"sections":{"clinvar":{"state":"ok","data":{
+              "count":5, "by_stars":{}, "low_confidence":0, "call_floor":{"GQ":20,"DP":8},
+              "hits":[
+                {"chrom":"chrX","pos":101000000,"ref":"C","alt":"T","genotype":"hemizygous","gene":"DEMOX",
+                 "significance":"Pathogenic","stars":2,"gq":50,"dp":30},
+                {"chrom":"chrX","pos":101000100,"ref":"C","alt":"T","genotype":"hom","gene":"DEMOL",
+                 "significance":"Pathogenic","stars":2,"gq":50,"dp":30},
+                {"chrom":"chrX","pos":100000,"ref":"C","alt":"T","genotype":"hom","gene":"DEMOP",
+                 "significance":"Pathogenic","stars":2,"gq":50,"dp":30},
+                {"chrom":"chrM","pos":3000,"ref":"C","alt":"T","genotype":"hom","gene":"DEMOM",
+                 "significance":"Pathogenic","stars":2,"gq":50,"dp":30},
+                {"chrom":"chr1","pos":100,"ref":"C","alt":"T","genotype":"hom","gene":"DEMOA",
+                 "significance":"Pathogenic","stars":2,"gq":50,"dp":30}
+              ]}}}}"#,
+        )
+        .unwrap();
+        let mut found = Vec::new();
+        findings(&summary, false, &mut found);
+        let text = |gene: &str| {
+            found
+                .iter()
+                .find(|f| f.title.ends_with(gene))
+                .unwrap_or_else(|| panic!("no finding for {gene}"))
+                .text
+                .clone()
+        };
+        assert!(
+            text("DEMOX")
+                .contains("this genome has one copy (hemizygous: the only copy this genome has)"),
+            "{}",
+            text("DEMOX")
+        );
+        // A hom on one-copy X from a summary that did not know the X copies.
+        assert!(
+            !text("DEMOL").contains("has two copies"),
+            "{}",
+            text("DEMOL")
+        );
+        assert!(
+            text("DEMOL").contains("no reference copy here"),
+            "{}",
+            text("DEMOL")
+        );
+        // chrM has no diploid copy count.
+        assert!(
+            !text("DEMOM").contains("has two copies"),
+            "{}",
+            text("DEMOM")
+        );
+        assert!(
+            text("DEMOM").contains("mitochondrial DNA"),
+            "{}",
+            text("DEMOM")
+        );
+        // A PAR and an autosome keep two copies.
+        assert!(
+            text("DEMOP").contains("this genome has two copies"),
+            "{}",
+            text("DEMOP")
+        );
+        assert!(
+            text("DEMOA").contains("this genome has two copies"),
+            "{}",
+            text("DEMOA")
+        );
     }
 
     #[test]

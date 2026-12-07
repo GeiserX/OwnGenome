@@ -54,7 +54,7 @@
                frequency: gnomAD AF unknown
                call: No genotype quality or read depth. Confirm with clinical testing
                reads: not checked: not in the read-check table
-    GLA        chrX:101398000 C>T  1  Pathogenic [no assertion criteria provided] 0*  (possibly one allele with chrX:101398004 G>A: check ClinVar for a combined record)
+    GLA        chrX:101398000 C>T  hemizygous  Pathogenic [no assertion criteria provided] 0*  (possibly one allele with chrX:101398004 G>A: check ClinVar for a combined record)
                frequency: gnomAD AF unknown
                call: No genotype quality or read depth. Confirm with clinical testing
                reads: not checked: not in the read-check table
