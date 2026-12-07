@@ -335,6 +335,55 @@ pub fn read(path: &str, shown: &str, span: Span, note: &mut dyn Write) -> Result
     read_stream(path, shown, span)
 }
 
+/// The VCF header line's fixed column names (VCF v4.5, section 1.5), then
+/// FORMAT before the sample columns.
+const HEADER: [&str; 9] = [
+    "#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO", "FORMAT",
+];
+
+/// The one sample the `#CHROM` header line of `path` names. A record's
+/// genotype is read from the first sample column only, so the lookup must
+/// know whose it is. It refuses a file whose `#CHROM` line is missing or
+/// malformed (a headerless file cannot say whose genotypes it holds), a
+/// sites-only file with no sample column, and a joint VCF with more than
+/// one sample, whose first column may be another person. Messages name
+/// the file `shown`.
+pub fn sole_sample(path: &str, shown: &str) -> Result<String, Error> {
+    let file = og_io::open(path).map_err(|e| Error::io(&e, shown))?;
+    let mut header = None;
+    for line in Lines::new(file, Utf8::Replace) {
+        let line = line.map_err(|e| Error::io(&e, shown))?;
+        if !line.starts_with("##") {
+            header = Some(line);
+            break;
+        }
+    }
+    let line = header.unwrap_or_default();
+    let line = line.trim_end_matches(['\r', '\n']);
+    let cols: Vec<&str> = line.split('\t').collect();
+    let fixed = cols.len().min(HEADER.len());
+    if fixed < 8 || cols[..fixed] != HEADER[..fixed] {
+        return Err(Error::other(format!(
+            "{shown} has no VCF header line (#CHROM POS ID REF ALT QUAL FILTER INFO FORMAT SAMPLE) before its records, so it does not say whose genotypes it holds; a lookup reads one named sample's genotypes"
+        )));
+    }
+    let samples = &cols[fixed..];
+    match samples {
+        [] => Err(Error::other(format!(
+            "{shown} has no sample column (a sites-only VCF), so it holds no genotype of anyone; a lookup reads one named sample's genotypes, so give it that sample's VCF"
+        ))),
+        [one] if !one.is_empty() => Ok((*one).to_owned()),
+        [_] => Err(Error::other(format!(
+            "{shown} names an empty sample on its #CHROM line; a lookup reads one named sample's genotypes"
+        ))),
+        _ => Err(Error::other(format!(
+            "{shown} holds {} samples ({}); a lookup reads one person's genotypes, so give it a VCF with one sample (bcftools view -s NAME)",
+            samples.len(),
+            samples.join(", ")
+        ))),
+    }
+}
+
 /// Keeps `r` when it overlaps `span`.
 fn overlaps(r: &Rec, span: Span) -> bool {
     r.chrom == span.chrom && r.pos <= span.end && r.end >= span.start
