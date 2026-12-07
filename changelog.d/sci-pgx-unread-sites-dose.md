@@ -1,0 +1,1 @@
+- Step 27 now says, before the drugs of a non-normal gene called with positions PharmCAT never read, that the guidance assumes no variant there and names those positions.

@@ -77,6 +77,10 @@ pub struct GeneCall {
     pub unread: Vec<String>,
 }
 
+/// Said before the drugs of a non-normal call that rests on positions
+/// PharmCAT never read, followed by those positions.
+pub const UNREAD_GUIDANCE_NOTE: &str = "this guidance assumes no variant where PharmCAT read no genotype; a variant there can change the phenotype and the dose. Have these positions tested before acting on it:";
+
 /// How many unread positions the phenotype's mark names before `and N more`.
 const UNREAD_SHOWN: usize = 3;
 

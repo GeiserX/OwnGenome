@@ -3,8 +3,8 @@
 use crate::guidance::{INDETERMINATE_NOTE, drug_guidance, drug_level_phenotype, drug_lines};
 use crate::pyio::{PyErr, basename, load_json};
 use crate::report::{
-    CYP2C19_REVIEW, GeneCall, Parsed, cyp2c19_core_matches, cyp2c19_review_call, parse_genes,
-    parse_genes_with_core_hold, related_drugs, text,
+    CYP2C19_REVIEW, GeneCall, Parsed, UNREAD_GUIDANCE_NOTE, cyp2c19_core_matches,
+    cyp2c19_review_call, parse_genes, parse_genes_with_core_hold, related_drugs, text,
 };
 use crate::sections::{
     NO_CONVERSION, PHENOCONVERSION_GENES, Phenoconversion, compare_with_core_hold, consensus_lines,
@@ -656,6 +656,15 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
     for c in &listed {
         lines.push(format!("  {} -- {}:", c.gene, c.shown()));
         lines.push(format!("    Diplotype: {}", c.diplotype));
+        if c.incomplete() {
+            // The call took every unread position as reference: a variant
+            // there can change the phenotype, and so the dose.
+            lines.push(format!(
+                "    Note: {} {}",
+                UNREAD_GUIDANCE_NOTE,
+                c.unread.join(", ")
+            ));
+        }
         lines.extend(drug_lines(c, &guidance, &related));
         lines.push(
             "    Action: Consult CPIC guidelines at https://cpicpgx.org/guidelines/".to_owned(),

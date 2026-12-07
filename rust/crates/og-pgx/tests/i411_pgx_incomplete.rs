@@ -166,6 +166,19 @@ fn a_non_normal_call_with_an_unread_position_keeps_its_drugs_and_the_mark() {
         ),
         "{meds}"
     );
+    // The guidance takes rs1057910 (*3) as reference: *1/*2 could be *2/*3,
+    // a Poor Metabolizer with a lower phenytoin dose.
+    assert!(
+        meds.contains(
+            "    Note: this guidance assumes no variant where PharmCAT read no genotype; a variant there can change the phenotype and the dose. Have these positions tested before acting on it: rs1057910\n"
+        ),
+        "{meds}"
+    );
+    assert_eq!(
+        meds.matches("Note: this guidance assumes").count(),
+        1,
+        "CYP3A5 *3/*3, every position read, has no note: {meds}"
+    );
     let sec = section(&text, UNREAD).unwrap();
     assert!(
         sec.contains(
