@@ -793,3 +793,51 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# Two-hit list: a called deletion is not paired with a small variant.
+report-render	all-history	all-history.txt	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	all-nf	all-nf.html	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	all-nf	all-nf.txt	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	all	all.txt	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	cb-full	cb-full.html	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	cb-full	cb-full.txt	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	cb-nf	cb-nf.html	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	cb-nf	cb-nf.txt	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	cb-nfbad	cb-nfbad.html	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	cb-nfbad	cb-nfbad.txt	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	cb-notbi	cb-notbi.html	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	cb-notbi	cb-notbi.txt	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	cb-quoted-dosage	cb-quoted-dosage.html	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	cb-quoted-dosage	cb-quoted-dosage.txt	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	cb-quoted-interval	cb-quoted-interval.html	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	cb-quoted-interval	cb-quoted-interval.txt	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	cb-quoted-smn	cb-quoted-smn.html	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	cb-quoted-smn	cb-quoted-smn.txt	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	cb-unicode-contig	cb-unicode-contig.html	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	cb-unicode-contig	cb-unicode-contig.txt	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	m-clinical-escape	m-clinical-escape.html	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	m-clinical-escape	m-clinical-escape.txt	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	m-clinical-stale	m-clinical-stale.html	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	m-clinical-stale	m-clinical-stale.txt	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	m-clinvar-freq-note	m-clinvar-freq-note.html	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	m-clinvar-freq-note	m-clinvar-freq-note.txt	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	m-clinvar-many	m-clinvar-many.html	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	m-clinvar-many	m-clinvar-many.txt	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	m-clinvar-none	m-clinvar-none.html	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	m-clinvar-none	m-clinvar-none.txt	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	m-couple-empty	m-couple-empty.html	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	m-couple-empty	m-couple-empty.txt	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	m-couple	m-couple.html	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	m-couple	m-couple.txt	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	m-cpsr-none	m-cpsr-none.html	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	m-cpsr-none	m-cpsr-none.txt	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	m-cpsr-noown	m-cpsr-noown.html	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	m-cpsr-noown	m-cpsr-noown.txt	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	m-sf-notes	m-sf-notes.html	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	m-sf-notes	m-sf-notes.txt	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	m-since-clinical	m-since-clinical.html	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	m-since-clinical	m-since-clinical.txt	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	m-slivar-phase	m-slivar-phase.html	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	m-slivar-phase	m-slivar-phase.txt	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	m-slivar-unphased	m-slivar-unphased.html	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
+report-render	m-slivar-unphased	m-slivar-unphased.txt	The two-hit line says a called deletion is not paired with a small variant of the same gene, not that no two-hit gene was found.
