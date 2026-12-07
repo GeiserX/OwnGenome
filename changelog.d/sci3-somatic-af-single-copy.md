@@ -1,0 +1,1 @@
+- The allele-fraction guides of step 29 (`docs/29-mutect2-somatic.md` and the somatic results guide) say that their ranges assume two copies. On a man's chrX outside the pseudoautosomal regions, and on chrY, an inherited variant reads near 1.0 and 0.45-0.55 fits a clone in about half of the cells, not a heterozygous germline call. Six of the default CHIP genes sit there.

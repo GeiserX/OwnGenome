@@ -144,6 +144,8 @@ In tumor-only mode from 30X WGS:
 | 0.10-0.40 | Could be a large somatic clone, mosaic, or germline with noise |
 | below 0.10 | One to three supporting reads at 30X: mostly noise |
 
+These ranges assume two copies of the locus. At a single-copy locus (chrX outside the pseudoautosomal regions in a man, and chrY) an inherited variant reads near 1.0, and the allele fraction of an acquired change is about the share of cells that carry it. There 0.45-0.55 is not a heterozygous germline call: it fits a clone in about half of the sampled cells. The default CHIP genes include six such genes on chrX: ZRSR2, BCOR, KDM6A, STAG2, BCORL1 and BRCC3.
+
 **Detection floor**: at 30X, a variant carried by 2% of the reads (the usual CHIP threshold) has 0.6 supporting reads on average, one at 5% has 1.5 and one at 10% about 3. Mutect2 cannot separate one or two reads from sequencing errors, so only clones of roughly **10% allele fraction or more** are detectable. Most CHIP is smaller than that and is invisible to this step; a clean result does not rule it out. A consumer saliva or cheek-swab sample dilutes blood clones further, because part of its DNA comes from cheek cells.
 
 **Key insight**: In a healthy individual's WGS, the vast majority of PASS calls will be germline variants that escaped filtering. True somatic variants large enough to see at 30X are rare.
