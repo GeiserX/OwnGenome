@@ -41,7 +41,11 @@ const CLINVAR_BENIGN: [&str; 4] = [
     "Benign/Likely_benign",
     "not_provided",
 ];
+/// A deletion whose deleted bases start and end this close to a listed
+/// one's is near it.
 const MITO_DEL_TOLERANCE: i128 = 50;
+/// The breakpoint precision a listed deletion is still matched with.
+const MITO_DEL_SLACK: i128 = 2;
 const MITO_DEL_LIST_PCT: f64 = 1.0;
 const HET_LOW: f64 = 0.05;
 const HET_HIGH: f64 = 0.95;
@@ -215,18 +219,36 @@ fn mito_extended(
                     x => Value::Int(py_int(x)?),
                 };
                 let level = py_float(col(r, "level_pct")?)?;
-                let mut known = None;
+                let (mut known, mut near) = (None, None);
                 for k in &dels {
                     let kp = py_int(col(k, "pos")?)?;
-                    if (bkp5 + 1 - kp).abs() <= MITO_DEL_TOLERANCE {
-                        let ke = py_int(col(k, "end")?)?;
-                        if (bkp3 - 1 - ke).abs() <= MITO_DEL_TOLERANCE {
-                            known = Some(k);
-                            break;
-                        }
+                    let ke = py_int(col(k, "end")?)?;
+                    // The deleted bases, first and last.
+                    let (ds, de) = (bkp5 + 1, bkp3 - 1);
+                    if (ds - kp).abs() > MITO_DEL_TOLERANCE || (de - ke).abs() > MITO_DEL_TOLERANCE
+                    {
+                        continue;
                     }
+                    // Between direct repeats one deletion can be written at
+                    // any shift along the repeat, both ends moving together:
+                    // from the left-aligned bases (pos, end) to the
+                    // right-aligned ones ClinVar's HGVS names. Another
+                    // length, or a shift past the repeat, is another deletion.
+                    let repeat = col(k, "hgvs")?
+                        .and_then(|h| h.strip_prefix("m."))
+                        .and_then(|h| h.split('_').next())
+                        .and_then(|x| x.parse::<i128>().ok())
+                        .map_or(0, |right| (right - kp).max(0));
+                    let shift = ds - kp;
+                    if ((de - ds) - (ke - kp)).abs() <= MITO_DEL_SLACK
+                        && (-MITO_DEL_SLACK..=repeat + MITO_DEL_SLACK).contains(&shift)
+                    {
+                        known = Some(k);
+                        break;
+                    }
+                    near.get_or_insert(k);
                 }
-                if known.is_some() || level >= MITO_DEL_LIST_PCT {
+                if known.is_some() || near.is_some() || level >= MITO_DEL_LIST_PCT {
                     let mut row = Obj::new()
                         .set("bkp5", Value::Int(bkp5))
                         .set("bkp3", Value::Int(bkp3))
@@ -237,6 +259,10 @@ fn mito_extended(
                         if origin_unresolved {
                             row.put("origin_unresolved", Value::Bool(true));
                         }
+                    } else if let Some(k) = near {
+                        // Near a listed deletion but not it: no ClinVar
+                        // record, no confirmed name.
+                        row.put("near_known", opt_s(col(k, "hgvs")?));
                     }
                     listed.push(row.val());
                 }

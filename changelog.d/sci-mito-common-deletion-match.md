@@ -1,0 +1,1 @@
+- Stop giving a nearby mtDNA deletion the name and ClinVar record of the common 4977 bp deletion: a deletion is named only when it has the same length and both ends shift together along the 13 bp direct repeat; another deletion within 50 bp is listed unnamed and marked `near_known` in `summary.json`.

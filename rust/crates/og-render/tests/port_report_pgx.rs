@@ -1046,6 +1046,56 @@ fn the_large_deletions_are_counted_listed_and_named() {
 }
 
 #[test]
+fn only_the_same_deletion_gets_the_common_deletion_name() {
+    let work = scratch("deletions-near");
+    let d = mito_dir(
+        &work,
+        "Snear",
+        &[(73, "A", "G", "1.00")],
+        Some(&[
+            // The common deletion at both ends of its 13 bp repeat.
+            (8469, 13447, 10.2),
+            (8482, 13460, 2.5),
+            // Within 50 bp of both ends, but 5,077 bp long.
+            (8419, 13497, 3.0),
+            // 4,977 bp, but shifted past the repeat.
+            (8499, 13477, 0.4),
+        ]),
+        None,
+    );
+    let json = collect("Snear", &d);
+    let dl = at(&mito_data(&json), &["deletions"]).clone();
+    let Value::Array(listed) = at(&dl, &["listed"]) else {
+        panic!("no deletions: {dl:?}");
+    };
+    let num = |v: &Value| match v {
+        Value::Int(i) => *i,
+        _ => -1,
+    };
+    let row = |b5: i128| {
+        listed
+            .iter()
+            .find(|r| num(at(r, &["bkp5"])) == b5)
+            .unwrap_or_else(|| panic!("{b5} not listed: {listed:?}"))
+    };
+    for b5 in [8469, 8482] {
+        assert!(!matches!(at(row(b5), &["known"]), Value::Null), "{b5}");
+    }
+    for b5 in [8419, 8499] {
+        let r = row(b5);
+        match r {
+            Value::Object(m) => assert!(!m.contains_key("known"), "{b5}: {r:?}"),
+            _ => panic!("{r:?}"),
+        }
+        assert_eq!(
+            at(r, &["near_known"]),
+            &Value::Str("m.8483_13459del".into())
+        );
+    }
+    let _ = fs::remove_dir_all(work);
+}
+
+#[test]
 fn the_eklipse_image_is_pinned_by_digest_and_names_its_upstream_commit() {
     let env = fs::read_to_string(root().join("versions.env")).expect("versions.env");
     let line = env
