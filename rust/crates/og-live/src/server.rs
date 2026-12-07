@@ -85,6 +85,57 @@ const USAGE: &str =
        og live serve hash-password
 ";
 
+/// What `og live serve --help` prints: [`USAGE`], what the command does,
+/// each option and the docs page. An error prints [`USAGE`] alone.
+pub const HELP: &str = "
+The live site: a browser page that follows each run under GENOME_DIR as it
+goes, and shows its results once it ends. It listens on 127.0.0.1:8787 and
+serves until you stop it with Ctrl+C.
+
+options:
+  --root GENOME_DIR         the folder that holds one folder per run (required)
+  --state-dir DIR           where the messages, the access log and the ingest token
+                            are kept (default GENOME_DIR/.owngenome-live)
+  --bind ADDR, --port N     the browser's address (default 127.0.0.1 and 8787); an
+                            address other than loopback needs --password-file
+  --ingest-bind ADDR, --ingest-port N
+                            where a run posts its progress (default 127.0.0.1 and
+                            8788); loopback only
+  --password-file FILE      the hash that logins are checked against; write it with
+                            og live serve hash-password. Without it (and without
+                            OWNGENOME_LIVE_PASSWORD_HASH) there is no login, and the
+                            site serves loopback only
+  --allowed-host NAME       one more host name the browser may use (repeatable)
+  --trust-proxy CIDR        read X-Forwarded-For only from this proxy (repeatable)
+  --tls-cert FILE --tls-key FILE
+                            serve HTTPS
+  --cookie-secure           mark the login cookie Secure when TLS ends at a proxy
+  --session-hours H         a login lasts at most this long (default 12)
+  --session-idle-minutes M  a login unused this long ends (default 120)
+  --login-max-failures N    failed logins per client in 15 minutes (default 5)
+  --max-streams N           live pages open at once (default 32)
+  --max-body-kb N           the largest message taken (default 1024)
+  --access-log FILE         the access log (default STATE_DIR/access.log)
+  --access-log-max-mb N     the size at which it moves to access.log.1 (default 10;
+                            0 never)
+  --config FILE             key=value lines that set any option above, read before
+                            the options
+  --quiet                   no line on stderr for each request
+  --viewer-fasta FILE --viewer-igv-js FILE
+                            the genome viewer's reference and igv.js
+  --disk-warn-percent N, --mem-warn-percent N, --stall-minutes N
+                            when the alerts warn (default 90, 90 and 60)
+  --metrics-token-file FILE the token Prometheus sends to /metrics
+  --eta-box NAME, --eta-cores N
+                            the step history to read, and the cores of the machine
+                            that runs the pipeline
+  hash-password             ask for a password and print its hash, for
+                            --password-file
+
+Docs: https://geiserx.github.io/OwnGenome/live-site/
+Alerts: https://geiserx.github.io/OwnGenome/alerts/
+";
+
 /// What the site is started with.
 #[derive(Clone)]
 pub struct Config {
@@ -1651,7 +1702,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         return auth::hash_password_cli(&args[1..], &mut stdin.lock(), tty, out, err);
     }
     if args.iter().any(|a| a == "-h" || a == "--help") {
-        let _ = write!(out, "{USAGE}");
+        let _ = write!(out, "{USAGE}{HELP}");
         return 0;
     }
     let cfg = match configure(args) {
