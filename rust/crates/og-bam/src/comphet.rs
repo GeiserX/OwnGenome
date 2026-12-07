@@ -243,6 +243,56 @@ impl Reads {
             .find(|c| self.bam.tid(c).is_some())
     }
 
+    /// Whether an indel can sit at more than one place in a repeat: its
+    /// inserted or deleted bases start with the base after them, so the
+    /// same sequence results with the indel moved right. The VCF holds it
+    /// left-aligned (step 13 and VEP_NORM run `bcftools norm -f`), at the
+    /// left end of the repeat, but an aligner may put it anywhere in it,
+    /// and a read that carries it there shows reference bases at the VCF's
+    /// place. The base after the indel is the one after REF; with no
+    /// reference sequence here, it is taken from the reads: at least
+    /// [`MIN_READS`] reads that show the moved bases' first base there are
+    /// enough to refuse. A SNV or MNV never moves.
+    fn in_repeat(&mut self, var: &Var) -> Result<bool, String> {
+        let (chrom, pos, reference, alt) = var;
+        let (r, a) = (reference.chars().count(), alt.chars().count());
+        if r == a {
+            return Ok(false);
+        }
+        let long: Vec<char> = if r > a { reference } else { alt }
+            .chars()
+            .map(|c| c.to_ascii_uppercase())
+            .collect();
+        let n = r.min(a);
+        let Some(&first) = long.get(n) else {
+            return Ok(true);
+        };
+        let contig = self
+            .contig(chrom)
+            .ok_or_else(|| format!("the BAM has no contig {chrom}"))?;
+        let after = pos - 1 + i64::try_from(r).map_err(|e| e.to_string())?;
+        let first = first.to_string();
+        let probe = Site::new(after, &first, &first);
+        let (lo, hi) = probe.window();
+        let mut shown = 0;
+        for read in self
+            .bam
+            .fetch(&contig, lo, hi)
+            .map_err(|e| format!("{contig}:{lo}-{hi}: {e}"))?
+        {
+            let read = read.map_err(|e| e.to_string())?;
+            if Filter::PHASE.keeps(&read)
+                && allele_at_with_quality(&read, &probe, MIN_BASEQ).is_some()
+            {
+                shown += 1;
+                if shown >= MIN_READS {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     fn at(&mut self, var: &Var) -> Result<&Fragments, String> {
         if !self.cache.contains_key(var) {
             let (chrom, pos, reference, alt) = var;
@@ -325,6 +375,8 @@ pub fn phase(
                     unread("the two variants are on different contigs".to_owned())
                 } else if complex_allele(&v1.2, &v1.3) || complex_allele(&v2.2, &v2.3) {
                     unread("a complex allele: not phased from the reads".to_owned())
+                } else if r.in_repeat(&v1)? || r.in_repeat(&v2)? {
+                    unread("an indel in a repeat: not phased from the reads".to_owned())
                 } else {
                     let a1 = r.at(&v1)?.clone();
                     let (cis, trans) = phase_counts(&a1, r.at(&v2)?);
