@@ -389,7 +389,7 @@ export SAMPLE=your_name
 # 3. Run the pipeline
 ./scripts/01b-fastp-qc.sh $SAMPLE        # QC + adapter trimming (15-20 min measured)
 ./scripts/02-alignment.sh $SAMPLE        # FASTQ -> sorted BAM (3 h 51 min - 5 h 21 min measured)
-./scripts/03-deepvariant.sh $SAMPLE      # BAM -> VCF, the longest step (see hardware-requirements.md)
+./scripts/03-deepvariant.sh $SAMPLE male # or female: BAM -> VCF, the longest step (see hardware-requirements.md)
 ./scripts/06-clinvar-screen.sh $SAMPLE   # Find pathogenic variants (about a minute measured)
 ./scripts/07-pharmacogenomics.sh $SAMPLE # Drug-gene interactions (about a minute measured)
 
@@ -414,7 +414,7 @@ export SAMPLE=your_name
 # is realigned first: docs/realignment.md.
 ./scripts/validate-setup.sh $SAMPLE
 # Skip step 2 (alignment) and start directly with variant calling:
-./scripts/03-deepvariant.sh $SAMPLE
+./scripts/03-deepvariant.sh $SAMPLE male   # or female: sets the chrX/chrY ploidy
 ./scripts/06-clinvar-screen.sh $SAMPLE
 ./scripts/07-pharmacogenomics.sh $SAMPLE
 ```
