@@ -1101,23 +1101,27 @@ fn carrier_deletion_alleles_and_azf() {
                 .iter()
                 .filter(|st| md.contains(&format!("- {p}, {n}: **{st}**")))
                 .count();
-            assert_eq!(states, 1, "{p} {n}: one of the three states\n{md}");
+            // B's three present HBB rows are one signal, not three alleles.
+            let want =
+                usize::from(!(p == "B" && n.contains("deletion") && n != "del(GJB6-D13S1830)"));
+            assert_eq!(states, want, "{p} {n}: one of the three states\n{md}");
         }
     }
     for want in [
         "- A, del(GJB6-D13S1830): **present** (read depth, step 35: 1 of 2 copies)",
         "- A, HBB exon 3 deletion: **not assessable** (read depth, step 35: not assessed (between_counts))",
         "- B, CFTRdele2,3: **absent**",
-        "- B, Sicilian (delta-beta)0 deletion: **present** (read depth, step 35: 1 of 2 copies)",
-        "- B, HBB 619 bp deletion: **present** (read depth, step 35: 1 of 2 copies)",
         "- A, Sicilian (delta-beta)0 deletion: **absent** (read depth, step 35: 2 of 2 copies)",
         // where CNVpytor and the depth call disagree, both are printed
         "- A, del(GJB6-D13S1830): **present** (read depth, step 35: 1 of 2 copies); CNVpytor (step 18) calls no deletion here",
         "- B, CFTRdele2,3: **absent** (read depth, step 35: 2 of 2 copies); CNVpytor (step 18) calls a deletion here",
-        // no CNVpytor note under two of its 1 kb bins; the 13.4 kb Sicilian gets it
-        "- B, HBB 619 bp deletion: **present** (read depth, step 35: 1 of 2 copies)\n",
-        "- B, HBB exon 3 deletion: **present** (read depth, step 35: 1 of 2 copies)\n",
-        "- B, Sicilian (delta-beta)0 deletion: **present** (read depth, step 35: 1 of 2 copies); CNVpytor (step 18) calls no deletion here",
+        // three overlapping HBB rows present: one signal, the allele not
+        // named; no CNVpytor note under two of its 1 kb bins, the 13.4 kb
+        // Sicilian row gets it
+        "- B, HBB deletion signal: **present** (read depth, step 35: HBB exon 3 deletion row, 1 of 2 copies; \
+         HBB 619 bp deletion row, 1 of 2 copies; Sicilian (delta-beta)0 deletion row, 1 of 2 copies; these rows \
+         overlap, so read depth does not say which deletion this is or whether there is more than one); \
+         Sicilian (delta-beta)0 deletion: CNVpytor (step 18) calls no deletion here\n",
         // the male partner's AZF regions; the female's not applicable
         "- B, AZFc deletion (DAZ copies; gr/gr and b2/b3 leave two of four): **present** (read depth, step 35: 2 of 4 copies)",
         "- B, AZFa deletion: **absent** (read depth, step 35: 1 of 1 copies)",
@@ -1283,6 +1287,30 @@ fn read_depth_alleles_add_a_shared_risk() {
     assert!(!head.contains("**CFTR**"));
     assert!(head.contains("- **HBB**: C: HBB exon 3 deletion present"));
     assert!(!log.contains("possibly shared, from read depth: CFTR"));
+    // Two overlapping HBB rows present: one HBB signal, its allele not named
+    let c2_iv = t.put(
+        "C2_cn_intervals.tsv",
+        &[
+            IVH.to_owned(),
+            ivrow("HBB_exon3_del", "chr11", 5225254, 5225875, DEL1),
+            ivrow("HBB_619bp_del", "chr11", 5225388, 5226007, DEL1),
+        ]
+        .concat(),
+    );
+    let (rc, log, md, _) = screen2(&f.genes, &d_hits, &c2_iv, Some(&d_iv), "cn6");
+    let head = shared_head(&md);
+    assert_eq!(rc, 0, "{log}");
+    assert!(head.contains(
+        "- **HBB**: C: HBB deletion signal present (read depth, step 35: HBB exon 3 deletion row, 1 of 2 copies; \
+         HBB 619 bp deletion row, 1 of 2 copies; these rows overlap, so read depth does not say which deletion \
+         this is or whether there is more than one); D: "
+    ), "{head}");
+    assert!(!head.contains("HBB 619 bp deletion present"), "{head}");
+    assert!(md.contains("- C, HBB deletion signal: **present**"), "{md}");
+    assert!(
+        !md.contains("- C, HBB exon 3 deletion: **present**"),
+        "{md}"
+    );
 }
 
 #[test]

@@ -28,6 +28,27 @@ const CN_ALLELE_GENES: [(&str, &[&str], &[&str]); 3] = [
         &["HBB_exon3_del", "HBB_619bp_del", "HBD_HBB_Sicilian_del"],
     ),
 ];
+/// The HBB rows overlap (the exon 3 and 619 bp rows share 487 bp, and the
+/// Sicilian row covers both), so one deletion can lower more than one of
+/// them: with two or more present, depth does not name the allele.
+const HBB_LOCI: [&str; 3] = ["HBB_exon3_del", "HBB_619bp_del", "HBD_HBB_Sicilian_del"];
+const HBB_SIGNAL: &str = "HBB deletion signal";
+const HBB_UNRESOLVED: &str = "these rows overlap, so read depth does not say which deletion this is or whether there is more than one";
+
+/// The present HBB rows of a partner, by name with their depth call, when
+/// two or more are present (one deletion signal, its allele not resolved).
+fn hbb_rows(iv: &Intervals) -> Option<Vec<(&'static str, String)>> {
+    let names: HashMap<&str, &str> = CN_ALLELES.iter().copied().collect();
+    let rows: Vec<(&'static str, String)> = HBB_LOCI
+        .iter()
+        .filter_map(|x| {
+            let (st, text) = state(iv.get(*x));
+            (st == State::Present).then(|| (names[x], text))
+        })
+        .collect();
+    (rows.len() >= 2).then_some(rows)
+}
+
 /// Named as deletions, so present reads as "the deletion is there".
 const CN_AZF: [(&str, &str); 3] = [
     ("AZFa", "AZFa deletion"),
@@ -189,8 +210,36 @@ pub fn lines(
 ) -> Result<Vec<String>, Die> {
     let mut out = Vec::new();
     let azf: &[(&str, &str)] = if sex == Some("male") { &CN_AZF } else { &[] };
+    let hbb = hbb_rows(intervals);
+    let mut hbb_done = false;
     for (locus, name) in CN_ALLELES.iter().chain(azf) {
         let r = intervals.get(*locus);
+        if let Some(rows) = &hbb
+            && HBB_LOCI.contains(locus)
+            && state(r).0 == State::Present
+        {
+            if !hbb_done {
+                hbb_done = true;
+                let mut notes = String::new();
+                for x in HBB_LOCI {
+                    let note = cnv_note(intervals.get(x), dels)?;
+                    if state(intervals.get(x)).0 == State::Present && !note.is_empty() {
+                        let n = CN_ALLELES
+                            .iter()
+                            .find(|(l, _)| *l == x)
+                            .map_or(x, |(_, n)| *n);
+                        notes += &format!("; {n}: {note}");
+                    }
+                }
+                let calls: Vec<String> =
+                    rows.iter().map(|(n, t)| format!("{n} row, {t}")).collect();
+                out.push(format!(
+                    "- {s}, {HBB_SIGNAL}: **present** (read depth, step 35: {}; {HBB_UNRESOLVED}){notes}",
+                    calls.join("; ")
+                ));
+            }
+            continue;
+        }
         let (st, text) = state(r);
         let note = cnv_note(r, dels)?;
         let note = if note.is_empty() {
@@ -239,14 +288,24 @@ pub fn shared(
         let mut by_depth = false;
         for s in [a, b] {
             let iv = intervals.get(s).unwrap_or(&empty);
-            let mut parts: Vec<String> = loci
-                .iter()
-                .filter_map(|x| {
-                    let (st, text) = state(iv.get(*x));
-                    (st == State::Present)
-                        .then(|| format!("{} present (read depth, step 35: {text})", names[x]))
-                })
-                .collect();
+            let mut parts: Vec<String> = match hbb_rows(iv).filter(|_| label == "HBB") {
+                Some(rows) => {
+                    let calls: Vec<String> =
+                        rows.iter().map(|(n, t)| format!("{n} row, {t}")).collect();
+                    vec![format!(
+                        "{HBB_SIGNAL} present (read depth, step 35: {}; {HBB_UNRESOLVED})",
+                        calls.join("; ")
+                    )]
+                }
+                None => loci
+                    .iter()
+                    .filter_map(|x| {
+                        let (st, text) = state(iv.get(*x));
+                        (st == State::Present)
+                            .then(|| format!("{} present (read depth, step 35: {text})", names[x]))
+                    })
+                    .collect(),
+            };
             by_depth |= !parts.is_empty();
             parts.extend(
                 found
