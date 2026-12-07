@@ -624,9 +624,11 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             };
             let needs_second = recessive && expansion_count < 2;
             let note = repeats::clinical_text(l)?;
+            // STRchive disputes the DIP2B repeat's disease link: never Act.
             let act = (clinical == "action"
                 || clinical.is_empty() && note.is_none() && full.is_some())
-                && !needs_second;
+                && !needs_second
+                && !repeats::disputed_dip2b(l)?;
             let next = if act {
                 "See a clinical geneticist."
             } else {
@@ -1571,5 +1573,26 @@ mod tests {
             strings(["KIV-2 repeats", "29.4 (95% interval 23.8 to 35.8)"])
         );
         assert!(get(shown.extra.get("widget").unwrap(), "interval").is_none());
+    }
+
+    /// Another catalog's DIP2B grade is kept, but STRchive disputes the
+    /// repeat's disease link: the finding says so and is never Act.
+    #[test]
+    fn a_disputed_dip2b_grade_is_never_act() {
+        let summary = parse(
+            r#""expansions": {"state": "ok", "data": {"records": 1, "stranger": true,
+                "withheld_by_source": true,
+                "loci": [{"locus": "DIP2B", "repeat_count": "9/400", "status": "full_mutation",
+                "normal_max": "24", "pathologic_min": "270", "ci": "9-9/400-400",
+                "sizing": "sized", "allele_sizing": "sized/sized", "zone": ""}],
+                "unsized": [], "intermediate": []}}"#,
+        );
+        let found = findings_of(&summary);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].level, Level::Review);
+        assert!(found[0].text.contains("disputed"), "{}", found[0].text);
+        assert!(!found[0].text.contains("See a clinical geneticist"));
+        let table = card("expansions", &summary).unwrap().table.unwrap();
+        assert!(format!("{table:?}").contains("disputed"));
     }
 }

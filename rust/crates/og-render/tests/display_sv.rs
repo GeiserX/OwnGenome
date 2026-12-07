@@ -752,6 +752,31 @@ fn a_current_summary_keeps_another_catalogs_grade() {
 }
 
 #[test]
+fn another_catalogs_dip2b_grade_says_strchive_disputes_the_link() {
+    // A grade another catalog gave DIP2B stays, but every report says
+    // STRchive classes the repeat's disease link as disputed.
+    let (txt, page) = reports(&graded_by_stranger(
+        "DIP2B",
+        r#", "withheld_by_source": true"#,
+    ));
+    assert!(txt.contains("pre_mutation"), "{txt}");
+    assert!(txt.contains(DIP2B_DISPUTED), "{txt}");
+    assert!(
+        frame(&page, "expansions").contains(DIP2B_DISPUTED),
+        "{page}"
+    );
+    // Control: another locus gets no such caveat.
+    let (txt, _) = reports(&graded_by_stranger(
+        "ATXN2",
+        r#", "withheld_by_source": true"#,
+    ));
+    assert!(!txt.contains(DIP2B_DISPUTED), "{txt}");
+}
+
+const DIP2B_DISPUTED: &str =
+    "STRchive classes the evidence that this repeat (FRA12A, DIP2B) causes disease as disputed";
+
+#[test]
 fn legacy_withholding_takes_precedence_over_a_saved_clinical_grade() {
     let grade =
         r#", "clinical_status": "action", "clinical_note": "Confirm the saved clinical grade""#;

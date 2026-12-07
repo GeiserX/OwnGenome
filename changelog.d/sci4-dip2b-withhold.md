@@ -1,0 +1,1 @@
+- When a catalog other than STRchive grades the DIP2B (FRA12A) repeat, as Stranger's bundled catalog does, the reports now say beside the size band that STRchive classes its disease link as disputed, and the live site files it for review instead of "See a clinical geneticist".

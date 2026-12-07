@@ -201,12 +201,28 @@ pub fn reading_status(d: &Value, l: &Value) -> Result<String, Malformed> {
     }
 }
 
+/// STRchive classes the FRA12A (DIP2B) repeat's disease link as disputed.
+/// A catalog that still grades it (Stranger's bundled one) keeps its size
+/// band, and the reports say the link is disputed beside it.
+pub const DIP2B_DISPUTED_NOTE: &str = "STRchive classes the evidence that this repeat (FRA12A, DIP2B) causes disease as disputed: a size band from the catalog is not a clinical grade. A clinical laboratory can size the repeat if it matters for your care. (https://strchive.org/)";
+
+/// The DIP2B (FRA12A) repeat, by the bundled or the STRchive name.
+pub fn disputed_dip2b(l: &Value) -> Result<bool, Malformed> {
+    Ok(matches!(
+        text_or_empty(l, "locus")?.as_str(),
+        "DIP2B" | "FRA12A_DIP2B"
+    ))
+}
+
 pub fn clinical_text(l: &Value) -> Result<Option<String>, Malformed> {
     if taf1_reference_repeat(l)? {
         return Ok(Some("This reference repeat is outside the disease-associated TAF1 SVA insertion. XDP is not assessed by this repeat count. See the step 50 insertion screen if available. A nearby SVA call needs targeted clinical confirmation of the insertion. (https://pmc.ncbi.nlm.nih.gov/articles/PMC5754783/)".to_owned()));
     }
     let note = text_or_empty(l, "clinical_note")?;
     if note.is_empty() {
+        if disputed_dip2b(l)? {
+            return Ok(Some(DIP2B_DISPUTED_NOTE.to_owned()));
+        }
         return Ok(recollection_note(l)?.map(str::to_owned));
     }
     let citation = text_or_empty(l, "clinical_citation")?;
