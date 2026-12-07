@@ -93,6 +93,6 @@ Names differ between trees. haplogrep3 uses the names of PhyloTree 17 Forensic U
 
 ## Interpretation
 - Common European haplogroups: H, U, J, T, K, V, W, X
-- Output includes a quality score (0-1): how well your variants fit the named branch. Above 0.9 is Haplogrep's green tier (0.8 to 0.9 is a warning, 0.8 or less an error). It does not rule out a second branch that fits as well: the step asks for one hit, so a tie between two branches is not shown
+- The output includes HaploGrep's quality score (0 to 1): how well the sample's variants fit the branch on the tree, a [Kulczynski measure](https://haplogrep.readthedocs.io/en/stable/kulczynski/), not a probability. Both reports show it as "Fit to the tree (HaploGrep quality)", with the tree. HaploGrep's own bands: over 0.90 fine, 0.80 to 0.90 moderate, 0.80 or less low. At moderate or low the reports call the haplogroup tentative. A report from before the score was kept says "not recorded". It does not rule out a second branch that fits as well: the step asks for one hit, so a tie between two branches is not shown.
 - Discordant variants alone do not establish heteroplasmy. Read step 20's allele fractions and haplocheck's contamination report alongside the haplogroup.
 - Contamination `YES` with a level of a few percent: compare with step 33's VerifyBamID2 estimate, which reads the nuclear genome. The two can differ when the mtDNA copy number differs between the two people's cells.
