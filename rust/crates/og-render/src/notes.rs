@@ -10,6 +10,11 @@ use crate::model::{Malformed, Section, State, py};
 pub const CLINVAR_FREQ_NOTE: &str = "Check every P/LP hit's population frequency, a heterozygous hit in a dominant gene as \
     well as a homozygous one: a hit above 1% in gnomAD is unlikely to be a high-penetrance \
     finding, and a hit whose frequency is unknown has not been checked.";
+pub const CLINVAR_SCOPE_NOTE: &str = "The screen reads only the small variants (single bases and short insertions or \
+    deletions) that ClinVar lists as pathogenic or likely pathogenic. No hit is not an \
+    all-clear: structural variants, repeat expansions, variants ClinVar does not list and \
+    genes that could not be read reliably are not screened. A hit needs clinical \
+    confirmation before any decision.";
 pub const CALLABILITY_NOTE: &str = "A gene listed as not read could not be read reliably: too few of its reads were placed \
     on it with confidence, so a 'no finding' in it says nothing. A gene with a caller of \
     its own is left to that caller's section.";
@@ -289,8 +294,9 @@ pub const CONSUMER_NOTE: &str = "These files stay on this machine. Uploading one
     weigh first.";
 
 /// Report caveats by name, including the ROH allele-frequency modes.
-pub const NOTES: [(&str, &str); 65] = [
+pub const NOTES: [(&str, &str); 66] = [
     ("CLINVAR_FREQ_NOTE", CLINVAR_FREQ_NOTE),
+    ("CLINVAR_SCOPE_NOTE", CLINVAR_SCOPE_NOTE),
     ("CALLABILITY_NOTE", CALLABILITY_NOTE),
     ("HLA_NOTE", HLA_NOTE),
     ("EH_NOTE", EH_NOTE),
@@ -370,7 +376,12 @@ pub const SECTION_NOTES: [(&str, &[&str]); 37] = [
     ("variants", &["VARIANTS_NOTE"]),
     (
         "clinvar",
-        &["CLINVAR_FREQ_NOTE", "CDNA_SCAN_NOTE", "DEEP_INTRONIC_NOTE"],
+        &[
+            "CLINVAR_FREQ_NOTE",
+            "CLINVAR_SCOPE_NOTE",
+            "CDNA_SCAN_NOTE",
+            "DEEP_INTRONIC_NOTE",
+        ],
     ),
     ("clinical-filter", &["ACMG_NOTE"]),
     ("cpsr", &["CPSR_NOTE"]),
