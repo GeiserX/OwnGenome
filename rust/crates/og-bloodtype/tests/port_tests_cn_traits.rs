@@ -646,11 +646,44 @@ fn s03_abo() {
             .as_str(),
         "not determined",
     );
-    let odd = run(&[vl("ABO_261", "0/1"), vl("ABO_803", "0/1")], &d2);
+    // ABO*cisAB.01/O.01: c.803G>C without c.796C>A (c.802 and c.796
+    // reference calls). A cis-AB person makes A and B: neither is predicted.
+    let odd = run(
+        &[
+            vl("ABO_261", "0/1"),
+            vl("ABO_802", "0/0"),
+            vl("ABO_803", "0/1"),
+            vl("ABO_796", "0/0"),
+        ],
+        &d2,
+    );
     c.eq(
-        "c.803 without c.796: B, confidence low",
+        "c.803 without c.796 (cisAB.01/O.01): not determined",
         (odd.ph("ABO"), odd.cf("ABO")),
-        ("B".into(), "low".into()),
+        ("not determined".into(), "not determined".into()),
+    );
+    c.eq(
+        "the note names cis-AB and the two dosages",
+        has(
+            &odd.note("ABO"),
+            "c.796C>A (x0) and c.803G>C (x1) disagree: a cis-AB or B(A) allele",
+        ),
+        true,
+    );
+    // ABO*cisAB.04/O.01: c.796C>A without c.803G>C read A before.
+    let odd = run(
+        &[
+            vl("ABO_261", "0/1"),
+            vl("ABO_802", "0/0"),
+            vl("ABO_803", "0/0"),
+            vl("ABO_796", "0/1"),
+        ],
+        &d2,
+    );
+    c.eq(
+        "c.796 without c.803 (cisAB.04/O.01): not determined",
+        (odd.ph("ABO"), odd.cf("ABO")),
+        ("not determined".into(), "not determined".into()),
     );
     c.done();
 }
