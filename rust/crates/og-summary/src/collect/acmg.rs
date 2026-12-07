@@ -45,7 +45,7 @@ use indexmap::IndexMap;
 use og_vcf::Gt;
 use pycompat::json::Value;
 use pycompat::text::isdigit;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// Hold a rejected dosage witness for review. A single-allele rule can
 /// still count a P/LP call independently of a stale pair.
@@ -323,6 +323,29 @@ const TRUNCATING: [&str; 4] = [
     "splice_acceptor_variant",
 ];
 
+/// The consequences that change no amino acid of the protein. Any other
+/// term, or one VEP may add later, may change it.
+const KEEPS_PROTEIN: [&str; 12] = [
+    "synonymous_variant",
+    "splice_region_variant",
+    "splice_donor_5th_base_variant",
+    "splice_donor_region_variant",
+    "splice_polypyrimidine_tract_variant",
+    "intron_variant",
+    "5_prime_UTR_variant",
+    "3_prime_UTR_variant",
+    "stop_retained_variant",
+    "start_retained_variant",
+    "upstream_gene_variant",
+    "downstream_gene_variant",
+];
+
+/// Whether every term of a ranked consequence (joined by `,`) leaves the
+/// amino acids as they are.
+fn keeps_protein(consequence: &str) -> bool {
+    !consequence.is_empty() && consequence.split(',').all(|c| KEEPS_PROTEIN.contains(&c))
+}
+
 /// Whether a ranked consequence (terms joined by `,`) truncates.
 fn truncating(consequence: &str) -> bool {
     consequence.split(',').any(|c| TRUNCATING.contains(&c))
@@ -342,9 +365,11 @@ pub(super) fn same_allele(a: &Key, b: &Key) -> bool {
 /// (`limit`). `Err` excludes it, and `Ok(Some)` gives a condition still
 /// needed for an ACMG finding. `high` says the candidate
 /// is a HIGH-impact record; `consequence` is its ranked HIGH consequence
-/// (for a ClinVar hit, that of its record in the clinical VCF, `None` when
-/// that VCF has no HIGH-impact record of it); `clinical` is `None` when no
-/// clinical VCF was read, else whether it holds a record of the variant.
+/// (for a ClinVar hit, that of its record in the clinical VCF: the HIGH one
+/// when there is one, else that of any impact, `None` when that VCF has no
+/// record of it or the record no consequence for the gene); `clinical` is
+/// `None` when no clinical VCF was read, else whether it holds a record of
+/// the variant.
 fn gate(
     gene: &str,
     rule: &Rule,
@@ -400,6 +425,10 @@ fn gate(
         }
         Limit::MissenseNeedsCaseEvidence if trunc => Ok(None),
         Limit::MissenseNeedsCaseEvidence if high => Ok(None),
+        // Footnote e covers missense variants. One whose every term leaves
+        // the amino acids as they are (a synonymous or splice-region
+        // change) counts under the plain rule.
+        Limit::MissenseNeedsCaseEvidence if consequence.is_some_and(keeps_protein) => Ok(None),
         Limit::MissenseNeedsCaseEvidence => Ok(Some(format!(
             "SF v3.3 footnote e: ACMG reports a missense variant of {gene} only with case \
              evidence of cardiac disease, which OwnGenome cannot see; check that before you \
@@ -419,8 +448,10 @@ pub struct ClinicalVcf {
     /// The `(chrom, pos, ref, alt)` of every record, HIGH-impact or not, so
     /// a ClinVar hit the file holds with a consequence that does not
     /// truncate is told apart from one it does not hold at all. Step 23's
-    /// clinical VCF has a few hundred records.
-    pub held: HashSet<Key>,
+    /// clinical VCF has a few hundred records. Each maps a gene to the
+    /// consequences of its ranked entries, whatever their impact (terms
+    /// joined by `,`; no gene when the record has no CSQ).
+    pub held: HashMap<Key, IndexMap<String, String>>,
 }
 
 impl ClinicalVcf {
@@ -464,7 +495,7 @@ struct HighScan {
     fmt: Option<Vec<String>>,
     out: IndexMap<Key, HighRecord>,
     err: Option<String>,
-    held: HashSet<Key>,
+    held: HashMap<Key, IndexMap<String, String>>,
 }
 
 impl HighScan {
@@ -485,8 +516,15 @@ impl HighScan {
                 f.get(3),
                 f.get(4),
             ) {
-                self.held
-                    .insert(((*c).to_owned(), p, (*r).to_owned(), (*a).to_owned()));
+                let info = f.get(5).and_then(|rest| rest.split('\t').nth(2));
+                let consequences = match (self.fmt.as_ref(), info) {
+                    (Some(fm), Some(info)) => ranked_consequences(fm, info),
+                    _ => IndexMap::new(),
+                };
+                self.held.insert(
+                    ((*c).to_owned(), p, (*r).to_owned(), (*a).to_owned()),
+                    consequences,
+                );
             }
         }
         if self.err.is_some() {
@@ -523,6 +561,28 @@ impl HighScan {
             None => Ok(self.out),
         }
     }
+}
+
+/// Gene to the consequences of its ranked CSQ entries in one INFO column,
+/// whatever their impact, terms joined by `,`.
+fn ranked_consequences(fm: &[String], info: &str) -> IndexMap<String, String> {
+    let (_, entries, _) = csq_rank(fm, info_map(info).get("CSQ").copied().unwrap_or(""));
+    let mut genes: IndexMap<String, String> = IndexMap::new();
+    for e in entries {
+        if e.gene.is_empty() || e.consequence.is_empty() {
+            continue;
+        }
+        let terms = genes.entry(e.gene).or_default();
+        for t in e.consequence.split(',') {
+            if !terms.split(',').any(|x| x == t) {
+                if !terms.is_empty() {
+                    terms.push(',');
+                }
+                terms.push_str(t);
+            }
+        }
+    }
+    genes
 }
 
 /// One data line of `csq_high_impact_genes`.
@@ -1181,15 +1241,21 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 _ => None,
             }
         } else {
+            // The HIGH consequence first, else that of any impact.
             clinical_high
                 .and_then(|h| h.get(k))
                 .and_then(|r| r.genes.get(&x.gene))
+                .or_else(|| {
+                    clinical_vcf
+                        .and_then(|c| c.held.get(k))
+                        .and_then(|g| g.get(&x.gene))
+                })
                 .cloned()
         };
         let held = if is_high {
             Some(true)
         } else {
-            clinical_vcf.map(|c| c.held.contains(k))
+            clinical_vcf.map(|c| c.held.contains_key(k))
         };
         match gate(
             &x.gene,
@@ -1445,6 +1511,7 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
 
     const SF_CASE_ASSETS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets");
 
@@ -1517,7 +1584,7 @@ mod tests {
             Ok(ClinicalVcf {
                 records: 1,
                 high: Ok(IndexMap::from([(key.clone(), record)])),
-                held: HashSet::from([key.clone()]),
+                held: HashMap::from([(key.clone(), IndexMap::new())]),
             })
         });
         let mut context = Context::production(assets);
