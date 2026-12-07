@@ -737,6 +737,43 @@ fn a_sample_between_two_groups_is_told_the_percentile_ranks_it_among_one() {
 }
 
 #[test]
+fn an_uncertain_placement_qualifies_the_effect_in_that_group() {
+    // A sample between two groups, or one pgsc_calc calls low-confidence,
+    // keeps the study's group and PPM, but the effect may not apply to it.
+    for (afr, eur, low, qualified) in [
+        ("0.45", "0.55", "False", true),
+        ("0.3", "0.6", "True", true),
+        ("0.05", "0.95", "False", false),
+    ] {
+        let d = Dir::new("prs-effect-placement");
+        let pgs = two_scores(&d);
+        results(&d, "adj", true);
+        d.put_gz(
+            "adj/sample/score/sample_popsimilarity.txt.gz",
+            &format!(
+                "sampleset\tFID\tIID\tPC1\tRF_P_AFR\tRF_P_EUR\tMostSimilarPop\tMostSimilarPop_LowConfidence\tREFERENCE\n\
+                 reference\tR1\tR1\t-1\t0.9\t0.1\tAFR\tFalse\tTrue\n\
+                 sample\tHG\tHG\t0.012\t{afr}\t{eur}\tEUR\t{low}\tFalse\n"
+            ),
+        );
+        let res = d.path("adj");
+        let (code, stdout, _, rows) =
+            go(&d, &["--results", &res, "--scores", &pgs, "--panel", "p"]);
+        assert_eq!(code, 0);
+        let want = if qualified {
+            "HR 1.53 (EUR, PPM000591); placement low-confidence: the effect may not apply"
+        } else {
+            "HR 1.53 (EUR, PPM000591)"
+        };
+        assert_eq!(cell(&rows, 1, "Effect"), want, "{afr}/{eur}/{low}");
+        assert!(
+            stdout.contains(&format!("effect in that group {want}")),
+            "{afr}/{eur}/{low}: {stdout}"
+        );
+    }
+}
+
+#[test]
 fn no_percentile_no_ancestry_note() {
     // A score for the other sex has no percentile, so nothing is ranked.
     let d = Dir::new("prs-mixed-none");
