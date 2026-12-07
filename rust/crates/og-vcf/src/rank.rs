@@ -605,8 +605,14 @@ impl Ranker {
         // Phase punctuation does not change the two alleles used for balance.
         let genotype = Gt::parse(gt);
         let pair = genotype.as_ref().and_then(Gt::called_diploid);
+        // A haploid alternate call (chrX or chrY of a male from a caller run
+        // with ploidy 1) is checked like a homozygous alternate one: nearly
+        // all of its reads should carry an alternate allele.
+        let haploid_alt = genotype
+            .as_ref()
+            .is_some_and(|g| matches!(g.alleles.as_slice(), [Some(a)] if *a != 0));
         let ad_ok = memchr(b',', ad).is_some() && split(ad, b',').all(is_digits);
-        if let (Some([a, b]), true) = (pair, ad_ok) {
+        if (pair.is_some() || haploid_alt) && ad_ok {
             let (mut total, mut alt) = (0.0f64, 0.0f64);
             for (i, v) in split(ad, b',').enumerate() {
                 let x = number(v);
@@ -618,10 +624,12 @@ impl Ranker {
             if total > 0.0 {
                 judged = true;
                 let ab = alt / total;
-                let weak = if (a == 0) != (b == 0) {
-                    ab < f.het_lo.value || ab > f.het_hi.value
-                } else {
-                    a != 0 && b != 0 && ab < f.hom_lo.value
+                let weak = match pair {
+                    Some([a, b]) if (a == 0) != (b == 0) => {
+                        ab < f.het_lo.value || ab > f.het_hi.value
+                    }
+                    Some([a, b]) => a != 0 && b != 0 && ab < f.hom_lo.value,
+                    None => ab < f.hom_lo.value,
                 };
                 if weak {
                     let text = pycompat::fmt::fixed(ab, 2);
@@ -964,6 +972,37 @@ chr1\t200\t.\tA\tC,G\t50\tPASS\t.\tGT:DP:GQ:AD\t1/2:100:40:2,48,50\n";
             recs[1].contains("PGP_CALL=ok"),
             "high alt-balance 1/2 must be ok: {}",
             recs[1]
+        );
+    }
+
+    #[test]
+    fn haploid_alt_call_needs_the_homozygous_alt_balance() {
+        let vcf = "##fileformat=VCFv4.2\n\
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n\
+chrX\t100\t.\tA\tC\t50\tPASS\t.\tGT:GQ:DP:AD\t1:60:30:24,6\n\
+chrX\t200\t.\tA\tC\t50\tPASS\t.\tGT:GQ:DP:AD\t|1:60:30:2,28\n\
+chrX\t300\t.\tA\tC\t50\tPASS\t.\tGT:GQ:DP:AD\t0:60:30:28,2\n";
+        let mut out = Vec::new();
+        Ranker::new(Keep::All, Floors::default())
+            .run(vcf.as_bytes(), &mut out)
+            .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        let recs: Vec<&str> = text.lines().filter(|l| !l.starts_with('#')).collect();
+        assert_eq!(recs.len(), 3);
+        assert!(
+            recs[0].contains("PGP_CALL=weak") && recs[0].contains("PGP_CALL_WHY=AB0.20"),
+            "a haploid alt call on 20% alt reads must be weak: {}",
+            recs[0]
+        );
+        assert!(
+            recs[1].contains("PGP_CALL=ok"),
+            "a haploid alt call on 93% alt reads must be ok: {}",
+            recs[1]
+        );
+        assert!(
+            recs[2].contains("PGP_CALL=ok"),
+            "a haploid reference call is not balance-checked: {}",
+            recs[2]
         );
     }
 

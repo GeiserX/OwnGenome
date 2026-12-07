@@ -158,6 +158,9 @@ vcf-csq-rank	gnomad	out.vcf	#681: CRLF line endings are stripped before reading 
 vcf-csq-rank	edge	out.vcf	#681: CRLF stripping and compound-het 1/2 allele-balance check update canonical out.vcf checksum
 vcf-csq-rank	edge-floors	out.vcf	#681: CRLF stripping and compound-het 1/2 allele-balance check update canonical out.vcf checksum
 vcf-csq-rank	synthetic-500k	out.vcf	#681: CRLF stripping and compound-het 1/2 allele-balance check update canonical out.vcf checksum
+vcf-csq-rank	gnomad	out.vcf	haploid alt calls (GT 1) are checked against the homozygous-alt balance: low alt AB -> PGP_CALL=weak, a good one -> ok instead of unknown
+vcf-csq-rank	edge	out.vcf	haploid alt calls (GT 1) get the homozygous-alt allele-balance check; canonical out.vcf checksum updated
+vcf-csq-rank	edge-floors	out.vcf	haploid alt calls (GT 1) get the homozygous-alt allele-balance check; canonical out.vcf checksum updated
 report-render	c-full,c-float-nan,all,all-history,a-*,s-*	*.html,*.txt	#681: rendered reports reflect CNVpytor NaN e-value fix from summary-collect (significant 7->6 / 1->0, significant_filtered 4->3 / 1->0)
 
 summary-collect	cb-full	cb-full.json	#656: the carrier and secondary-findings cards require genotype support and show when phase, copy number or the genotype needs clinical confirmation. #656: the 1.0 allowlist requires a versioned homozygous or read-based trans witness for two-allele wording. #656: assessment version 2 requires a complete structural and copy-number inventory. #656: version 3 requires evidence completeness within the assessed locus. #656: version 4 validates witness sources and considers all supported phase links. #701: a broad BRCA1/NBR2 duplication with gene overlap alone does not count as a structural secondary finding. The synthetic EPCAM deletion has disruption evidence. #725 and #731: keep predictions and unsupported phase for review, and set aside structural calls with missing comparable population evidence.

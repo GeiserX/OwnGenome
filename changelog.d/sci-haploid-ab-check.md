@@ -1,0 +1,1 @@
+- The genotype check of steps 23 and 31 now holds a haploid alternate call (`1`, written for male chrX and chrY by ploidy-aware callers) to the homozygous allele-balance floor, so a haploid call on mostly reference reads is marked weak; before, its allele balance was not checked.
