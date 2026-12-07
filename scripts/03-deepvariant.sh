@@ -20,6 +20,12 @@
 #   VCF_OUT_DIR  output directory inside the sample directory (default vcf).
 #     Use another name for a second BAM, or its VCF replaces the primary one.
 #   MODEL_TYPE   WGS (default), WES, PACBIO or ONT_R104
+#   CAPTURE_BED  with MODEL_TYPE=WES, the BED of the capture kit's target
+#     regions (.bed or .bed.gz): DeepVariant calls only those, as the Nextflow
+#     route does with --capture_bed. Reads outside the capture are off-target
+#     strays, and the exome model is trained on the targets. Not with
+#     INTERVALS (cut the BED to your regions instead). Unset, an exome is
+#     called over the whole BAM, with a warning. Read only with WES.
 #   THREADS      CPUs and DeepVariant shards (default 8)
 #   DV_MEM       container memory (default 32g)
 set -euo pipefail
@@ -62,6 +68,27 @@ case "$MODEL_TYPE" in
   *) echo "ERROR: MODEL_TYPE must be WGS, WES, PACBIO, or ONT_R104, got '${MODEL_TYPE}'" >&2; exit 1 ;;
 esac
 
+# An exome is called on its capture regions, mounted read-only under a name
+# that keeps the .bed or .bed.gz DeepVariant reads a BED file by.
+CAPTURE_BED=${CAPTURE_BED:-}
+CAPTURE_MOUNT=()
+CAPTURE_C=""
+if [ "$MODEL_TYPE" = WES ] && [ -n "$CAPTURE_BED" ]; then
+  if [ -n "$INTERVALS" ]; then
+    echo "ERROR: INTERVALS and CAPTURE_BED both set DeepVariant's regions. Give one BED: the capture regions cut to the regions you want (bedtools intersect), as CAPTURE_BED." >&2
+    exit 2
+  fi
+  if [ ! -f "$CAPTURE_BED" ]; then
+    echo "ERROR: CAPTURE_BED not found: ${CAPTURE_BED}" >&2
+    exit 1
+  fi
+  case "$CAPTURE_BED" in
+    *.bed.gz) CAPTURE_C=/pgp/capture.bed.gz ;;
+    *) CAPTURE_C=/pgp/capture.bed ;;
+  esac
+  CAPTURE_MOUNT=(-v "${CAPTURE_BED}:${CAPTURE_C}:ro")
+fi
+
 echo "=== DeepVariant: ${SAMPLE} ==="
 echo "Input BAM: ${BAM}"
 echo "Model type: ${MODEL_TYPE}"
@@ -69,6 +96,11 @@ echo "Reference: ${REF}"
 echo "Threads: ${THREADS}, memory: ${DV_MEM}"
 if [ -n "$INTERVALS" ]; then
   echo "Regions: ${INTERVALS}"
+fi
+if [ -n "$CAPTURE_C" ]; then
+  echo "Regions: the capture BED ${CAPTURE_BED}"
+elif [ "$MODEL_TYPE" = WES ]; then
+  echo "WARNING: MODEL_TYPE=WES without CAPTURE_BED: DeepVariant calls the whole BAM, and the off-target calls are weak. Set CAPTURE_BED to the capture kit's BED to call only its target regions (docs/wes-guide.md)." >&2
 fi
 case "$SEX" in
   male) echo "Ploidy: male, chrX and chrY haploid outside the PARs (${PAR_BED#"${PGP_ROOT}"/})" ;;
@@ -111,13 +143,15 @@ DV_ARGS=(
 if [ "$SEX" = male ]; then
   DV_ARGS+=("--haploid_contigs=chrX,chrY" --par_regions_bed=/pgp/par_grch38.bed)
 fi
-if [ -n "$INTERVALS" ]; then
+if [ -n "$CAPTURE_C" ]; then
+  DV_ARGS+=(--regions "$CAPTURE_C")
+elif [ -n "$INTERVALS" ]; then
   DV_ARGS+=(--regions "$INTERVALS")
 fi
 
 run_in \
   --cpus "${THREADS}" --memory "${DV_MEM}" \
-  -v "${PAR_BED}:/pgp/par_grch38.bed:ro" \
+  -v "${PAR_BED}:/pgp/par_grch38.bed:ro" ${CAPTURE_MOUNT[@]+"${CAPTURE_MOUNT[@]}"} \
   "${DEEPVARIANT_IMAGE}" \
   /opt/deepvariant/bin/run_deepvariant "${DV_ARGS[@]}"
 

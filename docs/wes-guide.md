@@ -90,7 +90,7 @@ These steps require different parameters when processing WES data.
 
 | Step | Name | What Changes | Why |
 |---|---|---|---|
-| **3** | DeepVariant | `MODEL_TYPE=WES ./scripts/03-deepvariant.sh sample` | DeepVariant has separate trained models for WGS and WES. The WES model is calibrated for the higher depth, sharper coverage boundaries, and different error profiles of exome data. Using the WGS model on WES data inflates false positive rates at capture region boundaries. |
+| **3** | DeepVariant | `MODEL_TYPE=WES CAPTURE_BED=${CAPTURE_BED} ./scripts/03-deepvariant.sh sample` | DeepVariant has separate trained models for WGS and WES. The WES model is calibrated for the higher depth, sharper coverage boundaries, and different error profiles of exome data. Using the WGS model on WES data inflates false positive rates at capture region boundaries. |
 | **4** | Manta (SVs) | Add `--exome` flag to `configManta.py` (the pipeline does, with `--model_type WES`) | Without `--exome`, Manta applies its whole-genome depth filters, which drop calls in the deep coverage of the capture regions. The `--exome` flag turns those depth filters off. It does not restrict calls to the capture regions; `--manta_call_regions` does that, with a bgzipped, indexed BED, and `--model_type WES` does not set it. |
 | **9** | ExpansionHunter | Limited to captured loci only | ExpansionHunter estimates repeat lengths from reads spanning the repeat region. For WES, only loci that fall within capture regions have sufficient coverage. Most clinically important repeat expansions (Huntington's HTT, Fragile X FMR1, ALS C9orf72) are in UTRs or introns and are **not captured** by standard exome kits. Expect very few usable results. |
 | **16b** | mosdepth | `--by ${CAPTURE_BED}` instead of genome-wide | Calculates on-target coverage (mean depth within capture regions) rather than genome-wide coverage. Without the BED file, mosdepth reports ~2X mean coverage across the whole genome, which is technically correct but completely misleading for WES. |
@@ -173,7 +173,7 @@ nextflow run main.nf -profile docker \
 
 With `--model_type WES` the pipeline:
 
-- calls with DeepVariant's exome model on the regions of `--capture_bed`. Step 03 with `MODEL_TYPE=WES` calls the whole BAM; the calls inside the capture are the ones to read;
+- calls with DeepVariant's exome model on the regions of `--capture_bed`. Step 03 with `MODEL_TYPE=WES` and `CAPTURE_BED` does the same; without `CAPTURE_BED` it calls the whole BAM and warns;
 - measures coverage over the capture regions, as step 16b with `CAPTURE_BED`;
 - runs Manta with `--exome`;
 - skips indexcov and takes the sex check from somalier (`sample_qc`, step 33). A sex that disagrees with the samplesheet stops the run, as on a whole genome, but DeepVariant does not wait for it;
@@ -184,7 +184,7 @@ The pipeline refuses `--model_type WES` without `--capture_bed`, `--capture_bed`
 
 ### Or Run the Scripts One by One
 
-`MODEL_TYPE=WES` for DeepVariant and `CAPTURE_BED` for mosdepth are the only settings the scripts read for exome data.
+`MODEL_TYPE=WES` and `CAPTURE_BED` are the only settings the scripts read for exome data: step 03 calls only the regions of `CAPTURE_BED`, and step 16b measures coverage over them.
 
 ### 3. Align (if starting from FASTQ)
 
@@ -197,7 +197,7 @@ Alignment works identically for WES and WGS data. minimap2 does not need differe
 ### 4. Call Variants
 
 ```bash
-MODEL_TYPE=WES ./scripts/03-deepvariant.sh $SAMPLE
+MODEL_TYPE=WES ./scripts/03-deepvariant.sh $SAMPLE   # reads CAPTURE_BED from step 2
 ```
 
 ### 5. Run VCF-Based Analysis
