@@ -107,8 +107,8 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     }
 }
 
-/// CPython's Mersenne Twister (`random.Random`), only as far as
-/// `Random(int).choice(seq)` needs it.
+/// CPython's Mersenne Twister, the generator under `random.Random`
+/// ([`PyRandom`]).
 pub struct Mt19937 {
     state: [u32; 624],
     index: usize,
@@ -189,6 +189,50 @@ impl Mt19937 {
                 return r;
             }
         }
+    }
+}
+
+/// CPython's `random.Random(seed)`, as far as the fixtures use it.
+pub struct PyRandom(Mt19937);
+
+impl PyRandom {
+    /// `random.Random(seed)` (and `random.seed(seed)`).
+    pub fn new(seed: u32) -> Self {
+        PyRandom(Mt19937::new(seed))
+    }
+
+    /// `random()`: 53 random bits in [0, 1).
+    pub fn random(&mut self) -> f64 {
+        let a = f64::from(self.0.next_u32() >> 5);
+        let b = f64::from(self.0.next_u32() >> 6);
+        (a * 67_108_864.0 + b) * (1.0 / 9_007_199_254_740_992.0)
+    }
+
+    /// `uniform(a, b)`.
+    pub fn uniform(&mut self, a: f64, b: f64) -> f64 {
+        a + (b - a) * self.random()
+    }
+
+    /// `randrange(0, n)`, for `0 < n < 2^32`.
+    pub fn below(&mut self, n: usize) -> usize {
+        let n = u32::try_from(n).expect("a range below 2^32");
+        self.0.below(n) as usize
+    }
+
+    /// `randint(a, b)`.
+    pub fn randint(&mut self, a: i64, b: i64) -> i64 {
+        let width = usize::try_from(b - a + 1).expect("b >= a");
+        a + i64::try_from(self.below(width)).expect("small")
+    }
+
+    /// `choice(seq)`.
+    pub fn choice<T: Copy>(&mut self, seq: &[T]) -> T {
+        seq[self.below(seq.len())]
+    }
+
+    /// `"".join(choice("ACGT") for _ in range(n))`.
+    pub fn bases(&mut self, n: usize) -> Vec<u8> {
+        (0..n).map(|_| self.choice(b"ACGT")).collect()
     }
 }
 
@@ -692,6 +736,9 @@ fn check_pharmcat(dir: &Path) -> Result<(), String> {
         ))
     }
 }
+
+// What the table-driven kinds of lineage and clinical share.
+mod common;
 
 // The kinds of the ancestry, family, QC, PRS, Y, CHIP, MoChA, viral and
 // live e2e cases (`og dev fixture <kind> --help`).

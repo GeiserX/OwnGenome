@@ -9,30 +9,12 @@
 //! Exit 0 when written, 1 when an input cannot be read or has the wrong
 //! shape, 2 on a usage error.
 
-use std::fs::File;
-use std::io::{self, BufRead, BufWriter, Write};
+use super::common::{Fail, Run, bad, cell_int, create, each_line};
+use std::io::Write;
 
 mod consumer;
 mod hla;
 mod vep;
-
-/// Why a kind stopped.
-#[derive(Debug)]
-pub enum Fail {
-    /// The arguments are wrong (exit 2).
-    Usage(String),
-    /// An input is missing or has the wrong shape (exit 1).
-    Run(String),
-}
-
-impl From<io::Error> for Fail {
-    fn from(e: io::Error) -> Self {
-        Fail::Run(e.to_string())
-    }
-}
-
-/// One kind: its name, its usage line and the function that runs it.
-type Run = fn(&[String], &mut dyn Write, &mut dyn Write) -> Result<(), Fail>;
 
 const TABLE: &[(&str, &str, Run)] = &[
     (
@@ -55,83 +37,13 @@ const TABLE: &[(&str, &str, Run)] = &[
 
 /// The usage lines of every kind, one per line.
 pub fn usage() -> String {
-    TABLE
-        .iter()
-        .map(|(name, args, _)| format!("       og dev fixture {name} {args}\n"))
-        .collect()
+    super::common::usage(TABLE)
 }
 
 /// Runs `og dev fixture KIND ARGS` when KIND is one of these kinds; `None`
 /// for a kind this module does not have.
 pub fn cli(kind: &str, args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Option<u8> {
-    let (name, line, run) = TABLE.iter().find(|(name, _, _)| *name == kind)?;
-    if matches!(args, [a] if a == "-h" || a == "--help") {
-        return Some(match writeln!(out, "usage: og dev fixture {name} {line}") {
-            Ok(()) => 0,
-            Err(e) => {
-                let _ = writeln!(err, "og dev fixture {name}: {e}");
-                1
-            }
-        });
-    }
-    Some(
-        match run(args, out, err).and_then(|()| out.flush().map_err(Fail::from)) {
-            Ok(()) => 0,
-            Err(Fail::Usage(msg)) => {
-                let _ = writeln!(
-                    err,
-                    "usage: og dev fixture {name} {line}\nog dev fixture {name}: error: {msg}"
-                );
-                2
-            }
-            Err(Fail::Run(msg)) => {
-                let _ = writeln!(err, "og dev fixture {name}: {msg}");
-                1
-            }
-        },
-    )
-}
-
-/// A [`Fail::Run`] from any message.
-fn bad(msg: impl Into<String>) -> Fail {
-    Fail::Run(msg.into())
-}
-
-/// `int(s)` of a table cell (Python's `int` allows surrounding blanks), or
-/// an error naming the cell.
-fn cell_int(s: &str) -> Result<i64, Fail> {
-    s.trim()
-        .parse()
-        .map_err(|_| bad(format!("'{s}' is not a whole number")))
-}
-
-/// Calls `f` on each line of `path` (plain or gzip) without its `\n`, as
-/// `for l in open(path): l.rstrip("\n")` reads it.
-fn each_line(path: &str, mut f: impl FnMut(&str) -> Result<(), Fail>) -> Result<(), Fail> {
-    let mut input = og_io::open(path).map_err(|e| bad(format!("{path}: {e}")))?;
-    let mut buf = Vec::new();
-    loop {
-        buf.clear();
-        if input
-            .read_until(b'\n', &mut buf)
-            .map_err(|e| bad(format!("{path}: {e}")))?
-            == 0
-        {
-            return Ok(());
-        }
-        if buf.last() == Some(&b'\n') {
-            buf.pop();
-        }
-        let line = std::str::from_utf8(&buf).map_err(|_| bad(format!("{path}: not UTF-8")))?;
-        f(line)?;
-    }
-}
-
-/// A file to write, buffered, with the path in the error.
-fn create(path: &str) -> Result<BufWriter<File>, Fail> {
-    File::create(path)
-        .map(BufWriter::new)
-        .map_err(|e| bad(format!("{path}: {e}")))
+    super::common::cli(TABLE, kind, args, out, err)
 }
 
 /// The parts of a GT, split on `/` and `|` as `re.split(r"[/|]", gt)` splits

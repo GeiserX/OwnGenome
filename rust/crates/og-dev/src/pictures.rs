@@ -72,6 +72,7 @@ use std::sync::LazyLock;
 use std::thread::sleep;
 use std::time::Duration;
 
+use crate::demo::Scratch;
 use og_browser::{Browser, StaticServer, find_chrome, js_str};
 use pycompat::json::Value;
 
@@ -380,24 +381,6 @@ fn base64_decode(s: &str) -> Result<Vec<u8>, String> {
 
 // ---------------------------------------------------------------- Chrome
 
-/// A folder of this run, removed when it is dropped.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new() -> Result<Scratch, String> {
-        let d = std::env::temp_dir().join(format!("og-dev-pictures-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).map_err(|e| format!("{}: {e}", d.display()))?;
-        Ok(Scratch(d))
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 fn obj<const N: usize>(kv: [(&str, Value); N]) -> Value {
     Value::Object(kv.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
 }
@@ -604,7 +587,7 @@ fn take(args: &[String], out: &mut dyn Write) -> Result<u8, Fail> {
         .collect();
     let terms = load_terms(o.get("--terms-file"))?;
     std::fs::create_dir_all(&dest).map_err(|e| format!("{}: {e}", dest.display()))?;
-    let scratch = Scratch::new()?;
+    let scratch = Scratch::new("pictures")?;
     let mut b = open_browser(&scratch)?;
     let mut ok = true;
     if only != Some("html") {
@@ -817,7 +800,7 @@ fn live(args: &[String], out: &mut dyn Write) -> Result<u8, Fail> {
         )));
     }
     std::fs::create_dir_all(&dest).map_err(|e| format!("{}: {e}", dest.display()))?;
-    let scratch = Scratch::new()?;
+    let scratch = Scratch::new("pictures")?;
     // Served as a static host serves the docs site.
     let srv =
         StaticServer::start(&site, &[]).map_err(|e| format!("serve {}: {e}", site.display()))?;
