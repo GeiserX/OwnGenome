@@ -1,0 +1,1 @@
+- The README Support this project section now links the GeiserX referrals hub, and the docs site gains a Support this project page with the same offers and their disclosure.
