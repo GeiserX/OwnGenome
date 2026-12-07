@@ -248,7 +248,7 @@ Found something interesting? These free tools help you dig deeper:
 ### Database Lookups
 
 - **[ClinVar](https://www.ncbi.nlm.nih.gov/clinvar/)** — Search by rsID, gene name, or genomic position. Check the review status (stars) and submission history.
-- **[gnomAD](https://gnomad.broadinstitute.org/)** — Search any variant to see its population frequency across 800,000+ individuals (v4). If common in gnomAD, almost certainly benign.
+- **[gnomAD](https://gnomad.broadinstitute.org/)** — Search any variant to see its population frequency across 800,000+ individuals (v4). A variant common in gnomAD is usually benign, but some disease alleles are common, mostly recessive or low-penetrance ones: see [gnomAD Frequency](results/clinvar.md#gnomad-frequency-your-best-sanity-check).
 - **[OMIM](https://www.omim.org/)** — The definitive catalog of genetic disorders. Search by gene name to understand what conditions it causes and the inheritance pattern.
 - **[GeneReviews](https://www.ncbi.nlm.nih.gov/books/NBK1116/)** — Expert-written disease descriptions for genetic conditions. The single best resource for understanding a specific genetic disease.
 
