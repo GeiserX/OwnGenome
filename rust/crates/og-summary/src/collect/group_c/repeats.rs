@@ -315,12 +315,12 @@ fn clinical_band(locus: &str, n: i128) -> Option<ClinicalBand> {
         ),
         "FMR1" if (45..=54).contains(&n) => (
             "intermediate",
-            "45–54 CGG repeats are in the intermediate range. Transmission can change repeat length.",
+            "45–54 CGG repeats are in the intermediate range. Transmission can change repeat length, but an intermediate allele has not been seen to expand to a full mutation in one generation.",
             "https://doi.org/10.1038/s41436-021-01115-y",
         ),
         "FMR1" if (55..=200).contains(&n) => (
             "review",
-            "55–200 CGG repeats are in the premutation size range. Confirm the repeat size and methylation if the result matters clinically.",
+            "55–200 CGG repeats are in the premutation size range. Confirm the repeat size and methylation if the result matters clinically. A premutation carries an age-dependent risk of FXTAS in men and, less often, in women. It can expand to a full mutation when a mother passes it on; a father passes it to all his daughters and none of his sons.",
             "https://doi.org/10.1038/s41436-021-01115-y",
         ),
         "FMR1" if n > 200 => (

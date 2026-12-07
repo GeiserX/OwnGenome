@@ -292,6 +292,33 @@ fn clinical_repeat_boundaries_agree_across_stranger_catalogs() {
 }
 
 #[test]
+fn fmr1_notes_give_the_sex_and_parent_of_origin_of_each_risk() {
+    let note = |n: u32| {
+        let d = Dir::new("repeat-policy-fmr1");
+        d.put(
+            "S/expansion_hunter/S_eh_stranger.vcf",
+            format!("chr1\t100\t.\tA\t<STR{n}>\t.\tPASS\tREPID=FMR1;STR_STATUS=pre_mutation;STR_NORMAL_MAX=44;STR_PATHOLOGIC_MIN=201\tGT:REPCN:REPCI:SO:ADSP\t1/1:{n}/{n}:{n}-{n}/{n}-{n}:SPANNING/SPANNING:8/8\n"),
+        );
+        let v = summary(&d, None);
+        text(at(&v, &["sections", "expansions", "data", "loci", "0", "clinical_note"])).to_owned()
+    };
+    // FXTAS is not limited to men; full expansion follows a mother's transmission.
+    let pre = note(80);
+    for part in [
+        "FXTAS in men and, less often, in women",
+        "full mutation when a mother passes it on",
+        "a father passes it to all his daughters and none of his sons",
+    ] {
+        assert!(pre.contains(part), "{pre}");
+    }
+    let gray = note(50);
+    assert!(
+        gray.contains("has not been seen to expand to a full mutation in one generation"),
+        "{gray}"
+    );
+}
+
+#[test]
 fn a_sized_repeat_can_need_action_even_when_stranger_records_normal() {
     let d = Dir::new("repeat-policy-unflagged");
     d.put(

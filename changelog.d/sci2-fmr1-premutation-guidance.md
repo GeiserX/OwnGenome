@@ -1,0 +1,1 @@
+- Give the FMR1 repeat notes the risks that depend on sex and parent of origin: an intermediate allele has not been seen to expand to a full mutation in one generation, and a premutation carries an age-dependent FXTAS risk and expands only when a mother passes it on.

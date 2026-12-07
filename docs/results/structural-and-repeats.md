@@ -77,7 +77,7 @@ The output VCF lists each tested locus with the number of repeats found. Key loc
 
 **C9orf72 gray zone:** The ALS testing guidelines find no validated cutoff separating pathogenic and nonpathogenic alleles. The report marks smaller expansions and estimates that cross reference size ranges as uncertain. A supported lower bound of at least 61 repeats warrants clinical confirmation. The count cannot predict whether someone will develop symptoms. [ALS testing guidelines](https://doi.org/10.1002/acn3.51895), [C9orf72 GeneReviews](https://www.ncbi.nlm.nih.gov/books/NBK268647/).
 
-**FMR1 intermediate zone (45-54 repeats):** Not affected, but repeats may expand in offspring. Carriers should receive genetic counseling. Premutation (55-200) carries risk of FXTAS (males >50) and FXPOI.
+**FMR1 intermediate zone (45-54 repeats):** Not affected, but repeats may expand in offspring; an intermediate allele has not been seen to expand to a full mutation in one generation. Carriers should receive genetic counseling. Premutation (55-200) carries an age-dependent risk of FXTAS in men and, less often, in women, and of FXPOI in women. A premutation can expand to a full mutation when a mother passes it on; a father passes it to all his daughters and none of his sons.
 
 The report prints no all-clear verdict for these loci. It lists every locus in the ExpansionHunter output, the five above first, with its repeat count, Stranger's status and the catalog's normal maximum (`STR_NORMAL_MAX`), and, when step 9b (Stranger) ran, every locus Stranger marks `pre_mutation` or `full_mutation`; without step 9b, compare the counts with the table yourself. It also says:
 
