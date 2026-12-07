@@ -177,6 +177,7 @@ With `--model_type WES` the pipeline:
 - measures coverage over the capture regions, as step 16b with `CAPTURE_BED`;
 - runs Manta with `--exome`;
 - skips indexcov and takes the sex check from somalier (`sample_qc`, step 33). A sex that disagrees with the samplesheet stops the run, as on a whole genome, but DeepVariant does not wait for it;
+- estimates contamination with VerifyBamID2's exome panel when `--verifybamid2_panel` holds it in an `exome/` subfolder, one panel per folder (below). Otherwise it uses the genome-wide panel. An exome reads few of that panel's 100,000 markers, so VerifyBamID2's marker check usually fails, the estimate is made again without it, and the report calls FREEMIX uncertain;
 - does not run `cnvpytor`, `roh`, `telomere_hunter`, `archaic`, `mocha`, `viral`, `cyrius`, `parascopy`, `locityper` or `mei` when they are in `--tools`, nor the mtDNA copy number and large deletions of `mito_variants`. The log says "not run: exome" and names them, and the report lists them as not run. `survivor_merge` goes too when CNVpytor was one of its two callers. The NuMT filter of `mito_variants` gets the exome's median autosomal depth, 0 or close to it, so it marks little or nothing.
 - reports the on-target mean depth: the `total_region` row of `<outdir>/<sample>/coverage/<sample>.mosdepth.summary.txt`, the mean over the capture regions, not the genome-wide `total` row (a few X for an exome). The report's QC lines, the live page and the genome facts' depth floor all read it. The report takes the `total_region` row whenever it is under half as long as the `total` row (500 bp windows cover the whole genome, a capture kit 1-3% of it), so a report built again with `24-html-report.sh`, a run through `run-all.sh` and step 16b with `CAPTURE_BED` read it too.
 
@@ -184,7 +185,9 @@ The pipeline refuses `--model_type WES` without `--capture_bed`, `--capture_bed`
 
 ### Or Run the Scripts One by One
 
-`MODEL_TYPE=WES` for DeepVariant and `CAPTURE_BED` for mosdepth are the only settings the scripts read for exome data.
+`MODEL_TYPE=WES` for DeepVariant and `CAPTURE_BED` for mosdepth are the only settings the scripts read for exome data. Step 33 reads either one to pick VerifyBamID2's exome panel when it is installed.
+
+`scripts/setup.sh --sample-qc-data` installs only the genome-wide panel. VerifyBamID2 ships a GRCh38 exome panel of 10,000 markers in exons with its release ([`resource/exome`](https://github.com/Griffan/VerifyBamID/tree/v2.0.3/resource/exome), the `1000g.phase3.10k.b38.exome.vcf.gz.dat` files). Put its `.UD`, `.mu`, `.bed` and `.V` files in `${GENOME_DIR}/reference/verifybamid2/exome/`. Step 33 with `MODEL_TYPE=WES` or `CAPTURE_BED`, and the pipeline with `--model_type WES` and `--verifybamid2_panel "${GENOME_DIR}/reference/verifybamid2"`, then use it. `VERIFYBAMID2_PANEL` (the prefix) or `--verifybamid2_panel` (the folder) can also name it directly. FREEMIX from fewer than 5,000 markers is still called uncertain.
 
 ### 3. Align (if starting from FASTQ)
 

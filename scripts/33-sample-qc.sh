@@ -37,7 +37,10 @@
 #      FREEMIX_WARN       FREEMIX above this is reported as possible contamination (0.03)
 #      SOMALIER_SITES     sites VCF (default reference/somalier/sites.hg38.vcf.gz)
 #      VERIFYBAMID2_PANEL panel prefix, the path without .UD/.mu/.bed (default
-#                         reference/verifybamid2/1000g.phase3.100k.b38.vcf.gz.dat)
+#                         reference/verifybamid2/1000g.phase3.100k.b38.vcf.gz.dat;
+#                         for an exome, MODEL_TYPE=WES or CAPTURE_BED set, the
+#                         exome panel in reference/verifybamid2/exome/ when it
+#                         is there: docs/wes-guide.md)
 #      Both paths must lie inside GENOME_DIR, the only directory containers see.
 set -euo pipefail
 
@@ -57,6 +60,19 @@ OUT="${SAMPLE_DIR}/qc"
 # setup.sh installs these two under these names.
 SITES=${SOMALIER_SITES:-${GENOME_DIR}/reference/somalier/sites.hg38.vcf.gz}
 PANEL=${VERIFYBAMID2_PANEL:-${GENOME_DIR}/reference/verifybamid2/1000g.phase3.100k.b38.vcf.gz.dat}
+# An exome reads few of the genome-wide panel's 100,000 markers, so
+# VerifyBamID2's marker check fails and the estimate is redone unfiltered.
+# VerifyBamID2's own exome panel (10,000 markers in exons) suits a capture:
+# use it when it is installed and no panel was named.
+EXOME_PANEL="${GENOME_DIR}/reference/verifybamid2/exome/1000g.phase3.10k.b38.exome.vcf.gz.dat"
+if [ -z "${VERIFYBAMID2_PANEL:-}" ] && { [ "${MODEL_TYPE:-}" = WES ] || [ -n "${CAPTURE_BED:-}" ]; }; then
+  if [ -s "${EXOME_PANEL}.UD" ]; then
+    PANEL=$EXOME_PANEL
+  else
+    echo "NOTE: an exome with the genome-wide VerifyBamID2 panel: FREEMIX is likely to rest on few markers." \
+      "VerifyBamID2's exome panel in ${GENOME_DIR}/reference/verifybamid2/exome/ is used when it is there (docs/wes-guide.md)."
+  fi
+fi
 case "$SITES" in /*) ;; *) SITES="${GENOME_DIR}/${SITES}" ;; esac
 case "$PANEL" in /*) ;; *) PANEL="${GENOME_DIR}/${PANEL}" ;; esac
 

@@ -156,6 +156,32 @@ FAKE_VB2_MARKERS=3000 run_expect 0 qc-thin-markers "${SCRIPTS}/33-sample-qc.sh" 
 [ "$(tval contamination_confidence)" = uncertain ] || fail "FREEMIX on 3,000 markers was not uncertain"
 output_has qc-thin-markers 'The estimate is uncertain: FREEMIX rests on 3000 markers; a firm estimate needs 5,000'
 
+# An exome (MODEL_TYPE=WES or CAPTURE_BED set) uses VerifyBamID2's exome panel
+# when it is installed in reference/verifybamid2/exome/: the genome-wide
+# panel's marker check fails on a capture. A whole genome keeps the
+# genome-wide panel, and so does an exome without the exome panel.
+VB2_DIR="${GENOME_DIR}/reference/verifybamid2"
+: > "$FAKE_DOCKER_LOG"
+MODEL_TYPE=WES run_expect 0 qc-exome-no-panel "${SCRIPTS}/33-sample-qc.sh" sample1
+docker_log_has 'verifybamid2 --SVDPrefix /genome/reference/verifybamid2/1000g\.phase3\.100k\.b38\.vcf\.gz\.dat ' \
+  "an exome without the exome panel did not keep the genome-wide panel"
+output_has qc-exome-no-panel 'NOTE: an exome with the genome-wide VerifyBamID2 panel'
+mkdir -p "${VB2_DIR}/exome"
+for e in UD mu bed V; do
+  printf 'placeholder\n' > "${VB2_DIR}/exome/1000g.phase3.10k.b38.exome.vcf.gz.dat.${e}"
+done
+for how in MODEL_TYPE=WES CAPTURE_BED=capture.bed; do
+  : > "$FAKE_DOCKER_LOG"
+  run_expect 0 qc-exome env "$how" "${SCRIPTS}/33-sample-qc.sh" sample1
+  docker_log_has 'verifybamid2 --SVDPrefix /genome/reference/verifybamid2/exome/1000g\.phase3\.10k\.b38\.exome\.vcf\.gz\.dat ' \
+    "an exome (${how}) did not use VerifyBamID2's exome panel"
+done
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 qc-genome-panel "${SCRIPTS}/33-sample-qc.sh" sample1
+docker_log_has 'verifybamid2 --SVDPrefix /genome/reference/verifybamid2/1000g\.phase3\.100k\.b38\.vcf\.gz\.dat ' \
+  "a whole genome did not keep the genome-wide panel"
+rm -rf "${VB2_DIR}/exome"
+
 # 300 informative somalier sites: identity is uncertain.
 FAKE_HOM_REF=100 FAKE_HET=120 FAKE_HOM_ALT=80 run_expect 0 qc-thin-sites "${SCRIPTS}/33-sample-qc.sh" sample1
 [ "$(tval identity)" = uncertain ] || fail "identity from 300 sites was not uncertain: $(tval identity)"
