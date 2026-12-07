@@ -1,0 +1,1 @@
+- The ACMG secondary-findings card and the carrier list now hold a ClinVar hit that step 6's cDNA read check flagged as possible cDNA or transgene contamination. Such a hit is listed for review with the reason and is not counted as a finding or a carrier, as the ClinVar section already marked it.
