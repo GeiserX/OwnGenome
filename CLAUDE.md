@@ -22,7 +22,7 @@ Whole genome sequencing (WGS) analysis pipeline for consumer hardware. Takes raw
 (cd rust && cargo test --workspace --locked --no-fail-fast --exclude og-browser --exclude og-live)
 
 # Shell unit tests (Guard unit-tests job runs every tests/test_*.sh)
-for t in tests/test_*.sh; do bash "$t"; done
+(status=0; for t in tests/test_*.sh; do bash "$t" || status=1; done; exit "$status")
 
 # Lint: CI checks every tracked *.sh and every tracked file with a sh or
 # bash shebang (bin/og, scripts/ci/fake-docker/*, tests/e2e/bin/docker...);
@@ -105,7 +105,7 @@ User's FASTQ/BAM/VCF
   ├─ Step 12: step 20's Mutect2 chrM calls, else the VCF's chrM records
   ├─ Post-VCF-analysis: 22 (SV merge), 23 (clinical filter), 24 (report), 27 (CPIC)
   ├─ Both: 5 (needs Manta VCF from step 4)
-  └─ Opt-in steps 38 to 53: see docs/pipeline-overview.md
+  └─ Steps 38 to 53: opt-in, except 42 (traits panel, runs by default) and 43 (archaic ancestry, runs once setup.sh --archaic installed its table); see docs/pipeline-overview.md
 ```
 
 ## Key Rules
