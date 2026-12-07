@@ -1,0 +1,1 @@
+- BASECALL_MODEL can no longer overrule the basecaller model an ONT BAM's read groups name, or stand for several: steps 02b and 03e stop and say to basecall again with one model or split the read groups.

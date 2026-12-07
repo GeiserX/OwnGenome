@@ -149,7 +149,7 @@ The script auto-detects input files in this order:
 
 Override with: `INPUT=${GENOME_DIR}/your_sample/fastq/custom_reads.fastq.gz PLATFORM=ont ./scripts/02b-alignment-longread.sh your_sample`
 
-For ONT reads the script also records the basecaller model in the aligned BAM's read group (`DS:basecall_model=...`), where step 3e reads it to pick the Clair3 model. It takes `BASECALL_MODEL` when set, else the `basecall_model=` that Dorado writes into an unaligned BAM's read group. A FASTQ does not carry it, so set it for FASTQ input:
+For ONT reads the script also records the basecaller model in the aligned BAM's read group (`DS:basecall_model=...`), where step 3e reads it to pick the Clair3 model. It takes the `basecall_model=` that Dorado writes into an unaligned BAM's read group, or `BASECALL_MODEL` when set. A FASTQ does not carry it, so set it for FASTQ input. For an unaligned BAM, `BASECALL_MODEL` only fills in what the header does not say: the step stops when it differs from the model the read groups name, or when they name more than one. Read groups that do not name one model also stop the step, unless `CLAIR3_MODEL` sets step 3e's model.
 
 ```bash
 BASECALL_MODEL=dna_r10.4.1_e8.2_400bps_sup@v5.0.0 PLATFORM=ont ./scripts/02b-alignment-longread.sh your_sample
@@ -180,7 +180,7 @@ Output: `${GENOME_DIR}/your_sample/vcf_clair3/your_sample.vcf.gz`
 Clair3 uses deep-learning models trained on long-read error profiles, one per platform and, for ONT, one per basecaller model. HiFi uses `hifi_revio`. For ONT the step picks the model that matches the reads' basecaller (`og longread clair3-model`):
 
 1. `CLAIR3_MODEL`, a model directory, when you set it.
-2. Else `BASECALL_MODEL`, a Dorado model name such as `dna_r10.4.1_e8.2_400bps_sup@v5.0.0`.
+2. Else `BASECALL_MODEL`, a Dorado model name such as `dna_r10.4.1_e8.2_400bps_sup@v5.0.0`. It must match the model the BAM's read groups name, if they name one. The step stops when it differs from that model, or when the read groups name more than one model.
 3. Else the `basecall_model=` in the BAM's read group (step 2b writes it; a BAM aligned by Dorado has it too).
 
 | Basecaller model | Clair3 model |
@@ -370,7 +370,7 @@ Long-read alignment uses more memory than short-read because the index is loaded
 
 Step 3e stopped before Clair3 ran, because it could not match a model to the reads' basecaller. The message lists the models in `CLAIR3_IMAGE` (`/opt/models/`).
 
-1. No basecaller model, or read groups that do not agree on one: set `BASECALL_MODEL` to the Dorado model the reads were basecalled with. Dorado's BAM names it in its `@RG` line (`samtools view -H reads.bam | grep '^@RG'`), and its FASTQ headers carry `basecall_model_version_id=`.
+1. No basecaller model: set `BASECALL_MODEL` to the Dorado model the reads were basecalled with. Read groups that name different models need one model for all reads: basecall the reads again with one model, or split the read groups and call each with its own model. `BASECALL_MODEL` cannot stand for several models, and it cannot replace a model the BAM names. Dorado's BAM names it in its `@RG` line (`samtools view -H reads.bam | grep '^@RG'`), and its FASTQ headers carry `basecall_model_version_id=`.
 2. No Clair3 model or not in the image: set `CLAIR3_MODEL` to the listed model closest to your basecaller, for example `CLAIR3_MODEL=/opt/models/r1041_e82_400bps_sup_v520`, or use a newer `CLAIR3_IMAGE` that ships the matching model.
 
 ### "Sniffles2 needs long reads" or "Sniffles2 produces 0 SVs"

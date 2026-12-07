@@ -8,12 +8,14 @@
 #              run that leaves no gVCF fails and keeps the earlier VCF.
 #   03e male   Clair3 gets --gender=male and the PAR BED; CLAIR3_MODEL wins.
 #   03e ont    the model comes from the BAM's @RG DS basecall_model= or from
-#              BASECALL_MODEL, through og longread clair3-model run for real
+#              BASECALL_MODEL (which must not differ from a model the read
+#              groups name), through og longread clair3-model run for real
 #              (bin/og) against a fake /opt/models; no basecaller, one Clair3
 #              has no model for, or a model the image lacks stops the step
 #              with the image's models listed, before Clair3 runs.
 #   02b ont    the basecaller model (BASECALL_MODEL, or the unaligned BAM's
-#              own @RG DS) goes into the aligned BAM's @RG as DS.
+#              own @RG DS) goes into the aligned BAM's @RG as DS; a
+#              BASECALL_MODEL that differs from the unaligned BAM's stops.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 
@@ -176,9 +178,20 @@ run_expect 0 clair3-from-rg env PLATFORM=ont "${SCRIPTS}/03e-clair3.sh" sample1
 docker_log_has 'run_clair3\.sh .*--model_path=/opt/models/r1041_e82_400bps_hac_v410 ' \
   "Clair3 did not get the model of the BAM's basecaller (hac v4.1.0)"
 : > "$FAKE_DOCKER_LOG"
-run_expect 0 clair3-basecall-env env PLATFORM=ont BASECALL_MODEL=dna_r9.4.1_e8_sup@v3.3 "${SCRIPTS}/03e-clair3.sh" sample1
-docker_log_has 'run_clair3\.sh .*--model_path=/opt/models/r941_prom_sup_g5014 ' \
-  "BASECALL_MODEL did not choose the R9.4.1 SUP model over the BAM's read group"
+# BASECALL_MODEL cannot overrule the model the BAM's read group names.
+run_expect 1 clair3-basecall-env env PLATFORM=ont BASECALL_MODEL=dna_r9.4.1_e8_sup@v3.3 "${SCRIPTS}/03e-clair3.sh" sample1
+output_has clair3-basecall-env 'name the basecaller model dna_r10\.4\.1_e8\.2_400bps_hac@v4\.1\.0, but BASECALL_MODEL is dna_r9\.4\.1_e8_sup@v3\.3'
+! clair3_ran || fail "Clair3 ran with a BASECALL_MODEL that differs from the BAM's read group"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 clair3-basecall-same env PLATFORM=ont BASECALL_MODEL=dna_r10.4.1_e8.2_400bps_hac@v4.1.0 "${SCRIPTS}/03e-clair3.sh" sample1
+docker_log_has 'run_clair3\.sh .*--model_path=/opt/models/r1041_e82_400bps_hac_v410 ' \
+  "a BASECALL_MODEL equal to the BAM's read group did not choose its model"
+# Read groups from two basecallers: BASECALL_MODEL cannot stand for them.
+mkbam "$LRBAM" $'@HD\tVN:1.6\n@RG\tID:a\tSM:sample1\tPL:ONT\tDS:basecall_model=dna_r10.4.1_e8.2_400bps_hac@v4.1.0\n@RG\tID:b\tSM:sample1\tPL:ONT\tDS:basecall_model=dna_r10.4.1_e8.2_400bps_sup@v5.0.0\n'
+: > "$FAKE_DOCKER_LOG"
+run_expect 1 clair3-mixed-basecall-env env PLATFORM=ont BASECALL_MODEL=dna_r10.4.1_e8.2_400bps_sup@v5.0.0 "${SCRIPTS}/03e-clair3.sh" sample1
+output_has clair3-mixed-basecall-env 'more than one basecaller model.*split the read groups'
+! clair3_ran || fail "Clair3 ran on read groups from two basecallers"
 
 # No basecaller anywhere, a fast basecaller, a model the image lacks, a
 # CLAIR3_MODEL the image lacks: each stops before Clair3 runs.
@@ -213,6 +226,22 @@ mkbam "${GENOME_DIR}/sample1/fastq/sample1.bam" $'@HD\tVN:1.6\n@RG\tID:run1\tPL:
 run_expect 0 longread-ubam env PLATFORM=ont INPUT="${GENOME_DIR}/sample1/fastq/sample1.bam" "${SCRIPTS}/02b-alignment-longread.sh" sample1
 docker_log_has 'minimap2 .*LB:sample1[^ ]*tDS:basecall_model=dna_r10\.4\.1_e8\.2_400bps_sup@v5\.2\.0 ' \
   "step 02b did not carry the unaligned BAM's basecaller model into the read group"
+# A BASECALL_MODEL that differs from the unaligned BAM's stops before minimap2.
+: > "$FAKE_DOCKER_LOG"
+run_expect 2 longread-ubam-other-basecaller env PLATFORM=ont INPUT="${GENOME_DIR}/sample1/fastq/sample1.bam" BASECALL_MODEL=dna_r10.4.1_e8.2_400bps_sup@v5.0.0 "${SCRIPTS}/02b-alignment-longread.sh" sample1
+output_has longread-ubam-other-basecaller 'BASECALL_MODEL does not fit the unaligned BAM'
+if grep -q 'minimap2' "$FAKE_DOCKER_LOG"; then fail "step 02b aligned with a BASECALL_MODEL that differs from the unaligned BAM's"; fi
+# Read groups from two basecallers stop before minimap2, unless CLAIR3_MODEL
+# forces step 03e's model; then the aligned BAM names no basecaller model.
+mkbam "${GENOME_DIR}/sample1/fastq/mixed.bam" $'@HD\tVN:1.6\n@RG\tID:a\tPL:ONT\tDS:basecall_model=dna_r10.4.1_e8.2_400bps_sup@v5.2.0\n@RG\tID:b\tPL:ONT\tDS:basecall_model=dna_r10.4.1_e8.2_400bps_hac@v4.1.0\n'
+: > "$FAKE_DOCKER_LOG"
+run_expect 2 longread-ubam-mixed env PLATFORM=ont INPUT="${GENOME_DIR}/sample1/fastq/mixed.bam" "${SCRIPTS}/02b-alignment-longread.sh" sample1
+output_has longread-ubam-mixed 'do not name one basecaller model'
+if grep -q 'minimap2' "$FAKE_DOCKER_LOG"; then fail "step 02b aligned read groups from two basecallers"; fi
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 longread-ubam-mixed-forced env PLATFORM=ont INPUT="${GENOME_DIR}/sample1/fastq/mixed.bam" CLAIR3_MODEL=/opt/models/r1041_e82_400bps_sup_v520 "${SCRIPTS}/02b-alignment-longread.sh" sample1
+if grep -q 'DS:basecall_model' "$FAKE_DOCKER_LOG"; then fail "step 02b wrote one basecaller model for read groups from two"; fi
+rm -f "${GENOME_DIR}/sample1/fastq/mixed.bam"
 # An INPUT with no .bam in its name that links to the unaligned BAM.
 ln -s sample1.bam "${GENOME_DIR}/sample1/fastq/reads-link"
 : > "$FAKE_DOCKER_LOG"

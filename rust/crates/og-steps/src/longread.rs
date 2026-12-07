@@ -6,8 +6,12 @@
 //! VCF, but every call is less accurate, and nothing in the output says so.
 //! So step 03e never assumes a basecaller: it reads the basecaller model
 //! from the BAM's `@RG` `DS` field (`basecall_model=...`, which Dorado writes
-//! and step 02b carries), or takes it from `BASECALL_MODEL`, maps it here to
-//! a model directory, and stops when no model matches or the image lacks it.
+//! and step 02b carries), or takes it from `BASECALL_MODEL` when the read
+//! groups name no model or the same one, maps it here to a model directory,
+//! and stops when no model matches or the image lacks it. A `BASECALL_MODEL`
+//! that differs from the model the read groups name, or a header that names
+//! several, stops too: the setting cannot change how the reads were
+//! basecalled.
 //! `CLAIR3_MODEL` still names a model directory outright.
 //!
 //! The verb runs inside the Clair3 image, so it checks the directory on the
@@ -24,9 +28,11 @@ use crate::paraphase::bam_header;
 
 const USAGE: &str = "usage: og longread clair3-model [--bam BAM] [--basecaller NAME] [--model DIR] [--models-dir DIR] [--basecaller-only]
   Prints the Clair3 model directory for an ONT sample. --model (CLAIR3_MODEL)
-  wins; else --basecaller (BASECALL_MODEL); else the basecall_model= of the
-  BAM's @RG DS fields. Exit 1 when no model fits or the directory is missing.
-  --basecaller-only prints the BAM's basecaller model (nothing when none).
+  wins; else --basecaller (BASECALL_MODEL), which must not differ from a
+  model the BAM's @RG DS fields name; else the basecall_model= of those
+  fields. Exit 1 when no model fits or the directory is missing.
+  --basecaller-only prints the BAM's basecaller model (nothing when none),
+  or --basecaller when it fits the BAM's.
 ";
 
 /// The Clair3 model directory name for a basecaller model name, or `None`
@@ -133,6 +139,26 @@ pub fn bam_basecaller(header: &str) -> Result<Option<String>, String> {
     }
 }
 
+/// Whether `BASECALL_MODEL` (`given`) fits the header's read groups. It
+/// fills in a header that names no model, or read groups that name `given`
+/// and none. A header that names another model, or several, is an error: a
+/// setting cannot change how the reads were basecalled, and one Clair3
+/// model cannot fit reads from several basecallers.
+pub fn fits_header(header: &str, given: &str) -> Result<(), String> {
+    let (found, _) = basecallers(header);
+    match found.as_slice() {
+        [] => Ok(()),
+        [one] if one == given => Ok(()),
+        [one] => Err(format!(
+            "the read groups name the basecaller model {one}, but BASECALL_MODEL is {given}. A setting cannot change how the reads were basecalled: unset BASECALL_MODEL to use {one}"
+        )),
+        many => Err(format!(
+            "the read groups name more than one basecaller model ({}), so BASECALL_MODEL ({given}) cannot stand for them all. Basecall the reads again with one model, or split the read groups and call each with its own model",
+            many.join(", ")
+        )),
+    }
+}
+
 /// The directories under `dir`, sorted; empty when it cannot be read.
 fn models_in(dir: &str) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -224,9 +250,22 @@ fn run(o: &Opts) -> Result<Option<String>, String> {
             None => Ok(None),
         }
     };
+    let given = o.basecaller.as_deref().filter(|b| !b.is_empty());
+    // BASECALL_MODEL only fills in what the header does not say.
+    let fits = |b: &str| -> Result<(), String> {
+        match &o.bam {
+            Some(path) => fits_header(&bam_header(path).map_err(|e| e.0)?, b)
+                .map_err(|e| format!("{bam}: {e}")),
+            None => Ok(()),
+        }
+    };
     if o.basecaller_only {
         if o.bam.is_none() {
             return Err("--basecaller-only needs --bam".to_owned());
+        }
+        if let Some(b) = given {
+            fits(b)?;
+            return Ok(Some(b.to_owned()));
         }
         return from_bam();
     }
@@ -242,9 +281,13 @@ fn run(o: &Opts) -> Result<Option<String>, String> {
     let (path, why) = if let Some(model) = o.model.as_deref().filter(|m| !m.is_empty()) {
         (model.to_owned(), "set by CLAIR3_MODEL".to_owned())
     } else {
-        let (basecaller, source) = if let Some(b) =
-            o.basecaller.as_deref().filter(|b| !b.is_empty())
-        {
+        let (basecaller, source) = if let Some(b) = given {
+            fits(b).map_err(|e| {
+                format!(
+                    "{e}. CLAIR3_MODEL forces one model directory for every read; {}.",
+                    available()
+                )
+            })?;
             (b.to_owned(), "BASECALL_MODEL")
         } else {
             match from_bam() {
@@ -257,7 +300,7 @@ fn run(o: &Opts) -> Result<Option<String>, String> {
                 }
                 Err(e) => {
                     return Err(format!(
-                        "{e}. Set CLAIR3_MODEL to the model directory to use, or BASECALL_MODEL; {}.",
+                        "{e}. Basecall the reads again with one model, or split the read groups and call each with its own model. BASECALL_MODEL can name the model only of read groups that name none; CLAIR3_MODEL forces one model directory for every read; {}.",
                         available()
                     ));
                 }
@@ -454,12 +497,64 @@ mod tests {
         assert_eq!(code, 0);
         assert_eq!(out, format!("{models}/r1041_e82_400bps_sup_v500\n"));
 
-        // BASECALL_MODEL wins over the BAM, and a missing directory stops.
-        let (code, out, err) = cli(&[
+        // BASECALL_MODEL cannot overrule the model the BAM names: it stops,
+        // in both modes, and names both models.
+        let hac = "dna_r10.4.1_e8.2_400bps_hac@v4.1.0";
+        let (code, out, err) = cli(&["--bam", &with, "--basecaller", hac, "--models-dir", &models]);
+        assert_eq!((code, out.as_str()), (1, ""));
+        assert!(
+            err.contains("name the basecaller model dna_r10.4.1_e8.2_400bps_sup@v5.0.0")
+                && err.contains(&format!("BASECALL_MODEL is {hac}"))
+                && err.contains("CLAIR3_MODEL forces one model directory"),
+            "{err}"
+        );
+        let (code, out, _) = cli(&["--bam", &with, "--basecaller", hac, "--basecaller-only"]);
+        assert_eq!((code, out.as_str()), (1, ""));
+        // The same model as the BAM's is fine.
+        let (code, out, _) = cli(&[
             "--bam",
             &with,
             "--basecaller",
-            "dna_r10.4.1_e8.2_400bps_hac@v4.1.0",
+            "dna_r10.4.1_e8.2_400bps_sup@v5.0.0",
+            "--basecaller-only",
+        ]);
+        assert_eq!(
+            (code, out.as_str()),
+            (0, "dna_r10.4.1_e8.2_400bps_sup@v5.0.0\n")
+        );
+
+        // Read groups from two basecallers: BASECALL_MODEL cannot stand
+        // for them, even when it names one of them.
+        let mixed = bam(
+            &d,
+            "mixed.bam",
+            "@RG\tID:a\tDS:basecall_model=dna_r10.4.1_e8.2_400bps_sup@v5.0.0\n@RG\tID:b\tDS:basecall_model=dna_r10.4.1_e8.2_400bps_hac@v4.1.0\n",
+        );
+        for b in [hac, "dna_r10.4.1_e8.2_400bps_sup@v5.0.0"] {
+            let (code, out, err) =
+                cli(&["--bam", &mixed, "--basecaller", b, "--models-dir", &models]);
+            assert_eq!((code, out.as_str()), (1, ""), "{b}");
+            assert!(
+                err.contains("more than one basecaller model")
+                    && err.contains("split the read groups"),
+                "{err}"
+            );
+        }
+        let (code, _, err) = cli(&["--bam", &mixed, "--models-dir", &models]);
+        assert_eq!(code, 1);
+        assert!(
+            err.contains("Basecall the reads again with one model"),
+            "{err}"
+        );
+
+        // A BAM that names no model takes BASECALL_MODEL, and a missing
+        // directory stops.
+        let unnamed = bam(&d, "unnamed.bam", "@RG\tID:a\tPL:ONT\n");
+        let (code, out, err) = cli(&[
+            "--bam",
+            &unnamed,
+            "--basecaller",
+            hac,
             "--models-dir",
             &models,
         ]);
