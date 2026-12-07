@@ -76,9 +76,10 @@ names() {
 
 # tree_hash: exit 3 when this is not a git checkout, 1 when git fails.
 rust_tree_hash() {
-  local idx rc=0
+  local idx st rc=0
   git -C "$ROOT" rev-parse --verify -q HEAD:rust > /dev/null 2>&1 || return 3
-  if [ -z "$(git -C "$ROOT" status --porcelain --untracked-files=all -- rust 2> /dev/null)" ]; then
+  st=$(git -C "$ROOT" status --porcelain --untracked-files=all -- rust 2> /dev/null) || return 1
+  if [ -z "$st" ]; then
     git -C "$ROOT" rev-parse HEAD:rust
     return
   fi

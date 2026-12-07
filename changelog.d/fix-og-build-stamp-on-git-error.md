@@ -1,0 +1,1 @@
+- `rust/og.sh` now stops with an error when `git status` fails while it computes the source hash of `rust/`. Before, it took the failure for a clean tree and used the committed hash, so `og.sh check` could pass a binary built before an uncommitted edit.
