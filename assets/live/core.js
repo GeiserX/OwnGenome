@@ -320,7 +320,8 @@
     add(box, el('p', { 'class': 'lede' }, rec.unread ? UNREAD_TEXT : CLOSED_TEXT));
     add(box, el('p', {}, rec.acts ? n + (n === 1 ? ' result' : ' results') + ' to act on' : 'The results cannot be read yet. Reload to try again.'));
     function row(a, open) {
-      var art = el('article', { id: prefix + 'f-' + a.handle, 'data-finding': a.handle, 'class': 'finding' });
+      // An opened record can take the focus (renderGate moves it there), the same on every draw.
+      var art = el('article', { id: prefix + 'f-' + a.handle, 'data-finding': a.handle, 'class': 'finding', tabindex: open ? '-1' : null });
       if (open) { add(art, actRecord(a.finding)); }
       var b = el('button', { type: 'button', 'class': 'btn', 'data-opening': a.handle }, open ? 'Close it again' : 'Show the result');
       b.addEventListener('click', function () { if (!prefix) { opening = open ? null : a.id; } toggle(rec, a.id, open, changed, !prefix); });
@@ -388,7 +389,7 @@
     var mine = opening && projection(current).opened.filter(function (a) { return a.id === opening; })[0];
     opening = null;
     var card = mine && document.getElementById('f-' + mine.handle);
-    if (card) { card.setAttribute('tabindex', '-1'); card.focus({ preventScroll: true }); card.scrollIntoView({ block: 'nearest' }); }
+    if (card) { card.focus({ preventScroll: true }); card.scrollIntoView({ block: 'nearest' }); }
     root.setAttribute('data-pgp-status', current.unread && livePerson ? 'offline' : 'ready');
     root.setAttribute('data-pgp-gated', 'true');
   }
