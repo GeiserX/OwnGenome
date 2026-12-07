@@ -72,7 +72,7 @@ fn prs_shows_admixture_caveat_between_two_groups() {
     );
     let txt = text::report(&s).expect("text report");
     let page = html::report(&s).expect("HTML report");
-    let caveat = "the genetic ancestry sits between EUR and AMR, and the percentile ranks it among EUR samples only";
+    let caveat = "the ancestry classifier gave both EUR and AMR a probability of 0.2 or more, which can mean the genetic ancestry lies between them or that no reference group matches it well, and the percentile ranks it among EUR samples only";
     assert!(txt.contains(caveat), "{txt}");
     assert!(page.contains(caveat), "{page}");
 }
