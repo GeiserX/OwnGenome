@@ -793,3 +793,54 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# Intentional summary-collect and report-render expectations after the cDNA hold on the carrier and ACMG cards.
+summary-collect	cb-full	cb-full.json	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+summary-collect	cb-quoted-smn	cb-quoted-smn.json	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+summary-collect	cb-quoted-interval	cb-quoted-interval.json	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+summary-collect	cb-quoted-dosage	cb-quoted-dosage.json	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+summary-collect	cb-unicode-contig	cb-unicode-contig.json	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+summary-collect	all	all.json	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+summary-collect	all-history	all-history.json	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	cb-full	cb-full.html	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	cb-full	cb-full.txt	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	cb-quoted-smn	cb-quoted-smn.html	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	cb-quoted-smn	cb-quoted-smn.txt	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	cb-quoted-interval	cb-quoted-interval.html	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	cb-quoted-interval	cb-quoted-interval.txt	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	cb-quoted-dosage	cb-quoted-dosage.html	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	cb-quoted-dosage	cb-quoted-dosage.txt	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	cb-unicode-contig	cb-unicode-contig.html	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	cb-unicode-contig	cb-unicode-contig.txt	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	all	all.txt	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	all-history	all-history.txt	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	m-couple	m-couple.html	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	m-couple	m-couple.txt	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	m-couple-empty	m-couple-empty.html	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	m-couple-empty	m-couple-empty.txt	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	m-clinical-stale	m-clinical-stale.html	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	m-clinical-stale	m-clinical-stale.txt	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	m-clinical-failed	m-clinical-failed.html	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	m-clinical-failed	m-clinical-failed.txt	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	m-clinical-unreadable	m-clinical-unreadable.html	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	m-clinical-unreadable	m-clinical-unreadable.txt	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	m-clinvar-many	m-clinvar-many.html	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	m-clinvar-many	m-clinvar-many.txt	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	m-clinvar-none	m-clinvar-none.html	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	m-clinvar-none	m-clinvar-none.txt	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	m-clinvar-freq-note	m-clinvar-freq-note.html	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	m-clinvar-freq-note	m-clinvar-freq-note.txt	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	m-cpsr-noown	m-cpsr-noown.html	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	m-cpsr-noown	m-cpsr-noown.txt	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	m-cpsr-none	m-cpsr-none.html	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	m-cpsr-none	m-cpsr-none.txt	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	m-slivar-phase	m-slivar-phase.html	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	m-slivar-phase	m-slivar-phase.txt	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	m-slivar-unphased	m-slivar-unphased.html	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	m-slivar-unphased	m-slivar-unphased.txt	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	m-sf-notes	m-sf-notes.html	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	m-sf-notes	m-sf-notes.txt	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	m-clinical-escape	m-clinical-escape.html	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	m-clinical-escape	m-clinical-escape.txt	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	m-since-clinical	m-since-clinical.html	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact
+report-render	m-since-clinical	m-since-clinical.txt	a ClinVar hit that step 06's cDNA read check flagged is held for review on the carrier and ACMG cards, with the check's read counts, as a possible artefact

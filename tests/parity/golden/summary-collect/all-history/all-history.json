@@ -1,7 +1,7 @@
 {
  "schema_version": 2,
  "sample": "S",
- "generated_utc": "2026-11-30 23:29 UTC",
+ "generated_utc": "2026-12-07 23:45 UTC",
  "run": {
   "status_file": true,
   "started_utc": "2020-01-01 00:00 UTC",
@@ -12831,17 +12831,12 @@
       "stars": 2,
       "gq": 50,
       "dp": 30,
-      "low_confidence": false,
+      "low_confidence": true,
+      "call_evidence": "The cDNA read check flagged this allele as a possible artefact: 6 of the 12 reads that carry it are clipped at an exon edge, and 0 of the 10 reference reads are (a flag needs at least 2 reads with the allele, at least half of them clipped, and at most 20% of the reference reads clipped), as spliced cDNA or a transgene gives. Confirm with clinical testing",
       "inheritance": "AR",
       "condition": "MUTYH-related polyposis",
       "genotype": "unknown",
-      "zygosity": "unknown",
-      "interpretation": "result unclear; confirm with clinical testing",
-      "clinical_assessment": {
-       "version": 4,
-       "outcome": "unclear",
-       "witness": []
-      }
+      "zygosity": "unknown"
      },
      {
       "gene": "HFE",
@@ -13069,16 +13064,11 @@
       "variant": "chr1:45331556 C>T",
       "significance": "Pathogenic",
       "stars": 2,
-      "low_confidence": false,
+      "low_confidence": true,
+      "call_evidence": "The cDNA read check flagged this allele as a possible artefact: 6 of the 12 reads that carry it are clipped at an exon edge, and 0 of the 10 reference reads are (a flag needs at least 2 reads with the allele, at least half of them clipped, and at most 20% of the reference reads clipped), as spliced cDNA or a transgene gives. Confirm with clinical testing",
       "genotype": "unknown",
-      "interpretation": "result unclear; confirm with clinical testing",
-      "clinical_assessment": {
-       "version": 4,
-       "outcome": "unclear",
-       "witness": []
-      },
       "source": "ClinVar",
-      "reason": "result unclear; confirm with clinical testing"
+      "reason": "The cDNA read check flagged this allele as a possible artefact: 6 of the 12 reads that carry it are clipped at an exon edge, and 0 of the 10 reference reads are (a flag needs at least 2 reads with the allele, at least half of them clipped, and at most 20% of the reference reads clipped), as spliced cDNA or a transgene gives. Confirm with clinical testing"
      },
      {
       "gene": "HFE",
@@ -15711,16 +15701,11 @@
        "variant": "chr1:45331556 C>T",
        "significance": "Pathogenic",
        "stars": 2,
-       "low_confidence": false,
+       "low_confidence": true,
+       "call_evidence": "The cDNA read check flagged this allele as a possible artefact: 6 of the 12 reads that carry it are clipped at an exon edge, and 0 of the 10 reference reads are (a flag needs at least 2 reads with the allele, at least half of them clipped, and at most 20% of the reference reads clipped), as spliced cDNA or a transgene gives. Confirm with clinical testing",
        "genotype": "unknown",
-       "interpretation": "result unclear; confirm with clinical testing",
-       "clinical_assessment": {
-        "version": 4,
-        "outcome": "unclear",
-        "witness": []
-       },
        "source": "ClinVar",
-       "reason": "result unclear; confirm with clinical testing"
+       "reason": "The cDNA read check flagged this allele as a possible artefact: 6 of the 12 reads that carry it are clipped at an exon edge, and 0 of the 10 reference reads are (a flag needs at least 2 reads with the allele, at least half of them clipped, and at most 20% of the reference reads clipped), as spliced cDNA or a transgene gives. Confirm with clinical testing"
       },
       {
        "gene": "HFE",

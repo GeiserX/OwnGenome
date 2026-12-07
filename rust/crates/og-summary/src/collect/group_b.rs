@@ -1072,6 +1072,17 @@ mod tests {
                 row("chr17", 43_094_464, "flagged", flag),
             ),
         );
+        // The clinical filter's VEP record of the same BRCA1 allele: a sound,
+        // rare stop gain with nothing of its own to hold it.
+        dir.put(
+            "clinical/S_clinical.vcf.gz",
+            "##fileformat=VCFv4.2\n\
+             ##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Consequence annotations from \
+             Ensembl VEP. Format: Allele|Consequence|IMPACT|SYMBOL|Feature|CANONICAL|MANE_SELECT|MAX_AF\">\n\
+             #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+             chr17\t43094464\t.\tG\tA\t50\tPASS\tCSQ=A|stop_gained|HIGH|BRCA1|ENST1|YES|NM_1|0.0001\t\
+             GT:GQ:DP:AD\t0/1:60:40:20,20\n",
+        );
         let summary = collect(&input).unwrap();
         let data = |key: &str| {
             let section = summary.sections.iter().find(|s| s.spec.key == key).unwrap();
@@ -1107,16 +1118,31 @@ mod tests {
             .iter()
             .find(|r| r["gene"] == Value::Str("BRCA1".into()))
             .unwrap_or_else(|| panic!("{acmg:?}"));
+        // The hold gives the check's read counts.
+        let counts = "18 of the 20 reads that carry it are clipped at an exon edge, and 0 of \
+                      the 20 reference reads are";
         assert!(
-            matches!(&brca1["reason"], Value::Str(r) if r.contains("cDNA")),
+            matches!(&brca1["reason"], Value::Str(r) if r.contains(counts)),
             "{brca1:?}"
+        );
+        // The VEP HIGH-impact record of the flagged allele is held too, never
+        // counted as a rare HIGH-impact call.
+        assert!(
+            !genes(&list(&acmg, "high_impact")).contains(&"BRCA1".to_owned()),
+            "{acmg:?}"
+        );
+        assert!(
+            held.iter().any(|r| r["gene"] == Value::Str("BRCA1".into())
+                && matches!(&r["call_evidence"], Value::Str(e) if e.contains(counts))
+                && r.get("consequence") == Some(&Value::Str("stop_gained".into()))),
+            "{acmg:?}"
         );
         let carrier = data("carrier");
         assert!(
             !genes(&list(&carrier, "carriers")).contains(&"CFTR".to_owned()),
             "{carrier:?}"
         );
-        assert!(format!("{carrier:?}").contains("cDNA"), "{carrier:?}");
+        assert!(format!("{carrier:?}").contains(counts), "{carrier:?}");
         // The ClinVar section keeps its own join of the same table.
         let clinvar = data("clinvar");
         let Value::Object(m) = &clinvar else {
