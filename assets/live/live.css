@@ -621,6 +621,8 @@ ul.rel-pairs .chip { white-space: normal; }
 .colophon-in { max-width: 1320px; margin: 0 auto; padding: 26px 40px 40px; display: flex; gap: 40px; flex-wrap: wrap; font-size: 12.5px; color: var(--ink-3); }
 .colophon-in .wordmark { font-size: 17px; color: var(--ink-2); }
 .colophon-in .right { margin-left: auto; }
+.colophon-in .support { color: var(--ink-3); text-decoration: underline; text-decoration-color: var(--hair); text-underline-offset: 3px; }
+.colophon-in .support:hover, .colophon-in .support:focus-visible { color: var(--ink-2); }
 
 /* --- login --- */
 body.login main { display: flex; justify-content: center; padding-top: 12vh; }

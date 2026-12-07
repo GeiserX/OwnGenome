@@ -109,13 +109,13 @@ Your genome data is sensitive personal information. This pipeline runs locally a
 
 ## Support this project
 
-**Disclosure.** The three links in the list below are affiliate links: if you buy or sign up through them, the maintainer earns a commission at no extra cost to you.
+**Disclosure.** The three links in this list are affiliate links: if you buy or sign up through them, the maintainer earns a commission at no extra cost to you.
 
-- [Dante Labs](https://dantelabs.com?via=owngenome): 30X whole genome sequencing. The code `OWNGENOME` takes 10% off your first order.
+- [Dante Labs](https://dantelabs.com?via=owngenome): 30X whole genome sequencing (WGS) kits, the input OwnGenome reads. The code `OWNGENOME` or `SERGIO` takes 10% off your first order.
 - [Hostinger VPS](https://www.hostinger.com/vps-hosting?REFERRALCODE=ZETQINFOOMAB): 20% off your first plan.
 - [Railway](https://railway.com?referralCode=QfZlHJ): $20 of starter credit.
 
-[CashPilot](https://github.com/GeiserX/CashPilot) is a self-hosted dashboard that runs passive-income apps on hardware you already have. What it earns depends on your country, ISP and hardware. Its sign-up links are referral links that also support these projects.
+[CashPilot](https://github.com/GeiserX/CashPilot) is a self-hosted dashboard that runs passive-income apps on hardware you already have. What it earns depends on your country, ISP and hardware. Its sign-up links are referral links that also support these projects. Every offer is on [geiserx.github.io/referrals](https://geiserx.github.io/referrals/).
 
 A star on GitHub helps other people find the project. You can also back the work on [GitHub Sponsors](https://github.com/sponsors/geiserx), [Patreon](https://www.patreon.com/geiser) or [Buy Me a Coffee](https://www.buymeacoffee.com/geiser).
 

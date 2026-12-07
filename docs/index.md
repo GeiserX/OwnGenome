@@ -137,6 +137,10 @@ graph LR
 - A security problem: follow the [security policy](https://github.com/GeiserX/OwnGenome/blob/main/SECURITY.md), never a public issue.
 - What is planned: the [roadmap on GitHub](https://github.com/GeiserX/OwnGenome/blob/main/ROADMAP.md). Sending a fix or a new step: [CONTRIBUTING.md](https://github.com/GeiserX/OwnGenome/blob/main/CONTRIBUTING.md).
 
+## Support this project
+
+OwnGenome is free. [Support this project](support.md) lists the ways to help: a star, direct sponsorship, and affiliate links to a sequencing vendor (10% off a 30X WGS kit) and to hosting.
+
 ## License
 
 OwnGenome is released under the [GPL-3.0-or-later](https://github.com/GeiserX/OwnGenome/blob/main/LICENSE) license. It is for educational and research use; it is not a medical device.
