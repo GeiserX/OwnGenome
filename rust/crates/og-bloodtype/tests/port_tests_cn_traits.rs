@@ -831,15 +831,30 @@ fn s06_the_vcf() {
         )],
         &d2,
     );
+    // C (KEL c.578C>G) is the first ALT, K the second: the C copy is not
+    // k's allele, so k is not determined rather than k+.
     c.eq(
-        "a multi-allelic record: the second ALT is K",
-        multi.ph("Kell").split(' ').next().unwrap_or(""),
-        "K+k+",
+        "a multi-allelic record: the other ALT copy leaves K/k not determined",
+        multi
+            .ph("Kell")
+            .split(' ')
+            .take(3)
+            .collect::<Vec<_>>()
+            .join(" "),
+        "K/k not determined".to_owned(),
     );
     c.eq(
         "another allele at the site lowers the confidence",
         multi.cf("Kell").as_str(),
         "low",
+    );
+    let note = multi.note("Kell");
+    c.eq(
+        "the note names the K copy and the other allele",
+        (note.contains(
+            "KEL c.578C>T: K x1 and another allele at this position (G>C,A, genotype 1/2), so k is not determined",
+        ), note.as_str()),
+        (true, note.as_str()),
     );
     let mism = run(
         &[vcf_with(

@@ -1018,3 +1018,66 @@ fn a_weak_subgroup_call_is_named_and_h_deficiency_is_reported_without_abo_marker
         ["H-deficient (Bombay subtype not determined)", "."]
     );
 }
+
+/// A called copy of an ALT that is not the marker's (KEL c.578C>G, Kmod) is
+/// neither k's reference allele nor K's: K/k is not determined, never a k
+/// made up from the copies the marker ALT left. Whole and split records,
+/// through both readers; 0/1 and 1/1 of the marker ALT stay called.
+#[test]
+fn another_alt_at_a_two_antigen_marker_is_not_a_reference_copy() {
+    let m = &read_markers(&markers()).unwrap()["KEL_578"];
+    let (chrom, pos, r) = (m.chrom.as_str(), m.pos, m.ref_.as_str());
+    assert_eq!((r, m.alt.as_str()), ("G", "A"));
+    let with = |kel: Vec<String>| -> Vec<String> {
+        let mut recs: Vec<String> = reference_records()
+            .into_iter()
+            .filter(|l| !l.starts_with(&format!("{chrom}\t{pos}\t")))
+            .collect();
+        recs.extend(kel);
+        recs.sort_by_key(|l| {
+            let c: Vec<&str> = l.split('\t').collect();
+            (c[0].to_owned(), c[1].parse::<i64>().unwrap())
+        });
+        recs
+    };
+    let kell = |name: &str, kel: Vec<String>| -> (String, String) {
+        let d = dir(name);
+        let (table, _) = report_both_ways(&d, &with(kel));
+        let row: Vec<String> = table
+            .lines()
+            .find(|l| l.starts_with("Kell\t"))
+            .unwrap()
+            .split('\t')
+            .map(str::to_owned)
+            .collect();
+        (row[1].clone(), row[4].clone())
+    };
+    for (name, kel) in [
+        ("kel-0-2", vec![line(chrom, pos, r, "A,C", "PASS", "0/2")]),
+        ("kel-1-2", vec![line(chrom, pos, r, "C,A", "PASS", "1/2")]),
+        ("kel-2-2", vec![line(chrom, pos, r, "A,C", "PASS", "2/2")]),
+        (
+            "kel-split",
+            vec![
+                line(chrom, pos, r, "A", "PASS", "0/1"),
+                line(chrom, pos, r, "C", "PASS", "0/1"),
+            ],
+        ),
+    ] {
+        let (pheno, note) = kell(name, kel);
+        assert!(pheno.starts_with("K/k not determined"), "{name}: {pheno}");
+        assert!(!pheno.contains("k+"), "{name}: {pheno}");
+        assert!(note.contains("so k is not determined"), "{name}: {note}");
+    }
+    // Controls: the marker ALT alone is read as before.
+    let (pheno, _) = kell("kel-0-1", vec![line(chrom, pos, r, "A", "PASS", "0/1")]);
+    assert!(pheno.starts_with("K+k+"), "{pheno}");
+    let (pheno, _) = kell("kel-1-1", vec![line(chrom, pos, r, "A", "PASS", "1/1")]);
+    assert!(pheno.starts_with("K+k-"), "{pheno}");
+    // A listed but uncalled other ALT changes nothing.
+    let (pheno, _) = kell(
+        "kel-listed",
+        vec![line(chrom, pos, r, "C,A", "PASS", "0/2")],
+    );
+    assert!(pheno.starts_with("K+k+"), "{pheno}");
+}

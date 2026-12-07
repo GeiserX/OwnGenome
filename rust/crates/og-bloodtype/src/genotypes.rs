@@ -100,6 +100,10 @@ pub struct Site {
     pub weak: String,
     /// The phase of the call, when the VCF gives one.
     pub phase: Option<Phase>,
+    /// Called copies of an allele that is neither the REF nor one of the
+    /// marker's ALTs (another ALT at the position). Such a copy is not the
+    /// reference allele, so it never counts as the reference antigen.
+    pub stray: i64,
 }
 
 impl Site {
@@ -112,6 +116,7 @@ impl Site {
             note: String::new(),
             weak: String::new(),
             phase: None,
+            stray: 0,
         }
     }
 }
@@ -203,6 +208,8 @@ struct Reading {
     note: String,
     /// Called marker ALTs and their dosages, independent of VCF allele indices.
     alts: BTreeMap<String, i64>,
+    /// Called ALTs that are not the marker's, and their dosages.
+    strays: BTreeMap<String, i64>,
     /// Why the call is weak, empty when it is not.
     weak: String,
     phase: Option<Phase>,
@@ -216,6 +223,7 @@ impl Reading {
             n: None,
             note,
             alts: BTreeMap::new(),
+            strays: BTreeMap::new(),
             weak: String::new(),
             phase: None,
         }
@@ -289,6 +297,8 @@ struct Evidence {
     span: Option<String>,
     /// One dosage per called marker ALT, bounded by the marker's ALT list.
     alts: BTreeMap<String, i64>,
+    /// One dosage per called ALT that is not the marker's.
+    strays: BTreeMap<String, i64>,
     /// Different calls of one ALT disagree about its dosage.
     incompatible: bool,
     /// Repeated ALT readings do not agree on phase.
@@ -308,6 +318,19 @@ impl Evidence {
                 Some(_) => {}
                 None => {
                     self.alts.insert(alt.clone(), copies);
+                }
+            }
+        }
+        // Another ALT called in any record (a split multi-allelic record
+        // too) takes its copies from the reference, whichever record wins.
+        if r.status == Status::Called {
+            for (alt, &copies) in &r.strays {
+                match self.strays.get(alt) {
+                    Some(&previous) if previous != copies => self.incompatible = true,
+                    Some(_) => {}
+                    None => {
+                        self.strays.insert(alt.clone(), copies);
+                    }
                 }
             }
         }
@@ -343,13 +366,19 @@ impl Evidence {
             site.note = note;
         } else if let Some(b) = self.best {
             let copies: i64 = self.alts.values().sum();
-            if self.incompatible || copies > 2 {
+            let strays: i64 = self.strays.values().sum();
+            if self.incompatible || copies + strays > 2 {
                 site.status = Status::NoCall;
                 site.n = None;
                 site.note = "incompatible ALT dosages at this position".to_owned();
                 return;
             }
             site.status = b.status;
+            site.stray = if b.status == Status::Called {
+                strays
+            } else {
+                0
+            };
             site.n = if b.weight == Weight::Alt {
                 Some(copies)
             } else {
@@ -418,6 +447,7 @@ fn read_block(alleles: &[&str], quality: &Quality, filt: &str) -> Reading {
         n: Some(0),
         note: String::new(),
         alts: BTreeMap::new(),
+        strays: BTreeMap::new(),
         weak: quality.weak(),
         phase: None,
     }
@@ -606,10 +636,18 @@ fn read_record(
             }
         }
     }
-    let note = if alleles
-        .iter()
-        .any(|a| *a != "0" && !idx.iter().any(|i| i == a))
-    {
+    let mut strays = BTreeMap::new();
+    for a in alleles {
+        if *a != "0" && !idx.iter().any(|i| i == a) {
+            let alt = a
+                .parse::<usize>()
+                .ok()
+                .and_then(|k| alts.get(k.wrapping_sub(1)))
+                .map_or_else(|| format!("allele {a}"), |x| (*x).to_owned());
+            *strays.entry(alt).or_default() += 1;
+        }
+    }
+    let note = if !strays.is_empty() {
         format!(
             "another allele at this position ({rf}>{}, genotype {joined})",
             alts.join(",")
@@ -631,6 +669,7 @@ fn read_record(
         n: Some(n),
         note,
         alts: called_alts,
+        strays,
         weak: quality.weak(),
         phase,
     })
@@ -875,10 +914,48 @@ mod tests {
         let mut s = site("G", "A");
         genotype(&mut s, "G", &["C", "A"], "PASS", &["1", "2"]);
         assert_eq!((s.status, s.n), (Status::Called, Some(1)));
+        // The C copy is not the reference: it is kept apart, not left to it.
+        assert_eq!(s.stray, 1);
         assert_eq!(
             s.note,
             "another allele at this position (G>C,A, genotype 1/2)"
         );
+    }
+
+    #[test]
+    fn other_alt_copies_are_counted_apart_from_the_reference() {
+        for (alts, gt, n, stray) in [
+            (&["C"][..], &["1", "1"][..], 0, 2),
+            (&["C"][..], &["0", "1"][..], 0, 1),
+            (&["A", "C"][..], &["0", "2"][..], 0, 1),
+            (&["A", "C"][..], &["0", "1"][..], 1, 0),
+            (&["A"][..], &["0", "0"][..], 0, 0),
+        ] {
+            let mut s = site("G", "A");
+            genotype(&mut s, "G", alts, "PASS", gt);
+            assert_eq!((s.n, s.stray), (Some(n), stray), "{alts:?} {gt:?}");
+        }
+        // Split records: the C record loses to the A record, but its copy
+        // still is not the reference.
+        let mut s = site("G", "A");
+        records(
+            &mut s,
+            &[
+                ("G", &["A"], "PASS", &["0", "1"]),
+                ("G", &["C"], "PASS", &["0", "1"]),
+            ],
+        );
+        assert_eq!((s.status, s.n, s.stray), (Status::Called, Some(1), 1));
+        // Three copies at one position do not fit: no call.
+        let mut s = site("G", "A");
+        records(
+            &mut s,
+            &[
+                ("G", &["A"], "PASS", &["1", "1"]),
+                ("G", &["C"], "PASS", &["0", "1"]),
+            ],
+        );
+        assert_eq!((s.status, s.n), (Status::NoCall, None));
     }
 
     #[test]

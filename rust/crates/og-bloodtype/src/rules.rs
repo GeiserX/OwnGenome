@@ -326,6 +326,9 @@ fn sign(present: bool) -> &'static str {
 }
 
 fn status_part(s: &Site) -> String {
+    if s.stray > 0 && s.n.is_some() && !s.row.is_null() {
+        return stray_part(s);
+    }
     let base = format!("{}: {}", s.row.hgvs, s.status.as_str());
     if s.note.is_empty() {
         base
@@ -336,6 +339,19 @@ fn status_part(s: &Site) -> String {
 
 fn is_stray(s: &Site) -> bool {
     s.note.starts_with("another allele")
+}
+
+/// Why a two-allele site with a copy of another ALT is not determined: the
+/// marker ALT copies it saw, and the other allele.
+fn stray_part(s: &Site) -> String {
+    format!(
+        "{}: {} x{} and {}, so {} is not determined",
+        s.row.hgvs,
+        s.row.alt_means,
+        s.n.unwrap_or(0),
+        s.note,
+        s.row.ref_means
+    )
 }
 
 /// Confidence from the sites a call used: low for a caveat, a stray
@@ -399,6 +415,9 @@ fn pair_part(name: &str, s: &Site, left: Option<&Left>) -> Option<(String, Strin
     let own;
     let left = match (left, s.n) {
         (Some(l), _) => l,
+        // A copy of another ALT is neither antigen of the pair as the table
+        // reads it: the reference antigen is not determined.
+        (None, Some(_)) if s.stray > 0 => return None,
         (None, Some(n)) => {
             own = site_left(s, n);
             &own
@@ -589,7 +608,9 @@ fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
     // the other.
     let mut left: Vec<(&str, Left)> = Vec::new();
     for &name in names {
-        if let Some(n) = sites[name].n {
+        if let Some(n) = sites[name].n
+            && sites[name].stray == 0
+        {
             left.push((name, site_left(&sites[name], n)));
         }
     }
@@ -759,7 +780,12 @@ fn site<'a>(sites: &'a Genotyped, name: &str) -> &'a Site {
 
 fn system_hna1(sites: &Genotyped) -> Row {
     let mut used: Vec<&Site> = HNA1_SITES.iter().map(|n| site(sites, n)).collect();
-    let missing: Vec<&Site> = used.iter().copied().filter(|s| s.n.is_none()).collect();
+    // A copy of another ALT is neither HNA-1a's nor HNA-1b's allele.
+    let missing: Vec<&Site> = used
+        .iter()
+        .copied()
+        .filter(|s| s.n.is_none() || s.stray > 0)
+        .collect();
     if !missing.is_empty() {
         return unknown("HNA-1", &missing, "");
     }
@@ -1001,6 +1027,14 @@ fn system_duffy(sites: &Genotyped) -> Row {
     let missing: Vec<&Site> = [s125, sg].into_iter().filter(|s| s.n.is_none()).collect();
     if !missing.is_empty() {
         return unknown("Duffy", &missing, "");
+    }
+    // A copy of another ALT is neither allele the rule reads at the site.
+    let stray: Vec<&Site> = [s125, sg, s265]
+        .into_iter()
+        .filter(|s| s.stray > 0)
+        .collect();
+    if !stray.is_empty() {
+        return unknown("Duffy", &stray, "");
     }
     let sites = [s125, sg, s265];
     let mut predictions = Vec::new();
@@ -1604,6 +1638,7 @@ mod tests {
                     note: String::new(),
                     weak: String::new(),
                     phase: None,
+                    stray: 0,
                 },
             );
         }
