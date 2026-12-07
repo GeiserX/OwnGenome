@@ -1,4 +1,4 @@
-//! `og pgx refblock-fill [--min-gq 20] POSITIONS GVCF < expanded.vcf`:
+//! `og pgx refblock-fill [--min-gq 20] [--primary VCF] POSITIONS GVCF < expanded.vcf`:
 //! PharmCAT's multi-base positions called 0/0 from the gVCF's reference
 //! blocks (replaces `bin/pgx_refblock_fill.py`).
 //!
@@ -22,6 +22,15 @@
 //! overlapping reference call, including one written by block expansion.
 //! `--input-kind vcf` filters an ordinary VCF without synthesizing calls.
 //!
+//! `--primary VCF` (gVCF input only) reads the VCF the gVCF is the companion
+//! of, at PharmCAT's positions. A gVCF call there whose alleles match the
+//! VCF's passing call takes the VCF's phased GT and its PS, so a phased VCF
+//! keeps its phase when the gVCF beside it is unphased (PharmCAT reads PS
+//! since 3.0: two TPMT variants on one copy are *1/*3A, on both copies
+//! *3B/*3C). Where the two files call different alleles, or the VCF calls
+//! a variant over a reference block, the position is left out, so PharmCAT
+//! reads it as missing, and stderr names it.
+//!
 //! Fixes against the Python, each with a golden in `tests/parity`:
 //! - when the expanded stream had a record at a filled position that was
 //!   not a one-base reference block, the Python wrote that record and then
@@ -44,8 +53,8 @@ use crate::args::{self, ArgError, Spec};
 
 const SPEC: Spec = Spec {
     prog: "og pgx refblock-fill",
-    usage: "usage: og pgx refblock-fill [--min-gq N] [--input-kind gvcf|vcf] POSITIONS GVCF < input.vcf > out.vcf\n",
-    options: &["--min-gq", "--input-kind"],
+    usage: "usage: og pgx refblock-fill [--min-gq N] [--input-kind gvcf|vcf] [--primary VCF] POSITIONS GVCF < input.vcf > out.vcf\n",
+    options: &["--min-gq", "--input-kind", "--primary"],
     positionals: &["positions", "gvcf"],
     required: &[],
 };
@@ -56,6 +65,8 @@ const FLAG: &str = "PGX_REFBLOCK";
 /// Declares the PGX_REFBLOCK flag and names the command that writes it.
 const FLAG_HEADER: &str = "##INFO=<ID=PGX_REFBLOCK,Number=0,Type=Flag,Description=\"0/0 written by og pgx refblock-fill: reference blocks cover the whole REF span\">\n";
 const PREFIX: &str = "pgx_refblock_fill";
+/// Declares PS for the phase sets `--primary` copies from the VCF.
+const PS_HEADER: &str = "##FORMAT=<ID=PS,Number=1,Type=Integer,Description=\"Phase set\">\n";
 
 /// Why the inputs could not be read.
 #[derive(Debug)]
@@ -435,6 +446,184 @@ fn scan_calls(
     Ok((order, ok, held))
 }
 
+/// A passing call of the primary VCF at a PharmCAT position.
+#[derive(Debug, Clone)]
+struct Primary {
+    ref_: String,
+    /// The sequence of each allele of GT, in GT's order.
+    alleles: Vec<String>,
+    /// GT is phased (`|`) and holds more than one allele.
+    phased: bool,
+    ps: Option<String>,
+}
+
+impl Primary {
+    fn variant(&self) -> bool {
+        self.alleles.iter().any(|a| *a != self.ref_)
+    }
+}
+
+/// The primary VCF's calls per PharmCAT position. A position with more
+/// than one record holds `None`: which one to trust is unclear, so it is
+/// not compared.
+type Primaries = HashMap<(String, i128), Option<Primary>>;
+
+/// The GT of a sample as allele sequences, with whether it is phased, or
+/// `None` for a missing allele or an index with no allele.
+fn gt_alleles(ref_: &str, alt: &str, gt: &str) -> Option<(Vec<String>, bool)> {
+    let alts: Vec<&str> = alt.split(',').collect();
+    let mut out = Vec::new();
+    for a in gt.split(['/', '|']) {
+        let k: usize = a.parse().ok()?;
+        if k == 0 {
+            out.push(ref_.to_owned());
+        } else {
+            let seq = alts.get(k - 1).copied().filter(|s| *s != ".")?;
+            out.push(seq.to_owned());
+        }
+    }
+    let phased = out.len() > 1 && gt.contains('|') && !gt.contains('/');
+    Some((out, phased))
+}
+
+/// FORMAT keys and the sample's values, paired.
+fn sample(c: &[&str]) -> Option<Vec<(String, String)>> {
+    let (keys, vals) = (c.get(8)?, c.get(9)?);
+    let mut vals = vals.split(':');
+    Some(
+        keys.split(':')
+            .map(|k| (k.to_owned(), vals.next().unwrap_or(".").to_owned()))
+            .collect(),
+    )
+}
+
+fn read_primary(path: &str, targets: &Targets, min_gq: i128) -> Result<Primaries, RefblockError> {
+    let mut out = Primaries::new();
+    let mut number = 0;
+    for line in lines_of(path)? {
+        let line = line.map_err(|e| RefblockError::Io(path.to_owned(), e))?;
+        number += 1;
+        if line.starts_with('#') {
+            continue;
+        }
+        let c: Vec<&str> = line.split('\t').collect();
+        if c.len() < 10 {
+            continue;
+        }
+        let pos = int_at(path, number, "POS", c[1])?;
+        let key = (c[0].to_owned(), pos);
+        if !targets.genes.contains_key(&key) {
+            continue;
+        }
+        // Only a call that passes FILTER and the GQ floor is compared.
+        if !matches!(call(&c, min_gq, false), Call::Reference | Call::Other) {
+            continue;
+        }
+        let fields = sample(&c).unwrap_or_default();
+        let get = |k: &str| fields.iter().find(|(f, _)| f == k).map(|(_, v)| v.as_str());
+        let Some((alleles, phased)) = get("GT").and_then(|gt| gt_alleles(c[3], c[4], gt)) else {
+            continue;
+        };
+        let ps = get("PS")
+            .filter(|v| !matches!(*v, "." | ""))
+            .map(str::to_owned);
+        let p = Primary {
+            ref_: c[3].to_owned(),
+            alleles,
+            phased,
+            ps,
+        };
+        out.entry(key).and_modify(|e| *e = None).or_insert(Some(p));
+    }
+    Ok(out)
+}
+
+/// What the primary VCF makes of one record of the stream.
+enum Overlay {
+    Keep,
+    Phase(String),
+    Conflict,
+}
+
+fn overlay(c: &[&str], p: Option<&Primary>) -> Overlay {
+    let Some(p) = p else {
+        return Overlay::Keep;
+    };
+    let Some(mut fields) = sample(c) else {
+        return Overlay::Keep;
+    };
+    let Some((alleles, _)) = fields
+        .iter()
+        .find(|(k, _)| k == "GT")
+        .and_then(|(_, gt)| gt_alleles(c[3], c[4], gt))
+    else {
+        return Overlay::Keep;
+    };
+    let reference = alleles.iter().all(|a| *a == c[3]);
+    if p.ref_ != c[3] {
+        // Another representation: comparable only when the gVCF says
+        // reference where the VCF calls a variant.
+        return if reference && p.variant() {
+            Overlay::Conflict
+        } else {
+            Overlay::Keep
+        };
+    }
+    let (mut a, mut b) = (alleles.clone(), p.alleles.clone());
+    a.sort();
+    b.sort();
+    if a != b {
+        return Overlay::Conflict;
+    }
+    if !p.phased {
+        return Overlay::Keep;
+    }
+    let alts: Vec<&str> = c[4].split(',').collect();
+    let index = |seq: &str| {
+        if seq == c[3] {
+            Some(0)
+        } else {
+            alts.iter().position(|x| *x == seq).map(|i| i + 1)
+        }
+    };
+    let Some(gt) = p
+        .alleles
+        .iter()
+        .map(|seq| index(seq).map(|i| i.to_string()))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Overlay::Keep;
+    };
+    let ps = p.ps.clone().unwrap_or_else(|| ".".to_owned());
+    for (k, v) in &mut fields {
+        if k == "GT" {
+            *v = gt.join("|");
+        } else if k == "PS" {
+            v.clone_from(&ps);
+        }
+    }
+    if p.ps.is_some() && !fields.iter().any(|(k, _)| k == "PS") {
+        fields.push(("PS".to_owned(), ps));
+    }
+    let mut cols: Vec<String> = c[..8].iter().map(|x| (*x).to_owned()).collect();
+    cols.push(
+        fields
+            .iter()
+            .map(|(k, _)| k.as_str())
+            .collect::<Vec<_>>()
+            .join(":"),
+    );
+    cols.push(
+        fields
+            .iter()
+            .map(|(_, v)| v.as_str())
+            .collect::<Vec<_>>()
+            .join(":"),
+    );
+    cols.extend(c[10..].iter().map(|x| (*x).to_owned()));
+    Overlay::Phase(cols.join("\t") + "\n")
+}
+
 /// A 0/0 record to write: its place in the stream, the line and its label
 /// in the summary.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -457,6 +646,10 @@ pub struct Outcome {
     pub rejected_alternates: usize,
     pub filtered_references: usize,
     pub held_references: usize,
+    /// Calls that took the primary VCF's phase (`--primary`).
+    pub phased: usize,
+    /// Positions where the primary VCF and the gVCF disagree, left out.
+    pub conflicts: Vec<String>,
 }
 
 /// Fills the expanded VCF from `input` into `out`.
@@ -467,12 +660,13 @@ pub fn run(
     input: impl BufRead,
     out: impl Write,
 ) -> Result<(usize, Outcome), RefblockError> {
-    filter(positions, gvcf, min_gq, true, input, out)
+    filter(positions, gvcf, None, min_gq, true, input, out)
 }
 
 fn filter(
     positions: &str,
     calls: &str,
+    primary: Option<&str>,
     min_gq: i128,
     from_gvcf: bool,
     input: impl BufRead,
@@ -480,6 +674,24 @@ fn filter(
 ) -> Result<(usize, Outcome), RefblockError> {
     let targets = read_positions(positions)?;
     let (order, ok, held) = scan_calls(calls, &targets, min_gq, from_gvcf)?;
+    let primaries = match primary {
+        Some(path) => Some(read_primary(path, &targets, min_gq)?),
+        None => None,
+    };
+    let primary_at = |chrom: &str, pos: i128| {
+        primaries
+            .as_ref()
+            .and_then(|m| m.get(&(chrom.to_owned(), pos)))
+            .and_then(Option::as_ref)
+    };
+    let label_at = |chrom: &str, pos: i128| {
+        let gene = targets
+            .genes
+            .get(&(chrom.to_owned(), pos))
+            .map_or("?", String::as_str);
+        format!("{gene} {chrom}:{pos}")
+    };
+    let mut conflicts: Vec<String> = Vec::new();
     let rank: HashMap<&str, usize> = order
         .iter()
         .enumerate()
@@ -489,6 +701,11 @@ fn filter(
     for (ci, (chrom, ts)) in targets.chroms.iter().enumerate() {
         for (j, t) in ts.iter().enumerate() {
             if let Some((gt, gq)) = ok.get(&(ci, j)) {
+                // The VCF calls a variant where the gVCF shows reference.
+                if primary_at(chrom, t.start).is_some_and(Primary::variant) {
+                    conflicts.push(label_at(chrom, t.start));
+                    continue;
+                }
                 fills.push(Fill {
                     key: (
                         rank.get(chrom.as_str()).copied().unwrap_or(rank.len()),
@@ -511,7 +728,11 @@ fn filter(
 
     let stdin_name = "<stdin>";
     let w = |e| RefblockError::Io("<stdout>".to_owned(), e);
-    let mut outcome = Outcome::default();
+    let mut outcome = Outcome {
+        conflicts,
+        ..Outcome::default()
+    };
+    let mut ps_header = false;
     // The key of the last record written as it was: a fill at that key
     // would be a second record at one position.
     let mut kept_key = None;
@@ -550,7 +771,11 @@ fn filter(
     {
         number += 1;
         if line.starts_with('#') {
+            ps_header |= line.starts_with("##FORMAT=<ID=PS,");
             if from_gvcf && line.starts_with("#CHROM") {
+                if primaries.is_some() && !ps_header {
+                    out.write_all(PS_HEADER.as_bytes()).map_err(w)?;
+                }
                 out.write_all(FLAG_HEADER.as_bytes()).map_err(w)?;
             }
             out.write_all(line.as_bytes()).map_err(w)?;
@@ -621,6 +846,27 @@ fn filter(
             }
             continue;
         }
+        if c.len() >= 10 {
+            match overlay(&c, primary_at(c[0], key.1)) {
+                Overlay::Keep => {}
+                Overlay::Phase(phased) => {
+                    outcome.phased += 1;
+                    out.write_all(phased.as_bytes()).map_err(w)?;
+                    open_line = false;
+                    kept_key = Some(key);
+                    continue;
+                }
+                Overlay::Conflict => {
+                    let label = label_at(c[0], key.1);
+                    if !outcome.conflicts.contains(&label) {
+                        outcome.conflicts.push(label);
+                    }
+                    // Occupied: no fill is written here either.
+                    kept_key = Some(key);
+                    continue;
+                }
+            }
+        }
         out.write_all(line.as_bytes()).map_err(w)?;
         open_line = !line.ends_with('\n');
         kept_key = Some(key);
@@ -635,7 +881,8 @@ fn filter(
 /// `og pgx refblock-fill`: exit 0, or 2 for a usage error or unreadable
 /// input.
 pub fn cli(argv: &[String]) -> u8 {
-    let parse = || -> Result<(String, String, i128, bool), ArgError> {
+    type Parsed = (String, String, Option<String>, i128, bool);
+    let parse = || -> Result<Parsed, ArgError> {
         let a = args::parse(&SPEC, argv)?;
         let min_gq = a.typed("--min-gq", MIN_GQ, "int", args::int)?;
         let from_gvcf = match a.get("--input-kind") {
@@ -643,15 +890,35 @@ pub fn cli(argv: &[String]) -> u8 {
             Some("vcf") => false,
             Some(_) => return Err(ArgError::Usage("--input-kind must be gvcf or vcf".into())),
         };
-        Ok((a.pos[0].clone(), a.pos[1].clone(), min_gq, from_gvcf))
+        let primary = a.get("--primary").map(str::to_owned);
+        if primary.is_some() && !from_gvcf {
+            return Err(ArgError::Usage(
+                "--primary needs --input-kind gvcf: the VCF input is the primary".into(),
+            ));
+        }
+        Ok((
+            a.pos[0].clone(),
+            a.pos[1].clone(),
+            primary,
+            min_gq,
+            from_gvcf,
+        ))
     };
-    let (positions, calls, min_gq, from_gvcf) = match parse() {
+    let (positions, calls, primary, min_gq, from_gvcf) = match parse() {
         Ok(p) => p,
         Err(e) => return args::report(&SPEC, &e),
     };
     let stdin = io::stdin().lock();
     let stdout = io::BufWriter::with_capacity(1 << 16, io::stdout().lock());
-    match filter(&positions, &calls, min_gq, from_gvcf, stdin, stdout) {
+    match filter(
+        &positions,
+        &calls,
+        primary.as_deref(),
+        min_gq,
+        from_gvcf,
+        stdin,
+        stdout,
+    ) {
         Ok((n, o)) => {
             for p in &o.kept {
                 eprintln!(
@@ -690,6 +957,19 @@ pub fn cli(argv: &[String]) -> u8 {
                 eprintln!(
                     "{PREFIX}: {} alternate calls rejected by FILTER or GQ < {min_gq}; {} overlapping reference calls withheld",
                     o.rejected_alternates, o.held_references
+                );
+            }
+            if primary.is_some() {
+                eprintln!(
+                    "{PREFIX}: {} gVCF calls took the phase (GT and PS) of the VCF's matching call",
+                    o.phased
+                );
+            }
+            if !o.conflicts.is_empty() {
+                eprintln!(
+                    "{PREFIX}: WARNING: the VCF and the gVCF call different alleles at {} PharmCAT positions, left out so PharmCAT reads them as missing: {}",
+                    o.conflicts.len(),
+                    o.conflicts.join(", ")
                 );
             }
             0

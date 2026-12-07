@@ -38,13 +38,17 @@ done
 # missing and does not check FILTER. A rejected alternate must not become a
 # reference call through an overlapping gVCF block. When a gVCF is present,
 # expand its blocks and fill multi-base reference calls only where the whole
-# REF span has confident evidence. Ordinary VCFs supply their own calls only.
+# REF span has confident evidence, and keep the VCF's phase: a gVCF call whose
+# alleles match the VCF's passing call takes its phased GT and PS, and a
+# position where the two call different alleles is left out (--primary).
+# Ordinary VCFs supply their own calls only.
 GVCF="${OUTPUT_DIR}/${SAMPLE}.g.vcf.gz"
 PGX_INPUT="${SAMPLE}.pgx_regions.vcf.gz"
 rm -f "${OUTPUT_DIR}/${PGX_INPUT}" "${OUTPUT_DIR}/${PGX_INPUT}.tbi"
 prepare_variant_inputs "$VCF" "$GVCF"
 INPUT_KIND=vcf
-PGX_SOURCE=$(cpath "$CHECKED_VCF")
+VCF_SOURCE=$(cpath "$CHECKED_VCF")
+PGX_SOURCE=$VCF_SOURCE
 if [ -n "$CHECKED_GVCF" ]; then
   echo "Input: ${CHECKED_GVCF} (reference blocks expanded over PharmCAT's gene regions)"
   INPUT_KIND=gvcf
@@ -52,7 +56,7 @@ if [ -n "$CHECKED_GVCF" ]; then
 else
   echo "Input: ${VCF} (no gVCF: only explicit genotypes are available)"
 fi
-# shellcheck disable=SC2016  # $1 to $4 belong to the inner bash
+# shellcheck disable=SC2016  # $1 to $5 belong to the inner bash
 run_in \
   --cpus 1 --memory 2g \
   -v "${GENOME_DIR}/${SAMPLE}/vcf:/data" \
@@ -60,19 +64,21 @@ run_in \
   "${PHARMCAT_IMAGE}" \
   bash -euo pipefail -c '
     records=$(mktemp)
-    trap '\''rm -f "$records" "$3.part" "$3.part.tbi"'\'' EXIT
+    primary=$(mktemp)
+    trap '\''rm -f "$records" "$primary" "$3.part" "$3.part.tbi"'\'' EXIT
     if [ "$4" = gvcf ]; then
       bcftools view -R /pharmcat/pharmcat_regions.bed -Ov -o "$records" "$2" &&
+      bcftools view -R /pharmcat/pharmcat_regions.bed -Ov -o "$primary" "$5" &&
       bcftools convert --gvcf2vcf -f "$1" -R /pharmcat/pharmcat_regions.bed -Ou "$2" \
         | bcftools view --trim-alt-alleles -i "GT!=\"mis\"" -Ov \
-        | /pgp-bin/og pgx refblock-fill /pharmcat/pharmcat_positions.vcf.bgz "$records"
+        | /pgp-bin/og pgx refblock-fill --primary "$primary" /pharmcat/pharmcat_positions.vcf.bgz "$records"
     else
       bcftools view -Ov "$2" \
         | /pgp-bin/og pgx refblock-fill --input-kind vcf /pharmcat/pharmcat_positions.vcf.bgz "$2"
     fi | bcftools view -Oz -o "$3.part" --write-index=tbi
     mv -f "$3.part" "$3"
     mv -f "$3.part.tbi" "$3.tbi"' \
-  _ "${REF_FASTA_C}" "$PGX_SOURCE" "/data/${PGX_INPUT}" "$INPUT_KIND"
+  _ "${REF_FASTA_C}" "$PGX_SOURCE" "/data/${PGX_INPUT}" "$INPUT_KIND" "$VCF_SOURCE"
 
 # Step 1: Preprocess VCF (normalize, filter to PGx positions)
 ref_dir=$(dirname "$REF_FASTA")

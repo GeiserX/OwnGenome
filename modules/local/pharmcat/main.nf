@@ -20,7 +20,11 @@
     that fail FILTER or fall below GQ 20 before the preprocessor. A
     rejected alternate stays missing, including where a reference block
     overlaps it. A regular VCF can supply genotypes without GQ; gVCF
-    reference calls still need GQ. The preprocessor receives a plain VCF.
+    reference calls still need GQ. With a gVCF, --primary hands the VCF to
+    the same filter: a gVCF call whose alleles match the VCF's passing call
+    takes the VCF's phased GT and PS (PharmCAT reads phase sets), and a
+    position where the two call different alleles is left out, so PharmCAT
+    reads it as missing. The preprocessor receives a plain VCF.
 
     PharmCAT types neither HLA nor CYP2D6 from a VCF. When PGX_CONSENSUS
     wrote outside calls for the sample (HLA-A and HLA-B from T1K, a CYP2D6
@@ -73,11 +77,12 @@ process PHARMCAT_PREPROCESS {
     def expand = gvcf ? """
     echo "Input: ${input_name} (reference blocks expanded over PharmCAT's gene regions)"
     bcftools view -R /pharmcat/pharmcat_regions.bed -Ov -o gvcf_records.vcf ${gvcf}
+    bcftools view -R /pharmcat/pharmcat_regions.bed -Ov -o vcf_records.vcf ${vcf}
     bcftools convert --gvcf2vcf -f ${reference} -R /pharmcat/pharmcat_regions.bed -Ou ${gvcf} \\
         | bcftools view --trim-alt-alleles -i 'GT!="mis"' -Ov \\
-        | og pgx refblock-fill /pharmcat/pharmcat_positions.vcf.bgz gvcf_records.vcf \\
+        | og pgx refblock-fill --primary vcf_records.vcf /pharmcat/pharmcat_positions.vcf.bgz gvcf_records.vcf \\
         | bcftools view -Oz -o ${pgx_input} --write-index=tbi
-    rm -f gvcf_records.vcf
+    rm -f gvcf_records.vcf vcf_records.vcf
     """ : """
     echo "Input: ${input_name} (no gVCF: only explicit genotypes are available)"
     bcftools view -Ov ${vcf} \\
