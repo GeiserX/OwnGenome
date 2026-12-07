@@ -1,0 +1,1 @@
+- Internal: removed eleven empty placeholder Rust modules left from the 1.0.0 scaffold (in the genome map and the demo builder). Nothing a user runs or reads changes.
