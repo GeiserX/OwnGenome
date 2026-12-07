@@ -643,7 +643,8 @@ fn sca8_component_matches_catalog(
 }
 
 /// SCA8 ranges use CTA + CTG on each allele. ExpansionHunter emits unphased
-/// genotypes, so pairing is only determined if one tract has equal counts.
+/// genotypes, so pairing is only determined if one tract has equal counts;
+/// otherwise both pairings are graded, and a grade both share stands.
 fn sca8_interpretation(cta: Option<RepeatPair>, ctg: Option<RepeatPair>) -> (&'static str, String) {
     let unresolved = || {
         (
@@ -659,7 +660,7 @@ fn sca8_interpretation(cta: Option<RepeatPair>, ctg: Option<RepeatPair>) -> (&'s
     } else if b[0].0 == b[1].0 {
         (b, a)
     } else {
-        return unresolved();
+        return sca8_both_pairings(a, b);
     };
     // The two interval estimates of the equal-count tract need not be the
     // same. Use their outer bounds for each possible assignment.
@@ -685,6 +686,47 @@ fn sca8_interpretation(cta: Option<RepeatPair>, ctg: Option<RepeatPair>) -> (&'s
     (
         status,
         format!("Estimated combined CTA + CTG lengths are {a}/{b} repeats. {meaning}"),
+    )
+}
+
+/// Both tracts differ between the copies, so which CTA copy sits with which
+/// CTG copy is not known. Each pairing gives two combined intervals; a
+/// review or normal grade needs both pairings to agree, else uncertain.
+fn sca8_both_pairings(a: RepeatPair, b: RepeatPair) -> (&'static str, String) {
+    let total = |x: (u64, u64, u64), y: (u64, u64, u64)| (x.0 + y.0, x.1 + y.1, x.2 + y.2);
+    let pairings = [
+        [total(a[0], b[0]), total(a[1], b[1])],
+        [total(a[0], b[1]), total(a[1], b[0])],
+    ];
+    let named = pairings
+        .iter()
+        .map(|p| format!("{}/{}", p[0].0.min(p[1].0), p[0].0.max(p[1].0)))
+        .collect::<Vec<_>>()
+        .join(" or ");
+    let (status, meaning) = if pairings.iter().all(|p| p.iter().any(|t| t.1 >= 54)) {
+        (
+            "review",
+            "In both pairings a combined size is in a range reported in people with SCA8. Penetrance varies and clinical testing can confirm the result.",
+        )
+    } else if pairings
+        .iter()
+        .all(|p| p.iter().all(|t| t.1 >= 15 && t.2 <= 50))
+    {
+        (
+            "normal",
+            "In both pairings the estimated intervals lie within the usual 15–50 combined repeat range.",
+        )
+    } else {
+        (
+            "uncertain",
+            "The two pairings do not give the same SCA8 size range, so the combined sizes are not graded.",
+        )
+    };
+    (
+        status,
+        format!(
+            "Estimated combined CTA + CTG lengths are {named} repeats: the component calls do not resolve which CTA and CTG copies share a chromosome. {meaning}"
+        ),
     )
 }
 
