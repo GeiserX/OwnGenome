@@ -560,7 +560,7 @@
   "Mosaic and low-fraction small variants (only chrM heteroplasmy is reported, and with step 49 the CHIP genes)",
   "Methylation and imprinting",
   "Repeat expansions outside the ExpansionHunter catalog",
-  "Phase: two variants in one gene are compound-het candidates, not confirmed",
+  "Phase: step 31 places two variants in one gene in trans or cis only when at least 2 reads or read pairs cover both positions and 80% of them agree; other pairs stay unknown, and any pair needs a clinical test to confirm",
   "Variants of uncertain significance (not interpreted)",
   "Polygenic score percentiles: no ancestry reference panel was used, so the scores are raw sums",
   "HBA1/HBA2 copy number (alpha-thalassaemia deletions): neither step 35's read-depth count (short reads) nor step 35b (Paraphase, PacBio HiFi) made a call",
