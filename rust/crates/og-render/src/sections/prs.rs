@@ -187,6 +187,30 @@ fn withheld(rs: &[Value]) -> Result<bool, Malformed> {
     Ok(false)
 }
 
+/// The start of the `percentile_note` of a percentile withheld because a
+/// locus the score cannot do without was not shown scored.
+const LOCI_NOTE: &str = og_summary::prs::WITHHELD_LOCI;
+
+/// The start of the line under the scores when the panel ran but every
+/// percentile it gave was withheld for a locus a score cannot do without:
+/// the no-panel line would be false.
+pub const LOCI_WITHHELD_TEXT: &str = "Percentile withheld: the reference panel ran, but a locus \
+    the score cannot do without has no called genotype that pgsc_calc matched (its row names \
+    it), so the raw sum is not the published model and cannot be compared with the panel.";
+
+/// Whether a score's percentile was withheld for a locus it cannot do
+/// without (its `percentile_note`).
+fn held_for_loci(rs: &[Value]) -> Result<bool, Malformed> {
+    for r in rs {
+        if let Some(Value::Str(n)) = field(r, "percentile_note")?
+            && n.starts_with(LOCI_NOTE)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// The `percentile_note` of a percentile withheld for a reason of the score
 /// itself (a locus it cannot do without was not genotyped), or "" for none
 /// or for the variant-only note, which the line under the scores explains.
@@ -225,6 +249,11 @@ pub fn note(d: &Value) -> Result<String, Malformed> {
         if withheld(&rs)? {
             return Ok(format!(
                 "{WITHHELD_TEXT} {PRS_ANCESTRY_NOTE} See docs/25-prs.md.{tail}"
+            ));
+        }
+        if held_for_loci(&rs)? {
+            return Ok(format!(
+                "{LOCI_WITHHELD_TEXT} {PRS_ANCESTRY_NOTE} See docs/25-prs.md.{tail}"
             ));
         }
         return Ok(format!(

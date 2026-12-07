@@ -113,6 +113,14 @@ const PRS_NOT_ADJUSTED: &str =
 const PRS_WITHHELD: &str = "Polygenic score percentiles: the input lists variants only, so the \
 percentiles were withheld and the scores are raw sums";
 
+/// Added in its place when the panel ran but every percentile was withheld
+/// because a locus a score cannot do without has no called genotype that
+/// pgsc_calc matched (a score's `percentile_note`).
+const PRS_LOCI_WITHHELD: &str = "Polygenic score percentiles: the ancestry reference panel ran, \
+but each percentile was withheld because a locus its score cannot do without (such as the APOE \
+sites of the Alzheimer's score) has no called genotype that pgsc_calc matched, so the scores are \
+raw sums";
+
 /// Added unless step 35's depth count (short reads) or step 35b
 /// (Paraphase, PacBio HiFi, both genes) made a call.
 const HBA_NOT_ASSESSED: &str = "HBA1/HBA2 copy number (alpha-thalassaemia deletions): neither step 35's read-depth count \
@@ -401,14 +409,24 @@ fn not_assessed(sections: &[Section]) -> Vec<&'static str> {
     };
     let mut out = NOT_ASSESSED.to_vec();
     if !field("prs", "adjusted").is_some_and(truthy) {
-        let withheld = match field("prs", "scores") {
+        let notes: Vec<&str> = match field("prs", "scores") {
             Some(Value::Array(rows)) => rows
                 .iter()
-                .any(|r| is(at(Some(r), "percentile_note"), crate::prs::WITHHELD)),
-            _ => false,
+                .filter_map(|r| match at(Some(r), "percentile_note") {
+                    Some(Value::Str(n)) => Some(n.as_str()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
         };
-        out.push(if withheld {
+        // A note says the panel ran and why its percentile was withheld.
+        out.push(if notes.contains(&crate::prs::WITHHELD) {
             PRS_WITHHELD
+        } else if notes
+            .iter()
+            .any(|n| n.starts_with(crate::prs::WITHHELD_LOCI))
+        {
+            PRS_LOCI_WITHHELD
         } else {
             PRS_NOT_ADJUSTED
         });

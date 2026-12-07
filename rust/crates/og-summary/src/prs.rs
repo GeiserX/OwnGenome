@@ -21,9 +21,9 @@
 //!   adds nothing to the sum, so the sum leans away from the panel's sums.
 //! - A score whose list names loci it cannot do without (`required`, such as
 //!   the two APOE sites of the Alzheimer's score) loses its percentile and
-//!   effect when any of them has no called genotype in the genotypes
-//!   pgsc_calc scored or no match in its logs (see [`missing_loci`]): the
-//!   sum without them is not the published model.
+//!   effect unless pgsc_calc's match logs show each of them matched and the
+//!   genotypes it scored have a called genotype there (see
+//!   [`missing_loci`]): the sum without them is not the published model.
 //! - A sample whose two most probable panel groups each have a random-forest
 //!   probability of at least [`MIXED_MIN`] sits between them (see [`mixed`]):
 //!   stdout names both groups, because each percentile ranks the sample
@@ -70,8 +70,9 @@ pub const NOTE_COLUMN: &str = "Percentile_Note";
 /// The note of a percentile withheld for an input that lists variants only.
 pub const WITHHELD: &str = "percentile withheld: the input lists variants only";
 /// The start of the note of a percentile withheld because a locus the score
-/// cannot do without was not genotyped; the loci follow.
-pub const WITHHELD_LOCI: &str = "percentile withheld: no genotype at";
+/// cannot do without has no called genotype that pgsc_calc's match logs show
+/// it scored; the loci follow.
+pub const WITHHELD_LOCI: &str = "percentile withheld: no called genotype that pgsc_calc matched at";
 
 /// The random-forest probability each of the two most probable panel groups
 /// reaches when the sample sits between them (see [`mixed`]). pgsc_calc
@@ -349,10 +350,12 @@ fn matched_at(
     Ok(Some(out))
 }
 
-/// The loci of `loci` a score's percentile cannot stand without: those with
-/// no called genotype in the target (when there is one) or no match in the
-/// logs (when there are logs). With neither to look in, every locus counts
-/// as missing: nothing shows the score kept them.
+/// The loci of `loci` a score's percentile cannot stand without: those
+/// pgsc_calc's match logs do not show matched for the score, and those with
+/// no called genotype in the target (when there is one). A called genotype
+/// alone is not enough: pgsc_calc can still leave the position out of the
+/// score (an allele mismatch, a strand flip it drops), so a missing or
+/// unusable log counts every locus as missing.
 pub fn missing_loci<'l>(
     pid: &str,
     loci: &'l [Locus],
@@ -364,10 +367,7 @@ pub fn missing_loci<'l>(
             let key = (l.chrom.clone(), l.pos);
             let in_target = called.map(|c| c.contains(&key));
             let in_logs = matched.map(|m| m.get(pid).is_some_and(|s| s.contains(&key)));
-            match (in_target, in_logs) {
-                (None, None) => true,
-                (t, m) => t == Some(false) || m == Some(false),
-            }
+            in_logs != Some(true) || in_target == Some(false)
         })
         .collect()
 }

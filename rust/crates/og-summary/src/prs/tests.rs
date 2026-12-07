@@ -1074,11 +1074,19 @@ fn with_required(d: &Dir, gts: Option<&[&str]>, log: Option<&str>) -> (String, V
     (stdout, rows)
 }
 
+/// A match log in which pgsc_calc matched both required loci of PGS000001.
+const BOTH_MATCHED: &str =
+    "0,PGS000001,1,2,A,G,matched,sample\n1,PGS000001,1,3,A,G,matched,sample\n";
+
 #[test]
 fn a_score_missing_a_required_locus_loses_its_percentile_and_effect() {
     // rsB (1:3) has no called genotype: the sum is not the published model.
     let d = Dir::new("prs-required-missing");
-    let (stdout, rows) = with_required(&d, Some(&["0/0", "0/1", "./.", "0/0", "0/0"]), None);
+    let (stdout, rows) = with_required(
+        &d,
+        Some(&["0/0", "0/1", "./.", "0/0", "0/0"]),
+        Some(BOTH_MATCHED),
+    );
     assert_eq!(cell(&rows, 1, "Score_SUM"), "1.25");
     assert_eq!(cell(&rows, 1, "Percentile"), "NA");
     assert_eq!(cell(&rows, 1, "Effect"), "");
@@ -1094,10 +1102,36 @@ fn a_score_missing_a_required_locus_loses_its_percentile_and_effect() {
 #[test]
 fn a_score_with_its_required_loci_called_keeps_its_percentile() {
     let d = Dir::new("prs-required-called");
-    let (_, rows) = with_required(&d, Some(&["0/0", "0/1", "1/1", "0/0", "0/0"]), None);
+    let (_, rows) = with_required(
+        &d,
+        Some(&["0/0", "0/1", "1/1", "0/0", "0/0"]),
+        Some(BOTH_MATCHED),
+    );
     assert_eq!(cell(&rows, 1, "Percentile"), "94.4");
     assert_eq!(cell(&rows, 1, "Effect"), "HR 1.53 (EUR, PPM000591)");
     assert_eq!(cell(&rows, 1, NOTE_COLUMN), "");
+}
+
+#[test]
+fn called_required_loci_without_a_usable_match_log_withhold_the_percentile() {
+    // Called in the target, but nothing shows pgsc_calc scored them: no
+    // match log, or one without the columns to read it by.
+    let called: &[&str] = &["0/0", "0/1", "1/1", "0/0", "0/0"];
+    let d = Dir::new("prs-required-no-log");
+    let (_, rows) = with_required(&d, Some(called), None);
+    assert_eq!(cell(&rows, 1, "Percentile"), "NA");
+    assert_eq!(cell(&rows, 1, "Effect"), "");
+    assert!(
+        cell(&rows, 1, NOTE_COLUMN).starts_with(&format!("{WITHHELD_LOCI} rsA, rsB;")),
+        "{rows:?}"
+    );
+    let d = Dir::new("prs-required-bad-log");
+    d.put_gz(
+        "adj/sample/match/sample_log.csv.gz",
+        "row_nr,accession,chr_name,chr_position\n0,PGS000001,1,2\n1,PGS000001,1,3\n",
+    );
+    let (_, rows) = with_required(&d, Some(called), None);
+    assert_eq!(cell(&rows, 1, "Percentile"), "NA", "{rows:?}");
 }
 
 #[test]

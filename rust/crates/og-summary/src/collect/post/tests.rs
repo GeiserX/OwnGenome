@@ -152,6 +152,27 @@ fn withheld_percentiles_are_not_called_a_missing_panel() {
 }
 
 #[test]
+fn a_panel_run_whose_only_percentile_has_a_required_locus_hold_keeps_the_panel() {
+    // The panel ran; the one score with a percentile lost it to a required
+    // locus, the other has none.
+    let held = format!(
+        "{} rs429358; the score without them is not the published model",
+        crate::prs::WITHHELD_LOCI
+    );
+    let d = Dir::new("post-prs-required-hold");
+    raw_prs(&d, [&held, ""]);
+    let v = summary(&d);
+    assert!(matches!(
+        at(&v, &["sections", "prs", "data", "adjusted"]),
+        Value::Bool(false)
+    ));
+    let lines = texts(at(&v, &["not_assessed"]));
+    assert!(lines.contains(&PRS_LOCI_WITHHELD.to_owned()), "{lines:?}");
+    assert!(!lines.contains(&PRS_NOT_ADJUSTED.to_owned()), "{lines:?}");
+    assert!(!lines.contains(&PRS_WITHHELD.to_owned()), "{lines:?}");
+}
+
+#[test]
 fn a_failed_step_says_so_under_not_run() {
     let d = Dir::new("post-failed");
     d.put(
