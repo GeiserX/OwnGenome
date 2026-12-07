@@ -1940,7 +1940,7 @@ mod tests {
         assert_eq!(
             actual,
             include_bytes!(
-                "../../../../tests/parity/golden/dev-evidence-hg002-gvcf/past-the-end/out.vcf"
+                "../../../../../tests/parity/golden/dev-evidence-hg002-gvcf/past-the-end/out.vcf"
             )
         );
     }
