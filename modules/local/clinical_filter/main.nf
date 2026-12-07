@@ -148,7 +148,8 @@ process CLINICAL_FILTER {
         MERGE_FILES="\${MERGE_FILES} ${meta.id}_cadd_high.vcf.gz"
     fi
 
-    # --- Filter 5: SpliceAI cryptic splice, rare; every gene of a ','-joined value ---
+    # --- Filter 5: SpliceAI cryptic splice, rare; every gene of a ','-joined value,
+    #     only the entries for the record's own ALT (ALLELE) ---
     SPLICEAI_PREFILTER=""
     has_info SpliceAI && SPLICEAI_PREFILTER='INFO/SpliceAI!="."'
     has_info SpliceAI_indel && SPLICEAI_PREFILTER="\${SPLICEAI_PREFILTER:+\${SPLICEAI_PREFILTER} || }INFO/SpliceAI_indel!=\\".\\""
@@ -156,6 +157,8 @@ process CLINICAL_FILTER {
         bcftools view -i "\${SPLICEAI_PREFILTER}" rare_pass.vcf.gz | \\
             awk -F'\\t' 'BEGIN{OFS="\\t"} /^#/{print;next} {
                 hit=0
+                nalt=split(\$5, alts, ","); delete alt
+                for(k=1;k<=nalt;k++) alt[alts[k]]=1
                 n=split(\$8, kv, ";")
                 for(i=1;i<=n;i++){
                     if(kv[i] !~ /^SpliceAI(_indel)?=/) continue
@@ -163,6 +166,7 @@ process CLINICAL_FILTER {
                     na=split(v, genes, ",")
                     for(a=1;a<=na;a++){
                         split(genes[a], sp, "|")
+                        if(sp[1]!="" && sp[1]!="." && !(sp[1] in alt)) continue
                         for(j=3;j<=6;j++) if(sp[j]!="" && sp[j]!="." && sp[j]+0>=0.2) hit=1
                     }
                 }

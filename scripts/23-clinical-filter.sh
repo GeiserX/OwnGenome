@@ -352,11 +352,15 @@ if [ "$HAS_SPLICEAI" -eq 1 ] || [ "$HAS_SPLICEAI_INDEL" -eq 1 ]; then
   [ "$HAS_SPLICEAI_INDEL" -eq 1 ] && SPLICEAI_PREFILTER="${SPLICEAI_PREFILTER:+${SPLICEAI_PREFILTER} || }INFO/SpliceAI_indel!=\".\""
   echo "[7] Extracting rare cryptic splice variants (SpliceAI delta >= 0.2)..."
   # A SpliceAI value is ALLELE|SYMBOL|DS_AG|DS_AL|DS_DG|DS_DL|DP_AG|DP_AL|DP_DG|DP_DL,
-  # one per gene joined by ','. Every gene's four delta scores are tested.
+  # one per gene (and per allele of a multi-ALT score record) joined by ','.
+  # Every gene's four delta scores are tested, of the entries whose ALLELE is
+  # the record's ALT: a score of another allele at the site does not count.
   run_in --cpus 4 --memory 4g "${BCFTOOLS_IMAGE}" \
     bash -o pipefail -c "bcftools view -i '${SPLICEAI_PREFILTER}' ${RARE} | \
       awk -F'\t' 'BEGIN{OFS=\"\t\"} /^#/{print;next} {
         hit=0
+        nalt=split(\$5, alts, \",\"); delete alt
+        for(k=1;k<=nalt;k++) alt[alts[k]]=1
         n=split(\$8, kv, \";\")
         for(i=1;i<=n;i++){
           if(kv[i] !~ /^SpliceAI(_indel)?=/) continue
@@ -364,6 +368,7 @@ if [ "$HAS_SPLICEAI" -eq 1 ] || [ "$HAS_SPLICEAI_INDEL" -eq 1 ]; then
           na=split(v, genes, \",\")
           for(a=1;a<=na;a++){
             split(genes[a], sp, \"|\")
+            if(sp[1]!=\"\" && sp[1]!=\".\" && !(sp[1] in alt)) continue
             for(j=3;j<=6;j++) if(sp[j]!=\"\" && sp[j]!=\".\" && sp[j]+0>=0.2) hit=1
           }
         }
