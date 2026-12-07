@@ -203,6 +203,22 @@ fn readings_that_said_more_than_their_studies_are_gone() {
         assert!(!text.contains(phrase), "{rsid} {k}: {text}");
     }
     assert!(row(&rows, "rs671")["hom_ref"].contains("not read here"));
+    // ALDH2*2: one copy with drinking raises the oesophageal cancer risk,
+    // and the flush fading is no sign it went away (Brooks 2009). Two
+    // copies rarely drink much, so the claim stays off that reading.
+    let aldh2 = row(&rows, "rs671");
+    for want in [
+        "oesophageal squamous cell cancer",
+        "3.7 to 18.1",
+        "flush fading",
+    ] {
+        assert!(aldh2["het"].contains(want), "{want}: {}", aldh2["het"]);
+    }
+    assert!(!aldh2["hom_alt"].contains("cancer"), "{aldh2:?}");
+    assert!(
+        aldh2["pmids"].split(',').any(|p| p == "19320537"),
+        "{aldh2:?}"
+    );
     let fut2 = row(&rows, "rs601338");
     for k in ["hom_ref", "het"] {
         assert!(fut2[k].contains("not read here"), "{k}: {fut2:?}");
