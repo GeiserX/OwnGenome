@@ -1899,6 +1899,14 @@ fn the_cyp21a2_call_rests_on_the_psv_reads() {
         (b.copies(), b.v("finding")),
         (Some(2), Some("pseudogene_deletion"))
     );
+    // The same depths fit an attenuated chimera, a carrier allele.
+    let reading = b.v("reading").unwrap_or_default();
+    assert!(
+        reading.contains("most often a CYP21A1P")
+            && reading.contains("attenuated CYP21A1P/CYP21A2 chimera")
+            && reading.contains("carrier allele"),
+        "{reading}"
+    );
     // One noisy 3' site (V281L at 1.47, rounds to 1) inside the 0.6 margin.
     for (total, want) in [(3.0, "pseudogene_deletion"), (4.0, "none")] {
         let (bed, pile) = cyp_fixture(&r, total, &[("PSV_V281L", 1.47)]);
