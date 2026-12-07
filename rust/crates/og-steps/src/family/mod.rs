@@ -26,7 +26,7 @@ mod ibd;
 mod plan;
 mod prepare;
 mod report;
-pub mod segments;
+mod segments;
 mod vcf;
 
 use og_pedigree::Die;

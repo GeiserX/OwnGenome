@@ -48,9 +48,10 @@ use og_io::{Lines, Utf8};
 use pycompat::csv::{DictReader, Quoting, Reader};
 
 /// The consensus table's columns.
-pub const CONSENSUS_HEADER: [&str; 5] = ["Gene", "Result", "Outside_call", "Reason", "Evidence"];
+pub(crate) const CONSENSUS_HEADER: [&str; 5] =
+    ["Gene", "Result", "Outside_call", "Reason", "Evidence"];
 /// The concordance table's columns.
-pub const CONCORDANCE_HEADER: [&str; 5] = ["Gene", "T1K", "OptiType", "Agree", "Note"];
+pub(crate) const CONCORDANCE_HEADER: [&str; 5] = ["Gene", "T1K", "OptiType", "Agree", "Note"];
 /// The HLA genes step 36 can pass to PharmCAT.
 pub const HLA_GENES: [&str; 2] = ["HLA-A", "HLA-B"];
 /// The class I genes OptiType types.
@@ -70,7 +71,7 @@ pub const NO_CALL: [&str; 9] = [
 /// The pypgx summary checked each CYP2D6 defining ALT in the sample's GT.
 pub const CYP2D6_GT_OK: &str = "ok (defining ALT genotypes verified)";
 /// The reason a lone CYP2D6 caller is not passed on.
-pub const ONE_CALLER: &str =
+pub(crate) const ONE_CALLER: &str =
     "one caller only: a second caller must agree (Cyrius: setup.sh --cyrius)";
 const ONE_HLA_ALLELE: &str = "T1K reports one allele: homozygous or a missing second copy";
 const NO_OPTITYPE: &str = "the second caller was asked for (HLA_QC), but there is no OptiType result: step 08 did not finish it";
@@ -164,7 +165,7 @@ fn no_call(d: &str) -> bool {
 
 /// The HLA alleles PharmCAT acts on, at two fields: its HLA-A and HLA-B
 /// phenotypes say whether each of these is present (`*57:01 positive`).
-pub const PHARMCAT_HLA: [(&str, &str); 4] = [
+pub(crate) const PHARMCAT_HLA: [(&str, &str); 4] = [
     ("HLA-A", "*31:01"),
     ("HLA-B", "*15:02"),
     ("HLA-B", "*57:01"),
@@ -326,7 +327,7 @@ pub fn same_t1k_evidence(left: &[Allele], right: &[Allele]) -> bool {
 /// T1K's alleles per gene, for the genes asked for. T1K's genotype TSV:
 /// gene, number of distinct alleles, then allele, abundance, quality twice
 /// (`.` when there is no second allele). A conflicting locus stores `None`.
-pub type T1k = Vec<(String, Option<Vec<Allele>>)>;
+pub(crate) type T1k = Vec<(String, Option<Vec<Allele>>)>;
 
 const CONFLICTING_T1K_ROWS: &str = "T1K reported conflicting rows for this locus";
 
@@ -882,7 +883,7 @@ fn read_depth_check(path: &str) -> Result<(String, String), Error> {
 
 /// The decision for CYP2D6 from the files given (`None`: the step did not
 /// run, or the option was empty).
-pub fn cyp2d6_row(
+pub(crate) fn cyp2d6_row(
     pypgx: Option<&str>,
     cyrius: Option<&str>,
     depth: Option<&str>,
@@ -1004,7 +1005,7 @@ fn csv_table<'a>(header: &[&str], rows: impl IntoIterator<Item = [&'a str; 5]>) 
 
 /// Writes both files whole, or neither: each goes to a temporary file
 /// first, and when the second rename fails the first file is removed.
-pub fn write_both(first: (&str, &[u8]), second: (&str, &[u8])) -> Result<(), Error> {
+pub(crate) fn write_both(first: (&str, &[u8]), second: (&str, &[u8])) -> Result<(), Error> {
     let stage = |(path, body): (&str, &[u8])| {
         let fail = |e: io::Error| Error::io(&e, path);
         let mut f = og_io::AtomicFile::create(path).map_err(fail)?;
@@ -1021,7 +1022,7 @@ pub fn write_both(first: (&str, &[u8]), second: (&str, &[u8])) -> Result<(), Err
 }
 
 /// `og pgx outside-calls`: writes both files and returns the log.
-pub fn outside_calls(
+pub(crate) fn outside_calls(
     inputs: &Inputs,
     calls_path: &str,
     consensus_path: &str,
