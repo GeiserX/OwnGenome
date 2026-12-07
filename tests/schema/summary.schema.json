@@ -1359,6 +1359,18 @@
                 2,
                 null
                ]
+              },
+              "dqa1_05": {
+               "type": [
+                "string",
+                "null"
+               ],
+               "enum": [
+                "present",
+                "absent",
+                "uncertain",
+                null
+               ]
               }
              }
             },

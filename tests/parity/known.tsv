@@ -793,16 +793,16 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
-summary-collect	c-full	full.json	the coeliac block also counts DQA1*05, the other half of DQ2.5 (Karell 2003); DQ2.2 is any DQA1*02 with any DQB1*02
-summary-collect	c-float-nan	float-nan.json	the coeliac block also counts DQA1*05, the other half of DQ2.5 (Karell 2003); DQ2.2 is any DQA1*02 with any DQB1*02
-summary-collect	c-float-inf	float-inf.json	the coeliac block also counts DQA1*05, the other half of DQ2.5 (Karell 2003); DQ2.2 is any DQA1*02 with any DQB1*02
-summary-collect	c-float--inf	float--inf.json	the coeliac block also counts DQA1*05, the other half of DQ2.5 (Karell 2003); DQ2.2 is any DQA1*02 with any DQB1*02
-summary-collect	c-nf	nf.json	the coeliac block also counts DQA1*05, the other half of DQ2.5 (Karell 2003); DQ2.2 is any DQA1*02 with any DQB1*02
-summary-collect	c-bad1	bad1.json	the coeliac block also counts DQA1*05, the other half of DQ2.5 (Karell 2003); DQ2.2 is any DQA1*02 with any DQB1*02
-summary-collect	all	all.json	the coeliac block also counts DQA1*05, the other half of DQ2.5 (Karell 2003); DQ2.2 is any DQA1*02 with any DQB1*02
-summary-collect	all-nf	all-nf.json	the coeliac block also counts DQA1*05, the other half of DQ2.5 (Karell 2003); DQ2.2 is any DQA1*02 with any DQB1*02
-summary-collect	all-bad	all-bad.json	the coeliac block also counts DQA1*05, the other half of DQ2.5 (Karell 2003); DQ2.2 is any DQA1*02 with any DQB1*02
-summary-collect	all-history	all-history.json	the coeliac block also counts DQA1*05, the other half of DQ2.5 (Karell 2003); DQ2.2 is any DQA1*02 with any DQB1*02
+summary-collect	c-full	full.json	the coeliac block also counts DQA1*05, the other half of DQ2.5 (Karell 2003); DQ2.2 is any DQA1*02 with any DQB1*02; dqa1_05 says whether a DQA1*05 allele is there when its dose is unknown
+summary-collect	c-float-nan	float-nan.json	the coeliac block also counts DQA1*05, the other half of DQ2.5 (Karell 2003); DQ2.2 is any DQA1*02 with any DQB1*02; dqa1_05 says whether a DQA1*05 allele is there when its dose is unknown
+summary-collect	c-float-inf	float-inf.json	the coeliac block also counts DQA1*05, the other half of DQ2.5 (Karell 2003); DQ2.2 is any DQA1*02 with any DQB1*02; dqa1_05 says whether a DQA1*05 allele is there when its dose is unknown
+summary-collect	c-float--inf	float--inf.json	the coeliac block also counts DQA1*05, the other half of DQ2.5 (Karell 2003); DQ2.2 is any DQA1*02 with any DQB1*02; dqa1_05 says whether a DQA1*05 allele is there when its dose is unknown
+summary-collect	c-nf	nf.json	the coeliac block also counts DQA1*05, the other half of DQ2.5 (Karell 2003); DQ2.2 is any DQA1*02 with any DQB1*02; dqa1_05 says whether a DQA1*05 allele is there when its dose is unknown
+summary-collect	c-bad1	bad1.json	the coeliac block also counts DQA1*05, the other half of DQ2.5 (Karell 2003); DQ2.2 is any DQA1*02 with any DQB1*02; dqa1_05 says whether a DQA1*05 allele is there when its dose is unknown
+summary-collect	all	all.json	the coeliac block also counts DQA1*05, the other half of DQ2.5 (Karell 2003); DQ2.2 is any DQA1*02 with any DQB1*02; dqa1_05 says whether a DQA1*05 allele is there when its dose is unknown
+summary-collect	all-nf	all-nf.json	the coeliac block also counts DQA1*05, the other half of DQ2.5 (Karell 2003); DQ2.2 is any DQA1*02 with any DQB1*02; dqa1_05 says whether a DQA1*05 allele is there when its dose is unknown
+summary-collect	all-bad	all-bad.json	the coeliac block also counts DQA1*05, the other half of DQ2.5 (Karell 2003); DQ2.2 is any DQA1*02 with any DQB1*02; dqa1_05 says whether a DQA1*05 allele is there when its dose is unknown
+summary-collect	all-history	all-history.json	the coeliac block also counts DQA1*05, the other half of DQ2.5 (Karell 2003); DQ2.2 is any DQA1*02 with any DQB1*02; dqa1_05 says whether a DQA1*05 allele is there when its dose is unknown
 report-render	c-full	c-full.txt	the coeliac block also counts DQA1*05, the other half of DQ2.5 (Karell 2003); DQ2.2 is any DQA1*02 with any DQB1*02
 report-render	c-float-nan	c-float-nan.txt	the coeliac block also counts DQA1*05, the other half of DQ2.5 (Karell 2003); DQ2.2 is any DQA1*02 with any DQB1*02
 report-render	c-float-inf	c-float-inf.txt	the coeliac block also counts DQA1*05, the other half of DQ2.5 (Karell 2003); DQ2.2 is any DQA1*02 with any DQB1*02
