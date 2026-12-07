@@ -226,16 +226,40 @@ if [ "$HAS_VCFANNO" -eq 1 ]; then
   fi
   [ "$HAS_REVEL" -eq 1 ] && PREDICTOR_PARTS+=('INFO/REVEL>=0.5')
   [ "$HAS_AM" -eq 1 ] && PREDICTOR_PARTS+=('INFO/AM_class="likely_pathogenic"')
-  # Note: SpliceAI is a pipe-delimited string, not a numeric field.
-  # bcftools cannot numerically compare sub-fields, so we use presence check only.
-  # Variants with SpliceAI annotations are included; threshold filtering happens in step 23.
-  if [ "$HAS_SPLICEAI" -eq 1 ] && [ "$HAS_SPLICEAI_INDEL" -eq 1 ]; then
-    PREDICTOR_PARTS+=('INFO/SpliceAI!="." || INFO/SpliceAI_indel!="."')
-  elif [ "$HAS_SPLICEAI" -eq 1 ]; then
-    PREDICTOR_PARTS+=('INFO/SpliceAI!="."')
-  elif [ "$HAS_SPLICEAI_INDEL" -eq 1 ]; then
-    PREDICTOR_PARTS+=('INFO/SpliceAI_indel!="."')
+  # SpliceAI is a string, ALLELE|SYMBOL|DS_AG|DS_AL|DS_DG|DS_DL|DP_AG|DP_AL|DP_DG|DP_DL
+  # per gene joined by ',', which bcftools cannot compare as numbers. Like
+  # step 23, awk tests every gene's four delta scores: a record with one of
+  # 0.2 or more gets the flag PGP_SPLICEAI, which the predictor expression
+  # reads and which is removed again. A score of 0.00 is a prediction of no
+  # splice change, so the presence of a value alone is no hit.
+  SPLICEAI_MARK=""
+  SPLICEAI_UNMARK=""
+  if [ "$HAS_SPLICEAI" -eq 1 ] || [ "$HAS_SPLICEAI_INDEL" -eq 1 ]; then
+    PREDICTOR_PARTS+=('INFO/PGP_SPLICEAI=1')
+    SPLICEAI_MARK=" | awk -F'\t' \"\$1\""
+    SPLICEAI_UNMARK=" | bcftools annotate -x INFO/PGP_SPLICEAI"
   fi
+  SPLICEAI_AWK='BEGIN { OFS = "\t" }
+    /^##/ { print; next }
+    /^#CHROM/ {
+      print "##INFO=<ID=PGP_SPLICEAI,Number=0,Type=Flag,Description=\"A SpliceAI delta score of 0.2 or more for some gene (step 31)\">"
+      print; next
+    }
+    {
+      hit = 0
+      n = split($8, kv, ";")
+      for (i = 1; i <= n; i++) {
+        if (kv[i] !~ /^SpliceAI(_indel)?=/) continue
+        v = kv[i]; sub(/^[^=]*=/, "", v)
+        na = split(v, genes, ",")
+        for (a = 1; a <= na; a++) {
+          split(genes[a], sp, "|")
+          for (j = 3; j <= 6; j++) if (sp[j] != "" && sp[j] != "." && sp[j] + 0 >= 0.2) hit = 1
+        }
+      }
+      if (hit) $8 = ($8 == "." ? "PGP_SPLICEAI" : $8 ";PGP_SPLICEAI")
+      print
+    }'
 
   if [ ${#PREDICTOR_PARTS[@]} -gt 0 ]; then
     PREDICTOR_EXPR=$(printf ' || %s' "${PREDICTOR_PARTS[@]}")
@@ -243,10 +267,10 @@ if [ "$HAS_VCFANNO" -eq 1 ]; then
 
     run_in --cpus 2 --memory 4g \
       "${BCFTOOLS_IMAGE}" \
-      bash -o pipefail -c "${MODERATE_SEL} | \
-        bcftools view -i '${PREDICTOR_EXPR}' \
+      bash -o pipefail -c "${MODERATE_SEL}${SPLICEAI_MARK} | \
+        bcftools view -i '${PREDICTOR_EXPR}'${SPLICEAI_UNMARK} \
           -Oz -o /genome/${SAMPLE}/slivar/${SAMPLE}_rare_moderate_del.vcf.gz && \
-        bcftools index -t /genome/${SAMPLE}/slivar/${SAMPLE}_rare_moderate_del.vcf.gz"
+        bcftools index -t /genome/${SAMPLE}/slivar/${SAMPLE}_rare_moderate_del.vcf.gz" _ "$SPLICEAI_AWK"
   else
     # No predictors available despite vcfanno — fall back to all rare MODERATE
     run_in --cpus 2 --memory 4g \

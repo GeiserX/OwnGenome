@@ -102,16 +102,48 @@ process SLIVAR_PRIORITIZE {
         PREDICTOR_PARTS="\${PREDICTOR_PARTS:+\${PREDICTOR_PARTS} || }INFO/REVEL>=0.5"
     grep -q 'ID=AM_class' <<< "\$INFO_HEADER" && \\
         PREDICTOR_PARTS="\${PREDICTOR_PARTS:+\${PREDICTOR_PARTS} || }INFO/AM_class=\\"likely_pathogenic\\""
-    grep -q 'ID=SpliceAI,' <<< "\$INFO_HEADER" && \\
-        PREDICTOR_PARTS="\${PREDICTOR_PARTS:+\${PREDICTOR_PARTS} || }INFO/SpliceAI!=\\".\\""
-    grep -q 'ID=SpliceAI_indel,' <<< "\$INFO_HEADER" && \\
-        PREDICTOR_PARTS="\${PREDICTOR_PARTS:+\${PREDICTOR_PARTS} || }INFO/SpliceAI_indel!=\\".\\""
+    # SpliceAI is ALLELE|SYMBOL|DS_AG|DS_AL|DS_DG|DS_DL|DP_AG|DP_AL|DP_DG|DP_DL
+    # per gene joined by ',', as scripts/31-slivar.sh: awk flags a record with
+    # a delta score of 0.2 or more for any gene (PGP_SPLICEAI, removed after).
+    # A score of 0.00 predicts no splice change, so a value alone is no hit.
+    HAS_SPLICEAI=0
+    grep -q -e 'ID=SpliceAI,' -e 'ID=SpliceAI_indel,' <<< "\$INFO_HEADER" && HAS_SPLICEAI=1
+    [ "\${HAS_SPLICEAI}" -eq 1 ] && \\
+        PREDICTOR_PARTS="\${PREDICTOR_PARTS:+\${PREDICTOR_PARTS} || }INFO/PGP_SPLICEAI=1"
+    spliceai_mark() {
+        if [ "\${HAS_SPLICEAI}" -eq 0 ]; then cat; return; fi
+        awk -F'\\t' 'BEGIN { OFS = "\\t" }
+            /^##/ { print; next }
+            /^#CHROM/ {
+                print "##INFO=<ID=PGP_SPLICEAI,Number=0,Type=Flag,Description=\\"A SpliceAI delta score of 0.2 or more for some gene (step 31)\\">"
+                print; next
+            }
+            {
+                hit = 0
+                n = split(\$8, kv, ";")
+                for (i = 1; i <= n; i++) {
+                    if (kv[i] !~ /^SpliceAI(_indel)?=/) continue
+                    v = kv[i]; sub(/^[^=]*=/, "", v)
+                    na = split(v, genes, ",")
+                    for (a = 1; a <= na; a++) {
+                        split(genes[a], sp, "|")
+                        for (j = 3; j <= 6; j++) if (sp[j] != "" && sp[j] != "." && sp[j] + 0 >= 0.2) hit = 1
+                    }
+                }
+                if (hit) \$8 = (\$8 == "." ? "PGP_SPLICEAI" : \$8 ";PGP_SPLICEAI")
+                print
+            }'
+    }
+    spliceai_unmark() {
+        if [ "\${HAS_SPLICEAI}" -eq 0 ]; then bcftools view "\$@"; return; fi
+        bcftools annotate -x INFO/PGP_SPLICEAI "\$@"
+    }
 
     if [ -n "\${PREDICTOR_PARTS}" ]; then
         echo "  Filtering MODERATE variants with predictors: \${PREDICTOR_PARTS}"
-        bcftools view -i "\${PREDICTOR_PARTS}" \\
-            ${meta.id}_rare_moderate_all.vcf.gz \\
-            -Oz -o ${meta.id}_rare_moderate_del.vcf.gz
+        bcftools view ${meta.id}_rare_moderate_all.vcf.gz | spliceai_mark | \\
+            bcftools view -i "\${PREDICTOR_PARTS}" -Ou | \\
+            spliceai_unmark -Oz -o ${meta.id}_rare_moderate_del.vcf.gz
     else
         echo "  WARNING: No vcfanno predictor annotations found — including all rare MODERATE variants."
         echo "  Run vcfanno for CADD/REVEL/AlphaMissense/SpliceAI filtering."
