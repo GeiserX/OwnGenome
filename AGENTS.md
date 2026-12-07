@@ -6,8 +6,8 @@ See [`CLAUDE.md`](CLAUDE.md) for the full architecture, conventions, and tool no
 
 - **Build `og`:** `./scripts/setup.sh --og && rust/og.sh check --required`
 - **Rust checks (from `rust/`):** `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`, `cargo test --workspace --locked --no-fail-fast --exclude og-browser --exclude og-live`
-- **Shell unit tests:** `for t in tests/test_*.sh; do bash "$t"; done` (Guard `unit-tests` job)
-- **ShellCheck:** `git ls-files -z '*.sh' | xargs -0 shellcheck` (never add entries to `tests/shellcheck-baseline.txt`)
+- **Shell unit tests:** `(status=0; for t in tests/test_*.sh; do bash "$t" || status=1; done; exit "$status")` (Guard `unit-tests` job)
+- **ShellCheck:** `git ls-files -z '*.sh' | xargs -0 shellcheck` checks the tracked `*.sh` files only, and also prints findings the baseline accepts. The `shellcheck` job of `.github/workflows/lint.yml` also checks tracked files whose first line is a sh or bash shebang (such as `bin/og`) and compares the findings with `tests/shellcheck-baseline.txt`. Never add entries to that baseline.
 - **Changelog fragments:** add one `- ` bullet in `changelog.d/<branch>.md` (never edit `CHANGELOG.md`); lint with `bash scripts/ci/changelog-fragments.sh lint`
 - **Image tags:** never write literal container image tags outside `versions.env` (`bash scripts/ci/check-images.sh`)
 

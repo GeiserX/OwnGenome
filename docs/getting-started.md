@@ -314,7 +314,7 @@ The launcher adds `vcf/<sample>.g.vcf.gz` to the samplesheet only when the row c
 | `TIDDIT=true`, `GRIDSS=true`, `IMPUTATION=true`, `SOMATIC=true` | run steps 4a, 4b, 14 and 29 as scripts after the pipeline | |
 | `EXTRA_CALLERS=gatk,freebayes,strelka2,octopus` | run the alternative callers 3a to 3d after the pipeline | |
 | `BENCHMARK=true` | runs `benchmark-variants.sh` after them; it needs `EXTRA_CALLERS` or a second caller's VCF from an earlier 3a-3d run, and is skipped without one | |
-| `EVERYTHING=true` | runs every optional step: see [Every optional step](#every-optional-step) | `-profile everything` |
+| `EVERYTHING=true` | runs every optional step: see [Every optional step](#every-optional-step) | `-profile everything` (without the script-only steps) |
 
 GRIDSS is left out of the SV consensus (step 22): it reports every event as a pair of breakends, and nothing in the pipeline turns a pair into one DEL, DUP or INV. Step 4b writes GRIDSS's high-confidence calls to `sv_gridss/<sample>_gridss.high.vcf.gz` beside its raw VCF.
 
@@ -370,7 +370,7 @@ A step whose data is not installed stops the run with exit 2 before Nextflow sta
 
 Some things only you can give, so `EVERYTHING=true` leaves them to you: the symptoms for Exomiser (`HPO`), the families file (`FAMILIES`) and the drugs you take (`--medications`). The long-read scripts (2b, 3e, 4c) read ONT or PacBio HiFi reads, so you run them by hand on such data. One step stays out: `cram_archive` writes a CRAM copy of each BAM, which costs disk and adds no result.
 
-On the Nextflow path, `-profile docker,everything` sets the same tools and switches (`conf/everything.config`). Pass the database of each tool; `main.nf` stops before any task and names the option a tool lacks. CI fails when a new opt-in step, switch, setup flag or optional image has no row in the list (`og dev everything-check`).
+On the Nextflow path, `-profile docker,everything` sets the same tools and the switches that have a Nextflow parameter: `KIR`, `HLA_QC` and `PRS_ACADEMIC` (`conf/everything.config`). The script-only switches (`GRIDSS`, `TIDDIT`, `IMPUTATION`, `SOMATIC`, `EXTRA_CALLERS`, `BENCHMARK`) do not run there. Pass the database of each tool; `main.nf` stops before any task and names the option a tool lacks. CI fails when a new opt-in step, switch, setup flag or optional image has no row in the list (`og dev everything-check`).
 
 ### Path A: I Have FASTQ Files (Raw Reads)
 
