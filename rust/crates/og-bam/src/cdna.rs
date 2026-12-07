@@ -157,12 +157,36 @@ impl Exons {
         Ok(ex)
     }
 
+    /// The BED's name for the BAM's contig `contig`: itself, or with `chr`
+    /// added or removed, as `bam_contig` finds the BAM's name for a hit;
+    /// none when the BED has no exon there.
+    pub fn contig<'a>(&'a self, contig: &str) -> Option<&'a str> {
+        [
+            Some(contig.to_owned()),
+            Some(format!("chr{contig}")),
+            contig.strip_prefix("chr").map(str::to_owned),
+        ]
+        .into_iter()
+        .flatten()
+        .find_map(|c| self.starts.get_key_value(&c).map(|(k, _)| k.as_str()))
+    }
+
     fn starts(&self, contig: &str) -> &[i64] {
-        self.starts.get(contig).map_or(&[], Vec::as_slice)
+        self.contig(contig)
+            .and_then(|c| self.starts.get(c))
+            .map_or(&[], Vec::as_slice)
     }
 
     fn ends(&self, contig: &str) -> &[i64] {
-        self.ends.get(contig).map_or(&[], Vec::as_slice)
+        self.contig(contig)
+            .and_then(|c| self.ends.get(c))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    fn regions(&self, contig: &str) -> &[(i64, i64)] {
+        self.contig(contig)
+            .and_then(|c| self.regions.get(c))
+            .map_or(&[], Vec::as_slice)
     }
 
     /// Whether `from..to` lies within one merged exon region of `contig`.
@@ -553,6 +577,16 @@ pub fn check(
                 } else if let Some(contig) =
                     bam_contig(&hit.chrom, |c| reader.header().tid(c.as_bytes()).is_some())
                 {
+                    if ex.contig(&contig).is_none() {
+                        // No exon edge to clip at: the reads cannot clear
+                        // the hit, so it is not checked, never clear.
+                        out.push(row(
+                            None,
+                            "not_checked",
+                            &format!("the exon BED has no exon on {contig}"),
+                        ));
+                        continue;
+                    }
                     let site = Site::new(hit.pos - 1, &hit.reference, &hit.alt);
                     let (lo, hi) = site.window();
                     if lo < 0 {
@@ -842,7 +876,7 @@ fn scan_contig(bam: &str, tid: u32, contig: &str, ex: &Exons) -> Result<Junction
     let mut rec = Record::new();
     let mut buf = Vec::new();
     let mut prev_end = i64::MIN;
-    for &(a, b) in ex.regions.get(contig).map_or(&[][..], Vec::as_slice) {
+    for &(a, b) in ex.regions(contig) {
         reader
             .fetch(FetchDefinition::Region(
                 i32::try_from(tid).map_err(|e| e.to_string())?,
@@ -993,17 +1027,14 @@ pub fn scan(bam: &str, ex: &Exons, workers: usize) -> Result<(Vec<Locus>, usize,
     };
     let shared: Vec<(u32, &String)> = (0u32..)
         .zip(&names)
-        .filter(|(_, n)| ex.regions.contains_key(n.as_str()))
+        .filter(|(_, n)| ex.contig(n).is_some())
         .collect();
     if shared.is_empty() {
         return Err(format!(
             "the BAM and the exons have no contig name in common ({bam})"
         ));
     }
-    let n_regions = shared
-        .iter()
-        .map(|(_, n)| ex.regions[n.as_str()].len())
-        .sum();
+    let n_regions = shared.iter().map(|(_, n)| ex.regions(n).len()).sum();
     let next = AtomicUsize::new(0);
     type Slot = Option<Result<Vec<Locus>, String>>;
     let results: Mutex<Vec<Slot>> = Mutex::new(vec![None; shared.len()]);
@@ -1285,6 +1316,55 @@ mod tests {
             Some(10),
             "a tie goes to the lower edge"
         );
+    }
+
+    /// A BAM that names the contig `T` and an exon BED that names it
+    /// `chrT` (or the other way round) are one contig: the edges are found
+    /// for the read and for its SA pieces, so a spliced fixture is still
+    /// flagged, never cleared for want of edges.
+    #[test]
+    fn exon_edges_are_found_under_the_bam_s_contig_name() {
+        let ex = exons_of(&[EXON_A, EXON_B], "alias");
+        assert_eq!(ex.contig("chrT"), Some("chrT"));
+        assert_eq!(ex.contig("T"), Some("chrT"));
+        assert_eq!(ex.contig("chrQ"), None);
+        assert_eq!(ex.contig("Q"), None);
+        let bare: Vec<SamRead> = fixture_reads("spliced")
+            .into_iter()
+            .map(|mut r| {
+                r.sa = r.sa.map(|sa| sa.replace("chrT,", "T,"));
+                r
+            })
+            .collect();
+        let n = count_reads(bare.into_iter().map(Ok), &ex, "T", &site()).unwrap();
+        assert_eq!(n, c(9, 9, 6, 0));
+        assert_eq!(verdict(n).0, "flagged");
+    }
+
+    /// An exon BED with no exon on the hit's contig gives no edge to clip
+    /// at: the hit is not checked, never clear.
+    #[test]
+    fn a_contig_without_exons_is_not_checked() {
+        let d = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/reads/in");
+        let path = |f: &str| d.join(f).to_string_lossy().into_owned();
+        let (bam, other, own) = (
+            path("clip_genomic.bam"),
+            path("scan_exons_other.bed"),
+            path("exons.bed"),
+        );
+        let g = genome(10_000);
+        let hit = || Hit {
+            chrom: "chrT".to_owned(),
+            pos: POS0 as i64 + 1,
+            reference: (g[POS0] as char).to_string(),
+            alt: (alt_base(&g) as char).to_string(),
+        };
+        let rows = check(vec![hit()], Some((&bam, &other)), None, None).unwrap();
+        assert_eq!(rows[0].check, "not_checked");
+        assert_eq!(rows[0].note, "the exon BED has no exon on chrT");
+        assert_eq!(rows[0].counts, None);
+        let rows = check(vec![hit()], Some((&bam, &own)), None, None).unwrap();
+        assert_eq!(rows[0].check, "clear", "{:?}", rows[0]);
     }
 
     #[test]
@@ -1752,5 +1832,22 @@ mod tests {
             elapsed < std::time::Duration::from_millis(500),
             "loci took {elapsed:?} for 30x400 disjoint reads"
         );
+    }
+
+    /// `scan` resolves `chr`-prefixed and bare contig names the same way
+    /// `check` does, so a BAM on `chrT` with an exon BED on `T` scans instead
+    /// of failing with no contig name in common.
+    #[test]
+    fn scan_resolves_chr_alias_contigs_like_check() {
+        let d = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/reads/in");
+        let bam = d.join("clip_genomic.bam").to_string_lossy().into_owned();
+        let mut ex = Exons::default();
+        ex.starts.insert("T".into(), vec![E1.0, E2.0, E3.0]);
+        ex.ends.insert("T".into(), vec![E1.1, E2.1, E3.1]);
+        ex.regions.insert("T".into(), vec![E1, E2, E3]);
+        let (rows, n_regions, n_contigs) = scan(&bam, &ex, 1).expect("scan must match chrT with T");
+        assert!(rows.is_empty());
+        assert_eq!(n_regions, 3);
+        assert_eq!(n_contigs, 1);
     }
 }
