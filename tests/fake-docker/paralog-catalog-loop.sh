@@ -7,7 +7,8 @@
 #     population and its own output directory, and one table per row;
 #   - PARASCOPY_POPULATION=AFR takes the AFR model files;
 #   - a row whose region has no read is not assessed: no Parascopy call for it,
-#     a table that says why, and the other rows still run;
+#     a table that says why, and the other rows still run; the SMN1 row also
+#     counts SMN2's exon 7, so it runs when only SMN2's copy has reads;
 #   - a row whose model file is not installed, a row whose Parascopy run
 #     fails, and one that exits 0 with no result file, are not assessed the
 #     same way, and the step still exits 0;
@@ -52,9 +53,15 @@ case "$*" in
     # FAKE_CHECK_FAIL: og fails on the header (any exit but 4, the refusal)
     [ -z "${FAKE_CHECK_FAIL:-}" ] || { echo "fake og: failed" >&2; exit 3; } ;;
   "samtools view -c"*)
-    # FAKE_NO_READS: a region with no read
-    region=${*: -1}
-    if [ "$region" = "${FAKE_NO_READS:-}" ]; then echo 0; else echo 25; fi ;;
+    # FAKE_NO_READS: the regions with no read (space separated); each other
+    # region the call names has 25
+    n=0
+    for a in "$@"; do
+      case "$a" in
+        chr*:*-*) case " ${FAKE_NO_READS:-} " in *" ${a} "*) ;; *) n=$((n + 25)) ;; esac ;;
+      esac
+    done
+    echo "$n" ;;
   "parascopy depth"*)
     FLAG=-o; mkdir -p "$(host_path "$(arg "$@")")" ;;
   "parascopy cn-using"*)
@@ -118,6 +125,24 @@ grep -q 'cn-using [^ ]*/GBA\.gz' "$FAKE_DOCKER_LOG" && fail "Parascopy ran on GB
   || fail "the GBA table does not say not assessed: $(cat "${OUT}/sample1_gba_copy_number.tsv")"
 [ -z "$(na "${OUT}/sample1_pms2_copy_number.tsv")" ] || fail "PMS2 was not assessed too"
 [ ! -e "${OUT}/sample1_parascopy/gba" ] || fail "a Parascopy directory from the earlier run is left for GBA"
+
+# --- SMN1 exon 7 with no read, SMN2's copy with reads: the SMN1 row still runs ----
+# (no SMN1 copy left: the reads align to SMN2, and Parascopy reads both copies)
+SMN1_E7=chr5:70951946-70951946 SMN2_E7=chr5:70076526-70076526
+: > "$FAKE_DOCKER_LOG"
+PARALOG_LOCI="$L" FAKE_NO_READS=$SMN1_E7 run_expect 0 smn2-only "${SCRIPTS}/35-paralogs.sh" sample1
+grep -q 'cn-using [^ ]*/SMN1\.gz' "$FAKE_DOCKER_LOG" \
+  || fail "with reads at SMN2's exon 7 only, Parascopy did not run on SMN1"
+grep -q "samtools view -c -F 0x904 .* ${SMN1_E7} ${SMN2_E7}" "$FAKE_DOCKER_LOG" \
+  || fail "the SMN1 precheck does not count SMN2's exon 7 too"
+[ -z "$(na "${OUT}/sample1_smn_copy_number.tsv")" ] \
+  || fail "SMN1 not assessed with reads at SMN2: $(cat "${OUT}/sample1_smn_copy_number.tsv")"
+# Red control: no read at either copy (a BAM of part of the genome).
+: > "$FAKE_DOCKER_LOG"
+PARALOG_LOCI="$L" FAKE_NO_READS="$SMN1_E7 $SMN2_E7" run_expect 0 smn-none "${SCRIPTS}/35-paralogs.sh" sample1
+grep -q 'cn-using [^ ]*/SMN1\.gz' "$FAKE_DOCKER_LOG" && fail "Parascopy ran on SMN1 with no read at either copy"
+[ "$(na "${OUT}/sample1_smn_copy_number.tsv")" = "not assessed: no read over ${SMN1_E7} or ${SMN2_E7}" ] \
+  || fail "the SMN table does not say not assessed: $(cat "${OUT}/sample1_smn_copy_number.tsv")"
 
 # --- a model that is not installed, and a Parascopy run that fails -----------------
 rm "${D}/models_GRCh38_1KGP/EUR/PMS2.gz"
