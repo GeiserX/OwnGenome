@@ -344,17 +344,20 @@ echo "--- Stage 2: Liftover to GRCh38 (Picard LiftoverVcf, chrM kept in place) -
 #
 # Where GRCh38 has another reference base than GRCh37, Picard rejects the
 # record (MismatchedRefAllele) unless RECOVER_SWAPPED_REF_ALT is on. With it,
-# a SNP whose ALT is the GRCh38 base is kept with REF and ALT swapped and its
-# genotype recoded (GRCh37 0/1 stays 0/1, GRCh37 1/1 becomes 0/0). The chip
-# VCF holds GT only, so there is nothing else to recode.
-# A homozygous reference call has no ALT (ALT "."), so Picard cannot swap it:
-# a person homozygous for the GRCh37 base there is homozygous for a non-
-# reference base on GRCh38. Each such rejected record goes through Picard a
+# a biallelic SNP whose ALT is the GRCh38 base is kept with REF and ALT
+# swapped and its genotype recoded (GRCh37 0/1 stays 0/1, GRCh37 1/1 becomes
+# 0/0). Picard recovers biallelic SNPs only. The chip VCF holds GT only, so
+# there is nothing else to recode.
+# A reference call has no ALT (ALT "."), so Picard cannot swap it: a person
+# homozygous for the GRCh37 base there (0/0), or a haploid call of it (0), is
+# non-reference on GRCh38. Each such rejected record goes through Picard a
 # second time as three copies, one per other base as ALT. Only the copy whose
 # ALT is the GRCh38 base lifts (Picard checks the position, the strand and the
-# base); it comes out as 1/1. The other copies are rejected again. A call whose
-# alleles do not include the GRCh38 base (a het with a third base) stays
-# rejected, and the summary counts it.
+# base); it comes out as 1/1, or 1 for a haploid call. The other copies are
+# rejected again. A no-call also has ALT ".", but it has no genotype to keep,
+# so it gets no copies and stays rejected. Every other reference mismatch (a
+# multiallelic record, or a call without the GRCh38 base among its alleles)
+# stays rejected too. The summary counts each kind.
 liftover() {
   (
     liftover_tmp=$(mktemp -d "${RAW_DIR}/.liftover.XXXXXX")
@@ -374,12 +377,14 @@ liftover() {
   )
 }
 liftover hg19_nuclear lifted liftover_rejected
-# The copies: a rejected hom-ref record (ALT ".", FILTER MismatchedRefAllele)
-# with a one-base REF, once per other base as ALT, FILTER and INFO cleared.
+# The copies: a rejected reference call (ALT ".", FILTER MismatchedRefAllele,
+# GT 0/0, 0|0 or 0) with a one-base REF, once per other base as ALT, FILTER
+# and INFO cleared. The chip VCF has GT as its only FORMAT field.
 # shellcheck disable=SC2016 # awk reads its own fields.
 HOMREF_COPIES='
   /^#/ { print; next }
-  $5 == "." && $7 ~ /(^|;)MismatchedRefAllele(;|$)/ && $4 ~ /^[ACGT]$/ {
+  $5 == "." && $7 ~ /(^|;)MismatchedRefAllele(;|$)/ && $4 ~ /^[ACGT]$/ \
+    && $9 == "GT" && ($10 == "0/0" || $10 == "0|0" || $10 == "0") {
     n = split("A C G T", b, " ")
     for (i = 1; i <= n; i++) if (b[i] != $4) { $5 = b[i]; $7 = "."; $8 = "."; print }
   }'
@@ -430,10 +435,16 @@ count_records() {
 REJECTED_COUNT=$(count_records liftover_rejected)
 SWAPPED_COUNT=$(count_records lifted -i 'INFO/SwappedAlleles=1')
 REFCHANGE_COUNT=$(count_records liftover_rejected -i 'FILTER~"MismatchedRefAllele"')
+NOCALL_COUNT=$(count_records liftover_rejected -i 'FILTER~"MismatchedRefAllele" && GT="mis"')
 RESCUED_COUNT=$(count_records homref_rescued)
-echo "  GRCh38 reference base differs from GRCh37: ${SWAPPED_COUNT} call(s) kept with REF and ALT swapped,"
-echo "    ${RESCUED_COUNT} homozygous GRCh37-reference call(s) kept as GRCh38 non-reference (1/1),"
-echo "    $((REFCHANGE_COUNT - RESCUED_COUNT)) call(s) not resolved and left out (alleles without the GRCh38 base)"
+RESCUED_DIPLOID=$(count_records homref_rescued -i 'GT="AA"')
+RESCUED_HAPLOID=$(count_records homref_rescued -i 'GT="A"')
+echo "  GRCh38 reference base differs from GRCh37:"
+echo "    ${SWAPPED_COUNT} biallelic SNP call(s) kept with REF and ALT swapped"
+echo "    ${RESCUED_DIPLOID} diploid homozygous GRCh37-reference call(s) kept as GRCh38 non-reference (1/1)"
+echo "    ${RESCUED_HAPLOID} haploid GRCh37-reference call(s) kept as GRCh38 non-reference (1)"
+echo "    ${NOCALL_COUNT} no-call(s) left out (no genotype to keep)"
+echo "    $((REFCHANGE_COUNT - RESCUED_COUNT - NOCALL_COUNT)) reference mismatch(es) not recovered and left out (a multiallelic record, or no allele equal to the GRCh38 base)"
 echo "  Liftover rejected and left out: $((REJECTED_COUNT - RESCUED_COUNT)) variants (in ${SAMPLE}_liftover_rejected.vcf.gz, less the rescued ones)"
 echo "  chrM: ${MT_COUNT} variants kept at their rCRS positions (not lifted)"
 echo ""
