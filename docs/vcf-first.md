@@ -90,13 +90,14 @@ This is a workaround, and it costs PharmCAT calls. Without the blocks, PharmCAT 
 ## 4. Take your name out of the file
 
 ```bash
-bcftools view --no-version -h "$IN" | grep -E '^(##(fileformat|FILTER|INFO|FORMAT|ALT|contig)=|#CHROM)' > header.txt
+bcftools view --no-version -h "$IN" \
+  | grep -E '^(##(fileformat|FILTER|INFO|FORMAT|ALT|contig|DeepVariant_version|Clair3_version)=|##source=OwnGenome-chip-to-vcf$|##PGP_SOURCE=genotyping_array$|#CHROM)' > header.txt
 echo "$LABEL" > names.txt
 bcftools reheader -h header.txt -s names.txt -o "$LABEL.vcf.gz" "$IN"
 bcftools index -t "$LABEL.vcf.gz"
 ```
 
-This keeps only the header lines the tools need and renames the sample column to `LABEL`. It lists what to keep rather than what to delete, because providers name their command lines differently (`##bcftoolsCommand`, `##commandline`, `##cmdline`, `##GATKCommandLine`). `bcftools annotate -x` cannot remove these lines. Run it before the pipeline, so no output repeats the old name. [Before you share outputs](nextflow.md#before-you-share-outputs) lists what else in the outputs can identify you.
+This keeps only the header lines the tools need and renames the sample column to `LABEL`. It keeps four lines that name no person, because the pipeline reads them: `##source=OwnGenome-chip-to-vcf` and `##PGP_SOURCE=genotyping_array` mark genotyping array calls, which the ClinVar screen labels for confirmation and the precheck sends to [array review](nextflow.md#filterpass-required), and `##DeepVariant_version` and `##Clair3_version` name the caller, which the companion gVCF check compares. It drops `##GVCFBlock` lines: after step 3 the file has no reference blocks, and the precheck would read that line as a gVCF. It lists what to keep rather than what to delete, because providers name their command lines differently (`##bcftoolsCommand`, `##commandline`, `##cmdline`, `##GATKCommandLine`). `bcftools annotate -x` cannot remove these lines. Run it before the pipeline, so no output repeats the old name. [Before you share outputs](nextflow.md#before-you-share-outputs) lists what else in the outputs can identify you.
 
 ## 5. Run the pipeline
 

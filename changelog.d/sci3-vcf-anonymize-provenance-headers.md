@@ -1,0 +1,1 @@
+- The header recipe of "Take your name out of the file" in the vendor VCF guide now keeps the array tags (`##source=OwnGenome-chip-to-vcf`, `##PGP_SOURCE=genotyping_array`) and the caller version lines (`##DeepVariant_version`, `##Clair3_version`). They name no person, and without them array calls lost their array review and the companion gVCF check could not compare callers.
