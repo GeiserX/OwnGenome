@@ -241,6 +241,9 @@ struct Quality {
     phased: bool,
     /// `PS`, when given and not `.`.
     ps: Option<String>,
+    /// `MIN_DP 0` or `DP 0` when the record gives an explicit depth of 0:
+    /// no read was seen, so the record holds no genotype evidence.
+    no_reads: Option<String>,
 }
 
 impl Quality {
@@ -266,6 +269,11 @@ impl Quality {
             dp: num("MIN_DP").or_else(|| num("DP")),
             phased: gt.contains('|') && !gt.contains('/'),
             ps: get("PS").map(str::to_owned),
+            no_reads: ["MIN_DP", "DP"].into_iter().find_map(|k| {
+                num(k)
+                    .filter(|(_, x)| *x == 0.0)
+                    .map(|(raw, _)| format!("{k} {raw}"))
+            }),
         }
     }
 
@@ -463,6 +471,9 @@ fn read_block(alleles: &[&str], quality: &Quality, filt: &str) -> Reading {
     }
     if alleles.len() != 2 || !alleles.iter().all(|a| *a == "0") {
         return Reading::no_call(Weight::Other, format!("genotype {}", alleles.join("/")));
+    }
+    if let Some(zero) = &quality.no_reads {
+        return Reading::no_call(Weight::Other, format!("no reads ({zero})"));
     }
     Reading {
         weight: Weight::Reference,
@@ -699,6 +710,9 @@ fn read_record(
     }
     if !(matches!(filt, "PASS" | ".") || (all_ref && filt == "RefCall")) {
         return Some(Reading::no_call(doubt, format!("FILTER {filt}")));
+    }
+    if let Some(zero) = &quality.no_reads {
+        return Some(Reading::no_call(doubt, format!("no reads ({zero})")));
     }
     let n = alleles
         .iter()
