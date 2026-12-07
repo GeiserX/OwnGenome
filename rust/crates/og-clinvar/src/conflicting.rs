@@ -14,16 +14,18 @@
 //!   `clinvar_conflicting_plp_chr.vcf.gz`. A record of the pathogenic subset
 //!   is never kept, so the two subsets share no record.
 //! - [`table`] (`og clinvar conflicting-hits`): one row per carried record,
-//!   with the submissions, the stars and the condition, or a note that says
-//!   the subset was not checked.
+//!   with the submissions, the stars, the condition and, for a combined
+//!   allele of two neighbouring calls, the note the hits table gives it
+//!   ([`crate::combined_note`]), or a note that says the subset was not
+//!   checked.
 
 use std::io::{self, BufRead, Write};
 
 use crate::text::{info_get, is_digits, nth, split};
-use crate::{CallFloor, ReviewStatus, zygosity};
+use crate::{CallFloor, ReviewStatus, combined_note, zygosity};
 
 /// The columns of step 06's `<sample>_clinvar_conflicting.tsv`.
-pub const COLUMNS: &str = "chrom\tpos\tref\talt\tgenotype\tgene\tclinvar_id\tstars\treview_status\tsubmissions\tplp_submissions\tcondition\tcondition_ids\tdp\tgq\tlow_confidence";
+pub const COLUMNS: &str = "chrom\tpos\tref\talt\tgenotype\tgene\tclinvar_id\tstars\treview_status\tsubmissions\tplp_submissions\tcondition\tcondition_ids\tdp\tgq\tlow_confidence\tcombined_allele";
 
 /// True when `CLNSIG` is ClinVar's conflicting label (one of the `|` or
 /// `/` parts, under either name).
@@ -238,6 +240,7 @@ pub fn row(line: &[u8], floor: &CallFloor) -> Vec<u8> {
         dp,
         gq,
         if low { b"yes" } else { b"no" },
+        &combined_note(get(b"PGP_JOINED_FROM"), b"", b"", gt),
     ]
     .join(&b'\t')
 }
@@ -389,13 +392,13 @@ mod tests {
     /// The submitter split drops ClinVar's `_` before each count, so it
     /// reads `Pathogenic(2), Uncertain_significance(1)`, in either form.
     #[test]
-    fn a_carried_record_in_sixteen_columns() {
+    fn a_carried_record_in_seventeen_columns() {
         let real = REAL[6].trim_end().replacen("22\t", "chr22\t", 1);
         let line = format!("{real}\tGT:GQ:DP\t0/1:20:30");
         let got = String::from_utf8(row(line.as_bytes(), &CallFloor::default())).unwrap();
         assert_eq!(
             got,
-            "chr22\t19177779\tC\tT\thet\tSLC25A1\t42196\t1\tcriteria provided, conflicting classifications\tPathogenic(2), Uncertain_significance(1)\t2\tD,L-2-hydroxyglutaric aciduria\tMONDO:MONDO:0014072,MedGen:C5574940,OMIM:615182,Orphanet:356978\t30\t20\tyes"
+            "chr22\t19177779\tC\tT\thet\tSLC25A1\t42196\t1\tcriteria provided, conflicting classifications\tPathogenic(2), Uncertain_significance(1)\t2\tD,L-2-hydroxyglutaric aciduria\tMONDO:MONDO:0014072,MedGen:C5574940,OMIM:615182,Orphanet:356978\t30\t20\tyes\t."
         );
         assert_eq!(got.split('\t').count(), COLUMNS.split('\t').count());
         let old = line.replace(
@@ -453,8 +456,46 @@ chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1;CLNSIG=Conflicting_classifications_of_p
         let text = String::from_utf8(out).unwrap();
         let row = text.lines().nth(1).unwrap();
         let cols: Vec<&str> = row.split('\t').collect();
-        assert_eq!(cols[cols.len() - 3], "4", "DP column: {row}");
-        assert_eq!(cols[cols.len() - 2], "40", "GQ column: {row}");
-        assert_eq!(cols[cols.len() - 1], "yes", "low_confidence column: {row}");
+        assert_eq!(cols[cols.len() - 4], "4", "DP column: {row}");
+        assert_eq!(cols[cols.len() - 3], "40", "GQ column: {row}");
+        assert_eq!(cols[cols.len() - 2], "yes", "low_confidence column: {row}");
+    }
+
+    /// A combined allele of two neighbouring calls (step 06's
+    /// `PGP_JOINED_FROM`) matched to a conflicting record keeps the note
+    /// the hits table gives it: two unphased het parts may sit on
+    /// different haplotypes, so the allele may not exist at all.
+    #[test]
+    fn a_combined_allele_keeps_its_note() {
+        let line = |gt: &str| {
+            format!(
+                "chr22\t30000203\t42\tTGTAAT\tAGTAAC\t.\tPASS\t\
+PGP_JOINED_FROM=chr22:30000203:T:A|chr22:30000208:T:C;GENEINFO=SYNTH:1;\
+CLNSIG=Conflicting_classifications_of_pathogenicity;CLNSIGCONF=Pathogenic_(1)|Uncertain_significance_(1);\
+CLNREVSTAT=criteria_provided,_conflicting_classifications\tGT:GQ:DP\t{gt}:40:30"
+            )
+        };
+        let note = |gt: &str| {
+            let got = String::from_utf8(row(line(gt).as_bytes(), &CallFloor::default())).unwrap();
+            assert_eq!(
+                got.split('\t').count(),
+                COLUMNS.split('\t').count(),
+                "{got}"
+            );
+            got.rsplit('\t').next().unwrap().to_owned()
+        };
+        assert_eq!(
+            note("0/1"),
+            "combined allele of chr22:30000203 T>A + chr22:30000208 T>C; \
+unphased, so the parts may sit on different haplotypes"
+        );
+        assert_eq!(
+            note("0|1"),
+            "combined allele of chr22:30000203 T>A + chr22:30000208 T>C"
+        );
+        let plain =
+            line("0/1").replace("PGP_JOINED_FROM=chr22:30000203:T:A|chr22:30000208:T:C;", "");
+        let got = String::from_utf8(row(plain.as_bytes(), &CallFloor::default())).unwrap();
+        assert!(got.ends_with("\tno\t."), "{got}");
     }
 }

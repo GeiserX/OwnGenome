@@ -624,7 +624,7 @@ fn conflicting(path: &str, hide: bool) -> Result<Value, String> {
         let ids = dot("condition_ids")
             .map(|v| v.split(',').map(|x| Value::Str(x.to_owned())).collect())
             .unwrap_or_default();
-        rows.push(obj([
+        let mut row = obj([
             ("chrom", s("chrom")),
             ("pos", Value::Int(pos)),
             ("ref", s("ref")),
@@ -644,7 +644,14 @@ fn conflicting(path: &str, hide: bool) -> Result<Value, String> {
                 "low_confidence",
                 Value::Bool(text::cell(&r, "low_confidence") == Some("yes")),
             ),
-        ]));
+        ]);
+        // A combined allele of two neighbouring calls keeps its note (an
+        // unphased pair may sit on two haplotypes); a table written before
+        // the column has none.
+        if let (Value::Object(m), Some(note)) = (&mut row, dot("combined_allele")) {
+            m.insert("combined_allele".into(), Value::Str(note.to_owned()));
+        }
+        rows.push(row);
     }
     let checked = note.is_none();
     Ok(obj([
@@ -712,6 +719,32 @@ mod conflicting_tests {
             ])
         );
         assert_eq!(r["low_confidence"], Value::Bool(true));
+        assert!(
+            !r.contains_key("combined_allele"),
+            "a table without the column"
+        );
+        let note = "combined allele of chr22:100 C>T + chr22:105 G>A; unphased, so the parts may sit on different haplotypes";
+        let p = write(
+            "combined.tsv",
+            &format!(
+                "{}\tcombined_allele\nchr22\t100\tCAAAAG\tTAAAAA\thet\tNF2\t9900101\t1\tcriteria provided, conflicting classifications\tPathogenic(1), Uncertain_significance(1)\t1\t.\t.\t30\t40\tno\t{note}\nchr22\t200\tC\tT\thet\tNF2\t9900102\t1\tcriteria provided, conflicting classifications\tPathogenic(1), Uncertain_significance(1)\t1\t.\t.\t30\t40\tno\t.\n",
+                HEAD.trim_end()
+            ),
+        );
+        let Value::Object(v) = conflicting(&p, false).unwrap() else {
+            panic!("not an object")
+        };
+        let Value::Array(h) = &v["hits"] else {
+            panic!("no hits")
+        };
+        let (Value::Object(a), Value::Object(b)) = (&h[0], &h[1]) else {
+            panic!("no rows")
+        };
+        assert_eq!(a["combined_allele"], Value::Str(note.into()));
+        assert!(
+            !b.contains_key("combined_allele"),
+            "a plain record has no note"
+        );
         let p = write("empty.tsv", HEAD);
         let Value::Object(v) = conflicting(&p, false).unwrap() else {
             panic!("not an object")

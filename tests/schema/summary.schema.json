@@ -551,6 +551,9 @@
                },
                "low_confidence": {
                 "type": "boolean"
+               },
+               "combined_allele": {
+                "type": "string"
                }
               }
              }
