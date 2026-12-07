@@ -24,6 +24,7 @@ use crate::state::{Live, dumps_compact};
 use crate::viewer::unquote;
 use indexmap::IndexMap;
 use pycompat::json::{self, Value};
+use pycompat::text::b64encode as base64_std;
 use rustix::fs::{AtFlags, Mode, OFlags};
 use std::fs::{File, TryLockError};
 use std::io::{self, BufReader, Read, Write};
@@ -453,22 +454,6 @@ const NEEDS_TOKEN: &str = "an ingest token is needed: post to /ingest/<run> with
 
 /// The user name of the HTTP Basic credentials that carry the token.
 pub const BASIC_USER: &str = "og";
-
-/// Standard base64 with padding (RFC 4648 section 4), as HTTP Basic sends it.
-fn base64_std(bytes: &[u8]) -> String {
-    let mut out: String = crate::auth::base64url(bytes)
-        .chars()
-        .map(|c| match c {
-            '-' => '+',
-            '_' => '/',
-            c => c,
-        })
-        .collect();
-    while !out.len().is_multiple_of(4) {
-        out.push('=');
-    }
-    out
-}
 
 /// Whether `authorization` (the header's value) is HTTP Basic with user
 /// [`BASIC_USER`] and password `token`.
