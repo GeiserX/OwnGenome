@@ -1,0 +1,1 @@
+- The WES guide now says that an exome run has no measured X copy number, so a hemizygous or homozygous call in an X-linked ACMG or carrier gene is listed as "result unclear", not as a definitive result.
