@@ -4,8 +4,9 @@
 # (og qc sample, through bin/og) for real on the host.
 #
 # Step 33: a sex somalier infers that differs from the declared one stops the
-# step; SEX_CHECK=warn goes on; a sex somalier cannot tell, or reads as X and Y
-# disagreeing (-2), is not checked; somalier gets the declared sex as a
+# step; SEX_CHECK=warn goes on; a sex somalier cannot tell is not checked; X
+# and Y disagreeing (-2) is x_and_y, flagged in the log without stopping the
+# step, declared male or not; somalier gets the declared sex as a
 # one-line pedigree (--ped), and the pedigree's sex it keeps when chrX cannot
 # tell is not checked either;
 # FREEMIX above 0.03 warns and exits 0; "Insufficient Available markers"
@@ -206,9 +207,15 @@ done
 
 # somalier's -2: chrX heterozygous like a female, yet chrY has reads
 FAKE_SOMALIER_SEX=-2 FAKE_X_HET=150 run_expect 0 qc-x-and-y "${SCRIPTS}/33-sample-qc.sh" sample1 female
-output_has qc-x-and-y 'Sex check: not done \(chrX is heterozygous like a female sample but chrY has reads'
+output_has qc-x-and-y '^!!! Sex check: chrX and chrY: chrX is heterozygous like a female sample but chrY has reads'
+output_lacks qc-x-and-y 'Sex check: not done'
+[ "$(tval sex_check)" = x_and_y ] || fail "-2 is not recorded as x_and_y: $(tval sex_check)"
 FAKE_SOMALIER_SEX=-2 FAKE_X_HET=150 run_expect 0 qc-x-and-y-undeclared "${SCRIPTS}/33-sample-qc.sh" sample1
-output_has qc-x-and-y-undeclared 'Sex check: not done \(chrX is heterozygous like a female sample but chrY has reads'
+output_has qc-x-and-y-undeclared '^!!! Sex check: chrX and chrY: chrX is heterozygous like a female sample but chrY has reads'
+# A declared male (47,XXY is declared right): flagged, the step goes on.
+FAKE_SOMALIER_SEX=-2 FAKE_X_HET=150 run_expect 0 qc-x-and-y-male "${SCRIPTS}/33-sample-qc.sh" sample1 male
+output_has qc-x-and-y-male '^!!! Sex check: chrX and chrY: '
+output_lacks qc-x-and-y-male 'SEX CHECK MISMATCH'
 
 FAKE_SOMALIER_SEX=2 FAKE_FREEMIX=0.12 run_expect 0 qc-contaminated "${SCRIPTS}/33-sample-qc.sh" sample1 female
 output_has qc-contaminated 'FREEMIX 0\.1200 is above 0\.03: about 12% of the reads may come'

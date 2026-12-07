@@ -44,6 +44,10 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                         "Not checked: {}",
                         text_or(val(d, "sex_check_reason"), "no reason given")
                     ),
+                    "x_and_y" => format!(
+                        "chrX and chrY: {}",
+                        text_or(val(d, "sex_check_reason"), "no reason given")
+                    ),
                     _ => text_or(val(d, "sex_check"), "."),
                 };
                 out.fact(
@@ -74,6 +78,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     out.fact(qc::POSSIBLE_MATCH, p);
                 }
                 out.attention = sex_check == "mismatch"
+                    || sex_check == "x_and_y"
                     || contam == "warn"
                     || contam_uncertain
                     || identity.is_some()
@@ -239,6 +244,30 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_qc_flags_x_and_y() {
+        // somalier's sex -2 (step 33's x_and_y): chrX like two copies with
+        // chrY reads. The card says so and asks for attention.
+        let why = "chrX is heterozygous like a female sample but chrY has reads: a sex-chromosome aneuploidy or a mixed sample";
+        let summary = Summary::parse(&format!(
+            r#"{{"sections":{{"sample_qc":{{"state":"ok","data":{{
+                "inferred_sex":"unknown","sex_check":"x_and_y","sex_check_reason":"{why}",
+                "contamination":"ok","freemix":"0.0010","freemix_warn_above":"0.03"
+            }}}}}}}}"#
+        ))
+        .unwrap();
+        let shown = card("qc", &summary).unwrap();
+        assert!(
+            shown.facts.contains(&strings([
+                "Sex from the reads (somalier)",
+                &format!("unknown. chrX and chrY: {why}"),
+            ])),
+            "{:?}",
+            shown.facts
+        );
+        assert!(shown.attention);
+    }
 
     #[test]
     fn live_qc_facts_qualify_uncertain_evidence() {

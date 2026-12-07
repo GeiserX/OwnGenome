@@ -793,3 +793,9 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# Intentional qc-sample expectations: somalier's sex -2 (chrX like two copies, chrY reads) is its own sex_check status, x_and_y, not not_checked.
+qc-sample	x-and-y	q.tsv	sex_check is x_and_y: the reads did tell something, and it is not a mismatch
+qc-sample	x-and-y	stdout	sex_check is x_and_y: the reads did tell something, and it is not a mismatch
+qc-sample	x-and-y-undeclared	q.tsv	sex_check is x_and_y: the reads did tell something, and it is not a mismatch
+qc-sample	x-and-y-undeclared	stdout	sex_check is x_and_y: the reads did tell something, and it is not a mismatch

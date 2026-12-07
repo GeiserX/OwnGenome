@@ -256,6 +256,13 @@ echo "Identity: $(val identity) ($(val identity_reason))"
 case "$(val sex_check)" in
   ok) echo "  Declared sex:  ${DECLARED_SEX}"; echo "  Sex check: OK" ;;
   not_checked) echo "  Sex check: not done ($(val sex_check_reason))" ;;
+  x_and_y)
+    # somalier's sex -2. Not a mismatch (a declared male with 47,XXY is
+    # declared right), so the step goes on; the reports flag it.
+    echo "" >&2
+    echo "!!! Sex check: chrX and chrY: $(val sex_check_reason)" >&2
+    echo "!!! (chrX sites $(val x_sites): $(val x_het) heterozygous, $(val x_hom_alt) homozygous ALT; chrY depth ratio $(val y_depth_ratio))." >&2
+    echo "!!! Check the sample's origin. Steps that use the sex (DeepVariant, ExpansionHunter) take the declared sex (${DECLARED_SEX:-none})." >&2 ;;
   mismatch)
     echo "" >&2
     echo "!!! SEX CHECK MISMATCH: declared ${DECLARED_SEX}, somalier infers $(val inferred_sex) from the reads" >&2

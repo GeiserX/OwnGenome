@@ -2,7 +2,7 @@
   somalier_id: S
   declared_sex: 
   inferred_sex: unknown
-  sex_check: not_checked
+  sex_check: x_and_y
   sex_check_reason: chrX is heterozygous like a female sample but chrY has reads: a sex-chromosome aneuploidy or a mixed sample
   sites_genotyped: 120
   depth_at_sites: 30.0

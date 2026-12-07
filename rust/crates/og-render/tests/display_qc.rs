@@ -155,3 +155,38 @@ fn partial_scope_is_visible_inside_the_prs_section() {
         prs_card.contains(r#"<div class="stale">partial: not known, from an earlier run</div>"#);
     assert_eq!((text.contains(prs_head), marked), (true, true));
 }
+
+#[test]
+fn x_and_y_is_flagged_not_shown_as_not_checked() {
+    // somalier's sex -2 (step 33's x_and_y): chrX like two copies and chrY
+    // reads. The reports flag it in yellow; they do not file it under "not
+    // checked" or call it a mismatch.
+    let why = "chrX is heterozygous like a female sample but chrY has reads: a sex-chromosome aneuploidy or a mixed sample";
+    let [text, html] = reports(
+        "",
+        &format!(
+            r#""sample_qc": {{"state": "ok", "data": {{
+              "inferred_sex": "unknown", "sex_check": "x_and_y", "sex_check_reason": "{why}"}}}}"#
+        ),
+    );
+    assert!(
+        text.contains(&format!("    ** chrX and chrY: {why} **")),
+        "{text}"
+    );
+    assert!(!text.contains("not checked:"), "{text}");
+    assert!(
+        html.contains(r#"class="badge badge-yellow">unknown<"#),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(r#"class="badge badge-yellow">{why}<"#)),
+        "{html}"
+    );
+    assert!(
+        !html.contains(r#"<span class="label">Not checked<"#),
+        "{html}"
+    );
+    for report in [text, html] {
+        assert!(!report.contains("DOES NOT MATCH"), "{report}");
+    }
+}

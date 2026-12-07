@@ -124,13 +124,18 @@ fn x_and_y_disagree() {
         x_hom_alt: "20",
         ..MALE
     };
-    for declared in [Some(Sex::Female), None] {
+    // It is its own status, x_and_y, not not_checked: the reads did tell,
+    // and a declared male with 47,XXY is declared correctly, so not a
+    // mismatch either.
+    for declared in [Some(Sex::Female), Some(Sex::Male), None] {
         let t = verdict(&c, declared);
-        assert_eq!(t["sex_check"], "not_checked");
+        assert_eq!(t["sex_check"], "x_and_y", "{t:?}");
         assert!(t["sex_check_reason"].contains("chrY has reads"), "{t:?}");
     }
     let c = Case { sex: "-2", ..MALE };
-    assert!(verdict(&c, None)["sex_check_reason"].contains("chrY has reads"));
+    let t = verdict(&c, None);
+    assert_eq!(t["sex_check"], "x_and_y", "{t:?}");
+    assert!(t["sex_check_reason"].contains("chrY has reads"));
 }
 
 #[test]

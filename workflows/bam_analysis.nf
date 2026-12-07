@@ -377,6 +377,13 @@ workflow BAM_ANALYSIS {
                 } else {
                     error "${msg} Correct the sex column, or rerun with --sex_check warn to go on with the declared sex."
                 }
+            } else if (qc.sex_check == 'x_and_y') {
+                // somalier's sex -2. Not a mismatch (a declared male with
+                // 47,XXY is declared right), so the run goes on.
+                log.warn "Sample '${meta.id}': ${qc.sex_check_reason} (chrX sites ${qc.x_sites}: ${qc.x_het} " +
+                         "heterozygous, ${qc.x_hom_alt} homozygous ALT; chrY depth ratio ${qc.y_depth_ratio}). " +
+                         "Check the sample's origin. DeepVariant's chrX/chrY ploidy, ExpansionHunter and Delly " +
+                         "take the declared sex (${meta.sex ?: 'none'})."
             } else {
                 log.info "Sample '${meta.id}': somalier infers ${qc.inferred_sex} from the reads; " +
                          "declared ${meta.sex ?: 'nothing'} (${qc.sex_check_reason})."

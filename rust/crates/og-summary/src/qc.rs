@@ -200,6 +200,11 @@ enum SexCheck {
     Ok,
     Mismatch,
     NotChecked,
+    /// somalier's sex -2: chrX looks like two copies and chrY has reads (a
+    /// sex-chromosome aneuploidy such as 47,XXY, or a mixed sample). Not a
+    /// mismatch, since the declared sex can be right, and not "not checked",
+    /// since the reads did tell something.
+    XAndY,
 }
 
 impl SexCheck {
@@ -208,6 +213,7 @@ impl SexCheck {
             SexCheck::Ok => "ok",
             SexCheck::Mismatch => "mismatch",
             SexCheck::NotChecked => "not_checked",
+            SexCheck::XAndY => "x_and_y",
         }
     }
 }
@@ -249,7 +255,7 @@ pub fn table(i: &Inputs) -> Result<Vec<(&'static str, String)>, String> {
     let inferred_word = inferred.map_or("unknown", Sex::word);
     let (check, why) = if x_and_y {
         (
-            SexCheck::NotChecked,
+            SexCheck::XAndY,
             "chrX is heterozygous like a female sample but chrY has reads: a sex-chromosome aneuploidy or a mixed sample".to_owned(),
         )
     } else if let Some(declared) = i.declared {

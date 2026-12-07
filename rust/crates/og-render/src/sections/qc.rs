@@ -251,6 +251,11 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
                 "    not checked: {}",
                 or_none(sqc.get("sex_check_reason")?)?
             ));
+        } else if is_str(check, "x_and_y") {
+            w.push(format!(
+                "    ** chrX and chrY: {} **",
+                or_none(sqc.get("sex_check_reason")?)?
+            ));
         }
         w.push(format!(
             "  Contamination (VerifyBamID2 FREEMIX): {}",
@@ -336,6 +341,8 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             Colour::Green
         } else if is_str(check, "mismatch") {
             Colour::Red
+        } else if is_str(check, "x_and_y") {
+            Colour::Yellow
         } else {
             Colour::Gray
         };
@@ -344,6 +351,9 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         if is_str(check, "not_checked") {
             let why = sqc.get("sex_check_reason")?.map_or(Ok(String::new()), py)?;
             body.push(stat("Not checked", Inline::Quiet(why)));
+        } else if is_str(check, "x_and_y") {
+            let why = sqc.get("sex_check_reason")?.map_or(Ok(String::new()), py)?;
+            body.push(stat("chrX and chrY", badge(why, Colour::Yellow)));
         }
         let contamination = sqc.get("contamination")?;
         let colour = if contamination_is_uncertain(&sqc)? || is_str(contamination, "warn") {
