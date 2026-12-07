@@ -1,0 +1,1 @@
+- Haplogroup (step 12) docs: the by-hand recipe now drops each alternate allele Mutect2 failed on its own (`AS_FilterStatus`) before it splits the records, as the script and the Nextflow module do. Before, a failed allele at a PASS site could reach haplogrep3 and haplocheck.
