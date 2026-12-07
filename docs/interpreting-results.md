@@ -299,6 +299,6 @@ No section has been through clinical validation. CI and the benchmarks check eac
 
 - **This is not a clinical diagnosis.** These tools use the same algorithms as clinical labs, but the pipeline has not been clinically validated.
 - **False positives exist.** Short-read WGS has limitations in repetitive regions, homologous genes (CYP2D6, HLA), and structural variants.
-- **False negatives exist.** Some pathogenic variants are in regions that short reads can't cover (deep intronic, repeat expansions beyond read length, large structural variants).
+- **False negatives exist.** Short reads cannot place variants in segmental duplications, size repeat expansions longer than a read, or always detect large structural variants. Deep intronic variants are different: WGS reads them like the rest of the genome, but their effect on splicing is hard to tell, so filters built around exons pass over them. Step 6 checks a short list of known deep intronic sites ([the always-report list](06-clinvar-screen.md#the-always-report-list)); others are not interpreted.
 - **VUS (Variants of Uncertain Significance)** are not actionable. They may be reclassified in the future as more data accumulates.
 - **ClinVar classifications can change.** A variant classified as pathogenic today may be reclassified as benign (or vice versa) as new evidence emerges. Re-run step 6 periodically with updated ClinVar databases.
