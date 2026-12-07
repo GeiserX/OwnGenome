@@ -1,0 +1,1 @@
+- Step 47's HBV, HIV-1 and HTLV-1 rows with viral DNA found or a few reads now carry a note that the DNA can come from an infection or from contamination in the lab, is not a diagnosis either way, and names the clinical test to ask a doctor for (HBsAg, anti-HBs and total anti-HBc; HIV antigen/antibody; HTLV-1/2 antibody). Both reports show it beside the table.
