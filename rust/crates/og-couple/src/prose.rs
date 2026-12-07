@@ -647,12 +647,28 @@ impl Report<'_> {
             out.extend(self.shared_cn.iter().map(|x| format!("- {x}")));
             out.push(String::new());
         }
-        self.section(
-            &mut out,
-            "X-linked findings",
-            Outcome::XLinked,
-            "No change in an X-linked gene of the list.",
-        );
+        // An empty X-linked list says only that the inputs screened hold no
+        // qualifying finding; name the X-linked checks a partner lacks.
+        let mut x_none = "No qualifying X-linked finding in the inputs screened.".to_owned();
+        let lacking: Vec<String> = [a, b]
+            .into_iter()
+            .flat_map(|s| {
+                let x = &self.assessed[s];
+                [("FMR1 repeats", &x.eh), ("deletions", &x.delly)]
+                    .into_iter()
+                    .filter_map(move |(what, v)| {
+                        v.strip_prefix("not assessed ")
+                            .map(|why| format!("{what} of {s} {why}"))
+                    })
+            })
+            .collect();
+        if !lacking.is_empty() {
+            x_none.push_str(&format!(
+                " Not assessed: {} (see What was assessed).",
+                lacking.join("; ")
+            ));
+        }
+        self.section(&mut out, "X-linked findings", Outcome::XLinked, &x_none);
         self.section(
             &mut out,
             "Genes with findings in one partner",
