@@ -1,0 +1,4 @@
+- The dev checks read `versions.env`, `main.nf`'s `known_tools` and `run-all.sh`'s `SWITCHES` with one reader each, so two checks can no longer read the same file two ways.
+  - `og dev helpers` and the demo builder now refuse a `versions.env` that sets a name twice, as every other check already did. Before, `og dev helpers` kept the last value and the demo builder the first.
+  - `og dev contract --static`, `og dev steps-check` and `og dev everything-check` share one `known_tools` reader and one `SWITCHES` reader. Each check still decides what a missing, empty or short list means for it, with its own message.
+  - `og dev renovate-check` matches its pin-file globs with the shared Python-compatible `fnmatch`, so `[...]` in a glob now works as in Python's `glob`.
