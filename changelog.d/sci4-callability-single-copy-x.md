@@ -1,0 +1,1 @@
+- The gene callability caveat now says a listed gene fell below the depth bar, and that in a man the genes on X and Y outside the pseudoautosomal regions have one copy and about half the depth, so they fall below the bar more easily. Before, it said every listed gene's reads could not be placed.

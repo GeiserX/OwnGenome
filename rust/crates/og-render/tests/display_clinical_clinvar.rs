@@ -325,3 +325,26 @@ fn saved_callability_cutoff_accepts_supported_precision_and_rejects_extra_digits
         );
     }
 }
+
+/// The bar is a read depth, the same for every chromosome: a man's X and Y
+/// outside the pseudoautosomal regions have one copy and half the depth, so
+/// both reports say a gene listed there may fall under it for that reason,
+/// and neither says the gene's reads could not be placed.
+#[test]
+fn the_callability_caveat_names_the_single_copy_x_and_y() {
+    for report in reports(&callability(NEAR, "", "")) {
+        assert!(
+            report.contains("fell below the depth bar above"),
+            "{report}"
+        );
+        assert!(
+            report.contains("genes on X and Y outside the pseudoautosomal regions have one copy"),
+            "{report}"
+        );
+        assert!(
+            report.contains("about half the autosomal depth"),
+            "{report}"
+        );
+        assert!(!report.contains("could not be read reliably: too few of its reads"));
+    }
+}

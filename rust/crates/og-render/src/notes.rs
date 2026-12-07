@@ -10,9 +10,11 @@ use crate::model::{Malformed, Section, State, py};
 pub const CLINVAR_FREQ_NOTE: &str = "Check every P/LP hit's population frequency, a heterozygous hit in a dominant gene as \
     well as a homozygous one: a hit above 1% in gnomAD is unlikely to be a high-penetrance \
     finding, and a hit whose frequency is unknown has not been checked.";
-pub const CALLABILITY_NOTE: &str = "A gene listed as not read could not be read reliably: too few of its reads were placed \
-    on it with confidence, so a 'no finding' in it says nothing. A gene with a caller of \
-    its own is left to that caller's section.";
+pub const CALLABILITY_NOTE: &str = "A gene listed as not read fell below the depth bar above: too few of its bases had \
+    enough reads placed on them with confidence, so a 'no finding' in it says nothing. In a \
+    man, genes on X and Y outside the pseudoautosomal regions have one copy, so their depth \
+    is about half the autosomal depth and they fall below the bar more easily. A gene with a \
+    caller of its own is left to that caller's section.";
 pub const HLA_NOTE: &str = "HLA typing from short-read WGS is approximate. If either HLA-A or HLA-B allele has a \
     T1K quality of 0 or less, that gene is not passed to PharmCAT (step 36).";
 pub const EH_NOTE: &str = "Repeat-expansion calls from short reads can be wrong at some loci, and a long expansion \

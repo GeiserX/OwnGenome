@@ -793,3 +793,13 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+report-render	all-history	all-history.txt	The callability caveat says a gene fell below the depth bar, and that a man's single-copy X and Y outside the pseudoautosomal regions have about half the depth.
+report-render	all-nf	all-nf.html	The callability caveat says a gene fell below the depth bar, and that a man's single-copy X and Y outside the pseudoautosomal regions have about half the depth.
+report-render	all-nf	all-nf.txt	The callability caveat says a gene fell below the depth bar, and that a man's single-copy X and Y outside the pseudoautosomal regions have about half the depth.
+report-render	all	all.txt	The callability caveat says a gene fell below the depth bar, and that a man's single-copy X and Y outside the pseudoautosomal regions have about half the depth.
+report-render	full	full.html	The callability caveat says a gene fell below the depth bar, and that a man's single-copy X and Y outside the pseudoautosomal regions have about half the depth.
+report-render	full	full.txt	The callability caveat says a gene fell below the depth bar, and that a man's single-copy X and Y outside the pseudoautosomal regions have about half the depth.
+report-render	nf	nf.html	The callability caveat says a gene fell below the depth bar, and that a man's single-copy X and Y outside the pseudoautosomal regions have about half the depth.
+report-render	nf	nf.txt	The callability caveat says a gene fell below the depth bar, and that a man's single-copy X and Y outside the pseudoautosomal regions have about half the depth.
+report-render	stale	stale.html	The callability caveat says a gene fell below the depth bar, and that a man's single-copy X and Y outside the pseudoautosomal regions have about half the depth.
+report-render	stale	stale.txt	The callability caveat says a gene fell below the depth bar, and that a man's single-copy X and Y outside the pseudoautosomal regions have about half the depth.
