@@ -473,6 +473,22 @@ fn verdict(counts: &IndexMap<String, usize>, units_min: i64, spec: &Spec) -> [St
             ),
         );
     }
+    // At a dominant catalog locus (FAME, SCA31, SCA37) the pathogenic motif
+    // is an insertion inside an expanded benign tract. Reads that reach only
+    // the benign tract cannot show the insertion is absent, so benign reads
+    // there do not dismiss the flag.
+    if cls == "benign" && share >= BENIGN_SHARE && unresolved.is_empty() && !spec.recessive {
+        return row(
+            dom,
+            cls,
+            fixed(share, 2),
+            MotifVerdict::UncertainMotif,
+            format!(
+                "motif {dom} (benign) in {n} of {total} repeat reads ({}): at {locus} the pathogenic motif is an insertion inside an expanded benign tract, and short reads may not reach it, so these reads neither support nor rule out the flag; confirm with repeat-primed PCR or long reads if symptoms fit",
+                percent(share, 0)
+            ),
+        );
+    }
     if cls == "benign" && share >= BENIGN_SHARE && unresolved.is_empty() {
         return row(
             dom,

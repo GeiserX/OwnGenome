@@ -162,8 +162,7 @@ fn pure_and_mixed_known_benign_motifs_remain_benign() {
         let (table, _) = count(&counts, false);
         assert_eq!(row(&table)[9], "benign_motif");
     }
-    let (table, _) = count(&[("TTTTA", 10)], true);
-    assert_eq!(row(&table)[9], "benign_motif");
+    // A dominant insertion locus: benign_reads_at_a_dominant_insertion_locus_do_not_dismiss_the_flag.
 }
 
 #[test]
@@ -189,4 +188,21 @@ fn minority_outputs_match_the_deliberate_parity_expectations() {
             format!("{} motif count: {} ({})\n", r[0], r[9], r[10])
         );
     }
+}
+
+#[test]
+fn benign_reads_at_a_dominant_insertion_locus_do_not_dismiss_the_flag() {
+    // FAME's TTTCA sits inside an expanded TTTTA tract: reads of TTTTA alone
+    // cannot show it is absent.
+    let (table, _) = count(&[("TTTTA", 20)], true);
+    let r = row(&table);
+    assert_eq!(r[9], "uncertain_motif", "{table}");
+    assert!(
+        r[10].contains("insertion inside an expanded benign tract"),
+        "{table}"
+    );
+    assert!(!r[10].contains("the flag is not supported"), "{table}");
+    // RFC1 (recessive, no insertion) keeps its benign verdict.
+    let (table, _) = count(&[("AAAAG", 20)], false);
+    assert_eq!(row(&table)[9], "benign_motif", "{table}");
 }

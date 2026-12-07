@@ -14,7 +14,7 @@
 #      Stranger, the RFC1 count reads the catalog's RFC1 (pathogenic_motif,
 #      the shares of og dev fixture rfc1 pathogenic) and the SAMD12 count
 #      pathogenic_motif; the same with TTTTA reads at SAMD12 gives
-#      benign_motif.
+#      uncertain_motif (short reads cannot rule out an insertion there).
 #   5. STRANGER and STRANGER_RFC1 in Nextflow, given the same catalog, write
 #      step 9b's records (INFO keys sorted: Stranger orders the catalog's
 #      keys through a Python set, so their order changes from run to run)
@@ -145,7 +145,7 @@ B="${SAMPLE}strcbenign"
 make_sample "$B" TTTTA
 run_step 09b-stranger.sh "$B"
 check_step_exit 09b-stranger.sh
-check_eq "SAMD12: TTTTA reads are benign_motif" "$(col "${GENOME_DIR}/${B}/expansion_hunter/${B}_str_motifs.tsv" SAMD12 verdict)" benign_motif
+check_eq "SAMD12: TTTTA reads are uncertain_motif, not benign" "$(col "${GENOME_DIR}/${B}/expansion_hunter/${B}_str_motifs.tsv" SAMD12 verdict)" uncertain_motif
 
 # --- 5. the same in Nextflow -------------------------------------------------------------------
 if command -v nextflow >/dev/null; then
