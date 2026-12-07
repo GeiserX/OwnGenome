@@ -234,7 +234,9 @@ fn sca8_uses_same_copy_combined_repeats_when_phase_is_immaterial() {
     let ctg_het = sca8_record("ATXN8OS", "45/60", "45-45/60-60", "full_mutation");
     let ls = loci("unphased-sca8", &format!("{cta_het}{ctg_het}"));
     let row = locus(&ls, "ATXN8OS");
-    assert_eq!(text(at(row, &["clinical_status"])), "uncertain");
+    // 53/76 or 61/68: both pairings reach 54, so the locus is for review.
+    assert_eq!(text(at(row, &["clinical_status"])), "review");
+    assert!(text(at(row, &["clinical_note"])).contains("53/76 or 61/68"));
     assert!(text(at(row, &["clinical_note"])).contains("do not resolve"));
 
     let ctg_short = sca8_record("ATXN8OS", "15/20", "15-15/20-20", "normal");
@@ -257,6 +259,47 @@ fn sca8_uses_same_copy_combined_repeats_when_phase_is_immaterial() {
         assert_eq!(text(at(row, &["clinical_status"])), "normal");
         assert!(text(at(row, &["clinical_note"])).contains("25/30"));
     }
+}
+
+#[test]
+fn sca8_grades_both_pairings_when_both_tracts_differ() {
+    // CTA 8/16 with CTG 39/40 pairs as 47/56 or 48/55. Stranger grades the
+    // CTG tract normal, yet both pairings reach the review range.
+    let cta = sca8_record("ATXN8OS_CTA", "8/16", "8-8/16-16", ".");
+    let ctg = sca8_record("ATXN8OS", "39/40", "39-39/40-40", "normal");
+    let sec = section(
+        "both-pairings-sca8",
+        &format!("{cta}{ctg}"),
+        Some(ASSETS),
+        None,
+    );
+    let row = locus(&named_loci(&sec), "ATXN8OS").clone();
+    assert_eq!(text(at(&row, &["clinical_status"])), "review");
+    assert!(text(at(&row, &["clinical_note"])).contains("47/56 or 48/55"));
+    let Value::Array(flagged) = at(&sec, &["data", "flagged"]) else {
+        panic!("flagged is not a list")
+    };
+    assert!(
+        flagged
+            .iter()
+            .any(|f| get(f, "locus").map(text) == Some("ATXN8OS")),
+        "SCA8 is flagged"
+    );
+
+    // CTA 8/30 with CTG 20/30 pairs as 28/60 or 38/50: only one pairing
+    // reaches 54, so the size range is uncertain, not review and not normal.
+    let cta = sca8_record("ATXN8OS_CTA", "8/30", "8-8/30-30", ".");
+    let ctg = sca8_record("ATXN8OS", "20/30", "20-20/30-30", "normal");
+    let ls = loci("one-pairing-sca8", &format!("{cta}{ctg}"));
+    let row = locus(&ls, "ATXN8OS");
+    assert_eq!(text(at(row, &["clinical_status"])), "uncertain");
+
+    // CTA 8/10 with CTG 20/30: 28/40 or 38/30, both within 15-50.
+    let cta = sca8_record("ATXN8OS_CTA", "8/10", "8-8/10-10", ".");
+    let ctg = sca8_record("ATXN8OS", "20/30", "20-20/30-30", "normal");
+    let ls = loci("usual-pairings-sca8", &format!("{cta}{ctg}"));
+    let row = locus(&ls, "ATXN8OS");
+    assert_eq!(text(at(row, &["clinical_status"])), "normal");
 }
 
 #[test]
