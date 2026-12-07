@@ -955,7 +955,7 @@ Possible causes:
 
 ### HLA Typing (Step 8): Known difficulties
 
-**T1K (default):** See [Step 8: HLA Typing](08-hla-typing.md). Step 8 runs T1K by default, builds its index automatically from GENCODE coordinates (not from the FASTA or `.fai`), and stops if any of the six typed genes lacks coordinates. Set `HLA_QC=true` to run OptiType alongside T1K.
+**T1K (default):** See [Step 8: HLA Typing](08-hla-typing.md). Step 8 runs T1K by default, builds its index automatically from GENCODE coordinates (not from the FASTA or `.fai`), and stops if any of the six typed genes lacks coordinates. To run OptiType alongside T1K, set `HLA_QC=true` for the step script and `run-all.sh`, or pass `--hla_qc true` to a direct Nextflow run.
 
 **HLA-LA:** Requires a pre-serialized 40 GB graph. Most Docker images do not include it. The one image that does (`jiachenzdocker/hla-la`, pinned by digest in [step 8](08-hla-typing.md#alternative-hla-la)) crashes during graph alignment. **Status: UNSOLVED.**
 
@@ -1237,7 +1237,7 @@ gzip -dc ${GENOME_DIR}/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz | awk '!/^#/ && /CSQ=/
 | 12 | `*_haplogroup.txt` | < 1 KB |
 | 13 | `*_vep.vcf.gz` + `.tbi` | less than its 2-5 GB uncompressed size (the bgzipped size is not measured here) |
 | 17 | `*.cpsr.grch38.html` + TSV | 50-200 MB total |
-| 18 | `*_cnvs.txt` + `*_cnvs.vcf.gz` + `cnvpytor/*.pytor` | Calls: < 1 MB, `.pytor`: a few GB |
+| 18 | `*_cnvs.txt` + `*_cnvs.vcf.gz` + `cnvpytor/*.pytor` (the `.pytor` file from the step script only: Nextflow leaves it in the task work directory) | Calls: < 1 MB, `.pytor`: a few GB |
 | 19 | `*_sv.vcf.gz` | 5-20 MB |
 | 20 | `*_chrM_filtered.vcf.gz` | < 1 MB |
 

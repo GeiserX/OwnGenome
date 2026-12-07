@@ -41,7 +41,7 @@ Paths to reference files required by the pipeline.
 
 ## Tool selection
 
-Control which analysis tools to run. `-profile everything` (`conf/everything.config`) sets `--tools` to every tool of [`assets/everything.tsv`](https://github.com/GeiserX/OwnGenome/blob/main/assets/everything.tsv), and `--kir`, `--hla_qc` and `--pgs_academic` to `true`: every optional step, as `EVERYTHING=true` does on `run-all.sh` ([Every optional step](getting-started.md#every-optional-step)). It leaves out `exomiser`, which runs when `--hpo` is set, and `cram_archive`.
+Control which analysis tools to run. `-profile everything` (`conf/everything.config`) sets `--tools` to every tool of [`assets/everything.tsv`](https://github.com/GeiserX/OwnGenome/blob/main/assets/everything.tsv), and `--kir`, `--hla_qc` and `--pgs_academic` to `true`: the Nextflow part of `EVERYTHING=true` on `run-all.sh` ([Every optional step](getting-started.md#every-optional-step)). The script-only switches (`GRIDSS`, `TIDDIT`, `IMPUTATION`, `SOMATIC`, `EXTRA_CALLERS`, `BENCHMARK`) have no Nextflow parameter, so their steps do not run. It leaves out `exomiser`, which runs when `--hpo` is set, and `cram_archive`.
 
 | Parameter | Default | What it does |
 |---|---|---|

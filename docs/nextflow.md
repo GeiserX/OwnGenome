@@ -182,8 +182,8 @@ sample1,results/variant_calling/deepvariant/sample1/sample1.deepvariant.vcf.gz,r
 | `singularity` | Singularity/Apptainer. **Untested.** One module writes inside its image and needs a writable container: `cnvpytor` (copies resources into its `site-packages`). This profile does not cut the network. |
 | `test` | Minimal test with reduced resources |
 | `test_full` | Full-size test with real WGS data |
-| `test_all` | Stub run of every tool with empty stub databases under `assets/stub/db` (`conf/test_all.config`) |
-| `everything` | Every optional step of `assets/everything.tsv`, as `EVERYTHING=true` on `run-all.sh` (`conf/everything.config`; pass the databases) |
+| `test_all` | Stub run of every `--tools` name, KIR and OptiType, with empty stub databases under `assets/stub/db` (`conf/test_all.config`). Run it as `nextflow run main.nf -profile test_all -stub`: the profile alone does not turn on stub mode. It does not run Exomiser (that needs `--hpo` and `--exomiser_data`, and `--exomiser_proband` with this multi-sample sheet) or the family workflow (that needs `--pedigree`) |
+| `everything` | The Nextflow part of `EVERYTHING=true` (`conf/everything.config`; pass the databases): every `--tools` name of `assets/everything.tsv`, with `--kir`, `--hla_qc` and `--pgs_academic`. The script-only steps that `EVERYTHING=true` turns on in `run-all.sh` (GRIDSS, TIDDIT, imputation, somatic calling, the extra callers, the benchmark) do not run |
 
 Combine profiles: `-profile docker,test`
 
