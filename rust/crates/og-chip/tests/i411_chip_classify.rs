@@ -321,3 +321,38 @@ fn the_germline_fit_is_a_binomial_tail_at_half() {
     assert!(fits_inherited(10, 30) && fits_inherited(5, 20));
     assert!(!fits_inherited(6, 46) && !fits_inherited(12, 60) && !fits_inherited(0, 0));
 }
+
+#[test]
+fn red_first_a_chip_call_without_a_limit_still_stands() {
+    // No depth file rows: no gene has a read-support limit, but the call
+    // has its own reads. Before, the line under the count said "no result
+    // either way".
+    let (out, _) = report(&r882("40,6", "0.130", "46"));
+    let second = out.lines().nth(1).unwrap();
+    assert_eq!(
+        second,
+        "No CHIP gene has the depth for a gene-wide read-support limit (at least 3 reads with the change). The CHIP call counted above still stands for review, but the rest of the screen has no result either way. Not a diagnosis.",
+        "{out}"
+    );
+    let calls = r882("40,6", "0.130", "46")
+        + &line(
+            "chr2",
+            25_234_374,
+            "missense",
+            "DNMT3A",
+            DNMT3A,
+            "882R>882C",
+            ("40,6", "0.130", "46"),
+        );
+    let (out, _) = report(&calls);
+    assert!(
+        out.contains("The CHIP calls counted above still stand for review"),
+        "{out}"
+    );
+    // No call: the run has no result either way, as before.
+    let (out, _) = report(&r882("594,6", "0.010", "600"));
+    assert!(
+        out.contains("No CHIP gene has the depth to find a clone (at least 3 reads with the change): no result either way."),
+        "{out}"
+    );
+}

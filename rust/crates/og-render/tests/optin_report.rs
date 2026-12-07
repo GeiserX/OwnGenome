@@ -114,6 +114,26 @@ fn the_chip_lines_show_the_call_the_limit_and_the_uncovered_gene() {
     assert!(frame_of(&page, "chip").contains("<h2>Clonal Haematopoiesis (CHIP)</h2>"));
 }
 
+/// A call with no gene-wide limit: before, the line under the call said
+/// "no result either way", as if the run had found nothing to read.
+#[test]
+fn red_first_a_chip_call_without_a_limit_still_stands() {
+    let data = r#"{"calls": [{"gene": "JAK2", "protein_change": "V617F", "vaf": "0.300",
+      "alt_reads": "3", "depth": "10", "note": "hotspot V617F", "status": "chip"}],
+      "other": 0, "median_depth": null, "median_limit": null, "not_covered": ["DNMT3A", "JAK2"]}"#;
+    let s = parse(&chip_summary(data));
+    let want = "No CHIP gene has the depth for a gene-wide read-support limit. The call above still stands for review, but the rest of the screen has no result either way.";
+    assert_eq!(chip::limit_line(&s.section("chip")).unwrap(), want);
+    let lines = chip::lines(&s.section("chip"), "S1").unwrap();
+    assert!(lines[0].starts_with("JAK2 V617F: VAF 0.300"), "{lines:?}");
+    assert_eq!(lines[1], want, "{lines:?}");
+    let (txt, page) = both(&chip_summary(data));
+    for report in [txt.as_str(), frame_of(&page, "chip")] {
+        assert!(report.contains("still stands for review"), "{report}");
+        assert!(!report.contains("depth to find a clone"), "{report}");
+    }
+}
+
 // --- step 47, viral -----------------------------------------------------------------
 
 fn viral_summary(data: &str) -> String {

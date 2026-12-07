@@ -812,13 +812,21 @@ pub fn stated_limit(limits: impl IntoIterator<Item = f64>) -> Option<f64> {
 }
 
 /// The read-support sentence for the depth rows, read back from the rows
-/// as `og summary collect` reads them.
-pub fn summary_line(depth: &[DepthRow]) -> String {
+/// as `og summary collect` reads them; `calls` is the number of `chip`
+/// calls, which still stand when no gene has a limit.
+pub fn summary_line(depth: &[DepthRow], calls: usize) -> String {
     let covered: Vec<&DepthRow> = depth.iter().filter(|r| r[6] == "covered").collect();
     let (Some(med), Some(lim)) = (
         stated_limit(covered.iter().filter_map(|r| num(&r[4]))),
         stated_limit(covered.iter().filter_map(|r| num(&r[5]))),
     ) else {
+        if calls > 0 {
+            return format!(
+                "No CHIP gene has the depth for a gene-wide read-support limit (at least {MIN_ALT_READS} reads with the change). The CHIP call{} counted above still {} for review, but the rest of the screen has no result either way. Not a diagnosis.",
+                if calls == 1 { "" } else { "s" },
+                if calls == 1 { "stands" } else { "stand" }
+            );
+        }
         return format!(
             "No CHIP gene has the depth to find a clone (at least {MIN_ALT_READS} reads with the change): no result either way."
         );
@@ -897,10 +905,10 @@ pub fn report(files: &Files, sample: &str) -> Result<String, Error> {
     let genes = read_gff(&files.gff)?;
     let rows = classify(&read_calls(&files.calls)?, &table, &genes, &files.calls)?;
     let depth = depth_rows(&table, &genes, &files.bed, &files.depth)?;
-    let summary = summary_line(&depth);
+    let n = rows.iter().filter(|r| r[12] == "chip").count();
+    let summary = summary_line(&depth, n);
     write_atomic(&files.out, tsv(&OUT_COLUMNS, &rows).as_bytes())?;
     write_atomic(&files.depth_out, tsv(&DEPTH_COLUMNS, &depth).as_bytes())?;
-    let n = rows.iter().filter(|r| r[12] == "chip").count();
     let fit = rows
         .iter()
         .filter(|r| r[12] == "chip" && r[14].contains("also fit an inherited"))
