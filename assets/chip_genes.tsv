@@ -15,7 +15,7 @@ TET2	all	none	Second most common CHIP gene. Truncating changes only; missense ch
 ASXL1	exons:12-13	none	Third most common CHIP gene. Truncating changes in the last two exons (12 and 13 here, 11 and 12 in the older transcript numbering), where the CHIP studies count them; earlier ones are listed, not counted.	25426837;19388938
 JAK2	none	V617F	V617F only, the change behind most myeloproliferative neoplasms.	25426837;15858187
 TP53	all	102-292	Missense changes count in the DNA-binding core domain, residues 102 to 292.	25426837;8023157
-PPM1D	exons:6-6	none	Truncating changes in the last exon (6), where the mosaic and clonal ones cluster.	23242139;29954749
+PPM1D	exons:6-6	none	Truncating changes in the last exon (6), where the mosaic and clonal ones cluster; one after codon 585, past the enriched region, is counted with a note.	23242139;29954749
 SF3B1	none	K700	K700, the hotspot of SF3B1.	21995386;23335386
 SRSF2	none	P95	P95, the hotspot of SRSF2.	21909114;23335386
 U2AF1	none	S34,Q157	S34 and Q157, the two hotspots of U2AF1.	22158538;23335386

@@ -54,7 +54,7 @@ With `run-all.sh`: `TOOLS=...,chip`. It is opt-in, so a run lists step 49 only w
 | ASXL1 | truncating in the last two exons, 12 and 13 (11 and 12 in the older transcript numbering of the CHIP studies) | 25426837, 19388938 |
 | JAK2 | V617F | 25426837, 15858187 |
 | TP53 | truncating anywhere; missense in the DNA-binding core domain, residues 102 to 292 | 25426837, 8023157 |
-| PPM1D | truncating in the last exon (6) | 23242139, 29954749 |
+| PPM1D | truncating in the last exon (6). One after codon 585 still counts, and its note says it is past the region where blood clones select PPM1D truncations (no enrichment in codons 585 to 605) | 23242139, 29954749 |
 | SF3B1 | missense at K700 | 21995386, 23335386 |
 | SRSF2 | missense at P95 | 21909114, 23335386 |
 | U2AF1 | missense at S34 and Q157 | 22158538, 23335386 |

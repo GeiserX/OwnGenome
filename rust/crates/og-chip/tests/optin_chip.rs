@@ -406,6 +406,35 @@ fn the_chip_classes() {
 }
 
 #[test]
+fn a_ppm1d_truncation_after_codon_585_is_counted_with_a_note() {
+    // Blood clones select PPM1D truncations up to about codon 585; the last
+    // 20 codons show no enrichment (Kahn et al. 2018). A later one still
+    // counts, as in the CHIP studies, and its note says it lies past that.
+    let ppm1d = |csq, aa| call("chr17", 60_664_000, csq, "PPM1D", "ENST00000305921", aa);
+    let late = "after codon 585";
+    for (c, what) in [
+        (ppm1d("stop_gained", "600R>600*"), "stop at 600"),
+        (ppm1d("frameshift", "590Q>590"), "frameshift at 590"),
+    ] {
+        let r = &rows_of(&[c]).unwrap()[0];
+        assert_eq!(
+            (r["status"].as_str(), r["class"].as_str()),
+            ("chip", "truncating"),
+            "{what}"
+        );
+        assert!(r["note"].contains(late), "{what}: {}", r["note"]);
+    }
+    for (c, what) in [
+        (ppm1d("stop_gained", "500R>500*"), "stop at 500"),
+        (ppm1d("stop_gained", "585R>585*"), "stop at 585"),
+    ] {
+        let r = &rows_of(&[c]).unwrap()[0];
+        assert_eq!(r["status"], "chip", "{what}");
+        assert!(!r["note"].contains(late), "{what}: {}", r["note"]);
+    }
+}
+
+#[test]
 fn cbl_exon_nine_extends_beyond_the_linker_and_ring_finger_rule() {
     let cbl = |pos, aa| Call {
         alt: "G",

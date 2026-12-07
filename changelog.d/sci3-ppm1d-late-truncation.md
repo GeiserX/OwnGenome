@@ -1,0 +1,1 @@
+- Step 49 (CHIP) still counts a PPM1D stop or frameshift after codon 585, and its note now says it lies past the region where blood clones select PPM1D truncations, so it is weaker evidence of a clone.

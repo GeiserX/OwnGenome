@@ -327,6 +327,12 @@ pub fn parse_bcsq(field: &str, tx: &str) -> Bcsq {
     Bcsq::default()
 }
 
+/// Genes whose blood clones select truncations only up to a codon: Kahn et
+/// al. 2018 (PMID 29954749) found PPM1D truncations enriched up to residue
+/// 585 and not in the last 20 codons (585 to 605). A truncation after the
+/// codon still counts, as in the CHIP studies, and its note says so.
+const LATE_TRUNCATION: [(&str, i128); 1] = [("PPM1D", 585)];
+
 /// The class a change belongs to (`""` when none) and why.
 pub fn in_class(row: &Row, b: &Bcsq, exon: i128, nexons: usize) -> (&'static str, String) {
     let trunc = parse_truncating(&row.truncating).unwrap_or(Truncating::None);
@@ -337,7 +343,15 @@ pub fn in_class(row: &Row, b: &Bcsq, exon: i128, nexons: usize) -> (&'static str
         .collect();
     hit.sort_unstable();
     if let Some(first) = hit.first() {
-        return match trunc {
+        let late = LATE_TRUNCATION
+            .iter()
+            .find(|(g, cut)| *g == row.gene && b.codon > *cut)
+            .map_or(String::new(), |(g, cut)| {
+                format!(
+                    "; after codon {cut}, past the region where {g} truncations are enriched in blood clones, so weaker evidence of a clone"
+                )
+            });
+        let (class, why) = match trunc {
             Truncating::All => ("truncating", (*first).to_owned()),
             Truncating::Exons(a, z) if a <= exon && exon <= z => {
                 ("truncating", format!("{first} in exon {exon}"))
@@ -352,6 +366,11 @@ pub fn in_class(row: &Row, b: &Bcsq, exon: i128, nexons: usize) -> (&'static str
                 "",
                 "truncating changes of this gene are not counted".to_owned(),
             ),
+        };
+        return if class.is_empty() {
+            (class, why)
+        } else {
+            (class, why + &late)
         };
     }
     if b.csq.iter().any(|c| c == "missense") {
