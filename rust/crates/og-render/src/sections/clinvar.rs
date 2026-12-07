@@ -5,173 +5,28 @@
 //! ([`super::deep_intronic`]). The conflicting records some labs call P/LP
 //! (`conflicting`) get a review list of their own, apart from every count.
 //!
-//! It also holds what the clinical sections share: [`D`], a dict of
-//! summary.json read with Python's rules, and the Viewer cell of a findings
-//! table.
+//! It also holds the Viewer cell of a findings table, which the clinical
+//! sections share. [`D`], a dict of summary.json read with Python's rules,
+//! lives in [`crate::model`]; this module re-exports it and
+//! [`list_or_empty`] for the callers that name them here.
 
 use pycompat::fmt::{general, ljust, percent};
 use pycompat::json::Value;
 
 use crate::model::{
-    Card, Cell, Colour, HtmlPart, Inline, Layout, Line, Malformed, Section, Summary, Table,
-    contains, num, py, py_eq, truthy,
+    Card, Cell, Colour, HtmlPart, Inline, Layout, Line, Malformed, Section, Summary, Table, py,
+    truthy,
 };
 use crate::notes::{CLINVAR_FREQ_NOTE, DEEP_INTRONIC_NOTE};
 use crate::sections::{cdna, cdna_scan, deep_intronic};
 use crate::{html, text};
 
+pub use crate::model::{D, list_or_empty};
+
 /// The hits the report lists, and the anchor of their table (the charts
 /// link a listed hit there).
 pub const HITS_SHOWN: usize = 50;
 pub const HITS_ANCHOR: &str = "clinvar-hits";
-
-// --- a dict of summary.json, read with Python's rules ---------------------------------
-
-/// A value of summary.json and the path that names it in an error.
-#[derive(Debug, Clone)]
-pub struct D<'a> {
-    pub v: &'a Value,
-    pub path: String,
-}
-
-impl<'a> D<'a> {
-    pub fn new(v: &'a Value, path: impl Into<String>) -> D<'a> {
-        D {
-            v,
-            path: path.into(),
-        }
-    }
-
-    /// The data of section `sec`.
-    pub fn of(sec: &Section<'a>) -> D<'a> {
-        D::new(sec.data, format!("sections.{}.data", sec.key))
-    }
-
-    fn child(&self, v: &'a Value, key: &str) -> D<'a> {
-        D::new(v, format!("{}.{key}", self.path))
-    }
-
-    /// `d[key]`.
-    pub fn at(&self, key: &str) -> Result<D<'a>, Malformed> {
-        crate::model::need(self.v, key, &self.path).map(|v| self.child(v, key))
-    }
-
-    /// `d.get(key)`: `None` for a missing key.
-    pub fn get(&self, key: &str) -> Result<Option<D<'a>>, Malformed> {
-        Ok(crate::model::get(self.v, key, &self.path)?.map(|v| self.child(v, key)))
-    }
-
-    /// `d.get(key)` when it is true, else `None`.
-    pub fn opt(&self, key: &str) -> Result<Option<D<'a>>, Malformed> {
-        Ok(self.get(key)?.filter(|x| truthy(x.v)))
-    }
-
-    /// `bool(d.get(key))`.
-    pub fn flag(&self, key: &str) -> Result<bool, Malformed> {
-        Ok(self.opt(key)?.is_some())
-    }
-
-    /// `key in d`.
-    pub fn has(&self, key: &str) -> bool {
-        contains(self.v, key)
-    }
-
-    /// `str(d[key])`.
-    pub fn s(&self, key: &str) -> Result<String, Malformed> {
-        self.at(key)?.text()
-    }
-
-    /// `str(d.get(key))`: `None` for a missing key.
-    pub fn s_or_none(&self, key: &str) -> Result<String, Malformed> {
-        self.get(key)?.map_or(Ok("None".to_owned()), |x| x.text())
-    }
-
-    /// `str(d.get(key, default))`.
-    pub fn s_or(&self, key: &str, default: &str) -> Result<String, Malformed> {
-        self.get(key)?.map_or(Ok(default.to_owned()), |x| x.text())
-    }
-
-    /// `str(v)`.
-    pub fn text(&self) -> Result<String, Malformed> {
-        py(self.v)
-    }
-
-    /// `v` where Python needs a string (`html.escape(v)`, `s + v`).
-    pub fn string(&self) -> Result<&'a str, Malformed> {
-        match self.v {
-            Value::Str(s) => Ok(s),
-            _ => Err(Malformed(format!("{} is not a string", self.path))),
-        }
-    }
-
-    /// `bool(v)`.
-    pub fn truthy(&self) -> bool {
-        truthy(self.v)
-    }
-
-    /// `v is None`.
-    pub fn is_none(&self) -> bool {
-        matches!(self.v, Value::Null)
-    }
-
-    /// `v == text`.
-    pub fn is(&self, text: &str) -> bool {
-        matches!(self.v, Value::Str(s) if s == text)
-    }
-
-    /// The items of a list.
-    pub fn items(&self) -> Result<Vec<D<'a>>, Malformed> {
-        match self.v {
-            Value::Array(a) => Ok(a
-                .iter()
-                .enumerate()
-                .map(|(i, v)| D::new(v, format!("{}[{i}]", self.path)))
-                .collect()),
-            _ => Err(Malformed(format!("{} is not a list", self.path))),
-        }
-    }
-
-    /// The items of a dict, in its order.
-    pub fn pairs(&self) -> Result<Vec<(&'a str, D<'a>)>, Malformed> {
-        match self.v {
-            Value::Object(o) => Ok(o
-                .iter()
-                .map(|(k, v)| (k.as_str(), self.child(v, k)))
-                .collect()),
-            _ => Err(Malformed(format!("{} is not a dict", self.path))),
-        }
-    }
-
-    /// `len(v)` of a list, dict or string.
-    pub fn len(&self) -> Result<usize, Malformed> {
-        match self.v {
-            Value::Array(a) => Ok(a.len()),
-            Value::Object(o) => Ok(o.len()),
-            Value::Str(s) => Ok(s.chars().count()),
-            _ => Err(Malformed(format!("{} has no length", self.path))),
-        }
-    }
-
-    /// `not v` of a list, dict or string.
-    pub fn is_empty(&self) -> Result<bool, Malformed> {
-        Ok(self.len()? == 0)
-    }
-
-    /// The number `v` is.
-    pub fn num(&self) -> Result<f64, Malformed> {
-        num(Some(self.v)).ok_or_else(|| Malformed(format!("{} is not a number", self.path)))
-    }
-
-    /// `v == n` for a number `n`.
-    pub fn is_num(&self, n: i128) -> bool {
-        py_eq(self.v, &Value::Int(n))
-    }
-}
-
-/// `d.get(key) or []` as a list.
-pub fn list_or_empty<'a>(d: &D<'a>, key: &str) -> Result<Vec<D<'a>>, Malformed> {
-    d.opt(key)?.map_or(Ok(Vec::new()), |x| x.items())
-}
 
 /// `f"{v:<width}"`: a string, a number or a bool padded to `width`.
 pub fn lj(v: &D<'_>, width: usize) -> Result<String, Malformed> {
