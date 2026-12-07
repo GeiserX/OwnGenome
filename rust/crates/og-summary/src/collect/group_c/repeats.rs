@@ -820,11 +820,23 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                 })
                 .collect::<Vec<Sizing>>()
         };
-        let sizing = sized_against(if rep == "LRP12" {
+        let mut sizing = sized_against(if rep == "LRP12" {
             Some(LRP12_REVIEW_MIN)
         } else {
             path_min
         });
+        // ExpansionHunter's LowDepth (locus depth under 10x or too few
+        // reads across a breakend) can miss an expanded allele, whatever the
+        // spanning reads of the allele it did see: no allele of a record that
+        // failed a filter reads as sized.
+        let failed_filter = !matches!(r[6].as_str(), "PASS" | "." | "");
+        if failed_filter {
+            for z in &mut sizing {
+                if z.read() {
+                    *z = Sizing::LowConfidence;
+                }
+            }
+        }
         let raw_status: Vec<&str> = if st.is_some() {
             info.get("STR_STATUS")
                 .copied()
@@ -865,6 +877,9 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
             .set("zone", s(""))
             .set("zone_label", s(""))
             .set("zone_citation", s(""));
+        if failed_filter {
+            item.put("filter", s(&r[6]));
+        }
         let sized: Vec<i128> = counts
             .iter()
             .zip(&sizing)

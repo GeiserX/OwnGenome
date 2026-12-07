@@ -1,0 +1,1 @@
+- Stop showing a repeat locus that ExpansionHunter marked `LowDepth` as sized: every allele of a record that failed its filter is now low confidence, so a normal-looking count joins the not-sized list instead of reading as an assessed normal result, and `summary.json` keeps the filter as `filter`.
