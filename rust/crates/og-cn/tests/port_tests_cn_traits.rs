@@ -20,12 +20,13 @@
 //!      `og cn call --table` writes the metric table and exits 0; a table
 //!      with other regions, or a short row, in either input exits 2, and so
 //!      does a missing `--bedcov-mapq1`;
-//!   8. the demo sample's HBA table (`og dev demo-sample`, the literals of
-//!      `rust/crates/og-dev/src/demo/sv.rs`) is the one `og cn call` writes
-//!      for the demo's depths.
+//!   8. the demo sample's HBA table (`og dev demo-sample`, the constants of
+//!      `og_dev::demo::sv`) is the one `og cn call` writes for the demo's
+//!      depths.
 //!
 //! This was `tests/test_hba_copy_number.py`.
 
+use og_dev::demo::sv::{HBA_DEPTH, HBA_Q1, HBA_TABLE};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -401,55 +402,15 @@ fn call_refuses_other_regions_or_a_short_row_in_either_table() {
     }
 }
 
-/// The demo builder's source: `og dev demo-sample` writes step 35's HBA
-/// table from these literals.
-const DEMO_HBA: &str = "rust/crates/og-dev/src/demo/sv.rs";
-
-/// The `[("name", number), ...]` array assigned to `pub const VAR` in `src`.
-fn rust_pairs(src: &str, var: &str) -> Depth {
-    let start = src
-        .find(&format!("pub const {var}: "))
-        .unwrap_or_else(|| panic!("the demo builder has no {var} array"));
-    let rest = &src[start..];
-    let body = &rest[rest.find("= [").unwrap() + 3..rest.find("];").unwrap()];
-    body.split('(')
-        .skip(1)
-        .map(|kv| {
-            let kv = kv.split(')').next().unwrap();
-            let (k, v) = kv.split_once(',').unwrap();
-            let k = k.trim().trim_matches('"');
-            let name = ["flank_left", "HBA2", "HBA1", "flank_right"]
-                .into_iter()
-                .find(|n| *n == k)
-                .unwrap_or_else(|| panic!("{var}: unknown region {k}"));
-            (name, v.trim().parse().unwrap())
-        })
-        .collect()
-}
-
-/// The string the `concat!` of literals assigned to `pub const VAR` in
-/// `src` joins to.
-fn rust_concat(src: &str, var: &str) -> String {
-    let start = src
-        .find(&format!("pub const {var}: &str = concat!("))
-        .unwrap_or_else(|| panic!("the demo builder has no {var} literal"));
-    let rest = &src[start..];
-    let body = &rest[rest.find("concat!(").unwrap() + 8..rest.find(");").unwrap()];
-    let mut out = String::new();
-    for piece in body.split('"').skip(1).step_by(2) {
-        out.push_str(&piece.replace("\\t", "\t").replace("\\n", "\n"));
-    }
-    out
-}
-
+/// `og dev demo-sample` writes step 35's HBA table as a constant: it must be
+/// what `og cn call --locus HBA` writes for the demo's depths.
 #[test]
 fn the_demo_hba_table_is_what_og_cn_call_writes_for_its_depths() {
-    let src = std::fs::read_to_string(format!("{REPO}/{DEMO_HBA}")).unwrap();
-    let depth = rust_pairs(&src, "HBA_DEPTH");
-    let q1 = rust_pairs(&src, "HBA_Q1");
+    let depth: Depth = HBA_DEPTH.into_iter().collect();
+    let q1: Depth = HBA_Q1.into_iter().collect();
     assert_eq!(depth.len(), 4, "{depth:?}");
     assert_eq!(q1.len(), 4, "{q1:?}");
-    let want = rust_concat(&src, "HBA_TABLE");
+    let want = HBA_TABLE;
     assert!(want.starts_with("metric\tvalue\nstatus\t"), "{want:?}");
     let d = dir("demo");
     bedcov(&d.join("cov.tsv"), &depth);

@@ -12,5 +12,8 @@ og-filters.workspace = true
 og-io.workspace = true
 pycompat.workspace = true
 
+[dev-dependencies]
+og-dev.workspace = true
+
 [lints]
 workspace = true

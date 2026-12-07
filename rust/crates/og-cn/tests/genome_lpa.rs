@@ -626,21 +626,6 @@ fn kiv2_4925_statuses_and_what_is_not_counted() {
 
 // 9. the demo's step 46 table
 
-/// The string the `concat!` of string literals assigned to `const NAME` in
-/// `src` (Rust source) joins to.
-fn rs_str(src: &str, name: &str) -> String {
-    let start = src
-        .find(&format!("const {name}: &str = concat!("))
-        .unwrap_or_else(|| panic!("no {name} literal"));
-    let rest = &src[start..];
-    let body = &rest[rest.find('(').unwrap() + 1..rest.find("\n);").unwrap()];
-    body.split('"')
-        .skip(1)
-        .step_by(2)
-        .map(|p| p.replace("\\t", "\t").replace("\\n", "\n"))
-        .collect()
-}
-
 /// The demo writer `og dev demo-sample` (it replaced
 /// `tests/demo/make_demo_sample.py`) writes step 46's table as a constant:
 /// it must be what `og cn call` writes for the demo's depths, about 37
@@ -649,8 +634,7 @@ fn rs_str(src: &str, name: &str) -> String {
 /// KIV-2 depth at MAPQ 0 (MAPQ >= 1: KIV-2 x 0.5, the rest x 0.98).
 #[test]
 fn the_demo_step_46_table_is_what_og_cn_call_writes_for_its_depths() {
-    let src = read(&format!("{REPO}/rust/crates/og-dev/src/demo/clinical.rs"));
-    let want = rs_str(&src, "LPA_TABLE");
+    let want = og_dev::demo::clinical::LPA_TABLE;
     assert!(
         want.starts_with("metric\tvalue\nstatus\testimated\n"),
         "{want:?}"
