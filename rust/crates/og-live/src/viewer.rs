@@ -33,7 +33,7 @@ use indexmap::IndexMap;
 use pycompat::json::{self, Dump, Value};
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -56,19 +56,9 @@ pub const LIVE_CSP: &str = "default-src 'none'; script-src 'self'; connect-src '
      base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
 /// The `Host` names a request may carry (its port aside).
 const ALLOWED_HOSTS: [&str; 3] = ["127.0.0.1", "localhost", "[::1]"];
-/// Headers a proxy adds when it forwards a request (lower case).
-pub const FORWARDED_HEADERS: [&str; 5] = [
-    "forwarded",
-    "x-forwarded-for",
-    "x-forwarded-host",
-    "x-forwarded-proto",
-    "x-real-ip",
-];
 /// Why a forwarded request is refused.
 const FORWARDED_TEXT: &str = "the viewer has no password, so it does not answer a request a proxy \
      forwarded: reach it over an ssh port forward instead (docs/viewer.md)";
-/// The longest request head read, in bytes.
-const MAX_HEAD: usize = 64 * 1024;
 /// How much of a file one write sends.
 const CHUNK: usize = 1 << 20;
 
@@ -496,34 +486,17 @@ impl Request {
     }
 }
 
-/// Reads the request line and headers; `None` for anything that is not an
-/// HTTP request head within [`MAX_HEAD`] bytes.
+/// Reads the request line and headers with the live site's reader; `None`
+/// for anything that is not an HTTP request head within its size limit.
 fn read_head(stream: &TcpStream) -> Option<Request> {
-    let mut r = BufReader::new(stream.take(MAX_HEAD as u64));
-    let mut line = String::new();
-    r.read_line(&mut line).ok()?;
-    let line = line.trim_end_matches(['\r', '\n']).to_owned();
-    let mut parts = line.split(' ');
-    let (method, target, version) = (parts.next()?, parts.next()?, parts.next()?);
-    if parts.next().is_some() || !version.starts_with("HTTP/") || method.is_empty() {
+    let (line, method, target, headers) =
+        crate::server::read_head_line(&mut BufReader::new(stream))?;
+    if method.is_empty() {
         return None;
     }
-    let mut headers = Vec::new();
-    loop {
-        let mut h = String::new();
-        if r.read_line(&mut h).ok()? == 0 {
-            return None;
-        }
-        let h = h.trim_end_matches(['\r', '\n']);
-        if h.is_empty() {
-            break;
-        }
-        let (k, v) = h.split_once(':')?;
-        headers.push((k.trim().to_ascii_lowercase(), v.trim().to_owned()));
-    }
     Some(Request {
-        method: method.to_owned(),
-        target: target.to_owned(),
+        method,
+        target,
         line,
         headers,
     })
@@ -663,7 +636,7 @@ fn answer(shared: &Shared, stream: &mut TcpStream) -> io::Result<()> {
             403,
             "the Host header must be 127.0.0.1 or localhost",
         )
-    } else if FORWARDED_HEADERS.iter().any(|h| req.header(h).is_some()) {
+    } else if crate::server::is_forwarded(&req.headers) {
         fail(stream, is_head, 403, FORWARDED_TEXT)
     } else {
         // The config percent-encodes each file name (a space, '#' or '?' in

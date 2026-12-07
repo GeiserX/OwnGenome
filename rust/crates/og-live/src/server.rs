@@ -201,7 +201,9 @@ impl Config {
 pub struct AccessLog {
     path: PathBuf,
     max_bytes: u64,
-    lock: Mutex<()>,
+    /// Held while a row is written; true while writes fail, so a run of
+    /// failures is reported once.
+    lock: Mutex<bool>,
 }
 
 /// The UTC time now as `2026-11-20T10:00:00Z`.
@@ -221,13 +223,20 @@ impl AccessLog {
         Ok(AccessLog {
             path: path.to_owned(),
             max_bytes: (max_mb * 1024.0 * 1024.0) as u64,
-            lock: Mutex::new(()),
+            lock: Mutex::new(false),
         })
     }
 
     /// One row: the time, then each field with tabs and line breaks as
-    /// spaces, cut at 200 characters, `-` for none.
+    /// spaces, cut at 200 characters, `-` for none. A row that cannot be
+    /// written is lost, and the first failure of a run of failures says so
+    /// on stderr; a row written ends the run.
     pub fn write(&self, fields: &[&str]) {
+        self.write_to(fields, &mut io::stderr());
+    }
+
+    /// [`AccessLog::write`] with its failure line going to `err`.
+    fn write_to(&self, fields: &[&str], err: &mut dyn Write) {
         let mut row = utc_now();
         for f in fields {
             let f = if f.is_empty() { "-" } else { f };
@@ -246,25 +255,51 @@ impl AccessLog {
             row.push_str(&clean);
         }
         row.push('\n');
-        let _g = lock(&self.lock);
+        let mut failing = lock(&self.lock);
+        match self.append(row) {
+            Ok(()) => *failing = false,
+            Err(e) => {
+                if !*failing {
+                    let _ = writeln!(
+                        err,
+                        "og live: the access log {}: {e}; rows are lost until a write works again (only this first failure is reported)",
+                        self.path.display()
+                    );
+                }
+                *failing = true;
+            }
+        }
+    }
+
+    /// Adds `row` to the log, the header first in a new file, after moving
+    /// a log past its size aside. A failed move still writes the row, but
+    /// counts as a failure.
+    fn append(&self, row: String) -> io::Result<()> {
+        let mut moved = Ok(());
         if self.max_bytes > 0 && fs::metadata(&self.path).is_ok_and(|m| m.len() > self.max_bytes) {
             let mut old = self.path.clone().into_os_string();
             old.push(".1");
-            let _ = fs::rename(&self.path, old);
+            moved = fs::rename(&self.path, &old).map_err(|e| {
+                io::Error::new(
+                    e.kind(),
+                    format!("cannot move it to {}: {e}", Path::new(&old).display()),
+                )
+            });
         }
         let new = !self.path.exists();
-        if let Ok(mut f) = OpenOptions::new()
+        let mut f = OpenOptions::new()
             .create(true)
             .append(true)
             .open(&self.path)
-        {
-            let text = if new {
-                format!("{}{row}", Self::HEADER)
-            } else {
-                row
-            };
-            let _ = f.write_all(text.as_bytes());
-        }
+            .map_err(|e| io::Error::new(e.kind(), format!("cannot open it: {e}")))?;
+        let text = if new {
+            format!("{}{row}", Self::HEADER)
+        } else {
+            row
+        };
+        f.write_all(text.as_bytes())
+            .map_err(|e| io::Error::new(e.kind(), format!("cannot write to it: {e}")))?;
+        moved
     }
 }
 
@@ -510,19 +545,20 @@ fn netloc(url: &str) -> &str {
     &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())]
 }
 
-/// Whether a request says it came through a proxy: a `Forwarded`,
-/// `X-Forwarded-*` or `X-Real-IP` header. Without a password the site is
-/// for this machine only, and a proxy would hand it to anyone who reaches
-/// the proxy.
-fn forwarded(req: &Req<'_>) -> bool {
-    req.headers
+/// Whether request headers (names lowered) say the request came through a
+/// proxy: a `Forwarded`, any `X-Forwarded-*` or an `X-Real-IP` header.
+/// Without a password the site is for this machine only, and a proxy would
+/// hand it to anyone who reaches the proxy. The viewer (`og view serve`),
+/// which has no password at all, refuses the same headers.
+pub(crate) fn is_forwarded(headers: &[(String, String)]) -> bool {
+    headers
         .iter()
         .any(|(k, _)| k == "forwarded" || k == "x-real-ip" || k.starts_with("x-forwarded-"))
 }
 
 /// Answers one request.
 pub fn handle(req: &mut Req<'_>) -> io::Result<()> {
-    if req.live.cfg.auth.hash.is_none() && forwarded(req) {
+    if req.live.cfg.auth.hash.is_none() && is_forwarded(&req.headers) {
         req.log("forwarded-refused", "-", "-", 403);
         return req.deny(
             403,
@@ -874,6 +910,12 @@ type Headers = Vec<(String, String)>;
 /// The head of one request: method, target and headers (names lowered);
 /// `None` for one that cannot be read.
 pub(crate) fn read_head(r: &mut dyn BufRead) -> Option<(String, String, Headers)> {
+    read_head_line(r).map(|(_, method, target, headers)| (method, target, headers))
+}
+
+/// [`read_head`] with the request line first, as it came: the viewer
+/// writes it in its log.
+pub(crate) fn read_head_line(r: &mut dyn BufRead) -> Option<(String, String, String, Headers)> {
     let mut head = Vec::new();
     loop {
         let mut line = Vec::new();
@@ -910,7 +952,12 @@ pub(crate) fn read_head(r: &mut dyn BufRead) -> Option<(String, String, Headers)
         let (k, v) = l.split_once(':')?;
         headers.push((k.trim().to_ascii_lowercase(), v.trim().to_owned()));
     }
-    Some((method.to_owned(), target.to_owned(), headers))
+    Some((
+        first.to_owned(),
+        method.to_owned(),
+        target.to_owned(),
+        headers,
+    ))
 }
 
 /// A socket whose reads share one deadline, so a client that sends its
@@ -1784,6 +1831,36 @@ mod tests {
         assert_eq!(lines.next(), Some(AccessLog::HEADER.trim_end()));
         let row: Vec<&str> = lines.next().unwrap().split('\t').collect();
         assert_eq!(&row[1..], ["127.0.0.1", "-", "file", "S1", "a b c", "200"]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn access_log_failures_are_reported_once_per_run() {
+        let dir = std::env::temp_dir().join(format!("og-live-log-fail-{}", std::process::id()));
+        let path = dir.join("a.log");
+        let log = AccessLog::new(&path, 0.0).unwrap();
+        let mut err = Vec::new();
+        let lines = |err: &Vec<u8>| String::from_utf8_lossy(err).lines().count();
+        // A folder where the log should be: it cannot be opened for writing,
+        // by root either.
+        fs::create_dir_all(&path).unwrap();
+        log.write_to(&["127.0.0.1", "", "file", "S1", "-", "200"], &mut err);
+        assert_eq!(lines(&err), 1, "the first failure says so");
+        let text = String::from_utf8_lossy(&err).into_owned();
+        assert!(
+            text.contains("the access log") && text.contains("a.log"),
+            "{text}"
+        );
+        log.write_to(&["127.0.0.1", "", "file", "S1", "-", "200"], &mut err);
+        assert_eq!(lines(&err), 1, "a second failure in the run is quiet");
+        fs::remove_dir(&path).unwrap();
+        log.write_to(&["127.0.0.1", "", "file", "S1", "-", "200"], &mut err);
+        assert_eq!(lines(&err), 1, "a row written says nothing");
+        assert_eq!(fs::read_to_string(&path).unwrap().lines().count(), 2);
+        fs::remove_file(&path).unwrap();
+        fs::create_dir_all(&path).unwrap();
+        log.write_to(&["127.0.0.1", "", "file", "S1", "-", "200"], &mut err);
+        assert_eq!(lines(&err), 2, "a failure after a success starts a new run");
         fs::remove_dir_all(&dir).unwrap();
     }
 }
