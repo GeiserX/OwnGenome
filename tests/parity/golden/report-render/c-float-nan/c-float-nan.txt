@@ -231,12 +231,12 @@
   C*06:02 not determined (HLA-C not typed): psoriasis (Nair 2006, Am J Hum Genet)
   DQB1*06:02 not determined (HLA-DQB1 not typed): narcolepsy with cataplexy (Mignot 2001, Am J Hum Genet)
   DRB1*15:01 not determined (HLA-DRB1 not typed): multiple sclerosis (Barcellos 2003, Am J Hum Genet)
-  DRB1*01:01 not determined (HLA-DRB1 not typed): rheumatoid arthritis, shared epitope allele (Gregersen 1987, Arthritis Rheum)
-  DRB1*04:01 not determined (HLA-DRB1 not typed): rheumatoid arthritis, shared epitope allele (Gregersen 1987, Arthritis Rheum)
-  DRB1*04:04 not determined (HLA-DRB1 not typed): rheumatoid arthritis, shared epitope allele (Gregersen 1987, Arthritis Rheum)
-  DRB1*04:05 not determined (HLA-DRB1 not typed): rheumatoid arthritis, shared epitope allele (Gregersen 1987, Arthritis Rheum)
-  DRB1*04:08 not determined (HLA-DRB1 not typed): rheumatoid arthritis, shared epitope allele (Gregersen 1987, Arthritis Rheum)
-  DRB1*14:02 not determined (HLA-DRB1 not typed): rheumatoid arthritis, shared epitope allele (Gregersen 1987, Arthritis Rheum)
+  DRB1*01:01 not determined (HLA-DRB1 not typed): rheumatoid arthritis, shared epitope allele (a selected list: DRB1*01:02, *10:01 and other shared-epitope alleles are not checked) (Gregersen 1987, Arthritis Rheum)
+  DRB1*04:01 not determined (HLA-DRB1 not typed): rheumatoid arthritis, shared epitope allele (a selected list: DRB1*01:02, *10:01 and other shared-epitope alleles are not checked) (Gregersen 1987, Arthritis Rheum)
+  DRB1*04:04 not determined (HLA-DRB1 not typed): rheumatoid arthritis, shared epitope allele (a selected list: DRB1*01:02, *10:01 and other shared-epitope alleles are not checked) (Gregersen 1987, Arthritis Rheum)
+  DRB1*04:05 not determined (HLA-DRB1 not typed): rheumatoid arthritis, shared epitope allele (a selected list: DRB1*01:02, *10:01 and other shared-epitope alleles are not checked) (Gregersen 1987, Arthritis Rheum)
+  DRB1*04:08 not determined (HLA-DRB1 not typed): rheumatoid arthritis, shared epitope allele (a selected list: DRB1*01:02, *10:01 and other shared-epitope alleles are not checked) (Gregersen 1987, Arthritis Rheum)
+  DRB1*14:02 not determined (HLA-DRB1 not typed): rheumatoid arthritis, shared epitope allele (a selected list: DRB1*01:02, *10:01 and other shared-epitope alleles are not checked) (Gregersen 1987, Arthritis Rheum)
   Information about alleles, not a diagnosis: each line is an association reported in the cited study. Carrying an allele does not mean the condition or reaction will happen, and not carrying it does not rule it out. The genotypes are unphased.
   HLA database: unknown
   HLA typing from short-read WGS is approximate. If either HLA-A or HLA-B allele has a T1K quality of 0 or less, that gene is not passed to PharmCAT (step 36).

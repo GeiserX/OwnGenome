@@ -269,7 +269,7 @@
             {
               "allele": "DRB1*01:01",
               "kind": "disease",
-              "association": "rheumatoid arthritis, shared epitope allele",
+              "association": "rheumatoid arthritis, shared epitope allele (a selected list: DRB1*01:02, *10:01 and other shared-epitope alleles are not checked)",
               "pmids": "2446635",
               "citation": "Gregersen 1987, Arthritis Rheum",
               "state": "not_determined",
@@ -278,7 +278,7 @@
             {
               "allele": "DRB1*04:01",
               "kind": "disease",
-              "association": "rheumatoid arthritis, shared epitope allele",
+              "association": "rheumatoid arthritis, shared epitope allele (a selected list: DRB1*01:02, *10:01 and other shared-epitope alleles are not checked)",
               "pmids": "2446635",
               "citation": "Gregersen 1987, Arthritis Rheum",
               "state": "not_determined",
@@ -287,7 +287,7 @@
             {
               "allele": "DRB1*04:04",
               "kind": "disease",
-              "association": "rheumatoid arthritis, shared epitope allele",
+              "association": "rheumatoid arthritis, shared epitope allele (a selected list: DRB1*01:02, *10:01 and other shared-epitope alleles are not checked)",
               "pmids": "2446635",
               "citation": "Gregersen 1987, Arthritis Rheum",
               "state": "not_determined",
@@ -296,7 +296,7 @@
             {
               "allele": "DRB1*04:05",
               "kind": "disease",
-              "association": "rheumatoid arthritis, shared epitope allele",
+              "association": "rheumatoid arthritis, shared epitope allele (a selected list: DRB1*01:02, *10:01 and other shared-epitope alleles are not checked)",
               "pmids": "2446635",
               "citation": "Gregersen 1987, Arthritis Rheum",
               "state": "not_determined",
@@ -305,7 +305,7 @@
             {
               "allele": "DRB1*04:08",
               "kind": "disease",
-              "association": "rheumatoid arthritis, shared epitope allele",
+              "association": "rheumatoid arthritis, shared epitope allele (a selected list: DRB1*01:02, *10:01 and other shared-epitope alleles are not checked)",
               "pmids": "2446635",
               "citation": "Gregersen 1987, Arthritis Rheum",
               "state": "not_determined",
@@ -314,7 +314,7 @@
             {
               "allele": "DRB1*14:02",
               "kind": "disease",
-              "association": "rheumatoid arthritis, shared epitope allele",
+              "association": "rheumatoid arthritis, shared epitope allele (a selected list: DRB1*01:02, *10:01 and other shared-epitope alleles are not checked)",
               "pmids": "2446635",
               "citation": "Gregersen 1987, Arthritis Rheum",
               "state": "not_determined",

@@ -146,9 +146,11 @@ The rules follow Sollid 1989 (J Exp Med, PMID 2909659), which tied coeliac disea
 | HLA-C\*06:02 | disease | psoriasis | Nair 2006, PMID 16642438 |
 | HLA-DQB1\*06:02 | disease | narcolepsy with cataplexy | Mignot 2001, PMID 11179016 |
 | HLA-DRB1\*15:01 | disease | multiple sclerosis | Barcellos 2003, PMID 12557126 |
-| HLA-DRB1\*01:01, \*04:01, \*04:04, \*04:05, \*04:08, \*14:02 | disease | rheumatoid arthritis, shared epitope alleles | Gregersen 1987, PMID 2446635 |
+| HLA-DRB1\*01:01, \*04:01, \*04:04, \*04:05, \*04:08, \*14:02 | disease | rheumatoid arthritis, shared epitope alleles (a selected list: DRB1\*01:02, \*10:01 and other shared-epitope alleles are not checked) | Gregersen 1987, PMID 2446635 |
 
 Each row reads present, absent, uncertain (the second allele is unresolved, some tied candidates fit, or the allele is a null or questionable-expression form such as `B*57:01:01N`) or not determined (the gene is missing or low confidence). This is information about alleles, not a diagnosis: carrying one does not mean the condition or reaction will happen, and not carrying one does not rule it out.
+
+The rheumatoid arthritis rows are a selected list of shared-epitope alleles, not a shared-epitope test. The shared epitope is a sequence at positions 70 to 74 of DRB1 (QKRAA, QRRAA or RRRAA), and other alleles carry it too, such as DRB1\*01:02, \*04:09, \*04:10, \*04:13, \*10:01 and \*14:06. The report does not check them, so six `absent` rows do not mean you carry no shared epitope.
 
 **Rows the report shortens or labels.**
 

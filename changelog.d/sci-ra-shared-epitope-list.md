@@ -1,0 +1,1 @@
+- The rheumatoid arthritis rows of the HLA section now say they are a selected list of shared-epitope alleles: DRB1\*01:02, \*10:01 and other alleles that carry the shared epitope are not checked, so six `absent` rows do not mean no shared epitope.

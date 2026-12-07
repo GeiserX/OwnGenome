@@ -427,6 +427,33 @@ fn the_allele_table_reads_present_absent_uncertain_and_not_determined() {
 }
 
 #[test]
+fn the_shared_epitope_rows_say_the_list_is_selected() {
+    // DRB1*10:01 carries the shared epitope (RRRAA at 70-74) but is not in
+    // the table: its six rows read absent, so each must say the list is a
+    // selection and other shared-epitope alleles are not checked.
+    let work = scratch("shared-epitope");
+    let json = hla_summary(
+        &work,
+        "se",
+        &[("HLA-DRB1", "DRB1*10:01:01", 40, Some(("DRB1*10:01:01", 40)))],
+    );
+    let (txt, _) = reports(&json);
+    let rows: Vec<&str> = txt
+        .lines()
+        .filter(|l| l.contains("rheumatoid arthritis"))
+        .collect();
+    assert_eq!(rows.len(), 6, "{txt}");
+    for r in rows {
+        assert!(
+            r.contains(" absent: ")
+                && r.contains("a selected list: DRB1*01:02, *10:01 and other shared-epitope alleles are not checked"),
+            "{r}"
+        );
+    }
+    let _ = fs::remove_dir_all(work);
+}
+
+#[test]
 fn both_reports_show_the_hla_rows_the_derived_lines_and_the_note() {
     let work = scratch("hla-report");
     let many: Vec<String> = (1..=12).map(|i| format!("DRB5*01:{i:02}")).collect();

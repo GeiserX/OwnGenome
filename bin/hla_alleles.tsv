@@ -14,9 +14,9 @@ B*27	disease	ankylosing spondylitis	4123836,4688372	Brewerton 1973, Lancet; Schl
 C*06:02	disease	psoriasis	16642438	Nair 2006, Am J Hum Genet
 DQB1*06:02	disease	narcolepsy with cataplexy	11179016	Mignot 2001, Am J Hum Genet
 DRB1*15:01	disease	multiple sclerosis	12557126	Barcellos 2003, Am J Hum Genet
-DRB1*01:01	disease	rheumatoid arthritis, shared epitope allele	2446635	Gregersen 1987, Arthritis Rheum
-DRB1*04:01	disease	rheumatoid arthritis, shared epitope allele	2446635	Gregersen 1987, Arthritis Rheum
-DRB1*04:04	disease	rheumatoid arthritis, shared epitope allele	2446635	Gregersen 1987, Arthritis Rheum
-DRB1*04:05	disease	rheumatoid arthritis, shared epitope allele	2446635	Gregersen 1987, Arthritis Rheum
-DRB1*04:08	disease	rheumatoid arthritis, shared epitope allele	2446635	Gregersen 1987, Arthritis Rheum
-DRB1*14:02	disease	rheumatoid arthritis, shared epitope allele	2446635	Gregersen 1987, Arthritis Rheum
+DRB1*01:01	disease	rheumatoid arthritis, shared epitope allele (a selected list: DRB1*01:02, *10:01 and other shared-epitope alleles are not checked)	2446635	Gregersen 1987, Arthritis Rheum
+DRB1*04:01	disease	rheumatoid arthritis, shared epitope allele (a selected list: DRB1*01:02, *10:01 and other shared-epitope alleles are not checked)	2446635	Gregersen 1987, Arthritis Rheum
+DRB1*04:04	disease	rheumatoid arthritis, shared epitope allele (a selected list: DRB1*01:02, *10:01 and other shared-epitope alleles are not checked)	2446635	Gregersen 1987, Arthritis Rheum
+DRB1*04:05	disease	rheumatoid arthritis, shared epitope allele (a selected list: DRB1*01:02, *10:01 and other shared-epitope alleles are not checked)	2446635	Gregersen 1987, Arthritis Rheum
+DRB1*04:08	disease	rheumatoid arthritis, shared epitope allele (a selected list: DRB1*01:02, *10:01 and other shared-epitope alleles are not checked)	2446635	Gregersen 1987, Arthritis Rheum
+DRB1*14:02	disease	rheumatoid arthritis, shared epitope allele (a selected list: DRB1*01:02, *10:01 and other shared-epitope alleles are not checked)	2446635	Gregersen 1987, Arthritis Rheum
