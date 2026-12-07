@@ -793,3 +793,28 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+lookup	site-block-ref	stderr	og lookup report writes its read notes (a file streamed without an index, a build it cannot verify from the header) to stderr, as og lookup query does; the oracle printed none
+lookup	site-block-no-ref	stderr	og lookup report writes its read notes (a file streamed without an index, a build it cannot verify from the header) to stderr, as og lookup query does; the oracle printed none
+lookup	site-block-start	stderr	og lookup report writes its read notes (a file streamed without an index, a build it cannot verify from the header) to stderr, as og lookup query does; the oracle printed none
+lookup	site-no-record	stderr	og lookup report writes its read notes (a file streamed without an index, a build it cannot verify from the header) to stderr, as og lookup query does; the oracle printed none
+lookup	site-no-call-block	stderr	og lookup report writes its read notes (a file streamed without an index, a build it cannot verify from the header) to stderr, as og lookup query does; the oracle printed none
+lookup	site-half-block	stderr	og lookup report writes its read notes (a file streamed without an index, a build it cannot verify from the header) to stderr, as og lookup query does; the oracle printed none
+lookup	site-variant	stderr	og lookup report writes its read notes (a file streamed without an index, a build it cannot verify from the header) to stderr, as og lookup query does; the oracle printed none
+lookup	site-in-deletion	stderr	og lookup report writes its read notes (a file streamed without an index, a build it cannot verify from the header) to stderr, as og lookup query does; the oracle printed none
+lookup	site-filtered	stderr	og lookup report writes its read notes (a file streamed without an index, a build it cannot verify from the header) to stderr, as og lookup query does; the oracle printed none
+lookup	site-phased-multiallelic	stderr	og lookup report writes its read notes (a file streamed without an index, a build it cannot verify from the header) to stderr, as og lookup query does; the oracle printed none
+lookup	site-half-call	stderr	og lookup report writes its read notes (a file streamed without an index, a build it cannot verify from the header) to stderr, as og lookup query does; the oracle printed none
+lookup	site-hemizygous	stderr	og lookup report writes its read notes (a file streamed without an index, a build it cannot verify from the header) to stderr, as og lookup query does; the oracle printed none
+lookup	site-hemizygous-block	stderr	og lookup report writes its read notes (a file streamed without an index, a build it cannot verify from the header) to stderr, as og lookup query does; the oracle printed none
+lookup	site-mt	stderr	og lookup report writes its read notes (a file streamed without an index, a build it cannot verify from the header) to stderr, as og lookup query does; the oracle printed none
+lookup	site-no-annotation	stderr	og lookup report writes its read notes (a file streamed without an index, a build it cannot verify from the header) to stderr, as og lookup query does; the oracle printed none
+lookup	site-no-summary	stderr	og lookup report writes its read notes (a file streamed without an index, a build it cannot verify from the header) to stderr, as og lookup query does; the oracle printed none
+lookup	site-crlf	stderr	og lookup report writes its read notes (a file streamed without an index, a build it cannot verify from the header) to stderr, as og lookup query does; the oracle printed none
+lookup	site-bad-gt	stderr	og lookup report writes its read notes (a file streamed without an index, a build it cannot verify from the header) to stderr, as og lookup query does; the oracle printed none
+lookup	site-broken-summary	stderr	og lookup report writes its read notes (a file streamed without an index, a build it cannot verify from the header) to stderr, as og lookup query does; the oracle printed none
+lookup	gene-annotated	stderr	og lookup report writes its read notes (a file streamed without an index, a build it cannot verify from the header) to stderr, as og lookup query does; the oracle printed none
+lookup	gene-no-annotation	stderr	og lookup report writes its read notes (a file streamed without an index, a build it cannot verify from the header) to stderr, as og lookup query does; the oracle printed none
+lookup	gene-overlapping	stderr	og lookup report writes its read notes (a file streamed without an index, a build it cannot verify from the header) to stderr, as og lookup query does; the oracle printed none
+lookup	gene-x	stderr	og lookup report writes its read notes (a file streamed without an index, a build it cannot verify from the header) to stderr, as og lookup query does; the oracle printed none
+lookup	gene-mt	stderr	og lookup report writes its read notes (a file streamed without an index, a build it cannot verify from the header) to stderr, as og lookup query does; the oracle printed none
+lookup	gene-d1-probe	stderr	og lookup report writes its read notes (a file streamed without an index, a build it cannot verify from the header) to stderr, as og lookup query does; the oracle printed none
