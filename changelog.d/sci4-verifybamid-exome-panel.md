@@ -1,0 +1,1 @@
+- An exome now gets its contamination estimate from VerifyBamID2's own exome panel when it is installed in `reference/verifybamid2/exome/`, in step 33 (`MODEL_TYPE=WES` or `CAPTURE_BED`) and in Nextflow (`--model_type WES`). With the genome-wide panel, VerifyBamID2's marker check usually fails on a capture. The WES guide says how to install the exome panel.
