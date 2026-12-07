@@ -30,7 +30,6 @@ rust/crates/og-steps/src/pypgx_summary.rs	1
 rust/crates/og-steps/tests/pgx_outside_calls.rs	4
 rust/crates/pycompat/src/lib.rs	1
 rust/crates/pycompat/src/text.rs	1
-rust/og/src/main.rs	1
 rust/og/src/probe.rs	1
 rust/og/tests/port_scaffold.rs	1
 scripts/07-pharmacogenomics.sh	1
