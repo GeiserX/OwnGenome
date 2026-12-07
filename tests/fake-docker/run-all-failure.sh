@@ -11,9 +11,15 @@
 #     process_status.tsv; run-all-partial-failure.sh has the runs with one), the
 #     failed tool's step is 'failed', and the error names the process and the
 #     TOOLS entry to drop;
+#   - a pipeline that failed outside every task (exit 1: Nextflow could not
+#     write pipeline_info/software_versions.yml) while a report-only tool
+#     failed and was skipped: the console does not offer to drop that tool,
+#     the error says no step's task stopped the run and quotes the first
+#     ERROR in .nextflow.log; a process the log does not show failing is not
+#     named; that log, left from an earlier run, is not read by the next one;
 #   - a later clean run does not read the earlier run's file.
 # A fake nextflow (logs its arguments) stands in; a wrapper in front of it
-# writes the file the completion handler would.
+# writes the file the completion handler would, and .nextflow.log when given.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 
@@ -42,6 +48,7 @@ mkdir -p "${CASE_WORK}/nfbin"
 cat > "${CASE_WORK}/nfbin/nextflow" <<'NF'
 #!/usr/bin/env bash
 [ -z "${FAILED_TASKS:-}" ] || printf 'process\tstatus\n%b' "$FAILED_TASKS" > failed_tasks.tsv
+[ -z "${NF_LOG:-}" ] || cp "$NF_LOG" .nextflow.log
 exec "${REPO_ROOT}/scripts/ci/fake-docker/nextflow" "$@"
 NF
 chmod +x "${CASE_WORK}/nfbin/nextflow"
@@ -72,11 +79,45 @@ if grep -q $'\tok$' "$ST"; then fail "a step is recorded ok after the pipeline f
 grep -q $'^step\t19\tfailed$' "$ST" || fail "step 19 (Delly) is not 'failed': $(cat "$ST")"
 grep -q $'^step\t07\tnot finished$' "$ST" || fail "step 07 is not 'not finished': $(cat "$ST")"
 
+# The pipeline failed outside every task, as Nextflow 26.10 logs it when it cannot write
+# software_versions.yml, after TelomereHunter's task failed and was skipped. Its log never
+# shows DELLY failing, so the row failed_tasks.tsv has for it is not named.
+cat > "${CASE_WORK}/outside.log" <<'LOG'
+Dec-07 23:12:38.512 [Task submitter] INFO  nextflow.Session - [e9/e53350] Submitted process > BAM_ANALYSIS:TELOMERE_HUNTER (sample1)
+Dec-07 23:12:39.171 [TaskFinalizer-2] INFO  nextflow.processor.TaskProcessor - [e9/e53350] NOTE: Process `BAM_ANALYSIS:TELOMERE_HUNTER (sample1)` terminated with an error exit status (1) -- Error is ignored
+Dec-07 23:12:39.639 [Actor Thread 14] ERROR nextflow.extension.OperatorImpl - @unknown
+java.nio.file.AccessDeniedException: /genome/pipeline_info/software_versions.yml
+	at java.base/sun.nio.fs.UnixException.translateToIOException(UnixException.java:90)
+Dec-07 23:12:39.709 [Actor Thread 14] DEBUG nextflow.Session - Session aborted -- Cause: /genome/pipeline_info/software_versions.yml
+Dec-07 23:12:39.905 [Actor Thread 14] ERROR nextflow.Nextflow - Pipeline failed. Check .nextflow.log for details.
+LOG
+rm -rf "${G}/sample1/logs"
+run_expect 1 outside env SKIP_VALIDATION=true PATH="$NFPATH" FAKE_NEXTFLOW_RC=1 NF_LOG="${CASE_WORK}/outside.log" \
+  FAILED_TASKS='BAM_ANALYSIS:TELOMERE_HUNTER\tignored\nSV:DELLY\tfailed\n' "${SCRIPTS}/run-all.sh" sample1 male
+output_has outside 'telomere_hunter \(TELOMERE_HUNTER\) failed, skipped: the pipeline went on without it'
+output_lacks outside 'To run without it'
+output_lacks outside 'DELLY'
+output_has outside "ERROR: the pipeline failed \(exit 1\), and no step's task stopped it\. The first error in .*/sample1/nextflow/\.nextflow\.log is at line 3: java\.nio\.file\.AccessDeniedException: /genome/pipeline_info/software_versions\.yml$"
+output_has outside 'Leaving a step out of TOOLS does not fix this'
+output_lacks outside 'see above'
+grep -q $'^step\t10\tfailed$' "$ST" || fail "step 10 (TelomereHunter) is not 'failed': $(cat "$ST")"
+
+# The same log shows a task that stopped the pipeline: it is named, and the error points above
+printf '%s\n' "Dec-07 23:12:39.171 [TaskFinalizer-2] ERROR nextflow.processor.TaskProcessor - Error executing process > 'SV:DELLY (sample1)'" \
+  >> "${CASE_WORK}/outside.log"
+rm -rf "${G}/sample1/logs"
+run_expect 1 stopped env SKIP_VALIDATION=true PATH="$NFPATH" FAKE_NEXTFLOW_RC=1 NF_LOG="${CASE_WORK}/outside.log" \
+  FAILED_TASKS='BAM_ANALYSIS:TELOMERE_HUNTER\tignored\nSV:DELLY\tfailed\n' "${SCRIPTS}/run-all.sh" sample1 male
+output_has stopped "delly \(DELLY\) failed: .*TOOLS=${TOOLS_ALL/delly,/}"
+output_has stopped 'ERROR: the pipeline failed \(exit 1\): see above'
+output_lacks stopped "no step's task stopped it"
+
 # The pipeline failed before any task (no file): the exit code is passed on
 rm -rf "${G}/sample1/logs"
 run_expect 3 nffail-early env SKIP_VALIDATION=true FAKE_NEXTFLOW_RC=3 "${SCRIPTS}/run-all.sh" sample1 male
 output_has nffail-early 'ERROR: the pipeline failed \(exit 3\)'
 output_lacks nffail-early 'DELLY'
+output_lacks nffail-early 'AccessDeniedException'   # the .nextflow.log of the run before
 if grep -qE $'\t(ok|failed)$' "$ST"; then fail "a step is recorded ok or failed: $(cat "$ST")"; fi
 
 # A clean run after them: nothing is failed
