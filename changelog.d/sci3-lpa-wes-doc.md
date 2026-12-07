@@ -1,0 +1,1 @@
+- The LPA KIV-2 page no longer says exome data can work in principle: the step is not validated on exomes, since a capture kit can pull down the repeated and single-copy exons with different efficiency. The WES guide now lists step 46 with that caveat.

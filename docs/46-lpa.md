@@ -241,6 +241,6 @@ Seconds: `bedcov` reads only the 29 exons and `mpileup` the seven 4925G>A positi
 
 - Research estimate from read depth, not a diagnostic test, and not a measurement of Lp(a). Lp(a) also depends on variants this step does not read.
 - The count is the total over both chromosomes. Which chromosome carries the shorter allele matters for the level, and depth cannot tell.
-- Exome data can work in principle, since the regions are exons, but the step has only been run on whole-genome reads.
+- Not validated on exome data. The count compares the depth of the KIV-2 exons with that of single-copy exons, and a capture kit can pull down the repeated exons and the single-copy ones with different efficiency, so an exome count and its interval may be biased. The step has only been run and calibrated on whole-genome reads; treat an exome result as unvalidated.
 - The 4925G>A reading and the count are separate: a sample with too little depth for the count can still have a 4925G>A reading, then without the copies that carry it.
 - On the e2e fixture, a slice of HG002 with no LPA, the step reports the count as not assessed or as too little depth. The e2e case `lpa-1` runs it on HG002's real reads over LPA, checks that the interval holds the 38 KIV-2 repeats of HG002's Q100 assembly, and checks the arithmetic on a copy with half the KIV-2 reads. The case `genotype-rules-2-lpa-null` plants T in a share of HG002's reads at the seven 4925G>A positions (`present`) and sets them all to C (`not seen`).
