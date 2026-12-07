@@ -55,7 +55,9 @@ if [ $# -gt 0 ] && [[ "$1" != --* ]]; then validate_sample "$1"; OPEN=$1; shift;
 
 args=(--root "$GENOME_DIR" --state-dir "$STATE" --bind "${OWNGENOME_LIVE_BIND:-127.0.0.1}" --port "${OWNGENOME_LIVE_PORT:-8787}"
   --ingest-port "${OWNGENOME_LIVE_INGEST_PORT:-8788}")
-if [ -s "$PWF" ]; then args+=(--password-file "$PWF"); fi
+# A password file that is there but empty, unreadable or a broken link goes to og, which refuses it:
+# only a missing file means a loopback site with no login.
+if [ -e "$PWF" ] || [ -L "$PWF" ]; then args+=(--password-file "$PWF"); fi
 for h in ${OWNGENOME_LIVE_ALLOWED_HOSTS:-}; do args+=(--allowed-host "$h"); done
 IGV_JS="${GENOME_DIR}/tools/igv.js-${IGV_JS_VERSION}/igv.min.js"
 if [ "${OWNGENOME_LIVE_VIEWER:-on}" = off ]; then
