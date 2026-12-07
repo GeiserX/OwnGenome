@@ -187,6 +187,50 @@ fn alternate_calls_follow_filter_and_the_supplied_gq() {
 }
 
 #[test]
+fn a_failed_sample_filter_withholds_the_call() {
+    // A PASS site with a good GQ whose genotype failed the caller's sample
+    // filter (FORMAT/FT) is no call: PharmCAT must not read *2 from it.
+    for (ft, kept) in [
+        ("LowAB", false),
+        ("LowGQ;LowDP", false),
+        ("PASS", true),
+        (".", true),
+    ] {
+        let stream = format!("{RS4244285}\t.\tG\tA\t50\tPASS\t.\tGT:GQ:FT\t0/1:60:{ft}\n");
+        let r = fill(&stream, &stream, MIN_GQ);
+        assert_eq!(
+            at_rs4244285(&r.out).as_deref(),
+            kept.then_some(stream.trim_end()),
+            "FT {ft}"
+        );
+    }
+    // A reference call whose sample filter failed is left out too.
+    let stream = format!("{RS4244285}\t.\tG\t.\t0\t.\t.\tGT:GQ:FT\t0/0:60:LowDP\n");
+    let r = fill(&stream, &stream, MIN_GQ);
+    assert_eq!(at_rs4244285(&r.out), None, "failed-FT 0/0: left out");
+}
+
+#[test]
+fn a_block_whose_sample_filter_failed_fills_no_indel() {
+    // A GQ 60 block over the CYP2C9 deletion whose FT failed: no 0/0 is
+    // written for the deletion. The same block with FT PASS fills it.
+    let stream: String = (94_942_200..=94_942_210)
+        .map(|p| format!("chr10\t{p}\t.\tN\t.\t0\t.\t.\tGT:GQ:FT\t0/0:60:PASS\n"))
+        .collect();
+    for (ft, filled) in [("LowDP", false), ("PASS", true)] {
+        let records =
+            format!("chr10\t94942200\t.\tA\t<*>\t0\t.\tEND=94942210\tGT:GQ:FT\t0/0:60:{ft}\n");
+        let r = fill(&records, &stream, MIN_GQ);
+        assert_eq!(
+            !r.outcome.filled.is_empty(),
+            filled,
+            "block FT {ft}: {:?}",
+            r.outcome.filled
+        );
+    }
+}
+
+#[test]
 fn the_outcome_counts_them_and_names_pharmcat_positions() {
     // A GQ 5 block over three bases: rs4244285 and the two after it.
     let records = format!("{RS4244285}\t.\tG\t<*>\t0\t.\tEND=94781861\tGT:GQ:MIN_DP\t0/0:5:3\n");
