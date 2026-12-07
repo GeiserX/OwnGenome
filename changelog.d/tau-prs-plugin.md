@@ -1,0 +1,1 @@
+- A full run now installs the nf-schema Nextflow plugin pgsc_calc needs when setup could not, and the setup check warns when it is missing, so step 25 (PRS) no longer fails with "Plugin with id nf-schema not found".
