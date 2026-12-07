@@ -15,6 +15,7 @@
 
 use std::io::{self, BufRead, Write};
 
+use crate::hap::note_gt;
 use crate::text::{is_digits, nth, split};
 use crate::{CallFloor, ReviewStatus, array_source, combined_note, unverified_call, zygosity};
 
@@ -87,7 +88,7 @@ fn row_with_source(line: &[u8], floor: &CallFloor, array: bool, show_evidence: b
         &gene,
         &words(clnsig),
         &words(rev),
-        &combined_note(joined, part_of, one, gt),
+        &combined_note(joined, part_of, one, &note_gt(nth(&f, 9), nth(&f, 10))),
         dp,
         gq,
         if low { b"yes" } else { b"no" },
