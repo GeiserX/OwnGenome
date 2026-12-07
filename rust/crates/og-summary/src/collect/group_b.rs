@@ -177,12 +177,14 @@ fn read_structural_evidence(
         "04", "04a", "04b", "04c", "05", "15", "18", "19", "22", "35", "35b", "50", "51",
     ] {
         if let Some(state) = status(step).filter(|s| *s != "ok" && !s.starts_with("skipped")) {
-            context.evidence.gap(
-                Scope::All,
-                &format!("SV/CN producer step {step}"),
-                "logs/run_status.tsv",
-                state,
-            );
+            let source = format!("SV/CN producer step {step}");
+            if step == "35b" {
+                paraphase_gap(context, &source, "logs/run_status.tsv", state);
+            } else {
+                context
+                    .evidence
+                    .gap(Scope::All, &source, "logs/run_status.tsv", state);
+            }
         }
     }
     let output = |paths: &[String]| folder.index.first(paths).map(|rel| crate::join(dir, rel));
@@ -350,14 +352,45 @@ fn read_structural_evidence(
             },
         ),
     }
+    // Paraphase answers for its own regions only. A run that selects it
+    // but skips step 35b (no PacBio HiFi BAM) expects nothing from it.
     let paraphase = format!("paralogs/{sample}_paraphase_copy_number.tsv");
-    if expected("paraphase", "35b") || output(std::slice::from_ref(&paraphase)).is_some() {
-        context.evidence.gap(
-            Scope::All,
+    let skipped = status("35b").is_some_and(|s| s.starts_with("skipped"));
+    if (expected("paraphase", "35b") && !skipped)
+        || output(std::slice::from_ref(&paraphase)).is_some()
+    {
+        paraphase_gap(
+            context,
             "Paraphase",
             &paraphase,
             "expected copy-number evidence has no verifiable target spans",
         );
+    }
+}
+
+/// The GRCh38 regions the pinned Paraphase reads, `(chrom, start, end)`.
+const PARAPHASE_REGIONS: &str = include_str!("paraphase_regions_grch38.tsv");
+
+/// A gap over every region Paraphase reads, and nowhere else.
+fn paraphase_gap(context: &mut Context, source: &str, file: &str, reason: &str) {
+    for line in PARAPHASE_REGIONS
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .skip(1)
+    {
+        let mut f = line.split('\t');
+        if let (Some(chrom), Some(Ok(start)), Some(Ok(end))) = (
+            f.next(),
+            f.next().map(str::parse::<i128>),
+            f.next().map(str::parse::<i128>),
+        ) {
+            context.evidence.gap(
+                Scope::Region(chrom.into(), start, end),
+                source,
+                file,
+                reason,
+            );
+        }
     }
 }
 
@@ -1026,6 +1059,95 @@ mod tests {
         record_run("failed (exit 1)");
         dated(&dir, hits, hit, started);
         assert_eq!(status(), (State::Ok, held));
+    }
+
+    /// The evidence gaps of a folder with `status` and `manifest`, and
+    /// whether each of `keys` is complete under them.
+    fn paraphase_completeness(
+        tag: &str,
+        status_35b: &str,
+        tools: Option<&str>,
+        table: bool,
+        keys: &[super::super::two_hits::VKey],
+    ) -> Vec<bool> {
+        let dir = Dir::new(tag);
+        let mut input = input(&dir);
+        input.assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets").into();
+        let mut status = String::new();
+        for step in [
+            "04", "04a", "04b", "04c", "05", "15", "18", "19", "22", "35", "50", "51",
+        ] {
+            status.push_str(&format!("step\t{step}\tskipped (not requested)\n"));
+        }
+        status.push_str(&format!("step\t35b\t{status_35b}\n"));
+        dir.put("logs/run_status.tsv", &status);
+        if let Some(t) = tools {
+            dir.put("run_manifest.tsv", &format!("run\ttools\t{t}\n"));
+        }
+        if table {
+            dir.put(
+                "paralogs/S_paraphase_copy_number.tsv",
+                "gene\tcopy_number\n",
+            );
+        }
+        let folder = Folder::open(&input).unwrap();
+        let mut context = super::super::phase::Context::production(&input.assets);
+        let deletions = DeletionInputs {
+            annotsv: Ok(None),
+            step35: Ok(None),
+        };
+        read_structural_evidence(
+            &folder,
+            "S",
+            &input.sample_dir,
+            &input.assets,
+            &input.tables,
+            &mut context,
+            &deletions,
+        );
+        keys.iter()
+            .map(|k| context.evidence.complete(k, false))
+            .collect()
+    }
+
+    #[test]
+    fn paraphase_evidence_gaps_only_its_own_regions() {
+        let key = |c: &str, p: i128| (c.to_owned(), p, "G".to_owned(), "A".to_owned());
+        // HFE p.Cys282Tyr lies far from every Paraphase region; SMN1 exon 7
+        // lies in one.
+        let keys = [key("6", 26_092_913), key("5", 70_951_946)];
+        // Paraphase ran (HiFi): its table cannot be checked span by span, so
+        // its own regions are not complete, and no other locus loses proof.
+        assert_eq!(
+            paraphase_completeness("paraphase-ran", "ok", None, true, &keys),
+            [true, false]
+        );
+        assert_eq!(
+            paraphase_completeness("paraphase-failed", "failed (exit 1)", None, false, &keys),
+            [true, false]
+        );
+        // Selected but skipped (no HiFi BAM): Paraphase was never expected.
+        assert_eq!(
+            paraphase_completeness(
+                "paraphase-skipped",
+                "skipped (not a PacBio HiFi BAM)",
+                Some("deepvariant,paraphase"),
+                false,
+                &keys
+            ),
+            [true, true]
+        );
+        // The regions belong to the pinned Paraphase.
+        let versions = include_str!("../../../../../versions.env");
+        let pinned = versions
+            .lines()
+            .find_map(|l| l.strip_prefix("PARAPHASE_IMAGE=\"quay.io/biocontainers/paraphase:"))
+            .and_then(|t| t.split("--").next())
+            .unwrap();
+        assert!(
+            PARAPHASE_REGIONS.contains(&format!("Paraphase {pinned} ")),
+            "rebuild paraphase_regions_grch38.tsv for Paraphase {pinned}"
+        );
     }
 
     #[test]

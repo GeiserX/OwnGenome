@@ -268,7 +268,7 @@ impl Evidence {
         }
     }
 
-    fn complete(&self, key: &VKey, trans: bool) -> bool {
+    pub(super) fn complete(&self, key: &VKey, trans: bool) -> bool {
         self.tracked
             && !self
                 .gaps
