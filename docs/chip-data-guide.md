@@ -99,9 +99,11 @@ export GENOME_DIR=/path/to/your/data
 ./scripts/chip-to-vcf.sh your_name ancestrydna
 ```
 
-You can also run the steps manually:
+The block below shows the stages the script runs, so you can see what each one does. It is for reading, not a second way to convert. It leaves out both build checks above: a file on build 36 or 38 would come out of it with its genotypes at the wrong positions, and with no warning. Convert with `chip-to-vcf.sh`.
 
 ```bash
+# For reading only: chip-to-vcf.sh runs these stages after its two build
+# checks. Run by hand, they convert a file from any build without a warning.
 source versions.env   # from the repository root
 REF_FASTA=reference/GRCh38_no_alt_analysis_set.fasta   # see 00-reference-setup.md#the-reference-path-on-every-page
 SAMPLE=your_name
