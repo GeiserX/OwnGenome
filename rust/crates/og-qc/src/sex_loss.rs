@@ -831,6 +831,31 @@ pub fn estimate(
         );
         "not_detected"
     };
+    // DNA from another person moves sex-chromosome depth and chrX allele
+    // fractions the way a mosaic loss does (an XX sample with 20% XY DNA
+    // reads chrX at 0.9 of two copies), so with step 33's contamination
+    // flag, or an uncertain contamination estimate, a shift is not called a
+    // loss. A gain cannot come from it: another person's DNA only lowers
+    // the share of sex-chromosome reads.
+    let contaminated = get("contamination") == Some("warn");
+    let unsure = get("contamination_confidence") == Some("uncertain");
+    let call = if call == "detected" && (contaminated || unsure) {
+        let cause = if contaminated {
+            format!(
+                "possible contamination (FREEMIX {})",
+                get("freemix").unwrap_or("?")
+            )
+        } else {
+            "the contamination estimate is uncertain".to_owned()
+        };
+        why[0] = format!(
+            "inconclusive: the estimates put a loss of {what} above {floor}, but {cause}, and DNA \
+             from another person shifts sex-chromosome depth and allele fractions the same way"
+        );
+        "not_estimated"
+    } else {
+        call
+    };
     set("mosaic_call", call.to_owned());
     set("mosaic_reason", why.join("; "));
     row
