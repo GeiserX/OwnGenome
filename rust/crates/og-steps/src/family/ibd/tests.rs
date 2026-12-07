@@ -57,6 +57,9 @@ fn ibd2_needs_both_haplotypes_of_a_shared() {
     assert_eq!(ibd2(&[(1, 2, 0, 100), (2, 1, 60, 90)]), [(60, 90)]);
 }
 
+/// A genetic map with no length: the marker density never stops a join.
+const FLAT: &dyn Fn(i64) -> f64 = &|_| 0.0;
+
 /// Ten markers at 10, 20, ... 100; `opp` lists the ones where the two are
 /// opposite homozygotes.
 fn pair(opp: &[i64]) -> (Vec<i64>, Vec<Dosage>, Vec<Dosage>) {
@@ -72,7 +75,10 @@ fn pair(opp: &[i64]) -> (Vec<i64>, Vec<Dosage>, Vec<Dosage>) {
 #[test]
 fn stitch_joins_across_one_opposite_homozygote_not_two() {
     let (pos, dx, dy) = pair(&[50]);
-    assert_eq!(stitch(&[(20, 40), (60, 90)], &pos, &dx, &dy), [(10, 100)]);
+    assert_eq!(
+        stitch(&[(20, 40), (60, 90)], &pos, &dx, &dy, FLAT),
+        [(10, 100)]
+    );
     let (pos2, dx2, dy2) = {
         // Two opposite homozygotes between the stretches.
         let pos: Vec<i64> = vec![10, 20, 30, 40, 45, 50, 60, 70, 80, 90, 100];
@@ -83,20 +89,20 @@ fn stitch_joins_across_one_opposite_homozygote_not_two() {
         (pos, vec![0; 11], dy)
     };
     assert_eq!(
-        stitch(&[(20, 40), (60, 90)], &pos2, &dx2, &dy2),
+        stitch(&[(20, 40), (60, 90)], &pos2, &dx2, &dy2, FLAT),
         [(10, 40), (60, 100)],
         "two opposite homozygotes keep the stretches apart"
     );
     // Reaching the ends: one opposite homozygote before, none after.
     let (pos3, dx3, dy3) = pair(&[10]);
-    assert_eq!(stitch(&[(30, 80)], &pos3, &dx3, &dy3), [(10, 100)]);
+    assert_eq!(stitch(&[(30, 80)], &pos3, &dx3, &dy3, FLAT), [(10, 100)]);
 }
 
 #[test]
 fn stitch_does_not_reach_an_end_across_two() {
     let (pos, dx, dy) = pair(&[10, 20]);
-    assert_eq!(stitch(&[(30, 80)], &pos, &dx, &dy), [(30, 100)]);
-    assert!(stitch(&[], &pos, &dx, &dy).is_empty());
+    assert_eq!(stitch(&[(30, 80)], &pos, &dx, &dy, FLAT), [(30, 100)]);
+    assert!(stitch(&[], &pos, &dx, &dy, FLAT).is_empty());
 }
 
 #[test]
@@ -182,10 +188,11 @@ fn family(d: &Scratch) {
     let mut vcf = String::from(
         "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tA\tB\n",
     );
-    for i in 1..10 {
+    // A marker every 10 kb, 100 per cM: enough to read the ends as shared.
+    for i in 100..=900 {
         vcf.push_str(&format!(
             "chr1\t{}\t.\tA\tG\t.\tPASS\t.\tGT\t0|1\t0|0\n",
-            i * 1_000_000
+            i * 10_000
         ));
     }
     d.write("phased/chr1.vcf.gz", &vcf);
@@ -310,5 +317,91 @@ fn genetic_map_rejects_non_finite_cm() {
             (100, f64::NAN),
             (100, 3.0),
         ],
+    );
+}
+
+/// 1 cM per 1,000 bp.
+const ONE_CM_PER_KB: &dyn Fn(i64) -> f64 = &|p| p as f64 / 1000.0;
+
+/// Markers every `step` bp over `[from, to]`, both members 0/0 (nothing
+/// tells them apart), with no marker inside `holes`.
+fn dense(
+    from: i64,
+    to: i64,
+    step: i64,
+    holes: &[(i64, i64)],
+) -> (Vec<i64>, Vec<Dosage>, Vec<Dosage>) {
+    let pos: Vec<i64> = (from..=to)
+        .step_by(usize::try_from(step).unwrap())
+        .filter(|p| !holes.iter().any(|&(a, b)| a < *p && *p < b))
+        .collect();
+    let n = pos.len();
+    (pos, vec![0; n], vec![0; n])
+}
+
+#[test]
+fn a_gap_without_markers_is_not_joined_and_a_dense_one_is() {
+    // Two stretches either side of a 3 cM gap with no marker in it (a
+    // centromere, a hole in the panel): nothing shows the gap is shared.
+    let (pos, dx, dy) = dense(0, 10_000, 10, &[(4_000, 7_000)]);
+    assert_eq!(
+        stitch(
+            &[(0, 4_000), (7_000, 10_000)],
+            &pos,
+            &dx,
+            &dy,
+            ONE_CM_PER_KB
+        ),
+        [(0, 4_000), (7_000, 10_000)],
+        "a 3 cM gap with no marker keeps hap-ibd's ends"
+    );
+    // The same gap with 100 markers per cM and no opposite homozygote: a
+    // phasing break, joined.
+    let (pos, dx, dy) = dense(0, 10_000, 10, &[]);
+    assert_eq!(
+        stitch(
+            &[(0, 4_000), (7_000, 10_000)],
+            &pos,
+            &dx,
+            &dy,
+            ONE_CM_PER_KB
+        ),
+        [(0, 10_000)],
+        "a dense gap with no opposite homozygote is joined"
+    );
+    // 20 markers per cM is too few to show a gap is shared.
+    let (pos, dx, dy) = dense(0, 10_000, 50, &[]);
+    assert_eq!(
+        stitch(
+            &[(0, 4_000), (7_000, 10_000)],
+            &pos,
+            &dx,
+            &dy,
+            ONE_CM_PER_KB
+        ),
+        [(0, 4_000), (7_000, 10_000)],
+        "a sparse gap is not joined"
+    );
+}
+
+#[test]
+fn an_end_is_reached_only_across_markers_enough() {
+    // A stretch from 3 to 7 cM; the chromosome's markers run from 0 to
+    // 10 cM, sparse (5 per cM) at both ends.
+    let (mut pos, _, _) = dense(0, 3_000, 200, &[]);
+    pos.extend(dense(3_010, 6_990, 10, &[]).0);
+    pos.extend(dense(7_000, 10_000, 200, &[]).0);
+    let n = pos.len();
+    let (dx, dy) = (vec![0; n], vec![0; n]);
+    assert_eq!(
+        stitch(&[(3_000, 7_000)], &pos, &dx, &dy, ONE_CM_PER_KB),
+        [(3_000, 7_000)],
+        "3 cM of sparse markers at each end are not added"
+    );
+    let (pos, dx, dy) = dense(0, 10_000, 10, &[]);
+    assert_eq!(
+        stitch(&[(3_000, 7_000)], &pos, &dx, &dy, ONE_CM_PER_KB),
+        [(0, 10_000)],
+        "dense ends with no opposite homozygote are reached"
     );
 }

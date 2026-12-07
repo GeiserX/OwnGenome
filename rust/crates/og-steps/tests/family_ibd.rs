@@ -124,6 +124,10 @@ fn write_chrom(
         "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{}\n",
         samples.join("\t")
     );
+    // The marker at each whole Mb carries `dos`; 99 more in each Mb, every
+    // member 0|0, hold the density of a whole-genome panel (100 per cM),
+    // so a gap or an end is judged by the markers `dos` sets.
+    let all_ref = vec!["0|0"; samples.len()].join("\t");
     for i in first..=last {
         let gts: Vec<&str> = samples
             .iter()
@@ -134,6 +138,14 @@ fn write_chrom(
             i * MB,
             gts.join("\t")
         );
+        if i < last {
+            for k in 1..100 {
+                vcf += &format!(
+                    "{chrom}\t{}\t.\tA\tG\t.\tPASS\t.\tGT\t{all_ref}\n",
+                    i * MB + k * (MB / 100)
+                );
+            }
+        }
     }
     gz(&d.join(format!("phased/{chrom}.vcf.gz")), &vcf);
     let ibd: String = rows

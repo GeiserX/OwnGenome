@@ -6,9 +6,9 @@ Fewer than the 22 autosomes were analysed, so the degree below is a rough estima
 
 | Pair | Declared | Shared | Of the analysed map | Longest | Stretches | Both copies | Estimate |
 |---|---|---|---|---|---|---|---|
-| P and Q | not in the pedigree | 88.0 cM | 89.8% | 59.0 cM | 2 | 0.0 cM | first degree (parent-child) |
+| P and Q | not in the pedigree | 83.0 cM | 84.7% | 29.0 cM | 3 | 0.0 cM | first degree (parent-child) |
 | P and R | not in the pedigree | 45.0 cM | 45.9% | 45.0 cM | 1 | 0.0 cM | second degree |
-| P and S | not in the pedigree | 98.0 cM | 100.0% | 98.0 cM | 1 | 0.0 cM | first degree (parent-child) |
+| P and S | not in the pedigree | 94.0 cM | 95.9% | 94.0 cM | 1 | 0.0 cM | first degree (parent-child) |
 | Q and R | not in the pedigree | 0.0 cM | 0.0% | 0.0 cM | 0 | 0.0 cM | no shared segment |
 | Q and S | not in the pedigree | 0.0 cM | 0.0% | 0.0 cM | 0 | 0.0 cM | no shared segment |
 | R and S | not in the pedigree | 0.0 cM | 0.0% | 0.0 cM | 0 | 0.0 cM | no shared segment |

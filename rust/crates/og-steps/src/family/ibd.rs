@@ -11,7 +11,10 @@
 //! pair are joined when the markers between them hold at most
 //! [`MAX_DISCORD`] opposite homozygote (one 0/0, the other 1/1), and a
 //! pair's first and last stretch reach the chromosome's first and last
-//! marker on the same test.
+//! marker on the same test. No opposite homozygote is evidence of sharing
+//! only where there are markers to show one: a gap or an end is crossed
+//! only when both members have a genotype at [`MIN_MARKERS_PER_CM`] or more
+//! markers per cM of it, else hap-ibd's ends stay.
 //!
 //! Writes `ibd_segments.tsv` (one row per shared stretch),
 //! `ibd_pairs.tsv` (one row per pair of members) and `ibd_report.md`.
@@ -60,6 +63,14 @@ const SEGMENT_COLUMNS: &str = "sample_a\tsample_b\tchrom\tstart\tend\tcm\tibd2_c
 const MIN_OUTPUT_CM: f64 = 2.0;
 /// Opposite homozygotes allowed between two stretches that are joined.
 pub const MAX_DISCORD: usize = 1;
+/// Markers genotyped in both members, per cM, a gap or an end needs before
+/// it is crossed. At a common SNV two people who share nothing there are
+/// opposite homozygotes with chance 2p²(1-p)²: 0.125 at p = 0.5, 0.02 at
+/// p = 0.1. At about 0.05 a marker, 60 markers per cM give an expected 3 in
+/// each cM shared by neither, so a gap with none is evidence of sharing. A
+/// whole-genome joint call holds about 200 panel SNVs per cM; a centromere,
+/// a gap in the panel or an exome's capture holds far fewer.
+pub const MIN_MARKERS_PER_CM: f64 = 60.0;
 /// Share of a first-degree pair's genome in both copies from which the
 /// pair reads as full siblings (about 25%) rather than parent and child (0%).
 pub const SIBLING_MIN_IBD2: f64 = 0.10;
@@ -379,28 +390,66 @@ fn opposite_homozygotes(pos: &[i64], dx: &[Dosage], dy: &[Dosage], a: i64, b: i6
         .count()
 }
 
+/// Markers strictly between positions `a` and `b` where both members have
+/// a genotype.
+fn joint_markers(pos: &[i64], dx: &[Dosage], dy: &[Dosage], a: i64, b: i64) -> usize {
+    let (i, j) = (bisect_right(pos, a), bisect_left(pos, b));
+    if i >= j {
+        return 0;
+    }
+    dx[i..j]
+        .iter()
+        .zip(&dy[i..j])
+        .filter(|&(&x, &y)| x >= 0 && y >= 0)
+        .count()
+}
+
+/// Whether the span from `a` to `b` (both excluded) can be read as shared:
+/// at most [`MAX_DISCORD`] opposite homozygotes, among at least
+/// [`MIN_MARKERS_PER_CM`] markers per cM genotyped in both.
+fn crossable(
+    pos: &[i64],
+    dx: &[Dosage],
+    dy: &[Dosage],
+    cm: &dyn Fn(i64) -> f64,
+    a: i64,
+    b: i64,
+) -> bool {
+    let span = (cm(b) - cm(a)).max(0.0);
+    opposite_homozygotes(pos, dx, dy, a, b) <= MAX_DISCORD
+        && joint_markers(pos, dx, dy, a, b) as f64 >= MIN_MARKERS_PER_CM * span
+}
+
 /// Joins stretches with at most [`MAX_DISCORD`] opposite homozygotes
-/// between them, and reaches the first and last marker on the same test.
-pub fn stitch(iv: &[Iv], pos: &[i64], dx: &[Dosage], dy: &[Dosage]) -> Vec<Iv> {
+/// between them, and reaches the first and last marker on the same test,
+/// each only across a span with markers enough to show them
+/// ([`MIN_MARKERS_PER_CM`]; `cm` is the genetic map).
+pub fn stitch(
+    iv: &[Iv],
+    pos: &[i64],
+    dx: &[Dosage],
+    dy: &[Dosage],
+    cm: &dyn Fn(i64) -> f64,
+) -> Vec<Iv> {
     let Some((&first, rest)) = iv.split_first() else {
         return Vec::new();
     };
     let mut out = vec![first];
     for &(s, e) in rest {
         let last = out.last_mut().expect("one stretch");
-        if opposite_homozygotes(pos, dx, dy, last.1, s) <= MAX_DISCORD {
+        if crossable(pos, dx, dy, cm, last.1, s) {
             last.1 = last.1.max(e);
         } else {
             out.push((s, e));
         }
     }
     let (p0, p1) = (pos[0], pos[pos.len() - 1]);
-    if opposite_homozygotes(pos, dx, dy, p0 - 1, out[0].0) <= MAX_DISCORD {
-        out[0].0 = out[0].0.min(p0);
+    if out[0].0 > p0 && crossable(pos, dx, dy, cm, p0 - 1, out[0].0) {
+        out[0].0 = p0;
     }
     let n = out.len() - 1;
-    if opposite_homozygotes(pos, dx, dy, out[n].1, p1 + 1) <= MAX_DISCORD {
-        out[n].1 = out[n].1.max(p1);
+    if out[n].1 < p1 && crossable(pos, dx, dy, cm, out[n].1, p1 + 1) {
+        out[n].1 = p1;
     }
     out
 }
@@ -522,7 +571,7 @@ fn find(a: &Args) -> std::result::Result<Found, Die> {
             let two = ibd2(rows);
             let all = union(rows.iter().map(|r| (r.2, r.3)).collect());
             let out = found.by_pair.entry(key).or_default();
-            for (s0, e0) in stitch(&all, &ph.pos, dx, dy) {
+            for (s0, e0) in stitch(&all, &ph.pos, dx, dy, &|p| m.at(p)) {
                 let cm = m.at(e0) - m.at(s0);
                 let cm2 = py_sum(
                     intersect(&[(s0, e0)], &two)
