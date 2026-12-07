@@ -1,0 +1,1 @@
+- A gene lookup no longer counts the span of a structural record (`<DEL>`, `<DUP>`, a breakend) as bases with a usable genotype. A called one now masks the reference block under it. The record stays in the gene's variant list.

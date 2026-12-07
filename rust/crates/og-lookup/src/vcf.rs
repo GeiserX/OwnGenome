@@ -161,6 +161,17 @@ impl Rec {
         self.real_alts().is_empty()
     }
 
+    /// A structural record: an ALT that is a symbolic allele (`<DEL>`) or a
+    /// breakend (`A[chr9:500[`, `.A`). Its genotype says whether that
+    /// structural allele is there, not what the bases are.
+    pub fn is_structural(&self) -> bool {
+        self.real_alts().iter().any(|a| {
+            a.starts_with('<')
+                || a.contains(['[', ']'])
+                || (a.len() > 1 && (a.starts_with('.') || a.ends_with('.')))
+        })
+    }
+
     /// GT's allele indexes (`None` for `.`), and whether it is phased.
     pub fn gt(&self) -> Result<(Vec<Option<i128>>, bool), Error> {
         let g = self.fmt("GT").unwrap_or("");

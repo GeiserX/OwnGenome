@@ -459,10 +459,12 @@ fn covered(gvcf: &Region, chrom: &str, start: u64, end: u64) -> Result<u64, Erro
         };
         let evidence = match (usable, r.is_block()) {
             (true, true) => Evidence::Block,
-            (true, false) => Evidence::Variant,
-            // A half call containing a real ALT contradicts reference
-            // coverage even though it cannot establish full coverage.
-            (false, false) if r.has_alt_call().unwrap_or(false) => Evidence::HeldAlt,
+            // A structural genotype does not call the bases of its span.
+            (true, false) if !r.is_structural() => Evidence::Variant,
+            // A half call containing a real ALT, or a called structural
+            // allele, contradicts reference coverage even though it cannot
+            // establish full coverage.
+            (_, false) if r.has_alt_call().unwrap_or(false) => Evidence::HeldAlt,
             _ => continue,
         };
         let after_last = u128::from(last) + 1;
@@ -607,6 +609,42 @@ mod tests {
         assert_eq!(clinvar_text("a , b,c "), "a, b, c");
         assert_eq!(clinvar_text("a, ,b"), "a, , b");
         assert_eq!(clinvar_text(""), "");
+    }
+
+    #[test]
+    fn a_symbolic_or_breakend_record_is_not_sequence_coverage() {
+        let rec = |l: &str| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap();
+        let region = |lines: &[&str]| Region {
+            csq: Csq::default(),
+            records: lines.iter().map(|l| rec(l)).collect(),
+        };
+        // An SV genotype says whether the structural allele is there, not
+        // what the bases of each copy are.
+        for line in [
+            "chr7\t99\t.\tA\t<DEL>\t50\tPASS\tSVTYPE=DEL;END=500\tGT:GQ\t0/0:60",
+            "chr7\t99\t.\tA\t<DEL>\t50\tPASS\tSVTYPE=DEL;END=500\tGT:GQ\t0/1:60",
+            "chr7\t99\t.\tA\t<DUP:TANDEM>\t50\tPASS\tEND=500\tGT:GQ\t1/1:60",
+            "chr7\t150\t.\tA\tA[chr9:500[\t50\tPASS\tSVTYPE=BND\tGT:GQ\t0/1:60",
+        ] {
+            assert_eq!(
+                covered(&region(&[line]), "7", 100, 199).unwrap(),
+                0,
+                "{line}"
+            );
+        }
+        // A called SV still masks the reference block under it; one that is
+        // not called leaves the block counted.
+        let block = "chr7\t100\t.\tC\t<*>\t0\t.\tEND=199\tGT:GQ:MIN_DP\t0/0:40:28";
+        let held = "chr7\t149\t.\tA\t<DEL>\t50\tPASS\tSVTYPE=DEL;END=159\tGT:GQ\t0/1:60";
+        let absent = "chr7\t149\t.\tA\t<DEL>\t50\tPASS\tSVTYPE=DEL;END=159\tGT:GQ\t0/0:60";
+        assert_eq!(covered(&region(&[block, held]), "7", 100, 199).unwrap(), 89);
+        assert_eq!(
+            covered(&region(&[block, absent]), "7", 100, 199).unwrap(),
+            100
+        );
+        // A sequence variant still counts.
+        let snv = "chr7\t120\t.\tA\tT\t50\tPASS\t.\tGT:GQ\t0/1:60";
+        assert_eq!(covered(&region(&[snv]), "7", 100, 199).unwrap(), 1);
     }
 
     #[test]
