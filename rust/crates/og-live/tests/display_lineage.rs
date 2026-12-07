@@ -63,6 +63,37 @@ fn live_prs_card_shows_withheld_percentile_and_academic_skipped() {
 }
 
 #[test]
+fn live_prs_card_names_chrx_rows_the_panel_run_left_out() {
+    let card = card_json(
+        r#""prs": {"state": "ok", "source": "prs/TEST_prs_summary.tsv", "data": {
+            "adjusted": true,
+            "ancestry": {
+                "population": "EUR", "panel": "1000G+HGDP",
+                "low_confidence": "False", "mixed": "False", "second_population": ""
+            },
+            "scores": [{
+                "condition": "Prostate cancer", "pgs_id": "PGS000662",
+                "score": "0.42", "matched": "261", "total": "269",
+                "chrx": "8 left out (not matched in the panel run)", "ambiguous": "",
+                "applies_to": "male", "sex_check": "",
+                "percentile": "62", "group": "EUR", "evaluated_in": ["EUR"], "effect": "1.5"
+            }, {
+                "condition": "Synthetic trait", "pgs_id": "PGS999999",
+                "score": "0.1", "matched": "98", "total": "100",
+                "chrx": "2 scored, 1 left out (not matched in the panel run)", "ambiguous": "",
+                "applies_to": "both", "sex_check": "",
+                "percentile": "40", "group": "EUR", "evaluated_in": ["EUR"], "effect": "1.1"
+            }]
+        }}"#,
+        "prs",
+    );
+    assert!(card.contains("not matched in the panel run"), "{card}");
+    assert!(card.contains("PGS000662 (8 left out)"), "{card}");
+    assert!(card.contains("PGS999999 (2 scored, 1 left out)"), "{card}");
+    assert!(!card.contains("sex was not given"), "{card}");
+}
+
+#[test]
 fn live_y_chromosome_card_shows_breadth_conflict_and_ystr_confidence() {
     let card = card_json(
         r#""y_tree": {"state": "ok", "source": "y_haplogroup/TEST_y_tree.txt", "data": {
