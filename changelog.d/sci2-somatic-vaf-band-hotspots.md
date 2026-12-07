@@ -1,0 +1,1 @@
+- Somatic guide (step 29): a call near 50% at a known CHIP hotspot (JAK2 V617F, CALR, MPL, DNMT3A R882) is no longer read as almost certainly germline. DeepVariant reads the same BAM, so its agreement does not show the variant is inherited; only a sample that is not blood or saliva can tell.
