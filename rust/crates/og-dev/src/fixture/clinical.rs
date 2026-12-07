@@ -43,7 +43,7 @@ pub fn usage() -> String {
 /// Runs `og dev fixture KIND ARGS` when KIND is one of these kinds; `None`
 /// for a kind this module does not have.
 pub fn cli(kind: &str, args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Option<u8> {
-    super::common::cli(TABLE, kind, args, out, err)
+    super::common::cli(TABLE, true, kind, args, out, err)
 }
 
 /// The parts of a GT, split on `/` and `|` as `re.split(r"[/|]", gt)` splits

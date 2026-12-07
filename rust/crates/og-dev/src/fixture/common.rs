@@ -35,9 +35,12 @@ pub fn usage(table: &[(&str, &str, Run)]) -> String {
 }
 
 /// Runs `og dev fixture KIND ARGS` when KIND is one of the kinds of TABLE;
-/// `None` for a kind TABLE does not have.
+/// `None` for a kind TABLE does not have. With FLUSH, a failed flush of OUT
+/// after the kind ran is the kind's own failure (exit 1), as the clinical
+/// kinds have always done; the lineage kinds leave OUT to the caller.
 pub fn cli(
     table: &[(&str, &str, Run)],
+    flush: bool,
     kind: &str,
     args: &[String],
     out: &mut dyn Write,
@@ -54,7 +57,13 @@ pub fn cli(
         });
     }
     Some(
-        match run(args, out, err).and_then(|()| out.flush().map_err(Fail::from)) {
+        match run(args, out, err).and_then(|()| {
+            if flush {
+                out.flush().map_err(Fail::from)
+            } else {
+                Ok(())
+            }
+        }) {
             Ok(()) => 0,
             Err(Fail::Usage(msg)) => {
                 let _ = writeln!(
@@ -111,4 +120,46 @@ pub fn create(path: &str) -> Result<BufWriter<File>, Fail> {
     File::create(path)
         .map(BufWriter::new)
         .map_err(|e| bad(format!("{path}: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Takes every write, fails every flush.
+    struct FlushFails;
+
+    impl Write for FlushFails {
+        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::Error::other("flush refused"))
+        }
+    }
+
+    fn says_x(_: &[String], out: &mut dyn Write, _: &mut dyn Write) -> Result<(), Fail> {
+        Ok(write!(out, "x")?)
+    }
+
+    const TABLE: &[(&str, &str, Run)] = &[("x", "", says_x)];
+
+    #[test]
+    fn only_a_flushing_table_fails_on_a_failed_flush() {
+        let mut err = Vec::new();
+        assert_eq!(
+            cli(TABLE, true, "x", &[], &mut FlushFails, &mut err),
+            Some(1)
+        );
+        assert_eq!(
+            String::from_utf8(err).unwrap(),
+            "og dev fixture x: flush refused\n"
+        );
+        let mut err = Vec::new();
+        assert_eq!(
+            cli(TABLE, false, "x", &[], &mut FlushFails, &mut err),
+            Some(0)
+        );
+        assert!(err.is_empty());
+    }
 }

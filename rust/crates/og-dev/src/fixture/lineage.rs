@@ -105,7 +105,7 @@ pub fn usage() -> String {
 /// Runs `og dev fixture KIND ARGS` when KIND is one of these kinds; `None`
 /// for a kind this module does not have.
 pub fn cli(kind: &str, args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Option<u8> {
-    super::common::cli(TABLE, kind, args, out, err)
+    super::common::cli(TABLE, false, kind, args, out, err)
 }
 
 /// Exactly `n` positional arguments, or a usage error.
