@@ -11,7 +11,12 @@
 //!
 //! Two records can be one allele when the second starts at most `window`
 //! bases after the first ends (a record that overlaps the other is never
-//! joined) and their [`Hap`] signatures are equal.
+//! joined), their [`Hap`] signatures are equal, and no other call with an
+//! ALT allele lies between them on a copy either part may be on. The
+//! combined ALT takes the reference bases between the parts, so a third
+//! call there would make it a sequence neither copy carries. Only a call
+//! phased in the same phase set with its ALT on other haplotypes is
+//! ignored ([`may_share`]).
 //!
 //! The combined record carries the GT (and PS) of the pair and, for each of
 //! GQ and DP, the weaker part's value ([`crate::hap::weakest`]): `0` when a
@@ -113,6 +118,29 @@ struct Part {
     gq: Option<Vec<u8>>,
     dp: Option<Vec<u8>>,
     failed_filter: Option<Vec<u8>>,
+}
+
+/// A call with an ALT allele that can lie between two parts.
+struct Call {
+    pos: i64,
+    end: i64,
+    hap: Option<Hap>,
+    gt: Vec<u8>,
+}
+
+/// Whether a call with signature `mid` and GT `gt` may carry its ALT on a
+/// copy that the pair with signature `pair` carries its ALTs on. Only a
+/// call phased in the pair's phase set, with every ALT on a haplotype where
+/// the pair has none, may not; a missing allele there may be an ALT.
+fn may_share(pair: &Hap, mid: Option<&Hap>, gt: &[u8]) -> bool {
+    let (Hap::Phased { ps, alleles }, Some(Hap::Phased { ps: mps, .. })) = (pair, mid) else {
+        return true;
+    };
+    if ps != mps {
+        return true;
+    }
+    let (p, m) = (split(alleles, b'|'), split(gt, b'|'));
+    p.len() != m.len() || p.iter().zip(&m).any(|(a, b)| *a != b"0" && *b != b"0")
 }
 
 /// A pair found and waiting for its turn in POS order.
@@ -307,6 +335,8 @@ pub fn join(
     let mut samples = 0;
     let mut chrom: Option<Vec<u8>> = None;
     let mut parts: Vec<Part> = Vec::new();
+    // Every call with an ALT allele that can still lie between two parts.
+    let mut calls: Vec<Call> = Vec::new();
     let mut pending: BTreeMap<(i64, u64), Pair> = BTreeMap::new();
     let mut found = 0u64;
     // How the header defines FORMAT/GQ and FORMAT/DP.
@@ -355,16 +385,34 @@ pub fn join(
         if chrom.as_deref().is_none_or(|x| !same(x, c)) {
             flush(&mut pending, None, &mut mode, samples, out)?;
             parts.clear();
+            calls.clear();
             chrom = Some(c.to_vec());
         }
         let (ref_, alt) = (nth(&f, 4), nth(&f, 5));
-        if !plain(ref_) || !plain(alt) || f.len() < 10 {
+        if f.len() < 10 {
+            continue;
+        }
+        let Some(pos) = whole(f[1]).map(|p| p as i64) else {
+            continue;
+        };
+        // Any call with an ALT allele, joinable or not (a `*` or symbolic
+        // ALT, or an unphased missing allele such as `./1`), can change the
+        // bases between two parts.
+        let mid_gt = gt_of(f[8], f[9]);
+        let carries = mid_gt.iter().any(|c| (b'1'..=b'9').contains(c));
+        calls.retain(|m| m.end >= pos - window);
+        if carries {
+            calls.push(Call {
+                pos,
+                end: pos + ref_.len().max(1) as i64 - 1,
+                hap: Hap::of(f[8], f[9]),
+                gt: mid_gt.to_vec(),
+            });
+        }
+        if !plain(ref_) || !plain(alt) {
             continue;
         }
         let Some(hap) = Hap::of(f[8], f[9]) else {
-            continue;
-        };
-        let Some(pos) = whole(f[1]).map(|p| p as i64) else {
             continue;
         };
         let gt = gt_of(f[8], f[9]).to_vec();
@@ -380,6 +428,14 @@ pub fn join(
         for b in &parts {
             let d = pos - b.end;
             if d < 1 || d > window || b.hap != hap {
+                continue;
+            }
+            // A call over the bases between the parts, on a copy the pair
+            // may be on, means the combined ALT is not what that copy holds.
+            if calls
+                .iter()
+                .any(|m| m.pos < pos && m.end > b.end && may_share(&hap, m.hap.as_ref(), &m.gt))
+            {
                 continue;
             }
             let (mut fmt, mut smp) = hap.format_columns(
@@ -735,11 +791,14 @@ mod tests {
 
     #[test]
     fn pairs_come_out_in_pos_order() {
+        // The deletion and the last call on one haplotype, the two calls
+        // inside the deletion on the other: no call lies between the parts
+        // of a pair on its haplotype.
         let recs = [
-            "t\t2\t.\tCCTGTAATCCCA\tC\t50\tPASS\t.\tGT\t0/1",
-            "t\t6\t.\tT\tG\t50\tPASS\t.\tGT\t0/1",
-            "t\t9\t.\tT\tC\t50\tPASS\t.\tGT\t0/1",
-            "t\t15\t.\tC\tA\t50\tPASS\t.\tGT\t0/1",
+            "t\t2\t.\tCCTGTAATCCCA\tC\t50\tPASS\t.\tGT\t1|0",
+            "t\t6\t.\tT\tG\t50\tPASS\t.\tGT\t0|1",
+            "t\t9\t.\tT\tC\t50\tPASS\t.\tGT\t0|1",
+            "t\t15\t.\tC\tA\t50\tPASS\t.\tGT\t1|0",
         ];
         let mut out = Vec::new();
         join(Mode::Prepare, WINDOW, vcf("S", &recs).as_bytes(), &mut out).unwrap();
@@ -748,7 +807,7 @@ mod tests {
             .iter()
             .map(|l| l.split('\t').nth(1).unwrap())
             .collect();
-        assert_eq!(pos, ["2", "6", "6", "9"]);
+        assert_eq!(pos, ["2", "6"]);
     }
 
     #[test]
