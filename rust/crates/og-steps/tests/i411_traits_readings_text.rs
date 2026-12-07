@@ -301,6 +301,22 @@ fn apoe_and_hfe_rules_name_the_limits_of_their_numbers() {
     ] {
         assert!(rule[6].contains(want), "{want}: {}", rule[6]);
     }
+    // e2/e2 is the usual genotype behind familial dysbetalipoproteinemia
+    // (Koopal 2017): the reading names it, its incomplete penetrance and
+    // the lipid panel that checks it, not only the Alzheimer's odds.
+    let e2e2 = apoe
+        .iter()
+        .find(|c| c[0] == "combination" && c[3] == "e2/e2")
+        .unwrap();
+    for want in [
+        "familial dysbetalipoproteinemia",
+        "about 15%",
+        "do not develop it",
+        "lipid panel",
+        "28098593",
+    ] {
+        assert!(e2e2[4].contains(want), "{want}: {}", e2e2[4]);
+    }
     let hfe = rule_lines(&text, "HFE");
     let rule = hfe.iter().find(|c| c[0] == "rule").unwrap();
     for want in ["Allen 2008", "Gurrin 2009", "Beutler 2002", "28% of male"] {
