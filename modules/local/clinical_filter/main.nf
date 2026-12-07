@@ -190,9 +190,11 @@ process CLINICAL_FILTER {
 
     # --- Summary TSV (as scripts/23): IMPACT, GENE and Consequence of the
     #     ranked transcript, the worst consequence beside them, the frequency
-    #     tier and the call check of og vcf csq-rank ---
+    #     tier and the call check of og vcf csq-rank. CADD_PHRED is the indel
+    #     score where vcfanno gave one, else the SNV score ---
     COL_FREQ='.'; grep -qx MAX_AF csq_fields.txt && COL_FREQ='%MAX_AF'
     COL_CADD='.'; has_info CADD_PHRED && COL_CADD='%INFO/CADD_PHRED'
+    COL_CADD_INDEL='.'; has_info CADD_PHRED_indel && COL_CADD_INDEL='%INFO/CADD_PHRED_indel'
     COL_REVEL='.'; has_info REVEL && COL_REVEL='%INFO/REVEL'
     COL_AM='.'; has_info AM_class && COL_AM='%INFO/AM_class'
     COL_GQ='.'; has_format GQ && COL_GQ='%GQ'
@@ -201,8 +203,12 @@ process CLINICAL_FILTER {
     {
         printf 'CHROM\\tPOS\\tREF\\tALT\\tGT\\tIMPACT\\tGENE\\tConsequence\\tMAX_AF\\tCADD_PHRED\\tREVEL\\tAM_CLASS\\tTRANSCRIPT\\tWORST_IMPACT\\tWORST_Consequence\\tFREQ_TIER\\tGQ\\tDP\\tAD\\tCALL_CHECK\\tCALL_WHY\\n'
         bcftools +split-vep ${meta.id}_clinical.vcf.gz -s worst \\
-            -f "%CHROM\\t%POS\\t%REF\\t%ALT[\\t%GT]\\t%INFO/PGP_IMPACT\\t%INFO/PGP_GENE\\t%INFO/PGP_CSQ\\t\${COL_FREQ}\\t\${COL_CADD}\\t\${COL_REVEL}\\t\${COL_AM}\\t%INFO/PGP_TX\\t%IMPACT\\t%Consequence\\t%INFO/PGP_FREQ[\\t\${COL_GQ}\\t\${COL_DP}\\t\${COL_AD}]\\t%INFO/PGP_CALL\\t%INFO/PGP_CALL_WHY\\n" \\
-            | awk -F'\\t' 'BEGIN {OFS = "\\t"} \$7 == "" {\$7 = "."} {print}'
+            -f "%CHROM\\t%POS\\t%REF\\t%ALT[\\t%GT]\\t%INFO/PGP_IMPACT\\t%INFO/PGP_GENE\\t%INFO/PGP_CSQ\\t\${COL_FREQ}\\t\${COL_CADD}\\t\${COL_CADD_INDEL}\\t\${COL_REVEL}\\t\${COL_AM}\\t%INFO/PGP_TX\\t%IMPACT\\t%Consequence\\t%INFO/PGP_FREQ[\\t\${COL_GQ}\\t\${COL_DP}\\t\${COL_AD}]\\t%INFO/PGP_CALL\\t%INFO/PGP_CALL_WHY\\n" \\
+            | awk -F'\\t' 'BEGIN {OFS = "\\t"} {
+                if (\$7 == "") \$7 = "."
+                if (\$11 != ".") \$10 = \$11
+                out = \$1; for (i = 2; i <= NF; i++) if (i != 11) out = out OFS \$i; print out
+            }'
     } > ${meta.id}_clinical_summary.tsv
 
     # Clean up intermediate tier files
