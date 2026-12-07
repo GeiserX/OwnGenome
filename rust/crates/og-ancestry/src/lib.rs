@@ -32,14 +32,14 @@
 
 pub mod ancient;
 pub mod archaic;
-pub mod chroms;
+mod chroms;
 pub mod compare;
-pub mod freqs;
-pub mod paint;
-pub mod panel;
-pub mod project;
-pub mod report;
-pub mod simulate;
+mod freqs;
+mod paint;
+mod panel;
+mod project;
+mod report;
+mod simulate;
 
 use std::fmt;
 use std::io;
