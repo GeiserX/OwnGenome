@@ -38,6 +38,9 @@ const AR_ONE_COPY_NOTE: &str = "With one AR copy (as in a male), 36–37 CAG rep
 const AR_TWO_COPIES_NOTE: &str = "With two AR copies (as in a female), 36–37 CAG repeats are a carried reduced-penetrance allele for spinal and bulbar muscular atrophy (SBMA). Females who carry an SBMA allele are usually not affected; a son who inherits it may or may not develop SBMA. A clinical test can confirm the size.";
 const TAF1_CITATION: &str = "https://pmc.ncbi.nlm.nih.gov/articles/PMC5754783/";
 const TAF1_REFERENCE_NOTE: &str = "This reference repeat is outside the disease-associated TAF1 SVA insertion. Step 50 screens the insertion site if it was assessed. A nearby SVA call needs targeted clinical confirmation of the insertion.";
+/// HTT 34-35: the catalog counts the CAG run before a fixed CAA
+/// interruption, and nothing here checks that the sample has it.
+const HTT_CAA_NOTE: &str = "the screen does not check the CAA interruption after the CAG run: when it is lost, a count of 34 or 35 can be 36 or 37 uninterrupted CAGs, in the reduced-penetrance range, so a sequence-aware clinical test settles it when symptoms or family history fit";
 const CFTR_R117H: &str = "rs78655421";
 const CFTR_SOURCE: &str = "Deignan et al. 2020, PMID 32404922";
 const UGT1A1_SOURCE: &str = "Gammal et al. 2016, PMID 26417955";
@@ -1025,6 +1028,9 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                     );
                     item.put("zone_label", s(&cell("label")?));
                     item.put("zone_citation", s(&cell("citation")?));
+                    if rep == "HTT" && sized.iter().any(|c| (34..=35).contains(c)) {
+                        item.put("zone_note", s(HTT_CAA_NOTE));
+                    }
                 }
             }
         }
