@@ -1,6 +1,8 @@
 use super::*;
 use og_render::sections::qc;
-use og_summary::callability::{CALLABLE_SHARE, OwnerCounts, OwnerStatus, format_percent};
+use og_summary::callability::{
+    CALLABLE_SHARE, OwnerCounts, OwnerStatus, copy_number_only, format_percent,
+};
 use pycompat::fmt::fixed;
 
 pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
@@ -105,7 +107,13 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 "Not read here, called by a step of their own",
                 counts.ran.to_string(),
             );
-            if counts.ran + counts.no_result > 0 {
+            if counts.copy_number > 0 {
+                out.fact(
+                    "Not read for small variants, their own step measured copy number only",
+                    counts.copy_number.to_string(),
+                );
+            }
+            if counts.ran + counts.copy_number + counts.no_result > 0 {
                 out.fact(
                     "Not read here, their own step gave no result",
                     counts.no_result.to_string(),
@@ -139,7 +147,12 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                         .join(", ");
                     cell(&s(&reasons))
                 } else {
-                    let status = OwnerStatus::from_row(g).word();
+                    let st = OwnerStatus::from_row(g);
+                    let status = if st == OwnerStatus::Ran && copy_number_only(owner) {
+                        "copy number only, no small variants"
+                    } else {
+                        st.word()
+                    };
                     match string(g, "owner_step") {
                         "" => format!("{owner} ({status})"),
                         step => format!("{owner} (step {step} {status})"),

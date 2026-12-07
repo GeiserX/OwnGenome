@@ -55,10 +55,13 @@ fn check_cutoff(token: &str, value: &Value) -> Result<(), &'static str> {
 /// The saved run status for a gene with a dedicated caller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OwnerStatus {
-    /// The caller left a result for this run.
+    /// The caller left a result for this gene in this run.
     Ran,
     /// The caller left no result.
     NotRun,
+    /// The caller ran but its output holds no usable result for this gene
+    /// (a `not assessed` row, no row for the gene, or no call).
+    NoResult,
     /// The saved result predates this run.
     Earlier,
     /// An older summary or an unrecognized status gives no run evidence.
@@ -75,6 +78,7 @@ impl OwnerStatus {
             Some(Value::Str(status)) => match status.as_str() {
                 "ran" => Self::Ran,
                 "not run" => Self::NotRun,
+                "no result" => Self::NoResult,
                 "from an earlier run" => Self::Earlier,
                 _ => Self::Unknown,
             },
@@ -86,15 +90,45 @@ impl OwnerStatus {
         match self {
             Self::Ran => "ran",
             Self::NotRun => "not run",
+            Self::NoResult => "no result",
             Self::Earlier => "from an earlier run",
             Self::Unknown => "unknown",
         }
     }
 }
 
+/// Whether a callability owner (`assets/callability_genes.tsv`) measures
+/// only copy number: Parascopy (step 35) and the depth rows of
+/// `bin/cn_loci.tsv` (`cn_loci:*`, steps 35, 41 and 46) count copies, and at
+/// most read a few marker sites. They do not call small variants in the
+/// gene's exons, so a gene the reads did not cover stays unread for those.
+/// pypgx (step 32) calls star alleles from the gene's sequence.
+pub fn copy_number_only(owner: &str) -> bool {
+    owner == "parascopy" || owner.starts_with("cn_loci:")
+}
+
+fn row_owner(row: &Value) -> Option<&str> {
+    match row {
+        Value::Object(fields) => match fields.get("owner") {
+            Some(Value::Str(o)) => Some(o.as_str()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Whether a saved gene row's owner measures only copy number.
+pub fn row_copy_number_only(row: &Value) -> bool {
+    row_owner(row).is_some_and(copy_number_only)
+}
+
 #[derive(Default)]
 pub struct OwnerCounts {
+    /// Owned genes whose sequence caller left a result.
     pub ran: usize,
+    /// Owned genes whose caller left a copy number only: not read for small
+    /// variants.
+    pub copy_number: usize,
     pub no_result: usize,
     pub unknown: usize,
 }
@@ -104,8 +138,11 @@ impl OwnerCounts {
         let mut counts = Self::default();
         for row in rows {
             match OwnerStatus::from_row(row) {
+                OwnerStatus::Ran if row_copy_number_only(row) => counts.copy_number += 1,
                 OwnerStatus::Ran => counts.ran += 1,
-                OwnerStatus::NotRun | OwnerStatus::Earlier => counts.no_result += 1,
+                OwnerStatus::NotRun | OwnerStatus::Earlier | OwnerStatus::NoResult => {
+                    counts.no_result += 1;
+                }
                 OwnerStatus::Unknown => counts.unknown += 1,
             }
         }

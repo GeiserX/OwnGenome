@@ -267,3 +267,42 @@ fn a_share_under_ninety_percent_keeps_four_decimals() {
     assert_eq!(get(smn1, "share"), &Value::Float(0.8988));
     assert_eq!(st(get(smn1, "status")), "not read");
 }
+
+#[test]
+fn an_owner_table_without_a_result_for_the_gene_says_no_result() {
+    // Step 35 writes PMS2's table also when it could not assess the locus,
+    // with one `not assessed` row; GBA1's table holds a call. pypgx's shared
+    // summary has a call for CYP2C19 only: CYP2D6 is Indeterminate, CYP2B6
+    // FAILED, and CYP2A6 has no row. HBA's table says not assessed.
+    let d = folder("no-result", "mosdepth", |_, _| 0);
+    let head = "chrom\tstart\tend\tlocus\tagCN_filter\tagCN\tagCN_qual\tpsCN_filter\tpsCN\tpsCN_qual\thomologous_regions\n";
+    d.put(
+        "paralogs/S_pms2_pms2cl_copy_number.tsv",
+        format!("{head}chr7\t5896086\t5986844\tPMS2\tnot assessed: no reads\t.\t.\tnot assessed: no reads\t.\t.\t.\n").as_bytes(),
+    );
+    d.put(
+        "paralogs/S_gba1_copy_number.tsv",
+        format!("{head}chr1\t155231479\t155244699\tGBA\tPASS\t4\t40\tPASS\t2,2\t30\t.\n")
+            .as_bytes(),
+    );
+    d.put(
+        "pypgx/S_pypgx_summary.tsv",
+        b"Gene\tDiplotype\tPhenotype\tCNV_call\tSource\tStatus\n\
+CYP2C19\t*1/*2\tIntermediate Metabolizer\tNormal\tpypgx\tcalled\n\
+CYP2D6\tIndeterminate\tIndeterminate\t.\tpypgx\tno call (CYP2D6 depth check)\n\
+CYP2B6\tFAILED\t.\t.\tpypgx\tfailed\n",
+    );
+    d.put(
+        "paralogs/S_hba_copy_number.tsv",
+        b"metric\tvalue\nstatus\tnot assessed\nmessage\tnot assessed: the HBA1/HBA2 depth check failed\n",
+    );
+    let got = owned(&collect(&d));
+    let status = |g: &str| got.iter().find(|r| r.0 == g).map(|r| r.3.clone()).unwrap();
+    assert_eq!(status("PMS2"), "no result");
+    assert_eq!(status("GBA1"), "ran");
+    assert_eq!(status("CYP2D6"), "no result");
+    assert_eq!(status("CYP2B6"), "no result");
+    assert_eq!(status("CYP2A6"), "no result");
+    assert_eq!(status("HBA1"), "no result");
+    assert_eq!(status("SMN1"), "not run");
+}

@@ -3,9 +3,13 @@
 //! read, apart from the ones a step of their own calls. A share prints at one
 //! decimal, so 0.8988 reads 89.9%, never the 90% a gene needs; a gene whose
 //! body passed names the coding exon that did not; an owned gene says when
-//! its own step did not run.
+//! its own step did not run or gave no result for it, and a gene whose own
+//! step measures copy number only stays listed as not read for small
+//! variants.
 
-use og_summary::callability::{OwnerCounts, OwnerStatus, format_cutoff, format_percent};
+use og_summary::callability::{
+    OwnerCounts, OwnerStatus, format_cutoff, format_percent, row_copy_number_only,
+};
 
 use crate::model::{Card, Colour, HtmlPart, Inline, Line, Malformed, State, Summary};
 use crate::notes::CALLABILITY_NOTE;
@@ -36,10 +40,15 @@ fn gene(g: &D<'_>, min: f64) -> Result<String, Malformed> {
     Ok(out)
 }
 
-/// An owned gene and its owner, with the run status if a current result is unconfirmed.
+/// An owned gene and its owner, with the run status if a current result is
+/// unconfirmed, or the step that gave a copy number only.
 fn owned_gene(g: &D<'_>, min: f64, status: OwnerStatus) -> Result<String, Malformed> {
     let mut out = format!("{} by {}", gene(g, min)?, g.s("owner")?);
-    if status != OwnerStatus::Ran {
+    if status == OwnerStatus::Ran && row_copy_number_only(g.v) {
+        if let Some(step) = g.opt("owner_step")? {
+            out += &format!(", copy number from step {}", step.text()?);
+        }
+    } else if status != OwnerStatus::Ran {
         let status = status.word();
         if let Some(step) = g.opt("owner_step")? {
             out += &format!(", owner step {} {status}", step.text()?);
@@ -97,15 +106,25 @@ pub fn lines(d: &D<'_>) -> Result<Vec<String>, Malformed> {
         "Not read, and no other step calls them ({}): {listed}",
         nr.len()
     ));
-    let (mut ran, mut not_ran, mut unknown) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut ran, mut copy_number, mut not_ran, mut unknown) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for g in d.at("not_read_owned")?.items()? {
         let status = OwnerStatus::from_row(g.v);
         let group = match status {
+            OwnerStatus::Ran if row_copy_number_only(g.v) => &mut copy_number,
             OwnerStatus::Ran => &mut ran,
-            OwnerStatus::NotRun | OwnerStatus::Earlier => &mut not_ran,
+            OwnerStatus::NotRun | OwnerStatus::Earlier | OwnerStatus::NoResult => &mut not_ran,
             OwnerStatus::Unknown => &mut unknown,
         };
         group.push(owned_gene(&g, min, status)?);
+    }
+    if !copy_number.is_empty() {
+        out.push(format!(
+            "Not read for small variants: their own step measured copy number only, so no SNV or \
+             indel was called in what was not read ({}): {}",
+            copy_number.len(),
+            copy_number.join(", ")
+        ));
     }
     if !not_ran.is_empty() {
         out.push(format!(
@@ -173,7 +192,13 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         ));
         let owned = d.at("not_read_owned")?.items()?;
         let counts = OwnerCounts::from_rows(owned.iter().map(|g| g.v));
-        if counts.ran + counts.no_result > 0 {
+        if counts.copy_number > 0 {
+            body.push(Line::Stat(
+                "Not read for small variants, copy number only".to_owned(),
+                count_badge(counts.copy_number),
+            ));
+        }
+        if counts.ran + counts.copy_number + counts.no_result > 0 {
             body.push(Line::Stat(
                 "Not read, their own step gave no result".to_owned(),
                 count_badge(counts.no_result),

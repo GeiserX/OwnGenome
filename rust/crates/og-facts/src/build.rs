@@ -14,7 +14,7 @@ use std::io::Read;
 use std::path::Path;
 
 use og_summary::callability::{
-    CALLABLE_SHARE, OwnerStatus, format_percent, has_callable_bases, load_summary,
+    CALLABLE_SHARE, OwnerStatus, copy_number_only, format_percent, has_callable_bases, load_summary,
 };
 use pycompat::json::{self, Value};
 
@@ -1983,8 +1983,13 @@ fn dedicated_caller_note(e: &Value) -> Option<String> {
         None => owner.to_owned(),
     };
     let (prefix, suffix) = match OwnerStatus::from_row(e) {
+        OwnerStatus::Ran if copy_number_only(owner) => (
+            "the dedicated caller (",
+            ") measured copy number only, no small variants",
+        ),
         OwnerStatus::Ran => ("the dedicated caller (", ") ran"),
         OwnerStatus::NotRun => ("the dedicated caller (", ") did not run"),
+        OwnerStatus::NoResult => ("the dedicated caller (", ") gave no result for it"),
         OwnerStatus::Earlier => (
             "the dedicated caller (",
             ") has a result from an earlier run",

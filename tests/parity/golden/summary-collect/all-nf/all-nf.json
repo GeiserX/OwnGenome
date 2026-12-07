@@ -1,7 +1,7 @@
 {
  "schema_version": 2,
  "sample": "S",
- "generated_utc": "2026-11-20 10:24 UTC",
+ "generated_utc": "2026-12-07 22:18 UTC",
  "run": {
   "status_file": true,
   "started_utc": "2020-01-01 00:00 UTC",
@@ -11841,7 +11841,7 @@
       "gene": "GSTM1",
       "owner": "pypgx",
       "owner_step": "32",
-      "owner_status": "ran",
+      "owner_status": "no result",
       "share": 0.0,
       "status": "not read"
      },
@@ -11921,7 +11921,7 @@
       "gene": "UGT2B17",
       "owner": "pypgx",
       "owner_step": "32",
-      "owner_status": "ran",
+      "owner_status": "no result",
       "share": 0.5,
       "status": "not read"
      },
@@ -11929,7 +11929,7 @@
       "gene": "UGT2B15",
       "owner": "pypgx",
       "owner_step": "32",
-      "owner_status": "ran",
+      "owner_status": "no result",
       "share": 0.6667,
       "status": "not read"
      },
@@ -11961,7 +11961,7 @@
       "gene": "SMN2",
       "owner": "parascopy",
       "owner_step": "35",
-      "owner_status": "ran",
+      "owner_status": "no result",
       "share": 0.8333,
       "status": "not read"
      },
@@ -11969,7 +11969,7 @@
       "gene": "SMN1",
       "owner": "parascopy",
       "owner_step": "35",
-      "owner_status": "ran",
+      "owner_status": "no result",
       "share": 0.0,
       "status": "not read"
      },
@@ -12121,7 +12121,7 @@
       "gene": "HBA2",
       "owner": "cn_loci:HBA",
       "owner_step": "35",
-      "owner_status": "ran",
+      "owner_status": "no result",
       "share": 0.5,
       "status": "not read"
      },
@@ -12129,7 +12129,7 @@
       "gene": "HBA1",
       "owner": "cn_loci:HBA",
       "owner_step": "35",
-      "owner_status": "ran",
+      "owner_status": "no result",
       "share": 0.6659,
       "status": "not read"
      },
@@ -12161,7 +12161,7 @@
       "gene": "SULT1A1",
       "owner": "pypgx",
       "owner_step": "32",
-      "owner_status": "ran",
+      "owner_status": "no result",
       "share": 0.3333,
       "status": "not read"
      },
@@ -12193,7 +12193,7 @@
       "gene": "CYP2A6",
       "owner": "pypgx",
       "owner_step": "32",
-      "owner_status": "ran",
+      "owner_status": "no result",
       "share": 0.0,
       "status": "not read"
      },

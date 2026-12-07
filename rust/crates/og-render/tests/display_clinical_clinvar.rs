@@ -106,6 +106,38 @@ fn an_owned_gene_whose_step_did_not_run_says_so() {
     assert!(!html.contains("their own step gave no result"));
 }
 
+#[test]
+fn a_gene_whose_own_step_measures_copy_number_stays_not_read_for_small_variants() {
+    // Step 35 ran for PMS2 and HBA1, but it gives a copy number only: no SNV
+    // or indel was called in the bases the reads did not cover. pypgx calls
+    // CYP2D6 from its sequence. A step that wrote a table without a result
+    // for the gene gave none.
+    let owned = r#"
+        {"gene": "PMS2", "owner": "parascopy", "owner_step": "35", "owner_status": "ran",
+         "share": 0.828, "status": "not read"},
+        {"gene": "HBA1", "owner": "cn_loci:HBA", "owner_step": "35", "owner_status": "ran",
+         "share": 0.4, "status": "not read"},
+        {"gene": "GBA1", "owner": "parascopy", "owner_step": "35", "owner_status": "no result",
+         "share": 0.5, "status": "not read"},
+        {"gene": "CYP2D6", "owner": "pypgx", "owner_step": "32", "owner_status": "ran",
+         "share": 0.8, "status": "not read"}"#;
+    let [text, html] = reports(&callability(NEAR, owned, ""));
+    let copy_number = "Not read for small variants: their own step measured copy number only, so \
+        no SNV or indel was called in what was not read (2): \
+        PMS2 (82.8%) by parascopy, copy number from step 35, \
+        HBA1 (40.0%) by cn_loci:HBA, copy number from step 35";
+    let gave_none = "Not read here, and the step that calls them gave no result in this run (1): \
+        GBA1 (50.0%) by parascopy, owner step 35 no result";
+    let called = "Not read here, called by a step of their own (1): CYP2D6 (80.0%) by pypgx";
+    for report in [&text, &html] {
+        assert!(report.contains(copy_number), "{report}");
+        assert!(report.contains(gave_none), "{report}");
+        assert!(report.contains(called), "{report}");
+        assert!(!report.contains("PMS2 (82.8%) by parascopy\n"), "{report}");
+    }
+    assert!(html.contains("Not read for small variants, copy number only"));
+}
+
 /// A ClinVar section with one P/LP hit, and `conflicting` when given.
 fn clinvar(conflicting: Option<&str>) -> String {
     let extra = conflicting.map_or(String::new(), |c| format!(r#", "conflicting": {c}"#));

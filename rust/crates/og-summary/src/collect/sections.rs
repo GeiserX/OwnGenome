@@ -368,8 +368,12 @@ fn owner_file(
 
 /// What the owner's step left at `file`, judged as a section is
 /// ([`super::model::Section::new`]): a file older than the run's start, from
-/// a step that was not ok in that run, is from an earlier run.
+/// a step that was not ok in that run, is from an earlier run. A current
+/// file without a usable result for the gene ([`owner_result`]) is no
+/// result.
 fn owner_status(
+    owner: &str,
+    gene: &str,
     step: &str,
     file: Option<&std::path::Path>,
     run: Option<&RunStatus>,
@@ -389,7 +393,84 @@ fn owner_status(
     {
         return OwnerStatus::Earlier;
     }
-    OwnerStatus::Ran
+    let usable = file
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .is_some_and(|text| owner_result(owner, gene, &text));
+    if usable {
+        OwnerStatus::Ran
+    } else {
+        OwnerStatus::NoResult
+    }
+}
+
+/// `not assessed`, `not assessed: <reason>`, or no value at all.
+fn no_call(v: &str) -> bool {
+    let v = v.trim();
+    v.is_empty() || v == "." || v.starts_with("not assessed")
+}
+
+/// Whether the owner's table `text` holds a usable result for `gene`. Step
+/// 35, 41, 46 and 32 write their table also when a locus or gene was not
+/// assessed, so the file being there is not enough:
+/// - `metric`/`value` tables (HBA, CYP21A2, LPA KIV-2): `status` says a call;
+/// - a Parascopy table: no row is `not assessed` and one row has a value;
+/// - the gene-dosage table: the locus has a row whose status is a call;
+/// - the blood groups: the RhD row is not `not assessed` or `not determined`;
+/// - pypgx: the gene has a row whose diplotype is a call (not `FAILED`,
+///   `N/A`, or `Indeterminate`, also as one allele).
+///
+/// A table of a shape not listed here keeps the file's word.
+fn owner_result(owner: &str, gene: &str, text: &str) -> bool {
+    let mut lines = text.lines().filter(|l| !l.trim().is_empty());
+    let Some(head) = lines.next() else {
+        return false;
+    };
+    let head: Vec<&str> = head.trim_start_matches('#').split('\t').collect();
+    let col = |name: &str| head.iter().position(|h| h.eq_ignore_ascii_case(name));
+    let rows: Vec<Vec<&str>> = lines.map(|l| l.split('\t').collect()).collect();
+    fn at<'t>(r: &[&'t str], i: Option<usize>) -> &'t str {
+        i.and_then(|i| r.get(i).copied()).unwrap_or("")
+    }
+    if head == ["metric", "value"] {
+        return rows
+            .iter()
+            .find(|r| r.first() == Some(&"status"))
+            .is_some_and(|r| !no_call(at(r, Some(1))));
+    }
+    if let Some(ag) = col("agCN_filter") {
+        return !rows.is_empty() && rows.iter().all(|r| !no_call(at(r, Some(ag))));
+    }
+    if let Some(loc) = owner.strip_prefix("cn_loci:")
+        && let (Some(l), Some(st)) = (col("locus"), col("status"))
+    {
+        return rows
+            .iter()
+            .find(|r| at(r, Some(l)) == loc)
+            .is_some_and(|r| !no_call(at(r, Some(st))));
+    }
+    if let (Some(sys), Some(ph)) = (col("system"), col("phenotype")) {
+        return rows
+            .iter()
+            .find(|r| at(r, Some(sys)) == "RhD")
+            .is_some_and(|r| {
+                let p = at(r, Some(ph));
+                !no_call(p) && !p.starts_with("not determined")
+            });
+    }
+    if owner == "pypgx"
+        && let (Some(g), Some(d)) = (col("Gene"), col("Diplotype"))
+    {
+        return rows
+            .iter()
+            .find(|r| at(r, Some(g)) == gene)
+            .is_some_and(|r| {
+                let dip = at(r, Some(d));
+                !no_call(dip)
+                    && !matches!(dip, "FAILED" | "N/A")
+                    && !dip.to_ascii_lowercase().contains("indeterminate")
+            });
+    }
+    true
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -649,7 +730,14 @@ impl Callability {
             let owner_run = match (folder, sample) {
                 (Some(dir), Some(s)) => owner_file(r, dir, s).map(|(step, file)| OwnerRun {
                     step,
-                    status: owner_status(step, file.as_deref(), run.as_ref(), index),
+                    status: owner_status(
+                        &r.owner,
+                        &r.gene,
+                        step,
+                        file.as_deref(),
+                        run.as_ref(),
+                        index,
+                    ),
                 }),
                 _ => None,
             };
