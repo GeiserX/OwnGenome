@@ -31,7 +31,7 @@
                frequency: gnomAD AF unknown
                reads: not checked: not in the read-check table
     HFE        chr6:26092913 G>A  het  Pathogenic [reviewed by expert panel] 3*
-               frequency: gnomAD AF 0.06; common: unlikely to be a high-penetrance finding
+               frequency: gnomAD AF 0.06; common in gnomAD (above 1%): expected for some recessive and founder alleles; check inheritance
                reads: not checked
     MUTYH      chr1:45331556 C>T  het  Pathogenic [criteria provided, multiple submitters, no conflicts] 2*
                frequency: gnomAD AF 0.002
@@ -43,7 +43,7 @@
                frequency: gnomAD AF unknown
                reads: not checked: not in the read-check table
     GJB2       chr13:20189473 C>T  one copy, other copy not called ref (1/.)  Likely pathogenic [criteria provided, single submitter] 1*  (combined allele of chr13:20189473 C>T + chr13:20189475 G>A)
-               frequency: gnomAD AF 0.03; common: unlikely to be a high-penetrance finding
+               frequency: gnomAD AF 0.03; common in gnomAD (above 1%): expected for some recessive and founder alleles; check inheritance
                call: low-confidence call (GQ 40, DP 5): check the reads
                reads: not checked: not in the read-check table
     BTD        chr3:15645186 G>C  het  Pathogenic/Likely pathogenic [criteria provided, conflicting classifications] 1*

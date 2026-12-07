@@ -868,7 +868,7 @@ fn clinvar_reports_show_call_quality_and_allele_frequency() {
         has(
             txt,
             &[
-                "frequency: gnomAD AF 0.03; common: unlikely to be a high-penetrance finding",
+                "frequency: gnomAD AF 0.03; common in gnomAD (above 1%): expected for some recessive and founder alleles; check inheritance",
                 "frequency: gnomAD AF unknown",
                 "call: low-confidence call (GQ 12, DP 6): check the reads",
                 "Calls needing confirmation, listed separately: 1",
@@ -879,7 +879,7 @@ fn clinvar_reports_show_call_quality_and_allele_frequency() {
         has(
             html,
             &[
-                "<td>gnomAD AF 0.03; common: unlikely to be a high-penetrance finding</td>",
+                "<td>gnomAD AF 0.03; common in gnomAD (above 1%): expected for some recessive and founder alleles; check inheritance</td>",
                 "<th>gnomAD frequency</th>",
                 "<td>low-confidence call (GQ 12, DP 6): check the reads</td>",
             ],

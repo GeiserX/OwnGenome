@@ -104,7 +104,7 @@ A P/LP call can rest on very few reads: a novel frameshift at depth 5 and genoty
 
 ### Population frequency
 
-Both reports put the gnomAD allele frequency beside each hit: VEP's `gnomADe_AF` and `gnomADg_AF` from step 13's `vep/${SAMPLE}_vep.vcf.gz`, read through its `.tbi` at the hit's position, REF and ALT, and the higher of the two is shown. A hit above 1% is marked "common: unlikely to be a high-penetrance finding". A hit VEP has no record for is "gnomAD AF unknown". Without step 13's output, or without its `.tbi`, every hit says unknown and the report says why. The match is by position and alleles as both files hold them: an indel that VEP's input holds in another representation (a multiallelic record step 6 split and trimmed, for example) finds no record and reads as unknown, never as rare.
+Both reports put the gnomAD allele frequency beside each hit: VEP's `gnomADe_AF` and `gnomADg_AF` from step 13's `vep/${SAMPLE}_vep.vcf.gz`, read through its `.tbi` at the hit's position, REF and ALT, and the higher of the two is shown. A hit above 1% is marked "common in gnomAD (above 1%): expected for some recessive and founder alleles; check inheritance". The mark makes no penetrance claim: CFTR F508del and HBB HbS are above 1% in gnomAD and cause severe disease in two copies. A hit VEP has no record for is "gnomAD AF unknown". Without step 13's output, or without its `.tbi`, every hit says unknown and the report says why. The match is by position and alleles as both files hold them: an indel that VEP's input holds in another representation (a multiallelic record step 6 split and trimmed, for example) finds no record and reads as unknown, never as rare.
 
 ### The cDNA read check
 

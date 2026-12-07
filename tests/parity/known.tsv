@@ -793,3 +793,41 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+report-render	all-history	all-history.txt	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	all	all.txt	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	cb-full	cb-full.html	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	cb-full	cb-full.txt	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	cb-no-assets	cb-no-assets.html	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	cb-no-assets	cb-no-assets.txt	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	cb-quoted-dosage	cb-quoted-dosage.html	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	cb-quoted-dosage	cb-quoted-dosage.txt	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	cb-quoted-interval	cb-quoted-interval.html	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	cb-quoted-interval	cb-quoted-interval.txt	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	cb-quoted-smn	cb-quoted-smn.html	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	cb-quoted-smn	cb-quoted-smn.txt	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	cb-unicode-contig	cb-unicode-contig.html	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	cb-unicode-contig	cb-unicode-contig.txt	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	m-clinical-escape	m-clinical-escape.html	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	m-clinical-escape	m-clinical-escape.txt	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	m-clinical-stale	m-clinical-stale.html	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	m-clinical-stale	m-clinical-stale.txt	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	m-clinvar-freq-note	m-clinvar-freq-note.html	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	m-clinvar-freq-note	m-clinvar-freq-note.txt	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	m-clinvar-many	m-clinvar-many.html	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	m-clinvar-many	m-clinvar-many.txt	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	m-couple-empty	m-couple-empty.html	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	m-couple-empty	m-couple-empty.txt	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	m-couple	m-couple.html	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	m-couple	m-couple.txt	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	m-cpsr-none	m-cpsr-none.html	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	m-cpsr-none	m-cpsr-none.txt	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	m-cpsr-noown	m-cpsr-noown.html	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	m-cpsr-noown	m-cpsr-noown.txt	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	m-sf-notes	m-sf-notes.html	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	m-sf-notes	m-sf-notes.txt	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	m-since-clinical	m-since-clinical.html	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	m-since-clinical	m-since-clinical.txt	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	m-slivar-phase	m-slivar-phase.html	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	m-slivar-phase	m-slivar-phase.txt	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	m-slivar-unphased	m-slivar-unphased.html	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too
+report-render	m-slivar-unphased	m-slivar-unphased.txt	the mark of a ClinVar hit above 1% in gnomAD makes no penetrance claim: recessive and founder P/LP alleles are common too

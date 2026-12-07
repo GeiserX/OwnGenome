@@ -274,6 +274,12 @@ pub fn combined_cell(h: &D<'_>) -> Result<String, Malformed> {
     }
 }
 
+/// The words after a hit's gnomAD AF when it is above 1%. A frequency says
+/// nothing about penetrance on its own: recessive and founder P/LP alleles
+/// such as CFTR F508del or HBB HbS are above 1% in gnomAD and cause severe
+/// disease in two copies.
+pub const COMMON_TEXT: &str = "common in gnomAD (above 1%): expected for some recessive and founder alleles; check inheritance";
+
 /// A hit's gnomAD allele frequency, `""` for a summary written before the
 /// field.
 pub fn af_text(h: &D<'_>) -> Result<String, Malformed> {
@@ -285,7 +291,8 @@ pub fn af_text(h: &D<'_>) -> Result<String, Malformed> {
     }
     let mut t = format!("gnomAD AF {}", general(af.num()?, 3));
     if h.flag("common")? {
-        t += "; common: unlikely to be a high-penetrance finding";
+        t += "; ";
+        t += COMMON_TEXT;
     }
     Ok(t)
 }
@@ -881,4 +888,29 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         cards,
         files: Vec::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A homozygous CFTR F508del at gnomAD AF 0.013 is a severe recessive
+    /// genotype: the frequency note makes no penetrance claim about it.
+    #[test]
+    fn a_common_hit_gets_no_penetrance_claim() {
+        let hit = pycompat::json::loads(
+            r#"{"gene":"CFTR","genotype":"hom","stars":4,"af":0.013,"common":true}"#,
+        )
+        .unwrap();
+        let t = af_text(&D::new(&hit, "hit")).unwrap();
+        assert_eq!(t, format!("gnomAD AF 0.013; {COMMON_TEXT}"));
+        assert!(!t.contains("penetrance") && !t.contains("unlikely"), "{t}");
+        let rare = pycompat::json::loads(r#"{"af":0.0001,"common":false}"#).unwrap();
+        assert_eq!(af_text(&D::new(&rare, "hit")).unwrap(), "gnomAD AF 0.0001");
+        let unknown = pycompat::json::loads(r#"{"af":null}"#).unwrap();
+        assert_eq!(
+            af_text(&D::new(&unknown, "hit")).unwrap(),
+            "gnomAD AF unknown"
+        );
+    }
 }
