@@ -6,8 +6,9 @@
 #     summary counts those warnings and prints a notice when there are any,
 #     so a mismatched record no longer leaves only a log line;
 #   - it hands og clinvar deep-intronic the depth floor (CLINVAR_MIN_DP), and
-#     its query format ends with %FILTER, so a filtered or shallow reference
-#     call no longer reads as plain "ref";
+#     its query format ends with %FILTER and the sample's FT, so a filtered or
+#     shallow reference call no longer reads as plain "ref", and a call the
+#     sample filter failed reads as low confidence;
 #   - modules/local/clinvar_screen/main.nf builds the same query format (its
 #     query_format runs here, Groovy escapes undone), passes ext.min_dp, and
 #     counts REF_MISMATCH from its own bcftools norm.
@@ -75,23 +76,34 @@ output_lacks step06-clean '^NOTICE: .* REF that is not the reference'
 grep -qE -- '--min-dp 8 ' <<<"$(awk '/^run / && /og clinvar deep-intronic /' "$FAKE_DOCKER_LOG")" \
   || fail "step 06 does not pass CLINVAR_MIN_DP=8 to og clinvar deep-intronic"
 
-# --- both mirrors build the same query format, ending with FILTER -----------------
-WANT='%CHROM\t%POS\t%END\t%REF\t%ALT\t[%GT]\t[%GQ]\t[%DP]\t%FILTER\n'
-HEADER="${CASE_WORK}/gq-dp-header.txt"
-printf '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="GQ">\n##FORMAT=<ID=DP,Number=1,Type=Integer,Description="DP">\n' > "$HEADER"
+# --- both mirrors build the same query format, FILTER then the sample's FT --------
 # fn_text FILE: the query_format function of FILE, as text.
 fn_text() { awk '/^ *query_format\(\) \{/ { on = 1 } on { print } on && /^ *\}$/ { exit }' "$1"; }
 BASH_FN=$(fn_text "${SCRIPTS}/06-clinvar-screen.sh")
 [ -n "$BASH_FN" ] || fail "scripts/06 has no query_format function"
-# shellcheck disable=SC2016  # the function's text runs in the inner shell
-GOT=$(HEADER=$HEADER bash -c 'set -euo pipefail; bcftools_run() { cat "$HEADER"; }; cpath() { printf %s "$1"; }; eval "$1"; query_format x.vcf.gz' _ "$BASH_FN")
-[ "$GOT" = "$WANT" ] || fail "scripts/06 queries '${GOT}', want '${WANT}'"
 MOD="${REPO_ROOT}/modules/local/clinvar_screen/main.nf"
 MOD_FN=$(fn_text "$MOD" | sed -e 's/\\\$/$/g' -e 's/\\\\/\\/g')
 [ -n "$MOD_FN" ] || fail "the ClinVar screen module has no query_format function"
-# shellcheck disable=SC2016  # the function's text runs in the inner shell
-GOT=$(cd "$CASE_WORK" && HEADER=$HEADER bash -c 'set -euo pipefail; bcftools() { cat "$HEADER"; }; eval "$1"; query_format x.vcf.gz' _ "$MOD_FN")
-[ "$GOT" = "$WANT" ] || fail "the module queries '${GOT}', want '${WANT}'"
+HEADER="${CASE_WORK}/gq-dp-header.txt"
+GQ_DP='##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="GQ">\n##FORMAT=<ID=DP,Number=1,Type=Integer,Description="DP">\n'
+FT_LINE='##FORMAT=<ID=FT,Number=1,Type=String,Description="Sample filter">\n'
+for with_ft in no yes; do
+  if [ "$with_ft" = yes ]; then
+    # shellcheck disable=SC2059  # the header lines are the format
+    printf "${GQ_DP}${FT_LINE}" > "$HEADER"
+    WANT='%CHROM\t%POS\t%END\t%REF\t%ALT\t[%GT]\t[%GQ]\t[%DP]\t%FILTER\t[%FT]\n'
+  else
+    # shellcheck disable=SC2059  # the header lines are the format
+    printf "$GQ_DP" > "$HEADER"
+    WANT='%CHROM\t%POS\t%END\t%REF\t%ALT\t[%GT]\t[%GQ]\t[%DP]\t%FILTER\t.\n'
+  fi
+  # shellcheck disable=SC2016  # the function's text runs in the inner shell
+  GOT=$(HEADER=$HEADER bash -c 'set -euo pipefail; bcftools_run() { cat "$HEADER"; }; cpath() { printf %s "$1"; }; eval "$1"; query_format x.vcf.gz' _ "$BASH_FN")
+  [ "$GOT" = "$WANT" ] || fail "scripts/06 queries '${GOT}', want '${WANT}' (FT header: ${with_ft})"
+  # shellcheck disable=SC2016  # the function's text runs in the inner shell
+  GOT=$(cd "$CASE_WORK" && HEADER=$HEADER bash -c 'set -euo pipefail; bcftools() { cat "$HEADER"; }; eval "$1"; query_format x.vcf.gz' _ "$MOD_FN")
+  [ "$GOT" = "$WANT" ] || fail "the module queries '${GOT}', want '${WANT}' (FT header: ${with_ft})"
+done
 
 # --- the module: depth floor and REF_MISMATCH count ---------------------------------
 # shellcheck disable=SC2016  # the module's own text, dollar signs included

@@ -14,7 +14,7 @@ use super::text::{self, ReadError, digits, format_map, gt_of, info_map, py_max};
 use indexmap::IndexMap;
 pub use og_clinvar::array_source;
 use og_clinvar::{
-    ReviewStatus, SAMPLE_FILTER_FAILED, combined_note, failed_sample_filter, unverified_call,
+    ReviewStatus, combined_note, sample_filter_evidence, sample_filter_failure, unverified_call,
     zygosity,
 };
 use pycompat::json::Value;
@@ -166,7 +166,7 @@ pub struct Hit {
     pub dp: Option<i128>,
     pub gq: Option<i128>,
     pub low_confidence: bool,
-    pub call_evidence: Option<&'static str>,
+    pub call_evidence: Option<String>,
     pub frequency: Option<Frequency>,
     pub cdna: Option<Value>,
     /// The conditions ClinVar names for the allele; `None` when the record
@@ -310,8 +310,11 @@ impl Hit {
         let gq = digits(fmt.get("GQ").copied());
         let array = array || r[7].split(';').any(|item| item == ARRAY_ROW);
         let call_evidence = unverified_call(array, gq.is_some(), dp.is_some())
-            .or(failed_sample_filter(fmt.get("FT").map(|v| v.as_bytes()))
-                .then_some(SAMPLE_FILTER_FAILED));
+            .map(str::to_owned)
+            .or_else(|| {
+                sample_filter_failure(fmt.get("FT").map(|v| v.as_bytes()))
+                    .map(|code| sample_filter_evidence(&code))
+            });
         let pos = text::pos(r)?;
         let s = |v: &str| v.replace('_', " ");
         let or_dot = |v: String| if v.is_empty() { ".".to_owned() } else { v };
@@ -391,8 +394,8 @@ impl Hit {
         put(&mut m, "dp", opt_int(self.dp));
         put(&mut m, "gq", opt_int(self.gq));
         put(&mut m, "low_confidence", Value::Bool(self.low_confidence));
-        if let Some(evidence) = self.call_evidence {
-            put(&mut m, "call_evidence", Value::Str(evidence.to_owned()));
+        if let Some(evidence) = &self.call_evidence {
+            put(&mut m, "call_evidence", Value::Str(evidence.clone()));
         }
         if let Some(c) = &self.conditions {
             for (k, v) in condition_fields(c) {
@@ -1142,26 +1145,63 @@ mod tests {
     }
 
     /// A genotype the caller's sample filter (FORMAT/FT) failed is held for
-    /// review even with a passing GQ and DP, so it leaves the headline count.
+    /// review even with a passing GQ and DP, its evidence names the failed
+    /// filter, and it leaves the headline count. A joined record (two
+    /// nearby changes read as one allele) carries the FT failure of either
+    /// part, and is held the same way.
     #[test]
     fn a_failed_sample_filter_holds_the_hit() {
-        let rec = |ft: &str| -> Vec<String> {
+        let rec = |info: &str, ft: &str| -> Vec<String> {
             format!(
                 "chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1;CLNSIG=Pathogenic;\
-                 CLNREVSTAT=reviewed_by_expert_panel\tGT:GQ:DP:FT\t0/1:60:35:{ft}"
+                 CLNREVSTAT=reviewed_by_expert_panel{info}\tGT:GQ:DP:FT\t0/1:60:35:{ft}"
             )
             .split('\t')
             .map(str::to_owned)
             .collect()
         };
-        let failed = Hit::parse(&rec("LowGQ"), Floor::default()).unwrap();
+        let failed = Hit::parse(&rec("", "LowGQ"), Floor::default()).unwrap();
         assert!(failed.low_confidence);
-        assert_eq!(failed.call_evidence, Some(SAMPLE_FILTER_FAILED));
+        assert_eq!(
+            failed.call_evidence.as_deref(),
+            Some(
+                "The caller's sample filter (FORMAT/FT) failed this genotype (FT LowGQ). Confirm with clinical testing"
+            )
+        );
         for ft in ["PASS", "."] {
-            let passed = Hit::parse(&rec(ft), Floor::default()).unwrap();
+            let passed = Hit::parse(&rec("", ft), Floor::default()).unwrap();
             assert!(!passed.low_confidence, "FT {ft}");
             assert_eq!(passed.call_evidence, None, "FT {ft}");
         }
+        let joined = ";PGP_JOINED_FROM=chr1:10:C:T|chr1:12:G:A";
+        let section = ClinVar {
+            hits: vec![
+                Hit::parse(&rec(joined, "LowQual"), Floor::default()).unwrap(),
+                Hit::parse(&rec("", "PASS"), Floor::default()).unwrap(),
+            ],
+            floor: Floor::default(),
+            frequency: FrequencySource {
+                source: None,
+                note: None,
+            },
+            cdna: false,
+            cdna_scan: None,
+            deep_intronic: None,
+            conflicting: None,
+        };
+        let held = &section.hits[0];
+        assert_ne!(held.combined_allele, ".", "{held:?}");
+        assert!(
+            held.call_evidence
+                .as_deref()
+                .is_some_and(|e| e.contains("(FT LowQual)")),
+            "{held:?}"
+        );
+        let Value::Object(json) = section.to_json() else {
+            panic!()
+        };
+        assert_eq!(json.get("count"), Some(&Value::Int(1)));
+        assert_eq!(json.get("low_confidence"), Some(&Value::Int(1)));
     }
 
     #[test]

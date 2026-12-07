@@ -339,14 +339,14 @@ pub fn clinvar(
                     "{variant} in CYP21A2 (Q318X), {}. Carrier status requires CYP21A2 copy assignment",
                     h.significance
                 );
-                if let Some(reason) = h.call_evidence {
+                if let Some(reason) = &h.call_evidence {
                     note.push_str(". ");
                     note.push_str(reason);
                 }
                 out.aside.push(note);
                 continue;
             }
-            if let Some(reason) = h.call_evidence {
+            if let Some(reason) = &h.call_evidence {
                 out.aside
                     .push(format!("{variant} {} in {g}: {reason}", z.word()));
                 continue;

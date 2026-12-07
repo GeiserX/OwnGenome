@@ -207,7 +207,7 @@ fn allele_key(chrom: &str, pos: i128, reference: &str, alt: &str) -> VarKey {
 fn unverified_alleles(
     hits: Option<&HitsVcf>,
     clinical: Option<&ClinicalVcf>,
-) -> HashMap<VarKey, &'static str> {
+) -> HashMap<VarKey, String> {
     let mut out = HashMap::new();
     if let Some(high) = clinical.and_then(|file| file.high.as_ref().ok()) {
         for ((chrom, pos, reference, alt), call) in high {
@@ -219,7 +219,7 @@ fn unverified_alleles(
     if let Some((floor, rows)) = hits.and_then(|file| file.read.as_ref().ok()) {
         for row in rows {
             if let Ok(hit) = Hit::parse(row, *floor)
-                && let Some(reason) = hit.call_evidence
+                && let Some(reason) = hit.call_evidence.clone()
             {
                 let entry = out.entry(allele_key(&hit.chrom, hit.pos, &hit.reference, &hit.alt));
                 if reason == og_clinvar::ARRAY_REVIEW {
@@ -239,7 +239,7 @@ fn compare(
     rows: &[DictRow],
     cols: &[&str],
     col: &str,
-    unverified: &HashMap<VarKey, &'static str>,
+    unverified: &HashMap<VarKey, String>,
     array: bool,
 ) -> Result<Compare, String> {
     let own = (cols.contains(&"CPSR_CLASSIFICATION") && col != "CPSR_CLASSIFICATION")
@@ -286,7 +286,7 @@ fn compare(
                         &h.reference,
                         &h.alt,
                     ))
-                    .copied()
+                    .map(String::as_str)
             })
         };
         let or_dot =

@@ -159,14 +159,24 @@ pub const ARRAY_REVIEW: &str = "Genotyping array call. Confirm with clinical tes
 pub const MISSING_READ_QUALITY: &str =
     "No genotype quality or read depth. Confirm with clinical testing";
 
+/// The start of the evidence text of a genotype the caller's sample filter
+/// failed; [`sample_filter_evidence`] adds the failed filter.
 pub const SAMPLE_FILTER_FAILED: &str =
-    "The caller's sample filter (FORMAT/FT) failed this genotype. Confirm with clinical testing";
+    "The caller's sample filter (FORMAT/FT) failed this genotype";
 
-/// True when a sample's FORMAT/FT value names a failed filter: anything
-/// but no value, `.` or `PASS` (VCF 4.5, section 1.6.2). The site FILTER
-/// can pass while the caller rejects this sample's genotype.
-pub fn failed_sample_filter(ft: Option<&[u8]>) -> bool {
-    ft.is_some_and(|v| !matches!(v, b"" | b"." | b"PASS"))
+/// The failed filter a sample's FORMAT/FT value names: a present value
+/// other than `.` or `PASS` (VCF 4.5, section 1.6.2). The site FILTER can
+/// pass while the caller rejects this sample's genotype. No FT, an empty
+/// one, `.` or `PASS` gives `None`, and the genotype is judged by its GQ and
+/// DP alone.
+pub fn sample_filter_failure(ft: Option<&[u8]>) -> Option<String> {
+    ft.filter(|v| !matches!(*v, b"" | b"." | b"PASS"))
+        .map(|v| String::from_utf8_lossy(v).into_owned())
+}
+
+/// The evidence text of a genotype whose FORMAT/FT names `code`.
+pub fn sample_filter_evidence(code: &str) -> String {
+    format!("{SAMPLE_FILTER_FAILED} (FT {code}). Confirm with clinical testing")
 }
 
 /// A reason to keep a genotype available for review without counting it

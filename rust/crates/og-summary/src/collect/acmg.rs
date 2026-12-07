@@ -218,7 +218,13 @@ pub fn csq_rank(fmt: &[String], csq: &str) -> (&'static str, Vec<CsqEntry>, &'st
     (cls, out, freq)
 }
 
-/// The genotype check of one call: weak, the reasons, GQ, DP and AD.
+/// The reason [`call_check`] gives for a genotype the caller's sample
+/// filter failed, before the failed filter.
+const SAMPLE_FILTER_WHY: &str = "sample filter FT ";
+
+/// The genotype check of one call: weak, the reasons, GQ, DP and AD. A
+/// present FORMAT/FT other than `.` or `PASS` is a reason, whatever GQ and
+/// DP say.
 pub fn call_check(
     fmt: &str,
     sample: &str,
@@ -235,6 +241,9 @@ pub fn call_check(
     let dp = digits(f.get("DP").copied());
     let ad = f.get("AD").copied().unwrap_or("");
     let mut why = Vec::new();
+    if let Some(code) = og_clinvar::sample_filter_failure(f.get("FT").map(|v| v.as_bytes())) {
+        why.push(format!("{SAMPLE_FILTER_WHY}{code}"));
+    }
     if let Some(g) = gq
         && g < floor.call.gq
     {
@@ -308,9 +317,18 @@ impl HighRecord {
         self.gq.is_none() && self.dp.is_none()
     }
 
-    pub(super) fn call_evidence(&self) -> Option<&'static str> {
+    /// Why the call is held for review, if it is: an array probe, no GQ
+    /// and no DP, or a sample filter (FORMAT/FT) that failed it.
+    pub(super) fn call_evidence(&self) -> Option<String> {
         let array = self.why.iter().any(|why| why == og_clinvar::ARRAY_REVIEW);
         og_clinvar::unverified_call(array, self.gq.is_some(), self.dp.is_some())
+            .map(str::to_owned)
+            .or_else(|| {
+                self.why
+                    .iter()
+                    .find_map(|why| why.strip_prefix(SAMPLE_FILTER_WHY))
+                    .map(og_clinvar::sample_filter_evidence)
+            })
     }
 }
 
@@ -1003,8 +1021,8 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
         };
         for r in recs {
             let row = Hit::parse(r, *floor)?;
-            if let Some(reason) = row.call_evidence {
-                unverified.insert(row.key(), reason);
+            if let Some(reason) = &row.call_evidence {
+                unverified.insert(row.key(), reason.clone());
             }
             let info = info_map(&r[7]);
             if !info.get("CLNSIG").is_some_and(|significance| {
@@ -1025,8 +1043,8 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 f.insert("significance".into(), Value::Str(row.significance.clone()));
                 f.insert("stars".into(), Value::Int(row.stars.into()));
                 f.insert("low_confidence".into(), Value::Bool(row.low_confidence));
-                if let Some(reason) = row.call_evidence {
-                    f.insert("call_evidence".into(), Value::Str(reason.to_owned()));
+                if let Some(reason) = &row.call_evidence {
+                    f.insert("call_evidence".into(), Value::Str(reason.clone()));
                 }
                 if row.combined_allele != "." {
                     f.insert(
@@ -1076,7 +1094,7 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                     }),
                     recessive_condition: phenotype
                         .is_some_and(|p| recessive_condition(g, p, conditions)),
-                    apart: review.or_else(|| row.call_evidence.map(str::to_owned)),
+                    apart: review.or_else(|| row.call_evidence.clone()),
                 });
             }
         }
@@ -1116,11 +1134,11 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                     if reason == og_clinvar::ARRAY_REVIEW {
                         reason
                     } else {
-                        unverified.get(&key).copied().unwrap_or(reason)
+                        unverified.get(&key).cloned().unwrap_or(reason)
                     }
                 });
-                if let Some(reason) = unverified {
-                    f.insert("call_evidence".into(), Value::Str(reason.to_owned()));
+                if let Some(reason) = &unverified {
+                    f.insert("call_evidence".into(), Value::Str(reason.clone()));
                 }
                 if x.partial_genotype() {
                     f.insert("partial_genotype".into(), Value::Bool(true));
@@ -1152,7 +1170,7 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                     gt: x.genotype.clone(),
                     disease: Disease::default(),
                     recessive_condition: false,
-                    apart: unverified.map(str::to_owned),
+                    apart: unverified,
                 });
             }
         }

@@ -476,3 +476,42 @@ fn only_a_gene_rule_eligible_held_call_can_interrupt_recessive_review() {
         }
     }
 }
+
+/// A HIGH-impact call whose site passed but whose sample filter (FORMAT/FT)
+/// the caller failed, with a sound GQ and DP: it is listed for review with
+/// the failed filter, and counts nothing. A passing or absent FT counts.
+#[test]
+fn a_high_impact_call_the_sample_filter_failed_is_held_for_review() {
+    let failed = record(
+        BRCA2,
+        "stop_gained",
+        "HIGH",
+        "BRCA2",
+        "0.0001",
+        ("GT:GQ:DP:AD:FT", "0/1:50:30:15,15:LowGQ"),
+    );
+    let v = tier(Vec::new(), Some(&[failed]));
+    assert!(of(&v, "high_impact", "BRCA2").is_empty(), "{v:?}");
+    let held = of(&v, "not_reported", "BRCA2");
+    assert_eq!(held.len(), 1, "{v:?}");
+    assert!(
+        s(held[0], "reason").contains("sample filter (FORMAT/FT) failed this genotype (FT LowGQ)"),
+        "{v:?}"
+    );
+    assert_eq!(held[0].get("weak_call"), Some(&Value::Bool(true)), "{v:?}");
+    assert_eq!(s(held[0], "call_note"), "sample filter FT LowGQ");
+    assert_eq!(int(&v, "high_impact_rare"), Some(0));
+    for ft in ["PASS", "."] {
+        let sound = record(
+            BRCA2,
+            "stop_gained",
+            "HIGH",
+            "BRCA2",
+            "0.0001",
+            ("GT:GQ:DP:AD:FT", format!("0/1:50:30:15,15:{ft}").as_str()),
+        );
+        let v = tier(Vec::new(), Some(&[sound]));
+        assert_eq!(of(&v, "high_impact", "BRCA2").len(), 1, "FT {ft}: {v:?}");
+        assert_eq!(int(&v, "high_impact_rare"), Some(1), "FT {ft}");
+    }
+}

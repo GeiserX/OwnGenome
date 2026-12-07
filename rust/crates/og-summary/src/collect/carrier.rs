@@ -129,8 +129,8 @@ impl Carrier {
                 item.insert("gq".into(), opt_int(row.gq));
                 item.insert("dp".into(), opt_int(row.dp));
                 item.insert("low_confidence".into(), Value::Bool(row.low_confidence));
-                if let Some(reason) = row.call_evidence {
-                    item.insert("call_evidence".into(), Value::Str(reason.to_owned()));
+                if let Some(reason) = &row.call_evidence {
+                    item.insert("call_evidence".into(), Value::Str(reason.clone()));
                 }
                 item.insert("inheritance".into(), Value::Str(x.inheritance.clone()));
                 item.insert("condition".into(), Value::Str(x.condition.clone()));

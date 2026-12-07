@@ -796,7 +796,20 @@ fn failed_sample_filter_keeps_the_finding_out_of_the_model() {
         assert_eq!(rc, 0, "{log}");
         let rows = by_gene(&t.path("out/couple_A_B.tsv"));
         assert_eq!(cell(&rows, "CFTR", "genotype_model"), model, "{filter}");
-        assert!(cell(&rows, "CFTR", "findings_a").contains("117300004"));
+        if filter == "LowQual" {
+            // Held out of the findings, and still shown, with the filter
+            // that failed it.
+            assert!(!cell(&rows, "CFTR", "findings_a").contains("117300004"));
+            let md = read(&t.path("out/couple_A_B.md"));
+            assert!(
+                md.lines().any(|l| l.contains("Set aside for A")
+                    && l.contains("117300004")
+                    && l.contains("(FT LowQual)")),
+                "{md}"
+            );
+        } else {
+            assert!(cell(&rows, "CFTR", "findings_a").contains("117300004"));
+        }
     }
 }
 

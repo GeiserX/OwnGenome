@@ -351,15 +351,18 @@ rm -f "$SHARED" "${SHARED}.tbi" "${HITS_TSV}.body" "$CLINVAR_TARGETS" "$SAMPLE_T
 # call: its record in the split PASS records above, else the gVCF record over
 # it (a reference block gives "ref" with the block's GQ), else no call, with
 # why. og clinvar deep-intronic words the genotype as the hits are, and reads
-# the FILTER, GQ and DP of a reference call against the floors above.
+# the FILTER, GQ and DP of a reference call against the floors above. The
+# sample's FT follows: a call the caller's sample filter failed reads as low
+# confidence, carried or not.
 # query_format FILE: the bcftools query format og clinvar deep-intronic reads,
-# with '.' for a GQ or DP the file's header does not define.
+# with '.' for a GQ, DP or FT the file's header does not define.
 query_format() {
-  local h gq=. dp=.
+  local h gq=. dp=. ft=.
   h=$(bcftools_run bcftools view -h "$(cpath "$1")")
   grep -q '^##FORMAT=<ID=GQ,' <<< "$h" && gq='[%GQ]'
   grep -q '^##FORMAT=<ID=DP,' <<< "$h" && dp='[%DP]'
-  printf '%%CHROM\\t%%POS\\t%%END\\t%%REF\\t%%ALT\\t[%%GT]\\t%s\\t%s\\t%%FILTER\\n' "$gq" "$dp"
+  grep -q '^##FORMAT=<ID=FT,' <<< "$h" && ft='[%FT]'
+  printf '%%CHROM\\t%%POS\\t%%END\\t%%REF\\t%%ALT\\t[%%GT]\\t%s\\t%s\\t%%FILTER\\t%s\\n' "$gq" "$dp" "$ft"
 }
 SITES_POS="${OUTPUT_DIR}/${SAMPLE}_sites_pos.tsv"
 awk -F'\t' -v OFS='\t' '!/^#/ && $1 != "chrom" && NF >= 7 {print $1, $2}' "$SITES" | sort -k1,1 -k2,2n -u > "$SITES_POS"

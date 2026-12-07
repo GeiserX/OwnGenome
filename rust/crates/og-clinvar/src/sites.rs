@@ -4,18 +4,19 @@
 //! The list (`assets/deep_intronic_sites.tsv`) has `#` comment lines, a
 //! header row and the columns `chrom pos ref alt gene hgvs clinvar_id`. The
 //! calls are `bcftools query
-//! '%CHROM\t%POS\t%END\t%REF\t%ALT\t[%GT]\t[%GQ]\t[%DP]\t%FILTER\n'` of the
-//! split PASS VCF and of the gVCF at those positions (an input without the
-//! FILTER column reads as FILTER `.`). One row per site comes out, with two
-//! columns more:
+//! '%CHROM\t%POS\t%END\t%REF\t%ALT\t[%GT]\t[%GQ]\t[%DP]\t%FILTER\t[%FT]\n'` of
+//! the split PASS VCF and of the gVCF at those positions (an input without
+//! the FILTER column reads as FILTER `.`, one without the FT column as no
+//! FT). One row per site comes out, with two columns more:
 //!
 //! - `call`: the genotype in words when the sample carries the site's
 //!   allele (`hemizygous` for one copy on chrX or chrY outside the
-//!   pseudoautosomal regions); `ref` for a reference call (a record whose
+//!   pseudoautosomal regions), with ` (low confidence)` when the sample's
+//!   FORMAT/FT names a failed filter; `ref` for a reference call (a record whose
 //!   alleles are all `0`, or a gVCF reference block over the site) with
 //!   FILTER `PASS`, `.` or `RefCall`, a GQ at or above the call floor (never
 //!   below GQ 20) and a depth at or above the depth floor; `ref (low confidence)` for a
-//!   reference call with another FILTER, a GQ below the call floor or no GQ;
+//!   reference call with another FILTER, a failed FT, a GQ below the call floor or no GQ;
 //!   `ref (shallow)` for one whose only fault is a depth below the depth
 //!   floor; `other allele` when the sample carries another allele there;
 //!   `no call` otherwise.
@@ -106,6 +107,26 @@ fn clean(filter: &[u8]) -> bool {
     matches!(filter, b"" | b"." | b"PASS" | b"RefCall")
 }
 
+/// The note of a sample filter (FORMAT/FT) that failed the call, if it did.
+fn failed_ft(ft: &[u8]) -> Option<Vec<u8>> {
+    crate::sample_filter_failure(Some(ft))
+        .map(|code| format!("sample filter FT {code}").into_bytes())
+}
+
+/// A carried call: its words and `GQ n, DP n`; ` (low confidence)` and the
+/// failed filter when the sample's FT names one.
+fn carried(gt: &[u8], gq: &[u8], dp: &[u8], ft: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    let (mut call, mut detail) = (words(gt), quality(gq, dp));
+    if let Some(note) = failed_ft(ft) {
+        call.extend_from_slice(b" (low confidence)");
+        if !detail.is_empty() {
+            detail.extend_from_slice(b", ");
+        }
+        detail.extend(note);
+    }
+    (call, detail)
+}
+
 /// `GQ n, DP n`, each when it is a whole number.
 fn quality(gq: &[u8], dp: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
@@ -136,10 +157,19 @@ impl Options {
         }
     }
 
-    /// A reference call: its words and detail from its GQ, depth and FILTER.
-    fn reference(&self, gq: &[u8], dp: &[u8], filter: &[u8], block: bool) -> (Vec<u8>, Vec<u8>) {
+    /// A reference call: its words and detail from its GQ, depth, FILTER
+    /// and sample filter (FT).
+    fn reference(
+        &self,
+        gq: &[u8],
+        dp: &[u8],
+        filter: &[u8],
+        ft: &[u8],
+        block: bool,
+    ) -> (Vec<u8>, Vec<u8>) {
         let (floor, floor_words) = self.ref_gq_floor();
-        let filtered = !clean(filter);
+        let ft_note = failed_ft(ft);
+        let filtered = !clean(filter) || ft_note.is_some();
         let no_gq = !is_digits(gq);
         let low_gq = !no_gq && leading_number(gq) < floor as f64;
         let shallow = is_digits(dp) && leading_number(dp) < self.min_dp_value as f64;
@@ -158,8 +188,11 @@ impl Options {
             detail.extend_from_slice(b"(gVCF block)");
         }
         let mut notes: Vec<Vec<u8>> = Vec::new();
-        if filtered {
+        if !clean(filter) {
             notes.push([b"FILTER ", filter].concat());
+        }
+        if let Some(note) = ft_note {
+            notes.push(note);
         }
         if low_gq {
             notes.push([&b"below the call floor of GQ "[..], &floor_words].concat());
@@ -229,12 +262,13 @@ fn call(st: &[&[u8]], vcf: &[Vec<&[u8]>], gvcf: &[Vec<&[u8]>], o: &Options) -> (
         if !same(nth(vr, 1), nth(st, 1)) || !same(nth(vr, 2), nth(st, 2)) {
             continue;
         }
-        let (gt, gq, dp, filter) = (nth(vr, 6), nth(vr, 7), nth(vr, 8), nth(vr, 9));
+        let (gt, gq, dp, filter, ft) =
+            (nth(vr, 6), nth(vr, 7), nth(vr, 8), nth(vr, 9), nth(vr, 10));
         let state = Gt::of(gt, haploid);
         if same(nth(vr, 4), nth(st, 3)) && same(nth(vr, 5), nth(st, 4)) {
             match state {
-                Gt::Carries => found = Some((words(gt), quality(gq, dp))),
-                Gt::Ref => found = Some(o.reference(gq, dp, filter, false)),
+                Gt::Carries => found = Some(carried(gt, gq, dp, ft)),
+                Gt::Ref => found = Some(o.reference(gq, dp, filter, ft, false)),
                 _ => {
                     why.get_or_insert_with(|| {
                         unread(b"the VCF record at the site", gt, filter, state)
@@ -289,7 +323,7 @@ fn call(st: &[&[u8]], vcf: &[Vec<&[u8]>], gvcf: &[Vec<&[u8]>], o: &Options) -> (
         if let Some(gr) = over {
             let (gt, filter) = (nth(gr, 6), nth(gr, 9));
             return match Gt::of(gt, haploid) {
-                Gt::Ref => o.reference(nth(gr, 7), nth(gr, 8), filter, true),
+                Gt::Ref => o.reference(nth(gr, 7), nth(gr, 8), filter, nth(gr, 10), true),
                 state => (
                     b"no call".to_vec(),
                     unread(b"the gVCF record over the site", gt, filter, state),
@@ -349,7 +383,7 @@ fn call(st: &[&[u8]], vcf: &[Vec<&[u8]>], gvcf: &[Vec<&[u8]>], o: &Options) -> (
                 let mut best = None;
                 for &(_, _, gr) in &ref_spans {
                     let gq = nth(gr, 7);
-                    let res = o.reference(gq, nth(gr, 8), nth(gr, 9), true);
+                    let res = o.reference(gq, nth(gr, 8), nth(gr, 9), nth(gr, 10), true);
                     let gq_num = if is_digits(gq) {
                         leading_number(gq) as u64
                     } else {
@@ -456,6 +490,46 @@ mod tests {
 
     fn run(vcf: &str, gvcf: &str, gvcf_on: bool) -> String {
         run_at("chr1\t100\tA\tG", vcf, gvcf, gvcf_on)
+    }
+
+    /// The genotype of the hits test (site PASS, GQ 60, DP 35, FT LowGQ):
+    /// the caller's sample filter failed it, so the site still shows it, as
+    /// a call of low confidence with the failed filter. A passing, `.` or
+    /// absent FT changes nothing.
+    #[test]
+    fn a_call_the_sample_filter_failed_reads_low_confidence() {
+        assert_eq!(
+            run("chr1\t100\t100\tA\tG\t0/1\t60\t35\tPASS\tLowGQ\n", "", true),
+            "het (low confidence)|GQ 60, DP 35, sample filter FT LowGQ"
+        );
+        for ft in ["PASS", ".", ""] {
+            assert_eq!(
+                run(
+                    &format!("chr1\t100\t100\tA\tG\t0/1\t60\t35\tPASS\t{ft}\n"),
+                    "",
+                    true
+                ),
+                "het|GQ 60, DP 35",
+                "FT {ft:?}"
+            );
+        }
+        assert_eq!(
+            run("chr1\t100\t100\tA\tG\t0/0\t60\t35\tPASS\tLowGQ\n", "", true),
+            "ref (low confidence)|GQ 60, DP 35, sample filter FT LowGQ"
+        );
+        assert_eq!(
+            run("", "chr1\t90\t120\tA\t<*>\t0/0\t50\t.\tPASS\tLowGQ\n", true),
+            "ref (low confidence)|GQ 50 (gVCF block), sample filter FT LowGQ"
+        );
+        assert_eq!(
+            run_at(
+                "chr1\t100\tAC\tA",
+                "",
+                "chr1\t90\t120\tA\t<*>\t0/0\t50\t.\tPASS\tLowDP\n",
+                true
+            ),
+            "ref (low confidence)|GQ 50 (gVCF block), sample filter FT LowDP"
+        );
     }
 
     #[test]

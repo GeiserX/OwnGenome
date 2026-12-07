@@ -20,7 +20,7 @@
 use std::io::{self, BufRead, Write};
 
 use crate::text::{info_get, is_digits, nth, split};
-use crate::{CallFloor, ReviewStatus, failed_sample_filter, zygosity};
+use crate::{CallFloor, ReviewStatus, sample_filter_failure, zygosity};
 
 /// The columns of step 06's `<sample>_clinvar_conflicting.tsv`.
 pub const COLUMNS: &str = "chrom\tpos\tref\talt\tgenotype\tgene\tclinvar_id\tstars\treview_status\tsubmissions\tplp_submissions\tcondition\tcondition_ids\tdp\tgq\tlow_confidence";
@@ -222,7 +222,7 @@ pub fn row(line: &[u8], floor: &CallFloor) -> Vec<u8> {
             ft = Some(v);
         }
     }
-    let low = failed_sample_filter(ft)
+    let low = sample_filter_failure(ft).is_some()
         || floor.low((gq != b".").then_some(gq), (dp != b".").then_some(dp));
     [
         nth(&f, 1),

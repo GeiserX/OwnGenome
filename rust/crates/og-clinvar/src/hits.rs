@@ -18,8 +18,8 @@ use std::io::{self, BufRead, Write};
 
 use crate::text::{is_digits, nth, split};
 use crate::{
-    CallFloor, ReviewStatus, SAMPLE_FILTER_FAILED, array_source, combined_note,
-    failed_sample_filter, unverified_call, zygosity,
+    CallFloor, ReviewStatus, array_source, combined_note, sample_filter_evidence,
+    sample_filter_failure, unverified_call, zygosity,
 };
 
 /// `_` as spaces, or `.` for an empty value.
@@ -82,7 +82,8 @@ fn row_with_source(line: &[u8], floor: &CallFloor, array: bool, show_evidence: b
     let evidence = (!gt.is_empty())
         .then(|| {
             unverified_call(array, gq_value.is_some(), dp_value.is_some())
-                .or(failed_sample_filter(ft).then_some(SAMPLE_FILTER_FAILED))
+                .map(str::to_owned)
+                .or_else(|| sample_filter_failure(ft).map(|code| sample_filter_evidence(&code)))
         })
         .flatten();
     let low = evidence.is_some() || floor.low(gq_value, dp_value);
@@ -104,7 +105,7 @@ fn row_with_source(line: &[u8], floor: &CallFloor, array: bool, show_evidence: b
     .join(&b'\t');
     if show_evidence {
         row.push(b'\t');
-        row.extend_from_slice(evidence.unwrap_or(".").as_bytes());
+        row.extend_from_slice(evidence.as_deref().unwrap_or(".").as_bytes());
     }
     row
 }
@@ -213,8 +214,16 @@ chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1\tGT:GQ:DP\t0/1:60:35\n";
         let header = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
         let row = "chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1\tGT:GQ:DP:FT";
         for (ft, low, expected) in [
-            ("LowGQ", "yes", crate::SAMPLE_FILTER_FAILED),
-            ("LowDP;LowGQ", "yes", crate::SAMPLE_FILTER_FAILED),
+            (
+                "LowGQ",
+                "yes",
+                "The caller's sample filter (FORMAT/FT) failed this genotype (FT LowGQ). Confirm with clinical testing",
+            ),
+            (
+                "LowDP;LowGQ",
+                "yes",
+                "The caller's sample filter (FORMAT/FT) failed this genotype (FT LowDP;LowGQ). Confirm with clinical testing",
+            ),
             ("PASS", "no", "."),
             (".", "no", "."),
         ] {

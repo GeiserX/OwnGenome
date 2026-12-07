@@ -258,14 +258,16 @@ process CLINVAR_SCREEN {
     # Step 3b: the always-report list, as scripts/06 builds it: each site's
     # record among the split PASS records, else the gVCF record over it (a
     # reference block gives "ref" with its GQ), else no call, with why; the
-    # FILTER, GQ and DP of a reference call are read against the floors.
-    # query_format FILE: '.' for a GQ or DP its header does not define.
+    # FILTER, GQ and DP of a reference call are read against the floors, and
+    # a call the sample's FT failed reads as low confidence, carried or not.
+    # query_format FILE: '.' for a GQ, DP or FT its header does not define.
     query_format() {
-        gq=.; dp=.
+        gq=.; dp=.; ft=.
         bcftools view -h "\$1" > query_header.txt
         if grep -q '^##FORMAT=<ID=GQ,' query_header.txt; then gq='[%GQ]'; fi
         if grep -q '^##FORMAT=<ID=DP,' query_header.txt; then dp='[%DP]'; fi
-        printf '%%CHROM\\\\t%%POS\\\\t%%END\\\\t%%REF\\\\t%%ALT\\\\t[%%GT]\\\\t%s\\\\t%s\\\\t%%FILTER\\\\n' "\$gq" "\$dp"
+        if grep -q '^##FORMAT=<ID=FT,' query_header.txt; then ft='[%FT]'; fi
+        printf '%%CHROM\\\\t%%POS\\\\t%%END\\\\t%%REF\\\\t%%ALT\\\\t[%%GT]\\\\t%s\\\\t%s\\\\t%%FILTER\\\\t%s\\\\n' "\$gq" "\$dp" "\$ft"
     }
     awk -F'\\t' -v OFS='\\t' '!/^#/ && \$1 != "chrom" && NF >= 7 { print \$1, \$2 }' ${sites} | sort -k1,1 -k2,2n -u > sites_pos.tsv
     bcftools query -T sites_pos.tsv -f "\$(query_format ${meta.id}_pass.vcf.gz)" -o sites_vcf.txt ${meta.id}_pass.vcf.gz
