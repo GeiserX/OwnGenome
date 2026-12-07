@@ -366,12 +366,6 @@ fn or_zero(v: Option<&Value>) -> Value {
     v.filter(|v| truthy(v)).cloned().unwrap_or(Value::Int(0))
 }
 
-/// The keys [`headline`] has a line of its own for.
-pub const HEADLINE_KEYS: [&str; 11] = [
-    "clinvar", "carrier", "couple", "roh", "pypgx", "annotsv", "viral", "archaic", "lpa", "cpsr",
-    "mito",
-];
-
 /// Review disease-associated observations whose origin is unresolved.
 /// The collector marks retained ClinVar P/LP rows and catalog-matching deletions.
 pub(crate) fn mito_origin_needs_review(data: &Value) -> bool {
@@ -764,12 +758,6 @@ impl Live {
         (st, events)
     }
 
-    /// Run state from the supplied messages.
-    pub fn base_state_of(&self, name: &str, d: &Path, events: &[Value]) -> State<'_> {
-        let publication = self.publication(d).ok().flatten();
-        self.base_state_of_at(name, d, events, None, publication.as_ref())
-    }
-
     fn base_state_of_at(
         &self,
         name: &str,
@@ -869,7 +857,9 @@ impl Live {
         let d = run.folder(&self.root);
         let publication = self.publication(&d).ok().flatten();
         let (st, events) = self.published_state(run, publication.as_ref());
-        let mut plugins = crate::plugins::state_hooks(self, run, &d, &st, &Value::Null, &events);
+        let mut plugins = crate::plugins::state_hooks_with(self, &d, || {
+            crate::plugins::ops_hook(self, &d, &st, &events)
+        });
         if let Some(p) = &publication {
             crate::snapshot::published_addons(&mut plugins, p);
         }

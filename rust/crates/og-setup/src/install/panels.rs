@@ -136,22 +136,6 @@ pub const ARCHAIC_GENOTYPES_SH: &str = r#"
           done"#;
 pub const ARCHAIC_LIFTED_SH: &str = r#"bcftools query -i "CHROM==\"chr$2\"" -f "%CHROM\t%POS\t%REF\t%ALT\t%INFO/Altai\t%INFO/Vindija\t%INFO/Denisova\t%INFO/AF_ALL\t%INFO/AF_AFR\t%INFO/AF_AMR\t%INFO/AF_EAS\t%INFO/AF_EUR\t%INFO/AF_SAS\n" "$1" > "$3/lifted.tsv""#;
 
-/// Every program above, for the test that finds each in setup.sh.
-pub const SHELL_PROGRAMS: [&str; 12] = [
-    PGSC_UNPACK_SH,
-    FINE_SAMPLES_SH,
-    FINE_PANEL_SH,
-    FINE_SITES_SH,
-    FINE_MODEL_SH,
-    MOCHA_CUT_SH,
-    ANCIENT_SELECT_LIFT_SH,
-    ANCIENT_EIGENSOFT_SH,
-    ARCHAIC_SITES_INDEX_SH,
-    ARCHAIC_MODERN_SH,
-    ARCHAIC_GENOTYPES_SH,
-    ARCHAIC_LIFTED_SH,
-];
-
 /// Runs KEY when it is one of [`PORTED`]; its exit status.
 pub fn run(key: &str, r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Option<u8> {
     let res = match key {

@@ -6,7 +6,7 @@
 //!
 //! | plugin  | state.json | routes | run files | report |
 //! |---------|------------|--------|-----------|--------|
-//! | charts  | [`crate::charts`] | | `*_charts.json` | |
+//! | charts  | [`crate::search`] | | `*_charts.json` | |
 //! | family  | [`crate::family`] | `/family/<family>/<file>`, `/runs/<family>/family.json` | | |
 //! | map     | | [`crate::map`] | | |
 //! | ops     | [`crate::ops`] | `/metrics` | | |
@@ -75,22 +75,11 @@ pub fn valid_finding_id(id: &str) -> bool {
 
 // --- state.json ---------------------------------------------------------------------------
 
-/// `plugins` of `state.json`: each plugin's part, in the order of the
-/// plugins' names.
-pub fn state_hooks(
-    live: &Live,
-    _run: &Run,
-    d: &Path,
-    st: &State<'_>,
-    _v: &Value,
-    events: &[Value],
-) -> Value {
-    state_hooks_with(live, d, || ops_hook(live, d, st, events))
-}
-
 /// The plugin keys written to run state, in order of plugin name.
 pub const STATE_HOOK_NAMES: [&str; 5] = ["charts", "family", "ops", "recheck", "search"];
 
+/// `plugins` of `state.json`: each plugin's part, in the order of the
+/// plugins' names; `ops` makes the ops part.
 pub(crate) fn state_hooks_with(live: &Live, d: &Path, ops: impl FnOnce() -> Value) -> Value {
     let show_secondary = crate::state::secondary_findings_enabled(d);
     let sidecar =
