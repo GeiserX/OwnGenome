@@ -625,9 +625,6 @@ fn report_partners(path: &Path) -> io::Result<Option<(String, String)>> {
 
 /// Writes `text` to `path` through a temporary file renamed into place.
 fn write(path: &str, text: &str) -> Result<(), Die> {
-    let mut f = og_io::AtomicFile::create(path)
-        .map_err(|e| Die::one(format!("cannot write {path}: {e}")))?;
-    f.write_all(text.as_bytes())
-        .and_then(|()| f.commit())
+    og_io::write_atomic(path, text.as_bytes())
         .map_err(|e| Die::one(format!("cannot write {path}: {e}")))
 }

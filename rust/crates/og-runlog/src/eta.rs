@@ -22,7 +22,7 @@ use og_nf::time::{ISO_Z, iso, parse_utc};
 use og_nf::units::{blank, duration, memory, time};
 use pycompat::json::Value;
 use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 
 pub const HISTORY_COLUMNS: [&str; 13] = [
@@ -439,9 +439,7 @@ pub fn ingest(
         text.push('\n');
     }
     if crate::util::read_text(&path).ok().as_deref() != Some(text.as_str()) {
-        let mut f = og_io::AtomicFile::create(&path)?;
-        f.write_all(text.as_bytes())?;
-        f.commit()?;
+        og_io::write_atomic(&path, text.as_bytes())?;
     }
     Ok(rows)
 }

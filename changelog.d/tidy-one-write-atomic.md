@@ -1,0 +1,1 @@
+- Internal: seventeen hand-written copies of the atomic file write in og-pgx, og-runlog, og-dev, og-reports, og-vcf, og-ancestry, og-couple, og-summary, og-steps and og-render now call the shared og_io::write_atomic; written files and error messages are unchanged.

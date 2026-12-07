@@ -248,9 +248,7 @@ impl From<String> for Failure {
 
 /// Writes `bytes` to `path` through a temporary file renamed over it.
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), BuildError> {
-    let mut f = og_io::AtomicFile::create(path).map_err(|e| input_error(path, &e))?;
-    f.write_all(bytes).map_err(|e| input_error(path, &e))?;
-    f.commit().map_err(|e| input_error(path, &e))
+    og_io::write_atomic(path, bytes).map_err(|e| input_error(path, &e))
 }
 
 #[cfg(test)]
