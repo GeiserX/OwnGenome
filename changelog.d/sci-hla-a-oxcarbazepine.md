@@ -1,0 +1,1 @@
+- Step 27 no longer names oxcarbazepine as a drug affected by HLA-A when it falls back to its own drug table. CPIC bases its HLA-A\*31:01 advice on carbamazepine only, and its oxcarbazepine advice on HLA-B\*15:02, which still lists oxcarbazepine.
