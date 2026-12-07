@@ -367,18 +367,39 @@ pub fn run(a: &Args, out: &mut impl Write) -> Result<(), String> {
         );
     }
     write(SCORE_NOTES_FILE, text)?;
-    let mut text = String::from("pgs_id\tppm_id\tancestry\teffect\n");
+    // The context columns only when the list gives any, so a list without
+    // them writes the file it always wrote.
+    let context = done.iter().any(|(s, _)| {
+        labels
+            .evals(&s.pid)
+            .iter()
+            .any(|e| !(e.ci.is_empty() && e.contrast.is_empty() && e.outcome.is_empty()))
+    });
+    let mut text = String::from("pgs_id\tppm_id\tancestry\teffect");
+    if context {
+        text += "\teffect_ci\teffect_contrast\toutcome";
+    }
+    text.push('\n');
     for (s, _) in &done {
         let ev = labels.evals(&s.pid);
         if !ev.is_empty() {
             let join = |f: fn(&Eval) -> &str| ev.iter().map(f).collect::<Vec<_>>().join(";");
             text += &format!(
-                "{}\t{}\t{}\t{}\n",
+                "{}\t{}\t{}\t{}",
                 s.pid,
                 join(|e| &e.ppm),
                 join(|e| &e.ancestry),
                 join(|e| &e.effect)
             );
+            if context {
+                text += &format!(
+                    "\t{}\t{}\t{}",
+                    join(|e| &e.ci),
+                    join(|e| &e.contrast),
+                    join(|e| &e.outcome)
+                );
+            }
+            text.push('\n');
         }
     }
     write(EVALS_FILE, text)?;

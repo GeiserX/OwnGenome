@@ -34,6 +34,32 @@ pub struct Eval {
     pub effect: String,
     /// `PPM` and six digits.
     pub ppm: String,
+    /// The 95% confidence interval, `<low>-<high>`; empty when the list has none.
+    pub ci: String,
+    /// What the ratio compares (`per SD`, `top 10% vs middle 20%`); empty
+    /// when the list has none.
+    pub contrast: String,
+    /// The outcome and the people the evaluation measured it in; empty when
+    /// the list has none.
+    pub outcome: String,
+}
+
+impl Eval {
+    /// The effect as the reports print it: the ratio, what it compares, its
+    /// 95% CI and the outcome measured, then the group and the evaluation.
+    pub fn shown(&self) -> String {
+        let mut s = self.effect.clone();
+        if !self.contrast.is_empty() {
+            s = format!("{s} {}", self.contrast);
+        }
+        if !self.ci.is_empty() {
+            s = format!("{s} (95% CI {})", self.ci);
+        }
+        if !self.outcome.is_empty() {
+            s = format!("{s}, {}", self.outcome);
+        }
+        format!("{s} ({}, {})", self.ancestry, self.ppm)
+    }
 }
 
 /// What the score list says about each PGS id.
@@ -191,8 +217,36 @@ fn read_evals(r: &DictRow, name: &str, out: &mut HashMap<String, Vec<Eval>>) -> 
             eff.len()
         ));
     }
+    // The context of each effect: optional, but one entry per evaluation
+    // when given.
+    let context = |key: &str| -> Result<Vec<String>, String> {
+        let v = entries(r, key);
+        if v.is_empty() {
+            return Ok(vec![String::new(); ppm.len()]);
+        }
+        if v.len() != ppm.len() {
+            return Err(format!(
+                "{name}: {pid} has {} ppm_id and {} {key} entries",
+                ppm.len(),
+                v.len()
+            ));
+        }
+        Ok(v.into_iter().map(str::to_owned).collect())
+    };
+    let (ci, contrast, outcome) = (
+        context("effect_ci")?,
+        context("effect_contrast")?,
+        context("outcome")?,
+    );
+    for c in ci.iter().filter(|c| !c.is_empty()) {
+        if !is_interval(c) {
+            return Err(format!(
+                "{name}: effect_ci of {pid} is '{c}', expected '<low>-<high>'"
+            ));
+        }
+    }
     let mut evals = Vec::with_capacity(ppm.len());
-    for ((p, a), e) in ppm.iter().zip(&anc).zip(&eff) {
+    for (k, ((p, a), e)) in ppm.iter().zip(&anc).zip(&eff).enumerate() {
         if !GROUPS.contains(a) {
             return Err(format!(
                 "{name}: ancestry of {pid} is '{a}', expected one of {}",
@@ -213,6 +267,9 @@ fn read_evals(r: &DictRow, name: &str, out: &mut HashMap<String, Vec<Eval>>) -> 
             ancestry: (*a).to_owned(),
             effect: (*e).to_owned(),
             ppm: (*p).to_owned(),
+            ci: ci[k].clone(),
+            contrast: contrast[k].clone(),
+            outcome: outcome[k].clone(),
         });
     }
     for (i, e) in evals.iter().enumerate() {
@@ -233,6 +290,15 @@ fn digits(s: &str) -> bool {
 fn is_ppm_id(s: &str) -> bool {
     s.strip_prefix("PPM")
         .is_some_and(|d| d.chars().count() == 6 && digits(d))
+}
+
+/// `<number>-<number>`, each `\d+(\.\d+)?`.
+fn is_interval(s: &str) -> bool {
+    let num = |n: &str| match n.split_once('.') {
+        None => digits(n),
+        Some((int, frac)) => digits(int) && digits(frac),
+    };
+    s.split_once('-').is_some_and(|(lo, hi)| num(lo) && num(hi))
 }
 
 /// `re.fullmatch(r"(OR|HR) \d+(\.\d+)?", s)`.
@@ -375,5 +441,74 @@ mod tests {
             Some("latin1.tsv: not UTF-8 at byte 30")
         );
         std::fs::remove_dir_all(&dir).expect("clean");
+    }
+
+    #[test]
+    fn reads_the_context_of_each_effect() {
+        let head = "pgs_id\tppm_id\tancestry\teffect\teffect_ci\teffect_contrast\toutcome\n";
+        let l = parse(&format!(
+            "{head}PGS1\tPPM000001;PPM000002\tEUR;EAS\tOR 1.57;OR 1.32\t1.55-1.60;0.99-1.77\tper SD;per SD\tpediatric asthma;pediatric asthma\n\
+             PGS2\tPPM000003\tAFR\tOR 1.86\t1.41-2.47\t\t\n"
+        ))
+        .expect("parse");
+        assert_eq!(
+            l.evals("PGS1")[1].shown(),
+            "OR 1.32 per SD (95% CI 0.99-1.77), pediatric asthma (EAS, PPM000002)"
+        );
+        assert_eq!(
+            l.evals("PGS2")[0].shown(),
+            "OR 1.86 (95% CI 1.41-2.47) (AFR, PPM000003)"
+        );
+        // A list without the columns prints what it always printed.
+        let l = parse(&format!("{HEAD}PGS3\tB\t\tPPM000004\tEUR\tHR 1.4\n")).expect("parse");
+        assert_eq!(l.evals("PGS3")[0].shown(), "HR 1.4 (EUR, PPM000004)");
+        for (cells, want) in [
+            ("1.55-1.60\t\t", "PGS1 has 2 ppm_id and 1 effect_ci entries"),
+            (
+                "1.5;1.6\t\t",
+                "effect_ci of PGS1 is '1.5', expected '<low>-<high>'",
+            ),
+            (
+                "\tper SD\t",
+                "PGS1 has 2 ppm_id and 1 effect_contrast entries",
+            ),
+        ] {
+            let text =
+                format!("{head}PGS1\tPPM000001;PPM000002\tEUR;EAS\tOR 1.57;OR 1.32\t{cells}\n");
+            let err = parse(&text).err().unwrap_or_default();
+            assert!(err.ends_with(want), "{cells}: {err}");
+        }
+    }
+
+    #[test]
+    fn the_shipped_list_gives_every_effect_its_interval_and_outcome() {
+        let p =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../assets/pgs_scores.tsv");
+        let l = Labels::read(&p).expect("the shipped list");
+        let asthma = l.evals("PGS002727");
+        assert_eq!(asthma.len(), 5);
+        assert!(asthma.iter().all(|e| e.outcome == "pediatric asthma"));
+        assert_eq!(
+            asthma[3].shown(),
+            "OR 1.32 per SD (95% CI 0.99-1.77), pediatric asthma (EAS, PPM014754)"
+        );
+        assert_eq!(
+            l.evals("PGS000662")[1].shown(),
+            "OR 1.86 top 10% vs middle 20% of the score (95% CI 1.41-2.47), prostate cancer \
+             (case-control study in sub-Saharan Africa) (AFR, PPM015482)"
+        );
+        for pid in [
+            "PGS000018",
+            "PGS000014",
+            "PGS000004",
+            "PGS000662",
+            "PGS000016",
+            "PGS000334",
+            "PGS002727",
+        ] {
+            for e in l.evals(pid) {
+                assert!(!e.ci.is_empty() && !e.outcome.is_empty(), "{pid} {}", e.ppm);
+            }
+        }
     }
 }

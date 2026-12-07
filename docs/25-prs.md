@@ -79,6 +79,12 @@ A polygenic score is built and tested mostly in one ancestry, and its effect in 
 - `ancestry`: the 1000 Genomes group each was measured in, as pgsc_calc names your reference group: `EUR;AFR;AMR`. The catalog's broad ancestry terms map to them as "European" to EUR; "African unspecified", "African American or Afro-Caribbean" and "Sub-Saharan African" to AFR; "Hispanic or Latin American" to AMR; "East Asian" to EAS; "South Asian" to SAS. An evaluation in mixed, unreported or other ancestries is not used.
 - `effect`: the odds ratio (OR) or hazard ratio (HR) the catalog records for it: `HR 1.53;HR 1.27;HR 1.53`. It is in the unit the evaluation used. Open the PPM on the catalog (https://www.pgscatalog.org/rest/performance/PPM000591, or the score's page) to read it.
 
+Three more columns, in the same order, say what each effect means. An empty column, or an empty entry, is left out of the reports:
+
+- `effect_ci`: the 95% confidence interval the evaluation gives for the effect: `1.46-1.60;1.13-1.43;1.23-1.90`. An interval that reaches 1 is also compatible with no association.
+- `effect_contrast`: what the ratio compares, as the evaluating paper says it: `per SD` (per standard deviation of the score), or `top 10% vs middle 20% of the score`. It is empty when the paper could not be checked (the type 2 diabetes preprint). The same number means much more for a top decile than per SD.
+- `outcome`: what the evaluation measured, which can be narrower than the condition's name: `incident coronary heart disease`, or `atrial fibrillation in patients with cardiovascular disease (four TIMI trials)`.
+
 The evaluations used today:
 
 | Score | Evaluations (ancestry, effect) | Publication |
@@ -205,7 +211,7 @@ That run scored PGS000018 alone and fits a 16 GB machine; the larger measured sc
 - **Applies_To**: `female` or `male` for a score built for one sex, empty for the rest.
 - **Sex_Check**: for those scores, `applies`, `not applicable to the declared sex` or `no sex declared`; empty for the rest.
 - **Evaluated_In**: the groups the score has an evaluation for in the score list (`EUR;AFR;AMR`), empty when it has none.
-- **Effect**: the OR or HR of the evaluation in `Ancestry_Group`, with the group and the PPM id (`HR 1.53 (EUR, PPM000591)`). Empty without the panel, when the score has no percentile or was not evaluated in your group, and for a score that does not apply to the declared sex.
+- **Effect**: the OR or HR of the evaluation in `Ancestry_Group`, with what it compares, its 95% CI, the outcome, the group and the PPM id (`HR 1.53 per SD (95% CI 1.46-1.60), incident coronary heart disease (EUR, PPM000591)`). Empty without the panel, when the score has no percentile or was not evaluated in your group, and for a score that does not apply to the declared sex.
 - **Percentile_Note**: `percentile withheld: the input lists variants only` when the panel gave a percentile and the genotypes pgsc_calc scored hold no reference calls (see [Hom-ref sites come from the gVCF](#hom-ref-sites-come-from-the-gvcf)); empty otherwise.
 - **Input**: `gvcf` when the positions were genotyped from the gVCF, `vcf` when only the VCF was there. The percentile does not depend on it: a chip VCF is `vcf`, and keeps its percentile when it passes the reference-call rule of [Hom-ref sites come from the gVCF](#hom-ref-sites-come-from-the-gvcf).
 

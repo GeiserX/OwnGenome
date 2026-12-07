@@ -2162,7 +2162,7 @@ fn prs_format_copies_the_legacy_score_evaluations_and_applies_to() {
         (
             shipped,
             "",
-            "PGS000018\tPPM000591;PPM000594;PPM000597\tEUR;AFR;AMR\tHR 1.53;HR 1.27;HR 1.53\n",
+            "PGS000018\tPPM000591;PPM000594;PPM000597\tEUR;AFR;AMR\tHR 1.53;HR 1.27;HR 1.53\t1.46-1.60;1.13-1.43;1.23-1.90\tper SD;per SD;per SD\tincident coronary heart disease;incident coronary heart disease;incident coronary heart disease\n",
         ),
         (d.path("plain.tsv"), "", ""),
         (
@@ -2207,7 +2207,16 @@ fn prs_format_copies_the_legacy_score_evaluations_and_applies_to() {
         );
         assert_eq!(
             fs::read_to_string(out.join(prs::EVALS_FILE)).unwrap(),
-            format!("pgs_id\tppm_id\tancestry\teffect\n{evaluations}")
+            format!(
+                "pgs_id\tppm_id\tancestry\teffect{}\n{evaluations}",
+                // The shipped list gives each effect its interval,
+                // contrast and outcome; the other lists give none.
+                if evaluations.split('\t').count() > 4 {
+                    "\teffect_ci\teffect_contrast\toutcome"
+                } else {
+                    ""
+                }
+            )
         );
         if applies_to.is_empty() && !evaluations.is_empty() {
             // The other PRS table scenarios are owned by og-summary/src/prs/tests.rs.
