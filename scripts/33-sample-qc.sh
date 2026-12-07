@@ -237,7 +237,8 @@ esac
 echo "Sex from the reads (somalier): $(val inferred_sex)"
 # The matches as the reports word them: with identity uncertain every one
 # is only possible; otherwise those named in possible_same_person_as (their
-# pair shares fewer than 1,000 sites) are, and the rest are the same person.
+# pair shares fewer than 1,000 sites) are, and the rest are genetic matches:
+# a duplicate, a swap or an identical twin, which somalier cannot tell apart.
 if [ -n "$(val same_person_as)" ]; then
   awk -v all="$(val same_person_as)" -v thin="$(val possible_same_person_as)" \
     -v unsure="$([ "$(val identity)" = uncertain ] && echo 1)" 'BEGIN {
@@ -248,7 +249,7 @@ if [ -n "$(val same_person_as)" ]; then
         if (unsure || (a[i] in th)) poss = poss (poss == "" ? "" : ", ") a[i]
         else firm = firm (firm == "" ? "" : ", ") a[i]
       }
-      if (firm != "") print "!!! The same person as: " firm
+      if (firm != "") print "!!! Genetic match with: " firm " (a duplicate, a sample swap or an identical twin)"
       if (poss != "") print "Possible match to: " poss (unsure ? "" : " (on fewer than 1,000 shared sites)")
     }' >&2
 fi
