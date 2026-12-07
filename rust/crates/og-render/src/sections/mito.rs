@@ -37,6 +37,17 @@ fn val(x: Option<&Value>) -> Result<String, Malformed> {
     }
 }
 
+/// gnomAD's site filter of a call's allele when the site failed it
+/// (indel_stack, npg, artifact_prone_site...); `None` for PASS or none.
+fn gnomad_filtered(v: &Value) -> Result<Option<String>, Malformed> {
+    let f = val(get(
+        v,
+        "gnomad_filter",
+        "sections.mito.data.annotation.variants[]",
+    )?)?;
+    Ok((!matches!(f.as_str(), "" | "." | "PASS")).then_some(f))
+}
+
 /// One annotated chrM call as a line.
 pub fn mito_variant_text(v: &Value) -> Result<String, Malformed> {
     let p = "sections.mito.data.annotation.variants[]";
@@ -55,7 +66,8 @@ pub fn mito_variant_text(v: &Value) -> Result<String, Malformed> {
         "not in gnomAD".to_owned()
     } else {
         format!(
-            "gnomAD AF hom {}, het {}",
+            "gnomAD{} AF hom {}, het {}",
+            gnomad_filtered(v)?.map_or_else(String::new, |f| format!(" (filtered: {f})")),
             py(need(v, "gnomad_af_hom", p)?)?,
             val(g("gnomad_af_het")?)?
         )
@@ -475,7 +487,12 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                     g("clinvar_significance")?,
                     g("clinvar_review")?,
                     g("clinvar_condition")?,
-                    g("gnomad_af_hom")?,
+                    match (gnomad_filtered(v)?, g("gnomad_af_hom")?) {
+                        (Some(f), Cell::Text(hom)) => {
+                            Cell::Text(format!("{hom} (gnomAD filtered: {f})"))
+                        }
+                        (_, hom) => hom,
+                    },
                     g("gnomad_af_het")?,
                     Cell::Text(if get(v, "polyc", vp)?.is_some_and(truthy) {
                         "yes".into()
@@ -645,5 +662,28 @@ mod tests {
                 .unwrap()
                 .ends_with("Synthetic.")
         );
+    }
+
+    /// A gnomAD site that failed gnomAD's own filters keeps its numbers,
+    /// and the line names the filter.
+    #[test]
+    fn a_filtered_gnomad_site_is_named_as_filtered() {
+        let variant = |filter: &str| {
+            pycompat::json::loads(&format!(
+                r#"{{"pos": "65", "ref": "T", "alt": "TG", "af": "0.3", "clinvar_significance": ".",
+                    "gnomad_af_hom": "5.31623e-05", "gnomad_af_het": "1.77208e-05"{filter}}}"#
+            ))
+            .unwrap()
+        };
+        let line = mito_variant_text(&variant(r#", "gnomad_filter": "indel_stack""#)).unwrap();
+        assert!(
+            line.contains("gnomAD (filtered: indel_stack) AF hom 5.31623e-05, het 1.77208e-05"),
+            "{line}"
+        );
+        for passing in [r#", "gnomad_filter": "PASS""#, ""] {
+            let line = mito_variant_text(&variant(passing)).unwrap();
+            assert!(line.contains("gnomAD AF hom 5.31623e-05"), "{line}");
+            assert!(!line.contains("filtered"), "{line}");
+        }
     }
 }
