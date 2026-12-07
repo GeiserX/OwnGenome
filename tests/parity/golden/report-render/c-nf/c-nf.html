@@ -288,7 +288,7 @@
     <h2>Structural Variants</h2>
     <p class="sec-meta">Steps 04, 19, 18, 22, 05 &middot; <span class="badge badge-yellow">Stale</span> &middot; file date 2021-03-04 05:06 UTC &middot; <a class="anchor" href="#structural-variants">link to this section</a></p>
     <p class="caveat">Filtered: e-value below 0.01, under half of the reads with mapping quality 0 (q0) and under half N bases (pN), no overlap with a centromere or heterochromatin band, and no chrY call when the declared sex is female.</p>
-    <p class="caveat">Short reads find large deletions and duplications better than insertions and inversions, and the callers disagree on many events. The totals count every call, most of them common in the population; only the AnnotSV class 4 and 5 rows are graded for disease.</p>
+    <p class="caveat">Short reads find large deletions and duplications better than insertions and inversions, and the callers disagree on many events. The totals count every call, most of them common in the population; only the AnnotSV class 4 and 5 rows are graded for disease. AnnotSV grades only copy-number losses and gains (deletions and duplications): insertions, inversions and breakends it does not read as a loss or gain, such as a balanced translocation, get no class and never reach that table.</p>
     <div class="stale">Copy number (CNVpytor): STALE: from an earlier run (2019-06-01 12:30 UTC); step 18 was skipped (opt-in) in the run of 2020-01-01 00:00 UTC</div>
     <div class="stale">SV consensus merge: STALE: from an earlier run (2019-06-01 12:30 UTC); step 22 was failed (exit 1) in the run of 2020-01-01 00:00 UTC</div>
     <div class="stat"><span class="label">Manta SVs (total / PASS)</span><span class="value">0 / 0</span></div>

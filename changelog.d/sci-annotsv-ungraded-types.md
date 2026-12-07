@@ -1,0 +1,1 @@
+- The structural-variant caveat now says AnnotSV grades only copy-number losses and gains (deletions and duplications): insertions, inversions and breakends it does not read as a loss or gain, such as a balanced translocation, get no class and never reach the class 4 and 5 table. docs/05-annotsv.md no longer says every structural variant is classified.
