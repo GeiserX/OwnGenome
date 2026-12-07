@@ -557,11 +557,9 @@ fn build_record(kept: &[&Member], caller_count: usize) -> String {
         .filter_map(|m| numeric_qual(&m.qual).map(|n| (n, m.qual.as_str())))
         .max_by(|a, b| a.0.total_cmp(&b.0))
         .map_or(".", |(_, qual)| qual);
-    let mut svlen =
-        (kept.iter().map(|m| m.len).sum::<i64>() as f64 / kept.len() as f64).round() as i64;
-    if mid.kind == "DEL" {
-        svlen = -svlen;
-    }
+    // SVLEN describes the allele the record carries: the member that gave
+    // POS, END, REF and ALT, not a mean of the callers' lengths.
+    let svlen = if mid.kind == "DEL" { -mid.len } else { mid.len };
 
     let mut bits = vec!['0'; caller_count];
     let mut columns = vec![EMPTY.to_owned(); caller_count];
