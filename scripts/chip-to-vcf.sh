@@ -12,8 +12,13 @@
 # heterozygous calls do not carry the GRCh37 base at their positions.
 set -euo pipefail
 
-SAMPLE=${1:?Usage: $0 <sample_name> [format]}
+SAMPLE=${1:?Usage: $0 <sample_name> [format] [male|female]}
 FORMAT=${2:-auto}  # auto, 23andme, myheritage, ancestrydna
+SEX=${3:-}         # male, female, or empty when not known
+case "$SEX" in
+  ""|male|female) ;;
+  *) echo "ERROR: sex must be male or female (or left out), not '${SEX}'" >&2; exit 1 ;;
+esac
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
@@ -27,6 +32,7 @@ CHAIN="${GENOME_DIR}/liftover/hg19ToHg38.over.chain.gz"
 
 echo "=== Chip-to-VCF Converter: ${SAMPLE} ==="
 echo "Format: ${FORMAT}"
+echo "Sex: ${SEX:-not given}"
 echo "UCSC allows free non-commercial use of its hg19ToHg38 chain by independent researchers and nonprofit organisations. Other uses require a commercial licence. See docs/chip-data-guide.md."
 
 # --- Validate prerequisites ---
@@ -227,6 +233,31 @@ case "$FORMAT" in
     exit 1
     ;;
 esac
+
+# --- Haploid chromosomes ---
+# A vendor column layout is not a copy number. AncestryDNA and MyHeritage write
+# two allele letters on X, Y and MT even where a person has one copy, and step
+# 40's own AncestryDNA layout repeats a one-copy call in both columns. So two
+# equal letters on MT, on Y, and (for a male) on X outside the pseudoautosomal
+# regions become one letter, which bcftools writes as a haploid call; two
+# different letters there are a no-call, as step 40 writes them. Without a sex
+# X stays as the file gives it, and the log says so. GRCh37 PAR1 is X:60,001-
+# 2,699,520 and PAR2 X:154,931,044-155,260,560.
+awk -F'\t' -v OFS='\t' -v sex="$SEX" '
+  {
+    hap = ($2 == "MT" || $2 == "Y" || ($2 == "X" && sex == "male" &&
+      !(($3 >= 60001 && $3 <= 2699520) || ($3 >= 154931044 && $3 <= 155260560))))
+    if (hap && length($4) == 2 && $4 != "--") {
+      a = substr($4, 1, 1); b = substr($4, 2, 1)
+      if (a == b) { $4 = a; one++ } else { $4 = "--"; mixed++ }
+    }
+    print
+  }
+  END {
+    printf "  Haploid sites (MT, Y%s): %d two-letter call(s) written as one copy, %d with two different letters made no-calls\n", (sex == "male" ? ", X outside the PARs" : ""), one, mixed > "/dev/stderr"
+    if (sex == "") print "  Sex not given: X calls are kept as the file gives them (pass male or female as the third argument)" > "/dev/stderr"
+  }' "$CHIP_TSV" > "${CHIP_TSV}.ploidy"
+mv -f "${CHIP_TSV}.ploidy" "$CHIP_TSV"
 
 # Sorted by chromosome, then position: bcftools writes rows in input order and
 # the index needs each chromosome in one block. AncestryDNA lists its X

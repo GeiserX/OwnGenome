@@ -8,10 +8,13 @@
 #   2. ten records, the no-call row as a missing genotype (./. or .);
 #   3. the records sit on chr1, chrX, chrY and chrM (AncestryDNA codes 23-26
 #      mapped to X, Y, X and MT, then renamed for GRCh38);
-#   4. AncestryDNA only: every genotype is diploid (its two allele columns are
-#      joined). The script before this fix read the file as 23andMe, so it
-#      took the column header as a row, the first allele as the genotype and
-#      the numbers 23-26 as chromosome names;
+#   4. AncestryDNA only: every genotype on chr1 and chrX is diploid (its two
+#      allele columns are joined), and on chrY and chrM haploid or missing:
+#      two equal letters there are one copy, two different ones a no-call.
+#      The script before the column fix read the file as 23andMe, so it took
+#      the column header as a row, the first allele as the genotype and the
+#      numbers 23-26 as chromosome names. With the sex given as male
+#      (ancestrydna-male), chrX outside the PARs is haploid too;
 #   5. every called site has the alleles and genotype of its fixture row
 #      (%TGT and %GT), hom-ALT rows included: a converter that writes a
 #      homozygous ALT call as 0/0, the plink failure the script exists to
@@ -88,15 +91,15 @@ setup_genome() {
 
 bcf() { docker run --rm -v "${1}:/g:ro" "$BCFTOOLS_IMAGE" bcftools "${@:2}"; }
 
-# run_fixture NAME FIXTURE FORMAT
+# run_fixture NAME FIXTURE FORMAT [SEX]
 run_fixture() {
-  local name=$1 fixture=$2 format=$3 g="${WORK}/${1}" rc=0 vcf
+  local name=$1 fixture=$2 format=$3 sex=${4:-} g="${WORK}/${1}" rc=0 vcf
   setup_genome "$g"
   mkdir -p "${g}/S1/raw"
   cp "${REPO}/tests/fixtures/chip/${fixture}" "${g}/S1/raw/S1_raw.txt"
-  echo "--- ${name}: chip-to-vcf.sh S1 ${format}"
+  echo "--- ${name}: chip-to-vcf.sh S1 ${format} ${sex}"
   GENOME_DIR="$g" REF_FASTA="${g}/reference/test38.fasta" \
-    "${REPO}/scripts/chip-to-vcf.sh" S1 "$format" > "${WORK}/${name}.log" 2>&1 || rc=$?
+    "${REPO}/scripts/chip-to-vcf.sh" S1 "$format" ${sex:+"$sex"} > "${WORK}/${name}.log" 2>&1 || rc=$?
   sed 's/^/    /' "${WORK}/${name}.log"
   if [ "$rc" -ne 0 ]; then fail "${name}: chip-to-vcf.sh exited ${rc}"; return; fi
   pass "${name}: chip-to-vcf.sh exited 0"
@@ -116,15 +119,22 @@ run_fixture() {
   chroms=$(cut -f1 "${WORK}/${name}.tsv" | sort -u | paste -sd' ' -)
   if [ "$chroms" = "chr1 chrM chrX chrY" ]; then pass "${name}: chromosomes ${chroms}"
   else fail "${name}: chromosomes '${chroms}', want 'chr1 chrM chrX chrY'"; fi
-  if [ "$name" = ancestrydna ]; then
-    local haploid
-    haploid=$(awk -F'\t' '$3 !~ /[\/|]/' "${WORK}/${name}.tsv" | grep -c . || true)
-    if [ "$haploid" -eq 0 ]; then pass "${name}: every genotype is diploid"
-    else fail "${name}: ${haploid} genotype(s) not diploid"; fi
+  if [ "$fixture" = ancestrydna.txt ]; then
+    # Diploid where two copies are expected, one copy (or missing) on the
+    # haploid chromosomes: chrY and chrM, and chrX for a male.
+    local wrong hap='^chr[YM]$'
+    [ "$sex" = male ] && hap='^chr[XYM]$'
+    wrong=$(awk -F'\t' -v hap="$hap" '$3 !~ /^\.([\/|]\.)?$/ && ($1 ~ hap) != ($3 !~ /[\/|]/)' "${WORK}/${name}.tsv" | grep -c . || true)
+    if [ "$wrong" -eq 0 ]; then pass "${name}: diploid genotypes off the haploid chromosomes, haploid or missing on them"
+    else fail "${name}: ${wrong} genotype(s) with the wrong number of copies"; fi
   fi
   # Per-site truth: the alleles and the genotype of every called fixture row.
   # 23andMe reports one allele on X, Y and MT for this (male) fixture.
   local want got
+  # AncestryDNA writes two letters on Y and MT: G G on Y is one copy, and the
+  # A G pair on MT is a no-call. For a male, X outside the PARs is one copy
+  # too (the made-up 3 kb chrX lies outside both), so its C T pair is a
+  # no-call.
   if [ "$name" = ancestrydna ]; then
     want="chr1:101 A/G 1/0
 chr1:202 C/C 1/1
@@ -133,8 +143,15 @@ chr1:1010 T/T 1/1
 chrX:505 A/A 0/0
 chrX:606 C/T 1/2
 chrX:808 T/T 1/1
-chrY:707 G/G 1/1
-chrM:909 A/G 0/1"
+chrY:707 G 1"
+  elif [ "$name" = ancestrydna-male ]; then
+    want="chr1:101 A/G 1/0
+chr1:202 C/C 1/1
+chr1:303 G/T 1/2
+chr1:1010 T/T 1/1
+chrX:505 A 0
+chrX:808 T 1
+chrY:707 G 1"
   else
     want="chr1:101 A/G 1/0
 chr1:202 C/C 1/1
@@ -152,15 +169,18 @@ chrM:909 A 0"
     fail "${name}: the called sites differ from the fixture rows (want, then got)"
     printf '%s\n' "$want" "---" "$got" | sed 's/^/    /'
   fi
-  # AncestryDNA's MT row is a diploid A/G: one heterozygous call more.
+  # The 23andMe fixture has three heterozygous calls (chr1 twice, chrX:606).
+  # So has AncestryDNA, whose MT A G pair is now a no-call; for a male its
+  # chrX:606 pair is a no-call too.
   local hets=3
-  [ "$name" = ancestrydna ] && hets=4
+  [ "$name" = ancestrydna-male ] && hets=2
   if grep -q "Build check: ${hets} heterozygous call(s), fewer than 200" "${WORK}/${name}.log"; then
     pass "${name}: the build check says ${hets} heterozygous calls are too few"
   else fail "${name}: no 'too few to check the build' line for ${hets} heterozygous calls"; fi
 }
 
 run_fixture ancestrydna ancestrydna.txt auto
+run_fixture ancestrydna-male ancestrydna.txt auto male
 run_fixture 23andme 23andme.txt auto
 
 # A cut AncestryDNA file (its last row lost the second allele) stops with the
