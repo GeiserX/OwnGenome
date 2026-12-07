@@ -1,0 +1,1 @@
+- Docs: the polygenic score page says the East Asian and South Asian type 2 diabetes effects (PGS000014) come from prevalent cases in UK Biobank, and that the same study found smaller or less certain effects for new cases in these groups.
