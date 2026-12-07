@@ -263,6 +263,10 @@ pub const ROH_UPD_NOTE: &str = "Long runs concentrated on one chromosome, with f
     runs at all. The parents' genotypes confirm a UPD. Where an imprinted region is listed, \
     a methylation test of that region tests for its imprinting disorder; on its own it does \
     not prove a UPD (docs/11-roh-analysis.md).";
+pub const ROH_UPD_SCOPE_NOTE: &str = "The UPD check flags only a chromosome with at least 20 MB in runs of 5 MB \
+    or more, over half of all such runs: whole-chromosome isodisomy. It does not assess shorter \
+    or terminal runs, so no flag does not rule out a segmental UPD, for example a terminal run \
+    on a chromosome with an imprinted region (docs/11-roh-analysis.md).";
 pub const ROH_F_NOTE: &str =
     "F_ROH is the share of the autosomes (outside the bands) in runs of 5 MB or more.";
 pub const ROH_BAND_NOTE: &str = "The band is the row of docs/11-roh-analysis.md's table it is nearest to: an average, \
@@ -289,7 +293,7 @@ pub const CONSUMER_NOTE: &str = "These files stay on this machine. Uploading one
     weigh first.";
 
 /// Report caveats by name, including the ROH allele-frequency modes.
-pub const NOTES: [(&str, &str); 65] = [
+pub const NOTES: [(&str, &str); 66] = [
     ("CLINVAR_FREQ_NOTE", CLINVAR_FREQ_NOTE),
     ("CALLABILITY_NOTE", CALLABILITY_NOTE),
     ("HLA_NOTE", HLA_NOTE),
@@ -348,6 +352,7 @@ pub const NOTES: [(&str, &str); 65] = [
     ("MITO_NOTE", MITO_NOTE),
     ("ROH_UPD_NOTE", ROH_UPD_NOTE),
     ("ROH_F_NOTE", ROH_F_NOTE),
+    ("ROH_UPD_SCOPE_NOTE", ROH_UPD_SCOPE_NOTE),
     ("ROH_BAND_NOTE", ROH_BAND_NOTE),
     ("KARYOTYPE_NOTE", KARYOTYPE_NOTE),
     ("MITO_DELETION_NOTE", MITO_DELETION_NOTE),
@@ -417,7 +422,13 @@ pub const SECTION_NOTES: [(&str, &[&str]); 37] = [
     ("ancient", &["ANCIENT_NOTE"]),
     (
         "roh",
-        &["ROH_NOTE", "ROH_UPD_NOTE", "ROH_F_NOTE", "ROH_BAND_NOTE"],
+        &[
+            "ROH_NOTE",
+            "ROH_UPD_NOTE",
+            "ROH_F_NOTE",
+            "ROH_UPD_SCOPE_NOTE",
+            "ROH_BAND_NOTE",
+        ],
     ),
     ("traits-panel", &["TRAITS_NOTE"]),
     ("prs", &["PRS_ANCESTRY_NOTE"]),
