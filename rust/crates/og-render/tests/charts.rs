@@ -888,6 +888,78 @@ fn the_verb_writes_the_file_and_counts_the_sections() {
 }
 
 #[test]
+fn a_section_state_that_cannot_be_read_fails_neither_verb() {
+    // A section with no state, and a section that is not an object: `og
+    // report render` counts each as unreadable and exits 0. `og report
+    // charts` writes its file, ends with the same line and exits 0 too.
+    let cases = [
+        ("no-state", r#"{"title": "Extra", "data": {}}"#),
+        ("not-an-object", r#""x""#),
+    ];
+    for (name, extra) in cases {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("charts-state-{name}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = fixture();
+        set(&mut s, &["sections", "extra"], extra);
+        // The run fields `og report render` needs; the charts ignore them.
+        for (key, value) in [
+            ("schema_version", "2"),
+            (
+                "run",
+                r#"{"started_utc": "2026-01-01 00:00 UTC", "declared_sex": "male"}"#,
+            ),
+            (
+                "databases",
+                r#"{"clinvar_release": null, "cpsr_clinvar_release": null, "hla_database": null}"#,
+            ),
+            ("manifest", "[]"),
+            ("cyp2d6", "null"),
+            ("not_run", "[]"),
+            ("not_assessed", "[]"),
+        ] {
+            set(&mut s, &[key], value);
+        }
+        let inp = dir.join("s.json");
+        std::fs::write(&inp, dumps(&s, &Dump::default()).unwrap()).unwrap();
+        let (charts_out, report) = (dir.join("S_charts.json"), dir.join("S.txt"));
+        let args = |a: &[&Path]| -> Vec<String> {
+            a.iter().map(|p| p.to_str().unwrap().to_owned()).collect()
+        };
+        let flag = Path::new;
+
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = charts::cli(
+            &args(&[flag("--summary"), &inp, flag("--charts-json"), &charts_out]),
+            &mut out,
+            &mut err,
+        );
+        let charts_line = String::from_utf8(out).unwrap();
+        assert_eq!(code, 0, "{name}: {}", String::from_utf8_lossy(&err));
+        assert_eq!(charts_line, "Sections: ok 5, unreadable 1\n", "{name}");
+        assert_eq!(
+            std::fs::read_to_string(&charts_out).unwrap(),
+            charts_file(&s),
+            "{name}: the charts file is written"
+        );
+
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = og_render::render::cli(
+            &args(&[flag("--summary"), &inp, flag("-o"), &report]),
+            &mut out,
+            &mut err,
+        );
+        let render_out = String::from_utf8(out).unwrap();
+        assert_eq!(code, 0, "{name}: {}", String::from_utf8_lossy(&err));
+        assert!(
+            render_out.ends_with(&charts_line),
+            "{name}: the two verbs end with the same line: {render_out}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[test]
 fn both_report_paths_write_the_charts_beside_the_report() {
     let nf = std::fs::read_to_string(repo().join("modules/local/html_report/main.nf")).unwrap();
     let sh = std::fs::read_to_string(repo().join("scripts/24-html-report.sh")).unwrap();
