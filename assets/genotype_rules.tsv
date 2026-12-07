@@ -53,13 +53,13 @@ haplotype	APOL1	G1	G,G
 combination	APOL1	G0/G0	G0/G0	No G1 copy. G2 is not read here, so this says nothing about it: two G2 copies would still be the high-risk genotype.
 combination	APOL1	G0/G1	G0/G1	One G1 copy. G2 is not read here: if the other copy carries G2, this is G1/G2, a high-risk genotype; with no G2 it is one risk copy.
 combination	APOL1	G1/G1	G1/G1	Two G1 copies: the high-risk genotype of Genovese 2010, which went with focal segmental glomerulosclerosis and hypertension-attributed kidney failure in African Americans. A risk factor, not a diagnosis.
-rule	SERPINA1	SERPINA1	Alpha-1 antitrypsin Pi type (M, S, Z)	no	yes	The two common deficiency alleles of SERPINA1: S (Glu264Val, rs17580) and Z (Glu342Lys, rs28929474). SERPINA1 lies on the minus strand, so the alleles here are the complement of the codon bases. M stands for a copy with neither S nor Z; other deficiency and null alleles are not read. The readings follow the ATS/ERS 2003 standards; a serum alpha-1 antitrypsin level confirms a deficiency. Z is most common in people of northern European descent.	14522813
+rule	SERPINA1	SERPINA1	Alpha-1 antitrypsin Pi type (M, S, Z)	no	yes	The two common deficiency alleles of SERPINA1: S (Glu264Val, rs17580) and Z (Glu342Lys, rs28929474). SERPINA1 lies on the minus strand, so the alleles here are the complement of the codon bases. M stands for a copy with neither S nor Z; other deficiency and null alleles are not read. The readings follow the ATS/ERS 2003 standards. A deficiency is diagnosed from a serum alpha-1 antitrypsin level read together with Pi typing or SERPINA1 gene testing; inflammation and pregnancy raise the level, so a normal level alone does not rule one out. Z is most common in people of northern European descent.	14522813
 site	SERPINA1	rs17580	chr14	94380925	T	A
 site	SERPINA1	rs28929474	chr14	94378610	C	T
 haplotype	SERPINA1	M	T,C
 haplotype	SERPINA1	S	A,C
 haplotype	SERPINA1	Z	T,T
-combination	SERPINA1	M/M	PiMM	No S and no Z copy: the usual type, with a normal alpha-1 antitrypsin level unless a rarer allele is present.
+combination	SERPINA1	M/M	PiMM	No S and no Z detected at the two sites read: the usual type, with a normal alpha-1 antitrypsin level unless a rarer allele is present.
 combination	SERPINA1	M/S	PiMS	One S copy: a carrier, with a level close to normal.
 combination	SERPINA1	M/Z	PiMZ	One Z copy: a carrier, with an intermediate alpha-1 antitrypsin level. Smoking is the main added risk to the lungs.
 combination	SERPINA1	S/S	PiSS	Two S copies: a mildly lowered level, not usually a deficiency that raises the risk of disease.
