@@ -1,0 +1,1 @@
+- `owngenome-lookup.sh` and `og lookup` now stop on a genotype or annotation VCF with more than one sample column. Before, they read the first column and printed its genotype under the asked-for sample's name, which on a joint VCF could be another person's.

@@ -293,6 +293,7 @@ pub struct Span<'a> {
 /// the region's chromosome is not trusted either: the file may have gained
 /// that chromosome after the index was built.
 pub fn read(path: &str, span: Span, note: &mut dyn Write) -> Result<Region, Error> {
+    one_sample(path)?;
     {
         let index = [".tbi", ".csi"]
             .iter()
@@ -327,6 +328,35 @@ pub fn read(path: &str, span: Span, note: &mut dyn Write) -> Result<Region, Erro
         }
     }
     read_stream(path, span)
+}
+
+/// Refuses a VCF whose `#CHROM` line names more than one sample. A record's
+/// genotype is read from the first sample column only, so a joint VCF would
+/// answer with that column's person whoever the lookup is for.
+fn one_sample(path: &str) -> Result<(), Error> {
+    let file = og_io::open(path).map_err(|e| Error::io(&e, path))?;
+    for line in Lines::new(file, Utf8::Replace) {
+        let line = line.map_err(|e| Error::io(&e, path))?;
+        if !line.starts_with('#') {
+            break;
+        }
+        if line.starts_with("#CHROM") {
+            let samples: Vec<&str> = line
+                .trim_end_matches(['\r', '\n'])
+                .split('\t')
+                .skip(9)
+                .collect();
+            if samples.len() > 1 {
+                return Err(Error::other(format!(
+                    "{path} holds {} samples ({}); a lookup reads one person's genotypes, so give it a VCF with one sample (bcftools view -s NAME)",
+                    samples.len(),
+                    samples.join(", ")
+                )));
+            }
+            break;
+        }
+    }
+    Ok(())
 }
 
 /// Whether `index` was last written before `path`, the way og-bloodtype
