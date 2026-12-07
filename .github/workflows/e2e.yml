@@ -98,7 +98,7 @@ concurrency:
   # Main pushes share one group. A run that started always finishes; of the
   # runs still waiting, GitHub keeps only the newest and cancels the rest. A
   # burst of merges then costs two full runs, not one per merge, and the
-  # newest run tests every change since the last run that was not cancelled
+  # newest run tests every change since the last run that passed
   # (e2e-scope). A tagged commit whose waiting run was cancelled has no
   # release evidence: re-run that run before the release.
   # Pull request runs may be replaced as before. Dispatch and schedule runs
@@ -260,8 +260,8 @@ jobs:
   # wiring or carries the label e2e-full, else the smoke cases plus the cases
   # whose files, table rows or paths (scripts/ci/e2e-case-paths.tsv) it
   # changed and the cases those need. On a push every case runs only if a
-  # pipeline path changed since the newest earlier main push run that was not
-  # cancelled, so the changes of a push whose run was dropped from the queue
+  # pipeline path changed since the newest earlier main push run that passed,
+  # so the changes of a push whose run was dropped from the queue or failed
   # are tested here. Every case also runs on schedule or e2e dispatch.
   # A missing case row or scope answer turns e2e red.
   e2e-scope:
@@ -300,11 +300,12 @@ jobs:
           set -o pipefail
           if [ "$EVENT" = push ]; then
             # Not github.event.before: the run of that push may have been
-            # cancelled while it waited (see concurrency above). Diff from the
-            # newest earlier main push run that was not cancelled. With no
-            # such run, push-paths.sh gets no commit and every case runs.
+            # cancelled while it waited (see concurrency above), or may have
+            # failed. Diff from the newest earlier main push run that passed,
+            # so main keeps testing a change until a run passes with it. With
+            # no such run, push-paths.sh gets no commit and every case runs.
             since=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/e2e.yml/runs?branch=main&event=push&status=completed&per_page=100" \
-              --jq "[.workflow_runs[] | select(.id < ${GITHUB_RUN_ID} and .conclusion != \"cancelled\")] | max_by(.id) | .head_sha // empty") \
+              --jq "[.workflow_runs[] | select(.id < ${GITHUB_RUN_ID} and .conclusion == \"success\")] | max_by(.id) | .head_sha // empty") \
               || { echo "::warning::Could not list earlier main push runs: every case runs."; since=""; }
             echo "Changes since ${since:-(no earlier run)}." | tee -a "$GITHUB_STEP_SUMMARY"
             scope=$(scripts/ci/e2e-scope.sh scope)
@@ -1371,6 +1372,10 @@ jobs:
           if [ "$EVENT" = "workflow_dispatch" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           [ "$EVENT" = "push" ] || BEFORE=""
           base="$BEFORE"
+          # A push with no earlier passing run to diff from runs the doubts.
+          if [ "$EVENT" = "push" ] && { [ -z "$base" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; }; then
+            echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
           if [ -z "$base" ] || [[ "$base" =~ ^0+$ ]] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
             base=$(git merge-base origin/main HEAD)
           fi
