@@ -71,10 +71,11 @@ const SEGMENT_HEADER: &str = "chrom\tstart\tend\tlength_bp\tancestry\tmatched\tl
 const CAVEAT: &str = "IBDmix finds stretches where your genome matches a Neanderthal or the Denisovan genome more \
 closely than the allele frequencies of a modern population explain. A stretch counts when either \
 of your two copies carries it, and the share is of the analysed span of the autosomes. Some of what \
-it finds in anyone is old ancestry shared with the archaic genomes rather than gene flow from them: \
-Chen et al. 2020 find Neanderthal sequence in every population they studied, Africans included. \
-The numbers move with the cutoffs (LOD 4, 50 kb) and with the frequencies used. An estimate, not \
-a measurement.";
+it finds in anyone is not DNA from them but sequence the archaic genomes share with modern humans \
+for other reasons, including gene flow from early modern humans into Neanderthals; IBDmix cannot \
+tell the direction. Chen et al. 2020 find such matches in every population they studied, Africans \
+included. The numbers move with the cutoffs (LOD 4, 50 kb) and with the frequencies used. An \
+estimate, not a measurement.";
 
 /// Why a command stopped: its exit code (2 for a wrong option value the
 /// command checks itself, 1 otherwise) and the message after `ERROR: `.
