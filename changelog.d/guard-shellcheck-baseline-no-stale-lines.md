@@ -1,0 +1,1 @@
+- Internal: Lint now fails when tests/shellcheck-baseline.txt lists a ShellCheck finding that is gone, and names the lines to delete, so the baseline only shrinks.

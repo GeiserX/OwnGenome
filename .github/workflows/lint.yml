@@ -53,9 +53,10 @@ jobs:
 
       # Every tracked shell script, at every level. A finding listed in
       # tests/shellcheck-baseline.txt (the ones on main when this check
-      # started) passes; any other fails. Then two controls: a planted
-      # finding in a new script and on a new line of a listed script must
-      # both fail, or the check could not fail at all.
+      # started) passes; any other fails, and so does a baseline line with
+      # no finding any more. Then two controls: a planted finding in a new
+      # script and on a new line of a listed script must both fail, or the
+      # check could not fail at all.
       - name: Run ShellCheck on every tracked shell script, against the baseline
         shell: bash
         run: |
@@ -127,11 +128,16 @@ jobs:
           shell_files > "$all/files"
           echo "$(tr -cd '\0' < "$all/files" | wc -c) tracked shell scripts"
           check "$all/files" "$all" && rc=0 || rc=$?
-          [ "$rc" -eq 0 ] || exit 1
+          [ "$rc" -ne 2 ] || exit 1
+          # A baseline line whose finding is gone fails too, so the
+          # baseline only ever shrinks and never hides a finding that
+          # comes back later.
           if [ -s "$all/gone" ]; then
-            echo "::notice::$(wc -l < "$all/gone") lines of tests/shellcheck-baseline.txt have no finding any more; delete them:"
+            echo "ERROR: $(wc -l < "$all/gone") lines of tests/shellcheck-baseline.txt have no finding any more. Delete them from the baseline:"
             cat "$all/gone"
+            rc=1
           fi
+          [ "$rc" -eq 0 ] || exit 1
 
           # The discovery must reach a file found only by its shebang. The
           # list goes to a file first: grep -q closing a pipe early would
