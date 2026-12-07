@@ -226,7 +226,7 @@ PharmCAT results can differ dramatically between partners. Compare the HTML repo
 | Gene | One Partner is Rapid, Other is Poor? | Clinical Impact |
 |---|---|---|
 | CYP2C19 | PPIs, SSRIs, clopidogrel | Different SSRI dosing needed |
-| CYP2D6 | Codeine, tramadol, psych meds | Codeine dangerous for poor metabolizers |
+| CYP2D6 | Codeine, tramadol, psych meds | Codeine and tramadol: risk of serious opioid toxicity for ultrarapid metabolizers; little or no pain relief for poor metabolizers |
 | NAT2 | Isoniazid, hydralazine | Slow acetylators get more side effects at standard doses |
 | CYP2C9 | Warfarin, NSAIDs | Warfarin dosing differs |
 
