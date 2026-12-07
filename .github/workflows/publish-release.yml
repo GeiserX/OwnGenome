@@ -144,7 +144,7 @@ jobs:
             echo ""
             echo "## og binaries"
             echo ""
-            echo "og-linux-x86_64 and og-linux-aarch64 are this release's Rust binaries, with their SHA256SUMS and a build attestation. THIRD-PARTY-LICENSES.txt holds the licences of the Rust standard library, the crates and the C libraries (musl, htslib, htscodecs) the binaries link. og-darwin-arm64 and og-darwin-x86_64 run the live site's genome map on a Mac; they leave out the tools that read BAMs. \`./scripts/setup.sh --og\` on a checkout of this tag downloads and checks all four."
+            echo "og-linux-x86_64 and og-linux-aarch64 are this release's Rust binaries for Linux. og-darwin-arm64 and og-darwin-x86_64 run on a Mac, for example for the live site's genome map; they leave out the tools that read BAMs. SHA256SUMS lists all four binaries, and each has a build attestation. THIRD-PARTY-LICENSES.txt holds the licences of the Rust standard library, the crates and the C libraries (musl, htslib, htscodecs) the binaries link. \`./scripts/setup.sh --og\` on a checkout of this tag downloads and checks all four. To check a binary you download yourself, follow [Check a downloaded og binary](https://github.com/${GITHUB_REPOSITORY}/blob/${SHA}/docs/getting-started.md#check-a-downloaded-og-binary)."
           } >> "${RUNNER_TEMP}/notes.md"
 
       - name: Select the successful HG002 run for the release SHA

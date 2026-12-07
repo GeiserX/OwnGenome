@@ -1,9 +1,8 @@
 # Getting started
 
-`scripts/setup.sh` and `scripts/validate-setup.sh` are deprecated compatibility
-commands supported throughout 1.x. After installing `og`, use
-`bin/og setup install` and `bin/og setup check` for new commands.
+OwnGenome analyses your whole genome on your own computer. Each step runs in a Docker container. `og` is its command-line tool, one program that the scripts and the steps call.
 
+**Where to start:** install the [requirements](#install-the-requirements), [get the code](#get-the-code) at the newest release, then run `./scripts/setup.sh $GENOME_DIR` in that folder. It installs `og` first, then the reference data and the images. [Full run](#full-run) has the rest. If you download an `og` binary by hand, [check it](#check-a-downloaded-og-binary) before you run it.
 
 ## Who Is This For?
 
@@ -229,6 +228,52 @@ git checkout "$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n 1)"   # the
 ```
 
 On a release tag, `setup.sh` downloads that release's `og` binaries. On `main` it builds `og` in a container instead, which takes longer; skip the checkout to follow `main`, which moves on. Every command on these pages runs from this folder, the repository root.
+
+`./scripts/setup.sh` is the first command on a new checkout, because it installs `og`. `./scripts/setup.sh --og` installs only `og`.
+
+`scripts/setup.sh` and `scripts/validate-setup.sh` are deprecated compatibility
+commands supported throughout 1.x. After installing `og`, use
+`bin/og setup install` and `bin/og setup check` for new commands.
+
+### Check a downloaded og binary
+
+`./scripts/setup.sh` downloads `og` and checks it for you. Read this part only if you download an `og` binary from the [releases page](https://github.com/GeiserX/OwnGenome/releases) yourself. Each release has four:
+
+| File | Runs on |
+|---|---|
+| `og-linux-x86_64` | Linux on Intel or AMD |
+| `og-linux-aarch64` | Linux on ARM |
+| `og-darwin-arm64` | Apple Silicon Mac |
+| `og-darwin-x86_64` | Intel Mac |
+
+The Mac builds leave out the tools that read BAMs.
+
+Put your binary and the release's `SHA256SUMS` in one folder. In that folder, check the file against `SHA256SUMS`:
+
+```bash
+shasum -a 256 -c SHA256SUMS --ignore-missing   # macOS
+sha256sum -c SHA256SUMS --ignore-missing       # Linux
+```
+
+Each file you downloaded must print `OK`. If one prints `FAILED`, do not run it. Then check that GitHub Actions built it from this repository. This needs the [GitHub CLI](https://cli.github.com/), logged in with `gh auth login`:
+
+```bash
+gh attestation verify og-darwin-arm64 --repo GeiserX/OwnGenome
+```
+
+Use your own file name. If it says verification failed, the file is not the one the release built: do not run it.
+
+Then make it executable and try it:
+
+```bash
+chmod +x og-darwin-arm64
+xattr -d com.apple.quarantine og-darwin-arm64   # macOS, only for a file a browser downloaded
+./og-darwin-arm64 --help
+```
+
+macOS stops a file a browser downloaded until you remove that mark. To run it as `og` from any folder, move it into a folder on your `PATH`, for example `sudo mv og-darwin-arm64 /usr/local/bin/og`.
+
+A checkout does not use that copy. Its `bin/og` runs the binaries in `bin/.og/`, which `./scripts/setup.sh --og` puts there. The pipeline steps run in Linux containers, so a run needs the Linux binaries even on a Mac. [Building](rust.md#building) on the Rust core page has the details.
 
 ### Step 0: Quick Test (Optional)
 
