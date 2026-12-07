@@ -173,12 +173,31 @@ pub fn norm_diplotype(diplotype: &str) -> Vec<String> {
 
 /// True when any of PharmCAT's diplotype labels for `c` (falling back to
 /// `c.diplotype` when `labels` is empty) matches `other` after normalization.
+///
+/// pypgx writes a male G6PD call as `<allele>/MALE`: `MALE` marks the one X,
+/// not a second allele. PharmCAT writes the same call as `<allele>` on a
+/// haploid chrX or `<allele>/<allele>` on a diploid one, so either matches.
 fn matches_call(c: &GeneCall, other: &str) -> bool {
     let target = norm_diplotype(other);
+    let one_x = match &target[..] {
+        [a, m] | [m, a] if c.gene == "G6PD" && m == "MALE" && a != "MALE" => Some(a.clone()),
+        _ => None,
+    };
+    let same = |label: &str| {
+        let alleles = norm_diplotype(label);
+        match &one_x {
+            Some(a) => match &alleles[..] {
+                [x] => x == a,
+                [x, y] => x == a && y == a,
+                _ => false,
+            },
+            None => alleles == target,
+        }
+    };
     if c.labels.is_empty() {
-        norm_diplotype(&c.diplotype) == target
+        same(&c.diplotype)
     } else {
-        c.labels.iter().any(|l| norm_diplotype(l) == target)
+        c.labels.iter().any(|l| same(l))
     }
 }
 
@@ -856,6 +875,31 @@ mod tests {
         assert_eq!(norm_diplotype("*2/*1"), norm_diplotype("*1/*2"));
         assert_eq!(norm_allele(" reference "), "Reference");
         assert_eq!(norm_allele("rs1 variant (TN)"), "rs1 variant (TN)");
+    }
+
+    #[test]
+    fn a_male_g6pd_call_matches_pharmcat_on_one_or_two_x() {
+        let pc = |gene: &str, diplotype: &str| {
+            GeneCall::single(
+                gene.to_owned(),
+                diplotype.to_owned(),
+                "Normal".to_owned(),
+                true,
+            )
+        };
+        for pharmcat in ["B (reference)", "B (reference)/B (reference)"] {
+            assert!(matches_call(&pc("G6PD", pharmcat), "B (reference)/MALE"));
+            assert!(matches_call(&pc("G6PD", pharmcat), "MALE/B (reference)"));
+        }
+        // A different allele, or a PharmCAT call with two different alleles,
+        // is still a conflict.
+        assert!(!matches_call(&pc("G6PD", "B (reference)"), "A- 202A_376G/MALE"));
+        assert!(!matches_call(
+            &pc("G6PD", "A- 202A_376G/B (reference)"),
+            "B (reference)/MALE"
+        ));
+        // MALE means one X only for G6PD.
+        assert!(!matches_call(&pc("CYP2D6", "*1/*1"), "*1/MALE"));
     }
 
     #[test]
