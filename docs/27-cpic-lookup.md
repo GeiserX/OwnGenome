@@ -57,7 +57,7 @@ The CPIC lookup flags CYP2C19 for diplotype review when the PharmCAT diplotype c
 | File | Contents |
 |---|---|
 | `cpic/${SAMPLE}_cpic_recommendations.txt` | Gene results, the medications for each non-normal gene, the drug contraindications from disease variants, the called genes with positions PharmCAT never read, the called genes without a function phenotype, the calls from other tools (step 36), uncallable genes, and the pypgx warnings |
-| `cpic/${SAMPLE}_phenotypes.tsv` | One row per gene: `Gene`, `Diplotype`, `Phenotype`, `Status` (`normal`, `non-normal`, `unclassified`, `ambiguous`, `incomplete` or `not called`). With a medication list that names a drug, a fifth column `Phenoconverted_phenotype`: the converted phenotype, `not converted: <why>`, `not computed: ...` (CYP2C19, CYP2C9, CYP3A4, CYP3A5), or `-` when no drug on the list inhibits the gene. `Phenotype` and `Status` stay the genotype's |
+| `cpic/${SAMPLE}_phenotypes.tsv` | One row per gene: `Gene`, `Diplotype`, `Phenotype`, `Status` (`normal`, `non-normal`, `unclassified`, `ambiguous`, `incomplete` or `not called`). With a medication list that names a drug, a fifth column `Phenoconverted_phenotype`: the converted phenotype, `not converted: <why>`, `not computed: ...` (CYP2C19, CYP2C9, CYP3A4, CYP3A5), or `-` when no drug on the list inhibits the gene. `Phenotype` and `Status` stay the genotype's. The summary keeps the column as `phenoconverted_phenotype`, and the genome facts export names it in the gene's limitations |
 | `pypgx/${SAMPLE}_pharmcat_comparison.tsv` | PharmCAT and pypgx diplotypes side by side (only when step 32 ran) |
 
 <figure markdown="span">

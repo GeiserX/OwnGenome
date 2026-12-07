@@ -1199,6 +1199,14 @@ fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         if !dg.is_empty() {
             put(&mut fact, "drug_guidance", Value::Array(dg));
         }
+        // Step 27's opt-in medication list holds a drug that inhibits the
+        // gene. The phenotype and guidance here stay the genotype's; say
+        // that they may not hold while the drug is taken.
+        if let Some(conv) = text(row, &["phenoconverted_phenotype"]) {
+            guidance_limits.push(s(&clean_text(&format!(
+                "A drug on the step 27 medication list inhibits {gene}: {conv}. The phenotype and drug guidance here are the genotype's and may not apply while that drug is taken."
+            ))));
+        }
         if !guidance_limits.is_empty() {
             put(&mut fact, "limitations", Value::Array(guidance_limits));
         }

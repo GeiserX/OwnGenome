@@ -2122,6 +2122,34 @@ fn guidance_belongs_to_the_call_the_fact_holds() {
     assert!(!arr(fact(&b, "pgx", "CYP2C19")[0], "drug_guidance").is_empty());
 }
 
+#[test]
+fn a_gene_a_listed_drug_inhibits_says_so_in_its_limitations() {
+    // Step 27 ran with a medication list holding a CYP2C19 inhibitor. The
+    // fact keeps the genotype phenotype and its guidance, and says they may
+    // not apply while the drug is taken.
+    let conv = "not computed: fluconazole inhibits CYP2C19; CPIC has no CYP2C19 activity score";
+    let sections = full_sections().replace(
+        r#""gene":"CYP2C19","diplotype":"*38/*38","phenotype":"Normal Metabolizer","status":"normal""#,
+        &format!(
+            r#""gene":"CYP2C19","diplotype":"*38/*38","phenotype":"Normal Metabolizer","status":"normal","phenoconverted_phenotype":"{conv}""#
+        ),
+    );
+    assert_ne!(sections, full_sections(), "the CYP2C19 row was not found");
+    let (b, _) = run("pgx-phenoconverted", &sections);
+    let c19 = fact(&b, "pgx", "CYP2C19")[0];
+    assert_eq!(st(c19, &["value", "phenotype"]), "Normal Metabolizer");
+    let limitations = arr(c19, "limitations");
+    assert!(
+        limitations.iter().any(|l| matches!(l, Value::Str(note)
+            if note.contains("inhibits CYP2C19: not computed: fluconazole")
+                && note.contains("may not apply while that drug is taken"))),
+        "{c19:?}"
+    );
+    // Without a medication list the fact carries no such note.
+    let (plain, _) = run("pgx-not-phenoconverted", &full_sections());
+    assert!(get(fact(&plain, "pgx", "CYP2C19")[0], &["limitations"]).is_none());
+}
+
 fn voriconazole_export(name: &str, annotations: &str) -> Built {
     let sections = full_sections().replace(
         r#""gene":"CYP2C19","diplotype":"*38/*38","phenotype":"Normal Metabolizer","status":"normal""#,

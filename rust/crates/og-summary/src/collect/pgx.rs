@@ -197,6 +197,10 @@ pub struct CpicGene {
     pub diplotype: Value,
     pub phenotype: Value,
     pub status: Value,
+    /// Step 27's `Phenoconverted_phenotype` (written only with an opt-in
+    /// medication list): what a listed inhibitor makes of the gene. `None`
+    /// without the column or when no listed drug inhibits the gene (`-`).
+    pub phenoconverted: Option<Value>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -276,6 +280,12 @@ impl Cpic {
                 diplotype: get_default(r, "Diplotype"),
                 phenotype: get_default(r, "Phenotype"),
                 status: get_default(r, "Status"),
+                phenoconverted: r
+                    .get("Phenoconverted_phenotype")
+                    .flatten()
+                    .map(|v| strip(v, None))
+                    .filter(|v| !matches!(*v, "" | "-"))
+                    .map(|v| Value::Str(v.to_owned())),
             })
             .collect();
         let (mut warnings, mut failed) = (Vec::new(), false);
@@ -320,12 +330,18 @@ impl Cpic {
                     self.genes
                         .iter()
                         .map(|g| {
-                            obj([
+                            let mut row = vec![
                                 ("gene", g.gene.clone()),
                                 ("diplotype", g.diplotype.clone()),
                                 ("phenotype", g.phenotype.clone()),
                                 ("status", g.status.clone()),
-                            ])
+                            ];
+                            // Only with a converting medication list, so a
+                            // summary without one stays as it was.
+                            if let Some(p) = &g.phenoconverted {
+                                row.push(("phenoconverted_phenotype", p.clone()));
+                            }
+                            obj(row)
                         })
                         .collect(),
                 ),
@@ -964,6 +980,44 @@ mod tests {
         let c = Cpic::read(&tsv.to_string_lossy(), "S").unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         c.to_json()
+    }
+
+    /// With an opt-in medication list step 27 writes a fifth column, the
+    /// phenotype a listed inhibitor converts the gene to. The summary keeps
+    /// it beside the genotype phenotype, and writes nothing for `-`.
+    #[test]
+    fn the_phenoconverted_phenotype_is_kept_beside_the_genotype_one() {
+        let dir = std::env::temp_dir().join(format!("og-summary-pgx-conv-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let tsv = dir.join("S_phenotypes.tsv");
+        std::fs::write(
+            &tsv,
+            "Gene\tDiplotype\tPhenotype\tStatus\tPhenoconverted_phenotype\n\
+             CYP2D6\t*1/*2\tNormal Metabolizer\tnormal\tPoor Metabolizer (phenoconverted by paroxetine)\n\
+             CYP3A5\t*3/*3\tPoor Metabolizer\tnon-normal\t-\n",
+        )
+        .unwrap();
+        let c = Cpic::read(&tsv.to_string_lossy(), "S").unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let Value::Object(j) = c.to_json() else {
+            panic!("not an object")
+        };
+        let Some(Value::Array(genes)) = j.get("genes") else {
+            panic!("no genes")
+        };
+        let field = |i: usize| match &genes[i] {
+            Value::Object(g) => g.get("phenoconverted_phenotype").cloned(),
+            _ => panic!("not an object"),
+        };
+        assert_eq!(
+            field(0),
+            Some(Value::Str(
+                "Poor Metabolizer (phenoconverted by paroxetine)".into()
+            )),
+            "{genes:?}"
+        );
+        assert_eq!(field(1), None, "{genes:?}");
     }
 
     /// Issue #411, plat-49: a gene step 27 marks `incomplete` (its call rests

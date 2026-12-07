@@ -1,0 +1,1 @@
+- The summary now keeps step 27's phenoconverted phenotype, and the genome facts export says in a gene's limitations when a drug on the medication list inhibits it, so its genotype phenotype and guidance are not exported as if no inhibitor were taken.
