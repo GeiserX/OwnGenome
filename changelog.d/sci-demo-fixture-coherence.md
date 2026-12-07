@@ -1,0 +1,1 @@
+- The demo son's (DEMO-003) class 5 KCNH2 deletion now lies elsewhere in KCNH2 (chr7:150966000-150976000), clear of his planted heterozygous ClinVar hit. Before, the hit sat inside the deletion, and a balanced heterozygous call cannot sit inside a heterozygous deletion, so the public demo showed a pair of results that cannot both be true.
