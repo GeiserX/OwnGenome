@@ -13,7 +13,8 @@
 #   nothing                 -> exit 1, nextflow not started
 #   VCF only                -> a VCF row; the steps that read a BAM are
 #                              skipped ("no BAM"), not recorded ok; pypgx
-#                              (32) too, with its bundle installed
+#                              (32) too, with its bundle installed, and the
+#                              opt-in BAM steps (46 47 50 52 53) TOOLS names
 #   a file without its index is not an input:
 #     VCF without .tbi      -> a BAM row (called again)
 #     BAM without .bai      -> the FASTQ row (aligned again)
@@ -77,6 +78,13 @@ for s in 16 16b 04 19 28 32; do
 done
 grep -qF -- " $(printf '%q ' --tools pharmcat,cpic,roh,mito_haplogroup,clinvar)--" <<<"$(grep '^nextflow :: ' "$FAKE_DOCKER_LOG" | tail -1)" \
   || fail "a BAM step is in --tools: $(grep '^nextflow :: ' "$FAKE_DOCKER_LOG" | tail -1)"
+# The opt-in steps that read the BAM are skipped for it too, before their data is looked for
+run_expect 0 vcfonly-optin env TOOLS=lpa,vntyper,viral,mei,locityper "${SCRIPTS}/run-all.sh" s4 female
+ST=$(cat "${G}/s4/logs/run_status.tsv")
+for s in '46 Lp.a. KIV-2 count' '47 Viral DNA' '50 Mobile element insertions' '52 MUC1 VNTR .VNtyper.' '53 Hard loci .Locityper.'; do
+  output_has vcfonly-optin "^  ${s} +skipped +\(no BAM\)$"
+  grep -q $'^step\t'"${s%% *}"$'\tskipped (no BAM)$' <<<"$ST" || fail "step ${s%% *} is not 'skipped (no BAM)': ${ST}"
+done
 # The index decides: a BAM or a VCF without its index is not an input
 seed_sample "$G" s5
 mkdir -p "${G}/s5/fastq"
