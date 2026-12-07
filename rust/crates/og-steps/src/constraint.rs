@@ -14,8 +14,9 @@
 //! column.
 //!
 //! Out: the table with `LOEUF`, `pLI` and `mis_z` appended, and with
-//! `--constrained` `CONSTRAINED`: `YES` when LOEUF < 0.35 or pLI > 0.9 (the
-//! loss-of-function intolerant genes), `NO` when either value is known and
+//! `--constrained` `CONSTRAINED`: `YES` when LOEUF < 0.6 or pLI >= 0.9 (the
+//! loss-of-function intolerant genes, by gnomAD's advice for the v4 metrics
+//! this table holds; see [`LOEUF_BELOW`]), `NO` when either value is known and
 //! neither says so, `.` when the gene has neither. A missing value is `.`.
 //! A summary line goes to stderr.
 //!
@@ -34,6 +35,17 @@ use std::io::{self, BufRead, Write};
 use memchr::memchr_iter;
 
 /// The constraint table's columns this reads, in the order they are checked.
+/// LOEUF below this marks a gene loss-of-function intolerant. The value
+/// belongs to the constraint release: gnomAD advises LOEUF < 0.6 for its v4.0
+/// metrics, which the v4.1 table (`gnomad.v4.1.constraint_metrics.tsv`)
+/// carries, against < 0.35 for v2. The recomputed v4.1.1 metrics come with
+/// < 0.45, so a move to them needs this value changed with the pin.
+pub const LOEUF_BELOW: f64 = 0.6;
+
+/// pLI at or above this marks a gene loss-of-function intolerant (gnomAD's
+/// pLI >= 0.9, the same for v2 and v4).
+pub const PLI_AT_LEAST: f64 = 0.9;
+
 const NEED: [&str; 6] = [
     "gene",
     "canonical",
@@ -337,8 +349,8 @@ pub fn join(
                 }
                 if constrained {
                     let known = |x: &[u8]| x != b".";
-                    let call: &[u8] = if (known(&v.loeuf) && awk_number(&v.loeuf) < 0.35)
-                        || (known(&v.pli) && awk_number(&v.pli) > 0.9)
+                    let call: &[u8] = if (known(&v.loeuf) && awk_number(&v.loeuf) < LOEUF_BELOW)
+                        || (known(&v.pli) && awk_number(&v.pli) >= PLI_AT_LEAST)
                     {
                         b"YES"
                     } else if known(&v.loeuf) || known(&v.pli) {
@@ -475,7 +487,7 @@ GENEC\t1002\tNM_000006.2\ttrue\tfalse\t0.70\t0.10\t1.50\t0.6
             out,
             "CHROM\tPOS\tGENE\tLOEUF\tpLI\tmis_z\tCONSTRAINED
 chr1\t100\tGENEA\t0.21\t0.99\t3.52\tYES
-chr2\t200\tGENEB\t0.52\t0.20\t2.25\tNO
+chr2\t200\tGENEB\t0.52\t0.20\t2.25\tYES
 chr3\t300\tGENEC\t.\t.\t.\t.
 chr4\t400\tGENED\t.\t.\t.\t.
 chr5\t500\t.\t.\t.\t.\t.
@@ -488,6 +500,27 @@ chr5\t500\t.\t.\t.\t.\t.
                 with_gene: 4,
                 matched: 3
             }
+        );
+    }
+
+    #[test]
+    fn the_v4_loeuf_and_pli_cutoffs_mark_constrained_genes() {
+        let constraint = "gene\tcanonical\ttranscript\tlof.oe_ci.upper\tlof.pLI\tmis.z_score
+LOW\ttrue\tENST1\t0.50\t0.20\t1
+HIGH\ttrue\tENST2\t0.70\t0.10\t1
+EDGE\ttrue\tENST3\t0.60\t0.10\t1
+PLI\ttrue\tENST4\t0.90\t0.90\t1
+";
+        let table = "GENE\nLOW\nHIGH\nEDGE\nPLI\n";
+        let (out, _) = run(constraint, table, true).unwrap();
+        assert_eq!(
+            out,
+            "GENE\tLOEUF\tpLI\tmis_z\tCONSTRAINED
+LOW\t0.50\t0.20\t1\tYES
+HIGH\t0.70\t0.10\t1\tNO
+EDGE\t0.60\t0.10\t1\tNO
+PLI\t0.90\t0.90\t1\tYES
+"
         );
     }
 
