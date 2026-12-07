@@ -1,1 +1,1 @@
-- Document how to back up and restore results, download setup data again, and uninstall OwnGenome.
+- Document how to back up and restore sample and family results, download setup data again, and uninstall OwnGenome.
