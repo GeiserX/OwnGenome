@@ -917,6 +917,33 @@ fn the_copy_number_shows_in_both_reports_or_why_it_is_missing() {
     let _ = fs::remove_dir_all(work);
 }
 
+/// The count comes from read counts per base, not aligned bases: it stands
+/// for depth only when chrM and autosomal reads have about the same length.
+#[test]
+fn the_copy_number_note_says_it_assumes_comparable_read_lengths() {
+    let work = scratch("copies-note");
+    let per = 200 * 50_000;
+    let chrm = (100.0 * 16569.0 * per as f64 / 50_000_000.0).round() as u64;
+    let d = mito_dir(
+        &work,
+        "Scnn",
+        &[(73, "A", "G", "1.00")],
+        None,
+        Some(idxstats(chrm, per)),
+    );
+    let (txt, page) = reports(&collect("Scnn", &d));
+    for report in [&txt, &page] {
+        for want in [
+            "a read-count proxy for depth",
+            "about the same aligned length",
+            "not valid for a long-read BAM",
+        ] {
+            assert!(report.contains(want), "{want}");
+        }
+    }
+    let _ = fs::remove_dir_all(work);
+}
+
 #[test]
 fn the_large_deletions_are_counted_listed_and_named() {
     let work = scratch("deletions");

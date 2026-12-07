@@ -793,3 +793,5 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+report-render	m-mito-ok	m-mito-ok.txt	The mtDNA copy-number note says the read-count estimate assumes comparable aligned read lengths and is not valid for a long-read BAM.
+report-render	m-mito-ok	m-mito-ok.html	The mtDNA copy-number note says the read-count estimate assumes comparable aligned read lengths and is not valid for a long-read BAM.
