@@ -1,0 +1,1 @@
+- The ClinVar guide no longer calls VEP's MODIFIER variants (intronic, intergenic, UTR) "usually non-functional". Their effect is hard to predict: most have none, but deep intronic and UTR variants can change splicing or expression, as the known pathogenic deep intronic sites step 6 always reports show.

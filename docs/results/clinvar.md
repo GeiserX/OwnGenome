@@ -102,7 +102,7 @@ VEP classifies variant impact as:
 | HIGH | Stop gained, frameshift, splice donor/acceptor | Likely breaks the protein |
 | MODERATE | Missense, in-frame insertion/deletion | Changes the protein, may or may not matter |
 | LOW | Synonymous, splice region | Probably no functional effect |
-| MODIFIER | Intronic, intergenic, UTR | Usually non-functional |
+| MODIFIER | Intronic, intergenic, UTR | Effect hard to predict. Most have none, but deep intronic and UTR variants can change splicing or expression ([step 6's deep intronic list](../06-clinvar-screen.md#the-always-report-list)) |
 
 **Everyone has ~100-150 HIGH impact variants.** Most are in one copy (heterozygous) of non-essential genes. Don't panic at the number.
 
