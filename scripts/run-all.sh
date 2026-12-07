@@ -116,8 +116,6 @@ fi
 . "${SCRIPT_DIR}/lib/secondary-findings.sh"
 # shellcheck source=scripts/lib/nextflow-watchdog.sh
 . "${SCRIPT_DIR}/lib/nextflow-watchdog.sh"
-# shellcheck source=scripts/lib/nextflow-launch.sh
-. "${SCRIPT_DIR}/lib/nextflow-launch.sh"
 validate_sample "$SAMPLE"
 # An exome (--model_type WES, as main.nf reads it): EXOME_TOOLS are the --tools names workflows/exome.nf leaves out,
 # read from its exome_skipped_tools(), the one list both paths use.

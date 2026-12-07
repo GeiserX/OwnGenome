@@ -60,8 +60,6 @@ set -euo pipefail
 . "$1/scripts/lib/nextflow-watchdog.sh"
 # shellcheck source=scripts/lib/common.sh
 . "$1/scripts/lib/common.sh"
-# shellcheck source=scripts/lib/nextflow-launch.sh
-. "$1/scripts/lib/nextflow-launch.sh"
 owner=$BASHPID
 mode=$2
 if [[ "$mode" == before-* ]]; then
