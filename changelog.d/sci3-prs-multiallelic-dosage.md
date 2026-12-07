@@ -1,0 +1,1 @@
+- PRS: a called record with two different ALT alleles (GT 1/2) at a score position is now scored, one copy of each ALT, in step 25 and in the Nextflow PRS task. pgsc_calc's default dropped the whole record, so a score lost an effect allele the reads had called. Both paths now pass `--keep_multiallelic` to pgsc_calc.

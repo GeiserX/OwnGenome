@@ -301,7 +301,7 @@ process PRS {
         -profile ${engine} -c images.config -work-dir work -ansi-log false \\
         --input samplesheet.csv --target_build GRCh38 \\
         --scorefile "\$(readlink -f pgs)/*.txt.gz" \\
-        ${ancestry} ${keep_amb} \\
+        ${ancestry} ${keep_amb} --keep_multiallelic \\
         --outdir pgsc_calc \\
         --max_cpus ${task.cpus} --max_memory '${task.memory.toGiga()}.GB' > pgsc_calc.log 2>&1 || rc=\$?
     fi

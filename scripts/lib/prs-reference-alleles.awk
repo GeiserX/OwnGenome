@@ -41,8 +41,9 @@ BEGIN {
     key = $1 SUBSEP $2
     n = split(candidates[key], rows, " ")
     count = exact_ref_only = unresolved_other = 0
-    # Each synthetic record is biallelic. pgsc_calc v2.3.0's default
-    # PLINK2_VCF command drops multi-ALT records with --max-alleles 2.
+    # Each synthetic record is biallelic. A called multi-ALT record (1/2)
+    # passes above unchanged; step 25 runs pgsc_calc with --keep_multiallelic
+    # so its PLINK2_VCF keeps it (the default --max-alleles 2 drops it).
     for (i = 1; i <= n; i++) {
         split(rows[i], pair, ",")
         ea = pair[1]
