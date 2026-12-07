@@ -1,1 +1,1 @@
-- og live serve no longer stops when reading a sample's summary hits an internal error on the request thread: the page shows that summary as not read and the server keeps running, as it was meant to.
+- og live serve no longer stops when reading a sample's summary panics on the request thread: it logs that the summary was not read and keeps serving, and some or all of that sample's results may be missing from the page.
