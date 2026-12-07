@@ -1,0 +1,1 @@
+- The pypgx gene table no longer lists CYP1A2 and CYP3A4 as CPIC level B: CPIC lists no CYP1A2 pair, and CYP3A4 with tacrolimus is a provisional level C pair without a guideline.
