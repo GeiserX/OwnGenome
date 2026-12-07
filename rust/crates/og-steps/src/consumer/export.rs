@@ -520,7 +520,13 @@ fn info_end(info: &[u8]) -> Option<i64> {
 /// `parse_record`: the record of a line (without its newline), or None for
 /// fewer than eight columns. Its sample is column `col` (0-based; 9 is the
 /// first sample).
-fn parse_record(line: &[u8], col: usize) -> Result<Option<Rec<'_>>, String> {
+///
+/// A reference block ends at INFO/END, unless the header declares
+/// `FORMAT/LEN` (VCF 4.5): then INFO/END is the longest block of any sample,
+/// and the block of the sample read ends at its own positive LEN (POS + LEN
+/// - 1). A block of that sample without a usable LEN covers its first base
+/// only, so the sites after it are no-calls, not another sample's block.
+fn parse_record(line: &[u8], col: usize, len_declared: bool) -> Result<Option<Rec<'_>>, String> {
     // The first nine columns and the sample's; a line is parsed for nearly
     // every record, so nothing here allocates.
     let mut c: [&[u8]; 9] = [&[]; 9];
@@ -545,18 +551,23 @@ fn parse_record(line: &[u8], col: usize) -> Result<Option<Rec<'_>>, String> {
             py_repr(&String::from_utf8_lossy(c[1]))
         )
     })?;
-    let mut end = pos + c[3].len() as i64 - 1;
-    if let Some(e) = info_end(c[7]) {
-        end = end.max(e);
-    }
-    Ok(Some(Rec {
+    let ref_end = pos + c[3].len() as i64 - 1;
+    let mut rec = Rec {
         pos,
-        end,
+        end: ref_end,
         ref_: c[3],
         alts: c[4],
         filter: c[6],
         sample: smp.filter(|_| ncols > 9).map(|s| (c[8], s)),
-    }))
+    };
+    if len_declared && rec.is_block() {
+        if let Some(len) = rec.format(b"LEN").and_then(int).filter(|&n| n > 0) {
+            rec.end = ref_end.max(pos + len - 1);
+        }
+    } else if let Some(e) = info_end(c[7]) {
+        rec.end = ref_end.max(e);
+    }
+    Ok(Some(rec))
 }
 
 /// Whether GT marks a record as non-reference for deletion masking.
@@ -767,6 +778,8 @@ struct Walk {
     col: usize,
     /// A usable declaration for this contig in the gVCF header.
     grch38_length: bool,
+    /// The header declares FORMAT/LEN: blocks end at the sample's LEN.
+    len_declared: bool,
 }
 
 /// What [`Walk::resolve`] keeps of a pending record: where it starts and
@@ -801,7 +814,7 @@ impl Walk {
         self.recs.clear();
         let mut from = 0;
         for &end in &self.ends {
-            if let Some(r) = parse_record(&self.pending[from..end], self.col)? {
+            if let Some(r) = parse_record(&self.pending[from..end], self.col, self.len_declared)? {
                 self.recs.push(Pending {
                     pos: r.pos,
                     end: r.end,
@@ -837,7 +850,7 @@ impl Walk {
             let r = hit.find(|r| r.block != at_start).unwrap_or(first);
             let parse = |r: &Pending| {
                 let (a, b) = r.line;
-                parse_record(&self.pending[a..b], self.col)
+                parse_record(&self.pending[a..b], self.col, self.len_declared)
                     .map(|rec| rec.expect("parsed once already"))
             };
             if at_start && !r.block && hit.clone().any(|r| !r.block) {
@@ -934,6 +947,7 @@ fn genotype_all(
     let mut w = Walk::default();
     let mut last_pos: i64 = 0;
     let mut grch38_lengths = [false; CHROMS.len()];
+    let mut len_declared = false;
     let mut line = Vec::with_capacity(1 << 12);
     let mut lineno = 0u64;
     loop {
@@ -955,6 +969,8 @@ fn genotype_all(
         if line.first() == Some(&b'#') {
             if line.starts_with(b"#CHROM\t") {
                 col = Some(sample_column(gvcf, &line, sample)?);
+            } else if line.starts_with(b"##FORMAT=<ID=LEN,") {
+                len_declared = true;
             } else if let Some(c) = validate_contig_length(&line).map_err(bad)? {
                 grch38_lengths[usize::from(c)] = true;
             }
@@ -1004,6 +1020,7 @@ fn genotype_all(
                     .unwrap_or_default(),
                 col,
                 grch38_length: chrom.is_some_and(|c| grch38_lengths[usize::from(c)]),
+                len_declared,
                 ..Walk::default()
             };
             last_pos = 0;
@@ -1030,7 +1047,7 @@ fn genotype_all(
         let t3 = find(l, b'\t', t2 + 1);
         let t4 = find(l, b'\t', t3 + 1);
         if t4 - t3 > 2 {
-            let r = parse_record(l, col).map_err(bad)?;
+            let r = parse_record(l, col, len_declared).map_err(bad)?;
             if let Some(r) = r
                 && !r.is_block()
                 && nonref_gt(&r)
@@ -1950,6 +1967,41 @@ mod tests {
             e.code == 1 && e.msg.contains("line 2") && e.msg.contains("#CHROM"),
             "{e:?}"
         );
+    }
+
+    #[test]
+    fn a_vcf_4_5_block_ends_at_the_len_of_the_sample_read() {
+        // VCF 4.5: INFO/END is the longest block of any sample, FORMAT/LEN
+        // each sample's own. Sites rs101 (100), rs102 (150), rs103 (160).
+        let head = HEAD.replace("VCFv4.2", "VCFv4.5");
+        let head = head.replace(
+            "\n#CHROM",
+            "\n##FORMAT=<ID=LEN,Number=1,Type=Integer,Description=\"Length of the reference block\">\n#CHROM",
+        );
+        let sites = |text: &str, sample: &str| -> Vec<String> {
+            let (calls, _) = run_text("len", text, sample).expect("export");
+            ["rs101", "rs102", "rs103"]
+                .iter()
+                .map(|id| call(&calls, id).to_owned())
+                .collect()
+        };
+        // A's block is 100-150, B's 100-160.
+        let both = format!(
+            "{head}\tA\tB\nchr20\t100\t.\tA\t<*>\t0\t.\tEND=160\tGT:GQ:LEN\t0/0:30:51\t0/0:30:61\n"
+        );
+        assert_eq!(sites(&both, "A"), ["AA", "CC", "--"]);
+        assert_eq!(sites(&both, "B"), ["AA", "CC", "GG"]);
+        // LEN alone, no INFO/END: each block still has its length.
+        let len_only = both.replace("END=160", ".");
+        assert_eq!(sites(&len_only, "A"), ["AA", "CC", "--"]);
+        assert_eq!(sites(&len_only, "B"), ["AA", "CC", "GG"]);
+        // A's LEN missing: its block cannot be bounded, so only its first base is read.
+        let no_len = both.replace("0/0:30:51", "0/0:30:.");
+        assert_eq!(sites(&no_len, "A"), ["AA", "--", "--"]);
+        assert_eq!(sites(&no_len, "B"), ["AA", "CC", "GG"]);
+        // Without a FORMAT/LEN declaration INFO/END bounds the block, as before.
+        let legacy = format!("{HEAD}\tA\nchr20\t100\t.\tA\t<*>\t0\t.\tEND=160\tGT:GQ\t0/0:30\n");
+        assert_eq!(sites(&legacy, "A"), ["AA", "CC", "GG"]);
     }
 
     #[test]

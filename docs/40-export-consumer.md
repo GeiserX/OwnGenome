@@ -42,6 +42,7 @@ The table's second line is `## table_format: 2`. A table built before each site'
 
 - `${SAMPLE}/vcf/${SAMPLE}.g.vcf.gz` from step 03. A sample with a VCF alone has no gVCF: run step 03 again from the BAM, or give the gVCF of the same calls.
 - A gVCF of one sample is read whatever its sample is called. A gVCF of several samples is read only for the column that `--sample` (the sample name) names; when no column has that name, or two do, the step stops and writes nothing. Before, it read the first column, which could be another person's.
+- A reference block ends at `INFO/END`. When the header declares `FORMAT/LEN` (VCF 4.5), `INFO/END` is the longest block of any sample, so the block of the sample read ends at its own `LEN` instead; a block of that sample without a positive `LEN` covers its first base only, and the sites after it are `--`.
 
 ## Command
 
