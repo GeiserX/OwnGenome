@@ -26,14 +26,12 @@ pub fn is_digits(s: &[u8]) -> bool {
     !s.is_empty() && s.iter().all(u8::is_ascii_digit)
 }
 
-/// True for a genotype quality as the readers take it: digits with an
-/// optional fraction (`35`, `12.5`, the `Type=Float` GQ FreeBayes writes),
-/// never a sign, an exponent, `nan` or `inf`.
+/// True for a genotype quality as the readers take it: a finite number of
+/// 0 or more in VCF Float syntax (`35`, `12.5`, `2.5e-05`, the `Type=Float`
+/// GQ FreeBayes writes and bcftools re-encodes), never a negative number,
+/// `nan`, `inf`, or a value with blanks around it.
 pub fn is_quality(s: &[u8]) -> bool {
-    match s.iter().position(|&c| c == b'.') {
-        Some(i) => is_digits(&s[..i]) && is_digits(&s[i + 1..]),
-        None => is_digits(s),
-    }
+    s.trim_ascii().len() == s.len() && number(s).is_some_and(|x| x.is_finite() && x >= 0.0)
 }
 
 /// Compares two qualities ([`is_quality`]) by the numbers they write.

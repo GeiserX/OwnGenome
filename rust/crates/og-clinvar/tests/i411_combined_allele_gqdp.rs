@@ -297,13 +297,39 @@ fn a_float_gq_is_never_read_as_zero() {
         judged(&rec, "##PGP_CALL_FLOOR=GQ=20,DP=8\n"),
         s(["38", "35.0", "no"])
     );
-    // A part with no GQ beside one with a fractional GQ: the header does
-    // not define GQ as a whole number, so the combined record has none.
+    // A part with no GQ beside one with a fractional GQ: the header defines
+    // GQ as a Float, which is read, so the part without one counts as 0.
+    // Good depth on both parts does not hide it, nor a weak 12.5 on the
+    // other part. (With GQ on neither part, it stays off, as above.)
     let rec = combined(
         "freebayes-one",
         &vcf(FREEBAYES, ("GT:GQ:DP", "0/1:35.0:40"), ("GT:DP", "0/1:38")),
     );
-    assert_eq!((rec[8].as_str(), rec[9].as_str()), ("GT:DP", "0/1:38"));
+    assert_eq!((rec[8].as_str(), rec[9].as_str()), ("GT:GQ:DP", "0/1:0:38"));
+    assert_eq!(judged(&rec, ""), s(["38", "0", "yes"]));
+    let rec = combined(
+        "freebayes-weak-one",
+        &vcf(FREEBAYES, ("GT:GQ:DP", "0/1:12.5:40"), ("GT:DP", "0/1:38")),
+    );
+    assert_eq!((rec[8].as_str(), rec[9].as_str()), ("GT:GQ:DP", "0/1:0:38"));
+    assert_eq!(
+        judged(&rec, "##PGP_CALL_FLOOR=GQ=20,DP=8\n"),
+        s(["38", "0", "yes"])
+    );
+    // bcftools may re-encode a small Float as 2.5e-05: still a GQ.
+    let rec = combined(
+        "freebayes-exp",
+        &vcf(
+            FREEBAYES,
+            ("GT:GQ:DP", "0/1:2.5e-05:40"),
+            ("GT:GQ:DP", "0/1:35.0:38"),
+        ),
+    );
+    assert_eq!(
+        (rec[8].as_str(), rec[9].as_str()),
+        ("GT:GQ:DP", "0/1:2.5e-05:38")
+    );
+    assert_eq!(judged(&rec, ""), s(["38", "2.5e-05", "yes"]));
     // A Description that mentions Type=Integer does not make GQ whole.
     let said = FREEBAYES.replace("\"Genotype Quality\"", "\"Previously Type=Integer\"");
     let rec = combined(
