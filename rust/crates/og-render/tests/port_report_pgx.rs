@@ -155,7 +155,7 @@ fn table_errors(text: &str) -> Vec<String> {
         if !allele_group(allele) {
             errs.push(format!("line {n}: allele {allele:?}"));
         }
-        if !matches!(kind, "drug" | "disease") {
+        if !matches!(kind, "drug" | "drug-limited" | "disease") {
             errs.push(format!("line {n}: kind {kind:?}"));
         }
         if assoc.trim().is_empty() {
@@ -251,7 +251,8 @@ fn the_hla_allele_table_passes_its_schema_and_each_planted_problem_is_caught() {
     ] {
         assert!(!table_errors(&bad).is_empty(), "not caught: {what}");
     }
-    // og summary collect reads the same rows, in order.
+    // og summary collect reads the same rows, in order; a `drug-limited`
+    // row only when T1K may have called it (not here).
     let work = scratch("table");
     let json = hla_summary(
         &work,
@@ -267,6 +268,7 @@ fn the_hla_allele_table_passes_its_schema_and_each_planted_problem_is_caught() {
         .lines()
         .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
         .skip(1)
+        .filter(|l| l.split('\t').nth(1) != Some("drug-limited"))
         .map(|l| l.split('\t').next().unwrap_or(""))
         .collect();
     assert_eq!(got, want);
