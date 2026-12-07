@@ -1,0 +1,1 @@
+- `og family check` now says, for a declared second-degree pair that measures third degree, that normal variation can place a true second-degree pair there and how to run the family step without the pair; it still stops the step.

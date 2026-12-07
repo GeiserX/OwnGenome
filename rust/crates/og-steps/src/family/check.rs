@@ -29,6 +29,26 @@ const MIN_SITES: i128 = 1000;
 /// where they are opposite homozygotes (IBS0) stays near 0.
 const PARENT_CHILD_MAX_IBS0: f64 = 0.01;
 
+/// The reason for a declared second-degree pair measured one bin below.
+/// What relatives inherit varies: a true grandparent and grandchild, half
+/// siblings, or an uncle and nephew can measure under 0.177 (Hill and Weir,
+/// Genet Res 2011, doi:10.1017/S0016672310000480), so the reason does not
+/// read it as a swap.
+fn second_degree_low(declared: &str) -> String {
+    let named = if declared == "second degree" {
+        declared.to_owned()
+    } else {
+        format!("{declared} (second degree)")
+    };
+    format!(
+        "declared {named}, but somalier measures third degree, one bin \
+         below. Normal variation in what relatives inherit can place a true second-degree pair \
+         there, so this need not be a swap: check the samplesheet and the pedigree. If both are \
+         right, run the family step without one of the two (take that person's row out of the \
+         pedigree)"
+    )
+}
+
 /// (verdict, reason) for one pair.
 fn verdict(
     declared: &str,
@@ -48,6 +68,9 @@ fn verdict(
     }
     let (want, got) = (degree(expected), degree(rel));
     if expected >= 0.177 {
+        if got != want && want == "second degree" && got == "third degree" {
+            return ("mismatch", second_degree_low(declared));
+        }
         if got != want {
             return (
                 "mismatch",
@@ -224,4 +247,56 @@ pub fn run(a: &Args) -> Result<()> {
         return Err(Die { lines, code: 1 }.into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::verdict;
+
+    #[test]
+    fn a_second_degree_pair_one_bin_low_says_it_may_be_normal_variation() {
+        let (v, why) = verdict("second degree", 0.25, 0.165, 0.002, 5000);
+        assert_eq!(v, "mismatch");
+        assert!(
+            why.starts_with(
+                "declared second degree, but somalier measures third degree, one bin below."
+            ),
+            "{why}"
+        );
+        let (_, why) = verdict("half siblings", 0.25, 0.17, 0.004, 5000);
+        assert!(
+            why.starts_with(
+                "declared half siblings (second degree), but somalier measures third degree"
+            ),
+            "{why}"
+        );
+        assert!(
+            why.contains(
+                "Normal variation in what relatives inherit can place a true \
+                 second-degree pair there"
+            ),
+            "{why}"
+        );
+        assert!(
+            why.contains("run the family step without one of the two"),
+            "{why}"
+        );
+    }
+
+    #[test]
+    fn other_degree_mismatches_keep_their_reason() {
+        let (v, why) = verdict("half siblings", 0.25, 0.02, 0.05, 5000);
+        assert_eq!(
+            (v, why.as_str()),
+            (
+                "mismatch",
+                "declared half siblings (second degree), but somalier measures unrelated"
+            )
+        );
+        let (v, why) = verdict("half siblings", 0.25, 0.5, 0.0, 5000);
+        assert_eq!(v, "mismatch");
+        assert!(!why.contains("Normal variation"), "{why}");
+        let (v, _) = verdict("second degree", 0.25, 0.24, 0.002, 5000);
+        assert_eq!(v, "ok");
+    }
 }
