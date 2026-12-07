@@ -1,0 +1,1 @@
+- Step 27 now marks a normal pypgx call for a gene PharmCAT could not call or called with unread positions as unconfirmed, because pypgx reads a missing position as reference.
