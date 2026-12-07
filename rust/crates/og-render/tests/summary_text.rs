@@ -405,6 +405,36 @@ fn cpsr_separates_confirmation_from_numeric_depth_failures() {
 }
 
 #[test]
+fn cpsr_names_the_failed_call_metric_apart_from_depth() {
+    use og_render::sections::{clinvar::D, cpsr};
+
+    let data = loads(
+        r#"{"call_floor_dp":10,"low_confidence":3,"weak_calls":1,"depth_unchecked":1,"plp":[
+            {"gene":"DEMOA","variant":"chr1:100 C>T","final":"Pathogenic","dp":40,"gq":5,
+             "low_confidence":true,"call_check":["GQ 5 < 30"]},
+            {"gene":"DEMOB","variant":"chr1:200 G>A","final":"Pathogenic","dp":6,
+             "low_confidence":true},
+            {"gene":"DEMOC","variant":"chr1:300 G>A","final":"Pathogenic","dp":null,
+             "low_confidence":true,"depth_checked":false}
+        ]}"#,
+    )
+    .unwrap();
+    let databases = loads("{}").unwrap();
+    let lines = cpsr::lines(&D::new(&data, "cpsr"), &D::new(&databases, "databases")).unwrap();
+    let text = lines.join("\n");
+    has(
+        &text,
+        &[
+            "P/LP rows below the depth floor (DP below 10): 1",
+            "P/LP rows with a weak genotype call (GQ, allele balance or a filter): 1",
+            "P/LP rows with no measured read depth (depth not checked): 1",
+            "DEMOA chr1:100 C>T: final Pathogenic; low-confidence call (GQ 5 < 30): check the reads",
+            "DEMOC chr1:300 G>A: final Pathogenic; no read depth measured: confirm the call",
+        ],
+    );
+}
+
+#[test]
 fn export_and_mosaic_sections_validate_with_the_same_summary_schema() {
     let sample = Sample::new("report-export-mosaic", "S");
     put_export(&sample);

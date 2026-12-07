@@ -1,7 +1,8 @@
 //! Step 17's cancer predisposition screen (CPSR): its classification
 //! breakdown, the two ClinVar releases, CPSR's own benign calls among the
 //! final P/LP rows, the rows where CPSR and ClinVar disagree, the rows below
-//! the depth floor, the calls needing confirmation and the cDNA read check.
+//! the depth floor, the weak or unmeasured calls, the calls needing
+//! confirmation and the cDNA read check.
 
 use crate::model::{Card, Colour, HtmlPart, Inline, Line, Malformed, Summary};
 use crate::notes::CPSR_NOTE;
@@ -75,22 +76,34 @@ pub fn lines(d: &D<'_>, dbs: &D<'_>) -> Result<Vec<String>, Malformed> {
     let plp = d.at("plp")?.items()?;
     let mut held = 0;
     let mut below = 0;
+    let mut weak = 0;
+    let mut unchecked = 0;
     let mut review = Vec::new();
     for x in &plp {
-        if x.flag("call_evidence")? {
+        let why = if x.flag("call_evidence")? {
             held += 1;
+            call_text(x)?
+        } else if let Some(why) = x.opt("call_check")? {
+            weak += 1;
+            let why: Vec<String> = why.items()?.iter().map(D::text).collect::<Result<_, _>>()?;
+            format!("low-confidence call ({}): check the reads", why.join("; "))
+        } else if x.has("depth_checked") && !x.flag("depth_checked")? {
+            unchecked += 1;
+            "no read depth measured: confirm the call".to_owned()
         } else if x.flag("low_confidence")? {
             below += 1;
+            call_text(x)?
         } else {
             continue;
-        }
-        review.push(format!("  {}; {}", row_text(x)?, call_text(x)?));
+        };
+        review.push(format!("  {}; {why}", row_text(x)?));
     }
     if held > 0 {
         out.push(format!("P/LP rows needing clinical confirmation: {held}"));
     }
-    if held == 0 || below > 0 {
-        let count = if held == 0 {
+    let named = held + weak + unchecked;
+    if named == 0 || below > 0 {
+        let count = if named == 0 {
             d.s("low_confidence")?
         } else {
             below.to_string()
@@ -98,6 +111,16 @@ pub fn lines(d: &D<'_>, dbs: &D<'_>) -> Result<Vec<String>, Malformed> {
         out.push(format!(
             "P/LP rows below the depth floor (DP below {}): {count}",
             d.s("call_floor_dp")?,
+        ));
+    }
+    if weak > 0 {
+        out.push(format!(
+            "P/LP rows with a weak genotype call (GQ, allele balance or a filter): {weak}"
+        ));
+    }
+    if unchecked > 0 {
+        out.push(format!(
+            "P/LP rows with no measured read depth (depth not checked): {unchecked}"
         ));
     }
     out.extend(review);

@@ -6,7 +6,7 @@ use super::acmg::ClinicalVcf;
 use super::clinvar::{
     CdnaKey, Floor, Hit, HitsVcf, VarKey, cdna_checks, check_word, not_in_table, opt_int, opt_s,
 };
-use super::text::{self, cell, digits, stripped};
+use super::text::{self, cell, digits, format_map, stripped};
 use indexmap::IndexMap;
 use og_bam::cdna::{cpsr_variant, norm_class};
 use pycompat::csv::DictRow;
@@ -68,6 +68,9 @@ pub struct Inputs {
     pub floor: Result<Floor, String>,
     /// Step 17's cDNA read check (full path).
     pub cdna: Option<String>,
+    /// The sample VCF CPSR read (full path), for the call's own GQ, DP,
+    /// allele depths and filters.
+    pub vcf: Option<String>,
 }
 
 impl Cpsr {
@@ -128,6 +131,7 @@ impl Cpsr {
             &cols,
             col,
             &unverified_alleles(hits, clinical),
+            &weak_alleles(hits, clinical),
             array,
         )?;
         Ok(Cpsr {
@@ -180,6 +184,22 @@ impl Cpsr {
             m.insert("own_class_column".into(), opt_s(c.own.as_deref()));
             m.insert("low_confidence".into(), Value::Int(low as i128));
             m.insert("call_floor_dp".into(), Value::Int(c.floor_dp));
+            let weak = c
+                .plp
+                .iter()
+                .filter(|x| field(x, "call_check").is_some())
+                .count();
+            if weak > 0 {
+                m.insert("weak_calls".into(), Value::Int(weak as i128));
+            }
+            let unchecked = c
+                .plp
+                .iter()
+                .filter(|x| field(x, "depth_checked") == Some(Value::Bool(false)))
+                .count();
+            if unchecked > 0 {
+                m.insert("depth_unchecked".into(), Value::Int(unchecked as i128));
+            }
             if c.cdna {
                 let flagged = c
                     .plp
@@ -233,6 +253,154 @@ fn unverified_alleles(
     out
 }
 
+/// An allele with the bases its REF and ALT share trimmed, first at the
+/// end and then at the start (keeping one base each), so an allele of a
+/// multi-allelic record meets CPSR's split and trimmed one.
+fn trimmed_key(chrom: &str, pos: i128, reference: &str, alt: &str) -> VarKey {
+    let (mut r, mut a, mut pos) = (reference.as_bytes(), alt.as_bytes(), pos);
+    while r.len() > 1 && a.len() > 1 && r.last() == a.last() {
+        r = &r[..r.len() - 1];
+        a = &a[..a.len() - 1];
+    }
+    while r.len() > 1 && a.len() > 1 && r[0] == a[0] {
+        r = &r[1..];
+        a = &a[1..];
+        pos += 1;
+    }
+    allele_key(
+        chrom,
+        pos,
+        &String::from_utf8_lossy(r),
+        &String::from_utf8_lossy(a),
+    )
+}
+
+/// The weak-call reasons step 06 and step 23 give an exact allele: a
+/// measured GQ or DP below step 06's floor, an allele balance or depth
+/// step 23's genotype check fails. Calls held as unverified are left to
+/// [`unverified_alleles`].
+fn weak_alleles(
+    hits: Option<&HitsVcf>,
+    clinical: Option<&ClinicalVcf>,
+) -> HashMap<VarKey, Vec<String>> {
+    let mut out: HashMap<VarKey, Vec<String>> = HashMap::new();
+    let mut add = |key: VarKey, why: Vec<String>| {
+        let have = out.entry(key).or_default();
+        for w in why {
+            if !have.contains(&w) {
+                have.push(w);
+            }
+        }
+    };
+    if let Some(high) = clinical.and_then(|file| file.high.as_ref().ok()) {
+        for ((chrom, pos, reference, alt), call) in high {
+            if call.weak && call.call_evidence().is_none() {
+                add(trimmed_key(chrom, *pos, reference, alt), call.why.clone());
+            }
+        }
+    }
+    if let Some((floor, rows)) = hits.and_then(|file| file.read.as_ref().ok()) {
+        for row in rows {
+            if let Ok(hit) = Hit::parse(row, *floor)
+                && hit.low_confidence
+                && hit.call_evidence.is_none()
+            {
+                let mut why = Vec::new();
+                if let Some(g) = hit.gq.filter(|g| *g < floor.gq) {
+                    why.push(format!("GQ {g} < {}", floor.gq));
+                }
+                if let Some(d) = hit.dp.filter(|d| *d < floor.dp) {
+                    why.push(format!("DP {d} < {}", floor.dp));
+                }
+                add(
+                    trimmed_key(&hit.chrom, hit.pos, &hit.reference, &hit.alt),
+                    why,
+                );
+            }
+        }
+    }
+    out
+}
+
+/// The sample's own call of one CPSR allele, from the VCF CPSR read.
+struct SampleCall {
+    gq: Option<i128>,
+    dp: Option<i128>,
+    why: Vec<String>,
+}
+
+/// One pass over the sample VCF for the wanted alleles: step 23's
+/// genotype check (GQ, DP, allele balance) on each, and a failed FILTER
+/// or FORMAT/FT, or a genotype without the allele.
+fn sample_calls(
+    path: &str,
+    wanted: &std::collections::HashSet<VarKey>,
+    floor: &super::acmg::ClinicalFloor,
+) -> Result<HashMap<VarKey, SampleCall>, String> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut at: BTreeMap<&str, BTreeSet<i128>> = BTreeMap::new();
+    for (chrom, pos, ..) in wanted {
+        at.entry(chrom.as_str()).or_default().insert(*pos);
+    }
+    let mut out = HashMap::new();
+    let read = text::each_line(path, |l| {
+        if l.starts_with('#') || out.len() == wanted.len() {
+            return;
+        }
+        let mut f = l.splitn(5, '\t');
+        let (Some(chrom), Some(pos), _, Some(reference)) = (f.next(), f.next(), f.next(), f.next())
+        else {
+            return;
+        };
+        let chrom = chrom.strip_prefix("chr").unwrap_or(chrom);
+        let Some(pos) = digits(Some(pos)) else {
+            return;
+        };
+        let span = pos..pos + reference.len().max(1) as i128;
+        if at.get(chrom).is_none_or(|p| p.range(span).next().is_none()) {
+            return;
+        }
+        let r: Vec<&str> = l.trim_end_matches(['\r', '\n']).split('\t').collect();
+        if r.len() < 5 {
+            return;
+        }
+        for (k, alt) in r[4].split(',').enumerate() {
+            let key = trimmed_key(chrom, pos, reference, alt);
+            if !wanted.contains(&key) || out.contains_key(&key) {
+                continue;
+            }
+            let (fmt, sample) = (
+                r.get(8).copied().unwrap_or(""),
+                r.get(9).copied().unwrap_or(""),
+            );
+            let (_, mut why, gq, dp, _) = super::acmg::call_check(fmt, sample, floor);
+            let filter = r.get(6).copied().unwrap_or(".");
+            if !matches!(filter, "PASS" | "." | "") {
+                why.push(format!("FILTER {filter}"));
+            }
+            let values = format_map(fmt, sample);
+            if let Some(ft) = values
+                .get("FT")
+                .filter(|v| !matches!(**v, "PASS" | "." | ""))
+            {
+                why.push(format!("FT {ft}"));
+            }
+            if let Some(gt) = values.get("GT")
+                && let Some(parsed) = og_vcf::Gt::parse(str::as_bytes(gt))
+                && !parsed.alleles.contains(&Some(k as u32 + 1))
+            {
+                why.push(format!("genotype {gt} does not carry this allele"));
+            }
+            out.insert(key, SampleCall { gq, dp, why });
+        }
+    });
+    read.map_err(|e| match e {
+        text::ReadError::Os(_) => e.unreadable(path),
+        text::ReadError::Other(n) => n,
+    })?;
+    Ok(out)
+}
+
 /// `cpsr_compare`.
 fn compare(
     i: &Inputs,
@@ -240,6 +408,7 @@ fn compare(
     cols: &[&str],
     col: &str,
     unverified: &HashMap<VarKey, &'static str>,
+    weak: &HashMap<VarKey, Vec<String>>,
     array: bool,
 ) -> Result<Compare, String> {
     let own = (cols.contains(&"CPSR_CLASSIFICATION") && col != "CPSR_CLASSIFICATION")
@@ -250,8 +419,7 @@ fn compare(
         None => None,
     };
     let has_clinvar_col = cols.contains(&"CLINVAR_CLASSIFICATION");
-    let (mut plp, mut disagree, mut own_benign) = (Vec::new(), Vec::new(), 0);
-    for r in rows {
+    let classes = |r: &DictRow| {
         let final_ = norm_class(cell(r, col));
         let mine = own.map(|o| norm_class(cell(r, o))).unwrap_or_default();
         let authority = stripped(r, "ASSERTION_AUTHORITY");
@@ -263,18 +431,93 @@ fn compare(
             ""
         };
         let clinvar = norm_class(Some(clinvar_raw));
-        let is = |c: &str| PLP.contains(&c);
-        if is(&final_) && matches!(mine.as_str(), "benign" | "likely benign") {
+        let is_plp = PLP.contains(&final_.as_str()) || PLP.contains(&mine.as_str());
+        let differ = classifications_disagree(&clinvar, &mine);
+        (
+            final_,
+            mine,
+            authority.to_owned(),
+            clinvar_raw.to_owned(),
+            clinvar,
+            is_plp,
+            differ,
+        )
+    };
+    // The sample's own call of every listed allele: CPSR's table gives
+    // only its depth, which says nothing of the genotype's quality.
+    let sample: Option<Result<HashMap<VarKey, SampleCall>, String>> = match &i.vcf {
+        Some(path) if !array => {
+            let mut wanted = std::collections::HashSet::new();
+            for r in rows {
+                let (.., is_plp, differ) = classes(r);
+                if (is_plp || differ)
+                    && let Ok(Some(h)) = cpsr_variant(cell(r, "VAR_ID"), cell(r, "GENOMIC_CHANGE"))
+                {
+                    wanted.insert(trimmed_key(
+                        &h.chrom,
+                        i128::from(h.pos),
+                        &h.reference,
+                        &h.alt,
+                    ));
+                }
+            }
+            let check = super::acmg::ClinicalFloor {
+                call: floor,
+                ..Default::default()
+            };
+            (!wanted.is_empty()).then(|| sample_calls(path, &wanted, &check))
+        }
+        _ => None,
+    };
+    let (mut plp, mut disagree, mut own_benign) = (Vec::new(), Vec::new(), 0);
+    for r in rows {
+        let (final_, mine, authority, clinvar_raw, clinvar, is_plp, differ) = classes(r);
+        let (authority, clinvar_raw) = (authority.as_str(), clinvar_raw.as_str());
+        if PLP.contains(&final_.as_str()) && matches!(mine.as_str(), "benign" | "likely benign") {
             own_benign += 1;
         }
-        let is_plp = is(&final_) || is(&mine);
-        let differ = classifications_disagree(&clinvar, &mine);
         if !(is_plp || differ) {
             continue;
         }
         let v = cpsr_variant(cell(r, "VAR_ID"), cell(r, "GENOMIC_CHANGE"))
             .map_err(|e| format!("ValueError: {e}"))?;
         let dp = digits(Some(stripped(r, "DP_CONTROL")));
+        let trimmed = v
+            .as_ref()
+            .map(|h| trimmed_key(&h.chrom, i128::from(h.pos), &h.reference, &h.alt));
+        // Weak-call reasons: step 06's and step 23's verdict on the
+        // allele, then the sample VCF's own call of it.
+        let mut why: Vec<String> = trimmed
+            .as_ref()
+            .and_then(|k| weak.get(k))
+            .cloned()
+            .unwrap_or_default();
+        let mut gq = None;
+        let mut call_dp = None;
+        match (&sample, &trimmed) {
+            (Some(Ok(calls)), Some(k)) => match calls.get(k) {
+                Some(call) => {
+                    gq = call.gq;
+                    call_dp = call.dp;
+                    for w in &call.why {
+                        if !why.contains(w) {
+                            why.push(w.clone());
+                        }
+                    }
+                }
+                None => why.push("call not found in the sample VCF".to_owned()),
+            },
+            (Some(Err(_)), _) => why.push("sample VCF unreadable: call not checked".to_owned()),
+            _ => {}
+        }
+        let depth_checked = dp.is_some() || call_dp.is_some();
+        // A weak call keeps CPSR's own low depth among its reasons.
+        if let Some(d) = dp.filter(|d| !why.is_empty() && *d < floor.dp) {
+            let low = format!("DP {d} < {}", floor.dp);
+            if !why.contains(&low) {
+                why.insert(0, low);
+            }
+        }
         let call_evidence = if array {
             Some(og_clinvar::ARRAY_REVIEW)
         } else {
@@ -328,12 +571,31 @@ fn compare(
             opt_s(Some(stripped(r, "ACMG_CODE")).filter(|a| !a.is_empty())),
         );
         x.insert("dp".into(), opt_int(dp));
+        if gq.is_some() {
+            x.insert("gq".into(), opt_int(gq));
+        }
+        let weak_call = call_evidence.is_none() && !why.is_empty();
+        let unchecked = call_evidence.is_none() && !depth_checked;
         x.insert(
             "low_confidence".into(),
-            Value::Bool(call_evidence.is_some() || dp.is_some_and(|d| d < floor.dp)),
+            Value::Bool(
+                call_evidence.is_some()
+                    || dp.is_some_and(|d| d < floor.dp)
+                    || weak_call
+                    || unchecked,
+            ),
         );
         if let Some(reason) = call_evidence {
             x.insert("call_evidence".into(), Value::Str(reason.to_owned()));
+        }
+        if weak_call {
+            x.insert(
+                "call_check".into(),
+                Value::Array(why.into_iter().map(Value::Str).collect()),
+            );
+        }
+        if unchecked {
+            x.insert("depth_checked".into(), Value::Bool(false));
         }
         if let Some(t) = &cdna
             && is_plp

@@ -1,0 +1,1 @@
+- CPSR's P/LP rows are no longer judged on read depth alone. The reports read the sample's own call of each allele for genotype quality, allele balance and filters, and take step 6's and step 23's verdicts on it. A row with a weak call, or with no measured depth, is now a call for review that names the failed check, not a "Cancer predisposition" finding to act on.

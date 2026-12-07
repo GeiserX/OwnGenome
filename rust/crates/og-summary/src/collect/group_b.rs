@@ -681,8 +681,8 @@ fn read_rest(
             Some(h) => h.read.as_ref().map(|(f, _)| *f).map_err(Clone::clone),
         };
         let primary_vcf = find(&[format!("vcf/{s}.vcf.gz"), format!("vcf/{s}.vcf")]);
-        let array = match primary_vcf {
-            Some((path, _)) => has_array_header(&path),
+        let array = match &primary_vcf {
+            Some((path, _)) => has_array_header(path),
             None => cpsr_hits.is_some_and(|h| has_array_header(&h.path)),
         };
         Cpsr::read_with_call_evidence(
@@ -692,6 +692,7 @@ fn read_rest(
                 tsv: tsv.as_ref().map(|(p, _)| p.clone()),
                 floor,
                 cdna: one(format!("cpsr/{s}_cpsr_cdna_check.tsv")).map(|(p, _)| p),
+                vcf: primary_vcf.map(|(p, _)| p),
             },
             cpsr_hits,
             clinical,

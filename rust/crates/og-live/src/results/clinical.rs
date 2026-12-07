@@ -664,7 +664,7 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
         &if let Some(reason) = held {
             s(reason)
         } else if low_confidence {
-            s("low confidence")
+            s(&cpsr_call_text(row))
         } else {
             Value::Null
         },
@@ -675,6 +675,21 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
     }
     finding.close_with_act = true;
     finding
+}
+
+/// The metric a low-confidence CPSR call failed, when the summary names
+/// it: the sample call's GQ, allele balance or filter, or no measured depth.
+fn cpsr_call_text(row: &Value) -> String {
+    if let Some(Value::Array(why)) = get(row, "call_check") {
+        let why: Vec<&str> = why.iter().map(str_val).filter(|w| !w.is_empty()).collect();
+        if !why.is_empty() {
+            return format!("low confidence: {}", why.join("; "));
+        }
+    }
+    if matches!(get(row, "depth_checked"), Some(Value::Bool(false))) {
+        return "low confidence: no read depth measured".to_owned();
+    }
+    "low confidence".to_owned()
 }
 
 fn definitive_carrier_assessment(meaning: &str) -> bool {
@@ -1152,6 +1167,35 @@ mod tests {
     }
 
     #[test]
+    fn a_weak_or_unmeasured_cpsr_call_is_review_with_the_failed_metric() {
+        let summary = parse(
+            r#""cpsr":{"state":"ok","data":{"plp":[
+              {"gene":"BRCA1","variant":"17:100 C>T","final":"Pathogenic","authority":"ClinVar",
+               "clinvar":"Pathogenic","cpsr":"Pathogenic","genotype":"heterozygous","inheritance":"AD",
+               "dp":40,"gq":5,"low_confidence":true,"call_check":["GQ 5 < 30"]},
+              {"gene":"BRCA2","variant":"13:100 G>A","final":"Pathogenic","authority":"ClinVar",
+               "clinvar":"Pathogenic","cpsr":"Pathogenic","genotype":"heterozygous","inheritance":"AD",
+               "dp":null,"low_confidence":true,"depth_checked":false}
+            ]}}"#,
+        );
+        let mut found = Vec::new();
+        clinical_findings(&summary, &mut found);
+        assert_eq!(found.len(), 2);
+        for (finding, call) in found.iter().zip([
+            "Call: low confidence: GQ 5 < 30",
+            "Call: low confidence: no read depth measured",
+        ]) {
+            assert_eq!(finding.level, Level::Review, "{}", finding.title);
+            assert!(finding.title.starts_with("CPSR call for review"));
+            assert!(
+                evidence_of(finding).contains(&call.to_owned()),
+                "{:?}",
+                evidence_of(finding)
+            );
+        }
+    }
+
+    #[test]
     fn held_clinical_cpsr_conflict_keeps_evidence_after_merging() {
         let summary = parse(
             r#""cpsr":{"state":"ok","data":{"plp":[{
@@ -1300,7 +1344,9 @@ mod tests {
         std::fs::write(
             sample.join("vcf/S.vcf"),
             format!(
-                "{source}{header}{site}\t.\tGT:AD\t0/1:18,17\n{high_only}\t.\tGT:AD\t0/1:18,17\n"
+                "{source}{header}{site}\t.\tGT:AD\t0/1:18,17\n\
+                 chr17\t43000001\t.\tG\tC\t.\tPASS\t.\tGT:GQ:DP:AD\t0/1:50:35:18,17\n\
+                 {high_only}\t.\tGT:AD\t0/1:18,17\n"
             ),
         )
         .unwrap();

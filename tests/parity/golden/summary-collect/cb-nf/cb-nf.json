@@ -542,14 +542,16 @@
       "authority": null,
       "acmg_codes": null,
       "dp": null,
-      "low_confidence": false
+      "low_confidence": true,
+      "depth_checked": false
      }
     ],
     "disagreements": [],
     "final_plp_own_benign": 1,
     "own_class_column": "CPSR_CLASSIFICATION",
-    "low_confidence": 0,
-    "call_floor_dp": 8
+    "low_confidence": 1,
+    "call_floor_dp": 8,
+    "depth_unchecked": 1
    }
   },
   "clinical": {

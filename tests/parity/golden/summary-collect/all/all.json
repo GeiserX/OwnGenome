@@ -15502,6 +15502,10 @@
       "acmg_codes": "PVS1",
       "dp": 6,
       "low_confidence": true,
+      "call_check": [
+       "DP 6 < 8",
+       "call not found in the sample VCF"
+      ],
       "cdna": {
        "check": "flagged",
        "note": "splice",
@@ -15521,7 +15525,10 @@
       "authority": "CPSR",
       "acmg_codes": null,
       "dp": 40,
-      "low_confidence": false,
+      "low_confidence": true,
+      "call_check": [
+       "call not found in the sample VCF"
+      ],
       "cdna": {
        "check": "not_checked",
        "note": "not in the read-check table",
@@ -15540,7 +15547,11 @@
       "authority": null,
       "acmg_codes": null,
       "dp": null,
-      "low_confidence": false,
+      "low_confidence": true,
+      "call_check": [
+       "call not found in the sample VCF"
+      ],
+      "depth_checked": false,
       "cdna": {
        "check": "not_checked",
        "note": "not in the read-check table",
@@ -15559,7 +15570,10 @@
       "authority": null,
       "acmg_codes": null,
       "dp": 30,
-      "low_confidence": false,
+      "low_confidence": true,
+      "call_check": [
+       "call not found in the sample VCF"
+      ],
       "cdna": {
        "check": "not_checked",
        "note": "not in the read-check table",
@@ -15581,6 +15595,10 @@
       "acmg_codes": "PVS1",
       "dp": 6,
       "low_confidence": true,
+      "call_check": [
+       "DP 6 < 8",
+       "call not found in the sample VCF"
+      ],
       "cdna": {
        "check": "flagged",
        "note": "splice",
@@ -15600,7 +15618,11 @@
       "authority": null,
       "acmg_codes": null,
       "dp": null,
-      "low_confidence": false,
+      "low_confidence": true,
+      "call_check": [
+       "call not found in the sample VCF"
+      ],
+      "depth_checked": false,
       "cdna": {
        "check": "not_checked",
        "note": "not in the read-check table",
@@ -15613,8 +15635,10 @@
     ],
     "final_plp_own_benign": 1,
     "own_class_column": "CPSR_CLASSIFICATION",
-    "low_confidence": 1,
+    "low_confidence": 4,
     "call_floor_dp": 8,
+    "weak_calls": 4,
+    "depth_unchecked": 1,
     "cdna_flagged": 1
    }
   },

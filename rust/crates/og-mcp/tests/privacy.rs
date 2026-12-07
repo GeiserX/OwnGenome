@@ -346,6 +346,9 @@ fn a_closed_act_result_leaves_no_trace() {
     let apc = &mut with_cpsr["sections"]["cpsr"]["data"]["plp"][0];
     apc["final"] = json!("Pathogenic");
     apc["clinvar"] = json!("Pathogenic");
+    // A confident call: the fixture's sample VCF does not hold this allele.
+    apc["low_confidence"] = json!(false);
+    apc.as_object_mut().unwrap().remove("call_check");
     let b = genome("act-b", &with_cpsr, SHOWN);
     assert_eq!(
         answers(&server(&a, &sensitive)),

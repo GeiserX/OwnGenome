@@ -2390,3 +2390,104 @@ fn secondary_findings_opt_out_keeps_pgx_and_filters_result_counts() {
     assert!(!json.contains("MYH7"));
     assert!(!json.contains("ACMG SF"));
 }
+
+const CPSR_BRCA1: &str = concat!(
+    "VAR_ID\tSYMBOL\tCLINVAR_CLASSIFICATION\tCPSR_CLASSIFICATION\tASSERTION_AUTHORITY\tCLASSIFICATION\tGENOTYPE\tDP_CONTROL\n",
+    "17_43045700_C_T\tBRCA1\tPathogenic\tPathogenic\tClinVar\tPathogenic\theterozygous\t40\n",
+);
+
+#[test]
+fn cpsr_carries_step06_low_genotype_quality_of_the_same_allele() {
+    let d = Sample::new("cpsr-step06-gq", "S");
+    d.gzip("cpsr/S.cpsr.grch38.classification.tsv.gz", CPSR_BRCA1);
+    let vcf = VCF.replacen("#CHROM", "##PGP_CALL_FLOOR=GQ=30,DP=10\n#CHROM", 1);
+    d.put(
+        CLINVAR,
+        format!(
+            "{vcf}chr17\t43045700\t.\tC\tT\t50\tPASS\tGENEINFO=BRCA1:672;CLNSIG=Pathogenic;CLNREVSTAT=reviewed_by_expert_panel\tGT:GQ:DP\t0/1:5:40\n"
+        ),
+    );
+    let summary = d.collect();
+    let cpsr = data(&summary, "cpsr");
+    expect(cpsr, "plp.0.low_confidence", "true");
+    expect(cpsr, "plp.0.call_check", r#"["GQ 5 < 30"]"#);
+    expect(cpsr, "low_confidence", "1");
+    expect(cpsr, "weak_calls", "1");
+}
+
+#[test]
+fn cpsr_reads_the_sample_call_for_gq_allele_balance_and_filters() {
+    let d = Sample::new("cpsr-sample-call", "S");
+    d.gzip(
+        "cpsr/S.cpsr.grch38.classification.tsv.gz",
+        concat!(
+            "VAR_ID\tSYMBOL\tCLASSIFICATION\tGENOTYPE\tDP_CONTROL\n",
+            "17_43045700_C_T\tBRCA1\tPathogenic\theterozygous\t40\n",
+            "13_32340300_G_A\tBRCA2\tPathogenic\theterozygous\t40\n",
+            "2_47800000_A_G\tMSH2\tLikely_Pathogenic\theterozygous\t40\n",
+            "3_37000000_C_CA\tMLH1\tPathogenic\theterozygous\t40\n",
+            "5_112800000_T_C\tAPC\tPathogenic\theterozygous\t40\n",
+        ),
+    );
+    d.gzip(
+        "vcf/S.vcf.gz",
+        &format!(
+            "{}{}",
+            VCF.replacen(
+                "#CHROM",
+                "##FORMAT=<ID=FT,Number=1,Type=String,Description=\"x\">\n#CHROM",
+                1
+            ),
+            concat!(
+                "chr2\t47800000\t.\tA\tG\t50\tPASS\t.\tGT:GQ:DP:AD:FT\t0/1:50:40:20,20:LowQual\n",
+                "chr3\t37000000\t.\tCA\tC,CAA\t50\tPASS\t.\tGT:GQ:DP:AD\t1/2:50:40:0,20,20\n",
+                "chr13\t32340300\t.\tG\tA\t50\tRefCall\t.\tGT:GQ:DP:AD\t0/0:50:40:38,2\n",
+                "chr17\t43045700\t.\tC\tT\t50\tPASS\t.\tGT:GQ:DP:AD\t0/1:50:40:36,4\n",
+            ),
+        ),
+    );
+    let summary = d.collect();
+    let cpsr = data(&summary, "cpsr");
+    let plp = array(cpsr, "plp");
+    let call = |gene: &str| row(cpsr, "plp", "gene", gene);
+    assert_eq!(plp.len(), 5);
+    expect(
+        call("BRCA1"),
+        "call_check",
+        r#"["alt reads 0.10 of the depth on a heterozygote"]"#,
+    );
+    expect(call("BRCA1"), "gq", "50");
+    expect(
+        call("BRCA2"),
+        "call_check",
+        r#"["FILTER RefCall", "genotype 0/0 does not carry this allele"]"#,
+    );
+    expect(call("MSH2"), "call_check", r#"["FT LowQual"]"#);
+    expect(
+        call("APC"),
+        "call_check",
+        r#"["call not found in the sample VCF"]"#,
+    );
+    // The second ALT of a multi-allelic record, trimmed as CPSR splits it.
+    expect(call("MLH1"), "low_confidence", "false");
+    expect(cpsr, "low_confidence", "4");
+}
+
+#[test]
+fn cpsr_missing_depth_is_not_checked_rather_than_passing() {
+    let d = Sample::new("cpsr-no-depth", "S");
+    d.gzip(
+        "cpsr/S.cpsr.grch38.classification.tsv.gz",
+        concat!(
+            "VAR_ID\tSYMBOL\tCLASSIFICATION\tGENOTYPE\tDP_CONTROL\n",
+            "17_43045700_C_T\tBRCA1\tPathogenic\theterozygous\t-1\n",
+            "13_32340300_G_A\tBRCA2\tPathogenic\theterozygous\t40\n",
+        ),
+    );
+    let summary = d.collect();
+    let cpsr = data(&summary, "cpsr");
+    expect(row(cpsr, "plp", "gene", "BRCA1"), "low_confidence", "true");
+    expect(row(cpsr, "plp", "gene", "BRCA1"), "depth_checked", "false");
+    expect(row(cpsr, "plp", "gene", "BRCA2"), "low_confidence", "false");
+    expect(cpsr, "depth_unchecked", "1");
+}
