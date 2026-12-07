@@ -323,6 +323,47 @@ fn an_lmna_variant_without_cardiac_case_evidence_stays_at_review() {
 }
 
 #[test]
+fn an_lmna_variant_that_changes_no_amino_acid_is_not_held_by_the_missense_footnote() {
+    // Footnote e is about missense variants. A ClinVar P/LP synonymous or
+    // splice-region LMNA allele (such as c.768G>A, p.Val256=, which alters
+    // cardiac splicing) counts under the plain LMNA rule.
+    for cons in [
+        "synonymous_variant",
+        "splice_region_variant&synonymous_variant",
+        "splice_region_variant&intron_variant",
+    ] {
+        let rec = record(LMNA, cons, "LOW", "LMNA", "0.0001", OK);
+        let v = tier(vec![hit(LMNA, "LMNA")], Some(&[rec]));
+        let rep = of(&v, "clinvar_hits", "LMNA");
+        assert_eq!(rep.len(), 1, "{cons}: {v:?}");
+        assert!(!rep[0].contains_key("rule_condition"), "{cons}");
+        assert!(of(&v, "not_reported", "LMNA").is_empty(), "{cons}");
+    }
+    // A consequence that may change the protein keeps the condition.
+    for (cons, impact) in [
+        ("missense_variant&splice_region_variant", "MODERATE"),
+        ("inframe_deletion", "MODERATE"),
+        ("coding_sequence_variant", "MODIFIER"),
+    ] {
+        let rec = record(LMNA, cons, impact, "LMNA", "0.0001", OK);
+        let v = tier(vec![hit(LMNA, "LMNA")], Some(&[rec]));
+        assert!(of(&v, "clinvar_hits", "LMNA").is_empty(), "{cons}: {v:?}");
+        let review = of(&v, "not_reported", "LMNA");
+        assert!(
+            s(review[0], "rule_condition").contains("footnote e"),
+            "{cons}"
+        );
+    }
+    // So does a hit whose consequence is not known here.
+    for clinical in [None, Some(&[][..])] {
+        let v = tier(vec![hit(LMNA, "LMNA")], clinical);
+        assert!(of(&v, "clinvar_hits", "LMNA").is_empty(), "{v:?}");
+        let review = of(&v, "not_reported", "LMNA");
+        assert!(s(review[0], "rule_condition").contains("footnote e"));
+    }
+}
+
+#[test]
 fn tgfbr2_counts_a_truncating_call_with_a_mark() {
     let v = tier(Vec::new(), Some(&[stop(TGFBR2, "TGFBR2")]));
     let rep = of(&v, "high_impact", "TGFBR2");
