@@ -68,11 +68,7 @@ pub fn check_build(fasta: &Indexed, p: &panels::Panels) -> Result<(), String> {
 /// The `assets/` folder of the checkout the binary sits in, as `og summary
 /// collect` finds it.
 fn default_assets() -> PathBuf {
-    let exe = std::env::current_exe().unwrap_or_default();
-    exe.ancestors()
-        .skip(1)
-        .map(|d| d.join("assets"))
-        .find(|p| p.join("ownhealth/genome-facts.v1.json").is_file())
+    og_io::assets::beside_exe("ownhealth/genome-facts.v1.json")
         .unwrap_or_else(|| PathBuf::from("assets"))
 }
 
