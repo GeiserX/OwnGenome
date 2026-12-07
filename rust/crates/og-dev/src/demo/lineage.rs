@@ -164,8 +164,7 @@ pub fn prs(ctx: &Ctx, rng: &mut Rng) -> Result<(), String> {
         ),
     )?;
     std::fs::create_dir_all(ctx.path("ancestry")).map_err(|e| e.to_string())?;
-    let panel =
-        versions_env(&ctx.repo, "PGSC_PANEL").unwrap_or_else(|_| "pgsc_1000G_v1".to_owned());
+    let panel = versions_env(&ctx.repo, "PGSC_PANEL")?;
     let results = work.join("results");
     let ancestry = ctx.path(&format!("ancestry/{sample}_ancestry.tsv"));
     let out = ctx.path(&format!("prs/{sample}_prs_summary.tsv"));

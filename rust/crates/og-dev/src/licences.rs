@@ -16,8 +16,9 @@
 //! missing as whole words from the file's opening `#` lines, read as one line
 //! so a phrase may wrap; and a third-party row (a source that does not start
 //! with "OwnGenome") without an entry for its full path in `NOTICE`.
-//! Lint runs it on every push and pull request. The rest of this page is
-//! about `notices`.
+//! A path git lists that is not UTF-8 also fails, naming it: it could match
+//! no row under its real name. Lint runs it on every push and pull request.
+//! The rest of this page is about `notices`.
 //!
 //! The og binaries link about seventy crates statically, and all four also
 //! link htslib and htscodecs (C, built by `hts-sys`). Their licences
@@ -922,39 +923,6 @@ pub fn audit(
     problems
 }
 
-/// The files of the tree at `root` that git tracks or would add: tracked
-/// ones, and untracked ones that .gitignore does not exclude, so a file
-/// not yet added is checked too.
-pub fn tree_files(root: &Path) -> Result<Vec<String>, String> {
-    let run = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args([
-            "ls-files",
-            "-z",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-        ])
-        .output()
-        .map_err(|e| format!("git did not start: {e}"))?;
-    if !run.status.success() {
-        return Err(format!(
-            "git ls-files in {} failed: {}",
-            root.display(),
-            String::from_utf8_lossy(&run.stderr).trim()
-        ));
-    }
-    let mut files: Vec<String> = String::from_utf8_lossy(&run.stdout)
-        .split('\0')
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .collect();
-    files.sort();
-    files.dedup();
-    Ok(files)
-}
-
 /// `og dev licences check` on the tree at `root`: Ok(summary) or every
 /// problem.
 pub fn check(root: &Path) -> Result<String, Vec<String>> {
@@ -964,7 +932,7 @@ pub fn check(root: &Path) -> Result<String, Vec<String>> {
     let rows = parse_register(&text)?;
     let notice = std::fs::read_to_string(root.join(NOTICE))
         .map_err(|e| vec![format!("cannot read {NOTICE}: {e}")])?;
-    let files = tree_files(root).map_err(|e| vec![e])?;
+    let files = crate::git_files::listed(root).map_err(|e| vec![e])?;
     let read = |f: &str| -> Result<String, String> {
         std::fs::read(root.join(f))
             .map(|b| String::from_utf8_lossy(&b).into_owned())
@@ -1353,7 +1321,8 @@ assets/stub/\tOwnGenome, synthetic\t-\tGPL-3.0-or-later\t-\n";
         let e = check(&root).expect_err("a path that is not UTF-8 must stop the check");
         let _ = std::fs::remove_dir_all(&root);
         assert!(
-            e.iter().any(|p| p.contains("not UTF-8") && p.contains("rename it")),
+            e.iter()
+                .any(|p| p.contains("not UTF-8") && p.contains("rename it")),
             "{e:?}"
         );
     }

@@ -29,8 +29,9 @@
 //! - `og dev fixture` ([`fixture`]): writers of test fixtures (the
 //!   compound-het reads, a trimmed PharmCAT report).
 //! - `og dev evidence` ([`evidence`]): the measurements of the public
-//!   evidence workflow on GIAB's HG002, and its Y placement
-//!   benchmark on published 1000 Genomes men.
+//!   evidence workflow on GIAB's HG002 and its accuracy gate, its Y
+//!   placement benchmark on published 1000 Genomes men, and its LPA
+//!   benchmark.
 //! - `og dev renovate-check LOG` ([`renovate`]): what a Renovate dry run
 //!   found, against every pin in the repository.
 //! - `og dev install-manifest` ([`install_manifest`]): what an install
@@ -38,11 +39,21 @@
 //!   slice of `scripts/setup.sh` must pass (`tests/setup/ab.sh`).
 //! - `og dev build cn-intervals|callability|sv-rule-regions` ([`build`]):
 //!   rebuild a committed asset table from its pinned downloads.
-//! - Not ported yet, each says so and exits 2: `og dev demo-sample`
-//!   ([`demo`]), `og dev demo-events` ([`demo_events`]), `og dev params-doc`
-//!   ([`params_doc`]), `og dev everything-check` ([`everything`]), `og dev licences`
-//!   ([`licences`]), `og dev docs-check` ([`docs_checks`]) and
-//!   `og dev steps-check` ([`steps_check`]).
+//! - `og dev demo-sample` ([`demo`]): DEMO-001, the made-up sample of the
+//!   docs pictures and the live-site demo, and `check` of a written one.
+//! - `og dev demo-events` ([`demo_events`]): the public demo's made-up
+//!   Nextflow weblog, from `assets/steps.tsv`.
+//! - `og dev params-doc` ([`params_doc`]): `docs/parameters.md` lists every
+//!   parameter of `nextflow_schema.json`, and nothing else.
+//! - `og dev everything-check` ([`everything`]): `assets/everything.tsv`
+//!   against every tool, switch, installer and optional image.
+//! - `og dev licences notices|check` ([`licences`]): the notices of the
+//!   third-party code in the og binary, and the register of the data files
+//!   the repository ships.
+//! - `og dev docs-check` ([`docs_checks`]): the checks that keep the docs
+//!   true to the code.
+//! - `og dev steps-check` ([`steps_check`]): `assets/steps.tsv` against the
+//!   code that runs the steps.
 //! - `og dev stub-http` ([`stub_http`]): a local HTTP server with scripted
 //!   answers for the shell download tests.
 //! - `og dev site-check SITE [ZENSICAL_TOML]` ([`site_check`]): the built
@@ -64,6 +75,7 @@ pub mod docs_checks;
 pub mod everything;
 pub mod evidence;
 pub mod fixture;
+mod git_files;
 pub mod helpers;
 pub mod images;
 pub mod install_manifest;
@@ -93,7 +105,7 @@ mod zip;
 
 use std::io::Write;
 
-const USAGE: &str = "usage: og dev parity-compare KIND ORACLE NEW\n       og dev parity-compare --self-test\n       og dev contract --static [--repo DIR] [--contract FILE]\n       og dev contract --outputs DIR --leg bash|nextflow --sample S [--observe]\n       og dev schema SCHEMA.json DOC.json\n       og dev report-only [--repo DIR]\n       og dev fixture comphet|trim-pharmcat [args]\n       og dev evidence clashes|hg002-gvcf|y-bench [args]\n       og dev renovate-check LOG [--pins FILE] [--repo DIR]\n       og dev helpers --list|--static|--images|--orad-calls [--root DIR]\n       og dev helpers --orad --help-file FILE [--orad-version V] [--root DIR]\n       og dev install-manifest DIR [--exclude PATH]...\n       og dev install-manifest --compare A.tsv B.tsv [--allow ALLOW.tsv]\n       og dev install-manifest --control B.tsv [--allow ALLOW.tsv] [--not-in SEED.tsv]\n       og dev install-manifest --flip DIR PATH\n       og dev install-manifest --compare-logs A.log B.log\n       og dev build cn-intervals|callability|sv-rule-regions|roh-af|acmg-lof [args]\n       og dev scan personal-data|images [args]\n       og dev versions check-run|expand|coupled [args]\n       og dev links [--list|--since REF] [ROOT]\n       og dev links --self-test\n       og dev pgs trait|label-match|metric-match [args]\n\n       og dev pharmcat diplotypes REPORT [--called|--called-lines]\n       og dev nf-trace requests|attempts TRACE [options]\n       og dev smoke mini-ref|long-reads|eh-catalog|csv-cell|check [args]\n       og dev demo-sample [args]\n       og dev demo-events [args]\n       og dev params-doc [args]\n       og dev python-gate [--root DIR] [--allow FILE] [--list]\n       og dev everything-check [args]\n       og dev licences [args]\n       og dev docs-check [args]\n       og dev stub-http [args]\n       og dev steps-check [args]\n       og dev site-check [--skip-dir DIR]... SITE_DIR [ZENSICAL_TOML]\n       og dev traits-sources [--table T] [--fasta F [--min-fasta-rows N]] [--online]\n       og dev pictures take|live|check|same-sample [args]";
+const USAGE: &str = "usage: og dev parity-compare KIND ORACLE NEW\n       og dev parity-compare --self-test\n       og dev contract --static [--repo DIR] [--contract FILE]\n       og dev contract --outputs DIR --leg bash|nextflow --sample S [--observe]\n       og dev schema SCHEMA.json DOC.json\n       og dev report-only [--repo DIR]\n       og dev fixture comphet|trim-pharmcat|check-pharmcat [args]\n       og dev fixture add-sites|ancient-panel|append-n|base-count [args]\n       og dev fixture consumer-expected|consumer-roundtrip|contains|contig-cut [args]\n       og dev fixture csv-count|cut-haplotype|hba-tiles|hla-spike|mito-sam [args]\n       og dev fixture mocha-vcf|mt-roundtrip|parity-clinvar|parity-consumer [args]\n       og dev fixture parity-ibd|parity-vep-500k|plant-snv|prs-sites|rfc1 [args]\n       og dev fixture segments-check|sex-loss-woman|sites-fasta|sites-vcf [args]\n       og dev fixture str-extra|tas2r38|truth-genotypes|vep-af|viral-spike [args]\n       og dev fixture x-ref-sites|y-seed|ystr-cut|ystr-periodic|ystr-readcount [args]\n       og dev evidence clashes|hg002-gvcf|y-bench|lpa-truth|lpa-bench [args]\n       og dev evidence accuracy|accuracy-measure|accuracy-controls [args]\n       og dev renovate-check LOG [--pins FILE] [--repo DIR]\n       og dev helpers --list|--static|--images|--orad-calls [--root DIR]\n       og dev helpers --orad --help-file FILE [--orad-version V] [--root DIR]\n       og dev install-manifest DIR [--exclude PATH]...\n       og dev install-manifest --compare A.tsv B.tsv [--allow ALLOW.tsv]\n       og dev install-manifest --control B.tsv [--allow ALLOW.tsv] [--not-in SEED.tsv]\n       og dev install-manifest --flip DIR PATH\n       og dev install-manifest --compare-logs A.log B.log\n       og dev build cn-intervals|callability|sv-rule-regions|roh-af|acmg-lof [args]\n       og dev scan personal-data|images [args]\n       og dev versions check-run|expand|coupled [args]\n       og dev links [--list|--since REF] [ROOT]\n       og dev links --self-test\n       og dev pgs trait|label-match|metric-match|licence [args]\n\n       og dev pharmcat diplotypes REPORT [--called|--called-lines]\n       og dev nf-trace requests|attempts TRACE [options]\n       og dev smoke mini-ref|long-reads|eh-catalog|csv-cell|check [args]\n       og dev demo-sample [args]\n       og dev demo-sample check [args]\n       og dev demo-events [args]\n       og dev params-doc [args]\n       og dev python-gate [--root DIR] [--allow FILE] [--list]\n       og dev everything-check [args]\n       og dev licences notices|check [args]\n       og dev docs-check [args]\n       og dev stub-http [args]\n       og dev steps-check [args]\n       og dev site-check [--skip-dir DIR]... SITE_DIR [ZENSICAL_TOML]\n       og dev traits-sources [--table T] [--fasta F [--min-fasta-rows N]] [--online]\n       og dev pictures take|live|check|same-sample [args]";
 
 /// Python's `str(OSError)`: `[Errno 2] No such file or directory: 'path'`.
 pub(crate) fn py_os_error(e: &std::io::Error, path: &str) -> String {

@@ -1,10 +1,9 @@
 //! Count interpreter mentions in source files and check their per-file limits.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -158,46 +157,6 @@ fn read_allow(path: &Path, label: &str) -> Result<(BTreeMap<String, usize>, Vec<
     Ok((rows, failures))
 }
 
-fn git_path(p: &[u8]) -> Result<String, String> {
-    String::from_utf8(p.to_vec()).map_err(|_| {
-        format!(
-            "git lists a path that is not UTF-8 ({}): rename it",
-            String::from_utf8_lossy(p)
-        )
-    })
-}
-
-/// The files to scan: tracked, plus new files that are not ignored.
-fn repo_files(root: &Path) -> Result<Vec<String>, String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args([
-            "ls-files",
-            "-z",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-        ])
-        .output()
-        .map_err(|e| format!("cannot run git ls-files in {}: {e}", root.display()))?;
-    if !out.status.success() {
-        return Err(format!(
-            "git ls-files failed in {}: {}",
-            root.display(),
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
-    }
-    let mut files: BTreeSet<String> = BTreeSet::new();
-    for p in out.stdout.split(|&c| c == 0) {
-        if p.is_empty() {
-            continue;
-        }
-        files.insert(git_path(p)?);
-    }
-    Ok(files.into_iter().collect())
-}
-
 pub struct Report {
     pub findings: Vec<Finding>,
     pub failures: Vec<String>,
@@ -215,7 +174,7 @@ pub fn check(root: &Path, allow: &Path) -> Result<Report, String> {
     let rows = limits.len();
     let mut findings = Vec::new();
     let mut scanned = 0;
-    for rel in repo_files(root)? {
+    for rel in crate::git_files::listed(root)? {
         let path = root.join(&rel);
         let metadata = match fs::symlink_metadata(&path) {
             Ok(metadata) => metadata,
@@ -348,6 +307,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     fn repo(name: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!("og-gate-{}-{name}", std::process::id()));
@@ -575,10 +535,5 @@ mod tests {
             matches!(check(&root, &allow), Err(err) if err.starts_with("cannot stat nested/tool.sh:"))
         );
         fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn a_non_utf8_name_cannot_be_silently_ignored() {
-        assert!(matches!(git_path(b"bin/x\xff.sh"), Err(err) if err.contains("not UTF-8")));
     }
 }
