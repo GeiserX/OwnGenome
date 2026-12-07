@@ -99,7 +99,7 @@ The status of each gene:
 | `too_shallow` | no coding base has 3 reads. No limit |
 | `not_on_reference` | none of its coding bases is on the reference |
 
-`detection_limit_vaf` is rounded up at the third decimal, so a clone at the written VAF reaches 8 in 10 (0.138 at 30x, where the limit is 0.1373). The stated limit of the run is the median of the covered genes' written limits. The step's log line, the summary (`median_limit`) and both reports give that one figure, with the median of the covered genes' mean depths.
+`detection_limit_vaf` is rounded up at the third decimal, so a clone at the written VAF reaches 8 in 10 (0.138 at 30x, where the limit is 0.1373). The stated limit of the run is the median of the covered genes' written limits. The step's log line, the summary (`median_limit`) and both reports give that one figure, with the median of the covered genes' mean depths. With no covered gene there is no stated limit: the reports say that no CHIP gene has the depth for a gene-wide read-support limit, and a call they still list came from a site with enough reads. The live page's chart and its "Median read-support limit" number use the same term.
 
 Two more columns help to find a gene with a region the run did not read:
 

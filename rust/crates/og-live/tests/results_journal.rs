@@ -726,3 +726,35 @@ fn widgets_keep_their_source_values_and_have_browser_drawers() {
     .unwrap();
     assert_eq!(field(y, "path"), &want);
 }
+
+/// The CHIP limit is a read-support estimate (enough reads with the change
+/// 8 times in 10), not what the caller detects: the card's fact, its lines
+/// and the chart's legend and table say so, and never that a clone below
+/// it is not seen.
+#[test]
+fn the_chip_card_and_chart_call_the_limit_read_support() {
+    let work = Work::new("journal-chip-read-support");
+    let input = r#"{"sections":{"chip":{"state":"ok","data":{"calls":[
+        {"gene":"GENE1","protein_change":"p.A1T","vaf":"0.081","alt_reads":"4","depth":"49","note":"invented"}
+    ],"genes":[{"gene":"GENE1","detection_limit_vaf":"0.133","status":"covered"}],
+    "median_depth":30.0,"median_limit":0.137,"not_covered":[]}}}}"#;
+    let doc = results(&summary(&work, input), &[]);
+    let chip = card(&doc, "chip");
+    let shown = format!("{:?}{:?}", field(chip, "facts"), field(chip, "lines"));
+    assert!(shown.contains("Median read-support limit (VAF)"), "{shown}");
+    assert!(shown.contains("Read-support limit: at a VAF of about 14%"), "{shown}");
+    assert!(!shown.to_lowercase().contains("detection limit"), "{shown}");
+
+    let source = fs::read_to_string(repo().join("assets/live/person.js")).unwrap();
+    let chart = source
+        .split_once("function vafChart(")
+        .unwrap()
+        .1
+        .split_once("\n  function ")
+        .unwrap()
+        .0;
+    assert!(chart.contains("read-support limit"), "{chart}");
+    for claim in ["is not seen", "Smallest VAF seen", "detection limit"] {
+        assert!(!chart.contains(claim), "{claim}");
+    }
+}

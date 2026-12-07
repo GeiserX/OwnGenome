@@ -1,0 +1,1 @@
+- The CHIP section and the live CHIP chart call the per-gene limit a read-support limit, not a detection limit. The chart no longer says a clone below it "is not seen", and with no gene-wide limit the reports no longer say "no result either way" next to a listed call.
