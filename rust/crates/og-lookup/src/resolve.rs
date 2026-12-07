@@ -564,10 +564,12 @@ mod tests {
             gvcf: None,
             gvcf_name: None,
             annotated: Some(path.to_string_lossy().into_owned()),
+            annotated_name: None,
             summary: None,
             sites: None,
             tables: Vec::new(),
             genes: None,
+            samples: Vec::new(),
         };
         let got = resolve_all(&["rs1".into(), "rs2".into()], &inp);
         std::fs::remove_file(&path).unwrap();

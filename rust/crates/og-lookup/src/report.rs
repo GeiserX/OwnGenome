@@ -699,6 +699,7 @@ mod tests {
             records: vec![rec(
                 "chr7\t100\t.\tA\tT\t50\tPASS\t.\tGT:DP:GQ:FT\t0/1:30:60:FailAB",
             )],
+            chrom_line: String::new(),
         };
         let lines = site_genotype(&g, "7", 100, "A", None).unwrap();
         assert_eq!(
@@ -715,6 +716,7 @@ mod tests {
                 records: vec![rec(&format!(
                     "chr7\t100\t.\tA\tT\t50\tPASS\t.\tGT:DP:GQ:FT\t0/1:30:60:{ft}"
                 ))],
+                chrom_line: String::new(),
             };
             let lines = site_genotype(&g, "7", 100, "A", None).unwrap();
             assert!(lines[0].starts_with("genotype: A/T"), "{ft}: {lines:?}");
@@ -735,10 +737,12 @@ mod tests {
             let g = Region {
                 csq: Csq::default(),
                 records: vec![rec(&line(ft))],
+                chrom_line: String::new(),
             };
             let ann = Region {
                 csq: Csq::default(),
                 records: vec![rec(&line(ft))],
+                chrom_line: String::new(),
             };
             let row = Row {
                 kind: "site",
@@ -795,10 +799,12 @@ mod tests {
             let g = Region {
                 csq: Csq::default(),
                 records: vec![rec(&line(ft))],
+                chrom_line: String::new(),
             };
             let ann = Region {
                 csq: Csq::default(),
                 records: vec![rec(&line(ft))],
+                chrom_line: String::new(),
             };
             let row = Row {
                 kind: "gene",
@@ -865,6 +871,7 @@ mod tests {
                 rec("chr7\t101\t.\tC\t<*>\t0\t.\tEND=103\tGT\t0/0"),
                 rec("chr7\t106\t.\tC\t<*>\t0\t.\tEND=106\tGT\t./."),
             ],
+            chrom_line: String::new(),
         };
         // 100-104 by the deletion, 101-103 again by the block: 5 bases, not 8.
         assert_eq!(covered(&g, "7", 100, 109).unwrap(), 5);
@@ -879,6 +886,7 @@ mod tests {
                 rec("chr7\t100\t.\tACGTA\tA\t50\tPASS\t.\tGT:DP:GQ\t1/.:30:50"),
                 rec("chr7\t101\t.\tC\t<*>\t0\t.\tEND=103\tGT:GQ:MIN_DP\t0/0:40:28"),
             ],
+            chrom_line: String::new(),
         };
         assert_eq!(covered(&g, "7", 101, 103).unwrap(), 0);
         g.records
@@ -895,6 +903,7 @@ mod tests {
                 rec("chr7\t100\t.\tA\t<*>\t0\t.\tEND=200\tGT:GQ:MIN_DP\t0/0:40:28"),
                 rec("chr7\t150\t.\tA\t<*>\t0\t.\tEND=121\tGT:GQ:MIN_DP\t0/0:40:28"),
             ],
+            chrom_line: String::new(),
         };
         assert_eq!(covered(&g, "7", 100, 200).unwrap(), 101);
     }
@@ -912,6 +921,7 @@ mod tests {
                 rec("chr7\t140\t.\tA\t<*>\t0\t.\tEND=149\tGT:GQ:MIN_DP\t0/0:50:25"),
                 rec("chr7\t150\t.\tA\tC,<*>\t0\tRefCall\t.\tGT:GQ:DP\t0/0:50:0"),
             ],
+            chrom_line: String::new(),
         };
         let site = |pos| site_genotype(&g, "7", pos, "A", None).unwrap();
         let uncovered = site(105);
@@ -943,6 +953,7 @@ mod tests {
                 rec("chr7\t130\t.\tA\t<*>\t0\t.\tEND=139\tGT:GQ:MIN_DP\t0/0:20.1:12"),
                 rec("chr7\t140\t.\tA\tC\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:nan"),
             ],
+            chrom_line: String::new(),
         };
         let site = |pos| site_genotype(&g, "7", pos, "A", None).unwrap();
         assert!(site(100)[0].starts_with("genotype: no usable call (genotype quality below 20"));
@@ -966,6 +977,7 @@ mod tests {
                 "4.4",
                 "chr7\t10\t.\tC\tT\t50\tPASS\t.\tGT:GQ:DP\t/0/1:50:30\n",
             ),
+            chrom_line: String::new(),
         };
         assert_eq!(
             site_genotype(&g, "7", 10, "C", None).unwrap()[0],
@@ -992,12 +1004,14 @@ mod tests {
                 rec("chr7\t115\t.\tA\tG\t50\tPASS\t.\tGT:DP:GQ\t0/1:0:40"),
                 rec("chr7\t115\t.\tA\tT\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50"),
             ],
+            chrom_line: String::new(),
         };
         let site = |region| site_genotype(region, "7", 115, "A", None).unwrap();
         assert_eq!(site(&g)[0], "genotype: A/T (heterozygous; REF A, ALT T)");
         let held_only = Region {
             csq: Csq::default(),
             records: vec![rec("chr7\t115\t.\tA\tG\t50\tPASS\t.\tGT:DP:GQ\t0/1:0:40")],
+            chrom_line: String::new(),
         };
         assert_eq!(
             site(&held_only)[0],
@@ -1014,6 +1028,7 @@ mod tests {
                 rec("chr7\t100\t.\tACGTA\tA\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50"),
                 rec("chr7\t101\t.\tC\t<*>\t0\t.\tEND=103\tGT:GQ:MIN_DP\t0/0:40:28"),
             ],
+            chrom_line: String::new(),
         };
         let lines = site_genotype(&g, "7", 102, "G", None).unwrap();
         assert_eq!(
@@ -1031,6 +1046,7 @@ mod tests {
                 rec("chrX\t101399700\t.\tC\t<*>\t0\t.\tEND=101399800\tGT:GQ:MIN_DP\t0:50:25"),
                 rec("chr1\t100\t.\tA\t<*>\t0\t.\tEND=200\tGT:GQ:MIN_DP\t0/0:50:25"),
             ],
+            chrom_line: String::new(),
         };
         let hap = site_genotype(&g, "X", 101_399_747, "C", None).unwrap();
         assert_eq!(
@@ -1054,6 +1070,7 @@ mod tests {
                 rec("chr7\t100\t.\tACGTA\tA,<*>\t0\tRefCall\t.\tGT:DP:GQ\t0/0:30:40"),
                 rec("chr7\t101\t.\tC\t<*>\t0\t.\tEND=103\tGT:GQ:MIN_DP\t0/0:40:28"),
             ],
+            chrom_line: String::new(),
         };
         let lines = site_genotype(&g_refcall, "7", 102, "G", None).unwrap();
         assert_eq!(
@@ -1068,6 +1085,7 @@ mod tests {
                 rec("chr7\t100\t.\tACGTA\tA,<*>\t0\tLowQual\t.\tGT:DP:GQ\t./.:5:0"),
                 rec("chr7\t101\t.\tC\t<*>\t0\t.\tEND=103\tGT:GQ:MIN_DP\t0/0:40:28"),
             ],
+            chrom_line: String::new(),
         };
         let lines = site_genotype(&g_lowqual, "7", 102, "G", None).unwrap();
         assert_eq!(
@@ -1085,6 +1103,7 @@ mod tests {
                     )),
                     rec("chr7\t101\t.\tC\t<*>\t0\t.\tEND=103\tGT:GQ:MIN_DP\t0/0:40:28"),
                 ],
+                chrom_line: String::new(),
             };
             let lines = site_genotype(&held, "7", 102, "G", None).unwrap();
             assert_eq!(
@@ -1104,6 +1123,7 @@ mod tests {
                 rec("chr7\t100\t.\tACGTA\tAC\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50"),
                 rec("chr7\t101\t.\tC\t<*>\t0\t.\tEND=103\tGT:GQ:MIN_DP\t0/0:40:28"),
             ],
+            chrom_line: String::new(),
         };
         let lines = site_genotype(&g_pass_over_filt, "7", 102, "G", None).unwrap();
         assert_eq!(
@@ -1120,6 +1140,7 @@ mod tests {
             let g = Region {
                 csq: Csq::default(),
                 records: vec![rec(line)],
+                chrom_line: String::new(),
             };
             let row = Row {
                 kind: "site",
@@ -1223,6 +1244,7 @@ mod tests {
                     rec("chr7\t100\t.\tACGTA\tA\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50"),
                     rec(failed),
                 ],
+                chrom_line: String::new(),
             };
             let lines = site_genotype(&g, "7", 102, "G", None).unwrap();
             assert_eq!(
@@ -1238,6 +1260,7 @@ mod tests {
                 rec("chr7\t100\t.\tACGTA\tA\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50"),
                 rec("chr7\t102\t.\tG\tT\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50"),
             ],
+            chrom_line: String::new(),
         };
         let lines = site_genotype(&g, "7", 102, "G", None).unwrap();
         assert_eq!(lines[0], "genotype: G/T (heterozygous; REF G, ALT T)");
@@ -1250,6 +1273,7 @@ mod tests {
             let g = Region {
                 csq: Csq::default(),
                 records: vec![rec(line)],
+                chrom_line: String::new(),
             };
             let row = Row {
                 kind: "site",
@@ -1318,6 +1342,7 @@ mod tests {
             let g = Region {
                 csq: Csq::default(),
                 records: vec![rec(line)],
+                chrom_line: String::new(),
             };
             let row = Row {
                 kind: "site",
