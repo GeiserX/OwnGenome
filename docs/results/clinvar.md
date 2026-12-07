@@ -76,18 +76,22 @@ VEP annotates every variant with:
 
 The single most useful annotation VEP adds is the **gnomAD allele frequency** — how common a variant is in the general population. Step 13 runs VEP with `--everything`, which turns on both `--af_gnomade` and `--af_gnomadg`, so each variant gets two frequencies: `gnomADe_AF` from gnomAD's exomes and `gnomADg_AF` from its genomes. A non-coding variant outside exome capture regions has no exome frequency but can still have a genome frequency, so check both before calling a variant absent from gnomAD. The recipes below do that.
 
-**Key principle:** A variant that is common in healthy people is almost certainly benign, regardless of what any prediction tool says.
+**Key principle:** For a variant no one has classified, frequency is strong evidence. A variant that is common in healthy people is usually benign, whatever a prediction tool says. Frequency does not override a pathogenic or likely pathogenic ClinVar record from an expert panel, a practice guideline or several agreeing submitters: some well-established disease alleles are common.
+
+VEP's `gnomADe_AF` and `gnomADg_AF` are pooled over all of gnomAD's ancestry groups. A variant can be rare overall and common in one group. The ACMG/AMP stand-alone benign rule (BA1) uses the frequency in the most frequent well-sampled continental group, and ClinGen keeps a list of common variants it does not apply to. The gnomAD browser shows the group frequencies.
+
+For a variant ClinVar has not classified, or calls a VUS:
 
 | gnomAD AF | Interpretation | Action |
 |---|---|---|
-| > 5% (0.05) | Common polymorphism | Benign. Ignore. |
-| 1-5% | Low-frequency variant | Almost certainly benign |
+| > 5% (0.05) | Common polymorphism | Usually benign (BA1), unless the variant is on ClinGen's BA1 exception list |
+| 1-5% | Low-frequency variant | Unlikely to cause a severe dominant disease; can still be a recessive or low-penetrance allele |
 | 0.1-1% | Uncommon | Probably benign, but check ClinVar |
 | 0.01-0.1% | Rare | Worth investigating if in a disease gene |
 | < 0.01% | Very rare | Potentially significant. Check ClinVar + literature |
 | Absent | Novel or ultra-rare | Could be significant OR a sequencing artifact. Verify with a second method |
 
-**If a variant is "pathogenic" in ClinVar but has gnomAD AF > 1%:** The ClinVar entry may be outdated or wrong. Truly pathogenic variants for severe diseases are almost always rare (< 0.1%) because natural selection removes them from the population.
+**If a variant is "pathogenic" in ClinVar but has gnomAD AF > 1%:** do not dismiss it. A frequent pathogenic allele usually means a recessive condition, where carriers are healthy and two copies cause disease, or a low-penetrance or milder condition. Examples: CFTR p.Phe508del (cystic fibrosis, about 1.2% in gnomAD v4 exomes), HBB p.Glu7Val (sickle cell disease, about 1.3% in gnomAD v4 genomes and higher in African-ancestry groups), and HFE p.Cys282Tyr and GJB2 p.Val37Ile, both above 5% in some groups and both on the ClinGen BA1 exception list. Check the review status and how the condition is inherited. A high frequency argues against a high-penetrance dominant disease. For a 0- or 1-star record with nothing else behind it, it can also mean the classification is out of date.
 
 ### Filtering Strategy
 
