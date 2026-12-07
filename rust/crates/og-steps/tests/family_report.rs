@@ -953,6 +953,52 @@ fn daughter_x_from_both_parents() {
     );
 }
 
+/// Two children of one named mother and no named father are declared half
+/// siblings. Measured as first degree the check still stops, and says they
+/// may be full siblings whose father is not recorded; with two different
+/// fathers named it does not.
+#[test]
+fn half_siblings_with_the_other_parent_unrecorded() {
+    let pairs: &[(&str, &str, &str, u32, u32)] = &[
+        ("a", "b", "0.50", 20, 5000),
+        ("a", "mum", "0.50", 1, 5000),
+        ("b", "mum", "0.50", 1, 5000),
+    ];
+    let hint = "the other parent is not recorded";
+    for (fathers, want_hint) in [((".", "."), true), (("f1", "f2"), false)] {
+        let ped = format!(
+            "sample\tsex\tfather\tmother\tpartner\n\
+             a\tfemale\t{}\tmum\t.\n\
+             b\tmale\t{}\tmum\t.\n\
+             mum\tfemale\t.\t.\t.\n",
+            fathers.0, fathers.1
+        );
+        let d = Tmp::new("half-sibs");
+        let (rc0, out0) = prepare(&d, &ped, &["a", "b", "mum"], &[]);
+        assert!(rc0 == 0, "the pedigree is valid: {out0}");
+        let pf = pairs_file(&d.j("pairs.tsv"), pairs);
+        let rel = d.j("rel.tsv");
+        let (rc, out) = run(&[
+            "check",
+            "--members",
+            &d.j("out/members.tsv"),
+            "--pairs",
+            &pf,
+            "--out",
+            &rel,
+        ]);
+        assert!(
+            rc == 1 && out.contains("a and b: declared half siblings"),
+            "fathers {fathers:?}: first degree against half siblings stops (exit {rc}): {out}"
+        );
+        assert_eq!(
+            out.contains(hint),
+            want_hint,
+            "fathers {fathers:?}: the unrecorded parent is named as a cause: {out}"
+        );
+    }
+}
+
 fn two() -> String {
     format!("{REPO}/tests/fixtures/families/two_families.tsv")
 }
