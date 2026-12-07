@@ -1,0 +1,1 @@
+- The chip data guide no longer offers its manual conversion commands as a second way to convert. They skip both genome build checks of `chip-to-vcf.sh`, so a file from another build would come out with its genotypes at the wrong positions. The guide now shows them for reading and points to the script.
