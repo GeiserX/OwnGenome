@@ -271,7 +271,7 @@ xattr -d com.apple.quarantine og-darwin-arm64   # macOS, only for a file a brows
 ./og-darwin-arm64 --help
 ```
 
-macOS stops a file a browser downloaded until you remove that mark. To run it as `og` from any folder, move it into a folder on your `PATH`, for example `sudo mv og-darwin-arm64 /usr/local/bin/og`.
+macOS stops a file a browser downloaded until you remove that mark. To run it as `og` from any folder, move it into a folder on your `PATH`, for example `sudo mkdir -p /usr/local/bin && sudo mv og-darwin-arm64 /usr/local/bin/og` (a new Mac may not have that folder yet).
 
 A checkout does not use that copy. Its `bin/og` runs the binaries in `bin/.og/`, which `./scripts/setup.sh --og` puts there. The pipeline steps run in Linux containers, so a run needs the Linux binaries even on a Mac. [Building](rust.md#building) on the Rust core page has the details.
 
