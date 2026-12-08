@@ -42,7 +42,6 @@ pub const TOP: i64 = 50;
 const BG: &str = "#16181c";
 const FG: &str = "#e6e6e6";
 const LINE: &str = "#c0c4cc";
-const FILL: &str = "#7aa2f7";
 /// The files of a family folder that declare it, in the order they are read.
 pub const MARKERS: [&str; 2] = ["members.tsv", "pedigree.tsv"];
 
@@ -538,7 +537,9 @@ fn esc(s: &str) -> String {
 
 fn symbol(s: &str, m: &Person, x: f64, y: f64, g: i64) -> String {
     let h = SIZE as f64 / 2.0;
-    let fill = if m.sequenced { FILL } else { BG };
+    // No symbol is shaded: in a clinical pedigree a shaded symbol is an
+    // affected person (NSGC standardized pedigree nomenclature), and this
+    // drawing records no phenotype. A sequenced person is labelled instead.
     let shape = match m.sex.as_str() {
         "male" => format!(
             r#"<rect x="{:.1}" y="{:.1}" width="{SIZE}" height="{SIZE}""#,
@@ -559,8 +560,16 @@ fn symbol(s: &str, m: &Person, x: f64, y: f64, g: i64) -> String {
         ),
     };
     let e = esc(s);
+    let mark = if m.sequenced {
+        format!(
+            r#"<text class="sequenced" x="{x:.1}" y="{:.1}" fill="{FG}" font-size="10" text-anchor="middle">sequenced</text>"#,
+            y + h + 29.0
+        )
+    } else {
+        String::new()
+    };
     format!(
-        r#"<g class="person" data-sample="{e}" data-sex="{sex}" data-gen="{g}" data-sequenced="{seq}">{shape} fill="{fill}" stroke="{LINE}" stroke-width="2"/><text x="{x:.1}" y="{ty:.1}" fill="{FG}" text-anchor="middle">{e}</text><title>{e}: {sex}, {said}</title></g>"#,
+        r#"<g class="person" data-sample="{e}" data-sex="{sex}" data-gen="{g}" data-sequenced="{seq}">{shape} fill="{BG}" stroke="{LINE}" stroke-width="2"/><text x="{x:.1}" y="{ty:.1}" fill="{FG}" text-anchor="middle">{e}</text>{mark}<title>{e}: {sex}, {said}</title></g>"#,
         sex = m.sex,
         seq = if m.sequenced { "yes" } else { "no" },
         ty = y + h + 16.0,
@@ -628,7 +637,7 @@ pub fn draw(people: &People, title: &str) -> Result<String, String> {
         out.push(symbol(s, m, x, y, l.generation[s]));
     }
     out.push(format!(
-        r#"<text x="10" y="{legend_y}" fill="{FG}">Square: male. Circle: female. Diamond: sex not known. Filled: sequenced. A line joins partners; children hang from it.</text>"#
+        r#"<text x="10" y="{legend_y}" fill="{FG}">Square: male. Circle: female. Diamond: sex not known. A sequenced person is labelled sequenced. No symbol is shaded: this drawing records no affected status. A line joins partners; children hang from it.</text>"#
     ));
     out.push("</svg>".into());
     Ok(out.join("\n") + "\n")
