@@ -97,6 +97,10 @@ status="${root}/logs/run_status.tsv"
 awk -F '\t' -v OFS='\t' '$1 == "meta" && $2 == "switches" {sub(/(^| )INPUT( |$)/, " ", $3); sub(/^ /, "", $3)} {print}' \
   "$status" > "${status}.old"
 mv "${status}.old" "$status"
+# A newer ClinVar file installed here gives --rerun something to redo, so it
+# replays the run (with nothing newer it starts nothing).
+printf '##fileformat=VCFv4.1\n##fileDate=20261005\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n' \
+  | gzip -c > "${GENOME_DIR}/clinvar/clinvar_pathogenic_chr.vcf.gz"
 calls=$(grep -c '^nextflow :: ' "$FAKE_DOCKER_LOG")
 run_expect 0 rerun env INPUT=vcf "${REPO_ROOT}/bin/og" recheck --sample "$sample" \
   --offline "${REPO_ROOT}/tests/fixtures/recheck/offline-nothing-newer.json" --rerun

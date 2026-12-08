@@ -1630,11 +1630,12 @@ fn answers_file(name: &str, over: &[(&str, &str)]) -> PathBuf {
 /// names steps, but a rerun now would still redo none of them.
 #[test]
 fn rerun_with_nothing_to_redo_says_so_and_starts_nothing() {
-    for (name, over, want) in [
+    for (name, over, want, code) in [
         (
             "nothing",
             vec![],
             "Not rerunning: nothing installed here is newer",
+            0,
         ),
         (
             "upstream",
@@ -1643,6 +1644,14 @@ fn rerun_with_nothing_to_redo_says_so_and_starts_nothing() {
                 ("pgs:PGS000001", r#"{"upstream": "20260413"}"#),
             ],
             "Not rerunning: the newer files the check names are not installed here yet",
+            0,
+        ),
+        // A lookup that failed still makes the command exit 1.
+        (
+            "lookup-failed",
+            vec![("VEP_CACHE_RELEASE", r#"{"error": "boom"}"#)],
+            "Not rerunning",
+            1,
         ),
     ] {
         let g = genome(&format!("noop-{name}"), Opt::default());
@@ -1658,7 +1667,7 @@ fn rerun_with_nothing_to_redo_says_so_and_starts_nothing() {
             s(&off),
             "--rerun",
         ]);
-        assert_eq!(rc, 0, "{name}: {out}{err}");
+        assert_eq!(rc, code, "{name}: {out}{err}");
         assert!(out.contains(want), "{name}: {out}");
         assert!(!ran.exists(), "{name}: run-all.sh ran");
         let log = fs::read_to_string(g.sample().join("recheck/log.tsv")).unwrap();
