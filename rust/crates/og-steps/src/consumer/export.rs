@@ -848,16 +848,14 @@ impl Walk {
             } else {
                 s.call = call_from_record(&parse(r)?, p, s.ref38, tally)?;
             }
-            if matches!(s.call, Call::Bases { .. } | Call::Many(_)) {
-                if r.block || r.pos != p {
-                    if r.pos != p && !self.grch38_length {
-                        return Err(format!(
-                            "{} has no GRCh38 contig length in the gVCF header; cannot project reference blocks. Nothing was written.",
-                            gvcf_contig(s.chrom)
-                        ));
-                    }
-                    s.from_block = true;
+            if matches!(s.call, Call::Bases { .. } | Call::Many(_)) && (r.block || r.pos != p) {
+                if r.pos != p && !self.grch38_length {
+                    return Err(format!(
+                        "{} has no GRCh38 contig length in the gVCF header; cannot project reference blocks. Nothing was written.",
+                        gvcf_contig(s.chrom)
+                    ));
                 }
+                s.from_block = true;
             }
         }
         Ok(())
