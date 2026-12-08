@@ -31,6 +31,11 @@ const LRP12_REVIEW_MIN: i128 = 50;
 const LRP12_CITATION: &str = "Hobara et al., PMID 39013564, and Naruse et al., PMID 42788121";
 const PRNP_CITATION: &str = "https://www.vallabhminikel.org/publications/goldman-vallabh-2022-genetic-counseling-for-prion-disease.pdf";
 const ZFHX3_CITATION: &str = "https://pubmed.ncbi.nlm.nih.gov/38035881/";
+const AR_CITATION: &str = "https://www.ncbi.nlm.nih.gov/books/NBK1333/";
+/// AR is on the X: ExpansionHunter sizes one copy for a male and two for a
+/// female, so the reading of a 36-37 CAG allele follows the copy count.
+const AR_ONE_COPY_NOTE: &str = "With one AR copy (as in a male), 36–37 CAG repeats are a reduced-penetrance allele for spinal and bulbar muscular atrophy (SBMA): it may or may not cause the disease; full penetrance starts at 38. A clinical test can confirm the size.";
+const AR_TWO_COPIES_NOTE: &str = "With two AR copies (as in a female), 36–37 CAG repeats are a carried reduced-penetrance allele for spinal and bulbar muscular atrophy (SBMA). Females who carry an SBMA allele are usually not affected; a son who inherits it may or may not develop SBMA. A clinical test can confirm the size.";
 const TAF1_CITATION: &str = "https://pmc.ncbi.nlm.nih.gov/articles/PMC5754783/";
 const TAF1_REFERENCE_NOTE: &str = "This reference repeat is outside the disease-associated TAF1 SVA insertion. Step 50 screens the insertion site if it was assessed. A nearby SVA call needs targeted clinical confirmation of the insertion.";
 const CFTR_R117H: &str = "rs78655421";
@@ -373,6 +378,7 @@ fn clinical_band(locus: &str, n: i128) -> Option<ClinicalBand> {
             "The estimate suggests five or more additional octapeptides relative to the four-unit reference tract, but the evidence does not resolve the insertion. Confirm the repeat sequence and size with a clinical PRNP test.",
             PRNP_CITATION,
         ),
+        "AR" if (36..=37).contains(&n) => ("review", AR_ONE_COPY_NOTE, AR_CITATION),
         "ZFHX3" if (27..=41).contains(&n) => (
             "intermediate",
             "The estimate is in the catalog's intermediate ZFHX3 size band. The clinical significance depends on the repeat sequence and clinical context.",
@@ -543,6 +549,9 @@ fn apply_clinical_policy(
                 }
                 _ => only_uncertain,
             };
+        }
+        if locus == "AR" && alleles.len() == 2 && band.note == AR_ONE_COPY_NOTE {
+            band.note = AR_TWO_COPIES_NOTE;
         }
         allele_status.push(band.status);
         if !notes.contains(&band.note) {
@@ -968,6 +977,7 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                     | "LRP12"
                     | "PRNP"
                     | "ZFHX3"
+                    | "AR"
             ) {
                 // Stranger's raw cutoff can differ between catalogs. The
                 // clinical rules compare the interval with their own boundaries.

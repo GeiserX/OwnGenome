@@ -75,6 +75,8 @@ The thresholds step 9b grades with on the STRchive v2.28.0 catalog, in repeat un
 
 Stranger's pre-mutation band is everything between the two thresholds; it is wider than a clinical intermediate range at some loci. At FMR1 it covers both the gray zone and the premutation below. At HTT, Stranger's full mutation starts at 36, but 36 to 39 is the reduced-penetrance range of GeneReviews: such a count can cause Huntington disease, but not in everyone who carries it. `og summary collect` marks a sized HTT count of 36 to 39 as reduced penetrance in `summary.json`, from `assets/str_penetrance_ranges.tsv`. Both step 24 and the Nextflow report read the same table ([how to read it](results/structural-and-repeats.md#how-to-read-expansionhunter-output)). `setup.sh` also writes `reference/strchive-<version>/str_ranges.tsv`, one row per locus with these two thresholds and STRchive's own intermediate range.
 
+At AR (spinal and bulbar muscular atrophy, SBMA), the STRchive catalog's normal maximum is 34 and its pathogenic minimum 38, so Stranger reads 35 to 37 CAG as `pre_mutation`. GeneReviews calls 36 to 37 the reduced-penetrance range and 38 the start of full penetrance ([SBMA GeneReviews](https://www.ncbi.nlm.nih.gov/books/NBK1333/)). `og summary collect` marks a sized AR count of 36 or 37 with that range and a review note. AR is on the X, so the note follows the number of copies ExpansionHunter sized: one copy (as in a male) may or may not cause SBMA; with two copies (as in a female) the allele is carried, and carrier females are usually not affected. A count of 35 keeps Stranger's grade alone.
+
 ## FMR1 Clinical Zones
 
 FMR1 (Fragile X) has four distinct clinical zones — the intermediate zone (45-54 repeats) is often omitted but clinically relevant:
