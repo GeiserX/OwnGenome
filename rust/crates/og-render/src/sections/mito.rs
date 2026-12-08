@@ -261,9 +261,7 @@ pub fn mito_deletion_text(r: &Value) -> Result<String, Malformed> {
             "  named {} by an older summary, but its reported breakpoints do not establish a match to it (another length or position): the catalog assigns it no ClinVar ID; collect the summary again, and confirm the breakpoints",
             py(need(k, "hgvs", kp)?)?
         );
-        return Ok(out);
-    }
-    if let Some(k) = known {
+    } else if let Some(k) = known {
         let kp = "sections.mito.data.deletions.listed[].known";
         let pmids = text_of(need(k, "pmids", kp)?, "a deletion's PubMed ids")?;
         out += &format!(
@@ -310,16 +308,21 @@ pub fn mito_copies_text(c: &Value) -> Result<String, Malformed> {
     Ok(format!("mtDNA copy number: not assessed ({why})"))
 }
 
-/// The longest direct repeat of a deletion in `assets/mito_confirmed.tsv`:
-/// the common deletion's 13 bp (Schon 1989, PMID 2711184). Between direct
-/// repeats one deletion can be written at any shift up to that length.
-const MAX_DIRECT_REPEAT: i64 = 13;
+/// The common deletion's left-aligned first deleted base: between its two
+/// 13 bp direct repeats (Schon 1989, PMID 2711184) ClinVar 430680's
+/// right-aligned m.8483_13459del can be written from 8470 to 8483. A known
+/// row without its own `pos` (a summary written before it carried one) is
+/// given this bound only for that allele.
+const COMMON_DELETION: (&str, &str, i64) = ("430680", "m.8483_13459del", 8470);
 
 /// Whether a listed deletion is the one its `known` names, by the test
 /// `og summary collect` applies: the same length as the listed deletion
 /// (`known.hgvs`, ClinVar's right-aligned `m.START_ENDdel`), with its first
-/// deleted base at most the repeat's length to the left of START. A summary
-/// written before that test may carry `known` for a deletion that fails it.
+/// deleted base from the allele's left-aligned start (`known.pos`) to START.
+/// A row without `pos` gets the common deletion's bound for that allele and
+/// START alone for any other, so only the exact HGVS coordinates match. A
+/// summary written before that test may carry `known` for a deletion that
+/// fails it.
 fn same_deletion(r: &Value, k: &Value) -> bool {
     fn field<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
         match v {
@@ -346,8 +349,20 @@ fn same_deletion(r: &Value, k: &Value) -> bool {
     else {
         return false;
     };
+    let left = match n(field(k, "pos")) {
+        Some(pos) if pos <= start => pos,
+        Some(_) => return false,
+        None => match field(k, "clinvar_id") {
+            Some(Value::Str(id))
+                if (id.as_str(), hgvs.as_str()) == (COMMON_DELETION.0, COMMON_DELETION.1) =>
+            {
+                COMMON_DELETION.2
+            }
+            _ => start,
+        },
+    };
     let (ds, de) = (b5 + 1, b3 - 1);
-    de - ds == end - start && (start - MAX_DIRECT_REPEAT..=start).contains(&ds)
+    de - ds == end - start && (left..=start).contains(&ds)
 }
 
 /// The listed deletions and how many of them the confirmed list names

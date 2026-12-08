@@ -1278,3 +1278,187 @@ fn the_report_withholds_an_allele_exactly_when_collect_cut_its_candidates() {
     }
     assert_eq!(seen, (true, true), "1 to 6 candidates must cross the cap");
 }
+
+/// The listed rows of a summary's deletions, to edit as an older collector
+/// wrote them.
+fn listed_rows(doc: &mut Value) -> &mut Vec<Value> {
+    let mut v = doc;
+    for k in ["sections", "mito", "data", "deletions", "listed"] {
+        v = match v {
+            Value::Object(m) => m.get_mut(k).expect(k),
+            _ => panic!("{k}"),
+        };
+    }
+    match v {
+        Value::Array(rows) => rows,
+        _ => panic!("listed"),
+    }
+}
+
+/// The report line of the deletion written `span`.
+fn line_of<'a>(doc: &'a str, span: &str) -> &'a str {
+    doc.lines()
+        .find(|l| l.contains(span))
+        .unwrap_or_else(|| panic!("{span} not shown: {doc}"))
+}
+
+/// A 5,077 bp call near the common deletion, with no Haplocheck report:
+/// it gets no name and no ClinVar ID, but whose deletion it is stays
+/// unresolved, in a fresh summary and in an older one that named it.
+#[test]
+fn a_near_or_renamed_deletion_keeps_its_unresolved_origin() {
+    let work = scratch("deletions-origin");
+    let d = mito_dir(
+        &work,
+        "Sorigin",
+        &[(73, "A", "G", "1.00")],
+        Some(&[(8469, 13447, 10.2), (8419, 13497, 3.0)]),
+        None,
+    );
+    let json = collect("Sorigin", &d);
+    let mut doc = loads(&json).expect("a summary");
+    let near = listed_rows(&mut doc)
+        .iter()
+        .find(|r| at(r, &["bkp5"]) == &Value::Int(8419))
+        .cloned()
+        .expect("the near row");
+    assert_eq!(
+        at(&near, &["origin_unresolved"]),
+        &Value::Bool(true),
+        "{near:?}"
+    );
+    let span = "m.8420_13496del (5077 bp)";
+    let (txt, page) = reports(&json);
+    for doc in [&txt, &page] {
+        let line = line_of(doc, span);
+        assert!(
+            line.contains("origin unresolved (possible contamination)"),
+            "{line}"
+        );
+        assert!(!line.contains("ClinVar 430680"), "{line}");
+    }
+    // An older summary that named it: the warning stays beside the
+    // mismatch.
+    let rows = listed_rows(&mut doc);
+    let known = rows
+        .iter()
+        .find_map(|r| match r {
+            Value::Object(m) if m.get("bkp5") == Some(&Value::Int(8469)) => m.get("known").cloned(),
+            _ => None,
+        })
+        .expect("the common deletion is named");
+    for r in rows.iter_mut() {
+        if let Value::Object(m) = r
+            && m.get("bkp5") == Some(&Value::Int(8419))
+        {
+            m.shift_remove("near_known");
+            m.insert("known".into(), known.clone());
+        }
+    }
+    let (txt, page) = reports(&dumps(&doc, &Dump::default()).expect("json"));
+    for doc in [&txt, &page] {
+        let line = line_of(doc, span);
+        assert!(line.contains("do not establish a match to it"), "{line}");
+        assert!(
+            line.contains("origin unresolved (possible contamination)"),
+            "{line}"
+        );
+        assert!(!line.contains("ClinVar 430680"), "{line}");
+    }
+    let _ = fs::remove_dir_all(work);
+}
+
+/// The test of a named deletion uses that deletion's own bounds. A catalog
+/// deletion with no direct repeat (left- and right-aligned starts both
+/// 1000) matches only at 1000, in the collector and in the reports, also
+/// for an older summary whose `known` carries no `pos`. ClinVar 430680 in
+/// such an older summary keeps its 13 bp range, both ends included.
+#[test]
+fn a_named_deletion_is_checked_against_its_own_bounds() {
+    let work = scratch("deletions-bounds");
+    // A copy of the assets whose confirmed list has one more deletion, with
+    // an invented ID, kept apart from any real record.
+    let assets = work.join("assets");
+    fs::create_dir_all(&assets).expect("assets");
+    for e in fs::read_dir(root().join("assets")).expect("assets") {
+        let e = e.expect("entry");
+        if e.file_type().expect("type").is_file() {
+            fs::copy(e.path(), assets.join(e.file_name())).expect("copy");
+        }
+    }
+    let list = fs::read_to_string(assets.join("mito_confirmed.tsv")).expect("list");
+    fs::write(
+        assets.join("mito_confirmed.tsv"),
+        format!(
+            "{list}deletion\t1000\t1999\t.\t.\tm.1000_1999del\tMT-SYN\tA synthetic deletion\t900001\t1\tSynthetic.\n"
+        ),
+    )
+    .expect("list");
+    let d = mito_dir(
+        &work,
+        "Sbounds",
+        &[(73, "A", "G", "1.00")],
+        Some(&[
+            (999, 2000, 5.0),
+            (998, 1999, 4.0),
+            (8469, 13447, 10.2),
+            (8482, 13460, 2.5),
+            (8468, 13446, 0.6),
+            (8483, 13461, 0.7),
+        ]),
+        None,
+    );
+    let json = collect_with("Sbounds", &d, &assets);
+    let mut doc = loads(&json).expect("a summary");
+    let rows = listed_rows(&mut doc);
+    let row = |b5: i128| {
+        rows.iter()
+            .find(|r| at(r, &["bkp5"]) == &Value::Int(b5))
+            .unwrap_or_else(|| panic!("{b5} not listed"))
+            .clone()
+    };
+    assert_eq!(s(at(&row(999), &["known", "clinvar_id"])), "900001");
+    assert_eq!(s(at(&row(998), &["near_known"])), "m.1000_1999del");
+    // An older summary: every `known` without `pos`, and the near rows
+    // named, as the 13 bp tolerance of the round before would have.
+    let synthetic = at(&row(999), &["known"]).clone();
+    let common = at(&row(8469), &["known"]).clone();
+    let strip = |k: &Value| match k {
+        Value::Object(m) => {
+            let mut m = m.clone();
+            m.shift_remove("pos");
+            Value::Object(m)
+        }
+        _ => panic!("{k:?}"),
+    };
+    for r in rows.iter_mut() {
+        let Value::Object(m) = r else { panic!() };
+        let named = match m.get("bkp5") {
+            Some(Value::Int(998 | 999)) => strip(&synthetic),
+            Some(Value::Int(8468 | 8469 | 8482 | 8483)) => strip(&common),
+            _ => continue,
+        };
+        m.shift_remove("near_known");
+        m.insert("known".into(), named);
+    }
+    let (txt, page) = reports(&dumps(&doc, &Dump::default()).expect("json"));
+    for doc in [&txt, &page] {
+        for (span, named) in [
+            ("m.1000_1999del (1000 bp)", true),
+            ("m.999_1998del (1000 bp)", false),
+            ("m.8470_13446del (4977 bp)", true),
+            ("m.8483_13459del (4977 bp)", true),
+            ("m.8469_13445del (4977 bp)", false),
+            ("m.8484_13460del (4977 bp)", false),
+        ] {
+            let line = line_of(doc, span);
+            assert_eq!(line.contains("; ClinVar "), named, "{span}: {line}");
+            assert_eq!(
+                line.contains("do not establish a match to it"),
+                !named,
+                "{span}: {line}"
+            );
+        }
+    }
+    let _ = fs::remove_dir_all(work);
+}

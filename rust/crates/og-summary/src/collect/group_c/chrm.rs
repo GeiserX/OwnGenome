@@ -253,14 +253,25 @@ fn mito_extended(
                         .set("length", length)
                         .set("level_pct", Value::Float(level));
                     if let Some(k) = known {
-                        row.put("known", confirmed_fields(k)?.val());
-                        if origin_unresolved {
-                            row.put("origin_unresolved", Value::Bool(true));
-                        }
+                        // `pos` is the left-aligned first deleted base: with
+                        // the right-aligned start of `hgvs` it bounds the
+                        // shifts that are the same deletion, so the reports
+                        // apply this same test to the row.
+                        row.put(
+                            "known",
+                            confirmed_fields(k)?
+                                .set("pos", Value::Int(py_int(col(k, "pos")?)?))
+                                .val(),
+                        );
                     } else if let Some(k) = near {
                         // Near a listed deletion but not it: no ClinVar
                         // record, no confirmed name.
                         row.put("near_known", opt_s(col(k, "hgvs")?));
+                    }
+                    // Whose deletion it is (the sample's, or contamination)
+                    // does not depend on whether its breakpoints match.
+                    if (known.is_some() || near.is_some()) && origin_unresolved {
+                        row.put("origin_unresolved", Value::Bool(true));
                     }
                     listed.push(row.val());
                 }

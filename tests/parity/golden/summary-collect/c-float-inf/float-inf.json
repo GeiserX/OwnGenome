@@ -1511,7 +1511,8 @@
         "disease": "The common 4977 bp deletion, between two 13 bp direct repeats: Kearns-Sayre syndrome, chronic progressive external ophthalmoplegia (CPEO), Pearson syndrome",
         "clinvar_id": "430680",
         "pmids": "2711184;2541333;20301382",
-        "note": "A single large deletion is heteroplasmic and usually arises new rather than inherited; in Kearns-Sayre syndrome and CPEO it is often found in muscle and not in blood, in Pearson syndrome in blood."
+        "note": "A single large deletion is heteroplasmic and usually arises new rather than inherited; in Kearns-Sayre syndrome and CPEO it is often found in muscle and not in blood, in Pearson syndrome in blood.",
+        "pos": 8470
        }
       },
       {
