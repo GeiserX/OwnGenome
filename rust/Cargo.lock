@@ -1073,6 +1073,7 @@ dependencies = [
  "rustix",
  "rustls",
  "sha2",
+ "signal-hook",
 ]
 
 [[package]]
