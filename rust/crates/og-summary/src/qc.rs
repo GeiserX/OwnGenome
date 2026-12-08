@@ -333,6 +333,8 @@ pub fn table(i: &Inputs) -> Result<Vec<(&'static str, String)>, String> {
     let (mut same, mut possible) = (Vec::new(), Vec::new());
     // Other samples compared on enough shared sites, and on too few.
     let (mut compared, mut thin) = (0usize, 0usize);
+    // Of the thin ones, those with no heterozygous call at the shared sites.
+    let mut no_het_pairs = 0usize;
     if let Some(pairs) = i.pairs_tsv.filter(|s| !s.is_empty()) {
         for r in read_rows(pairs)? {
             let (a, b) = (cell(&r, "sample_a"), cell(&r, "sample_b"));
@@ -340,15 +342,20 @@ pub fn table(i: &Inputs) -> Result<Vec<(&'static str, String)>, String> {
             if (a == Some(sid) || b == Some(sid)) && a != b {
                 // `n`: the sites both samples have a genotype at. A pair
                 // with fewer, with no `n` column, or with no relatedness
-                // (nan: they share no site) is no comparison.
+                // (nan: they share no site) is no comparison. Nor is one
+                // with no heterozygous call in either sample at those sites
+                // (`hets_ab` 0): somalier divides by that count, raised to
+                // 1, and writes a relatedness from no information.
+                let no_hets = num(cell(&r, "hets_ab")).is_some_and(|h| h <= 0.0);
                 let enough = match (rel, num(cell(&r, "n"))) {
-                    (Some(_), Some(n)) => n >= MIN_IDENTITY_SITES as f64,
+                    (Some(_), Some(n)) => n >= MIN_IDENTITY_SITES as f64 && !no_hets,
                     _ => false,
                 };
                 if enough {
                     compared += 1;
                 } else {
                     thin += 1;
+                    no_het_pairs += usize::from(no_hets);
                 }
                 if let Some(rel) = rel.filter(|&x| x >= SAME_PERSON) {
                     let other = if a == Some(sid) { b } else { a };
@@ -361,7 +368,7 @@ pub fn table(i: &Inputs) -> Result<Vec<(&'static str, String)>, String> {
             }
         }
     }
-    let (identity, identity_why) = identity(sites, compared, thin);
+    let (identity, identity_why) = identity(sites, compared, thin, no_het_pairs);
     out.push(("same_person_as", same.join(", ")));
     // With identity uncertain its row already says every match rests on
     // too few sites. With identity checked through another pair, this row
@@ -430,8 +437,9 @@ fn contamination_confidence(
 /// `uncertain` (too few informative sites) or `not_checked` (nothing to
 /// compare with); and why. `compared` counts the other samples of the
 /// run with at least [`MIN_IDENTITY_SITES`] shared sites, `thin` the
-/// others (fewer, unknown, or no relatedness).
-fn identity(sites: i128, compared: usize, thin: usize) -> (&'static str, String) {
+/// others (fewer, unknown, or no relatedness), `no_hets` those of the thin
+/// ones with no heterozygous call in either sample at the shared sites.
+fn identity(sites: i128, compared: usize, thin: usize, no_hets: usize) -> (&'static str, String) {
     let floor = thousands(MIN_IDENTITY_SITES as u64);
     if sites < MIN_IDENTITY_SITES {
         return (
@@ -451,10 +459,15 @@ fn identity(sites: i128, compared: usize, thin: usize) -> (&'static str, String)
         );
     }
     if thin > 0 {
+        let hets = if no_hets > 0 {
+            " with a heterozygous call among them"
+        } else {
+            ""
+        };
         return (
             "uncertain",
             format!(
-                "no other sample of the run is known to share {floor} or more genotyped sites with this one"
+                "no other sample of the run is known to share {floor} or more genotyped sites with this one{hets}"
             ),
         );
     }
