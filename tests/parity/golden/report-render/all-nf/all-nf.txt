@@ -308,12 +308,12 @@
 ## HLA Typing (T1K)
 ---
     HLA-DQA1 DQA1*03:01 (quality 0) / DQA1*01:01 (quality 30); low confidence (T1K quality 0 or below)
-    HLA-DQB1 DQB1*02:01 (quality 40)
+    HLA-DQB1 DQB1*02:01 (quality 40); one allele type reported (homozygous or a copy not detected)
     HLA-DRB1 DRB1*04:01 (quality 40) / DRB1*07:01 (quality 40)
   Coeliac DQ: not determined (HLA-DQA1 low confidence)
   DQB1*02 copies: not determined
   DRB1*04:01 present: rheumatoid arthritis, shared epitope allele (Gregersen 1987, Arthritis Rheum)
-  DQB1*06:02 uncertain: narcolepsy with cataplexy (Mignot 2001, Am J Hum Genet)
+  DQB1*06:02 uncertain (T1K reported one allele type: homozygous, or a second copy not detected): narcolepsy with cataplexy (Mignot 2001, Am J Hum Genet)
   DRB1*15:01 absent: multiple sclerosis (Barcellos 2003, Am J Hum Genet)
   DRB1*01:01 absent: rheumatoid arthritis, shared epitope allele (Gregersen 1987, Arthritis Rheum)
   DRB1*04:04 absent: rheumatoid arthritis, shared epitope allele (Gregersen 1987, Arthritis Rheum)

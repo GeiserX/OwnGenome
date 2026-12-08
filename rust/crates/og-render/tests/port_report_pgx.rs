@@ -215,6 +215,17 @@ fn coeliac(json: &str) -> Value {
     .clone()
 }
 
+fn reason_of(json: &str, allele: &str) -> String {
+    let v = loads(json).expect("json");
+    let Value::Array(rows) = at(&v, &["sections", "hla", "data", "derived", "alleles"]) else {
+        panic!("no allele table");
+    };
+    rows.iter()
+        .find(|r| s(at(r, &["allele"])) == allele)
+        .map(|r| s(at(r, &["reason"])).to_owned())
+        .unwrap_or_default()
+}
+
 fn state_of(json: &str, allele: &str) -> String {
     let v = loads(json).expect("json");
     let Value::Array(rows) = at(&v, &["sections", "hla", "data", "derived", "alleles"]) else {
@@ -401,11 +412,38 @@ fn the_allele_table_reads_present_absent_uncertain_and_not_determined() {
     );
     assert_eq!(state_of(&b7, "B*57:01"), "absent");
     assert_eq!(state_of(&b7, "B*58:01"), "absent");
+    let one = "T1K reported one allele type: homozygous, or a second copy not detected";
+    assert_eq!(reason_of(&b7, "B*57:01"), "", "two alleles need no reason");
     let single = hla_summary(&work, "single", &[("HLA-B", "B*07:02:01", 40, None)]);
     assert_eq!(state_of(&single, "B*57:01"), "uncertain");
+    assert_eq!(reason_of(&single, "B*57:01"), one);
+    // Both reports say why, and the locus line shows the one-allele state.
+    let (txt, page) = reports(&single);
+    for w in [
+        "B*07:02:01 (quality 40); one allele type reported (homozygous or a copy not detected)",
+        &format!("B*57:01 uncertain ({one}): abacavir hypersensitivity"),
+    ] {
+        assert!(txt.contains(w), "text: {w}\n{txt}");
+        assert!(
+            page.contains(&og_render::escape::e(w).into_owned()),
+            "HTML: {w}"
+        );
+    }
+    let tied = hla_summary(
+        &work,
+        "single-tied",
+        &[("HLA-B", "B*57:03:01,B*57:01:01", 40, None)],
+    );
+    assert_eq!(state_of(&tied, "B*57:01"), "uncertain");
+    assert_eq!(
+        reason_of(&tied, "B*57:01"),
+        format!("tied candidates or a null or questionable-expression form fit; {one}")
+    );
     let single = hla_summary(&work, "single-risk", &[("HLA-B", "B*57:01:01", 40, None)]);
     assert_eq!(state_of(&single, "B*57:01"), "present");
+    assert_eq!(reason_of(&single, "B*57:01"), "");
     assert_eq!(state_of(&single, "B*58:01"), "uncertain");
+    assert_eq!(reason_of(&single, "B*58:01"), one);
     let grp = hla_summary(
         &work,
         "b27",
