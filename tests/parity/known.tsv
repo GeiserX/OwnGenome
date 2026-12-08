@@ -793,3 +793,12 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+mei-report	fktn-seen	s.tsv	MEI status says not seen only when both sides of the insertion site have usable reads (#995)
+mei-report	fktn-not-seen	s.tsv	MEI status says not seen only when both sides of the insertion site have usable reads (#995)
+mei-report	outside-window	s.tsv	MEI status says not seen only when both sides of the insertion site have usable reads (#995)
+mei-report	classes	s.tsv	MEI status says not seen only when both sides of the insertion site have usable reads (#995)
+mei-report	no-record	s.tsv	MEI status says not seen only when both sides of the insertion site have usable reads (#995)
+mei-report	annotsv	s.tsv	MEI status says not seen only when both sides of the insertion site have usable reads (#995)
+mei-report	annotsv-empty	s.tsv	MEI status says not seen only when both sides of the insertion site have usable reads (#995)
+mei-report	filtered	s.tsv	MEI status says not seen only when both sides of the insertion site have usable reads (#995)
+mei-report	filtered-pass	s.tsv	MEI status says not seen only when both sides of the insertion site have usable reads (#995)
