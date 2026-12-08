@@ -571,6 +571,9 @@ plan "26b Fine-grained ancestry" ancestry_fine "$(if [ "$AF" = none ]; then echo
 YD="${G}/reference/yleaf-${YLEAF_DATA_VERSION}/data"
 plan "37 Y haplogroup (Yleaf)" y_haplogroup "$(optin y_haplogroup || if [ "$SEX" = male ]; then need "${YD}/hg38/new_positions.txt"
   else echo 'female sample: no Y chromosome'; fi)" && NF+=(--yleaf_data "$YD")
+# A female run calls no Y haplogroup: an earlier run's step 37 results would reach the reports as this run's, so they
+# go, as scripts/37-y-haplogroup.sh removes them when it skips a sample.
+[ "$SEX" = male ] || rm -rf "${S}/y_haplogroup/yleaf" "${S}/y_haplogroup/${SAMPLE}_"{y_haplogroup.txt,y_tree.txt,y_tree_path.tsv,y_private_snps.tsv,chrY.bam,chrY.bam.bai}
 # Step 40 reads the gVCF: a row that starts from a VCF without one beside it has none.
 CS="${G}/reference/consumer/23andme_v5_sites_dbsnp${CONSUMER_DBSNP_BUILD}.tsv.gz"
 plan "40 Raw-data export" consumer_export "$(optin consumer_export || if [ -n "$fv" ] && [ -z "$GROW" ]; then echo "$NOGV"; else need "$CS"; fi)" \

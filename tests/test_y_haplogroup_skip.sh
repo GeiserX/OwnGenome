@@ -5,6 +5,8 @@
 # removes them, as step 45 does for its Y-STR table:
 #   ped sex 2 (female)  -> exit 0, "Step 37 skipped", no step 37 output left
 #   ped sex 0 (unknown) -> the same
+# A male run that its input checks reject leaves the earlier output alone:
+#   ped sex 1, a compressed REF_FASTA -> exit 1, every earlier output kept
 # No container runs: a fake `docker` on PATH fails the test if called.
 set -euo pipefail
 
@@ -66,6 +68,31 @@ expect_cleared() {
 
 expect_cleared 2 female
 expect_cleared 0 unknown
+
+# A male sample whose run stops at the reference check keeps its results.
+printf '#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\nS1\tS1\t-9\t-9\t1\t-9\n' \
+  > "${S}/indexcov/indexcov-indexcov.ped"
+for f in "${OUTPUTS[@]}"; do
+  mkdir -p "$(dirname "${S}/y_haplogroup/${f}")"
+  echo "an earlier run" > "${S}/y_haplogroup/${f}"
+done
+: > "${GD}/reference/GRCh38_no_alt_analysis_set.fasta.gz"
+set +e
+OUT=$(PATH="${WORK}/bin:${PATH}" GENOME_DIR="$GD" REF_FASTA="${GD}/reference/GRCh38_no_alt_analysis_set.fasta.gz" \
+  bash "${REPO}/scripts/37-y-haplogroup.sh" S1 2>&1)
+RC=$?
+set -e
+gone=()
+for f in "${OUTPUTS[@]}"; do
+  [ -e "${S}/y_haplogroup/${f}" ] || gone+=("$f")
+done
+if [ "$RC" -ne 1 ] || ! grep -q "Yleaf needs a plain reference FASTA" <<<"$OUT"; then
+  fail "male, compressed FASTA: expected the reference error (exit 1), got ${RC}: $(tail -3 <<<"$OUT" | tr '\n' '|')"
+elif [ "${#gone[@]}" -gt 0 ]; then
+  fail "male, compressed FASTA: the rejected run removed earlier output: ${gone[*]}"
+else
+  pass "male, compressed FASTA: rejected, and the earlier output is kept"
+fi
 
 if [ "$FAILS" -gt 0 ]; then
   echo "${FAILS} check(s) failed"

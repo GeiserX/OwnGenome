@@ -30,7 +30,7 @@ Pinned in `versions.env`; [Image versions](versions.md) lists the current tag.
 - `${SAMPLE}/vcf/${SAMPLE}.vcf.gz` from step 03, for the private-SNP list only. Without it the rest of the step runs and that one file is skipped with a line saying so.
 - `${SAMPLE}/indexcov/indexcov-indexcov.ped` from step 16: the sex indexcov infers from the reads. The step runs only when it is male, and asks for no sex of its own. A female or undetermined sample is skipped with one line and exit 0, and the skip removes step 37's files from an earlier run of the sample, so the reports do not show them as its result.
 
-In the Nextflow pipeline (`y_haplogroup` in `--tools`) the process runs for the rows whose samplesheet sex is male. `INDEXCOV` has checked that sex against the reads before any BAM step starts, and a mismatch stops the run (unless `--sex_check warn`).
+In the Nextflow pipeline (`y_haplogroup` in `--tools`) the process runs for the rows whose samplesheet sex is male. `INDEXCOV` has checked that sex against the reads before any BAM step starts, and a mismatch stops the run (unless `--sex_check warn`). `run-all.sh` with `female` removes step 37's files from an earlier run of the sample before the pipeline starts, as the script's skip does. A male run whose input checks fail (no marker tables, a compressed reference) stops before it removes anything, so it leaves an earlier result as it was.
 
 ## Command
 

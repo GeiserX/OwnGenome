@@ -60,11 +60,15 @@ fi
 # goleft's .ped: sex in PED coding (1 male, 2 female) under the header name 'sex'.
 SEX=$(awk -F'\t' 'NR == 1 { for (i = 1; i <= NF; i++) { h = $i; sub(/^#/, "", h); if (h == "sex") c = i }; next }
   c { s = $c } END { print (s == 1 ? "male" : s == 2 ? "female" : "unknown") }' "$PED")
-# An earlier run's results would reach the reports as this run's: clear
-# them before the sex check, so a skip leaves none behind.
-rm -rf "${OUTDIR}/yleaf" "$OUT" "${OUTDIR}/${SAMPLE}_y_tree.txt" "${OUTDIR}/${SAMPLE}_y_tree_path.tsv" \
-  "${OUTDIR}/${SAMPLE}_y_private_snps.tsv" "$CHRY" "${CHRY}.bai"
+# An earlier run's results would reach the reports as this run's: a skip
+# clears them, and a male run clears them once its inputs pass the checks
+# (a rejected run leaves them as they were).
+clear_outputs() {
+  rm -rf "${OUTDIR}/yleaf" "$OUT" "${OUTDIR}/${SAMPLE}_y_tree.txt" "${OUTDIR}/${SAMPLE}_y_tree_path.tsv" \
+    "${OUTDIR}/${SAMPLE}_y_private_snps.tsv" "$CHRY" "${CHRY}.bai"
+}
 if [ "$SEX" != male ]; then
+  clear_outputs
   echo "Step 37 skipped: indexcov infers ${SEX} from the reads (${PED#"$S"/}); a Y haplogroup needs a Y chromosome."
   exit 0
 fi
@@ -76,6 +80,7 @@ case "$REF_FASTA" in
   *) echo "ERROR: Yleaf needs a plain reference FASTA ending in .fa, .fasta or .fna (REF_FASTA is ${REF_FASTA})" >&2; exit 1 ;;
 esac
 mkdir -p "$OUTDIR"
+clear_outputs
 TREE=false
 [ -s "${YTREE}/version.txt" ] && TREE=true
 # og y yleaf-positions writes Yleaf's marker positions and SAMTOOLS_IMAGE

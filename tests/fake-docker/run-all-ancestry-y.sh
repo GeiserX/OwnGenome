@@ -6,6 +6,7 @@
 # and runs no script. Step 37 (y_haplogroup) is opt-in: listed as skipped by
 # default, skipped without Yleaf's marker tables (setup.sh --yleaf-data), and
 # passed in --tools with --yleaf_data when TOOLS names it and they are there.
+# A female run skips it and removes an earlier run's step 37 results.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 
@@ -57,4 +58,16 @@ run_expect 0 y env TOOLS=pharmcat,y_haplogroup "${SCRIPTS}/run-all.sh" sample1 m
 has_args --tools pharmcat,y_haplogroup
 has_args --yleaf_data "$YD"
 output_has y '^  37 Y haplogroup \(Yleaf\) +runs$'
+# A female run skips step 37 and removes an earlier run's step 37 results,
+# which the reports would otherwise read as this run's.
+YO="${G}/sample1/y_haplogroup"
+mkdir -p "${YO}/yleaf"
+for f in y_haplogroup.txt y_tree.txt y_tree_path.tsv y_private_snps.tsv chrY.bam chrY.bam.bai; do
+  echo "an earlier run" > "${YO}/sample1_${f}"
+done
+run_expect 0 y-female env TOOLS=pharmcat,y_haplogroup "${SCRIPTS}/run-all.sh" sample1 female
+output_has y-female '^  37 Y haplogroup \(Yleaf\) +skipped +\(female sample: no Y chromosome\)$'
+lacks_arg --yleaf_data "for a female sample"
+left=$(find "$YO" -mindepth 1 2>/dev/null | sed "s|^${YO}/||" | tr '\n' ' ')
+[ -z "$left" ] || fail "a female run left an earlier run's step 37 output: ${left}"
 echo "The panel, pgsc_calc and step 37 reach nextflow as asked."
