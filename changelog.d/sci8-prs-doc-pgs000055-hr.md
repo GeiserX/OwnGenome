@@ -1,0 +1,1 @@
+- Docs: the PRS step no longer says the PGS Catalog has no OR or HR for the colorectal cancer score: its one HR is a top-against-bottom-third contrast, not a per-SD ratio, so it is not used. The lookup recipe now says it lists `effect_sizes` only.
