@@ -241,7 +241,18 @@ process PRS {
         *.vcf.gz) PREFIX=\${VCF%.vcf.gz} ;;
         *) echo "ERROR: PRS needs a .vcf.gz, got \$VCF" >&2; exit 1 ;;
     esac
-    printf 'sampleset,path_prefix,chrom,format\\nsample,%s,,vcf\\n' "\$PREFIX" > samplesheet.csv
+    # >>> genotype field (tests/test_prs_genotype_field.sh runs this block)
+    # pgsc_calc reads GT unless told otherwise. An imputed VCF that declares
+    # FORMAT/DS (the Michigan and TOPMed servers write it) is scored on its
+    # dosages, as pgsc_calc's samplesheet guide says (vcf_genotype_field).
+    GENOTYPE_FIELD=GT
+    if [ "${input_kind}" = vcf ] &&
+        { gzip -dc "\$VCF" 2> /dev/null || true; } |
+        awk '/^##FORMAT=<ID=DS,/ {ds = 1} /^#CHROM/ {exit} END {exit !ds}'; then
+        GENOTYPE_FIELD=DS
+    fi
+    # <<< genotype field
+    printf 'sampleset,path_prefix,chrom,format,vcf_genotype_field\\nsample,%s,,vcf,%s\\n' "\$PREFIX" "\$GENOTYPE_FIELD" > samplesheet.csv
     SEX_LINE=''
     MOUNT=''
     if [ -n "${sex_code}" ]; then
@@ -291,6 +302,8 @@ process PRS {
     cat images.config
     rc=0
     mkdir -p pgsc_calc
+    # The field pgsc_calc scored, for PRS_SUMMARY's Input column.
+    echo "\$GENOTYPE_FIELD" > pgsc_calc/GENOTYPE_FIELD
     if [ "\$(gzip -dc "\$VCF" | grep -vc '^#' || true)" -eq 0 ]; then
         # Not one score position is in the input: nothing for pgsc_calc to match.
         echo "None of the score positions is in this input; no score." | tee pgsc_calc/ZERO_MATCHES
@@ -383,8 +396,10 @@ process PRS_SUMMARY {
     FLAGS=()
     if [ -f ${results}/ZERO_MATCHES ]; then FLAGS=(--zero-matches); fi
     if [ -f ${results}/BELOW_THRESHOLD ]; then FLAGS=(--below-threshold ${results}/pgsc_calc.log); fi
+    KIND='${input_kind}'
+    if [ "\$(cat ${results}/GENOTYPE_FIELD 2> /dev/null || true)" = DS ]; then KIND="\$KIND (DS dosages)"; fi
     og prs table --sample ${meta.id} --results ${results} --sampleset sample \\
-        --scores pgs --input-kind ${input_kind} --sex '${sex}' --target ${target} \${FLAGS[@]+"\${FLAGS[@]}"} ${anc} --out ${meta.id}_prs_summary.tsv
+        --scores pgs --input-kind "\$KIND" --sex '${sex}' --target ${target} \${FLAGS[@]+"\${FLAGS[@]}"} ${anc} --out ${meta.id}_prs_summary.tsv
     cp -p ${meta.id}_prs_summary.tsv ${meta.id}_prs_summary.\$(date -r ${meta.id}_prs_summary.tsv +%Y%m%d-%H%M).tsv
 
     og_tree=\$(og --tree-hash)

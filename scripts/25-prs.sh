@@ -292,6 +292,22 @@ mv -f "${TARGET}.tmp" "$TARGET"
 rm -f "$ALLELES" "$SITES"
 N_TARGET=$({ gzip -dc "$TARGET" | grep -vc '^#'; } || true)
 echo "  ${N_TARGET} genotype records for pgsc_calc"
+# >>> genotype field (tests/test_prs_genotype_field.sh runs this block)
+# pgsc_calc reads GT unless told otherwise. An imputed VCF that declares
+# FORMAT/DS (the Michigan and TOPMed servers write it) is scored on its
+# dosages, as pgsc_calc's samplesheet guide says (vcf_genotype_field).
+GENOTYPE_FIELD=GT
+if [ "$INPUT_KIND" = vcf ] &&
+  { gzip -dc "$TARGET" 2> /dev/null || true; } |
+  awk '/^##FORMAT=<ID=DS,/ {ds = 1} /^#CHROM/ {exit} END {exit !ds}'; then
+  GENOTYPE_FIELD=DS
+fi
+# <<< genotype field
+INPUT_LABEL=$INPUT_KIND
+if [ "$GENOTYPE_FIELD" = DS ]; then
+  INPUT_LABEL="${INPUT_KIND} (DS dosages)"
+  echo "  The VCF declares FORMAT/DS (imputed dosages): pgsc_calc scores the dosages, not the GT hard calls."
+fi
 
 # --- 4. pgsc_calc ------------------------------------------------------------------
 echo ""
@@ -387,7 +403,7 @@ OWN_LINE=$(bash "${PGP_ROOT}/modules/local/prs/pgsc_error_override.sh" "$PGSC_CA
   # shellcheck disable=SC2016  # $(id -u) is expanded by the task's shell
   echo 'docker.runOptions = '"'"'-u $(id -u):$(id -g) --network none'"${MOUNT}'"
 } > "${WORK}/images.config"
-printf 'sampleset,path_prefix,chrom,format\n%s,%s,,vcf\n' "$SAMPLESET" "${WORK}/target" > "${WORK}/samplesheet.csv"
+printf 'sampleset,path_prefix,chrom,format,vcf_genotype_field\n%s,%s,,vcf,%s\n' "$SAMPLESET" "${WORK}/target" "$GENOTYPE_FIELD" > "${WORK}/samplesheet.csv"
 PGSC_ARGS=()
 if $USE_PANEL; then PGSC_ARGS=(--run_ancestry "$PANEL"); fi
 if $KEEP_AMBIGUOUS; then PGSC_ARGS+=(--keep_ambiguous); fi
@@ -448,7 +464,7 @@ fi
 run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$OG_IMAGE" \
   /pgp-bin/og prs table \
     --sample "$SAMPLE" --results "$(cpath "${WORK}/results")" --sampleset "$SAMPLESET" \
-    --scores "$(cpath "${WORK}/scores")" --input-kind "$INPUT_KIND" --sex "$SEX" \
+    --scores "$(cpath "${WORK}/scores")" --input-kind "$INPUT_LABEL" --sex "$SEX" \
     --target "$(cpath "$TARGET")" ${ZERO[@]+"${ZERO[@]}"} ${ANC_ARGS[@]+"${ANC_ARGS[@]}"} --out "$(cpath "$RESULTS_FILE")"
 # This run's summary under its time too, so the next run keeps it; an earlier
 # summary of the same minute keeps its name and this one gets -2, -3...
