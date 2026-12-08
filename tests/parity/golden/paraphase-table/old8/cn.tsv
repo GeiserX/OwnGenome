@@ -4,7 +4,7 @@ hba	HBA2	1	called	genotype -a/aa (3 alpha-globin genes); 4.2 kb deletion (-a4.2)
 ncf1	NCF1	2	called	.	6	.	.
 pms2	PMS2	2	called	.	4	33.25	.
 rccx	CYP21A2 (RCCX)	4	called	RCCX module copies (each carries CYP21A2 or its pseudogene CYP21A1P); CYP21A2 alleles: WT / WT; the copies could not be phased into two alleles	4	.	.
-smn1	SMN1	2	called	.	4	120	31.5
+smn1	SMN1	2	called	not a carrier by copy number; a 2+0 carrier (both SMN1 copies on one chromosome) or an intragenic SMN1 variant is not ruled out	4	120	31.5
 smn1	SMN2	.	no call	one haplotype seen and the depth does not settle one copy or two	4	120	31.5
 smn1	SMN exon 7-8 deletion	0	called	.	4	120	31.5
 strc	STRC	2	called	.	4	.	.
