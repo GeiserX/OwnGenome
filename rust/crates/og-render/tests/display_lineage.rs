@@ -243,7 +243,10 @@ fn roh_upd_flag_without_an_imprinted_entry_claims_no_overlap_test_or_dosage() {
             out.contains("The summary lists no imprinted region on chr3"),
             "{out}"
         );
-        assert!(out.contains("would read homozygous (check copy number"), "{out}");
+        assert!(
+            out.contains("would read homozygous (check copy number"),
+            "{out}"
+        );
         assert!(!out.contains("overlaps the flagged runs"), "{out}");
         assert!(!out.contains("would be homozygous"), "{out}");
     }
