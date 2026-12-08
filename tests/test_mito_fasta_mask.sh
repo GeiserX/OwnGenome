@@ -12,7 +12,14 @@
 #      positions under 10 reads, a position with no line counting as 0, a
 #      position listed twice taking its larger depth, a run at the end closed.
 #   2. Both paths build the mask from the BAM with that file and pass --mask.
-#   3. Both paths write no FASTA when the chrM VCF has no record.
+#   3. Both paths write no FASTA when the chrM VCF has no call to apply: an
+#      empty VCF, or one with no-call rows only (./.), which a plain record
+#      count let through as a full rCRS. They count the records that pass
+#      the same -i filter bcftools consensus applies.
+#   4. Both paths skip a chip (array) export of chip-to-vcf.sh, which types
+#      too few chrM positions (docs/chip-data-guide.md), and the module's
+#      chrM VCF output is optional so the skip does not fail the task. The
+#      chip check of step 12 runs here on synthetic VCFs.
 #
 # Run: bash tests/test_mito_fasta_mask.sh
 set -euo pipefail
@@ -49,7 +56,29 @@ for f in "$SH" "$NF"; do
     fail "${name}: bcftools consensus does not get the mask"
   fi
   grep -q 'not written (no chrM call' "$f" || fail "${name}: writes a FASTA with no chrM call"
+  grep -qE 'bcftools view -H -i ("[$]5"|\x27[$][{]keep[}]\x27)' "$f" \
+    || fail "${name}: an empty or no-call-only chrM VCF still gives a FASTA (the check counts every record)"
+  grep -q "##source=OwnGenome-chip-to-vcf" "$f" || fail "${name}: a chip (array) VCF still runs the step"
 done
+grep -q 'emit: chrm_vcf, optional: true' "$NF" || fail "MITO_EXTRACT_CHRM fails when it skips a chip VCF"
+
+# The chip check of step 12, run on synthetic VCFs: a chip export is
+# skipped and a sequencing VCF is not.
+CHIP_CHECK=$(grep -A1 '^  CHIP=' "$SH" | tr -d '\\\n' || true)
+if [ -n "$CHIP_CHECK" ]; then
+  T=$(mktemp -d)
+  printf '##fileformat=VCFv4.2\n##source=OwnGenome-chip-to-vcf\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\nchrM\t73\t.\tA\tG\t.\t.\t.\tGT\t1\n' | gzip > "$T/chip.vcf.gz"
+  printf '##fileformat=VCFv4.2\n##source=DeepVariant\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\nchrM\t73\t.\tA\tG\t50\tPASS\t.\tGT\t1/1\n' | gzip > "$T/wgs.vcf.gz"
+  for c in chip:1 wgs:0; do
+    VCF="$T/${c%%:*}.vcf.gz"
+    eval "$CHIP_CHECK"
+    if [ "$CHIP" = "${c#*:}" ]; then pass "step 12 reads ${c%%:*}.vcf.gz as chip=${CHIP}"
+    else fail "step 12 reads ${c%%:*}.vcf.gz as chip=${CHIP:-empty}, not ${c#*:}"; fi
+  done
+  rm -rf "$T"
+else
+  fail "step 12 has no chip check"
+fi
 grep -q 'path(depth_mask)' "$NF" || fail "MITO_EXTRACT_CHRM does not take the mask script"
 grep -q 'mito-depth-mask.awk' "${REPO}/workflows/clinical.nf" || fail "workflows/clinical.nf does not pass the mask script"
 grep -q 'join(ch_bam' <(sed -n '/MITO_EXTRACT_CHRM(/,/^        )/p' "${REPO}/workflows/clinical.nf") \
