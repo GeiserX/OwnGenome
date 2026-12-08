@@ -393,9 +393,13 @@ impl Pass<'_> {
                 let opts = resolve(&cg, fset.as_deref(), mset.as_deref());
                 match opts.as_slice() {
                     [] => How::Inconsistent,
+                    // A sequenced parent with no call here (a site with no
+                    // reads) confirms no allele: the one the other parent's
+                    // genotype leaves to it may as well be new. An
+                    // unsequenced parent's allele is inferred as before.
                     [(f, m)] => {
-                        frm_f = Some(*f);
-                        frm_m = Some(*m);
+                        frm_f = (f_known || !ch.f_seq).then_some(*f);
+                        frm_m = (m_known || !ch.m_seq).then_some(*m);
                         How::Genotype
                     }
                     _ => How::Ambiguous,

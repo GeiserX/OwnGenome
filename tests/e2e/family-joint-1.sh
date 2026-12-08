@@ -314,6 +314,16 @@ check_eq "HG004 has no genotype at the site her block has no reads for (${Z_CHR:
 # shellcheck disable=SC2016  # awk program
 check_eq "and the site is no de novo candidate of HG002" \
   "$(awk_count "${OUT}/family/de_novo.tsv" -F'\t' -v c="${Z_CHR:-none}" -v p="${Z_POS:-0}" '$1 == "HG002" && $2 == c && $3 == p')" 0
+# The inheritance table keeps the father's REF there and gives the mother no
+# allele: her unread site does not tell whether HG002's ALT came from her or
+# is new, so it is not hers (nor her copy in a clinical pair: the report's
+# compound_het.tsv takes its origins from the same assignment).
+# shellcheck disable=SC2016  # awk program
+ZINH=$(gzip -dc "${OUT}/family/HG002_inheritance.tsv.gz" 2>/dev/null | awk -F'\t' -v c="${Z_CHR:-none}" -v p="${Z_POS:-0}" '
+  $1 == c && $2 == p { print $3 " " $8 " " $9 " " $10; exit }')
+read -r Z_REF Z_FROM_F Z_FROM_M Z_HOW <<< "${ZINH:-none none none none}"
+check_eq "HG002's inheritance row there: the father's REF, no allele from the unread mother" \
+  "${Z_FROM_F} ${Z_FROM_M} ${Z_HOW}" "${Z_REF} . genotype"
 
 # --- 5. A single-sample run is what the trio run publishes for the sample --------------------
 # norm DIR: one line per published file (outside pipeline_info), its path and

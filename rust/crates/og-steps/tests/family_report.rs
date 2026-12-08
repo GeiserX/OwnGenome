@@ -883,6 +883,89 @@ fn report_alleles_de_novo_compound_het_phase() {
     );
 }
 
+/// A sequenced parent with no call at a site (GLnexus writes `./.` where her
+/// gVCF block has no reads) confirms no allele there: the child's ALT that
+/// the other parent lacks may as well be new. It is not taken as hers in the
+/// inheritance table, nor as her copy in a clinical pair.
+#[test]
+fn an_unread_parent_confirms_no_allele() {
+    //             dad      kid      mum
+    let rows: Vec<Site> = vec![
+        ("chr2", 100, "A", "G", vec!["0/1", "0/1", "0/0"]), // gene G1, from dad
+        ("chr2", 200, "C", "T", vec!["0/0", "0/1", "./.:0:0,0:0"]), // gene G1, mum unread
+        ("chr2", 300, "G", "A", vec!["0/0", "0/1", "0/1"]), // control: from mum
+    ];
+    let samples = ["dad", "kid", "mum"];
+    let par = par();
+    let d = Tmp::new("report-unread");
+    prepare(&d, TRIO, KDM, &[]);
+    let out = d.j("out");
+    let members = d.j("out/members.tsv");
+    let pairs = pairs_file(&d.j("pairs.tsv"), TRIO_PAIRS);
+    let rel = d.j("out/relationships.tsv");
+    run(&[
+        "check",
+        "--members",
+        &members,
+        "--pairs",
+        &pairs,
+        "--out",
+        &rel,
+    ]);
+    let vcf = joint(&d.j("family.vcf.gz"), &rows, &samples, false);
+    let cand = write(
+        &d.j("kid_clinical.vcf"),
+        &format!(
+            "{HEAD}#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tkid\n\
+             chr2\t100\t.\tA\tG\t50\tPASS\tCSQ=G|missense_variant|MODERATE|G1\tGT\t0/1\n\
+             chr2\t200\t.\tC\tT\t50\tPASS\tCSQ=T|stop_gained|HIGH|G1\tGT\t0/1\n"
+        ),
+    );
+    let kid_cand = format!("kid={cand}");
+    let (rc, log) = run(&[
+        "report",
+        "--members",
+        &members,
+        "--relationships",
+        &rel,
+        "--vcf",
+        &vcf,
+        "--candidates",
+        &kid_cand,
+        "--par-bed",
+        &par,
+        "--out-dir",
+        &out,
+    ]);
+    assert!(rc == 0, "report runs (exit {rc}): {log}");
+    let inh = read_inh(&d.j("out/kid_inheritance.tsv.gz"));
+    assert_eq!(
+        got(&inh, "chr2", 200),
+        t3("C", ".", "genotype"),
+        "chr2:200 the father passed C; the T is not the unread mother's"
+    );
+    assert_eq!(
+        got(&inh, "chr2", 300),
+        t3("G", "A", "genotype"),
+        "chr2:300 the A came from the mother, who has a call"
+    );
+    let ch = tsv(&d.j("out/compound_het.tsv"));
+    let g1: Vec<[&str; 3]> = ch
+        .iter()
+        .filter(|r| get(r, "gene") == "G1")
+        .map(|r| [get(r, "a_from"), get(r, "b_from"), get(r, "phase")])
+        .collect();
+    assert_eq!(
+        g1,
+        [["father", ".", "unknown"]],
+        "G1: the stop_gained allele has no confirmed origin, so the pair is not in trans: {ch:?}"
+    );
+    assert!(
+        tsv(&d.j("out/de_novo.tsv")).is_empty(),
+        "no de novo candidate where a parent has no call"
+    );
+}
+
 /// A daughter's X comes from both parents: an allele the father carries is
 /// not de novo.
 #[test]
