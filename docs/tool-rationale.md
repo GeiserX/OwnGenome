@@ -166,7 +166,7 @@ Manta is the primary SV caller because:
 |---|---|
 | Quick SV scan | Manta only (22-41 min, measured) |
 | Balanced analysis | Manta + Delly with consensus merge (the pipeline runs them side by side: up to 3 h 19 min, Delly's time, measured) |
-| Maximum sensitivity | All three callers + consensus merge (side by side, so about the same as Manta + Delly; the merge takes seconds, measured) |
+| Fewest missed calls | All three callers, each caller's calls read on their own and through AnnotSV (step 5), not the consensus merge, which keeps only calls two callers agree on (side by side, so about the same time as Manta + Delly, measured) |
 | Large CNV focus | CNVpytor alone or CNVpytor + Manta |
 | Inversions / translocations | Delly (strongest for these SV types) |
 

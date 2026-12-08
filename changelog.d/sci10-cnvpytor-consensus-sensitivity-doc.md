@@ -1,0 +1,1 @@
+- The CNVpytor, Delly and tool-choice docs no longer say the step 22 consensus gives maximum sensitivity. The consensus keeps only calls two callers agree on, so it favours corroborated calls and drops real single-caller ones; the docs now point to each caller's own calls and AnnotSV's step 5 table for review that should miss less.
