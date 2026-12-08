@@ -1,0 +1,1 @@
+- The SV docs no longer give two different "typical" Manta call counts per genome (3,000-5,000 on one page, 7,000-9,000 on the other), neither with a source, and no longer call Delly more sensitive because it calls more SVs. Only Manta has a truth-set recall here (docs/accuracy.md).

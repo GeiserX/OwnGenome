@@ -129,7 +129,7 @@ The pipeline runs up to three SV callers and merges their output (step 22). Each
 | **Signal types** | Paired-end + split-read | Paired-end + split-read + read-depth | Read-depth only |
 | **Best for** | DEL, DUP, INV, small indels | INV, BND (translocations) | Large CNVs (>1 kb) |
 | **Runtime (30-40x, measured)** | 22-41 min on 8 CPUs | 21 min - 3 h 19 min, on about one core | 14-20 min on 4 CPUs |
-| **Typical call count** | 3,000-5,000 SVs | 5,000-15,000 SVs | 500-2,000 CNVs |
+| **Typical call count** | Not measured | 5,000-15,000 SVs | 500-2,000 CNVs |
 
 ### Default: Manta (with optional Delly + CNVpytor for consensus)
 
@@ -143,8 +143,8 @@ Manta is the primary SV caller because:
 ### Delly: strengths and role
 
 - **Best for inversions and balanced translocations.** Delly combines all three signal types (paired-end, split-read, read-depth) and is the most accurate caller for inversions (INV) and breakend events (BND).
-- **Higher sensitivity overall.** Delly calls more SVs than Manta (5,000-15,000 vs 3,000-5,000), catching events that Manta's more conservative filters miss.
-- **Higher false positive rate.** The extra sensitivity comes with more false calls. Step 22 marks the calls that two or more callers agree on, and the reports show that support. Agreement with Manta is not independent proof: both callers read split and paired reads.
+- **Sensitivity not compared.** Only Manta is scored against a truth set here (HG002, all PASS SVs of at least 50 bp: recall 0.23, [accuracy](accuracy.md)). There is no matching recall for Delly, and a larger call count alone does not show that a caller finds more real events.
+- **Higher false positive rate.** More calls can mean more false calls. Step 22 marks the calls that two or more callers agree on, and the reports show that support. Agreement with Manta is not independent proof: both callers read split and paired reads.
 
 ### CNVpytor: strengths and role
 
