@@ -933,3 +933,83 @@ fn ryr1_competing_condition_holds_across_review_levels() {
         }
     }
 }
+
+#[test]
+fn a_low_share_tp53_call_says_it_can_be_a_blood_clone() {
+    let call = |gene: &str, pos: i128, gt: &str, ad: &str, condition: &str| -> Vec<String> {
+        let info = format!(
+            "GENEINFO={gene}:1;CLNSIG=Pathogenic;\
+             CLNREVSTAT=criteria_provided,_multiple_submitters,_no_conflicts;CLNDN={condition}"
+        );
+        let sample = format!("{gt}:60:100:{ad}");
+        [
+            "chr17",
+            &pos.to_string(),
+            ".",
+            "C",
+            "T",
+            ".",
+            "PASS",
+            &info,
+            "GT:GQ:DP:AD",
+            &sample,
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect()
+    };
+    let note = |row: &Vec<String>| -> Option<String> {
+        let v = tier(ASSETS, vec![row.clone()]);
+        let pos: i128 = row[1].parse().unwrap();
+        match sf_row(&v, pos).get("origin_note") {
+            Some(Value::Str(s)) => Some(s.clone()),
+            None => None,
+            other => panic!("{other:?}"),
+        }
+    };
+    // TP53 at 30% alt reads passes the 0.2-0.8 heterozygote window, so the
+    // row stays counted, but it says the call can be a blood clone.
+    let clone = note(&call(
+        "TP53",
+        7_674_220,
+        "0/1",
+        "70,30",
+        "Li-Fraumeni_syndrome",
+    ))
+    .expect("TP53 at 0.30 carries the origin note");
+    assert!(clone.starts_with("alt reads 0.30 of the depth"), "{clone}");
+    assert!(clone.contains("clonal haematopoiesis"), "{clone}");
+    assert!(clone.contains("skin fibroblasts"), "{clone}");
+    let v = tier(
+        ASSETS,
+        vec![call(
+            "TP53",
+            7_674_220,
+            "0/1",
+            "70,30",
+            "Li-Fraumeni_syndrome",
+        )],
+    );
+    assert_eq!(rows(&v, "clinvar_hits").len(), 1, "{v:?}");
+    // A balanced TP53 heterozygote, or a non-CHIP gene at 30%: no note.
+    assert_eq!(
+        note(&call(
+            "TP53",
+            7_674_220,
+            "0/1",
+            "50,48",
+            "Li-Fraumeni_syndrome"
+        )),
+        None
+    );
+    assert_eq!(
+        note(&call(
+            "BRCA1",
+            43_045_000,
+            "0/1",
+            "70,30",
+            "Hereditary_breast_ovarian_cancer_syndrome"
+        )),
+        None
+    );
+}

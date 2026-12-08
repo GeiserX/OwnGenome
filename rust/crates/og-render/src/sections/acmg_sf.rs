@@ -102,7 +102,12 @@ pub fn high_marks(x: &D<'_>, lead: &str) -> Result<String, Malformed> {
 /// row, then the pair word of a recessive gene with its phase and note.
 fn extra(x: &D<'_>, assessment: bool) -> Result<String, Malformed> {
     let mut out = String::new();
-    for k in ["rule_note", "rule_condition", "mechanism_note"] {
+    for k in [
+        "rule_note",
+        "rule_condition",
+        "mechanism_note",
+        "origin_note",
+    ] {
         if let Some(v) = x.opt(k)? {
             out += &format!("; {}", v.text()?);
         }

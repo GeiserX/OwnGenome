@@ -1320,3 +1320,26 @@ fn a_rule_condition_keeps_a_saved_severity_reason_visible_in_the_apart_lines() {
         ]
     );
 }
+
+#[test]
+fn an_sf_row_shows_its_origin_note() {
+    let sfv = pycompat::json::loads(
+        r#"{"clinvar_hits": [{"gene": "TP53", "variant": "chr17:7674220 C>T",
+            "genotype": "het", "significance": "Pathogenic", "low_confidence": false,
+            "origin_note": "alt reads 0.30 of the depth, synthetic note"}],
+            "high_impact": [{"gene": "TP53", "variant": "chr17:7675000 G>A",
+            "genotype": "het", "consequence": "stop_gained",
+            "origin_note": "alt reads 0.25 of the depth, synthetic note"}]}"#,
+    )
+    .unwrap();
+    let rows = og_render::sections::acmg_sf::rows(&D::new(&sfv, "acmg_sf"), false).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        rows[0].3,
+        "ClinVar Pathogenic; alt reads 0.30 of the depth, synthetic note"
+    );
+    assert_eq!(
+        rows[1].3,
+        "VEP prediction for review: stop_gained; alt reads 0.25 of the depth, synthetic note"
+    );
+}

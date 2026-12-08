@@ -281,6 +281,24 @@ pub fn call_check(
     )
 }
 
+/// The alt read share of a heterozygous call (one reference and one alt
+/// allele) when it is below 0.35, step 49's cut between a clone and an
+/// inherited variant; `None` otherwise or without usable AD.
+fn low_het_share(gt: &str, ad: Option<&str>) -> Option<f64> {
+    let [a, b] = Gt::parse(gt.as_bytes())?.called_diploid()?;
+    if (a == 0) == (b == 0) {
+        return None;
+    }
+    let depths: Vec<&str> = ad?.split(',').collect();
+    if depths.len() < 2 || !depths.iter().all(|x| isdigit(x)) {
+        return None;
+    }
+    let n: Vec<i128> = depths.iter().filter_map(|x| crate::int(x).ok()).collect();
+    let total: i128 = n.iter().sum();
+    let share = n[1..].iter().sum::<i128>() as f64 / total as f64;
+    (total > 0 && share < 0.35).then_some(share)
+}
+
 /// One record of the clinical VCF with a HIGH-impact ranked entry.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HighRecord {
@@ -1215,6 +1233,30 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
             x.fields
                 .insert("severity".into(), Value::Str(kind.to_owned()));
             x.apart = Some(format!("{}: {kind} allele", s.name));
+        }
+    }
+    // A heterozygous call in a gene of step 49's CHIP table (TP53) whose
+    // alt reads are few can be an acquired blood clone, not an inherited
+    // variant. The row stays where it is and says so.
+    let chip: HashSet<String> = asset_rows(i.assets, "chip_genes.tsv")
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|r| r.get("gene").flatten().map(str::to_owned))
+        .collect();
+    for x in clinvar.iter_mut().chain(high.iter_mut()) {
+        if chip.contains(&x.gene)
+            && let Some(share) = low_het_share(&x.gt, x.ad.as_deref())
+        {
+            x.fields.insert(
+                "origin_note".into(),
+                Value::Str(format!(
+                    "alt reads {} of the depth, below the about half an inherited heterozygous \
+                     variant shows. In blood or saliva DNA this can be an acquired blood clone \
+                     (clonal haematopoiesis), not an inherited variant: confirm it in another \
+                     tissue, such as cultured skin fibroblasts, before acting on it as inherited",
+                    pycompat::fmt::fixed(share, 2)
+                )),
+            );
         }
     }
     let (svs, sv_checked, sv_note) = sf_structural(i.deletions, &rules);

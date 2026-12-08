@@ -1,0 +1,1 @@
+- A heterozygous secondary finding in a gene of step 49's CHIP table (TP53 on the ACMG SF list) whose alt reads are under 35% of the depth now says it can be an acquired blood clone (clonal haematopoiesis), not an inherited variant, and asks for confirmation in another tissue, such as cultured skin fibroblasts, before acting on it as inherited. The row stays where it was.
