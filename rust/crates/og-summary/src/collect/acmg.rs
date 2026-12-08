@@ -1006,10 +1006,10 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
         };
         for r in recs {
             let row = Hit::parse(r, *floor)?;
+            if let Some(flag) = &row.cdna_review {
+                cdna.insert(row.key(), flag.clone());
+            }
             if let Some(reason) = row.evidence() {
-                if row.call_evidence == Some(super::clinvar::CDNA_REVIEW) {
-                    cdna.insert(row.key(), reason.clone());
-                }
                 unverified.insert(row.key(), reason);
             }
             let info = info_map(&r[7]);

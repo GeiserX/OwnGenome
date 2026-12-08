@@ -1149,6 +1149,49 @@ mod tests {
             panic!("{clinvar:?}")
         };
         assert_eq!(m["cdna_flagged"], Value::Int(2));
+
+        // The flagged BRCA1 hit with neither GQ nor DP: the missing metrics
+        // hold it too, and the read pattern stays a reason of its own, so
+        // the sound VEP record of the same allele is still held.
+        dir.put(
+            "clinvar/S_clinvar_hits.vcf",
+            &format!(
+                "{header}{}{}chr17\t43094464\t.\tG\tA\t50\tPASS\tGENEINFO=BRCA1:1;\
+                 CLNSIG=Pathogenic;CLNREVSTAT=reviewed_by_expert_panel\tGT:AD\t0/1:20,20\n",
+                hit("chr7", 117_559_590, "CFTR"),
+                hit("chr13", 32_340_300, "BRCA2"),
+            ),
+        );
+        let summary = collect(&input).unwrap();
+        let section = summary
+            .sections
+            .iter()
+            .find(|s| s.spec.key == "acmg_sf")
+            .unwrap();
+        let Value::Object(m) = section.to_json() else {
+            panic!("acmg_sf")
+        };
+        let acmg = m["data"].clone();
+        assert!(
+            !genes(&list(&acmg, "high_impact")).contains(&"BRCA1".to_owned()),
+            "{acmg:?}"
+        );
+        let held = list(&acmg, "not_reported");
+        assert!(
+            held.iter().any(|r| r["gene"] == Value::Str("BRCA1".into())
+                && matches!(&r["call_evidence"], Value::Str(e) if e.contains(counts))
+                && r.get("consequence") == Some(&Value::Str("stop_gained".into()))),
+            "{acmg:?}"
+        );
+        let brca1 = held
+            .iter()
+            .find(|r| r["gene"] == Value::Str("BRCA1".into()) && r.get("consequence").is_none())
+            .unwrap_or_else(|| panic!("{acmg:?}"));
+        assert!(
+            matches!(&brca1["reason"], Value::Str(r)
+                if r.contains("No genotype quality or read depth") && r.contains(counts)),
+            "{brca1:?}"
+        );
     }
 
     #[test]

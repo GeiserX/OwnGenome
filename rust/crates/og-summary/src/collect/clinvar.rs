@@ -184,8 +184,10 @@ pub struct Hit {
     pub gq: Option<i128>,
     pub low_confidence: bool,
     pub call_evidence: Option<&'static str>,
-    /// The cDNA hold with the check's read counts, on the copy of the hits
-    /// the ACMG and carrier collectors read; see [`Hit::evidence`].
+    /// The cDNA hold of an allele step 06's cDNA read check flagged, with
+    /// the check's read counts when it has them, on the copy of the hits the
+    /// ACMG and carrier collectors read. It is kept whatever other reason
+    /// holds the call (a missing GQ and DP, say); see [`Hit::evidence`].
     pub cdna_review: Option<String>,
     pub frequency: Option<Frequency>,
     pub cdna: Option<Value>,
@@ -334,9 +336,11 @@ impl Hit {
             .find(|item| *item == CDNA_ROW || item.starts_with(&format!("{CDNA_ROW}=")));
         let call_evidence = unverified_call(array, gq.is_some(), dp.is_some())
             .or_else(|| cdna_mark.map(|_| CDNA_REVIEW));
-        let cdna_review = cdna_mark
-            .and_then(|m| m.strip_prefix(&format!("{CDNA_ROW}=")))
-            .and_then(cdna_review);
+        let cdna_review = cdna_mark.map(|m| {
+            m.strip_prefix(&format!("{CDNA_ROW}="))
+                .and_then(cdna_review)
+                .unwrap_or_else(|| CDNA_REVIEW.to_owned())
+        });
         let pos = text::pos(r)?;
         let s = |v: &str| v.replace('_', " ");
         let or_dot = |v: String| if v.is_empty() { ".".to_owned() } else { v };
@@ -371,11 +375,16 @@ impl Hit {
     }
 
     /// Why the call is held, as the ACMG and carrier cards show it: the
-    /// cDNA hold with its read counts when the check table has them.
+    /// cDNA hold with its read counts when the check table has them, after
+    /// any other reason, since the read pattern is a reason of its own.
     pub fn evidence(&self) -> Option<String> {
         match (&self.cdna_review, self.call_evidence) {
-            (Some(text), Some(CDNA_REVIEW)) => Some(text.clone()),
-            (_, reason) => reason.map(str::to_owned),
+            (Some(text), None | Some(CDNA_REVIEW)) => Some(text.clone()),
+            (Some(text), Some(reason)) => Some(format!(
+                "{}. {text}",
+                reason.trim_end_matches(". Confirm with clinical testing")
+            )),
+            (None, reason) => reason.map(str::to_owned),
         }
     }
 
