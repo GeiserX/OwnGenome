@@ -16,7 +16,8 @@ bash_blocks() {
 }
 
 # --- A vendor-style file ----------------------------------------------------------
-# Ensembl names, a ##GVCFBlock line, two reference blocks, and four header lines
+# Ensembl names, a ##GVCFBlock line, two reference blocks, caller version lines
+# (one with the sample id after the number), and four header lines
 # that carry the sample id the way different tools write it.
 V="${G}/vendor"
 mkdir -p "$V"
@@ -25,6 +26,8 @@ mkdir -p "$V"
   echo '##INFO=<ID=END,Number=1,Type=Integer,Description="End position of the reference block">'
   echo '##GVCFBlock0-20=minGQ=0(inclusive),maxGQ=20(exclusive)'
   echo '##DeepVariant_version=1.6.1'
+  echo '##clair3_version=1.0.10'
+  echo "##DeepVariant_version=1.6.1 ${SAMPLE}"
   echo "##bcftoolsCommand=mpileup -f ref.fa ${SAMPLE}_vendor.bam"
   echo "##commandline=\"caller --sample ${SAMPLE} --out ${SAMPLE}.genome.vcf\""
   echo "##cmdline=caller ${SAMPLE}"
@@ -71,8 +74,9 @@ check_eq "same records as the fixture VCF" \
 check_eq "the sample column is the label" "$(bcf query -l vendor/sample1.vcf.gz)" sample1
 HDR=$(gzip -dc "$OUT" | grep '^#')
 check_eq "header lines outside the kept list" \
-  "$(grep -vcE '^(##(fileformat|FILTER|INFO|FORMAT|ALT|contig|DeepVariant_version|Clair3_version)=|##source=OwnGenome-chip-to-vcf$|##PGP_SOURCE=genotyping_array$|#CHROM)' <<< "$HDR" || true)" 0
-check "the caller version is kept" has '^##DeepVariant_version=' "$HDR"
+  "$(grep -vcE '^(##(fileformat|FILTER|INFO|FORMAT|ALT|contig)=|##(DeepVariant|clair3)_version=v?[0-9]+(\.[0-9]+)*$|##source=OwnGenome-chip-to-vcf$|##PGP_SOURCE=genotyping_array$|#CHROM)' <<< "$HDR" || true)" 0
+check "the DeepVariant version is kept" has '^##DeepVariant_version=1\.6\.1$' "$HDR"
+check "the Clair3 version is kept" has '^##clair3_version=1\.0\.10$' "$HDR"
 check "no ##GVCFBlock line" lacks '^##GVCFBlock' "$HDR"
 check_eq "header lines naming the sample" "$(grep -c "$SAMPLE" <<< "$HDR" || true)" 0
 for k in bcftoolsCommand commandline cmdline GATKCommandLine; do

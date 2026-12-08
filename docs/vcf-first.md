@@ -56,7 +56,8 @@ Each step reads `IN` and points it at the file it wrote, so skip a step your fil
 ```bash
 bcftools index -s "$IN" | cut -f1 | paste -sd' ' -
 bcftools query -f '%ALT\n' "$IN" | grep -cE '^(<\*>|<NON_REF>|\.)$' || true
-bcftools view --no-version -h "$IN" | grep -vE '^(##(fileformat|FILTER|INFO|FORMAT|ALT|contig)=|#CHROM)' || true
+bcftools view --no-version -h "$IN" \
+  | grep -vE '^(##(fileformat|FILTER|INFO|FORMAT|ALT|contig)=|##(DeepVariant|clair3)_version=v?[0-9]+(\.[0-9]+)*$|##source=OwnGenome-chip-to-vcf$|##PGP_SOURCE=genotyping_array$|#CHROM)' || true
 ```
 
 The first line lists the contigs that hold records. Nextflow accepts `chr1 chr2 ...` and normalizes primary aliases such as `1 2 ...` in an indexed working copy. If both names for a chromosome appear, precheck stops. The second counts reference-only records, and anything above 0 means a gVCF that needs step 3. The third prints the header lines step 4 removes. Those often hold your name, your sample id, a file name or the provider's command lines.
@@ -91,13 +92,13 @@ This is a workaround, and it costs PharmCAT calls. Without the blocks, PharmCAT 
 
 ```bash
 bcftools view --no-version -h "$IN" \
-  | grep -E '^(##(fileformat|FILTER|INFO|FORMAT|ALT|contig|DeepVariant_version|Clair3_version)=|##source=OwnGenome-chip-to-vcf$|##PGP_SOURCE=genotyping_array$|#CHROM)' > header.txt
+  | grep -E '^(##(fileformat|FILTER|INFO|FORMAT|ALT|contig)=|##(DeepVariant|clair3)_version=v?[0-9]+(\.[0-9]+)*$|##source=OwnGenome-chip-to-vcf$|##PGP_SOURCE=genotyping_array$|#CHROM)' > header.txt
 echo "$LABEL" > names.txt
 bcftools reheader -h header.txt -s names.txt -o "$LABEL.vcf.gz" "$IN"
 bcftools index -t "$LABEL.vcf.gz"
 ```
 
-This keeps only the header lines the tools need and renames the sample column to `LABEL`. It keeps four lines that name no person, because the pipeline reads them: `##source=OwnGenome-chip-to-vcf` and `##PGP_SOURCE=genotyping_array` mark genotyping array calls, which the ClinVar screen labels for confirmation and the precheck sends to [array review](nextflow.md#filterpass-required), and `##DeepVariant_version` and `##Clair3_version` name the caller, which the companion gVCF check compares. It drops `##GVCFBlock` lines: after step 3 the file has no reference blocks, and the precheck would read that line as a gVCF. It lists what to keep rather than what to delete, because providers name their command lines differently (`##bcftoolsCommand`, `##commandline`, `##cmdline`, `##GATKCommandLine`). `bcftools annotate -x` cannot remove these lines. Run it before the pipeline, so no output repeats the old name. [Before you share outputs](nextflow.md#before-you-share-outputs) lists what else in the outputs can identify you.
+This keeps only the header lines the tools need and renames the sample column to `LABEL`. It keeps four lines that name no person, because the pipeline reads them: `##source=OwnGenome-chip-to-vcf` and `##PGP_SOURCE=genotyping_array` mark genotyping array calls, which the ClinVar screen labels for confirmation and the precheck sends to [array review](nextflow.md#filterpass-required), and `##DeepVariant_version` and `##clair3_version` (the keys as DeepVariant and Clair3 write them) name the caller, which the companion gVCF check compares. A caller line is kept only when its value is a plain version number such as `1.6.1`, so a name or a path written after the number goes with the line. It drops `##GVCFBlock` lines: after step 3 the file has no reference blocks, and the precheck would read that line as a gVCF. It lists what to keep rather than what to delete, because providers name their command lines differently (`##bcftoolsCommand`, `##commandline`, `##cmdline`, `##GATKCommandLine`). `bcftools annotate -x` cannot remove these lines. Run it before the pipeline, so no output repeats the old name. [Before you share outputs](nextflow.md#before-you-share-outputs) lists what else in the outputs can identify you.
 
 ## 5. Run the pipeline
 
