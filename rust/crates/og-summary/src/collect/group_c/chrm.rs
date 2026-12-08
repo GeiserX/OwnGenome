@@ -772,7 +772,14 @@ mod tests {
         );
         let rows: Vec<(&Value, &Value, &Value, &Value)> = items(at(&d, &["heteroplasmic_sites"]))
             .iter()
-            .map(|x| (at(x, &["pos"]), at(x, &["alt"]), at(x, &["af"]), at(x, &["low_af"])))
+            .map(|x| {
+                (
+                    at(x, &["pos"]),
+                    at(x, &["alt"]),
+                    at(x, &["af"]),
+                    at(x, &["low_af"]),
+                )
+            })
             .collect();
         let (t, f) = (Value::Bool(true), Value::Bool(false));
         assert_eq!(
