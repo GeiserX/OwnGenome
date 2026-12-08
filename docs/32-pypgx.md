@@ -27,6 +27,10 @@ Pinned in `versions.env`; [Image versions](versions.md) lists the current tags.
 
 ## Prerequisites
 
+### Whole-genome data
+
+The step needs whole-genome data, also when you run it on its own. pypgx calls copy number from read depth with a model normalized for whole genomes, so an exome's capture depth gives wrong copy numbers for the BAM-based genes. A defining site that the data does not read can be taken as the reference allele, so a star allele defined there can be missed. The Nextflow route does not run it for `--model_type WES` ([WES guide](wes-guide.md)); `scripts/32-pypgx.sh` does not check, so do not run it on an exome or on a targeted panel ([pypgx CLI](https://pypgx.readthedocs.io/en/latest/cli.html)).
+
 ### pypgx-bundle (required, one-time download)
 
 pypgx requires a companion data bundle containing 1000 Genomes phasing panels (for Beagle haplotype estimation) and CNV classifier models. The bundle is **not included** in the Docker image and must be downloaded separately (~370 MB):
@@ -243,6 +247,7 @@ The two tools are complementary. PharmCAT provides drug recommendations for the 
 - pypgx gene coverage (88 total) is broader than the 29 here: every gene pypgx can call copy number for, plus the CPIC Level A/B genes and key PharmCAT gaps. Add a row to `assets/pgx_genes.tsv` to add more; a `bam` row must be a gene pypgx marks `SV=TRUE`.
 - Star allele definitions evolve. pypgx 0.26.0 uses a specific PharmVar database snapshot that may not include the latest allele definitions.
 - SV detection accuracy depends on sequencing depth. 30X WGS is adequate; lower depths produce less reliable copy number calls.
+- **Whole genomes only.** The copy-number model is normalized for whole-genome depth, and a defining site the data does not read can default to the reference allele. An exome or a panel gives wrong copy numbers and can miss star alleles, so the step is for whole-genome data, whether run alone or through Nextflow (see Prerequisites).
 - pypgx does not produce drug recommendations directly. Its CYP2D6 call reaches PharmCAT, and so the CPIC recommendations of step 27, only through [step 36](36-pgx-consensus.md), when Cyrius (step 21, after `setup.sh --cyrius`) gives the same diplotype and the depth check passed. A lone PyPGx call appears as probable only when the report has a passing depth check and positive evidence for the CYP2D6 alleles. Step 27 also lists the genes PharmCAT could not call but pypgx did; for the other genes consult [CPIC guidelines](https://cpicpgx.org/guidelines/).
 - **The image and the bundle must be the same release.** The pinned pair is image `pypgx:0.26.0--pyh7e72e81_0` with the `0.26.0` branch of pypgx-bundle; with that pair all 23 genes of the earlier list, including its four BAM-based ones, were called on a real 30x genome (see [lessons learned](lessons-learned.md)). The 0.27.0 image against the 0.26.0 bundle failed every gene. Bump both together and rerun a known sample before trusting the new calls.
 - **GSTT1 needs an ALT contig, which the default reference does not have.** In GRCh38, GSTT1 lies on `chr22_KI270879v1_alt`. The pipeline's reference, the no-ALT analysis set, has no such contig (it leaves ALT contigs out so CYP2D6 and the other BAM genes keep their depth, see [realignment](realignment.md)). The step then prints a notice, leaves GSTT1 out of depth preparation (otherwise it fails for every BAM-based gene) and writes GSTT1 with Status `not callable on this reference`, not `FAILED`: nothing went wrong, the reference cannot hold the gene. Both reports list it as not assessable on this reference. The other 28 genes are called. The rule comes from the table: a row with `callable_without_alt` `no` and its `alt_contig`.
