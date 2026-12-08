@@ -14,8 +14,35 @@ use std::io::{self, Write};
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
 
 use rustix::fs::{Mode, OFlags};
+
+/// How long a busy lock is retried before og says it waits. A child that any
+/// thread of this process forks inherits every open file description, a held
+/// lock's included, until its exec closes the close-on-exec copies. For that
+/// moment the child holds the lock. It is not an installer worth naming.
+pub(crate) const FORK_HOLD_GRACE: Duration = Duration::from_millis(250);
+const GRACE_STEP: Duration = Duration::from_millis(5);
+
+/// Try a non-blocking lock until it is taken or [`FORK_HOLD_GRACE`] passes.
+/// `try_once` returns Ok(true) when it took the lock and Ok(false) when the
+/// lock is busy. Ok(false) here means a real holder: say so, then block.
+fn try_past_fork_holds(
+    grace: Duration,
+    mut try_once: impl FnMut() -> io::Result<bool>,
+) -> io::Result<bool> {
+    let start = Instant::now();
+    loop {
+        if try_once()? {
+            return Ok(true);
+        }
+        if start.elapsed() >= grace {
+            return Ok(false);
+        }
+        std::thread::sleep(GRACE_STEP);
+    }
+}
 
 /// Owns the open file description that holds the lock.
 #[derive(Debug)]
@@ -190,23 +217,25 @@ fn lock_directory(
             FlockOperation::LockExclusive,
         )
     };
-    match flock(&fd, try_lock) {
-        Ok(()) => return Ok(()),
-        Err(Errno::WOULDBLOCK) => {
-            let holder = if label.file_name().is_some_and(|name| name == "roh_af") {
-                "process"
-            } else {
-                "installer"
-            };
-            let _ = writeln!(
-                out,
-                "  Waiting for {} (held by another {holder})...",
-                label.display()
-            );
-            let _ = out.flush();
-        }
-        Err(e) => return Err(e.into()),
+    let locked = try_past_fork_holds(FORK_HOLD_GRACE, || match flock(&fd, try_lock) {
+        Ok(()) => Ok(true),
+        Err(Errno::WOULDBLOCK) => Ok(false),
+        Err(e) => Err(e.into()),
+    })?;
+    if locked {
+        return Ok(());
     }
+    let holder = if label.file_name().is_some_and(|name| name == "roh_af") {
+        "process"
+    } else {
+        "installer"
+    };
+    let _ = writeln!(
+        out,
+        "  Waiting for {} (held by another {holder})...",
+        label.display()
+    );
+    let _ = out.flush();
     loop {
         match flock(&fd, wait_lock) {
             Err(Errno::INTR) => continue,
@@ -256,6 +285,10 @@ pub fn roh_lock_cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -
 /// keeps the persistent file separate from the old Bash lock directory,
 /// which some existing installations may still have.
 pub fn acquire(lock: &Path, out: &mut dyn Write) -> io::Result<Lock> {
+    acquire_with_grace(lock, out, FORK_HOLD_GRACE)
+}
+
+fn acquire_with_grace(lock: &Path, out: &mut dyn Write, grace: Duration) -> io::Result<Lock> {
     on_signals()?;
     let mut path = lock.as_os_str().to_os_string();
     path.push(".flock");
@@ -279,9 +312,14 @@ pub fn acquire(lock: &Path, out: &mut dyn Write) -> io::Result<Lock> {
             path.display()
         )));
     }
-    let result = match file.try_lock() {
-        Ok(()) => Ok(()),
-        Err(TryLockError::WouldBlock) => {
+    let locked = try_past_fork_holds(grace, || match file.try_lock() {
+        Ok(()) => Ok(true),
+        Err(TryLockError::WouldBlock) => Ok(false),
+        Err(TryLockError::Error(e)) => Err(e),
+    });
+    let result = match locked {
+        Ok(true) => Ok(()),
+        Ok(false) => {
             let _ = writeln!(
                 out,
                 "  Waiting for {} (held by another process)...\n  To see which process holds it: fuser -v {} (or lsof {}). Do not delete the file while a process holds it; stop that process instead.",
@@ -292,7 +330,7 @@ pub fn acquire(lock: &Path, out: &mut dyn Write) -> io::Result<Lock> {
             let _ = out.flush();
             file.lock()
         }
-        Err(TryLockError::Error(e)) => Err(e),
+        Err(e) => Err(e),
     };
     result
         .map(|()| Lock(file))
@@ -683,6 +721,109 @@ mod tests {
         rustix::process::kill_process(pid, rustix::process::Signal::TERM).unwrap();
         assert_eq!(child.wait().unwrap().code(), Some(143));
         assert!(can_lock(&lock.with_extension("lock.flock")));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Other threads fork children while this thread takes the lock, holds it
+    /// for a moment and drops it. A child forked during the hold keeps the
+    /// locked description until its exec. Returns the rounds whose acquire
+    /// printed a wait. OG_LOCK_FORK_ROUNDS sets the rounds (default 300).
+    fn fork_rounds(name: &str, grace: Duration) -> usize {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let rounds: usize = std::env::var("OG_LOCK_FORK_ROUNDS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(300);
+        let d = tmp(name);
+        let lock = d.join("x.lock");
+        let stop = Arc::new(AtomicBool::new(false));
+        let forkers: Vec<_> = (0..4)
+            .map(|_| {
+                let stop = stop.clone();
+                std::thread::spawn(move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        let _ = std::process::Command::new("true").status();
+                    }
+                })
+            })
+            .collect();
+        let mut waited = 0;
+        for _ in 0..rounds {
+            let mut out = Vec::new();
+            let held = acquire_with_grace(&lock, &mut out, grace).unwrap();
+            std::thread::sleep(Duration::from_millis(1));
+            drop(held);
+            if !out.is_empty() {
+                waited += 1;
+            }
+        }
+        stop.store(true, Ordering::Relaxed);
+        for f in forkers {
+            f.join().unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&d);
+        waited
+    }
+
+    #[test]
+    fn a_child_forked_by_another_thread_is_not_reported_as_a_holder() {
+        const NAME: &str =
+            "lock::tests::a_child_forked_by_another_thread_is_not_reported_as_a_holder";
+        const RUN: &str = "OG_LOCK_TEST_FORK_ROUNDS_RUN";
+        if std::env::var_os(RUN).is_some() {
+            // Its own process: these forks must not hold other tests' locks.
+            println!(
+                "fork-rounds-waited={}",
+                fork_rounds("fork-grace", FORK_HOLD_GRACE)
+            );
+            return;
+        }
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", NAME, "--nocapture"])
+            .env(RUN, "1")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{text}");
+        assert!(text.contains("fork-rounds-waited=0\n"), "{text}");
+    }
+
+    #[test]
+    fn a_lock_held_for_two_seconds_still_reports_the_wait() {
+        let d = tmp("held-2s");
+        let lock = d.join("x.lock");
+        let held = acquire(&lock, &mut std::io::sink()).unwrap();
+        let (l, start) = (lock.clone(), Instant::now());
+        let waiter = std::thread::spawn(move || {
+            let mut out = Vec::new();
+            let _got = acquire(&l, &mut out).unwrap();
+            (String::from_utf8(out).unwrap(), start.elapsed())
+        });
+        std::thread::sleep(Duration::from_secs(2));
+        drop(held);
+        let (out, waited) = waiter.join().unwrap();
+        assert!(out.contains("  Waiting for "), "no wait line: {out:?}");
+        assert!(waited >= Duration::from_millis(1900), "{waited:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_directory_held_for_two_seconds_still_reports_the_wait() {
+        let d = tmp("dir-held-2s");
+        let label = d.join(".setup-scores.lock");
+        let held = directory_guard(&d, &label, &mut std::io::sink()).unwrap();
+        let (dd, l, start) = (d.clone(), label.clone(), Instant::now());
+        let waiter = std::thread::spawn(move || {
+            let mut out = Vec::new();
+            let _got = directory_guard(&dd, &l, &mut out).unwrap();
+            (String::from_utf8(out).unwrap(), start.elapsed())
+        });
+        std::thread::sleep(Duration::from_secs(2));
+        drop(held);
+        let (out, waited) = waiter.join().unwrap();
+        assert!(out.contains("  Waiting for "), "no wait line: {out:?}");
+        assert!(waited >= Duration::from_millis(1900), "{waited:?}");
         let _ = std::fs::remove_dir_all(&d);
     }
 }
