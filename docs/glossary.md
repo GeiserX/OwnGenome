@@ -56,11 +56,11 @@ Terms used throughout this pipeline's documentation, explained for people who ar
 
 **Heteroplasmy** — Having a mixture of different mitochondrial DNA sequences within the same cell. Low-level heteroplasmy (<5%) is normal and increases with age.
 
-**Heterozygous (het, 0/1)** — Having two different alleles at a position (one reference, one alternate). Written as `0/1` in VCF genotype fields.
+**Heterozygous (het, 0/1)** — Having two different alleles at a position. In VCF genotype fields, `0` is the reference allele and `1`, `2` and up are the alternate alleles in the ALT column. A reference and an alternate allele is `0/1`; two different alternate alleles is `1/2`, with no reference copy.
 
 **HLA** — Human Leukocyte Antigen. A highly polymorphic gene complex on chromosome 6 involved in immune function. Difficult to type accurately from short-read WGS.
 
-**Homozygous (hom, 1/1)** — Having two copies of the same alternate allele at a position. Written as `1/1` in VCF genotype fields.
+**Homozygous (hom, 1/1)** — Having two copies of the same allele at a position. Homozygous reference is `0/0`; homozygous alternate is `1/1`, or `2/2` for the second alternate allele. A male has one copy of chrX and chrY outside the pseudoautosomal regions, so a call there is hemizygous (one allele), even when the caller writes it as `1/1`.
 
 **Imputation** — Statistical prediction of missing genotypes based on known patterns of genetic variation (linkage disequilibrium). Used to fill gaps in genotyping array data.
 
