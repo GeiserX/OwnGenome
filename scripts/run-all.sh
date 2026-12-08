@@ -5,7 +5,7 @@
 #   from the BAM index's chrX and chrY copy numbers (indexcov) for a FASTQ or BAM it calls, before DeepVariant; or it
 #   runs without it and says why ("sex unknown: not given and not inferable from the data"). A given sex wins; when the
 #   genome reads as the other one the run warns (--sex_check fail stops it).
-#   Options after the sex go to `nextflow run` as given (--sex_check warn), except -bg, and -w or -work-dir, which become
+#   Options after the sex go to `nextflow run` as given (--sex_check fail), except -bg, and -w or -work-dir, which become
 #   one absolute -w: the work directory validate-setup.sh checks (below). --max_cpus (THREADS) and --max_memory
 #   cap each task (default: the host's); they do not limit how much runs at once: Nextflow fills the machine's CPUs and RAM.
 #   When the container engine has less (Docker Desktop and colima run the containers in a VM), the defaults are the
