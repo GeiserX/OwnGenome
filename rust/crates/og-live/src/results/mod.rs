@@ -650,6 +650,8 @@ pub(crate) struct Finding {
     /// The ids its sources gave it before it took the id of its variant or
     /// event: a link to one of them opens this finding.
     aliases: Vec<String>,
+    /// What to do, when this finding needs other steps than its level's.
+    plan: Option<&'static [&'static str]>,
 }
 
 impl Finding {
@@ -679,7 +681,19 @@ impl Finding {
             dominant_condition: false,
             close_with_act: false,
             aliases: Vec::new(),
+            plan: None,
         }
+    }
+
+    /// Steps of its own in place of its level's plan.
+    fn plan(mut self, plan: &'static [&'static str]) -> Self {
+        self.plan = Some(plan);
+        self
+    }
+
+    /// What to do: its own plan, else its level's.
+    fn steps(&self) -> &'static [&'static str] {
+        self.plan.unwrap_or_else(|| self.level.plan())
     }
 
     fn variant(mut self, key: Option<VariantKey>) -> Self {
@@ -784,7 +798,7 @@ impl Finding {
             ("steps", card_list("steps")),
             ("caveat", card_list("caveat")),
             ("anchor", s(self.card)),
-            ("plan", strings(self.level.plan())),
+            ("plan", strings(self.steps())),
             ("level_words", s(self.level.words())),
             (
                 "related",
@@ -1880,7 +1894,7 @@ fn finding_view(f: &Finding, cards: &[Obj]) -> FindingView {
         level: f.level.name(),
         level_words: f.level.words(),
         section: f.card,
-        plan: f.level.plan(),
+        plan: f.steps(),
         id: f.id.clone(),
         title: f.title.clone(),
         text: f.text.clone(),
