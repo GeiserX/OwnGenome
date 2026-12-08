@@ -473,5 +473,8 @@ fn the_eye_colour_rows_name_green_or_hazel_for_the_heterozygote() {
         assert!(oca2[col].contains("green or hazel"), "{oca2:?}");
         assert!(oca2[col].contains("A/G at rs12913832"), "{oca2:?}");
     }
-    assert!(oca2["note"].contains("not a full eye-colour prediction"), "{oca2:?}");
+    assert!(
+        oca2["note"].contains("not a full eye-colour prediction"),
+        "{oca2:?}"
+    );
 }
