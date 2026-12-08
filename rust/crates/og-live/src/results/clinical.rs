@@ -237,6 +237,13 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                         if !notes.is_empty() {
                             result.push_str(&format!(" ({notes})"));
                         }
+                        if let Some(note) = carrier::zero_star_note(&D::new(c, "carrier"))? {
+                            result = if result == "." {
+                                note.to_owned()
+                            } else {
+                                format!("{result}; {note}")
+                            };
+                        }
                         cells.push(result);
                         Ok(cells)
                     })
@@ -820,6 +827,14 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                     )
                 }
             };
+            let lede = match carrier::zero_star_note(&D::new(c, "carrier"))? {
+                Some(note) => {
+                    let mut chars = note.chars();
+                    let first = chars.next().map(|c| c.to_uppercase().to_string());
+                    format!("{lede} {}{}.", first.unwrap_or_default(), chars.as_str())
+                }
+                None => lede,
+            };
             let finding = Finding::new(level, "carrier-list", &key, title, lede)
                 .detail(format!("{g} {} {gt}", text_or(variant, "")))
                 .evidence("Genotype", &s(&gt));
@@ -968,6 +983,32 @@ mod tests {
         assert!(found[0].text.contains("result unclear"));
         assert!(found[0].text.contains("cardiac assessment"));
         assert!(matches!(found[0].level, Level::Review));
+    }
+
+    #[test]
+    fn a_zero_star_carrier_finding_asks_for_the_classification_to_be_confirmed() {
+        let summary = parse(
+            r#""carrier":{"state":"ok","data":{"carriers":[
+              {"gene":"GENEA","variant":"chr1:100 C>T","genotype":"het","stars":0,
+               "significance":"Pathogenic","inheritance":"AR","condition":"Synthetic condition"},
+              {"gene":"GENEB","variant":"chr1:200 C>T","genotype":"het","stars":2,
+               "significance":"Pathogenic","inheritance":"AR","condition":"Synthetic condition"}
+            ]}}"#,
+        );
+        let mut found = Vec::new();
+        family_findings(&summary, &mut found);
+        assert_eq!(found.len(), 2);
+        const NOTE: &str =
+            "The ClinVar record has no assertion criteria (0 stars): confirm the classification.";
+        assert!(found[0].text.ends_with(NOTE), "{}", found[0].text);
+        assert!(
+            !found[1].text.contains("assertion criteria"),
+            "{}",
+            found[1].text
+        );
+        let table = card("carrier-list", &summary).unwrap().table.unwrap();
+        let shown = format!("{:?}", rows(val(&table, "rows")));
+        assert_eq!(shown.matches("no assertion criteria").count(), 1, "{shown}");
     }
 
     #[test]

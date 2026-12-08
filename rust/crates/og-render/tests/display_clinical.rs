@@ -350,9 +350,9 @@ fn a_carrier_row_shows_its_low_confidence_mark_and_its_pair() {
     for page in [&t, &h] {
         assert!(
             page.contains(
-                "GENEA (Invented condition; AR): chr1:1000 C&gt;T het, ClinVar Pathogenic; low-confidence call: check the reads"
+                "GENEA (Invented condition; AR): chr1:1000 C&gt;T het, ClinVar Pathogenic, 2 stars; low-confidence call: check the reads"
             ) || page.contains(
-                "GENEA (Invented condition; AR): chr1:1000 C>T het, ClinVar Pathogenic; low-confidence call: check the reads"
+                "GENEA (Invented condition; AR): chr1:1000 C>T het, ClinVar Pathogenic, 2 stars; low-confidence call: check the reads"
             ),
             "{page}"
         );
@@ -365,7 +365,7 @@ fn a_carrier_row_shows_its_low_confidence_mark_and_its_pair() {
     }
 }
 
-/// The control: a carrier row with neither mark prints as it did.
+/// The control: a carrier row with neither mark prints its stars only.
 #[test]
 fn a_carrier_row_without_marks_prints_as_before() {
     let s = carrier(
@@ -377,9 +377,41 @@ fn a_carrier_row_without_marks_prints_as_before() {
     );
     let (t, _) = reports(&s);
     assert!(
-        t.contains("  GENEA (Invented condition; AR): chr1:1000 C>T het, ClinVar Pathogenic\n"),
+        t.contains(
+            "  GENEA (Invented condition; AR): chr1:1000 C>T het, ClinVar Pathogenic, 2 stars\n"
+        ),
         "{t}"
     );
+}
+
+/// A 0-star ClinVar record (no assertion criteria) is qualified on every
+/// list; a 1-star one prints its stars only.
+#[test]
+fn a_zero_star_carrier_row_asks_for_the_classification_to_be_confirmed() {
+    let zero = carrier_row("GENEA", "het", r#", "low_confidence": false"#)
+        .replace(r#""stars": 2"#, r#""stars": 0"#);
+    let one = carrier_row("GENEB", "het", r#", "low_confidence": false"#)
+        .replace(r#""stars": 2"#, r#""stars": 1"#);
+    let hom = carrier_row("GENEC", "hom", r#", "low_confidence": false"#)
+        .replace(r#""stars": 2"#, r#""stars": 0"#);
+    let s = carrier(&format!("[{zero}, {one}]"), &format!("[{hom}]"));
+    let (t, h) = reports(&s);
+    for page in [&t, &h] {
+        for line in [
+            "GENEA (Invented condition; AR): chr1:1000 C{gt}T het, ClinVar Pathogenic, 0 stars; \
+             the ClinVar record has no assertion criteria (0 stars): confirm the classification",
+            "GENEB (Invented condition; AR): chr1:1000 C{gt}T het, ClinVar Pathogenic, 1 star",
+            "GENEC (Invented condition; AR): chr1:1000 C{gt}T hom, ClinVar Pathogenic, 0 stars; \
+             the ClinVar record has no assertion criteria (0 stars): confirm the classification",
+        ] {
+            assert!(
+                page.contains(&line.replace("{gt}", ">"))
+                    || page.contains(&line.replace("{gt}", "&gt;")),
+                "{line}: {page}"
+            );
+        }
+    }
+    assert!(!t.contains("1 star;"), "{t}");
 }
 
 // --- the two-hit line ----------------------------------------------------------------------

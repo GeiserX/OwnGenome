@@ -1,0 +1,1 @@
+- Every row of the sample's carrier list now shows its ClinVar review status (stars) in the text and HTML reports. A row whose ClinVar record has no assertion criteria (0 stars) says so and asks for the classification to be confirmed, there and on the live page. Counts and lists do not change.

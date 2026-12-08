@@ -25,6 +25,29 @@ pub fn interpretation(row: &Value) -> Option<(&'static str, Vec<&str>)> {
     og_summary::collect::phase::interpretation(row)
 }
 
+/// The ClinVar review status of a row, `", 2 stars"`; `""` for a row
+/// written before the list kept it.
+fn stars(x: &D<'_>) -> Result<String, Malformed> {
+    Ok(match x.get("stars")?.filter(|n| !matches!(n.v, Value::Null)) {
+        Some(n) => {
+            let n = n.text()?;
+            format!(", {n} star{}", if n == "1" { "" } else { "s" })
+        }
+        None => String::new(),
+    })
+}
+
+/// The qualifier of a row whose ClinVar record has no assertion criteria
+/// (0 stars): the classification has no stated method behind it.
+pub fn zero_star_note(x: &D<'_>) -> Result<Option<&'static str>, Malformed> {
+    Ok(match x.get("stars")?.filter(|n| !matches!(n.v, Value::Null)) {
+        Some(n) if n.text()? == "0" => Some(
+            "the ClinVar record has no assertion criteria (0 stars): confirm the classification",
+        ),
+        _ => None,
+    })
+}
+
 fn marks(x: &D<'_>) -> Result<String, Malformed> {
     if let Some(reason) = x.opt("call_evidence")? {
         let mut out = format!(" ({})", reason.text()?);
@@ -87,14 +110,19 @@ pub fn lines(c: &D<'_>) -> Result<Vec<String>, Malformed> {
     }
     let mut out = vec![head];
     for x in carriers.iter().chain(&uncertain).chain(&both) {
+        let zero = match zero_star_note(x)? {
+            Some(note) => format!("; {note}"),
+            None => String::new(),
+        };
         out.push(format!(
-            "{} ({}; {}): {} {}, ClinVar {}{}",
+            "{} ({}; {}): {} {}, ClinVar {}{}{zero}{}",
             x.s("gene")?,
             x.s("condition")?,
             x.s("inheritance")?,
             x.s("variant")?,
             x.s("genotype")?,
             x.s("significance")?,
+            stars(x)?,
             marks(x)?
         ));
     }
