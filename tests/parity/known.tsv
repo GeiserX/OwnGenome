@@ -787,11 +787,11 @@ bloodtype	indexed-bombay	t.tsv	ABO confidence also reflects the underlying genot
 summary-collect	c-nf	nf.json	A current Haplocheck result is required to attribute mitochondrial findings to the sample.
 summary-collect	c-bad2	bad2.json	A current Haplocheck result is required to attribute mitochondrial findings to the sample.
 summary-collect	all-nf	all-nf.json	A current Haplocheck result is required to attribute mitochondrial findings to the sample.
+summary-collect	c-nf	nf.json	the Lp(a) section writes risk_alleles null, not 0, when rs10455872 was not called: 0 is a called genotype with no G
+summary-collect	all-nf	all-nf.json	the Lp(a) section writes risk_alleles null, not 0, when rs10455872 was not called: 0 is a called genotype with no G
 report-render	c-nf	c-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	c-nf	c-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
-summary-collect	c-nf	nf.json	the Lp(a) section writes risk_alleles null, not 0, when rs10455872 was not called: 0 is a called genotype with no G
-summary-collect	all-nf	all-nf.json	the Lp(a) section writes risk_alleles null, not 0, when rs10455872 was not called: 0 is a called genotype with no G
