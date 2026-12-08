@@ -1273,7 +1273,7 @@ fn hla_reports_show_each_alleles_quality_without_unrun_opt_ins() {
         has(
             txt,
             &[
-                "A*01:01:01 (quality 60)\n",
+                "A*01:01:01 (quality 60); T1K reports one allele: homozygous or a missing second copy, not passed to PharmCAT\n",
                 "B*57:01:01 (quality 0) / B*08:01:01 (quality 40); low confidence",
                 "C*07:02:01 (quality 30); low confidence (T1K quality 0 or below)\n",
             ],
@@ -1290,7 +1290,7 @@ fn hla_reports_show_each_alleles_quality_without_unrun_opt_ins() {
                 "HLA typing from short-read WGS is approximate",
             ],
         );
-        assert_eq!(html.matches("not passed to PharmCAT</span>").count(), 1);
+        assert_eq!(html.matches("not passed to PharmCAT</span>").count(), 2);
         for report in [txt, html] {
             assert!(!report.contains("OptiType"));
             assert!(!report.contains("KIR"));
