@@ -884,7 +884,8 @@ for n in "${RUNS[@]}"; do
   [ "$t" != stranger ] || [ -z "${BAD[expansion_hunter]:-}" ] || r="skipped (expansion_hunter failed)"
   # With no sex given, the steps that need one skip the sample the run did not find one for (main.nf logs it).
   if [ "$r" = ok ] && [ -z "$SEX" ]; then case "$t" in
-    y_haplogroup|y_str) [ "$RUN_SEX" = male ] || r="skipped (${RUN_SEX:+female sample: no Y chromosome}${RUN_SEX:-sex unknown: not given and not inferable from the data})" ;;
+    y_haplogroup|y_str) case "$RUN_SEX" in male) ;; female) r="skipped (female sample: no Y chromosome)" ;;
+      *) r="skipped (sex unknown: not given and not inferable from the data)" ;; esac ;;
     expansion_hunter|stranger) [ -n "$RUN_SEX" ] || r="skipped (sex unknown: not given and not inferable from the data)" ;;
   esac; fi
   printf 'step\t%s\t%s\n' "$n" "$r" >> "$STATUS"

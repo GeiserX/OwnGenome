@@ -138,7 +138,7 @@ One exception, once: Nextflow 26.04 hashes a map input by its keys and values wh
 | `vcf`, `vcf_index` | One of three* | Bgzipped VCF (`.vcf.gz`) and its tabix index from any caller; a BAM on the same row is optional |
 | `gvcf`, `gvcf_index` | No | Single-sample companion gVCF and index from the VCF's call run. Both files must name the same sample and use compatible GRCh38 contigs. Requires `vcf` on the row. |
 | `gvcf_provenance` | No | Call-pair record for a supplied gVCF. The default is `<gvcf>.pair.tsv`. |
-| `sex` | On called rows** | `male` or `female` |
+| `sex` | No** | `male` or `female` |
 
 \* A row starts from FASTQ, or from a BAM or CRAM, or from a VCF (with or without a BAM or CRAM); a row with FASTQ and a BAM, CRAM or VCF stops the run. A VCF-only row is valid for annotation and PGx, but most default tools (mosdepth, telomere_hunter, mito_variants) and opt-in tools (expansion_hunter, hla_typing, pypgx, cyrius, parascopy) need a BAM. **Provide reads or a BAM for full analysis.** A row the pipeline calls gets a VCF and a gVCF, and a VCF row can give its gVCF in the `gvcf` column; PharmCAT and PRS then read the sites where the sample matches the reference from the gVCF.
 
@@ -372,7 +372,7 @@ Where a module and its script differ on purpose:
 | Step | Script | Module |
 |---|---|---|
 | Alignment (02) | pipes minimap2 into samtools, each in its own image (`MINIMAP2_IMAGE`, `SAMTOOLS_IMAGE`) | `ALIGN_MINIMAP2` runs the same pipe in one task, so in one image: `MINIMAP2_SAMTOOLS_IMAGE`, a BioContainers image with both tools at the releases of those two. `scripts/ci/check-images.sh` fails when the releases part, and the parity check above compares the BAMs record by record. The task writes no SAM file |
-| Sex check (16) | runs beside the other steps and stops itself on a mismatch | `INDEXCOV` runs before every BAM step of a whole genome, and a mismatch stops the run before DeepVariant starts |
+| Sex check (16) | runs beside the other steps and stops itself on a mismatch (`SEX_CHECK=warn` goes on) | `INDEXCOV` runs before every BAM step of a whole genome. By default a mismatch is a warning and the run goes on with the declared sex; `--sex_check fail` stops the run before DeepVariant starts. A row with no sex takes the one `SEX_FROM_COVERAGE` reads from the copy numbers |
 | DeepVariant (03) | `MODEL_TYPE` picks WGS, WES, PACBIO or ONT_R104, and calls the whole BAM | `--model_type` picks WGS or WES: the pipeline takes paired short reads. An exome is called on the regions of `--capture_bed` |
 | Manta (04) | no exome option: the [WES guide](wes-guide.md) runs `configManta.py --exome` by hand | `--model_type WES` adds `--exome` |
 | HLA typing (08) | keeps the T1K index under `t1k_idx/`, named after the T1K version, the IPD-IMGT/HLA release and the GENCODE release | `T1K_BUILD` builds it once per run for every sample; the task hash covers the same three, and `-resume` reuses it |
