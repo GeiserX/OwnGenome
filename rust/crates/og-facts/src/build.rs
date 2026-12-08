@@ -1983,11 +1983,11 @@ fn dedicated_caller_note(e: &Value) -> Option<String> {
         None => owner.to_owned(),
     };
     let (prefix, suffix) = match OwnerStatus::from_row(e) {
-        OwnerStatus::Ran if copy_number_only(owner) => (
+        OwnerStatus::Usable if copy_number_only(owner) => (
             "the dedicated caller (",
-            ") measured copy number only, no small variants",
+            ") measured copy number and at most a few named marker sites, not small variants across the gene",
         ),
-        OwnerStatus::Ran => ("the dedicated caller (", ") ran"),
+        OwnerStatus::Usable => ("the dedicated caller (", ") gave a result for it"),
         OwnerStatus::NotRun => ("the dedicated caller (", ") did not run"),
         OwnerStatus::NoResult => ("the dedicated caller (", ") gave no result for it"),
         OwnerStatus::Earlier => (
@@ -2013,7 +2013,7 @@ fn callability_row(id: &str, panel: &str, e: &Value, min_share: f64) -> Value {
         })
         .collect();
     let current_owner_run =
-        text(e, &["owner"]).is_some() && OwnerStatus::from_row(e) == OwnerStatus::Ran;
+        text(e, &["owner"]).is_some() && OwnerStatus::from_row(e) == OwnerStatus::Usable;
     let state = if share.is_some_and(has_callable_bases) || current_owner_run {
         "partial"
     } else {

@@ -2729,9 +2729,14 @@ fn ownhealth_distinguishes_dedicated_caller_run_states() {
     let mut failures = Vec::new();
     for (tag, status, expected_note) in [
         (
-            "ran",
+            "usable",
+            r#","owner_status":"usable result""#,
+            "the dedicated caller (pypgx, step 32) gave a result for it",
+        ),
+        (
+            "legacy-ran",
             r#","owner_status":"ran""#,
-            "the dedicated caller (pypgx, step 32) ran",
+            "run status of the dedicated caller (pypgx, step 32) is unknown",
         ),
         (
             "absent",
@@ -2761,7 +2766,7 @@ fn ownhealth_distinguishes_dedicated_caller_run_states() {
             let sections = full_sections().replacen(r#""not_read_owned":[]"#, &owned, 1);
             let (bundle, _) = run(&format!("owner-{tag}-{positive}"), &sections);
             let row = coverage(&bundle, "TESTGENE")[0];
-            let state = if positive || tag == "ran" {
+            let state = if positive || tag == "usable" {
                 "partial"
             } else {
                 "not_assessed"

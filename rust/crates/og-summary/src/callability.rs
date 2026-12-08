@@ -55,8 +55,9 @@ fn check_cutoff(token: &str, value: &Value) -> Result<(), &'static str> {
 /// The saved run status for a gene with a dedicated caller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OwnerStatus {
-    /// The caller left a result for this gene in this run.
-    Ran,
+    /// The caller left a result for this gene in this run, and the
+    /// collector read it as a usable call (saved as `usable result`).
+    Usable,
     /// The caller left no result.
     NotRun,
     /// The caller ran but its output holds no usable result for this gene
@@ -69,14 +70,17 @@ pub enum OwnerStatus {
 }
 
 impl OwnerStatus {
-    /// Read a saved gene row. Only an explicit `ran` is a current result.
+    /// Read a saved gene row. Only an explicit `usable result` is a current
+    /// result. Older summaries saved `ran` when the owner's file existed,
+    /// without reading it, so `ran` is unknown: it says nothing about a
+    /// result for the gene.
     pub fn from_row(row: &Value) -> Self {
         let Value::Object(fields) = row else {
             return Self::Unknown;
         };
         match fields.get("owner_status") {
             Some(Value::Str(status)) => match status.as_str() {
-                "ran" => Self::Ran,
+                "usable result" => Self::Usable,
                 "not run" => Self::NotRun,
                 "no result" => Self::NoResult,
                 "from an earlier run" => Self::Earlier,
@@ -88,7 +92,7 @@ impl OwnerStatus {
 
     pub fn word(self) -> &'static str {
         match self {
-            Self::Ran => "ran",
+            Self::Usable => "usable result",
             Self::NotRun => "not run",
             Self::NoResult => "no result",
             Self::Earlier => "from an earlier run",
@@ -138,8 +142,8 @@ impl OwnerCounts {
         let mut counts = Self::default();
         for row in rows {
             match OwnerStatus::from_row(row) {
-                OwnerStatus::Ran if row_copy_number_only(row) => counts.copy_number += 1,
-                OwnerStatus::Ran => counts.ran += 1,
+                OwnerStatus::Usable if row_copy_number_only(row) => counts.copy_number += 1,
+                OwnerStatus::Usable => counts.ran += 1,
                 OwnerStatus::NotRun | OwnerStatus::Earlier | OwnerStatus::NoResult => {
                     counts.no_result += 1;
                 }

@@ -854,6 +854,29 @@ pub fn bloodtype(c: &Ctx<'_>) -> Out {
     Ok(Some((p, v)))
 }
 
+/// Whether step 41's table at `path` determined RhD: it has the system,
+/// phenotype and confidence columns, and its RhD row has a phenotype that is
+/// not `.`, `not assessed` or `not determined`.
+pub(super) fn rhd_determined(path: &str) -> bool {
+    let Ok(t) = table(path, false) else {
+        return false;
+    };
+    if !t.first_has(&["system", "phenotype", "confidence"]) {
+        return false;
+    }
+    t.rows
+        .iter()
+        .find(|r| r.get("system").flatten() == Some("RhD"))
+        .is_some_and(|r| {
+            let p = or(r, "phenotype", "");
+            let p = p.trim();
+            !p.is_empty()
+                && p != "."
+                && !p.starts_with("not assessed")
+                && !p.starts_with("not determined")
+        })
+}
+
 // --- step 43 --------------------------------------------------------------------
 
 fn all_digits(x: &str) -> bool {
@@ -991,6 +1014,13 @@ pub fn lpa(c: &Ctx<'_>) -> Out {
         fields.insert("flag_text".into(), s(&evidence.message()));
     }
     Ok(Some((p, data)))
+}
+
+/// Whether step 46's table at `path` estimated the KIV-2 copies: its
+/// `status` row says `estimated`, not `too little depth` or `not assessed`.
+pub(super) fn lpa_estimated(path: &str) -> bool {
+    table(path, false)
+        .is_ok_and(|t| kv_get(&metric_map(&t, "metric", "value"), "status") == Some("estimated"))
 }
 
 // --- step 52 --------------------------------------------------------------------

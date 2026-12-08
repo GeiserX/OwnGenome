@@ -80,7 +80,7 @@ fn an_owned_gene_whose_step_did_not_run_says_so() {
          "share": 0.3712, "status": "not read"},
         {"gene": "LPA", "owner": "cn_loci:LPA_KIV2", "owner_step": "46",
          "owner_status": "from an earlier run", "share": 0.5, "status": "not read"},
-        {"gene": "CYP2D6", "owner": "pypgx", "owner_step": "32", "owner_status": "ran",
+        {"gene": "CYP2D6", "owner": "pypgx", "owner_step": "32", "owner_status": "usable result",
          "share": 0.8, "status": "not read"}"#;
     let [text, html] = reports(&callability(NEAR, owned, ""));
     let gave_none = "Not read here, and the step that calls them gave no result in this run (2): \
@@ -93,17 +93,26 @@ fn an_owned_gene_whose_step_did_not_run_says_so() {
     }
     assert!(html.contains("Not read, their own step gave no result"));
     assert!(html.contains(r#"class="badge badge-red">2<"#));
-    // A summary from before owner_status leaves the run status unknown.
-    let old = r#"{"gene": "SMN1", "owner": "parascopy", "share": 0.3712, "status": "not read"}"#;
-    let [text, html] = reports(&callability(NEAR, old, ""));
-    for report in [&text, &html] {
-        assert!(report.contains(
-            "dedicated caller status unknown (1): SMN1 (37.1%) by parascopy, owner status unknown"
-        ));
-        assert!(!report.contains("called by a step of their own"));
+    // A summary from before owner_status leaves the run status unknown, and
+    // so does one that saved `ran` when the owner's file only existed: that
+    // file may hold no copy number at all.
+    for old in [
+        r#"{"gene": "SMN1", "owner": "parascopy", "share": 0.3712, "status": "not read"}"#,
+        r#"{"gene": "SMN1", "owner": "parascopy", "owner_step": "35", "owner_status": "ran",
+            "share": 0.3712, "status": "not read"}"#,
+    ] {
+        let [text, html] = reports(&callability(NEAR, old, ""));
+        for report in [&text, &html] {
+            assert!(
+                report.contains("dedicated caller status unknown (1): SMN1 (37.1%) by parascopy"),
+                "{report}"
+            );
+            assert!(!report.contains("called by a step of their own"));
+            assert!(!report.contains("copy number from step"), "{report}");
+        }
+        assert!(!text.contains("gave no result"));
+        assert!(!html.contains("their own step gave no result"));
     }
-    assert!(!text.contains("gave no result"));
-    assert!(!html.contains("their own step gave no result"));
 }
 
 #[test]
@@ -113,17 +122,18 @@ fn a_gene_whose_own_step_measures_copy_number_stays_not_read_for_small_variants(
     // CYP2D6 from its sequence. A step that wrote a table without a result
     // for the gene gave none.
     let owned = r#"
-        {"gene": "PMS2", "owner": "parascopy", "owner_step": "35", "owner_status": "ran",
+        {"gene": "PMS2", "owner": "parascopy", "owner_step": "35", "owner_status": "usable result",
          "share": 0.828, "status": "not read"},
-        {"gene": "HBA1", "owner": "cn_loci:HBA", "owner_step": "35", "owner_status": "ran",
+        {"gene": "HBA1", "owner": "cn_loci:HBA", "owner_step": "35", "owner_status": "usable result",
          "share": 0.4, "status": "not read"},
         {"gene": "GBA1", "owner": "parascopy", "owner_step": "35", "owner_status": "no result",
          "share": 0.5, "status": "not read"},
-        {"gene": "CYP2D6", "owner": "pypgx", "owner_step": "32", "owner_status": "ran",
+        {"gene": "CYP2D6", "owner": "pypgx", "owner_step": "32", "owner_status": "usable result",
          "share": 0.8, "status": "not read"}"#;
     let [text, html] = reports(&callability(NEAR, owned, ""));
-    let copy_number = "Not read for small variants: their own step measured copy number only, so \
-        no SNV or indel was called in what was not read (2): \
+    let copy_number = "Not read for small variants: their own step measured copy number, and at \
+        most a few named marker sites, so no other SNV or indel was called in what was not read \
+        (2): \
         PMS2 (82.8%) by parascopy, copy number from step 35, \
         HBA1 (40.0%) by cn_loci:HBA, copy number from step 35";
     let gave_none = "Not read here, and the step that calls them gave no result in this run (1): \
@@ -135,7 +145,7 @@ fn a_gene_whose_own_step_measures_copy_number_stays_not_read_for_small_variants(
         assert!(report.contains(called), "{report}");
         assert!(!report.contains("PMS2 (82.8%) by parascopy\n"), "{report}");
     }
-    assert!(html.contains("Not read for small variants, copy number only"));
+    assert!(html.contains("Not read for small variants, copy number and named markers only"));
 }
 
 /// A ClinVar section with one P/LP hit, and `conflicting` when given.

@@ -448,6 +448,39 @@ pub fn parascopy(c: &Ctx<'_>) -> Out {
     Ok(Some((p, data.val())))
 }
 
+/// Whether `v`, a table read below, has `status` equal to `want`.
+fn status_is(v: &Value, want: &str) -> bool {
+    matches!(v, Value::Object(f) if matches!(f.get("status"), Some(Value::Str(x)) if x == want))
+}
+
+/// Whether the table at `path` that step 35 wrote for a callability owner
+/// holds a copy-number call, read by the parsers of the step 35 section:
+/// - `parascopy`: [`parascopy_locus`] gives `called` (every region has a
+///   whole copy number with filter PASS and quality 20 or more, and the
+///   regions agree on one value);
+/// - `cn_loci:HBA` and `cn_loci:CYP21A2`: [`read_hba`] gives `called`;
+/// - another `cn_loci:<locus>`: the gene-dosage table ([`read_cn_dosage`])
+///   has a row for the locus with status `called`.
+///
+/// A table these parsers cannot read holds no call.
+pub(super) fn owner_called(owner: &str, path: &str) -> bool {
+    match owner {
+        "parascopy" => parascopy_locus("", path, None).is_ok_and(|v| status_is(&v, "called")),
+        "cn_loci:HBA" | "cn_loci:CYP21A2" => read_hba(path).is_ok_and(|v| status_is(&v, "called")),
+        _ => {
+            let Some(locus) = owner.strip_prefix("cn_loci:") else {
+                return false;
+            };
+            let Ok(Value::Array(rows)) = read_cn_dosage(path) else {
+                return false;
+            };
+            rows.iter()
+                .find(|r| matches!(r, Value::Object(f) if matches!(f.get("locus"), Some(Value::Str(l)) if l == locus)))
+                .is_some_and(|r| status_is(r, "called"))
+        }
+    }
+}
+
 /// One catalog table that is not SMN1's: the locus's aggregate copy number
 /// per region of its profile, the catalog's genes, tag and reading.
 fn parascopy_locus(name: &str, path: &str, row: Option<&DictRow>) -> Result<Value, String> {

@@ -393,11 +393,9 @@ fn owner_status(
     {
         return OwnerStatus::Earlier;
     }
-    let usable = file
-        .and_then(|f| std::fs::read_to_string(f).ok())
-        .is_some_and(|text| owner_result(owner, gene, &text));
+    let usable = file.is_some_and(|f| owner_result(owner, gene, f));
     if usable {
-        OwnerStatus::Ran
+        OwnerStatus::Usable
     } else {
         OwnerStatus::NoResult
     }
@@ -409,68 +407,44 @@ fn no_call(v: &str) -> bool {
     v.is_empty() || v == "." || v.starts_with("not assessed")
 }
 
-/// Whether the owner's table `text` holds a usable result for `gene`. Step
-/// 35, 41, 46 and 32 write their table also when a locus or gene was not
-/// assessed, so the file being there is not enough:
-/// - `metric`/`value` tables (HBA, CYP21A2, LPA KIV-2): `status` says a call;
-/// - a Parascopy table: no row is `not assessed` and one row has a value;
-/// - the gene-dosage table: the locus has a row whose status is a call;
-/// - the blood groups: the RhD row is not `not assessed` or `not determined`;
-/// - pypgx: the gene has a row whose diplotype is a call (not `FAILED`,
-///   `N/A`, or `Indeterminate`, also as one allele).
-///
-/// A table of a shape not listed here keeps the file's word.
-fn owner_result(owner: &str, gene: &str, text: &str) -> bool {
+/// Whether the owner's table at `file` holds a usable result for `gene`.
+/// Steps 35, 41, 46 and 32 write their table also when a locus or gene was
+/// not assessed, so the file being there is not enough. A copy-number owner
+/// is read by the parser of its own section ([`group_c::owner_called`]):
+/// a Parascopy table needs every region with a whole copy number, filter
+/// PASS and quality 20 or more; the HBA and CYP21A2 tables `status` called;
+/// the LPA KIV-2 table `status` estimated; the gene-dosage table a `called`
+/// row for the locus; the blood groups an RhD row that is determined. pypgx
+/// needs a row for the gene whose diplotype is a call (not `FAILED`, `N/A`
+/// or `Indeterminate`, also as one allele). A table of another shape, or
+/// one cut short, holds no result.
+fn owner_result(owner: &str, gene: &str, file: &std::path::Path) -> bool {
+    if owner != "pypgx" {
+        return file
+            .to_str()
+            .is_some_and(|f| super::group_c::owner_called(owner, f));
+    }
+    let Ok(text) = std::fs::read_to_string(file) else {
+        return false;
+    };
     let mut lines = text.lines().filter(|l| !l.trim().is_empty());
     let Some(head) = lines.next() else {
         return false;
     };
     let head: Vec<&str> = head.trim_start_matches('#').split('\t').collect();
     let col = |name: &str| head.iter().position(|h| h.eq_ignore_ascii_case(name));
-    let rows: Vec<Vec<&str>> = lines.map(|l| l.split('\t').collect()).collect();
-    fn at<'t>(r: &[&'t str], i: Option<usize>) -> &'t str {
-        i.and_then(|i| r.get(i).copied()).unwrap_or("")
-    }
-    if head == ["metric", "value"] {
-        return rows
-            .iter()
-            .find(|r| r.first() == Some(&"status"))
-            .is_some_and(|r| !no_call(at(r, Some(1))));
-    }
-    if let Some(ag) = col("agCN_filter") {
-        return !rows.is_empty() && rows.iter().all(|r| !no_call(at(r, Some(ag))));
-    }
-    if let Some(loc) = owner.strip_prefix("cn_loci:")
-        && let (Some(l), Some(st)) = (col("locus"), col("status"))
-    {
-        return rows
-            .iter()
-            .find(|r| at(r, Some(l)) == loc)
-            .is_some_and(|r| !no_call(at(r, Some(st))));
-    }
-    if let (Some(sys), Some(ph)) = (col("system"), col("phenotype")) {
-        return rows
-            .iter()
-            .find(|r| at(r, Some(sys)) == "RhD")
-            .is_some_and(|r| {
-                let p = at(r, Some(ph));
-                !no_call(p) && !p.starts_with("not determined")
-            });
-    }
-    if owner == "pypgx"
-        && let (Some(g), Some(d)) = (col("Gene"), col("Diplotype"))
-    {
-        return rows
-            .iter()
-            .find(|r| at(r, Some(g)) == gene)
-            .is_some_and(|r| {
-                let dip = at(r, Some(d));
-                !no_call(dip)
-                    && !matches!(dip, "FAILED" | "N/A")
-                    && !dip.to_ascii_lowercase().contains("indeterminate")
-            });
-    }
-    true
+    let (Some(g), Some(d)) = (col("Gene"), col("Diplotype")) else {
+        return false;
+    };
+    lines
+        .map(|l| l.split('\t').collect::<Vec<_>>())
+        .find(|r| r.get(g) == Some(&gene))
+        .is_some_and(|r| {
+            let dip = r.get(d).copied().unwrap_or("");
+            !no_call(dip)
+                && !matches!(dip, "FAILED" | "N/A")
+                && !dip.to_ascii_lowercase().contains("indeterminate")
+        })
 }
 
 #[derive(Debug, Clone, PartialEq)]

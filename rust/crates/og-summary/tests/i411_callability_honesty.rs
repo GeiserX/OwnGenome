@@ -1,9 +1,11 @@
 //! A gene a step of its own calls (Parascopy, pypgx, the copy-number
 //! engine) and that step 16b did not read is listed under `not_read_owned`
 //! with its owner. Its entry also says which step that is and whether it ran
-//! for this sample (`owner_step`, `owner_status`: ran, not run, or from an
-//! earlier run, the collector's stale rule), so a gene whose own step never
-//! ran no longer reads as handed to a step that answered for it. A Parascopy
+//! for this sample (`owner_step`, `owner_status`: usable result, no result,
+//! not run, or from an earlier run, the collector's stale rule), so a gene
+//! whose own step never ran or gave no call no longer reads as handed to a
+//! step that answered for it. The owner's table is read: its being there is
+//! not a result. A Parascopy
 //! gene is judged by its own table. The share keeps its four decimals:
 //! 0.8988 stays 0.8988.
 
@@ -76,6 +78,40 @@ fn folder(tag: &str, table: &str, ok: impl Fn(&str, i64) -> i64) -> Dir {
     }
     d.put_gz(&format!("{table}/S_callability.bed.gz"), &bed);
     d
+}
+
+/// The header of a Parascopy copy-number table, as step 35 writes it.
+const PARASCOPY_HEAD: &str = "chrom\tstart\tend\tlocus\tagCN_filter\tagCN\tagCN_qual\tpsCN_filter\tpsCN\tpsCN_qual\thomologous_regions\n";
+
+/// A table at `rel` with a usable call for every gene its owner answers for.
+fn usable(rel: &str) -> String {
+    if rel.ends_with("_hba_copy_number.tsv") || rel.ends_with("_cyp21a2_psv.tsv") {
+        "metric\tvalue\nstatus\tcalled\n".to_owned()
+    } else if rel.ends_with("_copy_number.tsv") {
+        format!("{PARASCOPY_HEAD}chr1\t100\t200\tX\tPASS\t4\t40\tPASS\t2,2\t30\t.\n")
+    } else if rel.ends_with("_cn_dosage.tsv") {
+        let mut t = String::from("locus\tstatus\tcopies\testimate\treason\treading\n");
+        for l in ["HP", "CCL3L1", "LCE3BC"] {
+            t.push_str(&format!("{l}\tcalled\t2\t2.01\t.\t.\n"));
+        }
+        t
+    } else if rel.ends_with("_pypgx_summary.tsv") {
+        let mut t = String::from("Gene\tDiplotype\tPhenotype\tCNV_call\tSource\tStatus\n");
+        for [gene, _, _, _, owner] in catalog() {
+            if owner == "pypgx" {
+                t.push_str(&format!(
+                    "{gene}\t*1/*1\tNormal Metabolizer\tNormal\tpypgx\tcalled\n"
+                ));
+            }
+        }
+        t
+    } else if rel.ends_with("_lpa_kiv2.tsv") {
+        "metric\tvalue\nstatus\testimated\nkiv2_copies\t30\n".to_owned()
+    } else if rel.ends_with("_bloodtype.tsv") {
+        "system\tphenotype\tgenotype\tconfidence\nRhD\tRhD positive\tRHD/RHD\thigh\n".to_owned()
+    } else {
+        panic!("no usable table for {rel}")
+    }
 }
 
 fn collect(d: &Dir) -> Value {
@@ -163,11 +199,12 @@ fn parascopy_tables() -> Vec<String> {
 }
 
 #[test]
-fn an_owned_gene_whose_step_ran_says_ran() {
+fn an_owned_gene_whose_step_gave_a_call_says_usable_result() {
     // the Nextflow layout: the table under coverage/
     let d = folder("ran", "coverage", |_, _| 0);
     for t in parascopy_tables() {
-        d.put(&format!("paralogs/S_{t}_copy_number.tsv"), b"x\n");
+        let rel = format!("paralogs/S_{t}_copy_number.tsv");
+        d.put(&rel, usable(&rel).as_bytes());
     }
     for f in [
         "paralogs/S_hba_copy_number.tsv",
@@ -177,12 +214,12 @@ fn an_owned_gene_whose_step_ran_says_ran() {
         "lpa/S_lpa_kiv2.tsv",
         "bloodtype/S_bloodtype.tsv",
     ] {
-        d.put(f, b"x\n");
+        d.put(f, usable(f).as_bytes());
     }
     let got = owned(&collect(&d));
     assert_eq!(got.len(), owned_in_catalog());
     for (gene, owner, step, status) in &got {
-        assert_eq!(status, "ran", "{gene} ({owner}, step {step})");
+        assert_eq!(status, "usable result", "{gene} ({owner}, step {step})");
     }
 }
 
@@ -191,13 +228,19 @@ fn each_owner_is_judged_by_its_own_file() {
     // step 35's HBA table and step 35b's Paraphase table share paralogs/, and
     // neither is a Parascopy answer; CPIC's comparison shares pypgx/.
     let d = folder("own-file", "mosdepth", |_, _| 0);
-    d.put("paralogs/S_hba_copy_number.tsv", b"x\n");
-    d.put("paralogs/S_paraphase_copy_number.tsv", b"x\n");
+    d.put(
+        "paralogs/S_hba_copy_number.tsv",
+        usable("paralogs/S_hba_copy_number.tsv").as_bytes(),
+    );
+    d.put(
+        "paralogs/S_paraphase_copy_number.tsv",
+        usable("paralogs/S_paraphase_copy_number.tsv").as_bytes(),
+    );
     d.put("pypgx/S_pharmcat_comparison.tsv", b"x\n");
     let got = owned(&collect(&d));
     let status = |g: &str| got.iter().find(|r| r.0 == g).map(|r| r.3.clone()).unwrap();
-    assert_eq!(status("HBA1"), "ran");
-    assert_eq!(status("HBA2"), "ran");
+    assert_eq!(status("HBA1"), "usable result");
+    assert_eq!(status("HBA2"), "usable result");
     assert_eq!(status("SMN1"), "not run");
     assert_eq!(status("CYP2D6"), "not run");
     assert_eq!(status("LPA"), "not run");
@@ -212,10 +255,13 @@ fn each_owner_is_judged_by_its_own_file() {
 fn a_parascopy_gene_is_judged_by_its_own_table() {
     // GBA1's table is there, SMN1's is not: step 35 answered GBA1 only.
     let d = folder("own-table", "mosdepth", |_, _| 0);
-    d.put("paralogs/S_gba1_copy_number.tsv", b"x\n");
+    d.put(
+        "paralogs/S_gba1_copy_number.tsv",
+        usable("paralogs/S_gba1_copy_number.tsv").as_bytes(),
+    );
     let got = owned(&collect(&d));
     let status = |g: &str| got.iter().find(|r| r.0 == g).map(|r| r.3.clone()).unwrap();
-    assert_eq!(status("GBA1"), "ran");
+    assert_eq!(status("GBA1"), "usable result");
     assert_eq!(status("SMN1"), "not run");
     assert_eq!(status("SMN2"), "not run");
 }
@@ -232,8 +278,10 @@ fn a_table_from_an_earlier_run_of_a_failed_step_says_so() {
         "logs/run_status.tsv",
         format!("meta\tstarted_epoch\t{started}\nstep\t35\tfailed (exit 1)\n").as_bytes(),
     );
-    d.put("paralogs/S_smn_copy_number.tsv", b"x\n");
-    d.put("paralogs/S_gba1_copy_number.tsv", b"x\n");
+    for t in ["smn", "gba1"] {
+        let rel = format!("paralogs/S_{t}_copy_number.tsv");
+        d.put(&rel, usable(&rel).as_bytes());
+    }
     fs::File::options()
         .write(true)
         .open(d.0.join("paralogs/S_smn_copy_number.tsv"))
@@ -244,7 +292,7 @@ fn a_table_from_an_earlier_run_of_a_failed_step_says_so() {
     let status = |g: &str| got.iter().find(|r| r.0 == g).map(|r| r.3.clone()).unwrap();
     assert_eq!(status("SMN1"), "from an earlier run");
     assert_eq!(status("SMN2"), "from an earlier run");
-    assert_eq!(status("GBA1"), "ran");
+    assert_eq!(status("GBA1"), "usable result");
     assert_eq!(status("CYP2D6"), "not run");
 }
 
@@ -275,7 +323,7 @@ fn an_owner_table_without_a_result_for_the_gene_says_no_result() {
     // summary has a call for CYP2C19 only: CYP2D6 is Indeterminate, CYP2B6
     // FAILED, and CYP2A6 has no row. HBA's table says not assessed.
     let d = folder("no-result", "mosdepth", |_, _| 0);
-    let head = "chrom\tstart\tend\tlocus\tagCN_filter\tagCN\tagCN_qual\tpsCN_filter\tpsCN\tpsCN_qual\thomologous_regions\n";
+    let head = PARASCOPY_HEAD;
     d.put(
         "paralogs/S_pms2_pms2cl_copy_number.tsv",
         format!("{head}chr7\t5896086\t5986844\tPMS2\tnot assessed: no reads\t.\t.\tnot assessed: no reads\t.\t.\t.\n").as_bytes(),
@@ -299,10 +347,57 @@ CYP2B6\tFAILED\t.\t.\tpypgx\tfailed\n",
     let got = owned(&collect(&d));
     let status = |g: &str| got.iter().find(|r| r.0 == g).map(|r| r.3.clone()).unwrap();
     assert_eq!(status("PMS2"), "no result");
-    assert_eq!(status("GBA1"), "ran");
+    assert_eq!(status("GBA1"), "usable result");
     assert_eq!(status("CYP2D6"), "no result");
     assert_eq!(status("CYP2B6"), "no result");
     assert_eq!(status("CYP2A6"), "no result");
     assert_eq!(status("HBA1"), "no result");
     assert_eq!(status("SMN1"), "not run");
+}
+
+#[test]
+fn a_copy_number_table_without_a_passing_estimate_says_no_result() {
+    // Each table is there for this run, so a check of the file alone would
+    // count it. None holds a call its own section would show: GBA1's agCN
+    // is `.` under PASS, PMS2's region fails its filter, SMN1's quality is
+    // under 20, CYP21A2's table is cut short before its status, the LPA
+    // KIV-2 table had too little depth, the dosage table has no HP row, the
+    // RhD row is not determined, and HBA's table is of an unknown shape.
+    let d = folder("no-estimate", "mosdepth", |_, _| 0);
+    let rows = [
+        ("gba1", "chr1\t1\t2\tGBA\tPASS\t.\t40\tPASS\t.\t30\t.\n"),
+        (
+            "pms2_pms2cl",
+            "chr7\t1\t2\tPMS2\tLowQual\t4\t40\tPASS\t2,2\t30\t.\n",
+        ),
+        ("smn", "chr5\t1\t2\tSMN1\tPASS\t4\t12\tPASS\t2,2\t30\t.\n"),
+    ];
+    for (t, row) in rows {
+        d.put(
+            &format!("paralogs/S_{t}_copy_number.tsv"),
+            format!("{PARASCOPY_HEAD}{row}").as_bytes(),
+        );
+    }
+    d.put("paralogs/S_cyp21a2_psv.tsv", b"metric\tvalue\n");
+    d.put(
+        "lpa/S_lpa_kiv2.tsv",
+        b"metric\tvalue\nstatus\ttoo little depth\n",
+    );
+    d.put(
+        "paralogs/S_cn_dosage.tsv",
+        b"locus\tstatus\tcopies\testimate\treason\treading\nCCL3L1\tcalled\t2\t2.01\t.\t.\n",
+    );
+    d.put(
+        "bloodtype/S_bloodtype.tsv",
+        b"system\tphenotype\tgenotype\tconfidence\nRhD\tnot determined\t.\tnot determined\n",
+    );
+    d.put("paralogs/S_hba_copy_number.tsv", b"x\n");
+    let got = owned(&collect(&d));
+    let status = |g: &str| got.iter().find(|r| r.0 == g).map(|r| r.3.clone()).unwrap();
+    for g in [
+        "GBA1", "PMS2", "SMN1", "SMN2", "CYP21A2", "LPA", "HP", "RHD", "HBA1", "HBA2",
+    ] {
+        assert_eq!(status(g), "no result", "{g}");
+    }
+    assert_eq!(status("CCL3L3"), "usable result");
 }

@@ -1,7 +1,7 @@
 {
  "schema_version": 2,
  "sample": "S",
- "generated_utc": "2026-12-07 22:18 UTC",
+ "generated_utc": "2026-12-08 07:58 UTC",
  "run": {
   "status_file": true,
   "started_utc": "2020-01-01 00:00 UTC",
@@ -11886,7 +11886,7 @@
       "gene": "GBA1",
       "owner": "parascopy",
       "owner_step": "35",
-      "owner_status": "ran",
+      "owner_status": "usable result",
       "share": 0.1667,
       "status": "not read"
      },
@@ -11982,7 +11982,7 @@
       "gene": "SMN2",
       "owner": "parascopy",
       "owner_step": "35",
-      "owner_status": "ran",
+      "owner_status": "usable result",
       "share": 0.8333,
       "status": "not read"
      },
@@ -11990,7 +11990,7 @@
       "gene": "SMN1",
       "owner": "parascopy",
       "owner_step": "35",
-      "owner_status": "ran",
+      "owner_status": "usable result",
       "share": 0.0,
       "status": "not read"
      },
@@ -12030,7 +12030,7 @@
       "gene": "CYP21A2",
       "owner": "cn_loci:CYP21A2",
       "owner_step": "35",
-      "owner_status": "ran",
+      "owner_status": "usable result",
       "share": 0.6666,
       "status": "not read"
      },
@@ -12038,7 +12038,7 @@
       "gene": "LPA",
       "owner": "cn_loci:LPA_KIV2",
       "owner_step": "46",
-      "owner_status": "ran",
+      "owner_status": "usable result",
       "share": 0.6667,
       "status": "not read"
      },
@@ -12046,7 +12046,7 @@
       "gene": "PMS2",
       "owner": "parascopy",
       "owner_step": "35",
-      "owner_status": "ran",
+      "owner_status": "usable result",
       "share": 0.0,
       "status": "not read"
      },
@@ -12126,7 +12126,7 @@
       "gene": "STRC",
       "owner": "parascopy",
       "owner_step": "35",
-      "owner_status": "ran",
+      "owner_status": "no result",
       "share": 0.1666,
       "status": "not read"
      },
@@ -12142,7 +12142,7 @@
       "gene": "HBA2",
       "owner": "cn_loci:HBA",
       "owner_step": "35",
-      "owner_status": "ran",
+      "owner_status": "usable result",
       "share": 0.5,
       "status": "not read"
      },
@@ -12150,7 +12150,7 @@
       "gene": "HBA1",
       "owner": "cn_loci:HBA",
       "owner_step": "35",
-      "owner_status": "ran",
+      "owner_status": "usable result",
       "share": 0.6659,
       "status": "not read"
      },
@@ -12198,7 +12198,7 @@
       "gene": "HP",
       "owner": "cn_loci:HP",
       "owner_step": "35",
-      "owner_status": "ran",
+      "owner_status": "usable result",
       "share": 0.3333,
       "status": "not read"
      },
@@ -12222,7 +12222,7 @@
       "gene": "CYP2B6",
       "owner": "pypgx",
       "owner_step": "32",
-      "owner_status": "ran",
+      "owner_status": "usable result",
       "share": 0.5,
       "status": "not read"
      },
@@ -12254,7 +12254,7 @@
       "gene": "CYP2D6",
       "owner": "pypgx",
       "owner_step": "32",
-      "owner_status": "ran",
+      "owner_status": "usable result",
       "share": 0.5,
       "status": "not read"
      }

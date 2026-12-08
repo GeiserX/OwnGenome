@@ -26,6 +26,18 @@ pub mod util;
 pub use sv::{prune_saved_annotsv, saved_annotsv_has_withheld_spans};
 pub use tables::normalize_mei_site_status;
 
+/// Whether the table at `path` that a copy-number owner of the callability
+/// catalog wrote (`parascopy`, `cn_loci:<locus>`) holds a call for it, read
+/// by the parser of that owner's section. Any other owner, or a table the
+/// parser cannot read, holds none.
+pub fn owner_called(owner: &str, path: &str) -> bool {
+    match owner {
+        "cn_loci:LPA_KIV2" => tables::lpa_estimated(path),
+        "cn_loci:RHD" => tables::rhd_determined(path),
+        _ => cn::owner_called(owner, path),
+    }
+}
+
 use super::model::{Spec, State};
 
 use super::scan::FolderIndex;

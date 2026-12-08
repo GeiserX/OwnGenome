@@ -109,7 +109,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             );
             if counts.copy_number > 0 {
                 out.fact(
-                    "Not read for small variants, their own step measured copy number only",
+                    "Not read for small variants, their own step measured copy number and named markers only",
                     counts.copy_number.to_string(),
                 );
             }
@@ -148,8 +148,8 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     cell(&s(&reasons))
                 } else {
                     let st = OwnerStatus::from_row(g);
-                    let status = if st == OwnerStatus::Ran && copy_number_only(owner) {
-                        "copy number only, no small variants"
+                    let status = if st == OwnerStatus::Usable && copy_number_only(owner) {
+                        "copy number and named markers only"
                     } else {
                         st.word()
                     };
@@ -348,7 +348,7 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
                      "worst_exon":{"exon":"GENEB:exon3","share":0.41}}],
                 "not_read_owned":[
                     {"gene":"GENEC","owner":"parascopy","owner_step":"35","owner_status":"not run","share":0.3,"status":"not read"},
-                    {"gene":"GENED","owner":"pypgx","owner_step":"32","owner_status":"ran","share":0.8,"status":"not read"}],
+                    {"gene":"GENED","owner":"pypgx","owner_step":"32","owner_status":"usable result","share":0.8,"status":"not read"}],
                 "not_on_reference":[]
             }}}}"#,
         )
@@ -367,7 +367,12 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
             val(&table, "rows"),
             &Value::Array(vec![
                 strings(["GENEC", "not read", "30.0%", "parascopy (step 35 not run)"]),
-                strings(["GENED", "not read", "80.0%", "pypgx (step 32 ran)"]),
+                strings([
+                    "GENED",
+                    "not read",
+                    "80.0%",
+                    "pypgx (step 32 usable result)"
+                ]),
                 strings(["GENEA", "not read", "89.9%", "paralog"]),
                 strings([
                     "GENEB",
@@ -378,21 +383,25 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
             ])
         );
 
-        // A summary from before owner_status has no confirmed result.
-        let summary = Summary::parse(
-            r#"{"sections":{"callability":{"state":"ok","data":{
-                "min_share":0.9,"catalog_genes":120,"read":119,"not_read":[],
-                "not_read_owned":[{"gene":"GENED","owner":"pypgx","share":0.8,"status":"not read"}]
-            }}}}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            card("callability", &summary).unwrap().facts[2..],
-            [
-                strings(["Not read here, called by a step of their own", "0"]),
-                strings(["Not read here, dedicated caller status unknown", "1"]),
-            ]
-        );
+        // A summary from before owner_status has no confirmed result, nor
+        // one that saved `ran` when the owner's file only existed.
+        for status in ["", r#","owner_status":"ran""#] {
+            let summary = Summary::parse(&format!(
+                r#"{{"sections":{{"callability":{{"state":"ok","data":{{
+                    "min_share":0.9,"catalog_genes":120,"read":119,"not_read":[],
+                    "not_read_owned":[{{"gene":"GENED","owner":"pypgx"{status},"share":0.8,"status":"not read"}}]
+                }}}}}}}}"#,
+            ))
+            .unwrap();
+            assert_eq!(
+                card("callability", &summary).unwrap().facts[2..],
+                [
+                    strings(["Not read here, called by a step of their own", "0"]),
+                    strings(["Not read here, dedicated caller status unknown", "1"]),
+                ],
+                "{status}"
+            );
+        }
     }
 
     #[test]
@@ -438,7 +447,7 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
             r#"{{"sections":{{"callability":{{"state":"ok","data":{{
                 "min_share":0.9,"catalog_genes":203,"read":0,"not_read":[{genes}],
                 "not_read_owned":[
-                    {{"gene":"RAN","owner":"pypgx","owner_step":"32","owner_status":"ran",
+                    {{"gene":"RAN","owner":"pypgx","owner_step":"32","owner_status":"usable result",
                       "share":0.89995,"status":"not read",
                       "worst_exon":{{"exon":"RAN:exon2","share":0.4286}}}},
                     {{"gene":"NOTRUN","owner":"parascopy","owner_step":"35","owner_status":"not run",
@@ -464,7 +473,7 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
                     "RAN",
                     "exon RAN:exon2 not read, 42.9%",
                     "89.9%",
-                    "pypgx (step 32 ran)"
+                    "pypgx (step 32 usable result)"
                 ]),
                 strings([
                     "NOTRUN",

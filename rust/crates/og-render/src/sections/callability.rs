@@ -44,11 +44,11 @@ fn gene(g: &D<'_>, min: f64) -> Result<String, Malformed> {
 /// unconfirmed, or the step that gave a copy number only.
 fn owned_gene(g: &D<'_>, min: f64, status: OwnerStatus) -> Result<String, Malformed> {
     let mut out = format!("{} by {}", gene(g, min)?, g.s("owner")?);
-    if status == OwnerStatus::Ran && row_copy_number_only(g.v) {
+    if status == OwnerStatus::Usable && row_copy_number_only(g.v) {
         if let Some(step) = g.opt("owner_step")? {
             out += &format!(", copy number from step {}", step.text()?);
         }
-    } else if status != OwnerStatus::Ran {
+    } else if status != OwnerStatus::Usable {
         let status = status.word();
         if let Some(step) = g.opt("owner_step")? {
             out += &format!(", owner step {} {status}", step.text()?);
@@ -111,8 +111,8 @@ pub fn lines(d: &D<'_>) -> Result<Vec<String>, Malformed> {
     for g in d.at("not_read_owned")?.items()? {
         let status = OwnerStatus::from_row(g.v);
         let group = match status {
-            OwnerStatus::Ran if row_copy_number_only(g.v) => &mut copy_number,
-            OwnerStatus::Ran => &mut ran,
+            OwnerStatus::Usable if row_copy_number_only(g.v) => &mut copy_number,
+            OwnerStatus::Usable => &mut ran,
             OwnerStatus::NotRun | OwnerStatus::Earlier | OwnerStatus::NoResult => &mut not_ran,
             OwnerStatus::Unknown => &mut unknown,
         };
@@ -120,8 +120,8 @@ pub fn lines(d: &D<'_>) -> Result<Vec<String>, Malformed> {
     }
     if !copy_number.is_empty() {
         out.push(format!(
-            "Not read for small variants: their own step measured copy number only, so no SNV or \
-             indel was called in what was not read ({}): {}",
+            "Not read for small variants: their own step measured copy number, and at most a few \
+             named marker sites, so no other SNV or indel was called in what was not read ({}): {}",
             copy_number.len(),
             copy_number.join(", ")
         ));
@@ -194,7 +194,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         let counts = OwnerCounts::from_rows(owned.iter().map(|g| g.v));
         if counts.copy_number > 0 {
             body.push(Line::Stat(
-                "Not read for small variants, copy number only".to_owned(),
+                "Not read for small variants, copy number and named markers only".to_owned(),
                 count_badge(counts.copy_number),
             ));
         }
