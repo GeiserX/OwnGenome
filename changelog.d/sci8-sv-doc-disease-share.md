@@ -1,0 +1,1 @@
+- Step 4 guide: the reason for calling structural variants no longer says they cause about 25% of all genetic disease. The gnomAD-SV figure is a share of the rare gene-truncating variants in a typical genome, and the guide now says that.
