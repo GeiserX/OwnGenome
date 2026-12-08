@@ -2390,3 +2390,45 @@ fn secondary_findings_opt_out_keeps_pgx_and_filters_result_counts() {
     assert!(!json.contains("MYH7"));
     assert!(!json.contains("ACMG SF"));
 }
+
+#[test]
+fn an_rs12777823_note_reaches_the_summary_as_a_note_not_a_warning() {
+    let d = Sample::new("cpic-rs12777823-note", "S");
+    d.put(
+        "cpic/S_phenotypes.tsv",
+        "Gene\tDiplotype\tPhenotype\tStatus\nCYP2C9\t*1/*1\tNormal Metabolizer\tnormal\n",
+    );
+    d.put(
+        "cpic/S_cpic_recommendations.txt",
+        [
+            "All called genes have a normal phenotype.",
+            "",
+            "  NOTE: rs12777823 G/A (one copy of the A allele), from PharmCAT's CPIC warfarin annotation.",
+            "    Warfarin (CPIC): for African American patients, when results for CYP2C9 *5, *6, *8 \
+             and *11 are available, CPIC suggests lowering the dose by 10-25%.",
+            "    The dose is for the clinician to set.",
+            "",
+            "  WARNING: Synthetic warning",
+            "",
+        ]
+        .join("\n"),
+    );
+    let summary = d.collect();
+    let cpic = data(&summary, "cpic");
+    expect(cpic, "warnings", r#"["Synthetic warning"]"#);
+    expect(
+        cpic,
+        "notes",
+        r#"["rs12777823 G/A (one copy of the A allele), from PharmCAT's CPIC warfarin annotation. Warfarin (CPIC): for African American patients, when results for CYP2C9 *5, *6, *8 and *11 are available, CPIC suggests lowering the dose by 10-25%. The dose is for the clinician to set."]"#,
+    );
+    expect(cpic, "non_normal", "0");
+    expect(cpic, "genes.0.phenotype", r#""Normal Metabolizer""#);
+
+    // No note in the file: no notes key, as before.
+    d.put("cpic/S_cpic_recommendations.txt", "  WARNING: Synthetic warning\n");
+    let summary = d.collect();
+    let Value::Object(cpic) = data(&summary, "cpic") else {
+        panic!("cpic data is not an object")
+    };
+    assert!(!cpic.contains_key("notes"), "no notes key without a note");
+}

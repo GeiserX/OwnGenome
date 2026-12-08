@@ -252,6 +252,9 @@ pub fn cpic_text(s: &Summary) -> Result<Vec<String>, Malformed> {
         for warn in items(Some(sec.need("warnings")?), "sections.cpic.data.warnings")? {
             w.push(format!("  WARNING: {}", py(warn)?));
         }
+        for note in items(sec.get("notes")?, "sections.cpic.data.notes")? {
+            w.push(format!("  NOTE: {}", py(note)?));
+        }
         w.push(format!("  Drugs per gene: {}", cpic_file(s, &sec)?));
         w.push(format!("  {CPIC_NOTE}"));
         w.push(String::new());
@@ -319,7 +322,8 @@ pub fn cpic_html(s: &Summary) -> Result<HtmlPart, Malformed> {
             || sec.get("ambiguous")?.is_some_and(truthy)
             || incomplete.is_some();
         let warnings = items(sec.get("warnings")?, "sections.cpic.data.warnings")?;
-        if has_gene_details || (!parse_failed && !warnings.is_empty()) {
+        let notes = items(sec.get("notes")?, "sections.cpic.data.notes")?;
+        if has_gene_details || (!parse_failed && !(warnings.is_empty() && notes.is_empty())) {
             let mut body = Vec::new();
             if has_gene_details {
                 let mut rows = Vec::new();
@@ -337,10 +341,17 @@ pub fn cpic_html(s: &Summary) -> Result<HtmlPart, Malformed> {
                     layout: Layout::RowLines,
                 }));
             }
+            let any_warning = !warnings.is_empty();
             for warning in warnings {
                 body.push(Line::Warn(format!(
                     "WARNING: {}",
                     text_of(warning, "a CPIC warning")?
+                )));
+            }
+            for note in notes {
+                body.push(Line::Note(format!(
+                    "NOTE: {}",
+                    text_of(note, "a CPIC note")?
                 )));
             }
             body.push(Line::Para(format!(
@@ -348,8 +359,10 @@ pub fn cpic_html(s: &Summary) -> Result<HtmlPart, Malformed> {
             )));
             let title = if has_gene_details {
                 "Genes With a Non-Normal or Unresolved Phenotype (CPIC)"
-            } else {
+            } else if any_warning {
                 "Drug Warnings (CPIC)"
+            } else {
+                "Drug Notes (CPIC)"
             };
             cards.push(html::card(
                 &sec,

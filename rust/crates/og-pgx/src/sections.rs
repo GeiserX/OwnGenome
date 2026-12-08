@@ -79,15 +79,20 @@ pub fn rs12777823_lines(data: &Value) -> Vec<String> {
         .filter(|(id, _)| strip(id, None) == RS12777823)
         .map(|(_, gt)| strip(gt, None).to_owned())
         .collect();
-    let [gt] = gts.as_slice() else {
+    // The A copies of a G/A genotype, whatever its order or phase (G/A,
+    // A/G and A|G agree); None for anything else.
+    let a_copies = |gt: &str| {
+        let alleles: Vec<&str> = gt.split(['/', '|']).collect();
+        (alleles.len() == 2 && alleles.iter().all(|a| matches!(*a, "A" | "G")))
+            .then(|| alleles.iter().filter(|a| **a == "A").count())
+    };
+    let Some(gt) = gts.first() else {
         return Vec::new();
     };
-    let alleles: Vec<&str> = gt.split(['/', '|']).collect();
-    if alleles.len() != 2 || alleles.iter().any(|a| !matches!(*a, "A" | "G")) {
+    let Some(n) = a_copies(gt) else {
         return Vec::new();
-    }
-    let n = alleles.iter().filter(|a| **a == "A").count();
-    if n == 0 {
+    };
+    if n == 0 || gts.iter().any(|g| a_copies(g) != Some(n)) {
         return Vec::new();
     }
     let copies = if n == 1 { "one copy" } else { "two copies" };
@@ -95,10 +100,12 @@ pub fn rs12777823_lines(data: &Value) -> Vec<String> {
         format!(
             "  NOTE: rs12777823 {gt} ({copies} of the A allele), from PharmCAT's CPIC warfarin annotation."
         ),
-        "    Warfarin (CPIC): for patients of African ancestry, CPIC suggests lowering the dose its \
-         pharmacogenetic algorithm calculates by 10-25% for an rs12777823 A carrier, when CYP2C9 \
-         *5, *6, *8 and *11 were tested. It gives no such adjustment for other ancestries. The \
-         dose is for the clinician to set."
+        "    Warfarin (CPIC): for African American patients, when results for CYP2C9 *5, *6, *8 \
+         and *11 are available, CPIC suggests lowering the dose its pharmacogenetic algorithm \
+         calculates by 10-25% for an rs12777823 A carrier. The evidence comes mainly from people \
+         of West African ancestry; CPIC says it is not known whether it applies to other African \
+         populations (an Egyptian cohort showed no association), and it gives no such adjustment \
+         for other ancestries. The dose is for the clinician to set."
             .to_owned(),
         format!("    {WARFARIN_GUIDELINE}"),
     ]

@@ -204,6 +204,11 @@ pub struct Cpic {
     pub genes: Vec<CpicGene>,
     pub parse_failed: bool,
     pub warnings: Vec<String>,
+    /// Step 27's informational notes the reports carry, apart from its
+    /// warnings: the rs12777823 warfarin note, which is not a gene
+    /// phenotype and applies to one ancestry, so it never becomes a
+    /// warning.
+    pub notes: Vec<String>,
 }
 
 impl Cpic {
@@ -279,20 +284,37 @@ impl Cpic {
             })
             .collect();
         let (mut warnings, mut failed) = (Vec::new(), false);
+        let mut notes: Vec<String> = Vec::new();
+        // The rs12777823 note and its indented lines, joined into one.
+        let mut open_note: Option<String> = None;
         for line in recommendations {
             if line.contains("PARSING FAILED") {
                 failed = true;
             }
             let t = strip(line, None);
+            if let Some(note) = open_note.as_mut() {
+                if line.starts_with("    ") && !t.is_empty() {
+                    note.push(' ');
+                    note.push_str(t);
+                    continue;
+                }
+                notes.extend(open_note.take());
+            }
             if let Some(w) = t.strip_prefix("WARNING:") {
                 warnings.push(strip(w, None).to_owned());
+            } else if let Some(n) = t.strip_prefix("NOTE:")
+                && strip(n, None).starts_with("rs12777823 ")
+            {
+                open_note = Some(strip(n, None).to_owned());
             }
         }
+        notes.extend(open_note);
         let parse_failed = failed || genes.is_empty();
         Cpic {
             genes,
             parse_failed,
             warnings,
+            notes,
         }
     }
 
@@ -350,6 +372,13 @@ impl Cpic {
                 Value::Array(self.warnings.iter().cloned().map(Value::Str).collect()),
             ),
         ]);
+        // Written only when there is one, so other summaries stay as they were.
+        if !self.notes.is_empty() {
+            pairs.push((
+                "notes",
+                Value::Array(self.notes.iter().cloned().map(Value::Str).collect()),
+            ));
+        }
         obj(pairs)
     }
 }

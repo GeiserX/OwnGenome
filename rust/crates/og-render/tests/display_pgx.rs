@@ -146,3 +146,21 @@ fn conflicting_t1k_rows_have_their_own_withhold_reason() {
     assert!(line.contains("not passed to PharmCAT"), "{line}");
     assert!(!line.contains("tied candidates"), "{line}");
 }
+
+#[test]
+fn a_cpic_note_shows_as_a_note_and_not_as_a_warning() {
+    let s = summary(
+        r#""cpic": {"state": "ok", "source": "cpic/TEST_cpic_summary.tsv", "data": {
+        "parse_failed": false, "non_normal": 0, "ambiguous": 0, "not_called": 0,
+        "genes": [{"gene": "CYP2C9", "diplotype": "*1/*1", "phenotype": "Normal Metabolizer", "status": "normal"}],
+        "warnings": [], "notes": ["rs12777823 G/A (one copy of the A allele). Synthetic note."]}}"#,
+        "null",
+    );
+    let txt = text::report(&s).expect("text report");
+    let page = html::report(&s).expect("HTML report");
+    let note = "NOTE: rs12777823 G/A (one copy of the A allele). Synthetic note.";
+    assert!(txt.contains(note), "{txt}");
+    assert!(page.contains(note), "the HTML report shows the note");
+    assert!(!txt.contains("WARNING: rs12777823") && !page.contains("WARNING: rs12777823"));
+    assert!(page.contains("Drug Notes (CPIC)") && !page.contains("Drug Warnings (CPIC)"));
+}

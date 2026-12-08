@@ -1449,10 +1449,40 @@ fn an_rs12777823_a_carrier_gets_the_cpic_warfarin_note() {
                 && r.rec.contains(&format!(
                     "NOTE: rs12777823 {gt} ({copies} of the A allele), from PharmCAT's CPIC warfarin annotation."
                 ))
-                && r.rec.contains("for patients of African ancestry, CPIC suggests lowering the dose")
-                && r.rec.contains("10-25%")
+                && r.rec.contains("for African American patients, when results for CYP2C9 *5, *6, *8")
+                && r.rec.contains("by 10-25% for an rs12777823 A carrier")
+                && r.rec.contains("mainly from people")
+                && r.rec.contains("of West African ancestry")
+                && r.rec.contains("not known whether it applies to other African")
+                && r.rec.contains("The dose is for the clinician to set.")
+                && !r.rec.contains("for patients of African ancestry")
                 && !r.rec.contains("WARNING: rs12777823"),
             "rs12777823 {gt} with a normal CYP2C9: a NOTE with CPIC's ancestry scope\n{}",
+            r.rec
+        );
+    }
+    // Two annotations that spell the same genotype differently (G/A and
+    // A/G, A/A and A|A) agree about the A copies.
+    for (sample, first, second, copies) in [
+        ("RS127SWAP", "G/A", "A/G", "one copy"),
+        ("RS127PHASE", "A/A", "A|A", "two copies"),
+    ] {
+        let ann = |gt: &str| {
+            o(vec![
+                ("phenotypes", o(vec![("CYP2C9", s("Normal Metabolizer"))])),
+                ("population", s("n/a")),
+                ("highlightedVariants", a(vec![s(&format!("rs12777823:{gt}"))])),
+            ])
+        };
+        let report = with(
+            genes(vec![("CYP2C9", dip("*1", "*1", "Normal Metabolizer"))]),
+            "drugs",
+            cpic_drugs("warfarin", vec![ann(first), ann(second)]),
+        );
+        let r = plain(&work, sample, &report);
+        assert!(
+            r.rc == 0 && r.rec.contains(&format!("({copies} of the A allele)")),
+            "{first} and {second} agree: one note\n{}",
             r.rec
         );
     }

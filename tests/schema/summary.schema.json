@@ -669,6 +669,13 @@
            "description": "Genes whose call rests on positions PharmCAT never read; written only when there is one.",
            "type": "integer",
            "minimum": 1
+          },
+          "notes": {
+           "description": "Step 27's informational notes that are not warnings (the rs12777823 warfarin note); written only when there is one.",
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
           }
          }
         }
