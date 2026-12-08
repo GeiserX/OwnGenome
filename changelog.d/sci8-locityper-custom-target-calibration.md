@@ -1,0 +1,1 @@
+- Locityper (step 53): the authors' pass/fail filter now applies only to the shipped HLA-DRB1, HLA-DQB1 and KIR loci, matched by name and region. A locus of your own `LOCITYPER_LOCI` list reads "uncalibrated" even when its name starts with `HLA-` or `KIR`, because a name does not show which region was genotyped.
