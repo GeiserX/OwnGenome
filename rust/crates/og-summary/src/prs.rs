@@ -479,6 +479,9 @@ pub fn table(i: &Inputs) -> Result<(Vec<TableRow>, Ancestry), String> {
         HashMap::new(),
     );
     let mut pops: Option<DictRow> = None;
+    // The unrelated reference samples of the sample's group: the people
+    // pgsc_calc ranks the score among for its percentile.
+    let mut group_size: Option<i128> = None;
     let mut rate = HashMap::new();
     match i.outcome {
         Outcome::BelowThreshold(log) => rate = below_rates(&crate::read_text(log)?)?,
@@ -531,11 +534,25 @@ pub fn table(i: &Inputs) -> Result<(Vec<TableRow>, Ancestry), String> {
             let popsim = format!("{score_dir}/{ss}_popsimilarity.txt.gz");
             if is_file(&popsim) {
                 let mut target = Vec::new();
+                // pgsc_calc's empirical percentile ranks the score among the
+                // reference rows with Unrelated True whose SuperPop is the
+                // sample's MostSimilarPop. A file without those columns
+                // gives no count.
+                let mut ref_n: HashMap<String, i128> = HashMap::new();
+                let mut ref_cols = true;
                 each_row(&popsim, '\t', |r| {
                     if r.get("sampleset").flatten() == Some(ss)
                         && r.get("REFERENCE").unwrap_or(Some("False")) != Some("True")
                     {
                         target.push(r);
+                    } else if r.get("REFERENCE").flatten() == Some("True") {
+                        match (r.get("SuperPop"), r.get("Unrelated")) {
+                            (Some(Some(pop)), Some(Some("True"))) if !pop.is_empty() => {
+                                *ref_n.entry(pop.to_owned()).or_insert(0) += 1;
+                            }
+                            (Some(_), Some(_)) => {}
+                            _ => ref_cols = false,
+                        }
                     }
                     Ok(())
                 })?;
@@ -554,6 +571,9 @@ pub fn table(i: &Inputs) -> Result<(Vec<TableRow>, Ancestry), String> {
                     .unwrap_or("NA");
                 for pid in sums.keys() {
                     group.insert(pid.clone(), g.to_owned());
+                }
+                if ref_cols {
+                    group_size = ref_n.get(g).copied();
                 }
                 pops = Some(p);
             }
@@ -674,6 +694,9 @@ pub fn table(i: &Inputs) -> Result<(Vec<TableRow>, Ancestry), String> {
             "population_low_confidence".to_owned(),
             val("MostSimilarPop_LowConfidence"),
         ));
+        if let Some(n) = group_size {
+            ancestry.push(("reference_group_size".to_owned(), n.to_string()));
+        }
         let keys: Vec<&str> = p.iter().map(|(k, _)| k).collect();
         let mut rf: Vec<&str> = keys
             .iter()

@@ -591,6 +591,25 @@ fn prs_keeps_the_group_where_the_effect_was_evaluated() {
 }
 
 #[test]
+fn prs_carries_the_reference_group_size_the_percentile_ranks_among() {
+    let d = Sample::new("group-size", "S");
+    put_prs_evaluation(&d, "EUR", PRS_EUR_EFFECT);
+    let anc = data(&d.collect(), "prs").clone();
+    let Value::Object(old) = at(&anc, "ancestry") else {
+        panic!("no ancestry block")
+    };
+    assert!(
+        !old.contains_key("group_size"),
+        "an older table has no count"
+    );
+    d.put(
+        "ancestry/S_ancestry.tsv",
+        "key\tvalue\nsample\tS\nreference_panel\tpgsc_1000G_v1\npopulation\tEUR\nreference_group_size\t503\n",
+    );
+    expect(data(&d.collect(), "prs"), "ancestry.group_size", r#""503""#);
+}
+
+#[test]
 fn lineage_reads_both_y_placements_and_the_contamination_check() {
     let d = Sample::new("lineage", "S");
     put_lineage(&d);

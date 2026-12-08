@@ -59,7 +59,7 @@ In the Nextflow pipeline the same happens inside `prs` when `--ancestry_ref` is 
 
 | File | Contents |
 |---|---|
-| `${SAMPLE}_ancestry.tsv` | `key` and `value` rows: `sample`, `reference_panel`, `population` (the most similar panel population), `population_low_confidence`, `probability_<POP>` for each panel population, and `PC1` to `PC10` |
+| `${SAMPLE}_ancestry.tsv` | `key` and `value` rows: `sample`, `reference_panel`, `population` (the most similar panel population), `population_low_confidence`, `reference_group_size` (the unrelated reference samples of `population`, the people the step 25 percentile ranks the sample among; absent when pgsc_calc's file does not mark them), `probability_<POP>` for each panel population, and `PC1` to `PC10` |
 
 Written to `${GENOME_DIR}/${SAMPLE}/ancestry/`. pgsc_calc's own files, including the principal components of every panel sample, are in `${GENOME_DIR}/${SAMPLE}/prs/pgsc_calc/results/sample/score/` (`sample_popsimilarity.txt.gz`).
 

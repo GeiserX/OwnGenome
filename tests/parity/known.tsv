@@ -793,3 +793,46 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+report-render	a-escape	a-escape.html	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	a-escape	a-escape.txt	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	a-full	a-full.html	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	a-full	a-full.txt	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	a-no-painting	a-no-painting.html	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	a-no-painting	a-no-painting.txt	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	a-numbers	a-numbers.txt	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	a-painting	a-painting.html	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	a-painting	a-painting.txt	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	a-prs-sex	a-prs-sex.html	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	a-prs-sex	a-prs-sex.txt	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	a-since	a-since.html	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	a-since	a-since.txt	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	a-stale	a-stale.html	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	a-stale	a-stale.txt	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	a-y-calls	a-y-calls.html	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	a-y-calls	a-y-calls.txt	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	all-history	all-history.txt	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	all	all.txt	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	c-float--inf	c-float--inf.txt	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	c-float-inf	c-float-inf.txt	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	c-float-nan	c-float-nan.txt	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	c-full	c-full.txt	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	s-consumer-reasons	s-consumer-reasons.html	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	s-consumer-reasons	s-consumer-reasons.txt	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	s-consumer-stale	s-consumer-stale.html	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	s-consumer-stale	s-consumer-stale.txt	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	s-sexloss-chrx	s-sexloss-chrx.html	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	s-sexloss-chrx	s-sexloss-chrx.txt	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	s-sexloss-detected	s-sexloss-detected.html	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	s-sexloss-detected	s-sexloss-detected.txt	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	s-sexloss-failed	s-sexloss-failed.html	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	s-sexloss-failed	s-sexloss-failed.txt	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.html	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.txt	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.html	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.txt	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	s-sexloss-odd	s-sexloss-odd.html	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	s-sexloss-odd	s-sexloss-odd.txt	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	s-sv-mixed	s-sv-mixed.html	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	s-sv-mixed	s-sv-mixed.txt	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	s-sv-stale	s-sv-stale.html	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
+report-render	s-sv-stale	s-sv-stale.txt	The PRS percentile note says the rank comes from at most about a thousand reference samples, so it is coarse and least certain near 0 and 100.
