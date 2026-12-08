@@ -72,6 +72,14 @@ case "$args" in
     [ "${FAKE_QC:-ok}" = ok ] || exit 1 ;;
   *" samtools view -c "*)
     echo 2 ;;
+  # An ONT unaligned BAM (FAKE_UBAM): its duplex reads (dx:i:1), then the
+  # whole file as SAM; samtools fastq from the pipe keeps what reached it.
+  *" samtools view -e [dx]==1 "*)
+    [ -z "${FAKE_UBAM:-}" ] || awk -F'\t' '!/^@/ && /\tdx:i:1(\t|$)/' "$FAKE_UBAM" ;;
+  *" samtools view -h "*)
+    cat "${FAKE_UBAM:?}" ;;
+  *" samtools fastq -T MM,ML - "*)
+    cat > "${CASE_WORK}/fastq_in.sam" ;;
   *) exec "${CASE_WORK}/hook-outputs" image "$@" ;;
 esac
 HOOK
@@ -211,26 +219,41 @@ run_rc longread-bad-bam env PLATFORM=ont FAKE_TAG=second FAKE_QC=fail "${SCRIPTS
 [ -f "${BAM}.bai" ] || fail "a long-read BAM that failed quickcheck removed the earlier index"
 [ -z "$(leftovers)" ] || fail "temporary files left after quickcheck failed in step 02b: $(leftovers)"
 
-# An ONT unaligned BAM: the simplex parents of Dorado duplex reads
-# (dx:i:-1) are left out before alignment, so a molecule counts once; reads
-# with no dx tag stay (!([dx]==-1), not [dx]!=-1). A HiFi BAM has no dx tag
-# and is converted whole.
+# An ONT unaligned BAM: a simplex parent of a Dorado duplex read (dx:i:-1)
+# is left out before alignment only when its duplex read (named
+# <template>;<complement>) is in the file, so a molecule counts once. A
+# parent whose duplex read is not in the file (a filtered delivery) stays,
+# as do reads with dx:i:0 and reads with no dx tag. A file of parents only
+# is converted whole. A HiFi BAM is converted whole.
 printf 'BAM\001\n' > "${GENOME_DIR}/sample1/fastq/sample1_ubam.bam"
-: > "$FAKE_DOCKER_LOG"
-run_expect 0 longread-ubam-ont env PLATFORM=ont BASECALL_MODEL=dna_r10.4.1_e8.2_400bps_sup@v5.0.0 \
-  INPUT="${GENOME_DIR}/sample1/fastq/sample1_ubam.bam" "${SCRIPTS}/02b-alignment-longread.sh" sample1
-# The fake docker log shell-quotes each argument (\[dx\], MM\,ML), hence the
-# optional backslashes (\\?) in the patterns below.
-docker_log_has 'samtools view -c -@ 2 -e \\?\[dx\\?\]==-1 /genome/sample1/fastq/sample1_ubam\.bam' \
-  "step 02b did not count the duplex parents (dx:i:-1) of an ONT unaligned BAM"
-docker_log_has 'samtools view -u -e \\?!\\?\(\\?\[dx\\?\]==-1\\?\) /genome/sample1/fastq/sample1_ubam\.bam' \
-  "step 02b did not leave out the duplex parents with !([dx]==-1) before alignment"
-docker_log_has 'samtools fastq -T MM\\?,ML - *$' \
-  "step 02b did not convert the filtered ONT reads to FASTQ from the pipe"
-output_has longread-ubam-ont 'leaving out 2 simplex reads \(dx:i:-1\)'
-if grep -qE 'dx\\?\]\\?!=' "$FAKE_DOCKER_LOG"; then
-  fail "step 02b filters with [dx]!=-1, which drops every read with no dx tag"
-fi
+UBAM="${CASE_WORK}/ubam.sam"
+{
+  printf '@HD\tVN:1.6\tSO:unknown\n'
+  printf '%s\t4\t*\t0\t0\t*\t*\t0\t0\tACGT\tIIII\t%s\n' \
+    'tpl1;cmp1' 'dx:i:1' tpl1 'dx:i:-1' cmp1 'dx:i:-1' orphan1 'dx:i:-1' simplex1 'dx:i:0'
+  printf '%s\t4\t*\t0\t0\t*\t*\t0\t0\tACGT\tIIII\n' untagged1
+} > "$UBAM"
+ont_ubam() {
+  rm -f "${CASE_WORK}/fastq_in.sam"
+  : > "$FAKE_DOCKER_LOG"
+  run_expect 0 "$1" env PLATFORM=ont BASECALL_MODEL=dna_r10.4.1_e8.2_400bps_sup@v5.0.0 FAKE_UBAM="$UBAM" \
+    INPUT="${GENOME_DIR}/sample1/fastq/sample1_ubam.bam" "${SCRIPTS}/02b-alignment-longread.sh" sample1
+}
+ont_ubam longread-ubam-ont
+# The reads that reached samtools fastq, by name.
+reads_in() { awk -F'\t' '!/^@/ { print $1 }' "${CASE_WORK}/fastq_in.sam" | LC_ALL=C sort | tr '\n' ' '; }
+[ "$(reads_in)" = "orphan1 simplex1 tpl1;cmp1 untagged1 " ] \
+  || fail "step 02b sent the wrong reads of an ONT duplex BAM to alignment: $(reads_in)"
+output_has longread-ubam-ont 'left out 2 simplex reads \(dx:i:-1\) whose duplex read is in the file'
+output_has longread-ubam-ont 'kept 1 simplex reads marked as duplex parents \(dx:i:-1\) whose duplex read is not in the file'
+[ -z "$(leftovers)" ] || fail "temporary files left after the ONT duplex filter: $(leftovers)"
+if find "${GENOME_DIR}/sample1/aligned_longread" -name "*dx_*" | grep -q .; then fail "step 02b left its duplex read lists in aligned_longread/"; fi
+# Parents only (the duplex reads were delivered apart): nothing is left out.
+awk -F'\t' '/^@/ || /\tdx:i:-1(\t|$)/' "$UBAM" > "${UBAM}.parents" && mv "${UBAM}.parents" "$UBAM"
+ont_ubam longread-ubam-parents-only
+docker_log_has 'samtools fastq -T MM\\?,ML /genome/sample1/fastq/sample1_ubam\.bam' \
+  "step 02b did not convert an ONT BAM of duplex parents only whole"
+output_lacks longread-ubam-parents-only 'left out'
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 longread-ubam-hifi env PLATFORM=hifi \
   INPUT="${GENOME_DIR}/sample1/fastq/sample1_ubam.bam" "${SCRIPTS}/02b-alignment-longread.sh" sample1
@@ -239,4 +262,4 @@ docker_log_has 'samtools fastq -T MM\\?,ML /genome/sample1/fastq/sample1_ubam\.b
 if grep -q '\[dx' "$FAKE_DOCKER_LOG"; then
   fail "step 02b ran the ONT duplex filter on a HiFi BAM"
 fi
-output_lacks longread-ubam-hifi 'leaving out'
+output_lacks longread-ubam-hifi 'left out'

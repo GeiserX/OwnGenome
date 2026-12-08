@@ -151,8 +151,11 @@ mkdir -p "$OUTPUT_DIR"
 BAM="${OUTPUT_DIR}/${SAMPLE}_sorted.bam"
 TMP_BAM="${OUTPUT_DIR}/${SAMPLE}_sorted.tmp.bam"
 SORT_TMP="${OUTPUT_DIR}/${SAMPLE}.sort_tmp"
+# The ONT duplex filter's read ids and counts (an unaligned BAM only).
+DX_PARENTS="${OUTPUT_DIR}/${SAMPLE}.dx_parents.tmp"
+DX_COUNTS="${OUTPUT_DIR}/${SAMPLE}.dx_counts.tmp"
 # Whatever this run leaves half written goes when it exits, finished or not.
-cleanup() { rm -rf "$TMP_BAM" "${TMP_BAM}.bai" "$SORT_TMP"; }
+cleanup() { rm -rf "$TMP_BAM" "${TMP_BAM}.bai" "$SORT_TMP" "$DX_PARENTS" "$DX_COUNTS"; }
 trap cleanup EXIT
 
 # Compute container-relative input path from resolved paths.
@@ -200,29 +203,48 @@ if [[ "$INPUT_RELPATH" == *.bam ]]; then
   # delivery) is streamed through samtools fastq; -T MM,ML puts the base
   # modification tags in the read comment and minimap2 -y copies them back.
   echo "       Unaligned BAM input: converting to FASTQ on the fly (MM/ML tags kept)."
+  rm -f "$DX_PARENTS" "$DX_COUNTS"
   if [ "$PLATFORM" = ont ]; then
     # A Dorado duplex BAM holds each duplex read (dx:i:1) and also the two
     # simplex reads it was made from (dx:i:-1): one molecule three times.
-    # Those parents are left out, so a molecule counts once in the depth and
-    # in the support of a call. Simplex reads without a duplex (dx:i:0) and
-    # reads with no dx tag stay. The filter is !([dx]==-1), not [dx]!=-1:
-    # samtools drops a read with no dx tag on the second.
-    DX_PARENTS=$(run_in \
-      --cpus 2 --memory 1g \
-      "$SAMTOOLS_IMAGE" \
-      samtools view -c -@ 2 -e '[dx]==-1' "/genome/${INPUT_RELPATH}")
-    if [ "${DX_PARENTS:-0}" != 0 ]; then
-      echo "       Dorado duplex BAM: leaving out ${DX_PARENTS} simplex reads (dx:i:-1) whose duplex read is in the file."
-    fi
+    # A parent tag says Dorado made a duplex read, not that it is in this
+    # file (a filtered or downsampled delivery, or one of parents only), so
+    # a parent is left out only when its duplex read is here: Dorado names a
+    # duplex read <template read id>;<complement read id>. A parent whose
+    # duplex read is not here stays, as do simplex reads without a duplex
+    # (dx:i:0) and reads with no dx tag.
     run_in \
       --cpus 2 --memory 1g \
       "$SAMTOOLS_IMAGE" \
-      samtools view -u -e '!([dx]==-1)' "/genome/${INPUT_RELPATH}" \
+      samtools view -e '[dx]==1' "/genome/${INPUT_RELPATH}" \
+    | awk -F'\t' '{ n = split($1, id, ";"); if (n == 2) { print id[1]; print id[2] } }' > "$DX_PARENTS"
+  fi
+  if [ -s "$DX_PARENTS" ]; then
+    run_in \
+      --cpus 2 --memory 1g \
+      "$SAMTOOLS_IMAGE" \
+      samtools view -h "/genome/${INPUT_RELPATH}" \
+    | awk -F'\t' -v parents="$DX_PARENTS" -v counts="$DX_COUNTS" '
+        BEGIN { while ((getline id < parents) > 0) here[id] = 1 }
+        /^@/ { print; next }
+        {
+          for (i = 12; i <= NF; i++) if ($i == "dx:i:-1") {
+            if ($1 in here) { left++; next }
+            kept++
+          }
+          print
+        }
+        END { print left + 0, kept + 0 > counts }' \
     | run_in -i \
       --cpus 2 --memory 4g \
       "$SAMTOOLS_IMAGE" \
       samtools fastq -T MM,ML - \
     | _align_and_sort - -y
+    read -r DX_LEFT DX_KEPT < "$DX_COUNTS"
+    echo "       Dorado duplex BAM: left out ${DX_LEFT} simplex reads (dx:i:-1) whose duplex read is in the file."
+    if [ "${DX_KEPT:-0}" != 0 ]; then
+      echo "       NOTE: kept ${DX_KEPT} simplex reads marked as duplex parents (dx:i:-1) whose duplex read is not in the file."
+    fi
   else
     run_in \
       --cpus 2 --memory 4g \
