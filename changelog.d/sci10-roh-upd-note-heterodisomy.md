@@ -1,0 +1,1 @@
+- The ROH note on a possible uniparental disomy no longer says a heterodisomy "leaves no runs at all": it says a heterodisomy can leave no runs and a UPD that mixes both kinds may leave runs only over its isodisomic parts, so no runs does not rule out a UPD.
