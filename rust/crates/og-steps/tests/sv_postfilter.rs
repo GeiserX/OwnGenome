@@ -876,11 +876,27 @@ fn ig_tr_rule_leaves_copy_gains_alone() {
     let w = Scratch::new("igtr_gain");
     let rows: [R7; 2] = [
         (
-            "TRB_DUP", "chr7", 142700000, 142800000, "DUP", 4, "manta", "PRSS1;PRSS2", "GT:DHBFC",
+            "TRB_DUP",
+            "chr7",
+            142700000,
+            142800000,
+            "DUP",
+            4,
+            "manta",
+            "PRSS1;PRSS2",
+            "GT:DHBFC",
             "0/1:1.5",
         ),
         (
-            "TRB_DEL", "chr7", 142700000, 142800000, "DEL", 4, "manta", "PRSS1;PRSS2", "GT:DHFFC",
+            "TRB_DEL",
+            "chr7",
+            142700000,
+            142800000,
+            "DEL",
+            4,
+            "manta",
+            "PRSS1;PRSS2",
+            "GT:DHFFC",
             "0/1:0.5",
         ),
     ];
@@ -891,12 +907,18 @@ fn ig_tr_rule_leaves_copy_gains_alone() {
     };
     let (got, _) = run(&o, "ID");
     assert_eq!(
-        (col(&got, "TRB_DUP", "ACMG_class"), col(&got, "TRB_DUP", "Rule")),
+        (
+            col(&got, "TRB_DUP", "ACMG_class"),
+            col(&got, "TRB_DUP", "Rule")
+        ),
         ("4", ""),
         "a duplication inside TRB keeps AnnotSV's class 4: V(D)J makes no gains"
     );
     assert_eq!(
-        (col(&got, "TRB_DEL", "ACMG_class"), col(&got, "TRB_DEL", "Rule")),
+        (
+            col(&got, "TRB_DEL", "ACMG_class"),
+            col(&got, "TRB_DEL", "Rule")
+        ),
         ("3", "ig_tr_locus"),
         "a deletion inside TRB is still moved to class 3 (V(D)J)"
     );
