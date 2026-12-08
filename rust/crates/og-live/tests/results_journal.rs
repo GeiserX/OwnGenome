@@ -742,7 +742,10 @@ fn the_chip_card_and_chart_call_the_limit_read_support() {
     let chip = card(&doc, "chip");
     let shown = format!("{:?}{:?}", field(chip, "facts"), field(chip, "lines"));
     assert!(shown.contains("Median read-support limit (VAF)"), "{shown}");
-    assert!(shown.contains("Read-support limit: at a VAF of about 14%"), "{shown}");
+    assert!(
+        shown.contains("Read-support limit: at a VAF of about 14%"),
+        "{shown}"
+    );
     assert!(!shown.to_lowercase().contains("detection limit"), "{shown}");
 
     let source = fs::read_to_string(repo().join("assets/live/person.js")).unwrap();
