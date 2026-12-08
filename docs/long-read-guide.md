@@ -45,24 +45,26 @@ Not every step in this pipeline works with long-read data. Here is the full brea
 
 ### Works As-Is (No Changes Needed)
 
-These steps take a VCF or BAM and work identically regardless of read technology:
+These steps take a VCF or BAM and run unchanged on long-read output. Their results are only as accurate as the calls they read (see the note on ONT indels below the table):
 
 | Step | Tool | Notes |
 |---|---|---|
 | 5 | AnnotSV | Takes any SV VCF — point it at Sniffles2 output |
-| 6 | ClinVar Screen | VCF-only, technology-independent |
+| 6 | ClinVar Screen | VCF-only; ONT indel hits need confirmation (see below) |
 | 7 | PharmCAT | VCF-only — requires VCF + `.tbi` symlinked to `vcf/` (see below) |
 | 11 | ROH Analysis | VCF-only via plink2 |
 | 12 | Mito Haplogroup | VCF-only via haplogrep3 |
 | 13 | VEP Annotation | VCF-only |
 | 14 | Imputation Prep | VCF-only |
-| 17 | CPSR | VCF-only |
+| 17 | CPSR | VCF-only; ONT indel hits need confirmation (see below) |
 | 22 | SURVIVOR Merge | Takes any SV VCF set |
-| 23 | Clinical Filter | VCF-only |
+| 23 | Clinical Filter | VCF-only; ONT indel hits need confirmation (see below) |
 | 24 | HTML Report | Aggregates existing outputs |
 | 25 | PRS | VCF-only via pgsc_calc |
 | 26 | Ancestry | VCF-only via pgsc_calc (with the ancestry panel) |
 | 27 | CPIC Lookup | Reads PharmCAT JSON output |
+
+**ONT indels in the ClinVar screen, CPSR and the clinical filter (steps 6, 17 and 23).** These steps read the calls as they are; they do not know which reads or caller made them. Small indels are where Clair3 on Oxford Nanopore reads is least accurate, above all in homopolymer runs (the same base repeated) and with the older R9.4.1 chemistry; HiFi indel calls are much closer to Illumina. So an indel these steps report from ONT data needs confirmation by another method (for example Sanger sequencing, or a clinical test) before anyone acts on it, and a screen that finds no indel is weaker evidence on ONT data than on short reads or HiFi. The reports do not mark which hits came from ONT calls.
 
 ### Needs Long-Read Specific Scripts
 

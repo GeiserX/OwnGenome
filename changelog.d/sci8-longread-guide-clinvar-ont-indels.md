@@ -1,0 +1,1 @@
+- Qualify the long-read guide: the ClinVar screen, CPSR and the clinical filter run unchanged on long-read calls, but an indel they report from Oxford Nanopore data (above all in a homopolymer run, or from R9.4.1 chemistry) needs confirmation by another method before anyone acts on it, and a screen with no indel hit is weaker evidence on ONT data.
