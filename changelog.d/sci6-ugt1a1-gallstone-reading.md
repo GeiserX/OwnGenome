@@ -1,0 +1,1 @@
+- The UGT1A1 two-T-copies reading (step 42) now also gives the cited UK Biobank study's biliary finding: people with two T copies had modestly higher odds of gallstones (odds ratio 1.16) and of gallbladder removal (1.19) than people with one or no T copy, as an average and not a personal risk.
