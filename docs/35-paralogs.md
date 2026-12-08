@@ -197,7 +197,7 @@ with every read counted whatever its mapping quality (duplicates, secondary and 
 
 | Genes | Reading |
 |---|---|
-| 4 | four genes in total, no net loss; a deletion balanced by a triplication on the other chromosome (`-a/aaa`), and point variants such as Hb Constant Spring, are not excluded |
+| 4 | four genes in total, no net loss; a deletion balanced by a triplication on the other chromosome (`-a/aaa`), and point variants such as Hb Constant Spring, are not excluded; a deletion that also takes in both flanks is not seen (below) |
 | 3 | three genes in total, one fewer than four, phase not read: most often one gene lost on one chromosome (as `-a3.7` or `-a4.2`: a silent carrier), but two genes lost on one chromosome with a triplication on the other (`--/aaa`) also total three, and that carrier can pass on the double deletion; marked unconfirmed (below) |
 | 2 | alpha-thalassaemia trait: both genes lost on one chromosome (`--/aa`, as `--SEA`) or one on each (`-a/-a`); depth cannot tell these apart, and only the first puts a child at risk of Hb Bart's with a partner who carries the same |
 | 1 | the pattern of HbH disease |
@@ -213,6 +213,7 @@ Limits:
 - It counts genes, not alleles: it cannot say which gene was lost, or whether two losses are on one chromosome or on two. A total of four can hide a deletion on one chromosome balanced by a triplication on the other (`-a/aaa`), whose carrier passes the deletion on. A total of three can be `--/aaa` as well as `-a/aa`.
 - It reads no sequence: a point variant that lowers alpha-globin, such as Hb Constant Spring (`HBA2:c.427T>C`), leaves the count at four.
 - The deletion must remove a gene body: a deletion that removes only regulatory sequence (the HS-40 enhancer) leaves the count at four.
+- The deletion must leave a flank: one deletion that takes in both genes and both flanks (about 130 kb or more over chr16:100,001-230,000) lowers the gene depth and the flank depth alike, so the flanks still agree and the count stays four. Deletions that remove both genes on one chromosome range from a few kb to more than 1 Mb, and the 16p13.3 deletions of ATR-16 syndrome remove the whole cluster and its surroundings. The count-four reading says so. Comparing the flanks with depth far from the cluster could catch these, but that check has not been validated on a known deletion, so it is not in the count.
 - **One real genome checked.** HG002 has four genes (Paraphase on its HiFi reads), and this check counts four on its BWA-MEM reads (estimate 4.24 at 35x) and on the same reads realigned with minimap2 as step 02 does. No genome with a known deletion is in CI, so the accuracy on a real carrier has not been measured. Every count under four carries "unconfirmed: ... needs a clinical test before it means anything" in its message and in the report line. A count of four or more carries no such note.
 
 ## CYP21A2 from Depth and PSV Sites
