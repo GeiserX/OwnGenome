@@ -348,7 +348,10 @@ fn a_gap_at_the_insertion_site_is_not_assessed() {
     assert_eq!(site(&r, "FKTN")["status"], "not assessed");
     assert_eq!(site(&r, "TAF1")["status"], "not seen");
     let thin = depth_with_flanks([900, 3000, 3000, 3000]);
-    assert_eq!(site(&run("thin-flank", &[], &thin), "FKTN")["status"], "not assessed");
+    assert_eq!(
+        site(&run("thin-flank", &[], &thin), "FKTN")["status"],
+        "not assessed"
+    );
     let r = run("no-flanks", &[], WINDOWS_30X);
     let all: Vec<&str> = r.1.iter().map(|x| x["status"].as_str()).collect();
     assert_eq!(all, ["not assessed", "not assessed"]);
