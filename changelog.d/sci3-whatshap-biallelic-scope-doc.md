@@ -1,0 +1,1 @@
+- The family guide now says that WhatsHap leaves every site with two or more ALTs unphased, so `family.phased.vcf.gz` and the report's count of phased sites cover sites with one ALT only, and that the inheritance table still gives the parent of origin at such a site.
