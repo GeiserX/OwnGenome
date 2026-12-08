@@ -1596,11 +1596,6 @@ fn broken_cyp21a2_rows_are_refused() {
         .filter(|x| !x.starts_with("conversion="))
         .collect::<Vec<_>>()
         .join("|");
-    let no_copy: String = base["readings"]
-        .split('|')
-        .filter(|x| !x.starts_with("no_copy="))
-        .collect::<Vec<_>>()
-        .join("|");
     for (desc, col, val, err) in [
         (
             "a PSV site of two bases",
@@ -1624,12 +1619,6 @@ fn broken_cyp21a2_rows_are_refused() {
             "a psv row without a conversion reading",
             "readings",
             readings,
-            "a reading for each",
-        ),
-        (
-            "a psv row without a no-copy reading",
-            "readings",
-            no_copy,
             "a reading for each",
         ),
     ] {
@@ -1788,6 +1777,11 @@ fn site_numbers(v: &str) -> Option<(f64, f64)> {
 /// og cn call on a CYP21A2 genome; `mapq0` is the share of every segment's
 /// depth from MAPQ 0 reads (0.1 as HG002's reads give over the two targets).
 fn cyp_call(bed: &str, pileup: &str, mapq0: f64) -> Cyp {
+    cyp_call_in(&catalog_path(), bed, pileup, mapq0)
+}
+
+/// [`cyp_call`] against another catalog.
+fn cyp_call_in(catalog: &str, bed: &str, pileup: &str, mapq0: f64) -> Cyp {
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let w = Scratch::new(&format!(
         "cyp-{}",
@@ -1812,7 +1806,7 @@ fn cyp_call(bed: &str, pileup: &str, mapq0: f64) -> Cyp {
     let (_, out, _) = og_cn(&[
         "call",
         "--catalog",
-        &catalog_path(),
+        catalog,
         "--locus",
         "CYP21A2",
         "--bedcov",
@@ -1991,6 +1985,22 @@ fn zero_cyp21a2_copies_are_not_read_as_a_carrier() {
         );
         assert!(reading.contains(a2[0].0), "the sites are named: {reading}");
     }
+    // A low site at 0 beside a low site at 1: the reading names only the
+    // site at 0, so the site at 1 does not read as having no copy.
+    let (bed, pile) = cyp_fixture(&r, 3.0, &[("PSV_In2G", 0.0), ("PSV_I172N", 1.0)]);
+    let b = cyp_call(&bed, &pile, 0.1);
+    assert_eq!((b.copies(), b.v("finding")), (Some(0), Some("deletion")));
+    let reading = b.v("reading").unwrap_or_default();
+    assert!(
+        reading.contains("PSV_In2G") && !reading.contains("PSV_I172N"),
+        "{reading}"
+    );
+    // A depth estimate is not a proven biallelic change: the reading says
+    // "possible" and asks for clinical confirmation.
+    assert!(
+        reading.contains("possible") && reading.contains("clinical confirmation"),
+        "{reading}"
+    );
     // Control: one copy left keeps the carrier readings.
     for (total, a2) in [
         (3.0, &[("PSV_In2G", 1.0), ("PSV_I172N", 1.0)][..]),
@@ -2003,6 +2013,58 @@ fn zero_cyp21a2_copies_are_not_read_as_a_carrier() {
             b.v("reading").unwrap_or_default().contains("carrier"),
             "{b:?}"
         );
+    }
+}
+
+/// A catalog written before the `no_copy` reading still loads. Its normal
+/// and one-copy calls read as before, and 0 copies takes the built-in
+/// reading, never the one-copy (carrier) reading.
+#[test]
+fn a_cyp21a2_catalog_without_a_no_copy_reading_still_calls() {
+    let w = Scratch::new("cyp-legacy-catalog");
+    let mut row = raw_rows()["CYP21A2"].clone();
+    let readings: String = row["readings"]
+        .split('|')
+        .filter(|x| !x.starts_with("no_copy="))
+        .collect::<Vec<_>>()
+        .join("|");
+    assert_ne!(row["readings"], readings, "nothing removed");
+    row.insert("readings".into(), readings);
+    let legacy = w.path("cn_loci.tsv");
+    write_catalog(&legacy, &[row]);
+    let r = cyp_row();
+    for (total, a2, copies, finding, word) in [
+        (4.0, &[][..], 2, "none", "no sign"),
+        (
+            3.0,
+            &[("PSV_In2G", 1.0), ("PSV_I172N", 1.0)][..],
+            1,
+            "deletion",
+            "carrier",
+        ),
+        (
+            3.0,
+            &[("PSV_In2G", 0.0)][..],
+            0,
+            "deletion",
+            "both chromosomes",
+        ),
+    ] {
+        let (bed, pile) = cyp_fixture(&r, total, a2);
+        let b = cyp_call_in(&legacy, &bed, &pile, 0.1);
+        assert_eq!(
+            (b.v("status"), b.copies(), b.v("finding")),
+            (Some("called"), Some(copies), Some(finding)),
+            "{total} {a2:?}: {b:?}"
+        );
+        let reading = b.v("reading").unwrap_or_default();
+        assert!(reading.contains(word), "{total} {a2:?}: {reading}");
+        if copies == 0 {
+            assert!(
+                !reading.contains("carrier status") && reading.contains("PSV_In2G"),
+                "{reading}"
+            );
+        }
     }
 }
 

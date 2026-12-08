@@ -457,7 +457,7 @@ pub type SiteCounts = (u64, u64, u64);
 /// `conversion` at the low sites when the module total is kept;
 /// `pseudogene_deletion` when the module total is under the usual with no
 /// low site; else `none`. A deletion or conversion with 0 copies takes the
-/// row's `no_copy` reading.
+/// row's `no_copy` reading, which names only the sites estimated at 0.
 pub fn psv_assess(row: &Locus, mut b: Block, counts: &HashMap<String, SiteCounts>) -> Block {
     b.sites = row
         .psv
@@ -538,26 +538,39 @@ pub fn psv_assess(row: &Locus, mut b: Block, counts: &HashMap<String, SiteCounts
     };
     b.copies = Some(copies);
     b.finding = Some(finding);
-    let sites = conv_names
+    // No copy left with the gene's base at a low site is a possible change
+    // on both chromosomes, not the one-copy (carrier) reading of the
+    // finding; it names only the sites estimated at 0, not a low site at 1.
+    let no_copy = copies == 0 && matches!(finding, Finding::Deletion | Finding::Conversion);
+    let named: Vec<&String> = if no_copy {
+        conv.iter()
+            .filter(|s| s.copies == Some(0))
+            .map(|s| &s.name)
+            .collect()
+    } else {
+        conv_names.iter().collect()
+    };
+    let sites = named
         .iter()
         .map(|n| {
             let text = row
                 .psv
                 .iter()
-                .find(|p| &p.name == n)
+                .find(|p| &p.name == *n)
                 .map_or("", |p| p.text.as_str());
             format!("{n} ({text})")
         })
         .collect::<Vec<_>>()
         .join(", ");
-    // No copy left with the gene's base at a low site is a change on both
-    // chromosomes, not the one-copy (carrier) reading of the finding.
-    let word = if copies == 0 && matches!(finding, Finding::Deletion | Finding::Conversion) {
-        crate::catalog::PSV_NO_COPY
+    let word = if no_copy {
+        row.readings
+            .get(crate::catalog::PSV_NO_COPY)
+            .map_or(crate::catalog::PSV_NO_COPY_FALLBACK, String::as_str)
+            .to_owned()
     } else {
-        finding.as_str()
+        row.reading_word(finding.as_str())
     };
-    b.reading = row.reading_word(word).replace("{sites}", &sites);
+    b.reading = word.replace("{sites}", &sites);
     b
 }
 
