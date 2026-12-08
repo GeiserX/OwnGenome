@@ -1,0 +1,1 @@
+- PRS: step 25 now refuses a scoring file whose `is_dominant` or `is_recessive` flag is `TRUE` or `true`, not only `True`, and stops on a flag value it cannot read, instead of scoring those rows as additive.

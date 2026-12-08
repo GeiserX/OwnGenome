@@ -111,7 +111,7 @@ while [ -n "$url" ] && [ "$url" != null ]; do   # the answer comes in pages; fol
 done
 ```
 
-Only additive scores are accepted (no `dosage_*_weight` columns, no `is_dominant` or `is_recessive` rows); step 25 stops on any other.
+Only additive scores are accepted (no `dosage_*_weight` columns, no `is_dominant` or `is_recessive` rows); step 25 stops on any other. Those flags are read as `True` or `False` in any letter case (empty is `False`); any other value also stops the step, so an unknown flag is never read as additive.
 
 ## What the Script Does Internally
 
