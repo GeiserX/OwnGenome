@@ -116,7 +116,7 @@ fn genotype_rules(c: &Ctx<'_>) -> Result<Value, String> {
             let result = cell("result");
             let status = cell("status");
             let both = apol1::combine(&result, &status, &g2);
-            if g2.copies.is_none() && status == "called" {
+            if g2.copies.is_none() && status == "called" && both.0 == "." {
                 let label = apol1::g1_copies(&result, &status)
                     .map_or_else(|| "G1 unresolved".to_owned(), apol1::g1_label);
                 o.put("result", s(&label));
@@ -559,6 +559,14 @@ pub mod apol1 {
             );
         };
         let Some(c) = g2.copies else {
+            // G1 and G2 never share a copy, so two G1 copies leave none for
+            // G2: G1/G1 is complete without it, as G2/G2 is without G1.
+            if g1 == 2 {
+                return (
+                    "G1/G1".into(),
+                    two("G1/G1") + " G2 was not read, but two G1 copies leave no copy for G2.",
+                );
+            }
             return (
                 ".".into(),
                 format!(
@@ -912,13 +920,22 @@ pub mod apol1 {
             assert_eq!(combine("G0/G1", "called", &g2).0, "G1/G2");
 
             for absent in [read_g2(&[], false), read_g2(&[], true)] {
-                for (g1, count) in [("G0/G0", 0), ("G0/G1", 1), ("G1/G1", 2)] {
+                for (g1, count) in [("G0/G0", 0), ("G0/G1", 1)] {
                     let (label, reading) = combine(g1, "called", &absent);
                     assert_eq!(absent.copies, None);
                     assert_eq!(label, ".");
                     assert!(reading.contains(&g1_label(count)));
                     assert!(reading.contains("combined APOL1 genotype is unresolved"));
                 }
+                // Two G1 copies leave no copy for G2: G1/G1 without G2,
+                // as two G2 copies give G2/G2 without G1.
+                let (label, reading) = combine("G1/G1", "called", &absent);
+                assert_eq!(label, "G1/G1");
+                assert!(reading.starts_with("Two APOL1 risk copies (G1/G1): "));
+                assert!(
+                    reading.contains("G2 was not read, but two G1 copies leave no copy for G2.")
+                );
+                assert!(!reading.contains("unresolved"));
             }
 
             let reference = read_g2(&[block(36_266_100)], true);
