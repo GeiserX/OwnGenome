@@ -11,7 +11,7 @@ Answers "what is my genotype at rs4988235?", "what do I have at chr2:135851076?"
 
 ## Why
 
-Most questions about a genome are about one variant or one gene, often one a doctor, a paper or a relative named. The answer sits in two large compressed VCFs, and reading them right is easy to get wrong: a variant-only VCF has no line where you match the reference, so "no line" does not mean "reference". The gVCF does have those lines (reference blocks), and the lookup reads it that way.
+Most questions about a genome are about one variant or one gene, often one a doctor, a paper or a relative named. The answer sits in two large compressed VCFs, and reading them right is easy to get wrong: a variant-only VCF has no line where you match the reference, so "no line" does not mean "reference". The gVCF does have those lines (reference blocks), and the lookup reads it that way. A block ends at its `INFO/END`. A VCF 4.5 gVCF can give the length in the sample's `FORMAT/LEN` instead (POS included), and the lookup reads that too. The index lookup finds such a block only when the index was built with its full length, as the pipeline's bcftools 1.24 and `og` do.
 
 ## Tool
 

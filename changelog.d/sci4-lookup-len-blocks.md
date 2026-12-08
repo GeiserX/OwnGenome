@@ -1,0 +1,1 @@
+- `og lookup` now reads a VCF 4.5 reference block whose length is in the sample's `FORMAT/LEN` (no `INFO/END`): a position inside the block reads as a reference call, not as no call, and a gene's count of called bases includes it.

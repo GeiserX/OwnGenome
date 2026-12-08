@@ -73,7 +73,10 @@ pub struct Rec {
     info: Vec<(String, Option<String>)>,
     /// FORMAT keys paired with the first sample's values.
     fmt: Vec<(String, String)>,
-    /// The last base: INFO/END when it is a number, else the last base of REF.
+    /// The last base: INFO/END when it is a number; else, for a reference
+    /// block (an ALT `<*>` or `<NON_REF>`), the larger of the last base of
+    /// REF and the last base of the sample's FORMAT/LEN (VCF 4.5, which
+    /// counts POS); else the last base of REF.
     pub end: u64,
 }
 
@@ -124,9 +127,30 @@ impl Rec {
             Some(e) if !e.is_empty() && e.bytes().all(|b| b.is_ascii_digit()) => {
                 e.parse().unwrap_or(u64::MAX)
             }
-            _ => pos + (r.ref_.chars().count().max(1) as u64) - 1,
+            _ => {
+                let by_ref = pos + (r.ref_.chars().count().max(1) as u64) - 1;
+                match r.block_len() {
+                    Some(len) => by_ref.max(pos.saturating_add(len - 1)),
+                    None => by_ref,
+                }
+            }
         };
         Ok(r)
+    }
+
+    /// The sample's FORMAT/LEN of a reference block: VCF 4.5 gives a
+    /// block's length there, POS included, when an ALT is `<*>` or
+    /// `<NON_REF>`. `None` for any other record, or a LEN that is not a
+    /// positive number.
+    fn block_len(&self) -> Option<u64> {
+        if !self.alts.iter().any(|a| a == "<*>" || a == "<NON_REF>") {
+            return None;
+        }
+        let len = self.fmt("LEN")?;
+        if len.is_empty() || !len.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        len.parse().ok().filter(|&n| n > 0)
     }
 
     /// INFO `key`, when it has a value (a flag has none). The last item of
@@ -446,6 +470,83 @@ mod tests {
         assert_eq!(rec("chr7\t100\t.\tA\t<*>\t0\t.\tEND=200\tGT\t0/0").end, 200);
         assert_eq!(rec("chr7\t500\t.\tACGT\tA\t0\t.\t.\tGT\t0/1").end, 503);
         assert_eq!(rec("chr7\t500\t.\tA\tG\t0\t.\tEND=x\tGT\t0/1").end, 500);
+    }
+
+    #[test]
+    fn a_vcf45_reference_block_ends_at_its_len() {
+        // VCF 4.5: a block's length is the sample's LEN, POS included.
+        let block = "chr7\t100\t.\tA\t<*>\t0\t.\t.\tGT:LEN:GQ:DP\t0/0:101:50:25";
+        assert_eq!(rec(block).end, 200);
+        let nonref = "chr7\t100\t.\tA\t<NON_REF>\t0\t.\t.\tGT:LEN\t0/0:5";
+        assert_eq!(rec(nonref).end, 104);
+        // INFO/END still sets the end of an older gVCF's block.
+        assert_eq!(
+            rec("chr7\t100\t.\tA\t<*>\t0\t.\tEND=150\tGT:LEN\t0/0:101").end,
+            150
+        );
+        // LEN counts only on a reference block, and only as a positive number.
+        assert_eq!(rec("chr7\t100\t.\tA\tG\t0\t.\t.\tGT:LEN\t0/1:101").end, 100);
+        assert_eq!(rec("chr7\t100\t.\tA\t<*>\t0\t.\t.\tGT:LEN\t0/0:0").end, 100);
+        assert_eq!(rec("chr7\t100\t.\tA\t<*>\t0\t.\t.\tGT:LEN\t0/0:.").end, 100);
+    }
+
+    /// The records of chr7:`at`, read from `path` (`note` gets the NOTE).
+    fn at(path: &str, at: u64, note: &mut Vec<u8>) -> Vec<(u64, u64)> {
+        let span = Span {
+            chrom: "7",
+            start: at,
+            end: at,
+        };
+        read(path, span, note)
+            .unwrap()
+            .records
+            .iter()
+            .map(|r| (r.pos, r.end))
+            .collect()
+    }
+
+    #[test]
+    fn a_len_block_is_found_inside_it_streamed_and_indexed() {
+        use std::io::Write as _;
+        let dir = std::env::temp_dir().join(format!("og-lookup-len-block-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = "##fileformat=VCFv4.5\n\
+            ##contig=<ID=chr7,length=1000>\n\
+            ##FORMAT=<ID=LEN,Number=1,Type=Integer,Description=\"Reference block length\">\n\
+            #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+            chr7\t100\t.\tA\t<*>\t0\t.\t.\tGT:LEN:GQ:DP\t0/0:101:50:25\n\
+            chr7\t300\t.\tC\tT\t50\tPASS\t.\tGT:GQ:DP\t0/1:50:30\n";
+        let plain = dir.join("g.vcf");
+        std::fs::write(&plain, text).unwrap();
+        let plain = plain.to_string_lossy().into_owned();
+        let mut note = Vec::new();
+        assert_eq!(at(&plain, 100, &mut note), [(100, 200)]);
+        assert_eq!(at(&plain, 200, &mut note), [(100, 200)]);
+        assert!(at(&plain, 201, &mut note).is_empty());
+
+        let gz = dir.join("g.vcf.gz");
+        let mut w = og_io::bgzf::Writer::new(
+            std::fs::File::create(&gz).unwrap(),
+            std::num::NonZero::<usize>::MIN,
+        )
+        .unwrap();
+        w.write_all(text.as_bytes()).unwrap();
+        w.finish().unwrap();
+        og_io::tabix_write::build(std::fs::File::open(&gz).unwrap())
+            .unwrap()
+            .write_tbi(&dir.join("g.vcf.gz.tbi"), true)
+            .unwrap();
+        let gz = gz.to_string_lossy().into_owned();
+        let mut note = Vec::new();
+        assert_eq!(at(&gz, 200, &mut note), [(100, 200)]);
+        assert!(at(&gz, 201, &mut note).is_empty());
+        assert!(
+            note.is_empty(),
+            "the index was read: {}",
+            String::from_utf8_lossy(&note)
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
