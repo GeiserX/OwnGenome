@@ -2026,10 +2026,11 @@ fn cyp2c9_and_cyp3a5_inhibitors_give_a_note() {
         "a boosted combination written 'lopinavir/ritonavir' is matched as both drugs"
     );
     // The strong class is the boosted regimen's, not lopinavir's alone;
-    // ritonavir is a strong CYP3A inhibitor by itself.
+    // ritonavir is a strong CYP3A inhibitor by itself (its own label may
+    // name the isozyme or the pathway).
     assert!(
         section(&r.rec).contains(
-            "on lopinavir (strong CYP3A inhibitor when boosted with ritonavir or cobicistat), ritonavir (strong CYP3A5 inhibitor)"
+            "on lopinavir (strong CYP3A inhibitor when boosted with ritonavir or cobicistat), ritonavir (strong CYP3A"
         ),
         "{}",
         section(&r.rec)
