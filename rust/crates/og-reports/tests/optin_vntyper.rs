@@ -323,7 +323,14 @@ const SUBTHRESHOLD: &str = "## Subthreshold candidate: 4 candidate variants in t
 #[test]
 fn a_negative_with_a_subthreshold_candidate_keeps_vntypers_note() {
     let t = Dir::new("sub");
-    let d = run_dir(&t, "sub", Some(&format!("{SUBTHRESHOLD}{NEG}")), "147.94", "PASS", "0.00");
+    let d = run_dir(
+        &t,
+        "sub",
+        Some(&format!("{SUBTHRESHOLD}{NEG}")),
+        "147.94",
+        "PASS",
+        "0.00",
+    );
     let r = og_read(&d, 0, "");
     assert_eq!(r["status"], "negative", "{r:?}");
     assert_eq!(r["flag"], "subthreshold candidate", "{r:?}");
