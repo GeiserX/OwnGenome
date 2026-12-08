@@ -58,7 +58,7 @@ A call is reported when all of these hold:
 
 - it is on chr1 to chr22;
 - MoChA's own filter of the UK Biobank callset (MoChA README, "Filter callset") keeps it: not a germline copy-number polymorphism, not a likely constitutional event (a BAF deviation of 0.1 or more with sparse heterozygous sites), not a weak call (no BAF deviation estimate and a BAF-and-phase LOD of 10 or less), not a likely germline duplication;
-- MoChA estimated its cell fraction, and it is at or above the floor. One exception: MoChA does not estimate the cell fraction of an event of undetermined type whose BAF deviation is 0.05 or more (MoChA README, cell fraction estimation), so the largest untyped events have none. Such an event is in at least twice its BAF deviation of the cells (as CN-LOH; more as a loss or gain). It is reported, with "cell fraction not estimated" and that lower bound, when the lower bound is at or above the floor.
+- MoChA estimated its cell fraction, and it is at or above the floor. One exception: MoChA does not estimate the cell fraction of an event of undetermined type whose BAF deviation is 0.05 or more (MoChA README, cell fraction estimation), so the largest untyped events have none. MoChA reads the cell fraction from the BAF deviation by type: twice the deviation for CN-LOH, `4 bdev / (1 + 2 bdev)` for the loss of one copy, more for a gain. These are point estimates under each model, and the type is unknown, so such an event is always reported, apart from the calls at or above the floor. Its reason gives the CN-LOH and loss estimates and says that its size against the floor is unresolved. At a BAF deviation of 0.06 they are 0.12 and 0.21, so under a floor of 0.15 it could be on either side.
 
 **The floor** is the larger of two numbers:
 

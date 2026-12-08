@@ -79,9 +79,6 @@ pub const CALL_COLUMNS: [&str; 14] = [
     "reported",
     "reason",
 ];
-/// MoChA leaves the cell fraction of an Undetermined call with this BAF
-/// deviation or more unestimated (README, cell fraction estimation).
-const UNSIZED_BDEV: f64 = 0.05;
 const NEED_CALLS: [&str; 14] = [
     "chrom",
     "length",
@@ -312,6 +309,30 @@ fn mocha_filter(r: &og_tsv::Row) -> Option<String> {
 /// The report: call rows (by [`CALL_COLUMNS`]) and the summary rows.
 pub type Report = (Vec<Vec<String>>, Vec<(&'static str, String)>);
 
+/// The reason of a reported Undetermined call MoChA did not size. MoChA
+/// reads the cell fraction from the BAF deviation by type (README, cell
+/// fraction estimation): `2 bdev` for CN-LOH, `4 bdev / (1 + 2 bdev)` for
+/// the loss of one copy, more for a gain. These are point estimates under
+/// each model, so the call's size against the floor stays open.
+fn unsized_reason(bdev: f64, floor: f64) -> String {
+    let estimate = if bdev.is_nan() {
+        "MoChA gave no BAF deviation either".to_owned()
+    } else {
+        format!(
+            "BAF deviation {}; point estimates of the cell fraction from it: {} as CN-LOH (2 x BAF deviation), \
+             {} as the loss of one copy, more as a gain",
+            fmt(bdev, 4),
+            crate::fixed(2.0 * bdev, 3),
+            crate::fixed(4.0 * bdev / (1.0 + 2.0 * bdev), 3)
+        )
+    };
+    format!(
+        "type undetermined, cell fraction not estimated by MoChA ({estimate}): its size against the floor {} is \
+         unresolved",
+        crate::fixed(floor, 3)
+    )
+}
+
 /// The report of `sample` from MoChA's rows, the sites and the phasing.
 pub fn report(
     sample: &str,
@@ -388,22 +409,15 @@ pub fn report(
         let cf = num(r.get("cf"));
         let bdev = num(r.get("bdev"));
         // MoChA sizes an Undetermined event only below a BAF deviation of
-        // 0.05 (cf = 4 bdev) and leaves the larger ones no_size. Such an
-        // event is in at least 2 bdev of the cells (as CN-LOH; more as a
-        // loss or gain), so it is kept when that is at the floor or above.
-        let no_size = cf.is_nan()
-            && Kind::read(r.get("type").unwrap_or("")) == Kind::Undetermined
-            && bdev >= UNSIZED_BDEV;
+        // 0.05 (cf = 4 bdev) and leaves the larger ones unsized (README,
+        // cell fraction estimation). Its size depends on the type MoChA
+        // could not tell, so it is reported, and never weighed against
+        // the floor.
+        let no_size = cf.is_nan() && Kind::read(r.get("type").unwrap_or("")) == Kind::Undetermined;
         let reason = if !autosome(chrom) {
             Some("not an autosome (mosaic loss of Y and X: step 33)".to_owned())
         } else if let Some(f) = mocha_filter(r) {
             Some(f)
-        } else if no_size && !floor.is_nan() && 2.0 * bdev < floor {
-            Some(format!(
-                "type undetermined, cell fraction not estimated: at least {} (2 x BAF deviation), under the floor {}",
-                crate::fixed(2.0 * bdev, 3),
-                crate::fixed(floor, 3)
-            ))
         } else if cf.is_nan() && !no_size {
             Some("cell fraction not estimated".into())
         } else if !floor.is_nan() && cf < floor {
@@ -440,12 +454,7 @@ pub fn report(
             if reason.is_some() { "no" } else { "yes" }.into(),
             reason.unwrap_or_else(|| {
                 if no_size {
-                    format!(
-                        "type undetermined, cell fraction not estimated by MoChA (BAF deviation {}): at least {} \
-                         of the cells as CN-LOH, more as a loss or gain",
-                        fmt(bdev, 4),
-                        crate::fixed(2.0 * bdev, 3)
-                    )
+                    unsized_reason(bdev, floor)
                 } else {
                     ".".into()
                 }

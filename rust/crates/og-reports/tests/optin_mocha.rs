@@ -412,8 +412,10 @@ fn versions_env_pins_mocha_as_the_e2e_case_does() {
 }
 
 /// MoChA sizes an Undetermined call only below a BAF deviation of 0.05
-/// (cf = 4 bdev) and writes nan above it: a large untyped event, reported
-/// with its lower bound (2 bdev, as CN-LOH), not dropped.
+/// (cf = 4 bdev) and writes nan above it: a large untyped event. It is
+/// reported with the point estimates its BAF deviation gives under each
+/// type, never weighed against the floor, so a thin sample's floor does not
+/// hide it.
 #[test]
 fn an_unsized_undetermined_call_is_reported() {
     let und = |bdev: f64, cf: &'static str| Call {
@@ -451,7 +453,9 @@ fn an_unsized_undetermined_call_is_reported() {
                 "undetermined",
                 ".",
                 "yes",
-                "type undetermined, cell fraction not estimated by MoChA (BAF deviation 0.0750): at least 0.150 of the cells as CN-LOH, more as a loss or gain"
+                "type undetermined, cell fraction not estimated by MoChA (BAF deviation 0.0750; point estimates of \
+                 the cell fraction from it: 0.150 as CN-LOH (2 x BAF deviation), 0.261 as the loss of one copy, \
+                 more as a gain): its size against the floor 0.050 is unresolved"
             ],
             ["undetermined", "0.120", "yes", "."],
         ]
@@ -470,19 +474,25 @@ fn an_unsized_undetermined_call_is_reported() {
         [typed.rows[0]["reported"].as_str(), &typed.rows[0]["reason"]],
         ["no", "cell fraction not estimated"]
     );
-    // at a floor above its lower bound, it is left out and says why
+    // at a floor above its CN-LOH estimate (0.120) but under its loss
+    // estimate (0.214), it is still reported, with its size left open
     let thin = Sample {
         depth: 5.0,
         hets_per_10mb: 300,
         ..sample()
     };
     let low = run("unsized-thin", &[und(0.06, "nan")], &thin);
-    assert_eq!(low.rows[0]["reported"], "no");
-    assert!(
-        low.rows[0]["reason"].starts_with(
-            "type undetermined, cell fraction not estimated: at least 0.120 (2 x BAF deviation), under the floor"
-        ),
-        "{}",
-        low.rows[0]["reason"]
+    let floor = low.summary["floor"].as_str();
+    assert!(floor.parse::<f64>().unwrap() > 0.12, "{floor}");
+    assert_eq!(
+        [low.rows[0]["reported"].as_str(), &low.rows[0]["reason"]],
+        [
+            "yes",
+            &format!(
+                "type undetermined, cell fraction not estimated by MoChA (BAF deviation 0.0600; point estimates of \
+                 the cell fraction from it: 0.120 as CN-LOH (2 x BAF deviation), 0.214 as the loss of one copy, \
+                 more as a gain): its size against the floor {floor} is unresolved"
+            )
+        ]
     );
 }

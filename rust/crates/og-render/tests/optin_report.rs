@@ -275,23 +275,38 @@ fn the_mocha_lines() {
     );
 }
 
-const UNSIZED: &str = r#"{"chrom": "chr1", "start": "120000000", "end": "130000000", "length_mb": "10.00",
-  "arms": "1 (interstitial)", "type": "undetermined", "cell_fraction": ".", "n_hets": "6600",
-  "lod_baf_phase": "900.0", "reported": "yes",
-  "reason": "type undetermined, cell fraction not estimated by MoChA (BAF deviation 0.0750): at least 0.150 of the cells as CN-LOH, more as a loss or gain"}"#;
+const UNSIZED_REASON: &str = "type undetermined, cell fraction not estimated by MoChA (BAF deviation 0.0750; point \
+    estimates of the cell fraction from it: 0.150 as CN-LOH (2 x BAF deviation), 0.261 as the loss of one copy, more as \
+    a gain): its size against the floor 0.050 is unresolved";
 
+fn unsized_call() -> String {
+    format!(
+        r#"{{"chrom": "chr1", "start": "120000000", "end": "130000000", "length_mb": "10.00",
+  "arms": "1 (interstitial)", "type": "undetermined", "cell_fraction": ".", "n_hets": "6600",
+  "lod_baf_phase": "900.0", "reported": "yes", "reason": "{UNSIZED_REASON}"}}"#
+    )
+}
+
+/// An untyped call MoChA did not size is reported with its point estimates,
+/// apart from the calls at or above the floor, and its size against the
+/// floor is left open.
 #[test]
-fn an_unsized_mocha_call_is_shown_with_its_lower_bound() {
-    let lines = mosaic(&mocha_data("assessed", ".", UNSIZED));
+fn an_unsized_mocha_call_is_shown_apart_from_the_floor_count() {
+    let calls = format!("{}, {CNLOH}", unsized_call());
+    let lines = mosaic(&mocha_data("assessed", ".", &calls));
     assert_eq!(
-        lines[1],
-        "undetermined on 1 (interstitial), chr1:120000000-130000000 (10.00 Mb): type undetermined, cell \
-         fraction not estimated by MoChA (BAF deviation 0.0750): at least 0.150 of the cells as CN-LOH, more as \
-         a loss or gain"
-    );
-    assert!(
-        !lines.iter().any(|l| l.contains("No mosaic alteration")),
+        lines[1..4],
+        [
+            "CN-LOH on 20p, to the p telomere, chr20:60000-20000000 (19.94 Mb): about 0.150 of the cells".to_owned(),
+            "Also reported, of undetermined type and not sized by MoChA:".to_owned(),
+            format!("undetermined on 1 (interstitial), chr1:120000000-130000000 (10.00 Mb): {UNSIZED_REASON}"),
+        ],
         "{lines:?}"
+    );
+    let alone = mosaic(&mocha_data("assessed", ".", &unsized_call()));
+    assert!(
+        !alone.iter().any(|l| l.contains("No mosaic alteration")),
+        "{alone:?}"
     );
     let json = summary(
         &[(
@@ -299,7 +314,7 @@ fn an_unsized_mocha_call_is_shown_with_its_lower_bound() {
             "Mosaic chromosomal alterations (MoChA)",
             "51",
             "ok",
-            &mocha_data("assessed", ".", UNSIZED),
+            &mocha_data("assessed", ".", &calls),
         )],
         "",
     );
@@ -311,7 +326,9 @@ fn an_unsized_mocha_call_is_shown_with_its_lower_bound() {
         });
     assert!(
         card.contains("<td>not estimated</td>")
-            && card.contains("at least 0.150 of the cells as CN-LOH")
+            && card.contains("1 at or above the floor, 1 not sized")
+            && card.contains("its size against the floor 0.050 is unresolved")
+            && !card.contains("at least")
             && !card.contains("No mosaic alteration"),
         "{card}"
     );

@@ -26,7 +26,7 @@ fn or(d: &Section<'_>, key: &str, default: &str) -> Result<String, Malformed> {
 }
 
 /// A reported call with no cell fraction: an Undetermined event MoChA did
-/// not size (og mocha report gives the reason).
+/// not size (og mocha report gives the point estimates in its reason).
 fn no_size(x: &Value) -> Result<bool, Malformed> {
     Ok(is_str(Some(need(x, "cell_fraction", PATH)?), "."))
 }
@@ -55,15 +55,20 @@ pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
         or(d, "chromosomes", ".")?
     )];
     let calls = calls(d)?;
+    // an untyped call MoChA did not size is not under that floor line: its
+    // reason gives the point estimates and says its size is unresolved
+    let mut not_sized = Vec::new();
     for x in calls {
         let f = |k: &str| need(x, k, PATH).and_then(py);
-        // an untyped call MoChA did not size: its reason says how large
-        let size = if no_size(x)? {
-            f("reason")?
+        let (to, size) = if no_size(x)? {
+            (&mut not_sized, f("reason")?)
         } else {
-            format!("about {} of the cells", f("cell_fraction")?)
+            (
+                &mut out,
+                format!("about {} of the cells", f("cell_fraction")?),
+            )
         };
-        out.push(format!(
+        to.push(format!(
             "{} on {}, {}:{}-{} ({} Mb): {size}",
             f("type")?,
             f("arms")?,
@@ -72,6 +77,10 @@ pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
             f("end")?,
             f("length_mb")?,
         ));
+    }
+    if !not_sized.is_empty() {
+        out.push("Also reported, of undetermined type and not sized by MoChA:".to_owned());
+        out.extend(not_sized);
     }
     if calls.is_empty() {
         out.push(format!(
@@ -157,11 +166,18 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                     )?,
                 ]);
             }
+            // the count at the floor leaves out the calls MoChA did not size
+            let reported = if notes.is_empty() {
+                or(&d, "calls_reported", "0")?
+            } else {
+                format!(
+                    "{} at or above the floor, {} not sized",
+                    rows.len() - notes.len(),
+                    notes.len()
+                )
+            };
             card.body = vec![
-                Line::Stat(
-                    "Calls reported".to_owned(),
-                    Inline::Text(or(&d, "calls_reported", "0")?),
-                ),
+                Line::Stat("Calls reported".to_owned(), Inline::Text(reported)),
                 Line::Stat(
                     "Cell-fraction floor".to_owned(),
                     Inline::Text(or(&d, "floor", ".")?),

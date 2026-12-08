@@ -6,5 +6,5 @@ chrX	60000	20000000	19.94	Xp, to the p telomere	CN-LOH	0.150	0.0750	2.0000	6600	
 chr20	60000	20000000	19.94	20p, to the p telomere	CN-LOH	.	0.0750	2.0000	6600	900.0	nan	no	cell fraction not estimated
 chr20	30000000	60000000	30.00	20q, to the q telomere	loss	0.120	0.0300	2.0000	6600	900.0	nan	yes	.
 20	1000	64000000	64.00	20p and 20q, to the p telomere and q telomere	gain	0.300	0.0750	2.4000	6600	900.0	nan	yes	.
-chr1	120000000	130000000	10.00	1 (interstitial)	undetermined	.	0.0750	2.0000	6600	900.0	nan	yes	type undetermined, cell fraction not estimated by MoChA (BAF deviation 0.0750): at least 0.150 of the cells as CN-LOH, more as a loss or gain
+chr1	120000000	130000000	10.00	1 (interstitial)	undetermined	.	0.0750	2.0000	6600	900.0	nan	yes	type undetermined, cell fraction not estimated by MoChA (BAF deviation 0.0750; point estimates of the cell fraction from it: 0.150 as CN-LOH (2 x BAF deviation), 0.261 as the loss of one copy, more as a gain): its size against the floor 0.050 is unresolved
 chr1	150000000	160000000	10.00	1 (interstitial)	undetermined	0.120	0.0300	2.0000	6600	900.0	nan	yes	.
