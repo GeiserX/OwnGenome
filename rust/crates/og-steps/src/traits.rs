@@ -131,7 +131,12 @@ struct SiteGt {
     gq: String,
     /// Set when the call is too weak to read: the status is then LowGq.
     weak: Option<Weak>,
+    /// A single-base REF and single-base alleles: an SNV record (or its
+    /// reference call), never an indel record whose genotype happens to
+    /// read as one base, such as a homozygous CA>C deletion shown as C/C.
     snv: bool,
+    /// The record's own REF, which its genotype is compared with.
+    reference: String,
 }
 impl Default for SiteGt {
     fn default() -> Self {
@@ -141,6 +146,7 @@ impl Default for SiteGt {
             gq: ".".into(),
             weak: None,
             snv: false,
+            reference: String::new(),
         }
     }
 }
@@ -647,18 +653,19 @@ fn read_genotypes(path: &str, sites: &[&Site]) -> Result<Genotypes> {
             }
         }
         let mut al: Vec<_> = c[4].split(['/', '|']).map(str::to_owned).collect();
-        let snv = al.iter().all(|a| a.chars().count() == 1);
+        let snv = c[2].chars().count() == 1 && al.iter().all(|a| a.chars().count() == 1);
         // Several SNV records at one position (a split multiallelic site, an
         // all-sites file): a record that calls a non-reference allele wins
         // over a reference record, whatever their order, and two that call
-        // different non-reference genotypes leave the site unread.
-        let alt = |v: &[String]| v.iter().any(|a| a != c[2]);
+        // different non-reference genotypes leave the site unread. Each
+        // genotype is compared with its own record's REF.
+        let alt = |v: &[String], r: &str| v.iter().any(|a| a != r);
         if let Some(old) = result.get_mut(&key) {
             let old: &mut SiteGt = old;
-            if !snv || (old.snv && !alt(&al)) {
+            if !snv || (old.snv && !alt(&al, c[2])) {
                 continue;
             }
-            if old.snv && alt(&old.alleles) {
+            if old.snv && alt(&old.alleles, &old.reference) {
                 let mut a = al.clone();
                 let mut b = old.alleles.clone();
                 a.sort();
@@ -707,6 +714,7 @@ fn read_genotypes(path: &str, sites: &[&Site]) -> Result<Genotypes> {
                 gq,
                 weak,
                 snv,
+                reference: c[2].to_owned(),
             },
         );
     }
@@ -1432,6 +1440,7 @@ mod tests {
                         gq: "40".into(),
                         weak: None,
                         snv: true,
+                        reference: s.row["ref"].clone(),
                     },
                 )
             })
@@ -1830,6 +1839,16 @@ mod tests {
         let line = read(&format!("{s}chr14\t94378610\tC\tG\tC/G\t50\n{z_alt}"));
         assert_eq!((&line["status"][..], &line["result"][..]), ("low_gq", "."));
         assert!(line["reading"].contains("disagree"), "{}", line["reading"]);
+        // A homozygous CA>C deletion at the Z position shows C/C, but it is
+        // not an SNV record: in either order it neither conflicts with nor
+        // replaces the C/T SNV call.
+        let del = "chr14\t94378610\tCA\tC\tC/C\t50\n";
+        for text in [format!("{s}{z_alt}{del}"), format!("{s}{del}{z_alt}")] {
+            let line = read(&text);
+            assert_eq!(line["status"], "called", "{text}");
+            assert_eq!(line["result"], unsplit["result"], "{text}");
+            assert_eq!(line["genotypes"], "T/T,C/T", "{text}");
+        }
     }
     /// The call floor (decision D10): a site whose GQ is below 20, or whose
     /// record the caller filtered, is not read. GQ 20, a missing GQ and
