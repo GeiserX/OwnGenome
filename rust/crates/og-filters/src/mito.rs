@@ -473,6 +473,25 @@ fn trimmed(mut pos: i128, r: &str, a: &str) -> (i128, String, String) {
     (pos, r[k..].iter().collect(), a[k..].iter().collect())
 }
 
+/// The reference positions an indel or multi-base change alters: the
+/// bases left once the shared end, then the shared start, are trimmed
+/// away. A pure insertion alters none: it sits between two bases and
+/// leaves both, so the anchor base of `1555 A>AT` or of the deletion
+/// `1555 AG>A` is not changed.
+fn changed_bases(pos: i128, r: &str, a: &str) -> Option<std::ops::RangeInclusive<i128>> {
+    let (mut r, mut a): (Vec<char>, Vec<char>) = (r.chars().collect(), a.chars().collect());
+    while !r.is_empty() && !a.is_empty() && r.last() == a.last() {
+        r.pop();
+        a.pop();
+    }
+    let shared = r.iter().zip(&a).take_while(|(x, y)| x == y).count();
+    let left = r.len() - shared;
+    (left > 0).then(|| {
+        let start = pos + i128::try_from(shared).unwrap_or(i128::MAX);
+        start..=start + i128::try_from(left).unwrap_or(i128::MAX) - 1
+    })
+}
+
 /// The MT-RNR1 call, if any, and the lines that say why.
 pub fn decide(
     recs: &[Rec],
@@ -593,7 +612,8 @@ pub fn decide(
             } else {
                 Held::Near { shown, pos, mnv }
             });
-            conflicts.push(start..=end);
+            // Only the bases it alters contradict a named change there.
+            conflicts.extend(changed_bases(r.pos, &r.ref_, &r.alt));
         }
     }
     let mut lines = Vec::new();
@@ -920,9 +940,36 @@ mod tests {
                 "{lines:?}"
             );
         }
+    }
+
+    /// Red first (review): `1555 AG>GG,A` holds m.1555A>G (GG) and a
+    /// deletion of the next base (A). The deletion's unchanged anchor at
+    /// 1555 does not contradict the increased-risk allele; a deletion that
+    /// removes 1555 itself does.
+    #[test]
+    fn only_a_deletion_of_the_named_base_blocks_its_call() {
+        let a = alleles();
         let recs = read_one("chrM\t1555\t.\tAG\tGG,A\t50\tPASS\t.\tGT:AF\t1/2:0.6,0.3");
         let (call, lines) = decide(&recs, 1, &a, MIN_AF, None, 20);
+        assert_eq!(call.as_deref(), Some("m.1555A>G"), "{lines:?}");
+        // An insertion right after 1555 alters no base either.
+        let recs = [
+            rec(1555, "A", "G", Some(0.6)),
+            rec(1555, "A", "AT", Some(0.3)),
+        ];
+        let (call, lines) = decide(&recs, 1, &a, MIN_AF, None, 20);
+        assert_eq!(call.as_deref(), Some("m.1555A>G"), "{lines:?}");
+        // A deletion that removes m.1555 itself leaves the call unresolved.
+        let recs = [
+            rec(1555, "A", "G", Some(0.6)),
+            rec(1554, "TA", "T", Some(0.3)),
+        ];
+        let (call, lines) = decide(&recs, 1, &a, MIN_AF, None, 20);
         assert_eq!(call, None, "{lines:?}");
+        assert_eq!(changed_bases(1555, "AG", "A"), Some(1556..=1556));
+        assert_eq!(changed_bases(1554, "TA", "T"), Some(1555..=1555));
+        assert_eq!(changed_bases(1555, "A", "AT"), None);
+        assert_eq!(changed_bases(1554, "TA", "CG"), Some(1554..=1555));
     }
 
     #[test]
