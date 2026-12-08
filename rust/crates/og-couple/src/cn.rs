@@ -11,14 +11,17 @@ use std::collections::HashMap;
 
 /// The rows of `bin/cn_loci.tsv` the screen reads, with their names here.
 const CN_ALLELES: [(&str, &str); 5] = [
-    ("GJB6_D13S1830", "del(GJB6-D13S1830)"),
+    (
+        "GJB6_D13S1830",
+        "GJB6-CRYL1 deletion (del(GJB6-D13S1830) or the nested del(GJB6-D13S1854); depth cannot tell them apart, a breakpoint test names the allele)",
+    ),
     ("CFTR_dele2_3", "CFTRdele2,3"),
     ("HBB_exon3_del", "HBB exon 3 deletion"),
     ("HBB_619bp_del", "HBB 619 bp deletion"),
     ("HBD_HBB_Sicilian_del", "Sicilian (delta-beta)0 deletion"),
 ];
 /// The genes each allele is a change of, as the list names them
-/// (del(GJB6-D13S1830) is a DFNB1 allele beside GJB2 changes).
+/// (the GJB6-CRYL1 deletion is a DFNB1 allele beside GJB2 changes).
 const CN_ALLELE_GENES: [(&str, &[&str], &[&str]); 3] = [
     ("GJB2/GJB6 (DFNB1)", &["GJB2", "GJB6"], &["GJB6_D13S1830"]),
     ("CFTR", &["CFTR"], &["CFTR_dele2_3"]),
