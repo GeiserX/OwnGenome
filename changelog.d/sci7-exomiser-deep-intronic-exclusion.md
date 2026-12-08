@@ -1,0 +1,1 @@
+- Exomiser: the report note and the step guide now say that variants in introns (including deep-intronic splice changes, whatever their SpliceAI score), UTRs and between genes are removed before scoring, instead of implying that only variants outside genes go unread.
