@@ -467,12 +467,7 @@ pub fn mito(c: &Ctx<'_>) -> Out {
     // linear-pass call the merge kept where a rotated call crossed the origin.
     let linear_kept: HashSet<i128> = records
         .iter()
-        .filter(|r| {
-            r.len() > 7
-                && r[7]
-                    .split(';')
-                    .any(|k| k == LINEAR_PASS)
-        })
+        .filter(|r| r.len() > 7 && r[7].split(';').any(|k| k == LINEAR_PASS))
         .filter_map(|r| r[1].parse().ok())
         .collect();
     let edge = |pos: i128, r: &str, a: &str| {
