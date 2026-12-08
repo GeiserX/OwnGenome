@@ -13,7 +13,6 @@ use og_setup::fetch::{Ctx, Sources};
 use og_setup::install::{self, Mode, Paths, Ported};
 use std::collections::BTreeMap;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -277,12 +276,12 @@ fn bash_run_in(genome: &str, downloads: &str, args: &[String]) -> Vec<String> {
     let d = scratch("runin-bash");
     let fake = d.join("engine");
     let rec = d.join("argv");
-    fs::write(
+    og_io::write_executable_script(
         &fake,
         "#!/usr/bin/env bash\nprintf '%s\\n' \"$@\" > \"$(dirname \"$0\")/argv\"\n",
+        0o755,
     )
     .unwrap();
-    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
     let o = Command::new("bash")
         .args([
             "-c",
