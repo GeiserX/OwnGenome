@@ -144,8 +144,9 @@ const Y_CONTROLS: &[(&str, i64, i64, &str)] = &[
 /// 1p36 deletions have no common breakpoint and run from 1.5 Mb to past
 /// 10.5 Mb from the telomere (Heilstedt 2003, PMID 12687501), so a flank
 /// 50 kb past the 6.2 Mb region sits inside the larger ones. Two controls
-/// past 20 Mb: a deletion that reaches one makes the two disagree (not
-/// assessed), never "no change".
+/// past 20 Mb: a deletion that reaches one halves its depth, so the two
+/// differ by more than `max_control_ratio` and the row is not assessed. A
+/// change that shifts one control by less than that limit is not caught.
 const P36_CONTROLS: &[(i64, &str)] = &[
     (
         20_000_000,
@@ -157,7 +158,7 @@ const P36_CONTROLS: &[(i64, &str)] = &[
     ),
 ];
 
-/// MECP2 duplications are non-recurrent, 0.2 to 4 Mb, and often take in
+/// MECP2 duplications are non-recurrent, about 0.3 to 4 Mb, and often take in
 /// L1CAM, 50 kb from the critical region (Van Esch 2005, PMID 16080119;
 /// GeneReviews NBK1284), so the flanks share the duplication. One control
 /// on Xp and one on proximal Xq, clear of Xq28, the PARs, the X-transposed
