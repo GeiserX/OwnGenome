@@ -195,13 +195,16 @@ pub const CPIC_INCOMPLETE_LABEL: &str =
 
 /// Said after a CYP3A5 Normal Metabolizer: standard tacrolimus doses assume
 /// a non-expresser, so CPIC's guidance for an expresser is a higher dose.
-pub const CYP3A5_EXPRESSER_MARK: &str =
-    " (CYP3A5 expresser: CPIC's tacrolimus guidance is not standard dosing)";
+pub const CYP3A5_EXPRESSER_MARK: &str = " (CYP3A5 expresser: CPIC's tacrolimus guidance for transplant patients is not standard dosing)";
 
-/// A CPIC row of a complete CYP3A5 Normal Metabolizer call: an expresser.
+/// A CPIC row of a complete CYP3A5 Normal (or legacy Extensive) Metabolizer
+/// call: an expresser. A normal status from another phrase (`typical`, a
+/// negative label) is not one.
 fn cyp3a5_expresser(g: &Value) -> bool {
     matches!(pycompat::value::get(g, "gene"), Ok(Some(Value::Str(gene))) if gene == "CYP3A5")
         && matches!(pycompat::value::get(g, "status"), Ok(Some(Value::Str(s))) if s == "normal")
+        && matches!(pycompat::value::get(g, "phenotype"), Ok(Some(Value::Str(p)))
+            if matches!(p.trim().to_ascii_lowercase().as_str(), "normal metabolizer" | "extensive metabolizer"))
 }
 
 /// Non-normal, ambiguous and incomplete calls, and a CYP3A5 expresser:

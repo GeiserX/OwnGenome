@@ -526,6 +526,17 @@ fn the_example_report_has_three_non_normal_and_seven_unclassified_genes() {
         cyp3a5.contains("Note: a CYP3A5 Normal Metabolizer is an expresser."),
         "{cyp3a5}"
     );
+    // PharmCAT's row names no indication, so the note gives the settings
+    // CPIC's guidance covers, with the dose cap and drug monitoring.
+    assert!(
+        cyp3a5.contains(
+            "covers kidney, heart, lung and hematopoietic stem cell transplant patients, and \
+                 liver transplant patients whose donor and recipient have the same CYP3A5 \
+                 genotype; it does not cover other uses of tacrolimus"
+        ) && cyp3a5.contains("0.3 mg/kg/day")
+            && cyp3a5.contains("therapeutic drug monitoring"),
+        "{cyp3a5}"
+    );
     let own = r
         .rec
         .rsplit("Called Genes Without a Function Phenotype:")

@@ -80,8 +80,20 @@ pub struct GeneCall {
 /// How many unread positions the phenotype's mark names before `and N more`.
 const UNREAD_SHOWN: usize = 3;
 
-/// Why step 27 lists a CYP3A5 Normal Metabolizer with its drugs.
-pub const CYP3A5_EXPRESSER_NOTE: &str = "a CYP3A5 Normal Metabolizer is an expresser. Standard tacrolimus doses assume a non-expresser, so CPIC's tacrolimus guidance for this call is not standard dosing.";
+/// Why step 27 lists a CYP3A5 Normal Metabolizer with its drugs, and the
+/// settings CPIC's tacrolimus guidance covers (Birdwell 2015), which
+/// PharmCAT's row may not name.
+pub const CYP3A5_EXPRESSER_NOTE: &str = "a CYP3A5 Normal Metabolizer is an expresser. Standard tacrolimus doses assume a non-expresser, so CPIC's tacrolimus guidance for this call is not standard dosing. That guidance covers kidney, heart, lung and hematopoietic stem cell transplant patients, and liver transplant patients whose donor and recipient have the same CYP3A5 genotype; it does not cover other uses of tacrolimus. Within those settings it caps the total starting dose at 0.3 mg/kg/day and uses therapeutic drug monitoring to guide doses. Discuss it with the prescriber.";
+
+/// A CYP3A5 phenotype that names an expresser of one kind: CPIC's Normal
+/// Metabolizer, or the Extensive Metabolizer of older reports. Another
+/// phrase that reads as normal (such as `typical function`) is not one.
+pub fn cyp3a5_expresser_phenotype(phenotype: &str) -> bool {
+    matches!(
+        phenotype.trim().to_ascii_lowercase().as_str(),
+        "normal metabolizer" | "extensive metabolizer"
+    )
+}
 
 impl GeneCall {
     /// A call with one possible diplotype.
@@ -147,12 +159,15 @@ impl GeneCall {
         }
     }
 
-    /// A complete CYP3A5 Normal Metabolizer call: a CYP3A5 expresser.
-    /// Standard tacrolimus doses assume a non-expresser, so CPIC's
-    /// tacrolimus guidance for it is not standard dosing (Birdwell 2015).
-    /// Its status stays normal; step 27 lists it with its drugs.
+    /// A complete CYP3A5 Normal (or legacy Extensive) Metabolizer call: a
+    /// CYP3A5 expresser. Standard tacrolimus doses assume a non-expresser,
+    /// so CPIC's tacrolimus guidance for it is not standard dosing
+    /// (Birdwell 2015). Its status stays normal; step 27 lists it with its
+    /// drugs.
     pub fn cyp3a5_expresser(&self) -> bool {
-        self.gene == "CYP3A5" && self.status() == Status::Normal
+        self.gene == "CYP3A5"
+            && self.status() == Status::Normal
+            && cyp3a5_expresser_phenotype(&self.phenotype)
     }
 
     /// An outside call of a gene step 36 passes on.
@@ -677,6 +692,14 @@ mod tests {
             )
         };
         assert!(call("CYP3A5", "Normal Metabolizer").cyp3a5_expresser());
+        assert!(call("CYP3A5", "Extensive Metabolizer").cyp3a5_expresser());
+        // A phrase that reads as normal but names no CYP3A5 metabolizer
+        // phenotype is not an expresser.
+        for generic in ["Normal function", "Typical", "rs776746 negative"] {
+            let c = call("CYP3A5", generic);
+            assert_eq!(c.status(), Status::Normal, "{generic}");
+            assert!(!c.cyp3a5_expresser(), "{generic}");
+        }
         assert!(!call("CYP3A5", "Poor Metabolizer").cyp3a5_expresser());
         assert!(!call("CYP2C19", "Normal Metabolizer").cyp3a5_expresser());
         // A call that rests on unread positions is incomplete: no guidance.

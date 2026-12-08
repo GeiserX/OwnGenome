@@ -87,6 +87,25 @@ fn reports_name_a_cyp3a5_expresser_beside_the_non_normal_calls() {
         "another gene's Normal Metabolizer is not listed"
     );
     assert!(txt.contains("Genes with a non-normal phenotype: 0"));
+    // A normal status without a CYP3A5 metabolizer phenotype is no
+    // expresser, and an Extensive Metabolizer of an older report is one.
+    for (phenotype, shown) in [("Typical function", false), ("Extensive Metabolizer", true)] {
+        let s = summary(
+            &format!(
+                r#""cpic": {{"state": "ok", "source": "cpic/TEST_cpic_summary.tsv", "data": {{
+                "parse_failed": false, "non_normal": 0, "ambiguous": 0, "not_called": 0,
+                "genes": [{{"gene": "CYP3A5", "diplotype": "*1/*1", "phenotype": "{phenotype}", "status": "normal"}}],
+                "warnings": []}}}}"#
+            ),
+            "null",
+        );
+        let txt = text::report(&s).expect("text report");
+        assert_eq!(
+            txt.contains(pgx::CYP3A5_EXPRESSER_MARK),
+            shown,
+            "{phenotype}: {txt}"
+        );
+    }
 }
 
 fn depth_line(shares: &str) -> String {

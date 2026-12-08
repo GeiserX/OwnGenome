@@ -62,7 +62,7 @@ Affected Medications:
 
   CYP3A5 -- Normal Metabolizer:
     Diplotype: *1/*1
-    Note: a CYP3A5 Normal Metabolizer is an expresser. Standard tacrolimus doses assume a non-expresser, so CPIC's tacrolimus guidance for this call is not standard dosing.
+    Note: a CYP3A5 Normal Metabolizer is an expresser. Standard tacrolimus doses assume a non-expresser, so CPIC's tacrolimus guidance for this call is not standard dosing. That guidance covers kidney, heart, lung and hematopoietic stem cell transplant patients, and liver transplant patients whose donor and recipient have the same CYP3A5 genotype; it does not cover other uses of tacrolimus. Within those settings it caps the total starting dose at 0.3 mg/kg/day and uses therapeutic drug monitoring to guide doses. Discuss it with the prescriber.
     Drugs with guidance in this PharmCAT report:
       - tacrolimus [CPIC, Strong]: Increase starting dose 1.5 to 2 times recommended starting dose. Total starting dose should not exceed 0.3 mg/kg/day. Use therapeutic drug monitoring to guide dose adjustments.
       Recommendation text from CPIC (https://cpicpgx.org/, CC0 1.0) via PharmCAT. PharmCAT also carries PharmGKB (ClinPGx) content under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/).
