@@ -1,0 +1,1 @@
+- The ClinVar results guide and the glossary now say SIFT calls a score below 0.05 deleterious and 0.05 or above tolerated, and that VEP rounds the score, so a displayed 0.05 needs the word VEP prints.
