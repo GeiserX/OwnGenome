@@ -92,8 +92,11 @@ if [ -n "$GVCF" ]; then
 else
   INPUT_KIND=vcf
   echo "[1/5] No gVCF beside the VCF: genotyping the panel's SNVs from the VCF (${VCF})..."
+  # --trim-alt-alleles drops the ALT alleles the genotype does not use and
+  # renumbers GT, as in the gVCF branch: REF A, ALT G,C with GT 0/2 is an A/C
+  # call, read as ALT C 0/1, and a 0/0 there gets ALT '.'.
   # shellcheck disable=SC2016  # $1 and $2 belong to the inner bash
-  CMD=(bash -euo pipefail -c 'n=$(bcftools query -l "$2" | wc -l | tr -d " "); [ "$n" -eq 1 ] || { echo "ERROR: $2 holds $n samples; step 26b reads a one-sample file (keep one with bcftools view -s <sample>)." >&2; exit 1; }; bcftools view -f PASS,. -T "$1" -Ov "$2"' _ "${P}/panel/positions.tsv" "$(cpath "$VCF")")
+  CMD=(bash -euo pipefail -c 'n=$(bcftools query -l "$2" | wc -l | tr -d " "); [ "$n" -eq 1 ] || { echo "ERROR: $2 holds $n samples; step 26b reads a one-sample file (keep one with bcftools view -s <sample>)." >&2; exit 1; }; bcftools view -f PASS,. -T "$1" --trim-alt-alleles -Ov "$2"' _ "${P}/panel/positions.tsv" "$(cpath "$VCF")")
 fi
 run_in --cpus 2 --memory 4g "$BCFTOOLS_IMAGE" "${CMD[@]}" \
   | awk -F'\t' -v OFS='\t' -v sites="${PANEL}/panel/sites.tsv" -v counts="${WORK}/counts.tsv" '
