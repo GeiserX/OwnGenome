@@ -6,14 +6,14 @@ This is a screen, not a diagnosis, and not medical advice. Before acting on a re
 
 ## Shared findings in non-X-linked genes
 
-- **CFTR** (Condition-specific review; ACMG,ACOG): condition-specific review
-  - A: chr7:117501545 A>G one copy, other copy not called ref (./1), Pathogenic, 2 stars, ClinVar 90000; chr7:117501548 A>G one copy, other copy not called ref (1|.), Pathogenic, 2 stars, ClinVar 90003
-  - B: chr7:117501545 A>G one copy, other copy not called ref (./1), Pathogenic, 2 stars, ClinVar 90000; chr7:117501548 A>G one copy, other copy not called ref (1|.), Pathogenic, 2 stars, ClinVar 90003
-  - Review the CFTR findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk. Multiple findings in one partner may require phasing.
-- **PAH** (Condition-specific review; ACMG): condition-specific review
-  - A: chr12:102897649 A>G het, Pathogenic, 2 stars, ClinVar 90000
-  - B: chr12:102897649 A>G het, Pathogenic, 2 stars, ClinVar 90000
-  - Review the PAH findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
+- **CFTR** (Condition-specific review; ACMG,ACOG): condition-specific review; not checked by step 06's cDNA read check: A and B (no read-check table: the check failed, or an older step 06 made the hits)
+  - A: chr7:117501545 A>G one copy, other copy not called ref (./1), Pathogenic, 2 stars, ClinVar 90000, not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits); chr7:117501548 A>G one copy, other copy not called ref (1|.), Pathogenic, 2 stars, ClinVar 90003, not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits)
+  - B: chr7:117501545 A>G one copy, other copy not called ref (./1), Pathogenic, 2 stars, ClinVar 90000, not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits); chr7:117501548 A>G one copy, other copy not called ref (1|.), Pathogenic, 2 stars, ClinVar 90003, not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits)
+  - Step 06's cDNA read check did not check the findings of A and B, so what follows holds only if these variants are confirmed. Review the CFTR findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk. Multiple findings in one partner may require phasing.
+- **PAH** (Condition-specific review; ACMG): condition-specific review; not checked by step 06's cDNA read check: A and B (no read-check table: the check failed, or an older step 06 made the hits)
+  - A: chr12:102897649 A>G het, Pathogenic, 2 stars, ClinVar 90000, not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits)
+  - B: chr12:102897649 A>G het, Pathogenic, 2 stars, ClinVar 90000, not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits)
+  - Step 06's cDNA read check did not check the findings of A and B, so what follows holds only if these variants are confirmed. Review the PAH findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
 
 ## X-linked findings
 
@@ -27,17 +27,19 @@ None.
 
 | Partner | ClinVar hits (in listed genes / all) | Deletions | SMN1 | FMR1 and FXN repeats |
 |---|---|---|---|---|
-| A | 3 / 3 | not assessed (no Delly calls, step 19) | not assessed (no Parascopy, step 35) | not assessed (no ExpansionHunter, step 09) |
-| B | 3 / 3 | not assessed (no Delly calls, step 19) | not assessed (no Parascopy, step 35) | not assessed (no ExpansionHunter, step 09) |
+| A | 3 / 3 (3 without a cDNA read check) | not assessed (no Delly calls, step 19) | not assessed (no Parascopy, step 35) | not assessed (no ExpansionHunter, step 09) |
+| B | 3 / 3 (3 without a cDNA read check) | not assessed (no Delly calls, step 19) | not assessed (no Parascopy, step 35) | not assessed (no ExpansionHunter, step 09) |
 
 Deletions shorter than 50 bp are left to the small-variant caller. Common deletions: not filtered, no benign SV set was given (AnnotSV's annotations, step 05): a deletion many people carry can show as a finding.
 
 ## What this screen does not see
 
+- ClinVar hits of A: 3 not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits); a chance for a child from them holds only if the variant is confirmed.
 - Deletions of A: no Delly calls (step 19).
 - SMN1 copy number of A: no Parascopy (step 35).
 - CYP21A2 deletion and conversions of A: step 35's CYP21A2 table was not passed to the couple screen (--cyp21a2).
 - FMR1 and FXN repeats of A: no ExpansionHunter (step 09).
+- ClinVar hits of B: 3 not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits); a chance for a child from them holds only if the variant is confirmed.
 - Deletions of B: no Delly calls (step 19).
 - SMN1 copy number of B: no Parascopy (step 35).
 - CYP21A2 deletion and conversions of B: step 35's CYP21A2 table was not passed to the couple screen (--cyp21a2).

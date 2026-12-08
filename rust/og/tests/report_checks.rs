@@ -1788,7 +1788,8 @@ fn the_blood_group_and_couple_cards() {
     let pos = (g[2].parse::<i64>().unwrap() + g[3].parse::<i64>().unwrap()) / 2;
     // Each partner's VCF names that partner in its #CHROM header, and each
     // call names the listed disease and has GQ and DP, so the screen gives
-    // the two-heterozygote chance.
+    // the two-heterozygote chance: a conditional one, because no cDNA read
+    // check of the hits is given.
     let cv = |sample: &str, p: i64| {
         format!(
             "{}chr22\t{p}\t1\tA\tG\t.\tPASS\tGENEINFO=NAGA:4668;CLNSIG=Pathogenic;\
@@ -1832,7 +1833,7 @@ fn the_blood_group_and_couple_cards() {
     let card_c = card(&html, "Couple Carrier Screen");
     let want = [
         "Partner: P1".to_owned(),
-        "Shared: NAGA (Schindler disease): 1 in 4 inherit both changes (conditional)".to_owned(),
+        "Shared: NAGA (Schindler disease): if these variants are confirmed: 1 in 4 inherit both changes (conditional); not checked by step 06".to_owned(),
         format!("This sample: chr22:{} A&gt;G het", pos + 5),
         format!("P1: chr22:{pos} A&gt;G het, Pathogenic, 3 stars"),
         "genetic counsellor".to_owned(),

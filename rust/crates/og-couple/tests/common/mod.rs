@@ -42,9 +42,51 @@ impl Drop for Dir {
     }
 }
 
+/// The header of step 06's cDNA read check.
+pub const CDNA_HEAD: &str = "chrom\tpos\tref\talt\talt_reads\talt_clipped\tref_reads\tref_clipped\tcdna_check\tcdna_note\tconstruct_site\n";
+
+/// Runs `og couple TOOL ARGS` as `og_as_given`, and gives each partner a cDNA
+/// read check that calls every ClinVar hit clear when the call names none.
+pub fn og(tool: &str, args: &[&str]) -> (u8, String) {
+    let mut argv: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
+    if tool == "screen" {
+        let given = |flag: &str| -> Vec<(String, String)> {
+            args.windows(2)
+                .filter(|w| w[0] == flag)
+                .filter_map(|w| w[1].split_once('='))
+                .map(|(s, p)| (s.to_owned(), p.to_owned()))
+                .collect()
+        };
+        let checked = given("--cdna");
+        for (sample, path) in given("--clinvar") {
+            if checked.iter().any(|(s, _)| *s == sample) {
+                continue;
+            }
+            let Ok(vcf) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let mut table = CDNA_HEAD.to_owned();
+            for line in vcf.lines().filter(|l| !l.starts_with('#')) {
+                let f: Vec<&str> = line.split('\t').collect();
+                if f.len() > 4 {
+                    table.push_str(&format!(
+                        "{}\t{}\t{}\t{}\t9\t0\t9\t0\tclear\t\t\n",
+                        f[0], f[1], f[3], f[4]
+                    ));
+                }
+            }
+            let to = format!("{path}.{sample}.cdna.tsv");
+            std::fs::write(&to, table).unwrap();
+            argv.extend(["--cdna".to_owned(), format!("{sample}={to}")]);
+        }
+    }
+    let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+    og_as_given(tool, &argv)
+}
+
 /// Runs `og couple TOOL ARGS` in the process: the exit code, and stdout
 /// followed by stderr.
-pub fn og(tool: &str, args: &[&str]) -> (u8, String) {
+pub fn og_as_given(tool: &str, args: &[&str]) -> (u8, String) {
     let mut argv: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
     // The older synthetic VCF fixtures use S as a sample-name placeholder.
     for (i, arg) in args.iter().enumerate().skip(1) {

@@ -21613,7 +21613,9 @@
       "risk": "1 in 4",
       "own": "c.1521_1523del (P)",
       "partner_findings": "c.350G>A (LP)",
-      "explanation": "Both carry a change."
+      "explanation": "Both carry a change.",
+      "own_cdna_check": null,
+      "partner_cdna_check": null
      }
     ],
     "x_linked": [
@@ -21623,10 +21625,13 @@
       "risk": "1 in 4 sons",
       "own": "c.10G>T (P)",
       "partner_findings": ".",
-      "explanation": "On X."
+      "explanation": "On X.",
+      "own_cdna_check": null,
+      "partner_cdna_check": null
      }
     ],
-    "one_partner": 2
+    "one_partner": 2,
+    "one_partner_unconfirmed": null
    }
   },
   "carrier": {

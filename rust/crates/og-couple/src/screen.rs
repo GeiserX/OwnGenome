@@ -3,7 +3,8 @@
 //!
 //! ```text
 //! og couple screen --pedigree P.tsv --genes assets/carrier_genes.tsv
-//!                  --clinvar ID=HITS.vcf ... [--delly ID=SV.vcf.gz ...]
+//!                  --clinvar ID=HITS.vcf ... [--cdna ID=CDNA_CHECK.tsv ...]
+//!                  [--delly ID=SV.vcf.gz ...]
 //!                  [--eh ID=EH.vcf ...] [--smn ID=SMN.tsv ...]
 //!                  [--exons EXONS.bed] [--benign-sv BENIGN_LOSS.bed]
 //!                  [--cn-intervals ID=CN_INTERVALS.tsv ...] [--cnvpytor ID=CNVS.vcf.gz ...]
@@ -37,7 +38,7 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
 
 const USAGE: &str =
-    "usage: og couple screen --pedigree PEDIGREE --genes GENES [--clinvar ID=VCF] [--delly ID=VCF]
+    "usage: og couple screen --pedigree PEDIGREE --genes GENES [--clinvar ID=VCF] [--cdna ID=TSV] [--delly ID=VCF]
                         [--eh ID=VCF] [--smn ID=TSV] [--cn-intervals ID=TSV] [--cyp21a2 ID=TSV]
                         [--smn1-marker ID=TSV]
                         [--cnvpytor ID=VCF] [--exons BED] [--benign-sv BED] [--par-bed BED]
@@ -57,6 +58,7 @@ const SPEC: Spec = Spec {
         ("--cn-intervals", Kind::Append),
         ("--cyp21a2", Kind::Append),
         ("--smn1-marker", Kind::Append),
+        ("--cdna", Kind::Append),
         ("--cnvpytor", Kind::Append),
         ("--exons", Kind::One),
         ("--benign-sv", Kind::One),
@@ -68,8 +70,9 @@ const SPEC: Spec = Spec {
 };
 
 /// The per-sample inputs, in the order they are checked.
-const INPUTS: [&str; 8] = [
+const INPUTS: [&str; 9] = [
     "clinvar",
+    "cdna",
     "delly",
     "eh",
     "smn",
@@ -290,19 +293,58 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
                     "Carrier deletion alleles of {s}: no interval table (step 35)."
                 ));
             }
-            let cv = findings::clinvar(of("clinvar", s).unwrap_or_default(), s, &list, sex, &par)?;
+            // Step 06's cDNA read check: a flagged hit stays a finding,
+            // marked low-confidence and kept out of the transmission model. A
+            // hit it did not check keeps its chance, worded as conditional.
+            let checks = of("cdna", s).map_or_else(findings::CdnaCheck::missing, |p| {
+                findings::CdnaCheck::read(p)
+            });
+            let cv = findings::clinvar(
+                of("clinvar", s).unwrap_or_default(),
+                s,
+                &list,
+                sex,
+                &par,
+                &checks,
+            )?;
             let mut f = cv.findings;
+            // Flagged hits among the findings and among those set aside.
+            let cdna_marked = f
+                .iter()
+                .filter(|x| x.text.contains(findings::CDNA_FLAG))
+                .count()
+                + cv.aside
+                    .iter()
+                    .filter(|x| x.contains(findings::CDNA_FLAG))
+                    .count();
+            if cdna_marked > 0 {
+                gaps.push(format!(
+                    "ClinVar hits of {s}: {cdna_marked} flagged by step 06's cDNA read check (possible cDNA/transgene contamination); they are shown but not used for a chance for a child until their reads are checked."
+                ));
+            }
+            let unchecked = prose::unchecked_hits(f.iter());
+            if let Some((n, why)) = &unchecked {
+                gaps.push(format!(
+                    "ClinVar hits of {s}: {n} not checked by step 06's cDNA read check ({why}); a chance for a child from {} holds only if the variant is confirmed.",
+                    if *n == 1 { "it" } else { "them" }
+                ));
+            }
             let low = f.iter().filter(|x| x.hypomorph.is_none() && x.low).count();
             let mut info = Assessed {
                 clinvar: format!(
-                    "{} / {}{}",
+                    "{} / {}{}{}",
                     f.iter().filter(|x| x.hypomorph.is_none()).count(),
                     cv.total,
                     if low > 0 {
                         format!(" ({low} low-confidence)")
                     } else {
                         String::new()
-                    }
+                    },
+                    unchecked
+                        .as_ref()
+                        .map_or_else(String::new, |(n, _)| format!(
+                            " ({n} without a cDNA read check)"
+                        ))
                 ),
                 ..Assessed::default()
             };

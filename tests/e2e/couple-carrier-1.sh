@@ -136,7 +136,11 @@ check_step_exit 39-couple.sh
 T="${C}/couple/couple_HG002_PARTNER.tsv"
 cat "$T" 2>/dev/null | cut -f1,5,6,7,8,10
 check_eq "shared genes: NAGA (SNV and SNV) and VDR (SNV and deletion)" "$(genes_of "$T" shared)" NAGA,VDR
-check_eq "NAGA: 1 in 4 inherit both changes (conditional)" "$(col "$T" NAGA offspring_risk)" "1 in 4 inherit both changes (conditional)"
+# Neither partner has a BAM here, so step 06's cDNA read check checked no hit.
+NAGA_RISK="if these variants are confirmed: 1 in 4 inherit both changes (conditional); not checked by step 06's cDNA read check: HG002 and PARTNER (no BAM)"
+check_eq "NAGA: 1 in 4 inherit both changes, if the unchecked variants are confirmed" "$(col "$T" NAGA offspring_risk)" "$NAGA_RISK"
+check_eq "NAGA: both hits are not checked, so no two-carrier model" \
+  "$(col "$T" NAGA cdna_check_a) $(col "$T" NAGA cdna_check_b) $(col "$T" NAGA genotype_model)" "not_checked not_checked ."
 check "VDR: the partner's side is the deletion over three exons" \
   has '^deletion chr12:47855001-47858000 \(3.0 kb\) het, 3 exons of the gene \(Delly candidate\)$' "$(col "$T" VDR findings_b)"
 check "UGT1A1 is the partner's only" test "$(col "$T" UGT1A1 result)" = one_partner -a "$(col "$T" UGT1A1 findings_a)" = .
@@ -168,7 +172,7 @@ for s in HG002 PARTNER; do
   run_step 24-html-report.sh "$s"
   check_step_exit 24-html-report.sh
   check "${s}'s report has the couple card with NAGA shared" \
-    has 'Shared: NAGA \(Schindler disease\): 1 in 4 inherit both changes \(conditional\)' "$(cat "${C}/${s}/${s}_report.html" 2>/dev/null)"
+    has 'Shared: NAGA \(Schindler disease\): if these variants are confirmed: 1 in 4 inherit both changes \(conditional\); not checked' "$(cat "${C}/${s}/${s}_report.html" 2>/dev/null)"
 done
 
 # --- the pipeline -----------------------------------------------------------------
@@ -217,7 +221,7 @@ check "parity check sees a difference: a planted one is caught" \
 check "the pipeline published each partner's copy" \
   sh -c "cmp -s '$NT' '${OUT}/HG002/couple/HG002_couple_carrier.tsv' && cmp -s '$NT' '${OUT}/PARTNER/couple/PARTNER_couple_carrier.tsv'"
 check "the pipeline's report of PARTNER has the couple card" \
-  has 'Shared: NAGA \(Schindler disease\): 1 in 4 inherit both changes \(conditional\)' "$(cat "${OUT}/PARTNER/PARTNER_report.html" 2>/dev/null)"
+  has 'Shared: NAGA \(Schindler disease\): if these variants are confirmed: 1 in 4 inherit both changes \(conditional\); not checked' "$(cat "${OUT}/PARTNER/PARTNER_report.html" 2>/dev/null)"
 echo "couple: shared $(genes_of "$T" shared); pipeline shared $(genes_of "$NT" shared)" >> "$E2E_NOTES"
 
 # --- without clinvar in --tools -------------------------------------------------

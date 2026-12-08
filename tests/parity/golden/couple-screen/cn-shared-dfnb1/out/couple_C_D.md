@@ -10,7 +10,7 @@ No listed non-X-linked gene has findings in both partners in the gene table. See
 
 Possible shared risk from read depth (step 35's carrier deletion alleles, not in the gene table):
 
-- **GJB2/GJB6 (DFNB1)**: C: GJB6-CRYL1 deletion (del(GJB6-D13S1830) or the nested del(GJB6-D13S1854); depth cannot tell them apart, a breakpoint test names the allele) present (read depth, step 35: 1 of 2 copies); D: chr13:20190221 A>G het, Pathogenic, 2 stars, ClinVar 90000. Both partners may carry a change in GJB2/GJB6 (DFNB1): the gene table does not count read-depth alleles, so a clinical test has to confirm them before the chance for a child can be given.
+- **GJB2/GJB6 (DFNB1)**: C: GJB6-CRYL1 deletion (del(GJB6-D13S1830) or the nested del(GJB6-D13S1854); depth cannot tell them apart, a breakpoint test names the allele) present (read depth, step 35: 1 of 2 copies); D: chr13:20190221 A>G het, Pathogenic, 2 stars, ClinVar 90000, not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits). Both partners may carry a change in GJB2/GJB6 (DFNB1): the gene table does not count read-depth alleles, so a clinical test has to confirm them before the chance for a child can be given.
 
 ## X-linked findings
 
@@ -18,12 +18,12 @@ No qualifying X-linked finding in the inputs screened. Not assessed: FMR1 repeat
 
 ## Genes with findings in one partner
 
-- **GJB2** (Condition-specific review; ACMG): condition-specific review
-  - D: chr13:20190221 A>G het, Pathogenic, 2 stars, ClinVar 90000
-  - Review the GJB2 findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
-- **UGT1A1** (Condition-specific review; Orphanet): condition-specific review
-  - C: chr2:233766787 A>G het, Pathogenic, 2 stars, ClinVar 90000
-  - Review the UGT1A1 findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
+- **GJB2** (Condition-specific review; ACMG): condition-specific review; not checked by step 06's cDNA read check: D (no read-check table: the check failed, or an older step 06 made the hits)
+  - D: chr13:20190221 A>G het, Pathogenic, 2 stars, ClinVar 90000, not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits)
+  - Step 06's cDNA read check did not check the finding of D, so what follows holds only if this variant is confirmed. Review the GJB2 findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
+- **UGT1A1** (Condition-specific review; Orphanet): condition-specific review; not checked by step 06's cDNA read check: C (no read-check table: the check failed, or an older step 06 made the hits)
+  - C: chr2:233766787 A>G het, Pathogenic, 2 stars, ClinVar 90000, not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits)
+  - Step 06's cDNA read check did not check the finding of C, so what follows holds only if this variant is confirmed. Review the UGT1A1 findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
 
 ## Carrier deletion alleles and AZF regions (read depth, step 35)
 
@@ -40,18 +40,20 @@ Each allele is present, absent or not assessable from the read depth over it. A 
 
 | Partner | ClinVar hits (in listed genes / all) | Deletions | SMN1 | FMR1 and FXN repeats |
 |---|---|---|---|---|
-| C | 1 / 1 | not assessed (no Delly calls, step 19) | not assessed (no Parascopy, step 35) | not assessed (no ExpansionHunter, step 09) |
-| D | 1 / 1 | not assessed (no Delly calls, step 19) | not assessed (no Parascopy, step 35) | not assessed (no ExpansionHunter, step 09) |
+| C | 1 / 1 (1 without a cDNA read check) | not assessed (no Delly calls, step 19) | not assessed (no Parascopy, step 35) | not assessed (no ExpansionHunter, step 09) |
+| D | 1 / 1 (1 without a cDNA read check) | not assessed (no Delly calls, step 19) | not assessed (no Parascopy, step 35) | not assessed (no ExpansionHunter, step 09) |
 
 Deletions shorter than 50 bp are left to the small-variant caller. Common deletions: not filtered, no benign SV set was given (AnnotSV's annotations, step 05): a deletion many people carry can show as a finding.
 
 ## What this screen does not see
 
+- ClinVar hits of C: 1 not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits); a chance for a child from it holds only if the variant is confirmed.
 - Deletions of C: no Delly calls (step 19).
 - SMN1 copy number of C: no Parascopy (step 35).
 - CYP21A2 deletion and conversions of C: step 35's CYP21A2 table was not passed to the couple screen (--cyp21a2).
 - FMR1 and FXN repeats of C: no ExpansionHunter (step 09).
 - Carrier deletion alleles of D: no interval table (step 35).
+- ClinVar hits of D: 1 not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits); a chance for a child from it holds only if the variant is confirmed.
 - Deletions of D: no Delly calls (step 19).
 - SMN1 copy number of D: no Parascopy (step 35).
 - CYP21A2 deletion and conversions of D: step 35's CYP21A2 table was not passed to the couple screen (--cyp21a2).

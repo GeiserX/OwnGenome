@@ -936,6 +936,28 @@ fn report_only_controls() {
         "a second consumer: {out}"
     );
 
+    // The cDNA read check may be missing in the report and in the couple step
+    // only: any other consumer fails while its failure is ignored.
+    for (old, new) in [
+        (
+            "        def ch_couple_outputs = ",
+            "        def ch_other = PGX.out.clinvar_cdna.map { it }\n        def ch_couple_outputs = ",
+        ),
+        (
+            "        def ch_couple_outputs = ",
+            "        def ch_strict_outputs = ",
+        ),
+    ] {
+        let tmp = Tmp::new("ro");
+        let d = nf_copy(&tmp);
+        edit(&d.join("main.nf"), old, new);
+        let (rc, out) = report_only(&d);
+        assert!(
+            rc == 1 && out.contains("ERROR: CLINVAR_CDNA_CHECK may fail without stopping the run"),
+            "{new}: {out}"
+        );
+    }
+
     let tmp = Tmp::new("ro");
     let d = nf_copy(&tmp);
     let clin = d.join("workflows/clinical.nf");
