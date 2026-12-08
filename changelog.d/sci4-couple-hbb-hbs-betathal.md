@@ -1,0 +1,1 @@
+- Couple screen: when one partner carries the sickle allele HbS and the other a different HBB allele, the HBB row now says a child who inherits both can have a form of sickle cell disease, such as sickle-beta-thalassaemia, and to ask a genetic counsellor. It still gives no number.

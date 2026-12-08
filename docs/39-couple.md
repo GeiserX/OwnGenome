@@ -61,6 +61,8 @@ The `dominant` column marks a dominant condition of the gene besides the one it 
 
 The `severity` column identifies hypomorph and pseudodeficiency alleles. A hypomorph enters the gene table for condition-specific review when the other partner has a non-hypomorphic finding in the same gene. When both partners have only hypomorphs, the report retains the assessment notes. The probability depends on confirming the condition, haplotype, and effect of both alleles.
 
+HbS (HBB c.20A>T, p.Glu7Val) is filed in ClinVar under many conditions, so the screen cannot pair it by condition name with another HBB allele. When one partner carries HbS and the other a different HBB allele, the HBB row stays a condition-specific review with no number, and it says that a child who inherits both can have a form of sickle cell disease, such as sickle-beta-thalassaemia.
+
 A ClinVar hit in a gene outside the list (a gene with only a dominant condition, for example) is not part of this screen; each partner's own ClinVar section lists it. An emptied or damaged list stops the step instead of reporting no shared gene.
 
 ## Docker Image

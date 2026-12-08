@@ -85,6 +85,10 @@ pub struct Finding {
     pub fmr1_premutations: u8,
     /// A complete genotype eligible for a transmission model.
     pub modelable_gt: bool,
+    /// HBB's sickle allele HbS (rs334, c.20A>T, p.Glu7Val; GRCh38
+    /// chr11:5,227,002 T>A). ClinVar files it under many conditions, so
+    /// the couple screen cannot pair it with another HBB allele by name.
+    pub hbs: bool,
 }
 
 impl Finding {
@@ -99,6 +103,7 @@ impl Finding {
             fmr1_repeat: None,
             fmr1_premutations: 0,
             modelable_gt: false,
+            hbs: false,
         }
     }
 }
@@ -407,6 +412,11 @@ pub fn clinvar(
             );
             let mut f = Finding::new(g, text, z.copies());
             f.low = h.low_confidence;
+            f.hbs = g == "HBB"
+                && plain_chrom(&h.chrom) == "11"
+                && h.pos == 5_227_002
+                && h.reference.eq_ignore_ascii_case("T")
+                && h.alt.eq_ignore_ascii_case("A");
             f.modelable_gt = modelable_gt
                 && h.gq.is_some()
                 && h.dp.is_some()

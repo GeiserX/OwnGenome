@@ -88,6 +88,18 @@ fn odds(quarters: u8) -> &'static str {
     }
 }
 
+/// One partner carries HbS and the other another HBB allele, which ClinVar
+/// names under a different condition, so no 1 in 4 model is shown.
+const HBS_WITH_OTHER: &str = " One partner carries the sickle allele HbS and the other a different HBB allele that ClinVar files under another condition name. A child who inherits both can have a form of sickle cell disease, such as sickle-beta-thalassaemia: ask a genetic counsellor what these two alleles mean together.";
+
+/// HbS in one partner and an HBB finding that is not HbS (nor a low-function
+/// allele) in the other.
+fn hbs_with_other(fa: &[&Finding], fb: &[&Finding]) -> bool {
+    let other = |f: &[&Finding]| f.iter().any(|x| !x.hbs && x.hypomorph.is_none());
+    let hbs = |f: &[&Finding]| f.iter().any(|x| x.hbs);
+    (hbs(fa) && other(fb)) || (hbs(fb) && other(fa))
+}
+
 fn two_copies(f: &[&Finding]) -> bool {
     f.iter().any(|x| x.copies == 2)
 }
@@ -468,6 +480,9 @@ pub fn screen_couple(
             }
             if fa.len() > 1 || fb.len() > 1 {
                 why.push_str(" Multiple findings in one partner may require phasing.");
+            }
+            if g.name == "HBB" && hbs_with_other(&fa, &fb) {
+                why.push_str(HBS_WITH_OTHER);
             }
             ("condition-specific review".to_owned(), why)
         };

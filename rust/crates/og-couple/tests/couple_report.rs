@@ -1506,3 +1506,59 @@ fn genes_rebuilds_the_list() {
         "a panel gene GENCODE does not have stops it: {rc} {log}"
     );
 }
+
+/// HbS (GRCh38 chr11:5,227,002 T>A) as step 06 reports it: ClinVar names
+/// several conditions for it.
+fn hbs(gt: &str) -> String {
+    format!(
+        "chr11\t5227002\t15333\tT\tA\t.\tPASS\tGENEINFO=HBB:3043;CLNSIG=Pathogenic;CLNREVSTAT={REVIEWED};CLNDN=Sickle_cell_anemia|Hb_SS_disease|beta_Thalassemia\tGT:GQ:DP\t{gt}:60:30\n"
+    )
+}
+
+fn hbb_pair(t: &Dir, a: &str, b: &str) -> HashMap<String, HashMap<String, String>> {
+    let f = Fixture::new();
+    let ped = t.put("pedigree.tsv", PED);
+    let va = t.put("A.vcf", &format!("{HEAD}{a}"));
+    let vb = t.put("B.vcf", &format!("{HEAD}{b}"));
+    let (ca, cb) = (format!("A={va}"), format!("B={vb}"));
+    let out = t.path("out");
+    let (rc, log) = og(
+        "screen",
+        &[
+            "--pedigree",
+            &ped,
+            "--genes",
+            &f.genes,
+            "--par-bed",
+            &f.par,
+            "--clinvar",
+            &ca,
+            "--clinvar",
+            &cb,
+            "--out-dir",
+            &out,
+        ],
+    );
+    assert_eq!(rc, 0, "{log}");
+    by_gene(&format!("{out}/couple_A_B.tsv"))
+}
+
+#[test]
+fn hbs_with_another_hbb_allele_names_sickle_beta_thalassaemia() {
+    let f = Fixture::new();
+    let t = Dir::new("hbs_other");
+    let other = f
+        .hit("HBB", "0/1", 0)
+        .replace(";CLNSIG=", ";CLNDN=beta_Thalassemia;CLNSIG=");
+    let r = hbb_pair(&t, &hbs("0/1"), &other);
+    assert_eq!(cell(&r, "HBB", "result"), "shared");
+    let why = cell(&r, "HBB", "explanation");
+    assert!(why.contains("sickle-beta-thalassaemia"), "{why}");
+    assert!(why.contains("ask a genetic counsellor"), "{why}");
+    let risk = cell(&r, "HBB", "offspring_risk");
+    assert!(!risk.contains("1 in 4"), "no number: {risk}");
+    // Two copies of the other allele, no HbS: no sickle sentence.
+    let t2 = Dir::new("hbb_no_hbs");
+    let r2 = hbb_pair(&t2, &other, &other);
+    assert!(!cell(&r2, "HBB", "explanation").contains("sickle"));
+}
