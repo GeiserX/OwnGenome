@@ -1,0 +1,1 @@
+- Compound-het phasing (step 31) joins the two mates of a read pair only when the aligner marked it a proper pair. The mates of a discordant or chimeric pair now count as separate reads, so they can no longer link two distant variants into a false `cis` or `trans` verdict.
