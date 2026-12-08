@@ -774,10 +774,17 @@ fn a_long_line_list_folds_absent_lines_but_keeps_unassessed_ones_in_view() {
         .args(["-e", &prog, &arg])
         .output()
         .expect("node runs");
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let got = loads(String::from_utf8(out.stdout).unwrap().trim()).unwrap();
     let texts = |k: &str| -> Vec<String> {
-        list(field(&got, k)).iter().map(|v| text(v).to_owned()).collect()
+        list(field(&got, k))
+            .iter()
+            .map(|v| text(v).to_owned())
+            .collect()
     };
     let shown = texts("shown");
     let folded = texts("folded");
