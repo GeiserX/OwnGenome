@@ -1,0 +1,1 @@
+- AR alleles sized at 36 or 37 CAG repeats are now marked for review with the reduced-penetrance range for spinal and bulbar muscular atrophy (36-37, full penetrance from 38, GeneReviews); one copy (as in a male) reads as a possible cause of the disease and two copies (as in a female) as a carried allele. Before, they read only as a catalog pre-mutation.
