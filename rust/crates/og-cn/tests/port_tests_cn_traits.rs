@@ -247,6 +247,13 @@ fn hba2_at_one_and_a_half_times_is_five_a_triplication() {
     let r = run("five", &at(45.0, 30.0));
     assert_eq!(get(&r, "alpha_globin_genes"), "5", "{r:?}");
     assert!(get(&r, "message").contains("triplication"), "{r:?}");
+    // A gain is silent alone but can worsen beta-thalassaemia trait.
+    assert!(
+        get(&r, "message")
+            .contains("with a beta-thalassaemia variant it can make the anaemia worse"),
+        "{r:?}"
+    );
+    assert!(get(&r, "message").contains("need a clinical test"), "{r:?}");
 }
 
 #[test]

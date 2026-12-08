@@ -1,0 +1,1 @@
+- Step 35: an HBA count above four now reads as an estimated alpha-globin gain, compatible with a triplication or another configuration, with no effect alone but able to make the anaemia worse with a beta-thalassaemia variant, and needing a clinical test for its configuration and phase. It read only "a triplication (as aaa/aa)".

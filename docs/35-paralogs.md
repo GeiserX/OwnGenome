@@ -200,7 +200,7 @@ with every read counted whatever its mapping quality (duplicates, secondary and 
 | 2 | alpha-thalassaemia trait: both genes lost on one chromosome (`--/aa`, as `--SEA`) or one on each (`-a/-a`); depth cannot tell these apart, and only the first puts a child at risk of Hb Bart's with a partner who carries the same |
 | 1 | the pattern of HbH disease |
 | 0 | the pattern of Hb Bart's hydrops fetalis |
-| 5 or more | a triplication (`aaa/aa`) |
+| 5 or more | an estimated copy gain, compatible with a triplication (`aaa/aa`) or another configuration. No effect alone, but with a beta-thalassaemia variant it can make the anaemia worse (variable); the configuration and its phase need a clinical test |
 
 It says **not assessed**, with the reason, when either flank's mean depth is under 8x, when the two flanks differ by more than a factor of 1.5 (a deletion reaching a flank, or uneven coverage), when reads of mapping quality 0 make up under 2% of the depth over the two genes (unless the estimate rounds to 0, where no read is left to judge by), or when the estimate lies more than 0.3 from a whole number.
 
