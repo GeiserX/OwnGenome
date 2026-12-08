@@ -4,7 +4,7 @@ Sequenced: dad, kid, mum. In the pedigree, not sequenced: grandpa.
 
 ## Relationships
 
-Relatedness is twice the kinship coefficient: about the share of the genome the two have inherited from common ancestors (1 the same person, 0.5 parent and child or full siblings, 0.25 second degree, 0 unrelated). somalier measures it at its sites; the pedigree gives the expected value.
+Relatedness is twice the kinship coefficient: at each autosomal position one copy the two share from a common ancestor counts half and two shared copies count in full, averaged over the genome (1 the same person or identical twins; 0.5 parent and child, who share one copy everywhere, or full siblings; 0.25 second degree; 0 unrelated). somalier measures it at its sites; the pedigree gives the expected value.
 
 | Pair | Declared | Expected | Measured | Opposite homozygotes | Sites | Verdict |
 |---|---|---|---|---|---|---|
