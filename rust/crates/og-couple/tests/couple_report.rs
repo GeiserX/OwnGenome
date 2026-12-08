@@ -1371,6 +1371,109 @@ fn a_half_call_is_one_copy() {
     assert_eq!(cell(&r, "CFTR", "genotype_model"), "ar_het_cross");
 }
 
+/// A partner whose own genotype is that of the condition is not a
+/// carrier: a supported change on both copies of a recessive gene, the two
+/// halves of one split 1/2 call, or a man's change in an X-linked recessive
+/// gene. The explanation says so; a single het reads as before.
+#[test]
+fn a_partner_s_own_biallelic_or_hemizygous_genotype() {
+    let f = Fixture::new();
+    let t = Dir::new("own-genotype");
+    let ped = t.put("pedigree.tsv", PED);
+    let cf = |gt: &str| {
+        f.hit("CFTR", gt, 0)
+            .replace(";CLNSIG=", ";CLNDN=Cystic_fibrosis;CLNSIG=")
+    };
+    let screen = |name: &str, a: &str, b: &str| {
+        let va = t.put(&format!("{name}_A.vcf"), &format!("{HEAD}{a}"));
+        let vb = t.put(&format!("{name}_B.vcf"), &format!("{HEAD}{b}"));
+        let out = t.path(name);
+        let (ca, cb) = (format!("A={va}"), format!("B={vb}"));
+        let (rc, log) = og(
+            "screen",
+            &[
+                "--pedigree",
+                &ped,
+                "--genes",
+                &f.genes,
+                "--par-bed",
+                &f.par,
+                "--clinvar",
+                &ca,
+                "--clinvar",
+                &cb,
+                "--out-dir",
+                &out,
+            ],
+        );
+        assert_eq!(rc, 0, "{log}");
+        by_gene(&format!("{out}/couple_A_B.tsv"))
+    };
+    // Homozygous in a recessive gene, the other partner without a finding.
+    let r = screen("hom", &cf("1/1"), "");
+    let why = cell(&r, "CFTR", "explanation");
+    assert!(
+        why.contains(
+            "A has it on both copies of CFTR. This is the genotype of Cystic fibrosis itself in A, \
+             not a carrier state; a genetics professional should assess A. Every child inherits a changed copy."
+        ),
+        "{why}"
+    );
+    // A single het reads as before.
+    let r = screen("het", &cf("0/1"), "");
+    assert_eq!(
+        cell(&r, "CFTR", "explanation"),
+        "A has a finding for Cystic fibrosis. A recessive assessment also depends on what the other \
+         partner carries and what this screen can detect."
+    );
+    // Homozygous beside the other partner's het: the model, then A's own genotype.
+    let r = screen("hom-het", &cf("1/1"), &cf("0/1"));
+    let why = cell(&r, "CFTR", "explanation");
+    assert!(
+        why.contains("A has the change on both copies of CFTR. This is the genotype of Cystic fibrosis itself in A")
+            && !why.contains("itself in B"),
+        "{why}"
+    );
+    // The two halves step 06 makes of one 1/2 record: one change on each copy.
+    let first = cf("1/.");
+    let second = cf("./1").replace("\tA\tG\t", "\tA\tT\t");
+    let r = screen("split", &format!("{first}{second}"), "");
+    let why = cell(&r, "CFTR", "explanation");
+    assert!(
+        !why.contains("may require phasing")
+            && why.contains("A has two different changes at one site in CFTR, one on each copy")
+            && why.contains(
+                "This is the genotype of a recessive CFTR condition itself in A, not a carrier state"
+            )
+            && why.contains("Every child inherits one of the two changes."),
+        "{why}"
+    );
+    // Halves at two sites prove no phase.
+    let apart = f
+        .hit("CFTR", "./1", 40)
+        .replace(";CLNSIG=", ";CLNDN=Cystic_fibrosis;CLNSIG=");
+    let r = screen("apart", &format!("{first}{apart}"), "");
+    let why = cell(&r, "CFTR", "explanation");
+    assert!(
+        why.contains("may require phasing") && !why.contains("not a carrier state"),
+        "{why}"
+    );
+    // A man's change in an X-linked recessive gene.
+    let r = screen("xl", "", &f.hit("DMD", "1", 0));
+    assert_eq!(
+        cell(&r, "DMD", "offspring_risk"),
+        "B: every daughter inherits"
+    );
+    let why = cell(&r, "DMD", "explanation");
+    assert!(
+        why.contains("Every daughter inherits it.")
+            && why.contains(
+                "itself in B, not a carrier state; a genetics professional should assess B."
+            ),
+        "{why}"
+    );
+}
+
 #[test]
 fn genes_rebuilds_the_list() {
     let t = Dir::new("genes");

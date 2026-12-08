@@ -5,6 +5,7 @@ use crate::findings::{DEPTH_MIN, Finding, SV_MIN_SIZE};
 use crate::list::{CarrierList, Dominant, Gene, Inheritance};
 use og_summary::collect::acmg::words;
 use std::collections::{BTreeSet, HashMap};
+use std::fmt::Write;
 
 /// The columns of the couple table, in order.
 pub const TABLE_COLUMNS: [&str; 12] = [
@@ -90,6 +91,28 @@ fn odds(quarters: u8) -> &'static str {
 
 fn two_copies(f: &[&Finding]) -> bool {
     f.iter().any(|x| x.copies == 2)
+}
+
+/// The two halves step 06 makes of one 1/2 record: one site, the alt
+/// allele first in one GT and second in the other, so one change on each
+/// copy. Two records at different sites prove no phase.
+fn split_pair(f: &[&Finding]) -> bool {
+    match f {
+        [x, y] => matches!(
+            (&x.split_half, &y.split_half),
+            (Some((c1, p1, a1)), Some((c2, p2, a2))) if c1 == c2 && p1 == p2 && a1 != a2
+        ),
+        _ => false,
+    }
+}
+
+/// What a partner's own genotype means when it is that of the condition
+/// (both copies changed, or a man's one X): no carrier state, and every
+/// child of the named kind inherits a change. It says nothing of symptoms.
+fn own_genotype(who: &str, condition: &str) -> String {
+    format!(
+        "This is the genotype of {condition} itself in {who}, not a carrier state; a genetics professional should assess {who}."
+    )
 }
 
 /// The panel supplies a mode for its named disease. Match the complete
@@ -269,8 +292,9 @@ fn xlr_lines(g: &Gene, who: &str, sex: Option<&str>, f: &[&Finding]) -> (String,
         Some("female") if two_copies(f) => (
             format!("{who}: every child inherits"),
             format!(
-                "{who} has a change on both X chromosomes. Every child inherits a change. Sons can develop {} and daughters' symptoms depend on their genotype and expression.",
-                g.condition
+                "{who} has a change on both X chromosomes. Every child inherits a change. Sons can develop {} and daughters' symptoms depend on their genotype and expression. {}",
+                g.condition,
+                own_genotype(who, &g.condition)
             ),
         ),
         Some("female") => (
@@ -283,8 +307,9 @@ fn xlr_lines(g: &Gene, who: &str, sex: Option<&str>, f: &[&Finding]) -> (String,
         Some("male") => (
             format!("{who}: every daughter inherits"),
             format!(
-                "{who} has a change in {} on his X chromosome. Every daughter inherits it. Sons inherit the paternal Y.",
-                g.name
+                "{who} has a change in {} on his X chromosome. Every daughter inherits it. Sons inherit the paternal Y. {}",
+                g.name,
+                own_genotype(who, &g.condition)
             ),
         ),
         _ => (
@@ -445,13 +470,33 @@ pub fn screen_couple(
                     .join(" "),
             )
         } else if supported && shared && !x_linked {
-            ar_row(g, &fa, &fb)
+            let (risk, mut why) = ar_row(g, &fa, &fb);
+            for (who, f) in [(a, &fa), (b, &fb)] {
+                if two_copies(f) {
+                    let _ = write!(
+                        why,
+                        " {who} has the change on both copies of {}. {}",
+                        g.name,
+                        own_genotype(who, condition)
+                    );
+                }
+            }
+            (risk, why)
         } else if supported && !x_linked {
-            let who = if fa.is_empty() { b } else { a };
+            let (who, f) = if fa.is_empty() { (b, &fb) } else { (a, &fa) };
+            let own = if two_copies(f) {
+                format!(
+                    " {who} has it on both copies of {}. {} Every child inherits a changed copy.",
+                    g.name,
+                    own_genotype(who, condition)
+                )
+            } else {
+                String::new()
+            };
             (
                 "one partner with a finding".to_owned(),
                 format!(
-                    "{who} has a finding for {}. A recessive assessment also depends on what the other partner carries and what this screen can detect.",
+                    "{who} has a finding for {}.{own} A recessive assessment also depends on what the other partner carries and what this screen can detect.",
                     g.condition
                 ),
             )
@@ -466,8 +511,27 @@ pub fn screen_couple(
             if fa.iter().chain(&fb).any(|f| f.low) {
                 why.push_str(" A low-confidence call needs confirmation.");
             }
-            if fa.len() > 1 || fb.len() > 1 {
+            if (fa.len() > 1 && !split_pair(&fa)) || (fb.len() > 1 && !split_pair(&fb)) {
                 why.push_str(" Multiple findings in one partner may require phasing.");
+            }
+            let recessive = g.inheritance == Inheritance::Ar && g.dominant == Dominant::No;
+            for (who, f) in [(a, &fa), (b, &fb)] {
+                if !split_pair(f) {
+                    continue;
+                }
+                let _ = write!(
+                    why,
+                    " {who} has two different changes at one site in {}, one on each copy: step 06 split one 1/2 call in two.",
+                    g.name
+                );
+                if recessive && f.iter().all(|x| !x.low && x.hypomorph.is_none()) {
+                    why.push(' ');
+                    why.push_str(&own_genotype(
+                        who,
+                        &format!("a recessive {} condition", g.name),
+                    ));
+                    why.push_str(" Every child inherits one of the two changes.");
+                }
             }
             ("condition-specific review".to_owned(), why)
         };
