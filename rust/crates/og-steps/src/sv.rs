@@ -240,11 +240,13 @@ impl OverlapIndex {
 
     /// Whether a call of the same type on the same contig overlaps
     /// `start..end` by at least `frac` of the longer of the two.
+    #[cfg(test)]
     pub fn covers(&self, chrom: &str, kind: SvKind, start: i64, end: i64, frac: f64) -> bool {
         !self.covering(chrom, kind, start, end, frac).is_empty()
     }
 
-    /// The calls ([`covers`](Self::covers)) that cover `start..end`:
+    /// The calls of the same type on the same contig that overlap
+    /// `start..end` by at least `frac` of the longer of the two:
     /// (start, end, ID) each, by start.
     pub fn covering(
         &self,
