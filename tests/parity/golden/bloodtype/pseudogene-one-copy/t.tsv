@@ -3,7 +3,7 @@ Kell	K+k- Kp not determined Js not determined	K/null	low	KEL c.841C>T: covered (
 ABO	not determined	.	not determined	ABO c.802G>A: covered (no VCF genotype; BAM depth alone gives no allele call)
 RhD	D-	RHD*08N.01/RHD deleted (RHD copies by read depth 1.00)	high	weak and partial D (RHD missense alleles) are not assessed
 RhCE	not determined	.	not determined	RHCE c.307C>T: covered (no VCF genotype; BAM depth alone gives no allele call); RHCE c.676G>C: covered (no VCF genotype; BAM depth alone gives no allele call)
-Duffy	Fy(a+b-)	FY*A/FY*B GATA	medium	c.-67T>C (GATA box) stops Duffy expression on red cells only; without shared phase the primary prediction puts it on Fyb (FY*02N.01); phase unresolved, possible alternative: Fy(a-b+) (FY*A GATA/FY*B)
+Duffy	Fy(a+b-); phase not read: Fy(a-b+), FY*A GATA/FY*B, if the GATA change is on FY*A	FY*A/FY*B GATA	low	c.-67T>C (GATA box) stops Duffy expression on red cells only; without shared phase the primary prediction puts it on Fyb (FY*02N.01); phase unresolved, possible alternative: Fy(a-b+) (FY*A GATA/FY*B)
 Kidd	not determined	.	not determined	SLC14A1 c.838G>A: covered (no VCF genotype; BAM depth alone gives no allele call)
 MNS	not determined	.	not determined	GYPA c.59T>C: covered (no VCF genotype; BAM depth alone gives no allele call); GYPB c.143C>T: covered (no VCF genotype; BAM depth alone gives no allele call)
 Lutheran	not determined	.	not determined	BCAM c.230G>A: covered (no VCF genotype; BAM depth alone gives no allele call)

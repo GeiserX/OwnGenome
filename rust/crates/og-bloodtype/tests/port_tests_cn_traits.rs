@@ -727,9 +727,14 @@ fn s05_duffy_and_kell_flip() {
     );
     let gata = run(&[vl("FY_125", "0/1"), vl("FY_GATA", "0/1")], &d2);
     c.eq(
-        "Fyb het with the GATA box: Fy(a+b-)",
-        (gata.ph("Duffy"), gata.gt("Duffy")),
-        ("Fy(a+b-)".into(), "FY*A/FY*B GATA".into()),
+        "Fyb het with the GATA box, unphased: Fy(a+b-) first, Fy(a-b+) named",
+        (gata.ph("Duffy"), gata.gt("Duffy"), gata.cf("Duffy")),
+        (
+            "Fy(a+b-); phase not read: Fy(a-b+), FY*A GATA/FY*B, if the GATA change is on FY*A"
+                .into(),
+            "FY*A/FY*B GATA".into(),
+            "low".into(),
+        ),
     );
     c.eq(
         "Fyb hom, GATA hom: Fy(a-b-)",

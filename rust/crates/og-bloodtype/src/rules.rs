@@ -1029,6 +1029,22 @@ fn system_duffy(sites: &Genotyped) -> Row {
         .position(|(_, gata_on_fyb)| *gata_on_fyb == Some(true))
         .unwrap_or(0);
     let ((mut phenotype, genotype), gata_on_fyb) = predictions.remove(primary);
+    // Arrangements that change which antigen is on the red cells, not only
+    // a weak label: the phenotype names them, so a reader of that column
+    // alone sees that phase decides it.
+    let present = |p: &str| p.replace("+w", "+");
+    let opposite: Vec<String> = predictions
+        .iter()
+        .filter(|((p, _), _)| present(p) != present(&phenotype))
+        .map(|((p, g), on_fyb)| {
+            let on = match on_fyb {
+                Some(true) => ", if the GATA change is on FY*B",
+                Some(false) => ", if the GATA change is on FY*A",
+                None => "",
+            };
+            format!("{p}, {g}{on}")
+        })
+        .collect();
     let alternatives: Vec<String> = predictions
         .into_iter()
         .map(|((p, g), _)| format!("{p} ({g})"))
@@ -1076,6 +1092,12 @@ fn system_duffy(sites: &Genotyped) -> Row {
         }
         if confidence == "high" {
             confidence = "medium";
+        }
+    }
+    if !opposite.is_empty() {
+        phenotype = format!("{phenotype}; phase not read: {}", opposite.join(" or "));
+        if matches!(confidence, "high" | "medium") {
+            confidence = "low";
         }
     }
     Row::new(

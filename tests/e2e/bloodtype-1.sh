@@ -117,7 +117,9 @@ check_eq "the evidence file has a row per site and per RhD region (the RHD row o
 P="${SAMPLE}btp"
 sample "$P" "${T}/planted.vcf.gz" "${T}/win.bam"
 step "$P"
-check_eq "Duffy flips: the GATA box silences the one Fyb" "$(cell "$P" Duffy phenotype)" "Fy(a+b-)"
+check "Duffy flips: the GATA box silences the one Fyb, and the unphased other arrangement is named" \
+  has '^Fy\(a\+b-\); phase not read: Fy\(a-b\+\), FY\*A GATA/FY\*B, if the GATA change is on FY\*A$' "$(cell "$P" Duffy phenotype)"
+check_eq "Duffy: two arrangements give opposite antigens, so confidence is low" "$(cell "$P" Duffy confidence)" "low"
 check_eq "Duffy genotype" "$(cell "$P" Duffy genotype)" "FY*A/FY*B GATA"
 check "Kell flips: c.578C>T 0/1 is K+k+" has '^K\+k\+ ' "$(cell "$P" Kell phenotype)"
 check_eq "ABO is unchanged by the planted sites" "$(cell "$P" ABO phenotype)" "not determined"
