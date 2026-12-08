@@ -50,13 +50,13 @@ check "the message says how to go on" has 'rerun with --sex_check warn' "$(cat "
 check_eq "declared male: INDEXCOV tasks" "$(ran INDEXCOV)" 1
 check_eq "declared male: MOSDEPTH tasks (none may start before the check)" "$(ran MOSDEPTH)" 0
 
-# The default, --sex_check warn: the same mismatch is logged and the run goes on
+# No --sex_check: the default, warn, logs the same mismatch and the run goes on
 # with the declared sex.
-nf_run male --sex_check warn
-check_eq "declared male, --sex_check warn: the run exits 0" "$RC" 0
+nf_run male
+check_eq "declared male, the default --sex_check: the run exits 0" "$RC" 0
 check "the warning names the declared sex it goes on with" \
   has "indexcov infers female .* Going on with male \\(--sex_check fail would stop here\\)" "$(cat "$LOG")"
-check_eq "declared male, --sex_check warn: MOSDEPTH tasks" "$(ran MOSDEPTH)" 1
+check_eq "declared male, the default --sex_check: MOSDEPTH tasks" "$(ran MOSDEPTH)" 1
 
 nf_run female --sex_check fail
 check_eq "declared female (what indexcov infers here): the run exits 0" "$RC" 0
