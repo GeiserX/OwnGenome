@@ -171,7 +171,12 @@ const NEW_REGIONS: [(&str, &str, &[Want]); 8] = [
     (
         "ikbkg",
         r#"{"total_cn": 4, "region_specific_info": {"gene_cn": 2, "deletion_haplotypes": ["ikbkg_pseudohap1"], "del_read_number": 12}}"#,
-        &[("IKBKG", "2", "called", "11.7 kb deletion: ikbkg_pseudohap1")],
+        &[(
+            "IKBKG",
+            "2",
+            "called",
+            "11.7 kb deletion on the pseudogene IKBKGP1 (found in healthy people; does not establish incontinentia pigmenti): ikbkg_pseudohap1",
+        )],
     ),
     (
         "neb",
@@ -765,4 +770,38 @@ fn og_s_own_fixes_in_the_table() {
         &genes,
     ]);
     assert!(rc == 1 && !std::path::Path::new(&cn).exists(), "{rc} {out}");
+}
+
+#[test]
+fn the_ikbkg_deletion_names_the_copy_it_sits_on() {
+    // The 11.7 kb deletion causes incontinentia pigmenti on IKBKG only; on
+    // the pseudogene IKBKGP1 it is found in healthy people (Paraphase
+    // docs/IKBKG.md names the copy in the haplotype).
+    let genes = repo("assets/paraphase_genes.tsv");
+    let data = json(
+        r#"{"ikbkg": {"total_cn": 4, "region_specific_info": {"gene_cn": 2, "deletion_haplotypes": ["ikbkg_ikbkghap1", "ikbkg_pseudohap2", "ikbkg_duphap1"]}}}"#,
+    );
+    let rows = cn_table(&data, &genes);
+    let row = rows
+        .iter()
+        .find(|r| r.get(1).map(String::as_str) == Some("IKBKG"))
+        .unwrap_or_else(|| panic!("no IKBKG row: {rows:?}"));
+    assert_eq!(
+        row[4],
+        "11.7 kb deletion on IKBKG (the incontinentia pigmenti deletion): ikbkg_ikbkghap1; \
+         11.7 kb deletion on the pseudogene IKBKGP1 (found in healthy people; does not establish \
+         incontinentia pigmenti): ikbkg_pseudohap2; 11.7 kb deletion on a haplotype not placed on \
+         IKBKG or IKBKGP1: ikbkg_duphap1"
+    );
+    // A pseudogene deletion alone never reads as the IKBKG deletion.
+    let data = json(
+        r#"{"ikbkg": {"total_cn": 4, "region_specific_info": {"gene_cn": 2, "deletion_haplotypes": ["ikbkg_pseudohap1"]}}}"#,
+    );
+    let rows = cn_table(&data, &genes);
+    let detail = &rows
+        .iter()
+        .find(|r| r.get(1).map(String::as_str) == Some("IKBKG"))
+        .unwrap()[4];
+    assert!(detail.contains("on the pseudogene IKBKGP1"), "{detail}");
+    assert!(!detail.contains("on IKBKG ("), "{detail}");
 }

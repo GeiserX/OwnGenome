@@ -297,7 +297,7 @@ For a PacBio HiFi BAM, [Paraphase](https://github.com/PacificBiosciences/parapha
 | OTOA | hearing loss | copies of OTOA apart from its pseudogene when Paraphase tells them apart, else of the family; the detail says which |
 | F8 intron 22 | haemophilia A | copies of the intron 22 homology region, and the intron 22 inversion or h1/h2 deletion by name (`sv_called`) |
 | OPN1LW, OPN1MW | red-green colour vision | copies of each (`opn1lw_cn`, `opn1mw_cn`) |
-| IKBKG | incontinentia pigmenti | copies of IKBKG apart from IKBKGP1 (`gene_cn`), and the haplotypes with the 11.7 kb deletion |
+| IKBKG | incontinentia pigmenti | copies of IKBKG apart from IKBKGP1 (`gene_cn`), and the haplotypes with the 11.7 kb deletion, each named as on IKBKG (`ikbkg_ikbkghap#`, the deletion that causes incontinentia pigmenti), on the pseudogene IKBKGP1 (`ikbkg_pseudohap#`, found in healthy people; it does not establish the condition) or not placed on either |
 | NEB triplicate repeat | nemaline myopathy | copies of the repeat, with the haplotypes Paraphase assigns to TRI1, TRI2 and TRI3 (`repeat_name`) |
 | CYP11B1, CYP11B2 | congenital adrenal hyperplasia, glucocorticoid-remediable aldosteronism | copies of both, and a fusion by name (`fusions_called`) |
 | TPSAB1, TPSB2 | hereditary alpha-tryptasemia (Lyons 2016, PMID 27749843) | copies of the tryptase genes together; extra copies need the alpha and beta copies told apart to mean alpha-tryptasemia |

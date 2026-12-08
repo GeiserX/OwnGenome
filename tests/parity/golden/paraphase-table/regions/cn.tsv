@@ -4,7 +4,7 @@ CYP11B1	CYP11B1,CYP11B2	3	called	copies of the whole gene family (gene and paral
 f8	F8 intron 22	3	called	h1del (a); inversion (f8_int22invhap1)	3	.	.
 hba	HBA1	2	called	genotype -a/aa (3 alpha-globin genes); 4.2 kb deletion (-a4.2): HBA2 lost (hba_4p2delhap1)	3	90	31.5
 hba	HBA2	1	called	genotype -a/aa (3 alpha-globin genes); 4.2 kb deletion (-a4.2): HBA2 lost (hba_4p2delhap1)	3	90	31.5
-ikbkg	IKBKG	2	called	haplotypes with the 11.7 kb deletion: ikbkg_pseudohap1, 7	4	.	.
+ikbkg	IKBKG	2	called	11.7 kb deletion on the pseudogene IKBKGP1 (found in healthy people; does not establish incontinentia pigmenti): ikbkg_pseudohap1; 11.7 kb deletion on a haplotype not placed on IKBKG or IKBKGP1: 7	4	.	.
 ncf1	NCF1	2	called	.	6	.	.
 neb	NEB triplicate repeat	6	called	TRI1: 2 haplotype(s); TRI2: 1 haplotype(s); TRI3: x haplotype(s)	6	.	.
 opn1lw	OPN1LW	1	called	.	2	.	.
