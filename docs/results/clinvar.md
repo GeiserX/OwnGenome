@@ -68,7 +68,7 @@ ClinVar calls a record conflicting when labs disagree about it. When at least on
 
 VEP annotates every variant with:
 - **Consequence type:** missense, nonsense, synonymous, splice site, etc.
-- **SIFT score:** Predicts if amino acid change is tolerated (>0.05) or damaging (<0.05)
+- **SIFT score:** Predicts if amino acid change is deleterious (below 0.05) or tolerated (0.05 or above), as Ensembl defines it. VEP rounds the score to two decimals, so a displayed 0.05 can be either: read the word VEP prints (`deleterious` or `tolerated`) for that transcript
 - **PolyPhen score:** Predicts if change is benign (<0.15), possibly damaging (0.15-0.85), or probably damaging (>0.85)
 - **gnomAD frequencies:** How common this variant is in gnomAD's exomes (`gnomADe_AF`) and genomes (`gnomADg_AF`)
 
