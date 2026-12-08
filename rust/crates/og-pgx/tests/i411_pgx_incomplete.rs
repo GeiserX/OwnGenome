@@ -525,3 +525,26 @@ fn a_called_pypgx_dosage_is_reconciled_with_the_pharmcat_marker() {
         );
     }
 }
+
+/// No gene is `not called`, but one is incomplete: the uncallable section
+/// gives no all-clear.
+#[test]
+fn an_incomplete_gene_gets_no_all_clear_in_the_uncallable_section() {
+    const HEAD: &str = "Uncallable Genes:";
+    let (rc, text, _) = run("exome-none", &fixture("exome-cyp2c19-unread.json"));
+    assert_eq!(rc, 0);
+    let sec = section(&text, HEAD).expect("the uncallable section");
+    assert!(!sec.contains("successfully called"), "{sec}");
+    assert!(
+        sec.contains(
+            "  None in this category. The ambiguous, incomplete or unclassified genes above get no drug guidance either."
+        ),
+        "{sec}"
+    );
+    let (_, wgs, _) = run("wgs-none", &fixture("wgs-cyp2c19-complete.json"));
+    let sec = section(&wgs, HEAD).expect("the uncallable section");
+    assert!(
+        sec.contains("  None -- all genes were successfully called."),
+        "every gene has a result: the all-clear stays: {sec}"
+    );
+}
