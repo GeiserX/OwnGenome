@@ -318,10 +318,30 @@ pub fn ancestry_fine(c: &Ctx<'_>) -> Out {
     }
     let levels = ["continent", "region", "painting", "left_out", "not_painted"];
     let mut by: IndexMap<&str, Vec<Value>> = levels.iter().map(|l| (*l, Vec::new())).collect();
+    // How far the fractions' evidence reaches: the `coverage` rows carry a
+    // count in their fraction column (genotyped SNVs, autosomes, blocks).
+    let mut coverage = Obj::new();
+    let mut covered = false;
     for r in &t.rows {
         let Some(Some(level)) = r.get("level") else {
             continue;
         };
+        if level == "coverage" {
+            if let Some(Some(code)) = r.get("code")
+                && ["snvs", "autosomes", "blocks"].contains(&code)
+            {
+                let n = at(r, "fraction")?
+                    .and_then(|v| v.parse::<i128>().ok())
+                    .map_or(Value::Null, Value::Int);
+                coverage = coverage.set(code, n);
+                if code == "blocks" {
+                    // "blocks of 5 cM": the block size the projection used.
+                    coverage = coverage.set("blocks_label", opt_s(at(r, "group")?));
+                }
+                covered = true;
+            }
+            continue;
+        }
         if let Some(list) = by.get_mut(level) {
             list.push(
                 Obj::new()
@@ -337,6 +357,9 @@ pub fn ancestry_fine(c: &Ctx<'_>) -> Out {
     let mut out = Obj::new();
     for (k, v) in by {
         out.put(k, Value::Array(v));
+    }
+    if covered {
+        out.put("coverage", coverage.val());
     }
     out.put("min_references", count(og_ancestry::MIN_REFERENCES));
     let png = c.find1(format!("ancestry_fine/{s_}_painting.png"));
