@@ -353,11 +353,13 @@ fn read_structural_evidence(
         ),
     }
     // Paraphase answers for its own regions only. A run that selects it
-    // but skips step 35b (no PacBio HiFi BAM) expects nothing from it.
+    // but skips step 35b (no PacBio HiFi BAM) expects nothing from it, even
+    // when an older run left its table in the folder. Without a status for
+    // step 35b, the table alone still counts.
     let paraphase = format!("paralogs/{sample}_paraphase_copy_number.tsv");
     let skipped = status("35b").is_some_and(|s| s.starts_with("skipped"));
-    if (expected("paraphase", "35b") && !skipped)
-        || output(std::slice::from_ref(&paraphase)).is_some()
+    if !skipped
+        && (expected("paraphase", "35b") || output(std::slice::from_ref(&paraphase)).is_some())
     {
         paraphase_gap(
             context,
@@ -1079,7 +1081,9 @@ mod tests {
         ] {
             status.push_str(&format!("step\t{step}\tskipped (not requested)\n"));
         }
-        status.push_str(&format!("step\t35b\t{status_35b}\n"));
+        if !status_35b.is_empty() {
+            status.push_str(&format!("step\t35b\t{status_35b}\n"));
+        }
         dir.put("logs/run_status.tsv", &status);
         if let Some(t) = tools {
             dir.put("run_manifest.tsv", &format!("run\ttools\t{t}\n"));
@@ -1136,6 +1140,24 @@ mod tests {
                 &keys
             ),
             [true, true]
+        );
+        // Red first (review): the same skip with an older run's table still
+        // in the folder; the skip wins, so the stale table adds no gap.
+        assert_eq!(
+            paraphase_completeness(
+                "paraphase-skipped-stale-table",
+                "skipped (not a PacBio HiFi BAM)",
+                Some("deepvariant,paraphase"),
+                true,
+                &keys
+            ),
+            [true, true]
+        );
+        // No status for step 35b and a plan without Paraphase: the table
+        // alone still gives the regional gap.
+        assert_eq!(
+            paraphase_completeness("paraphase-table-only", "", Some("deepvariant"), true, &keys),
+            [true, false]
         );
         // The regions belong to the pinned Paraphase.
         let versions = include_str!("../../../../../versions.env");
