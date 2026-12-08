@@ -1529,13 +1529,19 @@ fn v281l_reads_as_a_non_classic_allele() {
     );
     assert!(!cell(&rows, "CYP21A2", "findings_b").contains("non-classic"));
     assert!(!cell(&rows, "CYP21A2", "offspring_risk").contains("1 in 4"));
-    // Step 06: a ClinVar call of V281L (GRCh38 chr6:32,040,110 G>T).
+    // Step 06: a ClinVar call of V281L (GRCh38 chr6:32,040,110 G>T) in A
+    // and of a classic allele in B, both named for the panel's disease, so
+    // only the allele's severity keeps the pair out of the 1 in 4 model.
     let ped = t.put("pedigree.tsv", PED);
+    let cah = "CLNDN=Congenital_adrenal_hyperplasia_due_to_21-hydroxylase_deficiency";
     let v281l = format!(
-        "chr6\t32040110\t12151\tG\tT\t.\tPASS\tGENEINFO=CYP21A2:1589;CLNSIG=Pathogenic;CLNREVSTAT={REVIEWED};CLNDN=Congenital_adrenal_hyperplasia|21-hydroxylase_deficiency\tGT:GQ:DP\t0/1:60:30\n"
+        "chr6\t32040110\t12151\tG\tT\t.\tPASS\tGENEINFO=CYP21A2:1589;CLNSIG=Pathogenic;CLNREVSTAT={REVIEWED};{cah}\tGT:GQ:DP\t0/1:60:30\n"
+    );
+    let classic = format!(
+        "chr6\t32039000\t9001\tA\tG\t.\tPASS\tGENEINFO=CYP21A2:1589;CLNSIG=Pathogenic;CLNREVSTAT={REVIEWED};{cah}\tGT:GQ:DP\t0/1:60:30\n"
     );
     let va = t.put("A.vcf", &format!("{HEAD}{v281l}"));
-    let vb = t.put("B.vcf", &format!("{HEAD}{}", f.hit("CYP21A2", "0/1", 0)));
+    let vb = t.put("B.vcf", &format!("{HEAD}{classic}"));
     let (ca, cb) = (format!("A={va}"), format!("B={vb}"));
     let out = t.path("clinvar");
     let (rc, log) = og(
@@ -1558,6 +1564,43 @@ fn v281l_reads_as_a_non_classic_allele() {
     assert_eq!(rc, 0, "{log}");
     let rows = by_gene(&format!("{out}/couple_A_B.tsv"));
     let fa = cell(&rows, "CYP21A2", "findings_a");
+    assert!(fa.contains("a hypomorph allele"), "{fa}");
     assert!(fa.contains("non-classic (mild) CYP21A2 allele"), "{fa}");
     assert!(!cell(&rows, "CYP21A2", "findings_b").contains("non-classic"));
+    let risk = cell(&rows, "CYP21A2", "offspring_risk");
+    assert_eq!(risk, "condition-specific review");
+    let why = cell(&rows, "CYP21A2", "explanation");
+    assert!(
+        why.contains(
+            "A low-function allele needs condition- and haplotype-specific interpretation"
+        ),
+        "{why}"
+    );
+    // A carrier of V281L alone is not counted as a full carrier.
+    let md = std::fs::read_to_string(format!("{out}/couple_A_B.md")).unwrap();
+    assert!(md.contains("| A | 0 / 1 |"), "{md}");
+    // The control: the same classic allele in both gives the model.
+    let vc = t.put("C.vcf", &format!("{HEAD}{classic}"));
+    let (cc, out2) = (format!("A={vc}"), t.path("classic"));
+    let (rc, log) = og(
+        "screen",
+        &[
+            "--pedigree",
+            &ped,
+            "--genes",
+            &f.genes,
+            "--par-bed",
+            &f.par,
+            "--clinvar",
+            &cc,
+            "--clinvar",
+            &cb,
+            "--out-dir",
+            &out2,
+        ],
+    );
+    assert_eq!(rc, 0, "{log}");
+    let rows = by_gene(&format!("{out2}/couple_A_B.tsv"));
+    let risk = cell(&rows, "CYP21A2", "offspring_risk");
+    assert!(risk.contains("1 in 4"), "{risk}");
 }

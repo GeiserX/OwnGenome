@@ -378,15 +378,16 @@ pub fn clinvar(
                     sev.name
                 ));
                 if kind == "hypomorph" {
-                    let mut f = Finding::new(
-                        g,
-                        format!(
-                            "{variant} {}, {}, a hypomorph allele{low}",
-                            z.word(),
-                            sev.name
-                        ),
-                        z.copies(),
+                    let mut text = format!(
+                        "{variant} {}, {}, a hypomorph allele{low}",
+                        z.word(),
+                        sev.name
                     );
+                    if g == "CYP21A2" && cyp21a2_v281l(&h) {
+                        text.push_str("; ");
+                        text.push_str(V281L_NOTE);
+                    }
+                    let mut f = Finding::new(g, text, z.copies());
                     f.hypomorph = Some(sev.name.clone());
                     f.low = h.low_confidence;
                     out.findings.push(f);
