@@ -255,7 +255,7 @@
   B*27 not determined (HLA-B low confidence): ankylosing spondylitis (Brewerton 1973, Lancet; Schlosstein 1973, N Engl J Med)
   Information about alleles, not a diagnosis: each line is an association reported in the cited study. Carrying an allele does not mean the condition or reaction will happen, and not carrying it does not rule it out. The genotypes are unphased.
   HLA database: unknown
-  HLA typing from short-read WGS is approximate. If either HLA-A or HLA-B allele has a T1K quality of 0 or less, that gene is not passed to PharmCAT (step 36).
+  HLA typing from short-read WGS is approximate. If either HLA-A or HLA-B allele has a T1K quality of 0 or less, that gene is not passed to PharmCAT (step 36). Before starting a drug linked to an HLA allele, confirm the allele, present or absent, with a clinical HLA test. Transplant matching needs clinical HLA typing.
   OptiType check (HLA_QC=true, two fields):
     HLA-A    agree: T1K A*02:01, OptiType A*02:01
     HLA-B    agree: T1K B*57:01, OptiType B*57:01 (ok)
