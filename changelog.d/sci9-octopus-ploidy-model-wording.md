@@ -1,0 +1,1 @@
+- Correct the Octopus page (step 3d): Octopus calls at a set ploidy per contig, as GATK does, not with a "variable-ploidy approach", and the page no longer credits that with more accurate calls in complex regions. Its memory line now matches the page's own estimate (8-12 GB for 30X WGS, not measured).
