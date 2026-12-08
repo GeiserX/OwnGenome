@@ -250,6 +250,23 @@ fn subtypes(l: &Locus, group: &str) -> Vec<String> {
     out
 }
 
+/// Why a usable locus leaves a table allele uncertain, when T1K reported
+/// one allele type there: that is a homozygote or a copy T1K did not
+/// detect, so a group the one allele does not match is not ruled out. A
+/// tied or null candidate of the one allele that fits the group is named
+/// too. Empty for a locus with two alleles.
+fn one_allele_reason(l: &Locus, group: &str) -> String {
+    if l.alleles.len() != 1 {
+        return String::new();
+    }
+    let one = "T1K reported one allele type: homozygous, or a second copy not detected";
+    if matches(&l.alleles[0], group) == Match::Mixed {
+        format!("tied candidates or a null or questionable-expression form fit; {one}")
+    } else {
+        one.to_owned()
+    }
+}
+
 fn both(a: Match, b: Match) -> &'static str {
     if a == Match::Yes && b == Match::Yes {
         "present"
@@ -369,6 +386,10 @@ fn derived(loci: &[Locus], table: &[indexmap::IndexMap<String, String>]) -> Resu
         if cell("kind")? == "drug-limited" && !matches!(state, "present" | "uncertain") {
             continue;
         }
+        let why = match l {
+            Some(l) if state == "uncertain" => one_allele_reason(l, &allele),
+            _ => why,
+        };
         let association = cell("association")?;
         let mut row = Obj::new()
             .set("allele", s(&allele))
