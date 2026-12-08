@@ -793,3 +793,5 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+bloodtype	abo-bad-para-bombay-lan	stdout	One SMIM1 null copy reads Vel+ (often weak, Vel+w) at medium confidence with a note on weak expression and the unread rs1175550.
+bloodtype	abo-bad-para-bombay-lan	t.tsv	One SMIM1 null copy reads Vel+ (often weak, Vel+w) at medium confidence with a note on weak expression and the unread rs1175550.

@@ -1348,13 +1348,26 @@ fn s11_null_alleles_in_detail() {
     let mut c = Checks::default();
     let one = run30(&[vl("VEL_01N01", "0/1")]);
     c.eq(
-        "one SMIM1 null copy: Vel+, Vel/null, the note names it",
+        "one SMIM1 null copy: often weak Vel, Vel/null, medium, the note names it and the weak expression",
         (
             one.ph("Vel"),
             one.gt("Vel"),
+            one.cf("Vel"),
             has(&one.note("Vel"), "SMIM1 c.64_80del"),
+            has(
+                &one.note("Vel"),
+                "Vel expression is often weak and some serology types it Vel-negative",
+            ),
+            has(&one.note("Vel"), "rs1175550 is not read"),
         ),
-        ("Vel+".into(), "Vel/null".into(), true),
+        (
+            "Vel+ (often weak, Vel+w)".into(),
+            "Vel/null".into(),
+            "medium".into(),
+            true,
+            true,
+            true,
+        ),
     );
     let cpd = run30(&[vl("LAN_01N02", "0/1"), vl("LAN_01N13", "0/1")]);
     c.eq(
