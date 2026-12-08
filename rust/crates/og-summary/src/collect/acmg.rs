@@ -603,6 +603,8 @@ struct Cand {
     floor: Floor,
     flagged: bool,
     gt: String,
+    /// The input VCF's FORMAT/PS, as written.
+    ps: Option<String>,
     disease: Disease,
     recessive_condition: bool,
     apart: Option<String>,
@@ -615,6 +617,44 @@ impl Cand {
             (Some(apart), Some(Value::Str(held))) if apart == held
         )
     }
+}
+
+/// A pair of unknown phase whose two calls the input VCF phases in one
+/// phase set (`|` genotypes, the same PS): what that phase says. This
+/// pipeline has not checked it; FORMAT/PS does not say whether it came from
+/// reads, a pedigree or statistics, so the pair stays possibly biallelic.
+fn vcf_phase_note(
+    row: &IndexMap<String, Value>,
+    calls: &HashMap<String, (String, String)>,
+) -> Option<String> {
+    let value = Value::Object(row.clone());
+    let (meaning, witness) = phase::interpretation(&value)?;
+    let [a, b] = witness.as_slice() else {
+        return None;
+    };
+    if meaning != phase::UNPHASED {
+        return None;
+    }
+    let ((gt_a, ps_a), (gt_b, ps_b)) = (calls.get(*a)?, calls.get(*b)?);
+    if ps_a != ps_b || !gt_a.contains('|') || !gt_b.contains('|') {
+        return None;
+    }
+    // The haplotype that carries the alternate allele, when it is one.
+    let alt_copy = |gt: &str| -> Option<usize> {
+        let alleles: Vec<&str> = gt.split('|').collect();
+        let alt: Vec<usize> = (0..alleles.len())
+            .filter(|&i| !matches!(alleles[i], "0" | "."))
+            .collect();
+        (alleles.len() == 2 && alt.len() == 1).then(|| alt[0])
+    };
+    let copies = match (alt_copy(gt_a), alt_copy(gt_b)) {
+        (Some(x), Some(y)) if x == y => " on the same copy",
+        (Some(_), Some(_)) => " on different copies",
+        _ => "",
+    };
+    Some(format!(
+        "The input VCF places these two variants in one phase set (PS {ps_a}){copies}. This pipeline has not verified that phase, so it is not used."
+    ))
 }
 
 /// `CHROM:POS:REF:ALT` joined by `|`, as step 06 writes `PGP_JOINED_FROM`.
@@ -721,6 +761,7 @@ fn sf_structural(
                 floor: Floor::default(),
                 flagged: false,
                 gt: String::new(),
+                ps: None,
                 disease: Disease::default(),
                 recessive_condition: false,
                 apart,
@@ -1071,6 +1112,7 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                     floor: *floor,
                     flagged: false,
                     gt: gt.clone(),
+                    ps: gt_field(r, "PS"),
                     disease: phenotype.map_or_else(Disease::default, |p| {
                         Disease::of(g, conditions, |c| p.matches(c))
                     }),
@@ -1150,6 +1192,7 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                     floor: Floor::default(),
                     flagged: x.weak,
                     gt: x.genotype.clone(),
+                    ps: x.ps.clone(),
                     disease: Disease::default(),
                     recessive_condition: false,
                     apart: unverified.map(str::to_owned),
@@ -1294,6 +1337,18 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
         rows.extend(indexes.into_iter().zip(result.rows));
     }
     rows.sort_by_key(|(i, _)| *i);
+    let phased_calls: HashMap<String, (String, String)> = clinvar
+        .iter()
+        .chain(&high)
+        .filter_map(|x| {
+            let k = x.key.as_ref()?;
+            let ps = x.ps.clone().filter(|ps| !matches!(ps.as_str(), "" | "."))?;
+            Some((
+                format!("{}:{} {}>{}", k.0, k.1, k.2, k.3),
+                (x.gt.clone(), ps),
+            ))
+        })
+        .collect();
     let mut clinvar_rows = Vec::new();
     let mut high_rows = Vec::new();
     let mut sv_rows = Vec::new();
@@ -1308,6 +1363,9 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
             && !f.contains_key("severity")
         {
             row.record(&mut f);
+        }
+        if let Some(note) = vcf_phase_note(&f, &phased_calls) {
+            f.insert("vcf_phase".into(), Value::Str(note));
         }
         let rule_text = if x.recessive_condition {
             "P and LP (2 variants)"

@@ -1,0 +1,1 @@
+- The secondary-findings card now says what the input VCF's phase set shows for a recessive pair whose phase the pipeline did not determine (same copy or different copies), and that this phase is not used: the pair stays "phase not determined".

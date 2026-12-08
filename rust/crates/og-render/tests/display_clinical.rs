@@ -423,3 +423,24 @@ fn a_legacy_deletion_pair_is_provisional_in_both_reports() {
         }
     }
 }
+
+// --- the input VCF's own phase set -----------------------------------------------------
+
+#[test]
+fn an_sf_pair_shows_what_the_input_vcf_phase_set_says() {
+    let note = "The input VCF places these two variants in one phase set (PS 7) on the same copy. This pipeline has not verified that phase, so it is not used.";
+    let s = clinical(
+        &format!(
+            "[{}]",
+            hit(
+                "MUTYH",
+                "chr1:45331560 A>T",
+                &format!(r#", "vcf_phase": "{note}""#)
+            )
+        ),
+        "[]",
+    );
+    let (t, h) = reports(&s);
+    assert!(t.contains(note), "{t}");
+    assert!(h.contains("one phase set (PS 7) on the same copy"), "{h}");
+}

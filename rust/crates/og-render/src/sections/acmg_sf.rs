@@ -99,7 +99,8 @@ pub fn high_marks(x: &D<'_>, lead: &str) -> Result<String, Malformed> {
 }
 
 /// The severity, rule, rule condition, mechanism and two-hit notes of a
-/// row, then the pair word of a recessive gene with its phase and note.
+/// row, then the pair word of a recessive gene with its phase and note, and
+/// the phase the input VCF gives the pair.
 fn extra(x: &D<'_>, assessment: bool) -> Result<String, Malformed> {
     let mut out = String::new();
     for k in ["rule_note", "rule_condition", "mechanism_note"] {
@@ -113,6 +114,10 @@ fn extra(x: &D<'_>, assessment: bool) -> Result<String, Malformed> {
         if !witness.is_empty() {
             out += &format!(" ({})", witness.join(" and "));
         }
+    }
+    // What the input VCF's own phase set says, which the pipeline does not use.
+    if let Some(v) = x.opt("vcf_phase")? {
+        out += &format!("; {}", v.text()?);
     }
     let evidence = super::two_hits::evidence_notes(x)?;
     if !evidence.is_empty() {

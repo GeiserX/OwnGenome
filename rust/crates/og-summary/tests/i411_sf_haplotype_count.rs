@@ -124,7 +124,7 @@ fn none() -> IndexMap<(String, i128, String, String), HighRecord> {
 }
 
 #[test]
-fn two_variants_phased_on_one_copy_do_not_establish_two_affected_copies() {
+fn two_variants_in_one_vcf_phase_set_say_what_the_vcf_shows_without_using_it() {
     let v = tier(
         vec![
             hit(A, "MUTYH", "0|1", Some("7"), ""),
@@ -140,6 +140,23 @@ fn two_variants_phased_on_one_copy_do_not_establish_two_affected_copies() {
             s(m, "interpretation"),
             "two variants found, phase not determined; confirm with clinical testing"
         );
+        assert_eq!(
+            s(m, "vcf_phase"),
+            "The input VCF places these two variants in one phase set (PS 7) on the same copy. This pipeline has not verified that phase, so it is not used."
+        );
+    }
+    // Different phase sets, or an unphased genotype, say nothing.
+    for (gt, ps) in [("0|1", "8"), ("0/1", "7")] {
+        let v = tier(
+            vec![
+                hit(A, "MUTYH", "0|1", Some("7"), ""),
+                hit(B, "MUTYH", gt, Some(ps), ""),
+            ],
+            none(),
+        );
+        for m in mutyh(&v).0 {
+            assert!(!m.contains_key("vcf_phase"), "{gt} {ps}: {m:?}");
+        }
     }
 }
 
@@ -157,6 +174,10 @@ fn two_variants_phased_on_different_copies_are_biallelic() {
     assert_eq!(rep.len(), 2);
     for m in rep {
         assert!(s(m, "interpretation").starts_with("two variants found"));
+        assert!(
+            s(m, "vcf_phase").contains("(PS 7) on different copies"),
+            "{m:?}"
+        );
     }
 }
 
