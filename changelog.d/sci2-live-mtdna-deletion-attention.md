@@ -1,1 +1,1 @@
-- Make the live site raise a known large mtDNA deletion found at or above the listing floor to review in the headline and the mitochondrial card, instead of leaving it as information.
+- Make the live site raise a large mtDNA deletion candidate with breakpoints near a known catalog deletion, at an estimated level at or above the listing floor, to review in the headline and the mitochondrial card, instead of leaving it as information.

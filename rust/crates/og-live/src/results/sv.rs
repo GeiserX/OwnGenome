@@ -944,8 +944,10 @@ mod tests {
 
     #[test]
     fn a_known_deletion_of_the_sample_raises_review_above_the_list_floor() {
-        // A catalog deletion with a clean Haplocheck is the sample's own: it
-        // gets the same review as one of unresolved origin, from the floor up.
+        // A catalog deletion with a clean Haplocheck gets the same review as
+        // one of unresolved origin, from the floor up. The headline names a
+        // candidate near the catalog entry and an estimated level: the match
+        // allows 50 bp, and a clean Haplocheck does not prove the origin.
         let deletion = |level: &str| {
             mito_review_card(&format!(
                 r#""deletions":{{"total":1,"list_floor_pct":1.0,"listed":[{{
@@ -957,8 +959,10 @@ mod tests {
         let (shown, (headline, tone)) = deletion("5.0");
         assert_eq!((shown.attention, tone), (true, "attention"));
         assert!(
-            headline.contains("m.8470_13446del at 5% of copies")
-                && headline.contains("clinical confirmation"),
+            headline.contains("candidate has breakpoints near m.8470_13446del")
+                && headline.contains("an estimated 5% of copies in the sequenced sample")
+                && headline.contains("clinical confirmation")
+                && !headline.contains("matches"),
             "{headline}"
         );
         // Below the floor a known deletion can be the build-up of ageing tissue.

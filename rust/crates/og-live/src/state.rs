@@ -497,9 +497,10 @@ fn line_of(key: &str, sm: &Summary) -> Result<Option<(Option<String>, bool)>, Ma
                     .and_then(|k| get_str(k, "hgvs"))
                     .filter(|h| !h.is_empty() && *h != ".")
                     .unwrap_or("a known pathogenic deletion");
-                let level = num(get(row, "level_pct")).map_or_else(|| ".".to_owned(), |l| format!("{l}"));
+                let level =
+                    num(get(row, "level_pct")).map_or_else(|| ".".to_owned(), |l| format!("{l}"));
                 Some(format!(
-                    "A large mtDNA deletion matches {name} at {level}% of copies; it needs review and clinical confirmation."
+                    "A large mtDNA deletion candidate has breakpoints near {name}, at an estimated {level}% of copies in the sequenced sample; it needs review and clinical confirmation."
                 ))
             } else if filter_review {
                 Some("ClinVar P/LP observations need review because their allele filters are unresolved.".into())
