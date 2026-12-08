@@ -178,6 +178,11 @@ fn pcdh19_lines(who: &str, sex: Option<&str>, f: &[&Finding]) -> (String, String
     )
 }
 
+/// The premutation carrier's own adult-onset risks, beside what passes to
+/// the children.
+const PREMUTATION_CARRIER: &str = "A premutation carrier has an adult-onset risk of fragile X-associated \
+tremor/ataxia syndrome (FXTAS), and a woman also of FXPOI; a genetic counsellor can explain it.";
+
 fn fmr1_lines(who: &str, sex: Option<&str>, f: &[&Finding]) -> (String, String) {
     let (risk, why) = match (sex, f) {
         (Some("female"), [r]) if r.fmr1_repeat == Some(2) && r.modelable_gt && r.copies > 0 => {
@@ -189,6 +194,8 @@ fn fmr1_lines(who: &str, sex: Option<&str>, f: &[&Finding]) -> (String, String) 
             let mut why = format!("{transmission} if the estimate is confirmed.");
             if r.fmr1_premutations > 0 {
                 why.push_str(" A maternal premutation can expand to a full mutation. The chance depends on repeat length and AGG interruptions.");
+                why.push(' ');
+                why.push_str(PREMUTATION_CARRIER);
             }
             if r.copies > r.fmr1_premutations {
                 why.push_str(" A maternally inherited full mutation can cause fragile X syndrome.");
@@ -198,10 +205,16 @@ fn fmr1_lines(who: &str, sex: Option<&str>, f: &[&Finding]) -> (String, String) 
         (Some("male"), [r]) if r.fmr1_repeat == Some(1) && r.modelable_gt && r.copies == 1 => (
             format!("{who}: paternal X to daughters, conditional"),
             if r.fmr1_premutations == 1 {
-                "Each daughter inherits the paternal X. Sons inherit the paternal Y. A paternal premutation usually stays in the premutation range."
+                format!(
+                    "Each daughter inherits the paternal X, so every daughter inherits the premutation. Sons inherit \
+                     the paternal Y and do not inherit it. A paternal premutation usually stays in the premutation \
+                     range. A daughter who carries it has a risk of fragile X-associated primary ovarian \
+                     insufficiency (FXPOI), and her own children have a risk of expansion to a full mutation, which \
+                     depends on her repeat size and AGG interruptions. {PREMUTATION_CARRIER}"
+                )
             } else {
-                "Each daughter inherits the paternal X. Sons inherit the paternal Y. A paternal full-mutation-range result in blood needs clinical testing before interpreting the transmitted repeat size."
-            }.to_owned(),
+                "Each daughter inherits the paternal X. Sons inherit the paternal Y. A paternal full-mutation-range result in blood needs clinical testing before interpreting the transmitted repeat size.".to_owned()
+            },
         ),
         _ => (
             format!("{who}: transmission unresolved"),
