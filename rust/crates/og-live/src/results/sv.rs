@@ -77,15 +77,24 @@ fn benign_motif(locus: &Value) -> bool {
     string(motif_of(locus), "verdict") == "benign_motif"
 }
 
-/// A motif-dependent locus other than RFC1 whose motif count did not find the
-/// pathogenic motif and did not rule it out. Its size alone does not make an
-/// act result.
+/// The loci whose disease allele is a changed or inserted motif, not a size:
+/// STRchive's loci with pathogenic motifs (RFC1, the FAME loci, SCA31 and
+/// SCA37), which rust/crates/og-setup/tests/strchive_catalog.rs pins in the
+/// catalog. A summary has a locus's motif count only when step 9b counted
+/// it, so a saved summary can flag one of them with no `motif` key.
+const MOTIF_LOCI: [&str; 10] = [
+    "RFC1", "SAMD12", "STARD7", "YEATS2", "MARCHF6", "RAPGEF2", "TNRC6A", "RAI1", "BEAN1", "DAB1",
+];
+
+/// A motif-dependent locus other than RFC1 whose motif count did not find
+/// the pathogenic motif: an uncertain, unresolved or unchecked count, an
+/// unknown verdict, or none at all. Its size alone does not make an act
+/// result (a benign motif clears the flag before this).
 fn unresolved_motif(locus: &Value) -> bool {
-    string(locus, "locus") != "RFC1"
-        && matches!(
-            string(val(locus, "motif"), "verdict"),
-            "uncertain_motif" | "not_resolved" | "not_checked"
-        )
+    let name = string(locus, "locus");
+    name != "RFC1"
+        && (MOTIF_LOCI.contains(&name) || truthy(val(locus, "motif")))
+        && string(val(locus, "motif"), "verdict") != "pathogenic_motif"
 }
 
 /// Count independently supported expansion-sized alleles. An estimated lower
@@ -715,10 +724,14 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                     ),
                 }
             };
-            let said = if motif_open {
+            let said = if !motif_open {
+                said
+            } else if truthy(motif_of(l)) {
                 format!("{said} {}", motif_text(&name, motif_of(l))?)
             } else {
-                said
+                format!(
+                    "{said} {name} motif count: not in this summary. The disease allele at {name} is a changed motif, not a size, and no motif count was saved beside the size (step 9b counts it with the sample's BAM), so the size flag alone does not show it."
+                )
             };
             Ok(Some(
                 Finding::new(
@@ -1359,9 +1372,15 @@ mod tests {
         assert!(findings_of(&benign).is_empty());
         let shown = card("expansions", &benign).unwrap();
         assert!(!shown.attention);
-        assert!(format!("{:?}", shown.table).contains("Motif evidence does not support the SAMD12 size flag"));
         assert!(
-            shown.lines.iter().any(|l| l == "SAMD12 motif count: benign_motif: motif note benign_motif"),
+            format!("{:?}", shown.table)
+                .contains("Motif evidence does not support the SAMD12 size flag")
+        );
+        assert!(
+            shown
+                .lines
+                .iter()
+                .any(|l| l == "SAMD12 motif count: benign_motif: motif note benign_motif"),
             "{:?}",
             shown.lines
         );
@@ -1370,13 +1389,53 @@ mod tests {
             assert_eq!(found.len(), 1, "{verdict}");
             assert!(matches!(found[0].level, Level::Review), "{verdict}");
             assert!(
-                found[0].text.contains(&format!("SAMD12 motif count: {verdict}: motif note {verdict}")),
+                found[0].text.contains(&format!(
+                    "SAMD12 motif count: {verdict}: motif note {verdict}"
+                )),
                 "{}",
                 found[0].text
             );
         }
         let found = findings_of(&samd12("pathogenic_motif"));
         assert_eq!(found.len(), 1);
+        assert!(matches!(found[0].level, Level::Act));
+        // An unknown verdict is not the pathogenic motif either.
+        let found = findings_of(&samd12("some_new_verdict"));
+        assert!(
+            matches!(found[0].level, Level::Review),
+            "{:?}",
+            found[0].level
+        );
+    }
+
+    /// A saved summary can flag a motif-dependent locus with no motif count
+    /// (the collector writes the key only beside a step 9b row): the size
+    /// alone stays a result to review, and says why.
+    #[test]
+    fn a_motif_dependent_locus_without_a_motif_count_is_review() {
+        let flagged = |locus: &str| {
+            parse(&format!(
+                r#""expansions": {{"state": "ok", "data": {{"records": 1, "stranger": true,
+                    "loci": [{{"locus": "{locus}", "repeat_count": "9/700", "status": "full_mutation",
+                    "normal_max": "100", "pathologic_min": "440", "ci": "9-9/700-700",
+                    "sizing": "sized", "allele_sizing": "sized/sized", "zone": ""}}],
+                    "unsized": [], "intermediate": []}}}}"#
+            ))
+        };
+        for locus in ["SAMD12", "BEAN1", "DAB1"] {
+            let found = findings_of(&flagged(locus));
+            assert_eq!(found.len(), 1, "{locus}");
+            assert!(matches!(found[0].level, Level::Review), "{locus}");
+            assert!(
+                found[0]
+                    .text
+                    .contains(&format!("{locus} motif count: not in this summary")),
+                "{}",
+                found[0].text
+            );
+        }
+        // Control: a size locus with no motif keeps Stranger's full mutation.
+        let found = findings_of(&flagged("HTT"));
         assert!(matches!(found[0].level, Level::Act));
     }
 
