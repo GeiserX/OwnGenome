@@ -38,7 +38,7 @@ for var in "$@"; do
     runs=$((runs + 1))
     want=$([ "$plat" = linux/amd64 ] && echo x86_64 || echo aarch64)
     # og version must also exit 0: a task that calls it fails otherwise.
-    if [ "$rc" -eq 0 ] && [[ "$out" == "${want} og rust tree "*" (${want}-unknown-linux-musl)" ]]; then r=ok; else r=FAIL; fail=1; out="${out} (exit ${rc})"; fi
+    if [ "$rc" -eq 0 ] && [[ "$out" == "${want} og "*" (rust tree "*", ${want}-unknown-linux-musl)" ]]; then r=ok; else r=FAIL; fail=1; out="${out} (exit ${rc})"; fi
     printf '%-18s %-12s %-8s %s\n' "$var" "$plat" "$r" "$out"
   done
 done

@@ -37,9 +37,17 @@ const HELP: &str =
   --refresh-clinvar       with --rerun: setup.sh --refresh clinvar first
   --affected KEYS         print the steps a change of these manifest keys redoes
   --launch-dir DIR        print the last nextflow run of this launch directory with -resume
+  --steps FILE            the checkout's assets/steps.tsv (default: found above og or the
+                          working directory; run the checkout's bin/og, or cd into it)
 
 docs/recheck.md has the classes, the files it writes and how to schedule it.
 ";
+
+/// What `og recheck` says when it finds no OwnGenome checkout: it reads
+/// the checkout's step list, pins and run-all.sh.
+pub const NO_CHECKOUT: &str = "ERROR: og recheck reads the OwnGenome checkout (its assets/steps.tsv \
+     and scripts), and finds none above og or the working directory: run the checkout's bin/og, or \
+     cd into the checkout first. --steps names the step list for --affected alone.";
 
 fn usage_error(err: &mut dyn Write, msg: &str) -> u8 {
     let _ = write!(err, "{USAGE}");
@@ -86,15 +94,21 @@ pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         let _ = write!(out, "{USAGE}\n{HELP}");
         return 0;
     }
+    // A sample check needs --sample and GENOME_DIR whatever else is
+    // missing: say so first, not that a file of the checkout is missing.
+    let genome = one("genome-dir")
+        .map(str::to_owned)
+        .or_else(|| std::env::var("GENOME_DIR").ok().filter(|g| !g.is_empty()));
+    let sample_check = one("affected").is_none() && one("launch-dir").is_none();
+    if sample_check && (one("sample").is_none_or(str::is_empty) || genome.is_none()) {
+        return usage_error(err, "give --sample and --genome-dir (or GENOME_DIR)");
+    }
     let root = og_fresh::checkout_root();
     let steps_path = match (one("steps"), &root) {
         (Some(s), _) => PathBuf::from(s),
         (None, Some(r)) => r.join("assets/steps.tsv"),
         (None, None) => {
-            let _ = writeln!(
-                err,
-                "ERROR: cannot find assets/steps.tsv above og or the working directory; pass --steps"
-            );
+            let _ = writeln!(err, "{NO_CHECKOUT}");
             return 2;
         }
     };
@@ -122,9 +136,6 @@ pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         let _ = writeln!(out, "{cmd}");
         return 0;
     }
-    let genome = one("genome-dir")
-        .map(str::to_owned)
-        .or_else(|| std::env::var("GENOME_DIR").ok().filter(|g| !g.is_empty()));
     let (Some(sample), Some(genome)) = (one("sample").filter(|s| !s.is_empty()), genome) else {
         return usage_error(err, "give --sample and --genome-dir (or GENOME_DIR)");
     };
@@ -132,10 +143,7 @@ pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         return usage_error(err, "--refresh-clinvar goes with --rerun");
     }
     let Some(root) = root else {
-        let _ = writeln!(
-            err,
-            "ERROR: cannot find the OwnGenome checkout above og or the working directory"
-        );
+        let _ = writeln!(err, "{NO_CHECKOUT}");
         return 2;
     };
     let genome = PathBuf::from(genome);
