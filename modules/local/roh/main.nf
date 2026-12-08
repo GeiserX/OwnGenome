@@ -73,20 +73,36 @@ process ROH {
     else
         ROH_FLAGS=(--AF-dflt 0.4)
     fi
+    # >>> roh mode
+    # bcftools roh in PL mode skips a marker without PL, with no count: called
+    # PASS records without PL run the whole file in -G30 mode, as
+    # scripts/11-roh-analysis.sh does, and the table names the mode.
     if [ "\${HAS_PL}" -eq 0 ]; then
         ROH_FLAGS+=(-G30)
+        MODE_LINE="# mode: GT-only (no FORMAT/PL in the header)"
+    else
+        NO_PL=\$(bcftools view -H -f PASS,. -i 'GT!="mis" && FMT/PL="."' ${vcf} | wc -l | tr -d ' ')
+        if [ "\${NO_PL:-0}" -gt 0 ]; then
+            ROH_FLAGS+=(-G30)
+            MODE_LINE="# mode: GT-only (\${NO_PL} markers without PL)"
+        else
+            MODE_LINE="# mode: PL"
+        fi
     fi
+    # <<< roh mode
 
     # Only PASS calls (and records with no filter, as chip VCFs have), as in
     # scripts/11-roh-analysis.sh. pipefail: a failed view must fail the task.
     bcftools view -f PASS,. -Ou ${vcf} \\
         | bcftools roh "\${ROH_FLAGS[@]}" -o ${meta.id}_roh.txt -
     # The table names the frequencies it was found with, when they came from
-    # the panel, as the bash step writes it.
-    if [ -n "\${AF_LINE}" ]; then
-        { printf '%s\\n' "\${AF_LINE}"; cat ${meta.id}_roh.txt; } > ${meta.id}_roh.txt.tmp
-        mv -f ${meta.id}_roh.txt.tmp ${meta.id}_roh.txt
-    fi
+    # the panel, then the mode it ran in, as the bash step writes it.
+    {
+        if [ -n "\${AF_LINE}" ]; then printf '%s\\n' "\${AF_LINE}"; fi
+        printf '%s\\n' "\${MODE_LINE}"
+        cat ${meta.id}_roh.txt
+    } > ${meta.id}_roh.txt.tmp
+    mv -f ${meta.id}_roh.txt.tmp ${meta.id}_roh.txt
 
     # Summary: autosomal segments with 5 Mb or more outside GRCh38's
     # centromere and heterochromatin bands (MASKED_BANDS in og's step 11

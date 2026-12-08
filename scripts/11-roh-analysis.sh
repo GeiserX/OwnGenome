@@ -95,10 +95,27 @@ else
   echo "  No allele-frequency panel at ${PANEL} (scripts/setup.sh installs it): every site gets AF 0.4"
 fi
 echo "  Allele frequencies: ${AF_DESC}"
+# >>> roh mode
+# bcftools roh in PL mode skips a marker without PL, with no count. A VCF that
+# declares FORMAT/PL can still hold called PASS records without it, so they
+# are counted first: any one runs the whole file in -G30 genotype-only mode.
+# The table names the mode it ran in. The Nextflow ROH module does the same.
 if [ "${HAS_PL}" -eq 0 ]; then
   echo "  No FORMAT/PL tag detected (chip data) — using -G30 genotype-only mode"
   ROH_FLAGS+=(-G30)
+  MODE_LINE="# mode: GT-only (no FORMAT/PL in the header)"
+else
+  NO_PL=$(run_in --cpus 1 --memory 1g -v "${GENOME_DIR}/${SAMPLE}/vcf:/data" "${BCFTOOLS_IMAGE}" \
+    bash -euo pipefail -c "bcftools view -H -f PASS,. -i 'GT!=\"mis\" && FMT/PL=\".\"' /data/${SAMPLE}.vcf.gz | wc -l" | tr -d ' ')
+  if [ "${NO_PL:-0}" -gt 0 ]; then
+    echo "  ${NO_PL} called PASS records have no FORMAT/PL — using -G30 genotype-only mode for the whole file"
+    ROH_FLAGS+=(-G30)
+    MODE_LINE="# mode: GT-only (${NO_PL} markers without PL)"
+  else
+    MODE_LINE="# mode: PL"
+  fi
 fi
+# <<< roh mode
 
 # Only PASS calls (and records with no filter, as chip VCFs have): DeepVariant's
 # RefCall and other filtered records are not genotypes to count on. The same
@@ -112,11 +129,14 @@ run_in \
 if "$ROH_LOCKED"; then exec 9<&-; fi
 rm -f "$GROUP_AF" "${GROUP_AF}.tbi"
 # The table names the frequencies it was found with, when they came from the
-# panel (bcftools roh's own header gives its command line).
-if [ -n "$AF_LINE" ]; then
-  { printf '%s\n' "$AF_LINE"; cat "$OUTPUT"; } > "${OUTPUT}.tmp"
-  mv -f "${OUTPUT}.tmp" "$OUTPUT"
-fi
+# panel, then the mode it ran in (bcftools roh's own header gives its
+# command line).
+{
+  if [ -n "$AF_LINE" ]; then printf '%s\n' "$AF_LINE"; fi
+  printf '%s\n' "$MODE_LINE"
+  cat "$OUTPUT"
+} > "${OUTPUT}.tmp"
+mv -f "${OUTPUT}.tmp" "$OUTPUT"
 
 # Summary: autosomal segments with 5 Mb or more outside GRCh38's centromere
 # and heterochromatin bands (the acen, gvar and stalk rows of UCSC's
