@@ -14732,7 +14732,7 @@
     ],
     "risk_alleles": 1,
     "flag": "high",
-    "flag_text": "Associated with higher Lp(a) in studies: 1 G copy at rs10455872 and a low total KIV-2 repeat count. A blood test measures your Lp(a) level."
+    "flag_text": "Associated with higher Lp(a) in studies: 1 G copy at rs10455872 and a low total KIV-2 repeat count. The rs10455872 association comes from studies of people of European descent, and its size may differ in other populations. A blood test measures your Lp(a) level."
    }
   },
   "vntyper": {
