@@ -160,7 +160,10 @@ fastq 9 ACGT | gzip -c > "${SRC}/mid-9.gz"
 cat "${SRC}/head.gz" "${SRC}/mid-3.gz" "${SRC}/tail.gz" > "${SRC}/s1_R1.fastq.gz"
 rm -f "${RAW}/s1_R1.fastq.gz"
 ln -s "${SRC}/s1_R1.fastq.gz" "${RAW}/s1_R1.fastq.gz"
-run_expect 0 trim-link "${SCRIPTS}/01b-fastp-qc.sh" s1
+# R1 is not the pair of R2 here (step 01b would stop on the record counts,
+# tests/fake-docker/fastp-unequal-mates.sh): only the stamp is tested, so
+# READ_COUNT_CHECK=warn lets the trimming go on.
+run_expect 0 trim-link env READ_COUNT_CHECK=warn "${SCRIPTS}/01b-fastp-qc.sh" s1
 run_expect 0 trim-link-same "${SCRIPTS}/01b-fastp-qc.sh" s1
 output_has trim-link-same 'Trimmed FASTQs of these raw reads already exist'
 cat "${SRC}/head.gz" "${SRC}/mid-9.gz" "${SRC}/tail.gz" > "${SRC}/s1_R1.fastq.gz"
@@ -170,7 +173,7 @@ output_has align-link-target 'changed since step 01b trimmed them'
 if aligned; then fail "step 02 aligned the old trimmed pair after the symlinked raw R1 was replaced"; fi
 
 # --- an unreadable raw FASTQ fails the stamp ------------------------------------------
-run_expect 0 trim-link-new "${SCRIPTS}/01b-fastp-qc.sh" s1
+run_expect 0 trim-link-new env READ_COUNT_CHECK=warn "${SCRIPTS}/01b-fastp-qc.sh" s1
 chmod 000 "${RAW}/s1_R2.fastq.gz"
 if [ -r "${RAW}/s1_R2.fastq.gz" ]; then
   echo "skip: running as root, chmod 000 leaves the file readable"

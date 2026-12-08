@@ -9,6 +9,8 @@
 #
 # Skip with: SKIP_TRIM=true
 # The alignment step (02-alignment.sh) auto-detects trimmed FASTQs.
+# R1 and R2 must hold the same number of records, or the step stops and keeps
+# no trimmed pair (READ_COUNT_CHECK=warn goes on with a warning).
 set -euo pipefail
 
 SAMPLE=${1:?Usage: $0 <sample_name>}
@@ -61,7 +63,18 @@ if [ -s "${OUTPUT_DIR}/${SAMPLE}_R1.fastq.gz" ] && [ -s "${OUTPUT_DIR}/${SAMPLE}
   fi
 fi
 
+read_count_mode > /dev/null || exit 1
+
 PART_DIR="${OUTPUT_DIR}.part"
+COUNT_PIDS=()
+# A read counter still running is stopped when the step exits, and a trimmed
+# pair that was not kept goes (after the rename PART_DIR no longer exists).
+cleanup() {
+  local p
+  for p in ${COUNT_PIDS[@]+"${COUNT_PIDS[@]}"}; do kill "$p" 2>/dev/null || true; done
+  rm -rf "$PART_DIR"
+}
+trap cleanup EXIT
 rm -rf "$PART_DIR"
 mkdir -p "$PART_DIR"
 # The stamp is taken before fastp reads the files: a file replaced while fastp
@@ -78,6 +91,14 @@ input_stamp "$R1" "$R2" > "${PART_DIR}/${STAMP##*/}"
 #   -g / --trim_poly_g       Enable polyG tail trimming (NovaSeq/NextSeq two-color chemistry)
 #   -R                       Report title (used by MultiQC for sample naming)
 #   -w                       Worker threads (default 3, max 16 effective for I/O-bound work)
+# The records of the raw R1 and R2, counted on the host while fastp reads the
+# same files: fastp stops at the end of the shorter file with only a warning
+# and writes two trimmed files of the same length, so a cut R1 or R2 would
+# lose reads that the alignment read count of step 02 cannot see.
+gzip -cdf "$R1" | awk "$FASTQ_RECORDS_AWK" > "${PART_DIR}/.R1.count" &
+COUNT_PIDS+=("$!")
+gzip -cdf "$R2" | awk "$FASTQ_RECORDS_AWK" > "${PART_DIR}/.R2.count" &
+COUNT_PIDS+=("$!")
 echo "Running fastp (adapter trimming + quality filtering)..."
 run_in --cpus "${THREADS}" --memory 4g \
   "${FASTP_IMAGE}" \
@@ -97,6 +118,23 @@ run_in --cpus "${THREADS}" --memory 4g \
     -j "/genome/${SAMPLE}/fastq_trimmed.part/${SAMPLE}_fastp.json" \
     -h "/genome/${SAMPLE}/fastq_trimmed.part/${SAMPLE}_fastp.html" \
     -w "${THREADS}"
+
+for p in "${COUNT_PIDS[@]}"; do
+  wait "$p" || { echo "ERROR: could not count the records of ${R1} and ${R2} (see the message above)" >&2; exit 1; }
+done
+COUNT_PIDS=()
+N1=$(cat "${PART_DIR}/.R1.count")
+N2=$(cat "${PART_DIR}/.R2.count")
+rm -f "${PART_DIR}/.R1.count" "${PART_DIR}/.R2.count"
+rc=0
+mate_count_check "$N1" "$N2" "fastq/${SAMPLE}_R1.fastq.gz" "fastq/${SAMPLE}_R2.fastq.gz" || rc=$?
+case "$rc" in
+  0) echo "Raw pair: R1 and R2 hold ${N1} records each." ;;
+  3) ;;
+  *) echo "ERROR: the trimmed pair was not kept." >&2
+     [ ! -d "$OUTPUT_DIR" ] || echo "  The earlier ${OUTPUT_DIR}/ is left as it was." >&2
+     exit 1 ;;
+esac
 
 rm -rf "$OUTPUT_DIR"
 mv "$PART_DIR" "$OUTPUT_DIR"
