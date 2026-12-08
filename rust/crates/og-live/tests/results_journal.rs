@@ -494,7 +494,7 @@ fn lead_distinguishes_a_completed_screen_from_a_screen_with_no_result() {
         (
             CLINVAR_EMPTY,
             true,
-            "No finding in what these steps assessed needs a doctor; sections 8 and 9 say what they do not see.",
+            "No finding in what these steps assessed is marked to act on; sections 8 and 9 say what they do not see.",
         ),
         (
             NO_SCREENS,

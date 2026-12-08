@@ -1498,6 +1498,58 @@ mod tests {
     /// even unasked, the disease it is listed for, and that this is no
     /// diagnosis. The list's name and the ClinVar class stay in the
     /// evidence rows.
+    /// The same BRCA1 P/LP call from CPSR, alone and beside the
+    /// secondary-findings card. Alone, the row gives no condition for its
+    /// class and no fit of the genotype to it: it is worth a look, and the
+    /// lead still says it asks a clinician, never that nothing needs one.
+    /// With the card, which reads ClinVar's condition for the allele (the
+    /// disease the list gives BRCA1) and a heterozygous call for a dominant
+    /// condition, the allele is a finding for a doctor.
+    #[test]
+    fn a_brca1_call_supported_by_its_condition_and_genotype_keeps_its_priority() {
+        let cpsr = r#""cpsr": {"state": "ok", "data": {"plp": [{"gene": "BRCA1",
+            "variant": "chr17:43045712 G>A", "final": "Pathogenic", "authority": "ClinVar",
+            "clinvar": "Pathogenic", "cpsr": "Pathogenic", "genotype": "heterozygous",
+            "inheritance": "AD"}]}}"#;
+        let lead = |summary: &Summary, found: &[Finding]| -> String {
+            crate::headlines::lead(summary, found)
+                .iter()
+                .map(|p| p.text.as_str())
+                .collect()
+        };
+        let alone = parse(cpsr);
+        let mut found = Vec::new();
+        clinical_findings(&alone, &mut found);
+        let row = found
+            .iter()
+            .find(|f| f.title == "CPSR P/LP variant (BRCA1)")
+            .expect("the CPSR row");
+        assert_eq!(row.level, Level::Review);
+        assert!(
+            found.iter().all(|f| f.level != Level::Act),
+            "{:?}",
+            found.iter().map(|f| &f.title).collect::<Vec<_>>()
+        );
+        let said = lead(&alone, &found);
+        assert!(
+            said.contains(
+                "is marked to act on, but one result worth a look asks a clinician to confirm or follow up"
+            ),
+            "{said}"
+        );
+        assert!(!said.contains("needs a doctor"), "{said}");
+        let both = parse(&format!("{BRCA1}, {cpsr}"));
+        let mut found = Vec::new();
+        clinical_findings(&both, &mut found);
+        let sf = found
+            .iter()
+            .find(|f| f.title == "Secondary finding in BRCA1")
+            .expect("the SF finding");
+        assert_eq!(sf.level, Level::Act);
+        let said = lead(&both, &found);
+        assert!(said.contains("one finding should go to a doctor"), "{said}");
+    }
+
     #[test]
     fn the_sf_finding_says_why_in_plain_words() {
         let mut found = Vec::new();
