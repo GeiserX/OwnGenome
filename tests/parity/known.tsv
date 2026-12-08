@@ -793,3 +793,57 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# Intentional ROH expectations: a partial run withholds the genome-wide ROH estimate.
+report-render	c-full	c-full.txt	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	all	all.txt	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	all-history	all-history.txt	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	a-full	a-full.html	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	a-full	a-full.txt	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	a-stale	a-stale.html	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	a-stale	a-stale.txt	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	a-failed	a-failed.html	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	a-failed	a-failed.txt	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	a-unreadable	a-unreadable.html	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	a-unreadable	a-unreadable.txt	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	a-missing	a-missing.html	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	a-missing	a-missing.txt	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	a-partial	a-partial.html	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	a-partial	a-partial.txt	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	a-escape	a-escape.html	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	a-escape	a-escape.txt	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	a-painting	a-painting.html	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	a-painting	a-painting.txt	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	a-no-painting	a-no-painting.html	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	a-no-painting	a-no-painting.txt	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	a-prs-raw	a-prs-raw.html	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	a-prs-raw	a-prs-raw.txt	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	a-prs-sex	a-prs-sex.html	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	a-prs-sex	a-prs-sex.txt	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	a-y-calls	a-y-calls.html	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	a-y-calls	a-y-calls.txt	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	a-since	a-since.html	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	a-since	a-since.txt	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	a-numbers	a-numbers.txt	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	s-sexloss-detected	s-sexloss-detected.html	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	s-sexloss-detected	s-sexloss-detected.txt	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	s-sexloss-chrx	s-sexloss-chrx.html	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	s-sexloss-chrx	s-sexloss-chrx.txt	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	s-sexloss-odd	s-sexloss-odd.html	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	s-sexloss-odd	s-sexloss-odd.txt	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.html	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.txt	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.html	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.txt	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	s-sexloss-failed	s-sexloss-failed.html	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	s-sexloss-failed	s-sexloss-failed.txt	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	s-consumer-reasons	s-consumer-reasons.html	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	s-consumer-reasons	s-consumer-reasons.txt	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	s-consumer-stale	s-consumer-stale.html	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	s-consumer-stale	s-consumer-stale.txt	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	s-sv-stale	s-sv-stale.html	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	s-sv-stale	s-sv-stale.txt	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	s-sv-mixed	s-sv-mixed.html	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+report-render	s-sv-mixed	s-sv-mixed.txt	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+summary-collect	all	all.json	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
+summary-collect	all-history	all-history.json	On a partial run the ROH section gives no genome-wide estimate: no relationship band or UPD flag, and its scope is marked partial.
