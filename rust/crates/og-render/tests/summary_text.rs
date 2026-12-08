@@ -1835,6 +1835,30 @@ fn rendering_an_opted_out_report_requires_a_filtered_summary_and_marks_the_outpu
     }
 }
 
+#[test]
+fn the_fcgr3_total_does_not_claim_the_fcgr3b_association() {
+    let d = Sample::new("report-fcgr3", "S");
+    d.put(
+        "paralogs/S_fcgr3_copy_number.tsv",
+        format!("{SMN_HEADER}chr1\t161540266\t161555737\tFCGR3A\tPASS\t3\t40\t.\t.\t.\t*\n"),
+    );
+    with_reports(&d, |txt, _| {
+        let line = txt
+            .lines()
+            .find(|l| l.contains("FCGR3A, FCGR3B (agCN)"))
+            .unwrap_or_else(|| panic!("no FCGR3 line:\n{txt}"));
+        assert!(
+            line.contains("both genes vary in copy number, and this total cannot say which one gained or lost a copy"),
+            "{line}"
+        );
+        assert!(line.contains("which this total cannot show"), "{line}");
+        assert!(
+            !line.contains("FCGR3B copy number varies, and low FCGR3B"),
+            "{line}"
+        );
+    });
+}
+
 /// Collect with the marker set to `collected_under`, change the folder with
 /// `then`, and render the saved summary for its sample folder.
 fn render_saved_after(collected_under: &str, then: impl FnOnce(&Sample)) -> (u8, String) {
