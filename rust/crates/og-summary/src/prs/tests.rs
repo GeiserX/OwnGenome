@@ -541,6 +541,18 @@ fn a_variant_only_input_keeps_its_sum_and_loses_its_percentile() {
 }
 
 #[test]
+fn an_imputed_vcf_with_ds_dosages_is_an_input_kind() {
+    // Step 25 and the PRS module name an imputed VCF scored from FORMAT/DS
+    // "vcf (DS dosages)"; og prs table takes it and writes it as the input.
+    let d = Dir::new("prs-ds");
+    let gts = ["0/0", "0/0", "0/1", "0/0", "1/1", "0/0", "./.", "0/0"];
+    let (code, _, rows) = with_target(&d, "vcf (DS dosages)", Some(&gts));
+    assert_eq!(code, 0);
+    assert_eq!(cell(&rows, 1, "Input"), "vcf (DS dosages)");
+    assert_eq!(cell(&rows, 1, "Percentile"), "94.4");
+}
+
+#[test]
 fn a_chip_shaped_input_keeps_its_percentile() {
     // scripts/chip-to-vcf.sh writes every probe: most are 0/0.
     let d = Dir::new("prs-chip");
