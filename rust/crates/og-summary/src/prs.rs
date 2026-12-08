@@ -213,25 +213,26 @@ impl Genotypes {
     }
 }
 
-/// The loci of the scores whose guard must hold even in a scores folder
-/// og prs format wrote before [`REQUIRED_FILE`] existed: PGS000334's two
-/// APOE sites, as `assets/pgs_scores.tsv` lists them.
+/// The loci of the scores whose guard must hold whatever the scores folder
+/// holds (one og prs format wrote before [`REQUIRED_FILE`] existed, or one
+/// whose file lists other scores only): PGS000334's two APOE sites, as
+/// `assets/pgs_scores.tsv` lists them.
 pub const BUILT_IN_REQUIRED: [(&str, &str); 1] =
     [("PGS000334", "rs429358@19:44908684;rs7412@19:44908822")];
 
-/// The loci each score cannot do without, from og prs format's
-/// [`REQUIRED_FILE`]; [`BUILT_IN_REQUIRED`] when the file is not there.
+/// The loci each score cannot do without: [`BUILT_IN_REQUIRED`], with the
+/// loci of og prs format's [`REQUIRED_FILE`] added when the file is there.
 fn required(scores: &str) -> Result<BTreeMap<String, Vec<Locus>>, String> {
     let p = join(scores, REQUIRED_FILE);
     let mut out: BTreeMap<String, Vec<Locus>> = BTreeMap::new();
+    for (pid, loci) in BUILT_IN_REQUIRED {
+        let loci = loci
+            .split(';')
+            .map(|e| og_steps::prs::locus(e).ok_or_else(|| format!("built-in locus '{e}'")))
+            .collect::<Result<Vec<Locus>, String>>()?;
+        out.insert(pid.to_owned(), loci);
+    }
     if !is_file(&p) {
-        for (pid, loci) in BUILT_IN_REQUIRED {
-            let loci = loci
-                .split(';')
-                .map(|e| og_steps::prs::locus(e).ok_or_else(|| format!("built-in locus '{e}'")))
-                .collect::<Result<Vec<Locus>, String>>()?;
-            out.insert(pid.to_owned(), loci);
-        }
         return Ok(out);
     }
     each_row(&p, '\t', |r| {
@@ -243,7 +244,10 @@ fn required(scores: &str) -> Result<BTreeMap<String, Vec<Locus>>, String> {
         );
         let l = og_steps::prs::locus(&e)
             .ok_or_else(|| format!("{REQUIRED_FILE}: '{e}' is not a locus"))?;
-        out.entry(get(&r, "pgs_id").to_owned()).or_default().push(l);
+        let loci = out.entry(get(&r, "pgs_id").to_owned()).or_default();
+        if !loci.contains(&l) {
+            loci.push(l);
+        }
         Ok(())
     })?;
     Ok(out)

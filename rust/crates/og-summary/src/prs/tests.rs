@@ -1228,11 +1228,12 @@ fn an_unreadable_match_log_withholds_only_the_percentile_that_needs_it() {
 }
 
 /// A scores folder og prs format wrote before it wrote score_required.tsv:
-/// PGS000334 keeps its APOE guard from the built-in list; a folder whose
-/// score_required.tsv names other scores only does not get it.
+/// PGS000334 keeps its APOE guard from the built-in list, and so does a
+/// folder whose score_required.tsv names other scores only. Loci the file
+/// adds for PGS000334 are required beside the two APOE sites.
 #[test]
 fn a_scores_folder_without_the_required_list_keeps_the_apoe_guard() {
-    let run_334 = |d: &Dir, sidecar: bool| {
+    let run_334 = |d: &Dir, sidecar: Option<&str>| {
         formatted(
             d,
             "pgs",
@@ -1243,10 +1244,10 @@ fn a_scores_folder_without_the_required_list_keeps_the_apoe_guard() {
             "",
             "",
         );
-        if sidecar {
+        if let Some(row) = sidecar {
             d.put(
                 "pgs/score_required.tsv",
-                "pgs_id\tlocus\tchrom\tpos\nPGS000001\trsA\t1\t2\n",
+                format!("pgs_id\tlocus\tchrom\tpos\n{row}\n"),
             );
         }
         d.put(
@@ -1282,16 +1283,27 @@ fn a_scores_folder_without_the_required_list_keeps_the_apoe_guard() {
         assert_eq!((code, stderr.as_str()), (0, ""));
         rows
     };
-    let d = Dir::new("prs-required-built-in");
-    let rows = run_334(&d, false);
-    assert_eq!(cell(&rows, 1, "Percentile"), "NA", "{rows:?}");
-    assert!(
-        cell(&rows, 1, NOTE_COLUMN).starts_with(&format!("{WITHHELD_LOCI} rs429358, rs7412;")),
-        "{rows:?}"
-    );
-    let d = Dir::new("prs-required-built-in-control");
-    let rows = run_334(&d, true);
-    assert_eq!(cell(&rows, 1, "Percentile"), "94.4", "{rows:?}");
+    for (tag, sidecar, missing) in [
+        ("prs-required-built-in", None, "rs429358, rs7412;"),
+        (
+            "prs-required-built-in-other",
+            Some("PGS000001\trsA\t1\t2"),
+            "rs429358, rs7412;",
+        ),
+        (
+            "prs-required-built-in-merged",
+            Some("PGS000334\trsX\t2\t5\nPGS000334\trs7412\t19\t44908822"),
+            "rs429358, rs7412, rsX;",
+        ),
+    ] {
+        let d = Dir::new(tag);
+        let rows = run_334(&d, sidecar);
+        assert_eq!(cell(&rows, 1, "Percentile"), "NA", "{tag}: {rows:?}");
+        assert!(
+            cell(&rows, 1, NOTE_COLUMN).starts_with(&format!("{WITHHELD_LOCI} {missing}")),
+            "{tag}: {rows:?}"
+        );
+    }
 }
 
 /// The built-in list matches assets/pgs_scores.tsv's `required` column.
