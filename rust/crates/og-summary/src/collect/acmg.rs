@@ -1134,10 +1134,17 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 );
                 f.insert("weak_call".into(), Value::Bool(x.weak));
                 let key = (ch.clone(), *pos, r.clone(), a.clone());
-                let unverified = x.call_evidence().map(|reason| match unverified.get(&key) {
-                    Some(hit) => super::clinvar::richer_reason(reason, hit.clone()),
-                    None => reason,
-                });
+                // A sample filter (FORMAT/FT) that failed step 06's copy of
+                // this allele stays when this copy names none: a record
+                // without FT says nothing of it (VCF 4.5 section 1.6.2), so
+                // the clinical VCF may come from another or earlier run.
+                let unverified = match (x.call_evidence(), unverified.get(&key)) {
+                    (Some(own), Some(hit)) => Some(super::clinvar::richer_reason(own, hit.clone())),
+                    (None, Some(hit)) if hit.starts_with(og_clinvar::SAMPLE_FILTER_FAILED) => {
+                        Some(hit.clone())
+                    }
+                    (own, _) => own,
+                };
                 if let Some(reason) = &unverified {
                     f.insert("call_evidence".into(), Value::Str(reason.clone()));
                 }

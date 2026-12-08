@@ -535,3 +535,30 @@ fn a_high_impact_call_the_sample_filter_failed_is_held_for_review() {
         "{v:?}"
     );
 }
+
+/// Step 06's copy of an allele failed its sample filter (FORMAT/FT), and
+/// step 23's copy of the same allele has a sound GQ and DP but no FT (a
+/// clinical VCF made apart from it, or earlier). The ClinVar row is held,
+/// and the HIGH-impact call keeps the failed filter: it is held too and
+/// counts nothing.
+#[test]
+fn a_failed_sample_filter_on_the_clinvar_copy_holds_a_high_impact_copy_without_one() {
+    let mut failed = hit(BRCA2, "BRCA2");
+    failed[8] = "GT:GQ:DP:AD:FT".into();
+    failed[9] = "0/1:50:30:15,15:LowGQ".into();
+    let v = tier(vec![failed], Some(&[stop(BRCA2, "BRCA2")]));
+    assert!(of(&v, "high_impact", "BRCA2").is_empty(), "{v:?}");
+    assert!(of(&v, "clinvar_hits", "BRCA2").is_empty(), "{v:?}");
+    assert_eq!(int(&v, "high_impact_rare"), Some(0), "{v:?}");
+    let held = of(&v, "not_reported", "BRCA2");
+    assert!(!held.is_empty(), "{v:?}");
+    for row in held {
+        assert!(
+            s(row, "reason").contains("sample filter (FORMAT/FT) failed this genotype (FT LowGQ)"),
+            "{row:?}"
+        );
+    }
+    // With a sound step 06 copy, the same HIGH-impact call counts.
+    let v = tier(vec![hit(BRCA2, "BRCA2")], Some(&[stop(BRCA2, "BRCA2")]));
+    assert_eq!(int(&v, "high_impact_rare"), Some(1), "{v:?}");
+}
