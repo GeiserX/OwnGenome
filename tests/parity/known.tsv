@@ -793,3 +793,24 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+traits	apoe-00	traits-out.tsv	The MC1R R151C, R160W and D294H notes name the melanoma association of a case-control meta-analysis (Raimondi 2008), with no risk figure, and cite it.
+traits	apoe-01	traits-out.tsv	The MC1R R151C, R160W and D294H notes name the melanoma association of a case-control meta-analysis (Raimondi 2008), with no risk figure, and cite it.
+traits	apoe-02	traits-out.tsv	The MC1R R151C, R160W and D294H notes name the melanoma association of a case-control meta-analysis (Raimondi 2008), with no risk figure, and cite it.
+traits	apoe-10	traits-out.tsv	The MC1R R151C, R160W and D294H notes name the melanoma association of a case-control meta-analysis (Raimondi 2008), with no risk figure, and cite it.
+traits	apoe-11	traits-out.tsv	The MC1R R151C, R160W and D294H notes name the melanoma association of a case-control meta-analysis (Raimondi 2008), with no risk figure, and cite it.
+traits	apoe-12	traits-out.tsv	The MC1R R151C, R160W and D294H notes name the melanoma association of a case-control meta-analysis (Raimondi 2008), with no risk figure, and cite it.
+traits	apoe-20	traits-out.tsv	The MC1R R151C, R160W and D294H notes name the melanoma association of a case-control meta-analysis (Raimondi 2008), with no risk figure, and cite it.
+traits	apoe-21	traits-out.tsv	The MC1R R151C, R160W and D294H notes name the melanoma association of a case-control meta-analysis (Raimondi 2008), with no risk figure, and cite it.
+traits	apoe-22	traits-out.tsv	The MC1R R151C, R160W and D294H notes name the melanoma association of a case-control meta-analysis (Raimondi 2008), with no risk figure, and cite it.
+traits	duplicate	traits-out.tsv	The MC1R R151C, R160W and D294H notes name the melanoma association of a case-control meta-analysis (Raimondi 2008), with no risk figure, and cite it.
+traits	empty	traits-out.tsv	The MC1R R151C, R160W and D294H notes name the melanoma association of a case-control meta-analysis (Raimondi 2008), with no risk figure, and cite it.
+traits	half	traits-out.tsv	The MC1R R151C, R160W and D294H notes name the melanoma association of a case-control meta-analysis (Raimondi 2008), with no risk figure, and cite it.
+traits	missing	traits-out.tsv	The MC1R R151C, R160W and D294H notes name the melanoma association of a case-control meta-analysis (Raimondi 2008), with no risk figure, and cite it.
+traits	other	traits-out.tsv	The MC1R R151C, R160W and D294H notes name the melanoma association of a case-control meta-analysis (Raimondi 2008), with no risk figure, and cite it.
+traits	phase-empty	traits-out.tsv	The MC1R R151C, R160W and D294H notes name the melanoma association of a case-control meta-analysis (Raimondi 2008), with no risk figure, and cite it.
+traits	phase-phased	traits-out.tsv	The MC1R R151C, R160W and D294H notes name the melanoma association of a case-control meta-analysis (Raimondi 2008), with no risk figure, and cite it.
+traits	phase-split	traits-out.tsv	The MC1R R151C, R160W and D294H notes name the melanoma association of a case-control meta-analysis (Raimondi 2008), with no risk figure, and cite it.
+traits	reference	traits-out.tsv	The MC1R R151C, R160W and D294H notes name the melanoma association of a case-control meta-analysis (Raimondi 2008), with no risk figure, and cite it.
+traits	shared-vocabulary	traits-out.tsv	The MC1R R151C, R160W and D294H notes name the melanoma association of a case-control meta-analysis (Raimondi 2008), with no risk figure, and cite it.
+traits	single	traits-out.tsv	The MC1R R151C, R160W and D294H notes name the melanoma association of a case-control meta-analysis (Raimondi 2008), with no risk figure, and cite it.
+traits	triple	traits-out.tsv	The MC1R R151C, R160W and D294H notes name the melanoma association of a case-control meta-analysis (Raimondi 2008), with no risk figure, and cite it.

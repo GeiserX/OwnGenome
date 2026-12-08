@@ -1,0 +1,1 @@
+- Traits: the MC1R R151C, R160W and D294H notes say these variants also go with a higher risk of melanoma (Raimondi 2008 meta-analysis), so sun protection matters; no risk figure is given.

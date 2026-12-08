@@ -58,7 +58,7 @@ Both reports have a Traits section: every row with its genotype, reading, note a
 | Photic sneeze reflex, asparagus smell | rs10427255, rs4481887 | 20585627, 27965198 |
 | Muscle fibre type | rs1815739 (ACTN3 R577X) | 10192379, 12879365 |
 | Eye colour | rs12913832 (HERC2), rs1800407 (OCA2) | 18252222, 20457092 |
-| Pigmentation, freckles, red hair | rs16891982 (SLC45A2), rs1426654 (SLC24A5), rs12203592 (IRF4), rs1805007, rs1805008, rs1805009 (MC1R) | 15714523, 16357253, 18483556, 24267888, 9302268, 7581459, 11030758 |
+| Pigmentation, freckles, red hair | rs16891982 (SLC45A2), rs1426654 (SLC24A5), rs12203592 (IRF4), rs1805007, rs1805008, rs1805009 (MC1R) | 15714523, 16357253, 18483556, 24267888, 9302268, 7581459, 11030758, 18366057 |
 | Hair thickness | rs3827760 (EDAR) | 18065779 |
 | MTHFR enzyme note, not health advice ([why](not-reported.md#not-reported-on-purpose)) | rs1801133 (MTHFR C677T) | 7647779, 23288205 |
 | Secretor status | rs601338 (FUT2) | 7876235, 12692541 |

@@ -12,7 +12,9 @@
 //!    Gilbert "carrier", CYP2A6 two *2 copies or nicotine clearance from one
 //!    site, and the unsupported vitamin D comparisons; what replaced them
 //!    names its limits (the *2/*4 ambiguity, the rare e1, the *80 tag, the
-//!    population limits of FUT2 and UGT1A1, the MC1R cohort);
+//!    population limits of FUT2 and UGT1A1, the MC1R cohort), and the
+//!    MC1R notes name the melanoma association (Raimondi 2008) with no
+//!    risk figure;
 //! 4. the GC rule gives no protein level and no ranking: the monoclonal
 //!    assay of Powe 2013 reads the types differently (Denburg 2016);
 //! 5. the APOE rule says its odds ratios are of clinic and autopsy studies,
@@ -255,6 +257,23 @@ fn readings_that_said_more_than_their_studies_are_gone() {
         assert!(ugt["note"].contains(want), "{want}: {}", ugt["note"]);
     }
     assert!(ugt["het"].contains("bilirubin"), "{ugt:?}");
+}
+
+#[test]
+fn mc1r_notes_name_the_melanoma_association_without_a_number() {
+    let rows = traits();
+    for rsid in ["rs1805007", "rs1805008", "rs1805009"] {
+        let r = row(&rows, rsid);
+        let note = &r["note"];
+        for want in ["melanoma", "Raimondi 2008", "sun protection"] {
+            assert!(note.contains(want), "{rsid} {want}: {note}");
+        }
+        // No per-variant risk figure in the note.
+        for bad in [" times", "-fold", "odds ratio"] {
+            assert!(!note.contains(bad), "{rsid} {bad}: {note}");
+        }
+        assert!(r["pmids"].split(',').any(|p| p == "18366057"), "{r:?}");
+    }
 }
 
 /// The lines of a rule in the rules table, split at tabs.
