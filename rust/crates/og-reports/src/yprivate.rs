@@ -679,15 +679,20 @@ mod tests {
         assert_eq!(field("GT:AD:DP", "1:0,30:30", "AD"), Some("0,30"));
         assert_eq!(field("GT:AD:DP", "1:0,30", "DP"), None);
         assert_eq!(field("GT:AD", "1:0,30", "GQ"), None);
-        assert!(carries_alt(Some("1|1")) && carries_alt(Some("1")));
-        assert!(!carries_alt(Some("0/1")) && !carries_alt(Some(".")) && !carries_alt(None));
-        assert_eq!(depth_and_fraction("AD", "6,24"), (Some(30), Some(0.8)));
+        assert!(carries_alt(Some("1|1"), 1) && carries_alt(Some("1"), 1));
+        assert!(
+            !carries_alt(Some("0/1"), 1) && !carries_alt(Some("."), 1) && !carries_alt(None, 1)
+        );
+        assert_eq!(depth_and_fraction("AD", "6,24", 1), (Some(30), Some(0.8)));
         assert_eq!(
-            depth_and_fraction("AD:DP:VAF", "0,0:12:0.95"),
+            depth_and_fraction("AD:DP:VAF", "0,0:12:0.95", 1),
             (Some(12), Some(0.95))
         );
-        assert_eq!(depth_and_fraction("AD:DP:VAF", "x:12:no"), (Some(12), None));
-        assert_eq!(depth_and_fraction("AD:DP", "5:0"), (None, None));
+        assert_eq!(
+            depth_and_fraction("AD:DP:VAF", "x:12:no", 1),
+            (Some(12), None)
+        );
+        assert_eq!(depth_and_fraction("AD:DP", "5:0", 1), (None, None));
     }
 
     fn mask_file(d: &Dir, name: &str, text: &str) -> String {
