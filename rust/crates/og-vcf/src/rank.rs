@@ -3,12 +3,17 @@
 //!
 //! A VCF goes in, the same VCF comes out with seven tags on each record:
 //!
-//! - **Transcript.** The CSQ entry of the MANE Select transcript
-//!   (`MANE_SELECT` set), else of the canonical one (`CANONICAL=YES`), else
-//!   of any transcript; within that set the most severe `IMPACT`, the first
-//!   entry winning a tie. `PGP_IMPACT`, `PGP_CSQ` and `PGP_GENE` are that
-//!   entry's `IMPACT`, `Consequence` and `SYMBOL`; `PGP_TX` names the set
-//!   (`MANE`, `CANONICAL`, `ANY`, or `NONE` without a CSQ).
+//! - **Transcript.** Per gene (`Gene`, else `SYMBOL`): the CSQ entry of the
+//!   gene's MANE Select transcript (`MANE_SELECT` set), else of its
+//!   canonical one (`CANONICAL=YES`), else of any of its transcripts; within
+//!   that set the most severe `IMPACT`, the first entry winning a tie. Then
+//!   the most severe of the genes' entries; a tie goes to the MANE set, then
+//!   the canonical one, then the first entry. So a neighbouring gene's MANE
+//!   flank entry does not hide a call in a gene without MANE Select.
+//!   Entries without a gene count only when no entry names one.
+//!   `PGP_IMPACT`, `PGP_CSQ` and `PGP_GENE` are that entry's `IMPACT`,
+//!   `Consequence` and `SYMBOL`; `PGP_TX` names its set (`MANE`,
+//!   `CANONICAL`, `ANY`, or `NONE` without a CSQ).
 //! - **Frequency.** `MAX_AF` when the CSQ has that field, else `gnomADe_AF`
 //!   and `gnomADg_AF`; the highest value over every entry (`&`-joined values
 //!   too). `PGP_FREQ` is `rare` (below `--rare-af`), `common`, `unknown` (no
@@ -25,10 +30,11 @@
 //!
 //! This is the rule `bin/csq_rank.awk` applied, and its output is the same
 //! byte for byte (the parity cases in `tests/parity` hold it to mawk), with
-//! three differences on purpose: the seven `##INFO` descriptions name
-//! `og vcf csq-rank`, not the deleted awk file; a floor or `--keep` that is
-//! not a number or a known word is a usage error (exit 2), where awk read it
-//! as 0 or as `all`; and the input may be gzip.
+//! four differences on purpose: awk took one MANE, canonical or any set over
+//! all genes of a record, not a pick per gene; the seven `##INFO`
+//! descriptions name `og vcf csq-rank`, not the deleted awk file; a floor or
+//! `--keep` that is not a number or a known word is a usage error (exit 2),
+//! where awk read it as 0 or as `all`; and the input may be gzip.
 //! Clinical GT checks also recognize VCF 4.4 prefixes and incomplete calls.
 //!
 //! The work per record is a scan for tabs, `;`, `,` and `|`: no field is
@@ -120,8 +126,8 @@ impl Default for Floors {
     }
 }
 
-/// The transcript set the ranked entry came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The transcript set the ranked entry came from, the preferred set first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum TxSet {
     Mane,
     Canonical,
@@ -248,6 +254,8 @@ struct Layout {
     canonical: Option<usize>,
     consequence: Option<usize>,
     symbol: Option<usize>,
+    /// The `Gene` id, which tells genes apart (else `SYMBOL` does).
+    gene_id: Option<usize>,
     /// The frequency fields, fixed at `#CHROM`.
     freq: SmallVec<[usize; 2]>,
     /// One past the highest position above.
@@ -292,12 +300,14 @@ impl Layout {
         self.canonical = get(b"CANONICAL");
         self.consequence = get(b"Consequence");
         self.symbol = get(b"SYMBOL");
+        self.gene_id = get(b"Gene");
         self.need = [
             self.impact,
             self.mane,
             self.canonical,
             self.consequence,
             self.symbol,
+            self.gene_id,
         ]
         .into_iter()
         .flatten()
@@ -306,6 +316,15 @@ impl Layout {
         .max()
         .unwrap_or(0);
     }
+}
+
+/// The entry one gene offers per transcript set: its severity, its place in
+/// the CSQ and the entry itself.
+struct GenePick<'a> {
+    key: &'a [u8],
+    mane: Option<(u8, usize, &'a [u8])>,
+    canon: Option<(u8, usize, &'a [u8])>,
+    any: Option<(u8, usize, &'a [u8])>,
 }
 
 /// The fields of one CSQ entry up to `need`; a missing one reads as empty.
@@ -397,7 +416,7 @@ impl Ranker {
             (
                 "PGP_IMPACT",
                 "1",
-                "IMPACT of the ranked CSQ entry: MANE Select, else canonical, else any transcript",
+                "IMPACT of the ranked CSQ entry: per gene MANE Select, else canonical, else any transcript; then the most severe gene",
             ),
             ("PGP_CSQ", "1", "Consequence of the ranked CSQ entry"),
             ("PGP_GENE", "1", "SYMBOL of the ranked CSQ entry"),
@@ -473,24 +492,41 @@ impl Ranker {
             self.info.extend_from_slice(item);
         }
 
-        // The ranked entry: the strictly more severe one wins, so the first
-        // of equals stays.
+        // The ranked entry, chosen per gene (`Gene`, else `SYMBOL`): within
+        // each gene the strictly more severe entry of each set wins, so the
+        // first of equals stays.
         let l = &self.layout;
-        let (mut best_mane, mut best_canon, mut best_any) = (0u8, 0u8, 0u8);
-        let (mut j_mane, mut j_canon, mut j_any) = (None, None, None);
+        let mut genes: SmallVec<[GenePick; 8]> = SmallVec::new();
         let mut known = false;
         let mut max_af = -1.0f64;
-        for entry in split(csq, b',') {
+        for (at, entry) in split(csq, b',').enumerate() {
             let e = Entry::new(entry, l.need);
             let r = severity(e.get(l.impact));
-            if !e.get(l.mane).is_empty() && r > best_mane {
-                (best_mane, j_mane) = (r, Some(entry));
+            let mut key = e.get(l.gene_id);
+            if key.is_empty() {
+                key = e.get(l.symbol);
             }
-            if e.get(l.canonical) == b"YES" && r > best_canon {
-                (best_canon, j_canon) = (r, Some(entry));
+            let g = match genes.iter().position(|g| g.key == key) {
+                Some(i) => &mut genes[i],
+                None => {
+                    genes.push(GenePick {
+                        key,
+                        mane: None,
+                        canon: None,
+                        any: None,
+                    });
+                    genes.last_mut().expect("just pushed")
+                }
+            };
+            let pick = Some((r, at, entry));
+            if !e.get(l.mane).is_empty() && g.mane.is_none_or(|(b, _, _)| r > b) {
+                g.mane = pick;
             }
-            if r > best_any {
-                (best_any, j_any) = (r, Some(entry));
+            if e.get(l.canonical) == b"YES" && g.canon.is_none_or(|(b, _, _)| r > b) {
+                g.canon = pick;
+            }
+            if g.any.is_none_or(|(b, _, _)| r > b) {
+                g.any = pick;
             }
             for &k in &l.freq {
                 for v in split(e.get(Some(k)), b'&') {
@@ -501,11 +537,29 @@ impl Ranker {
                 }
             }
         }
-        let (tx, ranked) = match (j_mane, j_canon, j_any) {
-            (Some(e), _, _) => (TxSet::Mane, Some(e)),
-            (None, Some(e), _) => (TxSet::Canonical, Some(e)),
-            (None, None, Some(e)) => (TxSet::Any, Some(e)),
-            (None, None, None) => (TxSet::None, None),
+        // Each gene's pick: its MANE Select entry, else its canonical one,
+        // else any. Across genes the most severe pick wins; a tie goes to the
+        // preferred set (MANE, then canonical), then to the earlier entry. So
+        // a neighbouring gene's MANE flank or a host gene's MANE intron entry
+        // no longer hides a more severe call in a gene without MANE Select.
+        // Entries without a gene (intergenic, regulatory) count only when no
+        // entry names a gene, so they never outrank a gene's pick.
+        let named = genes.iter().any(|g| !g.key.is_empty());
+        let best = genes
+            .iter()
+            .filter(|g| !named || !g.key.is_empty())
+            .filter_map(|g| match (g.mane, g.canon, g.any) {
+                (Some(p), _, _) => Some((TxSet::Mane, p)),
+                (None, Some(p), _) => Some((TxSet::Canonical, p)),
+                (None, None, Some(p)) => Some((TxSet::Any, p)),
+                (None, None, None) => None,
+            })
+            .min_by(|(ta, (ra, aa, _)), (tb, (rb, ab, _))| {
+                rb.cmp(ra).then(ta.cmp(tb)).then(aa.cmp(ab))
+            });
+        let (tx, ranked) = match best {
+            Some((tx, (_, _, entry))) => (tx, Some(entry)),
+            None => (TxSet::None, None),
         };
         let (mut imp, mut cons, mut gene): (&[u8], &[u8], &[u8]) = (b"", b"", b"");
         if let Some(entry) = ranked {
@@ -884,6 +938,61 @@ chr3\t700\t.\tC\tT\t50\tPASS\tCSQ=T|missense_variant|MODERATE|SCN5A|ENST8|||0.00
         let rec = "chr1\t1\t.\tA\tG\t50\tPASS\tCSQ=G|missense_variant|HIGH|FIRST|E1|YES||,G|stop_gained|HIGH|SECOND|E2|YES||\n";
         let out = rank(Keep::All, Floors::default(), &format!("{HEAD}{rec}"));
         assert!(out.contains("PGP_CSQ=missense_variant;PGP_GENE=FIRST;PGP_TX=CANONICAL;PGP_FREQ=unknown;PGP_CALL=unknown\n"), "{out}");
+    }
+
+    #[test]
+    fn a_neighbouring_genes_mane_flank_does_not_hide_a_call_in_a_gene_without_mane() {
+        // NEAR has a MANE Select transcript 2 kb away (VEP's upstream /
+        // downstream window is 5 kb); FAR has none, only a canonical one.
+        let rec = "chr1\t1\t.\tC\tT\t50\tPASS\tCSQ=T|downstream_gene_variant|MODIFIER|NEAR|E1|YES|NM_1|0.0001,T|stop_gained|HIGH|FAR|E2|YES||0.0001\n";
+        let out = rank(Keep::All, Floors::default(), &format!("{HEAD}{rec}"));
+        assert!(
+            out.contains(
+                "PGP_IMPACT=HIGH;PGP_CSQ=stop_gained;PGP_GENE=FAR;PGP_TX=CANONICAL;PGP_FREQ=rare"
+            ),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn a_host_genes_mane_intron_entry_does_not_hide_a_nested_gene() {
+        // NESTED lies in an intron of HOST and has no MANE Select transcript.
+        // Genes are told apart by their `Gene` id.
+        let head = HEAD.replace("|SYMBOL|", "|SYMBOL|Gene|");
+        let rec = "chr1\t1\t.\tCA\tC\t50\tPASS\tCSQ=-|intron_variant|MODIFIER|HOST|G1|E1|YES|NM_1|,-|frameshift_variant|HIGH|NESTED|G2|E2|YES||\n";
+        let out = rank(Keep::All, Floors::default(), &format!("{head}{rec}"));
+        assert!(
+            out.contains("PGP_IMPACT=HIGH;PGP_CSQ=frameshift_variant;PGP_GENE=NESTED;PGP_TX=CANONICAL;PGP_FREQ=unknown"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn an_entry_without_a_gene_does_not_outrank_a_gene() {
+        let rec = "chr1\t1\t.\tCAT\tC\t50\tPASS\tCSQ=-|regulatory_region_ablation|MODERATE||R1|||,-|intron_variant|MODIFIER|HOST|E1|YES|NM_1|\n";
+        let out = rank(Keep::All, Floors::default(), &format!("{HEAD}{rec}"));
+        assert!(
+            out.contains("PGP_IMPACT=MODIFIER;PGP_CSQ=intron_variant;PGP_GENE=HOST;PGP_TX=MANE;"),
+            "{out}"
+        );
+        let rec =
+            "chr1\t1\t.\tCAT\tC\t50\tPASS\tCSQ=-|regulatory_region_ablation|MODERATE||R1|||\n";
+        let out = rank(Keep::All, Floors::default(), &format!("{HEAD}{rec}"));
+        assert!(
+            out.contains(
+                "PGP_IMPACT=MODERATE;PGP_CSQ=regulatory_region_ablation;PGP_GENE=.;PGP_TX=ANY;"
+            ),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn across_genes_a_tie_keeps_the_mane_pick_and_then_the_first_entry() {
+        // Same severity: the MANE gene's entry wins over a canonical-only
+        // gene's, as before; two MANE genes keep the first entry.
+        let rec = "chr1\t1\t.\tA\tG\t50\tPASS\tCSQ=G|missense_variant|MODERATE|CANON|E1|YES||,G|missense_variant|MODERATE|MANE1|E2|YES|NM_1|,G|missense_variant|MODERATE|MANE2|E3|YES|NM_2|\n";
+        let out = rank(Keep::All, Floors::default(), &format!("{HEAD}{rec}"));
+        assert!(out.contains("PGP_GENE=MANE1;PGP_TX=MANE;"), "{out}");
     }
 
     #[test]
