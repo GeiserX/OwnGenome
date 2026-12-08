@@ -8,7 +8,7 @@ use crate::model::{Malformed, get, is_str, py};
 /// Step 35's readings of four and of three genes, as `bin/cn_loci.tsv`
 /// words them: the count is a total and says nothing of the genes on each
 /// chromosome.
-pub const FOUR_GENES: &str = "four alpha-globin genes in total: no net loss; a deletion balanced by a triplication on the other chromosome, and point variants such as Hb Constant Spring, are not excluded";
+pub const FOUR_GENES: &str = "four alpha-globin genes in total: no net loss; a deletion balanced by a triplication on the other chromosome, and point variants such as Hb Constant Spring, are not excluded; a deletion that also takes in both control flanks (about 130 kb or more over chr16:100,001-230,000, as some 16p13.3 deletions do) lowers the flanks as much as the genes and is not seen by this count";
 pub const THREE_GENES: &str = "three alpha-globin genes in total, one fewer than four (phase not read: most often one gene lost on one chromosome, as -a3.7 or -a4.2, a silent carrier; but two genes lost on one chromosome with a triplication on the other, --/aaa, also total three, and that carrier can pass on the double deletion)";
 pub const MORE_GENES_SUFFIX: &str = " alpha-globin genes: an estimated copy gain, compatible with a triplication (as aaa/aa) or another configuration; no effect alone, but with a beta-thalassaemia variant it can make the anaemia worse (variable); the configuration and which chromosome carries it need a clinical test";
 const LEGACY_MORE_GENES_SUFFIX: &str =
