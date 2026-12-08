@@ -1,1 +1,1 @@
-- The resources page no longer says that a structural variant listed in DGV is likely benign. Only a variant of the same type and a similar size seen in 1% or more of people supports benign; a DGV listing alone does not.
+- The resources page no longer says that a structural variant listed in DGV is likely benign. A listing alone does not support benign; a common CNV that matches yours in locus, breakpoints, genes covered and copy-number type can, and the 1% cut belongs to the pipeline's own same-size check only.
