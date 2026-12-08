@@ -82,7 +82,7 @@ A polygenic score is built and tested mostly in one ancestry, and its effect in 
 Three more columns, in the same order, say what each effect means. An empty column, or an empty entry, is left out of the reports:
 
 - `effect_ci`: the 95% confidence interval the evaluation gives for the effect: `1.46-1.60;1.13-1.43;1.23-1.90`. An interval that reaches 1 is also compatible with no association.
-- `effect_contrast`: what the ratio compares, as the evaluating paper says it: `per SD` (per standard deviation of the score), or `top 10% vs middle 20% of the score`. It is empty when the paper could not be checked (the type 2 diabetes preprint). The same number means much more for a top decile than per SD.
+- `effect_contrast`: what the ratio compares, as the evaluating paper says it: `per SD` (per standard deviation of the score), or `top 10% vs middle 20% of the score`. It is empty when the paper could not be checked (the type 2 diabetes preprint). The same number means less for a top decile than per SD: the top 10% and the middle 20% lie about 1.75 SD apart, so a top-decile ratio read as a per-SD ratio looks much stronger than it is.
 - `outcome`: what the evaluation measured, which can be narrower than the condition's name: `incident coronary heart disease`, or `atrial fibrillation in patients with cardiovascular disease (four TIMI trials)`.
 
 The evaluations used today:
