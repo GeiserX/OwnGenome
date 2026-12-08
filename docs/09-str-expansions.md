@@ -68,7 +68,7 @@ The thresholds step 9b grades with on the STRchive v2.28.0 catalog, in repeat un
 | Huntington's | HTT | CAG | ≤26 | 27-35 | ≥36 |
 | Fragile X | FMR1 | CGG | ≤44 | 45-200 | ≥201 |
 | Friedreich's Ataxia | FXN | GAA | ≤33 | 34-55 | ≥56 |
-| ALS/FTD | C9ORF72 | GGCCCC | ≤23 | 24-30 | ≥31 |
+| ALS/FTD | C9ORF72 | GGGGCC (GGCCCC on the reference plus strand) | ≤23 | 24-30 | ≥31 |
 | Myotonic Dystrophy 1 | DMPK | CTG | ≤34 | 35-49 | ≥50 |
 | SCA1 | ATXN1 | CAG | ≤35 | 36-38 | ≥39 |
 | SCA2 | ATXN2 | CAG | ≤28 | 29-34 | ≥35 |
