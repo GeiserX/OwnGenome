@@ -33,8 +33,8 @@ strc	STRC	gene_cn	copies of STRC apart from STRCP1 (recessive hearing loss)	Para
 ncf1	NCF1	gene_cn	copies of NCF1 apart from NCF1B and NCF1C (chronic granulomatous disease)	Paraphase docs/NCF1.md
 OTOA	OTOA	final_haplotypes	copies of OTOA apart from its pseudogene when Paraphase tells them apart (recessive hearing loss)	Paraphase docs/regions.md
 f8	F8 intron 22	sv_called	copies of the F8 intron 22 homology region, and the intron 22 inversion or h1/h2 deletion by name (haemophilia A)	Paraphase docs/F8.md
-opn1lw	OPN1LW	opn1lw_cn	copies of OPN1LW (red-green colour vision)	Paraphase docs/OPN1LW_OPN1MW.md
-opn1lw	OPN1MW	opn1mw_cn	copies of OPN1MW (red-green colour vision)	Paraphase docs/OPN1LW_OPN1MW.md
+opn1lw	OPN1LW	opn1lw_cn	total copies of OPN1LW, expressed or not (red-green colour vision); only the first two copies on each X are expressed, and the detail names them when Paraphase resolved them	Paraphase docs/OPN1LW_OPN1MW.md
+opn1lw	OPN1MW	opn1mw_cn	total copies of OPN1MW, expressed or not (red-green colour vision); only the first two copies on each X are expressed, and the detail names them when Paraphase resolved them	Paraphase docs/OPN1LW_OPN1MW.md
 ikbkg	IKBKG	gene_cn	copies of IKBKG apart from IKBKGP1, and the haplotypes with the 11.7 kb deletion (incontinentia pigmenti)	Paraphase docs/IKBKG.md
 neb	NEB triplicate repeat	repeat_name	copies of NEB's triplicate repeat, with the haplotypes Paraphase assigns to TRI1, TRI2 and TRI3 (nemaline myopathy)	Paraphase docs/NEB.md
 CYP11B1	CYP11B1,CYP11B2	fusions_called	copies of CYP11B1 and CYP11B2, and a CYP11B1-CYP11B2 fusion by name (congenital adrenal hyperplasia, glucocorticoid-remediable aldosteronism)	Paraphase docs/json.md

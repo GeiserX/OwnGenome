@@ -600,6 +600,75 @@ fn number_row(r: &Region, gene: &str, field: &str) -> Result<GeneRow, Error> {
     Ok(GeneRow::new(gene, cn, detail))
 }
 
+/// An OPN1LW or OPN1MW row: Paraphase's total copies of the gene, and the
+/// copies it found expressed. Only the first two copies on each X are
+/// expressed, so a total says nothing alone about colour vision; the detail
+/// gives `annotated_alleles` (the first two copies per allele, with their
+/// exon 3 amino acids) when `phasing_success` is true, else says that
+/// Paraphase could not tell which copies are expressed.
+fn opsin_row(r: &Region, gene: &str, field: &str) -> Result<GeneRow, Error> {
+    if !r.rsi_has(field)? {
+        return Ok(GeneRow::not_assessed(gene, field));
+    }
+    let cn = number(r.rsi_get(field)?, r.name, field)?;
+    let mut detail = Vec::new();
+    if !cn.some {
+        detail.push("one haplotype seen and the depth does not settle one copy or two".to_owned());
+    }
+    detail.push(
+        "total copies, expressed or not; only the first two copies on each X chromosome are expressed"
+            .to_owned(),
+    );
+    let mut unresolved = false;
+    let mut alleles = Vec::new();
+    if let Some(v) = r.rsi_get("annotated_alleles")?.filter(|v| truthy(v)) {
+        let items: Vec<&Value> = match v {
+            Value::Array(a) => a.iter().collect(),
+            Value::Object(o) => o.values().collect(),
+            other => vec![other],
+        };
+        for (i, allele) in items.into_iter().enumerate() {
+            let copies: Vec<&Value> = match allele {
+                Value::Array(a) => a.iter().collect(),
+                other => vec![other],
+            };
+            let mut parts = Vec::new();
+            for c in copies {
+                if matches!(c, Value::Null) {
+                    unresolved = true;
+                    parts.push("not resolved".to_owned());
+                } else {
+                    parts.push(text_of(c, r.name, "annotated_alleles")?);
+                }
+            }
+            alleles.push(format!("allele {}: {}", i + 1, parts.join(", ")));
+        }
+    }
+    match r.rsi_get("phasing_success")? {
+        Some(Value::Bool(true)) if !alleles.is_empty() => {
+            detail.push(format!(
+                "expressed copies with their exon 3 amino acids at p.153, 171, 174, 178 and 180: {}",
+                alleles.join("; ")
+            ));
+            if unresolved {
+                detail.push("Paraphase could not tell a second expressed copy".to_owned());
+            }
+        }
+        Some(Value::Bool(true)) => detail.push(
+            "Paraphase wrote no annotation of the expressed copies, so which copies are expressed is not known"
+                .to_owned(),
+        ),
+        Some(Value::Bool(false)) => detail.push(
+            "Paraphase could not tell which copies are expressed (phasing not resolved)".to_owned(),
+        ),
+        _ => detail.push(
+            "Paraphase wrote no phasing result, so which copies are expressed is not known"
+                .to_owned(),
+        ),
+    }
+    Ok(GeneRow::new(gene, cn, detail.join("; ")))
+}
+
 fn sv_row(r: &Region, gene: &str) -> Result<GeneRow, Error> {
     if !r.rsi_has("sv_called")? {
         return Ok(GeneRow::not_assessed(gene, "sv_called"));
@@ -694,6 +763,7 @@ fn gene_rows(r: &Region, genes: &Genes) -> Result<Vec<GeneRow>, Error> {
             "sv_called" => rows.push(sv_row(r, gene)?),
             "repeat_name" => rows.push(repeat_row(r, gene)?),
             "fusions_called" => rows.push(fusion_row(r, gene)?),
+            "opn1lw_cn" | "opn1mw_cn" => rows.push(opsin_row(r, gene, field)?),
             _ => rows.push(number_row(r, gene, field)?),
         }
     }
