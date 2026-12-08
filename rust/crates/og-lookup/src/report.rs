@@ -381,6 +381,26 @@ fn trimmed(pos: u64, ref_: &str, alt: &str) -> (u64, String, String) {
     (pos, up(r), up(a))
 }
 
+/// Whether a FILTER passes step 13's input filter (`bcftools view -f PASS,.`).
+fn passed(filter: &str) -> bool {
+    matches!(filter, "PASS" | ".")
+}
+
+/// Whether two genotypes are the same call. When both are phased, the order
+/// of the alleles is their phase (VCF 4.3 section 1.6.2), and a split keeps
+/// it, so 0|1 is not 1|0. Otherwise the order says nothing and is ignored.
+fn same_gt(a: &[Option<i128>], a_phased: bool, b: &[Option<i128>], b_phased: bool) -> bool {
+    if a_phased && b_phased {
+        return a == b;
+    }
+    let sorted = |v: &[Option<i128>]| {
+        let mut v = v.to_vec();
+        v.sort();
+        v
+    };
+    sorted(a) == sorted(b)
+}
+
 /// The genotype text of a record of the annotated VCF, and what it is.
 /// Step 13 splits a multiallelic call into one record per ALT (`bcftools
 /// norm -m -any`), and the split writes the other ALT as 0: a 1/2 call
@@ -399,15 +419,10 @@ fn trimmed(pos: u64, ref_: &str, alt: &str) -> (u64, String, String) {
 ///   have moved onto this one, so no source is taken as proven. The text
 ///   names only the ALT the record carries, and says the other copy is not
 ///   known.
-/// Whether a FILTER passes step 13's input filter (`bcftools view -f PASS,.`).
-fn passed(filter: &str) -> bool {
-    matches!(filter, "PASS" | ".")
-}
-
 fn ann_genotype(r: &Rec, gvcf: &Region, ann: &Region) -> Result<(String, String), Error> {
     let (bases, phased) = r.bases()?;
     let own = (fmt_gt(&bases, phased), zygosity(&bases).to_owned());
-    let (idx, _) = r.gt()?;
+    let (idx, idx_phased) = r.gt()?;
     let [alt] = r.alts.as_slice() else {
         // Not a split record: its genotype indexes its own ALTs.
         return Ok(own);
@@ -439,17 +454,14 @@ fn ann_genotype(r: &Rec, gvcf: &Region, ann: &Region) -> Result<(String, String)
             // through that filter. A record that failed its own filter did
             // not, and its FILTER tells its source from no other call.
             .partition(|(g, _)| !passed(&r.filter) || passed(&g.filter));
-    let sorted = |mut v: Vec<Option<i128>>| {
-        v.sort();
-        v
-    };
     let why = match sources.as_slice() {
         _ if twins > 1 => format!(
             "{twins} records of the annotated VCF hold this REF and ALT, so a call with two ALT alleles nearby may have been moved onto this position by the split"
         ),
         [(g, _)] if g.real_alts().len() == 1 => {
             // The same genotype: the record is this call, which had one ALT.
-            if sorted(g.gt()?.0) == sorted(idx.clone()) {
+            let (gidx, gphased) = g.gt()?;
+            if same_gt(&gidx, gphased, &idx, idx_phased) {
                 return Ok(own);
             }
             format!(
@@ -461,7 +473,7 @@ fn ann_genotype(r: &Rec, gvcf: &Region, ann: &Region) -> Result<(String, String)
             )
         }
         [(g, j)] => {
-            let (gidx, _) = g.gt()?;
+            let (gidx, gidx_phased) = g.gt()?;
             // The record's genotype as the split writes it from this call:
             // this ALT as 1, any other allele as 0. When it is not the
             // record's genotype (an annotation from another run, say), the
@@ -470,7 +482,7 @@ fn ann_genotype(r: &Rec, gvcf: &Region, ann: &Region) -> Result<(String, String)
                 .iter()
                 .map(|i| i.map(|i| i128::from(i == *j)))
                 .collect::<Vec<_>>();
-            let splits_to_record = sorted(projected) == sorted(idx.clone());
+            let splits_to_record = same_gt(&projected, gidx_phased, &idx, idx_phased);
             match call_problem(g) {
                 None if gidx.contains(&Some(*j)) && !splits_to_record => format!(
                     "its call {}:{} {}>{} in the genotype file has a genotype that does not split into this record's, so the annotation may come from another run",
@@ -1199,6 +1211,40 @@ mod tests {
             assert!(line.contains(&format!(" C {unknown}")), "{line}");
             assert!(line.contains("does not split into this record's"), "{line}");
             assert!(!line.contains("C/C") && !line.contains("A/C"), "{line}");
+        }
+
+        // A phased genotype keeps its order through the split (VCF 4.3
+        // section 1.6.2): 1|2 splits into A>C 1|0 and A>G 0|1. A record
+        // A>C 0|1 has the C on the other haplotype, so 1|2 is not proven
+        // to be its source and its genotype is not printed.
+        let gvcf = region(&["chr7\t100\t.\tA\tC,G,<*>\t50\tPASS\t.\tGT:DP:GQ\t1|2:30:50"]);
+        let ann = region(&["chr7\t100\t.\tA\tC\t50\tPASS\t.\tGT:DP:GQ\t0|1:30:50"]);
+        for line in lines(100, "chr7:100 A>C ", &gvcf, &ann) {
+            assert!(line.contains(&format!(" C {unknown}")), "{line}");
+            assert!(line.contains("does not split into this record's"), "{line}");
+            assert!(!line.contains("C|G") && !line.contains("A|C"), "{line}");
+        }
+        // The same call split in its own order prints it.
+        let ann = region(&["chr7\t100\t.\tA\tC\t50\tPASS\t.\tGT:DP:GQ\t1|0:30:50"]);
+        for line in lines(100, "chr7:100 A>C ", &gvcf, &ann) {
+            assert!(
+                line.contains(" C|G (two different ALT alleles, no REF copy; genotype of the original call chr7:100 A>C,G"),
+                "{line}"
+            );
+        }
+        // A one-ALT call 0|1 is not the source of a record 1|0: the record
+        // does not print the phase of either.
+        let gvcf = region(&["chr7\t100\t.\tA\tC,<*>\t50\tPASS\t.\tGT:DP:GQ\t0|1:30:50"]);
+        let ann = region(&["chr7\t100\t.\tA\tC\t50\tPASS\t.\tGT:DP:GQ\t1|0:30:50"]);
+        for line in lines(100, "chr7:100 A>C ", &gvcf, &ann) {
+            assert!(line.contains(&format!(" C {unknown}")), "{line}");
+            assert!(line.contains("has another genotype"), "{line}");
+            assert!(!line.contains("C|A") && !line.contains("A|C"), "{line}");
+        }
+        // With the same phased genotype, the record is the call.
+        let ann = region(&["chr7\t100\t.\tA\tC\t50\tPASS\t.\tGT:DP:GQ\t0|1:30:50"]);
+        for line in lines(100, "chr7:100 A>C ", &gvcf, &ann) {
+            assert!(line.contains(" A|C ("), "{line}");
         }
 
         // A source call without a usable genotype is not printed.
