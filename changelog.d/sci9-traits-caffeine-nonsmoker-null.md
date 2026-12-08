@@ -1,0 +1,1 @@
+- The CYP1A2 caffeine trait no longer says the genotypes do not differ in non-smokers; it says the cited study's one urinary measure found no clear difference there.

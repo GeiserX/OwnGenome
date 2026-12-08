@@ -1,0 +1,2 @@
+# Intentional traits expectation after the CYP1A2 row (rs762551) stops reading the non-smoker null result as no difference.
+traits	reference	traits-out.tsv	the rs762551 readings say the study's non-smoker null result does not show the genotypes act the same
