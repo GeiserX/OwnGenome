@@ -1,0 +1,1 @@
+- CPIC lookup (step 27) warns when step 36 passed HLA-A, HLA-B or CYP2D6 to PharmCAT but the PharmCAT report has no outside call for it, names the drugs the gene affects, and lists the gene under Uncallable Genes as missing from this PharmCAT report instead of not callable.

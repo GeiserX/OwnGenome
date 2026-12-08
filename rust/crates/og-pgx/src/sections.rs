@@ -412,6 +412,17 @@ pub fn stale_lines(stale: &[&GeneCall], guidance: &GuidanceMap, related: &Relate
     lines
 }
 
+/// The genes step 36 passed to PharmCAT that PharmCAT's report has no
+/// outside call for at all (an outside call with another diplotype is
+/// [`unconfirm_outside`]'s case). PharmCAT ran without the call, so the gene
+/// has no result here.
+pub fn passed_not_in_report<'a>(rows: &'a [ConsensusRow], calls: &[GeneCall]) -> Vec<&'a str> {
+    rows.iter()
+        .filter(|r| r.passed && !calls.iter().any(|c| c.gene == r.gene && c.outside))
+        .map(|r| r.gene.as_str())
+        .collect()
+}
+
 /// What other tools gave PharmCAT and what was held back.
 pub fn consensus_lines(
     rows: &[ConsensusRow],
@@ -439,6 +450,14 @@ pub fn consensus_lines(
                 "           {}",
                 r.evidence.as_deref().unwrap_or("")
             ));
+            if passed_not_in_report(std::slice::from_ref(r), calls).contains(&gene.as_str()) {
+                // One line: only WARNING lines reach the summary and reports.
+                let names = gene_drugs(gene, guidance, related);
+                lines.push(format!(
+                    "  WARNING: Step 36 passed {gene} {result} to PharmCAT, but PharmCAT's report has no outside call for {gene}: it ran without it. Rerun step 07, then this step. No drug guidance is given for {gene} here.{}",
+                    affected(gene, &names)
+                ));
+            }
             continue;
         }
         lines.push(format!(

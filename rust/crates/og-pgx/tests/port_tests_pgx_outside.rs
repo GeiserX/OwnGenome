@@ -257,3 +257,41 @@ fn case10_a_stale_report() {
         "10 with the table missing, the report says to run step 36 again"
     );
 }
+
+/// Case 11: step 36 passed HLA-A and HLA-B, but PharmCAT's report was made
+/// without them (3.4.0 fixture: no outside calls). The report warns, names
+/// the drugs, and does not call the genes uncallable.
+#[test]
+fn case11_a_passed_call_missing_from_the_report() {
+    let text = cpic(
+        "11",
+        "report-3.4.0.json",
+        None,
+        Table::Text(hla_docs_example()),
+    );
+    let warn = text
+        .lines()
+        .find(|l| l.starts_with("  WARNING: Step 36 passed HLA-B"))
+        .unwrap_or_else(|| panic!("11 a WARNING for the missing HLA-B: {text}"));
+    assert!(
+        warn.starts_with(
+            "  WARNING: Step 36 passed HLA-B *15:02/*57:01 to PharmCAT, but PharmCAT's report has no outside call for HLA-B: it ran without it. Rerun step 07, then this step. No drug guidance is given for HLA-B here."
+        ) && warn.contains("abacavir"),
+        "11 the warning names the call, the fix and abacavir: {warn}"
+    );
+    assert!(
+        text.contains("  WARNING: Step 36 passed HLA-A *02:01/*24:02 to PharmCAT"),
+        "11 HLA-A gets the same warning: {text}"
+    );
+    let uncallable = text.split_once("Uncallable Genes:").map_or("", |(_, r)| r);
+    assert!(
+        uncallable.contains(
+            "  HLA-B -- passed by step 36 but missing from this PharmCAT report: rerun step 07; no guidance shown"
+        ) && !uncallable.contains("HLA-B -- No Result (not callable from available data)"),
+        "11 the uncallable section says why HLA-B has no result: {uncallable}"
+    );
+    assert!(
+        uncallable.contains("CYP2D6 -- No Result (not callable from available data)"),
+        "11 control: CYP2D6, not passed, keeps the plain line: {uncallable}"
+    );
+}
