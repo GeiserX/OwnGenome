@@ -108,7 +108,7 @@ To annotate another SV VCF (for example Sniffles2 output), set `SV_VCF` to its h
 
 ## Class 4 and 5 checks
 
-AnnotSV gives class 4 or 5 to some calls that are not a rare deletion: a call only one caller made, a "deletion" whose two breakpoints sit on exon edges (the reads of a processed transcript, a retrocopy or cDNA, aligned across an intron), an SV many people carry, and the calls of [Calls the table moves to class 3](#calls-the-table-moves-to-class-3). After AnnotSV, the step and the Nextflow `ANNOTSV` write `<sample>_sv_class4_5_checked.tsv`, one row per class 4 or 5 SV with its coordinates, genes, class and score, and:
+AnnotSV gives class 4 or 5 to some calls that are not a rare deletion: a "deletion" whose two breakpoints sit on exon edges (the reads of a processed transcript, a retrocopy or cDNA, aligned across an intron), an SV many people carry, and the calls of [Calls the table moves to class 3](#calls-the-table-moves-to-class-3). A call only one caller made is less well corroborated than one two callers made, but that alone does not make it unlikely: a recurrent deletion or duplication between segmental duplications is often called by the depth caller alone, so a single-caller class 4 or 5 call still needs a clinical test. After AnnotSV, the step and the Nextflow `ANNOTSV` write `<sample>_sv_class4_5_checked.tsv`, one row per class 4 or 5 SV with its coordinates, genes, class and score, and:
 
 | Column | What it says |
 |---|---|
