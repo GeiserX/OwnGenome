@@ -336,6 +336,23 @@ else
   fail "VCF_PRECHECK on reference blocks: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
 fi
 
+# VCF 4.5 reference blocks: ALT <*> with FORMAT/LEN (the block length per
+# sample) and no INFO/END. A declared LEN on a variant record is not a block.
+awk -F'\t' -v OFS='\t' '
+  /^#CHROM/ { print "##FORMAT=<ID=LEN,Number=1,Type=Integer,Description=\"Reference block length\">" }
+  !/^#/ {
+    n++
+    if (n == 1) { $9 = "GT:LEN"; $10 = $10 ":1" }
+    if (n == 2) { $5 = "<*>"; $9 = "GT:LEN"; $10 = "0/0:200" }
+  }
+  { print }' "${FIX}/one_sample.vcf" > "${WORK}/len-blocks.vcf"
+run_precheck "${WORK}/len-blocks.vcf"
+if [ "$RC" -eq 0 ] && grep -q 'gVCF blocks, reference-block records 1' <<<"$OUT"; then
+  pass "VCF_PRECHECK finds VCF 4.5 reference blocks given by FORMAT/LEN"
+else
+  fail "VCF_PRECHECK on FORMAT/LEN reference blocks: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+fi
+
 # --- build: ##contig lengths that are not GRCh38's --------------------------------------
 # GRCh37's chr1 under the chr name: the stop names the contig, both lengths and GRCh37.
 sed 's/^##contig=<ID=chr1,length=248956422>/##contig=<ID=chr1,length=249250621>/' \

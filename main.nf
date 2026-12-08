@@ -721,9 +721,9 @@ workflow {
         .map { id, meta, vcf, idx, status, counts, gvcf ->
             if (gvcf == 'blocks' && tools_list.contains('pharmcat')) {
                 error "Sample '${id}': ${vcf.name} is a gVCF (it has reference blocks: ALT <*>, <NON_REF> or '.' " +
-                      "with INFO/END, or a ##GVCFBlock header line), and PharmCAT refuses a gVCF. Remove the " +
-                      "reference blocks and give the file a name without .g.vcf or .genomic.vcf (docs/vcf-first.md " +
-                      "has the commands), or run without pharmcat and cpic."
+                      "with INFO/END, ALT <*> or <NON_REF> with FORMAT/LEN, or a ##GVCFBlock header line), and " +
+                      "PharmCAT refuses a gVCF. Remove the reference blocks and give the file a name without " +
+                      ".g.vcf or .genomic.vcf (docs/vcf-first.md has the commands), or run without pharmcat and cpic."
             }
             if (gvcf == 'name' && tools_list.contains('pharmcat')) {
                 error "Sample '${id}': ${vcf.name} has no reference blocks, but its name contains .g.vcf or " +

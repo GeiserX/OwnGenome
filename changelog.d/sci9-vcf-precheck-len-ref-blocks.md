@@ -1,0 +1,1 @@
+- Nextflow's VCF precheck now finds VCF 4.5 reference blocks given by `FORMAT/LEN` (ALT `<*>` or `<NON_REF>`, no `INFO/END`), so such a gVCF stops before PharmCAT like any other gVCF instead of being read as a plain VCF.
