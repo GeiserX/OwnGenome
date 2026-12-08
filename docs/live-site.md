@@ -181,9 +181,16 @@ A restart is still needed in two cases:
 - The site was started with no password. Stop it and start it again, so the login is turned on.
 - The site reads its hash from `OWNGENOME_LIVE_PASSWORD_HASH` and not from a file. Set the new hash and start the site again.
 
-Your own `og live serve` (in Docker, say) follows its `--password-file` the same way: write a new hash into that file, for example with `(umask 077; bin/og live serve hash-password > ~/.owngenome-live/password)`.
+Your own `og live serve` (in Docker, say) follows its `--password-file` the same way. Write the new hash to a new file first and then move it over the old one, so the site never reads a half-written file and a cancelled prompt leaves the old password in place:
 
-After a restart, every login ends, because the server keeps logins in memory only. A browser that still holds a login from before goes to the login page, and the page says why. While the site is stopped, an open run page says that the site did not answer, and it keeps asking every 5 seconds.
+```bash
+(umask 077; bin/og live serve hash-password > ~/.owngenome-live/password.new) \
+  && mv ~/.owngenome-live/password.new ~/.owngenome-live/password
+```
+
+In Docker, mount the folder that holds the password file, not the file alone, or the container keeps seeing the old file after the `mv`.
+
+After a restart, every login ends, because the server keeps logins in memory only. A browser that still holds a login from before goes to the login page, and the page says why. While the site is stopped, the open page of a run that is still going says that the site did not answer, and it keeps asking every 5 seconds. A finished run's page does not ask, so it shows no note.
 
 ### Failed logins from one address
 
@@ -196,7 +203,7 @@ To end a block before the 15 minutes pass, change the password with `hash-passwo
 
 ### What the terminal and the access log show
 
-Each request prints one line on the terminal with the UTC time, the method, the path and the status: `og live serve: 2026-01-02T10:00:00Z GET /runs/ 200`. The access log gets a `server-start` row when the site starts. It gets a `server-stop` row when the site stops, and the row names the signal (`SIGINT` for Ctrl-C, `SIGTERM` for `kill` or `docker stop`). A `kill -9` leaves no stop row. The browser's request for `/favicon.ico` gets an empty answer and no row.
+Each request prints one line on the terminal with the UTC time, the method, the path and the status: `og live serve: 2026-01-02T10:00:00Z GET /runs/ 200`. The access log gets a `server-start` row when the site starts. It gets a `server-stop` row when the site stops, and the row names the signal: `SIGTERM` for `kill` or `docker stop`, and `SIGINT` for Ctrl-C in the terminal that started it. A `kill -9`, a hang-up and a Ctrl-C to a site started in the background leave no stop row; the site ignores a hang-up when it was started with `nohup`. The browser's request for `/favicon.ico` gets an empty answer and no row.
 
 Every account on the machine can reach 127.0.0.1, and so can anyone a reverse proxy lets through to it. So every reverse-proxy deployment needs a password. Without one, `og live serve` refuses what it can see would put the site in front of other people: `--trust-proxy`, `--allowed-host`, `--tls-cert` with `--tls-key` and `--cookie-secure` each exit 2, and a request with a `Forwarded`, `X-Forwarded-*` or `X-Real-IP` header gets 403 (`forwarded-refused` in the access log). That 403 covers only requests that carry such a header: a proxy that adds none, connects from loopback and passes an allowed Host looks the same as an ssh port forward, which sends no such header and so still works. With a password and `--trust-proxy`, the server reads the client from the last `X-Forwarded-For` entry: set the proxy to append the address of its own peer to that header, or to replace the header with it. With a password, a `--bind` that is not loopback and no `--tls-cert`, it starts and prints a `WARNING` line: the password, the cookie and every page cross the network in clear.
 
