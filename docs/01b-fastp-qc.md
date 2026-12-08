@@ -59,7 +59,7 @@ Trimming writes a second, trimmed FASTQ pair to `fastq_trimmed/`, nearly as larg
 fastp \
   -i input_R1.fastq.gz -I input_R2.fastq.gz \
   -o trimmed_R1.fastq.gz -O trimmed_R2.fastq.gz \
-  --detect_adapter_for_pe \       # PE overlap-based adapter detection
+  --detect_adapter_for_pe \       # Also auto-detect the adapter sequence (overlap trimming is on by default)
   --qualified_quality_phred 20 \  # Bases below Q20 are "unqualified"
   --cut_front --cut_tail \        # Sliding window trim from both ends
   --cut_mean_quality 20 \         # Window mean quality threshold
@@ -72,7 +72,7 @@ fastp \
 
 ### Adapter detection
 
-For paired-end data, fastp uses **overlap analysis** to detect adapters: if the overlap region of R1 and R2 extends beyond the insert, the non-overlapping tails are adapter sequence. This works for any adapter type without needing to specify sequences.
+For paired-end data, fastp uses **overlap analysis** to detect adapters by default, with or without `--detect_adapter_for_pe`: if the overlap region of R1 and R2 extends beyond the insert, the non-overlapping tails are adapter sequence. This works for any adapter type without needing to specify sequences.
 
 Additionally, fastp has 170+ built-in adapter sequences including both **Illumina TruSeq** and **BGI/MGI** adapters in its known adapters database. No platform-specific flags are needed.
 
@@ -125,7 +125,7 @@ fastp's JSON report is automatically detected by MultiQC. The `-R` flag sets the
 ## Notes
 
 - fastp outputs gzip-compressed FASTQs when the output filename ends in `.gz`
-- The `--detect_adapter_for_pe` flag is disabled by default in fastp for PE data — this script enables it explicitly for thorough adapter removal
+- The `--detect_adapter_for_pe` flag is disabled by default in fastp for PE data — this script enables it explicitly. It adds auto-detection of the adapter sequence; the overlap-based trimming of each pair runs without it
 - The script skips fastp when `fastq_trimmed/` already holds the trimmed pair of the raw reads now in `fastq/`: `<sample>_fastp_inputs.tsv` must match the raw R1 and R2 (size, modification time and the checksums of the first and last MiB). When you replace a raw FASTQ, the next run trims again. A raw FASTQ that is a symlink is recorded by the file it points to, so replacing that file counts too. A `fastq_trimmed/` with no `<sample>_fastp_inputs.tsv`, trimmed by an earlier version, is trimmed again once.
 - Step 2 and step 2a (bwa-mem2) align `fastq_trimmed/` only while it matches the raw reads in the same way. When it does not, they stop before they align and say to run this step again, or to set `FASTQ_SUBDIR=fastq` to align the raw reads. Without the raw pair in `fastq/`, they align the trimmed pair as before.
 - To re-run fastp on the same reads, delete the `fastq_trimmed/` directory first

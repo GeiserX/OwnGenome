@@ -5,7 +5,8 @@
 #
 # Performs: adapter auto-detection (Illumina + BGI/MGI built-in), quality
 # trimming (Q20 sliding window), polyG tail removal, length filtering (>=36bp),
-# and per-read overlap-based PE adapter detection.
+# and PE adapter trimming by per-read overlap analysis (on by default) and by
+# the adapter sequence fastp auto-detects (--detect_adapter_for_pe).
 #
 # Skip with: SKIP_TRIM=true
 # The alignment step (02-alignment.sh) auto-detects trimmed FASTQs.
@@ -70,7 +71,8 @@ input_stamp "$R1" "$R2" > "${PART_DIR}/${STAMP##*/}"
 
 # fastp: adapter trimming + QC
 # Flags:
-#   --detect_adapter_for_pe  Enable PE overlap-based adapter detection (off by default for PE)
+#   --detect_adapter_for_pe  Also auto-detect the adapter sequence (off by default for PE;
+#                            overlap-based PE adapter trimming is on without it)
 #   --qualified_quality_phred 20  Mark bases below Q20 as unqualified
 #   --cut_front / --cut_tail  Sliding window quality trimming from both ends
 #   --cut_mean_quality 20    Window mean quality threshold
