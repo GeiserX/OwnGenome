@@ -537,6 +537,76 @@ fn q318x_beside_extra_cyp21a2_copies_is_unresolved_at_four_modules() {
     assert!(!report.contains("CYP21A2 carrier status unresolved"));
 }
 
+/// Red first (review of the Q318X rule): an isolated Q318X deficit stays
+/// unresolved when the other sites leave the arrangement open: five RCCX
+/// modules with one other site read at two copies and four not read; a
+/// deletion at three modules with step 35's verdict; and step 35's verdict
+/// at the rounding tie its table prints as 2.50.
+#[test]
+fn q318x_stays_unresolved_with_sparse_sites_a_deletion_or_a_rounding_tie() {
+    let f = Fixture::new();
+    let t = Dir::new("cyp21a2-q318x-sparse");
+    let table = |modules: u32, finding: &str, verdict: Option<&str>, others: &[&str]| {
+        let mut s = format!(
+            "metric\tvalue\nstatus\tcalled\ncyp21a2_copies\t2\nmodule_total\t{modules}\n\
+             expected_total\t4\nfinding\t{finding}\nconversion_sites\tPSV_Q318X\n"
+        );
+        if let Some(v) = verdict {
+            s += &format!("q318x_beside_duplicate\t{v}\n");
+        }
+        let names = ["In2G", "I172N", "V237E", "V281L", "R356W"];
+        for (site, row) in names.iter().zip(others) {
+            s += &format!("psv_PSV_{site}\t{row}\n");
+        }
+        s += "psv_PSV_Q318X\t30 gene, 45 pseudogene, 0 other reads; copies 2 (2.00); ratio 0.80\n";
+        s
+    };
+    let read2 = "30 gene, 30 pseudogene, 0 other reads; copies 2 (2.00); ratio 1.00";
+    let unread = "2 gene, 1 pseudogene, 0 other reads; copies . (.); ratio .";
+    let read3 = "45 gene, 0 pseudogene, 0 other reads; copies 3 (3.00); ratio 1.00";
+    let tie = "38 gene, 37 pseudogene, 0 other reads; copies 3 (2.50); ratio 1.00";
+    let sparse = t.put(
+        "sparse.tsv",
+        &table(
+            5,
+            "conversion",
+            None,
+            &[read2, unread, unread, unread, unread],
+        ),
+    );
+    let deletion = t.put(
+        "deletion.tsv",
+        &table(3, "deletion", Some("yes"), &[read3; 5]),
+    );
+    let tied = t.put("tied.tsv", &table(4, "conversion", Some("yes"), &[tie; 5]));
+    let carrier = t.put(
+        "carrier.tsv",
+        &table(4, "conversion", Some("no"), &[read2; 5]),
+    );
+    let b = format!("B={carrier}");
+    for (name, path) in [
+        ("sparse", &sparse),
+        ("deletion", &deletion),
+        ("tied", &tied),
+    ] {
+        let a = format!("A={path}");
+        let (rc, log, rows, report) =
+            empty_screen(&f, &t, name, &["--cyp21a2", &a, "--cyp21a2", &b]);
+        assert_eq!(rc, 0, "{log}");
+        assert_eq!(cell(&rows, "CYP21A2", "result"), "one_partner", "{name}");
+        assert_eq!(cell(&rows, "CYP21A2", "findings_a"), ".", "{name}");
+        assert!(
+            report.contains("CYP21A2 carrier status unresolved"),
+            "{name}: {report}"
+        );
+    }
+    // Step 35's "no" keeps the carrier pattern.
+    let a = format!("A={carrier}");
+    let (rc, log, rows, _) = empty_screen(&f, &t, "no", &["--cyp21a2", &a, "--cyp21a2", &b]);
+    assert_eq!(rc, 0, "{log}");
+    assert_eq!(cell(&rows, "CYP21A2", "result"), "shared");
+}
+
 #[test]
 fn smn1_and_cyp21a2() {
     let f = Fixture::new();

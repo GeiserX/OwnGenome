@@ -6,6 +6,7 @@ expected_total	4
 estimate	4.00
 finding	.
 conversion_sites	.
+q318x_beside_duplicate	.
 psv_PSV_In2G	30 gene, 30 pseudogene, 0 other reads; copies . (.); ratio .
 psv_PSV_I172N	30 gene, 30 pseudogene, 0 other reads; copies . (.); ratio .
 psv_PSV_V237E	30 gene, 30 pseudogene, 0 other reads; copies . (.); ratio .

@@ -180,6 +180,9 @@ pub struct Block {
     pub sites: Vec<SiteRead>,
     pub finding: Option<Finding>,
     pub conversion_sites: Vec<String>,
+    /// A `call psv` row: whether [`q318x_beside_duplicate`] held, so a
+    /// reader of the table needs no rounding of its own.
+    pub q318x_beside_duplicate: Option<bool>,
 }
 
 impl Block {
@@ -203,6 +206,7 @@ impl Block {
             sites: Vec::new(),
             finding: None,
             conversion_sites: Vec::new(),
+            q318x_beside_duplicate: None,
         }
     }
 
@@ -476,6 +480,7 @@ pub fn psv_assess(row: &Locus, mut b: Block, counts: &HashMap<String, SiteCounts
         .collect();
     b.finding = None;
     b.conversion_sites = Vec::new();
+    b.q318x_beside_duplicate = None;
     let (Status::Called, Some(module_total)) = (b.status, b.module_total) else {
         b.status = Status::NotAssessed;
         return b;
@@ -537,8 +542,10 @@ pub fn psv_assess(row: &Locus, mut b: Block, counts: &HashMap<String, SiteCounts
     };
     // Q318X alone, with the other sites above the usual count, fits Q318X
     // on a duplicated CYP21A2 beside a functional copy as well as a
-    // conversion: the reading says unresolved (the finding stays).
-    let beside_duplicate = finding == Finding::Conversion
+    // conversion: the reading says unresolved (the finding stays). It does
+    // when the module total is under the usual count too, where the finding
+    // is a deletion, and then names the low site.
+    let beside_duplicate = matches!(finding, Finding::Conversion | Finding::Deletion)
         && q318x_beside_duplicate(
             &b.sites
                 .iter()
@@ -546,7 +553,12 @@ pub fn psv_assess(row: &Locus, mut b: Block, counts: &HashMap<String, SiteCounts
                 .collect::<Vec<_>>(),
             &conv_names,
             usual,
+            module_total > expected,
         );
+    if beside_duplicate {
+        b.conversion_sites = conv_names.clone();
+    }
+    b.q318x_beside_duplicate = Some(beside_duplicate);
     b.copies = Some(copies);
     b.finding = Some(finding);
     let sites = conv_names
@@ -572,26 +584,38 @@ pub fn psv_assess(row: &Locus, mut b: Block, counts: &HashMap<String, SiteCounts
 /// The catalog's reading key for [`q318x_beside_duplicate`].
 pub const Q318X_BESIDE_DUPLICATE: &str = "conversion_q318x_beside_duplicate";
 
-/// Whether a CYP21A2 conversion is Q318X alone with the other sites read
+/// Whether a CYP21A2 deficit is Q318X alone with the other sites read
 /// above the `usual` gene count (the median of their estimates rounds
 /// higher). Q318X often sits on a chromosome with a duplicated CYP21A2,
 /// beside a functional copy (Kleinle et al. 2009, PMID 19773403), which is
 /// not a carrier allele; depth and site counts cannot tell that from a
 /// conversion of a chromosome's only copy, whatever the module total.
+/// With `extra_modules` (more RCCX modules than usual) the arrangement is
+/// unresolved too unless every other site was read: a few sites at the
+/// usual count do not rule the duplicated allele out.
 /// `sites` are each site's name and estimate (`None` when not read),
 /// `low` the low sites. The couple screen applies the same rule.
-pub fn q318x_beside_duplicate(sites: &[(&str, Option<f64>)], low: &[String], usual: i64) -> bool {
+pub fn q318x_beside_duplicate(
+    sites: &[(&str, Option<f64>)],
+    low: &[String],
+    usual: i64,
+    extra_modules: bool,
+) -> bool {
     let is_q318x = |n: &str| n == "PSV_Q318X" || n == "Q318X";
     if !matches!(low, [only] if is_q318x(only)) {
         return false;
     }
-    let mut others: Vec<f64> = sites
+    let other_sites: Vec<Option<f64>> = sites
         .iter()
         .filter(|(n, _)| !is_q318x(n))
-        .filter_map(|(_, e)| *e)
+        .map(|(_, e)| *e)
         .collect();
+    if extra_modules && other_sites.iter().any(Option::is_none) {
+        return true;
+    }
+    let mut others: Vec<f64> = other_sites.into_iter().flatten().collect();
     if others.is_empty() {
-        return false;
+        return extra_modules;
     }
     others.sort_by(f64::total_cmp);
     let mid = others.len() / 2;

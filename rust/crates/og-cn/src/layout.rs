@@ -311,6 +311,15 @@ fn psv(row: &Locus, b: &Block) -> Table {
         ("estimate", f2(b.estimate)),
         ("finding", b.finding.map_or(".", |f| f.as_str()).to_owned()),
         ("conversion_sites", or_dot(&b.conversion_sites.join(","))),
+        (
+            "q318x_beside_duplicate",
+            match b.q318x_beside_duplicate {
+                Some(true) => "yes",
+                Some(false) => "no",
+                None => ".",
+            }
+            .to_owned(),
+        ),
     ]);
     for s in &b.sites {
         rows.push((

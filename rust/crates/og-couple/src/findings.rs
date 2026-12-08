@@ -1013,24 +1013,35 @@ pub fn cyp21a2(path: &str, list: &CarrierList) -> Result<Cyp21a2, Die> {
             .iter()
             .filter_map(|(k, v)| Some((k.strip_prefix("psv_")?, site_estimate(v))))
             .collect();
-        let others_read = site_estimates
+        let others: Vec<Option<f64>> = site_estimates
             .iter()
-            .any(|(n, e)| !matches!(*n, "PSV_Q318X" | "Q318X") && e.is_some());
+            .filter(|(n, _)| !matches!(*n, "PSV_Q318X" | "Q318X"))
+            .map(|(_, e)| *e)
+            .collect();
+        let others_read = others.iter().any(Option::is_some);
+        let all_others_read = others_read && others.iter().all(Option::is_some);
         let usual = get("expected_total")
             .parse::<i64>()
             .map_or(2, |e| e.div_euclid(2));
-        let beside_duplicate = if others_read {
-            og_cn::engine::q318x_beside_duplicate(&site_estimates, &low, usual)
-        } else {
-            extra_modules && matches!(sites.trim(), "PSV_Q318X" | "Q318X")
+        // Step 35 writes its own verdict, from the estimates before the
+        // table rounds them; an older table is read from its rows.
+        let beside_duplicate = match get("q318x_beside_duplicate") {
+            "yes" => true,
+            "no" => false,
+            _ if others_read => {
+                og_cn::engine::q318x_beside_duplicate(&site_estimates, &low, usual, extra_modules)
+            }
+            _ => extra_modules && matches!(sites.trim(), "PSV_Q318X" | "Q318X"),
         };
-        if kind == Some("conversion") && beside_duplicate {
+        if beside_duplicate {
             let mut gap = format!(
                 "CYP21A2 carrier status unresolved: a Q318X PSV deficit with {} RCCX modules ({} expected){} can occur when a functional CYP21A2 copy shares the same chromosome.",
                 get("module_total"),
                 get("expected_total"),
-                if others_read {
+                if all_others_read {
                     " and more than two CYP21A2 copies at the other sites"
+                } else if others_read {
+                    " and not every other site read"
                 } else {
                     ""
                 }

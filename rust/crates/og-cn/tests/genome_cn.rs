@@ -2025,14 +2025,56 @@ fn a_q318x_deficit_beside_extra_cyp21a2_copies_reads_unresolved() {
                 && !reading.contains("a carrier pattern for 21-hydroxylase deficiency"),
             "module total {total}: {reading}"
         );
+        // The table carries the verdict, so step 39 needs no rounding.
+        assert_eq!(b.v("q318x_beside_duplicate"), Some("yes"), "{b:?}");
     }
+    // Red first (review): at three modules the finding is a deletion, and
+    // the same Q318X-only deficit beside three copies at the other sites
+    // reads unresolved, with the low site named for step 39.
+    let (bed, pile) = cyp_fixture(&r, 3.0, &dup);
+    let b = cyp_call(&bed, &pile, 0.1);
+    assert_eq!(
+        (b.v("finding"), b.conversion_sites(), b.total()),
+        (Some("deletion"), vec!["PSV_Q318X"], Some(3)),
+        "{b:?}"
+    );
+    assert_eq!(b.v("q318x_beside_duplicate"), Some("yes"), "{b:?}");
+    let reading = b.v("reading").unwrap_or_default();
+    assert!(
+        reading.contains("carrier status unresolved")
+            && !reading.contains("a carrier pattern for 21-hydroxylase deficiency"),
+        "{reading}"
+    );
     let (bed, pile) = cyp_fixture(&r, 4.0, &[("PSV_Q318X", 1.0)]);
     let b = cyp_call(&bed, &pile, 0.1);
     assert_eq!(b.conversion_sites(), vec!["PSV_Q318X"], "{b:?}");
+    assert_eq!(b.v("q318x_beside_duplicate"), Some("no"), "{b:?}");
     let reading = b.v("reading").unwrap_or_default();
     assert!(
         reading.contains("a carrier pattern for 21-hydroxylase deficiency")
             && !reading.contains("unresolved"),
         "{reading}"
     );
+}
+
+/// Red first (review): with more RCCX modules than usual, a Q318X-only
+/// deficit stays unresolved unless every other site was read; one site at
+/// the usual count does not rule the duplicated allele out.
+#[test]
+fn q318x_beside_duplicate_needs_every_other_site_to_clear_extra_modules() {
+    use og_cn::engine::q318x_beside_duplicate;
+    let low = vec!["PSV_Q318X".to_owned()];
+    let sparse = [
+        ("PSV_In2G", Some(2.0)),
+        ("PSV_I172N", None),
+        ("PSV_V237E", None),
+        ("PSV_V281L", None),
+        ("PSV_R356W", None),
+        ("PSV_Q318X", Some(1.0)),
+    ];
+    assert!(q318x_beside_duplicate(&sparse, &low, 2, true));
+    assert!(!q318x_beside_duplicate(&sparse, &low, 2, false));
+    let full: Vec<(&str, Option<f64>)> =
+        sparse.iter().map(|(n, e)| (*n, e.or(Some(2.0)))).collect();
+    assert!(!q318x_beside_duplicate(&full, &low, 2, true));
 }

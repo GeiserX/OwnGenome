@@ -793,3 +793,9 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+cn	cyp-normal	t.tsv	the CYP21A2 table carries step 35's Q318X verdict (q318x_beside_duplicate), so step 39 does not round the printed estimates again
+cn	cyp-deletion	t.tsv	the CYP21A2 table carries step 35's Q318X verdict (q318x_beside_duplicate), so step 39 does not round the printed estimates again
+cn	cyp-conversion	t.tsv	the CYP21A2 table carries step 35's Q318X verdict (q318x_beside_duplicate), so step 39 does not round the printed estimates again
+cn	cyp-mapq0	t.tsv	the CYP21A2 table carries step 35's Q318X verdict (q318x_beside_duplicate), so step 39 does not round the printed estimates again
+cn	cyp-empty	t.tsv	the CYP21A2 table carries step 35's Q318X verdict (q318x_beside_duplicate), so step 39 does not round the printed estimates again
+cn	py311-cyp-conversion	t.tsv	the CYP21A2 table carries step 35's Q318X verdict (q318x_beside_duplicate), so step 39 does not round the printed estimates again
