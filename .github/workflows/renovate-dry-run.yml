@@ -65,7 +65,7 @@ jobs:
   # conf/containers.config; this job checks docs/versions.md and, when it is
   # stale, prints the command to run on the branch.
   versions-doc:
-    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -94,9 +94,9 @@ jobs:
         run: scripts/ci/gen-versions-doc.sh --check
 
   lookup:
-    # Runs where OG_LINUX_RUNNER says; a fork's pull request always runs on
-    # ubuntu-latest.
-    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
+    # Runs where OG_LINUX_RUNNER says; a pull request uses our own runners
+    # only when GeiserX opened it from a branch of this repo.
+    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 40
     env:
       RENOVATE_VERSION: 44.264.1
