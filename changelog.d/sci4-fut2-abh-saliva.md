@@ -1,0 +1,1 @@
+- Traits: the FUT2 secretor readings name the A, B and H blood group antigens; a non-secretor reads "no A, B or H blood group antigens in saliva (Lewis a can still be present)" instead of no blood group antigens at all.
