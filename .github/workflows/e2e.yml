@@ -603,7 +603,8 @@ jobs:
           if docker info -f '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter; then
             change+=' | .features["containerd-snapshotter"] = false'
           fi
-          if mountpoint -q /mnt && [ "$(df --output=avail -k /mnt | tail -1)" -gt "$(df --output=avail -k / | tail -1)" ]; then
+          if mountpoint -q /mnt && [ "$(df --output=avail -k /mnt | tail -1)" -gt "$(df --output=avail -k / | tail -1)" ] \
+            && [ "$(docker info -f '{{.DockerRootDir}}')" != /mnt/docker ]; then
             change+=' | .["data-root"] = "/mnt/docker"'
           fi
           if [ "$change" != . ] && [ "$RUNNER_ENV" != github-hosted ]; then
