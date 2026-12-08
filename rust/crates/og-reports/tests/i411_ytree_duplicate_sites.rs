@@ -36,11 +36,15 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 fn setup(d: &Path) {
-    let rows: String = TABLE
+    setup_with(d, TREE, &TABLE);
+}
+
+fn setup_with(d: &Path, tree: &str, table: &[(&str, u32, char, char)]) {
+    let rows: String = table
         .iter()
         .map(|(n, p, a, de)| format!("chry\t{n}\tR-{n}\t{p}\t{a}->{de}\t{a}\t{de}\n"))
         .collect();
-    fs::write(d.join("current_tree.json"), TREE).unwrap();
+    fs::write(d.join("current_tree.json"), tree).unwrap();
     fs::write(d.join("positions_ftdna_hg38.txt"), rows).unwrap();
     fs::write(d.join("positions_yfull_hg38.txt"), "").unwrap();
     fs::write(
@@ -53,10 +57,19 @@ fn setup(d: &Path) {
 /// The `_y_tree.txt` row and the `_y_tree_path.tsv` rows of a pileup where
 /// each named SNP reads derived at depth 12.
 fn place(d: &Path, tag: &str, derived: &[&str]) -> (Vec<(String, String)>, String) {
+    place_with(d, &TABLE, tag, derived)
+}
+
+fn place_with(
+    d: &Path,
+    table: &[(&str, u32, char, char)],
+    tag: &str,
+    derived: &[&str],
+) -> (Vec<(String, String)>, String) {
     let pileup: String = derived
         .iter()
         .map(|n| {
-            let (_, pos, _, der) = TABLE.iter().find(|r| r.0 == *n).unwrap();
+            let (_, pos, _, der) = table.iter().find(|r| r.0 == *n).unwrap();
             format!(
                 "chrY\t{pos}\tN\t12\t{}\t{}\n",
                 der.to_string().repeat(12),
@@ -122,5 +135,35 @@ fn two_names_at_one_site_give_one_vote() {
     assert_eq!(get(&row, "Path_derived"), "1", "{row:?}");
     // Level, Branch, SNPs, On_tables, Derived, Ancestral, No_call.
     assert!(path.contains("\n1\tL\t2\t2\t1\t0\t0\t"), "{path}");
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// The row's site counts count a site once over the tree. Sibling branches
+/// A and B both list one site (a1, b1), A has a site of its own (a2) and an
+/// uncovered site under two names (u, udup). With a1 and a2 derived, two
+/// sites are called and two are callable, and A's path covers 2 of its 3
+/// sites. Counted per name, that was 3 calls, 3 callable and 2 of 4. The
+/// path file keeps the catalog's 4 names on A.
+#[test]
+fn the_row_counts_a_site_shared_by_siblings_once() {
+    const SIBLINGS: &str = r#"{"id": "", "snps": "", "children": [
+ {"id": "A", "snps": "a1, a2, u, udup", "children": []},
+ {"id": "B", "snps": "b1", "children": []}]}"#;
+    const T: [(&str, u32, char, char); 5] = [
+        ("a1", 3000500, 'C', 'T'),
+        ("a2", 3000600, 'G', 'A'),
+        ("u", 3000700, 'A', 'G'),
+        ("udup", 3000700, 'A', 'G'),
+        ("b1", 3000500, 'C', 'T'),
+    ];
+    let d = scratch("siblings");
+    setup_with(&d, SIBLINGS, &T);
+    let (row, path) = place_with(&d, &T, "siblings", &["a1", "a2"]);
+    assert_eq!(get(&row, "Hg"), "A", "{row:?}");
+    assert_eq!(get(&row, "SNPs_called"), "2", "{row:?}");
+    assert_eq!(get(&row, "Informative_callable"), "2", "{row:?}");
+    assert_eq!(get(&row, "Path_breadth"), "0.667", "{row:?}");
+    // Level, Branch, SNPs, On_tables, Derived, Ancestral, No_call.
+    assert!(path.contains("\n1\tA\t4\t4\t2\t0\t1\t"), "{path}");
     let _ = fs::remove_dir_all(&d);
 }

@@ -72,7 +72,7 @@ use crate::{Error, Outcome};
 use og_filters::args::Spec;
 use og_io::Utf8;
 use rustc_hash::FxHashMap;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::Write;
 
@@ -646,8 +646,6 @@ struct Stats {
     d: u32,
     a: u32,
     n: u32,
-    /// SNPs on the tables whose site has `--min-depth` reads, called or not.
-    callable: u32,
     der_sites: Sites,
 }
 
@@ -745,16 +743,14 @@ fn node_stats(
         d: 0,
         a: 0,
         n: 0,
-        callable: 0,
         der_sites: Sites::Zero,
     };
     for g in l.tree.node_groups(node) {
         s.snps += 1;
-        let (_, Some(snp)) = place_snp(l.tree.group(g), &l.table) else {
+        let (_, Some(_)) = place_snp(l.tree.group(g), &l.table) else {
             continue;
         };
         s.on_table += 1;
-        s.callable += u32::from(callable(snp, pileup, min_depth).is_some());
     }
     for (_, snp) in voting(l, node, inherited) {
         match call(snp, pileup, min_depth) {
@@ -767,6 +763,19 @@ fn node_stats(
         }
     }
     s
+}
+
+/// A branch's sites on the tables, each once (two names of one site are one).
+fn table_sites(l: &Loaded, node: &Node) -> Vec<(Site, Snp)> {
+    let mut out: Vec<(Site, Snp)> = Vec::new();
+    for g in l.tree.node_groups(node) {
+        if let (_, Some(snp)) = place_snp(l.tree.group(g), &l.table)
+            && !out.iter().any(|&(s, _)| s == site(snp))
+        {
+            out.push((site(snp), snp));
+        }
+    }
+    out
 }
 
 /// The name ids of a branch's ancestral SNPs that vote, in order.
@@ -885,7 +894,24 @@ fn place(dir: &str, pileup_path: &str, sample: &str, prefix: &str, min_depth: i1
         .labels
         .get("positions")
         .map_or("position tables", String::as_str);
-    let called: u64 = stats.iter().map(|s| u64::from(s.d + s.a)).sum();
+    // The counts of sites in the row count each site once over the tree:
+    // sibling branches can list one site, and one observation is one call.
+    // The path file keeps the catalog's counts per branch (SNPs, On_tables).
+    let (mut called_sites, mut callable_sites) = (HashSet::new(), HashSet::new());
+    for n in nodes {
+        for (s, snp) in table_sites(&l, n) {
+            if callable(snp, &pileup, min_depth).is_some() {
+                callable_sites.insert(s);
+            }
+            if matches!(
+                call(snp, &pileup, min_depth),
+                Call::Derived | Call::Ancestral
+            ) {
+                called_sites.insert(s);
+            }
+        }
+    }
+    let called = called_sites.len();
     let term = path.last().copied();
     let id = |i: usize| nodes[i].id.as_deref().unwrap_or_default();
     let hg = term.map_or("NA", id);
@@ -895,7 +921,7 @@ fn place(dir: &str, pileup_path: &str, sample: &str, prefix: &str, min_depth: i1
     let mut anc_term = String::from(".");
     let mut outvoted: Vec<&str> = Vec::new();
     let (mut pd, mut pa, mut pn) = (0u64, 0u64, 0u64);
-    let (mut p_on, mut p_callable) = (0u64, 0u64);
+    let mut path_sites: HashSet<Site> = HashSet::new();
     let anc_ids: Vec<Vec<u32>> = path
         .iter()
         .map(|&i| ancestral_ids(&l, &nodes[i], &inherited[i], &pileup, min_depth))
@@ -922,10 +948,7 @@ fn place(dir: &str, pileup_path: &str, sample: &str, prefix: &str, min_depth: i1
             pa + u64::from(s.a),
             pn + u64::from(s.n),
         );
-        (p_on, p_callable) = (
-            p_on + u64::from(s.on_table),
-            p_callable + u64::from(s.callable),
-        );
+        path_sites.extend(table_sites(&l, &nodes[i]).into_iter().map(|(s, _)| s));
         if single(s) {
             outvoted.push(anc[0]);
         }
@@ -939,11 +962,15 @@ fn place(dir: &str, pileup_path: &str, sample: &str, prefix: &str, min_depth: i1
         outvoted.join(",")
     };
     let level = path.len();
-    let informative: u64 = stats.iter().map(|s| u64::from(s.callable)).sum();
-    let breadth = if p_on == 0 {
+    let informative = callable_sites.len();
+    let p_callable = path_sites
+        .iter()
+        .filter(|s| callable_sites.contains(s))
+        .count();
+    let breadth = if path_sites.is_empty() {
         ".".to_owned()
     } else {
-        crate::fixed(p_callable as f64 / p_on as f64, 3)
+        crate::fixed(p_callable as f64 / path_sites.len() as f64, 3)
     };
     let (c_id, c_support, t_support) = match conflict {
         Some((c, cs, ts)) => (id(c), cs.to_string(), ts.to_string()),
