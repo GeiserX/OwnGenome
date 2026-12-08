@@ -1,0 +1,1 @@
+- CPIC lookup (step 27) warns about a gene PharmCAT and pypgx both called with different diplotypes, with both calls and the drugs whose guidance pypgx does not confirm; the summary and both reports name each such gene beside the PharmCAT vs pypgx conflict count.

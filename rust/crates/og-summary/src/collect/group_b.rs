@@ -1123,6 +1123,32 @@ mod tests {
     }
 
     #[test]
+    fn comparison_names_each_conflicting_gene_with_both_calls() {
+        let dir = Dir::new("pharmcat-pypgx-conflict-genes");
+        dated(&dir, PHARM, REPORT, 10);
+        dated(&dir, PYPGX, ROWS, 11);
+        let rows = "Gene\tPharmCAT_diplotype\tpypgx_diplotype\tMatch\nCYP2C19\t*1/*1\t*1/*2\tNo\nCYP2D6\t*1/*1\t*1/*1\tYes\n";
+        dated(&dir, COMP, rows, 11);
+        let pycompat::json::Value::Object(data) = pypgx_comparison(&dir).to_json() else {
+            unreachable!()
+        };
+        let pycompat::json::Value::Object(comparison) = &data["comparison"] else {
+            unreachable!()
+        };
+        let text = |v: &str| pycompat::json::Value::Str(v.into());
+        let want = pycompat::json::Value::Array(vec![pycompat::json::Value::Object(
+            [
+                ("gene".to_owned(), text("CYP2C19")),
+                ("pharmcat".to_owned(), text("*1/*1")),
+                ("pypgx".to_owned(), text("*1/*2")),
+            ]
+            .into_iter()
+            .collect(),
+        )]);
+        assert_eq!(comparison.get("conflict_genes"), Some(&want));
+    }
+
+    #[test]
     fn comparison_uses_both_baselines_and_counts_exact_unresolved_rows() {
         let dir = Dir::new("pharmcat-pypgx-comparison");
         dated(&dir, PHARM, REPORT, 10);

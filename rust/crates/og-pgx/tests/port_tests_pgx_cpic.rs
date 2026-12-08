@@ -2414,3 +2414,70 @@ fn control_without_the_polg_row_no_valproate_line() {
         "control: without the POLG row the same hit gives no valproic acid line"
     );
 }
+
+/// PharmCAT and pypgx both call a gene but disagree: the recommendations
+/// name the gene, both calls and the drugs, and do not say all is well.
+#[test]
+fn a_gene_both_tools_called_differently_is_named() {
+    let work = Scratch::new("pypgx-conflict");
+    let data = genes(vec![
+        (
+            "CYP2C19",
+            with(
+                dip("*1", "*1", "Normal Metabolizer"),
+                "relatedDrugs",
+                a(vec![
+                    o(vec![("name", s("clopidogrel"))]),
+                    o(vec![("name", s("voriconazole"))]),
+                ]),
+            ),
+        ),
+        ("CYP2D6", dip("*1", "*1", "Normal Metabolizer")),
+        ("CYP2C9", dip("*1", "*1", "Normal Metabolizer")),
+    ]);
+    let r = run_report(
+        &work,
+        "CONFLICT",
+        &data,
+        &Opts {
+            pypgx: Some(vec![
+                ("CYP2C19", "*1/*2", "Intermediate Metabolizer"),
+                ("CYP2D6", "*1/*2", "Normal Metabolizer"),
+                ("CYP2C9", "*1/*1", "Normal Metabolizer"),
+            ]),
+            ..Opts::default()
+        },
+    );
+    assert_eq!(r.rc, 0, "conflict: exits 0");
+    let warn: Vec<&str> = r
+        .rec
+        .lines()
+        .filter(|l| l.trim_start().starts_with("WARNING:"))
+        .collect();
+    assert_eq!(
+        warn,
+        [
+            "  WARNING: PharmCAT and pypgx (step 32) disagree on CYP2C19: PharmCAT called *1/*1 (Normal Metabolizer), pypgx called *1/*2 (Intermediate Metabolizer). PharmCAT's guidance for clopidogrel, voriconazole is not confirmed by pypgx: confirm CYP2C19 with a clinical test before acting on it."
+        ],
+        "conflict: one WARNING line, on one line so the summary keeps all of it: {}",
+        r.rec
+    );
+    assert!(
+        r.rec.contains(
+            "  NOTE: PharmCAT called CYP2D6 *1/*1 (Normal Metabolizer) and pypgx (step 32) called *1/*2 (Normal Metabolizer): the diplotypes differ, both phenotypes are normal."
+        ),
+        "conflict: a disagreement with two normal phenotypes is a NOTE: {}",
+        r.rec
+    );
+    assert!(
+        !r.rec
+            .contains("No gene that PharmCAT could not call has a pypgx call"),
+        "conflict: the all-clear line is not printed: {}",
+        r.rec
+    );
+    assert!(
+        !r.rec.contains("CYP2C9 *1/*1"),
+        "conflict: a concordant gene gets no line: {}",
+        r.rec
+    );
+}

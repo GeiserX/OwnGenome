@@ -13228,7 +13228,14 @@
     "comparison": {
      "conflicts": 1,
      "one_tool_only": 2,
-     "concordant": 1
+     "concordant": 1,
+     "conflict_genes": [
+      {
+       "gene": "CYP2C19",
+       "pharmcat": "",
+       "pypgx": ""
+      }
+     ]
     }
    }
   },

@@ -280,9 +280,42 @@ pub(crate) fn compare_with_core_hold(
     rows
 }
 
+/// The line for a gene both tools called with different diplotypes (a
+/// comparison row `No`). PharmCAT's guidance stays PharmCAT's, marked as not
+/// confirmed. A WARNING unless both phenotypes are normal; the whole warning
+/// sits on one line, the one the summary keeps.
+fn conflict_line(r: &Comparison, guidance: &GuidanceMap, related: &Related) -> String {
+    let gene = &r.gene;
+    let phen = |p: &str| {
+        if p.is_empty() {
+            "no phenotype".to_owned()
+        } else {
+            p.to_owned()
+        }
+    };
+    let (pc, pc_phen) = (&r.pharmcat, phen(&r.pharmcat_phenotype));
+    let (pg, pg_phen) = (&r.pypgx, phen(&r.pypgx_phenotype));
+    if is_normal(&r.pharmcat_phenotype) && is_normal(&r.pypgx_phenotype) {
+        return format!(
+            "  NOTE: PharmCAT called {gene} {pc} ({pc_phen}) and pypgx (step 32) called {pg} ({pg_phen}): the diplotypes differ, both phenotypes are normal."
+        );
+    }
+    let names = gene_drugs(gene, guidance, related);
+    let what = if names.is_empty() {
+        format!("PharmCAT's guidance for {gene}")
+    } else {
+        format!("PharmCAT's guidance for {}", names.join(", "))
+    };
+    format!(
+        "  WARNING: PharmCAT and pypgx (step 32) disagree on {gene}: PharmCAT called {pc} ({pc_phen}), pypgx called {pg} ({pg_phen}). {what} is not confirmed by pypgx: confirm {gene} with a clinical test before acting on it."
+    )
+}
+
 /// Lines for genes PharmCAT reports on but could not call, or called
 /// `incomplete`, while pypgx did: the medications section is silent on them,
-/// so say so. Genes step 36 held back are left to its section.
+/// so say so. A gene both tools called differently gets a line too: its
+/// guidance follows PharmCAT's call alone. Genes step 36 held back are left
+/// to its section.
 pub fn pypgx_warnings(
     calls: &[GeneCall],
     pypgx: &HashMap<String, PypgxCall>,
@@ -290,13 +323,23 @@ pub fn pypgx_warnings(
     related: &Related,
     held_back: &HashSet<String>,
 ) -> Vec<String> {
+    // The comparison's own rule decides what a conflict is.
+    let conflicts: HashMap<String, Comparison> = compare(calls, pypgx)
+        .into_iter()
+        .filter(|r| r.matched == "No")
+        .map(|r| (r.gene.clone(), r))
+        .collect();
     let mut lines = Vec::new();
     for c in calls {
+        if held_back.contains(&c.gene) {
+            continue;
+        }
         // An incomplete call rests on positions PharmCAT never read and gets
         // no drug guidance: pypgx's call is the other one that can settle it.
-        if (c.called && !c.ambiguous() && c.status() != Status::Incomplete)
-            || held_back.contains(&c.gene)
-        {
+        if c.called && !c.ambiguous() && c.status() != Status::Incomplete {
+            if let Some(r) = conflicts.get(&c.gene) {
+                lines.push(conflict_line(r, guidance, related));
+            }
             continue;
         }
         let Some(p) = pypgx.get(&c.gene) else {
