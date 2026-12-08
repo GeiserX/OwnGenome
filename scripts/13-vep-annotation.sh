@@ -136,11 +136,13 @@ run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
 # Split and left-align against the reference (see the header). -T keeps the
 # contigs the reference holds: bcftools norm stops at the first record whose
 # contig the FASTA lacks. -c w warns on a REF base that differs, as step 06.
-# --keep-sum AD (when the VCF has AD): a split 1/2 keeps the reads of the other ALT in its REF
-# count, so the allele balance of each half stays true. The split writes the
-# ALT the sample does not carry as 0/0 (0/1 with ALT A,C gives a 0/0 record
-# for C), so the view after it keeps records with an observed ALT index.
-# A partial genotype such as 1/. keeps its known ALT and its missing copy.
+# --multi-overlaps .: the other ALT of a split 1/2 becomes missing, not REF,
+# so the halves read 1/. and ./1 (the default 0 writes 1/0 and 0/1, a REF
+# copy the sample does not carry). --keep-sum AD (when the VCF has AD): each
+# half keeps the reads of the other ALT in its REF count. The split writes
+# the ALT the sample does not carry as 0/. (0/1 with ALT A,C gives a 0/.
+# record for C), so the view after it keeps records with an observed ALT
+# index. A partial genotype such as 1/. keeps its known ALT and its missing copy.
 awk -v OFS='\t' '{print $1, 1, 2147483647}' "${REF_FASTA}.fai" > "$REF_TARGETS"
 OFF_REF=$(run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
     bcftools index -s "/genome/${SAMPLE}/${VCF_DIR}/${SAMPLE}.vcf.gz" \
@@ -153,7 +155,7 @@ KEEP_SUM=()
 PASS_HDR=$(run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" bcftools view -h "$(cpath "$PASS_VCF")")
 case "$PASS_HDR" in *'##FORMAT=<ID=AD,'*) KEEP_SUM=(--keep-sum AD) ;; esac
 run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
-  bcftools norm -m -any ${KEEP_SUM[@]+"${KEEP_SUM[@]}"} -c w -f "$REF_FASTA_C" -T "$(cpath "$REF_TARGETS")" -Oz -o "$(cpath "$NORM_VCF")" "$(cpath "$PASS_VCF")"
+  bcftools norm -m -any --multi-overlaps . ${KEEP_SUM[@]+"${KEEP_SUM[@]}"} -c w -f "$REF_FASTA_C" -T "$(cpath "$REF_TARGETS")" -Oz -o "$(cpath "$NORM_VCF")" "$(cpath "$PASS_VCF")"
 run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
   bcftools view -i 'ALT!="." && GT~"[1-9]"' -Oz -o "$(cpath "$PASS_VCF")" "$(cpath "$NORM_VCF")"
 rm -f "$NORM_VCF"
