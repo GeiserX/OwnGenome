@@ -1,0 +1,1 @@
+- The step 16b page now says that `<sample>.thresholds.bed.gz` holds base counts per window or capture region, not fractions, and says where to read the genome-wide share that its coverage rules apply to.
