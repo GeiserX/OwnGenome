@@ -762,8 +762,10 @@ mod tests {
         let d = section(call, &format!("{}\n", crate::mito::NUMT_DEFAULT));
         assert_eq!(
             at(&d, &["annotation", "numt"]),
-            &s("NuMT filter used a default depth (no median autosomal depth was given, so it \
-                ran at depth 0 and marked no call as a possible NuMT)")
+            &s(
+                "NuMT filter used a default depth (no median autosomal depth was given, so it \
+                ran at depth 0 and marked no call as a possible NuMT)"
+            )
         );
         let d = section(call, "");
         let Value::Object(a) = at(&d, &["annotation"]) else {
