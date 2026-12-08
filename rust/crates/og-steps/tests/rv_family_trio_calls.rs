@@ -13,6 +13,14 @@
 //!    that parent.
 //! 3. Parental reads: a parent called 0/0 with reads on the new allele (a
 //!    mosaic parent) keeps a de novo candidate out of `pass`.
+//! 4. An origin inferred from an untested parent: in a duo (mother not
+//!    sequenced) or a trio where the mother has no call, an ALT the father
+//!    lacks goes to the mother by exclusion only; it may be new in the child,
+//!    on either copy. Two such ALTs in one gene are `unknown (other parent
+//!    not genotyped)`, never `in cis`, and the origin reads `mother
+//!    (inferred)`; with the father carrying one of the two the pair stays
+//!    in trans. The report's count of undetermined sites names the
+//!    unsequenced parent too.
 
 use std::collections::HashMap;
 use std::fs;
@@ -608,5 +616,184 @@ fn a_parents_reads_on_the_new_allele_keep_it_out_of_pass() {
         at(5_000_400),
         vec![("1/2".to_owned(), "low".to_owned())],
         "two reads on the new ALT of a 1/2 in the mother: not pass"
+    );
+}
+
+// ---- 4. an origin inferred from an untested parent ------------------------
+
+/// `kid` with father `dad` and mother `mum`; `mum_sequenced` says whether
+/// the mother is sequenced.
+fn members_with(d: &Path, mum_sequenced: bool) -> String {
+    let p = d.join("members.tsv");
+    let seq = if mum_sequenced { "yes" } else { "no" };
+    fs::write(
+        &p,
+        format!(
+            "sample\tsex\tfather\tmother\tpartner\tin_pedigree\tsequenced\n\
+             kid\tfemale\tdad\tmum\t\tyes\tyes\n\
+             dad\tmale\t\t\tmum\tyes\tyes\n\
+             mum\tfemale\t\t\tdad\tyes\t{seq}\n"
+        ),
+    )
+    .unwrap();
+    p.display().to_string()
+}
+
+/// A joint VCF of the samples `names` (GT only); each record is `(pos,
+/// genotypes)` on chr1, REF A, ALT G.
+fn gt_vcf(d: &Path, names: &[&str], records: &[(i64, &[&str])]) -> String {
+    let mut out = format!(
+        "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=248956422>\n\
+         ##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n\
+         #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{}\n",
+        names.join("\t")
+    );
+    for (pos, gts) in records {
+        out += &format!(
+            "chr1\t{pos}\t.\tA\tG\t50\tPASS\t.\tGT\t{}\n",
+            gts.join("\t")
+        );
+    }
+    let p = d.join("family.vcf");
+    fs::write(&p, out).unwrap();
+    p.display().to_string()
+}
+
+/// The two candidates at chr1:100 and chr1:200, both in gene G1.
+fn two_candidates(d: &Path) -> String {
+    candidates(
+        d,
+        &[("chr1", 100, "A", "G", "G1"), ("chr1", 200, "A", "G", "G1")],
+    )
+}
+
+fn pair(a_from: &str, b_from: &str, phase: &str) -> Vec<Vec<String>> {
+    vec![
+        [
+            "kid",
+            "G1",
+            "chr1:100:A>G",
+            "chr1:200:A>G",
+            a_from,
+            b_from,
+            phase,
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+    ]
+}
+
+#[test]
+fn two_alts_absent_from_the_only_tested_parent_are_not_in_cis() {
+    // a duo: the father is 0/0 at both of the child's heterozygous sites
+    let d = scratch("duo-inferred");
+    let m = members_with(&d, false);
+    let vcf = gt_vcf(
+        &d,
+        &["kid", "dad"],
+        &[(100, &["0/1", "0/0"]), (200, &["0/1", "0/0"])],
+    );
+    let out = report(&d, &m, &vcf, Some(&two_candidates(&d)));
+    assert_eq!(
+        pairs(&out),
+        pair(
+            "mother (inferred)",
+            "mother (inferred)",
+            "unknown (other parent not genotyped)"
+        ),
+        "duo: either ALT may be new in the child, so the phase is unknown"
+    );
+
+    // a trio where the mother has no call at either site
+    let d = scratch("trio-mum-nocall");
+    let m = members_with(&d, true);
+    let vcf = gt_vcf(
+        &d,
+        &["kid", "dad", "mum"],
+        &[(100, &["0/1", "0/0", "./."]), (200, &["0/1", "0/0", "./."])],
+    );
+    let out = report(&d, &m, &vcf, Some(&two_candidates(&d)));
+    assert_eq!(
+        pairs(&out),
+        pair(
+            "mother (inferred)",
+            "mother (inferred)",
+            "unknown (other parent not genotyped)"
+        ),
+        "mother with no call: the same as a duo"
+    );
+
+    // one seen from the mother, one inferred: still not in cis
+    let d = scratch("trio-one-nocall");
+    let m = members_with(&d, true);
+    let vcf = gt_vcf(
+        &d,
+        &["kid", "dad", "mum"],
+        &[(100, &["0/1", "0/0", "0/1"]), (200, &["0/1", "0/0", "./."])],
+    );
+    let out = report(&d, &m, &vcf, Some(&two_candidates(&d)));
+    assert_eq!(
+        pairs(&out),
+        pair(
+            "mother",
+            "mother (inferred)",
+            "unknown (other parent not genotyped)"
+        ),
+        "one origin inferred: not in cis"
+    );
+
+    // both seen from the mother: in cis, as before
+    let d = scratch("trio-both-seen");
+    let m = members_with(&d, true);
+    let vcf = gt_vcf(
+        &d,
+        &["kid", "dad", "mum"],
+        &[(100, &["0/1", "0/0", "0/1"]), (200, &["0/1", "0/0", "0/1"])],
+    );
+    let out = report(&d, &m, &vcf, Some(&two_candidates(&d)));
+    assert_eq!(
+        pairs(&out),
+        pair("mother", "mother", "in cis"),
+        "both origins seen: in cis"
+    );
+}
+
+#[test]
+fn the_tested_parent_carrying_one_of_two_alts_keeps_the_pair_in_trans() {
+    // a duo: the father is 1/1 at chr1:100 (he passed the ALT on) and 0/0
+    // at chr1:200 (the ALT went to the mother by exclusion)
+    let d = scratch("duo-trans");
+    let m = members_with(&d, false);
+    let vcf = gt_vcf(
+        &d,
+        &["kid", "dad"],
+        &[(100, &["0/1", "1/1"]), (200, &["0/1", "0/0"])],
+    );
+    let out = report(&d, &m, &vcf, Some(&two_candidates(&d)));
+    assert_eq!(
+        pairs(&out),
+        pair("father", "mother (inferred)", "in trans"),
+        "the tested parent carries exactly one of the two: in trans (ClinGen PM3)"
+    );
+}
+
+#[test]
+fn undetermined_origin_names_an_untested_parent() {
+    // a duo: child and father both heterozygous, the mother not sequenced
+    let d = scratch("duo-ambiguous");
+    let m = members_with(&d, false);
+    let vcf = gt_vcf(&d, &["kid", "dad"], &[(100, &["0/1", "0/1"])]);
+    let out = report(&d, &m, &vcf, None);
+    let md = fs::read_to_string(out.join("family_report.md")).unwrap();
+    assert!(
+        md.contains(
+            "- parental origin not determined by the available genotypes (both parents heterozygous \
+             like the child, or one parent heterozygous and the other not sequenced or not called): 1 ("
+        ),
+        "the count names the unsequenced parent: {md}"
+    );
+    assert!(
+        !md.contains("both parents heterozygous like the child, so no origin"),
+        "no longer says both parents are heterozygous: {md}"
     );
 }

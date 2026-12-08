@@ -63,6 +63,9 @@ struct Need {
     mother: bool,
 }
 
+/// The phase of a compound heterozygote pair that rests on an origin
+/// inferred from an untested parent.
+pub const UNKNOWN_UNTESTED: &str = "unknown (other parent not genotyped)";
 /// Bytes of inheritance rows handed to a child's compressing thread at a time.
 const CHUNK: usize = 1 << 18;
 /// The level of the inheritance files (the content is what is compared).
@@ -272,9 +275,12 @@ struct Child {
     mcol: usize,
     n: Counts,
     de_novo: Vec<Vec<String>>,
-    /// compound heterozygote candidates: genes, variant, origin, and the
-    /// VCF line it came from (the two ALTs of one 1/2 call share it)
-    cands: Vec<(Genes, String, Option<&'static str>, u64)>,
+    /// compound heterozygote candidates: genes, variant, origin, whether
+    /// that origin is inferred (the parent it names has no genotype there:
+    /// not sequenced, or no call, so the ALT went to it only because the
+    /// other parent lacks it), and the VCF line it came from (the two ALTs
+    /// of one 1/2 call share it)
+    cands: Vec<(Genes, String, Option<&'static str>, bool, u64)>,
     /// WhatsHap: per (chrom, PS) block, sites where the first haplotype
     /// holds the father's allele, and sites where it holds the mother's.
     blocks: HashMap<(Vec<u8>, Vec<u8>), [u64; 2]>,
@@ -536,17 +542,18 @@ impl Pass<'_> {
                         .position(|x| x == alt)
                         .map_or(ai, |k| k as u32 + 1)
                 };
-                let origin = if frm_f == Some(first) {
-                    Some("father")
+                let (origin, inferred) = if frm_f == Some(first) {
+                    (Some("father"), !f_known)
                 } else if frm_m == Some(first) {
-                    Some("mother")
+                    (Some("mother"), !m_known)
                 } else {
-                    None
+                    (None, false)
                 };
                 ch.cands.push((
                     genes.clone(),
                     format!("{}:{pos}:{}>{}", text(chrom), text(cols[3]), text(alt)),
                     origin,
+                    inferred,
                     line,
                 ));
             }
@@ -833,33 +840,47 @@ pub fn run(a: &Args) -> Result<()> {
     write_file(&out_dir.join("de_novo.tsv"), dn.as_bytes())?;
     let mut comp: Vec<[String; 7]> = Vec::new();
     for ch in &children {
-        // variant, origin, VCF line
-        type Cand<'a> = (&'a str, Option<&'a str>, u64);
+        // variant, origin, origin inferred, VCF line
+        type Cand<'a> = (&'a str, Option<&'a str>, bool, u64);
         let mut by_gene: IndexMap<&str, Vec<Cand<'_>>> = IndexMap::new();
-        for (genes, var, origin, site) in &ch.cands {
+        for (genes, var, origin, inferred, site) in &ch.cands {
             for g in genes.iter() {
-                by_gene.entry(g).or_default().push((var, *origin, *site));
+                by_gene
+                    .entry(g)
+                    .or_default()
+                    .push((var, *origin, *inferred, *site));
             }
         }
         by_gene.sort_keys();
         for (g, list) in &by_gene {
-            for (i, (v1, o1, s1)) in list.iter().enumerate() {
-                for (v2, o2, s2) in &list[i + 1..] {
+            for (i, (v1, o1, i1, s1)) in list.iter().enumerate() {
+                for (v2, o2, i2, s2) in &list[i + 1..] {
                     let phase = match (o1, o2) {
                         // the two ALTs of one diploid 1/2 call sit on the
                         // two copies, whoever passed them on
                         _ if s1 == s2 => "in trans",
-                        (Some(a), Some(b)) if a == b => "in cis",
-                        (Some(_), Some(_)) => "in trans",
+                        // an ALT the genotyped parent lacks went to the
+                        // other parent by exclusion only: it may be new
+                        // in the child, on either copy. In cis needs both
+                        // origins seen; in trans needs the genotyped
+                        // parent to carry one of the two (ClinGen PM3).
+                        (Some(a), Some(b)) if a == b && !i1 && !i2 => "in cis",
+                        (Some(a), Some(b)) if a != b && !(*i1 && *i2) => "in trans",
+                        (Some(_), Some(_)) => UNKNOWN_UNTESTED,
                         _ => "unknown",
+                    };
+                    let from = |o: &Option<&str>, inferred: bool| match o {
+                        Some(p) if inferred => format!("{p} (inferred)"),
+                        Some(p) => (*p).to_owned(),
+                        None => ".".to_owned(),
                     };
                     comp.push([
                         ch.name.clone(),
                         (*g).to_owned(),
                         (*v1).to_owned(),
                         (*v2).to_owned(),
-                        o1.unwrap_or(".").to_owned(),
-                        o2.unwrap_or(".").to_owned(),
+                        from(o1, *i1),
+                        from(o2, *i2),
                         phase.to_owned(),
                     ]);
                 }
@@ -994,7 +1015,8 @@ fn markdown(
             pct(n.mother as f64, sites)
         ));
         l.push(format!(
-            "- both parents heterozygous like the child, so no origin from the genotypes: {} ({})",
+            "- parental origin not determined by the available genotypes (both parents heterozygous like the \
+             child, or one parent heterozygous and the other not sequenced or not called): {} ({})",
             n.ambiguous,
             pct(n.ambiguous as f64, sites)
         ));
