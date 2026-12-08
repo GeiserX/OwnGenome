@@ -1,0 +1,1 @@
+- Give the live sex-mismatch finding its own steps: check the label and the declared sex, and if both are right ask a doctor about a karyotype or a chromosomal microarray. The same-person finding no longer asks for a rerun unless an input was wrong.
