@@ -50,6 +50,9 @@ fi
 
 # Auto-detect chip data: if FORMAT/PL is absent, use -G30 (genotype-only mode)
 HAS_PL=$(grep -c '##FORMAT=<ID=PL' <<< "$VCF_HEADER" || true)
+# An array VCF from scripts/chip-to-vcf.sh (its source line, or the older
+# one): its probes typed homozygous reference have no ALT allele (below).
+ARRAY=$(grep -Fxc -e '##source=OwnGenome-chip-to-vcf' -e '##PGP_SOURCE=genotyping_array' <<< "$VCF_HEADER" || true)
 
 # The allele frequencies. With the panel: its global AF (column 4), or the AF
 # of one continental group when step 26 gives that group a probability of
@@ -61,6 +64,7 @@ HAS_PL=$(grep -c '##FORMAT=<ID=PL' <<< "$VCF_HEADER" || true)
 # way. Without the panel: 0.4 at every site, whatever the record's INFO says.
 AF_DESC="0.4 at every site (--AF-dflt 0.4)"
 AF_LINE=""
+AF_FILE=""
 ROH_LOCKED=false
 if [ -d "${PANEL%/*}" ]; then
   exec 9<"${PANEL%/*}"
@@ -70,7 +74,7 @@ fi
 if "$ROH_LOCKED" && [ -s "$PANEL" ] && [ -s "${PANEL}.tbi" ]; then
   GROUP=$( [ ! -s "$ANCESTRY" ] || awk -F'\t' '$1 ~ /^probability_(AFR|AMR|EAS|EUR|SAS)$/ && $2 + 0 >= 0.8 {print substr($1, 13), $2}' "$ANCESTRY")
   if [ -z "$GROUP" ]; then
-    ROH_FLAGS=(--AF-file "/genome/roh_af/${PANEL##*/}")
+    AF_FILE="/genome/roh_af/${PANEL##*/}"
     if [ -s "$ANCESTRY" ]; then
       AF_DESC="global (panel ${PANEL##*/}); no step 26 group at 0.8 or more"
     else
@@ -86,9 +90,10 @@ if "$ROH_LOCKED" && [ -s "$PANEL" ] && [ -s "${PANEL}.tbi" ]; then
       -v "${PGP_ROOT}/bin:/pgp-bin:ro" \
       "${BCFTOOLS_IMAGE}" \
       /pgp-bin/og roh af-file --panel "/genome/roh_af/${PANEL##*/}" --group "$GNOMAD_GROUP" --out "/data/${SAMPLE}_roh_af.tsv.gz"
-    ROH_FLAGS=(--AF-file "/data/${SAMPLE}_roh_af.tsv.gz")
+    AF_FILE="/data/${SAMPLE}_roh_af.tsv.gz"
     AF_DESC="${GNOMAD_GROUP} (panel ${PANEL##*/}); step 26 gives ${POP} ${PROB}"
   fi
+  ROH_FLAGS=(--AF-file "$AF_FILE")
   AF_LINE="# AF used: ${AF_DESC}"
 else
   ROH_FLAGS=(--AF-dflt 0.4)
@@ -104,19 +109,50 @@ fi
 # RefCall and other filtered records are not genotypes to count on. The same
 # input as the Nextflow ROH module. pipefail: a failed view fails the step.
 # (The flags and the validated sample name are plain words, safe inline.)
-run_in \
-  --cpus 2 --memory 2g \
-  -v "${GENOME_DIR}/${SAMPLE}/vcf:/data" \
-  "${BCFTOOLS_IMAGE}" \
-  bash -euo pipefail -c "bcftools view -f PASS,. -Ou /data/${SAMPLE}.vcf.gz | bcftools roh ${ROH_FLAGS[*]} -o /data/${SAMPLE}_roh.txt -"
+# An array VCF writes each probe typed homozygous reference with no ALT
+# (ALT '.', GT 0/0), and bcftools roh skips a record with no ALT: inside a
+# run these probes are most of the evidence. With the panel,
+# scripts/lib/roh-array-fill.sh gives each the panel's REF,ALT where the
+# panel has that SNP with the same REF, so --AF-file reads its frequency.
+# Without the panel they stay out: at a flat AF of 0.4 for every probe
+# (--include-noalt) the many reference calls at rare-ALT probes read as
+# homozygosity and make runs that are not there.
+ARRAY_LINE=""
+if [ "$ARRAY" -gt 0 ] && [ -n "$AF_FILE" ]; then
+  ARRAY_COUNTS=$(run_in \
+    --cpus 2 --memory 2g \
+    -v "${GENOME_DIR}/${SAMPLE}/vcf:/data" \
+    -v "${PGP_ROOT}/scripts/lib:/pgp-lib:ro" \
+    "${BCFTOOLS_IMAGE}" \
+    bash -euo pipefail -c "bash /pgp-lib/roh-array-fill.sh /data/${SAMPLE}.vcf.gz ${AF_FILE} /data/${SAMPLE}_roh_input.vcf && bcftools roh ${ROH_FLAGS[*]} -o /data/${SAMPLE}_roh.txt /data/${SAMPLE}_roh_input.vcf")
+  rm -f "${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}_roh_input.vcf"
+  read -r N_NOALT N_HOMREF N_FILLED <<< "$ARRAY_COUNTS"
+  ARRAY_LINE="# Array probes with no ALT: ${N_NOALT}, typed 0/0: ${N_HOMREF}, given the panel's REF,ALT and used: ${N_FILLED}, left out: $((N_NOALT - N_FILLED))"
+else
+  run_in \
+    --cpus 2 --memory 2g \
+    -v "${GENOME_DIR}/${SAMPLE}/vcf:/data" \
+    "${BCFTOOLS_IMAGE}" \
+    bash -euo pipefail -c "bcftools view -f PASS,. -Ou /data/${SAMPLE}.vcf.gz | bcftools roh ${ROH_FLAGS[*]} -o /data/${SAMPLE}_roh.txt -"
+  if [ "$ARRAY" -gt 0 ]; then
+    N_NOALT=$(gzip -dc "$VCF" | awk -F'\t' '!/^#/ && $5 == "." && ($7 == "PASS" || $7 == ".") {n++} END {print n+0}')
+    ARRAY_LINE="# Array probes with no ALT: ${N_NOALT}, left out (no allele-frequency panel to give them an ALT)"
+  fi
+fi
 if "$ROH_LOCKED"; then exec 9<&-; fi
 rm -f "$GROUP_AF" "${GROUP_AF}.tbi"
 # The table names the frequencies it was found with, when they came from the
 # panel (bcftools roh's own header gives its command line).
-if [ -n "$AF_LINE" ]; then
-  { printf '%s\n' "$AF_LINE"; cat "$OUTPUT"; } > "${OUTPUT}.tmp"
+# An array run also says how many of its no-ALT probes were used.
+if [ -n "$AF_LINE" ] || [ -n "$ARRAY_LINE" ]; then
+  { [ -z "$AF_LINE" ] || printf '%s\n' "$AF_LINE"
+    [ -z "$ARRAY_LINE" ] || printf '%s\n' "$ARRAY_LINE"
+    cat "$OUTPUT"; } > "${OUTPUT}.tmp"
   mv -f "${OUTPUT}.tmp" "$OUTPUT"
 fi
+N_MARKERS=$(grep -c '^ST' "$OUTPUT" || true)
+echo "  Markers used by bcftools roh: ${N_MARKERS}"
+if [ -n "$ARRAY_LINE" ]; then echo "  ${ARRAY_LINE#\# }"; fi
 
 # Summary: autosomal segments with 5 Mb or more outside GRCh38's centromere
 # and heterochromatin bands (the acen, gvar and stalk rows of UCSC's
@@ -146,4 +182,9 @@ else
   echo "NOTE: no population allele frequencies were used. With --AF-dflt 0.4 bcftools roh gives every site an"
   echo "      alternate allele frequency of 0.4, also where the record carries INFO/AC and INFO/AN. That inflates"
   echo "      the short segments, so read the total and the short segments as rough; the long segments are the signal."
+  if [ -n "$ARRAY_LINE" ]; then
+    echo "NOTE: this array's probes typed homozygous reference (${N_NOALT} with no ALT) were not used, so a run made"
+    echo "      mostly of them can be missed or cut short. Install the allele-frequency panel (scripts/setup.sh) and"
+    echo "      run step 11 again to use them."
+  fi
 fi

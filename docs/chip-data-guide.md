@@ -248,13 +248,13 @@ Imputation can expand your 600K chip variants to ~40M by predicting untyped geno
 |---|---|---|---|
 | **6** | ClinVar screen | Checks your variants against known pathogenic entries | Only sites on the chip can match. Array matches need clinical confirmation and stay outside the confident ClinVar and ACMG counts. Live Review shows up to 50 ClinVar hits. See `clinvar/${SAMPLE}_clinvar_hits.tsv` for the full list. |
 | **7** | PharmCAT | Pharmacogenomic star alleles from SNP genotypes | Calls many genes (CYP2B6, CYP4F2, DPYD, NUDT15, TPMT, SLCO1B1, UGT1A1) but **misses key genes** like CYP2C19 and VKORC1 on some chip versions due to missing positions. Expect 888+ missing PGx positions. Always compare with WGS results if available. |
-| **11** | ROH analysis | Runs of homozygosity from SNP genotypes | Works, but requires the `-G30` flag (chip VCFs lack PL tags). Large ROH (>1 MB) are detectable. |
 | **27** | CPIC lookup | Drug-gene recommendations | Works if step 7 (PharmCAT) succeeds. |
 
 ### Works with Limitations
 
 | Step | Name | Limitation |
 |---|---|---|
+| **11** | ROH analysis | Needs the allele-frequency panel that `setup.sh` installs. The converter writes each probe typed homozygous reference with no ALT allele, and `bcftools roh` skips such a record. With the panel, step 11 gives each of these probes the panel's REF,ALT and uses it; the table's `# Array probes with no ALT` line counts them. Without the panel they are left out, so a run made mostly of them can be missed or cut short. Adds `-G30` (chip VCFs lack PL tags). Only the long runs (5 Mb or more) are the signal. |
 | **13** | VEP annotation | Runs, but annotating 600K variants is much less useful than annotating 5M. The rare, potentially significant variants are the ones arrays miss. |
 | **17** | CPSR | Runs, but cancer predisposition screening on chip data has very low sensitivity. Most pathogenic variants in cancer genes are rare and not on the chip. A negative CPSR result from chip data does NOT rule out cancer predisposition. |
 | **25** | PRS | pgsc_calc gives a score a sum only when at least 75% of its variants are in your genotypes. A chip holds about 12% of the variants of the large scores (millions of variants), so those get no sum; the small ones (a few hundred variants or fewer, such as PGS000004, PGS000334 and PGS000055) can pass. Imputation (step 14) first gives the large scores a chance. A chip VCF already has your reference calls, so no gVCF is needed. |

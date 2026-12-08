@@ -39,9 +39,15 @@ process ROH {
     def panel = af_panel ? af_panel.toString() : ''
     def panel_name = panel ? panel.tokenize('/').last() : ''
     def anc     = ancestry ? ancestry.name : ''
+    def helpers = "${moduleDir}/../../../scripts/lib"
+    def array_fill = file("${helpers}/roh-array-fill.sh", checkIfExists: true).text
+    def reference_alleles = file("${helpers}/prs-reference-alleles.awk", checkIfExists: true).text
     """
     # Auto-detect chip data: if FORMAT/PL is absent, use -G30 (genotype-only mode)
     HAS_PL=\$(bcftools view -h ${vcf} | grep -c '##FORMAT=<ID=PL' || true)
+    # An array VCF from scripts/chip-to-vcf.sh (its source line, or the older
+    # one): its probes typed homozygous reference have no ALT allele (below).
+    ARRAY=\$(bcftools view -h ${vcf} | grep -Fxc -e '##source=OwnGenome-chip-to-vcf' -e '##PGP_SOURCE=genotyping_array' || true)
 
     # The allele frequencies, picked and cut as scripts/11-roh-analysis.sh
     # does: the panel's global AF, or one continental group's when step 26
@@ -51,10 +57,11 @@ process ROH {
     # the panel: 0.4 at every site.
     set -o pipefail
     AF_LINE=""
+    AF_FILE=""
     if [ -n "${panel}" ]; then
         GROUP=\$( [ ! -s "${anc}" ] || awk -F'\\t' '\$1 ~ /^probability_(AFR|AMR|EAS|EUR|SAS)\$/ && \$2 + 0 >= 0.8 {print substr(\$1, 13), \$2}' "${anc}")
         if [ -z "\${GROUP}" ]; then
-            ROH_FLAGS=(--AF-file "${panel}")
+            AF_FILE="${panel}"
             # No table: no ancestry asked for, or PRS failed (it is
             # report-only, so ROH goes on without its table).
             if [ -s "${anc}" ]; then
@@ -66,9 +73,10 @@ process ROH {
             read -r POP PROB <<< "\${GROUP}"
             case "\${POP}" in AFR) GNOMAD_GROUP=afr ;; AMR) GNOMAD_GROUP=amr ;; EAS) GNOMAD_GROUP=eas ;; EUR) GNOMAD_GROUP=nfe ;; SAS) GNOMAD_GROUP=sas ;; esac
             og roh af-file --panel "${panel}" --group "\${GNOMAD_GROUP}" --out ${meta.id}_roh_af.tsv.gz
-            ROH_FLAGS=(--AF-file "${meta.id}_roh_af.tsv.gz")
+            AF_FILE="${meta.id}_roh_af.tsv.gz"
             AF_DESC="\${GNOMAD_GROUP} (panel ${panel_name}); step 26 gives \${POP} \${PROB}"
         fi
+        ROH_FLAGS=(--AF-file "\${AF_FILE}")
         AF_LINE="# AF used: \${AF_DESC}"
     else
         ROH_FLAGS=(--AF-dflt 0.4)
@@ -79,14 +87,43 @@ process ROH {
 
     # Only PASS calls (and records with no filter, as chip VCFs have), as in
     # scripts/11-roh-analysis.sh. pipefail: a failed view must fail the task.
-    bcftools view -f PASS,. -Ou ${vcf} \\
-        | bcftools roh "\${ROH_FLAGS[@]}" -o ${meta.id}_roh.txt -
+    # An array VCF writes each probe typed homozygous reference with no ALT
+    # (ALT '.', GT 0/0), which bcftools roh skips. With the panel,
+    # roh-array-fill.sh gives each the panel's REF,ALT where the panel has
+    # that SNP with the same REF, as the bash step does. Without the panel
+    # they stay out (a flat AF of 0.4 would make runs that are not there).
+    ARRAY_LINE=""
+    if [ "\${ARRAY}" -gt 0 ] && [ -n "\${AF_FILE}" ]; then
+        cat > roh-array-fill.sh <<'OG_ROH_ARRAY_FILL'
+${array_fill}
+OG_ROH_ARRAY_FILL
+        cat > prs-reference-alleles.awk <<'OG_PRS_REFERENCE_ALLELES'
+${reference_alleles}
+OG_PRS_REFERENCE_ALLELES
+        ARRAY_COUNTS=\$(bash roh-array-fill.sh ${vcf} "\${AF_FILE}" roh_input.vcf)
+        bcftools roh "\${ROH_FLAGS[@]}" -o ${meta.id}_roh.txt roh_input.vcf
+        rm -f roh_input.vcf roh-array-fill.sh prs-reference-alleles.awk
+        read -r N_NOALT N_HOMREF N_FILLED <<< "\${ARRAY_COUNTS}"
+        ARRAY_LINE="# Array probes with no ALT: \${N_NOALT}, typed 0/0: \${N_HOMREF}, given the panel's REF,ALT and used: \${N_FILLED}, left out: \$((N_NOALT - N_FILLED))"
+    else
+        bcftools view -f PASS,. -Ou ${vcf} \\
+            | bcftools roh "\${ROH_FLAGS[@]}" -o ${meta.id}_roh.txt -
+        if [ "\${ARRAY}" -gt 0 ]; then
+            N_NOALT=\$(bcftools view -f PASS,. -H ${vcf} | awk -F'\\t' '\$5 == "." {n++} END {print n+0}')
+            ARRAY_LINE="# Array probes with no ALT: \${N_NOALT}, left out (no allele-frequency panel to give them an ALT)"
+        fi
+    fi
     # The table names the frequencies it was found with, when they came from
-    # the panel, as the bash step writes it.
-    if [ -n "\${AF_LINE}" ]; then
-        { printf '%s\\n' "\${AF_LINE}"; cat ${meta.id}_roh.txt; } > ${meta.id}_roh.txt.tmp
+    # the panel, and an array run how many no-ALT probes it used, as the bash
+    # step writes them.
+    if [ -n "\${AF_LINE}" ] || [ -n "\${ARRAY_LINE}" ]; then
+        { [ -z "\${AF_LINE}" ] || printf '%s\\n' "\${AF_LINE}"
+          [ -z "\${ARRAY_LINE}" ] || printf '%s\\n' "\${ARRAY_LINE}"
+          cat ${meta.id}_roh.txt; } > ${meta.id}_roh.txt.tmp
         mv -f ${meta.id}_roh.txt.tmp ${meta.id}_roh.txt
     fi
+    echo "Markers used by bcftools roh: \$(grep -c '^ST' ${meta.id}_roh.txt || true)"
+    if [ -n "\${ARRAY_LINE}" ]; then echo "\${ARRAY_LINE#\\# }"; fi
 
     # Summary: autosomal segments with 5 Mb or more outside GRCh38's
     # centromere and heterochromatin bands (MASKED_BANDS in og's step 11
