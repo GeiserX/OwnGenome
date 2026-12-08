@@ -73,6 +73,7 @@ fn tier(
         records: high.len(),
         high: Ok(high),
         held: Default::default(),
+        annotated: Default::default(),
     });
     let d = no_deletions();
     acmg_sf(&Inputs {

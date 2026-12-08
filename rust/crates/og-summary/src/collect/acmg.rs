@@ -417,12 +417,14 @@ fn gate(
 
 /// The note of a ClinVar hit that counts in a gene where a truncating
 /// variant causes another disease, when the clinical VCF does not give the
-/// hit's consequence (`held` is not `Some(true)`).
-fn other_disease_note(gene: &str, rule: &Rule, held: Option<bool>) -> Option<String> {
+/// hit's consequence in that gene (`annotated` is not `Some(true)`): no
+/// clinical VCF, no record of the hit, or a record whose CSQ names only
+/// other genes.
+fn other_disease_note(gene: &str, rule: &Rule, annotated: Option<bool>) -> Option<String> {
     let Limit::TruncatingIsOtherDisease { disease } = &rule.limit else {
         return None;
     };
-    (held != Some(true)).then(|| {
+    (annotated != Some(true)).then(|| {
         format!(
             "{gene}: a truncating variant (stop-gain, frameshift or canonical splice) usually \
              causes {disease}, not the disease ACMG lists {gene} for; the clinical VCF does not \
@@ -444,6 +446,10 @@ pub struct ClinicalVcf {
     /// truncate is told apart from one it does not hold at all. Step 23's
     /// clinical VCF has a few hundred records.
     pub held: HashSet<Key>,
+    /// The `(record, gene)` pairs whose ranked CSQ names the gene at any
+    /// impact: a record held with no consequence in the hit's own gene
+    /// does not give that gene's consequence.
+    pub annotated: HashSet<(Key, String)>,
 }
 
 impl ClinicalVcf {
@@ -468,10 +474,12 @@ impl ClinicalVcf {
         })
         .map_err(|e| e.unreadable(path))?;
         let held = std::mem::take(&mut scan.held);
+        let annotated = std::mem::take(&mut scan.annotated);
         Ok(ClinicalVcf {
             records,
             high: scan.finish(),
             held,
+            annotated,
         })
     }
 }
@@ -488,6 +496,7 @@ struct HighScan {
     out: IndexMap<Key, HighRecord>,
     err: Option<String>,
     held: HashSet<Key>,
+    annotated: HashSet<(Key, String)>,
 }
 
 impl HighScan {
@@ -530,7 +539,14 @@ impl HighScan {
         {
             return;
         }
-        if let Err(e) = high_record(fm, line, floor, self.array, &mut self.out) {
+        if let Err(e) = high_record(
+            fm,
+            line,
+            floor,
+            self.array,
+            &mut self.out,
+            &mut self.annotated,
+        ) {
             self.err = Some(e);
         }
     }
@@ -555,12 +571,19 @@ fn high_record(
     floor: &ClinicalFloor,
     array: bool,
     out: &mut IndexMap<Key, HighRecord>,
+    annotated: &mut HashSet<(Key, String)>,
 ) -> Result<(), String> {
     let r: Vec<String> = line.split('\t').map(str::to_owned).collect();
     if r.len() < 8 {
         return Ok(());
     }
     let (cls, entries, freq) = csq_rank(fm, info_map(&r[7]).get("CSQ").copied().unwrap_or(""));
+    if let Ok(p) = crate::int(&r[1]) {
+        for e in entries.iter().filter(|e| !e.gene.is_empty()) {
+            let key = (r[0].clone(), p, r[3].clone(), r[4].clone());
+            annotated.insert((key, e.gene.clone()));
+        }
+    }
     let mut genes: IndexMap<String, String> = IndexMap::new();
     for e in entries.into_iter().filter(|e| e.impact == "HIGH") {
         genes.entry(e.gene).or_insert(e.consequence);
@@ -1214,6 +1237,7 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
         } else {
             clinical_vcf.map(|c| c.held.contains(k))
         };
+        let annotated = clinical_vcf.map(|c| c.annotated.contains(&(k.clone(), x.gene.clone())));
         match gate(
             &x.gene,
             &rules[&x.gene],
@@ -1229,7 +1253,9 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 x.apart = Some(condition);
             }
             Ok(None) => {
-                if !is_high && let Some(note) = other_disease_note(&x.gene, &rules[&x.gene], held) {
+                if !is_high
+                    && let Some(note) = other_disease_note(&x.gene, &rules[&x.gene], annotated)
+                {
                     x.fields.insert("mechanism_note".into(), Value::Str(note));
                 }
             }
@@ -1545,6 +1571,7 @@ mod tests {
                 records: 1,
                 high: Ok(IndexMap::from([(key.clone(), record)])),
                 held: HashSet::from([key.clone()]),
+                annotated: HashSet::from([(key.clone(), gene.to_string())]),
             })
         });
         let mut context = Context::production(assets);
@@ -2203,8 +2230,8 @@ mod tests {
         assert_eq!(other_disease_note("APOB", &apob, Some(true)), None);
         // Consequence unknown: still counted, with a note to check it.
         assert_eq!(gate("APOB", &apob, &k, false, None, None), Ok(None));
-        for held in [None, Some(false)] {
-            let note = other_disease_note("APOB", &apob, held).unwrap();
+        for annotated in [None, Some(false)] {
+            let note = other_disease_note("APOB", &apob, annotated).unwrap();
             assert!(note.contains("hypobetalipoproteinemia"), "{note}");
         }
         // Other lof=no genes keep their rule: a ClinVar hit counts.

@@ -522,6 +522,24 @@ fn a_truncating_apob_clinvar_hit_is_no_hypercholesterolemia_finding() {
         );
     }
 
+    // The clinical VCF holds the hit's record, but its CSQ names no APOB
+    // consequence (only a stop-gain in another gene, or no CSQ at all): the
+    // APOB consequence is still unknown, so the note stays.
+    let other_gene = stop(APOB, "APOBOTHER");
+    let no_csq = format!(
+        "{}\t{}\t.\tC\tT\t50\tPASS\t.\t{}\t{}\n",
+        APOB.0, APOB.1, OK.0, OK.1
+    );
+    for rec in [other_gene, no_csq] {
+        let v = tier(vec![hit(APOB, "APOB")], Some(&[rec.clone()]));
+        let rep = of(&v, "clinvar_hits", "APOB");
+        assert_eq!(rep.len(), 1, "{rec}: {v:?}");
+        assert!(
+            s(rep[0], "mechanism_note").contains("hypobetalipoproteinemia"),
+            "{rec}: {v:?}"
+        );
+    }
+
     // Other genes whose lof is no keep their rule: a ClinVar stop-gain counts.
     let v = tier(vec![hit(PCSK9, "PCSK9")], Some(&[stop(PCSK9, "PCSK9")]));
     assert_eq!(of(&v, "clinvar_hits", "PCSK9").len(), 1, "{v:?}");

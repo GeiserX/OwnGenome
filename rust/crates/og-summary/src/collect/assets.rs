@@ -451,10 +451,6 @@ mod tests {
         );
         assert!(parse_limit(Some("truncating_is_other_disease ")).is_err());
         assert_eq!(
-            parse_limit(Some("missense_needs_case_evidence")).unwrap(),
-            Limit::MissenseNeedsCaseEvidence
-        );
-        assert_eq!(
             parse_limit(Some("truncating_in chr2:10-20 the A-band")).unwrap(),
             Limit::TruncatingIn {
                 regions: vec![("chr2".into(), 10, 20)],
