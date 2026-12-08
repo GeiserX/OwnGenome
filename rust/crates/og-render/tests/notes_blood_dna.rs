@@ -13,7 +13,9 @@ fn red_first_the_blood_clone_caveats_say_they_read_blood_dna() {
         ("MCA_NOTE", MCA_NOTE),
     ] {
         assert!(
-            note.contains("This reads the DNA as blood DNA: saliva or cheek-swab DNA holds fewer blood cells"),
+            note.contains(
+                "This reads the DNA as blood DNA: saliva or cheek-swab DNA holds fewer blood cells"
+            ),
             "{name}: {note}"
         );
         assert!(note.contains("missed more often"), "{name}: {note}");
