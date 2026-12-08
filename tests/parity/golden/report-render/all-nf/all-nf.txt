@@ -361,6 +361,7 @@
   Haplogroup: U5a
   Fit to the tree (HaploGrep quality): not recorded (tree phylotree-fu-rcrs@1.2)
   Contamination (haplocheck): not checked (needs step 20's Mutect2 chrM calls)
+  The mitochondrial haplogroup follows one line only, the direct maternal line (your mother, her mother and so on back): one line among the many ancestors you descend from. It does not give your ethnicity or your overall ancestry.
   FamilyTreeDNA Discover (free, no upload): https://discover.familytreedna.com/mtdna/U5a
   YFull MTree: https://www.yfull.com/mtree/U5a/
   More routes, and the files to share: https://github.com/GeiserX/OwnGenome/blob/main/docs/12-mito-haplogroup.md#explore-your-branch-further
@@ -369,6 +370,7 @@
 ## Y-Chromosome Haplogroup (Yleaf)
 ---
   Haplogroup: insufficient markers (. markers, QC-score .)
+  The Y haplogroup follows one line only, the direct paternal line (your father, his father and so on back): one line among the many ancestors you descend from. It does not give your ethnicity or your overall ancestry.
 
 ## Y Placement on the Pinned YFull Tree
 ---
