@@ -1420,6 +1420,36 @@ mod tests {
     }
 
     #[test]
+    fn tcf4_ctg18_expansion_is_a_fuchs_risk_factor_to_review_never_act() {
+        let saved = parse(
+            r#""expansions": {"state": "ok", "data": {"records": 1, "stranger": true,
+                "loci": [{"locus": "TCF4", "repeat_count": "20/85", "status": "full_mutation",
+                "normal_max": "39", "pathologic_min": "51", "sizing": "in_repeat",
+                "allele_sizing": "sized/in_repeat", "zone": ""}],
+                "unsized": [], "intermediate": []}}"#,
+        );
+        let current = parse(
+            r#""expansions": {"state": "ok", "data": {"loci": [{"locus": "TCF4",
+                "repeat_count": "20/85", "status": "full_mutation", "sizing": "in_repeat",
+                "clinical_status": "review",
+                "clinical_note": "In-repeat reads support at least 60 repeats. CTG18.1 expansions of about 50 or more repeats are a common risk factor for Fuchs endothelial corneal dystrophy.",
+                "clinical_citation": "https://strchive.org/loci/FECD3_TCF4/"}]}}"#,
+        );
+        for summary in [saved, current] {
+            let found = findings_of(&summary);
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].level, Level::Review, "{}", found[0].text);
+            assert!(
+                found[0]
+                    .text
+                    .contains("Fuchs endothelial corneal dystrophy")
+            );
+            assert!(!found[0].text.contains("full-mutation"));
+            assert!(!found[0].text.contains("clinical geneticist"));
+        }
+    }
+
+    #[test]
     fn taf1_reference_repeat_and_nearby_mobile_element_do_not_form_a_disease_finding() {
         let expansion = r#""expansions": {"state": "ok", "data": {"records": 1, "stranger": true,
             "loci": [{"locus": "TAF1", "repeat_count": "40", "status": "full_mutation", "sizing": "sized"}],

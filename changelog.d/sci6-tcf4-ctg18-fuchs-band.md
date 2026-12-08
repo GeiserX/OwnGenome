@@ -1,0 +1,1 @@
+- The repeat screen now reads a TCF4 CTG18.1 expansion as a common risk factor for Fuchs endothelial corneal dystrophy, graded for review with eye-examination advice, instead of a "full-mutation range, see a clinical geneticist" action finding. 40–50 repeats are intermediate. Saved summaries get the same reading in the live page and the report.

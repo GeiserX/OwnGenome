@@ -31,6 +31,11 @@ const LRP12_REVIEW_MIN: i128 = 50;
 const LRP12_CITATION: &str = "Hobara et al., PMID 39013564, and Naruse et al., PMID 42788121";
 const PRNP_CITATION: &str = "https://www.vallabhminikel.org/publications/goldman-vallabh-2022-genetic-counseling-for-prion-disease.pdf";
 const ZFHX3_CITATION: &str = "https://pubmed.ncbi.nlm.nih.gov/38035881/";
+/// TCF4 CTG18.1 is a common risk allele for Fuchs endothelial corneal
+/// dystrophy with incomplete penetrance, not a rare high-penetrance expansion:
+/// it is graded for review, never for action.
+const TCF4_CITATION: &str = "https://strchive.org/loci/FECD3_TCF4/";
+const TCF4_RISK_NOTE: &str = "CTG18.1 expansions of about 50 or more repeats are a common risk factor for Fuchs endothelial corneal dystrophy, a slowly progressing disease of the cornea. Many carriers never develop it. An eye examination can check the cornea; mention this result before cataract surgery. Short-read sizing of long repeats is approximate.";
 const TAF1_CITATION: &str = "https://pmc.ncbi.nlm.nih.gov/articles/PMC5754783/";
 const TAF1_REFERENCE_NOTE: &str = "This reference repeat is outside the disease-associated TAF1 SVA insertion. Step 50 screens the insertion site if it was assessed. A nearby SVA call needs targeted clinical confirmation of the insertion.";
 const CFTR_R117H: &str = "rs78655421";
@@ -383,6 +388,12 @@ fn clinical_band(locus: &str, n: i128) -> Option<ClinicalBand> {
             "Short-read estimates of 42 or more GGC repeats have been reported in people with SCA4. Clinical testing can confirm the repeat length and check for interruptions. The estimate alone cannot predict whether symptoms will develop.",
             ZFHX3_CITATION,
         ),
+        "TCF4" if (40..=50).contains(&n) => (
+            "intermediate",
+            "40–50 CTG18.1 repeats are in the intermediate range. Their link with Fuchs endothelial corneal dystrophy is uncertain.",
+            TCF4_CITATION,
+        ),
+        "TCF4" if n >= 51 => ("review", TCF4_RISK_NOTE, TCF4_CITATION),
         _ => return None,
     };
     Some(ClinicalBand {
@@ -451,10 +462,11 @@ fn higher_range(locus: &str, lower: i128) -> Option<ClinicalBand> {
             "Short-read estimates in this range have been reported in people with SCA4. Confirm the repeat length and check for interruptions with a clinical test. The estimate alone cannot predict whether symptoms will develop.",
             ZFHX3_CITATION,
         ),
+        "TCF4" => (51, TCF4_RISK_NOTE, TCF4_CITATION),
         _ => return None,
     };
     (lower >= boundary).then_some(ClinicalBand {
-        status: "action",
+        status: if locus == "TCF4" { "review" } else { "action" },
         note,
         citation,
     })
@@ -473,6 +485,7 @@ fn apply_clinical_policy(
     let mut notes = Vec::new();
     let mut higher_notes = Vec::new();
     let mut higher_citation = None;
+    let mut higher_status = None;
     for ((allele, interval), size) in alleles.iter().zip(intervals).zip(sizing) {
         let limits = interval.split_once('-').and_then(|(lo, hi)| {
             let (lo, hi) = (str_int(lo)?, str_int(hi)?);
@@ -499,6 +512,9 @@ fn apply_clinical_policy(
                 higher_notes.push(note);
             }
             higher_citation = Some(higher.citation);
+            if higher_status != Some("action") {
+                higher_status = Some(higher.status);
+            }
             allele_status.push(higher.status);
             continue;
         }
@@ -541,6 +557,9 @@ fn apply_clinical_policy(
                 "ZFHX3" if n >= 42 || limits.is_some_and(|(_, hi)| hi >= 42) => {
                     "This estimate overlaps sizes reported in people with SCA4. Short reads do not resolve the size range or interruption pattern here. Confirm the result with clinical testing."
                 }
+                "TCF4" if n >= 51 || limits.is_some_and(|(_, hi)| hi >= 51) => {
+                    "Short reads do not resolve this CTG18.1 size. Expansions of about 50 or more repeats are a common risk factor for Fuchs endothelial corneal dystrophy, and many carriers never develop it. An eye examination can check the cornea."
+                }
                 _ => only_uncertain,
             };
         }
@@ -565,10 +584,9 @@ fn apply_clinical_policy(
         notes.push("An 11/11 result is biallelic and merits clinical confirmation.");
     }
     notes.extend(higher_notes.iter().map(String::as_str));
-    let status = if higher_notes.is_empty() {
-        most_severe?.status
-    } else {
-        "action"
+    let status = match higher_status {
+        Some(status) => status,
+        None => most_severe?.status,
     };
     item.put("clinical_status", s(status));
     item.put("clinical_allele_status", s(&allele_status.join("/")));
@@ -968,6 +986,7 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                     | "LRP12"
                     | "PRNP"
                     | "ZFHX3"
+                    | "TCF4"
             ) {
                 // Stranger's raw cutoff can differ between catalogs. The
                 // clinical rules compare the interval with their own boundaries.

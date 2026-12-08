@@ -152,6 +152,9 @@ fn recollection_note(l: &Value) -> Result<Option<&'static str>, Malformed> {
         "ZFHX3" => Some(
             "Short-read estimates of 42 or more GGC repeats have been reported in people with SCA4. Refresh this summary from the original repeat calls to assess the sizing evidence. Clinical testing can confirm repeat length and check for interruptions.",
         ),
+        "TCF4" => Some(
+            "CTG18.1 expansions of about 50 or more repeats are a common risk factor for Fuchs endothelial corneal dystrophy, and many carriers never develop it. An eye examination can check the cornea. Refresh the repeat section to apply the current interpretation.",
+        ),
         _ => None,
     })
 }

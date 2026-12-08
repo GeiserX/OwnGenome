@@ -487,6 +487,77 @@ fn zfhx3_reports_disease_associated_short_read_sizes_and_sizing_uncertainty() {
 }
 
 #[test]
+fn tcf4_ctg18_expansions_are_a_fuchs_risk_factor_for_review_never_action() {
+    for (counts, intervals, so, reads, raw, expected, note) in [
+        (
+            "20/45",
+            "20-20/45-45",
+            "SPANNING/SPANNING",
+            "8/8:0/0:0/0",
+            "pre_mutation",
+            "intermediate",
+            "40–50 CTG18.1 repeats are in the intermediate range",
+        ),
+        (
+            "20/52",
+            "20-20/52-52",
+            "SPANNING/SPANNING",
+            "8/8:0/0:0/0",
+            "full_mutation",
+            "review",
+            "Many carriers never develop it",
+        ),
+        (
+            "20/85",
+            "20-20/60-120",
+            "SPANNING/INREPEAT",
+            "8/0:0/0:0/12",
+            "full_mutation",
+            "review",
+            "In-repeat reads support at least 60 repeats. CTG18.1 expansions",
+        ),
+        (
+            "20/70",
+            "20-20/40-90",
+            "SPANNING/FLANKING",
+            "8/0:0/9:0/0",
+            "full_mutation",
+            "uncertain",
+            "Short reads do not resolve this CTG18.1 size",
+        ),
+    ] {
+        let d = Dir::new("repeat-policy-tcf4");
+        d.put(
+            "S/expansion_hunter/S_eh_stranger.vcf",
+            format!("chr18\t55586155\t.\tC\t<STR85>\t.\tPASS\tEND=55586229;REF=25;RU=CAG;VARID=TCF4;REPID=TCF4;STR_STATUS={raw};STR_NORMAL_MAX=39;STR_PATHOLOGIC_MIN=51\tGT:REPCN:REPCI:SO:ADSP:ADFL:ADIR\t0/1:{counts}:{intervals}:{so}:{reads}\n"),
+        );
+        let v = summary(&d, None);
+        let data = at(&v, &["sections", "expansions", "data"]);
+        let locus = at(data, &["loci", "0"]);
+        assert_eq!(text(at(locus, &["status"])), raw);
+        assert_eq!(
+            text(at(locus, &["clinical_status"])),
+            expected,
+            "{counts}: {locus:?}"
+        );
+        let said = text(at(locus, &["clinical_note"]));
+        assert!(said.contains(note), "{counts}: {said}");
+        if expected != "intermediate" {
+            assert!(
+                said.contains("Fuchs endothelial corneal dystrophy"),
+                "{said}"
+            );
+        }
+        assert!(!said.contains("geneticist"), "{said}");
+        assert_eq!(
+            text(at(locus, &["clinical_citation"])),
+            "https://strchive.org/loci/FECD3_TCF4/"
+        );
+        assert!(!format!("{data:?}").contains("\"action\""), "{data:?}");
+    }
+}
+
+#[test]
 fn taf1_reference_repeat_is_observational_with_or_without_a_legacy_flag() {
     for (leaf, info) in [
         ("S_eh.vcf", "VARID=TAF1;REPID=TAF1"),
