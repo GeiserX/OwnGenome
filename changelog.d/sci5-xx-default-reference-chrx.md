@@ -1,0 +1,1 @@
+- The reference setup guide and the list of what is not reported now say that an XX sample aligned to the default reference can lose reads from chrX's X-transposed region and other stretches that match chrY, and that the `female` setting does not change the alignment. Step 16b lists PCDH11X and TGIF2LX when their reads could not be placed.
