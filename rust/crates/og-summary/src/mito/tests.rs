@@ -438,3 +438,17 @@ fn annotate_says_when_the_numt_filter_ran_at_depth_zero() {
     let wgs = d.put_gz("wgs.vcf.gz", &numt_vcf("31.0"));
     assert!(!head(&wgs).iter().any(|l| l.starts_with("# numt")));
 }
+
+/// The NuMT header scan must not change the message for a missing VCF: the
+/// record reader names the file first, as before the scan existed.
+#[test]
+fn annotate_missing_vcf_names_the_file() {
+    let d = Dir::new("mito-missing-vcf");
+    let out = d.path("m.tsv");
+    let (code, _, err) = run(
+        cli_of("annotate"),
+        &["--vcf", "nowhere.vcf.gz", "--out", &out],
+    );
+    assert_ne!(code, 0);
+    assert!(err.starts_with("ERROR: nowhere.vcf.gz: [Errno 2]"), "{err}");
+}
