@@ -238,13 +238,20 @@ impl Table {
 /// The table's `## table_format:` value must open with [`TABLE_FORMAT`]. A
 /// table with no such line was built before og took each site's strand from
 /// the liftover chain: its strand is wrong at sites on inverted blocks, so
-/// it would export the complement of the chip's bases there. setup.sh
+/// it would export the complement of the chip's bases there. A format 2
+/// table was built before og dropped the sites the chain places elsewhere:
+/// it can read a site on another copy of a duplicated region. setup.sh
 /// rebuilds a table that is not the pinned build.
 fn check_format(path: &str, format: Option<&str>) -> Result<(), Fail> {
     let fix = "rebuild it with ./scripts/setup.sh --consumer-sites <genome_dir>, \
                which replaces a site table that is not the pinned build";
     match format.and_then(|v| v.split_whitespace().next()) {
         Some(TABLE_FORMAT) => Ok(()),
+        Some("2") => Err(Fail::input(format!(
+            "{path}: site table format 2, and this og reads format {TABLE_FORMAT}: it was built before \
+             og dropped the sites the liftover chain places at another GRCh38 position than dbSNP's, \
+             so it can export the genotype of another copy of a duplicated region: {fix}"
+        ))),
         Some(other) => Err(Fail::input(format!(
             "{path}: site table format {other}, and this og reads format {TABLE_FORMAT}: {fix}"
         ))),
@@ -1636,9 +1643,10 @@ mod tests {
         assert!(e.code == 1 && e.msg.contains("is not sorted"), "{e:?}");
     }
 
-    /// A table with no `## table_format: 2` line, as every build before the
-    /// strand came from the chain wrote it, or with another format, is
-    /// refused before a site is read; the message names the rebuild.
+    /// A table with no `## table_format: 3` line, as every build before the
+    /// strand came from the chain wrote it, a format 2 table, built before
+    /// the sites the chain places elsewhere were dropped, or another format
+    /// is refused before a site is read; the message names the rebuild.
     #[test]
     fn a_table_built_before_the_chain_strand_is_refused() {
         let dir = std::env::temp_dir().join(format!("og-consumer-format-{}", std::process::id()));
@@ -1654,7 +1662,7 @@ mod tests {
         let e = read_table(&old).err().expect("refused");
         assert_eq!(e.code, 2, "{e:?}");
         assert!(
-            e.msg.contains("has no '## table_format: 2' line"),
+            e.msg.contains("has no '## table_format: 3' line"),
             "{}",
             e.msg
         );
@@ -1664,11 +1672,26 @@ mod tests {
             "{}",
             e.msg
         );
-        let other = table("other.tsv", "## table_format: 3 (later)\n");
+        let legacy = table(
+            "legacy.tsv",
+            "## table_format: 2 (each site's strand from UCSC's hg19ToHg38 liftover chain)\n",
+        );
+        let e = read_table(&legacy).err().expect("refused");
+        assert_eq!(e.code, 2, "{e:?}");
+        assert!(
+            e.msg
+                .contains("site table format 2, and this og reads format 3")
+                && e.msg.contains("another copy of a duplicated region")
+                && e.msg
+                    .contains("./scripts/setup.sh --consumer-sites <genome_dir>"),
+            "{}",
+            e.msg
+        );
+        let other = table("other.tsv", "## table_format: 4 (later)\n");
         let e = read_table(&other).err().expect("refused");
         assert!(
             e.msg
-                .contains("site table format 3, and this og reads format 2"),
+                .contains("site table format 4, and this og reads format 3"),
             "{}",
             e.msg
         );

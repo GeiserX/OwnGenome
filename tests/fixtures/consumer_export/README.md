@@ -32,6 +32,9 @@ How it was made:
    The full table built from the pinned inputs keeps every row of the
    slice unchanged: each of its 7,337 sites off chrM lifts to its own
    dbSNP position.
+6. With that drop the table format is 3, and `og consumer export` refuses a
+   format 2 table, which can still hold such a site. The slice's format
+   line was changed to `## table_format: 3 (...)`; no row changed.
 
 Check of the GRCh37 side: the 7,623 sites kept in step 2 were looked up in
 dbSNP b157's GRCh37 VCF (`GCF_000001405.25.gz`) at their GRCh37 position.

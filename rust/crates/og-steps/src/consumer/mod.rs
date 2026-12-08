@@ -42,14 +42,15 @@ pub const Y: u8 = 23;
 pub const MT: u8 = 24;
 
 /// The format of the site table, the first word of its `## table_format:`
-/// line. Format 2 takes each site's strand from UCSC's hg19ToHg38 chain. A
-/// table with no such line was built before that, from the alleles alone,
-/// and has the wrong strand at sites on inverted blocks: `og consumer
-/// export` refuses it.
-pub const TABLE_FORMAT: &str = "2";
+/// line. Format 2 takes each site's strand from UCSC's hg19ToHg38 chain;
+/// format 3 also drops a site the chain places at another GRCh38 position
+/// than dbSNP's. A table with no such line was built from the alleles
+/// alone and has the wrong strand at sites on inverted blocks; a format 2
+/// table can hold a site whose GRCh37 and GRCh38 positions sit on two
+/// copies of a duplicated region. `og consumer export` refuses both.
+pub const TABLE_FORMAT: &str = "3";
 /// The whole `## table_format:` line `og consumer build-sites` writes.
-pub const TABLE_FORMAT_LINE: &str =
-    "## table_format: 2 (each site's strand from UCSC's hg19ToHg38 liftover chain)";
+pub const TABLE_FORMAT_LINE: &str = "## table_format: 3 (each site's strand from UCSC's hg19ToHg38 liftover chain; a site the chain places elsewhere is dropped)";
 
 /// The place of a 23andMe chromosome name in [`CHROMS`].
 pub fn chrom_index(name: &str) -> Option<u8> {

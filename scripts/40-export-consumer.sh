@@ -55,8 +55,9 @@ if [ ! -s "$SITES" ]; then
 fi
 # og consumer export refuses such a table too; here the message names the host paths.
 if ! consumer_sites_current "$SITES"; then
-  echo "ERROR: the site table ${SITES} was built before og took each site's strand from the liftover chain," >&2
-  echo "  so it has the wrong bases at sites on inverted blocks: run scripts/setup.sh --consumer-sites ${GENOME_DIR}," >&2
+  echo "ERROR: the site table ${SITES} was built by an older og (before table format 3), so it can have the" >&2
+  echo "  wrong bases at sites on inverted blocks or read another copy of a duplicated region: run" >&2
+  echo "  scripts/setup.sh --consumer-sites ${GENOME_DIR}," >&2
   echo "  which builds it again." >&2
   exit 1
 fi

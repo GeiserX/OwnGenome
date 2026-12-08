@@ -378,8 +378,9 @@ fn read_count_lines_are_common_sh_s() {
 }
 
 /// consumer_sites_current of common.sh, run by bash, on site-table headers:
-/// the format line before and after `#rsid`, other formats, awk's field
-/// splitting, a second gzip member, and a file that is not gzip.
+/// the format line before and after `#rsid`, other formats (a format 2
+/// table among them), awk's field splitting, a second gzip member, and a
+/// file that is not gzip.
 #[test]
 fn site_table_format_is_common_sh_s() {
     use std::io::Write;
@@ -391,30 +392,36 @@ fn site_table_format_is_common_sh_s() {
     };
     let cases: Vec<(&str, Vec<u8>)> = vec![
         (
-            "format 2",
-            gz("## table_format: 2\n#rsid\tchrom\tpos\nrs1\tchr1\t1\n"),
+            "format 3",
+            gz("## table_format: 3\n#rsid\tchrom\tpos\nrs1\tchr1\t1\n"),
         ),
         (
             "no format line",
             gz("##source=x\n#rsid\tchrom\tpos\nrs1\tchr1\t1\n"),
         ),
         ("format 1", gz("## table_format: 1\n#rsid\n")),
-        ("format 20", gz("## table_format: 20\n#rsid\n")),
-        ("after #rsid", gz("#rsid\tchrom\n## table_format: 2\n")),
+        (
+            "format 2, before the placement filter",
+            gz(
+                "## table_format: 2 (each site's strand from UCSC's hg19ToHg38 liftover chain)\n#rsid\n",
+            ),
+        ),
+        ("format 30", gz("## table_format: 30\n#rsid\n")),
+        ("after #rsid", gz("#rsid\tchrom\n## table_format: 3\n")),
         (
             "spaces and a word after",
-            gz("##source=x\n## table_format:   2 extra\n#rsid\n"),
+            gz("##source=x\n## table_format:   3 extra\n#rsid\n"),
         ),
-        ("a tab before 2", gz("## table_format: \t2\n#rsid\n")),
-        ("no space after the colon", gz("## table_format:2\n#rsid\n")),
-        ("a carriage return", gz("## table_format: 2\r\n#rsid\n")),
-        ("no #rsid line", gz("## table_format: 2\n")),
+        ("a tab before 3", gz("## table_format: \t3\n#rsid\n")),
+        ("no space after the colon", gz("## table_format:3\n#rsid\n")),
+        ("a carriage return", gz("## table_format: 3\r\n#rsid\n")),
+        ("no #rsid line", gz("## table_format: 3\n")),
         ("empty", gz("")),
         (
             "second gzip member",
-            [gz("##source=x\n"), gz("## table_format: 2\n#rsid\n")].concat(),
+            [gz("##source=x\n"), gz("## table_format: 3\n#rsid\n")].concat(),
         ),
-        ("not gzip", b"## table_format: 2\n#rsid\n".to_vec()),
+        ("not gzip", b"## table_format: 3\n#rsid\n".to_vec()),
     ];
     let mut yes = 0;
     for (name, bytes) in &cases {
@@ -424,6 +431,9 @@ fn site_table_format_is_common_sh_s() {
         let (_, sh) = bash("consumer_sites_current \"$1\"", &[p]);
         let ours = check::consumer_sites_current(p);
         assert_eq!(ours, sh, "consumer_sites_current, {name}");
+        if name.starts_with("format 2") {
+            assert!(!ours, "a format 2 table is not current");
+        }
         yes += usize::from(ours);
     }
     // Both answers occur, so a function that always says one cannot pass.

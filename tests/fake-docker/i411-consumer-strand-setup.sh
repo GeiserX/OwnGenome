@@ -92,7 +92,7 @@ run_expect 0 pinned "${COPY}/scripts/setup.sh" --consumer-sites "$G"
 output_has pinned "\[OK\] Site table of step 40 already present: ${TABLE}, the same as the pinned build"
 [ "$(builds)" -eq 2 ] || fail "setup.sh built the pinned table again"
 
-gzip -dc "$TABLE" | grep -q '^## table_format: 2 ' || fail "the built table has no '## table_format: 2' line"
+gzip -dc "$TABLE" | grep -q '^## table_format: 3 ' || fail "the built table has no '## table_format: 3' line"
 [ "$FIRST_RC" -eq 1 ] || fail "a build that does not give the pinned table exited ${FIRST_RC}, not 1"
 output_has first "differs from the pinned build"
 output_has first "does not give the pinned table"

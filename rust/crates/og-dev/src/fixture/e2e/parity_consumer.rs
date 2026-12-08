@@ -139,7 +139,7 @@ pub(super) fn run(args: &[String]) -> Result<(), Fail> {
     // the two formats part.
     writeln!(
         template,
-        "## table_format: 2 (each site's strand from UCSC's hg19ToHg38 liftover chain)\n\
+        "## table_format: 3 (each site's strand from UCSC's hg19ToHg38 liftover chain; a site the chain places elsewhere is dropped)\n\
          ## template_sites: {}\n## dropped: 1000\n#rsid\tchrom\tpos37\tref37\tpos38\tref38\tstrand",
         site_count + 1000
     )?;

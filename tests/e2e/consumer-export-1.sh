@@ -27,7 +27,7 @@
 #      positions, so those sites would land one or two bases off;
 #   5. red controls: the table shifted by one GRCh38 position stops the
 #      export (reference bases differ); shifted by one GRCh37 position, the
-#      export runs and the round trip fails; without its "## table_format: 2"
+#      export runs and the round trip fails; without its "## table_format: 3"
 #      line, as og wrote the table before each site's strand came from the
 #      liftover chain, the export stops (exit 2) and names the rebuild;
 #   6. the Nextflow module on the same gVCF writes the same files.
@@ -272,7 +272,7 @@ XOLD=$(docker run --rm --user "$(id -u):$(id -g)" -v "${G}:/genome" -v "${REPO}:
   --gvcf "/genome/${SAMPLE}/vcf/${SAMPLE}.g.vcf.gz" --sites /genome/reference/consumer/old-format.tsv.gz --sample SOLD --sex male \
   --par /repo/assets/par_grch38.bed --out-dir /genome/reference/consumer/outold 2>&1; echo "exit=$?")
 echo "$XOLD" | tail -n 2
-check "control: the table without its '## table_format: 2' line stops the export" has 'exit=2$' "$XOLD"
+check "control: the table without its '## table_format: 3' line stops the export" has 'exit=2$' "$XOLD"
 check "control: it names the rebuild" has 'setup\.sh --consumer-sites' "$XOLD"
 check "control: it writes nothing" test ! -e "${G}/reference/consumer/outold/SOLD_23andme_v5.zip"
 docker run --rm --user "$(id -u):$(id -g)" -v "${G}:/genome" -v "${REPO}:/repo:ro" "$PYTHON_IMAGE" /repo/bin/og consumer export \
