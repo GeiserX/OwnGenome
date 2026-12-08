@@ -1,0 +1,1 @@
+- Blood groups: an HPA-1a/1a person's HPA-1 note (lacks HPA-1b) no longer says an HPA-1a-negative mother can make anti-HPA-1a; that sentence now goes only with lacks HPA-1a, and the general platelet text stays for both.
