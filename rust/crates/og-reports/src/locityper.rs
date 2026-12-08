@@ -16,10 +16,11 @@
 //! 2025, Zenodo 15879519 README): no warning, a weighted distance of 30 or
 //! less, and fewer than 1000 or fewer than 20% unexplained reads.
 //!
-//! The authors calibrated that filter on HLA and KIR loci only. At an HLA
-//! (`HLA-...`) or KIR (`KIR...`) locus the filter reads pass or fail. At any
-//! other locus (CYP2D6, FCGR) it reads "uncalibrated", never a pass, and
-//! the reason says what the rule alone would give there. The cut of 30 was
+//! The authors calibrated that filter on HLA and KIR loci only. At a shipped
+//! HLA or KIR locus, matched by name and region, the filter reads pass or
+//! fail. At any other locus (CYP2D6, FCGR, or a row of the user's own list,
+//! whatever its name) it reads "uncalibrated", never a pass, and the reason
+//! says what the rule alone would give there. The cut of 30 was
 //! set on the minimizer distance of Locityper 0.17.3; a result that names a
 //! `dist_type` (`edit` or `minim-div` from 1.7.0 on) reads "uncalibrated" at
 //! HLA and KIR too.
@@ -183,17 +184,27 @@ fn other_distance(res: &Value) -> Option<String> {
     }
 }
 
-/// Whether the authors calibrated their filter on this locus: an HLA gene
-/// (`HLA-DRB1`, `HLA-DQB1`) or the KIR cluster or a KIR gene (`KIR`,
-/// `KIR2DL1`). Their benchmark covered those and nothing else.
-pub fn calibrated(locus: &str) -> bool {
-    locus.starts_with("HLA-") || locus.starts_with("KIR")
+/// The HLA and KIR loci of `assets/locityper_loci.bed`, by name and region
+/// (`chrom:start-end`, 1-based), the authors' own targets (Zenodo 15879519,
+/// ref.bed of each locus).
+pub const CALIBRATED_LOCI: &[(&str, &str)] = &[
+    ("HLA-DRB1", "chr6:32484348-32593538"),
+    ("HLA-DQB1", "chr6:32652604-32669077"),
+    ("KIR", "chr19:54723154-54868521"),
+];
+
+/// Whether the authors calibrated their filter on this locus: one of the
+/// shipped HLA and KIR loci, by name and region. Their benchmark covered
+/// those targets; a locus of the user's own list is not one of them, even
+/// under an HLA or KIR name.
+pub fn calibrated(locus: &str, region: &str) -> bool {
+    CALIBRATED_LOCI.contains(&(locus, region))
 }
 
 /// The filter of `locus`: the authors' rule where they calibrated it,
 /// "uncalibrated" elsewhere.
-fn filter_at(locus: &str, res: &Value, warns: &[String]) -> Filter {
-    let not_set_on = if calibrated(locus) {
+fn filter_at(locus: &str, region: &str, res: &Value, warns: &[String]) -> Filter {
+    let not_set_on = if calibrated(locus, region) {
         other_distance(res)
     } else {
         Some(UNCALIBRATED.to_owned())
@@ -389,7 +400,7 @@ pub fn row_for(name: &str, region: &str, gt_dir: &str, exit_code: i64) -> LocusR
         Ok(w) => w,
         Err(e) => return not_called(format!("res.json.gz cannot be read: {e}")),
     };
-    let filter = filter_at(name, &res, &warnings);
+    let filter = filter_at(name, region, &res, &warnings);
     let get = |k| pycompat::value::get(&res, k).ok().flatten();
     LocusRow::Called {
         locus: name.into(),
@@ -464,9 +475,10 @@ fn report(gt_dir: &str, loci: &str, exit_code: i64, out: &str) -> Outcome {
                     r,
                     LocusRow::Called {
                         locus,
+                        region,
                         filter: Filter::Uncalibrated(..),
                         ..
-                    } if calibrated(locus) == at_hla_kir
+                    } if calibrated(locus, region) == at_hla_kir
                 )
             })
             .count()
