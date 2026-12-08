@@ -1506,3 +1506,77 @@ fn genes_rebuilds_the_list() {
         "a panel gene GENCODE does not have stops it: {rc} {log}"
     );
 }
+
+/// AnnotSV writes every dbVar common deletion with the frequency 0.01, a
+/// placeholder for "not given" (AnnotSV-benignsv.tcl, checkdbVar_benignFile).
+/// Such a record is no measured frequency, so it sets nothing aside; a
+/// gnomAD-SV record of 5% at the same place does.
+#[test]
+fn a_dbvar_record_without_a_frequency_sets_nothing_aside() {
+    let f = Fixture::new();
+    let t = Dir::new("dbvar");
+    let m: HashMap<&str, (String, i64)> =
+        ["HEXA", "NPC1"].iter().map(|g| (*g, f.mid(g, 0))).collect();
+    let mut spots: Vec<_> = m.iter().collect();
+    spots.sort();
+    let exons = t.put(
+        "exons.bed",
+        &spots
+            .iter()
+            .map(|(g, (c, p))| format!("{c}\t{}\t{}\t{g}\n", p - 50, p + 50))
+            .collect::<String>(),
+    );
+    let d = |g: &str| {
+        let (c, p) = &m[g];
+        deldepth(c, p - 2500, p + 2500, "1", "0/1", "IMPRECISE")
+    };
+    let a = t.put(
+        "A_dbvar.vcf",
+        &[HEAD.to_owned(), d("HEXA"), d("NPC1")].concat(),
+    );
+    let rec = |g: &str, source: &str, af: &str| {
+        let (c, p) = &m[g];
+        (
+            c[3..].to_owned(),
+            p - 2500,
+            p + 2500,
+            format!("{source}\t{}:{}-{}\t{af}", &c[3..], p - 2500, p + 2500),
+        )
+    };
+    let mut recs = [
+        rec("HEXA", "dbVar", "0.01"),
+        rec("NPC1", "gnomAD-SV_fixture", "0.0500"),
+    ];
+    recs.sort_by(|x, y| (format!("chr{}", x.0), x.1).cmp(&(format!("chr{}", y.0), y.1)));
+    let benign = t.put(
+        "benign_Loss_SV_GRCh38.sorted.bed",
+        &recs
+            .iter()
+            .map(|(c, s, e, rest)| format!("{c}\t{s}\t{e}\t{rest}\n"))
+            .collect::<String>(),
+    );
+    let da = format!("A={a}");
+    let (rc, log, rows, md) = empty_screen(
+        &f,
+        &t,
+        "dbvar",
+        &["--delly", &da, "--exons", &exons, "--benign-sv", &benign],
+    );
+    assert_eq!(rc, 0, "{log}");
+    assert_eq!(
+        cell(&rows, "HEXA", "result"),
+        "one_partner",
+        "a dbVar placeholder of 0.01 is no measured frequency"
+    );
+    assert!(
+        !rows.contains_key("NPC1"),
+        "control: a measured 5% record sets it aside"
+    );
+    assert!(
+        md.contains(
+            "| A | 0 / 0 | 1 over exons of listed genes; 1 set aside as common deletions |"
+        ),
+        "{md}"
+    );
+    assert!(md.contains("(1 record, 50% reciprocal overlap)"), "{md}");
+}

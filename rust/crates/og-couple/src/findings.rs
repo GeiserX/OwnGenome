@@ -542,7 +542,10 @@ pub struct Benign {
 
 impl Benign {
     /// Reads the BED (chrom, start, end, source, coordinates, AF). A record
-    /// without a numeric frequency is not taken as common.
+    /// without a numeric frequency is not taken as common. Nor is a dbVar
+    /// record: AnnotSV gives each one the frequency 0.01 because dbVar gives
+    /// none (AnnotSV-benignsv.tcl, checkdbVar_benignFile), a placeholder
+    /// and not a measured frequency.
     pub fn read(path: &str) -> Result<Benign, Die> {
         let mut by: HashMap<String, Vec<(i64, i64)>> = HashMap::new();
         let mut count = 0;
@@ -554,6 +557,9 @@ impl Benign {
                 || !is_digits(c[1])
                 || !is_digits(c[2])
             {
+                return Ok(());
+            }
+            if c[3] == "dbVar" {
                 return Ok(());
             }
             let Ok(af) = pycompat::num::parse_float(c[5]) else {

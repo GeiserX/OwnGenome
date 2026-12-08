@@ -1,0 +1,1 @@
+- Couple screen: a dbVar record of AnnotSV's benign loss set no longer sets a Delly deletion aside as common. AnnotSV writes every dbVar record with the frequency 0.01 because dbVar gives none, so about half the set counted as 1% common deletions, against the screen's own rule that a record without a frequency is not common.
