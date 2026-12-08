@@ -1,0 +1,1 @@
+- The secondary-findings docs now say which results stay visible when you turn secondary findings off: GLA (Fabry disease), HNF1A (maturity-onset diabetes of the young), ENG (hereditary hemorrhagic telangiectasia) and TGFBR1 (Loeys-Dietz syndrome) are on CPSR's cancer panel, so their rows are not hidden, although ACMG lists them for conditions other than cancer.
