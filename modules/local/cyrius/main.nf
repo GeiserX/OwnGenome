@@ -16,7 +16,10 @@
     The depth CYP2D6_DEPTH measured is judged first
     (og pgx cyp2d6-check): when the reads there are multi-mapped, the
     call's Filter becomes CYP2D6_depth_unreliable and PGX_CONSENSUS does not
-    pass it on.
+    pass it on. The check also reads the BAM's read groups: on long reads
+    (PL:PACBIO or PL:ONT) Cyrius, a short-read depth caller, does not run,
+    the result is a no-call with the Filter not_run_long_reads, and the check
+    says unsupported_platform.
 
     Equivalent to: scripts/21-cyrius.sh
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -51,13 +54,20 @@ process CYRIUS {
         echo "  (want '\$want'). Run scripts/setup.sh --cyrius <genome_dir> again." >&2
         exit 1
     fi
-    og pgx cyp2d6-check --all ${depth_q0} --mapq1 ${depth_q1} --out ${meta.id}_cyp2d6_depth_check.tsv
+    og pgx cyp2d6-check --all ${depth_q0} --mapq1 ${depth_q1} --bam ${bam} --out ${meta.id}_cyp2d6_depth_check.tsv
+    DEPTH_STATUS=\$(awk -F'\\t' '\$1 == "status" {print \$2}' ${meta.id}_cyp2d6_depth_check.tsv)
 
-    echo "${bam}" > manifest.txt
-    PYTHONPATH="\$PWD/${cyrius_install}" python3 -m cyrius --manifest manifest.txt --genome 38 --prefix ${prefix}_cyp2d6 --outDir ./ --threads ${task.cpus}
+    if [ "\$DEPTH_STATUS" = unsupported_platform ]; then
+        # Long reads: Cyrius reads short-read depth, so it does not run.
+        printf 'Sample\\tGenotype\\tFilter\\n%s\\tNone\\tnot_run_long_reads\\n' "${prefix}" > ${prefix}_cyp2d6.tsv
+        echo "NOTICE: \$(awk -F'\\t' '\$1 == "message" {print \$2}' ${meta.id}_cyp2d6_depth_check.tsv)"
+    else
+        echo "${bam}" > manifest.txt
+        PYTHONPATH="\$PWD/${cyrius_install}" python3 -m cyrius --manifest manifest.txt --genome 38 --prefix ${prefix}_cyp2d6 --outDir ./ --threads ${task.cpus}
+    fi
 
     # Keep Cyrius's genotype for the record; the Filter says it cannot be used.
-    if [ "\$(awk -F'\\t' '\$1 == "status" {print \$2}' ${meta.id}_cyp2d6_depth_check.tsv)" != ok ]; then
+    if [ "\$DEPTH_STATUS" != ok ] && [ "\$DEPTH_STATUS" != unsupported_platform ]; then
         awk -F'\\t' -v OFS='\\t' 'NR > 1 {\$3 = "CYP2D6_depth_unreliable"} {print}' ${prefix}_cyp2d6.tsv > cyp2d6.tmp
         mv cyp2d6.tmp ${prefix}_cyp2d6.tsv
         echo "WARNING: \$(awk -F'\\t' '\$1 == "message" {print \$2}' ${meta.id}_cyp2d6_depth_check.tsv)"

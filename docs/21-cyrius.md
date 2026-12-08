@@ -12,7 +12,7 @@ PharmCAT (step 7) calls no CYP2D6 from a VCF. Cyrius was purpose-built by Illumi
 
 ## Tool
 
-- **Cyrius** (Chen et al., Pharmacogenomics J 2021) -- Illumina's depth-based CYP2D6 caller
+- **Cyrius** (Chen et al., Pharmacogenomics J 2021) -- Illumina's depth-based CYP2D6 caller, for short reads. On a BAM whose read groups say `PL:PACBIO` or `PL:ONT`, the depth check says `unsupported_platform`, Cyrius does not run, and the result is a no-call with the Filter `not_run_long_reads`.
 
 ## Docker Image
 

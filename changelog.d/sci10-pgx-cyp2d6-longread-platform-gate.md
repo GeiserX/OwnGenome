@@ -1,0 +1,1 @@
+- CYP2D6 from long reads: pypgx (step 32) and Cyrius (step 21) no longer call copy number from a PacBio or ONT BAM. The CYP2D6 depth check reads the read groups and says `unsupported_platform`, pypgx calls no gene from depth (each `bam` gene reads `not callable on long reads by this path`), Cyrius does not run, and step 36 passes no CYP2D6 call to PharmCAT.

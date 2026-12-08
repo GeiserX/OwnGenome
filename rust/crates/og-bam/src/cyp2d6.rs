@@ -10,10 +10,13 @@
 //! - `cyp2d6-measure --bam BAM --out SHARES.tsv` counts the depth over
 //!   Cyrius's CYP2D6 region (with REP6) and over the gene body alone, for all
 //!   reads, MAPQ >= 1 and MAPQ >= 20, from the BAM itself.
-//! - `cyp2d6-check --all Q0 --mapq1 Q1 [--measure SHARES.tsv] --out CHECK.tsv`
+//! - `cyp2d6-check --all Q0 --mapq1 Q1 [--measure SHARES.tsv] [--bam BAM] --out CHECK.tsv`
 //!   reads the two mosdepth region files (plain or gzip) and writes the
-//!   verdict, `ok` or `unreliable`; the shares never change it. Exit 0
-//!   whatever the verdict, 2 on unreadable input.
+//!   verdict, `ok` or `unreliable`; the shares never change it. With `--bam`,
+//!   a BAM whose read groups say long reads (`PL:PACBIO`, `PL:ONT`) gets
+//!   `unsupported_platform` whatever the depth: pypgx's copy-number model
+//!   and Cyrius read short-read depth. Exit 0 whatever the verdict, 2 on
+//!   unreadable input.
 //!
 //! Two deliberate changes from the Python. A region listed twice in a
 //! mosdepth file counts once, and listed twice with two different depths it
@@ -66,6 +69,12 @@ const MEASURE_MAPQ: [u8; 3] = [0, 1, 20];
 const SKIP_FLAGS: u16 = 0x4 | 0x100 | 0x200 | 0x400;
 
 const NOT_MEASURED: &str = "not measured";
+/// The status of a long-read BAM: no depth verdict applies.
+pub const LONG_READ_STATUS: &str = "unsupported_platform";
+/// Its message, before the platforms the read groups name.
+const LONG_READ: &str = "CYP2D6 is not called from long reads by this path: pypgx's copy-number \
+                         model and Cyrius read short-read depth, so no CYP2D6 call is passed to \
+                         PharmCAT";
 const OK: &str = "CYP2D6 depth is fit for a copy-number call";
 const UNRELIABLE: &str = "CYP2D6 copy number unreliable: reads are multi-mapped \
                           (was this BAM aligned to a reference with ALT contigs?)";
@@ -364,9 +373,42 @@ fn share(num: Option<f64>, den: Option<f64>) -> String {
     }
 }
 
-fn check(all: &str, mapq1: &str, measured: Option<&str>, out: &str) -> Result<String, String> {
+/// The long-read platforms (`PACBIO`, `ONT`, upper case, sorted, once each)
+/// the `@RG` lines of a SAM header name in their `PL` tag.
+pub fn long_read_platforms(header: &str) -> Vec<String> {
+    let mut pls: Vec<String> = header
+        .split('\n')
+        .filter(|l| l.starts_with("@RG\t"))
+        .flat_map(|l| l.split('\t').skip(1))
+        .filter_map(|tag| tag.strip_prefix("PL:"))
+        .map(|pl| pl.trim().to_ascii_uppercase())
+        .filter(|pl| matches!(pl.as_str(), "PACBIO" | "ONT"))
+        .collect();
+    pls.sort();
+    pls.dedup();
+    pls
+}
+
+/// The SAM header text of a BAM.
+fn header_text(bam: &str) -> Result<String, String> {
+    use rust_htslib::bam::Read as _;
+    let r = rust_htslib::bam::Reader::from_path(bam).map_err(|e| format!("{bam}: {e}"))?;
+    Ok(String::from_utf8_lossy(r.header().as_bytes()).into_owned())
+}
+
+fn check(
+    all: &str,
+    mapq1: &str,
+    measured: Option<&str>,
+    bam: Option<&str>,
+    out: &str,
+) -> Result<String, String> {
     let d_all = read_regions(all)?;
     let d_q1 = read_regions(mapq1)?;
+    let long = match bam {
+        Some(b) => long_read_platforms(&header_text(b)?),
+        None => Vec::new(),
+    };
     let m = measured.map(read_measure).transpose()?.unwrap_or_default();
     let get = |n: &str, q: i64| {
         m.iter()
@@ -374,10 +416,19 @@ fn check(all: &str, mapq1: &str, measured: Option<&str>, out: &str) -> Result<St
             .map(|x| x.1)
     };
     let v = assess(d_all, d_q1);
+    // Long reads: the depth model is not for them, whatever their depth.
+    let (status, message) = if long.is_empty() {
+        (v.status().to_owned(), v.message().to_owned())
+    } else {
+        (
+            LONG_READ_STATUS.to_owned(),
+            format!("{LONG_READ} (read groups PL:{})", long.join(", PL:")),
+        )
+    };
     let body_all = get("body", 0);
     let rows: [(&str, String); 11] = [
-        ("status", v.status().to_owned()),
-        ("message", v.message().to_owned()),
+        ("status", status),
+        ("message", message),
         ("gene_depth_all", fixed(d_all.gene, 2)),
         ("gene_depth_mapq1", fixed(d_q1.gene, 2)),
         ("flank_depth_all", fixed(d_all.flank, 2)),
@@ -399,8 +450,8 @@ fn check(all: &str, mapq1: &str, measured: Option<&str>, out: &str) -> Result<St
     write_atomic(out, &text)?;
     Ok(format!(
         "CYP2D6 depth check: {}: {}\n  mean depth, all reads: CYP2D6 {}, flanks {}; MAPQ >= 1: CYP2D6 {}, flanks {}\n  share of the depth at MAPQ >= 1 / >= 20: Cyrius's region (with REP6) {} / {}; gene body without REP6 {} / {}\n",
-        v.status(),
-        v.message(),
+        rows[0].1,
+        rows[1].1,
         rows[2].1,
         rows[4].1,
         rows[3].1,
@@ -429,13 +480,17 @@ pub fn cli(verb: &str, argv: &[String], out: &mut dyn Write, err: &mut dyn Write
                 measure(bam, o).map(|()| String::new())
             }
             "check" => {
-                let a = Args::parse(argv, &["--all", "--mapq1", "--measure", "--out"], &[])?;
+                let a = Args::parse(
+                    argv,
+                    &["--all", "--mapq1", "--measure", "--bam", "--out"],
+                    &[],
+                )?;
                 let (all, q1, o) = (
                     a.required("--all")?,
                     a.required("--mapq1")?,
                     a.required("--out")?,
                 );
-                check(all, q1, a.get("--measure"), o)
+                check(all, q1, a.get("--measure"), a.get("--bam"), o)
             }
             other => return Err(format!("unknown verb 'cyp2d6-{other}'")),
         })
@@ -445,7 +500,7 @@ pub fn cli(verb: &str, argv: &[String], out: &mut dyn Write, err: &mut dyn Write
             let _ = writeln!(
                 err,
                 "usage: og pgx cyp2d6-bed | cyp2d6-measure --bam BAM --out OUT | \
-                 cyp2d6-check --all Q0 --mapq1 Q1 [--measure SHARES] --out OUT\nog: error: {usage}"
+                 cyp2d6-check --all Q0 --mapq1 Q1 [--measure SHARES] [--bam BAM] --out OUT\nog: error: {usage}"
             );
             2
         }
@@ -487,6 +542,70 @@ mod tests {
         assert_eq!(assess(d(12.0, 12.0), d(12.0, 10.0)), Verdict::Ok);
         // Multi-mapped reads are named before the depth.
         assert_eq!(assess(d(6.0, 6.0), d(6.0, 2.0)), Verdict::MultiMapped);
+    }
+
+    #[test]
+    fn long_read_platforms_are_read_from_the_read_groups() {
+        let h = "@HD\tVN:1.6\n@RG\tID:a\tPL:PACBIO\n@RG\tID:b\tPL:ont\n@RG\tID:c\tPL:ILLUMINA\n@CO\tPL:ONT\n";
+        assert_eq!(long_read_platforms(h), ["ONT", "PACBIO"]);
+        assert!(long_read_platforms("@RG\tID:a\tPL:ILLUMINA\n@RG\tID:b\n").is_empty());
+    }
+
+    /// A header-only BAM with these read groups.
+    fn bam_with(dir: &Path, name: &str, rgs: &[(&str, &str)]) -> String {
+        use rust_htslib::bam::{Format, Header, Writer, header::HeaderRecord};
+        let mut h = Header::new();
+        let mut sq = HeaderRecord::new(b"SQ");
+        sq.push_tag(b"SN", "chr22").push_tag(b"LN", 50_818_468);
+        h.push_record(&sq);
+        for (id, pl) in rgs {
+            let mut rg = HeaderRecord::new(b"RG");
+            rg.push_tag(b"ID", *id).push_tag(b"PL", *pl);
+            h.push_record(&rg);
+        }
+        let path = dir.join(name);
+        drop(Writer::from_path(&path, &h, Format::Bam).unwrap());
+        path.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn a_long_read_bam_is_never_ok_whatever_its_depth() {
+        let dir = std::env::temp_dir().join(format!("og-cyp2d6-platform-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let regions = dir.join("q.regions.bed");
+        let bed: String = REGIONS
+            .iter()
+            .map(|(c, s, e, n)| format!("{c}\t{s}\t{e}\t{n}\t30.0\n"))
+            .collect();
+        std::fs::write(&regions, bed).unwrap();
+        let q = regions.to_str().unwrap();
+        let out = dir.join("check.tsv");
+        let o = out.to_str().unwrap();
+        let status = |bam: Option<&str>| {
+            check(q, q, None, bam, o).unwrap();
+            let text = std::fs::read_to_string(&out).unwrap();
+            let get = |k: &str| {
+                text.lines()
+                    .find_map(|l| l.strip_prefix(&format!("{k}\t")))
+                    .unwrap()
+                    .to_owned()
+            };
+            (get("status"), get("message"))
+        };
+        let hifi = bam_with(&dir, "hifi.bam", &[("a", "PACBIO")]);
+        let (s, m) = status(Some(&hifi));
+        assert_eq!(s, LONG_READ_STATUS);
+        assert!(
+            m.starts_with("CYP2D6 is not called from long reads")
+                && m.ends_with("(read groups PL:PACBIO)"),
+            "{m}"
+        );
+        let ont = bam_with(&dir, "ont.bam", &[("a", "ONT"), ("b", "ILLUMINA")]);
+        assert_eq!(status(Some(&ont)).0, LONG_READ_STATUS);
+        let short = bam_with(&dir, "short.bam", &[("a", "ILLUMINA")]);
+        assert_eq!(status(Some(&short)), ("ok".to_owned(), OK.to_owned()));
+        assert_eq!(status(None).0, "ok", "without --bam the depth decides");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
