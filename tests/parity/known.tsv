@@ -793,3 +793,11 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# Intentional family-ibd expectations after a first-degree subtype needs both the shared fraction and IBD2 to agree.
+family-ibd	one	out/ibd_pairs.tsv	one copy everywhere and both over a quarter: subtype not resolved (near-complete sharing with both copies shared)
+family-ibd	one	out/ibd_report.md	the same pair and the report paragraph on when a subtype is given
+family-ibd	two	out/ibd_report.md	the report paragraph on when a subtype is given
+family-ibd	stitch	out/ibd_pairs.tsv	89.8% shared with no IBD2 is neither pattern: subtype not resolved
+family-ibd	stitch	out/ibd_report.md	the same pair and the report paragraph on when a subtype is given
+family-ibd	bench	out/ibd_report.md	the report paragraph on when a subtype is given

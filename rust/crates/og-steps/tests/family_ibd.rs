@@ -12,8 +12,8 @@
 //!    shared fraction 1, nothing in both copies, first degree;
 //! 3. one copy shared everywhere and both copies over a quarter of the map
 //!    (IBD2): relatedness from (IBD1 / 4 + IBD2 / 2), first degree, with
-//!    no subtype (a parent and child whose parents are related, or full
-//!    siblings); 3b. outbred full siblings, with a stretch shared on no
+//!    the subtype not resolved (a parent and child whose parents are
+//!    related can give it, among other causes); 3b. outbred full siblings, with a stretch shared on no
 //!    copy, are full siblings;
 //! 4. a short segment only, in hap-ibd's other sample order, with opposite
 //!    homozygotes on both sides: distant; a pair with no segment: no shared
@@ -301,10 +301,11 @@ fn one_and_two_chromosomes() {
     assert_eq!(ac["ibd2_cm"], "24.50", "3 both copies over a quarter");
     assert_eq!(ac["relatedness"], "0.625", "3 (IBD1 / 4 + IBD2 / 2) * 2");
     // One copy everywhere and both over a quarter: what a parent and child
-    // share when the parents are full siblings, so no subtype is called.
+    // share when the parents are full siblings, among other causes, so no
+    // subtype is called.
     assert_eq!(
         ac["degree"],
-        "first degree (parent-child with related parents, or full siblings)"
+        "first degree (subtype not resolved: near-complete sharing with both copies shared)"
     );
 
     let bd = get(&p, "B", "D");

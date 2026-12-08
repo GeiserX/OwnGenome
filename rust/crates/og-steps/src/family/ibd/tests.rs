@@ -107,14 +107,21 @@ fn degree_tells_siblings_from_parent_and_child() {
     assert_eq!(degree(0.5, 0.75, 0.25, 3), "first degree (full siblings)");
     assert_eq!(degree(0.45, 0.80, 0.10, 3), "first degree (full siblings)");
     // one copy shared everywhere and both over a quarter: a parent and child
-    // whose parents are full siblings, or full siblings; not called either way
+    // whose parents are full siblings can give it, among other causes; not
+    // called either way
     assert_eq!(
         degree(0.625, 1.0, 0.25, 3),
-        "first degree (parent-child with related parents, or full siblings)"
+        "first degree (subtype not resolved: near-complete sharing with both copies shared)"
     );
     assert_eq!(
-        degree(0.55, 0.90, 0.10, 3),
-        "first degree (parent-child with related parents, or full siblings)"
+        degree(0.50, 0.90, 0.10, 3),
+        "first degree (subtype not resolved: near-complete sharing with both copies shared)"
+    );
+    // 20% shared by no copy and little IBD2: neither a parent and child
+    // (one copy everywhere) nor full siblings (both copies over a quarter)
+    assert_eq!(
+        degree(0.42, 0.80, 0.04, 3),
+        "first degree (subtype not resolved)"
     );
     assert_eq!(degree(0.8, 1.0, 0.9, 1), "same person or identical twins");
     assert_eq!(degree(0.05, 0.1, 0.0, 1), "fourth degree");

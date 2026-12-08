@@ -61,14 +61,14 @@ const MIN_OUTPUT_CM: f64 = 2.0;
 /// Opposite homozygotes allowed between two stretches that are joined.
 pub const MAX_DISCORD: usize = 1;
 /// Share of a first-degree pair's genome in both copies from which the
-/// pair reads as full siblings (about 25%) rather than parent and child (0%).
+/// pair can read as full siblings (about 25%) and below which it can read
+/// as parent and child (0%).
 pub const SIBLING_MIN_IBD2: f64 = 0.10;
 /// Share of the analysed map a first-degree pair shares at least one copy
-/// over, from which nothing is left unshared as in a parent and child (all
-/// of it): outbred full siblings share no copy over about a quarter. A pair
-/// at or above it that also shares both copies over SIBLING_MIN_IBD2 or
-/// more is a parent and child whose two parents are related, or full
-/// siblings, and the subtype is left open.
+/// over, from which it can read as parent and child (all of it) and below
+/// which it can read as full siblings (no copy over about a quarter). A
+/// subtype needs both this and [`SIBLING_MIN_IBD2`] to point the same way
+/// ([`degree`]); otherwise it is left unresolved.
 pub const PARENT_CHILD_MIN_SHARED: f64 = 0.90;
 const DEGREES: [(f64, &str); 5] = [
     (0.707, "same person or identical twins"),
@@ -414,10 +414,11 @@ pub fn stitch(iv: &[Iv], pos: &[i64], dx: &[Dosage], dy: &[Dosage]) -> Vec<Iv> {
 
 /// The degree a relatedness points to. A first-degree pair's subtype reads
 /// both copies shared (IBD2) and no copy shared (1 - `shared_frac`): a
-/// parent and child share one copy everywhere, full siblings share none
-/// over about a quarter. A child of two related parents can also share
-/// both copies with a parent, so near-complete sharing with IBD2 is not
-/// called either way.
+/// parent and child share one copy everywhere and both copies almost
+/// nowhere, full siblings share both over about a quarter and none over
+/// another quarter. Each subtype needs both patterns; any other mix leaves
+/// it unresolved. Near-complete sharing with IBD2 is one such mix: a parent
+/// and child whose two parents are related can give it, among other causes.
 fn degree(rel: f64, shared_frac: f64, ibd2_frac: f64, n: usize) -> String {
     if n == 0 {
         return "no shared segment".to_owned();
@@ -429,9 +430,12 @@ fn degree(rel: f64, shared_frac: f64, ibd2_frac: f64, n: usize) -> String {
                     shared_frac >= PARENT_CHILD_MIN_SHARED,
                     ibd2_frac >= SIBLING_MIN_IBD2,
                 ) {
-                    (true, true) => " (parent-child with related parents, or full siblings)",
+                    (true, false) => " (parent-child)",
                     (false, true) => " (full siblings)",
-                    _ => " (parent-child)",
+                    (true, true) => {
+                        " (subtype not resolved: near-complete sharing with both copies shared)"
+                    }
+                    (false, false) => " (subtype not resolved)",
                 };
                 return format!("{name}{kind}");
             }
@@ -667,10 +671,12 @@ pub fn run(a: &Args) -> Result<()> {
              copies are shared). Two stretches a phasing error split are joined when the markers between \
              them hold at most one opposite homozygote (one 0/0, the other 1/1), which two people who share \
              a copy never are bar a genotype error. A parent and child share one copy along the whole \
-             genome; full siblings share both copies over about a quarter of it and no copy over another \
-             quarter. A child whose two parents are related can also share both copies with a parent, so \
-             a first-degree pair that shares 90% or more of the map and both copies over 10% or more is \
-             not given a subtype.\n",
+             genome and both copies almost nowhere; full siblings share both copies over about a quarter \
+             of it and no copy over another quarter. A first-degree pair reads as parent and child only \
+             when it shares 90% or more of the map and both copies over less than 10%, and as full \
+             siblings only when it shares less than 90% and both copies over 10% or more; otherwise its \
+             subtype is not resolved. Near-complete sharing with both copies shared over 10% or more can \
+             come, among other causes, from a parent and child whose two parents are related.\n",
         );
     }
 
