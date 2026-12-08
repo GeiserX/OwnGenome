@@ -1,0 +1,1 @@
+- docs/49-chip.md no longer calls a VAF a clone size: "a clone at a VAF of 25% to 35%" and "a variant under 2% VAF", with one line on how VAF relates to the share of blood cells (about half of it for a heterozygous change on a two-copy locus, not under copy-number change or for an X-linked gene in a man).
