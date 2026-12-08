@@ -1,0 +1,1 @@
+- The blood-group RhD genotype no longer reads a read-depth estimate as a two-chromosome genotype: a two-copy call says its phase is not resolved, with a note that a duplication opposite a deletion gives the same count, and an estimate above 2.5 copies prints the dosage instead of `RHD/RHD`.
