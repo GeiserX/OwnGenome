@@ -42,7 +42,7 @@ The gene, impact and consequence of a variant come from one transcript: its MANE
 Each variant's call is checked against the sample's `GQ`, `DP` and `AD`. A call is **weak** when GQ is below 30 or DP below 10 (step 6's floor), when a heterozygote's alt reads are outside 20% to 80% of the depth, or when a homozygous alt call's alt reads are below 80%. A 1/1 call at GQ 11 with 12 reference and 5 alt reads is weak: the reads support a heterozygote or no call, not a homozygote. Weak calls stay in their tier and are marked (`CALL_CHECK`, `CALL_WHY`); the step prints how many there are, and the reports list them apart from the counted findings. The floors are settable: `CLINICAL_MIN_GQ`, `CLINICAL_MIN_DP`, `CLINICAL_HET_AB_MIN`, `CLINICAL_HET_AB_MAX`, `CLINICAL_HOM_AB_MIN` for the script, and `ext.min_gq`, `ext.min_dp`, `ext.het_ab_min`, `ext.het_ab_max`, `ext.hom_ab_min` on the `CLINICAL_FILTER` process. The clinical VCF records the floors it used (`##PGP_CALL_FLOOR`), and the reports read them from there.
 
 ### Rare HIGH impact
-Stop-gained, frameshift, splice donor/acceptor, start-lost, on the ranked transcript.
+VEP's HIGH impact class on the ranked transcript: stop-gained, frameshift, splice donor/acceptor, and also start-lost, stop-lost, transcript ablation and transcript amplification.
 
 ### Rare MODERATE impact
 Missense variants and in-frame insertions/deletions, on the ranked transcript.

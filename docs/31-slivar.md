@@ -36,7 +36,7 @@ export GENOME_DIR=/path/to/your/data
 The tiers take the impact of the most severe consequence over every transcript (`bcftools +split-vep -s worst`). Step 23 ranks on the MANE Select transcript instead; the TSVs here show that consequence beside the worst one.
 
 ### Tier 1: rare_high
-- PASS variants with HIGH VEP impact (stop-gain, frameshift, splice donor/acceptor)
+- PASS variants with HIGH VEP impact (VEP's whole HIGH class: stop-gain, frameshift, splice donor/acceptor, and also start-lost, stop-lost, transcript ablation and transcript amplification)
 - Rare
 
 ### Tier 2: rare_moderate_deleterious

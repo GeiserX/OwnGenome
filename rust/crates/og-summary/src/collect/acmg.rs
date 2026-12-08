@@ -142,6 +142,8 @@ pub struct CsqEntry {
     pub impact: String,
     pub gene: String,
     pub consequence: String,
+    /// VEP's `EXON`, `n/total`; empty without the field.
+    pub exon: String,
 }
 
 /// `csq_rank`: the transcript class (MANE, CANONICAL or ANY), its entries,
@@ -213,6 +215,7 @@ pub fn csq_rank(fmt: &[String], csq: &str) -> (&'static str, Vec<CsqEntry>, &'st
             impact: get(v, "IMPACT"),
             gene: get(v, "SYMBOL"),
             consequence: get(v, "Consequence").replace('&', ","),
+            exon: get(v, "EXON"),
         })
         .collect();
     (cls, out, freq)
@@ -288,6 +291,9 @@ pub struct HighRecord {
     pub ps: Option<String>,
     /// Gene to its first HIGH consequence.
     pub genes: IndexMap<String, String>,
+    /// The genes whose first HIGH entry lies in the last exon of its
+    /// transcript (VEP's `EXON` is `n/n`).
+    pub last_exon: Vec<String>,
     pub transcript: &'static str,
     pub frequency: &'static str,
     pub weak: bool,
@@ -328,6 +334,37 @@ fn truncating(consequence: &str) -> bool {
     consequence.split(',').any(|c| TRUNCATING.contains(&c))
 }
 
+/// Whether VEP's `EXON` value (`n/total`) is the transcript's last exon.
+fn in_last_exon(exon: &str) -> bool {
+    exon.split_once('/')
+        .is_some_and(|(n, total)| !n.is_empty() && n == total)
+}
+
+/// Why a HIGH-impact consequence that neither truncates the protein nor
+/// removes the transcript is no predicted loss of function; `None` for one
+/// that is. VEP's HIGH class also holds stop_lost, start_lost and
+/// transcript_amplification.
+fn not_loss_of_function(consequence: &str) -> Option<String> {
+    if truncating(consequence) || consequence.split(',').any(|c| c == "transcript_ablation") {
+        return None;
+    }
+    let terms: Vec<&str> = consequence.split(',').collect();
+    let why = if terms.contains(&"stop_lost") {
+        "a stop-lost change lengthens the protein instead of removing it"
+    } else if terms.contains(&"start_lost") {
+        "a start-lost change alters the first codon, weaker evidence of loss of function than \
+         a truncating change"
+    } else if terms.contains(&"transcript_amplification") {
+        "a transcript amplification is an extra copy, not a loss"
+    } else {
+        "this consequence does not truncate the protein"
+    };
+    Some(format!(
+        "VEP HIGH impact ({consequence}), but {why}: listed for review, not counted as a \
+         predicted loss of function"
+    ))
+}
+
 /// `chr2` and `2` name one chromosome.
 fn same_chrom(a: &str, b: &str) -> bool {
     a.strip_prefix("chr").unwrap_or(a) == b.strip_prefix("chr").unwrap_or(b)
@@ -353,6 +390,23 @@ fn gate(
     consequence: Option<&str>,
     clinical: Option<bool>,
 ) -> Result<Option<String>, String> {
+    let missense_note = |gene: &str| {
+        format!(
+            "SF v3.3 footnote e: ACMG reports a missense variant of {gene} only with case \
+             evidence of cardiac disease, which OwnGenome cannot see; check that before you \
+             read this as a finding"
+        )
+    };
+    // TTN's footnote names its own reason for a call that does not truncate.
+    if high
+        && !matches!(rule.limit, Limit::TruncatingIn { .. })
+        && let Some(why) = consequence.and_then(not_loss_of_function)
+    {
+        return Err(match rule.limit {
+            Limit::MissenseNeedsCaseEvidence => format!("{why}. {}", missense_note(gene)),
+            _ => why,
+        });
+    }
     if high && rule.lof == Lof::No {
         return Err(format!(
             "a predicted loss-of-function call does not count in {gene}: loss of function is not \
@@ -398,13 +452,9 @@ fn gate(
                 }
             }
         }
-        Limit::MissenseNeedsCaseEvidence if trunc => Ok(None),
-        Limit::MissenseNeedsCaseEvidence if high => Ok(None),
-        Limit::MissenseNeedsCaseEvidence => Ok(Some(format!(
-            "SF v3.3 footnote e: ACMG reports a missense variant of {gene} only with case \
-             evidence of cardiac disease, which OwnGenome cannot see; check that before you \
-             read this as a finding"
-        ))),
+        // A HIGH-impact call that does not truncate left above.
+        Limit::MissenseNeedsCaseEvidence if trunc || high => Ok(None),
+        Limit::MissenseNeedsCaseEvidence => Ok(Some(missense_note(gene))),
     }
 }
 
@@ -539,8 +589,14 @@ fn high_record(
     }
     let (cls, entries, freq) = csq_rank(fm, info_map(&r[7]).get("CSQ").copied().unwrap_or(""));
     let mut genes: IndexMap<String, String> = IndexMap::new();
+    let mut last_exon = Vec::new();
     for e in entries.into_iter().filter(|e| e.impact == "HIGH") {
-        genes.entry(e.gene).or_insert(e.consequence);
+        if !genes.contains_key(&e.gene) {
+            if in_last_exon(&e.exon) {
+                last_exon.push(e.gene.clone());
+            }
+            genes.insert(e.gene, e.consequence);
+        }
     }
     if genes.is_empty() {
         return Ok(());
@@ -561,6 +617,7 @@ fn high_record(
             genotype: gt,
             ps: gt_field(&r, "PS"),
             genes,
+            last_exon,
             transcript: cls,
             frequency: freq,
             weak,
@@ -1111,6 +1168,16 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                     Value::Bool(x.frequency != "rare"),
                 );
                 f.insert("weak_call".into(), Value::Bool(x.weak));
+                // A stop-gain or frameshift in the last exon can escape
+                // nonsense-mediated decay. The exon number cannot see the
+                // last 50 bases of the exon before it.
+                if x.last_exon.contains(g)
+                    && cons
+                        .split(',')
+                        .any(|c| matches!(c, "stop_gained" | "frameshift_variant"))
+                {
+                    f.insert("last_exon".into(), Value::Bool(true));
+                }
                 let key = (ch.clone(), *pos, r.clone(), a.clone());
                 let unverified = x.call_evidence().map(|reason| {
                     if reason == og_clinvar::ARRAY_REVIEW {
@@ -1955,6 +2022,7 @@ mod tests {
             genotype: gt.into(),
             ps: None,
             genes: IndexMap::new(),
+            last_exon: Vec::new(),
             transcript: "MANE",
             frequency: "rare",
             weak: false,
@@ -2129,12 +2197,65 @@ mod tests {
             ),
             Ok(None)
         );
+        // A HIGH-impact start-lost call is no predicted loss of function:
+        // listed apart, with LMNA's footnote e kept.
+        let e = gate(
+            "LMNA",
+            &lmna,
+            &k("chr1", 1),
+            true,
+            Some("start_lost"),
+            Some(true),
+        )
+        .unwrap_err();
+        assert!(e.contains("start-lost") && e.contains("footnote e"), "{e}");
         assert_eq!(
             gate(
                 "LMNA",
                 &lmna,
                 &k("chr1", 1),
                 true,
+                Some("frameshift_variant"),
+                Some(true)
+            ),
+            Ok(None)
+        );
+        // In any gene only a truncating call or a removed transcript is a
+        // predicted loss of function.
+        let any = rule(Lof::Yes, Limit::None);
+        for (cons, why) in [
+            ("stop_lost", "lengthens the protein"),
+            ("start_lost", "first codon"),
+            ("transcript_amplification", "extra copy"),
+            ("feature_elongation", "does not truncate"),
+        ] {
+            let e = gate("BRCA1", &any, &k("chr17", 1), true, Some(cons), Some(true)).unwrap_err();
+            assert!(
+                e.contains(why) && e.contains("not counted as a predicted loss of function"),
+                "{cons}: {e}"
+            );
+        }
+        for cons in [
+            "stop_gained",
+            "frameshift_variant",
+            "splice_donor_variant",
+            "splice_acceptor_variant",
+            "transcript_ablation",
+            "stop_gained,splice_region_variant",
+        ] {
+            assert_eq!(
+                gate("BRCA1", &any, &k("chr17", 1), true, Some(cons), Some(true)),
+                Ok(None),
+                "{cons}"
+            );
+        }
+        // A ClinVar hit keeps its own classification.
+        assert_eq!(
+            gate(
+                "BRCA1",
+                &any,
+                &k("chr17", 1),
+                false,
                 Some("start_lost"),
                 Some(true)
             ),
