@@ -1,0 +1,1 @@
+- The vendor guide no longer offers Picard LiftoverVcf as a quicker route for a GRCh37 VCF: it says a lifted VCF is incomplete and not for the clinical steps, asks for a GRCh38 VCF or realignment, and gives the reject-file checks for a look at common variants only. The VCF-first guide says the build check passes a lifted file.

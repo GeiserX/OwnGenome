@@ -245,7 +245,7 @@ docker run --rm -v ${GENOME_DIR}:/genome "${SAMTOOLS_IMAGE}" \
 ./scripts/02-alignment.sh $SAMPLE
 ```
 
-**Alternative (quicker but less accurate):** Use Picard LiftoverVcf to convert VCF coordinates. This can introduce artifacts at complex regions and is not recommended for clinical use.
+**Otherwise:** ask your provider for a GRCh38 VCF. Lifting a GRCh37 VCF over to GRCh38 is not a substitute, and a lifted VCF is incomplete: do not use it for the clinical steps (ClinVar, PharmCAT, CPSR). A vendor VCF lists only the sites where you differ from the GRCh37 reference. Where GRCh38 changed the reference base, you match the old base, so the GRCh37 file has no record there, and nothing can recover your genotype on GRCh38: the lifted file has no record, and the site reads as missing or as the GRCh38 reference. Sites in gaps, segmental duplications and regions that moved between builds are lost or misplaced too. The pipeline's build check cannot catch this, because a lifted file carries GRCh38 `##contig` lengths. If you lift a VCF over anyway, for a look at common variants only, run Picard `LiftoverVcf` with `RECOVER_SWAPPED_REF_ALT=true` (by default a record whose REF changed goes to the reject file), and count and read the records in the `REJECT` file.
 
 ---
 
