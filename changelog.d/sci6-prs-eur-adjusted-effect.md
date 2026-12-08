@@ -1,0 +1,1 @@
+- docs/25-prs.md now says that the European hazard ratios of the prostate cancer (PGS000662) and Alzheimer's (PGS000334) scores come from one Finnish cohort (141 and 273 cases) and were adjusted for clinical factors, family history and a gut-microbiome score, so they are not the effect of the score on its own.

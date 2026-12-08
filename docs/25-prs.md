@@ -86,10 +86,12 @@ The evaluations used today:
 | PGS000018, coronary artery disease | PPM000591 (EUR, HR 1.53), PPM000594 (AFR, HR 1.27), PPM000597 (AMR, HR 1.53) | Dikilitas et al. 2020, Am J Hum Genet |
 | PGS000014, type 2 diabetes | PPM021437 (EUR, OR 1.71), PPM021589 (AFR, OR 1.27), PPM021615 (EAS, OR 1.28), PPM021635 (SAS, OR 1.48) | Ritchie et al. 2024, medRxiv (preprint) |
 | PGS000004, breast cancer | PPM000004 (EUR, OR 1.61) | Mavaddat et al. 2018, Am J Hum Genet |
-| PGS000662, prostate cancer | PPM022982 (EUR, HR 1.72), PPM015482 (AFR, OR 1.86) | Liu et al. 2024; Kim et al. 2022 |
+| PGS000662, prostate cancer | PPM022982 (EUR, HR 1.72), PPM015482 (AFR, OR 1.86) | Liu et al. 2024 (EUR: one Finnish cohort, 141 cases, adjusted, see below); Kim et al. 2022 |
 | PGS000016, atrial fibrillation | PPM014988 (EUR, HR 1.4) | Marston et al. 2022 |
-| PGS000334, late-onset Alzheimer's disease | PPM022981 (EUR, HR 1.93) | Liu et al. 2024 |
+| PGS000334, late-onset Alzheimer's disease | PPM022981 (EUR, HR 1.93) | Liu et al. 2024 (one Finnish cohort, 273 cases, adjusted, see below) |
 | PGS002727, asthma | PPM014751 (EUR, OR 1.57), PPM014752 (AFR, OR 1.43), PPM014753 (AMR, OR 1.63), PPM014754 (EAS, OR 1.32), PPM014755 (SAS, OR 1.32) | Namjou et al. 2022, J Allergy Clin Immunol |
+
+The two Liu et al. 2024 hazard ratios (PPM022982 and PPM022981) come from one Finnish cohort, FINRISK: 141 incident prostate cancers among 2,464 people and 273 incident Alzheimer's cases among 5,347. Both were adjusted for age, BMI, blood pressure, cholesterol, smoking, exercise, diabetes, family history and a gut-microbiome score. They are a published association of the score in that model, not the effect of the score on its own, and a larger standalone evaluation could give a different number. The reports print the hazard ratio without this context for now.
 
 The other eight have none (checked on 2026-11-03). BMI, blood pressure, the lipids and height are measurements: their scores are evaluated with a beta or a variance explained, and an odds ratio for a related diagnosis (obesity, hypertension) is not the effect on the trait the score measures, so none is used. The catalog has no OR or HR evaluation of PGS000017 (inflammatory bowel disease) or PGS000055 (colorectal cancer).
 
