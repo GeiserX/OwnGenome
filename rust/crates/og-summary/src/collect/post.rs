@@ -236,6 +236,13 @@ fn collect_folder(input: &Input, folder: Folder) -> Result<Value, String> {
     if let Some(scope) = scope(contigs.as_deref(), intervals.as_deref()) {
         mark_partial(m, &scope);
         m.insert("scope".into(), scope);
+    } else if let Some(i) = intervals.as_deref() {
+        // No sample VCF to read, but the manifest says the run was limited
+        // to intervals: its genome-wide results are partial all the same.
+        let mut only = indexmap::IndexMap::new();
+        only.insert("intervals".to_owned(), Value::Str(i.to_owned()));
+        only.insert("mark".to_owned(), Value::Str(interval_mark(i)));
+        mark_partial(m, &Value::Object(only));
     }
     let dir = Path::new(&input.sample_dir);
     if let Some(r) = delta::read_recheck_where(&dir.join("recheck/state.json"), |path| {
@@ -266,8 +273,8 @@ pub const GENOME_WIDE: [&str; 6] = [
 /// `scope`: what part of the genome the run called, from the contigs of
 /// the sample VCF's records (`chr20` and `20` alike) and the intervals the
 /// run manifest records (`run intervals`). `None` (no `scope` key) without a
-/// sample VCF read to its end: the scope is then not known, and nothing
-/// is marked.
+/// sample VCF read to its end: the scope is then not known, and only the
+/// intervals the manifest records mark the run.
 ///
 /// The run is partial when the calls cover fewer than the 22 autosomes, or
 /// when the run was limited to intervals. chrX is recorded but makes no run
@@ -286,7 +293,7 @@ fn scope(contigs: Option<&[String]>, intervals: Option<&str>) -> Option<Value> {
     let mark = if n < 22 {
         Some(format!("partial: covers {n} of 22 autosomes"))
     } else {
-        intervals.map(|i| format!("partial: limited to the run's intervals ({i})"))
+        intervals.map(interval_mark)
     };
     let mut out = indexmap::IndexMap::new();
     out.insert("autosomes_covered".to_owned(), Value::Int(n as i128));
@@ -302,6 +309,11 @@ fn scope(contigs: Option<&[String]>, intervals: Option<&str>) -> Option<Value> {
     out.insert("partial".to_owned(), Value::Bool(mark.is_some()));
     out.insert("mark".to_owned(), mark.map_or(Value::Null, Value::Str));
     Some(Value::Object(out))
+}
+
+/// The mark of a run limited to the intervals `i`.
+fn interval_mark(i: &str) -> String {
+    format!("partial: limited to the run's intervals ({i})")
 }
 
 /// The mark of a stale genome-wide section: its result is from an earlier
@@ -362,7 +374,7 @@ fn withhold_roh(sec: &mut indexmap::IndexMap<String, Value>, intervals: bool) {
             "note".into(),
             Value::Str(
                 if intervals {
-                    "Interval-restricted run: no genome-wide estimate (no F_ROH, relationship band or UPD flag). The runs listed are those inside the run's intervals."
+                    "Interval-restricted run: no genome-wide estimate (no F_ROH, relationship band or UPD flag). The runs are called from the markers inside the run's intervals, and a run can span gaps between them that were not sampled."
                 } else {
                     "Partial run: no genome-wide estimate (no relationship band or UPD flag). F_ROH uses only the listed chromosomes, not callable bases."
                 }
