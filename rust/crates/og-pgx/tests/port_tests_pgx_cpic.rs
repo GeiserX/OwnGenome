@@ -2471,3 +2471,51 @@ fn a_topical_cyp2d6_inhibitor_does_not_phenoconvert() {
         section(&r.rec)
     );
 }
+
+/// The route belongs to each medication of a line, not to the whole line:
+/// one line may name several medicines, each with its own form.
+#[test]
+fn each_medication_of_a_line_keeps_its_own_route() {
+    let work = Scratch::new("phenoroute");
+    // The cream does not make the tablet beside it topical.
+    let r = run_report(
+        &work,
+        "ROUTEMIX",
+        &pheno_report(Some("2.0")),
+        &meds("terbinafine cream, duloxetine 30 mg\n"),
+    );
+    assert_eq!(
+        cell(&r.rows, "CYP2D6", 4),
+        "Intermediate Metabolizer (phenoconverted by duloxetine)",
+        "route: duloxetine on a line with a cream still converts"
+    );
+    assert!(
+        section(&r.rec).contains("Not counted, topical route: terbinafine."),
+        "route: the cream is not counted: {}",
+        section(&r.rec)
+    );
+    // A tablet of another drug does not make the cream systemic.
+    for (name, list) in [
+        ("ROUTETAB", "terbinafine cream; metoprolol 50 mg tablet\n"),
+        ("ROUTEPLUS", "terbinafine cream + amoxicillin capsule\n"),
+    ] {
+        let r = run_report(&work, name, &pheno_report(Some("2.0")), &meds(list));
+        assert_eq!(
+            cell(&r.rows, "CYP2D6", 4),
+            "not converted: topical route",
+            "route: {list:?}"
+        );
+    }
+    // A combination name keeps one route for its drugs.
+    let r = run_report(
+        &work,
+        "ROUTECOMBO",
+        &pheno_report(Some("2.0")),
+        &meds("olanzapine/fluoxetine capsule\n"),
+    );
+    assert_eq!(
+        cell(&r.rows, "CYP2D6", 4),
+        "Poor Metabolizer (phenoconverted by fluoxetine)",
+        "route: the capsule of a combination converts"
+    );
+}

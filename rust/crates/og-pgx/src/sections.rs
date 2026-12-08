@@ -507,7 +507,7 @@ pub struct Phenoconversion {
 /// none of whose drugs is in the inhibitor table is listed as not checked. The genotype phenotype is
 /// never changed: the converted one sits beside it. With several inhibitors
 /// of one gene the strongest counts (CPIC gives no rule for combining them).
-/// A CYP2D6 inhibitor named only on topical lines (`Medication::topical`)
+/// A CYP2D6 inhibitor named only as a topical form (`Medication::topical`)
 /// is listed and does not convert.
 ///
 /// # Errors
@@ -525,7 +525,7 @@ pub fn phenoconversion(
     let mut lines = Vec::new();
     let mut unknown: Vec<&str> = Vec::new();
     let mut names: Vec<&str> = Vec::new();
-    // The names of lines with no topical form: only these convert CYP2D6.
+    // The names with a form that is not topical: only these convert CYP2D6.
     let mut systemic: Vec<&str> = Vec::new();
     for m in meds {
         // A line is unchecked only when none of its drugs is in the table.
@@ -540,7 +540,7 @@ pub fn phenoconversion(
             if !names.contains(&n.as_str()) {
                 names.push(n);
             }
-            if !m.topical && !systemic.contains(&n.as_str()) {
+            if !m.topical.contains(n) && !systemic.contains(&n.as_str()) {
                 systemic.push(n);
             }
         }

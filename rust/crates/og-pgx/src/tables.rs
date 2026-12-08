@@ -273,10 +273,14 @@ pub struct Medication {
     /// The words of the line that can name a drug, lower case, in order,
     /// each once. Never empty.
     pub names: Vec<String>,
-    /// The line names a skin, scalp or nail form (`cream`, `topical`, ...)
-    /// and no form taken by mouth (`oral`, `tablet`, ...), so little of the
-    /// drug reaches the blood (`topical_route`).
-    pub topical: bool,
+    /// The names whose only medications on the line are a skin, scalp or
+    /// nail form (`cream`, `topical`, ...) with no form taken by mouth
+    /// (`oral`, `tablet`, ...), so little of the drug reaches the blood
+    /// (`topical_route`). The route is read per medication: a line that
+    /// names several medicines (`terbinafine cream, duloxetine 30 mg`)
+    /// gives each the form written beside it, in its part of the line
+    /// between commas, semicolons and pluses.
+    pub topical: Vec<String>,
 }
 
 /// Words of a medication line that name no drug: units, dose forms and how
@@ -322,9 +326,9 @@ const SYSTEMIC_WORDS: &[&str] = &[
     "intravenous",
 ];
 
-/// The words of a line name a topical form and no systemic one. A line that
-/// names no route is systemic: the tablet is how the inhibitor tables were
-/// measured.
+/// The words of one medication name a topical form and no systemic one. A
+/// medication that names no route is systemic: the tablet is how the
+/// inhibitor tables were measured.
 fn topical_route(words: &[String]) -> bool {
     words.iter().any(|w| TOPICAL_WORDS.contains(&w.as_str()))
         && !words.iter().any(|w| SYSTEMIC_WORDS.contains(&w.as_str()))
@@ -371,20 +375,32 @@ pub fn read_medications(path: &str) -> Result<Vec<Medication>, PyErr> {
         if t.is_empty() {
             continue;
         }
-        let words: Vec<String> = t
-            .split(|c: char| pycompat::text::is_space(c) || ",;/+()[]".contains(c))
-            .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
-            .filter(|w| !w.is_empty())
-            .map(lower)
-            .collect();
+        let split = |part: &str| -> Vec<String> {
+            part.split(|c: char| pycompat::text::is_space(c) || ",;/+()[]".contains(c))
+                .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
+                .filter(|w| !w.is_empty())
+                .map(lower)
+                .collect()
+        };
+        let words = split(t);
         let mut names: Vec<String> = Vec::new();
-        for w in &words {
-            if w == "and" || dose_word(w) {
-                continue;
-            }
-            for n in std::iter::once(w.as_str()).chain(hyphen_parts(w)) {
-                if !names.iter().any(|m| m == n) {
-                    names.push(n.to_owned());
+        // Names on a topical part of the line, and on any other part.
+        let (mut on_skin, mut systemic): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+        for part in t.split([',', ';', '+']) {
+            let part_words = split(part);
+            let topical = topical_route(&part_words);
+            for w in &part_words {
+                if w == "and" || dose_word(w) {
+                    continue;
+                }
+                for n in std::iter::once(w.as_str()).chain(hyphen_parts(w)) {
+                    if !names.iter().any(|m| m == n) {
+                        names.push(n.to_owned());
+                    }
+                    let to = if topical { &mut on_skin } else { &mut systemic };
+                    if !to.iter().any(|m| m == n) {
+                        to.push(n.to_owned());
+                    }
                 }
             }
         }
@@ -397,7 +413,10 @@ pub fn read_medications(path: &str) -> Result<Vec<Medication>, PyErr> {
             out.push(Medication {
                 text: t.to_owned(),
                 names,
-                topical: topical_route(&words),
+                topical: on_skin
+                    .into_iter()
+                    .filter(|n| !systemic.contains(n))
+                    .collect(),
             });
         }
     }
