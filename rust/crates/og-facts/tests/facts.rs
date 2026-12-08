@@ -3900,7 +3900,6 @@ fn prs_chrx_limitation_distinguishes_partial_from_complete_omission() {
     );
 }
 
-
 /// HGNC writes open reading frame genes with a lower-case "orf". A ClinVar
 /// P/LP hit in C19orf12 (a carrier-panel gene) is exported like any other,
 /// never left out as "no HGNC gene symbol".

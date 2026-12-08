@@ -101,8 +101,12 @@ fn orf_symbol(g: &str) -> bool {
     let Some((chrom, n)) = g.strip_prefix('C').and_then(|r| r.split_once("orf")) else {
         return false;
     };
+    // ASCII digits only: the integer parser also takes a leading `+`.
     let chrom_ok = matches!(chrom, "X" | "Y")
-        || (chrom.parse::<u8>().is_ok_and(|c| (1..=22).contains(&c)) && !chrom.starts_with('0'));
+        || (!chrom.is_empty()
+            && chrom.bytes().all(|c| c.is_ascii_digit())
+            && !chrom.starts_with('0')
+            && chrom.parse::<u8>().is_ok_and(|c| (1..=22).contains(&c)));
     g.len() <= 20 && chrom_ok && !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit())
 }
 
@@ -201,7 +205,7 @@ mod tests {
             assert!(gene_ok(g), "{g}");
         }
         for g in [
-            "c9orf72", "C9orf", "C23orf1", "C0orf1", "C9orf7a", "Corf1", "C9Orf72",
+            "c9orf72", "C9orf", "C23orf1", "C0orf1", "C9orf7a", "Corf1", "C9Orf72", "C+9orf72",
         ] {
             assert!(!gene_ok(g), "{g}");
         }
