@@ -94,7 +94,8 @@
     "total": 4,
     "pass": 3,
     "snps": 3,
-    "indels": 1
+    "indels": 1,
+    "pass_alt_gt": null
    }
   },
   "clinvar": {

@@ -1077,6 +1077,13 @@ pub struct Variants {
     pub pass: u64,
     pub snps: u64,
     pub indels: u64,
+    /// PASS records whose genotype (the first sample's GT) carries an ALT
+    /// allele: the variants the sample has. RefCall (0/0) and filtered
+    /// records count in `total`, `snps` and `indels`, never here.
+    pub pass_alt_gt: u64,
+    /// Whether any record had a GT to read: without one (a sites-only VCF)
+    /// `pass_alt_gt` is not counted.
+    pub has_gt: bool,
 }
 
 impl Variants {
@@ -1084,7 +1091,8 @@ impl Variants {
     /// counts with seven cells or more; an ALT of `.`, `*` or `<NON_REF>`
     /// is no allele; a record is a SNP when one ALT and the REF are one
     /// base each, an indel when one ALT that is no symbolic allele differs
-    /// in length from the REF. Lengths are in characters, as Python's are.
+    /// in length from the REF, whatever its FILTER and genotype. Lengths are
+    /// in characters, as Python's are.
     pub fn read(path: &str) -> Result<Variants, String> {
         let fail = |e: std::io::Error| format!("{}: {}", basename(path), gzip_message(&e));
         let mut r = og_io::bgzf::open(path, og_io::bgzf::workers()).map_err(fail)?;
@@ -1126,8 +1134,23 @@ impl Variants {
         // The seventh cell ends at the next tab, which splitn left in the rest.
         let filter = filter.split(|&c| c == b'\t').next().unwrap_or(filter);
         self.total += 1;
+        // INFO, FORMAT and the first sample, when there are any.
+        let mut rest = cells.next().unwrap_or_default().split(|&c| c == b'\t');
+        let gt = match (rest.next(), rest.next(), rest.next()) {
+            (Some(_), Some(format), Some(sample))
+                if format.split(|&c| c == b':').next() == Some(b"GT") =>
+            {
+                sample.split(|&c| c == b':').next()
+            }
+            _ => None,
+        };
+        self.has_gt |= gt.is_some();
         if filter == b"PASS" {
             self.pass += 1;
+            let alt_allele = |a: &[u8]| !a.is_empty() && a != b"." && a.iter().any(|&c| c != b'0');
+            if gt.is_some_and(|g| g.split(|&c| c == b'/' || c == b'|').any(alt_allele)) {
+                self.pass_alt_gt += 1;
+            }
         }
         let ref_len = chars(reference);
         let (mut snp, mut indel) = (false, false);
@@ -1149,6 +1172,14 @@ impl Variants {
             ("pass", Value::Int(self.pass.into())),
             ("snps", Value::Int(self.snps.into())),
             ("indels", Value::Int(self.indels.into())),
+            (
+                "pass_alt_gt",
+                if self.has_gt {
+                    Value::Int(self.pass_alt_gt.into())
+                } else {
+                    Value::Null
+                },
+            ),
         ])
     }
 }

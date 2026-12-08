@@ -155,15 +155,19 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             ));
         }
         "variants" => {
+            let d = summary.section("variants").data;
             out.facts(
-                summary.section("variants").data,
+                d,
                 &[
-                    ("Total variants", "total"),
-                    ("PASS variants", "pass"),
-                    ("SNPs", "snps"),
-                    ("Indels", "indels"),
+                    ("VCF records (PASS and filtered)", "total"),
+                    ("PASS records", "pass"),
                 ],
             );
+            out.fact(
+                og_render::sections::variants::PASS_ALT_GT,
+                og_render::sections::variants::pass_alt_gt(summary)?,
+            );
+            out.facts(d, &[("SNP records", "snps"), ("Indel records", "indels")]);
             out.links = vec!["vep"];
         }
         _ => unreachable!(),

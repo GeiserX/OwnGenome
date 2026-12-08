@@ -48,7 +48,7 @@
 //! text without the sample, and the first line of the terms file) and exits
 //! 1 unless every one is caught.
 //!
-//! `same-sample` reads the Total variants line of two step 24 HTML reports,
+//! `same-sample` reads the VCF record count of two step 24 HTML reports,
 //! the one the docs picture shows and the live demo's
 //! `runs/DEMO-001/report.html`, and exits 1 when they differ: the docs call
 //! the live demo the same sample.
@@ -1042,12 +1042,12 @@ fn self_test(terms_file: Option<&str>, out: &mut dyn Write) -> Result<u8, Fail> 
 
 static TOTAL: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(
-        r#"<span class="label">Total variants</span><span class="value">([^<]*)</span>"#,
+        r#"<span class="label">VCF records \(PASS and filtered\)</span><span class="value">([^<]*)</span>"#,
     )
-    .expect("the Total variants pattern compiles")
+    .expect("the VCF records pattern compiles")
 });
 
-/// The Total variants value of a step 24 HTML report.
+/// The VCF record count of a step 24 HTML report.
 fn total_variants(path: &str) -> Result<String, Fail> {
     let html =
         std::fs::read_to_string(path).map_err(|e| Fail::Error(crate::py_os_error(&e, path)))?;
@@ -1056,7 +1056,7 @@ fn total_variants(path: &str) -> Result<String, Fail> {
         .map(|c| c[1].trim().to_owned())
         .ok_or_else(|| {
             Fail::Error(format!(
-                "{path} has no Total variants line: is it a step 24 HTML report?"
+                "{path} has no VCF records line: is it a step 24 HTML report?"
             ))
         })
 }
@@ -1068,12 +1068,12 @@ fn same_sample(args: &[String], out: &mut dyn Write) -> Result<u8, Fail> {
     };
     let (a, b) = (total_variants(report)?, total_variants(live)?);
     if a == b {
-        let _ = writeln!(out, "PASS: both reports say Total variants {a}");
+        let _ = writeln!(out, "PASS: both reports say VCF records {a}");
         Ok(0)
     } else {
         let _ = writeln!(
             out,
-            "FAIL: the pictured report {report} says Total variants {a}, the live demo's {live} says {b}: \
+            "FAIL: the pictured report {report} says VCF records {a}, the live demo's {live} says {b}: \
              the docs call them the same sample, so write both with one record count"
         );
         Ok(1)
@@ -1228,7 +1228,7 @@ mod tests {
 
     fn report(total: &str) -> String {
         format!(
-            "<div class=\"card\"><h2>Variant Calling</h2>\n    <div class=\"stat\"><span class=\"label\">Total variants</span><span class=\"value\">{total}</span></div></div>"
+            "<div class=\"card\"><h2>Variant Calling</h2>\n    <div class=\"stat\"><span class=\"label\">VCF records (PASS and filtered)</span><span class=\"value\">{total}</span></div></div>"
         )
     }
 
@@ -1244,7 +1244,7 @@ mod tests {
         let (code, out, _) = run(&["same-sample", a.to_str().unwrap(), b.to_str().unwrap()]);
         assert_eq!(code, 1, "{out}");
         assert!(
-            out.contains("says Total variants 4700004") && out.contains("says 20000"),
+            out.contains("says VCF records 4700004") && out.contains("says 20000"),
             "{out}"
         );
         std::fs::write(&a, report("20000")).unwrap();
@@ -1252,7 +1252,7 @@ mod tests {
         assert_eq!(code, 0, "{out}");
         let (code, _, err) = run(&["same-sample", a.to_str().unwrap(), c.to_str().unwrap()]);
         assert_eq!(code, 2);
-        assert!(err.contains("no Total variants line"), "{err}");
+        assert!(err.contains("no VCF records line"), "{err}");
         let _ = std::fs::remove_dir_all(&d);
     }
 

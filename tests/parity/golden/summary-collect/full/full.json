@@ -12400,7 +12400,8 @@
     "total": 20000,
     "pass": 14545,
     "snps": 11111,
-    "indels": 6667
+    "indels": 6667,
+    "pass_alt_gt": 14545
    }
   }
  }

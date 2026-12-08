@@ -17,10 +17,11 @@
 
 ## Variant Calling (DeepVariant)
 ---
-  Total variants: 1
-  PASS variants:  1
-  SNPs: 0  Indels: 1
-  Counts of the calls DeepVariant made against the reference. A whole genome usually holds 4 to 5 million, most of them common. PASS calls passed the caller's filter; a count says nothing about health on its own.
+  VCF records (PASS and filtered): 1
+  PASS records: 1
+  Variants (PASS, genotype with an ALT allele): 1
+  SNP records: 0  Indel records: 1
+  The record counts hold every record of the caller's VCF, also RefCall records (a site that looks like the reference, 0/0) and other filtered ones, and SNP and indel records are counted by shape. The variants the sample has are the PASS records whose genotype carries an ALT allele: a whole genome usually holds 4 to 5 million, most of them common. A count says nothing about health on its own.
 
 ################################################################################
 #  2. CLINICAL: Is there anything to take to a doctor?

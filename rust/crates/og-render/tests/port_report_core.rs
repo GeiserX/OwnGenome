@@ -503,7 +503,7 @@ fn a_malformed_section_reads_as_unreadable_and_the_rest_is_written() {
     // The HTML card prints None for the missing count, as the Python did.
     assert!(
         frame_of(&page, "variants").contains(
-            "<span class=\"label\">Total variants</span><span class=\"value\">None</span>"
+            "<span class=\"label\">VCF records (PASS and filtered)</span><span class=\"value\">None</span>"
         )
     );
     let read = summary("", &base_manifest(), "").replace(
@@ -526,7 +526,7 @@ fn a_malformed_section_reads_as_unreadable_and_the_rest_is_written() {
     );
     assert!(frame_of(&page, "qc").contains("<span class=\"badge badge-red\">Failed</span>"));
     assert!(page.contains("<a href=\"#variants\"><span class=\"dot dot-ok\""));
-    assert!(frame_of(&page, "variants").contains("Total variants"));
+    assert!(frame_of(&page, "variants").contains("VCF records (PASS and filtered)"));
     // The four quality keys and the variants gone (Python stopped with a
     // KeyError): the text leaves both blocks and the chapter out, the
     // quality card still says what could not be measured.

@@ -165,7 +165,7 @@ fi
 check "the QC card shows mosdepth's depth" has 'Mean depth</span><span class="value">[0-9.]+x<' "$(cat "$HTML" 2>/dev/null)"
 check "the ROH card is filled" has '<h2>Runs of Homozygosity</h2>' "$(cat "$HTML" 2>/dev/null)"
 check "the haplogroup card is filled" has '<h2>Mitochondrial Haplogroup</h2>' "$(cat "$HTML" 2>/dev/null)"
-check "the Variant Calling card counts the VCF" has 'Total variants</span><span class="value">[1-9][0-9]*<' "$(cat "$HTML" 2>/dev/null)"
+check "the Variant Calling card counts the VCF" has 'VCF records \(PASS and filtered\)</span><span class="value">[1-9][0-9]*<' "$(cat "$HTML" 2>/dev/null)"
 
 # section JSON KEY: the state of a section of a summary.json (ok, stale, missing, ...)
 section() { jq -r --arg k "$2" '.sections[$k].state // empty' "$1" 2>/dev/null; }

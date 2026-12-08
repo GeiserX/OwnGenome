@@ -18,7 +18,7 @@
 #   6. og live demo builds the live-site demo as the docs
 #      workflow does, into <work_dir>/live-demo, and `og dev pictures
 #      same-sample` stops when its DEMO-001 report and the pictured one
-#      differ in Total variants: the docs call them the same sample.
+#      differ in VCF records: the docs call them the same sample.
 #
 # Env: DEMO_RECORDS     variant records of the VCF (default 20000, the
 #                       live-site demo's count; step 6 fails on another)
