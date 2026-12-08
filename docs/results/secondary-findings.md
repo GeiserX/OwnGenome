@@ -18,7 +18,7 @@ The carrier list shows supported heterozygous calls under `carriers` and support
 
 **Secondary findings follow each gene's ACMG rule.** The secondary-findings card (`sections.acmg_sf` in `summary.json`, computed when secondary findings are on and step 6 (ClinVar, `clinvar`) runs, with or without the VEP cache) applies the reporting rule of each of the 84 ACMG SF v3.3 genes (Lee et al., Genet Med 2025;27(8):101454, Table 1), written gene by gene in `assets/acmg_sf.tsv`:
 
-- For a dominant gene such as BRCA1, LDLR or MYH7, the card reports one pathogenic or likely pathogenic variant. A supported homozygous call counts too. When the copy-number and structural evidence for its site is incomplete, the row keeps genotype hom with a note: two copies cannot be told from one copy beside a deletion, but either way the allele is there.
+- For a dominant gene such as BRCA1, LDLR or MYH7, the card reports one pathogenic or likely pathogenic variant. A supported homozygous call counts too. When the copy-number and structural evidence for its site is incomplete, the row shows the genotype as "1/1 as called (one or two copies)" with a note: two copies cannot be told from one copy beside a deletion, but either way the allele is there.
 - A recessive gene follows the shared assessment below. A single supported heterozygous variant usually indicates carrier status.
 - For HFE, the card reports homozygous p.Cys282Tyr only.
 - For X-linked disorders, GLA (Fabry disease) and OTC are reported in a hemizygous male and a heterozygous female alike. ABCD1 (X-linked adrenoleukodystrophy) is reported hemizygous, homozygous or with two heterozygous variants, never for one heterozygous variant.

@@ -111,7 +111,14 @@ pub(super) enum Genotype {
     Het,
     Hom,
     Hemi,
+    /// A 1/1 call a single-allele rule counts while the evidence that
+    /// would tell two copies from one copy beside a deletion is missing.
+    HomAsCalled,
 }
+
+/// How a counted 1/1 call with unresolved copy number is saved and shown:
+/// the caller's genotype, labelled, never "hom".
+pub const HOM_AS_CALLED: &str = "1/1 as called (one or two copies)";
 
 impl Genotype {
     pub(super) fn word(self) -> &'static str {
@@ -120,6 +127,7 @@ impl Genotype {
             Self::Het => "het",
             Self::Hom => "hom",
             Self::Hemi => "hemi",
+            Self::HomAsCalled => HOM_AS_CALLED,
         }
     }
 }
@@ -1097,8 +1105,9 @@ pub(super) fn evaluate(
                 Genotype::Hemi
             } else if known[i] == Some(1) {
                 Genotype::Het
-            } else if single_hom || matches!(decision, Some(Decision::Definitive(Witness::Hom(_))))
-            {
+            } else if single_hom {
+                Genotype::HomAsCalled
+            } else if matches!(decision, Some(Decision::Definitive(Witness::Hom(_)))) {
                 Genotype::Hom
             } else {
                 Genotype::Unknown
@@ -1424,7 +1433,9 @@ mod tests {
         let calls = [call];
         let row = &evaluate("LDLR", &calls, &[], &ctx, Rule::Single, &combined).rows[0];
         assert!(row.report);
-        assert_eq!(row.genotype.word(), "hom");
+        // Counted with the caller's genotype labelled, never as "hom".
+        assert!(row.genotype == Genotype::HomAsCalled);
+        assert_eq!(row.genotype.word(), HOM_AS_CALLED);
         assert_eq!(row.decision, Some(Decision::Unclear));
         assert!(
             row.evidence_notes.iter().any(|n| n == SINGLE_HOM_NOTE),
