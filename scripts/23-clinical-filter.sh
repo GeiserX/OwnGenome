@@ -17,7 +17,7 @@
 # The rarity rule uses VEP's MAX_AF (highest frequency in any population of
 # 1000 Genomes, gnomAD exomes and gnomAD genomes), or gnomADe_AF and gnomADg_AF
 # when MAX_AF is absent. A variant common in genomes but absent from exomes is
-# not rare. A variant with no value at all is "frequency unknown", not rare:
+# not rare. A variant with no value at all is "frequency unknown", not counted as rare:
 # VEP finds no known variant for an indel written differently from gnomAD
 # (step 13 normalises its input for that reason). With no frequency field at
 # all every tier keeps all variants, and the step says so.
@@ -239,7 +239,7 @@ FREQ_UNKNOWN_COUNT=0
 FREQ_UNKNOWN="${OUTDIR}/${SAMPLE}_freq_unknown.vcf.gz"
 rm -f "${FREQ_UNKNOWN:?}" "${FREQ_UNKNOWN:?}.tbi"
 if [ -n "$FREQ_NAME" ]; then
-  echo "[4b] Extracting HIGH and MODERATE variants with no known frequency (their own tier, not rare)..."
+  echo "[4b] Extracting HIGH and MODERATE variants with no known frequency (their own tier, not counted as rare)..."
   tier "${SAMPLE}_freq_unknown.vcf.gz" '(INFO/PGP_IMPACT="HIGH" || INFO/PGP_IMPACT="MODERATE") && INFO/PGP_FREQ="unknown"'
   FREQ_UNKNOWN_COUNT=$(count "${SAMPLE}_freq_unknown.vcf.gz")
   echo "  Found: ${FREQ_UNKNOWN_COUNT} HIGH or MODERATE variants of unknown frequency"
