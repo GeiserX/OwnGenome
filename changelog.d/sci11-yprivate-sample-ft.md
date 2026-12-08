@@ -1,0 +1,1 @@
+- The private Y-SNP list of step 37 now drops a call whose sample genotype filter (`FORMAT/FT`) failed, and counts it under `not_PASS`, as it already did for a failed site `FILTER`. Before, a PASS site with a failed genotype in the selected sample could still give a private Y-SNP row.

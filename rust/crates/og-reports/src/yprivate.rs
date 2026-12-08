@@ -342,7 +342,11 @@ fn gate_record(
     if !mask.passes(pos) {
         return drop(drops, Gate::OutsideCallable);
     }
-    if !matches!(c[6], "PASS" | "." | "") {
+    // The site FILTER and the sample's own genotype filter, FORMAT/FT (VCF
+    // 4.3 section 1.6.2): a site can pass while this sample's call failed.
+    if !matches!(c[6], "PASS" | "." | "")
+        || field(fmt, sample, "FT").is_some_and(|ft| !matches!(ft, "" | "PASS" | "."))
+    {
         return drop(drops, Gate::Filtered);
     }
     let gt = field(fmt, sample, "GT");

@@ -318,3 +318,27 @@ fn private_snps_gates_tables_and_mask() {
     );
     fs::remove_dir_all(d).unwrap();
 }
+
+/// A site can pass while the sample's own call failed: FORMAT/FT (VCF 4.3
+/// section 1.6.2) is the sample's genotype filter. A PASS site whose
+/// haploid ALT call has good depth, quality and fraction but FT=LowQual is
+/// counted as not_PASS and gives no row; the same call with FT=PASS, and one
+/// with FT missing ('.'), are listed. The records are invented.
+#[test]
+fn a_failed_sample_genotype_filter_is_not_a_private_snp() {
+    let d = scratch("ft");
+    write_tables(&d);
+    write_mask(&d.join("callable_mask_chrY.fasta.gz"), MASK_Z);
+    let vcf = d.join("sample.vcf");
+    let mut text = HEADER.to_owned();
+    for (pos, ft) in [(7000300, "LowQual"), (7000400, "PASS"), (7000500, ".")] {
+        text += &format!("chrY\t{pos}\t.\tC\tT\t50\tPASS\t.\tGT:AD:DP:GQ:FT\t1:0,30:30:50:{ft}\n");
+    }
+    fs::write(&vcf, text).unwrap();
+    let r = run(&d, &vcf, "S", &[]);
+    assert_eq!(r.code, 0, "the tool exits 0: {}", r.stderr);
+    let mut pos = r.pos();
+    pos.sort_unstable();
+    assert_eq!(pos, ["7000400", "7000500"], "{:?}", r.rows);
+    assert!(r.head_has("not_PASS=1"), "{:?}", r.head);
+}
