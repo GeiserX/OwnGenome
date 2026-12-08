@@ -785,7 +785,17 @@ fn depth_support(
             (start, end)
         };
         let in_par = delly_par(chrom, pos, end, |chr, offset| par.contains(chr, offset));
-        let gt = fmt.get("GT").copied().unwrap_or_default();
+        // Delly genotypes and scales RDCN with one ploidy, so only a Delly
+        // record's GT says which baseline its RDCN uses: one that step 05
+        // added (SVCALLER delly) or one of Delly's own VCF given as SV_VCF
+        // (SVMETHOD EMBL.DELLY...). Another caller's GT says nothing of it.
+        let delly =
+            caller == "delly" || info_value(row.get("INFO"), "SVMETHOD").starts_with("EMBL.DELLY");
+        let gt = if delly {
+            fmt.get("GT").copied().unwrap_or_default()
+        } else {
+            ""
+        };
         let (low, high) = normal_copies(chrom, sex, in_par, gt);
         let between = if kind == SvKind::Del {
             low <= n && n < high
@@ -793,12 +803,12 @@ fn depth_support(
             low < n && n <= high
         };
         if low != high && between {
-            // With no sex and no GT, 1 and 2 copies are both normal here:
-            // the value shows the change against one and not the other.
+            // With no sex and no Delly GT, 1 and 2 copies are both normal
+            // here: the value shows the change against one and not the other.
             return (
                 "not checked",
                 format!(
-                    "Delly RDCN {}: with no sex and no GT, 1 or 2 copies may be normal here",
+                    "Delly RDCN {}: with no sex and no Delly GT, 1 or 2 copies may be normal here",
                     general(v, 6)
                 ),
             );

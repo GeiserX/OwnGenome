@@ -338,6 +338,37 @@ fn with_no_sex_a_delly_haploid_call_is_judged_against_one_copy() {
             ("NO_GT_LOSS", "yes")
         ]
     );
+    // Only a Delly record's GT gives the baseline: one from Delly's own
+    // VCF given as SV_VCF (SVMETHOD, no SVCALLER) uses it, and another
+    // caller's RDCN beside a haploid GT keeps both baselines open. A
+    // partial GT says no ploidy either.
+    let native = |id: &str, method: &str, s: &str| {
+        x(id, "DEL", "GT:RDCN", s).replacen("SVCALLER=delly", &format!("SVMETHOD={method}"), 1)
+    };
+    let rows = postfilter_rows(
+        &d,
+        &[
+            native("NATIVE_HAP_NORMAL", "EMBL.DELLYv1.2.6", "1:1"),
+            native("NATIVE_DIP_LOSS", "EMBL.DELLYv1.2.6", "0/1:1"),
+            native("OTHER_HAP", "OTHER_CALLER", "1:1"),
+            x("PARTIAL_GT", "DEL", "GT:RDCN", "1/.:1"),
+        ]
+        .concat(),
+        None,
+    );
+    let got: Vec<(&str, &str)> = rows
+        .iter()
+        .map(|r| (r["ID"].as_str(), r["Depth_support"].as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("NATIVE_HAP_NORMAL", "no"),
+            ("NATIVE_DIP_LOSS", "yes"),
+            ("OTHER_HAP", "not checked"),
+            ("PARTIAL_GT", "not checked")
+        ]
+    );
     std::fs::remove_dir_all(d).unwrap();
 }
 
