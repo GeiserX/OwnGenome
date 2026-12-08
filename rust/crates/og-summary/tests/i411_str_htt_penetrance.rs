@@ -409,6 +409,39 @@ fn locus_specific_intermediate_results_use_penetrance_and_sequence_caveats() {
     }
 }
 
+#[test]
+fn c9orf72_20_to_24_is_not_called_an_expansion() {
+    // (allele, its interval, clinical status, a note it must hold). 20-24 is
+    // the normal range of GeneReviews; it stays flagged as uncertain, but no
+    // note calls it an expansion.
+    for (n, bounds, want, has) in [
+        (19, "19-19", "", ""),
+        (20, "20-20", "uncertain", "GeneReviews lists as normal"),
+        (22, "22-22", "uncertain", "GeneReviews lists as normal"),
+        (24, "23-24", "uncertain", "GeneReviews lists as normal"),
+        (18, "15-21", "uncertain", "stays below the 25 repeats"),
+        (25, "25-25", "uncertain", "Smaller C9ORF72 expansions"),
+    ] {
+        let row = rec(
+            "C9ORF72",
+            SPAN2,
+            &format!("2/{n}"),
+            &format!("2-2/{bounds}"),
+            ["12/12", "0/0", "0/0"],
+            "normal",
+        );
+        let ls = loci(&format!("c9-sub-{n}-{bounds}"), &row);
+        let row = locus(&ls, "C9ORF72");
+        let status = get(row, "clinical_status").map_or("", text);
+        let note = get(row, "clinical_note").map_or("", text);
+        assert_eq!(status, want, "{n} {bounds}: {row:?}");
+        assert!(note.contains(has), "{n} {bounds}: {note}");
+        if n < 25 {
+            assert!(!note.contains("expansion"), "{n} {bounds}: {note}");
+        }
+    }
+}
+
 const SPAN2: &str = "SPANNING/SPANNING";
 
 #[test]

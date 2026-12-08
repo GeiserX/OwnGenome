@@ -1,0 +1,1 @@
+- A C9ORF72 allele of 20 to 24 repeats is no longer described as a "smaller expansion": its note now says GeneReviews lists that range as normal and counts uncertain significance from 25, and that some studies report a possible effect from 20. It is still marked uncertain.

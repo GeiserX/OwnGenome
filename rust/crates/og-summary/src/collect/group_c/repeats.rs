@@ -328,7 +328,12 @@ fn clinical_band(locus: &str, n: i128) -> Option<ClinicalBand> {
             "More than 200 CGG repeats is in the full-mutation size range. This screen does not measure methylation or exclude mosaicism.",
             "https://doi.org/10.1038/s41436-021-01115-y",
         ),
-        "C9ORF72" if (20..=60).contains(&n) => (
+        "C9ORF72" if (20..=24).contains(&n) => (
+            "uncertain",
+            "20–24 repeats are in the range GeneReviews lists as normal (2–24); it counts uncertain significance from 25. Some studies report a possible effect from 20 repeats, and they disagree. Clinical testing can confirm the size.",
+            "https://www.ncbi.nlm.nih.gov/books/NBK268647/",
+        ),
+        "C9ORF72" if (25..=60).contains(&n) => (
             "uncertain",
             "Smaller C9ORF72 expansions have uncertain clinical significance. Available studies disagree on the meaning of intermediate sizes. Clinical testing can confirm the size.",
             "https://doi.org/10.1002/acn3.51895",
@@ -531,6 +536,9 @@ fn apply_clinical_policy(
             band.note = match locus {
                 "FGF14" => {
                     "The short-read estimate does not resolve a clinical size range. Confirm both repeat size and GAA purity with a clinical assay before interpreting this FGF14 result."
+                }
+                "C9ORF72" if n < 25 && limits.is_none_or(|(_, hi)| hi < 25) => {
+                    "The repeat estimate does not resolve a size range. It stays below the 25 repeats from which GeneReviews counts uncertain significance; some studies report a possible effect from 20 repeats. Clinical testing can confirm the size."
                 }
                 "C9ORF72" => {
                     "The repeat estimate does not resolve a size range. Smaller C9ORF72 expansions have uncertain clinical significance, and there is no validated diagnostic cutoff. Confirm with a clinical assay."
