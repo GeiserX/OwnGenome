@@ -54,7 +54,7 @@ Terms used throughout this pipeline's documentation, explained for people who ar
 
 **Haplogroup** — A group of similar genetic variants inherited together, used to trace ancestry through maternal (mitochondrial) or paternal (Y-chromosome) lineages.
 
-**Heteroplasmy** — Having a mixture of different mitochondrial DNA sequences within the same cell. Low-level heteroplasmy (<5%) is normal and increases with age.
+**Heteroplasmy** — Having a mixture of different mitochondrial DNA sequences within the same cell. Low-level heteroplasmy is common and is often technical noise or builds up with age. A confirmed pathogenic variant ([MITOMAP](https://www.mitomap.org/) "Confirmed", such as m.3243A>G) can matter at any level: blood often carries less of it than muscle or other tissues, and its level in blood can fall with age. What a level means depends on the variant, the tissue sampled and how it was measured. The reports list a call as heteroplasmic from an allele fraction of 0.05; below that, reads from nuclear copies of mitochondrial DNA and noise dominate.
 
 **Heterozygous (het, 0/1)** — Having two different alleles at a position (one reference, one alternate). Written as `0/1` in VCF genotype fields.
 

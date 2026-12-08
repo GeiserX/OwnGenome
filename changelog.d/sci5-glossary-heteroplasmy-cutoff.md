@@ -1,0 +1,1 @@
+- The glossary no longer calls all mitochondrial heteroplasmy below 5% normal. It now says a confirmed pathogenic variant such as m.3243A>G can matter at any level, because blood often carries less of it than other tissues and its blood level can fall with age.
