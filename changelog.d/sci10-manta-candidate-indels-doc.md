@@ -1,0 +1,1 @@
+- The SV docs no longer present Manta's `candidateSmallIndels.vcf.gz` as extra indel calls that DeepVariant misses. The file holds unscored, ungenotyped indel candidates meant as input to a small-variant caller, and no step reads it.
