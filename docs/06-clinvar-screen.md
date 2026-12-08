@@ -166,6 +166,7 @@ This step screens against **Pathogenic and Likely_pathogenic variants only** —
 - The screen sees only small variants in the VCF. Copy-number losses and gene deletions (for example SMN1 in spinal muscular atrophy) are invisible to it.
 - A common allele with a P/LP record is often low-penetrance or misclassified. That holds for a heterozygous hit in a dominant gene as much as for a homozygous one, so read every hit with its gnomAD frequency, and look a hit up by hand when its frequency is unknown. The report's hit-count badge is never green for this reason.
 - The call floor reads only GQ and DP. A call above it can still be wrong (in a repeat, a segmental duplication or a region of no-calls), and a call below it can be right; the mark says to look at the reads.
+- A hit inside a gene that `assets/callability_genes.tsv` lists for a segmental duplication, a false or collapsed duplication of GRCh38, or as a GIAB challenging medically relevant gene carries `hard_to_map` in the summary. The reports and the live page then say that the call can come from another copy of the gene (such as a pseudogene) even with a high GQ, and to confirm it with a gene-specific clinical test. The catalog lists whole genes, so the note covers the gene, not the exact position. Such a hit still counts in the P/LP total.
 - Results are **research-grade**, not clinical diagnoses. Do not make medical decisions based solely on this output.
 
 ## Important Notes

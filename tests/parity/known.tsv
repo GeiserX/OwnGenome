@@ -793,3 +793,10 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+summary-collect	all	all.json	A ClinVar hit inside a gene that assets/callability_genes.tsv lists for a duplication or as a GIAB challenging gene carries hard_to_map and a caveat to confirm with a gene-specific test.
+report-render	all	all.txt	A ClinVar hit inside a gene that assets/callability_genes.tsv lists for a duplication or as a GIAB challenging gene carries hard_to_map and a caveat to confirm with a gene-specific test.
+summary-collect	all-nf	all-nf.json	A ClinVar hit inside a gene that assets/callability_genes.tsv lists for a duplication or as a GIAB challenging gene carries hard_to_map and a caveat to confirm with a gene-specific test.
+report-render	all-nf	all-nf.txt	A ClinVar hit inside a gene that assets/callability_genes.tsv lists for a duplication or as a GIAB challenging gene carries hard_to_map and a caveat to confirm with a gene-specific test.
+summary-collect	all-history	all-history.json	A ClinVar hit inside a gene that assets/callability_genes.tsv lists for a duplication or as a GIAB challenging gene carries hard_to_map and a caveat to confirm with a gene-specific test.
+report-render	all-history	all-history.txt	A ClinVar hit inside a gene that assets/callability_genes.tsv lists for a duplication or as a GIAB challenging gene carries hard_to_map and a caveat to confirm with a gene-specific test.
+report-render	all-nf	all-nf.html	A ClinVar hit inside a gene that assets/callability_genes.tsv lists for a duplication or as a GIAB challenging gene carries hard_to_map and a caveat to confirm with a gene-specific test.

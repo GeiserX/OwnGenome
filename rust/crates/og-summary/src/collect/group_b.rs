@@ -519,8 +519,14 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
     // One section at a time, so the peak memory is the biggest section's.
     let clinvar: Read = match &hits {
         None => Ok(None),
-        Some(h) => ClinVar::read_with_visibility(h, &side, &s, hide, index)
-            .and_then(|data| with_mtime(&h.path, h.rel.clone(), Data::ClinVar(data))),
+        Some(h) => ClinVar::read_with_visibility(h, &side, &s, hide, index).and_then(|mut data| {
+            // Without the assets folder the hits keep no mark, as before;
+            // the callability section says the folder is missing.
+            if let Ok(genes) = super::clinvar::hard_genes(&input.assets) {
+                data.mark_hard_to_map(&genes);
+            }
+            with_mtime(&h.path, h.rel.clone(), Data::ClinVar(data))
+        }),
     };
     let clinical_vcf = clinical_vcf_at
         .as_ref()

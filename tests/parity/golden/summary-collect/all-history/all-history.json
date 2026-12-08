@@ -12551,6 +12551,12 @@
       "dp": 31,
       "gq": 45,
       "low_confidence": false,
+      "hard_to_map": {
+       "gene": "HBA1",
+       "reasons": [
+        "segdup"
+       ]
+      },
       "gnomad_exome_af": null,
       "gnomad_genome_af": null,
       "rsids": [],
@@ -12579,6 +12585,13 @@
       "dp": 31,
       "gq": 45,
       "low_confidence": false,
+      "hard_to_map": {
+       "gene": "SMN1",
+       "reasons": [
+        "CMRG",
+        "segdup"
+       ]
+      },
       "gnomad_exome_af": null,
       "gnomad_genome_af": null,
       "rsids": [],

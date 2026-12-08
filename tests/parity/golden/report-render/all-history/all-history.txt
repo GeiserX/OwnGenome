@@ -79,9 +79,11 @@
                reads: known lab-construct site (yes): possible cDNA/transgene contamination: check the reads (6 of 12 alt reads and 0 of 10 ref reads clipped at an exon edge)
     HBA1       chr16:176700 G>A  het  Pathogenic [criteria provided, multiple submitters, no conflicts] 2*
                frequency: gnomAD AF unknown
+               mapping: HBA1 lies in a duplicated region (segmental duplication): short reads from another copy, such as a pseudogene, can be placed here, so this call can be wrong even with a high GQ. The gene is marked as a whole, not this position. Confirm with a gene-specific clinical test before acting on it
                reads: not checked: not in the read-check table
     SMN1       chr5:70951946 C>T  hom  Pathogenic [criteria provided, multiple submitters, no conflicts] 2*
                frequency: gnomAD AF unknown
+               mapping: SMN1 lies in a duplicated region (segmental duplication, GIAB challenging medically relevant gene): short reads from another copy, such as a pseudogene, can be placed here, so this call can be wrong even with a high GQ. The gene is marked as a whole, not this position. Confirm with a gene-specific clinical test before acting on it
                reads: not checked: not in the read-check table
     GJB2       chr13:20189473 C>T  one copy, other copy not called ref (1/.)  Likely pathogenic [criteria provided, single submitter] 1*  (combined allele of chr13:20189473 C>T + chr13:20189475 G>A)
                frequency: gnomAD AF 0.03; common: unlikely to be a high-penetrance finding

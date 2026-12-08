@@ -456,6 +456,30 @@
              },
              "clinvar_condition_ids": {
               "$ref": "#/definitions/clinvar_condition_ids"
+             },
+             "hard_to_map": {
+              "description": "The gene of assets/callability_genes.tsv the hit lies in, when the catalog lists it for a duplication or as a GIAB challenging gene. Context for the whole gene: the call can come from another copy. Absent for any other hit.",
+              "type": "object",
+              "required": [
+               "gene",
+               "reasons"
+              ],
+              "properties": {
+               "gene": {
+                "type": "string"
+               },
+               "reasons": {
+                "type": "array",
+                "items": {
+                 "enum": [
+                  "segdup",
+                  "false_duplication",
+                  "collapsed",
+                  "CMRG"
+                 ]
+                }
+               }
+              }
              }
             }
            }

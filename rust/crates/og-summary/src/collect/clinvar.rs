@@ -170,6 +170,93 @@ pub struct Hit {
     /// carries neither `CLNDN` nor `CLNDISDB` (a hits VCF written before
     /// step 06 kept them, or a hand-built ClinVar file without them).
     pub conditions: Option<Vec<Condition>>,
+    /// The gene of `assets/callability_genes.tsv` the hit lies in, when the
+    /// catalog lists it for a duplication or as a GIAB challenging gene.
+    pub hard_to_map: Option<HardToMap>,
+}
+
+/// A hit inside a gene `assets/callability_genes.tsv` lists because short
+/// reads are often not placed there with confidence: a segmental
+/// duplication, a false or collapsed duplication in GRCh38, or a GIAB
+/// challenging medically relevant gene (CMRG). The catalog gives the whole
+/// gene, so this is context for the gene, not proof that this call was
+/// placed on the wrong copy.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HardToMap {
+    /// The catalog's gene names, joined by ",".
+    pub gene: String,
+    /// The catalog's reasons that apply, in the order the catalog gives them.
+    pub reasons: Vec<String>,
+}
+
+/// The reasons of `assets/callability_genes.tsv` that mark a gene where a
+/// call can come from another copy, or that GIAB lists as hard for short reads.
+const HARD_TO_MAP_REASONS: [&str; 4] = ["segdup", "false_duplication", "collapsed", "CMRG"];
+
+/// One gene of the catalog with a reason of [`HARD_TO_MAP_REASONS`]: its
+/// span (start 0-based, end 1-based, as in a BED file) when it has one.
+#[derive(Debug, Clone)]
+pub struct HardGene {
+    gene: String,
+    span: Option<(String, i128, i128)>,
+    reasons: Vec<String>,
+}
+
+/// The genes of `assets/callability_genes.tsv` with a reason of
+/// [`HARD_TO_MAP_REASONS`].
+pub fn hard_genes(assets: &str) -> Result<Vec<HardGene>, String> {
+    let mut out = Vec::new();
+    for r in super::assets::asset_rows(assets, "callability_genes.tsv")? {
+        let cell = |k: &str| r.get(k).flatten().unwrap_or_default().to_owned();
+        let reasons: Vec<String> = cell("reasons")
+            .split(',')
+            .filter(|x| HARD_TO_MAP_REASONS.contains(x))
+            .map(str::to_owned)
+            .collect();
+        if reasons.is_empty() {
+            continue;
+        }
+        let span = match (cell("start").parse(), cell("end").parse()) {
+            (Ok(start), Ok(end)) => Some((cell("chrom"), start, end)),
+            _ => None,
+        };
+        out.push(HardGene {
+            gene: cell("gene"),
+            span,
+            reasons,
+        });
+    }
+    Ok(out)
+}
+
+/// The catalog genes a hit lies in: by span where the row has one, else by
+/// the gene names of the hit's GENEINFO.
+fn hard_to_map(hit: &Hit, genes: &[HardGene]) -> Option<HardToMap> {
+    let bare = |c: &str| c.strip_prefix("chr").unwrap_or(c).to_owned();
+    let chrom = bare(&hit.chrom);
+    let mut names: Vec<&str> = Vec::new();
+    let mut reasons: Vec<String> = Vec::new();
+    for g in genes {
+        let inside = match &g.span {
+            Some((c, start, end)) => bare(c) == chrom && *start < hit.pos && hit.pos <= *end,
+            None => hit.gene.split(',').any(|x| x == g.gene),
+        };
+        if !inside {
+            continue;
+        }
+        if !names.contains(&g.gene.as_str()) {
+            names.push(&g.gene);
+        }
+        for r in &g.reasons {
+            if !reasons.contains(r) {
+                reasons.push(r.clone());
+            }
+        }
+    }
+    (!names.is_empty()).then(|| HardToMap {
+        gene: names.join(","),
+        reasons,
+    })
 }
 
 /// Whether the condition labels ClinVar gives for an allele explicitly name
@@ -336,6 +423,7 @@ impl Hit {
             frequency: None,
             cdna: None,
             conditions: conditions(&info),
+            hard_to_map: None,
         })
     }
 
@@ -393,6 +481,19 @@ impl Hit {
             for (k, v) in condition_fields(c) {
                 put(&mut m, k, v);
             }
+        }
+        if let Some(h) = &self.hard_to_map {
+            put(
+                &mut m,
+                "hard_to_map",
+                obj([
+                    ("gene", Value::Str(h.gene.clone())),
+                    (
+                        "reasons",
+                        Value::Array(h.reasons.iter().cloned().map(Value::Str).collect()),
+                    ),
+                ]),
+            );
         }
         if let Some(f) = &self.frequency {
             let af = py_max(f.exome.into_iter().chain(f.genome));
@@ -967,6 +1068,15 @@ impl ClinVar {
             deep_intronic,
             conflicting,
         })
+    }
+
+    /// Marks each hit that lies in a gene of `assets/callability_genes.tsv`
+    /// listed for a duplication or as a GIAB challenging gene. The counts
+    /// do not change: the mark is context for the reader.
+    pub fn mark_hard_to_map(&mut self, genes: &[HardGene]) {
+        for x in &mut self.hits {
+            x.hard_to_map = hard_to_map(x, genes);
+        }
     }
 
     pub fn to_json(&self) -> Value {

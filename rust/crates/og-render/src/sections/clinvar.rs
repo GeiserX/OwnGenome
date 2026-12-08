@@ -311,6 +311,64 @@ pub fn call_text(h: &D<'_>) -> Result<String, Malformed> {
     ))
 }
 
+/// The catalog's reasons for a gene where short reads are often not placed
+/// with confidence, in words.
+fn hard_to_map_reason(reason: &str) -> &str {
+    match reason {
+        "segdup" => "segmental duplication",
+        "false_duplication" => "falsely duplicated in GRCh38",
+        "collapsed" => "collapsed duplication in GRCh38",
+        "CMRG" => "GIAB challenging medically relevant gene",
+        other => other,
+    }
+}
+
+/// The caveat of a hit inside a gene of `assets/callability_genes.tsv`
+/// (`hard_to_map`), `""` for any other hit. The catalog lists whole genes,
+/// so the caveat names the gene, never this exact position.
+pub fn hard_to_map_text(h: &D<'_>) -> Result<String, Malformed> {
+    let Some(x) = h.opt("hard_to_map")? else {
+        return Ok(String::new());
+    };
+    let gene = x.s("gene")?;
+    let mut reasons = Vec::new();
+    for r in x.at("reasons")?.items()? {
+        reasons.push(r.string()?);
+    }
+    // The duplication first: it is what makes a call land on the wrong copy.
+    reasons.sort_by_key(|r| *r == "CMRG");
+    let words: Vec<&str> = reasons.iter().map(|r| hard_to_map_reason(r)).collect();
+    let duplicated = reasons
+        .iter()
+        .any(|r| matches!(*r, "segdup" | "false_duplication" | "collapsed"));
+    let what = if duplicated {
+        format!(
+            "{gene} lies in a duplicated region ({}): short reads from another copy, such as a \
+             pseudogene, can be placed here, so this call can be wrong even with a high GQ",
+            words.join(", ")
+        )
+    } else {
+        format!(
+            "{gene} is a {}: short-read calls there have more errors, even with a high GQ",
+            words.join(", ")
+        )
+    };
+    Ok(format!(
+        "{what}. The gene is marked as a whole, not this position. Confirm with a gene-specific \
+         clinical test before acting on it"
+    ))
+}
+
+/// The call quality cell of a hit: [`call_text`] and [`hard_to_map_text`].
+pub fn call_and_mapping_text(h: &D<'_>) -> Result<String, Malformed> {
+    let parts = [call_text(h)?, hard_to_map_text(h)?];
+    Ok(parts
+        .into_iter()
+        .filter(|p| !p.is_empty())
+        .collect::<Vec<_>>()
+        .join("; "))
+}
+
 pub const CONFIRMATION_COUNT_LABEL: &str =
     "Calls needing confirmation, omitted from the confident count";
 
@@ -616,6 +674,10 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
             if !call.is_empty() {
                 w.push(format!("               call: {call}"));
             }
+            let mapping = hard_to_map_text(h)?;
+            if !mapping.is_empty() {
+                w.push(format!("               mapping: {mapping}"));
+            }
             if h.has("cdna") {
                 w.push(format!("               reads: {}", cdna::cdna_text(h)?));
             }
@@ -802,7 +864,7 @@ fn hits_card(d: &D<'_>) -> Result<Card, Malformed> {
             row.push(Cell::Text(af_text(h)?));
         }
         if call {
-            row.push(Cell::Text(call_text(h)?));
+            row.push(Cell::Text(call_and_mapping_text(h)?));
         }
         if reads {
             row.push(Cell::Text(cdna::cdna_text(h)?));

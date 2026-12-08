@@ -58,6 +58,18 @@ fn call(h: &D<'_>) -> Read<String> {
     })
 }
 
+/// The card's call cell: [`call`] and the caveat of a hit in a gene where
+/// short reads are often not placed with confidence.
+fn call_with_mapping(h: &D<'_>) -> Read<String> {
+    let call = call(h)?;
+    let mapping = clinvar::hard_to_map_text(h)?;
+    Ok(match (call.as_str(), mapping.is_empty()) {
+        (_, true) => call,
+        (".", false) => mapping,
+        (_, false) => format!("{call}; {mapping}"),
+    })
+}
+
 fn frequency(h: &D<'_>) -> Read<String> {
     let frequency = clinvar::af_text(h)?;
     Ok(if frequency.is_empty() {
@@ -112,7 +124,7 @@ pub(super) fn card(summary: &Summary) -> Read<Adapter> {
             cell(val(h, "significance")),
             stars(h, "0")?,
             frequency(&hit)?,
-            call(&hit)?,
+            call_with_mapping(&hit)?,
         ]);
         viewer.push(locus(h));
     }
@@ -186,6 +198,12 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                         text_or(significance, "").to_lowercase()
                     ),
                 )
+            };
+            let mapping = clinvar::hard_to_map_text(&d)?;
+            let detail = if mapping.is_empty() {
+                detail
+            } else {
+                format!("{detail} {mapping}.")
             };
             let mut finding = Finding::new(
                 Level::Review,
@@ -311,6 +329,44 @@ mod tests {
         assert!(!facts.contains(&strings([held, "2"])), "{facts:?}");
         assert!(facts.contains(&strings([held, "1"])), "{facts:?}");
         assert!(facts.contains(&strings([numeric, "1"])), "{facts:?}");
+    }
+
+    #[test]
+    fn a_hit_in_a_duplicated_gene_carries_the_caveat_in_its_finding() {
+        let summary = Summary::parse(
+            r#"{"databases": {"clinvar_release": "2026-09-28"}, "sections": {"clinvar": {"state": "ok", "data": {
+              "count": 2, "by_stars": {"4": 0, "3": 0, "2": 2, "1": 0, "0": 0},
+              "low_confidence": 0, "call_floor": {"GQ": 30, "DP": 10},
+              "hits": [
+                {"chrom": "chr7", "pos": 5986900, "ref": "C", "alt": "T", "genotype": "het",
+                 "gene": "PMS2", "significance": "Pathogenic", "stars": 2, "gq": 99, "dp": 40,
+                 "low_confidence": false, "hard_to_map": {"gene": "PMS2", "reasons": ["segdup"]}},
+                {"chrom": "chr17", "pos": 43094000, "ref": "G", "alt": "A", "genotype": "het",
+                 "gene": "BRCA1", "significance": "Pathogenic", "stars": 2, "gq": 99, "dp": 40,
+                 "low_confidence": false}]}}}}"#,
+        )
+        .unwrap();
+        let caveat = "PMS2 lies in a duplicated region (segmental duplication)";
+        let mut found = Vec::new();
+        findings(&summary, true, &mut found);
+        assert_eq!(found.len(), 2);
+        let detail = |gene: &str| {
+            let f = found
+                .iter()
+                .find(|f| f.title.contains(gene))
+                .unwrap_or_else(|| panic!("no {gene} finding"));
+            format!("{} {}", f.title, f.text)
+        };
+        assert!(detail("PMS2").contains(caveat), "{}", detail("PMS2"));
+        assert!(
+            detail("PMS2")
+                .contains("Confirm with a gene-specific clinical test before acting on it."),
+            "{}",
+            detail("PMS2")
+        );
+        assert!(!detail("BRCA1").contains("duplicated region"));
+        let table = format!("{:?}", card(&summary).unwrap().table);
+        assert_eq!(table.matches(caveat).count(), 1, "{table}");
     }
 
     #[test]

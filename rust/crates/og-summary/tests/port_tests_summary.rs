@@ -306,6 +306,38 @@ fn either_clinvar_call_floor_marks_a_hit_as_low_confidence() {
 }
 
 #[test]
+fn a_clinvar_hit_in_a_duplicated_gene_carries_the_catalog_context() {
+    // Synthetic hits, both GQ 99 and DP 40: one inside PMS2, which
+    // assets/callability_genes.tsv lists as a segmental duplication, and
+    // one inside BRCA1, which it does not list.
+    let d = Sample::new("clinvar-hard-to-map", "S");
+    let vcf = VCF.replacen("#CHROM", "##PGP_CALL_FLOOR=GQ=30,DP=10\n#CHROM", 1);
+    d.put(
+        CLINVAR,
+        format!(
+            "{vcf}chr7\t5986900\t.\tC\tT\t50\tPASS\tGENEINFO=PMS2:5395;CLNSIG=Pathogenic;CLNREVSTAT=criteria_provided,_multiple_submitters,_no_conflicts\tGT:GQ:DP\t0/1:99:40\n\
+             chr17\t43094000\t.\tG\tA\t50\tPASS\tGENEINFO=BRCA1:672;CLNSIG=Pathogenic;CLNREVSTAT=criteria_provided,_multiple_submitters,_no_conflicts\tGT:GQ:DP\t0/1:99:40\n"
+        ),
+    );
+    let summary = d.collect();
+    let cv = data(&summary, "clinvar");
+    let pms2 = row(cv, "hits", "gene", "PMS2");
+    expect(
+        pms2,
+        "hard_to_map",
+        r#"{"gene": "PMS2", "reasons": ["segdup"]}"#,
+    );
+    assert_eq!(at(pms2, "low_confidence"), &Value::Bool(false));
+    let brca1 = row(cv, "hits", "gene", "BRCA1");
+    let Value::Object(fields) = brca1 else {
+        panic!("BRCA1 hit is not an object")
+    };
+    assert!(!fields.contains_key("hard_to_map"), "{brca1:?}");
+    // The mark is context only: both hits stay in the confident count.
+    expect(cv, "count", "2");
+}
+
+#[test]
 fn cpsr_preserves_genotype_and_mode_of_inheritance() {
     let d = Sample::new("cpsr-inheritance", "S");
     d.gzip(

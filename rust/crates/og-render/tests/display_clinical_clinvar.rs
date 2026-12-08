@@ -325,3 +325,40 @@ fn saved_callability_cutoff_accepts_supported_precision_and_rejects_extra_digits
         );
     }
 }
+
+/// A ClinVar section with two synthetic confident hits: one inside a gene
+/// the catalog lists as a segmental duplication, one in a gene it does not.
+fn clinvar_hard_to_map() -> String {
+    r#""clinvar": {"title": "ClinVar screen", "state": "ok", "data": {
+        "count": 2, "by_stars": {"4": 0, "3": 0, "2": 2, "1": 0, "0": 0},
+        "low_confidence": 0, "call_floor": {"GQ": 30, "DP": 10},
+        "hits": [
+          {"chrom": "chr7", "pos": 5986900, "ref": "C", "alt": "T", "genotype": "het",
+           "gene": "PMS2", "significance": "Pathogenic",
+           "review_status": "criteria provided, multiple submitters, no conflicts", "stars": 2,
+           "gq": 99, "dp": 40, "low_confidence": false,
+           "hard_to_map": {"gene": "PMS2", "reasons": ["segdup"]}},
+          {"chrom": "chr17", "pos": 43094000, "ref": "G", "alt": "A", "genotype": "het",
+           "gene": "BRCA1", "significance": "Pathogenic",
+           "review_status": "criteria provided, multiple submitters, no conflicts", "stars": 2,
+           "gq": 99, "dp": 40, "low_confidence": false}]}}"#
+        .to_owned()
+}
+
+#[test]
+fn a_hit_in_a_duplicated_gene_says_the_call_can_come_from_another_copy() {
+    let [text, html] = reports(&clinvar_hard_to_map());
+    let caveat = "PMS2 lies in a duplicated region (segmental duplication): short reads from \
+                  another copy, such as a pseudogene, can be placed here, so this call can be \
+                  wrong even with a high GQ. The gene is marked as a whole, not this position. \
+                  Confirm with a gene-specific clinical test before acting on it";
+    assert!(
+        text.contains(&format!("               mapping: {caveat}")),
+        "{text}"
+    );
+    assert!(html.contains(&format!("<td>{caveat}</td>")), "{html}");
+    // Only the PMS2 hit carries it, and the count is unchanged.
+    assert_eq!(text.matches("mapping: ").count(), 1, "{text}");
+    assert_eq!(html.matches(caveat).count(), 1);
+    assert!(text.contains("  Pathogenic/Likely Pathogenic hits: 2"));
+}
