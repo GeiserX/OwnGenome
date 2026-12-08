@@ -30,7 +30,8 @@ fn identity_uncertainty_qualifies_a_possible_match() {
     for report in [text, html] {
         assert!(report.contains("Possible match to"));
         assert!(report.contains("S2 (0.99)"));
-        assert!(!report.contains("The same person as"));
+        assert!(!report.contains("Genetic match with"));
+        assert!(!report.contains("an identical twin"));
     }
     for report in reports(
         "",
@@ -38,7 +39,9 @@ fn identity_uncertainty_qualifies_a_possible_match() {
             "identity": "checked", "same_person_as": "S2 (0.99)"}}"#,
     ) {
         assert!(!report.contains("Sample identity"));
-        assert!(report.contains("The same person as"));
+        assert!(report.contains("Genetic match with"));
+        assert!(report.contains("S2 (0.99) (a duplicate, a sample swap or an identical twin)"));
+        assert!(!report.contains("The same person as"));
     }
 }
 
