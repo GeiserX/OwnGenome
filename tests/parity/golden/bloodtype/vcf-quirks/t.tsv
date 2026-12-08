@@ -5,10 +5,10 @@ RhD	not determined	RHD copies by read depth 2.00	not determined	RHD pseudogene (
 RhCE	not determined	.	not determined	RHCE c.307C>T: covered (no VCF genotype; BAM depth alone gives no allele call); RHCE c.676G>C: covered (no VCF genotype; BAM depth alone gives no allele call)
 Duffy	not determined	.	not determined	ACKR1 c.125G>A: covered (no VCF genotype; BAM depth alone gives no allele call); ACKR1 c.-67T>C: covered (no VCF genotype; BAM depth alone gives no allele call)
 Kidd	not determined	.	not determined	SLC14A1 c.838G>A: no call (FILTER LowQual)
-MNS	M-N+ S/s not determined	N/N	low	GYPB c.143C>T: covered (no VCF genotype; BAM depth alone gives no allele call); GYPA, GYPB and GYPE are near copies: short reads can misplace these calls
+MNS	M-N+ S/s not determined	N/N	low	GYPB c.143C>T: covered (no VCF genotype; BAM depth alone gives no allele call); a prediction from the antigen markers alone: null and variant alleles are not read; GYPA, GYPB and GYPE are near copies: short reads can misplace these calls
 Lutheran	not determined	.	not determined	BCAM c.230G>A: no call (genotype ./.)
 Diego	not determined	.	not determined	SLC4A1 c.2561C>T: no call (genotype 1)
-Dombrock	Do(a+b+)	Doa/Dob	high	
+Dombrock	Do(a+b+)	Doa/Dob	high	a prediction from the antigen markers alone: null and variant alleles are not read
 Colton	not determined	.	not determined	AQP1 c.134C>T: no call (genotype .)
 Vel	not determined	.	not determined	no null row of Vel was determined; SMIM1 c.64_80delAGCCTAGGGGCTGTGTC: covered (no VCF genotype; BAM depth alone gives no allele call)
 Langereis	not determined	.	not determined	no null row of Langereis was determined; ABCB6 c.2383_2385delCTC: covered (no VCF genotype; BAM depth alone gives no allele call); ABCB6 c.2351+1G>A: covered (no VCF genotype; BAM depth alone gives no allele call); ABCB6 c.2256+2T>G: covered (no VCF genotype; BAM depth alone gives no allele call)

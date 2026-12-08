@@ -20,6 +20,19 @@ pub const NOT_ASSESSED: &str = "not assessed";
 
 /// The note of a system read from null rows, while the antigen reads present.
 const NULL_LIMIT: &str = "a null allele the table does not hold (one of two or more variants, or a large deletion) goes unseen";
+/// The note of a red cell system read from its antigen markers with no null
+/// rows in the table: a null or variant allele can sit behind an intact marker.
+fn marker_limit(system: &str) -> Option<&'static str> {
+    match system {
+        "RhCE" => Some(
+            "a prediction from c.307C>T and c.676G>C alone: RHCE null and variant alleles (for example Rhnull, D--, RHCE*CeN) are not read",
+        ),
+        "MNS" | "Lutheran" | "Diego" | "Dombrock" | "Colton" => Some(
+            "a prediction from the antigen markers alone: null and variant alleles are not read",
+        ),
+        _ => None,
+    }
+}
 
 /// A two-allele site: its label and its phenotype template, where
 /// `{antigen}` is replaced by `+` or `-`. The antigen names are the marker
@@ -703,6 +716,11 @@ fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
     };
     if !nulls.is_empty() && n < 2 {
         extra.push(NULL_LIMIT.to_owned());
+    }
+    if nulls.is_empty()
+        && let Some(limit) = marker_limit(system)
+    {
+        extra.push(limit.to_owned());
     }
     extra.extend(meaning(system, &lacks, &used));
     let row = Row::new(
