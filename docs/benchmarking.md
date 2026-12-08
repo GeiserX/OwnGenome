@@ -195,7 +195,7 @@ ${GENOME_DIR}/giab/
 
 [hap.py](https://github.com/Illumina/hap.py) (Illumina) is the standard benchmarking tool for SNP and indel callers. It decomposes complex variants, performs genotype matching, and reports precision/recall/F1 stratified by variant type.
 
-`HAPPY_IMAGE` is a community build of hap.py 0.3.12 with RTG Tools, which `--engine=vcfeval` needs. The Bioconda image (hap.py 0.3.15) has no RTG Tools, so it stops on `--engine=vcfeval` with `rtg: command not found`. With hap.py's own engine (xcmp) the two images give the same counts on a GIAB chr20 truth slice, but the comparison engine is what decides how two spellings of one variant are matched, so the benchmark keeps vcfeval and this image.
+`HAPPY_IMAGE` is a community build of hap.py 0.3.12 with RTG Tools, which `--engine=vcfeval` needs. The Bioconda image (hap.py 0.3.15) has no RTG Tools, so it stops on `--engine=vcfeval` with `rtg: command not found`. With hap.py's own engine (xcmp) the two images give the same counts on a GIAB chr20 truth slice, but the comparison engine is what decides how two spellings of one variant are matched, so the benchmark keeps vcfeval and this image. Every hand-run command below passes `--engine=vcfeval` too, so its counts match the script's; without it hap.py uses xcmp. Like the script, they cap the RTG Tools heap below the container's memory (`RTG_MEM`). These examples use the autosomal v4.2.1 benchmark (chr1-22): an example on chrX or chrY also needs a truth set and regions that cover them and the sample's sex (`--gender`).
 
 ```bash
 REF_FASTA=reference/GRCh38_no_alt_analysis_set.fasta   # see 00-reference-setup.md#the-reference-path-on-every-page
@@ -211,6 +211,7 @@ REF="/genome/${REF_FASTA}"
 # Benchmark DeepVariant against truth set
 docker run --rm \
   --cpus 4 --memory 16g \
+  -e RTG_MEM=12032m \
   -v "${GENOME_DIR}:/genome" \
   "${HAPPY_IMAGE}" \
   /opt/hap.py/bin/hap.py \
@@ -219,11 +220,13 @@ docker run --rm \
     -r "$REF" \
     -f "$CONF_BED" \
     -o "/genome/${SAMPLE}/benchmark/deepvariant_vs_truth" \
-    --threads 4
+    --threads 4 \
+    --engine=vcfeval
 
 # Repeat for GATK
 docker run --rm \
   --cpus 4 --memory 16g \
+  -e RTG_MEM=12032m \
   -v "${GENOME_DIR}:/genome" \
   "${HAPPY_IMAGE}" \
   /opt/hap.py/bin/hap.py \
@@ -232,11 +235,13 @@ docker run --rm \
     -r "$REF" \
     -f "$CONF_BED" \
     -o "/genome/${SAMPLE}/benchmark/gatk_vs_truth" \
-    --threads 4
+    --threads 4 \
+    --engine=vcfeval
 
 # Repeat for FreeBayes
 docker run --rm \
   --cpus 4 --memory 16g \
+  -e RTG_MEM=12032m \
   -v "${GENOME_DIR}:/genome" \
   "${HAPPY_IMAGE}" \
   /opt/hap.py/bin/hap.py \
@@ -245,7 +250,8 @@ docker run --rm \
     -r "$REF" \
     -f "$CONF_BED" \
     -o "/genome/${SAMPLE}/benchmark/freebayes_vs_truth" \
-    --threads 4
+    --threads 4 \
+    --engine=vcfeval
 ```
 
 Each hap.py run produces several output files:
@@ -377,6 +383,7 @@ for CALLER_DIR in vcf vcf_gatk vcf_freebayes; do
   LABEL=$(basename "$CALLER_DIR")
   docker run --rm \
     --cpus 4 --memory 16g \
+    -e RTG_MEM=12032m \
     -v "${GENOME_DIR}:/genome" \
     "${HAPPY_IMAGE}" \
     /opt/hap.py/bin/hap.py \
@@ -386,12 +393,14 @@ for CALLER_DIR in vcf vcf_gatk vcf_freebayes; do
       -f /genome/giab/HG002_GRCh38_1_22_v4.2.1_benchmark_noinconsistent.bed \
       -o "/genome/${SAMPLE}/benchmark/${LABEL}_vs_truth_chr22" \
       --threads 4 \
+      --engine=vcfeval \
       -l chr22
 done
 
 # Strelka2 has a different output path structure
 docker run --rm \
   --cpus 4 --memory 16g \
+  -e RTG_MEM=12032m \
   -v "${GENOME_DIR}:/genome" \
   "${HAPPY_IMAGE}" \
   /opt/hap.py/bin/hap.py \
@@ -401,6 +410,7 @@ docker run --rm \
     -f /genome/giab/HG002_GRCh38_1_22_v4.2.1_benchmark_noinconsistent.bed \
     -o "/genome/${SAMPLE}/benchmark/vcf_strelka2_vs_truth_chr22" \
     --threads 4 \
+    --engine=vcfeval \
     -l chr22
 ```
 
