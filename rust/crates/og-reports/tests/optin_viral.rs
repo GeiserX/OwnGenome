@@ -338,6 +338,25 @@ fn low_level_few_reads_and_none() {
     );
 }
 
+/// HCV reads in DNA most likely come from contamination: the note does not
+/// offer integration as an equal explanation and names the test that shows
+/// an infection.
+#[test]
+fn the_hcv_note_points_to_contamination_and_an_rna_test() {
+    let hcv = run("hcv-note", &case(vec![(HCV, flat(2))], &[(HCV, 50)]));
+    let note = hcv[HCV]["note"].as_str();
+    for part in [
+        "most likely come from contamination",
+        "only proposed an HCV integration",
+        "no read across a human-virus junction",
+        "this step cannot show an integration or an infection",
+        "HCV RNA test",
+    ] {
+        assert!(note.contains(part), "{part:?} missing: {note}");
+    }
+    assert!(!note.contains("point to a contamination or an integration"), "{note}");
+}
+
 #[test]
 fn phix_is_the_lab_control() {
     let px = run("phix", &case(vec![(PHIX, flat(30))], &[(PHIX, 200)]));

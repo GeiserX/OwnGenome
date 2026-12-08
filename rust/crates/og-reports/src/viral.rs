@@ -668,7 +668,7 @@ fn call_row(acc: &str, e: &Evidence) -> (ViralCall, String) {
             "No human depth (no read on chr1 to chr22): integration is not assessed."
         }
     } else if b == RNA_VIRUS {
-        "An RNA virus with no DNA stage: DNA reads point to a contamination or an integration (Moustafa et al. 2017)."
+        "An RNA virus with no DNA stage: DNA reads that match it most likely come from contamination. Moustafa et al. 2017 only proposed an HCV integration, from one person's reads with no read across a human-virus junction, and this step cannot show an integration or an infection. A current infection needs an HCV RNA test."
     } else {
         ""
     };
