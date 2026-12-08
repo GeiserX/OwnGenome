@@ -6,7 +6,6 @@
 # One line per finding: path, code, then the text of the line with its
 # blanks squeezed, separated by tabs. The text stands in for the line
 # number, so a line keeps matching when lines above it move.
-scripts/12-mito-haplogroup.sh	SC2016	'bcftools view -f PASS "$1" | bcftools norm -m-any -Oz -o "$2" && bcftools index -f -t "$2"' \
 scripts/12-mito-haplogroup.sh	SC2016	'bcftools view -r chrM "$1" -Oz -o "$2" && bcftools index -f -t "$2"' \
 scripts/12-mito-haplogroup.sh	SC2016	'{ echo ">chrM"; dd if="$1" bs=1 skip="$2" count="$3" status=none; } > "$4.ref.fa"
 scripts/12-mito-haplogroup.sh	SC2017	_ "$REF_FASTA_C" "$MOFF" "$((MLEN + (MLEN + MLB - 1) / MLB * (MLW - MLB)))" "$(cpath "$FASTA")" "$KEEP" \
@@ -26,7 +25,6 @@ scripts/ci/e2e-run.sh	SC2001	sed "s|^|${dir} |" <<< "$out"
 scripts/ci/e2e-run.sh	SC2013	for id in $(sed -n 's/^NEW_IDS="\(.*\)"$/\1/p' "$PGS_CASE"); do
 scripts/ci/e2e-run.sh	SC2013	for id in $(sed -n 's/^NEW_IDS="\(.*\)"$/\1/p' "$PGS_CASE"); do
 scripts/ci/e2e-run.sh	SC2015	&& { ln -f "${DATA_CACHE}/${n}/${f#./}" "$t" 2> /dev/null || cp -f "${DATA_CACHE}/${n}/${f#./}" "$t"; } \
-scripts/ci/e2e-run.sh	SC2016	pin=$(sed -n 's/^HLA_DB_RELEASE=\${HLA_DB_RELEASE:-\(.*\)}$/\1/p' "${REPO}/scripts/lib/common.sh")
 scripts/ci/e2e-run.sh	SC2031	"${GENOME_DIR}/${SAMPLE}/fastq" "${GENOME_DIR}/${SAMPLE}/vep"
 scripts/ci/e2e-run.sh	SC2031	"${GENOME_DIR}/${SAMPLE}/fastq" "${GENOME_DIR}/${SAMPLE}/vep"
 scripts/ci/e2e-run.sh	SC2031	-o -path "${GENOME_DIR}/tools/cyrius-*" -o -path "${GENOME_DIR}/reference/pypgx-bundle" \) -prune \
@@ -41,19 +39,12 @@ scripts/ci/e2e-run.sh	SC2031	echo "=== Layout ${GENOME_DIR} ==="
 scripts/ci/e2e-run.sh	SC2031	mkdir -p "${GENOME_DIR}/reference" "${GENOME_DIR}/clinvar" "${GENOME_DIR}/annotations" \
 scripts/ci/e2e-run.sh	SC2031	mkdir -p "${GENOME_DIR}/reference" "${GENOME_DIR}/clinvar" "${GENOME_DIR}/annotations" \
 scripts/ci/e2e-run.sh	SC2031	mkdir -p "${GENOME_DIR}/reference" "${GENOME_DIR}/clinvar" "${GENOME_DIR}/annotations" \
-scripts/ci/oracle-diff.sh	SC2001	else echo "WRONG ${label} (exit ${rc}, wanted ${want})"; sed 's/^/ /' <<< "$out"; bad=$((bad + 1)); fi
-scripts/ci/oracle-diff.sh	SC2016	printf '#!/bin/sh\ncp "$1" "$2"\necho copied\n' > "${st}/oracle/fake/run"
-scripts/ci/oracle-diff.sh	SC2016	printf '#!/bin/sh\nexec %s "$(dirname "$0")/prog" "$@"\n' "$interp" > "${dir}/${tool}/run"
 scripts/ci/settle-doubts.sh	SC2012	IDX_FILES=$(cd "${G}/reference" && ls GRCh38_no_alt_analysis_set.fasta.* | tr '\n' ' ')
-scripts/lib/common.sh	SC1091	. "${PGP_ROOT}/versions.env"
-scripts/run-all.sh	SC2329	finish_status() {
-scripts/validate-setup.sh	SC2001	sed 's/^ */ /' <<< "$msg"
 tests/e2e/alignment-markdup-gvcf-sex-1-align.sh	SC2016	A_MAPPED='grep -q "worker_pipeline.*mapped" "${CASE_TMP}/kill-HG002A.log" 2>/dev/null && sleep 3'
 tests/e2e/alignment-markdup-gvcf-sex-1-align.sh	SC2016	W_FILE='[ -n "$(find "${GENOME_DIR}/HG002W/aligned" -maxdepth 1 -name "HG002W_sorted*.bam" -size +0 2>/dev/null)" ]'
 tests/e2e/ancestry-fine-grained-1.sh	SC2016	awk -F'\t' '$1 == "continent" && ($6 == "." || $7 == "." || $6 > $4 + 1e-9 || $7 < $4 - 1e-9) {bad = 1} END {exit bad}' \
 tests/e2e/ancestry-fine-grained-1.sh	SC2016	awk -F'\t' '$1 == "left_out" && $2 == "OCE" {n++} END {exit n != 2}' "${G}/HG002T/ancestry_fine/HG002T_ancestry_fine.tsv"
 tests/e2e/ancestry-fine-grained-1.sh	SC2016	awk -F'\t' '$3 == "OCE" && ($5 == 1 || $6 == 1) {bad = 1} END {exit bad}' "${PANEL}/samples.tsv"
-tests/e2e/ancestry-fine-grained-1.sh	SC2016	awk -F'\t' -v a="$A" -v b="$B" '$1 == a || $1 == b {bad = 1} END {exit bad}' "${PANEL}/samples.tsv"
 tests/e2e/ancestry-fine-grained-1.sh	SC2016	bash -c 'grep -qF "Fine-Grained Ancestry" "$1" && grep -qF "data:image/png;base64," "$1"' _ "${NF_OUT}/HG002T/HG002T_report.html"
 tests/e2e/ancestry-fine-grained-1.sh	SC2016	check "its fractions are the bash step's (within 0.01 each)" awk -F'\t' '
 tests/e2e/ancestry-fine-grained-1.sh	SC2329	between() { awk -v x="${1:-}" -v lo="$2" -v hi="$3" 'BEGIN {exit !(x ~ /^[0-9.]+$/ && x + 0 >= lo && x + 0 <= hi)}'; }
@@ -138,7 +129,6 @@ tests/e2e/mito-extended-1-deletions.sh	SC2329	retry() { local i; for i in 1 2 3 
 tests/e2e/mocha-1.sh	SC2329	between() { awk -v x="${1:-}" -v lo="$2" -v hi="$3" 'BEGIN {exit !(x ~ /^[0-9.]+$/ && x + 0 >= lo && x + 0 <= hi)}'; }
 tests/e2e/mocha-1.sh	SC2329	cnp_format() { awk -F'\t' 'NF != 4 || $2 !~ /^[0-9]+$/ || $3 !~ /^[0-9]+$/ || $3 <= $2 || $4 !~ /^(CNV|DEL|DUP)$/ {exit 1}' "$1"; }
 tests/e2e/mocha-1.sh	SC2329	cnp_logged() { grep -Eq '^Regions to genotype: .*cnps\.bed$' "$1" 2>/dev/null; }
-tests/e2e/mocha-1.sh	SC2329	define_at() { curl -fsSL "https://raw.githubusercontent.com/freeseek/mocha/$1/mocha.c" | sed -n 's/^#define MOCHA_VERSION "\(.*\)"$/\1/p'; }
 tests/e2e/mocha-1.sh	SC2329	differs() { [ -n "$1" ] && [ "$1" != "$2" ]; }
 tests/e2e/mocha-1.sh	SC2329	not() { ! "$@"; }
 tests/e2e/mocha-1.sh	SC2329	not_same() { ! cmp -s "$1" "$2"; }
@@ -210,24 +200,12 @@ tests/fake-docker/single-source-downloads.sh	SC2012	mode() { ls -ld "$1" | cut -
 tests/fake-docker/single-source-sample-name.sh	SC2016	for bad in '../x' '..' '.' 'a b' 'x;id' 'x$(id)' '-x' ''; do
 tests/fake-docker/str-catalog-setup-and-steps.sh	SC2015	[ "$(wc -c < "${BAD}/${EH_FILE}")" = "$(wc -c < "${SERVED}/${EH_FILE}")" ] && ! cmp -s "${SERVED}/${EH_FILE}" "${BAD}/${EH_FILE}" \
 tests/fake-docker/str-catalog-setup-and-steps.sh	SC2059	{ head -c "$h" "$1"; printf "\\$(printf %03o $((b ^ 1)))"; tail -c $((n - h - 1)) "$1"; } > "$2"
-tests/parity/inputs/clinvar-join-adjacent/oracle.sh	SC1007	mode= window= fasta= file=
-tests/parity/inputs/clinvar-join-adjacent/oracle.sh	SC1007	mode= window= fasta= file=
-tests/parity/inputs/clinvar-join-adjacent/oracle.sh	SC1007	mode= window= fasta= file=
-tests/parity/inputs/dev-scanners/oracle.sh	SC1007	root= allow= skip= patterns= cached=
-tests/parity/inputs/dev-scanners/oracle.sh	SC1007	root= allow= skip= patterns= cached=
-tests/parity/inputs/dev-scanners/oracle.sh	SC1007	root= allow= skip= patterns= cached=
-tests/parity/inputs/dev-scanners/oracle.sh	SC1007	root= allow= skip= patterns= cached=
-tests/parity/inputs/dev-scanners/oracle.sh	SC1007	root= exempt= pairs=
-tests/parity/inputs/dev-scanners/oracle.sh	SC1007	root= exempt= pairs=
 tests/smoke/locityper.sh	SC2016	PAF_TAGS='function tags( i, j, t) {
 tests/smoke/parascopy.sh	SC2086	set -- $f
 tests/smoke/t1k.sh	SC2012	SEQ=$(ls hlaidx/*_dna_seq.fa 2>/dev/null | head -n 1)
 tests/smoke/t1k.sh	SC2012	SEQ=$(ls hlaidx_seq/*_dna_seq.fa | head -n 1)
-tests/test_e2e_data_cache.sh	SC2016	pin=$(sed -n 's/^HLA_DB_RELEASE=\${HLA_DB_RELEASE:-\(.*\)}$/\1/p' "${REPO}/scripts/lib/common.sh")
 tests/test_e2e_data_cache.sh	SC2094	(cd "${T}/hla" && find . -type f ! -name SHA256SUMS | LC_ALL=C sort | xargs sha256sum > SHA256SUMS)
 tests/test_e2e_data_cache.sh	SC2094	(cd "${T}/hla" && find . -type f ! -name SHA256SUMS | LC_ALL=C sort | xargs sha256sum > SHA256SUMS)
-tests/test_fixitfelix.sh	SC2016	&& grep -q -- '-w "$(cpath "$dir")"' <<< "$body"; then echo og; fi
-tests/test_fixitfelix.sh	SC2016	if grep -q '/pgp-bin/og setup mask-fasta "$(basename "$src")" "$(basename "$bed")" "$(basename "$dest").part"' <<< "$body" \
 tests/test_og_check.sh	SC2010	[[ "$out" != *"Installed og"* ]] && [ "$(bash "$OG" built)" = "$h0" ] && [ -z "$(ls -A "${C}/bin/.og" | grep tmp)" ] \
 tests/test_og_check.sh	SC2015	&& ok "a failed copy keeps the old pair and leaves no temporary file" || bad "after a failed copy: $(ls -A "${C}/bin/.og"), built $(bash "$OG" built)"
 tests/test_og_check.sh	SC2015	&& ok "a release installs the macOS pair too" || bad "after install: $(ls -A "${C}/bin/.og")"
@@ -237,8 +215,6 @@ tests/test_og_check.sh	SC2015	[ ! -e "${C}/bin/.og/og-linux-x86_64" ] && ok "a r
 tests/test_og_check.sh	SC2015	[ "$(bash "$OG" built)" = "$h1" ] && ok "the installed binaries carry the tree" || bad "built after install: $(bash "$OG" built)"
 tests/test_og_check.sh	SC2015	[ "$(bash "$OG" tree-hash)" = "$h0" ] && ok "restoring the table restores the hash" || bad "restored table has a different hash"
 tests/test_og_check.sh	SC2015	[ "$h0" = "$(committed_hash)" ] && ok "source hash covers rust/ and the embedded table" || bad "source hash omits an input"
-tests/test_og_check.sh	SC2015	[ "$h1" != "$h0" ] && ok "an uncommitted edit changes the tree hash" || bad "tree hash did not change after an edit"
-tests/test_og_check.sh	SC2015	[ "$ha" != "$h0" ] && ok "an embedded table edit changes the source hash" || bad "embedded table edit did not change the hash"
 tests/test_og_check.sh	SC2015	[ "$row" = "$h1" ] && ok "run_manifest.tsv records og_tree_hash" || bad "run_manifest.tsv og_tree_hash row: '${row}'"
 tests/test_og_check.sh	SC2015	[[ "$out" != *"must not be reached"* ]] && ok "no build after a failed download" || bad "a failed download started a build"
 tests/test_og_check.sh	SC2015	[[ "$out" != *"must not be reached"* ]] && ok "run-all.sh stopped before nextflow" || bad "run-all.sh reached nextflow"
