@@ -1869,6 +1869,29 @@ fn the_committed_cyp21a2_fixtures_are_the_generators_and_call_right() {
         (b.v("status"), b.copies(), b.total(), b.v("finding")),
         (Some("called"), Some(1), Some(3), Some("deletion"))
     );
+    // A TNXA/TNXB chimera (CAH-X) removes CYP21A2 whole: one module fewer and
+    // one CYP21A2 copy at every site. It gets the same finding, so the reading
+    // names both 30 kb RCCX deletion classes and says short reads cannot tell
+    // them apart.
+    let all: Vec<(&str, f64)> = r.psv.iter().map(|s| (s.name.as_str(), 1.0)).collect();
+    let (bed, pile) = cyp_fixture(&r, 3.0, &all);
+    let whole = cyp_call(&bed, &pile, 0.1);
+    assert_eq!(
+        (whole.copies(), whole.total(), whole.v("finding")),
+        (Some(1), Some(3), Some("deletion"))
+    );
+    for x in [b, &whole] {
+        let reading = x.v("reading").unwrap_or_default();
+        assert_eq!(reading, r.reading_word("deletion"));
+        for part in [
+            "a 30 kb RCCX deletion",
+            "a CYP21A1P/CYP21A2 chimera",
+            "a TNXA/TNXB chimera (CAH-X, which also affects the TNXB gene)",
+            "short reads can tell neither which nor where the junction lies",
+        ] {
+            assert!(reading.contains(part), "{part}: {reading}");
+        }
+    }
     let b = &got["conversion"];
     let ratio = b.sites.get("PSV_In2G").map(|x| x.1).unwrap_or(f64::NAN);
     assert!((ratio - 0.5).abs() <= 0.1, "{b:?}");
