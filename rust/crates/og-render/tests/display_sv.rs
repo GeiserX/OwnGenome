@@ -622,8 +622,8 @@ fn an_unsized_pair_of_normal_alleles_reads_as_not_sized() {
     assert!(!card.contains("normal,normal"), "{card}");
     for [locus, _] in [htt, fmr1] {
         assert!(
-            txt.lines().any(|line| line.trim_start().starts_with(locus)
-                && line.contains(" not sized ")),
+            txt.lines()
+                .any(|line| line.trim_start().starts_with(locus) && line.contains(" not sized ")),
             "{locus}: {txt}"
         );
         assert!(

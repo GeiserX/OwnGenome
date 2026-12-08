@@ -101,10 +101,7 @@ pub fn status(l: &Value) -> Result<String, Malformed> {
     // One Stranger status per ALT allele, joined with a comma: all of them
     // normal is still normal.
     let all_normal = matches!(st, Some(Value::Str(x)) if x.split(',').all(|p| p == "normal"));
-    if all_normal
-        && !is_str(at(l, "sizing")?, "sized")
-        && !is_str(at(l, "sizing")?, "unknown")
-    {
+    if all_normal && !is_str(at(l, "sizing")?, "sized") && !is_str(at(l, "sizing")?, "unknown") {
         return Ok("not sized".to_owned());
     }
     st.map_or(Ok(String::new()), py)
