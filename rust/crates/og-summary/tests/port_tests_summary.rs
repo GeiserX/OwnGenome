@@ -48,7 +48,7 @@ fn bash_and_nextflow_folders_read_the_same_kinds_of_results() {
     expect(data(&summary, "sex_check"), "inferred_sex", r#""female""#);
     assert_eq!(
         data(&summary, "variants"),
-        &loads(r#"{"total":3,"pass":2,"snps":2,"indels":1}"#).unwrap()
+        &loads(r#"{"total":3,"pass":2,"snps":2,"indels":1,"pass_alt_gt":2}"#).unwrap()
     );
     expect(data(&summary, "prs"), "scores.0.pgs_id", r#""PGS000018""#);
     expect(data(&summary, "prs"), "scores.1.pgs_id", r#""PGS000014""#);
