@@ -1,0 +1,1 @@
+- Step 26b (fine-grained ancestry) no longer drops genotypes at multiallelic records of a plain VCF: as with a gVCF, the ALT alleles the genotype does not use are trimmed first, so REF A, ALT G,C with GT 0/2 is read as the A/C call it is, and a 0/0 there as a reference call.
