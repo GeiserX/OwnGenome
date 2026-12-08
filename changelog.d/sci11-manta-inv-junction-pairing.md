@@ -1,0 +1,1 @@
+- `og sv inv-filter` pairs Manta inversion junctions one to one: junctions of one Manta `EVENT` pair first, and a junction pairs by position only with one that has no partner and no different `EVENT`, nearest first. One `INV5` no longer marks several nearby `INV3` records `INV_JUNCTIONS=2`, including one whose own `EVENT` partner is another junction.
