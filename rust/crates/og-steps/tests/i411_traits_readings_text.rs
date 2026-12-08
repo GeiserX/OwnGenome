@@ -12,7 +12,8 @@
 //!    Gilbert "carrier", CYP2A6 two *2 copies or nicotine clearance from one
 //!    site, and the unsupported vitamin D comparisons; what replaced them
 //!    names its limits (the *2/*4 ambiguity, the rare e1, the *80 tag, the
-//!    population limits of FUT2 and UGT1A1, the MC1R cohort);
+//!    population limits of FUT2 and UGT1A1, the MC1R cohort); FUT2 names
+//!    the A, B and H antigens, not every blood group antigen;
 //! 4. the GC rule gives no protein level and no ranking: the monoclonal
 //!    assay of Powe 2013 reads the types differently (Denburg 2016);
 //! 5. the APOE rule says its odds ratios are of clinic and autopsy studies,
@@ -242,6 +243,15 @@ fn readings_that_said_more_than_their_studies_are_gone() {
     for want in ["differs between populations", "weak secretor", "Step 41"] {
         assert!(fut2["note"].contains(want), "{want}: {}", fut2["note"]);
     }
+    // Secretor status is about the A, B and H antigens: a non-secretor's
+    // saliva can still hold Lewis a (Prakobphol 1993).
+    assert!(fut2["hom_ref"].contains("A, B and H"), "{}", fut2["hom_ref"]);
+    let non = &fut2["hom_alt"];
+    assert!(!non.contains("no blood group antigens"), "{non}");
+    for want in ["no A, B or H blood group antigens", "Lewis a can still be present"] {
+        assert!(non.contains(want), "{want}: {non}");
+    }
+    assert!(fut2["pmids"].split(',').any(|p| p == "7690601"), "{fut2:?}");
     // Vitamin D: the Framingham means against supplements and season, and
     // the explained variance of the discovery cohorts.
     let vd = &row(&rows, "rs2282679")["note"];
