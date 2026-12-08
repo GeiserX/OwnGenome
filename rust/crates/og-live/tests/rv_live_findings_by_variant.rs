@@ -1371,6 +1371,27 @@ fn a_held_cpsr_match_keeps_the_supported_heterozygote_under_review() {
 }
 
 #[test]
+fn a_homozygous_cpsr_call_in_a_recessive_gene_asks_for_genotype_not_phase() {
+    // Synthetic recessive gene: one sound homozygous call.
+    let doc = build_from(
+        r#"{"sections": {"cpsr": {"state": "ok", "data": {"plp": [
+          {"gene": "DEMO", "variant": "13:200 A>G", "final": "Pathogenic", "clinvar": "Pathogenic",
+           "genotype": "homozygous", "inheritance": "AR", "low_confidence": false}]}}}}"#,
+    );
+    let findings = list(field(&doc, "findings"));
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    let f = &findings[0];
+    assert_eq!(text(field(f, "level")), "review", "{f:?}");
+    assert_eq!(text(field(f, "title")), "CPSR homozygous finding (DEMO)");
+    let words = text(field(f, "text"));
+    assert!(!words.contains("phase"), "{words}");
+    assert!(
+        words.contains("confirm the genotype and rule out a deletion of the other copy"),
+        "{words}"
+    );
+}
+
+#[test]
 fn a_held_call_stays_visible_beside_a_rule_or_mismatch_reason() {
     // Held synthetic calls with a review condition, an exclusion with a
     // condition mismatch, and an exclusion with no other evidence fields.

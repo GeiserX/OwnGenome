@@ -559,6 +559,10 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
         str_val(val(row, "genotype")).to_ascii_lowercase().as_str(),
         "heterozygous" | "het" | "0/1" | "1/0" | "0|1" | "1|0"
     );
+    let homozygous = matches!(
+        str_val(val(row, "genotype")).to_ascii_lowercase().as_str(),
+        "homozygous" | "hom" | "1/1" | "1|1"
+    );
     let low_confidence = truthy(val(row, "low_confidence"));
     let flagged_reads = str_val(val(val(row, "cdna"), "check")) == "flagged";
     let authority = str_val(val(row, "authority"));
@@ -602,7 +606,19 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
         let held_partner = other_pathogenic_calls
             .clone()
             .any(|other| matches!(get(other, "call_evidence"), Some(Value::Str(_))));
-        if heterozygous && other_pathogenic_calls.next().is_none() {
+        if homozygous {
+            // One allele on both copies: no phase to settle, but the call
+            // and the copy number are.
+            description.push_str(
+                " CPSR reports this variant as homozygous in a gene whose condition is recessive, \
+                 which would mean both copies carry it. A clinical test should confirm the \
+                 genotype and rule out a deletion of the other copy.",
+            );
+            (
+                Level::Review,
+                format!("CPSR homozygous finding ({gene_name})"),
+            )
+        } else if heterozygous && other_pathogenic_calls.next().is_none() {
             description.push_str(
                 " CPSR found one heterozygous variant of this class in this recessive gene. \
                  This is compatible with carrier status.",

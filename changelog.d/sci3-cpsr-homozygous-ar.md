@@ -1,0 +1,1 @@
+- A live CPSR finding for a homozygous pathogenic or likely pathogenic call in a gene whose condition is recessive no longer says the phase needs review, since one allele on both copies has no phase. It says both copies would carry the variant and asks a clinical test to confirm the genotype and rule out a deletion of the other copy. It stays a finding to review.
