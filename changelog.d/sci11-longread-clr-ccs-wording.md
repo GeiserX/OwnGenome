@@ -1,0 +1,1 @@
+- The long-read guide no longer says CLR data can be turned into HiFi reads with `ccs`: a CLR library is read about once per insert and `ccs` needs several passes. It now says CLR data is not supported and to ask the provider for HiFi reads.
