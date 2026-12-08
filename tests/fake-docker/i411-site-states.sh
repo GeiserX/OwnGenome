@@ -12,7 +12,11 @@
 #     every record over a multi-base site is seen;
 #   - modules/local/clinvar_screen/main.nf builds the same query format (its
 #     query_format runs here, Groovy escapes undone), passes ext.min_dp, and
-#     counts REF_MISMATCH from its own bcftools norm.
+#     counts REF_MISMATCH from its own bcftools norm;
+#   - both list the contigs the input's headers declare (header_contigs runs
+#     here on a chr22-only header) and hand the list to og clinvar
+#     deep-intronic (--contigs), so a site on a contig the input lacks is
+#     told apart from an uncalled site.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 
@@ -65,6 +69,8 @@ grep -qE -- '--min-gq 30 --min-dp 10 ' <<<"$DEEP_CALL" \
   || fail "step 06 does not hand og clinvar deep-intronic its depth floor (--min-dp 10): ${DEEP_CALL:-no call}"
 QUERY=$(awk '/^run / && /bcftools query -T /' "$FAKE_DOCKER_LOG")
 grep -qF -- 'FILTER' <<<"$QUERY" || fail "step 06's always-report query reads no FILTER: ${QUERY:-no query}"
+grep -qE -- '--contigs [^ ]*sample1_sites_contigs\.txt ' <<<"$DEEP_CALL" \
+  || fail "step 06 does not hand og clinvar deep-intronic the input's contigs: ${DEEP_CALL:-no call}"
 
 # --- scripts/06: none, and another depth floor -----------------------------------
 rm -f "${CASE_WORK}/mismatch"
@@ -95,6 +101,23 @@ MOD_FN=$(fn_text "$MOD" | sed -e 's/\\\$/$/g' -e 's/\\\\/\\/g')
 GOT=$(cd "$CASE_WORK" && HEADER=$HEADER bash -c 'set -euo pipefail; bcftools() { cat "$HEADER"; }; eval "$1"; query_format x.vcf.gz' _ "$MOD_FN")
 [ "$GOT" = "$WANT" ] || fail "the module queries '${GOT}', want '${WANT}'"
 
+# --- both mirrors list the contigs the input's header declares ----------------------
+CONTIG_HEADER="${CASE_WORK}/chr22-header.txt"
+printf '##fileformat=VCFv4.2\n##contig=<ID=chr22,length=50818468>\n##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="GQ">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n' > "$CONTIG_HEADER"
+fn_contigs() { awk '/^ *header_contigs\(\) \{/ { on = 1 } on { print } on && /^ *\}$/ { exit }' "$1"; }
+BASH_FN=$(fn_contigs "${SCRIPTS}/06-clinvar-screen.sh")
+[ -n "$BASH_FN" ] || fail "scripts/06 has no header_contigs function"
+# shellcheck disable=SC2016  # the function's text runs in the inner shell
+GOT=$(HEADER=$CONTIG_HEADER bash -c 'set -euo pipefail; bcftools_run() { cat "$HEADER"; }; cpath() { printf %s "$1"; }; eval "$1"; header_contigs x.vcf.gz' _ "$BASH_FN")
+[ "$GOT" = chr22 ] || fail "scripts/06 lists the contigs '${GOT}', want 'chr22'"
+MOD_FN=$(fn_contigs "$MOD" | sed -e 's/\\\$/$/g' -e 's/\\\\/\\/g')
+[ -n "$MOD_FN" ] || fail "the ClinVar screen module has no header_contigs function"
+# shellcheck disable=SC2016  # the function's text runs in the inner shell
+GOT=$(HEADER=$CONTIG_HEADER bash -c 'set -euo pipefail; bcftools() { cat "$HEADER"; }; eval "$1"; header_contigs x.vcf.gz' _ "$MOD_FN")
+[ "$GOT" = chr22 ] || fail "the module lists the contigs '${GOT}', want 'chr22'"
+grep -qE -- 'og clinvar deep-intronic .*--contigs sites_contigs\.txt ' "$MOD" \
+  || fail "the module does not hand og clinvar deep-intronic the input's contigs"
+
 # --- both mirrors query the gVCF over each site's full REF span --------------------
 # shellcheck disable=SC2016  # the script's own text, dollar signs included
 grep -qF -- 'print $1, $2, $2 + length($3) - 1' "${SCRIPTS}/06-clinvar-screen.sh" \
@@ -120,4 +143,4 @@ grep -qF -- "REF_MISMATCH=\\\$(grep -c '^REF_MISMATCH' norm.log || true)" "$MOD"
 # shellcheck disable=SC2016  # the module's own text
 grep -qF -- 'echo "Records whose REF differs from the reference (REF_MISMATCH): \${REF_MISMATCH}"' "$MOD" \
   || fail "the module's log has no REF_MISMATCH count"
-echo "both mirrors read FILTER, MIN_DP and the depth floor, query the full span, and count REF_MISMATCH: PASS"
+echo "both mirrors read FILTER, MIN_DP and the depth floor, query the full span, list the input's contigs, and count REF_MISMATCH: PASS"
