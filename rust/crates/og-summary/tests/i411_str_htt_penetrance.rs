@@ -757,3 +757,44 @@ fn an_interval_reaching_into_the_range_from_outside_names_no_band() {
         }
     }
 }
+
+#[test]
+fn a_single_interval_for_two_different_alleles_belongs_to_neither() {
+    // ExpansionHunter writes one REPCI interval per allele. One interval for
+    // a pair of different counts (38/39, 37-39) does not say whose it is:
+    // neither allele gets a band from it.
+    let ls = loci(
+        "single-ci",
+        &rec(
+            "HTT",
+            SPAN2,
+            "38/39",
+            "37-39",
+            ["10/8", "0/0", "0/0"],
+            "full_mutation,full_mutation",
+        ),
+    );
+    let htt = locus(&ls, "HTT");
+    assert!(get(htt, "penetrance").is_none(), "{htt:?}");
+    assert_eq!(text(at(htt, &["penetrance_unresolved"])), "36-39");
+    assert_eq!(text(at(htt, &["penetrance_band"])), "unresolved/unresolved");
+    assert_eq!(
+        text(at(htt, &["penetrance_interval"])),
+        "missing and missing"
+    );
+    // One interval per allele: both are placed in the range.
+    let ls = loci(
+        "per-allele-ci",
+        &rec(
+            "HTT",
+            SPAN2,
+            "38/39",
+            "37-39/38-39",
+            ["10/8", "0/0", "0/0"],
+            "full_mutation,full_mutation",
+        ),
+    );
+    let htt = locus(&ls, "HTT");
+    assert_eq!(get(htt, "penetrance").map(text), Some("36-39"), "{htt:?}");
+    assert_eq!(text(at(htt, &["penetrance_band"])), "resolved/resolved");
+}

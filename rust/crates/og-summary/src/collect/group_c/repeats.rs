@@ -927,11 +927,24 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                 "."
             }
         };
+        // ExpansionHunter writes one REPCI interval per allele. A record
+        // whose intervals do not match its alleles one to one (one interval
+        // for a pair of different counts) does not say which allele an
+        // interval belongs to, so no allele gets one here: each is read as
+        // having no interval.
+        let own_intervals: Vec<String> = {
+            let parts: Vec<&str> = field("REPCI").split('/').collect();
+            if parts.len() == counts.len() {
+                parts.into_iter().map(str::to_owned).collect()
+            } else {
+                vec![String::new(); counts.len()]
+            }
+        };
         let bands_of = |p: &Penetrance| -> Vec<&'static str> {
             counts
                 .iter()
                 .zip(&sizing)
-                .zip(&intervals)
+                .zip(&own_intervals)
                 .map(|((c, z), ci)| band(p, c, z, ci))
                 .collect()
         };
@@ -947,7 +960,7 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
             if bands.contains(&"unresolved") {
                 let crossing: Vec<&str> = bands
                     .iter()
-                    .zip(&intervals)
+                    .zip(&own_intervals)
                     .filter(|(b, _)| **b == "unresolved")
                     .map(|(_, ci)| match ci.as_str() {
                         "" | "." => "missing",

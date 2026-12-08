@@ -983,3 +983,22 @@ fn the_legacy_htt_range_matches_the_assets_table() {
         ]
     );
 }
+
+/// An older summary's HTT pair 38/39 with one interval (37-39) for both:
+/// the interval belongs to neither allele, so neither is placed in 36-39.
+#[test]
+fn a_single_interval_for_an_htt_pair_places_neither_allele() {
+    let (txt, page) = reports(&htt_ci("38/39", "37-39", HTT_PENETRANCE));
+    assert!(!txt.contains("repeats in 36-39"), "{txt}");
+    assert!(
+        !frame(&page, "expansions").contains("repeats in 36-39"),
+        "{page}"
+    );
+    assert!(
+        txt.contains(
+            "38 repeats, but there is no interval, so the band is not resolved; 39 repeats, but \
+             there is no interval, so the band is not resolved"
+        ),
+        "{txt}"
+    );
+}

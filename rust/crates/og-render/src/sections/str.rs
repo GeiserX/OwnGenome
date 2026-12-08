@@ -389,12 +389,12 @@ fn per_allele(l: &Value, key: &str) -> Result<Vec<String>, Malformed> {
     })
 }
 
-/// Each allele's interval: one per allele, or one shared by all.
+/// Each allele's own interval, as ExpansionHunter writes one per allele.
+/// Intervals that do not match the alleles one to one (one interval for a
+/// pair) do not say which allele each belongs to, so none is given.
 fn allele_interval(cis: &[String], n: usize, i: usize) -> String {
     if cis.len() == n {
         cis[i].clone()
-    } else if cis.len() == 1 {
-        cis[0].clone()
     } else {
         String::new()
     }
