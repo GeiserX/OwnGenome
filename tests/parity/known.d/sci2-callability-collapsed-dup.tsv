@@ -1,0 +1,10 @@
+report-render	all	all.txt	#1141: callability lists genes read in a duplication GRCh38 holds as one copy (read_collapsed), and the report adds a caveat line naming them.
+report-render	all-history	all-history.txt	#1141: callability lists genes read in a duplication GRCh38 holds as one copy (read_collapsed), and the report adds a caveat line naming them.
+report-render	all-nf	all-nf.html	#1141: callability lists genes read in a duplication GRCh38 holds as one copy (read_collapsed), and the report adds a caveat line naming them.
+report-render	all-nf	all-nf.txt	#1141: callability lists genes read in a duplication GRCh38 holds as one copy (read_collapsed), and the report adds a caveat line naming them.
+report-render	full	full.html	#1141: callability lists genes read in a duplication GRCh38 holds as one copy (read_collapsed), and the report adds a caveat line naming them.
+report-render	full	full.txt	#1141: callability lists genes read in a duplication GRCh38 holds as one copy (read_collapsed), and the report adds a caveat line naming them.
+report-render	nf	nf.html	#1141: callability lists genes read in a duplication GRCh38 holds as one copy (read_collapsed), and the report adds a caveat line naming them.
+report-render	nf	nf.txt	#1141: callability lists genes read in a duplication GRCh38 holds as one copy (read_collapsed), and the report adds a caveat line naming them.
+report-render	stale	stale.html	#1141: callability lists genes read in a duplication GRCh38 holds as one copy (read_collapsed), and the report adds a caveat line naming them.
+report-render	stale	stale.txt	#1141: callability lists genes read in a duplication GRCh38 holds as one copy (read_collapsed), and the report adds a caveat line naming them.
