@@ -207,8 +207,15 @@ fn an_edit_distance_leaves_hla_and_kir_uncalibrated() {
     let (stdout, rows) = report(&d, |_| CLEAN_EDIT);
     assert!(rows.iter().all(|r| r[1] == "uncalibrated"), "{rows:?}");
     let edit = "the authors set this filter on a minimizer distance, and this weighted distance is an edit distance (dist_type edit)";
-    for r in rows.iter().filter(|r| r[0].starts_with("HLA-") || r[0] == "KIR") {
-        assert_eq!(r[2], format!("{edit}; by its rule alone it passes"), "{r:?}");
+    for r in rows
+        .iter()
+        .filter(|r| r[0].starts_with("HLA-") || r[0] == "KIR")
+    {
+        assert_eq!(
+            r[2],
+            format!("{edit}; by its rule alone it passes"),
+            "{r:?}"
+        );
     }
     assert_eq!(
         stdout,
