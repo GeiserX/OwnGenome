@@ -553,19 +553,29 @@ fn generic_row(r: &Region) -> Result<GeneRow, Error> {
         number(r.rsi_get("gene_cn")?, r.name, "gene_cn")?
     } else if names
         .iter()
-        .any(|h| h.contains("_gene1hap") || h.contains("_gene2hap"))
+        .any(|h| h.contains("_gene1hap") || h.contains("_gene2hap") || h.contains("_fusionhap"))
     {
         // Paraphase labels each haplotype as the region's first gene
         // (gene1) or its second gene or pseudogene (gene2): GBA1/GBAP1,
-        // OTOA/OTOAP1. One it cannot place is "unknownhap".
+        // OTOA/OTOAP1. A fusion of the two is "fusionhap" and is not a
+        // copy of the gene: a sample whose only haplotype is one fusion
+        // on both chromosomes has two fusion copies and no intact gene,
+        // though total_cn is 2. One it cannot place is "unknownhap".
         gene.clone_from(&genes[0]);
         let other = genes.get(1).map_or("pseudogene", String::as_str);
         let count = |tag: &str| names.iter().filter(|h| h.contains(tag)).count();
         let unknown = count("_unknownhap");
+        let fusion = count("_fusionhap");
         let mut d = format!(
             "copies of {gene} alone (Paraphase's gene1 haplotypes); {other} copies {} (gene2 haplotypes)",
             count("_gene2hap")
         );
+        if fusion > 0 {
+            let _ = write!(
+                d,
+                "; {gene}/{other} fusion copies {fusion} (fusion haplotypes, not counted as {gene})"
+            );
+        }
         if unknown > 0 {
             let _ = write!(d, "; {unknown} haplotype(s) not placed on either");
         }

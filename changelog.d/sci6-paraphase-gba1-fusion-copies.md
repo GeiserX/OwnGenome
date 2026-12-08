@@ -1,0 +1,1 @@
+- Paraphase (step 35b): a GBA1/GBAP1 fusion haplotype no longer counts as a GBA1 copy. A sample whose only GBA haplotype is one fusion on both chromosomes used to show two called GBA1 copies (the family total); the GBA1 row now counts only Paraphase's GBA1 haplotypes and gives the number of fusion copies in its detail.

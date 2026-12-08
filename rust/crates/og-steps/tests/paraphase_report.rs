@@ -491,6 +491,58 @@ fn table_reads_each_region() {
     );
 }
 
+/// A GBA1/GBAP1 fusion haplotype is not a GBA1 copy: Paraphase 4.1.0
+/// names it `GBA_fusionhap1` and, for one fusion on both chromosomes, lists
+/// it in two_copy_haplotypes with total_cn 2. The GBA1 row counts the
+/// gene1 haplotypes and names the fusion copies apart, never the family.
+#[test]
+fn gba1_fusion_haplotypes_are_not_gba1_copies() {
+    let genes = repo("assets/paraphase_genes.tsv");
+    let gba = |tb: &[Vec<String>]| tb.iter().find(|x| x[0] == "GBA").cloned().unwrap();
+    let mut data = json(PARAPHASE_JSON);
+    set(
+        &mut data,
+        &["GBA"],
+        json(
+            r#"{"total_cn": 2, "genes_in_region": "GBA1",
+                "final_haplotypes": {"1": "GBA_fusionhap1"},
+                "two_copy_haplotypes": ["GBA_fusionhap1"],
+                "region_specific_info": {"fusions_called": {"GBA_fusionhap1":
+                    {"type": "deletion", "breakpoint": [[1, 2]]}}}}"#,
+        ),
+    );
+    let row = gba(&cn_table(&data, &genes));
+    assert_eq!(
+        (row[1].as_str(), row[2].as_str(), row[3].as_str()),
+        ("GBA1", "0", "called"),
+        "two fusion copies are not two GBA1 copies: {row:?}"
+    );
+    assert!(
+        row[4].contains("GBA1/pseudogene fusion copies 2 (fusion haplotypes, not counted as GBA1)")
+            && row[4].contains(r#"fusions: {"GBA_fusionhap1""#)
+            && !row[4].contains("whole gene family"),
+        "{row:?}"
+    );
+    set(
+        &mut data,
+        &["GBA"],
+        json(
+            r#"{"total_cn": 4, "genes_in_region": "GBA1",
+                "final_haplotypes": {"1": "GBA_gene1hap1", "2": "GBA_gene1hap2",
+                                     "3": "GBA_fusionhap1", "4": "GBA_fusionhap2"},
+                "two_copy_haplotypes": [], "region_specific_info": {"fusions_called": {}}}"#,
+        ),
+    );
+    let row = gba(&cn_table(&data, &genes));
+    assert_eq!(row[2], "2", "{row:?}");
+    assert!(
+        row[4].contains("copies of GBA1 alone")
+            && row[4].contains("pseudogene copies 0")
+            && row[4].contains("fusion copies 2"),
+        "{row:?}"
+    );
+}
+
 #[test]
 fn the_region_catalog() {
     let genes = repo("assets/paraphase_genes.tsv");
