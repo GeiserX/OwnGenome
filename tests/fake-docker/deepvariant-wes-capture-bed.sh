@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Step 03 with MODEL_TYPE=WES calls an exome on its capture regions, as the
 # Nextflow route does with --capture_bed:
-#   CAPTURE_BED set     the BED is mounted read-only and passed to --regions
-#                       (a .bed.gz keeps its suffix, which DeepVariant reads)
+#   CAPTURE_BED set     the BED is mounted read-only by its absolute path (a
+#                       relative name too) and passed to --regions (a .bed.gz
+#                       keeps its suffix, which DeepVariant reads)
 #   CAPTURE_BED unset   the whole BAM is called, with a warning
 #   with INTERVALS      refused (exit 2): both set the regions
+#   INTERVALS, no BED   those intervals, with a warning that names them
 #   missing BED         refused (exit 1) before DeepVariant runs
 #   MODEL_TYPE=WGS      CAPTURE_BED is not read
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
@@ -53,6 +55,17 @@ for want in '--model_type=WES ' '--regions /pgp/capture.bed ' "${BED}:/pgp/captu
 done
 output_lacks wes-bed 'WARNING'
 
+# --- a BED named relative to the current folder: mounted by its absolute path ---
+# docker run -v takes a source without a slash as a named volume.
+: > "$FAKE_DOCKER_LOG"
+cd "$(dirname "$BED")"
+run_expect 0 wes-relbed env MODEL_TYPE=WES CAPTURE_BED="$(basename "$BED")" "${SCRIPTS}/03-deepvariant.sh" sample1 female
+ABS="${PWD}/$(basename "$BED")"
+cd - > /dev/null
+L=$(dv_line)
+grep -qF -- " ${ABS}:/pgp/capture.bed:ro " <<<"$L" || fail "a relative CAPTURE_BED is not mounted by its absolute path: ${L}"
+if grep -qE -- '-v capture_regions\.bed:' <<<"$L"; then fail "a relative CAPTURE_BED is mounted as a named volume: ${L}"; fi
+
 # --- a bgzipped BED keeps its suffix --------------------------------------------
 gzip -c "$BED" > "${BED}.gz"
 : > "$FAKE_DOCKER_LOG"
@@ -66,6 +79,12 @@ run_expect 0 wes-nobed env MODEL_TYPE=WES "${SCRIPTS}/03-deepvariant.sh" sample1
 L=$(dv_line)
 if grep -q -- '--regions' <<<"$L"; then fail "WES without CAPTURE_BED got --regions: ${L}"; fi
 output_has wes-nobed 'WARNING: MODEL_TYPE=WES without CAPTURE_BED'
+
+# --- WES with INTERVALS and no BED: those intervals, said so --------------------
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 wes-intervals env MODEL_TYPE=WES INTERVALS=chr1:1-5000 "${SCRIPTS}/03-deepvariant.sh" sample1 female
+output_has wes-intervals 'WARNING: MODEL_TYPE=WES with INTERVALS: DeepVariant calls those intervals, not restricted to a capture kit'
+output_lacks wes-intervals 'calls the whole BAM'
 
 # --- refused: INTERVALS with CAPTURE_BED, a missing BED --------------------------
 : > "$FAKE_DOCKER_LOG"
