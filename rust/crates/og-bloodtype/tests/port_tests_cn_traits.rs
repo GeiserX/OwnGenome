@@ -1998,6 +1998,15 @@ fn s19_kel_c1664g_t_is_k0_or_kmod() {
             false,
         ),
     );
+    c.eq(
+        "control: c.1664G>A lacks the high-prevalence antigens, firmly",
+        (
+            has(&gta.note("Kell"), "lacks k, Kpb, Jsb, Ku"),
+            has(&gta.note("Kell"), "has weak"),
+            gta.order().first().cloned().unwrap_or_default(),
+        ),
+        (true, false, "Kell".into()),
+    );
     let gtt = run30(&[raw_line("chr7", 142_943_525, "C", "A", "1/1")]);
     c.eq(
         "c.1664G>T on both chromosomes: K0 or Kmod, not an unqualified null/null, confidence low",
@@ -2011,6 +2020,20 @@ fn s19_kel_c1664g_t_is_k0_or_kmod() {
             has(&gtt.note("Kell"), "two null copies: no Kell antigen"),
         ),
         ("null/null (K0 or Kmod)".into(), "low".into(), true, false),
+    );
+    c.eq(
+        "and the antigens its copies took read absent or weak; K, absent on k/k, stays K-",
+        gtt.ph("Kell"),
+        "K-k-/+w Kp(a-b-/+w) Js(a-b-/+w)".into(),
+    );
+    c.eq(
+        "the high-prevalence note says lacks or has weak, and the row still comes first",
+        (
+            has(&gtt.note("Kell"), "lacks or has weak k, Kpb, Jsb, Ku"),
+            has(&gtt.note("Kell"), "lacks k"),
+            gtt.order().first().cloned().unwrap_or_default(),
+        ),
+        (true, false, "Kell".into()),
     );
     let one = run30(&[raw_line("chr7", 142_943_525, "C", "A", "0/1")]);
     c.eq(
@@ -2028,14 +2051,26 @@ fn s19_kel_c1664g_t_is_k0_or_kmod() {
             true,
         ),
     );
+    c.eq(
+        "the note names the called ALT's change only",
+        (
+            has(&one.note("Kell"), "null allele: KEL c.1664G>T x1"),
+            has(&one.note("Kell"), "c.1664G>A"),
+        ),
+        (true, false),
+    );
     let mix = run30(&[
         raw_line("chr7", 142_943_525, "C", "A", "0|1:3").replace("\tGT\t", "\tGT:PS\t"),
         vl("KEL_02N03", "1|0:3").replace("\tGT\t", "\tGT:PS\t"),
     ]);
     c.eq(
         "c.1664G>T with a true null on the other chromosome: still K0 or Kmod",
-        (mix.gt("Kell"), mix.cf("Kell")),
-        ("null/null (K0 or Kmod)".into(), "low".into()),
+        (mix.gt("Kell"), mix.cf("Kell"), mix.ph("Kell")),
+        (
+            "null/null (K0 or Kmod)".into(),
+            "low".into(),
+            "K-k-/+w Kp(a-b-/+w) Js(a-b-/+w)".into(),
+        ),
     );
     let ref_only = run30(&[]);
     c.eq(

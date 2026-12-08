@@ -351,6 +351,40 @@ fn sign(present: bool) -> &'static str {
     if present { "+" } else { "-" }
 }
 
+/// The sign of an antigen whose only copies a null allele also listed with
+/// weak antigens took ([`WEAK_NULLS`]): absent, or weak.
+const ABSENT_OR_WEAK: &str = "-/+w";
+
+/// The HGVS name of what a null site's call holds: of a row that lists
+/// several ALTs (`KEL c.1664G>A, c.1664G>T`), the names of the called ALTs
+/// only, else the row's name.
+fn called_hgvs(s: &Site) -> String {
+    let alts: Vec<&str> = s.row.alt.split(',').collect();
+    let names: Vec<&str> = s.row.hgvs.split(", ").collect();
+    if alts.len() < 2 || names.len() != alts.len() || s.alts.is_empty() {
+        return s.row.hgvs.clone();
+    }
+    let gene = names[0].split_once(' ').map_or("", |(g, _)| g);
+    let picked: Vec<String> = alts
+        .iter()
+        .zip(&names)
+        .filter(|(a, _)| s.alts.get(**a).is_some_and(|&c| c > 0))
+        .enumerate()
+        .map(|(i, (_, n))| {
+            if i == 0 && !n.starts_with(gene) {
+                format!("{gene} {n}")
+            } else {
+                (*n).to_owned()
+            }
+        })
+        .collect();
+    if picked.is_empty() {
+        s.row.hgvs.clone()
+    } else {
+        picked.join(", ")
+    }
+}
+
 fn status_part(s: &Site) -> String {
     let base = format!("{}: {}", s.row.hgvs, s.status.as_str());
     if s.note.is_empty() {
@@ -420,8 +454,14 @@ fn site_left(s: &Site, n: i64) -> Left {
 
 /// (phenotype part, genotype part) of one two-allele site, or `None`.
 /// `left` holds the antigens' copies after null copies took theirs (default:
-/// the site's own).
-fn pair_part(name: &str, s: &Site, left: Option<&Left>) -> Option<(String, String)> {
+/// the site's own). An antigen with no copy left that is in `weak` lost a
+/// copy to a null allele also listed with weak antigens: absent or weak.
+fn pair_part(
+    name: &str,
+    s: &Site,
+    left: Option<&Left>,
+    weak: &[String],
+) -> Option<(String, String)> {
     let own;
     let left = match (left, s.n) {
         (Some(l), _) => l,
@@ -436,9 +476,16 @@ fn pair_part(name: &str, s: &Site, left: Option<&Left>) -> Option<(String, Strin
     let tmpl = &pair(name)
         .expect("a two-allele site has a template")
         .template;
+    let mark = |a: &String, n: i64| {
+        if n == 0 && weak.contains(a) {
+            ABSENT_OR_WEAK
+        } else {
+            sign(n > 0)
+        }
+    };
     let pheno = tmpl
-        .replace(&format!("{{{alt}}}"), sign(na > 0))
-        .replace(&format!("{{{rf}}}"), sign(nr > 0));
+        .replace(&format!("{{{alt}}}"), mark(alt, na))
+        .replace(&format!("{{{rf}}}"), mark(rf, nr));
     let mut alleles: Vec<&str> = rep(alt, na).chain(rep(rf, nr)).collect();
     alleles.sort_unstable();
     let pad = 2 - alleles.len() as i64;
@@ -477,7 +524,7 @@ fn null_copies<'a>(nulls: &[&'a Site]) -> NullCopies<'a> {
     if !found.is_empty() {
         let list: Vec<String> = found
             .iter()
-            .map(|s| format!("{} x{}", s.row.hgvs, s.n.unwrap_or(0)))
+            .map(|s| format!("{} x{}", called_hgvs(s), s.n.unwrap_or(0)))
             .collect();
         extra.push(format!(
             "null allele{}: {}",
@@ -560,9 +607,11 @@ fn hp_prefix(system: &str) -> String {
 }
 
 /// Marks the row with the high-prevalence antigens it lacks (the table's
-/// `high_prevalence` column), which [`predict`] lists first. `weak`: a null
-/// copy may still make weak antigens, so the note says "lacks or has weak".
-fn with_lacks(mut row: Row, lacks: &[String], used: &[&Site], weak: bool) -> Row {
+/// `high_prevalence` column), which [`predict`] lists first. An antigen in
+/// `weak` lost its copies to a null allele also listed with weak antigens:
+/// the note says the person "lacks or has weak" it, and the row still comes
+/// first, as the antigen may be missing.
+fn with_lacks(mut row: Row, lacks: &[String], used: &[&Site], weak: &[String]) -> Row {
     let hp: Vec<&str> = used
         .iter()
         .map(|s| s.row.high_prevalence.as_str())
@@ -576,12 +625,18 @@ fn with_lacks(mut row: Row, lacks: &[String], used: &[&Site], weak: bool) -> Row
     }
     if !gone.is_empty() {
         let prefix = hp_prefix(&row.system);
-        let names: Vec<String> = gone.iter().map(|a| format!("{prefix}{a}")).collect();
-        row.add_note(&format!(
-            "{} {}, carried by most people (high prevalence)",
-            if weak { "lacks or has weak" } else { "lacks" },
-            names.join(", ")
-        ));
+        let (maybe, firm): (Vec<&String>, Vec<&String>) =
+            gone.iter().partition(|a| weak.contains(a));
+        for (verb, list) in [("lacks", firm), ("lacks or has weak", maybe)] {
+            if list.is_empty() {
+                continue;
+            }
+            let names: Vec<String> = list.iter().map(|a| format!("{prefix}{a}")).collect();
+            row.add_note(&format!(
+                "{verb} {}, carried by most people (high prevalence)",
+                names.join(", ")
+            ));
+        }
         row.lacks_high = gone;
     }
     row
@@ -616,6 +671,9 @@ fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
     // null_on column first (the chromosome the ISBT table finds it on), else
     // the other.
     let mut left: Vec<(&str, Left)> = Vec::new();
+    // The antigens a null copy of a WEAK_NULLS allele took: they may still
+    // be made, weakly.
+    let mut weak_taken: Vec<String> = Vec::new();
     for &name in names {
         if let Some(n) = sites[name].n {
             left.push((name, site_left(&sites[name], n)));
@@ -639,10 +697,14 @@ fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
             if let Some(c) = cnt.iter_mut().rev().find(|(a, _)| *a == pick) {
                 c.1 -= 1;
             }
+            if weak_null(x).is_some() && !weak_taken.contains(&pick) {
+                weak_taken.push(pick);
+            }
         }
     }
     // Two null copies silence both chromosomes: a pair site with no call
     // still lacks both antigens.
+    let weak = nc.copies.iter().find_map(|s| weak_null(s));
     if n >= 2 {
         for &name in names {
             if !left.iter().any(|(n, _)| *n == name) {
@@ -651,13 +713,17 @@ fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
                     name,
                     vec![(r.alt_means.clone(), 0), (r.ref_means.clone(), 0)],
                 ));
+                // Either antigen may be there, weakly, when a copy is weak.
+                if weak.is_some() {
+                    weak_taken.extend([r.alt_means.clone(), r.ref_means.clone()]);
+                }
             }
         }
     }
     let left_of = |name: &str| left.iter().find(|(n, _)| *n == name).map(|(_, l)| l);
     for &name in names {
         let s = &sites[name];
-        match pair_part(name, s, left_of(name)) {
+        match pair_part(name, s, left_of(name), &weak_taken) {
             None => {
                 let label = &pair(name).expect("a two-allele site").label;
                 parts.push(format!("{label} {NOT_DETERMINED}"));
@@ -677,7 +743,6 @@ fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
     used_all.extend(nulls.iter().copied().filter(|s| s.n.is_some()));
     // A null copy of an allele ISBT also lists with weak antigens
     // (KEL c.1664G>T: K0 or Kmod) may not silence its chromosome.
-    let weak = nc.copies.iter().find_map(|s| weak_null(s));
     let conf = if missing.is_empty() && weak.is_none() {
         null_confidence(&used_all, &nc)
     } else {
@@ -725,11 +790,14 @@ fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
     if n >= 2 {
         let antigen = &nc.found[0].row.ref_means;
         lacks.push(antigen.clone());
+        if weak.is_some() {
+            weak_taken.push(antigen.clone());
+        }
         extra.insert(
             0,
             match weak {
                 Some(&(_, _, none, low, _)) => format!(
-                    "two null copies, at least one of them an allele also listed as {low}: no {system} antigen on the red cells ({none}) or weak {system} antigens ({low})"
+                    "two null copies, at least one of them an allele also listed as {low}: no {system} antigen on the red cells ({none}) or weak {system} antigens ({low}); {ABSENT_OR_WEAK} marks an antigen that is absent or weak"
                 ),
                 None => {
                     format!("two null copies: no {system} antigen on the red cells ({antigen}-)")
@@ -755,7 +823,7 @@ fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
         conf,
         notes_of(&used_all, extra),
     );
-    with_lacks(row, &lacks, &used_all, weak.is_some())
+    with_lacks(row, &lacks, &used_all, &weak_taken)
 }
 
 /// A system read from its null rows alone (Vel, Langereis, Junior, H, secretor).
@@ -793,7 +861,7 @@ fn system_null(ns: &NullSystem, sites: &Genotyped) -> Row {
         conf,
         notes_of(&used, extra),
     );
-    with_lacks(row, &lacks, &used, false)
+    with_lacks(row, &lacks, &used, &[])
 }
 
 fn site<'a>(sites: &'a Genotyped, name: &str) -> &'a Site {
