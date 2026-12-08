@@ -12,6 +12,10 @@ use crate::{html, text};
 
 const TITLE: &str = "Variant Prioritization (slivar)";
 
+/// The caveat of compound-het candidates with no phase summary: a result
+/// written before the pairs table existed.
+const UNPHASED: &str = "Candidates only: unphased single-sample data. See docs/31-slivar.md";
+
 /// `ph.get(key, 0)` as text.
 fn count(ph: &D<'_>, key: &str) -> Result<String, Malformed> {
     ph.s_or(key, "0")
@@ -89,9 +93,7 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     if d.has("compound_het_phase") {
         w.extend(phase_text(&d)?);
     } else if d.has("compound_het_variants") {
-        w.push(
-            "  (Candidates only: unphased single-sample data. See docs/31-slivar.md)".to_owned(),
-        );
+        w.push(format!("  ({UNPHASED})"));
     }
     w.push(String::new());
     Ok(w)
@@ -162,6 +164,8 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     if d.has("compound_het_phase") {
         body.extend(phase_html(&d)?);
         caveats.push(COMPHET_NOTE);
+    } else if d.has("compound_het_variants") {
+        caveats.push(UNPHASED);
     }
     let card = html::card(
         &sec,
@@ -176,4 +180,22 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         cards: vec![card],
         files: Vec::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn candidates_with_no_phase_summary_carry_the_unphased_caveat_in_both_reports() {
+        // A summary written before step 31 wrote the pairs table.
+        let s = Summary::parse(
+            r#"{"sections": {"slivar": {"state": "ok", "data": {
+                "prioritized": 12, "compound_het_variants": 4, "compound_het_genes": 2}}}}"#,
+        )
+        .unwrap();
+        let card = &html(&s).unwrap().cards[0];
+        assert_eq!(card.caveats, [UNPHASED]);
+        assert!(text(&s).unwrap().contains(&format!("  ({UNPHASED})")));
+    }
 }

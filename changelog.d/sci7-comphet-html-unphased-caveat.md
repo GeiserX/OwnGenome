@@ -1,0 +1,1 @@
+- Reports: the HTML slivar card now carries the "candidates only: unphased" caveat when a summary has compound-het candidates but no phase summary, as the text report already did.
