@@ -94,7 +94,7 @@ check_eq "the planted 3% hit is the one marked common" \
 "${REPO}/bin/og" report render --sample "$T" --sample-dir "${GENOME_DIR}/${T}" --json "${CASE_TMP}/t.json" \
   -o "${CASE_TMP}/t.txt" -o "${CASE_TMP}/t.html"
 check "the text report prints the AF and the common mark" \
-  has "frequency: gnomAD AF 0.03; common: unlikely to be a high-penetrance finding" "$(cat "${CASE_TMP}/t.txt" 2>/dev/null)"
+  has 'frequency: gnomAD AF 0.03; common in gnomAD \(above 1%\): expected for some recessive and founder alleles; check inheritance' "$(cat "${CASE_TMP}/t.txt" 2>/dev/null)"
 check "the HTML hits table has the frequency column" has '<th>gnomAD frequency</th>' "$(cat "${CASE_TMP}/t.html" 2>/dev/null)"
 check "the summary validates against the schema" \
   "${REPO}/bin/og" dev schema "${REPO}/tests/schema/summary.schema.json" "${CASE_TMP}/t.json"

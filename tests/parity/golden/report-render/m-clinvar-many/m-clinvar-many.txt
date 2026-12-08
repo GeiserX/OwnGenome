@@ -208,7 +208,7 @@
   Known deep intronic sites (always reported): gene, variant, call
     CFTR       c.3718-2477C>T chr7:117639961 C>T  no call
   Known pathogenic deep intronic sites, reported on every run: they lie far from any exon, so most filters miss them. 'ref' with a GQ is a reference call, 'ref (low confidence)' one below the call floor; 'no call' says nothing either way.
-  Check every P/LP hit's population frequency, a heterozygous hit in a dominant gene as well as a homozygous one: a hit above 1% in gnomAD is unlikely to be a high-penetrance finding, and a hit whose frequency is unknown has not been checked.
+  Check every P/LP hit's population frequency, a heterozygous hit in a dominant gene as well as a homozygous one: a hit above 1% in gnomAD can be a recessive or founder allele, a low-penetrance allele or a misclassified record, so read it with the prevalence, penetrance and inheritance of the condition; a hit whose frequency is unknown has not been checked.
 
 ## Clinical Variant Filter
 ---

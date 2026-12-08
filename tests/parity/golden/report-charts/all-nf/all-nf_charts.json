@@ -9,7 +9,7 @@
    "kind": "bars",
    "title": "ClinVar hits by review stars",
    "caveat_key": "CLINVAR_FREQ_NOTE",
-   "caveat": "Check every P/LP hit's population frequency, a heterozygous hit in a dominant gene as well as a homozygous one: a hit above 1% in gnomAD is unlikely to be a high-penetrance finding, and a hit whose frequency is unknown has not been checked.",
+   "caveat": "Check every P/LP hit's population frequency, a heterozygous hit in a dominant gene as well as a homozygous one: a hit above 1% in gnomAD can be a recessive or founder allele, a low-penetrance allele or a misclassified record, so read it with the prevalence, penetrance and inheritance of the condition; a hit whose frequency is unknown has not been checked.",
    "axis": {
     "unit": "hits"
    },
@@ -156,7 +156,7 @@
      "locus": "chr7:117559590",
      "detail": "Pathogenic, 4 stars, het, low-confidence call",
      "kind": "hit",
-     "caveat": "Check every P/LP hit's population frequency, a heterozygous hit in a dominant gene as well as a homozygous one: a hit above 1% in gnomAD is unlikely to be a high-penetrance finding, and a hit whose frequency is unknown has not been checked."
+     "caveat": "Check every P/LP hit's population frequency, a heterozygous hit in a dominant gene as well as a homozygous one: a hit above 1% in gnomAD can be a recessive or founder allele, a low-penetrance allele or a misclassified record, so read it with the prevalence, penetrance and inheritance of the condition; a hit whose frequency is unknown has not been checked."
     },
     {
      "id": "hit-1",
@@ -172,7 +172,7 @@
      "locus": "chr17:43057100",
      "detail": "Pathogenic, 3 stars, het",
      "kind": "hit",
-     "caveat": "Check every P/LP hit's population frequency, a heterozygous hit in a dominant gene as well as a homozygous one: a hit above 1% in gnomAD is unlikely to be a high-penetrance finding, and a hit whose frequency is unknown has not been checked."
+     "caveat": "Check every P/LP hit's population frequency, a heterozygous hit in a dominant gene as well as a homozygous one: a hit above 1% in gnomAD can be a recessive or founder allele, a low-penetrance allele or a misclassified record, so read it with the prevalence, penetrance and inheritance of the condition; a hit whose frequency is unknown has not been checked."
     },
     {
      "id": "hit-2",
@@ -188,7 +188,7 @@
      "locus": "chr6:26092913",
      "detail": "Pathogenic, 3 stars, het",
      "kind": "hit",
-     "caveat": "Check every P/LP hit's population frequency, a heterozygous hit in a dominant gene as well as a homozygous one: a hit above 1% in gnomAD is unlikely to be a high-penetrance finding, and a hit whose frequency is unknown has not been checked."
+     "caveat": "Check every P/LP hit's population frequency, a heterozygous hit in a dominant gene as well as a homozygous one: a hit above 1% in gnomAD can be a recessive or founder allele, a low-penetrance allele or a misclassified record, so read it with the prevalence, penetrance and inheritance of the condition; a hit whose frequency is unknown has not been checked."
     },
     {
      "id": "hit-3",
@@ -204,7 +204,7 @@
      "locus": "chr1:45331556",
      "detail": "Pathogenic, 2 stars, het",
      "kind": "hit",
-     "caveat": "Check every P/LP hit's population frequency, a heterozygous hit in a dominant gene as well as a homozygous one: a hit above 1% in gnomAD is unlikely to be a high-penetrance finding, and a hit whose frequency is unknown has not been checked."
+     "caveat": "Check every P/LP hit's population frequency, a heterozygous hit in a dominant gene as well as a homozygous one: a hit above 1% in gnomAD can be a recessive or founder allele, a low-penetrance allele or a misclassified record, so read it with the prevalence, penetrance and inheritance of the condition; a hit whose frequency is unknown has not been checked."
     },
     {
      "id": "hit-4",
@@ -220,7 +220,7 @@
      "locus": "chr16:176700",
      "detail": "Pathogenic, 2 stars, het",
      "kind": "hit",
-     "caveat": "Check every P/LP hit's population frequency, a heterozygous hit in a dominant gene as well as a homozygous one: a hit above 1% in gnomAD is unlikely to be a high-penetrance finding, and a hit whose frequency is unknown has not been checked."
+     "caveat": "Check every P/LP hit's population frequency, a heterozygous hit in a dominant gene as well as a homozygous one: a hit above 1% in gnomAD can be a recessive or founder allele, a low-penetrance allele or a misclassified record, so read it with the prevalence, penetrance and inheritance of the condition; a hit whose frequency is unknown has not been checked."
     },
     {
      "id": "hit-5",
@@ -236,7 +236,7 @@
      "locus": "chr5:70951946",
      "detail": "Pathogenic, 2 stars, hom",
      "kind": "hit",
-     "caveat": "Check every P/LP hit's population frequency, a heterozygous hit in a dominant gene as well as a homozygous one: a hit above 1% in gnomAD is unlikely to be a high-penetrance finding, and a hit whose frequency is unknown has not been checked."
+     "caveat": "Check every P/LP hit's population frequency, a heterozygous hit in a dominant gene as well as a homozygous one: a hit above 1% in gnomAD can be a recessive or founder allele, a low-penetrance allele or a misclassified record, so read it with the prevalence, penetrance and inheritance of the condition; a hit whose frequency is unknown has not been checked."
     },
     {
      "id": "hit-6",
@@ -252,7 +252,7 @@
      "locus": "chr13:20189473",
      "detail": "Likely pathogenic, 1 star, one copy, other copy not called ref (1/.), low-confidence call",
      "kind": "hit",
-     "caveat": "Check every P/LP hit's population frequency, a heterozygous hit in a dominant gene as well as a homozygous one: a hit above 1% in gnomAD is unlikely to be a high-penetrance finding, and a hit whose frequency is unknown has not been checked."
+     "caveat": "Check every P/LP hit's population frequency, a heterozygous hit in a dominant gene as well as a homozygous one: a hit above 1% in gnomAD can be a recessive or founder allele, a low-penetrance allele or a misclassified record, so read it with the prevalence, penetrance and inheritance of the condition; a hit whose frequency is unknown has not been checked."
     },
     {
      "id": "hit-7",
@@ -268,7 +268,7 @@
      "locus": "chr3:15645186",
      "detail": "Pathogenic/Likely pathogenic, 1 star, het, low-confidence call",
      "kind": "hit",
-     "caveat": "Check every P/LP hit's population frequency, a heterozygous hit in a dominant gene as well as a homozygous one: a hit above 1% in gnomAD is unlikely to be a high-penetrance finding, and a hit whose frequency is unknown has not been checked."
+     "caveat": "Check every P/LP hit's population frequency, a heterozygous hit in a dominant gene as well as a homozygous one: a hit above 1% in gnomAD can be a recessive or founder allele, a low-penetrance allele or a misclassified record, so read it with the prevalence, penetrance and inheritance of the condition; a hit whose frequency is unknown has not been checked."
     },
     {
      "id": "hit-8",
@@ -284,7 +284,7 @@
      "locus": "chr2:100",
      "detail": "., 0 stars, het, low-confidence call",
      "kind": "hit",
-     "caveat": "Check every P/LP hit's population frequency, a heterozygous hit in a dominant gene as well as a homozygous one: a hit above 1% in gnomAD is unlikely to be a high-penetrance finding, and a hit whose frequency is unknown has not been checked."
+     "caveat": "Check every P/LP hit's population frequency, a heterozygous hit in a dominant gene as well as a homozygous one: a hit above 1% in gnomAD can be a recessive or founder allele, a low-penetrance allele or a misclassified record, so read it with the prevalence, penetrance and inheritance of the condition; a hit whose frequency is unknown has not been checked."
     },
     {
      "id": "hit-9",
@@ -300,7 +300,7 @@
      "locus": "chrX:101398000",
      "detail": "Pathogenic, 0 stars, 1, low-confidence call",
      "kind": "hit",
-     "caveat": "Check every P/LP hit's population frequency, a heterozygous hit in a dominant gene as well as a homozygous one: a hit above 1% in gnomAD is unlikely to be a high-penetrance finding, and a hit whose frequency is unknown has not been checked."
+     "caveat": "Check every P/LP hit's population frequency, a heterozygous hit in a dominant gene as well as a homozygous one: a hit above 1% in gnomAD can be a recessive or founder allele, a low-penetrance allele or a misclassified record, so read it with the prevalence, penetrance and inheritance of the condition; a hit whose frequency is unknown has not been checked."
     }
    ],
    "not_drawn": [],

@@ -76,18 +76,18 @@ VEP annotates every variant with:
 
 The single most useful annotation VEP adds is the **gnomAD allele frequency** — how common a variant is in the general population. Step 13 runs VEP with `--everything`, which turns on both `--af_gnomade` and `--af_gnomadg`, so each variant gets two frequencies: `gnomADe_AF` from gnomAD's exomes and `gnomADg_AF` from its genomes. A non-coding variant outside exome capture regions has no exome frequency but can still have a genome frequency, so check both before calling a variant absent from gnomAD. The recipes below do that.
 
-**Key principle:** A variant that is common in healthy people is almost certainly benign, regardless of what any prediction tool says.
+**Key principle:** A variant more common in healthy people than its condition allows is unlikely to cause it, whatever any prediction tool says. How common is too common depends on the condition's prevalence, penetrance and inheritance ([Whiffin et al. 2017](https://www.nature.com/articles/gim201726)), so the bands below are a rough guide, not a verdict.
 
 | gnomAD AF | Interpretation | Action |
 |---|---|---|
-| > 5% (0.05) | Common polymorphism | Benign. Ignore. |
-| 1-5% | Low-frequency variant | Almost certainly benign |
+| > 5% (0.05) | Common polymorphism | Usually benign; a few recessive or low-penetrance P/LP alleles are this common in some populations |
+| 1-5% | Low-frequency variant | Often benign; recessive and founder alleles can reach this frequency, so read it with the condition's inheritance |
 | 0.1-1% | Uncommon | Probably benign, but check ClinVar |
 | 0.01-0.1% | Rare | Worth investigating if in a disease gene |
 | < 0.01% | Very rare | Potentially significant. Check ClinVar + literature |
 | Absent | Novel or ultra-rare | Could be significant OR a sequencing artifact. Verify with a second method |
 
-**If a variant is "pathogenic" in ClinVar but has gnomAD AF > 1%:** The ClinVar entry may be outdated or wrong. Truly pathogenic variants for severe diseases are almost always rare (< 0.1%) because natural selection removes them from the population.
+**If a variant is "pathogenic" in ClinVar but has gnomAD AF > 1%:** The ClinVar entry may be outdated or wrong, the allele may have low penetrance, or it may be a recessive or founder allele that is common in some populations, where carrying one copy is expected. Read it with the condition's inheritance and check the ClinVar entry; frequency alone does not clear a homozygous hit, or a heterozygous hit in a dominant gene.
 
 ### Filtering Strategy
 

@@ -8,8 +8,10 @@
 use crate::model::{Malformed, Section, State, py};
 
 pub const CLINVAR_FREQ_NOTE: &str = "Check every P/LP hit's population frequency, a heterozygous hit in a dominant gene as \
-    well as a homozygous one: a hit above 1% in gnomAD is unlikely to be a high-penetrance \
-    finding, and a hit whose frequency is unknown has not been checked.";
+    well as a homozygous one: a hit above 1% in gnomAD can be a recessive or founder allele, \
+    a low-penetrance allele or a misclassified record, so read it with the prevalence, \
+    penetrance and inheritance of the condition; a hit whose frequency is unknown has not \
+    been checked.";
 pub const CALLABILITY_NOTE: &str = "A gene listed as not read could not be read reliably: too few of its reads were placed \
     on it with confidence, so a 'no finding' in it says nothing. A gene with a caller of \
     its own is left to that caller's section.";

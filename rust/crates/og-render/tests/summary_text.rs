@@ -887,8 +887,19 @@ fn clinvar_reports_show_call_quality_and_allele_frequency() {
         for report in [txt, html] {
             has(
                 report,
-                &["a heterozygous hit in a dominant gene as well as a homozygous one"],
+                &[
+                    "a heterozygous hit in a dominant gene as well as a homozygous one",
+                    "so read it with the prevalence, penetrance and inheritance",
+                ],
             );
+            // Red first (review): no penetrance verdict from frequency alone
+            // anywhere in the report, beside the per-hit mark.
+            for old in [
+                "unlikely to be a high-penetrance",
+                "high-penetrance finding",
+            ] {
+                assert!(!report.contains(old), "{old}");
+            }
         }
     });
     fs::remove_dir_all(d.path("vep")).unwrap();
