@@ -370,7 +370,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             if string(a, "clinvar").starts_with("not annotated") {
                 out.fact(
                     "ClinVar pathogenic or likely pathogenic",
-                    "not assessed (no ClinVar file)".to_owned(),
+                    "not assessed (no ClinVar file)",
                 );
             } else if let Some(n) = get(a, "clinvar_plp") {
                 out.fact("ClinVar pathogenic or likely pathogenic", cell(n));
