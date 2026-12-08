@@ -274,8 +274,9 @@ fn case11_withheld_hla_names_a_reported_risk_allele() {
     };
     let pointer = "T1K reported HLA-B*57:01, which CPIC links to a reaction to abacavir. \
                    The HLA-B result is withheld for the reason above. \
-                   Confirm with clinical HLA typing before taking these drugs. \
-                   See the HLA Typing section of the report.";
+                   Before starting any of these drugs, discuss clinical HLA typing with the prescriber. \
+                   Do not stop a drug you already take without medical advice. \
+                   See the HLA Typing section of the main genome report.";
     let risk = cpic(
         "11risk",
         DOCS,

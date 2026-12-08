@@ -456,7 +456,7 @@ fn withheld_hla_risk_lines(gene: &str, evidence: &str) -> Vec<String> {
                     .is_some_and(|tail| tail.starts_with(':'));
             if allele.starts_with(gene) && allele[gene.len()..].starts_with('*') && matches {
                 lines.push(format!(
-                    "           T1K reported {allele}, which CPIC links to a reaction to {drugs}. The {gene} result is withheld for the reason above. Confirm with clinical HLA typing before taking these drugs. See the HLA Typing section of the report."
+                    "           T1K reported {allele}, which CPIC links to a reaction to {drugs}. The {gene} result is withheld for the reason above. Before starting any of these drugs, discuss clinical HLA typing with the prescriber. Do not stop a drug you already take without medical advice. See the HLA Typing section of the main genome report."
                 ));
             }
         }
