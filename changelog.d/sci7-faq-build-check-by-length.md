@@ -1,0 +1,1 @@
+- The FAQ check of a BAM's genome build now finds chromosome 1 under any of its names (`chr1`, `1`, `NC_000001`) and decides by its length only. It no longer says that empty output means GRCh37: a GRCh38 BAM with Ensembl names, or a BAM without chromosome 1, also printed nothing.

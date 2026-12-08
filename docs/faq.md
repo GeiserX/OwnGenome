@@ -13,10 +13,10 @@
 | "No such image" on `docker pull` | Image name/tag changed | Check the exact image name in the step's documentation. Biocontainer tags change frequently. |
 | Very slow on macOS | Rosetta 2 emulation overhead | Expected. Consider running on a Linux machine or cloud instance for heavy steps. |
 
-To check the genome build of a BAM, print the chr1 line of its header. GRCh38 has `LN:248956422`, hg19 has `LN:249250621`, and GRCh37 names the contig `1`, so the command prints nothing:
+To check the genome build of a BAM, print the chromosome 1 line of its header and read its length, not its name. The reference picks the name: `chr1`, `1` or an accession such as `NC_000001.11`, on either build. `LN:248956422` is GRCh38, and `LN:249250621` is GRCh37 (hg19). Another length, or no line at all (a partial BAM can lack chromosome 1), leaves the build undetermined by this check; see [troubleshooting](troubleshooting.md#wrong-genome-build-hg19-vs-hg38):
 
 ```bash
-samtools view -H your.bam | grep -w SN:chr1
+samtools view -H your.bam | grep -E 'SN:(chr1|1|NC_000001\.[0-9]+)([[:space:]]|$)'
 ```
 
 For detailed solutions, see:
