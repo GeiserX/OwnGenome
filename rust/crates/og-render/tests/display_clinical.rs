@@ -192,6 +192,41 @@ fn a_high_impact_row_shows_its_mechanism_note_and_an_unverified_call() {
     );
 }
 
+/// ClinVar VCV000052919 (BRCA2 p.Glu3309Ter) is a stop-gain an expert panel
+/// classed as a VUS; the screen holds only P/LP records, so the card says
+/// a HIGH-impact row was not checked against ClinVar's other classes.
+#[test]
+fn a_high_impact_row_says_clinvar_other_classes_were_not_checked() {
+    let high = r#"[{"gene": "BRCA2", "variant": "chr13:32398438 G>T", "genotype": "het",
+        "consequence": "stop_gained", "transcript": "MANE", "frequency": "rare", "weak_call": false,
+        "gq": 99, "dp": 30, "ad": "15,15", "rule": "All P and LP", "rule_note": null,
+        "severity": null}]"#;
+    let s = summary(&section(
+        "clinical",
+        "Clinical Variant Filter",
+        "23",
+        "ok",
+        &format!(
+            r#"{{"variants": 1, "acmg_sf": {{"version": "ACMG SF v3.3", "genes_on_list": 84,
+                "clinvar_hits": [], "high_impact": {high}, "high_impact_checked": true,
+                "high_impact_rare": 1, "high_impact_weak": 0, "high_impact_frequency_unknown": 0,
+                "structural": [], "structural_checked": false,
+                "not_reported": [], "two_hit_note": null}}}}"#
+        ),
+    ));
+    let (t, h) = reports(&s);
+    for page in [&t, &h] {
+        assert!(
+            page.contains("VEP prediction for review: stop_gained"),
+            "{page}"
+        );
+        assert!(
+            page.contains("is not shown. Look the allele up in ClinVar before acting on it."),
+            "{page}"
+        );
+    }
+}
+
 #[test]
 fn a_ttn_finding_shows_its_rule_condition() {
     let s = clinical(
