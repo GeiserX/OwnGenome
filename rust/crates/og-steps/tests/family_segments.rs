@@ -252,8 +252,15 @@ fn a_child_of_unknown_sex_has_no_chr_x_mapped() {
         .map(|l| {
             let mut f: Vec<String> = l.split('\t').map(str::to_owned).collect();
             if f[0] == "chrX" {
+                // GT is the cell's first field; any FORMAT fields after it stay.
                 let kid = f.last_mut().unwrap();
-                *kid = format!("{kid}/{kid}");
+                let (g, rest) = kid.split_once(':').unwrap_or((kid.as_str(), ""));
+                let rest = if rest.is_empty() {
+                    String::new()
+                } else {
+                    format!(":{rest}")
+                };
+                *kid = format!("{g}/{g}{rest}");
             }
             f.join("\t") + "\n"
         })
