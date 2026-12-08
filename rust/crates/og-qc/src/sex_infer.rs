@@ -445,10 +445,13 @@ pub const CN_TOLERANCE: f64 = 0.3;
 /// median lies within 0.85 to 1.15 (`bins.in`) and outside it
 /// (`bins.out`). More bins out than in means the coverage is not even
 /// across the genome, and its chrX and chrY copy numbers are not read.
-/// OwnGenome's threshold. Whole genomes of about 30x on GRCh38, run
-/// through goleft 0.2.6, give about 0.1. A low-coverage genome adds
-/// little to that: at 5x a 16 kb bin still holds about 500 reads, a
-/// Poisson spread of 4%, inside the 15% band.
+/// OwnGenome's threshold, a conservative one that fails closed: whole
+/// genomes of about 30x on GRCh38, run through goleft 0.2.6, give about
+/// 0.1. goleft sizes a bin from the BAM index's byte offsets, which move
+/// in whole BGZF blocks, not from reads: at 5x a 16 kb bin spans only two
+/// or three blocks, so a bin can read about 30% off from that alone. A
+/// very noisy or low-coverage BAM can then pass 1.0, and its sex reads as
+/// unknown, which is safe: DeepVariant calls it diploid.
 pub const MAX_BINS_OUT_PER_IN: f64 = 1.0;
 /// A whole genome has at least this many autosome bins at or above 0.15 of
 /// its median depth (`bins.in + bins.out - bins.lo`). goleft counts a
