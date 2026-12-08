@@ -1385,4 +1385,30 @@ mod tests {
             "genotype: no usable call (depth not verified at this base: the block has no MIN_DP or GQ; VCF GT 0/0)"
         );
     }
+
+    #[test]
+    fn a_vcf45_len_block_covers_every_base_it_counts() {
+        let rec = |l: &str| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap();
+        let g = Region {
+            csq: Csq::default(),
+            records: vec![rec(
+                "chr7\t100\t.\tA\t<*>\t0\t.\t.\tGT:LEN:GQ:DP\t0/0:101:50:25",
+            )],
+        };
+        let site = |pos| site_genotype(&g, "7", pos, "A", None).unwrap();
+        assert!(
+            site(100)[0].contains("A/A (homozygous reference"),
+            "{:?}",
+            site(100)
+        );
+        assert_eq!(
+            site(200)[0],
+            "genotype: A/A (homozygous reference, inside the reference block chr7:100-200)"
+        );
+        assert_eq!(
+            site(201)[0],
+            "genotype: no call (no gVCF record covers this position)"
+        );
+        assert_eq!(covered(&g, "7", 100, 300).unwrap(), 101);
+    }
 }
