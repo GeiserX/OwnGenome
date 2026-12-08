@@ -307,7 +307,7 @@
       {
        "allele": "B*57:01",
        "kind": "drug",
-       "association": "abacavir hypersensitivity; flucloxacillin liver injury",
+       "association": "abacavir hypersensitivity; flucloxacillin liver injury (rare even in carriers; routine testing before flucloxacillin is not recommended)",
        "pmids": "18256392,19483685",
        "citation": "Mallal 2008, N Engl J Med; Daly 2009, Nat Genet",
        "state": "not_determined",

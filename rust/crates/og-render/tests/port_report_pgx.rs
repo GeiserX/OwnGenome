@@ -478,7 +478,7 @@ fn both_reports_show_the_hla_rows_the_derived_lines_and_the_note() {
     let want = [
         "Coeliac DQ: DQ2.5 present, phase unknown (HLA-DRB1 not typed); DQ2.2 absent; DQ8 absent",
         "DQB1*02 copies: 1",
-        "B*57:01 present: abacavir hypersensitivity; flucloxacillin liver injury",
+        "B*57:01 present: abacavir hypersensitivity; flucloxacillin liver injury (rare even in carriers; routine testing before flucloxacillin is not recommended)",
         "C*06:02 not determined (HLA-C not typed)",
     ];
     for w in want {
