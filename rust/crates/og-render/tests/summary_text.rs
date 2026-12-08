@@ -915,7 +915,10 @@ fn mito_reports_show_polyc_and_annotation_status() {
                 "MITO_VARIANTS",
             ],
         );
-        assert!(!txt.contains("Length heteroplasmy in the D-loop poly-C tracts (m."), "{txt}");
+        assert!(
+            !txt.contains("Length heteroplasmy in the D-loop poly-C tracts (m."),
+            "{txt}"
+        );
         has(
             html,
             &[
