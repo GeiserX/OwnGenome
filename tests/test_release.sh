@@ -508,18 +508,52 @@ mkdir -p "$scope_dir/scripts/ci" "$scope_dir/modules" "$scope_dir/docs"
 cp "$REPO/scripts/ci/"{e2e-scope,push-paths}.sh "$scope_dir/scripts/ci/"
 step "$REPO/.github/workflows/e2e.yml" e2e-scope 'Pick the cases' > "$T/e2e-scope.sh"
 step "$REPO/.github/workflows/docs.yml" scope 'Check the docs paths on pushes' > "$T/docs-scope.sh"
+# The E2E step reads the newest earlier passing main push from the GitHub API.
+# A fake gh on PATH answers from a listing file through the step's own --jq
+# filter, so the cases never depend on the live API. FAKE_GH_LIST=fail makes
+# the listing fail, which must fall back to running every case.
+mkdir -p "$T/fake-gh"
+cat > "$T/fake-gh/gh" <<'FAKE'
+#!/usr/bin/env bash
+set -euo pipefail
+[ "${FAKE_GH_LIST:-}" != fail ] || { echo 'HTTP 502: listing failed' >&2; exit 1; }
+[ "${1:-}" = api ] || { echo "fake gh: unexpected call: $*" >&2; exit 2; }
+case "$2" in
+  repos/*/actions/workflows/e2e.yml/runs\?*branch=main*event=push*) ;;
+  *) echo "fake gh: unexpected path: $2" >&2; exit 2 ;;
+esac
+[ "${3:-}" = --jq ] || { echo 'fake gh: no --jq' >&2; exit 2; }
+jq -r "$4" "$FAKE_GH_LIST"
+FAKE
+chmod +x "$T/fake-gh/gh"
+# The step itself, with the fake gh first on its PATH.
+# shellcheck disable=SC2016 # $PATH expands when the step runs, not here.
+{ printf 'export PATH=%q:"$PATH"\n' "$T/fake-gh"; cat "$T/e2e-scope.sh"; } > "$T/e2e-scope-fake-gh.sh"
+# runs_listing GREEN_SHA: the API page for run 1000, with a passing earlier run
+# on GREEN_SHA (empty: no passing earlier run), a newer failed run and a newer
+# passing one, which must both be ignored.
+runs_listing() {
+  jq -n --arg green "$1" '{workflow_runs: ([
+    {id: 900, conclusion: "success", head_sha: "1111111111111111111111111111111111111111"},
+    {id: 950, conclusion: "failure", head_sha: "2222222222222222222222222222222222222222"},
+    {id: 1200, conclusion: "success", head_sha: "3333333333333333333333333333333333333333"}]
+    + (if $green == "" then [] else [{id: 990, conclusion: "success", head_sha: $green}] end))}' \
+    > "$T/runs.json"
+}
 scopecase() {
-  local before=$1 want_e2e=$2 want_docs=$3
+  local before=$1 want_e2e=$2 want_docs=$3 listing=${5:-$T/runs.json}
   : > "$T/e2e-scope.out"
   : > "$T/docs-scope.out"
+  : > "$T/e2e-scope.log"
   if (cd "$scope_dir" &&
-      EVENT=push BEFORE="$before" GITHUB_OUTPUT="$T/e2e-scope.out" bash -e "$T/e2e-scope.sh" &&
+      FAKE_GH_LIST="$listing" EVENT=push GITHUB_REPOSITORY=o/r GITHUB_RUN_ID=1000 \
+        GITHUB_STEP_SUMMARY=/dev/null GITHUB_OUTPUT="$T/e2e-scope.out" bash -e "$T/e2e-scope-fake-gh.sh" > "$T/e2e-scope.log" 2>&1 &&
       GITHUB_EVENT_NAME=push BEFORE="$before" GITHUB_OUTPUT="$T/docs-scope.out" bash -e "$T/docs-scope.sh") &&
       grep -qx "run=$want_e2e" "$T/e2e-scope.out" &&
       grep -qx "run=$want_docs" "$T/docs-scope.out"; then
     ok "main-push scope classifies $4"
   else
-    bad "wrong main-push scope for $4: $(cat "$T/"{e2e,docs}-scope.out)"
+    bad "wrong main-push scope for $4: $(cat "$T/"{e2e,docs}-scope.out "$T/e2e-scope.log")"
   fi
 }
 scope_git() { g -C "$scope_dir" "$@"; }
@@ -529,12 +563,31 @@ scope_git add modules && scope_git commit -qm 'Add a pipeline input'
 before=$(scope_git rev-parse HEAD)
 printf 'docs\n' > "$scope_dir/docs/testing.md"
 scope_git add docs && scope_git commit -qm 'Change docs only'
-scopecase "$before" false true "a documentation-only change"
+runs_listing "$before"
+scopecase "$before" false true "a documentation-only change since the last passing run"
+if grep -qx "base=$before" "$T/e2e-scope.out"; then
+  ok "main-push scope diffs from the newest earlier passing run"
+else
+  bad "main-push scope picked the wrong base: $(cat "$T/e2e-scope.out")"
+fi
 before=$(scope_git rev-parse HEAD)
 scope_git mv modules/input.nf README.md
 scope_git commit -qm 'Move a pipeline input out of scope'
+runs_listing "$before"
 scopecase "$before" true false "a pipeline file moved to an out-of-scope path"
-scopecase 0000000000000000000000000000000000000000 true true "a push with no available base"
+runs_listing ""
+scopecase 0000000000000000000000000000000000000000 true true "a push with no earlier passing run"
+# Fail-safe on purpose: a listing that fails runs every case and says so,
+# even for a documentation-only change.
+before=$(scope_git rev-parse HEAD)
+printf 'more docs\n' >> "$scope_dir/docs/testing.md"
+scope_git add docs && scope_git commit -qm 'Change docs only again'
+scopecase "$before" true true "a documentation-only change when the run listing fails" fail
+if grep -qF '::warning::Could not list earlier main push runs: every case runs.' "$T/e2e-scope.log"; then
+  ok "a failed run listing warns that every case runs"
+else
+  bad "a failed run listing gave no warning: $(cat "$T/e2e-scope.log")"
+fi
 
 step "$REPO/.github/workflows/docs.yml" build 'Verify the scoped build result' > "$T/docs-aggregate.sh"
 if SCOPE=success RUN=false BUILD=skipped bash -e "$T/docs-aggregate.sh" &&
