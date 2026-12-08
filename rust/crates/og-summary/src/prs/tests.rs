@@ -1049,6 +1049,12 @@ fn comment_only_scoring_file_does_not_report_negative_total() {
 /// The panel run of [`with_target`] where PGS000001's list names two loci
 /// it cannot do without, at 1:2 and 1:3 of the target.
 fn with_required(d: &Dir, gts: Option<&[&str]>, log: Option<&str>) -> (String, Vec<Vec<String>>) {
+    let t = gts.map(|g| target(d, "target.vcf.gz", g));
+    with_required_at(d, t, log)
+}
+
+/// [`with_required`] with the target VCF already written (`t`, its path).
+fn with_required_at(d: &Dir, t: Option<String>, log: Option<&str>) -> (String, Vec<Vec<String>>) {
     let pgs = two_scores(d);
     d.put(
         "pgs/score_required.tsv",
@@ -1059,12 +1065,11 @@ fn with_required(d: &Dir, gts: Option<&[&str]>, log: Option<&str>) -> (String, V
         d.put_gz(
             "adj/sample/match/sample_log.csv.gz",
             &format!(
-                "row_nr,accession,chr_name,chr_position,effect_allele,other_allele,match_status,dataset\n{log}"
+                "row_nr,accession,chr_name,chr_position,effect_allele,other_allele,REF,ALT,match_status,dataset\n{log}"
             ),
         );
     }
     let res = d.path("adj");
-    let t = gts.map(|g| target(d, "target.vcf.gz", g));
     let mut a = vec!["--results", &res, "--scores", &pgs, "--panel", "p"];
     if let Some(t) = &t {
         a.extend(["--target", t.as_str()]);
@@ -1076,7 +1081,7 @@ fn with_required(d: &Dir, gts: Option<&[&str]>, log: Option<&str>) -> (String, V
 
 /// A match log in which pgsc_calc matched both required loci of PGS000001.
 const BOTH_MATCHED: &str =
-    "0,PGS000001,1,2,A,G,matched,sample\n1,PGS000001,1,3,A,G,matched,sample\n";
+    "0,PGS000001,1,2,A,G,A,G,matched,sample\n1,PGS000001,1,3,A,G,A,G,matched,sample\n";
 
 #[test]
 fn a_score_missing_a_required_locus_loses_its_percentile_and_effect() {
@@ -1138,13 +1143,16 @@ fn called_required_loci_without_a_usable_match_log_withhold_the_percentile() {
 fn a_required_locus_the_match_log_left_out_withholds_the_percentile() {
     // Called in the target, but pgsc_calc did not match rsA.
     let d = Dir::new("prs-required-log");
-    let log = "0,PGS000001,1,2,A,G,excluded,sample\n1,PGS000001,1,3,A,G,matched,sample\n";
+    let log = "0,PGS000001,1,2,A,G,,,excluded,sample\n1,PGS000001,1,3,A,G,A,G,matched,sample\n";
     let (_, rows) = with_required(&d, Some(&["0/0", "0/1", "1/1", "0/0", "0/0"]), Some(log));
     assert_eq!(cell(&rows, 1, "Percentile"), "NA");
     assert!(cell(&rows, 1, NOTE_COLUMN).contains(" rsA;"), "{rows:?}");
     // Both matched: the percentile stays.
-    let log = "0,PGS000001,1,2,A,G,matched,sample\n1,PGS000001,1,3,A,G,matched,sample\n";
-    let (_, rows) = with_required(&d, Some(&["0/0", "0/1", "1/1", "0/0", "0/0"]), Some(log));
+    let (_, rows) = with_required(
+        &d,
+        Some(&["0/0", "0/1", "1/1", "0/0", "0/0"]),
+        Some(BOTH_MATCHED),
+    );
     assert_eq!(cell(&rows, 1, "Percentile"), "94.4");
 }
 
@@ -1159,4 +1167,144 @@ fn required_loci_with_nothing_to_check_them_against_withhold_the_percentile() {
         cell(&rows, 1, NOTE_COLUMN).starts_with(&format!("{WITHHELD_LOCI} rsA, rsB;")),
         "{rows:?}"
     );
+}
+
+#[test]
+fn a_complete_match_log_without_the_target_withholds_the_percentile() {
+    // pgsc_calc matched both records, but without --target nothing shows the
+    // sample has a called genotype there: a matched record can still have a
+    // missing genotype.
+    let d = Dir::new("prs-required-no-target");
+    let (_, rows) = with_required(&d, None, Some(BOTH_MATCHED));
+    assert_eq!(cell(&rows, 1, "Percentile"), "NA");
+    assert_eq!(cell(&rows, 1, "Effect"), "");
+    assert!(
+        cell(&rows, 1, NOTE_COLUMN).starts_with(&format!("{WITHHELD_LOCI} rsA, rsB;")),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn a_called_record_with_another_alt_does_not_stand_for_the_matched_one() {
+    // At 1:3 pgsc_calc matched the A>G record, whose genotype is missing; the
+    // called record there is A>T. The match joins its own record by REF and
+    // ALT, so rsB has no called genotype.
+    let d = Dir::new("prs-required-other-alt");
+    let body = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+                1\t1\t.\tA\tG\t.\tPASS\t.\tGT\t0/0\n\
+                1\t2\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\n\
+                1\t3\t.\tA\tG\t.\tPASS\t.\tGT\t./.\n\
+                1\t3\t.\tA\tT\t.\tPASS\t.\tGT\t0/1\n\
+                1\t4\t.\tA\tG\t.\tPASS\t.\tGT\t0/0\n";
+    let t = d.put_gz("target.vcf.gz", body);
+    let (_, rows) = with_required_at(&d, Some(t), Some(BOTH_MATCHED));
+    assert_eq!(cell(&rows, 1, "Percentile"), "NA");
+    assert!(cell(&rows, 1, NOTE_COLUMN).contains(" rsB;"), "{rows:?}");
+    // The matched record called: the percentile stays.
+    let d = Dir::new("prs-required-same-alt");
+    let t = d.put_gz("target.vcf.gz", &body.replace("./.", "1/1"));
+    let (_, rows) = with_required_at(&d, Some(t), Some(BOTH_MATCHED));
+    assert_eq!(cell(&rows, 1, "Percentile"), "94.4");
+}
+
+#[test]
+fn an_unreadable_match_log_withholds_only_the_percentile_that_needs_it() {
+    // A broken gzip log: the table is still written, PGS000001 loses its
+    // percentile with the reason, and the other rows stay.
+    let d = Dir::new("prs-required-unreadable-log");
+    d.put("adj/sample/match/sample_log.csv.gz", "");
+    std::fs::write(
+        d.path("adj/sample/match/sample_log.csv.gz"),
+        [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3, 0xff, 0xff, 0xff, 0xff],
+    )
+    .unwrap();
+    let (_, rows) = with_required(&d, Some(&["0/0", "0/1", "1/1", "0/0", "0/0"]), None);
+    assert_eq!(cell(&rows, 1, "Percentile"), "NA");
+    assert!(
+        cell(&rows, 1, NOTE_COLUMN).contains("(pgsc_calc's match log could not be read)"),
+        "{rows:?}"
+    );
+    assert_eq!(rows.len(), 3, "{rows:?}");
+}
+
+/// A scores folder og prs format wrote before it wrote score_required.tsv:
+/// PGS000334 keeps its APOE guard from the built-in list; a folder whose
+/// score_required.tsv names other scores only does not get it.
+#[test]
+fn a_scores_folder_without_the_required_list_keeps_the_apoe_guard() {
+    let run_334 = |d: &Dir, sidecar: bool| {
+        formatted(
+            d,
+            "pgs",
+            "PGS000334",
+            "Late-onset Alzheimer's disease",
+            4,
+            "0\t",
+            "",
+            "",
+        );
+        if sidecar {
+            d.put(
+                "pgs/score_required.tsv",
+                "pgs_id\tlocus\tchrom\tpos\nPGS000001\trsA\t1\t2\n",
+            );
+        }
+        d.put(
+            "adj/sample/match/sample_summary.csv",
+            "dataset,accession,match_status,count\nsample,PGS000334,matched,4\n",
+        );
+        d.put_gz(
+            "adj/sample/score/sample_pgs.txt.gz",
+            "sampleset\tFID\tIID\tPGS\tSUM\tpercentile_MostSimilarPop\n\
+             sample\tHG\tHG\tPGS000334\t1.25\t94.44\nreference\tR1\tR1\tPGS000334\t10.0\t12.3\n",
+        );
+        d.put_gz(
+            "adj/sample/score/sample_popsimilarity.txt.gz",
+            "sampleset\tFID\tIID\tPC1\tRF_P_EUR\tMostSimilarPop\tMostSimilarPop_LowConfidence\tREFERENCE\n\
+             reference\tR1\tR1\t-1\t0.1\tAFR\tFalse\tTrue\n\
+             sample\tHG\tHG\t0.012\t0.95\tEUR\tFalse\tFalse\n",
+        );
+        let t = target(d, "target.vcf.gz", &["0/0", "0/1", "1/1", "0/0"]);
+        let (res, pgs) = (d.path("adj"), d.path("pgs"));
+        let (code, _, stderr, rows) = go(
+            d,
+            &[
+                "--results",
+                &res,
+                "--scores",
+                &pgs,
+                "--panel",
+                "p",
+                "--target",
+                &t,
+            ],
+        );
+        assert_eq!((code, stderr.as_str()), (0, ""));
+        rows
+    };
+    let d = Dir::new("prs-required-built-in");
+    let rows = run_334(&d, false);
+    assert_eq!(cell(&rows, 1, "Percentile"), "NA", "{rows:?}");
+    assert!(
+        cell(&rows, 1, NOTE_COLUMN).starts_with(&format!("{WITHHELD_LOCI} rs429358, rs7412;")),
+        "{rows:?}"
+    );
+    let d = Dir::new("prs-required-built-in-control");
+    let rows = run_334(&d, true);
+    assert_eq!(cell(&rows, 1, "Percentile"), "94.4", "{rows:?}");
+}
+
+/// The built-in list matches assets/pgs_scores.tsv's `required` column.
+#[test]
+fn the_built_in_required_loci_match_the_score_list() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../assets/pgs_scores.tsv");
+    let labels = Labels::read(&path).expect("the score list");
+    for (pid, loci) in BUILT_IN_REQUIRED {
+        let want: Vec<Locus> = loci
+            .split(';')
+            .map(|e| og_steps::prs::locus(e).expect("a locus"))
+            .collect();
+        assert_eq!(labels.required(pid), want.as_slice(), "{pid}");
+    }
 }

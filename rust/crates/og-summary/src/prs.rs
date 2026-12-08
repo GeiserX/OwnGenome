@@ -22,8 +22,9 @@
 //! - A score whose list names loci it cannot do without (`required`, such as
 //!   the two APOE sites of the Alzheimer's score) loses its percentile and
 //!   effect unless pgsc_calc's match logs show each of them matched and the
-//!   genotypes it scored have a called genotype there (see
-//!   [`missing_loci`]): the sum without them is not the published model.
+//!   genotypes it scored (`--target`) have a called genotype on that same
+//!   record, joined by REF and ALT (see [`missing_loci`]): the sum without
+//!   them is not the published model.
 //! - A sample whose two most probable panel groups each have a random-forest
 //!   probability of at least [`MIXED_MIN`] sits between them (see [`mixed`]):
 //!   stdout names both groups, because each percentile ranks the sample
@@ -212,12 +213,25 @@ impl Genotypes {
     }
 }
 
+/// The loci of the scores whose guard must hold even in a scores folder
+/// og prs format wrote before [`REQUIRED_FILE`] existed: PGS000334's two
+/// APOE sites, as `assets/pgs_scores.tsv` lists them.
+pub const BUILT_IN_REQUIRED: [(&str, &str); 1] =
+    [("PGS000334", "rs429358@19:44908684;rs7412@19:44908822")];
+
 /// The loci each score cannot do without, from og prs format's
-/// [`REQUIRED_FILE`]; empty when the file is not there.
+/// [`REQUIRED_FILE`]; [`BUILT_IN_REQUIRED`] when the file is not there.
 fn required(scores: &str) -> Result<BTreeMap<String, Vec<Locus>>, String> {
     let p = join(scores, REQUIRED_FILE);
     let mut out: BTreeMap<String, Vec<Locus>> = BTreeMap::new();
     if !is_file(&p) {
+        for (pid, loci) in BUILT_IN_REQUIRED {
+            let loci = loci
+                .split(';')
+                .map(|e| og_steps::prs::locus(e).ok_or_else(|| format!("built-in locus '{e}'")))
+                .collect::<Result<Vec<Locus>, String>>()?;
+            out.insert(pid.to_owned(), loci);
+        }
         return Ok(out);
     }
     each_row(&p, '\t', |r| {
@@ -235,10 +249,14 @@ fn required(scores: &str) -> Result<BTreeMap<String, Vec<Locus>>, String> {
     Ok(out)
 }
 
-/// The positions among `want` (chromosome without `chr`, position) where the
+/// A record's position and alleles: the chromosome without `chr`, the
+/// position, REF and one ALT.
+type Allele = (String, u64, String, String);
+
+/// The records among `want` (chromosome without `chr`, position) where the
 /// first sample of the VCF at `path` has a genotype whose every allele is
-/// called.
-fn called_at(path: &str, want: &HashSet<(String, u64)>) -> Result<HashSet<(String, u64)>, String> {
+/// called, one entry per ALT of the record.
+fn called_at(path: &str, want: &HashSet<(String, u64)>) -> Result<HashSet<Allele>, String> {
     let mut got = HashSet::new();
     let mut lines = text_lines(path)?;
     let mut line = String::new();
@@ -265,7 +283,12 @@ fn called_at(path: &str, want: &HashSet<(String, u64)>) -> Result<HashSet<(Strin
         };
         let gt = sample.split(':').nth(k).unwrap_or("");
         if gt.split(['/', '|']).all(|a| !a.is_empty() && a != ".") {
-            got.insert(key);
+            let (Some(r), Some(alts)) = (f.get(3), f.get(4)) else {
+                continue;
+            };
+            for alt in alts.split(',') {
+                got.insert((key.0.clone(), key.1, (*r).to_owned(), alt.to_owned()));
+            }
         }
     }
     Ok(got)
@@ -274,14 +297,14 @@ fn called_at(path: &str, want: &HashSet<(String, u64)>) -> Result<HashSet<(Strin
 /// A position: the chromosome without `chr`, and the position.
 type Site = (String, u64);
 
-/// Per PGS id, the positions (chromosome without `chr`, position) pgsc_calc's
-/// match logs matched among `want`; nothing when there is no log or a log
-/// lacks the columns.
+/// Per PGS id, the target records (position, REF and ALT) pgsc_calc's match
+/// logs matched among `want`; nothing when there is no log or a log lacks
+/// the columns, and an error when a log cannot be read.
 fn matched_at(
     results: &str,
     sampleset: &str,
     want: &HashSet<Site>,
-) -> Result<Option<HashMap<String, HashSet<Site>>>, String> {
+) -> Result<Option<HashMap<String, HashSet<Allele>>>, String> {
     let dir = join(&join(results, sampleset), "match");
     let mut logs: Vec<String> = fs::read_dir(&dir)
         .into_iter()
@@ -308,7 +331,7 @@ fn matched_at(
     };
     // Most lines name none of the wanted positions; split only those that may.
     let needles: Vec<String> = want.iter().map(|(_, p)| format!(",{p},")).collect();
-    let mut out: HashMap<String, HashSet<(String, u64)>> = HashMap::new();
+    let mut out: HashMap<String, HashSet<Allele>> = HashMap::new();
     for p in logs {
         let mut lines = text_lines(&p)?;
         let mut line = String::new();
@@ -317,11 +340,15 @@ fn matched_at(
             .map_err(|e| format!("{p}: {e}"))?;
         let head = one_row(&line)?;
         let col = |k: &str| head.iter().rposition(|h| h == k);
-        let (Some(acc), Some(chr), Some(pos), Some(status)) = (
+        // REF and ALT are the target record pgsc_calc matched; they join
+        // the match to its called record, never the position alone.
+        let (Some(acc), Some(chr), Some(pos), Some(status), Some(rf), Some(alt)) = (
             col("accession"),
             col("chr_name"),
             col("chr_position"),
             col("match_status"),
+            col("REF"),
+            col("ALT"),
         ) else {
             return Ok(None);
         };
@@ -343,31 +370,40 @@ fn matched_at(
             };
             let key = (chrom.to_owned(), at);
             if want.contains(&key) {
-                out.entry(pgs_id_of(&r[acc])).or_default().insert(key);
+                out.entry(pgs_id_of(&r[acc])).or_default().insert((
+                    key.0,
+                    key.1,
+                    r[rf].clone(),
+                    r[alt].clone(),
+                ));
             }
         }
     }
     Ok(Some(out))
 }
 
-/// The loci of `loci` a score's percentile cannot stand without: those
-/// pgsc_calc's match logs do not show matched for the score, and those with
-/// no called genotype in the target (when there is one). A called genotype
-/// alone is not enough: pgsc_calc can still leave the position out of the
-/// score (an allele mismatch, a strand flip it drops), so a missing or
-/// unusable log counts every locus as missing.
+/// The loci of `loci` a score's percentile cannot stand without: every
+/// locus where no record pgsc_calc's match logs show matched for the score
+/// is a record of the target (same position, REF and ALT) with a called
+/// genotype. A called genotype alone is not enough (pgsc_calc can leave the
+/// position out: an allele mismatch, a strand flip it drops), nor is a
+/// match alone (a matched record can have a missing genotype, or another
+/// record at the position can be the called one), so a missing target, or
+/// a missing or unusable log, counts every locus as missing.
 pub fn missing_loci<'l>(
     pid: &str,
     loci: &'l [Locus],
-    called: Option<&HashSet<(String, u64)>>,
-    matched: Option<&HashMap<String, HashSet<(String, u64)>>>,
+    called: Option<&HashSet<Allele>>,
+    matched: Option<&HashMap<String, HashSet<Allele>>>,
 ) -> Vec<&'l Locus> {
     loci.iter()
         .filter(|l| {
-            let key = (l.chrom.clone(), l.pos);
-            let in_target = called.map(|c| c.contains(&key));
-            let in_logs = matched.map(|m| m.get(pid).is_some_and(|s| s.contains(&key)));
-            in_logs != Some(true) || in_target == Some(false)
+            let (Some(called), Some(matched)) = (called, matched.and_then(|m| m.get(pid))) else {
+                return true;
+            };
+            !matched
+                .iter()
+                .any(|a| a.0 == l.chrom && a.1 == l.pos && called.contains(a))
         })
         .collect()
 }
@@ -763,13 +799,16 @@ pub fn table(i: &Inputs) -> Result<(Vec<TableRow>, Ancestry), String> {
         .flatten()
         .map(|l| (l.chrom.clone(), l.pos))
         .collect();
-    let (called, logged) = if want.is_empty() || i.outcome != Outcome::Scored {
-        (None, None)
+    // A match log that cannot be read withholds only the percentiles that
+    // need it, and their note says so.
+    let (called, logged, unreadable) = if want.is_empty() || i.outcome != Outcome::Scored {
+        (None, None, false)
     } else {
-        (
-            i.target.map(|t| called_at(t, &want)).transpose()?,
-            matched_at(i.results, i.sampleset, &want)?,
-        )
+        let called = i.target.map(|t| called_at(t, &want)).transpose()?;
+        match matched_at(i.results, i.sampleset, &want) {
+            Ok(m) => (called, m, false),
+            Err(_) => (called, None, true),
+        }
     };
     let mut rows = Vec::with_capacity(totals.len());
     for (pid, (t, label)) in &totals {
@@ -801,8 +840,13 @@ pub fn table(i: &Inputs) -> Result<(Vec<TableRow>, Ancestry), String> {
             WITHHELD.to_owned()
         } else if !gone.is_empty() {
             let names: Vec<&str> = gone.iter().map(|l| l.name.as_str()).collect();
+            let why = if unreadable {
+                " (pgsc_calc's match log could not be read)"
+            } else {
+                ""
+            };
             format!(
-                "{WITHHELD_LOCI} {}; the score without them is not the published model",
+                "{WITHHELD_LOCI} {}{why}; the score without them is not the published model",
                 names.join(", ")
             )
         } else {
