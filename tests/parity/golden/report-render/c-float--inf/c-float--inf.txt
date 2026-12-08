@@ -375,7 +375,7 @@
   [partial: covers 1 of 22 autosomes]
   Telomere content: 1.5 intratelomeric reads per million reads with 48-52% GC
   Intratelomeric reads: 40; depth unknown (no total_reads or read_lengths in the summary): not checked
-  Relative telomere content (intratelomeric reads per million reads with 48-52% GC), not a telomere length: compare it only with samples of a similar age sequenced on the same platform (docs/10-telomere-analysis.md).
+  Relative telomere content (intratelomeric reads per million reads with 48-52% GC), not a telomere length: compare it only with samples of a similar age from the same specimen type (saliva and blood differ), the same library preparation and the same sequencing batch or lab; a shared platform alone is not enough (docs/10-telomere-analysis.md).
 
 ################################################################################
 #  7. OTHER AND EXPORTS: What else did the run find or write?
