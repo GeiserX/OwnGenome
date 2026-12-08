@@ -168,12 +168,30 @@ process ALIGN_MINIMAP2 {
     n2=\$(cat r2.count)
     reads_in=\$((n1 + n2))
     primary=\$(samtools view -c -F 0x900 -@ ${task.cpus} ${meta.id}_sorted.bam)
+    # minimap2 pairs an R1 record with the R2 record beside it only when
+    # their names match and writes both as single reads otherwise, so the
+    # count still agrees: every primary record must carry the paired flag.
+    unpaired=\$(samtools view -c -F 0x901 -@ ${task.cpus} ${meta.id}_sorted.bam)
     missing=\$((reads_in - primary))
     src="${fastq_1} \$n1 records + ${fastq_2} \$n2 records"
     verdict=ok
     [ "\$missing" -eq 0 ] || verdict=mismatch
     printf 'key\\tvalue\\ninput_reads\\t%s\\ninput_source\\t%s\\nprimary_records\\t%s\\nmissing_reads\\t%s\\nread_count_check\\t%s\\n' \\
         "\$reads_in" "\$src" "\$primary" "\$missing" "\$verdict" > ${meta.id}_read_count.tsv
+    if [ "\$unpaired" -ne 0 ]; then
+        level=ERROR
+        [ "${read_count_check}" = fail ] || level=WARNING
+        echo "\$level: \$unpaired primary records of the BAM are not paired, though the reads went in as pairs (\$src)." >&2
+        echo "  minimap2 pairs an R1 read with the R2 read beside it only when their names match: R2 is not in" >&2
+        echo "  the order of R1, or holds other reads. Mapping, duplicate marking and the structural-variant and" >&2
+        echo "  repeat callers lose what the pairs tell them. Check that R1 and R2 come from the same run, in order." >&2
+        if [ "${read_count_check}" = warn ]; then
+            echo "  ext.read_count_check = 'warn': going on." >&2
+        else
+            echo "  For an input you know is odd, ext.read_count_check = 'warn' on ALIGN_MINIMAP2 goes on anyway." >&2
+            exit 1
+        fi
+    fi
     if [ "\$verdict" = ok ]; then
         echo "Read count: the BAM holds \$primary primary records, the \$reads_in reads that went in (\$src)."
     else

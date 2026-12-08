@@ -9,7 +9,10 @@
 # validate-setup.sh runs the same comparison for an existing BAM with fastp's
 # report beside it: [OK], [FAIL], or [WARN] under READ_COUNT_CHECK=warn, and
 # nothing without the report.
-# The fake samtools answers `view -c` with FAKE_PRIMARY (default 6).
+# Step 02 also counts the primary records without the paired flag (view -c -F
+# 0x901): above 0, R2 is not in R1's order, and the step stops the same way.
+# The fake samtools answers `view -c` with FAKE_PRIMARY (default 6), and
+# `view -c -F 0x901` with FAKE_UNPAIRED (default 0).
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 
@@ -48,6 +51,7 @@ case "$args" in
     out=$(host_path "$last")
     printf 'BAI\001\n' > "${out}.bai"
     printf 'BAM\001 run %s\n' "${FAKE_TAG:-1}" > "$out" ;;
+  *" samtools view -c -F 0x901 "*) echo "${FAKE_UNPAIRED:-0}" ;;
   *" samtools view -c "*) echo "${FAKE_PRIMARY:-6}" ;;
   *" samtools quickcheck "*) : ;;
   *) exec "${CASE_WORK}/hook-outputs" image "$@" ;;
@@ -67,6 +71,8 @@ T="${S}/qc/sample1_read_count.tsv"
 run_expect 0 equal env THREADS=2 "${SCRIPTS}/02-alignment.sh" sample1
 docker_log_has 'samtools view -c -F 0x900 -@ 2 /genome/sample1/aligned/sample1_sorted\.tmp\.bam' \
   "step 02 did not count the primary records of the temporary BAM on 2 threads"
+docker_log_has 'samtools view -c -F 0x901 -@ 2 /genome/sample1/aligned/sample1_sorted\.tmp\.bam' \
+  "step 02 did not count the unpaired primary records of the temporary BAM"
 [ -f "$BAM" ] && [ -f "${BAM}.bai" ] || fail "no BAM and index after equal counts"
 [ -f "$T" ] || fail "no ${T} after equal counts"
 [ "$(head -n 1 "$T")" = "$(printf 'key\tvalue')" ] || fail "${T} has no key/value header"
@@ -95,6 +101,18 @@ run_expect 1 short-fresh env FAKE_PRIMARY=4 "${SCRIPTS}/02-alignment.sh" sample1
 [ ! -e "$BAM" ] && [ ! -e "${BAM}.bai" ] || fail "a BAM with reads missing was kept"
 [ ! -e "$T" ] || fail "a read-count table was kept for a BAM that was not"
 [ -z "$(leftovers)" ] || fail "temporary files left after the shortfall: $(leftovers)"
+
+# --- R2 out of R1's order: the counts agree, but records are unpaired --------------
+run_expect 1 unpaired env FAKE_UNPAIRED=2 "${SCRIPTS}/02-alignment.sh" sample1
+output_has unpaired 'ERROR: 2 primary records of the BAM are not paired, though the reads went in as pairs'
+output_has unpaired 'R2 is not in'
+[ ! -e "$BAM" ] || fail "a BAM with unpaired records was kept"
+[ ! -e "$T" ] || fail "a read-count table was kept for a BAM with unpaired records"
+[ -z "$(leftovers)" ] || fail "temporary files left after the unpaired records: $(leftovers)"
+run_expect 0 unpaired-warn env FAKE_UNPAIRED=2 READ_COUNT_CHECK=warn "${SCRIPTS}/02-alignment.sh" sample1
+output_has unpaired-warn 'WARNING: 2 primary records of the BAM are not paired'
+[ -f "$BAM" ] || fail "READ_COUNT_CHECK=warn did not keep the BAM with unpaired records"
+rm -f "$BAM" "${BAM}.bai" "$T"
 
 # --- more records than reads: the same stop ------------------------------------------
 run_expect 1 surplus env FAKE_PRIMARY=7 "${SCRIPTS}/02-alignment.sh" sample1

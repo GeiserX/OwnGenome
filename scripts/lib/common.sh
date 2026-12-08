@@ -373,6 +373,34 @@ read_count_check() {
   return 1
 }
 
+# unpaired_check N SRC: N is the number of primary records of a paired-end
+# BAM without the paired flag (samtools view -c -F 0x901). minimap2 pairs an
+# R1 record with the R2 record beside it only when their names match, and
+# writes both as single reads otherwise, so the read count still agrees. N
+# above 0 means R2 is not in R1's order, or holds other reads. Returns 0 when
+# N is 0, 3 under READ_COUNT_CHECK=warn, 2 on a bad count, else 1.
+unpaired_check() {
+  local n=$1 src=$2 mode level
+  mode=$(read_count_mode) || return 2
+  if [[ ! "$n" =~ ^(0|[1-9][0-9]*)$ ]]; then
+    echo "ERROR: could not count the unpaired records: '${n}' (${src})" >&2
+    return 2
+  fi
+  [ "$n" -ne 0 ] || return 0
+  level=ERROR
+  [ "$mode" = fail ] || level=WARNING
+  echo "${level}: ${n} primary records of the BAM are not paired, though the reads went in as pairs (${src})." >&2
+  echo "  minimap2 pairs an R1 read with the R2 read beside it only when their names match: R2 is not in" >&2
+  echo "  the order of R1, or holds other reads. Mapping, duplicate marking and the structural-variant and" >&2
+  echo "  repeat callers lose what the pairs tell them. Check that R1 and R2 come from the same run, in order." >&2
+  if [ "$mode" = warn ]; then
+    echo "  READ_COUNT_CHECK=warn: going on." >&2
+    return 3
+  fi
+  echo "  For an input you know is odd, READ_COUNT_CHECK=warn goes on anyway." >&2
+  return 1
+}
+
 # have_output FILE...: true when every FILE is a finished output, the test a
 # step uses before it skips work. Every FILE must be non-empty, and by name:
 #   .vcf                  starts with ##fileformat=VCF and has a #CHROM line;

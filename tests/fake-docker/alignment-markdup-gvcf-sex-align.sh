@@ -70,6 +70,8 @@ case "$args" in
     : > "$(host_path "$last").bai" ;;
   *" samtools quickcheck "*)
     [ "${FAKE_QC:-ok}" = ok ] || exit 1 ;;
+  *" samtools view -c -F 0x901 "*)
+    echo 0 ;;
   *" samtools view -c "*)
     echo 2 ;;
   *) exec "${CASE_WORK}/hook-outputs" image "$@" ;;
