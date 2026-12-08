@@ -420,6 +420,7 @@ impl Evidence {
             n: Some(0),
             note: String::new(),
             alts: BTreeMap::new(),
+            strays: BTreeMap::new(),
             weak: worst.weak(),
             phase: None,
         })
