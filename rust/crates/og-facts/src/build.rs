@@ -2115,11 +2115,15 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
         }
     };
     let hide = secondary_findings::filtered(summary);
+    // The opted-out genes no CPIC row reports: a carrier-panel gene among
+    // them still gets a row below, marked withheld, never left out.
+    let mut withheld: HashSet<String> = HashSet::new();
     for (gene, _) in &ctx.panels.acmg {
         if hide && secondary_findings::hides(gene) {
             // Only CPIC can report coverage for an opted-out gene.
             if !ctx.panels.cpic.contains(gene) {
                 seen.insert(gene.clone());
+                withheld.insert(gene.clone());
             }
         } else if seen.insert(gene.clone()) {
             rows.push(screen(gene, if hide { "other" } else { ACMG_SF }));
@@ -2248,7 +2252,19 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
         rows.push(row);
     }
     for c in &ctx.panels.carrier {
-        if seen.insert(c.span.gene.clone()) {
+        if withheld.remove(&c.span.gene) {
+            // Its facts are left out with the secondary findings, carrier
+            // results included: the row says so, so the gene reads as
+            // withheld, not as screened with nothing found.
+            rows.push(cov(
+                &c.span.gene,
+                "carrier",
+                "not_assessed",
+                Some("other"),
+                None,
+                Some("withheld: secondary findings are turned off, so no carrier result for this gene is exported; this is not a negative result".to_owned()),
+            ));
+        } else if seen.insert(c.span.gene.clone()) {
             rows.push(screen(&c.span.gene, "carrier"));
         }
     }

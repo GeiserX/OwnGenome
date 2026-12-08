@@ -1,0 +1,1 @@
+- With secondary findings turned off, the OwnHealth facts file no longer drops carrier-panel genes that are also on the ACMG SF list (ATP7B, GAA, OTC and others) from its coverage map. Each now has a row marked not assessed with a "withheld" note, so a missing carrier result no longer reads as nothing found.

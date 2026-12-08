@@ -2549,8 +2549,75 @@ fn secondary_findings_opt_out_preserves_cpic_coverage() {
         assert_eq!(st(covered[0], &["panel"]), "cpic", "{gene}");
         assert_eq!(st(covered[0], &["state"]), "assessed", "{gene}");
     }
-    assert!(coverage(&built, "MYH7").is_empty());
+    // MYH7 is on the carrier panel too: withheld, never a screened gene.
+    let myh7 = coverage(&built, "MYH7");
+    assert_eq!(myh7.len(), 1, "{myh7:?}");
+    assert_eq!(st(myh7[0], &["state"]), "not_assessed");
+    assert!(st(myh7[0], &["note"]).starts_with("withheld: "));
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn secondary_findings_opt_out_marks_carrier_genes_withheld() {
+    let p = panels();
+    let gaa = hit("chr17", 80_108_000, "GAA", "het", "Pathogenic", 2, None).replace(
+        r#""clinvar_condition":"""#,
+        r#""clinvar_condition":"Pompe disease""#,
+    );
+    let sections = format!(
+        "{},\"clinvar\":{{\"state\":\"ok\",\"data\":{{\"hits\":[{gaa}]}}}}",
+        full_sections().replacen("\"clinvar\":", "\"clinvar_unused\":", 1),
+    );
+    let on_dir = folder("sf-on-carrier", &sections);
+    let on = build(SAMPLE, &on_dir, &p, &mut genome()).unwrap();
+    assert_eq!(fact(&on, "carrier", "GAA").len(), 1, "{:?}", facts(&on));
+    let rows = coverage(&on, "GAA");
+    assert_eq!(rows.len(), 1);
+    assert!(
+        !st(rows[0], &["note"]).contains("withheld"),
+        "{:?}",
+        rows[0]
+    );
+
+    let off_dir = folder("sf-off-carrier", &sections);
+    std::fs::write(
+        off_dir.join(og_summary::secondary_findings::PREFERENCE),
+        "false\n",
+    )
+    .unwrap();
+    let path = off_dir.join("summary.json");
+    let mut body = std::fs::read_to_string(&path).unwrap();
+    body.insert_str(1, "\"secondary_findings\":false,");
+    std::fs::write(path, body).unwrap();
+    let off = build(SAMPLE, &off_dir, &p, &mut genome()).unwrap();
+    assert!(
+        facts(&off).iter().all(|f| st(f, &["gene"]) != "GAA"),
+        "{:?}",
+        facts(&off)
+    );
+    // Every carrier-panel gene keeps one row; one the opt-out hides and no
+    // CPIC row reports is withheld, not assessed and not missing.
+    let mut withheld = 0;
+    for c in &p.carrier {
+        let gene = c.span.gene.as_str();
+        let rows = coverage(&off, gene);
+        assert_eq!(rows.len(), 1, "{gene}: {rows:?}");
+        if og_summary::secondary_findings::hides(gene) && !p.cpic.contains(&c.span.gene) {
+            withheld += 1;
+            assert_eq!(st(rows[0], &["panel"]), "carrier", "{gene}");
+            assert_eq!(st(rows[0], &["state"]), "not_assessed", "{gene}");
+            assert_eq!(st(rows[0], &["reason"]), "other", "{gene}");
+            assert!(
+                st(rows[0], &["note"]).starts_with("withheld: secondary findings are turned off"),
+                "{gene}: {:?}",
+                rows[0]
+            );
+        }
+    }
+    assert!(withheld > 0);
+    assert_eq!(st(coverage(&off, "GAA")[0], &["state"]), "not_assessed");
+    std::fs::remove_dir_all(on_dir).unwrap();
+    std::fs::remove_dir_all(off_dir).unwrap();
 }
 
 const CALLABILITY_PERCENT_CASES: [(&str, f64, &str); 11] = [
