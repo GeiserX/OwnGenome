@@ -270,6 +270,73 @@ else
   fail "VCF_PRECHECK on tagged filtered input: rc=${RC}, output: ${OUT}"
 fi
 
+# --- imputed input: genotypes inferred from a panel, not observed ------------
+# A Minimac4 (TOPMed or Michigan server) file has PASS records, so FILTER
+# alone would send it to PGx as observed calls. Its header marks it, and it
+# gets the array review route instead: a working copy for clinical filter
+# and slivar, PGx only with --allow_unfiltered. Its records keep their FILTER.
+awk -F'\t' -v OFS='\t' '
+  /^#CHROM/ {
+    print "##source=Minimac v4.1.6"
+    print "##INFO=<ID=R2,Number=1,Type=Float,Description=\"Estimated Imputation Accuracy (R-square)\">"
+    print "##INFO=<ID=IMPUTED,Number=0,Type=Flag,Description=\"Marker was imputed\">"
+    print "##INFO=<ID=TYPED,Number=0,Type=Flag,Description=\"Marker was genotyped\">"
+  }
+  !/^#/ { $8 = (++n == 1 ? "R2=0.95;TYPED" : "R2=0.71;IMPUTED") }
+  { print }' "${FIX}/one_sample.vcf" > "${WORK}/imputed.vcf"
+run_precheck "${WORK}/imputed.vcf"
+imputed_copy="${TASK_DIR}/S1.unfiltered_as_pass.vcf.gz"
+if [ "$RC" -eq 0 ] && grep -qx 'FILTER_STATUS=array_review' <<<"$OUT" &&
+   grep -q 'imputed input: genotypes are inferred, not observed' <<<"$OUT" &&
+   [ -f "${imputed_copy}.tbi" ] &&
+   diff -q <(gzip -dc "${TASK_DIR}/input.vcf.gz") <(gzip -dc "$imputed_copy") >/dev/null; then
+  pass "VCF_PRECHECK keeps a Minimac4 imputed VCF out of the PGx route, with an unchanged working copy"
+else
+  fail "VCF_PRECHECK must not pass imputed input to PGx as observed calls: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+fi
+
+run_precheck "${WORK}/imputed.vcf" true
+if [ "$RC" -eq 0 ] && grep -qx 'FILTER_STATUS=pass' <<<"$OUT" &&
+   grep -q 'imputed input: genotypes are inferred, not observed' <<<"$OUT" &&
+   [ ! -e "${TASK_DIR}/S1.unfiltered_as_pass.vcf.gz" ]; then
+  pass "VCF_PRECHECK lets imputed input into PGx only with --allow_unfiltered, and still says it is imputed"
+else
+  fail "VCF_PRECHECK on opted-in imputed input: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+fi
+
+# A server header line alone marks the file; so does Beagle's INFO/IMP. An
+# all-dot imputed file takes the same route as an all-dot chip export.
+awk -F'\t' -v OFS='\t' '
+  /^#CHROM/ { print "##imputation=minimac4-1.0.2" }
+  !/^#/ { $7 = "." }
+  { print }' "${FIX}/one_sample.vcf" > "${WORK}/imputed-dot.vcf"
+run_precheck "${WORK}/imputed-dot.vcf"
+if [ "$RC" -eq 0 ] && grep -qx 'FILTER_STATUS=array_review' <<<"$OUT" &&
+   gzip -dc "${TASK_DIR}/S1.unfiltered_as_pass.vcf.gz" | awk -F'\t' '
+     !/^#/ { calls++; if ($7 != "PASS") bad = 1 } END { exit (calls != 3 || bad) }'; then
+  pass "VCF_PRECHECK sends an all-dot imputed VCF to array review with a PASS copy"
+else
+  fail "VCF_PRECHECK on all-dot imputed input: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+fi
+awk '/^#CHROM/ { print "##INFO=<ID=IMP,Number=0,Type=Flag,Description=\"Imputed marker\">" } { print }' \
+  "${FIX}/one_sample.vcf" > "${WORK}/beagle.vcf"
+run_precheck "${WORK}/beagle.vcf"
+if [ "$RC" -eq 0 ] && grep -qx 'FILTER_STATUS=array_review' <<<"$OUT"; then
+  pass "VCF_PRECHECK recognises Beagle's INFO/IMP as imputed input"
+else
+  fail "VCF_PRECHECK on Beagle imputed input: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+fi
+
+# R2 alone does not mark a file as imputed (other tools write an R2 too).
+awk '/^#CHROM/ { print "##INFO=<ID=R2,Number=1,Type=Float,Description=\"Some score\">" } { print }' \
+  "${FIX}/one_sample.vcf" > "${WORK}/r2-only.vcf"
+run_precheck "${WORK}/r2-only.vcf"
+if [ "$RC" -eq 0 ] && grep -qx 'FILTER_STATUS=pass' <<<"$OUT" && ! grep -q 'imputed' <<<"$OUT"; then
+  pass "VCF_PRECHECK leaves a VCF that only declares INFO/R2 as given"
+else
+  fail "VCF_PRECHECK on an R2-only header: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+fi
+
 # --- FORMAT order: never read a depth value as the genotype -------------------
 # Only the second record is malformed: checking the header or first record
 # alone cannot catch it. Repeated errors must name the first bad record.

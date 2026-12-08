@@ -15,6 +15,12 @@
                      when the VCF has FILTER '.' records
       array_review — a tagged all-dot chip-to-vcf export gets a PASS copy
                      for clinical filter and slivar. PGx requires opt-in.
+                     Imputed input takes this route too, with or without
+                     PASS records: a header that declares INFO/IMPUTED or
+                     INFO/IMP, names Minimac as its source, or has a
+                     ##minimac or ##imputation line. Its genotypes are
+                     inferred, not observed. A PASS file's copy keeps
+                     every FILTER; --allow_unfiltered is the PGx opt-in.
     The working copy rewrites FILTER '.' to PASS and preserves other FILTER
     values and the source tag.
     The fallback applies only when the file has no PASS record at all, and
@@ -229,19 +235,42 @@ process VCF_PRECHECK {
     fi
     echo "${meta.id}: gVCF \${GVCF}, reference-block records \${N_BLOCKS}"
 
+    # Imputed input: a header that declares INFO/IMPUTED (Minimac) or
+    # INFO/IMP (Beagle), names Minimac as its source, or has a ##minimac or
+    # ##imputation line. Its genotypes are predicted from a reference panel,
+    # not observed. INFO/R2 alone is not enough: other tools write one too.
+    IMPUTED=0
+    if grep -Eiq '^##(INFO=<ID=(IMPUTED|IMP),|source=.*minimac|minimac|imputation)' header.txt; then
+        IMPUTED=1
+        echo "WARNING: ${meta.id}: imputed input: genotypes are inferred, not observed (${vcf.name} declares imputation in its header)." >&2
+        if [ "${allow_unfiltered}" = "true" ]; then
+            echo "WARNING: ${meta.id}: --allow_unfiltered is set, so PGx runs on these inferred genotypes." >&2
+        else
+            echo "WARNING: ${meta.id}: it takes the array review route: PGx is off (add --allow_unfiltered to run it)" >&2
+            echo "and clinical results are for review only. Confirm any finding with clinical testing." >&2
+        fi
+    fi
+
     if [ "\${N_PASS}" -gt 0 ]; then
         FILTER_STATUS=pass
+        if [ "\${IMPUTED}" -eq 1 ] && [ "${allow_unfiltered}" != "true" ]; then
+            FILTER_STATUS=array_review
+        fi
     elif [ "\${N_DOT}" -eq 0 ]; then
         FILTER_STATUS=no_pass
     elif [ "${allow_unfiltered}" = "true" ]; then
         FILTER_STATUS=unfiltered
-    elif [ "\${N_OTHER}" -eq 0 ] && grep -Fxq '##source=OwnGenome-chip-to-vcf' header.txt; then
+    elif [ "\${N_OTHER}" -eq 0 ] && { [ "\${IMPUTED}" -eq 1 ] || grep -Fxq '##source=OwnGenome-chip-to-vcf' header.txt; }; then
         FILTER_STATUS=array_review
     else
         FILTER_STATUS=no_pass
     fi
 
-    if [ "\${FILTER_STATUS}" = "unfiltered" ] || [ "\${FILTER_STATUS}" = "array_review" ]; then
+    if [ "\${FILTER_STATUS}" = "array_review" ] && [ "\${N_PASS}" -gt 0 ]; then
+        # Imputed input with PASS records: the working copy keeps every FILTER
+        bcftools view "checked/${vcf.name}" | bcftools view -Oz -o ${meta.id}.unfiltered_as_pass.vcf.gz
+        bcftools index -t ${meta.id}.unfiltered_as_pass.vcf.gz
+    elif [ "\${FILTER_STATUS}" = "unfiltered" ] || [ "\${FILTER_STATUS}" = "array_review" ]; then
         echo "WARNING: ${meta.id} has no PASS record (\${FILTER_STATUS}), treating FILTER '.' as PASS in the working copy" >&2
         bcftools view "checked/${vcf.name}" \\
             | awk -F'\\t' -v OFS='\\t' '/^#/ { print; next } \$7 == "." { \$7 = "PASS" } { print }' \\

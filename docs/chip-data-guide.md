@@ -234,7 +234,9 @@ Imputation can expand your 600K chip variants to ~40M by predicting untyped geno
 
 1. Prepare per-chromosome VCFs from the hg19 data
 2. Upload to the [TOPMed Imputation Server](https://imputation.biodatacatalyst.nhlbi.nih.gov/) — accepts single-sample submissions and outputs GRCh38 natively. This sends your genotypes off your machine: read the server's data policy first (see [step 14](14-imputation-prep.md#your-data-leaves-the-machine-here))
-3. Download the imputed VCF, filter to R2 > 0.3, and use as your pipeline input
+3. Download the imputed VCF, filter to R2 > 0.3, and use it for PRS and ancestry only
+
+> **Imputed genotypes are inferred, not observed.** Imputation is least accurate for rare alleles, and many no-function drug-response alleles (in DPYD, TPMT and NUDT15, for example) are rare. An imputed 0/0 can hide a real carrier and turn into a confident "normal metabolizer" result. Do not use an imputed VCF for drug guidance (steps 7 and 27), the ClinVar screen or carrier results; use the chip VCF for those. If you give an imputed VCF to the Nextflow pipeline anyway, `VCF_PRECHECK` knows it by its header (INFO/IMPUTED or INFO/IMP, a Minimac source, or a `##minimac` or `##imputation` line), says so in the log, keeps it out of PharmCAT and PyPGx unless you add `--allow_unfiltered`, and gives clinical filter and slivar the review route that array exports take.
 
 > **Note on Michigan Imputation Server:** MIS may require multiple samples per job (see [step 14 docs](14-imputation-prep.md)). TOPMed is generally more accessible for single-sample chip data. Check each server's current policies before uploading.
 
