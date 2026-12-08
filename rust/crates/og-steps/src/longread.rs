@@ -159,6 +159,21 @@ pub fn fits_header(header: &str, given: &str) -> Result<(), String> {
     }
 }
 
+/// Whether `CLAIR3_MODEL`, one model directory for every read, can stand
+/// for the header's read groups: not when they name more than one
+/// basecaller model. Read groups that name one model, some with none, or no
+/// model at all, keep the override.
+pub fn one_model_fits(header: &str) -> Result<(), String> {
+    let (found, _) = basecallers(header);
+    if found.len() > 1 {
+        return Err(format!(
+            "the read groups name more than one basecaller model ({}), and CLAIR3_MODEL, one Clair3 model for every read, cannot fit them all. Basecall the reads again with one model, or split the read groups and call each with its own model",
+            found.join(", ")
+        ));
+    }
+    Ok(())
+}
+
 /// The directories under `dir`, sorted; empty when it cannot be read.
 fn models_in(dir: &str) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -259,13 +274,22 @@ fn run(o: &Opts) -> Result<Option<String>, String> {
             None => Ok(()),
         }
     };
+    let model = o.model.as_deref().filter(|m| !m.is_empty());
     if o.basecaller_only {
-        if o.bam.is_none() {
+        let Some(path) = &o.bam else {
             return Err("--basecaller-only needs --bam".to_owned());
-        }
+        };
         if let Some(b) = given {
             fits(b)?;
             return Ok(Some(b.to_owned()));
+        }
+        if model.is_some() {
+            // CLAIR3_MODEL picks step 03e's model: the header need not name
+            // one model, but it must not name several. A model only some
+            // read groups name is not every read's, so nothing is printed.
+            let header = bam_header(path).map_err(|e| e.0)?;
+            one_model_fits(&header).map_err(|e| format!("{bam}: {e}"))?;
+            return Ok(bam_basecaller(&header).ok().flatten());
         }
         return from_bam();
     }
@@ -278,7 +302,11 @@ fn run(o: &Opts) -> Result<Option<String>, String> {
             format!("models in {models_dir}: {}", names.join(" "))
         }
     };
-    let (path, why) = if let Some(model) = o.model.as_deref().filter(|m| !m.is_empty()) {
+    let (path, why) = if let Some(model) = model {
+        if let Some(path) = &o.bam {
+            one_model_fits(&bam_header(path).map_err(|e| e.0)?)
+                .map_err(|e| format!("{bam}: {e}"))?;
+        }
         (model.to_owned(), "set by CLAIR3_MODEL".to_owned())
     } else {
         let (basecaller, source) = if let Some(b) = given {
@@ -300,7 +328,7 @@ fn run(o: &Opts) -> Result<Option<String>, String> {
                 }
                 Err(e) => {
                     return Err(format!(
-                        "{e}. Basecall the reads again with one model, or split the read groups and call each with its own model. BASECALL_MODEL can name the model only of read groups that name none; CLAIR3_MODEL forces one model directory for every read; {}.",
+                        "{e}. Basecall the reads again with one model, or split the read groups and call each with its own model. BASECALL_MODEL can name the model only of read groups that name none; CLAIR3_MODEL forces one model directory for every read, but not over read groups that name several models; {}.",
                         available()
                     ));
                 }
@@ -566,8 +594,40 @@ mod tests {
             "{err}"
         );
 
-        // CLAIR3_MODEL wins over both, and is checked too.
+        // CLAIR3_MODEL cannot stand for read groups from two basecallers
+        // either, in both modes; it still fits a BAM that names one model,
+        // or some read groups that name one model and others none.
         let own = format!("{models}/hifi_revio");
+        let (code, out, err) = cli(&["--bam", &mixed, "--model", &own, "--models-dir", &models]);
+        assert_eq!((code, out.as_str()), (1, ""));
+        assert!(
+            err.contains("more than one basecaller model")
+                && err
+                    .contains("CLAIR3_MODEL, one Clair3 model for every read, cannot fit them all"),
+            "{err}"
+        );
+        let (code, out, _) = cli(&["--bam", &mixed, "--model", &own, "--basecaller-only"]);
+        assert_eq!((code, out.as_str()), (1, ""));
+        let part = bam(
+            &d,
+            "part.bam",
+            "@RG\tID:a\tDS:basecall_model=dna_r10.4.1_e8.2_400bps_sup@v5.0.0\n@RG\tID:b\tPL:ONT\n",
+        );
+        let (code, out, _) = cli(&["--bam", &part, "--model", &own, "--models-dir", &models]);
+        assert_eq!((code, out), (0, format!("{own}\n")));
+        let (code, out, _) = cli(&["--bam", &part, "--model", &own, "--basecaller-only"]);
+        assert_eq!(
+            (code, out.as_str()),
+            (0, ""),
+            "a model only some read groups name is not printed"
+        );
+        let (code, out, _) = cli(&["--bam", &with, "--model", &own, "--basecaller-only"]);
+        assert_eq!(
+            (code, out.as_str()),
+            (0, "dna_r10.4.1_e8.2_400bps_sup@v5.0.0\n")
+        );
+
+        // CLAIR3_MODEL wins over both, and is checked too.
         let (code, out, _) = cli(&[
             "--bam",
             &with,
