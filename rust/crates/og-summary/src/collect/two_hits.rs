@@ -6,7 +6,7 @@ use indexmap::IndexMap;
 use og_cn::catalog::{Catalog, Locus};
 use og_steps::sv::postfilter::{
     CLINICAL_COMMON, CLINICAL_COMMON_EXACT, ConsensusSupport, DISRUPTED_GENES, Membership,
-    SOURCE_FILTER,
+    REVIEW_STATUS, SOURCE_FILTER, is_set_aside,
 };
 use pycompat::csv::DictRow;
 use pycompat::text::isdigit;
@@ -143,7 +143,7 @@ pub(super) fn read_annotsv_with_rows(
                     .filter(|v| !v.is_empty())
                     .map(|v| (*v).to_owned())
             };
-            SvRow {
+            let row = SvRow {
                 sv: format!(
                     "{}:{}-{}",
                     py(cell(r, "SV_chrom")),
@@ -173,9 +173,17 @@ pub(super) fn read_annotsv_with_rows(
                 support,
                 common: evidence(CLINICAL_COMMON_EXACT).flatten() == Some("yes"),
                 clinical_common: evidence(CLINICAL_COMMON).flatten().map(str::to_owned),
-            }
+            };
+            // A call step 05's rules set aside is no class 4 or 5 row here.
+            let aside = is_set_aside(
+                evidence(REVIEW_STATUS).map(Option::unwrap_or_default),
+                row.class(),
+                evidence("AnnotSV_class").flatten(),
+            );
+            (row, aside)
         })
-        .filter(|x| matches!(x.class(), "4" | "5"))
+        .filter(|(x, aside)| matches!(x.class(), "4" | "5") && !aside)
+        .map(|(x, _)| x)
         .collect();
     Ok(Some(out))
 }
@@ -1110,6 +1118,32 @@ mod tests {
             .unwrap();
         std::fs::remove_dir_all(d).unwrap();
         rows
+    }
+
+    /// A call step 05's rules set aside keeps its class 5 in a new table and
+    /// has class 3 over it in an older one; neither is a class 4 or 5 row.
+    #[test]
+    fn a_call_step_05_set_aside_is_no_class_4_or_5_row() {
+        let head = "ID\tSV_chrom\tSV_start\tSV_end\tSV_type\tACMG_class\tCaller\tExon_edge\tPopulation_AF\tCommon\tAnnotSV_class\tReview_status\n";
+        let rows = annotsv(
+            "review-status",
+            &[
+                head,
+                "ASIDE\t1\t100\t200\tDEL\t5\tmanta\tno\t\tno\t5\tset aside: mhc\n",
+                "KEPT\t1\t300\t400\tDEL\t5\tmanta\tno\t\tno\t5\t\n",
+            ]
+            .concat(),
+        );
+        let ids: Vec<&str> = rows.iter().map(|r| r.sv.as_str()).collect();
+        assert_eq!(ids, ["1:300-400"], "the set-aside class 5 row is left out");
+        let rows = annotsv(
+            "older-table",
+            "ID\tSV_chrom\tSV_start\tSV_end\tSV_type\tACMG_class\tCaller\tExon_edge\tPopulation_AF\tCommon\tAnnotSV_class\n\
+             OLD\t1\t100\t200\tDEL\t3\tmanta\tno\t\tno\t5\n\
+             KEPT\t1\t300\t400\tDEL\t5\tmanta\tno\t\tno\t5\n",
+        );
+        let ids: Vec<&str> = rows.iter().map(|r| r.sv.as_str()).collect();
+        assert_eq!(ids, ["1:300-400"], "an older table's class 3 row is left out");
     }
 
     #[test]

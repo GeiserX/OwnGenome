@@ -8,6 +8,7 @@ use super::{Ctx, Found, Out};
 use crate::secondary_findings::{hides, hides_annotsv_span, no_assigned_genes};
 use og_steps::sv::postfilter::{
     BENIGN_MATCH, CLINICAL_COMMON, CLINICAL_COMMON_EXACT, ConsensusSupport, Membership,
+    REVIEW_STATUS, is_set_aside,
 };
 use og_steps::sv::{CnvExclusion, Sex, cnvpytor_exclusion, is_y};
 use pycompat::csv::DictRow;
@@ -389,7 +390,14 @@ pub fn annotsv(c: &Ctx<'_>) -> Out {
             )
             .set("rule", s(&super::util::or(r, "Rule", "")))
             .set("rule_detail", s(&super::util::or(r, "Rule_detail", "")));
-        if matches!(acmg.as_str(), "4" | "5") {
+        // A call step 05's rules set aside keeps its class 4 or 5 but is
+        // listed apart, not counted.
+        let set_aside = is_set_aside(
+            r.get(REVIEW_STATUS).map(|v| v.unwrap_or_default()),
+            &acmg,
+            r.get("AnnotSV_class").flatten(),
+        );
+        if matches!(acmg.as_str(), "4" | "5") && !set_aside {
             keep.push(row.val());
         } else {
             moved.push(row.val());
@@ -726,6 +734,54 @@ mod tests {
             .filter_map(|(name, passed)| (!passed).then_some(name))
             .collect();
         assert!(failed.is_empty(), "failed report checks: {failed:#?}");
+    }
+
+    /// Step 05 now keeps AnnotSV's class and says `set aside: <rule>` in
+    /// `Review_status`: such a row stays out of the count, listed apart
+    /// with its own class; the same row with an empty status is counted.
+    #[test]
+    fn a_set_aside_call_keeps_its_class_and_stays_out_of_the_count() {
+        use crate::collect::{Group, Input, collect};
+        use crate::testutil::Dir;
+
+        let dir = Dir::new("annotsv-review-status");
+        let header = REPORT_HEADER.replace('\n', "\tReview_status\n");
+        let rows: String = REPORT_ROWS
+            .lines()
+            .map(|line| format!("{line}\t\n"))
+            .collect();
+        let data = |status: &str| {
+            dir.put(
+                "S/annotsv/S_sv_class4_5_checked.tsv",
+                format!(
+                    "{header}{rows}RULE\t20\t50000\t55000\tDEL\t4\tmanta\tRULEG\tno\t\t\t\tno\t4\tig_tr_locus\tinside the IG locus\t{status}\n"
+                ),
+            );
+            let summary = collect(&Input {
+                sample: "S".into(),
+                sample_dir: dir.path("S"),
+                declared_sex: None,
+                assets: dir.path("assets"),
+                group: Group::C,
+                tables: dir.path("bin"),
+            })
+            .unwrap()
+            .to_json();
+            report_field(report_field(report_field(&summary, "sections"), "annotsv"), "data")
+                .clone()
+        };
+        let aside = data("set aside: ig_tr_locus");
+        assert_eq!(report_field(&aside, "count"), &int(3));
+        let listed = report_rows(&aside, "downgraded");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(report_field(&listed[0], "sv"), &s("20:50000-55000"));
+        assert_eq!(report_field(&listed[0], "acmg_class"), &s("4"));
+        assert_eq!(report_field(&listed[0], "annotsv_class"), &s("4"));
+        assert_eq!(report_field(&listed[0], "rule"), &s("ig_tr_locus"));
+
+        let kept = data("");
+        assert_eq!(report_field(&kept, "count"), &int(4));
+        assert!(report_rows(&kept, "downgraded").is_empty());
     }
 
     #[test]

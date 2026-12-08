@@ -887,3 +887,37 @@ report-render	s-consumer-stale	s-consumer-stale.html	SVs step 05's rules set asi
 report-render	s-consumer-stale	s-consumer-stale.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
 report-render	s-sv-stale	s-sv-stale.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
 report-render	s-sv-stale	s-sv-stale.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+sv-postfilter	checks	out.tsv	new Review_status column (set aside: <rules>); ACMG_class keeps AnnotSV's class instead of 3 for a set-aside call
+sv-postfilter	checks	stderr	the log line says set aside: N in place of moved to class 3: N
+sv-postfilter	bare	out.tsv	new Review_status column (set aside: <rules>); ACMG_class keeps AnnotSV's class instead of 3 for a set-aside call
+sv-postfilter	bare	stderr	the log line says set aside: N in place of moved to class 3: N
+sv-postfilter	consensus-gone	out.tsv	new Review_status column (set aside: <rules>); ACMG_class keeps AnnotSV's class instead of 3 for a set-aside call
+sv-postfilter	consensus-gone	stderr	the log line says set aside: N in place of moved to class 3: N
+sv-postfilter	consensus-empty	out.tsv	new Review_status column (set aside: <rules>); ACMG_class keeps AnnotSV's class instead of 3 for a set-aside call
+sv-postfilter	consensus-empty	stderr	the log line says set aside: N in place of moved to class 3: N
+sv-postfilter	consensus-ids	out.tsv	new Review_status column (set aside: <rules>); ACMG_class keeps AnnotSV's class instead of 3 for a set-aside call
+sv-postfilter	consensus-ids	stderr	the log line says set aside: N in place of moved to class 3: N
+sv-postfilter	empty	out.tsv	new Review_status column (set aside: <rules>); ACMG_class keeps AnnotSV's class instead of 3 for a set-aside call
+sv-postfilter	empty	stderr	the log line says set aside: N in place of moved to class 3: N
+sv-postfilter	header-only	out.tsv	new Review_status column (set aside: <rules>); ACMG_class keeps AnnotSV's class instead of 3 for a set-aside call
+sv-postfilter	header-only	stderr	the log line says set aside: N in place of moved to class 3: N
+sv-postfilter	rules	out.tsv	new Review_status column (set aside: <rules>); ACMG_class keeps AnnotSV's class instead of 3 for a set-aside call
+sv-postfilter	rules	stderr	the log line says set aside: N in place of moved to class 3: N
+sv-postfilter	no-rules	out.tsv	new Review_status column (set aside: <rules>); ACMG_class keeps AnnotSV's class instead of 3 for a set-aside call
+sv-postfilter	no-rules	stderr	the log line says set aside: N in place of moved to class 3: N
+sv-postfilter	sex-male	out.tsv	new Review_status column (set aside: <rules>); ACMG_class keeps AnnotSV's class instead of 3 for a set-aside call
+sv-postfilter	sex-male	stderr	the log line says set aside: N in place of moved to class 3: N
+sv-postfilter	sex-female	out.tsv	new Review_status column (set aside: <rules>); ACMG_class keeps AnnotSV's class instead of 3 for a set-aside call
+sv-postfilter	sex-female	stderr	the log line says set aside: N in place of moved to class 3: N
+sv-postfilter	sex-none	out.tsv	new Review_status column (set aside: <rules>); ACMG_class keeps AnnotSV's class instead of 3 for a set-aside call
+sv-postfilter	sex-none	stderr	the log line says set aside: N in place of moved to class 3: N
+sv-postfilter	traps	out.tsv	new Review_status column (set aside: <rules>); ACMG_class keeps AnnotSV's class instead of 3 for a set-aside call
+sv-postfilter	traps	stderr	the log line says set aside: N in place of moved to class 3: N
+sv-postfilter	frac-rdcn	out.tsv	new Review_status column (set aside: <rules>); ACMG_class keeps AnnotSV's class instead of 3 for a set-aside call
+sv-postfilter	frac-rdcn	stderr	the log line says set aside: N in place of moved to class 3: N
+sv-postfilter	multiline	out.tsv	new Review_status column (set aside: <rules>); ACMG_class keeps AnnotSV's class instead of 3 for a set-aside call
+sv-postfilter	multiline	stderr	the log line says set aside: N in place of moved to class 3: N
+sv-postfilter	benign-coords	out.tsv	new Review_status column (set aside: <rules>); ACMG_class keeps AnnotSV's class instead of 3 for a set-aside call
+sv-postfilter	benign-coords	stderr	the log line says set aside: N in place of moved to class 3: N
+sv-postfilter	benign-coords-bed	out.tsv	new Review_status column (set aside: <rules>); ACMG_class keeps AnnotSV's class instead of 3 for a set-aside call
+sv-postfilter	benign-coords-bed	stderr	the log line says set aside: N in place of moved to class 3: N

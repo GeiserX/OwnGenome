@@ -227,7 +227,7 @@ const KEEP: [&str; 10] = [
     "ACMG_class",
     "AnnotSV_ranking_score",
 ];
-const ADDED: [&str; 10] = [
+const ADDED: [&str; 11] = [
     "Caller",
     "Exon_edge",
     "Exon_edge_detail",
@@ -238,6 +238,7 @@ const ADDED: [&str; 10] = [
     "Depth_support",
     "Rule",
     "Rule_detail",
+    "Review_status",
 ];
 const SUPPORT: [&str; 2] = ["Support", "Support_callers"];
 
@@ -703,57 +704,73 @@ fn region_rules_and_the_depth_check() {
     let (got, summary) = run7(&w, "rules", true);
     let c = |id: &str, k: &str| col(&got, id, k).to_owned();
 
+    // A rule sets a call aside in Review_status; ACMG_class keeps
+    // AnnotSV's class, as the rules do not reclassify the variant.
+    let st = |id: &str| c(id, "Review_status");
     // the region rules
     assert_eq!(
         (
             c("TR_IN", "ACMG_class"),
             c("TR_IN", "AnnotSV_class"),
-            c("TR_IN", "Rule")
+            c("TR_IN", "Rule"),
+            st("TR_IN")
         ),
-        ("3".into(), "4".into(), "tandem_repeat".into()),
-        "an in-frame deletion inside DSPP's coding tandem repeat is class 3, not likely pathogenic"
+        (
+            "4".into(),
+            "4".into(),
+            "tandem_repeat".into(),
+            "set aside: tandem_repeat".into()
+        ),
+        "an in-frame deletion inside DSPP's coding tandem repeat is set aside and keeps class 4"
     );
     assert_eq!(
-        (c("TR_OUT", "ACMG_class"), c("TR_OUT", "Rule")),
-        ("4".into(), String::new()),
-        "the same deletion reaching 254 bp past the repeat stays class 4"
+        (c("TR_OUT", "ACMG_class"), c("TR_OUT", "Rule"), st("TR_OUT")),
+        ("4".into(), String::new(), String::new()),
+        "the same deletion reaching 254 bp past the repeat stays class 4, not set aside"
     );
     assert_eq!(
-        (c("IGH_IN", "ACMG_class"), c("IGH_IN", "Rule")),
-        ("3".into(), "ig_tr_locus".into()),
-        "a deletion inside IGH is class 3 (V(D)J)"
+        (c("IGH_IN", "Rule"), st("IGH_IN")),
+        ("ig_tr_locus".into(), "set aside: ig_tr_locus".into()),
+        "a deletion inside IGH is set aside (V(D)J)"
     );
     assert_eq!(
-        c("IGH_EDGE", "ACMG_class"),
-        "4",
-        "a deletion 39% inside IGH stays class 4"
+        st("IGH_EDGE"),
+        "",
+        "a deletion 39% inside IGH is not set aside"
     );
     assert_eq!(
-        c("IGH_MOST", "ACMG_class"),
-        "3",
-        "a deletion 66% inside IGH is class 3 (gnomAD-SV's rule: over half)"
+        st("IGH_MOST"),
+        "set aside: ig_tr_locus",
+        "a deletion 66% inside IGH is set aside (gnomAD-SV's rule: over half)"
     );
     assert_eq!(
-        (c("MHC_IN", "ACMG_class"), c("MHC_IN", "Rule")),
-        ("3".into(), "mhc".into()),
-        "a deletion inside the MHC is class 3"
+        (c("MHC_IN", "Rule"), st("MHC_IN")),
+        ("mhc".into(), "set aside: mhc".into()),
+        "a deletion inside the MHC is set aside"
     );
     assert_eq!(
         (
             c("ALIAS", "Gene_name"),
             c("ALIAS", "ACMG_class"),
-            c("ALIAS", "Rule")
+            c("ALIAS", "Rule"),
+            st("ALIAS")
         ),
-        ("RHEBP1".into(), "3".into(), "gene_alias".into()),
-        "a class 5 deletion on the pseudogene RHEBP1 is not mapped to RHEB"
+        (
+            "RHEBP1".into(),
+            "5".into(),
+            "gene_alias".into(),
+            "set aside: gene_alias".into()
+        ),
+        "a class 5 deletion on the pseudogene RHEBP1 is not mapped to RHEB, set aside and keeps class 5"
     );
     assert_eq!(
         (
             c("REAL", "Gene_name"),
             c("REAL", "ACMG_class"),
-            c("REAL", "Rule")
+            c("REAL", "Rule"),
+            st("REAL")
         ),
-        ("RHEB".into(), "5".into(), String::new()),
+        ("RHEB".into(), "5".into(), String::new(), String::new()),
         "a class 5 deletion on RHEB itself stays RHEB and class 5"
     );
 
@@ -762,20 +779,26 @@ fn region_rules_and_the_depth_check() {
         (
             c("D_LOW", "Depth_support"),
             c("D_LOW", "ACMG_class"),
-            c("D_LOW", "Rule")
+            c("D_LOW", "Rule"),
+            st("D_LOW")
         ),
-        ("no".into(), "3".into(), "no_depth_support".into()),
-        "a Manta deletion with DHFFC 0.95 has no depth support and is class 3"
+        (
+            "no".into(),
+            "4".into(),
+            "no_depth_support".into(),
+            "set aside: no_depth_support".into()
+        ),
+        "a Manta deletion with DHFFC 0.95 has no depth support and is set aside"
     );
     assert_eq!(
-        (c("D_OK", "Depth_support"), c("D_OK", "ACMG_class")),
-        ("yes".into(), "4".into()),
-        "the same deletion with DHFFC 0.5 stays class 4"
+        (c("D_OK", "Depth_support"), st("D_OK")),
+        ("yes".into(), String::new()),
+        "the same deletion with DHFFC 0.5 is not set aside"
     );
     assert_eq!(
-        (c("DUP_LOW", "Depth_support"), c("DUP_LOW", "ACMG_class")),
-        ("no".into(), "3".into()),
-        "a duplication with DHBFC 1.1 is class 3"
+        (c("DUP_LOW", "Depth_support"), st("DUP_LOW")),
+        ("no".into(), "set aside: no_depth_support".into()),
+        "a duplication with DHBFC 1.1 is set aside"
     );
     assert_eq!(
         (c("DELLY2", "Depth_support"), c("DELLY1", "Depth_support")),
@@ -788,9 +811,9 @@ fn region_rules_and_the_depth_check() {
         "a chrX duplication with RDCN 2 counts when the sex is not given"
     );
     assert_eq!(
-        (c("NODEPTH", "Depth_support"), c("NODEPTH", "ACMG_class")),
-        ("not checked".into(), "4".into()),
-        "no depth value: not checked, class kept"
+        (c("NODEPTH", "Depth_support"), st("NODEPTH")),
+        ("not checked".into(), String::new()),
+        "no depth value: not checked, not set aside"
     );
     assert_eq!(
         c("CNV", "Depth_support"),
@@ -798,43 +821,38 @@ fn region_rules_and_the_depth_check() {
         "a CNVpytor call has depth support"
     );
     assert_eq!(
-        (c("DELLY_GT", "Depth_support"), c("DELLY_GT", "ACMG_class")),
-        ("yes".into(), "4".into()),
+        (c("DELLY_GT", "Depth_support"), st("DELLY_GT")),
+        ("yes".into(), String::new()),
         "a Delly call step 05 added carries the RDCN that passed there (FORMAT GT:RDCN): support"
     );
     assert_eq!(
-        (
-            c("DELLY_NORDCN", "Depth_support"),
-            c("DELLY_NORDCN", "ACMG_class")
-        ),
-        ("unknown".into(), "4".into()),
-        "a long Delly call with no RDCN (a VCF not written by Delly 2.x) keeps its class with unknown support"
+        (c("DELLY_NORDCN", "Depth_support"), st("DELLY_NORDCN")),
+        ("unknown".into(), String::new()),
+        "a long Delly call with no RDCN (a VCF not written by Delly 2.x) is not set aside, with unknown support"
     );
     assert_eq!(
-        (
-            c("DELLY_SHORT", "Depth_support"),
-            c("DELLY_SHORT", "ACMG_class")
-        ),
-        ("not checked".into(), "4".into()),
-        "the same call of 800 bp had no RDCN gate: not checked, class kept"
+        (c("DELLY_SHORT", "Depth_support"), st("DELLY_SHORT")),
+        ("not checked".into(), String::new()),
+        "the same call of 800 bp had no RDCN gate: not checked, not set aside"
     );
 
-    let mut moved: Vec<&str> = got
+    assert!(
+        got.iter().all(|(_, r)| r["ACMG_class"] == r["AnnotSV_class"]),
+        "no row's class is written over: ACMG_class keeps AnnotSV's class"
+    );
+    let mut aside: Vec<&str> = got
         .iter()
-        .filter(|(_, r)| r["ACMG_class"] != r["AnnotSV_class"])
+        .filter(|(_, r)| !r["Review_status"].is_empty())
         .map(|(i, _)| i.as_str())
         .collect();
-    moved.sort_unstable();
+    aside.sort_unstable();
     let mut want = vec![
         "TR_IN", "IGH_IN", "IGH_MOST", "MHC_IN", "ALIAS", "D_LOW", "DUP_LOW", "DELLY2",
     ];
     want.sort_unstable();
-    assert_eq!(
-        moved, want,
-        "exactly the eight rows above are moved to class 3"
-    );
+    assert_eq!(aside, want, "exactly the eight rows above are set aside");
     assert!(
-        summary.contains("moved to class 3: 8; depth support no: 3, not checked: 2, unknown: 1"),
+        summary.contains("set aside: 8; depth support no: 3, not checked: 2, unknown: 1"),
         "the summary line counts them: {summary}"
     );
     assert_eq!(
@@ -856,15 +874,15 @@ fn region_rules_and_the_depth_check() {
         "a sample named Caller stops the step instead of losing its GT and PS: {err}"
     );
 
-    // Red control: without --rules the DSPP and IGH deletions stay class 4.
+    // Red control: without --rules the DSPP and IGH deletions are not set aside.
     let (plain, _) = run7(&w, "norules", false);
     assert_eq!(
         (
-            col(&plain, "TR_IN", "ACMG_class"),
-            col(&plain, "IGH_IN", "ACMG_class")
+            col(&plain, "TR_IN", "Review_status"),
+            col(&plain, "IGH_IN", "Review_status")
         ),
-        ("4", "4"),
-        "red control: without --rules the DSPP and IGH deletions stay class 4"
+        ("", ""),
+        "red control: without --rules the DSPP and IGH deletions are not set aside"
     );
 }
 
@@ -873,7 +891,7 @@ fn delly_depth_by_sex_and_par() {
     let w = Scratch::new("sex");
     let par = asset("par_grch38.bed");
     let c45 = w.put("sex.tsv", &table7(&HEAD7, &SEX_ROWS));
-    let (yes, no) = (("yes", "4"), ("no", "3"));
+    let (yes, no) = (("yes", ""), ("no", "set aside: no_depth_support"));
     let ids = [
         "XDEL1",
         "XDUP2",
@@ -911,7 +929,7 @@ fn delly_depth_by_sex_and_par() {
         assert!(!summary.starts_with("ERROR"), "{summary}");
         let got: Vec<(&str, &str)> = ids
             .iter()
-            .map(|i| (col(&got, i, "Depth_support"), col(&got, i, "ACMG_class")))
+            .map(|i| (col(&got, i, "Depth_support"), col(&got, i, "Review_status")))
             .collect();
         assert_eq!(
             got, want,
@@ -987,11 +1005,13 @@ fn cnvpytor_depth_support_does_not_supply_a_genotype() {
     let (rows, summary) = run(&options, "ID");
     assert_eq!(rows.len(), 4, "{summary}");
     assert_eq!(rows["unresolved"]["ACMG_class"], "5");
+    assert_eq!(rows["unresolved"]["Review_status"], "");
     assert_eq!(rows["unresolved"]["Depth_support"], "yes");
     assert_eq!(rows["unresolved"]["X"], "./.");
     assert!(!rows["unresolved"]["Rule"].contains("source_call_not_supported"));
     for id in ["failed_ft", "reference", "manta"] {
-        assert_eq!(rows[id]["ACMG_class"], "3");
+        assert_eq!(rows[id]["ACMG_class"], "5");
+        assert_eq!(rows[id]["Review_status"], "set aside: source_call_not_supported");
         assert!(rows[id]["Rule"].contains("source_call_not_supported"));
     }
 }
@@ -1018,6 +1038,9 @@ fn remapped_alias_is_not_a_disrupted_gene() {
     assert!(row["Gene_name"].split(';').any(|gene| gene == "RHEBP1"));
     assert_eq!(row["Disrupted_genes"], "SYNTH");
     assert_eq!(row["ACMG_class"], "5");
+    // The alias rule fired, but the class may rest on SYNTH: not set aside.
+    assert_eq!(row["Rule"], "gene_alias");
+    assert_eq!(row["Review_status"], "");
 }
 
 #[test]
@@ -1045,7 +1068,8 @@ fn checked_rows_preserve_source_filter_and_gene_disruption() {
     assert_eq!(rows.len(), 7, "{summary}");
     assert_eq!(rows["exonic"]["Source_filter"], "PASS");
     assert_eq!(rows["failed"]["Source_filter"], "LowQual");
-    assert_eq!(rows["failed"]["ACMG_class"], "3");
+    assert_eq!(rows["failed"]["ACMG_class"], "5");
+    assert_eq!(rows["failed"]["Review_status"], "set aside: source_call_not_supported");
     assert!(rows["failed"]["Rule"].contains("source_call_not_supported"));
     assert_eq!(rows["exonic"]["ACMG_class"], "5");
     assert_eq!(rows["exonic"]["Disrupted_genes"], "BRCA1");

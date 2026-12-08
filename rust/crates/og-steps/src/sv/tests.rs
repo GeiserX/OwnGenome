@@ -672,7 +672,7 @@ fn without_benign_coordinates_the_match_column_is_left_out() {
 }
 
 #[test]
-fn duphold_thresholds_move_the_class() {
+fn duphold_thresholds_set_the_call_aside() {
     let d = scratch("duphold");
     let rows = postfilter_rows(
         &d,
@@ -686,21 +686,34 @@ fn duphold_thresholds_move_the_class() {
         None,
     );
     let get = |i: usize, c: &str| rows[i][c].clone();
-    // Red-first control: DHFFC 0.75 is not below 0.7.
+    // Red-first control: DHFFC 0.75 is not below 0.7. The call is set
+    // aside and keeps its class 4.
     assert_eq!(
-        (get(0, "Depth_support"), get(0, "ACMG_class")),
-        ("no".into(), "3".into())
+        (
+            get(0, "Depth_support"),
+            get(0, "ACMG_class"),
+            get(0, "Review_status")
+        ),
+        ("no".into(), "4".into(), "set aside: no_depth_support".into())
     );
     assert_eq!(get(0, "Rule"), "no_depth_support");
     assert_eq!(
-        (get(1, "Depth_support"), get(1, "ACMG_class")),
-        ("yes".into(), "4".into())
+        (
+            get(1, "Depth_support"),
+            get(1, "ACMG_class"),
+            get(1, "Review_status")
+        ),
+        ("yes".into(), "4".into(), String::new())
     );
     assert_eq!(get(2, "Depth_support"), "no");
     // A fractional RDCN is no evidence, not "no".
     assert_eq!(
-        (get(3, "Depth_support"), get(3, "ACMG_class")),
-        ("not checked".into(), "4".into())
+        (
+            get(3, "Depth_support"),
+            get(3, "ACMG_class"),
+            get(3, "Review_status")
+        ),
+        ("not checked".into(), "4".into(), String::new())
     );
     std::fs::remove_dir_all(d).unwrap();
 }

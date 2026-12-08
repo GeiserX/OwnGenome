@@ -1259,7 +1259,8 @@ fn annotsv_marks_exon_edges_checks_support_and_keeps_downgrades_apart() {
     expect(sv, "count", "2");
     expect(sv, "downgraded.0.sv", r#""20:20000000-20450000""#);
     expect(sv, "downgraded.0.annotsv_class", r#""4""#);
-    expect(sv, "downgraded.0.acmg_class", r#""3""#);
+    // Set aside, not reclassified: the call keeps AnnotSV's class.
+    expect(sv, "downgraded.0.acmg_class", r#""4""#);
     expect(sv, "downgraded.0.rule", r#""ig_tr_locus""#);
     assert_eq!(array(sv, "downgraded").len(), 1);
     assert!(string(sv, "downgraded.0.rule_detail").contains("IGFIX"));
