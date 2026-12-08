@@ -1997,3 +1997,32 @@ fn the_cyp21a2_mapq0_guard() {
         ("called", "none", "0.100", ".")
     );
 }
+
+#[test]
+fn hp_at_0_and_1_copies_reads_as_consistent_with_the_deletion() {
+    let hp = &cat().loci["HP"];
+    let reading = |copies: i64| {
+        let (m, q) = dosage_depths(hp, copies as f64);
+        let b = assess(hp, &m, Some(&q), Sex::Unknown).unwrap();
+        assert_eq!(b.copies, Some(copies));
+        b.reading
+    };
+    let zero = reading(0);
+    for words in [
+        "consistent with no HP gene on either chromosome",
+        "not proof of it",
+        "congenital anhaptoglobinemia",
+        "transfused blood products",
+        "confirm it with a clinical test",
+    ] {
+        assert!(zero.contains(words), "0 copies: {zero}");
+    }
+    let one = reading(1);
+    for words in [
+        "consistent with Hp1",
+        "a carrier of the HP deletion",
+        "confirm it with a clinical test",
+    ] {
+        assert!(one.contains(words), "1 copy: {one}");
+    }
+}
