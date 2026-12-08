@@ -293,7 +293,7 @@ pub struct Span<'a> {
 /// the region's chromosome is not trusted either: the file may have gained
 /// that chromosome after the index was built.
 pub fn read(path: &str, span: Span, note: &mut dyn Write) -> Result<Region, Error> {
-    one_sample(path)?;
+    sole_sample(path)?;
     {
         let index = [".tbi", ".csi"]
             .iter()
@@ -330,10 +330,11 @@ pub fn read(path: &str, span: Span, note: &mut dyn Write) -> Result<Region, Erro
     read_stream(path, span)
 }
 
-/// Refuses a VCF whose `#CHROM` line names more than one sample. A record's
+/// The one sample a VCF's `#CHROM` line names, or `None` when it has no
+/// sample column. Refuses a VCF that names more than one: a record's
 /// genotype is read from the first sample column only, so a joint VCF would
 /// answer with that column's person whoever the lookup is for.
-fn one_sample(path: &str) -> Result<(), Error> {
+pub fn sole_sample(path: &str) -> Result<Option<String>, Error> {
     let file = og_io::open(path).map_err(|e| Error::io(&e, path))?;
     for line in Lines::new(file, Utf8::Replace) {
         let line = line.map_err(|e| Error::io(&e, path))?;
@@ -353,10 +354,10 @@ fn one_sample(path: &str) -> Result<(), Error> {
                     samples.join(", ")
                 )));
             }
-            break;
+            return Ok(samples.first().map(|s| (*s).to_owned()));
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 /// Whether `index` was last written before `path`, the way og-bloodtype

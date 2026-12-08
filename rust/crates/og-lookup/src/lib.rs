@@ -413,6 +413,22 @@ fn answer(
         Some(p) => Some(read(p, note).map_err(|e| (String::new(), e))?),
         None => None,
     };
+    // Both files carry genotypes for the sample named over their column: two
+    // single-sample files of different people must not answer together. The
+    // name itself may differ from the folder's (a vendor's sample id).
+    if let Some(ann_path) = &inp.annotated {
+        let sample = |p: &str| vcf::sole_sample(p).map_err(|e| (String::new(), e));
+        if let (Some(g), Some(a)) = (sample(gvcf_path)?, sample(ann_path)?)
+            && g != a
+        {
+            return Err((
+                String::new(),
+                Error::other(format!(
+                    "{gvcf_path} holds sample {g} but {ann_path} holds sample {a}; a lookup reads one person's genotypes, so give it the genotype and annotated VCFs of the same sample"
+                )),
+            ));
+        }
+    }
     let ask = report::Ask {
         query,
         row,

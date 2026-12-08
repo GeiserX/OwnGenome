@@ -95,6 +95,6 @@ For a recorded pair, the launcher runs validation containers before the query co
 ## Notes
 
 - Positions are GRCh38, the pipeline's reference. A position from a GRCh37 (hg19) source points elsewhere: convert it first, or ask by rsID.
-- The command reads one sample: it stops on a genotype or annotation VCF with more than one sample column, so it never shows another person's genotype under your name. Extract yours first with `bcftools view -s NAME`. It does not check that the column's name matches the sample folder. It changes nothing in your results.
+- The command reads one sample: it stops on a genotype or annotation VCF with more than one sample column, so it never shows another person's genotype under your name. Extract yours first with `bcftools view -s NAME`. It also stops when the genotype and annotation VCFs name different samples. It does not check that the column's name matches the sample folder. It changes nothing in your results.
 - The reports part reads `summary.json` as it is. After rerunning a step, rerun `generate-report.sh` so the lookup sees the new result. Sections that did not run are not read; a section from an earlier run is marked stale.
 - An answer here is a reading of your own files, not a clinical result. A finding that matters goes to a genetic counsellor or physician and is confirmed by a clinical test.

@@ -124,3 +124,40 @@ fn a_one_sample_file_still_answers() {
         "{out}"
     );
 }
+
+/// Two single-sample files of different people pass the one-sample rule
+/// one by one; together they would print one person's genotype beside the
+/// other's annotation. The lookup refuses them. The same sample in both,
+/// under a vendor id of its own, still answers.
+#[test]
+fn genotype_and_annotation_files_of_different_samples_are_refused() {
+    let d = dir("rv_lookup_one_sample_pair");
+    let a = d.join("a.vcf");
+    fs::write(&a, vcf(&["SYNTH_A"], &["0/0"])).unwrap();
+    let b = d.join("b.vcf");
+    fs::write(&b, vcf(&["SYNTH_B"], &["1/1"])).unwrap();
+    let (rc, out, err) = lookup(&[
+        "--gvcf",
+        a.to_str().unwrap(),
+        "--annotated",
+        b.to_str().unwrap(),
+    ]);
+    assert_ne!(rc, 0, "{out}{err}");
+    assert!(!out.contains("genotype: "), "{out}");
+    assert!(!out.contains("variant: "), "{out}");
+    assert!(
+        err.contains("holds sample SYNTH_A but") && err.contains("holds sample SYNTH_B"),
+        "{err}"
+    );
+
+    let b_too = d.join("b_ann.vcf");
+    fs::write(&b_too, vcf(&["SYNTH_B"], &["1/1"])).unwrap();
+    let (rc, out, err) = lookup(&[
+        "--gvcf",
+        b.to_str().unwrap(),
+        "--annotated",
+        b_too.to_str().unwrap(),
+    ]);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(out.contains("genotype: T/T"), "{out}");
+}
