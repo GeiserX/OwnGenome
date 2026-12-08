@@ -1,0 +1,1 @@
+- The glossary's PASS entry now tells the three FILTER values apart: PASS, a named filter (failed it) and `.` (no filter applied, quality not judged), instead of calling every non-PASS call a quality concern.
