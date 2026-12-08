@@ -14,7 +14,8 @@ use pycompat::csv::DictRow;
 use pycompat::json::Value;
 use std::collections::HashMap;
 
-/// A record count and the records that PASS.
+/// A record count and the records that PASS: one per VCF line, not one
+/// per SV, so the two mate records of a Manta breakend pair count twice.
 fn count_vcf(path: &str) -> Result<(usize, usize), String> {
     let (mut total, mut pass) = (0, 0);
     vcf_lines(path, |l| {
