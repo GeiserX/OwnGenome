@@ -221,12 +221,14 @@ fn unverified_alleles(
             if let Ok(hit) = Hit::parse(row, *floor)
                 && let Some(reason) = hit.call_evidence.clone()
             {
-                let entry = out.entry(allele_key(&hit.chrom, hit.pos, &hit.reference, &hit.alt));
-                if reason == og_clinvar::ARRAY_REVIEW {
-                    entry.insert_entry(reason);
-                } else {
-                    entry.or_insert(reason);
-                }
+                // A failed sample filter (FT) with its code is never hidden
+                // by a HIGH-impact record's plainer reason, nor by it.
+                let key = allele_key(&hit.chrom, hit.pos, &hit.reference, &hit.alt);
+                let held = match out.remove(&key) {
+                    Some(high) => super::clinvar::richer_reason(high, reason),
+                    None => reason,
+                };
+                out.insert(key, held);
             }
         }
     }

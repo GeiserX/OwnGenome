@@ -980,6 +980,47 @@ mod tests {
         assert_eq!(quality(), held);
     }
 
+    /// A CPSR row's allele whose step 06 hit failed the caller's sample
+    /// filter (FT) and has no GQ or DP, while the clinical filter's
+    /// HIGH-impact record of it has only no GQ or DP: the row keeps the
+    /// failed filter's code beside the missing-metrics reason.
+    #[test]
+    fn cpsr_keeps_a_failed_sample_filter_beside_a_high_impact_reason() {
+        let dir = Dir::new("cpsr-ft-beside-high");
+        let mut input = input(&dir);
+        input.assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets").into();
+        let header = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+        let high = format!(
+            "##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Format: Allele|Consequence|IMPACT|SYMBOL|Feature|CANONICAL|MANE_SELECT\">\n{header}chr13\t32340300\t.\tG\tA\t50\tPASS\tCSQ=A|stop_gained|HIGH|BRCA2|T1|YES|NM_1\tGT\t0/1\n"
+        );
+        dated(&dir, "clinical/S_clinical.vcf.gz", &high, 10);
+        dated(
+            &dir,
+            "clinvar/S_clinvar_hits.vcf",
+            &format!(
+                "{header}chr13\t32340300\t.\tG\tA\t50\tPASS\tGENEINFO=BRCA2:675\tGT:FT\t0/1:LowGQ\n"
+            ),
+            10,
+        );
+        dated(
+            &dir,
+            "cpsr/S.cpsr.grch38.classification.tsv.gz",
+            "VAR_ID\tSYMBOL\tCLASSIFICATION\tDP_CONTROL\n13_32340300_G_A\tBRCA2\tPathogenic\t30\n",
+            10,
+        );
+        assert_eq!(
+            cpsr_call_quality(&collect(&input).unwrap()),
+            (
+                Value::Bool(true),
+                Some(Value::Str(
+                    "The caller's sample filter (FORMAT/FT) failed this genotype (FT LowGQ). \
+                     No genotype quality or read depth. Confirm with clinical testing"
+                        .to_owned()
+                )),
+            )
+        );
+    }
+
     #[test]
     fn cpsr_uses_current_or_completed_clinvar_hits() {
         use super::super::model::State;

@@ -317,18 +317,22 @@ impl HighRecord {
         self.gq.is_none() && self.dp.is_none()
     }
 
-    /// Why the call is held for review, if it is: an array probe, no GQ
-    /// and no DP, or a sample filter (FORMAT/FT) that failed it.
+    /// Why the call is held for review, if it is: a sample filter
+    /// (FORMAT/FT) that failed it, an array probe, no GQ and no DP. A failed
+    /// filter keeps its code beside the other reason (the one rule of
+    /// `og_clinvar::call_evidence`).
     pub(super) fn call_evidence(&self) -> Option<String> {
         let array = self.why.iter().any(|why| why == og_clinvar::ARRAY_REVIEW);
-        og_clinvar::unverified_call(array, self.gq.is_some(), self.dp.is_some())
-            .map(str::to_owned)
-            .or_else(|| {
-                self.why
-                    .iter()
-                    .find_map(|why| why.strip_prefix(SAMPLE_FILTER_WHY))
-                    .map(og_clinvar::sample_filter_evidence)
-            })
+        let ft = self
+            .why
+            .iter()
+            .find_map(|why| why.strip_prefix(SAMPLE_FILTER_WHY));
+        og_clinvar::call_evidence(
+            array,
+            self.gq.is_some(),
+            self.dp.is_some(),
+            ft.map(str::as_bytes),
+        )
     }
 }
 
@@ -1130,12 +1134,9 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 );
                 f.insert("weak_call".into(), Value::Bool(x.weak));
                 let key = (ch.clone(), *pos, r.clone(), a.clone());
-                let unverified = x.call_evidence().map(|reason| {
-                    if reason == og_clinvar::ARRAY_REVIEW {
-                        reason
-                    } else {
-                        unverified.get(&key).cloned().unwrap_or(reason)
-                    }
+                let unverified = x.call_evidence().map(|reason| match unverified.get(&key) {
+                    Some(hit) => super::clinvar::richer_reason(reason, hit.clone()),
+                    None => reason,
                 });
                 if let Some(reason) = &unverified {
                     f.insert("call_evidence".into(), Value::Str(reason.clone()));

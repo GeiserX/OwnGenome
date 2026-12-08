@@ -75,6 +75,25 @@ pub type HitRecords = (Floor, Vec<Vec<String>>);
 // token keeps HitRecords and all published VCF/TSV fields compatible.
 const ARRAY_ROW: &str = "PGP_OWNGENOME_ARRAY";
 
+/// Of two reasons to hold the same allele (its own call's and another
+/// record's), the one that says more: a failed sample filter (FORMAT/FT)
+/// with its code first, then an array probe. A tie keeps the array reason of
+/// `own`, and otherwise takes `other`, the step 06 hit's.
+pub fn richer_reason(own: String, other: String) -> String {
+    let rank = |r: &str| {
+        2 * u8::from(r.starts_with(og_clinvar::SAMPLE_FILTER_FAILED))
+            + u8::from(r.contains(
+                og_clinvar::ARRAY_REVIEW.trim_end_matches(". Confirm with clinical testing"),
+            ))
+    };
+    match rank(&own).cmp(&rank(&other)) {
+        std::cmp::Ordering::Greater => own,
+        std::cmp::Ordering::Less => other,
+        std::cmp::Ordering::Equal if own == og_clinvar::ARRAY_REVIEW => own,
+        std::cmp::Ordering::Equal => other,
+    }
+}
+
 /// The hits VCF, read once: its call floor and its data lines.
 #[derive(Debug, Clone)]
 pub struct HitsVcf {

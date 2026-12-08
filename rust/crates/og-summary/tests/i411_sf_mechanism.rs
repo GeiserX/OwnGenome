@@ -514,4 +514,24 @@ fn a_high_impact_call_the_sample_filter_failed_is_held_for_review() {
         assert_eq!(of(&v, "high_impact", "BRCA2").len(), 1, "FT {ft}: {v:?}");
         assert_eq!(int(&v, "high_impact_rare"), Some(1), "FT {ft}");
     }
+    // With no GQ and no DP, the failed filter keeps its code beside the
+    // missing-metrics reason.
+    let bare = record(
+        BRCA2,
+        "stop_gained",
+        "HIGH",
+        "BRCA2",
+        "0.0001",
+        ("GT:FT", "0/1:LowGQ"),
+    );
+    let v = tier(Vec::new(), Some(&[bare]));
+    assert!(of(&v, "high_impact", "BRCA2").is_empty(), "{v:?}");
+    let held = of(&v, "not_reported", "BRCA2");
+    assert_eq!(held.len(), 1, "{v:?}");
+    assert_eq!(
+        s(held[0], "call_evidence"),
+        "The caller's sample filter (FORMAT/FT) failed this genotype (FT LowGQ). \
+         No genotype quality or read depth. Confirm with clinical testing",
+        "{v:?}"
+    );
 }
