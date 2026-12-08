@@ -16,7 +16,9 @@
 #      (%TGT and %GT), hom-ALT rows included: a converter that writes a
 #      homozygous ALT call as 0/0, the plink failure the script exists to
 #      avoid, fails here;
-#   6. the build check says these few heterozygous calls are too few to check.
+#   6. the build check says these few heterozygous calls are too few to check;
+#   7. the closing advice lists steps 6, 11 and 25 and says PGx (steps 7 and
+#      27) on array data needs Nextflow's --allow_unfiltered opt-in.
 # Then a cut AncestryDNA file: the script stops with the line number of the
 # damaged row and writes no VCF.
 # Then the genome build, which the script checks instead of trusting the
@@ -100,6 +102,12 @@ run_fixture() {
   sed 's/^/    /' "${WORK}/${name}.log"
   if [ "$rc" -ne 0 ]; then fail "${name}: chip-to-vcf.sh exited ${rc}"; return; fi
   pass "${name}: chip-to-vcf.sh exited 0"
+  # Array PGx is opt-in in Nextflow: the closing advice must not send the
+  # user to steps 7 and 27 as if they were default.
+  if grep -q 'run pipeline steps 6, 11 and 25 on this VCF' "${WORK}/${name}.log" \
+    && grep -q -- '--allow_unfiltered true' "${WORK}/${name}.log"; then
+    pass "${name}: the closing advice keeps PGx opt-in"
+  else fail "${name}: the closing advice does not say PGx on array data is opt-in"; fi
   vcf="${g}/S1/vcf/S1.vcf.gz"
   if [ ! -s "$vcf" ]; then fail "${name}: no ${vcf}"; return; fi
   bcf "$g" query -f '%CHROM\t%POS\t[%GT]\n' /g/S1/vcf/S1.vcf.gz > "${WORK}/${name}.tsv"

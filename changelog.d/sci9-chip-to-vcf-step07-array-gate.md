@@ -1,0 +1,1 @@
+- `chip-to-vcf.sh` no longer ends by recommending steps 7 and 27 (PharmCAT, CPIC) on array data: it lists steps 6, 11 and 25, says the Nextflow pipeline runs PGx on an array VCF only with `--allow_unfiltered true`, and asks for a clinical test before acting on an array PGx call.
