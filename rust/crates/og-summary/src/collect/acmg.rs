@@ -844,6 +844,49 @@ fn recessive_condition(gene: &str, phenotype: &Phenotype, conditions: &[Conditio
         .is_some_and(|first| is_recessive(first) && supported.all(is_recessive))
 }
 
+/// The disease a hit is shown under. KCNQ1 and KCNH2 are listed for long QT
+/// syndrome, and ClinGen's SF v3.3 pairs make short QT syndrome reportable
+/// for both. The two change the QT interval in opposite directions, so a hit
+/// whose supported ClinVar conditions are all short QT is shown as short QT,
+/// and a hit that names both is shown as either.
+fn shown_phenotype(gene: &str, phenotype: &Phenotype, conditions: &[Condition]) -> String {
+    const SHORT_PHRASE: &str = "short qt syndrome";
+    let short_ids: &[&str] = match gene {
+        "KCNQ1" => &["MONDO:0000453", "OMIM:609621"],
+        "KCNH2" => &["MONDO:0000453", "OMIM:609620"],
+        _ => return phenotype.name.clone(),
+    };
+    let short = Phenotype {
+        name: String::new(),
+        ids: short_ids.iter().map(|s| (*s).to_owned()).collect(),
+        phrases: vec![SHORT_PHRASE.to_owned()],
+    };
+    let long = Phenotype {
+        name: String::new(),
+        ids: phenotype
+            .ids
+            .iter()
+            .filter(|id| !short_ids.contains(&disease_id(id)))
+            .cloned()
+            .collect(),
+        phrases: phenotype
+            .phrases
+            .iter()
+            .filter(|p| p.as_str() != SHORT_PHRASE)
+            .cloned()
+            .collect(),
+    };
+    let supported: Vec<_> = conditions.iter().filter(|c| phenotype.matches(c)).collect();
+    match (
+        supported.iter().any(|c| long.matches(c)),
+        supported.iter().any(|c| short.matches(c)),
+    ) {
+        (false, true) => "short QT syndrome".to_owned(),
+        (true, true) => format!("{} or short QT syndrome", phenotype.name),
+        _ => phenotype.name.clone(),
+    }
+}
+
 fn matches_phrase<'a>(name: &str, phrases: impl Iterator<Item = &'a str>) -> bool {
     phrases.into_iter().any(|p| {
         name.match_indices(p)
@@ -1045,7 +1088,10 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                         f.insert(k.into(), v);
                     }
                     if let Some(p) = phenotype {
-                        f.insert("acmg_phenotype".into(), Value::Str(p.name.clone()));
+                        f.insert(
+                            "acmg_phenotype".into(),
+                            Value::Str(shown_phenotype(g, p, conditions)),
+                        );
                         f.insert(
                             "condition_not_acmg".into(),
                             Value::Bool(p.other_disease(g, conditions)),
@@ -1779,6 +1825,50 @@ mod tests {
             );
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_short_qt_hit_is_not_shown_as_long_qt() {
+        let shown = |gene: &str, condition: &str, id: Option<&str>| {
+            let Value::Object(row) = qualifying_sf_row(gene, condition, id) else {
+                unreachable!()
+            };
+            match row.get("acmg_phenotype") {
+                Some(Value::Str(p)) => p.clone(),
+                other => panic!("{gene} {condition}: {other:?}"),
+            }
+        };
+        for (gene, long, short_id) in [
+            ("KCNH2", "long QT syndrome type 2", "OMIM:609620"),
+            ("KCNQ1", "long QT syndrome type 1", "OMIM:609621"),
+        ] {
+            // Short QT alone, by name or by id: shown as short QT.
+            assert_eq!(
+                shown(gene, "Short QT syndrome 1", None),
+                "short QT syndrome"
+            );
+            assert_eq!(
+                shown(gene, "alternate submitted label", Some(short_id)),
+                "short QT syndrome"
+            );
+            // Long QT: the listed disease, unchanged.
+            assert_eq!(shown(gene, "Long QT syndrome", None), long);
+            // A panel term beside short QT does not make it long QT.
+            assert_eq!(
+                shown(gene, "Short QT syndrome|not provided", None),
+                "short QT syndrome"
+            );
+            // Both named: either one.
+            assert_eq!(
+                shown(gene, "Short QT syndrome|Long QT syndrome", None),
+                format!("{long} or short QT syndrome")
+            );
+        }
+        // Other genes keep the listed disease.
+        assert_eq!(
+            shown("SCN5A", "Long QT syndrome", None),
+            phenotypes(SF_CASE_ASSETS).unwrap()["SCN5A"].name
+        );
     }
 
     #[test]
