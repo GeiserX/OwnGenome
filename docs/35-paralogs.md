@@ -287,7 +287,7 @@ For a PacBio HiFi BAM, [Paraphase](https://github.com/PacificBiosciences/parapha
 
 | Gene | Why it matters | What the row says |
 |---|---|---|
-| SMN1, SMN2 | spinal muscular atrophy | copies of SMN1, of SMN2, and of SMN with exons 7-8 deleted |
+| SMN1, SMN2 | spinal muscular atrophy | copies of SMN1, of SMN2, and of SMN with exons 7-8 deleted. At 2 or more SMN1 copies the detail says this rules out a carrier by copy number only: a 2+0 carrier (both copies on one chromosome) or an intragenic SMN1 variant is not ruled out. When Paraphase counted one SMN1 haplotype twice (`two_copy_haplotypes`, identical sequences), it adds that which chromosome carries each copy is not resolved |
 | HBA1, HBA2 | alpha-thalassaemia | the alpha-globin genotype (`aa/aa`, `-a/aa`, `--/aa`...), the total copy number, and the 3.7 kb and 4.2 kb deletions or duplications by name. The 4.2 kb duplication adds HBA2. When a 3.7 kb hybrid is present, the detail lists its copies separately and the individual gene copy-number cells remain unresolved. [Paraphase HBA1/HBA2 documentation](https://github.com/PacificBiosciences/paraphase/blob/v4.1.0/docs/HBA1_HBA2.md) |
 | CYP21A2 | congenital adrenal hyperplasia | copies of the RCCX module (each holds CYP21A2 or its pseudogene CYP21A1P), and Paraphase's annotation of each CYP21A2 allele |
 | GBA1 | Gaucher disease, Parkinson's risk | copies of GBA1 apart from GBAP1 when Paraphase tells them apart, else of the family; the detail says which, and names a GBA1/GBAP1 fusion |

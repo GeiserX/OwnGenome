@@ -118,7 +118,8 @@ hba\tHBA2\t1\tcalled\tgenotype -a/aa (3 alpha-globin genes); 4.2 kb deletion (-a
 ncf1\tNCF1\t2\tcalled\t.\t6\t.\t.\n\
 pms2\tPMS2\t2\tcalled\t.\t4\t.\t.\n\
 rccx\tCYP21A2 (RCCX)\t4\tcalled\tRCCX module copies (each carries CYP21A2 or its pseudogene CYP21A1P); CYP21A2 alleles: WT / WT\t4\t.\t.\n\
-smn1\tSMN1\t2\tcalled\t.\t4\t120\t31.5\n\
+smn1\tSMN1\t2\tcalled\tnot a carrier by copy number; a 2+0 carrier (both SMN1 copies on one chromosome) or an \
+intragenic SMN1 variant is not ruled out\t4\t120\t31.5\n\
 smn1\tSMN2\t.\tno call\tone haplotype seen and the depth does not settle one copy or two\t4\t120\t31.5\n\
 smn1\tSMN exon 7-8 deletion\t0\tcalled\t.\t4\t120\t31.5\n\
 strc\tSTRC\t2\tcalled\t.\t4\t.\t.\n\
@@ -765,4 +766,41 @@ fn og_s_own_fixes_in_the_table() {
         &genes,
     ]);
     assert!(rc == 1 && !std::path::Path::new(&cn).exists(), "{rc} {out}");
+}
+
+#[test]
+fn two_smn1_copies_keep_the_silent_carrier_caveat() {
+    // Two SMN1 copies rule out a carrier by copy number only: a 2+0 carrier
+    // (both copies on one chromosome) and an intragenic variant read the
+    // same, and two identical haplotypes do not place the copies.
+    let genes = repo("assets/paraphase_genes.tsv");
+    let caveat = "not a carrier by copy number; a 2+0 carrier (both SMN1 copies on one chromosome) or an \
+                  intragenic SMN1 variant is not ruled out";
+    let twice = "Paraphase counted one SMN1 haplotype twice (identical sequences): which chromosome \
+                 carries each copy is not resolved";
+    let detail = |text: &str| -> String {
+        let rows = cn_table(&json(text), &genes);
+        rows.iter()
+            .find(|r| r.get(1).map(String::as_str) == Some("SMN1"))
+            .unwrap_or_else(|| panic!("no SMN1 row: {rows:?}"))[4]
+            .clone()
+    };
+    let two = detail(
+        r#"{"smn1": {"total_cn": 4, "two_copy_haplotypes": [], "region_specific_info": {"smn1_cn": 2, "smn2_cn": 2}}}"#,
+    );
+    assert_eq!(two, caveat);
+    let same = detail(
+        r#"{"smn1": {"total_cn": 4, "two_copy_haplotypes": ["smn1_smn1hap1"], "region_specific_info": {"smn1_cn": 2, "smn2_cn": 2}}}"#,
+    );
+    assert_eq!(same, format!("{caveat}; {twice}"));
+    // A twice-counted SMN2 haplotype says nothing about SMN1.
+    let smn2 = detail(
+        r#"{"smn1": {"total_cn": 4, "two_copy_haplotypes": ["smn1_smn2hap1"], "region_specific_info": {"smn1_cn": 2, "smn2_cn": 2}}}"#,
+    );
+    assert_eq!(smn2, caveat);
+    // One copy keeps no such line: the count itself is the carrier pattern.
+    let one = detail(
+        r#"{"smn1": {"total_cn": 3, "region_specific_info": {"smn1_cn": 1, "smn2_cn": 2}}}"#,
+    );
+    assert!(!one.contains("2+0"), "{one}");
 }
