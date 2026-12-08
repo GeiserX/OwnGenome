@@ -1,0 +1,1 @@
+- The fastp page no longer says the duplication rate comes from the first million reads. fastp estimates it over all the pairs it reads, from exact sequence copies, which is not the position-based rate samtools markdup gives on the BAM.
