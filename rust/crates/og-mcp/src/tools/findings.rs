@@ -410,6 +410,7 @@ mod tests {
             caveat: Vec::new(),
             plan: &[],
             viewer: None,
+            close_with_act: false,
         };
         let result = serde_json::to_value(item(&row, &[])).unwrap();
         let kept = result["evidence"].as_array().unwrap();

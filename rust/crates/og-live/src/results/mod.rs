@@ -1796,12 +1796,15 @@ pub struct FindingView {
     pub plan: &'static [&'static str],
     /// The locus the reads viewer opens.
     pub viewer: Option<String>,
+    /// A finding below act that stays closed with act results (a class 5
+    /// structural variant whose call is not confirmed).
+    pub close_with_act: bool,
 }
 
 impl FindingView {
     /// CPSR sensitivity is independent of the finding's clinical level.
     pub fn closes_with_act(&self) -> bool {
-        self.level == "act" || self.section == "cpsr"
+        self.level == "act" || self.close_with_act || self.section == "cpsr"
     }
 }
 
@@ -1890,6 +1893,7 @@ fn finding_view(f: &Finding, cards: &[Obj]) -> FindingView {
         evidence,
         caveat,
         viewer: f.viewer.clone(),
+        close_with_act: f.close_with_act,
     }
 }
 
