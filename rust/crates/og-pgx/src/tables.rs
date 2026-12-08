@@ -76,12 +76,26 @@ pub struct PypgxCall {
     pub phenotype: String,
     /// What step 32 found weak in the evidence for the call: its
     /// `Defining_filter` when not `PASS` and its `Quality` when not `ok`,
-    /// `"; "`-joined. Empty when neither is, or the summary predates them.
+    /// `"; "`-joined, or that it never checked the call against the VCF
+    /// (the defining variants not looked up, or a summary that predates
+    /// the evidence columns). Empty when the evidence holds.
     pub weak: String,
 }
 
-/// Step 32's `Defining_filter` and `Quality` cells that are not weak.
-fn weak_evidence(filter: &str, quality: &str) -> String {
+/// What a summary without step 32's evidence columns says of each call.
+const NOT_CHECKED: &str =
+    "not checked against the VCF: the pypgx summary has no Defining_filter or Quality column";
+
+/// Step 32's `Defining_variants`, `Defining_filter` and `Quality` cells
+/// that are weak. `None` cells: the summary has no such column.
+fn weak_evidence(variants: Option<&str>, filter: Option<&str>, quality: Option<&str>) -> String {
+    let (Some(filter), Some(quality)) = (filter, quality) else {
+        return NOT_CHECKED.to_owned();
+    };
+    if variants == Some("not looked up") {
+        return "not checked against the VCF: step 32 did not look up the defining variants"
+            .to_owned();
+    }
     let fine_filter = ["", "PASS", "none", "N/A"].contains(&filter);
     // `ok (defining ALT genotypes verified)` is step 32's CYP2D6 `ok`.
     let fine_quality = ["", "ok", "N/A"].contains(&quality) || quality.starts_with("ok (");
@@ -109,9 +123,12 @@ pub(crate) fn read_pypgx_with_marker(
     path: &str,
 ) -> Result<(HashMap<String, PypgxCall>, Option<usize>), PyErr> {
     let (header, rows) = dict_rows(&read_text(path)?)?;
-    let structured = header
-        .as_ref()
-        .is_some_and(|h| h.iter().any(|name| name == "Core_dosage"));
+    let has = |column: &str| {
+        header
+            .as_ref()
+            .is_some_and(|h| h.iter().any(|n| n == column))
+    };
+    let structured = has("Core_dosage");
     let mut out = HashMap::new();
     let mut core_dosage = None;
     for r in &rows {
@@ -142,7 +159,11 @@ pub(crate) fn read_pypgx_with_marker(
                 PypgxCall {
                     diplotype: get("Diplotype").to_owned(),
                     phenotype: phenotype.to_owned(),
-                    weak: weak_evidence(get("Defining_filter"), get("Quality")),
+                    weak: weak_evidence(
+                        has("Defining_variants").then(|| get("Defining_variants")),
+                        has("Defining_filter").then(|| get("Defining_filter")),
+                        has("Quality").then(|| get("Quality")),
+                    ),
                 },
             );
         }

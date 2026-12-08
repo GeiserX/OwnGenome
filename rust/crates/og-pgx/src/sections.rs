@@ -341,18 +341,21 @@ pub fn pypgx_warnings(
         } else {
             phen
         };
+        // Step 32 found the variants pypgx's alleles rest on missing, not
+        // passing or of low quality, or never checked them: the call is not
+        // confirmed. The summary keeps only the WARNING line, so it says so.
+        let weak = if p.weak.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " The VCF does not confirm pypgx's call ({}): it may be wrong. Confirm it before you act on it.",
+                p.weak
+            )
+        };
         lines.push(format!(
-            "  WARNING: PharmCAT has {what} for {gene}, but pypgx (step 32) called {dip} ({phen}). The medications above do not cover {gene}.",
+            "  WARNING: PharmCAT has {what} for {gene}, but pypgx (step 32) called {dip} ({phen}).{weak} The medications above do not cover {gene}.",
             gene = c.gene
         ));
-        if !p.weak.is_empty() {
-            // Step 32 found the variants pypgx's alleles rest on missing,
-            // not passing or of low quality: the call is not confirmed.
-            lines.push(format!(
-                "    The VCF does not confirm pypgx's call ({}): it may be wrong. Confirm it before you act on it.",
-                p.weak
-            ));
-        }
         // Every drug PharmCAT links to the gene, not only the ones whose
         // guidance happened to match another gene of this sample.
         let names = gene_drugs(&c.gene, guidance, related);

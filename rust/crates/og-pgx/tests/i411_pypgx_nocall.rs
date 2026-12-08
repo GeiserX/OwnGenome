@@ -172,50 +172,75 @@ fn a_real_pypgx_call_still_warns() {
 }
 
 /// A pypgx call whose defining variant step 32 found not carried, not
-/// passing or of low quality is not confirmed by the VCF: the WARNING says
-/// so, and a call with passing evidence is not qualified.
+/// passing or of low quality, or that step 32 never checked against the
+/// VCF, is not confirmed: the WARNING line itself says so, since the
+/// summary (og summary collect) keeps only the `WARNING:` lines of the
+/// recommendations. A call with passing evidence is not qualified.
 #[test]
 fn a_pypgx_call_on_weak_defining_variants_is_qualified() {
     let s = Scratch::new("weak-evidence");
     let rep = report(&[gene("CYP2C9", "Unknown", "Unknown", "No Result", None)]);
-    for (filter, quality, weak) in [
+    let not_checked =
+        "not checked against the VCF: the pypgx summary has no Defining_filter or Quality column";
+    let row = |variants: &str, filter: &str, quality: &str| {
+        format!(
+            "Gene\tDiplotype\tPhenotype\tDefining_variants\tDefining_filter\tQuality\n\
+             CYP2C9\t*1/*3\tIntermediate Metabolizer\t{variants}\t{filter}\t{quality}\n"
+        )
+    };
+    for (table, weak) in [
         (
-            "not in the VCF: chr10:94981296 A>C",
-            "ok",
+            row("0/1 in the VCF", "not in the VCF: chr10:94981296 A>C", "ok"),
             Some("not in the VCF: chr10:94981296 A>C"),
         ),
         (
-            "not PASS: chr10:94981296 A>C sample FT LowGQ",
-            "ok",
+            row(
+                "1/1 in the VCF",
+                "not PASS: chr10:94981296 A>C sample FT LowGQ",
+                "ok",
+            ),
             Some("not PASS: chr10:94981296 A>C sample FT LowGQ"),
         ),
         (
-            "PASS",
-            "low-confidence: check the reads",
+            row("1/1 in the VCF", "PASS", "low-confidence: check the reads"),
             Some("low-confidence: check the reads"),
         ),
-        ("PASS", "ok", None),
+        (
+            row("not looked up", "N/A", "N/A"),
+            Some("not checked against the VCF: step 32 did not look up the defining variants"),
+        ),
+        // A saved summary from before step 32 wrote its evidence columns.
+        (
+            "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\n\
+             CYP2C9\t*1/*3\tIntermediate Metabolizer\t.\tVCF\n"
+                .to_owned(),
+            Some(not_checked),
+        ),
+        (row("1/1 in the VCF", "PASS", "ok"), None),
     ] {
-        let pg = s.put(
-            "pypgx.tsv",
-            &format!(
-                "Gene\tDiplotype\tPhenotype\tDefining_filter\tQuality\nCYP2C9\t*1/*3\tIntermediate Metabolizer\t{filter}\t{quality}\n"
-            ),
-        );
+        let pg = s.put("pypgx.tsv", &table);
         let (rc, rec, _, _) = run(&s, &rep, &["--pypgx", &pg]);
         assert_eq!(rc, 0, "{rec}");
+        // og summary collect's rule: the text after `WARNING:` of each
+        // line that starts with it.
+        let warnings: Vec<&str> = rec
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("WARNING:"))
+            .map(str::trim)
+            .filter(|w| w.contains("CYP2C9"))
+            .collect();
+        assert_eq!(warnings.len(), 1, "{rec}");
+        let w = warnings[0];
         assert!(
-            rec.contains(
-                "WARNING: PharmCAT has no result for CYP2C9, but pypgx (step 32) called *1/*3"
-            ),
-            "{rec}"
+            w.starts_with("PharmCAT has no result for CYP2C9, but pypgx (step 32) called *1/*3"),
+            "{w}"
         );
         match weak {
-            Some(w) => assert!(
-                rec.contains(&format!(
-                    "The VCF does not confirm pypgx's call ({w}): it may be wrong."
+            Some(why) => assert!(
+                w.contains(&format!(
+                    "The VCF does not confirm pypgx's call ({why}): it may be wrong. Confirm it before you act on it."
                 )),
-                "{filter} / {quality}: {rec}"
+                "{table}: {w}"
             ),
             None => assert!(!rec.contains("does not confirm"), "{rec}"),
         }

@@ -29,7 +29,7 @@ Uncallable Genes:
 PharmCAT and pypgx:
 ------------------------------------------------------------------------
 
-  WARNING: PharmCAT has no single result (2 possible diplotypes) for CYP2C19, but pypgx (step 32) called *1/*2 (Intermediate Metabolizer). The medications above do not cover CYP2C19.
+  WARNING: PharmCAT has no single result (2 possible diplotypes) for CYP2C19, but pypgx (step 32) called *1/*2 (Intermediate Metabolizer). The VCF does not confirm pypgx's call (not checked against the VCF: the pypgx summary has no Defining_filter or Quality column): it may be wrong. Confirm it before you act on it. The medications above do not cover CYP2C19.
     Drugs affected by CYP2C19: clopidogrel, voriconazole, escitalopram, citalopram, sertraline, amitriptyline, clomipramine, doxepin, imipramine, trimipramine, lansoprazole, omeprazole, pantoprazole, dexlansoprazole
     Review them with the pypgx call and docs/32-pypgx.md.
 

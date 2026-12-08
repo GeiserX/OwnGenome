@@ -27,11 +27,11 @@ Uncallable Genes:
 PharmCAT and pypgx:
 ------------------------------------------------------------------------
 
-  WARNING: PharmCAT has no result for CYP2D6, but pypgx (step 32) called *1/*4 (Intermediate Metabolizer). The medications above do not cover CYP2D6.
+  WARNING: PharmCAT has no result for CYP2D6, but pypgx (step 32) called *1/*4 (Intermediate Metabolizer). The VCF does not confirm pypgx's call (not checked against the VCF: the pypgx summary has no Defining_filter or Quality column): it may be wrong. Confirm it before you act on it. The medications above do not cover CYP2D6.
     Drugs affected by CYP2D6: codeine, tramadol
     Review them with the pypgx call and docs/32-pypgx.md.
   NOTE: PharmCAT has no result for CYP2C9; pypgx (step 32) called *1/*1 (Normal Metabolizer).
-  WARNING: PharmCAT has no result for CYP3A5, but pypgx (step 32) called *3/*3 (no phenotype). The medications above do not cover CYP3A5.
+  WARNING: PharmCAT has no result for CYP3A5, but pypgx (step 32) called *3/*3 (no phenotype). The VCF does not confirm pypgx's call (not checked against the VCF: the pypgx summary has no Defining_filter or Quality column): it may be wrong. Confirm it before you act on it. The medications above do not cover CYP3A5.
     Drugs affected by CYP3A5: tacrolimus
     Review them with the pypgx call and docs/32-pypgx.md.
 
