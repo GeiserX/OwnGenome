@@ -408,6 +408,36 @@ mod tests {
         );
     }
 
+    /// A conflicting record is not always 1 star: each row keeps its own
+    /// review status and the stars ClinVar gives it (0 without assertion
+    /// criteria, 3 after expert-panel review).
+    #[test]
+    fn each_row_keeps_its_own_review_status() {
+        let real = REAL[6].trim_end().replacen("22\t", "chr22\t", 1);
+        for (status, stars, words) in [
+            (
+                "criteria_provided,_conflicting_classifications",
+                "1",
+                "criteria provided, conflicting classifications",
+            ),
+            (
+                "no_assertion_criteria_provided",
+                "0",
+                "no assertion criteria provided",
+            ),
+            ("reviewed_by_expert_panel", "3", "reviewed by expert panel"),
+        ] {
+            let rec = real.replace(
+                "CLNREVSTAT=criteria_provided,_conflicting_classifications",
+                &format!("CLNREVSTAT={status}"),
+            );
+            let line = format!("{rec}\tGT:GQ:DP\t0/1:40:30");
+            let got = String::from_utf8(row(line.as_bytes(), &CallFloor::default())).unwrap();
+            let f: Vec<&str> = got.split('\t').collect();
+            assert_eq!((f[7], f[8]), (stars, words), "{status}");
+        }
+    }
+
     #[test]
     fn a_missing_subset_is_not_zero_rows() {
         let mut out = Vec::new();
