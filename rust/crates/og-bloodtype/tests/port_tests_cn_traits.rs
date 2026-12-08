@@ -1879,6 +1879,34 @@ fn s17_a_person_who_lacks_an_antigen_gets_its_meaning() {
         has(&mum.note("Kidd"), "lacks "),
         false,
     );
+    // HPA-1a, -2a and -5a are each carried by most people: a genome that
+    // lacks one lists that system first, with the high-prevalence note.
+    for (name, system, antigen) in [
+        ("HPA1_176", "HPA-1", "HPA-1a"),
+        ("HPA2_482", "HPA-2", "HPA-2a"),
+        ("HPA5_1600", "HPA-5", "HPA-5a"),
+    ] {
+        let t = run30(&[vl(name, "1/1")]);
+        c.eq(
+            &format!("{name} 1/1 lacks {antigen}, a high-prevalence antigen, so {system} comes first"),
+            (
+                t.order().first().cloned().unwrap_or_default(),
+                has(
+                    &t.note(system),
+                    &format!("lacks {antigen}, carried by most people (high prevalence)"),
+                ),
+            ),
+            (system.to_owned(), true),
+        );
+    }
+    // HPA-3a is carried by about four in five people: lacking it is not
+    // rare, so it is not a high-prevalence antigen.
+    let h3 = run30(&[vl("HPA3_2621", "1/1")]);
+    c.eq(
+        "HPA3_2621 1/1 lacks HPA-3a, which is not high prevalence",
+        has(&h3.note("HPA-3"), "(high prevalence)"),
+        false,
+    );
     c.done();
 }
 
