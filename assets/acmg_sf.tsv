@@ -68,7 +68,10 @@
 #   limit           a footnote of Table 1 that the code applies: "."; truncating_in CHROM:START-END[,...]
 #                   NAME (only a stop-gained, frameshift or canonical splice variant at a position in one of
 #                   those 1-based regions counts); missense_needs_case_evidence (a variant that may be
-#                   missense is reported with the condition in rule_condition). TTN's cell is written by og
+#                   missense is reported with the condition in rule_condition); truncating_is_other_disease
+#                   DISEASE (a truncating variant causes DISEASE, not the listed one: a ClinVar hit whose
+#                   clinical VCF record is stop-gained, frameshift or canonical splice is set aside, and a hit
+#                   whose consequence is not known counts with a mechanism_note; APOB). TTN's cell is written by og
 #                   dev build acmg-lof: ACMG SF v3.2 counts only frameshift, nonsense and splice variants of
 #                   TTN exons with high PSI (Table 1 footnote f, citing Roberts et al., Sci Transl Med
 #                   2015;7(270):270ra6, where high is PSI > 0.9). Its regions are the 7 runs of exons that
@@ -133,7 +136,7 @@ TNNC1	HGNC:11943	AD	any	.	no	.	.	3.1	All P and LP (See text)	.	dilated cardiomyo
 PLN	HGNC:9080	AD	any	.	no	.	.	3.3	All P and LP (See text)	.	dilated cardiomyopathy	OMIM:609909; dilated cardiomyopathy; cardiomyopathy dilated; hypertrophic cardiomyopathy; cardiomyopathy hypertrophic; cardiomyopathy familial hypertrophic; arrhythmogenic right ventricular cardiomyopathy; cardiomyopathy arrhythmogenic right ventricular; arrhythmogenic right ventricular dysplasia; MONDO:0016587; MONDO:0000591; intrinsic cardiomyopathy	1	no	.
 COL3A1	HGNC:2201	AD	any	.	no	.	.	1.0	All P and LP	.	Ehlers-Danlos syndrome, vascular type	OMIM:130050; ehlers danlos; thoracic aortic; aortic aneurysm; aortic dissection; aortopathy; MONDO:0017314	3	yes	.
 LDLR	HGNC:6547	SD	any	.	yes	.	.	1.0	All P and LP	.	familial hypercholesterolemia	OMIM:143890; hypercholesterolemia; hypercholesterolaemia; MONDO:0007750	3	yes	.
-APOB	HGNC:603	AD	any	.	no	.	.	1.0	All P and LP	.	familial hypercholesterolemia	OMIM:144010; hypercholesterolemia; hypercholesterolaemia; MONDO:0007751	3	no	.
+APOB	HGNC:603	AD	any	.	no	.	.	1.0	All P and LP	.	familial hypercholesterolemia	OMIM:144010; hypercholesterolemia; hypercholesterolaemia; MONDO:0007751	3	no	truncating_is_other_disease familial hypobetalipoproteinemia
 PCSK9	HGNC:20001	AD	any	.	no	.	.	1.0	All P and LP	.	familial hypercholesterolemia	OMIM:603776; hypercholesterolemia; hypercholesterolaemia; MONDO:0011369	40	no	.
 MYH7	HGNC:7577	AD	any	.	no	.	.	1.0	All P and LP	.	hypertrophic cardiomyopathy	OMIM:192600; hypertrophic cardiomyopathy; cardiomyopathy hypertrophic; cardiomyopathy familial hypertrophic; dilated cardiomyopathy; cardiomyopathy dilated; OMIM:613426; MONDO:0005045; MONDO:0013262	0	no	.
 MYBPC3	HGNC:7551	AD	any	.	no	.	.	1.0	All P and LP	.	hypertrophic cardiomyopathy	OMIM:115197; hypertrophic cardiomyopathy; cardiomyopathy hypertrophic; cardiomyopathy familial hypertrophic; MONDO:0005045	3	yes	.

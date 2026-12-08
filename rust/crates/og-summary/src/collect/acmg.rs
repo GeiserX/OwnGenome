@@ -398,6 +398,13 @@ fn gate(
                 }
             }
         }
+        Limit::TruncatingIsOtherDisease { disease } if trunc => Err(format!(
+            "its record in the clinical VCF truncates the protein ({}), and loss of function is \
+             not how {gene} causes the disease ACMG lists it for: a truncating {gene} variant \
+             causes {disease} (limit in assets/acmg_sf.tsv)",
+            consequence.unwrap_or_default()
+        )),
+        Limit::TruncatingIsOtherDisease { .. } => Ok(None),
         Limit::MissenseNeedsCaseEvidence if trunc => Ok(None),
         Limit::MissenseNeedsCaseEvidence if high => Ok(None),
         Limit::MissenseNeedsCaseEvidence => Ok(Some(format!(
@@ -406,6 +413,22 @@ fn gate(
              read this as a finding"
         ))),
     }
+}
+
+/// The note of a ClinVar hit that counts in a gene where a truncating
+/// variant causes another disease, when the clinical VCF does not give the
+/// hit's consequence (`held` is not `Some(true)`).
+fn other_disease_note(gene: &str, rule: &Rule, held: Option<bool>) -> Option<String> {
+    let Limit::TruncatingIsOtherDisease { disease } = &rule.limit else {
+        return None;
+    };
+    (held != Some(true)).then(|| {
+        format!(
+            "{gene}: a truncating variant (stop-gain, frameshift or canonical splice) usually \
+             causes {disease}, not the disease ACMG lists {gene} for; the clinical VCF does not \
+             give this variant's consequence here, so check that it does not truncate the protein"
+        )
+    })
 }
 
 /// The clinical VCF read once: its records count and its HIGH-impact
@@ -1205,7 +1228,11 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                     .insert("rule_condition".into(), Value::Str(condition.clone()));
                 x.apart = Some(condition);
             }
-            Ok(None) => {}
+            Ok(None) => {
+                if !is_high && let Some(note) = other_disease_note(&x.gene, &rules[&x.gene], held) {
+                    x.fields.insert("mechanism_note".into(), Value::Str(note));
+                }
+            }
         }
     }
     for x in clinvar.iter_mut().chain(high.iter_mut()) {
@@ -2140,6 +2167,56 @@ mod tests {
             ),
             Ok(None)
         );
+    }
+
+    #[test]
+    fn a_truncating_hit_in_a_gene_whose_truncation_causes_another_disease_is_apart() {
+        let apob = Rule {
+            report_if: "any".into(),
+            variants: IndexMap::new(),
+            sv_cn: false,
+            sv_regions: Vec::new(),
+            severity: IndexMap::new(),
+            table_text: "All P and LP".into(),
+            note: None,
+            lof: Lof::No,
+            limit: Limit::TruncatingIsOtherDisease {
+                disease: "familial hypobetalipoproteinemia".into(),
+            },
+        };
+        let k = (
+            "chr2".to_owned(),
+            21_000_000,
+            "C".to_owned(),
+            "T".to_owned(),
+        );
+        // A ClinVar P/LP stop-gain whose clinical-VCF record truncates.
+        for c in ["stop_gained", "frameshift_variant", "splice_donor_variant"] {
+            let why = gate("APOB", &apob, &k, false, Some(c), Some(true)).unwrap_err();
+            assert!(
+                why.contains("truncates") && why.contains("hypobetalipoproteinemia"),
+                "{why}"
+            );
+        }
+        // The receptor-binding missense p.Arg3527Gln: no HIGH record, counted.
+        assert_eq!(gate("APOB", &apob, &k, false, None, Some(true)), Ok(None));
+        assert_eq!(other_disease_note("APOB", &apob, Some(true)), None);
+        // Consequence unknown: still counted, with a note to check it.
+        assert_eq!(gate("APOB", &apob, &k, false, None, None), Ok(None));
+        for held in [None, Some(false)] {
+            let note = other_disease_note("APOB", &apob, held).unwrap();
+            assert!(note.contains("hypobetalipoproteinemia"), "{note}");
+        }
+        // Other lof=no genes keep their rule: a ClinVar hit counts.
+        let no = Rule {
+            limit: Limit::None,
+            ..apob.clone()
+        };
+        assert_eq!(
+            gate("PCSK9", &no, &k, false, Some("stop_gained"), Some(true)),
+            Ok(None)
+        );
+        assert_eq!(other_disease_note("PCSK9", &no, None), None);
     }
 
     #[test]

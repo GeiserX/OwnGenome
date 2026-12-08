@@ -476,3 +476,53 @@ fn only_a_gene_rule_eligible_held_call_can_interrupt_recessive_review() {
         }
     }
 }
+
+// Inside APOB on GRCh38 (chr2:21,001,429-21,044,073).
+const APOB: (&str, i128) = ("chr2", 21_006_288);
+
+/// A truncating APOB variant lowers LDL (familial hypobetalipoproteinemia);
+/// ACMG lists APOB for familial hypercholesterolemia, which comes from
+/// variants that weaken LDL receptor binding, such as p.Arg3527Gln.
+#[test]
+fn a_truncating_apob_clinvar_hit_is_no_hypercholesterolemia_finding() {
+    let v = tier(vec![hit(APOB, "APOB")], Some(&[stop(APOB, "APOB")]));
+    assert!(of(&v, "clinvar_hits", "APOB").is_empty(), "{v:?}");
+    let apart: Vec<_> = of(&v, "not_reported", "APOB")
+        .into_iter()
+        .filter(|m| s(m, "source") == "ClinVar")
+        .collect();
+    assert_eq!(apart.len(), 1, "{v:?}");
+    let r = s(apart[0], "reason");
+    assert!(
+        r.contains("truncates") && r.contains("hypobetalipoproteinemia"),
+        "{r}"
+    );
+    for consequence in ["frameshift_variant", "splice_acceptor_variant"] {
+        let rec = record(APOB, consequence, "HIGH", "APOB", "0.0001", OK);
+        let v = tier(vec![hit(APOB, "APOB")], Some(&[rec]));
+        assert!(of(&v, "clinvar_hits", "APOB").is_empty(), "{consequence}");
+    }
+
+    // A missense hit (the receptor-binding kind) still counts, with no note.
+    let missense = record(APOB, "missense_variant", "MODERATE", "APOB", "0.0001", OK);
+    let v = tier(vec![hit(APOB, "APOB")], Some(&[missense]));
+    let rep = of(&v, "clinvar_hits", "APOB");
+    assert_eq!(rep.len(), 1, "{v:?}");
+    assert!(!rep[0].contains_key("mechanism_note"), "{v:?}");
+
+    // With its consequence unknown the hit still counts, with a note to
+    // check that it does not truncate.
+    for clinical in [None, Some(&[][..])] {
+        let v = tier(vec![hit(APOB, "APOB")], clinical);
+        let rep = of(&v, "clinvar_hits", "APOB");
+        assert_eq!(rep.len(), 1, "{v:?}");
+        assert!(
+            s(rep[0], "mechanism_note").contains("hypobetalipoproteinemia"),
+            "{v:?}"
+        );
+    }
+
+    // Other genes whose lof is no keep their rule: a ClinVar stop-gain counts.
+    let v = tier(vec![hit(PCSK9, "PCSK9")], Some(&[stop(PCSK9, "PCSK9")]));
+    assert_eq!(of(&v, "clinvar_hits", "PCSK9").len(), 1, "{v:?}");
+}

@@ -13,7 +13,7 @@
 #           a less certain cause of the disease
 #   reason  why, in a few words
 gene	lof	reason
-APOB	no	ClinGen's score 3 is for hypobetalipoproteinemia, where loss of function lowers LDL; ACMG lists APOB for familial hypercholesterolemia, caused by variants that weaken LDL receptor binding
+APOB	no	ClinGen's score 3 is for hypobetalipoproteinemia, where loss of function lowers LDL; ACMG lists APOB for familial hypercholesterolemia, caused by variants that weaken LDL receptor binding; so a truncating ClinVar P/LP hit is set aside too (limit truncating_is_other_disease in acmg_sf.tsv)
 RET	no	ClinGen's score 3 is for Hirschsprung disease; ACMG lists RET for MEN2 and familial medullary thyroid cancer, caused by gain-of-function variants
 TGFBR1	mark	Loeys-Dietz syndrome is mostly caused by missense variants of the kinase domain; truncating variants are a less certain cause
 TGFBR2	mark	Loeys-Dietz syndrome is mostly caused by missense variants of the kinase domain; truncating variants are a less certain cause

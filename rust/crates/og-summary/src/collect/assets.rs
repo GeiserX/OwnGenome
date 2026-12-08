@@ -68,6 +68,14 @@ pub enum Limit {
     /// cannot see: such a finding is reported with that condition. LMNA,
     /// footnote e.
     MissenseNeedsCaseEvidence,
+    /// A truncating variant causes another disease, so a ClinVar hit whose
+    /// clinical-VCF record truncates is set aside, and a hit whose
+    /// consequence is unknown counts with a note. APOB: truncation causes
+    /// hypobetalipoproteinemia, not familial hypercholesterolemia.
+    TruncatingIsOtherDisease {
+        /// The disease a truncating variant causes.
+        disease: String,
+    },
 }
 
 /// The reporting rule of one ACMG gene.
@@ -98,7 +106,8 @@ fn parse_lof(cell: Option<&str>) -> Result<Lof, String> {
 }
 
 /// The `limit` cell: `.`, `truncating_in CHROM:START-END[,CHROM:START-END...]
-/// NAME` (1-based, inclusive) or `missense_needs_case_evidence`.
+/// NAME` (1-based, inclusive), `missense_needs_case_evidence` or
+/// `truncating_is_other_disease DISEASE`.
 pub fn parse_limit(cell: Option<&str>) -> Result<Limit, String> {
     let cell = pycompat::text::strip(cell.unwrap_or(""), None);
     if cell.is_empty() || cell == "." {
@@ -109,10 +118,19 @@ pub fn parse_limit(cell: Option<&str>) -> Result<Limit, String> {
     }
     let bad = || {
         format!(
-            "limit must be ., missense_needs_case_evidence or truncating_in CHROM:START-END[,...] NAME, \
-             not '{cell}'"
+            "limit must be ., missense_needs_case_evidence, truncating_is_other_disease DISEASE or \
+             truncating_in CHROM:START-END[,...] NAME, not '{cell}'"
         )
     };
+    if let Some(disease) = cell.strip_prefix("truncating_is_other_disease ") {
+        let disease = disease.trim();
+        if disease.is_empty() {
+            return Err(bad());
+        }
+        return Ok(Limit::TruncatingIsOtherDisease {
+            disease: disease.to_owned(),
+        });
+    }
     let rest = cell.strip_prefix("truncating_in ").ok_or_else(bad)?;
     let (loc, name) = rest.split_once(' ').unwrap_or((rest, ""));
     let mut regions = Vec::new();
@@ -426,6 +444,17 @@ mod tests {
             Limit::MissenseNeedsCaseEvidence
         );
         assert_eq!(
+            parse_limit(Some("truncating_is_other_disease low LDL")).unwrap(),
+            Limit::TruncatingIsOtherDisease {
+                disease: "low LDL".into()
+            }
+        );
+        assert!(parse_limit(Some("truncating_is_other_disease ")).is_err());
+        assert_eq!(
+            parse_limit(Some("missense_needs_case_evidence")).unwrap(),
+            Limit::MissenseNeedsCaseEvidence
+        );
+        assert_eq!(
             parse_limit(Some("truncating_in chr2:10-20 the A-band")).unwrap(),
             Limit::TruncatingIn {
                 regions: vec![("chr2".into(), 10, 20)],
@@ -494,8 +523,14 @@ mod tests {
         assert!(regions.iter().all(|(c, _, _)| c == "chr2"));
         assert!(name.contains("PSI over 90%"), "{name}");
         assert_eq!(r["LMNA"].limit, Limit::MissenseNeedsCaseEvidence);
+        assert_eq!(
+            r["APOB"].limit,
+            Limit::TruncatingIsOtherDisease {
+                disease: "familial hypobetalipoproteinemia".into()
+            }
+        );
         let limited = r.values().filter(|x| x.limit != Limit::None).count();
-        assert_eq!(limited, 2);
+        assert_eq!(limited, 3);
     }
 
     /// The `#` lines of `acmg_sf.tsv` (its source, its columns, the note
