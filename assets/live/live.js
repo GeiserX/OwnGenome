@@ -372,8 +372,8 @@
       if (!active || checking || !visible()) { return; }
       checking = true;
       fetch('snapshot.json', { method: 'HEAD', credentials: 'same-origin', cache: 'no-store' }).then(function (r) {
-        reachable();
         if (r.status === 401) {
+          reachable();
           if (visible()) { location.href = '/login?next=' + encodeURIComponent(location.pathname); }
           return;
         }
@@ -382,6 +382,7 @@
         if (!r.ok || !/^"[a-f0-9]{64}"$/.test(next || '') || (running !== 'true' && running !== 'false')) {
           throw new Error('snapshot check failed');
         }
+        reachable();
         if (running === 'false') {
           stop();
           if (next !== hash) { changed(); }

@@ -1289,11 +1289,20 @@ fn stopped(live: &Live, why: &str) {
     }
 }
 
-/// Stops the process on SIGINT, SIGTERM or SIGHUP as the signal would, after
-/// the access log's `server-stop` row and a line on stderr saying why.
-fn stop_on_signals(live: Arc<Live>) {
-    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
-    let Ok(mut signals) = signal_hook::iterator::Signals::new([SIGINT, SIGTERM, SIGHUP]) else {
+/// Stops the process on SIGTERM, and on SIGINT when `interactive`, as the
+/// signal would, after the access log's `server-stop` row and a line on
+/// stderr saying why. SIGHUP is left alone, so a site started with `nohup`
+/// outlives its ssh session; SIGINT is left alone without a terminal,
+/// because a shell script that starts the site with `&` ignores SIGINT for
+/// it, and a handler here would undo that.
+fn stop_on_signals(live: Arc<Live>, interactive: bool) {
+    use signal_hook::consts::{SIGINT, SIGTERM};
+    let watch: &[i32] = if interactive {
+        &[SIGINT, SIGTERM]
+    } else {
+        &[SIGTERM]
+    };
+    let Ok(mut signals) = signal_hook::iterator::Signals::new(watch) else {
         return;
     };
     thread::spawn(move || {
@@ -1749,6 +1758,11 @@ pub fn serve_cli(cfg: Config, err: &mut dyn Write) -> u8 {
             return 1;
         }
     };
+    // Before the start line, which tells a supervisor the site is up.
+    {
+        use std::io::IsTerminal;
+        stop_on_signals(Arc::clone(&srv.live), io::stdin().is_terminal());
+    }
     let _ = write!(
         err,
         "og live serve: browser {scheme}://{}:{}/",
@@ -1765,7 +1779,6 @@ pub fn serve_cli(cfg: Config, err: &mut dyn Write) -> u8 {
     }
     let _ = writeln!(err);
     let _ = err.flush();
-    stop_on_signals(Arc::clone(&srv.live));
     srv.wait();
     0
 }

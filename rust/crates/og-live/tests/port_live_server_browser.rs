@@ -311,7 +311,8 @@ fn a_running_page_says_when_the_site_does_not_answer() {
     let srv = start(config(&w));
     let port = srv.port();
     let mut b = Browser::launch(&chrome, &w.dir.join("chrome")).unwrap();
-    b.go(&format!("http://127.0.0.1:{port}/runs/{RUN}/")).unwrap();
+    b.go(&format!("http://127.0.0.1:{port}/runs/{RUN}/"))
+        .unwrap();
     let ready = b.wait(
         "document.documentElement.dataset.pgpStatus === 'ready'",
         Duration::from_secs(30),
@@ -328,13 +329,28 @@ fn a_running_page_says_when_the_site_does_not_answer() {
     ));
     assert!(note.contains("did not answer"), "no offline note: {note:?}");
     // The site comes back on the same port: the note goes at the next check.
-    let mut c = config(&w);
-    c.port = port;
-    let srv = start(c);
+    // Another test may hold the freed port for a moment: try for 10 s.
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    let srv = loop {
+        let mut c = config(&w);
+        c.port = port;
+        match og_live::server::Server::start(c) {
+            Ok(s) => break s,
+            Err(e) if std::time::Instant::now() < end => {
+                eprintln!("port {port} not free yet: {e}");
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            Err(e) => panic!("port {port} stayed taken: {e}"),
+        }
+    };
     let gone = b.wait(
         "!document.getElementById('site-offline') && 'gone'",
         Duration::from_secs(20),
     );
-    assert_eq!(text(gone), "gone", "the note stayed after the site came back");
+    assert_eq!(
+        text(gone),
+        "gone",
+        "the note stayed after the site came back"
+    );
     drop(srv);
 }

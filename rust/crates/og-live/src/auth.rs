@@ -331,6 +331,9 @@ struct Current {
     /// Whether the file was looked at yet.
     seen: bool,
     stamp: Stamp,
+    /// Counts the hash changes, so a login checked against an older hash
+    /// starts no session.
+    generation: u64,
     hash: Option<String>,
 }
 
@@ -379,6 +382,7 @@ impl Auth {
             current: Mutex::new(Current {
                 seen: false,
                 stamp: None,
+                generation: 0,
                 hash: hash.clone(),
             }),
             hash,
@@ -397,6 +401,13 @@ impl Auth {
         lock(&self.current).hash.clone()
     }
 
+    /// [`Auth::current_hash`] with its generation, for
+    /// [`Auth::new_session_for`].
+    pub fn current_login(&self) -> Option<(String, u64)> {
+        let cur = lock(&self.current);
+        cur.hash.clone().map(|h| (h, cur.generation))
+    }
+
     /// Reads `password_file` again when it changed since the last read (a
     /// `stat` per call, a read only on a change). A new hash ends every
     /// session and forgets the failed logins: a password change is also
@@ -410,8 +421,11 @@ impl Auth {
         if self.hash.is_none() {
             return Refresh::Same;
         }
-        let now = stamp(file);
+        // Under the lock, so no request sees the new hash with the old
+        // sessions or failed-login counts, and no slower request writes an
+        // older stamp back.
         let mut cur = lock(&self.current);
+        let now = stamp(file);
         if cur.seen && now == cur.stamp {
             return Refresh::Same;
         }
@@ -421,7 +435,7 @@ impl Auth {
             Ok(Some(h)) if Some(&h) == cur.hash.as_ref() => Refresh::Same,
             Ok(Some(h)) => {
                 cur.hash = Some(h);
-                drop(cur);
+                cur.generation += 1;
                 lock(&self.sessions).clear();
                 lock(&self.failures).clear();
                 Refresh::Changed
@@ -435,9 +449,9 @@ impl Auth {
     /// blocked.
     pub fn tries_left(&self, client: &str) -> usize {
         let t = now();
-        let used = lock(&self.failures)
-            .get(client)
-            .map_or(0, |f| f.iter().filter(|x| t - **x < FAIL_WINDOW_SECONDS).count());
+        let used = lock(&self.failures).get(client).map_or(0, |f| {
+            f.iter().filter(|x| t - **x < FAIL_WINDOW_SECONDS).count()
+        });
         self.login_max_failures.saturating_sub(used)
     }
 
@@ -447,8 +461,21 @@ impl Auth {
 
     /// A new session: its cookie.
     pub fn new_session(&self) -> io::Result<String> {
+        self.new_session_for(None)?
+            .ok_or_else(|| io::Error::other("no generation to check"))
+    }
+
+    /// A new session for a password checked against the hash of
+    /// `generation` (from [`Auth::current_login`]): `None` when the hash
+    /// changed since, so a login with a password that was just replaced
+    /// starts no session.
+    pub fn new_session_for(&self, generation: Option<u64>) -> io::Result<Option<String>> {
         let token = new_token()?;
         let t = now();
+        let cur = lock(&self.current);
+        if generation.is_some_and(|g| g != cur.generation) {
+            return Ok(None);
+        }
         let mut all = lock(&self.sessions);
         // A cookie that is never shown again would keep its session here.
         all.retain(|_, s| !self.expired(*s, t));
@@ -459,7 +486,7 @@ impl Auth {
                 seen: t,
             },
         );
-        Ok(token)
+        Ok(Some(token))
     }
 
     /// The session id of cookie `token` while it is live (this counts as a
@@ -733,7 +760,7 @@ pub fn login(req: &mut Req<'_>) -> io::Result<()> {
     }
     let auth = Arc::clone(&req.live.cfg.auth);
     let client = req.client.clone();
-    let Some(hash) = auth.current_hash() else {
+    let Some((hash, generation)) = auth.current_login() else {
         return req.redirect(303, "/");
     };
     if !auth.reserve_attempt(&client) {
@@ -760,8 +787,12 @@ pub fn login(req: &mut Req<'_>) -> io::Result<()> {
         // page the form was for.
         return login_page_to(req, 401, &message, &next, &[]);
     }
+    let Some(token) = auth.new_session_for(Some(generation))? else {
+        // The password changed while this one was checked.
+        req.log("login-fail", "-", "-", 401);
+        return login_page_to(req, 401, "Wrong password.", &next, &[]);
+    };
     auth.clear_failures(&client);
-    let token = auth.new_session()?;
     req.session8 = session_id(&token)[..8].to_owned();
     req.log("login", "-", "-", 303);
     let max_age = (auth.session_hours * 3600.0) as i64;
@@ -1029,6 +1060,24 @@ mod tests {
         assert!(a.reserve_attempt("203.0.113.9"));
         assert!(!lock(&a.failures).contains_key("198.51.100.7"));
         assert_eq!(lock(&a.failures)["203.0.113.9"].len(), 1);
+    }
+
+    #[test]
+    fn a_login_checked_against_a_replaced_hash_starts_no_session() {
+        let p = std::env::temp_dir().join(format!("og-live-gen-{}", std::process::id()));
+        std::fs::write(&p, hash_password("synthetic old 1", 1000).unwrap()).unwrap();
+        let mut a = Auth::new(Some(std::fs::read_to_string(&p).unwrap()));
+        a.password_file = Some(p.clone());
+        assert_eq!(a.refresh(), Refresh::Same);
+        let (_, generation) = a.current_login().unwrap();
+        // The hash changes while that login's password is being checked.
+        std::fs::write(&p, hash_password("synthetic new 22", 10_000).unwrap()).unwrap();
+        assert_eq!(a.refresh(), Refresh::Changed);
+        assert_eq!(a.new_session_for(Some(generation)).unwrap(), None);
+        // Control: a login checked against the current hash gets a session.
+        let (_, now) = a.current_login().unwrap();
+        assert!(a.new_session_for(Some(now)).unwrap().is_some());
+        std::fs::remove_file(&p).unwrap();
     }
 
     #[test]
