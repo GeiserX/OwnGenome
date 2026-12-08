@@ -1506,6 +1506,35 @@ mod tests {
         assert!(!findings[0].text.contains("passed on"));
     }
 
+    /// An ATXN10 estimate in the range of reduced penetrance names the range,
+    /// the lower bound and the interruptions, not only the catalog band.
+    #[test]
+    fn live_atxn10_names_the_lower_bound_and_the_range() {
+        let note = "Short reads give only a lower bound for an allele this long: it may be in or above the range of 280–850 ATTCT repeats, where reduced penetrance for spinocerebellar ataxia type 10 is reported. ATCCT or ATTCC interruptions, which change the risk, are not assessed. A clinical test can confirm the size and the repeat sequence.";
+        let saved = parse(&format!(
+            r#""expansions": {{"state": "ok", "data": {{"loci": [{{"locus": "ATXN10",
+            "repeat_count": "14/400", "sizing": "in_repeat", "allele_sizing": "sized/in_repeat",
+            "status": "pre_mutation", "clinical_status": "uncertain",
+            "clinical_allele_status": "unclassified/uncertain", "clinical_note": "{note}",
+            "clinical_citation": "https://www.ncbi.nlm.nih.gov/books/NBK1175/"}}]}}}}"#
+        ));
+        let findings = findings_of(&saved);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].level, Level::Review);
+        assert_eq!(findings[0].title, "ATXN10 repeat result");
+        assert!(
+            findings[0].text.contains("lower bound"),
+            "{}",
+            findings[0].text
+        );
+        assert!(findings[0].text.contains("280–850"), "{}", findings[0].text);
+        assert!(
+            !findings[0].text.contains("catalog intermediate size band"),
+            "{}",
+            findings[0].text
+        );
+    }
+
     /// Each sized HTT allele is read on its own: in a mixed pair the
     /// finding keeps the full-mutation reading of the allele above the
     /// range and names the other as reduced penetrance. Controls: a pair

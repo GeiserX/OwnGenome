@@ -30,6 +30,7 @@ const EXTRA_SETUP: &str = "STR_EXTRA_LOCI=yes ./scripts/setup.sh --strchive-data
 const LRP12_REVIEW_MIN: i128 = 50;
 const LRP12_CITATION: &str = "Hobara et al., PMID 39013564, and Naruse et al., PMID 42788121";
 const PRNP_CITATION: &str = "https://www.vallabhminikel.org/publications/goldman-vallabh-2022-genetic-counseling-for-prion-disease.pdf";
+const ATXN10_CITATION: &str = "https://www.ncbi.nlm.nih.gov/books/NBK1175/";
 const ZFHX3_CITATION: &str = "https://pubmed.ncbi.nlm.nih.gov/38035881/";
 const TAF1_CITATION: &str = "https://pmc.ncbi.nlm.nih.gov/articles/PMC5754783/";
 const TAF1_REFERENCE_NOTE: &str = "This reference repeat is outside the disease-associated TAF1 SVA insertion. Step 50 screens the insertion site if it was assessed. A nearby SVA call needs targeted clinical confirmation of the insertion.";
@@ -343,6 +344,11 @@ fn clinical_band(locus: &str, n: i128) -> Option<ClinicalBand> {
             "33–34 repeats have reduced penetrance for spinocerebellar ataxia type 2. A clinical test can confirm the size and repeat sequence.",
             "https://www.ncbi.nlm.nih.gov/books/NBK1275/",
         ),
+        "ATXN10" if (280..=799).contains(&n) => (
+            "review",
+            "By this estimate the allele is in the range of 280–850 ATTCT repeats, where reduced penetrance for spinocerebellar ataxia type 10 is reported. A short-read size of an allele this long is at best a lower bound, and ATCCT or ATTCC interruptions, which change the risk, are not assessed. A clinical test can confirm the size and the repeat sequence.",
+            ATXN10_CITATION,
+        ),
         "ATXN7" if (34..=36).contains(&n) => (
             "review",
             "34–36 repeats have reduced penetrance for spinocerebellar ataxia type 7. Clinical testing can confirm the size.",
@@ -537,6 +543,9 @@ fn apply_clinical_policy(
                 }
                 "PRNP" => {
                     "The evidence cannot resolve how many octapeptides are present relative to the four-unit reference tract. Targeted PRNP testing can confirm the repeat sequence and size."
+                }
+                "ATXN10" => {
+                    "Short reads give only a lower bound for an allele this long: it may be in or above the range of 280–850 ATTCT repeats, where reduced penetrance for spinocerebellar ataxia type 10 is reported. ATCCT or ATTCC interruptions, which change the risk, are not assessed. A clinical test can confirm the size and the repeat sequence."
                 }
                 "ZFHX3" if n >= 42 || limits.is_some_and(|(_, hi)| hi >= 42) => {
                     "This estimate overlaps sizes reported in people with SCA4. Short reads do not resolve the size range or interruption pattern here. Confirm the result with clinical testing."
@@ -957,6 +966,7 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
             } else if matches!(
                 rep.as_str(),
                 "ATXN1"
+                    | "ATXN10"
                     | "PHOX2B"
                     | "PABPN1"
                     | "FMR1"
