@@ -419,20 +419,34 @@ wrote_vcf() {
 # scripts/chip-to-vcf.sh (header ##source=OwnGenome-chip-to-vcf, every FILTER
 # '.') or when ALLOW_UNFILTERED is 1 or true (Nextflow's --allow_unfiltered);
 # any other VCF without a PASS record (raw GATK HaplotypeCaller or FreeBayes
-# calls write '.') stops the step with exit 1. Needs BCFTOOLS_IMAGE.
+# calls write '.') stops the step with exit 1, and so does a VCF bcftools
+# cannot read. Needs BCFTOOLS_IMAGE.
 # shellcheck disable=SC2034  # PASS_FILTER is read by the step that calls this
 pass_filter_for() {
   local vcf=$1 counts n_pass n_dot n_other chip
   # Each check stops at its first record; a VCF with PASS records is read
-  # only up to the first one.
-  # shellcheck disable=SC2016  # the container's sh expands $1, $p and the rest
-  counts=$(run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE:?}" sh -c '
-    p=$(bcftools view -H -f PASS "$1" | head -n 1 | wc -l)
+  # only up to the first one. A reader error is not a VCF without records:
+  # the header is read first, and a check that finds no record and whose
+  # bcftools failed stops with exit 3 (bcftools dying of SIGPIPE after the
+  # first record, when head has it, is no error), so the step stops too.
+  # shellcheck disable=SC2016  # the container's bash expands $1, $f and the rest
+  counts=$(run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE:?}" bash -c '
+    set -o pipefail
+    f=$1
+    any() {
+      local first rc=0
+      first=$(bcftools view -H "$@" "$f" | head -n 1) || rc=$?
+      if [ -n "$first" ]; then echo 1
+      elif [ "$rc" -eq 0 ]; then echo 0
+      else echo "bcftools could not read the records of $f" >&2; return 3; fi
+    }
+    h=$(bcftools view -h "$f") || exit 3
+    p=$(any -f PASS) || exit 3
     d=0 o=0 c=0
     if [ "$p" -eq 0 ]; then
-      d=$(bcftools view -H -f . "$1" | head -n 1 | wc -l)
-      o=$(bcftools view -H -e "FILTER=\"PASS\" || FILTER=\".\"" "$1" | head -n 1 | wc -l)
-      if bcftools view -h "$1" | grep -Fxq "##source=OwnGenome-chip-to-vcf"; then c=1; fi
+      d=$(any -f .) || exit 3
+      o=$(any -e "FILTER=\"PASS\" || FILTER=\".\"") || exit 3
+      if grep -Fxq "##source=OwnGenome-chip-to-vcf" <<<"$h"; then c=1; fi
     fi
     echo $p $d $o $c' _ "$(cpath "$vcf")") || counts=""
   read -r n_pass n_dot n_other chip <<<"$counts" || true
@@ -457,7 +471,12 @@ pass_filter_for() {
     echo "NOTICE: ${vcf} is an array export (FILTER '.' throughout); its calls are read as PASS for review. Confirm any finding in a clinical lab."
     return 0
   fi
-  if [ "$n_dot" -gt 0 ]; then
+  if [ "$n_dot" -gt 0 ] && [ "$n_other" -gt 0 ]; then
+    echo "ERROR: ${vcf} has no PASS record: some calls are unfiltered (FILTER '.') and the others failed a filter." >&2
+    echo "  This step reads PASS records only, so it would report zero findings." >&2
+    echo "  Filter the calls with your caller's recommended filters and run step 13 again," >&2
+    echo "  or set ALLOW_UNFILTERED=1 to read FILTER '.' as PASS (no quality filter is then applied)." >&2
+  elif [ "$n_dot" -gt 0 ]; then
     echo "ERROR: ${vcf} has no PASS record: its calls are unfiltered (FILTER '.'), as raw GATK HaplotypeCaller and FreeBayes calls are." >&2
     echo "  This step reads PASS records only, so it would report zero findings." >&2
     echo "  Filter the calls with your caller's recommended filters and run step 13 again," >&2
