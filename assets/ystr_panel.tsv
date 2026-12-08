@@ -17,7 +17,7 @@
 #   offset, read 2026-11-19: the GRCh38 chrY sequence of each marker with a motif (and DYS389I, the
 #     first block of DYS389II's motif) counted by that repeat structure, the convention FamilyTreeDNA
 #     follows for these markers; ISOGG's FamilyTreeDNA-NIST conversion, https://isogg.org/wiki/Y-STR
-#     (Y-GATA-H4: FamilyTreeDNA's count is NIST's minus one)
+#     (Y-GATA-H4: FamilyTreeDNA's count is NIST's minus one; DYS442: NIST's minus five)
 # Columns:
 #   order    position in FamilyTreeDNA's list (1-111)
 #   panel    the smallest FamilyTreeDNA test that has the marker (Y-12, Y-25, Y-37, Y-67, Y-111)
@@ -31,7 +31,8 @@
 #                      short reads cannot tell the copies apart, so it is not called
 #            absent    no region for it in the HipSTR marker set, so it is not called
 #   regions  chrom:start-end/motif length/reference copies/HipSTR name, ';' between parts; '.' when none
-#   motif    STRBase repeat structure, '.' when STRBase has none
+#   motif    STRBase repeat structure, '.' when STRBase has none; DYS442's, which STRBase lacks, is the ISFG
+#            structure (Gusmao et al. 2006, https://doi.org/10.1016/j.forsciint.2005.04.002)
 #   offset   whole repeats to add to reach FamilyTreeDNA's count: the reference's count on FamilyTreeDNA's
 #            scale minus the region's reference copies (each part rounded, halves up, summed); '.' when
 #            no published counting rule was found, and the count stays on the reference's scale
@@ -73,7 +74,7 @@ order	panel	marker	kind	regions	motif	offset	note
 33	Y-37	DYS570	single	chrY:6993190-6993257/4/17/DYS570	[TTTC]n	0	.
 34	Y-37	CDYa	multicopy	.	.	.	.
 35	Y-37	CDYb	multicopy	.	.	.	.
-36	Y-37	DYS442	single	chrY:12649170-12649229/4/15/DYS442	.	.	.
+36	Y-37	DYS442	single	chrY:12649170-12649229/4/15/DYS442	[TATC]2 [TGTC]3 [TATC]n	-3	the region holds [TGTC]3 [TATC]12 (reverse strand); FamilyTreeDNA counts the last [TATC] block alone, five fewer than NIST's whole structure
 37	Y-37	DYS438	single	chrY:12825899-12825948/5/10/DYS438	[TTTTC]n	2	.
 38	Y-67	DYS531	single	chrY:8598154-8598197/4/11/DYS531	.	.	.
 39	Y-67	DYS578	single	chrY:20400678-20400713/4/9/DYS578	.	.	.
