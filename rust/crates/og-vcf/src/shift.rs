@@ -19,10 +19,14 @@
 //!
 //! On the rotated chrM the control region is one stretch, m.16025 at 8025 to
 //! m.575 at 9144, with the origin between 8569 (m.16569) and 8570 (m.1). A
-//! call of the rotated pass whose reference bases cross that point cannot be
-//! written on the linear chrM: it is dropped and counted on stderr, and the
-//! linear pass's calls that start at the positions it covers are kept in its
-//! place (unless the rotated pass has its own call at that position).
+//! call of the rotated pass whose reference bases cross that point is
+//! written on the linear chrM only when it is a deletion of m.1 to m.k padded
+//! with m.16569: VCF then pads it with the base after it, so `CG>C` at
+//! m.16569 becomes `GA>A` at m.1. Any other crossing call, such as a deletion
+//! of bases on both sides of the origin, cannot be written on the linear
+//! chrM: it is dropped and counted on stderr, and the linear pass's calls
+//! that start at the positions it covers are kept in its place (unless the
+//! rotated pass has its own call at that position).
 
 use og_io::AtomicFile;
 use std::fs::File;
@@ -43,6 +47,22 @@ pub const CONTROL: (u64, u64) = (16025, 575);
 pub const MARK: &str = "##og_shifted_pass=";
 /// Bases per line of the rotated FASTA.
 const LINE: usize = 60;
+
+/// The start of the rCRS (NC_012920.1), GRCh38's chrM: m.1 to m.576, base
+/// `p` at index `p - 1`. A deletion of bases at m.1 takes the base after it
+/// as padding, read from here.
+const RCRS_START: &[u8] = concat!(
+    "GATCACAGGTCTATCACCCTATTAACCACTCACGGGAGCTCTCCATGCATTTGGTATTTTCGTC",
+    "TGGGGGGTATGCACGCGATAGCATTGCGAGACGCTGGAGCCGGAGCACCCTATGTCGCAGTATC",
+    "TGTCTTTGATTCCTGCCTCATCCTATTATTTATCGCACCTACGTTCAATATTACAGGCGAACAT",
+    "ACTTACTAAAGTGTGTTAATTAATTAATGCTTGTAGGACATAATAATAACAATTGAATGTCTGC",
+    "ACAGCCACTTTCCACACAGACATCATAACAAAAAATTTCCACCAAACCCCCCCTCCCCCGCTTC",
+    "TGGCCACAGCACTTAAACACATCTCTGCCAAACCCCAAAAACAAAGAACCCTAACACCAGCCTA",
+    "ACCAGATTTCAAATTTTATCTTTTGGCGGTATGCACTTTTAACAGTCACCCCCCAACTAACACA",
+    "TTATTTTCCCCTCCCACTCCCATACTACTAATCTCATCAATACAACCCCCGCCCATCCTACCCA",
+    "GCACACACACACCGCTGCTAACCCCATACCCCGAACCAACCAAACCCCAAAGACACCCCCCACA",
+)
+.as_bytes();
 
 /// The position on the rotated sequence of position `pos` (1-based, at most
 /// `len`) of the original.
@@ -387,15 +407,43 @@ enum Back {
     Crosses(u64, u64),
 }
 
+/// The REF and ALT on the linear chrM, at m.1, of a rotated call at
+/// `s` that crosses the origin, when it is a deletion of m.1 to m.k padded
+/// with m.16569 (REF `m.16569 m.1..m.k`, ALT `m.16569`): VCF pads a deletion
+/// at the start of a contig with the base after it, so it becomes REF
+/// `m.1..m.(k+1)`, ALT `m.(k+1)`. The deleted bases must match the rCRS and
+/// end inside the control region. Anything else, a deletion of bases on both
+/// sides of the origin among them, is `None`.
+fn m1_deletion(s: u64, r: &[u8], a: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+    let k = r.len().checked_sub(1).filter(|k| *k >= 1)?;
+    // The padding base m.(k+1) is at most m.575, the end of the control region.
+    let fits = k < usize::try_from(CONTROL.1).expect("small");
+    if s != RCRS_LEN - SHIFT || a.len() != 1 || !a.eq_ignore_ascii_case(&r[..1]) || !fits {
+        return None;
+    }
+    if !r[1..].eq_ignore_ascii_case(&RCRS_START[..k]) {
+        return None;
+    }
+    Some((RCRS_START[..=k].to_vec(), RCRS_START[k..=k].to_vec()))
+}
+
 fn shift_record(path: &Path, line: &[u8]) -> Result<Back, String> {
     let cols: Vec<&[u8]> = line.split(|b| *b == b'\t').collect();
     let s = record_pos(path, &cols)?;
     let last = s + cols[3].len().max(1) as u64 - 1;
     let origin = RCRS_LEN - SHIFT; // m.16569 on the rotated chrM
+    let mut alleles = None;
     if s <= origin && last > origin {
-        return Ok(Back::Crosses(s, last));
+        match m1_deletion(s, cols[3], cols[4]) {
+            Some(ra) => alleles = Some(ra),
+            None => return Ok(Back::Crosses(s, last)),
+        }
     }
-    let pos = from_rotated(s, RCRS_LEN, SHIFT);
+    let pos = if alleles.is_some() {
+        1
+    } else {
+        from_rotated(s, RCRS_LEN, SHIFT)
+    };
     if !in_control(pos) {
         return Ok(Back::Outside);
     }
@@ -409,6 +457,10 @@ fn shift_record(path: &Path, line: &[u8]) -> Result<Back, String> {
         }
         match i {
             1 => out.extend_from_slice(pos.to_string().as_bytes()),
+            3 | 4 if alleles.is_some() => {
+                let (r, a) = alleles.as_ref().expect("checked");
+                out.extend_from_slice(if i == 3 { r } else { a });
+            }
             _ if i > 8 && (keys.contains(&&b"PS"[..]) || keys.contains(&&b"PID"[..])) => {
                 for (j, v) in c.split(|b| *b == b':').enumerate() {
                     if j > 0 {
@@ -853,16 +905,17 @@ mod tests {
             .as_bytes(),
         );
         // The rotated pass, in its own positions and order: m.16519, m.16569
-        // (its last base), a deletion across the origin, m.3 with a phase
-        // set of m.16569, m.73, and m.3243 (outside, dropped).
+        // (its last base), a deletion of m.16569 and m.1 (bases on both sides
+        // of the origin), m.3 with a phase set of m.16569, m.73, and m.3243
+        // (outside, dropped).
         let shifted = t.put(
             "shifted.vcf",
             format!(
                 "{META}{COLS}{}{}{}{}{}{}",
                 rec(rot(3243), "A", "G", "PASS", "0/1:0.31:.:."),
                 rec(rot(16519), "T", "C", "PASS", "1/1:0.99:.:."),
+                rec(rot(16568), "ACG", "A", "PASS", "0/1:0.1:.:."),
                 rec(rot(16569), "C", "T", "PASS", "0|1:0.4:8569_C_T:8569"),
-                rec(rot(16569), "CG", "C", "PASS", "0/1:0.1:.:."),
                 rec(rot(3), "T", "C", "PASS", "0|1:0.4:8569_C_T:8569"),
                 rec(rot(73), "A", "G", "PASS", "1/1:0.98:.:."),
             )
@@ -922,18 +975,19 @@ mod tests {
     #[test]
     fn shift_back_keeps_the_linear_calls_a_dropped_crossing_call_covers() {
         let t = Tmp::new("back-cross");
-        // The rotated pass calls a deletion of m.1 anchored at m.16569, which
-        // the linear chrM cannot hold, and a SNV at m.16569. The linear pass
-        // has the deletion at m.1 (kept: only it holds the event), a call at
-        // m.16569 (replaced by the rotated one) and one at m.16568 (outside
-        // the crossing call: replaced, the rotated pass has none there).
+        // The rotated pass calls a deletion of m.16569 and m.1, anchored at
+        // m.16568, which the linear chrM cannot hold as one record, and a SNV
+        // at m.16569. The linear pass has a deletion at m.1 (kept: only it
+        // holds part of the event), a call at m.16569 (replaced by the rotated
+        // one) and one at m.16567 (outside the crossing call: replaced, the
+        // rotated pass has none there).
         let linear = t.put(
             "linear.vcf",
             format!(
                 "{META}{COLS}{}{}{}{}",
                 rec(1, "GA", "A", "PASS", "0/1:0.2:.:."),
                 rec(3243, "A", "G", "PASS", "0/1:0.3:.:."),
-                rec(16568, "A", "G", "weak_evidence", "0/1:0.02:.:."),
+                rec(16567, "A", "G", "weak_evidence", "0/1:0.02:.:."),
                 rec(16569, "C", "T", "PASS", "0/1:0.3:.:."),
             )
             .as_bytes(),
@@ -942,7 +996,7 @@ mod tests {
             "shifted.vcf",
             format!(
                 "{META}{COLS}{}{}",
-                rec(rot(16569), "CG", "C", "PASS", "0/1:0.25:.:."),
+                rec(rot(16568), "ACG", "A", "PASS", "0/1:0.25:.:."),
                 rec(rot(16569), "C", "T", "PASS", "0/1:0.35:.:."),
             )
             .as_bytes(),
@@ -975,6 +1029,103 @@ mod tests {
              pass outside it, 1 rotated calls across the origin dropped, 1 linear calls kept at \
              the positions they cover\n"
         );
+    }
+
+    #[test]
+    fn a_deletion_of_m1_padded_with_m16569_is_written_at_m1_padded_after() {
+        assert_eq!(RCRS_START.len(), 576);
+        assert_eq!(
+            &RCRS_START[..8],
+            b"GATCACAG",
+            "the rCRS starts m.1 GATCACAG"
+        );
+        let o = RCRS_LEN - SHIFT;
+        // m.1 deleted: CG>C at m.16569 is GA>A at m.1.
+        assert_eq!(
+            m1_deletion(o, b"CG", b"C"),
+            Some((b"GA".to_vec(), b"A".to_vec()))
+        );
+        // m.1-m.3 deleted: the padding is m.4.
+        assert_eq!(
+            m1_deletion(o, b"CGAT", b"C"),
+            Some((b"GATC".to_vec(), b"C".to_vec()))
+        );
+        // The longest that fits: the padding base is m.575, the end of the
+        // control region; one base more and it does not fit.
+        let mut r = b"C".to_vec();
+        r.extend_from_slice(&RCRS_START[..574]);
+        assert_eq!(
+            m1_deletion(o, &r, b"C"),
+            Some((RCRS_START[..575].to_vec(), RCRS_START[574..575].to_vec()))
+        );
+        r.push(RCRS_START[574]);
+        assert_eq!(m1_deletion(o, &r, b"C"), None);
+        // Not written: deleted bases that are not the rCRS, an insertion or
+        // MNV across the origin, more than one ALT, a deletion that starts
+        // before m.16569 (bases on both sides of the origin).
+        assert_eq!(m1_deletion(o, b"CT", b"C"), None);
+        assert_eq!(m1_deletion(o, b"CG", b"T"), None);
+        assert_eq!(m1_deletion(o, b"CG", b"TA"), None);
+        assert_eq!(m1_deletion(o, b"CG", b"C,T"), None);
+        assert_eq!(m1_deletion(o - 1, b"ACG", b"A"), None);
+        assert_eq!(m1_deletion(o, b"C", b"C"), None);
+    }
+
+    #[test]
+    fn shift_back_writes_a_deletion_of_m1_at_m1_and_replaces_the_linear_copy() {
+        let t = Tmp::new("back-m1");
+        // The rotated pass alone holds a deletion of m.1 (CG>C at m.16569)
+        // and one of m.1-m.3 (CGAT>C); the linear pass missed both, as reads
+        // across the origin align to neither end. A deletion whose bases are
+        // not the rCRS's is dropped as before.
+        let shifted = t.put(
+            "shifted.vcf",
+            format!(
+                "{META}{COLS}{}{}{}",
+                rec(rot(16569), "CG", "C", "PASS", "0|1:0.25:8569_CG_C:8569"),
+                rec(rot(16569), "CGAT", "C", "PASS", "0/1:0.05:.:."),
+                rec(rot(16569), "CT", "C", "PASS", "0/1:0.04:.:."),
+            )
+            .as_bytes(),
+        );
+        let empty = t.put("empty.vcf", format!("{META}{COLS}").as_bytes());
+        let out = t.0.join("merged.vcf.gz");
+        let args = |l: &Path| {
+            [
+                "--linear".to_owned(),
+                l.display().to_string(),
+                "--shifted".to_owned(),
+                shifted.display().to_string(),
+                "--out".to_owned(),
+                out.display().to_string(),
+            ]
+        };
+        let (mut o, mut e) = (Vec::new(), Vec::new());
+        assert_eq!(shift_back_cli(&args(&empty), &mut o, &mut e), 0);
+        assert_eq!(
+            String::from_utf8(e).unwrap(),
+            "og vcf shift-back: 2 control-region calls from the rotated pass, 0 calls of the linear \
+             pass outside it, 1 rotated calls across the origin dropped, 0 linear calls kept at \
+             the positions they cover\n"
+        );
+        // PS and PID are phase-set labels shared by every call of the set:
+        // they map by position alone, as for every other call, so the set's
+        // other calls still carry the same label.
+        let want = [
+            rec(1, "GA", "A", "PASS", "0|1:0.25:16569_CG_C:16569"),
+            rec(1, "GATC", "C", "PASS", "0/1:0.05:.:."),
+        ]
+        .map(|r| r.trim_end().to_owned());
+        assert_eq!(records(&out), want);
+        // The linear pass has the same deletion at m.1: written once, from
+        // the rotated pass, as for any other control-region position.
+        let linear = t.put(
+            "linear.vcf",
+            format!("{META}{COLS}{}", rec(1, "GA", "A", "PASS", "0/1:0.2:.:.")).as_bytes(),
+        );
+        let (mut o, mut e) = (Vec::new(), Vec::new());
+        assert_eq!(shift_back_cli(&args(&linear), &mut o, &mut e), 0);
+        assert_eq!(records(&out), want);
     }
 
     #[test]

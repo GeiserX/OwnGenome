@@ -1,0 +1,1 @@
+- The chrM shifted-reference merge (`og vcf shift-back`, step 20) no longer drops a deletion of bases at m.1 that only the rotated pass called: it is written at m.1 padded with the base after it (`CG>C` at m.16569 becomes `GA>A` at m.1). Deletions of bases on both sides of the origin are still dropped and counted in the step log.
