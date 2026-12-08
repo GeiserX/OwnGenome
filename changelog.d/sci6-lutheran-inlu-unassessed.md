@@ -1,0 +1,1 @@
+- The blood-group note in both reports now says that genes which turn down antigens from elsewhere in the genome (KLF1, behind the In(Lu) type, and GATA1) and null alleles outside the table (such as BCAM nulls, behind Lu(a-b-)) are not read, so blood typing can find an antigen weak or absent that the report reads as present. Lutheran is read from BCAM c.230G>A only.
