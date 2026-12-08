@@ -32,7 +32,7 @@ So the frequency IBDmix uses at a site is (the stand-ins' ALT count + yours) / 2
 ### The calls
 
 - IBDmix with the options of Chen et al.: LOD 4 (`-d 4`), minor allele count 1 (`-m 1`), archaic error 0.01 (`-a`), modern error 0.002 (`-e`), `-c 2`
-- Segments with LOD 4 or more and 50 kb or longer, the cutoffs of the paper. Each segment is first trimmed to the sites read: a start in a run of unknown sites moves to the next site read, an end in such a run moves back to the run's first site, and the segment is clipped to the analysed span of its chromosome. Then the 50 kb cutoff applies.
+- Segments with LOD 4 or more and 50 kb or longer, the cutoffs of the paper. Each segment is first trimmed to the sites read: a start in a run of unknown sites moves to the next site read, an end in such a run moves back to just after the last site read before the run, and the segment is clipped to the analysed span of its chromosome. Then the 50 kb cutoff applies. A segment that IBDmix names for another chromosome than its file's is not counted. The report reads the runs of unknown sites from `unread.tsv` (`--unread`, or the file beside the spans table); without it the segments are only clipped to the span, and the report says they are not trimmed to the sites read.
 - **Neanderthal**: the union of the segments against Altai and against Vindija. **Denisovan**: the segments against the Denisovan that overlap no Neanderthal segment, because the Neanderthal and Denisovan genomes share much of their sequence.
 - The share is the segment length over the analysed span: from the first to the last site read on each autosome the VCF has calls on. A site is read when the VCF has a usable call there, or when a confident reference block of the gVCF covers it (see Input).
 

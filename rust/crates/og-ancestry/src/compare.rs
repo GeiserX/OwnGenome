@@ -168,8 +168,9 @@ fn read_mine(path: &str, into: &mut Rows) -> Result<()> {
     Ok(())
 }
 
-/// IBDmix's segments for SAMPLE in one of its output files, kept as step 43
-/// keeps them (`og archaic report`: LOD 4 and 50 kb or longer).
+/// IBDmix's segments for SAMPLE in one of its output files, at LOD 4 and
+/// 50 kb or longer on their raw spans. `og archaic report` also trims them
+/// to the sites read before the 50 kb cutoff; this comparison does not.
 fn ibdmix_segments(path: &str) -> Result<Vec<(u64, u64)>> {
     let mut out = Vec::new();
     let mut first = true;

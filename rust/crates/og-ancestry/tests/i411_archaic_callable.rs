@@ -359,6 +359,20 @@ fn report(
     d: &Path,
     ibdmix: &[(&str, &str)],
 ) -> (u8, BTreeMap<String, String>, Vec<String>, String) {
+    let rows: Vec<(&str, String)> = ibdmix
+        .iter()
+        .map(|(n, r)| (*n, format!("22\t{r}")))
+        .collect();
+    report_in(d, &rows, true)
+}
+
+/// `report` with each IBDmix row's chromosome given, passing `--unread`
+/// or leaving the report to find the table beside the spans.
+fn report_in(
+    d: &Path,
+    ibdmix: &[(&str, String)],
+    pass_unread: bool,
+) -> (u8, BTreeMap<String, String>, Vec<String>, String) {
     let dir = d.join("ibdmix");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -366,7 +380,7 @@ fn report(
         let rows = ibdmix
             .iter()
             .filter(|(n, _)| *n == name)
-            .map(|(_, r)| format!("SAMPLE\t22\t{r}\n"))
+            .map(|(_, r)| format!("SAMPLE\t{r}\n"))
             .collect::<String>();
         std::fs::write(
             dir.join(format!("chr22.{name}.txt")),
@@ -375,7 +389,7 @@ fn report(
         .unwrap();
     }
     let out = d.join("rep");
-    let args: Vec<String> = [
+    let mut args: Vec<String> = [
         "report",
         "--sample",
         "S",
@@ -383,13 +397,15 @@ fn report(
         dir.to_str().unwrap(),
         "--spans",
         d.join("gt/spans.tsv").to_str().unwrap(),
-        "--unread",
-        d.join("gt/unread.tsv").to_str().unwrap(),
         "--out-dir",
         out.to_str().unwrap(),
     ]
     .map(str::to_owned)
     .to_vec();
+    if pass_unread {
+        args.push("--unread".to_owned());
+        args.push(d.join("gt/unread.tsv").to_str().unwrap().to_owned());
+    }
     let mut err = Vec::new();
     let code = cli(&args, &mut Vec::new(), &mut err);
     let err = String::from_utf8(err).unwrap();
@@ -433,10 +449,10 @@ fn an_unread_flank_cannot_lengthen_a_segment() {
     assert_eq!(spans(&d), [["chr22", "100000", "260000", "92", "0", "0"]]);
     assert_eq!(
         std::fs::read_to_string(d.join("gt/unread.tsv")).unwrap(),
-        "chrom\tfirst\tlast\tnext_read\n\
-         chr22\t10000\t99000\t100000\n\
-         chr22\t131000\t199000\t200000\n\
-         chr22\t261000\t400000\t.\n"
+        "chrom\tprev_read\tfirst\tlast\tnext_read\n\
+         chr22\t.\t10000\t99000\t100000\n\
+         chr22\t130000\t131000\t199000\t200000\n\
+         chr22\t260000\t261000\t400000\t.\n"
     );
 
     // A segment from the first table site to the last one, as IBDmix
@@ -449,7 +465,7 @@ fn an_unread_flank_cannot_lengthen_a_segment() {
     assert_eq!(summary["neanderthal_percent"], "100.00");
 
     // A run of matches up to 130,000 whose segment IBDmix runs through the
-    // unread sites to 200,000 is 31 kb once trimmed, under the cutoff; a
+    // unread sites to 200,000 is 30 kb once trimmed, under the cutoff; a
     // segment wholly in unread sites goes; a segment between read sites
     // is kept as IBDmix wrote it.
     let (code, summary, segments, err) = report(
@@ -463,5 +479,72 @@ fn an_unread_flank_cannot_lengthen_a_segment() {
     assert_eq!(code, 0, "{err}");
     assert_eq!(segments, ["chr22 200000 260000 60000 Neanderthal Vindija"]);
     assert_eq!(summary["denisovan_segments"], "0");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// On a sparse panel the first unread row of a run can lie far past the
+/// last site read, so an end in the run moves back to just after that site,
+/// not to the run's first row.
+#[test]
+fn an_end_in_an_unread_run_goes_back_to_the_last_site_read() {
+    let d = dir("sparse-panel");
+    // Table rows at 100,000 and 110,000 (read), 180,000 and 190,000 (not
+    // read) and 200,000 (read).
+    table(&d, "chr22", [100_000, 110_000, 180_000, 190_000, 200_000]);
+    let gvcf = block("chr22", 100_000, 110_000, ".", "GT:GQ:MIN_DP", "0/0:50:30")
+        + &block("chr22", 200_000, 200_000, ".", "GT:GQ:MIN_DP", "0/0:50:30");
+    let (code, err) = run(
+        &d,
+        "chr22\t5000\t.\tC\tT\t50\tPASS\t.\tGT\t0/1\n",
+        Some(&gvcf),
+    );
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        std::fs::read_to_string(d.join("gt/unread.tsv")).unwrap(),
+        "chrom\tprev_read\tfirst\tlast\tnext_read\nchr22\t110000\t180000\t190000\t200000\n"
+    );
+    // IBDmix's segment ends after its last row, 190,000, in the run: read,
+    // it covers 100,000 to 110,000, not 80 kb to the run's first row.
+    let (code, summary, segments, err) = report(&d, &[("Altai", "100000\t200000\t12")]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(segments, Vec::<String>::new());
+    assert_eq!(summary["neanderthal_segments"], "0");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A segment named for another chromosome than its file's has no analysed
+/// span there and is not counted; without `--unread` the report reads the
+/// table the genotypes step wrote beside the spans, and with no table at
+/// all it says the segments are not trimmed.
+#[test]
+fn the_report_counts_only_what_its_inputs_cover() {
+    let d = dir("report-inputs");
+    table(&d, "chr22", (10_000..=400_000).step_by(1000));
+    let gvcf = block("chr22", 100_000, 130_000, ".", "GT:GQ:MIN_DP", "0/0:50:30")
+        + &block("chr22", 200_000, 260_000, ".", "GT:GQ:MIN_DP", "0/0:50:30");
+    let (code, err) = run(
+        &d,
+        "chr22\t5000\t.\tC\tT\t50\tPASS\t.\tGT\t0/1\n",
+        Some(&gvcf),
+    );
+    assert_eq!(code, 0, "{err}");
+    let rows = [
+        ("Altai", "22\t100000\t200000\t30".to_owned()),
+        ("Vindija", "21\t100000\t260000\t30".to_owned()),
+    ];
+    // Trimmed by the table beside the spans: 100,000 to 130,001, under
+    // 50 kb.
+    let (code, _, segments, err) = report_in(&d, &rows, false);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(segments, Vec::<String>::new());
+    let txt = std::fs::read_to_string(d.join("rep/S_archaic.txt")).unwrap();
+    assert!(!txt.contains("Not trimmed"), "{txt}");
+    // An older genotypes step wrote no table: the report says so.
+    std::fs::remove_file(d.join("gt/unread.tsv")).unwrap();
+    let (code, _, segments, err) = report_in(&d, &rows, false);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(segments, ["chr22 100000 200000 100000 Neanderthal Altai"]);
+    let txt = std::fs::read_to_string(d.join("rep/S_archaic.txt")).unwrap();
+    assert!(txt.contains("Not trimmed to the sites read"), "{txt}");
     let _ = std::fs::remove_dir_all(&d);
 }

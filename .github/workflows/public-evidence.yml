@@ -631,7 +631,7 @@ jobs:
             mkdir -p "${d}/ibdmix"
             cp parts/archaic-part-*/"${pop}"/chr*.txt "${d}/ibdmix/"
             { printf 'chrom\tfirst\tlast\tsites\n'; for s in parts/archaic-part-*/"${pop}"/spans.tsv; do tail -n +2 "$s" | cut -f1-4; done; } > "${d}/spans.tsv"
-            { printf 'chrom\tfirst\tlast\tnext_read\n'; for s in parts/archaic-part-*/"${pop}"/unread.tsv; do tail -n +2 "$s"; done; } > "${d}/unread.tsv"
+            { printf 'chrom\tprev_read\tfirst\tlast\tnext_read\n'; for s in parts/archaic-part-*/"${pop}"/unread.tsv; do tail -n +2 "$s"; done; } > "${d}/unread.tsv"
             rust/target/release/og archaic report --sample HG002 --ibdmix-dir "${d}/ibdmix" --spans "${d}/spans.tsv" --unread "${d}/unread.tsv" \
               --pop "$pop" --out-dir "${d}/out"
             kv() { awk -F'\t' -v k="$1" '$1 == k {print $2}' "${d}/out/HG002_archaic.tsv"; }

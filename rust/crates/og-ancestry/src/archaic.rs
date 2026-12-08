@@ -1140,7 +1140,7 @@ fn cmd_genotypes(a: &Args, err: &mut dyn Write) -> Out<()> {
     let mut callable = a.get("--gvcf").map(Callable::open).transpose()?;
     let mut spans: Vec<Span> = Vec::new();
     let mut unread = 0u64;
-    let mut unread_text = String::from("chrom\tfirst\tlast\tnext_read\n");
+    let mut unread_text = String::from("chrom\tprev_read\tfirst\tlast\tnext_read\n");
     let mut done: Vec<String> = Vec::new();
     let mut pending = calls.next()?;
     while let Some(first) = &pending {
@@ -1166,9 +1166,10 @@ fn cmd_genotypes(a: &Args, err: &mut dyn Write) -> Out<()> {
                 out_dir,
             )? {
                 Written::Rows(span, not_read, runs, files) => {
-                    for (s, e, next) in runs {
-                        let next = next.map_or_else(|| ".".to_owned(), |p| p.to_string());
-                        unread_text += &format!("{chrom}\t{s}\t{e}\t{next}\n");
+                    for (prev, s, e, next) in runs {
+                        let at =
+                            |p: Option<i64>| p.map_or_else(|| ".".to_owned(), |p| p.to_string());
+                        unread_text += &format!("{chrom}\t{}\t{s}\t{e}\t{}\n", at(prev), at(next));
                     }
                     spans.push(span);
                     unread += not_read;
@@ -1254,10 +1255,11 @@ fn cmd_genotypes(a: &Args, err: &mut dyn Write) -> Out<()> {
 type Span = (String, i64, i64, u64, u64, u64);
 
 /// A run of genotype-file rows written as unknown (9) with no read row
-/// between them: its first and last position, and the position of the read
-/// row after it (none at the end of the chromosome). IBDmix scores such a
+/// between them: the position of the read row before it (none at the start
+/// of the chromosome), its first and last position, and the position of the
+/// read row after it (none at the end of the chromosome). IBDmix scores such a
 /// row 0 and keeps it in a segment, so a segment can start or end in one.
-type Run = (i64, i64, Option<i64>);
+type Run = (Option<i64>, i64, i64, Option<i64>);
 
 /// What one chromosome leaves to publish when the whole run has passed.
 enum Written {
@@ -1427,7 +1429,7 @@ fn write_chrom(
             continue;
         }
         if let Some((s, e)) = open_unread.take() {
-            runs.push((s, e, Some(pos)));
+            runs.push(((n > 0).then_some(last), s, e, Some(pos)));
         }
         if n == 0 {
             first = pos;
@@ -1445,7 +1447,7 @@ fn write_chrom(
         return Ok(Written::Empty(path, unread));
     }
     if let Some((s, e)) = open_unread {
-        runs.push((s, e, None));
+        runs.push(((n > 0).then_some(last), s, e, None));
     }
     let gz = gz.finish().map_err(werr)?;
     let mut files = vec![(path, gz)];
@@ -1514,7 +1516,7 @@ fn read_segments(path: &str, trim: impl Fn(&str, i64, i64) -> Option<(i64, i64)>
 /// chromosome, in position order.
 fn read_unread(path: &str) -> Out<Vec<(String, Vec<Run>)>> {
     let mut t = Text::open(path)?;
-    if t.next()?.unwrap_or("") != "chrom\tfirst\tlast\tnext_read" {
+    if t.next()?.unwrap_or("") != "chrom\tprev_read\tfirst\tlast\tnext_read" {
         return die(format!(
             "{path} is not the unread table of the genotypes step"
         ));
@@ -1522,19 +1524,21 @@ fn read_unread(path: &str) -> Out<Vec<(String, Vec<Run>)>> {
     let mut out: Vec<(String, Vec<Run>)> = Vec::new();
     while let Some(line) = t.next()? {
         let c: Vec<&str> = line.split('\t').collect();
-        if c.len() != 4 {
-            return die(format!("{path}: a row has {} columns, want 4", c.len()));
+        if c.len() != 5 {
+            return die(format!("{path}: a row has {} columns, want 5", c.len()));
         }
-        let next = if c[3] == "." {
-            None
-        } else {
-            Some(need_int(c[3])?)
+        let at = |v: &str| -> Out<Option<i64>> {
+            if v == "." {
+                Ok(None)
+            } else {
+                Ok(Some(need_int(v)?))
+            }
         };
-        let run = (need_int(c[1])?, need_int(c[2])?, next);
+        let run = (at(c[1])?, need_int(c[2])?, need_int(c[3])?, at(c[4])?);
         match out.last_mut() {
             Some((chrom, runs)) if chrom == c[0] => {
-                if runs.last().is_some_and(|r| run.0 <= r.1) {
-                    return die(format!("{path} is not sorted at {}:{}", c[0], run.0));
+                if runs.last().is_some_and(|r| run.1 <= r.2) {
+                    return die(format!("{path} is not sorted at {}:{}", c[0], run.1));
                 }
                 runs.push(run);
             }
@@ -1549,25 +1553,36 @@ fn read_unread(path: &str) -> Out<Vec<(String, Vec<Run>)>> {
 /// such rows and, as a tie keeps the maximum, end in one; its start is its
 /// first row and its end the row after its last (the last row itself at
 /// the end of the chromosome). A start in a run moves to the read row after
-/// it, an end whose last row is in a run moves back to the run's first row,
-/// and the segment is clipped to the chromosome's span (`first`, `last`),
-/// so it never counts bases past the sites read. None when nothing is left.
+/// it, an end whose last row is in a run moves back to just after the read
+/// row before the run (on a sparse panel the run's first row can lie far
+/// past it), and the segment is clipped to the chromosome's span (`first`,
+/// `last`), so it never counts bases past the sites read. None when nothing
+/// is left.
 fn trim_segment(runs: &[Run], span: (i64, i64), s: i64, e: i64) -> Option<(i64, i64)> {
     let mut s = s;
     let mut e = e;
-    let k = runs.partition_point(|r| r.0 <= s);
-    if k > 0 && s <= runs[k - 1].1 {
-        s = runs[k - 1].2?;
+    let k = runs.partition_point(|r| r.1 <= s);
+    if k > 0 && s <= runs[k - 1].2 {
+        s = runs[k - 1].3?;
     }
-    let k = runs.partition_point(|r| r.0 < e);
+    let k = runs.partition_point(|r| r.1 < e);
     if k > 0 {
         let r = runs[k - 1];
-        if e <= r.2.unwrap_or(r.1) {
-            e = r.0;
+        if e <= r.3.unwrap_or(r.2) {
+            e = r.0? + 1;
         }
     }
     let (s, e) = (s.max(span.0), e.min(span.1 + 1));
     (s < e).then_some((s, e))
+}
+
+/// A chromosome name with the `chr` prefix, as the report writes it.
+fn chrom_name(c: &str) -> String {
+    if c.starts_with("chr") {
+        c.to_owned()
+    } else {
+        format!("chr{c}")
+    }
 }
 
 /// The order of chromosomes in the report: the number, or 99 for any
@@ -1736,7 +1751,17 @@ fn cmd_report(a: &Args, out: &mut dyn Write) -> Out<()> {
         return die(format!("{spans_path} lists no chromosome"));
     }
     let spans_bp: i64 = spans.iter().map(|(_, f, l, _)| l - f + 1).sum();
-    let unread = match a.get("--unread") {
+    // The unread runs: `--unread`, else the `unread.tsv` the genotypes
+    // step wrote beside the spans table. Without either the segments are
+    // not trimmed, and the report says so.
+    let sibling = Path::new(spans_path).with_file_name("unread.tsv");
+    let unread_path = match a.get("--unread") {
+        Some(p) => Some(p.to_owned()),
+        None => sibling
+            .is_file()
+            .then(|| sibling.to_string_lossy().into_owned()),
+    };
+    let unread = match &unread_path {
         Some(p) => read_unread(p)?,
         None => Vec::new(),
     };
@@ -1747,13 +1772,13 @@ fn cmd_report(a: &Args, out: &mut dyn Write) -> Out<()> {
             .iter()
             .find(|(c, _)| c == chrom)
             .map_or(&[], |(_, r)| r.as_slice());
-        // A segment named for another chromosome than its file's is kept
-        // as IBDmix wrote it.
+        // A segment named for another chromosome than its file's has no
+        // analysed span of its own here, so it is not counted.
         let trim = |c: &str, s: i64, e: i64| {
-            if c == chrom {
+            if chrom_name(c) == chrom_name(chrom) {
                 trim_segment(runs, (*first, *last), s, e)
             } else {
-                Some((s, e))
+                None
             }
         };
         for (k, n) in ARCHAICS.iter().enumerate() {
@@ -1923,6 +1948,12 @@ fn cmd_report(a: &Args, out: &mut dyn Write) -> Out<()> {
         }
     }
     lines.push(format!("  {CAVEAT}"));
+    if unread_path.is_none() {
+        lines.push(
+            "  Not trimmed to the sites read: no unread.tsv from the genotypes step, so a segment can run into a stretch of sites that were not read, and the shares can be too high."
+                .to_owned(),
+        );
+    }
     lines.push(format!("  Every segment: {seg_name}"));
     let body = lines.join("\n") + "\n";
     put(

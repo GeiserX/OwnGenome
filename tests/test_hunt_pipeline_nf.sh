@@ -151,7 +151,7 @@ NP="${T}/project"
 mkdir -p "${NP}/bin" "${T}/gt" "${T}/state" "${T}/out"
 printf 'chrom\tfirst\tlast\tsites\nchr1\t1\t2\t1\n' > "${T}/gt/spans.tsv"
 printf 'SAMPLE\n' > "${T}/gt/samples.txt"
-printf 'chrom\tfirst\tlast\tnext_read\n' > "${T}/gt/unread.tsv"
+printf 'chrom\tprev_read\tfirst\tlast\tnext_read\n' > "${T}/gt/unread.tsv"
 for c in chr1 chr2 chr3 chr4; do
   printf 'header\n' | gzip -c > "${T}/gt/${c}.gt.gz"
   for a in Altai Vindija Denisova; do
