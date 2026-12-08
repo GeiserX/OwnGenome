@@ -1,0 +1,1 @@
+- The family report and guide now define relatedness the way it is computed: at each autosomal position one copy shared from a common ancestor counts half and two shared copies count in full, so a parent and child read 0.5 although they share one copy everywhere.
