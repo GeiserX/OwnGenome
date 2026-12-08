@@ -1,0 +1,1 @@
+- The live page now labels MoChA's floor "Reporting floor (approximate lower bound)" instead of "Smallest cell fraction it can see": it counts heterozygous sites MoChA's 400 bp spacing skips and leaves out phasing errors and read bias.
