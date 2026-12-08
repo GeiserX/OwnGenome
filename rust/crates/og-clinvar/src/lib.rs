@@ -95,64 +95,130 @@ pub fn sex_chrom_one_copy(chrom: &[u8], pos: u64) -> bool {
         && og_io::one_copy(chrom, pos)
 }
 
-/// [`zygosity`] at a locus: a haploid call with an alt allele (`1`, `|1`)
-/// on chrX or chrY outside the pseudoautosomal regions is `hemizygous`,
-/// the caller's own statement that there is one copy. Anywhere else the
-/// GT is worded as [`zygosity`] words it.
+/// The words for a call with no reference allele on chrX or chrY outside
+/// the pseudoautosomal regions, when the writer has no measure of the
+/// copies there: the GT as written, and no copy count. DeepVariant writes
+/// a haploid call as `1/1` (and another caller as `1`), so the GT alone
+/// says neither one copy nor two.
+pub const NO_REF_ALLELE: &str = "no reference allele called";
+
+/// True for a GT whose every allele is the same alternate allele: `1`,
+/// `|1`, `1/1`, `2|2`.
+fn all_alt(gt: &[u8]) -> bool {
+    Gt::parse(gt).is_some_and(|g| match g.alleles.first() {
+        Some(Some(a)) if *a > 0 => g.alleles.iter().all(|x| *x == Some(*a)),
+        _ => false,
+    })
+}
+
+/// [`zygosity`] at a locus. On chrX or chrY outside the pseudoautosomal
+/// regions a call with no reference allele (`1/1`, `1`, `|1`) is
+/// `no reference allele called (GT 1/1)`: step 06 has no measure of the
+/// sample's copies there, so it keeps the GT and states no copy count.
+/// Anywhere else the GT is worded as [`zygosity`] words it.
 pub fn zygosity_at(chrom: &[u8], pos: &[u8], gt: &[u8]) -> Vec<u8> {
-    let haploid_alt =
-        Gt::parse(gt).is_some_and(|g| matches!(g.alleles.as_slice(), [Some(a)] if *a > 0));
     match text::whole(pos) {
-        Some(p) if haploid_alt && sex_chrom_one_copy(chrom, p) => b"hemizygous".to_vec(),
+        Some(p) if all_alt(gt) && sex_chrom_one_copy(chrom, p) => {
+            [NO_REF_ALLELE.as_bytes(), b" (GT ", gt, b")"].concat()
+        }
         _ => zygosity(gt),
     }
 }
 
-/// What is known of a sample's X copies, for the wording of its calls on
-/// chrX and chrY outside the pseudoautosomal regions.
+/// What a measure says of the copies of one sex chromosome.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SexCopies {
-    /// One X: a call with no reference allele there is the only copy.
+pub enum Copies {
+    /// Measured at one copy: a call with no reference allele is the only
+    /// copy.
     One,
-    /// Two X: a call with no reference allele there is two copies.
+    /// Measured at two copies in a sample called with two copies there:
+    /// a diploid call with no reference allele is both copies.
     Two,
-    /// Not known, or the measured and declared sex disagree.
+    /// Not measured, measured at another count, or called with one copy
+    /// where two were measured.
     Unknown,
 }
 
+/// The measured copies of chrX and chrY, each read on its own: one X says
+/// nothing of Y (XYY), and a declared sex is not a measure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SexCopies {
+    pub x: Copies,
+    pub y: Copies,
+}
+
 impl SexCopies {
-    /// From the measured X copy number (when there is one, within `tol`
-    /// of a whole number) and the declared sex. A sample declared male is
-    /// called with haploid chrX and chrY, so its `1/1` there is one copy;
-    /// on a measured second X that encoding no longer says how many
-    /// copies carry the allele, and the count is not known.
-    pub fn of(measured_x: Option<f64>, declared: Option<&str>, tol: f64) -> SexCopies {
-        let male = declared.is_some_and(|s| s.eq_ignore_ascii_case("male"));
-        let female = declared.is_some_and(|s| s.eq_ignore_ascii_case("female"));
-        match measured_x {
-            Some(x) if (x - 1.0).abs() <= tol => SexCopies::One,
-            Some(x) if (x - 2.0).abs() <= tol && !male => SexCopies::Two,
-            Some(_) => SexCopies::Unknown,
-            None if male => SexCopies::One,
-            None if female => SexCopies::Two,
-            None => SexCopies::Unknown,
+    /// Nothing measured.
+    pub const UNKNOWN: SexCopies = SexCopies {
+        x: Copies::Unknown,
+        y: Copies::Unknown,
+    };
+
+    /// From the measured X and Y copy numbers (each counted when within
+    /// `tol` of a whole number) and the declared sex. A run declared male
+    /// calls chrX and chrY with one copy (DeepVariant's
+    /// `--haploid_contigs`), so its `1/1` there does not say two copies
+    /// even where two are measured. Only a run declared female is called
+    /// with two copies on both.
+    pub fn of(
+        measured_x: Option<f64>,
+        measured_y: Option<f64>,
+        declared: Option<&str>,
+        tol: f64,
+    ) -> SexCopies {
+        let diploid_called = declared.is_some_and(|s| s.eq_ignore_ascii_case("female"));
+        let one = |m: Option<f64>| match m {
+            Some(c) if c.is_finite() && (c - 1.0).abs() <= tol => Copies::One,
+            Some(c) if c.is_finite() && (c - 2.0).abs() <= tol && diploid_called => Copies::Two,
+            _ => Copies::Unknown,
+        };
+        SexCopies {
+            x: one(measured_x),
+            y: one(measured_y),
         }
     }
 }
 
-/// A genotype word (`hom`, from [`zygosity`]) for a call on chrX or chrY
-/// outside the pseudoautosomal regions, given the sample's X copies:
-/// `hemizygous` on one X (a diploid-encoded `1/1`, as DeepVariant writes a
-/// haploid call), `hom` on two, and no copy count when that is not known.
-/// Any other word or locus comes back as given.
+/// A genotype word for a call on chrX or chrY outside the pseudoautosomal
+/// regions, given the measured copies of that chromosome. A call with no
+/// reference allele (step 06's `no reference allele called (GT ...)`, or
+/// `hom` and `hemizygous` from an older step 06) is `hemizygous` on one
+/// measured copy, `hom` for a diploid call on two, and otherwise keeps its
+/// GT with no copy count. Any other word or locus comes back as given.
 pub fn sex_chrom_words(chrom: &[u8], pos: u64, word: &[u8], copies: SexCopies) -> Vec<u8> {
-    if word != b"hom" || !sex_chrom_one_copy(chrom, pos) {
+    if !sex_chrom_one_copy(chrom, pos) {
         return word.to_vec();
     }
-    match copies {
-        SexCopies::One => b"hemizygous".to_vec(),
-        SexCopies::Two => b"hom".to_vec(),
-        SexCopies::Unknown => b"no reference allele called (X and Y copies not known)".to_vec(),
+    let labelled = [NO_REF_ALLELE.as_bytes(), b" (GT "].concat();
+    let gt: Option<&[u8]> = match word {
+        b"hom" | b"hemizygous" => None,
+        w if w.starts_with(&labelled) && w.ends_with(b")") => Some(&w[labelled.len()..w.len() - 1]),
+        _ => return word.to_vec(),
+    };
+    // `hom` is a diploid call; `hemizygous` was a one-allele GT.
+    let diploid = match gt {
+        Some(g) => Gt::parse(g).is_some_and(|g| g.alleles.len() == 2),
+        None => word == b"hom",
+    };
+    let (name, c) = match chrom.strip_prefix(b"chr").unwrap_or(chrom) {
+        b"X" => ("chrX", copies.x),
+        _ => ("chrY", copies.y),
+    };
+    match c {
+        Copies::One => b"hemizygous".to_vec(),
+        Copies::Two if diploid => b"hom".to_vec(),
+        _ => {
+            let gt = gt.map(|g| [b"GT ", g, b"; "].concat()).unwrap_or_default();
+            [
+                NO_REF_ALLELE.as_bytes(),
+                b" (",
+                &gt,
+                b"copies of ",
+                name.as_bytes(),
+                b" not known)",
+            ]
+            .concat()
+        }
     }
 }
 
@@ -327,60 +393,106 @@ mod tests {
     }
 
     #[test]
-    fn a_haploid_call_on_one_copy_x_or_y_is_hemizygous() {
-        // chrX and chrY outside the pseudoautosomal regions.
-        assert_eq!(zygosity_at(b"chrX", b"101399747", b"1"), b"hemizygous");
-        assert_eq!(zygosity_at(b"chrX", b"101399747", b"|1"), b"hemizygous");
-        assert_eq!(zygosity_at(b"chrY", b"12000000", b"1"), b"hemizygous");
-        // A reference or diploid call keeps its words; a diploid 1/1 needs
-        // the sample's X copies (sex_chrom_words).
+    fn a_call_with_no_reference_allele_on_one_copy_x_or_y_keeps_its_gt() {
+        // chrX and chrY outside the pseudoautosomal regions: step 06 has
+        // no measure of the copies, so neither 1/1 nor 1 is a copy count.
+        let no_ref = |gt: &str| format!("no reference allele called (GT {gt})").into_bytes();
+        assert_eq!(zygosity_at(b"chrX", b"101399747", b"1"), no_ref("1"));
+        assert_eq!(zygosity_at(b"chrX", b"101399747", b"|1"), no_ref("|1"));
+        assert_eq!(zygosity_at(b"chrX", b"101399747", b"1/1"), no_ref("1/1"));
+        assert_eq!(zygosity_at(b"chrY", b"12000000", b"1|1"), no_ref("1|1"));
         assert_eq!(zygosity_at(b"chrX", b"101399747", b"0"), b"0");
         assert_eq!(zygosity_at(b"chrX", b"101399747", b"0/1"), b"het");
-        assert_eq!(zygosity_at(b"chrX", b"101399747", b"1/1"), b"hom");
         // Inside a PAR, on chrM and on an autosome the GT is as written.
+        assert_eq!(zygosity_at(b"chrX", b"100000", b"1/1"), b"hom");
         assert_eq!(zygosity_at(b"chrX", b"100000", b"1"), b"1");
-        assert_eq!(zygosity_at(b"chrM", b"3243", b"1"), b"1");
+        assert_eq!(zygosity_at(b"chrM", b"3243", b"1/1"), b"hom");
         assert_eq!(zygosity_at(b"chr1", b"100", b"1"), b"1");
     }
 
     #[test]
-    fn a_hom_call_on_one_copy_x_or_y_follows_the_sample_x_copies() {
-        let x = |pos, word: &[u8], c| sex_chrom_words(b"chrX", pos, word, c);
-        assert_eq!(x(101_399_747, b"hom", SexCopies::One), b"hemizygous");
+    fn a_no_reference_call_on_one_copy_x_or_y_follows_that_chromosome_s_measured_copies() {
+        let c = |x, y| SexCopies { x, y };
+        let (one, two, unk) = (Copies::One, Copies::Two, Copies::Unknown);
+        let x = |word: &[u8], copies| sex_chrom_words(b"chrX", 101_399_747, word, copies);
+        let y = |word: &[u8], copies| sex_chrom_words(b"chrY", 12_000_000, word, copies);
+        let dv = b"no reference allele called (GT 1/1)";
+        let haploid = b"no reference allele called (GT 1)";
+        assert_eq!(x(dv, c(one, unk)), b"hemizygous");
+        assert_eq!(x(haploid, c(one, unk)), b"hemizygous");
+        assert_eq!(x(dv, c(two, unk)), b"hom");
+        // A one-allele GT does not say two copies.
         assert_eq!(
-            sex_chrom_words(b"chrY", 12_000_000, b"hom", SexCopies::One),
-            b"hemizygous"
+            x(haploid, c(two, unk)),
+            b"no reference allele called (GT 1; copies of chrX not known)"
         );
-        assert_eq!(x(101_399_747, b"hom", SexCopies::Two), b"hom");
         assert_eq!(
-            x(101_399_747, b"hom", SexCopies::Unknown),
-            b"no reference allele called (X and Y copies not known)"
+            x(dv, c(unk, one)),
+            b"no reference allele called (GT 1/1; copies of chrX not known)"
         );
-        assert_eq!(x(101_399_747, b"het", SexCopies::One), b"het");
-        // A PAR, chrM and an autosome keep hom.
-        assert_eq!(x(100_000, b"hom", SexCopies::One), b"hom");
+        // One measured X says nothing of Y, and the other way round.
         assert_eq!(
-            sex_chrom_words(b"chrM", 3243, b"hom", SexCopies::One),
+            y(dv, c(one, unk)),
+            b"no reference allele called (GT 1/1; copies of chrY not known)"
+        );
+        assert_eq!(y(dv, c(unk, one)), b"hemizygous");
+        assert_eq!(y(dv, c(one, two)), b"hom");
+        // The words of an older step 06.
+        assert_eq!(x(b"hom", c(one, unk)), b"hemizygous");
+        assert_eq!(x(b"hom", c(two, unk)), b"hom");
+        assert_eq!(
+            x(b"hom", c(unk, unk)),
+            b"no reference allele called (copies of chrX not known)"
+        );
+        assert_eq!(
+            x(b"hemizygous", c(two, unk)),
+            b"no reference allele called (copies of chrX not known)"
+        );
+        assert_eq!(x(b"het", c(one, unk)), b"het");
+        // A PAR, chrM and an autosome keep their words.
+        assert_eq!(
+            sex_chrom_words(b"chrX", 100_000, b"hom", c(one, one)),
             b"hom"
         );
-        assert_eq!(
-            sex_chrom_words(b"chr1", 100, b"hom", SexCopies::One),
-            b"hom"
-        );
+        assert_eq!(sex_chrom_words(b"chrM", 3243, b"hom", c(one, one)), b"hom");
+        assert_eq!(sex_chrom_words(b"chr1", 100, b"hom", c(one, one)), b"hom");
     }
 
     #[test]
-    fn the_sample_x_copies_come_from_the_measure_then_the_declared_sex() {
-        let of = |x, d| SexCopies::of(x, d, 0.3);
-        assert_eq!(of(None, Some("male")), SexCopies::One);
-        assert_eq!(of(None, Some("female")), SexCopies::Two);
-        assert_eq!(of(None, None), SexCopies::Unknown);
-        assert_eq!(of(Some(1.05), None), SexCopies::One);
-        assert_eq!(of(Some(0.95), Some("female")), SexCopies::One);
-        assert_eq!(of(Some(1.98), Some("female")), SexCopies::Two);
-        // A sample called with haploid X but measured with two X.
-        assert_eq!(of(Some(1.98), Some("male")), SexCopies::Unknown);
-        assert_eq!(of(Some(1.5), Some("male")), SexCopies::Unknown);
+    fn each_sex_chromosome_s_copies_come_from_its_own_measure() {
+        let of = |x, y, d| SexCopies::of(x, y, d, 0.3);
+        let (one, two, unk) = (Copies::One, Copies::Two, Copies::Unknown);
+        // A declared sex alone is no measure.
+        assert_eq!(of(None, None, Some("male")), SexCopies { x: unk, y: unk });
+        assert_eq!(of(None, None, Some("female")), SexCopies { x: unk, y: unk });
+        assert_eq!(
+            of(Some(1.02), Some(0.98), Some("male")),
+            SexCopies { x: one, y: one }
+        );
+        assert_eq!(
+            of(Some(1.98), Some(0.0), Some("female")),
+            SexCopies { x: two, y: unk }
+        );
+        assert_eq!(
+            of(Some(0.95), Some(0.02), None),
+            SexCopies { x: one, y: unk }
+        );
+        // XYY: one X, two Y, called with one copy of each.
+        assert_eq!(
+            of(Some(1.0), Some(2.0), Some("male")),
+            SexCopies { x: one, y: unk }
+        );
+        // XXY called with haploid X and Y.
+        assert_eq!(
+            of(Some(1.98), Some(1.0), Some("male")),
+            SexCopies { x: unk, y: one }
+        );
+        // Two measured X with no declared sex: the calling mode is not known.
+        assert_eq!(of(Some(2.0), None, None), SexCopies { x: unk, y: unk });
+        assert_eq!(
+            of(Some(1.5), Some(f64::NAN), Some("female")),
+            SexCopies { x: unk, y: unk }
+        );
     }
 
     #[test]

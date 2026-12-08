@@ -560,7 +560,8 @@ fn cdna_scan(path: &str) -> Result<Value, String> {
 }
 
 /// A table's genotype word (`column`) for its row's locus and the
-/// sample's X copies: see [`sex_chrom_words`]. `given` when nothing changes.
+/// measured copies of that chromosome: see [`sex_chrom_words`]. `given`
+/// when nothing changes.
 fn sex_chrom_value(
     r: &pycompat::csv::DictRow,
     column: &str,
@@ -717,7 +718,7 @@ mod conflicting_tests {
                 "{HEAD}chr22\t100\tC\tT\thet\tNF2\t9900101\t1\tcriteria provided, conflicting classifications\tPathogenic(2), Uncertain_significance(1)\t2\tNeurofibromatosis, type 2\tMONDO:MONDO:0007039,OMIM:101000\t30\t20\tyes\n"
             ),
         );
-        let Value::Object(v) = conflicting(&p, false, SexCopies::Unknown).unwrap() else {
+        let Value::Object(v) = conflicting(&p, false, SexCopies::UNKNOWN).unwrap() else {
             panic!("not an object")
         };
         assert_eq!(v["checked"], Value::Bool(true));
@@ -745,7 +746,7 @@ mod conflicting_tests {
         );
         assert_eq!(r["low_confidence"], Value::Bool(true));
         let p = write("empty.tsv", HEAD);
-        let Value::Object(v) = conflicting(&p, false, SexCopies::Unknown).unwrap() else {
+        let Value::Object(v) = conflicting(&p, false, SexCopies::UNKNOWN).unwrap() else {
             panic!("not an object")
         };
         assert_eq!(v["count"], Value::Int(0));
@@ -757,7 +758,7 @@ mod conflicting_tests {
             "skip.tsv",
             &format!("# not checked: run setup.sh --refresh clinvar\n{HEAD}"),
         );
-        let Value::Object(v) = conflicting(&p, false, SexCopies::Unknown).unwrap() else {
+        let Value::Object(v) = conflicting(&p, false, SexCopies::UNKNOWN).unwrap() else {
             panic!("not an object")
         };
         assert_eq!(v["checked"], Value::Bool(false));
@@ -946,7 +947,7 @@ impl ClinVar {
             s,
             false,
             &super::scan::FolderIndex::default(),
-            SexCopies::Unknown,
+            SexCopies::UNKNOWN,
         )
     }
 
@@ -966,7 +967,7 @@ impl ClinVar {
         for r in recs {
             let mut hit = Hit::parse(r, floor)?;
             // The table words a call on chrX or chrY outside the
-            // pseudoautosomal regions by the sample's X copies.
+            // pseudoautosomal regions by the measured copies of that chromosome.
             let gt = gt_of(r);
             let at = zygosity_at(hit.chrom.as_bytes(), r[1].as_bytes(), gt.as_bytes());
             let worded = sex_chrom_words(hit.chrom.as_bytes(), hit.pos as u64, &at, copies);

@@ -531,6 +531,7 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
             index,
             og_clinvar::SexCopies::of(
                 context.copies.0,
+                context.copies.1,
                 declared_sex(input, folder).as_deref(),
                 super::sections::KARYOTYPE_TOL,
             ),

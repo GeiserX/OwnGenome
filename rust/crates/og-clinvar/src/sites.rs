@@ -27,7 +27,7 @@
 use std::io::{self, Write};
 
 use crate::text::{is_digits, nth, same, split};
-use crate::zygosity;
+use crate::{NO_REF_ALLELE, zygosity, zygosity_at};
 
 /// The floors and whether there is a gVCF to read reference blocks from.
 pub struct Options {
@@ -87,8 +87,16 @@ impl Gt {
     }
 }
 
-/// A carried GT in words: `hemizygous` for one copy, else as the hits word it.
-fn words(gt: &[u8]) -> Vec<u8> {
+/// A carried GT in words. On chrX or chrY outside the pseudoautosomal
+/// regions a call with no reference allele keeps its GT and gives no copy
+/// count, as the hits word it ([`zygosity_at`]): this step has no measure
+/// of the copies there. Elsewhere `hemizygous` for one copy, else as the
+/// hits word it.
+fn words(chrom: &[u8], pos: &[u8], gt: &[u8]) -> Vec<u8> {
+    let at = zygosity_at(chrom, pos, gt);
+    if at.starts_with(NO_REF_ALLELE.as_bytes()) {
+        return at;
+    }
     let n = gt
         .split(|&c| c == b'/' || c == b'|')
         .filter(|a| !a.is_empty())
@@ -233,7 +241,7 @@ fn call(st: &[&[u8]], vcf: &[Vec<&[u8]>], gvcf: &[Vec<&[u8]>], o: &Options) -> (
         let state = Gt::of(gt, haploid);
         if same(nth(vr, 4), nth(st, 3)) && same(nth(vr, 5), nth(st, 4)) {
             match state {
-                Gt::Carries => found = Some((words(gt), quality(gq, dp))),
+                Gt::Carries => found = Some((words(nth(st, 1), nth(st, 2), gt), quality(gq, dp))),
                 Gt::Ref => found = Some(o.reference(gq, dp, filter, false)),
                 _ => {
                     why.get_or_insert_with(|| {
@@ -243,7 +251,14 @@ fn call(st: &[&[u8]], vcf: &[Vec<&[u8]>], gvcf: &[Vec<&[u8]>], o: &Options) -> (
             }
         } else if state == Gt::Carries {
             if other.is_empty() {
-                other = [nth(vr, 4), b">", nth(vr, 5), b" ", &words(gt)].concat();
+                other = [
+                    nth(vr, 4),
+                    b">",
+                    nth(vr, 5),
+                    b" ",
+                    &words(nth(st, 1), nth(st, 2), gt),
+                ]
+                .concat();
             }
         } else {
             // A record for another allele that carries nothing readable:
@@ -603,10 +618,11 @@ mod tests {
     /// GLA c.640-801G>A, on chrX outside the pseudoautosomal regions.
     const GLA: &str = "chrX\t101399747\tC\tT";
 
-    /// One copy of chrX or chrY outside the pseudoautosomal regions: an
-    /// alt `1` is hemizygous.
+    /// chrX or chrY outside the pseudoautosomal regions: an alt `1`, or
+    /// DeepVariant's `1/1` for a haploid call, keeps its GT with no copy
+    /// count. This step has no measure of the sample's copies there.
     #[test]
-    fn a_haploid_alt_call_is_hemizygous() {
+    fn a_no_reference_call_on_one_copy_x_or_y_keeps_its_gt() {
         assert_eq!(
             run_at(
                 GLA,
@@ -614,7 +630,16 @@ mod tests {
                 "",
                 true
             ),
-            "hemizygous|GQ 99, DP 30"
+            "no reference allele called (GT 1)|GQ 99, DP 30"
+        );
+        assert_eq!(
+            run_at(
+                GLA,
+                "chrX\t101399747\t101399747\tC\tT\t1/1\t99\t30\n",
+                "",
+                true
+            ),
+            "no reference allele called (GT 1/1)|GQ 99, DP 30"
         );
         assert_eq!(
             run_at(
@@ -623,7 +648,7 @@ mod tests {
                 "",
                 true
             ),
-            "other allele|C>G hemizygous"
+            "other allele|C>G no reference allele called (GT 1)"
         );
         assert_eq!(
             run_at(
@@ -632,7 +657,7 @@ mod tests {
                 "",
                 true
             ),
-            "hemizygous|GQ 99, DP 30"
+            "no reference allele called (GT 1)|GQ 99, DP 30"
         );
     }
 
@@ -821,7 +846,7 @@ mod tests {
                 "",
                 true
             ),
-            "hemizygous|GQ 99, DP 30"
+            "no reference allele called (GT |1)|GQ 99, DP 30"
         );
     }
 

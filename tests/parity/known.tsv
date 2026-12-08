@@ -794,67 +794,67 @@ report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondr
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 
-# Intentional summary-collect expectations after the one-copy X and Y genotype change.
-summary-collect	all	all.json	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads hemizygous, not the raw GT
-summary-collect	all-history	all-history.json	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads hemizygous, not the raw GT
-summary-collect	all-nf	all-nf.json	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads hemizygous, not the raw GT
-summary-collect	cb-full	cb-full.json	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads hemizygous, not the raw GT
-summary-collect	cb-nf	cb-nf.json	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads hemizygous, not the raw GT
-summary-collect	cb-nfbad	cb-nfbad.json	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads hemizygous, not the raw GT
-summary-collect	cb-no-assets	cb-no-assets.json	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads hemizygous, not the raw GT
-summary-collect	cb-notbi	cb-notbi.json	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads hemizygous, not the raw GT
-summary-collect	cb-quoted-dosage	cb-quoted-dosage.json	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads hemizygous, not the raw GT
-summary-collect	cb-quoted-interval	cb-quoted-interval.json	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads hemizygous, not the raw GT
-summary-collect	cb-quoted-smn	cb-quoted-smn.json	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads hemizygous, not the raw GT
-summary-collect	cb-unicode-contig	cb-unicode-contig.json	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads hemizygous, not the raw GT
+# Intentional summary-collect expectations after the one-copy X and Y genotype change (by the measured copies of each chromosome).
+summary-collect	all	all.json	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads hemizygous: this case measures one X copy
+summary-collect	all-history	all-history.json	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads hemizygous: this case measures one X copy
+summary-collect	all-nf	all-nf.json	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+summary-collect	cb-full	cb-full.json	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+summary-collect	cb-nf	cb-nf.json	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+summary-collect	cb-nfbad	cb-nfbad.json	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+summary-collect	cb-no-assets	cb-no-assets.json	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+summary-collect	cb-notbi	cb-notbi.json	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+summary-collect	cb-quoted-dosage	cb-quoted-dosage.json	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+summary-collect	cb-quoted-interval	cb-quoted-interval.json	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+summary-collect	cb-quoted-smn	cb-quoted-smn.json	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+summary-collect	cb-unicode-contig	cb-unicode-contig.json	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
 
-# Intentional report-render expectations after the one-copy X and Y genotype change.
-report-render	cb-full	cb-full.html	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	cb-full	cb-full.txt	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	cb-quoted-smn	cb-quoted-smn.html	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	cb-quoted-smn	cb-quoted-smn.txt	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	cb-quoted-interval	cb-quoted-interval.html	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	cb-quoted-interval	cb-quoted-interval.txt	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	cb-quoted-dosage	cb-quoted-dosage.html	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	cb-quoted-dosage	cb-quoted-dosage.txt	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	cb-unicode-contig	cb-unicode-contig.html	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	cb-unicode-contig	cb-unicode-contig.txt	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	cb-nf	cb-nf.html	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	cb-nf	cb-nf.txt	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	cb-nfbad	cb-nfbad.html	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	cb-nfbad	cb-nfbad.txt	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	cb-notbi	cb-notbi.html	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	cb-notbi	cb-notbi.txt	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	cb-no-assets	cb-no-assets.html	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	cb-no-assets	cb-no-assets.txt	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	all	all.txt	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	all-nf	all-nf.html	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	all-nf	all-nf.txt	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	all-history	all-history.txt	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	m-couple	m-couple.html	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	m-couple	m-couple.txt	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	m-couple-empty	m-couple-empty.html	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	m-couple-empty	m-couple-empty.txt	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	m-clinical-stale	m-clinical-stale.html	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	m-clinical-stale	m-clinical-stale.txt	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	m-clinvar-many	m-clinvar-many.html	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	m-clinvar-many	m-clinvar-many.txt	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	m-clinvar-freq-note	m-clinvar-freq-note.html	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	m-clinvar-freq-note	m-clinvar-freq-note.txt	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	m-cpsr-noown	m-cpsr-noown.html	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	m-cpsr-noown	m-cpsr-noown.txt	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	m-cpsr-none	m-cpsr-none.html	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	m-cpsr-none	m-cpsr-none.txt	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	m-slivar-phase	m-slivar-phase.html	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	m-slivar-phase	m-slivar-phase.txt	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	m-slivar-unphased	m-slivar-unphased.html	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	m-slivar-unphased	m-slivar-unphased.txt	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	m-sf-notes	m-sf-notes.html	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	m-sf-notes	m-sf-notes.txt	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	m-clinical-escape	m-clinical-escape.html	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	m-clinical-escape	m-clinical-escape.txt	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	m-since-clinical	m-since-clinical.html	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-render	m-since-clinical	m-since-clinical.txt	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-charts	all	all_charts.json	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-charts	all-nf	all-nf_charts.json	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
-report-charts	all-history	all-history_charts.json	the summary words a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions as hemizygous, not the raw GT
+# Intentional report-render and report-charts expectations after the one-copy X and Y genotype change (by the measured copies of each chromosome).
+report-render	cb-full	cb-full.html	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	cb-full	cb-full.txt	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	cb-quoted-smn	cb-quoted-smn.html	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	cb-quoted-smn	cb-quoted-smn.txt	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	cb-quoted-interval	cb-quoted-interval.html	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	cb-quoted-interval	cb-quoted-interval.txt	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	cb-quoted-dosage	cb-quoted-dosage.html	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	cb-quoted-dosage	cb-quoted-dosage.txt	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	cb-unicode-contig	cb-unicode-contig.html	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	cb-unicode-contig	cb-unicode-contig.txt	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	cb-nf	cb-nf.html	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	cb-nf	cb-nf.txt	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	cb-nfbad	cb-nfbad.html	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	cb-nfbad	cb-nfbad.txt	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	cb-notbi	cb-notbi.html	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	cb-notbi	cb-notbi.txt	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	cb-no-assets	cb-no-assets.html	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	cb-no-assets	cb-no-assets.txt	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	all	all.txt	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads hemizygous: this case measures one X copy
+report-render	all-nf	all-nf.html	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	all-nf	all-nf.txt	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	all-history	all-history.txt	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads hemizygous: this case measures one X copy
+report-render	m-couple	m-couple.html	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	m-couple	m-couple.txt	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	m-couple-empty	m-couple-empty.html	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	m-couple-empty	m-couple-empty.txt	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	m-clinical-stale	m-clinical-stale.html	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	m-clinical-stale	m-clinical-stale.txt	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	m-clinvar-many	m-clinvar-many.html	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	m-clinvar-many	m-clinvar-many.txt	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	m-clinvar-freq-note	m-clinvar-freq-note.html	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	m-clinvar-freq-note	m-clinvar-freq-note.txt	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	m-cpsr-noown	m-cpsr-noown.html	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	m-cpsr-noown	m-cpsr-noown.txt	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	m-cpsr-none	m-cpsr-none.html	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	m-cpsr-none	m-cpsr-none.txt	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	m-slivar-phase	m-slivar-phase.html	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	m-slivar-phase	m-slivar-phase.txt	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	m-slivar-unphased	m-slivar-unphased.html	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	m-slivar-unphased	m-slivar-unphased.txt	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	m-sf-notes	m-sf-notes.html	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	m-sf-notes	m-sf-notes.txt	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	m-clinical-escape	m-clinical-escape.html	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	m-clinical-escape	m-clinical-escape.txt	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	m-since-clinical	m-since-clinical.html	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-render	m-since-clinical	m-since-clinical.txt	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-charts	all	all_charts.json	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads hemizygous: this case measures one X copy
+report-charts	all-nf	all-nf_charts.json	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads 'no reference allele called (GT 1; copies of chrX not known)': this case has no one-copy X measure, and a GT is not a copy count
+report-charts	all-history	all-history_charts.json	a haploid ClinVar call (GT 1) on chrX outside the pseudoautosomal regions reads hemizygous: this case measures one X copy

@@ -43,7 +43,7 @@
     .          chr2:100 A>G  het  . [.] 0*
                frequency: gnomAD AF unknown
                call: No genotype quality or read depth. Confirm with clinical testing
-    GLA        chrX:101398000 C>T  hemizygous  Pathogenic [no assertion criteria provided] 0*  (possibly one allele with chrX:101398004 G>A: check ClinVar for a combined record)
+    GLA        chrX:101398000 C>T  no reference allele called (GT 1; copies of chrX not known)  Pathogenic [no assertion criteria provided] 0*  (possibly one allele with chrX:101398004 G>A: check ClinVar for a combined record)
                frequency: gnomAD AF unknown
                call: No genotype quality or read depth. Confirm with clinical testing
   Check every P/LP hit's population frequency, a heterozygous hit in a dominant gene as well as a homozygous one: a hit above 1% in gnomAD is unlikely to be a high-penetrance finding, and a hit whose frequency is unknown has not been checked.

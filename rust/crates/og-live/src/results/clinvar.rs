@@ -215,7 +215,7 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
 /// What the genotype word says of the copies that carry the change. A
 /// mitochondrial call has no diploid copy count. A `hom` on chrX or chrY
 /// outside the pseudoautosomal regions comes from a summary that did not
-/// know the sample's X copies: one copy on a single X, two on two X.
+/// measure the copies of that chromosome, so it gives no copy count.
 fn copies(h: &Value, genotype: &Value) -> String {
     let chrom = text(val(h, "chrom"));
     let mito = matches!(chrom.strip_prefix("chr").unwrap_or(&chrom), "M" | "MT");
@@ -229,8 +229,7 @@ fn copies(h: &Value, genotype: &Value) -> String {
             "it in its mitochondrial DNA (a copy count does not apply there)".into()
         }
         "hom" if sex_chrom => {
-            "no reference copy here (the only copy on a single X or on Y, both copies on two X)"
-                .into()
+            "no reference allele called (copies of this chromosome not known)".into()
         }
         "hom" => "two copies".into(),
         "het" => "one copy".into(),
@@ -378,7 +377,8 @@ mod tests {
             text("DEMOL")
         );
         assert!(
-            text("DEMOL").contains("no reference copy here"),
+            text("DEMOL")
+                .contains("no reference allele called (copies of this chromosome not known)"),
             "{}",
             text("DEMOL")
         );
