@@ -30,7 +30,7 @@ Terms used throughout this pipeline's documentation, explained for people who ar
 
 **CNV** — Copy Number Variant. A region of the genome that is deleted or duplicated relative to the reference. Detected by CNVpytor (depth-based) and Manta/Delly (read-pair based).
 
-**Compound Heterozygous** — Having two different pathogenic variants in the same gene, one from each parent. Can cause autosomal recessive disease even though neither variant is homozygous.
+**Compound Heterozygous** — Having two different variants in the same gene, one on each copy (in trans). Usually one comes from each parent, but one can be de novo. Two pathogenic variants in trans can cause a recessive condition even though neither variant is homozygous; whether they do depends on the variants and the disease mechanism.
 
 **Coverage / Depth** — The average number of sequencing reads covering each position. "30X" means each position is read ~30 times on average. Higher coverage = more accurate variant calling.
 
