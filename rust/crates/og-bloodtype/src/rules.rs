@@ -22,6 +22,9 @@ pub const NOT_ASSESSED: &str = "not assessed";
 /// or on both.
 const POSSIBLE_LOSS: &str = "possible loss of the antigen: phase does not resolve whether null variants affect one chromosome or both";
 
+/// The note of one SMIM1 null copy: the antigen reads present, but weak.
+const VEL_ONE_NULL: &str = "one SMIM1 null copy: Vel expression is often weak and some serology types it Vel-negative; the SMIM1 expression variant rs1175550 is not read; the confidence is capped at medium for the expression, not the genotype";
+
 /// The note of a system read from null rows, while the antigen reads present.
 const NULL_LIMIT: &str = "a null allele the table does not hold (one of two or more variants, or a large deletion) goes unseen";
 
@@ -736,7 +739,13 @@ fn system_null(ns: &NullSystem, sites: &Genotyped) -> Row {
     if nc.ambiguous_phase || (n < 2 && !nc.missing.is_empty()) {
         return unknown(ns.system, &[], &nc.extra.join("; "));
     }
-    let conf = null_confidence(&used, &nc);
+    let mut conf = null_confidence(&used, &nc);
+    // One SMIM1 null copy often makes weak Vel (Vel+w), which some
+    // serology types as Vel-negative.
+    let vel_weak = ns.system == "Vel" && n == 1;
+    if vel_weak && conf == "high" {
+        conf = "medium";
+    }
     let lacks = if n >= 2 {
         vec![nulls[0].row.ref_means.clone()]
     } else {
@@ -746,10 +755,19 @@ fn system_null(ns: &NullSystem, sites: &Genotyped) -> Row {
     if n < 2 {
         extra.push(NULL_LIMIT.to_owned());
     }
+    if vel_weak {
+        extra.push(VEL_ONE_NULL.to_owned());
+    }
     let geno: Vec<&str> = rep(ns.ok, 2 - n).chain(rep(ns.null, n)).collect();
     let row = Row::new(
         ns.system,
-        if n >= 2 { ns.minus } else { ns.plus },
+        if n >= 2 {
+            ns.minus
+        } else if vel_weak {
+            "Vel+ (often weak, Vel+w)"
+        } else {
+            ns.plus
+        },
         geno.join("/"),
         conf,
         notes_of(&used, extra),
