@@ -325,3 +325,24 @@ fn saved_callability_cutoff_accepts_supported_precision_and_rejects_extra_digits
         );
     }
 }
+
+/// The deep intronic note scopes a 'ref' to its one listed position, not
+/// the gene, and says what 'ref (shallow)' is, in both reports.
+#[test]
+fn the_deep_intronic_note_scopes_a_ref_to_its_listed_position() {
+    let deep = r#""deep_intronic": [{"gene": "DEMOE", "hgvs": "NM_000001.1:c.100-500A>G", "chrom": "chr1",
+        "pos": 900, "ref": "A", "alt": "G", "call": "ref", "detail": "GQ 40"}]"#;
+    let section = clinvar(None).replacen(r#""count": 1,"#, &format!(r#"{deep}, "count": 1,"#), 1);
+    let [text, html] = reports(&section);
+    for report in [&text, &html.replace("&#x27;", "'")] {
+        assert!(report.contains("DEMOE"), "the deep intronic row: {report}");
+        assert!(
+            report.contains("a reference call at that position only, not a result for the gene"),
+            "{report}"
+        );
+        assert!(
+            report.contains("'ref (shallow)' one below the depth floor"),
+            "{report}"
+        );
+    }
+}
