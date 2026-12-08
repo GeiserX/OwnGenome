@@ -16,6 +16,12 @@
 # diploid. With no sex, the sex run-all.sh recorded for the sample in
 # logs/run_status.tsv counts; with none there either, every contig is called
 # diploid and a note says so.
+# Exome: with MODEL_TYPE=WES (run-all.sh passes it with --model_type WES),
+# Strelka2 runs in its exome mode (--exome, which turns off the depth filter
+# made for an even whole-genome depth) on the regions of CAPTURE_BED
+# (--callRegions, a sorted, bgzipped and indexed copy in the output
+# directory). Without CAPTURE_BED it stops. Any other MODEL_TYPE calls the
+# whole genome.
 #
 # NOTE: Strelka2's scoring model is optimized for BWA-MEM alignments.
 # When used with minimap2-aligned BAMs, SNP precision may be reduced due to:
@@ -38,6 +44,11 @@ ALIGN_DIR=${ALIGN_DIR:-aligned}
 BAM="${SAMPLE_DIR}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
 REF="$REF_FASTA"
 OUTPUT_DIR="${SAMPLE_DIR}/vcf_strelka2"
+EXOME=false
+if [ "${MODEL_TYPE:-}" = WES ]; then
+  EXOME=true
+  [ -n "${CAPTURE_BED:-}" ] || { echo "ERROR: MODEL_TYPE=WES needs CAPTURE_BED, the capture kit's target regions (docs/wes-guide.md): Strelka2's exome mode calls those regions." >&2; exit 1; }
+fi
 
 echo "=== Strelka2 Germline Calling: ${SAMPLE} ==="
 echo "Input BAM: ${BAM}"
@@ -45,9 +56,12 @@ echo "Reference: ${REF}"
 echo "Output: ${OUTPUT_DIR}"
 echo "Threads: ${THREADS}"
 ploidy_line "$SEX"
+if $EXOME; then echo "Exome mode: --exome, calling the regions of ${CAPTURE_BED}"; fi
 
 # Validate inputs
-for f in "$BAM" "${BAM}.bai" "$REF" "${REF}.fai" "$PAR_BED"; do
+INPUTS=("$BAM" "${BAM}.bai" "$REF" "${REF}.fai" "$PAR_BED")
+if $EXOME; then INPUTS+=("$CAPTURE_BED"); fi
+for f in "${INPUTS[@]}"; do
   if [ ! -f "$f" ]; then
     echo "ERROR: File not found: ${f}" >&2
     exit 1
@@ -66,11 +80,15 @@ done
 # name), the old run is removed and the BAM is called again; so is a run of
 # the other ploidy. A female sample and one of no sex are called the same
 # way, so they share a record.
+# An exome run also holds exome and the capture BED's path on the first line,
+# and the capture BED's input_stamp last: a whole-genome run is not reused for
+# an exome, nor an exome run for other capture regions.
 RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
-RUN_DESC="$([ "$SEX" != male ] || echo 'sex=male ')bam=${BAM} reference=${REF_FASTA} image=${STRELKA_IMAGE}"
+RUN_DESC="$([ "$SEX" != male ] || echo 'sex=male ')$(! $EXOME || echo "exome capture=${CAPTURE_BED} ")bam=${BAM} reference=${REF_FASTA} image=${STRELKA_IMAGE}"
 BAM_STAMP=$(input_stamp "$BAM")
 RUN_KEY="${RUN_DESC}
 ${BAM_STAMP}"
+if $EXOME; then RUN_KEY+=$'\n'$(input_stamp "$CAPTURE_BED"); fi
 SAME_RUN=false
 if [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then SAME_RUN=true; fi
 if [ "$SAME_RUN" = true ] && [ -f "${OUTPUT_DIR}/results/variants/variants.vcf.gz" ] && [ -f "${OUTPUT_DIR}/results/variants/variants.vcf.gz.tbi" ]; then
@@ -136,6 +154,35 @@ else
     fi
     rm -f "${OUTPUT_DIR}/xy.bed" "${OUTPUT_DIR}/xy.hap.bed"
   fi
+  EXOME_ARGS=()
+  if $EXOME; then
+    # Strelka2 reads call regions only as a bgzipped, tabix-indexed BED: a
+    # copy of the capture BED (plain or gzipped) with its header lines left
+    # out, kept to the reference's contigs and sorted, compressed and indexed
+    # with the bgzip and tabix Strelka2 ships.
+    CAPTURE="${OUTPUT_DIR}/capture.bed"
+    { case "$CAPTURE_BED" in *.gz) gzip -dc "$CAPTURE_BED" ;; *) cat "$CAPTURE_BED" ;; esac; } \
+      | awk -v OFS='\t' 'FNR == NR { split($0, f, "\t"); ref[f[1]] = 1; next }
+          { sub(/\r$/, "") } NF >= 3 && ($1 in ref) { print $1, $2, $3 }' "${REF}.fai" - \
+      | LC_ALL=C sort -k1,1 -k2,2n > "$CAPTURE"
+    if [ ! -s "$CAPTURE" ]; then
+      echo "ERROR: ${CAPTURE_BED} has no region on a contig of the reference (${REF}.fai)." >&2
+      exit 1
+    fi
+    # shellcheck disable=SC2016  # expands inside the container
+    run_in --cpus 1 --memory 1g "$STRELKA_IMAGE" bash -c '
+      set -euo pipefail
+      libexec="$(dirname "$(readlink -f "$(command -v configureStrelkaGermlineWorkflow.py)")")/../libexec"
+      "${libexec}/bgzip" -f "$1"
+      "${libexec}/tabix" -f -p bed "$1.gz"
+    ' _ "/genome/${SAMPLE}/vcf_strelka2/capture.bed"
+    if [ ! -s "${CAPTURE}.gz" ] || [ ! -s "${CAPTURE}.gz.tbi" ]; then
+      echo "ERROR: could not bgzip and index ${CAPTURE}." >&2
+      exit 1
+    fi
+    EXOME_ARGS=(--exome --callRegions "/genome/${SAMPLE}/vcf_strelka2/capture.bed.gz")
+    echo "Capture regions: ${CAPTURE}.gz ($(gzip -dc "${CAPTURE}.gz" | wc -l | tr -d ' ') regions)"
+  fi
   echo "[1/2] Configuring Strelka2 germline workflow..."
   run_in --cpus "$THREADS" --memory 16g \
     "$STRELKA_IMAGE" \
@@ -143,6 +190,7 @@ else
       --bam "/genome/${SAMPLE}/${ALIGN_DIR}/${SAMPLE}_sorted.bam" \
       --referenceFasta "${REF_FASTA_C}" \
       ${PLOIDY_ARGS[@]+"${PLOIDY_ARGS[@]}"} \
+      ${EXOME_ARGS[@]+"${EXOME_ARGS[@]}"} \
       --runDir "/genome/${SAMPLE}/vcf_strelka2"
   printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
 fi

@@ -121,17 +121,25 @@ fi
 validate_sample "$SAMPLE"
 # An exome (--model_type WES, as main.nf reads it): EXOME_TOOLS are the --tools names workflows/exome.nf leaves out,
 # read from its exome_skipped_tools(), the one list both paths use.
-RUN_MODEL=WGS
-expect_model=false
+# RUN_CAPTURE: the last --capture_bed, for the alternative callers (03a-03d) run after the pipeline.
+RUN_MODEL=WGS RUN_CAPTURE=""
+expect_model=false expect_capture=false
 for a in "$@"; do
   if $expect_model; then
     RUN_MODEL=$a
     expect_model=false
     continue
   fi
+  if $expect_capture; then
+    RUN_CAPTURE=$a
+    expect_capture=false
+    continue
+  fi
   case "$a" in
     --model_type) expect_model=true ;;
     --model_type=*) RUN_MODEL=${a#*=} ;;
+    --capture_bed) expect_capture=true ;;
+    --capture_bed=*) RUN_CAPTURE=${a#*=} ;;
   esac
 done
 if $expect_model || [[ "$RUN_MODEL" != WGS && "$RUN_MODEL" != WES ]]; then
@@ -918,7 +926,9 @@ for sc in "${OPTIN[@]}" 24-html-report.sh generate-report.sh ownhealth-facts.sh;
   [ "$sc" != 24-html-report.sh ] || family_steps
   [ "$sc" != 24-html-report.sh ] || HLA_DAT="${H:-}" write_run_manifest || true
   if [[ "$sc" == [0-9]*-*.sh && "$sc" != 24-* ]]; then live_step "${sc%%-*}" started; fi
-  r=ok; echo "[${sc%.sh}] log: ${LOG_DIR}/${sc%.sh}.log"; bash "${SCRIPT_DIR}/${sc}" "$SAMPLE" > "${LOG_DIR}/${sc%.sh}.log" 2>&1 || { r=failed failed=1; echo "  FAILED"; }
+  # The alternative callers call an exome the way the pipeline did: MODEL_TYPE and CAPTURE_BED (Strelka2's exome mode).
+  cm=(); [[ "$sc" != 03[a-d]-*.sh ]] || cm=(MODEL_TYPE="$RUN_MODEL" CAPTURE_BED="$RUN_CAPTURE")
+  r=ok; echo "[${sc%.sh}] log: ${LOG_DIR}/${sc%.sh}.log"; env ${cm[@]+"${cm[@]}"} bash "${SCRIPT_DIR}/${sc}" "$SAMPLE" > "${LOG_DIR}/${sc%.sh}.log" 2>&1 || { r=failed failed=1; echo "  FAILED"; }
   case $sc in 24-html-report.sh) report=$r ;; ownhealth-facts.sh) facts=$r ;; esac
   if [[ "$sc" == [0-9]*-*.sh && "$sc" != 24-* ]]; then printf 'step\t%s\t%s\n' "${sc%%-*}" "$r" >> "$STATUS"; publish_progress; live_step "${sc%%-*}" "$r"; fi
 done
