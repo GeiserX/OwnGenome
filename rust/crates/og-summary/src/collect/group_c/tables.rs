@@ -644,7 +644,9 @@ pub fn y_tree(c: &Ctx<'_>) -> Out {
     let unplaced = match r.get("Placement").flatten() {
         Some("no_snps_called") => "no SNP called",
         Some("no_derived_call") => "no branch has a derived call",
-        Some("no_supported_path") => "no supported placement: derived calls, but ancestral calls block every path",
+        Some("no_supported_path") => {
+            "no supported placement: derived calls, but ancestral calls block every path"
+        }
         _ => "no supported placement",
     };
     let mut out = Obj::new().set(
