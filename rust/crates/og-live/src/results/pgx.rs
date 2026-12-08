@@ -146,11 +146,51 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
     Ok(out)
 }
 
+/// Whether a step 27 warning carries the evidence for a Medicine finding:
+/// a disease-variant contraindication with every copy changed (both
+/// copies of the same allele, or one hemizygous copy), or a CYP2D6
+/// phenotype converted by a drug on the medication list. A single
+/// heterozygous variant, two variants whose phase is not known, and a
+/// warning about the run's own inputs or calls are not: the drug labels
+/// name a disorder, which one variant does not show.
+fn medicine_warning(w: &str) -> bool {
+    if w.starts_with("CYP2D6 genotype phenotype ") && w.contains("; phenoconverted phenotype ") {
+        return true;
+    }
+    // "<drug> -- <GENE> <chrom>:<pos> <ref>><alt>, genotype <gt>, ClinVar ..."
+    if !w.contains(" -- ") || w.contains("(phase not known)") {
+        return false;
+    }
+    if w.contains(", both copies changed in this recessive gene") {
+        return true;
+    }
+    let Some(gt) = w
+        .split_once(", genotype ")
+        .and_then(|(_, rest)| rest.split_once(", ClinVar "))
+        .map(|(gt, _)| gt.trim())
+    else {
+        return false;
+    };
+    if gt == "hom" {
+        return true;
+    }
+    let gt = gt.strip_prefix(['/', '|']).unwrap_or(gt);
+    let copies: Vec<Option<usize>> = gt
+        .split(['/', '|'])
+        .map(|a| a.trim().parse().ok())
+        .collect();
+    matches!(copies.first(), Some(Some(alt)) if *alt > 0) && copies.iter().all(|c| *c == copies[0])
+}
+
 pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
-    // The report's warnings name no gene field, so one finding lists them.
+    // The report's warnings name no gene field and keep no type, so the
+    // wording sorts them: one Medicine finding lists the ones with the
+    // evidence for it, one Review finding the rest. The card shows all.
     let warnings = rows(val(data(summary, "cpic"), "warnings"));
-    if !warnings.is_empty() {
-        let n = warnings.len();
+    let (medicine, review): (Vec<&Value>, Vec<&Value>) =
+        warnings.iter().partition(|w| medicine_warning(&text(w)));
+    if !medicine.is_empty() {
+        let n = medicine.len();
         let (title, these) = if n == 1 {
             (
                 "1 medicine warning in the CPIC report".to_owned(),
@@ -162,9 +202,26 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
                 "these warnings",
             )
         };
-        let finding = warnings.iter().fold(
+        let finding = medicine.iter().fold(
             Finding::new(Level::Medicine, "cpic", &["pgx", "cpic-warnings"], title,
                 format!("The CPIC report gives {these}, whatever the gene results above say. Read them with whoever prescribes; some ask for clinical confirmation first.")),
+            |f, w| f.evidence("Warning", w),
+        );
+        found.push(finding);
+    }
+    if !review.is_empty() {
+        let n = review.len();
+        let (title, these) = if n == 1 {
+            ("1 CPIC report warning to review".to_owned(), "This warning")
+        } else {
+            (
+                format!("{n} CPIC report warnings to review"),
+                "These warnings",
+            )
+        };
+        let finding = review.iter().fold(
+            Finding::new(Level::Review, "cpic", &["pgx", "cpic-warnings-review"], title,
+                format!("{these} alone do not show a drug risk: a single variant, two variants whose phase is not known, or a check of the run's own calls or inputs. A clinical test or the full report settles them.")),
             |f, w| f.evidence("Warning", w),
         );
         found.push(finding);
@@ -197,12 +254,26 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
 mod tests {
     use super::*;
 
-    /// A drug warning on otherwise normal genes flags the card and gives a
-    /// Medicine finding; no warning gives neither.
+    /// Every CPIC warning flags the card and stays on it. A Medicine finding
+    /// needs a warning with the evidence for it: a recessive gene with both
+    /// copies changed, a hemizygous allele, or a CYP2D6 phenotype converted
+    /// by a drug on the list. A single heterozygous variant (POLG, whose
+    /// valproate label names POLG-related disease), an unphased pair and a
+    /// medication-input error are listed for review, never as a medicine.
     #[test]
-    fn cpic_warnings_set_attention_and_give_a_medicine_finding() {
-        let warning = "valproic acid -- POLG chr15:89300000 C>T, genotype 0/1, ClinVar Pathogenic.";
-        let summary = |warnings: &str| {
+    fn cpic_warnings_set_attention_and_only_actionable_ones_are_medicine() {
+        let biallelic = "valproic acid -- ASL chr7:65000000 C>T, genotype 1/1, ClinVar Pathogenic, both copies changed in this recessive gene.";
+        let hemizygous = "valproic acid -- OTC chrX:38400000 G>A, genotype 1, ClinVar Pathogenic.";
+        let converted = "CYP2D6 genotype phenotype Normal Metabolizer; phenoconverted phenotype Poor Metabolizer (phenoconverted by paroxetine), activity score 2 x 0 = 0.";
+        let carrier = "valproic acid -- POLG chr15:89300000 C>T, genotype 0/1, ClinVar Pathogenic.";
+        let unphased = "valproic acid -- CPS1 chr2:210500000 G>A, genotype 0/1, ClinVar Pathogenic, 2 variants in CPS1, a recessive gene (phase not known).";
+        let med_error = "could not read the medication list or the inhibitor table (No such file or directory (os error 2)); no phenotype is converted";
+        let summary = |warnings: &[&str]| {
+            let warnings = warnings
+                .iter()
+                .map(|w| format!("\"{w}\""))
+                .collect::<Vec<_>>()
+                .join(",");
             Summary::parse(&format!(
                 r#"{{"sections":{{"cpic":{{"state":"ok","data":{{"non_normal":0,"ambiguous":0,
                 "not_called":0,"incomplete":0,"warnings":[{warnings}],
@@ -211,23 +282,52 @@ mod tests {
             ))
             .expect("summary")
         };
-        let with = summary(&format!("\"{warning}\""));
+        let found_in = |s: &Summary| {
+            let mut found = Vec::new();
+            findings(s, &mut found);
+            found
+        };
+
+        // Medically supported warnings: one Medicine finding lists them.
+        let with = summary(&[biallelic, hemizygous, converted]);
         let out = card("cpic", &with).expect("CPIC card");
         assert!(out.attention);
-        assert!(out.lines.contains(&format!("WARNING: {warning}")));
-        let mut found = Vec::new();
-        findings(&with, &mut found);
+        assert!(out.lines.contains(&format!("WARNING: {biallelic}")));
+        let found = found_in(&with);
         assert_eq!(found.len(), 1, "one finding lists the warnings");
         let f = &found[0];
         assert_eq!(f.level, Level::Medicine);
-        assert_eq!(f.title, "1 medicine warning in the CPIC report");
-        assert_eq!(f.evidence, [strings(["Warning", warning])]);
+        assert_eq!(f.title, "3 medicine warnings in the CPIC report");
+        assert_eq!(
+            f.evidence,
+            [
+                strings(["Warning", biallelic]),
+                strings(["Warning", hemizygous]),
+                strings(["Warning", converted])
+            ]
+        );
 
-        let without = summary("");
+        // Each control alone: the card is flagged and shows it; no Medicine.
+        for w in [carrier, unphased, med_error] {
+            let s = summary(&[w]);
+            let out = card("cpic", &s).expect("CPIC card");
+            assert!(out.attention, "{w}");
+            assert!(out.lines.contains(&format!("WARNING: {w}")), "{w}");
+            let found = found_in(&s);
+            assert_eq!(found.len(), 1, "{w}");
+            assert_eq!(found[0].level, Level::Review, "{w}");
+            assert_eq!(found[0].title, "1 CPIC report warning to review");
+            assert_eq!(found[0].evidence, [strings(["Warning", w])]);
+        }
+
+        // Both kinds: each goes to its own finding.
+        let found = found_in(&summary(&[carrier, biallelic, unphased]));
+        let levels: Vec<_> = found.iter().map(|f| (f.level, f.evidence.len())).collect();
+        assert_eq!(levels, [(Level::Medicine, 1), (Level::Review, 2)]);
+
+        let without = summary(&[]);
         assert!(!card("cpic", &without).expect("CPIC card").attention);
-        let mut found = Vec::new();
-        findings(&without, &mut found);
-        assert!(found.is_empty());
+        assert!(found_in(&without).is_empty());
     }
 
     #[test]
