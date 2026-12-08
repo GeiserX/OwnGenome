@@ -221,6 +221,8 @@ The variant is the last base of the second KIV-2 exon, G>A on LPA's minus strand
 
 What a short-read fraction cannot say: which chromosome or which repeat carries the variant, so whether it sits on the small or the large isoform. A variant in one repeat among many gives few reads, so `not seen` is not proof of absence at low depth.
 
+When the report flags findings associated with higher Lp(a) (a low KIV-2 count or a G at rs10455872) and the variant reads `present` or `uncertain`, the flag's text names it: in studies the variant lowers Lp(a) and is commonest with small isoforms (Coassin et al. 2017, PMID 28444229), so the findings point both ways. The flag itself stays, because an unphased fraction cannot say how much the variant offsets in one person; a measured Lp(a) settles it.
+
 ## Output
 
 | File | Contents |

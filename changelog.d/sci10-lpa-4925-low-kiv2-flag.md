@@ -1,0 +1,1 @@
+- The Lp(a) flag text now names a KIV-2 4925G>A variant that step 46 reads as present or uncertain beside a low KIV-2 count or a G at rs10455872: in studies the variant lowers Lp(a) and is commonest with small isoforms, so the findings point both ways and a measured Lp(a) settles it. The flag and its badge are unchanged.

@@ -14732,7 +14732,7 @@
     ],
     "risk_alleles": 1,
     "flag": "high",
-    "flag_text": "Associated with higher Lp(a) in studies: 1 G copy at rs10455872 and a low total KIV-2 repeat count. A blood test measures your Lp(a) level."
+    "flag_text": "Associated with higher Lp(a) in studies: 1 G copy at rs10455872 and a low total KIV-2 repeat count. The KIV-2 4925G>A variant was also detected: in studies it lowers Lp(a) and is commonest with small isoforms (PMID 28444229), so these findings point both ways and a measured Lp(a) is the way to know. A blood test measures your Lp(a) level."
    }
   },
   "vntyper": {

@@ -36,9 +36,19 @@ fn text<'a>(v: &'a Value, key: &str) -> &'a str {
     }
 }
 
+/// What step 46 read of the KIV-2 4925G>A variant, when it read the base:
+/// `present` or `uncertain` (`not seen`, too little depth and not assessed
+/// say nothing either way and add nothing to the message).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NullAllele {
+    Present,
+    Uncertain,
+}
+
 pub struct Evidence {
     pub g_copies: Option<i128>,
     pub low_kiv2: bool,
+    pub null_allele: Option<NullAllele>,
 }
 
 impl Evidence {
@@ -58,11 +68,27 @@ impl Evidence {
             reasons.push("a low total KIV-2 repeat count".to_owned());
         }
         const MEASURE: &str = "A blood test measures your Lp(a) level.";
+        // The variant points the other way: it goes with a lower Lp(a) and is
+        // commonest with small isoforms, the ones a low KIV-2 count goes with
+        // (Coassin 2017, PMID 28444229). The flag stays; the message says so.
+        let against = match self.null_allele {
+            Some(NullAllele::Present) => {
+                " The KIV-2 4925G>A variant was also detected: in studies it lowers Lp(a) and \
+                 is commonest with small isoforms (PMID 28444229), so these findings point both \
+                 ways and a measured Lp(a) is the way to know."
+            }
+            Some(NullAllele::Uncertain) => {
+                " The KIV-2 4925G>A variant may also be there (its reading is uncertain): in \
+                 studies it lowers Lp(a) and is commonest with small isoforms (PMID 28444229), \
+                 so a measured Lp(a) is the way to know."
+            }
+            None => "",
+        };
         if reasons.is_empty() {
             MEASURE.to_owned()
         } else {
             format!(
-                "Associated with higher Lp(a) in studies: {}. {MEASURE}",
+                "Associated with higher Lp(a) in studies: {}.{against} {MEASURE}",
                 reasons.join(" and ")
             )
         }
@@ -77,9 +103,15 @@ pub fn evidence(data: &Value) -> Evidence {
             .and_then(|row| allele_copies(text(row, "status"), text(row, "genotype"), "G")),
         _ => None,
     };
+    let null_allele = field(data, "null_allele").and_then(|m| match text(m, "status") {
+        "present" => Some(NullAllele::Present),
+        "uncertain" => Some(NullAllele::Uncertain),
+        _ => None,
+    });
     Evidence {
         g_copies,
         low_kiv2: text(data, "status") == "estimated" && text(data, "class") == "low",
+        null_allele,
     }
 }
 
@@ -103,5 +135,58 @@ mod tests {
             assert_eq!(checked.has_signal(), signal);
             assert!(!checked.message().contains(C_MARKER));
         }
+    }
+
+    /// A low KIV-2 count raises the flag; a 4925G>A variant read beside it
+    /// keeps the flag but is named in the message, present and uncertain in
+    /// their own words, and a variant not seen adds nothing.
+    #[test]
+    fn a_4925_variant_beside_a_low_kiv2_count_is_named_in_the_message() {
+        let with = |null: &str| {
+            evidence(
+                &pycompat::json::loads(&format!(
+                    r#"{{"status":"estimated","class":"low","null_allele":{{"marker":"LPA_KIV2_4925","status":"{null}"}},"variants":[]}}"#
+                ))
+                .unwrap(),
+            )
+        };
+        let present = with("present");
+        assert!(present.has_signal());
+        let m = present.message();
+        assert!(
+            m.starts_with("Associated with higher Lp(a) in studies: a low total KIV-2 repeat count. The KIV-2 4925G>A variant was also detected: in studies it lowers Lp(a)"),
+            "{m}"
+        );
+        assert!(m.contains("a measured Lp(a) is the way to know"), "{m}");
+        assert!(
+            m.ends_with("A blood test measures your Lp(a) level."),
+            "{m}"
+        );
+        let uncertain = with("uncertain");
+        assert!(uncertain.has_signal());
+        let m = uncertain.message();
+        assert!(
+            m.contains("The KIV-2 4925G>A variant may also be there (its reading is uncertain)"),
+            "{m}"
+        );
+        assert!(!m.contains("was also detected"), "{m}");
+        for quiet in ["not seen", "too little depth", "not assessed"] {
+            let e = with(quiet);
+            assert!(e.has_signal());
+            assert_eq!(
+                e.message(),
+                "Associated with higher Lp(a) in studies: a low total KIV-2 repeat count. A blood test measures your Lp(a) level.",
+                "{quiet}"
+            );
+        }
+        // No signal, no counterweight: the message stays the bare advice.
+        let typical = evidence(
+            &pycompat::json::loads(
+                r#"{"status":"estimated","class":"typical","null_allele":{"status":"present"},"variants":[]}"#,
+            )
+            .unwrap(),
+        );
+        assert!(!typical.has_signal());
+        assert_eq!(typical.message(), "A blood test measures your Lp(a) level.");
     }
 }
