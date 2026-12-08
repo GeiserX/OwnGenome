@@ -339,6 +339,29 @@ const SPLICE_REGION: [&str; 4] = [
     "splice_polypyrimidine_tract_variant",
 ];
 
+/// VEP's terms for a change to a coding exon's sequence that is not a
+/// truncating one: a record with one of these lies in an exon, so it is not
+/// an intronic variant whose distance to the exon VEP may not have tagged.
+const CODING: [&str; 9] = [
+    "missense_variant",
+    "synonymous_variant",
+    "inframe_insertion",
+    "inframe_deletion",
+    "protein_altering_variant",
+    "start_lost",
+    "stop_lost",
+    "stop_retained_variant",
+    "coding_sequence_variant",
+];
+
+/// The coding terms of a consequence (terms joined by `,` or `&`).
+fn coding(consequence: &str) -> Vec<&str> {
+    consequence
+        .split([',', '&'])
+        .filter(|t| CODING.contains(t))
+        .collect()
+}
+
 /// The splice-region terms of a consequence (terms joined by `,` or `&`).
 fn splice_region(consequence: &str) -> Vec<&str> {
     consequence
@@ -367,8 +390,8 @@ pub(super) fn same_allele(a: &Key, b: &Key) -> bool {
 /// needed for an ACMG finding. `high` says the candidate
 /// is a HIGH-impact record; `consequence` is its ranked HIGH consequence
 /// (for a ClinVar hit, that of its record in the clinical VCF, with that
-/// record's splice-region terms after it, `None` when the record has
-/// neither); `clinical` is `None` when no clinical VCF was read, else
+/// record's splice-region and coding terms after it, `None` when the record
+/// has none); `clinical` is `None` when no clinical VCF was read, else
 /// whether it holds a record of the variant.
 fn gate(
     gene: &str,
@@ -440,6 +463,7 @@ fn gate(
                     Some(true) => {
                         let terms = consequence.unwrap_or("");
                         let splice = splice_region(terms);
+                        let exonic = coding(terms);
                         if trunc {
                             // Only outside a run: its record truncates, but
                             // not inside the exons the rule names.
@@ -453,16 +477,35 @@ fn gate(
                                  may change the splicing of a high-PSI exon: {check}.",
                                 splice.join(", ")
                             )))
-                        } else if inside {
+                        } else if !exonic.is_empty() {
+                            // A coding change in an exon, with no splice
+                            // term: VEP tags the exon's last bases as a
+                            // splice region, so this one lies farther in.
                             Err(format!(
-                                "{rule}: this variant does not truncate the protein, and its \
-                                 record in the clinical VCF shows no splice-region consequence"
+                                "{rule}: {} its record in the clinical VCF is {}, a coding change \
+                                 with no splice-region term",
+                                if inside {
+                                    "this variant lies in them, and"
+                                } else {
+                                    "this variant lies outside them, and"
+                                },
+                                exonic.join(", ")
                             ))
                         } else {
-                            Err(format!(
-                                "{rule}: this variant lies outside them, and its record in the \
-                                 clinical VCF shows no splice-region consequence"
-                            ))
+                            // No coding and no splice term: an intronic
+                            // variant, say. VEP's splice terms stop short of
+                            // every base where a non-canonical variant can
+                            // change splicing, and the runs hold no exon
+                            // edges, so whether it lies near one is not
+                            // known: held, not set apart.
+                            Ok(Some(format!(
+                                "{rule}.{place} Its record in the clinical VCF shows no coding or \
+                                 splice-region consequence (an intronic variant, say). VEP tags \
+                                 a splice region only close to an exon (to 17 bases before an \
+                                 acceptor), but a P/LP variant up to about 21 bases before an \
+                                 exon can change its splicing, so whether this one changes the \
+                                 splicing of a high-PSI exon is not known here: {check}."
+                            )))
                         }
                     }
                 }
@@ -529,8 +572,9 @@ impl ClinicalVcf {
     }
 }
 
-/// The `(SYMBOL, splice-region terms)` of each `CSQ` entry of a record line
-/// that has any ([`SPLICE_REGION`]), whatever its impact.
+/// The `(SYMBOL, terms)` of each gene of a record line whose `CSQ` entries
+/// have splice-region ([`SPLICE_REGION`]) or coding ([`CODING`]) terms,
+/// whatever their impact: the record's own evidence of where it lies.
 fn splice_terms(fm: &[String], line: &str) -> Vec<(String, String)> {
     let col = |name: &str| fm.iter().position(|c| c == name);
     let (Some(cons), Some(sym)) = (col("Consequence"), col("SYMBOL")) else {
@@ -543,10 +587,26 @@ fn splice_terms(fm: &[String], line: &str) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     for entry in csq.split(',') {
         let v: Vec<&str> = entry.split('|').collect();
-        let terms = splice_region(v.get(cons).copied().unwrap_or(""));
+        let consequence = v.get(cons).copied().unwrap_or("");
         let gene = v.get(sym).copied().unwrap_or("");
-        if !terms.is_empty() && !gene.is_empty() && !out.iter().any(|(g, _)| g == gene) {
-            out.push((gene.to_owned(), terms.join(",")));
+        if gene.is_empty() {
+            continue;
+        }
+        let mut terms = splice_region(consequence);
+        terms.extend(coding(consequence));
+        if terms.is_empty() {
+            continue;
+        }
+        match out.iter_mut().find(|(g, _)| g == gene) {
+            Some((_, have)) => {
+                for t in terms {
+                    if !have.split(',').any(|h| h == t) {
+                        have.push(',');
+                        have.push_str(t);
+                    }
+                }
+            }
+            None => out.push((gene.to_owned(), terms.join(","))),
         }
     }
     out
@@ -1286,7 +1346,8 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 _ => None,
             }
         } else {
-            // The record's HIGH consequence, then its splice-region terms:
+            // The record's HIGH consequence, then its splice-region and
+            // coding terms:
             // its evidence of a change to an exon's splicing.
             let high_csq = clinical_high
                 .and_then(|h| h.get(k))
@@ -2231,11 +2292,31 @@ mod tests {
             ),
             &["splice_donor_5th_base_variant"]
         ));
-        let e = hit(150, None, Some(true)).unwrap_err();
+        // A coding change with no splice term lies away from the exon's
+        // edge: set apart, by what its record shows.
+        let e = hit(150, Some("missense_variant"), Some(true)).unwrap_err();
         assert!(
-            e.contains("does not truncate") && e.contains("no splice-region"),
+            e.contains("missense_variant, a coding change with no splice-region term"),
             "{e}"
         );
+        assert!(!e.contains("does not truncate"), "{e}");
+        // An intronic-only record at a junction inside a run, past the reach
+        // of VEP's splice tags (acceptor -19, say): the runs hold no exon
+        // edges, so it is held for review as not known, never set apart.
+        for terms in [None, Some("intron_variant")] {
+            let held = hit(150, terms, Some(true));
+            assert!(
+                review(
+                    held.clone(),
+                    &[
+                        "no coding or splice-region consequence",
+                        "21 bases",
+                        "not known here"
+                    ]
+                ),
+                "{terms:?}: {held:?}"
+            );
+        }
         assert_eq!(
             hit(150, Some("stop_gained,splice_region_variant"), Some(true)),
             Ok(None)
@@ -2290,10 +2371,20 @@ mod tests {
                 ),
                 "{pos}"
             );
-            let e = hit(pos, None, Some(true)).unwrap_err();
+            let e = hit(pos, Some("synonymous_variant"), Some(true)).unwrap_err();
             assert!(
                 e.contains("outside them") && e.contains("no splice-region"),
                 "{pos}: {e}"
+            );
+            assert!(
+                review(
+                    hit(pos, None, Some(true)),
+                    &[
+                        "just outside them",
+                        "no coding or splice-region consequence"
+                    ]
+                ),
+                "{pos}"
             );
         }
         // Farther out, even a ClinVar hit with splice evidence is apart, and
