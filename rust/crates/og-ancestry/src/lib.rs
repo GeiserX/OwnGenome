@@ -46,9 +46,13 @@ use std::io;
 use std::path::Path;
 
 /// Population of the panel (gnomAD's HGDP + 1000 Genomes, v2 metadata
-/// labels) to (continental group, regional group). Admixed populations,
-/// between the continental groups, are in no group and so never a
-/// reference: ACB, ASW, CLM, MXL, PEL, PUR, Hazara and Uygur.
+/// labels) to (continental group, regional group). These admixed
+/// populations, between the continental groups, are in no group and so
+/// never a reference: ACB, ASW, CLM, MXL, PEL, PUR, Hazara and Uygur. The
+/// rule is this list, not a test of every population: the Mozabite, the
+/// only North Africa reference, also carry about 22% sub-Saharan-related
+/// ancestry (Price et al. 2009, doi:10.1371/journal.pgen.1000519) and are
+/// kept in West Eurasia.
 const GROUPS: &[(&str, &str, &str)] = &[
     // Africa
     ("YRI", "AFR", "WAF"),

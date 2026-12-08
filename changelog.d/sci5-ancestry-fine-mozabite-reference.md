@@ -1,0 +1,1 @@
+- The step 26b guide no longer says that every admixed population is left out of the references: it names the eight that are, and says that the Mozabite, the only North Africa reference, carry about 22% sub-Saharan-related ancestry and what that can do to the West Eurasia, North Africa and Africa results.

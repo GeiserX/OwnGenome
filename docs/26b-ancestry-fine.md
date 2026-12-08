@@ -35,7 +35,7 @@ The bucket reports a crc32c checksum per file. `versions.env` pins the sha256 of
 
 ### The groups
 
-A group name is ours: a set of reference populations we put together and named, not a nationality. Admixed populations (between continental groups) are in no group and are never a reference: ACB, ASW, CLM, MXL, PEL, PUR, Hazara and Uygur. Related people are no reference either: a person is related when gnomAD's metadata flags it (`sample_filters.all_samples_related`).
+A group name is ours: a set of reference populations we put together and named, not a nationality. These admixed populations (between continental groups) are in no group and are never a reference: ACB, ASW, CLM, MXL, PEL, PUR, Hazara and Uygur. The rule is this list, not a test of every population. The Mozabite, the only North Africa reference, also carry sub-Saharan-related ancestry (about 22% in the HGDP samples, [Price et al. 2009](https://doi.org/10.1371/journal.pgen.1000519)) and are kept in West Eurasia. Their African alleles are part of the West Eurasia and North Africa frequencies and of the West Eurasia painting references, so part of a small African share can be counted as West Eurasian or North African, and a short African segment can be painted West Eurasian. The fractions are fits to these reference groups. Related people are no reference either: a person is related when gnomAD's metadata flags it (`sample_filters.all_samples_related`).
 
 **A group needs 10 unrelated reference people.** A regional group with fewer leaves the model: its people are no reference at either level and no painting reference. A continental group leaves with it when none of its regional groups is left. The install log and every report name the groups left out.
 
@@ -46,7 +46,7 @@ On hgdp1kgp_v2 this leaves out Oceania only: gnomAD flags 29 of its 30 people as
 | Continental group | Regional groups (reference populations) |
 |---|---|
 | Africa | West Africa (YRI, ESN, GWD, MSL, Yoruba, Mandenka); East Africa (LWK, BantuKenya); Central African rainforest (Biaka, Mbuti); Southern Africa (San, BantuSouthAfrica) |
-| West Eurasia (Europe, Middle East, North Africa) | Northwestern Europe (CEU, GBR, Orcadian, French); Northeastern Europe (FIN, Russian); Iberia (IBS, Basque); Italy (TSI, Tuscan, BergamoItalian); Sardinia (Sardinian); Caucasus (Adygei); Levant (Druze, Palestinian); Bedouin (Bedouin); North Africa (Mozabite) |
+| West Eurasia (Europe, Middle East, North Africa) | Northwestern Europe (CEU, GBR, Orcadian, French); Northeastern Europe (FIN, Russian); Iberia (IBS, Basque); Italy (TSI, Tuscan, BergamoItalian); Sardinia (Sardinian); Caucasus (Adygei); Levant (Druze, Palestinian); Bedouin (Bedouin); North Africa (Mozabite, an admixed reference: see above) |
 | Central and South Asia | Central and South Asia (GIH, PJL, BEB, STU, ITU, Balochi, Brahui, Makrani, Pathan, Sindhi, Burusho, Kalash) |
 | East Asia | East Asia (CHB, CHS, CDX, JPT, KHV, Han, NorthernHan, Japanese, Dai, Daur, Hezhen, Lahu, Miao, Mongolian, Naxi, Oroqen, She, Tu, Tujia, Xibo, Yi, Cambodian); Siberia (Yakut) |
 | Americas (Native American) | Americas (Karitiana, Maya, Pima, Surui, Colombian) |
