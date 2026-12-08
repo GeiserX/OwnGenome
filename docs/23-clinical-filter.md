@@ -65,8 +65,8 @@ CADD PHRED >= 20 for variants that are not HIGH or MODERATE on the ranked transc
 ### Rare cryptic splice (step 30)
 A SpliceAI delta score >= 0.2 for any gene of the value. SpliceAI writes one entry per gene, joined by commas; every entry is tested.
 
-### Rare deleterious missense (step 30)
-REVEL >= 0.644 (ClinGen's PP3 Supporting threshold) or AlphaMissense >= 0.564 (AlphaMissense's own likely_pathogenic class boundary, not an ACMG evidence level).
+### Rare predictor-prioritized missense (step 30)
+REVEL >= 0.644 (ClinGen's PP3 Supporting threshold) or AlphaMissense >= 0.564 (AlphaMissense's own likely_pathogenic class boundary, not an ACMG evidence level). This tier is a triage list, not ClinGen PP3 evidence: a variant enters when either score passes. ClinGen's calibration of AlphaMissense rates scores of 0.170-0.791 indeterminate and starts PP3 Supporting at 0.792 ([Bergquist et al., Genet Med 2025](https://doi.org/10.1016/j.gim.2025.101402)), so a variant with REVEL below 0.644 and AlphaMissense between 0.564 and 0.791 is listed with no calibrated predictor evidence.
 
 ## Output
 

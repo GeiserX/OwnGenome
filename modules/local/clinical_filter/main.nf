@@ -172,8 +172,10 @@ process CLINICAL_FILTER {
         MERGE_FILES="\${MERGE_FILES} ${meta.id}_spliceai_high.vcf.gz"
     fi
 
-    # --- Filter 6: REVEL >= 0.644 (ClinGen PP3 Supporting) or AlphaMissense >= 0.564
-    #     (its likely_pathogenic class boundary), rare ---
+    # --- Filter 6: predictor-prioritized missense, rare: REVEL >= 0.644 (ClinGen PP3
+    #     Supporting) or AlphaMissense >= 0.564 (its likely_pathogenic class boundary;
+    #     ClinGen's calibration rates 0.170-0.791 indeterminate). A triage list,
+    #     not ClinGen PP3 evidence ---
     MISSENSE_FILTER=""
     has_info REVEL && MISSENSE_FILTER="INFO/REVEL>=0.644"
     has_info AM_pathogenicity && MISSENSE_FILTER="\${MISSENSE_FILTER:+\${MISSENSE_FILTER} || }INFO/AM_pathogenicity>=0.564"

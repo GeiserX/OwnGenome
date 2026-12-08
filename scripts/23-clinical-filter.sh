@@ -377,7 +377,9 @@ if [ "$HAS_SPLICEAI" -eq 1 ] || [ "$HAS_SPLICEAI_INDEL" -eq 1 ]; then
   MERGE_FILES="${MERGE_FILES} ${C}/${SAMPLE}_spliceai_high.vcf.gz"
 fi
 
-# Step 8: high-confidence deleterious missense (REVEL/AlphaMissense), rare
+# Step 8: predictor-prioritized missense (REVEL or AlphaMissense), rare. A
+# triage list, not ClinGen PP3 evidence: ClinGen's calibration of AlphaMissense
+# (Bergquist et al., Genet Med 2025) rates 0.170-0.791 indeterminate.
 MISSENSE_COUNT=0
 if [ "$HAS_REVEL" -eq 1 ] || [ "$HAS_ALPHAMISSENSE" -eq 1 ]; then
   MISSENSE_FILTER=""
@@ -388,15 +390,15 @@ if [ "$HAS_REVEL" -eq 1 ] || [ "$HAS_ALPHAMISSENSE" -eq 1 ]; then
   fi
   if [ "$HAS_ALPHAMISSENSE" -eq 1 ]; then
     MISSENSE_FILTER="${MISSENSE_FILTER:+${MISSENSE_FILTER} || }INFO/AM_pathogenicity>=0.564"
-    MISSENSE_LABEL="${MISSENSE_LABEL:+${MISSENSE_LABEL} or }AlphaMissense >= 0.564 (its likely_pathogenic class boundary, not an ACMG evidence level)"
+    MISSENSE_LABEL="${MISSENSE_LABEL:+${MISSENSE_LABEL} or }AlphaMissense >= 0.564 (its likely_pathogenic class boundary; ClinGen's calibration rates 0.170-0.791 indeterminate and starts PP3 Supporting at 0.792)"
   fi
-  echo "[8] Extracting rare deleterious missense variants: ${MISSENSE_LABEL}..."
+  echo "[8] Extracting rare predictor-prioritized missense variants (a triage list, not ClinGen PP3 evidence): ${MISSENSE_LABEL}..."
   run_in --cpus 4 --memory 4g "${BCFTOOLS_IMAGE}" \
     bash -c "bcftools view -i '${MISSENSE_FILTER}' ${RARE} \
       -Oz -o ${C}/${SAMPLE}_missense_deleterious.vcf.gz && \
     bcftools index -f -t ${C}/${SAMPLE}_missense_deleterious.vcf.gz"
   MISSENSE_COUNT=$(count "${SAMPLE}_missense_deleterious.vcf.gz")
-  echo "  Found: ${MISSENSE_COUNT} deleterious missense variants"
+  echo "  Found: ${MISSENSE_COUNT} predictor-prioritized missense variants"
   MERGE_FILES="${MERGE_FILES} ${C}/${SAMPLE}_missense_deleterious.vcf.gz"
 fi
 
@@ -460,7 +462,7 @@ echo "    High CADD non-coding:        ${CADD_COUNT}"
 { [ "$HAS_SPLICEAI" -eq 1 ] || [ "$HAS_SPLICEAI_INDEL" -eq 1 ]; } && \
 echo "    Cryptic splice (SpliceAI):   ${SPLICEAI_COUNT}"
 { [ "$HAS_REVEL" -eq 1 ] || [ "$HAS_ALPHAMISSENSE" -eq 1 ]; } && \
-echo "    Deleterious missense:        ${MISSENSE_COUNT}"
+echo "    Predictor-prioritized missense: ${MISSENSE_COUNT}"
 echo "  Frequency filter: ${FREQ_NAME:-none (no frequency field in the VEP output)}"
 echo "  Weak genotype calls (CALL_CHECK=weak, check the reads): ${WEAK_COUNT}"
 [ "$UNVERIFIED_COUNT" -gt 0 ] && \
@@ -480,7 +482,7 @@ echo "    ${OUTDIR}/${SAMPLE}_cadd_high.vcf.gz             (CADD >= 20 non-codin
 { [ "$HAS_SPLICEAI" -eq 1 ] || [ "$HAS_SPLICEAI_INDEL" -eq 1 ]; } && \
 echo "    ${OUTDIR}/${SAMPLE}_spliceai_high.vcf.gz         (SpliceAI >= 0.2)"
 { [ "$HAS_REVEL" -eq 1 ] || [ "$HAS_ALPHAMISSENSE" -eq 1 ]; } && \
-echo "    ${OUTDIR}/${SAMPLE}_missense_deleterious.vcf.gz  (REVEL/AlphaMissense)"
+echo "    ${OUTDIR}/${SAMPLE}_missense_deleterious.vcf.gz  (REVEL/AlphaMissense triage list, not PP3 evidence)"
 echo "============================================"
 echo ""
 echo "Next: Review ${SAMPLE}_clinical_summary.tsv or load the VCF in IGV/gene.iobio"

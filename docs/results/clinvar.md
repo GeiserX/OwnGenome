@@ -157,7 +157,7 @@ DeepMind's protein-structure-informed **missense** classifier. Uses AlphaFold2 p
 | 0.34-0.564 | ambiguous | Uncertain — use other evidence |
 | > 0.564 | likely_pathogenic | Predicted damaging based on protein structure |
 
-These cut-offs are AlphaMissense's own class boundaries, set by its authors. They are not ACMG/ClinGen evidence levels.
+These cut-offs are AlphaMissense's own class boundaries, set by its authors. They are not ACMG/ClinGen evidence levels. ClinGen's calibration of AlphaMissense ([Bergquist et al., Genet Med 2025](https://doi.org/10.1016/j.gim.2025.101402), Table 1) finds that 0.564 does not reach even Supporting evidence: scores of 0.170-0.791 are indeterminate, PP3 Supporting starts at 0.792, PP3 Moderate at 0.906 and PP3 Strong at 0.990, and scores of 0.169 or below give BP4 evidence.
 
 **When to use AlphaMissense:** Complements REVEL as a second opinion. If they disagree, investigate further. Agreement does not add up to stronger PP3 evidence: ClinGen's calibration recommends one tool, used genome-wide, for PP3/BP4, so picking whichever tool scores a variant highest would bias the result.
 
