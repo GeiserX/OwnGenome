@@ -20,10 +20,10 @@
 use std::io::{self, BufRead, Write};
 
 use crate::text::{info_get, is_digits, nth, split};
-use crate::{CallFloor, ReviewStatus, zygosity};
+use crate::{CallFloor, ReviewStatus, alt_reads, zygosity};
 
 /// The columns of step 06's `<sample>_clinvar_conflicting.tsv`.
-pub const COLUMNS: &str = "chrom\tpos\tref\talt\tgenotype\tgene\tclinvar_id\tstars\treview_status\tsubmissions\tplp_submissions\tcondition\tcondition_ids\tdp\tgq\tlow_confidence";
+pub const COLUMNS: &str = "chrom\tpos\tref\talt\tgenotype\tgene\tclinvar_id\tstars\treview_status\tsubmissions\tplp_submissions\tcondition\tcondition_ids\tdp\tgq\tlow_confidence\talt_reads\ttotal_reads\tallele_balance";
 
 /// True when `CLNSIG` is ClinVar's conflicting label (one of the `|` or
 /// `/` parts, under either name).
@@ -211,16 +211,29 @@ pub fn row(line: &[u8], floor: &CallFloor) -> Vec<u8> {
     let (names, ids) = condition(get(b"CLNDN"), get(b"CLNDISDB"));
     let sample = split(nth(&f, 10), b':');
     let gt = nth(&sample, 1);
-    let (mut dp, mut gq): (&[u8], &[u8]) = (b".", b".");
+    let (mut dp, mut gq, mut ad): (&[u8], &[u8], &[u8]) = (b".", b".", b"");
     for (i, k) in split(nth(&f, 9), b':').into_iter().enumerate() {
         let v = nth(&sample, i + 1);
         if k == b"DP" && is_digits(v) {
             dp = v;
         } else if k == b"GQ" && is_digits(v) {
             gq = v;
+        } else if k == b"AD" {
+            ad = v;
         }
     }
     let low = floor.low((gq != b".").then_some(gq), (dp != b".").then_some(dp));
+    let reads = alt_reads(gt, ad);
+    let (alt_n, total_n, balance) = match &reads {
+        Some(r) => (
+            r.alt.to_string().into_bytes(),
+            r.total.to_string().into_bytes(),
+            r.caveat
+                .clone()
+                .map_or_else(|| b".".to_vec(), String::into_bytes),
+        ),
+        None => (b".".to_vec(), b".".to_vec(), b".".to_vec()),
+    };
     [
         nth(&f, 1),
         nth(&f, 2),
@@ -238,6 +251,9 @@ pub fn row(line: &[u8], floor: &CallFloor) -> Vec<u8> {
         dp,
         gq,
         if low { b"yes" } else { b"no" },
+        &alt_n,
+        &total_n,
+        &balance,
     ]
     .join(&b'\t')
 }
@@ -389,13 +405,13 @@ mod tests {
     /// The submitter split drops ClinVar's `_` before each count, so it
     /// reads `Pathogenic(2), Uncertain_significance(1)`, in either form.
     #[test]
-    fn a_carried_record_in_sixteen_columns() {
+    fn a_carried_record_in_nineteen_columns() {
         let real = REAL[6].trim_end().replacen("22\t", "chr22\t", 1);
         let line = format!("{real}\tGT:GQ:DP\t0/1:20:30");
         let got = String::from_utf8(row(line.as_bytes(), &CallFloor::default())).unwrap();
         assert_eq!(
             got,
-            "chr22\t19177779\tC\tT\thet\tSLC25A1\t42196\t1\tcriteria provided, conflicting classifications\tPathogenic(2), Uncertain_significance(1)\t2\tD,L-2-hydroxyglutaric aciduria\tMONDO:MONDO:0014072,MedGen:C5574940,OMIM:615182,Orphanet:356978\t30\t20\tyes"
+            "chr22\t19177779\tC\tT\thet\tSLC25A1\t42196\t1\tcriteria provided, conflicting classifications\tPathogenic(2), Uncertain_significance(1)\t2\tD,L-2-hydroxyglutaric aciduria\tMONDO:MONDO:0014072,MedGen:C5574940,OMIM:615182,Orphanet:356978\t30\t20\tyes\t.\t.\t."
         );
         assert_eq!(got.split('\t').count(), COLUMNS.split('\t').count());
         let old = line.replace(
@@ -405,6 +421,32 @@ mod tests {
         assert_eq!(
             String::from_utf8(row(old.as_bytes(), &CallFloor::default())).unwrap(),
             got
+        );
+    }
+
+    /// The alt reads of the call from FORMAT/AD, and the caveat when the
+    /// fraction is unlike an inherited het (a blood clone's 12%).
+    #[test]
+    fn a_carried_record_shows_its_alt_reads() {
+        let real = REAL[6].trim_end().replacen("22\t", "chr22\t", 1);
+        let cols = |smp: &str| -> Vec<String> {
+            let line = format!("{real}\tGT:GQ:DP:AD\t{smp}");
+            let got = String::from_utf8(row(line.as_bytes(), &CallFloor::default())).unwrap();
+            got.split('\t').map(str::to_owned).collect()
+        };
+        let low = cols("0/1:60:100:88,12");
+        assert_eq!(low.len(), COLUMNS.split('\t').count());
+        assert_eq!(low[15], "no", "GQ and DP pass, so the call stays confident");
+        assert_eq!((low[16].as_str(), low[17].as_str()), ("12", "100"));
+        assert!(
+            low[18].starts_with("alt reads 12 of 100 (12%)"),
+            "{}",
+            low[18]
+        );
+        let even = cols("0/1:60:98:50,48");
+        assert_eq!(
+            (even[16].as_str(), even[17].as_str(), even[18].as_str()),
+            ("48", "98", ".")
         );
     }
 
@@ -453,8 +495,8 @@ chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1;CLNSIG=Conflicting_classifications_of_p
         let text = String::from_utf8(out).unwrap();
         let row = text.lines().nth(1).unwrap();
         let cols: Vec<&str> = row.split('\t').collect();
-        assert_eq!(cols[cols.len() - 3], "4", "DP column: {row}");
-        assert_eq!(cols[cols.len() - 2], "40", "GQ column: {row}");
-        assert_eq!(cols[cols.len() - 1], "yes", "low_confidence column: {row}");
+        assert_eq!(cols[cols.len() - 6], "4", "DP column: {row}");
+        assert_eq!(cols[cols.len() - 5], "40", "GQ column: {row}");
+        assert_eq!(cols[cols.len() - 4], "yes", "low_confidence column: {row}");
     }
 }

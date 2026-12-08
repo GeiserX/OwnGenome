@@ -13,7 +13,7 @@
 use super::text::{self, ReadError, digits, format_map, gt_of, info_map, py_max};
 use indexmap::IndexMap;
 pub use og_clinvar::array_source;
-use og_clinvar::{ReviewStatus, combined_note, unverified_call, zygosity};
+use og_clinvar::{AltReads, ReviewStatus, alt_reads, combined_note, unverified_call, zygosity};
 use pycompat::json::Value;
 use std::collections::HashMap;
 
@@ -164,6 +164,10 @@ pub struct Hit {
     pub gq: Option<i128>,
     pub low_confidence: bool,
     pub call_evidence: Option<&'static str>,
+    /// The call's reads from FORMAT/AD, with a caveat when the alt fraction
+    /// is unlike an inherited call of its genotype; `None` without AD. The
+    /// caveat never moves the hit out of its tier or its count.
+    pub reads: Option<AltReads>,
     pub frequency: Option<Frequency>,
     pub cdna: Option<Value>,
     /// The conditions ClinVar names for the allele; `None` when the record
@@ -305,6 +309,10 @@ impl Hit {
         };
         let dp = digits(fmt.get("DP").copied());
         let gq = digits(fmt.get("GQ").copied());
+        let reads = alt_reads(
+            gt.as_bytes(),
+            fmt.get("AD").copied().unwrap_or("").as_bytes(),
+        );
         let array = array || r[7].split(';').any(|item| item == ARRAY_ROW);
         let call_evidence = unverified_call(array, gq.is_some(), dp.is_some());
         let pos = text::pos(r)?;
@@ -333,6 +341,7 @@ impl Hit {
                 || gq.is_some_and(|v| v < floor.gq)
                 || dp.is_some_and(|v| v < floor.dp),
             call_evidence,
+            reads,
             frequency: None,
             cdna: None,
             conditions: conditions(&info),
@@ -388,6 +397,13 @@ impl Hit {
         put(&mut m, "low_confidence", Value::Bool(self.low_confidence));
         if let Some(evidence) = self.call_evidence {
             put(&mut m, "call_evidence", Value::Str(evidence.to_owned()));
+        }
+        if let Some(r) = &self.reads {
+            put(&mut m, "alt_reads", Value::Int(r.alt.into()));
+            put(&mut m, "total_reads", Value::Int(r.total.into()));
+            if let Some(c) = &r.caveat {
+                put(&mut m, "allele_balance", Value::Str(c.clone()));
+            }
         }
         if let Some(c) = &self.conditions {
             for (k, v) in condition_fields(c) {
@@ -645,6 +661,18 @@ fn conflicting(path: &str, hide: bool) -> Result<Value, String> {
                 Value::Bool(text::cell(&r, "low_confidence") == Some("yes")),
             ),
         ]));
+        // The alt reads and their caveat, in a table step 06 wrote with them.
+        if let (Some(alt), Some(total), Some(Value::Object(row))) = (
+            digits(text::cell(&r, "alt_reads")),
+            digits(text::cell(&r, "total_reads")),
+            rows.last_mut(),
+        ) {
+            row.insert("alt_reads".into(), Value::Int(alt));
+            row.insert("total_reads".into(), Value::Int(total));
+            if let Some(c) = dot("allele_balance") {
+                row.insert("allele_balance".into(), Value::Str(c.to_owned()));
+            }
+        }
     }
     let checked = note.is_none();
     Ok(obj([
@@ -712,11 +740,45 @@ mod conflicting_tests {
             ])
         );
         assert_eq!(r["low_confidence"], Value::Bool(true));
+        assert!(
+            !r.contains_key("alt_reads"),
+            "a table without the columns has no reads"
+        );
         let p = write("empty.tsv", HEAD);
         let Value::Object(v) = conflicting(&p, false).unwrap() else {
             panic!("not an object")
         };
         assert_eq!(v["count"], Value::Int(0));
+    }
+
+    #[test]
+    fn a_row_with_alt_reads_keeps_them_and_its_caveat() {
+        let head = HEAD.replace(
+            "low_confidence\n",
+            "low_confidence\talt_reads\ttotal_reads\tallele_balance\n",
+        );
+        let p = write(
+            "reads.tsv",
+            &format!(
+                "{head}chr22\t100\tC\tT\thet\tNF2\t9900101\t1\tcriteria provided, conflicting classifications\tPathogenic(2)\t2\t.\t.\t100\t60\tno\t12\t100\talt reads 12 of 100 (12%), fewer than\nchr22\t200\tC\tT\thet\tNF2\t9900102\t1\tcriteria provided, conflicting classifications\tPathogenic(2)\t2\t.\t.\t100\t60\tno\t.\t.\t.\n"
+            ),
+        );
+        let Value::Object(v) = conflicting(&p, false).unwrap() else {
+            panic!("not an object")
+        };
+        let Value::Array(h) = &v["hits"] else {
+            panic!("no hits")
+        };
+        let (Value::Object(a), Value::Object(b)) = (&h[0], &h[1]) else {
+            panic!("no rows")
+        };
+        assert_eq!(a["alt_reads"], Value::Int(12));
+        assert_eq!(a["total_reads"], Value::Int(100));
+        assert_eq!(
+            a["allele_balance"],
+            Value::Str("alt reads 12 of 100 (12%), fewer than".into())
+        );
+        assert!(!b.contains_key("alt_reads") && !b.contains_key("allele_balance"));
     }
 
     #[test]
@@ -1078,6 +1140,60 @@ fn frequencies(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn hit(format: &str, sample: &str) -> Hit {
+        let r: Vec<String> = [
+            "chr17",
+            "7674220",
+            ".",
+            "C",
+            "T",
+            "50",
+            "PASS",
+            "GENEINFO=DEMO:1;CLNSIG=Pathogenic;CLNREVSTAT=reviewed_by_expert_panel",
+            format,
+            sample,
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        Hit::parse(&r, Floor::default()).unwrap()
+    }
+
+    /// A het at 12% alt reads (a blood clone's fraction) shows its reads and
+    /// a caveat, and stays a confident hit in its tier: the reads alone
+    /// cannot say it is acquired.
+    #[test]
+    fn a_hit_shows_its_alt_reads_and_flags_an_unusual_fraction() {
+        let h = hit("GT:GQ:DP:AD", "0/1:60:100:88,12");
+        assert!(!h.low_confidence);
+        let Value::Object(m) = h.to_json() else {
+            panic!("not an object")
+        };
+        assert_eq!(m["alt_reads"], Value::Int(12));
+        assert_eq!(m["total_reads"], Value::Int(100));
+        let Value::Str(c) = &m["allele_balance"] else {
+            panic!("no caveat: {m:?}")
+        };
+        assert!(c.starts_with("alt reads 12 of 100 (12%)"), "{c}");
+        assert!(c.contains("confirm in another tissue"), "{c}");
+
+        let Value::Object(m) = hit("GT:GQ:DP:AD", "0/1:60:98:50,48").to_json() else {
+            panic!("not an object")
+        };
+        assert_eq!(m["alt_reads"], Value::Int(48));
+        assert!(!m.contains_key("allele_balance"));
+
+        let Value::Object(m) = hit("GT:GQ:DP:AD", "1/1:60:40:30,10").to_json() else {
+            panic!("not an object")
+        };
+        assert!(m.contains_key("allele_balance"));
+
+        // No AD: no counts and no caveat.
+        let Value::Object(m) = hit("GT:GQ:DP", "0/1:60:100").to_json() else {
+            panic!("not an object")
+        };
+        assert!(!m.contains_key("alt_reads") && !m.contains_key("allele_balance"));
+    }
 
     #[test]
     fn floor_takes_the_last_value_of_each_key() {

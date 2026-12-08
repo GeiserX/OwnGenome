@@ -187,6 +187,12 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                     ),
                 )
             };
+            // Reads unlike an inherited call of this genotype: the caveat
+            // follows the copies it qualifies.
+            let detail = match d.opt("allele_balance")? {
+                Some(c) => format!("{detail} Reads: {}.", c.text()?),
+                None => detail,
+            };
             let mut finding = Finding::new(
                 Level::Review,
                 "clinvar",
@@ -311,6 +317,37 @@ mod tests {
         assert!(!facts.contains(&strings([held, "2"])), "{facts:?}");
         assert!(facts.contains(&strings([held, "1"])), "{facts:?}");
         assert!(facts.contains(&strings([numeric, "1"])), "{facts:?}");
+    }
+
+    #[test]
+    fn an_unusual_alt_fraction_qualifies_the_copies_in_the_finding() {
+        let caveat = "alt reads 12 of 100 (12%), fewer than the about half an inherited heterozygous variant gives: in blood or saliva DNA this can be a clone acquired with age (clonal haematopoiesis), mosaicism or a calling artefact; confirm in another tissue before reading it as inherited";
+        let json = |extra: &str| {
+            format!(
+                r#"{{"sections":{{"clinvar":{{"state":"ok","data":{{
+                  "count":1, "by_stars":{{}}, "low_confidence":0, "call_floor":{{"GQ":30,"DP":10}},
+                  "hits":[{{"chrom":"chr17","pos":7674220,"ref":"C","alt":"T","genotype":"het",
+                     "gene":"DEMOT","significance":"Pathogenic","stars":3,"gq":60,"dp":100,
+                     "low_confidence":false,"alt_reads":12,"total_reads":100{extra}}}]}}}}}}}}"#
+            )
+        };
+        let mut found = Vec::new();
+        findings(
+            &Summary::parse(&json(&format!(r#","allele_balance":"{caveat}""#))).unwrap(),
+            true,
+            &mut found,
+        );
+        assert_eq!(found.len(), 1);
+        let f = &found[0];
+        assert!(f.text.contains("this genome has one copy"), "{}", f.text);
+        assert!(f.text.ends_with(&format!("Reads: {caveat}.")), "{}", f.text);
+        let mut plain = Vec::new();
+        findings(&Summary::parse(&json("")).unwrap(), true, &mut plain);
+        assert!(!plain[0].text.contains("alt reads"), "{}", plain[0].text);
+        assert_eq!(
+            f.level, plain[0].level,
+            "the caveat never moves the finding"
+        );
     }
 
     #[test]

@@ -6,6 +6,8 @@
 //!   classifications, 0 anything else).
 //! - [`zygosity`], [`combined_note`] and [`CallFloor`]: how a hit's genotype,
 //!   its combined-allele tags and its call quality are worded.
+//! - [`alt_reads`]: a call's alt reads from FORMAT/AD, with a caveat when
+//!   their fraction is unlike an inherited call of its genotype.
 //! - [`hap`]: the haplotype signature that says two records can be one
 //!   allele.
 //! - [`join`]: the combined allele of two neighbouring records
@@ -205,6 +207,71 @@ impl CallFloor {
     }
 }
 
+/// The alt-read fraction step 23 expects of a heterozygous call (its
+/// `HET_AB` default) and the least it expects of a homozygous one (`HOM_AB`).
+pub const HET_AB: (f64, f64) = (0.2, 0.8);
+pub const HOM_AB: f64 = 0.8;
+
+/// The reads of a call from its FORMAT/AD: the reads of the ALT alleles and
+/// of all alleles, and the caveat when the fraction is unlike an inherited
+/// call of its genotype.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AltReads {
+    pub alt: u64,
+    pub total: u64,
+    /// `None` when the fraction fits the genotype or the genotype is not a
+    /// diploid het or hom.
+    pub caveat: Option<String>,
+}
+
+/// The reads of a call with genotype `gt` and FORMAT/AD `ad`. `None` when
+/// AD is absent, not all whole numbers, has no ALT value or sums to 0. A het
+/// (one ALT copy) outside [`HET_AB`] or a hom (two) below [`HOM_AB`] gets a
+/// caveat, the bounds step 23 applies to its own calls. The caveat never
+/// says the call is acquired: the reads alone cannot tell a clone, a mosaic
+/// and an artefact apart.
+pub fn alt_reads(gt: &[u8], ad: &[u8]) -> Option<AltReads> {
+    let depths: Vec<u64> = split_ad(ad)?;
+    let total: u64 = depths.iter().sum();
+    if total == 0 {
+        return None;
+    }
+    let alt: u64 = depths[1..].iter().sum();
+    let ab = alt as f64 / total as f64;
+    let pct = (ab * 100.0).round() as u64;
+    let caveat = match biallelic_diploid_alt_copies(gt) {
+        Some(1) if ab < HET_AB.0 => Some(format!(
+            "alt reads {alt} of {total} ({pct}%), fewer than the about half an inherited heterozygous variant gives: in blood or saliva DNA this can be a clone acquired with age (clonal haematopoiesis), mosaicism or a calling artefact; confirm in another tissue before reading it as inherited"
+        )),
+        Some(1) if ab > HET_AB.1 => Some(format!(
+            "alt reads {alt} of {total} ({pct}%), more than the about half an inherited heterozygous variant gives: the call may be homozygous or an artefact; confirm with clinical testing"
+        )),
+        Some(2) if ab < HOM_AB => Some(format!(
+            "alt reads {alt} of {total} ({pct}%), fewer than the nearly all an inherited homozygous variant gives: the call may be heterozygous, mosaic or an artefact; confirm with clinical testing"
+        )),
+        _ => None,
+    };
+    Some(AltReads { alt, total, caveat })
+}
+
+/// AD's values when there are two or more and all are whole numbers.
+fn split_ad(ad: &[u8]) -> Option<Vec<u64>> {
+    let parts: Vec<&[u8]> = ad.split(|&c| c == b',').collect();
+    if parts.len() < 2 {
+        return None;
+    }
+    parts
+        .into_iter()
+        .map(|p| {
+            if text::is_digits(p) {
+                std::str::from_utf8(p).ok()?.parse().ok()
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
 /// The digits after the first `key` that has any.
 fn first_number(line: &[u8], key: &[u8]) -> Option<f64> {
     memchr::memmem::find_iter(line, key).find_map(|at| {
@@ -238,6 +305,45 @@ mod tests {
                 "{}",
                 String::from_utf8_lossy(raw)
             );
+        }
+    }
+
+    #[test]
+    fn alt_reads_flag_a_fraction_unlike_the_genotype() {
+        let caveat = |gt: &str, ad: &str| alt_reads(gt.as_bytes(), ad.as_bytes()).unwrap().caveat;
+        // A het at 12% (a blood clone's fraction) is flagged, with the counts.
+        let low = caveat("0/1", "88,12").unwrap();
+        assert!(
+            low.starts_with("alt reads 12 of 100 (12%), fewer than"),
+            "{low}"
+        );
+        assert!(low.contains("clonal haematopoiesis"), "{low}");
+        assert!(low.contains("confirm in another tissue"), "{low}");
+        // A balanced het is not, phased or not; the bounds are inclusive.
+        assert_eq!(caveat("0/1", "50,48"), None);
+        assert_eq!(caveat("1|0", "20,20"), None);
+        assert_eq!(caveat("0/1", "80,20"), None);
+        assert_eq!(caveat("0/1", "20,80"), None);
+        assert!(caveat("0/1", "81,19").is_some());
+        assert!(caveat("0/1", "5,95").unwrap().contains("may be homozygous"));
+        // A hom below 0.8 is flagged; at or above it is not.
+        let hom = caveat("1/1", "30,10").unwrap();
+        assert!(
+            hom.starts_with("alt reads 10 of 40 (25%), fewer than"),
+            "{hom}"
+        );
+        assert_eq!(caveat("1/1", "2,38"), None);
+        // Other genotypes get the counts and no caveat.
+        assert_eq!(caveat("1", "10,2"), None);
+        assert_eq!(caveat("1/.", "10,2"), None);
+        let r = alt_reads(b"0/1", b"88,12").unwrap();
+        assert_eq!((r.alt, r.total), (12, 100));
+    }
+
+    #[test]
+    fn alt_reads_need_a_readable_ad() {
+        for ad in ["", ".", "12", "88,.", "0,0", "a,b", "-1,3"] {
+            assert_eq!(alt_reads(b"0/1", ad.as_bytes()), None, "{ad}");
         }
     }
 

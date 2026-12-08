@@ -325,3 +325,51 @@ fn saved_callability_cutoff_accepts_supported_precision_and_rejects_extra_digits
         );
     }
 }
+
+/// A hit whose alt reads are unlike an inherited het (a blood clone's 12%)
+/// shows the reads and the caveat in both reports, in the conflicting list
+/// too, and stays in the count.
+#[test]
+fn an_unusual_alt_fraction_shows_its_reads_and_caveat() {
+    let caveat = "alt reads 12 of 100 (12%), fewer than the about half an inherited heterozygous variant gives: in blood or saliva DNA this can be a clone acquired with age (clonal haematopoiesis), mosaicism or a calling artefact; confirm in another tissue before reading it as inherited";
+    let section = format!(
+        r#""clinvar": {{"title": "ClinVar screen", "state": "ok", "data": {{
+            "count": 1, "by_stars": {{"4": 0, "3": 1, "2": 0, "1": 0, "0": 0}},
+            "hits": [{{"chrom": "chr17", "pos": 7674220, "ref": "C", "alt": "T", "genotype": "het",
+              "gene": "DEMOT", "significance": "Pathogenic", "review_status": "reviewed by expert panel",
+              "stars": 3, "dp": 100, "gq": 60, "low_confidence": false,
+              "alt_reads": 12, "total_reads": 100, "allele_balance": "{caveat}"}}],
+            "conflicting": {{"checked": true, "note": null, "count": 1, "hits": [
+              {{"chrom": "chr5", "pos": 31400123, "ref": "G", "alt": "A", "genotype": "het", "gene": "DEMOD",
+               "clinvar_id": "90004", "stars": 1, "review_status": "criteria provided, conflicting classifications",
+               "submissions": "Pathogenic(2)", "dp": 100, "gq": 60, "low_confidence": false,
+               "alt_reads": 12, "total_reads": 100, "allele_balance": "{caveat}"}}]}}}}}}"#
+    );
+    let [text, html] = reports(&section);
+    assert!(
+        text.contains(&format!("               call: {caveat}")),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!(
+            "DEMOD chr5:31400123 G>A het: Pathogenic(2); 1 star; {caveat}"
+        )),
+        "{text}"
+    );
+    assert!(
+        text.contains("  Pathogenic/Likely Pathogenic hits: 1"),
+        "{text}"
+    );
+    assert!(html.contains("<th>Call quality</th>"), "{html}");
+    assert!(html.contains("alt reads 12 of 100 (12%)"), "{html}");
+    assert!(html.contains("confirm in another tissue"), "{html}");
+    // The same hit with balanced reads has no call text at all.
+    let plain = section
+        .replace(&format!(r#", "allele_balance": "{caveat}""#), "")
+        .replace(r#""alt_reads": 12"#, r#""alt_reads": 48"#);
+    let [text, html] = reports(&plain);
+    assert!(
+        !text.contains("alt reads") && !html.contains("alt reads"),
+        "{text}"
+    );
+}

@@ -290,9 +290,23 @@ pub fn af_text(h: &D<'_>) -> Result<String, Malformed> {
     Ok(t)
 }
 
-/// The low-confidence mark of a ClinVar or CPSR row, `""` for a confident
-/// one.
+/// The low-confidence mark of a ClinVar or CPSR row, then the caveat of a
+/// ClinVar row whose alt-read fraction is unlike its genotype
+/// (`allele_balance`); `""` for a confident row without one.
 pub fn call_text(h: &D<'_>) -> Result<String, Malformed> {
+    let mark = quality_text(h)?;
+    let Some(caveat) = h.opt("allele_balance")? else {
+        return Ok(mark);
+    };
+    let caveat = caveat.text()?;
+    Ok(if mark.is_empty() {
+        caveat
+    } else {
+        format!("{mark}; {caveat}")
+    })
+}
+
+fn quality_text(h: &D<'_>) -> Result<String, Malformed> {
     if let Some(reason) = h.opt("call_evidence")? {
         return reason.text();
     }
@@ -756,8 +770,8 @@ fn screen_card(s: &Summary, d: &D<'_>) -> Result<Card, Malformed> {
 fn hits_card(d: &D<'_>) -> Result<Card, Malformed> {
     let reads = d.has("cdna_flagged");
     let freq = d.has("frequency");
-    let call = d.has("low_confidence");
     let hits = d.at("hits")?.items()?;
+    let call = d.has("low_confidence") || hits.iter().any(|h| h.has("allele_balance"));
     let nh = hits.len();
     let mut head: Vec<String> = [
         "Chr",

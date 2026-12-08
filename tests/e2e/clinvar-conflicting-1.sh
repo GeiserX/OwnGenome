@@ -122,9 +122,9 @@ check_eq "the row names the conditions" "$(cut -f12 <<< "${ROW:-none}")" \
   'Hereditary cancer-predisposing syndrome / Hereditary breast ovarian cancer syndrome / Breast-ovarian cancer, familial, susceptibility to, 2 / Familial cancer of breast'
 check_eq "the row lists each condition id once" "$(cut -f13 <<< "${ROW:-none}")" \
   'MONDO:MONDO:0015356,MeSH:D009386,MedGen:C0027672,Orphanet:140162,MONDO:MONDO:0003582,MeSH:D061325,MedGen:C0677776,Orphanet:145,MONDO:MONDO:0012933,MedGen:C2675520,OMIM:612555,MONDO:MONDO:0016419,MedGen:C0346153,OMIM:114480,Orphanet:227535'
-check_eq "the row's depth, quality and confidence" "$(cut -f14- <<< "${ROW:-none}")" "$(printf '40\t50\tno')"
+check_eq "the row's depth, quality and confidence" "$(cut -f14-16 <<< "${ROW:-none}")" "$(printf '40\t50\tno')"
 check_eq "the table's header" "$(head -1 "$CONF" 2>/dev/null)" \
-  "$(printf 'chrom\tpos\tref\talt\tgenotype\tgene\tclinvar_id\tstars\treview_status\tsubmissions\tplp_submissions\tcondition\tcondition_ids\tdp\tgq\tlow_confidence')"
+  "$(printf 'chrom\tpos\tref\talt\tgenotype\tgene\tclinvar_id\tstars\treview_status\tsubmissions\tplp_submissions\tcondition\tcondition_ids\tdp\tgq\tlow_confidence\talt_reads\ttotal_reads\tallele_balance')"
 check_eq "the only hit is the plain Pathogenic record" \
   "$(grep -v '^#' "${OUT}/${S2}_clinvar_hits.vcf" 2>/dev/null | cut -f2,3 | paste -sd, -)" "${PLAIN}	53622"
 check "the step's log counts one conflicting record apart from the hits" \

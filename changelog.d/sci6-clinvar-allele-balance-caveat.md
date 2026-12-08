@@ -1,0 +1,1 @@
+- The ClinVar hits and the conflicting records now show a call's alt reads from FORMAT/AD. A het outside 20-80% alt reads, or a hom below 80%, gets a caveat in both reports and on the live site: in blood or saliva DNA it can be a clone acquired with age or mosaicism, so confirm it in another tissue. The hit keeps its tier and its count.
