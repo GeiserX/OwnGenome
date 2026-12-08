@@ -61,6 +61,12 @@ fn no_score_computed_is_neither_a_raw_score_nor_a_missing_panel() {
         assert!(!r.contains("--ancestry-panel adds it"), "{r}");
     }
     assert!(!txt.contains("NA (NA/"), "{txt}");
+    // The HTML card's title does not call the missing sums raw scores.
+    assert!(!page.contains("raw, not percentiles"), "{page}");
+    assert!(
+        page.contains("Polygenic Risk Scores (not computed)"),
+        "{page}"
+    );
 }
 
 /// One score not computed beside one with a percentile: its cell gives the
