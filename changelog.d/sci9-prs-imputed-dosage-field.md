@@ -1,0 +1,1 @@
+- PRS: an imputed VCF that declares FORMAT/DS is now scored on its dosages (pgsc_calc's `vcf_genotype_field` set to `DS`) in step 25 and the Nextflow pipeline, instead of its GT hard calls; the summary's `Input` column says `vcf (DS dosages)` then.
