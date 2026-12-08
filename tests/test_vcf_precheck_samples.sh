@@ -192,6 +192,16 @@ if [ "$RC" -ne 0 ] && grep -q "Sample 'S1': input.vcf.gz holds 2 samples (SAMPLE
 else
   fail "VCF_PRECHECK on a two-sample VCF: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
 fi
+# A file that lists every site for every sample (a chip or array export)
+# carries 0/0 calls that PRS, fine ancestry and blood groups read: -c 1 would
+# drop every site where the kept sample is 0/0, so the message also gives the
+# split with -s alone.
+if [ "$RC" -ne 0 ] && grep -q 'such as a chip or array export' <<<"$OUT" \
+   && grep -q '^    bcftools view -s SAMPLE_A -Oz -o SAMPLE_A.vcf.gz input.vcf.gz$' <<<"$OUT"; then
+  pass "VCF_PRECHECK gives the -s-only split that keeps an all-sites file's 0/0 calls"
+else
+  fail "VCF_PRECHECK on a two-sample VCF gives no -s-only split: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+fi
 
 awk -F'\t' -v OFS='\t' '/^#CHROM/ { $10 = "S1"; $11 = "S2\tS3\tS4\tS5\tS6\tS7" } { print }' \
   "${FIX}/two_samples.vcf" | grep '^#' > "${WORK}/seven.vcf"

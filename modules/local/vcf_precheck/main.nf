@@ -117,8 +117,10 @@ process VCF_PRECHECK {
             echo "    bcftools view -s \${FIRST_Q} -a -c 1 -Oz -o \${FIRST_Q}.vcf.gz \${VCF_Q}"
             echo "    bcftools index -t \${FIRST_Q}.vcf.gz"
             echo "(-a drops the ALT alleles that sample does not carry, -c 1 the sites where it carries none:"
-            echo "the result is a variant-only VCF. Split a gvcf for that row with -s alone, so its reference"
-            echo "blocks stay.)"
+            echo "the result is a variant-only VCF, which suits a joint-called file.)"
+            echo "A file that lists every site for every sample, such as a chip or array export, holds 0/0"
+            echo "calls that later steps read. Split it, and a gvcf, with -s alone, so they stay:"
+            echo "    bcftools view -s \${FIRST_Q} -Oz -o \${FIRST_Q}.vcf.gz \${VCF_Q}"
         } >&2
         exit 1
     fi

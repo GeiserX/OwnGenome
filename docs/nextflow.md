@@ -434,7 +434,7 @@ Before any analysis, `VCF_PRECHECK` counts the FILTER values of each sample. The
 
 ### One sample per VCF
 
-One samplesheet row is one sample, so a VCF given on a row must hold one sample column. `VCF_PRECHECK` stops the run, before any analysis, on a VCF with more than one (a joint-called family file, for example): the message names the sample count and the first five sample names, and prints the `bcftools view -s <name> -a -c 1` command that keeps one sample's column. That command writes a variant-only VCF, which is what the `vcf` column takes. A `gvcf` for the same row is split with `-s <name>` alone, so its reference blocks stay. `validate-setup.sh <sample>` applies the same rule to `vcf/<sample>.vcf.gz`, and fails when it cannot read that file's header.
+One samplesheet row is one sample, so a VCF given on a row must hold one sample column. `VCF_PRECHECK` stops the run, before any analysis, on a VCF with more than one (a joint-called family file, for example): the message names the sample count and the first five sample names, and prints the `bcftools view -s <name> -a -c 1` command that keeps one sample's column. That command writes a variant-only VCF, which suits a joint-called file. The `vcf` column also takes a VCF with 0/0 calls, such as a chip export, and later steps read them: the message also prints the `-s <name>` command without `-a -c 1`, for a file that lists every site for every sample. A `gvcf` for the same row is split with `-s <name>` alone too, so its reference blocks stay. `validate-setup.sh <sample>` applies the same rule to `vcf/<sample>.vcf.gz`, and fails when it cannot read that file's header.
 
 ### Contig names and gVCF input
 
