@@ -55,7 +55,7 @@ Both reports link your haplogroup to FamilyTreeDNA Discover (free, no upload) an
 
 ## Mitochondrial Variants (Step 20)
 
-GATK Mutect2 in mitochondrial mode detects variants with heteroplasmy fractions — the proportion of your mitochondria carrying each variant.
+GATK Mutect2 in mitochondrial mode detects variants with heteroplasmy fractions — the estimated fraction of mitochondrial DNA copies in the sequenced sample (usually blood) that carry each variant.
 
 **Where to look:** `${SAMPLE}/mito/${SAMPLE}_chrM_filtered.vcf.gz`
 
@@ -63,7 +63,7 @@ GATK Mutect2 in mitochondrial mode detects variants with heteroplasmy fractions 
 
 | AF Level | Meaning |
 |---|---|
-| >0.95 | Homoplasmic — fixed in all mitochondria (haplogroup-defining) |
+| >0.95 | Homoplasmic — present in nearly all mtDNA copies in the sample (haplogroup-defining) |
 | 0.10-0.95 | Heteroplasmic — clinically significant range |
 | 0.03-0.10 | Low-level heteroplasmy — often age-related somatic |
 | <0.03 | Near detection limit |
