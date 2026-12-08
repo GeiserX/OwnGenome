@@ -301,6 +301,39 @@ fn duplicates_do_not_make_hbv_found() {
     assert_eq!(cell(&o, HBV, "call"), "viral DNA found");
 }
 
+/// Both reads of one DNA fragment count: step 47 aligns the two mates as
+/// single reads, so they sit on opposite strands with different 5' ends and
+/// pass the duplicate check. 5 fragments read from both ends are 10 counted
+/// reads, enough for "viral DNA found"; the overlap of a short fragment's
+/// two reads adds its bases to the breadth once.
+#[test]
+fn both_reads_of_one_fragment_count_as_two_reads() {
+    // 5 fragments of 250 bases: read 1 forward at the start, read 2 reverse
+    // at the end, overlapping by 50 bases.
+    let pairs: String = (0..5)
+        .flat_map(|i| {
+            [
+                read(HBV, 0x41, 1 + i * 600, 150),
+                read(HBV, 0x91, 101 + i * 600, 150),
+            ]
+        })
+        .collect();
+    let o = run(
+        "pairs",
+        Case {
+            aligned: HashMap::from([(HBV, 10)]),
+            hits: pairs,
+            ..Case::default()
+        },
+    );
+    assert_eq!(cell(&o, HBV, "reads"), "10");
+    assert_eq!(
+        cell(&o, HBV, "breadth"),
+        format!("{:.4}", 5.0 * 250.0 / 3200.0)
+    );
+    assert_eq!(cell(&o, HBV, "call"), "viral DNA found");
+}
+
 /// Red first: low-complexity reads at MAPQ 60 and reads at MAPQ 0 are not
 /// counted, so 60 aligned records on VZV read "not found", with a note.
 #[test]

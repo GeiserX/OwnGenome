@@ -1,0 +1,1 @@
+- The viral DNA note and docs/47-viral.md now say that the read thresholds of step 47 count single reads, not DNA fragments: both reads of one paired fragment can count, so 10 counted reads can be 5 fragments. The old text said copies of one DNA molecule count once.

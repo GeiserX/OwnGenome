@@ -120,6 +120,25 @@ fn viral_summary(data: &str) -> String {
     summary(&[("viral", "Viral DNA (step 47)", "47", "ok", data)], "")
 }
 
+/// The viral note says what the read thresholds count: single reads, so both
+/// reads of one paired DNA fragment count and 10 counted reads can be 5
+/// fragments.
+#[test]
+fn the_viral_note_says_both_reads_of_a_fragment_count() {
+    let data = r#"{"hhv6": "not found", "human_depth": "30.00", "genomes": 5, "found": []}"#;
+    let s = parse(&viral_summary(data));
+    let note = viral::lines(&s.section("viral")).unwrap().pop().unwrap();
+    assert_eq!(note, VIRAL_NOTE);
+    assert!(
+        note.contains("both reads of one DNA fragment can count"),
+        "{note}"
+    );
+    assert!(
+        note.contains("10 counted reads can be 5 fragments"),
+        "{note}"
+    );
+}
+
 #[test]
 fn the_viral_lines() {
     let data = r#"{"hhv6": "inherited integrated HHV-6B likely", "human_depth": "30.00", "genomes": 5, "found": [
