@@ -86,6 +86,27 @@ check "a truncated input fails the task" "failed" \
 check "an input that is not gzip fails the task" "failed" \
   bash -c 'VCF=$1 bash -euo pipefail "$2" >/dev/null 2>&1 && echo passed || echo failed' _ "${WORK}/corrupt.vcf.gz" "${WORK}/block.sh"
 
+# The bash step (scripts/25-prs.sh) counts its input the same way, and its
+# zero count writes --zero-matches too.
+STEP=${2:-${REPO}/scripts/25-prs.sh}
+if ! grep -m1 '^N_TARGET=' "$STEP" > "${WORK}/step.sh"; then
+  echo "FAIL: no N_TARGET line in ${STEP}"
+  exit 1
+fi
+# shellcheck disable=SC2016  # $N_TARGET is the step's
+printf 'echo "N=$N_TARGET"\n' >> "${WORK}/step.sh"
+step_count() {
+  TARGET=$1 bash -euo pipefail "${WORK}/step.sh" 2> "${WORK}/step.err"
+}
+check "step 25: a header-only input counts 0 records" "N=0" step_count "${WORK}/header.vcf.gz"
+check "step 25: an input with records counts them" "N=20000" step_count "${WORK}/records.vcf.gz"
+# shellcheck disable=SC2016  # $1 and $2 belong to the inner bash
+check "step 25: a truncated input stops the step" "failed" \
+  bash -c 'TARGET=$1 bash -euo pipefail "$2" >/dev/null 2>&1 && echo passed || echo failed' _ "${WORK}/truncated.vcf.gz" "${WORK}/step.sh"
+# shellcheck disable=SC2016  # $1 and $2 belong to the inner bash
+check "step 25: an input that is not gzip stops the step" "failed" \
+  bash -c 'TARGET=$1 bash -euo pipefail "$2" >/dev/null 2>&1 && echo passed || echo failed' _ "${WORK}/corrupt.vcf.gz" "${WORK}/step.sh"
+
 # Control: the old line, which passed a read error as a count.
 # shellcheck disable=SC2016  # $N is the old line's
 printf '%s\n' "N=\$(gzip -dc \"\$VCF\" | grep -vc '^#' || true)" 'echo "N=$N"' > "${WORK}/old.sh"
