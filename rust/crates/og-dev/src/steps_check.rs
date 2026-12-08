@@ -163,7 +163,11 @@ fn module_processes(root: &Path) -> Result<BTreeSet<String>, String> {
 /// og summary collect writes for an empty sample folder.
 fn summary_sections(root: &Path) -> Result<Vec<(String, String)>, String> {
     use pycompat::json::Value;
-    let dir = std::env::temp_dir().join(format!("og-steps-check-{}", std::process::id()));
+    // One folder per call: parallel tests in one process share the pid, so the
+    // pid alone made two checks remove and recreate the same folder.
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("og-steps-check-{}-{call}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let summary = og_summary::collect::post::collect(&og_summary::collect::Input {
