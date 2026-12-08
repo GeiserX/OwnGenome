@@ -1024,8 +1024,13 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 f.insert("variant".into(), Value::Str(row.variant()));
                 f.insert("significance".into(), Value::Str(row.significance.clone()));
                 f.insert("stars".into(), Value::Int(row.stars.into()));
-                f.insert("low_confidence".into(), Value::Bool(row.low_confidence));
-                if let Some(reason) = row.call_evidence {
+                // The claim rests on ClinVar's class, so a record held for
+                // its reported origin is held here too, with both reasons.
+                f.insert(
+                    "low_confidence".into(),
+                    Value::Bool(row.low_confidence || row.origin_review.is_some()),
+                );
+                if let Some(reason) = row.review {
                     f.insert("call_evidence".into(), Value::Str(reason.to_owned()));
                 }
                 if row.combined_allele != "." {
@@ -1076,7 +1081,7 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                     }),
                     recessive_condition: phenotype
                         .is_some_and(|p| recessive_condition(g, p, conditions)),
-                    apart: review.or_else(|| row.call_evidence.map(str::to_owned)),
+                    apart: review.or_else(|| row.review.map(str::to_owned)),
                 });
             }
         }

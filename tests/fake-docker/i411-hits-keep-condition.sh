@@ -111,3 +111,36 @@ GOT=$(module_cols "${CASE_WORK}/handbuilt-header.txt")
 [ "$GOT" = 'ID,INFO/GENEINFO,INFO/CLNSIG,INFO/CLNREVSTAT' ] \
   || fail "the module copies '${GOT}' from a ClinVar file without CLNDN and CLNDISDB, want only ID, GENEINFO, CLNSIG and CLNREVSTAT"
 echo "both mirrors copy ClinVar's condition when ClinVar defines it: PASS"
+
+# --- both mirrors: the log's count says which checks ran ---------------------------
+# Rows as og clinvar hits --with-call-evidence writes them (LOW_CONFIDENCE in
+# column 13, the reason in 14): a sound call on a record whose ORIGIN is
+# unknown (0), absent, or germline and somatic (3); a record with only a
+# somatic origin; a call below the floor. The first three pass the call
+# checks and are not held, but ClinVar's ORIGIN does not show that the
+# classification rests on germline observations, so the label must not call
+# them germline-reportable.
+SOMATIC_TEXT='ClinVar reports only a somatic allele origin for this record, not a germline one (ORIGIN). Review the ClinVar record before reading it as an inherited finding'
+LEAD=$(printf 'x\t%.0s' 1 2 3 4 5 6 7 8 9 10 11 12)
+ROWS=$(printf '%s\n' \
+  "${LEAD}no\t." \
+  "${LEAD}no\t." \
+  "${LEAD}no\t." \
+  "${LEAD}yes\t${SOMATIC_TEXT}" \
+  "${LEAD}yes\t.")
+ROWS=$(printf '%b' "$ROWS")
+for MIRROR in "${SCRIPTS}/06-clinvar-screen.sh" "${REPO_ROOT}/modules/local/clinvar_screen/main.nf"; do
+  PROG=$(grep -o "'\\\\\{0,1\\}\$13 == \"yes\".*somatic+0 }'" "$MIRROR" | head -n 1)
+  [ -n "$PROG" ] || fail "no count program in ${MIRROR}"
+  PROG=${PROG#\'}
+  PROG=${PROG%\'}
+  PROG=${PROG//\\\$/\$}
+  GOT=$(awk -F'\t' "$PROG" <<<"$ROWS")
+  [ "$GOT" = '3 1 1 1' ] || fail "${MIRROR} counts '${GOT}' (passed, below, held, somatic), want '3 1 1 1'"
+  grep -q 'Matches among them with a call that passed its checks and no review hold:' "$MIRROR" \
+    || fail "${MIRROR} does not label the count by the checks that ran"
+  if grep -q 'germline-reportable' "$MIRROR"; then
+    fail "${MIRROR} calls the matches that passed the call checks germline-reportable"
+  fi
+done
+echo "both mirrors label the count by the checks that ran, unknown, absent and mixed origins included: PASS"

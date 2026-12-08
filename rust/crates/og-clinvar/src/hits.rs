@@ -207,13 +207,20 @@ chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1\tGT:GQ:DP\t0/1:60:35\n";
     #[test]
     fn a_somatic_only_origin_is_held_for_review() {
         let header = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+        // Unknown (0), mixed (3, 2|1), other (1073741824) or no ORIGIN at
+        // all is not held: the step's count of calls that passed their
+        // checks takes such a record, and says only which checks ran.
         for (origin, low, expected) in [
-            ("2", "yes", crate::SOMATIC_ORIGIN_ONLY),
-            ("1", "no", "."),
-            ("3", "no", "."),
+            ("ORIGIN=2", "yes", crate::SOMATIC_ORIGIN_ONLY),
+            ("ORIGIN=1", "no", "."),
+            ("ORIGIN=3", "no", "."),
+            ("ORIGIN=0", "no", "."),
+            ("ORIGIN=2|1", "no", "."),
+            ("ORIGIN=1073741824", "no", "."),
+            ("CLNREVSTAT=no_assertion_criteria_provided", "no", "."),
         ] {
             let vcf = format!(
-                "##fileformat=VCFv4.2\n{header}chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1;CLNSIG=Pathogenic;ORIGIN={origin}\tGT:GQ:DP\t0/1:60:35\n"
+                "##fileformat=VCFv4.2\n{header}chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1;CLNSIG=Pathogenic;{origin}\tGT:GQ:DP\t0/1:60:35\n"
             );
             let mut out = Vec::new();
             write_hits(vcf.as_bytes(), &mut out, true).unwrap();

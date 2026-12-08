@@ -101,6 +101,21 @@ pub fn lines(d: &D<'_>, dbs: &D<'_>) -> Result<Vec<String>, Malformed> {
         ));
     }
     out.extend(review);
+    // A class that is ClinVar's, for a record ClinVar reports only a somatic
+    // origin for: a fact about the record, not the call.
+    let mut origin = Vec::new();
+    for x in &plp {
+        if let Some(reason) = x.opt("origin_review")? {
+            origin.push(format!("  {}; {}", row_text(x)?, reason.text()?));
+        }
+    }
+    if !origin.is_empty() {
+        out.push(format!(
+            "P/LP rows classed by ClinVar from a record held for its reported origin: {}",
+            origin.len()
+        ));
+        out.extend(origin);
+    }
     if d.has("cdna_flagged") {
         out.push(format!(
             "cDNA read check of the P/LP rows (alt reads clipped at exon edges): {} flagged",

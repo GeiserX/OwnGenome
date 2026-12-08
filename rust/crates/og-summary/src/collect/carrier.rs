@@ -128,8 +128,13 @@ impl Carrier {
                 item.insert("stars".into(), Value::Int(row.stars.into()));
                 item.insert("gq".into(), opt_int(row.gq));
                 item.insert("dp".into(), opt_int(row.dp));
-                item.insert("low_confidence".into(), Value::Bool(row.low_confidence));
-                if let Some(reason) = row.call_evidence {
+                // The claim rests on ClinVar's class: a record held for its
+                // reported origin is held here too, with both reasons.
+                item.insert(
+                    "low_confidence".into(),
+                    Value::Bool(row.low_confidence || row.origin_review.is_some()),
+                );
+                if let Some(reason) = row.review {
                     item.insert("call_evidence".into(), Value::Str(reason.to_owned()));
                 }
                 item.insert("inheritance".into(), Value::Str(x.inheritance.clone()));
@@ -180,7 +185,7 @@ impl Carrier {
                                 || phenotypes.get(g).is_some_and(|p| p.matches(condition)))
                     }),
                     aside: sev.is_some(),
-                    unverified: row.call_evidence.is_some(),
+                    unverified: row.review.is_some(),
                     item,
                 });
             }

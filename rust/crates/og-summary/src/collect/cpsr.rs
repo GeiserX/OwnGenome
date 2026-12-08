@@ -128,6 +128,7 @@ impl Cpsr {
             &cols,
             col,
             &unverified_alleles(hits, clinical),
+            &origin_held_alleles(hits),
             array,
         )?;
         Ok(Cpsr {
@@ -233,6 +234,27 @@ fn unverified_alleles(
     out
 }
 
+/// The step 06 hits held for review for their ClinVar record's reported
+/// origin ([`Hit::origin_review`]), keyed by exact allele. They apply only to
+/// a CPSR row whose class is ClinVar's: they say nothing about the genotype,
+/// and nothing about a class CPSR set from its own rules.
+fn origin_held_alleles(hits: Option<&HitsVcf>) -> HashMap<VarKey, &'static str> {
+    let mut out = HashMap::new();
+    if let Some((floor, rows)) = hits.and_then(|file| file.read.as_ref().ok()) {
+        for row in rows {
+            if let Ok(hit) = Hit::parse(row, *floor)
+                && let Some(reason) = hit.origin_review
+            {
+                out.insert(
+                    allele_key(&hit.chrom, hit.pos, &hit.reference, &hit.alt),
+                    reason,
+                );
+            }
+        }
+    }
+    out
+}
+
 /// `cpsr_compare`.
 fn compare(
     i: &Inputs,
@@ -240,6 +262,7 @@ fn compare(
     cols: &[&str],
     col: &str,
     unverified: &HashMap<VarKey, &'static str>,
+    origin_held: &HashMap<VarKey, &'static str>,
     array: bool,
 ) -> Result<Compare, String> {
     let own = (cols.contains(&"CPSR_CLASSIFICATION") && col != "CPSR_CLASSIFICATION")
@@ -334,6 +357,21 @@ fn compare(
         );
         if let Some(reason) = call_evidence {
             x.insert("call_evidence".into(), Value::Str(reason.to_owned()));
+        }
+        // Only a class that is ClinVar's own rests on the ClinVar record.
+        if authority.eq_ignore_ascii_case("clinvar")
+            && let Some(reason) = v.as_ref().and_then(|h| {
+                origin_held
+                    .get(&allele_key(
+                        &h.chrom,
+                        i128::from(h.pos),
+                        &h.reference,
+                        &h.alt,
+                    ))
+                    .copied()
+            })
+        {
+            x.insert("origin_review".into(), Value::Str(reason.to_owned()));
         }
         if let Some(t) = &cdna
             && is_plp

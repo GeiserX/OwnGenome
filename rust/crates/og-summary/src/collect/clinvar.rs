@@ -13,7 +13,7 @@
 use super::text::{self, ReadError, digits, format_map, gt_of, info_map, py_max};
 use indexmap::IndexMap;
 pub use og_clinvar::array_source;
-use og_clinvar::{ReviewStatus, combined_note, held_reason, zygosity};
+use og_clinvar::{ReviewStatus, combined_note, held_reason, unverified_call, zygosity};
 use pycompat::json::Value;
 use std::collections::HashMap;
 
@@ -162,8 +162,18 @@ pub struct Hit {
     pub combined_allele: String,
     pub dp: Option<i128>,
     pub gq: Option<i128>,
+    /// The call is below the floor or not read-supported: a fact about
+    /// the genotype only.
     pub low_confidence: bool,
+    /// Why the genotype needs confirmation (an array call, no GQ or DP).
     pub call_evidence: Option<&'static str>,
+    /// Why a claim from ClinVar's classification of the record is held for
+    /// review apart from the call: ClinVar reports only a somatic allele
+    /// origin for it (`INFO/ORIGIN`). The hit leaves the confident count.
+    pub origin_review: Option<&'static str>,
+    /// Both reasons together, for a list that holds a claim from the
+    /// ClinVar classification (the ACMG and carrier lists).
+    pub review: Option<&'static str>,
     pub frequency: Option<Frequency>,
     pub cdna: Option<Value>,
     /// The conditions ClinVar names for the allele; `None` when the record
@@ -306,8 +316,10 @@ impl Hit {
         let dp = digits(fmt.get("DP").copied());
         let gq = digits(fmt.get("GQ").copied());
         let array = array || r[7].split(';').any(|item| item == ARRAY_ROW);
-        let call_evidence =
-            held_reason(array, gq.is_some(), dp.is_some(), get("ORIGIN").as_bytes());
+        let call_evidence = unverified_call(array, gq.is_some(), dp.is_some());
+        let origin_review = og_clinvar::somatic_origin_only(get("ORIGIN").as_bytes())
+            .then_some(og_clinvar::SOMATIC_ORIGIN_ONLY);
+        let review = held_reason(array, gq.is_some(), dp.is_some(), get("ORIGIN").as_bytes());
         let pos = text::pos(r)?;
         let s = |v: &str| v.replace('_', " ");
         let or_dot = |v: String| if v.is_empty() { ".".to_owned() } else { v };
@@ -334,6 +346,8 @@ impl Hit {
                 || gq.is_some_and(|v| v < floor.gq)
                 || dp.is_some_and(|v| v < floor.dp),
             call_evidence,
+            origin_review,
+            review,
             frequency: None,
             cdna: None,
             conditions: conditions(&info),
@@ -389,6 +403,9 @@ impl Hit {
         put(&mut m, "low_confidence", Value::Bool(self.low_confidence));
         if let Some(evidence) = self.call_evidence {
             put(&mut m, "call_evidence", Value::Str(evidence.to_owned()));
+        }
+        if let Some(origin) = self.origin_review {
+            put(&mut m, "origin_review", Value::Str(origin.to_owned()));
         }
         if let Some(c) = &self.conditions {
             for (k, v) in condition_fields(c) {
@@ -971,7 +988,13 @@ impl ClinVar {
     }
 
     pub fn to_json(&self) -> Value {
-        let sure: Vec<&Hit> = self.hits.iter().filter(|x| !x.low_confidence).collect();
+        // A hit counts when its call is confident and the record is not
+        // held for its reported origin.
+        let sure: Vec<&Hit> = self
+            .hits
+            .iter()
+            .filter(|x| !x.low_confidence && x.origin_review.is_none())
+            .collect();
         let by = (0..=4u8)
             .rev()
             .map(|k| {
@@ -990,8 +1013,16 @@ impl ClinVar {
         );
         m.insert(
             "low_confidence".into(),
-            Value::Int((self.hits.len() - sure.len()) as i128),
+            Value::Int(self.hits.iter().filter(|x| x.low_confidence).count() as i128),
         );
+        let origin = self
+            .hits
+            .iter()
+            .filter(|x| x.origin_review.is_some())
+            .count();
+        if origin > 0 {
+            m.insert("origin_review".into(), Value::Int(origin as i128));
+        }
         m.insert("call_floor".into(), self.floor.to_json());
         m.insert(
             "frequency".into(),
@@ -1138,7 +1169,9 @@ mod tests {
     }
 
     /// A ClinVar record whose only reported origin is somatic (ORIGIN=2) is
-    /// held for review and leaves the headline count; ORIGIN=1 does not.
+    /// held for review and leaves the headline count; ORIGIN=1 does not. The
+    /// reason is the record's, kept apart from the call: a read-supported
+    /// call is not low confidence and has no call evidence.
     #[test]
     fn a_somatic_only_origin_holds_the_hit() {
         let rec = |origin: &str| -> Vec<String> {
@@ -1151,18 +1184,25 @@ mod tests {
             .collect()
         };
         let somatic = Hit::parse(&rec("2"), Floor::default()).unwrap();
-        assert!(somatic.low_confidence);
-        assert_eq!(somatic.call_evidence, Some(og_clinvar::SOMATIC_ORIGIN_ONLY));
-        let germline = Hit::parse(&rec("1"), Floor::default()).unwrap();
-        assert!(!germline.low_confidence);
-        assert_eq!(germline.call_evidence, None);
-        // A somatic-only array call keeps both reasons.
+        assert!(!somatic.low_confidence);
+        assert_eq!(somatic.call_evidence, None);
+        assert_eq!(somatic.origin_review, Some(og_clinvar::SOMATIC_ORIGIN_ONLY));
+        assert_eq!(somatic.review, Some(og_clinvar::SOMATIC_ORIGIN_ONLY));
+        // Unknown, mixed or no origin: not held, as for a germline one.
+        for origin in ["1", "0", "3", "2|1"] {
+            let hit = Hit::parse(&rec(origin), Floor::default()).unwrap();
+            assert!(!hit.low_confidence, "{origin}");
+            assert_eq!((hit.origin_review, hit.review), (None, None), "{origin}");
+        }
+        // A somatic-only array call keeps both reasons, each in its field.
         let mut array = rec("2");
         array[7].push_str(&format!(";{}", ARRAY_ROW));
         let both = Hit::parse(&array, Floor::default()).unwrap();
         assert!(both.low_confidence);
+        assert_eq!(both.call_evidence, Some(og_clinvar::ARRAY_REVIEW));
+        assert_eq!(both.origin_review, Some(og_clinvar::SOMATIC_ORIGIN_ONLY));
         assert_eq!(
-            both.call_evidence,
+            both.review,
             Some(og_clinvar::ARRAY_REVIEW_SOMATIC_ORIGIN_ONLY)
         );
         // So does one with neither GQ nor DP.
@@ -1170,10 +1210,44 @@ mod tests {
         bare[8] = "GT".into();
         bare[9] = "0/1".into();
         let both = Hit::parse(&bare, Floor::default()).unwrap();
+        assert_eq!(both.call_evidence, Some(og_clinvar::MISSING_READ_QUALITY));
         assert_eq!(
-            both.call_evidence,
+            both.review,
             Some(og_clinvar::MISSING_READ_QUALITY_SOMATIC_ORIGIN_ONLY)
         );
+        // In the section, the somatic-only hit leaves the confident count
+        // and is counted on its own, not as a low-confidence call.
+        let hits = [rec("2"), rec("1")]
+            .iter()
+            .map(|r| Hit::parse(r, Floor::default()).unwrap())
+            .collect::<Vec<_>>();
+        let Value::Object(hit) = hits[0].to_json() else {
+            panic!("not an object")
+        };
+        assert_eq!(
+            hit.get("origin_review"),
+            Some(&Value::Str(og_clinvar::SOMATIC_ORIGIN_ONLY.to_owned()))
+        );
+        assert_eq!(hit.get("call_evidence"), None);
+        assert_eq!(hit.get("low_confidence"), Some(&Value::Bool(false)));
+        let section = ClinVar {
+            hits,
+            floor: Floor::default(),
+            frequency: FrequencySource {
+                source: None,
+                note: None,
+            },
+            cdna: false,
+            cdna_scan: None,
+            deep_intronic: None,
+            conflicting: None,
+        };
+        let Value::Object(m) = section.to_json() else {
+            panic!("not an object")
+        };
+        assert_eq!(m["count"], Value::Int(1));
+        assert_eq!(m["low_confidence"], Value::Int(0));
+        assert_eq!(m["origin_review"], Value::Int(1));
     }
 
     #[test]

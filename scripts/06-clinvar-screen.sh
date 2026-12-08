@@ -426,9 +426,11 @@ fi
 if [ "$HIT_COUNT" -gt 0 ]; then
   HIT_ROWS=$(run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$BCFTOOLS_IMAGE" /pgp-bin/og clinvar hits --with-call-evidence "$(cpath "$HITS")")
   read -r CONFIDENT_COUNT BELOW_COUNT HELD_COUNT SOMATIC_COUNT < <(awk -F'\t' '$13 == "yes" { if ($14 == ".") below++; else held++; if ($14 ~ /only a somatic allele origin/) somatic++ } $13 == "no" { ok++ } END { print ok+0, below+0, held+0, somatic+0 }' <<< "$HIT_ROWS")
-  # Only a confident hit counts as germline-reportable; held and
-  # low-confidence matches stay listed in the hits table.
-  echo "Confident germline-reportable hits among them: ${CONFIDENT_COUNT}"
+  # The count says which checks ran: the call passed the floor and is
+  # read-supported, and the record is not held for a somatic-only origin.
+  # Any other ORIGIN (unknown, absent, mixed) counts: ClinVar's aggregate
+  # ORIGIN does not show which observations support a classification.
+  echo "Matches among them with a call that passed its checks and no review hold: ${CONFIDENT_COUNT}"
   if [ "$HELD_COUNT" -gt 0 ]; then
     echo "Matches held for review among them (listed, not counted): ${HELD_COUNT}"
   fi

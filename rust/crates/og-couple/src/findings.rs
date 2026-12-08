@@ -329,7 +329,9 @@ pub fn clinvar(
         };
         for g in h.gene.split(',') {
             let Some(gene) = list.get(g) else { continue };
-            if h.call_evidence.is_some() {
+            // A claim from ClinVar's class is held for a record held for
+            // its reported origin too ([`Hit::review`]).
+            if h.review.is_some() {
                 held_genes.insert(gene.name.as_str());
             }
             // A ClinVar classification describes the sequence change. Short
@@ -339,14 +341,14 @@ pub fn clinvar(
                     "{variant} in CYP21A2 (Q318X), {}. Carrier status requires CYP21A2 copy assignment",
                     h.significance
                 );
-                if let Some(reason) = h.call_evidence {
+                if let Some(reason) = h.review {
                     note.push_str(". ");
                     note.push_str(reason);
                 }
                 out.aside.push(note);
                 continue;
             }
-            if let Some(reason) = h.call_evidence {
+            if let Some(reason) = h.review {
                 out.aside
                     .push(format!("{variant} {} in {g}: {reason}", z.word()));
                 continue;

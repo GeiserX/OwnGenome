@@ -205,7 +205,10 @@ pub fn held_reason(array: bool, has_gq: bool, has_dp: bool, origin: &[u8]) -> Op
 /// 64 biparental, 128 uniparental) has the somatic bit and no germline
 /// one. ClinVar moved classifications submitted before 2024 into its
 /// germline field even when their only origin was somatic, so such a
-/// record's P/LP class rests on tumour observations alone. Several values
+/// record has only a reported somatic allele origin: no submitter reported
+/// a germline one. That is what submitters reported; it does not show that
+/// an observation came from tumour tissue, or that all the evidence for the
+/// classification did. Several values
 /// (`,` or `|` apart) count together; no value or an unreadable one is not
 /// somatic only.
 pub fn somatic_origin_only(origin: &[u8]) -> bool {

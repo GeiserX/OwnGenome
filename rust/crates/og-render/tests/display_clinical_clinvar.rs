@@ -325,3 +325,33 @@ fn saved_callability_cutoff_accepts_supported_precision_and_rejects_extra_digits
         );
     }
 }
+
+/// A read-supported hit whose ClinVar record reports only a somatic origin:
+/// both reports show the record's origin as such, count it on its own line,
+/// and never call it a call needing confirmation.
+#[test]
+fn a_somatic_only_origin_is_shown_as_the_record_s_not_as_a_call_to_confirm() {
+    const ORIGIN: &str = "ClinVar reports only a somatic allele origin for this record, not a germline one (ORIGIN). Review the ClinVar record before reading it as an inherited finding";
+    let section = format!(
+        r#""clinvar": {{"title": "ClinVar screen", "state": "ok", "data": {{
+            "count": 0, "by_stars": {{"4": 0, "3": 0, "2": 0, "1": 0, "0": 0}},
+            "low_confidence": 0, "origin_review": 1, "call_floor": {{"GQ": 30, "DP": 10}},
+            "hits": [{{"chrom": "chr2", "pos": 47403191, "ref": "C", "alt": "T", "genotype": "het",
+              "gene": "DEMOA", "significance": "Pathogenic", "gq": 60, "dp": 35,
+              "review_status": "criteria provided, single submitter", "stars": 1,
+              "low_confidence": false, "origin_review": "{ORIGIN}"}}]}}}}"#
+    );
+    let [text, html] = reports(&section);
+    let label = "ClinVar records with only a somatic allele origin, listed for review, not counted";
+    assert!(text.contains(&format!("  {label}: 1")), "{text}");
+    assert!(
+        text.contains(&format!("               ClinVar origin: {ORIGIN}")),
+        "{text}"
+    );
+    assert!(html.contains(label), "{html}");
+    assert!(html.contains("<th>ClinVar origin</th>"), "{html}");
+    for report in [&text, &html] {
+        assert!(!report.contains("Calls needing confirmation"), "{report}");
+        assert!(!report.contains("low-confidence call"), "{report}");
+    }
+}

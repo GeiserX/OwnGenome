@@ -290,9 +290,11 @@ process CLINVAR_SCREEN {
         cut -f1 hit_rows.tsv | sort -nr | uniq -c \\
             | awk '{printf "  %d star%s: %d\\n", \$2, (\$2 == 1 ? "" : "s"), \$1}'
         read -r CONFIDENT BELOW HELD SOMATIC < <(awk -F'\\t' '\$13 == "yes" { if (\$14 == ".") below++; else held++; if (\$14 ~ /only a somatic allele origin/) somatic++ } \$13 == "no" { ok++ } END { print ok+0, below+0, held+0, somatic+0 }' hit_rows.tsv)
-        # Only a confident hit counts as germline-reportable; held and
-        # low-confidence matches stay listed in the hits table.
-        echo "Confident germline-reportable hits among them: \${CONFIDENT}"
+        # The count says which checks ran: the call passed the floor and is
+        # read-supported, and the record is not held for a somatic-only
+        # origin. Any other ORIGIN (unknown, absent, mixed) counts: ClinVar's
+        # aggregate ORIGIN does not show which observations support a class.
+        echo "Matches among them with a call that passed its checks and no review hold: \${CONFIDENT}"
         if [ "\${HELD}" -gt 0 ]; then
             echo "Matches held for review among them (listed, not counted): \${HELD}"
         fi

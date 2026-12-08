@@ -85,6 +85,10 @@ pub(super) fn card(summary: &Summary) -> Read<Adapter> {
         text_or(val(dbs, "clinvar_release"), "unknown"),
     );
     let (held, below) = clinvar::call_quality_counts(&D::of(&sec))?;
+    let origin = val(d, "origin_review");
+    if !matches!(origin, Value::Null) {
+        out.fact(clinvar::ORIGIN_COUNT_LABEL, cell(origin));
+    }
     if held > 0 {
         out.fact(clinvar::CONFIRMATION_COUNT_LABEL, held.to_string());
     }
@@ -164,13 +168,31 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 _ => text_or(genotype, "genotype not given"),
             };
             let key = ["gene", "chrom", "pos", "ref", "alt"].map(|k| text_or_null(val(h, k)));
+            // The record's reported origin is a fact about ClinVar's
+            // record, apart from the call: both are said when both hold.
+            let origin = d.opt("origin_review")?.map(|o| o.text()).transpose()?;
             let (heading, detail) = if let Some(reason) = d.opt("call_evidence")? {
                 (
                     format!("Unconfirmed ClinVar match in {}", text(gene)),
                     format!(
-                        "ClinVar classifies this variant as {}. {}.",
+                        "ClinVar classifies this variant as {}. {}.{}",
                         text_or(significance, "").to_lowercase(),
-                        reason.text()?
+                        reason.text()?,
+                        origin
+                            .as_deref()
+                            .map(|o| format!(" {o}."))
+                            .unwrap_or_default()
+                    ),
+                )
+            } else if let Some(origin) = origin {
+                (
+                    format!(
+                        "ClinVar match held for its reported origin in {}",
+                        text(gene)
+                    ),
+                    format!(
+                        "ClinVar classifies this variant as {}. {origin}.",
+                        text_or(significance, "").to_lowercase()
                     ),
                 )
             } else {
@@ -311,6 +333,40 @@ mod tests {
         assert!(!facts.contains(&strings([held, "2"])), "{facts:?}");
         assert!(facts.contains(&strings([held, "1"])), "{facts:?}");
         assert!(facts.contains(&strings([numeric, "1"])), "{facts:?}");
+    }
+
+    /// A read-supported hit whose ClinVar record reports only a somatic
+    /// origin: the live card counts it on its own, and its finding names
+    /// the record's origin, not a call to confirm.
+    #[test]
+    fn a_somatic_only_origin_is_named_as_the_record_s() {
+        let origin = "ClinVar reports only a somatic allele origin for this record, not a germline one (ORIGIN). Review the ClinVar record before reading it as an inherited finding";
+        let summary = Summary::parse(&format!(
+            r#"{{"sections":{{"clinvar":{{"state":"ok","data":{{
+              "count":0, "by_stars":{{}}, "low_confidence":0, "origin_review":1,
+              "call_floor":{{"GQ":30,"DP":10}},
+              "hits":[{{"chrom":"chr1","pos":100,"ref":"C","alt":"T","genotype":"het","gene":"GENEA",
+                 "significance":"Pathogenic","stars":1,"gq":60,"dp":35,"low_confidence":false,
+                 "origin_review":"{origin}"}}]}}}}}}}}"#
+        ))
+        .unwrap();
+        let facts = card(&summary).unwrap().facts;
+        assert!(
+            facts.contains(&strings([clinvar::ORIGIN_COUNT_LABEL, "1"])),
+            "{facts:?}"
+        );
+        assert!(!facts.contains(&strings([clinvar::CONFIRMATION_COUNT_LABEL, "1"])));
+        let mut found = Vec::new();
+        findings(&summary, true, &mut found);
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            found[0].title,
+            "ClinVar match held for its reported origin in GENEA"
+        );
+        assert_eq!(
+            found[0].text,
+            format!("ClinVar classifies this variant as pathogenic. {origin}.")
+        );
     }
 
     #[test]

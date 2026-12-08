@@ -980,6 +980,60 @@ mod tests {
         assert_eq!(quality(), held);
     }
 
+    /// A step 06 hit whose ClinVar record reports only a somatic origin,
+    /// with a read-supported call: a CPSR row whose class is ClinVar's takes
+    /// the record's origin reason, apart from the call; a row CPSR classed
+    /// by its own rules takes nothing. Neither is a call to confirm.
+    #[test]
+    fn cpsr_takes_a_somatic_only_origin_only_for_a_clinvar_class() {
+        let dir = Dir::new("cpsr-somatic-origin");
+        let mut input = input(&dir);
+        input.assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets").into();
+        dated(
+            &dir,
+            "clinvar/S_clinvar_hits.vcf",
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\nchr13\t32340300\t.\tG\tA\t50\tPASS\tGENEINFO=BRCA2:675;CLNSIG=Pathogenic;ORIGIN=2\tGT:GQ:DP\t0/1:60:35\n",
+            10,
+        );
+        let row = |authority: &str| {
+            dated(
+                &dir,
+                "cpsr/S.cpsr.grch38.classification.tsv.gz",
+                &format!(
+                    "VAR_ID\tSYMBOL\tCLASSIFICATION\tASSERTION_AUTHORITY\tDP_CONTROL\n13_32340300_G_A\tBRCA2\tPathogenic\t{authority}\t30\n"
+                ),
+                10,
+            );
+            let summary = collect(&input).unwrap();
+            let section = summary
+                .sections
+                .iter()
+                .find(|s| s.spec.key == "cpsr")
+                .unwrap();
+            let Some(Data::Cpsr(cpsr)) = &section.data else {
+                panic!("expected CPSR data")
+            };
+            let comparison = cpsr.table.as_ref().unwrap().compare.as_ref().unwrap();
+            let [Value::Object(row)] = comparison.plp.as_slice() else {
+                panic!("expected a CPSR finding")
+            };
+            (
+                row["low_confidence"].clone(),
+                row.get("call_evidence").cloned(),
+                row.get("origin_review").cloned(),
+            )
+        };
+        assert_eq!(
+            row("ClinVar"),
+            (
+                Value::Bool(false),
+                None,
+                Some(Value::Str(og_clinvar::SOMATIC_ORIGIN_ONLY.to_owned())),
+            )
+        );
+        assert_eq!(row("CPSR"), (Value::Bool(false), None, None));
+    }
+
     #[test]
     fn cpsr_uses_current_or_completed_clinvar_hits() {
         use super::super::model::State;

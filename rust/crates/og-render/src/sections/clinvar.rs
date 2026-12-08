@@ -311,6 +311,19 @@ pub fn call_text(h: &D<'_>) -> Result<String, Malformed> {
     ))
 }
 
+/// Why a ClinVar row is held for its record's reported origin, `""` when it
+/// is not: a fact about the ClinVar record, apart from the call.
+pub fn origin_text(h: &D<'_>) -> Result<String, Malformed> {
+    match h.opt("origin_review")? {
+        Some(reason) => reason.text(),
+        None => Ok(String::new()),
+    }
+}
+
+/// The label of the count of ClinVar hits held for their reported origin.
+pub const ORIGIN_COUNT_LABEL: &str =
+    "ClinVar records with only a somatic allele origin, listed for review, not counted";
+
 pub const CONFIRMATION_COUNT_LABEL: &str =
     "Calls needing confirmation, omitted from the confident count";
 
@@ -340,6 +353,9 @@ pub fn call_quality_counts(d: &D<'_>) -> Result<(usize, Option<Value>), Malforme
 fn floor_lines(d: &D<'_>) -> Result<Vec<String>, Malformed> {
     let (held, below) = call_quality_counts(d)?;
     let mut out = Vec::new();
+    if let Some(n) = d.opt("origin_review")? {
+        out.push(format!("{ORIGIN_COUNT_LABEL}: {}", n.text()?));
+    }
     if held > 0 {
         out.push(format!(
             "Calls needing confirmation, listed separately: {held}"
@@ -616,6 +632,10 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
             if !call.is_empty() {
                 w.push(format!("               call: {call}"));
             }
+            let origin = origin_text(h)?;
+            if !origin.is_empty() {
+                w.push(format!("               ClinVar origin: {origin}"));
+            }
             if h.has("cdna") {
                 w.push(format!("               reads: {}", cdna::cdna_text(h)?));
             }
@@ -741,6 +761,15 @@ fn screen_card(s: &Summary, d: &D<'_>) -> Result<Card, Malformed> {
             ),
         );
     }
+    if let Some(n) = d.opt("origin_review")? {
+        body.insert(
+            1,
+            Line::Stat(
+                ORIGIN_COUNT_LABEL.to_owned(),
+                Inline::Badge(n.text()?, Colour::Yellow),
+            ),
+        );
+    }
     if let Some(freq) = freq_line(d)? {
         body.push(Line::Note(freq));
     }
@@ -757,6 +786,7 @@ fn hits_card(d: &D<'_>) -> Result<Card, Malformed> {
     let reads = d.has("cdna_flagged");
     let freq = d.has("frequency");
     let call = d.has("low_confidence");
+    let origin = d.has("origin_review");
     let hits = d.at("hits")?.items()?;
     let nh = hits.len();
     let mut head: Vec<String> = [
@@ -778,6 +808,9 @@ fn hits_card(d: &D<'_>) -> Result<Card, Malformed> {
     }
     if call {
         head.push("Call quality".to_owned());
+    }
+    if origin {
+        head.push("ClinVar origin".to_owned());
     }
     if reads {
         head.push("cDNA read check".to_owned());
@@ -803,6 +836,9 @@ fn hits_card(d: &D<'_>) -> Result<Card, Malformed> {
         }
         if call {
             row.push(Cell::Text(call_text(h)?));
+        }
+        if origin {
+            row.push(Cell::Text(origin_text(h)?));
         }
         if reads {
             row.push(Cell::Text(cdna::cdna_text(h)?));
