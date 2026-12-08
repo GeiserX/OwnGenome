@@ -499,3 +499,20 @@ fn one_owner_per_locus() {
         "control: owner '.' is refused"
     );
 }
+
+/// The KLRC2 model's main region lies between KLRC3 and KLRC2, and its
+/// copies run from KLRC2 towards KLRC1: agCN counts the region's homologous
+/// segments, not copies of the KLRC2 gene. A low count fits the common
+/// deletion (Miyashita 2004, PMID 14688071) but does not confirm it.
+#[test]
+fn the_klrc2_reading_counts_segments() {
+    let rows = table_rows(&fix().catalog);
+    let klrc2 = rows.iter().find(|r| r["table"] == "klrc2").unwrap();
+    let reading = &klrc2["reading"];
+    assert!(
+        !reading.contains("KLRC2 (NKG2C) and its copies"),
+        "{reading}"
+    );
+    assert!(reading.contains("homologous segments"), "{reading}");
+    assert!(reading.contains("cannot confirm"), "{reading}");
+}
