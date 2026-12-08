@@ -79,8 +79,8 @@ fn a_flipped_row_and_a_new_licence_text_fail() {
     let flipped = list
         .replacen("\tacademic-research\n", "\tauthor\n", 1)
         .replacen(
-            "Breast cancer\tfemale\tPPM000004\tEUR\tOR 1.61\tauthor",
-            "Breast cancer\tfemale\tPPM000004\tEUR\tOR 1.61\tacademic-research",
+            "Breast cancer\tfemale\tPPM000004;PPM022285;PPM038143;PPM038142\tEUR;AFR;AMR;EAS\tOR 1.61;OR 1.31;OR 1.5;OR 1.46\tauthor",
+            "Breast cancer\tfemale\tPPM000004;PPM022285;PPM038143;PPM038142\tEUR;AFR;AMR;EAS\tOR 1.61;OR 1.31;OR 1.5;OR 1.46\tacademic-research",
             1,
         );
     assert_eq!(
