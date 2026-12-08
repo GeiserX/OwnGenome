@@ -232,4 +232,17 @@ echo ""
 echo "Next steps:"
 echo "  - Variant calling: PLATFORM=${PLATFORM} ./scripts/03e-clair3.sh ${SAMPLE} [male|female]"
 echo "  - SV calling:      ALIGN_DIR=aligned_longread ./scripts/04c-sniffles2.sh ${SAMPLE}"
-echo "  - Or DeepVariant: ALIGN_DIR=aligned_longread MODEL_TYPE=$([ "$PLATFORM" = "ont" ] && echo "ONT_R104" || echo "PACBIO") ./scripts/03-deepvariant.sh ${SAMPLE} [male|female]"
+# DeepVariant's only ONT model is trained on R10.4 reads and it has none for
+# R9 chemistry, so suggest it only when the basecaller allows it.
+if [ "$PLATFORM" != ont ]; then
+  echo "  - Or DeepVariant: ALIGN_DIR=aligned_longread MODEL_TYPE=PACBIO ./scripts/03-deepvariant.sh ${SAMPLE} [male|female]"
+else
+  case "$BASECALLER" in
+    *r9.[0-9]*|*r9[0-9][0-9]*)
+      echo "  - Not DeepVariant: it has no model for R9 reads (${BASECALLER}). Step 03e needs CLAIR3_MODEL set to a Clair3 R9.4.1 model; the pinned image holds none." ;;
+    *r10.4*)
+      echo "  - Or DeepVariant: ALIGN_DIR=aligned_longread MODEL_TYPE=ONT_R104 ./scripts/03-deepvariant.sh ${SAMPLE} [male|female]" ;;
+    *)
+      echo "  - Or DeepVariant, for R10.4 reads only (it has no model for R9.4.1): ALIGN_DIR=aligned_longread MODEL_TYPE=ONT_R104 ./scripts/03-deepvariant.sh ${SAMPLE} [male|female]" ;;
+  esac
+fi

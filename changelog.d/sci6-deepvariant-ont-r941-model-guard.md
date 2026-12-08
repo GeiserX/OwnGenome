@@ -1,0 +1,1 @@
+- Step 03 with `MODEL_TYPE=ONT_R104` now reads the basecaller model in the BAM's read group and stops when it names an R9.4.1 (or other R9) model, since DeepVariant has no model for that chemistry and would write less accurate calls with no warning; a BAM that names no basecaller gets a warning. Step 02b offers the DeepVariant next step only for R10.4 reads.

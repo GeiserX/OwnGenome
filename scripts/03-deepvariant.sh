@@ -19,7 +19,10 @@
 #   ALIGN_DIR    directory of the BAM inside the sample directory (default aligned)
 #   VCF_OUT_DIR  output directory inside the sample directory (default vcf).
 #     Use another name for a second BAM, or its VCF replaces the primary one.
-#   MODEL_TYPE   WGS (default), WES, PACBIO or ONT_R104
+#   MODEL_TYPE   WGS (default), WES, PACBIO or ONT_R104. ONT_R104 is trained
+#     on R10.4 reads: a BAM whose @RG DS names an R9 basecaller model
+#     (basecall_model=dna_r9.4.1_...) stops with exit 1, because DeepVariant
+#     has no model for that chemistry; a BAM that names none gets a warning.
 #   THREADS      CPUs and DeepVariant shards (default 8)
 #   DV_MEM       container memory (default 32g)
 set -euo pipefail
@@ -90,6 +93,26 @@ if [ -s "$REF_DICT" ]; then dict_c=$(cpath "$REF_DICT"); fi
 run_in --cpus 1 --memory 2g -v "${PGP_ROOT}/scripts/lib/input-validation.sh:/pgp-input-validation.sh:ro" \
   "$SAMTOOLS_IMAGE" bash /pgp-input-validation.sh alignment "$(cpath "$BAM")" \
   "$REF_FASTA_C" "${REF_FASTA_C}.fai" "$dict_c"
+
+# DeepVariant's ONT model is trained on R10.4 reads, and DeepVariant has no
+# model for older nanopore chemistry (R9.4.1): it would still write a VCF,
+# with worse indel calls and nothing in it to say so. So read the basecaller
+# model the read group records (step 02b writes it) and stop on an R9 one.
+if [ "$MODEL_TYPE" = ONT_R104 ]; then
+  DV_BASECALLER=$(run_in --cpus 1 --memory 1g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$SAMTOOLS_IMAGE" \
+    /pgp-bin/og longread clair3-model --basecaller-only --bam "$(cpath "$BAM")") \
+    || { echo "WARNING: the basecaller model in the BAM header could not be read (see above)." >&2; DV_BASECALLER=""; }
+  case "${DV_BASECALLER}" in
+    '')
+      echo "WARNING: the BAM names no basecaller model (no basecall_model= in an @RG DS field). MODEL_TYPE=ONT_R104 is trained on R10.4 reads; on older chemistry such as R9.4.1 its calls, indels above all, are less accurate and nothing in the VCF says so. Go on only if the reads are R10.4.1." >&2 ;;
+    *r9.[0-9]*|*r9[0-9][0-9]*)
+      echo "ERROR: the BAM's reads were basecalled with ${DV_BASECALLER}, an R9 nanopore model. DeepVariant has no model for R9 reads: ONT_R104 is trained on R10.4 reads, and on R9.4.1 reads it writes a VCF whose calls, indels above all, are less accurate, with nothing in it to say so. DeepVariant's authors point R9.4.1 data to PEPPER-Margin-DeepVariant. Clair3 (step 03e) has R9.4.1 models, but the pinned image holds none: set CLAIR3_MODEL to one (docs/long-read-guide.md). DeepVariant did not run." >&2
+      exit 1 ;;
+    *r10.4*) echo "Basecaller model: ${DV_BASECALLER}" ;;
+    *)
+      echo "WARNING: the BAM's basecaller model ${DV_BASECALLER} is not an R10.4 one. MODEL_TYPE=ONT_R104 is trained on R10.4 reads; on other chemistry its calls are less accurate and nothing in the VCF says so." >&2 ;;
+  esac
+fi
 
 mkdir -p "$OUTPUT_DIR"
 cleanup() { rm -rf "$TMP_DIR" "${PART}".*; }
