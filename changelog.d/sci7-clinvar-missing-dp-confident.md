@@ -1,0 +1,1 @@
+- A ClinVar hit whose call has a genotype quality but no read depth (`FORMAT/DP` missing) now says "depth not reported by the caller: not checked against the depth floor" in the text and HTML reports and on the live page. Such a hit still counts as confident, as before: the call floor reads only the GQ it has.

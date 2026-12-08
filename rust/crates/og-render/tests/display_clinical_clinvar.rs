@@ -325,3 +325,73 @@ fn saved_callability_cutoff_accepts_supported_precision_and_rejects_extra_digits
         );
     }
 }
+
+/// A ClinVar section with two P/LP hits at GQ 60: the first with `dp` as
+/// given (a JSON value, or `None` for no key) and `first` as its call
+/// fields, the second confident at DP 35.
+fn depth_clinvar(dp: Option<&str>, first: &str) -> String {
+    let dp = dp.map_or(String::new(), |v| format!(r#""dp": {v}, "#));
+    format!(
+        r#""clinvar": {{"title": "ClinVar screen", "state": "ok", "data": {{
+            "count": 2, "low_confidence": 0, "by_stars": {{"4": 0, "3": 0, "2": 2, "1": 0, "0": 0}},
+            "hits": [
+             {{"chrom": "chr2", "pos": 47403191, "ref": "C", "alt": "T", "genotype": "het",
+              "gene": "DEMOA", "significance": "Pathogenic",
+              "review_status": "criteria provided, multiple submitters, no conflicts", "stars": 2,
+              "combined_allele": ".", {dp}"gq": 60, {first}}},
+             {{"chrom": "chr3", "pos": 1000, "ref": "G", "alt": "A", "genotype": "het",
+              "gene": "DEMOB", "significance": "Pathogenic",
+              "review_status": "criteria provided, multiple submitters, no conflicts", "stars": 2,
+              "combined_allele": ".", "dp": 35, "gq": 60, "low_confidence": false}}]}}}}"#
+    )
+}
+
+const CONFIDENT: &str = r#""low_confidence": false"#;
+
+const DEPTH_MARK: &str = "depth not reported by the caller: not checked against the depth floor";
+
+#[test]
+fn a_hit_without_depth_says_its_depth_was_not_checked_and_still_counts() {
+    let [text, html] = reports(&depth_clinvar(Some("null"), CONFIDENT));
+    let lines: Vec<&str> = text.lines().collect();
+    let at = lines
+        .iter()
+        .position(|l| l.contains("DEMOA"))
+        .expect("the DEMOA hit");
+    assert!(
+        lines[at + 1..]
+            .iter()
+            .take_while(|l| l.starts_with("               "))
+            .any(|l| *l == format!("               call: {DEPTH_MARK}")),
+        "{text}"
+    );
+    assert_eq!(
+        text.matches(DEPTH_MARK).count(),
+        1,
+        "the DP 35 hit has no mark: {text}"
+    );
+    assert!(html.contains(&format!("<td>{DEPTH_MARK}</td>")), "{html}");
+    assert_eq!(html.matches(DEPTH_MARK).count(), 1, "{html}");
+    // The count is unchanged: both hits stay confident.
+    assert!(
+        text.contains("  Pathogenic/Likely Pathogenic hits: 2"),
+        "{text}"
+    );
+    assert!(
+        text.contains("By review status: 4 stars 0, 3 stars 0, 2 stars 2, 1 star 0, 0 stars 0")
+    );
+}
+
+#[test]
+fn no_depth_mark_for_a_summary_without_the_field_or_a_call_held_for_confirmation() {
+    // A summary written before the dp field: no key, no mark.
+    let [text, html] = reports(&depth_clinvar(None, CONFIDENT));
+    assert!(!text.contains(DEPTH_MARK) && !html.contains(DEPTH_MARK));
+    // A call held for confirmation already says why.
+    let held = depth_clinvar(
+        Some("null"),
+        r#""low_confidence": true, "call_evidence": "Genotyping array call. Confirm with clinical testing""#,
+    );
+    let [text, _] = reports(&held);
+    assert!(!text.contains(DEPTH_MARK), "{text}");
+}

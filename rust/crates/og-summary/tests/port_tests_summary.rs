@@ -306,6 +306,26 @@ fn either_clinvar_call_floor_marks_a_hit_as_low_confidence() {
 }
 
 #[test]
+fn a_clinvar_hit_without_depth_stays_confident_with_a_null_dp() {
+    // 0/1:60:. : the floor reads GQ only, so the hit counts as confident;
+    // the reports mark its depth as not checked from the null dp.
+    let d = Sample::new("clinvar-no-depth", "S");
+    d.put(
+        CLINVAR,
+        format!(
+            "{VCF}chr1\t100\t.\tC\tT\t50\tPASS\tGENEINFO=GENEA:11;CLNSIG=Pathogenic;CLNREVSTAT=criteria_provided,_single_submitter\tGT:GQ:DP\t0/1:60:.\n"
+        ),
+    );
+    let summary = d.collect();
+    let cv = data(&summary, "clinvar");
+    let hit = row(cv, "hits", "gene", "GENEA");
+    assert_eq!(at(hit, "dp"), &Value::Null);
+    expect(hit, "gq", "60");
+    assert_eq!(at(hit, "low_confidence"), &Value::Bool(false));
+    expect(cv, "count", "1");
+}
+
+#[test]
 fn cpsr_preserves_genotype_and_mode_of_inheritance() {
     let d = Sample::new("cpsr-inheritance", "S");
     d.gzip(

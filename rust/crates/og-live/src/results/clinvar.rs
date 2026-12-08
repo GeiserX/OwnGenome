@@ -40,7 +40,7 @@ fn stars(h: &Value, empty: &str) -> Read<String> {
 
 fn call(h: &D<'_>) -> Read<String> {
     let mut parts = Vec::new();
-    let call = clinvar::call_text(h)?;
+    let call = clinvar::hit_call_text(h)?;
     if !call.is_empty() {
         parts.push(call);
     }

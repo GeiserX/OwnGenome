@@ -311,6 +311,28 @@ pub fn call_text(h: &D<'_>) -> Result<String, Malformed> {
     ))
 }
 
+/// The mark of a sequencing call with a GQ and no DP: the call floor read
+/// only its GQ, so the hit can count as confident without a depth check.
+pub const DEPTH_NOT_REPORTED: &str =
+    "depth not reported by the caller: not checked against the depth floor";
+
+/// The call mark of a ClinVar hit: [`call_text`], then [`DEPTH_NOT_REPORTED`]
+/// for a call the summary gives a GQ and a `dp` of null (a summary written
+/// before the field has no `dp` key and gets no mark).
+pub fn hit_call_text(h: &D<'_>) -> Result<String, Malformed> {
+    let call = call_text(h)?;
+    let no_dp = h.get("dp")?.is_some_and(|v| v.is_none());
+    let gq = h.get("gq")?.is_some_and(|v| !v.is_none());
+    if h.flag("call_evidence")? || !no_dp || !gq {
+        return Ok(call);
+    }
+    Ok(if call.is_empty() {
+        DEPTH_NOT_REPORTED.to_owned()
+    } else {
+        format!("{call}; {DEPTH_NOT_REPORTED}")
+    })
+}
+
 pub const CONFIRMATION_COUNT_LABEL: &str =
     "Calls needing confirmation, omitted from the confident count";
 
@@ -612,7 +634,7 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
             if !af.is_empty() {
                 w.push(format!("               frequency: {af}"));
             }
-            let call = call_text(h)?;
+            let call = hit_call_text(h)?;
             if !call.is_empty() {
                 w.push(format!("               call: {call}"));
             }
@@ -802,7 +824,7 @@ fn hits_card(d: &D<'_>) -> Result<Card, Malformed> {
             row.push(Cell::Text(af_text(h)?));
         }
         if call {
-            row.push(Cell::Text(call_text(h)?));
+            row.push(Cell::Text(hit_call_text(h)?));
         }
         if reads {
             row.push(Cell::Text(cdna::cdna_text(h)?));
