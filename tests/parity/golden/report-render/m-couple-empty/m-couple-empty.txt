@@ -220,7 +220,7 @@
 ---
   Genes called: 3/6
   CYP2D6 diplotype: *1/*2
-  PharmCAT vs pypgx conflicts: 1
+  PharmCAT vs pypgx conflicts: 1 (CYP2C19)
   Scope differences (only one tool called): 2
   Not assessable on this reference: CYP2E1 (see docs/32-pypgx.md)
   Low-confidence: UGT1A1 Indeterminate rests on chr2:1:A:G: check the reads

@@ -182,6 +182,6 @@ check "CPIC_LOOKUP published the comparison" test -s "${R}/pypgx/${SAMPLE}_pharm
 COMP=$(jq -r '.sections.pypgx.data.comparison.conflicts // empty' "$JSON" 2>/dev/null)
 check "the summary's pypgx section has the comparison (conflicts: ${COMP:-none})" test -n "$COMP"
 check "the Pharmacogenomics card shows the comparison" \
-  has "PharmCAT vs pypgx conflicts</span><span class=\"value\">${COMP:-none}<" "$(cat "$HTML" 2>/dev/null)"
+  has "PharmCAT vs pypgx conflicts</span><span class=\"value\">${COMP:-none}( \\([^<]*\\))?<" "$(cat "$HTML" 2>/dev/null)"
 
 finish
