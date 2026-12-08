@@ -208,6 +208,7 @@ pub fn report_filter(live: &Live, run: &str, html: String) -> String {
         &format!("href=\"{here}#"),
     )
     .replace(og_render::notes::VIEWER_NOTE, LIVE_NOTE)
+    .replace(og_render::html::VIEWER_OFFLINE, "")
 }
 
 /// The note the served report carries for the site's viewer.

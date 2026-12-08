@@ -167,12 +167,14 @@ Not measured; `run-all.sh` runs it after the pipeline, outside Nextflow's trace.
 # macOS
 open ${GENOME_DIR}/${SAMPLE}/${SAMPLE}_report.html
 
-# Linux
+# Linux with a desktop
 xdg-open ${GENOME_DIR}/${SAMPLE}/${SAMPLE}_report.html
 
 # Windows (WSL)
-start ${GENOME_DIR}/${SAMPLE}/${SAMPLE}_report.html
+explorer.exe "$(wslpath -w ${GENOME_DIR}/${SAMPLE}/${SAMPLE}_report.html)"
 ```
+
+A server with no desktop has no browser to open, and `xdg-open` is often missing there (`command not found`). Copy the report to your own computer and open it there, for example `scp server:${GENOME_DIR}/${SAMPLE}/${SAMPLE}_report.html .`. The report is one file. Or reach it through the [live site](live-site.md).
 
 ## Notes
 

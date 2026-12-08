@@ -2,10 +2,13 @@
 //! report ends each row with a Viewer cell that opens the row's position,
 //! with the viewer note under the table. Moved from check 5 of
 //! tests/test_viewer.py, which went with the Python report and live server.
+//! Each card also says the links work only on the computer that holds the
+//! run, while the viewer runs: on main a link from a copied report just
+//! failed with a connection error.
 //! A control strips the links from the same page: the check must then name
 //! every table, so it can fail.
 
-use og_render::html::{self, VIEWER_URL};
+use og_render::html::{self, VIEWER_OFFLINE, VIEWER_URL};
 use og_render::model::{Cell, Summary};
 use og_render::notes::VIEWER_NOTE;
 use og_render::sections::clinvar::viewer_of;
@@ -218,14 +221,15 @@ fn tables_without_links(html: &str) -> Vec<String> {
                 "{name}: a row whose last cell is not a viewer link to {at}"
             ));
         }
-        if !after
-            .split("<div class=\"card")
-            .next()
-            .unwrap_or("")
-            .contains(VIEWER_NOTE.trim())
-        {
+        let card = after.split("<div class=\"card").next().unwrap_or("");
+        if !card.contains(VIEWER_NOTE.trim()) {
             bad.push(format!(
                 "{name}: no viewer note in the card under the table"
+            ));
+        }
+        if !card.contains(VIEWER_OFFLINE.trim()) {
+            bad.push(format!(
+                "{name}: no word on where the links fail in the card"
             ));
         }
     }
@@ -239,6 +243,13 @@ fn every_findings_table_ends_each_row_with_a_viewer_link() {
     assert!(
         VIEWER_NOTE.contains("scripts/owngenome-view.sh"),
         "{VIEWER_NOTE}"
+    );
+    assert!(
+        VIEWER_OFFLINE.contains(
+            VIEWER_URL
+                .trim_start_matches("http://")
+                .trim_end_matches('/')
+        )
     );
 }
 

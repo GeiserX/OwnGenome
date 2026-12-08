@@ -1,0 +1,3 @@
+- The HTML report says under each Viewer column that the links open the viewer on the computer that holds the run, and only while it runs; from a copied report they cannot connect.
+- The report's "Steps not run" list gives the reason the last run skipped each step (for example `skipped: no BAM`), from `logs/run_status.tsv`.
+- Step 24's "How to open" names commands that work: `xdg-open` only where Linux has a desktop, `explorer.exe` with `wslpath` on WSL, and a copy with `scp` from a server with no desktop.
