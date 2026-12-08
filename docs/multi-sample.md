@@ -165,36 +165,44 @@ source versions.env   # from the repository root
 PARTNER_A="sample_a"
 PARTNER_B="sample_b"
 
-# Gene symbols of each partner's ClinVar hits (step 6 writes them with ClinVar's GENEINFO)
-for SAMPLE in $PARTNER_A $PARTNER_B; do
+# In a subshell that stops at the first error: a missing hits file or a failed
+# query must not leave an empty gene list that reads as "no shared gene".
+(
+set -euo pipefail
+for SAMPLE in "$PARTNER_A" "$PARTNER_B"; do
+  # Each partner's ClinVar hits (step 6 writes them with ClinVar's GENEINFO),
+  # with the call's GT, GQ and DP. --allow-undef-tags prints "." for a tag the
+  # file does not define: step 6 copies CLNDN only when its ClinVar file has
+  # it, so "." in the condition column means the condition is unknown.
   docker run --rm -v "${GENOME_DIR}:/genome" "${BCFTOOLS_IMAGE}" \
-    bcftools query -f '%CHROM\t%POS\t%REF\t%ALT\t%INFO/GENEINFO\t%INFO/CLNSIG\t%INFO/CLNDN\t[%GT]\n' \
-      /genome/${SAMPLE}/clinvar/${SAMPLE}_clinvar_hits.vcf \
-    > /tmp/${SAMPLE}_clinvar_genes.txt
-done
-
-# GENEINFO is SYMBOL:GeneID, several joined by |
-for SAMPLE in $PARTNER_A $PARTNER_B; do
-  cut -f5 /tmp/${SAMPLE}_clinvar_genes.txt | tr '|' '\n' | cut -d: -f1 | grep -v '^\.$' | sort -u \
-    > /tmp/${SAMPLE}_genes.txt
+    bcftools query --allow-undef-tags \
+      -f '%CHROM\t%POS\t%REF\t%ALT\t%INFO/GENEINFO\t%INFO/CLNSIG\t%INFO/CLNDN\t[%GT]\t[%GQ]\t[%DP]\n' \
+      "/genome/${SAMPLE}/clinvar/${SAMPLE}_clinvar_hits.vcf" \
+    > "/tmp/${SAMPLE}_clinvar_genes.txt"
+  # GENEINFO is SYMBOL:GeneID, several joined by |
+  cut -f5 "/tmp/${SAMPLE}_clinvar_genes.txt" | tr '|' '\n' | cut -d: -f1 \
+    | { grep -v '^\.$' || true; } | sort -u > "/tmp/${SAMPLE}_genes.txt"
 done
 
 # Confirm each per-sample gene file is non-empty before reading the intersection
-wc -l /tmp/${PARTNER_A}_genes.txt /tmp/${PARTNER_B}_genes.txt
+wc -l "/tmp/${PARTNER_A}_genes.txt" "/tmp/${PARTNER_B}_genes.txt"
 
 # Find genes where BOTH partners have pathogenic hits
-comm -12 /tmp/${PARTNER_A}_genes.txt /tmp/${PARTNER_B}_genes.txt
+comm -12 "/tmp/${PARTNER_A}_genes.txt" "/tmp/${PARTNER_B}_genes.txt"
+)
 ```
 
-**Before reading the result, check the `wc -l` line.** A gene file with 0 lines means that partner has no hit with a gene name, or the hits file is missing or from an older run. An empty intersection then says nothing about carrier risk. Each file should list the genes of that partner's hits; rerun step 6 if it does not.
+**If the recipe stops with an error, there is no result.** A partner's hits file is missing or unreadable, or the query failed. Rerun step 6 for that partner first.
+
+**Before reading the result, check the `wc -l` line.** A gene file with 0 lines means that partner has no hit with a gene name, or the hits file is from an older run. An empty intersection then says nothing about carrier risk. Each file should list the genes of that partner's hits; rerun step 6 if it does not.
 
 **If both gene files have lines and the intersection is empty:** No shared recessive carrier risk was found among the small variants in ClinVar. This is the most common result. It does not cover copy-number carriers such as SMA (see below).
 
 **If genes appear in both lists:** Check each of these. The chances in point 4 apply only when points 1 to 3 hold for every variant they count, in both partners:
 1. Both partners' variants are in the **same gene** (not just nearby genes)
-2. Every variant counted, in each partner, is classified as **Pathogenic** or **Likely pathogenic** (not VUS) for the **same autosomal recessive condition** (ClinVar's condition, the `CLNDN` column). One gene can cause different conditions, some of them dominant; a shared gene name alone does not make a shared risk
+2. Every variant counted, in each partner, is classified as **Pathogenic** or **Likely pathogenic** (not VUS) for the **same autosomal recessive condition** (ClinVar's condition, the `CLNDN` column). One gene can cause different conditions, some of them dominant; a shared gene name alone does not make a shared risk. `CLNSIG` is the variant's classification over all its conditions. When `CLNDN` lists more than one condition (joined by `|`), it does not say which classification goes with which condition: open the variant's ClinVar page and check that the classification for this condition (its RCV record) is Pathogenic or Likely pathogenic. A `.` in `CLNDN` means the condition is unknown: check the ClinVar page before going on
 3. That condition follows **autosomal recessive** inheritance (check OMIM or ClinVar)
-4. Each partner's genotype, from the genotype (`GT`, a FORMAT field shown in the last column). Both heterozygous (carriers; for example `0/1`, or `0|1` when phased, or `0/2` for the second ALT allele of a record): a 1 in 4 chance per pregnancy that a child inherits two pathogenic copies. A partner with two pathogenic copies, homozygous (for example `1/1`) or two different variants in the gene on different copies (in trans, which needs phasing or the partner's parents to confirm), passes one on to every child: 1 in 2 with a carrier partner, every child with another such partner. That partner may also be affected. Do not set such a pair aside: it is the higher risk. Whether a child with two copies is affected, and how, depends on the condition's penetrance. See a genetic counsellor.
+4. Each partner's genotype, **confirmed**. The `GT` column (after the condition) is the raw call. Step 6 keeps low-confidence calls among the hits: a genotype quality (`GQ`, the next column) below 30 or a depth (`DP`, the last column) below 10 by default (see [step 6](06-clinvar-screen.md)). Such a `1/1` can be a heterozygous call, or no variant at all. The chances below apply only to genotypes confirmed for both partners, by a clinical test, not to the raw `GT`. Both heterozygous (carriers; for example `0/1`, or `0|1` when phased, or `0/2` for the second ALT allele of a record): a 1 in 4 chance per pregnancy that a child inherits two pathogenic copies. A partner with two pathogenic copies, homozygous (for example `1/1`) or two different variants in the gene on different copies (in trans, which needs phasing or the partner's parents to confirm), passes one on to every child: 1 in 2 with a carrier partner, every child with another such partner. That partner may also be affected. Do not set such a pair aside: it is the higher risk. Whether a child with two copies is affected, and how, depends on the condition's penetrance. See a genetic counsellor.
 
 ### Common Carrier Genes (Not Usually a Concern)
 
