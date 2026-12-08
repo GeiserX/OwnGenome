@@ -262,3 +262,81 @@ fn primary_needs_gvcf_input() {
         "--primary with --input-kind vcf is a usage error: {err}"
     );
 }
+
+#[test]
+fn a_vcf_deletion_spanning_a_position_blocks_the_reference_fill() {
+    // The VCF's deletion starts one base before TPMT *2 and removes it;
+    // the gVCF has a reference block over *2.
+    let (records, stream) = gvcf("0/1", "0/1");
+    let deletion =
+        primary("0|1", "1|0", true) + "chr6\t18143723\t.\tAC\tA\t40\tPASS\t.\tGT:GQ:PS\t0/1:40:.\n";
+    let (rc, out, err) = run(&records, &stream, Some(&deletion), &[]);
+    assert_eq!(rc, 0, "{err}");
+    assert_eq!(
+        sample_at(&out, 18_143_724),
+        None,
+        "a VCF deletion over *2 against a gVCF reference block: left out: {out}"
+    );
+    assert!(
+        err.contains("TPMT chr6:18143724"),
+        "stderr names the spanned position: {err}"
+    );
+    // A one-base change before *2 does not reach it.
+    let snv =
+        primary("0|1", "1|0", true) + "chr6\t18143723\t.\tA\tG\t40\tPASS\t.\tGT:GQ:PS\t0/1:40:.\n";
+    let (rc, out, err) = run(&records, &stream, Some(&snv), &[]);
+    assert_eq!(rc, 0, "{err}");
+    assert!(
+        sample_at(&out, 18_143_724).is_some_and(|(_, s)| s.starts_with("0/0")),
+        "*2 stays reference beside a one-base change: {out}"
+    );
+    assert!(!err.contains("TPMT chr6:18143724"), "{err}");
+}
+
+#[test]
+fn a_gvcf_phase_set_never_joins_the_vcf_phase_set() {
+    // The gVCF phased *3B by itself, with the same PS number the VCF uses
+    // for *3C. The two phasings are independent: the same number does not
+    // put the two calls on one copy, so the gVCF's own phase is dropped.
+    let head = HEADER.split("#CHROM").next().unwrap();
+    let records = format!(
+        "{head}{PS_LINE}#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n\
+         chr6\t18130687\t.\tT\tC,<*>\t40\tPASS\t.\tGT:GQ:PS\t0/1:40:.\n\
+         chr6\t18138997\t.\tC\tT,<*>\t40\tPASS\t.\tGT:GQ:PS\t1|0:40:18130000\n\
+         chr6\t18143700\t.\tA\t<*>\t0\t.\tEND=18143750\tGT:GQ\t0/0:50\n"
+    );
+    let stream = format!(
+        "{head}{PS_LINE}#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n\
+         chr6\t18130687\t.\tT\tC\t40\tPASS\t.\tGT:GQ:PS\t0/1:40:.\n\
+         chr6\t18138997\t.\tC\tT\t40\tPASS\t.\tGT:GQ:PS\t1|0:40:18130000\n\
+         chr6\t18143724\t.\tC\t.\t0\t.\t.\tGT:GQ\t0/0:50\n"
+    );
+    // The VCF phases *3C only.
+    let vcf = format!(
+        "{head}{PS_LINE}#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n\
+         chr6\t18130687\t.\tT\tC\t40\tPASS\t.\tGT:GQ:PS\t0|1:40:18130000\n"
+    );
+    let (rc, out, err) = run(&records, &stream, Some(&vcf), &[]);
+    assert_eq!(rc, 0, "{err}");
+    assert_eq!(
+        sample_at(&out, 18_130_687),
+        pair("GT:GQ:PS", "0|1:40:18130000"),
+        "*3C takes the VCF's phase: {out}"
+    );
+    assert_eq!(
+        sample_at(&out, 18_138_997),
+        pair("GT:GQ:PS", "1/0:40:."),
+        "*3B keeps its call, unphased, with no phase set: {out}"
+    );
+    assert!(
+        err.contains("1 gVCF calls lost their own phase"),
+        "stderr counts the unphased calls: {err}"
+    );
+    // Without --primary the gVCF's own phase stays.
+    let (rc, out, _) = run(&records, &stream, None, &[]);
+    assert_eq!(rc, 0);
+    assert_eq!(
+        sample_at(&out, 18_138_997),
+        pair("GT:GQ:PS", "1|0:40:18130000")
+    );
+}

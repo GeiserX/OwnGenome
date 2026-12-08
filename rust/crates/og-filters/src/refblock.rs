@@ -497,8 +497,18 @@ fn sample(c: &[&str]) -> Option<Vec<(String, String)>> {
     )
 }
 
-fn read_primary(path: &str, targets: &Targets, min_gq: i128) -> Result<Primaries, RefblockError> {
+/// The primary VCF's calls at PharmCAT positions, and the PharmCAT
+/// positions inside a passing alternate call of the VCF that starts before
+/// them or at them (its REF, or its INFO END when that reaches further): a
+/// deletion that starts one base before a position removes it, so a gVCF
+/// reference block there is not the sample's genotype.
+fn read_primary(
+    path: &str,
+    targets: &Targets,
+    min_gq: i128,
+) -> Result<(Primaries, HashSet<(String, i128)>), RefblockError> {
     let mut out = Primaries::new();
+    let mut spans: HashMap<String, Vec<(i128, i128)>> = HashMap::new();
     let mut number = 0;
     for line in lines_of(path)? {
         let line = line.map_err(|e| RefblockError::Io(path.to_owned(), e))?;
@@ -512,9 +522,6 @@ fn read_primary(path: &str, targets: &Targets, min_gq: i128) -> Result<Primaries
         }
         let pos = int_at(path, number, "POS", c[1])?;
         let key = (c[0].to_owned(), pos);
-        if !targets.genes.contains_key(&key) {
-            continue;
-        }
         // Only a call that passes FILTER and the GQ floor is compared.
         if !matches!(call(&c, min_gq, false), Call::Reference | Call::Other) {
             continue;
@@ -524,6 +531,18 @@ fn read_primary(path: &str, targets: &Targets, min_gq: i128) -> Result<Primaries
         let Some((alleles, phased)) = get("GT").and_then(|gt| gt_alleles(c[3], c[4], gt)) else {
             continue;
         };
+        if alleles.iter().any(|a| a != c[3]) {
+            let end = c[7]
+                .split(';')
+                .find_map(|kv| kv.strip_prefix("END="))
+                .and_then(|e| e.parse::<i128>().ok())
+                .unwrap_or(0)
+                .max(pos + crate::chars(c[3]) as i128 - 1);
+            spans.entry(c[0].to_owned()).or_default().push((pos, end));
+        }
+        if !targets.genes.contains_key(&key) {
+            continue;
+        }
         let ps = get("PS")
             .filter(|v| !matches!(*v, "." | ""))
             .map(str::to_owned);
@@ -535,7 +554,42 @@ fn read_primary(path: &str, targets: &Targets, min_gq: i128) -> Result<Primaries
         };
         out.entry(key).and_modify(|e| *e = None).or_insert(Some(p));
     }
-    Ok(out)
+    let spanned = targets
+        .genes
+        .keys()
+        .filter(|(chrom, at)| {
+            spans
+                .get(chrom)
+                .is_some_and(|s| s.iter().any(|&(start, end)| start <= *at && *at <= end))
+        })
+        .cloned()
+        .collect();
+    Ok((out, spanned))
+}
+
+/// A gVCF record with its own phase dropped: GT unphased, PS missing.
+/// `None` when the record has no phased GT.
+fn unphase(c: &[&str]) -> Option<String> {
+    let fields = sample(c)?;
+    let gt = fields
+        .iter()
+        .find(|(k, _)| k == "GT")
+        .map(|(_, v)| v.as_str())?;
+    if !gt.contains('|') {
+        return None;
+    }
+    let values: Vec<String> = fields
+        .iter()
+        .map(|(k, v)| match k.as_str() {
+            "GT" => v.replace('|', "/"),
+            "PS" => ".".to_owned(),
+            _ => v.clone(),
+        })
+        .collect();
+    let mut cols: Vec<String> = c[..9].iter().map(|x| (*x).to_owned()).collect();
+    cols.push(values.join(":"));
+    cols.extend(c[10..].iter().map(|x| (*x).to_owned()));
+    Some(cols.join("\t") + "\n")
 }
 
 /// What the primary VCF makes of one record of the stream.
@@ -650,6 +704,9 @@ pub struct Outcome {
     pub phased: usize,
     /// Positions where the primary VCF and the gVCF disagree, left out.
     pub conflicts: Vec<String>,
+    /// gVCF calls whose own phase was dropped: the primary VCF is the only
+    /// source of phase once it phases a call (`--primary`).
+    pub unphased: usize,
 }
 
 /// Fills the expanded VCF from `input` into `out`.
@@ -674,10 +731,19 @@ fn filter(
 ) -> Result<(usize, Outcome), RefblockError> {
     let targets = read_positions(positions)?;
     let (order, ok, held) = scan_calls(calls, &targets, min_gq, from_gvcf)?;
-    let primaries = match primary {
-        Some(path) => Some(read_primary(path, &targets, min_gq)?),
-        None => None,
+    let (primaries, spanned) = match primary {
+        Some(path) => {
+            let (p, s) = read_primary(path, &targets, min_gq)?;
+            (Some(p), s)
+        }
+        None => (None, HashSet::new()),
     };
+    // Phase sets of two independently phased files share one number space:
+    // the same PS in both does not put two calls on one copy. Once the VCF
+    // phases a call, it is the only source of phase.
+    let primary_phase = primaries
+        .as_ref()
+        .is_some_and(|m| m.values().flatten().any(|p| p.phased));
     let primary_at = |chrom: &str, pos: i128| {
         primaries
             .as_ref()
@@ -701,8 +767,11 @@ fn filter(
     for (ci, (chrom, ts)) in targets.chroms.iter().enumerate() {
         for (j, t) in ts.iter().enumerate() {
             if let Some((gt, gq)) = ok.get(&(ci, j)) {
-                // The VCF calls a variant where the gVCF shows reference.
-                if primary_at(chrom, t.start).is_some_and(Primary::variant) {
+                // The VCF calls a variant where the gVCF shows reference,
+                // or a VCF variant that starts before reaches this position.
+                if primary_at(chrom, t.start).is_some_and(Primary::variant)
+                    || spanned.contains(&(chrom.clone(), t.start))
+                {
                     conflicts.push(label_at(chrom, t.start));
                     continue;
                 }
@@ -847,6 +916,16 @@ fn filter(
             continue;
         }
         if c.len() >= 10 {
+            let reference = call == Call::Reference;
+            let at = (c[0].to_owned(), key.1);
+            if reference && spanned.contains(&at) {
+                let label = label_at(c[0], key.1);
+                if !outcome.conflicts.contains(&label) {
+                    outcome.conflicts.push(label);
+                }
+                kept_key = Some(key);
+                continue;
+            }
             match overlay(&c, primary_at(c[0], key.1)) {
                 Overlay::Keep => {}
                 Overlay::Phase(phased) => {
@@ -866,6 +945,16 @@ fn filter(
                     continue;
                 }
             }
+        }
+        if primary_phase
+            && c.len() >= 10
+            && let Some(unphased) = unphase(&c)
+        {
+            outcome.unphased += 1;
+            out.write_all(unphased.as_bytes()).map_err(w)?;
+            open_line = false;
+            kept_key = Some(key);
+            continue;
         }
         out.write_all(line.as_bytes()).map_err(w)?;
         open_line = !line.ends_with('\n');
@@ -964,6 +1053,12 @@ pub fn cli(argv: &[String]) -> u8 {
                     "{PREFIX}: {} gVCF calls took the phase (GT and PS) of the VCF's matching call",
                     o.phased
                 );
+                if o.unphased > 0 {
+                    eprintln!(
+                        "{PREFIX}: {} gVCF calls lost their own phase: the VCF is the only source of phase, and a gVCF phase set is not the VCF's",
+                        o.unphased
+                    );
+                }
             }
             if !o.conflicts.is_empty() {
                 eprintln!(
