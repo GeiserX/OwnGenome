@@ -333,7 +333,8 @@ fn cpsr_compares_both_class_columns_and_joins_its_read_checks() {
         r#"{"Pathogenic":1,"Likely Pathogenic":2,"Benign":1,"VUS":1}"#,
     );
     expect(cpsr, "final_plp_own_benign", "2");
-    expect(cpsr, "low_confidence", "1");
+    // The fixture has no sample VCF, so no P/LP call is checked.
+    expect(cpsr, "low_confidence", "4");
     expect(cpsr, "cdna_flagged", "1");
     for (i, gene, check) in [
         (0, "BRCA2", "clear"),
@@ -375,7 +376,16 @@ fn cpsr_compares_both_class_columns_and_joins_its_read_checks() {
         CLINVAR,
         VCF.replacen("#CHROM", "##PGP_CALL_FLOOR=GQ=0,DP=0\n#CHROM", 1),
     );
-    expect(data(&d.collect(), "cpsr"), "low_confidence", "0");
+    // A floor of 0 passes every depth, but without the sample's call the
+    // genotypes are still not checked: unread, which is not weak.
+    let cpsr = d.collect();
+    let cpsr = data(&cpsr, "cpsr");
+    expect(cpsr, "low_confidence", "4");
+    expect(cpsr, "call_unchecked", "4");
+    let Value::Object(fields) = cpsr else {
+        panic!("cpsr data is not an object")
+    };
+    assert!(!fields.contains_key("weak_calls"), "no weak call: {cpsr:?}");
 
     d.gzip("cpsr/S.cpsr.grch38.classification.tsv.gz", "VAR_ID\tSYMBOL\tCLASSIFICATION\n13_32340300_G_A\tBRCA2\tPathogenic\n5_112800000_T_C\tAPC\tBenign\n");
     let summary = d.collect();
@@ -2410,9 +2420,16 @@ fn cpsr_carries_step06_low_genotype_quality_of_the_same_allele() {
     let summary = d.collect();
     let cpsr = data(&summary, "cpsr");
     expect(cpsr, "plp.0.low_confidence", "true");
-    expect(cpsr, "plp.0.call_check", r#"["GQ 5 < 30"]"#);
+    // Step 06's GQ for the allele; the run has no sample VCF, so the
+    // genotype itself is not checked either.
+    expect(
+        cpsr,
+        "plp.0.call_check",
+        r#"["GQ 5 < 30", "no sample VCF: call not checked"]"#,
+    );
     expect(cpsr, "low_confidence", "1");
     expect(cpsr, "weak_calls", "1");
+    expect(cpsr, "call_unchecked", "1");
 }
 
 #[test]
@@ -2427,6 +2444,9 @@ fn cpsr_reads_the_sample_call_for_gq_allele_balance_and_filters() {
             "2_47800000_A_G\tMSH2\tLikely_Pathogenic\theterozygous\t40\n",
             "3_37000000_C_CA\tMLH1\tPathogenic\theterozygous\t40\n",
             "5_112800000_T_C\tAPC\tPathogenic\theterozygous\t40\n",
+            "4_1000000_A_C\tCHEK2\tPathogenic\theterozygous\t40\n",
+            "6_2000000_G_T\tPALB2\tPathogenic\theterozygous\t40\n",
+            ".\tTP53\tPathogenic\theterozygous\t40\n",
         ),
     );
     d.gzip(
@@ -2441,6 +2461,8 @@ fn cpsr_reads_the_sample_call_for_gq_allele_balance_and_filters() {
             concat!(
                 "chr2\t47800000\t.\tA\tG\t50\tPASS\t.\tGT:GQ:DP:AD:FT\t0/1:50:40:20,20:LowQual\n",
                 "chr3\t37000000\t.\tCA\tC,CAA\t50\tPASS\t.\tGT:GQ:DP:AD\t1/2:50:40:0,20,20\n",
+                "chr4\t1000000\t.\tA\tG,C\t50\tPASS\t.\tGT:GQ:DP:AD\t0/2:50:40:20,19,1\n",
+                "chr6\t2000000\t.\tG\tT\t50\tPASS\t.\tGQ:DP:AD\t50:40:20,20\n",
                 "chr13\t32340300\t.\tG\tA\t50\tRefCall\t.\tGT:GQ:DP:AD\t0/0:50:40:38,2\n",
                 "chr17\t43045700\t.\tC\tT\t50\tPASS\t.\tGT:GQ:DP:AD\t0/1:50:40:36,4\n",
             ),
@@ -2450,7 +2472,7 @@ fn cpsr_reads_the_sample_call_for_gq_allele_balance_and_filters() {
     let cpsr = data(&summary, "cpsr");
     let plp = array(cpsr, "plp");
     let call = |gene: &str| row(cpsr, "plp", "gene", gene);
-    assert_eq!(plp.len(), 5);
+    assert_eq!(plp.len(), 8);
     expect(
         call("BRCA1"),
         "call_check",
@@ -2470,7 +2492,25 @@ fn cpsr_reads_the_sample_call_for_gq_allele_balance_and_filters() {
     );
     // The second ALT of a multi-allelic record, trimmed as CPSR splits it.
     expect(call("MLH1"), "low_confidence", "false");
-    expect(cpsr, "low_confidence", "4");
+    // CPSR's allele is the second ALT, with 1 of 40 reads: the first ALT's
+    // 19 reads do not count for it.
+    expect(
+        call("CHEK2"),
+        "call_check",
+        r#"["alt reads 0.03 of the depth on a heterozygote"]"#,
+    );
+    // Depth alone does not show the genotype.
+    expect(
+        call("PALB2"),
+        "call_check",
+        r#"["no usable GT: call not checked"]"#,
+    );
+    expect(
+        call("TP53"),
+        "call_check",
+        r#"["allele not resolved: call not checked"]"#,
+    );
+    expect(cpsr, "low_confidence", "7");
 }
 
 #[test]
@@ -2488,6 +2528,13 @@ fn cpsr_missing_depth_is_not_checked_rather_than_passing() {
     let cpsr = data(&summary, "cpsr");
     expect(row(cpsr, "plp", "gene", "BRCA1"), "low_confidence", "true");
     expect(row(cpsr, "plp", "gene", "BRCA1"), "depth_checked", "false");
-    expect(row(cpsr, "plp", "gene", "BRCA2"), "low_confidence", "false");
+    // A measured depth without the sample's call does not show the
+    // genotype: the row is held, not passed.
+    expect(row(cpsr, "plp", "gene", "BRCA2"), "low_confidence", "true");
+    expect(
+        row(cpsr, "plp", "gene", "BRCA2"),
+        "call_check",
+        r#"["no sample VCF: call not checked"]"#,
+    );
     expect(cpsr, "depth_unchecked", "1");
 }

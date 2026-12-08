@@ -647,6 +647,10 @@ pub(crate) struct Finding {
     dominant_condition: bool,
     /// A CPSR source remains behind the Act gate at any reporting level.
     close_with_act: bool,
+    /// The sample's own genotype of this allele failed a check (GQ, allele
+    /// balance, FILTER or FT, or no usable GT): the allele is held for
+    /// review whichever source presents it.
+    call_failed: bool,
     /// The ids its sources gave it before it took the id of its variant or
     /// event: a link to one of them opens this finding.
     aliases: Vec<String>,
@@ -678,6 +682,7 @@ impl Finding {
             carrier_context: None,
             dominant_condition: false,
             close_with_act: false,
+            call_failed: false,
             aliases: Vec::new(),
         }
     }
@@ -1255,6 +1260,21 @@ fn resolve_group(
     } else {
         showing
     };
+    // One source found the sample's genotype of this allele failing a
+    // check: nothing outranks Review, and when another source would show
+    // the allele above Review, the failing source presents it instead.
+    let call_failed = members.iter().any(|f| f.call_failed);
+    let above_review = pool.iter().any(|&i| members[i].level < Level::Review);
+    let failed: Vec<usize> = pool
+        .iter()
+        .copied()
+        .filter(|&i| members[i].call_failed)
+        .collect();
+    let pool = if failed.is_empty() || !above_review {
+        pool
+    } else {
+        failed
+    };
     let level = pool.iter().map(|&i| members[i].level).min()?;
     let pick = pool
         .into_iter()
@@ -1274,6 +1294,9 @@ fn resolve_group(
         }
     }
     let mut shown = members.remove(pick);
+    if call_failed && shown.level < Level::Review {
+        shown.level = Level::Review;
+    }
     for other in members {
         covered.insert(other.card);
         if other.level < shown.level && !shows(&other) {

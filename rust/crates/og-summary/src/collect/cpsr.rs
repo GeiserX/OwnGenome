@@ -13,6 +13,10 @@ use pycompat::csv::DictRow;
 use pycompat::json::Value;
 use std::collections::HashMap;
 
+/// The end of a reason for a P/LP row whose genotype no one read (no
+/// sample VCF, an allele not resolved, no usable GT): not a weak call.
+pub const UNCHECKED_CALL: &str = ": call not checked";
+
 const PLP: [&str; 2] = ["pathogenic", "likely pathogenic"];
 const CLASS_COLUMNS: [&str; 3] = [
     "CLASSIFICATION",
@@ -184,13 +188,21 @@ impl Cpsr {
             m.insert("own_class_column".into(), opt_s(c.own.as_deref()));
             m.insert("low_confidence".into(), Value::Int(low as i128));
             m.insert("call_floor_dp".into(), Value::Int(c.floor_dp));
-            let weak = c
-                .plp
-                .iter()
-                .filter(|x| field(x, "call_check").is_some())
-                .count();
+            // A reason ending in UNCHECKED_CALL is a genotype no one read,
+            // not a weak one: the two are counted apart.
+            let reasons = |x: &Value, unread: bool| match field(x, "call_check") {
+                Some(Value::Array(why)) => why.iter().any(|w| {
+                    matches!(w, Value::Str(t) if t.ends_with(UNCHECKED_CALL) == unread)
+                }),
+                _ => false,
+            };
+            let weak = c.plp.iter().filter(|x| reasons(x, false)).count();
             if weak > 0 {
                 m.insert("weak_calls".into(), Value::Int(weak as i128));
+            }
+            let not_read = c.plp.iter().filter(|x| reasons(x, true)).count();
+            if not_read > 0 {
+                m.insert("call_unchecked".into(), Value::Int(not_read as i128));
             }
             let unchecked = c
                 .plp
@@ -199,6 +211,15 @@ impl Cpsr {
                 .count();
             if unchecked > 0 {
                 m.insert("depth_unchecked".into(), Value::Int(unchecked as i128));
+            }
+            // Counted apart from the other reasons, as the report counts it.
+            let below = c
+                .plp
+                .iter()
+                .filter(|x| matches!(field(x, "dp"), Some(Value::Int(d)) if d < c.floor_dp))
+                .count();
+            if below > 0 {
+                m.insert("below_depth_floor".into(), Value::Int(below as i128));
             }
             if c.cdna {
                 let flagged = c
@@ -373,7 +394,8 @@ fn sample_calls(
                 r.get(8).copied().unwrap_or(""),
                 r.get(9).copied().unwrap_or(""),
             );
-            let (_, mut why, gq, dp, _) = super::acmg::call_check(fmt, sample, floor);
+            let (_, mut why, gq, dp, _) =
+                super::acmg::call_check_allele(fmt, sample, floor, Some(k as u32 + 1));
             let filter = r.get(6).copied().unwrap_or(".");
             if !matches!(filter, "PASS" | "." | "") {
                 why.push(format!("FILTER {filter}"));
@@ -385,11 +407,15 @@ fn sample_calls(
             {
                 why.push(format!("FT {ft}"));
             }
-            if let Some(gt) = values.get("GT")
-                && let Some(parsed) = og_vcf::Gt::parse(str::as_bytes(gt))
-                && !parsed.alleles.contains(&Some(k as u32 + 1))
+            match values
+                .get("GT")
+                .and_then(|gt| Some((gt, og_vcf::Gt::parse(str::as_bytes(gt))?)))
             {
-                why.push(format!("genotype {gt} does not carry this allele"));
+                Some((gt, parsed)) if !parsed.alleles.contains(&Some(k as u32 + 1)) => {
+                    why.push(format!("genotype {gt} does not carry this allele"));
+                }
+                Some(_) => {}
+                None => why.push(format!("no usable GT{UNCHECKED_CALL}")),
             }
             out.insert(key, SampleCall { gq, dp, why });
         }
@@ -507,7 +533,15 @@ fn compare(
                 }
                 None => why.push("call not found in the sample VCF".to_owned()),
             },
-            (Some(Err(_)), _) => why.push("sample VCF unreadable: call not checked".to_owned()),
+            (Some(Err(_)), _) => why.push(format!("sample VCF unreadable{UNCHECKED_CALL}")),
+            // Depth alone does not show the genotype: a P/LP row whose call
+            // cannot be read is held for review.
+            (_, None) if is_plp && !array => {
+                why.push(format!("allele not resolved{UNCHECKED_CALL}"))
+            }
+            (None, Some(_)) if is_plp && !array => {
+                why.push(format!("no sample VCF{UNCHECKED_CALL}"))
+            }
             _ => {}
         }
         let depth_checked = dp.is_some() || call_dp.is_some();

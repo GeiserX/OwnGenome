@@ -94,8 +94,9 @@
   ClinVar release in CPSR's bundle: unknown; step 6 used the ClinVar file of unknown
   Final P/LP rows that CPSR's own rules class benign or likely benign: 1
   Rows where ClinVar and CPSR's own class disagree on P/LP: 0
+  P/LP rows whose genotype was not checked (no sample VCF, allele not resolved or no usable GT): 1
   P/LP rows with no measured read depth (depth not checked): 1
-    A .: final Pathogenic, CPSR's own Benign; no read depth measured: confirm the call
+    A .: final Pathogenic, CPSR's own Benign; low-confidence call (allele not resolved: call not checked): check the reads; no read depth measured: confirm the call
   CPSR grades variants in cancer predisposition genes with ACMG rules. A pathogenic or likely pathogenic row is something to take to a clinical geneticist, not a diagnosis. No row does not rule out an inherited cancer risk: large deletions, genes outside its panel and family history are not part of this screen.
 
 ## Variant Prioritization (slivar)

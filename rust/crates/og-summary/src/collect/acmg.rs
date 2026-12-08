@@ -219,10 +219,30 @@ pub fn csq_rank(fmt: &[String], csq: &str) -> (&'static str, Vec<CsqEntry>, &'st
 }
 
 /// The genotype check of one call: weak, the reasons, GQ, DP and AD.
+/// The allele balance sums every ALT's reads; see [`call_check_allele`]
+/// for one ALT of a multi-allelic record.
 pub fn call_check(
     fmt: &str,
     sample: &str,
     floor: &ClinicalFloor,
+) -> (
+    bool,
+    Vec<String>,
+    Option<i128>,
+    Option<i128>,
+    Option<String>,
+) {
+    call_check_allele(fmt, sample, floor, None)
+}
+
+/// [`call_check`] for one ALT (`allele`, 1 for the first): the balance is
+/// that ALT's reads over the depth, a heterozygote is a genotype with one
+/// copy of it (`0/2`, `1/2`), and a homozygote one with two.
+pub fn call_check_allele(
+    fmt: &str,
+    sample: &str,
+    floor: &ClinicalFloor,
+    allele: Option<u32>,
 ) -> (
     bool,
     Vec<String>,
@@ -256,15 +276,30 @@ pub fn call_check(
     {
         let n: Vec<i128> = depths.iter().filter_map(|x| crate::int(x).ok()).collect();
         let tot: i128 = n.iter().sum();
-        if tot != 0 {
-            let ab = n[1..].iter().sum::<i128>() as f64 / tot as f64;
+        // For one ALT: its own reads, and its copies in the genotype.
+        let (alt_reads, het, hom) = match allele {
+            None => (
+                Some(n[1..].iter().sum::<i128>()),
+                (a == 0) != (b == 0),
+                a == b && b != 0,
+            ),
+            Some(k) => (
+                n.get(k as usize).copied(),
+                (a == k) != (b == k),
+                a == k && b == k,
+            ),
+        };
+        if tot != 0
+            && let Some(alt_reads) = alt_reads
+        {
+            let ab = alt_reads as f64 / tot as f64;
             let (lo, hi) = floor.het_ab;
-            if (a == 0) != (b == 0) && !(lo <= ab && ab <= hi) {
+            if het && !(lo <= ab && ab <= hi) {
                 why.push(format!(
                     "alt reads {} of the depth on a heterozygote",
                     pycompat::fmt::fixed(ab, 2)
                 ));
-            } else if a == b && b != 0 && ab < floor.hom_ab {
+            } else if hom && ab < floor.hom_ab {
                 why.push(format!(
                     "alt reads {} of the depth on a homozygous call",
                     pycompat::fmt::fixed(ab, 2)

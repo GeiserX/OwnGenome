@@ -366,7 +366,7 @@ fn both_reports_render_cpsr_disagreements_and_database_versions() {
             txt,
             &[
                 "Rows where ClinVar and CPSR's own class disagree on P/LP: 3",
-                "low-confidence call (DP 6): check the reads",
+                "low-confidence call (DP 6 < 10; no sample VCF: call not checked): check the reads",
                 "cDNA read check of the P/LP rows (alt reads clipped at exon edges): 1 flagged",
             ],
         );
@@ -430,6 +430,44 @@ fn cpsr_names_the_failed_call_metric_apart_from_depth() {
             "P/LP rows with no measured read depth (depth not checked): 1",
             "DEMOA chr1:100 C>T: final Pathogenic; low-confidence call (GQ 5 < 30): check the reads",
             "DEMOC chr1:300 G>A: final Pathogenic; no read depth measured: confirm the call",
+        ],
+    );
+}
+
+/// A row can fail several checks at once; each is counted on its own, so
+/// none of them drops out of its total.
+#[test]
+fn cpsr_counts_each_failed_check_apart() {
+    use og_render::sections::{clinvar::D, cpsr};
+
+    let data = loads(
+        r#"{"call_floor_dp":10,"low_confidence":3,"weak_calls":2,"depth_unchecked":2,"below_depth_floor":1,"plp":[
+            {"gene":"DEMOA","variant":"chr1:100 C>T","final":"Pathogenic","dp":null,
+             "low_confidence":true,"call_check":["FT LowQual"],"depth_checked":false},
+            {"gene":"DEMOB","variant":"chr1:200 G>A","final":"Pathogenic","dp":6,"gq":5,
+             "low_confidence":true,"call_check":["DP 6 < 10","GQ 5 < 30"]},
+            {"gene":"DEMOC","variant":"chr1:300 G>A","final":"Pathogenic","dp":null,
+             "low_confidence":true,"call_evidence":"Genotyping array call. Confirm with clinical testing",
+             "depth_checked":false},
+            {"gene":"DEMOD","variant":"chr1:400 G>A","final":"Pathogenic","dp":30,
+             "low_confidence":true,"call_check":["no sample VCF: call not checked"]}
+        ]}"#,
+    )
+    .unwrap();
+    let databases = loads("{}").unwrap();
+    let lines = cpsr::lines(&D::new(&data, "cpsr"), &D::new(&databases, "databases")).unwrap();
+    let text = lines.join("\n");
+    has(
+        &text,
+        &[
+            "P/LP rows needing clinical confirmation: 1",
+            "P/LP rows below the depth floor (DP below 10): 1",
+            "P/LP rows with a weak genotype call (GQ, allele balance or a filter): 2",
+            "P/LP rows with no measured read depth (depth not checked): 2",
+            "P/LP rows whose genotype was not checked (no sample VCF, allele not resolved or no usable GT): 1",
+            "DEMOD chr1:400 G>A: final Pathogenic; low-confidence call (no sample VCF: call not checked): check the reads",
+            "DEMOA chr1:100 C>T: final Pathogenic; low-confidence call (FT LowQual): check the reads; no read depth measured: confirm the call",
+            "DEMOC chr1:300 G>A: final Pathogenic; Genotyping array call. Confirm with clinical testing; no read depth measured: confirm the call",
         ],
     );
 }

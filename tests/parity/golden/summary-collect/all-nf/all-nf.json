@@ -14088,6 +14088,9 @@
       "acmg_codes": null,
       "dp": null,
       "low_confidence": true,
+      "call_check": [
+       "allele not resolved: call not checked"
+      ],
       "depth_checked": false
      }
     ],
@@ -14096,6 +14099,7 @@
     "own_class_column": "CPSR_CLASSIFICATION",
     "low_confidence": 1,
     "call_floor_dp": 8,
+    "call_unchecked": 1,
     "depth_unchecked": 1
    }
   },

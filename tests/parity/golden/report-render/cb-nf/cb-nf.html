@@ -297,8 +297,9 @@
     <p class="note">ClinVar release in CPSR&#x27;s bundle: unknown; step 6 used the ClinVar file of unknown</p>
     <p class="note">Final P/LP rows that CPSR&#x27;s own rules class benign or likely benign: 1</p>
     <p class="note">Rows where ClinVar and CPSR&#x27;s own class disagree on P/LP: 0</p>
+    <p class="note">P/LP rows whose genotype was not checked (no sample VCF, allele not resolved or no usable GT): 1</p>
     <p class="note">P/LP rows with no measured read depth (depth not checked): 1</p>
-    <p class="note">A .: final Pathogenic, CPSR&#x27;s own Benign; no read depth measured: confirm the call</p>
+    <p class="note">A .: final Pathogenic, CPSR&#x27;s own Benign; low-confidence call (allele not resolved: call not checked): check the reads; no read depth measured: confirm the call</p>
   </div>
     <p class="files">Files of this step, beside this report: <a href="cpsr/">the cpsr folder, which holds the CPSR HTML report</a></p>
   </section>

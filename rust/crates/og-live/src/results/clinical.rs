@@ -674,6 +674,14 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
         finding = finding.evidence("CPSR classification conflict", &s(COMPARE_CLASSES));
     }
     finding.close_with_act = true;
+    // A failed check of the sample's own genotype holds the allele for
+    // review whichever source presents it. A row CPSR could not match to
+    // the sample's VCF (no VCF, allele not resolved) failed nothing: another
+    // source that read the call may still present it.
+    finding.call_failed = held.is_none()
+        && matches!(get(row, "call_check"), Some(Value::Array(why)) if why.iter().any(|w| {
+            !matches!(w, Value::Str(t) if t.starts_with("no sample VCF") || t.starts_with("allele not resolved"))
+        }));
     finding
 }
 
@@ -1193,6 +1201,69 @@ mod tests {
                 evidence_of(finding)
             );
         }
+    }
+
+    /// Step 23 counts the allele as a secondary finding (Act), but only
+    /// CPSR read the sample's call, and its FT failed: the merged finding
+    /// for that allele is held for review, presented by CPSR.
+    #[test]
+    fn a_failed_cpsr_genotype_holds_the_merged_allele_for_review() {
+        let summary = parse(
+            r#""clinical": {"state": "ok", "data": {"variants": 1, "acmg_sf": {
+                "version": "ACMG SF v3.3", "genes_on_list": 84, "clinvar_hits": [
+                  {"gene": "BRCA1", "variant": "chr17:100 C>T", "genotype": "het",
+                   "significance": "Pathogenic", "low_confidence": false}],
+                "high_impact": [], "high_impact_checked": true}}},
+               "cpsr": {"state": "ok", "data": {"plp": [
+                  {"gene": "BRCA1", "variant": "17:100 C>T", "final": "Pathogenic",
+                   "authority": "ClinVar", "clinvar": "Pathogenic", "cpsr": "Pathogenic",
+                   "genotype": "heterozygous", "inheritance": "AD", "dp": 40, "gq": 50,
+                   "low_confidence": true, "call_check": ["FT LowQual"]}]}}"#,
+        );
+        let mut alone = Vec::new();
+        clinical_findings(&summary, &mut alone);
+        assert!(
+            alone
+                .iter()
+                .any(|f| f.title == "Secondary finding in BRCA1" && f.level == Level::Act),
+            "the step 23 row alone is Act"
+        );
+        let merged: Vec<Finding> = crate::results::finding_rows(&summary)
+            .into_iter()
+            .filter(|f| f.gene == s("BRCA1"))
+            .collect();
+        assert_eq!(merged.len(), 1, "one finding for the allele");
+        assert_eq!(merged[0].level, Level::Review, "{}", merged[0].title);
+        assert_eq!(merged[0].title, "CPSR call for review (BRCA1)");
+        assert!(
+            evidence_of(&merged[0]).contains(&"Call: low confidence: FT LowQual".to_owned()),
+            "{:?}",
+            evidence_of(&merged[0])
+        );
+        // CPSR could not reach the sample's VCF: it failed no genotype, so
+        // step 23, which read the call, still presents the allele.
+        let unreached = parse(
+            r#""clinical": {"state": "ok", "data": {"variants": 1, "acmg_sf": {
+                "version": "ACMG SF v3.3", "genes_on_list": 84, "clinvar_hits": [
+                  {"gene": "BRCA1", "variant": "chr17:100 C>T", "genotype": "het",
+                   "significance": "Pathogenic", "low_confidence": false}],
+                "high_impact": [], "high_impact_checked": true}}},
+               "cpsr": {"state": "ok", "data": {"plp": [
+                  {"gene": "BRCA1", "variant": "17:100 C>T", "final": "Pathogenic",
+                   "authority": "ClinVar", "clinvar": "Pathogenic", "cpsr": "Pathogenic",
+                   "genotype": "heterozygous", "inheritance": "AD", "dp": 40, "gq": 50,
+                   "low_confidence": true, "call_check": ["no sample VCF: call not checked"]}]}}"#,
+        );
+        let merged: Vec<Finding> = crate::results::finding_rows(&unreached)
+            .into_iter()
+            .filter(|f| f.gene == s("BRCA1"))
+            .collect();
+        assert_eq!(merged.len(), 1, "one finding for the allele");
+        assert_eq!(
+            (merged[0].level, merged[0].title.as_str()),
+            (Level::Act, "Secondary finding in BRCA1"),
+            "no sample VCF for CPSR is no failed genotype"
+        );
     }
 
     #[test]

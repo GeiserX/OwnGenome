@@ -972,7 +972,9 @@ mod tests {
             &format!("meta\tstarted_epoch\t{started}\nstep\t06\tok\nstep\t23\tfailed (exit 1)\n"),
             started + 1,
         );
-        assert_eq!(quality(), (Value::Bool(false), None));
+        // No current call evidence: the row is held, with no read quality
+        // to show ("no sample VCF: call not checked").
+        assert_eq!(quality(), (Value::Bool(true), None));
         dated(&dir, clinical, &unverified, started + 1);
         assert_eq!(quality(), held);
         dated(&dir, clinical, &unverified, started - 1);
@@ -1021,7 +1023,8 @@ mod tests {
         );
         assert_eq!(status(), (State::Ok, held.clone()));
         record_run("failed (exit 1)");
-        assert_eq!(status(), (State::Stale, (Value::Bool(false), None)));
+        // Stale hits are not read: the row is held, with no read quality.
+        assert_eq!(status(), (State::Stale, (Value::Bool(true), None)));
         record_run("ok");
         assert_eq!(status(), (State::Ok, held.clone()));
         record_run("failed (exit 1)");

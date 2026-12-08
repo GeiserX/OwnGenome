@@ -1135,6 +1135,10 @@
       "acmg_codes": "PVS1",
       "dp": 6,
       "low_confidence": true,
+      "call_check": [
+       "DP 6 < 8",
+       "no sample VCF: call not checked"
+      ],
       "cdna": {
        "check": "flagged",
        "note": "splice",
@@ -1154,7 +1158,10 @@
       "authority": "CPSR",
       "acmg_codes": null,
       "dp": 40,
-      "low_confidence": false,
+      "low_confidence": true,
+      "call_check": [
+       "no sample VCF: call not checked"
+      ],
       "cdna": {
        "check": "not_checked",
        "note": "not in the read-check table",
@@ -1174,6 +1181,9 @@
       "acmg_codes": null,
       "dp": null,
       "low_confidence": true,
+      "call_check": [
+       "no sample VCF: call not checked"
+      ],
       "depth_checked": false,
       "cdna": {
        "check": "not_checked",
@@ -1193,7 +1203,10 @@
       "authority": null,
       "acmg_codes": null,
       "dp": 30,
-      "low_confidence": false,
+      "low_confidence": true,
+      "call_check": [
+       "no sample VCF: call not checked"
+      ],
       "cdna": {
        "check": "not_checked",
        "note": "not in the read-check table",
@@ -1215,6 +1228,10 @@
       "acmg_codes": "PVS1",
       "dp": 6,
       "low_confidence": true,
+      "call_check": [
+       "DP 6 < 8",
+       "no sample VCF: call not checked"
+      ],
       "cdna": {
        "check": "flagged",
        "note": "splice",
@@ -1235,6 +1252,9 @@
       "acmg_codes": null,
       "dp": null,
       "low_confidence": true,
+      "call_check": [
+       "no sample VCF: call not checked"
+      ],
       "depth_checked": false,
       "cdna": {
        "check": "not_checked",
@@ -1248,9 +1268,12 @@
     ],
     "final_plp_own_benign": 1,
     "own_class_column": "CPSR_CLASSIFICATION",
-    "low_confidence": 2,
+    "low_confidence": 4,
     "call_floor_dp": 8,
+    "weak_calls": 1,
+    "call_unchecked": 4,
     "depth_unchecked": 1,
+    "below_depth_floor": 1,
     "cdna_flagged": 1
    }
   },

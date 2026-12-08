@@ -9,6 +9,7 @@ use crate::notes::CPSR_NOTE;
 use crate::sections::cdna::cdna_text;
 use crate::sections::clinvar::{D, call_text};
 use crate::{html, text};
+use og_summary::collect::cpsr::UNCHECKED_CALL;
 
 /// One P/LP or disagreement row: variant, gene, the classes and codes.
 pub fn row_text(x: &D<'_>) -> Result<String, Malformed> {
@@ -77,45 +78,78 @@ pub fn lines(d: &D<'_>, dbs: &D<'_>) -> Result<Vec<String>, Malformed> {
     let mut held = 0;
     let mut below = 0;
     let mut weak = 0;
+    let mut not_read = 0;
     let mut unchecked = 0;
     let mut review = Vec::new();
+    let floor = d
+        .get("call_floor_dp")?
+        .and_then(|v| v.text().ok()?.parse::<i128>().ok());
     for x in &plp {
-        let why = if x.flag("call_evidence")? {
-            held += 1;
-            call_text(x)?
-        } else if let Some(why) = x.opt("call_check")? {
-            weak += 1;
-            let why: Vec<String> = why.items()?.iter().map(D::text).collect::<Result<_, _>>()?;
-            format!("low-confidence call ({}): check the reads", why.join("; "))
-        } else if x.has("depth_checked") && !x.flag("depth_checked")? {
-            unchecked += 1;
-            "no read depth measured: confirm the call".to_owned()
-        } else if x.flag("low_confidence")? {
-            below += 1;
-            call_text(x)?
-        } else {
-            continue;
+        // Each check counts on its own: a row can be held, weak, unmeasured
+        // and below the depth floor at once.
+        let mut why = Vec::new();
+        let is_held = x.flag("call_evidence")?;
+        let weak_why = x.opt("call_check")?;
+        let not_measured = x.has("depth_checked") && !x.flag("depth_checked")?;
+        let dp = x
+            .get("dp")?
+            .filter(|v| !v.is_none())
+            .and_then(|v| v.text().ok()?.parse::<i128>().ok());
+        let is_below = match (dp, floor) {
+            (Some(dp), Some(floor)) => dp < floor,
+            // An older summary: a low-confidence row with no other reason.
+            _ => x.flag("low_confidence")? && !is_held && weak_why.is_none() && !not_measured,
         };
-        review.push(format!("  {}; {why}", row_text(x)?));
+        if is_held {
+            held += 1;
+            why.push(call_text(x)?);
+        }
+        if let Some(w) = weak_why {
+            let w: Vec<String> = w.items()?.iter().map(D::text).collect::<Result<_, _>>()?;
+            // A genotype no one read is counted apart from a weak one.
+            if w.iter().any(|t| !t.ends_with(UNCHECKED_CALL)) {
+                weak += 1;
+            }
+            if w.iter().any(|t| t.ends_with(UNCHECKED_CALL)) {
+                not_read += 1;
+            }
+            why.push(format!(
+                "low-confidence call ({}): check the reads",
+                w.join("; ")
+            ));
+        }
+        if not_measured {
+            unchecked += 1;
+            why.push("no read depth measured: confirm the call".to_owned());
+        }
+        if is_below {
+            below += 1;
+            if why.is_empty() {
+                why.push(call_text(x)?);
+            }
+        }
+        if !why.is_empty() {
+            review.push(format!("  {}; {}", row_text(x)?, why.join("; ")));
+        }
     }
     if held > 0 {
         out.push(format!("P/LP rows needing clinical confirmation: {held}"));
     }
-    let named = held + weak + unchecked;
+    let named = held + weak + not_read + unchecked;
     if named == 0 || below > 0 {
-        let count = if named == 0 {
-            d.s("low_confidence")?
-        } else {
-            below.to_string()
-        };
         out.push(format!(
-            "P/LP rows below the depth floor (DP below {}): {count}",
+            "P/LP rows below the depth floor (DP below {}): {below}",
             d.s("call_floor_dp")?,
         ));
     }
     if weak > 0 {
         out.push(format!(
             "P/LP rows with a weak genotype call (GQ, allele balance or a filter): {weak}"
+        ));
+    }
+    if not_read > 0 {
+        out.push(format!(
+            "P/LP rows whose genotype was not checked (no sample VCF, allele not resolved or no usable GT): {not_read}"
         ));
     }
     if unchecked > 0 {

@@ -88,9 +88,13 @@
     BRCA1 17:43057100 C>T: final Pathogenic (ClinVar), ClinVar Pathogenic, CPSR's own Likely_Benign (PVS1)
     MSH2 2:47403000 A>G: final VUS, ClinVar B, CPSR's own LP
   P/LP rows below the depth floor (DP below 8): 1
+  P/LP rows with a weak genotype call (GQ, allele balance or a filter): 1
+  P/LP rows whose genotype was not checked (no sample VCF, allele not resolved or no usable GT): 4
   P/LP rows with no measured read depth (depth not checked): 1
-    BRCA1 17:43057100 C>T: final Pathogenic (ClinVar), ClinVar Pathogenic, CPSR's own Likely_Benign (PVS1); low-confidence call (DP 6): check the reads
-    MSH2 2:47403000 A>G: final VUS, ClinVar B, CPSR's own LP; no read depth measured: confirm the call
+    BRCA1 17:43057100 C>T: final Pathogenic (ClinVar), ClinVar Pathogenic, CPSR's own Likely_Benign (PVS1); low-confidence call (DP 6 < 8; no sample VCF: call not checked): check the reads
+    BRCA2 13:32338000 G>A: final Likely_Pathogenic (CPSR), CPSR's own VUS; low-confidence call (no sample VCF: call not checked): check the reads
+    MSH2 2:47403000 A>G: final VUS, ClinVar B, CPSR's own LP; low-confidence call (no sample VCF: call not checked): check the reads; no read depth measured: confirm the call
+    APC 5:112839000 A>T: final ., CPSR's own Pathogenic; low-confidence call (no sample VCF: call not checked): check the reads
   cDNA read check of the P/LP rows (alt reads clipped at exon edges): 1 flagged
     BRCA1 17:43057100 C>T: final Pathogenic (ClinVar), ClinVar Pathogenic, CPSR's own Likely_Benign (PVS1); reads: splice (5 of 5 alt reads and 0 of 9 ref reads clipped at an exon edge)
   CPSR grades variants in cancer predisposition genes with ACMG rules. A pathogenic or likely pathogenic row is something to take to a clinical geneticist, not a diagnosis. No row does not rule out an inherited cancer risk: large deletions, genes outside its panel and family history are not part of this screen.

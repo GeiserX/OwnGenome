@@ -373,9 +373,13 @@
     <p class="note">BRCA1 17:43057100 C&gt;T: final Pathogenic (ClinVar), ClinVar Pathogenic, CPSR&#x27;s own Likely_Benign (PVS1)</p>
     <p class="note">MSH2 2:47403000 A&gt;G: final VUS, ClinVar B, CPSR&#x27;s own LP</p>
     <p class="note">P/LP rows below the depth floor (DP below 8): 1</p>
+    <p class="note">P/LP rows with a weak genotype call (GQ, allele balance or a filter): 1</p>
+    <p class="note">P/LP rows whose genotype was not checked (no sample VCF, allele not resolved or no usable GT): 4</p>
     <p class="note">P/LP rows with no measured read depth (depth not checked): 1</p>
-    <p class="note">BRCA1 17:43057100 C&gt;T: final Pathogenic (ClinVar), ClinVar Pathogenic, CPSR&#x27;s own Likely_Benign (PVS1); low-confidence call (DP 6): check the reads</p>
-    <p class="note">MSH2 2:47403000 A&gt;G: final VUS, ClinVar B, CPSR&#x27;s own LP; no read depth measured: confirm the call</p>
+    <p class="note">BRCA1 17:43057100 C&gt;T: final Pathogenic (ClinVar), ClinVar Pathogenic, CPSR&#x27;s own Likely_Benign (PVS1); low-confidence call (DP 6 &lt; 8; no sample VCF: call not checked): check the reads</p>
+    <p class="note">BRCA2 13:32338000 G&gt;A: final Likely_Pathogenic (CPSR), CPSR&#x27;s own VUS; low-confidence call (no sample VCF: call not checked): check the reads</p>
+    <p class="note">MSH2 2:47403000 A&gt;G: final VUS, ClinVar B, CPSR&#x27;s own LP; low-confidence call (no sample VCF: call not checked): check the reads; no read depth measured: confirm the call</p>
+    <p class="note">APC 5:112839000 A&gt;T: final ., CPSR&#x27;s own Pathogenic; low-confidence call (no sample VCF: call not checked): check the reads</p>
     <p class="note">cDNA read check of the P/LP rows (alt reads clipped at exon edges): 1 flagged</p>
     <p class="note">BRCA1 17:43057100 C&gt;T: final Pathogenic (ClinVar), ClinVar Pathogenic, CPSR&#x27;s own Likely_Benign (PVS1); reads: splice (5 of 5 alt reads and 0 of 9 ref reads clipped at an exon edge)</p>
   </div>
