@@ -957,7 +957,11 @@ fn mito_reports_warn_when_the_numt_filter_marked_nothing() {
     });
     let path = d.path(MITO_ANNOTATION);
     let table = fs::read_to_string(&path).unwrap();
-    fs::write(&path, format!("{}\n{table}", og_summary::mito::NUMT_DEFAULT)).unwrap();
+    fs::write(
+        &path,
+        format!("{}\n{table}", og_summary::mito::NUMT_DEFAULT),
+    )
+    .unwrap();
     with_reports(&d, |txt, html| {
         has(
             txt,
