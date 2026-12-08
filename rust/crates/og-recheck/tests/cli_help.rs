@@ -26,9 +26,43 @@ fn the_help_lists_steps_and_the_checkout_error_says_what_to_do() {
 #[test]
 fn a_missing_sample_is_named_before_anything_else() {
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let args = ["--genome-dir".to_owned(), "/nonexistent".to_owned()];
+    // A step list that cannot be read stands in for a missing checkout:
+    // the test binary itself always sits inside one.
+    let args = [
+        "--genome-dir",
+        "/nonexistent",
+        "--steps",
+        "/nonexistent/steps.tsv",
+    ]
+    .map(str::to_owned);
     let code = run(&args, &mut out, &mut err);
     let err = String::from_utf8(err).unwrap();
     assert_eq!(code, 2, "{err}");
     assert!(err.contains("give --sample"), "{err}");
+}
+
+#[test]
+fn launch_dir_needs_no_step_list() {
+    let dir = std::env::temp_dir().join(format!("og-recheck-launch-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join(".nextflow")).unwrap();
+    std::fs::write(
+        dir.join(".nextflow/history"),
+        "2026-12-01 10:00:00\t1m\tsilly_name\tOK\tabc\tid\tnextflow run main.nf --sample S\n",
+    )
+    .unwrap();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let args = [
+        "--launch-dir".to_owned(),
+        dir.display().to_string(),
+        "--steps".to_owned(),
+        "/nonexistent/steps.tsv".to_owned(),
+    ];
+    let code = run(&args, &mut out, &mut err);
+    let _ = std::fs::remove_dir_all(&dir);
+    let (out, err) = (
+        String::from_utf8(out).unwrap(),
+        String::from_utf8(err).unwrap(),
+    );
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("-resume"), "{out}");
 }
