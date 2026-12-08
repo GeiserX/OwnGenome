@@ -38,7 +38,8 @@ name: E2E
 #                  before them.
 #
 # Runners: each Linux job runs where the OG_LINUX_RUNNER repo variable says
-# (a JSON label array), else on ubuntu-latest. A pull request uses our own
+# (a JSON label array), else on ubuntu-latest. The E2E legs (e2e-base and
+# e2e-shards) read OG_HEAVY_RUNNER instead. A pull request uses our own
 # runners only when GeiserX opened it from a branch of this repo; forks and
 # bot pull requests run on ubuntu-latest.
 on:
@@ -491,7 +492,12 @@ jobs:
     needs: [e2e-scope, e2e-plan]
     if: ${{ !cancelled() && needs.e2e-plan.result == 'success' }}
     name: ${{ matrix.job == 'base' && 'e2e base' || format('e2e shard {0}', matrix.job) }}
-    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
+    # The E2E legs (base and shards) use OG_HEAVY_RUNNER, not OG_LINUX_RUNNER:
+    # they are the biggest share of the CI queue, so our own runners take them
+    # while every other job stays on GitHub-hosted runners. Base and shards
+    # must run on the same kind of runner (each shard checks the base leg's
+    # checkout path), so both read the same variable.
+    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_HEAVY_RUNNER || '"ubuntu-latest"') }}
     # The base leg waits up to 75 minutes for a fixture a pull request bumps
     # (scripts/ci/e2e-run.sh).
     timeout-minutes: 240
@@ -1217,7 +1223,8 @@ jobs:
     needs: [e2e-scope, e2e-plan, e2e-base]
     if: ${{ !cancelled() && needs.e2e-plan.result == 'success' && needs.e2e-base.result == 'success' }}
     name: ${{ matrix.job == 'base' && 'e2e base' || format('e2e shard {0}', matrix.job) }}
-    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
+    # Same variable as e2e-base: a shard checks the base leg's checkout path.
+    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_HEAVY_RUNNER || '"ubuntu-latest"') }}
     # A traced run is one serial leg of every case: 230 minutes on 2026-11-02
     # before the scans.
     timeout-minutes: ${{ needs.e2e-plan.outputs.trace == 'true' && 355 || 240 }}
