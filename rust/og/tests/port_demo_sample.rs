@@ -154,11 +154,12 @@ fn the_demo_step_53_table_reads_uncalibrated_outside_hla_and_kir() {
     let mut lines = table.lines();
     let head: Vec<&str> = lines.next().unwrap().split('\t').collect();
     let col = |name: &str| head.iter().position(|c| *c == name).unwrap();
-    let (locus, filter, reason) = (col("locus"), col("filter"), col("reason"));
+    let (locus, region, filter, reason) =
+        (col("locus"), col("region"), col("filter"), col("reason"));
     let mut seen = (0, 0);
     for line in lines {
         let c: Vec<&str> = line.split('\t').collect();
-        if calibrated(c[locus]) {
+        if calibrated(c[locus], c[region]) {
             seen.0 += 1;
             assert_eq!((c[filter], c[reason]), ("pass", "."), "{line}");
         } else {
