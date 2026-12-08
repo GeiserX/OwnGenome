@@ -275,6 +275,25 @@ fn the_mocha_lines() {
     );
 }
 
+#[test]
+fn a_mocha_call_can_be_a_constitutional_mosaic_event() {
+    let lines = mosaic(&mocha_data("assessed", ".", CNLOH));
+    let note = lines.last().unwrap();
+    assert_eq!(note, MCA_NOTE);
+    assert!(
+        note.contains("A mosaic event can also be constitutional, present since early development"),
+        "{note}"
+    );
+    assert!(
+        note.contains("MoChA's filter removes only part of these"),
+        "{note}"
+    );
+    assert!(
+        note.contains("one blood sample cannot tell when an event arose or which tissues carry it"),
+        "{note}"
+    );
+}
+
 // --- step 52, VNtyper ---------------------------------------------------------------
 
 const MUC1: &str = "MUC1 VNTR frameshifts (ADTKD-MUC1): step 52 (VNtyper, opt-in) gave no reading; no standard caller sees them";
