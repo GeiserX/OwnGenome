@@ -348,6 +348,42 @@ fn data_list<'a>(
     items(get_or(data, key, empty_list)?, key)
 }
 
+/// The side of a ClinVar change where the allele is not among the P/LP hits.
+/// A ClinVar downgrade and a call the run no longer makes both read this
+/// way, so it never says "absent".
+const NOT_PLP: &str = "not in the P/LP hits (reclassified in ClinVar or not called: check)";
+
+/// Step 06's conflicting records some labs call pathogenic, indexed by
+/// allele, when the run checked them; `None` when it did not or the summary
+/// predates them, so a missing record there says nothing.
+fn conflicting_index<'a>(sec: &'a Value, key: impl Fn(&Value) -> R<Value>) -> R<Option<Index<'a>>> {
+    let Some(data) = get(sec, "data")?.filter(|d| matches!(d, Value::Object(_))) else {
+        return Ok(None);
+    };
+    let Some(cf) = get(data, "conflicting")?.filter(|c| matches!(c, Value::Object(_))) else {
+        return Ok(None);
+    };
+    if !matches!(get(cf, "checked")?, Some(Value::Bool(true))) {
+        return Ok(None);
+    }
+    let Some(list) = get(cf, "hits")? else {
+        return Ok(None);
+    };
+    Ok(Some(index_by(
+        items(list, "clinvar.conflicting.hits")?,
+        key,
+    )?))
+}
+
+/// A conflicting record as a delta value.
+fn conflicting_text(h: &Value) -> R<Value> {
+    Ok(s(format!(
+        "Conflicting classifications ({} P/LP submissions), {} stars",
+        st(get_v(h, "plp_submissions")?),
+        st(get_v(h, "stars")?)
+    )))
+}
+
 fn diff_clinvar(p: &Value, c: &Value) -> R<Vec<Obj>> {
     let (a, b) = (section(p, "clinvar")?, section(c, "clinvar")?);
     if !(has_data(a)? && has_data(b)?) {
@@ -365,6 +401,10 @@ fn diff_clinvar(p: &Value, c: &Value) -> R<Vec<Obj>> {
     };
     let ha = index_by(data_list(a, "hits", &eo, &el)?, key)?;
     let hb = index_by(data_list(b, "hits", &eo, &el)?, key)?;
+    let (ca, cb) = (conflicting_index(a, key)?, conflicting_index(b, key)?);
+    let in_conflicting = |idx: &Option<Index<'_>>, k: &Value| -> Option<Value> {
+        idx.as_ref().and_then(|i| lookup(i, k)).cloned()
+    };
     let mut out = Vec::new();
     let dot = s(".");
     for k in union_keys(&ha, &hb) {
@@ -389,22 +429,30 @@ fn diff_clinvar(p: &Value, c: &Value) -> R<Vec<Obj>> {
             )))
         };
         match (x, y) {
-            (None, Some(y)) => out.push(change(
-                s("ClinVar"),
-                "added",
-                item,
-                s("absent"),
-                called(y)?,
-                None,
-            )),
-            (Some(x), None) => out.push(change(
-                s("ClinVar"),
-                "dropped",
-                item,
-                called(x)?,
-                s("absent"),
-                None,
-            )),
+            // The same allele in the other run's conflicting records: ClinVar
+            // reclassified it between P/LP and conflicting.
+            (None, Some(y)) => out.push(match in_conflicting(&ca, &k) {
+                Some(cx) => change(
+                    s("ClinVar"),
+                    "reclassified",
+                    item,
+                    conflicting_text(&cx)?,
+                    called(y)?,
+                    None,
+                ),
+                None => change(s("ClinVar"), "added", item, s(NOT_PLP), called(y)?, None),
+            }),
+            (Some(x), None) => out.push(match in_conflicting(&cb, &k) {
+                Some(cy) => change(
+                    s("ClinVar"),
+                    "reclassified",
+                    item,
+                    called(x)?,
+                    conflicting_text(&cy)?,
+                    None,
+                ),
+                None => change(s("ClinVar"), "dropped", item, called(x)?, s(NOT_PLP), None),
+            }),
             (Some(x), Some(y)) => {
                 let (sx, sy) = (get_v(x, "significance")?, get_v(y, "significance")?);
                 if !py_eq(sx, sy) {
@@ -449,6 +497,39 @@ fn diff_clinvar(p: &Value, c: &Value) -> R<Vec<Obj>> {
                 }
             }
             (None, None) => {}
+        }
+    }
+    // The conflicting records themselves, when both runs checked them: one
+    // that is a P/LP hit in either run was reported above.
+    if let (Some(ca), Some(cb)) = (&ca, &cb) {
+        for k in union_keys(ca, cb) {
+            if lookup(&ha, &k).is_some() || lookup(&hb, &k).is_some() {
+                continue;
+            }
+            let (x, y) = (lookup(ca, &k), lookup(cb, &k));
+            let gene = |h: &Value| -> R<Value> {
+                Ok(s(format!("{} ({})", st(&k), st(get_or(h, "gene", &dot)?))))
+            };
+            const NOT_CONFLICTING: &str = "not in the conflicting records";
+            match (x, y) {
+                (None, Some(y)) => out.push(change(
+                    s("ClinVar"),
+                    "added",
+                    gene(y)?,
+                    s(NOT_CONFLICTING),
+                    conflicting_text(y)?,
+                    None,
+                )),
+                (Some(x), None) => out.push(change(
+                    s("ClinVar"),
+                    "dropped",
+                    gene(x)?,
+                    conflicting_text(x)?,
+                    s(NOT_CONFLICTING),
+                    None,
+                )),
+                _ => {}
+            }
         }
     }
     Ok(out)
