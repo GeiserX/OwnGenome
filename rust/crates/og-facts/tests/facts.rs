@@ -1283,6 +1283,47 @@ fn cftr_and_hbb_known_recessive_conditions_match_beside_other_labels() {
 }
 
 #[test]
+fn a_dominant_label_beside_the_recessive_condition_is_worded_as_unresolved() {
+    // Public HbS (VCV15333) and GJB2 p.Arg75Trp (VCV17011) with synthetic
+    // heterozygous calls. ClinVar names a dominant condition beside the
+    // recessive one for both; only p.Arg75Trp is a dominant allele.
+    let hbb = r#"{"stars":3,"chrom":"chr11","pos":5227002,"ref":"T","alt":"A",
+        "genotype":"het","gene":"HBB","significance":"Pathogenic","dp":35,"gq":60,
+        "clinvar_condition":"Dominant beta-thalassemia / Hb SS disease / beta Thalassemia"}"#;
+    let gjb2 = r#"{"stars":2,"chrom":"chr13","pos":20189359,"ref":"G","alt":"A",
+        "genotype":"het","gene":"GJB2","significance":"Pathogenic","dp":35,"gq":60,
+        "clinvar_condition":"Autosomal dominant nonsyndromic hearing loss 3A / Autosomal recessive nonsyndromic hearing loss 1A"}"#;
+    let records = format!(r#""clinvar":{{"state":"ok","data":{{"hits":[{hbb},{gjb2}]}}}}"#);
+    let dir = folder("mixed-dominant-labels", &records);
+    let mut g = genome();
+    g.0.insert(("chr11".into(), 5_227_001), b'T');
+    g.0.insert(("chr13".into(), 20_189_358), b'G');
+    let b = build(SAMPLE, &dir, &panels(), &mut g).unwrap();
+    // The interim wording leaves the category as it was.
+    for gene in ["HBB", "GJB2"] {
+        assert!(
+            fact(&b, "carrier", gene).is_empty(),
+            "{gene}: {:?}",
+            facts(&b)
+        );
+        assert_eq!(
+            fact(&b, "monogenic_pathogenic", gene).len(),
+            1,
+            "{gene}: {:?}",
+            facts(&b)
+        );
+    }
+    let hbb = st(fact(&b, "monogenic_pathogenic", "HBB")[0], &["summary"]);
+    assert!(
+        hbb.contains("including the recessive Hb SS disease and a dominant one")
+            && hbb.contains("whether this is a carrier result is unresolved"),
+        "{hbb}"
+    );
+    let gjb2 = st(fact(&b, "monogenic_pathogenic", "GJB2")[0], &["summary"]);
+    assert!(!gjb2.contains("unresolved"), "{gjb2}");
+}
+
+#[test]
 fn each_explicit_carrier_panel_condition_can_match() {
     for (label, expected) in [
         ("Pendred syndrome", true),

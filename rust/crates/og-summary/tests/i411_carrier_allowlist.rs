@@ -1117,3 +1117,47 @@ fn a_held_alternate_leaves_a_supported_dominant_secondary_finding_reportable() {
         "{data:?}"
     );
 }
+
+#[test]
+fn a_dominant_label_beside_the_recessive_condition_leaves_the_carrier_reading_unresolved() {
+    // Public ClinVar records with synthetic calls and a shortened CLNDN: HbS
+    // (15333) also names dominant beta-thalassaemia; GJB2 p.Arg75Trp (17011)
+    // is a dominant allele that also names DFNB1A.
+    const HBS: Site = ("chr11", 5_227_002, "T", "A");
+    const R75W: Site = ("chr13", 20_189_359, "G", "A");
+    let hbs = ";CLNDN=Dominant_beta-thalassemia|Hb_SS_disease|beta_Thalassemia";
+    let r75w = ";CLNDN=Autosomal_dominant_nonsyndromic_hearing_loss_3A|Autosomal_recessive_nonsyndromic_hearing_loss_1A";
+    let collect = |rows: Vec<Row>| {
+        Carrier::read(
+            ASSETS,
+            &Ok((Floor::default(), rows)),
+            &evidence(Locus::Ordinary),
+        )
+        .unwrap()
+        .to_json()
+    };
+    let flag = |card: &Value, gene: &str, key: &str| {
+        let Value::Array(rows) = &object(card)["uncertain"] else {
+            panic!("{card:?}")
+        };
+        let row = rows
+            .iter()
+            .map(object)
+            .find(|row| row.get("gene") == Some(&Value::Str(gene.into())))
+            .unwrap_or_else(|| panic!("{gene}: {card:?}"));
+        row.get(key) == Some(&Value::Bool(true))
+    };
+
+    let het = collect(vec![
+        call(HBS, "HBB", "0/1", ".", hbs),
+        call(R75W, "GJB2", "0/1", ".", r75w),
+    ]);
+    assert!(flag(&het, "HBB", "carrier_condition_mismatch"), "{het:?}");
+    assert!(flag(&het, "HBB", "carrier_condition_mixed"), "{het:?}");
+    assert!(flag(&het, "GJB2", "carrier_condition_mismatch"), "{het:?}");
+    assert!(!flag(&het, "GJB2", "carrier_condition_mixed"), "{het:?}");
+
+    let hom = collect(vec![call(HBS, "HBB", "1/1", ".", hbs)]);
+    assert!(flag(&hom, "HBB", "carrier_condition_mismatch"), "{hom:?}");
+    assert!(!flag(&hom, "HBB", "carrier_condition_mixed"), "{hom:?}");
+}

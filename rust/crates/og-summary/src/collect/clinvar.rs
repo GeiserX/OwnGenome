@@ -182,6 +182,24 @@ pub fn names_dominant_condition(condition: &str) -> bool {
         })
 }
 
+/// GJB2 c.223C>T p.Arg75Trp (ClinVar 17011, GRCh38 chr13:20189359 G>A): a
+/// dominant allele whose ClinVar record also names the recessive DFNB1A, so
+/// that recessive name beside a dominant one does not leave its carrier
+/// reading open.
+pub fn known_dominant_allele(
+    gene: &str,
+    chrom: &str,
+    pos: i128,
+    reference: &str,
+    alt: &str,
+) -> bool {
+    gene == "GJB2"
+        && chrom.trim_start_matches("chr") == "13"
+        && pos == 20_189_359
+        && reference.eq_ignore_ascii_case("G")
+        && alt.eq_ignore_ascii_case("A")
+}
+
 /// One condition ClinVar names for an allele: its name (`CLNDN`, `_` read
 /// as a space) and its database ids (`CLNDISDB`, such as `OMIM:171400` or
 /// `MedGen:C0025269`), paired by their place in the `|` lists.

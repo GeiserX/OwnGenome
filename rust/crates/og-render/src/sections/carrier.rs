@@ -13,10 +13,18 @@ use pycompat::json::Value;
 
 const TITLE: &str = "Carrier List (this sample)";
 
+/// A one-copy row whose ClinVar list names the recessive carrier-list
+/// condition beside a dominant one: the list joins every submission's
+/// conditions, so it does not say which one this allele causes.
+pub const MIXED_CONDITIONS: &str = "ClinVar lists several conditions for this variant, including the recessive carrier-list condition and a dominant one, so whether this is a carrier result is unresolved: a genetic counsellor or a clinical test settles it";
+
 /// A condition mismatch requires review independently of the genotype and phase.
 pub fn interpretation(row: &Value) -> Option<(&'static str, Vec<&str>)> {
-    if matches!(row, Value::Object(fields) if fields.get("carrier_condition_mismatch") == Some(&Value::Bool(true)))
-    {
+    let flag = |key: &str| matches!(row, Value::Object(fields) if fields.get(key) == Some(&Value::Bool(true)));
+    if flag("carrier_condition_mismatch") {
+        if flag("carrier_condition_mixed") {
+            return Some((MIXED_CONDITIONS, Vec::new()));
+        }
         return Some((
             "ClinVar's condition could not be matched to the carrier-list condition. Review the variant before interpreting it as a carrier finding",
             Vec::new(),

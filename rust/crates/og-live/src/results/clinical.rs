@@ -1692,4 +1692,27 @@ mod tests {
             assert!(found.is_empty(), "{clinical}");
         }
     }
+
+    #[test]
+    fn mixed_dominant_and_recessive_conditions_read_as_unresolved_not_unmatched() {
+        let summary = parse(
+            r#""carrier":{"state":"ok","data":{"uncertain":[
+              {"gene":"HBB","variant":"chr11:5227002 T>A","genotype":"het",
+                "condition":"Sickle cell disease and beta-thalassemia","inheritance":"AR",
+                "clinvar_condition":"Dominant beta-thalassemia / Hb SS disease",
+                "carrier_condition_mismatch":true,"carrier_condition_mixed":true}
+            ]}}"#,
+        );
+        let mut found = Vec::new();
+        family_findings(&summary, &mut found);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].level, Level::Review);
+        assert!(
+            found[0]
+                .text
+                .contains("whether this is a carrier result is unresolved")
+        );
+        assert!(!found[0].text.contains("could not be matched"));
+        assert!(!found[0].text.contains("one changed copy can be enough"));
+    }
 }

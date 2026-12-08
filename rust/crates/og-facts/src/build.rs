@@ -24,7 +24,7 @@ use crate::vrs::{self, Bases};
 use og_summary::collect::{
     acmg::{Phenotype, explicit_disease_name},
     carrier::{condition_key, matches_condition},
-    clinvar::names_dominant_condition,
+    clinvar::{known_dominant_allele, names_dominant_condition},
     phase,
 };
 use og_summary::secondary_findings;
@@ -260,6 +260,28 @@ fn carrier_condition<'a>(
         }
     }
     result
+}
+
+/// The matching recessive panel condition when the gene is AR and ClinVar
+/// also names a dominant condition for the allele. ClinVar's list joins every
+/// submission's conditions, so it leaves the carrier reading unresolved.
+fn mixed_recessive_condition<'a>(
+    panel: &Carrier,
+    named: &'a str,
+    phenotype: Option<&Phenotype>,
+    allele: (&str, u64, &str, &str),
+) -> Option<&'a str> {
+    let (chrom, pos, reference, alt) = allele;
+    if panel.inheritance != "AR"
+        || !names_dominant_condition(named)
+        || known_dominant_allele(&panel.span.gene, chrom, pos.into(), reference, alt)
+    {
+        return None;
+    }
+    named.split(" / ").map(str::trim).find(|label| {
+        matches_condition(&panel.span.gene, &panel.condition, label)
+            || phenotype.is_some_and(|p| p.matches_name(label))
+    })
 }
 
 fn carrier_rows(summary: &Value) -> impl Iterator<Item = &Value> {
@@ -523,6 +545,14 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             CarrierCondition::Matched(name) => Some(name),
             _ => None,
         };
+        let mixed_condition = carrier.filter(|_| in_panel).and_then(|c| {
+            mixed_recessive_condition(
+                c,
+                named_condition,
+                ctx.panels.acmg_phenotypes.get(&gene),
+                (chrom, pos, r, a),
+            )
+        });
         let assessment = carrier_row.and_then(|(_, row)| phase::interpretation(row));
         let phase_unresolved = assessment
             .as_ref()
@@ -665,6 +695,10 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             "acmg_sf" => format!(
                 "{sig} {gene} variant ({call_label}), a gene on the ACMG secondary-findings list v3.3. ClinVar \
                  review: {star_text}. A result from research-grade sequencing: a clinical test confirms it."
+            ),
+            _ if ar_het && mixed_condition.is_some() => format!(
+                "{confirmed} ClinVar lists several conditions for this variant, including the recessive {} and a dominant one, so whether this is a carrier result is unresolved: a genetic counsellor or a clinical test settles it.",
+                mixed_condition.unwrap_or_default()
             ),
             _ if ar_het && carrier_mismatch => format!(
                 "{confirmed} The carrier assessment held this variant for condition review."

@@ -3,7 +3,8 @@
 use super::acmg::{same_allele, words};
 use super::assets::carrier_genes;
 use super::clinvar::{
-    Floor, Hit, HitRecords, VarKey, condition_fields, names_dominant_condition, obj, opt_int,
+    Floor, Hit, HitRecords, VarKey, condition_fields, known_dominant_allele,
+    names_dominant_condition, obj, opt_int,
 };
 use super::phase::{self, Call, Context, Decision, Disease, Genotype, Quality, Rule};
 use super::text::{self, gt_field};
@@ -24,6 +25,8 @@ struct Raw {
     disease: Disease,
     aside: bool,
     unverified: bool,
+    /// A dominant name cancelled a matching recessive one.
+    mixed: bool,
     item: IndexMap<String, Value>,
 }
 
@@ -167,6 +170,16 @@ impl Carrier {
                 let conditions = row.conditions.as_deref().unwrap_or_default();
                 let dominant = x.inheritance == "AR"
                     && conditions.iter().any(|c| names_dominant_condition(&c.name));
+                let recessive = |condition: &super::clinvar::Condition| {
+                    matches_condition(g, &x.condition, &condition.name)
+                        || phenotypes.get(g).is_some_and(|p| p.matches(condition))
+                };
+                // ClinVar's list joins every submission's conditions: a
+                // dominant name beside a matching recessive one leaves the
+                // carrier reading open, except for a known dominant allele.
+                let mixed = dominant
+                    && conditions.iter().any(recessive)
+                    && !known_dominant_allele(g, &key.0, key.1, &key.2, &key.3);
                 groups.entry(g.to_owned()).or_default().push(items.len());
                 items.push(Raw {
                     key: key.clone(),
@@ -175,12 +188,11 @@ impl Carrier {
                     gq: row.gq,
                     dp: row.dp,
                     disease: Disease::of(g, conditions, |condition| {
-                        !dominant
-                            && (matches_condition(g, &x.condition, &condition.name)
-                                || phenotypes.get(g).is_some_and(|p| p.matches(condition)))
+                        !dominant && recessive(condition)
                     }),
                     aside: sev.is_some(),
                     unverified: row.call_evidence.is_some(),
+                    mixed,
                     item,
                 });
             }
@@ -261,6 +273,9 @@ impl Carrier {
             let mismatch = raw.disease.mismatch && row.genotype != Genotype::Reference;
             if mismatch {
                 item.insert("carrier_condition_mismatch".into(), Value::Bool(true));
+                if raw.mixed && row.genotype == Genotype::Het {
+                    item.insert("carrier_condition_mixed".into(), Value::Bool(true));
+                }
             }
             let item = Value::Object(item);
             if raw.aside {
