@@ -116,14 +116,17 @@ run_in --cpus 2 --memory 4g -e JAVA_TOOL_OPTIONS="$(jvm_opts 4g)" "$GATK_IMAGE" 
 echo "[3/4] Naming each change on its transcript (bcftools csq) and counting the depth (bcftools mpileup)..."
 # norm splits multi-allelic records, so AD and AF hold one ALT each; csq
 # --local-csq reads each record alone (a clone's changes need not share a
-# haplotype). mpileup counts what Mutect2 reads by default: mapping quality
-# 20 and up, base quality 10 and up, duplicates and secondary reads left out.
+# haplotype). mpileup counts the depth for the read-support limit: mapping
+# quality 20 and up, base quality 10 and up, unmapped, secondary, QC-failed
+# and duplicate reads left out (--ff), and the reads of a pair that is not
+# properly paired kept (-A), as Mutect2 keeps them. Mutect2 has read filters
+# of its own as well, so this depth is close to what it read, not the same.
 # shellcheck disable=SC2016  # $1 to $7 belong to the inner bash
 run_in --cpus 1 --memory 2g "$BCFTOOLS_IMAGE" bash -euo pipefail -c '
     bcftools norm -m -any -f "$1" -Ou "$2" \
       | bcftools csq -v 0 -f "$1" -g "$3" -s - --local-csq -Ou \
       | bcftools query -f "%CHROM\t%POS\t%REF\t%ALT\t%FILTER\t%INFO/BCSQ\t[%AD]\t[%AF]\t[%DP]\n" > "$5"
-    bcftools mpileup -f "$1" -R "$4" -q 20 -Q 10 -B -d 100000 -a FORMAT/DP -Ou "$6" \
+    bcftools mpileup -f "$1" -R "$4" -q 20 -Q 10 -B -A --ff UNMAP,SECONDARY,QCFAIL,DUP -d 100000 -a FORMAT/DP -Ou "$6" \
       | bcftools query -f "%CHROM\t%POS\t[%DP]\n" > "$7"' \
   _ "${REF_FASTA_C}" "$(cpath "${P}_filtered.vcf.gz")" "$(cpath "${P}.gff3")" "$(cpath "${P}.bed")" \
   "$(cpath "${P}_calls.tsv")" "$(cpath "$BAM")" "$(cpath "${P}_pileup.tsv")"

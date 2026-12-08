@@ -1,0 +1,1 @@
+- CHIP (step 49): the depth behind each gene's read-support limit now counts the reads of a pair that is not properly paired (`bcftools mpileup -A`), as Mutect2 reads them, with the read filters written out. docs/49-chip.md no longer says this depth uses Mutect2's read filters: it is close to what the caller read, not the same count.
