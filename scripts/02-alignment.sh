@@ -127,7 +127,7 @@ COUNT_PIDS+=("$!")
 run_in \
   --cpus "${THREADS}" --memory 32g \
   "${MINIMAP2_IMAGE}" \
-  minimap2 -t "${THREADS}" -a -x sr \
+  minimap2 -t "${THREADS}" -a -x sr -Y \
     -R "@RG\tID:${SAMPLE}\tSM:${SAMPLE}\tPL:ILLUMINA\tLB:${SAMPLE}" \
     "$(cpath "$MMI")" \
     "/genome/${SAMPLE}/${FASTQ_SUBDIR}/${SAMPLE}_R1.fastq.gz" \

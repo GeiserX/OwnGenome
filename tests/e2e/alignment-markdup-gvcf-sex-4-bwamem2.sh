@@ -47,6 +47,8 @@ check_ge "reads flagged as duplicates (samtools flagstat)" "${DUPS:-0}" 1
 HDR=$(sam view -H "$BAM" 2>/dev/null)
 check "the BAM header records samtools markdup" has '^@PG.*ID:samtools.*markdup' "$HDR"
 check "the BAM header records bwa-mem2" has '^@PG.*ID:bwa-mem2' "$HDR"
+check_eq "supplementary records with a hard clip (H) in the CIGAR (bwa-mem2 -Y)" \
+  "$(sam view -f 0x800 "$BAM" 2>/dev/null | awk '$6 ~ /H/' | wc -l | tr -d ' ')" 0
 TAB=$'	'
 check "@RG SM equals the sample name (${BS})" has "^@RG.*${TAB}SM:${BS}(${TAB}|\$)" "$HDR"
 check "the BAM is coordinate-sorted" has '^@HD.*SO:coordinate' "$HDR"
