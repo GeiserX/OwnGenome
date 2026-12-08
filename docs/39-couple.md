@@ -8,7 +8,7 @@ Step 39 compares the findings of two partners named in a pedigree.
 - **X-linked findings.** The explanation describes transmission when the finding supports the listed condition. For PCDH19-related epilepsy, heterozygous females and mosaic males can be affected. Nonmosaic hemizygous males are usually spared and can pass the change to daughters. For FMR1, the report shows each CGG repeat estimate and its interval. The chance of a maternal premutation expanding to a full mutation depends on repeat length and AGG interruptions.
 - **Condition-specific review.** The screen keeps unmatched, ambiguous, or low-confidence findings visible and withholds the numeric estimate. A gene's presence on the ACMG secondary findings list does not establish dominant inheritance for a particular allele.
 
-Each finding comes with its ClinVar review stars, the condition ClinVar names for the allele, and a one-line explanation. A residual-risk list names what the screen does not see. Opt-in: it runs only when the pedigree marks two samples as partners.
+Each finding comes with its ClinVar review stars, the condition ClinVar names for the allele, and a one-line explanation. When a reproductive risk is modeled on a ClinVar record with 0 stars (no assertion criteria), its row and explanation say to confirm the classification first; the risk itself is still given. A residual-risk list names what the screen does not see. Opt-in: it runs only when the pedigree marks two samples as partners.
 
 This is a screen, not a diagnosis, and not medical advice. A result that matters for a pregnancy needs a clinical carrier test and a genetic counsellor, who can also say what a negative screen leaves out for your ancestry.
 

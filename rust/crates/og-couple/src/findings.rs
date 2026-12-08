@@ -85,6 +85,9 @@ pub struct Finding {
     pub fmr1_premutations: u8,
     /// A complete genotype eligible for a transmission model.
     pub modelable_gt: bool,
+    /// From a ClinVar record with no assertion criteria (0 stars): its
+    /// classification is unreviewed, apart from the call's quality.
+    pub zero_star: bool,
 }
 
 impl Finding {
@@ -99,6 +102,7 @@ impl Finding {
             fmr1_repeat: None,
             fmr1_premutations: 0,
             modelable_gt: false,
+            zero_star: false,
         }
     }
 }
@@ -407,6 +411,7 @@ pub fn clinvar(
             );
             let mut f = Finding::new(g, text, z.copies());
             f.low = h.low_confidence;
+            f.zero_star = h.stars == 0;
             f.modelable_gt = modelable_gt
                 && h.gq.is_some()
                 && h.dp.is_some()

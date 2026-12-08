@@ -397,6 +397,38 @@ fn without_a_par_file_a_male_call_in_par1_is_one_copy_and_outside_hemizygous() {
     }
 }
 
+/// A risk modeled on a ClinVar record with no assertion criteria (0 stars)
+/// says so in its row and its explanation; the same pair of reviewed records
+/// gets no such words. The model itself is unchanged.
+#[test]
+fn a_risk_on_a_zero_star_record_says_to_confirm_the_classification() {
+    let t = Dir::new("zero-star");
+    let cf = "Cystic_fibrosis";
+    let a = plain(&[hit("CFTR", "GT:GQ:DP", "0/1:60:30", cf)]);
+    let zero = hit("CFTR", "GT:GQ:DP", "0/1:60:35", cf)
+        .replace(REVIEWED, "no_assertion_criteria_provided");
+    let (rows, _) = screen(&t, "zero", &a, &plain(&[zero]), true);
+    assert_eq!(
+        cell(&rows, "CFTR", "offspring_risk"),
+        "1 in 4 inherit both changes (conditional) (0-star ClinVar record: confirm the classification first)"
+    );
+    assert!(
+        cell(&rows, "CFTR", "explanation").contains(
+            "has no assertion criteria (0 stars), so its classification has not been reviewed"
+        ),
+        "{rows:?}"
+    );
+    assert_eq!(cell(&rows, "CFTR", "genotype_model"), "ar_het_cross");
+    // Control: both records reviewed.
+    let b = plain(&[hit("CFTR", "GT:GQ:DP", "0/1:60:35", cf)]);
+    let (rows, _) = screen(&t, "reviewed", &a, &b, true);
+    assert_eq!(
+        cell(&rows, "CFTR", "offspring_risk"),
+        "1 in 4 inherit both changes (conditional)"
+    );
+    assert!(!cell(&rows, "CFTR", "explanation").contains("0 stars"));
+}
+
 #[test]
 fn a_haploid_call_on_an_autosome_is_one_copy() {
     let t = Dir::new("haploid");

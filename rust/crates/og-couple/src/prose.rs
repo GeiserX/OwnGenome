@@ -79,6 +79,11 @@ impl Row {
     }
 }
 
+/// Said beside a risk modeled on a ClinVar record with no assertion
+/// criteria.
+const ZERO_STAR: &str = "A ClinVar record behind this risk has no assertion criteria (0 stars), so its \
+classification has not been reviewed; confirm the classification before relying on this risk.";
+
 /// `1 in 4`, `1 in 2`, `every`.
 fn odds(quarters: u8) -> &'static str {
     match quarters {
@@ -470,6 +475,16 @@ pub fn screen_couple(
                 why.push_str(" Multiple findings in one partner may require phasing.");
             }
             ("condition-specific review".to_owned(), why)
+        };
+        // A modeled ClinVar record with no assertion criteria: the model
+        // stays, but says its classification is unreviewed.
+        let (risk, why) = if supported && fa.iter().chain(&fb).any(|f| f.zero_star) {
+            (
+                format!("{risk} (0-star ClinVar record: confirm the classification first)"),
+                format!("{why} {ZERO_STAR}"),
+            )
+        } else {
+            (risk, why)
         };
         rows.push(Row {
             gene: (*name).to_owned(),

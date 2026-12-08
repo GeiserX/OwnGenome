@@ -33,9 +33,11 @@ fn run(t: &Dir, a: &str, b: &str, opts: &[&str]) -> (u8, String) {
     og("screen", &args)
 }
 
+/// A reviewed (two-star) record: a 0-star one adds its own words to a
+/// modeled risk.
 fn hit(site: &str, gene: &str, condition: &str, genotype: &str) -> String {
     format!(
-        "{site}\t.\tPASS\tGENEINFO={gene}:1;CLNSIG=Pathogenic;CLNDN={condition}\tGT:GQ:DP\t{genotype}\n"
+        "{site}\t.\tPASS\tGENEINFO={gene}:1;CLNSIG=Pathogenic;CLNREVSTAT=criteria_provided,_multiple_submitters,_no_conflicts;CLNDN={condition}\tGT:GQ:DP\t{genotype}\n"
     )
 }
 

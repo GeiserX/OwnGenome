@@ -1,0 +1,1 @@
+- Couple screen: a reproductive risk modeled on a ClinVar record with 0 stars (no assertion criteria) now says in its row and explanation that the classification is unreviewed and needs confirming first. The risk is still given while the rule for 0-star records is decided.
