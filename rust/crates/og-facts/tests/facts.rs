@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use og_facts::build::{Built, Genome, build};
+use og_facts::build::{Built, CLINVAR_ONLY, Genome, build};
 use og_facts::panels::Panels;
 use og_facts::rules::{fact_id, sha256_hex, term_ok};
 use pycompat::json::{self, Value};
@@ -1885,15 +1885,41 @@ fn a_one_site_gene_whose_site_cannot_be_cited_is_partly_assessed() {
 }
 
 #[test]
+fn coverage_says_the_clinvar_screen_exports_plp_alleles_only() {
+    // Step 23 keeps a rare predicted loss-of-function call in BRCA1 for
+    // review; ClinVar holds no record for it, so the file has no BRCA1 fact.
+    let sections = format!(
+        r#"{},"acmg_sf":{{"state":"ok","data":{{"high_impact":[
+            {{"gene":"BRCA1","variant":"chr17:43094000 A>-","consequence":"frameshift_variant","impact":"HIGH"}}]}}}}"#,
+        full_sections()
+    );
+    let (b, _) = run("clinvar-only-scope", &sections);
+    assert!(fact(&b, "acmg_sf", "BRCA1").is_empty());
+    for gene in ["BRCA1", "HEXA"] {
+        let row = coverage(&b, gene)[0];
+        assert_eq!(st(row, &["state"]), "assessed", "{gene}");
+        assert_eq!(st(row, &["note"]), CLINVAR_ONLY, "{gene}");
+    }
+    assert!(CLINVAR_ONLY.contains("not exported"));
+    // A gene no ClinVar-screened panel names keeps its note as it was.
+    assert!(!st(coverage(&b, "COMT")[0], &["note"]).contains(CLINVAR_ONLY));
+    // Without the screen nothing was exported from it, so no scope note.
+    let (none, _) = run(
+        "clinvar-only-scope-missing",
+        &swap("clinvar", r#""clinvar":{"state":"missing"}"#),
+    );
+    let row = coverage(&none, "BRCA1")[0];
+    assert_eq!(st(row, &["state"]), "not_assessed");
+    assert!(!st(row, &["note"]).contains(CLINVAR_ONLY));
+}
+
+#[test]
 fn coverage_note_keeps_the_unread_exon_when_present() {
     let sections = full_sections();
     let (before, _) = run("without-worst-exon", &sections);
     let baseline = coverage(&before, "PMS2")[0];
-    let note = st(baseline, &["note"]);
-    assert_eq!(
-        note,
-        "81.0% of the gene had 10 or more reads of mapping quality 20 or more (segdup)"
-    );
+    let note = "81.0% of the gene had 10 or more reads of mapping quality 20 or more (segdup)";
+    assert_eq!(st(baseline, &["note"]), format!("{note}. {CLINVAR_ONLY}"));
 
     let sections = sections.replace(
         r#""share":0.81,"status":"not read""#,
@@ -1904,7 +1930,7 @@ fn coverage_note_keeps_the_unread_exon_when_present() {
     assert_eq!(st(row, &["state"]), "partial");
     assert_eq!(
         st(row, &["note"]),
-        format!("{note}. Exon PMS2:exon3 was not read (41.2% callable)")
+        format!("{note}. Exon PMS2:exon3 was not read (41.2% callable). {CLINVAR_ONLY}")
     );
 }
 
@@ -2652,6 +2678,9 @@ fn coverage_percentages_respect_the_cutoff_and_round_to_the_nearest_when_possibl
         );
         let (bundle, _) = run(&format!("coverage-percent-{tag}"), &sections);
         let note = st(coverage(&bundle, "PMS2")[0], &["note"]);
+        let note = note
+            .strip_suffix(&format!(". {CLINVAR_ONLY}"))
+            .unwrap_or(note);
         if !note.starts_with(&format!("{display}% of the gene"))
             || !note.ends_with(&format!("PMS2:exon3 was not read ({display}% callable)"))
         {

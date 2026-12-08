@@ -1,0 +1,1 @@
+- The OwnHealth facts file now says, on each ACMG SF and carrier-panel gene the ClinVar screen read, that only ClinVar Pathogenic and Likely pathogenic variants are exported. A rare predicted loss-of-function call or a structural variant that the HTML report lists for review is not in the file, so "assessed" with no finding no longer reads as a clear gene.

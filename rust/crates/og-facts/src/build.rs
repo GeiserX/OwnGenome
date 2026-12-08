@@ -2383,8 +2383,42 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
         };
         put(row, "note", s(&clean_text(&note)));
     }
+    // The screen exports ClinVar's P/LP alleles only. A gene of the ACMG SF
+    // list or the carrier panel it read says so last, so "assessed" with no
+    // finding never reads as clear of the candidates the HTML report keeps
+    // for review. A gene the opt-out hides exports nothing from it.
+    if clinvar {
+        let panel: HashSet<&str> = (ctx.panels.acmg.iter().map(|(g, _)| g.as_str()))
+            .chain(ctx.panels.carrier.iter().map(|c| c.span.gene.as_str()))
+            .collect();
+        for row in &mut rows {
+            let Some(gene) = text(row, &["id"]) else {
+                continue;
+            };
+            let screened = panel.contains(gene);
+            if !screened
+                || text(row, &["scope"]) != Some("gene")
+                || text(row, &["state"]) == Some("not_assessed")
+                || (hide && secondary_findings::hides(gene))
+            {
+                continue;
+            }
+            let note = match text(row, &["note"]) {
+                Some(old) => format!("{old}. {CLINVAR_ONLY}"),
+                None => CLINVAR_ONLY.to_owned(),
+            };
+            // A note already at the importer's limit keeps its evidence
+            // whole rather than end on a cut sentence.
+            if note.chars().count() <= MAX_TEXT {
+                put(row, "note", s(&note));
+            }
+        }
+    }
     rows
 }
+
+/// The scope note of a gene the ClinVar screen read.
+pub const CLINVAR_ONLY: &str = "Only variants ClinVar lists as Pathogenic or Likely pathogenic are exported for this gene; rare predicted loss-of-function and structural-variant candidates are listed for review in the HTML report and are not exported, so no finding here does not rule them out";
 
 /// A locus the run did not assess, as a coverage row.
 fn locus(id: &str, why: &str) -> Value {
