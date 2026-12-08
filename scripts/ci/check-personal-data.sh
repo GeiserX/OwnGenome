@@ -155,6 +155,7 @@ tests/parity/golden/report-render/*/*.txt     ATXN1    30/37
 rust/crates/og-render/tests/display_sv.rs     "PABPN1", "sizing": "sized", "repeat_count": "10/11"
 rust/crates/og-summary/src/collect/group_c/tests.rs  REPCN:REPCI:SO:ADSP\t{gt}:{counts}:{ci}:{support}:8/8
 rust/crates/og-live/src/results/sv.rs          FMR1 has 9/400 repeats.
+rust/crates/og-live/src/results/sv.rs          "locus":"ATXN10","repeat_count":"20/400","status":"pre_mutation"
 rust/crates/og-live/src/results/sv.rs          "locus": "TBP", "repeat_count": "20/44"
 rust/crates/og-live/src/results/sv.rs          "locus": "HTT", "repeat_count": "17/19"
 rust/crates/og-live/src/results/sv.rs          "locus": "DMPK", "repeat_count": "5/80"
