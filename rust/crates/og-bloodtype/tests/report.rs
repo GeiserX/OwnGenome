@@ -265,16 +265,39 @@ fn h_deficiency_overrides_red_cell_abo_but_preserves_abo_genotype() {
     let mut bombay = records.to_vec();
     bombay.push(rec("FUT2_01N02", "1/1"));
     assert_eq!(run(&d, &bombay, None)["ABO"][..2], ["Oh (Bombay)", "A1/B"]);
-    let mut secretor = records.to_vec();
     let markers = read_markers(&markers()).unwrap();
-    secretor.extend(
+    let fut2 = |format: &str, sample: &str| -> Vec<String> {
         markers
             .values()
             .filter(|m| m.system == "Secretor")
-            .map(|m| rec(&m.name, "0/0")),
-    );
+            .map(|m| {
+                format!(
+                    "{}\t{}\t.\t{}\t{}\t50\tPASS\t.\t{format}\t{sample}\n",
+                    m.chrom, m.pos, m.ref_, m.alt
+                )
+            })
+            .collect()
+    };
+    // GT-only FUT2 reference calls and no BAM: nothing shows reads over
+    // FUT2, so a deletion of the whole gene (Indian Bombay) is not ruled out.
+    let mut gt_only = records.to_vec();
+    gt_only.extend(fut2("GT", "0/0"));
+    let row = run(&d, &gt_only, None);
     assert_eq!(
-        run(&d, &secretor, None)["ABO"][..2],
+        row["ABO"][..2],
+        ["H-deficient (Bombay subtype not determined)", "A1/B"]
+    );
+    assert!(
+        row["ABO"][3]
+            .contains("a deletion of the whole FUT2 gene (as in Indian Bombay) is not ruled out"),
+        "{:?}",
+        row["ABO"]
+    );
+    // The same calls with measured read depth: FUT2 is there, para-Bombay.
+    let mut measured = records.to_vec();
+    measured.extend(fut2("GT:GQ:DP", "0/0:50:30"));
+    assert_eq!(
+        run(&d, &measured, None)["ABO"][..2],
         ["Para-Bombay", "A1/B"]
     );
 }

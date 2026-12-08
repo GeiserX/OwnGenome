@@ -5,7 +5,7 @@
 //! of the assay. BAM depth describes coverage and does not supply a genotype.
 
 use crate::Error;
-use crate::genotypes::{Genotyped, Site, Status};
+use crate::genotypes::{Genotyped, MIN_DEPTH, Site, Status};
 use crate::markers::Regions;
 use og_cn::catalog::{CallRule, Locus};
 use og_cn::engine::{self, AssessError, Means, Reason, Sex};
@@ -1322,11 +1322,26 @@ fn system_rhd(sites: &Genotyped, rhd: &RhdDepth, row: &Locus) -> Result<Row, Err
     ))
 }
 
+/// Whether reads were seen at every FUT2 site: a firm call with a read
+/// depth (FORMAT `DP` or `MIN_DP`), or BAM depth, of at least
+/// [`MIN_DEPTH`]. A secretor reading is the absence of a FUT2 null call; a
+/// `GT`-only reference call or an empty block over a deleted FUT2 says that
+/// too, so only measured reads show the gene is there.
+fn fut2_measured(sites: &Genotyped) -> bool {
+    let fut2 = null_rows("Secretor", sites);
+    !fut2.is_empty()
+        && fut2.iter().all(|s| {
+            s.n.is_some()
+                && s.weak.is_empty()
+                && (s.measured || s.depth.is_some_and(|d| d >= MIN_DEPTH))
+        })
+}
+
 /// H on red cells needs FUT1: without it (two FUT1 null copies) the ABO
 /// alleles make no A or B there. Names Bombay or para-Bombay from the
-/// secretor row (para-Bombay only from a secretor row at confidence high),
-/// and says so in the ABO row.
-fn bombay(rows: &mut [Row]) {
+/// secretor row, and says so in the ABO row. Para-Bombay needs a secretor
+/// row at confidence high and reads at every FUT2 site (`fut2_measured`).
+fn bombay(rows: &mut [Row], fut2_measured: bool) {
     let at = |rows: &[Row], s: &str| rows.iter().position(|r| r.system == s);
     let (Some(h), Some(se), Some(abo)) = (at(rows, "H"), at(rows, "Secretor"), at(rows, "ABO"))
     else {
@@ -1345,20 +1360,20 @@ fn bombay(rows: &mut [Row]) {
             "Oh (Bombay)",
             "H deficiency prevents red-cell A and B expression even when the ABO genotype encodes those antigens",
         )
-    } else if rows[se].phenotype == ss.plus && rows[se].confidence == "high" {
+    } else if rows[se].phenotype == ss.plus && rows[se].confidence == "high" && fut2_measured {
         (
             "H- (para-Bombay)",
             "Para-Bombay",
             "FUT2 can make H in secretions; red cells can carry little or no H, A or B antigen",
         )
     } else if rows[se].phenotype == ss.plus {
-        // A secretor reading is the absence of a FUT2 null call. Weak or
-        // incomplete FUT2 calls do not rule out a deletion of the whole
-        // gene (Indian Bombay: FUT1 c.725T>G with FUT2 deleted).
+        // A secretor reading is the absence of a FUT2 null call. Without
+        // measured reads at every FUT2 site it does not rule out a deletion
+        // of the whole gene (Indian Bombay: FUT1 c.725T>G with FUT2 deleted).
         (
             "H-",
             "H-deficient (Bombay subtype not determined)",
-            "H deficiency affects red-cell A and B expression; the secretor reading rests on FUT2 calls that are not firm, and a deletion of the whole FUT2 gene (as in Indian Bombay) is not assessed, so Bombay and para-Bombay are not told apart",
+            "H deficiency affects red-cell A and B expression; Bombay subtype not determined: a deletion of the whole FUT2 gene (as in Indian Bombay) is not ruled out, because the secretor reading does not rest on firm FUT2 calls with measured read depth at every FUT2 site",
         )
     } else {
         (
@@ -1477,7 +1492,7 @@ pub fn predict(sites: &Genotyped, rhd: &RhdDepth, rhd_row: &Locus) -> Result<Vec
             "weak secretor alleles (such as FUT2 c.418A>T, also written c.385A>T) and a deletion of the whole FUT2 gene are not assessed",
         );
     }
-    bombay(&mut rows);
+    bombay(&mut rows, fut2_measured(sites));
     let (mut first, rest): (Vec<Row>, Vec<Row>) =
         rows.into_iter().partition(|r| !r.lacks_high.is_empty());
     first.extend(rest);
@@ -1583,7 +1598,7 @@ mod tests {
                     Row::new("Secretor", secretor_phenotype, ".", "high", ""),
                     Row::new("ABO", "A", "A1/O.01", confidence, ""),
                 ];
-                bombay(&mut rows);
+                bombay(&mut rows, true);
                 assert_eq!(rows[2].phenotype, abo_phenotype);
                 assert_eq!(rows[2].genotype, "A1/O.01");
                 assert_eq!(rows[2].confidence, confidence);
@@ -1613,6 +1628,7 @@ mod tests {
                     depth: None,
                     note: String::new(),
                     weak: String::new(),
+                    measured: false,
                     phase: None,
                 },
             );

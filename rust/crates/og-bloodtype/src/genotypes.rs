@@ -98,6 +98,10 @@ pub struct Site {
     pub note: String,
     /// Why the call is weak (`GQ 5 under 20`), empty when it is not.
     pub weak: String,
+    /// The VCF call gives a read depth (`DP`, else `MIN_DP`) of at least
+    /// [`MIN_DEPTH`]: reads were seen there. A `GT`-only call says nothing
+    /// about reads, and is not weak either.
+    pub measured: bool,
     /// The phase of the call, when the VCF gives one.
     pub phase: Option<Phase>,
 }
@@ -111,6 +115,7 @@ impl Site {
             depth: None,
             note: String::new(),
             weak: String::new(),
+            measured: false,
             phase: None,
         }
     }
@@ -205,6 +210,8 @@ struct Reading {
     alts: BTreeMap<String, i64>,
     /// Why the call is weak, empty when it is not.
     weak: String,
+    /// The call gives a read depth of at least [`MIN_DEPTH`].
+    measured: bool,
     phase: Option<Phase>,
 }
 
@@ -217,6 +224,7 @@ impl Reading {
             note,
             alts: BTreeMap::new(),
             weak: String::new(),
+            measured: false,
             phase: None,
         }
     }
@@ -275,6 +283,11 @@ impl Quality {
             why.push(format!("DP {raw} under {}", MIN_DEPTH as i64));
         }
         why.join(", ")
+    }
+
+    /// Whether the call gives a read depth of at least [`MIN_DEPTH`].
+    fn measured(&self) -> bool {
+        self.dp.as_ref().is_some_and(|(_, dp)| *dp >= MIN_DEPTH)
     }
 }
 
@@ -363,6 +376,7 @@ impl Evidence {
             } else {
                 b.weak.clone()
             };
+            site.measured = b.measured && site.weak.is_empty();
             site.phase = if b.weight == Weight::Alt && self.alts.len() == 1 && !self.phase_conflict
             {
                 b.phase.clone()
@@ -419,6 +433,7 @@ fn read_block(alleles: &[&str], quality: &Quality, filt: &str) -> Reading {
         note: String::new(),
         alts: BTreeMap::new(),
         weak: quality.weak(),
+        measured: quality.measured(),
         phase: None,
     }
 }
@@ -632,6 +647,7 @@ fn read_record(
         note,
         alts: called_alts,
         weak: quality.weak(),
+        measured: quality.measured(),
         phase,
     })
 }

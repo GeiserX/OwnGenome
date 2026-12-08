@@ -2017,7 +2017,7 @@ fn para_bombay_needs_a_firm_secretor_reading() {
     );
     let firm = run30(&[vl("FUT1_01N09", "1/1"), vl("ABO_261", "0/1")]);
     c.eq(
-        "control: firm FUT2 reference calls still give para-Bombay",
+        "control: firm FUT2 reference calls over 30 reads of BAM depth still give para-Bombay",
         (firm.ph("H"), firm.ph("ABO")),
         ("H- (para-Bombay)".into(), "Para-Bombay".into()),
     );
