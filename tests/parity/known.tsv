@@ -479,7 +479,7 @@ bloodtype	abo-ab-no-bam	e.tsv	BAM coverage is evidence of depth only and an unty
 bloodtype	abo-ab-no-bam	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. Duffy has medium confidence and reports the alternative when GATA phase is unresolved.
 bloodtype	abo-ab-no-bam	stdout	The displayed blood group states retain unknown or unresolved phenotype results. The displayed Duffy prediction has medium confidence when phase is unresolved.
 bloodtype	abo-bad-para-bombay-lan	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
-bloodtype	abo-bad-para-bombay-lan	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
+bloodtype	abo-bad-para-bombay-lan	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. With one c.261delG chromosome, a homozygous c.803G>C has one copy on each chromosome, and the unphased c.802G>A adds up to two ABO alleles only on the c.261delG chromosome, so the genotype reads B/O.01 at not determined.
 bloodtype	abo-bad-para-bombay-lan	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
 bloodtype	abo-odd-fyx-kidd-two-nulls	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
 bloodtype	abo-odd-fyx-kidd-two-nulls	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.

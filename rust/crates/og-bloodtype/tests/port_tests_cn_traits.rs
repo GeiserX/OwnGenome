@@ -604,16 +604,30 @@ fn s03_abo() {
     );
     let b = run(
         &[
-            vl("ABO_261", "0/1"),
-            vl("ABO_803", "0/1"),
-            vl("ABO_796", "0/1"),
+            vl("ABO_261", "0|1"),
+            vl("ABO_803", "0|1"),
+            vl("ABO_796", "0|1"),
         ],
         &d2,
     );
     c.eq(
-        "B/O",
+        "B/O, phased with c.261",
         (b.ph("ABO"), b.gt("ABO")),
         ("B".into(), "B/O.01".into()),
+    );
+    c.eq(
+        "B/O without shared phase: not determined (B, or A with ABO*O.01.41)",
+        run(
+            &[
+                vl("ABO_261", "0/1"),
+                vl("ABO_803", "0/1"),
+                vl("ABO_796", "0/1"),
+            ],
+            &d2,
+        )
+        .ph("ABO")
+        .as_str(),
+        "not determined",
     );
     let ab = run(
         &[
@@ -633,20 +647,25 @@ fn s03_abo() {
         has(&ab.note("ABO"), "c.1061delC, a deletion in a run of C"),
         true,
     );
-    let o2 = run(&[vl("ABO_261", "0/1"), vl("ABO_802", "0/1")], &d2);
+    let o2 = run(&[vl("ABO_261", "0|1"), vl("ABO_802", "0|1")], &d2);
     c.eq(
         "O.01/O.02 is O",
         (o2.ph("ABO"), o2.gt("ABO")),
         ("O".into(), "O.01/O.02".into()),
     );
     c.eq(
-        "two B markers on one functional allele: not determined",
-        run(&[vl("ABO_261", "0/1"), vl("ABO_803", "1/1")], &d2)
+        "O.01/O.02 without shared phase: not determined (O, or A with ABO*O.01.57)",
+        run(&[vl("ABO_261", "0/1"), vl("ABO_802", "0/1")], &d2)
             .ph("ABO")
             .as_str(),
         "not determined",
     );
-    let odd = run(&[vl("ABO_261", "0/1"), vl("ABO_803", "0/1")], &d2);
+    c.eq(
+        "c.803G>C on both chromosomes beside one c.261 insertion: one B",
+        run(&[vl("ABO_261", "0/1"), vl("ABO_803", "1/1")], &d2).gt("ABO"),
+        "B/O.01".to_owned(),
+    );
+    let odd = run(&[vl("ABO_261", "0|1"), vl("ABO_803", "0|1")], &d2);
     c.eq(
         "c.803 without c.796: B, confidence low",
         (odd.ph("ABO"), odd.cf("ABO")),
