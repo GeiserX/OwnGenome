@@ -672,6 +672,18 @@ fn a_family_genotype_names_each_member() {
         "{err}{words}"
     );
     assert_eq!(read_rows(&d.p("top.tsv"))[0]["genotype"], "0/0:0/1:0/1");
+    // M and F are marked unaffected in the PED: Exomiser's inheritance
+    // filter drops every dominant candidate they carry, and the report says
+    // so instead of leaving the reader to think it only scored them lower.
+    assert!(
+        words.contains(
+            "Family: M and F were marked unaffected. Exomiser removes a variant from the dominant ranks when \
+             someone marked unaffected carries it, so a dominant cause with incomplete or late-onset \
+             penetrance can be missing here. Compare with a run that leaves them unmarked, or with the \
+             single-sample run.\n"
+        ),
+        "{words}"
+    );
 }
 
 #[test]

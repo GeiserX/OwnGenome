@@ -66,13 +66,13 @@ The step checks every term against the HPO release inside Exomiser's data. A ter
 
 ## Family mode (bash only)
 
-With the genotypes of relatives Exomiser can tell which variants fit the way the condition runs in the family: a variant shared by an unaffected parent is less likely to cause a dominant condition, and a de novo one is more likely. Run step 38 on the family first, then:
+With the genotypes of relatives Exomiser can tell which variants fit the way the condition runs in the family: a variant that a relative marked unaffected also carries is removed from the dominant ranks (not just scored lower), and a de novo one is more likely. Run step 38 on the family first, then:
 
 ```bash
 HPO=HP:0001156,HP:0001363 EXOMISER_FAMILY=my_family EXOMISER_UNAFFECTED=mother,father ./scripts/48-exomiser.sh child
 ```
 
-`EXOMISER_FAMILY` is the step 38 folder (`family.vcf.gz` and `pedigree.tsv`); the sample on the command line is the person the terms describe, marked affected. `EXOMISER_AFFECTED` names other members who have the condition, `EXOMISER_UNAFFECTED` those who do not, and everyone else is unknown, which Exomiser does not filter on. The pedigree of step 38 has no affected column, so the step asks rather than guesses. The PED file it writes is `${SAMPLE}_exomiser.ped`. The Nextflow pipeline runs the single-sample mode only.
+`EXOMISER_FAMILY` is the step 38 folder (`family.vcf.gz` and `pedigree.tsv`); the sample on the command line is the person the terms describe, marked affected. `EXOMISER_AFFECTED` names other members who have the condition, `EXOMISER_UNAFFECTED` those who do not, and everyone else is unknown, which Exomiser does not filter on. Name a relative in `EXOMISER_UNAFFECTED` only when the condition could not be there without signs (complete penetrance, onset before the relative's age). A condition with incomplete or late-onset penetrance can be carried by a relative with no signs yet, and marking them unaffected removes the cause from the dominant ranks: leave such a relative unknown, and keep the single-sample run to compare. The report names the relatives marked unaffected and says this. The pedigree of step 38 has no affected column, so the step asks rather than guesses. The PED file it writes is `${SAMPLE}_exomiser.ped`. The Nextflow pipeline runs the single-sample mode only.
 
 ## Output
 

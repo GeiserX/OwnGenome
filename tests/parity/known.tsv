@@ -648,6 +648,8 @@ summary-collect	c-nf	nf.json	Only rs10455872 G contributes to the LPA marker sig
 traits	apoe-00	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
 traits	apoe-01	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
 traits	apoe-02	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
+exomiser	report-family	stdout	With relatives marked unaffected in the PED, the report says that Exomiser removes the dominant candidates they carry.
+exomiser	report-family	words.txt	With relatives marked unaffected in the PED, the report says that Exomiser removes the dominant candidates they carry.
 traits	apoe-10	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
 traits	apoe-11	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
 traits	apoe-12	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.

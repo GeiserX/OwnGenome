@@ -620,6 +620,41 @@ fn ped_members(path: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The members the PED marks unaffected (status 1), in its line order.
+fn ped_unaffected(path: &Path) -> Vec<String> {
+    crate::read_lines(&path.display().to_string(), Utf8::Replace)
+        .map(|lines| {
+            lines
+                .iter()
+                .filter_map(|l| {
+                    let c: Vec<&str> = l.strip_suffix('\n').unwrap_or(l).split('\t').collect();
+                    (c.len() > 5 && c[5] == "1").then(|| c[1].to_owned())
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The family line: Exomiser's inheritance filter does not score a variant
+/// an unaffected member carries lower, it drops it from the dominant ranks
+/// (Jannovar's autosomal dominant rule), which a carrier without signs yet
+/// (incomplete or late-onset penetrance) makes wrong.
+fn family_line(unaffected: &[String]) -> Option<String> {
+    let (last, rest) = unaffected.split_last()?;
+    let names = if rest.is_empty() {
+        last.clone()
+    } else {
+        format!("{} and {last}", rest.join(", "))
+    };
+    Some(format!(
+        "Family: {names} {} marked unaffected. Exomiser removes a variant from the dominant ranks when \
+         someone marked unaffected carries it, so a dominant cause with incomplete or late-onset \
+         penetrance can be missing here. Compare with a run that leaves them unmarked, or with the \
+         single-sample run.",
+        if rest.is_empty() { "was" } else { "were" },
+    ))
+}
+
 /// Exomiser's variants TSV: its rows, each checked to have one cell per
 /// column.
 fn read_variants(path: &str) -> Result<Vec<og_tsv::Row>, Error> {
@@ -830,12 +865,20 @@ pub fn report(a: &Report<'_>) -> Result<String, Error> {
         .ok()
         .and_then(|p| p.parent().map(Path::to_path_buf))
         .unwrap_or_default();
-    let members = ped_members(&dir.join(format!("{}_exomiser.ped", a.sample)));
-    let (text, ranks) = words(&rows, &terms, &members);
-    crate::write_atomic(a.text, (text.join("\n") + "\n").as_bytes())?;
-    // The searched line and one line per rank kept.
+    let ped = dir.join(format!("{}_exomiser.ped", a.sample));
+    let members = ped_members(&ped);
+    let (mut text, ranks) = words(&rows, &terms, &members);
+    // The searched line and one line per rank kept, then the family line,
+    // which the file holds right before the note.
     let shown = if rows.is_empty() { 1 } else { 1 + ranks };
-    Ok(text[..shown].join("\n") + "\n")
+    let mut out = text[..shown].join("\n") + "\n";
+    if let Some(line) = family_line(&ped_unaffected(&ped)) {
+        out.push_str(&line);
+        out.push('\n');
+        text.insert(text.len() - 1, line);
+    }
+    crate::write_atomic(a.text, (text.join("\n") + "\n").as_bytes())?;
+    Ok(out)
 }
 
 const PREPARE: Spec = Spec {
