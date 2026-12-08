@@ -719,7 +719,10 @@ mod conflicting_tests {
             ])
         );
         assert_eq!(r["low_confidence"], Value::Bool(true));
-        assert!(!r.contains_key("call_evidence"), "a table without the column");
+        assert!(
+            !r.contains_key("call_evidence"),
+            "a table without the column"
+        );
         let p = write("empty.tsv", HEAD);
         let Value::Object(v) = conflicting(&p, false).unwrap() else {
             panic!("not an object")

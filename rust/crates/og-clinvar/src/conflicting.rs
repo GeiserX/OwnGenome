@@ -512,9 +512,12 @@ chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1;CLNSIG=Conflicting_classifications_of_p
     /// metric above the floor is not.
     #[test]
     fn a_call_without_gq_or_dp_is_held_for_confirmation() {
-        let head = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n";
+        let head =
+            "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n";
         assert_eq!(
-            held(&format!("{head}{CONF}\tGT:GQ:DP\t0/1:.:.\n{CONF}\tGT\t0/1\n")),
+            held(&format!(
+                "{head}{CONF}\tGT:GQ:DP\t0/1:.:.\n{CONF}\tGT\t0/1\n"
+            )),
             [
                 ("yes".to_owned(), crate::MISSING_READ_QUALITY.to_owned()),
                 ("yes".to_owned(), crate::MISSING_READ_QUALITY.to_owned()),
