@@ -25,8 +25,8 @@
 # lock_acquire / lock_release, pipeline_images,
 # scatter_beds, scatter_jobs and run_parallel, PAR_BED / sample_sex /
 # ploidy_line / ploidy_units, FASTQ_RECORDS_AWK / fastp_total_reads /
-# read_count_mode / read_count_check, input_stamp / trimmed_reads_current /
-# trimmed_reads_usable,
+# read_count_mode / read_count_check / mate_count_check, input_stamp /
+# trimmed_reads_current / trimmed_reads_usable,
 # described where they are
 # defined. Keep it bash 3.2 compatible: macOS runs setup.sh with /bin/bash.
 
@@ -365,6 +365,39 @@ read_count_check() {
   echo "  Depth, copy number (CYP2D6), CNV, telomere content and every call that depends on coverage would be off." >&2
   echo "  An R1 and R2 with different numbers of records is one cause: minimap2 and bwa-mem2 stop at the end" >&2
   echo "  of the shorter file with only a warning. See docs/troubleshooting.md, \"The BAM lost reads\"." >&2
+  if [ "$mode" = warn ]; then
+    echo "  READ_COUNT_CHECK=warn: going on." >&2
+    return 3
+  fi
+  echo "  For an input you know is odd, READ_COUNT_CHECK=warn goes on anyway." >&2
+  return 1
+}
+
+# mate_count_check N1 N2 R1 R2: compare the records of a raw R1 (N1) and R2
+# (N2) before step 01b keeps fastp's output. fastp stops at the end of the
+# shorter file with only a warning ("different read numbers") and writes two
+# trimmed files of the same length, so the alignment read count, which
+# compares the BAM with the trimmed pair, never sees the reads it dropped.
+# Returns 0 when N1 equals N2; 1 when they differ (what is wrong goes to
+# stderr); 3 when they differ and READ_COUNT_CHECK=warn (the same text, as a
+# warning); 2 when a count is not a whole number or READ_COUNT_CHECK is bad.
+# The FASTP module applies the same rule.
+mate_count_check() {
+  local n1=$1 n2=$2 r1=$3 r2=$4 mode c level
+  mode=$(read_count_mode) || return 2
+  for c in "$n1" "$n2"; do
+    if [[ ! "$c" =~ ^(0|[1-9][0-9]*)$ ]]; then
+      echo "ERROR: could not count the records of ${r1} ('${n1}') and ${r2} ('${n2}')" >&2
+      return 2
+    fi
+  done
+  [ "$n1" -ne "$n2" ] || return 0
+  level=ERROR
+  [ "$mode" = fail ] || level=WARNING
+  echo "${level}: ${r1} holds ${n1} records but ${r2} holds ${n2}: the two files of a pair must hold the same number." >&2
+  echo "  fastp stops at the end of the shorter file with only a warning, so the $((n1 > n2 ? n1 - n2 : n2 - n1)) extra reads of the other" >&2
+  echo "  would be dropped before alignment, where the read count cannot see them. One of the files is most" >&2
+  echo "  likely incomplete: get both again. See docs/troubleshooting.md, \"The BAM lost reads\"." >&2
   if [ "$mode" = warn ]; then
     echo "  READ_COUNT_CHECK=warn: going on." >&2
     return 3

@@ -1,0 +1,1 @@
+- Step 01b and the Nextflow `FASTP` task now stop when the raw R1 and R2 hold different numbers of records. fastp stopped at the end of the shorter file with only a warning and wrote a trimmed pair of equal length, so the alignment read count passed while the extra reads were gone. `READ_COUNT_CHECK=warn` (`ext.read_count_check = 'warn'` on `FASTP`) goes on with a warning.
