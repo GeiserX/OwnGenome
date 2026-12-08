@@ -17,6 +17,7 @@ pub mod cdna;
 pub mod comphet;
 pub mod cyp2d6;
 pub mod motif;
+pub mod pypgx_depth;
 pub mod reads;
 
 pub use rust_htslib::bam::Record;

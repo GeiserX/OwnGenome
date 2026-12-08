@@ -206,7 +206,7 @@
 ---
   CYP2D6   Normal (pypgx, read depth)
   CYP2A6   not called: pypgx failed (pypgx, read depth)
-  CYP2B6   not called: the CYP2D6 depth check failed (pypgx, read depth)
+  CYP2B6   not called: its depth check failed (pypgx, read depth)
   SLCO1B1  not called: pypgx gave no copy-number call (pypgx, read depth)
 
 ## CYP2D6 across callers

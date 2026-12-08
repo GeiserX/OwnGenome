@@ -9,7 +9,11 @@
 # (og pgx cyp2d6-check, docs/rust.md).
 # When the reads there are multi-mapped (a BAM aligned to a reference with
 # ALT contigs), the summary's CYP2D6 row says Indeterminate instead of the
-# call, and <sample>_cyp2d6_depth_check.tsv says why.
+# call, and <sample>_cyp2d6_depth_check.tsv says why. The other bam genes
+# get their own depth check (og pgx pypgx-depth, over each gene's region and
+# VDR's, the control gene pypgx scales depth by): a gene that does not pass
+# it is Indeterminate in the summary, and <sample>_pypgx_depth_check.tsv
+# says why.
 #
 # The summary (og pgx pypgx-summary) also looks up, for each
 # star allele called, the variants that define it in the VCF, and marks a call
@@ -53,7 +57,7 @@ mkdir -p "$OUTPUT_DIR"
 # A run that stops anywhere below must not leave the last run's summary and
 # depth check behind for step 36 to read.
 rm -f "${OUTPUT_DIR}/${SAMPLE}_pypgx_summary.tsv" "${OUTPUT_DIR}/${SAMPLE}_pypgx_summary.tsv.partial" \
-  "${OUTPUT_DIR}/${SAMPLE}_cyp2d6_depth_check.tsv"
+  "${OUTPUT_DIR}/${SAMPLE}_cyp2d6_depth_check.tsv" "${OUTPUT_DIR}/${SAMPLE}_pypgx_depth_check.tsv"
 
 # This step feeds step 36's outside calls for PharmCAT. Remove the ones made
 # from an earlier result, so step 07 never reads a call this run has not
@@ -216,6 +220,24 @@ if [ "${#NEED[@]}" -gt 0 ]; then
   done
 fi
 
+# Depth check of the other bam genes (og pgx pypgx-depth): each gene's
+# region and VDR's, the control gene pypgx scales depth by, all reads and
+# MAPQ >= 1, judged as CYP2D6's. The summary makes a gene the check does not
+# pass (or does not list: a check that did not run) Indeterminate.
+GENE_CHECK="${OUTPUT_DIR}/${SAMPLE}_pypgx_depth_check.tsv"
+DEPTH_ARG=()
+CHECK_GENES=$(tr ' ' '\n' <<<"$CALL_BAM_GENES" | grep -vxF CYP2D6 | paste -sd ' ' -) || CHECK_GENES=""
+if [ -n "$CHECK_GENES" ]; then
+  echo "Depth check of the bam genes: ${CHECK_GENES}"
+  rc=0
+  run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -w "$(cpath "$OUTPUT_DIR")" "${OG_IMAGE}" \
+    /pgp-bin/og pgx pypgx-depth --bam "$(cpath "$BAM")" --genes "$CHECK_GENES" \
+      --out "${SAMPLE}_pypgx_depth_check.tsv" || rc=$?
+  [ "$rc" -ne 127 ] || exit 1
+  [ "$rc" -eq 0 ] || echo "WARNING: the depth check of the bam genes failed (exit ${rc}); their copy-number calls are not used"
+  DEPTH_ARG=(--depth-check "$(cpath "$GENE_CHECK")")
+fi
+
 echo ""
 echo "Running pypgx for $(echo "$BAM_GENES" "$VCF_GENES" | wc -w | tr -d ' ') genes..."
 echo "BAM-based (SV detection): ${BAM_GENES}"
@@ -330,7 +352,7 @@ run_in --cpus 2 --memory 4g \
   /pgp-bin/og pgx pypgx-summary \
     --outbase "$(cpath "$OUTPUT_DIR")" --bam-genes "$BAM_GENES" --vcf-genes "$VCF_GENES" \
     --vcf "$(cpath "$VCF")" --gq-floor "$GQ_FLOOR" ${NC_ARG[@]+"${NC_ARG[@]}"} \
-    --out "$(cpath "${SUMMARY}.partial")" 2>&1
+    ${DEPTH_ARG[@]+"${DEPTH_ARG[@]}"} --out "$(cpath "${SUMMARY}.partial")" 2>&1
 
 # A CYP2D6 call from multi-mapped depth is not a call: the row says so; the
 # call itself stays in CYP2D6/results.zip.

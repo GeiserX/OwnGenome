@@ -75,7 +75,7 @@ Pipeline helpers (the steps run these):
   og sv survivor-prep [args]
   og sv consensus-check [args]
   og pgx cpic-report|step36-outside [args]
-  og pgx refblock-fill|mito-merge|cyp2d6-bed|cyp2d6-measure|cyp2d6-check [args]
+  og pgx refblock-fill|mito-merge|cyp2d6-bed|cyp2d6-measure|cyp2d6-check|pypgx-depth [args]
   og pgx outside-calls|hla-concordance|pypgx-summary [args]
   og paraphase check-bam|table [args]
   og clinvar join-adjacent|hits|deep-intronic|conflicting-subset|conflicting-hits [args]
@@ -469,6 +469,14 @@ fn main() -> ExitCode {
                     _ => og_steps::pypgx_summary::cli(&rest[1..], out, err),
                 })
             }
+            #[cfg(feature = "bam")]
+            Some("pypgx-depth") => ExitCode::from(og_bam::pypgx_depth::cli(
+                &rest[1..],
+                &mut std::io::stdout().lock(),
+                &mut std::io::stderr().lock(),
+            )),
+            #[cfg(not(feature = "bam"))]
+            Some("pypgx-depth") => no_bam("pgx pypgx-depth"),
             Some(other) => match other.strip_prefix("cyp2d6-") {
                 #[cfg(feature = "bam")]
                 Some(verb) => ExitCode::from(og_bam::cyp2d6::cli(

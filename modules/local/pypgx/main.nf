@@ -12,7 +12,10 @@
     is judged first (og pgx cyp2d6-check), and when the reads there are
     multi-mapped the summary's CYP2D6 row says Indeterminate. Beside the
     verdict, the check gives the MAPQ >= 20 and gene-body (without REP6)
-    shares it counts from the BAM.
+    shares it counts from the BAM. The other bam genes get their own depth
+    check (og pgx pypgx-depth: each gene's region and VDR's, the control gene
+    pypgx scales depth by), and the summary makes a gene that does not pass
+    it Indeterminate.
 
     The summary is og pgx pypgx-summary, as in the bash
     step: the defining variants of each call looked up in the VCF, a call
@@ -41,6 +44,7 @@ process PYPGX {
     tuple val(meta), path("${meta.id}_pypgx_results"), emit: results
     tuple val(meta), path("${meta.id}_pypgx_summary.tsv"), emit: summary
     tuple val(meta), path("${meta.id}_cyp2d6_depth_check.tsv"), emit: depth_check
+    tuple val(meta), path("${meta.id}_pypgx_depth_check.tsv"), optional: true, emit: gene_depth_check
     path "versions.yml",                                emit: versions
 
     when:
@@ -118,6 +122,16 @@ process PYPGX {
       fi
     done
 
+    # Depth check of the other bam genes, as scripts/32-pypgx.sh does: a gene
+    # the check does not pass (or does not list) is Indeterminate in the summary
+    CHECK_GENES=\$(echo "\$BAM_GENES" | tr ' ' '\\n' | grep -vxF CYP2D6 | paste -sd ' ' - || true)
+    DEPTH_ARG=""
+    if [ -n "\$CHECK_GENES" ]; then
+        og pgx pypgx-depth --bam ${bam} --genes "\$CHECK_GENES" --out ${meta.id}_pypgx_depth_check.tsv \\
+            || echo "WARNING: the depth check of the bam genes failed; their copy-number calls are not used"
+        DEPTH_ARG="--depth-check ${meta.id}_pypgx_depth_check.tsv"
+    fi
+
     # Phase 1: Prepare depth of coverage for SV genes
     echo "--- Preparing depth of coverage for SV genes: \${BAM_GENES} ---"
     DOC_OK=true
@@ -174,7 +188,7 @@ process PYPGX {
 
     # Consolidate results into the summary TSV, as scripts/32-pypgx.sh does
     og pgx pypgx-summary --outbase "\$OUTBASE" --bam-genes "${bam_genes}" --vcf-genes "${vcf_genes}" \\
-        --vcf ${vcf} --gq-floor ${gq_floor} \$NOT_CALLABLE --out ${meta.id}_pypgx_summary.tsv
+        --vcf ${vcf} --gq-floor ${gq_floor} \$NOT_CALLABLE \$DEPTH_ARG --out ${meta.id}_pypgx_summary.tsv
 
     # A CYP2D6 call from multi-mapped depth is not a call: the row says so
     # (the call stays in CYP2D6/results.zip), as scripts/32-pypgx.sh does.

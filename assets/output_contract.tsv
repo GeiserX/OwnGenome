@@ -203,6 +203,7 @@ file	{sample}/prs/{sample}_prs_summary.*.tsv	25	PRS_SUMMARY	nextflow	tsv	stable	
 file	{sample}/prs/{sample}_prs_summary.tsv	25	PRS_SUMMARY	both	tsv	stable	-	-
 file	{sample}/pypgx/{sample}_cyp2d6_depth_check.tsv	32	PYPGX	both	tsv	stable	bash	-
 file	{sample}/pypgx/{sample}_pharmcat_comparison.tsv	27	CPIC_LOOKUP	both	tsv	stable	bash	-
+file	{sample}/pypgx/{sample}_pypgx_depth_check.tsv	32	PYPGX	both	tsv	stable	-	gene,status,message
 file	{sample}/pypgx/{sample}_pypgx_results	32	PYPGX	nextflow	dir	stable	-	-
 file	{sample}/pypgx/{sample}_pypgx_summary.tsv	32	PYPGX	both	tsv	stable	bash	-
 file	{sample}/qc/somalier/{sample}.html	33	SOMALIER_RELATE	both	html	experimental	-	-

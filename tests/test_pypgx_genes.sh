@@ -146,6 +146,8 @@ elif [ "$1" = /pgp-bin/og ] && [ "$2" = cn ] && [ "$3" = check-bam ]; then
   [ -z "${FAKE_CHECK_FAIL:-}" ] || exit 3
 elif [ "$1" = bash ] && [ "$2" = -c ]; then
   PATH="${PYPGX_BIN}:$PATH" bash -c "${3//\/genome\//${GENOME_DIR}/}"
+elif [ "$1" = /pgp-bin/og ] && [ "$2" = pgx ] && [ "$3" = pypgx-depth ]; then
+  printf '%s\n' "$*" >> "${SUMMARY_LOG%.summary}.depth"
 elif [ "$1" = /pgp-bin/og ] && [ "$2" = pgx ] && [ "$3" = pypgx-summary ]; then
   printf '%s\n' "$*" >> "$SUMMARY_LOG"
   while [ $# -gt 0 ]; do [ "$1" = --out ] && printf 'Gene\n' > "$(host "$2")"; shift; done
@@ -160,7 +162,7 @@ run32() {
   local hdr=$'@HD\tVN:1.6\n@SQ\tSN:chr22\tLN:50818468'
   [ "$2" = noalt ] || hdr+=$'\n@SQ\tSN:chr22_KI270879v1_alt\tLN:304548'
   printf '%s\n' "$hdr" > "${G}/${S}/aligned/${S}_sorted.bam"
-  : > "${WORK}/$3.pypgx"; : > "${WORK}/$3.summary"
+  : > "${WORK}/$3.pypgx"; : > "${WORK}/$3.summary"; : > "${WORK}/$3.depth"
   local rc=0
   env -i HOME="$WORK" PATH="${WORK}/bin:${BASH_DIR}:/usr/bin:/bin" GENOME_DIR="$G" PGX_GENES="$1" \
     FAKE_DOCKER_LOG="${WORK}/docker.log" FAKE_DOCKER_RUN_HOOK="${WORK}/hook" PYPGX_BIN="${WORK}/pypgx-bin" \
@@ -226,6 +228,12 @@ expect "no-ALT header: the not-callable line" \
   "$(grep -c '^NOTICE: the BAM has no chr22_KI270879v1_alt contig (reference without ALT contigs); GSTT1 is not callable on this reference and is skipped$' "${WORK}/noalt.out")" 1
 if grep -q -- '--not-callable GSTT1' "${WORK}/noalt.summary"; then ok "no-ALT header: --not-callable GSTT1 to the summary"; else bad "no-ALT header: no --not-callable GSTT1"; fi
 expect "no-ALT header: the summary still lists GSTT1" "$(sum_arg noalt bam-genes)" "$WANT_BAM"
+# The depth check of the bam genes: every called bam gene but CYP2D6, and
+# the summary reads its file.
+expect "no-ALT header: the depth check gets the called bam genes but CYP2D6" \
+  "$(sed -n 's/.* --genes \(.*\) --out .*/\1/p' "${WORK}/noalt.depth")" \
+  "$(tr ' ' '\n' <<<"$NOALT_BAM" | grep -vxF CYP2D6 | paste -sd ' ' -)"
+if grep -q -- '--depth-check [^ ]*_pypgx_depth_check.tsv' "${WORK}/noalt.summary"; then ok "the summary gets --depth-check"; else bad "no --depth-check to the summary"; fi
 
 set_col GSTT1 3 yes > "${WORK}/gstt1-yes.tsv"
 run32 "${WORK}/gstt1-yes.tsv" noalt gstt1-yes

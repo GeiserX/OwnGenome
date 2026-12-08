@@ -3,7 +3,8 @@
 //! ```text
 //! og pgx pypgx-summary --outbase DIR --bam-genes "G ..." --vcf-genes "G ..."
 //!                      --vcf VCF --out SUMMARY.tsv [--not-callable GENE ...]
-//!                      [--gq-floor 20] [--pypgx-data DIR]
+//!                      [--depth-check CHECK.tsv] [--gq-floor 20]
+//!                      [--pypgx-data DIR]
 //! ```
 //!
 //! Per gene: the diplotype, phenotype and copy-number call pypgx wrote in
@@ -13,7 +14,10 @@
 //! with its AD, their FILTER, and `low-confidence: check the reads` when one
 //! has a GQ below the floor. A gene in `--not-callable` (GSTT1 on a
 //! reference without ALT contigs) is not callable on this reference, not
-//! FAILED.
+//! FAILED. With `--depth-check` (the file of `og pgx pypgx-depth`), a BAM
+//! gene other than CYP2D6 whose depth the file does not call `ok` (or that
+//! it does not list) is Indeterminate: its copy number and diplotype are
+//! not a call, as for CYP2D6 after its own depth check.
 //!
 //! It reads pypgx's own files instead of running pypgx's Python: the
 //! results archive is a zip whose `data.tsv` is the sample table `pypgx
@@ -28,7 +32,7 @@
 //! WARNING and `not looked up`, where the Python stopped with a traceback;
 //! the summary is written whole or not at all.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
@@ -59,6 +63,11 @@ pub const SUMMARY_HEADER: [&str; 12] = [
 ];
 /// The status of a gene the reference cannot hold.
 pub const NOT_CALLABLE: &str = "not callable on this reference";
+/// The Phenotype, CNV_call and Status cells of a BAM gene whose depth
+/// check (`og pgx pypgx-depth`) did not pass.
+pub const DEPTH_PHENOTYPE: &str = "Indeterminate (depth check)";
+pub const DEPTH_CNV: &str = "N/A (depth check)";
+pub const DEPTH_STATUS: &str = "no call (depth check)";
 /// The quality flag of a call resting on a variant below the GQ floor.
 pub const LOW_GQ: &str = "low-confidence: check the reads";
 /// The quality flag of a call resting on a variant the VCF gives no GQ.
@@ -883,6 +892,9 @@ pub struct Args {
     pub vcf: String,
     pub out: String,
     pub not_callable: Vec<String>,
+    /// The file of `og pgx pypgx-depth`: the BAM genes but CYP2D6 need its
+    /// `ok`.
+    pub depth_check: Option<String>,
     pub gq_floor: i64,
     pub pypgx_data: Option<String>,
 }
@@ -944,6 +956,7 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
     } else {
         None
     };
+    let depth = a.depth_check.as_deref().map(|p| read_depth_check(p, err));
     let mut rows: Vec<Vec<String>> = Vec::new();
     let na = || "N/A".to_owned();
     for gene in &genes {
@@ -1140,6 +1153,26 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
         let mut r = head(&diplotype, &phenotype, &cnv, status);
         r.extend(evidence);
         r.push(core_dosage);
+        // A copy number from depth the depth check did not pass is not a
+        // call; the evidence columns stay, as for CYP2D6.
+        if let Some(d) = &depth
+            && source == "BAM"
+            && gene != "CYP2D6"
+            && !failed
+        {
+            let verdict = d.get(gene);
+            if verdict.is_none_or(|(status, _)| status != "ok") {
+                let why = verdict.map_or_else(
+                    || format!("{gene} is not in the depth check"),
+                    |(_, m)| m.clone(),
+                );
+                let _ = writeln!(err, "WARNING: {why}; the {gene} row says Indeterminate");
+                r[1] = "Indeterminate".to_owned();
+                r[2] = DEPTH_PHENOTYPE.to_owned();
+                r[3] = DEPTH_CNV.to_owned();
+                r[5] = DEPTH_STATUS.to_owned();
+            }
+        }
         rows.push(r);
     }
     let mut w = pycompat::csv::Writer::new(Vec::new(), '\t');
@@ -1169,10 +1202,33 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
     Ok(log)
 }
 
+/// gene -> (status, message) of `og pgx pypgx-depth`'s file; an unreadable
+/// file lists no gene, so every gene it should have checked is no call.
+fn read_depth_check(path: &str, err: &mut dyn Write) -> HashMap<String, (String, String)> {
+    let mut out = HashMap::new();
+    match std::fs::read_to_string(path) {
+        Ok(text) => {
+            for line in text.lines().skip(1) {
+                let f: Vec<&str> = line.split('\t').collect();
+                if let [gene, status, message, ..] = f[..] {
+                    out.insert(gene.to_owned(), (status.to_owned(), message.to_owned()));
+                }
+            }
+        }
+        Err(e) => {
+            let _ = writeln!(
+                err,
+                "WARNING: cannot read the depth check {path} ({e}); no copy number from depth is used but CYP2D6's"
+            );
+        }
+    }
+    out
+}
+
 const USAGE: &str =
     "usage: og pgx pypgx-summary --outbase OUTBASE --bam-genes BAM_GENES --vcf-genes VCF_GENES
-                            --vcf VCF --out OUT [--not-callable NOT_CALLABLE] [--gq-floor GQ_FLOOR]
-                            [--pypgx-data DIR]
+                            --vcf VCF --out OUT [--not-callable NOT_CALLABLE] [--depth-check CHECK]
+                            [--gq-floor GQ_FLOOR] [--pypgx-data DIR]
 ";
 
 /// `og pgx pypgx-summary ARGS`.
@@ -1189,6 +1245,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             "--vcf",
             "--out",
             "--not-callable",
+            "--depth-check",
             "--gq-floor",
             "--pypgx-data",
         ],
@@ -1230,6 +1287,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         vcf: o.get("--vcf").unwrap_or_default().to_owned(),
         out: o.get("--out").unwrap_or_default().to_owned(),
         not_callable: o.all("--not-callable"),
+        depth_check: o.get("--depth-check").map(str::to_owned),
         gq_floor,
         pypgx_data: o.get("--pypgx-data").map(str::to_owned),
     };

@@ -368,6 +368,9 @@ pub struct Pypgx {
     /// phenotype, defining_filter, quality of the CYP2D6 row.
     pub cyp2d6_evidence: Option<[String; 3]>,
     pub depth_check: Option<IndexMap<String, String>>,
+    /// Gene to the status of its depth check (`og pgx pypgx-depth`), for
+    /// the BAM genes but CYP2D6.
+    pub gene_depth_check: Option<IndexMap<String, String>>,
     /// conflicts, one_tool_only, concordant.
     pub comparison: Option<[usize; 3]>,
     unresolved_comparisons: usize,
@@ -476,8 +479,12 @@ impl Pypgx {
                 v.to_owned()
             } else if lower(status) == "failed" || upper(stripped(r, "Diplotype")) == "FAILED" {
                 "not called: pypgx failed".to_owned()
-            } else if status.contains("depth check") || v.contains("depth check") {
+            } else if (status.contains("depth check") || v.contains("depth check"))
+                && gene == "CYP2D6"
+            {
                 "not called: the CYP2D6 depth check failed".to_owned()
+            } else if status.contains("depth check") || v.contains("depth check") {
+                "not called: its depth check failed".to_owned()
             } else {
                 "not called: pypgx gave no copy-number call".to_owned()
             };
@@ -534,6 +541,19 @@ impl Pypgx {
         } else {
             None
         };
+        let gdc = crate::join(dir, &format!("{s}_pypgx_depth_check.tsv"));
+        let gene_depth_check = if index.is_file(&gdc) {
+            let mut m: IndexMap<String, String> = IndexMap::new();
+            for line in text::lines(&gdc).map_err(|e| e.note())?.into_iter().skip(1) {
+                let f: Vec<&str> = line.split('\t').collect();
+                if let [gene, status, ..] = f[..] {
+                    m.insert(gene.to_owned(), status.to_owned());
+                }
+            }
+            Some(m)
+        } else {
+            None
+        };
         Ok(Pypgx {
             genes_total: rows.len(),
             genes_called: called,
@@ -543,6 +563,7 @@ impl Pypgx {
             low_gq,
             cyp2d6_evidence,
             depth_check,
+            gene_depth_check,
             comparison: None,
             unresolved_comparisons: 0,
         })
@@ -580,6 +601,16 @@ impl Pypgx {
         if let Some(d) = &self.depth_check {
             m.insert(
                 "depth_check".into(),
+                Value::Object(
+                    d.iter()
+                        .map(|(k, v)| (k.clone(), Value::Str(v.clone())))
+                        .collect(),
+                ),
+            );
+        }
+        if let Some(d) = &self.gene_depth_check {
+            m.insert(
+                "gene_depth_check".into(),
                 Value::Object(
                     d.iter()
                         .map(|(k, v)| (k.clone(), Value::Str(v.clone())))
@@ -1042,5 +1073,49 @@ mod tests {
         }
         assert!(!depth.contains_key("message"));
         assert!(!depth.contains_key("body_depth_all"));
+    }
+
+    /// A BAM gene but CYP2D6 that failed its own depth check names that
+    /// check, not CYP2D6's, and the summary keeps which genes were checked.
+    #[test]
+    fn a_gene_that_failed_its_depth_check_says_so_and_the_checked_genes_are_kept() {
+        let dir =
+            std::env::temp_dir().join(format!("og-summary-pgx-gene-depth-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let summary = dir.join("S_pypgx_summary.tsv");
+        std::fs::write(
+            &summary,
+            "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\tStatus\n\
+             CYP2D6\t*1/*4\tIntermediate Metabolizer\tNormal\tBAM\tcalled\n\
+             CYP2B6\tIndeterminate\tIndeterminate (depth check)\tN/A (depth check)\tBAM\tno call (depth check)\n\
+             GSTM1\t*0/*0\tIndeterminate\tWholeDel2\tBAM\tcalled\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("S_pypgx_depth_check.tsv"),
+            "gene\tstatus\tmessage\tdepth_all\tdepth_mapq1\tcontrol_depth_all\tcontrol_depth_mapq1\n\
+             CYP2B6\tunreliable\tCYP2B6 copy number unreliable (depth)\t4.00\t3.90\t4.10\t4.00\n\
+             GSTM1\tok\tGSTM1 depth is fit for a copy-number call\t0.10\t0.10\t30.00\t29.90\n",
+        )
+        .unwrap();
+        let pypgx = Pypgx::read(summary.to_str().unwrap(), "S");
+        std::fs::remove_dir_all(&dir).unwrap();
+        let pypgx = pypgx.unwrap();
+        assert_eq!(
+            pypgx.cnv_call.get("CYP2B6").map(String::as_str),
+            Some("not called: its depth check failed")
+        );
+        assert_eq!(
+            pypgx.cnv_call.get("GSTM1").map(String::as_str),
+            Some("WholeDel2")
+        );
+        let checked = pypgx.gene_depth_check.unwrap();
+        assert_eq!(
+            checked
+                .iter()
+                .map(|(g, s)| format!("{g}={s}"))
+                .collect::<Vec<_>>(),
+            ["CYP2B6=unreliable", "GSTM1=ok"]
+        );
     }
 }

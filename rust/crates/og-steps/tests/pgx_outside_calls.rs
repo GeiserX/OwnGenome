@@ -561,6 +561,7 @@ fn cyp2c19_summary(tmp: &Scratch, vcf: &str, table: String, genotype: Option<&st
         vcf: fx(vcf),
         out: out.clone(),
         not_callable: Vec::new(),
+        depth_check: None,
         gq_floor: 20,
         pypgx_data: Some(table),
     };
@@ -871,6 +872,7 @@ fn cyp2c19_marker_query_error_keeps_summary_in_both_archive_states() {
         vcf: vcf.to_string_lossy().into_owned(),
         out: out.clone(),
         not_callable: Vec::new(),
+        depth_check: None,
         gq_floor: 20,
         pypgx_data: Some(fx("summary")),
     };
@@ -955,6 +957,7 @@ fn nudt15_summary(tmp: &Scratch, star5: [&str; 3], star3: [&str; 3]) -> Vec<Stri
         vcf: vcf.display().to_string(),
         out: out.clone(),
         not_callable: Vec::new(),
+        depth_check: None,
         gq_floor: 20,
         pypgx_data: Some(data.display().to_string()),
     };
@@ -1247,4 +1250,54 @@ fn case15_both_files_or_neither() {
         (1, false, 0),
         "15 the consensus cannot be written: exit 1, and no outside-call file"
     );
+}
+
+/// `--depth-check`: a BAM gene other than CYP2D6 whose depth check is not
+/// `ok` (or is missing) is Indeterminate, its copy number not a call;
+/// CYP2D6, with its own check, and a gene that passed keep their calls.
+#[test]
+fn case14_a_bam_gene_that_failed_its_depth_check_is_indeterminate() {
+    let data = fx("summary");
+    let gstm1 = |tag: &str, check: Option<&str>| {
+        let tmp = Scratch::new(&format!("14-depth-{tag}"));
+        let path = tmp.path("depth_check.tsv");
+        if let Some(rows) = check {
+            fs::write(&path, format!("{}\n{rows}", og_bam_header())).unwrap();
+        }
+        let (code, _, se, rows) =
+            summary(&tmp, &["--pypgx-data", &data, "--depth-check", &path], None);
+        assert_eq!(code, 0, "{tag}: {se}");
+        let row = |g: &str| rows.iter().find(|r| r[0] == g).unwrap().clone();
+        (row("GSTM1"), row("CYP2D6"), se)
+    };
+    let shallow = "GSTM1\tunreliable\tGSTM1 copy number unreliable (depth): VDR has under 10x\t3.00\t2.90\t4.00\t3.90\n";
+    let (g, cyp, se) = gstm1("shallow", Some(shallow));
+    assert_eq!(
+        g[1..6],
+        [
+            "Indeterminate",
+            "Indeterminate (depth check)",
+            "N/A (depth check)",
+            "BAM",
+            "no call (depth check)"
+        ],
+        "{g:?}"
+    );
+    assert!(se.contains("GSTM1 copy number unreliable (depth)"), "{se}");
+    assert_eq!(cyp[1], "*1/*2x2", "CYP2D6 has its own check");
+
+    let (g, _, se) = gstm1("missing", None);
+    assert_eq!(
+        g[5], "no call (depth check)",
+        "an unread check passes nothing"
+    );
+    assert!(se.contains("cannot read the depth check"), "{se}");
+
+    let ok = "GSTM1\tok\tGSTM1 depth is fit for a copy-number call\t0.10\t0.10\t30.00\t29.90\n";
+    let (g, _, _) = gstm1("ok", Some(ok));
+    assert_eq!((g[1].as_str(), g[3].as_str()), ("*0/*0", "WholeDel2"));
+}
+
+fn og_bam_header() -> &'static str {
+    "gene\tstatus\tmessage\tdepth_all\tdepth_mapq1\tcontrol_depth_all\tcontrol_depth_mapq1"
 }
