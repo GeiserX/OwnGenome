@@ -122,10 +122,11 @@ pub const SUPPORT: [&str; 2] = ["Support", "Support_callers"];
 pub const SOURCE_FILTER: &str = "Source_filter";
 /// Genes whose transcript breakpoints or coding exons support the SV mechanism.
 pub const DISRUPTED_GENES: &str = "Disrupted_genes";
-/// Of the disrupted genes of a DUP, INV, INS or BND, those with both
-/// breakpoints inside one of their transcripts. With one breakpoint inside
-/// and one outside, a duplication leaves a whole copy of the gene, so the
-/// effect on the gene is not established.
+/// Of the disrupted genes of a DUP or INV, those with both breakpoints
+/// inside one of their transcripts. An INS or BND row gives one resolved
+/// breakpoint (a BND's mate can lie on another contig), so it has none.
+/// No such call is counted as a gene finding: either way its effect on the
+/// gene is not established.
 pub const INTRAGENIC_GENES: &str = "Intragenic_genes";
 /// The column the benign records' coordinates add, after `Common`.
 pub const BENIGN_MATCH: &str = "Benign_match";
@@ -449,8 +450,8 @@ fn exon_edge(chrom: &str, start: i64, end: i64, tx: &Transcripts) -> (&'static s
 
 /// A DEL must affect coding bases. For other supported event types, a
 /// breakpoint must land inside a transcript of the overlapping gene. The
-/// second list holds the genes of other event types with both breakpoints
-/// inside one transcript ([`INTRAGENIC_GENES`]).
+/// second list holds the genes of a DUP or INV with both breakpoints inside
+/// one transcript ([`INTRAGENIC_GENES`]).
 fn disrupted_genes(row: &Row, tx: &Transcripts, reported_genes: &str) -> (String, String) {
     let kind = row.kind();
     let span = if kind == "DEL" {
@@ -490,7 +491,8 @@ fn disrupted_genes(row: &Row, tx: &Transcripts, reported_genes: &str) -> (String
         };
         if affects {
             disrupted.insert(t.gene.as_str());
-            if kind != "DEL" && t.start < start && end < t.end {
+            // Both ends are on this row only for a DUP or INV.
+            if matches!(kind.as_str(), "DUP" | "INV") && t.start < start && end < t.end {
                 intragenic.insert(t.gene.as_str());
             }
         }

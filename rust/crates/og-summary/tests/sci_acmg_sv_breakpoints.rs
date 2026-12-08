@@ -1,5 +1,7 @@
 //! A duplication with one breakpoint in an ACMG gene leaves a whole copy
-//! of the gene. It is listed for review, not counted as a finding.
+//! of the gene, and one with both breakpoints inside is no evidence of loss
+//! of function without more. Only a deletion of coding bases is counted;
+//! every DUP, INV, INS or BND is listed for review.
 use indexmap::IndexMap;
 use og_summary::collect::{
     acmg::{Inputs, acmg_sf},
@@ -63,7 +65,7 @@ fn reasons(card: &Value) -> Vec<String> {
 
 #[test]
 fn a_duplication_with_one_breakpoint_in_ldlr_is_reviewed_not_counted() {
-    for sv_type in ["DUP", "INV", "BND"] {
+    for sv_type in ["DUP", "INV"] {
         let one_breakpoint = card(sv_type, Some(Vec::new()));
         assert_eq!(counted(&one_breakpoint), 0, "{sv_type}: {one_breakpoint:?}");
         let why = reasons(&one_breakpoint);
@@ -72,6 +74,19 @@ fn a_duplication_with_one_breakpoint_in_ldlr_is_reviewed_not_counted() {
             "{sv_type}: {why:?}"
         );
     }
+    // An INS or BND row has one resolved breakpoint: review, whatever the
+    // column says.
+    for sv_type in ["INS", "BND"] {
+        for intragenic in [Some(Vec::new()), Some(vec!["LDLR".to_owned()])] {
+            let one_end = card(sv_type, intragenic);
+            assert_eq!(counted(&one_end), 0, "{sv_type}: {one_end:?}");
+            let why = reasons(&one_end);
+            assert!(
+                why.len() == 1 && why[0].contains("Only one breakpoint"),
+                "{sv_type}: {why:?}"
+            );
+        }
+    }
     // A table from before the check: no proof either way, so review.
     let old = card("DUP", None);
     assert_eq!(counted(&old), 0, "{old:?}");
@@ -79,8 +94,22 @@ fn a_duplication_with_one_breakpoint_in_ldlr_is_reviewed_not_counted() {
 }
 
 #[test]
-fn a_duplication_inside_ldlr_still_counts() {
-    let inside = card("DUP", Some(vec!["LDLR".into()]));
-    assert_eq!(counted(&inside), 1, "{inside:?}");
-    assert!(reasons(&inside).is_empty(), "{inside:?}");
+fn a_duplication_inside_ldlr_is_reviewed_without_evidence_of_disruption() {
+    // Both breakpoints inside LDLR, coding sequence possibly intact: the
+    // call alone does not show loss of function, so it is reviewed.
+    for sv_type in ["DUP", "INV"] {
+        let inside = card(sv_type, Some(vec!["LDLR".into()]));
+        assert_eq!(counted(&inside), 0, "{sv_type}: {inside:?}");
+        let why = reasons(&inside);
+        assert!(
+            why.len() == 1
+                && why[0].contains("Both breakpoints")
+                && why[0].contains("is not established"),
+            "{sv_type}: {why:?}"
+        );
+    }
+    // A deletion of LDLR's coding bases still counts.
+    let deletion = card("DEL", None);
+    assert_eq!(counted(&deletion), 1, "{deletion:?}");
+    assert!(reasons(&deletion).is_empty(), "{deletion:?}");
 }

@@ -701,23 +701,32 @@ fn sf_structural(
                 x.gt.as_deref()
                     .and_then(|gt| Gt::parse(gt.as_bytes()))
                     .is_some_and(|gt| gt.is_partial());
-            // A DUP, INV, INS or BND with a breakpoint in the gene does not
-            // by itself change the gene: a duplication with one breakpoint
-            // inside leaves a whole copy (ACMG/ClinGen CNV standard, gains,
-            // section 2). Only both breakpoints inside one transcript count.
-            let inside = sv_type == "DEL"
-                || x.intragenic_genes
-                    .as_ref()
-                    .is_some_and(|genes| genes.contains(&g));
+            // Only a deletion that removes coding bases counts. A DUP, INV,
+            // INS or BND with a breakpoint in the gene does not by itself
+            // establish loss of function: a duplication with one breakpoint
+            // inside leaves a whole copy, and one with both inside scores no
+            // points without evidence such as a tandem copy that shifts the
+            // reading frame (ACMG/ClinGen CNV standard, gains, section 2;
+            // ClinGen PVS1). Such a call is listed for review.
+            let intragenic = x
+                .intragenic_genes
+                .as_ref()
+                .map(|genes| genes.contains(&g));
             let apart = if partial {
                 Some("The structural variant has a partial genotype. Confirm the genotype before interpreting it.".into())
-            } else if !inside {
-                Some(match &x.intragenic_genes {
-                    Some(_) => format!(
+            } else if sv_type != "DEL" {
+                Some(match (sv_type, intragenic) {
+                    ("DUP" | "INV", Some(true)) => format!(
+                        "Both breakpoints of this {sv_type} lie in {g}, but whether it disrupts {g} (for example a tandem copy that shifts the reading frame) is not established from the call. Review the breakpoints and coding effect."
+                    ),
+                    ("DUP" | "INV", Some(false)) => format!(
                         "One breakpoint of this {sv_type} lies in {g} and the other outside it, so its effect on {g} is not established. Review the breakpoints and coding effect."
                     ),
-                    None => format!(
-                        "Step 5's table predates the check that both breakpoints of this {sv_type} lie in {g}, so its effect on {g} is not established. Rerun step 5, then review the breakpoints and coding effect."
+                    (_, None) => format!(
+                        "Step 5's table predates the check of where the breakpoints of this {sv_type} lie in {g}, so its effect on {g} is not established. Rerun step 5, then review the breakpoints and coding effect."
+                    ),
+                    _ => format!(
+                        "Only one breakpoint of this {sv_type} is resolved in {g} (its other end is not on this row), so its effect on {g} is not established. Review the breakpoints and coding effect."
                     ),
                 })
             } else {
