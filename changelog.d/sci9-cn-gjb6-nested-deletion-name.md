@@ -1,0 +1,1 @@
+- The read-depth row at the GJB6-D13S1830 span now names both DFNB1 deletions it can see, del(GJB6-D13S1830) and the nested del(GJB6-D13S1854), in step 35 and the couple report, and says that only a breakpoint test names the allele.

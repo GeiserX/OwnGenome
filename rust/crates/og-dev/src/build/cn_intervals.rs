@@ -168,7 +168,11 @@ const HAND_ROWS: &[Hand] = &[
     Hand {
         locus: "GJB6_D13S1830",
         chrom: 12,
-        targets: &[("del(GJB6-D13S1830), ClinVar 5546", 20_223_037, 20_531_806)],
+        targets: &[(
+            "GJB6-CRYL1 deletion, del(GJB6-D13S1830) or the nested del(GJB6-D13S1854) (depth cannot tell them apart), ClinVar 5546",
+            20_223_037,
+            20_531_806,
+        )],
         controls: None,
         depth: Depth::Pooled,
         cut_segdups: true,
