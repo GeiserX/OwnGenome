@@ -547,6 +547,27 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
     }
 
     #[test]
+    fn a_clean_unrelated_pair_does_not_read_as_a_ruled_out_swap() {
+        // S and V: unrelated on 15,000 shared sites, so identity is
+        // `checked` and nothing is flagged. Had their labels been exchanged
+        // (both the same sex), the table would read the same, so neither
+        // report may say the checks catch a swap.
+        let [txt, page] = reports(
+            "unrelated",
+            "#sample_a\tsample_b\trelatedness\tibs0\tibs2\tn\nS\tV\t0.1\t9\t300\t15000\n",
+        );
+        for report in [&txt, &page] {
+            assert!(!report.contains("The same person as"), "{report}");
+            assert!(!report.contains("Possible match to"), "{report}");
+            assert!(!report.contains("catch a swapped"), "{report}");
+            assert!(
+                report.contains("a swap with someone of the same sex passes them"),
+                "{report}"
+            );
+        }
+    }
+
+    #[test]
     fn the_thin_match_note_names_the_identity_floor() {
         assert_eq!(og_summary::qc::MIN_IDENTITY_SITES, 1000);
         assert_eq!(super::THIN_MATCH, "on fewer than 1,000 shared sites");

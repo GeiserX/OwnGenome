@@ -210,7 +210,7 @@
   <div class="card">
     <h2>Quality Control</h2>
     <p class="sec-meta">Steps 16b, 16, 33, 02 &middot; <span class="badge badge-red">Failed</span> &middot; <a class="anchor" href="#qc">link to this section</a></p>
-    <p class="caveat">Mean depth is an average over the genome: some genes get far fewer reads, and the gene callability card lists those. The sex, identity and contamination checks catch a swapped or mixed sample, not every lab error.</p>
+    <p class="caveat">Mean depth is an average over the genome: some genes get far fewer reads, and the gene callability card lists those. The sex, identity and contamination checks flag a sex mismatch, contamination, and a duplicate or unexpected match within the run. They cannot confirm the sample is the named person: a swap with someone of the same sex passes them. That needs an independent sample from the same person, or an expected relationship checked in the family step.</p>
     <div class="stale">Coverage (mosdepth): FAILED: step 16b failed in the run of unknown date; its log is in logs/</div>
     <div class="stale">Sample identity and contamination (somalier, VerifyBamID2): FAILED: step 33 failed in the run of unknown date; its log is in logs/</div>
     <div class="stat"><span class="label">Mean depth</span><span class="value">not available</span></div>
