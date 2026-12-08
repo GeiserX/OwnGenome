@@ -180,15 +180,38 @@ fn site_genotype(
     ref_: &str,
     summary: Option<&Summary>,
 ) -> Result<Vec<String>, Error> {
-    let cover: Vec<&Rec> = gvcf
+    let (structural, cover): (Vec<&Rec>, Vec<&Rec>) = gvcf
         .records
         .iter()
         .filter(|r| r.chrom == chrom && r.pos <= pos && pos <= r.end)
-        .collect();
+        .partition(|r| r.is_structural());
+    // A structural record's genotype says whether its structural allele is
+    // there, not what the bases of each copy are (GT 0 is only the absence
+    // of that allele): it is listed as evidence of its own and never read
+    // as the nucleotide genotype.
+    let mut sv_lines = Vec::new();
+    for r in &structural {
+        let problem = call_problem(r)
+            .map(|p| format!(", no usable call: {p}"))
+            .unwrap_or_default();
+        sv_lines.push(format!(
+            "structural variant: {}:{}-{} {}, VCF GT {}{problem}; the genotype says whether this structural allele is present, not the bases at this position",
+            contig_name(&r.chrom),
+            r.pos,
+            r.end,
+            r.real_alts().join(","),
+            r.fmt("GT").unwrap_or(".")
+        ));
+    }
     if cover.is_empty() {
-        return Ok(vec![
-            "genotype: no call (no gVCF record covers this position)".into(),
-        ]);
+        let mut lines = vec![if structural.is_empty() {
+            "genotype: no call (no gVCF record covers this position)".to_owned()
+        } else {
+            "genotype: no sequence call (only a structural-variant record covers this position)"
+                .to_owned()
+        }];
+        lines.extend(sv_lines);
+        return Ok(lines);
     }
     let has_alt = |r: &&Rec| r.has_alt_call().unwrap_or(false);
     let usable_alt = |r: &&Rec| has_alt(r) && call_problem(r).is_none();
@@ -209,7 +232,14 @@ fn site_genotype(
     let (bases, phased) = r.bases()?;
     let mut lines = Vec::new();
     let at = format!("{}:{}-{}", contig_name(&r.chrom), r.pos, r.end);
-    if let Some(problem) = call_problem(r)
+    // A called structural allele over a reference block contradicts the
+    // block's reference genotype, as a held ALT does in the coverage count.
+    let sv_called = structural.iter().any(has_alt);
+    if r.is_block() && sv_called {
+        lines.push(format!(
+            "genotype: no usable call (the reference block {at} lies under a called structural variant)"
+        ));
+    } else if let Some(problem) = call_problem(r)
         && bases.iter().any(Option::is_some)
     {
         let raw_gt = r.fmt("GT").unwrap_or(".");
@@ -280,6 +310,7 @@ fn site_genotype(
             r.filter
         ));
     }
+    lines.extend(sv_lines);
     Ok(lines)
 }
 
@@ -645,6 +676,58 @@ mod tests {
         // A sequence variant still counts.
         let snv = "chr7\t120\t.\tA\tT\t50\tPASS\t.\tGT:GQ\t0/1:60";
         assert_eq!(covered(&region(&[snv]), "7", 100, 199).unwrap(), 1);
+    }
+
+    /// Site lookup reads the same distinction: a PASS `<DEL>` 0/0 at or
+    /// spanning the asked position never wins over a valid reference block
+    /// or prints a nucleotide homozygote; it stays as separate evidence.
+    #[test]
+    fn a_structural_record_is_never_the_site_genotype() {
+        let rec = |l: &str| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap();
+        let region = |lines: &[&str]| Region {
+            csq: Csq::default(),
+            records: lines.iter().map(|l| rec(l)).collect(),
+        };
+        let block = "chr7\t100\t.\tC\t<*>\t0\t.\tEND=199\tGT:GQ:MIN_DP\t0/0:40:28";
+        let absent = "chr7\t120\t.\tA\t<DEL>\t50\tPASS\tSVTYPE=DEL;END=160\tGT:GQ\t0/0:60";
+        let called = "chr7\t120\t.\tA\t<DEL>\t50\tPASS\tSVTYPE=DEL;END=160\tGT:GQ\t0/1:60";
+        for pos in [120, 140] {
+            // At POS and inside the span, an absent SV leaves the block's call.
+            let lines = site_genotype(&region(&[block, absent]), "7", pos, "A", None).unwrap();
+            assert!(
+                lines[0].starts_with(
+                    "genotype: A/A (homozygous reference, inside the reference block chr7:100-199)"
+                ),
+                "{pos}: {lines:?}"
+            );
+            assert!(
+                lines.iter().any(|l| l
+                    .starts_with("structural variant: chr7:120-160 <DEL>, VCF GT 0/0;")
+                    && l.contains("not the bases at this position")),
+                "{pos}: {lines:?}"
+            );
+            // A called SV over the block leaves no usable nucleotide call.
+            let lines = site_genotype(&region(&[block, called]), "7", pos, "A", None).unwrap();
+            assert!(
+                lines[0].starts_with("genotype: no usable call (the reference block chr7:100-199 lies under a called structural variant)"),
+                "{pos}: {lines:?}"
+            );
+            // The SV alone gives no sequence call.
+            let lines = site_genotype(&region(&[absent]), "7", pos, "A", None).unwrap();
+            assert_eq!(
+                lines[0],
+                "genotype: no sequence call (only a structural-variant record covers this position)",
+                "{pos}"
+            );
+            assert!(
+                !lines.iter().any(|l| l.contains("homozygous")),
+                "{pos}: {lines:?}"
+            );
+        }
+        // A sequence variant at the position is still read as before.
+        let snv = "chr7\t140\t.\tA\tT\t50\tPASS\t.\tGT:GQ\t0/1:60";
+        let lines = site_genotype(&region(&[block, absent, snv]), "7", 140, "A", None).unwrap();
+        assert_eq!(lines[0], "genotype: A/T (heterozygous; REF A, ALT T)");
     }
 
     #[test]
