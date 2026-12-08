@@ -14,6 +14,10 @@
 #              with the image's models listed, before Clair3 runs.
 #   02b ont    the basecaller model (BASECALL_MODEL, or the unaligned BAM's
 #              own @RG DS) goes into the aligned BAM's @RG as DS.
+#   02b hifi   an unaligned BAM whose read group says READTYPE=SUBREAD (CLR)
+#              stops the step; only reads with rq >= 0.99 or no rq reach
+#              minimap2, the kept and dropped counts are printed, and a BAM
+#              with no such read stops the step.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 
@@ -64,6 +68,14 @@ case "$args" in
   *" samtools index "*)
     for a in "$@"; do last=$a; done
     : > "$(host_path "$last").bai" ;;
+  *" samtools view -H "*)
+    # The header text of a BAM mkbam wrote: after the magic and the length.
+    for a in "$@"; do last=$a; done
+    gzip -dc "$(host_path "$last")" | tail -c +9 | tr -d '\000' ;;
+  *" samtools view -c "*" -e "*)
+    echo "${FAKE_HIFI_READS:-3}" ;;
+  *" samtools view -c "*)
+    echo "${FAKE_TOTAL_READS:-3}" ;;
   *" bcftools stats "*)
     printf 'SN\t0\tnumber of records:\t1\n' ;;
   *) exec "${CASE_WORK}/hook-outputs" image "$@" ;;
@@ -222,6 +234,27 @@ docker_log_has 'minimap2 .*LB:sample1[^ ]*tDS:basecall_model=dna_r10\.4\.1_e8\.2
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 longread-hifi env PLATFORM=hifi INPUT="${GENOME_DIR}/sample1/fastq/sample1.bam" BASECALL_MODEL=dna_r10.4.1_e8.2_400bps_sup@v5.0.0 "${SCRIPTS}/02b-alignment-longread.sh" sample1
 if grep -q 'DS:basecall_model' "$FAKE_DOCKER_LOG"; then fail "step 02b wrote a basecaller model for HiFi reads"; fi
+# A HiFi uBAM: only reads with rq >= 0.99, or no rq, reach minimap2, and the
+# step says how many it dropped.
+mkbam "${GENOME_DIR}/sample1/fastq/hifi.bam" $'@HD\tVN:1.6\n@RG\tID:m1/ccs\tPL:PACBIO\tDS:READTYPE=CCS;Ipd:CodecV1=ip;PulseWidth:CodecV1=pw\n'
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 longread-hifi-rq env PLATFORM=hifi INPUT="${GENOME_DIR}/sample1/fastq/hifi.bam" FAKE_TOTAL_READS=3 FAKE_HIFI_READS=2 "${SCRIPTS}/02b-alignment-longread.sh" sample1
+output_has longread-hifi-rq 'HiFi reads \(rq >= 0\.99 or no rq tag\): 2 of 3 kept, 1 dropped\.'
+docker_log_has 'samtools view -u -e [^ ]*exists.*rq.*0\.99 /genome/sample1/fastq/hifi\.bam' \
+  "step 02b did not keep only the HiFi reads of the unaligned BAM"
+docker_log_has 'samtools fastq -T MM\\?,ML - ' "step 02b did not convert the kept reads to FASTQ"
+if grep -qE 'samtools fastq -T MM\\?,ML /genome' "$FAKE_DOCKER_LOG"; then fail "step 02b converted the whole HiFi BAM, not the kept reads"; fi
+# Every read under Q20: nothing to align.
+: > "$FAKE_DOCKER_LOG"
+run_expect 1 longread-hifi-none env PLATFORM=hifi INPUT="${GENOME_DIR}/sample1/fastq/hifi.bam" FAKE_TOTAL_READS=3 FAKE_HIFI_READS=0 "${SCRIPTS}/02b-alignment-longread.sh" sample1
+output_has longread-hifi-none 'no HiFi read is left'
+if grep -q 'minimap2' "$FAKE_DOCKER_LOG"; then fail "step 02b aligned a BAM with no HiFi read"; fi
+# A CLR subreads.bam is not HiFi.
+mkbam "${GENOME_DIR}/sample1/fastq/clr.bam" $'@HD\tVN:1.6\n@RG\tID:m1\tPL:PACBIO\tDS:READTYPE=SUBREAD;Ipd:CodecV1=ip\n'
+: > "$FAKE_DOCKER_LOG"
+run_expect 1 longread-hifi-clr env PLATFORM=hifi INPUT="${GENOME_DIR}/sample1/fastq/clr.bam" "${SCRIPTS}/02b-alignment-longread.sh" sample1
+output_has longread-hifi-clr 'READTYPE=SUBREAD: these are not HiFi \(CCS\) reads'
+if grep -q 'minimap2' "$FAKE_DOCKER_LOG"; then fail "step 02b aligned CLR subreads as HiFi"; fi
 run_expect 2 longread-bad-basecaller env PLATFORM=ont BASECALL_MODEL=$'sup\tx' "${SCRIPTS}/02b-alignment-longread.sh" sample1
 # A basecall_model in the uBAM header that holds a backslash: minimap2 would
 # expand it inside -R, so step 02b warns and leaves DS out instead.

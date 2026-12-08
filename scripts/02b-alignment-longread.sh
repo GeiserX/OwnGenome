@@ -192,6 +192,44 @@ _align_and_sort() {
       -o "$(cpath "$TMP_BAM")"
 }
 
+# PacBio HiFi reads are CCS reads with a predicted accuracy (the rq tag) of
+# 0.99 (Q20) or more. A CLR subreads.bam is not HiFi, and the reads.bam that
+# ccs --all writes (Sequel IIe, SMRT Link 10 and later) mixes HiFi reads with
+# polished reads under Q20 and unpolished ones (rq -1). minimap2's map-hifi
+# and Clair3's HiFi model assume Q20 reads. So for an unaligned HiFi BAM the
+# step stops on a read group whose READTYPE is not CCS, and keeps only the
+# reads with rq >= 0.99, or with no rq tag at all.
+HIFI_KEEP='!exists([rq]) || [rq]>=0.99'
+if [ "$PLATFORM" = hifi ] && [[ "$INPUT_RELPATH" == *.bam ]]; then
+  HEADER=$(run_in --cpus 1 --memory 1g "$SAMTOOLS_IMAGE" \
+    samtools view -H "/genome/${INPUT_RELPATH}")
+  READTYPES=$(grep '^@RG' <<<"$HEADER" | grep -o 'READTYPE=[A-Za-z_]*' | cut -d= -f2 | sort -u || true)
+  for t in $READTYPES; do
+    if [ "$t" != CCS ]; then
+      echo "ERROR: a read group of ${INPUT_FILE} says READTYPE=${t}: these are not HiFi (CCS) reads." >&2
+      echo "  CLR subreads need ccs first; a reads.bam with several read types needs extracthifi (PacBio pbtk)." >&2
+      exit 1
+    fi
+  done
+  TOTAL_READS=$(run_in --cpus "${THREADS}" --memory 2g "$SAMTOOLS_IMAGE" \
+    samtools view -c -@ "${THREADS}" "/genome/${INPUT_RELPATH}")
+  HIFI_READS=$(run_in --cpus "${THREADS}" --memory 2g "$SAMTOOLS_IMAGE" \
+    samtools view -c -@ "${THREADS}" -e "$HIFI_KEEP" "/genome/${INPUT_RELPATH}")
+  if ! [[ "$TOTAL_READS" =~ ^[0-9]+$ && "$HIFI_READS" =~ ^[0-9]+$ ]]; then
+    echo "ERROR: could not count the reads of ${INPUT_FILE} (got '${TOTAL_READS}' and '${HIFI_READS}')." >&2
+    exit 1
+  fi
+  echo "HiFi reads (rq >= 0.99 or no rq tag): ${HIFI_READS} of ${TOTAL_READS} kept, $((TOTAL_READS - HIFI_READS)) dropped."
+  if [ "$HIFI_READS" -eq 0 ]; then
+    echo "ERROR: no HiFi read is left in ${INPUT_FILE}: every read has rq below 0.99." >&2
+    echo "  Use the hifi_reads.bam of the run, or make one with extracthifi (PacBio pbtk)." >&2
+    exit 1
+  fi
+  if [ "$HIFI_READS" -lt "$TOTAL_READS" ]; then
+    echo "NOTE: the dropped reads are under Q20 (rq below 0.99, or -1 for unpolished reads), not HiFi."
+  fi
+fi
+
 mkdir -p "$SORT_TMP"
 echo "[1/2] Aligning long reads with minimap2 (preset: ${MM2_PRESET})..."
 echo "       This takes 1-3 hours for 30X long-read WGS."
@@ -200,11 +238,24 @@ if [[ "$INPUT_RELPATH" == *.bam ]]; then
   # delivery) is streamed through samtools fastq; -T MM,ML puts the base
   # modification tags in the read comment and minimap2 -y copies them back.
   echo "       Unaligned BAM input: converting to FASTQ on the fly (MM/ML tags kept)."
-  run_in \
-    --cpus 2 --memory 4g \
-    "$SAMTOOLS_IMAGE" \
-    samtools fastq -T MM,ML "/genome/${INPUT_RELPATH}" \
-  | _align_and_sort - -y
+  if [ "$PLATFORM" = hifi ]; then
+    # Only the HiFi reads counted above reach minimap2.
+    run_in \
+      --cpus 2 --memory 4g \
+      "$SAMTOOLS_IMAGE" \
+      samtools view -u -e "$HIFI_KEEP" "/genome/${INPUT_RELPATH}" \
+    | run_in -i \
+      --cpus 2 --memory 4g \
+      "$SAMTOOLS_IMAGE" \
+      samtools fastq -T MM,ML - \
+    | _align_and_sort - -y
+  else
+    run_in \
+      --cpus 2 --memory 4g \
+      "$SAMTOOLS_IMAGE" \
+      samtools fastq -T MM,ML "/genome/${INPUT_RELPATH}" \
+    | _align_and_sort - -y
+  fi
 else
   _align_and_sort "/genome/${INPUT_RELPATH}"
 fi
