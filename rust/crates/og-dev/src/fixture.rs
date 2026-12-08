@@ -431,6 +431,26 @@ pub mod comphet {
     }
 }
 
+/// A drug's `messages`, each with only the text and the gene it is tied to.
+fn messages(v: Option<&Value>) -> Result<Value, String> {
+    let mut out = Vec::new();
+    for m in list(v, "messages")? {
+        let m = object(m, "a drug message")?;
+        let gene = match m.get("matches") {
+            Some(Value::Object(x)) => get(x, "gene"),
+            _ => Value::Null,
+        };
+        out.push(Value::Object(IndexMap::from([
+            (
+                "matches".to_owned(),
+                Value::Object(IndexMap::from([("gene".to_owned(), gene)])),
+            ),
+            ("message".to_owned(), get(m, "message")),
+        ])));
+    }
+    Ok(Value::Array(out))
+}
+
 /// `x.get(k)`: the value, or JSON null.
 fn get(x: &IndexMap<String, Value>, k: &str) -> Value {
     x.get(k).cloned().unwrap_or(Value::Null)
@@ -584,7 +604,7 @@ pub fn trim(d: Value, max: i64) -> Result<Value, String> {
                             Value::Array(dips),
                         )])));
                     }
-                    anns.push(Value::Object(IndexMap::from([
+                    let mut ann = IndexMap::from([
                         ("phenotypes".to_owned(), get(a, "phenotypes")),
                         ("classification".to_owned(), get(a, "classification")),
                         (
@@ -592,7 +612,12 @@ pub fn trim(d: Value, max: i64) -> Result<Value, String> {
                             get(a, "drugRecommendation"),
                         ),
                         ("genotypes".to_owned(), Value::Array(gts)),
-                    ])));
+                    ]);
+                    // og pgx shows the population; kept only when present.
+                    if let Some(p) = a.get("population") {
+                        ann.insert("population".to_owned(), p.clone());
+                    }
+                    anns.push(Value::Object(ann));
                 }
                 if !anns.is_empty() {
                     gls.push(Value::Object(IndexMap::from([
@@ -607,14 +632,17 @@ pub fn trim(d: Value, max: i64) -> Result<Value, String> {
                     .entry(source.clone())
                     .or_insert_with(|| Value::Object(IndexMap::new()));
                 if let Value::Object(e) = entry {
-                    e.insert(
-                        name.clone(),
-                        Value::Object(IndexMap::from([
-                            ("name".to_owned(), get(rep, "name")),
-                            ("id".to_owned(), get(rep, "id")),
-                            ("guidelines".to_owned(), Value::Array(gls)),
-                        ])),
-                    );
+                    let mut kept = IndexMap::from([
+                        ("name".to_owned(), get(rep, "name")),
+                        ("id".to_owned(), get(rep, "id")),
+                        ("guidelines".to_owned(), Value::Array(gls)),
+                    ]);
+                    // PharmCAT's caveats on the drug (the phenytoin HLA-B*15:02
+                    // note, the G6PD hemizygous note): og pgx prints them.
+                    if rep.contains_key("messages") {
+                        kept.insert("messages".to_owned(), messages(rep.get("messages"))?);
+                    }
+                    e.insert(name.clone(), Value::Object(kept));
                 }
             }
         }
@@ -717,6 +745,26 @@ mod tests {
             0,
             "{}",
             String::from_utf8_lossy(&err)
+        );
+    }
+
+    #[test]
+    fn trim_keeps_drug_messages_and_annotation_population() {
+        let d = json::loads(
+            r#"{"genes":{},"drugs":{"CPIC Guideline Annotation":{"phenytoin":{"name":"phenytoin","id":"x","source":"CPIC",
+            "messages":[{"rule_name":"r","exception_type":"note","matches":{"gene":null,"drugs":["phenytoin"]},"message":"Only valid for HLA-B*15:02 non-carriers."}],
+            "guidelines":[{"name":"g","source":"CPIC","annotations":[{"phenotypes":{"CYP2C9":"Intermediate Metabolizer"},"classification":"Moderate","drugRecommendation":"Use less.","population":"PHT naive","implications":[],"genotypes":[]}]}]}}}}"#,
+        )
+        .unwrap();
+        let out = json::dumps(&trim(d, 4).unwrap(), &Default::default()).unwrap();
+        assert!(
+            out.contains(r#""messages": [{"matches": {"gene": null}, "message": "Only valid for HLA-B*15:02 non-carriers."}]"#),
+            "{out}"
+        );
+        assert!(out.contains(r#""population": "PHT naive""#), "{out}");
+        assert!(
+            !out.contains("implications") && !out.contains("rule_name"),
+            "{out}"
         );
     }
 

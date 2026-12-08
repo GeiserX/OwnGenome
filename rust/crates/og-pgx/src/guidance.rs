@@ -133,6 +133,9 @@ pub struct Guidance {
     pub labels: BTreeSet<String>,
     /// The phenotype the annotation gives the gene, or "".
     pub phenotype: String,
+    /// PharmCAT's caveats on the drug for this source (`messages` of the
+    /// drug), as plain text; those PharmCAT ties to another gene are left out.
+    pub messages: Vec<String>,
 }
 
 impl Guidance {
@@ -172,12 +175,13 @@ pub fn drug_guidance(data: &Value) -> GuidanceMap {
                 continue;
             }
             let drug = truthy_field(rep, "name").map_or_else(|| drug_name.clone(), text);
+            let messages = drug_messages(rep);
             for gl in list(rep, "guidelines") {
                 for ann in list(gl, "annotations") {
                     if !matches!(ann, Value::Object(_)) {
                         continue;
                     }
-                    add_annotation(&mut out, ann, &drug, &source);
+                    add_annotation(&mut out, ann, &drug, &source, &messages);
                 }
             }
         }
@@ -189,7 +193,33 @@ pub fn drug_guidance(data: &Value) -> GuidanceMap {
     out
 }
 
-fn add_annotation(out: &mut GuidanceMap, ann: &Value, drug: &str, source: &Source) {
+/// The drug's `messages`: (the gene PharmCAT ties each to, or "", the
+/// message as plain text), each once.
+fn drug_messages(rep: &Value) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for m in list(rep, "messages") {
+        let Some(msg) = truthy_field(m, "message").map(text) else {
+            continue;
+        };
+        let msg = collapse(&decode_entities(&strip_tags(&msg)));
+        let gene = field(m, "matches")
+            .and_then(|x| truthy_field(x, "gene"))
+            .map(text)
+            .unwrap_or_default();
+        if !msg.is_empty() && !out.iter().any(|(g, t)| *g == gene && *t == msg) {
+            out.push((gene, msg));
+        }
+    }
+    out
+}
+
+fn add_annotation(
+    out: &mut GuidanceMap,
+    ann: &Value,
+    drug: &str,
+    source: &Source,
+    messages: &[(String, String)],
+) {
     let phen = match truthy_field(ann, "phenotypes") {
         Some(Value::Object(p)) => Some(p),
         _ => None,
@@ -257,6 +287,11 @@ fn add_annotation(out: &mut GuidanceMap, ann: &Value, drug: &str, source: &Sourc
                 .filter(|v| pycompat::value::truthy(v))
                 .map(text)
                 .unwrap_or_default(),
+            messages: messages
+                .iter()
+                .filter(|(g, _)| g.is_empty() || g == gene)
+                .map(|(_, m)| m.clone())
+                .collect(),
         };
         let entries = out.entry(gene.to_owned()).or_default();
         if !entries.contains(&entry) {
@@ -422,6 +457,21 @@ pub fn varying_guidance_note(entry: &Guidance) -> String {
     )
 }
 
+/// PharmCAT's caveats on `drug` from every source of the gene's guidance,
+/// best source first, leaving out those already in `shown`.
+fn message_lines<'g>(
+    all: &'g [Guidance],
+    drug: &str,
+    shown: &mut BTreeSet<&'g str>,
+) -> Vec<String> {
+    all.iter()
+        .filter(|e| e.drug.eq_ignore_ascii_case(drug))
+        .flat_map(|e| &e.messages)
+        .filter(|m| shown.insert(m.as_str()))
+        .map(|m| format!("        PharmCAT note: {m}"))
+        .collect()
+}
+
 /// The lines that list a gene's medications, best source first: CPIC's
 /// matched recommendations with their populations, then drugs other sources name.
 pub fn drug_lines(
@@ -430,10 +480,13 @@ pub fn drug_lines(
     related: &HashMap<String, Vec<String>>,
 ) -> Vec<String> {
     let gene = &call.gene;
-    let matched = matching(call, guidance.get(gene).map_or(&[], Vec::as_slice));
+    let all = guidance.get(gene).map_or(&[][..], Vec::as_slice);
+    let matched = matching(call, all);
     if !matched.common.is_empty() || !matched.varying.is_empty() {
         let entries = &matched.common;
         let mut lines = vec!["    Drugs with guidance in this PharmCAT report:".to_owned()];
+        // PharmCAT's caveats on a drug, from every source, each once per gene.
+        let mut shown_messages: BTreeSet<&str> = BTreeSet::new();
         let mut shown_drugs = BTreeSet::new();
         let mut shown_rows = BTreeSet::new();
         let mut unscoped_drugs = BTreeSet::new();
@@ -449,6 +502,7 @@ pub fn drug_lines(
                         "      - {} [CPIC]: Matching rows differ and this report does not identify every population or indication. See the PharmCAT HTML report and the current CPIC guideline (https://www.clinpgx.org/cpic/guidelines).",
                         e.drug
                     ));
+                    lines.extend(message_lines(all, &e.drug, &mut shown_messages));
                 }
                 continue;
             }
@@ -468,6 +522,7 @@ pub fn drug_lines(
                 has_recommendation = true;
             }
             lines.push(head);
+            lines.extend(message_lines(all, &e.drug, &mut shown_messages));
         }
         if has_recommendation {
             lines.push(RECOMMENDATION_CREDIT.to_owned());
@@ -487,13 +542,23 @@ pub fn drug_lines(
             lines.push(format!(
                 "      also named by {}: {}",
                 srcs.join(", "),
-                others.into_iter().collect::<Vec<_>>().join(", ")
+                others.iter().copied().collect::<Vec<_>>().join(", ")
             ));
+            for drug in others {
+                for note in message_lines(all, drug, &mut shown_messages) {
+                    lines.push(note.replacen(
+                        "PharmCAT note:",
+                        &format!("PharmCAT note on {drug}:"),
+                        1,
+                    ));
+                }
+            }
         }
         let mut varying_drugs = BTreeSet::new();
         for entry in &matched.varying {
             if varying_drugs.insert((&entry.source, entry.drug.as_str())) {
                 lines.push(format!("      - {}", varying_guidance_note(entry)));
+                lines.extend(message_lines(all, &entry.drug, &mut shown_messages));
             }
         }
         return lines;
@@ -623,6 +688,7 @@ mod tests {
             rec: advice.to_owned(),
             labels: BTreeSet::from([label.to_owned()]),
             phenotype: "Rapid Metabolizer".to_owned(),
+            messages: Vec::new(),
         };
         let guidance = GuidanceMap::from([(
             "CYP2C19".to_owned(),
@@ -663,6 +729,7 @@ mod tests {
             rec: rec.to_owned(),
             labels: labels.iter().map(|label| (*label).to_owned()).collect(),
             phenotype: "Rapid Metabolizer".to_owned(),
+            messages: Vec::new(),
         };
         let entries = [
             row("voriconazole", Source::Cpic, &[], "shared CPIC guidance"),
