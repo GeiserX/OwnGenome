@@ -1518,9 +1518,18 @@ fn a_ta6_pair_is_not_named_star_1_star_1_beside_a_coding_allele_call() {
     let ugt = repeat_reading(&summary, "UGT1A1");
     expect(ugt, "pharmcat", r#""*6/*6""#);
     let reading = string(ugt, "reading");
-    assert!(reading.starts_with("TA6/TA6 (*1/*1 at the promoter, 7/7 TA units"), "{reading}");
-    assert!(reading.contains("does not read coding alleles such as *6"), "{reading}");
-    assert!(reading.contains("the same number of *28 and *37 copies"), "{reading}");
+    assert!(
+        reading.starts_with("TA6/TA6 (*1/*1 at the promoter, 7/7 TA units"),
+        "{reading}"
+    );
+    assert!(
+        reading.contains("does not read coding alleles such as *6"),
+        "{reading}"
+    );
+    assert!(
+        reading.contains("the same number of *28 and *37 copies"),
+        "{reading}"
+    );
 }
 
 #[test]

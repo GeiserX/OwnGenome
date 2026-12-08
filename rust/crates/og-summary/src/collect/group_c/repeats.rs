@@ -1510,7 +1510,10 @@ fn ugt1a1(c: &Ctx<'_>, by: &IndexMap<String, Sized>, cpic: State) -> Value {
             "ta_units",
             Value::Array(cn.iter().map(|v| Value::Int(*v)).collect()),
         );
-    let units = format!("{}/{} TA units as ExpansionHunter counts them", cn[0], cn[1]);
+    let units = format!(
+        "{}/{} TA units as ExpansionHunter counts them",
+        cn[0], cn[1]
+    );
     if names.iter().any(Option::is_none) {
         let reading = format!(
             "{genotype} ({units}): a TA length outside TA5 to TA8 is not a named allele here, so its function is not read and it is not compared with PharmCAT (step 7)."
@@ -1521,7 +1524,12 @@ fn ugt1a1(c: &Ctx<'_>, by: &IndexMap<String, Sized>, cpic: State) -> Value {
             .set("reading", s(&reading))
             .val();
     }
-    let stars = names.iter().flatten().copied().collect::<Vec<_>>().join("/");
+    let stars = names
+        .iter()
+        .flatten()
+        .copied()
+        .collect::<Vec<_>>()
+        .join("/");
     let mut reading = format!("{genotype} ({stars} at the promoter, {units}): ");
     reading += &if dec == 0 {
         "no decreased-function TA allele.".to_owned()
