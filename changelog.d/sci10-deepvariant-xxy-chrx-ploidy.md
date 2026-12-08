@@ -1,0 +1,1 @@
+- The Quality Control section now warns when a sample declared male shows two or more X copies (47,XXY, 48,XXYY, 48,XXXY): every caller treats a declared male's chrX as one copy outside the PARs, so real heterozygous chrX calls there can show as homozygous or be lost. The variant-calling and sample-QC docs no longer say the male preset is right for every man.

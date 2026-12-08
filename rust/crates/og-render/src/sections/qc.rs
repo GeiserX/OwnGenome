@@ -20,6 +20,14 @@ pub const KEYS: [&str; 4] = ["coverage", "sex_check", "sample_qc", "read_count"]
 /// What somalier says when the declared and the measured sex agree.
 pub const SEX_CHECK_AGREE: &str = "declared and measured sex agree";
 
+/// Why a declared male's chrX genotypes need care when the copy numbers
+/// show two or more X: every caller treats a declared male's chrX as one
+/// copy outside the PARs (docs/03-variant-calling.md).
+pub const HAPLOID_X_NOTE: &str = "Variant calling treats a declared male as having one copy of chrX outside the PARs. \
+    These copy numbers show two or more X, so a real heterozygous chrX call outside the PARs can show as \
+    homozygous or be lost. Read this sample's chrX genotypes outside the PARs with care; a run with no \
+    declared sex calls chrX, and chrY, with two copies (docs/03-variant-calling.md).";
+
 /// The label for a similarity signal that did not settle identity.
 pub const POSSIBLE_MATCH: &str = "Possible match to";
 
@@ -184,6 +192,27 @@ pub fn karyotype_lines(s: &Summary) -> Result<Vec<String>, Malformed> {
     Ok(out)
 }
 
+/// Whether a step names a karyotype with two or more X for a sample
+/// declared male, whose chrX every caller treated as one copy outside the
+/// PARs: then the section shows [`HAPLOID_X_NOTE`].
+pub fn haploid_x_with_more_x(s: &Summary) -> Result<bool, Malformed> {
+    if !is_str(Some(s.need2("run", "declared_sex")?), "male") {
+        return Ok(false);
+    }
+    for key in ["sex_check", "sample_qc"] {
+        let sec = s.section(key);
+        if sec.state.ran()
+            && let Some(k) = sec.get("karyotype")?.filter(|v| truthy(v))
+            && py(k)?
+                .split_once(',')
+                .is_some_and(|(_, sx)| sx.matches('X').count() >= 2)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// The text report's block, when any of its four keys is in the summary.
 pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     let secs = KEYS.map(|k| s.section(k));
@@ -274,6 +303,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     w.extend(kl.into_iter().map(|l| format!("  {l}")));
     if karyotype {
         w.push(format!("  {KARYOTYPE_NOTE}"));
+    }
+    if haploid_x_with_more_x(s)? {
+        w.push(format!("  ** {HAPLOID_X_NOTE} **"));
     }
     w.push(format!("  {COVERAGE_NOTE}"));
     w.push(String::new());
@@ -380,6 +412,12 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         if caveats.is_empty() {
             caveats.push(KARYOTYPE_NOTE);
         }
+    }
+    if haploid_x_with_more_x(s)? {
+        body.push(stat(
+            "chrX genotypes",
+            badge(HAPLOID_X_NOTE.to_owned(), Colour::Red),
+        ));
     }
     caveats.push(COVERAGE_NOTE);
     let mut stale = Vec::new();
@@ -544,6 +582,62 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
         for report in [&txt, &page] {
             assert!(!report.contains("The same person as"), "{report}");
         }
+    }
+
+    /// Both reports of a summary with this declared sex and this indexcov
+    /// karyotype.
+    fn karyotype_reports(declared: &str, karyotype: &str, x: &str, y: &str) -> [String; 2] {
+        let summary = Summary::parse(&format!(
+            r#"{{"sample": "S", "generated_utc": "2026-01-02 03:04 UTC",
+                "run": {{"started_utc": null, "declared_sex": {declared}}},
+                "databases": {{"clinvar_release": null, "cpsr_clinvar_release": null, "hla_database": null}},
+                "cyp2d6": null, "manifest": [], "not_run": [], "not_assessed": [],
+                "sections": {{"sex_check": {{"state": "ok", "data": {{"inferred_sex": "male",
+                    "karyotype": {karyotype}, "cn_chrX": {x}, "cn_chrY": {y}}}}}}}}}"#
+        ))
+        .unwrap();
+        [
+            text::report(&summary).unwrap(),
+            html::report(&summary).unwrap(),
+        ]
+    }
+
+    #[test]
+    fn a_declared_male_with_two_x_is_told_chrx_was_called_haploid() {
+        let note = super::HAPLOID_X_NOTE;
+        assert!(note.contains("one copy"), "{note}");
+        for k in ["47,XXY", "48,XXYY", "48,XXXY", "49,XXXXY", "47,XXX"] {
+            let [txt, page] = karyotype_reports(r#""male""#, &format!("\"{k}\""), "2", "1");
+            assert!(txt.contains(&format!("  ** {note} **\n")), "{k}: {txt}");
+            assert!(
+                page.contains(&stat("chrX genotypes", "red", &og_render_escape(note))),
+                "{k}: {page}"
+            );
+        }
+        // One X, a declared female or no declared sex: no such line.
+        for (declared, k) in [
+            (r#""male""#, r#""47,XYY""#),
+            (r#""male""#, r#""45,X""#),
+            (r#""male""#, "null"),
+            (r#""female""#, r#""47,XXY""#),
+            ("null", r#""47,XXY""#),
+        ] {
+            let [txt, page] = karyotype_reports(declared, k, "2", "1");
+            for report in [&txt, &page] {
+                assert!(
+                    !report.contains("one copy of chrX"),
+                    "{declared} {k}: {report}"
+                );
+                assert!(
+                    !report.contains("chrX genotypes"),
+                    "{declared} {k}: {report}"
+                );
+            }
+        }
+    }
+
+    fn og_render_escape(s: &str) -> String {
+        crate::escape::e(s).into_owned()
     }
 
     #[test]

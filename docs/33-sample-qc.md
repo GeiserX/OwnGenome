@@ -111,7 +111,7 @@ The HTML report (step 24) shows the inferred sex, FREEMIX and any duplicate in i
 | Result | Meaning | What to do |
 |---|---|---|
 | Sex check `ok` | somalier's sex matches yours | Nothing |
-| Sex check `mismatch` | The reads say the other sex | Check the sample's origin first. A sex-chromosome aneuploidy (47,XXY, 45,X) is the other explanation: the reports name it when the copy numbers say so (below); then `SEX_CHECK=warn` |
+| Sex check `mismatch` | The reads say the other sex | Check the sample's origin first. A sex-chromosome aneuploidy (47,XXY, 45,X) is the other explanation: the reports name it when the copy numbers say so (below); then `SEX_CHECK=warn`. The `male` preset calls chrX with one copy, so a man with two or more X (47,XXY, 48,XXYY) loses his heterozygous chrX calls outside the PARs; the Quality Control section says so (docs/03-variant-calling.md) |
 | Sex `unknown` | Fewer than 11 chrX sites have a genotype, or allele balance looks like more than one person | Nothing on a targeted or sliced BAM; on a whole genome, look at FREEMIX |
 | FREEMIX below 0.01 | Clean | Nothing |
 | FREEMIX 0.01 to 0.03 | Trace contamination, usual for a library | Nothing |
