@@ -26,16 +26,24 @@ fn systems(v: &Value) -> Result<&[Value], Malformed> {
     }
 }
 
-/// The call's note for a system whose limits or phase affect the prediction.
+/// What step 41 writes when a null copy's phase is not resolved and the
+/// other placement gives another phenotype (`og bloodtype`'s rules).
+const OTHER_PHASE: &str = "the phenotype would be";
+
+/// The call's note for a system whose limits or phase affect the prediction:
+/// ABO, RhD, Duffy and Kidd, and any system whose unresolved phase leaves
+/// another possible phenotype.
 pub fn system_note(row: &Value) -> Result<Option<(&str, &str)>, Malformed> {
     let Value::Str(system) = need(row, "system", PATH)? else {
         return Ok(None);
     };
-    if !matches!(system.as_str(), "ABO" | "RhD" | "Duffy") {
-        return Ok(None);
-    }
+    let always = matches!(system.as_str(), "ABO" | "RhD" | "Duffy" | "Kidd");
     Ok(match get(row, "note", PATH)? {
-        Some(Value::Str(note)) if !matches!(note.trim(), "" | ".") => Some((system, note)),
+        Some(Value::Str(note))
+            if !matches!(note.trim(), "" | ".") && (always || note.contains(OTHER_PHASE)) =>
+        {
+            Some((system, note))
+        }
         _ => None,
     })
 }

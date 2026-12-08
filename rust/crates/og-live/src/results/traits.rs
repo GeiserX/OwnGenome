@@ -201,7 +201,8 @@ mod tests {
                     {{"system": "ABO", "note": "Rare ABO alleles are outside this panel"}},
                     {{"system": "RhD", "note": "RhD needs read depth"}},
                     {{"system": "Duffy", "note": "Duffy phase was unknown"}},
-                    {{"system": "Kell", "note": "Kell study note"}}
+                    {{"system": "Kell", "note": "Kell study note"}},
+                    {{"system": "Kidd", "note": "phase not resolved: c.342-1G>A is placed with Jka but is also found with Jkb; placed with Jkb, the phenotype would be Jk(a-b+)"}}
                 ]}}}},
                 "viral": {{"data": {{"hhv6": "no integrated HHV-6", "genomes": 24, "found": [
                     {{"virus": "HHV-6B", "call": "below threshold", "reads": "7",
@@ -236,7 +237,7 @@ mod tests {
     }
 
     #[test]
-    fn shows_only_the_abo_rhd_and_duffy_notes() {
+    fn shows_the_abo_rhd_duffy_and_kidd_notes() {
         let bloodtype = card("bloodtype", &summary()).unwrap();
         assert_eq!(
             bloodtype.lines,
@@ -244,6 +245,7 @@ mod tests {
                 "ABO: Rare ABO alleles are outside this panel",
                 "RhD: RhD needs read depth",
                 "Duffy: Duffy phase was unknown",
+                "Kidd: phase not resolved: c.342-1G>A is placed with Jka but is also found with Jkb; placed with Jkb, the phenotype would be Jk(a-b+)",
             ]
         );
     }

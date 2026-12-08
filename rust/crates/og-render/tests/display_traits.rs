@@ -79,6 +79,33 @@ fn blood_groups_display_the_supplied_notes() {
     }
 }
 
+/// An unphased Kidd null found with both antigens: the report keeps the
+/// table's first choice, Jk(a+b-), and must also show the Jk(a-b+) the other
+/// placement gives. A Kell note with a phase alternative shows too; any
+/// other Kell note does not.
+#[test]
+fn blood_group_reports_show_the_other_kidd_phase() {
+    let data = r#"{"systems": [
+        {"system": "Kidd", "phenotype": "Jk(a+b-)", "genotype": "JK*01/JK*02N.01", "confidence": "medium",
+         "note": "phase not resolved: c.342-1G>A is placed with Jka but is also found with Jkb; placed with Jkb, the phenotype would be Jk(a-b+)"},
+        {"system": "Kell", "phenotype": "K-k+", "genotype": "k/k", "confidence": "high",
+         "note": "Kell study note"},
+        {"system": "Lutheran", "phenotype": "Lu(a-b+)", "genotype": "LU*02/LU*02N", "confidence": "medium",
+         "note": "phase not resolved: x; placed with Lua, the phenotype would be Lu(a+b-)"}]}"#;
+    for report in reports("bloodtype", data) {
+        assert!(report.contains("Jk(a+b-)"), "{report}");
+        assert!(
+            report.contains("placed with Jkb, the phenotype would be Jk(a-b+)"),
+            "{report}"
+        );
+        assert!(
+            report.contains("the phenotype would be Lu(a+b-)"),
+            "{report}"
+        );
+        assert!(!report.contains("Kell study note"), "{report}");
+    }
+}
+
 #[test]
 fn blood_group_reports_show_both_possible_weak_duffy_phenotypes() {
     let data = r#"{"systems": [

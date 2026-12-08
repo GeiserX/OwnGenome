@@ -117,7 +117,7 @@ Confidence:
 
 Row order: first the systems where the genome predicts the person lacks a high-prevalence antigen, then the others in the table's order. The high-prevalence antigens are the ones in the marker table's `high_prevalence` column: ISBT's high-prevalence antigens Vel, Lan, Jra, H, k, Kpb, Jsb, Ku, Jk3, Lub, Dib and Coa, and for platelets HPA-1a and the a antigen of HPA-4 and of HPA-6 to HPA-35 except HPA-15, whose b antigen is a low-prevalence one. Such a row's note ends with `lacks <antigen>, carried by most people (high prevalence)`. A genome with only the reference alleles lacks none of them, so its rows keep the table's order.
 
-Both reports show the system, phenotype, genotype and confidence in their "Blood Groups (predicted)" section. They also show the ABO, RhD and Duffy notes. The TSV includes the notes for every system.
+Both reports show the system, phenotype, genotype and confidence in their "Blood Groups (predicted)" section. They also show the ABO, RhD, Duffy and Kidd notes, and the note of any system whose null copy's phase is not resolved and could give another phenotype; the live site does the same. The TSV includes the notes for every system.
 
 ## What a platelet or neutrophil antigen means
 
