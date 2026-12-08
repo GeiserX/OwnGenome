@@ -1,0 +1,1 @@
+- The chip data guide no longer rates PRS from chip plus imputation "High, comparable to WGS": it says step 25 scores the hard genotype calls, not the imputed dosages, that its percentiles are not calibrated for imputed input, and suggests an R2 floor of 0.8 instead of 0.3.

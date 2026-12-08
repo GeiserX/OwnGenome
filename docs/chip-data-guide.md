@@ -230,11 +230,11 @@ The VCF identifies the converter in its header and leaves both nuclear and mitoc
 
 ### Optional: Imputation
 
-Imputation can expand your 600K chip variants to ~40M by predicting untyped genotypes from population reference panels. This significantly improves PRS variant matching.
+Imputation can expand your 600K chip variants to ~40M by predicting untyped genotypes from population reference panels. More of a score's variants then match, so more scores pass step 25's match threshold. It does not make the score as good as one from WGS: step 25 scores the hard genotype calls (`GT`), not the imputed dosages (`DS`), and its percentiles are not calibrated for imputed input (see [the table below](#from-chip-data--imputation)).
 
 1. Prepare per-chromosome VCFs from the hg19 data
 2. Upload to the [TOPMed Imputation Server](https://imputation.biodatacatalyst.nhlbi.nih.gov/) — accepts single-sample submissions and outputs GRCh38 natively. This sends your genotypes off your machine: read the server's data policy first (see [step 14](14-imputation-prep.md#your-data-leaves-the-machine-here))
-3. Download the imputed VCF, filter to R2 > 0.3, and use as your pipeline input
+3. Download the imputed VCF, filter it, and use it as your pipeline input. Because step 25 rounds each imputed site to its most likely genotype, keep only well-imputed sites, for example R2 > 0.8; a floor of 0.3 keeps many uncertain genotypes
 
 > **Note on Michigan Imputation Server:** MIS may require multiple samples per job (see [step 14 docs](14-imputation-prep.md)). TOPMed is generally more accessible for single-sample chip data. Check each server's current policies before uploading.
 
@@ -296,7 +296,7 @@ Imputation can expand your 600K chip variants to ~40M by predicting untyped geno
 
 | Analysis | Usefulness | Confidence |
 |---|---|---|
-| **PRS** | High | Comparable to WGS for well-imputed regions |
+| **PRS** | Moderate | More score variants match than on the chip alone. Step 25 scores the hard genotype calls (`GT`), not the imputed dosages, so an uncertain site counts as its most likely genotype. The percentile is not calibrated for imputed input: the reference panel's genotypes were sequenced, not imputed. Not compared with WGS. |
 | **ClinVar screening** | Moderate | Imputed rare variants have lower confidence (check R2 scores) |
 | **PharmCAT** | High | Same as chip alone (PGx SNPs are directly genotyped) |
 
@@ -331,7 +331,7 @@ Convert to GRCh38 VCF (bcftools + liftover, see above)
          v
 Impute via TOPMed server
          |
-         +---> Re-run step 25 with imputed VCF (better PRS)
+         +---> Re-run step 25 with imputed VCF (more variants matched; percentiles not calibrated)
 ```
 
 **Minimum useful run** (takes ~15 minutes): Steps 7 + 27 (pharmacogenomics + drug recommendations). This is the single highest-value analysis you can do with chip data.
@@ -361,7 +361,7 @@ The converter writes `##source=OwnGenome-chip-to-vcf`. For older conversions, th
 | Approach | Cost | Variants | Best For |
 |---|---|---|---|
 | Chip alone | $0 (already have data) | ~600K | PharmCAT, basic PRS |
-| Chip + imputation | $0 (free servers) | ~40M (imputed) | Better PRS |
+| Chip + imputation | $0 (free servers) | ~40M (imputed) | More PRS variants matched (percentiles not calibrated) |
 | Budget WGS (Novogene) | $200-400 | ~5M (observed) | Full pipeline |
 | Standard WGS (Nebula, Dante) | $300-600 | ~5M (observed) | Full pipeline + data retention |
 
