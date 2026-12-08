@@ -592,6 +592,11 @@ pub(crate) fn main(a: &Args, out: &mut dyn Write) -> Result<()> {
                 )));
             }
         }
+    }
+    // The 5 cM blocks: the bootstrap's units, and the spread check, which
+    // applies whenever the genetic maps are given, with the bootstrap or
+    // without it (--bootstrap 0).
+    if boot > 0 || a.get("--maps").is_some() {
         let maps = Path::new(a.get("--maps").ok_or_else(|| {
             Fail(
                 "the bootstrap cuts blocks on the genetic map: give --maps (or --bootstrap 0)"
@@ -610,7 +615,7 @@ pub(crate) fn main(a: &Args, out: &mut dyn Write) -> Result<()> {
                 let path = maps.join(format!("chr{c}.map"));
                 if !path.is_file() {
                     return Err(Fail(format!(
-                        "{} is missing: the bootstrap cuts blocks on the genetic map; run scripts/setup.sh --ancestry-fine-panel again",
+                        "{} is missing: the blocks are cut on the genetic map; run scripts/setup.sh --ancestry-fine-panel again",
                         path.display()
                     )));
                 }
@@ -687,7 +692,7 @@ pub(crate) fn main(a: &Args, out: &mut dyn Write) -> Result<()> {
         let boot_q: String = reps.iter().map(|r| q_line(&r[l])).collect();
         pending.put(dir.join(format!("{base}.boot.Q")), boot_q.as_bytes())?;
         let fit_tsv = format!(
-            "key\tvalue\nlevel\t{}\ngroups\t{}\nsnvs\t{}\npasses\t{}\nloglik\t{:.6}\nkkt_slack\t{:e}\nkkt_gain\t{:e}\nblock_cm\t{BLOCK_CM}\nblocks\t{}\nreplicates\t{boot}\nreference_resampling\t{}\nseed\t{seed}\n",
+            "key\tvalue\nlevel\t{}\ngroups\t{}\nsnvs\t{}\nautosomes\t{autosomes}\npasses\t{}\nloglik\t{:.6}\nkkt_slack\t{:e}\nkkt_gain\t{:e}\nblock_cm\t{BLOCK_CM}\nblocks\t{}\nreplicates\t{boot}\nreference_resampling\t{}\nseed\t{seed}\n",
             lm.row.name,
             lm.k,
             keep.len(),
@@ -974,7 +979,9 @@ mod tests {
         let fit = w.d.read("out/S_continent.fit.tsv");
         // 2 chromosomes of 20 Mb at 1 cM per Mb: 4 blocks of 5 cM each, 8 in all.
         assert!(
-            fit.contains("\nblocks\t8\n") && fit.contains("\nreplicates\t20\n"),
+            fit.contains("\nblocks\t8\n")
+                && fit.contains("\nreplicates\t20\n")
+                && fit.contains("\nautosomes\t2\n"),
             "{fit}"
         );
         assert_eq!(
@@ -1087,6 +1094,20 @@ mod tests {
         assert!(!w.d.0.join("out").exists(), "a refusal writes nothing");
         let (rc, _, err) = w.project_default(&["--bootstrap", "5", "--min-autosomes", "2"]);
         assert_eq!(rc, 1);
+        assert!(
+            err.contains("fall in 2 blocks of 5 cM (at least 5 needed)"),
+            "{err}"
+        );
+        assert!(!w.d.0.join("out").exists(), "a refusal writes nothing");
+    }
+
+    #[test]
+    fn the_block_spread_is_checked_without_the_bootstrap_too() {
+        // --bootstrap 0 with the genetic maps: the same SNVs in 2 blocks are
+        // refused, as with the bootstrap on.
+        let w = world("proj-region-noboot", 200, 10, [0.6, 0.3, 0.1], 7);
+        let (rc, _, err) = w.project_default(&["--bootstrap", "0", "--min-autosomes", "2"]);
+        assert_eq!(rc, 1, "{err}");
         assert!(
             err.contains("fall in 2 blocks of 5 cM (at least 5 needed)"),
             "{err}"
