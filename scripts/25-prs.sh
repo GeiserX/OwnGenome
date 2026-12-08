@@ -282,7 +282,7 @@ if [ -n "$GVCF" ]; then
   rm -f "$REF_REGIONS" "$REF_WINDOWS"
 else
   INPUT_KIND=vcf
-  echo "[3/5] No gVCF beside the VCF: scoring the variant sites only (sites where you match the reference are missing)..."
+  echo "[3/5] No gVCF beside the VCF: scoring the eligible calls the VCF holds (a site where you match the reference counts only when the VCF writes it, as a chip VCF does; a variant-only VCF has none)..."
   # A record with a missing genotype (./.) is left out: it adds nothing to
   # the sum, but pgsc_calc would count it toward the score's overlap.
   # A chip VCF (scripts/chip-to-vcf.sh) writes a 0/0 probe with ALT '.',
