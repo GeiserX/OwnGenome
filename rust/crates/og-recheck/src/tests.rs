@@ -134,6 +134,15 @@ struct Opt<'a> {
     command: Option<String>,
 }
 
+/// A ClinVar file here newer than the run's: step 06 and its downstream
+/// are rerun-ready, so `--rerun` replays the run.
+fn newer_clinvar_here() -> Opt<'static> {
+    Opt {
+        installed_clinvar: Some("20261005"),
+        ..Opt::default()
+    }
+}
+
 fn genome(name: &str, o: Opt<'_>) -> Genome {
     let root = tmp(name).join("genome");
     let s = root.join("S1");
@@ -782,7 +791,7 @@ fn refresh_clinvar_holds_the_lock_while_setup_refreshes_and_lets_it_go_before_th
         .arg(&setup)
         .status()
         .unwrap();
-    let g = genome("refresh-held-g", Opt::default());
+    let g = genome("refresh-held-g", newer_clinvar_here());
     stub_run_all(&g, &probe(s(&g.root.join(CLINVAR_LOCK)), &seen, 20));
     let off = fix("offline.json");
     let (rc, out, err) = cli(&[
@@ -1129,7 +1138,7 @@ fn a_lookup_that_fails_after_the_replay_makes_the_command_exit_1() {
     let mut text = fs::read_to_string(fix("run_manifest.tsv")).unwrap();
     text += "data\tpgs:PGS000099\tpgs_id=PGS000099;HmPOS_date=2022-07-29\n";
     fs::write(&newman, text).unwrap();
-    let g = genome("after-fail-g", Opt::default());
+    let g = genome("after-fail-g", newer_clinvar_here());
     stub_run_all(&g, &format!("cp '{}' '{}'", s(&newman), s(&g.manifest())));
     let off = fix("offline.json");
     let (rc, out, _) = cli(&[
@@ -1280,6 +1289,7 @@ fn when_every_lookup_is_refused_the_check_says_it_could_not_check() {
         &answers(&[
             ("clinvar_file_date", r#"{"upstream": "20260901"}"#),
             ("VEP_CACHE_RELEASE", r#"{"upstream": "116"}"#),
+            ("pgs:PGS000001", r#"{"upstream": "20220729"}"#),
         ]),
         &this_pins(),
         Some("3.66.0"),
@@ -1387,7 +1397,7 @@ fn the_switches_a_replay_may_set_are_the_ones_run_all_records() {
 fn a_replay_of_an_academic_prs_run_keeps_the_opt_in() {
     // run-all.sh records PRS_ACADEMIC=true like any other switch. A replay
     // that refused or dropped it would leave out the four academic scores.
-    let g = genome("academic-replay", Opt::default());
+    let g = genome("academic-replay", newer_clinvar_here());
     let launch = g.root.parent().unwrap().join("launch");
     let script = launch.join("scripts/run-all.sh");
     fs::create_dir_all(script.parent().unwrap()).unwrap();
@@ -1496,7 +1506,7 @@ fn rerun_refuses_a_command_that_is_not_a_run_all_call_and_runs_nothing() {
 
 #[test]
 fn rerun_starts_run_all_with_the_recorded_arguments_one_by_one() {
-    let g = genome("typed", Opt::default());
+    let g = genome("typed", newer_clinvar_here());
     let launch = g.root.parent().unwrap().join("launch dir");
     let script = launch.join("scripts/run-all.sh");
     fs::create_dir_all(script.parent().unwrap()).unwrap();
@@ -1560,7 +1570,7 @@ fn rerun_starts_run_all_with_the_recorded_arguments_one_by_one() {
 
 #[test]
 fn rerun_keeps_the_current_secondary_findings_preference() {
-    let g = genome("saved-sf-preference", Opt::default());
+    let g = genome("saved-sf-preference", newer_clinvar_here());
     stub_run_all(
         &g,
         "test \"$CPSR_SECONDARY_FINDINGS\" = false && test \"$4\" = false",
@@ -1585,4 +1595,156 @@ fn rerun_keeps_the_current_secondary_findings_preference() {
         "--rerun",
     ]);
     assert_eq!(rc, 0, "{out}{err}");
+}
+
+/// Answers where nothing upstream is newer than the fixture run, except
+/// what `over` changes: written to a file for the command.
+fn answers_file(name: &str, over: &[(&str, &str)]) -> PathBuf {
+    let mut v =
+        match pycompat::json::loads(&fs::read_to_string(fix("offline.json")).unwrap()).unwrap() {
+            Value::Object(m) => m,
+            _ => unreachable!(),
+        };
+    for (k, j) in [
+        ("clinvar_file_date", r#"{"upstream": "20260901"}"#),
+        ("VEP_CACHE_RELEASE", r#"{"upstream": "116"}"#),
+        ("pgs:PGS000001", r#"{"upstream": "20220729"}"#),
+    ]
+    .iter()
+    .chain(over)
+    {
+        v.insert((*k).to_owned(), pycompat::json::loads(j).unwrap());
+    }
+    let p = tmp(name).join("answers.json");
+    fs::write(
+        &p,
+        pycompat::json::dumps(&Value::Object(v), &Default::default()).unwrap(),
+    )
+    .unwrap();
+    p
+}
+
+/// `--rerun` when the check names no step to redo: run-all.sh would only
+/// repeat the whole run (hours on a real sample), so it says so, starts
+/// nothing and exits 0. A newer ClinVar upstream that is not installed yet
+/// names steps, but a rerun now would still redo none of them.
+#[test]
+fn rerun_with_nothing_to_redo_says_so_and_starts_nothing() {
+    for (name, over, want, code) in [
+        (
+            "nothing",
+            vec![],
+            "Not rerunning: nothing installed here is newer",
+            0,
+        ),
+        (
+            "upstream",
+            vec![
+                ("clinvar_file_date", r#"{"upstream": "20261005"}"#),
+                ("pgs:PGS000001", r#"{"upstream": "20260413"}"#),
+            ],
+            "Not rerunning: the newer files the check names are not installed here yet",
+            0,
+        ),
+        // A lookup that failed still makes the command exit 1.
+        (
+            "lookup-failed",
+            vec![("VEP_CACHE_RELEASE", r#"{"error": "boom"}"#)],
+            "Not rerunning",
+            1,
+        ),
+    ] {
+        let g = genome(&format!("noop-{name}"), Opt::default());
+        let ran = g.root.parent().unwrap().join("ran");
+        stub_run_all(&g, &format!("touch '{}'", s(&ran)));
+        let off = answers_file(&format!("noop-{name}-a"), &over);
+        let (rc, out, err) = cli(&[
+            "--sample",
+            "S1",
+            "--genome-dir",
+            s(&g.root),
+            "--offline",
+            s(&off),
+            "--rerun",
+        ]);
+        assert_eq!(rc, code, "{name}: {out}{err}");
+        assert!(out.contains(want), "{name}: {out}");
+        assert!(!ran.exists(), "{name}: run-all.sh ran");
+        let log = fs::read_to_string(g.sample().join("recheck/log.tsv")).unwrap();
+        assert!(!log.contains("\trerun-start\t"), "{name}: {log}");
+        let st = fs::read_to_string(g.sample().join("recheck/state.json")).unwrap();
+        assert!(!st.contains("\"rerun\""), "{name}: {st}");
+    }
+    // Control: with a newer ClinVar file installed here, the same command
+    // replays the run.
+    let g = genome("noop-control", newer_clinvar_here());
+    let ran = g.root.parent().unwrap().join("ran");
+    stub_run_all(&g, &format!("touch '{}'", s(&ran)));
+    let off = answers_file("noop-control-a", &[]);
+    let (rc, out, err) = cli(&[
+        "--sample",
+        "S1",
+        "--genome-dir",
+        s(&g.root),
+        "--offline",
+        s(&off),
+        "--rerun",
+    ]);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(!out.contains("Not rerunning"), "{out}");
+    assert!(ran.exists(), "run-all.sh did not run");
+    let log = fs::read_to_string(g.sample().join("recheck/log.tsv")).unwrap();
+    assert!(log.contains("\trerun-start\t"), "{log}");
+}
+
+/// A newer release upstream that is not downloaded here is not "nothing
+/// newer": the last line counts it, and a ClinVar date a day after the
+/// file's own is explained, not left beside "no-newer-release".
+#[test]
+fn the_last_line_counts_newer_upstream_releases_not_downloaded_yet() {
+    let g = genome("upstream-line", Opt::default());
+    let c = run_check(
+        &g,
+        &answers(&[
+            ("clinvar_file_date", r#"{"upstream": "20260902"}"#),
+            ("VEP_CACHE_RELEASE", r#"{"upstream": "116"}"#),
+            ("pgs:PGS000001", r#"{"upstream": "20260413"}"#),
+        ]),
+        &this_pins(),
+        Some("3.66.0"),
+    );
+    let items = by_item(&c);
+    assert_eq!(items["clinvar_file_date"].class, Class::NoNewerRelease);
+    assert_eq!(items["pgs:PGS000001"].class, Class::UpstreamOnly);
+    assert_eq!(c.errors(), 0);
+    assert!(c.affected_steps.is_empty());
+    let out = printed(&c);
+    assert!(!out.contains("Nothing here is newer"), "{out}");
+    assert!(
+        out.contains(
+            "Nothing downloaded here is newer than what the run used; 1 newer upstream release \
+             is not downloaded yet"
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains("NCBI's date is when it put the file up, 1 day after the file's release date"),
+        "{out}"
+    );
+    // Two of them.
+    let c = run_check(
+        &g,
+        &answers(&[
+            ("clinvar_file_date", r#"{"upstream": "20260901"}"#),
+            ("pgs:PGS000001", r#"{"upstream": "20260413"}"#),
+        ]),
+        &this_pins(),
+        Some("3.66.0"),
+    );
+    let out = printed(&c);
+    assert!(
+        out.contains("; 2 newer upstream releases are not downloaded yet"),
+        "{out}"
+    );
+    assert!(!out.contains("NCBI's date"), "{out}");
 }

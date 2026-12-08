@@ -3,13 +3,16 @@
 #   1. run-all.sh writes 'meta command' (the switches it reads that are set,
 #      then its arguments, shell-quoted) and 'meta switches' into
 #      logs/run_status.tsv;
-#   2. --rerun, from a shell that sets another TOOLS and THREADS, starts
+#   2. with nothing newer here, --rerun says so, exits 0 and starts no
+#      nextflow (run-all.sh would only repeat the whole run);
+#   3. with a newer ClinVar file installed, --rerun, from a shell that sets
+#      another TOOLS and THREADS, starts
 #      nextflow with the same arguments, the same launch directory and the
 #      same NXF_VER as the run did, and records the rerun in recheck/state.json
 #      and one more row in recheck/log.tsv (the log only grows);
-#   3. control: with one argument dropped from the 'meta command' row the
-#      replayed nextflow line differs, so check 2 can fail;
-#   4. --rerun refuses (exit 3) while a run is going on (no 'meta finished_utc')
+#   4. control: with one argument dropped from the 'meta command' row the
+#      replayed nextflow line differs, so check 3 can fail;
+#   5. --rerun refuses (exit 3) while a run is going on (no 'meta finished_utc')
 #      and starts no nextflow.
 # The upstream answers come from an offline file: nothing here asks the network.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
@@ -43,7 +46,19 @@ done
 [[ " $(meta switches) " == *" TOOLS "* && " $(meta switches) " == *" NXF_VER "* ]] || fail "'meta switches' does not name the switches: $(meta switches)"
 [ -s "${S}/run_manifest.tsv" ] || fail "run-all.sh wrote no run manifest"
 
-# 2. The replay, from a shell with other switches set
+# 2. Nothing newer here: no replay
+run_expect 0 noop "${RECHECK[@]}" --rerun
+output_has noop '^Not rerunning: nothing installed here is newer'
+[ "$(nf_lines | wc -l)" -eq 1 ] || fail "--rerun started nextflow with nothing to redo: $(nf_lines)"
+if grep -q $'\t'rerun-start$'\t' "${S}/recheck/log.tsv"; then fail "log.tsv has a rerun-start row with nothing to redo"; fi
+
+# 3. The replay of a run on an older ClinVar file, from a shell with other
+# switches set
+newer_clinvar() {
+  printf '##fileformat=VCFv4.1\n##fileDate=%s\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n' "$1" \
+    | gzip -c > "${G}/clinvar/clinvar_pathogenic_chr.vcf.gz"
+}
+newer_clinvar 20261005
 run_expect 0 rerun env TOOLS=vep THREADS=9 "${RECHECK[@]}" --rerun
 second=$(nf_lines | tail -1)
 [ "$(nf_lines | wc -l)" -eq 2 ] || fail "want two nextflow runs, got: $(nf_lines)"
@@ -58,18 +73,19 @@ jq -e 'def set: . != null and . != false and . != "" and . != 0 and . != [] and 
 rows1=$(wc -l < "${S}/recheck/log.tsv")
 for e in rerun-start rerun-end; do grep -q $'\t'"$e"$'\t' "${S}/recheck/log.tsv" || fail "log.tsv lacks the ${e} row"; done
 
-# 3. Control: a command row with one argument dropped replays something else
+# 4. Control: a command row with one argument dropped replays something else
+newer_clinvar 20261105
 awk -F'\t' -v OFS='\t' '$1 == "meta" && $2 == "command" {sub(/ --sex_check warn$/, "", $3)} {print}' "$ST" > "${ST}.new" && mv "${ST}.new" "$ST"
 [[ "$(meta command)" != *"--sex_check"* ]] || fail "the control did not drop the argument"
 run_expect 0 dropped "${RECHECK[@]}" --rerun
 third=$(nf_lines | tail -1)
-[ "$third" != "$first" ] || fail "control: a command row without --sex_check replayed the same line, so check 2 cannot fail"
+[ "$third" != "$first" ] || fail "control: a command row without --sex_check replayed the same line, so check 3 cannot fail"
 [ "$(wc -l < "${S}/recheck/log.tsv")" -gt "$rows1" ] || fail "log.tsv did not grow"
 
-# 4. A run going on: no rerun
+# 5. A run going on: no rerun
 grep -v $'^meta\tfinished_utc\t' "$ST" > "${ST}.new" && mv "${ST}.new" "$ST"
 n=$(nf_lines | wc -l)
 run_expect 3 running "${RECHECK[@]}" --rerun
 output_has running 'is going on'
 [ "$(nf_lines | wc -l)" -eq "$n" ] || fail "--rerun started nextflow while a run was going on"
-echo "OK: --rerun replays the recorded command and refuses during a run"
+echo "OK: --rerun replays the recorded command, starts nothing when nothing is newer and refuses during a run"
