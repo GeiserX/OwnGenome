@@ -893,7 +893,10 @@ mod tests {
         }
         // A different allele, or a PharmCAT call with two different alleles,
         // is still a conflict.
-        assert!(!matches_call(&pc("G6PD", "B (reference)"), "A- 202A_376G/MALE"));
+        assert!(!matches_call(
+            &pc("G6PD", "B (reference)"),
+            "A- 202A_376G/MALE"
+        ));
         assert!(!matches_call(
             &pc("G6PD", "A- 202A_376G/B (reference)"),
             "B (reference)/MALE"
