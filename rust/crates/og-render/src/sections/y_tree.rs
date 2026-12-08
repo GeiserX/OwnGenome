@@ -75,8 +75,7 @@ pub fn conflict_text(d: &pycompat::json::Value) -> Result<Option<String>, Malfor
 
 /// The text report's block.
 pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
-    let Some(head) = text::head(s, "y_tree", Some("Y Placement on the Pinned YFull Tree"))?
-    else {
+    let Some(head) = text::head(s, "y_tree", Some("Y Placement on the Pinned YFull Tree"))? else {
         return Ok(Vec::new());
     };
     let mut w = head.lines;
