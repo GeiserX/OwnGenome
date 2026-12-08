@@ -1,0 +1,1 @@
+- CYP21A2: step 35 and the couple screen now label V281L (p.Val282Leu) a non-classic (mild) allele, both for a possible conversion at that site and for a ClinVar call of it, so the row no longer reads like a classic CAH allele. The couple model is unchanged.

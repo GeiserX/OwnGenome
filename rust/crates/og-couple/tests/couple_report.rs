@@ -1506,3 +1506,58 @@ fn genes_rebuilds_the_list() {
         "a panel gene GENCODE does not have stops it: {rc} {log}"
     );
 }
+
+#[test]
+fn v281l_reads_as_a_non_classic_allele() {
+    let f = Fixture::new();
+    let t = Dir::new("cyp21a2-v281l");
+    let conversion = |sites: &str| {
+        format!(
+            "metric\tvalue\nstatus\tcalled\ncyp21a2_copies\t1\nmodule_total\t4\n\
+             expected_total\t4\nfinding\tconversion\nconversion_sites\t{sites}\n"
+        )
+    };
+    // Step 35: V281L in A, I172N in B.
+    let a = format!("A={}", t.put("a.tsv", &conversion("PSV_V281L")));
+    let b = format!("B={}", t.put("b.tsv", &conversion("PSV_I172N")));
+    let (rc, log, rows, _) = empty_screen(&f, &t, "step35", &["--cyp21a2", &a, "--cyp21a2", &b]);
+    assert_eq!(rc, 0, "{log}");
+    let fa = cell(&rows, "CYP21A2", "findings_a");
+    assert!(
+        fa.contains("V281L (p.Val282Leu) is a non-classic (mild) CYP21A2 allele"),
+        "{fa}"
+    );
+    assert!(!cell(&rows, "CYP21A2", "findings_b").contains("non-classic"));
+    assert!(!cell(&rows, "CYP21A2", "offspring_risk").contains("1 in 4"));
+    // Step 06: a ClinVar call of V281L (GRCh38 chr6:32,040,110 G>T).
+    let ped = t.put("pedigree.tsv", PED);
+    let v281l = format!(
+        "chr6\t32040110\t12151\tG\tT\t.\tPASS\tGENEINFO=CYP21A2:1589;CLNSIG=Pathogenic;CLNREVSTAT={REVIEWED};CLNDN=Congenital_adrenal_hyperplasia|21-hydroxylase_deficiency\tGT:GQ:DP\t0/1:60:30\n"
+    );
+    let va = t.put("A.vcf", &format!("{HEAD}{v281l}"));
+    let vb = t.put("B.vcf", &format!("{HEAD}{}", f.hit("CYP21A2", "0/1", 0)));
+    let (ca, cb) = (format!("A={va}"), format!("B={vb}"));
+    let out = t.path("clinvar");
+    let (rc, log) = og(
+        "screen",
+        &[
+            "--pedigree",
+            &ped,
+            "--genes",
+            &f.genes,
+            "--par-bed",
+            &f.par,
+            "--clinvar",
+            &ca,
+            "--clinvar",
+            &cb,
+            "--out-dir",
+            &out,
+        ],
+    );
+    assert_eq!(rc, 0, "{log}");
+    let rows = by_gene(&format!("{out}/couple_A_B.tsv"));
+    let fa = cell(&rows, "CYP21A2", "findings_a");
+    assert!(fa.contains("non-classic (mild) CYP21A2 allele"), "{fa}");
+    assert!(!cell(&rows, "CYP21A2", "findings_b").contains("non-classic"));
+}
