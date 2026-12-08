@@ -793,3 +793,11 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+y-private-snps	depth-factor-0	o_y_private_snps.tsv	The header gains a "# note" line: ALT is relative to the GRCh38 Y (mostly the RP11 donor), so a row can be his own mutation.
+y-private-snps	dp-vaf	o_y_private_snps.tsv	The header gains a "# note" line: ALT is relative to the GRCh38 Y (mostly the RP11 donor), so a row can be his own mutation.
+y-private-snps	even-median	o_y_private_snps.tsv	The header gains a "# note" line: ALT is relative to the GRCh38 Y (mostly the RP11 donor), so a row can be his own mutation.
+y-private-snps	gates	o_y_private_snps.tsv	The header gains a "# note" line: ALT is relative to the GRCh38 Y (mostly the RP11 donor), so a row can be his own mutation.
+y-private-snps	gz	o_y_private_snps.tsv	The header gains a "# note" line: ALT is relative to the GRCh38 Y (mostly the RP11 donor), so a row can be his own mutation.
+y-private-snps	plain	o_y_private_snps.tsv	The header gains a "# note" line: ALT is relative to the GRCh38 Y (mostly the RP11 donor), so a row can be his own mutation.
+y-private-snps	plain-mask	o_y_private_snps.tsv	The header gains a "# note" line: ALT is relative to the GRCh38 Y (mostly the RP11 donor), so a row can be his own mutation.
+y-private-snps	random	o_y_private_snps.tsv	The header gains a "# note" line: ALT is relative to the GRCh38 Y (mostly the RP11 donor), so a row can be his own mutation.

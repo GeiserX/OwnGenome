@@ -1,6 +1,7 @@
 # sample	S
 # gates	min_depth=10 min_gq=20 min_fraction=0.9 max_depth_factor=2.0 median_chrY_depth=30 callable_mask=callable_mask_chrY.fasta.gz
 # dropped	PAR=2 outside_callable=5 not_PASS=1 genotype=1 depth=1 quality=1 alt_fraction=1 excess_depth=1 on_public_lists=2
+# note	ALT is the base that differs from the GRCh38 reference, whose Y comes mostly from one man (the RP11 donor, haplogroup R-L20). Where he carries a mutation no public table names, you carry the older base, and it is listed here as if it were your mutation. A row that an unrelated man also carries is that kind first.
 Pos	Ref	Alt	Depth	Alt_fraction	GQ	Genotype
 2781480	C	T	30	1.000	50	1
 3100300	C	T	30	1.000	50	1

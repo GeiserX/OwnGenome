@@ -202,6 +202,15 @@ fn private_snps_gates_tables_and_mask() {
         !pos.contains(&"7000200"),
         "1. pub2 (second table) is not private: {pos:?}"
     );
+    // ALT is only a difference from GRCh38, whose Y is mostly one man's: the
+    // header must say a row can be the reference donor's own mutation.
+    assert!(
+        r.head_has("# note\tALT is the base that differs from the GRCh38 reference")
+            && r.head_has("RP11 donor")
+            && r.head_has("unrelated man also carries"),
+        "the header says the calls are not polarised: {:?}",
+        r.head
+    );
     assert!(
         r.head_has("on_public_lists=2"),
         "1. the header counts the two public positions: {:?}",

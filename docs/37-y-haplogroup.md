@@ -104,6 +104,8 @@ How that list is built, and what each gate removes:
 
 The header lines of the file record the gates, the mask, the sample's median chrY depth and how many records each gate dropped, so a surprising count can be traced. **Each row is unconfirmed until another man is found who carries the same mutation.** Some rows are sequencing or mapping errors. Some are real mutations only this line carries, which no tree can place. The count is not a measure of anything on its own: it rises with coverage and falls with every tree release that names one of them.
 
+**A row is a difference from the reference, not yet a mutation of yours.** The calls are not polarised: ALT is only the base that differs from GRCh38, and the GRCh38 Y was built mostly from the DNA of one man, the RP11 donor ([GRC FAQ](https://www.ncbi.nlm.nih.gov/grc/help/faq/)), of haplogroup R-L20 ([Rhie et al. 2023](https://doi.org/10.1038/s41586-023-06457-y)). The two public tables name the SNPs of his branch, so those are removed. Where he carries a mutation of his own that no public table names, or the reference has an error, you carry the older base, and the list shows it as yours. A row that an unrelated man also carries is that kind first. The header line `# note` says the same.
+
 The scan needs step 03's VCF (`${SAMPLE}/vcf/${SAMPLE}.vcf.gz`) and the current tree's tables and mask. Without them, the step says so in one line and writes the rest of its output as before.
 
 ## How well it places

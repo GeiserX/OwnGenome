@@ -59,6 +59,15 @@ const MIN_FRACTION: f64 = 0.9;
 const MAX_DEPTH_FACTOR: f64 = 2.0;
 const MASK: &str = "callable_mask_chrY.fasta.gz";
 
+/// The header line that says the calls are not polarised: ALT is only the
+/// base that differs from GRCh38, whose Y is mostly one man's (the RP11
+/// donor). At a mutation of his that no public table names, nearly every
+/// other man carries the older base, and it reads as an ALT call here.
+pub(crate) const UNPOLARIZED: &str = "# note\tALT is the base that differs from the GRCh38 reference, \
+    whose Y comes mostly from one man (the RP11 donor, haplogroup R-L20). Where he carries a mutation no public \
+    table names, you carry the older base, and it is listed here as if it were your mutation. \
+    A row that an unrelated man also carries is that kind first.";
+
 /// The gates, in the order a record meets them and the `# dropped` line
 /// prints them.
 #[derive(Debug, Clone, Copy)]
@@ -497,6 +506,8 @@ fn private_snps(r: &Run<'_>) -> Outcome {
         .map(|(gate, name)| format!("{name}={}", drops[*gate as usize]))
         .collect();
     body.push_str(&dropped.join(" "));
+    body.push('\n');
+    body.push_str(UNPOLARIZED);
     body.push_str("\nPos\tRef\tAlt\tDepth\tAlt_fraction\tGQ\tGenotype\n");
     for k in &rows {
         let frac = k

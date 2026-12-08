@@ -1,0 +1,1 @@
+- Y private SNPs (step 37): the list's header and the step-37 docs say that ALT is only a difference from the GRCh38 Y, which comes mostly from one man (the RP11 donor), so a row can be his own uncatalogued mutation, with you carrying the older base.
