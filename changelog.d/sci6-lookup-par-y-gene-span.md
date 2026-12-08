@@ -1,0 +1,1 @@
+- `og lookup` answers a pseudoautosomal gene such as SHOX on chrX only. It no longer adds a second answer for the gene's chrY copy, which the pipeline's reference masks, so that answer always read 0% callable with no variants.
