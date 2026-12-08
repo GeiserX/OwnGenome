@@ -20,7 +20,7 @@ Sites of the joint VCF where kid has a genotype and a sequenced parent does too:
 
 - the allele from the father is known at 1 (33.3%)
 - the allele from the mother is known at 1 (33.3%)
-- both parents heterozygous like the child, so no origin from the genotypes: 0 (0.0%)
+- parental origin not determined by the available genotypes (both parents heterozygous like the child, or one parent heterozygous and the other not sequenced or not called): 0 (0.0%)
 - inconsistent with the declared parents (a genotype error, a deletion, or a new mutation): 2 (66.7%)
 
 De novo candidates (an allele neither parent has): 1, 0 of them with GQ >= 20 and depth >= 10 in the child and in each parent who passes the site on (on a son's X outside the pseudoautosomal regions the mother, on his Y the father), fewer than 2 reads and under 5% of the reads on the new allele in each such parent and, for a heterozygous call, an allele balance of 0.25 to 0.75 (`de_novo.tsv`). Most candidates of a genome are genotype errors; a candidate that matters needs confirming by another method.
