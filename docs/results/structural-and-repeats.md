@@ -46,7 +46,7 @@ If you ran multiple SV callers:
 ### AnnotSV Output
 
 The AnnotSV TSV (step 5) adds clinical annotations to each SV:
-- `ACMG_class`: 1 (benign) to 5 (pathogenic)
+- `ACMG_class`: 1 (benign) to 5 (pathogenic), AnnotSV's automatic score category from the call and its annotation data, without symptoms or family data. A class 4 or 5 calls for a review of the call and a clinical test, not a diagnosis ([step 5](../05-annotsv.md#acmg-classification))
 - `Overlapped_CDS_percent`: How much of a gene is affected
 - Focus on SVs with `ACMG_class` 4 or 5 that overlap known disease genes
 
