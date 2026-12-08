@@ -865,19 +865,26 @@ fn read_cyrius(path: &str) -> Result<(String, String), Error> {
     Ok(got.unwrap_or_default())
 }
 
-/// `(status, message)` of the CYP2D6 depth check's `key<TAB>value` table.
-fn read_depth_check(path: &str) -> Result<(String, String), Error> {
-    let (mut status, mut message) = (String::new(), String::new());
+/// Cyrius's suggested sequencing depth: it was developed and validated on
+/// 30x-class WGS. The depth check's own floor is 10x, so an agreement
+/// between the two is passed with a caveat, not withheld.
+const VALIDATED_DEPTH: f64 = 30.0;
+
+/// `(status, message, flank_depth_mapq1)` of the CYP2D6 depth check's
+/// `key<TAB>value` table (the depth as written, empty when absent).
+fn read_depth_check(path: &str) -> Result<(String, String, String), Error> {
+    let (mut status, mut message, mut flank) = (String::new(), String::new(), String::new());
     for line in TextLines::open(path, Utf8::Strict)? {
         let line = line.map_err(|e| Error::io(&e, path))?;
         let (k, v) = chomp(&line).split_once('\t').unwrap_or((chomp(&line), ""));
         match k {
             "status" => v.clone_into(&mut status),
             "message" => v.clone_into(&mut message),
+            "flank_depth_mapq1" => v.clone_into(&mut flank),
             _ => {}
         }
     }
-    Ok((status, message))
+    Ok((status, message, flank))
 }
 
 /// The decision for CYP2D6 from the files given (`None`: the step did not
@@ -921,13 +928,13 @@ pub fn cyp2d6_row(
     };
     let dc_txt = match &dc {
         None => "not run",
-        Some((s, _)) if s.is_empty() => "unreadable",
-        Some((s, _)) => s.as_str(),
+        Some((s, _, _)) if s.is_empty() => "unreadable",
+        Some((s, _, _)) => s.as_str(),
     };
     let evidence = format!("pypgx: {pg_txt}; Cyrius: {cy_txt}; depth check: {dc_txt}");
     let withheld = |reason: &str| Ok(Row::withheld("CYP2D6", "indeterminate", reason, &evidence));
 
-    if let Some((status, message)) = &dc
+    if let Some((status, message, _)) = &dc
         && status != "ok"
     {
         return withheld(if message.is_empty() {
@@ -949,10 +956,22 @@ pub fn cyp2d6_row(
     if dc.is_none() {
         return withheld("the CYP2D6 depth check did not run");
     }
+    let mut reason = "pypgx and Cyrius agree; the depth check passed".to_owned();
+    if let Some((_, _, flank)) = &dc
+        && flank
+            .trim()
+            .parse::<f64>()
+            .is_ok_and(|d| d.is_finite() && d < VALIDATED_DEPTH)
+    {
+        reason.push_str(&format!(
+            ", but the CYP2D6 flanks have {}x at MAPQ >= 1, below the 30x Cyrius was validated at: confirm CYP2D6 with a clinical test before acting on it",
+            flank.trim()
+        ));
+    }
     Ok(Row {
         gene: "CYP2D6",
         decision: Decision::Passed(pg),
-        reason: "pypgx and Cyrius agree; the depth check passed".to_owned(),
+        reason,
         evidence,
     })
 }
@@ -1390,6 +1409,35 @@ mod tests {
         let row = cyp2d6_row(Some(&pg), Some(&cy), Some(&bad)).unwrap();
         assert_eq!(row.decision, Decision::Withheld("indeterminate"));
         assert_eq!(row.reason, "multi-mapped");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn an_agreement_below_validated_depth_passes_with_a_caveat() {
+        let d = tmp("below30");
+        let pg = put(&d, "p.tsv", "Gene\tDiplotype\nCYP2D6\t*1/*2\n");
+        let head = "Sample\tGenotype\tFilter\n";
+        let cy = put(&d, "c.tsv", &format!("{head}S\t*2/*1\tPASS\n"));
+        let at15 = put(
+            &d,
+            "at15.tsv",
+            "metric\tvalue\nstatus\tok\nmessage\t\nflank_depth_mapq1\t15.00\n",
+        );
+        let row = cyp2d6_row(Some(&pg), Some(&cy), Some(&at15)).unwrap();
+        assert_eq!(row.decision, Decision::Passed("*1/*2".to_owned()));
+        assert_eq!(
+            row.reason,
+            "pypgx and Cyrius agree; the depth check passed, but the CYP2D6 flanks have 15.00x \
+             at MAPQ >= 1, below the 30x Cyrius was validated at: confirm CYP2D6 with a clinical \
+             test before acting on it"
+        );
+        let at35 = put(
+            &d,
+            "at35.tsv",
+            "metric\tvalue\nstatus\tok\nmessage\t\nflank_depth_mapq1\t35.10\n",
+        );
+        let row = cyp2d6_row(Some(&pg), Some(&cy), Some(&at35)).unwrap();
+        assert_eq!(row.reason, "pypgx and Cyrius agree; the depth check passed");
         let _ = std::fs::remove_dir_all(d);
     }
 

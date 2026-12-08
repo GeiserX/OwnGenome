@@ -1,3 +1,3 @@
 HLA-A: not typed (not passed; HLA typing (step 08) did not run)
 HLA-B: not typed (not passed; HLA typing (step 08) did not run)
-CYP2D6: *1/*2 (passed to PharmCAT; pypgx and Cyrius agree; the depth check passed)
+CYP2D6: *1/*2 (passed to PharmCAT; pypgx and Cyrius agree; the depth check passed, but the CYP2D6 flanks have 29.67x at MAPQ >= 1, below the 30x Cyrius was validated at: confirm CYP2D6 with a clinical test before acting on it)

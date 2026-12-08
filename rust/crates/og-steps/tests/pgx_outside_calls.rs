@@ -158,7 +158,9 @@ fn case3_both_agree_and_the_depth_check_passed() {
         "3 agree",
         "CYP2D6\t*1/*2\n",
         &format!(
-            "{HEADER}{NO_HLA}CYP2D6\t*1/*2\tyes\tpypgx and Cyrius agree; the depth check passed\
+            "{HEADER}{NO_HLA}CYP2D6\t*1/*2\tyes\tpypgx and Cyrius agree; the depth check passed, \
+             but the CYP2D6 flanks have 29.67x at MAPQ >= 1, below the 30x Cyrius was validated at: \
+             confirm CYP2D6 with a clinical test before acting on it\
              \tpypgx: *1/*2; Cyrius: *1/*2; depth check: ok\n"
         ),
         &[PYPGX_12, CYRIUS_12, DEPTH_OK],

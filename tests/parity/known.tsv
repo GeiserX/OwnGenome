@@ -793,3 +793,7 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+pgx-outside-calls	agree	cons.tsv	A CYP2D6 agreement on flanks under 30x at MAPQ >= 1 is passed with a reason that gives the depth and asks for clinical confirmation.
+pgx-outside-calls	agree	stdout	The same reason, as printed.
+pgx-outside-calls	agree-swapped	cons.tsv	A CYP2D6 agreement on flanks under 30x at MAPQ >= 1 is passed with a reason that gives the depth and asks for clinical confirmation.
+pgx-outside-calls	agree-swapped	stdout	The same reason, as printed.

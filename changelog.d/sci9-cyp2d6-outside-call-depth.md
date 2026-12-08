@@ -1,0 +1,1 @@
+- PGx consensus (step 36): when pypgx and Cyrius agree on CYP2D6 but the CYP2D6 flanks have under 30x at MAPQ >= 1, the reason now gives the flank depth and says the agreement is below the depth Cyrius was validated at, so CYP2D6 should be confirmed with a clinical test. The call is still passed to PharmCAT.
