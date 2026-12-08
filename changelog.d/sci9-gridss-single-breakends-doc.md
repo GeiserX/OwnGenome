@@ -1,0 +1,1 @@
+- Step 4b and step 22 guides: GRIDSS's raw VCF holds single breakends (one record, no partner, ALT beginning or ending with `.`) besides breakpoint pairs, and the high-confidence file holds paired breakpoints only, because its rule asks for assembly support from the partner. The guides said every call is a pair of records.
