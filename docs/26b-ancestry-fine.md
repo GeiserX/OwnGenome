@@ -71,6 +71,7 @@ The Allen Ancient DNA Resource (AADR, release v66.p1, CC0 1.0 on the [Harvard Da
 - VCF from DeepVariant (step 3) and its gVCF beside it: the panel's SNVs are genotyped from the gVCF, so the sites where you match the reference count.
 - Without a gVCF, a VCF that holds reference calls (0/0), such as the output of `chip-to-vcf.sh`. A variant-only VCF stops the step: from the sites where you differ from the reference alone, the fractions would lean toward the groups where those alleles are common. The rule: at least one in five of the genotyped panel SNVs must be 0/0.
 - One sample per file. The step reads the first sample column only, so a gVCF or VCF that holds more than one stops it, in the script and in the pipeline (keep one with `bcftools view -s <sample>`).
+- A VCF cut with `bcftools view -s` from a joint-called family or cohort VCF that lists only variant sites (as joint callers such as GLnexus write) is not a substitute for that sample's gVCF. It keeps 0/0 calls only at sites where another member of the file varies, and it has no record at the sites where every member matches the reference, so it can pass the one-in-five rule while still missing many of the person's reference calls. That rule is a rough check that some reference calls exist, not that all are there; the fractions from such a file can still lean toward the groups where the person's alleles are common. Use the person's own gVCF (step 3 writes one) for this step.
 - The panel, installed once: `./scripts/setup.sh --ancestry-fine-panel <genome_dir>`.
 
 ## Command

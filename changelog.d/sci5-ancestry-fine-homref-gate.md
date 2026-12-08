@@ -1,0 +1,1 @@
+- The step 26b guide now says that a VCF cut from a variant-site joint family or cohort VCF with `bcftools view -s` lacks the sites where every member matches the reference, that the one-in-five reference-call rule is only a rough check, and that the person's own gVCF is the input to use.
