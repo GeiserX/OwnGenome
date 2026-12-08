@@ -1,0 +1,1 @@
+- An SDHD or SDHAF2 secondary finding now says that tumor risk comes mainly from a variant inherited from the father, and that the analysis cannot tell which parent passed it on.
