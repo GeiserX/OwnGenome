@@ -1,0 +1,1 @@
+- The cDNA read check at ClinVar and CPSR hits now counts a clip on a read's supplementary (SA) alignment only when that alignment is on the hit's contig within 1 Mb. Before, a clip at an exon on another chromosome could help put a possible-contamination flag on a real variant.
