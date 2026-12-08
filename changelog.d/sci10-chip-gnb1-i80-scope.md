@@ -1,0 +1,1 @@
+- docs/49-chip.md now says that the GNB1 rule of step 49 counts Lys57 changes only: I80T and I80N, which some CHIP variant lists include, are listed as `other_change` and not counted.
