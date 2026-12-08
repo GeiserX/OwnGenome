@@ -181,9 +181,12 @@ fn rhd_hybrid_needs_an_exon_under_half_a_copy() {
 
 #[test]
 fn rhd_hybrid_in_trans_to_the_pseudogene() {
-    // Two RHD copies by depth, one of them RHD*08N.01 (markers 0/1), and
-    // exons 4 to 7 at one copy: the copy that lacks them (an RHD-CE(4-7)-D
-    // hybrid such as RHD*03N.01) is the one the D+ call counted on.
+    // Synthetic evidence for the inference, not a measured RHD*03N.01
+    // genome: two RHD copies by depth, pseudogene markers 0/1 (one
+    // RHD*08N.01 copy) and exons 4 to 7 at one copy. Those exons may lack an
+    // intact copy on the RHD the D+ call counted on, so RhD is left open.
+    // (A real RHD*03N.01 replaces exon 4, where the c.609 marker sits, so
+    // its reads can leave that marker looking homozygous or uncalled.)
     let d = dir("hybrid-psi");
     let exons = |c: f64| (4..=7).map(|e| (e, c)).collect::<HashMap<i64, f64>>();
     let psi = [rec("RHD_PSI_DUP", "0/1"), rec("RHD_PSI_609", "0/1")];
@@ -192,6 +195,21 @@ fn rhd_hybrid_in_trans_to_the_pseudogene() {
     assert_eq!(t["RhD"][2], "not determined");
     assert!(t["RhD"][3].contains("exons 4, 5, 6, 7"), "{}", t["RhD"][3]);
     assert!(t["RhD"][3].contains("RHD*03N.01"), "{}", t["RhD"][3]);
+    assert!(
+        t["RhD"][3].contains("a possible exon deficit"),
+        "{}",
+        t["RhD"][3]
+    );
+    assert!(
+        t["RhD"][3].contains("low coverage or poor mapping"),
+        "{}",
+        t["RhD"][3]
+    );
+    assert!(
+        !t["RhD"][3].contains("lacks them, the pattern"),
+        "{}",
+        t["RhD"][3]
+    );
     // The same exons at two copies: RHD/RHD*08N.01 stays D+.
     let t = run(&d, &psi, Some(depth(&d, 2.0, &exons(2.0))));
     assert_eq!(
@@ -202,6 +220,13 @@ fn rhd_hybrid_in_trans_to_the_pseudogene() {
     let none = [rec("RHD_PSI_DUP", "0/0"), rec("RHD_PSI_609", "0/0")];
     let t = run(&d, &none, Some(depth(&d, 1.7, &exons(1.0))));
     assert_eq!(t["RhD"][0], "D+");
+    // Its note says the screen can miss a hybrid whose exons still have
+    // reads, and does not claim two intact RHD alleles.
+    assert!(
+        t["RhD"][3].contains("the depth screen also misses an RHD-CE-D hybrid"),
+        "{}",
+        t["RhD"][3]
+    );
 }
 
 #[test]
@@ -958,7 +983,7 @@ fn rows_state_what_dna_cannot_check() {
         &reference_records(),
         Some(depth(&d, 2.0, &HashMap::new())),
     );
-    assert!(t["RhD"][3].contains("RHD-CE-D hybrids that keep exons 3 to 7"));
+    assert!(t["RhD"][3].contains("the depth screen also misses an RHD-CE-D hybrid"));
     for system in [
         "Vel",
         "Langereis",

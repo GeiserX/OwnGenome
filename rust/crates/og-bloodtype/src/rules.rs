@@ -1237,10 +1237,12 @@ fn system_rhd(sites: &Genotyped, rhd: &RhdDepth, row: &Locus) -> Result<Row, Err
         }
     }
     let exon = |e: i64| exons.iter().find(|(x, _)| *x == e).map(|(_, c)| *c);
-    // An exon 3 to 7 the pseudogene copies alone can explain leaves no intact
-    // copy of it for the RHD the D+ call counts on: an RHD-RHCE hybrid (such
-    // as RHD*03N.01) in trans to RHD*08N.01. Without pseudogene copies that
-    // means an exon with no RHD reads at all.
+    // An exon 3 to 7 at no more copies than the pseudogene copies can explain
+    // may lack an intact copy for the RHD the D+ call counts on (an
+    // RHD-RHCE hybrid such as RHD*03N.01 in trans to RHD*08N.01, a partial
+    // deletion), or may only be covered or mapped poorly: possible, not
+    // shown, so RhD is left open. Without pseudogene copies the cut is an
+    // exon with no RHD reads at all.
     let in_trans = !pseudogene_unknown && n_psi > 0 && n_psi < call;
     let floor = if in_trans { n_psi as f64 + 0.5 } else { 0.5 };
     let hybrid: Vec<i64> = RHD_HYBRID_EXONS
@@ -1277,9 +1279,14 @@ fn system_rhd(sites: &Genotyped, rhd: &RhdDepth, row: &Locus) -> Result<Row, Err
             (
                 format!("RHD copies by read depth {c2}"),
                 format!(
-                    "RHD exon{s} {} at no more copies than the RHD*08N.01 markers count ({n_psi}) while the gene has {c2} copies: the RHD copy that is not the pseudogene lacks {}, the pattern of an RHD-RHCE hybrid gene (such as RHD*03N.01) or a partial deletion",
+                    "RHD exon{s} {} at no more copies than the RHD*08N.01 markers count ({n_psi}) while the gene has {c2} copies: a possible exon deficit. Read depth does not show which copy lacks {} or which allele it is: an RHD-RHCE hybrid gene (such as RHD*03N.01) or a partial deletion on the copy that is not the pseudogene would give this pattern, and so would low coverage or poor mapping at {}",
                     list.join(", "),
-                    if hybrid.len() > 1 { "them" } else { "it" }
+                    if hybrid.len() > 1 { "them" } else { "it" },
+                    if hybrid.len() > 1 {
+                        "those exons"
+                    } else {
+                        "that exon"
+                    }
                 ),
             )
         } else {
@@ -1329,7 +1336,7 @@ fn system_rhd(sites: &Genotyped, rhd: &RhdDepth, row: &Locus) -> Result<Row, Err
     extra.push("weak and partial D (RHD missense alleles) are not assessed".to_owned());
     if call - n_psi > 0 {
         extra.push(
-            "an RHD gene that is there reads D+: RHD null alleles other than RHD*08N.01, RHD-CE-D hybrids that keep exons 3 to 7, and DEL alleles are not assessed"
+            "an RHD gene that is there reads D+: RHD null alleles other than RHD*08N.01, and DEL alleles, are not assessed; the depth screen also misses an RHD-CE-D hybrid whose exons still have reads (from a second RHD copy, or from the pseudogene when its markers do not establish one copy), so read depth alone does not show two intact RHD alleles"
                 .to_owned(),
         );
     }
