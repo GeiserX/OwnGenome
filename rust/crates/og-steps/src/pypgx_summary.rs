@@ -938,14 +938,14 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
         Some(Err(e)) => {
             let _ = writeln!(
                 err,
-                "WARNING: could not read pypgx gene table ({e}); phenotypes left as pypgx wrote them and the defining variants are not looked up"
+                "WARNING: could not read pypgx gene table ({e}); phenotypes left as pypgx wrote them, except TPMT and NUDT15 calls, which need the allele table and read Indeterminate, and the defining variants are not looked up"
             );
             None
         }
         None => {
             let _ = writeln!(
                 err,
-                "WARNING: no pypgx tables beside the pypgx on PATH (give --pypgx-data); phenotypes left as pypgx wrote them and the defining variants are not looked up"
+                "WARNING: no pypgx tables beside the pypgx on PATH (give --pypgx-data); phenotypes left as pypgx wrote them, except TPMT and NUDT15 calls, which need the allele table and read Indeterminate, and the defining variants are not looked up"
             );
             None
         }
