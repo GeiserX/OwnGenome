@@ -1,0 +1,1 @@
+- Step 51 (MoChA) no longer reads as if a dropped high-copy gain were settled as germline. Its reason is now "likely germline duplication; a somatic amplification cannot be ruled out (relative coverage 2.1 or more)", and the step page says that such a gain is not reported but stays listed in `mosaic/<sample>_mocha.tsv`.

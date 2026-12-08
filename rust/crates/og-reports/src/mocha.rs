@@ -301,7 +301,10 @@ fn mocha_filter(r: &og_tsv::Row) -> Option<String> {
         || (length > 5e5 && bdev < 0.1 && rel < 2.5)
         || (length > 5e6 && bdev < 0.15))
     {
-        return Some("likely germline duplication (relative coverage 2.1 or more)".into());
+        return Some(
+            "likely germline duplication; a somatic amplification cannot be ruled out (relative coverage 2.1 or more)"
+                .into(),
+        );
     }
     None
 }
