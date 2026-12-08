@@ -334,6 +334,19 @@
       note.appendChild(button);
       document.getElementById('content').prepend(note);
     }
+    // While the site cannot be reached (stopped, restarting, the network gone) the page says so, and
+    // drops the note at the first answer.
+    function unreachable() {
+      offline();
+      if (document.getElementById('site-offline')) { return; }
+      var note = el('p', { id: 'site-offline', 'class': 'muted', role: 'status' },
+        'The site did not answer: it may be stopped or restarting. This page asks again every 5 seconds.');
+      document.getElementById('content').prepend(note);
+    }
+    function reachable() {
+      var note = document.getElementById('site-offline');
+      if (note) { note.remove(); }
+    }
     function stop() {
       active = false;
       document.removeEventListener('visibilitychange', schedule);
@@ -359,6 +372,7 @@
       if (!active || checking || !visible()) { return; }
       checking = true;
       fetch('snapshot.json', { method: 'HEAD', credentials: 'same-origin', cache: 'no-store' }).then(function (r) {
+        reachable();
         if (r.status === 401) {
           if (visible()) { location.href = '/login?next=' + encodeURIComponent(location.pathname); }
           return;
@@ -376,7 +390,7 @@
         } else if (next === hash) {
           root.setAttribute('data-pgp-status', 'ready');
         }
-      }).catch(offline).finally(function () { checking = false; schedule(); });
+      }).catch(unreachable).finally(function () { checking = false; schedule(); });
     }
     document.addEventListener('visibilitychange', schedule);
     schedule();
