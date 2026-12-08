@@ -33,6 +33,21 @@ const PRNP_CITATION: &str = "https://www.vallabhminikel.org/publications/goldman
 const ZFHX3_CITATION: &str = "https://pubmed.ncbi.nlm.nih.gov/38035881/";
 const TAF1_CITATION: &str = "https://pmc.ncbi.nlm.nih.gov/articles/PMC5754783/";
 const TAF1_REFERENCE_NOTE: &str = "This reference repeat is outside the disease-associated TAF1 SVA insertion. Step 50 screens the insertion site if it was assessed. A nearby SVA call needs targeted clinical confirmation of the insertion.";
+/// Loci that ExpansionHunter v5.0.0's bundled GRCh38 catalog sizes over another
+/// repeat unit or span than Stranger 0.10.2's bundled GRCh38 catalog, whose
+/// thresholds grade them when step 9 ran on the bundled catalog: (locus, unit
+/// and reference count in ExpansionHunter's VCF, unit and reference count the
+/// thresholds assume). Loci whose units differ only by rotation over the same
+/// span count alike and are not listed.
+const BUNDLED_SIZING_MISMATCH: &[(&str, &str, &str, &str, u32)] = &[
+    ("AFF2", "GCC", "20", "CCG", 15),
+    ("ATN1", "CAG", "19", "CAG", 15),
+    ("ATXN1", "TGC", "30", "CTG", 29),
+    ("ATXN3", "GCT", "11", "CTG", 10),
+    ("PABPN1", "GCG", "6", "GCN", 10),
+    ("TBP", "GCA", "37", "GCA", 36),
+];
+const BUNDLED_SIZING_CITATION: &str = "https://github.com/Clinical-Genomics/stranger/blob/v0.10.2/stranger/resources/variant_catalog_grch38.json";
 const CFTR_R117H: &str = "rs78655421";
 const CFTR_SOURCE: &str = "Deignan et al. 2020, PMID 32404922";
 const UGT1A1_SOURCE: &str = "Gammal et al. 2016, PMID 26417955";
@@ -270,6 +285,42 @@ fn not_graded(c: &Ctx<'_>) -> IndexMap<String, String> {
         }
     }
     out
+}
+
+/// True when the catalog step 09 ran on carries Stranger's thresholds
+/// (NormalMax), so step 9b graded with that same catalog. Without it, Stranger
+/// graded with its bundled GRCh38 catalog.
+fn graded_with_sizing_catalog(c: &Ctx<'_>) -> bool {
+    c.find1(format!("expansion_hunter/{}_eh_catalog.json", c.s()))
+        .and_then(|p| std::fs::read_to_string(&p.path).ok())
+        .is_some_and(|t| t.contains("\"NormalMax\""))
+}
+
+/// Why a record sized by ExpansionHunter's bundled catalog cannot be graded
+/// with the thresholds of Stranger's bundled catalog, and whether a count could
+/// lie above the normal maximum on the thresholds' scale: a count plus the
+/// units the sizing span leaves out (PABPN1's GCA and last GCG codons). Never
+/// a conversion of the count, since the interruptions of an allele vary.
+fn bundled_sizing_mismatch(
+    locus: &str,
+    ru: Option<&str>,
+    reference: Option<&str>,
+    counts: &[i128],
+    normal_max: Option<i128>,
+) -> Option<(String, bool)> {
+    let &(_, unit, count, graded_unit, graded_count) = BUNDLED_SIZING_MISMATCH
+        .iter()
+        .find(|(l, u, n, _, _)| *l == locus && ru == Some(*u) && reference == Some(*n))?;
+    let left_out = (i128::from(graded_count) - str_int(count)?).max(0);
+    let above = normal_max.is_some_and(|max| counts.iter().any(|n| n + left_out > max));
+    let mut why = format!(
+        "Sized in {unit} units ({count} on the reference) by ExpansionHunter's bundled catalog, but the thresholds count {graded_unit} units ({graded_count} on the reference). The count and the thresholds are on different scales."
+    );
+    if above {
+        why.push_str(" On the thresholds' scale this count could be above the usual range. Confirm the repeat size with a clinical test.");
+    }
+    why.push_str(" scripts/setup.sh --strchive-data installs a catalog that sizes and grades with one definition.");
+    Some((why, above))
 }
 
 /// Clinical interpretation of measured counts where a Stranger size bin is
@@ -751,6 +802,7 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
     } else {
         IndexMap::new()
     };
+    let bundled_grading = st.is_some() && !graded_with_sizing_catalog(c);
     let mut records = Vec::new();
     vcf_lines(&p.path, |l| records.push(cells(l)))?;
     let (mut loci, mut flagged, mut no_status, mut graded_none) = (
@@ -929,6 +981,23 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         }
         let taf1_reference =
             matches!(rep.as_str(), "TAF1" | "XDP_TAF1") || get("SourceId") == Some("XDP_TAF1");
+        let mismatch = bundled_grading
+            .then(|| {
+                let called: Vec<i128> = counts.iter().filter_map(|n| str_int(n)).collect();
+                bundled_sizing_mismatch(
+                    &rep,
+                    get("RU"),
+                    get("REF"),
+                    &called,
+                    str_int(&dots("STR_NORMAL_MAX")),
+                )
+            })
+            .flatten();
+        let (ungradable, possibly_above) = match &mismatch {
+            Some((why, true)) => (None, Some(why.as_str())),
+            Some((why, false)) => (Some(why.as_str()), None),
+            None => (None, None),
+        };
         let withheld = taf1_reference.then_some(TAF1_REFERENCE_NOTE).or_else(|| {
             get("SourceId")
                 .filter(|_| get("Source") == Some("STRchive"))
@@ -939,6 +1008,7 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                             || why.starts_with("STRchive describes a risk association")
                     })
                 })
+                .or(ungradable)
         });
         if taf1_reference {
             item.put("clinical_status", s("not_graded"));
@@ -951,9 +1021,21 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                 if !taf1_reference {
                     item.put("clinical_status", s("not_graded"));
                     item.put("clinical_note", s(why));
-                    item.put("clinical_citation", s("https://strchive.org/"));
+                    item.put(
+                        "clinical_citation",
+                        s(if ungradable == Some(why) {
+                            BUNDLED_SIZING_CITATION
+                        } else {
+                            "https://strchive.org/"
+                        }),
+                    );
                 }
                 clinical_status = Some("not_graded");
+            } else if let Some(why) = possibly_above {
+                item.put("clinical_status", s("uncertain"));
+                item.put("clinical_note", s(why));
+                item.put("clinical_citation", s(BUNDLED_SIZING_CITATION));
+                clinical_status = Some("uncertain");
             } else if matches!(
                 rep.as_str(),
                 "ATXN1"

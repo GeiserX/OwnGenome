@@ -196,6 +196,7 @@ mv "${DIR}.away" "$DIR"
 : > "$FAKE_DOCKER_LOG"
 EH_CATALOG=bundled run_expect 0 eh-bundled "${SCRIPTS}/09-expansion-hunter.sh" sample1 male
 output_has eh-bundled "Variant catalog: the 31 loci inside the image \(EH_CATALOG=bundled\)"
+output_has eh-bundled "Not graded \(sized and graded in different units\): AFF2, ATN1, ATXN1, ATXN3, PABPN1, TBP"
 AFTER=$(eh_call)
 echo "without STRchive:    ${BEFORE}"
 echo "EH_CATALOG=bundled:  ${AFTER}"
