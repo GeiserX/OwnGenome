@@ -359,6 +359,36 @@ fn annotation_lines(
     out
 }
 
+/// For an rsID query, the line that says when an annotated record at the
+/// position is not that rsID: the table gives a position, not an allele, so
+/// another variant there (an insertion on the same anchor base, a deletion
+/// over it) would otherwise read as the rsID with its ClinVar text.
+fn other_allele(query: &str, r: &Rec, fields: &Csq) -> Option<String> {
+    if !is_rsid(query) {
+        return None;
+    }
+    let ids: Vec<String> = r.ids(fields).iter().map(|i| text::lower(i)).collect();
+    if ids.iter().any(|i| i.eq_ignore_ascii_case(query)) {
+        return None;
+    }
+    let own: Vec<&str> = ids
+        .iter()
+        .map(String::as_str)
+        .filter(|i| is_rsid(i))
+        .collect();
+    Some(if own.is_empty() {
+        format!(
+            "    matched by position only: this record names no rsID, so it may be a different \
+             variant from {query}"
+        )
+    } else {
+        format!(
+            "    this is a different variant at the same position, not {query} (this record: {})",
+            own.join(", ")
+        )
+    })
+}
+
 fn site(a: &Ask, out: &mut String) -> Result<(), Error> {
     let chrom = norm_chrom(&a.row.chrom);
     let pos = a.row.start;
@@ -412,6 +442,9 @@ fn site(a: &Ask, out: &mut String) -> Result<(), Error> {
                         zygosity(&bases)
                     ),
                 );
+                if let Some(line) = other_allele(a.query, r, &ann.csq) {
+                    push(out, line);
+                }
                 for line in annotation_lines(r, &ann.csq, None, "    ", a.hide_secondary) {
                     push(out, line);
                 }
@@ -681,6 +714,92 @@ mod tests {
         assert!(site(150)[0].contains("zero read depth"));
         assert_eq!(covered(&g, "7", 100, 109).unwrap(), 0);
         assert_eq!(covered(&g, "7", 100, 150).unwrap(), 10);
+    }
+
+    #[test]
+    fn an_rsid_query_names_another_variant_at_its_position() {
+        let rec = |line: &str| Rec::parse(&line.split('\t').collect::<Vec<_>>()).unwrap();
+        let gvcf = Region {
+            csq: Csq::default(),
+            records: vec![rec("chr7\t100\t.\tA\tAT\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50")],
+        };
+        let csq = Csq([
+            "Allele",
+            "Consequence",
+            "SYMBOL",
+            "Existing_variation",
+            "ClinVar_CLNSIG",
+        ]
+        .map(str::to_owned)
+        .to_vec());
+        let row = Row {
+            kind: "site",
+            chrom: "7".into(),
+            start: 100,
+            end: 100,
+            ref_: "A".into(),
+            source: "a table".into(),
+        };
+        let answer = |line: &str, query: &str| {
+            let ann = Region {
+                csq: csq.clone(),
+                records: vec![rec(line)],
+            };
+            let mut out = String::new();
+            write(
+                &Ask {
+                    query,
+                    row: &row,
+                    gvcf: &gvcf,
+                    ann: Some(&ann),
+                    summary: None,
+                    hide_secondary: false,
+                },
+                &mut out,
+            )
+            .unwrap();
+            out
+        };
+        // A sample insertion on the anchor base of a queried SNV, known as
+        // another rsID: labelled, and its own ID shown.
+        let ins =
+            "chr7\t100\trs77\tA\tAT\t50\tPASS\tCSQ=T|frameshift_variant|GENEA||Pathogenic\tGT\t0/1";
+        let out = answer(ins, "rs5");
+        assert!(
+            out.contains(
+                "this is a different variant at the same position, not rs5 (this record: rs77)"
+            ),
+            "{out}"
+        );
+        // Named through Existing_variation only.
+        let ins_ev = "chr7\t100\t.\tA\tAT\t50\tPASS\tCSQ=T|frameshift_variant|GENEA|rs77&COSV1|Pathogenic\tGT\t0/1";
+        assert!(answer(ins_ev, "rs5").contains("not rs5 (this record: rs77)"));
+        // No rsID on the record: matched by position only.
+        let bare =
+            "chr7\t100\t.\tA\tAT\t50\tPASS\tCSQ=T|frameshift_variant|GENEA||Pathogenic\tGT\t0/1";
+        let out = answer(bare, "rs5");
+        assert!(out.contains("matched by position only"), "{out}");
+        assert!(
+            !out.contains("different variant at the same position"),
+            "{out}"
+        );
+        // The record that is the rsID, in either column or case: no line.
+        for line in [
+            "chr7\t100\trs5\tA\tC\t50\tPASS\tCSQ=C|missense_variant|GENEA||Pathogenic\tGT\t0/1",
+            "chr7\t100\t.\tA\tC\t50\tPASS\tCSQ=C|missense_variant|GENEA|rs5|Pathogenic\tGT\t0/1",
+        ] {
+            let out = answer(line, "RS5");
+            assert!(
+                !out.contains("different variant") && !out.contains("matched by position"),
+                "{out}"
+            );
+        }
+        // A position query makes no claim about an rsID.
+        let out = answer(ins, "chr7:100");
+        assert!(
+            !out.contains("different variant") && !out.contains("matched by position"),
+            "{out}"
+        );
     }
 
     #[test]
