@@ -231,7 +231,7 @@ fn the_clinvar_date_comes_from_the_file_behind_the_hits() {
     // An older hits VCF: the sample's own ##fileDate is not ClinVar's.
     d.put(
         "S/clinvar/S_clinvar_hits.vcf",
-        &hits.replace("##PGP_CLINVAR_FILEDATE=2026-06-01\n", ""),
+        hits.replace("##PGP_CLINVAR_FILEDATE=2026-06-01\n", ""),
     );
     let v = summary(&d, "S");
     assert_eq!(get(&v, "databases.clinvar_release"), &Value::Null);
