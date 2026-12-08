@@ -1,0 +1,1 @@
+- The HP copy-number reading for two copies no longer calls Hp2 with Hp-del rare. It names both Hp1-1 and Hp2 with Hp-del, gives Hp-del's allele frequency of about 1-4% in East and Southeast Asian samples, and says depth cannot tell them apart.

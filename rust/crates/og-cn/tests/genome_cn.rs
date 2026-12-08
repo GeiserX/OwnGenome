@@ -1244,6 +1244,24 @@ fn no_ccl3l1_reading_names_a_disease() {
     );
 }
 
+/// Two copies of the duplicated HP exons are Hp1-1 or Hp2 with Hp-del on
+/// the other chromosome. Hp-del is not rare in East and Southeast Asian
+/// samples, so the reading names both and calls neither rare.
+#[test]
+fn the_hp_two_copy_reading_names_hp_del_without_calling_it_rare() {
+    let c = cat();
+    let two = &c.loci["HP"].readings["2"];
+    for want in [
+        "Hp1-1",
+        "Hp-del",
+        "East and Southeast Asian",
+        "depth cannot tell them apart",
+    ] {
+        assert!(two.contains(want), "{want}: {two}");
+    }
+    assert!(!two.contains("rare"), "{two}");
+}
+
 #[test]
 fn a_dosage_row_shifted_by_1_kb_refuses_its_fixture() {
     let w = Scratch::new("shift");
