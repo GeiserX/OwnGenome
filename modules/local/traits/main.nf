@@ -54,9 +54,15 @@ process TRAITS_SITES {
     fi
     { grep -v '^#' ${table} | awk -F'\\t' 'NR > 1 { print \$1 "\\t" \$2 }'
       awk -F'\\t' '\$1 == "site" { print \$4 "\\t" \$5 }' ${rules}; } | LC_ALL=C sort -k1,1 -k2,2n -u > sites.tsv
+    # >>> phase set column
+    # The phase set (PS) of a phased GT, when the gVCF declares FORMAT/PS:
+    # og traits reads a double heterozygote the reads did not phase from it.
+    fmt='%CHROM\\t%POS\\t%REF\\t%ALT\\t[%TGT]\\t[%GQ]\\t%FILTER'
+    if grep -q '^##FORMAT=<ID=PS,' <<< "\$(bcftools view -h ${gvcf})"; then fmt="\${fmt}\\t[%PS]"; fi
+    # <<< phase set column
     bcftools convert --gvcf2vcf -f ${reference} -R sites.tsv -Ou ${gvcf} \\
         | bcftools view -T sites.tsv --trim-alt-alleles -i 'GT!="mis"' -Ou \\
-        | bcftools query -u -f '%CHROM\\t%POS\\t%REF\\t%ALT\\t[%TGT]\\t[%GQ]\\t%FILTER\\n' > ${meta.id}_traits_genotypes.tsv
+        | bcftools query -u -f "\${fmt}\\n" > ${meta.id}_traits_genotypes.tsv
     rm -f sites.tsv
 
     printf '"%s":\\n    bcftools: %s\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" > versions.yml

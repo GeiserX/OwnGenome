@@ -1,0 +1,1 @@
+- Step 42 reads a double heterozygote, such as HFE C282Y with H63D, from the input gVCF's own phase set when read-backed phasing gave none, so two changes phased on one copy are not read as a compound heterozygote.

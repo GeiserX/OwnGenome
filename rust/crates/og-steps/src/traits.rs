@@ -127,6 +127,9 @@ struct SiteGt {
     /// Set when the call is too weak to read: the status is then LowGq.
     weak: Option<Weak>,
     snv: bool,
+    /// The input VCF's own phase: the allele of each copy, in GT order, and
+    /// the phase set, when the GT is `|`-phased with a PS.
+    source_phase: Option<(String, String, String)>,
 }
 impl Default for SiteGt {
     fn default() -> Self {
@@ -136,6 +139,7 @@ impl Default for SiteGt {
             gq: ".".into(),
             weak: None,
             snv: false,
+            source_phase: None,
         }
     }
 }
@@ -624,7 +628,7 @@ fn read_genotypes(path: &str, sites: &[&Site]) -> Result<Genotypes> {
         let c: Vec<_> = line.split('\t').collect();
         if c.len() < 5 {
             return Err(format!(
-                "{path}:{n}: {} columns, expected CHROM POS REF ALT GENOTYPE [GQ [FILTER]]",
+                "{path}:{n}: {} columns, expected CHROM POS REF ALT GENOTYPE [GQ [FILTER [PS]]]",
                 c.len()
             ));
         }
@@ -641,6 +645,13 @@ fn read_genotypes(path: &str, sites: &[&Site]) -> Result<Genotypes> {
                 ));
             }
         }
+        let source_phase = c
+            .get(7)
+            .filter(|ps| !ps.is_empty() && **ps != ".")
+            .and_then(|ps| {
+                let (a, b) = c[4].split_once('|')?;
+                (!b.contains(['/', '|'])).then(|| (a.to_owned(), b.to_owned(), (*ps).to_owned()))
+            });
         let mut al: Vec<_> = c[4].split(['/', '|']).map(str::to_owned).collect();
         let snv = al.iter().all(|a| a.chars().count() == 1);
         if result.get(&key).is_some_and(|old: &SiteGt| old.snv || !snv) {
@@ -683,6 +694,7 @@ fn read_genotypes(path: &str, sites: &[&Site]) -> Result<Genotypes> {
                 gq,
                 weak,
                 snv,
+                source_phase,
             },
         );
     }
@@ -774,13 +786,15 @@ fn placement(r: &Rule, het: &[usize], copy: &[String]) -> String {
         )
     }
 }
-/// The reading when read-backed phase puts the alleles on copies the rule
-/// does not describe, where the genotypes alone read `label`.
+/// The reading when phase puts the alleles on copies the rule does not
+/// describe, where the genotypes alone read `label`. `phase` is where the
+/// phase came from (`read_backed` or `input_vcf`).
 fn phased_apart(
     r: &Rule,
     het: &[usize],
     copies: [(&Vec<String>, Option<usize>); 2],
     label: &str,
+    phase: &str,
 ) -> String {
     let rs: Vec<_> = r.sites.iter().map(|s| s.row["rsid"].as_str()).collect();
     let name = |(h, n): (&Vec<String>, Option<usize>)| {
@@ -795,7 +809,12 @@ fn phased_apart(
         .count();
     let unknown = copies.iter().filter(|(_, n)| n.is_none()).count();
     format!(
-        "Read-backed phase shows that {}: the copies are {} and {}{}. This rule does not describe {}, so the pair is not read; without phase these genotypes would read {label}.",
+        "{} shows that {}: the copies are {} and {}{}. This rule does not describe {}, so the pair is not read; without phase these genotypes would read {label}.",
+        if phase == "input_vcf" {
+            "The input VCF's phase"
+        } else {
+            "Read-backed phase"
+        },
         placement(r, het, copies[0].0),
         name(copies[0]),
         name(copies[1]),
@@ -912,13 +931,9 @@ fn rule_line(r: &Rule, gt: &Genotypes, phased: Option<&Phased>) -> Row {
         .filter(|(_, g)| g.alleles[0] != g.alleles[1])
         .map(|(i, _)| i)
         .collect();
-    // The two copies read-backed phase gives, when one phase block holds
-    // every heterozygous site; the homozygous sites are on both copies.
-    let from_reads = || -> Option<(Vec<String>, Vec<String>)> {
-        let calls: Vec<_> = het
-            .iter()
-            .map(|i| phased.and_then(|p| p.get(&r.sites[*i].key())))
-            .collect::<Option<_>>()?;
+    // The two copies a phase gives, when one phase block holds every
+    // heterozygous site; the homozygous sites are on both copies.
+    let copies = |calls: Vec<&(String, String, String)>| -> Option<(Vec<String>, Vec<String>)> {
         if !calls.iter().all(|v| v.2 == calls[0].2) {
             return None;
         }
@@ -929,6 +944,25 @@ fn rule_line(r: &Rule, gt: &Genotypes, phased: Option<&Phased>) -> Row {
             h2[*i] = c.1.clone();
         }
         Some((h1, h2))
+    };
+    // Read-backed phase, and where the reads phased none of the
+    // heterozygous sites, the input VCF's own phase when one phase set (PS)
+    // holds them all; with the phase it came from.
+    let from_reads = || -> Option<(Vec<String>, Vec<String>, &'static str)> {
+        let reads: Vec<_> = het
+            .iter()
+            .map(|i| phased.and_then(|p| p.get(&r.sites[*i].key())))
+            .collect();
+        if reads.iter().any(Option::is_some) {
+            let (h1, h2) = copies(reads.into_iter().collect::<Option<_>>()?)?;
+            return Some((h1, h2, "read_backed"));
+        }
+        let source: Vec<_> = het
+            .iter()
+            .map(|i| g[*i].source_phase.as_ref())
+            .collect::<Option<_>>()?;
+        let (h1, h2) = copies(source)?;
+        Some((h1, h2, "input_vcf"))
     };
     let why = if phased.is_some() {
         "no read or read pair covered them together"
@@ -944,8 +978,8 @@ fn rule_line(r: &Rule, gt: &Genotypes, phased: Option<&Phased>) -> Row {
         let assumed = assumed_copies(r, &key);
         match (het.len() >= 2, assumed) {
             (true, Some((a, b))) => match from_reads() {
-                Some((h1, h2)) => {
-                    phase = "read_backed";
+                Some((h1, h2, source)) => {
+                    phase = source;
                     let n1 = r.haps.iter().position(|h| h.alleles == h1);
                     let n2 = r.haps.iter().position(|h| h.alleles == h2);
                     if let (Some(x), Some(y)) = (n1, n2) {
@@ -962,7 +996,7 @@ fn rule_line(r: &Rule, gt: &Genotypes, phased: Option<&Phased>) -> Row {
                             phase,
                             ".",
                             Status::OtherHaplotype,
-                            phased_apart(r, &het, [(&h1, n1), (&h2, n2)], label),
+                            phased_apart(r, &het, [(&h1, n1), (&h2, n2)], label, phase),
                         );
                     }
                 }
@@ -982,9 +1016,9 @@ fn rule_line(r: &Rule, gt: &Genotypes, phased: Option<&Phased>) -> Row {
         let mut h1: Vec<_> = g.iter().map(|g| g.alleles[0].clone()).collect();
         let mut h2: Vec<_> = g.iter().map(|g| g.alleles[1].clone()).collect();
         if het.len() >= 2 {
-            if let Some((p1, p2)) = from_reads() {
+            if let Some((p1, p2, source)) = from_reads() {
                 (h1, h2) = (p1, p2);
-                phase = "read_backed";
+                phase = source;
             } else {
                 return finish(
                     out,
@@ -1408,6 +1442,7 @@ mod tests {
                         gq: "40".into(),
                         weak: None,
                         snv: true,
+                        source_phase: None,
                     },
                 )
             })
@@ -1772,6 +1807,111 @@ mod tests {
     /// The call floor (decision D10): a site whose GQ is below 20, or whose
     /// record the caller filtered, is not read. GQ 20, a missing GQ and
     /// DeepVariant's RefCall stay readable.
+    /// The input VCF's own phase (a `|` GT with a PS) reads a double
+    /// heterozygote when the reads phased none of its sites: C282Y and H63D
+    /// on one copy are not read as C282Y/H63D. Two phase sets, no PS, or an
+    /// unphased GT keep the reading that says what it assumes.
+    #[test]
+    fn the_input_vcfs_phase_set_reads_a_double_heterozygote() {
+        let (_, rules) = assets();
+        let r = rules.iter().find(|r| r.id == "HFE").unwrap();
+        let scratch = Scratch::new();
+        let sites: Vec<&Site> = r.sites.iter().collect();
+        // One line per site: copy 1 | copy 2 (0 ref, 1 alt), and its PS.
+        let read = |gts: [&str; 2], ps: [&str; 2]| -> Genotypes {
+            let text: String = r
+                .sites
+                .iter()
+                .zip(gts)
+                .zip(ps)
+                .map(|((s, gt), ps)| {
+                    let base = |i: &str| s.row[if i == "1" { "alt" } else { "ref" }].clone();
+                    let sep = if gt.contains('|') { '|' } else { '/' };
+                    let (a, b) = gt.split_once(sep).unwrap();
+                    format!(
+                        "{}\t{}\t{}\t{}\t{}{sep}{}\t40\tPASS\t{ps}\n",
+                        s.row["chrom"],
+                        s.row["pos"],
+                        s.row["ref"],
+                        s.row["alt"],
+                        base(a),
+                        base(b)
+                    )
+                })
+                .collect();
+            read_genotypes(&scratch.put("gt", &text), &sites).unwrap()
+        };
+        // Both changes on one copy: not the compound heterozygote.
+        let line = rule_line(r, &read(["0|1", "0|1"], ["7", "7"]), None);
+        assert_eq!(
+            (&line["status"][..], &line["result"][..], &line["phase"][..]),
+            ("other_haplotype", ".", "input_vcf")
+        );
+        assert_eq!(
+            line["reading"],
+            "The input VCF's phase shows that rs1800562 A and rs1799945 G sit on one copy: the \
+             copies are wt and A,G at rs1800562, rs1799945, so one copy is changed and the other \
+             is not. This rule does not describe that copy, so the pair is not read; without \
+             phase these genotypes would read C282Y/H63D."
+        );
+        // On different copies: C282Y/H63D, with no caveat.
+        let plain = r.combos.iter().find(|c| c.label == "C282Y/H63D").unwrap();
+        let line = rule_line(r, &read(["1|0", "0|1"], ["7", "7"]), None);
+        assert_eq!(
+            (&line["status"][..], &line["result"][..], &line["phase"][..]),
+            ("called", "C282Y/H63D", "input_vcf")
+        );
+        assert_eq!(line["reading"], plain.reading);
+        // Two phase sets, no PS, or unphased: as before.
+        for (gts, ps) in [
+            (["0|1", "0|1"], ["7", "8"]),
+            (["0|1", "0|1"], [".", "."]),
+            (["0/1", "0/1"], ["7", "7"]),
+        ] {
+            let line = rule_line(r, &read(gts, ps), None);
+            assert_eq!(
+                (&line["status"][..], &line["result"][..], &line["phase"][..]),
+                ("called", "C282Y/H63D", "not_used"),
+                "{gts:?} {ps:?}"
+            );
+            assert!(line["reading"].contains("Phase unknown"), "{gts:?} {ps:?}");
+        }
+        // A file without the PS column reads as before.
+        let seven = |gt: &str| -> String {
+            r.sites
+                .iter()
+                .map(|s| {
+                    let (a, b) = gt.split_once('|').unwrap();
+                    let base = |i: &str| s.row[if i == "1" { "alt" } else { "ref" }].clone();
+                    format!(
+                        "{}\t{}\t{}\t{}\t{}|{}\t40\tPASS\n",
+                        s.row["chrom"],
+                        s.row["pos"],
+                        s.row["ref"],
+                        s.row["alt"],
+                        base(a),
+                        base(b)
+                    )
+                })
+                .collect()
+        };
+        let gt = read_genotypes(&scratch.put("gt7", &seven("0|1")), &sites).unwrap();
+        assert_eq!(rule_line(r, &gt, None)["phase"], "not_used");
+        // Read-backed phase, when it holds the sites, wins over the VCF's:
+        // the reads put the changes apart, the VCF on one copy.
+        let reads: Phased = r
+            .sites
+            .iter()
+            .zip([("alt", "ref"), ("ref", "alt")])
+            .map(|(s, (a, b))| (s.key(), (s.row[a].clone(), s.row[b].clone(), "5".into())))
+            .collect();
+        let line = rule_line(r, &read(["0|1", "0|1"], ["7", "7"]), Some(&reads));
+        assert_eq!(
+            (&line["status"][..], &line["result"][..], &line["phase"][..]),
+            ("called", "C282Y/H63D", "read_backed")
+        );
+    }
+
     #[test]
     fn low_quality_calls_at_rule_sites_are_not_read() {
         let (rows, rules) = assets();

@@ -86,9 +86,15 @@ run_in --cpus 1 --memory 2g "$BCFTOOLS_IMAGE" \
   bash -euo pipefail -c '
     n=$(bcftools query -l "$3" | wc -l | tr -d " ")
     [ "$n" -eq 1 ] || { echo "ERROR: $3 holds $n samples; step 42 reads a one-sample gVCF (keep one with bcftools view -s <sample>)." >&2; exit 1; }
+    # >>> phase set column
+    # The phase set (PS) of a phased GT, when the gVCF declares FORMAT/PS:
+    # og traits reads a double heterozygote the reads did not phase from it.
+    fmt="%CHROM\t%POS\t%REF\t%ALT\t[%TGT]\t[%GQ]\t%FILTER"
+    if grep -q "^##FORMAT=<ID=PS," <<< "$(bcftools view -h "$3")"; then fmt="${fmt}\t[%PS]"; fi
+    # <<< phase set column
     bcftools convert --gvcf2vcf -f "$1" -R "$2" -Ou "$3" \
       | bcftools view -T "$2" --trim-alt-alleles -i "GT!=\"mis\"" -Ou \
-      | bcftools query -u -f "%CHROM\t%POS\t%REF\t%ALT\t[%TGT]\t[%GQ]\t%FILTER\n"' \
+      | bcftools query -u -f "${fmt}\n"' \
   _ "${REF_FASTA_C}" "$(cpath "$SITES")" "$(cpath "$GVCF")" > "${GENOTYPES}.tmp" \
   || { rm -f "${GENOTYPES}.tmp" "$SITES"; echo "ERROR: step 42 could not genotype ${GVCF} at the table's positions (the line above says why)." >&2; exit 1; }
 mv -f "${GENOTYPES}.tmp" "$GENOTYPES"

@@ -15,6 +15,7 @@ fn phase_text(phase: &Value) -> Option<&'static str> {
     let Value::Str(p) = phase else { return None };
     Some(match p.as_str() {
         "read_backed" => "phased from the reads",
+        "input_vcf" => "phased in the input VCF",
         "not_needed" => "no phase needed",
         "not_used" => "phase not used",
         "unphased" => "not phased",
@@ -86,4 +87,30 @@ pub fn g2_reading_html(r: &Value) -> Result<Vec<Inline>, Malformed> {
         Inline::Text(format!("With G2: {}", f("reading")?)),
         Inline::Small(f("text")?),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rule_result;
+    use pycompat::json::loads;
+
+    /// A rule phased from the input VCF's own phase set says so, as a
+    /// read-backed one says it was phased from the reads.
+    #[test]
+    fn a_rule_phased_in_the_input_vcf_says_so() {
+        let rule = |phase: &str| {
+            loads(&format!(
+                r#"{{"status": "called", "result": "C282Y/H63D", "phase": "{phase}"}}"#
+            ))
+            .unwrap()
+        };
+        assert_eq!(
+            rule_result(&rule("input_vcf")).unwrap(),
+            "C282Y/H63D (phased in the input VCF)"
+        );
+        assert_eq!(
+            rule_result(&rule("read_backed")).unwrap(),
+            "C282Y/H63D (phased from the reads)"
+        );
+    }
 }
