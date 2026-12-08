@@ -3,6 +3,8 @@
 ## What This Does
 Intersects your sample VCF against the ClinVar database of known pathogenic variants, identifying any positions where your genome carries a clinically reported disease variant.
 
+The screen reads ClinVar's aggregate classification of each variant (the VCF's `CLNSIG`), not each condition's. ClinVar takes the aggregate from the submissions with the highest review status. When an expert panel or a practice guideline classes an allele as `drug_response` (or another class that is not P/LP), that class is the aggregate, and the disease P/LP classifications of the lower-tier submissions are not in the VCF. Such an allele is not screened and not reported here, even when it is pathogenic for an inherited disease: Factor V Leiden (F5 c.1601G>A, rs6025) and DPYD c.1905+1G>A (DPYD\*2A) are two examples. Ask the [genotype lookup](lookup.md) for those positions.
+
 ## Why
 ClinVar is the most widely used public database of clinically reported variants. This screen catches pathogenic SNPs and indels that have been submitted by clinical labs — carrier status, dominant disease risk, and pharmacogenomic flags. Note that ClinVar entries vary in evidence quality (see star ratings in [interpreting-results.md](interpreting-results.md)).
 
@@ -22,7 +24,7 @@ Pinned in `versions.env`; [Image versions](versions.md) lists the current tag.
 ## Prerequisites
 - Sample VCF from DeepVariant (step 3)
 - Reference FASTA and its `.fai`: `reference/GRCh38_no_alt_analysis_set.fasta` (used to left-align indels and to fill in the bases between the two parts of a combined allele)
-- `clinvar_pathogenic_chr.vcf.gz` from reference setup (step 00) — chr-prefixed, filtered to Pathogenic/Likely_pathogenic only
+- `clinvar_pathogenic_chr.vcf.gz` from reference setup (step 00) — chr-prefixed, filtered to the records whose aggregate classification (`CLNSIG`) is Pathogenic/Likely_pathogenic
 - For the conflicting records some labs call pathogenic, optional: `clinvar_conflicting_plp_chr.vcf.gz` with its `.tbi`, which `setup.sh` builds (below). Without it that table says "not checked"
 - For the always-report list, optional: the sample's gVCF, `vcf/<sample>.g.vcf.gz` with its `.tbi` (step 3 writes it). Without it a site with no record in the VCF is "no call", since nothing tells a reference call from no coverage
 - For the cDNA read check and the cDNA scan, optional: the sample's BAM, `aligned/<sample>_sorted.bam` with its `.bai` (`ALIGN_DIR` picks another folder), and `reference/gencode.v50.basic.exons.bed`, the exons of GENCODE's basic annotation that `setup.sh` installs. Without either, the step still screens and writes every hit as "not checked", with the reason

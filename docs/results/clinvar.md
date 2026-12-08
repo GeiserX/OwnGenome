@@ -40,6 +40,7 @@ Not all ClinVar classifications are equally reliable. Each entry has a **review 
 **How to read it:**
 - Each line in the output VCF is a variant in your genome that matches a known ClinVar entry
 - Step 6 intersects against the **pathogenic-only** ClinVar subset (Pathogenic + Likely_pathogenic). Every hit in this output is at a position ClinVar classifies as disease-associated — benign/VUS entries are excluded at the database level
+- The subset follows ClinVar's aggregate classification (`CLNSIG`), which comes from the submissions with the highest review status. An allele whose top-reviewed class is `drug_response` or another class that is not P/LP is not in it, even when lower-tier submissions call it pathogenic for a disease. Factor V Leiden (F5 rs6025) and DPYD c.1905+1G>A are two examples: no hit there does not mean you lack them. Ask the [genotype lookup](../lookup.md) for those positions
 - The `CLNSIG` field confirms the classification
 
 **What to expect:**

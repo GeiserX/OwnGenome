@@ -1,0 +1,1 @@
+- The ClinVar screen guides now say the screen reads ClinVar's aggregate classification only, so a disease P/LP allele whose top-reviewed class is `drug_response` (Factor V Leiden, DPYD c.1905+1G>A) is not screened, and point to the genotype lookup for those positions.
