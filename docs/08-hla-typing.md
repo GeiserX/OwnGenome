@@ -75,7 +75,7 @@ The index is built once per T1K version, IPD-KIR release and GENCODE release (`t
 - `${SAMPLE}_kir_genotype.tsv` — the KIR genotypes in T1K's layout; when the BAM has too few reads at the KIR genes to type any of them, one line that says so instead;
 - `database_release.txt` — the IPD-KIR release (read from `kir.dat`), the T1K version and the GENCODE release.
 
-With Nextflow: `--kir true --kir_dat ${GENOME_DIR}/kir/IPD-KIR_2.15.0/kir.dat` with `hla_typing` in `--tools` (processes `KIR_BUILD` and `KIR_TYPING`); with `run-all.sh`: `KIR=true`. No step interprets the KIR genotypes yet: they matter for transplant matching and some immune conditions, not for drug guidance. The HTML and text reports list them in the HLA section, bash and Nextflow alike: each gene T1K gave an allele, with its alleles and qualities, the genes it gave none (absent, or too few reads; T1K does not tell the two apart), or the line that says too few reads, and that caveat.
+With Nextflow: `--kir true --kir_dat ${GENOME_DIR}/kir/IPD-KIR_2.15.0/kir.dat` with `hla_typing` in `--tools` (processes `KIR_BUILD` and `KIR_TYPING`); with `run-all.sh`: `KIR=true`. No step interprets the KIR genotypes yet: they matter for transplant matching and some immune conditions, not for drug guidance. The HTML and text reports list them in the HLA section, bash and Nextflow alike: each gene T1K gave an allele, with its alleles and qualities (as for HLA, an allele of quality 0 or below marks the gene low confidence, and one with more than three tied candidates reads `no confident call`), the genes it gave none (absent, or too few reads; T1K does not tell the two apart), or the line that says too few reads, and that caveat.
 
 ## Second Caller: OptiType (opt-in)
 
