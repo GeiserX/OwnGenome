@@ -3,6 +3,18 @@ use og_render::sections::qc;
 use og_summary::callability::{CALLABLE_SHARE, OwnerCounts, OwnerStatus, format_percent};
 use pycompat::fmt::fixed;
 
+/// indexcov's inferred sex (step 16) and the declared sex, when both are
+/// `male` or `female` and differ. The reports flag the same pair.
+fn indexcov_sex_differs(summary: &Summary) -> bool {
+    let inferred = string(summary.section("sex_check").data, "inferred_sex");
+    let declared = string(summary.get("run").unwrap_or(&Value::Null), "declared_sex");
+    let known = |s: &str| s == "male" || s == "female";
+    summary.section("sex_check").state.ran()
+        && known(inferred)
+        && known(declared)
+        && inferred != declared
+}
+
 pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
     let mut out = Adapter::default();
     match id {
@@ -81,7 +93,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     || possible.is_some();
             }
             out.lines = qc::karyotype_lines(summary)?;
-            out.attention |= !out.lines.is_empty();
+            out.attention |= !out.lines.is_empty() || indexcov_sex_differs(summary);
             out.links = vec!["multiqc", "fastp", "_fastp"];
         }
         "callability" => {
@@ -177,6 +189,14 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
         found.push(Finding::new(Level::Trust, "qc", &["sex"], "Declared and measured sex differ",
             "The sex the reads show differs from the one declared: a swapped or mislabelled sample, or a real sex-chromosome difference.")
             .evidence_fields(d, &[("Declared", "declared_sex"), ("From the reads", "inferred_sex")]));
+    } else if string(d, "sex_check") != "ok" && indexcov_sex_differs(summary) {
+        // Step 33 did not run, or did not check the sex: step 16's indexcov
+        // check is the only one, and it disagrees with the declared sex.
+        let run = summary.get("run").unwrap_or(&Value::Null);
+        found.push(Finding::new(Level::Trust, "qc", &["sex"], "Declared and measured sex differ",
+            "The sex the reads show differs from the one declared: a swapped or mislabelled sample, or a real sex-chromosome difference.")
+            .evidence("Declared", val(run, "declared_sex"))
+            .evidence("From the reads (indexcov)", val(summary.section("sex_check").data, "inferred_sex")));
     }
     if string(d, "contamination") == "warn" {
         add_row(found, "qc", Level::Review, || {
@@ -314,6 +334,68 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
             r#"{{"sections":{{"sample_qc":{{"state":"ok","data":{{{data}}}}}}}}}"#
         ))
         .unwrap()
+    }
+
+    /// A summary with indexcov's inferred sex, the declared sex and, when
+    /// given, step 33's somalier sex check.
+    fn sexes(indexcov: &str, declared: &str, somalier: Option<&str>) -> Summary {
+        let sample_qc = somalier.map_or(String::new(), |c| {
+            format!(
+                r#","sample_qc":{{"state":"ok","data":{{"sex_check":"{c}","inferred_sex":"male","declared_sex":"{declared}"}}}}"#
+            )
+        });
+        Summary::parse(&format!(
+            r#"{{"run":{{"declared_sex":"{declared}"}},"sections":{{"sex_check":{{"state":"ok","data":{{"inferred_sex":"{indexcov}"}}}}{sample_qc}}}}}"#
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn an_indexcov_sex_mismatch_draws_attention_without_step_33() {
+        const DIFFER: &str = "Declared and measured sex differ";
+        let count = |summary: &Summary| {
+            titles(summary)
+                .into_iter()
+                .filter(|(_, t)| t == DIFFER)
+                .count()
+        };
+        // indexcov says male, the sample was declared female, no step 33.
+        let summary = sexes("male", "female", None);
+        assert!(card("qc", &summary).unwrap().attention);
+        assert_eq!(count(&summary), 1, "{:?}", titles(&summary));
+        let mut found = Vec::new();
+        findings(&summary, &mut found);
+        let f = found.iter().find(|f| f.title == DIFFER).unwrap();
+        assert_eq!(
+            f.evidence,
+            [
+                strings(["Declared", "female"]),
+                strings(["From the reads (indexcov)", "male"]),
+            ]
+        );
+        // Step 33 ran but did not check the sex: the same.
+        let summary = sexes("male", "female", Some("not_checked"));
+        assert!(card("qc", &summary).unwrap().attention);
+        assert_eq!(count(&summary), 1);
+        // somalier flags the same pair: one finding, not two.
+        let summary = sexes("male", "female", Some("mismatch"));
+        assert!(card("qc", &summary).unwrap().attention);
+        assert_eq!(count(&summary), 1);
+        // An unknown side, or agreement: no flag.
+        for (indexcov, declared) in [("unknown", "female"), ("male", "unknown"), ("male", "male")] {
+            let summary = sexes(indexcov, declared, None);
+            assert!(
+                !card("qc", &summary).unwrap().attention,
+                "{indexcov} {declared}"
+            );
+            assert_eq!(count(&summary), 0, "{indexcov} {declared}");
+        }
+        let summary = Summary::parse(
+            r#"{"run":{"declared_sex":null},"sections":{"sex_check":{"state":"ok","data":{"inferred_sex":"male"}}}}"#,
+        )
+        .unwrap();
+        assert!(!card("qc", &summary).unwrap().attention);
+        assert_eq!(count(&summary), 0);
     }
 
     fn titles(summary: &Summary) -> Vec<(String, String)> {
