@@ -139,6 +139,12 @@ fn the_conflicting_records_get_a_review_list_of_their_own() {
     assert!(html.contains("<td>Pathogenic(2), Uncertain_significance(1)</td>"));
     for report in [&text, &html] {
         assert!(report.contains("They are not in the P/LP count"));
+        // The list's order is said, and said not to be a clinical ranking.
+        assert!(
+            report.contains("The list puts well-supported calls first"),
+            "{report}"
+        );
+        assert!(report.contains("is not a clinical ranking"));
     }
 }
 

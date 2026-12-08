@@ -594,10 +594,58 @@ fn deep_intronic(path: &str, hide: bool) -> Result<Value, String> {
     Ok(Value::Array(out))
 }
 
+/// The submissions a submitter split counts: `Pathogenic(2),
+/// Uncertain_significance(1)` is 3, and a class without a count is one
+/// submission, as `og clinvar conflicting-hits` counts them. None for an
+/// empty split.
+fn submission_total(split: &str) -> Option<i128> {
+    let total = split
+        .split(',')
+        .map(str::trim)
+        .filter(|p| !p.is_empty() && *p != ".")
+        .map(|p| {
+            p.strip_suffix(')')
+                .and_then(|r| r.rsplit_once('('))
+                .and_then(|(_, n)| digits(Some(n)))
+                .unwrap_or(1)
+        })
+        .sum::<i128>();
+    (total > 0).then_some(total)
+}
+
+/// The list's order: confident calls first, then the larger share of
+/// submissions that are P/LP, then more P/LP submissions; ties keep the
+/// table's order (the VCF's, by chromosome and position). A row whose share
+/// or count is unknown goes after the rows that have one. The order only
+/// decides which rows fit before a report's row cap; it is not a clinical
+/// ranking.
+fn conflicting_order(
+    a: &(bool, Option<i128>, Option<i128>),
+    b: &(bool, Option<i128>, Option<i128>),
+) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let share = |(_, plp, total): &(bool, Option<i128>, Option<i128>)| plp.zip(*total);
+    a.0.cmp(&b.0)
+        .then_with(|| match (share(a), share(b)) {
+            // a's share is larger when plp_a / total_a > plp_b / total_b.
+            (Some((pa, ta)), Some((pb, tb))) => (pb * ta).cmp(&(pa * tb)),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => Ordering::Equal,
+        })
+        .then_with(|| match (a.1, b.1) {
+            (Some(x), Some(y)) => y.cmp(&x),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => Ordering::Equal,
+        })
+}
+
 /// `<s>_clinvar_conflicting.tsv`: the conflicting records the sample carries
-/// that some labs call pathogenic. A first line `# not checked: ...` (no
-/// subset was installed) gives `checked` false with that note and a null
-/// count, so it never reads as zero records.
+/// that some labs call pathogenic, in [`conflicting_order`], so the rows a
+/// report shows before its cap are not just the first chromosomes. A first
+/// line `# not checked: ...` (no subset was installed) gives `checked` false
+/// with that note and a null count, so it never reads as zero records.
 fn conflicting(path: &str, hide: bool) -> Result<Value, String> {
     let lines = text::lines(path).map_err(|e| e.unreadable(path))?;
     let note = lines
@@ -624,28 +672,37 @@ fn conflicting(path: &str, hide: bool) -> Result<Value, String> {
         let ids = dot("condition_ids")
             .map(|v| v.split(',').map(|x| Value::Str(x.to_owned())).collect())
             .unwrap_or_default();
-        rows.push(obj([
-            ("chrom", s("chrom")),
-            ("pos", Value::Int(pos)),
-            ("ref", s("ref")),
-            ("alt", s("alt")),
-            ("genotype", s("genotype")),
-            ("gene", s("gene")),
-            ("clinvar_id", s("clinvar_id")),
-            ("stars", n("stars")),
-            ("review_status", s("review_status")),
-            ("submissions", s("submissions")),
-            ("plp_submissions", n("plp_submissions")),
-            ("clinvar_condition", opt_s(dot("condition"))),
-            ("clinvar_condition_ids", Value::Array(ids)),
-            ("dp", n("dp")),
-            ("gq", n("gq")),
-            (
-                "low_confidence",
-                Value::Bool(text::cell(&r, "low_confidence") == Some("yes")),
-            ),
-        ]));
+        let low = text::cell(&r, "low_confidence") == Some("yes");
+        let key = (
+            low,
+            digits(text::cell(&r, "plp_submissions")),
+            text::cell(&r, "submissions").and_then(submission_total),
+        );
+        rows.push((
+            key,
+            obj([
+                ("chrom", s("chrom")),
+                ("pos", Value::Int(pos)),
+                ("ref", s("ref")),
+                ("alt", s("alt")),
+                ("genotype", s("genotype")),
+                ("gene", s("gene")),
+                ("clinvar_id", s("clinvar_id")),
+                ("stars", n("stars")),
+                ("review_status", s("review_status")),
+                ("submissions", s("submissions")),
+                ("plp_submissions", n("plp_submissions")),
+                ("clinvar_condition", opt_s(dot("condition"))),
+                ("clinvar_condition_ids", Value::Array(ids)),
+                ("dp", n("dp")),
+                ("gq", n("gq")),
+                ("low_confidence", Value::Bool(low)),
+            ]),
+        ));
     }
+    // A stable sort: equal rows keep the table's order.
+    rows.sort_by(|(a, _), (b, _)| conflicting_order(a, b));
+    let rows: Vec<Value> = rows.into_iter().map(|(_, v)| v).collect();
     let checked = note.is_none();
     Ok(obj([
         ("checked", Value::Bool(checked)),
@@ -717,6 +774,73 @@ mod conflicting_tests {
             panic!("not an object")
         };
         assert_eq!(v["count"], Value::Int(0));
+    }
+
+    #[test]
+    fn the_rows_a_report_shows_first_are_the_best_supported_not_the_first_chromosomes() {
+        let row = |chrom: &str, pos: u32, split: &str, plp: u32, low: &str| {
+            format!(
+                "{chrom}\t{pos}\tC\tT\thet\tG{pos}\t{pos}\t1\tcriteria provided, conflicting classifications\t{split}\t{plp}\t.\t.\t30\t20\t{low}\n"
+            )
+        };
+        let mut body = HEAD.to_owned();
+        // A low-confidence call with every submission P/LP.
+        body += &row("chr1", 5, "Pathogenic(3)", 3, "yes");
+        // Two P/LP of 22 submissions: more P/LP than the rows below, a smaller share.
+        body += &row("chr1", 10, "Pathogenic(2), Benign(20)", 2, "no");
+        for i in 0..56 {
+            body += &row(
+                "chr2",
+                100 + i,
+                "Pathogenic(1), Uncertain_significance(1)",
+                1,
+                "no",
+            );
+        }
+        // The same share as the chr2 rows, with more P/LP submissions.
+        body += &row(
+            "chr9",
+            50,
+            "Likely_pathogenic(4), Uncertain_significance(4)",
+            4,
+            "no",
+        );
+        // Five P/LP of six, on the last chromosome of the table.
+        body += &row("chr22", 7, "Pathogenic(5), Benign(1)", 5, "no");
+        let p = write("ranked.tsv", &body);
+        let Value::Object(v) = conflicting(&p, false).unwrap() else {
+            panic!("not an object")
+        };
+        assert_eq!(v["count"], Value::Int(60));
+        let Value::Array(h) = &v["hits"] else {
+            panic!("no hits")
+        };
+        let at = |i: usize| {
+            let Value::Object(r) = &h[i] else {
+                panic!("no row {i}")
+            };
+            (r["chrom"].clone(), r["pos"].clone())
+        };
+        let site = |c: &str, p: i128| (Value::Str(c.into()), Value::Int(p));
+        assert_eq!(at(0), site("chr22", 7), "5 of 6 P/LP leads");
+        assert_eq!(at(1), site("chr9", 50), "a share tie goes to more P/LP");
+        // The tied chr2 rows keep the table's order.
+        for i in 0..56 {
+            assert_eq!(at(2 + i as usize), site("chr2", 100 + i));
+        }
+        assert_eq!(at(58), site("chr1", 10), "2 of 22 P/LP ranks below 1 of 2");
+        assert_eq!(at(59), site("chr1", 5), "a low-confidence call goes last");
+    }
+
+    #[test]
+    fn a_submitter_split_counts_a_class_without_a_count_once() {
+        assert_eq!(
+            submission_total("Pathogenic(2), Uncertain_significance(1)"),
+            Some(3)
+        );
+        assert_eq!(submission_total("Pathogenic, Benign(4)"), Some(5));
+        assert_eq!(submission_total(""), None);
+        assert_eq!(submission_total("."), None);
     }
 
     #[test]
