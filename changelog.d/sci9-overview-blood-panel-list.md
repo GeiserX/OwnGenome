@@ -1,0 +1,1 @@
+- The pipeline overview now lists every blood group system step 41 predicts, including Vel, Langereis, Junior, H (Bombay and para-Bombay), secretor status and the platelet antigens HPA-1 to -35.
