@@ -2,8 +2,12 @@
 
 use crate::results::{Finding, Level, data, list, str_val, string, text, val};
 use crate::state::{get, obj, s};
-use og_render::model::{Summary, truthy};
-use pycompat::{fmt::fixed, json::Value};
+use og_render::model::{Summary, num, truthy};
+use og_summary::qc::{LOW_DEPTH_WARN, low_depth};
+use pycompat::{
+    fmt::{fixed, general},
+    json::Value,
+};
 use std::collections::BTreeSet;
 
 pub(crate) struct LeadPart {
@@ -112,6 +116,18 @@ pub(crate) fn lead(summary: &Summary, found: &[Finding]) -> Vec<LeadPart> {
         lead.push(LeadPart::new(
             "section 9 lists the steps that did not run. ",
             false,
+        ));
+    }
+    // A shallow genome: every negative above is weaker, whether or not a
+    // finding goes to a doctor.
+    if let Some(depth) = low_depth(num(get(data(summary, "coverage"), "mean_depth"))) {
+        lead.push(LeadPart::new(
+            format!(
+                "At a mean depth of {}×, under {}×, small-variant calls are less accurate and a negative result in any section is weaker. ",
+                fixed(depth, 1),
+                general(LOW_DEPTH_WARN, 6)
+            ),
+            true,
         ));
     }
     let medicine = by(Level::Medicine);

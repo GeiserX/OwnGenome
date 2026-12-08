@@ -1,7 +1,8 @@
 use super::*;
 use og_render::sections::qc;
 use og_summary::callability::{CALLABLE_SHARE, OwnerCounts, OwnerStatus, format_percent};
-use pycompat::fmt::fixed;
+use og_summary::qc::{LOW_DEPTH_WARN, low_depth};
+use pycompat::fmt::{fixed, general};
 
 /// indexcov's inferred sex (step 16) and the declared sex, when both are
 /// `male` or `female` and differ. The reports flag the same pair.
@@ -23,8 +24,14 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let sex = summary.section("sex_check");
             let sample = summary.section("sample_qc");
             let reads = summary.section("read_count");
+            let low_depth = low_depth(num(coverage.get("mean_depth")?));
             if let Some(n) = num(coverage.get("mean_depth")?) {
-                out.fact("Mean depth", format!("{}x", fixed(n, 1)));
+                let tail = if low_depth.is_some() {
+                    format!(" (under {}x: see the warning)", general(LOW_DEPTH_WARN, 6))
+                } else {
+                    String::new()
+                };
+                out.fact("Mean depth", format!("{}x{tail}", fixed(n, 1)));
             }
             if reads.state.ran() {
                 let tail = if string(reads.data, "read_count_check") == "mismatch" {
@@ -93,7 +100,8 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     || possible.is_some();
             }
             out.lines = qc::karyotype_lines(summary)?;
-            out.attention |= !out.lines.is_empty() || indexcov_sex_differs(summary);
+            out.attention |=
+                !out.lines.is_empty() || indexcov_sex_differs(summary) || low_depth.is_some();
             out.links = vec!["multiqc", "fastp", "_fastp"];
         }
         "callability" => {
@@ -201,6 +209,26 @@ pub(super) const SAME_PERSON_PLAN: &[&str] = &[
 ];
 
 pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
+    let coverage = data(summary, "coverage");
+    if let Some(depth) = low_depth(num(get(coverage, "mean_depth"))) {
+        found.push(
+            Finding::new(
+                Level::Trust,
+                "qc",
+                &["low-depth"],
+                format!(
+                    "Mean depth {}x is under {}x",
+                    fixed(depth, 1),
+                    general(LOW_DEPTH_WARN, 6)
+                ),
+                format!(
+                    "Below {}x, small-variant calls are less accurate, so a negative result in any section is weaker: a variant that is there can go uncalled. Clinical genomes aim for 30x.",
+                    general(LOW_DEPTH_WARN, 6)
+                ),
+            )
+            .evidence("Mean depth", val(coverage, "mean_depth")),
+        );
+    }
     let d = data(summary, "sample_qc");
     if string(d, "sex_check") == "mismatch" {
         found.push(Finding::new(Level::Trust, "qc", &["sex"], "Declared and measured sex differ",
