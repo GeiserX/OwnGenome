@@ -502,6 +502,7 @@
 ---
   Haplogroup: H5a1
   Contamination (haplocheck): no (level .)
+  The mitochondrial haplogroup follows one line only, the direct maternal line (your mother, her mother and so on back): one line among the many ancestors you descend from. It does not give your ethnicity or your overall ancestry.
   FamilyTreeDNA Discover (free, no upload): https://discover.familytreedna.com/mtdna/H5a1
   YFull MTree: https://www.yfull.com/mtree/H5a1/
   More routes, and the files to share: https://github.com/GeiserX/OwnGenome/blob/main/docs/12-mito-haplogroup.md#explore-your-branch-further
@@ -510,6 +511,7 @@
 ## Y-Chromosome Haplogroup (Yleaf)
 ---
   Haplogroup: R1b1a1b1a1a2*(xR-L21) (40 markers, QC-score 0.98)
+  The Y haplogroup follows one line only, the direct paternal line (your father, his father and so on back): one line among the many ancestors you descend from. It does not give your ethnicity or your overall ancestry.
   FamilyTreeDNA Discover (free, no upload): https://discover.familytreedna.com/y-dna/R1b1a1b1a1a2
   YFull YTree: https://www.yfull.com/tree/R1b1a1b1a1a2/
   More routes, and the files to share: https://github.com/GeiserX/OwnGenome/blob/main/docs/37-y-haplogroup.md#explore-your-branch-further

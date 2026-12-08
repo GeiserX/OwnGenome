@@ -92,6 +92,31 @@ fn live_y_chromosome_card_shows_breadth_conflict_and_ystr_confidence() {
         card.contains("1 high and 1 low confidence"),
         "missing Y-STR confidence counts in {card}"
     );
+    assert!(
+        card.contains("The Y haplogroup follows one line only, the direct paternal line"),
+        "missing the one-line note in {card}"
+    );
+}
+
+#[test]
+fn live_mt_haplogroup_card_says_it_follows_one_line_only() {
+    let card = card_json(
+        r#""haplogroup": {"state": "ok", "source": "mito/TEST_haplogroup.txt", "data": {
+            "haplogroup": "H1", "contamination_status": "NO", "contamination_level": "0.00",
+            "explore": []
+        }}"#,
+        "mt-haplogroup",
+    );
+    assert!(
+        card.contains(
+            "The mitochondrial haplogroup follows one line only, the direct maternal line"
+        ),
+        "missing the one-line note in {card}"
+    );
+    assert!(
+        card.contains("It does not give your ethnicity or your overall ancestry."),
+        "{card}"
+    );
 }
 
 #[test]

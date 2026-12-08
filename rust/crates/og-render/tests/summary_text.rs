@@ -317,6 +317,28 @@ fn the_second_y_placement_and_haplocheck_have_their_own_lines() {
 }
 
 #[test]
+fn both_haplogroup_cards_say_they_follow_one_line_only() {
+    use og_render::notes::{MT_HAPLOGROUP_NOTE, Y_HAPLOGROUP_NOTE};
+    let d = Sample::new("report-lineage-line", "S");
+    put_lineage(&d);
+    with_reports(&d, |txt, html| {
+        has(txt, &[MT_HAPLOGROUP_NOTE, Y_HAPLOGROUP_NOTE]);
+        has(
+            card(html, "Mitochondrial Haplogroup"),
+            &[MT_HAPLOGROUP_NOTE],
+        );
+        has(card(html, "Y-Chromosome Haplogroup"), &[Y_HAPLOGROUP_NOTE]);
+        for note in [MT_HAPLOGROUP_NOTE, Y_HAPLOGROUP_NOTE] {
+            assert!(note.contains("follows one line only"), "{note}");
+            assert!(
+                note.contains("does not give your ethnicity or your overall ancestry"),
+                "{note}"
+            );
+        }
+    });
+}
+
+#[test]
 fn both_reports_show_ungraded_repeats_and_a_fresh_motif_count() {
     let d = Sample::new("report-repeats", "S");
     put_ungraded_repeat(&d);

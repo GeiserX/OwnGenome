@@ -302,10 +302,12 @@
 ---
   Haplogroup: H5a1
   Contamination (haplocheck): not checked (needs step 20's Mutect2 chrM calls)
+  The mitochondrial haplogroup follows one line only, the direct maternal line (your mother, her mother and so on back): one line among the many ancestors you descend from. It does not give your ethnicity or your overall ancestry.
 
 ## Y-Chromosome Haplogroup (Yleaf)
 ---
   Haplogroup: R1b1a1b1a1a2*(xR-L21) (40 markers, QC-score 0.98)
+  The Y haplogroup follows one line only, the direct paternal line (your father, his father and so on back): one line among the many ancestors you descend from. It does not give your ethnicity or your overall ancestry.
 
 ## Y Placement on the Current Public Tree
 ---
