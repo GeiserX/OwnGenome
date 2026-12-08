@@ -183,6 +183,9 @@ struct Counts {
     ambiguous: u64,
     inconsistent: u64,
     skipped_sex: u64,
+    /// A daughter's chrX sites outside the PARs where her father's call has
+    /// two different alleles: his allele is not read from it.
+    father_not_haploid: u64,
 }
 
 /// A child's inheritance file, compressed on its own thread.
@@ -337,7 +340,7 @@ impl Pass<'_> {
         let chrom = cols[0];
         let (cg, cphased) = calls.gt_phased(ch.col)?;
         let Some(cg) = cg else { return Ok(()) };
-        let fset = if ch.f_seq {
+        let mut fset = if ch.f_seq {
             calls.gt(ch.fcol)?.map(|g| set(&g))
         } else {
             None
@@ -348,12 +351,34 @@ impl Pass<'_> {
             None
         };
         // a sequenced parent with no call here tells nothing
-        let (f_known, m_known) = (fset.is_some(), mset.is_some());
+        let (mut f_known, m_known) = (fset.is_some(), mset.is_some());
         if !f_known && !m_known {
             return Ok(());
         }
         let is_x = chrom == b"chrX";
         let sexchr = (is_x || chrom == b"chrY") && !self.par.contains(&text(chrom), pos);
+        // A father has one X and one Y. Outside the PARs a call of his with
+        // two different alleles is an artifact or an aneuploidy, not two
+        // alleles he can pass on, so it tells nothing of what he passed on
+        // (the chromosome map skips it too). On a son's Y the site is left
+        // out; on a daughter's X her mother's allele is still read, and the
+        // father counts as a parent with no call here, whose allele is not
+        // filled in from hers and who cannot rule a new allele in or out.
+        let father_not_haploid = sexchr && fset.as_ref().is_some_and(|s| s.len() != 1);
+        if father_not_haploid {
+            if !is_x && ch.sex.as_deref() == Some("male") {
+                ch.n.skipped_sex += 1;
+                return Ok(());
+            }
+            if is_x && ch.sex.as_deref() == Some("female") {
+                ch.n.father_not_haploid += 1;
+                fset = None;
+                f_known = false;
+                if !m_known {
+                    return Ok(());
+                }
+            }
+        }
         let mut how = None;
         let (mut frm_f, mut frm_m) = (None::<u32>, None::<u32>);
         if sexchr {
@@ -394,7 +419,7 @@ impl Pass<'_> {
                 match opts.as_slice() {
                     [] => How::Inconsistent,
                     [(f, m)] => {
-                        frm_f = Some(*f);
+                        frm_f = Some(*f).filter(|_| !father_not_haploid);
                         frm_m = Some(*m);
                         How::Genotype
                     }
@@ -1008,6 +1033,13 @@ fn markdown(
                 "- left out on chrX or chrY outside the pseudoautosomal regions (sex unknown, or a \
                  heterozygous call on a single X or Y): {}",
                 n.skipped_sex
+            ));
+        }
+        if n.father_not_haploid > 0 {
+            l.push(format!(
+                "- on chrX outside the pseudoautosomal regions, the father (one X) called with \
+                 two different alleles, so his allele was not read there: {}",
+                n.father_not_haploid
             ));
         }
         for (who, s, k) in [
