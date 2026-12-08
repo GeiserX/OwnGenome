@@ -274,7 +274,7 @@ done
 
 ## Structural Variant Comparison
 
-SVs called by multiple callers in one person have lower false-positive rates. SVs shared between family members add further confidence:
+SVs called by multiple callers in one person have lower false-positive rates. Sharing between family members is weaker evidence than it looks (see below). The commands list the Manta SVs two samples share at exactly the same positions:
 
 ```bash
 source versions.env   # from the repository root
@@ -295,7 +295,7 @@ comm -12 <(sort /tmp/${PARTNER_A}_svs.bed) <(sort /tmp/${PARTNER_B}_svs.bed) | w
 echo "Shared SVs (exact match)"
 ```
 
-**Expected:** Partners (unrelated) share very few SVs at exact positions. Parent-child pairs share ~50% of SVs.
+**What the count means:** there is no expected number to compare it with. Most SVs in any genome are common in the population, so unrelated people share most of their common SVs, and relatives share more. The exact-position match also misses shared events: two calls of the same SV often differ by a few bases at a breakpoint, and the commands ignore the genotype. A shared call is not confirmation on its own: common SVs and recurring caller artefacts are shared by unrelated people too. A shared call adds confidence only together with its population frequency (for example gnomAD-SV), the quality of its evidence (split and paired reads, a second caller), and a genotype in each relative that fits how it was inherited.
 
 ---
 
