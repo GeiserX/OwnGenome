@@ -460,17 +460,26 @@ fn ann_genotype(r: &Rec, gvcf: &Region, ann: &Region) -> Result<(String, String)
         ),
         [(g, _)] if g.real_alts().len() == 1 => {
             // The same genotype: the record is this call, which had one ALT.
+            // A call whose genotype is not usable (`call_problem`) is not
+            // printed as the record's, as with a call of more ALTs below.
             let (gidx, gphased) = g.gt()?;
-            if same_gt(&gidx, gphased, &idx, idx_phased) {
-                return Ok(own);
+            match call_problem(g) {
+                None if same_gt(&gidx, gphased, &idx, idx_phased) => return Ok(own),
+                Some(problem) if same_gt(&gidx, gphased, &idx, idx_phased) => format!(
+                    "its call {}:{} {}>{} in the genotype file has no usable genotype ({problem})",
+                    contig_name(&g.chrom),
+                    g.pos,
+                    g.ref_,
+                    g.real_alts().join(",")
+                ),
+                _ => format!(
+                    "its call {}:{} {}>{} in the genotype file has another genotype",
+                    contig_name(&g.chrom),
+                    g.pos,
+                    g.ref_,
+                    g.real_alts().join(",")
+                ),
             }
-            format!(
-                "its call {}:{} {}>{} in the genotype file has another genotype",
-                contig_name(&g.chrom),
-                g.pos,
-                g.ref_,
-                g.real_alts().join(",")
-            )
         }
         [(g, j)] => {
             let (gidx, gidx_phased) = g.gt()?;
@@ -1304,6 +1313,27 @@ mod tests {
         let ann = region(&["chr7\t100\t.\tA\tC\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50"]);
         for line in lines(100, "chr7:100 A>C ", &single, &ann) {
             assert!(line.contains(" A/C (heterozygous"), "{line}");
+        }
+        // The same one-ALT call without a usable genotype (GQ 5, or no
+        // reads) is not printed as the record's: the site result says "no
+        // usable call", and a gene answer has no other line to say so.
+        for (gt, problem) in [
+            ("0/1:30:5", "genotype quality below 20"),
+            ("0/1:0:50", "zero read depth"),
+            ("0|1:30:5", "genotype quality below 20"),
+        ] {
+            let failed = region(&[&format!(
+                "chr7\t100\t.\tA\tC,<*>\t50\tPASS\t.\tGT:DP:GQ\t{gt}"
+            )]);
+            let ann = region(&[&format!("chr7\t100\t.\tA\tC\t50\tPASS\t.\tGT:DP:GQ\t{gt}")]);
+            for line in lines(100, "chr7:100 A>C ", &failed, &ann) {
+                assert!(line.contains(&format!(" C {unknown}")), "{line}");
+                assert!(
+                    line.contains(&format!("has no usable genotype ({problem})")),
+                    "{line}"
+                );
+                assert!(!line.contains("A/C") && !line.contains("A|C"), "{line}");
+            }
         }
         let lines = site_genotype(&single, "7", 100, "A", None).unwrap();
         assert_eq!(lines[0], "genotype: A/C (heterozygous; REF A, ALT C)");
