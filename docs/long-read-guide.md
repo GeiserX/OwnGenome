@@ -79,7 +79,7 @@ These tools are specifically designed for short-read data and will produce incor
 | Step | Tool | Why It Fails | Alternative |
 |---|---|---|---|
 | 1b | fastp | Expects paired-end Illumina reads; no long-read mode | NanoPlot, LongQC, or chopper for long-read QC |
-| 2a | BWA-MEM2 | Short-read aligner only; cannot handle reads >500bp | Use minimap2 with long-read preset |
+| 2a | BWA-MEM2 | Step 02a expects paired-end short reads (R1 and R2 FASTQ) | Step 2b: minimap2 with `map-ont` or `map-hifi` |
 | 3a | GATK HaplotypeCaller | Active-region model assumes short reads; poor with long reads | Clair3 or DeepVariant long-read mode |
 | 3b | FreeBayes | Bayesian model tuned for short reads | Clair3 or DeepVariant long-read mode |
 | 3c | Strelka2 | Scoring model trained on BWA-MEM short-read data | Clair3 or DeepVariant long-read mode |
