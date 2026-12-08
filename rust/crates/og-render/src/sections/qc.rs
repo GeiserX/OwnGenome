@@ -11,7 +11,7 @@ use crate::model::{
     py_eq, truthy,
 };
 use crate::notes::{COVERAGE_NOTE, KARYOTYPE_NOTE, stale_note};
-use crate::sections::coverage::mean_depth;
+use crate::sections::coverage::{low_depth_warning, mean_depth};
 use crate::text;
 
 /// The four summary keys of the section, in the order their notes show.
@@ -211,6 +211,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         Some(md) => format!("  Mean depth: {md}"),
         None => "  Mean depth: not available".to_owned(),
     });
+    if let Some(warning) = low_depth_warning(s)? {
+        w.push(format!("  ** {warning} **"));
+    }
     if rdc.state.ran() {
         let flag = if is_str(rdc.get("read_count_check")?, "mismatch") {
             "  ** READS LOST IN ALIGNMENT **"
@@ -308,7 +311,10 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     let mut body = vec![
         stat(
             "Mean depth",
-            Inline::Text(mean_depth(s)?.unwrap_or_else(|| "not available".to_owned())),
+            match (mean_depth(s)?, low_depth_warning(s)?) {
+                (Some(md), Some(_)) => badge(md, Colour::Yellow),
+                (md, _) => Inline::Text(md.unwrap_or_else(|| "not available".to_owned())),
+            },
         ),
         stat("Inferred sex (indexcov)", sex),
         stat(
@@ -329,6 +335,9 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                 badge(read_count_text(&rdc)?, colour),
             ),
         );
+    }
+    if let Some(warning) = low_depth_warning(s)? {
+        body.insert(1, stat("Low depth", Inline::Text(warning)));
     }
     if sqc.state.ran() {
         let check = sqc.get("sex_check")?;

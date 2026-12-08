@@ -13,6 +13,13 @@ pub fn mean_depth(s: &Summary) -> Result<Option<String>, Malformed> {
     Ok(num(md).map(|x| format!("{}x", fixed(x, 1))))
 }
 
+/// The low-depth warning (og-summary's `LOW_DEPTH_WARN`) when the mean
+/// depth is under it, else `None`.
+pub fn low_depth_warning(s: &Summary) -> Result<Option<String>, Malformed> {
+    let md = s.section("coverage").get("mean_depth")?;
+    Ok(og_summary::qc::low_depth(num(md)).map(og_summary::qc::low_depth_warning))
+}
+
 /// The recorded scope of a result that was read.
 pub(crate) fn partial_mark<'a>(s: &'a Summary, sec: &Section<'_>) -> Option<&'a str> {
     if !sec.state.ran() {

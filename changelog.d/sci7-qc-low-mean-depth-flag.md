@@ -1,0 +1,1 @@
+- Flag a mean depth under 15x in the quality-control card of both reports and on the live site, where it is a data-quality finding and the lead says that small-variant calls are less accurate and a negative result is weaker. An exome is judged on its depth over the capture regions.

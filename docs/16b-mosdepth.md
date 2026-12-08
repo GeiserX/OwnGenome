@@ -67,7 +67,7 @@ total   3088286401  91784821430    29.72   0    312
 ```
 
 - **mean ~30**: You have 30X whole-genome coverage (good for germline calling)
-- **mean < 15**: Variant calling accuracy degrades significantly
+- **mean < 15**: Variant calling accuracy degrades significantly. Both reports and the live site flag it (a warning, not a pass or fail cutoff)
 - **chrX mean ~15 (male) or ~30 (female)**: Expected sex-linked depth
 
 ### Threshold report
