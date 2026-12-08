@@ -835,8 +835,9 @@ pub fn estimate(
     // fractions the way a mosaic loss does (an XX sample with 20% XY DNA
     // reads chrX at 0.9 of two copies), so with step 33's contamination
     // flag, or an uncertain contamination estimate, a shift is not called a
-    // loss. A gain cannot come from it: another person's DNA only lowers
-    // the share of sex-chromosome reads.
+    // loss. A gain is left as it is: DNA mixed in from a typical XY or XX
+    // person only lowers the share of reads of the chromosome measured
+    // (chrY in an XY sample, chrX in an XX one), it cannot raise it.
     let contaminated = get("contamination") == Some("warn");
     let unsure = get("contamination_confidence") == Some("uncertain");
     let call = if call == "detected" && (contaminated || unsure) {

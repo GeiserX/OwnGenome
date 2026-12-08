@@ -155,3 +155,32 @@ fn partial_scope_is_visible_inside_the_prs_section() {
         prs_card.contains(r#"<div class="stale">partial: not known, from an earlier run</div>"#);
     assert_eq!((text.contains(prs_head), marked), (true, true));
 }
+
+#[test]
+fn a_loss_withheld_for_contamination_gives_its_numbers_only_as_shifts() {
+    let why = "inconclusive: the estimates put a loss of the Y above 10%, but possible contamination (FREEMIX 0.1200), and DNA from another person shifts sex-chromosome depth and allele fractions the same way";
+    let [text, html] = reports(
+        "",
+        &format!(
+            r#""mosaic_sex_loss": {{"state": "ok", "data": {{
+              "call": "not_estimated", "chrom": "chrY", "reason": "{why}",
+              "depth_ratio": 0.35, "depth_ratio_expected": 0.5,
+              "loss_depth": 0.3, "loss_depth_low": 0.25, "loss_depth_high": 0.35}}}}"#
+        ),
+    );
+    assert!(
+        text.contains(&format!("  chrY: not estimated ({why})")),
+        "{text}"
+    );
+    for report in [&text, &html] {
+        assert!(
+            report.contains("possible contamination (FREEMIX 0.1200)"),
+            "{report}"
+        );
+        assert!(
+            report.contains("From depth, if it is a loss of the Y: share of the cells 30.0%"),
+            "{report}"
+        );
+        assert!(!report.contains("share of the cells that lost"), "{report}");
+    }
+}
