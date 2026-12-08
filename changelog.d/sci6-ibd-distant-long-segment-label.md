@@ -1,0 +1,1 @@
+- Step 38's shared-segment report no longer calls a pair "distant or unrelated (short segments only)" when its relatedness is below the fourth-degree bin but it shares a stretch of 7 cM or more, as second cousins often do. Such a pair now reads "below the fourth-degree threshold"; the old label stays for pairs whose stretches are all short.
