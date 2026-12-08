@@ -50,7 +50,8 @@ Not all ClinVar classifications are equally reliable. Each entry has a **review 
 - A homozygous pathogenic variant, or a heterozygous variant in a dominant gene, needs attention
 
 **Follow up with a clinician or genetic counsellor if** (examples, not a complete list):
-- Pathogenic variant in a **dominant** gene (one copy is enough to cause disease)
+- Pathogenic variant in a **dominant** gene (one copy can cause disease or raise risk; how likely depends on the allele's penetrance)
+  - A classification that ends in `,_low_penetrance` (`Pathogenic,_low_penetrance` or `Likely_pathogenic,_low_penetrance` in `CLNSIG` and the report's Significance column) is an allele that raises the risk of the condition but causes it in only a small share of the people who carry it
 - **Two** pathogenic variants for the same recessive condition. On different copies of the gene (in trans), they are evidence for the condition that needs clinical confirmation. On the same copy (in cis), they affect one copy only, but this screen can miss a variant on the other copy, so that does not prove you are only a carrier. The genotypes alone do not show which copy each sits on. Step 31 phases some close pairs ([step 31](secondary-findings.md#variant-prioritization-step-31)); for other pairs ask for help to establish the phase, which can need clinical testing (testing the parents, or long-read sequencing)
 - Pathogenic variant on the **X chromosome**: a man has one X, so one variant can cause the condition; a woman with one copy can still have signs for some conditions (for example GLA in Fabry disease, OTC, DMD), and each child has a 50% chance to inherit it
 - Pathogenic **mitochondrial** (chrM) variant: read it with the mitochondrial screen ([step 20](ancestry-and-lineage.md#mitochondrial-variants-step-20)), which measures the share of mtDNA copies that carry it
