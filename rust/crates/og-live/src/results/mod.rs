@@ -316,6 +316,15 @@ fn card(section: &Sec, chapter: &str, summary: &Summary, files: Option<&BTreeSet
                 plain(&notes::stale_note(&sec).unwrap_or_default())
             ));
         }
+        // The scope mark of a genome-wide result (og summary's post pass):
+        // a run over part of the genome gives a result that reads the same.
+        if let Some(Value::Str(mark)) = raw.and_then(|v| get(v, "partial")) {
+            let mut note = format!("{}: {}", text_or(sec.title, sec.key), plain(mark));
+            if sec.key == "prs" {
+                note.push_str(PRS_PARTIAL);
+            }
+            state_notes.push(note);
+        }
         if sec.state.ran()
             && let Some((line, tone)) = crate::state::headline(sec.key, raw, summary)
         {
@@ -1468,6 +1477,9 @@ const JOURNAL: [(&str, &str, &str); 10] = [
         "The databases, the report and the files behind this page.",
     ),
 ];
+
+/// What a scope mark means for the percentiles of the polygenic scores.
+const PRS_PARTIAL: &str = ". The percentiles rank each score over the sites this run scored; a run over the whole genome can rank it differently.";
 
 fn journal(
     cards: &mut [Obj],
