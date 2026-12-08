@@ -10,7 +10,7 @@ use super::sections::Data;
 use super::text::{self, cell, stripped};
 use indexmap::IndexMap;
 use og_steps::pgx_rules::{CYP2D6_GT_OK, is_call, same_diplotype};
-use og_steps::pypgx_summary::{LOW_GQ, NOT_CALLABLE, cyp2d6_phenotype};
+use og_steps::pypgx_summary::{LONG_READ, LOW_GQ, NOT_CALLABLE, cyp2d6_phenotype};
 use pycompat::csv::DictRow;
 use pycompat::json::Value;
 use pycompat::text::{lower, strip, upper};
@@ -474,6 +474,8 @@ impl Pypgx {
             let gene = key_text(text::need(r, "Gene")?);
             let call = if !matches!(v, "" | ".") && !v.starts_with("N/A") {
                 v.to_owned()
+            } else if status == LONG_READ {
+                "not called: long reads (pypgx's copy-number model is for short reads)".to_owned()
             } else if lower(status) == "failed" || upper(stripped(r, "Diplotype")) == "FAILED" {
                 "not called: pypgx failed".to_owned()
             } else if status.contains("depth check") || v.contains("depth check") {
@@ -1042,5 +1044,31 @@ mod tests {
         }
         assert!(!depth.contains_key("message"));
         assert!(!depth.contains_key("body_depth_all"));
+    }
+
+    /// A long-read run: step 32 types no gene from the BAM, and the summary
+    /// says why instead of "pypgx gave no copy-number call".
+    #[test]
+    fn a_long_read_gene_says_why_it_has_no_copy_number_call() {
+        let dir = std::env::temp_dir().join(format!("og-summary-pgx-long-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let summary = dir.join("S_pypgx_summary.tsv");
+        std::fs::write(
+            &summary,
+            format!(
+                "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\tStatus\n\
+                 CYP2D6\tN/A\tN/A\tN/A (long reads: pypgx's copy-number model is for short reads)\tBAM\t{LONG_READ}\n"
+            ),
+        )
+        .unwrap();
+        let pypgx = Pypgx::read(summary.to_str().unwrap(), "S");
+        std::fs::remove_dir_all(&dir).unwrap();
+        let pypgx = pypgx.unwrap();
+        assert_eq!(
+            pypgx.cnv_call.get("CYP2D6").map(String::as_str),
+            Some("not called: long reads (pypgx's copy-number model is for short reads)"),
+            "{:?}",
+            pypgx.cnv_call
+        );
     }
 }

@@ -11,7 +11,10 @@
 #     BAM-mode call per bam row;
 #  3. the not-callable line: from the callable_without_alt column, printed for
 #     a BAM whose header lacks the gene's ALT contig and not for one that has
-#     it, and not printed when the column says yes;
+#     it, and not printed when the column says yes; the depth check is
+#     given the BAM, and when it says the BAM is long reads
+#     (unsupported_platform) no gene is called from depth, the vcf genes
+#     are, and the summary gets --long-read;
 #  4. the PYPGX module reads the same table and spells no gene list;
 #  5. the reports (og summary collect, then og report render): every bam
 #     gene has exactly one row in the PGx copy number block (its call, or why
@@ -146,6 +149,10 @@ elif [ "$1" = /pgp-bin/og ] && [ "$2" = cn ] && [ "$3" = check-bam ]; then
   [ -z "${FAKE_CHECK_FAIL:-}" ] || exit 3
 elif [ "$1" = bash ] && [ "$2" = -c ]; then
   PATH="${PYPGX_BIN}:$PATH" bash -c "${3//\/genome\//${GENOME_DIR}/}"
+elif [ "$1" = /pgp-bin/og ] && [ "$2" = pgx ] && [ "$3" = cyp2d6-check ]; then
+  printf '%s\n' "$*" >> "$CHECK_LOG"
+  [ -z "${FAKE_DEPTH_STATUS:-}" ] \
+    || printf 'metric\tvalue\nstatus\t%s\nmessage\tfake\n' "$FAKE_DEPTH_STATUS" > "${GENOME_DIR}/sample1/pypgx/sample1_cyp2d6_depth_check.tsv"
 elif [ "$1" = /pgp-bin/og ] && [ "$2" = pgx ] && [ "$3" = pypgx-summary ]; then
   printf '%s\n' "$*" >> "$SUMMARY_LOG"
   while [ $# -gt 0 ]; do [ "$1" = --out ] && printf 'Gene\n' > "$(host "$2")"; shift; done
@@ -160,12 +167,13 @@ run32() {
   local hdr=$'@HD\tVN:1.6\n@SQ\tSN:chr22\tLN:50818468'
   [ "$2" = noalt ] || hdr+=$'\n@SQ\tSN:chr22_KI270879v1_alt\tLN:304548'
   printf '%s\n' "$hdr" > "${G}/${S}/aligned/${S}_sorted.bam"
-  : > "${WORK}/$3.pypgx"; : > "${WORK}/$3.summary"
+  : > "${WORK}/$3.pypgx"; : > "${WORK}/$3.summary"; : > "${WORK}/$3.check"
   local rc=0
   env -i HOME="$WORK" PATH="${WORK}/bin:${BASH_DIR}:/usr/bin:/bin" GENOME_DIR="$G" PGX_GENES="$1" \
     FAKE_DOCKER_LOG="${WORK}/docker.log" FAKE_DOCKER_RUN_HOOK="${WORK}/hook" PYPGX_BIN="${WORK}/pypgx-bin" \
     PYPGX_LOG="${WORK}/$3.pypgx" SUMMARY_LOG="${WORK}/$3.summary" FAKE_PYPGX_FAIL="${FAKE_PYPGX_FAIL:-}" \
     FAKE_HEADER_FAIL="${FAKE_HEADER_FAIL:-}" FAKE_CHECK_FAIL="${FAKE_CHECK_FAIL:-}" \
+    FAKE_DEPTH_STATUS="${FAKE_DEPTH_STATUS:-}" CHECK_LOG="${WORK}/$3.check" \
     "$BASH" "${REPO}/scripts/32-pypgx.sh" "$S" > "${WORK}/$3.out" 2>&1 || rc=$?
   RC=$rc
 }
@@ -226,6 +234,18 @@ expect "no-ALT header: the not-callable line" \
   "$(grep -c '^NOTICE: the BAM has no chr22_KI270879v1_alt contig (reference without ALT contigs); GSTT1 is not callable on this reference and is skipped$' "${WORK}/noalt.out")" 1
 if grep -q -- '--not-callable GSTT1' "${WORK}/noalt.summary"; then ok "no-ALT header: --not-callable GSTT1 to the summary"; else bad "no-ALT header: no --not-callable GSTT1"; fi
 expect "no-ALT header: the summary still lists GSTT1" "$(sum_arg noalt bam-genes)" "$WANT_BAM"
+
+# A long-read BAM: the depth check reads the BAM's read groups and says
+# unsupported_platform; pypgx then calls no gene from depth.
+FAKE_DEPTH_STATUS=unsupported_platform run32 "$CAT" alt longread
+expect "long reads: exit 0" "$RC" 0
+expect "long reads: no BAM-mode call" "$(bam_calls longread)" ""
+expect "long reads: no depth preparation" "$(prep longread)" ""
+expect "long reads: the VCF-only calls as usual" "$(vcf_calls longread)" "$WANT_VCF"
+expect "long reads: the summary still lists every bam gene" "$(sum_arg longread bam-genes)" "$WANT_BAM"
+if grep -q -- '--long-read' "${WORK}/longread.summary"; then ok "long reads: --long-read to the summary"; else bad "long reads: no --long-read to the summary"; fi
+if grep -q -- ' --bam ' "${WORK}/shipped.check"; then ok "the depth check is given the BAM"; else bad "the depth check is not given the BAM"; fi
+if grep -q -- '--long-read' "${WORK}/shipped.summary"; then bad "short reads: --long-read passed"; else ok "control: short reads pass no --long-read"; fi
 
 set_col GSTT1 3 yes > "${WORK}/gstt1-yes.tsv"
 run32 "${WORK}/gstt1-yes.tsv" noalt gstt1-yes

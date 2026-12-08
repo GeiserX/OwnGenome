@@ -19,7 +19,10 @@
     resting on one below the GQ floor (task.ext.gq_floor, default 20) marked
     'low-confidence: check the reads', and a gene the table marks
     callable_without_alt=no (GSTT1) 'not callable on this reference' on a BAM
-    without its ALT contig.
+    without its ALT contig. On a long-read BAM (read groups PL:PACBIO or
+    PL:ONT) the check says unsupported_platform: no gene is called from depth,
+    because pypgx's copy-number model reads short-read depth, and the summary
+    marks every bam gene 'not callable on long reads by this path'.
 
     Equivalent to: scripts/32-pypgx.sh
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -84,7 +87,7 @@ process PYPGX {
     else
         echo "WARNING: the MAPQ >= 20 and gene-body depth at CYP2D6 was not measured; the check says 'not measured'"
     fi
-    og pgx cyp2d6-check --all ${depth_q0} --mapq1 ${depth_q1} \$MEASURE --out ${meta.id}_cyp2d6_depth_check.tsv
+    og pgx cyp2d6-check --all ${depth_q0} --mapq1 ${depth_q1} \$MEASURE --bam ${bam} --out ${meta.id}_cyp2d6_depth_check.tsv
     DEPTH_STATUS=\$(awk -F'\\t' '\$1 == "status" {print \$2}' ${meta.id}_cyp2d6_depth_check.tsv)
 
     # pypgx reads its bundle from ~/pypgx-bundle. HOME is the task directory,
@@ -117,6 +120,16 @@ process PYPGX {
         NOT_CALLABLE="\$NOT_CALLABLE --not-callable \$G"
       fi
     done
+
+    # Long reads (the check read the BAM's read groups): no gene is called
+    # from depth, as scripts/32-pypgx.sh does; the VCF genes are.
+    LONG_READ=""
+    if [ "\$DEPTH_STATUS" = unsupported_platform ]; then
+        echo "NOTICE: \$(awk -F'\\t' '\$1 == "message" {print \$2}' ${meta.id}_cyp2d6_depth_check.tsv)"
+        echo "NOTICE: the bam genes are not called on long reads: \${BAM_GENES}"
+        BAM_GENES=""
+        LONG_READ="--long-read"
+    fi
 
     # Phase 1: Prepare depth of coverage for SV genes
     echo "--- Preparing depth of coverage for SV genes: \${BAM_GENES} ---"
@@ -174,11 +187,11 @@ process PYPGX {
 
     # Consolidate results into the summary TSV, as scripts/32-pypgx.sh does
     og pgx pypgx-summary --outbase "\$OUTBASE" --bam-genes "${bam_genes}" --vcf-genes "${vcf_genes}" \\
-        --vcf ${vcf} --gq-floor ${gq_floor} \$NOT_CALLABLE --out ${meta.id}_pypgx_summary.tsv
+        --vcf ${vcf} --gq-floor ${gq_floor} \$NOT_CALLABLE \$LONG_READ --out ${meta.id}_pypgx_summary.tsv
 
     # A CYP2D6 call from multi-mapped depth is not a call: the row says so
     # (the call stays in CYP2D6/results.zip), as scripts/32-pypgx.sh does.
-    if [ "\$DEPTH_STATUS" != ok ]; then
+    if [ "\$DEPTH_STATUS" != ok ] && [ "\$DEPTH_STATUS" != unsupported_platform ]; then
         awk -F'\\t' -v OFS='\\t' '\$1 == "CYP2D6" {\$2 = "Indeterminate"; \$3 = "Indeterminate (CYP2D6 depth check)"; \$4 = "N/A (CYP2D6 depth check)"; \$6 = "no call (CYP2D6 depth check)"} {print}' \\
             ${meta.id}_pypgx_summary.tsv > summary.tmp
         mv summary.tmp ${meta.id}_pypgx_summary.tsv

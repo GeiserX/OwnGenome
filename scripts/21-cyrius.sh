@@ -16,7 +16,10 @@
 # Before Cyrius runs, mosdepth measures the depth over CYP2D6 and its flanks
 # and og judges it (og pgx cyp2d6-check, docs/rust.md). When the reads there are multi-mapped (a BAM
 # aligned to a reference with ALT contigs), the call is marked: its Filter
-# becomes CYP2D6_depth_unreliable and step 36 does not pass it on.
+# becomes CYP2D6_depth_unreliable and step 36 does not pass it on. The check
+# also reads the BAM's read groups: on long reads (PL:PACBIO or PL:ONT)
+# Cyrius, a short-read depth caller, does not run; the result is a no-call
+# with the Filter not_run_long_reads.
 #
 # Requires: Sorted BAM with index
 set -euo pipefail
@@ -91,9 +94,20 @@ run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -w "$(cpath "$OUTDIR")" "${OG_IMAGE}" \
   /pgp-bin/og pgx cyp2d6-check \
     --all cyp2d6_depth/q0.regions.bed.gz \
     --mapq1 cyp2d6_depth/q1.regions.bed.gz \
+    --bam "$(cpath "$BAM")" \
     --out "${SAMPLE}_cyp2d6_depth_check.tsv"
 # A check that wrote nothing counts as failed: the call is then marked.
 DEPTH_STATUS=$(awk -F'\t' '$1 == "status" {print $2}' "$CHECK" 2>/dev/null || true)
+
+# Long reads: Cyrius reads short-read depth, so it does not run. The result
+# is a no-call that says why; step 36 passes no CYP2D6 call.
+if [ "$DEPTH_STATUS" = unsupported_platform ]; then
+  echo "NOTICE: $(awk -F'\t' '$1 == "message" {print $2}' "$CHECK")"
+  printf 'Sample\tGenotype\tFilter\n%s\tNone\tnot_run_long_reads\n' "$SAMPLE" > "$RESULT_FILE"
+  rm -rf "$PARTIAL"
+  echo "  Cyrius did not run: ${RESULT_FILE} is a no-call (not_run_long_reads)."
+  exit 0
+fi
 
 # [2/3] Cyrius, from the install setup.sh made, with no network. The manifest
 # (the BAM path) is created inside the container. Its output goes to PARTIAL.

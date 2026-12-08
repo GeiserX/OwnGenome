@@ -561,6 +561,7 @@ fn cyp2c19_summary(tmp: &Scratch, vcf: &str, table: String, genotype: Option<&st
         vcf: fx(vcf),
         out: out.clone(),
         not_callable: Vec::new(),
+        long_read: false,
         gq_floor: 20,
         pypgx_data: Some(table),
     };
@@ -871,6 +872,7 @@ fn cyp2c19_marker_query_error_keeps_summary_in_both_archive_states() {
         vcf: vcf.to_string_lossy().into_owned(),
         out: out.clone(),
         not_callable: Vec::new(),
+        long_read: false,
         gq_floor: 20,
         pypgx_data: Some(fx("summary")),
     };
@@ -955,6 +957,7 @@ fn nudt15_summary(tmp: &Scratch, star5: [&str; 3], star3: [&str; 3]) -> Vec<Stri
         vcf: vcf.display().to_string(),
         out: out.clone(),
         not_callable: Vec::new(),
+        long_read: false,
         gq_floor: 20,
         pypgx_data: Some(data.display().to_string()),
     };
@@ -1160,6 +1163,36 @@ fn case14_the_summary_qualifies_cyp2d6_variant_evidence() {
     assert_eq!(
         so, SUMMARY_LOG,
         "14 the log counts calls after the CYP2C19 hold"
+    );
+}
+
+/// A long-read BAM (`--long-read`): every BAM gene is not callable on long
+/// reads, even with a results archive left in place; the VCF genes are
+/// read as usual, and GSTT1 stays not callable on this reference.
+#[test]
+fn case14_long_reads_call_no_bam_gene() {
+    let tmp = Scratch::new("14-long-read");
+    let data = fx("summary");
+    let (code, _, _, rows) = summary(&tmp, &["--pypgx-data", &data, "--long-read"], None);
+    assert_eq!(code, 0);
+    let row = |g: &str| rows.iter().find(|r| r[0] == g).unwrap().clone();
+    for g in ["GSTM1", "CYP2D6", "CYP2B6"] {
+        assert_eq!(
+            row(g)[1..6],
+            [
+                "N/A",
+                "N/A",
+                "N/A (long reads: pypgx's copy-number model is for short reads)",
+                "BAM",
+                "not callable on long reads by this path"
+            ],
+            "{g}"
+        );
+    }
+    assert_eq!(row("GSTT1")[5], "not callable on this reference");
+    assert_eq!(
+        row("CYP2C19")[1],
+        summary_want().iter().find(|r| r[0] == "CYP2C19").unwrap()[1]
     );
 }
 

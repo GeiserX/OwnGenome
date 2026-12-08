@@ -47,6 +47,8 @@ The pypgx-bundle repository has no licence file at tag `0.26.0`, and its README 
 
 The BAM must be aligned to a reference without ALT or HLA contigs. The step reads its header first (`og cn check-bam`): a BAM with such contigs stops it with a `REFUSED` line and exit 1. When that check cannot run (the header cannot be read, or the check itself fails), the step stops with an `ERROR` line and exit 2, so an unchecked BAM never reaches pypgx.
 
+The copy-number models of the `bam` genes read short-read depth. The CYP2D6 depth check (below) also reads the BAM's read groups: when one says `PL:PACBIO` or `PL:ONT`, its status is `unsupported_platform`, no gene is called from depth, and each `bam` gene reads `not callable on long reads by this path` in the summary. The `vcf` genes are called from the VCF as usual, and step 36 passes no CYP2D6 call to PharmCAT.
+
 ## Command
 
 ```bash

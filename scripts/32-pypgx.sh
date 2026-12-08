@@ -9,7 +9,11 @@
 # (og pgx cyp2d6-check, docs/rust.md).
 # When the reads there are multi-mapped (a BAM aligned to a reference with
 # ALT contigs), the summary's CYP2D6 row says Indeterminate instead of the
-# call, and <sample>_cyp2d6_depth_check.tsv says why.
+# call, and <sample>_cyp2d6_depth_check.tsv says why. The check also reads
+# the BAM's read groups: on long reads (PL:PACBIO or PL:ONT) it says
+# unsupported_platform, no gene is called from depth (pypgx's copy-number
+# model reads short-read depth), and the summary marks every bam gene 'not
+# callable on long reads by this path'. The vcf genes are called as usual.
 #
 # The summary (og pgx pypgx-summary) also looks up, for each
 # star allele called, the variants that define it in the VCF, and marks a call
@@ -180,7 +184,7 @@ run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -w "$(cpath "$OUTPUT_DIR")" "${OG_IMAGE}
   /pgp-bin/og pgx cyp2d6-check \
     --all cyp2d6_depth/q0.regions.bed.gz \
     --mapq1 cyp2d6_depth/q1.regions.bed.gz \
-    ${MEASURE[@]+"${MEASURE[@]}"} --out "${SAMPLE}_cyp2d6_depth_check.tsv"
+    ${MEASURE[@]+"${MEASURE[@]}"} --bam "$(cpath "$BAM")" --out "${SAMPLE}_cyp2d6_depth_check.tsv"
 # A check that wrote nothing counts as failed: CYP2D6 is then Indeterminate.
 DEPTH_STATUS=$(awk -F'\t' '$1 == "status" {print $2}' "$CHECK" 2>/dev/null || true)
 
@@ -214,6 +218,16 @@ if [ "${#NEED[@]}" -gt 0 ]; then
         CALL_BAM_GENES=$(tr ' ' '\n' <<<"$CALL_BAM_GENES" | grep -vxF "$g" | paste -sd ' ' -) || CALL_BAM_GENES="" ;;
     esac
   done
+fi
+
+# Long reads (the check read the BAM's read groups): no gene is called from
+# depth; the summary says why for each bam gene.
+LONG_READ=()
+if [ "$DEPTH_STATUS" = unsupported_platform ]; then
+  echo "NOTICE: $(awk -F'\t' '$1 == "message" {print $2}' "$CHECK")"
+  echo "NOTICE: the bam genes are not called on long reads: ${BAM_GENES}"
+  CALL_BAM_GENES=""
+  LONG_READ=(--long-read)
 fi
 
 echo ""
@@ -329,12 +343,12 @@ run_in --cpus 2 --memory 4g \
   "${PYPGX_IMAGE}" \
   /pgp-bin/og pgx pypgx-summary \
     --outbase "$(cpath "$OUTPUT_DIR")" --bam-genes "$BAM_GENES" --vcf-genes "$VCF_GENES" \
-    --vcf "$(cpath "$VCF")" --gq-floor "$GQ_FLOOR" ${NC_ARG[@]+"${NC_ARG[@]}"} \
+    --vcf "$(cpath "$VCF")" --gq-floor "$GQ_FLOOR" ${NC_ARG[@]+"${NC_ARG[@]}"} ${LONG_READ[@]+"${LONG_READ[@]}"} \
     --out "$(cpath "${SUMMARY}.partial")" 2>&1
 
 # A CYP2D6 call from multi-mapped depth is not a call: the row says so; the
 # call itself stays in CYP2D6/results.zip.
-if [ "$DEPTH_STATUS" != ok ] && [ -f "${SUMMARY}.partial" ]; then
+if [ "$DEPTH_STATUS" != ok ] && [ "$DEPTH_STATUS" != unsupported_platform ] && [ -f "${SUMMARY}.partial" ]; then
   awk -F'\t' -v OFS='\t' '$1 == "CYP2D6" {$2 = "Indeterminate"; $3 = "Indeterminate (CYP2D6 depth check)"; $4 = "N/A (CYP2D6 depth check)"; $6 = "no call (CYP2D6 depth check)"} {print}' \
     "${SUMMARY}.partial" > "${SUMMARY}.tmp"
   mv "${SUMMARY}.tmp" "${SUMMARY}.partial"
