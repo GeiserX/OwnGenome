@@ -24,6 +24,8 @@ const REQUIRED: [&str; 4] = ["hm_chr", "hm_pos", "effect_allele", "effect_weight
 /// Columns that make a score non-additive.
 const NON_ADDITIVE: [&str; 3] = ["dosage_0_weight", "dosage_1_weight", "dosage_2_weight"];
 /// Columns whose `True` makes a row non-additive, checked in this order.
+/// A flag is `True` or `False` in any letter case (the PGS Catalog writes
+/// `True`, its format guide says `TRUE`), or empty for `False`.
 /// The first two are dominant and recessive models. The other three are
 /// interaction, haplotype and diplotype terms: the catalog gives them no
 /// single position, so a position filter would drop them and the rest
@@ -323,6 +325,8 @@ struct Scan {
     models_true: [bool; 5],
     /// A row has a non-empty `inclusion_criteria`.
     conditional: bool,
+    /// The first model flag that is neither true nor false: column, value.
+    model_odd: Option<(&'static str, String)>,
     strand: Strand,
     /// A reference read error, reported after the header checks.
     strand_error: Option<String>,
@@ -335,6 +339,7 @@ fn scan(path: &Path, keep_x: bool, mut fasta: Option<&mut Indexed>) -> Result<Sc
         cols: None,
         models_true: [false; 5],
         conditional: false,
+        model_odd: None,
         strand: Strand::default(),
         strand_error: None,
     };
@@ -371,8 +376,14 @@ fn scan(path: &Path, keep_x: bool, mut fasta: Option<&mut Indexed>) -> Result<Sc
         }
         let row = Row::new(text, std::mem::take(&mut buf));
         for (i, m) in c.models.iter().enumerate() {
-            if m.is_some() && row.get(*m).eq_ignore_ascii_case("true") {
+            if m.is_none() {
+                continue;
+            }
+            let v = row.get(*m);
+            if v.eq_ignore_ascii_case("true") {
                 s.models_true[i] = true;
+            } else if !(v.is_empty() || v.eq_ignore_ascii_case("false")) && s.model_odd.is_none() {
+                s.model_odd = Some((MODELS[i], v.to_owned()));
             }
         }
         if !row.get(c.condition).is_empty() {
@@ -450,6 +461,12 @@ pub fn format(
     if s.conditional {
         return Err(format!(
             "{name} ({pid}) has rows with an {CONDITION} (terms that count only under a condition), which this pipeline cannot apply; only additive scores are supported"
+        ));
+    }
+    // An unknown flag could mean a dominant or recessive row: never read it as False.
+    if let Some((m, v)) = s.model_odd.take() {
+        return Err(format!(
+            "{name} has {m}='{v}' on a row, expected True or False; only additive scores are supported"
         ));
     }
     if let Some(e) = s.strand_error.take() {
@@ -588,6 +605,62 @@ mod tests {
         assert_eq!(single_allele("A/G"), "");
         assert_eq!(single_allele("."), "");
         assert_eq!(single_allele("ß"), "SS");
+    }
+
+    /// Formats one plain-text GRCh38 score with `col` holding `value` on
+    /// its one row; the error, or the header line written.
+    fn flagged(tag: &str, col: &str, value: &str) -> Result<String, String> {
+        let d = std::env::temp_dir().join(format!("og-prs-flag-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let src = d.join("PGS000010.txt");
+        std::fs::write(
+            &src,
+            format!(
+                "#HmPOS_build=GRCh38\nhm_chr\thm_pos\teffect_allele\tother_allele\teffect_weight\t{col}\n\
+                 1\t5\tA\tG\t1\t{value}\n"
+            ),
+        )
+        .unwrap();
+        let (label, refused) = (|_: &str| None, |_: &str| false);
+        let opts = Options {
+            keep_x: false,
+            allele_pairs: false,
+            label: &label,
+            refused: &refused,
+        };
+        let got = format(&src, &d, &opts, None, &mut Alleles::default()).map(|s| s.pid);
+        let _ = std::fs::remove_dir_all(&d);
+        got
+    }
+
+    #[test]
+    fn a_dominant_or_recessive_flag_is_read_in_any_letter_case() {
+        for (col, value) in [
+            ("is_dominant", "True"),
+            ("is_dominant", "TRUE"),
+            ("is_recessive", "true"),
+            ("is_recessive", "TRUE"),
+        ] {
+            let e = flagged(value, col, value).unwrap_err();
+            assert!(
+                e.contains(&format!("{col}=True rows (a non-additive score)")),
+                "{col}={value}: {e}"
+            );
+        }
+        for value in ["False", "FALSE", "false", ""] {
+            assert_eq!(
+                flagged(&format!("f{value}"), "is_dominant", value).as_deref(),
+                Ok("PGS000010"),
+                "is_dominant={value:?}"
+            );
+        }
+        // An unknown value could be a dominant row: refused, never read as False.
+        let e = flagged("yes", "is_recessive", "yes").unwrap_err();
+        assert!(
+            e.contains("is_recessive='yes' on a row, expected True or False"),
+            "{e}"
+        );
     }
 
     #[test]
