@@ -750,9 +750,11 @@ impl Callability {
 
 /// How far a copy number may sit from a whole number and still be read as it.
 pub const KARYOTYPE_TOL: f64 = 0.3;
-/// somalier's chrY sites with reads step 33 needs before its chrY depth is
-/// read as a copy number.
-pub const MIN_Y_SITES: f64 = 1.0;
+/// somalier's chrY sites with reads (`Y_n`: 7 reads or more at each) step 33
+/// needs before its chrY depth is read as a copy number: more than 10, the
+/// floor somalier's own sex call puts on its chrX sites. A few sites give a
+/// mean depth of a few reads, too thin to tell 0 copies from 1.
+pub const MIN_Y_SITES: f64 = 11.0;
 
 /// The sex-chromosome aneuploidies named, by (chrX, chrY) copies. Any other
 /// pair of whole numbers names nothing: in a run it is far more often depth
@@ -906,6 +908,9 @@ impl SexCheck {
 pub struct SampleQc {
     pub rows: IndexMap<String, Option<String>>,
     pub karyotype: Option<&'static str>,
+    /// The depth ratios would name a karyotype, but too few of somalier's
+    /// chrY sites had reads to read chrY's copy number: nothing is named.
+    pub sparse_y: bool,
 }
 
 impl SampleQc {
@@ -918,24 +923,33 @@ impl SampleQc {
         // somalier's chrX and chrY depth over the autosomal depth: one copy
         // reads 0.5. Named only from more than 10 chrX sites, the floor
         // somalier's own sex call needs; a thinner ratio is noise. And only
-        // when some of somalier's chrY sites have reads: with none, chrY was
-        // not measured (a capture or a slice without them), and its depth
-        // ratio of 0 is no count of copies, so a man would read 45,X.
+        // from MIN_Y_SITES of somalier's chrY sites with reads: with none,
+        // chrY was not measured (a capture or a slice without them), and its
+        // depth ratio of 0 is no count of copies, so a man would read 45,X;
+        // with a few, the ratio is the depth of those few.
         let (xr, yr, xs, ys) = (
             num(get("x_depth_ratio")),
             num(get("y_depth_ratio")),
             num(get("x_sites")),
             num(get("y_sites")),
         );
-        let karyotype = match (xr, yr, xs, ys) {
-            (Some(xr), Some(yr), Some(xs), Some(ys))
-                if xs.is_finite() && xs > 10.0 && ys.is_finite() && ys >= MIN_Y_SITES =>
-            {
+        let pattern = match (xr, yr, xs) {
+            (Some(xr), Some(yr), Some(xs)) if xs.is_finite() && xs > 10.0 => {
                 karyotype(Some(2.0 * xr), Some(2.0 * yr))
             }
             _ => None,
         };
-        Ok(SampleQc { rows, karyotype })
+        let y_read = ys.is_some_and(|ys| ys.is_finite() && ys >= MIN_Y_SITES);
+        let (karyotype, sparse_y) = match pattern {
+            Some(k) if y_read => (Some(k), false),
+            Some(_) => (None, true),
+            None => (None, false),
+        };
+        Ok(SampleQc {
+            rows,
+            karyotype,
+            sparse_y,
+        })
     }
 
     /// The table's `declared_sex` row.
@@ -946,6 +960,9 @@ impl SampleQc {
     fn to_json(&self) -> Value {
         let mut m = kv_json(&self.rows);
         m.insert("karyotype".into(), opt_str(self.karyotype));
+        if self.sparse_y {
+            m.insert("karyotype_sparse_y".into(), Value::Bool(true));
+        }
         Value::Object(m)
     }
 }

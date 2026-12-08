@@ -1611,6 +1611,27 @@ fn both_reports_name_only_plausible_karyotypes() {
     }
 }
 
+/// One X by somalier's depth but chrY read at 3 of its sites: nothing is
+/// named, and both reports say why, with the measured ratios.
+#[test]
+fn both_reports_name_no_karyotype_from_sparse_chry_and_say_why() {
+    let d = Sample::new("report-karyotype-sparse-y", "S");
+    put_somalier_ratios_y(&d, "35", "3", 0.50, 0.08);
+    with_reports(&d, |txt, html| {
+        for report in [txt, html] {
+            assert!(!report.contains("45,X"), "{report}");
+            has(
+                report,
+                &[
+                    "no pattern named from somalier",
+                    "3 of its chrY sites had reads (7 or more each), and 11 are needed",
+                ],
+            );
+        }
+        has(txt, &["(chrX 0.50, chrY 0.08; one copy reads 0.5)"]);
+    });
+}
+
 #[test]
 fn construct_site_notes_show_read_counts_when_measured() {
     use og_render::sections::{cdna::cdna_text, clinvar::D};

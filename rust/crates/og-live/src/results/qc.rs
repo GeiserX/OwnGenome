@@ -83,9 +83,17 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             out.lines = qc::karyotype_lines(summary)?;
             out.attention |= !out.lines.is_empty();
             if !out.lines.is_empty() {
-                // As both reports: what the name rests on, and to confirm it.
-                out.lines.push(og_render::notes::KARYOTYPE_NOTE.to_owned());
+                // As both reports: what the name rests on, and to confirm it,
+                // beside the line. The card leaves out a line that repeats a
+                // note word for word (it is under the caveats), so it says
+                // which line it is about.
+                out.lines.push(format!(
+                    "About the sex-chromosome pattern: {}",
+                    og_render::notes::KARYOTYPE_NOTE
+                ));
             }
+            // Why step 33 named no pattern, when its chrY was too thin.
+            out.lines.extend(qc::karyotype_limit_lines(summary)?);
             out.links = vec!["multiqc", "fastp", "_fastp"];
         }
         "callability" => {
@@ -280,6 +288,46 @@ mod tests {
         )
         .unwrap();
         assert!(card("qc", &summary).unwrap().attention);
+    }
+
+    /// The live card shows the karyotype caveat as a line of its own beside
+    /// the named pattern (a line equal to a note would be folded away with
+    /// the caveats), and says why nothing is named when chrY was too thin.
+    #[test]
+    fn live_karyotype_line_carries_its_caveat_and_the_chry_limit() {
+        let named = Summary::parse(
+            r#"{"sections":{"sample_qc":{"state":"ok","data":{
+                "karyotype":"45,X","x_depth_ratio":"0.50","y_depth_ratio":"0.08","y_sites":"12"
+            }}}}"#,
+        )
+        .unwrap();
+        let shown = card("qc", &named).unwrap();
+        assert!(shown.attention);
+        assert!(shown.lines[0].starts_with("Sex chromosomes: read depth consistent with 45,X"));
+        assert_eq!(
+            shown.lines[1],
+            format!(
+                "About the sex-chromosome pattern: {}",
+                og_render::notes::KARYOTYPE_NOTE
+            )
+        );
+        assert!(shown.lines[1].contains("a Y lost in 75% of the cells reads 45,X"));
+        let sparse = Summary::parse(
+            r#"{"sections":{"sample_qc":{"state":"ok","data":{
+                "karyotype":null,"karyotype_sparse_y":true,
+                "x_depth_ratio":"0.50","y_depth_ratio":"0.08","y_sites":"3"
+            }}}}"#,
+        )
+        .unwrap();
+        let shown = card("qc", &sparse).unwrap();
+        assert_eq!(
+            shown.lines,
+            [
+                "Sex chromosomes: no pattern named from somalier's depth: 3 of its chrY sites had \
+              reads (7 or more each), and 11 are needed to read chrY's copy number (chrX 0.50, \
+              chrY 0.08; one copy reads 0.5)"
+            ]
+        );
     }
 
     /// Step 33's own table for S with these pairs, as a summary with only

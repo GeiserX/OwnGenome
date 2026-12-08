@@ -2120,15 +2120,26 @@ fn karyotypes_use_plausible_copy_numbers_and_enough_x_sites() {
         put_somalier_ratios(&d, sites, 1.02, 0.49);
         expect(data(&d.collect(), "sample_qc"), "karyotype", "null");
     }
-    // One X and no chrY depth names 45,X only when somalier's chrY sites
-    // had reads. With none (an exome or a slice without them) chrY was not
+    // One X and almost no chrY depth names 45,X only when 11 or more of
+    // somalier's 17 chrY sites had reads (7 or more each, as somalier counts
+    // Y_n). With none (an exome or a slice without them) chrY was not
     // measured: a ratio of 0 there is no count, and a man would read 45,X.
-    put_somalier_ratios_y(&d, "35", "0", 0.50, 0.0);
-    expect(data(&d.collect(), "sample_qc"), "karyotype", "null");
-    put_somalier_ratios_y(&d, "35", "", 0.50, 0.0);
-    expect(data(&d.collect(), "sample_qc"), "karyotype", "null");
-    put_somalier_ratios_y(&d, "35", "12", 0.50, 0.0);
-    expect(data(&d.collect(), "sample_qc"), "karyotype", "\"45,X\"");
+    // With a few, the ratio is the depth of those few. A site counts from 7
+    // reads, so the ratio of counted sites is never 0: 0.08 is a deep run's
+    // 8 reads where the autosomes have 100.
+    for (y_sites, y) in [("0", 0.0), ("", 0.0), ("1", 0.08), ("10", 0.08)] {
+        put_somalier_ratios_y(&d, "35", y_sites, 0.50, y);
+        let summary = d.collect();
+        let qc = data(&summary, "sample_qc");
+        expect(qc, "karyotype", "null");
+        expect(qc, "karyotype_sparse_y", "true");
+    }
+    put_somalier_ratios_y(&d, "35", "11", 0.50, 0.08);
+    let summary = d.collect();
+    expect(data(&summary, "sample_qc"), "karyotype", "\"45,X\"");
+    assert!(
+        !matches!(data(&summary, "sample_qc"), Value::Object(o) if o.contains_key("karyotype_sparse_y"))
+    );
 }
 
 #[test]
