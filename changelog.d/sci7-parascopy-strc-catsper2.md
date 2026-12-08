@@ -1,0 +1,1 @@
+- Step 35: the STRC copy-number reading now says the modeled region also covers CATSPER2, so the count is a regional total and not STRC alone, and that the common STRC deletion often takes CATSPER2 too: on both chromosomes in a male that is deafness-infertility syndrome. The HiFi STRC row and the step 35 guide say the same.
