@@ -25,8 +25,9 @@
 //!
 //! The call: `not assessed` for every genome when the BAM has no unplaced
 //! unmapped read (cut to regions or filtered, so nothing could be found);
-//! inherited integrated HHV-6 when the mode of the per-base depth over
-//! HHV-6A or HHV-6B is at least 0.30 of the human depth (Liu et al. 2020,
+//! `possible integrated HHV-6 (screen)` when the mode of the per-base depth
+//! over HHV-6A or HHV-6B is at least 0.30 of the human depth, with 10
+//! counted reads (the screen of Liu et al. 2020,
 //! PLoS Genet, doi:10.1371/journal.pgen.1008915: one integrated copy per
 //! cell gives about 0.5, viraemia 10 to 1000 times less; when both species
 //! pass, both are called); `lab control (phiX)` for Illumina's spike-in;
@@ -93,7 +94,7 @@ pub enum ViralCall {
 impl ViralCall {
     fn text(self) -> &'static str {
         match self {
-            ViralCall::Ici => "inherited integrated HHV-6 likely",
+            ViralCall::Ici => ICI_CALL,
             ViralCall::LabControl => "lab control (phiX)",
             ViralCall::Found => "viral DNA found",
             ViralCall::FewReads => "a few reads",
@@ -103,6 +104,10 @@ impl ViralCall {
         }
     }
 }
+
+/// The call of an HHV-6 genome at the integration depth: a screen signal,
+/// which says neither how many cells carry it nor whether it was inherited.
+pub const ICI_CALL: &str = "possible integrated HHV-6 (screen)";
 
 fn hhv6(base: &str) -> Option<&'static str> {
     match base {
@@ -638,7 +643,7 @@ fn call_row(acc: &str, e: &Evidence) -> (ViralCall, String) {
         return (
             ViralCall::Ici,
             format!(
-                "Depth over the genome at {} of the human depth (Liu et al. 2020 screen for integration at {} or more; one copy per cell gives about 0.5). Consistent with integrated HHV-6 in most cells; this is usually inherited, which a clinical test confirms (a droplet digital PCR ratio, or DNA from hair follicles or nails). Integrated HHV-6 can make a blood test read as an active HHV-6 infection.",
+                "Depth over the genome at {} of the human depth (the screen of Liu et al. 2020 flags {} or more). A screen signal consistent with possible integrated HHV-6: this depth does not tell how many cells carry it or whether it was inherited, and a clinical test is needed to confirm it (Liu et al. 2020 used droplet digital PCR). Integrated HHV-6 can make a blood test read as an active HHV-6 infection.",
                 crate::fixed(rel, 2),
                 crate::fixed(ICI_RELATIVE_DEPTH, 2)
             ),
@@ -666,7 +671,7 @@ fn call_row(acc: &str, e: &Evidence) -> (ViralCall, String) {
     }
     let note = if hhv6(b).is_some() {
         if e.relative.is_some() {
-            "Below the integration threshold of Liu et al. 2020: no full-length integration detected. A partial integration (one direct repeat, solo-DR) is not detected this way."
+            "Below the integration threshold of Liu et al. 2020: no full-length integration detected at this depth. Shallow or uneven coverage can miss one, and a partial integration (one direct repeat, solo-DR) is not detected this way."
         } else {
             "No human depth (no read on chr1 to chr22): integration is not assessed."
         }
@@ -772,7 +777,7 @@ pub fn report(sample: &str, f: &Files<'_>) -> Result<String, Error> {
     if ici.len() > 1 {
         for &i in &ici {
             rows[i].note.push_str(
-                " HHV-6A and HHV-6B both pass: one integrated genome does not bring the other species to this depth, so both are likely integrated; a laboratory test tells them apart.",
+                " HHV-6A and HHV-6B both pass: one integrated genome does not bring the other species to this depth, so each gives the screen signal; a laboratory test tells them apart.",
             );
         }
     }
@@ -947,16 +952,29 @@ mod tests {
         let (call, note) = call_row("NC_000898.1", &ev(10, 1500, 2000, Some(0.50)));
         assert_eq!(call, ViralCall::Ici);
         assert!(
-            note.contains("Consistent with integrated HHV-6 in most cells; this is usually inherited, which a clinical test confirms"),
+            note.contains("A screen signal consistent with possible integrated HHV-6")
+                && note.contains("a clinical test is needed to confirm it"),
             "{note}"
         );
-        assert!(!note.contains("is in every cell"), "{note}");
+        // The depth estimates neither the share of cells nor inheritance.
+        for claim in [
+            "is in every cell",
+            "in most cells",
+            "usually inherited",
+            "per cell gives",
+        ] {
+            assert!(!note.contains(claim), "{claim}: {note}");
+        }
         let (_, note) = call_row("NC_000898.1", &ev(50, 1500, 2000, Some(0.10)));
         assert!(
             note.contains("no full-length integration detected"),
             "{note}"
         );
         assert!(note.contains("solo-DR"), "{note}");
+        assert!(
+            note.contains("Shallow or uneven coverage can miss one"),
+            "{note}"
+        );
     }
 
     /// Red first (#411 trait-54): 1 to 9 counted reads read "below threshold"

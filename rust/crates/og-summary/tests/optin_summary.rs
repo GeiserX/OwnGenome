@@ -254,7 +254,7 @@ fn viral_reads_the_table() {
                 "NC_000898.1",
                 "400",
                 "30.00",
-                "inherited integrated HHV-6 likely",
+                "possible integrated HHV-6 (screen)",
             ),
             viral_row(
                 "Human gammaherpesvirus 4",
@@ -275,7 +275,10 @@ fn viral_reads_the_table() {
     let s = collect(&d.p("S"), "S");
     assert!(text(at(&s, &["sections", "viral", "source"])).ends_with("viral/S_viral.tsv"));
     let v = data(&s, "viral");
-    assert_eq!(text(at(v, &["hhv6"])), "inherited integrated HHV-6B likely");
+    assert_eq!(
+        text(at(v, &["hhv6"])),
+        "possible integrated HHV-6B (a screen signal; a clinical test confirms it)"
+    );
     assert_eq!(
         column(at(v, &["found"]), "virus"),
         [
@@ -298,7 +301,10 @@ fn viral_hhv6_line_without_a_human_depth_and_without_integration() {
     let d = Dir::new("viral-hhv6");
     for (human, want) in [
         (".", "not assessed (no human depth)"),
-        ("30.00", "no full-length integration detected"),
+        (
+            "30.00",
+            "no full-length integration detected (a screen: shallow or uneven coverage can miss one)",
+        ),
     ] {
         d.put(
             "S/viral/S_viral.tsv",

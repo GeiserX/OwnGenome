@@ -11,8 +11,8 @@
                     (samtools view -F 4) and samtools idxstats of the sample's BAM
       VIRAL_REPORT  og viral report on those files: one row per viral
                     genome, counting only unique, mappable reads, with
-                    inherited integrated HHV-6 called by Liu et al. 2020's
-                    depth threshold
+                    possible integrated HHV-6 flagged by Liu et al. 2020's
+                    depth screen
 
     Equivalent to: scripts/47-viral.sh
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

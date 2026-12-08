@@ -15,7 +15,7 @@ use std::fs;
 use std::path::PathBuf;
 
 const HEADER: &str = "virus\taccession\tlength\treads\tbreadth\tmean_depth\tmode_depth\thuman_depth\trelative_depth\tcopies_per_cell\tcall\tnote";
-const ICI: &str = "inherited integrated HHV-6 likely";
+const ICI: &str = "possible integrated HHV-6 (screen)";
 const CONTROL: &str = "lab control (phiX)";
 const FOUND: &str = "viral DNA found";
 const FEW: &str = "a few reads";

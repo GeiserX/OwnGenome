@@ -1200,8 +1200,22 @@ pub fn locityper_post(v: &mut Value, hla_state: State, hla: Option<&Value>, othe
 // --- step 47 --------------------------------------------------------------------
 
 /// The human depth under which an HHV-6 negative is not assessed (see
-/// the integration rule in og-reports' viral.rs).
+/// the integration rule in og-reports' viral.rs). It is where the mode
+/// arithmetic alone can miss one copy, not a depth shown to be enough.
 const HHV6_MIN_HUMAN_DEPTH: f64 = 5.0;
+
+/// The HHV-6 negative: a screen, at a human depth averaged over the bases
+/// it covers, so shallow or uneven coverage (a targeted BAM) can miss an
+/// integration even above 5x.
+pub const HHV6_NEGATIVE: &str =
+    "no full-length integration detected (a screen: shallow or uneven coverage can miss one)";
+
+/// The call step 47 gives an HHV-6 genome at the integration depth, and
+/// the one call files written before it say.
+const ICI_CALLS: [&str; 2] = [
+    "possible integrated HHV-6 (screen)",
+    "inherited integrated HHV-6 likely",
+];
 
 pub fn viral(c: &Ctx<'_>) -> Out {
     let Some(p) = c.find1(format!("viral/{}_viral.tsv", c.s())) else {
@@ -1241,7 +1255,7 @@ pub fn viral(c: &Ctx<'_>) -> Out {
     // Every species called: og viral report calls both when both pass.
     let ici: Vec<String> = keep
         .iter()
-        .filter(|r| get(r, "call") == "inherited integrated HHV-6 likely")
+        .filter(|r| ICI_CALLS.contains(&get(r, "call").as_str()))
         .map(|r| get(r, "virus"))
         .collect();
     let human = get(&keep[0], "human_depth");
@@ -1251,7 +1265,10 @@ pub fn viral(c: &Ctx<'_>) -> Out {
     // >= 0.3); below that it can fall short, and a negative rules nothing out.
     let shallow = human.parse::<f64>().is_ok_and(|h| h < HHV6_MIN_HUMAN_DEPTH);
     let hhv6 = if !ici.is_empty() {
-        format!("inherited integrated {} likely", ici.join(" and "))
+        format!(
+            "possible integrated {} (a screen signal; a clinical test confirms it)",
+            ici.join(" and ")
+        )
     } else if keep.iter().any(|r| get(r, "call") == "not assessed") {
         "not assessed (the BAM has no unplaced unmapped reads)".to_owned()
     } else if human == "." {
@@ -1259,7 +1276,7 @@ pub fn viral(c: &Ctx<'_>) -> Out {
     } else if shallow {
         "not assessed (human depth under 5x)".to_owned()
     } else {
-        "no full-length integration detected".to_owned()
+        HHV6_NEGATIVE.to_owned()
     };
     let found: Vec<Value> = keep
         .iter()
@@ -1737,14 +1754,19 @@ mod tests {
         let row = |v: &str, call: &str| {
             format!("{v}\tNC\t2000\t400\t1.0000\t15.000\t15\t30.00\t0.500\t1.0000\t{call}\t\n")
         };
-        let ici = "inherited integrated HHV-6 likely";
+        let ici = "possible integrated HHV-6 (screen)";
         assert_eq!(
             hhv6_line(&(row("HHV-6A", ici) + &row("HHV-6B", ici))),
-            Value::Str("inherited integrated HHV-6A and HHV-6B likely".into())
+            Value::Str(
+                "possible integrated HHV-6A and HHV-6B (a screen signal; a clinical test confirms it)"
+                    .into()
+            )
         );
         assert_eq!(
             hhv6_line(&row("HHV-6B", ici)),
-            Value::Str("inherited integrated HHV-6B likely".into())
+            Value::Str(
+                "possible integrated HHV-6B (a screen signal; a clinical test confirms it)".into()
+            )
         );
         assert_eq!(
             hhv6_line(&row("HHV-6B", "not assessed")),
@@ -1752,8 +1774,32 @@ mod tests {
         );
         assert_eq!(
             hhv6_line(&row("HHV-6B", "not found")),
-            Value::Str("no full-length integration detected".into())
+            Value::Str(HHV6_NEGATIVE.into())
         );
+    }
+
+    /// Red first (review of the integration wording): the headline is a
+    /// screen signal, never a share of cells or an inheritance, and a call
+    /// file written before the change reads the same way.
+    #[test]
+    fn red_first_the_hhv6_headline_is_a_screen_signal() {
+        let row = |call: &str| {
+            format!("HHV-6B\tNC\t2000\t400\t1.0000\t15.000\t15\t30.00\t0.500\t1.0000\t{call}\t\n")
+        };
+        for call in [
+            "possible integrated HHV-6 (screen)",
+            "inherited integrated HHV-6 likely",
+        ] {
+            let Value::Str(line) = hhv6_line(&row(call)) else {
+                panic!("{call}")
+            };
+            assert_eq!(
+                line,
+                "possible integrated HHV-6B (a screen signal; a clinical test confirms it)"
+            );
+            assert!(!line.contains("inherited") && !line.contains("likely"));
+        }
+        assert!(HHV6_NEGATIVE.contains("shallow or uneven coverage can miss one"));
     }
 
     /// Red first: under 5x human depth one integrated copy can give a mode
@@ -1768,10 +1814,7 @@ mod tests {
             hhv6_line(&row("4.99")),
             Value::Str("not assessed (human depth under 5x)".into())
         );
-        assert_eq!(
-            hhv6_line(&row("5.00")),
-            Value::Str("no full-length integration detected".into())
-        );
+        assert_eq!(hhv6_line(&row("5.00")), Value::Str(HHV6_NEGATIVE.into()));
     }
 
     #[test]

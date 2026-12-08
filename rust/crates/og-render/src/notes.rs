@@ -170,8 +170,8 @@ pub const VIRAL_NOTE: &str = "From the reads that do not map to the human genome
     in their cells, and reagents carry viral DNA too. HHV-6 integration follows Liu et al. \
     2020 (depth over the viral genome at 0.30 of the human depth or more, with 10 counted \
     reads): a screen, which a clinical test confirms. A partial integration (solo-DR) is \
-    not detected, and under 5x human depth a negative is not assessed. Every genome: \
-    viral/<sample>_viral.tsv.";
+    not detected, under 5x human depth a negative is not assessed, and shallow or uneven \
+    coverage above it can still miss one. Every genome: viral/<sample>_viral.tsv.";
 pub const MEI_NOTE: &str = "Alu, L1 and SVA copies the genome carries and the reference does not, found and \
     genotyped by MEGAnE (Kojima et al. 2023) from short read pairs. The catalog names known \
     disease alleles. A nearby call records an insertion in that window. Identifying the catalog \

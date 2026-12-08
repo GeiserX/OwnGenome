@@ -34,21 +34,62 @@ fn none_assessed(d: &Section<'_>) -> Result<bool, Malformed> {
 
 const BELOW_THRESHOLD: &str = "below threshold";
 
-/// The integration result. A summary written before the negative was
-/// scoped says "no integrated HHV-6", more than the depth rule can tell: a
-/// partial integration, or one under the depth the rule needs, is not
-/// detected. It reads as the negative step 47 writes now.
-pub fn hhv6_reading<'a>(reading: &'a str, _found: &[Value]) -> &'a str {
-    if reading == "no integrated HHV-6" {
-        "no full-length integration detected"
+/// The HHV-6 negative step 47 writes now: a screen, which shallow or
+/// uneven coverage can miss.
+pub const HHV6_NEGATIVE: &str =
+    "no full-length integration detected (a screen: shallow or uneven coverage can miss one)";
+
+/// The call step 47 gives an HHV-6 genome at the integration depth, and the
+/// one a call file written before it says (the share of cells and the
+/// inheritance the depth cannot tell).
+const ICI_CALL: &str = "possible integrated HHV-6 (screen)";
+const ICI_CALL_LEGACY: &str = "inherited integrated HHV-6 likely";
+
+/// The human depth under which an HHV-6 negative is not assessed.
+const MIN_HUMAN_DEPTH: f64 = 5.0;
+
+/// The integration result, with the rules of step 47 applied to a summary
+/// written before them. A negative ("no integrated HHV-6", or the unscoped
+/// "no full-length integration detected") is not assessed under 5x human
+/// depth or with no human depth, and otherwise reads as the scoped
+/// negative. "inherited integrated HHV-6B likely" claimed a share of cells
+/// and an inheritance the depth cannot tell: it reads as the screen signal.
+pub fn hhv6_reading(reading: &str, human_depth: &str) -> String {
+    if matches!(
+        reading,
+        "no integrated HHV-6" | "no full-length integration detected" | HHV6_NEGATIVE
+    ) {
+        return match pycompat::num::parse_float(human_depth.trim()) {
+            Ok(x) if x.is_finite() && x >= MIN_HUMAN_DEPTH => HHV6_NEGATIVE.to_owned(),
+            Ok(x) if x.is_finite() => "not assessed (human depth under 5x)".to_owned(),
+            _ => "not assessed (no human depth)".to_owned(),
+        };
+    }
+    if let Some(species) = reading
+        .strip_prefix("inherited integrated ")
+        .and_then(|r| r.strip_suffix(" likely"))
+    {
+        return format!(
+            "possible integrated {species} (a screen signal; a clinical test confirms it)"
+        );
+    }
+    reading.to_owned()
+}
+
+/// A row's call, with the call of a file written before the change read as
+/// the screen signal.
+pub fn row_call(call: &str) -> &str {
+    if call == ICI_CALL_LEGACY {
+        ICI_CALL
     } else {
-        reading
+        call
     }
 }
 
-fn hhv6(d: &Section<'_>, found: &[Value]) -> Result<String, Malformed> {
+fn hhv6(d: &Section<'_>) -> Result<String, Malformed> {
     let reading = d.get("hhv6")?.map_or(Ok(".".to_owned()), py)?;
-    Ok(hhv6_reading(&reading, found).to_owned())
+    let depth = d.get("human_depth")?.map_or(Ok(".".to_owned()), py)?;
+    Ok(hhv6_reading(&reading, &depth))
 }
 
 /// Explanations for rows with reads below the reporting threshold.
@@ -82,7 +123,7 @@ fn percent(v: &Value) -> Result<String, Malformed> {
 /// genome with reads, then the caveat.
 pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
     let found = found(d)?;
-    let mut out = vec![format!("HHV-6: {}", hhv6(d, found)?)];
+    let mut out = vec![format!("HHV-6: {}", hhv6(d)?)];
     for x in found {
         let copies = need(x, "copies_per_cell", PATH)?;
         let copies = if is_str(Some(copies), ".") {
@@ -93,7 +134,7 @@ pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
         out.push(format!(
             "{}: {} ({} reads, {} of the genome{copies})",
             py(need(x, "virus", PATH)?)?,
-            py(need(x, "call", PATH)?)?,
+            row_call(&py(need(x, "call", PATH)?)?),
             py(need(x, "reads", PATH)?)?,
             percent(need(x, "breadth", PATH)?)?
         ));
@@ -149,10 +190,8 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     };
     if d.state.ran() || d.state == crate::model::State::Other {
         let found = found(&d)?;
-        card.body.push(Line::Stat(
-            "HHV-6".to_owned(),
-            Inline::Text(hhv6(&d, found)?),
-        ));
+        card.body
+            .push(Line::Stat("HHV-6".to_owned(), Inline::Text(hhv6(&d)?)));
         let mut rows = Vec::new();
         for x in found {
             let mut row = Vec::new();
@@ -164,7 +203,12 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                 "relative_depth",
                 "copies_per_cell",
             ] {
-                row.push(Cell::Text(py(need(x, k, PATH)?)?));
+                let v = py(need(x, k, PATH)?)?;
+                row.push(Cell::Text(if k == "call" {
+                    row_call(&v).to_owned()
+                } else {
+                    v
+                }));
             }
             rows.push(row);
         }

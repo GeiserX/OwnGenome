@@ -793,3 +793,81 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# The HHV-6 call is a screen signal, and a negative names the coverage limit.
+summary-collect	c-full	full.json	a saved "inherited integrated HHV-6X likely" reads as a possible integration that a clinical test confirms
+summary-collect	c-float-nan	float-nan.json	a saved "inherited integrated HHV-6X likely" reads as a possible integration that a clinical test confirms
+summary-collect	c-float-inf	float-inf.json	a saved "inherited integrated HHV-6X likely" reads as a possible integration that a clinical test confirms
+summary-collect	c-float--inf	float--inf.json	a saved "inherited integrated HHV-6X likely" reads as a possible integration that a clinical test confirms
+summary-collect	all	all.json	a saved "inherited integrated HHV-6X likely" reads as a possible integration that a clinical test confirms
+summary-collect	all-history	all-history.json	a saved "inherited integrated HHV-6X likely" reads as a possible integration that a clinical test confirms
+report-render	c-full	c-full.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	c-float-nan	c-float-nan.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	c-float-inf	c-float-inf.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	c-float--inf	c-float--inf.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	c-nf	c-nf.html	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	c-nf	c-nf.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	all	all.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	all-nf	all-nf.html	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	all-nf	all-nf.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	all-history	all-history.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	m-optin-ok	m-optin-ok.html	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	m-optin-ok	m-optin-ok.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	m-optin-stale	m-optin-stale.html	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	m-optin-stale	m-optin-stale.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	m-optin-odd	m-optin-odd.html	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	m-optin-since	m-optin-since.html	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	m-optin-since	m-optin-since.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	m-optin-empty	m-optin-empty.html	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	m-optin-empty	m-optin-empty.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	m-optin-partial	m-optin-partial.html	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	m-optin-partial	m-optin-partial.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	m-optin-viral-na	m-optin-viral-na.html	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	m-optin-viral-na	m-optin-viral-na.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	a-full	a-full.html	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	a-full	a-full.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	a-stale	a-stale.html	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	a-stale	a-stale.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	a-failed	a-failed.html	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	a-failed	a-failed.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	a-unreadable	a-unreadable.html	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	a-unreadable	a-unreadable.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	a-missing	a-missing.html	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	a-missing	a-missing.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	a-partial	a-partial.html	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	a-partial	a-partial.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	a-escape	a-escape.html	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	a-escape	a-escape.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	a-painting	a-painting.html	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	a-painting	a-painting.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	a-no-painting	a-no-painting.html	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	a-no-painting	a-no-painting.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	a-prs-raw	a-prs-raw.html	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	a-prs-raw	a-prs-raw.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	a-prs-sex	a-prs-sex.html	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	a-prs-sex	a-prs-sex.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	a-y-calls	a-y-calls.html	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	a-y-calls	a-y-calls.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	a-since	a-since.html	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	a-since	a-since.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	a-numbers	a-numbers.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	s-sexloss-detected	s-sexloss-detected.html	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	s-sexloss-detected	s-sexloss-detected.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	s-sexloss-chrx	s-sexloss-chrx.html	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	s-sexloss-chrx	s-sexloss-chrx.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	s-sexloss-odd	s-sexloss-odd.html	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	s-sexloss-odd	s-sexloss-odd.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.html	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.html	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	s-sexloss-failed	s-sexloss-failed.html	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	s-sexloss-failed	s-sexloss-failed.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	s-consumer-reasons	s-consumer-reasons.html	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	s-consumer-reasons	s-consumer-reasons.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	s-consumer-stale	s-consumer-stale.html	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	s-consumer-stale	s-consumer-stale.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	s-sv-stale	s-sv-stale.html	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	s-sv-stale	s-sv-stale.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	s-sv-mixed	s-sv-mixed.html	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit
+report-render	s-sv-mixed	s-sv-mixed.txt	the HHV-6 call reads as a possible integration (a screen signal a clinical test confirms), and a negative names the coverage limit

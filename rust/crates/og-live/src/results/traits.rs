@@ -154,12 +154,22 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let d = summary.section("viral").data;
             let found = array(d, "found")?;
             let hhv6 = cell(val(d, "hhv6"));
-            out.fact("HHV-6", viral::hhv6_reading(&hhv6, found));
+            out.fact(
+                "HHV-6",
+                viral::hhv6_reading(&hhv6, &cell(val(d, "human_depth"))),
+            );
             out.fact("Genomes searched", cell(val(d, "genomes")));
-            out.fields_table(
+            let rows = found
+                .iter()
+                .map(|x| {
+                    let mut r = row(x, &["virus", "reads", "breadth", "copies_per_cell", "call"]);
+                    r[4] = viral::row_call(&r[4]).to_owned();
+                    r
+                })
+                .collect();
+            out.table(
                 &["Virus", "Reads", "Breadth", "Copies per cell", "Call"],
-                found,
-                &["virus", "reads", "breadth", "copies_per_cell", "call"],
+                rows,
             );
             out.lines = viral::threshold_notes(found);
         }
@@ -203,7 +213,7 @@ mod tests {
                     {{"system": "Duffy", "note": "Duffy phase was unknown"}},
                     {{"system": "Kell", "note": "Kell study note"}}
                 ]}}}},
-                "viral": {{"data": {{"hhv6": "no integrated HHV-6", "genomes": 24, "found": [
+                "viral": {{"data": {{"hhv6": "no integrated HHV-6", "human_depth": "30.00", "genomes": 24, "found": [
                     {{"virus": "HHV-6B", "call": "below threshold", "reads": "7",
                      "breadth": "0.0041", "copies_per_cell": ".", "note": "{THRESHOLD_NOTE}"}}
                 ]}}}}
@@ -254,7 +264,24 @@ mod tests {
         assert!(
             viral
                 .facts
-                .contains(&strings(["HHV-6", "no full-length integration detected"]))
+                .contains(&strings(["HHV-6", viral::HHV6_NEGATIVE]))
+        );
+    }
+
+    /// Red first (review of the integration wording): a summary written
+    /// before the scoped negative, at under 5x human depth, is not assessed.
+    #[test]
+    fn red_first_a_saved_shallow_negative_is_not_assessed() {
+        let summary = Summary::parse(
+            r#"{"sections": {"viral": {"data": {"hhv6": "no integrated HHV-6",
+                "human_depth": "3.00", "genomes": 24, "found": []}}}}"#,
+        )
+        .unwrap();
+        let viral = card("viral", &summary).unwrap();
+        assert!(
+            viral
+                .facts
+                .contains(&strings(["HHV-6", "not assessed (human depth under 5x)"]))
         );
     }
 

@@ -127,7 +127,14 @@ fn the_viral_lines() {
        "relative_depth": "0.500", "copies_per_cell": "1.0000"}]}"#;
     let s = parse(&viral_summary(data));
     let lines = viral::lines(&s.section("viral")).unwrap();
-    assert_eq!(lines[0], "HHV-6: inherited integrated HHV-6B likely");
+    // A summary written before the screen wording reads as the screen
+    // signal, in the headline and the row.
+    assert_eq!(
+        lines[0],
+        "HHV-6: possible integrated HHV-6B (a screen signal; a clinical test confirms it)"
+    );
+    assert!(lines[1].starts_with("HHV-6B: possible integrated HHV-6 (screen) (400 reads"));
+    assert!(!lines.iter().any(|l| l.contains("inherited")));
     assert_eq!(lines.last().unwrap(), VIRAL_NOTE);
     let (_, page) = both(&viral_summary(data));
     assert!(frame_of(&page, "viral").contains("HHV-6B"));

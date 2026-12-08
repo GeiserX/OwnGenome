@@ -150,14 +150,47 @@ fn ebv_reads_below_threshold_preserve_the_hhv6_headline() {
     let [text, html] = reports("viral", data);
     assert_eq!(
         [
-            text.contains("HHV-6: no full-length integration detected"),
+            text.contains(
+                "HHV-6: no full-length integration detected (a screen: shallow or uneven coverage can miss one)"
+            ),
             html.contains(
-                r#"HHV-6</span><span class="value">no full-length integration detected</span>"#
+                r#"HHV-6</span><span class="value">no full-length integration detected (a screen: shallow or uneven coverage can miss one)</span>"#
             ),
         ],
         [true, true]
     );
     for report in [text, html] {
         assert!(report.contains("EBV: 4 counted reads"));
+    }
+}
+
+/// Red first (review of the integration wording): the reports apply step
+/// 47's rules to a summary written before them. A negative at under 5x
+/// human depth is not assessed, a negative above it says a screen can miss
+/// one, and "inherited ... likely" reads as a screen signal in the
+/// headline and the table.
+#[test]
+fn red_first_saved_hhv6_readings_follow_the_screen_rules() {
+    let shallow = r#"{"hhv6": "no full-length integration detected", "human_depth": "3.00", "genomes": 24, "found": []}"#;
+    for report in reports("viral", shallow) {
+        assert!(report.contains("not assessed (human depth under 5x)"));
+        assert!(!report.contains("no full-length integration detected"));
+    }
+    let deep =
+        r#"{"hhv6": "no integrated HHV-6", "human_depth": "30.00", "genomes": 24, "found": []}"#;
+    for report in reports("viral", deep) {
+        assert!(report.contains("shallow or uneven coverage can miss one"));
+    }
+    let ici = r#"{"hhv6": "inherited integrated HHV-6B likely", "human_depth": "30.00", "genomes": 24, "found": [
+        {"virus": "HHV-6B", "call": "inherited integrated HHV-6 likely", "reads": "400", "breadth": "1.0000",
+         "relative_depth": "0.500", "copies_per_cell": "1.0000"}]}"#;
+    for report in reports("viral", ici) {
+        assert!(
+            report.contains(
+                "possible integrated HHV-6B (a screen signal; a clinical test confirms it)"
+            )
+        );
+        assert!(report.contains("possible integrated HHV-6 (screen)"));
+        assert!(!report.contains("inherited integrated"));
     }
 }
