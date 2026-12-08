@@ -12,6 +12,7 @@ fn call(pos: &str, r: &str, a: &str, aa: &str, ad: &str, af: &str, dp: &str) -> 
     genes.insert(
         "ASXL1".to_owned(),
         GeneModel {
+            cds: Vec::new(),
             tx: "T".into(),
             chrom: "chr20".into(),
             strand: "+".into(),
