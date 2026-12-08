@@ -1,0 +1,33 @@
+name: Outside PRs
+
+# For now only the maintainer and the dependency bots open pull requests here.
+# Any other pull request is closed with one line that points to Issues.
+#
+# pull_request_target runs this file as it is on main, never the pull
+# request's version, and with a token that can close the pull request. So the
+# job checks out nothing and runs no code from the pull request: it only reads
+# the author's login from the event and calls gh. Always on GitHub-hosted
+# runners, never OG_LINUX_RUNNER.
+on:
+  pull_request_target:
+    types: [opened, reopened]
+
+permissions: {}
+
+jobs:
+  close:
+    if: >-
+      !contains(fromJSON('["GeiserX","renovate[bot]","dependabot[bot]","github-actions[bot]"]'),
+      github.event.pull_request.user.login)
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    timeout-minutes: 5
+    steps:
+      - name: Close the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          gh pr close "$PR" --comment "Thanks for this! For now we take changes through Issues, so please open one at https://github.com/${GH_REPO}/issues/new and see CONTRIBUTING.md: https://github.com/${GH_REPO}/blob/main/CONTRIBUTING.md"

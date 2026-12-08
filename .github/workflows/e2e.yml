@@ -37,8 +37,10 @@ name: E2E
 #                  conf/base.config, and killed under what the labels gave
 #                  before them.
 #
-# Public repo: GitHub-hosted runners are free here, and the e2e job runs on
-# pull requests, so nothing in this file may use a self-hosted runner.
+# Runners: each Linux job runs where the OG_LINUX_RUNNER repo variable says
+# (a JSON label array), else on ubuntu-latest. A pull request from a fork
+# always runs on ubuntu-latest, so code from outside never reaches our own
+# runners.
 on:
   push:
     # Main only. Main does not require a branch to be up to date, so two
@@ -108,7 +110,7 @@ jobs:
       ((github.event_name == 'push' && needs.e2e-scope.result == 'success' && needs.e2e-scope.outputs.run == 'true') ||
        github.event_name == 'pull_request' ||
        (github.event_name == 'workflow_dispatch' && inputs.job == 'build-fixture'))
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     # Main-push runs can overlap, but fixture uploads are serialized.
     concurrency:
       group: e2e-fixture-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
@@ -257,7 +259,7 @@ jobs:
   # pipeline path changed. Every case also runs on schedule or e2e dispatch.
   # A missing case row or scope answer turns e2e red.
   e2e-scope:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -344,7 +346,7 @@ jobs:
         github.event_name == 'push' ||
         github.event_name == 'schedule' ||
         (github.event_name == 'workflow_dispatch' && inputs.job == 'e2e')) }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 10
     outputs:
       jobs: ${{ steps.plan.outputs.jobs }}
@@ -430,7 +432,7 @@ jobs:
         github.event_name == 'push' ||
         github.event_name == 'schedule' ||
         (github.event_name == 'workflow_dispatch' && inputs.job == 'e2e')) }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 20
     env:
       OG_ARCHES: x86_64
@@ -470,7 +472,7 @@ jobs:
     needs: [e2e-scope, e2e-plan]
     if: ${{ !cancelled() && needs.e2e-plan.result == 'success' }}
     name: ${{ matrix.job == 'base' && 'e2e base' || format('e2e shard {0}', matrix.job) }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     # The base leg waits up to 75 minutes for a fixture a pull request bumps
     # (scripts/ci/e2e-run.sh).
     timeout-minutes: 240
@@ -1185,7 +1187,7 @@ jobs:
     needs: [e2e-scope, e2e-plan, e2e-base]
     if: ${{ !cancelled() && needs.e2e-plan.result == 'success' && needs.e2e-base.result == 'success' }}
     name: ${{ matrix.job == 'base' && 'e2e base' || format('e2e shard {0}', matrix.job) }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     # A traced run is one serial leg of every case: 230 minutes on 2026-11-02
     # before the scans.
     timeout-minutes: ${{ needs.e2e-plan.outputs.trace == 'true' && 355 || 240 }}
@@ -1214,7 +1216,7 @@ jobs:
   e2e:
     needs: [e2e-scope, e2e-plan, og, e2e-base, e2e-shards]
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -1331,7 +1333,7 @@ jobs:
       ((github.event_name == 'push' && needs.e2e-scope.outputs.run == 'true') ||
        github.event_name == 'pull_request' ||
        (github.event_name == 'workflow_dispatch' && inputs.job == 'settle-doubts'))
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1384,7 +1386,7 @@ jobs:
   # shows the first leg can fail, and PRS_PREPARE (og prs format) must fit.
   prs-memory:
     if: github.event_name == 'workflow_dispatch' && inputs.job == 'prs-memory'
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 90
     strategy:
       fail-fast: false

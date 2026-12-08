@@ -19,6 +19,9 @@ on:
 permissions:
   contents: read
 
+# Every job here stays on GitHub-hosted runners, never OG_LINUX_RUNNER: the
+# release binaries are built and attested on GitHub's throwaway machines, so
+# the build provenance names a runner nobody else controls.
 jobs:
   resolve:
     runs-on: ubuntu-latest

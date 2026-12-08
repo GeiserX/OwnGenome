@@ -10,6 +10,9 @@ runs:
   using: composite
   steps:
     - name: Free disk space
+      # Only on GitHub's throwaway runners. On our own runners these paths
+      # and images belong to the host, so nothing is deleted there.
+      if: runner.environment == 'github-hosted'
       shell: bash
       run: |
         echo "Free space before:"
