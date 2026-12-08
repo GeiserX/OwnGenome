@@ -162,20 +162,12 @@ pub fn x_sex(row: &Row) -> Option<Sex> {
             _ => return None,
         }
     }
-    if n <= 10.0 {
-        return None;
-    }
-    if hom == 0.0 {
-        return (het > 0.0).then_some(Sex::Female);
-    }
-    let ratio = het / hom;
-    if ratio < 0.05 {
-        Some(Sex::Male)
-    } else if ratio > 0.4 {
-        Some(Sex::Female)
-    } else {
-        None
-    }
+    // The thresholds live in one place, og qc infer-sex's, which applies the
+    // same rule to a VCF's own calls.
+    og_qc::sex_infer::x_rule(n, het, hom).map(|s| match s {
+        og_qc::sex_loss::Sex::Male => Sex::Male,
+        og_qc::sex_loss::Sex::Female => Sex::Female,
+    })
 }
 
 /// The inputs of the verdict.

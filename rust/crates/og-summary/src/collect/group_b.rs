@@ -92,9 +92,12 @@ pub fn collect(input: &Input) -> Result<Summary, String> {
     let qc_declared = super::qc_table_declared(input, &folder);
     let declared_sex = super::declared(input, &folder, qc_declared.as_deref());
     let now = super::now();
+    let sex_inference = super::sex_inference(input, &folder);
+    let declared_sex = super::shown_declared(declared_sex, sex_inference.as_deref());
     Ok(Summary {
         sample: input.sample.clone(),
         generated_utc: super::time::utc_minute(now).unwrap_or_default(),
+        sex_inference,
         run: folder.run,
         manifest: folder.manifest,
         secondary_findings: folder.secondary_findings,
