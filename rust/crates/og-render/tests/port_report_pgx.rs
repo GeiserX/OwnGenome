@@ -92,7 +92,14 @@ fn schema_errors(json: &str) -> Vec<String> {
 
 // --- HLA ------------------------------------------------------------------------------
 
-const COLUMNS: [&str; 5] = ["allele", "kind", "association", "pmids", "citation"];
+const COLUMNS: [&str; 6] = [
+    "allele",
+    "kind",
+    "association",
+    "pmids",
+    "citation",
+    "context",
+];
 const REQUIRED: [&str; 14] = [
     "A*31:01",
     "B*15:02",
@@ -171,6 +178,12 @@ fn table_errors(text: &str) -> Vec<String> {
         if cite.trim().is_empty() {
             errs.push(format!("line {n}: no citation"));
         }
+        // The context is optional; when given it names its own source.
+        let context = c[5];
+        let sourced = context.is_empty() || (context.ends_with(").") && context.contains(" ("));
+        if !sourced {
+            errs.push(format!("line {n}: context {context:?} names no source"));
+        }
         if seen.iter().any(|x| x == allele) {
             errs.push(format!("line {n}: duplicate {allele}"));
         }
@@ -238,11 +251,15 @@ fn the_hla_allele_table_passes_its_schema_and_each_planted_problem_is_caught() {
         ),
         (
             "a duplicate allele",
-            format!("{good}B*27\tdisease\tx\t1\ty\n"),
+            format!("{good}B*27\tdisease\tx\t1\ty\t\n"),
         ),
         (
             "a missing required allele",
             good.replace("C*06:02\t", "C*07:02\t"),
+        ),
+        (
+            "a context with no source",
+            good.replace(" (Kadotani 1998, Genome Res).", "."),
         ),
         (
             "a three-field allele",
@@ -513,6 +530,41 @@ fn both_reports_show_the_hla_rows_the_derived_lines_and_the_note() {
     let none = collect("S", &work.join("none"));
     let (txt, page) = reports(&none);
     assert!(!txt.contains("Coeliac DQ") && !page.contains("Coeliac DQ"));
+    let _ = fs::remove_dir_all(work);
+}
+
+/// DQB1*06:02 is common and narcolepsy rare: a present line says so, with
+/// its source; an absent line does not.
+#[test]
+fn a_present_dqb1_0602_says_how_common_it_is() {
+    let work = scratch("hla-dqb1-0602");
+    let line = "DQB1*06:02 present: narcolepsy with cataplexy (Mignot 2001, Am J Hum Genet). \
+                Common: about 12-38% of people carry it, depending on ancestry, and narcolepsy \
+                with cataplexy affects about 0.02-0.18% of people, so most carriers never develop \
+                it (Kadotani 1998, Genome Res).";
+    let present = hla_summary(
+        &work,
+        "present",
+        &[("HLA-DQB1", "DQB1*06:02:01", 40, Some(("DQB1*02:01:01", 40)))],
+    );
+    assert_eq!(schema_errors(&present), Vec::<String>::new());
+    let (txt, page) = reports(&present);
+    assert!(txt.contains(line), "text: {txt}");
+    assert!(
+        page.contains(&og_render::escape::e(line).into_owned()),
+        "HTML"
+    );
+    let absent = hla_summary(
+        &work,
+        "absent",
+        &[("HLA-DQB1", "DQB1*05:01:01", 40, Some(("DQB1*02:01:01", 40)))],
+    );
+    let (txt, _) = reports(&absent);
+    assert!(
+        txt.contains("DQB1*06:02 absent: narcolepsy with cataplexy (Mignot 2001, Am J Hum Genet)")
+            && !txt.contains("12-38%"),
+        "absent: no frequency line: {txt}"
+    );
     let _ = fs::remove_dir_all(work);
 }
 

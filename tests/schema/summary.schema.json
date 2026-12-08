@@ -1382,6 +1382,9 @@
                "citation": {
                 "type": "string"
                },
+               "context": {
+                "type": "string"
+               },
                "state": {
                 "type": "string",
                 "enum": [
