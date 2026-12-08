@@ -187,3 +187,42 @@ fn live_mito_table_has_no_flags_column_when_nothing_is_flagged() {
     assert!(!mito.contains(r#""Flags""#), "{mito}");
     assert!(mito.contains(r#"["m.11778G>A", "42.0%"]"#), "{mito}");
 }
+
+/// From the first-cousin band (F 1/16) up, the live ROH card says what that
+/// much homozygosity means, without a badge and without a diagnosis.
+#[test]
+fn live_roh_card_names_recessive_risk_from_the_first_cousin_band() {
+    let roh = |f: &str, band: &str| {
+        card_json(
+            &format!(
+                r#""roh": {{"state": "ok", "source": "vcf/TEST_roh.txt", "data": {{
+            "segments": 40, "total_mb": 190.0, "largest_mb": 30.0,
+            "autosomal_over_5mb": [], "masked_mb": 0.0, "sex_chromosome_segments": 0,
+            "long_mb": 170.0, "f_roh": {f}, "relationship": "{band}", "upd_flag": null
+        }}}}"#
+            ),
+            "roh",
+        )
+    };
+    let line =
+        "This much homozygosity raises the chance of recessive conditions. It is not a diagnosis.";
+    for (f, band) in [
+        ("0.0625", "first cousins (F 1/16)"),
+        (
+            "0.125",
+            "half siblings, uncle and niece, double first cousins (F 1/8)",
+        ),
+        ("0.25", "parent and child, full siblings (F 1/4)"),
+    ] {
+        let card = roh(f, band);
+        assert!(card.contains(line), "{band}: {card}");
+        assert!(card.contains("\"attention\": false"), "{band}: {card}");
+    }
+    for (f, band) in [
+        ("0.031", "first cousins once removed (F 1/32)"),
+        ("0.001", "no sign of related parents"),
+    ] {
+        let card = roh(f, band);
+        assert!(!card.contains(line), "{band}: {card}");
+    }
+}

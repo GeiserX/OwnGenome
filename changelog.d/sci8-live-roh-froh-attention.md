@@ -1,0 +1,1 @@
+- Live results: the runs-of-homozygosity card now adds one neutral line when the relationship band is first cousins (F 1/16) or closer: this much homozygosity raises the chance of recessive conditions, and it is not a diagnosis. The card's attention badge is unchanged.

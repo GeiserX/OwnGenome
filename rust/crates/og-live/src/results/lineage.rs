@@ -175,9 +175,26 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             out.fact("Largest", format!("{} Mb", text(val(d, "largest_mb"))));
             out.facts(d, &[("F_ROH", "f_roh"), ("Nearest band", "relationship")]);
             out.lines = roh::lines(&sec)?;
+            if close_relationship_band(&text(val(d, "relationship"))) {
+                out.lines.push(ROH_RECESSIVE_LINE.to_owned());
+            }
             out.attention = truthy(val(d, "upd_flag"));
         }
         _ => unreachable!(),
     }
     Ok(out)
+}
+
+/// What a band of first cousins or closer means for the person, without a
+/// diagnosis (Rehder et al. 2013, doi:10.1038/gim.2012.169).
+const ROH_RECESSIVE_LINE: &str =
+    "This much homozygosity raises the chance of recessive conditions. It is not a diagnosis.";
+
+/// A relationship band of first cousins (F 1/16) or closer, read from the
+/// band's "(F 1/N)".
+fn close_relationship_band(band: &str) -> bool {
+    band.rsplit_once("(F 1/")
+        .and_then(|(_, n)| n.strip_suffix(')'))
+        .and_then(|n| n.parse::<u32>().ok())
+        .is_some_and(|n| n <= 16)
 }
