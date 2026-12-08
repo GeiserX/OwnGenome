@@ -813,7 +813,11 @@ fn guidance_is_looked_up_with_the_recommendation_diplotype() {
     let data = with(
         genes(vec![(
             "DPYD",
-            two_lists(source, None, lookup, "Intermediate Metabolizer", 1.0),
+            with(
+                two_lists(source, None, lookup, "Intermediate Metabolizer", 1.0),
+                "phased",
+                Value::Bool(true),
+            ),
         )]),
         "drugs",
         cpic_drugs(
@@ -870,6 +874,75 @@ fn guidance_is_looked_up_with_the_recommendation_diplotype() {
         "CYP2D6 *1/*1x3 gets the guidance PharmCAT matched to *1/*1x≥3: {}",
         r.rec
     );
+}
+
+/// An unphased DPYD: PharmCAT presumes the two deciding variants are on
+/// different gene copies to look the phenotype and guidance up. The
+/// guidance it matched stays, and the phenotype and the text say what was
+/// presumed. A phased call, and a CYP2D6 `x3` spelling, say nothing.
+#[test]
+fn an_unphased_dpyd_lookup_says_the_copies_were_presumed() {
+    let work = Scratch::new("recdip-unphased");
+    let source = "c.1905+1G>A (*2A)/c.1679T>G (*13)";
+    let lookup = "c.1679T>G (*13)/c.1905+1G>A (*2A)";
+    let text = "Avoid use of 5-fluorouracil or 5-fluorouracil prodrug-based regimens.";
+    let report = |phased: bool| {
+        with(
+            genes(vec![(
+                "DPYD",
+                with(
+                    two_lists(source, None, lookup, "Poor Metabolizer", 0.0),
+                    "phased",
+                    Value::Bool(phased),
+                ),
+            )]),
+            "drugs",
+            cpic_drugs(
+                "fluorouracil",
+                vec![labelled("DPYD", lookup, "Poor Metabolizer", text)],
+            ),
+        )
+    };
+    let r = plain(&work, "UNPHASED", &report(false));
+    let b = block(&r.rec, "DPYD");
+    assert!(
+        r.rc == 0
+            && b.contains(&format!("- fluorouracil [CPIC, Strong]: {text}"))
+            && b.contains(
+                "Not phased: PharmCAT presumed these DPYD variants are on different gene copies"
+            ),
+        "the guidance stays, with what was presumed: {b}"
+    );
+    assert_eq!(
+        r.rows,
+        [strs(&[
+            "DPYD",
+            source,
+            "Poor Metabolizer [unphased: the variants were presumed to be on different gene copies]",
+            "non-normal"
+        ])]
+    );
+    let r = plain(&work, "PHASED", &report(true));
+    assert!(!r.rec.contains("Not phased"), "{}", r.rec);
+    assert_eq!(r.rows[0][2], "Poor Metabolizer");
+    // A CYP2D6 x3 spelling is not a phase presumption.
+    let data = genes(vec![(
+        "CYP2D6",
+        with(
+            two_lists(
+                "*1/*1x3",
+                Some("Ultrarapid Metabolizer"),
+                "*1/*1x≥3",
+                "Ultrarapid Metabolizer",
+                3.0,
+            ),
+            "phased",
+            Value::Bool(false),
+        ),
+    )]);
+    let r = plain(&work, "UNPHASEDD6", &data);
+    assert!(!r.rec.contains("Not phased"), "{}", r.rec);
+    assert_eq!(r.rows[0][2], "Ultrarapid Metabolizer");
 }
 
 // --- 4. PharmCAT no result, a pypgx call -------------------------------------------

@@ -1013,6 +1013,19 @@ fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             );
             continue;
         }
+        // An unphased DPYD or RYR1 call: step 27 marks the phenotype PharmCAT
+        // gave by presuming the variants lie on different gene copies. The
+        // fact keeps the phenotype without the mark, at medium confidence,
+        // and its limitations say what was presumed.
+        let presumed_mark = format!(" [{}]", og_pgx::report::PRESUMED);
+        if let Some(base) = phenotype.strip_suffix(presumed_mark.as_str()) {
+            phenotype = base.to_owned();
+            (conf, basis) = (
+                "medium",
+                "not phased: PharmCAT presumed the variants are on different gene copies"
+                    .to_owned(),
+            );
+        }
         // A non-normal call keeps step 27's mark of the positions PharmCAT
         // never read on its phenotype. The fact keeps the phenotype without
         // it, at medium confidence, and the gene is partial.
@@ -1099,6 +1112,12 @@ fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                 && same_diplotype(&c.labels[0], held)
         }) && let Some(entries) = guidance.get(gene)
         {
+            if call.presumed {
+                let note = format!(
+                    "{gene} is not phased: PharmCAT presumed the variants are on different gene copies to look up this phenotype and guidance. If they are on one copy, both can differ."
+                );
+                guidance_limits.push(s(&note));
+            }
             let matching = og_pgx::guidance::matching(call, entries);
             for g in &matching.common {
                 let src = match g.source {

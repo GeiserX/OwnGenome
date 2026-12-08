@@ -2110,6 +2110,28 @@ fn a_non_normal_pgx_call_with_unread_positions_keeps_its_phenotype_at_medium_con
 }
 
 #[test]
+fn a_pgx_phenotype_presumed_from_unphased_variants_keeps_the_caveat() {
+    // Step 27 marks the phenotype PharmCAT gave an unphased lowest-function
+    // call by presuming its variants lie on different gene copies. The fact
+    // keeps the phenotype without the mark, at medium confidence, and its
+    // basis says what was presumed.
+    let nat2 = r#"{"gene":"NAT2","diplotype":"*1/*1","phenotype":"Rapid Metabolizer [unphased: the variants were presumed to be on different gene copies]","status":"non-normal"},"#;
+    let (b, _) = run(
+        "pgx-presumed-phase",
+        &full_sections().replacen("\"genes\":[", &format!("\"genes\":[{nat2}"), 1),
+    );
+    let found = fact(&b, "pgx", "NAT2");
+    assert_eq!(found.len(), 1, "{:?}", facts(&b));
+    let f = found[0];
+    assert_eq!(st(f, &["value", "phenotype"]), "Rapid Metabolizer", "{f:?}");
+    assert_eq!(st(f, &["confidence", "level"]), "medium", "{f:?}");
+    assert!(
+        st(f, &["confidence", "basis"]).contains("not phased"),
+        "{f:?}"
+    );
+}
+
+#[test]
 fn guidance_belongs_to_the_call_the_fact_holds() {
     // PharmCAT's report holds an outside CYP2D6 call (*1/*3) that step 27
     // did not confirm; the fact holds pypgx's probable *4/*5, so none of

@@ -80,7 +80,18 @@ pub struct GeneCall {
     /// `sourceDiplotypes` (a DPYD or RYR1 lowest-function call, a CYP2D6
     /// `x3` written `x≥3`); empty otherwise. See [`GeneCall::lookup_labels`].
     pub lookup: Vec<String>,
+    /// PharmCAT looked an unphased DPYD or RYR1 call up by presuming its
+    /// variants lie on different gene copies (see [`PRESUMED`]).
+    pub presumed: bool,
 }
+
+/// The mark of a phenotype PharmCAT gave an unphased DPYD or RYR1 call
+/// by presuming its deciding variants lie on different gene copies.
+pub const PRESUMED: &str = "unphased: the variants were presumed to be on different gene copies";
+
+/// The genes PharmCAT calls by lowest function, presuming for an unphased
+/// call that the deciding variants lie on different gene copies.
+const LOWEST_FUNCTION: [&str; 2] = ["DPYD", "RYR1"];
 
 /// How many unread positions the phenotype's mark names before `and N more`.
 const UNREAD_SHOWN: usize = 3;
@@ -100,6 +111,7 @@ impl GeneCall {
             scores: Vec::new(),
             unread: Vec::new(),
             lookup: Vec::new(),
+            presumed: false,
         }
     }
 
@@ -130,6 +142,9 @@ impl GeneCall {
                 names.push_str(&format!(" and {} more", self.unread.len() - UNREAD_SHOWN));
             }
             s.push_str(&format!(" [incomplete: positions not read: {names}]"));
+        }
+        if self.presumed {
+            s.push_str(&format!(" [{PRESUMED}]"));
         }
         s
     }
@@ -551,6 +566,12 @@ fn build_gene_call(
         );
     }
     let outside = matches!(field(g, "callSource"), Some(Value::Str(s)) if s == "OUTSIDE");
+    // An unphased lowest-function call that PharmCAT looked up under other
+    // labels: the lookup presumes the variants are on different copies.
+    let presumed = LOWEST_FUNCTION.contains(&name.as_str())
+        && !lookup.is_empty()
+        && lookup != parsed.iter().map(|p| p.0.clone()).collect::<Vec<_>>()
+        && !matches!(field(g, "phased"), Some(Value::Bool(true)));
     // An outside call reads no position; PharmCAT marks none of its
     // positions missing either.
     let unread = if called && !outside {
@@ -573,6 +594,7 @@ fn build_gene_call(
             .map(|d| field(d, "activityScore").and_then(score))
             .collect(),
         lookup,
+        presumed,
     })
 }
 

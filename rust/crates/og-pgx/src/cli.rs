@@ -662,6 +662,12 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
                 c.lookup_labels().join(" or ")
             ));
         }
+        if c.presumed {
+            lines.push(format!(
+                "    Not phased: PharmCAT presumed these {} variants are on different gene copies. If they are on one copy, the other copy is normal, and the phenotype and the guidance below can differ. Phasing the reads or testing the parents settles it.",
+                c.gene
+            ));
+        }
         lines.extend(drug_lines(c, &guidance, &related));
         lines.push(
             "    Action: Consult CPIC guidelines at https://cpicpgx.org/guidelines/".to_owned(),
