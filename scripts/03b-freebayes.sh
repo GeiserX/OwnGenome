@@ -27,7 +27,8 @@
 # starts.
 #
 # Rerun: a finished VCF called with the same INTERVALS, SCATTER, sex (male,
-# or not), BAM (the same file content), reference and image is kept (run-all.sh runs this step
+# or not), BAM (the same file content), reference (the same FASTA and .fai
+# content) and image is kept (run-all.sh runs this step
 # on every invocation with EXTRA_CALLERS=freebayes); delete it to call again.
 set -euo pipefail
 
@@ -68,17 +69,20 @@ mkdir -p "$OUTPUT_DIR"
 # male sample, the BAM's path, the reference and the image on its first line, then the BAM's input_stamp
 # (size, modification time and the sha256 of its first and last MiB), so a
 # realigned or replaced BAM is called again even under the same name, size
-# and time. A subset VCF never stands in for a whole-genome request, and
+# and time, then the same stamp of the reference FASTA and its .fai, so a
+# reference replaced at the same path is called again too. A subset VCF never stands in for a whole-genome request, and
 # SCATTER=false after a scattered run calls again in one process. A female
 # sample and one of no sex are called the same way, so they share a record.
 OUT="${OUTPUT_DIR}/${SAMPLE}.vcf.gz"
 RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
 RUN_DESC="INTERVALS=${INTERVALS} scatter=${SCATTER:-true}$([ "$SEX" != male ] || echo ' sex=male') bam=${BAM} reference=${REF_FASTA} image=${FREEBAYES_IMAGE}"
 BAM_STAMP=$(input_stamp "$BAM")
+REF_STAMP=$(input_stamp "$REF_FASTA" "${REF_FASTA}.fai")
 RUN_KEY="${RUN_DESC}
-${BAM_STAMP}"
+${BAM_STAMP}
+${REF_STAMP}"
 if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
-  echo "Output already exists: ${OUT} (${RUN_DESC}, the same BAM)"
+  echo "Output already exists: ${OUT} (${RUN_DESC}, the same BAM and reference)"
   echo "Skipping. Delete the file to re-run."
   exit 0
 fi

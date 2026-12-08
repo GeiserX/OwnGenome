@@ -59,18 +59,20 @@ done
 # right after the configure script, holds sex=male for a male sample, the
 # BAM's path, the reference and the image on its first line, then the BAM's
 # input_stamp (size, modification time and the sha256 of its first and last
-# MiB). With it a finished run is not repeated (the configure script refuses
+# MiB), then the same stamp of the reference FASTA and its .fai. With it a finished run is not repeated (the configure script refuses
 # a runDir that already holds a workflow, so a second run used to fail) and
 # an interrupted one is resumed.
-# Without it, or with another BAM (realigned or replaced, even under the same
-# name), the old run is removed and the BAM is called again; so is a run of
+# Without it, or with another BAM or reference (realigned or replaced, even
+# under the same name), the old run is removed and the BAM is called again; so is a run of
 # the other ploidy. A female sample and one of no sex are called the same
 # way, so they share a record.
 RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
 RUN_DESC="$([ "$SEX" != male ] || echo 'sex=male ')bam=${BAM} reference=${REF_FASTA} image=${STRELKA_IMAGE}"
 BAM_STAMP=$(input_stamp "$BAM")
+REF_STAMP=$(input_stamp "$REF_FASTA" "${REF_FASTA}.fai")
 RUN_KEY="${RUN_DESC}
-${BAM_STAMP}"
+${BAM_STAMP}
+${REF_STAMP}"
 SAME_RUN=false
 if [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then SAME_RUN=true; fi
 if [ "$SAME_RUN" = true ] && [ -f "${OUTPUT_DIR}/results/variants/variants.vcf.gz" ] && [ -f "${OUTPUT_DIR}/results/variants/variants.vcf.gz.tbi" ]; then
