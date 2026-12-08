@@ -206,7 +206,12 @@ fn polyc_text(x: &Value) -> Result<String, Malformed> {
 
 /// Whether a poly-C tract call is a base change rather than a length change.
 pub fn polyc_substitution(x: &Value) -> Result<bool, Malformed> {
-    Ok(get(x, "substitution", "sections.mito.data.polyc_heteroplasmic[]")?.is_some_and(truthy))
+    Ok(get(
+        x,
+        "substitution",
+        "sections.mito.data.polyc_heteroplasmic[]",
+    )?
+    .is_some_and(truthy))
 }
 
 fn has_substitution(pc: &[Value]) -> Result<bool, Malformed> {

@@ -1712,9 +1712,7 @@ fn a_substitution_in_a_poly_c_tract_is_not_called_a_length_variant() {
     put_mito_calls(&d);
     let summary = d.collect();
     let polyc = array(data(&summary, "mito"), "polyc_heteroplasmic");
-    let substitution = |site: &Value| {
-        matches!(site, Value::Object(o) if matches!(o.get("substitution"), Some(Value::Bool(true))))
-    };
+    let substitution = |site: &Value| matches!(site, Value::Object(o) if matches!(o.get("substitution"), Some(Value::Bool(true))));
     assert_eq!(
         polyc
             .iter()
