@@ -919,9 +919,15 @@ mod tests {
         }
         // STRchive names AGGGC by another rotation, CAGGG.
         let mut catalog = Spec::rfc1();
-        catalog.known = [("CAGGG".to_owned(), Class::Pathogenic)].into_iter().collect();
+        catalog.known = [("CAGGG".to_owned(), Class::Pathogenic)]
+            .into_iter()
+            .collect();
         let v = verdict(&c(&[("CAGGG", 5)]), 12, &catalog);
-        assert!(v[5].contains("CAGGG is a rare disease-associated motif"), "{}", v[5]);
+        assert!(
+            v[5].contains("CAGGG is a rare disease-associated motif"),
+            "{}",
+            v[5]
+        );
         assert_eq!(verdict(&c(&[("AATGG", 5)]), 12, &s)[1], "unknown");
         assert_eq!(verdict(&c(&[("AAGGG", 2)]), 12, &s)[4], "not_resolved");
         assert_eq!(verdict(&c(&[]), 12, &s)[3], ".");
