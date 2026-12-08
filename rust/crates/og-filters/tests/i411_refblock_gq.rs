@@ -370,3 +370,42 @@ fn a_single_site_refcall_without_min_dp_takes_its_dp() {
         );
     }
 }
+
+#[test]
+fn an_explicit_low_depth_refcall_inside_a_deep_block_keeps_its_own_dp() {
+    // A block over 94781855-94781865 with MIN_DP 30, and an explicit
+    // DeepVariant RefCall at rs4244285 inside its span with DP 6 (or 25).
+    // The RefCall's record in the stream is its own, not a base of the
+    // block: it is judged by its own DP, so DP 6 never reaches PharmCAT as
+    // a confident 0/0.
+    for (dp, kept) in [(6, false), (25, true)] {
+        let refcall = format!("{RS4244285}\t.\tG\tA,<*>\t0\tRefCall\t.\tGT:GQ:DP\t0/0:30:{dp}\n");
+        let records = format!(
+            "chr10\t94781855\t.\tG\t<*>\t0\t.\tEND=94781865\tGT:GQ:MIN_DP\t0/0:50:30\n{refcall}"
+        );
+        let stream = format!("{RS4244285}\t.\tG\t.\t0\tRefCall\t.\tGT:GQ:DP\t0/0:30:{dp}\n");
+        let r = fill(&records, &stream, MIN_GQ);
+        assert_eq!(at_rs4244285(&r.out).is_some(), kept, "RefCall DP {dp}");
+    }
+}
+
+#[test]
+fn only_a_reference_block_lends_its_depth_and_an_overlap_is_held() {
+    // A deletion call (GT 0/1) over rs4244285 with MIN_DP 30 is no reference
+    // block: a 0/0 record there with the same GQ and MIN_DP but DP 6 does
+    // not take the deletion's depth.
+    let records = "chr10\t94781858\t.\tCGTTT\tC\t50\tPASS\t.\tGT:GQ:MIN_DP:DP\t0/1:50:30:6\n";
+    let stream = format!("{RS4244285}\t.\tG\t.\t0\t.\t.\tGT:GQ:MIN_DP:DP\t0/0:50:.:6\n");
+    let r = fill(records, &stream, MIN_GQ);
+    assert_eq!(at_rs4244285(&r.out), None, "a variant call lends no depth");
+    // Two reference blocks over rs4244285: which one the base came from is
+    // not known, so it is held even when the one it matches is deep.
+    let expanded = format!("{RS4244285}\t.\tG\t.\t0\t.\t.\tGT:GQ:MIN_DP\t0/0:50:30\n");
+    let one = "chr10\t94781855\t.\tG\t<*>\t0\t.\tEND=94781865\tGT:GQ:MIN_DP\t0/0:50:30\n";
+    let r = fill(one, &expanded, MIN_GQ);
+    assert!(at_rs4244285(&r.out).is_some(), "one deep block: kept");
+    let two =
+        format!("{one}chr10\t94781857\t.\tT\t<*>\t0\t.\tEND=94781861\tGT:GQ:MIN_DP\t0/0:50:4\n");
+    let r = fill(&two, &expanded, MIN_GQ);
+    assert_eq!(at_rs4244285(&r.out), None, "two blocks over the base: held");
+}
