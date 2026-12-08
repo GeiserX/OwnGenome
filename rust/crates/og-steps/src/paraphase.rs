@@ -637,6 +637,30 @@ fn repeat_row(r: &Region, gene: &str) -> Result<GeneRow, Error> {
     Ok(GeneRow::new(gene, r.cn("total_cn")?, detail))
 }
 
+/// What a fusion type means where the two kinds point to different
+/// conditions. At CYP11B1/CYP11B2 unequal crossing over leaves a
+/// CYP11B1/CYP11B2 chimera on the duplicated allele, the structure of
+/// dominant glucocorticoid-remediable aldosteronism (Lifton 1992,
+/// doi:10.1038/355262a0), and the reciprocal CYP11B2/CYP11B1 chimera on the
+/// deleted allele, a recessive 11-beta-hydroxylase deficiency allele (Hampf
+/// 2001, PMID 11549691). The type alone gives neither an affected nor a
+/// carrier status, so the words say "the structure of".
+fn fusion_meaning(region: &str, kind: &str) -> Option<&'static str> {
+    match (region, kind) {
+        ("CYP11B1", "duplication") => Some(
+            "a CYP11B1/CYP11B2 chimera on a duplicated allele, the structure of \
+             glucocorticoid-remediable aldosteronism (autosomal dominant), \
+             to confirm with aldosterone and renin tests and a clinical genetic test",
+        ),
+        ("CYP11B1", "deletion") => Some(
+            "a CYP11B2/CYP11B1 chimera on a deleted allele, the structure of an \
+             11-beta-hydroxylase deficiency (congenital adrenal hyperplasia, autosomal \
+             recessive) allele, to confirm with a clinical genetic test",
+        ),
+        _ => None,
+    }
+}
+
 fn fusion_row(r: &Region, gene: &str) -> Result<GeneRow, Error> {
     let field = "fusions_called";
     if !r.rsi_has(field)? {
@@ -651,7 +675,10 @@ fn fusion_row(r: &Region, gene: &str) -> Result<GeneRow, Error> {
             },
             v => text_of(v, r.name, field)?,
         };
-        parts.push(format!("{kind} ({hap})"));
+        match fusion_meaning(r.name, &kind) {
+            Some(meaning) => parts.push(format!("{kind} ({hap}): {meaning}")),
+            None => parts.push(format!("{kind} ({hap})")),
+        }
     }
     let mut detail = vec![WHOLE_FAMILY.to_owned()];
     detail.push(if parts.is_empty() {

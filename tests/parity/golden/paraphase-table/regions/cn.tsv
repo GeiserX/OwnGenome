@@ -1,6 +1,6 @@
 region	gene	copy_number	status	detail	total_cn	region_depth	genome_depth
 CFHclust	CFH,CFHR1,CFHR2,CFHR3,CFHR4	.	not assessed	not assessed: Paraphase wrote no fusions_called for this region	4	.	.
-CYP11B1	CYP11B1,CYP11B2	3	called	copies of the whole gene family (gene and paralogs together); dup (h1); fusion (h2); deletion (h3)	3	.	.
+CYP11B1	CYP11B1,CYP11B2	3	called	copies of the whole gene family (gene and paralogs together); dup (h1); fusion (h2); deletion (h3): a CYP11B2/CYP11B1 chimera on a deleted allele, the structure of an 11-beta-hydroxylase deficiency (congenital adrenal hyperplasia, autosomal recessive) allele, to confirm with a clinical genetic test	3	.	.
 f8	F8 intron 22	3	called	h1del (a); inversion (f8_int22invhap1)	3	.	.
 hba	HBA1	2	called	genotype -a/aa (3 alpha-globin genes); 4.2 kb deletion (-a4.2): HBA2 lost (hba_4p2delhap1)	3	90	31.5
 hba	HBA2	1	called	genotype -a/aa (3 alpha-globin genes); 4.2 kb deletion (-a4.2): HBA2 lost (hba_4p2delhap1)	3	90	31.5

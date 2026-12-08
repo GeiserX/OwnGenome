@@ -793,3 +793,6 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# Intentional paraphase-table expectation after the CYP11B1/CYP11B2 fusion meaning.
+paraphase-table	regions	cn.tsv	a CYP11B1 deletion fusion says it is the structure of a recessive 11-beta-hydroxylase deficiency allele, and a duplication the structure of dominant glucocorticoid-remediable aldosteronism
