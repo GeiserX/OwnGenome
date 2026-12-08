@@ -148,9 +148,10 @@ workflow SV {
     if (selected_tools().contains('survivor_merge')) {
         SURVIVOR_PREP(
             Channel.empty().mix(
-                ch_manta_vcf.map    { meta, vcf -> [meta, 'manta', vcf] },
-                ch_delly_vcf.map    { meta, vcf -> [meta, 'delly', vcf] },
-                ch_cnvpytor_vcf.map { meta, vcf -> [meta, 'cnvpytor', vcf] }
+                ch_manta_vcf.map    { meta, vcf -> [meta, 'manta', vcf, []] },
+                ch_delly_vcf.map    { meta, vcf -> [meta, 'delly', vcf, []] },
+                // The table beside the VCF: CNVpytor's VCF writes int(pN).
+                ch_cnvpytor_vcf.join(ch_cnvpytor_calls).map { meta, vcf, calls -> [meta, 'cnvpytor', vcf, calls] }
             )
         )
         // Each sample goes on once every selected caller has given its VCF

@@ -329,7 +329,7 @@ struct Taken {
     added: usize,
 }
 
-type CnvGaps = HashMap<(String, SvKind, i64, i64), f64>;
+pub(super) type CnvGaps = HashMap<(String, SvKind, i64, i64), f64>;
 
 /// CNVpytor 1.3.2 converts the fractional pN to an integer in its VCF.
 /// Read the original step-18 table rather than using that truncated field.
@@ -351,9 +351,15 @@ fn cnvpytor_gaps(vcf: &str) -> Result<Option<CnvGaps>, Error> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(read(e)),
     };
+    read_cnv_gaps(input).map(Some).map_err(read)
+}
+
+/// The fractional pN of each call of a step-18 table, by contig, type, POS
+/// (as CNVpytor's VCF writes it) and END.
+pub(super) fn read_cnv_gaps(input: impl BufRead) -> io::Result<CnvGaps> {
     let mut gaps = CnvGaps::new();
     for line in input.lines() {
-        let line = line.map_err(&read)?;
+        let line = line?;
         let fields: Vec<_> = line.split_whitespace().collect();
         let kind = match fields.first() {
             Some(&"deletion") => SvKind::Del,
@@ -383,7 +389,17 @@ fn cnvpytor_gaps(vcf: &str) -> Result<Option<CnvGaps>, Error> {
             .and_modify(|previous| *previous = previous.max(pn))
             .or_insert(pn);
     }
-    Ok(Some(gaps))
+    Ok(gaps)
+}
+
+/// The table's pN for a CNVpytor VCF record (at least 8 fields), when the
+/// table has a call of the same contig, type, POS and END.
+pub(super) fn native_pn(gaps: &CnvGaps, fields: &[&str]) -> Option<f64> {
+    let info = Info::parse(fields[7]);
+    let kind = sv_kind(fields, &info);
+    let (start, end) = span(fields, &info)?;
+    gaps.get(&(chrom_key(fields[0]).to_ascii_uppercase(), kind, start, end))
+        .copied()
 }
 
 /// Runs the step: the VCF to `out`, and the summary line it returns.

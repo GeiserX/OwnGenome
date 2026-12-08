@@ -78,7 +78,7 @@ SURVIVOR counts a caller as support for every record of its input. A record goes
 | sample filter `FT` other than `PASS` or `.` (Delly's per-sample `LowQual`) | no | the caller filtered it for this sample |
 | genotype with a called allele and no ALT (`0/0` phased or not, haploid `0`, `0/.`) | no | the caller tested the site and found the reference |
 | a CNVpytor call with e-value (`pytorP1`) 0.01 or more, `q0` (`pytorQ0`) 0.5 or more, or either value missing | no | CNVpytor's quality rule, the one step 5 applies when it adds CNVpytor's calls ([step 18](18-cnvpytor.md#filtering)) |
-| a CNVpytor call with half or more of its bases in reference gaps (`pytorPN` 0.5 or more), one that touches a masked reference band, or one without `pytorPN` | no | read depth there says little: step 5's region rule for CNVpytor's calls; the female chrY part of that rule needs the sample's sex, which this step does not read |
+| a CNVpytor call with half or more of its bases in reference gaps (pN 0.5 or more), one that touches a masked reference band, or one without a gap fraction | no | read depth there says little: step 5's region rule for CNVpytor's calls; the female chrY part of that rule needs the sample's sex, which this step does not read. The gap fraction is the pN of step 18's table (`<sample>_cnvs.txt`, column 10), not the VCF's `pytorPN`, which CNVpytor 1.3.2 writes as `int(pN)`; without the table, only a `pytorPN` declared `Type=Float` (the VCF this step makes from the table) is read |
 
 Delly genotypes every site it reports, so a PASS Delly record with `0/0` is common. Before this rule, such a record next to a Manta call read as two callers.
 

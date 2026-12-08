@@ -991,15 +991,27 @@ fn a_missing_table_is_a_message() {
 
 // og sv survivor-prep: which records vote in step 22's SURVIVOR merge.
 
-use super::survivor_prep::{self, NoVote};
+use super::add_callers::{CnvGaps, read_cnv_gaps};
+use super::survivor_prep::{self, GapFraction, NoVote};
 
-fn prep_text(input: &str, caller: &str) -> (String, survivor_prep::Counts) {
+fn prep_with(input: &str, caller: &str, gaps: Option<&CnvGaps>) -> (String, survivor_prep::Counts) {
     let mut out = Vec::new();
-    let c = survivor_prep::prep(input.as_bytes(), "in.vcf", caller, &mut out).unwrap();
+    let c = survivor_prep::prep(input.as_bytes(), "in.vcf", caller, gaps, &mut out).unwrap();
     (String::from_utf8(out).unwrap(), c)
 }
 
+fn prep_text(input: &str, caller: &str) -> (String, survivor_prep::Counts) {
+    prep_with(input, caller, None)
+}
+
 const SV_HEAD: &str = "##fileformat=VCFv4.2\n##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tHG002\n";
+
+/// A CNVpytor VCF header as step 22 writes it from the table: pytorPN is a
+/// fraction.
+const CNV_HEAD: &str = "##fileformat=VCFv4.2\n##INFO=<ID=pytorPN,Number=1,Type=Float,Description=\"Fraction of N bases\">\n##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tHG002\n";
+
+/// CNVpytor 1.3.2's own VCF header: pytorPN declared Integer.
+const CNV_HEAD_INT: &str = "##fileformat=VCFv4.2\n##INFO=<ID=pytorPN,Number=1,Type=Integer,Description=\"Fraction of N bases\">\n##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tHG002\n";
 
 fn sv_rec(id: &str, filter: &str, info: &str, format: &str, sample: &str) -> String {
     format!(
@@ -1050,7 +1062,7 @@ fn a_sample_filter_or_filter_gives_no_vote() {
     let line = sv_rec("X", "PASS", "", "GT:FT", "1/1:LowQual");
     let v: Vec<&str> = line.trim_end().split('\t').collect();
     assert_eq!(
-        survivor_prep::verdict(&v, false),
+        survivor_prep::verdict(&v, false, GapFraction::Unknown),
         Some(NoVote::SampleFilter)
     );
 }
@@ -1067,7 +1079,7 @@ fn cnvpytor_votes_by_its_quality_rule() {
         )
     };
     let input = [
-        SV_HEAD.to_owned(),
+        CNV_HEAD.to_owned(),
         cnv("GOOD", "1e-08", "0.01", "./."),
         cnv("NOISY", "0.5", "0", "./."),
         cnv("MAPQ0", "1e-08", "0.9", "./."),
@@ -1088,41 +1100,70 @@ fn cnvpytor_votes_by_its_quality_rule() {
     let (out, c) = prep_text(&input, "delly");
     assert_eq!(c.kept, 6, "{out}");
     assert_eq!(
-        survivor_prep::verdict(&["c", "1", ".", "N", "<DEL>", ".", "PASS", "."], true),
+        survivor_prep::verdict(
+            &["c", "1", ".", "N", "<DEL>", ".", "PASS", "."],
+            true,
+            GapFraction::Vcf
+        ),
         Some(NoVote::Quality)
     );
 }
 
 /// A CNVpytor call that passes the e-value and q0 rule still gives no vote
-/// over reference gaps (pytorPN 0.5 or more), on a masked band, or without
-/// pytorPN: step 05's region rule.
+/// over reference gaps (pN 0.5 or more), on a masked band, or without the
+/// gap fraction: step 05's region rule. The fraction is step 18's table's
+/// pN: CNVpytor 1.3.2 writes int(pN) into its VCF, so a call with 0.8 of
+/// its bases in gaps reads pytorPN=0 there.
 #[test]
 fn cnvpytor_votes_only_outside_gaps_and_masked_bands() {
     let good = "pytorP1=1e-08;pytorQ0=0.01";
-    let input = [
-        SV_HEAD.to_owned(),
-        sv_rec("CLEAN", "PASS", &format!("{good};pytorPN=0"), "GT", "./."),
-        sv_rec("GAPS", "PASS", &format!("{good};pytorPN=0.8"), "GT", "./."),
-        sv_rec("NO_PN", "PASS", good, "GT", "./."),
-        // chr20's masked band starts at 25.7 Mb.
+    let rec = |id: &str, pos: u64, end: u64, pn: &str| {
         format!(
-            "chr20\t26000000\tMASKED\tN\t<DEL>\t60\tPASS\tSVTYPE=DEL;END=26010000;{good};pytorPN=0\tGT\t./.\n"
-        ),
+            "chr20\t{pos}\t{id}\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END={end};SVLEN=-{};{good};pytorPN={pn}\tGT\t./.\n",
+            end - pos
+        )
+    };
+    // CNVpytor's own VCF: pytorPN declared Integer, the fraction truncated.
+    let production = [
+        CNV_HEAD_INT.to_owned(),
+        rec("CLEAN", 1000, 5000, "0"),
+        rec("GAPS", 11000, 15000, "0"),
+        rec("NO_ROW", 21000, 25000, "0"),
+        // chr20's masked band starts at 25.7 Mb.
+        rec("MASKED", 26_000_000, 26_010_000, "0"),
     ]
     .concat();
-    let (out, c) = prep_text(&input, "cnvpytor");
+    let table = "deletion\tchr20:1000-5000\t4001\t0.5\t1e-08\t0\t0\t0\t0.01\t0\t1000\n\
+                 deletion\tchr20:11000-15000\t4001\t0.5\t1e-08\t0\t0\t0\t0.01\t0.8\t1000\n\
+                 deletion\tchr20:26000000-26010000\t10001\t0.5\t1e-08\t0\t0\t0\t0.01\t0\t1000\n";
+    let gaps = read_cnv_gaps(table.as_bytes()).unwrap();
+    let (out, c) = prep_with(&production, "cnvpytor", Some(&gaps));
+    // Red first: before this, GAPS voted on its VCF value of 0.
     assert_eq!(ids(&out), ["CLEAN"]);
     assert_eq!((c.kept, c.quality, c.region), (1, 0, 3));
     assert!(
-        c.to_string()
-            .ends_with("3 on reference gaps or a masked band, or without gap data (pytorPN)"),
+        c.to_string().ends_with(
+            "3 on reference gaps or a masked band, or without gap data in CNVpytor's table"
+        ),
         "{c}"
     );
-    let gaps = sv_rec("GAPS", "PASS", &format!("{good};pytorPN=0.8"), "GT", "./.");
-    let f: Vec<&str> = gaps.trim_end().split('\t').collect();
-    assert_eq!(survivor_prep::verdict(&f, true), Some(NoVote::Region));
+    // Without the table, CNVpytor's integer pytorPN cannot tell: no call votes.
+    let (out, c) = prep_text(&production, "cnvpytor");
+    assert_eq!((ids(&out).len(), c.region), (0, 4), "{out}");
+    // A VCF step 22 made from the table declares pytorPN Float: its value is
+    // the table's fraction.
+    let from_table = [
+        CNV_HEAD.to_owned(),
+        rec("CLEAN", 1000, 5000, "0"),
+        rec("GAPS", 11000, 15000, "0.8"),
+        sv_rec("NO_PN", "PASS", good, "GT", "./."),
+    ]
+    .concat();
+    let (out, c) = prep_text(&from_table, "cnvpytor");
+    assert_eq!(ids(&out), ["CLEAN"]);
+    assert_eq!(c.region, 2);
     // Another caller's records keep their vote.
-    let (_, c) = prep_text(&input, "delly");
+    let (_, c) = prep_text(&production, "delly");
     assert_eq!(c.kept, 4);
 }
 
@@ -1145,6 +1186,65 @@ fn a_header_without_gt_or_samples_does_not_stop_it() {
     // One sample column, named after the caller.
     assert!(out.contains("\tFORMAT\tmanta\n"), "{out}");
     assert!(out.ends_with("\tCN\t3\n"), "{out}");
+}
+
+/// Both entry points pass step 18's table: the verb reads its pN.
+#[test]
+fn survivor_prep_cli_reads_the_cnvpytor_table() {
+    let d = scratch("svprep-table");
+    let rec = |id: &str, pos: u64, end: u64| {
+        format!(
+            "chr20\t{pos}\t{id}\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END={end};pytorP1=1e-08;pytorQ0=0;pytorPN=0\tGT\t./.\n"
+        )
+    };
+    let input = put(
+        &d,
+        "S_cnvs.vcf",
+        &[
+            CNV_HEAD_INT.to_owned(),
+            rec("CLEAN", 1000, 5000),
+            rec("GAPS", 11000, 15000),
+        ]
+        .concat(),
+    );
+    let table = put(
+        &d,
+        "S_cnvs.txt",
+        "deletion\tchr20:1000-5000\t4001\t0.5\t1e-08\t0\t0\t0\t0\t0.1\t1000\n\
+         deletion\tchr20:11000-15000\t4001\t0.5\t1e-08\t0\t0\t0\t0\t0.8\t1000\n",
+    );
+    let out = d.join("cnvpytor.vcf").to_string_lossy().into_owned();
+    let argv: Vec<String> = [
+        "--caller",
+        "cnvpytor",
+        "--cnvpytor-table",
+        &table,
+        &input,
+        &out,
+    ]
+    .iter()
+    .map(|s| (*s).to_owned())
+    .collect();
+    let (mut o, mut e) = (Vec::new(), Vec::new());
+    let code = survivor_prep::cli(&argv, &mut o, &mut e);
+    let err = String::from_utf8(e).unwrap();
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(ids(&std::fs::read_to_string(&out).unwrap()), ["CLEAN"]);
+    assert!(err.contains("1 on reference gaps"), "{err}");
+    // A table that cannot be read stops the run.
+    let argv: Vec<String> = [
+        "--caller",
+        "cnvpytor",
+        "--cnvpytor-table",
+        "/nonexistent/S_cnvs.txt",
+        &input,
+        &out,
+    ]
+    .iter()
+    .map(|s| (*s).to_owned())
+    .collect();
+    let (mut o, mut e) = (Vec::new(), Vec::new());
+    assert_eq!(survivor_prep::cli(&argv, &mut o, &mut e), 1);
 }
 
 #[test]

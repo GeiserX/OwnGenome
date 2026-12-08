@@ -21,11 +21,17 @@
 //!   [`MAX_Q0`]: the rule step 05's `og sv add-callers` applies to the same
 //!   calls. A missing or unreadable value is no evidence, so the call does
 //!   not vote;
-//! - for `--caller cnvpytor`, half or more of its bases are reference gaps
-//!   (`pytorPN`), it touches a masked reference band, or it has no
-//!   `pytorPN`: step 05's region rule ([`super::cnvpytor_exclusion`]), since
-//!   read depth there says little. The sample's sex is not known here, so
-//!   that rule's female chrY part does not apply.
+//! - for `--caller cnvpytor`, half or more of its bases are reference gaps,
+//!   it touches a masked reference band, or step 18's table
+//!   (`--cnvpytor-table`) has no call of the same contig, type, POS and
+//!   END: step 05's region rule ([`super::cnvpytor_exclusion`]), since read
+//!   depth there says little. The gap fraction is the table's pN (column
+//!   10), as step 05 reads it: CNVpytor 1.3.2 writes `int(pN)` into its
+//!   VCF's `pytorPN` (declared `Type=Integer`), so a call with 0.8 of its
+//!   bases in gaps reads 0 there. Without the table, `pytorPN` is read only
+//!   from a VCF whose header declares it `Type=Float` (the VCF step 22 makes
+//!   from the table), and no other CNVpytor call votes. The sample's sex is
+//!   not known here, so that rule's female chrY part does not apply.
 //!
 //! The kept records are written as plain text with one sample column named
 //! after the caller: SURVIVOR names its output columns after the input
@@ -39,16 +45,17 @@ use std::io::{self, BufRead, BufWriter, Write};
 
 use og_filters::args::{self, ArgError, Spec};
 
-use super::add_callers::{MAX_EVAL, MAX_Q0};
+use super::add_callers::{CnvGaps, MAX_EVAL, MAX_Q0, native_pn, read_cnv_gaps};
 use super::{Sex, cnvpytor_exclusion, first_gt, info_value};
 
-const USAGE: &str = "usage: og sv survivor-prep --caller NAME IN.vcf[.gz]|- OUT.vcf|-
+const USAGE: &str =
+    "usage: og sv survivor-prep --caller NAME [--cnvpytor-table CNVS.txt] IN.vcf[.gz]|- OUT.vcf|-
 ";
 
 const SPEC: Spec = Spec {
     prog: "og sv survivor-prep",
     usage: USAGE,
-    options: &["--caller"],
+    options: &["--caller", "--cnvpytor-table"],
     positionals: &["IN", "OUT"],
     required: &["--caller"],
 };
@@ -67,7 +74,7 @@ pub enum NoVote {
     /// A CNVpytor call that fails the quality rule.
     Quality,
     /// A CNVpytor call over reference gaps or a masked band, or without
-    /// the gap fraction to tell.
+    /// the table's gap fraction to tell.
     Region,
 }
 
@@ -103,9 +110,21 @@ fn info_number(info: &str, key: &str) -> f64 {
     pycompat::num::parse_float(info_value(info, key)).unwrap_or(f64::NAN)
 }
 
+/// Where a CNVpytor call's gap fraction comes from.
+#[derive(Debug, Clone, Copy)]
+pub enum GapFraction<'a> {
+    /// Step 18's table, by contig, type, POS and END.
+    Table(&'a CnvGaps),
+    /// The VCF's `pytorPN`, declared `Type=Float`: a fraction.
+    Vcf,
+    /// Neither: CNVpytor's own VCF writes `int(pN)`, which cannot tell.
+    Unknown,
+}
+
 /// Why the record `fields` (at least 8) gives no vote, or `None` when it
-/// does. `cnvpytor` applies CNVpytor's quality rule.
-pub fn verdict(fields: &[&str], cnvpytor: bool) -> Option<NoVote> {
+/// does. `cnvpytor` applies CNVpytor's quality rule, and its region rule
+/// with the gap fraction from `gaps`.
+pub fn verdict(fields: &[&str], cnvpytor: bool, gaps: GapFraction<'_>) -> Option<NoVote> {
     if !matches!(fields[6], "PASS" | ".") {
         return Some(NoVote::Filter);
     }
@@ -123,7 +142,12 @@ pub fn verdict(fields: &[&str], cnvpytor: bool) -> Option<NoVote> {
         if !ok {
             return Some(NoVote::Quality);
         }
-        let pn = info_number(info, "pytorPN");
+        // The table's pN, not the VCF's pytorPN, which CNVpytor truncates.
+        let pn = match gaps {
+            GapFraction::Table(g) => native_pn(g, fields),
+            GapFraction::Vcf => Some(info_number(info, "pytorPN")).filter(|v| !v.is_nan()),
+            GapFraction::Unknown => None,
+        };
         let start = fields[1].parse::<i128>().unwrap_or(0);
         let end = info_value(info, "END")
             .parse::<i128>()
@@ -135,9 +159,7 @@ pub fn verdict(fields: &[&str], cnvpytor: bool) -> Option<NoVote> {
                     .map(|l| start + l.abs())
             })
             .unwrap_or(start);
-        if pn.is_nan()
-            || cnvpytor_exclusion(fields[0], start, end, Some(pn), Sex::Unknown).is_some()
-        {
+        if pn.is_none() || cnvpytor_exclusion(fields[0], start, end, pn, Sex::Unknown).is_some() {
             return Some(NoVote::Region);
         }
     }
@@ -169,7 +191,7 @@ impl fmt::Display for Counts {
         if self.region > 0 {
             write!(
                 f,
-                ", {} on reference gaps or a masked band, or without gap data (pytorPN)",
+                ", {} on reference gaps or a masked band, or without gap data in CNVpytor's table",
                 self.region
             )?;
         }
@@ -201,6 +223,7 @@ pub fn prep(
     input: impl BufRead,
     path: &str,
     caller: &str,
+    gaps: Option<&CnvGaps>,
     out: &mut impl Write,
 ) -> Result<Counts, Error> {
     let w = |e| Error::Write("the output".to_owned(), e);
@@ -208,6 +231,7 @@ pub fn prep(
     let mut c = Counts::default();
     let mut sites = false;
     let mut has_gt = false;
+    let mut pn_float = false;
     for (i, line) in input.lines().enumerate() {
         let line = line.map_err(|e| Error::Read(path.to_owned(), e))?;
         let line = line.trim_end_matches('\r');
@@ -216,6 +240,9 @@ pub fn prep(
         }
         if line.starts_with("##") {
             has_gt |= line.starts_with("##FORMAT=<ID=GT,");
+            if line.starts_with("##INFO=<ID=pytorPN,") {
+                pn_float = line.contains(",Type=Float,");
+            }
             writeln!(out, "{line}").map_err(w)?;
             continue;
         }
@@ -233,7 +260,12 @@ pub fn prep(
             return Err(Error::Short(path.to_owned(), i + 1));
         }
         c.records += 1;
-        match verdict(&f, cnvpytor) {
+        let source = match gaps {
+            Some(g) => GapFraction::Table(g),
+            None if pn_float => GapFraction::Vcf,
+            None => GapFraction::Unknown,
+        };
+        match verdict(&f, cnvpytor, source) {
             Some(NoVote::Filter) => c.filter += 1,
             Some(NoVote::SampleFilter) => c.sample_filter += 1,
             Some(NoVote::Reference) => c.reference += 1,
@@ -255,17 +287,31 @@ pub fn prep(
 }
 
 /// Runs the verb on files: `out_path` `-` is stdout.
-fn run(input: &str, out_path: &str, caller: &str, stdout: &mut dyn Write) -> Result<Counts, Error> {
+fn run(
+    input: &str,
+    out_path: &str,
+    caller: &str,
+    table: Option<&str>,
+    stdout: &mut dyn Write,
+) -> Result<Counts, Error> {
+    let gaps = match table {
+        Some(t) => {
+            let read = |e| Error::Read(t.to_owned(), e);
+            Some(read_cnv_gaps(og_io::open(t).map_err(read)?).map_err(read)?)
+        }
+        None => None,
+    };
+    let gaps = gaps.as_ref();
     let reader = og_io::open(input).map_err(|e| Error::Read(input.to_owned(), e))?;
     if out_path == "-" {
         let mut w = BufWriter::new(stdout);
-        return prep(reader, input, caller, &mut w);
+        return prep(reader, input, caller, gaps, &mut w);
     }
     // Written beside the target and renamed, so a failed run leaves no
     // half file for SURVIVOR to read.
     let mut file =
         og_io::AtomicFile::create(out_path).map_err(|e| Error::Write(out_path.to_owned(), e))?;
-    let c = prep(reader, input, caller, &mut file)?;
+    let c = prep(reader, input, caller, gaps, &mut file)?;
     file.commit()
         .map_err(|e| Error::Write(out_path.to_owned(), e))?;
     Ok(c)
@@ -293,7 +339,7 @@ pub fn cli(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         );
         return 2;
     }
-    match run(&p.pos[0], &p.pos[1], caller, out) {
+    match run(&p.pos[0], &p.pos[1], caller, p.get("--cnvpytor-table"), out) {
         Ok(c) => {
             let _ = writeln!(err, "og sv survivor-prep {caller}: {c}");
             0

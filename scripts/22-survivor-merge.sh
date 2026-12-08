@@ -123,8 +123,13 @@ for c in "${CALLERS[@]}"; do
   # sample column named after the caller: SURVIVOR names its output columns
   # after the input samples, and three columns all named after the sample
   # would be one name three times. og prints what it left out.
+  # CNVpytor's VCF writes int(pN), so its gap fraction comes from the table.
+  TABLE=()
+  if [ "$name" = cnvpytor ] && [ -f "$CNV_TXT" ]; then
+    TABLE=(--cnvpytor-table "$(cpath "$CNV_TXT")")
+  fi
   run_in --cpus 1 --memory 1g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$BCFTOOLS_IMAGE" \
-    /pgp-bin/og sv survivor-prep --caller "$name" "$(cpath "$vcf")" "$(cpath "${IN_DIR}/${name}.vcf")"
+    /pgp-bin/og sv survivor-prep --caller "$name" ${TABLE[@]+"${TABLE[@]}"} "$(cpath "$vcf")" "$(cpath "${IN_DIR}/${name}.vcf")"
   n=$(grep -vc '^#' "${IN_DIR}/${name}.vcf" || true)
   echo "  [OK] ${name}: ${n} calls that vote (${vcf#"$S"/})"
   echo "$(cpath "${IN_DIR}/${name}.vcf")" >> "${IN_DIR}/sv_files.txt"

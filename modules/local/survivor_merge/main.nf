@@ -7,6 +7,8 @@
                     record whose FILTER or sample FT is not PASS, none whose
                     genotype is reference only (0/0, 0|0, 0, 0/.), and for
                     CNVpytor none that fails step 05's e-value and q0 rule
+                    or its region rule, on the gap fraction of step 18's
+                    table
     SURVIVOR_MERGE  `SURVIVOR merge LIST 1000 2 1 1 0 50`: both breakpoints
                     within 1,000 bp, same type and strands, >= 50 bp, kept
                     when 2+ callers support it; SUPP and SUPP_VEC say which.
@@ -26,7 +28,7 @@ process SURVIVOR_PREP {
     label 'process_single'
 
     input:
-    tuple val(meta), val(caller), path(vcf)
+    tuple val(meta), val(caller), path(vcf), path(table)  // table: step 18's CNVpytor table, or []
 
     output:
     tuple val(meta), val(caller), path("${caller}.vcf"), emit: vcf
@@ -39,9 +41,11 @@ process SURVIVOR_PREP {
     // SURVIVOR names its output columns after the input samples: three
     // columns all named after the sample would be one name three times.
     // og (bin/) reads the gzip input itself; scripts/22-survivor-merge.sh
-    // runs the same verb.
+    // runs the same verb. CNVpytor's VCF writes int(pN), so the gap
+    // fraction comes from its table.
+    def table_arg = table ? "--cnvpytor-table ${table}" : ''
     """
-    og sv survivor-prep --caller ${caller} ${vcf} ${caller}.vcf
+    og sv survivor-prep --caller ${caller} ${table_arg} ${vcf} ${caller}.vcf
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
