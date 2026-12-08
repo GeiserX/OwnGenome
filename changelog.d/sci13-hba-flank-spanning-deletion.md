@@ -1,0 +1,1 @@
+- The HBA count's reading for four alpha-globin genes now says that one deletion large enough to take in both control flanks (about 130 kb or more, as some 16p13.3 deletions) is not seen by this count, because it lowers the flanks as much as the genes. The step 35 and copy-number guides say the same.

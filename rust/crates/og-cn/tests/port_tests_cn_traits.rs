@@ -203,6 +203,23 @@ fn no_deletion_is_four_genes_called() {
     assert!(get(&r, "message").contains("no deletion seen"), "{r:?}");
 }
 
+/// One deletion over both genes and both flanks halves them alike: the
+/// flanks still agree and the count stays four, so the reading for four
+/// says such a deletion is not seen.
+#[test]
+fn a_deletion_over_both_flanks_reads_four_and_the_reading_says_it_is_not_seen() {
+    let r = run("flanks-too", &depths(15.0, 15.0, 15.0, 15.0));
+    assert_eq!(
+        (get(&r, "status"), get(&r, "alpha_globin_genes")),
+        ("called", "4"),
+        "{r:?}"
+    );
+    let m = get(&r, "message");
+    for want in ["both control flanks", "is not seen by this count"] {
+        assert!(m.contains(want), "{want}: {r:?}");
+    }
+}
+
 #[test]
 fn hba2_at_half_depth_is_three_genes_a_silent_carrier() {
     let r = run("three", &at(15.0, 30.0));

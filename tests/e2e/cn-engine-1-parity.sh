@@ -102,9 +102,18 @@ for V in full thin; do
     awk -v ol="$ol" -v oh="$oh" -v nl="$nl" -v nh="$nh" \
     'BEGIN {if (ol == "." || nl == ".") exit !(ol == nl && oh == nh); exit !(nl + 0 <= ol + 0 && nh + 0 >= oh + 0)}'
   check_golden "$V: normalized LPA matches the golden" "$NEW/lpa.golden.now.tsv" "$NEW/lpa.now.tsv"
-  for f in bloodtype.rhd evidence.rhd hba; do
+  for f in bloodtype.rhd evidence.rhd; do
     check_golden "$V: the $f table matches the golden" "$WANT/$f.tsv" "$NEW/$f.tsv"
   done
+  # Step 35's message for four genes says since the old tree that a deletion
+  # over both flanks is not seen (CHANGELOG): the old tree's message for four
+  # gets today's words, and every other row stays its own.
+  four=$(awk -F'\t' '$1 == "HBA" {n = split($18, r, "|"); for (i = 1; i <= n; i++) if (r[i] ~ /^4=/) print substr(r[i], 3)}' "${REPO}/bin/cn_loci.tsv")
+  check "$V: the catalog has a reading for four genes" test -n "$four"
+  awk -F'\t' -v OFS='\t' -v four="$four" \
+    '$1 == "message" && $2 == "four alpha-globin genes (aa/aa): no deletion seen" {$2 = four} {print}' \
+    "${WANT}/hba.tsv" > "${NEW}/hba.golden.now.tsv"
+  check_golden "$V: the hba table matches the golden" "$NEW/hba.golden.now.tsv" "$NEW/hba.tsv"
 done
 check "control: the comparison sees a difference (full against thin)" bash -c '! cmp -s "$1" "$2"' _ \
   "${T}/new-full/lpa.tsv" "${T}/new-thin/lpa.tsv"

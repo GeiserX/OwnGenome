@@ -55,7 +55,7 @@ Then the row's `call` column decides:
 
 | Locus | Step | Targets against controls | Call |
 |---|---|---|---|
-| HBA | 35 | HBA2 and HBA1 gene bodies against two 40 kb flanks outside the `--SEA` deletion | whole number of alpha-globin genes ([step 35](35-paralogs.md)) |
+| HBA | 35 | HBA2 and HBA1 gene bodies against two 40 kb flanks outside the `--SEA` deletion (a deletion that also takes in both flanks is not seen) | whole number of alpha-globin genes ([step 35](35-paralogs.md)) |
 | LPA_KIV2 | 46 | the 14 exons of the KIV-2 block against 15 single-copy LPA exons | repeat count with a 95% interval, low, typical or high ([step 46](46-lpa.md)) |
 | RHD | 41 | the RHD gene against two flanks outside the common RHD deletion; the ten exons as details | 0, 1 or 2 copies ([step 41](41-bloodtype.md)) |
 | HP | 35 | the two reference copies of the duplicated HP exons (exons 3-4 and 5-6) against flanks outside HP and HPR | copies of the duplicated exons: 2 for Hp1-1, 3 for Hp2-1, 4 for Hp2-2 |
