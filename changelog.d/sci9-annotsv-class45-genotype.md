@@ -1,0 +1,1 @@
+- The reports now show the genotype of each class 4-5 SV and of each SV moved to class 3 (heterozygous, homozygous, hemizygous or not called), with a note that short-read SV genotypes need confirmation, so a heterozygous carrier deletion no longer reads like a disease call.

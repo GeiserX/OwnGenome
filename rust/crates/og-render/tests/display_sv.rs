@@ -27,10 +27,15 @@ use og_render::{html, text};
 
 /// The head of a summary, then `sections`, then the tail.
 fn summary(sections: &str) -> Summary {
+    summary_as("female", sections)
+}
+
+/// [`summary`] for a person of declared `sex`.
+fn summary_as(sex: &str, sections: &str) -> Summary {
     Summary::parse(&format!(
         r#"{{
  "schema_version": 2, "sample": "S1", "generated_utc": "2026-11-24 12:00 UTC",
- "run": {{"started_utc": "2026-11-24 10:00 UTC", "declared_sex": "female"}},
+ "run": {{"started_utc": "2026-11-24 10:00 UTC", "declared_sex": "{sex}"}},
  "databases": {{"clinvar_release": "2026-10-01", "cpsr_clinvar_release": null, "hla_database": null}},
  "manifest": [],
  "sections": {{ {sections} }},
@@ -225,6 +230,109 @@ fn an_unknown_same_size_check_is_counted_as_not_assessed() {
         .find(|l| l.contains(EVIDENCE_NOTE))
         .expect("the caveat");
     assert!(!note.contains("count"), "{note}");
+}
+
+// --- AnnotSV: the genotype of each class 4-5 SV ----------------------------------
+
+/// The start of the caveat under the genotypes.
+const GENOTYPE_NOTE: &str = "Genotype: the SV caller's call from short reads";
+
+/// An AnnotSV section with `rows` as its class 4-5 rows and `moved` as the
+/// rows step 05's rules moved to class 3, for a person of `sex`.
+fn annotsv_as(sex: &str, rows: &[&str], moved: &[&str]) -> Summary {
+    summary_as(
+        sex,
+        &section(
+            "annotsv",
+            "Structural Variants, Class 4 and 5 (AnnotSV)",
+            "05",
+            &format!(
+                r#"{{"count": {}, "consensus": null, "consensus_note": null, "single_caller": {},
+                   "exon_edge": 0, "exon_edge_checked": true, "common": 0, "downgraded": [{}],
+                   "rows": [{}]}}"#,
+                rows.len(),
+                rows.len(),
+                moved.join(", "),
+                rows.join(", ")
+            ),
+        ),
+    )
+}
+
+/// A class 4 deletion over G1 at `sv` with genotype `gt` (JSON).
+fn gt_row(sv: &str, gt: &str) -> String {
+    sv_row(sv, &format!(r#""population_af": null, "gt": {gt}"#))
+}
+
+#[test]
+fn each_class_4_5_sv_shows_its_genotype() {
+    let moved = r#"{"type": "DEL", "sv": "chr6:1000-5000", "gt": "0/1", "acmg_class": "3",
+        "annotsv_class": "4", "genes": ["G2"], "rule": "mhc", "rule_detail": "in the MHC"}"#;
+    let s = annotsv_as(
+        "female",
+        &[
+            &gt_row("chr1:1000-5000", r#""0/1""#),
+            &gt_row("chr2:1000-5000", r#""1/1""#),
+            &gt_row("chrX:50000000-50010000", r#""1""#),
+            &gt_row("chr3:1000-5000", r#""./.""#),
+            &gt_row("chr4:1000-5000", "null"),
+            &gt_row("chr5:1000-5000", r#""1|.""#),
+        ],
+        &[moved],
+    );
+    let (txt, page) = reports(&s);
+    for want in [
+        "    DEL  chr1:1000-5000  class 4  genotype: heterozygous (0/1)  G1  support:",
+        "    DEL  chr2:1000-5000  class 4  genotype: homozygous (1/1)  G1  support:",
+        "    DEL  chrX:50000000-50010000  class 4  genotype: hemizygous (1)  G1  support:",
+        "    DEL  chr3:1000-5000  class 4  genotype: not called  G1  support:",
+        "    DEL  chr4:1000-5000  class 4  genotype: not called  G1  support:",
+        "    DEL  chr5:1000-5000  class 4  genotype: one alt allele, the other not called (1|.)  G1",
+        "(mhc: in the MHC)  genotype: heterozygous (0/1)\n",
+        GENOTYPE_NOTE,
+    ] {
+        assert!(txt.contains(want), "the text report lacks {want:?}:\n{txt}");
+    }
+    let card = frame(&page, "structural-variants");
+    assert_eq!(card.matches("<th>Genotype</th>").count(), 2, "{card}");
+    for want in [
+        "<td>heterozygous (0/1)</td>",
+        "<td>homozygous (1/1)</td>",
+        "<td>hemizygous (1)</td>",
+        "<td>not called</td>",
+        &*e(GENOTYPE_NOTE),
+    ] {
+        assert!(card.contains(want), "the card lacks {want:?}:\n{card}");
+    }
+
+    // For a man, a diploid call on X outside the PARs is one copy; inside
+    // PAR1 it stays homozygous, and a haploid call on an autosome is not
+    // hemizygous.
+    let (txt, _) = reports(&annotsv_as(
+        "male",
+        &[
+            &gt_row("chrX:50000000-50010000", r#""1/1""#),
+            &gt_row("chrX:1000000-1005000", r#""1/1""#),
+            &gt_row("chr7:1000-5000", r#""1""#),
+        ],
+        &[],
+    ));
+    for want in [
+        "chrX:50000000-50010000  class 4  genotype: hemizygous (1/1)  G1",
+        "chrX:1000000-1005000  class 4  genotype: homozygous (1/1)  G1",
+        "chr7:1000-5000  class 4  genotype: one allele called (1)  G1",
+    ] {
+        assert!(txt.contains(want), "the text report lacks {want:?}:\n{txt}");
+    }
+
+    // Control: a row from before summary.json carried the genotype keeps its line.
+    let old = sv_row("chr1:1000-5000", r#""population_af": null"#);
+    let (txt, page) = reports(&annotsv(&[&old]));
+    assert!(
+        txt.contains("    DEL  chr1:1000-5000  class 4  G1  support:"),
+        "{txt}"
+    );
+    assert!(!txt.contains(GENOTYPE_NOTE) && !page.contains("<th>Genotype</th>"));
 }
 
 // --- MEI: a filtered call and a site with too few reads ---------------------------

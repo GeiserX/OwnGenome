@@ -179,6 +179,58 @@ fn or_text(x: &D<'_>, key: &str, default: &str) -> Result<String, Malformed> {
     }
 }
 
+/// The caveat under the SV genotypes, in both reports.
+pub const SV_GENOTYPE_NOTE: &str = "Genotype: the SV caller's call from short reads, which can \
+    miss or misjudge one of the two copies; confirm it by another method before reading it as \
+    one copy or both. The class does not depend on it.";
+
+/// Whether the summary declares the person male.
+fn male(s: &Summary) -> bool {
+    s.get("run")
+        .and_then(|r| D::new(r, "run").get("declared_sex").ok().flatten())
+        .is_some_and(|x| x.is("male"))
+}
+
+/// Whether any row of `rows` carries a genotype key (summary.json since
+/// step 05 wrote it), so older summaries keep their lines.
+fn any_genotype(rows: &[D<'_>]) -> bool {
+    rows.iter().any(|x| x.has("gt"))
+}
+
+/// A row's genotype in words, with the caller's GT: "not called" for none
+/// or `./.`, "hemizygous" for a haploid call on X or Y, or for a man's call
+/// on X or Y outside the PARs where both alleles are the alt.
+pub fn genotype_text(x: &D<'_>, male: bool) -> Result<String, Malformed> {
+    let Some(gt) = x.opt("gt")? else {
+        return Ok("not called".to_owned());
+    };
+    let gt = gt.text()?;
+    let alleles: Vec<&str> = gt.split(['/', '|']).collect();
+    if alleles.iter().all(|a| *a == ".") {
+        return Ok("not called".to_owned());
+    }
+    let sv = x.s("sv")?;
+    let (chrom, start) = sv.split_once(':').map_or((sv.as_str(), ""), |(c, r)| {
+        (c, r.split('-').next().unwrap_or(""))
+    });
+    let start = start.parse::<u64>().unwrap_or(0);
+    let sex_chrom = matches!(chrom.strip_prefix("chr").unwrap_or(chrom), "X" | "Y");
+    let one_copy = sex_chrom && og_io::one_copy(chrom.as_bytes(), start);
+    let alt = |a: &str| a != "0" && a != ".";
+    let word = match alleles.as_slice() {
+        [a] if alt(a) && sex_chrom => "hemizygous",
+        [a] if alt(a) => "one allele called",
+        [a, b] if alt(a) && alt(b) && male && one_copy => "hemizygous",
+        [a, b] if alt(a) && a == b => "homozygous",
+        [a, b] if alt(a) && alt(b) => "two different alt alleles",
+        [a, b] if (alt(a) && *b == "0") || (*a == "0" && alt(b)) => "heterozygous",
+        [a, b] if alt(a) || alt(b) => "one alt allele, the other not called",
+        _ if alleles.iter().any(|a| alt(a)) => "alt allele called",
+        _ => "no alt allele called",
+    };
+    Ok(format!("{word} ({gt})"))
+}
+
 /// One SV step 05's rules moved to class 3: where, from which class, and
 /// why.
 pub fn moved_text(x: &D<'_>) -> Result<String, Malformed> {
@@ -321,28 +373,44 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     let d = D::of(&s.section("annotsv"));
     w.extend(lines(&d)?.iter().map(|l| format!("  {l}")));
     let consensus = d.at("consensus")?.truthy();
-    for x in d.at("rows")?.items()? {
+    let male = male(s);
+    let rows = d.at("rows")?.items()?;
+    let down = d.opt("downgraded")?;
+    let moved = down.as_ref().map_or(Ok(Vec::new()), |x| x.items())?;
+    for x in &rows {
+        let gt = if x.has("gt") {
+            format!("genotype: {}  ", genotype_text(x, male)?)
+        } else {
+            String::new()
+        };
         w.push(format!(
-            "    {} {}  class {}  {}  support: {}",
+            "    {} {}  class {}  {gt}{}  support: {}",
             ljust(&x.s("type")?, 4),
             x.s("sv")?,
             x.s("acmg_class")?,
-            genes_text(&x)?,
-            support_text(&x, consensus)?
+            genes_text(x)?,
+            support_text(x, consensus)?
         ));
-        for f in flags(&x)? {
+        for f in flags(x)? {
             w.push(format!("         {f}"));
         }
     }
-    let down = d.opt("downgraded")?;
-    if let Some(down) = &down {
+    if down.is_some() {
         w.push(format!("  {MOVED_HEAD}"));
-        for x in down.items()? {
-            w.push(format!("    {}", moved_text(&x)?));
+        for x in &moved {
+            let gt = if x.has("gt") {
+                format!("  genotype: {}", genotype_text(x, male)?)
+            } else {
+                String::new()
+            };
+            w.push(format!("    {}{gt}", moved_text(x)?));
         }
     }
     if d.at("count")?.truthy() || down.is_some() {
         w.push(format!("  {ANNOTSV_NOTE}"));
+    }
+    if any_genotype(&rows) || any_genotype(&moved) {
+        w.push(format!("  {SV_GENOTYPE_NOTE}"));
     }
     if shows_evidence_note(&d)? {
         w.push(format!("  {BENIGN_EVIDENCE_NOTE}"));
@@ -376,15 +444,22 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     if d.truthy() {
         body.extend(lines(&d)?.into_iter().map(Line::Note));
     }
+    let male = male(s);
+    let mut genotypes = false;
     let rows = d.opt("rows")?;
     if let Some(rows) = &rows {
         let consensus = d.at("consensus")?.truthy();
+        let items = rows.items()?;
+        let with_gt = any_genotype(&items);
+        genotypes |= with_gt;
         let mut cells = Vec::new();
-        for x in rows.items()? {
+        for x in items {
             let checks = flags(&x)?.join("; ");
-            cells.push(vec![
-                Cell::Text(sv_cell(&x)?),
-                Cell::Text(x.s("acmg_class")?),
+            let mut row = vec![Cell::Text(sv_cell(&x)?), Cell::Text(x.s("acmg_class")?)];
+            if with_gt {
+                row.push(Cell::Text(genotype_text(&x, male)?));
+            }
+            row.extend([
                 Cell::Text(genes_text(&x)?),
                 Cell::Text(support_text(&x, consensus)?),
                 Cell::Text(if checks.is_empty() {
@@ -394,11 +469,15 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                 }),
                 viewer_of(&locus_text(&x.at("sv")?)?)?,
             ]);
+            cells.push(row);
         }
+        let mut head = vec!["SV", "Class"];
+        if with_gt {
+            head.push("Genotype");
+        }
+        head.extend(["Genes", "Callers", "Checks"]);
         body.push(Line::Table(Table {
-            head: ["SV", "Class", "Genes", "Callers", "Checks"]
-                .map(str::to_owned)
-                .to_vec(),
+            head: head.into_iter().map(str::to_owned).collect(),
             rows: cells,
             viewer: true,
             layout: Layout::OneLine,
@@ -409,22 +488,34 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         body.push(Line::Raw(
             "    <h3>Moved to class 3 by step 05's rules</h3>".to_owned(),
         ));
+        let items = down.items()?;
+        let with_gt = any_genotype(&items);
+        genotypes |= with_gt;
         let mut cells = Vec::new();
-        for x in down.items()? {
-            cells.push(vec![
+        for x in items {
+            let mut row = vec![
                 Cell::Text(sv_cell(&x)?),
                 Cell::Text(x.s("annotsv_class")?),
                 Cell::Text(x.s("acmg_class")?),
+            ];
+            if with_gt {
+                row.push(Cell::Text(genotype_text(&x, male)?));
+            }
+            row.extend([
                 Cell::Text(genes_text(&x)?),
                 Cell::Text(or_text(&x, "rule", "not named")?),
                 Cell::Text(or_text(&x, "rule_detail", "no detail")?),
                 viewer_of(&locus_text(&x.at("sv")?)?)?,
             ]);
+            cells.push(row);
         }
+        let mut head = vec!["SV", "AnnotSV class", "Class"];
+        if with_gt {
+            head.push("Genotype");
+        }
+        head.extend(["Genes", "Rule", "Why"]);
         body.push(Line::Table(Table {
-            head: ["SV", "AnnotSV class", "Class", "Genes", "Rule", "Why"]
-                .map(str::to_owned)
-                .to_vec(),
+            head: head.into_iter().map(str::to_owned).collect(),
             rows: cells,
             viewer: true,
             layout: Layout::OneLine,
@@ -437,6 +528,9 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     }
     if d.truthy() && shows_evidence_note(&d)? {
         caveats.push(BENIGN_EVIDENCE_NOTE);
+    }
+    if genotypes {
+        caveats.push(SV_GENOTYPE_NOTE);
     }
     let card = html::card(
         &sec,
