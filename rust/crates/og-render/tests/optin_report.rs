@@ -78,9 +78,10 @@ fn the_chip_limit_sentence() {
     let s = parse(&chip_summary(CHIP_CALL));
     assert_eq!(
         chip::limit_line(&s.section("chip")).unwrap(),
-        "Detection limit: a clone of VAF about 14% or more is found 8 times in 10 at this depth \
-         (median 30x over the genes' coding exons). CHIP starts at a VAF of 2%: smaller clones are \
-         likely missed, so no call does not rule one out."
+        "Read-support limit: a clone of VAF about 14% or more shows at least 3 reads with the \
+         change 8 times in 10 at this depth (median 30x over the genes' coding exons); the caller \
+         and its filters find fewer. CHIP starts at a VAF of 2%: smaller clones are likely missed, \
+         so no call does not rule one out."
     );
     let none = parse(&chip_summary(
         r#"{"calls": [], "median_depth": null, "median_limit": null, "not_covered": []}"#,

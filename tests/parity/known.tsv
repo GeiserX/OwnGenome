@@ -793,3 +793,12 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+report-render	m-optin-ok	m-optin-ok.txt	The CHIP fallback line says read-support limit: a clone of that VAF shows at least 3 reads with the change 8 times in 10, and the caller and its filters find fewer.
+report-render	m-optin-ok	m-optin-ok.html	The CHIP fallback line says read-support limit: a clone of that VAF shows at least 3 reads with the change 8 times in 10, and the caller and its filters find fewer.
+report-render	m-optin-stale	m-optin-stale.txt	The CHIP fallback line says read-support limit: a clone of that VAF shows at least 3 reads with the change 8 times in 10, and the caller and its filters find fewer.
+report-render	m-optin-stale	m-optin-stale.html	The CHIP fallback line says read-support limit: a clone of that VAF shows at least 3 reads with the change 8 times in 10, and the caller and its filters find fewer.
+report-render	m-optin-since	m-optin-since.txt	The CHIP fallback line says read-support limit: a clone of that VAF shows at least 3 reads with the change 8 times in 10, and the caller and its filters find fewer.
+report-render	m-optin-since	m-optin-since.html	The CHIP fallback line says read-support limit: a clone of that VAF shows at least 3 reads with the change 8 times in 10, and the caller and its filters find fewer.
+report-render	m-optin-partial	m-optin-partial.txt	The CHIP fallback line says read-support limit: a clone of that VAF shows at least 3 reads with the change 8 times in 10, and the caller and its filters find fewer.
+report-render	m-optin-partial	m-optin-partial.html	The CHIP fallback line says read-support limit: a clone of that VAF shows at least 3 reads with the change 8 times in 10, and the caller and its filters find fewer.
+report-render	m-optin-odd	m-optin-odd.html	The CHIP fallback line says read-support limit: a clone of that VAF shows at least 3 reads with the change 8 times in 10, and the caller and its filters find fewer.

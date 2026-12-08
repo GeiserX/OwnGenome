@@ -461,7 +461,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let calls = array(d, "calls")?;
             out.fact("CHIP calls", calls.len().to_string());
             out.fact(
-                "Typical detection limit at this depth (VAF)",
+                "Typical read-support threshold (VAF)",
                 cell(val(d, "median_limit")),
             );
             out.fields_table(
@@ -1172,6 +1172,29 @@ mod tests {
             !shown.lines[0].contains("common count"),
             "{:?}",
             shown.lines
+        );
+    }
+
+    /// The CHIP card's median limit is the VAF at which 3 reads carry the
+    /// change 8 times in 10, not the caller's sensitivity: the card does not
+    /// call it a detection limit.
+    #[test]
+    fn live_chip_limit_is_a_read_support_threshold() {
+        let summary = parse(
+            r#""chip": {"state": "ok", "data": {"calls": [], "median_depth": 30,
+                "median_limit": 0.14, "not_covered": []}}"#,
+        );
+        let shown = card("chip", &summary).unwrap();
+        let labels: Vec<String> = shown.facts.iter().map(|f| text(&list(f)[0])).collect();
+        assert!(
+            labels
+                .iter()
+                .any(|l| l == "Typical read-support threshold (VAF)"),
+            "{labels:?}"
+        );
+        assert!(
+            !labels.iter().any(|l| l.contains("detection limit")),
+            "{labels:?}"
         );
     }
 
