@@ -142,6 +142,8 @@ pub struct CsqEntry {
     pub impact: String,
     pub gene: String,
     pub consequence: String,
+    /// `Feature`: the transcript accession (empty when the CSQ has none).
+    pub feature: String,
 }
 
 /// `csq_rank`: the transcript class (MANE, MANE_PLUS_CLINICAL, CANONICAL or
@@ -235,6 +237,7 @@ pub fn csq_rank(fmt: &[String], csq: &str) -> (&'static str, Vec<CsqEntry>, &'st
             impact: get(v, "IMPACT"),
             gene: get(v, "SYMBOL"),
             consequence: get(v, "Consequence").replace('&', ","),
+            feature: get(v, "Feature"),
         })
         .collect();
     (cls, out, freq)
@@ -310,6 +313,9 @@ pub struct HighRecord {
     pub ps: Option<String>,
     /// Gene to its first HIGH consequence.
     pub genes: IndexMap<String, String>,
+    /// Gene to the transcript accession (`Feature`) of that consequence,
+    /// when the CSQ names one.
+    pub tx_ids: IndexMap<String, String>,
     pub transcript: &'static str,
     pub frequency: &'static str,
     pub weak: bool,
@@ -561,8 +567,14 @@ fn high_record(
     }
     let (cls, entries, freq) = csq_rank(fm, info_map(&r[7]).get("CSQ").copied().unwrap_or(""));
     let mut genes: IndexMap<String, String> = IndexMap::new();
+    let mut tx_ids: IndexMap<String, String> = IndexMap::new();
     for e in entries.into_iter().filter(|e| e.impact == "HIGH") {
-        genes.entry(e.gene).or_insert(e.consequence);
+        if !genes.contains_key(&e.gene) {
+            if !e.feature.is_empty() {
+                tx_ids.insert(e.gene.clone(), e.feature);
+            }
+            genes.insert(e.gene, e.consequence);
+        }
     }
     if genes.is_empty() {
         return Ok(());
@@ -583,6 +595,7 @@ fn high_record(
             genotype: gt,
             ps: gt_field(&r, "PS"),
             genes,
+            tx_ids,
             transcript: cls,
             frequency: freq,
             weak,
@@ -1127,6 +1140,13 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 f.insert("variant".into(), Value::Str(format!("{ch}:{pos} {r}>{a}")));
                 f.insert("consequence".into(), Value::Str(cons.clone()));
                 f.insert("transcript".into(), Value::Str(x.transcript.into()));
+                // the accession of the transcript the consequence was read on
+                f.insert(
+                    "transcript_id".into(),
+                    x.tx_ids
+                        .get(g)
+                        .map_or(Value::Null, |t| Value::Str(t.clone())),
+                );
                 f.insert("frequency".into(), Value::Str(x.frequency.into()));
                 f.insert(
                     "frequency_unknown".into(),
@@ -1892,23 +1912,24 @@ mod tests {
     #[test]
     fn mane_plus_clinical_is_in_the_mane_set() {
         let f = fmt(
-            "Allele|IMPACT|SYMBOL|Consequence|CANONICAL|MANE_SELECT|MANE_PLUS_CLINICAL|gnomADe_AF",
+            "Allele|IMPACT|SYMBOL|Consequence|Feature|CANONICAL|MANE_SELECT|MANE_PLUS_CLINICAL|gnomADe_AF",
         );
         let (c, e, q) = csq_rank(
             &f,
-            "T|MODIFIER|SCN5A|intron_variant|YES|NM_1||0.0001,T|HIGH|SCN5A|stop_gained|||NM_2|0.0001,T|HIGH|SCN5A|frameshift_variant||||0.0001",
+            "T|MODIFIER|SCN5A|intron_variant|ENST1|YES|NM_1||0.0001,T|HIGH|SCN5A|stop_gained|ENST2|||NM_2|0.0001,T|HIGH|SCN5A|frameshift_variant|ENST3||||0.0001",
         );
         assert_eq!((c, q), ("MANE_PLUS_CLINICAL", "rare"));
-        let high: Vec<&str> = e
+        let high: Vec<(&str, &str)> = e
             .iter()
             .filter(|x| x.impact == "HIGH")
-            .map(|x| x.consequence.as_str())
+            .map(|x| (x.consequence.as_str(), x.feature.as_str()))
             .collect();
-        assert_eq!(high, ["stop_gained"]);
+        // The Plus Clinical transcript's accession, not the Select one's.
+        assert_eq!(high, [("stop_gained", "ENST2")]);
         // Equally severe: the Select entry, first, names the class.
         let (c, _, _) = csq_rank(
             &f,
-            "T|HIGH|SCN5A|stop_gained|YES|NM_1||,T|HIGH|SCN5A|stop_gained|||NM_2|",
+            "T|HIGH|SCN5A|stop_gained|ENST1|YES|NM_1||,T|HIGH|SCN5A|stop_gained|ENST2|||NM_2|",
         );
         assert_eq!(c, "MANE");
     }
@@ -2004,6 +2025,7 @@ mod tests {
             genotype: gt.into(),
             ps: None,
             genes: IndexMap::new(),
+            tx_ids: IndexMap::new(),
             transcript: "MANE",
             frequency: "rare",
             weak: false,

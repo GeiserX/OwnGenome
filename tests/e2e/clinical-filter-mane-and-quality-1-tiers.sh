@@ -89,6 +89,7 @@ check_eq "step 23: 1000 (HIGH off MANE) keeps its MANE consequence in the summar
 check_eq "step 23: and shows the worst one beside it" \
   "$(cell "$SUM" 1000 WORST_IMPACT) $(cell "$SUM" 1000 WORST_Consequence)" "HIGH stop_gained"
 check_eq "step 23: 5000 is ranked on its canonical transcript" "$(cell "$SUM" 5000 TRANSCRIPT) $(cell "$SUM" 5000 IMPACT)" "CANONICAL MODERATE"
+check_eq "step 23: and names that transcript's accession" "$(cell "$SUM" 5000 TRANSCRIPT_ID)" ENST50000
 check_eq "step 23: 3000's frequency tier" "$(cell "$SUM" 3000 FREQ_TIER)" unknown
 check_eq "step 23: 2000 carries its GQ and AD" "$(cell "$SUM" 2000 GQ) $(cell "$SUM" 2000 AD)" "12 3,2"
 check_eq "step 23: the GQ 12 heterozygote is a weak call" "$(cell "$SUM" 2000 CALL_CHECK) $(cell "$SUM" 2000 CALL_WHY)" "weak GQ12"

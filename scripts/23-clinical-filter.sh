@@ -412,7 +412,8 @@ rm -f "${RARE_HOST:?}" "${RARE_HOST:?}.tbi"
 TOTAL_COUNT=$(count "${SAMPLE}_clinical.vcf.gz")
 
 # Summary TSV: one row per variant. IMPACT, GENE and Consequence are the
-# ranked transcript's (TRANSCRIPT: MANE, CANONICAL or ANY), WORST_IMPACT and
+# ranked transcript's (TRANSCRIPT: MANE, MANE_PLUS_CLINICAL, CANONICAL or ANY;
+# TRANSCRIPT_ID: its accession, VEP's Feature), WORST_IMPACT and
 # WORST_Consequence the worst over every transcript. FREQ_TIER, CALL_CHECK and
 # CALL_WHY come from og vcf csq-rank. A score, frequency or FORMAT field the
 # input does not carry is written as '.'.
@@ -426,10 +427,10 @@ COL_GQ='.'; has_format GQ && COL_GQ='%GQ'
 COL_DP='.'; has_format DP && COL_DP='%DP'
 COL_AD='.'; has_format AD && COL_AD='%AD'
 SUMMARY="${OUTDIR}/${SAMPLE}_clinical_summary.tsv"
-printf 'CHROM\tPOS\tREF\tALT\tGT\tIMPACT\tGENE\tConsequence\tMAX_AF\tCADD_PHRED\tREVEL\tAM_CLASS\tTRANSCRIPT\tWORST_IMPACT\tWORST_Consequence\tFREQ_TIER\tGQ\tDP\tAD\tCALL_CHECK\tCALL_WHY\n' > "${SUMMARY}.tmp"
+printf 'CHROM\tPOS\tREF\tALT\tGT\tIMPACT\tGENE\tConsequence\tMAX_AF\tCADD_PHRED\tREVEL\tAM_CLASS\tTRANSCRIPT\tTRANSCRIPT_ID\tWORST_IMPACT\tWORST_Consequence\tFREQ_TIER\tGQ\tDP\tAD\tCALL_CHECK\tCALL_WHY\n' > "${SUMMARY}.tmp"
 run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" \
   bcftools +split-vep "${C}/${SAMPLE}_clinical.vcf.gz" -s worst \
-    -f "%CHROM\t%POS\t%REF\t%ALT[\t%GT]\t%INFO/PGP_IMPACT\t%INFO/PGP_GENE\t%INFO/PGP_CSQ\t${COL_FREQ}\t${COL_CADD}\t${COL_REVEL}\t${COL_AM}\t%INFO/PGP_TX\t%IMPACT\t%Consequence\t%INFO/PGP_FREQ[\t${COL_GQ}\t${COL_DP}\t${COL_AD}]\t%INFO/PGP_CALL\t%INFO/PGP_CALL_WHY\n" \
+    -f "%CHROM\t%POS\t%REF\t%ALT[\t%GT]\t%INFO/PGP_IMPACT\t%INFO/PGP_GENE\t%INFO/PGP_CSQ\t${COL_FREQ}\t${COL_CADD}\t${COL_REVEL}\t${COL_AM}\t%INFO/PGP_TX\t%INFO/PGP_TX_ID\t%IMPACT\t%Consequence\t%INFO/PGP_FREQ[\t${COL_GQ}\t${COL_DP}\t${COL_AD}]\t%INFO/PGP_CALL\t%INFO/PGP_CALL_WHY\n" \
   >> "${SUMMARY}.tmp"
 # An empty SYMBOL (an intergenic worst consequence) is written as '.'.
 awk -F'\t' 'BEGIN {OFS = "\t"} NR > 1 && $7 == "" {$7 = "."} {print}' "${SUMMARY}.tmp" > "${SUMMARY}.tmp2"

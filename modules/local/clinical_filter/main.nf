@@ -200,9 +200,9 @@ process CLINICAL_FILTER {
     COL_DP='.'; has_format DP && COL_DP='%DP'
     COL_AD='.'; has_format AD && COL_AD='%AD'
     {
-        printf 'CHROM\\tPOS\\tREF\\tALT\\tGT\\tIMPACT\\tGENE\\tConsequence\\tMAX_AF\\tCADD_PHRED\\tREVEL\\tAM_CLASS\\tTRANSCRIPT\\tWORST_IMPACT\\tWORST_Consequence\\tFREQ_TIER\\tGQ\\tDP\\tAD\\tCALL_CHECK\\tCALL_WHY\\n'
+        printf 'CHROM\\tPOS\\tREF\\tALT\\tGT\\tIMPACT\\tGENE\\tConsequence\\tMAX_AF\\tCADD_PHRED\\tREVEL\\tAM_CLASS\\tTRANSCRIPT\\tTRANSCRIPT_ID\\tWORST_IMPACT\\tWORST_Consequence\\tFREQ_TIER\\tGQ\\tDP\\tAD\\tCALL_CHECK\\tCALL_WHY\\n'
         bcftools +split-vep ${meta.id}_clinical.vcf.gz -s worst \\
-            -f "%CHROM\\t%POS\\t%REF\\t%ALT[\\t%GT]\\t%INFO/PGP_IMPACT\\t%INFO/PGP_GENE\\t%INFO/PGP_CSQ\\t\${COL_FREQ}\\t\${COL_CADD}\\t\${COL_REVEL}\\t\${COL_AM}\\t%INFO/PGP_TX\\t%IMPACT\\t%Consequence\\t%INFO/PGP_FREQ[\\t\${COL_GQ}\\t\${COL_DP}\\t\${COL_AD}]\\t%INFO/PGP_CALL\\t%INFO/PGP_CALL_WHY\\n" \\
+            -f "%CHROM\\t%POS\\t%REF\\t%ALT[\\t%GT]\\t%INFO/PGP_IMPACT\\t%INFO/PGP_GENE\\t%INFO/PGP_CSQ\\t\${COL_FREQ}\\t\${COL_CADD}\\t\${COL_REVEL}\\t\${COL_AM}\\t%INFO/PGP_TX\\t%INFO/PGP_TX_ID\\t%IMPACT\\t%Consequence\\t%INFO/PGP_FREQ[\\t\${COL_GQ}\\t\${COL_DP}\\t\${COL_AD}]\\t%INFO/PGP_CALL\\t%INFO/PGP_CALL_WHY\\n" \\
             | awk -F'\\t' 'BEGIN {OFS = "\\t"} \$7 == "" {\$7 = "."} {print}'
     } > ${meta.id}_clinical_summary.tsv
 
@@ -222,7 +222,7 @@ process CLINICAL_FILTER {
     """
     touch ${meta.id}_clinical.vcf.gz
     touch ${meta.id}_clinical.vcf.gz.tbi
-    printf 'CHROM\\tPOS\\tREF\\tALT\\tGT\\tIMPACT\\tGENE\\tConsequence\\tMAX_AF\\tCADD_PHRED\\tREVEL\\tAM_CLASS\\tTRANSCRIPT\\tWORST_IMPACT\\tWORST_Consequence\\tFREQ_TIER\\tGQ\\tDP\\tAD\\tCALL_CHECK\\tCALL_WHY\\n' > ${meta.id}_clinical_summary.tsv
+    printf 'CHROM\\tPOS\\tREF\\tALT\\tGT\\tIMPACT\\tGENE\\tConsequence\\tMAX_AF\\tCADD_PHRED\\tREVEL\\tAM_CLASS\\tTRANSCRIPT\\tTRANSCRIPT_ID\\tWORST_IMPACT\\tWORST_Consequence\\tFREQ_TIER\\tGQ\\tDP\\tAD\\tCALL_CHECK\\tCALL_WHY\\n' > ${meta.id}_clinical_summary.tsv
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":

@@ -67,13 +67,14 @@ SUM="${GENOME_DIR}/${C}_clinical_summary.tsv"
 cat "$SUM" 2>/dev/null
 check_eq "CLINICAL_FILTER: the clinical VCF holds every tier, not the common 4000" \
   "$(positions "${C}_clinical.vcf.gz")" 1000,2000,2500,2600,3000,5000,6000,6100
-check_eq "CLINICAL_FILTER: the summary has 21 columns" "$(awk -F'\t' 'NR == 1 {print NF}' "$SUM" 2>/dev/null)" 21
+check_eq "CLINICAL_FILTER: the summary has 22 columns" "$(awk -F'\t' 'NR == 1 {print NF}' "$SUM" 2>/dev/null)" 22
 check_eq "CLINICAL_FILTER: 1000 (HIGH off MANE) keeps its MANE consequence" \
   "$(cell "$SUM" 1000 IMPACT) $(cell "$SUM" 1000 Consequence) $(cell "$SUM" 1000 TRANSCRIPT)" "MODIFIER intron_variant MANE"
 check_eq "CLINICAL_FILTER: and shows the worst one beside it" \
   "$(cell "$SUM" 1000 WORST_IMPACT) $(cell "$SUM" 1000 WORST_Consequence)" "HIGH stop_gained"
 check_eq "CLINICAL_FILTER: 5000 is ranked on its canonical transcript" \
   "$(cell "$SUM" 5000 TRANSCRIPT) $(cell "$SUM" 5000 IMPACT)" "CANONICAL MODERATE"
+check_eq "CLINICAL_FILTER: and names that transcript's accession" "$(cell "$SUM" 5000 TRANSCRIPT_ID)" ENST50000
 check_eq "CLINICAL_FILTER: 3000's frequency tier" "$(cell "$SUM" 3000 FREQ_TIER)" unknown
 check_eq "CLINICAL_FILTER: 2000 carries its GQ and AD" "$(cell "$SUM" 2000 GQ) $(cell "$SUM" 2000 AD)" "12 3,2"
 check_eq "CLINICAL_FILTER: the GQ 12 heterozygote is a weak call" \

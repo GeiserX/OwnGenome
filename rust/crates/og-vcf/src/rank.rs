@@ -1,7 +1,7 @@
 //! `og vcf csq-rank`: one transcript, one frequency tier and one call verdict
 //! per VEP record, written as `PGP_*` INFO tags.
 //!
-//! A VCF goes in, the same VCF comes out with seven tags on each record:
+//! A VCF goes in, the same VCF comes out with up to eight tags on each record:
 //!
 //! - **Transcript.** The CSQ entry of a MANE transcript (`MANE_SELECT` or
 //!   `MANE_PLUS_CLINICAL` set), else of the canonical one (`CANONICAL=YES`),
@@ -11,7 +11,9 @@
 //!   set (`MANE`, `MANE_PLUS_CLINICAL` when the entry is a MANE Plus Clinical
 //!   transcript and not the MANE Select one, `CANONICAL`, `ANY`, or `NONE`
 //!   without a CSQ). MANE Plus Clinical transcripts carry clinically
-//!   relevant exons the MANE Select one can lack.
+//!   relevant exons the MANE Select one can lack. `PGP_TX_ID` is the
+//!   entry's `Feature`, the accession of the transcript the consequence was
+//!   read on (left out when the entry has none).
 //! - **Frequency.** `MAX_AF` when the CSQ has that field, else `gnomADe_AF`
 //!   and `gnomADg_AF`; the highest value over every entry (`&`-joined values
 //!   too). `PGP_FREQ` is `rare` (below `--rare-af`), `common`, `unknown` (no
@@ -28,11 +30,12 @@
 //!
 //! This is the rule `bin/csq_rank.awk` applied, and its output is the same
 //! byte for byte (the parity cases in `tests/parity` hold it to mawk), with
-//! three differences on purpose: the seven `##INFO` descriptions name
+//! three differences on purpose: the `##INFO` descriptions name
 //! `og vcf csq-rank`, not the deleted awk file; a floor or `--keep` that is
 //! not a number or a known word is a usage error (exit 2), where awk read it
 //! as 0 or as `all`; and the input may be gzip.
 //! Clinical GT checks also recognize VCF 4.4 prefixes and incomplete calls.
+//! The MANE Plus Clinical set and `PGP_TX_ID` came later than the awk file.
 //!
 //! The work per record is a scan for tabs, `;`, `,` and `|`: no field is
 //! copied except into the output, and only the CSQ fields the rule reads are
@@ -179,11 +182,12 @@ fn severity(impact: &[u8]) -> u8 {
 }
 
 /// The tags an earlier pass wrote, which this one replaces.
-const TAGS: [&[u8]; 7] = [
+const TAGS: [&[u8]; 8] = [
     b"IMPACT",
     b"CSQ",
     b"GENE",
     b"TX",
+    b"TX_ID",
     b"FREQ",
     b"CALL",
     b"CALL_WHY",
@@ -254,6 +258,7 @@ struct Layout {
     canonical: Option<usize>,
     consequence: Option<usize>,
     symbol: Option<usize>,
+    feature: Option<usize>,
     /// The frequency fields, fixed at `#CHROM`.
     freq: SmallVec<[usize; 2]>,
     /// One past the highest position above.
@@ -299,6 +304,7 @@ impl Layout {
         self.canonical = get(b"CANONICAL");
         self.consequence = get(b"Consequence");
         self.symbol = get(b"SYMBOL");
+        self.feature = get(b"Feature");
         self.need = [
             self.impact,
             self.mane,
@@ -306,6 +312,7 @@ impl Layout {
             self.canonical,
             self.consequence,
             self.symbol,
+            self.feature,
         ]
         .into_iter()
         .flatten()
@@ -401,7 +408,7 @@ impl Ranker {
     }
 
     fn write_header(&self, out: &mut impl Write) -> io::Result<()> {
-        const INFO: [(&str, &str, &str); 7] = [
+        const INFO: [(&str, &str, &str); 8] = [
             (
                 "PGP_IMPACT",
                 "1",
@@ -413,6 +420,11 @@ impl Ranker {
                 "PGP_TX",
                 "1",
                 "Transcript set of the ranked CSQ entry: MANE, MANE_PLUS_CLINICAL, CANONICAL or ANY",
+            ),
+            (
+                "PGP_TX_ID",
+                "1",
+                "Feature (transcript accession) of the ranked CSQ entry",
             ),
             (
                 "PGP_FREQ",
@@ -522,9 +534,11 @@ impl Ranker {
             (None, None, None) => (TxSet::None, None),
         };
         let (mut imp, mut cons, mut gene): (&[u8], &[u8], &[u8]) = (b"", b"", b"");
+        let mut tx_id: &[u8] = b"";
         if let Some(entry) = ranked {
             let e = Entry::new(entry, l.need);
             (imp, cons, gene) = (e.get(l.impact), e.get(l.consequence), e.get(l.symbol));
+            tx_id = e.get(l.feature);
         }
         if imp.is_empty() {
             imp = b"NONE";
@@ -575,9 +589,14 @@ impl Ranker {
             (b";PGP_CSQ=", cons),
             (b";PGP_GENE=", gene),
             (b";PGP_TX=", tx.as_str().as_bytes()),
+            (b";PGP_TX_ID=", tx_id),
             (b";PGP_FREQ=", freq.as_str().as_bytes()),
             (b";PGP_CALL=", call.as_bytes()),
         ] {
+            // the accession is left out when the entry has none
+            if v.is_empty() {
+                continue;
+            }
             out.write_all(k)?;
             out.write_all(v)?;
         }
@@ -827,38 +846,38 @@ chr3\t700\t.\tC\tT\t50\tPASS\tCSQ=T|missense_variant|MODERATE|SCN5A|ENST8|||0.00
         let want = [
             (
                 "100",
-                "PGP_IMPACT=MODIFIER;PGP_CSQ=intron_variant;PGP_GENE=TTN;PGP_TX=MANE;PGP_FREQ=rare;PGP_CALL=ok",
+                "PGP_IMPACT=MODIFIER;PGP_CSQ=intron_variant;PGP_GENE=TTN;PGP_TX=MANE;PGP_TX_ID=ENST1;PGP_FREQ=rare;PGP_CALL=ok",
             ),
             (
                 "200",
-                "PGP_IMPACT=HIGH;PGP_CSQ=frameshift_variant;PGP_GENE=BRCA2;PGP_TX=MANE;PGP_FREQ=rare;PGP_CALL=weak;PGP_CALL_WHY=GQ12",
+                "PGP_IMPACT=HIGH;PGP_CSQ=frameshift_variant;PGP_GENE=BRCA2;PGP_TX=MANE;PGP_TX_ID=ENST3;PGP_FREQ=rare;PGP_CALL=weak;PGP_CALL_WHY=GQ12",
             ),
             (
                 "300",
-                "PGP_IMPACT=HIGH;PGP_CSQ=stop_gained;PGP_GENE=LDLR;PGP_TX=MANE;PGP_FREQ=rare;PGP_CALL=weak;PGP_CALL_WHY=GQ11,AB0.29",
+                "PGP_IMPACT=HIGH;PGP_CSQ=stop_gained;PGP_GENE=LDLR;PGP_TX=MANE;PGP_TX_ID=ENST4;PGP_FREQ=rare;PGP_CALL=weak;PGP_CALL_WHY=GQ11,AB0.29",
             ),
             (
                 "400",
-                "PGP_IMPACT=HIGH;PGP_CSQ=stop_gained;PGP_GENE=MYBPC3;PGP_TX=MANE;PGP_FREQ=rare;PGP_CALL=ok",
+                "PGP_IMPACT=HIGH;PGP_CSQ=stop_gained;PGP_GENE=MYBPC3;PGP_TX=MANE;PGP_TX_ID=ENST5;PGP_FREQ=rare;PGP_CALL=ok",
             ),
             (
                 "500",
-                "PGP_IMPACT=HIGH;PGP_CSQ=frameshift_variant;PGP_GENE=MYH7;PGP_TX=MANE;PGP_FREQ=unknown;PGP_CALL=ok",
+                "PGP_IMPACT=HIGH;PGP_CSQ=frameshift_variant;PGP_GENE=MYH7;PGP_TX=MANE;PGP_TX_ID=ENST6;PGP_FREQ=unknown;PGP_CALL=ok",
             ),
             (
                 "600",
-                "PGP_IMPACT=HIGH;PGP_CSQ=stop_gained;PGP_GENE=KCNQ1;PGP_TX=MANE;PGP_FREQ=common;PGP_CALL=ok",
+                "PGP_IMPACT=HIGH;PGP_CSQ=stop_gained;PGP_GENE=KCNQ1;PGP_TX=MANE;PGP_TX_ID=ENST7;PGP_FREQ=common;PGP_CALL=ok",
             ),
             (
                 "700",
-                "PGP_IMPACT=HIGH;PGP_CSQ=stop_gained;PGP_GENE=SCN5A;PGP_TX=CANONICAL;PGP_FREQ=rare;PGP_CALL=ok",
+                "PGP_IMPACT=HIGH;PGP_CSQ=stop_gained;PGP_GENE=SCN5A;PGP_TX=CANONICAL;PGP_TX_ID=ENST9;PGP_FREQ=rare;PGP_CALL=ok",
             ),
         ];
         let got = tags(&out);
         let got: Vec<(&str, &str)> = got.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
         assert_eq!(got, want);
         assert!(out.contains("##PGP_CALL_FLOOR=GQ=30,DP=10,HET_AB=0.2-0.8,HOM_AB=0.8\n#CHROM\t"));
-        assert_eq!(out.matches("##INFO=<ID=PGP_").count(), 7);
+        assert_eq!(out.matches("##INFO=<ID=PGP_").count(), 8);
         // The rest of a record is untouched.
         assert!(out.contains("\tGT:GQ:DP:AD\t0/1:12:.:3,2\n"));
     }
@@ -866,7 +885,9 @@ chr3\t700\t.\tC\tT\t50\tPASS\tCSQ=T|missense_variant|MODERATE|SCN5A|ENST8|||0.00
     /// MANE Plus Clinical transcripts carry clinically relevant exons the
     /// MANE Select one can lack (SCN5A's mutually exclusive exons): a
     /// stop-gain on the Plus Clinical transcript outranks an intronic
-    /// consequence on the Select one, and the tag names the Plus Clinical set.
+    /// consequence on the Select one, the tag names the Plus Clinical set,
+    /// and `PGP_TX_ID` names the winning transcript (ENST2, not the Select
+    /// ENST1).
     #[test]
     fn mane_plus_clinical_joins_the_mane_set() {
         let head = HEAD.replace(
@@ -887,22 +908,22 @@ chr3\t400\t.\tC\tT\t50\tPASS\tCSQ=T|missense_variant|MODERATE|SCN5A|ENST1|YES|NM
                 // Rare: the Plus Clinical stop-gain reaches the HIGH tier.
                 (
                     "100",
-                    "PGP_IMPACT=HIGH;PGP_CSQ=stop_gained;PGP_GENE=SCN5A;PGP_TX=MANE_PLUS_CLINICAL;PGP_FREQ=rare;PGP_CALL=ok"
+                    "PGP_IMPACT=HIGH;PGP_CSQ=stop_gained;PGP_GENE=SCN5A;PGP_TX=MANE_PLUS_CLINICAL;PGP_TX_ID=ENST2;PGP_FREQ=rare;PGP_CALL=ok"
                 ),
                 // Frequency unknown: the same.
                 (
                     "200",
-                    "PGP_IMPACT=HIGH;PGP_CSQ=stop_gained;PGP_GENE=SCN5A;PGP_TX=MANE_PLUS_CLINICAL;PGP_FREQ=unknown;PGP_CALL=ok"
+                    "PGP_IMPACT=HIGH;PGP_CSQ=stop_gained;PGP_GENE=SCN5A;PGP_TX=MANE_PLUS_CLINICAL;PGP_TX_ID=ENST2;PGP_FREQ=unknown;PGP_CALL=ok"
                 ),
                 // A tie keeps the first entry, the Select one.
                 (
                     "300",
-                    "PGP_IMPACT=HIGH;PGP_CSQ=stop_gained;PGP_GENE=SCN5A;PGP_TX=MANE;PGP_FREQ=rare;PGP_CALL=ok"
+                    "PGP_IMPACT=HIGH;PGP_CSQ=stop_gained;PGP_GENE=SCN5A;PGP_TX=MANE;PGP_TX_ID=ENST1;PGP_FREQ=rare;PGP_CALL=ok"
                 ),
                 // A minor transcript outside both MANE sets still does not count.
                 (
                     "400",
-                    "PGP_IMPACT=MODERATE;PGP_CSQ=missense_variant;PGP_GENE=SCN5A;PGP_TX=MANE;PGP_FREQ=rare;PGP_CALL=ok"
+                    "PGP_IMPACT=MODERATE;PGP_CSQ=missense_variant;PGP_GENE=SCN5A;PGP_TX=MANE;PGP_TX_ID=ENST1;PGP_FREQ=rare;PGP_CALL=ok"
                 ),
             ]
         );
@@ -935,14 +956,14 @@ chr3\t400\t.\tC\tT\t50\tPASS\tCSQ=T|missense_variant|MODERATE|SCN5A|ENST1|YES|NM
         let out = rank(Keep::NonCommon, floors, &format!("{HEAD}{BODY}"));
         assert!(out.contains("##PGP_CALL_FLOOR=GQ=0,DP=0,HET_AB=0-1.0,HOM_AB=0\n"));
         assert!(!out.contains("PGP_CALL=weak"));
-        assert!(out.contains("PGP_GENE=KCNQ1;PGP_TX=MANE;PGP_FREQ=rare"));
+        assert!(out.contains("PGP_GENE=KCNQ1;PGP_TX=MANE;PGP_TX_ID=ENST7;PGP_FREQ=rare"));
     }
 
     #[test]
     fn the_first_of_equally_severe_entries_wins() {
         let rec = "chr1\t1\t.\tA\tG\t50\tPASS\tCSQ=G|missense_variant|HIGH|FIRST|E1|YES||,G|stop_gained|HIGH|SECOND|E2|YES||\n";
         let out = rank(Keep::All, Floors::default(), &format!("{HEAD}{rec}"));
-        assert!(out.contains("PGP_CSQ=missense_variant;PGP_GENE=FIRST;PGP_TX=CANONICAL;PGP_FREQ=unknown;PGP_CALL=unknown\n"), "{out}");
+        assert!(out.contains("PGP_CSQ=missense_variant;PGP_GENE=FIRST;PGP_TX=CANONICAL;PGP_TX_ID=E1;PGP_FREQ=unknown;PGP_CALL=unknown\n"), "{out}");
     }
 
     #[test]

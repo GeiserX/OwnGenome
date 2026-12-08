@@ -777,6 +777,7 @@ fn clinical_mane_and_call_quality_keep_weak_and_unknown_rows_out_of_the_rare_cou
     };
     assert!(find("TTN").is_none() && find("KCNQ1").is_none());
     expect(find("SCN5A").unwrap(), "transcript", r#""CANONICAL""#);
+    expect(find("SCN5A").unwrap(), "transcript_id", r#""ENST9""#);
     expect(find("SCN5A").unwrap(), "consequence", r#""stop_gained""#);
     expect(find("BRCA2").unwrap(), "weak_call", "true");
     expect(find("LDLR").unwrap(), "weak_call", "true");
@@ -792,6 +793,30 @@ fn clinical_mane_and_call_quality_keep_weak_and_unknown_rows_out_of_the_rare_cou
     let sf = at(data(&summary, "clinical"), "acmg_sf");
     expect(sf, "high_impact_rare", "4");
     expect(sf, "high_impact_weak", "0");
+}
+
+/// SCN5A's MANE Plus Clinical transcript holds exons the MANE Select one
+/// lacks: a stop-gain there is a HIGH entry of the ACMG SF card, named by the
+/// Plus Clinical set and its own accession, not the Select one's.
+#[test]
+fn a_mane_plus_clinical_stop_gain_is_high_with_its_accession() {
+    let d = Sample::new("clinical-mane-plus", "S");
+    let head = VCF.replacen("#CHROM", "##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Consequence annotations from Ensembl VEP. Format: Allele|Consequence|IMPACT|SYMBOL|Feature|CANONICAL|MANE_SELECT|MANE_PLUS_CLINICAL|MAX_AF\">\n#CHROM", 1);
+    d.gzip(CLINICAL_VCF, &format!(
+        "{head}chr3\t100\t.\tC\tT\t50\tPASS\tCSQ=T|intron_variant|MODIFIER|SCN5A|ENST1|YES|NM_1||0.0001,T|stop_gained|HIGH|SCN5A|ENST2|||NM_2|0.0001\tGT:GQ:DP:AD\t0/1:50:30:15,15\n"
+    ));
+    let summary = d.collect();
+    let sf = at(data(&summary, "clinical"), "acmg_sf");
+    let Value::Array(rows) = at(sf, "high_impact") else {
+        panic!("missing high impact rows")
+    };
+    let scn5a = rows
+        .iter()
+        .find(|row| matches!(at(row, "gene"), Value::Str(g) if g == "SCN5A"))
+        .expect("the Plus Clinical stop-gain is a HIGH entry");
+    expect(scn5a, "transcript", r#""MANE_PLUS_CLINICAL""#);
+    expect(scn5a, "transcript_id", r#""ENST2""#);
+    expect(scn5a, "consequence", r#""stop_gained""#);
 }
 
 #[test]
