@@ -1,0 +1,1 @@
+- CHIP docs: say that FilterMutectCalls marks every allele of a site with two passing alternate alleles `multiallelic`, so a hotspot clone there is listed as `filtered` and needs a look at the reads.

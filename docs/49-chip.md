@@ -80,6 +80,8 @@ The rules are tested in that order, so a call is `low_vaf` only when it passed t
 
 A `chip` row is a possible finding, not a diagnosis, and its `note` starts with `possible clonal haematopoiesis (not a diagnosis)`, then the class rule it matched. CHIP itself is a clinical term: it also needs a normal blood count and no blood cancer, which a genome cannot show.
 
+FilterMutectCalls filters a whole site. When it calls a second alternate allele at the same base and both pass its quality cut, it marks every allele there `multiallelic`, the real clone among them. Such a change is `filtered`, with `FilterMutectCalls: multiallelic` in its `note`, even at a hotspot of its gene's class, so the section can say "No CHIP call." with a clone in the reads. Look for that note in `chip/${SAMPLE}_chip.tsv` and check the reads at that base.
+
 5. A `chip` call whose reads also fit an inherited heterozygous variant keeps its status and gets one more sentence in its `note`: `10 of 30 reads also fit an inherited heterozygous variant`. The test is a binomial count at 50%: the reads fit when at least 1 in 100 inherited heterozygous variants at that depth would show as few reads with the change, or fewer. At 20x that is 5 reads of 20 and up (25%), at 30x 9 of 30 and up (30%), at 40x 13 of 40 and up (33%). From 60x the fit starts at the 35% cut, so no counted call gets the sentence there. These calls stay counted, because a real clone of 25% to 35% looks the same, and the step's log line counts them apart: `2 CHIP calls in 13 genes (possible clonal haematopoiesis, not a diagnosis; 1 of them also fits an inherited variant; ...)`.
 
 ## The read-support limit
