@@ -1,0 +1,4 @@
+
+# Intentional family prepare expectations: somalier's pedigree keeps every person.
+family	prepare-trio	out/family.ped	family.ped keeps every pedigree person with the parents the pedigree names, so somalier relate expects relatives joined through people who were not sequenced
+family	prepare-duo	out/family.ped	family.ped keeps every pedigree person with the parents the pedigree names, so somalier relate expects relatives joined through people who were not sequenced
