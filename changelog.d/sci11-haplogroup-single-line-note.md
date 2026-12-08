@@ -1,0 +1,1 @@
+- The mitochondrial and Y haplogroup cards, in the text, HTML and live reports, now say a haplogroup follows one line only (the direct maternal or paternal line) and does not give your ethnicity or overall ancestry.
