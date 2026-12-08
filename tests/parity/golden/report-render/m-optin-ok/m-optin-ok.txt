@@ -80,7 +80,7 @@
   Reported at a cell fraction of 0.050 or more at 30.0x (read-sampling floor 0.020, minimum 0.05; 2090000 heterozygous sites on chr1-chr22)
   CN-LOH on 20p, to the p telomere, chr20:60000-20000000 (19.94 Mb): about 0.150 of the cells
   loss on 1p, chr1:500-500 (0.00 Mb): about 0.2 of the cells
-  Large gains, losses and copy-neutral losses of heterozygosity (CN-LOH) carried by a share of the blood cells, from MoChA on the phased heterozygous sites of chr1 to chr22. In a UK Biobank study they became more common with age and went with a higher risk of a later blood cancer (Loh et al. 2018). That is a population-level association, not a diagnosis; an event is confirmed on a new blood sample. Below the floor nothing is reported, and an event above it can still be missed. Every MoChA call, with the reason it was or was not reported: mosaic/<sample>_mocha.tsv.
+  Large gains, losses and copy-neutral losses of heterozygosity (CN-LOH) carried by a share of the blood cells, from MoChA on the phased heterozygous sites of chr1 to chr22. In a UK Biobank study they became more common with age and went with a higher risk of a later blood cancer (Loh et al. 2018). That is a population-level association, not a diagnosis; an event is confirmed on a new blood sample. Below the floor nothing is reported, and an event above it can still be missed, notably a CN-LOH carried by most of the cells, whose heterozygous sites then look homozygous (the phased-share check counts only the sites still called heterozygous). Every MoChA call, with the reason it was or was not reported: mosaic/<sample>_mocha.tsv.
 
 ################################################################################
 #  3. CARRIER: What could I pass on to a child?
