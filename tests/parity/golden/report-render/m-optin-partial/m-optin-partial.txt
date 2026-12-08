@@ -68,7 +68,7 @@
   Detection limit: a clone of VAF about 2% or more is found 8 times in 10 at this depth (median 30x over the genes' coding exons). CHIP starts at a VAF of 2%: smaller clones are likely missed, so no call does not rule one out.
   Too shallow or not on the reference: JAK2, TP53.
   2 other protein changes listed, not counted: chip/S_chip.tsv.
-  Clonal haematopoiesis is common with age and most people with it never get a blood cancer: a call here is not a diagnosis. A call is a change in a CHIP gene's published classes, found by Mutect2 without a matched normal; one at a VAF of 35% or more is left out as possibly inherited. docs/49-chip.md says how to read it.
+  Clonal haematopoiesis is common with age and most people with it never get a blood cancer: a call here is not a diagnosis. A call is a change in a CHIP gene's published classes, found by Mutect2 without a matched normal; one at a VAF of 35% or more is left out as possibly inherited. In population studies CHIP also went with a higher risk of coronary heart disease (Jaiswal et al. 2017); a clinician can review the usual heart risk factors. This screen does not measure that risk. docs/49-chip.md says how to read it.
 
 ## Mosaic loss of chromosome Y or X
 ---

@@ -114,6 +114,25 @@ fn the_chip_lines_show_the_call_the_limit_and_the_uncovered_gene() {
     assert!(frame_of(&page, "chip").contains("<h2>Clonal Haematopoiesis (CHIP)</h2>"));
 }
 
+/// The CHIP note names the population link with coronary heart disease
+/// beside the blood-cancer one, and says the screen does not measure it.
+#[test]
+fn the_chip_note_names_the_coronary_heart_disease_link() {
+    let (txt, page) = both(&chip_summary(CHIP_CALL));
+    for out in [&txt, &page] {
+        assert!(
+            out.contains(
+                "CHIP also went with a higher risk of coronary heart disease (Jaiswal et al. 2017)"
+            ),
+            "{out}"
+        );
+        assert!(
+            out.contains("This screen does not measure that risk."),
+            "{out}"
+        );
+    }
+}
+
 // --- step 47, viral -----------------------------------------------------------------
 
 fn viral_summary(data: &str) -> String {

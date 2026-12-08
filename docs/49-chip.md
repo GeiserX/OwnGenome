@@ -4,7 +4,7 @@
 
 Looks for mutations that blood stem cells acquired during life and that now sit in a clone of the blood: clonal haematopoiesis of indeterminate potential (CHIP). It calls low-VAF changes in 13 CHIP genes (DNMT3A, TET2, ASXL1, JAK2, TP53, PPM1D, SF3B1, SRSF2, U2AF1, CBL, GNB1, IDH1, IDH2), keeps the ones in each gene's published classes, and says how small a clone it could have found at the sample's depth. Opt-in.
 
-This is not a diagnosis. CHIP becomes common with age, and most people who have it never get a blood cancer.
+This is not a diagnosis. CHIP becomes common with age, and most people who have it never get a blood cancer. In population studies CHIP also went with a higher risk of coronary heart disease ([Jaiswal et al. 2017](https://doi.org/10.1056/NEJMoa1701719)); this screen does not measure that risk.
 
 ## Why
 
@@ -128,7 +128,7 @@ Not measured on a whole genome. Mutect2 reads about 35 kb of the BAM, which take
 
 ## Notes
 
-- A `chip` row is a possible finding worth showing a haematologist, together with a blood count. It does not mean a blood cancer, and the risks the studies report are averages over many people.
+- A `chip` row is a possible finding worth showing a haematologist, together with a blood count. Given the link with coronary heart disease, a clinician can also review the usual heart risk factors (blood pressure, cholesterol, smoking, diabetes). It does not mean a blood cancer, and the risks the studies report are averages over many people.
 - Tumour-only calling cannot prove a change is acquired. The VAF rule removes most inherited variants, but a change at 35% or more is never counted, and a real large clone there is missed too. A counted call with the germline-fit sentence may be inherited: a test of a second tissue (a cheek swab or hair) or of a parent tells the two apart.
 - A clone under 2% is not CHIP by its definition, so a call under 2% is `low_vaf` and not counted. Such a call needs 3 reads with the change, so more than 150 reads over the site: it shows only where the depth is far above a usual 30x genome.
 - **U2AF1 on the default reference.** GRCh38 added to the short arm of chr21 a near copy of the U2AF1 locus that real genomes do not have, and the no-ALT analysis set keeps it. Reads from U2AF1 then fit both copies equally well and get mapping quality 0. Miller et al. 2022 (PMID 35041928) found that GRCh38 pipelines missed U2AF1 mutations for this reason, and that they were found again once the copy was masked. This step counts depth and Mutect2 reads only from mapping quality 20 up, so on the default reference expect U2AF1 to show `too_shallow` or `partly_covered` in `chip_depth.tsv`, or a read-support limit far above the other genes'. Either way, no call at S34 or Q157 does not mean there is none. The fix is the masked reference, at the same coordinates: `setup.sh --masked-reference` builds it, with the false copies set to N as FixItFelix (Behera et al. 2023, PMID 36810122) and GIAB do, and a sample realigned to it gets its U2AF1 reads back ([the masked reference](realignment.md#the-masked-reference)). On chr21 of GIAB's HG002, step 16b reads U2AF1 on the masked reference and not on the default one (CI case `fixitfelix-chr21-1`); this step has not been measured on a whole genome either way.

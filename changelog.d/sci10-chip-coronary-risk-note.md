@@ -1,0 +1,1 @@
+- The CHIP note and the live CHIP finding now say that, in population studies, CHIP went with a higher risk of coronary heart disease, and that this screen does not measure that risk.
