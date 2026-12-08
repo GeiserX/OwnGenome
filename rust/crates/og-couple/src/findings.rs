@@ -240,6 +240,9 @@ pub struct Clinvar {
     /// Evidence that cannot establish carrier status on its own, including
     /// low-function alleles, pseudodeficiency alleles, and unassigned Q318X.
     pub aside: Vec<String>,
+    /// The file declares genotyping array data (chip-to-vcf): only the
+    /// array's preselected sites were tested, hit or no hit.
+    pub array: bool,
 }
 
 /// Step 06's hits in listed genes. Preserve uncertain and low-function
@@ -255,6 +258,7 @@ pub fn clinvar(
         findings: Vec::new(),
         total: 0,
         aside: Vec::new(),
+        array: false,
     };
     let mut held_genes = HashSet::new();
     let floor = Cell::new(Floor::default());
@@ -432,6 +436,7 @@ pub fn clinvar(
         Ok(())
     };
     sample_vcf(path, sample, false, metadata, record)?;
+    out.array = array.get();
     // A held alternate can leave the supported genotype insufficient for
     // a transmission model, even though the supported finding still counts.
     for finding in &mut out.findings {
