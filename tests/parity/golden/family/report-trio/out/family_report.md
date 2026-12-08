@@ -28,7 +28,7 @@ De novo candidates (an allele neither parent has): 5, 2 of them with GQ >= 20 an
 
 ## Compound heterozygotes
 
-Pairs of the clinical filter's candidate variants a child carries heterozygous in one gene: 3; in trans (one from each parent, both copies of the gene hit) 1, in cis (both from one parent) 2, origin unknown 0 (`compound_het.tsv`).
+Pairs of the clinical filter's candidate variants a child carries heterozygous in one gene: 3; in trans (on different copies of the chromosome, both copies of the gene hit: one from each parent, or the two ALTs of one call) 1, in cis (both on the copy from one parent) 2, phase unknown 0 (`compound_het.tsv`).
 
 ## Chromosome map
 

@@ -210,7 +210,8 @@ fn a_two_alt_call_from_both_parents_is_one_pair_in_trans() {
     let md = fs::read_to_string(out.join("family_report.md")).unwrap();
     assert!(
         md.contains(
-            "in one gene: 1; in trans (one from each parent, both copies of the gene hit) 1"
+            "in one gene: 1; in trans (on different copies of the chromosome, both copies of the gene hit: \
+             one from each parent, or the two ALTs of one call) 1"
         ),
         "the report counts the pair: {md}"
     );
@@ -659,6 +660,11 @@ fn candidates_pair_when_the_parents_have_no_call_at_one_site() {
         ]],
         "a site with no parent call still pairs, phase unknown"
     );
+    let md = fs::read_to_string(out.join("family_report.md")).unwrap();
+    assert!(
+        md.contains(") 0, in cis (both on the copy from one parent) 0, phase unknown 1"),
+        "{md}"
+    );
 }
 
 #[test]
@@ -696,6 +702,18 @@ fn a_two_alt_call_is_in_trans_when_the_parents_have_no_call() {
         ]],
         "a 1/2 child with no parent call: one pair in trans"
     );
+    // The summary defines in trans by the copies, not by the parents: no
+    // parent is known to have passed either ALT on here.
+    let md = fs::read_to_string(out.join("family_report.md")).unwrap();
+    assert!(
+        md.contains(
+            "in trans (on different copies of the chromosome, both copies of the gene hit: one from \
+             each parent, or the two ALTs of one call) 1, in cis (both on the copy from one parent) 0, \
+             phase unknown 0"
+        ),
+        "{md}"
+    );
+    assert!(!md.contains("in trans (one from each parent"), "{md}");
 }
 
 #[test]

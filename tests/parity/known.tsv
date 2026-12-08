@@ -793,3 +793,7 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# Intentional family report expectations after the compound-het summary defines in trans and in cis by chromosome copies: a 1/2 call is in trans with no parent known, and the last count is phase unknown.
+family	report-trio	out/family_report.md	the pair summary defines in trans by copies (one from each parent, or the two ALTs of one call) and counts phase unknown
+family	report-trio	stdout	the pair summary defines in trans by copies (one from each parent, or the two ALTs of one call) and counts phase unknown

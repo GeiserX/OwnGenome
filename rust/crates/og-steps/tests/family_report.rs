@@ -723,7 +723,8 @@ fn report_alleles_de_novo_compound_het_phase() {
         assert!(
             md.contains("De novo candidates (an allele neither parent has): 1, 1")
                 && md.contains(
-                    "in trans (one from each parent, both copies of the gene hit) 1, in cis (both from one parent) 1"
+                    "in trans (on different copies of the chromosome, both copies of the gene hit: one from \
+                     each parent, or the two ALTs of one call) 1, in cis (both on the copy from one parent) 1"
                 ),
             "the report states the de novo count and the pairs: {md}"
         );

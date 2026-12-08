@@ -1110,8 +1110,9 @@ fn markdown(
         let c = comp.iter().filter(|r| r[6] == "in cis").count();
         l.push(format!(
             "Pairs of the clinical filter's candidate variants a child carries heterozygous in one gene: \
-             {}; in trans (one from each parent, both copies of the gene hit) {t}, in cis (both from one \
-             parent) {c}, origin unknown {} (`compound_het.tsv`).",
+             {}; in trans (on different copies of the chromosome, both copies of the gene hit: one from \
+             each parent, or the two ALTs of one call) {t}, in cis (both on the copy from one parent) {c}, \
+             phase unknown {} (`compound_het.tsv`).",
             comp.len(),
             comp.len() - t - c
         ));
