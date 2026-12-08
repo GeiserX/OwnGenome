@@ -41,7 +41,8 @@
     chrM:302 A>AC  AF 0.3
   Annotation (mito/S_annotated.tsv): ClinVar 2026-10-01; gnomAD unknown
   ClinVar pathogenic or likely pathogenic: 1
-  Confirmed disease variants (assets/mito_confirmed.tsv): 0
+  Listed mtDNA disease variants (a short list of common point variants, assets/mito_confirmed.tsv; not a full screen): 0
+    Other disease-causing mtDNA variants show only in the ClinVar pathogenic or likely pathogenic count, when ClinVar is annotated.
   mtDNA copy number: not assessed (no chrM reads in the BAM)
   Length heteroplasmy in the D-loop poly-C tracts is found in most people and is usually technical; it is listed here and not counted as heteroplasmy.
   ClinVar and gnomAD v3.1 (chrM sites) annotate the calls in step 20. MITOMAP (mitomap.org) has the curated disease status of mtDNA variants; it is a manual lookup, as it refuses scripted requests.

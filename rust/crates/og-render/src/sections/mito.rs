@@ -305,6 +305,9 @@ fn listed(dl: &Value) -> Result<(&[Value], usize), Malformed> {
     Ok((rows, named))
 }
 
+/// The listed variants are a few common ones, so a zero says nothing of the rest.
+const MITO_LISTED_SCOPE: &str = "Other disease-causing mtDNA variants show only in the ClinVar pathogenic or likely pathogenic count, when ClinVar is annotated.";
+
 /// Step 20's confirmed variants, large deletions and copy number, the same
 /// in both reports.
 pub fn mito_extended_lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
@@ -312,16 +315,17 @@ pub fn mito_extended_lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
     if let Some(conf) = d.get("confirmed")? {
         let conf = items(Some(conf), "sections.mito.data.confirmed")?;
         lines.push(format!(
-            "Confirmed disease variants (assets/mito_confirmed.tsv): {}",
+            "Listed mtDNA disease variants (a short list of common point variants, assets/mito_confirmed.tsv; not a full screen): {}",
             conf.iter().filter(|v| confirmed_sample_call(v)).count()
         ));
         for v in conf {
             lines.push(format!("  {}", mito_confirmed_text(v)?));
         }
+        lines.push(format!("  {MITO_LISTED_SCOPE}"));
     }
     if let Some(n) = d.get("confirmed_note")?.filter(|v| truthy(v)) {
         lines.push(format!(
-            "Confirmed disease variants: not checked ({})",
+            "Listed mtDNA disease variants: not checked ({})",
             py(n)?
         ));
     }
@@ -544,12 +548,13 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         let conf = items(Some(conf), "sections.mito.data.confirmed")?;
         let confirmed = conf.iter().filter(|v| confirmed_sample_call(v)).count();
         body.push(stat(
-            "Confirmed disease variants",
+            "Listed mtDNA disease variants (short list; not a full screen)",
             count(confirmed.to_string(), confirmed > 0),
         ));
         for v in conf {
             body.push(Line::Note(mito_confirmed_text(v)?));
         }
+        body.push(Line::Note(MITO_LISTED_SCOPE.to_owned()));
     }
     if let Some(dl) = mi.get("deletions")?.filter(|v| truthy(v)) {
         let (rows, named) = listed(dl)?;
