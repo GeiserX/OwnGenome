@@ -784,6 +784,8 @@ bloodtype	bombay-null-null	stdout	ABO confidence also reflects the underlying ge
 bloodtype	bombay-null-null	t.tsv	ABO confidence also reflects the underlying genotype evidence.
 bloodtype	indexed-bombay	stdout	ABO confidence also reflects the underlying genotype evidence.
 bloodtype	indexed-bombay	t.tsv	ABO confidence also reflects the underlying genotype evidence.
+report-render	m-mito-ok	m-mito-ok.txt	the mtDNA copies caveat says that in blood platelets add mtDNA without a nucleus, so the number also depends on the mix of cells
+report-render	m-mito-ok	m-mito-ok.html	the mtDNA copies caveat says that in blood platelets add mtDNA without a nucleus, so the number also depends on the mix of cells
 summary-collect	c-nf	nf.json	A current Haplocheck result is required to attribute mitochondrial findings to the sample.
 summary-collect	c-bad2	bad2.json	A current Haplocheck result is required to attribute mitochondrial findings to the sample.
 summary-collect	all-nf	all-nf.json	A current Haplocheck result is required to attribute mitochondrial findings to the sample.
@@ -793,5 +795,3 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
-report-render	m-mito-ok	m-mito-ok.txt	the mtDNA copies caveat says that in blood platelets add mtDNA without a nucleus, so the number also depends on the mix of cells
-report-render	m-mito-ok	m-mito-ok.html	the mtDNA copies caveat says that in blood platelets add mtDNA without a nucleus, so the number also depends on the mix of cells
