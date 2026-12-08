@@ -81,6 +81,7 @@ How to read the genotype line:
 | `no call (reference block ... has no genotype)` | the block supplies no called allele |
 | `no usable call (...; VCF GT ...)` | zero read depth, genotype quality below 20, or a failed caller filter. The original GT and available depth and quality are shown |
 | `A/. (half call ...)` | the file supplies one allele and leaves the other unknown |
+| `A (reference, one allele recorded (ploidy not resolved) ...)` | a reference block records one allele where you have two copies (an autosome, the PARs, a female's X); the other copy is unknown, and the base does not count toward a gene's coverage |
 | `this position lies inside the variant called at ...` | the position is part of a longer variant (a deletion) that starts before it |
 | `filter: RefCall` (or another filter) | the caller did not pass the call; read it as uncertain |
 

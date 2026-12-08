@@ -240,10 +240,14 @@ fn site_genotype(
                 .collect::<Vec<_>>()
                 .join(if phased { "|" } else { "/" });
             let what = if idx.iter().all(is_ref) {
-                if idx.len() == 1 && biologically_haploid(chrom, pos, summary) {
+                if idx.len() != 1 {
+                    "homozygous reference"
+                } else if biologically_haploid(chrom, pos, summary) {
                     "hemizygous reference"
                 } else {
-                    "homozygous reference"
+                    // One recorded allele at a two-copy locus says nothing
+                    // about the other copy.
+                    "reference, one allele recorded (ploidy not resolved)"
                 }
             } else {
                 let marks: Vec<Option<u8>> = idx.iter().map(|i| is_ref(i).then_some(0)).collect();
@@ -434,7 +438,13 @@ fn site(a: &Ask, out: &mut String) -> Result<(), Error> {
 }
 
 /// Count intervals covered by a usable variant or an uncontradicted reference block.
-fn covered(gvcf: &Region, chrom: &str, start: u64, end: u64) -> Result<u64, Error> {
+fn covered(
+    gvcf: &Region,
+    chrom: &str,
+    start: u64,
+    end: u64,
+    summary: Option<&Summary>,
+) -> Result<u64, Error> {
     enum Evidence {
         Variant,
         Block,
@@ -454,6 +464,11 @@ fn covered(gvcf: &Region, chrom: &str, start: u64, end: u64) -> Result<u64, Erro
                 && bases
                     .iter()
                     .all(|base| !matches!(base, None | Some("<*>" | "<NON_REF>" | "*")))
+                // A one-allele block covers only a locus with one copy.
+                && (bases.len() != 1
+                    || !r.is_block()
+                    || (biologically_haploid(chrom, first, summary)
+                        && biologically_haploid(chrom, last, summary)))
         } else {
             false
         };
@@ -507,7 +522,7 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
         .checked_sub(start)
         .filter(|&s| s > 0)
         .ok_or_else(|| Error::other(format!("the gene span {start}-{end} is empty")))?;
-    let cov = covered(a.gvcf, &chrom, start, end)?;
+    let cov = covered(a.gvcf, &chrom, start, end, a.summary)?;
     push(
         out,
         format!(
@@ -621,7 +636,42 @@ mod tests {
             ],
         };
         // 100-104 by the deletion, 101-103 again by the block: 5 bases, not 8.
-        assert_eq!(covered(&g, "7", 100, 109).unwrap(), 5);
+        assert_eq!(covered(&g, "7", 100, 109, None).unwrap(), 5);
+    }
+
+    #[test]
+    fn one_reference_allele_covers_only_a_one_copy_locus() {
+        let rec = |l: &str| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap();
+        let region = |chrom: &str, start: u64| Region {
+            csq: Csq::default(),
+            records: vec![rec(&format!(
+                "{chrom}\t{start}\t.\tA\t<*>\t0\t.\tEND={}\tGT:GQ:MIN_DP\t0:50:25",
+                start + 9
+            ))],
+        };
+        let sex = |sx: &str| -> Summary {
+            Ok(pycompat::json::loads(&format!(
+                r#"{{"sections":{{"sex_check":{{"state":"ok","data":{{"inferred_sex":"{sx}"}}}}}}}}"#
+            ))
+            .unwrap())
+        };
+        let (male, female) = (sex("male"), sex("female"));
+        let cov = |chrom: &str, start: u64, summary: &Summary| {
+            covered(
+                &region(chrom, start),
+                chrom.trim_start_matches("chr"),
+                start,
+                start + 9,
+                Some(summary),
+            )
+            .unwrap()
+        };
+        // An autosome, PAR1 and a female's X: one recorded copy of two.
+        assert_eq!(cov("chr1", 100, &male), 0);
+        assert_eq!(cov("chrX", 100_000, &male), 0);
+        assert_eq!(cov("chrX", 101_399_700, &female), 0);
+        // A male's X outside the PARs has one copy.
+        assert_eq!(cov("chrX", 101_399_700, &male), 10);
     }
 
     #[test]
@@ -634,10 +684,10 @@ mod tests {
                 rec("chr7\t101\t.\tC\t<*>\t0\t.\tEND=103\tGT:GQ:MIN_DP\t0/0:40:28"),
             ],
         };
-        assert_eq!(covered(&g, "7", 101, 103).unwrap(), 0);
+        assert_eq!(covered(&g, "7", 101, 103, None).unwrap(), 0);
         g.records
             .push(rec("chr7\t102\t.\tG\tC\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50"));
-        assert_eq!(covered(&g, "7", 101, 103).unwrap(), 1);
+        assert_eq!(covered(&g, "7", 101, 103, None).unwrap(), 1);
     }
 
     #[test]
@@ -650,7 +700,7 @@ mod tests {
                 rec("chr7\t150\t.\tA\t<*>\t0\t.\tEND=121\tGT:GQ:MIN_DP\t0/0:40:28"),
             ],
         };
-        assert_eq!(covered(&g, "7", 100, 200).unwrap(), 101);
+        assert_eq!(covered(&g, "7", 100, 200, None).unwrap(), 101);
     }
 
     #[test]
@@ -679,8 +729,8 @@ mod tests {
         assert!(site(135)[0].contains("A/. (half call"));
         assert!(site(145)[0].contains("A/A (homozygous reference"));
         assert!(site(150)[0].contains("zero read depth"));
-        assert_eq!(covered(&g, "7", 100, 109).unwrap(), 0);
-        assert_eq!(covered(&g, "7", 100, 150).unwrap(), 10);
+        assert_eq!(covered(&g, "7", 100, 109, None).unwrap(), 0);
+        assert_eq!(covered(&g, "7", 100, 150, None).unwrap(), 10);
     }
 
     #[test]
@@ -800,10 +850,10 @@ mod tests {
                 lines[0], "genotype: no usable call (genotype quality below 20; VCF GT 0/1)",
                 "{filter}"
             );
-            assert_eq!(covered(&held, "7", 100, 105).unwrap(), 0, "{filter}");
+            assert_eq!(covered(&held, "7", 100, 105, None).unwrap(), 0, "{filter}");
         }
-        assert_eq!(covered(&g_refcall, "7", 100, 105).unwrap(), 3);
-        assert_eq!(covered(&g_lowqual, "7", 100, 105).unwrap(), 3);
+        assert_eq!(covered(&g_refcall, "7", 100, 105, None).unwrap(), 3);
+        assert_eq!(covered(&g_lowqual, "7", 100, 105, None).unwrap(), 3);
 
         // Passing called variant wins over an earlier filtered called variant.
         let g_pass_over_filt = Region {
@@ -819,7 +869,7 @@ mod tests {
             lines[0],
             "genotype: this position lies inside the variant called at chr7:100 ACGTA>AC, genotype ACGTA/AC (heterozygous)"
         );
-        assert_eq!(covered(&g_pass_over_filt, "7", 100, 105).unwrap(), 5);
+        assert_eq!(covered(&g_pass_over_filt, "7", 100, 105, None).unwrap(), 5);
     }
 
     #[test]
@@ -860,7 +910,8 @@ mod tests {
             out.lines().nth(1).unwrap().trim().to_owned()
         };
 
-        // Probe 2a: autosome GT=0 caller oddity stays homozygous reference.
+        // Probe 2a: an autosome GT=0 records one reference copy; it does not
+        // show that the second copy is reference.
         assert_eq!(
             run_site(
                 "chr1",
@@ -869,9 +920,9 @@ mod tests {
                 "chr1\t100\t.\tA\t<*>\t0\t.\tEND=200\tGT:GQ:MIN_DP\t0:50:25",
                 Some("male"),
             ),
-            "genotype: A (homozygous reference, inside the reference block chr1:100-200)"
+            "genotype: A (reference, one allele recorded (ploidy not resolved), inside the reference block chr1:100-200)"
         );
-        // Probe 2b: chrX PAR1 GT=0 caller oddity stays homozygous reference even in a male.
+        // Probe 2b: chrX PAR1 is diploid in a male too.
         assert_eq!(
             run_site(
                 "chrX",
@@ -880,9 +931,9 @@ mod tests {
                 "chrX\t100000\t.\tA\t<*>\t0\t.\tEND=100200\tGT:GQ:MIN_DP\t0:50:25",
                 Some("male"),
             ),
-            "genotype: A (homozygous reference, inside the reference block chrX:100000-100200)"
+            "genotype: A (reference, one allele recorded (ploidy not resolved), inside the reference block chrX:100000-100200)"
         );
-        // Female sample on non-PAR chrX stays homozygous reference.
+        // A female has two X chromosomes outside the PARs too.
         assert_eq!(
             run_site(
                 "chrX",
@@ -891,7 +942,7 @@ mod tests {
                 "chrX\t101399700\t.\tC\t<*>\t0\t.\tEND=101399800\tGT:GQ:MIN_DP\t0:50:25",
                 Some("female"),
             ),
-            "genotype: C (homozygous reference, inside the reference block chrX:101399700-101399800)"
+            "genotype: C (reference, one allele recorded (ploidy not resolved), inside the reference block chrX:101399700-101399800)"
         );
         // Male sample on non-PAR chrX is hemizygous reference.
         assert_eq!(
