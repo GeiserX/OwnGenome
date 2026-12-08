@@ -80,6 +80,11 @@ ANN=""
 for f in "${S}/vep/${SAMPLE}_annotated.vcf.gz" "${S}/vep/${SAMPLE}_vep.vcf.gz"; do
   if [ -s "$f" ]; then ANN=$f; break; fi
 done
+# An annotation older than the callset can hold the genotypes of an earlier
+# callset (vcf/<sample>.vcf.gz replaced without rerunning step 13). og marks
+# each genotype it reads from it.
+ANN_OLDER=""
+if [ -n "$ANN" ] && [ "$ANN" -ot "$VCF" ]; then ANN_OLDER="vcf/${SAMPLE}.vcf.gz"; fi
 SUMMARY="${S}/summary.json"
 [ -s "$SUMMARY" ] || SUMMARY=""
 SITES="${REF_DIR}/consumer/23andme_v5_sites_dbsnp${CONSUMER_DBSNP_BUILD}.tsv.gz"
@@ -91,6 +96,9 @@ echo "=== Genome lookup: ${SAMPLE} ==="
 echo "Genotypes:  ${GVCF}"
 echo "Annotation: ${ANN:-none (step 13 writes vep/${SAMPLE}_vep.vcf.gz)}"
 echo "Reports:    ${SUMMARY:-none (generate-report.sh writes summary.json)}"
+if [ -n "$ANN_OLDER" ]; then
+  echo "WARNING: the annotation is older than ${ANN_OLDER}; its genotypes and ClinVar rows may come from an earlier callset. Rerun step 13 (and 30)."
+fi
 echo ""
 
 # og runs in OG_IMAGE (it needs no tool of its own; any image would do),
@@ -117,6 +125,7 @@ else
 fi
 ARGS=(--gvcf "$gvcf_c" --table /pgp-assets/traits.tsv --table /pgp-assets/bloodtype_markers.tsv)
 [ -z "$ANN" ] || ARGS+=(--annotated "$(cpath "$ANN")")
+[ -z "$ANN_OLDER" ] || ARGS+=(--annotated-older-than "$ANN_OLDER")
 [ -z "$SUMMARY" ] || ARGS+=(--summary "$(cpath "$SUMMARY")")
 [ -z "$SITES" ] || ARGS+=(--sites "$(ref_c "$SITES")")
 [ -z "$GENES" ] || ARGS+=(--genes "$(ref_c "$GENES")")

@@ -1,0 +1,1 @@
+- `owngenome-lookup.sh` warns when the annotated VCF (step 13 or 30) is older than `vcf/<sample>.vcf.gz`, and marks each genotype it reads from that file with "may come from an earlier callset; rerun step 13 (and 30)". Before, a callset replaced without rerunning step 13 could show the old annotation's genotypes and ClinVar rows as if they were current.
