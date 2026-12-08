@@ -108,7 +108,7 @@ Open `<sample>_fastp.html` in a browser to see:
 - **Quality score distribution** — per-base quality across read positions
 - **Base content** — A/T/G/C/N proportions (should be ~25% each, flat across positions)
 - **Adapter content** — fraction of reads with detected adapters
-- **Insert size distribution** — fragment length peak (typically 300-500bp for WGS)
+- **Insert size distribution** — estimated only from pairs whose two reads overlap by at least 30 bases (fastp's default, which this step keeps), so inserts up to about twice the read length minus 30: about 270 bp for 2x150 reads. A longer insert is counted as unknown and left out of the histogram, and how many pairs overlap varies by library. For a usual WGS library most pairs are unknown, and the peak shows only the short-insert tail, not the whole library. The insert size of the whole library comes from the aligned pairs after step 2, for example `samtools stats` or Picard `CollectInsertSizeMetrics` on the BAM
 - **Duplication rate** — estimated from the first 1M reads
 
 ### What to look for
