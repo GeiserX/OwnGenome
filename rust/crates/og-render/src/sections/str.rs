@@ -274,6 +274,23 @@ pub fn penetrance_text(l: &Value) -> Result<Option<String>, Malformed> {
 /// with carrier status, two are both expanded, and anything else is
 /// unresolved. A motif-defined locus (RFC1) needs a pathogenic motif
 /// verdict for either reading. Stranger's raw grade is named apart.
+/// Why the motif count does not support a size reading at a locus whose
+/// disease association rests on the repeat motif (RFC1's AAGGG): anything
+/// but a `pathogenic_motif` verdict, a missing motif count included, or
+/// `None` when the motif supports it or the locus is not read by motif.
+pub fn motif_unresolved(l: &Value) -> Result<Option<&'static str>, Malformed> {
+    let verdict = match at(l, "rfc1_motif")?.or(at(l, "motif")?) {
+        Some(m) => text_or_empty(m, "verdict")?,
+        None if is_str(at(l, "locus")?, "RFC1") => String::new(),
+        None => return Ok(None),
+    };
+    Ok(match verdict.as_str() {
+        "pathogenic_motif" => None,
+        "benign_motif" => Some("the motif count reads it as a benign motif"),
+        _ => Some("the motif evidence is not resolved"),
+    })
+}
+
 pub fn recessive_text(l: &Value) -> Result<Option<String>, Malformed> {
     let raw = text_or_empty(l, "status")?;
     if !clinical_status(l)?.is_empty() || !raw.split(',').any(|s| s == "full_mutation") {
@@ -313,10 +330,10 @@ pub fn recessive_text(l: &Value) -> Result<Option<String>, Malformed> {
                 return None;
             }
             let n = c.parse::<i64>().ok()?;
+            // ExpansionHunter writes one interval per allele; one that
+            // does not match the alleles one to one supports none of them.
             let ci = if cis.len() == counts.len() {
                 cis[i]
-            } else if cis.len() == 1 && counts.iter().all(|x| x == c) {
-                cis[0]
             } else {
                 return None;
             };
@@ -338,19 +355,7 @@ pub fn recessive_text(l: &Value) -> Result<Option<String>, Malformed> {
         .collect();
     let expanded = alleles.iter().filter(|a| **a == Some(true)).count();
     let normal = alleles.iter().filter(|a| **a == Some(false)).count();
-    // A locus whose disease association rests on the repeat motif (RFC1's
-    // AAGGG) is read from the motif count, never from its size alone.
-    let motif = match at(l, "rfc1_motif")?.or(at(l, "motif")?) {
-        Some(m) => Some(text_or_empty(m, "verdict")?),
-        None if is_str(at(l, "locus")?, "RFC1") => Some(String::new()),
-        None => None,
-    };
-    let line = if let Some(verdict) = motif.filter(|v| v != "pathogenic_motif") {
-        let why = if verdict == "benign_motif" {
-            "the motif count reads it as a benign motif"
-        } else {
-            "the motif evidence is not resolved"
-        };
+    let line = if let Some(why) = motif_unresolved(l)? {
         format!(
             "Autosomal recessive: the disease association depends on the repeat motif, not its size alone, and {why}, so the size does not show a disease-associated allele or carrier status. (Stranger grade: {raw})"
         )

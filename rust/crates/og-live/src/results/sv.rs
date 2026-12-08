@@ -72,15 +72,18 @@ fn supported_expansions(locus: &Value) -> usize {
         return 0;
     };
     let intervals: Vec<_> = string(locus, "ci").split('/').collect();
-    string(locus, "repeat_count")
-        .split('/')
+    let counts: Vec<_> = string(locus, "repeat_count").split('/').collect();
+    counts
+        .iter()
         .zip(string(locus, "allele_sizing").split('/'))
         .enumerate()
         .filter(|&(i, (count, sizing))| {
-            let ci = if intervals.len() == 1 {
-                intervals[0]
+            // ExpansionHunter writes one interval per allele; intervals that
+            // do not match the alleles one to one support none of them.
+            let ci = if intervals.len() == counts.len() {
+                intervals[i]
             } else {
-                intervals.get(i).copied().unwrap_or("")
+                ""
             };
             matches!(sizing, "sized" | "in_repeat")
                 && count.parse::<u64>().is_ok_and(|n| n >= min)
@@ -633,10 +636,18 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 0
             };
             let needs_second = recessive && expansion_count < 2;
+            // RFC1's disease association rests on its motif: without a
+            // pathogenic motif count the size gives no escalation.
+            let motif_why = if recessive {
+                repeats::motif_unresolved(l)?
+            } else {
+                None
+            };
             let note = repeats::clinical_text(l)?;
             let act = (clinical == "action"
                 || clinical.is_empty() && note.is_none() && full.is_some())
-                && !needs_second;
+                && !needs_second
+                && motif_why.is_none();
             let next = if act {
                 "See a clinical geneticist."
             } else {
@@ -659,6 +670,13 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                     format!("The {name} repeat estimate is {count}. {note}")
                 };
                 (format!("{name} repeat result"), said)
+            } else if let Some(why) = motif_why {
+                (
+                    format!("{name} repeat size without motif evidence"),
+                    format!(
+                        "{name} has {count} estimated repeats, and Stranger reads it as \"{what}\". The disease association depends on the repeat motif, not its size alone, and {why}, so this does not show a disease-associated allele or carrier status. Confirm it with motif-aware or repeat-primed PCR testing before acting on it."
+                    ),
+                )
             } else if needs_second {
                 let result = if expansion_count == 1 {
                     "This screen supports one expansion-sized allele"
@@ -1349,16 +1367,66 @@ mod tests {
     }
 
     #[test]
-    fn a_shared_repeat_interval_supports_each_sized_allele() {
-        let count = 400;
-        let summary = parse(&format!(
-            r#""expansions":{{"state":"ok","data":{{"loci":[
-              {{"locus":"FXN","repeat_count":"{count}/{count}","ci":"{count}-{count}",
-               "allele_sizing":"sized/sized","pathologic_min":"66"}}
-            ]}}}}"#
+    fn only_an_alleles_own_interval_supports_it() {
+        // ExpansionHunter writes one REPCI interval per allele: one interval
+        // for two alleles (35/40 with 34-36, or 400/400 with 400-400) does
+        // not say whose it is, so it supports neither.
+        let loci_of = |counts: &str, ci: &str| {
+            parse(&format!(
+                r#""expansions":{{"state":"ok","data":{{"loci":[
+                  {{"locus":"CSTB","repeat_count":"{counts}","ci":"{ci}",
+                   "allele_sizing":"sized/sized","pathologic_min":"30"}}
+                ]}}}}"#
+            ))
+        };
+        for (counts, ci, want) in [
+            ("35/40", "34-36", 0),
+            ("400/400", "400-400", 0),
+            ("35/40", "34-36/39-41", 2),
+            ("2/40", "2-2/39-41", 1),
+        ] {
+            let summary = loci_of(counts, ci);
+            let loci = array(summary.section("expansions").data, "loci").unwrap();
+            assert_eq!(supported_expansions(&loci[0]), want, "{counts} {ci}");
+        }
+    }
+
+    /// An RFC1 call with two expansion-sized estimates and a motif count
+    /// that is not pathogenic (not checked, not resolved, uncertain or
+    /// missing) is a review finding that says the motif decides, never act;
+    /// a pathogenic motif count keeps the act tier.
+    #[test]
+    fn an_rfc1_expansion_without_a_pathogenic_motif_is_not_escalated() {
+        let rfc1 = |motif: &str| {
+            parse(&format!(
+                r#""expansions": {{"state": "ok", "data": {{"records": 1, "stranger": true,
+                    "loci": [{{"locus": "RFC1", "repeat_count": "500/600", "status": "full_mutation",
+                    "normal_max": "", "pathologic_min": "400", "ci": "450-550/550-650",
+                    "sizing": "sized", "allele_sizing": "sized/sized", "zone": ""{motif}}}],
+                    "unsized": [], "intermediate": []}}}}"#
+            ))
+        };
+        for motif in [
+            r#", "rfc1_motif": {"verdict": "not_checked", "note": "Synthetic"}"#,
+            r#", "rfc1_motif": {"verdict": "not_resolved", "note": "Synthetic"}"#,
+            r#", "rfc1_motif": {"verdict": "uncertain_motif", "note": "Synthetic"}"#,
+            "",
+        ] {
+            let found = findings_of(&rfc1(motif));
+            assert_eq!(found.len(), 1, "{motif}");
+            assert_eq!(found[0].level, Level::Review, "{motif}");
+            assert_eq!(found[0].title, "RFC1 repeat size without motif evidence");
+            assert!(
+                found[0].text.contains("the motif evidence is not resolved")
+                    && !found[0].text.contains("See a clinical geneticist"),
+                "{}",
+                found[0].text
+            );
+        }
+        let found = findings_of(&rfc1(
+            r#", "rfc1_motif": {"verdict": "pathogenic_motif", "note": "Synthetic"}"#,
         ));
-        let loci = array(summary.section("expansions").data, "loci").unwrap();
-        assert_eq!(supported_expansions(&loci[0]), 2);
+        assert_eq!(found[0].level, Level::Act);
     }
 
     #[test]

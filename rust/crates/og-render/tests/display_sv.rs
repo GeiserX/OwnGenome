@@ -391,6 +391,10 @@ fn the_recessive_line_follows_the_allele_evidence() {
         ("2/35", "2-2/36-40", "sized/sized", ar, UNRESOLVED),
         // A call the caller did not pass sizes nothing.
         ("2/35", "2-2/34-36", "sized/sized", filtered, UNRESOLVED),
+        // One interval for two alleles belongs to neither, even when the
+        // counts are equal.
+        ("2/35", "34-36", "sized/sized", ar, UNRESOLVED),
+        ("31/31", "31-32", "sized/sized", ar, UNRESOLVED),
         (
             "31/35",
             "31-32/34-36",
@@ -420,6 +424,16 @@ fn the_rfc1_recessive_line_needs_a_pathogenic_motif() {
             "Autosomal recessive: the disease association depends on the repeat motif, not its \
              size alone, and the motif count reads it as a benign motif, so the size does not show \
              a disease-associated allele or carrier status. (Stranger grade: full_mutation)",
+        ),
+        (
+            r#", "rfc1_motif": {"verdict": "not_checked", "note": "Synthetic"}"#,
+            "the motif evidence is not resolved, so the size does not show a disease-associated \
+             allele or carrier status",
+        ),
+        (
+            r#", "rfc1_motif": {"verdict": "uncertain_motif", "note": "Synthetic"}"#,
+            "the motif evidence is not resolved, so the size does not show a disease-associated \
+             allele or carrier status",
         ),
         (
             r#", "rfc1_motif": {"verdict": "not_resolved", "note": "Synthetic"}"#,
