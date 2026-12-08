@@ -189,15 +189,25 @@ fn edge_clipped(ex: &Exons, contig: &str, start: i64, cigar: &[(u8, i64)]) -> bo
         || (s.right_clip >= MIN_CLIP && nearest(ex.ends(contig), s.end).is_some())
 }
 
-/// Whether the read or one of its SA pieces is clipped at an exon edge.
+/// Whether the read or one of its SA pieces is clipped at an exon edge. An
+/// SA piece counts only on the hit's contig and within [`MAX_INTRON`] of the
+/// alignment, as a junction of the scan must be: a cDNA junction joins exons
+/// of one gene, and a clipped piece on another contig or further away is an
+/// unrelated chimeric alignment, not evidence about this hit.
 fn read_clipped(ex: &Exons, contig: &str, r: &impl ReadView) -> Result<bool, String> {
     let own: Vec<(u8, i64)> = ops(r.raw_cigar()).collect();
     if edge_clipped(ex, contig, r.pos(), &own) {
         return Ok(true);
     }
+    let me = segment(r.pos(), own.iter().copied());
     for p in sa_pieces(r.sa().unwrap_or_default()) {
         let p = p?;
-        if edge_clipped(ex, p.contig, p.pos0, &p.cigar) {
+        if p.contig != contig {
+            continue;
+        }
+        let it = segment(p.pos0, p.cigar.iter().copied());
+        let gap = (it.start - me.end).max(me.start - it.end);
+        if gap <= MAX_INTRON && edge_clipped(ex, p.contig, p.pos0, &p.cigar) {
             return Ok(true);
         }
     }
@@ -1221,6 +1231,55 @@ mod tests {
             Some(10),
             "a tie goes to the lower edge"
         );
+    }
+
+    #[test]
+    fn an_sa_piece_clipped_at_an_unrelated_exon_is_not_this_hits_junction() {
+        // An exon on another contig and one more than MAX_INTRON further on.
+        let far = EXON_B.0 + MAX_INTRON + 1000;
+        let dir = std::env::temp_dir().join(format!("og-cdna-sa-far-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bed = dir.join("exons.bed");
+        std::fs::write(
+            &bed,
+            format!(
+                "chrT\t{}\t{}\nchrT\t{}\t{}\nchrT\t{far}\t{}\nchrQ\t5000\t5200\n",
+                EXON_A.0,
+                EXON_A.1,
+                EXON_B.0,
+                EXON_B.1,
+                far + 200
+            ),
+        )
+        .unwrap();
+        let ex = Exons::read(bed.to_str().unwrap()).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let g = genome(10_000);
+        let piece = |contig: &str, start: i64| format!("{contig},{},+,80S20M,60,0;", start + 1);
+        let one = |sa: &str| sam("r", 1110, "100M", 0, sa, &g[1110..1210]);
+        // The local junction still counts.
+        assert!(read_clipped(&ex, "chrT", &one(&piece("chrT", EXON_B.0))).unwrap());
+        assert!(!read_clipped(&ex, "chrT", &one(&piece("chrQ", 5000))).unwrap());
+        assert!(!read_clipped(&ex, "chrT", &one(&piece("chrT", far))).unwrap());
+        // Alt reads that run straight through the hit, each with an SA piece
+        // clipped at an exon on another contig, do not flag the hit.
+        let seq = with_alt(&g, &g[1110..1210], 1110);
+        let mut reads: Vec<SamRead> = (0..4)
+            .map(|i| {
+                sam(
+                    &format!("alt{i}"),
+                    1110,
+                    "100M",
+                    0,
+                    &piece("chrQ", 5000),
+                    &seq,
+                )
+            })
+            .collect();
+        reads.extend((0..4).map(|i| sam(&format!("ref{i}"), 1110, "100M", 0, "", &g[1110..1210])));
+        let n = counts(reads);
+        assert_eq!(n, c(4, 0, 4, 0));
+        assert_eq!(verdict(n).0, "clear");
     }
 
     #[test]
