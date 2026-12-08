@@ -883,9 +883,13 @@ fn report_alleles_de_novo_compound_het_phase() {
     );
 }
 
-/// A candidate counts for the gene it was selected in (PGP_GENE) and for any
-/// gene where its own consequence is HIGH or MODERATE, never for a gene VEP
-/// names only as upstream, downstream or intronic.
+/// A candidate counts in the genes the evidence that made it one names: the
+/// ranked gene (PGP_GENE) only when its ranked impact (PGP_IMPACT) is HIGH or
+/// MODERATE, any gene where a CSQ entry is HIGH or MODERATE, the genes
+/// ClinVar names for a pathogenic match (ClinVar_GENEINFO), and the gene of
+/// a SpliceAI score of 0.2 or more for the allele. Never a gene VEP names
+/// only as upstream, downstream or intronic, nor a ranked low-impact gene of
+/// an allele that entered on another tier.
 #[test]
 fn compound_het_pairs_only_in_a_gene_the_allele_qualifies_in() {
     //             dad      kid      mum
@@ -894,8 +898,14 @@ fn compound_het_pairs_only_in_a_gene_the_allele_qualifies_in() {
         ("chr4", 200, "C", "T", vec!["0/0", "0/1", "0/1"]), // missense in GB; from mum
         ("chr5", 100, "A", "G", vec!["0/1", "0/1", "0/0"]), // stop-gain in GC, missense in GD; from dad
         ("chr5", 200, "C", "T", vec!["0/0", "0/1", "0/1"]), // missense in GD; from mum
-        ("chr6", 100, "A", "G", vec!["0/1", "0/1", "0/0"]), // selected in GE (ranked entry intronic); from dad
-        ("chr6", 200, "C", "T", vec!["0/0", "0/1", "0/1"]), // missense in GE; from mum
+        ("chr6", 100, "A", "G", vec!["0/1", "0/1", "0/0"]), // ranked upstream of GE, SpliceAI 0.30 in GF; from dad
+        ("chr6", 200, "C", "T", vec!["0/0", "0/1", "0/1"]), // missense in GE and in GF; from mum
+        ("chr7", 100, "A", "G", vec!["0/1", "0/1", "0/0"]), // ranked intronic in GG, ClinVar pathogenic in GH; from dad
+        ("chr7", 200, "C", "T", vec!["0/0", "0/1", "0/1"]), // missense in GG and in GH; from mum
+        ("chr8", 100, "A", "G", vec!["0/1", "0/1", "0/0"]), // ranked intronic in GI, no gene evidence (CADD); from dad
+        ("chr8", 200, "C", "T", vec!["0/0", "0/1", "0/1"]), // missense in GI; from mum
+        ("chr9", 100, "A", "G", vec!["0/1", "0/1", "0/0"]), // SpliceAI for another allele (GJ), and 0.10 (GK); from dad
+        ("chr9", 200, "C", "T", vec!["0/0", "0/1", "0/1"]), // missense in GJ and in GK; from mum
     ];
     let samples = ["dad", "kid", "mum"];
     let par = par();
@@ -915,16 +925,38 @@ fn compound_het_pairs_only_in_a_gene_the_allele_qualifies_in() {
         &rel,
     ]);
     let vcf = joint(&d.j("family.vcf.gz"), &rows, &samples, false);
+    let mis = |genes: &[&str]| -> String {
+        genes
+            .iter()
+            .map(|g| format!("T|missense_variant|MODERATE|{g}||"))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
     let cand = write(
         &d.j("kid_clinical.vcf"),
         &format!(
-            "{HEAD}#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tkid\n\
-             chr4\t100\t.\tA\tG\t50\tPASS\tCSQ=G|stop_gained|HIGH|GA,G|upstream_gene_variant|MODIFIER|GB;PGP_GENE=GA\tGT\t0/1\n\
-             chr4\t200\t.\tC\tT\t50\tPASS\tCSQ=T|missense_variant|MODERATE|GB;PGP_GENE=GB\tGT\t0/1\n\
-             chr5\t100\t.\tA\tG\t50\tPASS\tCSQ=G|stop_gained|HIGH|GC,G|missense_variant|MODERATE|GD;PGP_GENE=GC\tGT\t0/1\n\
-             chr5\t200\t.\tC\tT\t50\tPASS\tCSQ=T|missense_variant|MODERATE|GD;PGP_GENE=GD\tGT\t0/1\n\
-             chr6\t100\t.\tA\tG\t50\tPASS\tCSQ=G|intron_variant|MODIFIER|GE,G|downstream_gene_variant|MODIFIER|GF;PGP_GENE=GE\tGT\t0/1\n\
-             chr6\t200\t.\tC\tT\t50\tPASS\tCSQ=T|missense_variant|MODERATE|GE,T|downstream_gene_variant|MODIFIER|GF;PGP_GENE=GE\tGT\t0/1\n"
+            "##fileformat=VCFv4.2\n\
+             ##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Consequence annotations from Ensembl VEP. \
+             Format: Allele|Consequence|IMPACT|SYMBOL|ClinVar_CLNSIG|ClinVar_GENEINFO\">\n\
+             #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tkid\n\
+             chr4\t100\t.\tA\tG\t50\tPASS\tCSQ=G|stop_gained|HIGH|GA||,G|upstream_gene_variant|MODIFIER|GB||;PGP_GENE=GA;PGP_IMPACT=HIGH\tGT\t0/1\n\
+             chr4\t200\t.\tC\tT\t50\tPASS\tCSQ={gb};PGP_GENE=GB;PGP_IMPACT=MODERATE\tGT\t0/1\n\
+             chr5\t100\t.\tA\tG\t50\tPASS\tCSQ=G|stop_gained|HIGH|GC||,G|missense_variant|MODERATE|GD||;PGP_GENE=GC;PGP_IMPACT=HIGH\tGT\t0/1\n\
+             chr5\t200\t.\tC\tT\t50\tPASS\tCSQ={gd};PGP_GENE=GD;PGP_IMPACT=MODERATE\tGT\t0/1\n\
+             chr6\t100\t.\tA\tG\t50\tPASS\tCSQ=G|upstream_gene_variant|MODIFIER|GE||,G|intron_variant|MODIFIER|GF||;PGP_GENE=GE;PGP_IMPACT=MODIFIER;SpliceAI=G|GF|0.30|0.00|0.00|0.00|5|-2|10|3\tGT\t0/1\n\
+             chr6\t200\t.\tC\tT\t50\tPASS\tCSQ={gef};PGP_GENE=GE;PGP_IMPACT=MODERATE\tGT\t0/1\n\
+             chr7\t100\t.\tA\tG\t50\tPASS\tCSQ=G|intron_variant|MODIFIER|GG|Pathogenic|GH:1001,G|intron_variant|MODIFIER|GH|Pathogenic|GH:1001;PGP_GENE=GG;PGP_IMPACT=MODIFIER\tGT\t0/1\n\
+             chr7\t200\t.\tC\tT\t50\tPASS\tCSQ={ggh};PGP_GENE=GG;PGP_IMPACT=MODERATE\tGT\t0/1\n\
+             chr8\t100\t.\tA\tG\t50\tPASS\tCSQ=G|intron_variant|MODIFIER|GI||;PGP_GENE=GI;PGP_IMPACT=MODIFIER;CADD_PHRED=25\tGT\t0/1\n\
+             chr8\t200\t.\tC\tT\t50\tPASS\tCSQ={gi};PGP_GENE=GI;PGP_IMPACT=MODERATE\tGT\t0/1\n\
+             chr9\t100\t.\tA\tG\t50\tPASS\tCSQ=G|intron_variant|MODIFIER|GJ||;PGP_GENE=GJ;PGP_IMPACT=MODIFIER;SpliceAI=C|GJ|0.50|0.00|0.00|0.00|5|-2|10|3,G|GK|0.10|0.00|0.00|0.00|5|-2|10|3\tGT\t0/1\n\
+             chr9\t200\t.\tC\tT\t50\tPASS\tCSQ={gjk};PGP_GENE=GJ;PGP_IMPACT=MODERATE\tGT\t0/1\n",
+            gb = mis(&["GB"]),
+            gd = mis(&["GD"]),
+            gef = mis(&["GE", "GF"]),
+            ggh = mis(&["GG", "GH"]),
+            gi = mis(&["GI"]),
+            gjk = mis(&["GJ", "GK"]),
         ),
     );
     let kid_cand = format!("kid={cand}");
@@ -945,23 +977,27 @@ fn compound_het_pairs_only_in_a_gene_the_allele_qualifies_in() {
     ]);
     assert!(rc == 0, "report runs (exit {rc}): {log}");
     let ch = tsv(&d.j("out/compound_het.tsv"));
-    let genes: Vec<&str> = ch.iter().map(|r| get(r, "gene")).collect();
-    assert!(
-        !genes.contains(&"GB"),
-        "GB: the stop-gain is only upstream of GB and must not pair there: {ch:?}"
-    );
-    assert!(
-        !genes.contains(&"GF"),
-        "GF: both alleles are only downstream of GF: {ch:?}"
-    );
-    assert!(
-        genes.contains(&"GD"),
-        "GD: a missense in GD on each copy pairs there: {ch:?}"
-    );
-    assert!(
-        genes.contains(&"GE"),
-        "GE: the gene the allele was selected in pairs: {ch:?}"
-    );
+    let pairs: Vec<(&str, &str)> = ch
+        .iter()
+        .map(|r| (get(r, "gene"), get(r, "phase")))
+        .collect();
+    // The genes the qualifying evidence names, each with one hit per copy.
+    for gene in ["GD", "GF", "GH"] {
+        assert!(
+            pairs.contains(&(gene, "in trans")),
+            "{gene}: each copy carries an allele that qualifies there: {ch:?}"
+        );
+    }
+    // A gene only near the allele, a ranked low-impact gene of an allele
+    // that entered on another tier, one with no gene evidence, and SpliceAI
+    // for another allele or below 0.2.
+    for gene in ["GB", "GE", "GG", "GI", "GJ", "GK"] {
+        assert!(
+            !pairs.iter().any(|&(g, _)| g == gene),
+            "{gene}: one of the two alleles does not qualify there: {ch:?}"
+        );
+    }
+    assert_eq!(pairs.len(), 3, "{ch:?}");
 }
 
 /// A daughter's X comes from both parents: an allele the father carries is

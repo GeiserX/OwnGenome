@@ -86,7 +86,7 @@ if $marker && { $file || $index; }; then
   exit 1
 fi
 if $file && $index && [ -f "$CLINVAR" ] && [ -f "${CLINVAR}.tbi" ]; then
-  CUSTOM=(--custom "file=$(cpath "$CLINVAR"),short_name=ClinVar,format=vcf,type=exact,coords=0,fields=CLNSIG%CLNREVSTAT%CLNDN")
+  CUSTOM=(--custom "file=$(cpath "$CLINVAR"),short_name=ClinVar,format=vcf,type=exact,coords=0,fields=CLNSIG%CLNREVSTAT%CLNDN%GENEINFO")
 fi
 
 echo "=== VEP Annotation: ${SAMPLE} ==="

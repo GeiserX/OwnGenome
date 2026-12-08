@@ -75,17 +75,30 @@ fn is_primary(c: &[u8]) -> bool {
 type Genes = std::rc::Rc<Vec<String>>;
 type CandKey = (Vec<u8>, i64, Vec<u8>, Vec<u8>);
 
-/// `{(chrom, pos, ref, alt): genes}` of a candidate VCF: the gene step 23
-/// selected the allele in (INFO/PGP_GENE) and VEP's CSQ SYMBOL of each entry
-/// whose IMPACT is HIGH or MODERATE, else snpEff's ANN gene, else INFO/GENE.
+/// `{(chrom, pos, ref, alt): genes}` of a candidate VCF: for each allele,
+/// the genes the evidence that made it a candidate names, as step 23's
+/// tiers select it:
+/// - HIGH or MODERATE impact: the gene step 23 ranked it in (INFO/PGP_GENE)
+///   when that ranked impact (INFO/PGP_IMPACT) is HIGH or MODERATE, and the
+///   CSQ SYMBOL of every entry whose own IMPACT is HIGH or MODERATE;
+/// - ClinVar: the genes ClinVar names for it (the CSQ field
+///   ClinVar_GENEINFO of an entry whose ClinVar_CLNSIG is pathogenic or
+///   likely pathogenic and not conflicting, from step 13's --custom file);
+/// - SpliceAI: the SYMBOL of each SpliceAI or SpliceAI_indel value for this
+///   ALT with a delta score of 0.2 or more (the tier's threshold).
+///
 /// A gene VEP names only for an upstream, downstream, intronic or other
-/// low-impact consequence is not one the allele hits, so a pair there would
-/// not be two hits in that gene. A CSQ without an IMPACT column counts every
-/// SYMBOL, as before, unless PGP_GENE names the gene.
+/// low-impact consequence is not one the allele hits, and the ranked gene
+/// of an allele that entered on another tier is not either. An allele that
+/// entered only on a tier that names no gene (CADD, a ClinVar match without
+/// ClinVar's gene) pairs in no gene. Without step 23's ranking or a CSQ
+/// IMPACT column every CSQ SYMBOL counts, as before; with no CSQ, snpEff's
+/// ANN gene, else INFO/GENE.
 fn candidate_genes(path: &str) -> std::result::Result<HashMap<CandKey, Genes>, Die> {
     let r = og_io::open(path).map_err(|e| Die::io(path, &e))?;
     let mut lines = og_vcf::Lines::new(r);
-    let (mut symbol, mut impact, mut ann) = (None::<usize>, None::<usize>, false);
+    let mut csq = CsqColumns::default();
+    let mut ann = false;
     let mut out = HashMap::new();
     let mut number = 0;
     while let Some(line) = lines.next_line().map_err(|e| Die::io(path, &e))? {
@@ -95,9 +108,15 @@ fn candidate_genes(path: &str) -> std::result::Result<HashMap<CandKey, Genes>, D
                 let rest = &line[k + 8..];
                 let end = rest.iter().position(|&c| c == b'"').unwrap_or(rest.len());
                 if end > 0 {
-                    let fields = || rest[..end].split(|&c| c == b'|');
-                    symbol = fields().position(|f| f == b"SYMBOL");
-                    impact = fields().position(|f| f == b"IMPACT");
+                    let fields: Vec<&[u8]> = rest[..end].split(|&c| c == b'|').collect();
+                    let at = |name: &[u8]| fields.iter().position(|&f| f == name);
+                    csq = CsqColumns {
+                        count: fields.len(),
+                        symbol: at(b"SYMBOL"),
+                        impact: at(b"IMPACT"),
+                        clnsig: at(b"ClinVar_CLNSIG"),
+                        geneinfo: at(b"ClinVar_GENEINFO"),
+                    };
                 }
             }
             continue;
@@ -121,53 +140,131 @@ fn candidate_genes(path: &str) -> std::result::Result<HashMap<CandKey, Genes>, D
             };
         }
         let mut genes: Vec<String> = Vec::new();
-        let mut add = |g: &[u8]| {
-            let g = String::from_utf8_lossy(g).into_owned();
-            if !genes.contains(&g) {
-                genes.push(g);
-            }
-        };
-        let selected = info
-            .get(&b"PGP_GENE"[..])
-            .copied()
-            .filter(|g| !g.is_empty() && *g != b".");
-        if let Some(g) = selected {
-            add(g);
+        let ranked = info.get(&b"PGP_IMPACT"[..]).copied();
+        if matches!(ranked, Some(b"HIGH" | b"MODERATE"))
+            && let Some(g) = info
+                .get(&b"PGP_GENE"[..])
+                .copied()
+                .filter(|g| !g.is_empty() && *g != b".")
+        {
+            add_gene(&mut genes, g);
         }
-        if let (Some(si), Some(csq)) = (symbol, info.get(&b"CSQ"[..])) {
-            for entry in csq.split(|&b| b == b',') {
+        if let (Some(si), Some(v)) = (csq.symbol, info.get(&b"CSQ"[..])) {
+            for entry in v.split(|&b| b == b',') {
                 let f: Vec<&[u8]> = entry.split(|&b| b == b'|').collect();
-                let hits = match impact {
-                    Some(ii) => matches!(f.get(ii), Some(&b"HIGH") | Some(&b"MODERATE")),
-                    None => selected.is_none(),
+                let hits = match csq.impact {
+                    Some(ii) => matches!(f.get(ii), Some(&b"HIGH" | &b"MODERATE")),
+                    None => ranked.is_none(),
                 };
                 if let Some(g) = f.get(si).filter(|g| hits && !g.is_empty()) {
-                    add(g);
+                    add_gene(&mut genes, g);
+                }
+                for g in csq.clinvar_genes(&f) {
+                    add_gene(&mut genes, g);
                 }
             }
         } else if let (true, Some(a)) = (ann, info.get(&b"ANN"[..])) {
             for entry in a.split(|&b| b == b',') {
                 if let Some(g) = entry.split(|&b| b == b'|').nth(3).filter(|g| !g.is_empty()) {
-                    add(g);
+                    add_gene(&mut genes, g);
                 }
             }
         } else if let Some(g) = info.get(&b"GENE"[..]).filter(|g| !g.is_empty()) {
             for x in g.split(|&b| b == b',').filter(|x| !x.is_empty()) {
-                add(x);
+                add_gene(&mut genes, x);
             }
         }
-        if !genes.is_empty() {
-            let pos = vcf::pos(c[1], path, number)?;
-            let genes = Genes::new(genes);
-            for alt in c[4].split(|&b| b == b',') {
-                out.insert(
-                    (c[0].to_vec(), pos, c[3].to_vec(), alt.to_vec()),
-                    genes.clone(),
-                );
+        let pos = vcf::pos(c[1], path, number)?;
+        let shared = Genes::new(genes.clone());
+        for alt in c[4].split(|&b| b == b',') {
+            let mut here = genes.clone();
+            for tag in [&b"SpliceAI"[..], &b"SpliceAI_indel"[..]] {
+                for g in spliceai_genes(info.get(tag).copied().unwrap_or_default(), alt) {
+                    add_gene(&mut here, g);
+                }
             }
+            if here.is_empty() {
+                continue;
+            }
+            let genes = if here.len() == genes.len() {
+                shared.clone()
+            } else {
+                Genes::new(here)
+            };
+            out.insert((c[0].to_vec(), pos, c[3].to_vec(), alt.to_vec()), genes);
         }
     }
     Ok(out)
+}
+
+/// `g` added to `genes` unless it is there.
+fn add_gene(genes: &mut Vec<String>, g: &[u8]) {
+    let g = String::from_utf8_lossy(g).into_owned();
+    if !genes.contains(&g) {
+        genes.push(g);
+    }
+}
+
+/// Where the fields [`candidate_genes`] reads sit in a CSQ entry.
+#[derive(Default)]
+struct CsqColumns {
+    count: usize,
+    symbol: Option<usize>,
+    impact: Option<usize>,
+    clnsig: Option<usize>,
+    geneinfo: Option<usize>,
+}
+
+impl CsqColumns {
+    /// The genes of ClinVar_GENEINFO (`SYMBOL:GeneID`, several joined by
+    /// `&` or `|`) of entry `f` when its ClinVar_CLNSIG is pathogenic or
+    /// likely pathogenic and not conflicting, the ClinVar tier's rule. When
+    /// ClinVar_GENEINFO is the last field, a `|` VEP left in it splits the
+    /// entry into more fields than the header: those are its too.
+    fn clinvar_genes<'a>(&self, f: &[&'a [u8]]) -> Vec<&'a [u8]> {
+        let (Some(ci), Some(gi)) = (self.clnsig, self.geneinfo) else {
+            return Vec::new();
+        };
+        let sig = f.get(ci).copied().unwrap_or_default();
+        let has = |w: &[u8]| memchr::memmem::find(sig, w).is_some();
+        if !has(b"athogenic") || has(b"onflicting") {
+            return Vec::new();
+        }
+        let last = if gi + 1 == self.count {
+            f.len()
+        } else {
+            gi + 1
+        };
+        f.get(gi..last.max(gi))
+            .unwrap_or_default()
+            .iter()
+            .flat_map(|v| v.split(|&b| b == b'&' || b == b'|'))
+            .filter_map(|x| x.split(|&b| b == b':').next())
+            .filter(|g| !g.is_empty() && *g != b".")
+            .collect()
+    }
+}
+
+/// The SYMBOL of each SpliceAI value (`ALLELE|SYMBOL|DS_AG|DS_AL|DS_DG|DS_DL|...`,
+/// one per gene joined by `,`) for `alt` with a delta score of 0.2 or more,
+/// step 23's SpliceAI tier threshold.
+fn spliceai_genes<'a>(value: &'a [u8], alt: &[u8]) -> Vec<&'a [u8]> {
+    value
+        .split(|&b| b == b',')
+        .filter_map(|v| {
+            let sp: Vec<&[u8]> = v.split(|&b| b == b'|').collect();
+            let high = sp.get(2..6)?.iter().any(|d| {
+                std::str::from_utf8(d)
+                    .ok()
+                    .and_then(|d| d.parse::<f64>().ok())
+                    .is_some_and(|d| d >= 0.2)
+            });
+            (sp.first() == Some(&alt) && high)
+                .then(|| sp.get(1).copied())
+                .flatten()
+                .filter(|g| !g.is_empty() && *g != b".")
+        })
+        .collect()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -73,10 +73,10 @@ docker run --rm \
     --everything \
     --force_overwrite \
     --fork 8 \
-    --custom file=/genome/clinvar/clinvar_pathogenic_chr.vcf.gz,short_name=ClinVar,format=vcf,type=exact,coords=0,fields=CLNSIG%CLNREVSTAT%CLNDN
+    --custom file=/genome/clinvar/clinvar_pathogenic_chr.vcf.gz,short_name=ClinVar,format=vcf,type=exact,coords=0,fields=CLNSIG%CLNREVSTAT%CLNDN%GENEINFO
 ```
 
-The last line is added when `clinvar/clinvar_pathogenic_chr.vcf.gz` is installed (`setup.sh`): it is the ClinVar file step 6 screens against, and VEP copies its `CLNSIG`, `CLNREVSTAT` and `CLNDN` for each exact match into the CSQ fields `ClinVar_CLNSIG`, `ClinVar_CLNREVSTAT` and `ClinVar_CLNDN`. Step 23's ClinVar tier reads `ClinVar_CLNSIG` before VEP's own `CLIN_SIG`, which comes from the cache release, so a ClinVar refresh reaches the tier after this step runs again. The Nextflow VEP module adds the same `--custom` file when `--clinvar` is set.
+The last line is added when `clinvar/clinvar_pathogenic_chr.vcf.gz` is installed (`setup.sh`): it is the ClinVar file step 6 screens against, and VEP copies its `CLNSIG`, `CLNREVSTAT`, `CLNDN` and `GENEINFO` for each exact match into the CSQ fields `ClinVar_CLNSIG`, `ClinVar_CLNREVSTAT`, `ClinVar_CLNDN` and `ClinVar_GENEINFO`. The family report reads `ClinVar_GENEINFO` to know which gene ClinVar names for a candidate. Step 23's ClinVar tier reads `ClinVar_CLNSIG` before VEP's own `CLIN_SIG`, which comes from the cache release, so a ClinVar refresh reaches the tier after this step runs again. The Nextflow VEP module adds the same `--custom` file when `--clinvar` is set.
 
 VEP reads the PASS records only, from a temporary copy the script removes afterwards: the clinical filter (23) and slivar (31), which read VEP's output directly or through vcfanno (30), keep PASS records alone, so annotating DeepVariant's `RefCall` records and other non-PASS calls cost time and changed nothing downstream. `${SAMPLE}_vep.vcf.gz` and vcfanno's `${SAMPLE}_annotated.vcf.gz` built from it therefore hold no non-PASS record; look those up in the VCF of step 3. The Nextflow VEP module selects the same records.
 

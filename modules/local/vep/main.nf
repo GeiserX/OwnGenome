@@ -83,9 +83,11 @@ process VEP_NORM {
     Full functional annotation: consequence, SIFT, PolyPhen, gnomAD AF, ClinVar,
     regulatory features, etc. Uses offline cache for reproducibility. With
     --clinvar, the same ClinVar file the screen reads is added with --custom:
-    its CLNSIG, CLNREVSTAT and CLNDN as ClinVar_CLNSIG, ClinVar_CLNREVSTAT and
-    ClinVar_CLNDN, so the clinical filter's ClinVar tier follows a refresh of
-    that file instead of the cache release.
+    its CLNSIG, CLNREVSTAT, CLNDN and GENEINFO as ClinVar_CLNSIG,
+    ClinVar_CLNREVSTAT, ClinVar_CLNDN and ClinVar_GENEINFO, so the clinical
+    filter's ClinVar tier follows a refresh of that file instead of the cache
+    release, and the family report knows which gene ClinVar names for a
+    candidate (og family report's compound heterozygotes).
 
     VEP reads the PASS records only ('.' too, for a caller that writes no
     FILTER): the clinical filter and slivar, after it, keep PASS records
@@ -123,7 +125,7 @@ process VEP {
 
     script:
     def args = task.ext.args ?: ''
-    def custom = clinvar ? "--custom file=${clinvar},short_name=ClinVar,format=vcf,type=exact,coords=0,fields=CLNSIG%CLNREVSTAT%CLNDN" : ''
+    def custom = clinvar ? "--custom file=${clinvar},short_name=ClinVar,format=vcf,type=exact,coords=0,fields=CLNSIG%CLNREVSTAT%CLNDN%GENEINFO" : ''
     """
     bgzip -dc ${vcf} | awk -F '\\t' '/^#/ || \$7 == "." || (";" \$7 ";") ~ /;PASS;/' | bgzip -c > ${meta.id}.pass.vcf.gz
 
