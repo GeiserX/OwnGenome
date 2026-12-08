@@ -68,7 +68,7 @@ docker run --rm \
 
 Manta writes each inversion junction as two breakend records, flagged `INV3` or `INV5`. A balanced inversion has two junctions, one of each. `convertInversion.py` turns every pair into an `SVTYPE=INV` record from `POS` to `END`, a lone junction too, so a junction whose breakends lie 150 Mb apart became a 150 Mb inversion, and AnnotSV (step 5) annotated it over hundreds of genes. `og sv inv-filter` now reads Manta's file and the converted one and:
 
-- marks an inversion `INV_JUNCTIONS=2` when the opposite junction is there too (an `INV5` record for an `INV3` one, with `POS` and `END` each within 1,000 bp, or both in one Manta `EVENT`);
+- marks an inversion `INV_JUNCTIONS=2` when the opposite junction is there too (an `INV5` record for an `INV3` one in the same Manta `EVENT`; failing that, one with `POS` and `END` each within 1,000 bp that has no partner of its own and no different `EVENT`, the nearest first, so each junction pairs with one other at most);
 - marks one without it `INV_JUNCTIONS=1`. When it spans 1 Mb or more, it puts the two breakend records of Manta's file back in its place (each `INV_JUNCTIONS=1`), so no step reads it as a whole-span inversion;
 - marks a lone junction shorter than 1,000 bp `INVDUP_CANDIDATE`: two breakends that close are more likely an inverted insertion or duplication than an inversion.
 
