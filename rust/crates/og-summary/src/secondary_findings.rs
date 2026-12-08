@@ -42,6 +42,26 @@ const ACMG: &str = include_str!("../../../../assets/acmg_sf.tsv");
 const PRIMARY: &str = include_str!("../../../../assets/cpsr_acmg_primary.txt");
 const GENE_SEPARATORS: [char; 5] = ['|', ',', ';', '&', ' '];
 
+/// The disease `assets/acmg_sf.tsv` (the copy built into og) lists `gene`
+/// for: its `phenotype` cell. `None` for a gene not on the list or a `.`
+/// cell.
+pub fn listed_phenotype(gene: &str) -> Option<&'static str> {
+    let mut column = None;
+    for line in ACMG.lines().filter(|l| !l.starts_with('#')) {
+        let cells: Vec<&'static str> = line.split('\t').collect();
+        match cells.first() {
+            Some(&"gene") => column = cells.iter().position(|c| *c == "phenotype"),
+            Some(g) if *g == gene => {
+                return column
+                    .and_then(|i| cells.get(i).copied())
+                    .filter(|p| !matches!(*p, "" | "."));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 static SECONDARY_ONLY: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
     let primary: Vec<_> = PRIMARY.lines().filter(|l| !l.starts_with('#')).collect();
     ACMG.lines()
