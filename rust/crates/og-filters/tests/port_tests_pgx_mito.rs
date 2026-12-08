@@ -18,8 +18,9 @@
 //!    PharmCAT does not name and a PASS deletion near m.961; a filtered one,
 //!    or a low-AF unnamed change, does not;
 //! 4. PASS chrM records with no named allele give Reference when samtools
-//!    depth shows 59 reads or more at every named position; without a depth
-//!    file, with one position below 59 (`--min-depth` moves the bound) or
+//!    depth shows 124 reads or more at every named position (a change at AF
+//!    0.05 then gives three alternate reads 95% of the time); without a depth
+//!    file, with one position below 124 (`--min-depth` moves the bound) or
 //!    absent from it, no call; an increased-risk named allele needs no depth; a
 //!    file with no PASS chrM record gives no call; records on other contigs
 //!    are ignored;
@@ -537,7 +538,7 @@ fn case4_reference_and_no_pass_record() {
     );
     assert!(
         r.log.contains(
-            "all 6 named positions have depth 59 or more (lowest 500); 3 PASS chrM records read"
+            "all 6 named positions have depth 124 or more (lowest 500; at 500 reads a change at AF 0.013 or more gives 3 alternate reads 95% of the time); 3 PASS chrM records read"
         ),
         "4: the log says all 6 named positions are covered and counts the PASS records: {}",
         r.log
@@ -545,14 +546,14 @@ fn case4_reference_and_no_pass_record() {
     let r = c.run(
         &background(),
         &Run {
-            depth: Some(&[(1555, Some(59)), (961, Some(59))]),
+            depth: Some(&[(1555, Some(124)), (961, Some(124))]),
             ..Run::default()
         },
     );
     assert_eq!(
         r.mt(),
         ["Reference"],
-        "4: depth exactly 59 counts: {}",
+        "4: depth exactly 124 counts: {}",
         r.log
     );
     let r = c.run(&background(), &Run::default());
@@ -576,7 +577,7 @@ fn case4_reference_and_no_pass_record() {
     );
     assert!(
         r.log
-            .contains("1 of its 6 positions have depth below 59 (chrM:1555 depth 5)"),
+            .contains("1 of its 6 positions have depth below 124 (chrM:1555 depth 5; at 5 reads a change at AF 0.811 or more gives 3 alternate reads 95% of the time)"),
         "4: chrM:1555 at depth 5: the log names it: {}",
         r.log
     );

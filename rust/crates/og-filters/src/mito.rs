@@ -1,5 +1,5 @@
 //! `og pgx mito-merge --jar pharmcat.jar --mito chrM.vcf.gz [--outside F]
-//! [--depth F] [--min-af 0.05] [--min-depth 59] --out F`: an MT-RNR1
+//! [--depth F] [--min-af 0.05] [--min-depth N] --out F`: an MT-RNR1
 //! outside call for PharmCAT from the chrM calls (replaces
 //! `bin/pgx_mito_merge.py`).
 //!
@@ -20,6 +20,9 @@
 //! uncertain, then normal). A normal-risk or uncertain-risk allele is passed
 //! only when `--depth` shows `--min-depth` reads at the other named
 //! positions: it does not rule out an increased-risk allele there.
+//! `--min-depth` defaults to [`depth_floor`] of `--min-af`: the depth at
+//! which a change at that AF gives [`MIN_ALT_READS`] alternate reads 95% of
+//! the time. The log gives the AF the lowest depth can detect that way.
 //! With none, `Reference`, but only when `--depth` shows `--min-depth`
 //! reads or more at every named position. Anything else that makes the answer
 //! unsure holds every call back, with a line saying why ([`Held`]).
@@ -56,13 +59,74 @@ use crate::args::{self, ArgError, Spec};
 pub const MIN_AF: f64 = 0.05;
 /// The AF the log calls homoplasmic; below it, heteroplasmic.
 pub const HOMOPLASMIC: f64 = 0.95;
+/// The alternate reads a call is taken to need: one or two reads of a
+/// change are not enough evidence for a caller to call it.
+pub const MIN_ALT_READS: u32 = 3;
 /// The read depth `Reference` and a normal-risk or uncertain-risk allele
-/// need at every other named position: the lowest depth at which a change
-/// at the floor (AF 0.05) leaves at least one read 95% of the time
-/// (1 - 0.95^59 = 0.952). With fewer reads a caller can miss it for want of
-/// a single read. This is a lower bound: a caller needs more than one read,
-/// so the real detection limit at this depth is above AF 0.05.
-pub const MIN_DEPTH: i128 = 59;
+/// need at every other named position, at the default floor:
+/// [`depth_floor`]`(MIN_AF, MIN_ALT_READS)`, the lowest depth at which a
+/// change at AF 0.05 gives three alternate reads 95% of the time (binomial
+/// sampling; 59 reads give one read 95% of the time but three only 57%).
+pub const MIN_DEPTH: i128 = 124;
+/// The chance of seeing the change that `depth_floor` asks for.
+const DETECT: f64 = 0.95;
+/// The deepest floor `depth_floor` looks for.
+const MAX_FLOOR: i128 = 1_000_000;
+
+/// The chance that `n` reads of a change at AF `f` give `k` alternate
+/// reads or more (binomial sampling).
+fn sampled(n: i128, f: f64, k: u32) -> f64 {
+    if n < i128::from(k) {
+        return 0.0;
+    }
+    let n = n as f64;
+    // P(X < k), the terms built one from the last.
+    let mut term = (1.0 - f).powf(n);
+    let mut below = 0.0;
+    for i in 0..k {
+        below += term;
+        let i = f64::from(i);
+        term *= (n - i) / (i + 1.0) * f / (1.0 - f);
+    }
+    (1.0 - below).max(0.0)
+}
+
+/// The lowest depth at which a change at AF `min_af` gives `alt_reads`
+/// alternate reads 95% of the time; [`MAX_FLOOR`] when none up to it does
+/// (an AF of 0 or less, or a floor of 1 that every read already meets
+/// reads 1).
+pub fn depth_floor(min_af: f64, alt_reads: u32) -> i128 {
+    if !(min_af > 0.0) {
+        return MAX_FLOOR;
+    }
+    if min_af >= 1.0 {
+        return i128::from(alt_reads);
+    }
+    (i128::from(alt_reads)..=MAX_FLOOR)
+        .find(|&n| sampled(n, min_af, alt_reads) >= DETECT)
+        .unwrap_or(MAX_FLOOR)
+}
+
+/// The lowest AF (to 0.001) that `depth` reads detect with [`MIN_ALT_READS`]
+/// alternate reads 95% of the time; `None` when no AF does.
+pub fn detection_limit(depth: i128) -> Option<f64> {
+    (1..=1000)
+        .map(|m| f64::from(m) / 1000.0)
+        .find(|&f| sampled(depth, f, MIN_ALT_READS) >= DETECT)
+}
+
+/// The log's words for the detection limit at `depth` reads.
+fn limit_words(depth: i128) -> String {
+    match detection_limit(depth) {
+        Some(f) => format!(
+            "at {depth} reads a change at AF {} or more gives {MIN_ALT_READS} alternate reads 95% of the time",
+            fixed(f, 3)
+        ),
+        None => {
+            format!("{depth} reads cannot give {MIN_ALT_READS} alternate reads 95% of the time")
+        }
+    }
+}
 const GENE: &str = "MT-RNR1";
 const RESOURCE: &str = "org/pharmgkb/pharmcat/phenotype/MT_RNR1.json";
 const CHROMS: [&str; 4] = ["chrM", "MT", "M", "chrMT"];
@@ -590,6 +654,7 @@ pub fn decide(
     }
     if let Some(best) = best {
         let best = calls.remove(best);
+        let mut limit = None;
         // A normal-risk or uncertain-risk allele says nothing about the
         // increased-risk positions: like Reference, it needs them read.
         if best.rank != Rank::Increased {
@@ -597,12 +662,15 @@ pub fn decide(
                 "{} is called ({}; {})",
                 best.name, best.shown, best.function
             );
-            if let Err(why) = covered(a, depth, min_depth, Some(best.pos)) {
-                lines.push(format!(
-                    "{seen}, but {why}: not passed, {GENE} stays No Result"
-                ));
-                lines.extend(held.iter().map(|h| format!("not passed: {h}")));
-                return (None, lines);
+            match covered(a, depth, min_depth, Some(best.pos)) {
+                Err(why) => {
+                    lines.push(format!(
+                        "{seen}, but {why}: not passed, {GENE} stays No Result"
+                    ));
+                    lines.extend(held.iter().map(|h| format!("not passed: {h}")));
+                    return (None, lines);
+                }
+                Ok((_, lowest)) => limit = Some(lowest),
             }
         }
         let mut line = format!(
@@ -612,6 +680,12 @@ pub fn decide(
             best.shown,
             best.function
         );
+        if let Some(lowest) = limit {
+            line.push_str(&format!(
+                "; the other named positions have depth {min_depth} or more ({})",
+                limit_words(lowest)
+            ));
+        }
         if best.af < HOMOPLASMIC {
             line.push_str(
                 "; CPIC sets no heteroplasmy level at which aminoglycosides are safe, so the homoplasmic guidance applies",
@@ -646,8 +720,9 @@ pub fn decide(
         }
     };
     lines.push(format!(
-        "{GENE} Reference passed to PharmCAT as an outside call: none of PharmCAT's {} named single-base alleles is called, and all {positions} named positions have depth {min_depth} or more (lowest {lowest}); {n_pass} PASS chrM records read",
+        "{GENE} Reference passed to PharmCAT as an outside call: none of PharmCAT's {} named single-base alleles is called, and all {positions} named positions have depth {min_depth} or more (lowest {lowest}; {}); {n_pass} PASS chrM records read",
         a.snv.len(),
+        limit_words(lowest),
     ));
     (Some("Reference".to_owned()), lines)
 }
@@ -688,10 +763,12 @@ fn covered(
         if low.len() > 5 {
             shown.push_str(", ...");
         }
+        let lowest = low.iter().map(|(_, d)| *d).min().unwrap_or(0);
         return Err(format!(
-            "{} of its {} positions have depth below {min_depth} ({shown})",
+            "{} of its {} positions have depth below {min_depth} ({shown}; {})",
             low.len(),
-            positions.len()
+            positions.len(),
+            limit_words(lowest)
         ));
     }
     Ok((positions.len(), positions.iter().map(at).min().unwrap_or(0)))
@@ -777,13 +854,16 @@ pub fn cli(argv: &[String]) -> u8 {
     let parse = || -> Result<Opts, ArgError> {
         let a = args::parse(&SPEC, argv)?;
         let own = |k: &str| a.get(k).map(str::to_owned);
+        let min_af = a.typed("--min-af", MIN_AF, "float", args::float)?;
+        // The depth that samples a change at the AF floor, unless given.
+        let floor = depth_floor(min_af, MIN_ALT_READS);
         Ok(Opts {
             jar: own("--jar").unwrap_or_default(),
             mito: own("--mito").unwrap_or_default(),
             outside: own("--outside").filter(|s| !s.is_empty()),
             depth: own("--depth").filter(|s| !s.is_empty()),
-            min_af: a.typed("--min-af", MIN_AF, "float", args::float)?,
-            min_depth: a.typed("--min-depth", MIN_DEPTH, "int", args::int)?,
+            min_af,
+            min_depth: a.typed("--min-depth", floor, "int", args::int)?,
             out: own("--out").unwrap_or_default(),
         })
     };
@@ -878,7 +958,7 @@ mod tests {
         d.insert(961, 19);
         let (call, lines) = decide(&r, 1, &a, MIN_AF, Some(&d), 20);
         assert_eq!(call, None);
-        assert!(lines[0].contains("1 of its 4 positions have depth below 20 (chrM:961 depth 19)"));
+        assert!(lines[0].contains("1 of its 4 positions have depth below 20 (chrM:961 depth 19; "));
         let (call, _) = decide(&r, 1, &a, MIN_AF, None, 20);
         assert_eq!(call, None);
     }
@@ -916,22 +996,41 @@ mod tests {
 
     #[test]
     fn reference_needs_the_depth_that_samples_a_change_at_the_floor() {
-        // The floor is the lowest depth at which a change at AF 0.05 leaves
-        // a read 95% of the time.
-        let miss = |n: i128| (1.0 - MIN_AF).powi(i32::try_from(n).unwrap());
-        assert!(miss(MIN_DEPTH) <= 0.05 && miss(MIN_DEPTH - 1) > 0.05);
+        // Red first (review): the floor is the lowest depth at which a
+        // change at AF 0.05 gives three alternate reads 95% of the time.
+        // 59 reads, the old floor, give one read 95% of the time but three
+        // only 57%.
+        assert_eq!(depth_floor(MIN_AF, MIN_ALT_READS), MIN_DEPTH);
+        assert_eq!(MIN_DEPTH, 124);
+        assert!(sampled(123, MIN_AF, 3) < 0.95 && sampled(124, MIN_AF, 3) >= 0.95);
+        assert!((sampled(59, MIN_AF, 3) - 0.571).abs() < 0.001);
+        assert!((sampled(59, MIN_AF, 1) - 0.952).abs() < 0.001);
+        // The floor follows --min-af.
+        assert!(depth_floor(0.10, MIN_ALT_READS) < MIN_DEPTH);
         let a = alleles();
         let r = [rec(263, "A", "G", Some(1.0))];
-        // At 20 reads a 5% change leaves no read 36% of the time.
+        // Both sides of the boundary: 123 reads hold Reference, 124 pass it.
         let d: HashMap<i128, i128> = [827, 961, 1095, 1555]
             .into_iter()
-            .map(|p| (p, 20))
+            .map(|p| (p, MIN_DEPTH - 1))
             .collect();
         let (call, lines) = decide(&r, 1, &a, MIN_AF, Some(&d), MIN_DEPTH);
         assert_eq!(call, None, "{lines:?}");
+        assert!(
+            lines.iter().any(|l| l.contains(
+                "at 123 reads a change at AF 0.051 or more gives 3 alternate reads 95% of the time"
+            )),
+            "{lines:?}"
+        );
         let d: HashMap<i128, i128> = d.into_keys().map(|p| (p, MIN_DEPTH)).collect();
-        let (call, _) = decide(&r, 1, &a, MIN_AF, Some(&d), MIN_DEPTH);
+        let (call, lines) = decide(&r, 1, &a, MIN_AF, Some(&d), MIN_DEPTH);
         assert_eq!(call.as_deref(), Some("Reference"));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("at 124 reads a change at AF 0.050 or more")),
+            "{lines:?}"
+        );
     }
 
     #[test]

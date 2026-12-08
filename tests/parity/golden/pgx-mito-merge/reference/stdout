@@ -1,1 +1,1 @@
-pgx_mito_merge: no named MT-RNR1 allele is called, but 6 of its 6 positions have depth below 59 (chrM:827 depth 30, chrM:960 depth 30, chrM:961 depth 30, chrM:1095 depth 30, chrM:1189 depth 30, ...): Reference not passed, MT-RNR1 stays No Result
+pgx_mito_merge: no named MT-RNR1 allele is called, but 6 of its 6 positions have depth below 124 (chrM:827 depth 30, chrM:960 depth 30, chrM:961 depth 30, chrM:1095 depth 30, chrM:1189 depth 30, ...; at 30 reads a change at AF 0.196 or more gives 3 alternate reads 95% of the time): Reference not passed, MT-RNR1 stays No Result

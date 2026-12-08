@@ -104,7 +104,7 @@ run_in \
 # wrote its chrM calls, og pgx mito-merge adds an MT-RNR1 line to a copy
 # of step 36's calls: a PASS allele PharmCAT names at AF 0.05 or more,
 # heteroplasmic included (CPIC sets no safe heteroplasmy level; the log gives
-# the AF), or Reference when there is none and the BAM has 59 reads or more
+# the AF), or Reference when there is none and the BAM has 124 reads or more
 # (samtools depth, MAPQ and base quality 20) at every position PharmCAT names
 # an allele at (a normal-risk allele needs the same depth at the others); no line, with the reason in the log, for a named allele below
 # AF 0.05 (when no other is called) or filtered, or a position without that

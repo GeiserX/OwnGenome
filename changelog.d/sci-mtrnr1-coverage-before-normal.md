@@ -1,1 +1,1 @@
-- MT-RNR1 `Reference` now needs 59 reads (was 20) at every named position, enough to sample a change at AF 0.05, and a normal-risk allele such as m.827A>G is passed only when the increased-risk positions are read too.
+- MT-RNR1 `Reference` now needs 124 reads (was 20) at every named position, enough for a change at AF 0.05 to give three alternate reads 95% of the time (the floor follows `--min-af`, and the log gives the AF the lowest depth detects), and a normal-risk allele such as m.827A>G is passed only when the increased-risk positions are read too.

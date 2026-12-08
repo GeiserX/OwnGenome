@@ -33,7 +33,7 @@
     an MT-RNR1 line to a copy of the outside calls: a PASS allele PharmCAT
     names at AF 0.05 or more, heteroplasmic included (CPIC sets no safe
     heteroplasmy level; the log gives the AF), or Reference when there is
-    none and the BAM has 59 reads or more (samtools depth, MAPQ and base
+    none and the BAM has 124 reads or more (samtools depth, MAPQ and base
     quality 20) at every position PharmCAT names an allele at (a normal-risk
     allele needs the same depth at the others); no line, with
     the reason in the task log, for a named allele below AF 0.05 (when no
