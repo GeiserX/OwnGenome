@@ -1,0 +1,1 @@
+- docs/43-archaic.md no longer says step 43 runs IBDmix the way Chen et al. did: they scored each 1000 Genomes group on its own, while the default `ARCHAIC_POP=ALL` pools all 2,504 people of the five continental groups. The guide now says so, and that the result moves with the choice of frequencies.
