@@ -88,6 +88,16 @@ workflow UPSTREAM {
             def fields   = tsv.text.readLines()[1].split('\t')
             def inferred = fields[0]
             def cn       = "CNchrX=${fields[1]}, CNchrY=${fields[2]}"
+            // goleft's sex is round(CNchrX) alone, so a 47,XYY man passes as
+            // male: a named aneuploidy of both copy numbers is a warning only.
+            def karyotype = sex_chromosome_karyotype(fields[1], fields[2])
+            if (karyotype) {
+                log.warn "Sample '${meta.id}': indexcov's ${cn} read as ${karyotype}, an atypical sex-chromosome " +
+                         "dosage. The sex check compares only the sex goleft rounds from chrX, so it does not stop " +
+                         "for this; DeepVariant, ExpansionHunter and Delly use the usual chrX and chrY ploidy for " +
+                         "the declared sex. Depth from the index is a screen, not a karyotype: a clinical test " +
+                         "confirms or rules it out."
+            }
             if (meta.sex && inferred != meta.sex) {
                 def msg = "Sample '${meta.id}': the samplesheet says sex ${meta.sex}, but indexcov infers ${inferred} " +
                           "from the BAM index (${cn}). Either the sample is not the one you think, the declared sex " +
@@ -131,4 +141,28 @@ workflow UPSTREAM {
     vcf        = DEEPVARIANT.out.vcf     // [meta, vcf, tbi]
     gvcf       = DEEPVARIANT.out.gvcf    // [meta, g.vcf.gz, tbi]
     versions   = ch_versions
+}
+
+// The sex-chromosome aneuploidy two indexcov copy numbers name, or null: the
+// rule of og summary's karyotype() (KARYOTYPES and KARYOTYPE_TOL in
+// rust/crates/og-summary/src/collect/sections.rs) and of scripts/16-indexcov.sh.
+// Each copy number within 0.3 of a whole number, and that pair a named one.
+def sex_chromosome_karyotype(String xs, String ys) {
+    def num = /-?[0-9]+(\.[0-9]+)?/
+    if (!(xs ==~ num) || !(ys ==~ num)) {
+        return null
+    }
+    def x = xs as double
+    def y = ys as double
+    if (!(x > -1 && x < 10 && y > -1 && y < 10)) {
+        return null
+    }
+    def rx = Math.rint(x)
+    def ry = Math.rint(y)
+    if (Math.abs(x - rx) > 0.3 || Math.abs(y - ry) > 0.3) {
+        return null
+    }
+    def named = ['1,0': '45,X', '2,1': '47,XXY', '1,2': '47,XYY', '3,0': '47,XXX', '2,2': '48,XXYY',
+                 '3,1': '48,XXXY', '4,0': '48,XXXX', '4,1': '49,XXXXY', '5,0': '49,XXXXX']
+    return named["${rx as int},${ry as int}".toString()]
 }

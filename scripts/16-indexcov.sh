@@ -89,10 +89,35 @@ case "$SEX_CODE" in
 esac
 echo "  CNchrX: ${CN_X}  CNchrY: ${CN_Y}"
 echo "  Predicted sex: ${INFERRED_SEX}"
+# goleft's sex is round(CNchrX) alone, so a 47,XYY man reads as male. Both
+# copy numbers are read here with og summary's karyotype rule (KARYOTYPES and
+# KARYOTYPE_TOL in rust/crates/og-summary/src/collect/sections.rs): each
+# within 0.3 of a whole number, and that pair a named aneuploidy. A named one
+# is a warning only; the comparison below still decides the step.
+KARYOTYPE=$(awk -v x="$CN_X" -v y="$CN_Y" 'BEGIN {
+  num = "^-?[0-9]+([.][0-9]+)?$"
+  if (x !~ num || y !~ num) exit
+  x += 0; y += 0
+  if (!(x > -1 && x < 10 && y > -1 && y < 10)) exit
+  rx = int(x + 0.5); ry = int(y + 0.5)
+  if (x - rx > 0.3 || rx - x > 0.3 || y - ry > 0.3 || ry - y > 0.3) exit
+  k["1,0"] = "45,X"; k["2,1"] = "47,XXY"; k["1,2"] = "47,XYY"; k["3,0"] = "47,XXX"; k["2,2"] = "48,XXYY"
+  k["3,1"] = "48,XXXY"; k["4,0"] = "48,XXXX"; k["4,1"] = "49,XXXXY"; k["5,0"] = "49,XXXXX"
+  if ((rx "," ry) in k) print k[rx "," ry]
+}')
+if [ -n "$KARYOTYPE" ]; then
+  echo "  Copy-number pattern: ${KARYOTYPE}, an atypical sex-chromosome dosage"
+  echo "WARNING: CNchrX=${CN_X} and CNchrY=${CN_Y} read as ${KARYOTYPE}. The sex check compares only the sex goleft" >&2
+  echo "  rounds from chrX, so it does not stop for this. Steps that take the declared sex use the usual chrX and" >&2
+  echo "  chrY ploidy for it (DeepVariant, step 3; ExpansionHunter, step 9; Delly, step 19). Depth from the index" >&2
+  echo "  is a screen, not a karyotype: a clinical test confirms or rules it out." >&2
+fi
 
 if [ -n "$DECLARED_SEX" ]; then
   echo "  Declared sex:  ${DECLARED_SEX}"
-  if [ "$INFERRED_SEX" = "$DECLARED_SEX" ]; then
+  if [ "$INFERRED_SEX" = "$DECLARED_SEX" ] && [ -n "$KARYOTYPE" ]; then
+    echo "  Sex check: the chrX-based sex agrees, but the copy numbers read as ${KARYOTYPE} (see the warning)"
+  elif [ "$INFERRED_SEX" = "$DECLARED_SEX" ]; then
     echo "  Sex check: OK"
   else
     echo "" >&2

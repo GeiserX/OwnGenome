@@ -83,6 +83,39 @@ else
   fail "declared male vs inferred male: rc=${RC}"
 fi
 
+# goleft's sex is round(CNchrX) alone. Both copy numbers are read with og
+# summary's karyotype rule: a named aneuploidy is a warning, and the step does
+# not print a bare "Sex check: OK"; the comparison still decides the exit.
+XYY_ROW='unknown\tS1_sorted\t-9\t-9\t1\t-9\t1.00\t2.00\t18602\t9291\t3053\t156808\t116.794\t0.12\t1233859871\t16089193\n'
+X0_ROW='unknown\tS1_sorted\t-9\t-9\t1\t-9\t1.01\t0.02\t18602\t9291\t3053\t156808\t116.794\t0.12\t1233859871\t16089193\n'
+XXX_ROW='unknown\tS1_sorted\t-9\t-9\t3\t-9\t2.96\t0.01\t18602\t9291\t3053\t156808\t116.794\t0.12\t1233859871\t16089193\n'
+run_case "${HEADER}${XYY_ROW}" male
+if [ "$RC" -eq 0 ] && grep -q 'WARNING: CNchrX=1.00 and CNchrY=2.00 read as 47,XYY' <<<"$OUT" \
+  && grep -q 'Sex check: the chrX-based sex agrees, but the copy numbers read as 47,XYY' <<<"$OUT" \
+  && ! grep -q 'Sex check: OK' <<<"$OUT"; then
+  pass "a declared male with CNchrX 1.00 and CNchrY 2.00 goes on with a 47,XYY warning, no bare OK"
+else
+  fail "47,XYY declared male: rc=${RC}, output: $(tail -8 <<<"$OUT" | tr '\n' '|')"
+fi
+run_case "${HEADER}${X0_ROW}" male
+if [ "$RC" -eq 0 ] && grep -q 'read as 45,X\.' <<<"$OUT" && ! grep -q 'Sex check: OK' <<<"$OUT"; then
+  pass "a declared male with CNchrX 1.01 and CNchrY 0.02 goes on with a 45,X warning"
+else
+  fail "45,X declared male: rc=${RC}, output: $(tail -8 <<<"$OUT" | tr '\n' '|')"
+fi
+run_case "${HEADER}${XXX_ROW}"
+if [ "$RC" -eq 0 ] && grep -q 'read as 47,XXX' <<<"$OUT"; then
+  pass "CNchrX 2.96 and CNchrY 0.01 with no declared sex warn 47,XXX and exit 0"
+else
+  fail "47,XXX undeclared: rc=${RC}, output: $(tail -8 <<<"$OUT" | tr '\n' '|')"
+fi
+run_case "${HEADER}${MALE_ROW}" male
+if grep -q 'WARNING: CNchrX' <<<"$OUT"; then
+  fail "a typical male (CNchrX 0.98, CNchrY 0.90) got a karyotype warning"
+else
+  pass "a typical male gets no karyotype warning"
+fi
+
 mkdir -p "${GD}/S1/aligned_longread"
 : > "${GD}/S1/aligned_longread/S1_sorted.bam"
 : > "${GD}/S1/aligned_longread/S1_sorted.bam.bai"

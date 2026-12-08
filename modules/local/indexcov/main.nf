@@ -3,15 +3,16 @@
     INDEXCOV — Coverage QC and the sex check, from the BAM index alone
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     goleft indexcov reads only the .bai (seconds per sample) and writes
-    per-chromosome coverage plots and a .ped row with the sex it infers from
-    the chrX and chrY copy numbers.
+    per-chromosome coverage plots and a .ped row with CNchrX, CNchrY and a
+    sex code goleft rounds from CNchrX alone (1 male, 2 female).
 
     The process only reports: <sample>_sex_check.tsv holds the inferred sex
     (male, female or unknown) and CNchrX and CNchrY, read from the .ped by
     column name. workflows/upstream.nf compares it with the samplesheet's
     sex and stops the run on a mismatch (--sex_check warn logs it instead),
     before DeepVariant or any other BAM step starts, since they take the
-    declared sex.
+    declared sex. It also warns when CNchrX and CNchrY together name a
+    sex-chromosome aneuploidy (47,XYY passes the chrX-based check).
 
     Equivalent to: scripts/16-indexcov.sh
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

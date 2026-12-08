@@ -1,7 +1,7 @@
 # Step 16: Coverage QC and Sex Chromosome Verification
 
 ## What This Does
-Ultra-fast whole-genome coverage profiling directly from the BAM index file. Infers sex chromosome copy number (CNchrX, CNchrY) and detects sex chromosome aneuploidies (XXY, XYY, X0). Produces per-chromosome depth uniformity plots.
+Ultra-fast whole-genome coverage profiling directly from the BAM index file. Estimates the sex-chromosome copy numbers (CNchrX, CNchrY) and warns when the two together look like a sex-chromosome aneuploidy (XXY, XYY, X0). Produces per-chromosome depth uniformity plots.
 
 ## Why
 Coverage QC catches alignment problems, sample swaps, and sequencing artifacts early — before spending hours on variant calling. Comparing the sex inferred from X/Y coverage with the sex you declare is a cheap sample-identity check: a swapped sample usually shows up as a mismatch. It can also reveal sex-chromosome aneuploidies like Klinefelter syndrome (XXY). It cannot tell two samples of the same sex apart; [step 33](33-sample-qc.md) checks the sex again from the reads, compares the samples of a run with each other, and estimates contamination.
@@ -43,6 +43,8 @@ goleft writes the inferred sex to `indexcov-indexcov.ped`, whose columns are `#f
 - **Match:** prints `Sex check: OK`.
 - **Mismatch:** prints both values and exits non-zero. A mismatch means a sample swap, a wrong declared sex, or a sex-chromosome aneuploidy. Steps that take the declared sex (DeepVariant's chrX and chrY ploidy, step 3; ExpansionHunter, step 9; Delly, step 19) would otherwise use a wrong value without warning.
 - `SEX_CHECK=warn ./scripts/16-indexcov.sh your_name female` prints the mismatch and exits 0, for when you know why they differ (for example 47,XXY).
+
+goleft's `sex` column is CNchrX rounded to a whole number. It does not look at CNchrY, so a 47,XYY man (CNchrX about 1, CNchrY about 2) and a 45,X person (CNchrX about 1, CNchrY about 0) both read as male. The script and the Nextflow pipeline therefore also read both copy numbers with the rule of the report's karyotype line: each within 0.3 of a whole number, and the pair one of the aneuploidies in the table below (or 48,XXXX, 48,XXXY, 48,XXYY, 49,XXXXY, 49,XXXXX). When they name one, the step prints a warning with its name and says `Sex check: the chrX-based sex agrees, but the copy numbers read as ...` instead of `Sex check: OK`. The warning does not stop the run, and the steps that take the declared sex still use its usual chrX and chrY ploidy. Depth from the index is a screen, not a karyotype: a clinical test confirms or rules it out.
 
 ## Output Files
 | File | Description |

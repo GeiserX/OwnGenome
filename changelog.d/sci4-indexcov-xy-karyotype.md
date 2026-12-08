@@ -1,0 +1,1 @@
+- Step 16 and the Nextflow sex check now warn when CNchrX and CNchrY together read as a sex-chromosome aneuploidy, such as 47,XYY or 45,X, which goleft's chrX-only sex code lets pass as male. They no longer print a bare `Sex check: OK` then. The gate and the ploidy the callers use do not change.
