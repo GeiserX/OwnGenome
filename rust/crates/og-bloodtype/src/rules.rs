@@ -342,16 +342,23 @@ fn is_stray(s: &Site) -> bool {
 }
 
 /// Why a two-allele site with a copy of another ALT is not determined: the
-/// marker ALT copies it saw, and the other allele.
+/// marker ALT copies it saw, the REF copy when one was called, and the other
+/// allele. A call has two copies (a haploid call is no call), so the REF
+/// copies are what the marker ALT and the other ALT leave.
 fn stray_part(s: &Site) -> String {
-    format!(
-        "{}: {} x{} and {}, so {} is not determined",
-        s.row.hgvs,
-        s.row.alt_means,
-        s.n.unwrap_or(0),
-        s.note,
-        s.row.ref_means
-    )
+    let n = s.n.unwrap_or(0);
+    let r = 2 - n - s.stray;
+    if r > 0 {
+        format!(
+            "{}: {} x{n}, {} x{r} and {}, so the other copy is not determined",
+            s.row.hgvs, s.row.alt_means, s.row.ref_means, s.note
+        )
+    } else {
+        format!(
+            "{}: {} x{n} and {}, so {} is not determined",
+            s.row.hgvs, s.row.alt_means, s.note, s.row.ref_means
+        )
+    }
 }
 
 /// Confidence from the sites a call used: low for a caveat, a stray
@@ -870,6 +877,14 @@ fn system_abo(sites: &Genotyped) -> Row {
     if !missing.is_empty() {
         return unknown("ABO", &missing, "");
     }
+    // A copy of another ALT at c.261, c.802 or c.803 is none of the alleles
+    // the rule counts, so no allele is read from what the marker copies
+    // leave (a B copy in trans with it is not an A1/B): the note keeps the
+    // copies seen.
+    let stray: Vec<&Site> = need.iter().copied().filter(|s| s.stray > 0).collect();
+    if !stray.is_empty() {
+        return unknown("ABO", &stray, "");
+    }
     let [n_func, n_o2, n_b] = [0, 1, 2].map(|i| need[i].n.unwrap_or(0));
     let non_o = n_func - n_o2;
     if non_o < 0 || n_b > non_o {
@@ -896,6 +911,13 @@ fn system_abo(sites: &Genotyped) -> Row {
                     s1061.row.hgvs,
                     s1061.status.as_str()
                 ));
+            }
+            // A copy of another ALT at c.1061 is not the A1 reference
+            // allele: A1 or A2 is not read from the copies it leaves.
+            Some(_) if s1061.stray > 0 => {
+                alleles.extend(rep("A", n_a));
+                a_label = "A";
+                extra.push(format!("A1 or A2 not determined ({})", stray_part(s1061)));
             }
             Some(n1061) => {
                 // A1 or A2 only: c.1061delC's caveat goes to the note, not to
