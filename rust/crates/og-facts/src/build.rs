@@ -59,6 +59,16 @@ pub struct Built {
     pub warnings: Vec<String>,
 }
 
+/// The end of the warning for a PGx diplotype or phenotype the file leaves
+/// out because OwnHealth's importer does not read its words.
+pub const NOT_A_TERM: &str = "not a term OwnHealth reads";
+
+/// How many PGx diplotypes and phenotypes `warnings` says were left out of
+/// the structured fields; each such fact names them in its limitations.
+pub fn withheld_terms(warnings: &[String]) -> usize {
+    warnings.iter().filter(|w| w.ends_with(NOT_A_TERM)).count()
+}
+
 /// The ACMG SF version the rules of `assets/acmg_sf.tsv` follow.
 pub const ACMG_SF: &str = "acmg_sf_v3.3";
 
@@ -1062,12 +1072,27 @@ fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             }
         }
         let mut value = obj([]);
+        // A term the importer does not read is left out of the structured
+        // fields; the fact's limitations say so and name it, so a reader of
+        // value never takes its absence for no result. The summary keeps it.
+        let mut term_limits = Vec::new();
+        let withheld = |what: &str, term: &str| {
+            s(&clean_text(&format!(
+                "The {what} \"{term}\" is not a term OwnHealth reads, so this file leaves it out of value.{what}{}. The summary and the step 27 report give it.",
+                if what == "phenotype" {
+                    " and the drug_guidance rows"
+                } else {
+                    ""
+                }
+            )))
+        };
         if term_ok(&shown, Some(gene)) {
             put(&mut value, "diplotype", s(&shown));
         } else if !shown.is_empty() {
             ctx.warn(format!(
-                "{gene}: diplotype {shown:?} left out, not a term OwnHealth reads"
+                "{gene}: diplotype {shown:?} left out, {NOT_A_TERM}"
             ));
+            term_limits.push(withheld("diplotype", &shown));
         }
         // PharmCAT's placeholders say it named no phenotype, so the word is
         // left out, never counted as a finding; value.call_state stays.
@@ -1079,8 +1104,9 @@ fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             put(&mut value, "phenotype", s(&phenotype));
         } else if !phenotype.is_empty() {
             ctx.warn(format!(
-                "{gene}: phenotype {phenotype:?} left out, not a term OwnHealth reads"
+                "{gene}: phenotype {phenotype:?} left out, {NOT_A_TERM}"
             ));
+            term_limits.push(withheld("phenotype", &phenotype));
         }
         put(&mut value, "call_state", s(call_state));
         // PharmCAT's guidance for the diplotype it called, only when that
@@ -1199,8 +1225,9 @@ fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         if !dg.is_empty() {
             put(&mut fact, "drug_guidance", Value::Array(dg));
         }
-        if !guidance_limits.is_empty() {
-            put(&mut fact, "limitations", Value::Array(guidance_limits));
+        term_limits.extend(guidance_limits);
+        if !term_limits.is_empty() {
+            put(&mut fact, "limitations", Value::Array(term_limits));
         }
         put(
             &mut fact,

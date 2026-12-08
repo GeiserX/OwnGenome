@@ -2553,6 +2553,67 @@ fn secondary_findings_opt_out_preserves_cpic_coverage() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// A phenotype whose words OwnHealth's importer does not read is left out
+/// of value.phenotype (the importer would refuse the file), but never
+/// silently: the fact's limitations name it, the summary keeps it, and the
+/// export counts it.
+#[test]
+fn a_withheld_pgx_phenotype_is_named_in_limitations_and_counted() {
+    let dir = folder(
+        "pgx-withheld-term",
+        r#""cpic":{"state":"ok","data":{"genes":[
+            {"gene":"RYR1","diplotype":"*1/*2","phenotype":"Malignant Hyperthermia Susceptibility","status":"non-normal"},
+            {"gene":"G6PD","diplotype":"B (reference)/A-","phenotype":"Deficient with CNSHA","status":"non-normal"},
+            {"gene":"CYP2C19","diplotype":"*1/*2","phenotype":"Intermediate Metabolizer","status":"non-normal"}
+        ]}}"#,
+    );
+    let built = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+    for (gene, phenotype) in [
+        ("RYR1", "Malignant Hyperthermia Susceptibility"),
+        ("G6PD", "Deficient with CNSHA"),
+    ] {
+        let rows = fact(&built, "pgx", gene);
+        assert_eq!(rows.len(), 1, "{gene} PGx fact");
+        let f = rows[0];
+        assert!(get(f, &["value", "phenotype"]).is_none(), "{gene}");
+        assert_eq!(st(f, &["value", "call_state"]), "alt", "{gene}");
+        assert!(st(f, &["summary"]).contains(phenotype), "{gene}");
+        let limits: Vec<&str> = arr(f, "limitations")
+            .iter()
+            .map(|l| match l {
+                Value::Str(t) => t.as_str(),
+                _ => "",
+            })
+            .collect();
+        let want = format!(
+            "The phenotype \"{phenotype}\" is not a term OwnHealth reads, so this file leaves it out of value.phenotype and the drug_guidance rows. The summary and the step 27 report give it."
+        );
+        assert!(limits.contains(&want.as_str()), "{gene}: {limits:?}");
+        assert!(limits.iter().all(|l| og_facts::rules::text_ok(l)));
+    }
+    // G6PD's named-allele diplotype is not a term either, and says so.
+    let g6pd = fact(&built, "pgx", "G6PD")[0];
+    assert!(get(g6pd, &["value", "diplotype"]).is_none());
+    assert!(
+        arr(g6pd, "limitations").iter().any(
+            |l| matches!(l, Value::Str(t) if t.starts_with("The diplotype \"B (reference)/A-\""))
+        ),
+        "{:?}",
+        arr(g6pd, "limitations")
+    );
+    // A phenotype OwnHealth reads is exported and adds no limitation.
+    let c19 = fact(&built, "pgx", "CYP2C19")[0];
+    assert_eq!(st(c19, &["value", "phenotype"]), "Intermediate Metabolizer");
+    assert!(
+        arr(c19, "limitations")
+            .iter()
+            .all(|l| !matches!(l, Value::Str(t) if t.contains("not a term")))
+    );
+    // The export counts the three terms it left out.
+    assert_eq!(og_facts::build::withheld_terms(&built.warnings), 3);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 const CALLABILITY_PERCENT_CASES: [(&str, f64, &str); 11] = [
     ("below", 0.8999, "89.9"),
     ("rounds-up", 0.89995, "89.9"),

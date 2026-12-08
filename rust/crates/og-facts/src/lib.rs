@@ -121,6 +121,13 @@ fn run(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> Result<PathBuf, St
     for w in &built.warnings {
         let _ = writeln!(err, "og facts: {w}");
     }
+    let withheld = build::withheld_terms(&built.warnings);
+    if withheld > 0 {
+        let _ = writeln!(
+            err,
+            "og facts: {withheld} PGx diplotype or phenotype term(s) left out of the structured fields, because OwnHealth does not read them; each such fact names its term in limitations and summary"
+        );
+    }
     let target = a.out.clone().unwrap_or_else(|| {
         a.dir
             .join("facts")

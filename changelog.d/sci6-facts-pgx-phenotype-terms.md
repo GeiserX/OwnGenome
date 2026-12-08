@@ -1,0 +1,1 @@
+- The OwnHealth export now says when it leaves a PGx phenotype or diplotype out because OwnHealth does not read its words (for example RYR1 "Malignant Hyperthermia Susceptibility" or G6PD "Deficient with CNSHA"): the fact's limitations name the term, and `og facts` prints how many it left out.
