@@ -273,9 +273,10 @@ struct Child {
     mcol: usize,
     n: Counts,
     de_novo: Vec<Vec<String>>,
-    /// compound heterozygote candidates: genes, variant, origin, and the
-    /// VCF line it came from (the two ALTs of one 1/2 call share it)
-    cands: Vec<(Genes, String, Option<&'static str>, u64)>,
+    /// compound heterozygote candidates: genes, variant, origin, the VCF
+    /// line it came from (the two ALTs of one 1/2 call share it), and
+    /// whether the child's call there passes the GQ and depth floors
+    cands: Vec<(Genes, String, Option<&'static str>, u64, bool)>,
     /// WhatsHap: per (chrom, PS) block, sites where the first haplotype
     /// holds the father's allele, and sites where it holds the mother's.
     blocks: HashMap<(Vec<u8>, Vec<u8>), [u64; 2]>,
@@ -554,8 +555,9 @@ impl Pass<'_> {
                     father: f_known && (!male || !is_x),
                     mother: m_known && (!male || is_x),
                 };
+                let kid_solid = call_is_solid(ch.col, format, calls)?;
                 let origin = match origin {
-                    Some(o) if origin_is_solid(ch, format, read, calls)? => Some(o),
+                    Some(o) if kid_solid && origin_is_solid(ch, format, read, calls)? => Some(o),
                     _ => None,
                 };
                 ch.cands.push((
@@ -563,6 +565,7 @@ impl Pass<'_> {
                     format!("{}:{pos}:{}>{}", text(chrom), text(cols[3]), text(alt)),
                     origin,
                     line,
+                    kid_solid,
                 ));
             }
         }
@@ -570,13 +573,28 @@ impl Pass<'_> {
     }
 }
 
-/// Whether the genotypes that decided a parental origin are solid: GQ and
-/// depth at least the de novo floors in the child and in each parent whose
-/// call was read. A missing GQ or DP is not solid.
+/// Whether the genotypes that decided a parental origin are solid (see
+/// [`call_is_solid`]) in each parent whose call was read. The caller checks
+/// the child's own call.
 fn origin_is_solid(
     ch: &Child,
     format: &[u8],
     parents: Need,
+    calls: &mut Calls<'_>,
+) -> std::result::Result<bool, Die> {
+    for (col, used) in [(ch.fcol, parents.father), (ch.mcol, parents.mother)] {
+        if used && !call_is_solid(col, format, calls)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Whether one sample's call has GQ and depth at least the de novo floors.
+/// A missing GQ or DP is not solid.
+fn call_is_solid(
+    col: usize,
+    format: &[u8],
     calls: &mut Calls<'_>,
 ) -> std::result::Result<bool, Die> {
     let (Some(gi), Some(di)) = (
@@ -585,21 +603,9 @@ fn origin_is_solid(
     ) else {
         return Ok(false);
     };
-    for (col, used) in [
-        (ch.col, true),
-        (ch.fcol, parents.father),
-        (ch.mcol, parents.mother),
-    ] {
-        if !used {
-            continue;
-        }
-        let gq = to_int(calls.val(col, gi)?);
-        let dp = to_int(calls.val(col, di)?);
-        if !(gq.is_some_and(|v| v >= MIN_GQ) && dp.is_some_and(|v| v >= MIN_DP)) {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+    let gq = to_int(calls.val(col, gi)?);
+    let dp = to_int(calls.val(col, di)?);
+    Ok(gq.is_some_and(|v| v >= MIN_GQ) && dp.is_some_and(|v| v >= MIN_DP))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -880,22 +886,27 @@ pub fn run(a: &Args) -> Result<()> {
     write_file(&out_dir.join("de_novo.tsv"), dn.as_bytes())?;
     let mut comp: Vec<[String; 7]> = Vec::new();
     for ch in &children {
-        // variant, origin, VCF line
-        type Cand<'a> = (&'a str, Option<&'a str>, u64);
+        // variant, origin, VCF line, child call solid
+        type Cand<'a> = (&'a str, Option<&'a str>, u64, bool);
         let mut by_gene: IndexMap<&str, Vec<Cand<'_>>> = IndexMap::new();
-        for (genes, var, origin, site) in &ch.cands {
+        for (genes, var, origin, site, solid) in &ch.cands {
             for g in genes.iter() {
-                by_gene.entry(g).or_default().push((var, *origin, *site));
+                by_gene
+                    .entry(g)
+                    .or_default()
+                    .push((var, *origin, *site, *solid));
             }
         }
         by_gene.sort_keys();
         for (g, list) in &by_gene {
-            for (i, (v1, o1, s1)) in list.iter().enumerate() {
-                for (v2, o2, s2) in &list[i + 1..] {
+            for (i, (v1, o1, s1, k1)) in list.iter().enumerate() {
+                for (v2, o2, s2, _) in &list[i + 1..] {
                     let phase = match (o1, o2) {
                         // the two ALTs of one diploid 1/2 call sit on the
-                        // two copies, whoever passed them on
-                        _ if s1 == s2 => "in trans",
+                        // two copies, whoever passed them on, when the
+                        // child's call is solid (a weak 1/2 may be 0/1 or
+                        // 1/1, and then its origins are unknown too)
+                        _ if s1 == s2 && *k1 => "in trans",
                         (Some(a), Some(b)) if a == b => "in cis",
                         (Some(_), Some(_)) => "in trans",
                         _ => "unknown",

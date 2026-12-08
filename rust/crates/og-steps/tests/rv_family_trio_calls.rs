@@ -6,7 +6,8 @@
 //!    each ALT that is a candidate is paired with its origin, so a 1/2 from a
 //!    0/1 father and a 0/2 mother is one pair in trans. The two ALTs of one
 //!    1/2 call are in trans even when the parents do not show where each
-//!    came from. A 0/1 child gives the same pairs as before.
+//!    came from, unless the 1/2 call itself is weak (then unknown). A 0/1
+//!    child gives the same pairs as before.
 //! 2. A son's sex chromosomes outside the PARs: his Y comes from his father
 //!    and his X from his mother, so a de novo call there needs only that
 //!    parent's call, and the depth and quality floors apply only to him and
@@ -510,6 +511,50 @@ fn a_weak_genotype_does_not_decide_an_origin() {
         want(".", "father", "unknown"),
         "a weak child call has no origin: phase unknown"
     );
+}
+
+#[test]
+fn a_weak_two_alt_call_is_not_in_trans() {
+    // the two ALTs of a 1/2 call are in trans only when the call itself is
+    // solid: a GQ 8 or 5-read 1/2 may be a 0/1 or 1/1 miscall
+    for (tag, kid) in [
+        ("two-alt-low-gq", "1/2:0,15,15:30:8"),
+        ("two-alt-low-dp", "1/2:0,3,3:6:99"),
+    ] {
+        let d = scratch(tag);
+        let m = members(&d, "female");
+        let vcf = joint_vcf(
+            &d,
+            &[(
+                "chr1",
+                1_000_000,
+                "C",
+                "A,G",
+                [kid, "0/1:15,15,0:30:99", "0/2:15,0,15:30:99"],
+            )],
+        );
+        let c = candidates(
+            &d,
+            &[
+                ("chr1", 1_000_000, "C", "A", "G1"),
+                ("chr1", 1_000_000, "C", "G", "G1"),
+            ],
+        );
+        let out = report(&d, &m, &vcf, Some(&c));
+        assert_eq!(
+            pairs(&out),
+            vec![vec![
+                "kid".to_owned(),
+                "G1".into(),
+                "chr1:1000000:C>A".into(),
+                "chr1:1000000:C>G".into(),
+                ".".into(),
+                ".".into(),
+                "unknown".into(),
+            ]],
+            "{tag}: a weak 1/2 child call decides no origin and no phase"
+        );
+    }
 }
 
 // ---- 2. a son's X and Y outside the PARs -----------------------------------
