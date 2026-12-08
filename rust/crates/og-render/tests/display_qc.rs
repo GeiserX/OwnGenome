@@ -183,3 +183,39 @@ fn a_regional_chrx_change_is_not_shown_as_a_whole_x_loss() {
         assert!(!report.contains("share of the cells that lost"), "{report}");
     }
 }
+
+#[test]
+fn a_chrx_change_of_unknown_extent_gives_its_shares_only_as_a_whole_x_loss() {
+    let why = "chrX depth, pooled, read a loss above 10%, but its stretches do not show that it runs along all of chrX";
+    let [text, html] = reports(
+        "",
+        &format!(
+            r#""mosaic_sex_loss": {{"state": "ok", "data": {{
+              "call": "extent_unresolved", "chrom": "chrX", "reason": "{why}",
+              "depth_ratio": 0.85, "depth_ratio_expected": 1.0, "x_het_sites": 3000,
+              "loss_depth": 0.3, "loss_depth_low": 0.25, "loss_depth_high": 0.35,
+              "loss_af": 0.3, "loss_af_low": 0.22, "loss_af_high": 0.38}}}}"#
+        ),
+    );
+    assert!(
+        text.contains(&format!(
+            "  chrX: a chrX change whose extent is not known ({why})"
+        )),
+        "{text}"
+    );
+    assert!(
+        html.contains(r#"class="badge badge-yellow">a chrX change whose extent is not known<"#),
+        "{html}"
+    );
+    for report in [&text, &html] {
+        assert!(
+            report.contains("From depth, if it is a loss of one X: share of the cells 30.0%"),
+            "{report}"
+        );
+        assert!(
+            report.contains("at 3000 heterozygous sites, if it is a loss of one X: 30.0%"),
+            "{report}"
+        );
+        assert!(!report.contains("share of the cells that lost"), "{report}");
+    }
+}

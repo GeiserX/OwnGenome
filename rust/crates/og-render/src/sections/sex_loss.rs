@@ -21,6 +21,7 @@ fn call_label(call: &str) -> Option<(&'static str, Colour)> {
             "a change in part of chrX, not a whole-X loss",
             Colour::Yellow,
         )),
+        "extent_unresolved" => Some(("a chrX change whose extent is not known", Colour::Yellow)),
         "not_estimated" => Some(("not estimated", Colour::Gray)),
         _ => None,
     }
@@ -45,12 +46,24 @@ pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
     } else {
         "one X"
     };
+    // With the extent of a chrX change not known, the shares are what the
+    // shift would be if it were a loss of one X, not an estimate of one.
+    let (depth_head, af_if) = if crate::model::is_str(d.get("call")?, "extent_unresolved") {
+        (
+            format!("From depth, if it is a loss of {what}: share of the cells"),
+            ", if it is a loss of one X",
+        )
+    } else {
+        (
+            format!("From depth: estimated share of the cells that lost {what}"),
+            "",
+        )
+    };
     let mut out = Vec::new();
     if num(d.get("loss_depth")?).is_some() {
         let ratio = num(d.get("depth_ratio")?).map_or_else(|| "?".to_owned(), |x| fixed(x, 3));
         out.push(format!(
-            "From depth: estimated share of the cells that lost {what} {} (95% range {} to {}); {} to \
-             autosome depth ratio {ratio}, {} expected",
+            "{depth_head} {} (95% range {} to {}); {} to autosome depth ratio {ratio}, {} expected",
             pct(d.get("loss_depth")?),
             pct(d.get("loss_depth_low")?),
             pct(d.get("loss_depth_high")?),
@@ -60,7 +73,7 @@ pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
     }
     if num(d.get("loss_af")?).is_some() {
         out.push(format!(
-            "From chrX allele fractions at {} heterozygous sites: {} (95% range {} to {})",
+            "From chrX allele fractions at {} heterozygous sites{af_if}: {} (95% range {} to {})",
             get_str(d, "x_het_sites")?,
             pct(d.get("loss_af")?),
             pct(d.get("loss_af_low")?),

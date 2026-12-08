@@ -488,6 +488,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 "not_detected" => "not detected above 10%",
                 "gain" => "an extra copy, not a loss",
                 "regional" => "a change in part of chrX, not a whole-X loss",
+                "extent_unresolved" => "a chrX change whose extent is not known",
                 "not_estimated" => "not estimated",
                 _ => call,
             };
@@ -497,7 +498,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             );
             out.lines.push(text_or(val(d, "reason"), ""));
             out.lines.extend(sex_loss::lines(&sec)?);
-            out.attention = matches!(call, "detected" | "gain" | "regional");
+            out.attention = matches!(call, "detected" | "gain" | "regional" | "extent_unresolved");
         }
         "mosaic-mca" => {
             let sec = summary.section("mosaic");

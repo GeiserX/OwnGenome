@@ -234,6 +234,7 @@ echo "Mosaic loss of ${MOSAIC_CHROM:-chrY or chrX}: $(val mosaic_call) ($(val mo
 case "$(val mosaic_call)" in
   detected|gain) echo "  A population-level marker, not a diagnosis: see docs/33-sample-qc.md." ;;
   regional) echo "  A change in part of chrX, not a loss of a whole X: see docs/33-sample-qc.md." ;;
+  extent_unresolved) echo "  A chrX change whose extent is not known: the shares hold only if it is a whole-X loss. See docs/33-sample-qc.md." ;;
 esac
 echo "Sex from the reads (somalier): $(val inferred_sex)"
 # The matches as the reports word them: with identity uncertain every one

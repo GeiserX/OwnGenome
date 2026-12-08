@@ -29,11 +29,18 @@
 //! change in one part, such as a deletion, moves only that part, and the
 //! pooled estimates above cannot tell the two apart. So each estimate is
 //! also made on three stretches far apart ([`X_BINS`]: Xp, proximal Xq,
-//! distal Xq). When the one that made the call has a stretch whose 95%
-//! range lies wholly below or above its whole-chromosome range, the change
-//! is not a loss of a whole X: the call is `regional`, the share of the
-//! cells is not given, and the reason names each stretch's estimate. A
-//! stretch with too little data to read says nothing either way.
+//! distal Xq), each a shift read as the share of the cells it would be if
+//! one X were lost there ([`extent`]). The estimate that made the call is
+//! `detected`, a loss of one X, only when all three stretches have the data
+//! to read and none of their 95% ranges lies wholly outside the
+//! whole-chromosome range. When one stretch reads a shift above the floor
+//! and another reads none, the call is `regional`: a change in part of
+//! chrX, not a whole-X loss above the floor, and the share of the cells is
+//! not given. Otherwise (a stretch with too little data, as in a sliced or
+//! targeted input, or every stretch shifted by different amounts, as a
+//! whole-X loss with a change in part would also give) the call is
+//! `extent_unresolved`: the pooled shares stay, as what the shift would be
+//! if it were a whole-X loss. The reason names each stretch's shift.
 //!
 //! **Uncertainty**, as a 95% range: each median's standard error
 //! (`1.2533 × 1.4826 × MAD / √blocks`) and each mean's (from the sample
@@ -800,31 +807,51 @@ pub fn af_estimate_bins(path: &str) -> Result<Result<(Af, [BinRange; 3]), String
     )))
 }
 
-/// The stretches of [`X_BINS`] whose range lies wholly outside the whole
-/// chromosome's `[low, high]`, when any does: the change is not even along
-/// chrX. Each stretch's estimate in words, for the reason.
-fn uneven(bins: &[BinRange; 3], low: f64, high: f64) -> Option<String> {
-    let off = bins
-        .iter()
-        .flatten()
-        .any(|&(_, lo, hi)| hi < low || lo > high);
-    if !off {
-        return None;
+/// How far along chrX the change a pooled estimate reads runs, from its
+/// [`X_BINS`] stretches.
+#[derive(Debug)]
+enum Extent {
+    /// Every stretch has the data to read, and none of their 95% ranges lies
+    /// wholly outside the pooled `[low, high]`: a loss of one X.
+    Whole,
+    /// One stretch reads a shift whose low end is above [`FLOOR`] and
+    /// another one whose high end is below it: a change in part of chrX.
+    Part(String),
+    /// Neither: a stretch has too little data, or the stretches are shifted
+    /// by different amounts with none clearly unshifted. The extent is not
+    /// known. Each holds each stretch's shift in words, for the reason.
+    Unresolved(String),
+}
+
+/// The [`Extent`] of a pooled estimate with 95% range `[low, high]`.
+fn extent(bins: &[BinRange; 3], low: f64, high: f64) -> Extent {
+    let read: Vec<(f64, f64, f64)> = bins.iter().flatten().copied().collect();
+    let shifted = read.iter().any(|&(_, lo, _)| lo > FLOOR);
+    let flat = read.iter().any(|&(_, _, hi)| hi < FLOOR);
+    let each = || {
+        X_BINS
+            .iter()
+            .zip(bins)
+            .map(|(&(name, _, _), b)| match b {
+                Some((f, lo, hi)) => format!(
+                    "{name} {} ({} to {})",
+                    fmt::percent(*f, 0),
+                    fmt::percent(*lo, 0),
+                    fmt::percent(*hi, 0)
+                ),
+                None => format!("{name} too little data"),
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    if shifted && flat {
+        Extent::Part(each())
+    } else if read.len() == X_BINS.len() && read.iter().all(|&(_, lo, hi)| hi >= low && lo <= high)
+    {
+        Extent::Whole
+    } else {
+        Extent::Unresolved(each())
     }
-    let each: Vec<String> = X_BINS
-        .iter()
-        .zip(bins)
-        .map(|(&(name, _, _), b)| match b {
-            Some((f, lo, hi)) => format!(
-                "{name} {} ({} to {})",
-                fmt::percent(*f, 0),
-                fmt::percent(*lo, 0),
-                fmt::percent(*hi, 0)
-            ),
-            None => format!("{name} too little data"),
-        })
-        .collect();
-    Some(each.join(", "))
 }
 
 fn fmt3(v: f64) -> String {
@@ -877,14 +904,17 @@ pub fn estimate(
     set("mosaic_depth_ratio_expected", fmt::fixed(sex.expected(), 1));
     let mut why: Vec<String> = Vec::new();
     let (mut dep_lo, mut dep_hi, mut af_lo) = (None, None, None);
-    let (mut dep_uneven, mut af_uneven) = (None, None);
+    // Men's chrY is not cut into stretches: its call reads the pooled range.
+    let (mut dep_extent, mut af_extent) = (Extent::Whole, Extent::Whole);
     match regions.filter(|p| !p.is_empty()) {
         None => why.push(
             "no mosdepth windows (step 16b's <sample>.regions.bed.gz): depth not read".to_owned(),
         ),
         Some(path) => match depth_estimate_bins(path, sex) {
             Ok(Ok((d, bins))) => {
-                dep_uneven = uneven(&bins, d.low, d.high);
+                if sex == Sex::Female {
+                    dep_extent = extent(&bins, d.low, d.high);
+                }
                 set("mosaic_depth_ratio", fmt3(d.ratio));
                 set("mosaic_depth_blocks", d.blocks.to_string());
                 set("mosaic_loss_depth", fmt3(d.loss));
@@ -904,7 +934,7 @@ pub fn estimate(
             None => why.push("no VCF: chrX allele fractions not read".to_owned()),
             Some(path) => match af_estimate_bins(path) {
                 Ok(Ok((a, bins))) => {
-                    af_uneven = uneven(&bins, a.low, a.high);
+                    af_extent = extent(&bins, a.low, a.high);
                     set("mosaic_x_het_sites", a.sites.to_string());
                     set("mosaic_loss_af", fmt3(a.loss));
                     set("mosaic_loss_af_low", fmt3(a.low));
@@ -940,10 +970,9 @@ pub fn estimate(
         );
         "gain"
     } else if dep_lo.is_some_and(|l| l > FLOOR)
-        && let Some(each) = dep_uneven.as_deref()
+        && let Some(call) = not_whole(&mut why, "depth", &dep_extent)
     {
-        why.insert(0, regional("depth", each));
-        "regional"
+        call
     } else if dep_lo.is_some_and(|l| l > FLOOR) {
         why.insert(
             0,
@@ -953,10 +982,9 @@ pub fn estimate(
         );
         "detected"
     } else if af_lo.is_some_and(|l| l > FLOOR)
-        && let Some(each) = af_uneven.as_deref()
+        && let Some(call) = not_whole(&mut why, "allele fractions", &af_extent)
     {
-        why.insert(0, regional("allele fractions", each));
-        "regional"
+        call
     } else if af_lo.is_some_and(|l| l > FLOOR) {
         why.insert(
             0,
@@ -995,15 +1023,36 @@ pub fn estimate(
     row
 }
 
-/// The reason of a `regional` call: `what` (depth or allele fractions)
-/// moved unevenly along chrX, with each stretch's estimate.
-fn regional(what: &str, each: &str) -> String {
-    format!(
-        "chrX {what} moved in part of the chromosome, not along all of it (share of the cells \
-         and 95% range: {each}): a change in \
-         part of chrX, such as a deletion, not a loss of a whole X; the share of the cells is not \
-         estimated"
-    )
+/// The call, and its reason first in `why`, when `what` (depth or allele
+/// fractions) reads a loss above the floor pooled but its stretches do not
+/// show it along all of chrX: `regional` or `extent_unresolved`. `None`,
+/// and no reason, for [`Extent::Whole`].
+fn not_whole(why: &mut Vec<String>, what: &str, extent: &Extent) -> Option<&'static str> {
+    let floor = fmt::percent(FLOOR, 0);
+    let (call, words) = match extent {
+        Extent::Part(each) => (
+            "regional",
+            format!(
+                "chrX {what} moved in part of the chromosome, not along all of it (each stretch's \
+                 shift as the share of the cells it would be if one X were lost there, and 95% \
+                 range: {each}): a change in part of chrX, such as a deletion, not a loss of a \
+                 whole X in more than {floor} of the cells; the share of the cells is not estimated"
+            ),
+        ),
+        Extent::Unresolved(each) => (
+            "extent_unresolved",
+            format!(
+                "chrX {what}, pooled, read a loss above {floor}, but its stretches do not show \
+                 that it runs along all of chrX (each stretch's shift as the share of the cells \
+                 it would be if one X were lost there, and 95% range: {each}): a loss of one X \
+                 in a share of the cells or a change in part of chrX, such as a deletion; the \
+                 pooled shares are what the shift would be if it were a loss of a whole X"
+            ),
+        ),
+        Extent::Whole => return None,
+    };
+    why.insert(0, words);
+    Some(call)
 }
 
 /// Step 33's key/value table: its rows after the `key\tvalue` header, a row

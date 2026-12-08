@@ -17,5 +17,5 @@ mosaic_loss_af	0.316
 mosaic_loss_af_low	0.288
 mosaic_loss_af_high	0.340
 mosaic_floor	0.100
-mosaic_call	detected
-mosaic_reason	chrX allele fractions are shifted beyond 10% but its depth is not: in a share of the cells one X was lost and the other copied (copy-neutral), or the depth cannot tell
+mosaic_call	extent_unresolved
+mosaic_reason	chrX allele fractions, pooled, read a loss above 10%, but its stretches do not show that it runs along all of chrX (each stretch's shift as the share of the cells it would be if one X were lost there, and 95% range: Xp too little data, proximal Xq 32% (29% to 34%), distal Xq too little data): a loss of one X in a share of the cells or a change in part of chrX, such as a deletion; the pooled shares are what the shift would be if it were a loss of a whole X

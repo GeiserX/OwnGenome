@@ -17,5 +17,5 @@ mosaic_loss_af	0.316
 mosaic_loss_af_low	0.288
 mosaic_loss_af_high	0.340
 mosaic_floor	0.100
-mosaic_call	detected
-mosaic_reason	the low end of the 95% range is above 10%: a share of the cells lost one X
+mosaic_call	extent_unresolved
+mosaic_reason	chrX depth, pooled, read a loss above 10%, but its stretches do not show that it runs along all of chrX (each stretch's shift as the share of the cells it would be if one X were lost there, and 95% range: Xp too little data, proximal Xq 30% (28% to 32%), distal Xq too little data): a loss of one X in a share of the cells or a change in part of chrX, such as a deletion; the pooled shares are what the shift would be if it were a loss of a whole X

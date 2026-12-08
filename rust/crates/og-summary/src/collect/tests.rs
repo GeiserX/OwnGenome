@@ -356,7 +356,7 @@ mosaic_call\tdetected\nmosaic_depth_ratio\t0.8\nmosaic_floor\tinf\nmosaic_x_het_
     assert_eq!(
         get(section(&summary(&d, "S"), "mosaic_sex_loss"), "note"),
         &s(
-            "S_sample_qc.tsv has no mosaic_call row (detected, not_detected, gain, regional, not_estimated)"
+            "S_sample_qc.tsv has no mosaic_call row (detected, not_detected, gain, regional, extent_unresolved, not_estimated)"
         )
     );
     d.put("S/qc/S_sample_qc.tsv", "key\tvalue\nsex_check\tok\n");
