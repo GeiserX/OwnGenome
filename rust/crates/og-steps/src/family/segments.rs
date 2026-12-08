@@ -143,6 +143,8 @@ impl Link {
 struct ChildLinks {
     name: String,
     male: bool,
+    /// The pedigree's sex, when it names one: the map draws chrX by it.
+    sex: Option<String>,
     col: usize,
     /// The child's father's column, when sequenced (chrX of a daughter).
     fcol: Option<usize>,
@@ -241,6 +243,7 @@ impl Collector {
             }
             children.push(ChildLinks {
                 male: m.sex.as_deref() == Some("male"),
+                sex: m.sex.clone(),
                 col: idx[&s],
                 fcol: col(&m.father),
                 other: [col(&m.mother), col(&m.father)],
@@ -592,6 +595,8 @@ impl Row {
 /// The map: per child (sorted), its rows in chromosome order, father's side first.
 pub struct Map {
     rows: Vec<(String, Vec<Row>)>,
+    /// Each child's sex, when the pedigree names one.
+    sexes: HashMap<String, String>,
     /// `##contig` lengths of the VCF the map was read from.
     lengths: HashMap<String, i64>,
 }
@@ -601,7 +606,11 @@ impl Collector {
     pub fn finish(self, members: &Members) -> Map {
         let lengths = self.lengths;
         let mut out = Vec::new();
+        let mut sexes = HashMap::new();
         for ch in self.children {
+            if let Some(sex) = &ch.sex {
+                sexes.insert(ch.name.clone(), sex.clone());
+            }
             let mut rows = Vec::new();
             for ln in &ch.links {
                 let total: usize = ln.hap.iter().map(Vec::len).sum();
@@ -681,7 +690,11 @@ impl Collector {
             rows.sort_by_key(|r| (r.chrom, r.side != Side::Paternal, r.start));
             out.push((ch.name, rows));
         }
-        Map { rows: out, lengths }
+        Map {
+            rows: out,
+            sexes,
+            lengths,
+        }
     }
 }
 
@@ -729,7 +742,13 @@ fn f1(x: f64) -> String {
     fixed(x, 1)
 }
 
-fn svg(child: &str, rows: &[Row], lengths: &HashMap<String, i64>) -> String {
+/// What chrX shows of the father, in the legend: the map reads chrX from
+/// the mother only.
+const CHRX_LEGEND: &str = "chrX: only the copy from the mother is mapped. A son's other sex chromosome is the father's Y; a daughter gets the father's single X whole.";
+
+/// `sex` is the child's, when the pedigree names one: a son has no copy of
+/// chrX from the father, and a daughter's is labelled as not mapped.
+fn svg(child: &str, rows: &[Row], lengths: &HashMap<String, i64>, sex: Option<&str>) -> String {
     let chroms: Vec<usize> = (0..N_CHROMS)
         .filter(|&c| lengths.contains_key(&chrom_name(c)) || rows.iter().any(|r| r.chrom == c))
         .collect();
@@ -758,7 +777,9 @@ fn svg(child: &str, rows: &[Row], lengths: &HashMap<String, i64>) -> String {
                 .or_insert(colours(r.side)[seen % 2]);
         }
     }
-    let height = 50 + row_h * chroms.len() as i64 + 20 * (colour.len() as i64 + 1);
+    let has_x = chroms.contains(&X);
+    let height =
+        50 + row_h * chroms.len() as i64 + 20 * (colour.len() as i64 + 1 + i64::from(has_x));
     let mut l = vec![
         format!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\" font-family=\"sans-serif\" font-size=\"11\">"
@@ -786,8 +807,16 @@ fn svg(child: &str, rows: &[Row], lengths: &HashMap<String, i64>) -> String {
                 .unwrap_or(1)
         });
         for k in 0..2 {
+            if c == X && k == 0 && sex == Some("male") {
+                continue; // a son's chrX is the mother's alone
+            }
+            let title = if c == X && k == 0 && sex == Some("female") {
+                "><title>the father's X, passed on whole, not mapped</title></rect>"
+            } else {
+                "/>"
+            };
             l.push(format!(
-                "<rect x=\"{left}\" y=\"{}\" width=\"{}\" height=\"{bar}\" fill=\"#2a2d33\"/>",
+                "<rect x=\"{left}\" y=\"{}\" width=\"{}\" height=\"{bar}\" fill=\"#2a2d33\"{title}",
                 y + k * (bar + 1),
                 f1(n as f64 * scale)
             ));
@@ -815,10 +844,17 @@ fn svg(child: &str, rows: &[Row], lengths: &HashMap<String, i64>) -> String {
             ));
         }
     }
-    let y = 50 + row_h * chroms.len() as i64;
+    let mut y = 50 + row_h * chroms.len() as i64;
     l.push(format!(
         "<text x=\"10\" y=\"{y}\" fill=\"#e6e6e6\">Upper bar: the copy from the father. Lower bar: from the mother. Grey: not mapped.</text>"
     ));
+    if has_x {
+        y += 20;
+        l.push(format!(
+            "<text x=\"10\" y=\"{y}\" fill=\"#e6e6e6\">{}</text>",
+            esc(CHRX_LEGEND)
+        ));
+    }
     let mut legend: Vec<(&(Side, String), &&str)> = colour.iter().collect();
     legend.sort_by(|a, b| (a.0.0.as_str(), &a.0.1).cmp(&(b.0.0.as_str(), &b.0.1)));
     for (j, ((side, anc), col)) in legend.into_iter().enumerate() {
@@ -915,7 +951,13 @@ impl Map {
             )?;
             write_file(
                 &out_dir.join(format!("{child}_segments.svg")),
-                svg(child, rows, lengths).as_bytes(),
+                svg(
+                    child,
+                    rows,
+                    lengths,
+                    self.sexes.get(child).map(String::as_str),
+                )
+                .as_bytes(),
             )?;
         }
         Ok(())

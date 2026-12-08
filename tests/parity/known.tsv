@@ -793,3 +793,20 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+family	report-3gen-duo	out/dad_segments.svg	chrX is mapped from the mother only: a son's SVG has no father's chrX bar, a daughter's is labelled not mapped, and the legend says why.
+family	report-3gen-duo	out/kid_segments.svg	chrX is mapped from the mother only: a son's SVG has no father's chrX bar, a daughter's is labelled not mapped, and the legend says why.
+family	report-3gen	out/dad_segments.svg	chrX is mapped from the mother only: a son's SVG has no father's chrX bar, a daughter's is labelled not mapped, and the legend says why.
+family	report-3gen	out/kid_segments.svg	chrX is mapped from the mother only: a son's SVG has no father's chrX bar, a daughter's is labelled not mapped, and the legend says why.
+family	report-daughter-x	out/kid_segments.svg	chrX is mapped from the mother only: a son's SVG has no father's chrX bar, a daughter's is labelled not mapped, and the legend says why.
+family	report-duo	out/kid_segments.svg	chrX is mapped from the mother only: a son's SVG has no father's chrX bar, a daughter's is labelled not mapped, and the legend says why.
+family	report-low	out/kid_segments.svg	chrX is mapped from the mother only: a son's SVG has no father's chrX bar, a daughter's is labelled not mapped, and the legend says why.
+family	report-phased	out/kid_segments.svg	chrX is mapped from the mother only: a son's SVG has no father's chrX bar, a daughter's is labelled not mapped, and the legend says why.
+family	report-trio-gz-no-par	out/kid_segments.svg	chrX is mapped from the mother only: a son's SVG has no father's chrX bar, a daughter's is labelled not mapped, and the legend says why.
+family	report-trio	out/kid_segments.svg	chrX is mapped from the mother only: a son's SVG has no father's chrX bar, a daughter's is labelled not mapped, and the legend says why.
+family	segments-3gen-no-par	out/dad_segments.svg	chrX is mapped from the mother only: a son's SVG has no father's chrX bar, a daughter's is labelled not mapped, and the legend says why.
+family	segments-3gen-no-par	out/kid_segments.svg	chrX is mapped from the mother only: a son's SVG has no father's chrX bar, a daughter's is labelled not mapped, and the legend says why.
+family	segments-3gen	out/dad_segments.svg	chrX is mapped from the mother only: a son's SVG has no father's chrX bar, a daughter's is labelled not mapped, and the legend says why.
+family	segments-3gen	out/kid_segments.svg	chrX is mapped from the mother only: a son's SVG has no father's chrX bar, a daughter's is labelled not mapped, and the legend says why.
+family	segments-no-child	out/kid_segments.svg	chrX is mapped from the mother only: a son's SVG has no father's chrX bar, a daughter's is labelled not mapped, and the legend says why.
+family	report-bench	out/DAD_segments.svg	chrX is mapped from the mother only: a son's SVG has no father's chrX bar, a daughter's is labelled not mapped, and the legend says why.
+family	report-bench	out/KID_segments.svg	chrX is mapped from the mother only: a son's SVG has no father's chrX bar, a daughter's is labelled not mapped, and the legend says why.
