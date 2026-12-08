@@ -162,10 +162,33 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
             } else {
                 format!("{name}: {phenotype}")
             };
-            Ok(Some(Finding::new(Level::Medicine, "cpic", &["pgx", &text_or_null(gene)], title,
-                format!("{name} {diplotype} reads as \"{phenotype}\" in CPIC's words. The drugs it bears on are in the CPIC report; tell whoever prescribes."))
-                .gene(gene).detail(format!("{name} {diplotype}"))
-                .evidence_fields(g, &[("Diplotype", "diplotype"), ("Phenotype", "phenotype"), ("Status", "status")])))
+            let mut body = format!(
+                "{name} {diplotype} reads as \"{phenotype}\" in CPIC's words. The drugs it bears on are in the CPIC report; tell whoever prescribes."
+            );
+            // A G6PD Variable result (a woman with one deficient allele) does
+            // not say whether her enzyme activity is normal or low.
+            if name == "G6PD" && phenotype == "Variable" {
+                body.push_str(" Variable means the genotype cannot tell whether G6PD activity is normal or low (X-inactivation); CPIC bases drug choices on a measured G6PD activity test.");
+            }
+            Ok(Some(
+                Finding::new(
+                    Level::Medicine,
+                    "cpic",
+                    &["pgx", &text_or_null(gene)],
+                    title,
+                    body,
+                )
+                .gene(gene)
+                .detail(format!("{name} {diplotype}"))
+                .evidence_fields(
+                    g,
+                    &[
+                        ("Diplotype", "diplotype"),
+                        ("Phenotype", "phenotype"),
+                        ("Status", "status"),
+                    ],
+                ),
+            ))
         });
     }
 }
@@ -173,6 +196,34 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn cpic_finding(gene: &str, diplotype: &str, phenotype: &str) -> Finding {
+        let summary = Summary::parse(&format!(
+            r#"{{"sections":{{"cpic":{{"state":"ok","data":{{"genes":[{{"gene":"{gene}","diplotype":"{diplotype}","status":"non-normal","phenotype":"{phenotype}"}}]}}}}}}}}"#
+        ))
+        .expect("summary");
+        let mut found = Vec::new();
+        findings(&summary, &mut found);
+        assert_eq!(found.len(), 1, "one finding");
+        found.remove(0)
+    }
+
+    #[test]
+    fn a_g6pd_variable_result_says_activity_needs_a_test() {
+        let variable = cpic_finding("G6PD", "B/A-", "Variable");
+        assert!(
+            variable.text.ends_with(
+                "Variable means the genotype cannot tell whether G6PD activity is normal or low (X-inactivation); CPIC bases drug choices on a measured G6PD activity test."
+            ),
+            "{}",
+            variable.text
+        );
+        let deficient = cpic_finding("G6PD", "A-", "Deficient");
+        assert_eq!(
+            deficient.text,
+            "G6PD A- reads as \"Deficient\" in CPIC's words. The drugs it bears on are in the CPIC report; tell whoever prescribes."
+        );
+    }
 
     #[test]
     fn incomplete_cpic_calls_set_attention_and_are_counted_and_named() {

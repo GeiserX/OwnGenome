@@ -1,0 +1,1 @@
+- Live site: a G6PD `Variable` result now says that the genotype cannot tell whether G6PD activity is normal or low, and that CPIC bases drug choices on a measured G6PD activity test.
