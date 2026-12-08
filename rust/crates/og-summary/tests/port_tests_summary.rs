@@ -483,6 +483,25 @@ fn couple_rows_follow_the_sample_and_reject_another_couple() {
     expect(couple, "x_linked.0.gene", r#""FMR1""#);
     expect(couple, "one_partner", "2");
     let body = fs::read_to_string(d.path(COUPLE)).unwrap();
+    // A table from before the cDNA read check columns is not a clear one.
+    expect(couple, "one_partner_unconfirmed", "null");
+    expect(couple, "shared.0.own_cdna_check", "null");
+    expect(couple, "shared.0.partner_cdna_check", "null");
+    let checked: String = body
+        .lines()
+        .enumerate()
+        .map(|(i, l)| match i {
+            0 => format!("{l}\tcdna_check_a\tcdna_check_b\n"),
+            _ => format!("{l}\tnot_checked\tclear\n"),
+        })
+        .collect();
+    d.put(COUPLE, checked);
+    let with = d.collect();
+    let couple = data(&with, "couple");
+    expect(couple, "shared.0.own_cdna_check", r#""clear""#);
+    expect(couple, "shared.0.partner_cdna_check", r#""not_checked""#);
+    expect(couple, "one_partner", "2");
+    expect(couple, "one_partner_unconfirmed", "2");
     for invalid in [
         body.replace("\tB\t", "\tC\t"),
         "gene\tresult\nNAGA\tshared\n".into(),
@@ -495,6 +514,46 @@ fn couple_rows_follow_the_sample_and_reject_another_couple() {
     expect(section(&empty_table, "couple"), "state", r#""ok""#);
     expect(data(&empty_table, "couple"), "partner", "null");
     expect(data(&empty_table, "couple"), "shared", "[]");
+}
+
+/// The unconfirmed one-partner count leaves out what the count leaves out:
+/// with secondary findings off, a one-partner row in such a gene changes
+/// neither number and shows nowhere in the summary.
+#[test]
+fn a_hidden_secondary_finding_is_in_neither_one_partner_count() {
+    let hidden = "ATP7B";
+    assert!(og_summary::secondary_findings::hides(hidden));
+    let d = Sample::new("couple-hidden", "B");
+    d.put(og_summary::secondary_findings::PREFERENCE, "false\n");
+    let head = COUPLE_HEADER.replace('\n', "\tcdna_check_a\tcdna_check_b\n");
+    let row = |gene: &str, a: &str, b: &str| {
+        format!(
+            "{gene}\tAR\tACMG\tdisease\tone_partner\tone\tA\t{}\tB\t{}\tx\t{a}\t{b}\n",
+            if a == "." { "." } else { "a-only" },
+            if b == "." { "." } else { "b-only" },
+        )
+    };
+    let rows = [
+        row("GJB2", "clear", "."),
+        row("UGT1A1", ".", "not_checked"),
+        row("CFTR", "flagged", "."),
+    ]
+    .concat();
+    let mut seen = Vec::new();
+    for extra in [
+        String::new(),
+        row(hidden, "not_checked", "."),
+        row(hidden, ".", "flagged"),
+    ] {
+        d.put(COUPLE, format!("{head}{rows}{extra}"));
+        let summary = d.collect();
+        let couple = data(&summary, "couple");
+        expect(couple, "one_partner", "3");
+        expect(couple, "one_partner_unconfirmed", "2");
+        seen.push(format!("{couple:?}"));
+        assert!(!format!("{:?}", section(&summary, "couple")).contains(hidden));
+    }
+    assert!(seen.iter().all(|s| *s == seen[0]), "{seen:#?}");
 }
 
 #[test]

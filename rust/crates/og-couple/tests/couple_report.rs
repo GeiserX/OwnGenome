@@ -2342,6 +2342,441 @@ fn partner_own_genotype_survives_other_partner_unsupported_finding() {
     );
 }
 
+/// A hit step 06's cDNA read check flagged stays visible, marked, and is
+/// kept out of the transmission model; the same hit, not flagged, is
+/// modelled.
+#[test]
+fn a_cdna_flagged_hit_is_shown_but_not_modelled() {
+    let f = Fixture::new();
+    let t = Dir::new("cdna");
+    let hit = f
+        .hit("CFTR", "0/1", 0)
+        .replace(";CLNSIG=", ";CLNDN=Cystic_fibrosis;CLNSIG=");
+    let (chrom, pos) = f.mid("CFTR", 0);
+    let v = t.put("hit.vcf", &format!("{HEAD}{hit}"));
+    let ped = t.put("pedigree.tsv", PED);
+    let check = |verdict: &str| {
+        format!(
+            "chrom\tpos\tref\talt\talt_reads\talt_clipped\tref_reads\tref_clipped\tcdna_check\tcdna_note\tconstruct_site\n\
+             {chrom}\t{pos}\tA\tG\t9\t9\t6\t0\t{verdict}\t.\t\n"
+        )
+    };
+    let flagged = t.put("flagged.tsv", &check("flagged"));
+    let clear = t.put("clear.tsv", &check("clear"));
+    let screen_with = |name: &str, b_vcf: &str, b_check: &str| {
+        let out = t.path(name);
+        let (a, b) = (format!("A={v}"), format!("B={b_vcf}"));
+        let (ca, cb) = (format!("A={clear}"), format!("B={b_check}"));
+        let (rc, log) = og(
+            "screen",
+            &[
+                "--pedigree",
+                &ped,
+                "--genes",
+                &f.genes,
+                "--par-bed",
+                &f.par,
+                "--clinvar",
+                &a,
+                "--clinvar",
+                &b,
+                "--cdna",
+                &ca,
+                "--cdna",
+                &cb,
+                "--out-dir",
+                &out,
+            ],
+        );
+        assert_eq!(rc, 0, "{log}");
+        (
+            by_gene(&format!("{out}/couple_A_B.tsv")),
+            read(&format!("{out}/couple_A_B.md")),
+        )
+    };
+    let screen = |name: &str, b_check: &str| screen_with(name, &v, b_check);
+    let (r, md) = screen("flagged", &flagged);
+    assert!(
+        cell(&r, "CFTR", "findings_b").contains("flagged by step 06's cDNA read check"),
+        "{r:?}"
+    );
+    assert!(!cell(&r, "CFTR", "findings_a").contains("cDNA"));
+    assert_eq!(cell(&r, "CFTR", "genotype_model"), ".");
+    assert_eq!(
+        cell(&r, "CFTR", "offspring_risk"),
+        "condition-specific review"
+    );
+    assert!(
+        md.contains("ClinVar hits of B: 1 flagged by step 06's cDNA read check"),
+        "{md}"
+    );
+    let (r, _) = screen("clear", &clear);
+    assert_eq!(cell(&r, "CFTR", "genotype_model"), "ar_het_cross");
+    // The same flagged hit with no GQ or DP is set aside for its call
+    // evidence; the set-aside line keeps the cDNA flag, and the count
+    // still names it.
+    let bare = t.put(
+        "bare.vcf",
+        &format!("{HEAD}{}", hit.replace("GT:GQ:DP\t0/1:60:30", "GT\t0/1")),
+    );
+    let (_, md) = screen_with("bare", &bare, &flagged);
+    let aside = md
+        .lines()
+        .find(|l| l.contains("Set aside for B"))
+        .unwrap_or_else(|| panic!("{md}"));
+    assert!(
+        aside.contains("flagged by step 06's cDNA read check"),
+        "{md}"
+    );
+    assert!(
+        md.contains("ClinVar hits of B: 1 flagged by step 06's cDNA read check"),
+        "{md}"
+    );
+}
+
+/// Both partners carry one CFTR hit; `check` gives the cDNA read check of a
+/// partner's hit, or `None` for a run without the table. The couple row, the
+/// report and what the step prints.
+fn cftr_couple(name: &str, checks: [Option<&str>; 2]) -> (HashMap<String, String>, String, String) {
+    let f = Fixture::new();
+    let t = Dir::new(&format!("cdna-{name}"));
+    let v = t.put(
+        "hit.vcf",
+        &format!(
+            "{HEAD}{}",
+            f.hit("CFTR", "0/1", 0)
+                .replace(";CLNSIG=", ";CLNDN=Cystic_fibrosis;CLNSIG=")
+        ),
+    );
+    let ped = t.put("pedigree.tsv", PED);
+    let out = t.path("out");
+    let mut args: Vec<String> = [
+        "--pedigree",
+        &ped,
+        "--genes",
+        &f.genes,
+        "--par-bed",
+        &f.par,
+        "--out-dir",
+        &out,
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    for (who, check) in ["A", "B"].into_iter().zip(checks) {
+        args.extend(["--clinvar".to_owned(), format!("{who}={v}")]);
+        if let Some(text) = check {
+            let p = t.put(&format!("{who}.cdna.tsv"), text);
+            // "broken gzip": a file that opens and cannot be read.
+            if text == "broken gzip" {
+                std::fs::write(&p, b"\x1f\x8b\x08\x00broken").unwrap();
+            }
+            args.extend(["--cdna".to_owned(), format!("{who}={p}")]);
+        }
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (rc, log) = common::og_as_given("screen", &args);
+    assert_eq!(rc, 0, "{name}: {log}");
+    let mut rows = by_gene(&format!("{out}/couple_A_B.tsv"));
+    (
+        rows.remove("CFTR").expect("the hit stays in the table"),
+        read(&format!("{out}/couple_A_B.md")),
+        log,
+    )
+}
+
+/// A cDNA read check of the CFTR hit: its `cdna_check` and `cdna_note`.
+fn cftr_check(state: &str, note: &str) -> String {
+    let (chrom, pos) = Fixture::new().mid("CFTR", 0);
+    format!(
+        "{}{chrom}\t{pos}\tA\tG\t9\t0\t9\t0\t{state}\t{note}\t\n",
+        common::CDNA_HEAD
+    )
+}
+
+const PLAIN_CHANCE: &str = "1 in 4 inherit both changes (conditional)";
+
+/// Only an explicit `clear` row is a checked hit. Any other state keeps the
+/// chance as a conditional one, with whose hit was not checked and why in the
+/// same cell, and never draws the two-carrier picture.
+#[test]
+fn a_hit_the_cdna_check_did_not_check_keeps_only_a_conditional_chance() {
+    let clear = cftr_check("clear", "");
+    let row = clear.strip_prefix(common::CDNA_HEAD).unwrap().to_owned();
+    let cut = row.split('\t').take(9).collect::<Vec<_>>().join("\t");
+    for (name, table, why) in [
+        (
+            "row",
+            Some(cftr_check(
+                "not_checked",
+                "fewer than 3 reads carry the alt allele",
+            )),
+            "fewer than 3 reads carry the alt allele",
+        ),
+        (
+            "no-bam-bash",
+            Some(cftr_check(
+                "not_checked",
+                "no BAM (aligned/B_sorted.bam with its .bai)",
+            )),
+            "no BAM",
+        ),
+        (
+            "no-bam-nf",
+            Some(cftr_check(
+                "not_checked",
+                "no BAM for this sample in the samplesheet",
+            )),
+            "no BAM",
+        ),
+        (
+            "no-exons",
+            Some(cftr_check(
+                "not_checked",
+                "no GENCODE exons (--gencode_exons)",
+            )),
+            "no exon BED",
+        ),
+        (
+            "unknown",
+            Some(cftr_check("maybe", "")),
+            "the read-check table gives an unknown result",
+        ),
+        (
+            "header-only",
+            Some(common::CDNA_HEAD.to_owned()),
+            "the hit is not in the read-check table",
+        ),
+        (
+            "cut-row",
+            Some(format!("{}{cut}", common::CDNA_HEAD)),
+            "its row of the read-check table is cut short",
+        ),
+        (
+            "no-header",
+            Some(row),
+            "the read-check table has no usable header",
+        ),
+        (
+            "zero-bytes",
+            Some(String::new()),
+            "the read-check table is empty",
+        ),
+        (
+            "unreadable",
+            Some("broken gzip".to_owned()),
+            "the read-check table cannot be read",
+        ),
+        (
+            "no-table",
+            None,
+            "no read-check table: the check failed, or an older step 06 made the hits",
+        ),
+    ] {
+        let (r, md, log) = cftr_couple(name, [Some(&clear), table.as_deref()]);
+        let risk = format!(
+            "if this variant is confirmed: {PLAIN_CHANCE}; not checked by step 06's cDNA read check: B ({why})"
+        );
+        assert_eq!(r["offspring_risk"], risk, "{name}");
+        assert_eq!(r["genotype_model"], ".", "{name}");
+        assert_eq!(
+            (r["cdna_check_a"].as_str(), r["cdna_check_b"].as_str()),
+            ("clear", "not_checked"),
+            "{name}"
+        );
+        assert_eq!(r["result"], "shared", "{name}");
+        assert!(
+            r["findings_b"].contains(&format!("not checked by step 06's cDNA read check ({why})"))
+                && !r["findings_a"].contains("not checked"),
+            "{name}: {r:?}"
+        );
+        assert!(
+            r["explanation"].starts_with(
+                "Step 06's cDNA read check did not check the finding of B, so what follows holds only if this variant is confirmed. "
+            ),
+            "{name}: {r:?}"
+        );
+        assert!(
+            md.contains(&format!(
+                "ClinVar hits of B: 1 not checked by step 06's cDNA read check ({why})"
+            )) && md.contains("1 / 1 (1 without a cDNA read check)"),
+            "{name}: {md}"
+        );
+        // No output line carries the bare number.
+        for line in md
+            .lines()
+            .chain(log.lines())
+            .filter(|l| l.contains("1 in 4"))
+        {
+            assert!(line.contains(&risk), "{name}: {line}");
+        }
+    }
+}
+
+/// Both hits clear: every cell and the report read as they did before the
+/// check was known, with no word of it.
+#[test]
+fn two_clear_hits_keep_the_plain_chance() {
+    let clear = cftr_check("clear", "");
+    let (r, md, log) = cftr_couple("clear", [Some(&clear), Some(&clear)]);
+    assert_eq!(r["offspring_risk"], PLAIN_CHANCE);
+    assert_eq!(r["genotype_model"], "ar_het_cross");
+    assert_eq!(
+        (r["cdna_check_a"].as_str(), r["cdna_check_b"].as_str()),
+        ("clear", "clear")
+    );
+    assert!(r["explanation"].starts_with("This model assumes each parent"));
+    for text in [&r["findings_a"], &r["findings_b"], &md, &log] {
+        assert!(!text.contains("cDNA"), "{text}");
+    }
+}
+
+/// A couple with ClinVar VCFs only: both hits are named, with one reason each.
+#[test]
+fn a_vcf_only_couple_is_not_checked_on_both_sides() {
+    let (r, md, _) = cftr_couple("vcf-only", [None, None]);
+    let why = "no read-check table: the check failed, or an older step 06 made the hits";
+    assert_eq!(
+        r["offspring_risk"],
+        format!(
+            "if these variants are confirmed: {PLAIN_CHANCE}; not checked by step 06's cDNA read check: A and B ({why})"
+        )
+    );
+    assert_eq!(r["genotype_model"], ".");
+    assert_eq!(
+        (r["cdna_check_a"].as_str(), r["cdna_check_b"].as_str()),
+        ("not_checked", "not_checked")
+    );
+    assert!(
+        md.contains("ClinVar hits of A: 1 not checked")
+            && md.contains("ClinVar hits of B: 1 not checked")
+    );
+    // Two reasons: each partner has their own.
+    let no_bam = cftr_check("not_checked", "no BAM");
+    let (r, _, _) = cftr_couple("two-reasons", [Some(&no_bam), None]);
+    assert!(
+        r["offspring_risk"].ends_with(&format!("read check: A (no BAM) and B ({why})")),
+        "{r:?}"
+    );
+}
+
+/// A flagged hit beside one that was not checked: the flagged rule decides
+/// the chance, and the other hit still says it was not checked.
+#[test]
+fn a_flagged_hit_wins_over_one_that_was_not_checked() {
+    let flagged = cftr_check("flagged", "");
+    let clear = cftr_check("clear", "");
+    let (mixed, _, _) = cftr_couple("mixed", [None, Some(&flagged)]);
+    let (plain, _, _) = cftr_couple("flagged", [Some(&clear), Some(&flagged)]);
+    for k in [
+        "offspring_risk",
+        "genotype_model",
+        "condition",
+        "findings_b",
+    ] {
+        assert_eq!(mixed[k], plain[k], "{k}");
+    }
+    assert_eq!(mixed["offspring_risk"], "condition-specific review");
+    assert!(mixed["explanation"].ends_with(&plain["explanation"]));
+    assert!(mixed["findings_a"].contains("not checked by step 06's cDNA read check"));
+    assert_eq!(
+        (
+            mixed["cdna_check_a"].as_str(),
+            mixed["cdna_check_b"].as_str()
+        ),
+        ("not_checked", "flagged")
+    );
+}
+
+/// "This is the genotype of ... itself" is said of a partner whose hit was
+/// checked, and never of one whose hit was not: alone, beside a clear hit and
+/// beside a flagged one.
+#[test]
+fn an_unchecked_hit_is_never_called_the_genotype_of_the_condition() {
+    let f = Fixture::new();
+    let t = Dir::new("cdna-own-genotype");
+    let hit = |gt: &str| {
+        let line = f
+            .hit("CFTR", gt, 0)
+            .replace(";CLNSIG=", ";CLNDN=Cystic_fibrosis;CLNSIG=");
+        t.put(
+            &format!("{}.vcf", gt.replace('/', "")),
+            &format!("{HEAD}{line}"),
+        )
+    };
+    let (hom, het) = (hit("1/1"), hit("0/1"));
+    let none = t.put("none.vcf", HEAD);
+    let ped = t.put("pedigree.tsv", PED);
+    let tab = |state: &str| t.put(&format!("{state}.tsv"), &cftr_check(state, ""));
+    let own = "This is the genotype of Cystic fibrosis itself in A";
+    for (a, b_vcf, b, said) in [
+        ("clear", &none, "clear", true),
+        ("not_checked", &none, "clear", false),
+        ("clear", &het, "clear", true),
+        ("not_checked", &het, "clear", false),
+        ("clear", &het, "not_checked", true),
+        ("clear", &het, "flagged", true),
+        ("not_checked", &het, "flagged", false),
+    ] {
+        let out = t.path("out");
+        let (rc, log) = common::og_as_given(
+            "screen",
+            &[
+                "--pedigree",
+                &ped,
+                "--genes",
+                &f.genes,
+                "--par-bed",
+                &f.par,
+                "--clinvar",
+                &format!("A={hom}"),
+                "--clinvar",
+                &format!("B={b_vcf}"),
+                "--cdna",
+                &format!("A={}", tab(a)),
+                "--cdna",
+                &format!("B={}", tab(b)),
+                "--out-dir",
+                &out,
+            ],
+        );
+        assert_eq!(rc, 0, "{log}");
+        let r = by_gene(&format!("{out}/couple_A_B.tsv"));
+        let why = cell(&r, "CFTR", "explanation");
+        assert_eq!(why.contains(own), said, "A {a}, B {b}: {why}");
+        assert_eq!(
+            why.contains("did not check the finding of A"),
+            a == "not_checked",
+            "A {a}, B {b}: {why}"
+        );
+        assert!(!why.contains("  "), "{why}");
+    }
+}
+
+/// Two rows of one hit: the more doubtful one counts, in either order.
+#[test]
+fn the_more_doubtful_of_two_rows_counts() {
+    let clear = cftr_check("clear", "");
+    let row = |state: &str| {
+        cftr_check(state, "")
+            .strip_prefix(common::CDNA_HEAD)
+            .unwrap()
+            .to_owned()
+    };
+    for (first, second, want) in [
+        ("clear", "flagged", "flagged"),
+        ("flagged", "clear", "flagged"),
+        ("clear", "not_checked", "not_checked"),
+        ("not_checked", "clear", "not_checked"),
+    ] {
+        let table = format!("{}{}{}", common::CDNA_HEAD, row(first), row(second));
+        let (r, _, _) = cftr_couple(
+            &format!("two-{first}-{second}"),
+            [Some(&clear), Some(&table)],
+        );
+        assert_eq!(r["cdna_check_b"], want, "{first}, {second}");
+    }
+}
+
 #[test]
 fn genes_rebuilds_the_list() {
     let t = Dir::new("genes");

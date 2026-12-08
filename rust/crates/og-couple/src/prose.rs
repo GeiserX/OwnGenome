@@ -1,14 +1,14 @@
 //! The couple table and report: what two partners' findings in one gene
 //! mean for a child, gene by gene, then in words.
 
-use crate::findings::{DEPTH_MIN, Finding, SV_MIN_SIZE};
+use crate::findings::{Cdna, DEPTH_MIN, Finding, SV_MIN_SIZE};
 use crate::list::{CarrierList, Dominant, Gene, Inheritance};
 use og_summary::collect::acmg::words;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write;
 
 /// The columns of the couple table, in order.
-pub const TABLE_COLUMNS: [&str; 12] = [
+pub const TABLE_COLUMNS: [&str; 14] = [
     "gene",
     "inheritance",
     "lists",
@@ -21,6 +21,8 @@ pub const TABLE_COLUMNS: [&str; 12] = [
     "findings_b",
     "explanation",
     "genotype_model",
+    "cdna_check_a",
+    "cdna_check_b",
 ];
 
 /// What a gene's findings mean for the couple, in table order.
@@ -59,10 +61,15 @@ pub struct Row {
     pub findings_b: String,
     pub explanation: String,
     pub genotype_model: &'static str,
+    /// Step 06's cDNA read check of each partner's ClinVar hits in the gene:
+    /// `flagged` when one is, else `not_checked` when one is, else `clear`;
+    /// `.` without a ClinVar hit.
+    pub cdna_check_a: &'static str,
+    pub cdna_check_b: &'static str,
 }
 
 impl Row {
-    fn cells(&self) -> [&str; 12] {
+    fn cells(&self) -> [&str; 14] {
         [
             &self.gene,
             self.inheritance,
@@ -76,6 +83,8 @@ impl Row {
             &self.findings_b,
             &self.explanation,
             self.genotype_model,
+            self.cdna_check_a,
+            self.cdna_check_b,
         ]
     }
 }
@@ -87,6 +96,72 @@ fn odds(quarters: u8) -> &'static str {
         2 => "1 in 2",
         _ => "every",
     }
+}
+
+/// The most doubtful cDNA read check among a partner's findings in a gene.
+fn cdna_check(f: &[&Finding]) -> &'static str {
+    f.iter()
+        .filter_map(|x| x.cdna.as_ref())
+        .max_by_key(|c| c.rank())
+        .map_or(".", Cdna::code)
+}
+
+/// How many findings are ClinVar hits the cDNA read check did not check, and
+/// why, each reason once; `None` when there is none.
+pub fn unchecked_hits<'a>(f: impl Iterator<Item = &'a Finding>) -> Option<(usize, String)> {
+    let why: Vec<&str> = f
+        .filter_map(|x| match &x.cdna {
+            Some(Cdna::NotChecked(why)) => Some(why.as_str()),
+            _ => None,
+        })
+        .collect();
+    let each: BTreeSet<&str> = why.iter().copied().collect();
+    (!why.is_empty()).then(|| (why.len(), each.into_iter().collect::<Vec<_>>().join("; ")))
+}
+
+/// The chance and the explanation of a row with a hit the cDNA read check did
+/// not check: both cells say whose hit it is and that they hold only if the
+/// variant is confirmed, and the chance says why it was not checked.
+fn conditional(
+    partners: [(&str, &[&Finding]); 2],
+    modelled: bool,
+    risk: String,
+    why: String,
+) -> (String, String) {
+    let hits: Vec<(&str, usize, String)> = partners
+        .into_iter()
+        .filter_map(|(who, f)| {
+            unchecked_hits(f.iter().copied()).map(|(n, reason)| (who, n, reason))
+        })
+        .collect();
+    let one = hits.iter().map(|h| h.1).sum::<usize>() == 1;
+    let names = hits.iter().map(|h| h.0).collect::<Vec<_>>().join(" and ");
+    // One reason for both partners is given once.
+    let whose = if hits.iter().all(|h| h.2 == hits[0].2) {
+        format!("{names} ({})", hits[0].2)
+    } else {
+        hits.iter()
+            .map(|(who, _, reason)| format!("{who} ({reason})"))
+            .collect::<Vec<_>>()
+            .join(" and ")
+    };
+    let confirmed = if one {
+        "this variant is confirmed"
+    } else {
+        "these variants are confirmed"
+    };
+    let note = format!("not checked by step 06's cDNA read check: {whose}");
+    (
+        if modelled {
+            format!("if {confirmed}: {risk}; {note}")
+        } else {
+            format!("{risk}; {note}")
+        },
+        format!(
+            "Step 06's cDNA read check did not check the finding{} of {names}, so what follows holds only if {confirmed}. {why}",
+            if one { "" } else { "s" }
+        ),
+    )
 }
 
 fn two_copies(f: &[&Finding]) -> bool {
@@ -111,9 +186,14 @@ fn split_pair(f: &[&Finding]) -> bool {
 /// What a partner's own genotype means when it is that of the condition
 /// (both copies changed, or a man's one X): no carrier state, and every
 /// child of the named kind inherits a change. It says nothing of symptoms.
-fn own_genotype(who: &str, condition: &str) -> String {
+/// Nothing for a partner with a hit the cDNA read check did not check: the
+/// genotype itself is not confirmed.
+fn own_genotype(who: &str, condition: &str, f: &[&Finding]) -> String {
+    if unchecked_hits(f.iter().copied()).is_some() {
+        return String::new();
+    }
     format!(
-        "This is the genotype of {condition} itself in {who}, not a carrier state; a genetics professional should assess {who}."
+        " This is the genotype of {condition} itself in {who}, not a carrier state; a genetics professional should assess {who}."
     )
 }
 
@@ -365,9 +445,9 @@ fn xlr_lines(g: &Gene, who: &str, sex: Option<&str>, f: &[&Finding]) -> (String,
         Some("female") if two_copies(f) => (
             format!("{who}: every child inherits"),
             format!(
-                "{who} has a change on both X chromosomes. Every child inherits a change. Sons can develop {} and daughters' symptoms depend on their genotype and expression. {}",
+                "{who} has a change on both X chromosomes. Every child inherits a change. Sons can develop {} and daughters' symptoms depend on their genotype and expression.{}",
                 g.condition,
-                own_genotype(who, &g.condition)
+                own_genotype(who, &g.condition, f)
             ),
         ),
         Some("female") => (
@@ -380,9 +460,9 @@ fn xlr_lines(g: &Gene, who: &str, sex: Option<&str>, f: &[&Finding]) -> (String,
         Some("male") => (
             format!("{who}: every daughter inherits"),
             format!(
-                "{who} has a change in {} on his X chromosome. Every daughter inherits it. Sons inherit the paternal Y. {XL_FEMALE_SIGNS} {}",
+                "{who} has a change in {} on his X chromosome. Every daughter inherits it. Sons inherit the paternal Y. {XL_FEMALE_SIGNS}{}",
                 g.name,
-                own_genotype(who, &g.condition)
+                own_genotype(who, &g.condition, f)
             ),
         ),
         _ => (
@@ -500,7 +580,13 @@ pub fn screen_couple(
                 g.condition.as_str()
             };
         let repeat = g.name == "FMR1" && fa.iter().chain(&fb).any(|f| f.fmr1_repeat.is_some());
+        let (cdna_a, cdna_b) = (cdna_check(&fa), cdna_check(&fb));
+        let any = |state: &str| cdna_a == state || cdna_b == state;
+        // A flagged hit already sends the row to review, whatever the check
+        // says of the other partner's.
+        let unchecked = any("not_checked") && !any("flagged");
         let genotype_model = if supported
+            && !unchecked
             && !x_linked
             && shared
             && g.dominant == Dominant::No
@@ -548,9 +634,9 @@ pub fn screen_couple(
                 if two_copies(f) {
                     let _ = write!(
                         why,
-                        " {who} has the change on both copies of {}. {}",
+                        " {who} has the change on both copies of {}.{}",
                         g.name,
-                        own_genotype(who, condition)
+                        own_genotype(who, condition, f)
                     );
                 }
             }
@@ -559,9 +645,9 @@ pub fn screen_couple(
             let (who, f) = if fa.is_empty() { (b, &fb) } else { (a, &fa) };
             let own = if two_copies(f) {
                 format!(
-                    " {who} has it on both copies of {}. {} Every child inherits a changed copy.",
+                    " {who} has it on both copies of {}.{} Every child inherits a changed copy.",
                     g.name,
-                    own_genotype(who, condition)
+                    own_genotype(who, condition, f)
                 )
             } else {
                 String::new()
@@ -606,34 +692,33 @@ pub fn screen_couple(
                                 && panel_condition(g, x)
                         })
                     {
-                        why.push(' ');
-                        why.push_str(&own_genotype(who, &g.condition));
+                        why.push_str(&own_genotype(who, &g.condition, f));
                         why.push_str(" Every child inherits one of the two changes.");
                     }
                 } else if !f.is_empty() && supports_model(g, f) {
                     if !x_linked && two_copies(f) {
                         let _ = write!(
                             why,
-                            " {who} has the change on both copies of {}. {} Every child inherits a changed copy.",
+                            " {who} has the change on both copies of {}.{} Every child inherits a changed copy.",
                             g.name,
-                            own_genotype(who, condition)
+                            own_genotype(who, condition, f)
                         );
                     } else if xlr {
                         match sex(who) {
                             Some("female") if two_copies(f) => {
                                 let _ = write!(
                                     why,
-                                    " {who} has a change on both X chromosomes in {}. {} Every child inherits a change.",
+                                    " {who} has a change on both X chromosomes in {}.{} Every child inherits a change.",
                                     g.name,
-                                    own_genotype(who, &g.condition)
+                                    own_genotype(who, &g.condition, f)
                                 );
                             }
                             Some("male") => {
                                 let _ = write!(
                                     why,
-                                    " {who} has a change in {} on his X chromosome. {} Every daughter inherits it.",
+                                    " {who} has a change in {} on his X chromosome.{} Every daughter inherits it.",
                                     g.name,
-                                    own_genotype(who, &g.condition)
+                                    own_genotype(who, &g.condition, f)
                                 );
                             }
                             _ => {}
@@ -642,6 +727,13 @@ pub fn screen_couple(
                 }
             }
             ("condition-specific review".to_owned(), why)
+        };
+        let (risk, why) = if any("not_checked") {
+            let partners = [(a, fa.as_slice()), (b, fb.as_slice())];
+            let (chance, why) = conditional(partners, supported || repeat, risk.clone(), why);
+            (if unchecked { chance } else { risk }, why)
+        } else {
+            (risk, why)
         };
         rows.push(Row {
             gene: (*name).to_owned(),
@@ -666,6 +758,8 @@ pub fn screen_couple(
             findings_b: joined(&fb),
             explanation: why,
             genotype_model,
+            cdna_check_a: cdna_a,
+            cdna_check_b: cdna_b,
         });
     }
     rows.sort_by(|x, y| (x.outcome, &x.gene).cmp(&(y.outcome, &y.gene)));
