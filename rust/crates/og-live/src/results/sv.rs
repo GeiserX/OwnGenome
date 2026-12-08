@@ -93,27 +93,43 @@ fn supported_expansions(locus: &Value) -> usize {
         .count()
 }
 
-/// Whether some called allele's 95% interval starts at or above the
-/// catalog's pathologic cutoff: the estimate alone, or an interval that
-/// reaches down into the normal range, does not establish an expansion.
-fn interval_reaches_cutoff(locus: &Value) -> bool {
+/// The (lower bound, count) of each called allele whose 95% interval starts at or
+/// above the catalog's pathologic cutoff: the estimate alone, or an
+/// interval that reaches down into the normal range, does not establish an
+/// expansion. An allele counts only with its own sizing entry (not
+/// `no_call`), a numeric count, and an interval `lo-hi` with lo <= count <=
+/// hi (ExpansionHunter's REPCI); a bare number, a reversed or a missing
+/// interval establishes nothing. One interval may stand for every allele.
+fn lows_over_cutoff(locus: &Value) -> Vec<(u64, u64)> {
     let Ok(min) = string(locus, "pathologic_min").parse::<u64>() else {
-        return false;
+        return Vec::new();
     };
     let intervals: Vec<_> = string(locus, "ci").split('/').collect();
-    let sizing: Vec<_> = string(locus, "allele_sizing").split('/').collect();
-    intervals.iter().enumerate().any(|(i, ci)| {
-        let called = match sizing.as_slice() {
-            [one] => *one,
-            many => many.get(i).copied().unwrap_or(""),
-        };
-        called != "no_call"
-            && ci
-                .split('-')
-                .next()
-                .and_then(|n| n.parse::<u64>().ok())
-                .is_some_and(|n| n >= min)
-    })
+    string(locus, "repeat_count")
+        .split('/')
+        .zip(string(locus, "allele_sizing").split('/'))
+        .enumerate()
+        .filter_map(|(i, (count, sizing))| {
+            if sizing.is_empty() || sizing == "no_call" {
+                return None;
+            }
+            let ci = if intervals.len() == 1 {
+                intervals[0]
+            } else {
+                intervals.get(i).copied()?
+            };
+            let (lo, hi) = ci.split_once('-')?;
+            let (lo, hi) = (lo.parse::<u64>().ok()?, hi.parse::<u64>().ok()?);
+            let n = count.parse::<u64>().ok()?;
+            (lo >= min && lo <= n && n <= hi).then_some((lo, n))
+        })
+        .collect()
+}
+
+/// The locus's range of reduced penetrance (`36-39` for HTT), when given.
+fn penetrance_range(locus: &Value) -> Option<(u64, u64)> {
+    let (a, b) = string(locus, "penetrance").split_once('-')?;
+    Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
 }
 
 pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
@@ -650,11 +666,24 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             // Without a locus policy, Stranger's full-mutation grade acts
             // only when an allele's interval clears the cutoff: a flanking,
             // single-read or wide estimate leaves the size unresolved.
+            let lows = lows_over_cutoff(l);
             let unresolved = clinical.is_empty()
                 && note.is_none()
                 && full.is_some()
                 && !needs_second
-                && !interval_reaches_cutoff(l);
+                && lows.is_empty();
+            // A count above the range of reduced penetrance whose interval
+            // still reaches down into it (HTT 42 in 36-45) establishes an
+            // expansion, not full penetrance: no full-mutation headline. A
+            // count inside the range is named below as reduced penetrance.
+            let pen_unresolved = clinical.is_empty()
+                && note.is_none()
+                && full.is_some()
+                && !needs_second
+                && !lows.is_empty()
+                && penetrance_range(l).is_some_and(|(_, top)| {
+                    lows.iter().all(|&(lo, _)| lo <= top) && lows.iter().any(|&(_, n)| n > top)
+                });
             let act = (clinical == "action"
                 || clinical.is_empty() && note.is_none() && full.is_some())
                 && !needs_second
@@ -700,6 +729,17 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                     format!(
                         "{name} has {count} estimated repeats: Stranger reads it as \"{what}\", but no allele's 95% interval ({ci}) lies wholly above the cutoff of {}, so short reads do not establish the expansion. A targeted repeat test can settle the size. {next}",
                         text(val(l, "pathologic_min"))
+                    ),
+                )
+            } else if pen_unresolved {
+                let ci = text_or(val(l, "ci"), "not given");
+                (
+                    format!("{name} repeat expanded, penetrance not resolved"),
+                    format!(
+                        "{name} has {count} repeats, an expansion: the 95% interval ({ci}) lies above the cutoff of {}, but it reaches down into {} ({}), so whether penetrance is full is not established. A targeted repeat test can settle the size. {next}",
+                        text(val(l, "pathologic_min")),
+                        text(val(l, "penetrance")),
+                        text_or(val(l, "penetrance_label"), "reduced penetrance")
                     ),
                 )
             } else {
@@ -1334,6 +1374,72 @@ mod tests {
 
         // The control: the same call with an interval above the cutoff acts.
         let found = findings_of(&htt(FULL, ""));
+        assert_eq!(found[0].level, Level::Act);
+        assert_eq!(found[0].title, "HTT repeat in the full-mutation range");
+    }
+
+    /// An HTT locus graded full mutation with its own intervals and sizing.
+    fn htt_ci(counts: &str, ci: &str, sizing: &str, extra: &str) -> Summary {
+        parse(&format!(
+            r#""expansions": {{"state": "ok", "data": {{"records": 1, "stranger": true,
+                "loci": [{{"locus": "HTT", "repeat_count": "{counts}", "status": "full_mutation",
+                "normal_max": "26", "pathologic_min": "36", "ci": "{ci}", "sizing": "sized",
+                "allele_sizing": "{sizing}", "zone": ""{extra}}}], "unsized": [],
+                "intermediate": []}}}}"#
+        ))
+    }
+
+    /// Only a numeric, ordered interval that holds the allele's count, with
+    /// the allele's own sizing entry, lets the grade act: a bare number, a
+    /// reversed interval, one that misses the count, or an allele with no
+    /// sizing entry leaves the size unresolved.
+    #[test]
+    fn malformed_or_partial_repeat_intervals_do_not_act() {
+        for (ci, sizing) in [
+            ("17-17/42", "sized/sized"),
+            ("17-17/42-37", "sized/sized"),
+            ("17-17/36-40", "sized/sized"),
+            ("17-17/x-60", "sized/sized"),
+            ("17-17/40-45", "sized"),
+            ("17-17/40-45", "sized/no_call"),
+            ("17-17", "sized/sized"),
+        ] {
+            let found = findings_of(&htt_ci("17/42", ci, sizing, ""));
+            assert_eq!(found[0].level, Level::Review, "{ci} {sizing}");
+            assert_eq!(
+                found[0].title, "HTT repeat size not resolved",
+                "{ci} {sizing}"
+            );
+        }
+        // A flanking-only estimate whose interval clears the cutoff acts.
+        let found = findings_of(&htt_ci("17/42", "17-17/40-45", "sized/flanking_only", ""));
+        assert_eq!(found[0].level, Level::Act);
+    }
+
+    /// An HTT interval over the cutoff that reaches into 36-39 keeps the
+    /// expansion in view but gives no full-mutation headline; one from 40
+    /// keeps it.
+    #[test]
+    fn an_htt_interval_into_reduced_penetrance_is_not_a_full_mutation_headline() {
+        let found = findings_of(&htt_ci("17/42", "17-17/36-45", "sized/sized", PEN));
+        assert_eq!(found[0].level, Level::Act);
+        assert_eq!(
+            found[0].title,
+            "HTT repeat expanded, penetrance not resolved"
+        );
+        assert!(
+            found[0].text.contains(
+                "(17-17/36-45) lies above the cutoff of 36, but it reaches down into 36-39"
+            ),
+            "{}",
+            found[0].text
+        );
+        assert!(
+            !found[0].text.contains("full-mutation range"),
+            "{}",
+            found[0].text
+        );
+        let found = findings_of(&htt_ci("17/42", "17-17/40-45", "sized/sized", PEN));
         assert_eq!(found[0].level, Level::Act);
         assert_eq!(found[0].title, "HTT repeat in the full-mutation range");
     }
