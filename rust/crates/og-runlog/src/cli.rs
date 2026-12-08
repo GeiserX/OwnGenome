@@ -194,15 +194,17 @@ const DELTA: Spec = Spec {
 
 /// `og run state <sample>` is a common first try: name the options it
 /// needs instead.
+/// The token comes from the parser's own error, so an option before the
+/// bare sample (`--sample-dir DIR S1`) still gets the hint.
 fn with_hint(spec: &Spec, args: &[String], e: String) -> String {
-    let bare = args.iter().find(|a| !a.starts_with('-'));
+    let bare = e
+        .strip_prefix("unrecognized arguments: ")
+        .filter(|a| !a.is_empty() && !a.starts_with('-') && !a.contains(char::is_whitespace));
     match bare {
-        Some(a)
-            if spec.verb == "state"
-                && e == format!("unrecognized arguments: {a}")
-                && !args.iter().any(|x| x == "--sample") =>
-        {
-            format!("{e} (give the sample as: --sample {a} --sample-dir \"$GENOME_DIR/{a}\")")
+        Some(a) if spec.verb == "state" && !args.iter().any(|x| x == "--sample") => {
+            let hint =
+                format!(" (give the sample as: --sample {a} --sample-dir \"$GENOME_DIR/{a}\")");
+            e + &hint
         }
         _ => e,
     }
@@ -492,6 +494,16 @@ mod tests {
     #[test]
     fn state_names_the_options_for_a_bare_sample() {
         let (rc, _, e) = call(&["state", "S1"]);
+        assert_eq!(rc, 2);
+        assert!(
+            e.contains("unrecognized arguments: S1 (give the sample as: --sample S1 --sample-dir \"$GENOME_DIR/S1\")"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn state_names_the_options_for_a_bare_sample_after_an_option() {
+        let (rc, _, e) = call(&["state", "--sample-dir", "/data/S1", "S1"]);
         assert_eq!(rc, 2);
         assert!(
             e.contains("unrecognized arguments: S1 (give the sample as: --sample S1 --sample-dir \"$GENOME_DIR/S1\")"),
