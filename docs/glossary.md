@@ -92,7 +92,7 @@ Terms used throughout this pipeline's documentation, explained for people who ar
 
 **ROH** — Run of Homozygosity. A long stretch of DNA where both copies are identical. Large ROH segments can indicate parental relatedness.
 
-**SIFT** — A tool that predicts whether an amino acid change affects protein function. Scores < 0.05 are predicted "deleterious"; > 0.05 are "tolerated."
+**SIFT** — A tool that predicts whether an amino acid change affects protein function. Scores below 0.05 are predicted "deleterious"; 0.05 or above are "tolerated." VEP rounds the score to two decimals, so a displayed 0.05 can be either: read the word VEP prints.
 
 **SNP / SNV** — Single Nucleotide Polymorphism / Variant. A single base-pair change (e.g., A>G). The most common type of genetic variant (roughly 3.5-4.3 million SNVs per genome, depending on ancestry; about 4-5 million variant sites in all, with indels). These are published medians, a rough guide, not a QC range.
 
