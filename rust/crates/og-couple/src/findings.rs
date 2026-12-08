@@ -101,6 +101,9 @@ pub struct Finding {
     /// `origin_record`, carry different `used_alt_idx` values, and place
     /// the alt allele in opposite halves of the GT (`1/.` vs `./1`).
     pub split_half: Option<(String, String, bool)>,
+    /// Step 06's cDNA read check of a ClinVar hit; `None` for any other
+    /// finding.
+    pub cdna: Option<Cdna>,
 }
 
 impl Finding {
@@ -117,6 +120,7 @@ impl Finding {
             call_eligible: false,
             modelable_gt: false,
             split_half: None,
+            cdna: None,
         }
     }
 }
@@ -331,14 +335,148 @@ pub struct Clinvar {
     pub array: bool,
 }
 
+/// The words a finding the cDNA read check flagged carries.
+pub const CDNA_FLAG: &str = ", flagged by step 06's cDNA read check: possible cDNA/transgene contamination, check the reads";
+
+/// A variant of step 06's hits: chromosome, position, ref and alt.
+pub type VariantKey = (String, i128, String, String);
+
+/// What step 06's cDNA read check says of one hit. Only an explicit `clear`
+/// row is a checked hit: every other state but `flagged` is not checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Cdna {
+    Clear,
+    /// Not checked, and why.
+    NotChecked(String),
+    Flagged,
+}
+
+impl Cdna {
+    /// The word of the couple table's `cdna_check_a` and `cdna_check_b`.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Cdna::Clear => "clear",
+            Cdna::NotChecked(_) => "not_checked",
+            Cdna::Flagged => "flagged",
+        }
+    }
+
+    /// The more doubtful state has the higher rank.
+    pub fn rank(&self) -> u8 {
+        match self {
+            Cdna::Clear => 0,
+            Cdna::NotChecked(_) => 1,
+            Cdna::Flagged => 2,
+        }
+    }
+}
+
+/// `<sample>_clinvar_cdna_check.tsv`, step 06's cDNA read check, by hit.
+pub struct CdnaCheck {
+    rows: HashMap<VariantKey, Cdna>,
+    /// Why a hit without a row is not checked.
+    otherwise: &'static str,
+}
+
+impl CdnaCheck {
+    /// No table was given.
+    pub fn missing() -> CdnaCheck {
+        CdnaCheck {
+            rows: HashMap::new(),
+            otherwise: "no read-check table: the check failed, or an older step 06 made the hits",
+        }
+    }
+
+    /// Reads the table. One that cannot be used never stops the screen: its
+    /// hits are not checked.
+    pub fn read(path: &str) -> CdnaCheck {
+        let mut header: Option<Vec<String>> = None;
+        let mut rows: HashMap<VariantKey, Cdna> = HashMap::new();
+        let read = each_line(path, Utf8::Replace, |line| {
+            let cells: Vec<&str> = line.split('\t').collect();
+            let Some(h) = &header else {
+                header = Some(cells.iter().map(|c| (*c).to_owned()).collect());
+                return Ok(());
+            };
+            let at = |k: &str| {
+                h.iter()
+                    .position(|c| c == k)
+                    .and_then(|i| cells.get(i).copied())
+            };
+            let (Some(chrom), Some(pos), Some(r), Some(a)) = (
+                at("chrom"),
+                at("pos").and_then(|p| p.parse().ok()),
+                at("ref"),
+                at("alt"),
+            ) else {
+                return Ok(());
+            };
+            let state = match at("cdna_check") {
+                Some("flagged") => Cdna::Flagged,
+                _ if cells.len() != h.len() => {
+                    Cdna::NotChecked("its row of the read-check table is cut short".to_owned())
+                }
+                Some("clear") => Cdna::Clear,
+                Some("not_checked") => Cdna::NotChecked(not_checked_why(at("cdna_note"))),
+                _ => Cdna::NotChecked("the read-check table gives an unknown result".to_owned()),
+            };
+            // Two rows of one hit: the more doubtful one counts.
+            let key = (chrom.to_owned(), pos, r.to_owned(), a.to_owned());
+            if rows.get(&key).is_none_or(|old| old.rank() < state.rank()) {
+                rows.insert(key, state);
+            }
+            Ok(())
+        });
+        let usable = |h: &[String]| {
+            ["chrom", "pos", "ref", "alt", "cdna_check"]
+                .iter()
+                .all(|c| h.iter().any(|x| x == c))
+        };
+        let otherwise = match (read, header) {
+            (Err(_), _) => {
+                rows.retain(|_, c| *c == Cdna::Flagged);
+                "the read-check table cannot be read"
+            }
+            (Ok(()), None) => "the read-check table is empty",
+            (Ok(()), Some(h)) if usable(&h) => "the hit is not in the read-check table",
+            (Ok(()), Some(_)) => "the read-check table has no usable header",
+        };
+        CdnaCheck { rows, otherwise }
+    }
+
+    /// The state of one hit.
+    pub fn of(&self, key: &VariantKey) -> Cdna {
+        self.rows
+            .get(key)
+            .cloned()
+            .unwrap_or_else(|| Cdna::NotChecked(self.otherwise.to_owned()))
+    }
+}
+
+/// Why step 06 did not check a hit, from the table's `cdna_note`.
+/// `scripts/06-clinvar-screen.sh` and the Nextflow process word a missing
+/// BAM or exon BED each in their own way; the couple report words it once.
+fn not_checked_why(note: Option<&str>) -> String {
+    match note.unwrap_or("").trim() {
+        "" | "." => "the read-check table gives no reason".to_owned(),
+        n if n.starts_with("no BAM") => "no BAM".to_owned(),
+        n if n.starts_with("no GENCODE exons") => "no exon BED".to_owned(),
+        n => n.to_owned(),
+    }
+}
+
 /// Step 06's hits in listed genes. Preserve uncertain and low-function
-/// alleles for review without using them in a transmission model.
+/// alleles for review without using them in a transmission model. A hit
+/// the cDNA read check flagged stays a finding, marked low-confidence and
+/// not modelled: its reads may come from contaminating cDNA or vector DNA,
+/// not from the genome. A hit it did not check stays a finding, marked.
 pub fn clinvar(
     path: &str,
     sample: &str,
     list: &CarrierList,
     sex: Option<&str>,
     par: &Pars,
+    checks: &CdnaCheck,
 ) -> Result<Clinvar, Die> {
     let mut out = Clinvar {
         findings: Vec::new(),
@@ -413,11 +551,24 @@ pub fn clinvar(
                 Zygosity::MaleSexChromHet => false,
             };
         let variant = format!("{}:{} {}>{}", h.chrom, h.pos, h.reference, h.alt);
-        let low = if h.low_confidence {
+        let check = checks.of(&(h.chrom.clone(), h.pos, h.reference.clone(), h.alt.clone()));
+        let flagged = check == Cdna::Flagged;
+        let mut low = if h.low_confidence {
             format!(", {}", low_text(&h))
         } else {
             String::new()
         };
+        match &check {
+            Cdna::Clear => {}
+            Cdna::Flagged => low.push_str(CDNA_FLAG),
+            Cdna::NotChecked(why) => {
+                low.push_str(&format!(
+                    ", not checked by step 06's cDNA read check ({why})"
+                ));
+            }
+        }
+        // A hit set aside for another reason keeps the cDNA flag too.
+        let cdna = if flagged { CDNA_FLAG } else { "" };
         for g in h.gene.split(',') {
             let Some(gene) = list.get(g) else { continue };
             if h.call_evidence.is_some() {
@@ -434,20 +585,23 @@ pub fn clinvar(
                     note.push_str(". ");
                     note.push_str(reason);
                 }
+                note.push_str(cdna);
                 out.aside.push(note);
                 continue;
             }
             if let Some(reason) = h.call_evidence {
                 out.aside
-                    .push(format!("{variant} {} in {g}: {reason}", z.word()));
+                    .push(format!("{variant} {} in {g}: {reason}{cdna}", z.word()));
                 continue;
             }
             if let Some(sev) = gene.alleles.get(&h.key()) {
                 let kind = sev.kind.as_deref().unwrap_or("");
+                // A hypomorph's finding below carries the flag itself.
                 out.aside.push(format!(
-                    "{variant} {} in {g}: {}, a {kind} allele",
+                    "{variant} {} in {g}: {}, a {kind} allele{}",
                     z.word(),
-                    sev.name
+                    sev.name,
+                    if kind == "hypomorph" { "" } else { cdna }
                 ));
                 if kind == "hypomorph" {
                     let mut text = format!(
@@ -461,7 +615,8 @@ pub fn clinvar(
                     }
                     let mut f = Finding::new(g, text, z.copies());
                     f.hypomorph = Some(sev.name.clone());
-                    f.low = h.low_confidence;
+                    f.low = h.low_confidence || flagged;
+                    f.cdna = Some(check.clone());
                     out.findings.push(f);
                 }
                 continue;
@@ -502,7 +657,8 @@ pub fn clinvar(
                 text.push_str(V281L_NOTE);
             }
             let mut f = Finding::new(g, text, z.copies());
-            f.low = h.low_confidence;
+            f.low = h.low_confidence || flagged;
+            f.cdna = Some(check.clone());
             if z == Zygosity::Het
                 && half_call(gt)
                 && let Some((origin, alt_idx)) = split_origin(r[7])
@@ -518,7 +674,8 @@ pub fn clinvar(
                 // The joined row does not verify that its parts are in cis.
                 && info_get(r[7], "PGP_JOINED_FROM").is_none();
             f.call_eligible = call_eligible;
-            f.modelable_gt = modelable_gt && call_eligible;
+            // A hit the cDNA read check flagged is shown but never modelled.
+            f.modelable_gt = modelable_gt && call_eligible && !flagged;
             // VCV 17011 includes both dominant and recessive assertions.
             // A projected recessive name alone cannot resolve p.Arg75Trp.
             let r75w = g == "GJB2"

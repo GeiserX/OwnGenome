@@ -13,7 +13,9 @@
 //! ch_versions.mix(<PROCESS>.out.versions)` or a plain `ch_x =
 //! <PROCESS>.out.<y>`, that `ch_x` is used nowhere else in the file but in
 //! its own assignments and in the emit block, and `main.nf` uses every such
-//! emit only in a line `.join(<WORKFLOW>.out.<emit>... remainder: true)`.
+//! emit only in a line `.join(<WORKFLOW>.out.<emit>... remainder: true)`, or
+//! in the one other channel [`MAY_LACK`] allows it. A process of that list
+//! which feeds anything else fails while its failure is ignored.
 //! The check errs toward silence: it never asks for a process that feeds
 //! another step. [`KEEP_STOP`] names the report-only processes that keep the
 //! stop by choice; a name there the scan no longer finds fails, so the list
@@ -41,6 +43,12 @@ use std::sync::LazyLock;
 /// otherwise: ROH (step 17's runs of homozygosity) and CPIC_LOOKUP (the
 /// CPIC recommendations) have not been through the report-only review yet.
 pub const KEEP_STOP: [&str; 2] = ["CPIC_LOOKUP", "ROH"];
+
+/// Report-only processes whose output one more step reads, and the channel of
+/// main.nf that feeds it. The step must run, and say what it lacks, when the
+/// output is missing: COUPLE_CARRIER (`ch_couple_outputs`) reports a ClinVar
+/// hit without the cDNA read check as not checked (og-couple's tests).
+pub const MAY_LACK: [(&str, &str); 1] = [("CLINVAR_CDNA_CHECK", "ch_couple_outputs")];
 
 const USAGE: &str = "usage: og dev report-only [--repo DIR]\n";
 
@@ -92,6 +100,19 @@ fn report_join(line: &str, target: &str) -> bool {
         rest.strip_prefix(target).is_some_and(|after| {
             after.chars().next().is_none_or(|c| !is_word(c)) && REMAINDER.is_match(after)
         })
+    })
+}
+
+static CHANNEL: LazyLock<Regex> = LazyLock::new(|| re(r"^\s*(?:def\s+)?(\w+)\s*="));
+
+/// True when line `i` of `lines` is an argument of the `.mix(` that makes the
+/// channel [`MAY_LACK`] names for `proc`.
+fn may_lack(lines: &[&str], i: usize, proc: &str) -> bool {
+    let start = (0..=i)
+        .rev()
+        .find_map(|n| CHANNEL.captures(lines[n]).map(|c| (n, c[1].to_owned())));
+    start.is_some_and(|(n, channel)| {
+        lines[n].contains(".mix(") && MAY_LACK.contains(&(proc, channel.as_str()))
     })
 }
 
@@ -161,11 +182,14 @@ fn report_only_processes(repo: &Path) -> Result<Vec<Found>, String> {
                 }
                 for emit in emits {
                     let target = format!("{}.out.{emit}", wf.name);
-                    let in_main: Vec<&&str> = main_lines
-                        .iter()
-                        .filter(|l| token_at(l, &target, true).next().is_some())
+                    let in_main: Vec<usize> = (0..main_lines.len())
+                        .filter(|&i| token_at(main_lines[i], &target, true).next().is_some())
                         .collect();
-                    if in_main.is_empty() || !in_main.iter().all(|l| report_join(l, &target)) {
+                    if !in_main.iter().any(|&i| report_join(main_lines[i], &target))
+                        || !in_main.iter().all(|&i| {
+                            report_join(main_lines[i], &target) || may_lack(&main_lines, i, proc)
+                        })
+                    {
                         ok = false;
                     }
                     used.push(emit.clone());
@@ -260,6 +284,17 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 f.process,
                 f.file,
                 f.emits.join(", ")
+            );
+            bad += 1;
+        }
+    }
+    for (process, channel) in MAY_LACK {
+        if patterns.iter().any(|p| p.is_match(process))
+            && !found.iter().any(|f| f.process == process)
+        {
+            let _ = writeln!(
+                err,
+                "ERROR: {process} may fail without stopping the run, but it feeds more than the report and {channel}: a step that needs its output would be skipped or read the gap as a result"
             );
             bad += 1;
         }

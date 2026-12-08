@@ -13,12 +13,12 @@ No listed non-X-linked gene has findings in both partners.
 - **FMR1** (Fragile X syndrome; ACMG,ACOG): B: transmission unresolved
   - B: FMR1 250 CGG (full mutation range, no usable interval) (ExpansionHunter estimate, FILTER PASS)
   - B: The available call, repeat interval, or pedigree does not support estimating transmission. A full mutation can cause fragile X syndrome in either sex. Establishing syndrome risk requires clinical repeat sizing and assessment of methylation and mosaicism.
-- **GLA** (Condition-specific review; ACMG): condition-specific review
-  - A: chrX:101400642 A>G het, Pathogenic, 2 stars, ClinVar 90000
-  - Review the GLA findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
-- **OTC** (Condition-specific review; ACMG): condition-specific review
-  - A: chrX:38376115 A>G hom, Pathogenic, 2 stars, ClinVar 90000
-  - Review the OTC findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
+- **GLA** (Condition-specific review; ACMG): condition-specific review; not checked by step 06's cDNA read check: A (no read-check table: the check failed, or an older step 06 made the hits)
+  - A: chrX:101400642 A>G het, Pathogenic, 2 stars, ClinVar 90000, not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits)
+  - Step 06's cDNA read check did not check the finding of A, so what follows holds only if this variant is confirmed. Review the GLA findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
+- **OTC** (Condition-specific review; ACMG): condition-specific review; not checked by step 06's cDNA read check: A (no read-check table: the check failed, or an older step 06 made the hits)
+  - A: chrX:38376115 A>G hom, Pathogenic, 2 stars, ClinVar 90000, not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits)
+  - Step 06's cDNA read check did not check the finding of A, so what follows holds only if this variant is confirmed. Review the OTC findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
 
 ## Genes with findings in one partner
 
@@ -28,13 +28,14 @@ None.
 
 | Partner | ClinVar hits (in listed genes / all) | Deletions | SMN1 | FMR1 and FXN repeats |
 |---|---|---|---|---|
-| A | 2 / 2 | not assessed (no Delly calls, step 19) | not assessed (no Parascopy, step 35) | not assessed (no ExpansionHunter, step 09) |
+| A | 2 / 2 (2 without a cDNA read check) | not assessed (no Delly calls, step 19) | not assessed (no Parascopy, step 35) | not assessed (no ExpansionHunter, step 09) |
 | B | 0 / 0 | not assessed (no Delly calls, step 19) | not assessed (no Parascopy, step 35) | 0 expanded, 1 unresolved |
 
 Deletions shorter than 50 bp are left to the small-variant caller. Common deletions: not filtered, no benign SV set was given (AnnotSV's annotations, step 05): a deletion many people carry can show as a finding.
 
 ## What this screen does not see
 
+- ClinVar hits of A: 2 not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits); a chance for a child from them holds only if the variant is confirmed.
 - Deletions of A: no Delly calls (step 19).
 - SMN1 copy number of A: no Parascopy (step 35).
 - CYP21A2 deletion and conversions of A: step 35's CYP21A2 table was not passed to the couple screen (--cyp21a2).

@@ -1,2 +1,2 @@
 A and B: 1 shared gene, 0 X-linked, 3 with one partner only (out/couple_A_B.tsv)
-  shared: NAGA (Condition-specific review): condition-specific review
+  shared: NAGA (Condition-specific review): condition-specific review; not checked by step 06's cDNA read check: A and B (no read-check table: the check failed, or an older step 06 made the hits)
