@@ -168,7 +168,7 @@ impl Slivar {
         };
         let rows = visible_rows(p, &["SYMBOL", "GENE"], hide)?;
         m.insert("prioritized".into(), int(rows.len()));
-        // Step 31's frequency tier: prioritized for the compound-het search, not rare.
+        // Step 31's frequency tier: prioritized for the compound-het search, not counted as rare.
         if rows.first().is_some_and(|r| r.get("FREQ_TIER").is_some()) {
             let n = rows
                 .iter()
