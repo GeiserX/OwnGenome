@@ -1,0 +1,3 @@
+- `og version` and `og --version` now print the release first: `og 1.0.0 (rust tree <hash>, <target>)`.
+- `og recheck --help` lists `--steps`. Run outside the checkout, `og recheck` says to run the checkout's `bin/og` or to `cd` into it, and a missing `--sample` is named first.
+- `run-all.sh --help` says how ORA files get in: decompress each with `scripts/01-ora-to-fastq.sh` first.
