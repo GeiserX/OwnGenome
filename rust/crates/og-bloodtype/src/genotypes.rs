@@ -233,6 +233,8 @@ struct Quality {
     phased: bool,
     /// `PS`, when given and not `.`.
     ps: Option<String>,
+    /// `FT`, the sample's genotype filter, when given and not `.`.
+    ft: Option<String>,
 }
 
 impl Quality {
@@ -258,7 +260,14 @@ impl Quality {
             dp: num("MIN_DP").or_else(|| num("DP")),
             phased: gt.contains('|') && !gt.contains('/'),
             ps: get("PS").map(str::to_owned),
+            ft: get("FT").map(str::to_owned),
         }
+    }
+
+    /// The sample's FT when the caller failed this genotype (any value
+    /// but `PASS`): read like a failed site FILTER.
+    fn failed_ft(&self) -> Option<&str> {
+        self.ft.as_deref().filter(|ft| *ft != "PASS")
     }
 
     /// Why a call with this quality is weak, empty when it is not.
@@ -408,6 +417,9 @@ fn info_end(info: &str) -> Option<i64> {
 fn read_block(alleles: &[&str], quality: &Quality, filt: &str) -> Reading {
     if !matches!(filt, "PASS" | "." | "RefCall") {
         return Reading::no_call(Weight::Other, format!("FILTER {filt}"));
+    }
+    if let Some(ft) = quality.failed_ft() {
+        return Reading::no_call(Weight::Other, format!("FORMAT/FT {ft}"));
     }
     if alleles.len() != 2 || !alleles.iter().all(|a| *a == "0") {
         return Reading::no_call(Weight::Other, format!("genotype {}", alleles.join("/")));
@@ -591,6 +603,9 @@ fn read_record(
     }
     if !(matches!(filt, "PASS" | ".") || (all_ref && filt == "RefCall")) {
         return Some(Reading::no_call(doubt, format!("FILTER {filt}")));
+    }
+    if let Some(ft) = quality.failed_ft() {
+        return Some(Reading::no_call(doubt, format!("FORMAT/FT {ft}")));
     }
     let n = alleles
         .iter()
@@ -892,6 +907,55 @@ mod tests {
         let mut s = site("G", "A");
         genotype(&mut s, "G", &["A"], "RefCall", &["0", "0"]);
         assert_eq!((s.status, s.n), (Status::Called, Some(0)));
+    }
+
+    /// A sample genotype the caller failed (FORMAT/FT not PASS) is read
+    /// like a failed site FILTER: a call naming the marker's ALT is a doubt
+    /// that outweighs a reference call, a reference block is no evidence.
+    #[test]
+    fn a_failed_sample_ft_is_no_call_even_under_a_passing_filter() {
+        let fmt = ["GT", "GQ", "FT"];
+        let read = |s: &mut Site, ft: &str, alleles: &[&str]| {
+            let gt = alleles.join("/");
+            let q = Quality::of(&fmt, &[gt.as_str(), "50", ft], &gt);
+            let mut e = Evidence::default();
+            for r in [
+                read_record(
+                    &s.row,
+                    "G",
+                    &["A"],
+                    "PASS",
+                    &["0", "0"],
+                    &Quality::default(),
+                ),
+                read_record(&s.row, "G", &["A"], "PASS", alleles, &q),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                e.add(r);
+            }
+            e.settle(s);
+        };
+        let mut s = site("G", "A");
+        read(&mut s, "LowGQ", &["0", "1"]);
+        assert_eq!(
+            (s.status, s.n, s.note.as_str()),
+            (Status::NoCall, None, "FORMAT/FT LowGQ")
+        );
+        for ft in ["PASS", "."] {
+            let mut s = site("G", "A");
+            read(&mut s, ft, &["0", "1"]);
+            assert_eq!((s.status, s.n), (Status::Called, Some(1)), "FT {ft}");
+        }
+        let q = Quality::of(&["GT", "FT"], &["0/0", "LowQual"], "0/0");
+        let r = read_block(&["0", "0"], &q, "PASS");
+        assert_eq!(
+            (r.weight, r.status, r.note.as_str()),
+            (Weight::Other, Status::NoCall, "FORMAT/FT LowQual")
+        );
+        let q = Quality::of(&["GT", "FT"], &["0/0", "PASS"], "0/0");
+        assert_eq!(read_block(&["0", "0"], &q, "PASS").n, Some(0));
     }
 
     #[test]
