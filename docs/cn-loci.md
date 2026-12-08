@@ -108,7 +108,7 @@ A gene gets a row only when no pinned caller already counts it. The pinned Paras
 
 One row is exempt on purpose, and the test lists it by name:
 
-- **RHD**: RHCE's model holds most of RHD as one of its paralog copies. Step 41 runs by default and Parascopy is opt-in, so the RhD deletion stays a depth row. `cross_check` names RHCE as a second opinion, not a second owner.
+- **RHD**: RHCE's model holds most of RHD as one of its paralog copies. Step 41 (opt-in: `TOOLS=...,bloodtype` with `run-all.sh`, or `bloodtype` in `--tools`) reads it from depth, and Parascopy is opt-in too, so the RhD deletion stays a depth row of its own. `cross_check` names RHCE as a second opinion, not a second owner.
 
 The test also fails when an exemption no longer matches an overlap, so the list cannot go stale.
 
