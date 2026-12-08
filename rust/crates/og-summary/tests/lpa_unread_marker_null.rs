@@ -20,8 +20,7 @@ const TRAITS_HEAD: &str = "rsid\tgene\ttrait\tgenotype\tstatus\treading\tancestr
 /// given, step 42's traits table.
 fn lpa(traits: Option<&str>) -> Value {
     let n = N.fetch_add(1, Ordering::Relaxed);
-    let d: PathBuf =
-        std::env::temp_dir().join(format!("og-lpa-unread-{}-{n}", std::process::id()));
+    let d: PathBuf = std::env::temp_dir().join(format!("og-lpa-unread-{}-{n}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
     let put = |rel: &str, body: &str| {
         let p = d.join(rel);
