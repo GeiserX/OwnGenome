@@ -10,7 +10,7 @@
 | **Structural Variants** | Deletions, duplications, inversions, translocations (4 callers + consensus) | 4, 4b, 5, 15, 18, 19, 22 |
 | **Functional Annotation** | Impact prediction for every variant (VEP + CADD, SpliceAI, REVEL, AlphaMissense) | 13, 30 |
 | **Variant Prioritization** | Rare deleterious variants, compound hets, gene constraint filtering | 31 |
-| **Repeat Expansions** | Huntington's, Fragile X, ALS and the other disorders at STRchive's 82 disease loci | 9, 9b |
+| **Repeat Expansions** | Huntington's, Fragile X, ALS and the other disorders at the 82 disease loci of STRchive's catalog, 70 of them with a size grade (12 are genotyped without one; see [step 9b](09b-stranger.md)) | 9, 9b |
 | **Blood Groups** | ABO, RhD, RhCE, Kell, Duffy, Kidd, MNS, Lutheran, Diego, Dombrock, Colton, the platelet antigens HPA-1 to -6 and -15 and the neutrophil antigens HNA-1, -3, -4 and -5, predicted from the genome (opt-in) | 41 |
 | **MUC1 VNTR (ADTKD-MUC1)** | Frameshifts inside the MUC1 coding repeat, which no standard caller sees, read by VNtyper with its sensitivity at the sample's depth (opt-in; needs the BAM) | 52 |
 | **Lp(a)** | LPA KIV-2 repeat count from read depth and the rs10455872 and rs3798220 markers (opt-in; needs the BAM) | 46 |
