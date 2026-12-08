@@ -64,7 +64,9 @@ MT_SH=$(task_sh 'configManta.py options:')
 check "WES: DeepVariant's task ran" test -n "$DV_SH"
 check "WES: DeepVariant runs the exome model on the capture BED" \
   grep -q -- 'run_deepvariant options: --model_type=WES --regions capture_regions.bed' "${DV_SH:-/dev/null}"
-check "WES: mosdepth measures the capture BED" grep -q -- 'mosdepth options: --by capture_regions.bed' "${MD_SH:-/dev/null}"
+check "WES: mosdepth measures the capture BED, merged" grep -q -- 'mosdepth options: --by og_capture/merged.bed' "${MD_SH:-/dev/null}"
+check "WES: the capture BED is merged first" \
+  grep -qF -- 'mosdepth capture: mkdir -p og_capture && merge-bed capture_regions.bed > og_capture/merged.bed' "${MD_SH:-/dev/null}"
 check "WES: Manta runs with --exome" grep -q -- 'configManta.py options: .*--exome' "${MT_SH:-/dev/null}"
 check "WES: indexcov does not run" test -z "$(find "${DIR}/work" -name .command.sh -exec grep -l 'goleft' {} + 2>/dev/null)"
 check "WES: no sex check file from indexcov" test ! -e "${DIR}/out/ex1/ex1_sex_check.tsv"

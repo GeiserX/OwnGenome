@@ -22,9 +22,17 @@
 
 // mosdepth's windows, written once: the script passes them and the stub
 // prints them, so tests/e2e/nf-exome-1-stub.sh checks what runs. An exome's
-// capture BED, else 500 bp windows.
+// capture BED, else 500 bp windows. The capture BED is merged first
+// (bin/merge-bed): mosdepth counts a base once per BED row in its
+// total_region line, so a base two overlapping kit rows share would count
+// twice in the on-target mean.
 def mosdepth_by(capture_bed) {
-    return "--by ${capture_bed ?: 500}"
+    return "--by ${capture_bed ? 'og_capture/merged.bed' : 500}"
+}
+
+// The command that writes the merged capture BED, or nothing without one.
+def capture_merge(capture_bed) {
+    return capture_bed ? "mkdir -p og_capture && merge-bed ${capture_bed} > og_capture/merged.bed" : ''
 }
 
 process MOSDEPTH {
@@ -52,6 +60,7 @@ process MOSDEPTH {
     script:
     def prefix = task.ext.prefix ?: "${meta.id}"
     """
+    ${capture_merge(capture_bed)}
     mosdepth \\
         ${mosdepth_by(capture_bed)} \\
         --fast-mode \\
@@ -116,6 +125,7 @@ process MOSDEPTH {
     def prefix = task.ext.prefix ?: "${meta.id}"
     """
     echo "mosdepth options: ${mosdepth_by(capture_bed)}"
+    echo "mosdepth capture: ${capture_merge(capture_bed)}"
     touch ${prefix}.mosdepth.summary.txt
     touch ${prefix}.mosdepth.global.dist.txt
     echo | gzip > ${prefix}.regions.bed.gz
