@@ -366,8 +366,8 @@ pub(super) fn same_allele(a: &Key, b: &Key) -> bool {
 /// needed for an ACMG finding. `high` says the candidate
 /// is a HIGH-impact record; `consequence` is its ranked HIGH consequence
 /// (for a ClinVar hit, that of its record in the clinical VCF: the HIGH one
-/// when there is one, else that of any impact, `None` when that VCF has no
-/// record of it or the record no consequence for the gene); `clinical` is
+/// when there is one, else the terms of every transcript when none changes
+/// an amino acid, `None` otherwise); `clinical` is
 /// `None` when no clinical VCF was read, else whether it holds a record of
 /// the variant.
 fn gate(
@@ -449,8 +449,8 @@ pub struct ClinicalVcf {
     /// a ClinVar hit the file holds with a consequence that does not
     /// truncate is told apart from one it does not hold at all. Step 23's
     /// clinical VCF has a few hundred records. Each maps a gene to the
-    /// consequences of its ranked entries, whatever their impact (terms
-    /// joined by `,`; no gene when the record has no CSQ).
+    /// consequences of its entries on every transcript, whatever their
+    /// impact (terms joined by `,`; no gene when the record has no CSQ).
     pub held: HashMap<Key, IndexMap<String, String>>,
 }
 
@@ -518,7 +518,7 @@ impl HighScan {
             ) {
                 let info = f.get(5).and_then(|rest| rest.split('\t').nth(2));
                 let consequences = match (self.fmt.as_ref(), info) {
-                    (Some(fm), Some(info)) => ranked_consequences(fm, info),
+                    (Some(fm), Some(info)) => every_consequence(fm, info),
                     _ => IndexMap::new(),
                 };
                 self.held.insert(
@@ -563,17 +563,27 @@ impl HighScan {
     }
 }
 
-/// Gene to the consequences of its ranked CSQ entries in one INFO column,
-/// whatever their impact, terms joined by `,`.
-fn ranked_consequences(fm: &[String], info: &str) -> IndexMap<String, String> {
-    let (_, entries, _) = csq_rank(fm, info_map(info).get("CSQ").copied().unwrap_or(""));
+/// Gene to the consequences of every CSQ entry in one INFO column, on
+/// every transcript and whatever their impact, terms joined by `,`. A
+/// ClinVar assertion names no transcript here, so no one transcript (not
+/// even MANE Select) speaks for the others.
+fn every_consequence(fm: &[String], info: &str) -> IndexMap<String, String> {
+    let at = |k: &str| fm.iter().position(|c| c == k);
     let mut genes: IndexMap<String, String> = IndexMap::new();
-    for e in entries {
-        if e.gene.is_empty() || e.consequence.is_empty() {
+    let (Some(gi), Some(ci)) = (at("SYMBOL"), at("Consequence")) else {
+        return genes;
+    };
+    let csq = info_map(info).get("CSQ").copied().unwrap_or("");
+    for e in csq
+        .split(',')
+        .map(|t| t.split('|').collect::<Vec<_>>())
+        .filter(|v| v.len() == fm.len())
+    {
+        if e[gi].is_empty() || e[ci].is_empty() {
             continue;
         }
-        let terms = genes.entry(e.gene).or_default();
-        for t in e.consequence.split(',') {
+        let terms = genes.entry(e[gi].to_owned()).or_default();
+        for t in e[ci].split('&') {
             if !terms.split(',').any(|x| x == t) {
                 if !terms.is_empty() {
                     terms.push(',');
@@ -1241,7 +1251,10 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 _ => None,
             }
         } else {
-            // The HIGH consequence first, else that of any impact.
+            // The HIGH consequence first, else the terms of every
+            // transcript when none of them changes an amino acid: a mixed
+            // record (synonymous on one transcript, missense on another)
+            // keeps its review condition.
             clinical_high
                 .and_then(|h| h.get(k))
                 .and_then(|r| r.genes.get(&x.gene))
@@ -1249,6 +1262,7 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                     clinical_vcf
                         .and_then(|c| c.held.get(k))
                         .and_then(|g| g.get(&x.gene))
+                        .filter(|c| keeps_protein(c))
                 })
                 .cloned()
         };

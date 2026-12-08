@@ -354,6 +354,31 @@ fn an_lmna_variant_that_changes_no_amino_acid_is_not_held_by_the_missense_footno
             "{cons}"
         );
     }
+    // A record synonymous on MANE Select and missense on another
+    // transcript: the hit names no transcript, so it keeps the condition.
+    // Synonymous on one and intronic on the other still counts.
+    for (other, counts) in [
+        ("missense_variant|MODERATE", false),
+        ("intron_variant|MODIFIER", true),
+    ] {
+        let rec = record(LMNA, "synonymous_variant", "LOW", "LMNA", "0.0001", OK).replace(
+            "|0.0001\t",
+            &format!("|0.0001,T|{other}|LMNA|ENST2|||0.0001\t"),
+        );
+        let v = tier(vec![hit(LMNA, "LMNA")], Some(&[rec]));
+        assert_eq!(
+            of(&v, "clinvar_hits", "LMNA").len(),
+            usize::from(counts),
+            "{other}: {v:?}"
+        );
+        if !counts {
+            let review = of(&v, "not_reported", "LMNA");
+            assert!(
+                s(review[0], "rule_condition").contains("footnote e"),
+                "{other}"
+            );
+        }
+    }
     // So does a hit whose consequence is not known here.
     for clinical in [None, Some(&[][..])] {
         let v = tier(vec![hit(LMNA, "LMNA")], clinical);
