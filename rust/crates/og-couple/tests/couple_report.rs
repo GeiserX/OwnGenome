@@ -593,8 +593,12 @@ fn delly_par_endpoint_does_not_make_a_non_par_gene_diploid() {
     let b = format!("B={path}");
     let (rc, log, rows, _) = empty_screen(&f, &t, "par-end", &["--delly", &b, "--exons", &exons]);
     assert_eq!(rc, 0, "{log}");
+    // A Delly 0/1 on a male's X outside the PARs: one copy there, so the
+    // mixed call is flagged, not read as het (diploid) nor hemizygous.
+    let f8 = cell(&rows, "F8", "findings_b");
     assert!(
-        cell(&rows, "F8", "findings_b").contains("hemizygous"),
+        f8.contains("heterozygous call on a male X or Y outside the PARs")
+            && !f8.contains(") het,"),
         "{rows:?}"
     );
 }
