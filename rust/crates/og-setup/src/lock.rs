@@ -724,6 +724,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// OG_LOCK_FORK_ROUNDS, default 300.
+    fn fork_round_count() -> usize {
+        std::env::var("OG_LOCK_FORK_ROUNDS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(300)
+    }
+
     /// Other threads fork children while this thread takes the lock, holds it
     /// for a moment and drops it. A child forked during the hold keeps the
     /// locked description until its exec. Returns the rounds whose acquire
@@ -731,10 +739,7 @@ mod tests {
     fn fork_rounds(name: &str, grace: Duration) -> usize {
         use std::sync::Arc;
         use std::sync::atomic::{AtomicBool, Ordering};
-        let rounds: usize = std::env::var("OG_LOCK_FORK_ROUNDS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(300);
+        let rounds = fork_round_count();
         let d = tmp(name);
         let lock = d.join("x.lock");
         let stop = Arc::new(AtomicBool::new(false));
@@ -786,7 +791,20 @@ mod tests {
             .unwrap();
         let text = String::from_utf8_lossy(&out.stdout);
         assert!(out.status.success(), "{text}");
-        assert!(text.contains("fork-rounds-waited=0\n"), "{text}");
+        // A child still between fork and exec after the grace is reported, and
+        // that is correct, so a stalled runner may show a round or two. Without
+        // the grace about two rounds in three report a wait, so 1 in 100 still
+        // tells the two apart.
+        let waited: usize = text
+            .split("fork-rounds-waited=")
+            .nth(1)
+            .and_then(|t| t.lines().next())
+            .and_then(|n| n.trim().parse().ok())
+            .unwrap_or_else(|| panic!("no count: {text}"));
+        assert!(
+            waited * 100 <= fork_round_count(),
+            "{waited} rounds waited: {text}"
+        );
     }
 
     #[test]
@@ -794,12 +812,15 @@ mod tests {
         let d = tmp("held-2s");
         let lock = d.join("x.lock");
         let held = acquire(&lock, &mut std::io::sink()).unwrap();
-        let (l, start) = (lock.clone(), Instant::now());
+        let (l, (tx, rx)) = (lock.clone(), std::sync::mpsc::channel());
         let waiter = std::thread::spawn(move || {
-            let mut out = Vec::new();
+            let (mut out, start) = (Vec::new(), Instant::now());
+            tx.send(()).unwrap();
             let _got = acquire(&l, &mut out).unwrap();
             (String::from_utf8(out).unwrap(), start.elapsed())
         });
+        // Hold for 2 s from the waiter's own start, far past its grace.
+        rx.recv().unwrap();
         std::thread::sleep(Duration::from_secs(2));
         drop(held);
         let (out, waited) = waiter.join().unwrap();
@@ -813,12 +834,15 @@ mod tests {
         let d = tmp("dir-held-2s");
         let label = d.join(".setup-scores.lock");
         let held = directory_guard(&d, &label, &mut std::io::sink()).unwrap();
-        let (dd, l, start) = (d.clone(), label.clone(), Instant::now());
+        let (dd, l, (tx, rx)) = (d.clone(), label.clone(), std::sync::mpsc::channel());
         let waiter = std::thread::spawn(move || {
-            let mut out = Vec::new();
+            let (mut out, start) = (Vec::new(), Instant::now());
+            tx.send(()).unwrap();
             let _got = directory_guard(&dd, &l, &mut out).unwrap();
             (String::from_utf8(out).unwrap(), start.elapsed())
         });
+        // Hold for 2 s from the waiter's own start, far past its grace.
+        rx.recv().unwrap();
         std::thread::sleep(Duration::from_secs(2));
         drop(held);
         let (out, waited) = waiter.join().unwrap();
