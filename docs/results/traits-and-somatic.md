@@ -34,8 +34,8 @@ Mutect2 in tumor-only mode looks for somatic mutations -- variants acquired duri
 
 | AF Range | Likely Source |
 |---|---|
-| 0.45-0.55 | Heterozygous germline (false positive) |
-| ~1.0 | Homozygous germline (false positive) |
+| 0.45-0.55 | Usually heterozygous germline (false positive); at a known CHIP hotspot it can be a large acquired clone, see the caveats below |
+| ~1.0 | Usually homozygous germline (false positive); an acquired clone with loss of heterozygosity (JAK2 V617F) can also reach it, see the caveats below |
 | 0.10-0.40 | Could be a large somatic clone, mosaic, or noisy germline |
 | below 0.10 | At 30X this is one to three reads: mostly noise, see below |
 
@@ -49,7 +49,7 @@ Mutect2 in tumor-only mode looks for somatic mutations -- variants acquired duri
 **Important caveats:**
 - This step has a much higher false positive rate than any other step in the pipeline
 - Do not interpret PASS variants as confirmed somatic without cross-referencing with the germline VCF (step 3) and gnomAD frequencies (step 13)
-- If a variant is also called at ~50% AF by DeepVariant in step 3, it is usually germline. DeepVariant reads the same sample, so at a known CHIP hotspot (JAK2 V617F, CALR, MPL, DNMT3A R882) a call near 50% or higher can still be a large acquired clone; only a sample that is not blood or saliva can tell
+- If a variant is also called at ~50% AF by DeepVariant in step 3, it is usually germline. DeepVariant reads the same sample, so at a known CHIP hotspot (JAK2 V617F, CALR, MPL, DNMT3A R882) a call near 50% or higher can still be a large acquired clone (loss of heterozygosity can push JAK2 V617F towards 100%); only a sample that is not blood or saliva can tell, and clinical testing of a suitable one (such as cultured skin cells) can help resolve it
 
 ## Traits panel (Step 42)
 
