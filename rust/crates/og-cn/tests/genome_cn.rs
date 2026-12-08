@@ -1883,6 +1883,40 @@ fn the_committed_cyp21a2_fixtures_are_the_generators_and_call_right() {
     );
 }
 
+/// A low c.713 site is one base: its reading names the base in NM_000500.9
+/// HGVS with the legacy name marked, and never as the whole three-base
+/// exon 6 cluster (EMQN 2020, PMC7609334). Every coding site's label gives
+/// its HGVS protein name first, counted from the first methionine.
+#[test]
+fn a_low_c713_site_reads_as_one_hgvs_base_not_the_exon_6_cluster() {
+    let r = cyp_row();
+    let (bed, pile) = cyp_fixture(&r, 4.0, &[("PSV_V237E", 1.0)]);
+    let b = cyp_call(&bed, &pile, 0.1);
+    assert_eq!(
+        (b.v("finding"), b.conversion_sites()),
+        (Some("conversion"), vec!["PSV_V237E"])
+    );
+    let reading = b.v("reading").unwrap_or_default();
+    assert!(
+        reading.contains("PSV_V237E (c.713T>A (p.Val238Glu, legacy V237E, exon 6, one of the three sites of the exon 6 cluster, the other two not read))"),
+        "{reading}"
+    );
+    assert!(!reading.contains("p.V237E"), "{reading}");
+    for (site, hgvs) in [
+        ("PSV_I172N", "c.518T>A (p.Ile173Asn, legacy I172N, exon 4)"),
+        ("PSV_V281L", "c.844G>T (p.Val282Leu, legacy V281L, exon 7)"),
+        ("PSV_Q318X", "c.955C>T (p.Gln319Ter, legacy Q318X, exon 8)"),
+        ("PSV_R356W", "c.1069C>T (p.Arg357Trp, legacy R356W, exon 8)"),
+    ] {
+        let text = r
+            .psv
+            .iter()
+            .find(|p| p.name == site)
+            .map(|p| p.text.as_str());
+        assert_eq!(text, Some(hgvs), "{site}");
+    }
+}
+
 #[test]
 fn the_cyp21a2_call_rests_on_the_psv_reads() {
     let r = cyp_row();
