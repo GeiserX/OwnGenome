@@ -66,8 +66,9 @@ process SEX_INFER {
     chrX and chrY copy numbers goleft indexcov reads from the BAM index
     (INDEXCOV, step 16), before DeepVariant sees the BAM. Male is chrX 1 and
     chrY 1, female chrX 2 and chrY 0, each within 0.3; anything else (45,X,
-    47,XXY, a mosaic) is unknown, and so is a BAM whose coverage is not even
-    across the genome (a slice, a panel, an exome run as WGS). goleft's own
+    47,XXY, a mosaic, a missing number) is unknown, and so is a BAM that is
+    not a whole genome (too few autosome bins with reads: a slice; or
+    coverage not even across them: a panel, an exome run as WGS). goleft's own
     sex column is not used: it rounds CNchrX and ignores chrY. workflows/upstream.nf then
     gives the row that sex, or none ("sex unknown: not given and not
     inferable from the data": DeepVariant calls chrX and chrY diploid, and

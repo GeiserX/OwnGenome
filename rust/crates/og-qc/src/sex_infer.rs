@@ -35,8 +35,10 @@
 //! (step 16, seconds per sample), before DeepVariant calls the sample
 //! ([`coverage_call`]). Male is chrX 1 and chrY 1, female chrX 2 and chrY
 //! 0, each within [`CN_TOLERANCE`]; anything else (45,X, 47,XXY, a mosaic)
-//! is unknown. So is a BAM whose coverage is not even across the genome
-//! ([`MAX_BINS_OUT_PER_IN`]): an exome, a panel or a slice. goleft's own
+//! is unknown, and so is a copy number goleft did not write (no column,
+//! `-9`). So is a BAM that is not a whole genome: too few autosome bins
+//! with reads ([`MIN_COVERED_BINS`]: a slice) or coverage not even across
+//! them ([`MAX_BINS_OUT_PER_IN`]: an exome or a panel). goleft's own
 //! `sex` column is never used: it rounds CNchrX and ignores chrY. An exome
 //! run has no indexcov (`--unknown-because`): its sex stays unknown.
 //!
@@ -441,11 +443,25 @@ pub fn table(declared: Option<Sex>, c: &Counts) -> Vec<(&'static str, String)> {
 pub const CN_TOLERANCE: f64 = 0.3;
 /// goleft counts the autosome bins of 16 kb whose depth over the sample's
 /// median lies within 0.85 to 1.15 (`bins.in`) and outside it
-/// (`bins.out`). A whole genome has most of them in. More bins out than in
-/// means the coverage is not even across the genome (an exome, a panel or
-/// a slice), and its chrX and chrY copy numbers are not read. OwnGenome's
-/// threshold: a whole genome sits far below it, a capture far above.
+/// (`bins.out`). More bins out than in means the coverage is not even
+/// across the genome, and its chrX and chrY copy numbers are not read.
+/// OwnGenome's threshold. Whole genomes of about 30x on GRCh38, run
+/// through goleft 0.2.6, give about 0.1. A low-coverage genome adds
+/// little to that: at 5x a 16 kb bin still holds about 500 reads, a
+/// Poisson spread of 4%, inside the 15% band.
 pub const MAX_BINS_OUT_PER_IN: f64 = 1.0;
+/// A whole genome has at least this many autosome bins at or above 0.15 of
+/// its median depth (`bins.in + bins.out - bins.lo`). goleft counts a
+/// chromosome's bins only up to its last read, so a slice (a piece of one
+/// chromosome, or one chromosome) is a small, even "genome" by the rule
+/// above; this rule is what refuses it. OwnGenome's threshold: 100,000
+/// bins is 1.6 Gb, 57% of the 175,411 autosome bins goleft gives on
+/// GRCh38. Those whole genomes cover about 167,500; the largest
+/// autosome, chr1, has 15,190.
+pub const MIN_COVERED_BINS: u64 = 100_000;
+/// Floating-point slack, so 0.70 and 1.30 count as within [`CN_TOLERANCE`]
+/// of 1, as written.
+const CN_EPSILON: f64 = 1e-9;
 
 /// What goleft indexcov read from a BAM index (its `.ped` row): the chrX
 /// and chrY copy numbers (`NA` when it gave none) and the bin counts that
@@ -456,6 +472,7 @@ pub struct Coverage {
     pub cn_y: String,
     pub bins_in: Option<u64>,
     pub bins_out: Option<u64>,
+    pub bins_lo: Option<u64>,
 }
 
 /// Reads goleft indexcov's `.ped` (`indexcov-indexcov.ped`): a `#` header
@@ -480,52 +497,54 @@ pub fn coverage(path: &str) -> Result<Coverage, String> {
             .and_then(|i| row.get(i))
             .map(|v| (*v).to_owned())
     };
-    let cn = |keys: &[&str]| cell(keys).ok_or_else(|| format!("{path}: no {} column", keys[0]));
+    // goleft writes no CNchrY (or CNchrX) column when that chromosome has
+    // no bins: a reference with it masked, or a BAM with no reads there.
+    let cn = |keys: &[&str]| cell(keys).unwrap_or_else(|| "NA".to_owned());
     let count = |k: &str| cell(&[k]).and_then(|v| v.parse::<u64>().ok());
     Ok(Coverage {
-        cn_x: cn(&["CNchrX", "CNX"])?,
-        cn_y: cn(&["CNchrY", "CNY"])?,
+        cn_x: cn(&["CNchrX", "CNX"]),
+        cn_y: cn(&["CNchrY", "CNY"]),
         bins_in: count("bins.in"),
         bins_out: count("bins.out"),
+        bins_lo: count("bins.lo"),
     })
 }
 
 /// The sex the copy numbers call, and why. Male: chrX and chrY both 1.
 /// Female: chrX 2 and chrY 0. Each within [`CN_TOLERANCE`]. Anything else
 /// is unknown: 45,X (chrX 1, chrY 0), 47,XXY (chrX 2, chrY 1), a mosaic,
-/// a mixed sample, a missing number, or coverage that is not even across
-/// the genome.
+/// a mixed sample, a missing number, or a BAM that is not a whole genome.
 pub fn coverage_call(c: &Coverage) -> (Option<Sex>, String) {
     let numbers = format!("CNchrX {}, CNchrY {}", c.cn_x, c.cn_y);
-    let even = match (c.bins_in, c.bins_out) {
-        (Some(i), Some(o)) if i > 0 => (o as f64 / i as f64) <= MAX_BINS_OUT_PER_IN,
-        _ => false,
-    };
-    if !even {
-        let bins = match (c.bins_in, c.bins_out) {
-            (Some(i), Some(o)) => {
-                format!("{o} of the autosome bins off the median depth, {i} on it")
-            }
-            _ => "goleft gave no bin counts".to_owned(),
-        };
-        return (
+    let not_read = |what: String| {
+        (
             None,
             format!(
-                "goleft indexcov, from the BAM index: the coverage is not even across the genome ({bins}), as in an exome, a panel or a slice, so its {numbers} are not read"
+                "goleft indexcov, from the BAM index: {what}, as in a slice, a panel or an exome, so its {numbers} are not read"
             ),
-        );
+        )
+    };
+    let (Some(inside), Some(out), Some(lo)) = (c.bins_in, c.bins_out, c.bins_lo) else {
+        return not_read("goleft gave no bin counts, so the coverage cannot be checked".to_owned());
+    };
+    let covered = (inside + out).saturating_sub(lo);
+    if covered < MIN_COVERED_BINS {
+        return not_read(format!(
+            "{covered} autosome bins of 16 kb hold reads, fewer than the {MIN_COVERED_BINS} of a whole genome"
+        ));
+    }
+    if inside == 0 || out as f64 / inside as f64 > MAX_BINS_OUT_PER_IN {
+        return not_read(format!(
+            "the coverage is not even across the genome ({out} of the autosome bins off the median depth, {inside} on it)"
+        ));
     }
     let near = |v: &str, whole: f64| {
         v.parse::<f64>()
-            .is_ok_and(|n| n.is_finite() && (n - whole).abs() <= CN_TOLERANCE)
+            .is_ok_and(|n| n.is_finite() && (n - whole).abs() <= CN_TOLERANCE + CN_EPSILON)
     };
-    let low_y = c
-        .cn_y
-        .parse::<f64>()
-        .is_ok_and(|n| n.is_finite() && n <= CN_TOLERANCE);
     let sex = if near(&c.cn_x, 1.0) && near(&c.cn_y, 1.0) {
         Some(Sex::Male)
-    } else if near(&c.cn_x, 2.0) && low_y {
+    } else if near(&c.cn_x, 2.0) && near(&c.cn_y, 0.0) {
         Some(Sex::Female)
     } else {
         None
@@ -556,6 +575,7 @@ pub fn coverage_table(
         ("cn_y", c.cn_y.clone()),
         ("bins_in", num(c.bins_in)),
         ("bins_out", num(c.bins_out)),
+        ("bins_lo", num(c.bins_lo)),
     ];
     rows(declared, inferred, &why, Source::BamIndex, middle)
 }

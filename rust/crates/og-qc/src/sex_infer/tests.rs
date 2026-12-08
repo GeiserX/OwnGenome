@@ -421,30 +421,70 @@ fn two_x_without_chry_in_the_header_is_female_with_the_xxy_caveat() {
     assert!(!why.contains("47,XXY"), "{why}");
 }
 
-/// goleft indexcov's `.ped` for one sample, as goleft 0.2.6 writes it:
-/// its `sex` column is `int(0.5 + CNchrX)`, and `p.out` is out over in.
-fn ped(name: &str, x: &str, y: &str, bins_out: u64, bins_in: u64) -> Coverage {
+/// A `.ped` with these columns and one row, as goleft indexcov writes it.
+fn ped_file(name: &str, cols: &[&str], vals: &[String]) -> Coverage {
     let dir = std::env::temp_dir().join(format!("og-sex-infer-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("indexcov-indexcov.ped");
-    let goleft_sex = x.parse::<f64>().map_or(-9, |v| (0.5 + v) as i64);
     std::fs::write(
         &path,
-        format!(
-            "#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY\tbins.out\tbins.lo\tbins.hi\tbins.in\tslope\tp.out\tPC1\n\
-             unknown\tS\t-9\t-9\t{goleft_sex}\t-9\t{x}\t{y}\t{bins_out}\t{}\t{}\t{bins_in}\t0.950\t{:.2}\t0.00\n",
-            bins_out / 2,
-            bins_out / 4,
-            bins_out as f64 / bins_in.max(1) as f64
-        ),
+        format!("#{}\n{}\n", cols.join("\t"), vals.join("\t")),
     )
     .unwrap();
     coverage(path.to_str().unwrap()).unwrap()
 }
 
-/// A whole genome: about 5% of the autosome bins off the median depth.
+/// goleft indexcov's `.ped` for one sample, as goleft 0.2.6 writes it: its
+/// `sex` column is `int(0.5 + CNchrX)`, `bins.lo` (below 0.15 of the
+/// median) is part of `bins.out`, and `p.out` is out over in.
+fn ped_bins(name: &str, x: &str, y: &str, out: u64, lo: u64, inside: u64) -> Coverage {
+    let goleft_sex = x.parse::<f64>().map_or(-9, |v| (0.5 + v) as i64);
+    let cols = [
+        "family_id",
+        "sample_id",
+        "paternal_id",
+        "maternal_id",
+        "sex",
+        "phenotype",
+        "CNchrX",
+        "CNchrY",
+        "bins.out",
+        "bins.lo",
+        "bins.hi",
+        "bins.in",
+        "slope",
+        "p.out",
+        "PC1",
+    ];
+    let vals = [
+        "unknown".to_owned(),
+        "S".into(),
+        "-9".into(),
+        "-9".into(),
+        goleft_sex.to_string(),
+        "-9".into(),
+        x.into(),
+        y.into(),
+        out.to_string(),
+        lo.to_string(),
+        (out - lo).to_string(),
+        inside.to_string(),
+        "0.950".into(),
+        format!("{:.2}", out as f64 / inside.max(1) as f64),
+        "0.00".into(),
+    ];
+    ped_file(name, &cols, &vals)
+}
+
+fn ped(name: &str, x: &str, y: &str, bins_out: u64, bins_in: u64) -> Coverage {
+    ped_bins(name, x, y, bins_out, bins_out / 2, bins_in)
+}
+
+/// A whole genome on GRCh38 (invented numbers of the usual size): goleft counts about 175,400 autosome bins of
+/// 16 kb, about 4.5% of them below 0.15 of the median (the assembly's gaps
+/// and the acrocentric arms), and about one in ten off the median.
 fn wgs(name: &str, x: &str, y: &str) -> Coverage {
-    ped(name, x, y, 9_000, 160_000)
+    ped_bins(name, x, y, 17_000, 7_800, 158_400)
 }
 
 #[test]
@@ -455,7 +495,7 @@ fn a_bam_without_a_sex_takes_its_copy_numbers() {
     assert_eq!(get(&rows, "sex_from"), "inferred");
     assert_eq!(get(&rows, "sex_evidence"), "bam_index");
     assert_eq!(get(&rows, "cn_x"), "1.01");
-    assert_eq!(get(&rows, "bins_in"), "160000");
+    assert_eq!(get(&rows, "bins_in"), "158400");
     assert!(
         get(&rows, "sex_note").starts_with(
             "male, inferred from the genome because none was given (goleft indexcov, from the BAM index: CNchrX 1.01, CNchrY 0.98)"
@@ -520,16 +560,19 @@ fn copy_numbers_between_the_sexes_are_unknown() {
 }
 
 #[test]
-fn a_slice_or_capture_is_unknown_whatever_its_copy_numbers() {
-    // A slice of a male genome: chrX and chrY near 2 against a median of
-    // almost no autosome bins. goleft's own column says 2 (female).
-    let c = ped("slice", "2.02", "0.05", 150_000, 900);
+fn coverage_not_even_across_the_genome_is_unknown_whatever_its_copy_numbers() {
+    // Reads on the whole genome, but most bins far from the median (a
+    // capture with many off-target reads). goleft's own column says 2.
+    let c = ped_bins("uneven", "2.02", "0.05", 150_000, 20_000, 25_000);
     let (sex, why) = coverage_call(&c);
     assert_eq!(sex, None, "{why}");
     assert!(why.contains("not even across the genome"), "{why}");
     // Male-looking numbers do not get through either.
     assert_eq!(
-        coverage_call(&ped("slice-m", "1.00", "1.00", 150_000, 900)).0,
+        coverage_call(&ped_bins(
+            "uneven-m", "1.00", "1.00", 150_000, 20_000, 25_000
+        ))
+        .0,
         None
     );
     // Just over the line: more bins off the median than on it.
@@ -541,6 +584,97 @@ fn a_slice_or_capture_is_unknown_whatever_its_copy_numbers() {
         coverage_call(&ped("edge-in", "1.00", "1.00", 80_000, 80_000)).0,
         Some(Sex::Male)
     );
+}
+
+#[test]
+fn a_missing_copy_number_column_is_unknown_not_an_error() {
+    // goleft writes no CNchrY column when chrY has no bins: a reference
+    // with chrY masked, or a BAM with no reads there.
+    let cols = [
+        "family_id",
+        "sample_id",
+        "paternal_id",
+        "maternal_id",
+        "sex",
+        "phenotype",
+        "CNchrX",
+        "bins.out",
+        "bins.lo",
+        "bins.hi",
+        "bins.in",
+        "slope",
+        "p.out",
+    ];
+    let vals: Vec<String> = [
+        "unknown", "S", "-9", "-9", "2", "-9", "1.98", "17000", "7800", "9200", "158400", "0.950",
+        "0.11",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    let c = ped_file("no-y-col", &cols, &vals);
+    assert_eq!(c.cn_y, "NA");
+    let (sex, why) = coverage_call(&c);
+    assert_eq!(sex, None, "{why}");
+    assert!(why.contains("CNchrY NA"), "{why}");
+    let rows = coverage_table(None, Some(&c), "");
+    assert_eq!(get(&rows, "sex_from"), "unknown", "{rows:?}");
+}
+
+#[test]
+fn a_slice_from_the_start_of_a_chromosome_is_unknown() {
+    // chr1:1-5,000,000 plus chrX and chrY: goleft counts bins only up to
+    // the last read of each chromosome, so 305 bins, nearly all near the
+    // median, and no other autosome at all.
+    let c = ped_bins("start-slice", "1.00", "1.00", 20, 2, 285);
+    let (sex, why) = coverage_call(&c);
+    assert_eq!(sex, None, "{why}");
+    assert!(why.contains("whole genome"), "{why}");
+}
+
+#[test]
+fn a_single_autosome_slice_is_unknown() {
+    // All of chr20 (64 Mb, 3,930 bins) plus chrX and chrY.
+    let c = ped_bins("chr20-slice", "2.00", "0.00", 300, 120, 3_630);
+    assert_eq!(coverage_call(&c).0, None);
+}
+
+#[test]
+fn a_low_coverage_or_noisy_whole_genome_is_still_read() {
+    // Three times the off-median bins of a 30x genome: still a genome.
+    let c = ped_bins("low-cov", "1.02", "0.97", 51_000, 7_900, 124_400);
+    assert_eq!(coverage_call(&c).0, Some(Sex::Male));
+}
+
+#[test]
+fn an_exome_run_as_a_genome_is_unknown() {
+    // Reads only in and around the exons: most 16 kb bins hold almost none.
+    let c = ped_bins("exome", "1.00", "1.00", 150_000, 110_000, 25_400);
+    assert_eq!(coverage_call(&c).0, None);
+}
+
+#[test]
+fn the_tolerance_includes_its_edges_and_not_goleft_sentinels() {
+    for (x, y, want) in [
+        ("0.70", "1.00", Some(Sex::Male)),
+        ("1.30", "1.30", Some(Sex::Male)),
+        ("1.00", "0.70", Some(Sex::Male)),
+        ("1.70", "0.30", Some(Sex::Female)),
+        ("2.30", "0.00", Some(Sex::Female)),
+        // goleft writes -0.10 for a chromosome whose bins are all zero.
+        ("2.00", "-0.10", Some(Sex::Female)),
+        // and -9 for a copy number it has not got: no Y is not read from it.
+        ("2.00", "-9", None),
+        ("-9", "1.00", None),
+        ("0.69", "1.00", None),
+        ("2.31", "0.00", None),
+    ] {
+        let name = format!("tol-{x}-{y}");
+        assert_eq!(
+            coverage_call(&wgs(&name, x, y)).0,
+            want,
+            "CNchrX {x}, CNchrY {y}"
+        );
+    }
 }
 
 #[test]
