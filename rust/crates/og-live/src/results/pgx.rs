@@ -192,19 +192,55 @@ fn withheld_reason(locus: &Value) -> &'static str {
 /// typing is never read as a negative.
 fn hla_findings(summary: &Summary, found: &mut Vec<Finding>) {
     let d = data(summary, "hla");
-    // Genes CPIC already has a Medicine finding for.
-    let covered: Vec<&str> = rows(val(data(summary, "cpic"), "genes"))
+    // CPIC's non-normal or ambiguous HLA rows: a T1K allele is CPIC's to
+    // report only when the row names that allele positive (an ambiguous row:
+    // names it at all). Another allele of the gene, for another drug, is not.
+    let cpic_rows: Vec<&Value> = rows(val(data(summary, "cpic"), "genes"))
         .iter()
         .filter(|g| matches!(string(g, "status"), "non-normal" | "ambiguous"))
-        .map(|g| string(g, "gene"))
         .collect();
+    let covered = |allele: &str| {
+        let gene = hla_gene(allele);
+        let star = allele.find('*').map_or(allele, |i| &allele[i..]);
+        cpic_rows.iter().any(|g| {
+            string(g, "gene") == gene && {
+                let phenotype = string(g, "phenotype");
+                let named = |text: &str| {
+                    text.split(|c: char| c.is_whitespace() || ";/,()".contains(c))
+                        .any(|t| t == star)
+                };
+                phenotype
+                    .split(';')
+                    .any(|part| named(part) && part.contains("positive"))
+                    || (string(g, "status") == "ambiguous"
+                        && (named(phenotype) || named(string(g, "diplotype"))))
+            }
+        })
+    };
+    // Step 08's OptiType check of a class I gene that disagrees with T1K.
+    let optitype_disagrees = |gene: &str| {
+        rows(val(val(d, "optitype"), "genes"))
+            .iter()
+            .find(|r| string(r, "gene") == gene && string(r, "agree") == "no")
+    };
     let withheld = hla_withheld(d);
     for locus in &withheld {
         add_row(found, "hla", Level::Review, || {
             let gene = string(locus, "gene");
             let alleles: Vec<String> = hla_drug_alleles(d)
                 .filter(|a| hla_gene(string(a, "allele")) == gene)
-                .map(|a| format!("{} ({})", string(a, "allele"), string(a, "association")))
+                .map(|a| {
+                    let state = string(a, "state");
+                    if matches!(state, "present" | "uncertain") {
+                        format!(
+                            "{} ({}; T1K: {state})",
+                            string(a, "allele"),
+                            string(a, "association")
+                        )
+                    } else {
+                        format!("{} ({})", string(a, "allele"), string(a, "association"))
+                    }
+                })
                 .collect();
             let bears = if alleles.is_empty() {
                 String::new()
@@ -234,8 +270,23 @@ fn hla_findings(summary: &Summary, found: &mut Vec<Finding>) {
         let gene = hla_gene(allele);
         let state = string(a, "state");
         let association = string(a, "association");
-        let finding = match state {
-            "present" if !covered.contains(&gene.as_str()) => Finding::new(
+        let is_withheld = withheld.iter().any(|l| string(l, "gene") == gene);
+        let finding = match (state, optitype_disagrees(&gene)) {
+            // Step 36 kept the gene from PharmCAT: the withheld finding
+            // names this allele.
+            ("present", _) if is_withheld => continue,
+            ("present", Some(ot)) => Finding::new(
+                Level::Review,
+                "hla",
+                &["pgx", "hla", allele],
+                format!("HLA-{allele}: T1K and OptiType disagree"),
+                format!(
+                    "HLA typing (T1K) found {allele}, linked to {association}, but OptiType typed {gene} differently (T1K {}, OptiType {}), so the call is unresolved and was not passed to PharmCAT. Before one of these drugs, ask for a clinical HLA test, and tell whoever prescribes.",
+                    string(ot, "t1k"),
+                    string(ot, "optitype")
+                ),
+            ),
+            ("present", None) if !covered(allele) => Finding::new(
                 Level::Medicine,
                 "hla",
                 &["pgx", "hla", allele],
@@ -244,7 +295,7 @@ fn hla_findings(summary: &Summary, found: &mut Vec<Finding>) {
                     "HLA typing (T1K) found {allele}, linked to {association}. The CPIC report has no result for {gene} that covers it. This is research typing: before one of these drugs, ask for a clinical HLA test, and tell whoever prescribes."
                 ),
             ),
-            "uncertain" if !withheld.iter().any(|l| string(l, "gene") == gene) => Finding::new(
+            ("uncertain", _) if !is_withheld => Finding::new(
                 Level::Review,
                 "hla",
                 &["pgx", "hla", allele],
@@ -304,6 +355,16 @@ mod tests {
     /// A summary with HLA-B typed as `b` (state of each drug allele in
     /// `states`, withheld when `withheld`) and CPIC's HLA-B row `cpic`.
     fn hla_summary(states: &[(&str, &str)], withheld: bool, cpic: &str) -> Summary {
+        hla_summary_with(states, withheld, cpic, "null")
+    }
+
+    /// [`hla_summary`] with step 08's OptiType block `optitype` (JSON).
+    fn hla_summary_with(
+        states: &[(&str, &str)],
+        withheld: bool,
+        cpic: &str,
+        optitype: &str,
+    ) -> Summary {
         let alleles: Vec<String> = states
             .iter()
             .map(|(a, st)| {
@@ -319,6 +380,7 @@ mod tests {
             r#"{{"sections":{{"hla":{{"state":"ok","data":{{"loci":[
             {{"gene":"HLA-A","alleles":["A*01:01","A*02:01"],"quality":["10","10"],"low_confidence":false,"withheld_from_pharmcat":false,"candidates":[1,1]}},
             {{"gene":"HLA-B","alleles":["B*57:01,B*57:03","B*27:05"],"quality":["10","10"],"low_confidence":false,"withheld_from_pharmcat":{withheld},"candidates":[2,1]}}],
+            "optitype":{optitype},
             "derived":{{"coeliac":{{"status":"not_determined","reason":"HLA-DQA1 not typed"}},"alleles":[{}]}}}}}},
             "cpic":{{"state":"ok","data":{{"warnings":[],"genes":[{cpic}]}}}}}}}}"#,
             alleles.join(",")
@@ -355,6 +417,78 @@ mod tests {
     }
 
     #[test]
+    fn a_cpic_result_for_another_allele_of_the_gene_does_not_hide_one() {
+        // CPIC's HLA-B row names B*15:02 (carbamazepine) only: T1K's
+        // B*57:01 (abacavir) is a different drug's allele.
+        let cpic = r#"{"gene":"HLA-B","diplotype":"*15:02/*27:05","phenotype":"*15:02 positive","status":"non-normal"}"#;
+        let sm = hla_summary(
+            &[("B*57:01", "present"), ("B*15:02", "present")],
+            false,
+            cpic,
+        );
+        assert_eq!(
+            hla_rows(&sm),
+            [(Level::Medicine, "HLA-B*57:01: a drug reaction".to_owned())],
+            "B*15:02 is CPIC's; B*57:01 is not"
+        );
+        // A CPIC row that calls the allele negative does not cover it.
+        let cpic = r#"{"gene":"HLA-B","diplotype":"*15:02/*27:05","phenotype":"*15:02 positive; *57:01 negative","status":"non-normal"}"#;
+        let sm = hla_summary(&[("B*57:01", "present")], false, cpic);
+        assert_eq!(
+            hla_rows(&sm),
+            [(Level::Medicine, "HLA-B*57:01: a drug reaction".to_owned())]
+        );
+    }
+
+    #[test]
+    fn optitype_disagreeing_with_t1k_leaves_the_allele_unresolved() {
+        let optitype = r#"{"genes":[{"gene":"HLA-B","t1k":"B*57:01/B*27:05","optitype":"B*57:03/B*27:05","agree":"no","note":"the callers disagree at two fields; step 36 does not pass it to PharmCAT"}],"reason":""}"#;
+        let sm = hla_summary_with(&[("B*57:01", "present")], false, "", optitype);
+        assert_eq!(
+            hla_rows(&sm),
+            [(
+                Level::Review,
+                "HLA-B*57:01: T1K and OptiType disagree".to_owned()
+            )]
+        );
+        let mut found = Vec::new();
+        findings(&sm, &mut found);
+        let f = found.iter().find(|f| f.card == "hla").expect("finding");
+        assert!(
+            f.text.contains("B*57:03/B*27:05") && f.text.contains("B*57:01/B*27:05"),
+            "both calls are shown: {}",
+            f.text
+        );
+        assert!(f.text.contains("ask for a clinical HLA test"), "{}", f.text);
+        // Agreement keeps the Medicine finding.
+        let agree = r#"{"genes":[{"gene":"HLA-B","t1k":"B*57:01/B*27:05","optitype":"B*57:01/B*27:05","agree":"yes","note":"-"}],"reason":""}"#;
+        let sm = hla_summary_with(&[("B*57:01", "present")], false, "", agree);
+        assert_eq!(
+            hla_rows(&sm),
+            [(Level::Medicine, "HLA-B*57:01: a drug reaction".to_owned())]
+        );
+    }
+
+    #[test]
+    fn a_drug_allele_of_a_withheld_gene_is_not_a_medicine_finding() {
+        // Step 36 kept HLA-B from PharmCAT: T1K's call of it is not one
+        // to act on, so its allele is named in the review finding.
+        let sm = hla_summary(&[("B*57:01", "present")], true, "");
+        assert_eq!(
+            hla_rows(&sm),
+            [(Level::Review, "HLA-B: not passed to PharmCAT".to_owned())]
+        );
+        let mut found = Vec::new();
+        findings(&sm, &mut found);
+        let f = found.iter().find(|f| f.card == "hla").expect("finding");
+        assert!(
+            f.text.contains("B*57:01 (a drug reaction; T1K: present)"),
+            "{}",
+            f.text
+        );
+    }
+
+    #[test]
     fn an_unresolved_drug_allele_is_a_review_finding() {
         let sm = hla_summary(&[("B*15:02", "uncertain")], false, "");
         assert!(card("hla", &sm).expect("HLA card").attention);
@@ -382,7 +516,11 @@ mod tests {
             "{}",
             f.text
         );
-        assert!(f.text.contains("B*57:01 (a drug reaction)"), "{}", f.text);
+        assert!(
+            f.text.contains("B*57:01 (a drug reaction; T1K: uncertain)"),
+            "{}",
+            f.text
+        );
         assert!(f.text.contains("ask for a clinical HLA test"), "{}", f.text);
     }
 
