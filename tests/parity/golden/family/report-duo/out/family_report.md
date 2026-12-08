@@ -18,7 +18,7 @@ Sites of the joint VCF where kid has a genotype and a sequenced parent does too:
 
 - the allele from the father is known at 2 (66.7%)
 - the allele from the mother is known at 2 (66.7%)
-- both parents heterozygous like the child, so no origin from the genotypes: 1 (33.3%)
+- parental origin not determined by the available genotypes (both parents heterozygous like the child, or one parent heterozygous and the other not sequenced or not called): 1 (33.3%)
 - inconsistent with the declared parents (a genotype error, a deletion, or a new mutation): 0 (0.0%)
 
 The father is not sequenced. At 2 of these sites (66.7%) the genotypes give the allele the father passed on to kid: that is the half of the father's genome kid carries. The other half was not passed on and is not seen here.
