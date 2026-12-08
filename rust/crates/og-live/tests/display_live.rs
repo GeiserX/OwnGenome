@@ -163,3 +163,21 @@ fn no_moved_sv_means_no_moved_count_and_no_moved_list() {
         assert!(!lines.iter().any(|l| l == MOVED_HEAD), "{lines:?}");
     }
 }
+
+/// Manta and Delly totals count VCF records: Manta writes each breakend
+/// pair as two mate records, so the card does not call them SVs.
+#[test]
+fn the_caller_totals_are_labelled_as_vcf_records() {
+    let (facts, _) = card(&summary(1, MOVED));
+    let labels: Vec<&str> = facts.iter().map(|(k, _)| k.as_str()).collect();
+    for want in [
+        "Manta VCF records (total / PASS)",
+        "Delly VCF records (total / PASS)",
+    ] {
+        assert!(labels.contains(&want), "{want}: {labels:?}");
+    }
+    assert!(
+        !labels.iter().any(|l| l.contains("SVs (total")),
+        "{labels:?}"
+    );
+}

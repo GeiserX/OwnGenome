@@ -9,7 +9,7 @@
 //! The section data is what `og summary collect` writes for the tool tables
 //! of each step (og-summary's `tests/optin_summary.rs`).
 
-use og_render::model::{Line, Summary};
+use og_render::model::{Inline, Line, Summary};
 use og_render::notes::{CHIP_NOTE, MCA_NOTE, VIRAL_NOTE};
 use og_render::sections::{cdna_scan, chip, exomiser, mei, mocha, sv_callers, viral};
 use og_render::{html, text};
@@ -476,7 +476,7 @@ fn the_sv_caller_blocks() {
     let s = parse(&json);
     let w = sv_callers::text_blocks(&s).unwrap();
     assert!(
-        w.contains(&"  Total SVs: 100  PASS: 80".to_owned()),
+        w.contains(&"  Total VCF records: 100  PASS: 80".to_owned()),
         "{w:?}"
     );
     assert!(
@@ -488,6 +488,14 @@ fn the_sv_caller_blocks() {
     );
     let c = sv_callers::card(&s).unwrap();
     assert_eq!(c.title, "Structural Variants");
+    assert!(
+        c.body.contains(&Line::Stat(
+            "Manta VCF records (total / PASS)".to_owned(),
+            Inline::Text("100 / 80".to_owned())
+        )),
+        "a breakend pair is two records, not two SVs: {:?}",
+        c.body
+    );
     assert_eq!(
         c.caveats.len(),
         2,

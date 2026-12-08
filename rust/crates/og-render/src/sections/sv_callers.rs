@@ -64,7 +64,7 @@ pub fn text_blocks(s: &Summary) -> Result<Vec<String>, Malformed> {
             if head.ran {
                 let d = s.section(key);
                 w.push(format!(
-                    "  Total SVs: {}  PASS: {}",
+                    "  Total VCF records: {}  PASS: {}",
                     n(&d, "total")?,
                     n(&d, "pass")?
                 ));
@@ -132,11 +132,11 @@ pub fn card(s: &Summary) -> Result<Card, Malformed> {
     }
     c.body = vec![
         stat(
-            "Manta SVs (total / PASS)",
+            "Manta VCF records (total / PASS)",
             format!("{} / {}", or_na(&m, "total")?, or_na(&m, "pass")?),
         ),
         stat(
-            "Delly SVs (total / PASS)",
+            "Delly VCF records (total / PASS)",
             format!("{} / {}", or_na(&dl, "total")?, or_na(&dl, "pass")?),
         ),
         stat("CNVpytor CNVs", or_na(&cn, "total")?),

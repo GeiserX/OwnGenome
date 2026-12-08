@@ -132,7 +132,7 @@
 
 ## Structural Variants (Manta)
 ---
-  Total SVs: 0  PASS: 0
+  Total VCF records: 0  PASS: 0
   Short reads find large deletions and duplications better than insertions and inversions, and the callers disagree on many events. The totals count every call, most of them common in the population; only the AnnotSV class 4 and 5 rows are graded for disease.
 
 ## Copy Number Variants (CNVpytor)

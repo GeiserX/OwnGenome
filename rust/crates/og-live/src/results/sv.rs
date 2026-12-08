@@ -103,11 +103,11 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let sv = summary.section("sv_consensus").data;
             let a = summary.section("annotsv").data;
             out.fact(
-                "Manta SVs (total / PASS)",
+                "Manta VCF records (total / PASS)",
                 format!("{} / {}", default(m, "total", "."), default(m, "pass", ".")),
             );
             out.fact(
-                "Delly SVs (total / PASS)",
+                "Delly VCF records (total / PASS)",
                 format!(
                     "{} / {}",
                     default(dl, "total", "."),
