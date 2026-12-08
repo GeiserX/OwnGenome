@@ -1,0 +1,1 @@
+- The repeat screen now gives an FGF14 allele of 200 to 249 GAA repeats a note of its own: it is marked uncertain, because such tracts are reported in some people with late-onset ataxia (SCA27B) but the evidence is still emerging, and the note asks for a clinical assay of size and GAA purity. Before, it got no clinical note at all.
