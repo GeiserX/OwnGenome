@@ -415,7 +415,7 @@ else
   # Build the TSV header. Jaccard counts a site as shared when both callers
   # have the same allele there, whatever the genotype; GT_Concordant counts the
   # shared sites where the two genotypes are also the same.
-  printf "CallerA\tCallerB\tShared\tA_Unique\tB_Unique\tJaccard\tGT_Concordant\tGT_Concordance\n" > "$TSV"
+  printf "CallerA\tCallerB\tShared\tA_Unique\tB_Unique\tJaccard\tGT_Concordant\tGT_Concordance\tScope\n" > "$TSV"
 
   {
     echo "================================================================================"
@@ -427,12 +427,16 @@ else
   } > "$SUMMARY"
 
   ISEC_REGIONS_FLAG=""
+  REGIONS_SCOPE=""
   if [ -n "$REGIONS_BED" ]; then
     REGIONS_BED_CONTAINER="${REGIONS_BED/#$GENOME_DIR//genome}"
     ISEC_REGIONS_FLAG="-R ${REGIONS_BED_CONTAINER}"
+    REGIONS_SCOPE="regions BED ${REGIONS_BED}"
     echo "Restricted to regions BED: ${REGIONS_BED}"
   elif [ -n "${INTERVALS:-}" ]; then
-    ISEC_REGIONS_FLAG="-r ${INTERVALS}"
+    # INTERVALS is space-separated ("chr20 chr22"); bcftools -r wants commas.
+    ISEC_REGIONS_FLAG="-r ${INTERVALS// /,}"
+    REGIONS_SCOPE="INTERVALS ${INTERVALS}"
     echo "Restricted to region: ${INTERVALS}"
   fi
 
@@ -484,6 +488,22 @@ else
     NORM_VCFS+=("$NORM")
   done
 
+  # The contigs that hold records in each normalised copy, from its index
+  # (bcftools index -s: contig, length, records), sorted and comma-separated.
+  # A caller run with INTERVALS holds records on those contigs only. Without
+  # --regions or INTERVALS here, a pair whose contig sets differ is compared
+  # on the contigs both hold: whole files would count every record outside
+  # the narrower call's scope as a disagreement.
+  declare -a NORM_CONTIGS=()
+  for i in $(seq 0 $((NUM_CALLERS - 1))); do
+    NORM_CONTIGS+=("$(run_in --cpus 1 --memory 1g "${BCFTOOLS_IMAGE}" \
+      bcftools index -s "${NORM_VCFS[$i]}" \
+      | awk -F'\t' 'NF >= 3 && $NF > 0 { print $1 }' | LC_ALL=C sort -u | paste -sd, -)")
+  done
+  if [ -n "$ISEC_REGIONS_FLAG" ]; then
+    echo "Scope of every pair: ${REGIONS_SCOPE}" >> "$SUMMARY"
+  fi
+
   for i in $(seq 0 $((NUM_CALLERS - 1))); do
     # Not `seq i+1 N-1`: BSD seq (macOS) counts down when i+1 > N-1.
     for ((j = i + 1; j < NUM_CALLERS; j++)); do
@@ -501,13 +521,38 @@ else
       NORM_A="${NORM_VCFS[$i]}"
       NORM_B="${NORM_VCFS[$j]}"
 
+      # The scope of this pair: the given regions, the whole files when both
+      # hold records on the same contigs, else the contigs both hold.
+      PAIR_REGIONS_FLAG=$ISEC_REGIONS_FLAG
+      if [ -n "$ISEC_REGIONS_FLAG" ]; then
+        SCOPE=$REGIONS_SCOPE
+      elif [ "${NORM_CONTIGS[$i]}" = "${NORM_CONTIGS[$j]}" ]; then
+        SCOPE="whole files"
+      else
+        COMMON=$(LC_ALL=C comm -12 <(tr , '\n' <<<"${NORM_CONTIGS[$i]}") <(tr , '\n' <<<"${NORM_CONTIGS[$j]}") | paste -sd, -)
+        echo "WARNING: ${CALLER_A} has records on ${NORM_CONTIGS[$i]:-no contig}" >&2
+        echo "WARNING: ${CALLER_B} has records on ${NORM_CONTIGS[$j]:-no contig}" >&2
+        if [ -z "$COMMON" ]; then
+          echo "WARNING: ${CALLER_A} and ${CALLER_B} share no contig; not compared" >&2
+          echo "Scope of ${CALLER_A} vs ${CALLER_B}: no contig in common, not compared" >> "$SUMMARY"
+          printf "%s\t%s\tN/A\tN/A\tN/A\tN/A\tN/A\tN/A\t%s\n" "$CALLER_A" "$CALLER_B" "no common contig" >> "$TSV"
+          continue
+        fi
+        echo "WARNING: comparing ${CALLER_A} and ${CALLER_B} on the contigs both hold: ${COMMON}. Run with the same --regions or INTERVALS as the callers to set the scope yourself." >&2
+        PAIR_REGIONS_FLAG="-r ${COMMON}"
+        SCOPE="common contigs ${COMMON}"
+      fi
+      if [ -z "$ISEC_REGIONS_FLAG" ]; then
+        echo "Scope of ${CALLER_A} vs ${CALLER_B}: ${SCOPE}" >> "$SUMMARY"
+      fi
+
       # shellcheck disable=SC2086
       run_in \
         --cpus 2 --memory 4g \
         "${BCFTOOLS_IMAGE}" \
         bcftools isec -p "${ISEC_DIR}" \
           -f .,PASS \
-          ${ISEC_REGIONS_FLAG} \
+          ${PAIR_REGIONS_FLAG} \
           "${NORM_A}" "${NORM_B}"
 
       # Count variants in each output file
@@ -541,8 +586,8 @@ else
       echo "  Jaccard index:      ${JACCARD}"
       echo "  Same genotype:      ${GT_AGREE} of ${SHARED} shared (${GT_CONC})"
 
-      printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
-        "$CALLER_A" "$CALLER_B" "$SHARED" "$A_UNIQUE" "$B_UNIQUE" "$JACCARD" "$GT_AGREE" "$GT_CONC" >> "$TSV"
+      printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
+        "$CALLER_A" "$CALLER_B" "$SHARED" "$A_UNIQUE" "$B_UNIQUE" "$JACCARD" "$GT_AGREE" "$GT_CONC" "$SCOPE" >> "$TSV"
     done
   done
 
@@ -554,7 +599,7 @@ else
     echo ""
     printf "%-14s %-14s %12s %12s %12s %10s %10s\n" "Caller A" "Caller B" "Shared" "A Unique" "B Unique" "Jaccard" "GT Concord"
     printf "%-14s %-14s %12s %12s %12s %10s %10s\n" "--------------" "--------------" "------------" "------------" "------------" "----------" "----------"
-    while IFS=$'\t' read -r ca cb shared au bu jaccard _gtagree gtconc; do
+    while IFS=$'\t' read -r ca cb shared au bu jaccard _gtagree gtconc _scope; do
       printf "%-14s %-14s %12s %12s %12s %10s %10s\n" "$ca" "$cb" "$shared" "$au" "$bu" "$jaccard" "$gtconc"
     done < <(tail -n +2 "$TSV")
     echo ""
@@ -562,7 +607,9 @@ else
     echo "shared when both callers have the same allele at the same position, whatever"
     echo "the genotype. GT Concord = shared sites with the same genotype / shared sites"
     echo "(phase and allele order ignored, 1/1 = 1). Both are computed on PASS and"
-    echo "unfiltered (.) variants after normalization (bcftools norm -m-both)."
+    echo "unfiltered (.) variants after normalization (bcftools norm -m-both),"
+    echo "within each pair's scope (the Scope column and the lines above): the given"
+    echo "--regions or INTERVALS, else the contigs both VCFs hold records on."
     echo "They measure agreement between callers, not accuracy: use --truth or --giab"
     echo "for precision and recall."
   } | tee -a "$SUMMARY"
