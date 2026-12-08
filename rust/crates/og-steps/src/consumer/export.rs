@@ -425,6 +425,14 @@ fn is_reference_placeholder(alt: &[u8]) -> bool {
     SYMBOLIC.iter().any(|s| alt.eq_ignore_ascii_case(s))
 }
 
+/// Whether an ALT column holds a symbolic allele (`<DEL>`, `<DUP>`, `<CNV>`
+/// and the like) other than a reference placeholder. Such a record covers
+/// the bases up to its INFO/END, whatever the length of its REF.
+fn has_symbolic_allele(alts: &[u8]) -> bool {
+    alts.split(|&c| c == b',')
+        .any(|a| a.first() == Some(&b'<') && !is_reference_placeholder(a))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PhaseSet {
     Implicit,
@@ -907,8 +915,8 @@ fn validate_contig_length(header: &[u8]) -> Result<Option<u8>, String> {
 /// A site's call comes from the records that start last at or before it: a
 /// record starting at the site (a variant before a block), else a reference
 /// block that covers it. A site inside the span of a variant whose genotype
-/// carries a longer allele (a deletion, an MNV) is `--` whatever blocks
-/// cover it: DeepVariant starts its next block one base after the variant,
+/// carries a longer allele (a deletion, an MNV) or a symbolic allele up to
+/// its INFO/END (a `<DEL>`) is `--` whatever blocks cover it: DeepVariant starts its next block one base after the variant,
 /// inside the deleted bases. Only lines near a site are parsed. The
 /// genotype is read from the sample column [`sample_column`] picks.
 fn genotype_all(
@@ -1029,7 +1037,15 @@ fn genotype_all(
         w.push_pending(l);
         let t3 = find(l, b'\t', t2 + 1);
         let t4 = find(l, b'\t', t3 + 1);
-        if t4 - t3 > 2 {
+        // A REF longer than one base, or a symbolic ALT such as <DEL>: its
+        // REF is one padding base and INFO/END gives the span it covers.
+        let t5 = find(l, b'\t', t4 + 1);
+        let alt = if t4 < 0 {
+            &[][..]
+        } else {
+            slice(l, t4 + 1, if t5 < 0 { full - 1 } else { t5 })
+        };
+        if t4 - t3 > 2 || has_symbolic_allele(alt) {
             let r = parse_record(l, col).map_err(bad)?;
             if let Some(r) = r
                 && !r.is_block()
@@ -1790,6 +1806,31 @@ mod tests {
         }
         let row = "no_call: weak reference call (GQ below 20, or filtered)\t4";
         assert!(tsv.lines().any(|l| l == row), "{row} in {tsv}");
+    }
+
+    #[test]
+    fn a_called_symbolic_deletion_masks_the_block_that_starts_inside_it() {
+        // A <DEL> has a one-base padding REF and its span in INFO/END. A
+        // reference block that starts inside the span gives no reference
+        // call there; past END the block reads again.
+        let body = [
+            "chr20\t140\t.\tA\t<DEL>\t50\tPASS\tSVTYPE=DEL;END=200\tGT:GQ\t0/1:40",
+            "chr20\t141\t.\tC\t<*>\t0\t.\tEND=260\tGT:GQ\t0/0:30",
+        ];
+        let text = format!("{HEAD}\tS\n{}\n", body.join("\n"));
+        let (calls, _) = run_text("symbolic-del", &text, "S").expect("export");
+        for id in ["rs102", "rs103", "rs104", "rs105", "rs106"] {
+            assert_eq!(call(&calls, id), "--", "{id} inside the <DEL>");
+        }
+        for (id, g) in [("rs107", "GG"), ("rs109", "GG"), ("rs111", "CC")] {
+            assert_eq!(call(&calls, id), g, "{id} past the <DEL>");
+        }
+        // A reference placeholder alone is a block, not a span.
+        let block = text
+            .replace("<DEL>", "<NON_REF>")
+            .replace("0/1:40", "0/0:40");
+        let (calls, _) = run_text("symbolic-block", &block, "S").expect("export");
+        assert_eq!(call(&calls, "rs102"), "CC");
     }
 
     #[test]

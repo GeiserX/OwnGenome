@@ -1,0 +1,1 @@
+- Step 40 (consumer export) now writes `--` for chip sites inside a called symbolic deletion (`<DEL>` with a one-base REF and `INFO/END`), as it already did for sequence-coded deletions. Before, a reference block that started inside such a deletion could make a site inside it read as homozygous reference.

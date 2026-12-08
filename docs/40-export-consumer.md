@@ -63,7 +63,7 @@ With `run-all.sh`: `TOOLS=...,consumer_export` (it is opt-in, so a default run l
 | conflicting records at one position, or a call with a missing copy (`1/.`) | `--` |
 | a variant record that did not pass its filter, with a non-reference allele | `--` |
 | a no-call (`./.`), no record, or a record that starts before the site and is not a block | `--` |
-| inside the bases of a called deletion or a longer allele | `--` |
+| inside the bases of a called deletion or a longer allele, including a symbolic allele such as `<DEL>` up to its `END` | `--` |
 
 The quality floor holds for reference answers only, the same floor step 42 (traits) uses: `GQ` 20 reads, `GQ` 19 does not, and a call without `GQ` is read as it is. A reference block with `GQ` 3 has almost no reads behind it, so its `0/0` is not a genotype a chip would report. DeepVariant writes `RefCall` on a candidate it called reference, so that filter keeps its `0/0`. A variant call keeps its bases at any `GQ`. The summary counts the weak calls as `no_call: weak reference call (GQ below 20, or filtered)`.
 
