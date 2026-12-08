@@ -218,10 +218,9 @@ fn read_structural_evidence(
     vcf(
         "Manta/Duphold",
         &[
+            // Not candidateSV.vcf.gz: Manta's unscored candidates, not calls.
             "manta/results/variants/diploidSV.raw.vcf.gz".into(),
-            "manta/results/variants/candidateSV.vcf.gz".into(),
             "manta2/results/variants/diploidSV.raw.vcf.gz".into(),
-            "manta2/results/variants/candidateSV.vcf.gz".into(),
             format!("duphold/{sample}_sv_duphold.vcf"),
         ],
         false,
@@ -934,6 +933,50 @@ mod tests {
             row["low_confidence"].clone(),
             row.get("call_evidence").cloned(),
         )
+    }
+
+    #[test]
+    fn unscored_candidates_and_reference_genotypes_do_not_veto_a_witness() {
+        let dir = Dir::new("sv-veto-candidates");
+        let input = input(&dir);
+        let assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets");
+        let header =
+            "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+        let record = |gt: &str| {
+            format!(
+                "{header}chr1\t45331000\t.\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=45332000\tGT\t{gt}\n"
+            )
+        };
+        let overlaps = || {
+            let folder = Folder::open(&input).unwrap();
+            let mut context = Context::production(assets);
+            read_structural_evidence(
+                &folder,
+                "S",
+                &input.sample_dir,
+                assets,
+                "",
+                &mut context,
+                &DeletionInputs {
+                    annotsv: Ok(None),
+                    step35: Ok(None),
+                },
+            );
+            context.extra.len()
+        };
+        dir.put_gz(
+            "manta/results/variants/candidateSV.vcf.gz",
+            &format!("{header}chr1\t45331000\t.\tN\t<DEL>\t.\t.\tSVTYPE=DEL;END=45332000\n"),
+        );
+        for gt in ["0/0", "0|0", "0"] {
+            dir.put_gz("manta/results/variants/diploidSV.raw.vcf.gz", &record(gt));
+            assert_eq!(overlaps(), 0, "{gt}");
+        }
+        // A called, missing or partial genotype still vetoes.
+        for gt in ["0/1", "./.", "0/."] {
+            dir.put_gz("manta/results/variants/diploidSV.raw.vcf.gz", &record(gt));
+            assert_eq!(overlaps(), 1, "{gt}");
+        }
     }
 
     #[test]

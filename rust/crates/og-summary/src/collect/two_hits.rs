@@ -900,6 +900,16 @@ pub(super) fn read_sv_overlaps(
         }
         let info = text::info_map(info);
         let has_cn = info.contains_key("CN") || format_has_cn;
+        // A genotype that calls only reference alleles says the SV is not
+        // there. A missing or partial genotype, or a copy number, still counts.
+        let ref_only = format
+            .split(':')
+            .zip(sample.split(':'))
+            .find(|(key, _)| *key == "GT")
+            .is_some_and(|(_, gt)| gt.split(['/', '|']).all(|allele| allele == "0"));
+        if ref_only && !has_cn && !alts.contains("<CN") {
+            return Ok(());
+        }
         let has_span = info.contains_key("END") || info.contains_key("SVLEN");
         for (i, alt) in alts.split(',').enumerate() {
             let symbolic = alt.strip_prefix('<').and_then(|s| s.strip_suffix('>'));
