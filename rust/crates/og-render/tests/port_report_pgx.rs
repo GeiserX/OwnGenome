@@ -275,6 +275,31 @@ fn the_hla_allele_table_passes_its_schema_and_each_planted_problem_is_caught() {
     let _ = fs::remove_dir_all(work);
 }
 
+/// A carrier of B*15:11, an HLA-B75 allele CPIC lists with carbamazepine
+/// on limited evidence, gets a `drug-limited` row that the summary schema
+/// accepts.
+#[test]
+fn a_b75_carrier_summary_passes_the_schema() {
+    let work = scratch("b75");
+    let json = hla_summary(
+        &work,
+        "b1511",
+        &[("HLA-B", "B*15:11:01", 40, Some(("B*07:02:01", 40)))],
+    );
+    assert_eq!(state_of(&json, "B*15:11"), "present");
+    let v = loads(&json).expect("json");
+    let Value::Array(rows) = at(&v, &["sections", "hla", "data", "derived", "alleles"]) else {
+        panic!("no allele table");
+    };
+    let row = rows
+        .iter()
+        .find(|r| s(at(r, &["allele"])) == "B*15:11")
+        .expect("a B*15:11 row");
+    assert_eq!(s(at(row, &["kind"])), "drug-limited");
+    assert_eq!(schema_errors(&json), Vec::<String>::new());
+    let _ = fs::remove_dir_all(work);
+}
+
 #[test]
 fn the_coeliac_dq_types_and_the_dqb1_02_dose_follow_the_alleles() {
     let work = scratch("coeliac");

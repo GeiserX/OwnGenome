@@ -1370,6 +1370,7 @@
                 "type": "string",
                 "enum": [
                  "drug",
+                 "drug-limited",
                  "disease"
                 ]
                },
