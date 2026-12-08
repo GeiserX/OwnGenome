@@ -1,0 +1,1 @@
+- The CHIP results (step 49) no longer call the read-support limit a detection limit: the live card's fact is the "Typical read-support threshold (VAF)", and the report line for summaries without per-gene shares says a clone of that VAF shows at least 3 reads with the change 8 times in 10, and that the caller and its filters find fewer.
