@@ -1602,4 +1602,30 @@ mod tests {
             );
         }
     }
+
+    /// Step 31 writes a pair with an indel in a repeat as unknown with zero
+    /// read counts: the summary reads it as an unassessed pair and keeps the
+    /// read-backed trans pair of another gene.
+    #[test]
+    fn a_repeat_indel_pair_keeps_read_backed_trans_pairs_in_other_genes() {
+        let dir = crate::testutil::Dir::new("phase-repeat-indel");
+        let header = format!(
+            "{PROVENANCE_COLUMN}\tCHROM\tPOS_1\tREF_1\tALT_1\tPOS_2\tREF_2\tALT_2\tGENE\tCIS_READS\tTRANS_READS\tPHASE\n"
+        );
+        let trans = "S\tchr1\t45330500\tC\tT\t45331500\tG\tA\tMUTYH\t0\t12\ttrans\n";
+        let repeat = "S\tchr13\t20189400\tA\tAT\t20189500\tG\tA\tGJB2\t0\t0\tunknown\n";
+        let path = dir.put("phase.tsv", format!("{header}{trans}{repeat}"));
+        let mut ctx = Context::production(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets"));
+        ctx.load_phase(&path, "S", "phase.tsv").unwrap();
+        let key: VKey = ("1".into(), 45_330_500, "C".into(), "T".into());
+        assert!(
+            ctx.evidence.complete(&key, true),
+            "{:?}",
+            ctx.evidence.notes(&key, true)
+        );
+        assert_eq!(ctx.phase.len(), 2);
+        assert!(matches!(ctx.phase[0].link, PhaseLink::Trans));
+        assert!(matches!(ctx.phase[1].link, PhaseLink::Uninformative));
+    }
+
 }

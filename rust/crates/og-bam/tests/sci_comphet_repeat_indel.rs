@@ -96,6 +96,10 @@ fn verdict(deletion: Var, gap: std::ops::Range<usize>, tag: &str) -> (&'static s
     let mut reads = Reads::open(&path, true).unwrap();
     let snv: Var = ("chr1".into(), 26, "C".into(), "T".into());
     let rows = phase(vec![("GENE".into(), deletion, snv)], Some(&mut reads), None).unwrap();
+    if rows[0].note.contains("repeat") {
+        // Zero counts, not dots: the summary reads the row as unassessed.
+        assert_eq!(rows[0].counts, Some((0, 0)), "{}", rows[0].note);
+    }
     (rows[0].phase, rows[0].note.clone())
 }
 
@@ -143,6 +147,7 @@ fn a_cis_pair_with_a_right_shifted_repeat_insertion_is_not_called_trans() {
     .unwrap();
     assert_eq!(rows[0].phase, "unknown", "{}", rows[0].note);
     assert!(rows[0].note.contains("repeat"), "{}", rows[0].note);
+    assert_eq!(rows[0].counts, Some((0, 0)), "{}", rows[0].note);
 }
 
 #[test]

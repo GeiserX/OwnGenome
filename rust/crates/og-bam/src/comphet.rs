@@ -324,7 +324,8 @@ pub struct Row {
     pub v1: Var,
     pub v2: Var,
     pub phase: &'static str,
-    /// (cis, trans), `None` when the pair was not read.
+    /// (cis, trans), `None` when the pair was not read; `(0, 0)` for a
+    /// pair with an indel in a repeat, whose reads are not used.
     pub counts: Option<(u64, u64)>,
     pub note: String,
 }
@@ -376,7 +377,13 @@ pub fn phase(
                 } else if complex_allele(&v1.2, &v1.3) || complex_allele(&v2.2, &v2.3) {
                     unread("a complex allele: not phased from the reads".to_owned())
                 } else if r.in_repeat(&v1)? || r.in_repeat(&v2)? {
-                    unread("an indel in a repeat: not phased from the reads".to_owned())
+                    // No read is used: zero counts, which the summary reads
+                    // as an unassessed pair, not as a malformed row.
+                    (
+                        "unknown",
+                        Some((0, 0)),
+                        "an indel in a repeat: not phased from the reads".to_owned(),
+                    )
                 } else {
                     let a1 = r.at(&v1)?.clone();
                     let (cis, trans) = phase_counts(&a1, r.at(&v2)?);
