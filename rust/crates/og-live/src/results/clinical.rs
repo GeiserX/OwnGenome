@@ -538,6 +538,10 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
     }
 }
 
+/// One pathogenic MUTYH copy: not MUTYH-associated polyposis, but its own
+/// colorectal cancer risk is debated, and screening follows the family history.
+const MUTYH_ONE_COPY: &str = "One MUTYH copy is not MUTYH-associated polyposis, but studies differ on whether it adds a modest colorectal cancer risk of its own. Discuss colorectal screening with a doctor or a genetic counsellor, especially if a parent, sibling or child has had colorectal cancer.";
+
 fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
     use og_summary::collect::cpsr::{classifications_disagree, is_pathogenic_class};
 
@@ -607,6 +611,10 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
                 " CPSR found one heterozygous variant of this class in this recessive gene. \
                  This is compatible with carrier status.",
             );
+            if gene_name.eq_ignore_ascii_case("MUTYH") {
+                description.push(' ');
+                description.push_str(MUTYH_ONE_COPY);
+            }
             (
                 Level::Carrier,
                 format!("Possible carrier finding ({gene_name})"),
@@ -1140,6 +1148,13 @@ mod tests {
         );
         assert!(found[2].level == Level::Carrier);
         assert!(found[2].text.contains("compatible with carrier status"));
+        assert!(found[2].text.contains(MUTYH_ONE_COPY), "{}", found[2].text);
+        assert!(
+            Level::Carrier
+                .plan()
+                .iter()
+                .all(|line| !line.starts_with("A carrier is not affected"))
+        );
         assert!(evidence_of(&found[2]).contains(&"Genotype: heterozygous".to_owned()));
         assert!(found[3].level == Level::Review);
         assert!(found[3].text.contains("reports MLH1 as Pathogenic"));

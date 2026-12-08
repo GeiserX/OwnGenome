@@ -466,7 +466,7 @@ impl Level {
                 "A measurement or a clinical test settles it: this result alone is not a diagnosis.",
             ],
             Self::Carrier => &[
-                "A carrier is not affected by the condition.",
+                "A carrier is usually not affected by the condition, though in a few genes (MUTYH among them) one changed copy may add a modest risk of its own.",
                 "It matters when a partner carries a change in the same gene: compare with the couple screen.",
                 "Relatives planning a pregnancy may carry it too.",
             ],
