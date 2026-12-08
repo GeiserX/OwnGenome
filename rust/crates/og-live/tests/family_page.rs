@@ -347,6 +347,64 @@ fn a_couple_report_without_its_gene_table_counts_nothing() {
         ),
         "a table with no rows is a screen with no findings"
     );
+    for (what, text) in [
+        ("an empty table", String::new()),
+        ("a table without its header", "GENE1\tshared\n".to_owned()),
+        (
+            "a header without the result column",
+            "gene\tinheritance\nGENE1\tAR\n".to_owned(),
+        ),
+    ] {
+        fs::write(&tsv, text).unwrap();
+        let s = state(&root, "family_a");
+        assert_eq!(
+            list(at(&s, &["couples"]))[0],
+            j(
+                r#"{"a": "father_a", "b": "mother_a", "report": "/family/family_a/couple_father_a_mother_a.md",
+                   "table": "/family/family_a/couple_father_a_mother_a.tsv", "screened": true, "shared": null, "x_linked": null}"#
+            ),
+            "{what} is screened, but its findings are not counted as zero"
+        );
+    }
+}
+
+/// A partner who opted out of secondary findings withholds the couple's
+/// report and table links, but the table is still there: the couple stays
+/// screened, and its counts leave out the genes the opt-out hides.
+#[test]
+fn a_withheld_gene_table_still_screens_the_couple() {
+    let root = genome();
+    let tsv = root.join("family_a/couple_father_a_mother_a.tsv");
+    let text = fs::read_to_string(&tsv).unwrap();
+    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    let fbn1 = lines[1].replacen("GENE1", "FBN1", 1);
+    lines.push(fbn1);
+    fs::write(&tsv, lines.join("\n") + "\n").unwrap();
+    let father = root.join("father_a");
+    fs::create_dir_all(&father).unwrap();
+    fs::write(
+        father.join(og_summary::secondary_findings::PREFERENCE),
+        "false\n",
+    )
+    .unwrap();
+    let s = state(&root, "family_a");
+    assert_eq!(
+        list(at(&s, &["couples"]))[0],
+        j(r#"{"a": "father_a", "b": "mother_a", "report": null,
+               "table": null, "screened": true, "shared": 1, "x_linked": 1}"#),
+        "the links are withheld, the screen is not lost, and FBN1 is not counted"
+    );
+    // control: with the preference allowed, FBN1 is counted
+    fs::write(
+        father.join(og_summary::secondary_findings::PREFERENCE),
+        "true\n",
+    )
+    .unwrap();
+    let s = state(&root, "family_a");
+    assert_eq!(
+        at(&list(at(&s, &["couples"]))[0], &["shared"]),
+        &Value::Int(2)
+    );
 }
 
 #[test]

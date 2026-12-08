@@ -436,6 +436,23 @@ fn couple_rows(d: &Path, base: &str, hide: bool) -> Result<Vec<Row>, Unreadable>
     Ok(rows)
 }
 
+/// Whether step 39's gene table starts with its header: a first line that
+/// names the `gene` and `result` columns.
+fn gene_table_header(path: &Path) -> Result<bool, Unreadable> {
+    let f = fs::File::open(path).map_err(|e| Unreadable::of(&e))?;
+    let mut lines = Lines::new(BufReader::new(f), Utf8::Replace);
+    let mut line = String::new();
+    if !lines.read_line(&mut line).map_err(|e| Unreadable::of(&e))? {
+        return Ok(false);
+    }
+    let head: Vec<&str> = line
+        .trim_end_matches(['\r', '\n'])
+        .trim_start_matches('#')
+        .split('\t')
+        .collect();
+    Ok(["gene", "result"].iter().all(|k| head.contains(k)))
+}
+
 fn people_rows(people: &People) -> Vec<Value> {
     people
         .iter()
@@ -517,18 +534,30 @@ pub fn family_state(name: &str, d: &Path) -> Result<Value, Unreadable> {
         let rows = couple_rows(d, &base, opted_out.contains(&a) || opted_out.contains(&b))?;
         let count = |w: &str| rows.iter().filter(|r| cell(r, "result") == Some(w)).count() as i128;
         let (md, tsv) = (format!("{base}.md"), format!("{base}.tsv"));
-        // The counts come from the gene table, so only the table makes the
-        // couple screened: a report without it would read as zero findings.
-        let table = link(&tsv);
-        let screened = table != Value::Null;
+        // The counts come from the gene table, so the table on disk makes the
+        // couple screened, whether or not the page may link it (a partner who
+        // opted out of secondary findings withholds both links, and
+        // couple_rows hides the protected genes). A table that is there but
+        // empty or without gene and result columns gives no count: null, not
+        // zero.
+        let path = d.join(&tsv);
+        let screened = is_file(&path) && inside(&path, d);
+        let counted = !screened || gene_table_header(&path)?;
+        let n = |w: &str| {
+            if counted {
+                Value::Int(count(w))
+            } else {
+                Value::Null
+            }
+        };
         couples.push(obj([
             ("a", s(&a)),
             ("b", s(&b)),
             ("report", link(&md)),
-            ("table", table),
+            ("table", link(&tsv)),
             ("screened", Value::Bool(screened)),
-            ("shared", Value::Int(count("shared"))),
-            ("x_linked", Value::Int(count("x_linked"))),
+            ("shared", n("shared")),
+            ("x_linked", n("x_linked")),
         ]));
     }
     let plan = read_tsv(&d.join("family_plan.tsv"))?

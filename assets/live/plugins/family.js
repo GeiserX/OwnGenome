@@ -69,6 +69,9 @@
       var p = el('p', { 'data-couple': c.a + ' ' + c.b });
       if (!c.screened) {
         p.textContent = c.a + ' and ' + c.b + ': not screened yet (step 39).';
+      } else if (c.shared == null || c.x_linked == null) {
+        p.textContent = c.a + ' and ' + c.b + ': the gene table could not be read, so the findings are not counted. ';
+        if (c.report) { p.appendChild(link(c.report, 'Report')); }
       } else {
         // A count of zero is not an all-clear: the screen sees only what it lists as assessed.
         p.textContent = c.a + ' and ' + c.b + ': ' + c.shared + ' gene(s) where both carry a finding, ' + c.x_linked +

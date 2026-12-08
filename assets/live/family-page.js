@@ -54,6 +54,7 @@
       if (c.closed) { out.push([c.a + ' and ' + c.b + '’s carrier screen stays closed in chapter III. ', false]); return; }
       if (!c.screened && c.report) { out.push([c.a + ' and ' + c.b + '’s gene table is missing, so their findings are not counted here: read their couple report. ', true]); return; }
       if (!c.screened) { out.push([c.a + ' and ' + c.b + ' are not screened as a couple yet. ', false]); return; }
+      if (c.shared == null || c.x_linked == null) { out.push([c.a + ' and ' + c.b + '’s gene table could not be read, so their findings are not counted here. ', true]); return; }
       if (c.shared) { out.push([c.a + ' and ' + c.b + ' have findings in the same ' + c.shared + ' gene' + (c.shared > 1 ? 's' : '') + '. Chapter III explains each finding. ', true]); }
       else { out.push([c.a + ' and ' + c.b + ' have no shared autosomal findings in the gene table. ', false]); }
       if (c.x_linked) { out.push([c.x_linked + ' X-linked finding' + (c.x_linked > 1 ? 's' : '') + ' in chapter III. ', true]); }
@@ -194,6 +195,13 @@
       }
       if (!c.screened) {
         p.textContent = c.a + ' and ' + c.b + ': not screened yet (step 39).';
+        add(s, p);
+        return;
+      }
+      // A table that is empty or has no gene and result columns gives no count (null), never zero.
+      if (c.shared == null || c.x_linked == null) {
+        p.textContent = c.a + ' and ' + c.b + ': the gene table could not be read, so the findings are not counted. ';
+        if (c.report) { add(p, el('a', { href: c.report }, 'Read the couple report')); }
         add(s, p);
         return;
       }
