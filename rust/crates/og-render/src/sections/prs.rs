@@ -411,11 +411,15 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     if show_effect {
         head.push("Effect in your group".to_owned());
     }
+    // With no sum at all there is no raw score either: the title says so,
+    // as the note under the table does.
     let card = Card {
         title: format!(
             "Polygenic Risk Scores{}",
             if adjusted {
                 ""
+            } else if none_computed(&rs)? {
+                " (not computed)"
             } else {
                 " (raw, not percentiles)"
             }
