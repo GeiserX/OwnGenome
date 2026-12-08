@@ -7,6 +7,10 @@
 #   - --medications without --medications_sample stops the run and asks for it;
 #   - a --medications_sample that is not in the samplesheet stops the run;
 #   - a --medications_sample from the samplesheet passes.
+# Then a stub run of pharmcat and cpic on the same four samples, with
+# --medications_sample stub_bam, checks the task binding itself: only the
+# CPIC_LOOKUP task of stub_bam stages the list, and the other samples' tasks
+# do not hold it at all.
 #
 # Needs nextflow on PATH. The Guard unit-test job has none, so there it says
 # SKIP; nextflow.yml runs it with MEDICATIONS_SAMPLE_REQUIRE=1, where a
@@ -55,6 +59,38 @@ if [ "$rc" -eq 0 ]; then
   echo "PASS: --medications_sample stub_bam passes"
 else
   cat "${WORK}/named.log"; echo "FAIL: --medications_sample stub_bam: exit ${rc}"; fails=$((fails + 1))
+fi
+
+# The binding of the tasks: a stub run (the stubs only touch files). Each
+# CPIC_LOOKUP task directory holds its sample's <id>_phenotypes.tsv, and the
+# list only where Nextflow staged it.
+rc=0
+(cd "$REPO" && nextflow -q run main.nf -profile test -stub -ansi-log false \
+  -work-dir "${WORK}/work-stub" --outdir "${WORK}/out-stub" \
+  --tools pharmcat,cpic --medications "${WORK}/medications.txt" --medications_sample stub_bam) \
+  > "${WORK}/stub.log" 2>&1 || rc=$?
+if [ "$rc" -ne 0 ]; then
+  cat "${WORK}/stub.log"; echo "FAIL: stub run with --medications_sample stub_bam: exit ${rc}"; fails=$((fails + 1))
+else
+  tasks=0 with=0 bad=0
+  while IFS= read -r run; do
+    grep -q "^### name: .*CPIC_LOOKUP" "$run" || continue
+    dir=$(dirname "$run")
+    sample=$(find "$dir" -maxdepth 1 -name '*_phenotypes.tsv' -exec basename {} _phenotypes.tsv \;)
+    tasks=$((tasks + 1))
+    if [ -e "${dir}/medications.txt" ]; then
+      with=$((with + 1))
+      [ "$sample" = stub_bam ] || { echo "FAIL: the CPIC_LOOKUP task of ${sample} stages the list of stub_bam"; bad=1; }
+    else
+      [ "$sample" != stub_bam ] || { echo "FAIL: the CPIC_LOOKUP task of stub_bam does not stage the list"; bad=1; }
+    fi
+  done < <(find "${WORK}/work-stub" -name .command.run)
+  echo "CPIC_LOOKUP tasks: ${tasks}, staging the list: ${with}"
+  if [ "$bad" -eq 0 ] && [ "$tasks" -ge 2 ] && [ "$with" -eq 1 ]; then
+    echo "PASS: only the CPIC_LOOKUP task of stub_bam stages the list"
+  else
+    echo "FAIL: want two or more CPIC_LOOKUP tasks and the list in stub_bam's only"; fails=$((fails + 1))
+  fi
 fi
 
 [ "$fails" -eq 0 ]
