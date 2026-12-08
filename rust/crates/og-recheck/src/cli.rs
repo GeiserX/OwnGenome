@@ -45,8 +45,8 @@ docs/recheck.md has the classes, the files it writes and how to schedule it.
 
 /// What `og recheck` says when it finds no OwnGenome checkout: it reads
 /// the checkout's step list, pins and run-all.sh.
-pub const NO_CHECKOUT: &str = "ERROR: og recheck reads the OwnGenome checkout (its assets/steps.tsv \
-     and scripts), and finds none above og or the working directory: run the checkout's bin/og, or \
+pub const NO_CHECKOUT: &str = "ERROR: og recheck reads the OwnGenome checkout (its assets/steps.tsv, \
+     versions.env and scripts), and finds none above og or the working directory: run the checkout's bin/og, or \
      cd into the checkout first. --steps names the step list for --affected alone.";
 
 fn usage_error(err: &mut dyn Write, msg: &str) -> u8 {
@@ -94,6 +94,21 @@ pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         let _ = write!(out, "{USAGE}\n{HELP}");
         return 0;
     }
+    // --launch-dir reads only that directory's history: no checkout needed.
+    if one("affected").is_none()
+        && let Some(d) = one("launch-dir")
+    {
+        let Some(cmd) = launch_dir_command(Path::new(d)) else {
+            let _ = writeln!(err, "ERROR: no .nextflow/history in {d}");
+            return 2;
+        };
+        let _ = writeln!(
+            out,
+            "The last run there, with -resume (not run; check it, then run it from that directory):"
+        );
+        let _ = writeln!(out, "{cmd}");
+        return 0;
+    }
     // A sample check needs --sample and GENOME_DIR whatever else is
     // missing: say so first, not that a file of the checkout is missing.
     let genome = one("genome-dir")
@@ -122,18 +137,6 @@ pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     if let Some(keys) = one("affected") {
         let keys: Vec<&str> = keys.split(',').filter(|k| !k.is_empty()).collect();
         let _ = writeln!(out, "{}", affected_steps(&steps, &keys).join(" "));
-        return 0;
-    }
-    if let Some(d) = one("launch-dir") {
-        let Some(cmd) = launch_dir_command(Path::new(d)) else {
-            let _ = writeln!(err, "ERROR: no .nextflow/history in {d}");
-            return 2;
-        };
-        let _ = writeln!(
-            out,
-            "The last run there, with -resume (not run; check it, then run it from that directory):"
-        );
-        let _ = writeln!(out, "{cmd}");
         return 0;
     }
     let (Some(sample), Some(genome)) = (one("sample").filter(|s| !s.is_empty()), genome) else {

@@ -13,7 +13,8 @@
 #   or an indexed VCF. The previous samplesheet can be reused while its files exist and its BAM matches ALIGN_DIR,
 #   if it ranks as high as the first match or the previous run did not finish.
 #   ORA files (fastq/*.ora, from Illumina's DRAGEN ORA compression) are not read here: decompress each one first
-#   with scripts/01-ora-to-fastq.sh <sample> <ora_reference_dir> <ora_file>, which writes the gzipped FASTQs.
+#   with scripts/01-ora-to-fastq.sh <sample> <ora_reference_dir> <ora_file>, which writes the gzipped FASTQs
+#   (docs/01-ora-to-fastq.md: name or join them as <sample>_R1/_R2.fastq.gz).
 # The stall watchdog names unfinished tasks after --max_time plus OWNGENOME_STALL_GRACE_SECONDS (default 3600).
 # It stops exact task containers when possible. If the driver is interrupted, the sample must run fresh before reports.
 # Switches: INPUT=auto (default), fastq (align and call), bam (call from the indexed BAM), or vcf (use the indexed
