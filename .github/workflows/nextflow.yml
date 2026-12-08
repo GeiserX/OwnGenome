@@ -396,7 +396,7 @@ jobs:
           PRS_LAUNCH_REQUIRE: '1'
         run: bash tests/test_prs_prepare_launch.sh
 
-      - name: A medication list in a run of more than one sample needs --medications_sample
+      - name: A medication list in a run of more than one sample needs --medications_sample and reaches only that sample
         if: steps.scope.outputs.run == 'true'
         timeout-minutes: 10
         env:

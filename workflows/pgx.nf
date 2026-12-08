@@ -241,7 +241,15 @@ workflow PGX {
             .join(ch_clinvar_hits.map { meta, vcf -> [meta.id, vcf] }, remainder: true)
             .filter { row -> row[1] != null && row[2] != null }
             .map { row -> tuple(row[1], row[2], row[3] ?: [], row[4] ?: [], row[5] ?: []) }
-        CPIC_LOOKUP(ch_cpic_input, ch_medications, ch_inhibitors, ch_contraindications)
+            // The medication list is one person's (main.nf requires
+            // --medications_sample with more than one sample): only that
+            // sample's task stages it, every other sample gets []
+            .combine(ch_medications.map { meds -> [meds] })
+            .map { meta, json, pypgx, cons, hits, meds ->
+                def mine = meds && (!params.medications_sample || meta.id == params.medications_sample)
+                tuple(meta, json, pypgx, cons, hits, mine ? meds : [])
+            }
+        CPIC_LOOKUP(ch_cpic_input, ch_inhibitors, ch_contraindications)
         ch_cpic_recommendations = CPIC_LOOKUP.out.recommendations
         ch_cpic_phenotypes      = CPIC_LOOKUP.out.phenotypes
         // Only with a readable pypgx summary (the output is optional)

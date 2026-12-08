@@ -42,11 +42,12 @@ process CPIC_LOOKUP {
     input:
     // pypgx_summary is [] when pypgx is not in --tools; consensus is [] when
     // PGX_CONSENSUS did not run for the sample; clinvar_hits is [] when
-    // CLINVAR_SCREEN did not run for it
-    tuple val(meta), path(pharmcat_json), path(pypgx_summary), path(consensus), path(clinvar_hits)
-    // medications is [] without --medications; inhibitors is assets/pgx_inhibitors.tsv;
-    // contraindications is assets/pgx_contraindications.tsv
-    path(medications)
+    // CLINVAR_SCREEN did not run for it; medications is the --medications
+    // list for the sample --medications_sample names and [] for every other
+    // sample (or without --medications), so no one else's task stages it
+    tuple val(meta), path(pharmcat_json), path(pypgx_summary), path(consensus), path(clinvar_hits), path(medications)
+    // inhibitors is assets/pgx_inhibitors.tsv; contraindications is
+    // assets/pgx_contraindications.tsv
     path(inhibitors)
     path(contraindications)
 
@@ -62,10 +63,7 @@ process CPIC_LOOKUP {
     script:
     def pypgx_args = pypgx_summary ? "--pypgx ${pypgx_summary} --comparison ${meta.id}_pharmcat_comparison.tsv" : ''
     def consensus_args = consensus ? "--consensus ${consensus}" : ''
-    // The list is one person's: main.nf requires --medications_sample when
-    // the samplesheet has more than one sample, and only that sample gets it.
-    def medications_here = medications && (!params.medications_sample || meta.id == params.medications_sample)
-    def medication_args = medications_here ? "--medications ${medications} --inhibitors ${inhibitors}" : ''
+    def medication_args = medications ? "--medications ${medications} --inhibitors ${inhibitors}" : ''
     def contra_args = contraindications ? "--contraindications ${contraindications}" : ''
     def hits_args = contraindications && clinvar_hits ? "--clinvar-hits ${clinvar_hits}" : ''
     """
