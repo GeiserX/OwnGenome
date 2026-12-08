@@ -84,7 +84,7 @@ The live site hides an older report until a filtered report is ready. Run step 2
 **Where to look:** `${SAMPLE}/cpsr/` — open the HTML report in a browser.
 
 **How to read it:**
-- CPSR puts every variant in its genes into one of the five ACMG/AMP classes: **Pathogenic**, **Likely pathogenic**, **VUS** (uncertain significance), **Likely benign** and **Benign**. A variant that already has a ClinVar entry can carry ClinVar's class instead of the one CPSR computed.
+- CPSR puts each variant it reports in its genes into one of the five ACMG/AMP classes: **Pathogenic**, **Likely pathogenic**, **VUS** (uncertain significance), **Likely benign** and **Benign**. A variant that already has a ClinVar entry can carry ClinVar's class instead of the one CPSR computed. CPSR's default filters, which step 17 keeps, leave some variants out of its table: a variant without a ClinVar record whose highest gnomAD population frequency is above 90%, and a ClinVar record whose conditions are all outside cancer. A variant missing from the table was not necessarily absent from the sample or found benign.
 - Only **Pathogenic** and **Likely pathogenic** call for clinical attention. The report lists them first, and the secondary findings in their own section.
 
 ---
