@@ -1445,7 +1445,15 @@ fn extra_repeats_leave_5t_open_when_a_poly_t_interval_holds_it() {
     expect(cftr, "phase", r#""unknown""#);
     let reading = string(cftr, "reading");
     assert!(reading.starts_with("5T not settled (6T/7T, 95% interval 5-7/7-7)"));
-    assert!(reading.contains("TG interval of 11-12 spans TG11 and TG12"));
+    assert!(
+        reading.contains("TG11 or TG12 are possible (95% interval 11-11/11-12)"),
+        "{reading}"
+    );
+    assert!(reading.contains("variable expressivity"), "{reading}");
+    assert!(
+        reading.contains("typically gives nonclassic CF"),
+        "{reading}"
+    );
     assert!(!reading.contains("No 5T copy"));
 
     // Exact intervals (the control): no 5T copy, as before.
@@ -1466,6 +1474,68 @@ fn extra_repeats_leave_5t_open_when_a_poly_t_interval_holds_it() {
     let cftr = repeat_reading(&summary, "CFTR");
     expect(cftr, "five_t", "false");
     assert!(string(cftr, "reading").starts_with("No 5T copy (7T/7T)"));
+}
+
+#[test]
+fn extra_repeats_keep_a_confirmed_5t_copy_and_qualify_the_other() {
+    // REPCN 5/7 with REPCI 5-5/5-7: one 5T copy is established, a second
+    // is possible. The 5T stays read, with the second copy qualified.
+    let d = Sample::new("extra-repeats-ci-one", "S");
+    put_extra_repeats(
+        &d,
+        ExtraRepeats {
+            tg: "12/11",
+            tg_ci: "12-12/11-11",
+            t: "5/7",
+            t_ci: "5-5/5-7",
+            ugt: "7/7",
+            r117h: Some("G/A"),
+            ..ExtraRepeats::default()
+        },
+    );
+    let summary = d.collect();
+    let cftr = repeat_reading(&summary, "CFTR");
+    expect(cftr, "five_t", "true");
+    expect(cftr, "phase", r#""unknown""#);
+    let reading = string(cftr, "reading");
+    assert!(
+        reading.starts_with("5T: 1 copy with the 5T poly-T tract"),
+        "{reading}"
+    );
+    assert!(
+        reading.contains("A second 5T copy is possible: the other poly-T interval, 5-7, holds 5T"),
+        "{reading}"
+    );
+    assert!(!reading.contains("not settled"), "{reading}");
+}
+
+#[test]
+fn extra_repeats_name_every_tg_count_the_5t_copy_may_carry() {
+    // TG 11/11 with intervals 11-12/11-12 and poly-T 5-5/7-7: the 5T copy
+    // may carry TG11 or TG12, so the reading does not say TG11.
+    let d = Sample::new("extra-repeats-ci-tg", "S");
+    put_extra_repeats(
+        &d,
+        ExtraRepeats {
+            tg: "11/11",
+            tg_ci: "11-12/11-12",
+            t: "5/7",
+            t_ci: "5-5/7-7",
+            ugt: "7/7",
+            r117h: Some("G/G"),
+            ..ExtraRepeats::default()
+        },
+    );
+    let summary = d.collect();
+    let cftr = repeat_reading(&summary, "CFTR");
+    expect(cftr, "five_t", "true");
+    let reading = string(cftr, "reading");
+    assert!(
+        reading
+            .contains("TG11 or TG12 possible on the 5T copy (TG11/TG11, 95% interval 11-12/11-12)"),
+        "{reading}"
+    );
+    assert!(!reading.contains("TG11 on the 5T copy"), "{reading}");
 }
 
 #[test]

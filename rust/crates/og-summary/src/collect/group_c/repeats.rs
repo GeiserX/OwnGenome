@@ -1370,28 +1370,55 @@ fn cftr(c: &Ctx<'_>, by: &IndexMap<String, Sized>, traits: State) -> Value {
     };
     let (r117, why, note) = r117h(c, traits);
     let r117_text = s(r117.as_deref().filter(|x| !x.is_empty()).unwrap_or("."));
-    // A poly-T interval that holds 5T and another length leaves 5T open,
-    // whatever the point estimates say; a TG interval across 11 and 12
-    // leaves open whether a 5T copy carries the higher-penetrance TG12.
-    let five_open = intervals(t)
+    // ExpansionHunter's 95% intervals (REPCI), one per allele; without them
+    // each count stands for itself. A poly-T allele whose interval is
+    // exactly 5 is a 5T copy; one whose interval holds 5T and another
+    // length may be one. A TG allele's interval gives the TG counts it may
+    // have.
+    let per_allele = |item: &Sized, point: [i128; 2]| -> [(i128, i128); 2] {
+        let ci = intervals(item);
+        if ci.len() == 2 {
+            [ci[0], ci[1]]
+        } else {
+            [(point[0], point[0]), (point[1], point[1])]
+        }
+    };
+    let t_ci = per_allele(t, b);
+    let tg_ci = per_allele(tg, a);
+    let sure_five = t_ci.iter().filter(|&&(lo, hi)| lo == 5 && hi == 5).count();
+    let maybe_five: Vec<String> = t_ci
         .iter()
-        .any(|&(lo, hi)| lo <= 5 && 5 <= hi && lo < hi);
-    let tg_open: Vec<String> = intervals(tg)
-        .iter()
-        .filter(|&&(lo, hi)| lo <= 11 && 12 <= hi)
+        .filter(|&&(lo, hi)| lo <= 5 && 5 <= hi && lo < hi)
         .map(|(lo, hi)| format!("{lo}-{hi}"))
         .collect();
-    let tg_note = if tg_open.is_empty() {
-        String::new()
-    } else {
-        format!(
-            " The TG count is not settled either: a TG interval of {} spans TG11 and TG12.",
-            tg_open.join(" and ")
-        )
+    let mut tg_possible: Vec<i128> = tg_ci.iter().flat_map(|&(lo, hi)| lo..=hi).collect();
+    tg_possible.sort_unstable();
+    tg_possible.dedup();
+    let tg_wide = tg_ci.iter().any(|&(lo, hi)| lo < hi);
+    let tg_list = |xs: &[i128]| -> String {
+        let names: Vec<String> = xs.iter().map(|x| format!("TG{x}")).collect();
+        match names.split_last() {
+            Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+            _ => names.join(""),
+        }
     };
-    if five_open {
+    let five = if maybe_five.is_empty() {
+        five
+    } else {
+        sure_five
+    };
+    if five == 0 && !maybe_five.is_empty() {
+        let tg_note = if tg_wide {
+            format!(
+                " The TG count is not settled either: {} are possible (95% interval {}).",
+                tg_list(&tg_possible),
+                text_of(&tg.ci)
+            )
+        } else {
+            String::new()
+        };
         let mut line = format!(
-            "5T not settled ({}T/{}T, 95% interval {}): a poly-T interval holds 5T and another length, so the counts neither show nor rule out a 5T copy. 5T is a variable-penetrance allele, more often disease-causing with TG12 or TG13 on the same copy, and R117H with 5T in cis is CF-causing; a targeted CFTR test settles the tract.{tg_note}",
+            "5T not settled ({}T/{}T, 95% interval {}): a poly-T interval holds 5T and another length, so the counts neither show nor rule out a 5T copy. 5T is a variable-penetrance allele, more often disease-causing with TG12 or TG13 on the same copy. R117H with 5T in cis is a CF-causing allele of variable expressivity: with a CF-causing variant on the other copy it typically gives nonclassic CF. A targeted CFTR test settles the tract.{tg_note}",
             b[0],
             b[1],
             text_of(&t.ci)
@@ -1453,7 +1480,18 @@ fn cftr(c: &Ctx<'_>, by: &IndexMap<String, Sized>, traits: State) -> Value {
             .set("reading", s(&(line + &odd)))
             .val();
     }
-    let tg_text = if pairs.len() == 1 {
+    let tg_text = if tg_wide {
+        // The TG intervals leave the counts open: name every count the 5T
+        // copy may carry, not the point estimates.
+        format!(
+            "{} possible on the 5T cop{} (TG{}/TG{}, 95% interval {})",
+            tg_list(&tg_possible),
+            if five == 1 { "y" } else { "ies" },
+            a[0],
+            a[1],
+            text_of(&tg.ci)
+        )
+    } else if pairs.len() == 1 {
         let tgs: Vec<i128> = if a[0] == a[1] { vec![a[0]] } else { a.to_vec() };
         format!(
             "{}{}",
@@ -1475,8 +1513,16 @@ fn cftr(c: &Ctx<'_>, by: &IndexMap<String, Sized>, traits: State) -> Value {
             pairs.join(" or ")
         )
     };
+    let second = if maybe_five.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " A second 5T copy is possible: the other poly-T interval, {}, holds 5T and another length.",
+            maybe_five.join(" and ")
+        )
+    };
     let line = format!(
-        "5T: {five} copy{} with the 5T poly-T tract, {tg_text}. 5T lowers the splicing of exon 10 and is a variable-penetrance allele: with TG12 or TG13 on the same copy it more often causes CBAVD or another CFTR-related disorder when the other copy carries a CF-causing variant.",
+        "5T: {five} copy{} with the 5T poly-T tract, {tg_text}.{second} 5T lowers the splicing of exon 10 and is a variable-penetrance allele: with TG12 or TG13 on the same copy it more often causes CBAVD or another CFTR-related disorder when the other copy carries a CF-causing variant.",
         if five > 1 { "s" } else { "" }
     );
     let (phase, text) = match &r117 {
@@ -1510,7 +1556,7 @@ fn cftr(c: &Ctx<'_>, by: &IndexMap<String, Sized>, traits: State) -> Value {
     out.set("five_t", Value::Bool(true))
         .set("phase", s(phase))
         .set("r117h", r117_text)
-        .set("reading", s(&(line + &tg_note + &text + &odd)))
+        .set("reading", s(&(line + &text + &odd)))
         .val()
 }
 
