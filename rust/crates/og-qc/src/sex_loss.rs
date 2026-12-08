@@ -829,6 +829,16 @@ pub fn estimate(
                  below that nothing can be told at 30x"
             ),
         );
+        if sex == Sex::Female && af_lo.is_none() {
+            // Depth sees a lost X; one lost and the other copied leaves the
+            // depth as it was, and only the allele fractions show it.
+            why.insert(
+                1,
+                "from depth only: a copy-neutral loss (one X lost and the other copied) \
+                 leaves the depth unchanged and was not assessed"
+                    .to_owned(),
+            );
+        }
         "not_detected"
     };
     set("mosaic_call", call.to_owned());

@@ -13,4 +13,4 @@
   mosaic_loss_af_high: 
   mosaic_floor: 0.100
   mosaic_call: not_detected
-  mosaic_reason: the 95% range does not put a loss of one X above 10%; below that nothing can be told at 30x; no VCF: chrX allele fractions not read
+  mosaic_reason: the 95% range does not put a loss of one X above 10%; below that nothing can be told at 30x; from depth only: a copy-neutral loss (one X lost and the other copied) leaves the depth unchanged and was not assessed; no VCF: chrX allele fractions not read
