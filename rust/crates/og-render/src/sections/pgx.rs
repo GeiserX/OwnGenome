@@ -463,14 +463,30 @@ fn cyp2d6_depth_line(dc: &Value) -> Result<String, Malformed> {
 }
 
 /// (gene, copy number) rows, the same in both reports: pypgx's call from
-/// read depth for each BAM-mode gene of assets/pgx_genes.tsv.
+/// read depth for each BAM-mode gene of assets/pgx_genes.tsv. A gene whose
+/// own depth check (`og pgx pypgx-depth`) passed says so.
 pub fn pgx_copy_number(s: &Summary) -> Result<Vec<(String, String)>, Malformed> {
     let pg = s.section("pypgx");
+    let checked: Vec<String> = match pg.get("gene_depth_check")? {
+        Some(Value::Object(o)) => o
+            .iter()
+            .filter(|(_, v)| matches!(v, Value::Str(s) if s == "ok"))
+            .map(|(g, _)| g.clone())
+            .collect(),
+        _ => Vec::new(),
+    };
     match pg.get("cnv_call")?.filter(|v| truthy(v)) {
         None => Ok(Vec::new()),
         Some(Value::Object(o)) => o
             .iter()
-            .map(|(g, v)| Ok((g.clone(), format!("{} (pypgx, read depth)", py(v)?))))
+            .map(|(g, v)| {
+                let note = if checked.contains(g) {
+                    "; depth checked"
+                } else {
+                    ""
+                };
+                Ok((g.clone(), format!("{} (pypgx, read depth{note})", py(v)?)))
+            })
             .collect(),
         Some(_) => Err(Malformed(
             "sections.pypgx.data.cnv_call is not an object".into(),
@@ -832,6 +848,39 @@ mod tests {
             "Unresolved PharmCAT vs pypgx comparisons",
             Inline::Text("1".into())
         )));
+    }
+
+    #[test]
+    fn copy_number_rows_say_which_genes_passed_their_depth_check() {
+        let summary = Summary::parse(
+            r#"{
+                "sections": {
+                    "pypgx": {"state": "ok", "data": {
+                        "cnv_call": {
+                            "CYP2B6": "not called: its depth check failed",
+                            "GSTM1": "WholeDel2",
+                            "CYP2E1": "Normal"
+                        },
+                        "gene_depth_check": {"CYP2B6": "unreliable", "GSTM1": "ok"}
+                    }}
+                }
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            pgx_copy_number(&summary).unwrap(),
+            [
+                (
+                    "CYP2B6".to_owned(),
+                    "not called: its depth check failed (pypgx, read depth)".to_owned()
+                ),
+                (
+                    "GSTM1".to_owned(),
+                    "WholeDel2 (pypgx, read depth; depth checked)".to_owned()
+                ),
+                ("CYP2E1".to_owned(), "Normal (pypgx, read depth)".to_owned()),
+            ]
+        );
     }
 
     #[test]
