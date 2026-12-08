@@ -441,7 +441,7 @@ pub fn parascopy(c: &Ctx<'_>) -> Out {
         .set("rows", count(nrows))
         .set("hba", opt(&hp, read_hba)?)
         .set("cn_intervals", opt(&ip, read_cn_intervals)?)
-        .set("cyp21a2", opt(&cp, read_hba)?)
+        .set("cyp21a2", opt(&cp, read_cyp21a2)?)
         .set("dosage", opt(&dp, read_cn_dosage)?)
         .set("reading", s(&reading))
         .set("loci", Value::Array(loci));
@@ -662,6 +662,43 @@ fn read_hba(path: &str) -> Result<Value, String> {
             .val());
     }
     Ok(Value::Object(out))
+}
+
+/// Step 35's CYP21A2 table, read as [`read_hba`] reads it. A called table
+/// written before step 35 named its unread PSV sites still says "at the six
+/// sites read" when some sites had too few reads, so the reading is rebuilt
+/// from the `psv_` rows: each site tests its own change, and a site with no
+/// copies (under the read count) is named as not assessed.
+fn read_cyp21a2(path: &str) -> Result<Value, String> {
+    let mut v = read_hba(path)?;
+    let Value::Object(out) = &mut v else {
+        return Ok(v);
+    };
+    if !matches!(out.get("status"), Some(Value::Str(s)) if s == "called") {
+        return Ok(v);
+    }
+    let unread: Vec<String> = out
+        .iter()
+        .filter(|(_, v)| matches!(v, Value::Str(s) if s.contains("copies . (")))
+        .filter_map(|(k, _)| k.strip_prefix("psv_").map(str::to_owned))
+        .collect();
+    let note = "; not read (under ";
+    if let Some(Value::Str(reading)) = out.get_mut("reading")
+        && !unread.is_empty()
+        && !reading.contains(note)
+    {
+        let mut r = reading.replace("at the six sites read", "at the sites read");
+        if r == "." {
+            r.clear();
+        }
+        r += &format!(
+            "{note}{} reads), so not assessed there: {}",
+            og_cn::engine::PSV_MIN_READS,
+            unread.join(", ")
+        );
+        *reading = r.trim_start_matches("; ").to_owned();
+    }
+    Ok(v)
 }
 
 /// The Paraphase regions shown gene by gene, in the order of

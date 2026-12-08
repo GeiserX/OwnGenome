@@ -1905,6 +1905,33 @@ fn hba_is_assessed_by_depth_or_by_two_called_paraphase_genes() {
 }
 
 #[test]
+fn an_old_cyp21a2_table_with_unread_sites_names_them_and_drops_six_sites() {
+    // Written before step 35 named its unread sites: one site read, five
+    // under 30 reads, and the stored reading still says "the six sites".
+    let mut t = String::from(
+        "metric\tvalue\nstatus\tcalled\ncyp21a2_copies\t2\nmodule_total\t4\n\
+         expected_total\t4\nestimate\t4.01\nfinding\tnone\nconversion_sites\t.\n\
+         psv_PSV_In2G\t20 gene, 20 pseudogene, 0 other reads; copies 2 (2.00); ratio 1.00\n",
+    );
+    for site in ["I172N", "V237E", "V281L", "Q318X", "R356W"] {
+        t += &format!(
+            "psv_PSV_{site}\t5 gene, 6 pseudogene, 0 other reads; copies . (.); ratio .\n"
+        );
+    }
+    t += "target_depth\t40.00\ncontrol_depth\t20.00\nreason\t.\n\
+          reading\tno sign of the 30 kb chimeric deletion or of a pseudogene conversion at the six sites read; short reads see neither a change elsewhere in CYP21A2 nor two copies on one chromosome and none on the other\n";
+    let d = Sample::new("cyp-legacy-unread", "S");
+    d.put(CYP21A2, t);
+    let summary = d.collect();
+    let p = data(&summary, "parascopy");
+    expect(
+        p,
+        "cyp21a2.reading",
+        r#""no sign of the 30 kb chimeric deletion or of a pseudogene conversion at the sites read; short reads see neither a change elsewhere in CYP21A2 nor two copies on one chromosome and none on the other; not read (under 30 reads), so not assessed there: PSV_I172N, PSV_V237E, PSV_V281L, PSV_Q318X, PSV_R356W""#,
+    );
+}
+
+#[test]
 fn cn_tables_read_dosage_only_and_reject_cut_short_rows_and_headers() {
     let only = Sample::new("dosage-only", "S");
     put_dosage_only(&only);

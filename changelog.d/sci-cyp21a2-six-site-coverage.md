@@ -1,1 +1,2 @@
 - Step 35's CYP21A2 reading no longer claims a negative at "the six sites" when some of the six sites had too few reads (under 30). The reading names the sites it could not read as not assessed, and the couple screen lists them under what was not assessed.
+- The summary and the static reports rebuild the CYP21A2 reading from the `psv_` rows of a step 35 table written before this change, so an old table with unread sites no longer prints "at the six sites read"; it names the unread sites as not assessed.
