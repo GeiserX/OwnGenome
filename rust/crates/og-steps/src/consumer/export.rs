@@ -523,9 +523,10 @@ fn info_end(info: &[u8]) -> Option<i64> {
 ///
 /// A reference block ends at INFO/END, unless the header declares
 /// `FORMAT/LEN` (VCF 4.5): then INFO/END is the longest block of any sample,
-/// and the block of the sample read ends at its own positive LEN (POS + LEN
-/// - 1). A block of that sample without a usable LEN covers its first base
-/// only, so the sites after it are no-calls, not another sample's block.
+/// and the block of the sample read ends at its own positive LEN, at
+/// POS + LEN - 1. A block of that sample without a usable LEN covers its
+/// first base only, so the sites after it are no-calls, not another
+/// sample's block.
 fn parse_record(line: &[u8], col: usize, len_declared: bool) -> Result<Option<Rec<'_>>, String> {
     // The first nine columns and the sample's; a line is parsed for nearly
     // every record, so nothing here allocates.
