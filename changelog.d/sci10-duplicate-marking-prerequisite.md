@@ -1,0 +1,1 @@
+- The input check of a supplied short-read BAM or CRAM now prints a note, without stopping, when no `@PG` line names a duplicate marker and none of its first 100,000 reads carries the duplicate flag. The docs no longer say DeepVariant copes with duplicates: like the other callers, it skips only reads already flagged, so a supplied short-read BAM must be duplicate-marked.
