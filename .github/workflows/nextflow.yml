@@ -396,6 +396,15 @@ jobs:
           PRS_LAUNCH_REQUIRE: '1'
         run: bash tests/test_prs_prepare_launch.sh
 
+      # A VCF-only sample needs no sex, and run-all.sh and main.nf agree: the
+      # samplesheet run-all.sh writes for one runs here (SEX_INFER publishes
+      # its table), and a FASTQ row without a sex stops on both. Guard runs
+      # the run-all.sh half alone; this leg gives the test a real nextflow.
+      - name: run-all.sh and main.nf agree on a sample without a sex
+        if: steps.scope.outputs.run == 'true'
+        timeout-minutes: 15
+        run: NEXTFLOW="$(command -v nextflow)" bash tests/test_sex_optional.sh
+
       # gen-containers-config.sh --check (Guard) proves every process in
       # modules/ has a selector; this proves every one of them ran and got
       # the image versions.env gives it.

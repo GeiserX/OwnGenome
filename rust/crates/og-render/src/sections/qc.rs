@@ -184,11 +184,39 @@ pub fn karyotype_lines(s: &Summary) -> Result<Vec<String>, Malformed> {
     Ok(out)
 }
 
-/// The text report's block, when any of its four keys is in the summary.
+/// The sex a VCF-only row ran with (`run.sex_inference`, og qc infer-sex):
+/// the sex the genome reads as, whether it contradicts the declared one,
+/// and the sentence that says where the sex came from and on what evidence.
+pub struct SexInference {
+    pub inferred: String,
+    pub mismatch: bool,
+    pub from: String,
+    pub note: String,
+}
+
+pub fn sex_inference(s: &Summary) -> Option<SexInference> {
+    let t = s
+        .get("run")
+        .and_then(|r| pycompat::value::get(r, "sex_inference").ok().flatten())?;
+    let cell = |k: &str| match pycompat::value::get(t, k).ok().flatten() {
+        Some(Value::Str(v)) => v.clone(),
+        _ => String::new(),
+    };
+    Some(SexInference {
+        inferred: cell("inferred_sex"),
+        mismatch: cell("sex_check") == "mismatch",
+        from: cell("sex_from"),
+        note: cell("sex_note"),
+    })
+}
+
+/// The text report's block, when any of its four keys is in the summary or
+/// the run inferred the sex from the VCF.
 pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     let secs = KEYS.map(|k| s.section(k));
     let [_, sexc, sqc, rdc] = secs;
-    if secs.iter().all(|x| x.state == State::Missing) {
+    let inference = sex_inference(s);
+    if secs.iter().all(|x| x.state == State::Missing) && inference.is_none() {
         return Ok(Vec::new());
     }
     let mut w = vec!["## Quality control".to_owned(), "---".to_owned()];
@@ -233,6 +261,15 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         "  Declared sex: {}{clash}",
         or_text(declared, "not declared")?
     ));
+    if let Some(i) = &inference {
+        let flag = if i.mismatch {
+            "  ** DOES NOT MATCH the declared sex **"
+        } else {
+            ""
+        };
+        w.push(format!("  Sex from the VCF: {}{flag}", i.inferred));
+        w.push(format!("    {}", i.note));
+    }
     if sqc.state.ran() {
         let check = sqc.get("sex_check")?;
         let tail = if is_str(check, "mismatch") {
@@ -329,6 +366,17 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                 badge(read_count_text(&rdc)?, colour),
             ),
         );
+    }
+    if let Some(i) = sex_inference(s) {
+        let colour = if i.mismatch {
+            Colour::Red
+        } else if i.from == "unknown" {
+            Colour::Yellow
+        } else {
+            Colour::Gray
+        };
+        body.push(stat("Sex from the VCF", badge(i.inferred, colour)));
+        body.push(stat("How the sex was set", Inline::Quiet(i.note)));
     }
     if sqc.state.ran() {
         let check = sqc.get("sex_check")?;

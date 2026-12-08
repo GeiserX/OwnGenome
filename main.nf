@@ -51,6 +51,7 @@ include { CHIP_PREPARE; CHIP_MUTECT2; CHIP_ANNOTATE; CHIP_REPORT } from './modul
 include { MEI_DEPTH; MEI; MEI_REPORT } from './modules/local/mei/main'
 include { MOCHA_PREP; MOCHA_PHASE; MOCHA_CALL; MOCHA_REPORT } from './modules/local/mocha/main'
 include { exome_dropped } from './workflows/exome'
+include { SEX_INFER; sex_from_table } from './modules/local/sex_infer/main'
 
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -373,7 +374,8 @@ workflow {
     //                    cram,crai optional, and gvcf,gvcf_index optional:
     //                    the gVCF of the same calls (step 03 writes one), read
     //                    by PharmCAT and PRS as DEEPVARIANT's would be
-    // and sex (male or female), required on every row that is called.
+    // and sex (male or female), required on every row that is called; a
+    // row that starts from a VCF alone may leave it empty (SEX_INFER, below).
     // Rows are read and checked here, before any task starts, so a bad row
     // stops the run at once.
     def samplesheet_rows = file(params.input, checkIfExists: true).splitCsv(header: true, strip: true)
@@ -608,18 +610,34 @@ workflow {
         }
     }
 
-    ch_rows = Channel
+    ch_rows_given = Channel
         .fromList(samplesheet_rows)
         .map { row ->
             def meta = [id: row.sample, sex: row.sex ? row.sex.toLowerCase() : null]
             [meta, row]
         }
+        .branch { meta, row ->
+            vcf_only: row.vcf && !row.bam && !row.cram
+            other: true
+        }
+    // A row that starts from a VCF alone needs no sex: SEX_INFER reads it from
+    // the VCF's own calls before anything else sees the row. The row then has
+    // the declared sex, else the inferred one, else none (every step that
+    // needs it then runs without it); a declared sex the genome contradicts
+    // is kept, with a warning. run-all.sh passes an empty sex the same way.
+    SEX_INFER(ch_rows_given.vcf_only.map { meta, row -> [meta, file(row.vcf, checkIfExists: true)] })
+    ch_rows = ch_rows_given.other.mix(
+        SEX_INFER.out.table
+            .join(ch_rows_given.vcf_only)
+            .map { meta, table, row -> [sex_from_table(meta, table), row] }
+    )
 
-    // The PRS score sets the run needs, from the samplesheet alone: with_x for
-    // a row that gives the sex, autosomes for one that does not (the rule
-    // CLINICAL applies to each sample's meta.sex). Known at launch, so
-    // PRS_PREPARE formats the scores while the samples are still aligned and
-    // called, instead of waiting for the first VCF.
+    // The PRS score sets the run needs, from the samplesheet: with_x for a
+    // row that gives the sex (or a VCF-only row SEX_INFER gave one), autosomes
+    // for one that does not (the rule CLINICAL applies to each sample's
+    // meta.sex). Known at launch (a VCF-only row's after SEX_INFER's quick
+    // read), so PRS_PREPARE formats the scores while the samples are still
+    // aligned and called, instead of waiting for the first VCF.
     ch_prs_score_sets = ch_rows
         .map { meta, _row -> meta.sex ? 'with_x' : 'autosomes' }
         .unique()
@@ -1595,6 +1613,7 @@ workflow {
     Channel.empty()
         .mix(
             UPSTREAM.out.versions,
+            SEX_INFER.out.versions,
             VCF_PRECHECK.out.versions,
             GVCF_PRECHECK.out.versions,
             ALIGNMENT_PRECHECK.out.versions,

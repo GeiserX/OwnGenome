@@ -135,6 +135,24 @@ Both reports name the karyotype the sex-chromosome copy numbers point to, in the
 
 Each copy number is rounded to the nearest whole number when it lies within 0.3 of it, and the karyotype is written as 44 autosomes plus the copies: chrX 2 and chrY 1 is **47,XXY** (Klinefelter syndrome), chrX 1 and chrY 2 is **47,XYY**, chrX 3 and chrY 0 is **47,XXX**, chrX 1 and chrY 0 is **45,X** (Turner syndrome). The rarer ones with more copies are named too: 48,XXYY, 48,XXXY, 48,XXXX, 49,XXXXY and 49,XXXXX. Any other pair of whole numbers, such as chrY 4 or a broken run's 100000, names nothing: in a sequencing run it is far more often noise than a karyotype. 46,XX and 46,XY name nothing, and so does a copy number more than 0.3 from a whole number: a mosaic in about 30 to 70% of the cells (45,X/46,XX, or the mosaic loss above), a mixed sample or a noisy run. A mosaic in more of the cells can round to a whole number and be named: a Y lost in 75% of the cells reads chrY 0.25 and is labelled 45,X. The 0.3 is our threshold. The label is a pointer, not a diagnosis: a mixed or swapped sample can give the same numbers. Confirm with a karyotype or a chromosomal microarray.
 
+## A sample that starts from a VCF
+A sample with no BAM gets neither check above: somalier and indexcov read the reads. Its sex is optional on both ways of running OwnGenome (`run-all.sh <sample>` without `male` or `female`, or an empty `sex` cell in a Nextflow samplesheet). Before any other task sees the row, `SEX_INFER` runs `og qc infer-sex` on the VCF and writes `qc/${SAMPLE}_sex.tsv`:
+
+- **chrX.** somalier's own rule, the one this step applies: heterozygous over homozygous-ALT calls below 0.05 is one X, above 0.4 is two, in between is neither, and it needs more than 10 calls. The calls are the VCF's PASS SNVs on chrX's single-copy part, the GIAB pieces of the mosaic estimate above, so the pseudoautosomal regions (where a man has two copies) and the X-transposed region (whose reads also map to chrY) are left out. A haploid call counts as homozygous.
+- **chrY.** The calls on chrY's single-copy part. One X needs 20 or more: with fewer it is 45,X, or a VCF that left chrY out. Two X allow at most 5: with more it is 47,XXY or a mixed sample. Two men of the same Y haplogroup differ at about 100 sites of that part, and without a Y only a few reads from chrX land there, so both numbers leave room. They are our thresholds, not published ones.
+
+Then:
+
+| Declared | Inferred | The run uses | The report says |
+|---|---|---|---|
+| none | male or female | the inferred sex | that it was inferred, and from what calls |
+| none | unknown | no sex | "sex unknown: not given and not inferable from the data", with the reason. PRS scores chr1-22 only, and a sex-specific score gets no percentile |
+| male or female | the same | the declared sex | that the genome agrees |
+| male or female | the other | the declared sex | a warning in the Quality Control card: check that the VCF is this person's, or a sex-chromosome aneuploidy |
+| male or female | unknown | the declared sex | that the genome could not confirm it |
+
+The run never stops on the sex of a VCF-only sample. A sample that is aligned or called (FASTQ, or a BAM without a VCF) still needs the sex: DeepVariant calls a male sample haploid on chrX and chrY.
+
 ## Runtime
 Both tools read the BAM only at their sites (17,766 for somalier, 100,000 for VerifyBamID2), not the whole file. The mosaic estimate reads step 16b's windows file and, for a woman, the VCF once each; it has not been timed on a whole genome. On CI's fixture slices one run of the step takes a few seconds (six runs of it and the HG001 stream took 58 seconds on one e2e run); a whole genome has not been timed here.
 

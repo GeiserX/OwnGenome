@@ -146,7 +146,7 @@ impl Sex {
         }
     }
 
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Sex::Male => "male",
             Sex::Female => "female",
@@ -186,13 +186,13 @@ impl Sex {
 }
 
 /// True when `[start, end)` lies inside one piece of `pieces`.
-fn single_copy(pieces: &[(i128, i128)], start: i128, end: i128) -> bool {
+pub(crate) fn single_copy(pieces: &[(i128, i128)], start: i128, end: i128) -> bool {
     let i = pieces.partition_point(|&(s, _)| s <= start);
     i > 0 && end <= pieces[i - 1].1
 }
 
 /// The chromosome's name without a leading `chr`.
-fn bare(chrom: &str) -> &str {
+pub(crate) fn bare(chrom: &str) -> &str {
     chrom.strip_prefix("chr").unwrap_or(chrom)
 }
 
@@ -234,7 +234,7 @@ impl ReadError {
     }
 
     /// An error opening or reading `path`, `line` the line being read.
-    fn io(e: &io::Error, path: &str, line: u64) -> Self {
+    pub(crate) fn io(e: &io::Error, path: &str, line: u64) -> Self {
         if let Some(code) = e.raw_os_error() {
             let (class, text) = match code {
                 2 => ("FileNotFoundError", "No such file or directory".to_owned()),
@@ -274,7 +274,7 @@ impl ReadError {
 }
 
 /// `int(s)`. Plain digits, as mosdepth writes them, skip the general parser.
-fn int(s: &str) -> Result<i128, ReadError> {
+pub(crate) fn int(s: &str) -> Result<i128, ReadError> {
     if (1..=18).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_digit()) {
         return Ok(s.bytes().fold(0, |v, c| v * 10 + i128::from(c - b'0')));
     }
@@ -307,7 +307,7 @@ fn float(s: &str) -> Result<f64, ReadError> {
 
 /// Opens `path` (plain, gzip or BGZF, as mosdepth and bcftools write it,
 /// inflated on every core) as Python's text mode reads it.
-fn lines(path: &str) -> Result<Lines<Box<dyn io::BufRead + Send>>, ReadError> {
+pub(crate) fn lines(path: &str) -> Result<Lines<Box<dyn io::BufRead + Send>>, ReadError> {
     let r =
         og_io::bgzf::open(path, og_io::bgzf::workers()).map_err(|e| ReadError::io(&e, path, 0))?;
     Ok(Lines::new(r, Utf8::Strict))
