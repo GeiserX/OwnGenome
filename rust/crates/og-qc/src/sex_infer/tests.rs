@@ -420,3 +420,77 @@ fn two_x_without_chry_in_the_header_is_female_with_the_xxy_caveat() {
     assert_eq!(sex, Some(Sex::Female));
     assert!(!why.contains("47,XXY"), "{why}");
 }
+
+/// INDEXCOV's `<id>_sex_check.tsv` with goleft's call and copy numbers.
+fn indexcov(name: &str, sex: &str, x: &str, y: &str) -> Coverage {
+    let dir = std::env::temp_dir().join(format!("og-sex-infer-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("s_sex_check.tsv");
+    std::fs::write(
+        &path,
+        format!("inferred_sex\tCNchrX\tCNchrY\n{sex}\t{x}\t{y}\n"),
+    )
+    .unwrap();
+    coverage(path.to_str().unwrap()).unwrap()
+}
+
+#[test]
+fn a_bam_without_a_sex_takes_indexcovs() {
+    let c = indexcov("bam-m", "male", "1.01", "0.98");
+    let rows = coverage_table(None, Some(&c), "");
+    assert_eq!(get(&rows, "sex"), "male", "{rows:?}");
+    assert_eq!(get(&rows, "sex_from"), "inferred");
+    assert_eq!(get(&rows, "sex_evidence"), "bam_index");
+    assert_eq!(get(&rows, "cn_x"), "1.01");
+    assert!(
+        get(&rows, "sex_note").starts_with(
+            "male, inferred from the genome because none was given (goleft indexcov, from the BAM index: CNchrX 1.01, CNchrY 0.98)"
+        ),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn a_bam_indexcov_cannot_read_is_unknown_and_says_what_runs_without_it() {
+    let c = indexcov("bam-u", "unknown", "1.48", "0.31");
+    let rows = coverage_table(None, Some(&c), "");
+    assert_eq!(get(&rows, "sex"), "", "{rows:?}");
+    assert_eq!(get(&rows, "sex_from"), "unknown");
+    let note = get(&rows, "sex_note");
+    assert!(note.starts_with(SEX_UNKNOWN), "{note}");
+    assert!(
+        note.contains("DeepVariant calls chrX and chrY as diploid"),
+        "{note}"
+    );
+    assert!(
+        note.contains("ExpansionHunter and the Y-chromosome steps are skipped"),
+        "{note}"
+    );
+}
+
+#[test]
+fn a_bam_declared_against_indexcov() {
+    let c = indexcov("bam-mm", "female", "1.97", "0.00");
+    let rows = coverage_table(Some(Sex::Male), Some(&c), "");
+    assert_eq!(
+        get(&rows, "sex"),
+        "male",
+        "the declared sex is the one used"
+    );
+    assert_eq!(get(&rows, "sex_check"), "mismatch");
+    assert!(get(&rows, "sex_note").contains("Check that the BAM is this person's"));
+}
+
+#[test]
+fn an_exome_without_a_sex_says_why() {
+    let rows = coverage_table(None, None, "an exome: indexcov does not read one");
+    assert_eq!(get(&rows, "sex_from"), "unknown", "{rows:?}");
+    assert_eq!(get(&rows, "sex_evidence"), "none");
+    assert!(get(&rows, "sex_note").contains("(an exome: indexcov does not read one)"));
+}
+
+#[test]
+fn a_vcf_table_names_its_evidence() {
+    let rows = run("ev", xy(), None);
+    assert_eq!(get(&rows, "sex_evidence"), "vcf");
+}
