@@ -18,6 +18,10 @@ pub const RHD_HYBRID_EXONS: [i64; 5] = [3, 4, 5, 6, 7];
 pub const NOT_DETERMINED: &str = "not determined";
 pub const NOT_ASSESSED: &str = "not assessed";
 
+/// The note of a null system whose null variants phase leaves on one copy
+/// or on both.
+const POSSIBLE_LOSS: &str = "possible loss of the antigen: phase does not resolve whether null variants affect one chromosome or both";
+
 /// The note of a system read from null rows, while the antigen reads present.
 const NULL_LIMIT: &str = "a null allele the table does not hold (one of two or more variants, or a large deletion) goes unseen";
 
@@ -488,7 +492,7 @@ fn null_copies<'a>(nulls: &[&'a Site]) -> NullCopies<'a> {
                 extra.push("phase places the null variants on the same chromosome".to_owned());
             } else {
                 ambiguous_phase = true;
-                extra.push("possible loss of the antigen: phase does not resolve whether null variants affect one chromosome or both".to_owned());
+                extra.push(POSSIBLE_LOSS.to_owned());
             }
         }
     }
@@ -1335,6 +1339,18 @@ fn bombay(rows: &mut [Row]) {
         null_system("H").expect("H"),
         null_system("Secretor").expect("Secretor"),
     );
+    if rows[h].phenotype == NOT_DETERMINED {
+        // Red-cell A and B are made on H: an ABO phenotype read while H is
+        // not determined does not exclude Bombay or para-Bombay.
+        if rows[abo].phenotype != NOT_DETERMINED && rows[abo].phenotype != NOT_ASSESSED {
+            rows[abo].add_note(if rows[h].note.contains(POSSIBLE_LOSS) {
+                "H (FUT1) status not determined: two or more FUT1 null variants were found and phase does not show whether they are on one chromosome or both; red-cell A and B expression needs H, so Bombay or para-Bombay is not excluded"
+            } else {
+                "H (FUT1) status not determined: red-cell A and B expression needs H, so Bombay or para-Bombay is not excluded"
+            });
+        }
+        return;
+    }
     if rows[h].phenotype != hs.minus {
         return;
     }
@@ -1579,6 +1595,44 @@ mod tests {
                 assert_eq!(rows[2].confidence, confidence);
             }
         }
+    }
+
+    /// An ABO phenotype read while H is not determined says Bombay is not
+    /// excluded, and names unresolved FUT1 null phase when that is why; a
+    /// determined H adds nothing.
+    #[test]
+    fn abo_says_bombay_is_not_excluded_when_h_is_not_determined() {
+        let h = null_system("H").unwrap();
+        let secretor = null_system("Secretor").unwrap();
+        let rows = |h_row: Row, abo: &str| {
+            let mut rows = [
+                h_row,
+                Row::new("Secretor", secretor.plus, ".", "high", ""),
+                Row::new("ABO", abo, "O.01/O.01", "high", "abo note"),
+            ];
+            bombay(&mut rows);
+            rows
+        };
+        let phase = Row::not_determined("H", format!("null alleles: a x1, b x1; {POSSIBLE_LOSS}"));
+        let r = rows(phase, "O");
+        assert_eq!((&r[2].phenotype[..], r[2].confidence), ("O", "high"));
+        assert_eq!(
+            r[2].note,
+            "abo note; H (FUT1) status not determined: two or more FUT1 null variants were found \
+             and phase does not show whether they are on one chromosome or both; red-cell A and B \
+             expression needs H, so Bombay or para-Bombay is not excluded"
+        );
+        let r = rows(Row::not_determined("H", "FUT1 c.1051G>T: no call"), "A");
+        assert_eq!(
+            r[2].note,
+            "abo note; H (FUT1) status not determined: red-cell A and B expression needs H, so \
+             Bombay or para-Bombay is not excluded"
+        );
+        let r = rows(Row::new("H", h.plus, "H/H", "high", ""), "O");
+        assert_eq!(r[2].note, "abo note");
+        // An ABO row that is not read itself gets no note.
+        let r = rows(Row::not_determined("H", ""), NOT_DETERMINED);
+        assert_eq!(r[2].note, "abo note");
     }
 
     #[test]
