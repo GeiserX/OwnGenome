@@ -183,12 +183,30 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
     Ok(out)
 }
 
+/// What to do when the declared and the measured sex differ: rerunning the
+/// same input gives the same answer, and a real sex-chromosome difference
+/// (47,XXY, a 45,X mosaic) has its own clinical test.
+pub(super) const SEX_MISMATCH_PLAN: &[&str] = &[
+    "Read nothing else in this report until this is understood.",
+    "Check the sample's label and the sex given to the run. If either was wrong, correct it and run it again.",
+    "If both are right, the reads may show a real sex-chromosome difference: ask a doctor about a karyotype or a chromosomal microarray.",
+];
+
+/// What to do when two runs hold the same genome: a duplicate row, a
+/// resequenced sample or an identical twin is not fixed by a rerun.
+pub(super) const SAME_PERSON_PLAN: &[&str] = &[
+    "Read nothing else in this report until this is understood.",
+    "Check the labels of both samples, and whether one is a known duplicate, a resequenced sample or an identical twin.",
+    "Run it again only if an input was wrong.",
+];
+
 pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
     let d = data(summary, "sample_qc");
     if string(d, "sex_check") == "mismatch" {
         found.push(Finding::new(Level::Trust, "qc", &["sex"], "Declared and measured sex differ",
             "The sex the reads show differs from the one declared: a swapped or mislabelled sample, or a real sex-chromosome difference.")
-            .evidence_fields(d, &[("Declared", "declared_sex"), ("From the reads", "inferred_sex")]));
+            .evidence_fields(d, &[("Declared", "declared_sex"), ("From the reads", "inferred_sex")])
+            .plan(SEX_MISMATCH_PLAN));
     } else if string(d, "sex_check") != "ok" && indexcov_sex_differs(summary) {
         // Step 33 did not run, or did not check the sex: step 16's indexcov
         // check is the only one, and it disagrees with the declared sex.
@@ -196,7 +214,8 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
         found.push(Finding::new(Level::Trust, "qc", &["sex"], "Declared and measured sex differ",
             "The sex the reads show differs from the one declared: a swapped or mislabelled sample, or a real sex-chromosome difference.")
             .evidence("Declared", val(run, "declared_sex"))
-            .evidence("From the reads (indexcov)", val(summary.section("sex_check").data, "inferred_sex")));
+            .evidence("From the reads (indexcov)", val(summary.section("sex_check").data, "inferred_sex"))
+            .plan(SEX_MISMATCH_PLAN));
     }
     if string(d, "contamination") == "warn" {
         add_row(found, "qc", Level::Review, || {
@@ -227,7 +246,8 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
                     format!("The same person as {firm}"),
                     "Two runs of this server hold the same genome.",
                 )
-                .evidence("Matches", &Value::Str(firm)),
+                .evidence("Matches", &Value::Str(firm))
+                .plan(SAME_PERSON_PLAN),
             ))
         });
         add_row(found, "qc", Level::Trust, || {
