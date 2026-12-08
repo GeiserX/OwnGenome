@@ -364,6 +364,46 @@ fn x_linked_dominant_genes_read_that_a_daughter_can_be_affected() {
 }
 
 #[test]
+fn a_male_lethal_x_linked_dominant_change_names_pregnancy_loss() {
+    // Focal dermal hypoplasia (PORCN): a male conceptus who inherits the
+    // change is presumed lost, so a liveborn son is usually unaffected.
+    let t = Dir::new("xld-male-lethal");
+    let a = plain(&[hit(
+        "PORCN",
+        "GT:GQ:DP",
+        "0/1:60:35",
+        "Focal_dermal_hypoplasia",
+    )]);
+    let (rows, _) = screen(&t, "porcn", &a, &plain(&[]), true);
+    let why = cell(&rows, "PORCN", "explanation");
+    for part in [
+        "Each pregnancy has a 1 in 2 chance of inheriting it",
+        "A daughter who inherits it can be affected",
+        "A male pregnancy that inherits it usually ends in miscarriage",
+        "a liveborn son is usually unaffected",
+    ] {
+        assert!(why.contains(part), "{part}: {why}");
+    }
+    assert!(
+        !why.contains("a daughter or a son who inherits it can be affected"),
+        "{why}"
+    );
+    assert_eq!(
+        cell(&rows, "PORCN", "offspring_risk"),
+        "A: each pregnancy 1 in 2; male pregnancies that inherit it usually lost"
+    );
+    // Control: Rett syndrome (MECP2) keeps the general text.
+    let a = plain(&[hit("MECP2", "GT:GQ:DP", "0/1:60:30", "Rett_syndrome")]);
+    let (rows, _) = screen(&t, "mecp2", &a, &plain(&[]), true);
+    let why = cell(&rows, "MECP2", "explanation");
+    assert!(
+        why.contains("a daughter or a son who inherits it can be affected"),
+        "{why}"
+    );
+    assert!(!why.contains("miscarriage"), "{why}");
+}
+
+#[test]
 fn without_a_par_file_a_male_call_in_par1_is_one_copy_and_outside_hemizygous() {
     let list = genes(&repo("assets/carrier_genes.tsv"));
     let par = og_pedigree::Par::read(Some(&repo("assets/par_grch38.bed"))).unwrap();

@@ -216,9 +216,30 @@ fn fmr1_lines(who: &str, sex: Option<&str>, f: &[&Finding]) -> (String, String) 
     )
 }
 
+/// X-linked dominant conditions in which a male conceptus who inherits the
+/// change usually does not survive (GeneReviews: Focal Dermal Hypoplasia;
+/// microphthalmia with linear skin defects syndrome), as the carrier list
+/// names gene and condition.
+const MALE_LETHAL: [(&str, &str); 4] = [
+    ("PORCN", "Focal dermal hypoplasia"),
+    ("HCCS", "Microphthalmia with linear skin defects syndrome"),
+    ("COX7B", "Microphthalmia with linear skin defects syndrome"),
+    (
+        "NDUFB11",
+        "Microphthalmia with linear skin defects syndrome",
+    ),
+];
+
+fn male_lethal(g: &Gene) -> bool {
+    MALE_LETHAL
+        .iter()
+        .any(|(name, condition)| g.name == *name && g.condition == *condition)
+}
+
 /// One partner's lines for an X-linked dominant gene: the risk and the
 /// explanation. A child who inherits the change can be affected, a
-/// daughter as well as a son.
+/// daughter as well as a son; where male conceptuses usually do not
+/// survive, the lines say so instead.
 fn xld_lines(
     g: &Gene,
     condition: &str,
@@ -227,6 +248,24 @@ fn xld_lines(
     f: &[&Finding],
 ) -> (String, String) {
     match sex {
+        Some("female") if male_lethal(g) && two_copies(f) => (
+            format!("{who}: every pregnancy inherits; male pregnancies usually lost"),
+            format!(
+                "{who} carries the change in {} on both X chromosomes (X-linked dominant: {}): every pregnancy \
+                 inherits it. A daughter can be affected. A male pregnancy usually ends in miscarriage.",
+                g.name, condition
+            ),
+        ),
+        Some("female") if male_lethal(g) => (
+            format!("{who}: each pregnancy 1 in 2; male pregnancies that inherit it usually lost"),
+            format!(
+                "{who} carries a change in {} on one X chromosome (X-linked dominant: {}). Each pregnancy has a \
+                 1 in 2 chance of inheriting it. A daughter who inherits it can be affected. A male pregnancy \
+                 that inherits it usually ends in miscarriage, so the chance of pregnancy loss is higher and a \
+                 liveborn son is usually unaffected; {who} can have signs herself.",
+                g.name, condition
+            ),
+        ),
         Some("female") if two_copies(f) => (
             format!("{who}: every child, can be affected"),
             format!(
