@@ -421,38 +421,86 @@ fn two_x_without_chry_in_the_header_is_female_with_the_xxy_caveat() {
     assert!(!why.contains("47,XXY"), "{why}");
 }
 
-/// INDEXCOV's `<id>_sex_check.tsv` with goleft's call and copy numbers.
-fn indexcov(name: &str, sex: &str, x: &str, y: &str) -> Coverage {
+/// goleft indexcov's `.ped` for one sample, as goleft 0.2.6 writes it:
+/// its `sex` column is `int(0.5 + CNchrX)`, and `p.out` is out over in.
+fn ped(name: &str, x: &str, y: &str, bins_out: u64, bins_in: u64) -> Coverage {
     let dir = std::env::temp_dir().join(format!("og-sex-infer-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("s_sex_check.tsv");
+    let path = dir.join("indexcov-indexcov.ped");
+    let goleft_sex = x.parse::<f64>().map_or(-9, |v| (0.5 + v) as i64);
     std::fs::write(
         &path,
-        format!("inferred_sex\tCNchrX\tCNchrY\n{sex}\t{x}\t{y}\n"),
+        format!(
+            "#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY\tbins.out\tbins.lo\tbins.hi\tbins.in\tslope\tp.out\tPC1\n\
+             unknown\tS\t-9\t-9\t{goleft_sex}\t-9\t{x}\t{y}\t{bins_out}\t{}\t{}\t{bins_in}\t0.950\t{:.2}\t0.00\n",
+            bins_out / 2,
+            bins_out / 4,
+            bins_out as f64 / bins_in.max(1) as f64
+        ),
     )
     .unwrap();
     coverage(path.to_str().unwrap()).unwrap()
 }
 
+/// A whole genome: about 5% of the autosome bins off the median depth.
+fn wgs(name: &str, x: &str, y: &str) -> Coverage {
+    ped(name, x, y, 9_000, 160_000)
+}
+
 #[test]
-fn a_bam_without_a_sex_takes_indexcovs() {
-    let c = indexcov("bam-m", "male", "1.01", "0.98");
+fn a_bam_without_a_sex_takes_its_copy_numbers() {
+    let c = wgs("bam-m", "1.01", "0.98");
     let rows = coverage_table(None, Some(&c), "");
     assert_eq!(get(&rows, "sex"), "male", "{rows:?}");
     assert_eq!(get(&rows, "sex_from"), "inferred");
     assert_eq!(get(&rows, "sex_evidence"), "bam_index");
     assert_eq!(get(&rows, "cn_x"), "1.01");
+    assert_eq!(get(&rows, "bins_in"), "160000");
     assert!(
         get(&rows, "sex_note").starts_with(
             "male, inferred from the genome because none was given (goleft indexcov, from the BAM index: CNchrX 1.01, CNchrY 0.98)"
         ),
         "{rows:?}"
     );
+    let c = wgs("bam-f", "1.96", "0.04");
+    assert_eq!(coverage_call(&c).0, Some(Sex::Female));
+    // Bare contig names: goleft writes CNX and CNY.
+    let dir = std::env::temp_dir().join(format!("og-sex-infer-{}-bare", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("indexcov-indexcov.ped");
+    std::fs::write(
+        &path,
+        "#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNX\tCNY\tbins.out\tbins.lo\tbins.hi\tbins.in\tslope\tp.out\n\
+         unknown\tS\t-9\t-9\t1\t-9\t0.99\t1.03\t9000\t4000\t1500\t160000\t0.950\t0.06\n",
+    )
+    .unwrap();
+    assert_eq!(
+        coverage_call(&coverage(path.to_str().unwrap()).unwrap()).0,
+        Some(Sex::Male)
+    );
 }
 
 #[test]
-fn a_bam_indexcov_cannot_read_is_unknown_and_says_what_runs_without_it() {
-    let c = indexcov("bam-u", "unknown", "1.48", "0.31");
+fn turner_45x_is_unknown_not_male() {
+    // goleft's own column says 1 (male): it rounds chrX and ignores chrY.
+    let c = wgs("turner", "1.00", "0.00");
+    let (sex, why) = coverage_call(&c);
+    assert_eq!(sex, None, "{why}");
+    assert!(why.contains("45,X or 47,XXY"), "{why}");
+}
+
+#[test]
+fn klinefelter_47xxy_is_unknown_not_female() {
+    // goleft's own column says 2 (female).
+    let (sex, why) = coverage_call(&wgs("xxy", "2.00", "1.00"));
+    assert_eq!(sex, None, "{why}");
+}
+
+#[test]
+fn copy_numbers_between_the_sexes_are_unknown() {
+    // goleft's own column says 1 (male) for 1.48.
+    let c = wgs("bam-u", "1.48", "0.31");
+    assert_eq!(coverage_call(&c).0, None);
     let rows = coverage_table(None, Some(&c), "");
     assert_eq!(get(&rows, "sex"), "", "{rows:?}");
     assert_eq!(get(&rows, "sex_from"), "unknown");
@@ -466,11 +514,38 @@ fn a_bam_indexcov_cannot_read_is_unknown_and_says_what_runs_without_it() {
         note.contains("ExpansionHunter and the Y-chromosome steps are skipped"),
         "{note}"
     );
+    // A missing copy number is unknown too.
+    assert_eq!(coverage_call(&wgs("na", "NA", "NA")).0, None);
+    assert_eq!(coverage_call(&wgs("y-high", "2.00", "0.40")).0, None);
 }
 
 #[test]
-fn a_bam_declared_against_indexcov() {
-    let c = indexcov("bam-mm", "female", "1.97", "0.00");
+fn a_slice_or_capture_is_unknown_whatever_its_copy_numbers() {
+    // A slice of a male genome: chrX and chrY near 2 against a median of
+    // almost no autosome bins. goleft's own column says 2 (female).
+    let c = ped("slice", "2.02", "0.05", 150_000, 900);
+    let (sex, why) = coverage_call(&c);
+    assert_eq!(sex, None, "{why}");
+    assert!(why.contains("not even across the genome"), "{why}");
+    // Male-looking numbers do not get through either.
+    assert_eq!(
+        coverage_call(&ped("slice-m", "1.00", "1.00", 150_000, 900)).0,
+        None
+    );
+    // Just over the line: more bins off the median than on it.
+    assert_eq!(
+        coverage_call(&ped("edge", "1.00", "1.00", 80_001, 80_000)).0,
+        None
+    );
+    assert_eq!(
+        coverage_call(&ped("edge-in", "1.00", "1.00", 80_000, 80_000)).0,
+        Some(Sex::Male)
+    );
+}
+
+#[test]
+fn a_bam_declared_against_its_copy_numbers() {
+    let c = wgs("bam-mm", "1.97", "0.00");
     let rows = coverage_table(Some(Sex::Male), Some(&c), "");
     assert_eq!(
         get(&rows, "sex"),

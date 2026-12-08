@@ -30,11 +30,15 @@
 //! variant calls: reference blocks (`END=` in INFO) are skipped and a
 //! `<NON_REF>` or `<*>` allele is ignored.
 //!
-//! **A BAM** (`--indexcov`, a FASTQ or BAM row with no sex given): goleft
-//! indexcov's own call from the chrX and chrY copy numbers it reads from
-//! the BAM index (step 16, seconds per sample), before DeepVariant calls
-//! the sample. indexcov says `unknown` when the numbers fit neither sex.
-//! An exome has no indexcov (`--unknown-because`): its sex stays unknown.
+//! **A BAM** (`--indexcov`, a FASTQ or BAM row with no sex given): the
+//! chrX and chrY copy numbers goleft indexcov reads from the BAM index
+//! (step 16, seconds per sample), before DeepVariant calls the sample
+//! ([`coverage_call`]). Male is chrX 1 and chrY 1, female chrX 2 and chrY
+//! 0, each within [`CN_TOLERANCE`]; anything else (45,X, 47,XXY, a mosaic)
+//! is unknown. So is a BAM whose coverage is not even across the genome
+//! ([`MAX_BINS_OUT_PER_IN`]): an exome, a panel or a slice. goleft's own
+//! `sex` column is never used: it rounds CNchrX and ignores chrY. An exome
+//! run has no indexcov (`--unknown-because`): its sex stays unknown.
 //!
 //! The table (`key\tvalue`) holds the declared and the inferred sex, the sex
 //! the run uses (the declared one, else the inferred one, else none), where
@@ -431,42 +435,108 @@ pub fn table(declared: Option<Sex>, c: &Counts) -> Vec<(&'static str, String)> {
     rows(declared, inferred, &why, Source::Vcf, middle)
 }
 
-/// What goleft indexcov read from a BAM index: the sex it calls from the
-/// chrX and chrY copy numbers, and those numbers (`NA` when it gave none).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A copy number within this of a whole number is that number: chrX 1 or
+/// 2, chrY 0 or 1. The same 0.3 `og qc sample` uses to name a karyotype
+/// (docs/33-sample-qc.md, "Karyotype"). OwnGenome's threshold.
+pub const CN_TOLERANCE: f64 = 0.3;
+/// goleft counts the autosome bins of 16 kb whose depth over the sample's
+/// median lies within 0.85 to 1.15 (`bins.in`) and outside it
+/// (`bins.out`). A whole genome has most of them in. More bins out than in
+/// means the coverage is not even across the genome (an exome, a panel or
+/// a slice), and its chrX and chrY copy numbers are not read. OwnGenome's
+/// threshold: a whole genome sits far below it, a capture far above.
+pub const MAX_BINS_OUT_PER_IN: f64 = 1.0;
+
+/// What goleft indexcov read from a BAM index (its `.ped` row): the chrX
+/// and chrY copy numbers (`NA` when it gave none) and the bin counts that
+/// say whether the coverage is even across the genome.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Coverage {
-    pub inferred: Option<Sex>,
     pub cn_x: String,
     pub cn_y: String,
+    pub bins_in: Option<u64>,
+    pub bins_out: Option<u64>,
 }
 
-/// Reads INDEXCOV's `<id>_sex_check.tsv` (`inferred_sex`, `CNchrX`,
-/// `CNchrY`, a header and one row).
+/// Reads goleft indexcov's `.ped` (`indexcov-indexcov.ped`): a `#` header
+/// and one row. The copy numbers are `CNchrX`/`CNchrY` (or `CNX`/`CNY` on
+/// bare contig names). goleft's own `sex` column is not read: it is
+/// `int(0.5 + CNchrX)` (goleft 0.2.6, `indexcov.go`), blind to chrY.
 pub fn coverage(path: &str) -> Result<Coverage, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let mut lines = text.lines().filter(|l| !l.trim().is_empty());
     let (Some(head), Some(row)) = (lines.next(), lines.next()) else {
         return Err(format!("{path}: no header and row"));
     };
-    let head: Vec<&str> = head.split('\t').collect();
-    let row: Vec<&str> = row.split('\t').collect();
-    let cell = |k: &str| {
-        head.iter()
-            .position(|h| *h == k)
+    let head: Vec<&str> = head
+        .trim_start_matches('#')
+        .split('\t')
+        .map(str::trim)
+        .collect();
+    let row: Vec<&str> = row.split('\t').map(str::trim).collect();
+    let cell = |keys: &[&str]| {
+        keys.iter()
+            .find_map(|k| head.iter().position(|h| h == k))
             .and_then(|i| row.get(i))
-            .map(|v| v.trim().to_owned())
-            .ok_or_else(|| format!("{path}: no {k} column"))
+            .map(|v| (*v).to_owned())
     };
-    let inferred = match cell("inferred_sex")?.as_str() {
-        "male" => Some(Sex::Male),
-        "female" => Some(Sex::Female),
-        _ => None,
-    };
+    let cn = |keys: &[&str]| cell(keys).ok_or_else(|| format!("{path}: no {} column", keys[0]));
+    let count = |k: &str| cell(&[k]).and_then(|v| v.parse::<u64>().ok());
     Ok(Coverage {
-        inferred,
-        cn_x: cell("CNchrX")?,
-        cn_y: cell("CNchrY")?,
+        cn_x: cn(&["CNchrX", "CNX"])?,
+        cn_y: cn(&["CNchrY", "CNY"])?,
+        bins_in: count("bins.in"),
+        bins_out: count("bins.out"),
     })
+}
+
+/// The sex the copy numbers call, and why. Male: chrX and chrY both 1.
+/// Female: chrX 2 and chrY 0. Each within [`CN_TOLERANCE`]. Anything else
+/// is unknown: 45,X (chrX 1, chrY 0), 47,XXY (chrX 2, chrY 1), a mosaic,
+/// a mixed sample, a missing number, or coverage that is not even across
+/// the genome.
+pub fn coverage_call(c: &Coverage) -> (Option<Sex>, String) {
+    let numbers = format!("CNchrX {}, CNchrY {}", c.cn_x, c.cn_y);
+    let even = match (c.bins_in, c.bins_out) {
+        (Some(i), Some(o)) if i > 0 => (o as f64 / i as f64) <= MAX_BINS_OUT_PER_IN,
+        _ => false,
+    };
+    if !even {
+        let bins = match (c.bins_in, c.bins_out) {
+            (Some(i), Some(o)) => {
+                format!("{o} of the autosome bins off the median depth, {i} on it")
+            }
+            _ => "goleft gave no bin counts".to_owned(),
+        };
+        return (
+            None,
+            format!(
+                "goleft indexcov, from the BAM index: the coverage is not even across the genome ({bins}), as in an exome, a panel or a slice, so its {numbers} are not read"
+            ),
+        );
+    }
+    let near = |v: &str, whole: f64| {
+        v.parse::<f64>()
+            .is_ok_and(|n| n.is_finite() && (n - whole).abs() <= CN_TOLERANCE)
+    };
+    let low_y = c
+        .cn_y
+        .parse::<f64>()
+        .is_ok_and(|n| n.is_finite() && n <= CN_TOLERANCE);
+    let sex = if near(&c.cn_x, 1.0) && near(&c.cn_y, 1.0) {
+        Some(Sex::Male)
+    } else if near(&c.cn_x, 2.0) && low_y {
+        Some(Sex::Female)
+    } else {
+        None
+    };
+    let why = match sex {
+        Some(_) => format!("goleft indexcov, from the BAM index: {numbers}"),
+        None => format!(
+            "goleft indexcov, from the BAM index: {numbers} fit neither one X and one Y nor two X and no Y (a 45,X or 47,XXY karyotype, a mosaic or a mixed sample)"
+        ),
+    };
+    (sex, why)
 }
 
 /// The table of a BAM's coverage (`Some`), or of a sample with nothing to
@@ -479,28 +549,30 @@ pub fn coverage_table(
     let Some(c) = cov else {
         return rows(declared, None, unknown_because, Source::Nothing, Vec::new());
     };
-    let numbers = format!("CNchrX {}, CNchrY {}", c.cn_x, c.cn_y);
-    let why = match c.inferred {
-        Some(_) => format!("goleft indexcov, from the BAM index: {numbers}"),
-        None => format!("goleft indexcov cannot tell from the BAM index: {numbers}"),
-    };
-    let middle = vec![("cn_x", c.cn_x.clone()), ("cn_y", c.cn_y.clone())];
-    rows(declared, c.inferred, &why, Source::BamIndex, middle)
+    let (inferred, why) = coverage_call(c);
+    let num = |v: Option<u64>| v.map_or_else(String::new, |n| n.to_string());
+    let middle = vec![
+        ("cn_x", c.cn_x.clone()),
+        ("cn_y", c.cn_y.clone()),
+        ("bins_in", num(c.bins_in)),
+        ("bins_out", num(c.bins_out)),
+    ];
+    rows(declared, inferred, &why, Source::BamIndex, middle)
 }
 
-const USAGE: &str = "usage: og qc infer-sex [-h] (--vcf VCF | --indexcov TSV | --unknown-because TEXT) [--declared-sex {,male,female}] --out OUT\n";
+const USAGE: &str = "usage: og qc infer-sex [-h] (--vcf VCF | --indexcov PED | --unknown-because TEXT) [--declared-sex {,male,female}] --out OUT\n";
 
 const HELP: &str = "
 The sex of a sample from its VCF (somalier's chrX rule on the calls of
 chrX's single-copy part, checked against the calls on chrY's), or from its
-BAM index (goleft indexcov's call from the chrX and chrY copy numbers).
+BAM index (the chrX and chrY copy numbers goleft indexcov reads from it).
 Writes the sex the run uses (the declared one, else the inferred one, else
 none), the check of the declared sex against the genome, and the evidence.
 
 options:
   -h, --help            show this help message and exit
   --vcf VCF             the sample's VCF (its first sample's GT)
-  --indexcov TSV        INDEXCOV's <id>_sex_check.tsv
+  --indexcov PED        goleft indexcov's .ped (indexcov-indexcov.ped)
   --unknown-because TEXT
                         nothing to read: the sex is the declared one, else
                         unknown, for this reason

@@ -11,10 +11,11 @@ command -v nextflow >/dev/null || { fail "nextflow is not on PATH"; finish; }
 
 G="$GENOME_DIR"
 
-# nf_run SEX: run the pipeline on a one-row samplesheet declaring SEX. Sets
-# RC, LOG (its output) and TRACE (its trace file).
+# nf_run SEX [ARGS...]: run the pipeline on a one-row samplesheet declaring
+# SEX, with ARGS added. Sets RC, LOG (its output) and TRACE (its trace file).
 nf_run() {
-  local sex=$1 dir="${CASE_TMP}/${1}"
+  local sex=$1 dir="${CASE_TMP}/${1}${3:+-$3}"
+  shift
   rm -rf "$dir"
   mkdir -p "$dir"
   printf 'sample,vcf,vcf_index,bam,bam_index,sex\n%s,%s,%s,%s,%s,%s\n' "$SAMPLE" \
@@ -28,7 +29,7 @@ nf_run() {
       --reference "${G}/reference/GRCh38_no_alt_analysis_set.fasta" \
       --tools mosdepth \
       --outdir "${dir}/out" \
-      --max_cpus 4 --max_memory 14.GB ) > "${dir}/run.log" 2>&1
+      --max_cpus 4 --max_memory 14.GB "$@" ) > "${dir}/run.log" 2>&1
   RC=$?
   LOG="${dir}/run.log"
   cat "$LOG"
@@ -41,7 +42,7 @@ ran() {
     END {print k + 0}' "${TRACE:-/dev/null}" 2>/dev/null
 }
 
-nf_run male
+nf_run male --sex_check fail
 check "declared male: the run stops (exit ${RC})" test "$RC" -ne 0
 check "the message names the sample, the declared and the inferred sex" \
   has "Sample '${SAMPLE}': the samplesheet says sex male, but indexcov infers female from the BAM index \\(CNchrX=[0-9.]+, CNchrY=[0-9.]+\\)" "$(cat "$LOG")"
@@ -49,7 +50,15 @@ check "the message says how to go on" has 'rerun with --sex_check warn' "$(cat "
 check_eq "declared male: INDEXCOV tasks" "$(ran INDEXCOV)" 1
 check_eq "declared male: MOSDEPTH tasks (none may start before the check)" "$(ran MOSDEPTH)" 0
 
-nf_run female
+# The default, --sex_check warn: the same mismatch is logged and the run goes on
+# with the declared sex.
+nf_run male --sex_check warn
+check_eq "declared male, --sex_check warn: the run exits 0" "$RC" 0
+check "the warning names the declared sex it goes on with" \
+  has "indexcov infers female .* Going on with male \\(--sex_check fail would stop here\\)" "$(cat "$LOG")"
+check_eq "declared male, --sex_check warn: MOSDEPTH tasks" "$(ran MOSDEPTH)" 1
+
+nf_run female --sex_check fail
 check_eq "declared female (what indexcov infers here): the run exits 0" "$RC" 0
 check "the log says indexcov agrees" has "Sample '${SAMPLE}': indexcov infers female .*declared female" "$(cat "$LOG")"
 check_eq "declared female: MOSDEPTH tasks" "$(ran MOSDEPTH)" 1

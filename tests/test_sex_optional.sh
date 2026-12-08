@@ -22,7 +22,13 @@
 # (the stub's indexcov cannot tell): DeepVariant calls diploid, and
 # qc/<id>_sex.tsv says the sex came from the BAM index. A BAM whose stub
 # indexcov reads male (".stub-male." in its name) is called haploid on chrX
-# and chrY, with the inferred sex in qc/<id>_sex.tsv.
+# and chrY, with the inferred sex in qc/<id>_sex.tsv. With the tools that
+# need the sex, that male row gets ExpansionHunter, the Y steps and PRS with
+# chrX; a row of unknown sex gets none of them and PRS on the autosomes; a
+# VCF+BAM row whose VCF cannot tell is not asked of its BAM index. An exome
+# with no sex has no indexcov, an unknown sex and a diploid DeepVariant. A
+# declared sex the index contradicts warns by default and stops the run
+# with --sex_check fail.
 #
 #   bash tests/test_sex_optional.sh [RUN_ALL]
 #       RUN_ALL defaults to scripts/run-all.sh. The run-all.sh before this
@@ -144,6 +150,78 @@ if [ -n "${NEXTFLOW:-}" ]; then
     && find "${WORK}/nf-b2-work" -path '*/layout/b2/qc/b2_sex.tsv' | grep -q .; then
     pass "a BAM whose index reads male is called haploid on chrX and chrY, and the report shows no declared sex"
   else fail "a BAM whose index reads male is called as male (rc ${NF_RC}, ploidy '$(ploidy nf-b2 b2)')" "${WORK}/nf-b2.out"; fi
+  # tasks NAME PROCESS ID: tasks of PROCESS for sample ID in WORK/NAME-work, by the name Nextflow gave them.
+  tasks() {
+    find "${WORK}/$1-work" -name .command.run -exec sed -n "s/^### name: [\"']\(.*\)[\"']\$/\1/p" {} + 2>/dev/null \
+      | awk -v p="$2" -v id="$3" '{ n = $0; sub(/ \(.*/, "", n); sub(/.*:/, "", n) } n == p && index($0, "(" id ")") { k++ } END { print k + 0 }'
+  }
+  # prs_set NAME ID: the PRS score set (with_x or autosomes) PRS_SCORE_SITES scored sample ID on.
+  prs_set() {
+    local d
+    d=$(grep -l "^### name: .*PRS_SCORE_SITES ($2)" -r --include=.command.run "${WORK}/$1-work" 2>/dev/null | head -n 1)
+    [ -n "$d" ] || return 0
+    d=$(dirname "$(readlink -f "$(dirname "$d")/score_alleles.tsv")")
+    sed -n "s/^### name: .*PRS_PREPARE (\(.*\))[\"']\$/\1/p" "${d}/.command.run" 2>/dev/null
+  }
+  # test_all asks for the KIR pass and OptiType, which need hla_typing.
+  printf 'params.kir = false\nparams.hla_qc = false\n' > "${WORK}/no-kir.config"
+  # Three rows with no sex, with the tools that need one: u1, whose index
+  # cannot tell; m1, whose index reads male; vb, a VCF and a male BAM, whose
+  # stub VCF cannot tell (the BAM index is not asked).
+  mkdir -p "${G}/m1"; printf 'bam\n' > "${G}/m1/m1.stub-male.bam"; printf 'bai\n' > "${G}/m1/m1.stub-male.bam.bai"
+  {
+    echo 'sample,fastq_1,fastq_2,bam,bam_index,vcf,vcf_index,sex'
+    echo "u1,,,${REPO}/assets/stub/sample.bam,${REPO}/assets/stub/sample.bam.bai,,,"
+    echo "m1,,,${G}/m1/m1.stub-male.bam,${G}/m1/m1.stub-male.bam.bai,,,"
+    echo "vb,,,${G}/m1/m1.stub-male.bam,${G}/m1/m1.stub-male.bam.bai,${REPO}/assets/stub/sample.vcf.gz,${REPO}/assets/stub/sample.vcf.gz.tbi,"
+  } > "${WORK}/tools.csv"
+  NF_RC=0
+  (cd "$REPO" && "$NEXTFLOW" run main.nf -profile test_all -stub -ansi-log false --input "${WORK}/tools.csv" \
+    --tools expansion_hunter,stranger,y_haplogroup,y_str,prs,html_report -c "${WORK}/no-kir.config" \
+    --outdir "${WORK}/nf-tools-out" -work-dir "${WORK}/nf-tools-work") > "${WORK}/nf-tools.out" 2>&1 || NF_RC=$?
+  if [ "$NF_RC" -eq 0 ] && [ "$(tasks nf-tools EXPANSION_HUNTER m1)" = 1 ] && [ "$(tasks nf-tools Y_PILEUP m1)" = 1 ] \
+    && [ "$(tasks nf-tools Y_STR m1)" = 1 ] && [ "$(prs_set nf-tools m1)" = with_x ]; then
+    pass "a male inferred from the BAM index gets ExpansionHunter, the Y steps and PRS with chrX"
+  else fail "a male inferred from the BAM index gets the sex-dependent steps (rc ${NF_RC}, EH $(tasks nf-tools EXPANSION_HUNTER m1), Y $(tasks nf-tools Y_PILEUP m1), Y-STR $(tasks nf-tools Y_STR m1), PRS '$(prs_set nf-tools m1)')" "${WORK}/nf-tools.out"; fi
+  for s in u1 vb; do
+    if [ "$NF_RC" -eq 0 ] && [ "$(tasks nf-tools EXPANSION_HUNTER "$s")" = 0 ] && [ "$(tasks nf-tools Y_PILEUP "$s")" = 0 ] \
+      && [ "$(tasks nf-tools Y_STR "$s")" = 0 ] && [ "$(prs_set nf-tools "$s")" = autosomes ] \
+      && grep -q "Sample '${s}': expansion_hunter skipped: sex unknown" "${WORK}/nf-tools.out"; then
+      pass "${s}, of unknown sex: ExpansionHunter and the Y steps skip it, PRS scores the autosomes only"
+    else fail "${s}, of unknown sex: the sex-dependent steps skip it (rc ${NF_RC}, EH $(tasks nf-tools EXPANSION_HUNTER "$s"), Y $(tasks nf-tools Y_PILEUP "$s"), Y-STR $(tasks nf-tools Y_STR "$s"), PRS '$(prs_set nf-tools "$s")')" "${WORK}/nf-tools.out"; fi
+  done
+  if [ "$NF_RC" -eq 0 ] && [ "$(tasks nf-tools SEX_INFER vb)" = 1 ] && [ "$(tasks nf-tools SEX_FROM_COVERAGE vb)" = 0 ] \
+    && [ "$(tasks nf-tools INDEXCOV vb)" = 1 ] && [ "$(qc_sex nf-tools vb sex_from)" = unknown ]; then
+    pass "a VCF+BAM row with no sex takes it from the VCF alone, and the BAM index is not asked"
+  else fail "a VCF+BAM row with no sex takes it from the VCF alone (rc ${NF_RC}, SEX_FROM_COVERAGE $(tasks nf-tools SEX_FROM_COVERAGE vb))" "${WORK}/nf-tools.out"; fi
+  # An exome with no sex: no indexcov, the sex stays unknown, DeepVariant diploid.
+  printf 'chr1\t1000\t2000\tEXON1\n' > "${WORK}/capture.bed"
+  printf 'sample,fastq_1,fastq_2,bam,bam_index,vcf,vcf_index,sex\nx1,,,%s,%s,,,\n' \
+    "${G}/m1/m1.stub-male.bam" "${G}/m1/m1.stub-male.bam.bai" > "${WORK}/x1.csv"
+  NF_RC=0
+  # An exome's sex check is somalier's, so it needs sample_qc (test_all has its stub data).
+  (cd "$REPO" && "$NEXTFLOW" run main.nf -profile test_all -stub -ansi-log false --input "${WORK}/x1.csv" \
+    --model_type WES --capture_bed "${WORK}/capture.bed" --tools sample_qc,html_report -c "${WORK}/no-kir.config" \
+    --outdir "${WORK}/nf-x1-out" -work-dir "${WORK}/nf-x1-work") > "${WORK}/nf-x1.out" 2>&1 || NF_RC=$?
+  if [ "$NF_RC" -eq 0 ] && [ "$(tasks nf-x1 INDEXCOV x1)" = 0 ] && [ "$(qc_sex nf-x1 x1 sex_evidence)" = none ] \
+    && [ "$(qc_sex nf-x1 x1 sex_from)" = unknown ] && [ "$(ploidy nf-x1 x1)" = diploid ]; then
+    pass "an exome with no sex: no indexcov, sex unknown, DeepVariant diploid"
+  else fail "an exome with no sex runs with the sex unknown (rc ${NF_RC}, ploidy '$(ploidy nf-x1 x1)')" "${WORK}/nf-x1.out"; fi
+  # A declared sex the BAM index contradicts: the default warns and goes on
+  # with it, --sex_check fail stops the run.
+  printf 'sample,fastq_1,fastq_2,bam,bam_index,vcf,vcf_index,sex\nd1,,,%s,%s,,,female\n' \
+    "${G}/m1/m1.stub-male.bam" "${G}/m1/m1.stub-male.bam.bai" > "${WORK}/d1.csv"
+  nfstub nf-d1 "${WORK}/d1.csv"
+  if [ "$NF_RC" -eq 0 ] && grep -q "Sample 'd1': the samplesheet says sex female, but indexcov infers male .*Going on with female (--sex_check fail would stop here)" "${WORK}/nf-d1.out" \
+    && [ "$(ploidy nf-d1 d1)" = diploid ]; then
+    pass "a declared sex the BAM index contradicts: by default the run warns and goes on with it"
+  else fail "a declared sex the BAM index contradicts warns by default (rc ${NF_RC}, ploidy '$(ploidy nf-d1 d1)')" "${WORK}/nf-d1.out"; fi
+  NF_RC=0
+  (cd "$REPO" && "$NEXTFLOW" run main.nf -profile test -stub -ansi-log false --input "${WORK}/d1.csv" --sex_check fail \
+    --outdir "${WORK}/nf-d1f-out" -work-dir "${WORK}/nf-d1f-work") > "${WORK}/nf-d1f.out" 2>&1 || NF_RC=$?
+  if [ "$NF_RC" -ne 0 ] && grep -q "rerun with --sex_check warn" "${WORK}/nf-d1f.out" && [ "$(tasks nf-d1f DEEPVARIANT d1)" = 0 ]; then
+    pass "--sex_check fail stops the run on it, before DeepVariant"
+  else fail "--sex_check fail stops the run (rc ${NF_RC}, DeepVariant $(tasks nf-d1f DEEPVARIANT d1))" "${WORK}/nf-d1f.out"; fi
 else
   echo "SKIP main.nf: set NEXTFLOW to a nextflow to run the stub cases"
 fi
