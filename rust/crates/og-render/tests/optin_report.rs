@@ -114,6 +114,42 @@ fn the_chip_lines_show_the_call_the_limit_and_the_uncovered_gene() {
     assert!(frame_of(&page, "chip").contains("<h2>Clonal Haematopoiesis (CHIP)</h2>"));
 }
 
+#[test]
+fn a_chip_call_says_which_filters_mutect2_ran_without() {
+    let with = |filters: &str| CHIP_CALL.replacen('{', &format!("{{{filters}"), 1);
+    // A run without a panel of normals names it, in both reports.
+    let (txt, page) = both(&chip_summary(&with(
+        r#""filters": "gnomad,contamination", "#,
+    )));
+    let want = "Mutect2 ran without a panel of normals (a recurring sequencing artefact is not removed). scripts/setup.sh --somatic-data installs it.";
+    assert!(txt.contains(want), "{txt}");
+    assert!(frame_of(&page, "chip").contains(&want.replace('\'', "&#x27;")));
+    let s = parse(&chip_summary(&with(r#""filters": "none", "#)));
+    let lines = chip::lines(&s.section("chip"), "S1").unwrap().join("\n");
+    for want in [
+        "Mutect2 ran without gnomAD's germline resource (an inherited variant is told apart by its VAF alone); without a panel of normals",
+        "; without the contamination estimate (another person's DNA in the sample can pass as a small clone). scripts/setup.sh --somatic-data installs them.",
+    ] {
+        assert!(lines.contains(want), "{want} not in {lines}");
+    }
+    // All three: nothing to say.
+    let s = parse(&chip_summary(&with(
+        r#""filters": "gnomad,pon,contamination", "#,
+    )));
+    let lines = chip::lines(&s.section("chip"), "S1").unwrap().join("\n");
+    assert!(!lines.contains("Mutect2 ran without") && !lines.contains("does not record"));
+    // A summary that does not say, beside a call.
+    let s = parse(&chip_summary(CHIP_CALL));
+    let lines = chip::lines(&s.section("chip"), "S1").unwrap().join("\n");
+    assert!(lines.contains("This run does not record whether Mutect2 had gnomAD's germline resource, a panel of normals and the contamination estimate"), "{lines}");
+    // No call: a missing filter adds calls and never hides one.
+    let s = parse(&chip_summary(
+        r#"{"calls": [], "median_limit": null, "filters": "none"}"#,
+    ));
+    let lines = chip::lines(&s.section("chip"), "S1").unwrap().join("\n");
+    assert!(!lines.contains("Mutect2 ran without"), "{lines}");
+}
+
 // --- step 47, viral -----------------------------------------------------------------
 
 fn viral_summary(data: &str) -> String {

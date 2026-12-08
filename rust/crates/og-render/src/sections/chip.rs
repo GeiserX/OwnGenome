@@ -74,6 +74,50 @@ fn assessable_shares(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
     Ok(shares)
 }
 
+/// Each filter Mutect2 can run with, as `og chip report --filters` names
+/// it, and what a run without it lets through.
+const FILTERS: [(&str, &str); 3] = [
+    (
+        "gnomad",
+        "gnomAD's germline resource (an inherited variant is told apart by its VAF alone)",
+    ),
+    (
+        "pon",
+        "a panel of normals (a recurring sequencing artefact is not removed)",
+    ),
+    (
+        "contamination",
+        "the contamination estimate (another person's DNA in the sample can pass as a small clone)",
+    ),
+];
+
+/// The filters the run lacked, or that it does not say, beside a call:
+/// a missing filter lets more calls through and never hides one.
+fn filters_line(d: &Section<'_>) -> Result<Option<String>, Malformed> {
+    let used = match d.get("filters")? {
+        None | Some(Value::Null) => {
+            return Ok(Some(
+                "This run does not record whether Mutect2 had gnomAD's germline resource, a panel of normals and the contamination estimate: without them an inherited variant, a sequencing artefact or another person's DNA can pass as a clone.".to_owned(),
+            ));
+        }
+        Some(Value::Str(s)) => s.split(',').collect::<Vec<_>>(),
+        Some(_) => return Err(Malformed(format!("{PATH}.filters is not a string"))),
+    };
+    let missing: Vec<&str> = FILTERS
+        .iter()
+        .filter(|(k, _)| !used.contains(k))
+        .map(|(_, what)| *what)
+        .collect();
+    Ok(match missing.len() {
+        0 => None,
+        n => Some(format!(
+            "Mutect2 ran without {}. scripts/setup.sh --somatic-data installs {}.",
+            missing.join("; without "),
+            if n == 1 { "it" } else { "them" }
+        )),
+    })
+}
+
 /// The CHIP section's lines, the same in both reports, without the caveat:
 /// the calls, the detection limit, the genes too shallow to read and the
 /// table of the other changes.
@@ -95,6 +139,8 @@ pub fn lines(d: &Section<'_>, sample: &str) -> Result<Vec<String>, Malformed> {
     }
     if calls.is_empty() {
         out.push("No CHIP call.".to_owned());
+    } else {
+        out.extend(filters_line(d)?);
     }
     let shares = assessable_shares(d)?;
     out.push(read_support_line(d, !shares.is_empty())?);

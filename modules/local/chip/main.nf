@@ -171,6 +171,7 @@ process CHIP_REPORT {
     path(genes)
     path(gff)
     path(bed)
+    val(filters)          // the filters CHIP_MUTECT2 had: none, or a comma list of gnomad, pon, contamination
 
     output:
     tuple val(meta), path("${meta.id}_chip.tsv"),       emit: chip
@@ -183,7 +184,7 @@ process CHIP_REPORT {
     script:
     """
     og chip report --genes ${genes} --gff ${gff} --bed ${bed} --calls ${calls} --depth ${pileup} \\
-        --sample ${meta.id} --out ${meta.id}_chip.tsv --depth-out ${meta.id}_chip_depth.tsv
+        --sample ${meta.id} --out ${meta.id}_chip.tsv --depth-out ${meta.id}_chip_depth.tsv --filters ${filters}
 
     og_tree=\$(og --tree-hash)
     printf '"%s":\\n    ubuntu: %s\\n    owngenome: %s\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" "\$og_tree" > versions.yml

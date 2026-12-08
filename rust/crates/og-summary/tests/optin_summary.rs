@@ -166,6 +166,30 @@ fn chip_reads_the_call_the_median_limit_and_the_uncovered_genes() {
 }
 
 #[test]
+fn chip_keeps_the_filters_mutect2_had() {
+    let d = Dir::new("chip-filters");
+    let head = CHIP_DEPTH.replace('\n', "\tfilters\n");
+    d.put("S/chip/S_chip.tsv", CHIP_COLUMNS);
+    d.put(
+        "S/chip/S_chip_depth.tsv",
+        &format!("{head}DNMT3A\tT2\tchr2\t392\t30.0\t0.137\tcovered\t\t\tgnomad,contamination\n"),
+    );
+    let s = collect(&d.p("S"), "S");
+    assert_eq!(
+        text(at(data(&s, "chip"), &["filters"])),
+        "gnomad,contamination"
+    );
+    // An older table does not say: the summary has no filters.
+    d.put("O/chip/O_chip.tsv", CHIP_COLUMNS);
+    d.put(
+        "O/chip/O_chip_depth.tsv",
+        &format!("{CHIP_DEPTH}DNMT3A\tT2\tchr2\t392\t30.0\t0.137\tcovered\n"),
+    );
+    let s = collect(&d.p("O"), "O");
+    assert!(matches!(data(&s, "chip"), Value::Object(m) if m.get("filters").is_none()));
+}
+
+#[test]
 fn chip_reads_what_og_chip_report_writes() {
     let d = Dir::new("chip-og");
     let genes = d.put(

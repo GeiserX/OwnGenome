@@ -77,13 +77,17 @@ echo "[2/4] Mutect2, tumour-only, on $(wc -l < "${P}.bed" | tr -d ' ') coding ex
 M2=(gatk Mutect2 -R "${REF_FASTA_C}" -I "$(cpath "$BAM")" -L "$(cpath "${P}.bed")"
   -O "$(cpath "${P}_unfiltered.vcf.gz")" --f1r2-tar-gz "$(cpath "${P}_f1r2.tar.gz")"
   --native-pair-hmm-threads "$THREADS" --max-mnp-distance 0)
+# The filters Mutect2 has, for the report to name the ones it lacked.
+FILTERS=()
 if [ -f "$GNOMAD_VCF" ] && [ -f "${GNOMAD_VCF}.tbi" ]; then
   M2+=(--germline-resource "$(cpath "$GNOMAD_VCF")"); echo "  germline resource: ${GNOMAD_VCF}"
+  FILTERS+=(gnomad)
 else
   echo "  no gnomAD germline resource (${GNOMAD_VCF}): inherited variants are left out by their VAF only (docs/29-mutect2-somatic.md)."
 fi
 if [ -f "$PON_VCF" ] && [ -f "${PON_VCF}.tbi" ]; then
   M2+=(-pon "$(cpath "$PON_VCF")"); echo "  panel of normals: ${PON_VCF}"
+  FILTERS+=(pon)
 fi
 run_in --cpus "$THREADS" --memory 8g -e JAVA_TOOL_OPTIONS="$(jvm_opts 8g)" "$GATK_IMAGE" "${M2[@]}"
 run_in --cpus 2 --memory 4g -e JAVA_TOOL_OPTIONS="$(jvm_opts 4g)" "$GATK_IMAGE" gatk LearnReadOrientationModel -I "$(cpath "${P}_f1r2.tar.gz")" \
@@ -105,6 +109,7 @@ if [ -f "$COMMON_VCF" ] && [ -f "${COMMON_VCF}.tbi" ]; then
   run_in --cpus 2 --memory 4g -e JAVA_TOOL_OPTIONS="$(jvm_opts 4g)" "$GATK_IMAGE" gatk CalculateContamination -I "$(cpath "${P}_pileups.table")" \
     --tumor-segmentation "$(cpath "${P}_segments.table")" -O "$(cpath "${P}_contamination.table")"
   FILTER+=(--contamination-table "$(cpath "${P}_contamination.table")" --tumor-segmentation "$(cpath "${P}_segments.table")")
+  FILTERS+=(contamination)
   if [ ! -f "$GNOMAD_VCF" ] || [ ! -f "${GNOMAD_VCF}.tbi" ]; then
     echo "  WARNING: the contamination estimate without gnomAD's germline resource: FilterMutectCalls has no population frequency to weigh it by, so it changes few calls (docs/49-chip.md)."
   fi
@@ -131,7 +136,8 @@ run_in --cpus 1 --memory 2g "$BCFTOOLS_IMAGE" bash -euo pipefail -c '
 echo "[4/4] CHIP classes, germline exclusion and detection limit..."
 "${OG[@]}" report --genes "$(cpath "${OUTDIR}/chip_genes.tsv")" --gff "$(cpath "${P}.gff3")" --bed "$(cpath "${P}.bed")" \
   --calls "$(cpath "${P}_calls.tsv")" --depth "$(cpath "${P}_pileup.tsv")" --sample "$SAMPLE" \
-  --out "$(cpath "${P}.tsv")" --depth-out "$(cpath "${P}_depth.tsv")"
+  --out "$(cpath "${P}.tsv")" --depth-out "$(cpath "${P}_depth.tsv")" \
+  --filters "$(IFS=,; echo "${FILTERS[*]:-none}")"
 rm -f "${P}_pileup.tsv" "${P}_f1r2.tar.gz" "${P}_orientation.tar.gz" "${P}_pileups.table" "${P}_segments.table"
 
 echo ""

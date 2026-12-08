@@ -98,7 +98,7 @@ const PREPARE: Spec = Spec {
 
 const REPORT: Spec = Spec {
     prog: "og chip report",
-    usage: "usage: og chip report --genes GENES --gff GFF --bed BED --calls CALLS --depth DEPTH --sample SAMPLE --out OUT --depth-out DEPTH_OUT\n",
+    usage: "usage: og chip report --genes GENES --gff GFF --bed BED --calls CALLS --depth DEPTH --sample SAMPLE --out OUT --depth-out DEPTH_OUT [--filters FILTERS]\n",
     options: &[
         "--genes",
         "--gff",
@@ -108,6 +108,7 @@ const REPORT: Spec = Spec {
         "--sample",
         "--out",
         "--depth-out",
+        "--filters",
     ],
     positionals: &[],
     required: &[
@@ -184,6 +185,7 @@ pub fn cli(verb: &str, rest: &[String], out: &mut dyn Write, err: &mut dyn Write
                 depth: opt("--depth"),
                 out: opt("--out"),
                 depth_out: opt("--depth-out"),
+                filters: a.get("--filters").map(str::to_owned),
             };
             let lines = report::report(&files, &opt("--sample"))?;
             out.write_all(lines.as_bytes())

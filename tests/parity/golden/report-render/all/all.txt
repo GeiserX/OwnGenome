@@ -306,6 +306,7 @@
 ## Clonal Haematopoiesis (CHIP, step 49)
 ---
   DNMT3A R882H: VAF 0.05 (3 of 60 reads), .
+  This run does not record whether Mutect2 had gnomAD's germline resource, a panel of normals and the contamination estimate: without them an inherited variant, a sequencing artefact or another person's DNA can pass as a clone.
   Read-support limit: at a VAF of about 10%, a clone in the median CHIP gene has enough reads with the change 8 times in 10, calculated from the depth at each coding base (median gene depth 33x). The caller and its filters can miss more. No call here does not rule out CHIP.
   Share of each gene's coding bases assessable at the stated VAF: DNMT3A 60%, TET2 90%, ASXL1 0%, JAK2 55%, TP53 40%, SRSF2 65%.
   No read-support limit for the whole gene (too shallow or not on the reference): ASXL1, SRSF2.
