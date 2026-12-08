@@ -818,3 +818,4 @@ lookup	gene-overlapping	stderr	og lookup report writes its read notes (a file st
 lookup	gene-x	stderr	og lookup report writes its read notes (a file streamed without an index, a build it cannot verify from the header) to stderr, as og lookup query does; the oracle printed none
 lookup	gene-mt	stderr	og lookup report writes its read notes (a file streamed without an index, a build it cannot verify from the header) to stderr, as og lookup query does; the oracle printed none
 lookup	gene-d1-probe	stderr	og lookup report writes its read notes (a file streamed without an index, a build it cannot verify from the header) to stderr, as og lookup query does; the oracle printed none
+lookup-query	plain	stderr	og lookup query writes a "build is not verified" note for a VCF whose header gives no GRCh38 chromosome lengths; the oracle printed none
