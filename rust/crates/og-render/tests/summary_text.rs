@@ -1641,6 +1641,28 @@ fn put_prs_without_evaluations(d: &Sample) {
 
 const ANNOTSV_CHECKED: &str = "annotsv/S_sv_class4_5_checked.tsv";
 
+#[test]
+fn annotsv_note_does_not_dismiss_a_single_caller_call() {
+    // Recurrent CNVs between segmental duplications are often called by the
+    // depth caller alone, so one caller is no reason to call a class 4 or 5
+    // SV unlikely to be pathogenic.
+    let d = Sample::new("report-annotsv-single-caller", "S");
+    put_annotsv_checked(&d, false);
+    with_reports(&d, |txt, html| {
+        has(
+            txt,
+            &["so a single-caller class 4 or 5 call still needs a clinical test"],
+        );
+        has(
+            html,
+            &["so a single-caller class 4 or 5 call still needs a clinical test"],
+        );
+        for report in [txt, html] {
+            assert!(!report.contains("made by one caller"));
+        }
+    });
+}
+
 fn put_annotsv_checked(d: &Sample, moved: bool) {
     // The checked table uses the columns written by og sv postfilter.
     let header = "ID\tSV_chrom\tSV_start\tSV_end\tSV_type\tACMG_class\tCaller\tGene_name\tExon_edge\tExon_edge_detail\tPopulation_AF\tPopulation_source\tCommon\tAnnotSV_class\tRule\tRule_detail\n";

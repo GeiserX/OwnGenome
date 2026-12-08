@@ -95,9 +95,9 @@ The reports give two counts. **Significant (e-val < 0.01)** is every call with c
 
 ## Notes
 - Run AFTER alignment (step 2). Independent of Manta/Delly — can run in parallel.
-- CNVpytor and Manta overlap on the majority of true large CNVs; variants called by both have lower false-positive rates than single-caller calls.
+- A CNV that both CNVpytor and Manta call is better corroborated than a single-caller call. A recurrent CNV between segmental duplications is often called by CNVpytor alone, because Manta's split and paired reads map poorly there.
 - No CERN ROOT dependency — the `.pytor` store is standard HDF5, so the container is small and reproducible.
 - Reproducibility: the GC/mask resources are pinned to the CNVpytor v1.3.2 tag and mounted offline; no network access is needed at run time (see [00-reference-setup.md](00-reference-setup.md)).
-- For maximum sensitivity, intersect CNVpytor calls with Manta and Delly (step 19) for a consensus call set (step 22).
+- For higher precision, at a cost in sensitivity, intersect CNVpytor calls with Manta and Delly (step 19) for a consensus call set (step 22).
 - CNVpytor can also model B-allele frequency (`-snp`/`-baf`) for allele-specific CNV/LOH; this pipeline uses the read-depth path.
 - Read-depth import is restricted to the canonical chromosomes (`chr1`–`chr22`, `chrX`, `chrY`). The default no-ALT reference still has unplaced and unlocalized scaffolds and `chrEBV`, and a BAM aligned to a full GRCh38 reference (through `REF_FASTA`) hundreds of ALT/HLA/decoy contigs. The GC-correction data covers none of them; without this restriction `-rd` chokes on them and produces no calls.

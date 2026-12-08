@@ -93,10 +93,13 @@ pub const COMPHET_NOTE: &str = "A pair can hit both copies of the gene only in t
     variants. unknown: fewer than 2 reads or read pairs cover both positions, the reads \
     disagree, or there is no BAM; the pairs table gives the reason. A parent's genome or \
     long reads can phase it. Every pair: slivar/<sample>_compound_het_pairs.tsv";
-pub const ANNOTSV_NOTE: &str = "A class 4 or 5 SV made by one caller, a deletion on the exon edges of a transcript (the \
-    reads of a processed transcript or cDNA aligned across an intron) or one at 1% or more \
-    in AnnotSV's benign set is unlikely to be a rare pathogenic SV: check the reads before \
-    acting on it (docs/05-annotsv.md). Step 05's rules (assets/sv_rule_regions.tsv and the \
+pub const ANNOTSV_NOTE: &str = "A deletion on the exon edges of a transcript (the reads of a processed transcript or \
+    cDNA aligned across an intron) or one at 1% or more in AnnotSV's benign set is unlikely \
+    to be a rare pathogenic SV: check the reads before acting on it (docs/05-annotsv.md). A \
+    call two callers made is better corroborated than one a single caller made, but large \
+    deletions and duplications between segmental duplications (the recurrent genomic \
+    disorders) are often seen by the depth caller alone, so a single-caller class 4 or 5 \
+    call still needs a clinical test. Step 05's rules (assets/sv_rule_regions.tsv and the \
     read-depth check) move a class 4 or 5 call to class 3 when it lies in a coding tandem \
     repeat, an immunoglobulin or T-cell receptor locus or the MHC, names a pseudogene by a \
     disease gene's alias, or its read depth does not show the change; those calls are \
