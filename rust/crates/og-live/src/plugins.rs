@@ -202,13 +202,20 @@ pub fn report_filter(live: &Live, run: &str, html: String) -> String {
     if viewer_ready(live).is_some() {
         return html;
     }
+    point_at_site(run, &html)
+}
+
+/// `html` with its viewer links and note pointed at this site's viewer of
+/// `run`, and without the line on where the local links fail.
+fn point_at_site(run: &str, html: &str) -> String {
     let here = format!("/runs/{}/viewer/", quote(run));
     html.replace(
         &format!("href=\"{}#", og_render::html::VIEWER_URL),
         &format!("href=\"{here}#"),
     )
-    .replace(og_render::notes::VIEWER_NOTE, LIVE_NOTE)
+    .replace(&format!("\n{}", og_render::html::VIEWER_OFFLINE), "")
     .replace(og_render::html::VIEWER_OFFLINE, "")
+    .replace(og_render::notes::VIEWER_NOTE, LIVE_NOTE)
 }
 
 /// The note the served report carries for the site's viewer.
@@ -926,6 +933,27 @@ mod tests {
         assert!(valid_finding_id("clinvar-brca1-1") && valid_finding_id("0"));
         assert!(!valid_finding_id("") && !valid_finding_id("-a") && !valid_finding_id("A"));
         assert!(!valid_finding_id(&"a".repeat(81)) && valid_finding_id(&"a".repeat(80)));
+    }
+
+    #[test]
+    fn the_served_report_drops_the_line_on_local_links() {
+        use og_render::html::{VIEWER_OFFLINE, VIEWER_URL};
+        use og_render::notes::VIEWER_NOTE;
+        let page = format!(
+            "<a href=\"{VIEWER_URL}#chr1:5\">chr1:5</a>\n{VIEWER_NOTE}\n{VIEWER_OFFLINE}\n<p>next</p>"
+        );
+        let served = point_at_site("S1", &page);
+        assert!(!served.contains(VIEWER_OFFLINE.trim()), "{served}");
+        assert!(!served.contains(VIEWER_URL), "{served}");
+        assert!(
+            served.contains("href=\"/runs/S1/viewer/#chr1:5\""),
+            "{served}"
+        );
+        assert_eq!(served.matches(LIVE_NOTE).count(), 1, "{served}");
+        assert!(
+            served.contains(&format!("{LIVE_NOTE}\n<p>next</p>")),
+            "{served}"
+        );
     }
 
     #[test]
