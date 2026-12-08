@@ -1506,3 +1506,96 @@ fn genes_rebuilds_the_list() {
         "a panel gene GENCODE does not have stops it: {rc} {log}"
     );
 }
+
+/// Reads of an intronless copy of a gene (a processed pseudogene, or cDNA)
+/// split at each exon junction, and Delly calls the skipped intron a short
+/// deletion that can reach a few bases into the exons beside it. Such a
+/// call is kept but flagged and counted; a true exon loss and a deletion
+/// with only one end at an exon edge are not flagged.
+#[test]
+fn a_short_deletion_matching_one_intron_is_flagged() {
+    let f = Fixture::new();
+    let t = Dir::new("intron");
+    let (cc, cp) = f.mid("CFTR", 0);
+    let (pc, pp) = f.mid("PAH", 0);
+    let (gc, gp) = f.mid("GBA1", 0);
+    // Three exons per gene (BED, 0-based half-open), around its middle.
+    let three = |c: &str, p: i64, g: &str| {
+        format!(
+            "{c}\t{}\t{}\t{g}\n{c}\t{}\t{}\t{g}\n{c}\t{}\t{}\t{g}\n",
+            p - 1000,
+            p - 900,
+            p - 500,
+            p - 400,
+            p + 500,
+            p + 600
+        )
+    };
+    let mut beds = [
+        (cc.clone(), cp, "CFTR"),
+        (pc.clone(), pp, "PAH"),
+        (gc.clone(), gp, "GBA1"),
+    ];
+    beds.sort();
+    let exons = t.put(
+        "exons.bed",
+        &beds
+            .iter()
+            .map(|(c, p, g)| three(c, *p, g))
+            .collect::<String>(),
+    );
+    // The deleted bases are the 0-based [POS, END).
+    let a = t.put(
+        "A_intron.vcf",
+        &[
+            HEAD.to_owned(),
+            // CFTR: intron 1 with 3 bases of each exon beside it
+            deldepth(&cc, cp - 903, cp - 497, "2", "0/1", "PRECISE"),
+            // PAH: a true loss of exon 3
+            deldepth(&pc, pp + 450, pp + 650, "2", "0/1", "PRECISE"),
+        ]
+        .concat(),
+    );
+    let b = t.put(
+        "B_intron.vcf",
+        &[
+            HEAD.to_owned(),
+            // GBA1: starts at the end of exon 2, ends inside exon 3
+            deldepth(&gc, gp - 398, gp + 550, "2", "0/1", "PRECISE"),
+        ]
+        .concat(),
+    );
+    let (da, db) = (format!("A={a}"), format!("B={b}"));
+    let (rc, log, rows, md) = empty_screen(
+        &f,
+        &t,
+        "intron",
+        &["--delly", &da, "--delly", &db, "--exons", &exons],
+    );
+    assert_eq!(rc, 0, "{log}");
+    let flag = "it matches one intron of the gene exactly: possible processed-pseudogene or cDNA \
+                artefact, review";
+    let cftr = cell(&rows, "CFTR", "findings_a");
+    assert!(
+        cftr.contains("(406 bp) het, 2 exons of the gene"),
+        "{rows:?}"
+    );
+    assert!(cftr.contains(flag), "{cftr}");
+    let pah = cell(&rows, "PAH", "findings_a");
+    assert!(pah.contains("(200 bp) het, 1 exon of the gene"), "{rows:?}");
+    assert!(!pah.contains("intron"), "{pah}");
+    let gba = cell(&rows, "GBA1", "findings_b");
+    assert!(gba.contains("1 exon of the gene"), "{rows:?}");
+    assert!(!gba.contains("intron"), "{gba}");
+    assert!(
+        md.contains(
+            "| A | 0 / 0 | 2 over exons of listed genes; 1 matching one intron exactly, flagged as a \
+             possible processed-pseudogene or cDNA artefact |"
+        ),
+        "{md}"
+    );
+    assert!(
+        md.contains("| B | 0 / 0 | 1 over exons of listed genes |"),
+        "{md}"
+    );
+}
