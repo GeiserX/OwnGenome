@@ -1888,7 +1888,9 @@ fn s17_a_person_who_lacks_an_antigen_gets_its_meaning() {
     ] {
         let t = run30(&[vl(name, "1/1")]);
         c.eq(
-            &format!("{name} 1/1 lacks {antigen}, a high-prevalence antigen, so {system} comes first"),
+            &format!(
+                "{name} 1/1 lacks {antigen}, a high-prevalence antigen, so {system} comes first"
+            ),
             (
                 t.order().first().cloned().unwrap_or_default(),
                 has(
