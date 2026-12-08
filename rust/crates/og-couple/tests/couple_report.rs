@@ -1506,3 +1506,61 @@ fn genes_rebuilds_the_list() {
         "a panel gene GENCODE does not have stops it: {rc} {log}"
     );
 }
+
+#[test]
+fn joint_chances_name_who_gives_the_egg_and_the_sperm() {
+    let f = Fixture::new();
+    let t = Dir::new("gametes");
+    let naga = t.put("naga.vcf", &format!("{HEAD}{}", f.hit("NAGA", "0/1", 0)));
+    let screen = |name: &str, ped: &str| {
+        let ped = t.put(&format!("{name}.tsv"), ped);
+        let (ca, cb) = (format!("A={naga}"), format!("B={naga}"));
+        let out = t.path(name);
+        let (rc, log) = og(
+            "screen",
+            &[
+                "--pedigree",
+                &ped,
+                "--genes",
+                &f.genes,
+                "--par-bed",
+                &f.par,
+                "--clinvar",
+                &ca,
+                "--clinvar",
+                &cb,
+                "--out-dir",
+                &out,
+            ],
+        );
+        assert_eq!(rc, 0, "{log}");
+        (
+            log,
+            by_gene(&format!("{out}/couple_A_B.tsv")),
+            read(&format!("{out}/couple_A_B.md")),
+        )
+    };
+    let assume = "The chances for a child below assume that A and B are the two people who give the egg and the sperm.";
+    // A female and a male partner: the assumption, no same-sex sentence.
+    let (log, rows, md) = screen("fm", PED);
+    assert!(md.contains(assume), "{md}");
+    assert!(!md.contains("both recorded as"), "{md}");
+    assert!(!log.contains("both recorded as"), "{log}");
+    assert_eq!(cell(&rows, "NAGA", "result"), "shared");
+    // Two female partners: the report and stdout say the pair chances may not apply.
+    let ff = "sample\tsex\tfather\tmother\tpartner\nA\tfemale\t.\t.\tB\nB\tfemale\t.\t.\tA\n";
+    let (log, rows, md) = screen("ff", ff);
+    assert!(md.contains(assume), "{md}");
+    assert!(
+        md.contains("A and B are both recorded as female: if they cannot give an egg and a sperm to the same child"),
+        "{md}"
+    );
+    assert!(
+        log.contains("A and B are both recorded as female: the chances for a child assume"),
+        "{log}"
+    );
+    // Each partner's own findings stay.
+    assert_eq!(cell(&rows, "NAGA", "result"), "shared");
+    assert_ne!(cell(&rows, "NAGA", "findings_a"), ".");
+    assert_ne!(cell(&rows, "NAGA", "findings_b"), ".");
+}

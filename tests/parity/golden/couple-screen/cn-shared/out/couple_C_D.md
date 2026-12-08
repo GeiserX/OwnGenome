@@ -2,6 +2,8 @@
 
 C (female) and D (sex unknown), partners in the pedigree. The screen covers 3292 genes of autosomal recessive and X-linked conditions (assets/carrier_genes.tsv: the ACMG and ACOG carrier screening genes and the recessive and X-linked genes of Orphanet).
 
+The chances for a child below assume that C and D are the two people who give the egg and the sperm. If a donor gives one of them, the chance is between the other partner and the donor, and the donor needs their own carrier screen.
+
 This is a screen, not a diagnosis, and not medical advice. Before acting on a result, or on its absence, see a genetic counsellor: a clinical carrier test confirms a finding, and the counsellor can say what a negative screen leaves out for your ancestry.
 
 ## Shared findings in non-X-linked genes

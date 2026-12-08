@@ -563,6 +563,29 @@ pub struct Assessed {
     pub eh: String,
 }
 
+/// The joint numbers pair the two partners' alleles in one child. That
+/// holds only when one gives the egg and the other the sperm.
+fn gametes(a: &str, b: &str, sa: &str, sb: &str) -> String {
+    let mut t = format!(
+        "The chances for a child below assume that {a} and {b} are the two people who give the egg and the sperm. \
+         If a donor gives one of them, the chance is between the other partner and the donor, and the donor needs \
+         their own carrier screen."
+    );
+    if let Some(sa) = same_sex(Some(sa), Some(sb)) {
+        t.push_str(&format!(
+            " {a} and {b} are both recorded as {sa}: if they cannot give an egg and a sperm to the same child, \
+             the chances that pair their findings do not apply to them as a couple, and each partner's own \
+             findings still count with a donor."
+        ));
+    }
+    t
+}
+
+/// The sex both partners are recorded with, when it is the same known sex.
+pub fn same_sex<'a>(sa: Option<&'a str>, sb: Option<&str>) -> Option<&'a str> {
+    sa.filter(|x| matches!(*x, "female" | "male") && Some(*x) == sb)
+}
+
 /// Everything the report of one couple says.
 pub struct Report<'a> {
     pub a: &'a str,
@@ -623,6 +646,8 @@ impl Report<'_> {
                 sx(b),
                 self.genes
             ),
+            String::new(),
+            gametes(a, b, &sx(a), &sx(b)),
             String::new(),
             COUNSEL.to_owned(),
             String::new(),

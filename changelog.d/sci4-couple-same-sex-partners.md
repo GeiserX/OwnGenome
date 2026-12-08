@@ -1,0 +1,1 @@
+- Couple screen: the report now says that its chances for a child assume the two partners give the egg and the sperm, and that a donor needs their own carrier screen. When both partners are recorded with the same sex, the report and the screen's output say the pair chances may not apply to them as a couple.

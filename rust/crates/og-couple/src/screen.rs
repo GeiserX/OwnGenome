@@ -430,6 +430,12 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
                 head.trim_matches('*')
             )
         }));
+        let sex = |s: &String| sexes.get(s).and_then(|v| v.as_deref());
+        if let Some(both) = prose::same_sex(sex(x), sex(y)) {
+            lines.push(format!(
+                "  {x} and {y} are both recorded as {both}: the chances for a child assume they give an egg and a sperm to one child (see {base}.md)"
+            ));
+        }
         // A placeholder keeps "not screened" lines in their place.
         said.push(String::new());
         lines_of.push(lines);
