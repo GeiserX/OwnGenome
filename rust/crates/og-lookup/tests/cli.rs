@@ -655,5 +655,4 @@ fn an_annotation_older_than_the_callset_is_flagged_beside_its_genotypes() {
         )),
         "{gene}"
     );
-
 }

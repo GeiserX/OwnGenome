@@ -32,7 +32,7 @@ Most questions about a genome are about one variant or one gene, often one a doc
 | `reference/consumer/23andme_v5_sites_dbsnp<build>.tsv.gz` (`setup.sh --consumer-sites`) | no | the position of 613,971 rsIDs, also where you match the reference |
 | `reference/gencode.v<release>.basic.genes.gtf` (`setup.sh`) | for gene queries | the gene's GRCh38 span |
 
-If the annotated VCF is older than `${SAMPLE}/vcf/${SAMPLE}.vcf.gz`, it can hold the genotypes of an earlier callset: lookup prints a warning and marks each genotype it reads from that file. Rerun step 13 (and 30) after you replace the callset.
+If the annotated VCF is older than `${SAMPLE}/vcf/${SAMPLE}.vcf.gz`, it can hold the genotypes of an earlier callset: lookup prints a warning and marks each genotype it reads from that file. Rerun step 13 (and 30) after you replace the callset. When step 30's file is older than step 13's (step 13 ran again after it), lookup reads step 13's newer file instead and prints a note; rerun step 30 for its scores.
 
 Lookup requires a `.tbi` or `.csi` index for both files before it can validate the recorded pair. If a file lacks an index or the gVCF lacks a pair record, lookup reads the variant VCF alone and tells you. A reference site absent from the variant VCF then reads as a no call. Restore the matching variant VCF index to validate the companion. If you rebuild either index, verify and record the pair again because the record includes both index checksums. Lookup stops if a recorded pair fails validation. See [Nextflow samplesheet inputs](nextflow.md) for how to record a verified pair.
 

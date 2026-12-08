@@ -776,6 +776,7 @@ mod tests {
                     ann: Some(&ann),
                     summary: None,
                     hide_secondary: false,
+                    ann_older_than: None,
                 },
                 &mut out,
             )
@@ -836,6 +837,7 @@ mod tests {
                     ann: annotated.then_some(&ann),
                     summary: None,
                     hide_secondary: false,
+                    ann_older_than: None,
                 },
                 &mut out,
             )
@@ -1288,6 +1290,7 @@ mod tests {
                     ann: None,
                     summary: None,
                     hide_secondary: false,
+                    ann_older_than: None,
                 },
                 &mut out,
             )
@@ -1356,6 +1359,7 @@ mod tests {
                     ann: None,
                     summary: None,
                     hide_secondary: false,
+                    ann_older_than: None,
                 },
                 &mut out,
             )
