@@ -51,6 +51,16 @@ gatk FilterMutectCalls \
   -V shifted/merged_mutect2.vcf.gz \
   --stats chrM_mutect2.vcf.gz.stats \
   --mitochondria-mode \
+  -O chrM_mutect2_fmc.vcf.gz
+
+# Mask the six artifact-prone sites (a BED of m.301, m.302, m.310, m.316,
+# m.3107 and m.16182; GATK's mitochondria pipeline does the same)
+gatk VariantFiltration \
+  -R reference.fasta \
+  -V chrM_mutect2_fmc.vcf.gz \
+  --apply-allele-specific-filters \
+  --mask artifact_prone_sites.bed \
+  --mask-name artifact_prone_site \
   -O chrM_mutect2_filtered.vcf.gz
 
 # Mark possible NuMTs, given the median autosomal depth
@@ -131,8 +141,8 @@ NuMTs are copies of mitochondrial DNA in the nuclear genome. Their reads can map
 ## Output
 - `${SAMPLE}_chrM_mutect2.vcf.gz` — Raw mitochondrial variant calls on the linear chrM, with its `.stats`
 - `shifted/shifted_mutect2.vcf.gz` — raw calls of the control region on the rotated chrM, in its positions; `shifted/merged_mutect2.vcf.gz` — those calls mapped back, merged with the linear ones outside the control region (the bash step only; Nextflow keeps them in its work directory)
-- `${SAMPLE}_chrM_mutect2_filtered.vcf.gz` — after FilterMutectCalls
-- `${SAMPLE}_chrM_filtered.vcf.gz` — after FilterMutectCalls and NuMTFilterTool, with PASS or the reasons a call failed (`possible_numt` among them); the file the reports and step 12 (haplogroup, haplocheck) read. At multiallelic sites the VCF can say PASS even when individual alternates fail. The annotation table and step 12 use each alternate's own filter
+- `${SAMPLE}_chrM_mutect2_filtered.vcf.gz` — after FilterMutectCalls and the artifact-prone site mask
+- `${SAMPLE}_chrM_filtered.vcf.gz` — after FilterMutectCalls, the mask and NuMTFilterTool, with PASS or the reasons a call failed (`possible_numt` and `artifact_prone_site` among them); the file the reports and step 12 (haplogroup, haplocheck) read. At multiallelic sites the VCF can say PASS even when individual alternates fail. The annotation table and step 12 use each alternate's own filter
 - Each variant includes an `AF` (allele fraction) field indicating heteroplasmy level
 - `${SAMPLE}_chrM_annotated.tsv` — each allele of the filtered VCF with its FILTER, AF, ClinVar record and gnomAD v3.1 frequencies (above)
 - `${SAMPLE}_mtdna_copies.tsv` — the mtDNA copy number per cell, or why it was not assessed (from `${SAMPLE}_idxstats.txt`)
@@ -157,7 +167,7 @@ PASS alone does not make a call reliable, so `summary.json` flags two kinds of h
 
 Each entry of `heteroplasmic_sites` carries both flags, and `heteroplasmic_origin_edge` and `heteroplasmic_low_af` count the flagged ones beside the `heteroplasmic` total. The rows of the annotation list carry the same two flags, so a ClinVar class on a flagged call reads as a class on a less reliable call. On those rows `origin_edge` is set for any listed call, homoplasmic or not, and `low_af` only for a heteroplasmic one. A flag never removes a call: the ClinVar pathogenic count and the confirmed variants still name it. A PASS m.3243A>G at AF 0.07 carries `low_af` and stays in both.
 
-A third flag, `artifact_prone`, is set only when true: the call's reference bases, anchor base included, overlap m.301, m.302, m.310, m.316, m.3107 or m.16182. At these six sites the sequence context makes real variants hard to tell from technical artifacts, and GATK's mitochondria pipeline and gnomAD filter every call there ([Laricchia et al. 2022](https://doi.org/10.1101/gr.276013.121)). Step 20 does not mask them, so `summary.json` flags such a heteroplasmic call, counts these calls in `heteroplasmic_artifact_prone` and names the sites in `artifact_prone_sites`. The call stays counted, like the other flags.
+A third flag, `artifact_prone`, is set only when true: the call's reference bases, anchor base included, overlap m.301, m.302, m.310, m.316, m.3107 or m.16182. At these six sites the sequence context makes real variants hard to tell from technical artifacts, and GATK's mitochondria pipeline and gnomAD filter every call there ([Laricchia et al. 2022](https://doi.org/10.1101/gr.276013.121)). Step 20 masks them the same way: GATK's VariantFiltration gives a call there FILTER `artifact_prone_site`, in the script and in the Nextflow `MITO_VARIANTS`. `summary.json` reads a call whose only filter is `artifact_prone_site`, and a PASS call at one of the sites in a VCF from before the mask, flags it, counts it in `heteroplasmic_artifact_prone` and names the sites in `artifact_prone_sites`. Unlike the other two flags, these calls are not in the `heteroplasmic` count (nor, when masked, in `pass`): such a call is more often technical than real. They stay in `heteroplasmic_sites` with the flag, because a listed site can still carry a real variant.
 
 Length variants in the D-loop poly-C tracts (m.303-315 and m.16184-16193), one C more or less, are found in most people and often read as a mix of lengths. The reports list them as "length heteroplasmy in the D-loop poly-C tracts" and leave them out of the heteroplasmic count. A call counts as in a tract when the bases it changes (an indel: the bases after its anchor base) overlap one.
 

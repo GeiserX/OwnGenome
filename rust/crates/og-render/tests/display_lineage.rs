@@ -299,7 +299,7 @@ fn mito_shows_origin_edge_and_low_af_flags_in_text_html_and_chart() {
 fn mito_flags_calls_at_artifact_prone_sites_in_text_html_and_chart() {
     let s = summary(
         r#""mito": {"state": "ok", "source": "mito/TEST_chrM_filtered.vcf.gz", "data": {
-            "pass": 30, "heteroplasmic": 2, "heteroplasmy_floor": 0.05,
+            "pass": 30, "heteroplasmic": 1, "heteroplasmy_floor": 0.05,
             "heteroplasmic_origin_edge": 0, "heteroplasmic_low_af": 0,
             "heteroplasmic_artifact_prone": 1,
             "artifact_prone_sites": ["m.301", "m.302", "m.310", "m.316", "m.3107", "m.16182"],
@@ -324,7 +324,8 @@ fn mito_flags_calls_at_artifact_prone_sites_in_text_html_and_chart() {
     for out in [&txt, &page] {
         assert!(
             out.contains(
-                "Flagged at artifact-prone sites (m.301, m.302, m.310, m.316, m.3107, m.16182"
+                "Flagged at artifact-prone sites, not in the heteroplasmic count (m.301, m.302, m.310, \
+                 m.316, m.3107, m.16182"
             ),
             "{out}"
         );

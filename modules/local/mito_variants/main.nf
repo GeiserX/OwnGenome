@@ -167,12 +167,23 @@ process MITO_VARIANTS {
     [ -z "\$T" ] || rm -rf "\$T"
     rm -f shifted/*.img
 
-    # Step 3: Filter variants (the stats are the linear pass's, over all of chrM)
+    # Step 3: Filter variants (the stats are the linear pass's, over all of chrM),
+    # then GATK's artifact-prone site mask (m.301, 302, 310, 316, 3107, 16182),
+    # as GATK's AlignAndCall.wdl and gnomAD apply it (scripts/20-mtoolbox.sh, step 4)
     gatk FilterMutectCalls \\
         -R ${reference} \\
         -V \${FILTER_IN} \\
         --stats ${prefix}_chrM_mutect2.vcf.gz.stats \\
         --mitochondria-mode \\
+        -O ${prefix}_chrM_mutect2_fmc.vcf.gz
+    printf 'chrM\\t300\\t301\\nchrM\\t301\\t302\\nchrM\\t309\\t310\\nchrM\\t315\\t316\\nchrM\\t3106\\t3107\\nchrM\\t16181\\t16182\\n' > artifact_prone_sites.bed
+    gatk IndexFeatureFile -I artifact_prone_sites.bed
+    gatk VariantFiltration \\
+        -R ${reference} \\
+        -V ${prefix}_chrM_mutect2_fmc.vcf.gz \\
+        --apply-allele-specific-filters \\
+        --mask artifact_prone_sites.bed \\
+        --mask-name artifact_prone_site \\
         -O ${prefix}_chrM_mutect2_filtered.vcf.gz
 
     # Step 4: Mark possible NuMTs. The median autosomal depth is the depth at

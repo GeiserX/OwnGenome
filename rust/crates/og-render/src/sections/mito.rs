@@ -96,7 +96,8 @@ pub fn mito_variant_text(v: &Value) -> Result<String, Malformed> {
 /// The flag on a call at one of the artifact-prone chrM sites.
 const ARTIFACT_PRONE_TEXT: &str = "artifact-prone site";
 
-/// The line or stat label for heteroplasmic calls at artifact-prone sites.
+/// The line or stat label for heteroplasmic calls at artifact-prone sites,
+/// which the summary counts apart from the heteroplasmic count.
 fn artifact_label(d: &Section<'_>) -> Result<String, Malformed> {
     let sites = match d.get("artifact_prone_sites")?.filter(|v| truthy(v)) {
         Some(r) => items(Some(r), "sections.mito.data.artifact_prone_sites")?
@@ -107,7 +108,8 @@ fn artifact_label(d: &Section<'_>) -> Result<String, Malformed> {
         None => "m.301, m.302, m.310, m.316, m.3107, m.16182".to_owned(),
     };
     Ok(format!(
-        "Flagged at artifact-prone sites ({sites}; often technical, confirm before acting)"
+        "Flagged at artifact-prone sites, not in the heteroplasmic count ({sites}; often \
+         technical, confirm before acting)"
     ))
 }
 
