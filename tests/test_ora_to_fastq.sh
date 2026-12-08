@@ -85,6 +85,15 @@ if step 3 crash R2 && [ ! -e "${FQ}/s1_S1_L001_R2_001.fastq.gz" ] && [ -z "$(lef
   pass "a failing orad fails the step with its exit code and leaves no partial file"
 else fail "a failing orad left a partial file or did not fail the step"; fi
 
+# A reference directory that does not exist fails before orad runs, and the
+# message points to the oradata/ folder that comes with orad.
+if FAKE_ORAD=good bash "$STEP" s1 "${WORK}/no-such-ref" "${WORK}/in/s1_S1_L001_R2_001.fastq.ora" > "${WORK}/out" 2>&1; then
+  fail "a missing ORA reference directory did not fail the step"
+elif grep -q 'ORA reference directory not found' "${WORK}/out" && grep -q 'oradata/ folder that came with orad' "${WORK}/out" \
+     && [ ! -e "${FQ}/s1_S1_L001_R2_001.fastq.gz" ]; then
+  pass "a missing ORA reference directory fails the step and names the oradata/ folder that comes with orad"
+else fail "a missing ORA reference directory did not name the oradata/ folder:"; sed 's/^/    /' "${WORK}/out"; fi
+
 # R2 then decompresses: both files are in fastq/, R1 untouched.
 if step 0 good R2 && [ -s "${FQ}/s1_S1_L001_R2_001.fastq.gz" ] && [ -s "${FQ}/s1_S1_L001_R1_001.fastq.gz" ]; then
   pass "a good R2 run adds its file next to R1"
