@@ -725,8 +725,18 @@ fn two_passing_changes_in_one_codon_are_not_counted() {
         "{}",
         rows[0]["note"]
     );
-    // A synonymous partner in the codon counts too: it is not listed, but
-    // it changes the codon the reads carry.
+    // The note asks for the phase and the combined codon; it does not say
+    // the combined codon differs, which a synonymous partner disproves.
+    assert!(
+        rows[0]["note"].contains("can give another amino acid or the same one")
+            && rows[0]["note"].contains("what the combined codon encodes")
+            && !rows[0]["note"].contains("they make another amino acid"),
+        "{}",
+        rows[0]["note"]
+    );
+    // A synonymous partner in the codon counts too: it is not listed, and
+    // in cis GTC>TTC with C>T at the third base still reads TTT, Phe, so
+    // the note gives no other amino acid.
     let syn = call(
         "chr9",
         5_073_772,

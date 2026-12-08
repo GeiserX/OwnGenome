@@ -15,9 +15,9 @@
 //! - `filtered`: FilterMutectCalls did not pass it;
 //! - `low_support`: fewer than [`MIN_ALT_READS`] reads with the change;
 //! - `low_vaf`: VAF under [`CHIP_MIN_VAF`], the 2% that defines CHIP;
-//! - `same_codon`: it passed the filters but shares its codon with another
-//!   call that did, so neither record's protein change alone says what the
-//!   reads carry; not counted, listed for review;
+//! - `same_codon`: it passed the filters (or none was applied) but shares
+//!   its codon with another call that did, so its protein change alone may
+//!   not be what the reads carry; not counted, listed for review;
 //! - `chip`: in the table's classes. The note says it is a possible finding,
 //!   not a diagnosis, and adds a germline-fit sentence when its reads fit an
 //!   inherited heterozygous variant ([`fits_inherited`]);
@@ -446,8 +446,9 @@ pub fn classify(
     // The positions of the calls that passed the filters, per codon of a
     // table gene. Mutect2 runs with --max-mnp-distance 0 and bcftools csq
     // with --local-csq, so two changes in one codon come as two records,
-    // each read as if it were alone; on the same reads they make another
-    // amino acid than either record says.
+    // each read as if it were alone; on the same reads the combined codon
+    // can encode another amino acid than either record says, or the same.
+    // FILTER `.` (no filter applied) counts as passing, as in the statuses.
     let mut passed: HashMap<(&str, i128), BTreeSet<i128>> = HashMap::new();
     for c in calls {
         let field = |i: usize| c.get(i).map_or("", String::as_str);
@@ -547,7 +548,7 @@ pub fn classify(
                 (
                     "same_codon",
                     format!(
-                        "{} changes that passed the filters fall in codon {n} of {g} (positions {}): read alone this one gives {}, but on the same reads they make another amino acid; not counted until the reads show whether they are on the same copy (the PGT and PID fields of the VCF, or the reads in a viewer)",
+                        "{} changes not filtered out (FILTER PASS, or . when no filter was applied) fall in codon {n} of {g} (positions {}): read alone this one gives {}. On the same reads the combined codon can give another amino acid or the same one, and on different copies this change stands alone; not counted until the reads show whether they share a copy (the PGT and PID fields of the VCF, or the reads in a viewer) and what the combined codon encodes",
                         p.len(),
                         p.join(", "),
                         b.change
