@@ -218,11 +218,13 @@ process CLINVAR_SCREEN {
     bcftools annotate --no-version -a "\${CLINVAR_NORM}" --pair-logic exact \\
         -c "\${clinvar_cols}" -Ou shared.vcf.gz \\
         | bcftools view --no-version -i 'GT~"[1-9]"' -Ov -o hits_untagged.vcf
-    # Keep the record count with the VCF so step 39 can detect a truncated copy.
+    # Keep the record count with the VCF so step 39 can detect a truncated copy,
+    # and the REF_MISMATCH count, so the reports say how many sample records
+    # could not be compared with ClinVar.
     og clinvar join-adjacent --mode tag hits_untagged.vcf > hits_tagged.vcf
-    awk -v l="${floor_line}" '
+    awk -v l="${floor_line}" -v mm="\${REF_MISMATCH}" '
         NR == FNR { if (\$0 !~ /^#/) n++; next }
-        /^#CHROM/ { print "##PGP_CLINVAR_HIT_COUNT=" n+0; if (l != "") print l }
+        /^#CHROM/ { print "##PGP_CLINVAR_HIT_COUNT=" n+0; print "##PGP_REF_MISMATCH=" mm+0; if (l != "") print l }
         { print }
     ' hits_tagged.vcf hits_tagged.vcf > ${meta.id}_clinvar_hits.vcf
 

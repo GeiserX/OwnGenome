@@ -301,11 +301,14 @@ run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
     bcftools query -f '%CHROM\\t%POS\\t%REF\\t%ALT\\t[%GT]\\t%ID\\t%INFO/GENEINFO\\t%INFO/CLNSIG\\t%INFO/CLNREVSTAT\\n' \
       -o '$(cpath "${HITS_TSV}.body")' '$(cpath "${HITS}.part")'"
 # Store the producer's record count in the VCF header so step 39 can
-# reject a truncated copy that ends on a complete record or header line.
-awk -v gq="$MIN_GQ" -v dp="$MIN_DP" '
+# reject a truncated copy that ends on a complete record or header line,
+# and the REF_MISMATCH count, so the reports say how many sample records
+# could not be compared with ClinVar.
+awk -v gq="$MIN_GQ" -v dp="$MIN_DP" -v mm="$REF_MISMATCH" '
   NR == FNR { if ($0 !~ /^#/) n++; next }
   /^#CHROM/ {
     print "##PGP_CLINVAR_HIT_COUNT=" n+0
+    print "##PGP_REF_MISMATCH=" mm+0
     if (gq != 30 || dp != 10) print "##PGP_CALL_FLOOR=GQ=" gq ",DP=" dp
   }
   { print }

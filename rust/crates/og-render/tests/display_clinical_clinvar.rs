@@ -325,3 +325,37 @@ fn saved_callability_cutoff_accepts_supported_precision_and_rejects_extra_digits
         );
     }
 }
+
+/// The sample records step 06 could not compare with ClinVar (REF not the
+/// reference's) are said in both reports when there are any; 0 and a
+/// summary without the count say nothing.
+#[test]
+fn records_that_could_not_be_compared_with_clinvar_are_said() {
+    let line = "2 sample records could not be compared with ClinVar because their reference base differs from the reference genome (GRCh38): the screen is incomplete there.";
+    let with = |n: &str| {
+        clinvar(None).replace(
+            r#""count": 1,"#,
+            &format!(r#""count": 1, "ref_mismatch": {n},"#),
+        )
+    };
+    let [text, html] = reports(&with("2"));
+    assert!(text.contains(&format!("  {line}")), "{text}");
+    assert!(html.contains(line), "{html}");
+    assert!(
+        text.contains("  Pathogenic/Likely Pathogenic hits: 1"),
+        "the count is unchanged"
+    );
+    let [text, _] = reports(&with("1"));
+    assert!(
+        text.contains("1 sample record could not be compared"),
+        "{text}"
+    );
+    for summary in [with("0"), clinvar(None)] {
+        for report in reports(&summary) {
+            assert!(
+                !report.contains("could not be compared with ClinVar"),
+                "{report}"
+            );
+        }
+    }
+}

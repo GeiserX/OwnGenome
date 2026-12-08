@@ -1,0 +1,1 @@
+- Step 06 now keeps its count of sample records whose REF is not the reference's in the hits VCF header. `summary.json`, both reports and the live site say how many records could not be compared with ClinVar, so the screen no longer reads as complete when some could not be.

@@ -134,6 +134,20 @@ impl HitsVcf {
     }
 }
 
+/// Step 06's `##PGP_REF_MISMATCH=` count: the sample records whose REF is
+/// not the reference's, which bcftools norm kept as written and which
+/// cannot match a ClinVar allele. `None` for a hits file written before
+/// step 06 kept the count (unknown, never 0).
+pub(super) fn ref_mismatch_header(path: &str) -> Option<i128> {
+    use std::io::BufRead;
+    let reader = og_io::open(path).ok()?;
+    reader
+        .lines()
+        .map_while(Result::ok)
+        .take_while(|line| line.starts_with("##"))
+        .find_map(|line| digits(line.strip_prefix("##PGP_REF_MISMATCH=")))
+}
+
 /// Check source metadata without reading a whole sample VCF.
 pub(super) fn has_array_header(path: &str) -> bool {
     use std::io::BufRead;
@@ -897,6 +911,9 @@ pub struct ClinVar {
     /// Step 06's conflicting records some labs call pathogenic, when it
     /// wrote their table.
     pub conflicting: Option<Value>,
+    /// The sample records step 06 could not compare with ClinVar because
+    /// their REF is not the reference's; `None` when the file does not say.
+    pub ref_mismatch: Option<i128>,
 }
 
 impl ClinVar {
@@ -966,6 +983,7 @@ impl ClinVar {
             cdna_scan,
             deep_intronic,
             conflicting,
+            ref_mismatch: ref_mismatch_header(&hits.path),
         })
     }
 
@@ -992,6 +1010,9 @@ impl ClinVar {
             Value::Int((self.hits.len() - sure.len()) as i128),
         );
         m.insert("call_floor".into(), self.floor.to_json());
+        if let Some(n) = self.ref_mismatch {
+            m.insert("ref_mismatch".into(), Value::Int(n));
+        }
         m.insert(
             "frequency".into(),
             obj([
@@ -1078,6 +1099,32 @@ fn frequencies(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Step 06's `##PGP_REF_MISMATCH=` count reaches the section: 2 and 0
+    /// as written, and no key for a file written before the count (unknown).
+    #[test]
+    fn the_ref_mismatch_count_reaches_the_section() {
+        let dir = std::env::temp_dir().join(format!("og-summary-refmm-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let head = "##fileformat=VCFv4.2\n##PGP_CLINVAR_HIT_COUNT=0\n";
+        let cols = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+        for (name, extra, want) in [
+            ("two", "##PGP_REF_MISMATCH=2\n", Some(Value::Int(2))),
+            ("zero", "##PGP_REF_MISMATCH=0\n", Some(Value::Int(0))),
+            ("old", "", None),
+        ] {
+            let p = dir.join(format!("{name}.vcf"));
+            std::fs::write(&p, format!("{head}{extra}{cols}")).unwrap();
+            let p = p.to_string_lossy().into_owned();
+            let hits = HitsVcf::read(p.clone(), p);
+            let c = ClinVar::read(&hits, "", &|_| None, "S").unwrap();
+            let Value::Object(m) = c.to_json() else {
+                panic!("not an object")
+            };
+            assert_eq!(m.get("ref_mismatch").cloned(), want, "{name}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn floor_takes_the_last_value_of_each_key() {

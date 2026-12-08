@@ -311,6 +311,28 @@ pub fn call_text(h: &D<'_>) -> Result<String, Malformed> {
     ))
 }
 
+/// The line for the sample records step 06 could not compare with ClinVar
+/// (`ref_mismatch` above 0): their REF is not the reference's, so the
+/// screen is incomplete there. None at 0 or when the summary does not say.
+pub fn ref_mismatch_line(d: &D<'_>) -> Result<Option<String>, Malformed> {
+    let Some(n) = d.get("ref_mismatch")?.filter(|v| !v.is_none()) else {
+        return Ok(None);
+    };
+    let count = n.num()?;
+    if count <= 0.0 {
+        return Ok(None);
+    }
+    let n = n.text()?;
+    let records = if n == "1" {
+        "sample record"
+    } else {
+        "sample records"
+    };
+    Ok(Some(format!(
+        "{n} {records} could not be compared with ClinVar because their reference base differs from the reference genome (GRCh38): the screen is incomplete there. Check that the VCF was called on this reference."
+    )))
+}
+
 pub const CONFIRMATION_COUNT_LABEL: &str =
     "Calls needing confirmation, omitted from the confident count";
 
@@ -565,6 +587,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         d.s("count")?
     ));
     w.extend(floor_lines(&d)?.into_iter().map(|line| format!("  {line}")));
+    if let Some(line) = ref_mismatch_line(&d)? {
+        w.push(format!("  {line}"));
+    }
     w.push(format!("  ClinVar file date: {}", clinvar_release(s)?));
     let hits = d.at("hits")?;
     if hits.truthy() {
@@ -740,6 +765,9 @@ fn screen_card(s: &Summary, d: &D<'_>) -> Result<Card, Malformed> {
                 Inline::Badge(held.to_string(), Colour::Yellow),
             ),
         );
+    }
+    if let Some(line) = ref_mismatch_line(d)? {
+        body.push(Line::Note(line));
     }
     if let Some(freq) = freq_line(d)? {
         body.push(Line::Note(freq));

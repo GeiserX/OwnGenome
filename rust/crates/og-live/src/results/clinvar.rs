@@ -129,6 +129,9 @@ pub(super) fn card(summary: &Summary) -> Read<Adapter> {
         table,
     );
     out.extra("viewer", strings(viewer));
+    if let Some(line) = clinvar::ref_mismatch_line(&D::of(&sec))? {
+        out.lines.push(line);
+    }
     if let Some(line) = clinvar::freq_line(&D::of(&sec))? {
         out.lines.push(line);
     }
@@ -311,6 +314,32 @@ mod tests {
         assert!(!facts.contains(&strings([held, "2"])), "{facts:?}");
         assert!(facts.contains(&strings([held, "1"])), "{facts:?}");
         assert!(facts.contains(&strings([numeric, "1"])), "{facts:?}");
+    }
+
+    #[test]
+    fn records_that_could_not_be_compared_are_on_the_card() {
+        let with = Summary::parse(
+            r#"{"sections":{"clinvar":{"state":"ok","data":{"count":0,"by_stars":{},"ref_mismatch":3,"hits":[]}}}}"#,
+        )
+        .unwrap();
+        let lines = card(&with).unwrap().lines;
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("3 sample records could not be compared with ClinVar")),
+            "{lines:?}"
+        );
+        let without = Summary::parse(
+            r#"{"sections":{"clinvar":{"state":"ok","data":{"count":0,"by_stars":{},"ref_mismatch":0,"hits":[]}}}}"#,
+        )
+        .unwrap();
+        assert!(
+            !card(&without)
+                .unwrap()
+                .lines
+                .iter()
+                .any(|l| l.contains("could not be compared"))
+        );
     }
 
     #[test]

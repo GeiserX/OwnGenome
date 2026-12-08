@@ -10,7 +10,10 @@
 #     call no longer reads as plain "ref";
 #   - modules/local/clinvar_screen/main.nf builds the same query format (its
 #     query_format runs here, Groovy escapes undone), passes ext.min_dp, and
-#     counts REF_MISMATCH from its own bcftools norm.
+#     counts REF_MISMATCH from its own bcftools norm;
+#   - both write that count into the hits VCF header (##PGP_REF_MISMATCH=),
+#     so summary.json and the reports can say the screen is incomplete (the
+#     module's header awk runs here, Groovy escapes undone).
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 
@@ -30,6 +33,9 @@ cat > "${CASE_WORK}/hook-step06" <<'HOOK'
 shift
 out="${CASE_WORK}/genome/sample1/clinvar"
 case "$*" in
+  *"join-adjacent --mode tag "*)
+    printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n' \
+      > "${out}/sample1_clinvar_hits.vcf.part" ;;
   *"index -s "*) printf 'chr1\t248956422\t3\n' ;;
   *"index -n "*) echo 3 ;;
   *"view -H -f PASS "*) echo 1 ;;
@@ -63,6 +69,9 @@ grep -qE -- '--min-gq 30 --min-dp 10 ' <<<"$DEEP_CALL" \
   || fail "step 06 does not hand og clinvar deep-intronic its depth floor (--min-dp 10): ${DEEP_CALL:-no call}"
 QUERY=$(awk '/^run / && /bcftools query -T /' "$FAKE_DOCKER_LOG")
 grep -qF -- 'FILTER' <<<"$QUERY" || fail "step 06's always-report query reads no FILTER: ${QUERY:-no query}"
+HITS_VCF="${GENOME_DIR}/sample1/clinvar/sample1_clinvar_hits.vcf"
+grep -qx '##PGP_REF_MISMATCH=2' "$HITS_VCF" \
+  || fail "step 06's hits VCF does not carry the REF_MISMATCH count 2: $(grep '^##PGP' "$HITS_VCF" 2>/dev/null | paste -sd' ' -)"
 
 # --- scripts/06: none, and another depth floor -----------------------------------
 rm -f "${CASE_WORK}/mismatch"
@@ -71,6 +80,8 @@ rm -rf "${GENOME_DIR}/sample1/clinvar"
 CLINVAR_MIN_DP=8 run_rc step06-clean "${SCRIPTS}/06-clinvar-screen.sh" sample1
 expect_rc step06-clean 0
 output_has step06-clean "${COUNT_LINE}0$"
+grep -qx '##PGP_REF_MISMATCH=0' "${GENOME_DIR}/sample1/clinvar/sample1_clinvar_hits.vcf" \
+  || fail "step 06's hits VCF does not carry the REF_MISMATCH count 0"
 output_lacks step06-clean '^NOTICE: .* REF that is not the reference'
 grep -qE -- '--min-dp 8 ' <<<"$(awk '/^run / && /og clinvar deep-intronic /' "$FAKE_DOCKER_LOG")" \
   || fail "step 06 does not pass CLINVAR_MIN_DP=8 to og clinvar deep-intronic"
@@ -105,4 +116,18 @@ grep -qF -- "REF_MISMATCH=\\\$(grep -c '^REF_MISMATCH' norm.log || true)" "$MOD"
 # shellcheck disable=SC2016  # the module's own text
 grep -qF -- 'echo "Records whose REF differs from the reference (REF_MISMATCH): \${REF_MISMATCH}"' "$MOD" \
   || fail "the module's log has no REF_MISMATCH count"
+# The module's header awk, Groovy escapes undone, on a one-record file.
+# shellcheck disable=SC2016  # the module's own text, dollar signs included
+MOD_AWK=$(awk '/awk -v l="\$\{floor_line\}"/ { on = 1 } on { print } on && /hits_tagged\.vcf hits_tagged\.vcf/ { exit }' "$MOD" \
+  | sed -e 's/\\\$/$/g' -e 's/\${floor_line}//' -e 's/\${meta\.id}/S/g')
+[ -n "$MOD_AWK" ] || fail "the ClinVar screen module has no header awk"
+MOD_DIR="${CASE_WORK}/module-header"
+mkdir -p "$MOD_DIR"
+printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n1\t5\t.\tA\tG\t.\tPASS\t.\n' > "${MOD_DIR}/hits_tagged.vcf"
+(cd "$MOD_DIR" && REF_MISMATCH=2 bash -c "set -euo pipefail; $MOD_AWK") \
+  || fail "the module's header awk failed"
+grep -qx '##PGP_REF_MISMATCH=2' "${MOD_DIR}/S_clinvar_hits.vcf" \
+  || fail "the module's hits VCF does not carry the REF_MISMATCH count: $(cat "${MOD_DIR}/S_clinvar_hits.vcf" 2>/dev/null)"
+grep -qx '##PGP_CLINVAR_HIT_COUNT=1' "${MOD_DIR}/S_clinvar_hits.vcf" \
+  || fail "the module's hits VCF lost its record count"
 echo "both mirrors read FILTER and the depth floor, and count REF_MISMATCH: PASS"
