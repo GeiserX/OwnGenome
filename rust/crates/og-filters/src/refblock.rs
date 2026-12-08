@@ -232,29 +232,55 @@ fn depth_of(min_dp: Option<&str>, dp: Option<&str>, single_site: bool) -> Option
     num(min_dp).or_else(|| if single_site { num(dp) } else { None })
 }
 
-/// The gVCF's reference blocks over more than one base, per contig: their
-/// span and whether their MIN_DP meets [`MIN_DP`]. The expanded stream
-/// writes one record per base of such a block, with the block's FORMAT and
-/// no END, so a base inside one is judged by the block's MIN_DP alone.
-/// Each contig's blocks are sorted by start once read, beside the running
-/// maximum of their ends, so a lookup walks back only over blocks that can
-/// still reach the position.
-type Blocks = HashMap<String, (Vec<(i128, i128, bool)>, Vec<i128>)>;
+/// A record's GQ, MIN_DP and DP as written: the FORMAT values with one
+/// number each, which `bcftools convert --gvcf2vcf` copies onto every base
+/// of a block and `--trim-alt-alleles` leaves as they are. A base of the
+/// expanded stream that came from a block carries the block's.
+type DepthMark = [Option<String>; 3];
 
-/// Whether every multi-base block over `pos` has the depth: `None` when no
-/// such block covers it (a single-site call).
-fn block_depth(blocks: &Blocks, chrom: &str, pos: i128) -> Option<bool> {
+fn depth_mark(c: &[&str]) -> DepthMark {
+    let (Some(keys), Some(vals)) = (c.get(8), c.get(9)) else {
+        return [None, None, None];
+    };
+    let get = |name: &str| {
+        keys.split(':')
+            .zip(vals.split(':'))
+            .find_map(|(k, v)| (k == name).then(|| v.to_owned()))
+    };
+    [get("GQ"), get("MIN_DP"), get("DP")]
+}
+
+/// The gVCF's reference blocks over more than one base (ALT only block
+/// alleles, GT all 0), per contig: their span, whether their MIN_DP meets
+/// [`MIN_DP`], and their [`DepthMark`]. The expanded stream writes one
+/// record per base of such a block, with the block's FORMAT and no END, so
+/// a base from one is judged by the block's MIN_DP alone. Each contig's
+/// blocks are sorted by start once read, beside the running maximum of
+/// their ends, so a lookup walks back only over blocks that can still reach
+/// the position.
+type Blocks = HashMap<String, (Vec<(i128, i128, bool, DepthMark)>, Vec<i128>)>;
+
+/// The depth a record of the expanded stream at `pos` takes from the block
+/// it came from: `None` when no reference block over `pos` has the record's
+/// [`DepthMark`] (a single-site call, such as a RefCall inside a block's
+/// span, judged by its own depth), else whether that block's MIN_DP meets
+/// [`MIN_DP`]. Two reference blocks over one base leave it ambiguous which
+/// one the record came from: `Some(false)`, so it is held.
+fn block_depth(blocks: &Blocks, chrom: &str, pos: i128, mark: &DepthMark) -> Option<bool> {
     let (spans, reach) = blocks.get(chrom)?;
-    let mut k = spans.partition_point(|&(start, _, _)| start <= pos);
-    let mut found = None;
+    let mut k = spans.partition_point(|(start, ..)| *start <= pos);
+    let (mut over, mut from) = (0, None);
     while k > 0 && reach[k - 1] >= pos {
         k -= 1;
-        let (_, end, deep) = spans[k];
-        if end >= pos {
-            found = Some(found.unwrap_or(true) && deep);
+        let (_, end, deep, block_mark) = &spans[k];
+        if *end >= pos {
+            over += 1;
+            if block_mark == mark {
+                from = Some(*deep);
+            }
         }
     }
-    found
+    from.map(|deep| deep && over == 1)
 }
 
 #[derive(PartialEq, Eq)]
@@ -436,13 +462,15 @@ fn scan_calls(
                 .zip(vals.split(':'))
                 .find_map(|(k, v)| (k == name).then_some(v))
         };
-        if from_gvcf && end > pos {
+        let reference_block = c[4].split(',').all(|a| BLOCK_ALTS.contains(&a))
+            && format_value("GT").is_some_and(|gt| gt.split(['/', '|']).all(|a| a == "0"));
+        if from_gvcf && end > pos && reference_block {
             let deep = depth_of(format_value("MIN_DP"), None, false).is_some_and(|d| d >= MIN_DP);
             blocks
                 .entry(chrom.to_owned())
                 .or_default()
                 .0
-                .push((pos, end, deep));
+                .push((pos, end, deep, depth_mark(&c)));
         }
         let Some(ci) = targets.index.get(chrom).copied().filter(|_| from_gvcf) else {
             continue;
@@ -524,7 +552,7 @@ fn scan_calls(
         spans.sort_unstable();
         *reach = spans
             .iter()
-            .scan(i128::MIN, |m, &(_, end, _)| {
+            .scan(i128::MIN, |m, &(_, end, ..)| {
                 *m = (*m).max(end);
                 Some(*m)
             })
@@ -679,7 +707,12 @@ fn filter(
         if i < fills.len() && fills[i].key == key && c.len() < 5 {
             return Err(short(5));
         }
-        let call = call(&c, min_gq, from_gvcf, block_depth(&blocks, c[0], key.1));
+        let call = call(
+            &c,
+            min_gq,
+            from_gvcf,
+            block_depth(&blocks, c[0], key.1, &depth_mark(&c)),
+        );
         if call == Call::FailedAlternate {
             outcome.rejected_alternates += 1;
             // Keep this position occupied even if the expanded stream and
