@@ -1,1 +1,1 @@
-- Every row of the secondary-findings card now names the condition ACMG lists for its gene, including HIGH-impact, structural and ClinVar rows that carry no condition of their own.
+- Every row of the secondary-findings card now names the condition ACMG lists for its gene, including HIGH-impact, structural and ClinVar rows that carry no condition of their own. A finding read from a `summary.json` written before this change, whose rows lack `acmg_phenotype`, takes the disease from `assets/acmg_sf.tsv`.
