@@ -313,7 +313,10 @@ fn the_vntyper_section_in_both_reports() {
     let sub = vntyper("negative").replace("\"Not flagged\"", "\"subthreshold candidate\"");
     let (_, page) = both(&sub);
     let card = frame_of(&page, "vntyper");
-    assert!(card.contains("\">negative<") && !card.contains("badge-green"), "{card}");
+    assert!(
+        card.contains("\">negative<") && !card.contains("badge-green"),
+        "{card}"
+    );
     // Without step 52: no card, no block, and both reports list it.
     let (txt, page) = both(&summary(&[], ""));
     assert!(!page.contains("MUC1 VNTR Frameshifts") && !txt.contains("## MUC1 VNTR"));
