@@ -83,7 +83,8 @@ It reads the `family.vcf.gz` and `pedigree.tsv` the earlier run left in `$GENOME
 
    - GQ 20 or more and depth 10 or more in the child and in each parent who passes the site on (both parents, except on a son's X and Y);
    - in each such parent, fewer than 2 reads and under 5% of the reads on the new allele (the parent's `AD`; a parent with no `AD` is not checked). A parent called homozygous reference with reads on the new allele can be mosaic for it;
-   - when the child is heterozygous, 25% to 75% of the child's reads on the new allele.
+   - when the child is heterozygous, 25% to 75% of the child's reads on the new allele;
+   - the VCF does not mark the site failed: its FILTER is `PASS`, `.` (no filter applied, as GLnexus writes) or GLnexus's `MONOALLELIC`. Any other FILTER, such as `LowQual` in a VCF run by hand, keeps the candidate `low`, and `family_report.md` counts such candidates.
 
    Most candidates of a whole genome are genotype errors: confirm one that matters by another method.
 
