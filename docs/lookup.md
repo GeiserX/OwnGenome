@@ -82,9 +82,10 @@ How to read the genotype line:
 | `no usable call (...; VCF GT ...)` | zero read depth, genotype quality below 20, or a failed caller filter. The original GT and available depth and quality are shown |
 | `A/. (half call ...)` | the file supplies one allele and leaves the other unknown |
 | `this position lies inside the variant called at ...` | the position is part of a longer variant (a deletion) that starts before it |
-| `filter: RefCall` (or another filter) | the caller did not pass the call; read it as uncertain |
+| `filter: RefCall (the caller weighed a variant here and called the reference)` | a DeepVariant `RefCall` whose genotype is all reference (`0/0`): it counts as a reference call when its depth and genotype quality pass the checks above |
+| `filter: RefCall` (or another filter) `... read it as uncertain` | the caller did not pass the call, for example a `RefCall` that names an alternate allele; read it as uncertain |
 
-For a gene, `N of M bases have a usable genotype call` counts bases with a complete GT that passes the checks above. Reference blocks use their minimum depth when available. The checks use the quality and depth fields the file supplies. Each base counts once, even where records overlap. A partial alternate call masks an overlapping reference block. A separate variant with a usable genotype still counts those bases if it covers them.
+For a gene, `N of M bases have a usable genotype call` counts bases with a complete GT that passes the checks above, a confident all-reference `RefCall` included. Reference blocks use their minimum depth when available. The checks use the quality and depth fields the file supplies. Each base counts once, even where records overlap. A partial alternate call masks an overlapping reference block. A separate variant with a usable genotype still counts those bases if it covers them.
 
 Two ClinVar lines can appear. `ClinVar (pipeline's ClinVar file)` comes from the ClinVar release step 13 annotated with, the one [step 6](06-clinvar-screen.md) screens against. `clinical significance (VEP cache)` is Ensembl's copy inside the VEP cache, fixed with the cache release, so it can be older than the first.
 

@@ -135,7 +135,18 @@ fn depth_text(r: &Rec) -> String {
 }
 
 fn filtered(r: &Rec) -> bool {
-    !matches!(r.filter.as_str(), "PASS" | "." | "")
+    !matches!(r.filter.as_str(), "PASS" | "." | "") && !reference_call(r)
+}
+
+/// DeepVariant's `RefCall` with a complete genotype of reference alleles
+/// only: the caller weighed an alternate allele here and called the
+/// reference, so it is reference evidence under the depth and quality
+/// checks. A `RefCall` that names another allele or leaves one missing
+/// stays a failed call.
+fn reference_call(r: &Rec) -> bool {
+    r.filter == "RefCall"
+        && r.gt()
+            .is_ok_and(|(alleles, _)| !alleles.is_empty() && alleles.iter().all(|a| *a == Some(0)))
 }
 
 /// Evidence that prevents a genotype from being used as a call. A missing
@@ -253,6 +264,22 @@ fn site_genotype(
                 "genotype: {gt} ({what}, inside the reference block {at})"
             ));
         }
+    } else if r.pos != pos && reference_call(r) {
+        // A reference call over a longer candidate (a deletion) that
+        // starts before the position: the reference, not a variant.
+        let base = if !ref_.is_empty() && ref_ != "." {
+            ref_
+        } else {
+            "ref"
+        };
+        let gt = vec![base; bases.len()].join(if phased { "|" } else { "/" });
+        lines.push(format!(
+            "genotype: {gt} (homozygous reference, inside the reference call at {}:{} {}>{})",
+            contig_name(&r.chrom),
+            r.pos,
+            r.ref_,
+            r.real_alts().join(",")
+        ));
     } else if r.pos != pos {
         lines.push(format!(
             "genotype: this position lies inside the variant called at {}:{} {}>{}, genotype {} ({})",
@@ -279,6 +306,10 @@ fn site_genotype(
             "filter: {} (the caller did not pass this call; read it as uncertain)",
             r.filter
         ));
+    } else if reference_call(r) {
+        lines.push(
+            "filter: RefCall (the caller weighed a variant here and called the reference)".into(),
+        );
     }
     Ok(lines)
 }
@@ -684,6 +715,66 @@ mod tests {
     }
 
     #[test]
+    fn a_confident_refcall_is_reference_evidence() {
+        let rec = |line: &str| Rec::parse(&line.split('\t').collect::<Vec<_>>()).unwrap();
+        let g = Region {
+            csq: Csq::default(),
+            records: vec![
+                // A confident RefCall: the reference, counted once.
+                rec("chr7\t100\t.\tA\tC,<*>\t0\tRefCall\t.\tGT:GQ:DP\t0/0:40:30"),
+                // RefCall naming an ALT, or with a missing allele: unusable.
+                rec("chr7\t110\t.\tA\tC,<*>\t3.1\tRefCall\t.\tGT:GQ:DP\t0/1:50:30"),
+                rec("chr7\t120\t.\tA\tC,<*>\t0\tRefCall\t.\tGT:GQ:DP\t0/.:50:30"),
+                // The quality and depth checks still apply.
+                rec("chr7\t130\t.\tA\tC,<*>\t0\tRefCall\t.\tGT:GQ:DP\t0/0:10:30"),
+                rec("chr7\t140\t.\tA\tC,<*>\t0\tRefCall\t.\tGT:GQ:DP\t0/0:40:0"),
+                // Another filter on a 0/0 stays a failed call.
+                rec("chr7\t150\t.\tA\tC,<*>\t0\tLowQual\t.\tGT:GQ:DP\t0/0:40:30"),
+                // A RefCall over a deletion candidate, with no block after it.
+                rec("chr7\t160\t.\tACGTA\tA,<*>\t0\tRefCall\t.\tGT:GQ:DP\t0/0:40:30"),
+            ],
+        };
+        let site = |pos, base| site_genotype(&g, "7", pos, base, None).unwrap();
+        let confident = site(100, "A");
+        assert_eq!(
+            confident[0], "genotype: A/A (homozygous; REF A, ALT C)",
+            "{confident:?}"
+        );
+        assert_eq!(
+            confident.last().unwrap(),
+            "filter: RefCall (the caller weighed a variant here and called the reference)"
+        );
+        assert!(!confident.iter().any(|l| l.contains("uncertain")));
+        assert_eq!(
+            site(110, "A")[0],
+            "genotype: no usable call (record failed the caller's filter; VCF GT 0/1)"
+        );
+        assert_eq!(
+            site(120, "A")[0],
+            "genotype: no usable call (record failed the caller's filter; VCF GT 0/.)"
+        );
+        assert_eq!(
+            site(130, "A")[0],
+            "genotype: no usable call (genotype quality below 20; VCF GT 0/0)"
+        );
+        assert_eq!(
+            site(140, "A")[0],
+            "genotype: no usable call (zero read depth; VCF GT 0/0)"
+        );
+        assert_eq!(
+            site(150, "A")[0],
+            "genotype: no usable call (record failed the caller's filter; VCF GT 0/0)"
+        );
+        assert_eq!(
+            site(162, "G")[0],
+            "genotype: G/G (homozygous reference, inside the reference call at chr7:160 ACGTA>A)"
+        );
+        // Only the confident RefCalls count: 100 and 160-164.
+        assert_eq!(covered(&g, "7", 100, 150).unwrap(), 1);
+        assert_eq!(covered(&g, "7", 160, 164).unwrap(), 5);
+    }
+
+    #[test]
     fn zygosity_names() {
         assert_eq!(zygosity(&[Some("A"), Some("T")]), "heterozygous");
         assert_eq!(zygosity(&[Some("A"), None]), "half call");
@@ -802,7 +893,9 @@ mod tests {
             );
             assert_eq!(covered(&held, "7", 100, 105).unwrap(), 0, "{filter}");
         }
-        assert_eq!(covered(&g_refcall, "7", 100, 105).unwrap(), 3);
+        // A confident RefCall 0/0 is reference evidence over its REF span
+        // (100-104), as a PASS 0/0 record is.
+        assert_eq!(covered(&g_refcall, "7", 100, 105).unwrap(), 5);
         assert_eq!(covered(&g_lowqual, "7", 100, 105).unwrap(), 3);
 
         // Passing called variant wins over an earlier filtered called variant.
