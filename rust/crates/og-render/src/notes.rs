@@ -12,7 +12,9 @@ pub const CLINVAR_FREQ_NOTE: &str = "Check every P/LP hit's population frequency
     finding, and a hit whose frequency is unknown has not been checked.";
 pub const CALLABILITY_NOTE: &str = "A gene listed as not read could not be read reliably: too few of its reads were placed \
     on it with confidence, so a 'no finding' in it says nothing. A gene with a caller of \
-    its own is left to that caller's section.";
+    its own is left to that caller's section. Read means read depth and mapping quality \
+    only: base quality is not checked here, so a gene that was read is not proof that every \
+    genotype in it was called.";
 pub const HLA_NOTE: &str = "HLA typing from short-read WGS is approximate. If either HLA-A or HLA-B allele has a \
     T1K quality of 0 or less, that gene is not passed to PharmCAT (step 36).";
 pub const EH_NOTE: &str = "Repeat-expansion calls from short reads can be wrong at some loci, and a long expansion \
@@ -493,5 +495,24 @@ mod tests {
                 "{k}: {t}"
             );
         }
+    }
+
+    /// mosdepth counts reads by mapping quality and cannot filter bases by
+    /// base quality, so the callability caveat says what "read" leaves out.
+    #[test]
+    fn the_callability_caveat_says_read_is_depth_and_mapping_quality_only() {
+        let names = SECTION_NOTES
+            .iter()
+            .find(|(s, _)| *s == "callability")
+            .map(|(_, n)| *n)
+            .unwrap();
+        let t: Vec<&str> = names.iter().filter_map(|n| text(n)).collect();
+        assert!(
+            t.iter()
+                .any(|t| t.contains("read depth and mapping quality only")
+                    && t.contains("base quality is not checked")
+                    && t.contains("not proof that every genotype in it was called")),
+            "{t:?}"
+        );
     }
 }
