@@ -356,5 +356,8 @@ fn haplocheck_no_reads_as_no_distinguishable_mix_not_as_proof_of_origin() {
             "{out}"
         );
     }
-    assert!(!txt.contains("Contamination (haplocheck): no (level"), "{txt}");
+    assert!(
+        !txt.contains("Contamination (haplocheck): no (level"),
+        "{txt}"
+    );
 }
