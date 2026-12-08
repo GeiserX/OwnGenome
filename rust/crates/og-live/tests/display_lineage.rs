@@ -85,7 +85,10 @@ fn live_prs_card_says_which_way_a_measurement_score_points() {
         }}"#,
         "prs",
     );
-    assert!(card.contains("a higher score means a higher level"), "{card}");
+    assert!(
+        card.contains("a higher score means a higher level"),
+        "{card}"
+    );
     assert!(card.contains("PGS000064 (HDL cholesterol)"), "{card}");
 }
 
