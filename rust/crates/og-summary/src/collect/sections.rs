@@ -401,9 +401,18 @@ pub struct Callability {
     pub exons_checked: Option<usize>,
 }
 
+/// One data row of a mosdepth thresholds table of one depth.
+struct ThresholdRow {
+    chrom: String,
+    start: i128,
+    end: i128,
+    region: String,
+    counts: CallableBases,
+}
+
 /// The data rows of a mosdepth thresholds table of one depth: the depth,
-/// and each row's chromosome, region and callable counts.
-type Thresholds = (i128, Vec<(String, String, CallableBases)>);
+/// and each row's chromosome, interval, region and callable counts.
+type Thresholds = (i128, Vec<ThresholdRow>);
 
 fn thresholds(table: &str) -> Result<Thresholds, String> {
     let name = basename(table);
@@ -444,7 +453,13 @@ fn thresholds(table: &str) -> Result<Thresholds, String> {
             .checked_sub(start)
             .and_then(|total| CallableBases::new(ok, total))
             .ok_or_else(|| format!("{name}: invalid callable base count for {}", c[3]))?;
-        out.push((c[0].clone(), c[3].clone(), counts));
+        out.push(ThresholdRow {
+            chrom: c[0].clone(),
+            start,
+            end,
+            region: c[3].clone(),
+            counts,
+        });
     }
     Ok((min_depth, out))
 }
@@ -455,10 +470,53 @@ struct MeasuredExon {
     counts: CallableBases,
 }
 
+/// One row of `assets/callability_exons.tsv`: a coding exon of a catalog
+/// gene, its interval 0-based and end-exclusive as in a BED file.
+pub struct ExpectedExon {
+    pub exon: String,
+    pub gene: String,
+    pub chrom: String,
+    pub start: i128,
+    pub end: i128,
+}
+
+/// Reads `assets/callability_exons.tsv`, or `None` when the assets folder
+/// has none (then the exon table cannot be checked for missing rows).
+pub fn read_exon_catalog(assets: &str) -> Result<Option<Vec<ExpectedExon>>, String> {
+    const NAME: &str = "callability_exons.tsv";
+    if !crate::is_file(crate::join(assets, NAME)) {
+        return Ok(None);
+    }
+    let mut out = Vec::new();
+    for r in super::assets::asset_rows(assets, NAME)? {
+        let cell = |k: &str| -> Result<String, String> {
+            match r.get(k) {
+                None => Err(py_error("KeyError", &crate::repr(k))),
+                Some(v) => Ok(v.unwrap_or_default().to_owned()),
+            }
+        };
+        let v = |k: &str| cell(k).and_then(|c| int(&c).map_err(|e| py_error("ValueError", &e)));
+        out.push(ExpectedExon {
+            exon: cell("exon")?,
+            gene: cell("gene")?,
+            chrom: cell("chrom")?,
+            start: v("start")?,
+            end: v("end")?,
+        });
+    }
+    Ok(Some(out))
+}
+
 /// Read the exon table against the catalog. Keep each gene's least
 /// callable unread exon, using its exon number to break exact ties.
+/// With the exon catalog, every coding exon of a catalog gene with a
+/// position on a chromosome of the gene table (`contigs`) must have its
+/// row, at the same interval: an exon without a row was never measured,
+/// so its gene could otherwise read as read.
 fn worst_unread_exons(
     catalog: &[CatalogRow],
+    expected: Option<&[ExpectedExon]>,
+    contigs: &std::collections::HashSet<&str>,
     table: &str,
 ) -> Result<(HashMap<String, MeasuredExon>, usize), String> {
     let name = basename(table);
@@ -466,7 +524,8 @@ fn worst_unread_exons(
     let genes: std::collections::HashSet<&str> = catalog.iter().map(|r| r.gene.as_str()).collect();
     let mut worst: HashMap<String, MeasuredExon> = HashMap::new();
     let mut checked = 0;
-    for (_, region, counts) in rows {
+    for ThresholdRow { region, counts, .. } in &rows {
+        let counts = *counts;
         let Some((gene, number)) = region
             .rsplit_once(":exon")
             .and_then(|(gene, n)| n.parse::<u64>().ok().map(|number| (gene, number)))
@@ -489,11 +548,33 @@ fn worst_unread_exons(
             worst.insert(
                 gene.to_owned(),
                 MeasuredExon {
-                    exon: region,
+                    exon: region.clone(),
                     number,
                     counts,
                 },
             );
+        }
+    }
+    if let Some(expected) = expected {
+        let placed: std::collections::HashSet<&str> = catalog
+            .iter()
+            .filter(|r| r.start != ".")
+            .map(|r| r.gene.as_str())
+            .collect();
+        let measured: HashMap<&str, (&str, i128, i128)> = rows
+            .iter()
+            .map(|r| (r.region.as_str(), (r.chrom.as_str(), r.start, r.end)))
+            .collect();
+        for x in expected
+            .iter()
+            .filter(|x| placed.contains(x.gene.as_str()) && contigs.contains(x.chrom.as_str()))
+        {
+            if measured.get(x.exon.as_str()) != Some(&(x.chrom.as_str(), x.start, x.end)) {
+                return Err(format!(
+                    "{name} has no row for {} at {}:{}-{}: it was written from another assets/callability_exons.tsv; delete it and run step 16b again",
+                    x.exon, x.chrom, x.start, x.end
+                ));
+            }
         }
     }
     Ok((worst, checked))
@@ -569,28 +650,30 @@ impl Callability {
     /// Step 16b's per-gene table (mosdepth `--thresholds` of one depth over
     /// the catalog's genes: chrom, start, end, gene, bases at the depth)
     /// read against the catalog.
+    /// Without the exon catalog, an exon table is not checked for missing
+    /// rows; the summary passes it (`read_exon_catalog`).
     pub fn read(catalog: &[CatalogRow], table: &str) -> Result<Callability, String> {
-        Self::read_with_index(catalog, table, &super::scan::FolderIndex::default())
+        Self::read_with_index(catalog, None, table, &super::scan::FolderIndex::default())
     }
 
     pub(super) fn read_with_index(
         catalog: &[CatalogRow],
+        expected_exons: Option<&[ExpectedExon]>,
         table: &str,
         index: &super::scan::FolderIndex,
     ) -> Result<Callability, String> {
         let name = basename(table);
         let (min_depth, rows) = thresholds(table)?;
-        let bases: HashMap<&str, CallableBases> = rows
-            .iter()
-            .map(|(_, region, counts)| (region.as_str(), *counts))
-            .collect();
+        let bases: HashMap<&str, CallableBases> =
+            rows.iter().map(|r| (r.region.as_str(), r.counts)).collect();
         if bases.is_empty() {
             return Err(format!("{name} has no gene rows"));
         }
         // mosdepth writes no row on a contig the BAM lacks: a chromosome with
         // no row at all is not on the sample's reference; a gene missing from
         // a chromosome that has rows means another catalog wrote the table.
-        let contigs: std::collections::HashSet<&str> = rows.iter().map(|c| c.0.as_str()).collect();
+        let contigs: std::collections::HashSet<&str> =
+            rows.iter().map(|c| c.chrom.as_str()).collect();
         // The table is <sample folder>/mosdepth/ (bash) or coverage/ (Nextflow)
         // <s>_callability.bed.gz: the owner steps write into the same folder.
         let folder = std::path::Path::new(table)
@@ -614,7 +697,7 @@ impl Callability {
         });
         let (worst, exons_checked) = match &exon_table {
             Some(p) => {
-                let (w, n) = worst_unread_exons(catalog, p)?;
+                let (w, n) = worst_unread_exons(catalog, expected_exons, &contigs, p)?;
                 (w, Some(n))
             }
             None => (HashMap::new(), None),

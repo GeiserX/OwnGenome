@@ -483,7 +483,9 @@ fn read_rest(
         .map(file),
         |p| {
             let catalog = sections::read_catalog(&input.assets)?;
-            Callability::read_with_index(&catalog, p, index).map(Data::Callability)
+            let exons = sections::read_exon_catalog(&input.assets)?;
+            Callability::read_with_index(&catalog, exons.as_deref(), p, index)
+                .map(Data::Callability)
         },
     );
     let sex_check = read_at(

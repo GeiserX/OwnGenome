@@ -337,13 +337,91 @@ fn exon_rows_of_genes_outside_the_catalog_are_left_out() {
         },
         false,
     );
-    d.put_gz(
-        "mosdepth/S_callability_exons.bed.gz",
-        &format!("{HEAD}chr1\t10\t20\tNOT_A_CATALOG_GENE:exon1\t0\n"),
-    );
+    let mut rows = exons();
+    let catalog_exons = rows.len() as f64;
+    rows.push((
+        "NOT_A_CATALOG_GENE:exon1".into(),
+        "NOT_A_CATALOG_GENE".into(),
+        "chr1".into(),
+        10,
+        20,
+    ));
+    put_exons(&d, "mosdepth", &rows, &|x, n| {
+        if x.starts_with("NOT_A_CATALOG_GENE") {
+            0
+        } else {
+            n
+        }
+    });
     let v = collect(&d);
     assert!(unread(&v, "not_read").is_empty());
-    assert_eq!(num(at(data(&v), "exons_checked")), 0.0);
+    assert_eq!(num(at(data(&v), "exons_checked")), catalog_exons);
+}
+
+/// The note of an unreadable callability section.
+fn unreadable_note(v: &Value) -> &str {
+    assert_eq!(
+        st(at(section(v), "state")),
+        "unreadable",
+        "{:?}",
+        section(v)
+    );
+    st(at(section(v), "note"))
+}
+
+#[test]
+fn an_exon_table_missing_a_coding_exon_makes_the_section_unreadable() {
+    // Every gene and every exon present is read. One coding exon of a gene
+    // read on its body has no row, so it was never measured: the gene must
+    // not read as read. As with a gene table from another catalog, the
+    // section is unreadable and says how to measure again.
+    let gene = pick(false);
+    let gone = second_exon(&gene);
+    let all = exons();
+    let (_, _, chrom, s, e) = all.iter().find(|x| x.0 == gone).unwrap().clone();
+    let plan = Plan {
+        body: &|_| 1.0,
+        exon: &|_| 1.0,
+    };
+    let d = folder("exon-missing", "mosdepth", &plan, false);
+    let rows: Vec<_> = all.iter().filter(|x| x.0 != gone).cloned().collect();
+    put_exons(&d, "mosdepth", &rows, &|_, n| n);
+    let v = collect(&d);
+    let note = unreadable_note(&v);
+    assert!(
+        note.contains(&format!(
+            "S_callability_exons.bed.gz has no row for {gone} at {chrom}:{s}-{e}: it was written from another assets/callability_exons.tsv; delete it and run step 16b again"
+        )),
+        "{note}"
+    );
+
+    // The exon has a row, at another interval (another transcript or
+    // build of the table): the same.
+    let d = folder("exon-moved", "mosdepth", &plan, false);
+    let moved: Vec<_> = all
+        .iter()
+        .map(|x| {
+            let mut x = x.clone();
+            if x.0 == gone {
+                x.3 += 100;
+                x.4 += 100;
+            }
+            x
+        })
+        .collect();
+    put_exons(&d, "mosdepth", &moved, &|_, n| n);
+    let v = collect(&d);
+    assert!(
+        unreadable_note(&v).contains(&format!("has no row for {gone} at ")),
+        "{:?}",
+        section(&v)
+    );
+
+    // Control: the full table reads, and every gene is read.
+    let v = collect(&folder("exon-complete", "mosdepth", &plan, true));
+    assert_eq!(st(at(section(&v), "state")), "ok");
+    assert!(unread(&v, "not_read").is_empty(), "{:?}", data(&v));
+    assert_eq!(num(at(data(&v), "exons_checked")), all.len() as f64);
 }
 
 /// Writes step 16b's exon table under `layout` with `rows` in their order,
