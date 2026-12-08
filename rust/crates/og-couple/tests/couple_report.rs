@@ -1392,9 +1392,9 @@ fn a_cdna_flagged_hit_is_shown_but_not_modelled() {
     };
     let flagged = t.put("flagged.tsv", &check("flagged"));
     let clear = t.put("clear.tsv", &check("clear"));
-    let screen = |name: &str, b_check: &str| {
+    let screen_with = |name: &str, b_vcf: &str, b_check: &str| {
         let out = t.path(name);
-        let (a, b) = (format!("A={v}"), format!("B={v}"));
+        let (a, b) = (format!("A={v}"), format!("B={b_vcf}"));
         let (ca, cb) = (format!("A={clear}"), format!("B={b_check}"));
         let (rc, log) = og(
             "screen",
@@ -1423,6 +1423,7 @@ fn a_cdna_flagged_hit_is_shown_but_not_modelled() {
             read(&format!("{out}/couple_A_B.md")),
         )
     };
+    let screen = |name: &str, b_check: &str| screen_with(name, &v, b_check);
     let (r, md) = screen("flagged", &flagged);
     assert!(
         cell(&r, "CFTR", "findings_b").contains("flagged by step 06's cDNA read check"),
@@ -1440,6 +1441,26 @@ fn a_cdna_flagged_hit_is_shown_but_not_modelled() {
     );
     let (r, _) = screen("clear", &clear);
     assert_eq!(cell(&r, "CFTR", "genotype_model"), "ar_het_cross");
+    // The same flagged hit with no GQ or DP is set aside for its call
+    // evidence; the set-aside line keeps the cDNA flag, and the count
+    // still names it.
+    let bare = t.put(
+        "bare.vcf",
+        &format!("{HEAD}{}", hit.replace("GT:GQ:DP\t0/1:60:30", "GT\t0/1")),
+    );
+    let (_, md) = screen_with("bare", &bare, &flagged);
+    let aside = md
+        .lines()
+        .find(|l| l.contains("Set aside for B"))
+        .unwrap_or_else(|| panic!("{md}"));
+    assert!(
+        aside.contains("flagged by step 06's cDNA read check"),
+        "{md}"
+    );
+    assert!(
+        md.contains("ClinVar hits of B: 1 flagged by step 06's cDNA read check"),
+        "{md}"
+    );
 }
 
 #[test]

@@ -386,6 +386,8 @@ pub fn clinvar(
         if flagged {
             low.push_str(CDNA_FLAG);
         }
+        // A hit set aside for another reason keeps the cDNA flag too.
+        let cdna = if flagged { CDNA_FLAG } else { "" };
         for g in h.gene.split(',') {
             let Some(gene) = list.get(g) else { continue };
             if h.call_evidence.is_some() {
@@ -402,20 +404,23 @@ pub fn clinvar(
                     note.push_str(". ");
                     note.push_str(reason);
                 }
+                note.push_str(cdna);
                 out.aside.push(note);
                 continue;
             }
             if let Some(reason) = h.call_evidence {
                 out.aside
-                    .push(format!("{variant} {} in {g}: {reason}", z.word()));
+                    .push(format!("{variant} {} in {g}: {reason}{cdna}", z.word()));
                 continue;
             }
             if let Some(sev) = gene.alleles.get(&h.key()) {
                 let kind = sev.kind.as_deref().unwrap_or("");
+                // A hypomorph's finding below carries the flag itself.
                 out.aside.push(format!(
-                    "{variant} {} in {g}: {}, a {kind} allele",
+                    "{variant} {} in {g}: {}, a {kind} allele{}",
                     z.word(),
-                    sev.name
+                    sev.name,
+                    if kind == "hypomorph" { "" } else { cdna }
                 ));
                 if kind == "hypomorph" {
                     let mut f = Finding::new(

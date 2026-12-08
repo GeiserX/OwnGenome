@@ -293,10 +293,15 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
                 &flagged,
             )?;
             let mut f = cv.findings;
+            // Flagged hits among the findings and among those set aside.
             let cdna_marked = f
                 .iter()
                 .filter(|x| x.text.contains(findings::CDNA_FLAG))
-                .count();
+                .count()
+                + cv.aside
+                    .iter()
+                    .filter(|x| x.contains(findings::CDNA_FLAG))
+                    .count();
             if cdna_marked > 0 {
                 gaps.push(format!(
                     "ClinVar hits of {s}: {cdna_marked} flagged by step 06's cDNA read check (possible cDNA/transgene contamination); they are shown but not used for a chance for a child until their reads are checked."
