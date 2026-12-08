@@ -793,3 +793,5 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+report-render	c-float-inf	c-float-inf.txt	#1182: with no gene-wide read-support limit the CHIP screen keeps a listed call for review and says the rest of the screen has no result.
+report-render	c-float--inf	c-float--inf.txt	#1182: with no gene-wide read-support limit the CHIP screen keeps a listed call for review and says the rest of the screen has no result.
