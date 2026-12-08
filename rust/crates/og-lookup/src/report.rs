@@ -159,8 +159,10 @@ fn call_problem(r: &Rec) -> Option<&'static str> {
 }
 
 /// True when a `GT=0` reference block at `chrom:pos` is biologically haploid:
-/// mitochondrial contigs always, and non-PAR chrX/chrY unless the sample is known
-/// to be female. Autosomes and PAR regions are diploid.
+/// mitochondrial contigs always, and non-PAR chrX/chrY only when the sex
+/// check says the sample is male. Without that result (no summary, or no
+/// sex inferred) one copy is not shown, so the ploidy stays unresolved.
+/// Autosomes and PAR regions are diploid.
 fn biologically_haploid(chrom: &str, pos: u64, summary: Option<&Summary>) -> bool {
     if !og_io::one_copy(chrom.as_bytes(), pos) {
         return false;
@@ -169,7 +171,7 @@ fn biologically_haploid(chrom: &str, pos: u64, summary: Option<&Summary>) -> boo
     if matches!(c, "M" | "MT") {
         return true;
     }
-    !matches!(summary::inferred_sex(summary), Some("female"))
+    matches!(summary::inferred_sex(summary), Some("male"))
 }
 
 /// The genotype lines of one position of the gVCF.
@@ -672,6 +674,20 @@ mod tests {
         assert_eq!(cov("chrX", 101_399_700, &female), 0);
         // A male's X outside the PARs has one copy.
         assert_eq!(cov("chrX", 101_399_700, &male), 10);
+        // Without a sex-check result one copy is not shown: X outside the
+        // PARs counts nothing; chrM has one copy whatever the sex.
+        let unknown = |chrom: &str, start: u64| {
+            covered(
+                &region(chrom, start),
+                &crate::query::norm_chrom(chrom),
+                start,
+                start + 9,
+                None,
+            )
+            .unwrap()
+        };
+        assert_eq!(unknown("chrX", 101_399_700), 0);
+        assert_eq!(unknown("chrM", 1_500), 10);
     }
 
     #[test]
@@ -791,7 +807,12 @@ mod tests {
                 rec("chr1\t100\t.\tA\t<*>\t0\t.\tEND=200\tGT:GQ:MIN_DP\t0/0:50:25"),
             ],
         };
-        let hap = site_genotype(&g, "X", 101_399_747, "C", None).unwrap();
+        // One copy of X outside the PARs needs the sex check's male call.
+        let male: Summary = Ok(pycompat::json::loads(
+            r#"{"sections":{"sex_check":{"state":"ok","data":{"inferred_sex":"male"}}}}"#,
+        )
+        .unwrap());
+        let hap = site_genotype(&g, "X", 101_399_747, "C", Some(&male)).unwrap();
         assert_eq!(
             hap[0],
             "genotype: C (hemizygous reference, inside the reference block chrX:101399700-101399800)"
@@ -954,6 +975,18 @@ mod tests {
                 Some("male"),
             ),
             "genotype: C (hemizygous reference, inside the reference block chrX:101399700-101399800)"
+        );
+        // Without a summary the sex is not known: one recorded allele on X
+        // outside the PARs is not called hemizygous.
+        assert_eq!(
+            run_site(
+                "chrX",
+                101_399_747,
+                "C",
+                "chrX\t101399700\t.\tC\t<*>\t0\t.\tEND=101399800\tGT:GQ:MIN_DP\t0:50:25",
+                None,
+            ),
+            "genotype: C (reference, one allele recorded (ploidy not resolved), inside the reference block chrX:101399700-101399800)"
         );
         // chrM is hemizygous reference regardless of sex.
         assert_eq!(
