@@ -1865,6 +1865,35 @@ fn s17_a_person_who_lacks_an_antigen_gets_its_meaning() {
         none.note("HPA-1").starts_with("lacks HPA-1b: "),
         true,
     );
+    // Only an HPA-1a-negative person can make anti-HPA-1a: the HPA-1a/1a
+    // note keeps the general platelet text and leaves the HPA-1a sentence out.
+    let common = none.note("HPA-1");
+    c.eq(
+        "HPA-1a/1a: no anti-HPA-1a sentence, the general platelet text stays",
+        (
+            has(&common, "anti-HPA-1a"),
+            has(&common, "HPA-1a-negative"),
+            has(
+                &common,
+                "a platelet antigen a person lacks can raise antibodies",
+            ),
+        ),
+        (false, false, true),
+    );
+    c.eq(
+        "HPA-1b/1b: the HPA-1a sentence and the general text",
+        (
+            has(
+                &note,
+                "HPA-1a-negative (HPA-1b/1b) mother can make anti-HPA-1a",
+            ),
+            has(
+                &note,
+                "a platelet antigen a person lacks can raise antibodies",
+            ),
+        ),
+        (true, true),
+    );
     let hna3 = none.note("HNA-3");
     c.eq(
         "GRCh38 carries HNA-3b: no record lacks HNA-3a, with the neutrophil meaning",
