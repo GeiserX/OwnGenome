@@ -1,0 +1,1 @@
+- Blood groups: the note for a missing neutrophil antigen (HNA) now says TRALI happens in a recipient of the person's donated blood or plasma, not in the person who makes the antibodies, and that pregnancy is the main way those antibodies arise.

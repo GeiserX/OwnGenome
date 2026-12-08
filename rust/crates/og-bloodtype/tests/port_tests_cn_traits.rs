@@ -1874,6 +1874,18 @@ fn s17_a_person_who_lacks_an_antigen_gets_its_meaning() {
         ),
         (true, true),
     );
+    // TRALI comes from the antibodies in donated blood or plasma and harms
+    // the recipient, not the person who makes them.
+    c.eq(
+        "the HNA meaning puts TRALI in a recipient of donated blood",
+        (
+            has(&hna3, "in a baby who carries the antigen"),
+            has(&hna3, "in donated blood or plasma"),
+            has(&hna3, "(TRALI) in a recipient who carries it"),
+            has(&hna3, "such antibodies cause"),
+        ),
+        (true, true, true, false),
+    );
     c.eq(
         "a red cell system never gets a meaning",
         has(&mum.note("Kidd"), "lacks "),
