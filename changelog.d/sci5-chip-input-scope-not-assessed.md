@@ -1,0 +1,1 @@
+- A report built from a genotyping-array (chip) file now says that only the array's preselected sites were tested: `not_assessed` lists the untyped positions, and the run scope and the ClinVar, carrier, ACMG secondary-findings and CPSR sections carry a "genotyping array" partial mark, so an empty screen no longer reads as a whole-genome negative.

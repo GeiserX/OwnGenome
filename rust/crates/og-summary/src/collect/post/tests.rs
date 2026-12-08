@@ -201,11 +201,11 @@ fn a_stale_vntyper_reading_is_not_assessed() {
         ));
         s
     };
-    let lines = not_assessed(&[mk(State::Ok, "positive")]);
+    let lines = not_assessed(&[mk(State::Ok, "positive")], false);
     assert!(!lines.contains(&VNTYPER_NOT_ASSESSED));
-    let lines = not_assessed(&[mk(State::Stale, "positive")]);
+    let lines = not_assessed(&[mk(State::Stale, "positive")], false);
     assert!(lines.contains(&VNTYPER_NOT_ASSESSED));
-    let lines = not_assessed(&[mk(State::Ok, "failed")]);
+    let lines = not_assessed(&[mk(State::Ok, "failed")], false);
     assert!(lines.contains(&VNTYPER_NOT_ASSESSED));
 }
 
@@ -233,9 +233,9 @@ fn paraphase_needs_both_hba_genes_called() {
                   {"region": "hba", "gene": "HBA2", "status": "no call"}]"#;
     // A row without a region, the shape that stopped the Python collector.
     let odd = r#"[{"gene": "HBA1", "status": "called"}, 7]"#;
-    assert!(!not_assessed(&[paralogs(both)]).contains(&HBA_NOT_ASSESSED));
-    assert!(not_assessed(&[paralogs(one)]).contains(&HBA_NOT_ASSESSED));
-    assert!(not_assessed(&[paralogs(odd)]).contains(&HBA_NOT_ASSESSED));
+    assert!(!not_assessed(&[paralogs(both)], false).contains(&HBA_NOT_ASSESSED));
+    assert!(not_assessed(&[paralogs(one)], false).contains(&HBA_NOT_ASSESSED));
+    assert!(not_assessed(&[paralogs(odd)], false).contains(&HBA_NOT_ASSESSED));
 }
 
 #[test]
