@@ -46,6 +46,15 @@ if [ -f "$MUTECT2" ]; then
        | bcftools annotate -x INFO/OG_MITO_PASS -Oz -o "$2" && bcftools index -f -t "$2"' \
     _ "$(cpath "$MUTECT2")" "$(cpath "$CHRM")"
 elif [ -f "$VCF" ]; then
+  # A chip (array) export from chip-to-vcf.sh types too few chrM positions
+  # for a haplogroup or a sequence (docs/chip-data-guide.md): skip the step.
+  CHIP=$( { gzip -dc "$VCF" 2>/dev/null || true; } \
+    | awk '!/^##/ { exit } $0 == "##source=OwnGenome-chip-to-vcf" { f = 1 } END { print f + 0 }')
+  if [ "$CHIP" != 0 ]; then
+    echo "Skipped: ${VCF} is a chip (array) export, which types too few chrM positions for a haplogroup."
+    echo "For a haplogroup from chip data, see docs/chip-data-guide.md."
+    exit 0
+  fi
   SOURCE=DeepVariant
   echo "Input: chrM of the step 03 VCF (${VCF}); run scripts/20-mtoolbox.sh first for Mutect2's chrM calls and the contamination check"
   run_in --cpus 1 --memory 1g "${BCFTOOLS_IMAGE}" bash -euo pipefail -c \
@@ -89,7 +98,8 @@ fi
 # position is N (bcftools mpileup's depth, mito-depth-mask.awk), so an
 # uncovered base is not written as an observed rCRS base. Without the BAM the
 # depth is not known, and a position without a call reads as the reference
-# whether it was read or not. With no chrM call at all there is no FASTA.
+# whether it was read or not. With no call to apply (no record, only
+# no-calls, or no majority allele) there is no FASTA.
 read -r MLEN MOFF MLB MLW < <(awk -F'\t' '$1 == "chrM" { print $2, $3, $4, $5 }' "${REF_FASTA}.fai" 2>/dev/null) || true
 if [ -n "${MLEN:-}" ] && [ -f "$REF_FASTA" ]; then
   echo "Writing the mtDNA sequence (FASTA)..."
@@ -104,8 +114,8 @@ if [ -n "${MLEN:-}" ] && [ -f "$REF_FASTA" ]; then
   run_in --cpus 1 --memory 1g -v "${PGP_ROOT}/scripts/lib/mito-depth-mask.awk:/mito-depth-mask.awk:ro" \
     "${BCFTOOLS_IMAGE}" bash -euo pipefail -c \
     '{ echo ">chrM"; dd if="$1" bs=1 skip="$2" count="$3" status=none; } > "$4.ref.fa"
-     if [ "$(bcftools view -H "$6" | wc -l)" -eq 0 ]; then
-       echo "mtDNA FASTA: not written (no chrM call in $6)"; rm -f "$4.ref.fa"; exit 0
+     if [ "$(bcftools view -H -i "$5" "$6" | wc -l)" -eq 0 ]; then
+       echo "mtDNA FASTA: not written (no chrM call to apply in $6: no record, only no-calls, or no majority allele)"; rm -f "$4.ref.fa"; exit 0
      fi
      mask=()
      if [ -n "$8" ]; then
