@@ -54,6 +54,17 @@ const HET_AB: (f64, f64) = (0.25, 0.75);
 const PARENT_ALT_READS: i128 = 2;
 const PARENT_ALT_FRACTION: f64 = 0.05;
 
+/// A site the VCF marks failed keeps a de novo row from `pass`: any FILTER
+/// but PASS, `.` (no filter applied, as GLnexus writes every normal joint
+/// record) and GLnexus's MONOALLELIC (an ALT it could not merge with an
+/// overlapping one, a representation flag, not a quality failure).
+fn site_failed(cols: &[&[u8]]) -> bool {
+    !matches!(
+        cols.get(6).copied(),
+        None | Some(b"" | b"." | b"PASS" | b"MONOALLELIC")
+    )
+}
+
 /// The parents who pass a site on to the child: both on the autosomes and
 /// on a daughter's X, the mother on a son's X and the father on his Y
 /// (outside the pseudoautosomal regions).
@@ -183,6 +194,8 @@ struct Counts {
     ambiguous: u64,
     inconsistent: u64,
     skipped_sex: u64,
+    /// de novo candidates at a site the VCF marks failed
+    de_novo_failed: u64,
 }
 
 /// A child's inheritance file, compressed on its own thread.
@@ -513,6 +526,7 @@ impl Pass<'_> {
             if !novel.is_empty() {
                 let row = de_novo_row(ch, cols, format, gi, &novel, &cset, need, calls, path)?;
                 ch.de_novo.push(row);
+                ch.n.de_novo_failed += u64::from(site_failed(cols));
             }
         }
         // compound heterozygote candidates: each ALT of a call with two
@@ -608,9 +622,10 @@ fn de_novo_row(
         }
     }
     let het = cset.len() == 2;
-    let mut good = (0..3)
-        .filter(|&k| counts[k])
-        .all(|k| gq[k].is_some_and(|v| v >= MIN_GQ) && dp[k].is_some_and(|v| v >= MIN_DP));
+    let mut good = !site_failed(cols)
+        && (0..3)
+            .filter(|&k| counts[k])
+            .all(|k| gq[k].is_some_and(|v| v >= MIN_GQ) && dp[k].is_some_and(|v| v >= MIN_DP));
     if het && ab.is_none_or(|ab| !(HET_AB.0 <= ab && ab <= HET_AB.1)) {
         good = false;
     }
@@ -1050,6 +1065,13 @@ fn markdown(
                     fixed(HET_AB.1, 2)
                 ),
             ]);
+            if let Some(para) = l.last_mut().filter(|_| ch.n.de_novo_failed > 0) {
+                para.push_str(&format!(
+                    " {} of the candidates sit at a site the VCF marks failed (a FILTER other than PASS, `.` \
+                     or MONOALLELIC): they are `low` whatever their genotypes.",
+                    ch.n.de_novo_failed
+                ));
+            }
         } else {
             l.extend([
                 String::new(),
