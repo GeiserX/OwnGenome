@@ -253,7 +253,9 @@ esac
 # no-call (not assessed), never a one-copy call. When the file also has the X
 # row of that locus, one row is kept: the call when the other row is a
 # no-call ("--", "-" or ".", which bcftools also reads as missing), the call
-# once when both agree, and a no-call when the two calls differ.
+# once when both agree, and a no-call when the two calls differ. An I/D indel
+# probe row is not a base call: it is never paired, moved or counted, and a
+# base call at its locus stays as it is.
 # Y outside the PARs has no copy in a female: a call there for a sample given
 # as female conflicts with the sex given, so it becomes a no-call (not
 # assessed), with a warning.
@@ -268,11 +270,16 @@ awk -F'\t' -v OFS='\t' -v sex="$SEX" '
   # A PAR genotype: one letter is unresolved, so a no-call.
   function par_gt(g) { return g ~ /^[ACGT]$/ ? "--" : g }
   function called(g) { return g != "" && g != "." && g !~ /-/ }
+  # A base genotype or a no-call; an I/D indel probe is neither and is left
+  # as it is, never paired with a base call at its locus.
+  function base_probe(g) { return g ~ /^[ACGT]+$/ || !called(g) }
   NR == FNR {
+    if (!base_probe($4)) next
     if ($2 == "X") xcall[$3 + 0] = $4
     else if ($2 == "Y" && (to = ypar_to_x($3 + 0))) ycall[to] = $4
     next
   }
+  !base_probe($4) { print; next }
   {
     p = $3 + 0
     if ($2 == "Y" && (to = ypar_to_x(p))) {

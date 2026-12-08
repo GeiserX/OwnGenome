@@ -195,7 +195,10 @@ run_fixture 23andme 23andme.txt auto
 # Y:10005), a Y PAR row and an X PAR row with one letter (10006, X:60007), an
 # X PAR het whose Y row is a "." no-call (60008 against Y:10008), a Y PAR het
 # whose X row is a "." no-call (10009 against X:60009; bcftools reads "." as
-# missing too), and a hom call on Y just outside PAR1 (10000). The X PAR calls stay two copies
+# missing too), an X PAR het beside a Y I/D indel probe at its locus (60010
+# against Y:10010 "DI"), a Y PAR het beside an X I/D probe (10011 against
+# X:60011 "II"), and a hom call on Y just outside PAR1 (10000). An I/D probe
+# is never paired with a base call: both hets stay. The X PAR calls stay two copies
 # for both sexes, and the locus is written once: a call beside a no-call is
 # kept, two different calls are a no-call, and a one-letter PAR row is a
 # no-call, never a one-copy call. For a male the X het outside the PAR is a no-call and the Y
@@ -206,7 +209,7 @@ setup_genome "${WORK}/par-female" 61000
 par_rows=$(awk 'BEGIN { split("A C G T", base, " "); for (i = 1; i <= 4; i++) next_of[base[i]] = base[i % 4 + 1] }
   /^>/ { c = substr($1, 2); next } c == "X" { x = x $0 } c == "Y" { y = y $0 }
   END {
-    for (p = 60000; p <= 60009; p++) { b[p] = substr(x, p, 1); n[p] = next_of[b[p]] }
+    for (p = 60000; p <= 60011; p++) { b[p] = substr(x, p, 1); n[p] = next_of[b[p]] }
     yb = substr(y, 10000, 1)
     printf "# rsid\tchromosome\tposition\tgenotype\n"
     printf "rs9300001\tX\t60000\t%s%s\n", b[60000], n[60000]
@@ -217,6 +220,8 @@ par_rows=$(awk 'BEGIN { split("A C G T", base, " "); for (i = 1; i <= 4; i++) ne
     printf "rs9300010\tX\t60007\t%s\n", n[60007]
     printf "rs9300014\tX\t60008\t%s%s\n", b[60008], n[60008]
     printf "rs9300015\tX\t60009\t.\n"
+    printf "rs9300018\tX\t60010\t%s%s\n", b[60010], n[60010]
+    printf "i9300019\tX\t60011\tII\n"
     printf "rs9300004\tY\t10000\t%s%s\n", yb, yb
     printf "rs9300005\tY\t10001\t%s%s\n", n[60001], b[60001]
     printf "rs9300006\tY\t10002\t%s%s\n", b[60002], n[60002]
@@ -226,12 +231,16 @@ par_rows=$(awk 'BEGIN { split("A C G T", base, " "); for (i = 1; i <= 4; i++) ne
     printf "rs9300013\tY\t10006\t%s\n", n[60006]
     printf "rs9300016\tY\t10008\t.\n"
     printf "rs9300017\tY\t10009\t%s%s\n", b[60009], n[60009]
+    printf "i9300020\tY\t10010\tDI\n"
+    printf "rs9300021\tY\t10011\t%s%s\n", b[60011], n[60011]
     printf "WANT male chrX:60001 %s/%s 0/1\n", b[60001], n[60001]
     printf "WANT male chrX:60002 %s/%s 0/1\n", b[60002], n[60002]
     printf "WANT male chrX:60004 %s/%s 0/1\n", b[60004], n[60004]
     printf "WANT male chrX:60005 %s/%s 0/1\n", b[60005], n[60005]
     printf "WANT male chrX:60008 %s/%s 0/1\n", b[60008], n[60008]
     printf "WANT male chrX:60009 %s/%s 0/1\n", b[60009], n[60009]
+    printf "WANT male chrX:60010 %s/%s 0/1\n", b[60010], n[60010]
+    printf "WANT male chrX:60011 %s/%s 0/1\n", b[60011], n[60011]
     printf "WANT male chrY:10000 %s 0\n", yb
     printf "WANT female chrX:60000 %s/%s 0/1\n", b[60000], n[60000]
     printf "WANT female chrX:60001 %s/%s 0/1\n", b[60001], n[60001]
@@ -240,6 +249,8 @@ par_rows=$(awk 'BEGIN { split("A C G T", base, " "); for (i = 1; i <= 4; i++) ne
     printf "WANT female chrX:60005 %s/%s 0/1\n", b[60005], n[60005]
     printf "WANT female chrX:60008 %s/%s 0/1\n", b[60008], n[60008]
     printf "WANT female chrX:60009 %s/%s 0/1\n", b[60009], n[60009]
+    printf "WANT female chrX:60010 %s/%s 0/1\n", b[60010], n[60010]
+    printf "WANT female chrX:60011 %s/%s 0/1\n", b[60011], n[60011]
   }' "${WORK}/par-male/reference_hg19/human_g1k_v37.fasta")
 for par_sex in male female; do
   par_g="${WORK}/par-${par_sex}"
@@ -262,7 +273,7 @@ for par_sex in male female; do
   n_x60001=$(bcf "$par_g" query -r chrX:60001 -f '%POS\n' /g/S1/vcf/S1.vcf.gz 2>/dev/null | grep -c . || true)
   if [ "$n_x60001" -eq 1 ]; then pass "par-${par_sex}: X:60001 and its Y row make one record"
   else fail "par-${par_sex}: ${n_x60001} record(s) at chrX:60001, want 1"; fi
-  if grep -q 'Y pseudoautosomal rows: 8 read at their X positions; 6 also on X: 1 with the same call kept once, 4 with one row a no-call kept the call, 1 with two different calls made a no-call' "${WORK}/par-${par_sex}.log"; then
+  if grep -q 'Y pseudoautosomal rows: 9 read at their X positions; 6 also on X: 1 with the same call kept once, 4 with one row a no-call kept the call, 1 with two different calls made a no-call' "${WORK}/par-${par_sex}.log"; then
     pass "par-${par_sex}: the log counts the Y PAR rows"
   else fail "par-${par_sex}: no count of the Y PAR rows"; fi
   if grep -q 'Pseudoautosomal rows with one letter: 2 made no-calls' "${WORK}/par-${par_sex}.log"; then
