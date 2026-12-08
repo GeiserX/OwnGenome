@@ -257,6 +257,25 @@ fn readings_that_said_more_than_their_studies_are_gone() {
     assert!(ugt["het"].contains("bilirubin"), "{ugt:?}");
 }
 
+/// UGT1A1 T/T: the cited UK Biobank study (Hamilton 2023, PMID 37456363)
+/// also found modestly higher odds of gallstones and of gallbladder removal
+/// with two T copies than with one or none. The reading says so, with the
+/// comparator, as an average and not a personal risk.
+#[test]
+fn ugt1a1_two_copies_reading_gives_the_studys_gallstone_finding() {
+    let ugt = row(&traits(), "rs887829");
+    let hom = &ugt["hom_alt"];
+    for want in [
+        "gallstones (odds ratio 1.16)",
+        "gallbladder removal (1.19)",
+        "than people with one or no T copy",
+        "not a diagnosis or a personal risk",
+    ] {
+        assert!(hom.contains(want), "{want}: {hom}");
+    }
+    assert!(ugt["pmids"].split(',').any(|p| p == "37456363"), "{ugt:?}");
+}
+
 /// The lines of a rule in the rules table, split at tabs.
 fn rule_lines(text: &str, rule: &str) -> Vec<Vec<String>> {
     text.lines()
