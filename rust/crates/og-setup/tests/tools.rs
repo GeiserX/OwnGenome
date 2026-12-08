@@ -30,8 +30,7 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 fn write_exe(path: &Path, body: &str) {
-    fs::write(path, body).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    og_io::write_executable_script(path, body, 0o755).unwrap();
 }
 
 /// `awk PROGRAM FILES...` with AWK_ARGS before the program: its stdout.

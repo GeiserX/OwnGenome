@@ -860,9 +860,8 @@ fn workflow_step(root: &Path, marker: &str) -> Command {
 }
 
 fn executable(root: &Path, path: &str, text: &str) {
-    use std::os::unix::fs::PermissionsExt;
-    write_fixture(root, path, &format!("#!/bin/bash\n{text}"));
-    fs::set_permissions(root.join(path), fs::Permissions::from_mode(0o755)).unwrap();
+    og_io::write_executable_script(&root.join(path), &format!("#!/bin/bash\n{text}"), 0o755)
+        .unwrap();
 }
 
 fn test_path(root: &Path) -> std::ffi::OsString {
