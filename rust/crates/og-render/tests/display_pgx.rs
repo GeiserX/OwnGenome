@@ -146,3 +146,15 @@ fn conflicting_t1k_rows_have_their_own_withhold_reason() {
     assert!(line.contains("not passed to PharmCAT"), "{line}");
     assert!(!line.contains("tied candidates"), "{line}");
 }
+
+#[test]
+fn pharmcat_note_does_not_say_pharmcat_sees_cyp2d6_structural_alleles() {
+    let note = og_render::notes::PHARMCAT_NOTE;
+    // PharmCAT 3.4.0 makes no CYP2D6 call from a VCF, so the note must not imply it
+    // sees deletions, duplications or hybrids inside CYP2D6.
+    assert!(!note.contains("outside CYP2D6"), "{note}");
+    assert!(note.contains("no whole-gene deletion, duplication or hybrid gene"), "{note}");
+    assert!(note.contains("missing evidence"), "{note}");
+    assert!(note.contains("outside calls"), "{note}");
+    assert!(note.contains("CYP2D6 only when pypgx and Cyrius agree"), "{note}");
+}
