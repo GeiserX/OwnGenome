@@ -90,6 +90,15 @@ pub fn couple(c: &Ctx<'_>) -> Out {
             ));
         }
     }
+    // Step 06's cDNA read check of a partner's hits, as the table gives it.
+    // A table from before these columns says nothing of it: null, not clear.
+    let check = |r: &pycompat::csv::DictRow, who: &str| {
+        opt_s(
+            r.get(&format!("cdna_check_{who}"))
+                .flatten()
+                .filter(|v| !v.is_empty()),
+        )
+    };
     let side = |r: &pycompat::csv::DictRow| {
         let (own, other) = if cell(r, "partner_a") == sample {
             ("a", "b")
@@ -105,7 +114,9 @@ pub fn couple(c: &Ctx<'_>) -> Out {
                 "partner_findings",
                 s(&cell(r, &format!("findings_{other}"))),
             )
-            .set("explanation", s(&cell(r, "explanation")));
+            .set("explanation", s(&cell(r, "explanation")))
+            .set("own_cdna_check", check(r, own))
+            .set("partner_cdna_check", check(r, other));
         if t.has("genotype_model") {
             row.set("genotype_model", s(&cell(r, "genotype_model")))
                 .val()
@@ -128,11 +139,24 @@ pub fn couple(c: &Ctx<'_>) -> Out {
         })
     };
     let of = |kind| Value::Array(visible(kind).map(side).collect());
+    // The one-partner rows that rest on a hit the cDNA read check flagged or
+    // did not check; null for a table that does not say.
+    let unconfirmed = if t.has("cdna_check_a") && t.has("cdna_check_b") {
+        let sure = |r: &pycompat::csv::DictRow| {
+            ["cdna_check_a", "cdna_check_b"]
+                .iter()
+                .all(|k| matches!(cell(r, k).as_str(), "clear" | "."))
+        };
+        count(visible("one_partner").filter(|r| !sure(r)).count())
+    } else {
+        Value::Null
+    };
     let v = Obj::new()
         .set("partner", opt_s(partner.as_deref()))
         .set("shared", of("shared"))
         .set("x_linked", of("x_linked"))
         .set("one_partner", count(visible("one_partner").count()))
+        .set("one_partner_unconfirmed", unconfirmed)
         .val();
     Ok(Some((p, v)))
 }

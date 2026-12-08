@@ -6,10 +6,10 @@ This is a screen, not a diagnosis, and not medical advice. Before acting on a re
 
 ## Shared findings in non-X-linked genes
 
-- **NAGA** (Condition-specific review; ACMG): condition-specific review
-  - A: chr22:42051896 A>G hom, Pathogenic, 2 stars, ClinVar 90000
-  - B: chr22:42051903 A>G het, Pathogenic, 2 stars, ClinVar 90007; chr22:42051905 A>G het, Pathogenic, 2 stars, ClinVar 90009
-  - Review the NAGA findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk. Multiple findings in one partner may require phasing.
+- **NAGA** (Condition-specific review; ACMG): condition-specific review; not checked by step 06's cDNA read check: A and B (no read-check table: the check failed, or an older step 06 made the hits)
+  - A: chr22:42051896 A>G hom, Pathogenic, 2 stars, ClinVar 90000, not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits)
+  - B: chr22:42051903 A>G het, Pathogenic, 2 stars, ClinVar 90007, not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits); chr22:42051905 A>G het, Pathogenic, 2 stars, ClinVar 90009, not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits)
+  - Step 06's cDNA read check did not check the findings of A and B, so what follows holds only if these variants are confirmed. Review the NAGA findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk. Multiple findings in one partner may require phasing.
 
 ## X-linked findings
 
@@ -23,17 +23,19 @@ None.
 
 | Partner | ClinVar hits (in listed genes / all) | Deletions | SMN1 | FMR1 and FXN repeats |
 |---|---|---|---|---|
-| A | 1 / 1 | not assessed (no Delly calls, step 19) | not assessed (no Parascopy, step 35) | not assessed (no ExpansionHunter, step 09) |
-| B | 2 / 2 | not assessed (no Delly calls, step 19) | not assessed (no Parascopy, step 35) | not assessed (no ExpansionHunter, step 09) |
+| A | 1 / 1 (1 without a cDNA read check) | not assessed (no Delly calls, step 19) | not assessed (no Parascopy, step 35) | not assessed (no ExpansionHunter, step 09) |
+| B | 2 / 2 (2 without a cDNA read check) | not assessed (no Delly calls, step 19) | not assessed (no Parascopy, step 35) | not assessed (no ExpansionHunter, step 09) |
 
 Deletions shorter than 50 bp are left to the small-variant caller. Common deletions: not filtered, no benign SV set was given (AnnotSV's annotations, step 05): a deletion many people carry can show as a finding.
 
 ## What this screen does not see
 
+- ClinVar hits of A: 1 not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits); a chance for a child from it holds only if the variant is confirmed.
 - Deletions of A: no Delly calls (step 19).
 - SMN1 copy number of A: no Parascopy (step 35).
 - CYP21A2 deletion and conversions of A: step 35's CYP21A2 table was not passed to the couple screen (--cyp21a2).
 - FMR1 and FXN repeats of A: no ExpansionHunter (step 09).
+- ClinVar hits of B: 2 not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits); a chance for a child from them holds only if the variant is confirmed.
 - Deletions of B: no Delly calls (step 19).
 - SMN1 copy number of B: no Parascopy (step 35).
 - CYP21A2 deletion and conversions of B: step 35's CYP21A2 table was not passed to the couple screen (--cyp21a2).

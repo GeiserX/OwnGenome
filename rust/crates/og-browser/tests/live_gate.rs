@@ -3244,6 +3244,37 @@ fn families_live_page() {
     ));
     assert_eq!(chance, "Assessment needs update");
     pass("browser: a table without genotype_model draws nothing and asks for step 39 again");
+    // A hit step 06's cDNA read check did not check: the chance is conditional
+    // and names the hit in the same cell, and the 1 in 4 drawing is absent.
+    fs::write(
+        &tsv,
+        "gene\tinheritance\tlists\tcondition\tresult\toffspring_risk\tpartner_a\tfindings_a\tpartner_b\tfindings_b\texplanation\tgenotype_model\tcdna_check_a\tcdna_check_b\n\
+         GENE5\tAR\tACMG\tinvented condition five\tshared\tif this variant is confirmed: 1 in 4 inherit both changes (conditional); not checked by step 06's cDNA read check: mother_a (no BAM)\tfather_a\tinvented finding\tmother_a\tinvented finding\tStep 06's cDNA read check did not check the finding of mother_a, so what follows holds only if this variant is confirmed. invented\t.\tclear\tnot_checked\n",
+    )
+    .unwrap();
+    go(b, &run_url(&base, "family_a"));
+    wait(
+        b,
+        &format!("{FAMILY_READY} && !!document.querySelector('div[data-shared=GENE5]')"),
+    );
+    let card = words(&eval(
+        b,
+        "var d = document.querySelector('div[data-shared=GENE5]'); d ? [!!d.querySelector('.kids4'), d.textContent].join('|') : ''",
+    ));
+    assert!(
+        card.starts_with("false|") && card.contains("holds only if this variant is confirmed"),
+        "{card}"
+    );
+    let chance = words(&eval(
+        b,
+        "var r = Array.from(document.querySelectorAll('#ch-couples tbody tr')).filter(function (t) { return t.textContent.indexOf('GENE5') >= 0; })[0]; r ? r.cells[3].textContent : ''",
+    ));
+    assert!(
+        chance.starts_with("if this variant is confirmed: 1 in 4")
+            && chance.contains("not checked by step 06's cDNA read check: mother_a (no BAM)"),
+        "{chance}"
+    );
+    pass("browser: a hit without a cDNA read check draws nothing and gives a conditional chance");
     fs::write(&tsv, current).unwrap();
     let de_novo = words(&eval(
         b,
