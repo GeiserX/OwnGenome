@@ -405,6 +405,33 @@ fn the_catalog_and_its_controls() {
     );
 }
 
+/// Pachyonychia congenita (KRT6A/B/C) and monilethrix (KRT86) come from
+/// dominant missense or small in-frame variants, not from a change in copy
+/// number. Their readings say copy number cannot see those variants and
+/// that a change in the count is not a sign of the disease.
+#[test]
+fn the_keratin_readings_do_not_read_a_copy_change_as_their_disease() {
+    let rows = table_rows(&fix().catalog);
+    for (model, disease) in [
+        ("KRT6C.gz", "pachyonychia congenita"),
+        ("KRT86.gz", "monilethrix"),
+    ] {
+        let r = rows
+            .iter()
+            .find(|r| r["model"] == model)
+            .unwrap_or_else(|| panic!("a {model} row"));
+        let reading = &r["reading"];
+        for want in [
+            disease,
+            "dominant missense",
+            "which copy number cannot see",
+            "a change in this count is not a sign of it",
+        ] {
+            assert!(reading.contains(want), "{model}: {want}: {reading}");
+        }
+    }
+}
+
 #[test]
 fn one_owner_per_locus() {
     let f = fix();

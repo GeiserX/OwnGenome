@@ -1,0 +1,1 @@
+- Step 35's KRT6 and KRT86 readings no longer link a copy-number change to pachyonychia congenita or monilethrix. They say these come from dominant missense variants, which copy number cannot see, so a change in the count is not a sign of either disease.
