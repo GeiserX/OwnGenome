@@ -1,0 +1,1 @@
+- The step 6 guide now says NCBI publishes a new ClinVar VCF every week, not monthly, and gives the refresh command and `og recheck`.
