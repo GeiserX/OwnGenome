@@ -13,16 +13,20 @@
 //!   allele (`hemizygous` for one copy on chrX or chrY outside the
 //!   pseudoautosomal regions); `ref` for a reference call (a record whose
 //!   alleles are all `0`, or a gVCF reference block over the site) with
-//!   FILTER `PASS`, `.` or `RefCall`, a GQ at or above the call floor (never
-//!   below GQ 20) and a depth at or above the depth floor; `ref (low confidence)` for a
-//!   reference call with another FILTER, a GQ below the call floor or no GQ;
-//!   `ref (shallow)` for one whose only fault is a depth below the depth
-//!   floor; `other allele` when the sample carries another allele there;
-//!   `no call` otherwise.
+//!   FILTER `PASS` or `.`, a GQ at or above the call floor (never below GQ
+//!   20) and a depth at or above the depth floor; `ref (RefCall: alt reads
+//!   seen, the model called reference)` for such a call that DeepVariant
+//!   wrote as a `RefCall` (it writes one only for a candidate, a site where
+//!   reads carried an alt allele, and its model then called reference);
+//!   `ref (low confidence)` for a reference call with another FILTER, a GQ
+//!   below the call floor or no GQ; `ref (shallow)` for one whose only
+//!   fault is a depth below the depth floor; `other allele` when the sample
+//!   carries another allele there; `no call` otherwise.
 //! - `detail`: the call's `GQ n, DP n` (`GQ n (gVCF block)` for a block,
-//!   with its DP when that is below the depth floor), each reason a
-//!   reference call is not plain `ref`, the other allele, or what the record
-//!   at the site holds when there is no call.
+//!   with its DP when that is below the depth floor), whether a `RefCall`'s
+//!   ALT is the site's allele, each reason a reference call is not plain
+//!   `ref`, the other allele, or what the record at the site holds when
+//!   there is no call.
 
 use std::io::{self, Write};
 
@@ -100,10 +104,38 @@ fn words(gt: &[u8]) -> Vec<u8> {
     }
 }
 
-/// True for a FILTER that leaves a reference call plain: `PASS`, `.`, none,
-/// or DeepVariant's `RefCall` (the model reads the site as reference).
+/// True for a FILTER that leaves a reference call plain: `PASS`, `.` or none.
 fn clean(filter: &[u8]) -> bool {
-    matches!(filter, b"" | b"." | b"PASS" | b"RefCall")
+    matches!(filter, b"" | b"." | b"PASS")
+}
+
+/// DeepVariant's FILTER for a candidate its model called reference. It
+/// writes a record only for a candidate (for an SNV, at least 2 reads and
+/// 12% of the reads carry an alt allele), so a `RefCall` is never a plain
+/// reference block: alt reads were seen there.
+const REF_CALL: &[u8] = b"RefCall";
+
+/// The call word of a `RefCall` that passes the floors.
+const REF_CALL_WORDS: &[u8] = b"ref (RefCall: alt reads seen, the model called reference)";
+
+/// Whether a query row (`CHROM POS END REF ALT ...`) is a record of the
+/// site's allele (`CHROM POS REF ALT`): same position and REF, and the
+/// site's ALT among its ALTs.
+fn same_allele(row: &[&[u8]], st: &[&[u8]]) -> bool {
+    same(nth(row, 2), nth(st, 2))
+        && same(nth(row, 4), nth(st, 3))
+        && nth(row, 5)
+            .split(|&c| c == b',')
+            .any(|a| same(a, nth(st, 4)))
+}
+
+/// What a `RefCall` record's candidate was: the site's allele, or another.
+fn ref_call_alt(alt: &[u8], matches: bool) -> Vec<u8> {
+    if matches {
+        b"ALT matches the queried allele".to_vec()
+    } else {
+        [b"ALT ", alt, b" is not the queried allele"].concat()
+    }
 }
 
 /// `GQ n, DP n`, each when it is a whole number.
@@ -137,14 +169,28 @@ impl Options {
     }
 
     /// A reference call: its words and detail from its GQ, depth and FILTER.
-    fn reference(&self, gq: &[u8], dp: &[u8], filter: &[u8], block: bool) -> (Vec<u8>, Vec<u8>) {
+    /// `alt` is the record's ALT and `matches` whether the record is of the
+    /// site's allele: a `RefCall` record says whether its candidate was.
+    fn reference(
+        &self,
+        gq: &[u8],
+        dp: &[u8],
+        filter: &[u8],
+        block: bool,
+        (alt, matches): (&[u8], bool),
+    ) -> (Vec<u8>, Vec<u8>) {
         let (floor, floor_words) = self.ref_gq_floor();
-        let filtered = !clean(filter);
+        let ref_call = filter == REF_CALL;
+        // A RefCall record is a candidate DeepVariant wrote, not a block.
+        let block = block && !ref_call;
+        let filtered = !clean(filter) && !ref_call;
         let no_gq = !is_digits(gq);
         let low_gq = !no_gq && leading_number(gq) < floor as f64;
         let shallow = is_digits(dp) && leading_number(dp) < self.min_dp_value as f64;
         let call: &[u8] = if filtered || no_gq || low_gq {
             b"ref (low confidence)"
+        } else if ref_call {
+            REF_CALL_WORDS
         } else if shallow {
             b"ref (shallow)"
         } else {
@@ -158,6 +204,12 @@ impl Options {
             detail.extend_from_slice(b"(gVCF block)");
         }
         let mut notes: Vec<Vec<u8>> = Vec::new();
+        if ref_call {
+            if call != REF_CALL_WORDS {
+                notes.push(b"RefCall: alt reads seen, the model called reference".to_vec());
+            }
+            notes.push(ref_call_alt(alt, matches));
+        }
         if filtered {
             notes.push([b"FILTER ", filter].concat());
         }
@@ -234,7 +286,9 @@ fn call(st: &[&[u8]], vcf: &[Vec<&[u8]>], gvcf: &[Vec<&[u8]>], o: &Options) -> (
         if same(nth(vr, 4), nth(st, 3)) && same(nth(vr, 5), nth(st, 4)) {
             match state {
                 Gt::Carries => found = Some((words(gt), quality(gq, dp))),
-                Gt::Ref => found = Some(o.reference(gq, dp, filter, false)),
+                Gt::Ref => {
+                    found = Some(o.reference(gq, dp, filter, false, (nth(vr, 5), true)));
+                }
                 _ => {
                     why.get_or_insert_with(|| {
                         unread(b"the VCF record at the site", gt, filter, state)
@@ -289,7 +343,13 @@ fn call(st: &[&[u8]], vcf: &[Vec<&[u8]>], gvcf: &[Vec<&[u8]>], o: &Options) -> (
         if let Some(gr) = over {
             let (gt, filter) = (nth(gr, 6), nth(gr, 9));
             return match Gt::of(gt, haploid) {
-                Gt::Ref => o.reference(nth(gr, 7), nth(gr, 8), filter, true),
+                Gt::Ref => o.reference(
+                    nth(gr, 7),
+                    nth(gr, 8),
+                    filter,
+                    true,
+                    (nth(gr, 5), same_allele(gr, st)),
+                ),
                 state => (
                     b"no call".to_vec(),
                     unread(b"the gVCF record over the site", gt, filter, state),
@@ -341,15 +401,24 @@ fn call(st: &[&[u8]], vcf: &[Vec<&[u8]>], gvcf: &[Vec<&[u8]>], o: &Options) -> (
                 }
             }
             if first_non_ref.is_none() && !gap && covered_to.is_some_and(|cur| cur >= site_end) {
+                // The weakest span speaks for the site; a RefCall comes
+                // before a plain reference block.
                 let rank = |call: &[u8]| match call {
                     b"ref (low confidence)" => 0u8,
-                    b"ref (shallow)" => 1,
-                    _ => 2,
+                    REF_CALL_WORDS => 1,
+                    b"ref (shallow)" => 2,
+                    _ => 3,
                 };
                 let mut best = None;
                 for &(_, _, gr) in &ref_spans {
                     let gq = nth(gr, 7);
-                    let res = o.reference(gq, nth(gr, 8), nth(gr, 9), true);
+                    let res = o.reference(
+                        gq,
+                        nth(gr, 8),
+                        nth(gr, 9),
+                        true,
+                        (nth(gr, 5), same_allele(gr, st)),
+                    );
                     let gq_num = if is_digits(gq) {
                         leading_number(gq) as u64
                     } else {
@@ -486,12 +555,12 @@ mod tests {
         );
     }
 
-    /// Only PASS, `.` (or no FILTER column) and RefCall read as plain
-    /// reference; any other FILTER on a `0/0` is a low-confidence reference
-    /// call that names it.
+    /// Only PASS and `.` (or no FILTER column) read as plain reference; any
+    /// other FILTER on a `0/0` is a low-confidence reference call that names
+    /// it (a RefCall has words of its own, below).
     #[test]
     fn a_filtered_reference_call_is_low_confidence() {
-        for f in ["PASS", ".", "RefCall"] {
+        for f in ["PASS", "."] {
             assert_eq!(
                 run(
                     "",
@@ -509,6 +578,56 @@ mod tests {
         assert_eq!(
             run("chr1\t100\t100\tA\tG\t0/0\t99\t30\tLowGQ;LowDP\n", "", true),
             "ref (low confidence)|GQ 99, DP 30, FILTER LowGQ;LowDP"
+        );
+    }
+
+    /// DeepVariant writes a RefCall only for a candidate (alt reads seen),
+    /// so it is never read as a plain reference block, and its detail says
+    /// whether the candidate was the site's allele.
+    #[test]
+    fn a_ref_call_is_not_a_plain_reference_block() {
+        const WORDS: &str = "ref (RefCall: alt reads seen, the model called reference)";
+        assert_eq!(
+            run("", "chr1\t100\t100\tA\tG,<*>\t0/0\t45\t18\tRefCall\n", true),
+            format!("{WORDS}|GQ 45, DP 18, ALT matches the queried allele")
+        );
+        assert_eq!(
+            run("", "chr1\t100\t100\tA\tT,<*>\t0/0\t45\t18\tRefCall\n", true),
+            format!("{WORDS}|GQ 45, DP 18, ALT T,<*> is not the queried allele")
+        );
+        // A plain block over the site stays plain.
+        assert_eq!(
+            run("", "chr1\t90\t120\tA\t<*>\t0/0\t99\t.\tPASS\n", true),
+            "ref|GQ 99 (gVCF block)"
+        );
+        // Below the call floor it is low confidence, and still says RefCall.
+        assert_eq!(
+            run("", "chr1\t100\t100\tA\tG,<*>\t0/0\t25\t18\tRefCall\n", true),
+            "ref (low confidence)|GQ 25, DP 18, RefCall: alt reads seen, the model called \
+             reference, ALT matches the queried allele, below the call floor of GQ 30"
+        );
+        // On a shallow record the RefCall words win, and the depth is named.
+        assert_eq!(
+            run("", "chr1\t100\t100\tA\tG,<*>\t0/0\t45\t4\tRefCall\n", true),
+            format!(
+                "{WORDS}|GQ 45, DP 4, ALT matches the queried allele, below the depth floor of DP 10"
+            )
+        );
+        // A RefCall in the VCF itself reads the same way.
+        assert_eq!(
+            run("chr1\t100\t100\tA\tG\t0/0\t45\t18\tRefCall\n", "", true),
+            format!("{WORDS}|GQ 45, DP 18, ALT matches the queried allele")
+        );
+        // Over a longer site, a RefCall span speaks before a plain block.
+        assert_eq!(
+            run_at(
+                "chr1\t100\tAC\tA",
+                "",
+                "chr1\t90\t100\tA\t<*>\t0/0\t99\t.\tPASS\n\
+                 chr1\t101\t101\tC\tT,<*>\t0/0\t50\t20\tRefCall\n",
+                true
+            ),
+            format!("{WORDS}|GQ 50, DP 20, ALT T,<*> is not the queried allele")
         );
     }
 
