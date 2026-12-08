@@ -30,6 +30,11 @@
 //! 10. a missing input file (a map, a phased VCF, a hap-ibd file, the
 //!     chromosome list) stops with one ERROR line naming it, exit 2, and
 //!     writes nothing.
+//! 11. an exome joint call (`--joint-vcf` whose header names GLnexus's
+//!     DeepVariantWES preset): the report says the estimates are not
+//!     reliable above the result, and every pair's degree reads "not
+//!     reliable (exome joint call)", a pair with no segment too; the same
+//!     data with a DeepVariantWGS joint call keeps its degrees.
 //!
 //! The cases that read stderr run `og family` in a child process: this
 //! test binary itself, with [`CHILD`] set (see [`child_entry`]).
@@ -502,4 +507,71 @@ fn a_missing_input_file_stops_with_one_error_line_naming_it() {
         );
         fs::remove_dir_all(d).unwrap();
     }
+}
+
+/// A joint call with only its header, made with GLnexus `preset`.
+fn joint_vcf(d: &Path, preset: &str) -> String {
+    let path = d.join(format!("family.{preset}.vcf.gz"));
+    gz(
+        &path,
+        &format!(
+            "##fileformat=VCFv4.2\n##GLnexusConfigName={preset}\n\
+             #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tA\tB\tC\tD\n"
+        ),
+    );
+    path.display().to_string()
+}
+
+#[test]
+fn an_exome_joint_call_gives_no_degree() {
+    let d = scratch("exome");
+    write_chrom(&d, "chr1", &SAMPLES, (1, 99), &CHR1, 100, &dos1);
+    let with = |preset: &str| {
+        let mut a = args(&d, &["chr1"], PEDIGREE, None);
+        a.push("--joint-vcf".to_owned());
+        a.push(joint_vcf(&d, preset));
+        assert_eq!(og_steps::family::cli(&a), 0, "11 {preset}: exit 0");
+        let (_, pairs) = table(&d.join("out/ibd_pairs.tsv"));
+        let md = fs::read_to_string(d.join("out/ibd_report.md")).unwrap();
+        (by_pair(&pairs), md)
+    };
+
+    let (p, md) = with("DeepVariantWES");
+    for (a, b) in [("A", "B"), ("A", "C"), ("B", "D"), ("C", "D")] {
+        assert_eq!(
+            get(&p, a, b)["degree"],
+            "not reliable (exome joint call)",
+            "11 {a} and {b}: no degree on an exome joint call"
+        );
+    }
+    assert_eq!(
+        get(&p, "A", "B")["shared_cm"],
+        "98.00",
+        "11 the shared cM is still written"
+    );
+    let caveat = "**Exome joint call: the estimates below are not reliable.**";
+    let at = md
+        .find(caveat)
+        .expect("11 the report says the exome caveat");
+    assert!(
+        at < md.find("| Pair |").unwrap(),
+        "11 the caveat comes above the table"
+    );
+    assert!(
+        md.contains("| 1 | 0.0 cM | not reliable (exome joint call) |"),
+        "11 the report's table gives no degree"
+    );
+
+    let (p, md) = with("DeepVariantWGS");
+    assert_eq!(
+        get(&p, "A", "B")["degree"],
+        "first degree (parent-child)",
+        "11 a WGS joint call keeps its degree"
+    );
+    assert_eq!(get(&p, "C", "D")["degree"], "no shared segment");
+    assert!(
+        !md.contains("Exome joint call"),
+        "11 no exome caveat on WGS"
+    );
+    fs::remove_dir_all(&d).unwrap();
 }

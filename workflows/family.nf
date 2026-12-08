@@ -99,7 +99,7 @@ workflow FAMILY {
     FAMILY_IBD_PHASE(FAMILY_IBD_SITES.out.sites, ch_ibd_panel)
     FAMILY_IBD_SEGMENTS(FAMILY_IBD_PHASE.out.phased, FAMILY_IBD_SITES.out.sites, ch_ibd_panel)
     FAMILY_IBD_REPORT(ch_family_ped, FAMILY_IBD_SITES.out.sites, FAMILY_IBD_PHASE.out.phased,
-                      FAMILY_IBD_SEGMENTS.out.segments, ch_ibd_panel)
+                      FAMILY_IBD_SEGMENTS.out.segments, ch_ibd_panel, GLNEXUS_VCF.out.vcf)
 
     // The couple screen reads each partner's own step outputs, not the joint
     // call: one task for every couple of the pedigree, once those are all

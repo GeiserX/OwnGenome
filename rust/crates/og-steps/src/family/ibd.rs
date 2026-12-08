@@ -16,6 +16,12 @@
 //! Writes `ibd_segments.tsv` (one row per shared stretch),
 //! `ibd_pairs.tsv` (one row per pair of members) and `ibd_report.md`.
 //!
+//! `--joint-vcf` is the family's joint call. When its header names the
+//! GLnexus exome preset (`##GLnexusConfigName=DeepVariantWES`), its markers
+//! sit in the captured exons and hap-ibd cannot find most shared stretches:
+//! the report says so above the result, and every pair's degree reads
+//! [`EXOME_DEGREE`] instead of a degree.
+//!
 //! Each chromosome is reduced to its stretches as soon as it is read, so
 //! memory holds one chromosome's markers at a time: a position and one
 //! byte per member per marker. A missing or damaged input is an `ERROR:`
@@ -35,13 +41,14 @@ use super::{Result, write_file};
 
 pub const SPEC: Spec = Spec {
     prog: "og family ibd",
-    usage: "usage: og family ibd [-h] --pedigree PEDIGREE --chroms CHROMS --maps MAPS --phased PHASED --ibd IBD --out-dir OUT_DIR\n",
+    usage: "usage: og family ibd [-h] --pedigree PEDIGREE --chroms CHROMS --maps MAPS --phased PHASED --ibd IBD\n                     [--joint-vcf JOINT_VCF] --out-dir OUT_DIR\n",
     options: &[
         ("--pedigree", Kind::One),
         ("--chroms", Kind::One),
         ("--maps", Kind::One),
         ("--phased", Kind::One),
         ("--ibd", Kind::One),
+        ("--joint-vcf", Kind::One),
         ("--out-dir", Kind::One),
     ],
     required: &[
@@ -70,6 +77,11 @@ const DEGREES: [(f64, &str); 5] = [
     (0.0884, "third degree"),
     (0.0442, "fourth degree"),
 ];
+
+/// The degree of every pair when the joint call is an exome call.
+pub const EXOME_DEGREE: &str = "not reliable (exome joint call)";
+/// The header line GLnexus writes for its exome preset.
+const EXOME_PRESET_LINE: &str = "##GLnexusConfigName=DeepVariantWES";
 
 /// A marker's ALT count: 0, 1 or 2; -1 when the genotype is not two 0/1 alleles.
 type Dosage = i8;
@@ -405,6 +417,23 @@ pub fn stitch(iv: &[Iv], pos: &[i64], dx: &[Dosage], dy: &[Dosage]) -> Vec<Iv> {
     out
 }
 
+/// Whether the joint call's header names GLnexus's exome preset. Reads
+/// the `##` lines only.
+fn exome_joint_call(path: &str) -> std::result::Result<bool, Die> {
+    let mut l = lines(path)?;
+    let mut line = String::new();
+    while l.read_line(&mut line).map_err(|e| Die::io(path, &e))? {
+        let t = line.trim_end_matches(['\r', '\n']);
+        if !t.starts_with("##") {
+            break;
+        }
+        if t == EXOME_PRESET_LINE {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// The degree a relatedness points to.
 fn degree(rel: f64, ibd2_frac: f64, n: usize) -> String {
     if n == 0 {
@@ -574,6 +603,10 @@ impl Declared {
 /// Runs `og family ibd`.
 pub fn run(a: &Args) -> Result<()> {
     let found = find(a)?;
+    let exome = match a.one("--joint-vcf") {
+        Some(p) if !p.is_empty() => exome_joint_call(p)?,
+        _ => false,
+    };
     let total = py_sum(found.glen.iter().copied());
     let declared = Declared::read(a.one("--pedigree").unwrap_or_default())?;
     let mut kin = Kinship::new(&declared.members);
@@ -606,7 +639,11 @@ pub fn run(a: &Args) -> Result<()> {
             let frac2 = if total > 0.0 { both / total } else { 0.0 };
             let rel = 2.0 * ((frac - frac2) / 4.0 + frac2 / 2.0);
             let (d, e) = declared.pair(&mut kin, x, y);
-            let deg = degree(rel, frac2, n);
+            let deg = if exome {
+                EXOME_DEGREE.to_owned()
+            } else {
+                degree(rel, frac2, n)
+            };
             pair_out.push_str(&format!(
                 "{x}\t{y}\t{d}\t{e}\t{n}\t{}\t{}\t{}\t{}\t{}\t{}\t{deg}\n",
                 fixed(shared, 2),
@@ -627,6 +664,16 @@ pub fn run(a: &Args) -> Result<()> {
     }
 
     let mut md = String::from("# Shared DNA segments\n\n");
+    if exome {
+        md.push_str(
+            "**Exome joint call: the estimates below are not reliable.** The family's joint call was made \
+             with GLnexus's exome preset (DeepVariantWES). Its markers sit in the captured exons, with long \
+             stretches of the genome between them holding none, and hap-ibd needs many markers along a \
+             stretch to find it. Shared stretches are missed or cut short, so the shares below read too \
+             low, and no relationship degree is given. For how the members are related, see the \
+             relationship check (relationships.tsv).\n\n",
+        );
+    }
     let chroms = &found.chroms;
     if chroms.is_empty() {
         md.push_str("No chromosome was phased, so no shared segment was looked for.\n");

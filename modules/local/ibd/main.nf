@@ -17,7 +17,10 @@
       FAMILY_IBD_SEGMENTS  hap-ibd's segments (Zhou et al. 2020) on the
                            phased genotypes, its default 2 cM minimum
       FAMILY_IBD_REPORT    og family ibd: ibd_pairs.tsv, ibd_segments.tsv
-                           and ibd_report.md, published under the family folder
+                           and ibd_report.md, published under the family folder;
+                           on an exome joint call (GLnexus preset
+                           DeepVariantWES) the report says the estimates are
+                           not reliable and gives no degree
 
     Equivalent to: scripts/38-family.sh (its ibd_segments function)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -166,6 +169,7 @@ process FAMILY_IBD_REPORT {
     path(phased)
     path(segments)
     path(panel)
+    tuple path(joint_vcf), path(joint_vcf_index)  // the joint call: its header names the GLnexus preset
 
     output:
     path "ibd_pairs.tsv",    emit: pairs
@@ -179,7 +183,7 @@ process FAMILY_IBD_REPORT {
     script:
     """
     og family ibd --pedigree ${pedigree} --chroms ${sites}/chroms.txt --maps ${panel}/maps \\
-        --phased ${phased} --ibd ${segments} --out-dir .
+        --phased ${phased} --ibd ${segments} --joint-vcf ${joint_vcf} --out-dir .
 
     og_tree=\$(og --tree-hash)
     printf '"%s":\\n    ubuntu: %s\\n    owngenome: %s\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" "\$og_tree" > versions.yml

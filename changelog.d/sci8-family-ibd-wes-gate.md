@@ -1,0 +1,1 @@
+- On an exome joint call (GLnexus preset `DeepVariantWES`), the shared-segment report of step 38 and the Nextflow family workflow now says above its table that the estimates are not reliable, and gives each pair the degree "not reliable (exome joint call)" instead of a relationship degree: the exome holds too few markers per cM for hap-ibd to find most shared stretches.
