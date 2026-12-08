@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   stale:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     steps:
       - uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11.0.0
         with:
@@ -38,7 +38,7 @@ jobs:
   check-log:
     needs: stale
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     permissions:
       actions: read
     steps:

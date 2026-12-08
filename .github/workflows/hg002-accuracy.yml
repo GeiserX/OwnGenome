@@ -27,7 +27,7 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (contains(github.event.pull_request.labels.*.name, 'hg002-accuracy') &&
        (github.event.action != 'labeled' || github.event.label.name == 'hg002-accuracy'))
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 330
     steps:
       - name: Free and verify benchmark disk space

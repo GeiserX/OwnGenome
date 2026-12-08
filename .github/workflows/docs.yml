@@ -30,7 +30,7 @@ permissions:
 
 jobs:
   scope:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 5
     outputs:
       run: ${{ steps.scope.outputs.run }}
@@ -61,9 +61,9 @@ jobs:
   build-site:
     needs: scope
     if: needs.scope.outputs.run == 'true'
-    # Public repo: GitHub-hosted runners are free and unlimited here, and the
-    # job runs on pull requests, so it must never touch a self-hosted runner.
-    runs-on: ubuntu-latest
+    # Runs where OG_LINUX_RUNNER says; a fork's pull request always runs on
+    # ubuntu-latest, so its code never touches our own runners.
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -154,7 +154,7 @@ jobs:
     name: build (strict)
     needs: [scope, build-site]
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
       - name: Verify the scoped build result
@@ -173,6 +173,7 @@ jobs:
     # Publish only after a scoped build, on main pushes or dispatches.
     if: needs.scope.outputs.run == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: [scope, build]
+    # Always GitHub-hosted: the Pages deploy trusts GitHub's runner identity.
     runs-on: ubuntu-latest
     permissions:
       pages: write

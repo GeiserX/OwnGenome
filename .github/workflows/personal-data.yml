@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   personal-data:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 20
     env:
       OG: ${{ github.workspace }}/rust/target/debug/og
