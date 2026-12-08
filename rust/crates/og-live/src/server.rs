@@ -286,6 +286,8 @@ pub struct Req<'a> {
     pub sid: Option<String>,
     /// Its first 8 characters for the access log, else `-`.
     pub session8: String,
+    /// The status of the answer once its head is sent, else 0.
+    pub status: u16,
     input: &'a mut dyn BufRead,
     out: &'a mut dyn Write,
 }
@@ -294,6 +296,7 @@ pub struct Req<'a> {
 fn reason(code: u16) -> &'static str {
     match code {
         200 => "OK",
+        204 => "No Content",
         206 => "Partial Content",
         301 => "Moved Permanently",
         302 => "Found",
@@ -305,6 +308,7 @@ fn reason(code: u16) -> &'static str {
         409 => "Conflict",
         413 => "Request Entity Too Large",
         416 => "Requested Range Not Satisfiable",
+        429 => "Too Many Requests",
         500 => "Internal Server Error",
         501 => "Not Implemented",
         503 => "Service Unavailable",
@@ -350,6 +354,11 @@ impl Req<'_> {
         csp: &str,
         frame: &str,
     ) -> io::Result<()> {
+        self.status = code;
+        if !self.live.cfg.quiet {
+            let method = if self.head_only { "HEAD" } else { &self.method };
+            eprintln!("{}", request_line(method, &self.path, Some(code)));
+        }
         let date = jiff::Timestamp::now().strftime("%a, %d %b %Y %H:%M:%S GMT");
         let mut h = format!(
             "HTTP/1.1 {code} {}\r\nServer: owngenome-live\r\nDate: {date}\r\nContent-Type: {ctype}\r\n",
@@ -539,6 +548,11 @@ pub fn handle(req: &mut Req<'_>) -> io::Result<()> {
     }
     let authed = auth::begin(req);
     let path = req.path.clone();
+    // Browsers ask for an icon on every page, the login form too: an
+    // empty answer, not a 401 in the log for each visit.
+    if path == "/favicon.ico" && req.method == "GET" {
+        return req.send(204, "image/x-icon", b"", &[], CSP);
+    }
     if path == "/login" {
         return auth::login(req);
     }
@@ -1068,6 +1082,17 @@ pub fn shown_path(path: &str) -> String {
         .join("/")
 }
 
+/// The terminal line of one answer: the time, the method, the path
+/// (tokens hidden) and the status.
+fn request_line(method: &str, path: &str, status: Option<u16>) -> String {
+    let status = status.map_or("-".to_owned(), |c| c.to_string());
+    format!(
+        "og live serve: {} {method} {} {status}",
+        utc_now(),
+        shown_path(path)
+    )
+}
+
 /// Reads one request from `reader` and answers it on `out`.
 fn serve_io(live: &Live, peer: &str, reader: &mut dyn BufRead, out: &mut dyn Write) {
     let Some((method, target, headers)) = read_head(reader) else {
@@ -1082,14 +1107,14 @@ fn serve_io(live: &Live, peer: &str, reader: &mut dyn BufRead, out: &mut dyn Wri
         None => (target.as_str(), ""),
     };
     let path = path.split('#').next().unwrap_or("").to_owned();
-    if !live.cfg.quiet {
-        eprintln!("og live serve: {method} {}", shown_path(&path));
-    }
     let (m, head_only) = match method.as_str() {
         "GET" => ("GET", false),
         "HEAD" => ("GET", true),
         "POST" => ("POST", false),
         _ => {
+            if !live.cfg.quiet {
+                eprintln!("{}", request_line(&method, &path, Some(501)));
+            }
             let _ = out.write_all(
                 b"HTTP/1.1 501 Not Implemented\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 20\r\n\
                   Connection: close\r\n\r\nunsupported method\r\n",
@@ -1116,11 +1141,16 @@ fn serve_io(live: &Live, peer: &str, reader: &mut dyn BufRead, out: &mut dyn Wri
         client,
         sid: None,
         session8: "-".into(),
+        status: 0,
         input: reader,
         out,
     };
     let _ = handle(&mut req);
     let _ = req.out.flush();
+    // An answer that failed before its head still gets its line.
+    if req.status == 0 && !live.cfg.quiet {
+        eprintln!("{}", request_line(&method, &req.path, None));
+    }
 }
 
 /// A running site: [`Server::start`] binds and serves on threads, dropping
@@ -1191,6 +1221,8 @@ impl Server {
             .collect();
         live.allowed.extend(more);
         let live = Arc::new(live);
+        live.access
+            .write(&["-", "-", "server-start", "-", "-", "-"]);
         let (ingest_addr, ingest) = match ingest_listener {
             Some(l) => (
                 Some(l.local_addr().map_err(|e| e.to_string())?),
@@ -1235,7 +1267,7 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        self.live.stopping.store(true, Ordering::SeqCst);
+        stopped(&self.live, "-");
         // Wakes each accept loop so it sees the flag.
         for (a, h) in [
             (Some(self.addr), self.accept.take()),
@@ -1247,6 +1279,32 @@ impl Drop for Server {
             }
         }
     }
+}
+
+/// Marks the site as stopping, with its `server-stop` access-log row
+/// (`why`: the signal, else `-`) the first time only.
+fn stopped(live: &Live, why: &str) {
+    if !live.stopping.swap(true, Ordering::SeqCst) {
+        live.access.write(&["-", "-", "server-stop", "-", why, "-"]);
+    }
+}
+
+/// Stops the process on SIGINT, SIGTERM or SIGHUP as the signal would, after
+/// the access log's `server-stop` row and a line on stderr saying why.
+fn stop_on_signals(live: Arc<Live>) {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    let Ok(mut signals) = signal_hook::iterator::Signals::new([SIGINT, SIGTERM, SIGHUP]) else {
+        return;
+    };
+    thread::spawn(move || {
+        if let Some(sig) = signals.forever().next() {
+            let name = signal_hook::low_level::signal_name(sig).unwrap_or("signal");
+            stopped(&live, name);
+            eprintln!("og live serve: {} stopped by {name}", utc_now());
+            let _ = signal_hook::low_level::emulate_default_handler(sig);
+            std::process::exit(128 + sig);
+        }
+    });
 }
 
 // --- the command line ---------------------------------------------------------------------
@@ -1528,6 +1586,8 @@ pub fn configure_with(args: &[String], env_hash: Option<&str>) -> Result<Config,
     let hash = auth::read_password_hash(path("password_file").as_deref(), env_hash)
         .map_err(|e| (1, format!("ERROR: password hash: {e}")))?;
     let mut a = Auth::new(hash);
+    // A new hash written to the file works from the next request on.
+    a.password_file = path("password_file");
     // NaN or inf would make a login last for ever.
     let limit = |k: &str| -> Result<Option<f64>, (u8, String)> {
         match number::<f64>(&f, k, "float").map_err(usage)? {
@@ -1705,6 +1765,7 @@ pub fn serve_cli(cfg: Config, err: &mut dyn Write) -> u8 {
     }
     let _ = writeln!(err);
     let _ = err.flush();
+    stop_on_signals(Arc::clone(&srv.live));
     srv.wait();
     0
 }

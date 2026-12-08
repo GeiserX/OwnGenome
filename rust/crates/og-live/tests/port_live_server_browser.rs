@@ -295,3 +295,46 @@ fn repeat_gauges_flag_review_and_action_rows() {
     let errors = b.page_errors();
     assert!(errors.is_empty(), "{errors:?}");
 }
+
+/// A running run's page while the site is stopped: it says the site did
+/// not answer, and drops the note once the site answers again. On main the
+/// page only set `data-pgp-status="offline"`, which nothing showed.
+#[test]
+fn a_running_page_says_when_the_site_does_not_answer() {
+    let Some(chrome) = chrome_or_skip("load the live run page") else {
+        return;
+    };
+    let w = Work::new("browser-offline");
+    make_root(&w);
+    let ev = fixture_events();
+    store(&w, RUN, &ev.iter().map(String::as_str).collect::<Vec<_>>());
+    let srv = start(config(&w));
+    let port = srv.port();
+    let mut b = Browser::launch(&chrome, &w.dir.join("chrome")).unwrap();
+    b.go(&format!("http://127.0.0.1:{port}/runs/{RUN}/")).unwrap();
+    let ready = b.wait(
+        "document.documentElement.dataset.pgpStatus === 'ready'",
+        Duration::from_secs(30),
+    );
+    assert!(ready.is_some(), "the run page did not load");
+    assert!(
+        b.eval("!document.getElementById('site-offline')").unwrap() == Value::Bool(true),
+        "control: no note while the site answers"
+    );
+    drop(srv);
+    let note = text(b.wait(
+        "document.getElementById('site-offline') && document.getElementById('site-offline').textContent",
+        Duration::from_secs(20),
+    ));
+    assert!(note.contains("did not answer"), "no offline note: {note:?}");
+    // The site comes back on the same port: the note goes at the next check.
+    let mut c = config(&w);
+    c.port = port;
+    let srv = start(c);
+    let gone = b.wait(
+        "!document.getElementById('site-offline') && 'gone'",
+        Duration::from_secs(20),
+    );
+    assert_eq!(text(gone), "gone", "the note stayed after the site came back");
+    drop(srv);
+}

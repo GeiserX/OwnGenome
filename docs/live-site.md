@@ -160,6 +160,44 @@ The person page reads progress, results and their ETag from one `/runs/<run>/sna
 
 The session cookie is random (32 bytes), `HttpOnly` and `SameSite=Strict`. A POST from another site is refused.
 
+### Change or reset the password
+
+Run `hash-password` again. It is also the way back in when you forget the password:
+
+```bash
+GENOME_DIR=/path/to/data ./scripts/owngenome-live.sh hash-password
+```
+
+It asks for the new password twice and writes its hash over the old one. A site that is already running reads the new hash at its next request, so you need no restart:
+
+- the new password works at once, and the old one stops working;
+- every open login ends, so each browser goes back to the login page and needs the new password;
+- the count of failed logins is cleared, so an address that was blocked can log in at once.
+
+The access log gets a `password-changed` row, and the server's terminal says so too. If the new file is empty or does not hold a hash, the site keeps the previous password and writes `password-file-unusable` instead. Run `hash-password` again to fix it.
+
+A restart is still needed in two cases:
+
+- The site was started with no password. Stop it and start it again, so the login is turned on.
+- The site reads its hash from `OWNGENOME_LIVE_PASSWORD_HASH` and not from a file. Set the new hash and start the site again.
+
+Your own `og live serve` (in Docker, say) follows its `--password-file` the same way: write a new hash into that file, for example with `(umask 077; bin/og live serve hash-password > ~/.owngenome-live/password)`.
+
+After a restart, every login ends, because the server keeps logins in memory only. A browser that still holds a login from before goes to the login page, and the page says why. While the site is stopped, an open run page says that the site did not answer, and it keeps asking every 5 seconds.
+
+### Failed logins from one address
+
+After 5 wrong passwords in 15 minutes (`--login-max-failures`), the site blocks logins from that address for 15 minutes. It also refuses the right password during that time. The login page warns you after the third and the fourth wrong password. The site counts failed logins by the address it sees:
+
+- Behind a reverse proxy with `--trust-proxy`, it counts each browser by its own address.
+- Behind an ssh tunnel (`ssh -L`), or a proxy that is not in `--trust-proxy`, every browser has the tunnel's or the proxy's address. All of them share one count. So a person who types the wrong password 5 times blocks everyone who uses the same tunnel.
+
+To end a block before the 15 minutes pass, change the password with `hash-password` (see above), or restart the site.
+
+### What the terminal and the access log show
+
+Each request prints one line on the terminal with the UTC time, the method, the path and the status: `og live serve: 2026-01-02T10:00:00Z GET /runs/ 200`. The access log gets a `server-start` row when the site starts. It gets a `server-stop` row when the site stops, and the row names the signal (`SIGINT` for Ctrl-C, `SIGTERM` for `kill` or `docker stop`). A `kill -9` leaves no stop row. The browser's request for `/favicon.ico` gets an empty answer and no row.
+
 Every account on the machine can reach 127.0.0.1, and so can anyone a reverse proxy lets through to it. So every reverse-proxy deployment needs a password. Without one, `og live serve` refuses what it can see would put the site in front of other people: `--trust-proxy`, `--allowed-host`, `--tls-cert` with `--tls-key` and `--cookie-secure` each exit 2, and a request with a `Forwarded`, `X-Forwarded-*` or `X-Real-IP` header gets 403 (`forwarded-refused` in the access log). That 403 covers only requests that carry such a header: a proxy that adds none, connects from loopback and passes an allowed Host looks the same as an ssh port forward, which sends no such header and so still works. With a password and `--trust-proxy`, the server reads the client from the last `X-Forwarded-For` entry: set the proxy to append the address of its own peer to that header, or to replace the header with it. With a password, a `--bind` that is not loopback and no `--tls-cert`, it starts and prints a `WARNING` line: the password, the cookie and every page cross the network in clear.
 
 The ingest port has no password: it takes messages from the processes of the run's own machine. That is why it listens on loopback by default: a local user can post fake progress there, but the port serves nothing, so nobody can read a run through it. A browser's post to it (one with an `Origin` header) is refused. `og live serve` also shuts that port to the machine's other accounts. It takes a message only with its token: 43 random characters that it keeps in `<state dir>/ingest-token`, mode 600. A post sends the token as the HTTP Basic password of user `og` to `/ingest/<run>`, as `run-all.sh` and the weblog do, or as the first part of the path, `/<token>/ingest/<run>`. The line the site writes on stderr for each request to its browser port shows any part of the path shaped like a token as `<token>`. It keeps that file across restarts only when it is a regular file, owned by the account the server runs as, that no other account can read and that holds a token of that shape; any other file, or a symlink, is replaced with a new token. The state folder must be owned by that account and no other account may write to it, or the server does not start; it makes a new state folder with mode 755 (less under a stricter umask). On macOS, keep `--state-dir` on a volume that keeps ownership: with "Ignore ownership on this volume" on, every account can read the token. These checks read the owner and the mode bits only, never an access control list (ACL): remove any ACL entry that lets another account read or write the state folder, `ingest-token` or any file that holds the token, or write to the `runs` folder, a run's folder, its `events.jsonl` or a lock file (`ls -le` on macOS, `getfacl` on Linux). The `runs` folder and each run's folder must pass the same check, or a message of that run gets 500. It never follows a symlink to a run folder or an events file, and it does not write an events file that has a second name (a hard link) or that another account may write to. To order two writers it locks files only its account can open (`ingest-token.lock` and `runs/<run>/events.jsonl.lock`, mode 600), never a folder; when another process holds one of them for over 10 seconds, start-up stops with an error and a message gets 500. A post with no token or another token gets 403. It refuses an `--ingest-bind` that is not loopback with exit 2.
