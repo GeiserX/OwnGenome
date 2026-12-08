@@ -34,9 +34,16 @@ const CN_AZF: [(&str, &str); 3] = [
     ("AZFb", "AZFb deletion"),
     (
         "AZFc_DAZ",
-        "AZFc deletion (DAZ copies; gr/gr and b2/b3 leave two of four)",
+        "AZFc (DAZ copies; a complete AZFc deletion leaves none, gr/gr and b2/b3 leave two of four)",
     ),
 ];
+/// What a DAZ count under four means, as the sample report reads it
+/// (`og_render::sections::cn_intervals::azfc_reading`): no copy is the
+/// pattern of a complete AZFc deletion; one to three is a reduced count,
+/// possibly a partial deletion, a modest risk factor whose effect differs
+/// between populations (Krausz 2024, PMID 37674303).
+const AZFC_NONE: &str = "no DAZ copy: the pattern of a complete AZFc deletion, a known cause of azoospermia or severe oligozoospermia; read depth does not give the breakpoints; unconfirmed";
+const AZFC_REDUCED: &str = "a reduced DAZ count: possibly a partial AZFc deletion (gr/gr or b2/b3), which read depth cannot tell apart; such a partial deletion is a modest risk factor whose effect differs between populations and Y lineages, not a cause of infertility by itself, and DAZ copy number also varies between Y lineages";
 /// Step 18 calls on 1 kb bins, so a deletion shorter than two bins is one
 /// it cannot see: its silence there is no evidence. A CNVpytor deletion
 /// counts for a row when it covers half of the row's span or more.
@@ -198,9 +205,17 @@ pub fn lines(
         } else {
             format!("; {note}")
         };
+        // A DAZ count of one to three is not an AZFc deletion: only none is
+        // its pattern.
+        let (word, reading) = match (st, *locus) {
+            (State::Present, "AZFc_DAZ") if r.is_some_and(|r| cell(r, "copies") == "0") => {
+                ("present", format!("; {AZFC_NONE}"))
+            }
+            (State::Present, "AZFc_DAZ") => ("reduced", format!("; {AZFC_REDUCED}")),
+            _ => (st.word(), String::new()),
+        };
         out.push(format!(
-            "- {s}, {name}: **{}** (read depth, step 35: {text}){note}",
-            st.word()
+            "- {s}, {name}: **{word}** (read depth, step 35: {text}){reading}{note}"
         ));
     }
     if sex != Some("male") {

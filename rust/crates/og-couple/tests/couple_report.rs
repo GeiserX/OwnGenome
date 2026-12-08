@@ -1119,7 +1119,8 @@ fn carrier_deletion_alleles_and_azf() {
         "- B, HBB exon 3 deletion: **present** (read depth, step 35: 1 of 2 copies)\n",
         "- B, Sicilian (delta-beta)0 deletion: **present** (read depth, step 35: 1 of 2 copies); CNVpytor (step 18) calls no deletion here",
         // the male partner's AZF regions; the female's not applicable
-        "- B, AZFc deletion (DAZ copies; gr/gr and b2/b3 leave two of four): **present** (read depth, step 35: 2 of 4 copies)",
+        // two of four DAZ copies: a reduced count, not an AZFc deletion
+        "- B, AZFc (DAZ copies; a complete AZFc deletion leaves none, gr/gr and b2/b3 leave two of four): **reduced** (read depth, step 35: 2 of 4 copies); a reduced DAZ count: possibly a partial AZFc deletion (gr/gr or b2/b3)",
         "- B, AZFa deletion: **absent** (read depth, step 35: 1 of 1 copies)",
         "- A, AZF regions: not applicable (no Y chromosome)",
     ] {
@@ -1149,6 +1150,82 @@ fn carrier_deletion_alleles_and_azf() {
     );
     assert_eq!(rc, 0);
     assert!(!read(&format!("{nocn}/couple_A_B.md")).contains("Carrier deletion alleles"));
+}
+
+/// The male partner's AZFc row: no DAZ copy is the pattern of a complete
+/// AZFc deletion; one to three copies is a reduced count, possibly a
+/// partial deletion, never read as an AZFc deletion.
+#[test]
+fn an_azfc_row_tells_no_daz_copy_from_a_reduced_count() {
+    let f = Fixture::new();
+    let t = Dir::new("azfc");
+    let ped = t.put("pedigree.tsv", PED);
+    let hits = t.put("hits.vcf", &format!("{HEAD}{}", f.hit("NAGA", "0/1", 0)));
+    let name = "AZFc (DAZ copies; a complete AZFc deletion leaves none, gr/gr and b2/b3 leave two of four)";
+    for (copies, word, reading) in [
+        (
+            "0",
+            "present",
+            "no DAZ copy: the pattern of a complete AZFc deletion",
+        ),
+        (
+            "1",
+            "reduced",
+            "a reduced DAZ count: possibly a partial AZFc deletion",
+        ),
+        (
+            "3",
+            "reduced",
+            "a reduced DAZ count: possibly a partial AZFc deletion",
+        ),
+    ] {
+        let iv = t.put(
+            &format!("B_{copies}.tsv"),
+            &[
+                IVH.to_owned(),
+                ivrow(
+                    "AZFc_DAZ",
+                    "chrY",
+                    23129354,
+                    24907040,
+                    &[
+                        ("copies", copies),
+                        ("expected", "4"),
+                        ("change", "deletion"),
+                    ],
+                ),
+            ]
+            .concat(),
+        );
+        let out = t.path(&format!("azfc{copies}"));
+        let (ca, cb, ib) = (format!("A={hits}"), format!("B={hits}"), format!("B={iv}"));
+        let (rc, log) = og(
+            "screen",
+            &[
+                "--pedigree",
+                &ped,
+                "--genes",
+                &f.genes,
+                "--clinvar",
+                &ca,
+                "--clinvar",
+                &cb,
+                "--cn-intervals",
+                &ib,
+                "--out-dir",
+                &out,
+            ],
+        );
+        assert_eq!(rc, 0, "{log}");
+        let md = read(&format!("{out}/couple_A_B.md"));
+        let want = format!(
+            "- B, {name}: **{word}** (read depth, step 35: {copies} of 4 copies); {reading}"
+        );
+        assert!(md.contains(&want), "{want}\n{md}");
+        if copies != "0" {
+            assert!(!md.contains("pattern of a complete AZFc deletion"), "{md}");
+        }
+    }
 }
 
 /// The shared-risk section of a couple report.
