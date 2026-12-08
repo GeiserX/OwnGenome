@@ -300,7 +300,18 @@ fn fmr1_notes_give_the_sex_and_parent_of_origin_of_each_risk() {
             format!("chr1\t100\t.\tA\t<STR{n}>\t.\tPASS\tREPID=FMR1;STR_STATUS=pre_mutation;STR_NORMAL_MAX=44;STR_PATHOLOGIC_MIN=201\tGT:REPCN:REPCI:SO:ADSP\t1/1:{n}/{n}:{n}-{n}/{n}-{n}:SPANNING/SPANNING:8/8\n"),
         );
         let v = summary(&d, None);
-        text(at(&v, &["sections", "expansions", "data", "loci", "0", "clinical_note"])).to_owned()
+        text(at(
+            &v,
+            &[
+                "sections",
+                "expansions",
+                "data",
+                "loci",
+                "0",
+                "clinical_note",
+            ],
+        ))
+        .to_owned()
     };
     // FXTAS is not limited to men; full expansion follows a mother's transmission.
     let pre = note(80);
