@@ -1,0 +1,1 @@
+- Step 45 (Y-STRs) writes the partial-repeat dot on the right alleles at uncalibrated markers whose reference holds a partial repeat (DYS568, DYS540, DYS561, DYS532, DYS510): the count is now the allele's own length in repeats, so DYS568's reference reads 10.3, not 11, and an allele one base longer reads 11, not 11.1. Calibrated markers read as before.

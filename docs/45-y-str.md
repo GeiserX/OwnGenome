@@ -83,7 +83,7 @@ HipSTR --bams <bam> --fasta <reference> --regions regions.bed --str-vcf <sample>
 | `y_str/${SAMPLE}_y_str.vcf.gz` | HipSTR's calls |
 | `y_str/${SAMPLE}_y_str.log` | HipSTR's log: why it skipped a region |
 
-How a count is made: HipSTR gives, per region, how many base pairs the call differs from the reference allele. The count is the region's reference copies (rounded to whole repeats, halves up) plus that difference divided by the motif length, plus the marker's offset. Base pairs left over are written after a dot, the usual notation of a partial repeat (`11.2`: eleven repeats and two bases). A called marker with no offset says in its note that its count is on the reference's scale, not FamilyTreeDNA's.
+How a count is made: HipSTR gives, per region, how many base pairs the call differs from the reference allele. A marker with an offset is calibrated to FamilyTreeDNA's count: its count is the region's reference copies (rounded to whole repeats, halves up) plus that difference divided by the motif length, plus the offset, so the reference allele reads FamilyTreeDNA's whole value. A marker with no offset is on the reference's scale, not FamilyTreeDNA's, and says so in its note: its count is the allele's own length, the reference repeat in base pairs (copies times the motif length) plus the difference, divided by the motif length. Base pairs left over are written after a dot, the usual notation of a partial repeat (`11.2`: eleven repeats and two bases). So a reference with a partial repeat reads as one: DYS568's 43 bp of a 4 bp motif read `10.3`, and an allele one base longer reads `11`.
 
 Confidence:
 

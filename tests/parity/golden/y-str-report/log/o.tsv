@@ -19,7 +19,7 @@ order	panel	marker	count	confidence	reads	stutter_reads	flank_indel_reads	q	note
 18	Y-25	DYS447		not callable					not callable: no region for it in the HipSTR marker set
 19	Y-25	DYS437		not callable					not callable: no region for it in the HipSTR marker set
 20	Y-25	DYS448		not callable					not callable from short reads: a 156 bp repeat is longer than 150 bp reads can span with 10 bases on each side
-21	Y-25	DYS449	36	low	20	0	0	0.99	on the reference's scale, not FamilyTreeDNA's: no published counting rule for this marker; DYS449.1: no per-read lengths (MALLREADS) to show that the reads agree; DYS449.2: no per-read lengths (MALLREADS) to show that the reads agree
+21	Y-25	DYS449	36.1	low	20	0	0	0.99	on the reference's scale, not FamilyTreeDNA's: no published counting rule for this marker; DYS449.1: no per-read lengths (MALLREADS) to show that the reads agree; DYS449.2: no per-read lengths (MALLREADS) to show that the reads agree
 22	Y-25	DYS464a		not callable					not callable from short reads: a multi-copy marker in duplicated Y sequence
 23	Y-25	DYS464b		not callable					not callable from short reads: a multi-copy marker in duplicated Y sequence
 24	Y-25	DYS464c		not callable					not callable from short reads: a multi-copy marker in duplicated Y sequence
@@ -106,7 +106,7 @@ order	panel	marker	count	confidence	reads	stutter_reads	flank_indel_reads	q	note
 105	Y-111	DYS587		no call					HipSTR wrote no record for DYS587, and its log gives no reason
 106	Y-111	DYS643		no call					HipSTR wrote no record for DYS643, and its log gives no reason
 107	Y-111	DYS497		no call					HipSTR wrote no record for DYS497, and its log gives no reason
-108	Y-111	DYS510	26	low	20	0	0	0.99	on the reference's scale, not FamilyTreeDNA's: no published counting rule for this marker; no per-read lengths (MALLREADS) to show that the reads agree
+108	Y-111	DYS510	25.2	low	20	0	0	0.99	on the reference's scale, not FamilyTreeDNA's: no published counting rule for this marker; no per-read lengths (MALLREADS) to show that the reads agree
 109	Y-111	DYS434		no call					HipSTR wrote no record for DYS434, and its log gives no reason
 110	Y-111	DYS461		no call					HipSTR wrote no record for DYS461, and its log gives no reason
 111	Y-111	DYS435		no call					HipSTR wrote no record for DYS435, and its log gives no reason
