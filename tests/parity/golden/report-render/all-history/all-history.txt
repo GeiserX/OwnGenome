@@ -463,7 +463,7 @@
 ## HLA Typing (T1K)
 ---
   [New since 2021-01-01 00:00 UTC]
-    HLA-A    A*02:01:01 (quality 60) / A*01:01:01 (quality 50)
+    HLA-A    A*02:01:01 (quality 60) / A*01:01:01 (quality 50); OptiType check: step 36 did not pass it to PharmCAT, not passed to PharmCAT
     HLA-B    B*57:01:01:02 (quality 0) / no confident call (5 candidates, quality 0); low confidence (T1K quality 0 or below), not passed to PharmCAT
     HLA-C    C*07:01:01 (quality 40)
     HLA-DQA1 DQA1*05:01:01 (quality 40) / DQA1*02:01 (quality 30)
@@ -472,8 +472,8 @@
     HFE      HFE*001 (quality 20) [T1K sequence allele, not the HFE C282Y/H63D genotype: that genotype comes from the variant calls (ClinVar section)]
   Coeliac DQ: DQ2.5 present, likely cis (DRB1*03 present); DQ2.2 present; DQ8 absent
   DQB1*02 copies: 2
+  A*31:01 uncertain (OptiType check: step 36 did not pass it to PharmCAT): carbamazepine hypersensitivity reactions in Europeans (McCormack 2011, N Engl J Med)
   C*06:02 uncertain: psoriasis (Nair 2006, Am J Hum Genet)
-  A*31:01 absent: carbamazepine hypersensitivity reactions in Europeans (McCormack 2011, N Engl J Med)
   DQB1*06:02 absent: narcolepsy with cataplexy (Mignot 2001, Am J Hum Genet)
   DRB1*15:01 absent: multiple sclerosis (Barcellos 2003, Am J Hum Genet)
   DRB1*01:01 absent: rheumatoid arthritis, shared epitope allele (Gregersen 1987, Arthritis Rheum)

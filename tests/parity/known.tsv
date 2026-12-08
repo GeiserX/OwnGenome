@@ -793,3 +793,9 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# The HLA section reads step 36's withheld HLA-A or HLA-B as an unresolved class I call.
+summary-collect	all	all.json	step 36 withheld HLA-A from PharmCAT in this case, so its class I alleles read uncertain, never absent
+summary-collect	all-history	all-history.json	step 36 withheld HLA-A from PharmCAT in this case, so its class I alleles read uncertain, never absent
+report-render	all	all.txt	step 36 withheld HLA-A from PharmCAT in this case, so its class I alleles read uncertain, never absent
+report-render	all-history	all-history.txt	step 36 withheld HLA-A from PharmCAT in this case, so its class I alleles read uncertain, never absent

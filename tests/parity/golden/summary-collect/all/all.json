@@ -13470,12 +13470,13 @@
        "50"
       ],
       "low_confidence": false,
-      "withheld_from_pharmcat": false,
+      "withheld_from_pharmcat": true,
       "candidates": [
        1,
        1
       ],
-      "one_allele_type": false
+      "one_allele_type": false,
+      "optitype_dispute": "step 36 did not pass it to PharmCAT"
      },
      {
       "gene": "HLA-B",
@@ -13598,8 +13599,8 @@
        "association": "carbamazepine hypersensitivity reactions in Europeans",
        "pmids": "21428769",
        "citation": "McCormack 2011, N Engl J Med",
-       "state": "absent",
-       "reason": ""
+       "state": "uncertain",
+       "reason": "OptiType check: step 36 did not pass it to PharmCAT"
       },
       {
        "allele": "B*15:02",

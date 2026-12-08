@@ -362,15 +362,49 @@ struct Dispute {
     optitype: Vec<String>,
 }
 
-/// The disputed genes of OptiType's concordance, by gene (`B`).
-fn disputes(ot: Option<&Value>) -> indexmap::IndexMap<String, Dispute> {
+/// The disputed genes of OptiType's concordance, by gene (`B`), then the
+/// HLA-A and HLA-B rows step 36 did not pass to PharmCAT (`withheld`, its
+/// reasons by gene). A check step 08 asked for that left only a reason
+/// (OptiType failed or did not run) backs no class I call.
+fn disputes(
+    ot: Option<&Value>,
+    withheld: &indexmap::IndexMap<String, String>,
+) -> indexmap::IndexMap<String, Dispute> {
     let mut out = indexmap::IndexMap::new();
+    let add_withheld = |out: &mut indexmap::IndexMap<String, Dispute>| {
+        for (gene, reason) in withheld {
+            out.entry(gene.clone()).or_insert_with(|| Dispute {
+                why: if reason.is_empty() {
+                    "step 36 did not pass it to PharmCAT".to_owned()
+                } else {
+                    format!("step 36 did not pass it to PharmCAT ({reason})")
+                },
+                optitype: Vec::new(),
+            });
+        }
+    };
     let Some(Value::Object(ot)) = ot else {
+        add_withheld(&mut out);
         return out;
     };
     let Some(Value::Array(genes)) = ot.get("genes") else {
+        add_withheld(&mut out);
         return out;
     };
+    if genes.is_empty()
+        && let Some(Value::Str(reason)) = ot.get("reason")
+        && !reason.is_empty()
+    {
+        for gene in ["A", "B", "C"] {
+            out.insert(
+                gene.to_owned(),
+                Dispute {
+                    why: format!("it did not compare the callers ({reason})"),
+                    optitype: Vec::new(),
+                },
+            );
+        }
+    }
     for g in genes {
         let Value::Object(g) = g else { continue };
         let field = |k: &str| match g.get(k) {
@@ -406,7 +440,25 @@ fn disputes(ot: Option<&Value>) -> indexmap::IndexMap<String, Dispute> {
             },
         );
     }
+    add_withheld(&mut out);
     out
+}
+
+/// The HLA-A and HLA-B rows of step 36's consensus that were not passed to
+/// PharmCAT, with step 36's reason, by gene (`B`).
+fn step36_withheld(c: &Ctx<'_>) -> Result<indexmap::IndexMap<String, String>, String> {
+    let mut out = indexmap::IndexMap::new();
+    let Some(found) = c.find1(format!("pgx_consensus/{}_pgx_consensus.tsv", c.s())) else {
+        return Ok(out);
+    };
+    for r in table(&found.path, false)?.rows {
+        let cell = |k: &str| pycompat::num::py_strip(r.get(k).flatten().unwrap_or("")).to_owned();
+        let gene = cell("Gene");
+        if HLA_GENES.contains(&gene.as_str()) && cell("Outside_call") != "yes" {
+            out.insert(name(&gene).to_owned(), cell("Reason"));
+        }
+    }
+    Ok(out)
 }
 
 /// OptiType's concordance with T1K per class I gene, or why it did not run.
@@ -616,7 +668,7 @@ pub fn hla(c: &Ctx<'_>) -> Out {
         }
     }
     let ot = optitype(c)?;
-    let disputes = disputes(ot.as_ref());
+    let disputes = disputes(ot.as_ref(), &step36_withheld(c)?);
     let loci: Vec<_> = calls
         .into_values()
         .map(|(mut row, evidence)| {
@@ -800,6 +852,75 @@ mod tests {
         let sec = hla(d, genotype);
         std::fs::remove_file(d.path("S/hla_optitype/S_hla_concordance.tsv")).unwrap();
         sec
+    }
+
+    /// Red first (review): step 08 asked for OptiType and left only a
+    /// reason (it failed or did not run), with no concordance rows. No
+    /// class I call is backed, so no drug allele reads absent; step 36's
+    /// own withholding of HLA-B is used when its consensus is there.
+    #[test]
+    fn a_failed_or_missing_optitype_check_leaves_class_i_alleles_uncertain() {
+        let other = "HLA-B\t2\tHLA-B*07:02:01\t10\t60\tHLA-B*08:01:01\t9\t48\n\
+                     HLA-C\t2\tHLA-C*06:02:01\t10\t60\tHLA-C*07:01:01\t9\t48\n";
+        let uncertain = Value::Str("uncertain".into());
+
+        let d = Dir::new("hla-optitype-reason-only");
+        d.put(
+            "S/hla_optitype/S_optitype_result.tsv",
+            "# OptiType failed: no reads mapped to the class I genes\n",
+        );
+        let sec = hla(&d, other);
+        assert_eq!(
+            state(&sec, "B*57:01"),
+            (uncertain.clone(), Value::Bool(true))
+        );
+        assert_eq!(
+            reason(&sec, "B*57:01"),
+            Value::Str(
+                "OptiType check: it did not compare the callers (OptiType failed: no reads mapped to the class I genes)"
+                    .into()
+            )
+        );
+        assert_eq!(state(&sec, "C*06:02").0, uncertain);
+        assert_eq!(
+            locus_field(&sec, "HLA-C", "withheld_from_pharmcat"),
+            Value::Bool(false)
+        );
+
+        // Step 36 withheld HLA-B: its absence is not shown either.
+        let d = Dir::new("hla-step36-withheld");
+        d.put(
+            "S/pgx_consensus/S_pgx_consensus.tsv",
+            "Gene\tResult\tOutside_call\tReason\tEvidence\n\
+             HLA-B\t*07:02/*08:01\tno\tthe second caller was asked for (HLA_QC), but there is no OptiType result\tT1K\n",
+        );
+        let sec = hla(&d, other);
+        assert_eq!(
+            state(&sec, "B*57:01"),
+            (uncertain.clone(), Value::Bool(true))
+        );
+        assert_eq!(
+            locus_field(&sec, "HLA-B", "optitype_dispute"),
+            Value::Str(
+                "step 36 did not pass it to PharmCAT (the second caller was asked for (HLA_QC), but there is no OptiType result)"
+                    .into()
+            )
+        );
+        // HLA-C has no step 36 row: unchanged.
+        assert_eq!(state(&sec, "C*06:02").0, Value::Str("present".into()));
+
+        // Control: step 36 passed HLA-B and no OptiType was asked for.
+        let d = Dir::new("hla-step36-passed");
+        d.put(
+            "S/pgx_consensus/S_pgx_consensus.tsv",
+            "Gene\tResult\tOutside_call\tReason\tEvidence\n\
+             HLA-B\t*07:02/*08:01\tyes\tT1K\tT1K\n",
+        );
+        let sec = hla(&d, other);
+        assert_eq!(
+            state(&sec, "B*57:01"),
+            (Value::Str("absent".into()), Value::Bool(false))
+        );
     }
 
     #[test]
