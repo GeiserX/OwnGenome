@@ -1,0 +1,1 @@
+- The live page's finding for a mosaic change MoChA could not type no longer reads "A undetermined on chrN": it says "A mosaic change of unknown type" and that MoChA could not tell whether it is a gain, a loss or a copy-neutral loss of heterozygosity.

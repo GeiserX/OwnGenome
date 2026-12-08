@@ -780,14 +780,24 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             let chrom = val(c, "chrom");
             let start = val(c, "start");
             let fraction = val(c, "cell_fraction");
+            // MoChA's Undetermined: it could not tell the type, so the
+            // sentence names no gain, loss or CN-LOH and says so.
+            let (what, unknown) = if kind == "undetermined" {
+                (
+                    "mosaic change of unknown type".to_owned(),
+                    ", but could not tell whether it is a gain, a loss or a copy-neutral loss of heterozygosity",
+                )
+            } else {
+                (kind, "")
+            };
             Ok(Some(
                 Finding::new(
                     Level::Review,
                     "mosaic-mca",
                     &["mca", &text_or_null(chrom), &text_or_null(start)],
-                    format!("A {kind} on {} in some blood cells", text(chrom)),
+                    format!("A {what} on {} in some blood cells", text(chrom)),
                     format!(
-                        "MoChA sees a {kind} of {} Mb on {} in a share of the blood cells ({}).",
+                        "MoChA sees a {what} of {} Mb on {} in a share of the blood cells ({}){unknown}.",
                         text(val(c, "length_mb")),
                         text(chrom),
                         text(fraction)
@@ -1075,6 +1085,41 @@ mod tests {
             .iter()
             .map(|e| list(e).iter().map(text).collect::<Vec<_>>().join(": "))
             .collect()
+    }
+
+    /// MoChA's Undetermined type is not a noun: the finding says the
+    /// change is of unknown type and that MoChA could not tell a gain, a
+    /// loss or CN-LOH apart. Control: a loss keeps its word. The calls are
+    /// invented.
+    #[test]
+    fn an_undetermined_mosaic_change_says_its_type_is_unknown() {
+        let summary = parse(
+            r#""mosaic": {"state": "ok", "data": {"calls": [
+                {"type": "undetermined", "chrom": "chr7", "start": 1000000, "end": 13300000,
+                 "length_mb": "12.3", "cell_fraction": "0.05"},
+                {"type": "loss", "chrom": "chr13", "start": 1000000, "end": 3000000,
+                 "length_mb": "2.0", "cell_fraction": "0.12"}]}}"#,
+        );
+        let found = findings_of(&summary);
+        let mca: Vec<_> = found
+            .iter()
+            .filter(|f| f.title.contains("blood cells"))
+            .collect();
+        assert_eq!(mca.len(), 2, "{}", found.len());
+        assert_eq!(
+            mca[0].title,
+            "A mosaic change of unknown type on chr7 in some blood cells"
+        );
+        assert!(!mca[0].text.contains("a undetermined"), "{}", mca[0].text);
+        assert!(
+            mca[0]
+                .text
+                .contains("could not tell whether it is a gain, a loss or a copy-neutral loss of heterozygosity"),
+            "{}",
+            mca[0].text
+        );
+        assert!(mca[0].text.contains("12.3 Mb"), "{}", mca[0].text);
+        assert_eq!(mca[1].title, "A loss on chr13 in some blood cells");
     }
 
     #[test]
