@@ -470,7 +470,10 @@ fn one_r117h_copy_reads_as_recessive() {
     let cftr = row(&rows, "rs78655421");
     let het = &cftr["het"];
     assert!(het.contains("recessive"), "{het}");
-    assert!(het.contains("disease-causing CFTR change on each copy"), "{het}");
+    assert!(
+        het.contains("disease-causing CFTR change on each copy"),
+        "{het}"
+    );
     assert!(het.contains("carrier state"), "{het}");
     let note = &cftr["note"];
     assert!(!note.contains("not as a carrier result"), "{note}");
