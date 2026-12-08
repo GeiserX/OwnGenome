@@ -570,6 +570,43 @@ fn parse_record(line: &[u8], col: usize, len_declared: bool) -> Result<Option<Re
     Ok(Some(rec))
 }
 
+/// Whether the sample's GT is missing: no sample column, no GT, or every
+/// allele `.`.
+fn gt_missing(r: &Rec) -> bool {
+    r.sample.is_none()
+        || r.gt()
+            .is_none_or(|gt| gt_parts(gt).all(|i| matches!(i, b"." | b"")))
+}
+
+/// Whether a header line is a `##FORMAT` declaration with `ID=key`. Its
+/// attributes may come in any order (VCF 4.5 section 1.4); a comma inside
+/// a quoted value does not end an attribute.
+fn declares_format(line: &[u8], key: &[u8]) -> bool {
+    let Some(body) = line
+        .strip_prefix(b"##FORMAT=<")
+        .and_then(|b| b.trim_ascii_end().strip_suffix(b">"))
+    else {
+        return false;
+    };
+    let (mut quoted, mut escaped, mut start) = (false, false, 0);
+    for i in 0..=body.len() {
+        let c = body.get(i).copied().unwrap_or(b',');
+        if escaped {
+            escaped = false;
+        } else if c == b'\\' && quoted {
+            escaped = true;
+        } else if c == b'"' {
+            quoted = !quoted;
+        } else if c == b',' && !quoted {
+            if body[start..i].trim_ascii().strip_prefix(b"ID=") == Some(key) {
+                return true;
+            }
+            start = i + 1;
+        }
+    }
+    false
+}
+
 /// Whether GT marks a record as non-reference for deletion masking.
 /// Numeric indexes must name an ALT. Other malformed parts retain the
 /// conservative masking behavior of the original export.
@@ -780,6 +817,11 @@ struct Walk {
     grch38_length: bool,
     /// The header declares FORMAT/LEN: blocks end at the sample's LEN.
     len_declared: bool,
+    /// With FORMAT/LEN, the sample's reference block from an earlier row
+    /// that still covers the walk: its line and its first and last base.
+    /// VCF 4.5 gives a later row inside it a missing GT for this sample.
+    carry: Vec<u8>,
+    carry_span: (i64, i64),
 }
 
 /// What [`Walk::resolve`] keeps of a pending record: where it starts and
@@ -788,6 +830,8 @@ struct Pending {
     pos: i64,
     end: i64,
     block: bool,
+    /// The sample's GT is missing (or the row has no sample column).
+    missing: bool,
     line: (usize, usize),
 }
 
@@ -800,6 +844,35 @@ impl Walk {
     fn clear_pending(&mut self) {
         self.pending.clear();
         self.ends.clear();
+    }
+
+    /// Before the records at `next` replace the pending ones: keep the
+    /// sample's own reference block among them that reaches `next` (a
+    /// FORMAT/LEN block), so the rows inside it that carry only other
+    /// samples do not end it.
+    fn carry_forward(&mut self, next: i64) -> Result<(), String> {
+        if !self.len_declared {
+            return Ok(());
+        }
+        let mut best: Option<((usize, usize), i64, i64)> = None;
+        let mut from = 0;
+        for &end in &self.ends {
+            if let Some(r) = parse_record(&self.pending[from..end], self.col, true)?
+                && r.is_block()
+                && !gt_missing(&r)
+                && r.end >= next
+                && best.is_none_or(|b| r.end > b.2)
+            {
+                best = Some(((from, end), r.pos, r.end));
+            }
+            from = end;
+        }
+        if let Some(((a, b), pos, end)) = best {
+            self.carry.clear();
+            self.carry.extend_from_slice(&self.pending[a..b]);
+            self.carry_span = (pos, end);
+        }
+        Ok(())
     }
 
     /// `resolve(upto)`: gives each site before `upto` (None: every one) its
@@ -819,6 +892,7 @@ impl Walk {
                     pos: r.pos,
                     end: r.end,
                     block: r.is_block(),
+                    missing: gt_missing(&r),
                     line: (from, end),
                 });
             }
@@ -837,12 +911,24 @@ impl Walk {
                 s.call = Call::No(Why::InsideDeletion);
                 continue;
             }
-            let mut hit = self
-                .recs
-                .iter()
-                .filter(|r| start.is_some_and(|st| st <= p) && p <= r.end);
+            // Inside the sample's carried block, a row with its GT missing
+            // is a row for other samples only.
+            let carried =
+                !self.carry.is_empty() && self.carry_span.0 <= p && p <= self.carry_span.1;
+            let mut hit = self.recs.iter().filter(|r| {
+                start.is_some_and(|st| st <= p) && p <= r.end && !(carried && r.missing)
+            });
             let Some(first) = hit.clone().next() else {
-                s.call = Call::No(Why::NoRecord);
+                if carried {
+                    let r =
+                        parse_record(&self.carry, self.col, true)?.expect("parsed once already");
+                    s.call = call_from_record(&r, p, s.ref38, tally)?;
+                    if matches!(s.call, Call::Bases { .. } | Call::Many(_)) {
+                        tally.from_blocks += 1;
+                    }
+                } else {
+                    s.call = Call::No(Why::NoRecord);
+                }
                 continue;
             };
             // At the record's start a variant wins over a block; past it, a block.
@@ -969,7 +1055,7 @@ fn genotype_all(
         if line.first() == Some(&b'#') {
             if line.starts_with(b"#CHROM\t") {
                 col = Some(sample_column(gvcf, &line, sample)?);
-            } else if line.starts_with(b"##FORMAT=<ID=LEN,") {
+            } else if declares_format(&line, b"LEN") {
                 len_declared = true;
             } else if let Some(c) = validate_contig_length(&line).map_err(bad)? {
                 grch38_lengths[usize::from(c)] = true;
@@ -1040,6 +1126,7 @@ fn genotype_all(
             if i64::from(sites[w.sites[w.i] as usize].pos38) < pos {
                 w.resolve(Some(pos), sites, tally).map_err(bad)?;
             }
+            w.carry_forward(pos).map_err(bad)?;
             w.clear_pending();
             last_pos = pos;
         }
@@ -2002,6 +2089,37 @@ mod tests {
         // Without a FORMAT/LEN declaration INFO/END bounds the block, as before.
         let legacy = format!("{HEAD}\tA\nchr20\t100\t.\tA\t<*>\t0\t.\tEND=160\tGT:GQ\t0/0:30\n");
         assert_eq!(sites(&legacy, "A"), ["AA", "CC", "GG"]);
+        // The declaration's attributes may come in any order (VCF 4.5
+        // section 1.4): ID=LEN after Number still declares LEN.
+        let reordered = both.replace("##FORMAT=<ID=LEN,Number=1,", "##FORMAT=<Number=1,ID=LEN,");
+        assert_eq!(sites(&reordered, "A"), ["AA", "CC", "--"]);
+        assert_eq!(sites(&reordered, "B"), ["AA", "CC", "GG"]);
+    }
+
+    #[test]
+    fn a_sample_block_holds_through_rows_that_only_carry_another_sample() {
+        // VCF 4.5 section 5.5: a row inside a sample's earlier reference
+        // block has a missing GT for that sample. A's block is 100-160; B's
+        // runs 100-110, then B has a variant at 150 and a block 155-160.
+        let head = HEAD.replace("VCFv4.2", "VCFv4.5").replace(
+            "\n#CHROM",
+            "\n##FORMAT=<ID=LEN,Number=1,Type=Integer,Description=\"Length of the reference block\">\n#CHROM",
+        );
+        let text = format!(
+            "{head}\tA\tB\n\
+             chr20\t100\t.\tA\t<*>\t0\t.\tEND=160\tGT:GQ:LEN\t0/0:30:61\t0/0:30:11\n\
+             chr20\t150\t.\tC\tT,<*>\t40\tPASS\t.\tGT:GQ\t./.:.\t0/1:40\n\
+             chr20\t155\t.\tA\t<*>\t0\t.\tEND=160\tGT:GQ:LEN\t./.:.:.\t0/0:30:6\n"
+        );
+        let sites = |sample: &str| -> Vec<String> {
+            let (calls, _) = run_text("interleaved", &text, sample).expect("export");
+            ["rs101", "rs102", "rs103"]
+                .iter()
+                .map(|id| call(&calls, id).to_owned())
+                .collect()
+        };
+        assert_eq!(sites("A"), ["AA", "CC", "GG"]);
+        assert_eq!(sites("B"), ["AA", "CT", "GG"]);
     }
 
     #[test]
