@@ -11,7 +11,7 @@ This page says how to move an install to a newer release. It has the steps for e
     ```bash
     cd /path/to/OwnGenome
     git fetch --tags origin
-    git tag --list 'v*' --sort=-v:refname | head -n 5   # the newest releases
+    git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 5   # the newest releases
     git checkout vX.Y.Z   # the release you move to
     ```
 
