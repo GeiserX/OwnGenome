@@ -391,6 +391,45 @@ fn cards_keep_the_report_order_and_caveats_word_for_word() {
 }
 
 #[test]
+fn genome_wide_cards_show_the_scope_mark_of_a_partial_run() {
+    let work = Work::new("journal-scope");
+    let doc = results(
+        &summary(
+            &work,
+            r#"{"sections":{
+                "prs":{"title":"Polygenic risk scores","state":"ok",
+                  "partial":"partial: covers 2 of 22 autosomes",
+                  "data":{"scores":[],"adjusted":true}},
+                "roh":{"title":"Runs of homozygosity","state":"stale",
+                  "partial":"partial: not known, from an earlier run","data":{}},
+                "coverage":{"state":"ok","data":{"mean_depth":31.2}}}}"#,
+        ),
+        &[],
+    );
+    let notes_of = |section: &str| -> Vec<String> {
+        let card = cards(&doc)
+            .find(|card| list(field(card, "keys")).iter().any(|k| text(k) == section))
+            .unwrap_or_else(|| panic!("missing card for {section}"));
+        list(field(card, "notes"))
+            .iter()
+            .map(|n| text(n).to_owned())
+            .collect()
+    };
+    let prs = notes_of("prs");
+    assert!(
+        prs.iter().any(|n| n.starts_with("Polygenic risk scores: partial: covers 2 of 22 autosomes. The percentiles rank each score over the sites this run scored")),
+        "{prs:?}"
+    );
+    let roh = notes_of("roh");
+    assert!(
+        roh.iter()
+            .any(|n| n == "Runs of homozygosity: partial: not known, from an earlier run"),
+        "{roh:?}"
+    );
+    assert!(notes_of("coverage").iter().all(|n| !n.contains("partial:")));
+}
+
+#[test]
 fn clinvar_has_a_table_for_hits_and_a_caveat_for_no_hits() {
     let work = Work::new("journal-clinvar");
     let hits = results(&summary(&work, JOURNAL), &[]);
