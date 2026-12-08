@@ -43,9 +43,9 @@ name: Container Test
 # failed".
 #
 # Runners: each Linux job runs where the OG_LINUX_RUNNER repo variable says
-# (a JSON label array), else on ubuntu-latest. A pull request from a fork
-# always runs on ubuntu-latest, so code from outside never reaches our own
-# runners.
+# (a JSON label array), else on ubuntu-latest. A pull request uses our own
+# runners only when GeiserX opened it from a branch of this repo; forks and
+# bot pull requests run on ubuntu-latest.
 on:
   pull_request:
     branches: [main]
@@ -72,7 +72,7 @@ concurrency:
 
 jobs:
   plan:
-    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 10
     outputs:
       images: ${{ steps.pick.outputs.images }}
@@ -132,7 +132,7 @@ jobs:
   manifest:
     needs: plan
     if: needs.plan.outputs.images != '[]'
-    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -150,7 +150,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.images != '[]'
     name: smoke (${{ matrix.var }})
-    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     # The longest rows (GRIDSS, AnnotSV with its data download) take about an
     # hour; ROW_TIMEOUT stops a single row first.
     timeout-minutes: 180
@@ -220,7 +220,9 @@ jobs:
   # tasks keep running the digest reference.
   pinned-images:
     name: pinned-images (${{ matrix.store }} store)
-    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
+    # Always GitHub-hosted: each leg rewrites /etc/docker/daemon.json and
+    # restarts dockerd, which our runners (no systemd) cannot do.
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -449,7 +451,7 @@ jobs:
   container-ok:
     needs: [plan, manifest, smoke, pinned-images]
     if: always()
-    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
       - name: Plan and manifest passed, and every picked image passed
@@ -479,7 +481,7 @@ jobs:
   freshness:
     needs: [plan, manifest, smoke, pinned-images]
     if: failure() && github.event_name == 'schedule'
-    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 5
     permissions:
       actions: read

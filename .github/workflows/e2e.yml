@@ -38,9 +38,9 @@ name: E2E
 #                  before them.
 #
 # Runners: each Linux job runs where the OG_LINUX_RUNNER repo variable says
-# (a JSON label array), else on ubuntu-latest. A pull request from a fork
-# always runs on ubuntu-latest, so code from outside never reaches our own
-# runners.
+# (a JSON label array), else on ubuntu-latest. A pull request uses our own
+# runners only when GeiserX opened it from a branch of this repo; forks and
+# bot pull requests run on ubuntu-latest.
 on:
   push:
     # Main only. Main does not require a branch to be up to date, so two
@@ -110,7 +110,7 @@ jobs:
       ((github.event_name == 'push' && needs.e2e-scope.result == 'success' && needs.e2e-scope.outputs.run == 'true') ||
        github.event_name == 'pull_request' ||
        (github.event_name == 'workflow_dispatch' && inputs.job == 'build-fixture'))
-    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     # Main-push runs can overlap, but fixture uploads are serialized.
     concurrency:
       group: e2e-fixture-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
@@ -259,7 +259,7 @@ jobs:
   # pipeline path changed. Every case also runs on schedule or e2e dispatch.
   # A missing case row or scope answer turns e2e red.
   e2e-scope:
-    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -346,7 +346,7 @@ jobs:
         github.event_name == 'push' ||
         github.event_name == 'schedule' ||
         (github.event_name == 'workflow_dispatch' && inputs.job == 'e2e')) }}
-    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 10
     outputs:
       jobs: ${{ steps.plan.outputs.jobs }}
@@ -432,7 +432,7 @@ jobs:
         github.event_name == 'push' ||
         github.event_name == 'schedule' ||
         (github.event_name == 'workflow_dispatch' && inputs.job == 'e2e')) }}
-    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 20
     env:
       OG_ARCHES: x86_64
@@ -472,7 +472,7 @@ jobs:
     needs: [e2e-scope, e2e-plan]
     if: ${{ !cancelled() && needs.e2e-plan.result == 'success' }}
     name: ${{ matrix.job == 'base' && 'e2e base' || format('e2e shard {0}', matrix.job) }}
-    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     # The base leg waits up to 75 minutes for a fixture a pull request bumps
     # (scripts/ci/e2e-run.sh).
     timeout-minutes: 240
@@ -596,6 +596,8 @@ jobs:
       # would not see them. When /mnt is a spare disk with more room than /,
       # Docker's data root moves there too.
       - name: Docker image store
+        env:
+          RUNNER_ENV: ${{ runner.environment }}
         run: |
           change=.
           if docker info -f '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter; then
@@ -603,6 +605,11 @@ jobs:
           fi
           if mountpoint -q /mnt && [ "$(df --output=avail -k /mnt | tail -1)" -gt "$(df --output=avail -k / | tail -1)" ]; then
             change+=' | .["data-root"] = "/mnt/docker"'
+          fi
+          if [ "$change" != . ] && [ "$RUNNER_ENV" != github-hosted ]; then
+            # Our runners have no systemd to restart dockerd: their daemon
+            # must already use overlay2 without the containerd store.
+            echo "::error::This runner's dockerd needs the change ${change}; set it in the runner image."; exit 1
           fi
           if [ "$change" != . ]; then
             docker image prune -a -f > /dev/null
@@ -1190,7 +1197,7 @@ jobs:
     needs: [e2e-scope, e2e-plan, e2e-base]
     if: ${{ !cancelled() && needs.e2e-plan.result == 'success' && needs.e2e-base.result == 'success' }}
     name: ${{ matrix.job == 'base' && 'e2e base' || format('e2e shard {0}', matrix.job) }}
-    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     # A traced run is one serial leg of every case: 230 minutes on 2026-11-02
     # before the scans.
     timeout-minutes: ${{ needs.e2e-plan.outputs.trace == 'true' && 355 || 240 }}
@@ -1219,7 +1226,7 @@ jobs:
   e2e:
     needs: [e2e-scope, e2e-plan, og, e2e-base, e2e-shards]
     if: ${{ !cancelled() }}
-    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -1336,7 +1343,7 @@ jobs:
       ((github.event_name == 'push' && needs.e2e-scope.outputs.run == 'true') ||
        github.event_name == 'pull_request' ||
        (github.event_name == 'workflow_dispatch' && inputs.job == 'settle-doubts'))
-    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
