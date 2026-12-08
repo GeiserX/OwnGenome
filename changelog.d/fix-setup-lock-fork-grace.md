@@ -1,0 +1,1 @@
+- `og setup` no longer says it is waiting for another installer when no installer holds the lock. A child process started at that moment held the lock briefly; og now gives a busy lock 250 ms before it reports a wait.
