@@ -169,7 +169,10 @@ fn a_new_password_works_at_once_and_ends_the_old_logins() {
     let (r, old_cookie) = login(p, OLD);
     assert_eq!(r.status, 303, "{}", r.body);
     let old_cookie = old_cookie.expect("a session cookie");
-    assert_eq!(send(p, "GET", "/runs.json", Some(&old_cookie), "").status, 200);
+    assert_eq!(
+        send(p, "GET", "/runs.json", Some(&old_cookie), "").status,
+        200
+    );
     // Control: a login page with no cookie, or a live one, says nothing of
     // a login that ended.
     assert!(!send(p, "GET", "/login", None, "").body.contains(ENDED));
@@ -181,7 +184,11 @@ fn a_new_password_works_at_once_and_ends_the_old_logins() {
 
     replace(&file, &format!("{}\n", hash(NEW)));
     let (r, new_cookie) = login(p, NEW);
-    assert_eq!(r.status, 303, "the new password, with no restart: {}", r.body);
+    assert_eq!(
+        r.status, 303,
+        "the new password, with no restart: {}",
+        r.body
+    );
     assert!(new_cookie.is_some());
     assert_eq!(login(p, OLD).0.status, 401, "the old password still works");
     assert_eq!(
@@ -193,8 +200,14 @@ fn a_new_password_works_at_once_and_ends_the_old_logins() {
     assert!(page.body.contains(ENDED), "{}", page.body);
     assert!(actions(&w).iter().any(|a| a == "password-changed"));
 
-    // A hash written in place, over the same file, works too.
-    fs::write(&file, format!("{}\n", hash(THIRD))).unwrap();
+    // A hash written in place, over the same file, works too. More rounds
+    // make the line longer, so the change shows even where two writes
+    // share one file-time tick.
+    fs::write(
+        &file,
+        format!("{}\n", auth::hash_password(THIRD, 10_000).unwrap()),
+    )
+    .unwrap();
     assert_eq!(login(p, THIRD).0.status, 303, "a hash written in place");
     assert_eq!(login(p, NEW).0.status, 401);
 
@@ -216,7 +229,11 @@ fn the_last_wrong_passwords_warn_before_the_block() {
     let p = srv.port();
     let answers: Vec<Resp> = (0..6).map(|i| login(p, &format!("wrong {i}")).0).collect();
     let codes: Vec<u16> = answers.iter().map(|r| r.status).collect();
-    assert_eq!(codes, [401, 401, 401, 401, 401, 429], "the limit is unchanged");
+    assert_eq!(
+        codes,
+        [401, 401, 401, 401, 401, 429],
+        "the limit is unchanged"
+    );
     for r in &answers[..2] {
         assert!(r.body.contains("Wrong password.") && !r.body.contains("more wrong"));
     }
@@ -251,10 +268,17 @@ fn the_icon_is_empty_and_the_log_has_start_and_stop_rows() {
     assert_eq!(icon.status, 204, "{}", icon.head);
     // Control: another path without a login is still refused.
     assert_eq!(send(p, "GET", "/runs.json", None, "").status, 401);
-    assert_eq!(actions(&w).first().map(String::as_str), Some("server-start"));
+    assert_eq!(
+        actions(&w).first().map(String::as_str),
+        Some("server-start")
+    );
     drop(srv);
     let all = actions(&w);
-    assert_eq!(all.last().map(String::as_str), Some("server-stop"), "{all:?}");
+    assert_eq!(
+        all.last().map(String::as_str),
+        Some("server-stop"),
+        "{all:?}"
+    );
     let log = fs::read_to_string(w.0.join("state/access.log")).unwrap();
     assert!(!log.contains("favicon"), "{log}");
     assert_eq!(
