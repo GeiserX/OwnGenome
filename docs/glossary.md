@@ -78,7 +78,7 @@ Terms used throughout this pipeline's documentation, explained for people who ar
 
 **Missense** — A single nucleotide change that results in a different amino acid in the protein. May or may not affect protein function.
 
-**PASS** — A VCF filter status indicating the variant passed all quality filters. Non-PASS variants have quality concerns and should generally be excluded from analysis.
+**PASS** — A VCF FILTER value meaning the variant passed every filter that was applied. The FILTER column has three kinds of value: `PASS`; a named filter, such as `LowQual` or `RefCall`, which means the variant failed that filter (review it or leave it out); and `.`, which means no filter was applied, so its quality was not judged. A `.` is common in array conversions and in raw output of some callers: filter such calls before you use them, rather than treat them as failed.
 
 **Pathogenic** — A variant classification meaning the variant is known to cause disease. The strongest clinical significance level in ClinVar.
 
