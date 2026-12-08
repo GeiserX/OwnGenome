@@ -52,6 +52,27 @@ pub fn breadth_text(d: &pycompat::json::Value) -> Result<Option<String>, Malform
     }
 }
 
+/// The label for a placement another lineage ties: both have the same
+/// support from their common branch, so the SNPs do not choose between them
+/// and the shown branch won on tree depth or name alone.
+pub fn tie_text(d: &pycompat::json::Value) -> Result<Option<String>, Malformed> {
+    let get = |k: &str| -> Result<Option<String>, Malformed> {
+        column(d, k)?
+            .map(|v| py_or(Some(v), ""))
+            .transpose()
+            .map(|v| v.filter(|x| !x.is_empty() && x != "."))
+    };
+    let (Some(hg), Some(other), Some(cs), Some(ts)) = (
+        get("haplogroup")?,
+        get("conflict")?,
+        get("conflict_support")?,
+        get("terminal_support")?,
+    ) else {
+        return Ok(None);
+    };
+    Ok((cs == ts).then(|| format!("tied: unresolved between {hg} and {other}")))
+}
+
 /// Other-lineage conflict line when `og y tree-place` reported a conflict.
 pub fn conflict_text(d: &pycompat::json::Value) -> Result<Option<String>, Malformed> {
     let Some(branch) = column(d, "conflict")? else {
@@ -91,6 +112,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         n("level")?,
         n("tree")?
     ));
+    if let Some(t) = tie_text(d)? {
+        w.push(format!("  Placement: {t}"));
+    }
     w.push(format!(
         "  Path SNPs: {} derived, {} ancestral, {} no call; {} SNPs called at depth {} or more",
         n("path_derived")?,
@@ -156,6 +180,10 @@ pub fn card(s: &Summary) -> Result<Option<Card>, Malformed> {
             g("snps_called")?,
             g("min_depth")?
         )));
+        if let Some(t) = tie_text(d)? {
+            c.body
+                .push(Line::Stat("Placement".to_owned(), Inline::Text(t)));
+        }
         if let Some(b) = breadth_text(d)? {
             c.body
                 .push(Line::Stat("Path breadth".to_owned(), Inline::Text(b)));

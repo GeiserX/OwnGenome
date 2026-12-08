@@ -1,0 +1,1 @@
+- Y placement (step 37): when another lineage has the same SNP support from their common branch, the step line and the report cards say "tied: unresolved between" the two branches, instead of presenting the branch that won on tree depth or name as the placement.

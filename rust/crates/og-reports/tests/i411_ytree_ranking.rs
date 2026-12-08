@@ -224,13 +224,19 @@ fn the_skeptic_cases() {
         line.contains("outvoted") && line.contains("P (1 against 2"),
         "{line}"
     );
-    // s3: equal support on two lineages: the deeper one.
-    let (r, _) = place(
+    // s3: equal support on two lineages: the deeper one is shown, but the
+    // step line says the SNPs leave the placement unresolved between them.
+    let (r, line) = place(
         &d,
         "s3",
         &with(&[("b1", 'D'), ("b2", 'D'), ("x1", 'D'), ("y1", 'D')]),
     );
     assert_eq!(cols(&r, &CONFLICT), ["Y", "B", "2", "2"], "s3 {r:?}");
+    assert!(
+        line.contains("tied: unresolved between Y and B (2 each from their common branch)"),
+        "s3: a tie is not marked unresolved: {line}"
+    );
+    assert!(!line.contains("another lineage has support too"), "{line}");
     // A lineage the outvote does not carry (one site below p1) is no conflict.
     let (r, line) = place(
         &d,

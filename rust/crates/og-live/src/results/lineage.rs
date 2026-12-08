@@ -93,6 +93,9 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     format!("Placement on {}", text(val(t, "tree"))),
                     cell(val(t, "haplogroup")),
                 );
+                if let Some(tie) = y_tree::tie_text(t)? {
+                    out.fact("Placement", tie);
+                }
                 if let Some(b) = y_tree::breadth_text(t)? {
                     out.fact("Path breadth", b);
                 }

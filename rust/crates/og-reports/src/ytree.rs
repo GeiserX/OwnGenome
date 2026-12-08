@@ -889,7 +889,14 @@ fn place(dir: &str, pileup_path: &str, sample: &str, prefix: &str, min_depth: i1
                 "; ancestral on the path, outvoted by the SNPs below it: {outvoted}"
             );
         }
-        if c_id != "." {
+        // Equal support from the common branch: the SNPs leave both open, and
+        // the shown branch won on depth or name, which is no evidence.
+        if c_id != "." && c_support == t_support {
+            let _ = write!(
+                extra,
+                "; tied: unresolved between {hg} and {c_id} ({t_support} each from their common branch)"
+            );
+        } else if c_id != "." {
             let _ = write!(
                 extra,
                 "; another lineage has support too: {c_id} ({c_support} against {t_support} from their common branch)"

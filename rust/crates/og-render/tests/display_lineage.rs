@@ -144,6 +144,43 @@ fn y_tree_shows_breadth_and_conflict_columns() {
     }
 }
 
+/// Two lineages with the same support from their common branch: the SNPs
+/// leave both open, so the placement is marked unresolved; one with less
+/// support than the shown branch is not.
+#[test]
+fn a_tied_y_placement_is_marked_unresolved() {
+    let card = |c: &str, t: &str| {
+        summary(&format!(
+            r#""y_tree": {{"state": "ok", "source": "y_haplogroup/TEST_y_tree.txt", "data": {{
+            "haplogroup": "Y", "level": "4", "tree": "YFull YTree v14.06.0",
+            "path_derived": "4", "path_ancestral": "0", "path_no_call": "0",
+            "ancestral_in_terminal": ".", "outvoted_ancestral": ".",
+            "snps_called": "6", "min_depth": "4",
+            "conflict": "B", "conflict_support": "{c}", "terminal_support": "{t}",
+            "explore": [],
+            "path": [{{"Level": "1", "Branch": "Y", "Derived": "1", "Ancestral": "0", "No_call": "0", "Ancestral_SNPs": "."}}]
+        }}}}"#
+        ))
+    };
+    let tied = card("2", "2");
+    for out in [
+        text::report(&tied).expect("text report"),
+        html::report(&tied).expect("HTML report"),
+    ] {
+        assert!(
+            out.contains("tied: unresolved between Y and B"),
+            "a tie is not marked unresolved in {out}"
+        );
+    }
+    let ahead = card("1", "2");
+    for out in [
+        text::report(&ahead).expect("text report"),
+        html::report(&ahead).expect("HTML report"),
+    ] {
+        assert!(!out.contains("tied"), "no tie, yet marked tied in {out}");
+    }
+}
+
 #[test]
 fn roh_shows_partial_scope_over_covered_autosomes_without_claiming_upd() {
     let s = summary(
