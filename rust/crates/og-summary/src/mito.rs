@@ -558,6 +558,9 @@ pub fn annotate(
         Some(g) => head.push(format!("# gnomad\tnot annotated\tno {g}")),
         None => head.push("# gnomad\tnot annotated\tno gnomAD chrM file given".into()),
     }
+    // Read the records first: a missing VCF must fail with the reader's
+    // `path: [Errno 2] ...` message, not the header scan's.
+    let recs = vcf_records(vcf)?;
     if numt_default {
         head.push(NUMT_DEFAULT.to_owned());
     } else if let Some(depth) = numt_depth(vcf)?
@@ -565,7 +568,6 @@ pub fn annotate(
     {
         head.push(numt_zero(&depth));
     }
-    let recs = vcf_records(vcf)?;
     let mut cv = ByAllele::new();
     if let Some(c) = clinvar {
         // A call with a bad POS stops the run before ClinVar is read.
