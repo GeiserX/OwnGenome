@@ -1,0 +1,1 @@
+- The Exomiser top table now writes `<0.0001` for a p-value Exomiser's TSV rounds to 0.0000, instead of a zero the estimate can never reach.
