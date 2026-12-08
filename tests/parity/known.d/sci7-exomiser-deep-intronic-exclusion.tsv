@@ -1,0 +1,5 @@
+exomiser	report-top-3	words.txt	The note says that intronic (including deep-intronic splice), UTR and intergenic variants are removed before scoring.
+exomiser	report-top-default	words.txt	The note says that intronic (including deep-intronic splice), UTR and intergenic variants are removed before scoring.
+exomiser	report-top-1	words.txt	The note says that intronic (including deep-intronic splice), UTR and intergenic variants are removed before scoring.
+exomiser	report-header-only	words.txt	The note says that intronic (including deep-intronic splice), UTR and intergenic variants are removed before scoring.
+exomiser	report-family	words.txt	The note says that intronic (including deep-intronic splice), UTR and intergenic variants are removed before scoring.
