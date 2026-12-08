@@ -76,6 +76,9 @@ pub struct Region {
     end: i128,
     period: i128,
     copies: f64,
+    /// The reference's repeat in base pairs: its copies times the motif
+    /// length, rounded (a span marker: the sum over its parts).
+    repeat_bp: i128,
     name: String,
 }
 
@@ -176,6 +179,7 @@ pub fn read_panel(path: &str) -> Result<Vec<Marker>, Error> {
                     end,
                     period,
                     copies,
+                    repeat_bp: (copies * period as f64).round() as i128,
                     name: name.into(),
                 });
             }
@@ -217,12 +221,14 @@ pub fn read_panel(path: &str) -> Result<Vec<Marker>, Error> {
             // One region over the whole locus, named after the marker; its
             // copies are the parts' (each rounded, halves up).
             let copies = regs.iter().map(|r| halves_up(r.copies)).sum::<i128>() as f64;
+            let repeat_bp = regs.iter().map(|r| r.repeat_bp).sum();
             regs = vec![Region {
                 chrom: regs[0].chrom.clone(),
                 start: regs[0].start,
                 end: regs[regs.len() - 1].end,
                 period: regs[0].period,
                 copies,
+                repeat_bp,
                 name: marker.into(),
             }];
         }
@@ -533,7 +539,7 @@ pub fn marker_row(
         );
     }
     let period = m.regions[0].period;
-    let (mut bp_sum, mut ref_sum) = (0i128, 0i128);
+    let (mut bp_sum, mut ref_sum, mut ref_bp) = (0i128, 0i128, 0i128);
     let (mut dps, mut sts, mut fls, mut qs) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut problems = Vec::new();
     let many = m.regions.len() > 1;
@@ -565,6 +571,7 @@ pub fn marker_row(
         };
         bp_sum += got.bp;
         ref_sum += halves_up(r.copies);
+        ref_bp += r.repeat_bp;
         dps.push(got.dp);
         sts.push(got.st);
         fls.push(got.fl);
@@ -575,7 +582,19 @@ pub fn marker_row(
                 .map(|x| if many { format!("{}: {x}", r.name) } else { x }),
         );
     }
-    row[3] = count_text(ref_sum, bp_sum, period, m.offset);
+    row[3] = match m.offset {
+        // A calibrated marker: its reference reads FamilyTreeDNA's whole
+        // count, so a partial reference unit is sequence that count leaves
+        // out, and only the difference can leave bases over.
+        Some(_) => count_text(ref_sum, bp_sum, period, m.offset),
+        // On the reference's scale the count is the allele's own length:
+        // whole repeats, then the bases of a partial one after the dot. A
+        // reference of 43 bp of a 4 bp motif (DYS568) reads 10.3, not 11.
+        None => {
+            let (whole, rest) = divmod(ref_bp, period);
+            count_text(whole, rest + bp_sum, period, None)
+        }
+    };
     let mut notes = notes;
     if m.offset.is_none() {
         notes.push(REFERENCE_SCALE.to_owned());
@@ -708,6 +727,70 @@ mod tests {
         assert_eq!(count_text(11, 6, 4, Some(-1)), "11.2");
         assert_eq!(divmod(-7, 4), (-2, 1));
         assert_eq!(divmod(7, -2), (-4, -1));
+    }
+
+    /// One called region per marker of `panel` (rows after the header), each
+    /// `GB` base pairs from the reference.
+    fn counts(panel: &str, gb: &[(&str, i128)]) -> Vec<String> {
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("og-ystr-count-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("panel.tsv");
+        std::fs::write(&path, format!("{}\n{panel}", NEED.join("\t"))).unwrap();
+        let markers = read_panel(path.to_str().unwrap()).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let calls: HashMap<String, HashMap<String, String>> = gb
+            .iter()
+            .map(|(name, b)| {
+                let f =
+                    format!("GT=1,GB={b},Q=0.99,DP=20,DSTUTTER=0,DFLANKINDEL=0,MALLREADS={b}|20");
+                let fields = f
+                    .split(',')
+                    .map(|kv| {
+                        let (k, v) = kv.split_once('=').unwrap();
+                        (k.to_owned(), v.to_owned())
+                    })
+                    .collect();
+                ((*name).to_owned(), fields)
+            })
+            .collect();
+        markers
+            .iter()
+            .map(|m| marker_row(m, &calls, 150, None)[3].clone())
+            .collect()
+    }
+
+    /// Red first: a reference with a partial repeat (DYS568: 43 bp of a 4 bp
+    /// motif, 10.75 copies) is 10 whole repeats and 3 bases. The dot goes on
+    /// the alleles that have a partial repeat, not on whole-repeat ones.
+    #[test]
+    fn red_first_a_partial_reference_repeat_is_written_as_one() {
+        let panel = "1\tY-67\tDYS568\tsingle\tchrY:8954511-8954553/4/10.75/DYS568\t.\t.\t.\n";
+        let at = |b| counts(panel, &[("DYS568", b)])[0].clone();
+        assert_eq!(at(0), "10.3", "the reference allele");
+        assert_eq!(at(1), "11", "44 bp: eleven whole repeats");
+        assert_eq!(at(-3), "10", "40 bp: ten whole repeats");
+        assert_eq!(at(-4), "9.3");
+        assert_eq!(at(5), "12");
+        // A span with a partial middle part: 68 + 18 + 12 = 98 bp of repeat.
+        let span = "1\tY-111\tDYS510\tspan\tchrY:15188021-15188088/4/17/DYS510.1;\
+                    chrY:15188102-15188119/4/4.5/DYS510.2;chrY:15188127-15188138/4/3/DYS510.3\t.\t.\t.\n";
+        assert_eq!(counts(span, &[("DYS510", 0)]), ["24.2"]);
+        assert_eq!(counts(span, &[("DYS510", 2)]), ["25"]);
+    }
+
+    /// A whole-repeat reference reads as before, and a calibrated marker
+    /// keeps its whole reference count: FamilyTreeDNA's value for the
+    /// reference has no partial repeat.
+    #[test]
+    fn whole_and_calibrated_references_read_as_before() {
+        let panel = "1\tY-12\tDYS393\tsingle\tchrY:100-151/4/13/DYS393\t.\t.\t.\n\
+                     2\tY-37\tY-GATA-H4\tsingle\tchrY:1000-1121/4/30.5/Y-GATA-H4\t[TCTA]n\t-20\t.\n";
+        let at = |b| counts(panel, &[("DYS393", b), ("Y-GATA-H4", b)]);
+        assert_eq!(at(0), ["13", "11"]);
+        assert_eq!(at(4), ["14", "12"]);
+        assert_eq!(at(-2), ["12.2", "10.2"]);
     }
 
     /// Red first: GB -4 on a 4 bp motif is one repeat fewer, not `11.-4`.

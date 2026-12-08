@@ -10,7 +10,7 @@ DYS388,12,low
 DYS439,,not callable
 DYS389I,12,low
 DYS392,12.2,low
-DYS389II,29,low
+DYS389II,29.1,low
 DYS458,16,low
 DYS459a,,not callable
 DYS459b,,not callable
@@ -18,8 +18,8 @@ DYS455,,no call
 DYS454,,no call
 DYS447,,not callable
 DYS437,,not callable
-DYS448,20,low
-DYS449,36,low
+DYS448,20.2,low
+DYS449,36.1,low
 DYS464a,,not callable
 DYS464b,,not callable
 DYS464c,,not callable
@@ -106,7 +106,7 @@ DYS635,,no call
 DYS587,,no call
 DYS643,,no call
 DYS497,,no call
-DYS510,26,low
+DYS510,25.2,low
 DYS434,,no call
 DYS461,,no call
 DYS435,,no call
