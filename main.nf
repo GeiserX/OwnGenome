@@ -1498,6 +1498,7 @@ workflow {
         .join(CLINICAL.out.cpsr_tsv.map           { meta, f -> [meta.id, f] }, remainder: true)
         .join(CLINICAL.out.cpsr_cdna.map          { meta, f -> [meta.id, f] }, remainder: true)
         .join(UPSTREAM.out.read_count.map         { meta, f -> [meta.id, f] }, remainder: true)
+        .join(SEX_INFER.out.table.map             { meta, f -> [meta.id, f] }, remainder: true)
         .join(CLINICAL.out.roh_regions.map        { meta, f -> [meta.id, f] }, remainder: true)
         .join(CLINICAL.out.haplogroup.map         { meta, f -> [meta.id, f] }, remainder: true)
         .join(CLINICAL.out.haplocheck.map         { meta, f -> [meta.id, f] }, remainder: true)

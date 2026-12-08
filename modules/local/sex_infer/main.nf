@@ -59,7 +59,9 @@ process SEX_INFER {
 }
 
 // The row's meta after SEX_INFER: its sex is the table's `sex` (the
-// declared one, else the inferred one, else none). Logs what the table says.
+// declared one, else the inferred one, else none), and declared_sex the sex
+// the samplesheet gave (empty for none), so HTML_REPORT never shows an
+// inferred sex as declared. Logs what the table says.
 def sex_from_table(meta, table) {
     def rows = [:]
     table.readLines().drop(1).each { line ->
@@ -75,5 +77,5 @@ def sex_from_table(meta, table) {
     } else {
         log.info "Sample '${meta.id}': sex ${note}."
     }
-    [id: meta.id, sex: sex]
+    [id: meta.id, sex: sex, declared_sex: rows.declared_sex ?: '']
 }
