@@ -61,6 +61,7 @@ The answer is printed; nothing is written beside your results. A made-up example
   evidence: depth 33, genotype quality 40, QUAL 42.5
   variant: chr7:250 C>T C/T (heterozygous)
     gene: GENEA
+    transcript: ENST1 (MANE Select)
     consequence: missense_variant
     HGVSp: ENSP1:p.Arg4Cys
     ClinVar (pipeline's ClinVar file): Pathogenic
@@ -87,6 +88,8 @@ How to read the genotype line:
 For a gene, `N of M bases have a usable genotype call` counts bases with a complete GT that passes the checks above. Reference blocks use their minimum depth when available. The checks use the quality and depth fields the file supplies. Each base counts once, even where records overlap. A partial alternate call masks an overlapping reference block. A separate variant with a usable genotype still counts those bases if it covers them.
 
 Two ClinVar lines can appear. `ClinVar (pipeline's ClinVar file)` comes from the ClinVar release step 13 annotated with, the one [step 6](06-clinvar-screen.md) screens against. `clinical significance (VEP cache)` is Ensembl's copy inside the VEP cache, fixed with the cache release, so it can be older than the first.
+
+The consequence shown for a variant is the most severe one VEP gives it, on whichever transcript carries it. The `transcript:` line names that transcript and its role: MANE Select, MANE Plus Clinical, canonical, or not MANE Select or canonical. When it is not the gene's MANE Select transcript, the next line gives the consequence on MANE Select, the transcript clinical reports use by default: a stop-gain on a minor or NMD isoform can be only intronic on MANE Select.
 
 ## Runtime
 

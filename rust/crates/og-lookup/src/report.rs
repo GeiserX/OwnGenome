@@ -324,12 +324,47 @@ fn annotation_lines(
                 .iter()
                 .any(|key| r.info_str(key).is_some_and(hides))
             || entries.iter().any(|e| hides(e.get("SYMBOL"))));
+    let all = entries.clone();
     let e = pick(entries, gene);
     let mut out = Vec::new();
     let get = |k: &str| e.as_ref().map_or("", |e| e.get(k));
     let sym = get("SYMBOL");
     if !sym.is_empty() {
         out.push(format!("{indent}gene: {sym}"));
+    }
+    // The shown entry is the most severe one, which may sit on a minor
+    // isoform: name its transcript and role, and the consequence on the
+    // gene's MANE Select transcript when that is another one.
+    let feature = get("Feature");
+    if !feature.is_empty() {
+        let role = if !get("MANE_SELECT").is_empty() {
+            "MANE Select"
+        } else if !get("MANE_PLUS_CLINICAL").is_empty() {
+            "MANE Plus Clinical"
+        } else if get("CANONICAL") == "YES" {
+            "canonical"
+        } else {
+            "not MANE Select or canonical"
+        };
+        out.push(format!("{indent}transcript: {feature} ({role})"));
+        if get("MANE_SELECT").is_empty()
+            && let Some(m) = all.iter().find(|m| {
+                !m.get("MANE_SELECT").is_empty()
+                    && m.get("SYMBOL") == sym
+                    && m.get("Feature") != feature
+            })
+        {
+            let consequence = m.get("Consequence").replace('&', ", ");
+            out.push(format!(
+                "{indent}on the MANE Select transcript ({}): {}",
+                m.get("Feature"),
+                if consequence.is_empty() {
+                    "consequence not given"
+                } else {
+                    &consequence
+                }
+            ));
+        }
     }
     for (k, label) in CSQ_SHOW {
         let v = get(k);
@@ -915,5 +950,86 @@ mod tests {
             ),
             "genotype: A (hemizygous reference, inside the reference block chrM:1500-1600)"
         );
+    }
+
+    #[test]
+    fn the_shown_consequence_names_its_transcript_and_the_mane_one() {
+        let rec = |line: &str| Rec::parse(&line.split('\t').collect::<Vec<_>>()).unwrap();
+        let gvcf = Region {
+            csq: Csq::default(),
+            records: vec![rec("chr7\t100\t.\tA\tT\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50")],
+        };
+        let csq = Csq([
+            "Allele",
+            "Consequence",
+            "IMPACT",
+            "SYMBOL",
+            "Feature",
+            "CANONICAL",
+            "MANE_SELECT",
+        ]
+        .map(str::to_owned)
+        .to_vec());
+        let row = Row {
+            kind: "site",
+            chrom: "7".into(),
+            start: 100,
+            end: 100,
+            ref_: "A".into(),
+            source: "position".into(),
+        };
+        let answer = |entries: &str| {
+            let ann = Region {
+                csq: csq.clone(),
+                records: vec![rec(&format!(
+                    "chr7\t100\t.\tA\tT\t50\tPASS\tCSQ={entries}\tGT\t0/1"
+                ))],
+            };
+            let mut out = String::new();
+            write(
+                &Ask {
+                    query: "chr7:100",
+                    row: &row,
+                    gvcf: &gvcf,
+                    ann: Some(&ann),
+                    summary: None,
+                    hide_secondary: false,
+                },
+                &mut out,
+            )
+            .unwrap();
+            out
+        };
+        // Intronic on MANE Select, stop_gained on an NMD isoform.
+        let out = answer(
+            "T|intron_variant|MODIFIER|GENEA|ENST1|YES|NM_1.1,\
+             T|stop_gained&NMD_transcript_variant|HIGH|GENEA|ENST2||",
+        );
+        assert!(
+            out.contains("consequence: stop_gained, NMD_transcript_variant"),
+            "{out}"
+        );
+        assert!(
+            out.contains("transcript: ENST2 (not MANE Select or canonical)"),
+            "{out}"
+        );
+        assert!(
+            out.contains("on the MANE Select transcript (ENST1): intron_variant"),
+            "{out}"
+        );
+        // The shown entry is the MANE Select one: no second line.
+        let out = answer(
+            "T|missense_variant|MODERATE|GENEA|ENST1|YES|NM_1.1,\
+             T|intron_variant|MODIFIER|GENEA|ENST2||",
+        );
+        assert!(out.contains("transcript: ENST1 (MANE Select)"), "{out}");
+        assert!(!out.contains("on the MANE Select transcript"), "{out}");
+        // A MANE Select transcript of another gene is not this gene's.
+        let out = answer(
+            "T|stop_gained|HIGH|GENEA|ENST2|YES|,\
+             T|intron_variant|MODIFIER|GENEB|ENST9|YES|NM_9.1",
+        );
+        assert!(out.contains("transcript: ENST2 (canonical)"), "{out}");
+        assert!(!out.contains("on the MANE Select transcript"), "{out}");
     }
 }

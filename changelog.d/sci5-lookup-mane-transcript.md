@@ -1,0 +1,1 @@
+- `og lookup` now names the transcript of the consequence it shows and its role (MANE Select, MANE Plus Clinical, canonical, or neither). When the shown consequence comes from another transcript, it adds the consequence on the gene's MANE Select transcript, so a stop-gain on a minor isoform no longer reads as the gene's consequence without notice.
