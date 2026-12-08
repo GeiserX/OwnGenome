@@ -435,7 +435,7 @@ jobs:
           OG_BIN: ${{ github.workspace }}/rust/target/release/og
         run: bash tests/test_exomiser_family_nf.sh
 
-      - name: A medication list in a run of more than one sample needs --medications_sample
+      - name: A medication list in a run of more than one sample needs --medications_sample and reaches only that sample
         if: steps.scope.outputs.run == 'true'
         timeout-minutes: 10
         env:
