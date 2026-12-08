@@ -1,1 +1,2 @@
 - Step 45's `<sample>_y_str.csv` gains a `scale` column (`ftdna` or `reference`, blank without a count), so a count on the reference's scale is no longer indistinguishable from one on FamilyTreeDNA's scale when pasted into a project table.
+- Step 45 and the Nextflow `Y_STR` process now pass the BAM's read length to `og y str-report` (from the new `og bam read-length`), instead of judging every repeat against 150 bp reads: on shorter reads a repeat the reads cannot span with flanks is no longer called, and on longer reads one they do span is no longer listed as not callable.
