@@ -793,3 +793,6 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# Intentional couple-screen expectation after the AZF line of a partner of unknown sex.
+couple-screen	cn-shared	out/couple_C_D.md	a partner of unknown sex has the AZF regions not assessed, in the line and in the list of what the screen does not see, not not applicable

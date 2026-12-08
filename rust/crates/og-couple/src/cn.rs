@@ -203,15 +203,17 @@ pub fn lines(
             st.word()
         ));
     }
-    if sex != Some("male") {
-        out.push(format!(
-            "- {s}, AZF regions: not applicable ({})",
-            if sex == Some("female") {
-                "no Y chromosome"
-            } else {
-                "sex unknown"
-            }
-        ));
+    // A partner of unknown sex may be a man whose AZF regions were skipped:
+    // not assessed, not "not applicable".
+    match sex {
+        Some("male") => {}
+        Some("female") => out.push(format!(
+            "- {s}, AZF regions: not applicable (no Y chromosome)"
+        )),
+        _ => out.push(format!(
+            "- {s}, AZF regions: not assessed (sex unknown: set it in the pedigree or samplesheet \
+             to read the AZF rows)"
+        )),
     }
     Ok(out)
 }

@@ -269,6 +269,12 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
                 let iv = cn::read_intervals(p)?;
                 let dels = of("cnvpytor", s).map(cn::cnvpytor_deletions).transpose()?;
                 cn_lines.extend(cn::lines(s, sex, &iv, dels.as_ref())?);
+                if !matches!(sex, Some("male" | "female")) {
+                    gaps.push(format!(
+                        "AZF regions of {s}: not assessed, because neither the pedigree nor the \
+                         samplesheet gives a sex."
+                    ));
+                }
                 ivs.insert(s.clone(), iv);
             } else if !inputs["cn-intervals"].is_empty() {
                 gaps.push(format!(

@@ -1506,3 +1506,83 @@ fn genes_rebuilds_the_list() {
         "a panel gene GENCODE does not have stops it: {rc} {log}"
     );
 }
+
+/// A partner whose sex neither the pedigree nor the samplesheet gives may be
+/// a man whose AZF regions were skipped: the line says not assessed, with the
+/// way to fix it, and the gaps list says so too. A female partner's line
+/// stays not applicable.
+#[test]
+fn azf_of_a_partner_of_unknown_sex_is_not_assessed() {
+    let f = Fixture::new();
+    let t = Dir::new("cn-azf-unknown");
+    let ped = t.put(
+        "pedigree.tsv",
+        "sample\tsex\tfather\tmother\tpartner\nE\tfemale\t.\t.\tU\nU\t.\t.\t.\tE\n",
+    );
+    let e_hits = t.put("E.vcf", &format!("{HEAD}{}", f.hit("NAGA", "0/1", 0)));
+    let u_hits = t.put("U.vcf", &format!("{HEAD}{}", f.hit("NAGA", "0/1", 7)));
+    let iv = |name: &str| {
+        t.put(
+            name,
+            &[
+                IVH.to_owned(),
+                ivrow("CFTR_dele2_3", "chr7", 117498312, 117519392, &[]),
+                ivrow(
+                    "AZFa",
+                    "chrY",
+                    12537649,
+                    12920478,
+                    &[("copies", "1"), ("expected", "1")],
+                ),
+            ]
+            .concat(),
+        )
+    };
+    let (e_iv, u_iv) = (iv("E_cn_intervals.tsv"), iv("U_cn_intervals.tsv"));
+    let out = t.path("out");
+    let (ce, cu) = (format!("E={e_hits}"), format!("U={u_hits}"));
+    let (ie, iu) = (format!("E={e_iv}"), format!("U={u_iv}"));
+    let (rc, log) = og(
+        "screen",
+        &[
+            "--pedigree",
+            &ped,
+            "--genes",
+            &f.genes,
+            "--clinvar",
+            &ce,
+            "--clinvar",
+            &cu,
+            "--cn-intervals",
+            &ie,
+            "--cn-intervals",
+            &iu,
+            "--out-dir",
+            &out,
+        ],
+    );
+    assert_eq!(rc, 0, "{log}");
+    let md = read(&format!("{out}/couple_E_U.md"));
+    assert!(
+        md.contains(
+            "- U, AZF regions: not assessed (sex unknown: set it in the pedigree or samplesheet \
+             to read the AZF rows)"
+        ),
+        "{md}"
+    );
+    assert!(!md.contains("- U, AZF regions: not applicable"), "{md}");
+    assert!(!md.contains("- U, AZFa"), "{md}");
+    assert!(
+        md.contains("- E, AZF regions: not applicable (no Y chromosome)"),
+        "{md}"
+    );
+    let gaps = md
+        .split_once("## What this screen does not see")
+        .map(|(_, b)| b.to_owned())
+        .unwrap_or_default();
+    assert!(
+        gaps.contains("- AZF regions of U: not assessed, because neither the pedigree nor the samplesheet gives a sex."),
+        "{gaps}"
+    );
+    assert!(!gaps.contains("AZF regions of E"), "{gaps}");
+}
