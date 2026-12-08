@@ -95,8 +95,8 @@ site	CAD9p21	rs1333049	chr9	22125504	G	C
 haplotype	CAD9p21	nonrisk	A,G
 haplotype	CAD9p21	risk	G,C
 combination	CAD9p21	nonrisk/nonrisk	no risk copy	No copy of the 9p21 risk haplotype.
-combination	CAD9p21	nonrisk/risk	one risk copy	One copy of the 9p21 risk haplotype: in Helgadottir 2007 each risk copy raised the odds of myocardial infarction about 1.28 times. A common variant with a modest effect, not a diagnosis.
-combination	CAD9p21	risk/risk	two risk copies	Two copies of the 9p21 risk haplotype, as in about 21% of the people Helgadottir 2007 studied: their estimated risk of myocardial infarction was 1.64 times that of non-carriers (McPherson 2007: about 30 to 40% higher risk of coronary heart disease). A common variant with a modest effect, not a diagnosis.
+combination	CAD9p21	nonrisk/risk	one risk copy	One copy of the 9p21 risk haplotype: in Helgadottir 2007 the odds of myocardial infarction were about 1.26 times those of non-carriers (a case-control odds ratio from people of European descent, not a personal probability). A common variant with a modest effect, not a diagnosis.
+combination	CAD9p21	risk/risk	two risk copies	Two copies of the 9p21 risk haplotype, as in about 21% of the people Helgadottir 2007 studied: their odds of myocardial infarction were about 1.64 times those of non-carriers (a case-control odds ratio from people of European descent, not a personal probability; McPherson 2007: about 30 to 40% higher risk of coronary heart disease). A common variant with a modest effect, not a diagnosis.
 rule	MAPT	MAPT	17q21.31 inversion lineage (H1, H2)	no	yes	The 17q21.31 region around MAPT comes in two lineages, H1 and H2, that differ by a 900-kb inversion and do not recombine (Stefansson 2005); H2 was found in about 20% of European chromosomes, rarely in Africans and almost never in East Asians. Two H1/H2 tags are read together: rs1052553 in MAPT (A is H1, Wider 2010) and rs8070723 (Hoglinger 2011's proxy for H1/H2, its minor allele G in H2). A copy with H1 at one tag and H2 at the other is not read. GRCh38 carries H1.	15654335,19912324,21685912
 site	MAPT	rs1052553	chr17	45996523	A	G
 site	MAPT	rs8070723	chr17	46003698	A	G

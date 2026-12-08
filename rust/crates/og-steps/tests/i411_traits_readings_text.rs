@@ -311,6 +311,31 @@ fn apoe_and_hfe_rules_name_the_limits_of_their_numbers() {
     }
 }
 
+#[test]
+fn the_9p21_readings_give_case_control_odds_not_risk() {
+    let lines = rule_lines(&read("assets/genotype_rules.tsv"), "CAD9p21");
+    let reading = |pair: &str| {
+        lines
+            .iter()
+            .find(|c| c[0] == "combination" && c[2] == pair)
+            .map(|c| c[4].clone())
+            .unwrap_or_else(|| panic!("no {pair} line"))
+    };
+    for (pair, or) in [("nonrisk/risk", "1.26"), ("risk/risk", "1.64")] {
+        let r = reading(pair);
+        assert!(
+            r.contains(&format!(
+                "odds of myocardial infarction were about {or} times those of non-carriers"
+            )),
+            "{r}"
+        );
+        assert!(r.contains("case-control odds ratio"), "{r}");
+        assert!(r.contains("European descent"), "{r}");
+        assert!(r.contains("not a personal probability"), "{r}");
+        assert!(!r.contains("estimated risk"), "{r}");
+    }
+}
+
 /// `og traits table` over the shipped tables and these genotypes; the
 /// traits output as one map per line, keyed by rsid.
 fn table_of(name: &str, genotypes: &str) -> HashMap<String, Vec<String>> {
