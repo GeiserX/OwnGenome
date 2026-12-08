@@ -1,0 +1,1 @@
+- The gene callability notes no longer say the 10x bar counts only distinct fragments. mosdepth still counts a supplementary piece of a split read as a read of its own, so where it overlaps its own primary piece or its mate, one fragment counts twice over those few bases. The flags are unchanged.

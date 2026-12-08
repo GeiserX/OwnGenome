@@ -68,8 +68,11 @@ process MOSDEPTH {
     # It writes into callability/, so its own summary and region files never
     # match the globs of the outputs above. No --fast-mode: without it the
     # bases where the two mates of a pair overlap count once and the bases of a
-    # CIGAR deletion do not count, so a gene is read only when 10 fragments
-    # cover it.
+    # CIGAR deletion do not count. mosdepth's default flag mask keeps
+    # supplementary records (0x800), and its overlap rule leaves them out, so
+    # where a split read's supplementary piece overlaps its own primary piece
+    # or its mate the fragment counts twice: 10x is 10 alignments, nearly
+    # always 10 fragments.
     mkdir -p callability
     genes=""; exons=""
     for f in ${callability_tables}; do
