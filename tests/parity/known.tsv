@@ -524,7 +524,7 @@ bloodtype	plain-nochr	e.tsv	BAM coverage is evidence of depth only and an untype
 bloodtype	plain-nochr	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
 bloodtype	plain-nochr	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
 bloodtype	pseudogene-one-copy	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
-bloodtype	pseudogene-one-copy	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. Duffy has medium confidence and reports the alternative when GATA phase is unresolved. One RHD copy with 0/1 pseudogene markers leaves RhD not determined, since a lone copy reads 1/1.
+bloodtype	pseudogene-one-copy	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. Duffy has medium confidence and reports the alternative when GATA phase is unresolved. One RHD copy by depth with 0/1 pseudogene markers leaves RhD not determined: the marker calls and the depth estimate disagree.
 bloodtype	pseudogene-one-copy	stdout	The displayed blood group states retain unknown or unresolved phenotype results. The displayed Duffy prediction has medium confidence when phase is unresolved. RhD is not determined when one RHD copy carries 0/1 pseudogene markers.
 bloodtype	ref-blocks-second-record	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
 bloodtype	ref-blocks-second-record	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.

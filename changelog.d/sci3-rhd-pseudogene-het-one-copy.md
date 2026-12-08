@@ -1,1 +1,1 @@
-- Blood groups: RhD is now not determined, instead of D-negative, when read depth gives one RHD copy but both RHD*08N.01 pseudogene markers read 0/1. A single copy reads 1/1, so 0/1 points to a second, intact RHD copy that the depth missed.
+- Blood groups: RhD is now not determined, instead of D-negative, when read depth gives one RHD copy but both RHD*08N.01 pseudogene markers read 0/1. The marker calls and the depth estimate then disagree, and neither shows which copy is there; the note says so.

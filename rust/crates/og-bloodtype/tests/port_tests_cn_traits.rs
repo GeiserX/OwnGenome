@@ -696,9 +696,15 @@ fn s04_rhd_from_depth() {
             ("not determined".into(), "not determined".into()),
         );
         c.eq(
-            "the note says the markers point to a second RHD copy",
-            has(&odd.note("RhD"), "second RHD copy"),
-            true,
+            "the note states the disagreement without inferring a second copy",
+            (
+                has(
+                    &odd.note("RhD"),
+                    "the marker calls and the depth estimate disagree",
+                ),
+                has(&odd.note("RhD"), "second RHD copy"),
+            ),
+            (true, false),
         );
     }
     c.eq(
