@@ -145,15 +145,15 @@ for s in "$P" "$R"; do
   run_step generate-report.sh "$s"; check_step_exit generate-report.sh
 done
 rep_has() { grep -qF -- "$2" "${G}/$1/$1_report.$3"; }
-check "planted: the HTML report prints the null allele as present, with reads and copies" \
-  rep_has "$P" "KIV-2 4925G&gt;A null allele (rs1484919544): present, $(null "$P" alt_reads) of $(null "$P" depth) reads carry it, about $(null "$P" copies) copies" html
+check "planted: the HTML report prints the splice variant as present, with reads and copies" \
+  rep_has "$P" "KIV-2 4925G&gt;A splice variant (rs1484919544): present, $(null "$P" alt_reads) of $(null "$P" depth) reads carry it, about $(null "$P" copies) copies" html
 check "planted: the text report prints it under the count" \
-  bash -c 'sed -n "/KIV-2 repeats (both chromosomes)/,/rs10455872/p" "$1" | grep -qF "KIV-2 4925G>A null allele (rs1484919544): present"' _ "${G}/${P}/${P}_report.txt"
+  bash -c 'sed -n "/KIV-2 repeats (both chromosomes)/,/rs10455872/p" "$1" | grep -qF "KIV-2 4925G>A splice variant (rs1484919544): present"' _ "${G}/${P}/${P}_report.txt"
 check "planted: both reports carry the caveat" \
-  bash -c 'grep -qF "A null allele lowers the Lp(a) made from the copies it sits on" "$1" && grep -qF "A null allele lowers the Lp(a) made from the copies it sits on" "$2"' _ \
+  bash -c 'grep -qF "This splice variant lowers, but does not abolish, the Lp(a) made from the copies that carry it" "$1" && grep -qF "This splice variant lowers, but does not abolish, the Lp(a) made from the copies that carry it" "$2"' _ \
   "${G}/${P}/${P}_report.html" "${G}/${P}/${P}_report.txt"
 check "reference: both reports print not seen (control: the line follows the table)" \
-  bash -c 'grep -qF "KIV-2 4925G&gt;A null allele (rs1484919544): not seen, 0 of" "$1" && grep -qF "KIV-2 4925G>A null allele (rs1484919544): not seen, 0 of" "$2"' _ \
+  bash -c 'grep -qF "KIV-2 4925G&gt;A splice variant (rs1484919544): not seen, 0 of" "$1" && grep -qF "KIV-2 4925G>A splice variant (rs1484919544): not seen, 0 of" "$2"' _ \
   "${G}/${R}/${R}_report.html" "${G}/${R}/${R}_report.txt"
 
 echo "genotype-rules-2-lpa-null: HG002 KIV-2 4925G>A $(null "$U" status)," \

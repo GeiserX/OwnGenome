@@ -1,5 +1,5 @@
 //! Step 46's LPA KIV-2 repeat count with its 95% interval, the KIV-2
-//! 4925G>A null allele, step 42's two LPA markers, the flag and the
+//! 4925G>A splice variant, step 42's two LPA markers, the flag and the
 //! advice: the same lines in both reports.
 
 use og_summary::lpa::{C_MARKER, C_MARKER_CAVEAT, evidence};
@@ -15,9 +15,11 @@ use crate::sections::paralogs::shows_body;
 use crate::sections::smn1::marker_state;
 use crate::text;
 
-/// What a null allele means for the level, and how to measure it.
-pub const LPA_NULL_CAVEAT: &str = "A null allele lowers the Lp(a) made from the copies it sits on; \
-    the Lp(a) blood test is the measure.";
+/// What the 4925G>A splice variant means for the level (it lowers the
+/// Lp(a) of the copies that carry it, it is not a null allele; Coassin 2017),
+/// and how to measure it.
+pub const LPA_NULL_CAVEAT: &str = "This splice variant lowers, but does not abolish, the Lp(a) made \
+    from the copies that carry it; the Lp(a) blood test is the measure.";
 
 /// What step 46's message says its 95% interval covers, as the label the
 /// count is shown with: read sampling only (no catalog error term), or read
@@ -70,7 +72,7 @@ pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
         };
         let rsid = rsid.split(' ').next().unwrap_or_default();
         out.push(format!(
-            "KIV-2 4925G>A null allele ({rsid}): {}",
+            "KIV-2 4925G>A splice variant ({rsid}): {}",
             marker_state(na)?
         ));
         out.push(format!(
