@@ -389,13 +389,21 @@ fn kir(c: &Ctx<'_>) -> Result<Option<Value>, String> {
         if a.is_empty() {
             not_called.push(c[0].to_owned());
         } else {
-            typed.push(
-                Obj::new()
-                    .set("gene", s(c[0]))
-                    .set("alleles", strs(&a))
-                    .set("quality", strs(&q))
-                    .val(),
-            );
+            // The HLA rule: an allele of quality 0 or below is not a
+            // confident call, and its long candidate list is capped.
+            let l = locus(c[0], a, q, "");
+            let mut row = Obj::new()
+                .set("gene", s(c[0]))
+                .set("alleles", strs(&l.alleles))
+                .set("quality", strs(&l.quality));
+            if l.low_confidence {
+                row.put("low_confidence", Value::Bool(true));
+                row.put(
+                    "candidates",
+                    Value::Array(l.candidates.iter().map(|n| count(*n)).collect()),
+                );
+            }
+            typed.push(row.val());
         }
     }
     let reason = if !typed.is_empty() || !not_called.is_empty() {
@@ -625,6 +633,42 @@ mod tests {
         assert_eq!(
             b57_state(&format!("{last}{first}")),
             super::s("not_determined")
+        );
+    }
+
+    /// KIR rows follow the HLA confidence rule: an allele of quality 0 or
+    /// below marks the gene low confidence, and its long candidate list is
+    /// capped with the count kept; a confident gene is written as before.
+    #[test]
+    fn a_quality_0_kir_allele_is_low_confidence_and_capped() {
+        let d = Dir::new("kir-quality");
+        d.put(
+            "S/kir_t1k/S_kir_genotype.tsv",
+            "KIR2DL1\t2\tKIR2DL1*001\t30\t40\tKIR2DL1*002\t20\t35\n\
+             KIR3DL2\t1\tKIR3DL2*001,KIR3DL2*002,KIR3DL2*003,KIR3DL2*004,KIR3DL2*005\t5\t0\t.\t0\t-1\n",
+        );
+        let sec = hla(&d, "HLA-B\t1\tHLA-B*07:02:01\t10\t60\t.\t.\t.\n");
+        let typed = list(get(get(get(&sec, "data"), "kir"), "typed"));
+        let gene = |name: &str| {
+            typed
+                .iter()
+                .find(|g| get(g, "gene") == &super::s(name))
+                .unwrap()
+                .clone()
+        };
+        let Value::Object(sure) = gene("KIR2DL1") else {
+            panic!("not an object")
+        };
+        assert!(!sure.contains_key("low_confidence"), "{sure:?}");
+        let weak = gene("KIR3DL2");
+        assert_eq!(get(&weak, "low_confidence"), &Value::Bool(true));
+        assert_eq!(
+            get(&weak, "alleles"),
+            &Value::Array(vec![super::s("KIR3DL2*001,KIR3DL2*002,KIR3DL2*003")])
+        );
+        assert_eq!(
+            get(&weak, "candidates"),
+            &Value::Array(vec![super::count(5)])
         );
     }
 
