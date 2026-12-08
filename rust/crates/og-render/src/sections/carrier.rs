@@ -25,14 +25,33 @@ pub fn interpretation(row: &Value) -> Option<(&'static str, Vec<&str>)> {
     og_summary::collect::phase::interpretation(row)
 }
 
+/// The note on a row whose gene also has a hypomorph allele set aside in
+/// this sample (`hypomorph_also`): the pair can be a milder form of the
+/// condition, which the carrier list does not assess.
+pub fn hypomorph_note(x: &D<'_>) -> Result<Option<String>, Malformed> {
+    Ok(match x.opt("hypomorph_also")? {
+        Some(found) => Some(format!(
+            "a reduced-function (hypomorph) allele of this gene was also found ({}). If it is \
+             on the other copy, the two together can cause a milder or partial form of the \
+             condition. Ask a genetics professional",
+            found.text()?
+        )),
+        None => None,
+    })
+}
+
 fn marks(x: &D<'_>) -> Result<String, Malformed> {
+    let hypomorph = match hypomorph_note(x)? {
+        Some(note) => format!("; {note}"),
+        None => String::new(),
+    };
     if let Some(reason) = x.opt("call_evidence")? {
         let mut out = format!(" ({})", reason.text()?);
         // A held call keeps a condition mismatch visible: both need review.
         if let Some((meaning, _)) = interpretation(x.v) {
             out += &format!("; {meaning}");
         }
-        return Ok(out);
+        return Ok(out + &hypomorph);
     }
     let mut out = String::new();
     if x.flag("low_confidence")? {
@@ -48,7 +67,7 @@ fn marks(x: &D<'_>) -> Result<String, Malformed> {
     if !evidence.is_empty() {
         out += &format!(" ({evidence})");
     }
-    Ok(out)
+    Ok(out + &hypomorph)
 }
 
 /// The list's lines, the same in both reports.

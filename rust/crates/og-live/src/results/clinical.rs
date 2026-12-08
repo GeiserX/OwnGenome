@@ -237,6 +237,13 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                         if !notes.is_empty() {
                             result.push_str(&format!(" ({notes})"));
                         }
+                        if let Some(note) = carrier::hypomorph_note(&D::new(c, "carrier"))? {
+                            result = if result == "." {
+                                note
+                            } else {
+                                format!("{result}; {note}")
+                            };
+                        }
                         cells.push(result);
                         Ok(cells)
                     })
@@ -820,6 +827,15 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                     )
                 }
             };
+            let hypomorph = carrier::hypomorph_note(&D::new(c, "carrier"))?;
+            let lede = match &hypomorph {
+                Some(note) => {
+                    let mut chars = note.chars();
+                    let first = chars.next().map(|c| c.to_uppercase().to_string());
+                    format!("{lede} {}{}.", first.unwrap_or_default(), chars.as_str())
+                }
+                None => lede,
+            };
             let finding = Finding::new(level, "carrier-list", &key, title, lede)
                 .detail(format!("{g} {} {gt}", text_or(variant, "")))
                 .evidence("Genotype", &s(&gt));
@@ -968,6 +984,32 @@ mod tests {
         assert!(found[0].text.contains("result unclear"));
         assert!(found[0].text.contains("cardiac assessment"));
         assert!(matches!(found[0].level, Level::Review));
+    }
+
+    #[test]
+    fn a_carrier_finding_names_a_hypomorph_of_the_same_gene() {
+        let summary = parse(
+            r#""carrier":{"state":"ok","data":{"carriers":[
+              {"gene":"GENEG","variant":"chr9:200 C>T","genotype":"het",
+               "inheritance":"AR","condition":"Synthetic condition",
+               "hypomorph_also":"chr9:300 A>G, p.Synthetic"}
+            ],"set_aside":[{"gene":"GENEG","variant":"chr9:300 A>G","genotype":"het",
+               "name":"p.Synthetic","kind":"hypomorph"}]}}"#,
+        );
+        let mut found = Vec::new();
+        family_findings(&summary, &mut found);
+        assert_eq!(found.len(), 1);
+        assert!(
+            found[0].text.contains(
+                "A reduced-function (hypomorph) allele of this gene was also found \
+                 (chr9:300 A>G, p.Synthetic). If it is on the other copy"
+            ),
+            "{}",
+            found[0].text
+        );
+        let table = card("carrier-list", &summary).unwrap().table.unwrap();
+        let shown = format!("{:?}", rows(val(&table, "rows")));
+        assert!(shown.contains("milder or partial form"), "{shown}");
     }
 
     #[test]

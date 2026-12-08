@@ -1320,3 +1320,37 @@ fn a_rule_condition_keeps_a_saved_severity_reason_visible_in_the_apart_lines() {
         ]
     );
 }
+
+#[test]
+fn a_carrier_row_names_a_hypomorph_of_the_same_gene() {
+    let c = pycompat::json::loads(
+        r#"{"genes_on_list": 3, "list": "assets/carrier_genes.tsv",
+            "carriers": [{"gene": "GENEG", "condition": "Synthetic condition", "inheritance": "AR",
+                "variant": "chr9:200 C>T", "genotype": "het", "significance": "Pathogenic",
+                "low_confidence": false,
+                "hypomorph_also": "chr9:300 A>G, p.Synthetic, a reduced-function allele"}],
+            "set_aside": [{"gene": "GENEG", "variant": "chr9:300 A>G", "genotype": "het",
+                "name": "p.Synthetic, a reduced-function allele", "kind": "hypomorph",
+                "low_confidence": false}],
+            "two_hits": {}}"#,
+    )
+    .unwrap();
+    let lines = carrier::lines(&D::new(&c, "carrier")).unwrap();
+    assert!(
+        lines[0].starts_with("Carrier list (3 genes): 1 finding(s)"),
+        "{lines:?}"
+    );
+    assert_eq!(
+        lines[1],
+        "GENEG (Synthetic condition; AR): chr9:200 C>T het, ClinVar Pathogenic; a \
+         reduced-function (hypomorph) allele of this gene was also found (chr9:300 A>G, \
+         p.Synthetic, a reduced-function allele). If it is on the other copy, the two together \
+         can cause a milder or partial form of the condition. Ask a genetics professional"
+    );
+    // The set-aside line itself is unchanged.
+    assert_eq!(
+        lines[2],
+        "Set aside: GENEG chr9:300 A>G het: p.Synthetic, a reduced-function allele is a \
+         hypomorph allele, shown separately"
+    );
+}

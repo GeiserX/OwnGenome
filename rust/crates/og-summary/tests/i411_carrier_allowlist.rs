@@ -1117,3 +1117,60 @@ fn a_held_alternate_leaves_a_supported_dominant_secondary_finding_reportable() {
         "{data:?}"
     );
 }
+
+#[test]
+fn a_set_aside_hypomorph_is_named_on_the_other_allele_of_its_gene() {
+    const DUARTE: Site = ("chr9", 34_649_445, "A", "G");
+    const GALT_NULL: Site = ("chr9", 34_647_000, "C", "T");
+    const HEXA_PSEUDO: Site = ("chr15", 72_350_584, "G", "A");
+    const HEXA_NULL: Site = ("chr15", 72_351_000, "C", "T");
+    let read = |rows: Vec<Row>| {
+        let hits: Result<HitRecords, String> = Ok((Floor::default(), rows));
+        let evidence = DeletionInputs {
+            annotsv: Ok(None),
+            step35: Ok(None),
+        };
+        Carrier::read(ASSETS, &hits, &evidence).unwrap().to_json()
+    };
+    let noted = |card: &Value, gene: &str| -> Vec<String> {
+        ["carriers", "uncertain", "hom_or_hemizygous", "set_aside"]
+            .iter()
+            .filter_map(|k| match object(card).get(*k) {
+                Some(Value::Array(rows)) => Some(rows),
+                _ => None,
+            })
+            .flatten()
+            .map(object)
+            .filter(|r| r.get("gene") == Some(&Value::Str(gene.into())))
+            .filter_map(|r| match r.get("hypomorph_also") {
+                Some(Value::Str(s)) => Some(s.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    // Duarte beside a GALT null: the null's row names the Duarte allele,
+    // the Duarte allele stays set aside and nothing moves between lists.
+    let pair = read(vec![
+        call(DUARTE, "GALT", "0/1", ".", ""),
+        call(GALT_NULL, "GALT", "0/1", ".", ""),
+    ]);
+    let notes = noted(&pair, "GALT");
+    assert_eq!(notes.len(), 1, "{pair:?}");
+    assert!(notes[0].contains("chr9:34649445"), "{notes:?}");
+    assert!(notes[0].contains("p.Asn314Asp"), "{notes:?}");
+    assert_eq!(words(&pair, "GALT", &["set_aside"]).len(), 1, "{pair:?}");
+    let single = read(vec![call(GALT_NULL, "GALT", "0/1", ".", "")]);
+    assert_eq!(
+        words(&pair, "GALT", &["carriers", "uncertain"]),
+        words(&single, "GALT", &["carriers", "uncertain"])
+    );
+    // Duarte alone, or the null alone: no note.
+    assert!(noted(&read(vec![call(DUARTE, "GALT", "0/1", ".", "")]), "GALT").is_empty());
+    assert!(noted(&single, "GALT").is_empty());
+    // A pseudodeficiency allele beside a null: no note.
+    let hexa = read(vec![
+        call(HEXA_PSEUDO, "HEXA", "0/1", ".", ""),
+        call(HEXA_NULL, "HEXA", "0/1", ".", ""),
+    ]);
+    assert!(noted(&hexa, "HEXA").is_empty(), "{hexa:?}");
+}

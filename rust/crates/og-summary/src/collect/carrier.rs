@@ -242,6 +242,27 @@ impl Carrier {
             rows.extend(indexes.iter().copied().zip(result.rows));
         }
         rows.sort_by_key(|(i, _)| *i);
+        // A hypomorph stays set aside, but beside another P/LP allele of
+        // the same gene it can be the second hit of a milder or partial
+        // form (Duarte galactosemia, partial biotinidase deficiency, TAR).
+        // The other allele's row names it; counting is unchanged.
+        let mut hypomorphs: IndexMap<String, Vec<String>> = IndexMap::new();
+        for raw in &items {
+            if raw.aside
+                && phase::has_alt(&raw.gt)
+                && raw.item.get("kind") == Some(&Value::Str("hypomorph".into()))
+                && let (Some(Value::Str(gene)), Some(Value::Str(name)), Some(Value::Str(at))) = (
+                    raw.item.get("gene"),
+                    raw.item.get("name"),
+                    raw.item.get("variant"),
+                )
+            {
+                hypomorphs
+                    .entry(gene.clone())
+                    .or_default()
+                    .push(format!("{at}, {name}"));
+            }
+        }
         let (mut carriers, mut both, mut set_aside, mut uncertain) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for (raw, (_, mut row)) in items.into_iter().zip(rows) {
@@ -261,6 +282,13 @@ impl Carrier {
             let mismatch = raw.disease.mismatch && row.genotype != Genotype::Reference;
             if mismatch {
                 item.insert("carrier_condition_mismatch".into(), Value::Bool(true));
+            }
+            if !raw.aside
+                && phase::has_alt(&raw.gt)
+                && let Some(Value::Str(gene)) = item.get("gene")
+                && let Some(found) = hypomorphs.get(gene)
+            {
+                item.insert("hypomorph_also".into(), Value::Str(found.join("; ")));
             }
             let item = Value::Object(item);
             if raw.aside {
