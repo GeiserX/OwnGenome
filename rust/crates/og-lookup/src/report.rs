@@ -684,6 +684,23 @@ mod tests {
     }
 
     #[test]
+    fn a_vcf44_leading_phase_indicator_reads_as_the_genotype() {
+        let g = Region {
+            csq: Csq::default(),
+            records: crate::vcf::tests::file_records(
+                "leading-phase-report",
+                "4.4",
+                "chr7\t10\t.\tC\tT\t50\tPASS\t.\tGT:GQ:DP\t/0/1:50:30\n",
+            ),
+        };
+        assert_eq!(
+            site_genotype(&g, "7", 10, "C", None).unwrap()[0],
+            "genotype: C/T (heterozygous; REF C, ALT T)"
+        );
+        assert_eq!(covered(&g, "7", 1, 100).unwrap(), 1);
+    }
+
+    #[test]
     fn zygosity_names() {
         assert_eq!(zygosity(&[Some("A"), Some("T")]), "heterozygous");
         assert_eq!(zygosity(&[Some("A"), None]), "half call");

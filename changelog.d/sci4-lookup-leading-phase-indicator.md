@@ -1,0 +1,1 @@
+- `og lookup` now reads a VCF 4.4 or later genotype that opens with a phase mark (`/0/1`, `|0|1`) instead of stopping with an "invalid literal for int()" error; a leading `/` keeps the genotype unphased.

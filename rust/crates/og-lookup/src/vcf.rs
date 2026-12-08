@@ -75,6 +75,8 @@ pub struct Rec {
     fmt: Vec<(String, String)>,
     /// The last base: INFO/END when it is a number, else the last base of REF.
     pub end: u64,
+    /// Whether GT may open with a phase indicator (VCF 4.4 and later).
+    pub leading_phase: bool,
 }
 
 impl Rec {
@@ -119,6 +121,7 @@ impl Rec {
             info,
             fmt,
             end: 0,
+            leading_phase: false,
         };
         r.end = match r.info_str("END") {
             Some(e) if !e.is_empty() && e.bytes().all(|b| b.is_ascii_digit()) => {
@@ -162,8 +165,16 @@ impl Rec {
     }
 
     /// GT's allele indexes (`None` for `.`), and whether it is phased.
+    /// From VCF 4.4 on, GT may open with a phase indicator for the first
+    /// allele (`/0/1`, `|0|1`): it names no allele, and a leading `/` marks
+    /// the first allele unphased, so such a GT does not read as phased.
     pub fn gt(&self) -> Result<(Vec<Option<i128>>, bool), Error> {
         let g = self.fmt("GT").unwrap_or("");
+        let (g, first_unphased) = match g.strip_prefix('/') {
+            Some(rest) if self.leading_phase => (rest, true),
+            _ if self.leading_phase => (g.strip_prefix('|').unwrap_or(g), false),
+            _ => (g, false),
+        };
         if g.is_empty() {
             return Ok((Vec::new(), false));
         }
@@ -171,7 +182,7 @@ impl Rec {
             .split(['/', '|'])
             .map(|a| if a == "." { Ok(None) } else { int(a).map(Some) })
             .collect::<Result<_, _>>()?;
-        Ok((idx, g.contains('|')))
+        Ok((idx, g.contains('|') && !first_unphased))
     }
 
     fn allele(&self, index: i128) -> Option<&str> {
@@ -361,6 +372,7 @@ fn read_indexed(path: &str, index: &str, span: Span, stale: bool) -> Result<Opti
         }
     }
     let csq = Csq::from_header(header.iter().map(String::as_str));
+    let leading = header.iter().any(|l| leading_phase(l));
     let mut reader = tabix::Reader::with_index(path, index).map_err(|e| Error::io(&e, path))?;
     let names: Vec<String> = reader
         .index()
@@ -379,7 +391,7 @@ fn read_indexed(path: &str, index: &str, span: Span, stale: bool) -> Result<Opti
             let text = String::from_utf8_lossy(&line);
             // A lone \r ends a line in Python's text mode.
             for part in text.split('\r') {
-                if let Some(r) = region_line(part, span)? {
+                if let Some(r) = region_line(part, span, leading)? {
                     records.push(r);
                 }
             }
@@ -388,9 +400,16 @@ fn read_indexed(path: &str, index: &str, span: Span, stale: bool) -> Result<Opti
     Ok(Some(Region { csq, records }))
 }
 
+/// Whether a header line declares VCF 4.4 or later, whose GT may open with
+/// a phase indicator.
+fn leading_phase(line: &str) -> bool {
+    line.strip_prefix("##fileformat=VCFv4.")
+        .is_some_and(|minor| minor.trim_end().parse::<u32>().is_ok_and(|m| m >= 4))
+}
+
 /// A data line of the region, or `None` for one outside it (or too short
-/// to be a record).
-fn region_line(line: &str, span: Span) -> Result<Option<Rec>, Error> {
+/// to be a record). `leading`: the file is VCF 4.4 or later.
+fn region_line(line: &str, span: Span, leading: bool) -> Result<Option<Rec>, Error> {
     if line.starts_with('#') {
         return Ok(None);
     }
@@ -405,7 +424,8 @@ fn region_line(line: &str, span: Span) -> Result<Option<Rec>, Error> {
     {
         return Ok(None);
     }
-    let r = Rec::parse(&c)?;
+    let mut r = Rec::parse(&c)?;
+    r.leading_phase = leading;
     Ok(overlaps(&r, span).then_some(r))
 }
 
@@ -415,6 +435,7 @@ fn read_stream(path: &str, span: Span) -> Result<Region, Error> {
     let mut lines = Lines::new(file, Utf8::Replace);
     let mut header = Vec::new();
     let mut records = Vec::new();
+    let mut leading = false;
     let mut line = String::new();
     while lines
         .read_line(&mut line)
@@ -422,9 +443,10 @@ fn read_stream(path: &str, span: Span) -> Result<Region, Error> {
     {
         let l = line.strip_suffix('\n').unwrap_or(&line);
         if l.starts_with("##") {
+            leading |= leading_phase(l);
             header.push(l.to_owned());
         } else if !l.starts_with('#')
-            && let Some(r) = region_line(l, span)?
+            && let Some(r) = region_line(l, span, leading)?
         {
             records.push(r);
         }
@@ -434,7 +456,7 @@ fn read_stream(path: &str, span: Span) -> Result<Region, Error> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn rec(line: &str) -> Rec {
@@ -446,6 +468,53 @@ mod tests {
         assert_eq!(rec("chr7\t100\t.\tA\t<*>\t0\t.\tEND=200\tGT\t0/0").end, 200);
         assert_eq!(rec("chr7\t500\t.\tACGT\tA\t0\t.\t.\tGT\t0/1").end, 503);
         assert_eq!(rec("chr7\t500\t.\tA\tG\t0\t.\tEND=x\tGT\t0/1").end, 500);
+    }
+
+    /// The records of chr7:1-1000 of a VCF of `version` with `body`.
+    pub(crate) fn file_records(tag: &str, version: &str, body: &str) -> Vec<Rec> {
+        let dir = std::env::temp_dir().join(format!("og-lookup-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("g.vcf");
+        std::fs::write(
+            &path,
+            format!(
+                "##fileformat=VCFv{version}\n\
+                 #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n{body}"
+            ),
+        )
+        .unwrap();
+        let span = Span {
+            chrom: "7",
+            start: 1,
+            end: 1000,
+        };
+        let r = read(&path.to_string_lossy(), span, &mut Vec::new());
+        std::fs::remove_dir_all(&dir).unwrap();
+        r.unwrap().records
+    }
+
+    #[test]
+    fn a_vcf44_gt_may_open_with_a_phase_indicator() {
+        let body = "chr7\t10\t.\tC\tT\t50\tPASS\t.\tGT\t/0/1\n\
+                    chr7\t20\t.\tC\tT\t50\tPASS\t.\tGT\t|0|1\n\
+                    chr7\t30\t.\tC\tT\t50\tPASS\t.\tGT\t/0|1\n\
+                    chr7\t40\t.\tC\tT\t50\tPASS\t.\tGT\t|0/1\n\
+                    chr7\t50\t.\tC\tT\t50\tPASS\t.\tGT\t/1\n";
+        for version in ["4.4", "4.5"] {
+            let recs = file_records("leading-phase", version, body);
+            let read: Vec<_> = recs.iter().map(|r| r.bases().unwrap()).collect();
+            let het = vec![Some("C"), Some("T")];
+            assert_eq!(read[0], (het.clone(), false), "/0/1");
+            assert_eq!(read[1], (het.clone(), true), "|0|1");
+            // A leading / leaves the first allele unphased.
+            assert_eq!(read[2], (het.clone(), false), "/0|1");
+            assert_eq!(read[3], (het, false), "|0/1");
+            assert_eq!(read[4], (vec![Some("T")], false), "/1");
+        }
+        // Before VCF 4.4 a leading separator is no GT.
+        let old = file_records("leading-phase-42", "4.2", body);
+        assert_eq!(old[0].gt().unwrap_err().code, 2);
     }
 
     #[test]
