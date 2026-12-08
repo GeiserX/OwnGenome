@@ -1,0 +1,1 @@
+- Couple screen: a male's call with a reference allele beside an alt one (`0/1`) on chrX or chrY outside the PARs no longer reads as hemizygous. It reads as an unexpected heterozygous call to check (mismapping, mosaicism, an extra sex chromosome or a sex mix-up) and gets no transmission estimate, for ClinVar hits and Delly deletions. An all-alt call (`1`, `1/1`) stays hemizygous.
