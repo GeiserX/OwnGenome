@@ -571,6 +571,28 @@ pub fn read_count_check(
     (1, msg.join("\n"))
 }
 
+/// Whether a VCF header line names GRCh37 or hg19 as its build: a
+/// `##reference=`, `##assembly=` or `##contig=<` line holding `grch37` or
+/// `hg19` (any case) not followed by a digit, as scripts/lib/input-validation.sh
+/// reads it.
+fn declares_grch37(line: &str) -> bool {
+    if !(line.starts_with("##reference=")
+        || line.starts_with("##assembly=")
+        || line.starts_with("##contig=<"))
+    {
+        return false;
+    }
+    let lower = line.to_ascii_lowercase();
+    ["grch37", "hg19"].iter().any(|name| {
+        lower.match_indices(name).any(|(at, _)| {
+            !lower[at + name.len()..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_digit())
+        })
+    })
+}
+
 /// vcf_header_samples of common.sh: the columns after FORMAT of every
 /// #CHROM line, one per line, as `$(...)` keeps them (trailing newlines
 /// dropped).
@@ -3043,10 +3065,19 @@ impl Check {
             }
         }
 
-        // Genome build from the header: chr1's ##contig length. When the
-        // header cannot tell, compare the REF bases of the first records.
+        // Genome build: a header that names GRCh37/hg19 fails; chr1's
+        // ##contig length says what the header claims; the REF bases of the
+        // first records are always compared with the reference. A length is
+        // only a header line: a GRCh37 file given GRCh38 lengths (bcftools
+        // reheader --fai, no liftover) keeps GRCh37 positions.
         if has_vcf && let Some(h) = &vcf_header {
             let hl = lines(h);
+            if let Some(l) = hl.iter().find(|l| declares_grch37(l)) {
+                let shown: String = l.chars().take(120).collect();
+                r.fail(&format!(
+                    "VCF header declares GRCh37/hg19 ({shown}): not compatible with this pipeline"
+                ));
+            }
             let chr1 = hl
                 .iter()
                 .find(|l| l.starts_with("##contig=<ID=chr1,") || l.starts_with("##contig=<ID=1,"))
@@ -3056,19 +3087,19 @@ impl Check {
                 r.warn("VCF uses chromosome aliases (1, 2, MT); the pipeline normalizes supported aliases and rejects collisions");
             }
             if chr1 == "248956422" {
-                r.pass("VCF genome build: GRCh38");
+                r.pass(
+                    "VCF genome build: GRCh38 by its header (chr1 length); REF bases checked below",
+                );
             } else if chr1 == "249250621" {
                 r.fail("VCF genome build: GRCh37/hg19 — not compatible with this pipeline");
+            } else if !chr1.is_empty() {
+                r.warn(&format!("VCF chr1 length ({chr1}) is neither GRCh38's (248956422) nor GRCh37's (249250621)"));
+            } else if hl.iter().any(|l| l.starts_with("##contig=")) {
+                r.warn("VCF header has no chr1 length, so it does not show the genome build");
             } else {
-                if !chr1.is_empty() {
-                    r.warn(&format!("VCF chr1 length ({chr1}) is neither GRCh38's (248956422) nor GRCh37's (249250621)"));
-                } else if hl.iter().any(|l| l.starts_with("##contig=")) {
-                    r.warn("VCF header has no chr1 length, so it does not show the genome build");
-                } else {
-                    r.warn(
-                        "VCF header has no ##contig lines, so it does not show the genome build",
-                    );
-                }
+                r.warn("VCF header has no ##contig lines, so it does not show the genome build");
+            }
+            if chr1 != "249250621" {
                 self.check_vcf_ref_bases(r, &bcftools);
             }
 

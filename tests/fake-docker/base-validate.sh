@@ -89,14 +89,32 @@ HOOK
 chmod +x "${CASE_WORK}/vcf-hook"
 export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/vcf-hook"
 COLS=$'#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1'
-vcf_header() { { echo '##fileformat=VCFv4.2'; [ -z "${1:-}" ] || echo "$1"; echo "$COLS"; } > "${CASE_WORK}/header.txt"; }
+vcf_header() { { echo '##fileformat=VCFv4.2'; for l in "$@"; do [ -z "$l" ] || echo "$l"; done; echo "$COLS"; } > "${CASE_WORK}/header.txt"; }
 
-# GRCh38 chr1 length: OK, no spot-check.
+# GRCh38 chr1 length: OK by the header, and the REF spot-check runs anyway.
 vcf_header '##contig=<ID=chr1,length=248956422>'
-rm -f "${CASE_WORK}/spot.cmd" "${CASE_WORK}/spot.txt"
+rm -f "${CASE_WORK}/spot.cmd"
+echo "1000 1000" > "${CASE_WORK}/spot.txt"
 run_expect 0 build-38 "${SCRIPTS}/validate-setup.sh" sample1
 output_has build-38 '\[OK\].*VCF genome build: GRCh38'
-[ ! -f "${CASE_WORK}/spot.cmd" ] || fail "build-38: the REF spot-check ran although the header shows GRCh38"
+output_has build-38 '\[OK\].*VCF REF bases match the reference in all of the first 1000 records'
+[ -f "${CASE_WORK}/spot.cmd" ] || fail "build-38: the REF spot-check did not run"
+
+# A GRCh37 file given GRCh38 lengths (bcftools reheader --fai, no liftover):
+# the header says GRCh38, the REF bases do not. FAIL.
+echo "1000 262" > "${CASE_WORK}/spot.txt"
+run_expect 1 build-38-relabeled "${SCRIPTS}/validate-setup.sh" sample1
+output_has build-38-relabeled '\[FAIL\].*VCF REF bases differ from the reference in 738 of the first 1000 records: the VCF is not on GRCh38'
+
+# GRCh38 lengths, matching REF bases, but the header names hg19: FAIL.
+echo "1000 1000" > "${CASE_WORK}/spot.txt"
+vcf_header '##reference=file:///data/hg19.fa' '##contig=<ID=chr1,length=248956422>'
+run_expect 1 build-38-declared-37 "${SCRIPTS}/validate-setup.sh" sample1
+output_has build-38-declared-37 '\[FAIL\].*VCF header declares GRCh37/hg19 \(##reference=file:///data/hg19\.fa\)'
+# A GRCh38 reference name with "hg19" nowhere and "GRCh38" in it passes.
+vcf_header '##reference=file:///data/GRCh38_no_alt_analysis_set.fasta' '##contig=<ID=chr1,length=248956422>'
+run_expect 0 build-38-declared-38 "${SCRIPTS}/validate-setup.sh" sample1
+output_lacks build-38-declared-38 'declares GRCh37'
 
 # GRCh37 chr1 length: FAIL.
 vcf_header '##contig=<ID=chr1,length=249250621>'
