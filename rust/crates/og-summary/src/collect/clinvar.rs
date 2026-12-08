@@ -641,7 +641,9 @@ fn conflicting(path: &str, hide: bool) -> Result<Value, String> {
             ("clinvar_condition", opt_s(dot("condition"))),
             ("clinvar_condition_ids", Value::Array(ids)),
             ("dp", n("dp")),
-            ("gq", n("gq")),
+            // A fractional GQ keeps its whole part ([`text::gq`]), as on
+            // the hits; DP stays a whole number.
+            ("gq", opt_int(text::gq(text::cell(&r, "gq")))),
             (
                 "low_confidence",
                 Value::Bool(text::cell(&r, "low_confidence") == Some("yes")),
@@ -713,6 +715,28 @@ mod conflicting_tests {
                 Value::Str("OMIM:101000".into())
             ])
         );
+        assert_eq!(r["low_confidence"], Value::Bool(true));
+        assert_eq!(r["gq"], Value::Int(20));
+        // `og clinvar conflicting-hits` writes a FreeBayes Float GQ as it
+        // stands: a low 12.5 is kept, so the report shows the GQ beside the
+        // low-confidence mark, not the depth alone.
+        let p = write(
+            "float.tsv",
+            &format!(
+                "{HEAD}chr22\t100\tC\tT\thet\tNF2\t9900101\t1\tcriteria provided, conflicting classifications\tPathogenic(2), Uncertain_significance(1)\t2\t.\t.\t30\t12.5\tyes\n"
+            ),
+        );
+        let Value::Object(v) = conflicting(&p, false).unwrap() else {
+            panic!("not an object")
+        };
+        let Value::Array(h) = &v["hits"] else {
+            panic!("no hits")
+        };
+        let Value::Object(r) = &h[0] else {
+            panic!("no row")
+        };
+        assert_eq!(r["gq"], Value::Int(12));
+        assert_eq!(r["dp"], Value::Int(30));
         assert_eq!(r["low_confidence"], Value::Bool(true));
         let p = write("empty.tsv", HEAD);
         let Value::Object(v) = conflicting(&p, false).unwrap() else {

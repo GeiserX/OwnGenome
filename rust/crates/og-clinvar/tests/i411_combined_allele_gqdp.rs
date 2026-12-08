@@ -7,11 +7,13 @@
 //! GQ 3, DP 2 calls, and it counted in the headline. Now it carries, for
 //! each of GQ and DP, the lower of its parts' values, and `0` when a part
 //! lacks a value the VCF measures (a `##FORMAT` line with `Type=Integer`, or
-//! the other part has it while no line defines it). A metric the VCF does
+//! the other part has it while no line defines it). A fractional GQ is a
+//! value: the lower one goes on the combined record. A `Type=Float` GQ (as
+//! FreeBayes writes it) missing on one part counts as `0` when the other
+//! part has one, and stays off when neither has one. A metric the VCF does
 //! not measure at all stays off the record, as it is off every single call
-//! of that VCF, and so does one the header defines with another type (the
-//! `Type=Float` GQ FreeBayes writes) when a part has no value for it. A
-//! fractional GQ is a value: the lower one goes on the combined record.
+//! of that VCF, and so does one the header defines with another type when a
+//! part has no value for it.
 //!
 //! Each check builds the combined record of two neighbouring calls on a
 //! small reference, puts ClinVar's columns on it as step 06 does, and reads
