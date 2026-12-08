@@ -52,6 +52,8 @@
 
     The log counts the sample records whose REF differs from the reference
     (bcftools norm -c w warns REF_MISMATCH and keeps them as written).
+    It also counts the calls still written as a multi-base substitution or a
+    complex allele: they are matched only as whole alleles (no atomising).
 
     CLINVAR_CDNA_CHECK, below, runs scripts/06's cDNA read check
     (og cdna check) on these hits: <id>_clinvar_cdna_check.tsv says for
@@ -173,6 +175,16 @@ process CLINVAR_SCREEN {
         echo "ERROR: no records left after the '\${FILTER}' filter on the shared contigs" >&2
         exit 1
     fi
+    # The split above does not atomise (no bcftools norm -a), and isec below
+    # matches whole alleles, so a ClinVar single-base change or small indel
+    # inside a caller's MNP or complex record is not seen; the log counts them.
+    # count_multi_base VCF: the records whose genotype carries the ALT allele
+    # and whose REF and ALT both still span more than one base after the split.
+    count_multi_base() {
+        bcftools query -f '%REF\\t%ALT\\t[%GT]\\n' "\$1" \\
+            | awk -F'\\t' 'length(\$1) > 1 && length(\$2) > 1 && \$1 != \$2 && \$2 !~ /^</ && \$3 ~ /[1-9]/ { n++ } END { print n + 0 }'
+    }
+    MULTI_BASE=\$(count_multi_base ${meta.id}_pass.vcf.gz)
 
     # Step 2b: the combined alleles. A caller can write one complex allele (a
     # delins) as two records a few bases apart on the same haplotype; matched
@@ -299,6 +311,10 @@ process CLINVAR_SCREEN {
     echo "Records whose REF differs from the reference (REF_MISMATCH): \${REF_MISMATCH}"
     if [ "\${REF_MISMATCH}" -gt 0 ]; then
         echo "NOTICE: \${REF_MISMATCH} sample records have a REF that is not the reference's (bcftools norm REF_MISMATCH above): they stay as written and cannot match a ClinVar allele there. Check that the VCF was called on this reference."
+    fi
+    echo "Multi-base (MNP or complex) calls matched only as whole alleles: \${MULTI_BASE}"
+    if [ "\${MULTI_BASE}" -gt 0 ]; then
+        echo "NOTICE: \${MULTI_BASE} multi-base (MNP/complex) calls matched only as whole alleles: a pathogenic single-base change or small indel inside one is not seen, so no hit there does not rule one out."
     fi
 
     cat <<-END_VERSIONS > versions.yml

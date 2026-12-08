@@ -43,6 +43,8 @@
 # "# not checked: run setup.sh --refresh clinvar", never zero rows.
 # The summary counts the sample records whose REF differs from the reference
 # (bcftools norm -c w warns REF_MISMATCH and keeps them as written).
+# It also counts the calls still written as a multi-base substitution or a
+# complex allele: they are matched only as whole alleles (no atomising).
 set -euo pipefail
 
 SAMPLE=${1:?Usage: $0 <sample_name>}
@@ -242,6 +244,21 @@ if [ "$PASS_COUNT" -eq 0 ]; then
   echo "ERROR: no records left in ${VCF} after the '${FILTER}' filter; nothing to screen." >&2
   exit 1
 fi
+
+# The split above does not atomise (no bcftools norm -a), and isec below
+# matches whole alleles. A caller's multi-base substitution (MNP) or complex
+# record, such as the haplotype calls FreeBayes writes by default or a vendor
+# VCF's merged phased variants, is matched only as written: a ClinVar
+# single-base change or small indel inside it is not seen. The summary counts
+# these records, so a screen without hits says what it could not test.
+# count_multi_base VCF: the records whose genotype carries the ALT allele and
+# whose REF and ALT both still span more than one base after the split (a
+# symbolic ALT is not one).
+count_multi_base() {
+  bcftools_run bcftools query -f '%REF\t%ALT\t[%GT]\n' "$(cpath "$1")" \
+    | awk -F'\t' 'length($1) > 1 && length($2) > 1 && $1 != $2 && $2 !~ /^</ && $3 ~ /[1-9]/ { n++ } END { print n + 0 }'
+}
+MULTI_BASE=$(count_multi_base "$PASS_VCF")
 
 # Step 2b: the combined alleles. A caller can write one complex allele (a
 # delins) as two records a few bases apart on the same haplotype; matched one by
@@ -445,4 +462,8 @@ fi
 echo "Records whose REF differs from the reference (REF_MISMATCH): ${REF_MISMATCH}"
 if [ "$REF_MISMATCH" -gt 0 ]; then
   echo "NOTICE: ${REF_MISMATCH} sample records have a REF that is not the reference's (bcftools norm REF_MISMATCH above): they stay as written and cannot match a ClinVar allele there. Check that the VCF was called on this reference."
+fi
+echo "Multi-base (MNP or complex) calls matched only as whole alleles: ${MULTI_BASE}"
+if [ "$MULTI_BASE" -gt 0 ]; then
+  echo "NOTICE: ${MULTI_BASE} multi-base (MNP/complex) calls matched only as whole alleles: a pathogenic single-base change or small indel inside one is not seen, so no hit there does not rule one out."
 fi
