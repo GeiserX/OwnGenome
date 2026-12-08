@@ -129,6 +129,13 @@ impl Carrier {
                 item.insert("gq".into(), opt_int(row.gq));
                 item.insert("dp".into(), opt_int(row.dp));
                 item.insert("low_confidence".into(), Value::Bool(row.low_confidence));
+                if r[7]
+                    .split(';')
+                    .find_map(|kv| kv.strip_prefix("CLNSIG="))
+                    .is_some_and(super::acmg::low_penetrance)
+                {
+                    item.insert("low_penetrance".into(), Value::Bool(true));
+                }
                 if let Some(reason) = row.call_evidence {
                     item.insert("call_evidence".into(), Value::Str(reason.to_owned()));
                 }

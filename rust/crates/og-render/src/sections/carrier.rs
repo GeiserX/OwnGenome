@@ -26,6 +26,15 @@ pub fn interpretation(row: &Value) -> Option<(&'static str, Vec<&str>)> {
 }
 
 fn marks(x: &D<'_>) -> Result<String, Malformed> {
+    let penetrance = if x.flag("low_penetrance")? {
+        format!("; {}", og_summary::collect::acmg::LOW_PENETRANCE_NOTE)
+    } else {
+        String::new()
+    };
+    Ok(call_marks(x)? + &penetrance)
+}
+
+fn call_marks(x: &D<'_>) -> Result<String, Malformed> {
     if let Some(reason) = x.opt("call_evidence")? {
         let mut out = format!(" ({})", reason.text()?);
         // A held call keeps a condition mismatch visible: both need review.
@@ -153,4 +162,26 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         cards: vec![card],
         files: Vec::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pycompat::json::loads;
+
+    #[test]
+    fn a_low_penetrance_carrier_row_says_so() {
+        let c = loads(
+            r#"{"genes_on_list":2,"set_aside":[],"carriers":[
+            {"gene":"CFTR","condition":"Cystic fibrosis","inheritance":"AR","variant":"chr7:1 C>T","genotype":"het","significance":"Pathogenic, low penetrance","low_penetrance":true},
+            {"gene":"HEXA","condition":"Tay-Sachs disease","inheritance":"AR","variant":"chr15:1 C>T","genotype":"het","significance":"Pathogenic"}
+        ]}"#,
+        )
+        .unwrap();
+        let lines = lines(&D::new(&c, "test")).unwrap();
+        let note = "ClinVar lists this allele as low penetrance: its risk is lower than for the \
+                    gene's classic high-penetrance variants, but not zero";
+        assert!(lines[1].contains(note), "{lines:?}");
+        assert!(!lines[2].contains("low penetrance"), "{lines:?}");
+    }
 }

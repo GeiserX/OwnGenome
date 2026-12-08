@@ -859,6 +859,14 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                     .evidence_fields(c, &evidence)
                     .evidence("ClinVar condition", val(c, "clinvar_condition"))
                     .evidence("Call", &call)
+                    .evidence(
+                        "Penetrance",
+                        &if truthy(val(c, "low_penetrance")) {
+                            s(og_summary::collect::acmg::LOW_PENETRANCE_NOTE)
+                        } else {
+                            Value::Null
+                        },
+                    )
                     .evidence("Evidence gaps", val(c, "evidence_notes"))
                     .evidence("Interpretation", &meaning)
                     .evidence("Supporting variants", &witness),
@@ -1459,6 +1467,40 @@ mod tests {
             ev("GENE3")
         );
     }
+    /// A carrier row ClinVar classifies only as low penetrance says so in
+    /// its evidence; a plain one gains no such line.
+    #[test]
+    fn a_low_penetrance_carrier_finding_says_so() {
+        let summary = parse(
+            r#""carrier": {"state": "ok", "data": {"genes_on_list": 2, "set_aside": [], "hom_or_hemizygous": [],
+              "carriers": [
+                {"gene": "GENE1", "variant": "chr1:100 C>T", "genotype": "het", "significance": "Pathogenic, low penetrance",
+                 "stars": 2, "inheritance": "AR", "condition": "Condition one", "low_confidence": false, "low_penetrance": true},
+                {"gene": "GENE2", "variant": "chr2:100 C>T", "genotype": "het", "significance": "Pathogenic",
+                 "stars": 2, "inheritance": "AR", "condition": "Condition two", "low_confidence": false}]}}"#,
+        );
+        let mut found = Vec::new();
+        family_findings(&summary, &mut found);
+        let ev = |gene: &str| {
+            evidence_of(
+                found
+                    .iter()
+                    .find(|f| f.gene == s(gene))
+                    .expect("the carrier finding"),
+            )
+        };
+        let line = format!(
+            "Penetrance: {}",
+            og_summary::collect::acmg::LOW_PENETRANCE_NOTE
+        );
+        assert!(ev("GENE1").contains(&line), "{:?}", ev("GENE1"));
+        assert!(
+            !ev("GENE2").iter().any(|e| e.starts_with("Penetrance")),
+            "{:?}",
+            ev("GENE2")
+        );
+    }
+
     /// Carrier rows of one recessive gene, as the carrier list writes them:
     /// `pair` and `phase` given as `(pair, phase)`, either one `None`.
     fn carriers(rows: &[(&str, Option<&str>, Option<&str>)]) -> Summary {

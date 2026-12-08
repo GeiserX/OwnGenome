@@ -1,0 +1,1 @@
+- A ClinVar allele classified only as pathogenic or likely pathogenic with low penetrance (for example `Pathogenic,_low_penetrance`) now says so on the secondary-findings card, the carrier list and the live page: its risk is lower than for the gene's classic high-penetrance variants, but not zero. It is still counted as before.

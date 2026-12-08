@@ -218,6 +218,25 @@ pub fn csq_rank(fmt: &[String], csq: &str) -> (&'static str, Vec<CsqEntry>, &'st
     (cls, out, freq)
 }
 
+/// What the reports say beside a P/LP allele ClinVar classifies only as low
+/// penetrance ([`low_penetrance`]).
+pub const LOW_PENETRANCE_NOTE: &str = "ClinVar lists this allele as low penetrance: its risk is lower than for the \
+                                       gene's classic high-penetrance variants, but not zero";
+
+/// True when every pathogenic or likely pathogenic class of a CLNSIG value
+/// carries ClinVar's `,_low_penetrance`: the allele's risk is well below
+/// the gene's classic condition (ClinGen's low-penetrance terms). One plain
+/// P or LP class leaves it unmarked, so no full-penetrance reading is
+/// softened.
+pub fn low_penetrance(clnsig: &str) -> bool {
+    let mut plp = clnsig
+        .split('|')
+        .flat_map(|class| class.split('/'))
+        .filter(|p| og_clinvar::conflicting::plp_class(p.as_bytes()))
+        .peekable();
+    plp.peek().is_some() && plp.all(|p| p.ends_with(",_low_penetrance"))
+}
+
 /// The genotype check of one call: weak, the reasons, GQ, DP and AD.
 pub fn call_check(
     fmt: &str,
@@ -1014,6 +1033,7 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
             }) {
                 continue;
             }
+            let low_penetrance = info.get("CLNSIG").is_some_and(|c| low_penetrance(c));
             let gt = text::gt_of(r).to_owned();
             for g in row.gene.split(',') {
                 if !rules.contains_key(g) {
@@ -1025,6 +1045,9 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 f.insert("significance".into(), Value::Str(row.significance.clone()));
                 f.insert("stars".into(), Value::Int(row.stars.into()));
                 f.insert("low_confidence".into(), Value::Bool(row.low_confidence));
+                if low_penetrance {
+                    f.insert("low_penetrance".into(), Value::Bool(true));
+                }
                 if let Some(reason) = row.call_evidence {
                     f.insert("call_evidence".into(), Value::Str(reason.to_owned()));
                 }

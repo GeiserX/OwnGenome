@@ -243,12 +243,17 @@ pub fn rows(sf: &D<'_>, consensus: bool) -> Result<Vec<Row>, Malformed> {
         } else {
             ""
         };
+        let penetrance = if x.flag("low_penetrance")? {
+            format!("; {}", og_summary::collect::acmg::LOW_PENETRANCE_NOTE)
+        } else {
+            String::new()
+        };
         out.push((
             x.s("gene")?,
             x.s("variant")?,
             x.s("genotype")?,
             format!(
-                "ClinVar {}{low}{}{}",
+                "ClinVar {}{penetrance}{low}{}{}",
                 x.at("significance")?.string()?,
                 condition(&x)?,
                 extra(&x, true)?
@@ -639,6 +644,25 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
 mod tests {
     use super::*;
     use pycompat::json::loads;
+
+    #[test]
+    fn a_low_penetrance_allele_says_so_on_its_row() {
+        let sf = loads(
+            r#"{"high_impact":[],"clinvar_hits":[
+            {"gene":"APC","variant":"chr5:1 C>T","genotype":"het","significance":"Pathogenic, low penetrance","low_penetrance":true},
+            {"gene":"BRCA2","variant":"chr13:1 C>T","genotype":"het","significance":"Pathogenic"}
+        ]}"#,
+        )
+        .unwrap();
+        let sf = D::new(&sf, "test");
+        let rows = rows(&sf, false).unwrap();
+        let note = "ClinVar lists this allele as low penetrance: its risk is lower than for the \
+                    gene's classic high-penetrance variants, but not zero";
+        assert!(rows[0].3.contains(note), "{:?}", rows[0]);
+        assert!(!rows[1].3.contains("low penetrance"), "{:?}", rows[1]);
+        // The count is unchanged until the reporting policy is settled.
+        assert_eq!(counted(&sf).unwrap(), [true, true]);
+    }
 
     #[test]
     fn headline_holds_the_same_clinvar_rows_as_the_report_table() {
