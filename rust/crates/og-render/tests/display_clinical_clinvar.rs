@@ -142,6 +142,36 @@ fn the_conflicting_records_get_a_review_list_of_their_own() {
     }
 }
 
+/// A combined allele of two unphased neighbouring calls, matched to a
+/// conflicting record, keeps its note in both reports.
+#[test]
+fn a_conflicting_combined_allele_keeps_its_note() {
+    let note = "combined allele of chr5:31400123 G>A + chr5:31400127 T>C; \
+                unphased, so the parts may sit on different haplotypes";
+    let joined = CONFLICTING
+        .replace(
+            r#""ref": "G", "alt": "A""#,
+            r#""ref": "GCCTT", "alt": "ACCTC""#,
+        )
+        .replace(
+            r#""low_confidence": true}"#,
+            &format!(r#""low_confidence": true, "combined_allele": "{note}"}}"#),
+        );
+    let [text, html] = reports(&clinvar(Some(&joined)));
+    assert!(
+        text.contains(&format!(
+            "    DEMOD chr5:31400123 GCCTT>ACCTC het: Pathogenic(2), Uncertain_significance(1); 1 star; \
+             Demo condition D; {note}; low-confidence call (GQ 48, DP 9): check the reads"
+        )),
+        "{text}"
+    );
+    let escaped = note.replace('>', "&gt;");
+    assert!(
+        html.contains(&format!("<td>het ({escaped})</td>")),
+        "{html}"
+    );
+}
+
 /// `report` without the lines that hold `marks`: what is left must be the
 /// report of the same summary without the list, so the list touches no count.
 fn without(report: &str, marks: &[&str]) -> String {

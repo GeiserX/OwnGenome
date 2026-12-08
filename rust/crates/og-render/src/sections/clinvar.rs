@@ -435,6 +435,10 @@ pub fn conflicting_line(h: &D<'_>) -> Result<String, Malformed> {
     if let Some(c) = h.opt("clinvar_condition")? {
         out += &format!("; {}", c.text()?);
     }
+    let combined = combined_cell(h)?;
+    if !combined.is_empty() {
+        out += &format!("; {combined}");
+    }
     let call = call_text(h)?;
     if !call.is_empty() {
         out += &format!("; {call}");
@@ -486,7 +490,10 @@ fn conflicting_card(c: &D<'_>) -> Result<Card, Malformed> {
             Cell::Text(h.s("pos")?),
             st("ref")?,
             st("alt")?,
-            st("genotype")?,
+            Cell::Text(match combined_cell(h)? {
+                c if c.is_empty() => h.at("genotype")?.string()?.to_owned(),
+                c => format!("{} ({c})", h.at("genotype")?.string()?),
+            }),
             st("gene")?,
             st("submissions")?,
             st("review_status")?,
