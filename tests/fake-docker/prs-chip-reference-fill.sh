@@ -66,6 +66,10 @@ export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/hook-prs"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 chip "${SCRIPTS}/25-prs.sh" sample1
 output_has chip 'No gVCF beside the VCF'
+# The message says the score uses the calls the VCF holds, the chip's 0/0
+# probes among them, never that every reference site is missing.
+output_has chip 'scoring the eligible calls the VCF holds \(a site where you match the reference counts only when the VCF writes it'
+output_lacks chip 'sites where you match the reference are missing'
 T="${G}/sample1/prs/pgsc_calc/target.vcf.gz"
 [ -s "$T" ] || fail "no target.vcf.gz"
 body=$(gzip -dc "$T" | grep -v '^#' | cut -f1,2,4,5,10)
