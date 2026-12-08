@@ -237,6 +237,31 @@ check_alignment() {
     }
     END { if (!n) error("no @SQ sequences in the alignment header"); exit bad }' \
     "$fai" "$work/dict" "$work/alignment"
+  duplicate_advisory "$input" "$reference"
+}
+
+# DeepVariant, like the other callers and the depth steps, skips only the
+# reads already flagged as duplicates (0x400); it does not find them. A
+# supplied short-read BAM or CRAM that no duplicate marker touched would count
+# each PCR copy as another read. Advisory only: a note, no stop and no
+# marking. Silent when an @PG line names a duplicate marker, when one of the
+# first DUP_SAMPLE_READS reads carries the flag, or for long reads (PacBio,
+# ONT), which are usually not duplicate-marked.
+DUP_SAMPLE_READS=${DUP_SAMPLE_READS:-100000}
+duplicate_advisory() {
+  local input=$1 reference=$2 flagged
+  if grep -Eiq $'^@RG\t(.*\t)?PL:(PACBIO|ONT|NANOPORE)(\t|$)' "$work/alignment" ||
+    grep -Eq '^@PG.*(pbmm2|dorado|guppy|map-hifi|map-ont|map-pb|lr:hq)' "$work/alignment"; then
+    return 0
+  fi
+  if grep -Eiq '^@PG.*(markdup|markduplicates|bammarkduplicates|dedup)' "$work/alignment"; then
+    return 0
+  fi
+  flagged=$(samtools head -h 0 -n "$DUP_SAMPLE_READS" --reference "$reference" "$input" 2> /dev/null |
+    awk -F '\t' 'int($2 / 1024) % 2 == 1 {n++} END {print n + 0}') || return 0
+  [ "$flagged" = 0 ] || return 0
+  printf 'NOTE: %s: %s\n' "$input" \
+    "no duplicate marking found: no @PG line names samtools markdup, Picard or GATK MarkDuplicates, sambamba markdup or another marker, and none of the first ${DUP_SAMPLE_READS} reads has the duplicate flag (0x400). DeepVariant and the other callers skip only reads flagged as duplicates, so each PCR copy of a short-read library counts as another read. Mark duplicates first (samtools markdup or Picard MarkDuplicates; docs/02-alignment.md). A PCR-free library has few duplicates, but they should still be marked." >&2
 }
 
 # record-pair is for a producer that received both outputs from one execution.

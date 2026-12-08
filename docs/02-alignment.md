@@ -6,7 +6,7 @@ Aligns raw sequencing reads against the GRCh38 human reference genome and marks 
 ## Why
 Alignment maps each 150bp sequencing read to its position in the human genome. Required for all downstream variant calling.
 
-Duplicates are copies of one DNA fragment (PCR or optical copies). They are not independent evidence. DeepVariant copes with them, but GATK, FreeBayes, Octopus and the structural-variant and depth steps would count each copy as another read. `samtools markdup` sets the duplicate flag (0x400) on all copies but one, and those tools then skip them. No read is removed.
+Duplicates are copies of one DNA fragment (PCR or optical copies). They are not independent evidence. DeepVariant, like GATK, FreeBayes, Octopus and the structural-variant and depth steps, does not find them: it skips only the reads already flagged as duplicates, and counts every other copy as another read. `samtools markdup` sets the duplicate flag (0x400) on all copies but one, and those tools then skip them. No read is removed. A short-read BAM or CRAM you supply (`INPUT=bam` or the samplesheet) must already be duplicate-marked. The input check prints a note (in a Nextflow run, to the log of the `ALIGNMENT_PRECHECK` task), and does not stop, when no `@PG` line of its header names a duplicate marker and none of its first 100,000 reads has the flag; long reads (PacBio, ONT) are left out of that check.
 
 ## Tools
 - **minimap2**: fast aligner (preferred for WGS)

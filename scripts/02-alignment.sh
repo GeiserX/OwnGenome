@@ -4,8 +4,9 @@
 # Output: sorted BAM + BAI index in $GENOME_DIR/<sample>/aligned/
 #
 # Reads go minimap2 -> samtools fixmate -m -> sort -> markdup, so PCR and
-# optical duplicates carry the 0x400 flag: GATK, FreeBayes, Octopus and the SV
-# and depth steps would otherwise count them as independent reads.
+# optical duplicates carry the 0x400 flag: DeepVariant, GATK, FreeBayes, Octopus
+# and the SV and depth steps skip only flagged reads, and would otherwise count
+# them as independent reads.
 # markdup writes the BAM and its index together under a temporary name; the
 # BAM is checked with samtools quickcheck and only then renamed: a killed run
 # leaves no <sample>_sorted.bam behind for the next run to trust.
