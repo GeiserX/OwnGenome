@@ -22,8 +22,10 @@
 # with the tree it comes from) and <sample>_y_tree_path.tsv (derived,
 # ancestral and no-call counts per level). Without that folder the step says
 # so and writes Yleaf's result only.
-# With step 03's VCF in place it also lists the chrY SNVs that no public SNP
-# table names, the ones that would place this line below its branch
+# With step 03's VCF in place it also lists the chrY SNVs that the two
+# installed SNP position tables do not name, the candidates that would place
+# this line below its branch; some can still be known SNPs, as the tables
+# place 85% of the tree's SNPs and hold no YBrowse list
 # (og y private-snps): y_haplogroup/<sample>_y_private_snps.tsv. Without
 # the VCF, or without the tree folder, that part is skipped with one line.
 set -euo pipefail
@@ -135,8 +137,8 @@ if $TREE; then
   rm -f "${OUTDIR}/tree_positions.txt" "${OUTDIR}/tree_pileup.txt"
 fi
 
-# The SNVs past the deepest branch the public trees have: the sample's own
-# chrY calls minus every position the installed SNP tables name
+# Candidate SNVs past the deepest branch: the sample's own chrY calls minus
+# every position the installed SNP tables name (not every known SNP)
 # (og y private-snps), inside the chrY callable mask. Needs step 03's VCF
 # and the tree folder's tables and mask.
 PRIVATE_LINE="Private SNPs: skipped (the current tree's SNP tables are not installed)"
