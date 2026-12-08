@@ -29,9 +29,10 @@
 //! Per gene, the limit comes from each coding base's own depth, not from
 //! the mean ([`crate::binom::limit_over`]), so an exon the run did not read
 //! raises the limit or leaves none:
-//! - `covered`: a limit exists;
+//! - `covered`: a limit exists, under [`GERMLINE_VAF`];
 //! - `partly_covered`: some bases have [`MIN_ALT_READS`] reads, too few
-//!   for any VAF to reach the power over the gene;
+//!   for any VAF under [`GERMLINE_VAF`] to reach the power over the gene
+//!   (a call at that VAF or more reads `likely_germline`, not counted);
 //! - `too_shallow`: no base has [`MIN_ALT_READS`] reads;
 //! - `not_on_reference`: no coding base on the reference.
 //!
@@ -736,7 +737,9 @@ pub fn depth_rows(
             depths.push((0, n - read));
         }
         depths.sort_unstable();
-        let limit = detection_limit_over(&depths);
+        // A limit at the germline cut or above is no limit: a call at
+        // that VAF reads likely_germline and is never counted.
+        let limit = detection_limit_over(&depths).filter(|&l| written_limit(l) < GERMLINE_VAF);
         per_gene.push((
             r,
             Some(GeneDepth {
@@ -842,10 +845,11 @@ pub fn summary_line(depth: &[DepthRow]) -> String {
         )
     };
     format!(
-        "Read-support limit (median {}x over the CHIP genes' coding exons): in the median CHIP gene, a clone with a VAF of about {}% or more shows at least {MIN_ALT_READS} reads with the change {} times in 10, counted base by base. Mutect2 and its filters call fewer than that.{short} CHIP starts at a VAF of {}%, so smaller clones are likely missed: no call here does not rule one out. Not a diagnosis.",
+        "Read-support limit (median {}x over the CHIP genes' coding exons): in the median CHIP gene, a clone with a VAF of about {}% or more shows at least {MIN_ALT_READS} reads with the change {} times in 10, counted base by base. Mutect2 and its filters call fewer than that, and a call at a VAF of {}% or more is set aside as likely inherited, so below about 25x a clone near that VAF is counted less often still.{short} CHIP starts at a VAF of {}%, so smaller clones are likely missed: no call here does not rule one out. Not a diagnosis.",
         fixed(med, 0),
         fixed(lim * 100.0, 0),
         (DETECT_POWER * 10.0) as i64,
+        fixed(GERMLINE_VAF * 100.0, 0),
         fixed(CHIP_MIN_VAF * 100.0, 0)
     )
 }

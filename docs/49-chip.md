@@ -88,14 +88,14 @@ The step counts the depth of each coding base with bcftools mpileup, at Mutect2'
 
 Each gene then gets a read-support limit: the smallest VAF at which a clone shows at least 3 reads with the change 8 times in 10, averaged over the gene's coding bases, each at its own depth (a binomial count per base). A base the run did not read counts as a base where no clone can show. With every base at one depth, the limit is about 20% at 20x, 14% at 30x, 10% at 40x, 7% at 60x and 4% at 100x. Uneven depth raises it: half the bases at 20x and half at 40x give about 16%, where the mean of 30x would say 14%.
 
-It is a read count, not the caller's sensitivity. Mutect2's model and FilterMutectCalls can still reject a change that 3 reads carry, so they find fewer clones than the limit says.
+It is a read count, not the caller's sensitivity. Mutect2's model and FilterMutectCalls can still reject a change that 3 reads carry, so they find fewer clones than the limit says. The 35% cut takes more: a call at a VAF of 35% or more reads `likely_germline` and is not counted, and a clone near the limit often shows that many reads with the change when the depth is low. With every base at one depth, a clone at the limit gives a counted call about 8 times in 10 at 25x and up, 7 in 10 at 20x, 6 in 10 at 15x and under 5 in 10 at 12x. At 11x and under, the limit itself is 35% or more, so the gene gets no limit.
 
 The status of each gene:
 
 | Status | Rule |
 |---|---|
-| `covered` | some VAF reaches 8 in 10; `detection_limit_vaf` holds it |
-| `partly_covered` | some coding bases have 3 reads or more, but too few: no VAF reaches 8 in 10 (a fifth of the bases or more under 3 reads is enough). No limit |
+| `covered` | some VAF under 35% reaches 8 in 10; `detection_limit_vaf` holds it |
+| `partly_covered` | some coding bases have 3 reads or more, but too few: no VAF under 35% reaches 8 in 10 (a fifth of the bases or more under 3 reads is enough, and so is every base at 10x). No limit |
 | `too_shallow` | no coding base has 3 reads. No limit |
 | `not_on_reference` | none of its coding bases is on the reference |
 

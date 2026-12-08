@@ -793,3 +793,56 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+chip	report-calls	stdout	the read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+chip	report-table	stdout	the read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+chip	report-overlap	stdout	the read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	c-full	c-full.txt	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	all	all.txt	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	all-history	all-history.txt	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	a-full	a-full.html	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	a-full	a-full.txt	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	a-stale	a-stale.html	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	a-stale	a-stale.txt	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	a-failed	a-failed.html	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	a-failed	a-failed.txt	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	a-unreadable	a-unreadable.html	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	a-unreadable	a-unreadable.txt	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	a-missing	a-missing.html	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	a-missing	a-missing.txt	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	a-partial	a-partial.html	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	a-partial	a-partial.txt	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	a-escape	a-escape.html	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	a-escape	a-escape.txt	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	a-painting	a-painting.html	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	a-painting	a-painting.txt	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	a-no-painting	a-no-painting.html	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	a-no-painting	a-no-painting.txt	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	a-prs-raw	a-prs-raw.html	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	a-prs-raw	a-prs-raw.txt	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	a-prs-sex	a-prs-sex.html	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	a-prs-sex	a-prs-sex.txt	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	a-y-calls	a-y-calls.html	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	a-y-calls	a-y-calls.txt	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	a-since	a-since.html	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	a-since	a-since.txt	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	a-numbers	a-numbers.txt	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	s-sexloss-detected	s-sexloss-detected.html	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	s-sexloss-detected	s-sexloss-detected.txt	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	s-sexloss-chrx	s-sexloss-chrx.html	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	s-sexloss-chrx	s-sexloss-chrx.txt	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	s-sexloss-odd	s-sexloss-odd.html	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	s-sexloss-odd	s-sexloss-odd.txt	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.html	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.txt	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.html	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.txt	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	s-sexloss-failed	s-sexloss-failed.html	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	s-sexloss-failed	s-sexloss-failed.txt	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	s-consumer-reasons	s-consumer-reasons.html	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	s-consumer-reasons	s-consumer-reasons.txt	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	s-consumer-stale	s-consumer-stale.html	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	s-consumer-stale	s-consumer-stale.txt	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	s-sv-stale	s-sv-stale.html	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	s-sv-stale	s-sv-stale.txt	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	s-sv-mixed	s-sv-mixed.html	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
+report-render	s-sv-mixed	s-sv-mixed.txt	the CHIP read-support line says that a call at 35% VAF or more is set aside as likely inherited, so below about 25x a clone near the limit is counted less often
