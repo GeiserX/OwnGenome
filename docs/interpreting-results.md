@@ -180,7 +180,7 @@ DPYD       *x/*y               <phenotype>             5-FU
 SLCO1B1    *x/*y               <phenotype>             Statins
 ```
 
-The phenotype column reads Poor, Intermediate, Normal, Rapid or Ultrarapid Metabolizer (Normal or Decreased Function for transporters such as SLCO1B1).
+The phenotype column reads Poor, Intermediate, Normal, Rapid or Ultrarapid Metabolizer for enzymes such as CYP2C19, and Increased, Normal, Decreased, Possible Decreased or Poor Function for SLCO1B1 ([CPIC statin guideline](https://cpicpgx.org/guidelines/cpic-guideline-for-statins/)). Other genes have their own labels, and a call the genotype cannot settle reads Indeterminate.
 
 PharmCAT 3.4.0 reports 23 genes. It matches 19 of them from the VCF. CYP2D6, HLA-A, HLA-B and MT-RNR1 it takes only as calls from other steps: step 36 for HLA-A, HLA-B and CYP2D6, step 20's chrM calls for MT-RNR1. A gene without a call reads "Not called" or "No Result", which is not a normal result. A default run gives PharmCAT no CYP2D6 call: step 36 passes one only when pypgx and the opt-in Cyrius (step 21) give the same diplotype and the depth at CYP2D6 passes its check.
 
