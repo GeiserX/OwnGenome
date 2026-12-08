@@ -34,7 +34,7 @@ process MITO_EXTRACT_CHRM {
     path(depth_mask)
 
     output:
-    tuple val(meta), path("*_chrM.vcf.gz"), path("*_chrM.vcf.gz.tbi"), emit: chrm_vcf
+    tuple val(meta), path("*_chrM.vcf.gz"), path("*_chrM.vcf.gz.tbi"), emit: chrm_vcf, optional: true
     tuple val(meta), path("${meta.id}_chrM.fasta"),                    emit: fasta, optional: true
     path "versions.yml",                                                emit: versions
 
@@ -49,19 +49,29 @@ process MITO_EXTRACT_CHRM {
     // the majority alleles (Mutect2 AF >= 0.5, or a haploid or homozygous ALT call of the VCF); -H A
     // writes the ALT of a kept call, never an IUPAC code. With the BAM, a
     // position with fewer than 10 reads is N; without it, a position without
-    // a call reads as the reference. No chrM call at all: no FASTA.
+    // a call reads as the reference. No kept call (no record, or no-calls
+    // only): no FASTA. A chip (array) VCF from chip-to-vcf.sh types too few
+    // chrM positions for a haplogroup (docs/chip-data-guide.md), so the step
+    // writes nothing for it and haplogrep3 does not run.
     def keep = source == 'mutect2' ? 'FMT/AF>=0.5' : 'GT="A" || GT="AA"'
     def has_bam = bam ? 'true' : ''
     """
     set -o pipefail
+    CHIP=0
+    if [ "${source}" = vcf ]; then
+        CHIP=\$(bcftools view -h ${vcf} | grep -Fxc '##source=OwnGenome-chip-to-vcf' || true)
+    fi
+    if [ "\$CHIP" != 0 ]; then
+        echo "mtDNA haplogroup: skipped (${vcf} is a chip (array) export, which types too few chrM positions; docs/chip-data-guide.md)" >&2
+    else
     ${extract}
     bcftools index -t ${meta.id}_chrM.vcf.gz
 
     read -r LEN OFF LB LW < <(awk -F'\\t' '\$1 == "chrM" { print \$2, \$3, \$4, \$5 }' ${reference_fai}) || true
     [ -n "\${LEN:-}" ] || { echo "ERROR: no chrM in ${reference_fai}" >&2; exit 1; }
     { echo ">chrM"; dd if="\$(readlink -f ${reference})" bs=1 skip="\$OFF" count="\$((LEN + (LEN + LB - 1) / LB * (LW - LB)))" status=none; } > chrM_ref.fa
-    if [ "\$(bcftools view -H ${meta.id}_chrM.vcf.gz | wc -l)" -eq 0 ]; then
-        echo "mtDNA FASTA: not written (no chrM call)" >&2
+    if [ "\$(bcftools view -H -i '${keep}' ${meta.id}_chrM.vcf.gz | wc -l)" -eq 0 ]; then
+        echo "mtDNA FASTA: not written (no chrM call to apply: no record, only no-calls, or no majority allele)" >&2
     else
         mask=()
         if [ -n "${has_bam}" ]; then
@@ -76,6 +86,7 @@ process MITO_EXTRACT_CHRM {
             | awk -v n="${meta.id}_chrM" 'NR == 1 { print ">" n; next } 1' > ${meta.id}_chrM.fasta
     fi
     rm -f chrM_ref.fa chrM_mask.bed
+    fi
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
