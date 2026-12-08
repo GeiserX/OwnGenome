@@ -1252,10 +1252,16 @@ fn s09_every_null_and_rare_hpa_row_positive_and_negative() {
             if s == "H" {
                 recs.push(vl("FUT2_01N02", "1/1")); // FUT1 null with a non-secretor: Bombay
             }
+            // KEL c.1664G>T is K0 or Kmod: its antigens are absent or weak.
+            let want = if n == "KEL_02N29" && a == "A" {
+                "K-k-/+w Kp(a-b-/+w) Js(a-b-/+w)".to_owned()
+            } else {
+                neg(s)
+            };
             c.eq(
-                &format!("{n} {}>{a} on both chromosomes: {}", r["ref"], neg(s)),
+                &format!("{n} {}>{a} on both chromosomes: {want}", r["ref"]),
                 run30(&recs).ph(s),
-                neg(s),
+                want.clone(),
             );
         }
     }

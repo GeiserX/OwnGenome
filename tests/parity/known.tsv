@@ -793,3 +793,11 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# Intentional bloodtype expectations: a null row with several ALTs names only the called one.
+bloodtype	bombay-null-null	t.tsv	Shared null rows name only the called change: of a row listing several ALTs (KEL c.223+1, SLC14A1 c.342-1), the note names the ALT the VCF calls.
+bloodtype	vcf-quirks	t.tsv	Shared null rows name only the called change: of a row listing several ALTs (KEL c.223+1, SLC14A1 c.342-1), the note names the ALT the VCF calls.
+bloodtype	gvcf-hna-disagree	t.tsv	Shared null rows name only the called change: of a row listing several ALTs (KEL c.223+1, SLC14A1 c.342-1), the note names the ALT the VCF calls.
+bloodtype	indexed-gvcf	t.tsv	Shared null rows name only the called change: of a row listing several ALTs (KEL c.223+1, SLC14A1 c.342-1), the note names the ALT the VCF calls.
+bloodtype	indexed-vcf-quirks	t.tsv	Shared null rows name only the called change: of a row listing several ALTs (KEL c.223+1, SLC14A1 c.342-1), the note names the ALT the VCF calls.
+bloodtype	indexed-bombay	t.tsv	Shared null rows name only the called change: of a row listing several ALTs (KEL c.223+1, SLC14A1 c.342-1), the note names the ALT the VCF calls.
