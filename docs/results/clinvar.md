@@ -49,7 +49,8 @@ Not all ClinVar classifications are equally reliable. Each entry has a **review 
 - A homozygous pathogenic variant, or a heterozygous variant in a dominant gene, needs attention
 
 **When to worry:**
-- Pathogenic variant in a **dominant** gene (one copy is enough to cause disease)
+- Pathogenic variant in a **dominant** gene (one copy can cause disease or raise risk; how likely depends on the allele's penetrance)
+  - A classification that ends in `,_low_penetrance` (`Pathogenic,_low_penetrance` or `Likely_pathogenic,_low_penetrance` in `CLNSIG` and the report's Significance column) is an allele that raises the risk of the condition but causes it in only a small share of the people who carry it
 - **Two** pathogenic variants in the same recessive gene (one from each parent)
 - Any variant in cancer predisposition genes (BRCA1, BRCA2, MLH1, MSH2, etc.)
 
