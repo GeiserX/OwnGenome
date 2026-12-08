@@ -793,3 +793,62 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+report-render	c-full	c-full.txt	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	c-float-nan	c-float-nan.txt	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	c-float-inf	c-float-inf.txt	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	c-float--inf	c-float--inf.txt	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	all	all.txt	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	all-history	all-history.txt	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	a-full	a-full.html	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	a-full	a-full.txt	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	a-stale	a-stale.html	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	a-stale	a-stale.txt	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	a-failed	a-failed.html	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	a-failed	a-failed.txt	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	a-unreadable	a-unreadable.html	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	a-unreadable	a-unreadable.txt	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	a-missing	a-missing.html	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	a-missing	a-missing.txt	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	a-partial	a-partial.html	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	a-partial	a-partial.txt	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	a-escape	a-escape.html	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	a-escape	a-escape.txt	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	a-painting	a-painting.html	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	a-painting	a-painting.txt	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	a-no-painting	a-no-painting.html	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	a-no-painting	a-no-painting.txt	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	a-prs-raw	a-prs-raw.html	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	a-prs-raw	a-prs-raw.txt	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	a-prs-sex	a-prs-sex.html	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	a-prs-sex	a-prs-sex.txt	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	a-y-calls	a-y-calls.html	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	a-y-calls	a-y-calls.txt	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	a-since	a-since.html	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	a-since	a-since.txt	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	a-numbers	a-numbers.txt	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	s-sexloss-detected	s-sexloss-detected.html	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	s-sexloss-detected	s-sexloss-detected.txt	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	s-sexloss-chrx	s-sexloss-chrx.html	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	s-sexloss-chrx	s-sexloss-chrx.txt	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	s-sexloss-odd	s-sexloss-odd.html	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	s-sexloss-odd	s-sexloss-odd.txt	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.html	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.txt	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.html	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.txt	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	s-sexloss-failed	s-sexloss-failed.html	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	s-sexloss-failed	s-sexloss-failed.txt	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	s-consumer-reasons	s-consumer-reasons.html	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	s-consumer-reasons	s-consumer-reasons.txt	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	s-consumer-stale	s-consumer-stale.html	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	s-consumer-stale	s-consumer-stale.txt	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	s-sv-stale	s-sv-stale.html	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	s-sv-stale	s-sv-stale.txt	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	s-sv-mixed	s-sv-mixed.html	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+report-render	s-sv-mixed	s-sv-mixed.txt	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries the artifact-prone flag.
+summary-collect	c-full	full.json	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries artifact_prone: true.
+summary-collect	c-float-nan	float-nan.json	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries artifact_prone: true.
+summary-collect	c-float-inf	float-inf.json	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries artifact_prone: true.
+summary-collect	c-float--inf	float--inf.json	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries artifact_prone: true.
+summary-collect	all	all.json	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries artifact_prone: true.
+summary-collect	all-history	all-history.json	A chrM call at a GATK mitochondrial artifact-prone site (m.302) carries artifact_prone: true.
