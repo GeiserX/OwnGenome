@@ -345,7 +345,9 @@ fn tree_place_and_tree_positions() {
     // B and C read derived: that is a blocked placement, not an absent one.
     assert_eq!(r.get("Placement"), "no_supported_path");
     assert!(
-        r.stdout.contains("no supported placement: ") && r.stdout.contains(" SNPs read derived, but ancestral calls above them block every path")
+        r.stdout.contains("no supported placement: ")
+            && r.stdout
+                .contains(" SNPs read derived, but ancestral calls above them block every path")
             && !r.stdout.contains("no branch has a derived call"),
         "4. the step line names the blocked derived calls: {}",
         r.stdout

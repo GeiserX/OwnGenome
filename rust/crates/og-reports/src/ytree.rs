@@ -888,9 +888,9 @@ fn place(dir: &str, pileup_path: &str, sample: &str, prefix: &str, min_depth: i1
     crate::write_atomic(&format!("{prefix}_y_tree.txt"), row.as_bytes()).map_err(fail)?;
     let mut line = if term.is_none() {
         match placement {
-            "no_snps_called" => format!(
-                "Current tree ({tree_label}): no SNP called at depth >= {min_depth}"
-            ),
+            "no_snps_called" => {
+                format!("Current tree ({tree_label}): no SNP called at depth >= {min_depth}")
+            }
             "no_derived_call" => format!(
                 "Current tree ({tree_label}): no branch has a derived call ({called} SNPs called at depth >= {min_depth})"
             ),
