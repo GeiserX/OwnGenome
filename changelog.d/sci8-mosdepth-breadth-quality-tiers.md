@@ -1,0 +1,1 @@
+- The step 16b doc no longer labels runs by fixed coverage-breadth tiers ("more than 80% at 30x: high-quality WGS"), which a well-delivered 30x genome cannot meet: about half its bases sit below the mean. It now says what the breadth share counts and gives a labelled Poisson illustration for a 30x mean instead.
