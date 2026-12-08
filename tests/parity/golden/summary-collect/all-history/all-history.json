@@ -39,7 +39,8 @@
    "note": null,
    "data": {
     "mean_depth": 31.25
-   }
+   },
+   "partial": "partial: covers 1 of 22 autosomes"
   },
   "callability": {
    "title": "Gene callability (mosdepth)",
@@ -15215,7 +15216,8 @@
     "ancient_groups": ".",
     "present_day_people": ".",
     "plot_svg": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPjwvc3ZnPgo="
-   }
+   },
+   "partial": "partial: covers 1 of 22 autosomes"
   },
   "viral": {
    "title": "Viral DNA in the unmapped reads",
@@ -15467,7 +15469,8 @@
      }
     ],
     "not_reported": 1
-   }
+   },
+   "partial": "partial: covers 1 of 22 autosomes"
   },
   "cpsr": {
    "title": "Cancer predisposition (CPSR)",
