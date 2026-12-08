@@ -415,7 +415,7 @@ pub mod comphet {
             ("comphet.vcf", comphet_vcf(&vs)),
         ] {
             let path = dir.join(name);
-            let (pending, mut file) = crate::evidence::PendingOutput::new(&path)?;
+            let (pending, mut file) = crate::output::PendingOutput::new(&path)?;
             std::io::Write::write_all(&mut file, text.as_bytes())
                 .map_err(|e| format!("{}: {e}", path.display()))?;
             std::io::Write::flush(&mut file).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -645,7 +645,7 @@ fn trim_pharmcat(src: &Path, dst: &Path, max: i64) -> Result<(), String> {
         ..Dump::default()
     };
     let text = json::dumps(&out, &opts).map_err(|e| e.to_string())?;
-    crate::evidence::publish(dst, text.as_bytes())
+    crate::output::publish(dst, text.as_bytes())
 }
 
 const PHARMGKB_NOTICE: &str =

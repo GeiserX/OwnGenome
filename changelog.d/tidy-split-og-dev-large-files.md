@@ -1,0 +1,1 @@
+- Internal: the three largest files of the og-dev crate (site-check, evidence and install-manifest) are now folders with one file per part, and the shared file helpers that fixture and renovate borrowed from the evidence module have their own module. No command, output or exit code changed.
