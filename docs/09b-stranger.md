@@ -91,7 +91,7 @@ About a second, measured in three 30-40x WGS runs ([runtime](hardware-requiremen
   | `not_resolved` | fewer than 3 reads carry a run | the motif is not resolved |
   | `not_checked` | no BAM | confirm the flag with repeat-primed PCR |
 
-  A mapped read counts only when it, or its mate in the fetched window, is mapped with MAPQ 20 or more, and only such a read brings in a mate mapped elsewhere. An unmapped read does not count when its mate is in the window below MAPQ 20. A read the aligner could not place confidently does not tie its repeat to RFC1.
+  A mapped read counts only when it, or its mate in the fetched window, is mapped with MAPQ 20 or more, and only such a read brings in a mate mapped elsewhere. An unmapped read counts only when its mate is in the fetched window with MAPQ 20 or more: an unmapped read's position is only a sorting coordinate, so without such a mate (none, one the filters drop, or one below MAPQ 20) nothing places it at RFC1. A read the aligner could not place confidently does not tie its repeat to RFC1.
 
   A rerun of the script keeps an existing table unless it is `not_checked`, so a BAM added later gets counted.
 

@@ -1,0 +1,2 @@
+locus	chrom	start	end	repeat_reads	dominant_motif	dominant_class	dominant_share	motif_shares	verdict	note
+RFC1	chr4	39348425	39348479	14	AAGGG	pathogenic	0.79	AAGGG=0.79,AAAAG=0.21	pathogenic_motif	AAGGG in 11 of 14 repeat reads (79%): confirm with repeat-primed PCR (CANVAS needs a pathogenic expansion on both copies)

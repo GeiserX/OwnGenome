@@ -1,0 +1,2 @@
+locus	chrom	start	end	repeat_reads	dominant_motif	dominant_class	dominant_share	motif_shares	verdict	note
+RFC1	chr4	39348425	39348479	5	AAAAG	benign	0.60	AAAAG=0.60,AAGGG=0.40	uncertain_motif	AAGGG in 2 of 5 repeat reads (40%): a pathogenic expansion remains possible; CANVAS needs a pathogenic expansion on both copies; these reads do not resolve either copy; confirm with repeat-primed PCR if symptoms fit

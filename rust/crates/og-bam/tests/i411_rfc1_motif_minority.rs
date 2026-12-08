@@ -266,3 +266,102 @@ fn rfc1_rescues_distant_mates_only_from_confidently_placed_reads() {
     // The control: the same pairs with uniquely placed local reads.
     assert_eq!(rescued_mates_verdict(60), "benign_motif");
 }
+
+/// RFC1's verdict from three unmapped AAAAG reads placed at the locus, and
+/// the mapped reads `mates` writes beside them (flag and MAPQ of each mate
+/// record, which holds no repeat).
+fn placed_unmapped_verdict(unmapped_flags: u16, mates: Option<(u16, u8)>) -> String {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let dir = Scratch(std::env::temp_dir().join(format!(
+        "og-i411-unmapped-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    )));
+    fs::create_dir_all(&dir.0).unwrap();
+    let bam_path = dir.0.join("reads.bam");
+    let vcf = dir.0.join("calls.vcf");
+    let out = dir.0.join("motif.tsv");
+    fs::write(&vcf, "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr4\t101\t.\tA\t<STR>\t.\tPASS\tEND=155;REPID=RFC1;STR_STATUS=full_mutation\n").unwrap();
+    let mut header = bam::Header::new();
+    header.push_record(HeaderRecord::new(b"HD").push_tag(b"SO", "coordinate"));
+    header.push_record(
+        HeaderRecord::new(b"SQ")
+            .push_tag(b"SN", "chr4")
+            .push_tag(b"LN", 1000),
+    );
+    {
+        let mut writer = bam::Writer::from_path(&bam_path, &header, bam::Format::Bam).unwrap();
+        let flank = b"ACGTTGCAAC".repeat(15);
+        let repeat = b"AAAAG".repeat(30);
+        for i in 0..3 {
+            // The mapped mate first: the same position, mapped before unmapped.
+            if let Some((flags, mapq)) = mates {
+                let mut m = bam::Record::new();
+                m.set(
+                    format!("pair-{i}").as_bytes(),
+                    Some(&CigarString(vec![Cigar::Match(150)])),
+                    &flank,
+                    &[30; 150],
+                );
+                m.set_tid(0);
+                m.set_pos(75);
+                m.set_mtid(0);
+                m.set_mpos(75);
+                m.set_flags(flags);
+                m.set_mapq(mapq);
+                writer.write(&m).unwrap();
+            }
+            let mut rec = bam::Record::new();
+            rec.set(format!("pair-{i}").as_bytes(), None, &repeat, &[30; 150]);
+            rec.set_tid(0);
+            rec.set_pos(75);
+            rec.set_mtid(if unmapped_flags & 0x1 != 0 { 0 } else { -1 });
+            rec.set_mpos(if unmapped_flags & 0x1 != 0 { 75 } else { -1 });
+            rec.set_flags(unmapped_flags);
+            rec.set_mapq(0);
+            writer.write(&rec).unwrap();
+        }
+    }
+    bam::index::build(&bam_path, None, bam::index::Type::Bai, 1).unwrap();
+    let args: Vec<String> = vec![
+        "--bam".into(),
+        bam_path.display().to_string(),
+        "--vcf".into(),
+        vcf.display().to_string(),
+        "--out".into(),
+        out.display().to_string(),
+    ];
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    assert_eq!(
+        og_bam::motif::cli(&args, &mut stdout, &mut stderr),
+        0,
+        "{}",
+        String::from_utf8_lossy(&stderr)
+    );
+    let table = fs::read_to_string(out).unwrap();
+    row(&table)[9].to_owned()
+}
+
+#[test]
+fn an_unmapped_read_counts_only_beside_a_confidently_placed_local_mate() {
+    // Three unmapped AAAAG reads at the locus's coordinate (SAMv1 1.4: a
+    // sorting position, not a mapping) do not dismiss the RFC1 flag when
+    // nothing places them there: unpaired, paired with no mate record,
+    // or with a mate that is a duplicate (filtered) or has MAPQ 0.
+    assert_eq!(placed_unmapped_verdict(0x4, None), "not_resolved");
+    assert_eq!(placed_unmapped_verdict(0x45, None), "not_resolved");
+    assert_eq!(
+        placed_unmapped_verdict(0x45, Some((0x89 | 0x400, 60))),
+        "not_resolved"
+    );
+    assert_eq!(
+        placed_unmapped_verdict(0x45, Some((0x89, 0))),
+        "not_resolved"
+    );
+    // The control: each mate mapped at the locus with MAPQ 60 places its
+    // unmapped read, and the three AAAAG runs count.
+    assert_eq!(
+        placed_unmapped_verdict(0x45, Some((0x89, 60))),
+        "benign_motif"
+    );
+}

@@ -295,9 +295,10 @@ struct Window {
 /// bases over the repeat for a mapped read, the whole sequence for an
 /// unmapped read and for a mate mapped outside the fetched window
 /// (`mates`, `None` turns the rescue off). A mapped read counts only when
-/// it or its mate in the window is anchored, an unmapped one not when its
-/// mate is in the window unanchored; only an anchored read rescues a mate
-/// mapped elsewhere.
+/// it or its mate in the window is anchored, an unmapped one only when its
+/// mate is in the window and anchored (an unmapped record's position is
+/// only a sorting coordinate, SAMv1 1.4); only an anchored read rescues a
+/// mate mapped elsewhere.
 fn count_motifs(
     reads: impl Iterator<Item = Result<Record, String>>,
     w: &Window,
@@ -336,9 +337,10 @@ fn count_motifs(
             None
         };
         if r.is_unmapped() {
-            // Placed at its mate's position: not when that mate is in the
-            // window without an anchor.
-            if mate_anchored != Some(false) {
+            // Placed at its mate's position, which ties it to the locus only
+            // when that mate is in the window and anchored: not without a
+            // mate, nor with one that is absent, filtered or unanchored.
+            if mate_anchored == Some(true) {
                 count(&r.seq().as_bytes());
             }
             continue;

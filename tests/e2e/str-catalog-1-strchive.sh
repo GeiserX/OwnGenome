@@ -133,7 +133,7 @@ check_eq "SAMD12 at 40 TGAAA units: flagged (normal to the reference's 1, pathog
 R_TAB="${GENOME_DIR}/${P}/expansion_hunter/${P}_rfc1_motif.tsv"
 O_TAB="${GENOME_DIR}/${P}/expansion_hunter/${P}_str_motifs.tsv"
 check_eq "RFC1 through the catalog: pathogenic_motif" "$(col "$R_TAB" RFC1 verdict)" pathogenic_motif
-check_eq "RFC1 through the catalog: the shares of the built-in count" "$(col "$R_TAB" RFC1 motif_shares)" "AAGGG=0.81,AAAAG=0.19"
+check_eq "RFC1 through the catalog: the shares of the built-in count" "$(col "$R_TAB" RFC1 motif_shares)" "AAGGG=0.79,AAAAG=0.21"
 check_eq "RFC1 through the catalog: the locus is both its repeats" "$(col "$R_TAB" RFC1 start)-$(col "$R_TAB" RFC1 end)" "39348425-39348483"
 check_eq "SAMD12: TTTCA reads are pathogenic_motif" "$(col "$O_TAB" SAMD12 verdict)" pathogenic_motif
 check_eq "SAMD12: five repeat reads, the six reference reads not counted" "$(col "$O_TAB" SAMD12 repeat_reads)" 5

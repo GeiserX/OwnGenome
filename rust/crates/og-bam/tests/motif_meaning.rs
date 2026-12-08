@@ -8,10 +8,12 @@
 //! here even when og agrees with it:
 //!
 //! - benign: AAAAG reads across the repeat and soft-clipped, benign_motif;
-//! - pathogenic: AAGGG reads soft-clipped, unmapped and placed at their
-//!   mate, rescued from another contig and on the reverse strand, plus three
-//!   expanded AAAAG reads; the eight reads across an unexpanded (AAAAG)11
-//!   allele are not counted: pathogenic_motif with both shares;
+//! - pathogenic: AAGGG reads soft-clipped, rescued from another contig and
+//!   on the reverse strand, plus three expanded AAAAG reads; the eight reads
+//!   across an unexpanded (AAAAG)11 allele are not counted, and neither are
+//!   the two unmapped AAGGG reads placed at the locus, whose mate record is
+//!   not in the BAM (nothing anchors them there): pathogenic_motif with both
+//!   shares;
 //! - mixed (AAAAG and AAAGG): benign_motif with both shares; acagg:
 //!   pathogenic_motif; unknown (AAGAG): uncertain_motif; few (two reads):
 //!   not_resolved;
@@ -66,7 +68,7 @@ fn get<'a>(t: &'a HashMap<String, String>, k: &str) -> &'a str {
 fn each_read_set_gets_its_verdict() {
     for (kind, verdict, reads) in [
         ("benign", "benign_motif", "10"),
-        ("pathogenic", "pathogenic_motif", "16"),
+        ("pathogenic", "pathogenic_motif", "14"),
         ("mixed", "benign_motif", "10"),
         ("acagg", "pathogenic_motif", "5"),
         ("unknown", "uncertain_motif", "5"),
@@ -96,9 +98,9 @@ fn the_pathogenic_reads_and_their_shares() {
             "39348425",
             "39348479",
             "AAGGG",
-            "AAGGG=0.81,AAAAG=0.19"
+            "AAGGG=0.79,AAAAG=0.21"
         ],
-        "pathogenic: the locus from the VCF, AAGGG dominant, both shares; the 8 reference-allele reads not counted"
+        "pathogenic: the locus from the VCF, AAGGG dominant, both shares; the 8 reference-allele reads and the 2 mateless unmapped reads not counted"
     );
     assert!(
         get(&t, "note").contains("repeat-primed PCR"),
@@ -131,12 +133,12 @@ fn the_pathogenic_reads_and_their_shares() {
 fn the_rescue_controls_and_the_unchecked_cases() {
     assert_eq!(
         get(&table("motif-pathogenic-no-softclip"), "repeat_reads"),
-        "10",
+        "8",
         "control: --no-softclip loses the 6 clipped reads"
     );
     assert_eq!(
         get(&table("motif-pathogenic-no-mates"), "repeat_reads"),
-        "13",
+        "11",
         "control: --no-mates loses the 3 rescued mates"
     );
     let skip = table("motif-skip");
