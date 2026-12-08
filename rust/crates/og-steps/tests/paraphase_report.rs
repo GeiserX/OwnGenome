@@ -491,75 +491,194 @@ fn table_reads_each_region() {
     );
 }
 
+/// One mixed 3.7 kb and 4.2 kb case as Paraphase 4.1.0's `hba.rs` writes
+/// it: its haplotypes, `total_cn` (the haplotypes, less the 4.2 kb
+/// deletion, which is not an alpha-globin copy), `sv_called` (each
+/// rearranged haplotype's type and the config's coordinate), the trans
+/// genotype, the cis genotype and the two rearranged haplotypes.
+struct MixedHba {
+    haps: &'static [&'static str],
+    total_cn: &'static str,
+    trans: &'static str,
+    cis: &'static str,
+    svs: [&'static str; 2],
+    named: [&'static str; 2],
+}
+
+const MIXED_HBA: [MixedHba; 3] = [
+    // 3.7 kb deletion and 4.2 kb duplication: aaa/-a or aa/aa, 4 copies.
+    MixedHba {
+        haps: &[
+            "hba_hba1hap1",
+            "hba_3p7delhap1",
+            "hba_hba2hap1",
+            "hba_4p2duphap1",
+        ],
+        total_cn: "4",
+        trans: "aaa/-a",
+        cis: "aa/aa",
+        svs: ["hba_3p7delhap1", "hba_4p2duphap1"],
+        named: [
+            "3.7 kb deletion (-a3.7)",
+            "4.2 kb duplication (aaa anti-4.2)",
+        ],
+    },
+    // 4.2 kb deletion and 3.7 kb duplication: -a/aaa or aa/aa, 4 copies.
+    MixedHba {
+        haps: &[
+            "hba_hba1hap1",
+            "hba_hba1hap2",
+            "hba_hba2hap1",
+            "hba_4p2delhap1",
+            "hba_3p7duphap1",
+        ],
+        total_cn: "4",
+        trans: "-a/aaa",
+        cis: "aa/aa",
+        svs: ["hba_4p2delhap1", "hba_3p7duphap1"],
+        named: [
+            "4.2 kb deletion (-a4.2)",
+            "3.7 kb duplication (aaa anti-3.7)",
+        ],
+    },
+    // Both duplications: aaa/aaa or aaaa/aa, 6 copies either way.
+    MixedHba {
+        haps: &[
+            "hba_hba1hap1",
+            "hba_hba1hap2",
+            "hba_hba2hap1",
+            "hba_hba2hap2",
+            "hba_4p2duphap1",
+            "hba_3p7duphap1",
+        ],
+        total_cn: "6",
+        trans: "aaa/aaa",
+        cis: "aaaa/aa",
+        svs: ["hba_4p2duphap1", "hba_3p7duphap1"],
+        named: [
+            "4.2 kb duplication (aaa anti-4.2)",
+            "3.7 kb duplication (aaa anti-3.7)",
+        ],
+    },
+];
+
+impl MixedHba {
+    /// The Paraphase JSON with this case's `genotype` and `alleles_final`.
+    fn json(&self, genotype: &str, alleles: &str) -> Value {
+        let mut data = json(PARAPHASE_JSON);
+        let haps: Vec<String> = self
+            .haps
+            .iter()
+            .enumerate()
+            .map(|(i, h)| format!(r#""{}": "{h}""#, i + 1))
+            .collect();
+        set(
+            &mut data,
+            &["hba", "final_haplotypes"],
+            json(&format!("{{{}}}", haps.join(", "))),
+        );
+        set(&mut data, &["hba", "total_cn"], json(self.total_cn));
+        let sv: Vec<String> = self
+            .svs
+            .iter()
+            .map(|h| {
+                let kind = h.trim_start_matches("hba_").split("hap").next().unwrap();
+                let at = if kind.starts_with("3p7") {
+                    "chr16:172240-176044"
+                } else {
+                    "chr16:169742-174000"
+                };
+                format!(r#""{h}": "{kind},{at}""#)
+            })
+            .collect();
+        let rsi = format!(
+            r#"{{"genotype": "{genotype}", "sv_called": {{{}}}, "alleles_final": {alleles}}}"#,
+            sv.join(", ")
+        );
+        set(&mut data, &["hba", "region_specific_info"], json(&rsi));
+        data
+    }
+
+    /// The other haplotypes, as one allele.
+    fn rest(&self) -> Vec<&'static str> {
+        self.haps
+            .iter()
+            .copied()
+            .filter(|h| !self.svs.contains(h))
+            .collect()
+    }
+}
+
+fn hba_row(tb: &[Vec<String>], gene: &str) -> Vec<String> {
+    tb.iter()
+        .find(|x| x[0] == "hba" && x[1] == gene)
+        .cloned()
+        .unwrap_or_else(|| panic!("{tb:?}"))
+}
+
+fn quoted(haps: &[&str]) -> String {
+    let q: Vec<String> = haps.iter().map(|h| format!("\"{h}\"")).collect();
+    format!("[{}]", q.join(", "))
+}
+
 #[test]
 fn a_mixed_hba_rearrangement_without_phase_is_no_genotype() {
     let genes = repo("assets/paraphase_genes.tsv");
-    let row = |tb: &[Vec<String>], gene: &str| {
-        tb.iter()
-            .find(|x| x[0] == "hba" && x[1] == gene)
-            .cloned()
-            .unwrap_or_else(|| panic!("{tb:?}"))
-    };
-    // Paraphase 4.1.0's genotype for each mixed 3.7 kb and 4.2 kb
-    // rearrangement when it finds no cis link, with its cis genotype.
-    for (haps, g, cis) in [
-        (
-            r#"{"1": "hba_hba1hap1", "2": "hba_3p7delhap1", "3": "hba_hba2hap1", "4": "hba_4p2duphap1"}"#,
-            "aaa/-a",
-            "aa/aa",
-        ),
-        (
-            r#"{"1": "hba_hba1hap1", "2": "hba_hba1hap2", "3": "hba_hba2hap1", "4": "hba_4p2delhap1", "5": "hba_3p7duphap1"}"#,
-            "-a/aaa",
-            "aa/aa",
-        ),
-        (
-            r#"{"1": "hba_hba1hap1", "2": "hba_hba1hap2", "3": "hba_hba2hap1", "4": "hba_hba2hap2", "5": "hba_4p2duphap1", "6": "hba_3p7duphap1"}"#,
-            "aaa/aaa",
-            "aaaa/aa",
-        ),
-    ] {
-        let mut data = json(PARAPHASE_JSON);
-        set(&mut data, &["hba", "final_haplotypes"], json(haps));
-        set(&mut data, &["hba", "total_cn"], json("4"));
-        let rsi = format!(r#"{{"genotype": "{g}", "sv_called": {{}}, "alleles_final": []}}"#);
-        set(&mut data, &["hba", "region_specific_info"], json(&rsi));
-        let tb = cn_table(&data, &genes);
+    for c in MIXED_HBA {
+        // No phased allele: Paraphase writes the trans genotype anyway.
+        let tb = cn_table(&c.json(c.trans, "[]"), &genes);
         for gene in ["HBA1", "HBA2"] {
-            let r = row(&tb, gene);
-            assert_eq!(r[3], "no call", "{g}: {r:?}");
+            let r = hba_row(&tb, gene);
+            assert_eq!(r[3], "no call", "{}: {r:?}", c.trans);
             assert!(
                 r[4].contains("phase of the 3.7 kb and 4.2 kb rearrangements was not resolved")
-                    && r[4].contains(&format!("on one chromosome it would be {cis}"))
-                    && r[4].contains("Paraphase reports 4 total alpha-globin copies")
-                    && !r[4].contains(&format!("genotype {g}")),
-                "{g}: {r:?}"
+                    && r[4].contains(&format!("Paraphase's {} assumes", c.trans))
+                    && r[4].contains(&format!("on one chromosome it would be {}", c.cis))
+                    && r[4].contains(&format!(
+                        "Paraphase reports {} total alpha-globin copies",
+                        c.total_cn
+                    ))
+                    && c.named.iter().all(|n| r[4].contains(n))
+                    && !r[4].contains(&format!("genotype {}", c.trans)),
+                "{}: {r:?}",
+                c.trans
             );
         }
+        // Phased in trans, each rearrangement with normal copies: the
+        // trans genotype stands.
+        let rest = c.rest();
+        let (left, right) = rest.split_at(rest.len() / 2);
+        let trans = format!(
+            "[{}, {}]",
+            quoted(&[&[c.svs[0]][..], left].concat()),
+            quoted(&[&[c.svs[1]][..], right].concat())
+        );
+        let tb = cn_table(&c.json(c.trans, &trans), &genes);
+        let r = hba_row(&tb, "HBA1");
+        assert_eq!(r[3], "called", "{}: {r:?}", c.trans);
+        let alpha = c.trans.matches('a').count();
+        assert!(
+            r[4].starts_with(&format!(
+                "genotype {} ({alpha} alpha-globin genes)",
+                c.trans
+            )) && c.named.iter().all(|n| r[4].contains(n)),
+            "{}: {r:?}",
+            c.trans
+        );
+        // Phased in cis, both on one allele: Paraphase writes the cis
+        // genotype, and it stands.
+        let cis = format!("[{}, {}]", quoted(&c.svs), quoted(&rest));
+        let tb = cn_table(&c.json(c.cis, &cis), &genes);
+        let r = hba_row(&tb, "HBA1");
+        assert_eq!(r[3], "called", "{}: {r:?}", c.cis);
+        let alpha = c.cis.matches('a').count();
+        assert!(
+            r[4].starts_with(&format!("genotype {} ({alpha} alpha-globin genes)", c.cis))
+                && c.named.iter().all(|n| r[4].contains(n)),
+            "{}: {r:?}",
+            c.cis
+        );
     }
-    // Phased onto different alleles: the trans genotype stands.
-    let mut data = json(PARAPHASE_JSON);
-    set(
-        &mut data,
-        &["hba", "final_haplotypes"],
-        json(
-            r#"{"1": "hba_hba1hap1", "2": "hba_3p7delhap1", "3": "hba_hba2hap1", "4": "hba_4p2duphap1"}"#,
-        ),
-    );
-    set(
-        &mut data,
-        &["hba", "region_specific_info"],
-        json(
-            r#"{"genotype": "aaa/-a", "sv_called": {}, "alleles_final": [["hba_hba1hap1", "hba_4p2duphap1"], ["hba_3p7delhap1", "hba_hba2hap1"]]}"#,
-        ),
-    );
-    let tb = cn_table(&data, &genes);
-    let r = row(&tb, "HBA1");
-    assert_eq!(r[3], "called", "{r:?}");
-    assert!(
-        r[4].starts_with("genotype aaa/-a (4 alpha-globin genes)"),
-        "{r:?}"
-    );
 }
 
 #[test]
