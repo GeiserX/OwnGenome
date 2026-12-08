@@ -76,7 +76,7 @@ pub const SEX_APPLIES: &str = "applies";
 pub const SEX_NOT_APPLICABLE: &str = "not applicable to the declared sex";
 pub const SEX_NOT_DECLARED: &str = "no sex declared";
 
-const USAGE: &str = "usage: og prs table --sample S --results DIR --sampleset NAME --scores DIR --input-kind {gvcf,vcf}
+const USAGE: &str = "usage: og prs table --sample S --results DIR --sampleset NAME --scores DIR --input-kind {gvcf,vcf,vcf (DS dosages)}
                     [--panel NAME] [--zero-matches] [--below-threshold LOG] [--sex {,male,female}]
                     [--target VCF] --out F [--ancestry-out F]
 ";
@@ -86,7 +86,11 @@ const OPTS: &[Opt] = &[
     Opt("--results", Kind::Value, true),
     Opt("--sampleset", Kind::Value, true),
     Opt("--scores", Kind::Value, true),
-    Opt("--input-kind", Kind::Choice(&["gvcf", "vcf"]), true),
+    Opt(
+        "--input-kind",
+        Kind::Choice(&["gvcf", "vcf", "vcf (DS dosages)"]),
+        true,
+    ),
     Opt("--panel", Kind::Value, false),
     Opt("--zero-matches", Kind::Flag, false),
     Opt("--below-threshold", Kind::Value, false),
