@@ -139,6 +139,31 @@ fn chip_explains_why_the_whole_gene_has_no_read_support_limit() {
 }
 
 #[test]
+fn chip_shows_the_reads_at_each_hotspot_codon() {
+    let data = r#"{"median_depth": 30, "median_limit": 0.138,
+    "genes": [{"gene": "DNMT3A", "assessable_fraction": "0.950", "hotspot_depth": "R882:31"},
+              {"gene": "TET2", "assessable_fraction": "0.950", "hotspot_depth": "."},
+              {"gene": "SRSF2", "assessable_fraction": "0.000", "hotspot_depth": "P95:2"},
+              {"gene": "U2AF1", "assessable_fraction": "0.000", "hotspot_depth": "S34:30,Q157:-"}],
+    "not_covered": ["SRSF2", "U2AF1"]}"#;
+    for report in reports("chip", data) {
+        assert!(
+            report.contains(
+                "Reads at each counted hotspot codon (the fewest over its 3 bases; a gene counted only at its hotspots is assessed there): DNMT3A R882 31, SRSF2 P95 2 (under 3 reads: not assessable), U2AF1 S34 30, U2AF1 Q157 (not on the transcript: not assessable)."
+            ),
+            "{report}"
+        );
+        assert!(!report.contains("TET2 ."));
+    }
+    // A summary from before the column has no hotspot line.
+    let old = r#"{"median_depth": 30, "median_limit": 0.138,
+    "genes": [{"gene": "SRSF2", "assessable_fraction": "0.950"}]}"#;
+    for report in reports("chip", old) {
+        assert!(!report.contains("hotspot codon"), "{report}");
+    }
+}
+
+#[test]
 fn ebv_reads_below_threshold_preserve_the_hhv6_headline() {
     let data = r#"{"hhv6": "no integrated HHV-6", "human_depth": "30.00", "genomes": 24, "found": [
         {"virus": "EBV", "call": "below threshold", "reads": "4", "breadth": "0.0041",

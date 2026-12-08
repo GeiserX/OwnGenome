@@ -1350,13 +1350,13 @@ pub fn chip(c: &Ctx<'_>) -> Out {
         og_chip::binom::finite_mean(m).map_err(|e| py_error("ValueError", &e.to_string()))?;
     }
     let limit = og_chip::report::stated_limit(limits).map_or(Value::Null, Value::Float);
-    // The two share columns came after the first seven: a table without
-    // them still reads, and the genes then lack them.
+    // The two share columns and the hotspot depths came after the first
+    // seven: a table without them still reads, and the genes then lack them.
     let gene_keys: Vec<&str> = dneed
         .iter()
         .copied()
         .chain(
-            ["callable_fraction", "assessable_fraction"]
+            ["callable_fraction", "assessable_fraction", "hotspot_depth"]
                 .into_iter()
                 .filter(|k| depth.has(k)),
         )

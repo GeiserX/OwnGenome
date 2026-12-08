@@ -28,7 +28,11 @@
 //!
 //! Per gene, the limit comes from each coding base's own depth, not from
 //! the mean ([`crate::binom::limit_over`]), so an exon the run did not read
-//! raises the limit or leaves none:
+//! raises the limit or leaves none. A hotspot-only gene (no truncating
+//! change counted, and only named codons or changes counted: JAK2 V617F,
+//! SRSF2 P95...) can only show a counted change at those codons, so its
+//! limit, status and shares come from each hotspot codon's three bases
+//! instead, and the worst hotspot decides ([`hotspot_only`]):
 //! - `covered`: a limit exists;
 //! - `partly_covered`: some bases have [`MIN_ALT_READS`] reads, too few
 //!   for any VAF to reach the power over the gene;
@@ -41,7 +45,8 @@
 //! table takes, and the shares are counted at that same figure.
 //! Each gene also gets the share of its coding bases with
 //! [`CALLABLE_DEPTH`] reads or more, and the share where a clone at the
-//! stated limit shows its reads.
+//! stated limit shows its reads. Each gene with a named hotspot codon gets
+//! the fewest reads over each hotspot codon's bases (`hotspot_depth`).
 //!
 //! The calls table differs from the Python's on purpose since issue #411:
 //! the 2% floor, the notes of `chip` and `likely_germline` rows, and the
@@ -116,9 +121,9 @@ pub const OUT_COLUMNS: [&str; 15] = [
     "class",
     "note",
 ];
-/// The depth table's columns. The last two came after the first release
+/// The depth table's columns. The last three came after the first release
 /// of the table, so a reader of the first seven still reads it.
-pub const DEPTH_COLUMNS: [&str; 9] = [
+pub const DEPTH_COLUMNS: [&str; 10] = [
     "gene",
     "transcript",
     "chrom",
@@ -128,6 +133,7 @@ pub const DEPTH_COLUMNS: [&str; 9] = [
     "status",
     "callable_fraction",
     "assessable_fraction",
+    "hotspot_depth",
 ];
 
 const TRUNCATING: [&str; 4] = [
@@ -158,9 +164,44 @@ pub struct GeneModel {
     pub strand: String,
     /// `(start, end, rank)`, in file order.
     pub exons: Vec<(i128, i128, i128)>,
+    /// The coding parts `(start, end)`, in file order.
+    pub cds: Vec<(i128, i128)>,
 }
 
 impl GeneModel {
+    /// The three bases of codon `n` (1-based), in transcript order: the
+    /// coding parts are read 5' to 3' on the transcript's strand, from a
+    /// first codon that starts at the first coding base (MANE Select
+    /// transcripts start with a whole codon). `None` when the coding
+    /// sequence has no codon `n`.
+    pub fn codon_bases(&self, n: i128) -> Option<[i128; 3]> {
+        if n < 1 {
+            return None;
+        }
+        let minus = self.strand == "-";
+        let mut parts: Vec<(i128, i128)> =
+            self.cds.iter().copied().filter(|(s, e)| s <= e).collect();
+        parts.sort_unstable();
+        if minus {
+            parts.reverse();
+        }
+        let mut out = [0i128; 3];
+        for (k, slot) in out.iter_mut().enumerate() {
+            let mut rest = 3 * (n - 1) + k as i128;
+            let mut at = None;
+            for &(s, e) in &parts {
+                let len = e - s + 1;
+                if rest < len {
+                    at = Some(if minus { e - rest } else { s + rest });
+                    break;
+                }
+                rest -= len;
+            }
+            *slot = at?;
+        }
+        Some(out)
+    }
+
     /// The rank of the exon holding `pos`, or of the nearest one (a splice
     /// site sits in the intron); 0 without exons.
     pub fn exon_of(&self, pos: i128) -> i128 {
@@ -208,9 +249,19 @@ pub fn read_gff(path: &str) -> Result<IndexMap<String, GeneModel>, Error> {
                     chrom: f[0].to_owned(),
                     strand: f[6].to_owned(),
                     exons: Vec::new(),
+                    cds: Vec::new(),
                 },
             );
             tx_gene.insert(format!("transcript:{tid}"), g);
+        } else if f[2] == "CDS"
+            && parent.starts_with("transcript:")
+            && let Some(g) = tx_gene.get(parent)
+            && !g.is_empty()
+        {
+            let part = (int(f[3], path)?, int(f[4], path)?);
+            if let Some(m) = out.get_mut(g) {
+                m.cds.push(part);
+            }
         } else if f[2] == "exon"
             && parent.starts_with("transcript:")
             && let Some(g) = tx_gene.get(parent)
@@ -616,20 +667,24 @@ fn bases(mut rows: Vec<(i128, i128)>) -> i128 {
 }
 
 /// One row of the depth table, in [`DEPTH_COLUMNS`] order.
-pub type DepthRow = [String; 9];
+pub type DepthRow = [String; 10];
 
-/// What one gene's coding bases hold, for its depth row.
+/// What one gene's assessed bases hold, for its depth row: its coding
+/// bases, or the bases of its hotspot codons for a [`hotspot_only`] gene.
 struct GeneDepth {
     /// Coding bases on the reference.
     n: u64,
     mean: f64,
-    /// `(depth, bases)`, the unread bases at depth 0.
+    /// Bases the limit, status and shares are over.
+    assessed: u64,
+    /// `(depth, bases)` of those bases, the unread bases at depth 0.
     depths: Vec<(u64, u64)>,
     limit: Option<f64>,
+    status: &'static str,
 }
 
 impl GeneDepth {
-    /// The share of the coding bases where `keep` holds for the depth.
+    /// The share of the assessed bases where `keep` holds for the depth.
     fn share(&self, keep: impl Fn(u64) -> bool) -> String {
         let k: u64 = self
             .depths
@@ -637,7 +692,23 @@ impl GeneDepth {
             .filter(|&&(d, _)| keep(d))
             .map(|&(_, b)| b)
             .sum();
-        fixed(k as f64 / self.n as f64, 3)
+        fixed(k as f64 / self.assessed as f64, 3)
+    }
+}
+
+/// The status of bases with these depths and this limit: `covered` with a
+/// limit, `partly_covered` when some base has [`MIN_ALT_READS`] reads,
+/// else `too_shallow`.
+fn status_of(depths: &[(u64, u64)], limit: Option<f64>) -> &'static str {
+    if limit.is_some() {
+        "covered"
+    } else if depths
+        .iter()
+        .any(|&(d, b)| b > 0 && d >= u64::from(MIN_ALT_READS))
+    {
+        "partly_covered"
+    } else {
+        "too_shallow"
     }
 }
 
@@ -647,10 +718,52 @@ fn reads(d: f64) -> u64 {
     d as u64
 }
 
+/// `(depth, bases)` of a list of depths, ascending.
+fn histogram(depths: impl IntoIterator<Item = u64>) -> Vec<(u64, u64)> {
+    let mut h: HashMap<u64, u64> = HashMap::new();
+    for d in depths {
+        *h.entry(d).or_default() += 1;
+    }
+    let mut out: Vec<(u64, u64)> = h.into_iter().collect();
+    out.sort_unstable();
+    out
+}
+
+/// A gene's named hotspots: the codon rules (`R882`) and exact changes
+/// (`V617F`) of its missense column, as written, with their codon.
+pub fn hotspots(row: &Row) -> Vec<(String, i128)> {
+    parse_missense(&row.missense)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|m| match m {
+            Missense::Codon(r, n) => Some((format!("{}{n}", r as char), n)),
+            Missense::Change(r, n, a) => Some((format!("{}{n}{}", r as char, a as char), n)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether a counted change of the gene can only sit at its named hotspot
+/// codons: no truncating change counts, and every missense rule is a codon
+/// or an exact change. Its depth row is then read at those codons only.
+pub fn hotspot_only(row: &Row) -> bool {
+    let rules = parse_missense(&row.missense).unwrap_or_default();
+    parse_truncating(&row.truncating) == Some(Truncating::None)
+        && !rules.is_empty()
+        && rules
+            .iter()
+            .all(|m| matches!(m, Missense::Codon(..) | Missense::Change(..)))
+}
+
 /// One row per table gene: its coding bases on the reference, the mean
 /// depth over them, the read-support limit from each base's depth, its
-/// status, and the shares of its bases at [`CALLABLE_DEPTH`] reads and at
-/// the stated limit of the run.
+/// status, the shares of its bases at [`CALLABLE_DEPTH`] reads and at the
+/// stated limit of the run, and the fewest reads at each named hotspot
+/// codon. A [`hotspot_only`] gene's limit, status and shares are those of
+/// its hotspot codons' bases: each hotspot gets its own limit, the gene's
+/// limit is the highest of them, none when one has none, and its status is
+/// the worst of theirs. A hotspot the coding sequence does not hold counts
+/// as three unread bases and reads `-`.
 pub fn depth_rows(
     table: &[Row],
     genes: &IndexMap<String, GeneModel>,
@@ -685,6 +798,27 @@ pub fn depth_rows(
         .into_iter()
         .map(|(c, rows)| (c.to_owned(), Segments::new(rows)))
         .collect();
+    // Per table gene, its hotspots and their bases on its transcript.
+    let spots: Vec<Vec<(String, Option<[i128; 3]>)>> = table
+        .iter()
+        .map(|r| {
+            let model = genes.get(r.gene.as_str());
+            hotspots(r)
+                .into_iter()
+                .map(|(label, n)| (label, model.and_then(|m| m.codon_bases(n))))
+                .collect()
+        })
+        .collect();
+    // Contig -> hotspot base -> its depth, once read.
+    let mut at_spot: HashMap<String, HashMap<i128, u64>> = HashMap::new();
+    for (r, list) in table.iter().zip(&spots) {
+        let Some(m) = genes.get(r.gene.as_str()) else {
+            continue;
+        };
+        for p in list.iter().filter_map(|(_, b)| *b).flatten() {
+            at_spot.entry(m.chrom.clone()).or_default().insert(p, 0);
+        }
+    }
     let names: Vec<&str> = regions.keys().map(String::as_str).collect();
     let mut total = vec![0.0f64; regions.len()];
     let mut hist: Vec<HashMap<u64, u64>> = vec![HashMap::new(); regions.len()];
@@ -705,13 +839,28 @@ pub fn depth_rows(
             for &g in genes.iter().filter(|&&g| !names[g].is_empty()) {
                 *hist[g].entry(reads(d)).or_default() += 1;
             }
+            if let Some(slot) = at_spot.get_mut(f[0]).and_then(|m| m.get_mut(&pos)) {
+                *slot = reads(d);
+            }
             *counted = true;
         }
         Ok(())
     })?;
+    // The depths of a hotspot's three bases; an unplaced one reads 0.
+    let spot_depths = |chrom: &str, b: Option<[i128; 3]>| -> [u64; 3] {
+        b.map_or([0; 3], |b| {
+            b.map(|p| {
+                at_spot
+                    .get(chrom)
+                    .and_then(|m| m.get(&p))
+                    .copied()
+                    .unwrap_or(0)
+            })
+        })
+    };
 
-    let mut per_gene: Vec<(&Row, Option<GeneDepth>)> = Vec::with_capacity(table.len());
-    for r in table {
+    let mut per_gene: Vec<(&Row, Option<GeneDepth>, String)> = Vec::with_capacity(table.len());
+    for (r, list) in table.iter().zip(&spots) {
         let gi = regions.get_index_of(r.gene.as_str());
         let n = gi.map_or(0, |i| {
             let rows = &regions[i];
@@ -722,39 +871,79 @@ pub fn depth_rows(
             per.into_values().map(bases).sum()
         });
         if n <= 0 {
-            per_gene.push((r, None));
+            per_gene.push((r, None, String::new()));
             continue;
         }
         let n = n as u64;
         let mean = gi.map_or(0.0, |i| total[i]) / n as f64;
         finite_mean(mean)?;
-        let mut depths: Vec<(u64, u64)> = gi
-            .map(|i| hist[i].iter().map(|(&d, &b)| (d, b)).collect())
-            .unwrap_or_default();
-        let read: u64 = depths.iter().map(|&(_, b)| b).sum();
-        if read < n {
-            depths.push((0, n - read));
-        }
-        depths.sort_unstable();
-        let limit = detection_limit_over(&depths);
-        per_gene.push((
-            r,
-            Some(GeneDepth {
+        let chrom = genes.get(r.gene.as_str()).map_or("", |m| m.chrom.as_str());
+        let cell = list
+            .iter()
+            .map(|(label, b)| match b {
+                Some(_) => {
+                    let d = spot_depths(chrom, *b);
+                    format!("{label}:{}", d.iter().min().copied().unwrap_or(0))
+                }
+                None => format!("{label}:-"),
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let gd = if hotspot_only(r) && !list.is_empty() {
+            // Each hotspot on its own; the worst one decides.
+            let mut all = Vec::new();
+            let (mut limit, mut status) = (Some(0.0f64), "covered");
+            for (_, b) in list {
+                let d = spot_depths(chrom, *b);
+                all.extend(d);
+                let h = histogram(d);
+                let l = detection_limit_over(&h);
+                limit = match (limit, l) {
+                    (Some(a), Some(b)) => Some(a.max(b)),
+                    _ => None,
+                };
+                let s = status_of(&h, l);
+                if s == "too_shallow" || (s == "partly_covered" && status == "covered") {
+                    status = s;
+                }
+            }
+            GeneDepth {
                 n,
                 mean,
+                assessed: all.len() as u64,
+                depths: histogram(all),
+                limit,
+                status,
+            }
+        } else {
+            let mut depths: Vec<(u64, u64)> = gi
+                .map(|i| hist[i].iter().map(|(&d, &b)| (d, b)).collect())
+                .unwrap_or_default();
+            let read: u64 = depths.iter().map(|&(_, b)| b).sum();
+            if read < n {
+                depths.push((0, n - read));
+            }
+            depths.sort_unstable();
+            let limit = detection_limit_over(&depths);
+            GeneDepth {
+                n,
+                mean,
+                assessed: n,
+                status: status_of(&depths, limit),
                 depths,
                 limit,
-            }),
-        ));
+            }
+        };
+        per_gene.push((r, Some(gd), cell));
     }
     let stated = stated_limit(
         per_gene
             .iter()
-            .filter_map(|(_, g)| g.as_ref()?.limit.map(written_limit)),
+            .filter_map(|(_, g, _)| g.as_ref()?.limit.map(written_limit)),
     );
 
     let mut out = Vec::with_capacity(per_gene.len());
-    for (r, gd) in per_gene {
+    for (r, gd, cell) in per_gene {
         let g = r.gene.as_str();
         let info = genes.get(g).cloned().unwrap_or_default();
         let Some(gd) = gd else {
@@ -768,19 +957,9 @@ pub fn depth_rows(
                 "not_on_reference".to_owned(),
                 String::new(),
                 String::new(),
+                String::new(),
             ]);
             continue;
-        };
-        let status = if gd.limit.is_some() {
-            "covered"
-        } else if gd
-            .depths
-            .iter()
-            .any(|&(d, b)| b > 0 && d >= u64::from(MIN_ALT_READS))
-        {
-            "partly_covered"
-        } else {
-            "too_shallow"
         };
         out.push([
             g.to_owned(),
@@ -790,9 +969,10 @@ pub fn depth_rows(
             fixed(gd.mean, 1),
             gd.limit
                 .map_or(String::new(), |l| fixed(written_limit(l), 3)),
-            status.to_owned(),
+            gd.status.to_owned(),
             gd.share(|d| d >= CALLABLE_DEPTH),
             stated.map_or(String::new(), |f| gd.share(|d| readable_at(d, f))),
+            cell,
         ]);
     }
     Ok(out)
@@ -978,6 +1158,29 @@ mod tests {
     }
 
     #[test]
+    fn codon_bases_on_either_strand() {
+        let plus = GeneModel {
+            strand: "+".into(),
+            cds: vec![(200, 204), (100, 105)],
+            ..GeneModel::default()
+        };
+        assert_eq!(plus.codon_bases(1), Some([100, 101, 102]));
+        // Codon 3 runs from the end of one coding part into the next.
+        assert_eq!(plus.codon_bases(3), Some([200, 201, 202]));
+        assert_eq!(plus.codon_bases(2), Some([103, 104, 105]));
+        assert_eq!(plus.codon_bases(4), None, "only 11 coding bases");
+        assert_eq!(plus.codon_bases(0), None);
+        let minus = GeneModel {
+            strand: "-".into(),
+            cds: vec![(100, 104), (200, 205)],
+            ..GeneModel::default()
+        };
+        assert_eq!(minus.codon_bases(1), Some([205, 204, 203]));
+        assert_eq!(minus.codon_bases(3), Some([104, 103, 102]));
+        assert_eq!(GeneModel::default().codon_bases(1), None);
+    }
+
+    #[test]
     fn a_base_belongs_to_the_last_row_over_it() {
         let mut s = Segments::new(vec![(1, 11, 0, 0), (6, 21, 1, 1), (3, 5, 2, 2)]);
         assert_eq!(s.at(1).map(|x| x.0), Some(0));
@@ -998,6 +1201,7 @@ mod tests {
                 chrom: "chr2".into(),
                 strand: "-".into(),
                 exons: vec![(100, 200, 1)],
+                cds: Vec::new(),
             },
         );
         let at = |af: &str| {
@@ -1072,6 +1276,7 @@ mod tests {
                 chrom: "chr2".into(),
                 strand: "-".into(),
                 exons: vec![(100, 200, 1)],
+                cds: Vec::new(),
             },
         );
         let c: Vec<String> = [

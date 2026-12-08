@@ -74,6 +74,37 @@ fn assessable_shares(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
     Ok(shares)
 }
 
+/// The fewest reads at each counted hotspot codon, per gene with one
+/// (`hotspot_depth` of the depth table: `V617F:31,K700:-`), as
+/// `JAK2 V617F 31`. A codon under 3 reads, where no clone can show the 3
+/// reads with the change a call needs, says so; `-` is a codon the
+/// transcript does not hold.
+fn hotspot_reads(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
+    let Some(Value::Array(genes)) = d.get("genes")? else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for gene in genes {
+        let Some(Value::Str(cell)) = get(gene, "hotspot_depth", "sections.chip.data.genes[]")?
+        else {
+            continue;
+        };
+        if cell.is_empty() || cell == "." {
+            continue;
+        }
+        let name = py(need(gene, "gene", "sections.chip.data.genes[]")?)?;
+        for spot in cell.split(',') {
+            let (label, reads) = spot.split_once(':').unwrap_or((spot, ""));
+            out.push(match reads.parse::<u64>() {
+                Ok(n) if n < 3 => format!("{name} {label} {n} (under 3 reads: not assessable)"),
+                Ok(n) => format!("{name} {label} {n}"),
+                Err(_) => format!("{name} {label} (not on the transcript: not assessable)"),
+            });
+        }
+    }
+    Ok(out)
+}
+
 /// The CHIP section's lines, the same in both reports, without the caveat:
 /// the calls, the detection limit, the genes too shallow to read and the
 /// table of the other changes.
@@ -102,6 +133,13 @@ pub fn lines(d: &Section<'_>, sample: &str) -> Result<Vec<String>, Malformed> {
         out.push(format!(
             "Share of each gene's coding bases assessable at the stated VAF: {}.",
             shares.join(", ")
+        ));
+    }
+    let spots = hotspot_reads(d)?;
+    if !spots.is_empty() {
+        out.push(format!(
+            "Reads at each counted hotspot codon (the fewest over its 3 bases; a gene counted only at its hotspots is assessed there): {}.",
+            spots.join(", ")
         ));
     }
     if let Some(nc) = d.get("not_covered")?.filter(|v| truthy(v)) {

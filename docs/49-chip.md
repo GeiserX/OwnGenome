@@ -88,6 +88,8 @@ The step counts the depth of each coding base with bcftools mpileup, at Mutect2'
 
 Each gene then gets a read-support limit: the smallest VAF at which a clone shows at least 3 reads with the change 8 times in 10, averaged over the gene's coding bases, each at its own depth (a binomial count per base). A base the run did not read counts as a base where no clone can show. With every base at one depth, the limit is about 20% at 20x, 14% at 30x, 10% at 40x, 7% at 60x and 4% at 100x. Uneven depth raises it: half the bases at 20x and half at 40x give about 16%, where the mean of 30x would say 14%.
 
+A hotspot-only gene is read at its hotspots instead. JAK2, SF3B1, SRSF2, U2AF1, GNB1, IDH1 and IDH2 count no truncating change and only one or two named codons, so a counted change can sit only there. For these genes the limit, the status and both shares below come from the three bases of each hotspot codon, not from the whole gene. Each hotspot gets its own limit, the gene's limit is the highest of them, and the worst hotspot decides the status. A gene read well over its exons is then `too_shallow` when its hotspot codon has under 3 reads, as can happen at a GC-rich site such as SRSF2 P95. `coding_bases` and `mean_depth` stay those of the whole gene. DNMT3A, TP53 and CBL count more than named codons, so they keep the whole-gene figures.
+
 It is a read count, not the caller's sensitivity. Mutect2's model and FilterMutectCalls can still reject a change that 3 reads carry, so they find fewer clones than the limit says.
 
 The status of each gene:
@@ -96,15 +98,16 @@ The status of each gene:
 |---|---|
 | `covered` | some VAF reaches 8 in 10; `detection_limit_vaf` holds it |
 | `partly_covered` | some coding bases have 3 reads or more, but too few: no VAF reaches 8 in 10 (a fifth of the bases or more under 3 reads is enough). No limit |
-| `too_shallow` | no coding base has 3 reads. No limit |
+| `too_shallow` | no coding base has 3 reads (for a hotspot-only gene: no base of one of its hotspot codons has 3 reads). No limit |
 | `not_on_reference` | none of its coding bases is on the reference |
 
 `detection_limit_vaf` is rounded up at the third decimal, so a clone at the written VAF reaches 8 in 10 (0.138 at 30x, where the limit is 0.1373). The stated limit of the run is the median of the covered genes' written limits. The step's log line, the summary (`median_limit`) and both reports give that one figure, with the median of the covered genes' mean depths.
 
-Two more columns help to find a gene with a region the run did not read:
+More columns help to find a gene with a region the run did not read:
 
 - `callable_fraction`: the share of the gene's coding bases with 10 reads or more.
 - `assessable_fraction`: the share of its coding bases where a clone at the stated limit, as written, shows 3 reads 8 times in 10. The limit is an average over bases, so a gene read near the median depth has only part of its bases at full power, often under half. Compare genes by it: a gene far below the others has bases the run did not read. Empty when no gene is covered.
+- `hotspot_depth`: for each gene with named hotspot codons (DNMT3A R882 too), the fewest reads over each hotspot codon's three bases, as `S34:30,Q157:2`. `-` is a codon the transcript does not hold. Both reports list these reads and mark a codon under 3 reads as not assessable.
 
 A coding base that two genes of the BED share counts for the limit and both shares of each gene. Its depth counts in the mean depth of only the last of them in the BED, as before. The CHIP genes' exons do not overlap, so this matters only for a BED of your own with overlapping or padded rows.
 
@@ -115,7 +118,7 @@ So at the depth of a usual 30x genome, a clone has to hold about 14% of the alle
 | File | Contents |
 |---|---|
 | `chip/${SAMPLE}_chip.tsv` | one row per protein change in a CHIP gene: `gene`, `chrom`, `pos`, `ref`, `alt`, `consequence`, `protein_change` (for example `R882H`, `Q1200fs`), `exon`, `vaf`, `alt_reads`, `depth`, `filter`, `status`, `class` (truncating or missense, for a change in the gene's class), `note` |
-| `chip/${SAMPLE}_chip_depth.tsv` | one row per gene: `transcript`, `chrom`, `coding_bases`, `mean_depth`, `detection_limit_vaf` (the read-support limit), `status` (covered, partly_covered, too_shallow, not_on_reference), `callable_fraction`, `assessable_fraction` |
+| `chip/${SAMPLE}_chip_depth.tsv` | one row per gene: `transcript`, `chrom`, `coding_bases`, `mean_depth`, `detection_limit_vaf` (the read-support limit), `status` (covered, partly_covered, too_shallow, not_on_reference), `callable_fraction`, `assessable_fraction`, `hotspot_depth` |
 | `chip/${SAMPLE}_chip_filtered.vcf.gz` | Mutect2's calls after FilterMutectCalls |
 | `chip/${SAMPLE}_chip.gff3`, `chip/${SAMPLE}_chip.bed` | the transcripts and exons it called on (the bash step) |
 | `chip/${SAMPLE}_chip_contamination.table` | CalculateContamination's estimate, with the common-sites VCF (the bash step) |
