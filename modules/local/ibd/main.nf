@@ -179,7 +179,7 @@ process FAMILY_IBD_REPORT {
     script:
     """
     og family ibd --pedigree ${pedigree} --chroms ${sites}/chroms.txt --maps ${panel}/maps \\
-        --phased ${phased} --ibd ${segments} --out-dir .
+        --phased ${phased} --ibd ${segments} --called ${sites} --out-dir .
 
     og_tree=\$(og --tree-hash)
     printf '"%s":\\n    ubuntu: %s\\n    owngenome: %s\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" "\$og_tree" > versions.yml

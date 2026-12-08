@@ -99,6 +99,24 @@ fn stitch_joins_across_one_opposite_homozygote_not_two() {
 }
 
 #[test]
+fn a_gap_with_length_and_no_marker_is_not_crossed_on_a_flat_map() {
+    // Markers at 10, 20, ... 100 and a map with no length: no marker lies
+    // between 40 and 50, so nothing shows the gap is shared, though it is
+    // 0 cM long.
+    let (pos, dx, dy) = pair(&[]);
+    assert_eq!(
+        stitch(&[(20, 40), (50, 90)], &pos, &dx, &dy, FLAT),
+        [(10, 40), (50, 100)],
+        "a gap with no marker keeps hap-ibd's ends"
+    );
+    // One marker inside (50) with no opposite homozygote: joined.
+    assert_eq!(
+        stitch(&[(20, 40), (60, 90)], &pos, &dx, &dy, FLAT),
+        [(10, 100)]
+    );
+}
+
+#[test]
 fn stitch_does_not_reach_an_end_across_two() {
     let (pos, dx, dy) = pair(&[10, 20]);
     assert_eq!(stitch(&[(30, 80)], &pos, &dx, &dy, FLAT), [(30, 100)]);
@@ -154,7 +172,11 @@ impl Drop for Scratch {
 }
 
 fn args(d: &Scratch) -> Args {
-    let v: Vec<String> = [
+    args_with(d, &[])
+}
+
+fn args_with(d: &Scratch, more: &[&str]) -> Args {
+    let mut v: Vec<String> = [
         "--pedigree",
         &d.path("pedigree.tsv"),
         "--chroms",
@@ -171,6 +193,7 @@ fn args(d: &Scratch) -> Args {
     .iter()
     .map(|s| (*s).to_owned())
     .collect();
+    v.extend(more.iter().map(|s| (*s).to_owned()));
     super::super::args::parse(&SPEC, &v).ok().unwrap()
 }
 
@@ -226,6 +249,51 @@ fn a_parent_and_child_share_the_whole_chromosome() {
         segs.lines().nth(1).unwrap(),
         "A\tB\tchr1\t1000000\t9000000\t8.00\t0.00"
     );
+}
+
+/// Beagle fills a missing genotype while it phases, so the phased VCF can
+/// hold markers enough where the call had too few. The support for an end
+/// is read from the call that went into Beagle (`--called`).
+#[test]
+fn an_end_needs_markers_the_call_observed_not_beagles_fills() {
+    let d = Scratch::new("called");
+    family(&d);
+    // The call before phasing: B has no genotype before 2 Mb, where the
+    // phased VCF gives B 0|0 at every marker.
+    let mut vcf = String::from(
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tA\tB\n",
+    );
+    for i in 100..=900 {
+        let b = if i < 200 { "./." } else { "0/0" };
+        vcf.push_str(&format!(
+            "chr1\t{}\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\t{b}\n",
+            i * 10_000
+        ));
+    }
+    d.write("called/chr1.in.vcf.gz", &vcf);
+    // Read from the phased genotypes, the end at 1 Mb is reached.
+    run(&args(&d)).unwrap();
+    let segs = std::fs::read_to_string(d.path("out/ibd_segments.tsv")).unwrap();
+    assert_eq!(
+        segs.lines().nth(1).unwrap(),
+        "A\tB\tchr1\t1000000\t9000000\t8.00\t0.00"
+    );
+    // Read from the call, 1 to 2 Mb has no marker B was genotyped at.
+    let called = d.path("called");
+    run(&args_with(&d, &["--called", &called])).unwrap();
+    let segs = std::fs::read_to_string(d.path("out/ibd_segments.tsv")).unwrap();
+    assert_eq!(
+        segs.lines().nth(1).unwrap(),
+        "A\tB\tchr1\t2000000\t9000000\t7.00\t0.00",
+        "the start stays at hap-ibd's 2 Mb"
+    );
+    // A called VCF that lacks a member stops.
+    d.write(
+        "called/chr1.in.vcf.gz",
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tA\nchr1\t1000000\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\n",
+    );
+    let e = stop(run(&args_with(&d, &["--called", &called])));
+    assert!(format!("{e:?}").contains("has no column B"), "{e:?}");
 }
 
 #[test]

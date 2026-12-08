@@ -14,7 +14,14 @@
 //! marker on the same test. No opposite homozygote is evidence of sharing
 //! only where there are markers to show one: a gap or an end is crossed
 //! only when both members have a genotype at [`MIN_MARKERS_PER_CM`] or more
-//! markers per cM of it, else hap-ibd's ends stay.
+//! markers per cM of it, and at one marker at least when it has any
+//! physical length (a flat genetic map gives it none in cM), else hap-ibd's
+//! ends stay.
+//!
+//! Those genotypes are read from `CALLED/<chrom>.in.vcf.gz` with `--called`:
+//! the joint call as it went into Beagle. Beagle fills a missing genotype
+//! while it phases, also with `impute=false`, so a phased VCF has a genotype
+//! where the call had none. Without `--called` the phased genotypes are read.
 //!
 //! Writes `ibd_segments.tsv` (one row per shared stretch),
 //! `ibd_pairs.tsv` (one row per pair of members) and `ibd_report.md`.
@@ -38,13 +45,14 @@ use super::{Result, write_file};
 
 pub const SPEC: Spec = Spec {
     prog: "og family ibd",
-    usage: "usage: og family ibd [-h] --pedigree PEDIGREE --chroms CHROMS --maps MAPS --phased PHASED --ibd IBD --out-dir OUT_DIR\n",
+    usage: "usage: og family ibd [-h] --pedigree PEDIGREE --chroms CHROMS --maps MAPS --phased PHASED --ibd IBD [--called CALLED] --out-dir OUT_DIR\n",
     options: &[
         ("--pedigree", Kind::One),
         ("--chroms", Kind::One),
         ("--maps", Kind::One),
         ("--phased", Kind::One),
         ("--ibd", Kind::One),
+        ("--called", Kind::One),
         ("--out-dir", Kind::One),
     ],
     required: &[
@@ -406,7 +414,8 @@ fn joint_markers(pos: &[i64], dx: &[Dosage], dy: &[Dosage], a: i64, b: i64) -> u
 
 /// Whether the span from `a` to `b` (both excluded) can be read as shared:
 /// at most [`MAX_DISCORD`] opposite homozygotes, among at least
-/// [`MIN_MARKERS_PER_CM`] markers per cM genotyped in both.
+/// [`MIN_MARKERS_PER_CM`] markers per cM genotyped in both, and at least one
+/// when the span has any physical length, whatever the map gives it in cM.
 fn crossable(
     pos: &[i64],
     dx: &[Dosage],
@@ -416,8 +425,12 @@ fn crossable(
     b: i64,
 ) -> bool {
     let span = (cm(b) - cm(a)).max(0.0);
+    let mut need = MIN_MARKERS_PER_CM * span;
+    if b - a > 1 {
+        need = need.max(1.0);
+    }
     opposite_homozygotes(pos, dx, dy, a, b) <= MAX_DISCORD
-        && joint_markers(pos, dx, dy, a, b) as f64 >= MIN_MARKERS_PER_CM * span
+        && joint_markers(pos, dx, dy, a, b) as f64 >= need
 }
 
 /// Joins stretches with at most [`MAX_DISCORD`] opposite homozygotes
@@ -502,6 +515,7 @@ fn find(a: &Args) -> std::result::Result<Found, Die> {
         arg("--phased"),
         arg("--ibd"),
     );
+    let called_dir = a.one("--called").map(str::to_owned);
     let mut chroms: Vec<String> = Vec::new();
     for_lines(&chroms_path, |n, line| {
         let c = strip(line, None);
@@ -550,6 +564,31 @@ fn find(a: &Args) -> std::result::Result<Found, Die> {
             .enumerate()
             .map(|(i, s)| (s.as_str(), i))
             .collect();
+        // The genotypes that show a gap or an end is shared: the call as it
+        // went into Beagle, else the phased ones.
+        let called = match &called_dir {
+            Some(dir) => {
+                let path = join(dir, &format!("{c}.in.vcf.gz"));
+                let cv = Phased::read(&path, c)?;
+                if cv.pos.is_empty() {
+                    return Err(Die::one(format!("{path} has no marker")));
+                }
+                if let Some(s) = ph.samples.iter().find(|s| !cv.samples.contains(s)) {
+                    return Err(Die::one(format!(
+                        "{path} has no column {s}, a sample of {c}.vcf.gz"
+                    )));
+                }
+                Some(cv)
+            }
+            None => None,
+        };
+        let ccol: HashMap<&str, usize> = called.as_ref().map_or_else(HashMap::new, |cv| {
+            cv.samples
+                .iter()
+                .enumerate()
+                .map(|(i, s)| (s.as_str(), i))
+                .collect()
+        });
         let mut segs: HashMap<(String, String), Vec<HapSeg>> = HashMap::new();
         let mut order: Vec<(String, String)> = Vec::new();
         for (x, y, ha, hb, s0, e0) in read_ibd(&join(&ibd, &format!("{c}.ibd.gz")), c)? {
@@ -567,11 +606,22 @@ fn find(a: &Args) -> std::result::Result<Found, Die> {
         }
         for key in order {
             let rows = &segs[&key];
-            let (dx, dy) = (&ph.dos[col[key.0.as_str()]], &ph.dos[col[key.1.as_str()]]);
+            let (pos, dx, dy) = match &called {
+                Some(cv) => (
+                    &cv.pos,
+                    &cv.dos[ccol[key.0.as_str()]],
+                    &cv.dos[ccol[key.1.as_str()]],
+                ),
+                None => (
+                    &ph.pos,
+                    &ph.dos[col[key.0.as_str()]],
+                    &ph.dos[col[key.1.as_str()]],
+                ),
+            };
             let two = ibd2(rows);
             let all = union(rows.iter().map(|r| (r.2, r.3)).collect());
             let out = found.by_pair.entry(key).or_default();
-            for (s0, e0) in stitch(&all, &ph.pos, dx, dy, &|p| m.at(p)) {
+            for (s0, e0) in stitch(&all, pos, dx, dy, &|p| m.at(p)) {
                 let cm = m.at(e0) - m.at(s0);
                 let cm2 = py_sum(
                     intersect(&[(s0, e0)], &two)
