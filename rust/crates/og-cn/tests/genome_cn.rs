@@ -1191,8 +1191,8 @@ fn the_dosage_rows_count_0_to_4_copies_with_their_readings() {
         let r = &c.loci[loc];
         assert_eq!(
             r.depth().passes,
-            [".", "-Q 1"],
-            "{loc}: all reads, then MAPQ >= 1"
+            ["-j", "-j -Q 1"],
+            "{loc}: all reads, then MAPQ >= 1, deletions not counted as depth"
         );
         assert!(matches!(r.call, CallRule::Round { .. }), "{loc}");
         for k in ["0", "1", "more"] {
@@ -1582,7 +1582,7 @@ fn the_cyp21a2_row_and_its_psv_sites() {
         "In2G c.293-13A/C>G"
     );
     let d = r.depth();
-    assert_eq!(d.passes, [".", "-Q 1"]);
+    assert_eq!(d.passes, ["-j", "-j -Q 1"]);
     assert_eq!((d.mapq0_min, d.mapq0_max), (Some(0.02), None));
 }
 
