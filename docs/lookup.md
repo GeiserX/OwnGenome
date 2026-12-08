@@ -79,7 +79,7 @@ How to read the genotype line:
 | `C/T (heterozygous ...)`, `T/T (homozygous ...)` | a variant call, the alleles in the order of the gVCF's GT field |
 | `no call (no gVCF record covers this position)` | the file gives no genotype evidence here |
 | `no call (reference block ... has no genotype)` | the block supplies no called allele |
-| `no usable call (...; VCF GT ...)` | zero read depth, genotype quality below 20, a failed caller filter, or a sample genotype filter (`FORMAT/FT`) other than `PASS`. The original GT and available depth and quality are shown |
+| `no usable call (...; VCF GT ...)` | zero read depth, genotype quality below 20, a failed caller filter, or a sample genotype filter (`FORMAT/FT`) other than `PASS`. `FT=.`, an empty value and an absent field supply no failed-filter evidence. The original GT and available depth and quality are shown. The annotated `variant:` line of such a genotype shows its raw GT as no usable call too |
 | `A/. (half call ...)` | the file supplies one allele and leaves the other unknown |
 | `this position lies inside the variant called at ...` | the position is part of a longer variant (a deletion) that starts before it |
 | `filter: RefCall` (or another filter) | the caller did not pass the call; read it as uncertain |
