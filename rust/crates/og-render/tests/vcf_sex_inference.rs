@@ -65,17 +65,18 @@ fn run(tag: &str, records: &str, declared: &str) -> (Value, [String; 2]) {
         format!("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n{records}"),
     )
     .unwrap();
+    infer_and_render(&dir, &["--vcf", vcf.to_str().unwrap()], declared)
+}
+
+/// Runs og qc infer-sex with `source` (`--vcf F` or `--indexcov F`) into
+/// `S/qc/S_sex.tsv`, collects the sample, checks the summary against the
+/// schema, and renders both reports.
+fn infer_and_render(dir: &Dir, source: &[&str], declared: &str) -> (Value, [String; 2]) {
+    let s = dir.0.join("S");
+    fs::create_dir_all(s.join("qc")).unwrap();
     let out = s.join("qc/S_sex.tsv");
-    let args: Vec<String> = [
-        "--vcf",
-        vcf.to_str().unwrap(),
-        "--declared-sex",
-        declared,
-        "--out",
-        out.to_str().unwrap(),
-    ]
-    .map(str::to_owned)
-    .to_vec();
+    let mut args: Vec<String> = source.iter().map(|a| (*a).to_owned()).collect();
+    args.extend(["--declared-sex", declared, "--out", out.to_str().unwrap()].map(str::to_owned));
     assert_eq!(og_qc::sex_infer::cli(&args), 0);
     let summary = post::collect(&Input {
         sample: "S".into(),
@@ -195,4 +196,22 @@ fn a_run_without_the_table_keeps_its_shape() {
         panic!()
     };
     assert!(!run.contains_key("sex_inference"), "{run:?}");
+}
+
+#[test]
+fn a_bam_sex_from_indexcov_is_said_with_its_source() {
+    // A FASTQ or BAM row with no sex: SEX_FROM_COVERAGE on INDEXCOV's table.
+    let d = std::env::temp_dir().join(format!("og-vcf-sex-{}-bam", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    let dir = Dir(d);
+    fs::create_dir_all(dir.0.join("S")).unwrap();
+    let tsv = dir.0.join("S_sex_check.tsv");
+    fs::write(&tsv, "inferred_sex\tCNchrX\tCNchrY\nmale\t1.02\t0.97\n").unwrap();
+    let (v, [txt, page]) = infer_and_render(&dir, &["--indexcov", tsv.to_str().unwrap()], "");
+    assert_eq!(inference(&v, "sex"), "male");
+    assert_eq!(inference(&v, "sex_evidence"), "bam_index");
+    assert!(txt.contains("  Sex from the BAM index: male\n"), "{txt}");
+    assert!(txt.contains("  Declared sex: not declared\n"), "{txt}");
+    assert!(txt.contains("CNchrX 1.02, CNchrY 0.97"), "{txt}");
+    assert!(page.contains("Sex from the BAM index"), "{page}");
 }

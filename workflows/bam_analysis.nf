@@ -142,8 +142,17 @@ workflow BAM_ANALYSIS {
     // Gates on: params.tools contains 'expansion_hunter'
     //
     if (params.tools && params.tools.split(',').collect{it.trim()}.contains('expansion_hunter')) {
+        // ExpansionHunter takes the sample's sex for chrX loci (its own
+        // default is female): a sample whose sex is unknown is skipped.
         EXPANSION_HUNTER(
-            ch_bam,
+            ch_bam.filter { meta, _bam, _bai ->
+                if (meta.sex) {
+                    return true
+                }
+                log.warn "Sample '${meta.id}': expansion_hunter skipped: sex unknown: not given and not " +
+                         "inferable from the data, and ExpansionHunter needs it for chrX loci."
+                return false
+            },
             ch_reference,
             ch_reference_fai,
             ch_expansion_catalog        )
@@ -367,13 +376,15 @@ workflow BAM_ANALYSIS {
                 qc[kv[0]] = kv.size() > 1 ? kv[1] : ''
             }
             if (qc.sex_check == 'mismatch') {
-                def msg = "Sample '${meta.id}': the samplesheet says sex ${meta.sex}, but somalier infers " +
+                def said = meta.containsKey('declared_sex') && !meta.declared_sex ?
+                    "the run inferred sex ${meta.sex}" : "the samplesheet says sex ${meta.sex}"
+                def msg = "Sample '${meta.id}': ${said}, but somalier infers " +
                           "${qc.inferred_sex} from the reads (chrX sites ${qc.x_sites}: ${qc.x_het} heterozygous, " +
                           "${qc.x_hom_alt} homozygous ALT; chrY depth ratio ${qc.y_depth_ratio}). Either the sample " +
                           "is not the one you think, the declared sex is wrong, or the sample has a sex-chromosome " +
-                          "aneuploidy. DeepVariant's chrX/chrY ploidy, ExpansionHunter and Delly take the declared sex."
+                          "aneuploidy. DeepVariant's chrX/chrY ploidy, ExpansionHunter and Delly take ${meta.sex}."
                 if (params.sex_check == 'warn') {
-                    log.warn "${msg} --sex_check warn is set: going on with ${meta.sex}."
+                    log.warn "${msg} Going on with ${meta.sex} (--sex_check fail would stop here)."
                 } else {
                     error "${msg} Correct the sex column, or rerun with --sex_check warn to go on with the declared sex."
                 }
@@ -411,15 +422,15 @@ workflow BAM_ANALYSIS {
     //
     // MODULE 8: Y haplogroup (Yleaf), opt-in: 'y_haplogroup' in --tools
     // Male samples only. The sex is the samplesheet's, which INDEXCOV has
-    // checked against the reads before any BAM reaches this workflow (a
-    // mismatch stops the run unless --sex_check warn).
+    // checked against the reads before any BAM reaches this workflow, or the
+    // one inferred when none was given.
     //
     if (params.tools && params.tools.split(',').collect{it.trim()}.contains('y_haplogroup')) {
         ch_y_bam = ch_bam.filter { meta, bam, bai ->
             if (meta.sex == 'male') {
                 return true
             }
-            log.info "Sample '${meta.id}': y_haplogroup skipped: the sample is ${meta.sex ?: 'of no declared sex'}, " +
+            log.info "Sample '${meta.id}': y_haplogroup skipped: the sample is ${meta.sex ?: 'of unknown sex (not given and not inferable from the data)'}, " +
                      "and a Y haplogroup needs a male sample."
             return false
         }
@@ -448,7 +459,7 @@ workflow BAM_ANALYSIS {
             if (meta.sex == 'male') {
                 return true
             }
-            log.info "Sample '${meta.id}': y_str skipped: the sample is ${meta.sex ?: 'of no declared sex'}, " +
+            log.info "Sample '${meta.id}': y_str skipped: the sample is ${meta.sex ?: 'of unknown sex (not given and not inferable from the data)'}, " +
                      "and Y-STRs need a male sample."
             return false
         }

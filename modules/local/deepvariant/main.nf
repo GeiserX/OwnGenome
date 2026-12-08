@@ -10,10 +10,12 @@
 
     Sex: for a male sample chrX and chrY are called haploid outside the
     pseudoautosomal regions (assets/par_grch38.bed), so no impossible
-    heterozygous call is made there. A female sample is diploid everywhere.
-    main.nf requires the sex on every row this process calls. INDEXCOV has
-    checked it against the BAM before this runs; an exome's check is
-    somalier's (SAMPLE_QC), which runs beside this.
+    heterozygous call is made there. A female sample is diploid everywhere,
+    and so is a sample whose sex is unknown (DeepVariant's own default; the
+    report says so). A row with no sex given gets the one INDEXCOV infers
+    from the BAM index (SEX_FROM_COVERAGE) before this runs; a given sex
+    INDEXCOV has checked. An exome has no INDEXCOV: its check is somalier's
+    (SAMPLE_QC), which runs beside this.
 
     --intervals (the script's INTERVALS) limits calling to space-separated
     regions, passed to --regions. An exome is called on the regions of
@@ -90,6 +92,7 @@ process DEEPVARIANT {
     // The stub prints the options the script passes (tests/e2e/nf-exome-1-stub.sh reads them).
     """
     echo "run_deepvariant options: ${deepvariant_model()} ${deepvariant_regions(capture_bed)}"
+    echo "run_deepvariant ploidy: ${meta.sex == 'male' ? 'chrX and chrY haploid' : 'diploid'}"
     echo | gzip > ${meta.id}.vcf.gz
     echo | gzip > ${meta.id}.g.vcf.gz
     touch ${meta.id}.vcf.gz.tbi ${meta.id}.g.vcf.gz.tbi ${meta.id}.g.vcf.gz.pair.tsv

@@ -58,7 +58,70 @@ process SEX_INFER {
     """
 }
 
-// The row's meta after SEX_INFER: its sex is the table's `sex` (the
+/*
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    SEX_FROM_COVERAGE — The sex of a row DeepVariant calls, when none is given
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    A FASTQ or BAM row with no sex: og qc infer-sex takes the sex goleft
+    indexcov calls from the BAM index's chrX and chrY copy numbers (INDEXCOV,
+    step 16), before DeepVariant sees the BAM. workflows/upstream.nf then
+    gives the row that sex, or none ("sex unknown: not given and not
+    inferable from the data": DeepVariant calls chrX and chrY diploid, and
+    the steps that need the sex are skipped). An exome has no indexcov: its
+    table says why the sex stays unknown. <id>_sex.tsv, in the sample's qc
+    folder, holds the evidence the reports show.
+
+    Equivalent to: og qc infer-sex --indexcov (run-all.sh starts main.nf)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+*/
+
+process SEX_FROM_COVERAGE {
+    tag "$meta.id"
+    label 'process_single'
+
+    publishDir { "${params.outdir}/${meta.id}/qc" }, mode: params.publish_dir_mode,
+        saveAs: { f -> f == 'versions.yml' ? null : f }
+
+    input:
+    tuple val(meta), path(sex_check)   // INDEXCOV's <id>_sex_check.tsv, or [] for an exome
+
+    output:
+    tuple val(meta), path("${meta.id}_sex.tsv"), emit: table
+    path "versions.yml",                         emit: versions
+
+    when:
+    task.ext.when == null || task.ext.when
+
+    script:
+    def from = sex_check ? "--indexcov ${sex_check}" :
+        "--unknown-because 'an exome: indexcov does not read one, and DeepVariant does not wait for somalier'"
+    """
+    og qc infer-sex ${from} --declared-sex "${meta.sex ?: ''}" --out ${meta.id}_sex.tsv
+
+    og_tree=\$(og --tree-hash)
+    printf '"%s":\\n    ubuntu: %s\\n    owngenome: %s\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" "\$og_tree" > versions.yml
+    """
+
+    stub:
+    // The stub takes INDEXCOV's stub call as it stands (none for an exome).
+    def evidence = sex_check ? 'bam_index' : 'none'
+    """
+    s=unknown
+    if [ -n "${sex_check}" ]; then s=\$(awk -F'\\t' 'NR == 2 { print \$1 }' ${sex_check}); fi
+    case "\$s" in male|female) used=\$s from=inferred note="\$s, inferred from the genome because none was given (stub run)" ;;
+        *) s=unknown used= from=unknown note='sex unknown: not given and not inferable from the data (stub run)' ;; esac
+    printf 'key\\tvalue\\ndeclared_sex\\t\\ninferred_sex\\t%s\\nsex\\t%s\\nsex_from\\t%s\\nsex_check\\tnot_checked\\nsex_evidence\\t%s\\nsex_note\\t%s\\n' \\
+        "\$s" "\$used" "\$from" '${evidence}' "\$note" > ${meta.id}_sex.tsv
+
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        ubuntu: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}
+        owngenome: stub
+    END_VERSIONS
+    """
+}
+
+// The row's meta after SEX_INFER or SEX_FROM_COVERAGE: its sex is the table's `sex` (the
 // declared one, else the inferred one, else none), and declared_sex the sex
 // the samplesheet gave (empty for none), so HTML_REPORT never shows an
 // inferred sex as declared. Logs what the table says.
@@ -78,4 +141,11 @@ def sex_from_table(meta, table) {
         log.info "Sample '${meta.id}': sex ${note}."
     }
     [id: meta.id, sex: sex, declared_sex: rows.declared_sex ?: '']
+}
+
+// A row with no sex given whose sex is not settled yet: a FASTQ or BAM row
+// DeepVariant calls. A VCF row with no sex given has had it settled from its
+// VCF by SEX_INFER, which gives its meta a declared_sex key.
+def unsexed(meta) {
+    !meta.sex && !meta.containsKey('declared_sex')
 }

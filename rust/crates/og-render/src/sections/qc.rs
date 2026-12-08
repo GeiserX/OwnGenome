@@ -184,10 +184,14 @@ pub fn karyotype_lines(s: &Summary) -> Result<Vec<String>, Malformed> {
     Ok(out)
 }
 
-/// The sex a VCF-only row ran with (`run.sex_inference`, og qc infer-sex):
+/// The sex a row with no sex given ran with (`run.sex_inference`, og qc
+/// infer-sex from its VCF or its BAM index), or a VCF-only row's check:
 /// the sex the genome reads as, whether it contradicts the declared one,
 /// and the sentence that says where the sex came from and on what evidence.
 pub struct SexInference {
+    /// "Sex from the VCF", "Sex from the BAM index", or "Inferred sex"
+    /// when there was nothing to read it from.
+    pub label: &'static str,
     pub inferred: String,
     pub mismatch: bool,
     pub from: String,
@@ -202,7 +206,13 @@ pub fn sex_inference(s: &Summary) -> Option<SexInference> {
         Some(Value::Str(v)) => v.clone(),
         _ => String::new(),
     };
+    let label = match cell("sex_evidence").as_str() {
+        "bam_index" => "Sex from the BAM index",
+        "none" => "Inferred sex",
+        _ => "Sex from the VCF",
+    };
     Some(SexInference {
+        label,
         inferred: cell("inferred_sex"),
         mismatch: cell("sex_check") == "mismatch",
         from: cell("sex_from"),
@@ -267,7 +277,7 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         } else {
             ""
         };
-        w.push(format!("  Sex from the VCF: {}{flag}", i.inferred));
+        w.push(format!("  {}: {}{flag}", i.label, i.inferred));
         w.push(format!("    {}", i.note));
     }
     if sqc.state.ran() {
@@ -375,7 +385,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         } else {
             Colour::Gray
         };
-        body.push(stat("Sex from the VCF", badge(i.inferred, colour)));
+        body.push(stat(i.label, badge(i.inferred, colour)));
         body.push(stat("How the sex was set", Inline::Quiet(i.note)));
     }
     if sqc.state.ran() {

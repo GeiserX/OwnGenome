@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# The sex is optional for a sample that starts from its VCF alone, and both
-# ways of running OwnGenome treat it the same: run-all.sh passes an empty
-# sex, and main.nf's SEX_INFER reads it from the VCF (docs/33-sample-qc.md).
-# A sample that is aligned or called still needs it, on both.
+# The sex is optional for every sample, and both ways of running OwnGenome
+# treat it the same: run-all.sh passes an empty sex, and main.nf infers it,
+# SEX_INFER from a VCF, SEX_FROM_COVERAGE from the BAM index of a FASTQ or
+# BAM row it calls, before DeepVariant (docs/33-sample-qc.md).
 #
 # Cases, with run-all.sh under env -i and the fakes of scripts/ci/fake-docker
 # first on PATH (no Docker, no Java):
@@ -10,15 +10,19 @@
 #                                       and nextflow starts
 #   VCF alone, a nextflow option
 #     where the sex would be         -> the same, and the option reaches nextflow
-#   FASTQ, no sex                    -> exit 2 before nextflow, DeepVariant named
-#   BAM, no sex                      -> exit 2 before nextflow
+#   FASTQ, no sex                    -> runs: an empty sex, nextflow starts
+#   BAM, no sex                      -> the same
 #   VCF alone, sex 'Male'            -> runs as male (any case, as main.nf)
 #   VCF alone, sex 'Mal'             -> exit 2: the sex is male or female
 # With NEXTFLOW set to a real nextflow (the Nextflow workflow sets it), main.nf
 # -stub runs on the samplesheet run-all.sh wrote for the first case: it ends
 # well, publishes qc/<id>_sex.tsv, and HTML_REPORT stages it and reports the
-# declared sex (none; then male for the same row with a sex); and on the same row as a FASTQ row
-# without a sex it stops with the DeepVariant message, as run-all.sh does.
+# declared sex (none; then male for the same row with a sex). On the FASTQ
+# and BAM samplesheets run-all.sh wrote, it ends well with the sex unknown
+# (the stub's indexcov cannot tell): DeepVariant calls diploid, and
+# qc/<id>_sex.tsv says the sex came from the BAM index. A BAM whose stub
+# indexcov reads male (".stub-male." in its name) is called haploid on chrX
+# and chrY, with the inferred sex in qc/<id>_sex.tsv.
 #
 #   bash tests/test_sex_optional.sh [RUN_ALL]
 #       RUN_ALL defaults to scripts/run-all.sh. The run-all.sh before this
@@ -65,16 +69,16 @@ else fail "an option in place of the sex is passed to nextflow (rc ${RC})" "${WO
 # 3. FASTQ, no sex
 mkdir -p "${G}/f1/fastq"; printf '@r\nA\n+\nI\n' | gzip -nc > "${G}/f1/fastq/f1_R1.fastq.gz"; cp "${G}/f1/fastq/f1_R1.fastq.gz" "${G}/f1/fastq/f1_R2.fastq.gz"
 run f1
-if [ "$RC" -eq 2 ] && ! started_nextflow && grep -q "DeepVariant calls it and needs the sex" "${WORK}/f1.out"; then
-  pass "a FASTQ sample without a sex stops before nextflow"
-else fail "a FASTQ sample without a sex stops before nextflow (rc ${RC})" "${WORK}/f1.out"; fi
+if [ "$(sheet_sex f1)" = "[]" ] && started_nextflow && grep -q "NOTE: no sex given: the pipeline infers it from the BAM index" "${WORK}/f1.out"; then
+  pass "a FASTQ sample without a sex runs, with an empty sex in the samplesheet"
+else fail "a FASTQ sample without a sex runs (rc ${RC}, sex $(sheet_sex f1))" "${WORK}/f1.out"; fi
 
 # 4. BAM, no sex
 mkdir -p "${G}/b1/aligned"; printf 'bam\n' > "${G}/b1/aligned/b1_sorted.bam"; printf 'bai\n' > "${G}/b1/aligned/b1_sorted.bam.bai"
 run b1
-if [ "$RC" -eq 2 ] && ! started_nextflow && grep -q "starts from a BAM: DeepVariant calls it" "${WORK}/b1.out"; then
-  pass "a BAM sample without a sex stops before nextflow"
-else fail "a BAM sample without a sex stops before nextflow (rc ${RC})" "${WORK}/b1.out"; fi
+if [ "$(sheet_sex b1)" = "[]" ] && started_nextflow; then
+  pass "a BAM sample without a sex runs, with an empty sex in the samplesheet"
+else fail "a BAM sample without a sex runs (rc ${RC}, sex $(sheet_sex b1))" "${WORK}/b1.out"; fi
 
 # 5. The sex in any case, as main.nf reads it; a word that is no sex is refused
 seed_fixture_pair "$G" v3; rm -f "${G}/v3/vcf/v3.g.vcf.gz"*
@@ -110,18 +114,39 @@ if [ -n "${NEXTFLOW:-}" ]; then
     && grep -qx 'declared_sex=male' "${WORK}/nf-out3/v1/v1_report.html" 2>/dev/null; then
     pass "a VCF-only row's given sex reaches SEX_INFER and the report as declared"
   else fail "a VCF-only row's given sex reaches the report as declared (rc ${nf_rc})" "${WORK}/nf3.out"; fi
-  fq="${WORK}/fastq_no_sex.csv"
-  printf 'sample,fastq_1,fastq_2,bam,bam_index,vcf,vcf_index,sex\nf1,%s,%s,,,,,\n' \
-    "${G}/f1/fastq/f1_R1.fastq.gz" "${G}/f1/fastq/f1_R2.fastq.gz" > "$fq"
-  nf_rc=0
-  (cd "$REPO" && "$NEXTFLOW" run main.nf -profile test -stub -ansi-log false --input "$fq" --outdir "${WORK}/nf-out2" \
-    -work-dir "${WORK}/nf-work2") > "${WORK}/nf2.out" 2>&1 || nf_rc=$?
-  if [ "$nf_rc" -ne 0 ] && grep -q "DeepVariant calls this row and needs the sample's sex" "${WORK}/nf2.out"; then
-    pass "main.nf stops a FASTQ row without a sex, as run-all.sh does"
-  else fail "main.nf stops a FASTQ row without a sex (rc ${nf_rc})" "${WORK}/nf2.out"; fi
+  # nfstub NAME SHEET: main.nf -stub on SHEET; output in WORK/NAME.out, results in WORK/NAME-out, rc in NF_RC.
+  nfstub() {
+    NF_RC=0
+    (cd "$REPO" && "$NEXTFLOW" run main.nf -profile test -stub -ansi-log false --input "$2" --outdir "${WORK}/$1-out" \
+      -work-dir "${WORK}/$1-work") > "${WORK}/$1.out" 2>&1 || NF_RC=$?
+  }
+  # ploidy NAME ID: the ploidy DeepVariant's stub printed for sample ID
+  ploidy() {
+    local f
+    grep -rl 'run_deepvariant ploidy' --include=.command.sh "${WORK}/$1-work" 2>/dev/null | while IFS= read -r f; do
+      if grep -q "> $2.vcf.gz" "$f"; then sed -n 's/.*run_deepvariant ploidy: \(.*\)"$/\1/p' "$f"; fi
+    done
+  }
+  qc_sex() { awk -F'\t' -v k="$3" '$1 == k { print $2 }' "${WORK}/$1-out/$2/qc/$2_sex.tsv" 2>/dev/null; }
+  for s in f1 b1; do
+    nfstub "nf-$s" "${G}/${s}/nextflow/samplesheet.csv"
+    if [ "$NF_RC" -eq 0 ] && [ "$(qc_sex "nf-$s" "$s" sex_evidence)" = bam_index ] \
+      && [ "$(qc_sex "nf-$s" "$s" sex_from)" = unknown ] && [ "$(ploidy "nf-$s" "$s")" = diploid ]; then
+      pass "main.nf runs the ${s} samplesheet run-all.sh wrote: sex unknown from the BAM index, DeepVariant diploid"
+    else fail "main.nf runs the ${s} samplesheet run-all.sh wrote (rc ${NF_RC}, ploidy '$(ploidy "nf-$s" "$s")')" "${WORK}/nf-$s.out"; fi
+  done
+  mkdir -p "${G}/b2"; printf 'bam\n' > "${G}/b2/b2.stub-male.bam"; printf 'bai\n' > "${G}/b2/b2.stub-male.bam.bai"
+  printf 'sample,fastq_1,fastq_2,bam,bam_index,vcf,vcf_index,sex\nb2,,,%s,%s,,,\n' \
+    "${G}/b2/b2.stub-male.bam" "${G}/b2/b2.stub-male.bam.bai" > "${WORK}/b2.csv"
+  nfstub nf-b2 "${WORK}/b2.csv"
+  if [ "$NF_RC" -eq 0 ] && [ "$(qc_sex nf-b2 b2 sex)" = male ] && [ "$(qc_sex nf-b2 b2 sex_from)" = inferred ] \
+    && [ "$(ploidy nf-b2 b2)" = "chrX and chrY haploid" ] && grep -qx 'declared_sex=' "${WORK}/nf-b2-out/b2/b2_report.html" \
+    && find "${WORK}/nf-b2-work" -path '*/layout/b2/qc/b2_sex.tsv' | grep -q .; then
+    pass "a BAM whose index reads male is called haploid on chrX and chrY, and the report shows no declared sex"
+  else fail "a BAM whose index reads male is called as male (rc ${NF_RC}, ploidy '$(ploidy nf-b2 b2)')" "${WORK}/nf-b2.out"; fi
 else
   echo "SKIP main.nf: set NEXTFLOW to a nextflow to run the stub cases"
 fi
 
 [ "$FAILS" -eq 0 ] || { echo "${FAILS} case(s) failed"; exit 1; }
-echo "The sex is optional for a VCF-only sample, and run-all.sh and main.nf agree."
+echo "The sex is optional for every sample, and run-all.sh and main.nf agree."

@@ -67,9 +67,13 @@ process INDEXCOV {
 
     stub:
     // The stub agrees with the samplesheet, so a stub run never stops here.
+    // A row with no sex reads unknown, or male when the BAM's name holds
+    // ".stub-male." (tests/test_sex_optional.sh: a sex inferred from the
+    // index reaches DeepVariant).
+    def stub_sex = meta.sex ?: (bam.name.contains('.stub-male.') ? 'male' : 'unknown')
     """
     mkdir -p indexcov
-    printf 'inferred_sex\\tCNchrX\\tCNchrY\\n%s\\tNA\\tNA\\n' ${meta.sex ?: 'unknown'} > ${meta.id}_sex_check.tsv
+    printf 'inferred_sex\\tCNchrX\\tCNchrY\\n%s\\tNA\\tNA\\n' ${stub_sex} > ${meta.id}_sex_check.tsv
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":

@@ -278,6 +278,13 @@
         "mismatch",
         "not_checked"
        ]
+      },
+      "sex_evidence": {
+       "enum": [
+        "vcf",
+        "bam_index",
+        "none"
+       ]
       }
      },
      "additionalProperties": {

@@ -30,6 +30,12 @@
 //! variant calls: reference blocks (`END=` in INFO) are skipped and a
 //! `<NON_REF>` or `<*>` allele is ignored.
 //!
+//! **A BAM** (`--indexcov`, a FASTQ or BAM row with no sex given): goleft
+//! indexcov's own call from the chrX and chrY copy numbers it reads from
+//! the BAM index (step 16, seconds per sample), before DeepVariant calls
+//! the sample. indexcov says `unknown` when the numbers fit neither sex.
+//! An exome has no indexcov (`--unknown-because`): its sex stays unknown.
+//!
 //! The table (`key\tvalue`) holds the declared and the inferred sex, the sex
 //! the run uses (the declared one, else the inferred one, else none), where
 //! it came from, the check of one against the other, the counts, and
@@ -296,9 +302,58 @@ pub fn infer(c: &Counts) -> (Option<Sex>, String) {
 /// What the reports say when the sex is neither given nor inferred.
 pub const SEX_UNKNOWN: &str = "sex unknown: not given and not inferable from the data";
 
-/// The table's rows, in order.
-pub fn table(declared: Option<Sex>, c: &Counts) -> Vec<(&'static str, String)> {
-    let (inferred, why) = infer(c);
+/// Where the sex was read from. It names the file to check on a mismatch,
+/// and what runs without a sex.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// The VCF's own calls (`--vcf`): a VCF-only row.
+    Vcf,
+    /// goleft indexcov's chrX and chrY copy numbers, from the BAM index
+    /// (step 16, `--indexcov`): a row DeepVariant calls.
+    BamIndex,
+    /// Nothing to read it from (`--unknown-because`): an exome, which
+    /// indexcov does not read.
+    Nothing,
+}
+
+impl Source {
+    /// The table's `sex_evidence`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Source::Vcf => "vcf",
+            Source::BamIndex => "bam_index",
+            Source::Nothing => "none",
+        }
+    }
+    fn file(self) -> &'static str {
+        match self {
+            Source::Vcf => "the VCF",
+            Source::BamIndex | Source::Nothing => "the BAM",
+        }
+    }
+    fn without(self) -> &'static str {
+        match self {
+            Source::Vcf => {
+                "Steps that need the sex run without it: PRS scores chr1-22 only, and sex-specific scores get no percentile"
+            }
+            Source::BamIndex | Source::Nothing => {
+                "Steps that need the sex run without it: DeepVariant calls chrX and chrY as diploid, ExpansionHunter and the Y-chromosome steps are skipped, PRS scores chr1-22 only, and sex-specific scores get no percentile"
+            }
+        }
+    }
+}
+
+/// The rows every table starts with: the declared, inferred and used sex,
+/// where the used one came from, and the check of one against the other;
+/// then `sex_evidence`, and `sex_note`, the sentence the reports show.
+/// `why` is the evidence in words; `middle` the source's own numbers.
+fn rows(
+    declared: Option<Sex>,
+    inferred: Option<Sex>,
+    why: &str,
+    source: Source,
+    middle: Vec<(&'static str, String)>,
+) -> Vec<(&'static str, String)> {
     let word = |s: Option<Sex>| s.map_or("", Sex::name).to_owned();
     let (used, from) = match (declared, inferred) {
         (Some(d), _) => (Some(d), "declared"),
@@ -313,9 +368,10 @@ pub fn table(declared: Option<Sex>, c: &Counts) -> Vec<(&'static str, String)> {
         (Some(d), Some(i)) => (
             "mismatch",
             format!(
-                "declared {}, but the genome reads as {} ({why}). The run used the declared sex. Check that the VCF is this person's; a sex-chromosome aneuploidy is the other explanation",
+                "declared {}, but the genome reads as {} ({why}). The run used the declared sex. Check that {} is this person's; a sex-chromosome aneuploidy is the other explanation",
                 d.name(),
-                i.name()
+                i.name(),
+                source.file()
             ),
         ),
         (Some(d), None) => (
@@ -334,17 +390,10 @@ pub fn table(declared: Option<Sex>, c: &Counts) -> Vec<(&'static str, String)> {
         ),
         (None, None) => (
             "not_checked",
-            format!(
-                "{SEX_UNKNOWN} ({why}). Steps that need the sex run without it: PRS scores chr1-22 only, and sex-specific scores get no percentile"
-            ),
+            format!("{SEX_UNKNOWN} ({why}). {}", source.without()),
         ),
     };
-    let ratio = if c.x_hom_alt > 0 {
-        format!("{:.3}", c.x_het as f64 / c.x_hom_alt as f64)
-    } else {
-        String::new()
-    };
-    vec![
+    let mut out = vec![
         ("declared_sex", word(declared)),
         (
             "inferred_sex",
@@ -353,6 +402,22 @@ pub fn table(declared: Option<Sex>, c: &Counts) -> Vec<(&'static str, String)> {
         ("sex", word(used)),
         ("sex_from", from.to_owned()),
         ("sex_check", check.to_owned()),
+    ];
+    out.extend(middle);
+    out.push(("sex_evidence", source.key().to_owned()));
+    out.push(("sex_note", note));
+    out
+}
+
+/// The table of a VCF's counts, in order.
+pub fn table(declared: Option<Sex>, c: &Counts) -> Vec<(&'static str, String)> {
+    let (inferred, why) = infer(c);
+    let ratio = if c.x_hom_alt > 0 {
+        format!("{:.3}", c.x_het as f64 / c.x_hom_alt as f64)
+    } else {
+        String::new()
+    };
+    let middle = vec![
         ("x_sites", c.x_sites.to_string()),
         ("x_het", c.x_het.to_string()),
         ("x_hom_alt", c.x_hom_alt.to_string()),
@@ -362,22 +427,83 @@ pub fn table(declared: Option<Sex>, c: &Counts) -> Vec<(&'static str, String)> {
             "y_in_header",
             if c.y_in_header { "yes" } else { "no" }.to_owned(),
         ),
-        ("sex_note", note),
-    ]
+    ];
+    rows(declared, inferred, &why, Source::Vcf, middle)
 }
 
-const USAGE: &str =
-    "usage: og qc infer-sex [-h] --vcf VCF [--declared-sex {,male,female}] --out OUT\n";
+/// What goleft indexcov read from a BAM index: the sex it calls from the
+/// chrX and chrY copy numbers, and those numbers (`NA` when it gave none).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Coverage {
+    pub inferred: Option<Sex>,
+    pub cn_x: String,
+    pub cn_y: String,
+}
+
+/// Reads INDEXCOV's `<id>_sex_check.tsv` (`inferred_sex`, `CNchrX`,
+/// `CNchrY`, a header and one row).
+pub fn coverage(path: &str) -> Result<Coverage, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let mut lines = text.lines().filter(|l| !l.trim().is_empty());
+    let (Some(head), Some(row)) = (lines.next(), lines.next()) else {
+        return Err(format!("{path}: no header and row"));
+    };
+    let head: Vec<&str> = head.split('\t').collect();
+    let row: Vec<&str> = row.split('\t').collect();
+    let cell = |k: &str| {
+        head.iter()
+            .position(|h| *h == k)
+            .and_then(|i| row.get(i))
+            .map(|v| v.trim().to_owned())
+            .ok_or_else(|| format!("{path}: no {k} column"))
+    };
+    let inferred = match cell("inferred_sex")?.as_str() {
+        "male" => Some(Sex::Male),
+        "female" => Some(Sex::Female),
+        _ => None,
+    };
+    Ok(Coverage {
+        inferred,
+        cn_x: cell("CNchrX")?,
+        cn_y: cell("CNchrY")?,
+    })
+}
+
+/// The table of a BAM's coverage (`Some`), or of a sample with nothing to
+/// read the sex from (`None`, with the reason).
+pub fn coverage_table(
+    declared: Option<Sex>,
+    cov: Option<&Coverage>,
+    unknown_because: &str,
+) -> Vec<(&'static str, String)> {
+    let Some(c) = cov else {
+        return rows(declared, None, unknown_because, Source::Nothing, Vec::new());
+    };
+    let numbers = format!("CNchrX {}, CNchrY {}", c.cn_x, c.cn_y);
+    let why = match c.inferred {
+        Some(_) => format!("goleft indexcov, from the BAM index: {numbers}"),
+        None => format!("goleft indexcov cannot tell from the BAM index: {numbers}"),
+    };
+    let middle = vec![("cn_x", c.cn_x.clone()), ("cn_y", c.cn_y.clone())];
+    rows(declared, c.inferred, &why, Source::BamIndex, middle)
+}
+
+const USAGE: &str = "usage: og qc infer-sex [-h] (--vcf VCF | --indexcov TSV | --unknown-because TEXT) [--declared-sex {,male,female}] --out OUT\n";
 
 const HELP: &str = "
-The sex of a sample from its VCF: somalier's chrX rule on the calls of
-chrX's single-copy part, checked against the calls on chrY's. Writes the
-sex the run uses (the declared one, else the inferred one, else none), the
-check of the declared sex against the genome, and the evidence.
+The sex of a sample from its VCF (somalier's chrX rule on the calls of
+chrX's single-copy part, checked against the calls on chrY's), or from its
+BAM index (goleft indexcov's call from the chrX and chrY copy numbers).
+Writes the sex the run uses (the declared one, else the inferred one, else
+none), the check of the declared sex against the genome, and the evidence.
 
 options:
   -h, --help            show this help message and exit
   --vcf VCF             the sample's VCF (its first sample's GT)
+  --indexcov TSV        INDEXCOV's <id>_sex_check.tsv
+  --unknown-because TEXT
+                        nothing to read: the sex is the declared one, else
+                        unknown, for this reason
   --declared-sex SEX    male, female, or empty for none
   --out OUT             the key/value table to write
 ";
@@ -388,10 +514,11 @@ fn usage_error(msg: &str) -> u8 {
     2
 }
 
-/// `og qc infer-sex ARGS`: the exit code. 1 when the VCF cannot be read or
-/// the table cannot be written.
+/// `og qc infer-sex ARGS`: the exit code. 1 when the VCF or the indexcov
+/// table cannot be read, or the table cannot be written.
 pub fn cli(args: &[String]) -> u8 {
-    let (mut vcf, mut declared, mut out) = (None, None, None);
+    let (mut vcf, mut indexcov, mut because, mut declared, mut out) =
+        (None, None, None, None, None);
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         if arg == "-h" || arg == "--help" {
@@ -404,6 +531,8 @@ pub fn cli(args: &[String]) -> u8 {
         };
         let slot = match flag {
             "--vcf" => &mut vcf,
+            "--indexcov" => &mut indexcov,
+            "--unknown-because" => &mut because,
             "--declared-sex" => &mut declared,
             "--out" => &mut out,
             _ => return usage_error(&format!("unrecognized arguments: {arg}")),
@@ -417,9 +546,17 @@ pub fn cli(args: &[String]) -> u8 {
         };
         *slot = Some(value);
     }
-    let (Some(vcf), Some(out)) = (vcf, out) else {
-        return usage_error("the following arguments are required: --vcf, --out");
+    let Some(out) = out else {
+        return usage_error("the following arguments are required: --out");
     };
+    if [vcf.is_some(), indexcov.is_some(), because.is_some()]
+        .iter()
+        .filter(|x| **x)
+        .count()
+        != 1
+    {
+        return usage_error("give one of --vcf, --indexcov and --unknown-because");
+    }
     let declared = match declared.as_deref().unwrap_or("") {
         "" => None,
         "male" => Some(Sex::Male),
@@ -430,14 +567,25 @@ pub fn cli(args: &[String]) -> u8 {
             ));
         }
     };
-    let c = match counts(&vcf) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("ERROR: {vcf}: {e}");
-            return 1;
+    let rows = if let Some(vcf) = vcf {
+        match counts(&vcf) {
+            Ok(c) => table(declared, &c),
+            Err(e) => {
+                eprintln!("ERROR: {vcf}: {e}");
+                return 1;
+            }
         }
+    } else if let Some(tsv) = indexcov {
+        match coverage(&tsv) {
+            Ok(c) => coverage_table(declared, Some(&c), ""),
+            Err(e) => {
+                eprintln!("ERROR: {e}");
+                return 1;
+            }
+        }
+    } else {
+        coverage_table(declared, None, because.as_deref().unwrap_or(""))
     };
-    let rows = table(declared, &c);
     let write = || -> io::Result<()> {
         let mut f = og_io::AtomicFile::create(&out)?;
         f.write_all(b"key\tvalue\n")?;
