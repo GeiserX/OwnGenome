@@ -14,7 +14,7 @@ Telomeres are protective caps at the ends of chromosomes that shorten with cell 
 
 - **Higher `tel_content` = more telomeric reads** (generally correlates with longer telomeres)
 - **Lower `tel_content` = fewer telomeric reads** (generally correlates with shorter telomeres)
-- There is no universal "normal" range — compare between samples of similar age, sequenced on the same platform
+- There is no universal "normal" range — compare only with samples of a similar age from the same specimen type (saliva and blood differ), the same library preparation and the same sequencing batch or lab; a shared platform alone is not enough
 
 ### Limitations
 
@@ -22,7 +22,7 @@ Telomeres are protective caps at the ends of chromosomes that shorten with cell 
 - **Not an age.** Telomere length follows age only across a population. For one person it is a rough estimate, and it is not an established standalone risk marker (Vaiserman and Krasnienkov 2021, Frontiers in Genetics 11:630186, https://doi.org/10.3389/fgene.2020.630186)
 - `tel_content` is a relative content, not a length: it cannot be converted to kilobases or compared with a length from a dedicated assay (TRF, Flow-FISH)
 - Step 10 does not measure telomere length. Short-read methods such as TelSeq or Computel estimate a mean length in kilobases, and dedicated assays (TRF, Flow-FISH) measure it; step 10 runs none of them
-- Useful only for **relative comparisons** between samples run on the same platform — not absolute measurements and not individual health predictions
+- Useful only for **relative comparisons** between samples of the same specimen type, library preparation and sequencing batch or lab — not absolute measurements and not individual health predictions
 
 ---
 
