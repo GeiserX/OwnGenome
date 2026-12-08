@@ -7,9 +7,10 @@
     known variant and gets no frequency, so the clinical filter would show a
     common allele as "frequency unknown". This keeps the PASS records ('.'
     too), splits multiallelic records and left-aligns indels against the
-    reference (bcftools norm -m -any -f), keeps the AD sum of a split when
-    the header defines AD (--keep-sum AD), drops the half whose genotype
-    carries no ALT (0/0), and leaves out the records of a contig the
+    reference (bcftools norm -m -any -f), writes the other ALT of a split
+    1/2 as missing (--multi-overlaps ., so 1/. and ./1, never a REF copy),
+    keeps the AD sum of a split when the header defines AD (--keep-sum AD),
+    drops the half whose genotype carries no ALT (0/.), and leaves out the records of a contig the
     reference lacks, saying how many contigs that is.
 
     Equivalent to: the normalisation in scripts/13-vep-annotation.sh, the
@@ -41,6 +42,8 @@ process VEP_NORM {
     # -T keeps the contigs the reference holds: bcftools norm stops at the
     # first record whose contig the FASTA lacks. -c wx warns on a REF base
     # that differs and leaves the record out, as step 13 does.
+    # --multi-overlaps . writes the other ALT of a split 1/2 as missing
+    # (1/. and ./1), not as a REF copy (1/0 and 0/1).
     awk -v OFS='\\t' '{print \$1, 1, 2147483647}' ${reference_fai} > \$T
     OFF_REF=\$(bcftools index -s ${vcf} \\
         | awk -F'\\t' 'NR == FNR {ref[\$1] = 1; next} \$3 > 0 && !(\$1 in ref) {n++} END {print n + 0}' ${reference_fai} -)
@@ -53,7 +56,7 @@ process VEP_NORM {
     # bcftools early and, under pipefail, fail the test.
     HDR=\$(bcftools view -h \$P)
     case "\$HDR" in *'##FORMAT=<ID=AD,'*) KEEP_SUM="--keep-sum AD" ;; esac
-    if ! bcftools norm -m -any \$KEEP_SUM -c wx -f ${reference} -T \$T -Oz -o \$N \$P 2> norm.log; then
+    if ! bcftools norm -m -any --multi-overlaps . \$KEEP_SUM -c wx -f ${reference} -T \$T -Oz -o \$N \$P 2> norm.log; then
         cat norm.log >&2
         exit 1
     fi
