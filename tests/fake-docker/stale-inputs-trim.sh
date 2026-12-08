@@ -57,6 +57,7 @@ case "$args" in
     out=$(host_path "$last")
     printf 'BAI\001\n' > "${out}.bai"
     printf 'BAM\001 run %s\n' "${FAKE_TAG:-1}" > "$out" ;;
+  *" samtools view -c -F 0x901 "*) echo 0 ;;
   *" samtools view -c "*) echo "${FAKE_PRIMARY:-6}" ;;
   *" samtools quickcheck "*) : ;;
   *) exec "${CASE_WORK}/hook-outputs" image "$@" ;;
