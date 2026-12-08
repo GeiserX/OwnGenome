@@ -27,6 +27,7 @@ Pinned in `versions.env`; [Image versions](versions.md) lists the current tags.
 ## Input
 
 - `${SAMPLE}/aligned/${SAMPLE}_sorted.bam` with its `.bai` (`ALIGN_DIR` as for the other BAM steps)
+  Short reads only. The step does not check the sequencing platform, so it also runs on a long-read (ONT or PacBio) BAM, but Mutect2's error model and filters, and the read-support limit, are validated for short reads only: read such a result, "No CHIP call" included, as not assessed ([long-read guide](long-read-guide.md#does-not-work-with-long-reads)).
 - the reference with its `.fai` and `.dict`
 - Ensembl's GRCh38 gene annotation, `reference/ensembl/Homo_sapiens.GRCh38.<release>.chr.gff3.gz` (`ENSEMBL_GFF_RELEASE` in `versions.env`, about 110 MB). Install it once with `./scripts/setup.sh --chip-data "${GENOME_DIR}"`; it is checked against `ENSEMBL_GFF_SHA256`.
 - Optional, and the same files as [step 29](29-mutect2-somatic.md): gnomAD's AF-only germline resource `somatic/af-only-gnomad.hg38.vcf.gz` and a panel of normals `somatic/1000g_pon.hg38.vcf.gz`, each with its `.tbi`. Without gnomAD, inherited variants are left out by their VAF only.

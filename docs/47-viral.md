@@ -43,6 +43,7 @@ HCV is an RNA virus with no DNA stage; its row stays because Moustafa et al. 201
 ## Input
 
 - `${SAMPLE}/aligned/${SAMPLE}_sorted.bam` with its `.bai` (`ALIGN_DIR` as for the other BAM steps). A VCF alone has no reads, so a sample without a BAM is left out.
+  Short reads only. The step does not check the sequencing platform, so it also runs on a long-read (ONT or PacBio) BAM, but its alignment preset and read thresholds are set for short reads and are not validated there: read such a result as not assessed ([long-read guide](long-read-guide.md#does-not-work-with-long-reads)).
 - the viral FASTA above (`VIRAL_REF` overrides its path, inside `GENOME_DIR`)
 
 ## Command

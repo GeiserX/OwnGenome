@@ -92,6 +92,8 @@ These tools are specifically designed for short-read data and will produce incor
 | 18 | CNVpytor | Read-depth model calibrated for short reads | Sniffles2 detects CNVs natively |
 | 19 | Delly | Paired-end and split-read model | Sniffles2 |
 | 21 | Cyrius (CYP2D6) | Short-read depth-based star allele caller | Paraphase (long-read CYP2D6 resolver), outside this pipeline (vendor workflows) |
+| 47 | minimap2 (`-x sr`) and `og viral report` (viral DNA) | Realigns the unmapped reads with the short-read preset, and its read counts and thresholds are set for short reads. The step does not check the platform, so it runs on a long-read BAM, and that result is not validated: read it as not assessed | None in this pipeline |
+| 49 | Mutect2, tumour-only (CHIP) | Its error model, read filters and orientation-bias filter are tuned and validated for short reads. The step does not check the platform, so it runs on a long-read BAM, and that result is not validated: read "No CHIP call" as not assessed | None in this pipeline |
 
 ---
 

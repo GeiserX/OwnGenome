@@ -1,0 +1,1 @@
+- The long-read guide now lists steps 47 (viral DNA) and 49 (CHIP) under the steps that do not work with long reads, and docs/47-viral.md and docs/49-chip.md say both are validated for short reads only: neither step checks the platform, so on an ONT or PacBio BAM their result, "No CHIP call" included, is not assessed.
