@@ -70,7 +70,7 @@ fn dedicated_caller_note(e: &Value) -> Option<String> {
 /// elsewhere in the genome (the coverage map's `paralog`).
 fn paralog_reasons(e: &Value) -> bool {
     list(e, &["reasons"]).iter().any(|r| {
-        matches!(r, Value::Str(t) if matches!(t.as_str(), "segdup" | "collapsed" | "false_duplication"))
+        matches!(r, Value::Str(t) if matches!(t.as_str(), "segdup" | "segdup_exon" | "collapsed" | "false_duplication"))
     })
 }
 

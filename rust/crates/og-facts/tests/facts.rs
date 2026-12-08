@@ -4371,3 +4371,21 @@ fn the_consensus_confirms_a_cyp2d6_call_spelled_with_tandem_copies() {
     assert_eq!(d6.len(), 1, "{:?}", coverage(&b, "CYP2D6"));
     assert_eq!(st(d6[0], &["confidence", "level"]), "high", "{:?}", d6[0]);
 }
+
+/// A gene in the catalog for a coding exon in a segmental duplication
+/// (`segdup_exon`) that step 16b could not read is a paralog problem, like
+/// one listed for its body (`segdup`), not low depth.
+#[test]
+fn an_unread_segdup_exon_gene_reads_as_paralog() {
+    let sections = full_sections().replace(
+        r#"{"gene":"PMS2","reasons":["segdup"],"share":0.81,"status":"not read"}"#,
+        r#"{"gene":"PMS2","reasons":["segdup_exon"],"share":0.81,"status":"not read"}"#,
+    );
+    let (bundle, _) = run("unread-segdup-exon", &sections);
+    let row = coverage(&bundle, "PMS2")[0];
+    assert_eq!(
+        (st(row, &["state"]), st(row, &["reason"])),
+        ("partial", "paralog"),
+        "{row:?}"
+    );
+}
