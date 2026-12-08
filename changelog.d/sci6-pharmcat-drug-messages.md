@@ -1,0 +1,1 @@
+- Step 27 now prints PharmCAT's notes on a drug under that drug, once per gene. The phenytoin and fosphenytoin rows of CYP2C9 now say that the dose holds only for people without HLA-B\*15:02, and the G6PD rows say that a VCF can write one X as two. `og dev fixture trim-pharmcat` keeps these notes and each annotation's population.
