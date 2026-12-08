@@ -275,8 +275,11 @@ echo "Combined alleles of neighbouring records: $(bcftools_run bcftools index -n
 # not GT="alt", which drops a half call such as ./1 that does carry the ALT allele.
 # --no-version keeps command lines out of the header. Last, the tag pass of
 # og clinvar join-adjacent marks each part of a matched combined allele
-# (PGP_PART_OF), and two hits in one gene that can be one allele but matched no
-# combined record (PGP_ONE_ALLELE).
+# (PGP_PART_OF), two hits in one gene that can be one allele but matched no
+# combined record (PGP_ONE_ALLELE), and, from the split calls, a hit with a
+# called variant at most 10 bases away that can sit on its haplotype
+# (PGP_NEIGHBOUR, cis or phase unknown): the combined change may alter the
+# same codon or reading frame, so the single record may not describe it.
 # The condition goes on too: CLNDN (ClinVar's disease name) and CLNDISDB (its
 # MONDO, OMIM and MedGen ids). A gene can carry more than one disease, and a
 # later step needs to know which one ClinVar asserted for this allele. Every
@@ -296,7 +299,7 @@ run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
     bcftools annotate --no-version -a '$(cpath "$CLINVAR_NORM")' --pair-logic exact \
       -c '${CLINVAR_COLS}' -Ou '$(cpath "$SHARED")' \
       | bcftools view --no-version -i 'GT~\"[1-9]\"' -Ov -o '$(cpath "${HITS}.untagged")'
-    /pgp-bin/og clinvar join-adjacent --mode tag '$(cpath "${HITS}.untagged")' > '$(cpath "${HITS}.part")'
+    /pgp-bin/og clinvar join-adjacent --mode tag --calls '$(cpath "$PASS_VCF")' '$(cpath "${HITS}.untagged")' > '$(cpath "${HITS}.part")'
     rm -f '$(cpath "${HITS}.untagged")'
     bcftools query -f '%CHROM\\t%POS\\t%REF\\t%ALT\\t[%GT]\\t%ID\\t%INFO/GENEINFO\\t%INFO/CLNSIG\\t%INFO/CLNREVSTAT\\n' \
       -o '$(cpath "${HITS_TSV}.body")' '$(cpath "${HITS}.part")'"

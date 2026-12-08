@@ -1,7 +1,7 @@
 //! The command lines of `og clinvar`.
 //!
 //! ```text
-//! og clinvar join-adjacent --mode prepare|finish|tag|build [--fasta REF] [--window N] [VCF]
+//! og clinvar join-adjacent --mode prepare|finish|tag|build [--fasta REF] [--calls VCF] [--window N] [VCF]
 //! og clinvar hits [--with-call-evidence] [HITS_VCF]
 //! og clinvar deep-intronic [--no-gvcf] [--min-gq N] [--min-dp N] SITES VCF_CALLS GVCF_CALLS
 //! og clinvar conflicting-subset [CLINVAR_VCF]
@@ -22,7 +22,7 @@ use og_intervals::fasta::Indexed;
 use crate::join::{self, Mode, WINDOW};
 use crate::{CallFloor, conflicting, hits, sites};
 
-const USAGE: &str = "usage: og clinvar join-adjacent --mode prepare|finish|tag|build [--fasta REF] [--window N] [VCF]
+const USAGE: &str = "usage: og clinvar join-adjacent --mode prepare|finish|tag|build [--fasta REF] [--calls VCF] [--window N] [VCF]
        og clinvar hits [--with-call-evidence] [HITS_VCF]
        og clinvar deep-intronic [--no-gvcf] [--min-gq N] [--min-dp N] SITES VCF_CALLS GVCF_CALLS
        og clinvar conflicting-subset [CLINVAR_VCF]
@@ -35,6 +35,7 @@ fn help() -> String {
 
   --mode M      join-adjacent: prepare, finish, tag or build
   --fasta REF   join-adjacent --mode build: the reference FASTA (indexed)
+  --calls VCF   join-adjacent --mode tag: the sample's split calls; a hit with a called neighbour within the window gets PGP_NEIGHBOUR
   --window N    join-adjacent: join two records when the second starts at most N bases after the first ends (default {WINDOW})
   --min-gq N    deep-intronic: the call floor, the lowest GQ of a plain reference call, never below 20; conflicting-hits: a call with a lower GQ is low confidence (default 30)
   --min-dp N    deep-intronic: the depth floor, the lowest DP of a plain reference call; conflicting-hits: a call with a lower DP is low confidence (default 10)
@@ -181,7 +182,7 @@ pub fn main(args: &[String]) -> u8 {
 }
 
 fn join_adjacent(args: &[String], out: &mut impl Write) -> u8 {
-    let l = match Line::parse(args, &["--mode", "--fasta", "--window"], &[]) {
+    let l = match Line::parse(args, &["--mode", "--fasta", "--calls", "--window"], &[]) {
         Ok(l) => l,
         Err(e) => return refuse(&e),
     };
@@ -206,6 +207,9 @@ fn join_adjacent(args: &[String], out: &mut impl Write) -> u8 {
         }
         _ => {}
     }
+    if l.get("--calls").is_some() && mode != Some("tag") {
+        return refuse("--calls goes with --mode tag only");
+    }
     let what = "join-adjacent";
     let input = match input(l.files.first().map(String::as_str)) {
         Ok(i) => i,
@@ -216,7 +220,10 @@ fn join_adjacent(args: &[String], out: &mut impl Write) -> u8 {
             join::join(Mode::Prepare, window, input, out).map_err(|e| e.to_string())
         }
         (Some("finish"), _) => join::finish(input, out).map_err(|e| e.to_string()),
-        (Some("tag"), _) => join::tag(input, window, out).map_err(|e| e.to_string()),
+        (Some("tag"), _) => match l.get("--calls").map(og_io::open).transpose() {
+            Ok(calls) => join::tag_near(input, window, calls, out).map_err(|e| e.to_string()),
+            Err(e) => Err(format!("{}: {e}", l.get("--calls").unwrap_or_default())),
+        },
         (Some("build"), Some(fasta)) => match Indexed::open(fasta) {
             Ok(mut ix) => {
                 join::join(Mode::Build(&mut ix), window, input, out).map_err(|e| e.to_string())

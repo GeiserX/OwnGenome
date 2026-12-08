@@ -36,7 +36,8 @@ pub fn row(line: &[u8], floor: &CallFloor) -> Vec<u8> {
 fn row_with_source(line: &[u8], floor: &CallFloor, array: bool, show_evidence: bool) -> Vec<u8> {
     let f = split(line, b'\t');
     let (mut geneinfo, mut clnsig, mut rev): (&[u8], &[u8], &[u8]) = (b"", b"", b"");
-    let (mut joined, mut part_of, mut one): (&[u8], &[u8], &[u8]) = (b"", b"", b"");
+    let (mut joined, mut part_of, mut one, mut near): (&[u8], &[u8], &[u8], &[u8]) =
+        (b"", b"", b"", b"");
     for kv in split(nth(&f, 8), b';') {
         let Some(eq) = kv.iter().position(|&c| c == b'=') else {
             continue;
@@ -49,6 +50,7 @@ fn row_with_source(line: &[u8], floor: &CallFloor, array: bool, show_evidence: b
             b"PGP_JOINED_FROM" => joined = v,
             b"PGP_PART_OF" => part_of = v,
             b"PGP_ONE_ALLELE" => one = v,
+            b"PGP_NEIGHBOUR" => near = v,
             _ => {}
         }
     }
@@ -87,7 +89,7 @@ fn row_with_source(line: &[u8], floor: &CallFloor, array: bool, show_evidence: b
         &gene,
         &words(clnsig),
         &words(rev),
-        &combined_note(joined, part_of, one, gt),
+        &combined_note(joined, part_of, one, near, gt),
         dp,
         gq,
         if low { b"yes" } else { b"no" },

@@ -324,6 +324,7 @@ impl Hit {
                 get("PGP_JOINED_FROM").as_bytes(),
                 get("PGP_PART_OF").as_bytes(),
                 get("PGP_ONE_ALLELE").as_bytes(),
+                get("PGP_NEIGHBOUR").as_bytes(),
                 gt.as_bytes(),
             ))
             .into_owned(),

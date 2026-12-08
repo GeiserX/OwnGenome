@@ -1027,6 +1027,28 @@ fn clinvar_combined_allele_notes_are_exact_and_keep_star_order() {
 }
 
 #[test]
+fn a_called_neighbour_qualifies_a_lone_clinvar_hit_in_the_summary() {
+    let d = Sample::new("clinvar-neighbour", "S");
+    let rows = format!(
+        "{VCF}chr22\t30000210\t4\tC\tT\t50\tPASS\tGENEINFO=SYNTH2:2;CLNSIG=Pathogenic;\
+         CLNREVSTAT=criteria_provided,_single_submitter;PGP_NEIGHBOUR=chr22:30000211:C:G:1:unknown\tGT\t0/1\n"
+    );
+    d.put(CLINVAR, &rows);
+    let want = "a called variant chr22:30000211 C>G sits 1 bp away (phase unknown); no ClinVar \
+                record of the combined change matched, and it may alter the same codon or reading \
+                frame, so this single-record classification may not apply";
+    let summary = d.collect();
+    let hits = array(data(&summary, "clinvar"), "hits");
+    assert_eq!(string(&hits[0], "combined_allele"), want);
+    let mut cli = Vec::new();
+    og_clinvar::hits::hits(rows.as_bytes(), &mut cli).unwrap();
+    assert_eq!(
+        String::from_utf8(cli).unwrap().split('\t').nth(9),
+        Some(want)
+    );
+}
+
+#[test]
 fn hla_concordance_and_kir_keep_the_comparison_and_no_read_reasons() {
     let bash = Sample::new("hla-qc", "S");
     put_hla_qc(&bash, false);

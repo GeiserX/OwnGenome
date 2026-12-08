@@ -95,10 +95,17 @@ pub fn half_call(gt: &[u8]) -> bool {
 }
 
 /// The note on a hit from step 06's combined-allele tags: a combined
-/// record, a part of one, or one that may be one allele with another hit;
-/// `.` when none. On an unphased het (`0/1`) the first two say the parts
-/// may sit on different haplotypes.
-pub fn combined_note(joined: &[u8], part_of: &[u8], one: &[u8], gt: &[u8]) -> Vec<u8> {
+/// record, a part of one, or one that may be one allele with another hit,
+/// and the called neighbours of `PGP_NEIGHBOUR` ([`neighbour_note`]); `.`
+/// when none. On an unphased het (`0/1`) the first two say the parts may
+/// sit on different haplotypes.
+pub fn combined_note(
+    joined: &[u8],
+    part_of: &[u8],
+    one: &[u8],
+    neighbour: &[u8],
+    gt: &[u8],
+) -> Vec<u8> {
     let phase: &[u8] = match gt.iter().position(|&c| c == b'/') {
         Some(i)
             if text::is_digits(&gt[..i])
@@ -118,16 +125,69 @@ pub fn combined_note(joined: &[u8], part_of: &[u8], one: &[u8], gt: &[u8]) -> Ve
             phase,
         ]
         .concat()
-    } else if !one.is_empty() {
-        [
-            b"possibly one allele with ",
-            &variants(one, b", ")[..],
-            b": check ClinVar for a combined record",
-        ]
-        .concat()
     } else {
-        b".".to_vec()
+        let mut notes = Vec::new();
+        if !one.is_empty() {
+            notes.push(
+                [
+                    b"possibly one allele with ",
+                    &variants(one, b", ")[..],
+                    b": check ClinVar for a combined record",
+                ]
+                .concat(),
+            );
+        }
+        if !neighbour.is_empty() {
+            notes.push(neighbour_note(neighbour));
+        }
+        if notes.is_empty() {
+            b".".to_vec()
+        } else {
+            notes.join(&b"; "[..])
+        }
     }
+}
+
+/// `PGP_NEIGHBOUR` (`CHROM:POS:REF:ALT:DISTANCE:PHASE` joined by `|`) in
+/// words: each called variant, how far it sits and whether it is on the
+/// same haplotype, then why the single record's classification may not
+/// describe the allele. It never calls the neighbour harmless.
+pub fn neighbour_note(v: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (i, x) in text::split(v, b'|').into_iter().enumerate() {
+        if i > 0 {
+            out.extend_from_slice(b"; ");
+        }
+        let f = text::split(x, b':');
+        let g = |k| text::nth(&f, k);
+        let phase: &[u8] = if g(6) == b"cis" {
+            b"same haplotype"
+        } else {
+            b"phase unknown"
+        };
+        out.extend(
+            [
+                b"a called variant ",
+                g(1),
+                b":",
+                g(2),
+                b" ",
+                g(3),
+                b">",
+                g(4),
+                b" sits ",
+                g(5),
+                b" bp away (",
+                phase,
+                b")",
+            ]
+            .concat(),
+        );
+    }
+    out.extend_from_slice(
+        b"; no ClinVar record of the combined change matched, and it may alter the same codon or reading frame, so this single-record classification may not apply",
+    );
+    out
 }
 
 /// `chr1:10:C:T|chr1:15:G:A` as `chr1:10 C>T<sep>chr1:15 G>A`.
@@ -261,22 +321,46 @@ mod tests {
     fn notes_say_when_an_unphased_het_may_be_two_haplotypes() {
         let j = b"chr1:10:C:T|chr1:15:G:A";
         assert_eq!(
-            combined_note(j, b"", b"", b"0/1"),
+            combined_note(j, b"", b"", b"", b"0/1"),
             b"combined allele of chr1:10 C>T + chr1:15 G>A; unphased, so the parts may sit on different haplotypes"
         );
         assert_eq!(
-            combined_note(j, b"", b"", b"0|1"),
+            combined_note(j, b"", b"", b"", b"0|1"),
             b"combined allele of chr1:10 C>T + chr1:15 G>A"
         );
         assert_eq!(
-            combined_note(b"", j, b"", b"01/1"),
+            combined_note(b"", j, b"", b"", b"01/1"),
             b"part of a combined allele: chr1:10 C>T, chr1:15 G>A"
         );
         assert_eq!(
-            combined_note(b"", b"", b"x", b"0/1"),
+            combined_note(b"", b"", b"x", b"", b"0/1"),
             b"possibly one allele with x: >: check ClinVar for a combined record"
         );
-        assert_eq!(combined_note(b"", b"", b"", b"0/1"), b".");
+        assert_eq!(combined_note(b"", b"", b"", b"", b"0/1"), b".");
+    }
+
+    #[test]
+    fn a_called_neighbour_qualifies_the_single_record() {
+        let tail = "; no ClinVar record of the combined change matched, and it may alter the same codon or reading frame, so this single-record classification may not apply";
+        assert_eq!(
+            String::from_utf8(combined_note(b"", b"", b"", b"chr1:101:A:G:1:cis", b"0|1")).unwrap(),
+            format!("a called variant chr1:101 A>G sits 1 bp away (same haplotype){tail}")
+        );
+        assert_eq!(
+            String::from_utf8(combined_note(
+                b"",
+                b"",
+                b"chr1:90:C:T",
+                b"chr1:101:A:G:1:unknown|chr1:95:G:GA:5:cis",
+                b"0/1"
+            ))
+            .unwrap(),
+            format!(
+                "possibly one allele with chr1:90 C>T: check ClinVar for a combined record; \
+                 a called variant chr1:101 A>G sits 1 bp away (phase unknown); \
+                 a called variant chr1:95 G>GA sits 5 bp away (same haplotype){tail}"
+            )
+        );
     }
 
     #[test]

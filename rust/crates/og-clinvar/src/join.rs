@@ -29,7 +29,12 @@
 //!   thing around `bcftools +fill-from-fasta -- -c INFO/PGP_JOIN_SEQ`.
 //! - [`tag`] marks the hits: each part of a matched combined allele gets
 //!   `PGP_PART_OF`, and two hits in one gene that can be one allele but
-//!   matched no combined record get `PGP_ONE_ALLELE`.
+//!   matched no combined record get `PGP_ONE_ALLELE`. Given the sample's
+//!   calls ([`tag_near`]), a hit outside a matched combined allele also gets
+//!   `PGP_NEIGHBOUR`: the called variants at most `window` bases away that
+//!   can sit on its haplotype. ClinVar classifies the single record; the
+//!   person's allele holds both changes, which may alter the same codon or
+//!   reading frame.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -38,7 +43,7 @@ use std::io::{self, BufRead, Write};
 use og_intervals::fasta::{FastaError, Indexed};
 
 use crate::hap::{Declared, Hap, gt_of, metric, weakest};
-use crate::text::{info_add, info_get, nth, same, set_column, split, upper, whole};
+use crate::text::{info_add, info_get, is_digits, nth, same, set_column, split, upper, whole};
 
 /// The default distance: the second part starts at most this many bases
 /// after the first ends.
@@ -52,6 +57,8 @@ const HEADER_LINES: [&[u8]; 3] = [
     b"##INFO=<ID=PGP_ONE_ALLELE,Number=1,Type=String,Description=\"Step 06: this hit and the one named, CHROM:POS:REF:ALT, are in one gene and can be one allele, but no combined ClinVar record matched: check ClinVar for one\">",
 ];
 const PASS_LINE: &[u8] = b"##FILTER=<ID=PASS,Description=\"All filters passed\">";
+/// The INFO header line [`tag_near`] adds when it reads the sample's calls.
+const NEIGHBOUR_LINE: &[u8] = b"##INFO=<ID=PGP_NEIGHBOUR,Number=1,Type=String,Description=\"Step 06: called variants at most the join window away from this hit that can sit on its haplotype, CHROM:POS:REF:ALT:DISTANCE:PHASE joined by |, PHASE cis (same haplotype) or unknown: no combined ClinVar record matched, and the combined change may alter the same codon or reading frame\">";
 
 /// Why a join could not finish.
 #[derive(Debug)]
@@ -482,6 +489,123 @@ struct Hit {
     genes: Vec<Vec<u8>>,
     hap: Option<Hap>,
     combined: bool,
+    /// The GT and the phase set (`.` without FORMAT/PS).
+    call: (Vec<u8>, Vec<u8>),
+}
+
+/// The alleles of a GT, each `true` when it is an ALT, and whether every
+/// separator is `|`; `None` for a GT with no ALT or that is not a GT.
+fn alt_alleles(gt: &[u8]) -> Option<(Vec<bool>, bool)> {
+    if gt.is_empty() {
+        return None;
+    }
+    let mut alleles = Vec::new();
+    for a in gt.split(|&c| c == b'/' || c == b'|') {
+        if !(is_digits(a) || a == b".") {
+            return None;
+        }
+        alleles.push(a.iter().any(|c| (b'1'..=b'9').contains(c)));
+    }
+    let phased = gt.contains(&b'|') && !gt.contains(&b'/');
+    alleles.contains(&true).then_some((alleles, phased))
+}
+
+/// How a called neighbour sits against a hit, from the two (GT, PS):
+/// `cis` when the genotypes put both ALTs on one haplotype (one of the two
+/// is homozygous, or both are phased in one phase set with an ALT on the
+/// same haplotype), `None` when one phase set puts them on different
+/// haplotypes, else `unknown` (unphased, or in different phase sets).
+fn neighbour_phase(hit: (&[u8], &[u8]), call: (&[u8], &[u8])) -> Option<&'static [u8]> {
+    let (h, hp) = alt_alleles(hit.0)?;
+    let (c, cp) = alt_alleles(call.0)?;
+    if h.iter().all(|&a| a) || c.iter().all(|&a| a) {
+        return Some(b"cis");
+    }
+    if hp && cp && hit.1 == call.1 && h.len() == c.len() {
+        return if h.iter().zip(&c).any(|(a, b)| *a && *b) {
+            Some(b"cis")
+        } else {
+            None
+        };
+    }
+    Some(b"unknown")
+}
+
+/// Each hit's called neighbours, by hit index: `(CHROM:POS:REF:ALT,
+/// DISTANCE:PHASE)` in the order of the calls.
+type Near = HashMap<usize, Vec<(Vec<u8>, Vec<u8>)>>;
+
+/// For each hit (by index), the calls of `calls` at most `window` bases
+/// before or after it that do not overlap it and carry an ALT, with their
+/// distance and [`neighbour_phase`]: `CHROM:POS:REF:ALT:DISTANCE:PHASE`.
+fn neighbours(hits: &[Hit], calls: impl BufRead, window: i64) -> io::Result<Near> {
+    let mut by_chrom: HashMap<&[u8], Vec<(i64, i64, usize)>> = HashMap::new();
+    for (i, h) in hits.iter().enumerate() {
+        if let Some((pos, end)) = h.span {
+            by_chrom.entry(&h.chrom).or_default().push((pos, end, i));
+        }
+    }
+    let mut longest: HashMap<&[u8], i64> = HashMap::new();
+    for (c, v) in by_chrom.iter_mut() {
+        v.sort();
+        longest.insert(c, v.iter().map(|(p, e, _)| e - p).max().unwrap_or(0));
+    }
+    let mut found: Near = HashMap::new();
+    for line in calls.split(b'\n') {
+        let line = line?;
+        if line.starts_with(b"#") {
+            continue;
+        }
+        let f = split(&line, b'\t');
+        let (c, ref_, alt) = (nth(&f, 1), nth(&f, 4), nth(&f, 5));
+        let Some(near) = by_chrom.get(c) else {
+            continue;
+        };
+        if f.len() < 10 || !plain(ref_) || !plain(alt) {
+            continue;
+        }
+        let Some(pos) = whole(f[1]).map(|p| p as i64) else {
+            continue;
+        };
+        let end = pos + ref_.len() as i64 - 1;
+        let call = (gt_of(f[8], f[9]), phase_set(f[8], f[9]));
+        let lo = pos - window - longest.get(c).copied().unwrap_or(0);
+        let start = near.partition_point(|(p, _, _)| *p < lo);
+        for &(hpos, hend, i) in near[start..]
+            .iter()
+            .take_while(|(p, _, _)| *p <= end + window)
+        {
+            let d = if pos > hend {
+                pos - hend
+            } else if hpos > end {
+                hpos - end
+            } else {
+                continue;
+            };
+            if d > window {
+                continue;
+            }
+            let h = &hits[i];
+            let Some(phase) = neighbour_phase((&h.call.0, &h.call.1), call) else {
+                continue;
+            };
+            let key = [c, b":", f[1], b":", ref_, b":", alt].concat();
+            let list = found.entry(i).or_default();
+            if !list.iter().any(|(k, _)| *k == key) {
+                list.push((key, [d.to_string().as_bytes(), b":", phase].concat()));
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// FORMAT/PS of a sample column, `.` when it has none.
+fn phase_set<'a>(fmt: &[u8], smp: &'a [u8]) -> &'a [u8] {
+    let s = split(smp, b':');
+    split(fmt, b':')
+        .iter()
+        .position(|k| *k == b"PS")
+        .map_or(b".", |i| nth(&s, i + 1))
 }
 
 /// The gene symbols of GENEINFO (`SYMBOL:ID|SYMBOL:ID`), empty ones left out.
@@ -499,7 +623,25 @@ fn genes(info: &[u8]) -> Vec<Vec<u8>> {
 /// gene, on the same haplotype, at most `window` bases away, when neither is
 /// a combined record or a part of one (naming those hits in file order).
 pub fn tag(input: impl BufRead, window: u64, out: &mut impl Write) -> io::Result<()> {
+    tag_near(input, window, None::<&[u8]>, out)
+}
+
+/// [`tag`], and with the sample's split calls (`calls`, the records the
+/// candidates were built from) `PGP_NEIGHBOUR` on each hit that is not a
+/// combined record or a part of one: the calls at most `window` bases away
+/// that carry an ALT and can sit on its haplotype (not the hit itself, nor a
+/// hit its `PGP_ONE_ALLELE` already names), each with its distance and its
+/// phase, `cis` when the genotypes show one haplotype and `unknown` when they
+/// cannot tell. A call that one phase set puts on the other haplotype is
+/// left out. The tag adds its `##INFO` line before `#CHROM`.
+pub fn tag_near(
+    input: impl BufRead,
+    window: u64,
+    calls: Option<impl BufRead>,
+    out: &mut impl Write,
+) -> io::Result<()> {
     let window = window as i64;
+    let with_calls = calls.is_some();
     let mut lines = Vec::new();
     for l in input.split(b'\n') {
         lines.push(l?);
@@ -528,11 +670,26 @@ pub fn tag(input: impl BufRead, window: u64, out: &mut impl Write) -> io::Result
                 None
             },
             combined: !from.is_empty(),
+            call: if f.len() >= 10 {
+                (gt_of(f[8], f[9]).to_vec(), phase_set(f[8], f[9]).to_vec())
+            } else {
+                (Vec::new(), Vec::new())
+            },
         });
     }
+    let near = match calls {
+        Some(c) => neighbours(&hits, c, window)?,
+        None => HashMap::new(),
+    };
+    let has_line = lines
+        .iter()
+        .any(|l| l.starts_with(b"##INFO=<ID=PGP_NEIGHBOUR,"));
     let mut r = 0;
     for line in &lines {
         if line.starts_with(b"#") {
+            if with_calls && !has_line && line.starts_with(b"#CHROM") {
+                put(out, NEIGHBOUR_LINE)?;
+            }
             put(out, line)?;
             continue;
         }
@@ -548,14 +705,15 @@ pub fn tag(input: impl BufRead, window: u64, out: &mut impl Write) -> io::Result
                     &info_add(info, &[&b"PGP_PART_OF="[..], of].concat()),
                 ),
             )?;
-        } else if let (false, Some(hap), Some((pos, end))) = (h.combined, &h.hap, h.span) {
+        } else if let (false, Some((pos, end))) = (h.combined, h.span) {
             let mut other = Vec::new();
             for (j, o) in hits.iter().enumerate() {
                 if j == r
                     || o.combined
                     || part_of.contains_key(&o.key)
                     || !same(&o.chrom, &h.chrom)
-                    || o.hap.as_ref() != Some(hap)
+                    || h.hap.is_none()
+                    || o.hap != h.hap
                 {
                     continue;
                 }
@@ -575,17 +733,28 @@ pub fn tag(input: impl BufRead, window: u64, out: &mut impl Write) -> io::Result
                 }
                 other.extend_from_slice(&o.key);
             }
-            if other.is_empty() {
+            let named = split(&other, b'|');
+            let mut close = Vec::new();
+            for (key, how) in near.get(&r).into_iter().flatten() {
+                if *key == h.key || named.contains(&key.as_slice()) {
+                    continue;
+                }
+                if !close.is_empty() {
+                    close.push(b'|');
+                }
+                close.extend([&key[..], b":", how].concat());
+            }
+            let mut info = info.to_vec();
+            if !other.is_empty() {
+                info = info_add(&info, &[&b"PGP_ONE_ALLELE="[..], &other].concat());
+            }
+            if !close.is_empty() {
+                info = info_add(&info, &[&b"PGP_NEIGHBOUR="[..], &close].concat());
+            }
+            if other.is_empty() && close.is_empty() {
                 put(out, line)?;
             } else {
-                put(
-                    out,
-                    &set_column(
-                        line,
-                        8,
-                        &info_add(info, &[&b"PGP_ONE_ALLELE="[..], &other].concat()),
-                    ),
-                )?;
+                put(out, &set_column(line, 8, &info))?;
             }
         } else {
             put(out, line)?;
