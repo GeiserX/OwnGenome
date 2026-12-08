@@ -257,6 +257,19 @@ fn readings_that_said_more_than_their_studies_are_gone() {
     assert!(ugt["het"].contains("bilirubin"), "{ugt:?}");
 }
 
+/// FUT2's stop codon: c.461G>A is p.Trp154Ter on NM_000511.6, and W143X
+/// is c.428G>A in the original numbering. The note pairs each with its own.
+#[test]
+fn fut2_note_pairs_each_numbering_with_its_own_protein_change() {
+    let note = &row(&traits(), "rs601338")["note"];
+    assert!(
+        note.contains("NM_000511.6:c.461G>A (p.Trp154Ter)"),
+        "{note}"
+    );
+    assert!(note.contains("c.428G>A (W143X)"), "{note}");
+    assert!(!note.contains("W143X in the original numbering (c.461G>A"), "{note}");
+}
+
 /// The lines of a rule in the rules table, split at tabs.
 fn rule_lines(text: &str, rule: &str) -> Vec<Vec<String>> {
     text.lines()
