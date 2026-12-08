@@ -556,10 +556,18 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
         || classifications_disagree(cpsr, final_class);
     let inheritance = str_val(val(row, "inheritance"));
     let recessive = inheritance.eq_ignore_ascii_case("AR");
-    // CPSR's mode of inheritance for an X-linked gene (XL, XR, XLR, ...).
-    let x_linked = inheritance
-        .get(..1)
-        .is_some_and(|first| first.eq_ignore_ascii_case("x"));
+    // CPSR's mode of inheritance for an X-linked gene (XL, XR, XLR, XD,
+    // ...). X-linked dominant (XD, XLD): one copy can cause the condition,
+    // so such a call stays where a dominant one goes. X-linked recessive
+    // (XR, XLR): a heterozygote with two X chromosomes is a carrier, often
+    // unaffected. XL alone says neither: some XL cancer genes cause the
+    // condition in heterozygotes (AMER1: heterozygous females have
+    // osteopathia striata with cranial sclerosis, which carries a Wilms
+    // tumour risk).
+    let moi = inheritance.to_ascii_uppercase();
+    let x_dominant = moi.starts_with("XD") || moi.starts_with("XLD");
+    let x_recessive = moi.starts_with("XR") || moi.starts_with("XLR");
+    let x_linked = moi.starts_with('X') && !x_dominant;
     let heterozygous = matches!(
         str_val(val(row, "genotype")).to_ascii_lowercase().as_str(),
         "heterozygous" | "het" | "0/1" | "1/0" | "0|1" | "1|0"
@@ -599,11 +607,17 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
         description.push_str(" This call needs confirmation.");
         (Level::Review, format!("CPSR call for review ({gene_name})"))
     } else if x_linked && heterozygous {
-        description.push_str(
-            " CPSR found one heterozygous variant of this class in an X-linked gene. \
+        description.push_str(if x_recessive {
+            " CPSR found one heterozygous variant of this class in an X-linked recessive gene. \
              A person with two X chromosomes who carries one copy is often unaffected or \
-             mildly affected, and a son can inherit it. The personal risk needs review.",
-        );
+             mildly affected, and a son can inherit it. The personal risk needs review."
+        } else {
+            " CPSR found one heterozygous variant of this class in an X-linked gene and does \
+             not say whether one copy causes the condition. In some X-linked genes a person \
+             with one copy can be affected; in others a carrier is often unaffected. A son \
+             can inherit it. The personal risk needs review with the condition and family \
+             history."
+        });
         (
             Level::Review,
             format!("CPSR X-linked finding ({gene_name})"),

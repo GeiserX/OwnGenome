@@ -1457,6 +1457,12 @@ fn cpsr_x_linked_heterozygote_is_review_not_cancer_predisposition() {
            "low_confidence": false},
           {"gene": "GPC3", "variant": "X:133800000 A>G", "final": "Pathogenic",
            "clinvar": "Pathogenic", "genotype": "homozygous", "inheritance": "XL",
+           "low_confidence": false},
+          {"gene": "AMER1", "variant": "X:64190000 C>T", "final": "Pathogenic",
+           "clinvar": "Pathogenic", "genotype": "heterozygous", "inheritance": "XL",
+           "low_confidence": false},
+          {"gene": "FMR1", "variant": "X:147912000 G>A", "final": "Pathogenic",
+           "clinvar": "Pathogenic", "genotype": "heterozygous", "inheritance": "XD",
            "low_confidence": false}
         ]}}}}"#,
     );
@@ -1478,4 +1484,32 @@ fn cpsr_x_linked_heterozygote_is_review_not_cancer_predisposition() {
     }
     // A hemizygous (written homozygous) call keeps its level.
     assert_eq!(level("GPC3").0, "act");
+    // XL alone does not say a heterozygote is mild: AMER1 heterozygous
+    // females have osteopathia striata with cranial sclerosis, in which
+    // Wilms tumour is reported. Only an X-linked recessive row says carrier.
+    let words = |gene: &str| {
+        let f = findings
+            .iter()
+            .find(|f| text(field(f, "gene")) == gene)
+            .unwrap();
+        text(field(f, "text")).to_owned()
+    };
+    for gene in ["WAS", "AMER1"] {
+        let w = words(gene);
+        assert!(
+            !w.contains("often unaffected or mildly affected"),
+            "{gene}: {w}"
+        );
+        assert!(
+            w.contains("does not say whether one copy causes the condition"),
+            "{gene}: {w}"
+        );
+    }
+    assert!(words("DKC1").contains("X-linked recessive gene"));
+    // X-linked dominant: one copy can cause the condition, so it is not
+    // moved down to a review.
+    assert_eq!(
+        level("FMR1"),
+        ("act".to_owned(), "Cancer predisposition (FMR1)".to_owned())
+    );
 }
