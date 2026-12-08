@@ -92,9 +92,8 @@ pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
         head += &format!("; uncalibrated (outside HLA and KIR, so neither pass nor fail): {n}");
     }
     if m > 0 {
-        head += &format!(
-            "; uncalibrated at HLA and KIR (a distance the filter was not set on): {m}"
-        );
+        head +=
+            &format!("; uncalibrated at HLA and KIR (a distance the filter was not set on): {m}");
     }
     let mut out = vec![head];
     for x in loci {
