@@ -11,15 +11,24 @@ This page says how to move an install to a newer release. It has the steps for e
     ```bash
     cd /path/to/OwnGenome
     git fetch --tags origin
-    git checkout v1.0.0   # the release you move to
+    git tag --list 'v*' --sort=-v:refname | head -n 5   # the newest releases
+    git checkout vX.Y.Z   # the release you move to
     ```
+
+    Put the release you move to in place of `vX.Y.Z`. [GitHub Releases](https://github.com/GeiserX/OwnGenome/releases) marks the newest one.
 
 4. Name your data folder for this shell: `export GENOME_DIR=/path/to/your/data`. `validate-setup.sh` and `run-all.sh` read it from the environment, so it must be exported.
 5. Run setup again with the same folder: `./scripts/setup.sh "$GENOME_DIR"`. It keeps what is already installed and current. It installs what the new release pins: the `og` binaries, images, references and databases.
 6. Check each sample before you run it: `./scripts/validate-setup.sh <sample>`.
 7. Run the sample as before: `./scripts/run-all.sh <sample> <male|female>`. A rerun reuses each finished step.
 
-To go back, check out the release from step 1. A major release can need more than that: its section says what.
+To go back:
+
+1. Check out the release you noted in step 1: `git checkout <that release>`.
+2. Run setup again, as in step 5. It installs the `og` binaries and the images that release pins.
+3. Run each sample again, as in step 7, so its results come from that release.
+
+A major release can need more than that: its section says what.
 
 ## Upgrading to 1.0
 

@@ -1,0 +1,2 @@
+- The GitHub Stars badge in the README and on the docs home links to the repository page; its stargazers page answered 404 to visitors who are not signed in.
+- `UPGRADING.md` no longer names one release in "Every upgrade": it shows how to list the newest tags, and the way back lists its three steps.
