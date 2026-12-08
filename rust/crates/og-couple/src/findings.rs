@@ -788,8 +788,9 @@ pub fn repeats(
 /// Each FXN repeat estimate with its own interval, as [`fmr1`] reads FMR1:
 /// an allele is expanded when its interval lies at `least` (66 GAA) or more;
 /// an estimate or an interval upper bound that reaches 66 with an interval
-/// that crosses it, a FILTER other than PASS, or no usable interval makes
-/// the finding unresolved (`low`), not expanded.
+/// that crosses it, a FILTER other than PASS or `.`, an unread estimate or
+/// no usable interval makes the finding unresolved (`low`), not expanded,
+/// also when no estimate reaches 66.
 fn fxn(cn: &str, ci: Option<&str>, filter: &str, least: i64, unit: &str) -> Option<Finding> {
     let band = |n: i64| {
         if n >= least {
@@ -845,7 +846,10 @@ fn fxn(cn: &str, ci: Option<&str>, filter: &str, least: i64, unit: &str) -> Opti
         };
         alleles.push(label);
     }
-    if !candidate {
+    // A negative needs a usable estimate under 66 with its interval for
+    // both copies: a failed call or an unread copy stays unresolved, never
+    // "0 expanded".
+    if !candidate && !unresolved {
         return None;
     }
     let mut f = Finding::new(

@@ -493,6 +493,29 @@ fn fxn_reads_filter_and_interval_and_says_when_it_was_not_called() {
         "condition-specific review"
     );
     assert!(report.contains("0 expanded, 1 unresolved"), "{report}");
+    // A failed call, or a second copy left unread, is unresolved even when
+    // no estimate or interval reaches 66: never "0 expanded".
+    for (name, record) in [
+        (
+            "lowdepth_short",
+            eh_call("FXN", "LowDepth", "12/60", "12-12/58-62"),
+        ),
+        ("second_unread", eh_call("FXN", "PASS", "12/.", "12-12/.")),
+    ] {
+        let (rows, report) = screen(name, &record);
+        assert_eq!(
+            cell(&rows, "FXN", "offspring_risk"),
+            "condition-specific review",
+            "{name}: {rows:?}"
+        );
+        assert!(
+            report.contains("0 expanded, 1 unresolved"),
+            "{name}: {report}"
+        );
+    }
+    // Both copies read, PASS, under 66 with their intervals: a negative.
+    let (_, report) = screen("short", &eh_call("FXN", "PASS", "12/20", "12-12/19-21"));
+    assert!(!report.contains("1 unresolved"), "{report}");
     // No FXN record: not called, and listed as not assessed.
     let (_, report) = screen("uncalled", "");
     assert!(report.contains("0 expanded; FXN not called"), "{report}");
