@@ -352,7 +352,7 @@
   Nearest ancient groups:
      1. Spain_BA (2000 BCE, Spain; 10 people)
      2. France_N (, France; 5 people)
-  Closeness on this PCA is genetic similarity, not descent: a genome near an ancient group shares ancestry with it and does not descend from those people. qpAdm models are not part of step 44; docs/44-ancient.md says how to read the plot. Plot: ancient/S_ancient_pca.svg
+  Closeness on this PCA is genetic similarity, not descent: a genome near an ancient group shares ancestry with it and does not descend from those people. qpAdm models are not part of step 44. The axes come from an uneven present-day panel in which five 1000 Genomes European groups can hold most of the people, so the nearest groups depend on that panel; docs/44-ancient.md says how to read the plot. Plot: ancient/S_ancient_pca.svg
 
 ## Runs of Homozygosity
 ---

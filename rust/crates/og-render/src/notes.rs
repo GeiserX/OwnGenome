@@ -34,7 +34,9 @@ pub const EXOMISER_NOTE: &str = "A ranking to bring to a clinical geneticist, no
     splice variants only (docs/48-exomiser.md).";
 pub const ANCIENT_NOTE: &str = "Closeness on this PCA is genetic similarity, not descent: a genome near an ancient \
     group shares ancestry with it and does not descend from those people. qpAdm models are \
-    not part of step 44; docs/44-ancient.md says how to read the plot.";
+    not part of step 44. The axes come from an uneven present-day panel in which five \
+    1000 Genomes European groups can hold most of the people, so the nearest groups depend \
+    on that panel; docs/44-ancient.md says how to read the plot.";
 pub const COUPLE_NOTE: &str = "A screen, not a diagnosis: the couple report (couple_<a>_<b>.md in the family folder) \
     lists the genes, variant types and repeats it does not see. These counts are of its \
     gene table: a carrier deletion allele from read depth (step 35), and a possible shared \

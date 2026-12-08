@@ -752,6 +752,10 @@ fn the_report_writes_its_files_and_both_reports_show_them() {
     assert!(report.contains("Ancient Populations (AADR PCA, step 44)"));
     assert!(report.contains("1. Steppe_EBA ("), "{report}");
     assert!(report.contains("not descent"));
+    // The note says the axes come from an uneven panel, in both reports.
+    let uneven = "The axes come from an uneven present-day panel in which five 1000 Genomes European groups can hold most of the people, so the nearest groups depend on that panel";
+    assert!(report.contains(uneven), "{report}");
+    assert!(page.contains(uneven), "the HTML caveat");
     assert!(report.contains("Plot: ancient/S_ancient_pca.svg"));
 
     let (code, _, err) = r.run(&pe, &pe, false);

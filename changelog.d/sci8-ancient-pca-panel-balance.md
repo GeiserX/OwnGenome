@@ -1,0 +1,1 @@
+- Ancient populations (step 44): the report caveat and docs/44-ancient.md now say that the PCA axes come from an uneven present-day panel, with no cap per group, in which five 1000 Genomes European groups can hold most of the people, so the nearest ancient groups depend on that panel.
