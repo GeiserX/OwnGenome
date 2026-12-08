@@ -76,10 +76,20 @@ if [ -z "$GVCF" ]; then
   GVCF=$CHECKED_VCF
   echo "NOTE: no validated gVCF for ${SAMPLE}; reading ${GVCF}. Reference sites without variant calls read as no calls."
 fi
+# Step 30's enriched VCF, unless step 13 wrote a newer annotation after it
+# (a Nextflow rerun of step 13 leaves step 30's file in place): then step
+# 13's, as step 30 itself decides when to rebuild.
 ANN=""
-for f in "${S}/vep/${SAMPLE}_annotated.vcf.gz" "${S}/vep/${SAMPLE}_vep.vcf.gz"; do
-  if [ -s "$f" ]; then ANN=$f; break; fi
-done
+ANN30="${S}/vep/${SAMPLE}_annotated.vcf.gz"
+ANN13="${S}/vep/${SAMPLE}_vep.vcf.gz"
+if [ -s "$ANN30" ] && { [ ! -s "$ANN13" ] || [ ! "$ANN30" -ot "$ANN13" ]; }; then
+  ANN=$ANN30
+elif [ -s "$ANN13" ]; then
+  ANN=$ANN13
+  if [ -s "$ANN30" ]; then
+    echo "NOTE: vep/${SAMPLE}_annotated.vcf.gz (step 30) is older than vep/${SAMPLE}_vep.vcf.gz (step 13); reading step 13's annotation. Rerun step 30 for its scores."
+  fi
+fi
 # An annotation older than the callset can hold the genotypes of an earlier
 # callset (vcf/<sample>.vcf.gz replaced without rerunning step 13). og marks
 # each genotype it reads from it.
