@@ -1,0 +1,1 @@
+- Step 13 and the Nextflow `VEP_NORM` process now split a multiallelic call with `bcftools norm --multi-overlaps .`, so the two halves of a 1/2 call read `1/.` and `./1`. Before, they read `1/0` and `0/1`, which claimed a reference copy the sample does not carry. Step 23 marks the call check of such a half unknown.
