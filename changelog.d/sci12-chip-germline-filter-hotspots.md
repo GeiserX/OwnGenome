@@ -1,0 +1,1 @@
+- CHIP (step 49): an in-class change whose only failing filter is `germline` stays `filtered` and is not counted, but its note in `chip/<sample>_chip.tsv` now says the gnomAD resource lists some CHIP hotspot alleles, so it may be a real clone, and asks for a review. docs/49-chip.md says the same, and that the report can then still read "No CHIP call."

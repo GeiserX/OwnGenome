@@ -405,6 +405,36 @@ fn the_chip_classes() {
     assert_eq!(status(&tp53("340E>340K")), "other_change");
 }
 
+/// An in-class change whose only failing filter is `germline` stays
+/// `filtered`, not counted, but its note says the gnomAD resource lists
+/// some CHIP hotspot alleles, so it may be a real clone. The same call that
+/// passed is `chip`; an out-of-class change filtered as germline, and an
+/// in-class one with another filter too, keep the plain note.
+#[test]
+fn a_hotspot_filtered_only_as_germline_is_unresolved_not_dropped() {
+    let germline = |c: Call<'static>| Call {
+        flt: "germline",
+        ..c
+    };
+    let r = rows_of(&[germline(r882())]).unwrap();
+    assert_eq!(r[0]["status"], "filtered");
+    assert_eq!(r[0]["class"], "missense");
+    assert_eq!(
+        r[0]["note"],
+        "FilterMutectCalls: germline. The gnomAD resource lists some CHIP hotspot alleles, seen in older donors with clones, so this in-class change may be a real clone filtered as germline: unresolved, review it, not counted"
+    );
+    assert_eq!(status(&r882()), "chip");
+    let other = germline(call("chr2", 25_234_380, D, "DNMT3A", T, "880M>880L"));
+    let r = rows_of(&[other]).unwrap();
+    assert_eq!(r[0]["note"], "FilterMutectCalls: germline");
+    let two = Call {
+        flt: "germline;weak_evidence",
+        ..r882()
+    };
+    let r = rows_of(&[two]).unwrap();
+    assert_eq!(r[0]["note"], "FilterMutectCalls: germline;weak_evidence");
+}
+
 #[test]
 fn cbl_exon_nine_extends_beyond_the_linker_and_ring_finger_rule() {
     let cbl = |pos, aa| Call {

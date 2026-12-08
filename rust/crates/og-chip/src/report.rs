@@ -327,6 +327,14 @@ pub fn parse_bcsq(field: &str, tx: &str) -> Bcsq {
     Bcsq::default()
 }
 
+/// The note of an in-class change whose only failing filter is `germline`.
+/// gnomAD's AF-only resource lists some CHIP hotspot alleles (JAK2 V617F,
+/// DNMT3A R882H and R882C, ASXL1 G646Wfs), seen in older donors with clones,
+/// and FilterMutectCalls weighs each allele by that frequency, so a real
+/// clone at a hotspot can be marked `germline` (Pich et al. 2022, Methods,
+/// keep the hotspots out of their own frequency filter for this reason).
+const GERMLINE_HOTSPOT: &str = "The gnomAD resource lists some CHIP hotspot alleles, seen in older donors with clones, so this in-class change may be a real clone filtered as germline: unresolved, review it, not counted";
+
 /// The class a change belongs to (`""` when none) and why.
 pub fn in_class(row: &Row, b: &Bcsq, exon: i128, nexons: usize) -> (&'static str, String) {
     let trunc = parse_truncating(&row.truncating).unwrap_or(Truncating::None);
@@ -480,7 +488,14 @@ pub fn classify(
                     ),
                 )
             } else if flt != "PASS" && flt != "." {
-                ("filtered", format!("FilterMutectCalls: {flt}"))
+                if flt == "germline" && !cls.is_empty() {
+                    (
+                        "filtered",
+                        format!("FilterMutectCalls: germline. {GERMLINE_HOTSPOT}"),
+                    )
+                } else {
+                    ("filtered", format!("FilterMutectCalls: {flt}"))
+                }
             } else if alt_reads < i128::from(MIN_ALT_READS) {
                 (
                     "low_support",
