@@ -16,7 +16,9 @@
 #     loss; with chrX depth at 0.85 and the chrX sites at 0.5 +- 0.088 (one X
 #     lost in 30% of the cells) it reads about 0.30 from allele fractions
 #     and, from depth, 0.30 on top of what HG002's own chrX slice reads
-#     (about 0.25 here, as that slice reads 3% above two copies), detected.
+#     (about 0.25 here, as that slice reads 3% above two copies). The
+#     fixture reads chrX in proximal Xq only, so how far along chrX the
+#     change runs is not known: extent_unresolved, with both shares kept.
 # The fixture holds six 200 to 300 kb stretches of chrY (2.70-3.00, 6.80-7.00,
 # 12.60-12.80, 14.60-14.80, 19.60-19.80 and 20.50-20.70 Mb), each in a different
 # piece of the single-copy part the estimate reads (about 120 blocks of 10 kb;
@@ -139,7 +141,7 @@ check "woman, one X lost in 30%: the depth loss reads ${WANTW} ($(tval "$TW" mos
   "$(awk -v w="$WANTW" 'BEGIN { print w + 0.05 }')"
 check "woman, one X lost in 30%: the allele-fraction loss reads about 0.30 ($(tval "$TW" mosaic_loss_af))" \
   within "$(tval "$TW" mosaic_loss_af)" 0.20 0.40
-check_eq "woman, one X lost in 30%: detected" "$(tval "$TW" mosaic_call)" detected
+check_eq "woman, one X lost in 30%, chrX read in one stretch: extent_unresolved" "$(tval "$TW" mosaic_call)" extent_unresolved
 rm -rf "${G:?}/${W}" "${G}/reference/mosaic_fixture"
 
 finish

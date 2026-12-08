@@ -56,7 +56,7 @@
    "state": "unreadable",
    "source": null,
    "file_date": null,
-   "note": "S_sample_qc.tsv has no mosaic_call row (detected, not_detected, gain, regional, not_estimated)",
+   "note": "S_sample_qc.tsv has no mosaic_call row (detected, not_detected, gain, regional, extent_unresolved, not_estimated)",
    "data": {}
   },
   "read_count": {

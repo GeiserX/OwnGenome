@@ -319,16 +319,16 @@ fn a_woman_reads_from_depth_and_from_allele_fractions() {
     );
     assert!(r.near("mosaic_loss_depth", 0.30, 0.04), "{r:?}");
     assert!(r.near("mosaic_loss_af", 0.30, 0.08), "{r:?}");
-    assert_eq!(r.get("mosaic_call"), "detected");
-    assert!(r.get("mosaic_reason").contains("lost one X"));
+    // chrX is read in proximal Xq only, so how far the change runs is not
+    // known (a_shift_in_part_of_chrx_is_not_a_whole_x_loss reads it whole).
+    assert_eq!(r.get("mosaic_call"), "extent_unresolved", "{r:?}");
 
     let r = run(
         &table("female", "female"),
         Some(&reg),
         Some(&d.put("fcn.vcf", &vcf(d30, 0.0, 4))),
     );
-    assert_eq!(r.get("mosaic_call"), "detected");
-    assert!(r.get("mosaic_reason").contains("copy-neutral"));
+    assert_eq!(r.get("mosaic_call"), "extent_unresolved", "{r:?}");
     assert!(r.near("mosaic_loss_depth", 0.0, 0.05), "{r:?}");
 }
 
@@ -581,8 +581,8 @@ fn a_table_that_is_not_utf8_names_its_own_line() {
 
 /// A woman's windows with chrX read in one stretch of each of
 /// [`X_BINS`] (Xp 20.0-21.3 Mb, proximal Xq 73.2-74.5 Mb, distal Xq
-/// 130.0-131.3 Mb), each at its own depth.
-fn x3_regions(depths: [f64; 3]) -> String {
+/// 130.0-131.3 Mb), each at its own depth; `None` leaves the stretch out.
+fn x3_regions(depths: [Option<f64>; 3]) -> String {
     let mut rng = Rng(11);
     let mut o = String::new();
     windows(&mut o, "chr1", 1_000_000, 4_000_000, 30.0, &mut rng);
@@ -591,14 +591,17 @@ fn x3_regions(depths: [f64; 3]) -> String {
         .into_iter()
         .zip(depths)
     {
-        windows(&mut o, "chrX", start, start + 1_300_000, depth, &mut rng);
+        if let Some(depth) = depth {
+            windows(&mut o, "chrX", start, start + 1_300_000, depth, &mut rng);
+        }
     }
     o
 }
 
 /// Heterozygous SNVs: 20,000 on chr1 at 0.5, and 3,000 in each of the
-/// three chrX stretches of [`x3_regions`] at 0.5 ± that stretch's `d`.
-fn x3_vcf(ds: [f64; 3]) -> String {
+/// three chrX stretches of [`x3_regions`] at 0.5 ± that stretch's `d`;
+/// `None` leaves the stretch out.
+fn x3_vcf(ds: [Option<f64>; 3]) -> String {
     let mut rng = Rng(12);
     let mut side = Rng(13);
     let mut o = String::from(
@@ -617,6 +620,7 @@ fn x3_vcf(ds: [f64; 3]) -> String {
         site(&mut o, "chr1", 1_000_000 + 100 * i, 0.5);
     }
     for (start, d) in [20_000_000, 73_200_000, 130_000_000].into_iter().zip(ds) {
+        let Some(d) = d else { continue };
         for i in 0..3000 {
             let p = if side.uniform() < 0.5 {
                 0.5 + d
@@ -637,18 +641,36 @@ fn a_shift_in_part_of_chrx_is_not_a_whole_x_loss() {
     let d30 = 0.3 / (2.0 * (2.0 - 0.3));
     let whole = run(
         &table("female", "female"),
-        Some(&d.put("whole.bed", &x3_regions([25.5; 3]))),
-        Some(&d.put("whole.vcf", &x3_vcf([d30; 3]))),
+        Some(&d.put("whole.bed", &x3_regions([Some(25.5); 3]))),
+        Some(&d.put("whole.vcf", &x3_vcf([Some(d30); 3]))),
     );
     assert_eq!(whole.get("mosaic_call"), "detected", "{whole:?}");
     assert!(whole.near("mosaic_loss_depth", 0.30, 0.05), "{whole:?}");
+    assert!(
+        whole.get("mosaic_reason").contains("lost one X"),
+        "{whole:?}"
+    );
+    // Copy-neutral along all of chrX: depth flat, allele fractions shifted.
+    let neutral = run(
+        &table("female", "female"),
+        Some(&d.put("neutral.bed", &x3_regions([Some(30.0); 3]))),
+        Some(&d.put("neutral.vcf", &x3_vcf([Some(d30); 3]))),
+    );
+    assert_eq!(neutral.get("mosaic_call"), "detected", "{neutral:?}");
+    assert!(
+        neutral.get("mosaic_reason").contains("copy-neutral"),
+        "{neutral:?}"
+    );
     // The same change in distal Xq only, as a deletion there would make it:
     // pooled, the allele fractions read a loss above the floor, but Xp and
     // proximal Xq read none, so it is no loss of a whole X.
     let part = run(
         &table("female", "female"),
-        Some(&d.put("part.bed", &x3_regions([30.0, 30.0, 25.5]))),
-        Some(&d.put("part.vcf", &x3_vcf([0.0, 0.0, d30]))),
+        Some(&d.put(
+            "part.bed",
+            &x3_regions([Some(30.0), Some(30.0), Some(25.5)]),
+        )),
+        Some(&d.put("part.vcf", &x3_vcf([Some(0.0), Some(0.0), Some(d30)]))),
     );
     assert_eq!(part.get("mosaic_call"), "regional", "{part:?}");
     let why = part.get("mosaic_reason");
@@ -662,8 +684,55 @@ fn a_shift_in_part_of_chrx_is_not_a_whole_x_loss() {
         assert_eq!(part.get(k), "", "{k}: {part:?}");
     }
     // Control: the pooled estimate alone reads a loss above the floor.
-    let pooled = af_estimate(&d.put("p.vcf", &x3_vcf([0.0, 0.0, d30])))
+    let pooled = af_estimate(&d.put("p.vcf", &x3_vcf([Some(0.0), Some(0.0), Some(d30)])))
         .unwrap()
         .unwrap();
     assert!(pooled.low > FLOOR, "{pooled:?}");
+}
+
+#[test]
+fn chrx_read_in_one_stretch_only_does_not_resolve_a_whole_x_loss() {
+    // A sliced or targeted input with chrX data in distal Xq only, shifted
+    // there as one X lost in 30% of the cells: pooled and regional estimates
+    // are the same, and nothing shows the change runs along all of chrX.
+    let d = Dir::new("onebin");
+    let d30 = 0.3 / (2.0 * (2.0 - 0.3));
+    let r = run(
+        &table("female", "female"),
+        Some(&d.put("one.bed", &x3_regions([None, None, Some(25.5)]))),
+        Some(&d.put("one.vcf", &x3_vcf([None, None, Some(d30)]))),
+    );
+    assert_eq!(r.get("mosaic_call"), "extent_unresolved", "{r:?}");
+    let why = r.get("mosaic_reason");
+    assert!(why.contains("Xp too little data"), "{why}");
+    assert!(why.contains("proximal Xq too little data"), "{why}");
+    assert!(!why.contains("lost one X"), "{why}");
+    assert!(!why.contains("not a loss of a whole X"), "{why}");
+    // The measured shifts stay.
+    assert!(r.near("mosaic_loss_depth", 0.30, 0.05), "{r:?}");
+    assert!(r.near("mosaic_loss_af", 0.30, 0.08), "{r:?}");
+    assert!(r.num("mosaic_loss_depth_low") > FLOOR, "{r:?}");
+}
+
+#[test]
+fn shifts_of_different_sizes_along_chrx_leave_the_extent_open() {
+    // One X lost in 30% of the cells along all of chrX and, on top, in 60%
+    // in distal Xq: every stretch is shifted, by different amounts. That is
+    // no proof against a whole-X loss, so the call is not regional.
+    let d = Dir::new("twosize");
+    let dd = |f: f64| f / (2.0 * (2.0 - f));
+    let r = run(
+        &table("female", "female"),
+        Some(&d.put("t.bed", &x3_regions([Some(25.5), Some(25.5), Some(21.0)]))),
+        Some(&d.put(
+            "t.vcf",
+            &x3_vcf([Some(dd(0.3)), Some(dd(0.3)), Some(dd(0.6))]),
+        )),
+    );
+    assert_eq!(r.get("mosaic_call"), "extent_unresolved", "{r:?}");
+    assert!(
+        !r.get("mosaic_reason").contains("not a loss of a whole X"),
+        "{r:?}"
+    );
+    assert!(r.num("mosaic_loss_depth_low") > FLOOR, "{r:?}");
 }
