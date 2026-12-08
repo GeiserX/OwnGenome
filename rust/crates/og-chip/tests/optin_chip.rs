@@ -133,7 +133,7 @@ const GENES: [Gene; 6] = [
         "ENST00000381652",
         "chr9",
         "+",
-        &[(5_073_700, 5_073_800, 14)],
+        &[(5_069_925, 5_070_052, 12), (5_073_698, 5_073_785, 14)],
     ),
     (
         "PPM1D",
@@ -403,6 +403,34 @@ fn the_chip_classes() {
     let tp53 = |aa| call("chr17", 7_673_800, D, "TP53", "ENST00000269305", aa);
     assert_eq!(status(&tp53("248R>248Q")), "chip", "DNA-binding domain");
     assert_eq!(status(&tp53("340E>340K")), "other_change");
+}
+
+/// JAK2 exon 12: the table counts V617F only, so K539L and N542-E543del stay
+/// `other_change`, not counted, but their note asks for a review, as their
+/// exon holds the changes of polycythaemia vera without V617F. A synonymous
+/// change there is left out, and a missense change in another exon keeps
+/// the plain note.
+#[test]
+fn jak2_exon_12_changes_are_listed_for_review_not_counted() {
+    let jak2 = |pos, csq, aa| call("chr9", pos, csq, "JAK2", "ENST00000381652", aa);
+    let review = "JAK2 exon 12 change, not classified: the table counts V617F only, and exon 12 changes are found in polycythaemia vera without V617F; review it, not counted";
+    for c in [
+        jak2(5_070_019, D, "539K>539L"),
+        jak2(5_070_027, "inframe_deletion", "542NE>542-"),
+    ] {
+        let r = rows_of(std::slice::from_ref(&c)).unwrap();
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0]["exon"], "12");
+        assert_eq!(r[0]["status"], "other_change");
+        assert_eq!(r[0]["class"], "");
+        assert_eq!(r[0]["note"], review);
+    }
+    let r = rows_of(&[jak2(5_073_700, D, "590R>590Q")]).unwrap();
+    assert_eq!(r[0]["exon"], "14");
+    assert_eq!(
+        r[0]["note"],
+        "a missense change outside the table's hotspots"
+    );
 }
 
 #[test]

@@ -327,6 +327,36 @@ pub fn parse_bcsq(field: &str, tx: &str) -> Bcsq {
     Bcsq::default()
 }
 
+/// Changes the table does not classify but a reader should review: the
+/// gene, the exon on its MANE transcript, and what the note says. JAK2
+/// exon 12 holds the missense changes and in-frame deletions and insertions
+/// (K539L, N542-E543del) found in polycythaemia vera without V617F (Scott
+/// et al. 2007, PMID 17267906). The table counts V617F only and cannot
+/// express in-frame changes, so such a change stays `other_change`, not
+/// counted, with this note.
+const REVIEW_EXONS: [(&str, i128, &str); 1] = [(
+    "JAK2",
+    12,
+    "JAK2 exon 12 change, not classified: the table counts V617F only, and exon 12 changes are found in polycythaemia vera without V617F; review it, not counted",
+)];
+const REVIEW_CSQ: [&str; 4] = [
+    "missense",
+    "inframe_deletion",
+    "inframe_insertion",
+    "inframe_altering",
+];
+
+/// The review note of an unclassified change, when it has one.
+fn review_note(gene: &str, b: &Bcsq, exon: i128) -> Option<&'static str> {
+    if !b.csq.iter().any(|c| REVIEW_CSQ.contains(&c.as_str())) {
+        return None;
+    }
+    REVIEW_EXONS
+        .iter()
+        .find(|(g, e, _)| *g == gene && *e == exon)
+        .map(|(_, _, note)| *note)
+}
+
 /// The class a change belongs to (`""` when none) and why.
 pub fn in_class(row: &Row, b: &Bcsq, exon: i128, nexons: usize) -> (&'static str, String) {
     let trunc = parse_truncating(&row.truncating).unwrap_or(Truncating::None);
@@ -438,7 +468,12 @@ pub fn classify(
                 continue;
             }
             let exon = info.exon_of(int(pos, path)?);
-            let (cls, why) = in_class(row, &b, exon, info.exons.len());
+            let (cls, mut why) = in_class(row, &b, exon, info.exons.len());
+            if cls.is_empty()
+                && let Some(note) = review_note(g, &b, exon)
+            {
+                why = note.to_owned();
+            }
             let ads: Vec<Option<f64>> = if ad.is_empty() || ad == "." {
                 Vec::new()
             } else {

@@ -63,7 +63,7 @@ With `run-all.sh`: `TOOLS=...,chip`. It is opt-in, so a run lists step 49 only w
 | IDH1 | missense at R132 | 19657110, 26016821 |
 | IDH2 | missense at R140 and R172 | 20171147, 26016821 |
 
-"Truncating" is a frameshift, a stop gained, or a change of a splice donor or acceptor site. Every codon and exon is numbered on the MANE Select transcript; the residue at each hotspot was checked against Ensembl's protein sequence of that transcript. These are the best-known classes only, narrower than the variant lists of the large CHIP studies: a change outside them is listed as `other_change` and not counted.
+"Truncating" is a frameshift, a stop gained, or a change of a splice donor or acceptor site. Every codon and exon is numbered on the MANE Select transcript; the residue at each hotspot was checked against Ensembl's protein sequence of that transcript. These are the best-known classes only, narrower than the variant lists of the large CHIP studies: a change outside them is listed as `other_change` and not counted. JAK2 is classified at V617F only, and the table cannot express an in-frame deletion or insertion. A missense change or in-frame deletion or insertion in JAK2's exon 12 (such as K539L or N542-E543del), the changes found in polycythaemia vera without V617F ([Scott et al. 2007](https://pubmed.ncbi.nlm.nih.gov/17267906/)), stays `other_change` and is not counted, so the report can still say "No CHIP call."; its note in `chip/<sample>_chip.tsv` asks for a review.
 
 4. Each change then gets a status:
 

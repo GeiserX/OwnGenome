@@ -1,0 +1,1 @@
+- CHIP (step 49): a JAK2 exon 12 missense change or in-frame deletion or insertion, which the table does not classify (it counts V617F only), keeps `other_change` and is not counted, but its note in `chip/<sample>_chip.tsv` now asks for a review, and docs/49-chip.md says the report can still read "No CHIP call." with such a change.
