@@ -61,7 +61,12 @@ fn rows(name: &str, modern: &str, altai: &str) -> Vec<(i64, String, String, Stri
                     .unwrap()
                     .to_owned()
             };
-            (c[1].parse().unwrap(), c[4].to_owned(), info("Altai"), info("AF_ALL"))
+            (
+                c[1].parse().unwrap(),
+                c[4].to_owned(),
+                info("Altai"),
+                info("AF_ALL"),
+            )
         })
         .collect()
 }
