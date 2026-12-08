@@ -793,3 +793,14 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+# Secondary-findings rows name the ACMG condition for their gene.
+summary-collect	all	all.json	Every secondary-findings row carries the condition ACMG lists for its gene (acmg_phenotype), HIGH-impact and structural rows and ClinVar rows without a condition too.
+summary-collect	all-history	all-history.json	Every secondary-findings row carries the condition ACMG lists for its gene (acmg_phenotype), HIGH-impact and structural rows and ClinVar rows without a condition too.
+summary-collect	all-nf	all-nf.json	Every secondary-findings row carries the condition ACMG lists for its gene (acmg_phenotype), HIGH-impact and structural rows and ClinVar rows without a condition too.
+summary-collect	cb-full	cb-full.json	Every secondary-findings row carries the condition ACMG lists for its gene (acmg_phenotype), HIGH-impact and structural rows and ClinVar rows without a condition too.
+summary-collect	cb-nf	cb-nf.json	Every secondary-findings row carries the condition ACMG lists for its gene (acmg_phenotype), HIGH-impact and structural rows and ClinVar rows without a condition too.
+summary-collect	cb-notgz	cb-notgz.json	Every secondary-findings row carries the condition ACMG lists for its gene (acmg_phenotype), HIGH-impact and structural rows and ClinVar rows without a condition too.
+summary-collect	cb-quoted-dosage	cb-quoted-dosage.json	Every secondary-findings row carries the condition ACMG lists for its gene (acmg_phenotype), HIGH-impact and structural rows and ClinVar rows without a condition too.
+summary-collect	cb-quoted-interval	cb-quoted-interval.json	Every secondary-findings row carries the condition ACMG lists for its gene (acmg_phenotype), HIGH-impact and structural rows and ClinVar rows without a condition too.
+summary-collect	cb-quoted-smn	cb-quoted-smn.json	Every secondary-findings row carries the condition ACMG lists for its gene (acmg_phenotype), HIGH-impact and structural rows and ClinVar rows without a condition too.
+summary-collect	cb-unicode-contig	cb-unicode-contig.json	Every secondary-findings row carries the condition ACMG lists for its gene (acmg_phenotype), HIGH-impact and structural rows and ClinVar rows without a condition too.
