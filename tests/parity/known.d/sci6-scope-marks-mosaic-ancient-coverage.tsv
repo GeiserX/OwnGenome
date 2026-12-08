@@ -1,0 +1,2 @@
+summary-collect	all	all.json	a run on part of the genome marks the mean depth (coverage) partial, as it marks the other genome-wide results
+summary-collect	all-history	all-history.json	a run on part of the genome marks the mean depth (coverage) partial, as it marks the other genome-wide results
