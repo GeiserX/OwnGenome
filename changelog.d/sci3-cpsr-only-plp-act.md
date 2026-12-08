@@ -1,0 +1,1 @@
+- A live CPSR finding whose pathogenic class is CPSR's own now says so: CPSR classified the variant by its own automated rules, which use only the ACMG/AMP criteria its data can decide, and ClinVar has no record of it (or CPSR's class replaced ClinVar's record, which is named). The finding adds that a clinical laboratory classifies the variant before anyone acts on it.

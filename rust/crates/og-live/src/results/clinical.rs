@@ -538,6 +538,9 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
     }
 }
 
+/// A P/LP class CPSR gave by its own rules, with no ClinVar record.
+const CPSR_OWN_CLASS: &str = "CPSR classified this variant by its own automated rules, which use only the ACMG/AMP criteria its data can decide (no functional, case or family evidence); ClinVar has no record of it.";
+
 fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
     use og_summary::collect::cpsr::{classifications_disagree, is_pathogenic_class};
 
@@ -578,6 +581,19 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
             "CPSR reports {gene_name} as {final_class}, with {authority} as the classification source."
         )
     };
+    // CPSR's own class: an automated one, from the criteria its data can
+    // decide. Say so, and whether ClinVar has a record it replaced.
+    if held.is_none() && final_plp && authority.eq_ignore_ascii_case("CPSR") {
+        description.push(' ');
+        if clinvar.is_empty() {
+            description.push_str(CPSR_OWN_CLASS);
+        } else {
+            description.push_str(&format!(
+                "CPSR's own automated class replaced ClinVar's record ({clinvar})."
+            ));
+        }
+        description.push_str(" A clinical laboratory classifies it before anyone acts on it.");
+    }
     let (level, title) = if held.is_some() {
         (
             Level::Review,
@@ -1149,6 +1165,41 @@ mod tests {
                 .any(|line| line.contains("VUS"))
         );
         assert!(found[4].level == Level::Act);
+    }
+
+    #[test]
+    fn a_cpsr_only_class_says_it_is_automated() {
+        let summary = parse(
+            r#""cpsr":{"state":"ok","data":{"plp":[
+              {"gene":"PALB2","variant":"16:100 A>T","final":"Pathogenic","authority":"CPSR",
+               "clinvar":null,"cpsr":"Pathogenic","genotype":"heterozygous","inheritance":"AD"},
+              {"gene":"CHEK2","variant":"22:100 A>T","final":"Pathogenic","authority":"CPSR",
+               "clinvar":"Likely_pathogenic","cpsr":"Pathogenic","genotype":"heterozygous","inheritance":"AD"},
+              {"gene":"MSH2","variant":"2:100 A>T","final":"Pathogenic","authority":"ClinVar",
+               "clinvar":"Pathogenic","cpsr":"Pathogenic","genotype":"heterozygous","inheritance":"AD"}
+            ]}}"#,
+        );
+        let mut found = Vec::new();
+        clinical_findings(&summary, &mut found);
+        assert_eq!(found.len(), 3);
+        assert!(found[0].text.contains(CPSR_OWN_CLASS), "{}", found[0].text);
+        assert!(
+            found[0]
+                .text
+                .contains("A clinical laboratory classifies it"),
+            "{}",
+            found[0].text
+        );
+        assert!(
+            found[1].text.contains(
+                "CPSR's own automated class replaced ClinVar's record (Likely_pathogenic)."
+            ),
+            "{}",
+            found[1].text
+        );
+        assert!(!found[2].text.contains("automated"), "{}", found[2].text);
+        // The level is a product decision; the interim keeps it.
+        assert!(found.iter().all(|f| f.level == Level::Act));
     }
 
     #[test]
