@@ -1,4 +1,1508 @@
-# CPIC 2025 thiopurine guideline update, Table 1, doi:10.1002/cpt.70209
-# Corrected Table 1, doi:10.1002/cpt.70298. NUDT15 diplotype examples, doi:10.1002/cpt.70433, Table 3.
+# CPIC TPMT and NUDT15 diplotype to phenotype, retrieved 2026-12-07.
+# https://api.cpicpgx.org/v1/diplotype?genesymbol=in.(TPMT,NUDT15)&select=genesymbol,diplotype,generesult
+# This follows the CPIC 2025 thiopurine guideline update (doi:10.1002/cpt.70209, Table 1;
+# corrected Table 1, doi:10.1002/cpt.70298) and the CPIC allele function changes of
+# 2025-09-24 and 2026-02-03. A diplotype missing here is Indeterminate.
+# Every TPMT and NUDT15 allele name pypgx 0.26.0 defines is a CPIC name, so no
+# legacy name needs an alias. Columns: gene, allele, allele, CPIC phenotype.
+NUDT15	*1	*1	Normal Metabolizer
+NUDT15	*1	*2	Intermediate Metabolizer
+NUDT15	*1	*3	Intermediate Metabolizer
+NUDT15	*1	*4	Intermediate Metabolizer
+NUDT15	*1	*5	Normal Metabolizer
+NUDT15	*1	*6	Intermediate Metabolizer
+NUDT15	*1	*7	Intermediate Metabolizer
+NUDT15	*1	*8	Normal Metabolizer
+NUDT15	*1	*9	Intermediate Metabolizer
+NUDT15	*1	*10	Intermediate Metabolizer
+NUDT15	*1	*11	Indeterminate
+NUDT15	*1	*12	Indeterminate
+NUDT15	*1	*13	Intermediate Metabolizer
+NUDT15	*1	*14	Intermediate Metabolizer
+NUDT15	*1	*15	Indeterminate
+NUDT15	*1	*16	Indeterminate
+NUDT15	*1	*17	Intermediate Metabolizer
+NUDT15	*1	*18	Intermediate Metabolizer
+NUDT15	*1	*19	Intermediate Metabolizer
+NUDT15	*1	*20	Indeterminate
+NUDT15	*1	*21	Indeterminate
+NUDT15	*1	*22	Indeterminate
+NUDT15	*1	*23	Indeterminate
+NUDT15	*2	*2	Poor Metabolizer
+NUDT15	*2	*3	Poor Metabolizer
+NUDT15	*2	*4	Poor Metabolizer
+NUDT15	*2	*5	Poor Metabolizer
+NUDT15	*2	*6	Poor Metabolizer
+NUDT15	*2	*7	Poor Metabolizer
+NUDT15	*2	*8	Poor Metabolizer
+NUDT15	*2	*9	Poor Metabolizer
+NUDT15	*2	*10	Poor Metabolizer
+NUDT15	*2	*11	Possible Intermediate Metabolizer
+NUDT15	*2	*12	Possible Intermediate Metabolizer
+NUDT15	*2	*13	Poor Metabolizer
+NUDT15	*2	*14	Poor Metabolizer
+NUDT15	*2	*15	Possible Intermediate Metabolizer
+NUDT15	*2	*16	Possible Intermediate Metabolizer
+NUDT15	*2	*17	Poor Metabolizer
+NUDT15	*2	*18	Poor Metabolizer
+NUDT15	*2	*19	Poor Metabolizer
+NUDT15	*2	*20	Possible Intermediate Metabolizer
+NUDT15	*2	*21	Possible Intermediate Metabolizer
+NUDT15	*2	*22	Possible Intermediate Metabolizer
+NUDT15	*2	*23	Possible Intermediate Metabolizer
+NUDT15	*3	*3	Poor Metabolizer
+NUDT15	*3	*4	Poor Metabolizer
 NUDT15	*3	*5	Poor Metabolizer
+NUDT15	*3	*6	Poor Metabolizer
+NUDT15	*3	*7	Poor Metabolizer
+NUDT15	*3	*8	Poor Metabolizer
+NUDT15	*3	*9	Poor Metabolizer
+NUDT15	*3	*10	Poor Metabolizer
+NUDT15	*3	*11	Possible Intermediate Metabolizer
+NUDT15	*3	*12	Possible Intermediate Metabolizer
+NUDT15	*3	*13	Poor Metabolizer
+NUDT15	*3	*14	Poor Metabolizer
+NUDT15	*3	*15	Possible Intermediate Metabolizer
+NUDT15	*3	*16	Possible Intermediate Metabolizer
+NUDT15	*3	*17	Poor Metabolizer
+NUDT15	*3	*18	Poor Metabolizer
+NUDT15	*3	*19	Poor Metabolizer
+NUDT15	*3	*20	Possible Intermediate Metabolizer
+NUDT15	*3	*21	Possible Intermediate Metabolizer
+NUDT15	*3	*22	Possible Intermediate Metabolizer
+NUDT15	*3	*23	Possible Intermediate Metabolizer
+NUDT15	*4	*4	Poor Metabolizer
+NUDT15	*4	*5	Poor Metabolizer
+NUDT15	*4	*6	Poor Metabolizer
+NUDT15	*4	*7	Poor Metabolizer
+NUDT15	*4	*8	Poor Metabolizer
+NUDT15	*4	*9	Poor Metabolizer
+NUDT15	*4	*10	Poor Metabolizer
+NUDT15	*4	*11	Possible Intermediate Metabolizer
+NUDT15	*4	*12	Possible Intermediate Metabolizer
+NUDT15	*4	*13	Poor Metabolizer
+NUDT15	*4	*14	Poor Metabolizer
+NUDT15	*4	*15	Possible Intermediate Metabolizer
+NUDT15	*4	*16	Possible Intermediate Metabolizer
+NUDT15	*4	*17	Poor Metabolizer
+NUDT15	*4	*18	Poor Metabolizer
+NUDT15	*4	*19	Poor Metabolizer
+NUDT15	*4	*20	Possible Intermediate Metabolizer
+NUDT15	*4	*21	Possible Intermediate Metabolizer
+NUDT15	*4	*22	Possible Intermediate Metabolizer
+NUDT15	*4	*23	Possible Intermediate Metabolizer
+NUDT15	*5	*5	Intermediate Metabolizer
+NUDT15	*5	*6	Poor Metabolizer
+NUDT15	*5	*7	Poor Metabolizer
+NUDT15	*5	*8	Intermediate Metabolizer
+NUDT15	*5	*9	Poor Metabolizer
+NUDT15	*5	*10	Poor Metabolizer
+NUDT15	*5	*11	Indeterminate
+NUDT15	*5	*12	Indeterminate
+NUDT15	*5	*13	Poor Metabolizer
+NUDT15	*5	*14	Poor Metabolizer
+NUDT15	*5	*15	Indeterminate
+NUDT15	*5	*16	Indeterminate
+NUDT15	*5	*17	Poor Metabolizer
+NUDT15	*5	*18	Poor Metabolizer
+NUDT15	*5	*19	Poor Metabolizer
+NUDT15	*5	*20	Indeterminate
+NUDT15	*5	*21	Indeterminate
+NUDT15	*5	*22	Indeterminate
+NUDT15	*5	*23	Indeterminate
+NUDT15	*6	*6	Poor Metabolizer
+NUDT15	*6	*7	Poor Metabolizer
+NUDT15	*6	*8	Poor Metabolizer
+NUDT15	*6	*9	Poor Metabolizer
+NUDT15	*6	*10	Poor Metabolizer
+NUDT15	*6	*11	Possible Intermediate Metabolizer
+NUDT15	*6	*12	Possible Intermediate Metabolizer
+NUDT15	*6	*13	Poor Metabolizer
+NUDT15	*6	*14	Poor Metabolizer
+NUDT15	*6	*15	Possible Intermediate Metabolizer
+NUDT15	*6	*16	Possible Intermediate Metabolizer
+NUDT15	*6	*17	Poor Metabolizer
+NUDT15	*6	*18	Poor Metabolizer
+NUDT15	*6	*19	Poor Metabolizer
+NUDT15	*6	*20	Possible Intermediate Metabolizer
+NUDT15	*6	*21	Possible Intermediate Metabolizer
+NUDT15	*6	*22	Possible Intermediate Metabolizer
+NUDT15	*6	*23	Possible Intermediate Metabolizer
+NUDT15	*7	*7	Poor Metabolizer
+NUDT15	*7	*8	Poor Metabolizer
+NUDT15	*7	*9	Poor Metabolizer
+NUDT15	*7	*10	Poor Metabolizer
+NUDT15	*7	*11	Possible Intermediate Metabolizer
+NUDT15	*7	*12	Possible Intermediate Metabolizer
+NUDT15	*7	*13	Poor Metabolizer
+NUDT15	*7	*14	Poor Metabolizer
+NUDT15	*7	*15	Possible Intermediate Metabolizer
+NUDT15	*7	*16	Possible Intermediate Metabolizer
+NUDT15	*7	*17	Poor Metabolizer
+NUDT15	*7	*18	Poor Metabolizer
+NUDT15	*7	*19	Poor Metabolizer
+NUDT15	*7	*20	Possible Intermediate Metabolizer
+NUDT15	*7	*21	Possible Intermediate Metabolizer
+NUDT15	*7	*22	Possible Intermediate Metabolizer
+NUDT15	*7	*23	Possible Intermediate Metabolizer
+NUDT15	*8	*8	Intermediate Metabolizer
+NUDT15	*8	*9	Poor Metabolizer
+NUDT15	*8	*10	Poor Metabolizer
+NUDT15	*8	*11	Indeterminate
+NUDT15	*8	*12	Indeterminate
+NUDT15	*8	*13	Poor Metabolizer
+NUDT15	*8	*14	Poor Metabolizer
+NUDT15	*8	*15	Indeterminate
+NUDT15	*8	*16	Indeterminate
+NUDT15	*8	*17	Poor Metabolizer
+NUDT15	*8	*18	Poor Metabolizer
+NUDT15	*8	*19	Poor Metabolizer
+NUDT15	*8	*20	Indeterminate
+NUDT15	*8	*21	Indeterminate
+NUDT15	*8	*22	Indeterminate
+NUDT15	*8	*23	Indeterminate
+NUDT15	*9	*9	Poor Metabolizer
+NUDT15	*9	*10	Poor Metabolizer
+NUDT15	*9	*11	Possible Intermediate Metabolizer
+NUDT15	*9	*12	Possible Intermediate Metabolizer
+NUDT15	*9	*13	Poor Metabolizer
+NUDT15	*9	*14	Poor Metabolizer
+NUDT15	*9	*15	Possible Intermediate Metabolizer
+NUDT15	*9	*16	Possible Intermediate Metabolizer
+NUDT15	*9	*17	Poor Metabolizer
+NUDT15	*9	*18	Poor Metabolizer
+NUDT15	*9	*19	Poor Metabolizer
+NUDT15	*9	*20	Possible Intermediate Metabolizer
+NUDT15	*9	*21	Possible Intermediate Metabolizer
+NUDT15	*9	*22	Possible Intermediate Metabolizer
+NUDT15	*9	*23	Possible Intermediate Metabolizer
+NUDT15	*10	*10	Poor Metabolizer
+NUDT15	*10	*11	Possible Intermediate Metabolizer
+NUDT15	*10	*12	Possible Intermediate Metabolizer
+NUDT15	*10	*13	Poor Metabolizer
+NUDT15	*10	*14	Poor Metabolizer
+NUDT15	*10	*15	Possible Intermediate Metabolizer
+NUDT15	*10	*16	Possible Intermediate Metabolizer
+NUDT15	*10	*17	Poor Metabolizer
+NUDT15	*10	*18	Poor Metabolizer
+NUDT15	*10	*19	Poor Metabolizer
+NUDT15	*10	*20	Possible Intermediate Metabolizer
+NUDT15	*10	*21	Possible Intermediate Metabolizer
+NUDT15	*10	*22	Possible Intermediate Metabolizer
+NUDT15	*10	*23	Possible Intermediate Metabolizer
+NUDT15	*11	*11	Indeterminate
+NUDT15	*11	*12	Indeterminate
+NUDT15	*11	*13	Possible Intermediate Metabolizer
+NUDT15	*11	*14	Possible Intermediate Metabolizer
+NUDT15	*11	*15	Indeterminate
+NUDT15	*11	*16	Indeterminate
+NUDT15	*11	*17	Possible Intermediate Metabolizer
+NUDT15	*11	*18	Possible Intermediate Metabolizer
+NUDT15	*11	*19	Possible Intermediate Metabolizer
+NUDT15	*11	*20	Indeterminate
+NUDT15	*11	*21	Indeterminate
+NUDT15	*11	*22	Indeterminate
+NUDT15	*11	*23	Indeterminate
+NUDT15	*12	*12	Indeterminate
+NUDT15	*12	*13	Possible Intermediate Metabolizer
+NUDT15	*12	*14	Possible Intermediate Metabolizer
+NUDT15	*12	*15	Indeterminate
+NUDT15	*12	*16	Indeterminate
+NUDT15	*12	*17	Possible Intermediate Metabolizer
+NUDT15	*12	*18	Possible Intermediate Metabolizer
+NUDT15	*12	*19	Possible Intermediate Metabolizer
+NUDT15	*12	*20	Indeterminate
+NUDT15	*12	*21	Indeterminate
+NUDT15	*12	*22	Indeterminate
+NUDT15	*12	*23	Indeterminate
+NUDT15	*13	*13	Poor Metabolizer
+NUDT15	*13	*14	Poor Metabolizer
+NUDT15	*13	*15	Possible Intermediate Metabolizer
+NUDT15	*13	*16	Possible Intermediate Metabolizer
+NUDT15	*13	*17	Poor Metabolizer
+NUDT15	*13	*18	Poor Metabolizer
+NUDT15	*13	*19	Poor Metabolizer
+NUDT15	*13	*20	Possible Intermediate Metabolizer
+NUDT15	*13	*21	Possible Intermediate Metabolizer
+NUDT15	*13	*22	Possible Intermediate Metabolizer
+NUDT15	*13	*23	Possible Intermediate Metabolizer
+NUDT15	*14	*14	Poor Metabolizer
+NUDT15	*14	*15	Possible Intermediate Metabolizer
+NUDT15	*14	*16	Possible Intermediate Metabolizer
+NUDT15	*14	*17	Poor Metabolizer
+NUDT15	*14	*18	Poor Metabolizer
+NUDT15	*14	*19	Poor Metabolizer
+NUDT15	*14	*20	Possible Intermediate Metabolizer
+NUDT15	*14	*21	Possible Intermediate Metabolizer
+NUDT15	*14	*22	Possible Intermediate Metabolizer
+NUDT15	*14	*23	Possible Intermediate Metabolizer
+NUDT15	*15	*15	Indeterminate
+NUDT15	*15	*16	Indeterminate
+NUDT15	*15	*17	Possible Intermediate Metabolizer
+NUDT15	*15	*18	Possible Intermediate Metabolizer
+NUDT15	*15	*19	Possible Intermediate Metabolizer
+NUDT15	*15	*20	Indeterminate
+NUDT15	*15	*21	Indeterminate
+NUDT15	*15	*22	Indeterminate
+NUDT15	*15	*23	Indeterminate
+NUDT15	*16	*16	Indeterminate
+NUDT15	*16	*17	Possible Intermediate Metabolizer
+NUDT15	*16	*18	Possible Intermediate Metabolizer
+NUDT15	*16	*19	Possible Intermediate Metabolizer
+NUDT15	*16	*20	Indeterminate
+NUDT15	*16	*21	Indeterminate
+NUDT15	*16	*22	Indeterminate
+NUDT15	*16	*23	Indeterminate
+NUDT15	*17	*17	Poor Metabolizer
+NUDT15	*17	*18	Poor Metabolizer
+NUDT15	*17	*19	Poor Metabolizer
+NUDT15	*17	*20	Possible Intermediate Metabolizer
+NUDT15	*17	*21	Possible Intermediate Metabolizer
+NUDT15	*17	*22	Possible Intermediate Metabolizer
+NUDT15	*17	*23	Possible Intermediate Metabolizer
+NUDT15	*18	*18	Poor Metabolizer
+NUDT15	*18	*19	Poor Metabolizer
+NUDT15	*18	*20	Possible Intermediate Metabolizer
+NUDT15	*18	*21	Possible Intermediate Metabolizer
+NUDT15	*18	*22	Possible Intermediate Metabolizer
+NUDT15	*18	*23	Possible Intermediate Metabolizer
+NUDT15	*19	*19	Poor Metabolizer
+NUDT15	*19	*20	Possible Intermediate Metabolizer
+NUDT15	*19	*21	Possible Intermediate Metabolizer
+NUDT15	*19	*22	Possible Intermediate Metabolizer
+NUDT15	*19	*23	Possible Intermediate Metabolizer
+NUDT15	*20	*20	Indeterminate
+NUDT15	*20	*21	Indeterminate
+NUDT15	*20	*22	Indeterminate
+NUDT15	*20	*23	Indeterminate
+NUDT15	*21	*21	Indeterminate
+NUDT15	*21	*22	Indeterminate
+NUDT15	*21	*23	Indeterminate
+NUDT15	*22	*22	Indeterminate
+NUDT15	*22	*23	Indeterminate
+NUDT15	*23	*23	Indeterminate
+TPMT	*1	*1	Normal Metabolizer
+TPMT	*1	*2	Intermediate Metabolizer
+TPMT	*1	*3A	Intermediate Metabolizer
+TPMT	*1	*3B	Intermediate Metabolizer
+TPMT	*1	*3C	Intermediate Metabolizer
+TPMT	*1	*4	Intermediate Metabolizer
+TPMT	*1	*5	Intermediate Metabolizer
+TPMT	*1	*6	Intermediate Metabolizer
+TPMT	*1	*7	Intermediate Metabolizer
+TPMT	*1	*8	Normal Metabolizer
+TPMT	*1	*9	Indeterminate
+TPMT	*1	*10	Intermediate Metabolizer
+TPMT	*1	*11	Intermediate Metabolizer
+TPMT	*1	*12	Indeterminate
+TPMT	*1	*13	Intermediate Metabolizer
+TPMT	*1	*14	Intermediate Metabolizer
+TPMT	*1	*15	Intermediate Metabolizer
+TPMT	*1	*16	Intermediate Metabolizer
+TPMT	*1	*17	Intermediate Metabolizer
+TPMT	*1	*18	Intermediate Metabolizer
+TPMT	*1	*19	Indeterminate
+TPMT	*1	*20	Intermediate Metabolizer
+TPMT	*1	*21	Intermediate Metabolizer
+TPMT	*1	*22	Intermediate Metabolizer
+TPMT	*1	*23	Intermediate Metabolizer
+TPMT	*1	*24	Indeterminate
+TPMT	*1	*25	Intermediate Metabolizer
+TPMT	*1	*26	Intermediate Metabolizer
+TPMT	*1	*27	Intermediate Metabolizer
+TPMT	*1	*28	Intermediate Metabolizer
+TPMT	*1	*29	Intermediate Metabolizer
+TPMT	*1	*30	Indeterminate
+TPMT	*1	*31	Intermediate Metabolizer
+TPMT	*1	*32	Indeterminate
+TPMT	*1	*33	Intermediate Metabolizer
+TPMT	*1	*34	Intermediate Metabolizer
+TPMT	*1	*35	Indeterminate
+TPMT	*1	*36	Indeterminate
+TPMT	*1	*37	Intermediate Metabolizer
+TPMT	*1	*38	Intermediate Metabolizer
+TPMT	*1	*39	Intermediate Metabolizer
+TPMT	*1	*40	Indeterminate
+TPMT	*1	*41	Intermediate Metabolizer
+TPMT	*1	*42	Intermediate Metabolizer
+TPMT	*1	*43	Intermediate Metabolizer
+TPMT	*1	*44	Intermediate Metabolizer
+TPMT	*1	*45	Intermediate Metabolizer
+TPMT	*1	*46	Intermediate Metabolizer
+TPMT	*1	*47	Intermediate Metabolizer
+TPMT	*2	*2	Poor Metabolizer
+TPMT	*2	*3A	Poor Metabolizer
+TPMT	*2	*3B	Poor Metabolizer
+TPMT	*2	*3C	Poor Metabolizer
+TPMT	*2	*4	Poor Metabolizer
+TPMT	*2	*5	Poor Metabolizer
+TPMT	*2	*6	Poor Metabolizer
+TPMT	*2	*7	Poor Metabolizer
+TPMT	*2	*8	Intermediate Metabolizer
+TPMT	*2	*9	Possible Intermediate Metabolizer
+TPMT	*2	*10	Poor Metabolizer
+TPMT	*2	*11	Poor Metabolizer
+TPMT	*2	*12	Possible Intermediate Metabolizer
+TPMT	*2	*13	Poor Metabolizer
+TPMT	*2	*14	Poor Metabolizer
+TPMT	*2	*15	Poor Metabolizer
+TPMT	*2	*16	Poor Metabolizer
+TPMT	*2	*17	Poor Metabolizer
+TPMT	*2	*18	Poor Metabolizer
+TPMT	*2	*19	Possible Intermediate Metabolizer
+TPMT	*2	*20	Poor Metabolizer
+TPMT	*2	*21	Poor Metabolizer
+TPMT	*2	*22	Poor Metabolizer
+TPMT	*2	*23	Poor Metabolizer
+TPMT	*2	*24	Possible Intermediate Metabolizer
+TPMT	*2	*25	Poor Metabolizer
+TPMT	*2	*26	Poor Metabolizer
+TPMT	*2	*27	Poor Metabolizer
+TPMT	*2	*28	Poor Metabolizer
+TPMT	*2	*29	Poor Metabolizer
+TPMT	*2	*30	Possible Intermediate Metabolizer
+TPMT	*2	*31	Poor Metabolizer
+TPMT	*2	*32	Possible Intermediate Metabolizer
+TPMT	*2	*33	Poor Metabolizer
+TPMT	*2	*34	Poor Metabolizer
+TPMT	*2	*35	Possible Intermediate Metabolizer
+TPMT	*2	*36	Possible Intermediate Metabolizer
+TPMT	*2	*37	Poor Metabolizer
+TPMT	*2	*38	Poor Metabolizer
+TPMT	*2	*39	Poor Metabolizer
+TPMT	*2	*40	Possible Intermediate Metabolizer
+TPMT	*2	*41	Poor Metabolizer
+TPMT	*2	*42	Poor Metabolizer
+TPMT	*2	*43	Poor Metabolizer
+TPMT	*2	*44	Poor Metabolizer
+TPMT	*2	*45	Poor Metabolizer
+TPMT	*2	*46	Poor Metabolizer
+TPMT	*2	*47	Poor Metabolizer
+TPMT	*3A	*3A	Poor Metabolizer
+TPMT	*3A	*3B	Poor Metabolizer
+TPMT	*3A	*3C	Poor Metabolizer
+TPMT	*3A	*4	Poor Metabolizer
+TPMT	*3A	*5	Poor Metabolizer
+TPMT	*3A	*6	Poor Metabolizer
+TPMT	*3A	*7	Poor Metabolizer
+TPMT	*3A	*8	Intermediate Metabolizer
+TPMT	*3A	*9	Possible Intermediate Metabolizer
+TPMT	*3A	*10	Poor Metabolizer
+TPMT	*3A	*11	Poor Metabolizer
+TPMT	*3A	*12	Possible Intermediate Metabolizer
+TPMT	*3A	*13	Poor Metabolizer
+TPMT	*3A	*14	Poor Metabolizer
+TPMT	*3A	*15	Poor Metabolizer
+TPMT	*3A	*16	Poor Metabolizer
+TPMT	*3A	*17	Poor Metabolizer
+TPMT	*3A	*18	Poor Metabolizer
+TPMT	*3A	*19	Possible Intermediate Metabolizer
+TPMT	*3A	*20	Poor Metabolizer
+TPMT	*3A	*21	Poor Metabolizer
+TPMT	*3A	*22	Poor Metabolizer
+TPMT	*3A	*23	Poor Metabolizer
+TPMT	*3A	*24	Possible Intermediate Metabolizer
+TPMT	*3A	*25	Poor Metabolizer
+TPMT	*3A	*26	Poor Metabolizer
+TPMT	*3A	*27	Poor Metabolizer
+TPMT	*3A	*28	Poor Metabolizer
+TPMT	*3A	*29	Poor Metabolizer
+TPMT	*3A	*30	Possible Intermediate Metabolizer
+TPMT	*3A	*31	Poor Metabolizer
+TPMT	*3A	*32	Possible Intermediate Metabolizer
+TPMT	*3A	*33	Poor Metabolizer
+TPMT	*3A	*34	Poor Metabolizer
+TPMT	*3A	*35	Possible Intermediate Metabolizer
+TPMT	*3A	*36	Possible Intermediate Metabolizer
+TPMT	*3A	*37	Poor Metabolizer
+TPMT	*3A	*38	Poor Metabolizer
+TPMT	*3A	*39	Poor Metabolizer
+TPMT	*3A	*40	Possible Intermediate Metabolizer
+TPMT	*3A	*41	Poor Metabolizer
+TPMT	*3A	*42	Poor Metabolizer
+TPMT	*3A	*43	Poor Metabolizer
+TPMT	*3A	*44	Poor Metabolizer
+TPMT	*3A	*45	Poor Metabolizer
+TPMT	*3A	*46	Poor Metabolizer
+TPMT	*3A	*47	Poor Metabolizer
+TPMT	*3B	*3B	Poor Metabolizer
+TPMT	*3B	*3C	Poor Metabolizer
+TPMT	*3B	*4	Poor Metabolizer
+TPMT	*3B	*5	Poor Metabolizer
+TPMT	*3B	*6	Poor Metabolizer
+TPMT	*3B	*7	Poor Metabolizer
+TPMT	*3B	*8	Intermediate Metabolizer
+TPMT	*3B	*9	Possible Intermediate Metabolizer
+TPMT	*3B	*10	Poor Metabolizer
+TPMT	*3B	*11	Poor Metabolizer
+TPMT	*3B	*12	Possible Intermediate Metabolizer
+TPMT	*3B	*13	Poor Metabolizer
+TPMT	*3B	*14	Poor Metabolizer
+TPMT	*3B	*15	Poor Metabolizer
+TPMT	*3B	*16	Poor Metabolizer
+TPMT	*3B	*17	Poor Metabolizer
+TPMT	*3B	*18	Poor Metabolizer
+TPMT	*3B	*19	Possible Intermediate Metabolizer
+TPMT	*3B	*20	Poor Metabolizer
+TPMT	*3B	*21	Poor Metabolizer
+TPMT	*3B	*22	Poor Metabolizer
+TPMT	*3B	*23	Poor Metabolizer
+TPMT	*3B	*24	Possible Intermediate Metabolizer
+TPMT	*3B	*25	Poor Metabolizer
+TPMT	*3B	*26	Poor Metabolizer
+TPMT	*3B	*27	Poor Metabolizer
+TPMT	*3B	*28	Poor Metabolizer
+TPMT	*3B	*29	Poor Metabolizer
+TPMT	*3B	*30	Possible Intermediate Metabolizer
+TPMT	*3B	*31	Poor Metabolizer
+TPMT	*3B	*32	Possible Intermediate Metabolizer
+TPMT	*3B	*33	Poor Metabolizer
+TPMT	*3B	*34	Poor Metabolizer
+TPMT	*3B	*35	Possible Intermediate Metabolizer
+TPMT	*3B	*36	Possible Intermediate Metabolizer
+TPMT	*3B	*37	Poor Metabolizer
+TPMT	*3B	*38	Poor Metabolizer
+TPMT	*3B	*39	Poor Metabolizer
+TPMT	*3B	*40	Possible Intermediate Metabolizer
+TPMT	*3B	*41	Poor Metabolizer
+TPMT	*3B	*42	Poor Metabolizer
+TPMT	*3B	*43	Poor Metabolizer
+TPMT	*3B	*44	Poor Metabolizer
+TPMT	*3B	*45	Poor Metabolizer
+TPMT	*3B	*46	Poor Metabolizer
+TPMT	*3B	*47	Poor Metabolizer
+TPMT	*3C	*3C	Poor Metabolizer
+TPMT	*3C	*4	Poor Metabolizer
+TPMT	*3C	*5	Poor Metabolizer
+TPMT	*3C	*6	Poor Metabolizer
+TPMT	*3C	*7	Poor Metabolizer
+TPMT	*3C	*8	Intermediate Metabolizer
+TPMT	*3C	*9	Possible Intermediate Metabolizer
+TPMT	*3C	*10	Poor Metabolizer
+TPMT	*3C	*11	Poor Metabolizer
+TPMT	*3C	*12	Possible Intermediate Metabolizer
+TPMT	*3C	*13	Poor Metabolizer
+TPMT	*3C	*14	Poor Metabolizer
+TPMT	*3C	*15	Poor Metabolizer
+TPMT	*3C	*16	Poor Metabolizer
+TPMT	*3C	*17	Poor Metabolizer
+TPMT	*3C	*18	Poor Metabolizer
+TPMT	*3C	*19	Possible Intermediate Metabolizer
+TPMT	*3C	*20	Poor Metabolizer
+TPMT	*3C	*21	Poor Metabolizer
+TPMT	*3C	*22	Poor Metabolizer
+TPMT	*3C	*23	Poor Metabolizer
+TPMT	*3C	*24	Possible Intermediate Metabolizer
+TPMT	*3C	*25	Poor Metabolizer
+TPMT	*3C	*26	Poor Metabolizer
+TPMT	*3C	*27	Poor Metabolizer
+TPMT	*3C	*28	Poor Metabolizer
+TPMT	*3C	*29	Poor Metabolizer
+TPMT	*3C	*30	Possible Intermediate Metabolizer
+TPMT	*3C	*31	Poor Metabolizer
+TPMT	*3C	*32	Possible Intermediate Metabolizer
+TPMT	*3C	*33	Poor Metabolizer
+TPMT	*3C	*34	Poor Metabolizer
+TPMT	*3C	*35	Possible Intermediate Metabolizer
+TPMT	*3C	*36	Possible Intermediate Metabolizer
+TPMT	*3C	*37	Poor Metabolizer
+TPMT	*3C	*38	Poor Metabolizer
+TPMT	*3C	*39	Poor Metabolizer
+TPMT	*3C	*40	Possible Intermediate Metabolizer
+TPMT	*3C	*41	Poor Metabolizer
+TPMT	*3C	*42	Poor Metabolizer
+TPMT	*3C	*43	Poor Metabolizer
+TPMT	*3C	*44	Poor Metabolizer
+TPMT	*3C	*45	Poor Metabolizer
+TPMT	*3C	*46	Poor Metabolizer
+TPMT	*3C	*47	Poor Metabolizer
+TPMT	*4	*4	Poor Metabolizer
+TPMT	*4	*5	Poor Metabolizer
+TPMT	*4	*6	Poor Metabolizer
+TPMT	*4	*7	Poor Metabolizer
+TPMT	*4	*8	Intermediate Metabolizer
+TPMT	*4	*9	Possible Intermediate Metabolizer
+TPMT	*4	*10	Poor Metabolizer
+TPMT	*4	*11	Poor Metabolizer
+TPMT	*4	*12	Possible Intermediate Metabolizer
+TPMT	*4	*13	Poor Metabolizer
+TPMT	*4	*14	Poor Metabolizer
+TPMT	*4	*15	Poor Metabolizer
+TPMT	*4	*16	Poor Metabolizer
+TPMT	*4	*17	Poor Metabolizer
+TPMT	*4	*18	Poor Metabolizer
+TPMT	*4	*19	Possible Intermediate Metabolizer
+TPMT	*4	*20	Poor Metabolizer
+TPMT	*4	*21	Poor Metabolizer
+TPMT	*4	*22	Poor Metabolizer
+TPMT	*4	*23	Poor Metabolizer
+TPMT	*4	*24	Possible Intermediate Metabolizer
+TPMT	*4	*25	Poor Metabolizer
+TPMT	*4	*26	Poor Metabolizer
+TPMT	*4	*27	Poor Metabolizer
+TPMT	*4	*28	Poor Metabolizer
+TPMT	*4	*29	Poor Metabolizer
+TPMT	*4	*30	Possible Intermediate Metabolizer
+TPMT	*4	*31	Poor Metabolizer
+TPMT	*4	*32	Possible Intermediate Metabolizer
+TPMT	*4	*33	Poor Metabolizer
+TPMT	*4	*34	Poor Metabolizer
+TPMT	*4	*35	Possible Intermediate Metabolizer
+TPMT	*4	*36	Possible Intermediate Metabolizer
+TPMT	*4	*37	Poor Metabolizer
+TPMT	*4	*38	Poor Metabolizer
+TPMT	*4	*39	Poor Metabolizer
+TPMT	*4	*40	Possible Intermediate Metabolizer
+TPMT	*4	*41	Poor Metabolizer
+TPMT	*4	*42	Poor Metabolizer
+TPMT	*4	*43	Poor Metabolizer
+TPMT	*4	*44	Poor Metabolizer
+TPMT	*4	*45	Poor Metabolizer
+TPMT	*4	*46	Poor Metabolizer
+TPMT	*4	*47	Poor Metabolizer
+TPMT	*5	*5	Poor Metabolizer
+TPMT	*5	*6	Poor Metabolizer
+TPMT	*5	*7	Poor Metabolizer
+TPMT	*5	*8	Intermediate Metabolizer
+TPMT	*5	*9	Possible Intermediate Metabolizer
+TPMT	*5	*10	Poor Metabolizer
+TPMT	*5	*11	Poor Metabolizer
+TPMT	*5	*12	Possible Intermediate Metabolizer
+TPMT	*5	*13	Poor Metabolizer
+TPMT	*5	*14	Poor Metabolizer
+TPMT	*5	*15	Poor Metabolizer
+TPMT	*5	*16	Poor Metabolizer
+TPMT	*5	*17	Poor Metabolizer
+TPMT	*5	*18	Poor Metabolizer
+TPMT	*5	*19	Possible Intermediate Metabolizer
+TPMT	*5	*20	Poor Metabolizer
+TPMT	*5	*21	Poor Metabolizer
+TPMT	*5	*22	Poor Metabolizer
+TPMT	*5	*23	Poor Metabolizer
+TPMT	*5	*24	Possible Intermediate Metabolizer
+TPMT	*5	*25	Poor Metabolizer
+TPMT	*5	*26	Poor Metabolizer
+TPMT	*5	*27	Poor Metabolizer
+TPMT	*5	*28	Poor Metabolizer
+TPMT	*5	*29	Poor Metabolizer
+TPMT	*5	*30	Possible Intermediate Metabolizer
+TPMT	*5	*31	Poor Metabolizer
+TPMT	*5	*32	Possible Intermediate Metabolizer
+TPMT	*5	*33	Poor Metabolizer
+TPMT	*5	*34	Poor Metabolizer
+TPMT	*5	*35	Possible Intermediate Metabolizer
+TPMT	*5	*36	Possible Intermediate Metabolizer
+TPMT	*5	*37	Poor Metabolizer
+TPMT	*5	*38	Poor Metabolizer
+TPMT	*5	*39	Poor Metabolizer
+TPMT	*5	*40	Possible Intermediate Metabolizer
+TPMT	*5	*41	Poor Metabolizer
+TPMT	*5	*42	Poor Metabolizer
+TPMT	*5	*43	Poor Metabolizer
+TPMT	*5	*44	Poor Metabolizer
+TPMT	*5	*45	Poor Metabolizer
+TPMT	*5	*46	Poor Metabolizer
+TPMT	*5	*47	Poor Metabolizer
+TPMT	*6	*6	Poor Metabolizer
+TPMT	*6	*7	Poor Metabolizer
+TPMT	*6	*8	Intermediate Metabolizer
+TPMT	*6	*9	Possible Intermediate Metabolizer
+TPMT	*6	*10	Poor Metabolizer
+TPMT	*6	*11	Poor Metabolizer
+TPMT	*6	*12	Possible Intermediate Metabolizer
+TPMT	*6	*13	Poor Metabolizer
+TPMT	*6	*14	Poor Metabolizer
+TPMT	*6	*15	Poor Metabolizer
+TPMT	*6	*16	Poor Metabolizer
+TPMT	*6	*17	Poor Metabolizer
+TPMT	*6	*18	Poor Metabolizer
+TPMT	*6	*19	Possible Intermediate Metabolizer
+TPMT	*6	*20	Poor Metabolizer
+TPMT	*6	*21	Poor Metabolizer
+TPMT	*6	*22	Poor Metabolizer
+TPMT	*6	*23	Poor Metabolizer
+TPMT	*6	*24	Possible Intermediate Metabolizer
+TPMT	*6	*25	Poor Metabolizer
+TPMT	*6	*26	Poor Metabolizer
+TPMT	*6	*27	Poor Metabolizer
+TPMT	*6	*28	Poor Metabolizer
+TPMT	*6	*29	Poor Metabolizer
+TPMT	*6	*30	Possible Intermediate Metabolizer
+TPMT	*6	*31	Poor Metabolizer
+TPMT	*6	*32	Possible Intermediate Metabolizer
+TPMT	*6	*33	Poor Metabolizer
+TPMT	*6	*34	Poor Metabolizer
+TPMT	*6	*35	Possible Intermediate Metabolizer
+TPMT	*6	*36	Possible Intermediate Metabolizer
+TPMT	*6	*37	Poor Metabolizer
+TPMT	*6	*38	Poor Metabolizer
+TPMT	*6	*39	Poor Metabolizer
+TPMT	*6	*40	Possible Intermediate Metabolizer
+TPMT	*6	*41	Poor Metabolizer
+TPMT	*6	*42	Poor Metabolizer
+TPMT	*6	*43	Poor Metabolizer
+TPMT	*6	*44	Poor Metabolizer
+TPMT	*6	*45	Poor Metabolizer
+TPMT	*6	*46	Poor Metabolizer
+TPMT	*6	*47	Poor Metabolizer
+TPMT	*7	*7	Poor Metabolizer
+TPMT	*7	*8	Intermediate Metabolizer
+TPMT	*7	*9	Possible Intermediate Metabolizer
+TPMT	*7	*10	Poor Metabolizer
+TPMT	*7	*11	Poor Metabolizer
+TPMT	*7	*12	Possible Intermediate Metabolizer
+TPMT	*7	*13	Poor Metabolizer
+TPMT	*7	*14	Poor Metabolizer
+TPMT	*7	*15	Poor Metabolizer
+TPMT	*7	*16	Poor Metabolizer
+TPMT	*7	*17	Poor Metabolizer
+TPMT	*7	*18	Poor Metabolizer
+TPMT	*7	*19	Possible Intermediate Metabolizer
+TPMT	*7	*20	Poor Metabolizer
+TPMT	*7	*21	Poor Metabolizer
+TPMT	*7	*22	Poor Metabolizer
+TPMT	*7	*23	Poor Metabolizer
+TPMT	*7	*24	Possible Intermediate Metabolizer
+TPMT	*7	*25	Poor Metabolizer
+TPMT	*7	*26	Poor Metabolizer
+TPMT	*7	*27	Poor Metabolizer
+TPMT	*7	*28	Poor Metabolizer
+TPMT	*7	*29	Poor Metabolizer
+TPMT	*7	*30	Possible Intermediate Metabolizer
+TPMT	*7	*31	Poor Metabolizer
+TPMT	*7	*32	Possible Intermediate Metabolizer
+TPMT	*7	*33	Poor Metabolizer
+TPMT	*7	*34	Poor Metabolizer
+TPMT	*7	*35	Possible Intermediate Metabolizer
+TPMT	*7	*36	Possible Intermediate Metabolizer
+TPMT	*7	*37	Poor Metabolizer
+TPMT	*7	*38	Poor Metabolizer
+TPMT	*7	*39	Poor Metabolizer
+TPMT	*7	*40	Possible Intermediate Metabolizer
+TPMT	*7	*41	Poor Metabolizer
+TPMT	*7	*42	Poor Metabolizer
+TPMT	*7	*43	Poor Metabolizer
+TPMT	*7	*44	Poor Metabolizer
+TPMT	*7	*45	Poor Metabolizer
+TPMT	*7	*46	Poor Metabolizer
+TPMT	*7	*47	Poor Metabolizer
 TPMT	*8	*8	Intermediate Metabolizer
+TPMT	*8	*9	Indeterminate
+TPMT	*8	*10	Intermediate Metabolizer
+TPMT	*8	*11	Intermediate Metabolizer
+TPMT	*8	*12	Indeterminate
+TPMT	*8	*13	Intermediate Metabolizer
+TPMT	*8	*14	Intermediate Metabolizer
+TPMT	*8	*15	Intermediate Metabolizer
+TPMT	*8	*16	Intermediate Metabolizer
+TPMT	*8	*17	Intermediate Metabolizer
+TPMT	*8	*18	Intermediate Metabolizer
+TPMT	*8	*19	Indeterminate
+TPMT	*8	*20	Intermediate Metabolizer
+TPMT	*8	*21	Intermediate Metabolizer
+TPMT	*8	*22	Intermediate Metabolizer
+TPMT	*8	*23	Intermediate Metabolizer
+TPMT	*8	*24	Indeterminate
+TPMT	*8	*25	Intermediate Metabolizer
+TPMT	*8	*26	Intermediate Metabolizer
+TPMT	*8	*27	Intermediate Metabolizer
+TPMT	*8	*28	Intermediate Metabolizer
+TPMT	*8	*29	Intermediate Metabolizer
+TPMT	*8	*30	Indeterminate
+TPMT	*8	*31	Intermediate Metabolizer
+TPMT	*8	*32	Indeterminate
+TPMT	*8	*33	Intermediate Metabolizer
+TPMT	*8	*34	Intermediate Metabolizer
+TPMT	*8	*35	Indeterminate
+TPMT	*8	*36	Indeterminate
+TPMT	*8	*37	Intermediate Metabolizer
+TPMT	*8	*38	Intermediate Metabolizer
+TPMT	*8	*39	Intermediate Metabolizer
+TPMT	*8	*40	Indeterminate
+TPMT	*8	*41	Intermediate Metabolizer
+TPMT	*8	*42	Intermediate Metabolizer
+TPMT	*8	*43	Intermediate Metabolizer
+TPMT	*8	*44	Intermediate Metabolizer
+TPMT	*8	*45	Intermediate Metabolizer
+TPMT	*8	*46	Intermediate Metabolizer
+TPMT	*8	*47	Intermediate Metabolizer
+TPMT	*9	*9	Indeterminate
+TPMT	*9	*10	Possible Intermediate Metabolizer
+TPMT	*9	*11	Possible Intermediate Metabolizer
+TPMT	*9	*12	Indeterminate
+TPMT	*9	*13	Possible Intermediate Metabolizer
+TPMT	*9	*14	Possible Intermediate Metabolizer
+TPMT	*9	*15	Possible Intermediate Metabolizer
+TPMT	*9	*16	Possible Intermediate Metabolizer
+TPMT	*9	*17	Possible Intermediate Metabolizer
+TPMT	*9	*18	Possible Intermediate Metabolizer
+TPMT	*9	*19	Indeterminate
+TPMT	*9	*20	Possible Intermediate Metabolizer
+TPMT	*9	*21	Possible Intermediate Metabolizer
+TPMT	*9	*22	Possible Intermediate Metabolizer
+TPMT	*9	*23	Possible Intermediate Metabolizer
+TPMT	*9	*24	Indeterminate
+TPMT	*9	*25	Possible Intermediate Metabolizer
+TPMT	*9	*26	Possible Intermediate Metabolizer
+TPMT	*9	*27	Possible Intermediate Metabolizer
+TPMT	*9	*28	Possible Intermediate Metabolizer
+TPMT	*9	*29	Possible Intermediate Metabolizer
+TPMT	*9	*30	Indeterminate
+TPMT	*9	*31	Possible Intermediate Metabolizer
+TPMT	*9	*32	Indeterminate
+TPMT	*9	*33	Possible Intermediate Metabolizer
+TPMT	*9	*34	Possible Intermediate Metabolizer
+TPMT	*9	*35	Indeterminate
+TPMT	*9	*36	Indeterminate
+TPMT	*9	*37	Possible Intermediate Metabolizer
+TPMT	*9	*38	Possible Intermediate Metabolizer
+TPMT	*9	*39	Possible Intermediate Metabolizer
+TPMT	*9	*40	Indeterminate
+TPMT	*9	*41	Possible Intermediate Metabolizer
+TPMT	*9	*42	Possible Intermediate Metabolizer
+TPMT	*9	*43	Possible Intermediate Metabolizer
+TPMT	*9	*44	Possible Intermediate Metabolizer
+TPMT	*9	*45	Possible Intermediate Metabolizer
+TPMT	*9	*46	Possible Intermediate Metabolizer
+TPMT	*9	*47	Possible Intermediate Metabolizer
+TPMT	*10	*10	Poor Metabolizer
+TPMT	*10	*11	Poor Metabolizer
+TPMT	*10	*12	Possible Intermediate Metabolizer
+TPMT	*10	*13	Poor Metabolizer
+TPMT	*10	*14	Poor Metabolizer
+TPMT	*10	*15	Poor Metabolizer
+TPMT	*10	*16	Poor Metabolizer
+TPMT	*10	*17	Poor Metabolizer
+TPMT	*10	*18	Poor Metabolizer
+TPMT	*10	*19	Possible Intermediate Metabolizer
+TPMT	*10	*20	Poor Metabolizer
+TPMT	*10	*21	Poor Metabolizer
+TPMT	*10	*22	Poor Metabolizer
+TPMT	*10	*23	Poor Metabolizer
+TPMT	*10	*24	Possible Intermediate Metabolizer
+TPMT	*10	*25	Poor Metabolizer
+TPMT	*10	*26	Poor Metabolizer
+TPMT	*10	*27	Poor Metabolizer
+TPMT	*10	*28	Poor Metabolizer
+TPMT	*10	*29	Poor Metabolizer
+TPMT	*10	*30	Possible Intermediate Metabolizer
+TPMT	*10	*31	Poor Metabolizer
+TPMT	*10	*32	Possible Intermediate Metabolizer
+TPMT	*10	*33	Poor Metabolizer
+TPMT	*10	*34	Poor Metabolizer
+TPMT	*10	*35	Possible Intermediate Metabolizer
+TPMT	*10	*36	Possible Intermediate Metabolizer
+TPMT	*10	*37	Poor Metabolizer
+TPMT	*10	*38	Poor Metabolizer
+TPMT	*10	*39	Poor Metabolizer
+TPMT	*10	*40	Possible Intermediate Metabolizer
+TPMT	*10	*41	Poor Metabolizer
+TPMT	*10	*42	Poor Metabolizer
+TPMT	*10	*43	Poor Metabolizer
+TPMT	*10	*44	Poor Metabolizer
+TPMT	*10	*45	Poor Metabolizer
+TPMT	*10	*46	Poor Metabolizer
+TPMT	*10	*47	Poor Metabolizer
+TPMT	*11	*11	Poor Metabolizer
+TPMT	*11	*12	Possible Intermediate Metabolizer
+TPMT	*11	*13	Poor Metabolizer
+TPMT	*11	*14	Poor Metabolizer
+TPMT	*11	*15	Poor Metabolizer
+TPMT	*11	*16	Poor Metabolizer
+TPMT	*11	*17	Poor Metabolizer
+TPMT	*11	*18	Poor Metabolizer
+TPMT	*11	*19	Possible Intermediate Metabolizer
+TPMT	*11	*20	Poor Metabolizer
+TPMT	*11	*21	Poor Metabolizer
+TPMT	*11	*22	Poor Metabolizer
+TPMT	*11	*23	Poor Metabolizer
+TPMT	*11	*24	Possible Intermediate Metabolizer
+TPMT	*11	*25	Poor Metabolizer
+TPMT	*11	*26	Poor Metabolizer
+TPMT	*11	*27	Poor Metabolizer
+TPMT	*11	*28	Poor Metabolizer
+TPMT	*11	*29	Poor Metabolizer
+TPMT	*11	*30	Possible Intermediate Metabolizer
+TPMT	*11	*31	Poor Metabolizer
+TPMT	*11	*32	Possible Intermediate Metabolizer
+TPMT	*11	*33	Poor Metabolizer
+TPMT	*11	*34	Poor Metabolizer
+TPMT	*11	*35	Possible Intermediate Metabolizer
+TPMT	*11	*36	Possible Intermediate Metabolizer
+TPMT	*11	*37	Poor Metabolizer
+TPMT	*11	*38	Poor Metabolizer
+TPMT	*11	*39	Poor Metabolizer
+TPMT	*11	*40	Possible Intermediate Metabolizer
+TPMT	*11	*41	Poor Metabolizer
+TPMT	*11	*42	Poor Metabolizer
+TPMT	*11	*43	Poor Metabolizer
+TPMT	*11	*44	Poor Metabolizer
+TPMT	*11	*45	Poor Metabolizer
+TPMT	*11	*46	Poor Metabolizer
+TPMT	*11	*47	Poor Metabolizer
+TPMT	*12	*12	Indeterminate
+TPMT	*12	*13	Possible Intermediate Metabolizer
+TPMT	*12	*14	Possible Intermediate Metabolizer
+TPMT	*12	*15	Possible Intermediate Metabolizer
+TPMT	*12	*16	Possible Intermediate Metabolizer
+TPMT	*12	*17	Possible Intermediate Metabolizer
+TPMT	*12	*18	Possible Intermediate Metabolizer
+TPMT	*12	*19	Indeterminate
+TPMT	*12	*20	Possible Intermediate Metabolizer
+TPMT	*12	*21	Possible Intermediate Metabolizer
+TPMT	*12	*22	Possible Intermediate Metabolizer
+TPMT	*12	*23	Possible Intermediate Metabolizer
+TPMT	*12	*24	Indeterminate
+TPMT	*12	*25	Possible Intermediate Metabolizer
+TPMT	*12	*26	Possible Intermediate Metabolizer
+TPMT	*12	*27	Possible Intermediate Metabolizer
+TPMT	*12	*28	Possible Intermediate Metabolizer
+TPMT	*12	*29	Possible Intermediate Metabolizer
+TPMT	*12	*30	Indeterminate
+TPMT	*12	*31	Possible Intermediate Metabolizer
+TPMT	*12	*32	Indeterminate
+TPMT	*12	*33	Possible Intermediate Metabolizer
+TPMT	*12	*34	Possible Intermediate Metabolizer
+TPMT	*12	*35	Indeterminate
+TPMT	*12	*36	Indeterminate
+TPMT	*12	*37	Possible Intermediate Metabolizer
+TPMT	*12	*38	Possible Intermediate Metabolizer
+TPMT	*12	*39	Possible Intermediate Metabolizer
+TPMT	*12	*40	Indeterminate
+TPMT	*12	*41	Possible Intermediate Metabolizer
+TPMT	*12	*42	Possible Intermediate Metabolizer
+TPMT	*12	*43	Possible Intermediate Metabolizer
+TPMT	*12	*44	Possible Intermediate Metabolizer
+TPMT	*12	*45	Possible Intermediate Metabolizer
+TPMT	*12	*46	Possible Intermediate Metabolizer
+TPMT	*12	*47	Possible Intermediate Metabolizer
+TPMT	*13	*13	Poor Metabolizer
+TPMT	*13	*14	Poor Metabolizer
+TPMT	*13	*15	Poor Metabolizer
+TPMT	*13	*16	Poor Metabolizer
+TPMT	*13	*17	Poor Metabolizer
+TPMT	*13	*18	Poor Metabolizer
+TPMT	*13	*19	Possible Intermediate Metabolizer
+TPMT	*13	*20	Poor Metabolizer
+TPMT	*13	*21	Poor Metabolizer
+TPMT	*13	*22	Poor Metabolizer
+TPMT	*13	*23	Poor Metabolizer
+TPMT	*13	*24	Possible Intermediate Metabolizer
+TPMT	*13	*25	Poor Metabolizer
+TPMT	*13	*26	Poor Metabolizer
+TPMT	*13	*27	Poor Metabolizer
+TPMT	*13	*28	Poor Metabolizer
+TPMT	*13	*29	Poor Metabolizer
+TPMT	*13	*30	Possible Intermediate Metabolizer
+TPMT	*13	*31	Poor Metabolizer
+TPMT	*13	*32	Possible Intermediate Metabolizer
+TPMT	*13	*33	Poor Metabolizer
+TPMT	*13	*34	Poor Metabolizer
+TPMT	*13	*35	Possible Intermediate Metabolizer
+TPMT	*13	*36	Possible Intermediate Metabolizer
+TPMT	*13	*37	Poor Metabolizer
+TPMT	*13	*38	Poor Metabolizer
+TPMT	*13	*39	Poor Metabolizer
+TPMT	*13	*40	Possible Intermediate Metabolizer
+TPMT	*13	*41	Poor Metabolizer
+TPMT	*13	*42	Poor Metabolizer
+TPMT	*13	*43	Poor Metabolizer
+TPMT	*13	*44	Poor Metabolizer
+TPMT	*13	*45	Poor Metabolizer
+TPMT	*13	*46	Poor Metabolizer
+TPMT	*13	*47	Poor Metabolizer
+TPMT	*14	*14	Poor Metabolizer
+TPMT	*14	*15	Poor Metabolizer
+TPMT	*14	*16	Poor Metabolizer
+TPMT	*14	*17	Poor Metabolizer
+TPMT	*14	*18	Poor Metabolizer
+TPMT	*14	*19	Possible Intermediate Metabolizer
+TPMT	*14	*20	Poor Metabolizer
+TPMT	*14	*21	Poor Metabolizer
+TPMT	*14	*22	Poor Metabolizer
+TPMT	*14	*23	Poor Metabolizer
+TPMT	*14	*24	Possible Intermediate Metabolizer
+TPMT	*14	*25	Poor Metabolizer
+TPMT	*14	*26	Poor Metabolizer
+TPMT	*14	*27	Poor Metabolizer
+TPMT	*14	*28	Poor Metabolizer
+TPMT	*14	*29	Poor Metabolizer
+TPMT	*14	*30	Possible Intermediate Metabolizer
+TPMT	*14	*31	Poor Metabolizer
+TPMT	*14	*32	Possible Intermediate Metabolizer
+TPMT	*14	*33	Poor Metabolizer
+TPMT	*14	*34	Poor Metabolizer
+TPMT	*14	*35	Possible Intermediate Metabolizer
+TPMT	*14	*36	Possible Intermediate Metabolizer
+TPMT	*14	*37	Poor Metabolizer
+TPMT	*14	*38	Poor Metabolizer
+TPMT	*14	*39	Poor Metabolizer
+TPMT	*14	*40	Possible Intermediate Metabolizer
+TPMT	*14	*41	Poor Metabolizer
+TPMT	*14	*42	Poor Metabolizer
+TPMT	*14	*43	Poor Metabolizer
+TPMT	*14	*44	Poor Metabolizer
+TPMT	*14	*45	Poor Metabolizer
+TPMT	*14	*46	Poor Metabolizer
+TPMT	*14	*47	Poor Metabolizer
+TPMT	*15	*15	Poor Metabolizer
+TPMT	*15	*16	Poor Metabolizer
+TPMT	*15	*17	Poor Metabolizer
+TPMT	*15	*18	Poor Metabolizer
+TPMT	*15	*19	Possible Intermediate Metabolizer
+TPMT	*15	*20	Poor Metabolizer
+TPMT	*15	*21	Poor Metabolizer
+TPMT	*15	*22	Poor Metabolizer
+TPMT	*15	*23	Poor Metabolizer
+TPMT	*15	*24	Possible Intermediate Metabolizer
+TPMT	*15	*25	Poor Metabolizer
+TPMT	*15	*26	Poor Metabolizer
+TPMT	*15	*27	Poor Metabolizer
+TPMT	*15	*28	Poor Metabolizer
+TPMT	*15	*29	Poor Metabolizer
+TPMT	*15	*30	Possible Intermediate Metabolizer
+TPMT	*15	*31	Poor Metabolizer
+TPMT	*15	*32	Possible Intermediate Metabolizer
+TPMT	*15	*33	Poor Metabolizer
+TPMT	*15	*34	Poor Metabolizer
+TPMT	*15	*35	Possible Intermediate Metabolizer
+TPMT	*15	*36	Possible Intermediate Metabolizer
+TPMT	*15	*37	Poor Metabolizer
+TPMT	*15	*38	Poor Metabolizer
+TPMT	*15	*39	Poor Metabolizer
+TPMT	*15	*40	Possible Intermediate Metabolizer
+TPMT	*15	*41	Poor Metabolizer
+TPMT	*15	*42	Poor Metabolizer
+TPMT	*15	*43	Poor Metabolizer
+TPMT	*15	*44	Poor Metabolizer
+TPMT	*15	*45	Poor Metabolizer
+TPMT	*15	*46	Poor Metabolizer
+TPMT	*15	*47	Poor Metabolizer
+TPMT	*16	*16	Poor Metabolizer
+TPMT	*16	*17	Poor Metabolizer
+TPMT	*16	*18	Poor Metabolizer
+TPMT	*16	*19	Possible Intermediate Metabolizer
+TPMT	*16	*20	Poor Metabolizer
+TPMT	*16	*21	Poor Metabolizer
+TPMT	*16	*22	Poor Metabolizer
+TPMT	*16	*23	Poor Metabolizer
+TPMT	*16	*24	Possible Intermediate Metabolizer
+TPMT	*16	*25	Poor Metabolizer
+TPMT	*16	*26	Poor Metabolizer
+TPMT	*16	*27	Poor Metabolizer
+TPMT	*16	*28	Poor Metabolizer
+TPMT	*16	*29	Poor Metabolizer
+TPMT	*16	*30	Possible Intermediate Metabolizer
+TPMT	*16	*31	Poor Metabolizer
+TPMT	*16	*32	Possible Intermediate Metabolizer
+TPMT	*16	*33	Poor Metabolizer
+TPMT	*16	*34	Poor Metabolizer
+TPMT	*16	*35	Possible Intermediate Metabolizer
+TPMT	*16	*36	Possible Intermediate Metabolizer
+TPMT	*16	*37	Poor Metabolizer
+TPMT	*16	*38	Poor Metabolizer
+TPMT	*16	*39	Poor Metabolizer
+TPMT	*16	*40	Possible Intermediate Metabolizer
+TPMT	*16	*41	Poor Metabolizer
+TPMT	*16	*42	Poor Metabolizer
+TPMT	*16	*43	Poor Metabolizer
+TPMT	*16	*44	Poor Metabolizer
+TPMT	*16	*45	Poor Metabolizer
+TPMT	*16	*46	Poor Metabolizer
+TPMT	*16	*47	Poor Metabolizer
+TPMT	*17	*17	Poor Metabolizer
+TPMT	*17	*18	Poor Metabolizer
+TPMT	*17	*19	Possible Intermediate Metabolizer
+TPMT	*17	*20	Poor Metabolizer
+TPMT	*17	*21	Poor Metabolizer
+TPMT	*17	*22	Poor Metabolizer
+TPMT	*17	*23	Poor Metabolizer
+TPMT	*17	*24	Possible Intermediate Metabolizer
+TPMT	*17	*25	Poor Metabolizer
+TPMT	*17	*26	Poor Metabolizer
+TPMT	*17	*27	Poor Metabolizer
+TPMT	*17	*28	Poor Metabolizer
+TPMT	*17	*29	Poor Metabolizer
+TPMT	*17	*30	Possible Intermediate Metabolizer
+TPMT	*17	*31	Poor Metabolizer
+TPMT	*17	*32	Possible Intermediate Metabolizer
+TPMT	*17	*33	Poor Metabolizer
+TPMT	*17	*34	Poor Metabolizer
+TPMT	*17	*35	Possible Intermediate Metabolizer
+TPMT	*17	*36	Possible Intermediate Metabolizer
+TPMT	*17	*37	Poor Metabolizer
+TPMT	*17	*38	Poor Metabolizer
+TPMT	*17	*39	Poor Metabolizer
+TPMT	*17	*40	Possible Intermediate Metabolizer
+TPMT	*17	*41	Poor Metabolizer
+TPMT	*17	*42	Poor Metabolizer
+TPMT	*17	*43	Poor Metabolizer
+TPMT	*17	*44	Poor Metabolizer
+TPMT	*17	*45	Poor Metabolizer
+TPMT	*17	*46	Poor Metabolizer
+TPMT	*17	*47	Poor Metabolizer
+TPMT	*18	*18	Poor Metabolizer
+TPMT	*18	*19	Possible Intermediate Metabolizer
+TPMT	*18	*20	Poor Metabolizer
+TPMT	*18	*21	Poor Metabolizer
+TPMT	*18	*22	Poor Metabolizer
+TPMT	*18	*23	Poor Metabolizer
+TPMT	*18	*24	Possible Intermediate Metabolizer
+TPMT	*18	*25	Poor Metabolizer
+TPMT	*18	*26	Poor Metabolizer
+TPMT	*18	*27	Poor Metabolizer
+TPMT	*18	*28	Poor Metabolizer
+TPMT	*18	*29	Poor Metabolizer
+TPMT	*18	*30	Possible Intermediate Metabolizer
+TPMT	*18	*31	Poor Metabolizer
+TPMT	*18	*32	Possible Intermediate Metabolizer
+TPMT	*18	*33	Poor Metabolizer
+TPMT	*18	*34	Poor Metabolizer
+TPMT	*18	*35	Possible Intermediate Metabolizer
+TPMT	*18	*36	Possible Intermediate Metabolizer
+TPMT	*18	*37	Poor Metabolizer
+TPMT	*18	*38	Poor Metabolizer
+TPMT	*18	*39	Poor Metabolizer
+TPMT	*18	*40	Possible Intermediate Metabolizer
+TPMT	*18	*41	Poor Metabolizer
+TPMT	*18	*42	Poor Metabolizer
+TPMT	*18	*43	Poor Metabolizer
+TPMT	*18	*44	Poor Metabolizer
+TPMT	*18	*45	Poor Metabolizer
+TPMT	*18	*46	Poor Metabolizer
+TPMT	*18	*47	Poor Metabolizer
+TPMT	*19	*19	Indeterminate
+TPMT	*19	*20	Possible Intermediate Metabolizer
+TPMT	*19	*21	Possible Intermediate Metabolizer
+TPMT	*19	*22	Possible Intermediate Metabolizer
+TPMT	*19	*23	Possible Intermediate Metabolizer
+TPMT	*19	*24	Indeterminate
+TPMT	*19	*25	Possible Intermediate Metabolizer
+TPMT	*19	*26	Possible Intermediate Metabolizer
+TPMT	*19	*27	Possible Intermediate Metabolizer
+TPMT	*19	*28	Possible Intermediate Metabolizer
+TPMT	*19	*29	Possible Intermediate Metabolizer
+TPMT	*19	*30	Indeterminate
+TPMT	*19	*31	Possible Intermediate Metabolizer
+TPMT	*19	*32	Indeterminate
+TPMT	*19	*33	Possible Intermediate Metabolizer
+TPMT	*19	*34	Possible Intermediate Metabolizer
+TPMT	*19	*35	Indeterminate
+TPMT	*19	*36	Indeterminate
+TPMT	*19	*37	Possible Intermediate Metabolizer
+TPMT	*19	*38	Possible Intermediate Metabolizer
+TPMT	*19	*39	Possible Intermediate Metabolizer
+TPMT	*19	*40	Indeterminate
+TPMT	*19	*41	Possible Intermediate Metabolizer
+TPMT	*19	*42	Possible Intermediate Metabolizer
+TPMT	*19	*43	Possible Intermediate Metabolizer
+TPMT	*19	*44	Possible Intermediate Metabolizer
+TPMT	*19	*45	Possible Intermediate Metabolizer
+TPMT	*19	*46	Possible Intermediate Metabolizer
+TPMT	*19	*47	Possible Intermediate Metabolizer
+TPMT	*20	*20	Poor Metabolizer
+TPMT	*20	*21	Poor Metabolizer
+TPMT	*20	*22	Poor Metabolizer
+TPMT	*20	*23	Poor Metabolizer
+TPMT	*20	*24	Possible Intermediate Metabolizer
+TPMT	*20	*25	Poor Metabolizer
+TPMT	*20	*26	Poor Metabolizer
+TPMT	*20	*27	Poor Metabolizer
+TPMT	*20	*28	Poor Metabolizer
+TPMT	*20	*29	Poor Metabolizer
+TPMT	*20	*30	Possible Intermediate Metabolizer
+TPMT	*20	*31	Poor Metabolizer
+TPMT	*20	*32	Possible Intermediate Metabolizer
+TPMT	*20	*33	Poor Metabolizer
+TPMT	*20	*34	Poor Metabolizer
+TPMT	*20	*35	Possible Intermediate Metabolizer
+TPMT	*20	*36	Possible Intermediate Metabolizer
+TPMT	*20	*37	Poor Metabolizer
+TPMT	*20	*38	Poor Metabolizer
+TPMT	*20	*39	Poor Metabolizer
+TPMT	*20	*40	Possible Intermediate Metabolizer
+TPMT	*20	*41	Poor Metabolizer
+TPMT	*20	*42	Poor Metabolizer
+TPMT	*20	*43	Poor Metabolizer
+TPMT	*20	*44	Poor Metabolizer
+TPMT	*20	*45	Poor Metabolizer
+TPMT	*20	*46	Poor Metabolizer
+TPMT	*20	*47	Poor Metabolizer
+TPMT	*21	*21	Poor Metabolizer
+TPMT	*21	*22	Poor Metabolizer
+TPMT	*21	*23	Poor Metabolizer
+TPMT	*21	*24	Possible Intermediate Metabolizer
+TPMT	*21	*25	Poor Metabolizer
+TPMT	*21	*26	Poor Metabolizer
+TPMT	*21	*27	Poor Metabolizer
+TPMT	*21	*28	Poor Metabolizer
+TPMT	*21	*29	Poor Metabolizer
+TPMT	*21	*30	Possible Intermediate Metabolizer
+TPMT	*21	*31	Poor Metabolizer
+TPMT	*21	*32	Possible Intermediate Metabolizer
+TPMT	*21	*33	Poor Metabolizer
+TPMT	*21	*34	Poor Metabolizer
+TPMT	*21	*35	Possible Intermediate Metabolizer
+TPMT	*21	*36	Possible Intermediate Metabolizer
+TPMT	*21	*37	Poor Metabolizer
+TPMT	*21	*38	Poor Metabolizer
+TPMT	*21	*39	Poor Metabolizer
+TPMT	*21	*40	Possible Intermediate Metabolizer
+TPMT	*21	*41	Poor Metabolizer
+TPMT	*21	*42	Poor Metabolizer
+TPMT	*21	*43	Poor Metabolizer
+TPMT	*21	*44	Poor Metabolizer
+TPMT	*21	*45	Poor Metabolizer
+TPMT	*21	*46	Poor Metabolizer
+TPMT	*21	*47	Poor Metabolizer
+TPMT	*22	*22	Poor Metabolizer
+TPMT	*22	*23	Poor Metabolizer
+TPMT	*22	*24	Possible Intermediate Metabolizer
+TPMT	*22	*25	Poor Metabolizer
+TPMT	*22	*26	Poor Metabolizer
+TPMT	*22	*27	Poor Metabolizer
+TPMT	*22	*28	Poor Metabolizer
+TPMT	*22	*29	Poor Metabolizer
+TPMT	*22	*30	Possible Intermediate Metabolizer
+TPMT	*22	*31	Poor Metabolizer
+TPMT	*22	*32	Possible Intermediate Metabolizer
+TPMT	*22	*33	Poor Metabolizer
+TPMT	*22	*34	Poor Metabolizer
+TPMT	*22	*35	Possible Intermediate Metabolizer
+TPMT	*22	*36	Possible Intermediate Metabolizer
+TPMT	*22	*37	Poor Metabolizer
+TPMT	*22	*38	Poor Metabolizer
+TPMT	*22	*39	Poor Metabolizer
+TPMT	*22	*40	Possible Intermediate Metabolizer
+TPMT	*22	*41	Poor Metabolizer
+TPMT	*22	*42	Poor Metabolizer
+TPMT	*22	*43	Poor Metabolizer
+TPMT	*22	*44	Poor Metabolizer
+TPMT	*22	*45	Poor Metabolizer
+TPMT	*22	*46	Poor Metabolizer
+TPMT	*22	*47	Poor Metabolizer
+TPMT	*23	*23	Poor Metabolizer
+TPMT	*23	*24	Possible Intermediate Metabolizer
+TPMT	*23	*25	Poor Metabolizer
+TPMT	*23	*26	Poor Metabolizer
+TPMT	*23	*27	Poor Metabolizer
+TPMT	*23	*28	Poor Metabolizer
+TPMT	*23	*29	Poor Metabolizer
+TPMT	*23	*30	Possible Intermediate Metabolizer
+TPMT	*23	*31	Poor Metabolizer
+TPMT	*23	*32	Possible Intermediate Metabolizer
+TPMT	*23	*33	Poor Metabolizer
+TPMT	*23	*34	Poor Metabolizer
+TPMT	*23	*35	Possible Intermediate Metabolizer
+TPMT	*23	*36	Possible Intermediate Metabolizer
+TPMT	*23	*37	Poor Metabolizer
+TPMT	*23	*38	Poor Metabolizer
+TPMT	*23	*39	Poor Metabolizer
+TPMT	*23	*40	Possible Intermediate Metabolizer
+TPMT	*23	*41	Poor Metabolizer
+TPMT	*23	*42	Poor Metabolizer
+TPMT	*23	*43	Poor Metabolizer
+TPMT	*23	*44	Poor Metabolizer
+TPMT	*23	*45	Poor Metabolizer
+TPMT	*23	*46	Poor Metabolizer
+TPMT	*23	*47	Poor Metabolizer
+TPMT	*24	*24	Indeterminate
+TPMT	*24	*25	Possible Intermediate Metabolizer
+TPMT	*24	*26	Possible Intermediate Metabolizer
+TPMT	*24	*27	Possible Intermediate Metabolizer
+TPMT	*24	*28	Possible Intermediate Metabolizer
+TPMT	*24	*29	Possible Intermediate Metabolizer
+TPMT	*24	*30	Indeterminate
+TPMT	*24	*31	Possible Intermediate Metabolizer
+TPMT	*24	*32	Indeterminate
+TPMT	*24	*33	Possible Intermediate Metabolizer
+TPMT	*24	*34	Possible Intermediate Metabolizer
+TPMT	*24	*35	Indeterminate
+TPMT	*24	*36	Indeterminate
+TPMT	*24	*37	Possible Intermediate Metabolizer
+TPMT	*24	*38	Possible Intermediate Metabolizer
+TPMT	*24	*39	Possible Intermediate Metabolizer
+TPMT	*24	*40	Indeterminate
+TPMT	*24	*41	Possible Intermediate Metabolizer
+TPMT	*24	*42	Possible Intermediate Metabolizer
+TPMT	*24	*43	Possible Intermediate Metabolizer
+TPMT	*24	*44	Possible Intermediate Metabolizer
+TPMT	*24	*45	Possible Intermediate Metabolizer
+TPMT	*24	*46	Possible Intermediate Metabolizer
+TPMT	*24	*47	Possible Intermediate Metabolizer
+TPMT	*25	*25	Poor Metabolizer
+TPMT	*25	*26	Poor Metabolizer
+TPMT	*25	*27	Poor Metabolizer
+TPMT	*25	*28	Poor Metabolizer
+TPMT	*25	*29	Poor Metabolizer
+TPMT	*25	*30	Possible Intermediate Metabolizer
+TPMT	*25	*31	Poor Metabolizer
+TPMT	*25	*32	Possible Intermediate Metabolizer
+TPMT	*25	*33	Poor Metabolizer
+TPMT	*25	*34	Poor Metabolizer
+TPMT	*25	*35	Possible Intermediate Metabolizer
+TPMT	*25	*36	Possible Intermediate Metabolizer
+TPMT	*25	*37	Poor Metabolizer
+TPMT	*25	*38	Poor Metabolizer
+TPMT	*25	*39	Poor Metabolizer
+TPMT	*25	*40	Possible Intermediate Metabolizer
+TPMT	*25	*41	Poor Metabolizer
+TPMT	*25	*42	Poor Metabolizer
+TPMT	*25	*43	Poor Metabolizer
+TPMT	*25	*44	Poor Metabolizer
+TPMT	*25	*45	Poor Metabolizer
+TPMT	*25	*46	Poor Metabolizer
+TPMT	*25	*47	Poor Metabolizer
+TPMT	*26	*26	Poor Metabolizer
+TPMT	*26	*27	Poor Metabolizer
+TPMT	*26	*28	Poor Metabolizer
+TPMT	*26	*29	Poor Metabolizer
+TPMT	*26	*30	Possible Intermediate Metabolizer
+TPMT	*26	*31	Poor Metabolizer
+TPMT	*26	*32	Possible Intermediate Metabolizer
+TPMT	*26	*33	Poor Metabolizer
+TPMT	*26	*34	Poor Metabolizer
+TPMT	*26	*35	Possible Intermediate Metabolizer
+TPMT	*26	*36	Possible Intermediate Metabolizer
+TPMT	*26	*37	Poor Metabolizer
+TPMT	*26	*38	Poor Metabolizer
+TPMT	*26	*39	Poor Metabolizer
+TPMT	*26	*40	Possible Intermediate Metabolizer
+TPMT	*26	*41	Poor Metabolizer
+TPMT	*26	*42	Poor Metabolizer
+TPMT	*26	*43	Poor Metabolizer
+TPMT	*26	*44	Poor Metabolizer
+TPMT	*26	*45	Poor Metabolizer
+TPMT	*26	*46	Poor Metabolizer
+TPMT	*26	*47	Poor Metabolizer
+TPMT	*27	*27	Poor Metabolizer
+TPMT	*27	*28	Poor Metabolizer
+TPMT	*27	*29	Poor Metabolizer
+TPMT	*27	*30	Possible Intermediate Metabolizer
+TPMT	*27	*31	Poor Metabolizer
+TPMT	*27	*32	Possible Intermediate Metabolizer
+TPMT	*27	*33	Poor Metabolizer
+TPMT	*27	*34	Poor Metabolizer
+TPMT	*27	*35	Possible Intermediate Metabolizer
+TPMT	*27	*36	Possible Intermediate Metabolizer
+TPMT	*27	*37	Poor Metabolizer
+TPMT	*27	*38	Poor Metabolizer
+TPMT	*27	*39	Poor Metabolizer
+TPMT	*27	*40	Possible Intermediate Metabolizer
+TPMT	*27	*41	Poor Metabolizer
+TPMT	*27	*42	Poor Metabolizer
+TPMT	*27	*43	Poor Metabolizer
+TPMT	*27	*44	Poor Metabolizer
+TPMT	*27	*45	Poor Metabolizer
+TPMT	*27	*46	Poor Metabolizer
+TPMT	*27	*47	Poor Metabolizer
+TPMT	*28	*28	Poor Metabolizer
+TPMT	*28	*29	Poor Metabolizer
+TPMT	*28	*30	Possible Intermediate Metabolizer
+TPMT	*28	*31	Poor Metabolizer
+TPMT	*28	*32	Possible Intermediate Metabolizer
+TPMT	*28	*33	Poor Metabolizer
+TPMT	*28	*34	Poor Metabolizer
+TPMT	*28	*35	Possible Intermediate Metabolizer
+TPMT	*28	*36	Possible Intermediate Metabolizer
+TPMT	*28	*37	Poor Metabolizer
+TPMT	*28	*38	Poor Metabolizer
+TPMT	*28	*39	Poor Metabolizer
+TPMT	*28	*40	Possible Intermediate Metabolizer
+TPMT	*28	*41	Poor Metabolizer
+TPMT	*28	*42	Poor Metabolizer
+TPMT	*28	*43	Poor Metabolizer
+TPMT	*28	*44	Poor Metabolizer
+TPMT	*28	*45	Poor Metabolizer
+TPMT	*28	*46	Poor Metabolizer
+TPMT	*28	*47	Poor Metabolizer
+TPMT	*29	*29	Poor Metabolizer
+TPMT	*29	*30	Possible Intermediate Metabolizer
+TPMT	*29	*31	Poor Metabolizer
+TPMT	*29	*32	Possible Intermediate Metabolizer
+TPMT	*29	*33	Poor Metabolizer
+TPMT	*29	*34	Poor Metabolizer
+TPMT	*29	*35	Possible Intermediate Metabolizer
+TPMT	*29	*36	Possible Intermediate Metabolizer
+TPMT	*29	*37	Poor Metabolizer
+TPMT	*29	*38	Poor Metabolizer
+TPMT	*29	*39	Poor Metabolizer
+TPMT	*29	*40	Possible Intermediate Metabolizer
+TPMT	*29	*41	Poor Metabolizer
+TPMT	*29	*42	Poor Metabolizer
+TPMT	*29	*43	Poor Metabolizer
+TPMT	*29	*44	Poor Metabolizer
+TPMT	*29	*45	Poor Metabolizer
+TPMT	*29	*46	Poor Metabolizer
+TPMT	*29	*47	Poor Metabolizer
+TPMT	*30	*30	Indeterminate
+TPMT	*30	*31	Possible Intermediate Metabolizer
+TPMT	*30	*32	Indeterminate
+TPMT	*30	*33	Possible Intermediate Metabolizer
+TPMT	*30	*34	Possible Intermediate Metabolizer
+TPMT	*30	*35	Indeterminate
+TPMT	*30	*36	Indeterminate
+TPMT	*30	*37	Possible Intermediate Metabolizer
+TPMT	*30	*38	Possible Intermediate Metabolizer
+TPMT	*30	*39	Possible Intermediate Metabolizer
+TPMT	*30	*40	Indeterminate
+TPMT	*30	*41	Possible Intermediate Metabolizer
+TPMT	*30	*42	Possible Intermediate Metabolizer
+TPMT	*30	*43	Possible Intermediate Metabolizer
+TPMT	*30	*44	Possible Intermediate Metabolizer
+TPMT	*30	*45	Possible Intermediate Metabolizer
+TPMT	*30	*46	Possible Intermediate Metabolizer
+TPMT	*30	*47	Possible Intermediate Metabolizer
+TPMT	*31	*31	Poor Metabolizer
+TPMT	*31	*32	Possible Intermediate Metabolizer
+TPMT	*31	*33	Poor Metabolizer
+TPMT	*31	*34	Poor Metabolizer
+TPMT	*31	*35	Possible Intermediate Metabolizer
+TPMT	*31	*36	Possible Intermediate Metabolizer
+TPMT	*31	*37	Poor Metabolizer
+TPMT	*31	*38	Poor Metabolizer
+TPMT	*31	*39	Poor Metabolizer
+TPMT	*31	*40	Possible Intermediate Metabolizer
+TPMT	*31	*41	Poor Metabolizer
+TPMT	*31	*42	Poor Metabolizer
+TPMT	*31	*43	Poor Metabolizer
+TPMT	*31	*44	Poor Metabolizer
+TPMT	*31	*45	Poor Metabolizer
+TPMT	*31	*46	Poor Metabolizer
+TPMT	*31	*47	Poor Metabolizer
+TPMT	*32	*32	Indeterminate
+TPMT	*32	*33	Possible Intermediate Metabolizer
+TPMT	*32	*34	Possible Intermediate Metabolizer
+TPMT	*32	*35	Indeterminate
+TPMT	*32	*36	Indeterminate
+TPMT	*32	*37	Possible Intermediate Metabolizer
+TPMT	*32	*38	Possible Intermediate Metabolizer
+TPMT	*32	*39	Possible Intermediate Metabolizer
+TPMT	*32	*40	Indeterminate
+TPMT	*32	*41	Possible Intermediate Metabolizer
+TPMT	*32	*42	Possible Intermediate Metabolizer
+TPMT	*32	*43	Possible Intermediate Metabolizer
+TPMT	*32	*44	Possible Intermediate Metabolizer
+TPMT	*32	*45	Possible Intermediate Metabolizer
+TPMT	*32	*46	Possible Intermediate Metabolizer
+TPMT	*32	*47	Possible Intermediate Metabolizer
+TPMT	*33	*33	Poor Metabolizer
+TPMT	*33	*34	Poor Metabolizer
+TPMT	*33	*35	Possible Intermediate Metabolizer
+TPMT	*33	*36	Possible Intermediate Metabolizer
+TPMT	*33	*37	Poor Metabolizer
+TPMT	*33	*38	Poor Metabolizer
+TPMT	*33	*39	Poor Metabolizer
+TPMT	*33	*40	Possible Intermediate Metabolizer
+TPMT	*33	*41	Poor Metabolizer
+TPMT	*33	*42	Poor Metabolizer
+TPMT	*33	*43	Poor Metabolizer
+TPMT	*33	*44	Poor Metabolizer
+TPMT	*33	*45	Poor Metabolizer
+TPMT	*33	*46	Poor Metabolizer
+TPMT	*33	*47	Poor Metabolizer
+TPMT	*34	*34	Poor Metabolizer
+TPMT	*34	*35	Possible Intermediate Metabolizer
+TPMT	*34	*36	Possible Intermediate Metabolizer
+TPMT	*34	*37	Poor Metabolizer
+TPMT	*34	*38	Poor Metabolizer
+TPMT	*34	*39	Poor Metabolizer
+TPMT	*34	*40	Possible Intermediate Metabolizer
+TPMT	*34	*41	Poor Metabolizer
+TPMT	*34	*42	Poor Metabolizer
+TPMT	*34	*43	Poor Metabolizer
+TPMT	*34	*44	Poor Metabolizer
+TPMT	*34	*45	Poor Metabolizer
+TPMT	*34	*46	Poor Metabolizer
+TPMT	*34	*47	Poor Metabolizer
+TPMT	*35	*35	Indeterminate
+TPMT	*35	*36	Indeterminate
+TPMT	*35	*37	Possible Intermediate Metabolizer
+TPMT	*35	*38	Possible Intermediate Metabolizer
+TPMT	*35	*39	Possible Intermediate Metabolizer
+TPMT	*35	*40	Indeterminate
+TPMT	*35	*41	Possible Intermediate Metabolizer
+TPMT	*35	*42	Possible Intermediate Metabolizer
+TPMT	*35	*43	Possible Intermediate Metabolizer
+TPMT	*35	*44	Possible Intermediate Metabolizer
+TPMT	*35	*45	Possible Intermediate Metabolizer
+TPMT	*35	*46	Possible Intermediate Metabolizer
+TPMT	*35	*47	Possible Intermediate Metabolizer
+TPMT	*36	*36	Indeterminate
+TPMT	*36	*37	Possible Intermediate Metabolizer
+TPMT	*36	*38	Possible Intermediate Metabolizer
+TPMT	*36	*39	Possible Intermediate Metabolizer
+TPMT	*36	*40	Indeterminate
+TPMT	*36	*41	Possible Intermediate Metabolizer
+TPMT	*36	*42	Possible Intermediate Metabolizer
+TPMT	*36	*43	Possible Intermediate Metabolizer
+TPMT	*36	*44	Possible Intermediate Metabolizer
+TPMT	*36	*45	Possible Intermediate Metabolizer
+TPMT	*36	*46	Possible Intermediate Metabolizer
+TPMT	*36	*47	Possible Intermediate Metabolizer
+TPMT	*37	*37	Poor Metabolizer
+TPMT	*37	*38	Poor Metabolizer
+TPMT	*37	*39	Poor Metabolizer
+TPMT	*37	*40	Possible Intermediate Metabolizer
+TPMT	*37	*41	Poor Metabolizer
+TPMT	*37	*42	Poor Metabolizer
+TPMT	*37	*43	Poor Metabolizer
+TPMT	*37	*44	Poor Metabolizer
+TPMT	*37	*45	Poor Metabolizer
+TPMT	*37	*46	Poor Metabolizer
+TPMT	*37	*47	Poor Metabolizer
+TPMT	*38	*38	Poor Metabolizer
+TPMT	*38	*39	Poor Metabolizer
+TPMT	*38	*40	Possible Intermediate Metabolizer
+TPMT	*38	*41	Poor Metabolizer
+TPMT	*38	*42	Poor Metabolizer
+TPMT	*38	*43	Poor Metabolizer
+TPMT	*38	*44	Poor Metabolizer
+TPMT	*38	*45	Poor Metabolizer
+TPMT	*38	*46	Poor Metabolizer
+TPMT	*38	*47	Poor Metabolizer
+TPMT	*39	*39	Poor Metabolizer
+TPMT	*39	*40	Possible Intermediate Metabolizer
+TPMT	*39	*41	Poor Metabolizer
+TPMT	*39	*42	Poor Metabolizer
+TPMT	*39	*43	Poor Metabolizer
+TPMT	*39	*44	Poor Metabolizer
+TPMT	*39	*45	Poor Metabolizer
+TPMT	*39	*46	Poor Metabolizer
+TPMT	*39	*47	Poor Metabolizer
+TPMT	*40	*40	Indeterminate
+TPMT	*40	*41	Possible Intermediate Metabolizer
+TPMT	*40	*42	Possible Intermediate Metabolizer
+TPMT	*40	*43	Possible Intermediate Metabolizer
+TPMT	*40	*44	Possible Intermediate Metabolizer
+TPMT	*40	*45	Possible Intermediate Metabolizer
+TPMT	*40	*46	Possible Intermediate Metabolizer
+TPMT	*40	*47	Possible Intermediate Metabolizer
+TPMT	*41	*41	Poor Metabolizer
+TPMT	*41	*42	Poor Metabolizer
+TPMT	*41	*43	Poor Metabolizer
+TPMT	*41	*44	Poor Metabolizer
+TPMT	*41	*45	Poor Metabolizer
+TPMT	*41	*46	Poor Metabolizer
+TPMT	*41	*47	Poor Metabolizer
+TPMT	*42	*42	Poor Metabolizer
+TPMT	*42	*43	Poor Metabolizer
+TPMT	*42	*44	Poor Metabolizer
+TPMT	*42	*45	Poor Metabolizer
+TPMT	*42	*46	Poor Metabolizer
+TPMT	*42	*47	Poor Metabolizer
+TPMT	*43	*43	Poor Metabolizer
+TPMT	*43	*44	Poor Metabolizer
+TPMT	*43	*45	Poor Metabolizer
+TPMT	*43	*46	Poor Metabolizer
+TPMT	*43	*47	Poor Metabolizer
+TPMT	*44	*44	Poor Metabolizer
+TPMT	*44	*45	Poor Metabolizer
+TPMT	*44	*46	Poor Metabolizer
+TPMT	*44	*47	Poor Metabolizer
+TPMT	*45	*45	Poor Metabolizer
+TPMT	*45	*46	Poor Metabolizer
+TPMT	*45	*47	Poor Metabolizer
+TPMT	*46	*46	Poor Metabolizer
+TPMT	*46	*47	Poor Metabolizer
+TPMT	*47	*47	Poor Metabolizer

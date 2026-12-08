@@ -416,7 +416,7 @@ fn summary_want() -> Vec<Vec<String>> {
         &[
             "NUDT15",
             "*1/*99",
-            "N/A",
+            "Indeterminate (diplotype not in the CPIC thiopurine table)",
             "N/A",
             "VCF",
             "called",
@@ -1013,6 +1013,167 @@ fn nudt15_star3_star5_phase_is_read_from_the_pinned_definitions() {
             "{name}: {row:?}"
         );
         assert_eq!(row[11], "", "{name}: Core_dosage is for CYP2C19 only");
+    }
+}
+
+/// The TPMT rows of pypgx 0.26.0's `allele-table.csv` that the TPMT tests
+/// use: `*3A` is the `*3B` and `*3C` variants together.
+const TPMT_ALLELES: &str =
+    "Gene,StarAllele,ActivityScore,Function,GRCh37Core,GRCh37Tag,GRCh38Core,GRCh38Tag,SV
+TPMT,*1,N/A,Normal Function,N/A,N/A,N/A,N/A,FALSE
+TPMT,*3A,N/A,No Function,N/A,N/A,\"6-18130687-T-C,6-18138997-C-T\",N/A,FALSE
+TPMT,*3B,N/A,No Function,N/A,N/A,6-18138997-C-T,N/A,FALSE
+TPMT,*3C,N/A,No Function,N/A,N/A,6-18130687-T-C,N/A,FALSE
+TPMT,*5,N/A,Uncertain Function,N/A,N/A,6-18147910-A-G,N/A,FALSE
+TPMT,*8,N/A,Uncertain Function,N/A,N/A,6-18130762-C-T,N/A,FALSE
+";
+
+/// Step 32's TPMT phenotype for pypgx's `diplotype` and `phenotype`, with
+/// a synthetic indexed VCF holding the `*3C`, `*8`, `*3B` and `*5` sites at
+/// these `GT:PS` values.
+fn tpmt_phenotype(tmp: &Scratch, diplotype: &str, phenotype: &str, gts: [&str; 4]) -> String {
+    let data = tmp.0.join("pypgx-data");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(
+        data.join("gene-table.csv"),
+        "Gene,Target,Control,Paralog,Variants,SV,PhenotypeMethod\n\
+         TPMT,TRUE,FALSE,N/A,TRUE,FALSE,Diplotype\n",
+    )
+    .unwrap();
+    fs::write(data.join("allele-table.csv"), TPMT_ALLELES).unwrap();
+    let mut text = "##fileformat=VCFv4.2\n\
+         ##contig=<ID=chr6,length=170805979>\n\
+         ##FORMAT=<ID=GT,Number=1,Type=String,Description=\"g\">\n\
+         ##FORMAT=<ID=GQ,Number=1,Type=Integer,Description=\"q\">\n\
+         ##FORMAT=<ID=AD,Number=R,Type=Integer,Description=\"a\">\n\
+         ##FORMAT=<ID=PS,Number=1,Type=Integer,Description=\"p\">\n\
+         #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        .to_owned();
+    for ((pos, r, alt), gt) in [
+        ("18130687", "T", "C"),
+        ("18130762", "C", "T"),
+        ("18138997", "C", "T"),
+        ("18147910", "A", "G"),
+    ]
+    .into_iter()
+    .zip(gts)
+    {
+        text.push_str(&format!(
+            "chr6\t{pos}\t.\t{r}\t{alt}\t50\tPASS\t.\tGT:GQ:AD:PS\t{gt}:50:20,20:100\n"
+        ));
+    }
+    let vcf = tmp.0.join("tpmt.vcf.gz");
+    write_indexed_vcf(&vcf, &text);
+    let outbase = tmp.0.join("out");
+    results_zip(
+        &outbase.join("TPMT/results.zip"),
+        diplotype,
+        phenotype,
+        "Normal",
+    );
+    let out = tmp.path("tpmt.tsv");
+    let args = og_steps::pypgx_summary::Args {
+        outbase: outbase.display().to_string(),
+        bam_genes: Vec::new(),
+        vcf_genes: vec!["TPMT".to_owned()],
+        vcf: vcf.display().to_string(),
+        out: out.clone(),
+        not_callable: Vec::new(),
+        gq_floor: 20,
+        pypgx_data: Some(data.display().to_string()),
+    };
+    og_steps::pypgx_summary::summary(&args, &mut Vec::new()).unwrap();
+    let row: Vec<String> = fs::read_to_string(out)
+        .unwrap()
+        .lines()
+        .nth(1)
+        .unwrap()
+        .split('\t')
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(row[1], diplotype);
+    row[2].clone()
+}
+
+#[test]
+fn tpmt_phenotypes_come_from_the_cpic_snapshot_not_pypgx_labels() {
+    let unverified = "Indeterminate (thiopurine diplotype evidence)";
+    let unlisted = "Indeterminate (diplotype not in the CPIC thiopurine table)";
+    // GTs at the *3C, *8, *3B and *5 sites.
+    for (name, diplotype, pypgx, gts, want) in [
+        (
+            "star1-star5",
+            "*1/*5",
+            "Indeterminate",
+            ["0/0", "0/0", "0/0", "0/1"],
+            "Intermediate Metabolizer",
+        ),
+        (
+            "star1-star8",
+            "*1/*8",
+            "Indeterminate",
+            ["0/0", "0/1", "0/0", "0/0"],
+            "Normal Metabolizer",
+        ),
+        (
+            "star3c-star5",
+            "*3C/*5",
+            "Possible Intermediate Metabolizer",
+            ["1|0", "0|0", "0|0", "0|1"],
+            "Poor Metabolizer",
+        ),
+        (
+            "star3a-star5",
+            "*3A/*5",
+            "Possible Intermediate Metabolizer",
+            ["1|0", "0|0", "1|0", "0|1"],
+            "Poor Metabolizer",
+        ),
+        (
+            "star3a-star5-unphased",
+            "*3A/*5",
+            "Possible Intermediate Metabolizer",
+            ["0/1", "0/0", "0/1", "0/1"],
+            unverified,
+        ),
+        (
+            "star1-star3a-cis",
+            "*1/*3A",
+            "Intermediate Metabolizer",
+            ["1|0", "0|0", "1|0", "0|0"],
+            "Intermediate Metabolizer",
+        ),
+        (
+            "star1-star3a-unphased",
+            "*1/*3A",
+            "Intermediate Metabolizer",
+            ["0/1", "0/0", "0/1", "0/0"],
+            unverified,
+        ),
+        (
+            "star1-star5-homozygous",
+            "*1/*5",
+            "Indeterminate",
+            ["0/0", "0/0", "0/0", "1/1"],
+            unverified,
+        ),
+        (
+            "unlisted",
+            "*1/*5x2",
+            "Intermediate Metabolizer",
+            ["0/0", "0/0", "0/0", "0/1"],
+            unlisted,
+        ),
+        (
+            "star1-star1",
+            "*1/*1",
+            "Normal Metabolizer",
+            ["0/0", "0/0", "0/0", "0/0"],
+            "Normal Metabolizer",
+        ),
+    ] {
+        let tmp = Scratch::new(&format!("tpmt-{name}"));
+        assert_eq!(tpmt_phenotype(&tmp, diplotype, pypgx, gts), want, "{name}");
     }
 }
 

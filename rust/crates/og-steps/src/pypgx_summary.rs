@@ -289,45 +289,87 @@ impl Observation {
     }
 }
 
-/// CPIC's current labels apply to these exact diplotypes once the source
-/// caller and the genotype evidence support their copy count and phase.
+/// The TPMT or NUDT15 phenotype when the genotype evidence does not
+/// support the caller's diplotype.
+const THIOPURINE_UNVERIFIED: &str = "Indeterminate (thiopurine diplotype evidence)";
+/// The TPMT or NUDT15 phenotype of a diplotype CPIC's table does not list.
+const THIOPURINE_UNLISTED: &str = "Indeterminate (diplotype not in the CPIC thiopurine table)";
+
+/// CPIC's current phenotype of a TPMT or NUDT15 diplotype, from the dated
+/// snapshot in `thiopurine-cpic.tsv`. pypgx 0.26.0's own label rests on
+/// allele functions CPIC changed in 2025 and 2026, so it is never kept for
+/// a diplotype: one the snapshot does not list, or one the genotype
+/// evidence does not support, is Indeterminate. `None` only for a result
+/// with no diplotype.
+///
+/// `defining` gives an allele's defining variants (none for `*1`), and
+/// `support` what the VCF holds at one of them. A variant both alleles
+/// carry must be homozygous. Each other one must be on one copy, and when
+/// there are two or more, the passing phase must put each allele's own
+/// variants together on one copy and the other allele's on the other copy.
 fn thiopurine_phenotype(
     gene: &str,
     diplotype: &str,
+    mut defining: impl FnMut(&str) -> Option<Vec<String>>,
     mut support: impl FnMut(&str) -> Result<Option<AltSupport>, Error>,
 ) -> Result<Option<&'static str>, Error> {
     const PHENOTYPES: &str = include_str!("../data/thiopurine-cpic.tsv");
     let Some((a, b)) = diplotype.split_once('/') else {
         return Ok(None);
     };
-    let mut alleles = [strip(a), strip(b)];
-    alleles.sort_unstable();
-    let Some(phenotype) = PHENOTYPES.lines().find_map(|line| {
-        let mut fields = line.split('\t');
-        let (g, a, b, phenotype) = (
-            fields.next()?,
-            fields.next()?,
-            fields.next()?,
-            fields.next()?,
-        );
-        (g == gene && [a, b] == alleles).then_some(phenotype)
-    }) else {
-        return Ok(None);
+    let (a, b) = (strip(a), strip(b));
+    let Some(phenotype) = PHENOTYPES
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .find_map(|line| {
+            let mut fields = line.split('\t');
+            let (g, x, y, phenotype) = (
+                fields.next()?,
+                fields.next()?,
+                fields.next()?,
+                fields.next()?,
+            );
+            (g == gene && ((x, y) == (a, b) || (x, y) == (b, a))).then_some(phenotype)
+        })
+    else {
+        return Ok(Some(THIOPURINE_UNLISTED));
     };
-    let first = support(alleles[0])?;
-    let supported = if alleles[0] == alleles[1] {
-        first == Some(AltSupport::Homozygous)
-    } else {
-        let second = support(alleles[1])?;
-        matches!((first, second), (
-            Some(AltSupport::Phased {phase_set: p, first: a}),
-            Some(AltSupport::Phased {phase_set: q, first: b}),
-        ) if p == q && a != b)
+    let (Some(first), Some(second)) = (defining(a), defining(b)) else {
+        return Ok(Some(THIOPURINE_UNVERIFIED));
+    };
+    for v in first.iter().filter(|v| second.contains(v)) {
+        if support(v)? != Some(AltSupport::Homozygous) {
+            return Ok(Some(THIOPURINE_UNVERIFIED));
+        }
+    }
+    // Each one-copy variant, with the copy it must share with the others:
+    // `Some((phase set, on the first allele's copy))`, `None` unphased.
+    let own = |of: &[String], other: &[String], is_first: bool| {
+        of.iter()
+            .filter(|v| !other.contains(v))
+            .map(|v| (v.clone(), is_first))
+            .collect::<Vec<_>>()
+    };
+    let mut copies = Vec::new();
+    for (v, is_first) in own(&first, &second, true)
+        .into_iter()
+        .chain(own(&second, &first, false))
+    {
+        copies.push(match support(&v)? {
+            Some(AltSupport::Heterozygous) => None,
+            Some(AltSupport::Phased { phase_set, first }) => Some((phase_set, first == is_first)),
+            _ => return Ok(Some(THIOPURINE_UNVERIFIED)),
+        });
+    }
+    let supported = match copies.as_slice() {
+        [] | [_] => true,
+        [Some(c), rest @ ..] => rest.iter().all(|r| *r == Some(*c)),
+        _ => false,
     };
     Ok(Some(if supported {
         phenotype
     } else {
-        "Indeterminate (thiopurine diplotype evidence)"
+        THIOPURINE_UNVERIFIED
     }))
 }
 
@@ -1018,20 +1060,19 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
             }
         };
         if matches!(gene, "TPMT" | "NUDT15")
-            && let Some(p) = thiopurine_phenotype(gene, &diplotype, |allele| {
-                let (Some(t), Some(v)) = (&tables, &mut vcf) else {
-                    return Ok(None);
-                };
-                let Some(defining) = t.core_variants(gene, allele) else {
-                    return Ok(None);
-                };
-                let [variant] = defining.as_slice() else {
-                    return Ok(None);
-                };
-                v.observations(variant, true, ObservationSearch::UniqueAllele)
-                    .map(|mut rows| rows.pop().and_then(|row| row.support(a.gq_floor)))
-                    .map_err(|e| Error::io(&e, &a.vcf))
-            })?
+            && let Some(p) = thiopurine_phenotype(
+                gene,
+                &diplotype,
+                |allele| tables.as_ref()?.core_variants(gene, allele),
+                |variant| {
+                    let Some(v) = &mut vcf else {
+                        return Ok(None);
+                    };
+                    v.observations(variant, true, ObservationSearch::UniqueAllele)
+                        .map(|mut rows| rows.pop().and_then(|row| row.support(a.gq_floor)))
+                        .map_err(|e| Error::io(&e, &a.vcf))
+                },
+            )?
         {
             phenotype = p.to_owned();
         }
@@ -1306,12 +1347,54 @@ mod tests {
         }
     }
 
+    /// Allele definitions for the thiopurine tests: `*1` has no defining
+    /// variant, and every other allele one, named after it.
+    fn one_site(allele: &str) -> Option<Vec<String>> {
+        Some(if allele == "*1" {
+            Vec::new()
+        } else {
+            vec![allele.to_owned()]
+        })
+    }
+
+    #[test]
+    fn thiopurine_snapshot_is_dated_and_lists_cpic_phenotypes() {
+        const PHENOTYPES: &str = include_str!("../data/thiopurine-cpic.tsv");
+        let first = PHENOTYPES.lines().next().unwrap();
+        let date = first.split("retrieved ").nth(1).unwrap_or("");
+        assert!(
+            date.len() >= 10
+                && date[..10]
+                    .bytes()
+                    .enumerate()
+                    .all(|(i, c)| if i == 4 || i == 7 {
+                        c == b'-'
+                    } else {
+                        c.is_ascii_digit()
+                    }),
+            "the snapshot names the day it was retrieved: {first}"
+        );
+        assert!(PHENOTYPES.contains("https://api.cpicpgx.org/v1/diplotype"));
+        let rows: Vec<Vec<&str>> = PHENOTYPES
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .map(|l| l.split('\t').collect())
+            .collect();
+        assert!(rows.iter().all(|r| r.len() == 4), "four columns");
+        for gene in ["TPMT", "NUDT15"] {
+            assert!(rows.contains(&vec![gene, "*1", "*1", "Normal Metabolizer"]));
+        }
+        assert!(rows.contains(&vec!["TPMT", "*3A", "*5", "Poor Metabolizer"]));
+        assert!(rows.contains(&vec!["NUDT15", "*3", "*6", "Poor Metabolizer"]));
+        assert!(rows.contains(&vec!["TPMT", "*1", "*8", "Normal Metabolizer"]));
+    }
+
     #[test]
     fn thiopurine_phenotypes_require_complete_diplotype_evidence() {
         let phased = |gt, ps| alt_observation(gt, ps, Some(40)).support(20);
         let unresolved = Some("Indeterminate (thiopurine diplotype evidence)");
         let tpmt = |gt, gq| {
-            thiopurine_phenotype("TPMT", "*8/*8", |_| {
+            thiopurine_phenotype("TPMT", "*8/*8", one_site, |_| {
                 Ok(alt_observation(gt, None, gq).support(20))
             })
             .unwrap()
@@ -1322,7 +1405,7 @@ mod tests {
         assert_eq!(tpmt("1/1", None), unresolved);
         assert_eq!(tpmt("1/1", Some(19)), unresolved);
         let nudt15 = |other| {
-            thiopurine_phenotype("NUDT15", "*5/*3", |a| {
+            thiopurine_phenotype("NUDT15", "*5/*3", one_site, |a| {
                 Ok(if a == "*3" {
                     phased("0|1", Some(PhaseSet::Explicit(100)))
                 } else {
@@ -1349,12 +1432,80 @@ mod tests {
         );
         assert_eq!(nudt15(phased("1|0", None)), unresolved);
         assert_eq!(
-            thiopurine_phenotype("NUDT15", "*3/*5x2", |_| unreachable!()).unwrap(),
-            None
+            thiopurine_phenotype("NUDT15", "*3/*5x2", one_site, |_| unreachable!()).unwrap(),
+            Some(THIOPURINE_UNLISTED)
         );
         assert_eq!(
-            thiopurine_phenotype("TPMT", "*1/*8", |_| unreachable!()).unwrap(),
+            thiopurine_phenotype("NUDT15", "Indeterminate", one_site, |_| unreachable!()).unwrap(),
             None
+        );
+        let one_copy = |gt| move |_: &str| Ok(alt_observation(gt, None, Some(40)).support(20));
+        // CPIC's current labels, not pypgx 0.26.0's Indeterminate.
+        assert_eq!(
+            thiopurine_phenotype("TPMT", "*1/*8", one_site, one_copy("0/1")).unwrap(),
+            Some("Normal Metabolizer")
+        );
+        assert_eq!(
+            thiopurine_phenotype("TPMT", "*1/*5", one_site, one_copy("0/1")).unwrap(),
+            Some("Intermediate Metabolizer")
+        );
+        assert_eq!(
+            thiopurine_phenotype("TPMT", "*1/*5", one_site, one_copy("1/1")).unwrap(),
+            unresolved
+        );
+        assert_eq!(
+            thiopurine_phenotype("TPMT", "*1/*1", one_site, |_| unreachable!()).unwrap(),
+            Some("Normal Metabolizer")
+        );
+        assert_eq!(
+            thiopurine_phenotype("TPMT", "*1/*5", |_| None, |_| unreachable!()).unwrap(),
+            unresolved
+        );
+    }
+
+    #[test]
+    fn thiopurine_alleles_of_several_variants_need_them_on_one_copy() {
+        // *3A is the *3B and *3C variants together on one copy.
+        let star3a = |a: &str| {
+            Some(match a {
+                "*1" => Vec::new(),
+                "*3A" => vec!["3B".to_owned(), "3C".to_owned()],
+                "*3B" => vec!["3B".to_owned()],
+                other => vec![other.to_owned()],
+            })
+        };
+        let ps = Some(PhaseSet::Explicit(100));
+        let at = |gts: [(&'static str, &'static str); 3]| {
+            move |v: &str| {
+                let gt = gts.iter().find(|(k, _)| *k == v).map_or("0/0", |(_, g)| g);
+                Ok(alt_observation(gt, ps, Some(40)).support(20))
+            }
+        };
+        let tpmt = |d, gts| thiopurine_phenotype("TPMT", d, star3a, at(gts)).unwrap();
+        let unresolved = Some(THIOPURINE_UNVERIFIED);
+        let cis = [("3B", "1|0"), ("3C", "1|0"), ("*5", "0|0")];
+        let trans = [("3B", "1|0"), ("3C", "0|1"), ("*5", "0|0")];
+        let unphased = [("3B", "0/1"), ("3C", "0/1"), ("*5", "0/0")];
+        assert_eq!(tpmt("*1/*3A", cis), Some("Intermediate Metabolizer"));
+        // Unphased, the same two variants may be *3B/*3C, a Poor Metabolizer.
+        assert_eq!(tpmt("*1/*3A", unphased), unresolved);
+        assert_eq!(tpmt("*1/*3A", trans), unresolved);
+        assert_eq!(
+            tpmt("*3A/*5", [("3B", "1|0"), ("3C", "1|0"), ("*5", "0|1")]),
+            Some("Poor Metabolizer")
+        );
+        assert_eq!(
+            tpmt("*3A/*5", [("3B", "1|0"), ("3C", "0|1"), ("*5", "0|1")]),
+            unresolved
+        );
+        // The shared *3B variant on both copies, *3C on one: no phase needed.
+        assert_eq!(
+            tpmt("*3A/*3B", [("3B", "1/1"), ("3C", "0/1"), ("*5", "0/0")]),
+            Some("Poor Metabolizer")
+        );
+        assert_eq!(
+            tpmt("*3A/*3B", [("3B", "0/1"), ("3C", "0/1"), ("*5", "0/0")]),
+            unresolved
         );
     }
 
@@ -1384,7 +1535,7 @@ mod tests {
         assert_eq!(multi("2|2", same), None);
         assert_eq!(multi("2|0", same), None);
         let nudt15 = |star3: &str| {
-            thiopurine_phenotype("NUDT15", "*3/*5", |a| {
+            thiopurine_phenotype("NUDT15", "*3/*5", one_site, |a| {
                 Ok(if a == "*3" {
                     multi(star3, same)
                 } else {
@@ -1705,18 +1856,27 @@ mod tests {
                 "Indeterminate (thiopurine diplotype evidence)",
             ),
         ] {
-            let phenotype = thiopurine_phenotype("NUDT15", "*3/*5", |allele| {
-                let marker = if allele == "*3" {
-                    "13-48037766-A-G"
-                } else {
-                    second
-                };
-                Ok(vcf
-                    .observations(marker, true, ObservationSearch::UniqueAllele)
-                    .unwrap()
-                    .pop()
-                    .and_then(|row| row.support(20)))
-            })
+            let phenotype = thiopurine_phenotype(
+                "NUDT15",
+                "*3/*5",
+                |allele| {
+                    Some(vec![
+                        if allele == "*3" {
+                            "13-48037766-A-G"
+                        } else {
+                            second
+                        }
+                        .to_owned(),
+                    ])
+                },
+                |marker| {
+                    Ok(vcf
+                        .observations(marker, true, ObservationSearch::UniqueAllele)
+                        .unwrap()
+                        .pop()
+                        .and_then(|row| row.support(20)))
+                },
+            )
             .unwrap();
             assert_eq!(phenotype, Some(expected), "{second}");
         }

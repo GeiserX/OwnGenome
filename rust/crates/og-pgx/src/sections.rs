@@ -208,6 +208,25 @@ impl Comparison {
     }
 }
 
+/// Genes whose pypgx 0.26.0 phenotype rests on allele functions CPIC has
+/// since changed (CYP2B6 `*22`, `*24`, `*35`, `*37`; SLCO1B1 `*39`, `*41`,
+/// `*45`). The comparison marks their pypgx label, and the step 27 warning
+/// leaves a non-normal one out. Step 32 maps TPMT and NUDT15 to CPIC itself.
+const LEGACY_PYPGX_GENES: [&str; 2] = ["CYP2B6", "SLCO1B1"];
+/// The mark on such a label.
+pub const LEGACY_PYPGX_LABEL: &str = "legacy pypgx 0.26.0 label";
+
+/// pypgx's phenotype of `gene`, marked when it is a legacy label.
+fn mark_legacy(gene: &str, phenotype: String) -> String {
+    if !LEGACY_PYPGX_GENES.contains(&gene)
+        || matches!(phenotype.as_str(), "" | "N/A" | "no pypgx phenotype rule")
+        || phenotype.contains(LEGACY_PYPGX_LABEL)
+    {
+        return phenotype;
+    }
+    format!("{phenotype} ({LEGACY_PYPGX_LABEL})")
+}
+
 /// Rows for the genes either tool called, by gene name. The phenotypes sit
 /// beside the diplotypes so a gene pypgx has no phenotype rule for (step 32
 /// writes `no pypgx phenotype rule`) still shows the phenotype PharmCAT gave.
@@ -257,6 +276,7 @@ pub(crate) fn compare_with_core_hold(
         } else {
             (pg_dip, pg_phen)
         };
+        let pg_phen = mark_legacy(gene, pg_phen);
         let pg_ok = pypgx_called(&pg_dip);
         let (matched, called_by) = match (pc_ok, pg_ok) {
             (true, true) if held_call.is_some() => ("unresolved", "unresolved"),
@@ -327,16 +347,22 @@ pub fn pypgx_warnings(
         } else {
             "no result".to_owned()
         };
-        let (dip, phen) = (&p.diplotype, &p.phenotype);
+        let (dip, phen) = (&p.diplotype, p.phenotype.as_str());
+        let legacy = LEGACY_PYPGX_GENES.contains(&c.gene.as_str());
         if is_normal(phen) {
             // pypgx's call is normal: worth knowing, nothing to review.
+            let phen = mark_legacy(&c.gene, phen.to_owned());
             lines.push(format!(
                 "  NOTE: PharmCAT has {what} for {}; pypgx (step 32) called {dip} ({phen}).",
                 c.gene
             ));
             continue;
         }
-        let phen = if phen.is_empty() {
+        // A legacy label may be stronger or weaker than CPIC's current
+        // phenotype of the same diplotype: give the diplotype only.
+        let phen = if legacy {
+            "phenotype not shown: legacy pypgx 0.26.0 label; look the diplotype up in CPIC's current table"
+        } else if phen.is_empty() {
             "no phenotype"
         } else {
             phen
@@ -924,6 +950,61 @@ mod tests {
             &HashSet::new(),
         );
         assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn legacy_pypgx_labels_are_marked_and_left_out_of_the_warning() {
+        let calls = [GeneCall::single(
+            "CYP2B6".to_owned(),
+            "Not called".to_owned(),
+            String::new(),
+            false,
+        )];
+        let pypgx = |phenotype: &str| {
+            HashMap::from([(
+                "CYP2B6".to_owned(),
+                PypgxCall {
+                    diplotype: "*1/*22".to_owned(),
+                    phenotype: phenotype.to_owned(),
+                },
+            )])
+        };
+        let rapid = pypgx("Rapid Metabolizer");
+        let rows = compare(&calls, &rapid);
+        assert_eq!(
+            rows[0].pypgx_phenotype,
+            "Rapid Metabolizer (legacy pypgx 0.26.0 label)"
+        );
+        let warn = |p: &HashMap<String, PypgxCall>| {
+            pypgx_warnings(
+                &calls,
+                p,
+                &GuidanceMap::default(),
+                &Related::default(),
+                &HashSet::new(),
+            )
+            .join("\n")
+        };
+        let text = warn(&rapid);
+        assert!(text.contains("WARNING: PharmCAT has no result for CYP2B6, but pypgx (step 32) called *1/*22 (phenotype not shown: legacy pypgx 0.26.0 label"), "{text}");
+        assert!(!text.contains("Rapid"), "{text}");
+        let text = warn(&pypgx("Normal Metabolizer"));
+        assert!(
+            text.contains("called *1/*22 (Normal Metabolizer (legacy pypgx 0.26.0 label))."),
+            "{text}"
+        );
+        // Other genes keep pypgx's label unmarked.
+        let cyp2c9 = HashMap::from([(
+            "CYP2C9".to_owned(),
+            PypgxCall {
+                diplotype: "*1/*3".to_owned(),
+                phenotype: "Intermediate Metabolizer".to_owned(),
+            },
+        )]);
+        assert_eq!(
+            compare(&[], &cyp2c9)[0].pypgx_phenotype,
+            "Intermediate Metabolizer"
+        );
     }
 
     #[test]
