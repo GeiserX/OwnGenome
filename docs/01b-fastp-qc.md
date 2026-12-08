@@ -109,7 +109,7 @@ Open `<sample>_fastp.html` in a browser to see:
 - **Base content** — A/T/G/C/N proportions. Human DNA is about 41% GC, so expect roughly 29-30% each of A and T and 20-21% each of G and C, broadly flat across positions after the first 10-15 bases. N (an unknown base) is reported apart and should stay near zero. These are rough expectations, not pass/fail cutoffs
 - **Adapter content** — fraction of reads with detected adapters
 - **Insert size distribution** — fragment length peak (typically 300-500bp for WGS)
-- **Duplication rate** — estimated from the first 1M reads
+- **Duplication rate** — fastp's sequence-based estimate of exact duplicate pairs over all the pairs it reads (before trimming); not the same as samtools markdup's position-based rate on the BAM, which is the one that matters for calling
 
 ### What to look for
 
