@@ -1,0 +1,1 @@
+- CPIC lookup (step 27): the single-position fallback for a VKORC1 -1639 GG genotype no longer says the CPIC warfarin rule does not apply; it says GG is the reference input to the CPIC dosing algorithm, with no VKORC1 dose reduction, and that the algorithm still uses it with CYP2C9.
