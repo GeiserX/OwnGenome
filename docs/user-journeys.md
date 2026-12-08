@@ -162,7 +162,7 @@ These pull requests are open and not merged. No re-walk has run on any of them. 
 | [#1184](https://github.com/GeiserX/OwnGenome/pull/1184) | When the pipeline stops for another reason, the run summary blames the polygenic scores (PRS). The person then reruns without PRS and the run still fails. | PRS-BLAME | major |
 | [#1185](https://github.com/GeiserX/OwnGenome/pull/1185) | On a server set up as the README says, step 25 (PRS) fails with "Plugin with id nf-schema not found". The setup check says step 25 is ready. | PRS-PLUGIN | major |
 | [#1215](https://github.com/GeiserX/OwnGenome/pull/1215) | `og run state` shows VEP as done while it is still running, for about two hours. `og run state <sample>` gives no hint, and with the right options it prints only a file name, not the state. | VEP-STATUS, RUN-STATE-ARGS | major, minor (RUN-STATE-ARGS) |
-| fix in progress | `og recheck --rerun` starts a full run of the sample after it says nothing is newer. Its lines about newer upstream data read as if they contradict each other. | RECHECK-RERUN | major |
+| [#1221](https://github.com/GeiserX/OwnGenome/pull/1221) | `og recheck --rerun` starts a full run of the sample after it says nothing is newer. Its lines about newer upstream data read as if they contradict each other. | RECHECK-RERUN | major |
 
 [#1126](https://github.com/GeiserX/OwnGenome/pull/1126), which added this section, also takes this page out of the site search (C24).
 
