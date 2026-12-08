@@ -245,10 +245,17 @@ fn readings_that_said_more_than_their_studies_are_gone() {
     }
     // Secretor status is about the A, B and H antigens: a non-secretor's
     // saliva can still hold Lewis a (Prakobphol 1993).
-    assert!(fut2["hom_ref"].contains("A, B and H"), "{}", fut2["hom_ref"]);
+    assert!(
+        fut2["hom_ref"].contains("A, B and H"),
+        "{}",
+        fut2["hom_ref"]
+    );
     let non = &fut2["hom_alt"];
     assert!(!non.contains("no blood group antigens"), "{non}");
-    for want in ["no A, B or H blood group antigens", "Lewis a can still be present"] {
+    for want in [
+        "no A, B or H blood group antigens",
+        "Lewis a can still be present",
+    ] {
         assert!(non.contains(want), "{want}: {non}");
     }
     assert!(fut2["pmids"].split(',').any(|p| p == "7690601"), "{fut2:?}");
