@@ -74,7 +74,8 @@ ran() {
     END {print k + 0}' "${TRACE:-/dev/null}" 2>/dev/null
 }
 
-nf_run female female
+# --sex_check fail: the default is warn, which logs the mismatch and goes on.
+nf_run female female --sex_check fail
 check "declared female: the run stops (exit ${RC})" test "$RC" -ne 0
 check "the message names the sample and both sexes" \
   has "Sample '${SAMPLE}': the samplesheet says sex female, but somalier infers male from the reads" "$(cat "$LOG")"

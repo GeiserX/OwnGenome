@@ -32,7 +32,7 @@ include { MINIMAP2_INDEX } from '../modules/local/align_minimap2/main'
 include { ALIGN_MINIMAP2 } from '../modules/local/align_minimap2/main'
 include { INDEXCOV       } from '../modules/local/indexcov/main'
 include { DEEPVARIANT    } from '../modules/local/deepvariant/main'
-include { SEX_FROM_COVERAGE; sex_from_table; unsexed } from '../modules/local/sex_infer/main'
+include { SEX_FROM_COVERAGE; sex_from_table; unsexed; sex_said } from '../modules/local/sex_infer/main'
 
 workflow UPSTREAM {
 
@@ -93,16 +93,18 @@ workflow UPSTREAM {
         ch_indexcov = INDEXCOV.out.indexcov
         ch_versions = ch_versions.mix(INDEXCOV.out.versions)
 
-        ch_sex_given = INDEXCOV.out.sex
-            .branch { meta, _tsv ->
-                infer: unsexed(meta)
-                given: true
-            }
-        SEX_FROM_COVERAGE(ch_sex_given.infer)
+        // A row with no sex: og qc infer-sex calls it from the copy numbers
+        // and bin counts of goleft's .ped. A row with a sex: the check below,
+        // on goleft's own call.
+        SEX_FROM_COVERAGE(
+            INDEXCOV.out.indexcov
+                .filter { meta, _dir -> unsexed(meta) }
+                .map { meta, dir -> [meta, dir.resolve('indexcov-indexcov.ped')] }
+        )
         ch_sex_table = SEX_FROM_COVERAGE.out.table
         ch_versions  = ch_versions.mix(SEX_FROM_COVERAGE.out.versions)
 
-        ch_sex_checked = ch_sex_given.given.map { meta, tsv ->
+        ch_sex_checked = INDEXCOV.out.sex.filter { meta, _tsv -> !unsexed(meta) }.map { meta, tsv ->
             def fields   = tsv.text.readLines()[1].split('\t')
             def inferred = fields[0]
             def cn       = "CNchrX=${fields[1]}, CNchrY=${fields[2]}"
@@ -119,7 +121,7 @@ workflow UPSTREAM {
                     error "${msg} Correct the sex column, or rerun with --sex_check warn to go on with the declared sex."
                 }
             } else {
-                log.info "Sample '${meta.id}': indexcov infers ${inferred} (${cn}); declared ${meta.sex ?: 'nothing'}."
+                log.info "Sample '${meta.id}': indexcov infers ${inferred} (${cn}); sex ${sex_said(meta)}."
             }
             [meta.id, meta]
         }.mix(

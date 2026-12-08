@@ -200,13 +200,26 @@ fn a_run_without_the_table_keeps_its_shape() {
 
 #[test]
 fn a_bam_sex_from_indexcov_is_said_with_its_source() {
-    // A FASTQ or BAM row with no sex: SEX_FROM_COVERAGE on INDEXCOV's table.
+    // A FASTQ or BAM row with no sex: SEX_FROM_COVERAGE on goleft's .ped.
     let d = std::env::temp_dir().join(format!("og-vcf-sex-{}-bam", std::process::id()));
     let _ = fs::remove_dir_all(&d);
     let dir = Dir(d);
     fs::create_dir_all(dir.0.join("S")).unwrap();
-    let tsv = dir.0.join("S_sex_check.tsv");
-    fs::write(&tsv, "inferred_sex\tCNchrX\tCNchrY\nmale\t1.02\t0.97\n").unwrap();
+    let tsv = dir.0.join("indexcov-indexcov.ped");
+    fs::write(
+        &tsv,
+        "#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY\tbins.out\tbins.lo\tbins.hi\tbins.in\tslope\tp.out\n\
+         unknown\tS\t-9\t-9\t1\t-9\t1.02\t0.97\t9000\t4000\t1500\t160000\t0.950\t0.06\n",
+    )
+    .unwrap();
+    // somalier, on the reads, checked the sex the run inferred and agrees.
+    fs::create_dir_all(dir.0.join("S/qc")).unwrap();
+    fs::write(
+        dir.0.join("S/qc/S_sample_qc.tsv"),
+        "key\tvalue\nsample\tS\ninferred_sex\tmale\nsex_check\tok\nsex_check_reason\tsomalier agrees\n\
+         freemix\t0.0010\nfreemix_warn_above\t0.03\ncontamination\tok\nsame_person_as\t\n",
+    )
+    .unwrap();
     let (v, [txt, page]) = infer_and_render(&dir, &["--indexcov", tsv.to_str().unwrap()], "");
     assert_eq!(inference(&v, "sex"), "male");
     assert_eq!(inference(&v, "sex_evidence"), "bam_index");
@@ -214,4 +227,12 @@ fn a_bam_sex_from_indexcov_is_said_with_its_source() {
     assert!(txt.contains("  Declared sex: not declared\n"), "{txt}");
     assert!(txt.contains("CNchrX 1.02, CNchrY 0.97"), "{txt}");
     assert!(page.contains("Sex from the BAM index"), "{page}");
+    // Nothing was declared, so somalier's agreement is with the inferred sex.
+    assert!(
+        txt.contains(
+            "  Sex from the reads (somalier): male (agrees with the sex the run inferred)\n"
+        ),
+        "{txt}"
+    );
+    assert!(!txt.contains("declared and measured sex agree"), "{txt}");
 }

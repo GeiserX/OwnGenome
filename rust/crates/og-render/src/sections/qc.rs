@@ -19,6 +19,9 @@ pub const KEYS: [&str; 4] = ["coverage", "sex_check", "sample_qc", "read_count"]
 
 /// What somalier says when the declared and the measured sex agree.
 pub const SEX_CHECK_AGREE: &str = "declared and measured sex agree";
+/// The same, for a sample with no declared sex: somalier checked the sex
+/// the run inferred from the VCF or the BAM index.
+pub const SEX_CHECK_AGREE_INFERRED: &str = "agrees with the sex the run inferred";
 
 /// The label for a similarity signal that did not settle identity.
 pub const POSSIBLE_MATCH: &str = "Possible match to";
@@ -281,11 +284,23 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         w.push(format!("    {}", i.note));
     }
     if sqc.state.ran() {
+        // somalier checks the sex the run used: the declared one, else the
+        // one inferred from the VCF or the BAM index.
+        let from_inference =
+            declared.is_none() && inference.as_ref().is_some_and(|i| i.from == "inferred");
         let check = sqc.get("sex_check")?;
         let tail = if is_str(check, "mismatch") {
-            "  ** DOES NOT MATCH the declared sex **".to_owned()
+            if from_inference {
+                "  ** DOES NOT MATCH the sex the run inferred **".to_owned()
+            } else {
+                "  ** DOES NOT MATCH the declared sex **".to_owned()
+            }
         } else if is_str(check, "ok") {
-            format!(" ({SEX_CHECK_AGREE})")
+            if from_inference {
+                format!(" ({SEX_CHECK_AGREE_INFERRED})")
+            } else {
+                format!(" ({SEX_CHECK_AGREE})")
+            }
         } else {
             String::new()
         };

@@ -38,6 +38,7 @@ include { VERIFYBAMID2     } from '../modules/local/verifybamid2/main'
 include { Y_POSITIONS; Y_PILEUP; Y_HAPLOGROUP; Y_PRIVATE } from '../modules/local/y_haplogroup/main'
 include { Y_STR } from '../modules/local/y_str/main'
 include { selected_tools } from './exome'
+include { sex_said       } from '../modules/local/sex_infer/main'
 
 workflow BAM_ANALYSIS {
 
@@ -314,8 +315,9 @@ workflow BAM_ANALYSIS {
     // --somalier_sites and --verifybamid2_panel with it)
     // SOMALIER_RELATE_COHORT relates every sample of a run of two or more,
     // so two rows that are the same person are reported. A sex that
-    // disagrees with the samplesheet stops the run as INDEXCOV's check does
-    // (--sex_check warn logs it); contamination only warns. SAMPLE_QC also
+    // disagrees with the one the run uses is logged as INDEXCOV's check
+    // does (the default --sex_check warn; --sex_check fail stops the run);
+    // contamination only warns. SAMPLE_QC also
     // gets mosdepth's windows and the VCF, when they exist, for the mosaic
     // loss of chrY or chrX (an exome: the VCF only).
     //
@@ -390,7 +392,7 @@ workflow BAM_ANALYSIS {
                 }
             } else {
                 log.info "Sample '${meta.id}': somalier infers ${qc.inferred_sex} from the reads; " +
-                         "declared ${meta.sex ?: 'nothing'} (${qc.sex_check_reason})."
+                         "sex ${sex_said(meta)} (${qc.sex_check_reason})."
             }
             if (qc.contamination == 'warn') {
                 log.warn "Sample '${meta.id}': VerifyBamID2 estimates FREEMIX ${qc.freemix}, above --freemix_warn " +
