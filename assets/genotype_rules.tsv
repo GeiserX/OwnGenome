@@ -32,7 +32,7 @@ combination	APOE	e2/e3	e2/e3	e2/e3: odds of Alzheimer's disease about 0.6 times 
 combination	APOE	e2/e2	e2/e2	e2/e2: odds of Alzheimer's disease about 0.6 times those of e3/e3 (not significant in that study).
 combination	APOE	e3/e4	e3/e4	One e4: odds of late-onset Alzheimer's disease about 3.2 times those of e3/e3. A risk factor, not a diagnosis.
 combination	APOE	e1/e3|e2/e4	e2/e4	e2/e4: odds of Alzheimer's disease about 2.6 times those of e3/e3. Without phase this pair could also be the rare e1/e3. A risk factor, not a diagnosis.
-combination	APOE	e4/e4	e4/e4	Two e4: odds of late-onset Alzheimer's disease about 14.9 times those of e3/e3, the highest. Still a risk factor, not a diagnosis.
+combination	APOE	e4/e4	e4/e4	Two e4: odds of late-onset Alzheimer's disease about 14.9 times those of e3/e3 in case-control studies, the highest. Biomarker studies find Alzheimer's brain changes in nearly all people with two e4 copies by their mid-60s (Fortea 2024, PMID 38710950); that does not predict dementia at a given age. If an anti-amyloid antibody (lecanemab, donanemab) is considered, two e4 copies raise the risk of brain swelling and bleeding (ARIA), and the labels of these drugs ask for a clinical APOE test first. Still a risk factor, not a diagnosis.
 combination	APOE	e1/e4	e1/e4	A pair with the rare e1 allele: not read.
 combination	APOE	e1/e2	e1/e2	A pair with the rare e1 allele: not read.
 combination	APOE	e1/e1	e1/e1	A pair with the rare e1 allele: not read.

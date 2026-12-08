@@ -1,0 +1,1 @@
+- The APOE e4/e4 reading now separates the case-control odds ratio from the biomarker finding that nearly all e4 homozygotes show Alzheimer's brain changes by their mid-60s, and names the ARIA risk of anti-amyloid antibodies.
