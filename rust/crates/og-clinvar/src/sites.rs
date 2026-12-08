@@ -44,6 +44,20 @@ pub struct Options {
     /// The depth floor.
     pub min_dp_value: u64,
     pub gvcf: bool,
+    /// The contigs the input's headers declare (`--contigs`), when they
+    /// declare any: a site on another contig was not in the input.
+    pub contigs: Option<Vec<Vec<u8>>>,
+}
+
+impl Options {
+    /// Whether the input declares the site's contig (`chr` prefix or not);
+    /// true when the headers declare no contig at all.
+    fn has_contig(&self, chrom: &[u8]) -> bool {
+        let bare = |c: &[u8]| c.strip_prefix(b"chr").unwrap_or(c).to_vec();
+        self.contigs
+            .as_ref()
+            .is_none_or(|cs| cs.iter().any(|c| bare(c) == bare(chrom)))
+    }
 }
 
 /// The number at the start of a field (after blanks), 0 when there is none.
@@ -142,6 +156,9 @@ impl Options {
 
     /// A reference call: its words and detail from its GQ, depth (DP and
     /// MIN_DP) and FILTER.
+    /// `span` says the record is a gVCF block over more than one base: its
+    /// DP alone can be the block's median, so without MIN_DP the depth at
+    /// the site is not known.
     fn reference(
         &self,
         gq: &[u8],
@@ -149,12 +166,14 @@ impl Options {
         min_dp: &[u8],
         filter: &[u8],
         block: bool,
+        span: bool,
     ) -> (Vec<u8>, Vec<u8>) {
         let (floor, floor_words) = self.ref_gq_floor();
         let filtered = !clean(filter);
         let no_gq = !is_digits(gq);
         let low_gq = !no_gq && leading_number(gq) < floor as f64;
-        let depth = depth(dp, min_dp);
+        let median_only = block && span && !is_digits(min_dp) && is_digits(dp);
+        let depth = if median_only { None } else { depth(dp, min_dp) };
         let no_depth = depth.is_none();
         let shallow =
             no_depth || depth.is_some_and(|(_, v)| leading_number(v) < self.min_dp_value as f64);
@@ -194,7 +213,19 @@ impl Options {
                 .concat(),
             );
         }
-        if no_depth {
+        if median_only {
+            notes.push(
+                [
+                    &b"DP "[..],
+                    dp,
+                    b" of a gVCF block over several bases, which can be the block's median, and no \
+                      MIN_DP: the depth at the site is not known, so it is not checked against the \
+                      depth floor of DP ",
+                    self.min_dp.as_bytes(),
+                ]
+                .concat(),
+            );
+        } else if no_depth {
             notes.push(
                 [
                     &b"no depth (DP or MIN_DP) to check against the depth floor of DP "[..],
@@ -224,7 +255,7 @@ impl Options {
             notes.push(b"no GQ or DP to check against the floors".to_vec());
         }
         if gt.split(|&c| c == b'/' || c == b'|').any(|a| a == b".") {
-            notes.push(b"one copy not called: confirm the genotype".to_vec());
+            notes.push([b"one copy not called (GT ", gt, b"): confirm the genotype"].concat());
         }
         let mut call = words(gt);
         if !notes.is_empty() {
@@ -284,6 +315,11 @@ fn unread(what: &[u8], gt: &[u8], filter: &[u8], state: Gt) -> Vec<u8> {
     }
 }
 
+/// Whether a gVCF record covers more than one base (END after POS).
+fn spans_bases(gr: &[&[u8]]) -> bool {
+    is_digits(nth(gr, 3)) && leading_number(nth(gr, 3)) > leading_number(nth(gr, 2))
+}
+
 /// The lines of a text, without line endings.
 fn lines(text: &[u8]) -> Vec<&[u8]> {
     let mut v: Vec<&[u8]> = text.split(|&c| c == b'\n').collect();
@@ -307,7 +343,7 @@ fn call(st: &[&[u8]], vcf: &[Vec<&[u8]>], gvcf: &[Vec<&[u8]>], o: &Options) -> (
         if same(nth(vr, 4), nth(st, 3)) && same(nth(vr, 5), nth(st, 4)) {
             match state {
                 Gt::Carries => found = Some(o.carried(gt, gq, dp)),
-                Gt::Ref => found = Some(o.reference(gq, dp, nth(vr, 10), filter, false)),
+                Gt::Ref => found = Some(o.reference(gq, dp, nth(vr, 10), filter, false, false)),
                 _ => {
                     why.get_or_insert_with(|| {
                         unread(b"the VCF record at the site", gt, filter, state)
@@ -362,7 +398,14 @@ fn call(st: &[&[u8]], vcf: &[Vec<&[u8]>], gvcf: &[Vec<&[u8]>], o: &Options) -> (
         if let Some(gr) = over {
             let (gt, filter) = (nth(gr, 6), nth(gr, 9));
             return match Gt::of(gt, haploid) {
-                Gt::Ref => o.reference(nth(gr, 7), nth(gr, 8), nth(gr, 10), filter, true),
+                Gt::Ref => o.reference(
+                    nth(gr, 7),
+                    nth(gr, 8),
+                    nth(gr, 10),
+                    filter,
+                    true,
+                    spans_bases(gr),
+                ),
                 state => (
                     b"no call".to_vec(),
                     unread(b"the gVCF record over the site", gt, filter, state),
@@ -422,7 +465,14 @@ fn call(st: &[&[u8]], vcf: &[Vec<&[u8]>], gvcf: &[Vec<&[u8]>], o: &Options) -> (
                 let mut best = None;
                 for &(_, _, gr) in &ref_spans {
                     let gq = nth(gr, 7);
-                    let res = o.reference(gq, nth(gr, 8), nth(gr, 10), nth(gr, 9), true);
+                    let res = o.reference(
+                        gq,
+                        nth(gr, 8),
+                        nth(gr, 10),
+                        nth(gr, 9),
+                        true,
+                        spans_bases(gr),
+                    );
                     let gq_num = if is_digits(gq) {
                         leading_number(gq) as u64
                     } else {
@@ -451,6 +501,18 @@ fn call(st: &[&[u8]], vcf: &[Vec<&[u8]>], gvcf: &[Vec<&[u8]>], o: &Options) -> (
     }
     if let Some(w) = why.or(why_other) {
         return (b"no call".to_vec(), w);
+    }
+    let chrom = nth(st, 1);
+    if !o.has_contig(chrom) {
+        return (
+            b"no call".to_vec(),
+            [
+                &b"not assessed: the input has no "[..],
+                chrom,
+                b" (its header declares no such contig), so the site was not in it",
+            ]
+            .concat(),
+        );
     }
     let why: &[u8] = if o.gvcf {
         b"no record in the VCF or the gVCF covers the site"
@@ -507,6 +569,7 @@ mod tests {
             min_dp: "10".into(),
             min_dp_value: 10,
             gvcf: gvcf_on,
+            contigs: None,
         };
         let mut out = Vec::new();
         deep_intronic(
@@ -586,7 +649,7 @@ mod tests {
     }
 
     /// A reference call on fewer reads than the step's depth floor is
-    /// shallow, from the record's DP or the block's.
+    /// shallow, from the record's DP or the block's MIN_DP.
     #[test]
     fn a_shallow_reference_call_says_so() {
         assert_eq!(
@@ -594,7 +657,7 @@ mod tests {
             "ref (shallow)|GQ 99, DP 1, below the depth floor of DP 10"
         );
         assert_eq!(
-            run("", "chr1\t90\t120\tA\t<*>\t0/0\t99\t1\tPASS\n", true),
+            run("", "chr1\t90\t120\tA\t<*>\t0/0\t99\t1\tPASS\t1\n", true),
             "ref (shallow)|GQ 99, DP 1 (gVCF block), below the depth floor of DP 10"
         );
         assert_eq!(
@@ -637,6 +700,80 @@ mod tests {
         );
     }
 
+    /// A gVCF block over several bases with DP and no MIN_DP: the DP can be
+    /// the block's median, so the depth at the site is not known. A record
+    /// of one base keeps its DP as the site's depth.
+    #[test]
+    fn a_block_with_only_dp_leaves_the_site_depth_unknown() {
+        assert_eq!(
+            run("", "chr1\t90\t120\tA\t<*>\t0/0\t60\t45\tPASS\t.\n", true),
+            "ref (shallow)|GQ 60 (gVCF block), DP 45 of a gVCF block over several bases, which \
+             can be the block's median, and no MIN_DP: the depth at the site is not known, so it \
+             is not checked against the depth floor of DP 10"
+        );
+        assert_eq!(
+            run("", "chr1\t100\t100\tA\t<*>\t0/0\t60\t45\tPASS\t.\n", true),
+            "ref|GQ 60 (gVCF block)"
+        );
+        assert_eq!(
+            run("chr1\t100\t100\tA\tG\t0/0\t60\t45\n", "", true),
+            "ref|GQ 60, DP 45"
+        );
+        // With MIN_DP the block is judged on it.
+        assert_eq!(
+            run("", "chr1\t90\t120\tA\t<*>\t0/0\t60\t45\tPASS\t20\n", true),
+            "ref|GQ 60 (gVCF block)"
+        );
+    }
+
+    /// A site on a contig the input's headers do not declare was not in the
+    /// input: told apart from a site with no record on a declared contig.
+    #[test]
+    fn a_site_off_the_input_contigs_is_not_assessed() {
+        let at = |site: &str, contigs: Option<Vec<Vec<u8>>>| {
+            let o = Options {
+                min_gq: "30".into(),
+                min_gq_value: 30,
+                min_dp: "10".into(),
+                min_dp_value: 10,
+                gvcf: true,
+                contigs,
+            };
+            let sites =
+                format!("chrom\tpos\tref\talt\tgene\thgvs\tclinvar_id\n{site}\tG1\tc.1A>G\t1\n");
+            let mut out = Vec::new();
+            deep_intronic(sites.as_bytes(), b"", b"", &o, &mut out).unwrap();
+            let s = String::from_utf8(out).unwrap();
+            let f: Vec<String> = s
+                .lines()
+                .nth(1)
+                .unwrap()
+                .split('\t')
+                .map(str::to_owned)
+                .collect();
+            format!("{}|{}", f[7], f[8])
+        };
+        let chr22 = || Some(vec![b"chr22".to_vec()]);
+        assert_eq!(
+            at("chr1\t100\tA\tG", chr22()),
+            "no call|not assessed: the input has no chr1 (its header declares no such contig), so \
+             the site was not in it"
+        );
+        assert_eq!(
+            at("chr22\t100\tA\tG", chr22()),
+            "no call|no record in the VCF or the gVCF covers the site"
+        );
+        // A header that names contigs without `chr` still declares chr22.
+        assert_eq!(
+            at("chr22\t100\tA\tG", Some(vec![b"22".to_vec()])),
+            "no call|no record in the VCF or the gVCF covers the site"
+        );
+        assert_eq!(
+            at("chr1\t100\tA\tG", None),
+            "no call|no record in the VCF or the gVCF covers the site"
+        );
+    }
+
     /// A carried allele is held to the same floors as the hits: a weak or
     /// unmeasured call, or one with a copy not called, is low confidence,
     /// with its genotype and metrics kept.
@@ -656,8 +793,18 @@ mod tests {
         );
         assert_eq!(
             run("chr1\t100\t100\tA\tG\t./1\t40\t30\n", "", true),
-            "one copy, other copy not called ref (./1) (low confidence)|GQ 40, DP 30, one copy not called: confirm the genotype"
+            "one copy, other copy not called ref (./1) (low confidence)|GQ 40, DP 30, one copy not called (GT ./1): confirm the genotype"
         );
+        // The GT as written stays in the call and the note, whichever copy
+        // is missing and whatever the phase.
+        for gt in ["1/.", "1|.", ".|1"] {
+            let got = run(&format!("chr1\t100\t100\tA\tG\t{gt}\t40\t30\n"), "", true);
+            assert!(
+                got.contains(&format!("not called ref ({gt})"))
+                    && got.contains(&format!("one copy not called (GT {gt})")),
+                "{got}"
+            );
+        }
         // One metric is enough to judge, as for the hits.
         assert_eq!(
             run("chr1\t100\t100\tA\tG\t0/1\t.\t30\n", "", true),
@@ -689,6 +836,7 @@ mod tests {
                 min_dp: "10".into(),
                 min_dp_value: 10,
                 gvcf: true,
+                contigs: None,
             };
             let sites =
                 "chrom\tpos\tref\talt\tgene\thgvs\tclinvar_id\nchr1\t100\tA\tG\tG1\tc.1A>G\t1\n";
@@ -902,8 +1050,8 @@ mod tests {
             run_at(
                 del,
                 "",
-                "chr7\t990\t1000\tA\t<*>\t0/0\t50\t30\tPASS\n\
-                 chr7\t1001\t1010\tC\t<*>\t0/0\t45\t28\tPASS\n",
+                "chr7\t990\t1000\tA\t<*>\t0/0\t50\t30\tPASS\t30\n\
+                 chr7\t1001\t1010\tC\t<*>\t0/0\t45\t28\tPASS\t28\n",
                 true
             ),
             "ref|GQ 45 (gVCF block)"
