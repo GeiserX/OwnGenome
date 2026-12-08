@@ -426,7 +426,7 @@ fn an_annotation_older_than_the_callset_is_flagged_beside_its_genotypes() {
     // Each genotype the site answer reads from the annotation, and the gene's
     // list of annotated calls, carry the note.
     assert!(
-        site.contains(&format!("  variant: chr7:250 C>T")) && site.contains(&format!("    {note}")),
+        site.contains("  variant: chr7:250 C>T") && site.contains(&format!("    {note}")),
         "{site}"
     );
     assert!(
