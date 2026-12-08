@@ -583,8 +583,8 @@ impl Ranker {
     /// The call check of the first sample; fills `self.why`.
     fn judge(&mut self, format: &[u8], sample: &[u8]) -> &'static str {
         self.why.clear();
-        let (mut gt, mut gq, mut dp, mut ad, mut ft): (&[u8], &[u8], &[u8], &[u8], &[u8]) =
-            (b"", b"", b"", b"", b"");
+        let empty: &[u8] = b"";
+        let (mut gt, mut gq, mut dp, mut ad, mut ft) = (empty, empty, empty, empty, empty);
         let mut values = split(sample, b':');
         for key in split(format, b':') {
             let v = values.next().unwrap_or(b"");
