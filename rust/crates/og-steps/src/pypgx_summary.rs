@@ -294,6 +294,60 @@ impl Observation {
 const THIOPURINE_UNVERIFIED: &str = "Indeterminate (thiopurine diplotype evidence)";
 /// The TPMT or NUDT15 phenotype of a diplotype CPIC's table does not list.
 const THIOPURINE_UNLISTED: &str = "Indeterminate (diplotype not in the CPIC thiopurine table)";
+/// The TPMT or NUDT15 phenotype of a diplotype with `*1` when a defining
+/// site of the gene has no passing reference call.
+const THIOPURINE_REFERENCE: &str =
+    "Indeterminate (*1 not verified: a defining site has no passing reference call)";
+
+/// What the VCF says at the gene's defining sites that the diplotype's own
+/// alleles do not use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OtherSites {
+    /// Every one has a passing, complete reference call at the GQ floor.
+    Reference,
+    /// One has no such call: missing from the VCF, no-called, failed, low
+    /// GQ, or no VCF or allele table at all.
+    Unassessed,
+    /// One is called with its defining ALT.
+    Alt,
+}
+
+/// The gene's defining sites outside the alleles of `diplotype`, looked up
+/// in the VCF. pypgx imputes a site the VCF lacks, so `*1` there is a
+/// default, not a call (CPIC thiopurine guideline, testing caveats).
+fn thiopurine_other_sites(
+    gene: &str,
+    diplotype: &str,
+    tables: Option<&Tables>,
+    vcf: Option<&mut Vcf>,
+    floor: i64,
+) -> io::Result<OtherSites> {
+    let (Some(t), Some(v)) = (tables, vcf) else {
+        return Ok(OtherSites::Unassessed);
+    };
+    let Some((a, b)) = diplotype.split_once('/') else {
+        return Ok(OtherSites::Unassessed);
+    };
+    let (Some(first), Some(second)) = (
+        t.core_variants(gene, strip(a)),
+        t.core_variants(gene, strip(b)),
+    ) else {
+        return Ok(OtherSites::Unassessed);
+    };
+    let explained: Vec<String> = first.into_iter().chain(second).collect();
+    let mut out = OtherSites::Reference;
+    for site in t.gene_core_variants(gene) {
+        if explained.contains(&site) {
+            continue;
+        }
+        match v.reference_call(&site, &explained, floor)? {
+            OtherSites::Alt => return Ok(OtherSites::Alt),
+            OtherSites::Unassessed => out = OtherSites::Unassessed,
+            OtherSites::Reference => {}
+        }
+    }
+    Ok(out)
+}
 
 /// CPIC's current phenotype of a TPMT or NUDT15 diplotype, from the dated
 /// snapshot in `thiopurine-cpic.tsv`. pypgx 0.26.0's own label rests on
@@ -307,11 +361,15 @@ const THIOPURINE_UNLISTED: &str = "Indeterminate (diplotype not in the CPIC thio
 /// carry must be homozygous. Each other one must be on one copy, and when
 /// there are two or more, the passing phase must put each allele's own
 /// variants together on one copy and the other allele's on the other copy.
+/// `others` is what the VCF says at the gene's other defining sites: a
+/// called ALT there holds any diplotype, and a diplotype with `*1` needs a
+/// passing reference call at every one of them.
 fn thiopurine_phenotype(
     gene: &str,
     diplotype: &str,
     mut defining: impl FnMut(&str) -> Option<Vec<String>>,
     mut support: impl FnMut(&str) -> Result<Option<AltSupport>, Error>,
+    others: OtherSites,
 ) -> Result<Option<&'static str>, Error> {
     const PHENOTYPES: &str = include_str!("../data/thiopurine-cpic.tsv");
     let Some((a, b)) = diplotype.split_once('/') else {
@@ -337,6 +395,13 @@ fn thiopurine_phenotype(
     let (Some(first), Some(second)) = (defining(a), defining(b)) else {
         return Ok(Some(THIOPURINE_UNVERIFIED));
     };
+    match others {
+        OtherSites::Alt => return Ok(Some(THIOPURINE_UNVERIFIED)),
+        OtherSites::Unassessed if a == "*1" || b == "*1" => {
+            return Ok(Some(THIOPURINE_REFERENCE));
+        }
+        _ => {}
+    }
     for v in first.iter().filter(|v| second.contains(v)) {
         if support(v)? != Some(AltSupport::Homozygous) {
             return Ok(Some(THIOPURINE_UNVERIFIED));
@@ -639,6 +704,20 @@ impl Tables {
         vs.dedup();
         Some(vs)
     }
+
+    /// Every GRCh38 core variant of the gene's alleles, sorted, once each.
+    pub fn gene_core_variants(&self, gene: &str) -> Vec<String> {
+        let mut vs: Vec<String> = self
+            .alleles
+            .iter()
+            .filter(|(g, _, _)| g == gene)
+            .filter_map(|(_, _, core)| core.as_deref())
+            .flat_map(|c| c.split(',').map(str::to_owned))
+            .collect();
+        vs.sort_by_key(|v| sort_key(v));
+        vs.dedup();
+        vs
+    }
 }
 
 /// fuc's `sort_variants` order: chromosome (1 to 22, X, Y, M), position,
@@ -804,6 +883,79 @@ impl Vcf {
     pub fn lookup(&mut self, v: &str, require_called_alt: bool) -> io::Result<Option<Site>> {
         self.observations(v, require_called_alt, ObservationSearch::First)
             .map(|mut rows| rows.pop().map(|row| row.site))
+    }
+
+    /// What the records at defining variant `v` say: `Alt` when a sample
+    /// GT names its ALT, `Reference` when a passing record has a complete
+    /// GT at the GQ floor whose alleles are REF or ALTs in `explained` (the
+    /// diplotype's own variants), `Unassessed` otherwise.
+    fn reference_call(
+        &mut self,
+        v: &str,
+        explained: &[String],
+        floor: i64,
+    ) -> io::Result<OtherSites> {
+        let p: Vec<&str> = v.splitn(4, '-').collect();
+        let [chrom, pos, r, a] = p.as_slice() else {
+            return Ok(OtherSites::Unassessed);
+        };
+        let bare = chrom.replacen("chr", "", 1);
+        let with = format!("chr{bare}");
+        let c = if self.contigs.contains(&with) {
+            with
+        } else if self.contigs.contains(&bare) {
+            bare
+        } else {
+            return Ok(OtherSites::Unassessed);
+        };
+        let Ok(at) = pos.parse::<u64>() else {
+            return Ok(OtherSites::Unassessed);
+        };
+        let mut out = OtherSites::Unassessed;
+        for line in self.reader.query(&c, at.saturating_sub(1), at) {
+            let line = line?;
+            let line = String::from_utf8_lossy(&line);
+            let f: Vec<&str> = line.split('\t').collect();
+            if f.len() < 10 || f[1].parse::<u64>().ok() != Some(at) {
+                continue;
+            }
+            // A record at the site reads the same reference base.
+            if f[3].as_bytes().first().map(u8::to_ascii_uppercase)
+                != r.as_bytes().first().map(u8::to_ascii_uppercase)
+            {
+                continue;
+            }
+            let alts: Vec<&str> = f[4].split(',').collect();
+            let format_index = |key: &str| f[8].split(':').position(|k| k == key);
+            let sample = |key: &str| f[9].split(':').nth(format_index(key)?);
+            let gt = sample("GT").unwrap_or("");
+            let alleles: Vec<Option<usize>> = gt
+                .split(['/', '|'])
+                .map(|x| x.parse::<usize>().ok())
+                .collect();
+            let names_alt =
+                |i: usize| i > 0 && f[3] == *r && alts.get(i - 1).is_some_and(|x| x == a);
+            if alleles.iter().flatten().any(|&i| names_alt(i)) {
+                return Ok(OtherSites::Alt);
+            }
+            let passing = f[6] == "PASS"
+                && sample("FT").is_none_or(|ft| matches!(ft, "" | "." | "PASS"))
+                && sample("GQ")
+                    .and_then(|g| pycompat::num::parse_float(g).ok())
+                    .is_some_and(|g| g.is_finite() && g.trunc() as i64 >= floor);
+            let reference = alleles.len() == 2
+                && alleles.iter().all(|x| match x {
+                    Some(0) => true,
+                    Some(i) => alts.get(i - 1).is_some_and(|x| {
+                        explained.contains(&format!("{chrom}-{pos}-{}-{x}", f[3]))
+                    }),
+                    None => false,
+                });
+            if passing && reference {
+                out = OtherSites::Reference;
+            }
+        }
+        Ok(out)
     }
 
     /// A clinical marker lookup checks single-sample records. CYP2C19
@@ -1059,6 +1211,12 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
                 e
             }
         };
+        let others = if matches!(gene, "TPMT" | "NUDT15") {
+            thiopurine_other_sites(gene, &diplotype, tables.as_ref(), vcf.as_mut(), a.gq_floor)
+                .map_err(|e| Error::io(&e, &a.vcf))?
+        } else {
+            OtherSites::Unassessed
+        };
         if matches!(gene, "TPMT" | "NUDT15")
             && let Some(p) = thiopurine_phenotype(
                 gene,
@@ -1072,6 +1230,7 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
                         .map(|mut rows| rows.pop().and_then(|row| row.support(a.gq_floor)))
                         .map_err(|e| Error::io(&e, &a.vcf))
                 },
+                others,
             )?
         {
             phenotype = p.to_owned();
@@ -1394,9 +1553,13 @@ mod tests {
         let phased = |gt, ps| alt_observation(gt, ps, Some(40)).support(20);
         let unresolved = Some("Indeterminate (thiopurine diplotype evidence)");
         let tpmt = |gt, gq| {
-            thiopurine_phenotype("TPMT", "*8/*8", one_site, |_| {
-                Ok(alt_observation(gt, None, gq).support(20))
-            })
+            thiopurine_phenotype(
+                "TPMT",
+                "*8/*8",
+                one_site,
+                |_| Ok(alt_observation(gt, None, gq).support(20)),
+                OtherSites::Reference,
+            )
             .unwrap()
         };
         assert_eq!(tpmt("1/1", Some(40)), Some("Intermediate Metabolizer"));
@@ -1405,13 +1568,19 @@ mod tests {
         assert_eq!(tpmt("1/1", None), unresolved);
         assert_eq!(tpmt("1/1", Some(19)), unresolved);
         let nudt15 = |other| {
-            thiopurine_phenotype("NUDT15", "*5/*3", one_site, |a| {
-                Ok(if a == "*3" {
-                    phased("0|1", Some(PhaseSet::Explicit(100)))
-                } else {
-                    other
-                })
-            })
+            thiopurine_phenotype(
+                "NUDT15",
+                "*5/*3",
+                one_site,
+                |a| {
+                    Ok(if a == "*3" {
+                        phased("0|1", Some(PhaseSet::Explicit(100)))
+                    } else {
+                        other
+                    })
+                },
+                OtherSites::Reference,
+            )
             .unwrap()
         };
         assert_eq!(
@@ -1432,33 +1601,118 @@ mod tests {
         );
         assert_eq!(nudt15(phased("1|0", None)), unresolved);
         assert_eq!(
-            thiopurine_phenotype("NUDT15", "*3/*5x2", one_site, |_| unreachable!()).unwrap(),
+            thiopurine_phenotype(
+                "NUDT15",
+                "*3/*5x2",
+                one_site,
+                |_| unreachable!(),
+                OtherSites::Reference
+            )
+            .unwrap(),
             Some(THIOPURINE_UNLISTED)
         );
         assert_eq!(
-            thiopurine_phenotype("NUDT15", "Indeterminate", one_site, |_| unreachable!()).unwrap(),
+            thiopurine_phenotype(
+                "NUDT15",
+                "Indeterminate",
+                one_site,
+                |_| unreachable!(),
+                OtherSites::Reference
+            )
+            .unwrap(),
             None
         );
         let one_copy = |gt| move |_: &str| Ok(alt_observation(gt, None, Some(40)).support(20));
         // CPIC's current labels, not pypgx 0.26.0's Indeterminate.
         assert_eq!(
-            thiopurine_phenotype("TPMT", "*1/*8", one_site, one_copy("0/1")).unwrap(),
+            thiopurine_phenotype(
+                "TPMT",
+                "*1/*8",
+                one_site,
+                one_copy("0/1"),
+                OtherSites::Reference
+            )
+            .unwrap(),
             Some("Normal Metabolizer")
         );
         assert_eq!(
-            thiopurine_phenotype("TPMT", "*1/*5", one_site, one_copy("0/1")).unwrap(),
+            thiopurine_phenotype(
+                "TPMT",
+                "*1/*5",
+                one_site,
+                one_copy("0/1"),
+                OtherSites::Reference
+            )
+            .unwrap(),
             Some("Intermediate Metabolizer")
         );
         assert_eq!(
-            thiopurine_phenotype("TPMT", "*1/*5", one_site, one_copy("1/1")).unwrap(),
+            thiopurine_phenotype(
+                "TPMT",
+                "*1/*5",
+                one_site,
+                one_copy("1/1"),
+                OtherSites::Reference
+            )
+            .unwrap(),
             unresolved
         );
         assert_eq!(
-            thiopurine_phenotype("TPMT", "*1/*1", one_site, |_| unreachable!()).unwrap(),
+            thiopurine_phenotype(
+                "TPMT",
+                "*1/*1",
+                one_site,
+                |_| unreachable!(),
+                OtherSites::Reference
+            )
+            .unwrap(),
             Some("Normal Metabolizer")
         );
         assert_eq!(
-            thiopurine_phenotype("TPMT", "*1/*5", |_| None, |_| unreachable!()).unwrap(),
+            thiopurine_phenotype(
+                "TPMT",
+                "*1/*5",
+                |_| None,
+                |_| unreachable!(),
+                OtherSites::Reference
+            )
+            .unwrap(),
+            unresolved
+        );
+        // *1 needs a passing reference call at the gene's other defining
+        // sites; a called ALT there holds any diplotype.
+        let reference = Some(THIOPURINE_REFERENCE);
+        for others in [OtherSites::Unassessed, OtherSites::Alt] {
+            let want = if others == OtherSites::Alt {
+                unresolved
+            } else {
+                reference
+            };
+            assert_eq!(
+                thiopurine_phenotype("TPMT", "*1/*1", one_site, |_| unreachable!(), others)
+                    .unwrap(),
+                want
+            );
+            assert_eq!(
+                thiopurine_phenotype("TPMT", "*1/*8", one_site, one_copy("0/1"), others).unwrap(),
+                want
+            );
+        }
+        // Without *1 both copies rest on called ALTs.
+        assert_eq!(
+            thiopurine_phenotype(
+                "TPMT",
+                "*8/*8",
+                one_site,
+                one_copy("1/1"),
+                OtherSites::Unassessed
+            )
+            .unwrap(),
+            Some("Intermediate Metabolizer")
+        );
+        assert_eq!(
+            thiopurine_phenotype("TPMT", "*8/*8", one_site, one_copy("1/1"), OtherSites::Alt)
+                .unwrap(),
             unresolved
         );
     }
@@ -1481,7 +1735,9 @@ mod tests {
                 Ok(alt_observation(gt, ps, Some(40)).support(20))
             }
         };
-        let tpmt = |d, gts| thiopurine_phenotype("TPMT", d, star3a, at(gts)).unwrap();
+        let tpmt = |d, gts| {
+            thiopurine_phenotype("TPMT", d, star3a, at(gts), OtherSites::Reference).unwrap()
+        };
         let unresolved = Some(THIOPURINE_UNVERIFIED);
         let cis = [("3B", "1|0"), ("3C", "1|0"), ("*5", "0|0")];
         let trans = [("3B", "1|0"), ("3C", "0|1"), ("*5", "0|0")];
@@ -1535,13 +1791,19 @@ mod tests {
         assert_eq!(multi("2|2", same), None);
         assert_eq!(multi("2|0", same), None);
         let nudt15 = |star3: &str| {
-            thiopurine_phenotype("NUDT15", "*3/*5", one_site, |a| {
-                Ok(if a == "*3" {
-                    multi(star3, same)
-                } else {
-                    alt_observation("1|0", same, Some(40)).support(20)
-                })
-            })
+            thiopurine_phenotype(
+                "NUDT15",
+                "*3/*5",
+                one_site,
+                |a| {
+                    Ok(if a == "*3" {
+                        multi(star3, same)
+                    } else {
+                        alt_observation("1|0", same, Some(40)).support(20)
+                    })
+                },
+                OtherSites::Reference,
+            )
             .unwrap()
         };
         assert_eq!(nudt15("2|1"), Some("Poor Metabolizer"));
@@ -1876,6 +2138,7 @@ mod tests {
                         .pop()
                         .and_then(|row| row.support(20)))
                 },
+                OtherSites::Reference,
             )
             .unwrap();
             assert_eq!(phenotype, Some(expected), "{second}");

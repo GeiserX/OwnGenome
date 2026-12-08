@@ -1,5 +1,7 @@
 # CPIC TPMT and NUDT15 diplotype to phenotype, retrieved 2026-12-07.
 # https://api.cpicpgx.org/v1/diplotype?genesymbol=in.(TPMT,NUDT15)&select=genesymbol,diplotype,generesult
+# CPIC data release v1.61.0 (https://github.com/cpicpgx/cpic-data/releases/tag/v1.61.0, 2026-10-26), the latest
+# on the retrieval day. Latest CPIC change-log entries: TPMT gene phenotype 2026-05-11, NUDT15 alleles 2026-06-05.
 # This follows the CPIC 2025 thiopurine guideline update (doi:10.1002/cpt.70209, Table 1;
 # corrected Table 1, doi:10.1002/cpt.70298) and the CPIC allele function changes of
 # 2025-09-24 and 2026-02-03. A diplotype missing here is Indeterminate.

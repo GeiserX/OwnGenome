@@ -1030,8 +1030,13 @@ TPMT,*8,N/A,Uncertain Function,N/A,N/A,6-18130762-C-T,N/A,FALSE
 
 /// Step 32's TPMT phenotype for pypgx's `diplotype` and `phenotype`, with
 /// a synthetic indexed VCF holding the `*3C`, `*8`, `*3B` and `*5` sites at
-/// these `GT:PS` values.
-fn tpmt_phenotype(tmp: &Scratch, diplotype: &str, phenotype: &str, gts: [&str; 4]) -> String {
+/// these `GT:PS` values (`-` leaves a site out of the VCF). `None`: no VCF.
+fn tpmt_phenotype(
+    tmp: &Scratch,
+    diplotype: &str,
+    phenotype: &str,
+    gts: Option<[&str; 4]>,
+) -> String {
     let data = tmp.0.join("pypgx-data");
     fs::create_dir_all(&data).unwrap();
     fs::write(
@@ -1056,14 +1061,18 @@ fn tpmt_phenotype(tmp: &Scratch, diplotype: &str, phenotype: &str, gts: [&str; 4
         ("18147910", "A", "G"),
     ]
     .into_iter()
-    .zip(gts)
+    .zip(gts.unwrap_or(["-"; 4]))
     {
-        text.push_str(&format!(
-            "chr6\t{pos}\t.\t{r}\t{alt}\t50\tPASS\t.\tGT:GQ:AD:PS\t{gt}:50:20,20:100\n"
-        ));
+        if gt != "-" {
+            text.push_str(&format!(
+                "chr6\t{pos}\t.\t{r}\t{alt}\t50\tPASS\t.\tGT:GQ:AD:PS\t{gt}:50:20,20:100\n"
+            ));
+        }
     }
     let vcf = tmp.0.join("tpmt.vcf.gz");
-    write_indexed_vcf(&vcf, &text);
+    if gts.is_some() {
+        write_indexed_vcf(&vcf, &text);
+    }
     let outbase = tmp.0.join("out");
     results_zip(
         &outbase.join("TPMT/results.zip"),
@@ -1099,6 +1108,8 @@ fn tpmt_phenotype(tmp: &Scratch, diplotype: &str, phenotype: &str, gts: [&str; 4
 fn tpmt_phenotypes_come_from_the_cpic_snapshot_not_pypgx_labels() {
     let unverified = "Indeterminate (thiopurine diplotype evidence)";
     let unlisted = "Indeterminate (diplotype not in the CPIC thiopurine table)";
+    let reference =
+        "Indeterminate (*1 not verified: a defining site has no passing reference call)";
     // GTs at the *3C, *8, *3B and *5 sites.
     for (name, diplotype, pypgx, gts, want) in [
         (
@@ -1171,10 +1182,58 @@ fn tpmt_phenotypes_come_from_the_cpic_snapshot_not_pypgx_labels() {
             ["0/0", "0/0", "0/0", "0/0"],
             "Normal Metabolizer",
         ),
+        // *1 has no defining ALT: a copy is wild type only where every
+        // other defining site has a passing reference call.
+        (
+            "star1-star1-no-called",
+            "*1/*1",
+            "Indeterminate",
+            ["./.", "./.", "./.", "./."],
+            reference,
+        ),
+        (
+            "star1-star1-site-missing",
+            "*1/*1",
+            "Normal Metabolizer",
+            ["0/0", "0/0", "-", "0/0"],
+            reference,
+        ),
+        (
+            "star1-star8-site-missing",
+            "*1/*8",
+            "Normal Metabolizer",
+            ["0/0", "0/1", "0/0", "-"],
+            reference,
+        ),
+        // A defining ALT the diplotype does not explain holds any diplotype.
+        (
+            "star1-star1-extra-alt",
+            "*1/*1",
+            "Normal Metabolizer",
+            ["0/0", "0/0", "0/0", "0/1"],
+            unverified,
+        ),
+        (
+            "star3c-star5-extra-alt",
+            "*3C/*5",
+            "Possible Intermediate Metabolizer",
+            ["1|0", "0/1", "0|0", "0|1"],
+            unverified,
+        ),
     ] {
         let tmp = Scratch::new(&format!("tpmt-{name}"));
-        assert_eq!(tpmt_phenotype(&tmp, diplotype, pypgx, gts), want, "{name}");
+        assert_eq!(
+            tpmt_phenotype(&tmp, diplotype, pypgx, Some(gts)),
+            want,
+            "{name}"
+        );
     }
+    let tmp = Scratch::new("tpmt-no-vcf");
+    assert_eq!(
+        tpmt_phenotype(&tmp, "*1/*1", "Normal Metabolizer", None),
+        reference,
+        "no VCF"
+    );
 }
 
 const CHILD: &str = "OG_PORT_TESTS_PGX_CHILD";
