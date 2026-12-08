@@ -6,6 +6,8 @@
 #   - each step calls og cn bed once, step 35 and 46 call og cn call once
 #     and step 41 og bloodtype report once, step 46 with the 4925G>A marker
 #     in the same call, and no step calls the old Python any more;
+#   - step 35 runs samtools bedcov with -j (CIGAR deletions left out of the
+#     depth): the hook answers no other form, so a pass without it leaves HBA not called;
 #   - the tables say what the depths give: four alpha-globin genes, two RHD gene copies
 #     with pseudogene status undetermined, 20.0 KIV-2 repeats;
 #   - a control segment with no read (FAKE_ZERO=flank_e19, the others at 30x)
@@ -80,8 +82,8 @@ case "$*" in
     script=${3//\/pgp-bin\//${REPO_ROOT}/bin/}
     args=(); for a in "${@:4}"; do args+=("$(map "$a")"); done
     exec sh -c "$script" "${args[@]}" ;;
-  "samtools bedcov -Q 1 "*) cov "$(map "$5")" q1 ;;
-  "samtools bedcov "*) cov "$(map "$3")" ;;
+  "samtools bedcov -j -Q 1 "*) cov "$(map "$6")" q1 ;;
+  "samtools bedcov -j "*) cov "$(map "$4")" ;;
   "bash -euo pipefail -c "*)
     case "$5" in
       *"bcftools norm"*)   # step 41: the records near the markers, left-aligned (here as they are)

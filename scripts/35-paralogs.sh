@@ -288,9 +288,9 @@ mkdir -p "$HBA_WORK"
 if run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "${PARASCOPY_IMAGE}" \
      /pgp-bin/og cn bed --locus HBA > "${HBA_WORK}/regions.bed" \
    && run_in --cpus 2 --memory 2g "${PARASCOPY_IMAGE}" \
-     samtools bedcov "$(cpath "${HBA_WORK}/regions.bed")" "$(cpath "$BAM")" > "${HBA_WORK}/bedcov.tsv" \
+     samtools bedcov -j "$(cpath "${HBA_WORK}/regions.bed")" "$(cpath "$BAM")" > "${HBA_WORK}/bedcov.tsv" \
    && run_in --cpus 2 --memory 2g "${PARASCOPY_IMAGE}" \
-     samtools bedcov -Q 1 "$(cpath "${HBA_WORK}/regions.bed")" "$(cpath "$BAM")" > "${HBA_WORK}/bedcov_q1.tsv" \
+     samtools bedcov -j -Q 1 "$(cpath "${HBA_WORK}/regions.bed")" "$(cpath "$BAM")" > "${HBA_WORK}/bedcov_q1.tsv" \
    && run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "${PARASCOPY_IMAGE}" \
      /pgp-bin/og cn call --locus HBA --bedcov "$(cpath "${HBA_WORK}/bedcov.tsv")" \
        --bedcov-mapq1 "$(cpath "${HBA_WORK}/bedcov_q1.tsv")" --table "$(cpath "${HBA_OUT}.tmp")"; then
@@ -319,9 +319,9 @@ for loc in $DOSAGE_LOCI; do
   if run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "${PARASCOPY_IMAGE}" \
        /pgp-bin/og cn bed --locus "$loc" > "${d}/regions.bed" \
      && run_in --cpus 2 --memory 2g "${PARASCOPY_IMAGE}" \
-       samtools bedcov "$(cpath "${d}/regions.bed")" "$(cpath "$BAM")" > "${d}/bedcov.tsv" \
+       samtools bedcov -j "$(cpath "${d}/regions.bed")" "$(cpath "$BAM")" > "${d}/bedcov.tsv" \
      && run_in --cpus 2 --memory 2g "${PARASCOPY_IMAGE}" \
-       samtools bedcov -Q 1 "$(cpath "${d}/regions.bed")" "$(cpath "$BAM")" > "${d}/bedcov_q1.tsv" \
+       samtools bedcov -j -Q 1 "$(cpath "${d}/regions.bed")" "$(cpath "$BAM")" > "${d}/bedcov_q1.tsv" \
      && run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "${PARASCOPY_IMAGE}" \
        /pgp-bin/og cn call --locus "$loc" --bedcov "$(cpath "${d}/bedcov.tsv")" \
          --bedcov-mapq1 "$(cpath "${d}/bedcov_q1.tsv")" --table "$(cpath "${d}/table.tsv")"; then
@@ -355,9 +355,9 @@ if run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "${PARASCOPY_IMAGE}" \
    && run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "${PARASCOPY_IMAGE}" \
      /pgp-bin/og cn bed --psv --locus CYP21A2 > "${CYP21_WORK}/psv.bed" \
    && run_in --cpus 2 --memory 2g "${PARASCOPY_IMAGE}" \
-     samtools bedcov "$(cpath "${CYP21_WORK}/regions.bed")" "$(cpath "$BAM")" > "${CYP21_WORK}/bedcov.tsv" \
+     samtools bedcov -j "$(cpath "${CYP21_WORK}/regions.bed")" "$(cpath "$BAM")" > "${CYP21_WORK}/bedcov.tsv" \
    && run_in --cpus 2 --memory 2g "${PARASCOPY_IMAGE}" \
-     samtools bedcov -Q 1 "$(cpath "${CYP21_WORK}/regions.bed")" "$(cpath "$BAM")" > "${CYP21_WORK}/bedcov_q1.tsv" \
+     samtools bedcov -j -Q 1 "$(cpath "${CYP21_WORK}/regions.bed")" "$(cpath "$BAM")" > "${CYP21_WORK}/bedcov_q1.tsv" \
    && run_in --cpus 2 --memory 2g "${PARASCOPY_IMAGE}" \
      samtools mpileup -A -B -q 0 -Q 13 -d 100000 \
        -r "$(awk 'NR == 1 {c = $1; s = $2 + 1} {e = $3} END {print c ":" s "-" e}' "${CYP21_WORK}/psv.bed")" \
@@ -388,7 +388,7 @@ mkdir -p "$INTERVAL_WORK"
 if ! { run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "${PARASCOPY_IMAGE}" \
          /pgp-bin/og cn bed --kind interval > "${INTERVAL_WORK}/regions.bed" \
        && run_in --cpus 2 --memory 2g "${PARASCOPY_IMAGE}" \
-         samtools bedcov "$(cpath "${INTERVAL_WORK}/regions.bed")" "$(cpath "$BAM")" > "${INTERVAL_WORK}/bedcov.tsv" \
+         samtools bedcov -j "$(cpath "${INTERVAL_WORK}/regions.bed")" "$(cpath "$BAM")" > "${INTERVAL_WORK}/bedcov.tsv" \
        && run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "${PARASCOPY_IMAGE}" \
          /pgp-bin/og cn intervals --bedcov "$(cpath "${INTERVAL_WORK}/bedcov.tsv")" \
            --sex "$SEX" --out "$(cpath "$INTERVAL_OUT")"; }; then

@@ -174,8 +174,8 @@ process PARASCOPY {
 
     # HBA1/HBA2 from depth (as scripts/35-paralogs.sh): all MAPQ and MAPQ 1 or more, then the verdict
     if og cn bed --locus HBA > hba_regions.bed \\
-        && samtools bedcov hba_regions.bed ${bam} > hba_bedcov.tsv \\
-        && samtools bedcov -Q 1 hba_regions.bed ${bam} > hba_bedcov_q1.tsv \\
+        && samtools bedcov -j hba_regions.bed ${bam} > hba_bedcov.tsv \\
+        && samtools bedcov -j -Q 1 hba_regions.bed ${bam} > hba_bedcov_q1.tsv \\
         && og cn call --locus HBA --bedcov hba_bedcov.tsv --bedcov-mapq1 hba_bedcov_q1.tsv \\
             --table ${meta.id}_hba_copy_number.tsv.tmp; then
         mv ${meta.id}_hba_copy_number.tsv.tmp ${meta.id}_hba_copy_number.tsv
@@ -193,8 +193,8 @@ process PARASCOPY {
     printf 'locus\\tstatus\\tcopies\\testimate\\treason\\treading\\n' > cn_dosage.part
     for loc in \$dosage_loci; do
         if og cn bed --locus "\$loc" > dosage_regions.bed \\
-            && samtools bedcov dosage_regions.bed ${bam} > dosage_bedcov.tsv \\
-            && samtools bedcov -Q 1 dosage_regions.bed ${bam} > dosage_bedcov_q1.tsv \\
+            && samtools bedcov -j dosage_regions.bed ${bam} > dosage_bedcov.tsv \\
+            && samtools bedcov -j -Q 1 dosage_regions.bed ${bam} > dosage_bedcov_q1.tsv \\
             && og cn call --locus "\$loc" --bedcov dosage_bedcov.tsv --bedcov-mapq1 dosage_bedcov_q1.tsv \\
                 --table dosage_table.tsv; then
             awk -F'\\t' -v OFS='\\t' -v l="\$loc" 'NR > 1 {v[\$1] = \$2}
@@ -211,8 +211,8 @@ process PARASCOPY {
     # total), mpileup without a reference at its PSV sites, then the verdict; not assessed when it fails
     if og cn bed --locus CYP21A2 > cyp21a2_regions.bed \\
         && og cn bed --psv --locus CYP21A2 > cyp21a2_psv.bed \\
-        && samtools bedcov cyp21a2_regions.bed ${bam} > cyp21a2_bedcov.tsv \\
-        && samtools bedcov -Q 1 cyp21a2_regions.bed ${bam} > cyp21a2_bedcov_q1.tsv \\
+        && samtools bedcov -j cyp21a2_regions.bed ${bam} > cyp21a2_bedcov.tsv \\
+        && samtools bedcov -j -Q 1 cyp21a2_regions.bed ${bam} > cyp21a2_bedcov_q1.tsv \\
         && samtools mpileup -A -B -q 0 -Q 13 -d 100000 \\
             -r "\$(awk 'NR == 1 {c = \$1; s = \$2 + 1} {e = \$3} END {print c ":" s "-" e}' cyp21a2_psv.bed)" \\
             -l cyp21a2_psv.bed ${bam} > cyp21a2_pileup.tsv \\
@@ -232,7 +232,7 @@ process PARASCOPY {
     # Interval rows of bin/cn_loci.tsv (as scripts/35-paralogs.sh): one bedcov over every row's segments,
     # then the verdict; a failed pass writes every row as not assessed (check_failed)
     if ! { og cn bed --kind interval > interval_regions.bed \
-            && samtools bedcov interval_regions.bed ${bam} > interval_bedcov.tsv \
+            && samtools bedcov -j interval_regions.bed ${bam} > interval_bedcov.tsv \
             && og cn intervals --bedcov interval_bedcov.tsv --sex ${sex} --out ${meta.id}_cn_intervals.tsv; }; then
         echo "WARNING: the interval depth check failed; ${meta.id}_cn_intervals.tsv lists every row as not assessed." >&2
         og cn intervals --failed --out ${meta.id}_cn_intervals.tsv

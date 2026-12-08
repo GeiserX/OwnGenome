@@ -220,16 +220,26 @@ fn steps_35_41_46_and_their_modules_call_og_cn_with_the_catalogs_passes() {
                 "{path}: og cn call --locus {loc}"
             );
         }
-        let mut passes: Vec<String> = c.loci[loc]
-            .depth()
-            .passes
-            .iter()
-            .map(|p| if p == "." { String::new() } else { p.clone() })
-            .collect();
+        let mut passes: Vec<String> = c.loci[loc].depth().passes.clone();
         if loc == "HBA" {
-            // and the dosage loop's two passes, the interval pass, the CYP21A2 passes
-            passes.extend(["", "-Q 1", "", "", "-Q 1"].map(str::to_owned));
+            // and the dosage loop's two passes (one pair for its three rows), the
+            // interval pass (the interval rows' one plain pass, run with -j, which
+            // leaves CIGAR deletions out of the depth), the CYP21A2 passes
+            for row in DOSAGE {
+                assert_eq!(
+                    c.loci[row].depth().passes,
+                    c.loci[DOSAGE[0]].depth().passes,
+                    "{row}: the passes of the dosage loop"
+                );
+            }
+            passes.extend(c.loci[DOSAGE[0]].depth().passes.iter().cloned());
+            passes.push("-j".to_owned());
+            passes.extend(c.loci["CYP21A2"].depth().passes.iter().cloned());
         }
+        let mut passes: Vec<String> = passes
+            .into_iter()
+            .map(|p| if p == "." { String::new() } else { p })
+            .collect();
         let mut calls = bedcov_calls(&text);
         calls.sort();
         passes.sort();
@@ -361,7 +371,7 @@ fn run_block(script: &str, env: &[(&str, &str)]) -> (i32, String) {
 fn step_35s_dosage_block_counts_the_fixtures() {
     let w = Scratch::new("dosage");
     let script = stub(
-        r#"    "samtools bedcov") shift 2; q=""; if [ "$1" = -Q ]; then q=.q1; shift 2; fi
+        r#"    "samtools bedcov") shift 2; q=""; if [ "$1" = -j ]; then shift; fi; if [ "$1" = -Q ]; then q=.q1; shift 2; fi
       d=$(dirname "$1"); cat "${FIX}/${d##*/}${q}.bedcov.tsv" ;;"#,
     ) + &block("DOSAGE_LOCI=", "rm -rf \"$DOSAGE_WORK\"");
     let out = w.path("");
@@ -388,12 +398,18 @@ fn step_35s_dosage_block_counts_the_fixtures() {
 }
 
 /// samtools bedcov for the interval block: 30x, the segments named in
-/// FAKE_HALF at 15x, those in FAKE_ZERO at 0; FAKE_FAIL fails the pass.
-const FAKECOV: &str = r#"    "samtools bedcov") shift 2; [ -z "${FAKE_FAIL:-}" ] || return 1
-      awk -F'\t' -v OFS='\t' -v half="${FAKE_HALF:-}" -v zero="${FAKE_ZERO:-}" '
+/// FAKE_HALF at 15x, those in FAKE_ZERO at 0; FAKE_FAIL fails the pass. The
+/// segments named in FAKE_DEL lie inside a deletion on one allele whose reads
+/// were aligned across it with a CIGAR D: 15x with `-j`, and 30x without it,
+/// as samtools bedcov counts a deletion's bases by default.
+const FAKECOV: &str = r#"    "samtools bedcov") shift 2; j=0; if [ "$1" = -j ]; then j=1; shift; fi
+      [ -z "${FAKE_FAIL:-}" ] || return 1
+      awk -F'\t' -v OFS='\t' -v half="${FAKE_HALF:-}" -v zero="${FAKE_ZERO:-}" -v del="${FAKE_DEL:-}" -v j="$j" '
         BEGIN { n = split(half, h, ","); for (i = 1; i <= n; i++) H[h[i]] = 1
-                n = split(zero, z, ","); for (i = 1; i <= n; i++) Z[z[i]] = 1 }
-        { d = ($4 in Z) ? 0 : ($4 in H) ? 15 : 30; print $0, int(d * ($3 - $2)) }' "$1" ;;"#;
+                n = split(zero, z, ","); for (i = 1; i <= n; i++) Z[z[i]] = 1
+                n = split(del, x, ","); for (i = 1; i <= n; i++) D[x[i]] = 1 }
+        { d = ($4 in Z) ? 0 : ($4 in H) ? 15 : ($4 in D) ? (j ? 15 : 30) : 30
+          print $0, int(d * ($3 - $2)) }' "$1" ;;"#;
 
 fn interval_rows(c: &Catalog) -> Vec<&Locus> {
     c.loci.values().filter(|r| r.is_interval_row()).collect()
@@ -473,11 +489,79 @@ fn step_35s_interval_block_and_the_summary_of_its_table() {
     }
 }
 
+/// The PARASCOPY module's interval block, cut from its main.nf, as sh runs it
+/// in the task: og runs for real, samtools is `samtools_case`.
+fn module_interval_block(samtools_case: &str) -> String {
+    let module = read(&repo("modules/local/parascopy/main.nf"));
+    let start = "    # Interval rows of bin/cn_loci.tsv (as scripts/35-paralogs.sh)";
+    let end = "    rm -f interval_regions.bed interval_bedcov.tsv\n";
+    let i = module
+        .find(start)
+        .expect("the module holds the interval block");
+    let j = module[i..]
+        .find(end)
+        .expect("the end of the interval block")
+        + i
+        + end.len();
+    let body = module[i..j]
+        .replace("\\\\", "\\")
+        .replace("\\$", "$")
+        .replace("${bam}", "S.bam")
+        .replace("${sex}", "\"$SEX\"")
+        .replace("${meta.id}", "S");
+    format!(
+        "og() {{ \"${{OG}}\" \"$@\"; }}\nsamtools() {{\n  set -- samtools \"$@\"\n  case \"$1 $2\" in\n{samtools_case}\n    *) return 1 ;;\n  esac\n}}\ncd \"$OUTDIR\"\n{body}"
+    )
+}
+
+#[test]
+fn step_35_and_the_module_leave_deleted_bases_out_of_the_interval_depth() {
+    // HBB exon 3 deleted on one allele, its reads aligned across the gap with
+    // a CIGAR D: samtools bedcov without -j counts the deleted bases as depth,
+    // and the target reads two copies; with -j it reads one, a deletion.
+    let (c, w) = (cat(), Scratch::new("intervals-del"));
+    let del: Vec<&str> = c.loci["HBB_exon3_del"]
+        .targets
+        .iter()
+        .map(|s| s.name.as_str())
+        .collect();
+    let del = del.join(",");
+    for (path, script) in [
+        (
+            "step 35",
+            stub(FAKECOV) + &block("INTERVAL_OUT=", "rm -rf \"$INTERVAL_WORK\""),
+        ),
+        ("the module", module_interval_block(FAKECOV)),
+    ] {
+        let out = w.dir(if path == "step 35" { "step" } else { "module" });
+        let env = [
+            ("OUTDIR", out.as_str()),
+            ("BAM", "S.bam"),
+            ("SEX", "female"),
+            ("FAKE_DEL", del.as_str()),
+        ];
+        let (rc, err) = run_block(&script, &env);
+        assert_eq!(rc, 0, "{path}: {err}");
+        let text = read(&format!("{out}/S_cn_intervals.tsv"));
+        let row: Vec<&str> = text
+            .lines()
+            .find(|l| l.starts_with("HBB_exon3_del\t"))
+            .unwrap_or_else(|| panic!("{path}: no HBB_exon3_del row in {text}"))
+            .split('\t')
+            .collect();
+        assert_eq!(
+            row[5..9],
+            ["called", "1", "2", "deletion"],
+            "{path}: HBB exon 3 on one allele only reads one copy"
+        );
+    }
+}
+
 /// samtools for the CYP21A2 block: the fixtures of CYP_CASE; the MAPQ >= 1
 /// pass at 90% of each depth, or all of it with CYP_NO_MAPQ0; mpileup fails
 /// with MPILEUP_FAILS.
 const STUB_CYP: &str = r#"    "samtools bedcov")
-      if [ "${3:-}" = "-Q" ] && [ -z "${CYP_NO_MAPQ0:-}" ]; then
+      if { [ "${3:-}" = "-Q" ] || [ "${4:-}" = "-Q" ]; } && [ -z "${CYP_NO_MAPQ0:-}" ]; then
         awk -F'\t' -v OFS='\t' '{$5 = int($5 * 0.9); print}' "${FIX}/CYP21A2_${CYP_CASE}.bedcov.tsv"
       else
         cat "${FIX}/CYP21A2_${CYP_CASE}.bedcov.tsv"
