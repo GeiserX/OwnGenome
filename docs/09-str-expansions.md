@@ -93,7 +93,7 @@ FMR1 (Fragile X) has four distinct clinical zones — the intermediate zone (45-
 # or: ./scripts/09-expansion-hunter.sh your_name female
 ```
 
-The second argument (`male`/`female`) is **required** — it affects X-linked loci (FMR1, AR): males have one allele, females have two.
+The second argument (`male`/`female`) is **required** — it affects X-linked loci (FMR1, AR): males have one allele, females have two. `og summary collect` records the sex the chrX repeats were genotyped under (`chrx_genotyped_as`, from the number of counts on each chrX record outside the pseudoautosomal regions), and both reports and the live page print it. When the sample's own sex checks (step 33's table, step 16's indexcov) agree on another number of X chromosomes, such as a woman run as `male` or a 47,XXY sample, a count can hide or merge an allele: every chrX locus outside the pseudoautosomal regions is then not assessed (`chrx_not_assessed` says why), not graded. Without a sex check, or when the checks disagree with each other, the grades stay and only the genotyping sex is shown.
 
 ## Notes
 - Uses ExpansionHunter **v5.0.0** (`EXPANSIONHUNTER_IMAGE`)

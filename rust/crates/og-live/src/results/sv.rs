@@ -294,6 +294,17 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 }
             }
             out.fact("Loci tested", cell(val(d, "records")));
+            // The sex ExpansionHunter sized chrX under, and why the chrX
+            // loci are not assessed when the sample's checks disagree.
+            match string(d, "chrx_genotyped_as") {
+                "male" => out.fact("chrX loci genotyped", "as male (one copy each)"),
+                "female" => out.fact("chrX loci genotyped", "as female (two copies each)"),
+                _ => {}
+            }
+            if truthy(val(d, "chrx_not_assessed")) {
+                out.fact("chrX loci not assessed", text(val(d, "chrx_not_assessed")));
+                out.attention = true;
+            }
             out.fact(
                 "Outside Stranger's \"normal\"",
                 if truthy(val(d, "stranger")) {
