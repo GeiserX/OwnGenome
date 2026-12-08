@@ -166,7 +166,17 @@ fn recollection_note(l: &Value) -> Result<Option<&'static str>, Malformed> {
     {
         return Ok(None);
     }
+    // A larger allele can place the result above the review band.
+    let largest = || -> Result<Option<i128>, Malformed> {
+        Ok(text_or_empty(l, "repeat_count")?
+            .split('/')
+            .filter_map(|n| n.trim().parse().ok())
+            .max())
+    };
     Ok(match text_or_empty(l, "locus")?.as_str() {
+        "ATXN10" if matches!(largest()?, Some(280..=799)) => Some(
+            "The reported range of reduced penetrance is 280–850 ATTCT repeats in ATXN10. Short reads may give only a lower bound. Refresh this summary from the original repeat calls to assess the size and the evidence.",
+        ),
         "LRP12" => Some(
             "LRP12 CGG expansions from 50 repeats have been reported in people with neuromuscular disease (Hobara et al., PMID 39013564, and Naruse et al., PMID 42788121). Refresh this summary from the original repeat calls to assess the evidence. A clinical laboratory can confirm a suspected expansion.",
         ),
