@@ -1,0 +1,1 @@
+- The GRIDSS step's documentation now says that `<sample>_gridss.high.vcf.gz` keeps GRIDSS's `FILTER` column: a record that passes the high-confidence rule can still carry a flag such as `ASSEMBLY_ONLY`, and `bcftools view -f PASS,.` keeps only the unflagged records. The filter itself is unchanged.
