@@ -333,7 +333,9 @@ impl Summary {
         // The date of the file that produced the hits, never one read from
         // the installed files when the report was built.
         let clinvar_release = match &self.hits_clinvar_date {
-            Some(stamp) => opt_str(stamp.as_deref()),
+            Some(stamp) => stamp
+                .as_deref()
+                .map_or(Value::Null, |s| Value::Str(s.to_owned())),
             None => db("clinvar_file_date"),
         };
         databases.insert("clinvar_release".into(), clinvar_release);
