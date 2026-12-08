@@ -22,6 +22,31 @@ fn call_label(call: &str) -> Option<(&'static str, Colour)> {
     }
 }
 
+/// The badge of a `not_detected` chrX call that rests on depth alone: depth
+/// sees a lost X, not one lost and the other copied (copy-neutral), which
+/// only the chrX allele fractions show.
+pub const DEPTH_ONLY_LABEL: &str = "no copy loss seen in depth; copy-neutral loss not assessed";
+
+/// Whether a `not_detected` call is on chrX with no allele-fraction
+/// estimate, so it rests on depth alone.
+pub fn depth_only(d: &Section<'_>) -> Result<bool, Malformed> {
+    Ok(crate::model::is_str(d.get("chrom")?, "chrX")
+        && crate::model::is_str(d.get("call")?, "not_detected")
+        && num(d.get("loss_af")?).is_none())
+}
+
+/// The badge words and colour of the call in `d`, or None for a call not
+/// listed.
+fn badge(d: &Section<'_>) -> Result<Option<(&'static str, Colour)>, Malformed> {
+    if depth_only(d)? {
+        return Ok(Some((DEPTH_ONLY_LABEL, Colour::Gray)));
+    }
+    Ok(match d.get("call")? {
+        Some(Value::Str(c)) => call_label(c),
+        _ => None,
+    })
+}
+
 /// `str(d.get(key))`.
 fn get_str(d: &Section<'_>, key: &str) -> Result<String, Malformed> {
     d.get(key)?.map_or(Ok("None".to_owned()), py)
@@ -83,12 +108,8 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     if head.ran {
         let d = s.section(KEY);
         let call = d.get("call")?;
-        let label = match call {
-            Some(Value::Str(c)) => call_label(c).map(|(l, _)| l.to_owned()),
-            _ => None,
-        };
-        let label = match label {
-            Some(l) => l,
+        let label = match badge(&d)? {
+            Some((l, _)) => l.to_owned(),
             None => call.map_or(Ok("None".to_owned()), py)?,
         };
         w.push(format!(
@@ -106,12 +127,7 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
 /// The HTML report's card, shown whether or not the step ran.
 pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     let d = s.section(KEY);
-    let call = d.get("call")?;
-    let known = match call {
-        Some(Value::Str(c)) => call_label(c),
-        _ => None,
-    };
-    let (label, colour) = match known {
+    let (label, colour) = match badge(&d)? {
         Some((l, c)) => (l.to_owned(), c),
         None => (or(&d, "call", "?")?, Colour::Gray),
     };

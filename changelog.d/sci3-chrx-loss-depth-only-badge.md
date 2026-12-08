@@ -1,0 +1,1 @@
+- A woman's chrX mosaic-loss result with no allele-fraction estimate no longer reads "not detected above 10%": depth alone cannot see a copy-neutral loss, so the reports now say "no copy loss seen in depth; copy-neutral loss not assessed", and the reason says so.
