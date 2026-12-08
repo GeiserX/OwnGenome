@@ -645,27 +645,27 @@ report-render	c-bad1	c-bad1.txt	Lp(a) reports show the rs3798220 genotype and th
 report-render	m-genome-failed	m-genome-failed.txt	Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
 report-render	m-genome-stale	m-genome-stale.html	Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
 summary-collect	c-nf	nf.json	Only rs10455872 G contributes to the LPA marker signal; rs3798220 is retained as a genotype.
-traits	apoe-00	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
-traits	apoe-01	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
-traits	apoe-02	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
-traits	apoe-10	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
-traits	apoe-11	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
-traits	apoe-12	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
-traits	apoe-20	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
-traits	apoe-21	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
-traits	apoe-22	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
-traits	duplicate	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
-traits	empty	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
-traits	half	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
-traits	missing	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
-traits	other	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
-traits	phase-empty	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
-traits	phase-phased	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
-traits	phase-split	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
-traits	reference	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
-traits	shared-vocabulary	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
-traits	single	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
-traits	triple	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
+traits	apoe-00	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype. The ADH1B row cites its alcohol-dependence and oesophageal cancer studies.
+traits	apoe-01	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype. The ADH1B row cites its alcohol-dependence and oesophageal cancer studies.
+traits	apoe-02	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype. The ADH1B row cites its alcohol-dependence and oesophageal cancer studies.
+traits	apoe-10	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype. The ADH1B row cites its alcohol-dependence and oesophageal cancer studies.
+traits	apoe-11	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype. The ADH1B row cites its alcohol-dependence and oesophageal cancer studies.
+traits	apoe-12	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype. The ADH1B row cites its alcohol-dependence and oesophageal cancer studies.
+traits	apoe-20	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype. The ADH1B row cites its alcohol-dependence and oesophageal cancer studies.
+traits	apoe-21	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype. The ADH1B row cites its alcohol-dependence and oesophageal cancer studies.
+traits	apoe-22	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype. The ADH1B row cites its alcohol-dependence and oesophageal cancer studies.
+traits	duplicate	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype. The ADH1B row cites its alcohol-dependence and oesophageal cancer studies.
+traits	empty	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype. The ADH1B row cites its alcohol-dependence and oesophageal cancer studies.
+traits	half	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype. The ADH1B row cites its alcohol-dependence and oesophageal cancer studies.
+traits	missing	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype. The ADH1B row cites its alcohol-dependence and oesophageal cancer studies.
+traits	other	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype. The ADH1B row cites its alcohol-dependence and oesophageal cancer studies.
+traits	phase-empty	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype. The ADH1B row cites its alcohol-dependence and oesophageal cancer studies.
+traits	phase-phased	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype. The ADH1B row cites its alcohol-dependence and oesophageal cancer studies.
+traits	phase-split	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype. The ADH1B row cites its alcohol-dependence and oesophageal cancer studies.
+traits	reference	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype. The ADH1B row cites its alcohol-dependence and oesophageal cancer studies.
+traits	shared-vocabulary	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype. The ADH1B row cites its alcohol-dependence and oesophageal cancer studies.
+traits	single	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype. The ADH1B row cites its alcohol-dependence and oesophageal cancer studies.
+traits	triple	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype. The ADH1B row cites its alcohol-dependence and oesophageal cancer studies.
 report-render	c-nf	c-nf.html	Use the Lp(a) blood-test advice when neither an rs10455872 G copy nor a low KIV-2 count was observed.
 report-render	c-nf	c-nf.txt	Use the Lp(a) blood-test advice when neither an rs10455872 G copy nor a low KIV-2 count was observed.
 report-render	all-nf	all-nf.html	Use the Lp(a) blood-test advice when neither an rs10455872 G copy nor a low KIV-2 count was observed.
