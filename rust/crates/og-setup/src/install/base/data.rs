@@ -1079,9 +1079,9 @@ mod tests {
         let bin = d.join("bin");
         fs::create_dir_all(&bin).unwrap();
         let tabix = bin.join("tabix");
-        fs::write(
+        og_io::write_executable_script(
             &tabix,
-            format!(
+            &format!(
                 r#"#!/bin/bash
 set -u
 printf 'tabix %s\n' "$*" >> "{calls}"
@@ -1115,12 +1115,13 @@ esac
                 calls = d.join("calls").display(),
                 mode = d.join("mode").display(),
             ),
+            0o755,
         )
         .unwrap();
         let engine = d.join("docker");
-        fs::write(
+        og_io::write_executable_script(
             &engine,
-            format!(
+            &format!(
                 r#"#!/bin/bash
 set -eu
 [ "${{1:-}}" = run ] || exit 0
@@ -1162,11 +1163,9 @@ exec "${{args[@]}}"
                 bin = bin.display(),
                 calls = d.join("calls").display(),
             ),
+            0o755,
         )
         .unwrap();
-        for f in [&tabix, &engine] {
-            fs::set_permissions(f, fs::Permissions::from_mode(0o755)).unwrap();
-        }
         engine
     }
 

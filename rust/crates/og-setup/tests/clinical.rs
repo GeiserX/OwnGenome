@@ -704,7 +704,13 @@ fn a_read_only_download_is_installed_and_cleanup_failure_is_reported() {
         // A root-only build directory must not prevent the child from
         // starting under the unprivileged UID used to prove read-only I/O.
         let accessible = d.join("clinical-test");
-        fs::copy(&exe, &accessible).unwrap();
+        let status = Command::new("cp")
+            .arg("--")
+            .arg(&exe)
+            .arg(&accessible)
+            .status()
+            .unwrap();
+        assert!(status.success(), "cp failed: {status}");
         fs::set_permissions(&accessible, fs::Permissions::from_mode(0o755)).unwrap();
         accessible
     } else {
@@ -933,9 +939,7 @@ fn clinical_child(test: &str, fixture: &Path) -> Command {
 fn fixture_tool(fixture: &Path, name: &str, script: &str) {
     let bin = fixture.join("bin");
     fs::create_dir_all(&bin).unwrap();
-    let tool = bin.join(name);
-    fs::write(&tool, script).unwrap();
-    fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+    og_io::write_executable_script(&bin.join(name), script, 0o755).unwrap();
 }
 
 #[test]

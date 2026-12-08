@@ -1,6 +1,5 @@
 use super::*;
 use rustix::process::{Pid, Signal, kill_process};
-use std::os::unix::fs::PermissionsExt;
 use std::process::{Child, ExitStatus};
 use std::time::Duration;
 
@@ -38,15 +37,15 @@ impl Fixture {
         )
         .unwrap();
         let engine = genome.join("fake-docker");
-        fs::write(
+        og_io::write_executable_script(
             &engine,
             "#!/bin/sh\nif [ \"$1\" = image ] && [ \"$2\" = inspect ]; then exit 0; fi\n\
              if [ \"$1\" = ps ]; then exit 0; fi\n\
              [ \"$1\" = run ] || exit 2\nprintf '%s\\n' \"$$\" > \"$OG_ANNOTATION_WRITER\"\n\
              exec sleep 60\n",
+            0o755,
         )
         .unwrap();
-        fs::set_permissions(&engine, fs::Permissions::from_mode(0o755)).unwrap();
         assert!(
             Command::new("cc")
                 .args(["-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", "-o"])

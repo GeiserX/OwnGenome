@@ -185,12 +185,12 @@ fn fake_checkout(name: &str, og_sh_rc: i32) -> (PathBuf, PathBuf) {
     )
     .unwrap();
     let og_sh = r.join("rust/og.sh");
-    write(&og_sh, format!("#!/bin/sh\nexit {og_sh_rc}\n").as_bytes());
-    fs::set_permissions(&og_sh, fs::Permissions::from_mode(0o755)).unwrap();
+    og_io::write_executable_script(&og_sh, &format!("#!/bin/sh\nexit {og_sh_rc}\n"), 0o755)
+        .unwrap();
     let og = d.join("og");
-    write(
+    og_io::write_executable_script(
         &og,
-        br#"#!/bin/bash
+        r#"#!/bin/bash
 printf '%s\n' "$*" >> "$(dirname "$0")/og.calls"
 [ "${1:-} ${2:-}" = "setup genetic-map" ] || exit 9
 shift 2
@@ -199,8 +199,9 @@ while [ $# -gt 0 ]; do case $1 in --zip) zip=$2; shift 2 ;; --out) out=$2; shift
 [ -s "$zip" ] || exit 3
 for c in "$@"; do printf 'map of %s\n' "$c" > "${out}/${c}.map"; done
 "#,
-    );
-    fs::set_permissions(&og, fs::Permissions::from_mode(0o755)).unwrap();
+        0o755,
+    )
+    .unwrap();
     (r, d)
 }
 
@@ -534,9 +535,9 @@ fn fine_panel_retry_clears_stale_staged_tbi() {
     fs::create_dir_all(&bin).unwrap();
     fs::create_dir_all(&panel).unwrap();
     let bcftools = bin.join("bcftools");
-    write(
+    og_io::write_executable_script(
         &bcftools,
-        br#"#!/bin/bash
+        r#"#!/bin/bash
 set -euo pipefail
 sub=${1:-}
 shift || true
@@ -581,8 +582,9 @@ case "$sub" in
     ;;
 esac
 "#,
-    );
-    fs::set_permissions(&bcftools, fs::Permissions::from_mode(0o755)).unwrap();
+        0o755,
+    )
+    .unwrap();
 
     let in_bcf = d.join("chr22.bcf");
     let keep = d.join("keep.txt");
@@ -773,9 +775,9 @@ fn archaic_sites_index_recovers_truncated_tbi_and_publishes_atomically() {
     fs::create_dir_all(&bin).unwrap();
     let fail_flag = d.join("fail-index");
     let fake_bcftools = bin.join("bcftools");
-    write(
+    og_io::write_executable_script(
         &fake_bcftools,
-        format!(
+        &format!(
             r#"#!/bin/bash
 set -euo pipefail
 [ "${{1:-}}" = "index" ] || exit 9
@@ -801,15 +803,15 @@ fi
 printf 'VALID_TBI' > "$dest"
 "#,
             fail_flag = s(&fail_flag),
-        )
-        .as_bytes(),
-    );
-    fs::set_permissions(&fake_bcftools, fs::Permissions::from_mode(0o755)).unwrap();
+        ),
+        0o755,
+    )
+    .unwrap();
 
     let engine = d.join("docker");
-    write(
+    og_io::write_executable_script(
         &engine,
-        format!(
+        &format!(
             r#"#!/bin/bash
 set -euo pipefail
 printf '%s\n' "$*" >> "{calls}"
@@ -854,10 +856,10 @@ exit 0
             calls = s(&d.join("docker.calls")),
             bin = s(&bin),
             g = s(&g),
-        )
-        .as_bytes(),
-    );
-    fs::set_permissions(&engine, fs::Permissions::from_mode(0o755)).unwrap();
+        ),
+        0o755,
+    )
+    .unwrap();
 
     let make_run = || {
         let mut vars = BTreeMap::new();
@@ -986,9 +988,9 @@ fn consumer_and_ancient_og_calls_preserve_container_caps() {
 
     let engine = d.join("docker");
     let calls_file = d.join("docker.calls");
-    write(
+    og_io::write_executable_script(
         &engine,
-        format!(
+        &format!(
             r#"#!/bin/bash
 set -euo pipefail
 printf '%s\n' "$*" >> "{calls}"
@@ -1000,10 +1002,10 @@ esac
 exit 0
 "#,
             calls = s(&calls_file),
-        )
-        .as_bytes(),
-    );
-    fs::set_permissions(&engine, fs::Permissions::from_mode(0o755)).unwrap();
+        ),
+        0o755,
+    )
+    .unwrap();
 
     // 1. consumer-sites must invoke docker with --cpus 4 --memory 4g and /pgp-bin/og consumer build-sites.
     let mut vars = BTreeMap::new();

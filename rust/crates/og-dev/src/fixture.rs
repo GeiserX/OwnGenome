@@ -878,14 +878,18 @@ mod tests {
 
     #[test]
     fn downloader_preflights_destinations_and_cleans_handled_failures() {
-        use std::os::unix::fs::{PermissionsExt, symlink};
+        use std::os::unix::fs::symlink;
         use std::process::Command;
         let d = std::env::temp_dir().join(format!("og-download-safety-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(d.join("bin")).unwrap();
         let stub = d.join("bin/curl");
-        fs::write(&stub, "#!/bin/sh\nprintf called >> \"$CALLED\"\nwhile [ \"$1\" != -o ]; do shift; done\nprintf partial > \"$2\"\nexit 22\n").unwrap();
-        fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+        og_io::write_executable_script(
+            &stub,
+            "#!/bin/sh\nprintf called >> \"$CALLED\"\nwhile [ \"$1\" != -o ]; do shift; done\nprintf partial > \"$2\"\nexit 22\n",
+            0o755,
+        )
+        .unwrap();
         let script =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/smoke/vntyper_testdata.sh");
         for fault in [
@@ -908,14 +912,28 @@ mod tests {
                 }
             }
             if fault == "crc" {
-                fs::write(&stub, "#!/bin/sh\nprintf called >> \"$CALLED\"\nwhile [ \"$1\" != -o ]; do shift; done\ndd if=/dev/zero of=\"$2\" bs=3376349 count=1 2>/dev/null\n").unwrap();
+                og_io::write_executable_script(
+                    &stub,
+                    "#!/bin/sh\nprintf called >> \"$CALLED\"\nwhile [ \"$1\" != -o ]; do shift; done\ndd if=/dev/zero of=\"$2\" bs=3376349 count=1 2>/dev/null\n",
+                    0o755,
+                )
+                .unwrap();
             } else if fault == "sha" {
                 // Supply an inflater with correct size but the wrong SHA.
-                fs::write(d.join("bin/gzip"), "#!/bin/sh\nprintf wrong-sha\n").unwrap();
-                fs::set_permissions(d.join("bin/gzip"), fs::Permissions::from_mode(0o755)).unwrap();
+                og_io::write_executable_script(
+                    &d.join("bin/gzip"),
+                    "#!/bin/sh\nprintf wrong-sha\n",
+                    0o755,
+                )
+                .unwrap();
             } else if fault == "signal" {
                 fs::remove_file(d.join("bin/gzip")).unwrap();
-                fs::write(&stub, "#!/bin/sh\nkill -TERM \"$PPID\"\nexit 22\n").unwrap();
+                og_io::write_executable_script(
+                    &stub,
+                    "#!/bin/sh\nkill -TERM \"$PPID\"\nexit 22\n",
+                    0o755,
+                )
+                .unwrap();
             }
             let called = d.join("called");
             let _ = fs::remove_file(&called);

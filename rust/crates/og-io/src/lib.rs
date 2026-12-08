@@ -385,6 +385,47 @@ pub fn one_copy(chrom: &[u8], pos: u64) -> bool {
     !par.iter().any(|&(a, b)| (a..=b).contains(&pos))
 }
 
+/// Test helper: writes an executable script via a short-lived `/bin/sh` child
+/// process so the calling process never opens the target inode for writing.
+///
+/// On Linux, if a test thread creates an executable script with
+/// `std::fs::write` while another thread forks, the forked child inherits the
+/// write descriptor until it execs; executing the script in that window fails
+/// with `ETXTBSY` ("Text file busy"). Creating the file in a single-threaded
+/// child process and waiting for it to exit guarantees no live write
+/// descriptor exists before the caller executes the script.
+#[doc(hidden)]
+#[cfg(unix)]
+pub fn write_executable_script(path: &Path, body: &str, mode: u32) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let mut child = std::process::Command::new("/bin/sh")
+        .args([
+            "-eu",
+            "-c",
+            "umask 077 && rm -f -- \"$1\" && cat > \"$1\"",
+            "write-script",
+        ])
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(body.as_bytes())?;
+    }
+    let status = child.wait()?;
+    if !status.success() {
+        return Err(io::Error::other(format!(
+            "write_executable_script({}) exited with {status}",
+            path.display()
+        )));
+    }
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -577,5 +618,38 @@ mod bounded_line_tests {
             );
         }
         assert!(!input.read_line(&mut line).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_executable_script_preserves_bytes_and_mode() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("og-io-script-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let script = dir.join("sub dir").join("run.sh");
+        let body = "#!/bin/sh\nprintf '%s\\n' \"-n\" \"%s\" \"$(dirname \"$0\")\"\n";
+        write_executable_script(&script, body, 0o700).unwrap();
+        assert_eq!(fs::read_to_string(&script).unwrap(), body);
+        assert_eq!(
+            fs::metadata(&script).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        let out = std::process::Command::new(&script).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            format!("-n\n%s\n{}\n", script.parent().unwrap().display())
+        );
+        // Overwriting an existing script replaces its contents and mode.
+        write_executable_script(&script, "#!/bin/sh\necho replaced\n", 0o755).unwrap();
+        assert_eq!(
+            fs::metadata(&script).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+        let out = std::process::Command::new(&script).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, b"replaced\n");
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
