@@ -1,0 +1,1 @@
+- Stop telling readers that a contaminated sample is still theirs: the step 33 page now says that above the FREEMIX warning a heterozygous call can come from the other person's DNA, and that a genotype finding needs confirmation on a fresh, clean sample.

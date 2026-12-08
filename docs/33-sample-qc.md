@@ -10,7 +10,7 @@ Checks two things about a sample before you read any result from it, and estimat
 ## Why
 A swapped sample gives a perfectly normal-looking report about someone else. Step 16 compares the declared sex with the X and Y copy numbers in the BAM index; this step checks again from the reads at known sites, and on a multi-sample run catches a duplicate or a swap between two people of the same sex, which a sex check cannot. Contamination is quieter: a few percent of foreign reads turn real homozygous sites into false heterozygous calls, so PharmCAT, ClinVar and the ROH steps all read a slightly wrong genotype. FREEMIX tells you how much to trust them.
 
-Contamination only warns. A contaminated sample is still your sample; its calls are less reliable, above all the heterozygous ones, and you decide whether to resequence. A sex mismatch stops the step, because the steps that use the declared sex (DeepVariant's chrX and chrY ploidy, ExpansionHunter, Delly) would otherwise run with the wrong value.
+Contamination only warns; the step does not stop. Above the warning level a heterozygous call can come from the other person's DNA. FREEMIX measures how much of the DNA is foreign, not whose sample it is, so a heavy mixture can also be a mix-up of tubes. Before you act on any genotype finding from such a sample (a ClinVar or ACMG hit, a carrier result, a drug-gene diplotype), confirm it on a fresh, clean sample. The genotype sections of the reports do not repeat the warning: it is in the Quality Control card, and the live site lists it as a data-quality finding. A sex mismatch stops the step, because the steps that use the declared sex (DeepVariant's chrX and chrY ploidy, ExpansionHunter, Delly) would otherwise run with the wrong value.
 
 ## Tool
 - **somalier** (Brent Pedersen): `extract` reads the sites, `relate --infer` infers the sex and the relatedness of every pair. It gets the declared sex as a one-line pedigree (`--ped`), so its own table, and MultiQC's somalier section, show the sex you declared beside the one from the reads
@@ -115,7 +115,7 @@ The HTML report (step 24) shows the inferred sex, FREEMIX and any duplicate in i
 | Sex `unknown` | Fewer than 11 chrX sites have a genotype, or allele balance looks like more than one person | Nothing on a targeted or sliced BAM; on a whole genome, look at FREEMIX |
 | FREEMIX below 0.01 | Clean | Nothing |
 | FREEMIX 0.01 to 0.03 | Trace contamination, usual for a library | Nothing |
-| FREEMIX above 0.03 | About that share of the reads are someone else's | Treat heterozygous calls with care; ask the lab whether it can resequence |
+| FREEMIX above 0.03 | About that share of the reads are someone else's; a heterozygous call can come from that DNA | Confirm any genotype finding on a fresh, clean sample before you act on it; ask the lab whether it can resequence |
 | `contamination_confidence uncertain` | FREEMIX rests on fewer than 5,000 markers, or VerifyBamID2 skipped its marker check | Read FREEMIX as a rough estimate. Normal on a targeted or sliced BAM; on a whole genome, check the depth |
 | `same_person_as` set | Two samples of the run share their genome (relatedness 0.9 or more) | A duplicate row, a resequenced sample, an identical twin, or a swap |
 | `possible_same_person_as` set | Step 33 writes this row only when identity is `checked` and a match (relatedness 0.9 or more) was compared on fewer than 1,000 shared sites or an unknown number of sites | Reports show these matches in yellow as `Possible match to ...` |
