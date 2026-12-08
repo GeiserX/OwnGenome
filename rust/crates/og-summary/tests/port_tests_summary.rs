@@ -1179,6 +1179,12 @@ fn repeat_sizing_uses_flanking_spanning_and_in_repeat_evidence() {
     expect(locus("FMR1"), "zone", r#""""#);
     expect(locus("ATXN1"), "zone", r#""""#);
     expect(locus("DMPK"), "zone", r#""35-49""#);
+    // ACMG's 2024 DM1 standard calls 35-49 a variable allele; the label
+    // gives that term beside GeneReviews' premutation (mutable normal).
+    let dmpk = string(locus("DMPK"), "zone_label");
+    assert!(dmpk.starts_with("variable allele (ACMG 2024"), "{dmpk}");
+    assert!(dmpk.contains("premutation"), "{dmpk}");
+    assert!(dmpk.contains("may expand in offspring"), "{dmpk}");
     expect(locus("LOCUS_FL"), "sizing", r#""flanking_only""#);
     expect(locus("LOCUS_SP"), "sizing", r#""sized""#);
     expect(

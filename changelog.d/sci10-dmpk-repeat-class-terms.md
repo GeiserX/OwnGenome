@@ -1,0 +1,1 @@
+- The report's label for a DMPK count of 35 to 49 CTG repeats now gives ACMG's 2024 term, "variable allele", beside GeneReviews' "premutation" (mutable normal); the range and its meaning (no symptoms; may expand in offspring) are unchanged.
