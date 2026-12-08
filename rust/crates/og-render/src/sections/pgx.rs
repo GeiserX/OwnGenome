@@ -268,15 +268,18 @@ pub fn cpic_html(s: &Summary) -> Result<HtmlPart, Malformed> {
     let incomplete = sec
         .get("incomplete")?
         .filter(|v| matches!(v, Value::Int(n) if *n > 0));
+    let parse_failed = sec.get("parse_failed")?.is_some_and(truthy);
+    // Never green: a report that was written is not a finding, and one step
+    // 27 could not parse is not complete.
     let mut body = vec![stat(
         "Status",
-        if sec.state == State::Stale {
-            Inline::Badge("Stale".into(), Colour::Yellow)
-        } else {
-            Inline::Badge("Complete".into(), Colour::Green)
+        match (parse_failed, sec.state == State::Stale) {
+            (true, true) => Inline::Badge("Not parsed (stale)".into(), Colour::Red),
+            (true, false) => Inline::Badge("Not parsed".into(), Colour::Red),
+            (false, true) => Inline::Badge("Stale".into(), Colour::Yellow),
+            (false, false) => Inline::Badge("Complete".into(), Colour::State),
         },
     )];
-    let parse_failed = sec.get("parse_failed")?.is_some_and(truthy);
     if parse_failed {
         body.push(stat(
             "PharmCAT report",
