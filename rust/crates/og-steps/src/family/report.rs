@@ -1043,7 +1043,9 @@ fn markdown(
                      {PARENT_ALT_READS} reads and under {}% of the reads on the new allele in each such \
                      parent and, for a heterozygous call, an allele balance of {} to {} (`de_novo.tsv`). \
                      Most candidates of a genome are genotype errors; a candidate that matters needs \
-                     confirming by another method.",
+                     confirming by another method. `pass` means only that these genotype checks passed: no \
+                     population-frequency, segmental-duplication or low-complexity filter is applied, so a \
+                     common allele or reads mismapped from a paralog can pass.",
                     ch.de_novo.len(),
                     fixed(100.0 * PARENT_ALT_FRACTION, 0),
                     fixed(HET_AB.0, 2),

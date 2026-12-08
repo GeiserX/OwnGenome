@@ -1,0 +1,1 @@
+- `family_report.md` and the multi-sample doc now say that a de novo candidate's `pass` means only that its genotype checks passed: no population-frequency, segmental-duplication or low-complexity filter is applied, so a common allele or reads mismapped from a paralog can pass.

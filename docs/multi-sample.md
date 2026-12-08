@@ -85,7 +85,7 @@ It reads the `family.vcf.gz` and `pedigree.tsv` the earlier run left in `$GENOME
    - in each such parent, fewer than 2 reads and under 5% of the reads on the new allele (the parent's `AD`; a parent with no `AD` is not checked). A parent called homozygous reference with reads on the new allele can be mosaic for it;
    - when the child is heterozygous, 25% to 75% of the child's reads on the new allele.
 
-   Most candidates of a whole genome are genotype errors: confirm one that matters by another method.
+   Most candidates of a whole genome are genotype errors: confirm one that matters by another method. `pass` means only that these genotype checks passed. No population-frequency filter is applied (the joint VCF carries no gnomAD frequency), and segmental duplications and low-complexity regions are not masked, so a common allele with a missed call in a parent, or reads mismapped from a paralog in one member, can pass.
 
    When step 23 (the clinical filter) ran for a child, every pair of its candidate variants the child carries heterozygous in one gene is listed in `compound_het.tsv`. A call with two different ALTs (`1/2`, as GLnexus writes a site with two ALTs) is heterozygous too: each of its ALTs that is a candidate counts on its own. Its two ALTs sit on different copies, so they are a pair in trans even when the parents do not tell which came from whom. The pairs are `in trans` when one came from each parent (both copies of the gene are hit), `in cis` when both came from one parent, `unknown` when the genotypes do not tell.
 
