@@ -78,7 +78,7 @@ The step prints one line with the count of each kind (`Inversion check: ...`). A
 - `results/variants/diploidSV.vcf.gz` — main output (all SV calls), with each inversion junction as one `SVTYPE=INV` record, except a lone junction of 1 Mb or more, which stays its two breakend records (see above); steps 15 and 22 read this file. Step 05 (AnnotSV) reads step 15's duphold-filtered calls (`duphold/<sample>_sv_filtered.vcf.gz`) first, and this file only when those are missing, have no `.tbi` or are older than it
 - `results/variants/diploidSV.raw.vcf.gz` — the same calls as Manta wrote them, where each inversion junction is a pair of breakend (`SVTYPE=BND`) records
 - `results/variants/candidateSV.vcf.gz` — unfiltered candidates
-- `results/variants/candidateSmallIndels.vcf.gz` — small indels
+- `results/variants/candidateSmallIndels.vcf.gz` — unscored, ungenotyped indel candidates (8-49 bp at Manta's default settings), meant as input to a small-variant caller such as Strelka2 (`--indelCandidates`); they are not variant calls, and no step reads them
 
 ## Important Notes
 - Raw Manta output is UNFILTERED — most calls are benign
