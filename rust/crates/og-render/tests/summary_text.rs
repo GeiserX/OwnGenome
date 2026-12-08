@@ -1789,7 +1789,10 @@ fn parascopy_reports_name_the_model_population() {
         );
         has(
             card(html, "SMN1/SMN2 Copy Number (Parascopy)"),
-            &[">Parascopy model<", "AFR (African), from 1000 Genomes samples"],
+            &[
+                ">Parascopy model<",
+                "AFR (African), from 1000 Genomes samples",
+            ],
         );
     });
     // A table from before step 35 named its model: no model line.
