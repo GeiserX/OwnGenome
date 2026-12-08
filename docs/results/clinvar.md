@@ -101,8 +101,10 @@ VEP classifies variant impact as:
 |---|---|---|
 | HIGH | Stop gained, frameshift, splice donor/acceptor | Likely breaks the protein |
 | MODERATE | Missense, in-frame insertion/deletion | Changes the protein, may or may not matter |
-| LOW | Synonymous, splice region | Probably no functional effect |
+| LOW | Synonymous, splice region | Usually no protein change, but see the splice note below |
 | MODIFIER | Intronic, intergenic, UTR | Usually non-functional |
+
+Splice note: VEP rates splice region, donor +5 (`splice_donor_5th_base_variant`), donor region and polypyrimidine tract variants LOW, and a change at the last base of an exon often reads as synonymous. Some of these variants still break splicing and cause disease. LOW is a VEP ranking label, not evidence of no effect. The rare tiers of step 23 take HIGH and MODERATE variants only. A rare LOW splice variant enters step 23 only when ClinVar lists it as pathogenic or likely pathogenic, or through the CADD and SpliceAI tiers, which need the step 30 score files (`setup.sh --annotation-scores`). Without those files, step 23 does not screen these variants. A calibrated splice prediction (SpliceAI) or RNA evidence is what settles them.
 
 **Everyone has ~100-150 HIGH impact variants.** Most are in one copy (heterozygous) of non-essential genes. Don't panic at the number.
 
