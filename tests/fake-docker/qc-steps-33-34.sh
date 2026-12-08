@@ -5,9 +5,10 @@
 #
 # Step 33: a sex somalier infers that differs from the declared one stops the
 # step; SEX_CHECK=warn goes on; a sex somalier cannot tell, or reads as X and Y
-# disagreeing (-2), is not checked; somalier gets the declared sex as a
-# one-line pedigree (--ped), and the pedigree's sex it keeps when chrX cannot
-# tell is not checked either;
+# disagreeing (-2), is not checked; somalier gets a one-line pedigree (--ped,
+# qc/somalier/<sample>.ped) with sex -9, not the declared sex, so its sex
+# column is its own call; a table from an older run whose pedigree sex
+# somalier kept is not checked either;
 # FREEMIX above 0.03 warns and exits 0; "Insufficient Available markers"
 # reruns VerifyBamID2 with --DisableSanityCheck and records it; any other
 # VerifyBamID2 failure, or missing data, stops the step. The markers its

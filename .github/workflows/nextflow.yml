@@ -396,6 +396,17 @@ jobs:
           PRS_LAUNCH_REQUIRE: '1'
         run: bash tests/test_prs_prepare_launch.sh
 
+      # SAMPLE_QC reads each sample's sex from its own SOMALIER_RELATE table
+      # and the pairs from the cohort's: somalier's chrY check in the cohort
+      # depends on the other samples. The Guard unit-test job has no
+      # nextflow and skips it.
+      - name: SAMPLE_QC reads the sample's own sex table and the cohort's pairs
+        if: steps.scope.outputs.run == 'true'
+        timeout-minutes: 10
+        env:
+          SAMPLE_QC_SEX_REQUIRE: '1'
+        run: bash tests/test_sample_qc_own_sex.sh
+
       # gen-containers-config.sh --check (Guard) proves every process in
       # modules/ has a selector; this proves every one of them ran and got
       # the image versions.env gives it.

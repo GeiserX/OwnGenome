@@ -144,6 +144,67 @@ fn x_and_y_disagree() {
 }
 
 #[test]
+fn a_cohort_run_takes_the_sex_from_the_sample_alone() {
+    // A Nextflow run of S with Y-less samples: in the cohort's table
+    // somalier did not check chrY (more than 5 samples, or more than a
+    // tenth of them, need chrY reads), so S, heterozygous on chrX with chrY
+    // reads, is plain female (2) there; alone it is -2. SAMPLE_QC gets S's
+    // own table and the cohort's pairs (tests/test_sample_qc_own_sex.sh
+    // checks that binding): the sex verdict is the one of S run alone, and
+    // the pair with T still shows.
+    let xxy = |sex| Case {
+        sex,
+        x_n: "40",
+        x_het: "20",
+        x_hom_alt: "20",
+        ..MALE
+    };
+    let own = samples(&xxy("-2"));
+    let cohort = format!(
+        "{}{}",
+        samples(&xxy("2")),
+        samples(&xxy("2"))
+            .lines()
+            .nth(1)
+            .unwrap()
+            .replace("S\tS\t", "T\tT\t")
+            + "\n"
+    );
+    let cohort_pairs = format!("{PAIRS}S\tT\t0.99\t0\t300\t12000\n");
+    let keys = ["inferred_sex", "sex_check", "sex_check_reason"];
+    let pick = |t: &HashMap<&'static str, String>| keys.map(|k| t[k].clone());
+    for declared in [Some(Sex::Female), Some(Sex::Male), None] {
+        let d = Dir::new("qc-cohort");
+        let own_path = d.put("S.samples.tsv", own.clone());
+        let own_pairs = d.put("S.pairs.tsv", PAIRS);
+        let cohort_path = d.put("somalier.samples.tsv", cohort.clone());
+        let pairs_path = d.put("somalier.pairs.tsv", cohort_pairs.clone());
+        let run = |samples_tsv: &str, pairs_tsv: &str| -> HashMap<&'static str, String> {
+            let i = Inputs {
+                sample: "S",
+                samples_tsv,
+                pairs_tsv: Some(pairs_tsv),
+                declared,
+                freemix_warn: FREEMIX_WARN,
+                ..Inputs::default()
+            };
+            table(&i).unwrap().into_iter().collect()
+        };
+        let alone = run(&own_path, &own_pairs);
+        let in_cohort = run(&own_path, &pairs_path);
+        assert_eq!(pick(&in_cohort), pick(&alone), "{declared:?}");
+        assert!(
+            in_cohort["sex_check_reason"].contains("chrY has reads"),
+            "{declared:?} {in_cohort:?}"
+        );
+        assert_eq!(in_cohort["same_person_as"], "T (0.99)", "{declared:?}");
+        // The cohort's own sex column would hide the chrY reads.
+        let from_cohort = run(&cohort_path, &pairs_path);
+        assert_ne!(pick(&from_cohort), pick(&alone), "{declared:?}");
+    }
+}
+
+#[test]
 fn the_table_byte_for_byte() {
     let d = Dir::new("qc-table");
     let samples = d.put("s.samples.tsv", samples(&MALE));
