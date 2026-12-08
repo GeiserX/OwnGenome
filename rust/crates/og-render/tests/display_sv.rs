@@ -453,6 +453,26 @@ fn the_rfc1_recessive_line_needs_a_pathogenic_motif() {
     ] {
         let (txt, page) = reports(&recessive_locus("RFC1", motif));
         assert!(txt.contains(want), "{motif}\n{txt}");
+        // Two expanded alleles: the pooled motif count does not show that
+        // both carry the pathogenic motif.
+        if motif.contains("pathogenic_motif") {
+            let pooled = "both alleles are sized in the expanded range, and the motif count \
+                          found the pathogenic motif, but it pools reads from both alleles, so it \
+                          does not show that both copies carry a disease-associated expansion. \
+                          Confirm with an allele-aware clinical test.";
+            let (txt, page) = reports(&recessive_alleles(
+                "RFC1",
+                "31/35",
+                "31-32/34-36",
+                "sized/sized",
+                motif,
+            ));
+            assert!(txt.contains(pooled), "{txt}");
+            assert!(
+                frame(&page, "expansions").contains(e(pooled).as_ref()),
+                "{page}"
+            );
+        }
         assert!(
             frame(&page, "expansions").contains(e(want).as_ref()),
             "{motif}\n{page}"

@@ -47,6 +47,34 @@ fn cstb(filter: &str) -> String {
     )
 }
 
+/// An FXN record with two expanded alleles, eight spanning reads each, and
+/// the intervals `ci` as REPCI.
+fn fxn(ci: &str) -> String {
+    format!(
+        "chr9\t69037286\t.\tA\t<STR80>,<STR90>\t.\tPASS\tREPID=FXN;STR_STATUS=full_mutation,full_mutation;STR_NORMAL_MAX=33;STR_PATHOLOGIC_MIN=56;InheritanceMode=AR\tGT:REPCN:REPCI:SO:ADSP\t1/2:80/90:{ci}:SPANNING/SPANNING:8/8\n"
+    )
+}
+
+/// One REPCI interval for two called alleles says nothing about either
+/// allele: both reports leave the size unresolved and never say both copies
+/// are in the disease range. With one interval per allele they do.
+#[test]
+fn one_interval_for_two_recessive_alleles_supports_neither_in_both_reports() {
+    const BOTH: &str = "Both copies are in the size range that causes Friedreich ataxia";
+    let (txt, page) = reports("fxn-one-ci", &fxn("78-92"));
+    for doc in [&txt, &page] {
+        assert!(!doc.contains(BOTH), "{doc}");
+        assert!(
+            doc.contains("does not resolve a clinical size range"),
+            "{doc}"
+        );
+    }
+    let (txt, page) = reports("fxn-two-ci", &fxn("78-82/88-92"));
+    for doc in [&txt, &page] {
+        assert!(doc.contains(BOTH), "{doc}");
+    }
+}
+
 #[test]
 fn a_filtered_recessive_call_from_the_vcf_reads_unresolved_in_both_reports() {
     let (txt, page) = reports("pass", &cstb("PASS"));

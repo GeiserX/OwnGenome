@@ -66,9 +66,11 @@ fn benign_rfc1(locus: &Value) -> bool {
 }
 
 /// Count independently supported expansion-sized alleles. An estimated lower
-/// bound can support an expansion without determining its exact size.
+/// bound can support an expansion without determining its exact size, but
+/// only from the allele's own complete interval: both bounds, in order,
+/// holding the estimate, as the reports read it.
 fn supported_expansions(locus: &Value) -> usize {
-    let Ok(min) = string(locus, "pathologic_min").parse::<u64>() else {
+    let Ok(min) = string(locus, "pathologic_min").parse::<i64>() else {
         return 0;
     };
     let intervals: Vec<_> = string(locus, "ci").split('/').collect();
@@ -86,12 +88,9 @@ fn supported_expansions(locus: &Value) -> usize {
                 ""
             };
             matches!(sizing, "sized" | "in_repeat")
-                && count.parse::<u64>().is_ok_and(|n| n >= min)
-                && ci
-                    .split('-')
-                    .next()
-                    .and_then(|n| n.parse::<u64>().ok())
-                    .is_some_and(|n| n >= min)
+                && count.parse::<i64>().is_ok_and(|n| {
+                    n >= min && repeats::holding_interval(ci, n).is_some_and(|(lo, _)| lo >= min)
+                })
         })
         .count()
 }
@@ -643,11 +642,16 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             } else {
                 None
             };
+            // The motif count pools reads from both alleles: a pathogenic
+            // motif verdict does not show that both copies carry it.
+            let pooled =
+                recessive && !needs_second && motif_why.is_none() && repeats::motif_pooled(l)?;
             let note = repeats::clinical_text(l)?;
             let act = (clinical == "action"
                 || clinical.is_empty() && note.is_none() && full.is_some())
                 && !needs_second
-                && motif_why.is_none();
+                && motif_why.is_none()
+                && !pooled;
             let next = if act {
                 "See a clinical geneticist."
             } else {
@@ -675,6 +679,13 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                     format!("{name} repeat size without motif evidence"),
                     format!(
                         "{name} has {count} estimated repeats, and Stranger reads it as \"{what}\". The disease association depends on the repeat motif, not its size alone, and {why}, so this does not show a disease-associated allele or carrier status. Confirm it with motif-aware or repeat-primed PCR testing before acting on it."
+                    ),
+                )
+            } else if pooled {
+                (
+                    format!("{name} repeat with pooled motif evidence"),
+                    format!(
+                        "{name} has {count} estimated repeats, and Stranger reads it as \"{what}\". This screen supports two expansion-sized alleles. The motif count found the pathogenic motif, but it pools reads from both alleles, so it does not show that both copies carry a disease-associated expansion. Confirm it with an allele-aware clinical test before acting on it."
                     ),
                 )
             } else if needs_second {
@@ -1384,6 +1395,12 @@ mod tests {
             ("400/400", "400-400", 0),
             ("35/40", "34-36/39-41", 2),
             ("2/40", "2-2/39-41", 1),
+            // A reversed interval, one without an upper bound and one with
+            // a lower bound under the minimum support no allele.
+            ("35/40", "50-20/41", 0),
+            ("35/40", "34-36/41-", 1),
+            ("35/40", "29-36/39-41", 1),
+            ("35/40", "34-36/41-45", 1),
         ] {
             let summary = loci_of(counts, ci);
             let loci = array(summary.section("expansions").data, "loci").unwrap();
@@ -1423,10 +1440,50 @@ mod tests {
                 found[0].text
             );
         }
+        // The motif count pools reads from both alleles: a pathogenic
+        // verdict (4 pathogenic reads beside 3 benign ones reads so too)
+        // does not show that both copies carry the motif, so it stays a
+        // review that names the motif and asks for allele-aware testing.
         let found = findings_of(&rfc1(
             r#", "rfc1_motif": {"verdict": "pathogenic_motif", "note": "Synthetic"}"#,
         ));
-        assert_eq!(found[0].level, Level::Act);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].level, Level::Review);
+        assert_eq!(found[0].title, "RFC1 repeat with pooled motif evidence");
+        assert!(
+            found[0].text.contains("pools reads from both alleles")
+                && found[0].text.contains("two expansion-sized alleles")
+                && found[0].text.contains("allele-aware")
+                && !found[0].text.contains("See a clinical geneticist"),
+            "{}",
+            found[0].text
+        );
+    }
+
+    /// CSTB 35/40 whose intervals are reversed (50-20) and open (41): no
+    /// allele is supported, so the recessive call stays at review.
+    #[test]
+    fn a_malformed_interval_supports_no_recessive_expansion() {
+        let cstb = |ci: &str| {
+            parse(&format!(
+                r#""expansions": {{"state": "ok", "data": {{"records": 1, "stranger": true,
+                    "loci": [{{"locus": "CSTB", "repeat_count": "35/40", "status": "full_mutation",
+                    "normal_max": "3", "pathologic_min": "30", "ci": "{ci}", "inheritance": "AR",
+                    "sizing": "sized", "allele_sizing": "sized/sized", "zone": ""}}],
+                    "unsized": [], "intermediate": []}}}}"#
+            ))
+        };
+        let found = findings_of(&cstb("50-20/41"));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].level, Level::Review);
+        assert!(
+            found[0]
+                .text
+                .contains("cannot establish how many alleles are expanded"),
+            "{}",
+            found[0].text
+        );
+        assert_eq!(findings_of(&cstb("34-36/39-41"))[0].level, Level::Act);
     }
 
     #[test]

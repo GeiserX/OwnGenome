@@ -875,6 +875,15 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         );
         let sources = split_n(field("SO"), n);
         let intervals = split_n(field("REPCI"), n);
+        // ExpansionHunter writes one REPCI interval per allele. One interval
+        // for several alleles (GT 1/2, REPCN 80/90, REPCI 78-92) does not
+        // say which allele it belongs to, so the clinical policy reads each
+        // allele as having no interval.
+        let own_intervals: Vec<String> = if field("REPCI").split('/').count() == n {
+            intervals.clone()
+        } else {
+            vec![String::new(); n]
+        };
         let sized_against = |path_min| {
             sources
                 .iter()
@@ -1085,7 +1094,7 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                 clinical_status = apply_clinical_policy(
                     &rep,
                     &cn_list,
-                    &intervals,
+                    &own_intervals,
                     &clinical_sizing,
                     passed,
                     &mut item,

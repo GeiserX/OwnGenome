@@ -291,6 +291,30 @@ pub fn motif_unresolved(l: &Value) -> Result<Option<&'static str>, Malformed> {
     })
 }
 
+/// Whether a recessive locus's `pathogenic_motif` verdict rests on reads
+/// pooled from both alleles. The motif count never splits reads by allele:
+/// 4 reads of the pathogenic motif beside 3 of a benign one read as
+/// `pathogenic_motif`. It shows that some reads carry the pathogenic motif,
+/// not that both copies do.
+pub fn motif_pooled(l: &Value) -> Result<bool, Malformed> {
+    let Some(m) = at(l, "rfc1_motif")?.or(at(l, "motif")?) else {
+        return Ok(false);
+    };
+    Ok(text_or_empty(m, "verdict")? == "pathogenic_motif")
+}
+
+/// An allele's own interval (`lo-hi`) when both bounds parse, are in order
+/// and hold the estimate `n`; `None` for a missing, open, reversed or
+/// non-holding interval.
+pub fn holding_interval(ci: &str, n: i64) -> Option<(i64, i64)> {
+    let (lo, hi) = ci.split_once('-')?;
+    let (lo, hi) = (
+        lo.trim().parse::<i64>().ok()?,
+        hi.trim().parse::<i64>().ok()?,
+    );
+    (lo <= n && n <= hi).then_some((lo, hi))
+}
+
 pub fn recessive_text(l: &Value) -> Result<Option<String>, Malformed> {
     let raw = text_or_empty(l, "status")?;
     if !clinical_status(l)?.is_empty() || !raw.split(',').any(|s| s == "full_mutation") {
@@ -337,14 +361,8 @@ pub fn recessive_text(l: &Value) -> Result<Option<String>, Malformed> {
             } else {
                 return None;
             };
-            let (lo, hi) = ci.split_once('-')?;
-            let (lo, hi) = (
-                lo.trim().parse::<i64>().ok()?,
-                hi.trim().parse::<i64>().ok()?,
-            );
-            if !(lo <= n && n <= hi) {
-                None
-            } else if path_min.is_some_and(|m| lo >= m) {
+            let (lo, hi) = holding_interval(ci, n)?;
+            if path_min.is_some_and(|m| lo >= m) {
                 Some(true)
             } else if normal_max.is_some_and(|m| hi <= m) {
                 Some(false)
@@ -362,6 +380,10 @@ pub fn recessive_text(l: &Value) -> Result<Option<String>, Malformed> {
     } else if alleles.len() == 2 && expanded == 1 && normal == 1 {
         format!(
             "Autosomal recessive: one supported expanded allele and a second allele of normal size are consistent with carrier status. Short reads cannot rule out another disease-causing change on the second copy. (Stranger grade: {raw})"
+        )
+    } else if alleles.len() == 2 && expanded == 2 && motif_pooled(l)? {
+        format!(
+            "Autosomal recessive: both alleles are sized in the expanded range, and the motif count found the pathogenic motif, but it pools reads from both alleles, so it does not show that both copies carry a disease-associated expansion. Confirm with an allele-aware clinical test. (Stranger grade: {raw})"
         )
     } else if alleles.len() == 2 && expanded == 2 {
         format!(

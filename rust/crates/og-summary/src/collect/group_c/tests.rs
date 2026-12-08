@@ -359,6 +359,16 @@ fn one_fxn_expansion_is_a_carrier_result_and_two_need_confirmation() {
             "uncertain/review",
             "the size of the second allele is not resolved",
         ),
+        // One interval for two called alleles belongs to neither: no
+        // allele is placed in the disease range, so no action.
+        (
+            "PASS",
+            "80/90",
+            "78-92",
+            "uncertain",
+            "uncertain/uncertain",
+            "does not resolve a clinical size range",
+        ),
         // A second allele without an interval is unresolved.
         (
             "PASS",
