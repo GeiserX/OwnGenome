@@ -329,45 +329,59 @@ fn holding_interval(n: i64, ci: &str) -> Option<(i64, i64)> {
 /// Each allele's band in the locus's range, as `og summary collect` writes
 /// `penetrance_band`: `resolved` when its interval holds the estimate and
 /// lies inside the range, `unresolved` when the estimate is in the range
-/// without such an interval or the interval reaches into the range from
-/// outside, `.` otherwise. A summary without `penetrance_band` gets them
-/// worked out from its counts, sizing and intervals.
+/// without such an interval, the interval reaches into the range from
+/// outside, or the estimate is above the range with no usable interval,
+/// `.` otherwise. A summary without `penetrance_band` gets them worked out
+/// from its counts, sizing and intervals. A stored `.` for an estimate
+/// above the range with no usable interval (written before that rule) is
+/// read as `unresolved`.
 fn bands(l: &Value) -> Result<Vec<String>, Malformed> {
     let stored = per_allele(l, "penetrance_band")?;
-    if !stored.is_empty() {
-        return Ok(stored);
-    }
-    let Some(range) = stored_range(l)? else {
-        return Ok(Vec::new());
+    let range = match at(l, "penetrance_unresolved")?.filter(|v| truthy(v)) {
+        Some(u) => Some(py(u)?),
+        None => stored_range(l)?,
     };
-    let Some((min, max)) = range_bounds(&range) else {
-        return Ok(Vec::new());
+    let Some((min, max)) = range.as_deref().and_then(range_bounds) else {
+        return Ok(stored);
     };
     let counts = per_allele(l, "repeat_count")?;
     let sizing = per_allele(l, "allele_sizing")?;
     let cis = per_allele(l, "ci")?;
     let bound = |s: &str| s.trim().parse::<i64>().ok();
+    let band = |i: usize, c: &String| -> &'static str {
+        let sized = matches!(sizing.get(i).map(String::as_str), Some("sized" | "unknown"));
+        let Some(n) = bound(c).filter(|_| sized) else {
+            return ".";
+        };
+        let ci = holding_interval(n, &allele_interval(&cis, counts.len(), i));
+        if min <= n && n <= max {
+            match ci {
+                Some((lo, hi)) if min <= lo && hi <= max => "resolved",
+                _ => "unresolved",
+            }
+        } else if (n > max && ci.is_none()) || ci.is_some_and(|(lo, hi)| lo <= max && min <= hi) {
+            "unresolved"
+        } else {
+            "."
+        }
+    };
+    if !stored.is_empty() {
+        return Ok(stored
+            .into_iter()
+            .enumerate()
+            .map(|(i, b)| match counts.get(i) {
+                Some(c) if b == "." && band(i, c) == "unresolved" => "unresolved".to_owned(),
+                _ => b,
+            })
+            .collect());
+    }
+    if stored_range(l)?.is_none() {
+        return Ok(Vec::new());
+    }
     Ok(counts
         .iter()
         .enumerate()
-        .map(|(i, c)| {
-            let sized = matches!(sizing.get(i).map(String::as_str), Some("sized" | "unknown"));
-            let Some(n) = bound(c).filter(|_| sized) else {
-                return ".".to_owned();
-            };
-            let ci = holding_interval(n, &allele_interval(&cis, counts.len(), i));
-            if min <= n && n <= max {
-                match ci {
-                    Some((lo, hi)) if min <= lo && hi <= max => "resolved",
-                    _ => "unresolved",
-                }
-            } else if ci.is_some_and(|(lo, hi)| lo <= max && min <= hi) {
-                "unresolved"
-            } else {
-                "."
-            }
-            .to_owned()
-        })
+        .map(|(i, c)| band(i, c).to_owned())
         .collect())
 }
 
@@ -457,7 +471,9 @@ fn unresolved_reason(c: &str, ci: &str, range: &str) -> String {
 /// Whether the only abnormal estimates of a locus may lie below its range
 /// of reduced penetrance (HTT 36, interval 34-38): every sized count at or
 /// above the range's start is unresolved, with an interval that reaches
-/// below the start or no usable interval, and no allele went unsized.
+/// below the start or no usable interval, and no allele went unsized. An
+/// estimate above the range with no usable interval may be in either band,
+/// so it is not below-range-only.
 pub fn below_range_only(l: &Value) -> Result<bool, Malformed> {
     Ok(below_range(l)?.is_some())
 }
@@ -470,7 +486,7 @@ pub fn below_range(l: &Value) -> Result<Option<bool>, Malformed> {
     let Some(range) = unresolved_range(l)? else {
         return Ok(None);
     };
-    let Some((min, _)) = range_bounds(&range) else {
+    let Some((min, max)) = range_bounds(&range) else {
         return Ok(None);
     };
     let bands = bands(l)?;
@@ -496,6 +512,11 @@ pub fn below_range(l: &Value) -> Result<Option<bool>, Malformed> {
         let lo = holding_interval(n, &ci).map(|(lo, _)| lo);
         if bands.get(i).map(String::as_str) != Some("unresolved") || lo.is_some_and(|lo| lo >= min)
         {
+            return Ok(None);
+        }
+        // An estimate above the range with no usable interval may be in
+        // either band, not only below it.
+        if n > max && lo.is_none() {
             return Ok(None);
         }
         verified &= lo.is_some();

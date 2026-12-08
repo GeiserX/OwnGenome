@@ -959,6 +959,38 @@ fn a_legacy_htt_row_without_penetrance_keys_is_checked_against_its_interval() {
     assert!(!frame(&page, "expansions").contains("36-39"), "{page}");
 }
 
+/// An estimate above the range with no usable interval (42, REPCI `.`) may
+/// be in either band: nothing bounds it. The reports say the band is not
+/// resolved, for a current summary, for an older one without the
+/// penetrance keys, and for an older one whose stored band of that allele
+/// is `.`. 42 with 41-44 lies wholly above the range: no penetrance line.
+#[test]
+fn an_estimate_above_the_range_without_an_interval_is_not_placed() {
+    let line = "42 repeats, but there is no interval, so the band is not resolved";
+    let current = r#", "penetrance_unresolved": "36-39", "penetrance_interval": "missing",
+        "penetrance_band": "./unresolved",
+        "penetrance_label": "reduced penetrance (may or may not cause Huntington disease; full penetrance from 40)",
+        "penetrance_citation": "GeneReviews: Huntington Disease, https://www.ncbi.nlm.nih.gov/books/NBK1305/""#;
+    for extra in [current, ""] {
+        let (txt, page) = reports(&htt_ci(ABOVE_CROSSING, "17-17/.", extra));
+        assert!(txt.contains(line), "{txt}");
+        assert!(frame(&page, "expansions").contains(line), "{page}");
+    }
+    let (txt, page) = reports(&htt_ci("37/42", "36-38/.", HTT_PENETRANCE_BANDED));
+    assert!(txt.contains("37 repeats in 36-39"), "{txt}");
+    assert!(txt.contains(line), "{txt}");
+    assert!(frame(&page, "expansions").contains(line), "{page}");
+    let (txt, page) = reports(&htt_ci(ABOVE_CROSSING, "17-17/41-44", ""));
+    assert!(!txt.contains("36-39"), "{txt}");
+    assert!(!frame(&page, "expansions").contains("36-39"), "{page}");
+}
+
+/// A saved row whose first allele is in 36-39 and whose second, above the
+/// range, the collector before this check marked `.`.
+const HTT_PENETRANCE_BANDED: &str = r#", "penetrance": "36-39", "penetrance_band": "resolved/.",
+    "penetrance_label": "reduced penetrance (may or may not cause Huntington disease; full penetrance from 40)",
+    "penetrance_citation": "GeneReviews: Huntington Disease, https://www.ncbi.nlm.nih.gov/books/NBK1305/""#;
+
 /// The renderer's copy of HTT's range and label (for summaries written
 /// before the per-allele bands) matches `assets/str_penetrance_ranges.tsv`.
 #[test]

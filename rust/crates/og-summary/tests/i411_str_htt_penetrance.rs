@@ -726,12 +726,14 @@ fn a_broken_table_is_refused_and_a_missing_one_labels_nothing() {
 fn an_interval_reaching_into_the_range_from_outside_names_no_band() {
     // 42 with 37-45 may be 37 to 39, reduced penetrance, or 40 and more:
     // it may be in either band, so it is unresolved, never Stranger's
-    // reading alone. 42 with 40-45 and 42 with no interval carry no
-    // penetrance keys, as before.
+    // reading alone. So is 42 with no interval: nothing bounds the
+    // estimate. 42 with 40-45 or 41-44 lies wholly above the range and
+    // carries no penetrance keys, as before.
     for (cn, ci, unresolved) in [
         ("20/42", "20-20/37-45", true),
         ("20/42", "20-20/40-45", false),
-        ("20/42", "20-20/.", false),
+        ("20/42", "20-20/41-44", false),
+        ("20/42", "20-20/.", true),
     ] {
         let ls = loci(
             &format!("into-{}", ci.replace(['/', '.'], "_")),
@@ -749,7 +751,10 @@ fn an_interval_reaching_into_the_range_from_outside_names_no_band() {
         if unresolved {
             assert_eq!(text(at(htt, &["penetrance_unresolved"])), "36-39", "{ci}");
             assert_eq!(text(at(htt, &["penetrance_band"])), "./unresolved", "{ci}");
-            let allele = ci.split('/').nth(1).unwrap();
+            let allele = match ci.split('/').nth(1).unwrap() {
+                "." => "missing",
+                allele => allele,
+            };
             assert_eq!(text(at(htt, &["penetrance_interval"])), allele, "{ci}");
         } else {
             assert!(get(htt, "penetrance_unresolved").is_none(), "{ci}: {htt:?}");

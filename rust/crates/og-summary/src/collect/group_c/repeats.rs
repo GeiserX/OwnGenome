@@ -907,6 +907,9 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         // reversed, is `unresolved`, and earns no band. An allele above or
         // below the range whose interval reaches into it (HTT 42, interval
         // 37-45, may be 39) is `unresolved` too: it may be in either band.
+        // So is an allele above the range with no usable interval (HTT 42,
+        // interval `.`): nothing bounds its point estimate, so it may be in
+        // either band, and Stranger's flag stays as the other source.
         // `.` is any other allele, or one not sized.
         let band = |p: &Penetrance, c: &str, z: &Sizing, ci: &str| -> &'static str {
             let Some(c) = str_int(c).filter(|_| z.read()) else {
@@ -921,7 +924,9 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                     Some((lo, hi)) if p.min <= lo && hi <= p.max => "resolved",
                     _ => "unresolved",
                 }
-            } else if bounds.is_some_and(|(lo, hi)| lo <= p.max && p.min <= hi) {
+            } else if (c > p.max && bounds.is_none())
+                || bounds.is_some_and(|(lo, hi)| lo <= p.max && p.min <= hi)
+            {
                 "unresolved"
             } else {
                 "."

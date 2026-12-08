@@ -1467,6 +1467,59 @@ mod tests {
         );
     }
 
+    /// HTT 42 with no usable interval (REPCI `.`): nothing bounds the
+    /// estimate, so the finding keeps Stranger's flag at act and claims
+    /// neither band, for a current summary, for an older one without the
+    /// penetrance keys, and for an older one whose stored band of the 42 is
+    /// `.`. 42 with 41-44 lies wholly above the range: the full-mutation
+    /// title stays.
+    #[test]
+    fn an_htt_estimate_above_the_range_without_an_interval_is_not_placed() {
+        let row = |count: &str, ci: &str, extra: &str| {
+            parse(&format!(
+                r#""expansions": {{"state": "ok", "data": {{"records": 1, "stranger": true,
+                    "loci": [{{"locus": "HTT", "repeat_count": "{count}", "status": "normal,full_mutation",
+                    "normal_max": "26", "pathologic_min": "36", "ci": "{ci}",
+                    "sizing": "sized", "allele_sizing": "sized/sized", "zone": ""{extra}}}],
+                    "unsized": [], "intermediate": []}}}}"#
+            ))
+        };
+        let label = r#""penetrance_label": "reduced penetrance (may or may not cause Huntington disease; full penetrance from 40)", "penetrance_citation": "GeneReviews""#;
+        let current = format!(
+            r#", "penetrance_unresolved": "36-39", "penetrance_interval": "missing",
+            "penetrance_band": "./unresolved", {label}"#
+        );
+        let banded =
+            format!(r#", "penetrance": "36-39", "penetrance_band": "resolved/.", {label}"#);
+        for summary in [
+            row("20/42", "20-20/.", &current),
+            row("20/42", "20-20/.", ""),
+            row("37/42", "36-38/.", &banded),
+        ] {
+            let found = findings_of(&summary);
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].level, Level::Act);
+            assert_eq!(
+                found[0].title,
+                "HTT repeat with its penetrance band not resolved"
+            );
+            assert!(
+                found[0]
+                    .text
+                    .contains("42 repeats, but there is no interval, so the band is not resolved")
+                    && found[0].text.contains("is not settled")
+                    && found[0]
+                        .text
+                        .contains("Stranger reads it as \"full-mutation range\""),
+                "{}",
+                found[0].text
+            );
+        }
+        let found = findings_of(&row("20/42", "20-20/41-44", ""));
+        assert_eq!(found[0].level, Level::Act);
+        assert_eq!(found[0].title, "HTT repeat in the full-mutation range");
+    }
+
     /// A summary written before the per-allele bands carries `penetrance`
     /// for an estimate in the range whatever its interval: 39 inside 37-41
     /// must not read as reduced penetrance; 38 inside 38-38 still does.
