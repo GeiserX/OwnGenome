@@ -287,5 +287,8 @@ fn a_partial_roh_file_gives_no_genome_wide_negative() {
         })
         .collect();
     assert_ne!(said, "No run of homozygosity of 5 Mb or more.");
-    assert!(said.contains("does not show sites on all 22 autosomes"), "{said}");
+    assert!(
+        said.contains("does not show sites on all 22 autosomes"),
+        "{said}"
+    );
 }
