@@ -211,6 +211,38 @@ fn a_failed_sample_filter_withholds_the_call() {
 }
 
 #[test]
+fn a_failed_partial_reference_call_is_left_out() {
+    // 0/. is neither all reference nor an alternate. With a failed sample
+    // filter the caller rejected it: PharmCAT must not read the reference
+    // allele from it. With a passing filter it is kept for PharmCAT, which
+    // handles a partly missing genotype itself.
+    for (gt, ft, kept) in [
+        ("0/.", "LowDP", false),
+        ("./0", "LowGQ", false),
+        ("0|.", "LowDP", false),
+        ("0/.", "PASS", true),
+        ("0/.", ".", true),
+    ] {
+        let stream = format!("{RS4244285}\t.\tG\tA\t50\tPASS\t.\tGT:GQ:FT\t{gt}:60:{ft}\n");
+        let r = fill(&stream, &stream, MIN_GQ);
+        assert_eq!(
+            at_rs4244285(&r.out).as_deref(),
+            kept.then_some(stream.trim_end()),
+            "GT {gt} FT {ft}"
+        );
+    }
+    // A failed partial alternate (1/.) still holds the reference calls it
+    // overlaps, as any failed alternate does.
+    let alt = format!("{RS4244285}\t.\tG\tA\t50\tPASS\t.\tGT:GQ:FT\t1/.:60:LowDP\n");
+    let r = fill(&alt, &alt, MIN_GQ);
+    assert_eq!(at_rs4244285(&r.out), None, "failed 1/.: left out");
+    assert_eq!(
+        r.outcome.rejected_alternates, 1,
+        "failed 1/.: a rejected alternate"
+    );
+}
+
+#[test]
 fn a_block_whose_sample_filter_failed_fills_no_indel() {
     // A GQ 60 block over the CYP2C9 deletion whose FT failed: no 0/0 is
     // written for the deletion. The same block with FT PASS fills it.

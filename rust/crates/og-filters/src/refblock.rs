@@ -247,6 +247,12 @@ fn call(c: &[&str], min_gq: i128, from_gvcf: bool) -> Call {
         }
         return Call::Reference;
     }
+    // A partial reference call (`0/.`) whose sample filter failed: the
+    // caller rejected the genotype, so it is left out like a failed `0/0`.
+    // PharmCAT reads a kept `0/.` as one reference allele.
+    if !sample_ok && alleles().any(|a| a == "0") && alleles().all(|a| matches!(a, "0" | ".")) {
+        return Call::FilteredReference;
+    }
     if (!pass || !sample_ok || weak) && alleles().any(|a| a.parse::<u32>().is_ok_and(|n| n > 0)) {
         return Call::FailedAlternate;
     }
