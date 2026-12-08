@@ -1,0 +1,1 @@
+- `og lookup` no longer lets "homozygous reference" read as "nothing of note". A reference genotype now adds a line saying the GRCh38 base is not always the common allele or the one without an effect, so matching it does not rule out a risk or trait allele, and the lookup guide no longer glosses the line as "you match the reference".

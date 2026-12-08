@@ -598,6 +598,13 @@ report-render	a-unreadable	a-unreadable.txt	Show no call for an unresolved repea
 report-render	a-missing	a-missing.html	Show no call for an unresolved repeat genotype in the Stranger status column.
 report-render	a-missing	a-missing.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
 report-render	a-partial	a-partial.html	Show no call for an unresolved repeat genotype in the Stranger status column.
+lookup	site-block-ref	stdout	A reference genotype adds the line that the GRCh38 base is not always the common allele or the one without an effect.
+lookup	site-block-no-ref	stdout	A reference genotype adds the line that the GRCh38 base is not always the common allele or the one without an effect.
+lookup	site-block-start	stdout	A reference genotype adds the line that the GRCh38 base is not always the common allele or the one without an effect.
+lookup	site-hemizygous-block	stdout	A reference genotype adds the line that the GRCh38 base is not always the common allele or the one without an effect.
+lookup	site-csi	stdout	A reference genotype adds the line that the GRCh38 base is not always the common allele or the one without an effect.
+lookup	site-broken-summary	stdout	A reference genotype adds the line that the GRCh38 base is not always the common allele or the one without an effect.
+lookup-query	plain	stdout	A reference genotype adds the line that the GRCh38 base is not always the common allele or the one without an effect.
 report-render	a-partial	a-partial.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
 report-render	a-escape	a-escape.html	Show no call for an unresolved repeat genotype in the Stranger status column.
 report-render	a-escape	a-escape.txt	Show no call for an unresolved repeat genotype in the Stranger status column.

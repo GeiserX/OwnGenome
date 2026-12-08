@@ -115,6 +115,16 @@ fn a_site_reads_the_gvcf_as_the_python_did() {
         ),
         "{out}"
     );
+    // The reference is the GRCh38 base, not a healthy or common allele: the
+    // answer says so, and attaches no ClinVar reading to the reference base.
+    assert!(
+        out.contains(
+            "  reference: the GRCh38 base, which is not always the common allele or the one without an effect; \
+             matching it does not rule out a risk or trait allele here\n"
+        ),
+        "{out}"
+    );
+    assert!(!out.contains("ClinVar:"), "{out}");
     assert!(
         out.contains("lowest depth in the block 31") && out.contains("genotype quality 50"),
         "{out}"

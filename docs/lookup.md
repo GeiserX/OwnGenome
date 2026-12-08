@@ -75,7 +75,7 @@ How to read the genotype line:
 
 | Genotype line | Meaning |
 |---|---|
-| `A/A (homozygous reference, inside the reference block ...)` | you match the reference here; the base is shown when the site table or a pipeline table knows it, else `ref/ref` |
+| `A/A (homozygous reference, inside the reference block ...)` | you carry the GRCh38 reference base here, which is not always the common allele or the one without an effect (the next line says so); the base is shown when the site table or a pipeline table knows it, else `ref/ref` |
 | `C/T (heterozygous ...)`, `T/T (homozygous ...)` | a variant call, the alleles in the order of the gVCF's GT field |
 | `no call (no gVCF record covers this position)` | the file gives no genotype evidence here |
 | `no call (reference block ... has no genotype)` | the block supplies no called allele |
@@ -83,6 +83,7 @@ How to read the genotype line:
 | `A/. (half call ...)` | the file supplies one allele and leaves the other unknown |
 | `this position lies inside the variant called at ...` | the position is part of a longer variant (a deletion) that starts before it |
 | `filter: RefCall` (or another filter) | the caller did not pass the call; read it as uncertain |
+| `reference: the GRCh38 base, ...` | under a reference genotype: GRCh38's base is one reference sequence, not a healthy or most common allele, so matching it does not rule out a risk or trait allele. At rs4988235, for example, the GRCh38 base G is not the European lactase persistence allele. The answer does not name the site's other alleles; dbSNP lists them |
 
 For a gene, `N of M bases have a usable genotype call` counts bases with a complete GT that passes the checks above. Reference blocks use their minimum depth when available. The checks use the quality and depth fields the file supplies. Each base counts once, even where records overlap. A partial alternate call masks an overlapping reference block. A separate variant with a usable genotype still counts those bases if it covers them.
 

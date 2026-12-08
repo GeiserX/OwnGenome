@@ -172,6 +172,13 @@ fn biologically_haploid(chrom: &str, pos: u64, summary: Option<&Summary>) -> boo
     !matches!(summary::inferred_sex(summary), Some("female"))
 }
 
+/// Said under a reference genotype: GRCh38's base at a site is one
+/// assembly's allele, at times the minor or the effect allele (rs4988235's
+/// G is not the European lactase persistence allele), so matching it is not
+/// "no variant of note".
+const REFERENCE_CAVEAT: &str = "reference: the GRCh38 base, which is not always the common allele or the one \
+                                without an effect; matching it does not rule out a risk or trait allele here";
+
 /// The genotype lines of one position of the gVCF.
 fn site_genotype(
     gvcf: &Region,
@@ -252,6 +259,9 @@ fn site_genotype(
             lines.push(format!(
                 "genotype: {gt} ({what}, inside the reference block {at})"
             ));
+            if what.ends_with("reference") {
+                lines.push(REFERENCE_CAVEAT.into());
+            }
         }
     } else if r.pos != pos {
         lines.push(format!(
