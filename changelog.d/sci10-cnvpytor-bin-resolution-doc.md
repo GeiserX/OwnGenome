@@ -1,0 +1,1 @@
+- The CNVpytor docs no longer say it finds CNVs over 1 kb well. The pipeline reads depth in 1,000 bp bins and CNVpytor calls at least two adjacent bins, so a CNV of a few kb is found weakly, if at all, and smaller ones rest on Manta and Delly; no CNVpytor call does not rule out a CNV of a few kb.

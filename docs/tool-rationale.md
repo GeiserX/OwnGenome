@@ -148,7 +148,7 @@ Manta is the primary SV caller because:
 
 ### CNVpytor: strengths and role
 
-- **Large CNV specialist.** CNVpytor is the maintained Python successor to CNVnator, using the same read-depth signal approach and making it the best tool for large copy number variants (>1 kb) including deletions, duplications, and aneuploidies.
+- **Large CNV specialist.** CNVpytor is the maintained Python successor to CNVnator, using the same read-depth signal approach and making it the best tool for large copy number variants (spanning many of its 1,000 bp bins, so tens of kb and more; a CNV of a few kb is found weakly) including deletions, duplications, and aneuploidies.
 - **Complementary signal.** Because it uses a completely different detection method (depth binning) than Manta or Delly (paired-end and split-read), CNVpytor's calls provide independent confirmation.
 - **Limited SV types.** Only detects deletions and duplications. Does not call inversions, translocations, or insertions.
 
