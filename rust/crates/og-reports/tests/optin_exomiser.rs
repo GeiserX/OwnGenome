@@ -622,7 +622,7 @@ fn the_report_keeps_the_top_ranks_and_their_contributing_variants() {
             top[1]["max_frequency"].as_str(),
             a["max_frequency"].as_str()
         ),
-        ("GNOMAD_E_SAS 0.0032%", "not seen")
+        ("GNOMAD_E_SAS 0.0032%", "none in the sources searched")
     );
     let words = fs::read_to_string(d.p("words.txt")).unwrap();
     for want in [

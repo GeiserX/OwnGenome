@@ -14,7 +14,7 @@ The other steps report what is known to be pathogenic (ClinVar, CPSR) or what lo
 
 ## Tool
 
-- Exomiser 15.1.0 (AGPL-3.0), command `exomiser analyse`, with Exomiser's exome preset: PASS calls only; variants in UTRs, introns and between genes removed; a 2% ceiling on the highest population frequency (UK10K and gnomAD exomes and genomes); REVEL, MVP, AlphaMissense and SpliceAI for pathogenicity; the inheritance filter; then the OMIM and hiPHIVE prioritisers.
+- Exomiser 15.1.0 (AGPL-3.0), command `exomiser analyse`, with Exomiser's exome preset: PASS calls only; variants in UTRs, introns and between genes removed; a 2% ceiling on the highest frequency in the populations searched (UK10K, and the AFR, AMR, EAS, NFE and SAS populations of gnomAD exomes and genomes; as in the preset, gnomAD's ASJ, FIN, AMI, MID and remaining groups are not searched, so a variant common only in one of them can pass as rare); REVEL, MVP, AlphaMissense and SpliceAI for pathogenicity; the inheritance filter; then the OMIM and hiPHIVE prioritisers.
 - `og exomiser prepare` and `og exomiser report` (OwnGenome's Rust binary, [og](rust.md)): check the terms against the HPO release inside Exomiser's data, write the analysis file, and read Exomiser's variants table into the report.
 
 The genome preset of Exomiser also scores non-coding variants, but it needs the separate REMM data and its regulatory features; this step does not install them.
@@ -78,7 +78,7 @@ HPO=HP:0001156,HP:0001363 EXOMISER_FAMILY=my_family EXOMISER_UNAFFECTED=mother,f
 
 | File | Contents |
 |---|---|
-| `exomiser/${SAMPLE}_exomiser_top.tsv` | the top 10 ranks, one row per contributing variant: `rank`, `gene`, `moi` (AD, AR, XD, XR, MT), `exomiser_score`, `phenotype_score`, `variant_score`, `p_value`, `variant` (contig:position REF>ALT), `genotype`, `consequence`, `hgvs`, `acmg`, `acmg_evidence`, `disease`, `clinvar`, `max_frequency` |
+| `exomiser/${SAMPLE}_exomiser_top.tsv` | the top 10 ranks, one row per contributing variant: `rank`, `gene`, `moi` (AD, AR, XD, XR, MT), `exomiser_score`, `phenotype_score`, `variant_score`, `p_value`, `variant` (contig:position REF>ALT), `genotype`, `consequence`, `hgvs`, `acmg`, `acmg_evidence`, `disease`, `clinvar`, `max_frequency` (the highest frequency in the populations searched, with its source, or `none in the sources searched`) |
 | `exomiser/${SAMPLE}_exomiser.txt` | the same in words, with the terms searched and the note on what the ranking is; in the family mode each variant's genotype is given per member, by name (the `genotype` column of the table keeps Exomiser's value, one genotype per member joined by `:` in the order of `family.vcf.gz`) |
 | `exomiser/${SAMPLE}_exomiser_terms.tsv` | the terms searched: `hpo_id`, `label`, `given_as` |
 | `exomiser/${SAMPLE}_exomiser.variants.tsv`, `.genes.tsv`, `.html` | Exomiser's own files, for the top 50 genes |
