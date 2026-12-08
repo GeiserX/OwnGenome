@@ -274,6 +274,28 @@ pub fn combined_cell(h: &D<'_>) -> Result<String, Malformed> {
     }
 }
 
+/// A hit's ClinVar classification in words: the readable label when the
+/// collector qualified it (low penetrance, a risk-allele or non-disease
+/// term), else the significance as written.
+pub fn significance_text(h: &D<'_>) -> Result<String, Malformed> {
+    match h.get("significance_label")? {
+        Some(l) if !l.is_none() => l.text(),
+        _ => h.s("significance"),
+    }
+}
+
+/// What low penetrance means, for a hit ClinVar lists as low penetrance.
+pub const LOW_PENETRANCE_NOTE: &str =
+    "ClinVar lists this allele as low penetrance: many carriers never develop the condition";
+
+/// Whether the collector found ClinVar's low-penetrance term on a hit.
+pub fn low_penetrance(h: &D<'_>) -> Result<bool, Malformed> {
+    let Some(q) = h.get("qualifiers")? else {
+        return Ok(false);
+    };
+    Ok(q.items()?.iter().any(|x| x.is("low penetrance")))
+}
+
 /// A hit's gnomAD allele frequency, `""` for a summary written before the
 /// field.
 pub fn af_text(h: &D<'_>) -> Result<String, Malformed> {
@@ -600,7 +622,7 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
                 h.s("ref")?,
                 h.s("alt")?,
                 h.s("genotype")?,
-                h.s("significance")?,
+                significance_text(h)?,
                 h.s("review_status")?,
                 h.s("stars")?
             );
@@ -608,6 +630,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
                 line += &format!("  ({note})");
             }
             w.push(line);
+            if low_penetrance(h)? {
+                w.push(format!("               note: {LOW_PENETRANCE_NOTE}"));
+            }
             let af = af_text(h)?;
             if !af.is_empty() {
                 w.push(format!("               frequency: {af}"));
@@ -793,7 +818,7 @@ fn hits_card(d: &D<'_>) -> Result<Card, Malformed> {
             st("alt")?,
             st("genotype")?,
             st("gene")?,
-            st("significance")?,
+            Cell::Text(significance_text(h)?),
             st("review_status")?,
             Cell::Text(h.s("stars")?),
             Cell::Text(combined_cell(h)?),
@@ -819,6 +844,18 @@ fn hits_card(d: &D<'_>) -> Result<Card, Malformed> {
             layout: Layout::Indented,
         }),
     ];
+    let mut low = Vec::new();
+    for h in hits.iter().take(HITS_SHOWN) {
+        if low_penetrance(h)? {
+            low.push(h.s("gene")?);
+        }
+    }
+    if !low.is_empty() {
+        body.push(Line::Note(format!(
+            "Low penetrance ({}): {LOW_PENETRANCE_NOTE}.",
+            low.join(", ")
+        )));
+    }
     for h in cdna::construct_past_cap(&hits, HITS_SHOWN)? {
         body.push(Line::Note(format!(
             "Hit at a known lab-construct site past the first 50: {}",

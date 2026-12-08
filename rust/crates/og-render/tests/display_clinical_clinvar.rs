@@ -325,3 +325,63 @@ fn saved_callability_cutoff_accepts_supported_precision_and_rejects_extra_digits
         );
     }
 }
+
+/// A hit whose ClinVar classification mixes P/LP with low penetrance or a
+/// non-disease term shows its class in words in both reports, never the raw
+/// `|` or `_` label, and a low-penetrance one says what that means. The
+/// count stays as the collector gave it.
+#[test]
+fn a_qualified_classification_reads_in_words() {
+    let section = r#""clinvar": {"title": "ClinVar screen", "state": "ok", "data": {
+        "count": 3, "by_stars": {"4": 0, "3": 0, "2": 3, "1": 0, "0": 0},
+        "hits": [
+          {"chrom": "chr2", "pos": 100, "ref": "C", "alt": "T", "genotype": "het",
+           "gene": "DEMOA", "significance": "Pathogenic, low penetrance",
+           "significance_label": "Pathogenic (low penetrance)",
+           "significance_class": "Pathogenic (low penetrance)", "qualifiers": ["low penetrance"],
+           "review_status": "criteria provided, multiple submitters, no conflicts", "stars": 2},
+          {"chrom": "chr2", "pos": 200, "ref": "G", "alt": "A", "genotype": "het",
+           "gene": "DEMOB", "significance": "Pathogenic|risk factor",
+           "significance_label": "Pathogenic; also listed as: risk factor",
+           "significance_class": "Pathogenic", "qualifiers": ["risk factor"],
+           "review_status": "criteria provided, multiple submitters, no conflicts", "stars": 2},
+          {"chrom": "chr2", "pos": 300, "ref": "A", "alt": "G", "genotype": "het",
+           "gene": "DEMOC", "significance": "Pathogenic",
+           "review_status": "criteria provided, multiple submitters, no conflicts", "stars": 2}]}}"#;
+    let [text, html] = reports(section);
+    assert!(
+        text.contains("  Pathogenic/Likely Pathogenic hits: 3"),
+        "{text}"
+    );
+    assert!(
+        text.contains("het  Pathogenic (low penetrance) [criteria provided"),
+        "{text}"
+    );
+    assert!(
+        text.contains("het  Pathogenic; also listed as: risk factor [criteria provided"),
+        "{text}"
+    );
+    assert!(
+        text.contains("het  Pathogenic [criteria provided"),
+        "{text}"
+    );
+    let note =
+        "ClinVar lists this allele as low penetrance: many carriers never develop the condition";
+    assert_eq!(text.matches(note).count(), 1, "{text}");
+    assert!(
+        html.contains("<td>Pathogenic (low penetrance)</td>"),
+        "{html}"
+    );
+    assert!(
+        html.contains("<td>Pathogenic; also listed as: risk factor</td>"),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!("Low penetrance (DEMOA): {note}.")),
+        "{html}"
+    );
+    for report in [&text, &html] {
+        assert!(!report.contains("Pathogenic, low penetrance"), "{report}");
+        assert!(!report.contains("Pathogenic|risk"), "{report}");
+    }
+}

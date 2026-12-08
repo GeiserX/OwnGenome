@@ -409,6 +409,18 @@
              "significance": {
               "type": "string"
              },
+             "significance_label": {
+              "type": "string"
+             },
+             "significance_class": {
+              "type": "string"
+             },
+             "qualifiers": {
+              "type": "array",
+              "items": {
+               "type": "string"
+              }
+             },
              "review_status": {
               "type": "string"
              },

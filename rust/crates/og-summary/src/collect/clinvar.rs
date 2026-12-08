@@ -170,6 +170,91 @@ pub struct Hit {
     /// carries neither `CLNDN` nor `CLNDISDB` (a hits VCF written before
     /// step 06 kept them, or a hand-built ClinVar file without them).
     pub conditions: Option<Vec<Condition>>,
+    /// The CLNSIG read as a class with its qualifiers; `None` for a plain
+    /// P/LP classification.
+    pub qualified: Option<Qualified>,
+}
+
+/// A ClinVar classification that is not plain P/LP: the pathogenic class
+/// plus the terms ClinVar adds to it. Setup keeps every record whose CLNSIG
+/// names Pathogenic or Likely_pathogenic, so a hit can also be
+/// `Pathogenic,_low_penetrance`, `Likely_pathogenic/Likely_risk_allele` or
+/// `Pathogenic|risk_factor`. ClinVar keeps low penetrance and the risk
+/// allele terms apart from plain P/LP, and the terms after `|` (risk
+/// factor, association, protective, drug response, Affects, other) outside
+/// the pathogenicity scale. The hit still counts as a P/LP match.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Qualified {
+    /// The pathogenic class in words, with "(low penetrance)" when ClinVar
+    /// lists the allele as low penetrance: `Pathogenic (low penetrance)`.
+    pub class: String,
+    /// The class and every other term in words:
+    /// `Likely pathogenic; also listed as: likely risk allele`.
+    pub label: String,
+    /// `low penetrance` and the other terms, in words.
+    pub qualifiers: Vec<String>,
+}
+
+impl Qualified {
+    pub const LOW_PENETRANCE: &'static str = "low penetrance";
+
+    /// Read a raw CLNSIG; `None` when it holds only Pathogenic and
+    /// Likely_pathogenic, the plain classification.
+    pub fn of(clnsig: &str) -> Option<Qualified> {
+        let words = |t: &str| t.replace('_', " ").trim().to_owned();
+        let mut terms = clnsig.split('|');
+        let germline = terms.next().unwrap_or("");
+        let mut classes: Vec<String> = Vec::new();
+        let mut also: Vec<String> = Vec::new();
+        let mut low = false;
+        for t in germline.split('/').filter(|t| !t.is_empty()) {
+            let (t, lp) = match t.strip_suffix(",_low_penetrance") {
+                Some(t) => (t, true),
+                None => (t, false),
+            };
+            low |= lp;
+            if t == "Pathogenic" || t == "Likely_pathogenic" {
+                let c = words(t);
+                if !classes.contains(&c) {
+                    classes.push(c);
+                }
+            } else {
+                also.push(words(t).to_lowercase());
+            }
+        }
+        for t in terms.filter(|t| !t.is_empty()) {
+            let t = words(t).to_lowercase();
+            if !also.contains(&t) {
+                also.push(t);
+            }
+        }
+        if !low && also.is_empty() {
+            return None;
+        }
+        let mut class = if classes.is_empty() {
+            words(germline)
+        } else {
+            classes.join("/")
+        };
+        if low {
+            class.push_str(" (low penetrance)");
+        }
+        let label = if also.is_empty() {
+            class.clone()
+        } else {
+            format!("{class}; also listed as: {}", also.join(", "))
+        };
+        let qualifiers = low
+            .then(|| Self::LOW_PENETRANCE.to_owned())
+            .into_iter()
+            .chain(also)
+            .collect();
+        Some(Qualified {
+            class,
+            label,
+            qualifiers,
+        })
+    }
 }
 
 /// Whether the condition labels ClinVar gives for an allele explicitly name
@@ -336,6 +421,7 @@ impl Hit {
             frequency: None,
             cdna: None,
             conditions: conditions(&info),
+            qualified: Qualified::of(get("CLNSIG")),
         })
     }
 
@@ -373,6 +459,15 @@ impl Hit {
             "significance",
             Value::Str(self.significance.clone()),
         );
+        if let Some(q) = &self.qualified {
+            put(&mut m, "significance_label", Value::Str(q.label.clone()));
+            put(&mut m, "significance_class", Value::Str(q.class.clone()));
+            put(
+                &mut m,
+                "qualifiers",
+                Value::Array(q.qualifiers.iter().cloned().map(Value::Str).collect()),
+            );
+        }
         put(
             &mut m,
             "review_status",

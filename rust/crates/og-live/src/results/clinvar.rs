@@ -58,6 +58,15 @@ fn call(h: &D<'_>) -> Read<String> {
     })
 }
 
+/// The hit's `key` field when the collector qualified the classification
+/// (`significance_label` or `significance_class`), else its significance.
+fn qualified<'a>(h: &'a Value, key: &str) -> &'a Value {
+    match val(h, key) {
+        Value::Null => val(h, "significance"),
+        v => v,
+    }
+}
+
 fn frequency(h: &D<'_>) -> Read<String> {
     let frequency = clinvar::af_text(h)?;
     Ok(if frequency.is_empty() {
@@ -109,7 +118,7 @@ pub(super) fn card(summary: &Summary) -> Read<Adapter> {
             cell(val(h, "gene")),
             variant(h),
             cell(val(h, "genotype")),
-            cell(val(h, "significance")),
+            cell(qualified(h, "significance_label")),
             stars(h, "0")?,
             frequency(&hit)?,
             call(&hit)?,
@@ -156,7 +165,13 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             object_row(h)?;
             let gene = val(h, "gene");
             let d = D::new(h, "ClinVar hit");
-            let significance = val(h, "significance");
+            let significance = qualified(h, "significance_label");
+            let class = qualified(h, "significance_class");
+            let low = if clinvar::low_penetrance(&d)? {
+                format!(" {}.", clinvar::LOW_PENETRANCE_NOTE)
+            } else {
+                String::new()
+            };
             let genotype = val(h, "genotype");
             let copies = match str_val(genotype) {
                 "hom" => "two copies".into(),
@@ -168,20 +183,16 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 (
                     format!("Unconfirmed ClinVar match in {}", text(gene)),
                     format!(
-                        "ClinVar classifies this variant as {}. {}.",
+                        "ClinVar classifies this variant as {}. {}.{low}",
                         text_or(significance, "").to_lowercase(),
                         reason.text()?
                     ),
                 )
             } else {
                 (
+                    format!("{} change in {}", text_or(class, "Pathogenic"), text(gene)),
                     format!(
-                        "{} change in {}",
-                        text_or(significance, "Pathogenic"),
-                        text(gene)
-                    ),
-                    format!(
-                        "ClinVar lists this change in {} as {}; this genome has {copies}. Whether it matters depends on how the gene is inherited: a genetic counsellor reads it with the rest of this report.",
+                        "ClinVar lists this change in {} as {}; this genome has {copies}.{low} Whether it matters depends on how the gene is inherited: a genetic counsellor reads it with the rest of this report.",
                         text(gene),
                         text_or(significance, "").to_lowercase()
                     ),
@@ -311,6 +322,70 @@ mod tests {
         assert!(!facts.contains(&strings([held, "2"])), "{facts:?}");
         assert!(facts.contains(&strings([held, "1"])), "{facts:?}");
         assert!(facts.contains(&strings([numeric, "1"])), "{facts:?}");
+    }
+
+    /// A hit whose CLNSIG mixes P/LP with low penetrance or a non-disease
+    /// term is headed by its class in words, never by the raw label with
+    /// its `|` or `_`, and a low-penetrance one says what that means.
+    #[test]
+    fn a_qualified_classification_reads_in_words() {
+        let summary = Summary::parse(
+            r#"{"sections":{"clinvar":{"state":"ok","data":{
+              "count":3, "by_stars":{"4":0,"3":0,"2":0,"1":3,"0":0},
+              "hits":[
+                {"chrom":"chr1","pos":100,"ref":"C","alt":"T","genotype":"het","gene":"GENEA",
+                 "significance":"Pathogenic, low penetrance","stars":1,
+                 "significance_label":"Pathogenic (low penetrance)",
+                 "significance_class":"Pathogenic (low penetrance)","qualifiers":["low penetrance"]},
+                {"chrom":"chr2","pos":200,"ref":"G","alt":"A","genotype":"het","gene":"GENEB",
+                 "significance":"Pathogenic|protective","stars":1,
+                 "significance_label":"Pathogenic; also listed as: protective",
+                 "significance_class":"Pathogenic","qualifiers":["protective"]},
+                {"chrom":"chr3","pos":300,"ref":"A","alt":"G","genotype":"het","gene":"GENEC",
+                 "significance":"Pathogenic","stars":1}
+              ]}}}}"#,
+        )
+        .unwrap();
+        let mut found = Vec::new();
+        findings(&summary, true, &mut found);
+        let titles: Vec<&str> = found.iter().map(|f| f.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            [
+                "Pathogenic (low penetrance) change in GENEA",
+                "Pathogenic change in GENEB",
+                "Pathogenic change in GENEC"
+            ]
+        );
+        assert!(
+            found[0].text.contains(clinvar::LOW_PENETRANCE_NOTE),
+            "{}",
+            found[0].text
+        );
+        assert!(
+            found[1]
+                .text
+                .contains("as pathogenic; also listed as: protective;"),
+            "{}",
+            found[1].text
+        );
+        for f in &found {
+            assert!(
+                !f.title.contains('|') && !f.text.contains('|'),
+                "{}",
+                f.text
+            );
+        }
+        assert!(!found[1].text.contains(clinvar::LOW_PENETRANCE_NOTE));
+        assert!(!found[2].text.contains(clinvar::LOW_PENETRANCE_NOTE));
+        let table = format!("{:?}", card(&summary).unwrap().table);
+        assert!(table.contains("Pathogenic (low penetrance)"), "{table}");
+        assert!(
+            table.contains("Pathogenic; also listed as: protective"),
+            "{table}"
+        );
+        assert!(!table.contains("Pathogenic, low penetrance"), "{table}");
+        assert!(!table.contains('|'), "{table}");
     }
 
     #[test]
