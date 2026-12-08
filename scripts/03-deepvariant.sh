@@ -82,6 +82,12 @@ if [ "$MODEL_TYPE" = WES ] && [ -n "$CAPTURE_BED" ]; then
     echo "ERROR: CAPTURE_BED not found: ${CAPTURE_BED}" >&2
     exit 1
   fi
+  # docker run -v takes a source without a slash as a named volume, so a
+  # relative path (targets.bed) is made absolute first.
+  case "$CAPTURE_BED" in
+    /*) ;;
+    *) CAPTURE_BED="${PWD}/${CAPTURE_BED}" ;;
+  esac
   case "$CAPTURE_BED" in
     *.bed.gz) CAPTURE_C=/pgp/capture.bed.gz ;;
     *) CAPTURE_C=/pgp/capture.bed ;;
@@ -97,7 +103,9 @@ echo "Threads: ${THREADS}, memory: ${DV_MEM}"
 if [ -n "$INTERVALS" ]; then
   echo "Regions: ${INTERVALS}"
 fi
-if [ -n "$CAPTURE_C" ]; then
+if [ -n "$INTERVALS" ] && [ "$MODEL_TYPE" = WES ]; then
+  echo "WARNING: MODEL_TYPE=WES with INTERVALS: DeepVariant calls those intervals, not restricted to a capture kit's target regions. Give the capture regions cut to the regions you want as CAPTURE_BED instead (docs/wes-guide.md)." >&2
+elif [ -n "$CAPTURE_C" ]; then
   echo "Regions: the capture BED ${CAPTURE_BED}"
 elif [ "$MODEL_TYPE" = WES ]; then
   echo "WARNING: MODEL_TYPE=WES without CAPTURE_BED: DeepVariant calls the whole BAM, and the off-target calls are weak. Set CAPTURE_BED to the capture kit's BED to call only its target regions (docs/wes-guide.md)." >&2
