@@ -1,1 +1,1 @@
-- BASECALL_MODEL can no longer overrule the basecaller model an ONT BAM's read groups name, or stand for several: steps 02b and 03e stop and say to basecall again with one model or split the read groups.
+- BASECALL_MODEL can no longer overrule the basecaller model an ONT BAM's read groups name, or stand for several, and CLAIR3_MODEL can no longer stand for read groups that name several models: steps 02b and 03e stop and say to basecall again with one model or split the read groups. CLAIR3_MODEL still forces the model for read groups of one model, or with no model named.
