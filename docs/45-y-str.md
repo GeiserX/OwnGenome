@@ -11,7 +11,7 @@ Surname projects and Y-DNA matching compare men by these counts. A whole genome 
 ## Tool
 
 - **HipSTR** 0.7 (Willems et al., Nat Methods 2017, PMID 28436466; GPL-2.0), which genotypes STRs from aligned reads and models PCR stutter. It was validated on Y-STRs against capillary electrophoresis calls (Willems et al., Am J Hum Genet 2016, PMID 27126583).
-- `og y str-bed` and `og y str-report` (OwnGenome's Rust binary, [og](rust.md)) write HipSTR's regions and turn its calls into counts in FamilyTreeDNA's order. og is static, so it runs inside the HipSTR image.
+- `og y str-bed`, `og bam read-length` and `og y str-report` (OwnGenome's Rust binary, [og](rust.md)) write HipSTR's regions, read the BAM's read length and turn HipSTR's calls into counts in FamilyTreeDNA's order. og is static, so it runs inside the HipSTR image.
 
 ## Docker Image
 
@@ -92,7 +92,7 @@ Confidence:
 | `high` | HipSTR's own haploid filters pass (posterior at least 0.9, at most 15% of the reads with a stutter artifact and at most 15% with an indel in the flanks), at least 10 reads were used, and at least 70% of the reads that span the repeat show the called length (HipSTR's `MALLREADS`, each read's most likely length). The read quality alone does not make a call high: the reads must also agree on the length |
 | `low` | a call that fails one of those; the note says which |
 | `no call` | HipSTR wrote no genotype for the marker or for one of its parts. When it wrote no record at all, the note quotes the reason from HipSTR's log, such as `Skipping locus with too few reads`, or `Aborting genotyping of the locus as the sequence downstream of the repeat is too repetitive for accurate genotyping` when the bases beside the repeat are themselves repetitive |
-| `not callable` | multi-copy, no region, or a repeat longer than 150 bp reads can span with 10 bases on each side (DYS452, 155 bp in the reference, and the DYS389II and DYS448 spans) |
+| `not callable` | multi-copy, no region, or a repeat longer than the sample's reads can span with 10 bases on each side. The read length is the longest of the BAM's first 10,000 primary reads (`og bam read-length`, as samtools stats reports a maximum read length, but over those reads only). On 150 bp reads that is DYS452 (155 bp in the reference) and the DYS389II and DYS448 spans; on 100 bp reads every repeat longer than 80 bp. On 250 bp reads none of these is not callable, but HipSTR skips a region over 150 bp (`--max-str-len 150`, below), so DYS389II, DYS448 and DYS452 then read `no call` with HipSTR's reason |
 
 Both reports get a Y-STR section: the number of markers per confidence and every called marker with its count.
 

@@ -84,6 +84,7 @@ Pipeline helpers (the steps run these):
   og cdna scan [args]
   og comphet phase [args]
   og bam contigs BAM
+  og bam read-length BAM
   og qc sex-loss --table TABLE [--regions REGIONS] [--vcf VCF]
   og qc sample [args]
   og prs format [args]
@@ -593,12 +594,14 @@ fn main() -> ExitCode {
                     "cdna scan" => ExitCode::from(og_bam::cdna::scan_cli(args, out, err)),
                     "comphet phase" => ExitCode::from(og_bam::comphet::cli(args, out, err)),
                     "bam contigs" => ExitCode::from(og_bam::contigs_cli(args, out, err)),
+                    "bam read-length" => ExitCode::from(og_bam::read_length_cli(args, out, err)),
                     _ => usage_error(&format!("unknown tool '{}'", words.trim_end())),
                 }
             }
             #[cfg(not(feature = "bam"))]
             match words.as_str() {
-                "cdna check" | "cdna scan" | "comphet phase" | "bam contigs" => no_bam(&words),
+                "cdna check" | "cdna scan" | "comphet phase" | "bam contigs"
+                | "bam read-length" => no_bam(&words),
                 _ => usage_error(&format!("unknown tool '{}'", words.trim_end())),
             }
         }

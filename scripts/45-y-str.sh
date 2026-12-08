@@ -7,7 +7,9 @@
 # binary bin/og), run in the same container, turns its calls into repeat counts in
 # FamilyTreeDNA's marker order (Y-12 to Y-111), with a confidence per marker.
 # Multi-copy markers (DYS385, DYS459, DYS464, YCAII, CDY, DYF395S1, DYS413)
-# and repeats longer than 150 bp reads can span are listed as not callable.
+# and repeats longer than the BAM's reads can span are listed as not callable
+# (the read length is the longest of the BAM's first primary reads, og bam
+# read-length).
 # The same commands as the Y_STR Nextflow process.
 # Runs only when step 16 (indexcov) infers male from the reads: the sex comes
 # from indexcov/indexcov-indexcov.ped, as for step 37. A female sample, or one
@@ -63,8 +65,10 @@ run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -v "${PGP_ROOT}/assets:/pgp-assets:ro" -
     HipSTR --bams "$2" --fasta "$3" --regions "$1/regions.bed" --str-vcf "$1/$4_y_str.vcf.gz" \
       --bam-samps "$4" --bam-libs "$4" --haploid-chrs chrY --def-stutter-model --min-reads 5 \
       --max-str-len 150 --output-filters --log "$1/$4_y_str.log"
+    read_length=$(/pgp-bin/og bam read-length "$2")
     /pgp-bin/og y str-report --panel /pgp-assets/ystr_panel.tsv --vcf "$1/$4_y_str.vcf.gz" \
-      --log "$1/$4_y_str.log" --tsv "$1/$4_y_str.tsv" --csv "$1/$4_y_str.csv"' \
+      --log "$1/$4_y_str.log" --tsv "$1/$4_y_str.tsv" --csv "$1/$4_y_str.csv" \
+      --read-length "$read_length"' \
   _ "$O" "$(cpath "$BAM")" "$REF_FASTA_C" "$SAMPLE"
 rm -f "${OUTDIR}/regions.bed"
 
