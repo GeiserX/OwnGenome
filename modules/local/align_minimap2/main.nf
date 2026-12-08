@@ -139,7 +139,7 @@ process ALIGN_MINIMAP2 {
     r1_pid=\$!
     ( set -o pipefail; gzip -cdf ${fastq_2} | awk '${count_awk}' > r2.count ) &
     r2_pid=\$!
-    minimap2 -t ${task.cpus} -a -x sr \\
+    minimap2 -t ${task.cpus} -a -x sr -Y \\
         -R '${rg}' \\
         ${index} \\
         ${fastq_1} \\
