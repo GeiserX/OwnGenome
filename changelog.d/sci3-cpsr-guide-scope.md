@@ -1,0 +1,1 @@
+- The CPSR guides no longer say that every variant in CPSR's genes gets a class. They say each variant CPSR reports gets one, and that CPSR's default filters, which step 17 keeps, leave out a variant without a ClinVar record whose highest gnomAD population frequency is above 90%, and a ClinVar record whose conditions are all outside cancer.
