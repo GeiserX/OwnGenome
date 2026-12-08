@@ -1,0 +1,16 @@
+report-render	all	all.txt	#1606: the callability catalog lists genes with a coding exon in a segmental duplication (segdup_exon), so summaries carry the larger catalog and the reports list its genes.
+report-render	all-history	all-history.txt	#1606: the callability catalog lists genes with a coding exon in a segmental duplication (segdup_exon), so summaries carry the larger catalog and the reports list its genes.
+report-render	all-nf	all-nf.html	#1606: the callability catalog lists genes with a coding exon in a segmental duplication (segdup_exon), so summaries carry the larger catalog and the reports list its genes.
+report-render	all-nf	all-nf.txt	#1606: the callability catalog lists genes with a coding exon in a segmental duplication (segdup_exon), so summaries carry the larger catalog and the reports list its genes.
+report-render	full	full.html	#1606: the callability catalog lists genes with a coding exon in a segmental duplication (segdup_exon), so summaries carry the larger catalog and the reports list its genes.
+report-render	full	full.txt	#1606: the callability catalog lists genes with a coding exon in a segmental duplication (segdup_exon), so summaries carry the larger catalog and the reports list its genes.
+report-render	nf	nf.html	#1606: the callability catalog lists genes with a coding exon in a segmental duplication (segdup_exon), so summaries carry the larger catalog and the reports list its genes.
+report-render	nf	nf.txt	#1606: the callability catalog lists genes with a coding exon in a segmental duplication (segdup_exon), so summaries carry the larger catalog and the reports list its genes.
+report-render	stale	stale.html	#1606: the callability catalog lists genes with a coding exon in a segmental duplication (segdup_exon), so summaries carry the larger catalog and the reports list its genes.
+report-render	stale	stale.txt	#1606: the callability catalog lists genes with a coding exon in a segmental duplication (segdup_exon), so summaries carry the larger catalog and the reports list its genes.
+summary-collect	all	all.json	#1606: the callability catalog lists genes with a coding exon in a segmental duplication (segdup_exon), so summaries carry the larger catalog and the reports list its genes.
+summary-collect	all-history	all-history.json	#1606: the callability catalog lists genes with a coding exon in a segmental duplication (segdup_exon), so summaries carry the larger catalog and the reports list its genes.
+summary-collect	all-nf	all-nf.json	#1606: the callability catalog lists genes with a coding exon in a segmental duplication (segdup_exon), so summaries carry the larger catalog and the reports list its genes.
+summary-collect	full	full.json	#1606: the callability catalog lists genes with a coding exon in a segmental duplication (segdup_exon), so summaries carry the larger catalog and the reports list its genes.
+summary-collect	nf	nf.json	#1606: the callability catalog lists genes with a coding exon in a segmental duplication (segdup_exon), so summaries carry the larger catalog and the reports list its genes.
+summary-collect	stale	stale.json	#1606: the callability catalog lists genes with a coding exon in a segmental duplication (segdup_exon), so summaries carry the larger catalog and the reports list its genes.
