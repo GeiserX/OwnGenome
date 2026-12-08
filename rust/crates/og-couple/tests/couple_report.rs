@@ -1049,13 +1049,21 @@ fn the_cnvpytor_cross_check_reads_only_passing_deletions() {
             "{name}: {md}"
         );
     }
-    let md = screen("unknown", "PASS", "");
-    assert!(
-        md.contains(&format!(
-            "{cftr}; CNVpytor (step 18) cross-check unavailable here: its deletion call has no pytorP1 or pytorQ0 to judge it by"
-        )),
-        "{md}"
-    );
+    // No quality fields, or CNVpytor's q0 of -1 (it could not compute the
+    // share of MAPQ 0 reads): the call cannot be judged, never a pass.
+    for (name, quality) in [
+        ("unknown", ""),
+        ("q0_unavailable", ";pytorP1=1e-05;pytorQ0=-1"),
+    ] {
+        let md = screen(name, "PASS", quality);
+        assert!(
+            md.contains(&format!(
+                "{cftr}; CNVpytor (step 18) cross-check unavailable here: its deletion call has no pytorP1 or pytorQ0 to judge it by"
+            )),
+            "{name}: {md}"
+        );
+        assert!(!md.contains("calls a deletion here"), "{name}: {md}");
+    }
 }
 
 #[test]

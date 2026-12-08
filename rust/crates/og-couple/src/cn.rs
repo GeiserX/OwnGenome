@@ -55,7 +55,8 @@ pub type Intervals = HashMap<String, Row>;
 pub enum CnvQuality {
     Pass,
     Fail,
-    /// `pytorP1` or `pytorQ0` is missing: the call cannot be judged.
+    /// `pytorP1` or `pytorQ0` is missing, or `pytorQ0` is negative
+    /// (CNVpytor's -1 when it cannot compute it): the call cannot be judged.
     Unknown,
 }
 
@@ -119,11 +120,14 @@ pub fn cnvpytor_deletions(path: &str) -> Result<Deletions, Die> {
         if kind != "DEL" || !is_digits(end) {
             return Ok(());
         }
+        // CNVpytor writes a q0 of -1 when it cannot compute the share of
+        // MAPQ 0 reads (`root.py`, `get_q0`), so a negative one is missing.
         let number = |k: &str| info_get(r[7], k).and_then(|v| v.parse::<f64>().ok());
+        let q0 = number("pytorQ0").filter(|q| *q >= 0.0);
         let quality = if !matches!(r[6], "PASS" | "." | "") {
             CnvQuality::Fail
         } else {
-            match (number("pytorP1"), number("pytorQ0")) {
+            match (number("pytorP1"), q0) {
                 (Some(e), Some(q0)) if e < MAX_EVAL && q0 < MAX_Q0 => CnvQuality::Pass,
                 (Some(_), Some(_)) => CnvQuality::Fail,
                 _ => CnvQuality::Unknown,
