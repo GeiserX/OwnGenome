@@ -250,12 +250,14 @@ esac
 # and Y:59,034,050-59,363,566. A row on a Y PAR is read at its X position, as
 # AncestryDNA writes its PAR rows. A PAR row with one letter (a vendor that writes a male's X or
 # Y as one copy) cannot say which two bases the person has there, so it is a
-# no-call (not assessed), never a one-copy call. When the file also has the X
-# row of that locus, one row is kept: the call when the other row is a
-# no-call ("--", "-" or ".", which bcftools also reads as missing), the call
-# once when both agree, and a no-call when the two calls differ. An I/D indel
-# probe row is not a base call: it is never paired, moved or counted, and a
-# base call at its locus stays as it is.
+# no-call (not assessed), never a one-copy call. Every base row of one PAR
+# locus, on X or on Y and however many the file has, is joined at its X
+# position into one row: the call when the other rows are no-calls ("--", "-"
+# or ".", which bcftools also reads as missing), the call once when all agree,
+# and a no-call when any two calls differ. The kept row is the locus's first X
+# row, or its first Y row when it has none. An I/D indel probe row is not a
+# base call: it is never joined, moved or counted, and a base call at its
+# locus stays as it is.
 # Y outside the PARs has no copy in a female: a call there for a sample given
 # as female conflicts with the sex given, so it becomes a no-call (not
 # assessed), with a warning.
@@ -273,32 +275,34 @@ awk -F'\t' -v OFS='\t' -v sex="$SEX" '
   # A base genotype or a no-call; an I/D indel probe is neither and is left
   # as it is, never paired with a base call at its locus.
   function base_probe(g) { return g ~ /^[ACGT]+$/ || !called(g) }
+  # The X position of a PAR row, or 0 outside the PARs.
+  function par_x(c, p) { return c == "Y" ? ypar_to_x(p) : (c == "X" && xpar(p) ? p : 0) }
   NR == FNR {
-    if (!base_probe($4)) next
-    if ($2 == "X") xcall[$3 + 0] = $4
-    else if ($2 == "Y" && (to = ypar_to_x($3 + 0))) ycall[to] = $4
+    if (!base_probe($4) || !(to = par_x($2, $3 + 0))) next
+    rows[to]++
+    if ($2 == "X") has_x[to] = 1
+    g = par_gt($4)
+    if (!called(g)) next
+    calls[to]++
+    if (!(to in call)) call[to] = g
+    else if (bases(call[to]) != bases(g)) differs[to] = 1
     next
   }
   !base_probe($4) { print; next }
   {
     p = $3 + 0
-    if ($2 == "Y" && (to = ypar_to_x(p))) {
-      moved++
+    if ((to = par_x($2, p))) {
+      if ($2 == "Y") moved++
       if ($4 ~ /^[ACGT]$/) one_letter_par++
-      if (to in xcall) next
+      if ((to in kept) || ($2 == "Y" && (to in has_x))) next
+      kept[to] = 1
       $2 = "X"; $3 = to; p = to
-      $4 = par_gt($4)
-    } else if ($2 == "X" && xpar(p)) {
-      if ($4 ~ /^[ACGT]$/) one_letter_par++
-      $4 = par_gt($4)
-      if (p in ycall) {
-        both++
-        yg = par_gt(ycall[p])
-        if (called($4) && called(yg)) {
-          if (bases($4) == bases(yg)) same++
-          else { $4 = "--"; differ++ }
-        } else if (called(yg)) { $4 = yg; one_called++ }
-        else if (called($4)) one_called++
+      $4 = (to in differs) ? "--" : ((to in call) ? call[to] : par_gt($4))
+      if (rows[to] > 1) {
+        joined++
+        if (to in differs) differ++
+        else if (calls[to] > 1) same++
+        else if (calls[to] == 1) one_called++
       }
     }
     if ($2 == "Y" && sex == "female" && $4 ~ /^[ACGT]+$/) { $4 = "--"; female_y++ }
@@ -311,7 +315,9 @@ awk -F'\t' -v OFS='\t' -v sex="$SEX" '
   }
   END {
     printf "  Haploid sites (MT, Y%s): %d two-letter call(s) written as one copy, %d with two different letters made no-calls\n", (sex == "male" ? ", X outside the PARs" : ""), one, mixed > "/dev/stderr"
-    if (moved) printf "  Y pseudoautosomal rows: %d read at their X positions; %d also on X: %d with the same call kept once, %d with one row a no-call kept the call, %d with two different calls made a no-call\n", moved, both, same, one_called, differ > "/dev/stderr"
+    if (moved) printf "  Y pseudoautosomal rows: %d read at their X positions.", moved > "/dev/stderr"
+    if (joined) printf "%sPseudoautosomal loci on more than one row: %d: %d with the same call kept once, %d with one call beside no-calls kept the call, %d with different calls made a no-call", (moved ? " " : "  "), joined, same, one_called, differ > "/dev/stderr"
+    if (moved || joined) print "" > "/dev/stderr"
     if (one_letter_par) printf "  Pseudoautosomal rows with one letter: %d made no-calls (two copies there, and one letter does not say which two)\n", one_letter_par > "/dev/stderr"
     if (sex == "") print "  Sex not given: X calls outside the PARs are kept as the file gives them (pass male or female as the third argument); X PAR calls can still change (joined with their Y rows, or a no-call)" > "/dev/stderr"
     if (female_y) {
