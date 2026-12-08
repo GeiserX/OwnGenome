@@ -293,6 +293,90 @@ fn cnvpytor_admission_uses_native_gaps_masks_and_declared_sex() {
     std::fs::remove_dir_all(d).unwrap();
 }
 
+/// CNVpytor reads chrX against the sex chromosomes' own mean, one copy in a
+/// male, so in a male's PARs (two copies) its calls are not assessed: a
+/// normal PAR1 reads as a gain. A declared female keeps them.
+#[test]
+fn cnvpytor_calls_in_a_male_par_are_not_assessed() {
+    let d = scratch("cnvpytor-male-par");
+    let mut o = opts(&put(&d, "base.vcf", HEAD));
+    o.cnvpytor = Some(put(
+        &d,
+        "calls_cnvs.vcf",
+        &format!(
+            "{HEAD}chrX\t10001\tPAR1_DUP\tN\t<DUP>\t.\tPASS\tSVTYPE=DUP;END=2781479;pytorP1=0.001;pytorQ0=0\tGT\t0/1\n\
+             chrX\t2700001\tPAR1_EDGE\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=2900000;pytorP1=0.001;pytorQ0=0\tGT\t0/1\n\
+             chrX\t155800001\tPAR2_DUP\tN\t<DUP>\t.\tPASS\tSVTYPE=DUP;END=156000000;pytorP1=0.001;pytorQ0=0\tGT\t0/1\n\
+             chrX\t31000001\tNON_PAR\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=31100000;pytorP1=0.001;pytorQ0=0\tGT\t0/1\n"
+        ),
+    ));
+    put(
+        &d,
+        "calls_cnvs.txt",
+        "duplication\tX:10001-2781479\t2771479\t2.0\t0.001\t0\t0\t0\t0\t0\n\
+         deletion\tX:2700001-2900000\t200000\t0.5\t0.001\t0\t0\t0\t0\t0\n\
+         duplication\tX:155800001-156000000\t200000\t2.0\t0.001\t0\t0\t0\t0\t0\n\
+         deletion\tX:31000001-31100000\t100000\t0.5\t0.001\t0\t0\t0\t0\t0\n",
+    );
+    o.sex = Sex::Male;
+    let (vcf, note) = add_callers::run_text(&o).unwrap();
+    assert_eq!(ids(&vcf), ["NON_PAR"], "{note}");
+    assert!(
+        note.contains(
+            "CNVpytor calls not assessed: 3 in a pseudoautosomal region of a sample declared male"
+        ),
+        "{note}"
+    );
+    o.sex = Sex::Female;
+    let (vcf, note) = add_callers::run_text(&o).unwrap();
+    assert_eq!(ids(&vcf), ["PAR1_DUP", "PAR1_EDGE", "NON_PAR", "PAR2_DUP"]);
+    assert!(!note.contains("not assessed"), "{note}");
+    // The same rule in step 05's depth check and the summary's count.
+    assert_eq!(
+        cnvpytor_exclusion("chrX", 10_001, 2_781_479, None, Sex::Male),
+        Some(CnvExclusion::MalePar)
+    );
+    assert_eq!(
+        cnvpytor_exclusion("X", 156_030_895, 156_040_000, None, Sex::Male),
+        Some(CnvExclusion::MalePar),
+        "a call that crosses the PAR2 boundary"
+    );
+    assert_eq!(
+        cnvpytor_exclusion("chrX", 2_781_480, 2_900_000, None, Sex::Male),
+        None
+    );
+    for sex in [Sex::Female, Sex::Unknown] {
+        assert_eq!(
+            cnvpytor_exclusion("chrX", 10_001, 2_781_479, None, sex),
+            None
+        );
+    }
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+/// PAR_GRCH38 holds the rows of assets/par_grch38.bed.
+#[test]
+fn the_par_constant_is_the_par_bed() {
+    let bed = include_str!("../../../../../assets/par_grch38.bed");
+    let rows: Vec<(String, i128, i128)> = bed
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|l| {
+            let c: Vec<&str> = l.split('\t').collect();
+            (
+                c[0].to_owned(),
+                c[1].parse().unwrap(),
+                c[2].parse().unwrap(),
+            )
+        })
+        .collect();
+    let want: Vec<(String, i128, i128)> = PAR_GRCH38
+        .iter()
+        .map(|(c, a, b)| ((*c).to_owned(), *a, *b))
+        .collect();
+    assert_eq!(rows, want);
+}
+
 #[test]
 fn add_callers_keeps_rdcn_as_an_integer_field() {
     let d = scratch("add-rdcn-cell");

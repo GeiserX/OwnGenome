@@ -2034,6 +2034,10 @@
            "type": "integer",
            "minimum": 0
           },
+          "filtered_par": {
+           "type": "integer",
+           "minimum": 0
+          },
           "dropped": {
            "type": "object",
            "additionalProperties": {

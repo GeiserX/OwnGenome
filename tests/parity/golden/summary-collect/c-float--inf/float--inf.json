@@ -651,6 +651,7 @@
     "significant": 1,
     "significant_filtered": 1,
     "filtered_chry": 0,
+    "filtered_par": 0,
     "dropped": {
      "q0": 0,
      "gap": 0,

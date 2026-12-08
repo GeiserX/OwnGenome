@@ -311,12 +311,36 @@ pub const MASKED_BANDS: [(&str, i128, i128); 25] = [
     ("chrY", 26_600_000, 57_227_415),
 ];
 
+/// GRCh38's pseudoautosomal regions, the rows of `assets/par_grch38.bed`
+/// (BED: 0-based start, exclusive end).
+pub const PAR_GRCH38: [(&str, i128, i128); 4] = [
+    ("chrX", 10_000, 2_781_479),
+    ("chrX", 155_701_382, 156_030_895),
+    ("chrY", 10_000, 2_781_479),
+    ("chrY", 56_887_902, 57_217_415),
+];
+
+/// Whether the 1-based, inclusive span touches a GRCh38 pseudoautosomal
+/// region.
+pub fn par_overlap(chrom: &str, start: i128, end: i128) -> bool {
+    let key = chrom_key(chrom);
+    PAR_GRCH38
+        .iter()
+        .filter(|(c, ..)| c[3..].eq_ignore_ascii_case(key))
+        .any(|(_, a, b)| start.saturating_sub(1) < *b && end > *a)
+}
+
 /// Why a CNVpytor call is unsuitable for clinical review.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CnvExclusion {
     Gap,
     MaskedBand,
     FemaleY,
+    /// A pseudoautosomal region of a declared male: CNVpytor reads chrX
+    /// against the sex chromosomes' own mean, one copy in a male, so the
+    /// two-copy PARs look like a gain and a one-copy loss there looks
+    /// normal. Its calls there are not assessed.
+    MalePar,
 }
 
 /// The reference-gap limit used by both the CNVpytor summary and step 05.
@@ -333,6 +357,8 @@ pub fn cnvpytor_exclusion(
         Some(CnvExclusion::MaskedBand)
     } else if sex == Sex::Female && is_y(chrom) {
         Some(CnvExclusion::FemaleY)
+    } else if sex == Sex::Male && par_overlap(chrom, start, end) {
+        Some(CnvExclusion::MalePar)
     } else {
         None
     }

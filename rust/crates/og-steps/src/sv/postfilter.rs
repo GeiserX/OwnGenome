@@ -731,6 +731,9 @@ fn depth_support(
                 CnvExclusion::Gap => "reference gaps",
                 CnvExclusion::MaskedBand => "a masked reference band",
                 CnvExclusion::FemaleY => "chrY in a sample declared female",
+                CnvExclusion::MalePar => {
+                    "a pseudoautosomal region of a sample declared male, not assessed: CNVpytor reads it against the one-copy chrX"
+                }
             };
             return ("no", format!("CNVpytor call on {detail}"));
         }

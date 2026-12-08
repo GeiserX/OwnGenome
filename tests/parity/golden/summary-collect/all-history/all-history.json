@@ -13955,10 +13955,12 @@
     "significant": 6,
     "significant_filtered": 3,
     "filtered_chry": 1,
+    "filtered_par": 0,
     "dropped": {
      "q0": 1,
      "gap": 1,
-     "band": 1
+     "band": 1,
+     "par_male": 0
     },
     "declared_sex": "male"
    }

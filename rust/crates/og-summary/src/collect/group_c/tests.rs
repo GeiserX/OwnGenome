@@ -112,6 +112,33 @@ fn cnvpytor_drops_chry_for_a_declared_female_only() {
     assert_eq!(at(data, &["declared_sex"]), &Value::Str("male".into()));
 }
 
+/// In a male, CNVpytor reads the PARs against the one-copy chrX: a call
+/// there leaves the filtered count, named as not assessed.
+#[test]
+fn cnvpytor_drops_a_male_par_call() {
+    let d = Dir::new("c-cnv-par");
+    d.put(
+        "S/cnvpytor/S_cnvs.txt",
+        format!(
+            "{CNVS}duplication\tchrX:10001-2781479\t2771479\t2.0\t1e-15\t1\t1\t1\t0.05\t0\t9\n"
+        ),
+    );
+    let male = summary(&d, Some("male"));
+    let data = at(&male, &["sections", "cnvpytor", "data"]);
+    assert_eq!(at(data, &["significant_filtered"]), &Value::Int(2));
+    assert_eq!(at(data, &["dropped", "par_male"]), &Value::Int(1));
+    let female = summary(&d, Some("female"));
+    let data = at(&female, &["sections", "cnvpytor", "data"]);
+    assert_eq!(at(data, &["significant_filtered"]), &Value::Int(2));
+    let Value::Object(dropped) = at(data, &["dropped"]) else {
+        panic!()
+    };
+    assert!(!dropped.contains_key("par_male"));
+    let unknown = summary(&d, None);
+    let data = at(&unknown, &["sections", "cnvpytor", "data"]);
+    assert_eq!(at(data, &["significant_filtered"]), &Value::Int(3));
+}
+
 #[test]
 fn locityper_names_the_primary_call_of_each_locus() {
     let d = Dir::new("c-loci");

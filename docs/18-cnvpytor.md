@@ -90,6 +90,8 @@ The first call is often a low-`level` artifact spanning the chromosome-start N g
 
 The reports give two counts. **Significant (e-val < 0.01)** is every call with column 5 below 0.01. **Significant after filters** keeps those of them with `q0` below 0.5 (fewer than half of the reads have mapping quality 0) and `pN` below 0.5 (fewer than half of the bases are N, so not over a gap), that touch no centromere or heterochromatin band (the `acen`, `gvar` and `stalk` bands of GRCh38's cytoband, the spans of [step 11](11-roh-analysis.md#centromere-and-heterochromatin-bands)), and that are not on chrY when the declared sex is female. The report names how many each rule left out; with no declared sex the chrY calls stay, and it says so.
 
+When the declared sex is male, a call that touches a pseudoautosomal region (PAR1 or PAR2, `assets/par_grch38.bed`) is **not assessed**. CNVpytor reads chrX against the mean depth of the sex chromosomes, which is one copy in a male. The PARs have two copies in a male, and on the no-ALT reference all their reads map to chrX. So a normal PAR reads as a gain, and a one-copy loss there reads as normal and gives no call. These calls are left out of *Significant after filters*, step 05 does not add them to AnnotSV's input, and its depth check reads them as no support. In a male, this step cannot find a PAR deletion, such as a SHOX deletion: that rests on Manta's and Delly's breakpoints. The report says so.
+
 ## Runtime
 14 to 20 minutes per genome on 4 CPUs, peak memory 1.4-2.7 GB, measured in three 30-40x WGS runs ([runtime](hardware-requirements.md#runtime-per-step)) (CNVpytor is multi-threaded via `-j`).
 

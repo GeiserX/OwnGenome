@@ -44,8 +44,8 @@ use og_filters::args::{self, ArgError, Spec};
 use og_pedigree::Par;
 
 use super::{
-    DEPTH_MIN_SIZE, OverlapIndex, Rdcn, Sex, SvKind, call_holds, chrom_key, cnvpytor_exclusion,
-    delly_par, depth_contradicts, first_gt,
+    CnvExclusion, DEPTH_MIN_SIZE, OverlapIndex, Rdcn, Sex, SvKind, call_holds, chrom_key,
+    cnvpytor_exclusion, delly_par, depth_contradicts, first_gt,
 };
 
 const USAGE: &str = "usage: og sv add-callers --base BASE.vcf[.gz]|- [--base-name NAME]
@@ -540,6 +540,7 @@ pub fn run(o: &Opts, out: impl Write) -> Result<String, Error> {
         let native = cnvpytor_gaps(cnvpytor)?;
         let mut unavailable = 0;
         let mut excluded = 0;
+        let mut male_par = 0;
         let mut keep = |f: &[&str], info: &Info, kind: SvKind, (start, end): (i64, i64)| {
             if !(info.float("pytorP1") < o.max_eval && info.float("pytorQ0") < o.max_q0) {
                 return false;
@@ -549,11 +550,12 @@ pub fn run(o: &Opts, out: impl Write) -> Result<String, Error> {
                 unavailable += 1;
                 return false;
             };
-            if cnvpytor_exclusion(f[0], start.into(), end.into(), Some(pn), o.sex).is_some() {
-                excluded += 1;
-                return false;
+            match cnvpytor_exclusion(f[0], start.into(), end.into(), Some(pn), o.sex) {
+                Some(CnvExclusion::MalePar) => male_par += 1,
+                Some(_) => excluded += 1,
+                None => return true,
             }
-            true
+            false
         };
         let t = take("cnvpytor", cnvpytor, &mut keep, &mut records)?;
         added_any |= t.added > 0;
@@ -567,6 +569,11 @@ pub fn run(o: &Opts, out: impl Write) -> Result<String, Error> {
         if unavailable != 0 || excluded != 0 {
             summary.push(format!(
                 "CNVpytor calls held for review: {unavailable} without matching native gap evidence and {excluded} on gaps, masked bands or female chrY"
+            ));
+        }
+        if male_par != 0 {
+            summary.push(format!(
+                "CNVpytor calls not assessed: {male_par} in a pseudoautosomal region of a sample declared male, which CNVpytor reads against the one-copy chrX"
             ));
         }
     }

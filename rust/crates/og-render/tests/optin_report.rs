@@ -486,6 +486,18 @@ fn the_sv_caller_blocks() {
         ),
         "{w:?}"
     );
+    // A declared male: the PAR calls left out, and the PAR caveat.
+    let male = r#"{"total": 10, "deletions": 6, "duplications": 4, "significant": 3, "significant_filtered": 1,
+      "dropped": {"q0": 0, "gap": 0, "band": 0, "par_male": 2}, "declared_sex": "male"}"#;
+    let mjson = summary(&[("cnvpytor", "CNVpytor", "18", "ok", male)], "");
+    let mw = sv_callers::text_blocks(&parse(&mjson)).unwrap();
+    assert!(
+        mw.iter().any(|l| l.starts_with(
+            "  Significant after filters: 1 (left out: 2 in a pseudoautosomal region of a declared male); \
+             in a male, CNVpytor reads the pseudoautosomal regions (PAR1, with SHOX, and PAR2) against the one-copy chrX"
+        ) && l.ends_with("such as a SHOX deletion")),
+        "{mw:?}"
+    );
     let c = sv_callers::card(&s).unwrap();
     assert_eq!(c.title, "Structural Variants");
     assert_eq!(

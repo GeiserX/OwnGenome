@@ -193,7 +193,7 @@
 ---
   Total CNVs: 8 (5 deletions, 3 duplications)
   Significant (e-val < 0.01): 6
-  Significant after filters: 3 (left out: 1 q0 0.5 or more, 1 over N gaps (pN 0.5 or more), 1 over a centromere or heterochromatin band)
+  Significant after filters: 3 (left out: 1 q0 0.5 or more, 1 over N gaps (pN 0.5 or more), 1 over a centromere or heterochromatin band); in a male, CNVpytor reads the pseudoautosomal regions (PAR1, with SHOX, and PAR2) against the one-copy chrX, so its calls there are not assessed and it cannot see a one-copy deletion there, such as a SHOX deletion
   Filtered: e-value below 0.01, under half of the reads with mapping quality 0 (q0) and under half N bases (pN), no overlap with a centromere or heterochromatin band, and no chrY call when the declared sex is female.
 
 ## SV Consensus Merge

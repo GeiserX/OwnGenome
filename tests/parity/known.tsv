@@ -793,3 +793,5 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+summary-collect	c-full,c-nf,c-float-nan,c-float-inf,c-float--inf,all,all-nf,all-history	*.json	CNVpytor data adds filtered_par, the filtered calls that touch a pseudoautosomal region; a declared male leaves them out of significant_filtered as dropped.par_male, because CNVpytor reads his PARs against the one-copy chrX
+report-render	all,all-history	*.txt	the CNVpytor filtered line of a declared male says that CNVpytor reads the pseudoautosomal regions against the one-copy chrX, so its calls there are not assessed and it cannot see a one-copy PAR deletion such as a SHOX deletion

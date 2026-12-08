@@ -9,7 +9,7 @@ use crate::secondary_findings::{hides, hides_annotsv_span, no_assigned_genes};
 use og_steps::sv::postfilter::{
     BENIGN_MATCH, CLINICAL_COMMON, CLINICAL_COMMON_EXACT, ConsensusSupport, Membership,
 };
-use og_steps::sv::{CnvExclusion, Sex, cnvpytor_exclusion, is_y};
+use og_steps::sv::{CnvExclusion, Sex, cnvpytor_exclusion, is_y, par_overlap};
 use pycompat::csv::DictRow;
 use pycompat::json::Value;
 use std::collections::HashMap;
@@ -89,6 +89,7 @@ pub fn cnvpytor(c: &Ctx<'_>) -> Out {
         return Ok(None);
     };
     let (mut total, mut dels, mut dups, mut sig, mut kept, mut kept_y) = (0, 0, 0, 0, 0, 0);
+    let mut kept_par = 0;
     let (mut q0s, mut gaps, mut bands) = (0, 0, 0);
     for line in lines(&p.path)? {
         let c = pycompat::text::split(&line, None, None);
@@ -120,6 +121,7 @@ pub fn cnvpytor(c: &Ctx<'_>) -> Out {
             _ => {
                 kept += 1;
                 kept_y += usize::from(is_y(chrom));
+                kept_par += usize::from(par_overlap(chrom, start, end));
             }
         }
     }
@@ -130,6 +132,7 @@ pub fn cnvpytor(c: &Ctx<'_>) -> Out {
         .set("significant", count(sig))
         .set("significant_filtered", count(kept))
         .set("filtered_chry", count(kept_y))
+        .set("filtered_par", count(kept_par))
         .set(
             "dropped",
             Obj::new()
@@ -141,8 +144,10 @@ pub fn cnvpytor(c: &Ctx<'_>) -> Out {
     Ok(Some((p, data.val())))
 }
 
-/// Takes the chrY calls out of the filtered count of a declared female;
-/// with no declared sex they stay, and the data says so.
+/// Takes the chrY calls out of the filtered count of a declared female,
+/// and the calls in a pseudoautosomal region out of that of a declared
+/// male (CNVpytor reads them against the one-copy chrX, so they are not
+/// assessed); with no declared sex they stay, and the data says so.
 pub fn cnvpytor_sex_filter(v: &mut Value, declared_sex: Option<&str>) {
     let Value::Object(m) = v else { return };
     let (Some(Value::Int(kept)), Some(Value::Int(y))) = (
@@ -158,6 +163,14 @@ pub fn cnvpytor_sex_filter(v: &mut Value, declared_sex: Option<&str>) {
             d.insert("chry_female".into(), Value::Int(y));
         }
         m.insert("significant_filtered".into(), Value::Int(kept - y));
+    }
+    if declared == Some("male")
+        && let Some(Value::Int(par)) = m.get("filtered_par").cloned()
+    {
+        if let Some(Value::Object(d)) = m.get_mut("dropped") {
+            d.insert("par_male".into(), Value::Int(par));
+        }
+        m.insert("significant_filtered".into(), Value::Int(kept - par));
     }
 }
 

@@ -7,6 +7,8 @@
 //! two together: [`text_blocks`] then AnnotSV's block in the text report,
 //! and [`card`] then AnnotSV's card in the HTML report.
 
+use pycompat::json::Value;
+
 use crate::model::{Card, Inline, Line, Malformed, Section, Summary, get, py, truthy};
 use crate::notes::{CNVPYTOR_NOTE, SV_CALLERS_NOTE, stale_note};
 use crate::text;
@@ -29,6 +31,7 @@ pub fn cnvpytor_filtered_text(d: &Section<'_>) -> Result<Option<String>, Malform
         ("gap", "over N gaps (pN 0.5 or more)"),
         ("band", "over a centromere or heterochromatin band"),
         ("chry_female", "on chrY of a declared female"),
+        ("par_male", "in a pseudoautosomal region of a declared male"),
     ] {
         if let Some(n) = dropped
             .map(|dr| get(dr, k, path))
@@ -43,8 +46,13 @@ pub fn cnvpytor_filtered_text(d: &Section<'_>) -> Result<Option<String>, Malform
     if !parts.is_empty() {
         out += &format!(" (left out: {})", parts.join(", "));
     }
-    if !d.get("declared_sex")?.is_some_and(truthy) {
+    let sex = d.get("declared_sex")?;
+    if !sex.is_some_and(truthy) {
         out += "; no declared sex, so chrY calls are kept";
+    } else if matches!(sex, Some(Value::Str(x)) if x == "male") {
+        out += "; in a male, CNVpytor reads the pseudoautosomal regions (PAR1, with SHOX, and PAR2) \
+                against the one-copy chrX, so its calls there are not assessed and it cannot see a \
+                one-copy deletion there, such as a SHOX deletion";
     }
     Ok(Some(out))
 }
