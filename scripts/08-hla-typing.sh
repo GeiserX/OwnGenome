@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# HLA Typing — T1K (Class I + II, 4-digit resolution)
+# HLA Typing — T1K (Class I + II, T1K allele-series calls)
 # Types HLA-A, B, C (Class I) and DRB1, DQB1, DPB1 (Class II)
 # Uses IPD-IMGT/HLA database aligned against GRCh38 reference
 #
