@@ -1,0 +1,1 @@
+- The short-read CYP21A2 `deletion` reading now names both 30 kb RCCX deletion classes, the CYP21A1P/CYP21A2 chimera and the TNXA/TNXB chimera (CAH-X, which also affects TNXB), says short reads cannot tell which or find the junction, and leaves the choice of confirmation test to the clinical laboratory. It used to name only the CYP21A1P/CYP21A2 chimera.

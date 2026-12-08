@@ -224,7 +224,7 @@ The `finding`:
 | Finding | When | Reading |
 |---|---|---|
 | `none` | the module total is 4 or more and no site is low | no sign of the deletion or of a conversion at the six sites |
-| `deletion` | the module total is under 4 and a site is low | the pattern of the 30 kb chimeric deletion, or of a CYP21A2 deletion |
+| `deletion` | the module total is under 4 and a site is low | the pattern of a 30 kb RCCX deletion: a CYP21A1P/CYP21A2 chimera, or a TNXA/TNXB chimera (CAH-X), which removes CYP21A2 and also affects TNXB. Short reads cannot tell which or find the junction; a clinical laboratory confirms it and chooses the test |
 | `conversion` | the module total is 4 or more and a site is low: its estimate is more than 0.6 copies under the larger of the median site's count and 2 | a possible conversion at that site; `conversion_sites` names it |
 | `pseudogene_deletion` | the module total is under 4 and no site is low | a CYP21A1P deletion, common and not a carrier finding |
 
