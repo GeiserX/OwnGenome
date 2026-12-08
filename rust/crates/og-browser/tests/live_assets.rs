@@ -50,10 +50,7 @@ fn live_assets_load_nothing_from_outside() {
     }
     let mut planted = texts.clone();
     let page = planted.get_mut("home.html").unwrap();
-    *page = page.replace(
-        TOOLS_PAGE,
-        "https://geiserx.github.io/OwnGenome/tools/x.js",
-    );
+    *page = page.replace(TOOLS_PAGE, "https://geiserx.github.io/OwnGenome/tools/x.js");
     assert_eq!(
         asset_problems(&planted),
         [(
