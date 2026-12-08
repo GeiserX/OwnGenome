@@ -1,0 +1,1 @@
+- Correct the WES guide: the Huntington's (HTT) repeat is a coding repeat in exon 1 that an exome can capture, unlike the FMR1 and C9orf72 repeats; exome repeat sizes still need clinical confirmation.
