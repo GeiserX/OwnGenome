@@ -634,18 +634,30 @@ const EPCAM_EXON1_END: i128 = 47_369_581;
 /// confidence interval). AnnotSV may already have widened `start` and `end`
 /// by them, or not, so the ranges hold both readings: `start` may be the
 /// first base minus `CIPOS`'s left offset, and `end` the end plus `CIEND`'s
-/// right one. A call without them has exact breakpoints.
-fn breakpoint_bounds(start: i128, end: i128, info: Option<&str>) -> ((i128, i128), (i128, i128)) {
+/// right one. A call without them has exact breakpoints, unless the source
+/// flags it `IMPRECISE` (its `POS` and `END` are estimates): then, or when
+/// `CIPOS` or `CIEND` cannot be read, the third value is false, as the
+/// ranges are not known.
+fn breakpoint_bounds(
+    start: i128,
+    end: i128,
+    info: Option<&str>,
+) -> ((i128, i128), (i128, i128), bool) {
     let info = text::info_map(info.unwrap_or(""));
-    let ci = |key: &str| {
-        let (a, b) = info
-            .get(key)
-            .and_then(|v| v.split_once(','))
-            .unwrap_or(("0", "0"));
+    let imprecise = info.contains_key("IMPRECISE");
+    let mut known = true;
+    let mut ci = |key: &str| {
+        let Some(v) = info.get(key) else {
+            known &= !imprecise;
+            return (0, 0);
+        };
         let n = |v: &str| v.trim().parse::<i128>().ok();
-        match (n(a), n(b)) {
-            (Some(a), Some(b)) => (a.min(0), b.max(0)),
-            _ => (0, 0),
+        match v.split_once(',').map(|(a, b)| (n(a), n(b))) {
+            Some((Some(a), Some(b))) => (a.min(0), b.max(0)),
+            _ => {
+                known = false;
+                (0, 0)
+            }
         }
     };
     let ((p0, p1), (e0, e1)) = (ci("CIPOS"), ci("CIEND"));
@@ -654,7 +666,7 @@ fn breakpoint_bounds(start: i128, end: i128, info: Option<&str>) -> ((i128, i128
         Some(e) => ((e + e0).min(end - e1 + e0), (e + e1).max(end)),
         None => (end - e1 + e0, end + e1),
     };
-    (first, last)
+    (first, last, known)
 }
 
 /// `CHROM:POS:REF:ALT` joined by `|`, as step 06 writes `PGP_JOINED_FROM`.
@@ -724,7 +736,8 @@ fn sf_structural(
                     && x.disrupted_genes.iter().any(|gene| gene == "EPCAM")
                     && *c == chrom
                     && !hits.contains_key(g)
-                    && let ((s0, s1), (e0, e1)) = breakpoint_bounds(an, bn, x.info.as_deref())
+                    && let ((s0, s1), (e0, e1), known) =
+                        breakpoint_bounds(an, bn, x.info.as_deref())
                     && s0 <= *re
                     && e1 >= EPCAM_TSS
                 {
@@ -750,10 +763,10 @@ fn sf_structural(
                              3' deletion silences it. Check the breakpoints and {g} itself before \
                              reading it as a {g} finding."
                         ))
-                    } else if s1 > *rs || e0 < *re || s0 <= EPCAM_EXON1_END {
+                    } else if !known || s1 > *rs || e0 < *re || s0 <= EPCAM_EXON1_END {
                         Some(format!(
-                            "The breakpoints of this deletion are not exact (CIPOS or CIEND): it may not \
-                             remove all of EPCAM's last exon, or may reach EPCAM's first exon and \
+                            "The breakpoints of this deletion are not exact (IMPRECISE, CIPOS or CIEND): \
+                             it may not remove all of EPCAM's last exon, or may reach EPCAM's first exon and \
                              promoter. Only a deletion of EPCAM's last exon that keeps its promoter is \
                              known to silence {g}: check the breakpoints before reading it as a {g} \
                              finding."
@@ -1733,6 +1746,36 @@ mod tests {
             ),
             "not exact",
         );
+        // A Delly-style IMPRECISE call with no confidence intervals, or one
+        // whose interval cannot be read, has estimated breakpoints: held,
+        // though its estimates would remove the last exon and keep exon 1.
+        for info in [
+            "IMPRECISE;SVTYPE=DEL;END=47387020",
+            "SVTYPE=DEL;END=47387020;CIPOS=x,y;CIEND=-50,50",
+            "IMPRECISE;SVTYPE=DEL;END=47387020;CIPOS=-20,20",
+        ] {
+            held(del_ci(47_370_000, end, &["EPCAM"], Some(info)), "not exact");
+        }
+        // A precise call at the same breakpoints counts, as does an
+        // IMPRECISE one whose intervals stay clear of both boundaries.
+        assert_eq!(
+            run(del_ci(
+                47_370_000,
+                end,
+                &["EPCAM"],
+                Some("PRECISE;SVTYPE=DEL;END=47387020")
+            )),
+            vec![None]
+        );
+        assert_eq!(
+            run(del_ci(
+                47_370_000,
+                47_388_050,
+                &["EPCAM"],
+                Some("IMPRECISE;SVTYPE=DEL;END=47388000;CIPOS=-20,20;CIEND=-50,50"),
+            )),
+            vec![None]
+        );
         // Narrow intervals that stay clear of both boundaries still count.
         assert_eq!(
             run(del_ci(
@@ -1752,20 +1795,36 @@ mod tests {
 
     #[test]
     fn a_breakpoint_range_holds_both_readings_of_annotsv() {
-        assert_eq!(breakpoint_bounds(100, 200, None), ((100, 100), (200, 200)));
+        assert_eq!(
+            breakpoint_bounds(100, 200, None),
+            ((100, 100), (200, 200), true)
+        );
         assert_eq!(
             breakpoint_bounds(90, 210, Some("END=200;CIPOS=-10,10;CIEND=-10,10")),
-            ((80, 110), (190, 210))
+            ((80, 110), (190, 210), true)
         );
         // Without END, `end` may be widened or not.
         assert_eq!(
             breakpoint_bounds(100, 200, Some("CIEND=-5,10")),
-            ((100, 100), (185, 210))
+            ((100, 100), (185, 210), true)
         );
+        // An unreadable interval leaves the range unknown.
+        for info in ["CIPOS=x,y", "CIPOS=5", "SVTYPE=DEL;CIEND=-5,"] {
+            assert!(!breakpoint_bounds(100, 200, Some(info)).2, "{info}");
+        }
+        // An IMPRECISE call is bounded only by both of its intervals.
+        for info in [
+            "IMPRECISE;SVTYPE=DEL;END=200",
+            "IMPRECISE;END=200;CIPOS=-10,10",
+            "SVTYPE=DEL;IMPRECISE;CIEND=-10,10",
+        ] {
+            assert!(!breakpoint_bounds(100, 200, Some(info)).2, "{info}");
+        }
         assert_eq!(
-            breakpoint_bounds(100, 200, Some("CIPOS=x,y")),
-            ((100, 100), (200, 200))
+            breakpoint_bounds(100, 200, Some("IMPRECISE;END=200;CIPOS=-10,10;CIEND=-5,5")),
+            ((90, 120), (190, 205), true)
         );
+        assert!(breakpoint_bounds(100, 200, Some("PRECISE;SVTYPE=DEL;END=200")).2);
     }
 
     fn qualifying_sf_row(gene: &str, condition: &str, id: Option<&str>) -> Value {
