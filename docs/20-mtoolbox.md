@@ -7,7 +7,7 @@ Calls mitochondrial DNA variants with heteroplasmy fractions — detecting varia
 The main VCF (step 03) calls chrM as if it were a diploid nuclear contig. This step goes deeper, and step 12 then reads its calls for the haplogroup and the contamination check (run this step first):
 - **Heteroplasmy detection**: Identifies variants present in only a fraction of mtDNA copies (clinically important for mitochondrial diseases)
 - **Dedicated mitochondrial calling**: Mutect2's mitochondrial mode handles the unique properties of mtDNA (high copy number, circular genome, no recombination)
-- **Somatic-grade sensitivity**: Detects variants at allele fractions as low as 1-3%
+- **Low-level calls, within limits**: Mutect2 emits calls down to about 1% allele fraction (AF), but that is not a detection limit. In blood genomes sequenced at about 30x, the gnomAD mtDNA study found sensitivity of 99% or more only from AF 0.05; at AF 0.01 it was 32%, and about half of the calls at AF 0.01 were NuMT-derived false positives ([Laricchia et al. 2022](https://doi.org/10.1101/gr.276013.121), Results, in silico mixtures and NUMTs). The report counts heteroplasmy from AF 0.05 and flags calls under 0.10 (below). No detection limit has been validated in this pipeline, and the tissue sequenced (blood, saliva) changes what can be seen
 
 ## Tool
 - **GATK Mutect2** (Broad Institute) in `--mitochondria-mode`
@@ -141,10 +141,10 @@ NuMTs are copies of mitochondrial DNA in the nuclear genome. Their reads can map
 ## Interpreting Heteroplasmy
 | AF Level | Meaning |
 |---|---|
-| >0.95 | Homoplasmic — effectively fixed variant |
-| 0.10-0.95 | Heteroplasmic — mixed population, clinically significant threshold varies |
-| 0.03-0.10 | Low-level heteroplasmy — may be age-related somatic |
-| <0.03 | Near detection limit |
+| 0.95 and above | Homoplasmic — effectively fixed variant; not in the heteroplasmic count |
+| 0.10 to under 0.95 | Heteroplasmic — mixed population, clinically significant threshold varies |
+| 0.05 to under 0.10 | Low level — counted as heteroplasmic and flagged `low_af`. In blood genomes these are often NuMT reads or technical artefacts; confirm before reading one as biological, although true low-level heteroplasmy exists |
+| under 0.05 | Not counted as heteroplasmic and not flagged. Sensitivity falls here and NuMT false positives are common. A call of `assets/mito_confirmed.tsv`, or one with a ClinVar class other than benign, is still named with its AF |
 
 Step 07 reads these calls for the aminoglycoside risk gene MT-RNR1: a PASS allele PharmCAT names (m.1555A>G, m.1494C>T and others) at AF 0.05 or more is passed to PharmCAT, heteroplasmic or not, because CPIC sets no heteroplasmy level at which aminoglycosides are safe ([Pharmacogenomics](07-pharmacogenomics.md#input-the-preprocessor-or-pharmcat-refuses)).
 
