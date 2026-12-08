@@ -460,9 +460,15 @@ impl Rec<'_> {
         smp.split(|&c| c == b':').nth(i)
     }
 
-    /// The GT value: `.` when the record has none.
+    /// The GT value: `.` when the record has none. VCF 4.5 lets GT open
+    /// with the first allele's phase indicator (`/0/1`, `|0|1`); it adds no
+    /// allele, so one leading `/` or `|` is dropped. A second one is kept and
+    /// reads as a missing allele.
     fn gt(&self) -> Option<&[u8]> {
-        self.format(b"GT")
+        self.format(b"GT").map(|gt| match gt {
+            [b'/' | b'|', rest @ ..] => rest,
+            _ => gt,
+        })
     }
 
     fn phase_set(&self) -> PhaseSet {
@@ -1621,6 +1627,32 @@ mod tests {
                 .count(),
             0
         );
+    }
+
+    /// VCF 4.5 lets GT open with the first allele's phase indicator
+    /// (`/0/1`, `|1|1`): it adds no allele, so the call is the same as
+    /// without it. A doubled separator or a missing allele stays a no-call.
+    #[test]
+    fn a_leading_phase_indicator_in_gt_adds_no_allele() {
+        let call = |gt: &str| {
+            let line = format!("chr1\t100\t.\tC\tT\t50\tPASS\t.\tGT:GQ\t{gt}:50");
+            let r = parse_record(line.as_bytes(), 9)
+                .expect("a record")
+                .expect("eight columns");
+            call_from_record(&r, 100, b'C', &mut Tally::default()).expect("a call")
+        };
+        for (prefixed, plain) in [
+            ("/0/1", "0/1"),
+            ("|0|1", "0|1"),
+            ("|1|1", "1|1"),
+            ("/0/0", "0/0"),
+        ] {
+            assert!(matches!(call(plain), Call::Bases { n: 2, .. }), "{plain}");
+            assert_eq!(call(prefixed), call(plain), "{prefixed}");
+        }
+        for gt in ["//0/1", "0/.", "/./1", "/", "."] {
+            assert_eq!(call(gt), Call::No(Why::NoCallInGvcf), "{gt}");
+        }
     }
 
     #[test]
