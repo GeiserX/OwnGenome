@@ -1,0 +1,1 @@
+- docs/49-chip.md now says that the CBL rule of step 49 counts missense changes at residues 366 to 420 only: splice-site changes at the exon 8 and 9 borders and in-frame deletions or insertions there, the main lesions of its own source, are listed as `other_change` and not counted.
