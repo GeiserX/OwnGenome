@@ -1829,15 +1829,22 @@ mod tests {
             for (id, g) in ids.iter().zip(want) {
                 assert_eq!(call(&calls, id), g, "{sample} {id}");
             }
-            for (label, n) in [
-                ("filtered call", filtered),
-                ("weak reference call (GQ below 20, or filtered)", weak),
+            // The weak-call label lists its causes ("GQ below 20, ...,
+            // or filtered"), so it is matched by its start and its end.
+            for (label, end, n) in [
+                ("filtered call", "", filtered),
+                ("weak reference call (GQ below 20", "or filtered)", weak),
             ] {
-                let row = format!("no_call: {label}\t{n}");
-                let absent = n == 0 && !tsv.contains(&format!("no_call: {label}\t"));
+                let key = format!("no_call: {label}");
+                let rows: Vec<&str> = tsv
+                    .lines()
+                    .filter(|l| l.starts_with(&key) && l.split('\t').next().unwrap().ends_with(end))
+                    .collect();
+                let got: Vec<&str> = rows.iter().filter_map(|l| l.split('\t').nth(1)).collect();
+                let n = n.to_string();
                 assert!(
-                    absent || tsv.lines().any(|l| l == row),
-                    "{sample}: {row} in {tsv}"
+                    got == [n.as_str()] || (n == "0" && got.is_empty()),
+                    "{sample}: {key}... {n} in {tsv}"
                 );
             }
         }
