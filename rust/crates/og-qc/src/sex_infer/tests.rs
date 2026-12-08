@@ -139,7 +139,7 @@ fn too_few_chrx_calls_is_unknown() {
     r.extend(y(80, "1"));
     let rows = run("thin", r, None);
     assert_eq!(get(&rows, "inferred_sex"), "unknown", "{rows:?}");
-    assert!(get(&rows, "sex_note").contains("only 10 calls"));
+    assert!(get(&rows, "sex_note").contains("only 10 non-reference calls"));
 }
 
 #[test]
@@ -204,4 +204,219 @@ fn somalier_thresholds() {
     assert_eq!(x_rule(100.0, 41.0, 100.0), Some(Sex::Female));
     assert_eq!(x_rule(100.0, 40.0, 100.0), None);
     assert_eq!(x_rule(100.0, 20.0, 0.0), Some(Sex::Female));
+}
+
+/// Counts of a VCF written as `header` lines (after `##fileformat`, before
+/// `#CHROM`) and `body` lines, with sample columns `samples`.
+fn raw(name: &str, header: &[&str], samples: &str, body: &[String]) -> Counts {
+    let dir = std::env::temp_dir().join(format!("og-sex-infer-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("s.vcf");
+    let mut t = String::from("##fileformat=VCFv4.2\n");
+    for h in header {
+        t.push_str(h);
+        t.push('\n');
+    }
+    t.push_str(&format!(
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{samples}\n"
+    ));
+    for l in body {
+        t.push_str(l);
+        t.push('\n');
+    }
+    std::fs::write(&path, t).unwrap();
+    counts(path.to_str().unwrap()).unwrap()
+}
+
+/// `n` lines `chrom pos . ref alt 30 PASS info GT sample` from `start`.
+fn lines_of(
+    n: i64,
+    chrom: &str,
+    start: i64,
+    r: &str,
+    a: &str,
+    info: &str,
+    sample: &str,
+) -> Vec<String> {
+    (0..n)
+        .map(|i| {
+            format!(
+                "{chrom}\t{}\t.\t{r}\t{a}\t30\tPASS\t{info}\tGT\t{sample}",
+                start + i * 1000
+            )
+        })
+        .collect()
+}
+
+const CONTIGS: [&str; 2] = [
+    "##contig=<ID=chrX,length=156040895>",
+    "##contig=<ID=chrY,length=57227415>",
+];
+
+#[test]
+fn hom_ref_rows_on_chry_do_not_make_a_man() {
+    // 45,X: 200 hom-ALT on chrX, 20 `0/0` rows on chrY (a chip or a
+    // joint-called VCF writes them): still unknown, never male.
+    let mut b = lines_of(200, "chrX", 10_000_000, "A", "G", ".", "1/1");
+    b.extend(lines_of(20, "chrY", 12_000_000, "C", "T", ".", "0/0"));
+    let c = raw("x0-homref-y", &CONTIGS, "S", &b);
+    assert_eq!(c.y_calls, 0, "{c:?}");
+    assert_eq!(infer(&c).0, None);
+}
+
+#[test]
+fn hom_ref_rows_on_chry_do_not_unmake_a_woman() {
+    let mut b = lines_of(120, "chrX", 10_000_000, "A", "G", ".", "0/1");
+    b.extend(lines_of(100, "chrX", 20_000_000, "A", "G", ".", "1/1"));
+    b.extend(lines_of(6, "chrY", 12_000_000, "C", "T", ".", "0/0"));
+    let c = raw("xx-homref-y", &CONTIGS, "S", &b);
+    assert_eq!(c.y_calls, 0, "{c:?}");
+    assert_eq!(infer(&c).0, Some(Sex::Female));
+}
+
+#[test]
+fn hom_ref_rows_on_chrx_do_not_meet_the_minimum() {
+    // 10 `0/0` rows (ALT `.` and ALT G) and one het: one real call.
+    let mut b = lines_of(5, "chrX", 10_000_000, "A", ".", ".", "0/0");
+    b.extend(lines_of(5, "chrX", 20_000_000, "A", "G", ".", "0/0"));
+    b.extend(lines_of(1, "chrX", 30_000_000, "A", "G", ".", "0/1"));
+    let c = raw("sparse-x", &CONTIGS, "S", &b);
+    assert_eq!((c.x_sites, c.x_het, c.x_hom_alt), (1, 1, 0), "{c:?}");
+    assert_eq!(infer(&c).0, None);
+}
+
+#[test]
+fn a_gvcf_reads_as_its_variant_calls() {
+    // A female gVCF: hets with `<NON_REF>` beside the ALT, reference
+    // blocks (END=, ALT `<NON_REF>` or `<*>`) on chrX and chrY.
+    let mut b = lines_of(120, "chrX", 10_000_000, "A", "G,<NON_REF>", ".", "0/1");
+    b.extend(lines_of(100, "chrX", 20_000_000, "A", "G,<*>", ".", "1/1"));
+    b.extend(lines_of(
+        300,
+        "chrX",
+        40_000_000,
+        "A",
+        "<NON_REF>",
+        "END=40000500",
+        "0/0",
+    ));
+    b.extend(lines_of(
+        300,
+        "chrY",
+        12_000_000,
+        "C",
+        "<*>",
+        "END=12000500",
+        "0/0",
+    ));
+    // A call on the symbolic allele itself is unreadable, not a het.
+    b.extend(lines_of(
+        50,
+        "chrX",
+        50_000_000,
+        "A",
+        "G,<NON_REF>",
+        ".",
+        "0/2",
+    ));
+    let c = raw("gvcf", &CONTIGS, "S", &b);
+    assert_eq!((c.x_het, c.x_hom_alt, c.y_calls), (120, 100, 0), "{c:?}");
+    assert_eq!(infer(&c).0, Some(Sex::Female));
+    // A male gVCF: hom-ALT chrX, ALT-carrying chrY calls, blocks everywhere.
+    let mut b = lines_of(200, "chrX", 10_000_000, "A", "G,<NON_REF>", ".", "1/1");
+    b.extend(lines_of(
+        300,
+        "chrX",
+        40_000_000,
+        "A",
+        "<NON_REF>",
+        "END=40000500",
+        "0/0",
+    ));
+    b.extend(lines_of(
+        40,
+        "chrY",
+        12_000_000,
+        "C",
+        "T,<NON_REF>",
+        ".",
+        "1",
+    ));
+    b.extend(lines_of(
+        300,
+        "chrY",
+        13_000_000,
+        "C",
+        "<NON_REF>",
+        "END=13000500",
+        "0",
+    ));
+    let c = raw("gvcf-m", &CONTIGS, "S", &b);
+    assert_eq!((c.x_hom_alt, c.y_calls), (200, 40), "{c:?}");
+    assert_eq!(infer(&c).0, Some(Sex::Male));
+}
+
+#[test]
+fn only_the_first_sample_of_a_gt_only_vcf_is_read() {
+    // FORMAT=GT, two samples: the first is a man, the second a woman.
+    let mut b = lines_of(200, "chrX", 10_000_000, "A", "G", ".", "1/1\t0/1");
+    b.extend(lines_of(40, "chrY", 12_000_000, "C", "T", ".", "1\t0/0"));
+    let c = raw("two-samples", &CONTIGS, "S1\tS2", &b);
+    assert_eq!((c.x_het, c.x_hom_alt, c.y_calls), (0, 200, 40), "{c:?}");
+    assert_eq!(infer(&c).0, Some(Sex::Male));
+}
+
+#[test]
+fn multiallelic_snvs_on_chrx_count() {
+    let mut b = lines_of(120, "chrX", 10_000_000, "A", "C,G", ".", "1/2");
+    b.extend(lines_of(100, "chrX", 20_000_000, "A", "C,G", ".", "2/2"));
+    // A spanning deletion (`*`) or an indel allele makes it no SNV.
+    b.extend(lines_of(50, "chrX", 30_000_000, "A", "C,*", ".", "0/1"));
+    b.extend(lines_of(50, "chrX", 40_000_000, "A", "C,AT", ".", "0/1"));
+    let c = raw("multi", &CONTIGS, "S", &b);
+    assert_eq!((c.x_het, c.x_hom_alt), (120, 100), "{c:?}");
+    assert_eq!(infer(&c).0, Some(Sex::Female));
+}
+
+#[test]
+fn bare_contig_names_are_read() {
+    let mut b = lines_of(200, "X", 10_000_000, "A", "G", ".", "1/1");
+    b.extend(lines_of(40, "Y", 12_000_000, "C", "T", ".", "1"));
+    let c = raw(
+        "bare",
+        &[
+            "##contig=<ID=X,length=156040895>",
+            "##contig=<ID=Y,length=57227415>",
+        ],
+        "S",
+        &b,
+    );
+    assert_eq!((c.x_hom_alt, c.y_calls), (200, 40), "{c:?}");
+    assert!(c.y_in_header);
+    assert_eq!(infer(&c).0, Some(Sex::Male));
+}
+
+#[test]
+fn two_x_without_chry_in_the_header_is_female_with_the_xxy_caveat() {
+    let mut b = lines_of(120, "chrX", 10_000_000, "A", "G", ".", "0/1");
+    b.extend(lines_of(100, "chrX", 20_000_000, "A", "G", ".", "1/1"));
+    let c = raw(
+        "no-y-contig",
+        &["##contig=<ID=chrX,length=156040895>"],
+        "S",
+        &b,
+    );
+    assert!(!c.y_in_header);
+    let (sex, why) = infer(&c);
+    assert_eq!(sex, Some(Sex::Female));
+    assert!(why.contains("47,XXY cannot be ruled out"), "{why}");
+    let rows = table(None, &c);
+    assert_eq!(get(&rows, "y_in_header"), "no");
+    assert!(get(&rows, "sex_note").contains("47,XXY cannot be ruled out"));
+    // With chrY in the header and no calls there: female, no caveat.
+    let c = raw("y-contig", &CONTIGS, "S", &b);
+    assert!(c.y_in_header);
+    let (sex, why) = infer(&c);
+    assert_eq!(sex, Some(Sex::Female));
+    assert!(!why.contains("47,XXY"), "{why}");
 }
