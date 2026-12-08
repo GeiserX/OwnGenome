@@ -1812,6 +1812,16 @@ fn apoe_fact(ctx: &mut Ctx<'_>, summary: &Value) -> bool {
     true
 }
 
+/// The limit of a reported rs10455872 G count: a marker studied in people
+/// of European descent (Clarke 2009), rare in many other populations.
+const LPA_G_MARKER_LIMIT: &str = "rs10455872 marks a higher Lp(a) mainly in people of \
+    European ancestry and is rare in many other populations: having no G copy does not rule \
+    out a high Lp(a).";
+/// The limit of a read-depth KIV-2 count: one total for both chromosomes.
+const LPA_KIV2_SUM_LIMIT: &str = "The KIV-2 count is the total of both chromosomes: it \
+    cannot show whether one of them carries a short allele, which often goes with a \
+    higher Lp(a).";
+
 /// Lp(a) from step 46 (the KIV-2 count) and step 42's two LPA sites. Only
 /// what was read goes in: a site with no step 42 row is not cited, the rs10455872
 /// G count needs a called genotype, and with neither a KIV-2 count nor a
@@ -1853,7 +1863,8 @@ fn lpa_fact(ctx: &mut Ctx<'_>, summary: &Value) -> Option<&'static str> {
     }
     let mut value = obj([]);
     let mut parts = Vec::new();
-    if let Some(n) = og_summary::lpa::evidence(lpa).g_copies {
+    let g_copies = og_summary::lpa::evidence(lpa).g_copies;
+    if let Some(n) = g_copies {
         put(&mut value, "risk_alleles", Value::Int(n));
         parts.push(format!(
             "{n} G {} at {}",
@@ -1929,8 +1940,14 @@ fn lpa_fact(ctx: &mut Ctx<'_>, summary: &Value) -> Option<&'static str> {
         obj([("level", s("medium")), ("basis", s(basis))]),
     );
     let mut limitations = vec![s("A blood test measures Lp(a).")];
+    if g_copies.is_some() {
+        limitations.push(s(LPA_G_MARKER_LIMIT));
+    }
     if c_called {
         limitations.push(s(og_summary::lpa::C_MARKER_CAVEAT));
+    }
+    if copies.is_some() {
+        limitations.push(s(LPA_KIV2_SUM_LIMIT));
     }
     put(&mut fact, "limitations", Value::Array(limitations));
     put(&mut fact, "sensitivity", obj([("level", s("normal"))]));
