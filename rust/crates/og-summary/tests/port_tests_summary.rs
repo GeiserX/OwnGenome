@@ -795,6 +795,65 @@ fn clinical_mane_and_call_quality_keep_weak_and_unknown_rows_out_of_the_rare_cou
 }
 
 #[test]
+fn a_failed_sample_ft_stays_out_of_the_rare_high_count_from_step_23_on() {
+    // Two rare stop-gained calls with the same GT, GQ, DP and AD, both
+    // FILTER=PASS; only the sample genotype filter differs. Step 23's ranker
+    // writes the clinical VCF, and the summary reads that file.
+    let d = Sample::new("clinical-ft", "S");
+    let input = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../tests/parity/inputs/vcf-csq-rank/sample-ft.vcf"
+    ))
+    .unwrap();
+    d.put("clinical/in.vcf", &input);
+    let ranked = d.path("clinical/ranked.vcf");
+    let args: Vec<String> = [
+        "--keep",
+        "noncommon",
+        "--in",
+        d.path("clinical/in.vcf").to_str().unwrap(),
+        "--out",
+        ranked.to_str().unwrap(),
+    ]
+    .map(String::from)
+    .to_vec();
+    assert_eq!(og_vcf::rank::cli(&args), 0);
+    let ranked = std::fs::read_to_string(ranked).unwrap();
+    let record = |gene: &str| {
+        ranked
+            .lines()
+            .find(|l| !l.starts_with('#') && l.contains(&format!("|{gene}|")))
+            .unwrap_or_else(|| panic!("no {gene} record in step 23's output"))
+            .to_string()
+    };
+    let (passed, failed) = (record("MYBPC3"), record("DSP"));
+    assert!(passed.contains(";PGP_CALL=ok\t"), "{passed}");
+    assert!(passed.ends_with(":PASS"), "{passed}");
+    assert!(
+        failed.contains(";PGP_CALL=weak;PGP_CALL_WHY=FTStrandBias\t"),
+        "{failed}"
+    );
+    assert!(failed.ends_with(":StrandBias"), "{failed}");
+
+    d.gzip(CLINICAL_VCF, &ranked);
+    let summary = d.collect();
+    let sf = at(data(&summary, "clinical"), "acmg_sf");
+    expect(sf, "high_impact_rare", "1");
+    expect(sf, "high_impact_weak", "1");
+    let Value::Array(rows) = at(sf, "high_impact") else {
+        panic!("missing high impact rows")
+    };
+    let find = |gene: &str| {
+        rows.iter()
+            .find(|row| matches!(at(row, "gene"), Value::Str(g) if g == gene))
+            .unwrap_or_else(|| panic!("no {gene} row"))
+    };
+    expect(find("MYBPC3"), "weak_call", "false");
+    expect(find("DSP"), "weak_call", "true");
+    assert!(string(find("DSP"), "call_note").contains("genotype filter FT StrandBias"));
+}
+
+#[test]
 fn annotsv_postfilter_preserves_the_phase_used_by_two_hits() {
     const INPUT: &str = "annotsv/S_sv_class4_5.tsv";
     const OUTPUT: &str = "annotsv/S_sv_class4_5_checked.tsv";

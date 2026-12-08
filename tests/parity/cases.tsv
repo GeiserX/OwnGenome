@@ -77,6 +77,7 @@ vcf-csq-rank	unit-records-noncommon	vcf-csq-rank/unit-records.vcf	--keep noncomm
 vcf-csq-rank	floors	vcf-csq-rank/unit-records.vcf	--keep noncommon --rare-af 0.5 --min-gq 0 --min-dp 0 --het-lo 0 --het-hi 1 --hom-lo 0 --in unit-records.vcf --out out.vcf	out.vcf	mask:^##INFO=<ID=PGP_	vcf csq-rank
 vcf-csq-rank	rerun	vcf-csq-rank/rerun.vcf	--in rerun.vcf --out out.vcf	out.vcf	mask:^##INFO=<ID=PGP_	vcf csq-rank
 vcf-csq-rank	headers	vcf-csq-rank/headers.vcf	--keep noncommon --in headers.vcf --out out.vcf	out.vcf	mask:^##INFO=<ID=PGP_	vcf csq-rank
+vcf-csq-rank	sample-ft	vcf-csq-rank/sample-ft.vcf	--keep noncommon --in sample-ft.vcf --out out.vcf	out.vcf	mask:^##INFO=<ID=PGP_	vcf csq-rank
 vcf-csq-rank	bad-floor	vcf-csq-rank/unit-records.vcf	--min-gq abc --in unit-records.vcf --out out.vcf	out.vcf	mask:^##INFO=<ID=PGP_	vcf csq-rank
 vcf-csq-rank	hg002-vep	gen:hg002-vep.sh	--in hg002_vep.vcf --out out.vcf	out.vcf	mask:^##INFO=<ID=PGP_	vcf csq-rank
 vcf-csq-rank	hg002-vep-floors	gen:hg002-vep.sh	--keep noncommon --min-gq 60 --min-dp 40 --het-lo 0.45 --het-hi 0.55 --hom-lo 0.99 --in hg002_vep.vcf --out out.vcf	out.vcf	mask:^##INFO=<ID=PGP_	vcf csq-rank
