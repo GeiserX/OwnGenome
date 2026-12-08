@@ -33,6 +33,10 @@ pub type VKey = (String, i128, String, String);
 pub struct SvRow {
     /// `SV_chrom:SV_start-SV_end` as AnnotSV writes it.
     pub sv: String,
+    /// The source VCF's INFO, as AnnotSV copies it: its `END`, `CIPOS` and
+    /// `CIEND` say how far each breakpoint can lie from `sv`, which AnnotSV
+    /// may have widened by them. `None` without the column or a value.
+    pub info: Option<String>,
     pub sv_type: Option<String>,
     pub gt: Option<String>,
     pub ps: Option<String>,
@@ -150,6 +154,9 @@ pub(super) fn read_annotsv_with_rows(
                     py(cell(r, "SV_start")),
                     py(cell(r, "SV_end"))
                 ),
+                info: cell(r, "INFO")
+                    .filter(|v| !matches!(*v, "" | "."))
+                    .map(str::to_owned),
                 sv_type: cell(r, "SV_type").map(str::to_owned),
                 gt: some("GT"),
                 ps: some("PS"),

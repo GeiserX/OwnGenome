@@ -999,7 +999,7 @@
        "acmg_class": "4",
        "caller": "Delly",
        "support": null,
-       "via": "EPCAM exons 8 and 9, the 3' end (ENST00000263735)",
+       "via": "EPCAM exon 9, the last exon with the 3' end (ENST00000263735.9)",
        "source": "AnnotSV",
        "reason": "Population evidence for a comparable structural variant is incomplete. Review the breakpoints and coding effect.",
        "rule_condition": "Population evidence for a comparable structural variant is incomplete. Review the breakpoints and coding effect."

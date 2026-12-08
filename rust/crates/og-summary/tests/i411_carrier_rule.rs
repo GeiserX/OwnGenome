@@ -63,6 +63,7 @@ fn whole(gt: &str, ps: &str) -> Row {
 fn deletion(sv: &str, gt: &str, ps: &str, gene: &str) -> SvRow {
     SvRow {
         sv: sv.into(),
+        info: None,
         sv_type: Some("DEL".into()),
         gt: Some(gt.into()),
         ps: (ps != ".").then(|| ps.into()),

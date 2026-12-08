@@ -31,8 +31,9 @@
 #                   and a name; "." for every other gene
 #   sv_cn           yes: an AnnotSV class 4 or 5 structural variant or copy change over the gene is a
 #                   finding too (step 05); no: small variants only
-#   sv_regions      other regions whose class 4 or 5 deletion counts for this gene, as chrom:start-end
-#                   (1-based) and a name; "."
+#   sv_regions      other regions a class 4 or 5 deletion must remove whole to count for this gene, as
+#                   chrom:start-end (1-based) and a name; "." (og-summary acmg: each breakpoint is
+#                   judged on its CIPOS/CIEND range, and a deletion that may fall short is held)
 #   severity        alleles that do not count as a full loss of function, separated by ";": each is
 #                   hypomorph or pseudodeficiency, then chrom:pos:ref:alt, then a name. A
 #                   pseudodeficiency allele is set aside; a hypomorph allele counts, but the finding says
@@ -95,7 +96,7 @@ BMPR1A	HGNC:1076	AD	any	.	no	.	.	2.0	All P and LP	.	juvenile polyposis syndrome	
 SMAD4	HGNC:6770	AD	any	.	no	.	.	2.0	All P and LP	.	juvenile polyposis syndrome, hereditary hemorrhagic telangiectasia	OMIM:175050; juvenile polyposis; hemorrhagic telangiectasia; telangiectasia hereditary hemorrhagic; MONDO:0008278	3	yes	.
 TP53	HGNC:11998	AD	any	.	no	.	.	1.0	All P and LP	.	Li-Fraumeni syndrome	OMIM:151623; li fraumeni; adrenocortical carcinoma; MONDO:0018875	3	yes	.
 MLH1	HGNC:7127	AD	any	.	yes	.	.	1.0	All P and LP	.	Lynch syndrome	OMIM:609310; lynch syndrome; hereditary nonpolyposis; hereditary non polyposis; muir torre; lynch like; carcinoma of colon; colorectal cancer; colon cancer; endometrial carcinoma; endometrial cancer; MONDO:0005835; MONDO:0010159; mismatch repair cancer syndrome 1; constitutional mismatch repair deficiency; cmmrd; OMIM:276300	3	yes	.
-MSH2	HGNC:7325	AD	any	.	yes	chr2:47385166-47387020 EPCAM exons 8 and 9, the 3' end (ENST00000263735)	.	1.0	All P and LP	A deletion of the 3' end of EPCAM silences MSH2 and counts as an MSH2 finding.	Lynch syndrome	OMIM:120435; lynch syndrome; hereditary nonpolyposis; hereditary non polyposis; muir torre; lynch like; carcinoma of colon; colorectal cancer; colon cancer; endometrial carcinoma; endometrial cancer; MONDO:0005835; MONDO:0010159; mismatch repair cancer syndrome 1; constitutional mismatch repair deficiency; cmmrd; OMIM:619096	3	yes	.
+MSH2	HGNC:7325	AD	any	.	yes	chr2:47386572-47387020 EPCAM exon 9, the last exon with the 3' end (ENST00000263735.9)	.	1.0	All P and LP	A deletion of EPCAM's last exon that keeps EPCAM's promoter and first exon silences MSH2 and counts as an MSH2 finding.	Lynch syndrome	OMIM:120435; lynch syndrome; hereditary nonpolyposis; hereditary non polyposis; muir torre; lynch like; carcinoma of colon; colorectal cancer; colon cancer; endometrial carcinoma; endometrial cancer; MONDO:0005835; MONDO:0010159; mismatch repair cancer syndrome 1; constitutional mismatch repair deficiency; cmmrd; OMIM:619096	3	yes	.
 MSH6	HGNC:7329	AD	any	.	no	.	.	1.0	All P and LP	.	Lynch syndrome	OMIM:614350; lynch syndrome; hereditary nonpolyposis; hereditary non polyposis; muir torre; lynch like; carcinoma of colon; colorectal cancer; colon cancer; endometrial carcinoma; endometrial cancer; MONDO:0010159; mismatch repair cancer syndrome 1; MONDO:0005835; constitutional mismatch repair deficiency; cmmrd; OMIM:619097	3	yes	.
 PMS2	HGNC:9122	AD	any	.	no	.	.	1.0	All P and LP	.	Lynch syndrome	OMIM:614337; lynch syndrome; hereditary nonpolyposis; hereditary non polyposis; muir torre; lynch like; carcinoma of colon; colorectal cancer; colon cancer; endometrial carcinoma; endometrial cancer; MONDO:0005835; MONDO:0010159; mismatch repair cancer syndrome 1; constitutional mismatch repair deficiency; cmmrd; OMIM:619101	3	yes	.
 MEN1	HGNC:7010	AD	any	.	no	.	.	1.0	All P and LP	.	multiple endocrine neoplasia type 1	OMIM:131100; multiple endocrine neoplasia type 1; multiple endocrine neoplasia 1; men1; MONDO:0007540	3	yes	.

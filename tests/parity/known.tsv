@@ -793,3 +793,4 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+summary-collect	cb-full,cb-quoted-dosage,cb-quoted-interval,cb-quoted-smn,cb-unicode-contig	*.json	sci-epcam-3prime-deletion: the MSH2 rule region is EPCAM exon 9, the last exon that the deletion must remove whole (ENST00000263735.9), so the via name of the synthetic EPCAM deletion changes; it stays not reported

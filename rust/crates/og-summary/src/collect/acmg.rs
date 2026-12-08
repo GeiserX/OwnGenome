@@ -618,10 +618,44 @@ impl Cand {
 }
 
 /// The first base of EPCAM's canonical transcript (ENST00000263735.9, exon
-/// 1, GRCh38). A deletion of EPCAM's 3' end silences MSH2 by transcription
-/// from EPCAM's promoter running on into MSH2, so a deletion that starts at
-/// or before it removes the promoter that read-through needs.
+/// 1, GRCh38).
 const EPCAM_TSS: i128 = 47_369_311;
+
+/// The last base of EPCAM's first exon (ENST00000263735.9, GRCh38). A
+/// deletion of EPCAM's 3' end silences MSH2 by transcription from EPCAM's
+/// own promoter running on into MSH2 (Ligtenberg et al., Nat Genet 2009), so
+/// the deletion counts only when it starts after this base: EPCAM's
+/// promoter, start and first exon are kept. One that may reach it is held.
+const EPCAM_EXON1_END: i128 = 47_369_581;
+
+/// The range each breakpoint of a deletion at `start`-`end` (AnnotSV's
+/// `SV_start` and `SV_end`) can lie in, from the source INFO's `CIPOS`,
+/// `CIEND` and `END` (VCF 4.3 section 3: each breakpoint is within its
+/// confidence interval). AnnotSV may already have widened `start` and `end`
+/// by them, or not, so the ranges hold both readings: `start` may be the
+/// first base minus `CIPOS`'s left offset, and `end` the end plus `CIEND`'s
+/// right one. A call without them has exact breakpoints.
+fn breakpoint_bounds(start: i128, end: i128, info: Option<&str>) -> ((i128, i128), (i128, i128)) {
+    let info = text::info_map(info.unwrap_or(""));
+    let ci = |key: &str| {
+        let (a, b) = info
+            .get(key)
+            .and_then(|v| v.split_once(','))
+            .unwrap_or(("0", "0"));
+        let n = |v: &str| v.trim().parse::<i128>().ok();
+        match (n(a), n(b)) {
+            (Some(a), Some(b)) => (a.min(0), b.max(0)),
+            _ => (0, 0),
+        }
+    };
+    let ((p0, p1), (e0, e1)) = (ci("CIPOS"), ci("CIEND"));
+    let first = (start + p0, start - p0 + p1);
+    let last = match info.get("END").and_then(|v| v.parse::<i128>().ok()) {
+        Some(e) => ((e + e0).min(end - e1 + e0), (e + e1).max(end)),
+        None => (end - e1 + e0, end + e1),
+    };
+    (first, last)
+}
 
 /// `CHROM:POS:REF:ALT` joined by `|`, as step 06 writes `PGP_JOINED_FROM`.
 /// `sf_structural`: step 05's class 4 and 5 SVs in genes whose rule allows
@@ -682,40 +716,53 @@ fn sf_structural(
         );
         for (g, rule) in rules {
             for (c, rs, re, name) in &rule.sv_regions {
+                // A class 4 or 5 deletion of EPCAM that may reach its
+                // transcript up to the region's end is listed: as a finding
+                // when it meets the rule below, else held for review.
                 if let (Some(an), Some(bn)) = (an, bn)
                     && sv_type == "DEL"
                     && x.disrupted_genes.iter().any(|gene| gene == "EPCAM")
                     && *c == chrom
-                    && an <= *re
-                    && bn >= *rs
                     && !hits.contains_key(g)
+                    && let ((s0, s1), (e0, e1)) = breakpoint_bounds(an, bn, x.info.as_deref())
+                    && s0 <= *re
+                    && e1 >= EPCAM_TSS
                 {
                     hits.insert(g.clone(), Some(name.clone()));
-                    // Only a deletion of EPCAM's 3' end (its last exon
-                    // through the end of the transcript) that leaves EPCAM
-                    // transcribed silences MSH2, by read-through from
-                    // EPCAM's own promoter: a deletion that keeps the end,
-                    // or that also removes EPCAM's start and promoter, is
-                    // held for review.
-                    if bn < *re {
-                        epcam_held.insert(
-                            g.clone(),
-                            format!(
-                                "This deletion overlaps the last exons of EPCAM but keeps the gene's 3' end. \
-                                 Only a deletion of EPCAM's 3' end is known to silence {g}: check the \
-                                 breakpoints before reading it as a {g} finding."
-                            ),
-                        );
-                    } else if an <= EPCAM_TSS {
-                        epcam_held.insert(
-                            g.clone(),
-                            format!(
-                                "This deletion removes EPCAM's 3' end but also its start and promoter, so \
-                                 nothing shows EPCAM is still transcribed into {g}, the route by which a \
-                                 3' deletion silences it. Check the breakpoints and {g} itself before \
-                                 reading it as a {g} finding."
-                            ),
-                        );
+                    // Only a deletion that removes the whole region (EPCAM's
+                    // last exon, with its 3' end) and keeps EPCAM's promoter
+                    // and first exon silences MSH2, by read-through from
+                    // EPCAM's own promoter. Each breakpoint is judged on the
+                    // whole range it can lie in: a deletion that may fall
+                    // short of either is held for review.
+                    let may_remove = s0 <= *rs && e1 >= *re;
+                    let may_keep = s1 > EPCAM_EXON1_END;
+                    let why = if !may_remove {
+                        Some(format!(
+                            "This deletion overlaps EPCAM but does not remove all of its last exon, with the \
+                             gene's 3' end. Only a deletion of EPCAM's last exon is known to silence {g}: \
+                             check the breakpoints before reading it as a {g} finding."
+                        ))
+                    } else if !may_keep {
+                        Some(format!(
+                            "This deletion removes EPCAM's 3' end but also its first exon and promoter, so \
+                             nothing shows EPCAM is still transcribed into {g}, the route by which a \
+                             3' deletion silences it. Check the breakpoints and {g} itself before \
+                             reading it as a {g} finding."
+                        ))
+                    } else if s1 > *rs || e0 < *re || s0 <= EPCAM_EXON1_END {
+                        Some(format!(
+                            "The breakpoints of this deletion are not exact (CIPOS or CIEND): it may not \
+                             remove all of EPCAM's last exon, or may reach EPCAM's first exon and \
+                             promoter. Only a deletion of EPCAM's last exon that keeps its promoter is \
+                             known to silence {g}: check the breakpoints before reading it as a {g} \
+                             finding."
+                        ))
+                    } else {
+                        None
+                    };
+                    if let Some(why) = why {
+                        epcam_held.insert(g.clone(), why);
                     }
                 }
             }
@@ -1586,9 +1633,11 @@ mod tests {
      {
         use super::super::two_hits::SvRow;
         let rules = acmg_sf_rules(SF_CASE_ASSETS).unwrap();
-        let end = rules["MSH2"].sv_regions[0].2;
-        let del_in = |start: i128, stop: i128, genes: &[&str]| SvRow {
+        let (_, first, end, _) = rules["MSH2"].sv_regions[0].clone();
+        assert_eq!((first, end), (47_386_572, 47_387_020));
+        let del_ci = |start: i128, stop: i128, genes: &[&str], info: Option<&str>| SvRow {
             sv: format!("chr2:{start}-{stop}"),
+            info: info.map(str::to_owned),
             sv_type: Some("DEL".into()),
             gt: Some("0/1".into()),
             ps: None,
@@ -1601,6 +1650,7 @@ mod tests {
             common: false,
             clinical_common: Some("no".into()),
         };
+        let del_in = |start: i128, stop: i128, genes: &[&str]| del_ci(start, stop, genes, None);
         let del = |start: i128, stop: i128| del_in(start, stop, &["EPCAM"]);
         let run = |row: SvRow| {
             let inp = DeletionInputs {
@@ -1615,32 +1665,106 @@ mod tests {
                 .map(|c| c.apart)
                 .collect::<Vec<_>>()
         };
-        // Through the 3' end: an MSH2 finding.
-        assert_eq!(run(del(47_386_000, 47_388_000)), vec![None]);
-        assert_eq!(run(del(47_386_000, end)), vec![None]);
-        // Exon 8 only, the 3' end kept: no MSH2 finding, only review.
-        let partial = run(del(47_385_200, 47_385_400));
-        assert_eq!(partial.len(), 1);
-        let why = partial[0]
-            .as_deref()
-            .expect("a partial EPCAM deletion is held for review");
-        assert!(why.contains("3' end"), "{why}");
-        // The whole of EPCAM, its promoter too, with MSH2 intact: EPCAM is
-        // not transcribed into MSH2, so this is held for review, not an MSH2
-        // finding. A deletion from just after EPCAM's start keeps it.
-        for start in [47_300_000, 47_369_311] {
-            let whole = run(del(start, 47_390_000));
-            assert_eq!(whole.len(), 1, "{start}");
-            let why = whole[0]
-                .as_deref()
-                .expect("a deletion of all of EPCAM is held for review");
-            assert!(why.contains("promoter"), "{why}");
+        let held = |row: SvRow, words: &str| {
+            let out = run(row);
+            assert_eq!(out.len(), 1);
+            let why = out[0].clone().expect("held for review");
+            assert!(why.contains(words), "{why}");
+        };
+        // From intron 1 (EPCAM's promoter and first exon kept) through the
+        // whole last exon: an MSH2 finding. So is one from inside exon 8.
+        assert_eq!(run(del(47_370_000, 47_388_000)), vec![None]);
+        assert_eq!(run(del(47_385_180, end)), vec![None]);
+        assert_eq!(run(del(first, end)), vec![None]);
+        // A deletion that starts inside the last exon keeps part of it, and
+        // one of exon 8 alone keeps all of it: review only.
+        held(
+            del(47_386_600, 47_388_000),
+            "does not remove all of its last exon",
+        );
+        held(
+            del(first + 1, 47_388_000),
+            "does not remove all of its last exon",
+        );
+        held(
+            del(47_385_200, 47_385_400),
+            "does not remove all of its last exon",
+        );
+        held(
+            del(47_386_000, end - 1),
+            "does not remove all of its last exon",
+        );
+        // The whole of EPCAM, its promoter too, with MSH2 intact; or from
+        // just after EPCAM's first base, inside exon 1: EPCAM is not shown
+        // to be transcribed into MSH2, so review only.
+        for start in [47_300_000, 47_369_311, 47_369_312, 47_369_581] {
+            held(del(start, 47_390_000), "first exon and promoter");
         }
-        assert_eq!(run(del(47_369_312, 47_390_000)), vec![None]);
+        assert_eq!(run(del(47_369_582, 47_390_000)), vec![None]);
+        // AnnotSV widens a Delly interval by CIPOS and CIEND. An end widened
+        // past the last exon from an END inside it, or a start widened to
+        // before it from one inside it, may keep part of it: review.
+        held(
+            del_ci(
+                47_386_000,
+                47_387_050,
+                &["EPCAM"],
+                Some("SVTYPE=DEL;END=47387000;CIPOS=-50,50;CIEND=-50,50"),
+            ),
+            "not exact",
+        );
+        held(
+            del_ci(
+                47_386_500,
+                47_388_000,
+                &["EPCAM"],
+                Some("SVTYPE=DEL;END=47387950;CIPOS=-100,100;CIEND=-50,50"),
+            ),
+            "not exact",
+        );
+        // A start widened back into exon 1 from one in intron 1 may reach
+        // the first exon, so it is held, not set aside as a promoter loss.
+        held(
+            del_ci(
+                47_369_300,
+                47_390_000,
+                &["EPCAM"],
+                Some("SVTYPE=DEL;END=47390000;CIPOS=-500,500"),
+            ),
+            "not exact",
+        );
+        // Narrow intervals that stay clear of both boundaries still count.
+        assert_eq!(
+            run(del_ci(
+                47_370_000,
+                47_388_050,
+                &["EPCAM"],
+                Some("SVTYPE=DEL;END=47388000;CIPOS=-20,20;CIEND=-50,50"),
+            )),
+            vec![None]
+        );
         // A deletion that also disrupts MSH2 counts through MSH2 itself.
         assert_eq!(
             run(del_in(47_300_000, 47_420_000, &["EPCAM", "MSH2"])),
             vec![None]
+        );
+    }
+
+    #[test]
+    fn a_breakpoint_range_holds_both_readings_of_annotsv() {
+        assert_eq!(breakpoint_bounds(100, 200, None), ((100, 100), (200, 200)));
+        assert_eq!(
+            breakpoint_bounds(90, 210, Some("END=200;CIPOS=-10,10;CIEND=-10,10")),
+            ((80, 110), (190, 210))
+        );
+        // Without END, `end` may be widened or not.
+        assert_eq!(
+            breakpoint_bounds(100, 200, Some("CIEND=-5,10")),
+            ((100, 100), (185, 210))
+        );
+        assert_eq!(
+            breakpoint_bounds(100, 200, Some("CIPOS=x,y")),
+            ((100, 100), (200, 200))
         );
     }
 
