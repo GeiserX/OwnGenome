@@ -9,7 +9,8 @@ name: ALT depth A/B
 #
 # A dispatch-only workflow cannot run before it is on main, so a push that
 # changes the script or this file runs it too (not on main itself, where a
-# dispatch reruns it). Public repo: the GitHub-hosted runner is free here.
+# dispatch reruns it). Runners: OG_LINUX_RUNNER (a JSON label array), else
+# ubuntu-latest.
 on:
   push:
     branches-ignore: [main]
@@ -27,7 +28,7 @@ concurrency:
 
 jobs:
   alt-depth-ab:
-    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     # Two whole-genome index builds and four mappings; the fixture may still
     # be building when this starts (the script waits up to 90 minutes).
     timeout-minutes: 240
