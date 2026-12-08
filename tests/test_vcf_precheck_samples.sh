@@ -277,7 +277,10 @@ awk -F'\t' -v OFS='\t' '!/^#/ { $7 = "PASS" } { print }' "${WORK}/array.vcf" > "
 awk -F'\t' -v OFS='\t' '!/^#/ && ++n == 1 { $7 = "PASS" } { print }' "${WORK}/array.vcf" > "${WORK}/array-mixed.vcf"
 awk '/^#CHROM/ { print "##PGP_SOURCE=genotyping_array" } !/^##source=/ { print }' \
   "${WORK}/array-pass.vcf" > "${WORK}/pgp-pass.vcf"
-for case in array-pass array-mixed pgp-pass; do
+# An older chip-to-vcf file keeps only bcftools' converter command line.
+awk '/^#CHROM/ { print "##bcftools_convertCommand=convert --tsv2vcf /genome/S1/raw/S1_tsv2vcf.tsv -f /genome/ref.fa -s S1" } !/^##source=/ { print }' \
+  "${WORK}/array-pass.vcf" > "${WORK}/legacy-pass.vcf"
+for case in array-pass array-mixed pgp-pass legacy-pass; do
   run_precheck "${WORK}/${case}.vcf"
   copy="${TASK_DIR}/S1.unfiltered_as_pass.vcf.gz"
   if [ "$RC" -eq 0 ] && grep -qx 'FILTER_STATUS=array_review' <<<"$OUT" && [ -f "${copy}.tbi" ] &&

@@ -235,8 +235,12 @@ process VCF_PRECHECK {
     # Array provenance, as og_clinvar::array_source reads it. FILTER says
     # which site filters a record passed, not which assay made the call, so
     # a tagged array VCF whose records say PASS still needs the opt-in for PGx.
+    # Older chip-to-vcf files keep only bcftools' converter command line.
     ARRAY=0
-    if grep -Fxq -e '##source=OwnGenome-chip-to-vcf' -e '##PGP_SOURCE=genotyping_array' header.txt; then
+    if awk '
+        \$0 == "##source=OwnGenome-chip-to-vcf" || \$0 == "##PGP_SOURCE=genotyping_array" { found = 1 }
+        index(\$0, "##bcftools_convertCommand=convert --tsv2vcf ") == 1 && index(\$0, "/raw/") && index(\$0, "_tsv2vcf.tsv") { found = 1 }
+        END { exit !found }' header.txt; then
         ARRAY=1
     fi
 
