@@ -172,16 +172,18 @@ if "$S" select "${WORK}/changed.txt" 2> /dev/null | grep -qx consumer-export-1; 
 else bad "the real table does not run consumer-export-1 when its fixture changes"; fi
 
 # Each of these committed fixtures, changed alone, runs the cases that read it.
-for pair in tests/smoke/stranger_input.vcf.in:expansions-and-rfc1-1-motif \
-            tests/smoke/stranger_input.vcf.in:nextflow-report-parity-1-sections \
-            tests/smoke/stranger_input.vcf.in:str-catalog-1-strchive \
-            tests/smoke/vntyper_testdata.sh:vntyper-1 \
-            tests/fixtures/vcf/stub-sample-countless.tbi:input-validation-synthetic; do
-  fixture=${pair%%:*} case_name=${pair#*:}
+# Fixture and case are separated by a space: "path:name" reads as an image tag to check-images.sh.
+while read -r fixture case_name; do
   printf '%s\n' "$fixture" > "${WORK}/changed.txt"
   if "$S" select "${WORK}/changed.txt" 2> /dev/null | grep -qx "$case_name"; then ok "the real table runs ${case_name} when ${fixture} changes"
   else bad "the real table does not run ${case_name} when ${fixture} changes"; fi
-done
+done << 'PAIRS'
+tests/smoke/stranger_input.vcf.in expansions-and-rfc1-1-motif
+tests/smoke/stranger_input.vcf.in nextflow-report-parity-1-sections
+tests/smoke/stranger_input.vcf.in str-catalog-1-strchive
+tests/smoke/vntyper_testdata.sh vntyper-1
+tests/fixtures/vcf/stub-sample-countless.tbi input-validation-synthetic
+PAIRS
 
 printf '%s\n' bin/check_revel_header.sh > "${WORK}/changed.txt"
 selected=$("$S" select "${WORK}/changed.txt" 2> "${WORK}/why.txt")
