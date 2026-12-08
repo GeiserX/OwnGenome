@@ -1,6 +1,7 @@
 metric	value
 status	not assessed
 message	MoChA gave no call rate or phased BAF autocorrelation, so its sample filter cannot be applied
+unassessed_autosomes	.
 depth	30.0
 het_sites	18000
 phased_het_sites	18000

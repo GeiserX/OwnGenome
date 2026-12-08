@@ -1,6 +1,7 @@
 metric	value
 status	not assessed
 message	call rate 0.9500 is under 0.97 (MoChA's sample filter)
+unassessed_autosomes	.
 depth	30.0
 het_sites	18000
 phased_het_sites	18000

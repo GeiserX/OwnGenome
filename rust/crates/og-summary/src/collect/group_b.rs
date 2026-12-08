@@ -325,11 +325,21 @@ fn read_structural_evidence(
     let stats = output(std::slice::from_ref(&stats_file));
     match (mosaic, stats) {
         (Some(path), Some(stats)) => {
-            context
+            // A partial run is no evidence on the autosomes it left out,
+            // and stands on the others.
+            let unassessed = context
                 .evidence
                 .read_file(Scope::All, "MoChA", &stats_file, |rows| {
                     two_hits::read_mosaic_status(&stats, rows)
                 });
+            for chrom in unassessed.unwrap_or_default() {
+                context.evidence.gap(
+                    Scope::Region(chrom.clone(), 0, i128::MAX),
+                    "MoChA",
+                    &stats_file,
+                    &format!("no heterozygous site on {chrom}, so MoChA did not assess it"),
+                );
+            }
             add_overlaps(context, "MoChA", &mosaic_file, |rows| {
                 two_hits::read_mosaic_overlaps(&path, rows)
             });

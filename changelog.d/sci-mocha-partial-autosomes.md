@@ -1,1 +1,1 @@
-- MoChA (step 51) now reports a sample as partial when some autosomes have no heterozygous site, names them, and limits "no mosaic alteration reported" to the assessed autosomes.
+- MoChA (step 51) now reports a sample as partial when some autosomes have no heterozygous site, names them, holds any call on them, limits "no mosaic alteration reported" to the assessed autosomes, and treats its copy-number evidence as missing on the unassessed autosomes only.

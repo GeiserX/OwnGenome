@@ -793,17 +793,23 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
-mocha-report	one	s.tsv	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess.
+mocha-report	one	s.tsv	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess. The summary lists those autosomes in unassessed_autosomes.
 mocha-report	one	stdout	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess.
-mocha-report	under-floor	s.tsv	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess.
+mocha-report	under-floor	s.tsv	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess. The summary lists those autosomes in unassessed_autosomes.
 mocha-report	under-floor	stdout	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess.
-mocha-report	5x	s.tsv	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess.
+mocha-report	5x	s.tsv	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess. The summary lists those autosomes in unassessed_autosomes.
 mocha-report	5x	stdout	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess.
-mocha-report	filters	s.tsv	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess.
-mocha-report	filters	stdout	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess.
-mocha-report	two-samples	s.tsv	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess.
+mocha-report	filters	s.tsv	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess. The summary lists those autosomes in unassessed_autosomes.
+mocha-report	filters	stdout	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess. Its chr1 call is held, so 2 of 8 calls are reported, not 3.
+mocha-report	two-samples	s.tsv	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess. The summary lists those autosomes in unassessed_autosomes.
 mocha-report	two-samples	stdout	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess.
-mocha-report	crlf	s.tsv	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess.
+mocha-report	crlf	s.tsv	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess. The summary lists those autosomes in unassessed_autosomes.
 mocha-report	crlf	stdout	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess.
-mocha-report	sample-not-in-stats	s.tsv	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess.
+mocha-report	sample-not-in-stats	s.tsv	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess. The summary lists those autosomes in unassessed_autosomes.
 mocha-report	sample-not-in-stats	stdout	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess.
+mocha-report	filters	o.tsv	The chr1 call is on an autosome with no heterozygous site in the sites table, so it is held with that reason.
+mocha-report	low-call-rate	s.tsv	The summary has an unassessed_autosomes row; it is "." here, as on every sample that is not partial.
+mocha-report	nan-call-rate	s.tsv	The summary has an unassessed_autosomes row; it is "." here, as on every sample that is not partial.
+mocha-report	autocorrelation	s.tsv	The summary has an unassessed_autosomes row; it is "." here, as on every sample that is not partial.
+mocha-report	unphased	s.tsv	The summary has an unassessed_autosomes row; it is "." here, as on every sample that is not partial.
+mocha-report	no-calls	s.tsv	The summary has an unassessed_autosomes row; it is "." here, as on every sample that is not partial.

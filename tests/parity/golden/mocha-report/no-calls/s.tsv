@@ -1,6 +1,7 @@
 metric	value
 status	assessed
 message	.
+unassessed_autosomes	.
 depth	30.0
 het_sites	2090000
 phased_het_sites	2068000

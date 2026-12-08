@@ -1,6 +1,7 @@
 metric	value
 status	not assessed
 message	no heterozygous site is phased, so MoChA cannot follow a haplotype
+unassessed_autosomes	.
 depth	30.0
 het_sites	18000
 phased_het_sites	0

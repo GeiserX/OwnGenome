@@ -1068,15 +1068,43 @@ fn read_interval(row: &pycompat::csv::DictRow) -> Result<(&str, i128, i128), Str
     }
 }
 
-pub(super) fn read_mosaic_status(path: &str, checked: &mut EvidenceRows) -> Result<(), String> {
+/// Step 51's summary: the autosomes MoChA did not assess. `assessed` gives
+/// none; `partial` gives those its `unassessed_autosomes` row names (one
+/// name each, chr1 to chr22), so the gap covers only them. Any other status,
+/// or a partial one without that row, is no mosaic evidence at all.
+pub(super) fn read_mosaic_status(
+    path: &str,
+    checked: &mut EvidenceRows,
+) -> Result<Vec<String>, String> {
     let rows = checked.table(path, &["metric", "value"], Ok)?;
-    if !rows
-        .iter()
-        .any(|row| cell(row, "metric") == Some("status") && cell(row, "value") == Some("assessed"))
-    {
-        return Err("missing mosaic copy-number evidence".into());
+    let value = |k: &str| {
+        rows.iter()
+            .find(|row| cell(row, "metric") == Some(k))
+            .and_then(|row| cell(row, "value"))
+    };
+    match value("status") {
+        Some("assessed") => Ok(Vec::new()),
+        Some("partial") => {
+            let autosome = |c: &str| {
+                c.strip_prefix("chr")
+                    .unwrap_or(c)
+                    .parse::<u8>()
+                    .is_ok_and(|n| (1..=22).contains(&n))
+            };
+            let named: Vec<String> = value("unassessed_autosomes")
+                .unwrap_or("")
+                .split(',')
+                .map(str::trim)
+                .filter(|c| !c.is_empty() && *c != ".")
+                .map(str::to_owned)
+                .collect();
+            if named.is_empty() || !named.iter().all(|c| autosome(c)) {
+                return Err("a partial mosaic status without the autosomes it left out".into());
+            }
+            Ok(named)
+        }
+        _ => Err("missing mosaic copy-number evidence".into()),
     }
-    Ok(())
 }
 
 pub(super) fn read_mosaic_overlaps(
