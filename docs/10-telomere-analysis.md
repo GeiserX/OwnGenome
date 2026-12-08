@@ -4,7 +4,7 @@
 Estimates relative telomere content from WGS BAM files by quantifying telomeric repeat reads (TTAGGG/CCCTAA).
 
 ## Why
-Telomere length correlates with cellular aging at a population level. Comparing telomere content between individuals of similar age, sequenced on the same platform, provides a rough relative comparison. However, telomere length alone is not established as a clinically important standalone risk marker for individuals — it provides only a rough estimate of aging rate and is influenced by many non-age factors (genetics, cell type, technical variables).
+Telomere length correlates with cellular aging at a population level. Comparing telomere content between individuals of similar age provides a rough relative comparison only when the samples come from the same specimen type (saliva and blood differ), the same library preparation and the same sequencing batch or lab; a shared platform alone is not enough. However, telomere length alone is not established as a clinically important standalone risk marker for individuals — it provides only a rough estimate of aging rate and is influenced by many non-age factors (genetics, cell type, technical variables).
 
 ## Tool
 - **TelomereHunter2** 1.0.12 (German Cancer Research Center; GPL-3.0), the maintained Python 3 successor of TelomereHunter
@@ -66,7 +66,7 @@ TelomereHunter2 uses `-ibt` (input BAM tumor) for a single-sample analysis. No `
 ## Key Metric
 - **`tel_content`** — intratelomeric reads per million reads with 48-52% GC, the GC content of telomeric repeats (TelomereHunter2 divides the intratelomeric read count by `total_reads_with_tel_gc`, as TelomereHunter 1.1.0 did). It is a relative telomere content, not a telomere length; the report labels it "Telomere content (relative)"
 - Higher values indicate longer/more abundant telomeres
-- Compare only between samples sequenced on the same platform. The value is not an age
+- Compare only with samples of a similar age from the same specimen type (saliva and blood differ), the same library preparation and the same sequencing batch or lab; a shared platform alone is not enough. Telomere content shifts with the specimen, the DNA extraction, the library preparation and the sequencing batch. The value is not an age
 
 ### Read-count check
 

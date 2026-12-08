@@ -316,13 +316,13 @@ The Y-chromosome haplogroup ([step 37](37-y-haplogroup.md), male samples) is the
 
 ## Telomere Length Comparison
 
-Telomere length (step 10) is most informative when compared between samples of **similar age** sequenced on the **same platform**:
+Telomere content (step 10) can be compared only between samples of **similar age** from the **same specimen type** (saliva and blood differ), the **same library preparation** and the **same sequencing batch or lab**; a shared platform alone is not enough:
 
 - **Partners of similar age:** Should be roughly similar. Significant differences (>20%) may reflect lifestyle, stress, or genetic factors.
 - **Parent-child:** Parent will generally have shorter telomeres. The difference correlates loosely with age gap.
 - **Siblings:** Similar telomere lengths expected. Large differences may be worth investigating with a clinical telomere assay.
 
-**Caution:** TelomereHunter's `tel_content` is a rough estimate. Only use it for relative comparisons between samples processed identically. Do not compare with values from other labs, papers, or sequencing platforms.
+**Caution:** TelomereHunter's `tel_content` is a rough estimate. Only use it for relative comparisons between samples processed identically: the same specimen type, library preparation and sequencing batch. Do not compare with values from other labs, batches, papers, or sequencing platforms.
 
 ---
 
