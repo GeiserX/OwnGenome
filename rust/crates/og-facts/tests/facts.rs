@@ -3174,3 +3174,43 @@ fn unread_step36_leaves_an_untyped_hla_locus_not_assessed() {
     assert_eq!(st(coverage(&b, "HLA-B")[0], &["state"]), "partial");
     assert!(fact(&b, "hla", "HLA-B").is_empty());
 }
+
+/// The limitations of a fact, as text.
+fn limits(f: &Value) -> Vec<&str> {
+    arr(f, "limitations").iter().map(|v| st(v, &[])).collect()
+}
+
+#[test]
+fn apoe_keeps_its_studies_and_their_limits_beside_the_odds_ratio() {
+    let rules = std::fs::read_to_string(repo().join("assets/genotype_rules.tsv")).unwrap();
+    let note = rules
+        .lines()
+        .map(|l| l.split('\t').collect::<Vec<_>>())
+        .find(|c| c.len() >= 7 && c[0] == "rule" && c[1] == "APOE")
+        .map(|c| c[6].to_owned())
+        .expect("the APOE rule");
+    assert!(note.contains("people of European descent"), "{note}");
+    // A reading that quotes an odds ratio, as step 42 writes it for e3/e4.
+    let odds = full_sections().replace(
+        r#""reading":"One e4.""#,
+        r#""reading":"One e4: odds of late-onset Alzheimer's disease about 3.2 times those of e3/e3. A risk factor, not a diagnosis.""#,
+    );
+    let (b, _) = run("apoe-odds", &odds);
+    let apoe = fact(&b, "risk_marker", "APOE")[0];
+    assert_eq!(limits(apoe), [note.as_str()], "{apoe:?}");
+    let summary = st(apoe, &["summary"]);
+    assert!(summary.contains("about 3.2 times"), "{summary}");
+    assert!(
+        summary.contains("studies of people of European descent (Farrer 1997)"),
+        "{summary}"
+    );
+    assert!(summary.contains("not a lifetime risk"), "{summary}");
+    // A reading with no odds ratio carries the note in its limitations only.
+    let (b, _) = run("apoe-plain", &full_sections());
+    let apoe = fact(&b, "risk_marker", "APOE")[0];
+    assert_eq!(limits(apoe), [note.as_str()], "{apoe:?}");
+    assert_eq!(
+        st(apoe, &["summary"]),
+        "APOE e3/e4. One e4. It is not a diagnosis."
+    );
+}

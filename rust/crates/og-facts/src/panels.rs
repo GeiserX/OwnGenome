@@ -66,6 +66,9 @@ pub struct Panels {
     pub refget: HashMap<String, (String, u64)>,
     /// The two APOE sites: rs429358 (e4) and rs7412 (e2).
     pub apoe: Vec<Site>,
+    /// The note of the APOE genotype rule: the studies its odds ratios
+    /// come from and what they do not say (the HTML report shows it too).
+    pub apoe_note: String,
     /// The LPA sites of the traits panel (rs10455872, rs3798220).
     pub lpa: Vec<Site>,
     /// The site of each one-site PGx gene, which a PGx fact cites.
@@ -179,6 +182,9 @@ impl Panels {
         let text = std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))?;
         for l in text.lines() {
             let c: Vec<&str> = l.split('\t').collect();
+            if c.len() >= 7 && c[0] == "rule" && c[1] == "APOE" {
+                c[6].clone_into(&mut p.apoe_note);
+            }
             if c.len() >= 7 && c[0] == "site" && c[1] == "APOE" {
                 p.apoe.push(Site {
                     rsid: c[2].to_owned(),
@@ -193,6 +199,9 @@ impl Panels {
         }
         if p.apoe.len() != 2 {
             return Err(format!("{}: want the two APOE sites", f.display()));
+        }
+        if p.apoe_note.trim().is_empty() {
+            return Err(format!("{}: want the note of the APOE rule", f.display()));
         }
         let f = assets.join("traits.tsv");
         for r in rows(&f)? {

@@ -1767,7 +1767,17 @@ fn apoe_fact(ctx: &mut Ctx<'_>, summary: &Value) -> bool {
     }
     let e4 = pair.contains("e4");
     let reading = rule.and_then(|r| text(r, &["reading"])).unwrap_or_default();
-    let fact = obj([
+    // The rule note's first sentence names the studies and says the numbers
+    // are their odds ratios, not a lifetime risk: it stays beside an odds
+    // ratio, and the whole note goes in the limitations, as in the report.
+    let note = ctx.panels.apoe_note.as_str();
+    let context = if reading.contains("odds") {
+        note.split_once(". ")
+            .map_or_else(|| format!(" {note}"), |(first, _)| format!(" {first}."))
+    } else {
+        String::new()
+    };
+    let mut fact = obj([
         ("id", s(&fact_id("risk_marker", "APOE", "APOE"))),
         ("category", s("risk_marker")),
         ("gene", s("APOE")),
@@ -1776,7 +1786,7 @@ fn apoe_fact(ctx: &mut Ctx<'_>, summary: &Value) -> bool {
         (
             "summary",
             s(&clean_text(&format!(
-                "APOE {pair}. {reading} It is not a diagnosis."
+                "APOE {pair}. {reading}{context} It is not a diagnosis."
             ))),
         ),
         (
@@ -1808,6 +1818,11 @@ fn apoe_fact(ctx: &mut Ctx<'_>, summary: &Value) -> bool {
         ),
         ("origin", origin(summary, "traits", "42")),
     ]);
+    put(
+        &mut fact,
+        "limitations",
+        Value::Array(vec![s(&clean_text(note))]),
+    );
     ctx.push(fact);
     true
 }
