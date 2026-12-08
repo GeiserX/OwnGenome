@@ -353,6 +353,46 @@ fn prnp_grade_requires_evidence_for_additional_octapeptides() {
             "uncertain",
         ),
         (
+            6,
+            "6-6",
+            "PASS",
+            "SPANNING",
+            8,
+            0,
+            "CCTCATGGTGGTGGCTGGGGGCAG",
+            "uncertain",
+        ),
+        (
+            7,
+            "7-7",
+            "PASS",
+            "SPANNING",
+            8,
+            0,
+            "CCTCATGGTGGTGGCTGGGGGCAG",
+            "uncertain",
+        ),
+        (
+            5,
+            "5-6",
+            "PASS",
+            "SPANNING",
+            8,
+            0,
+            "CCTCATGGTGGTGGCTGGGGGCAG",
+            "uncertain",
+        ),
+        (
+            8,
+            "8-9",
+            "PASS",
+            "SPANNING",
+            8,
+            0,
+            "CCTCATGGTGGTGGCTGGGGGCAG",
+            "uncertain",
+        ),
+        (
             9,
             "9-11",
             "PASS",
@@ -421,11 +461,26 @@ fn prnp_grade_requires_evidence_for_additional_octapeptides() {
             expected,
             "{n}: {locus:?}"
         );
+        let note = fields.get("clinical_note").map_or("", text);
         if expected == "action" {
-            assert!(text(at(locus, &["clinical_note"])).contains("five additional octapeptides"));
-        } else if (5..=8).contains(&n) {
+            assert!(note.contains("five additional octapeptides"));
+        } else if ci == "5-5" {
+            assert!(note.contains("one additional octapeptide"), "{note}");
+            assert!(note.contains("uncertain clinical significance"), "{note}");
+        } else if ci == format!("{n}-{n}") && (6..=8).contains(&n) {
             assert!(
-                text(at(locus, &["clinical_note"])).contains("one to four additional octapeptides")
+                note.contains("two to four additional octapeptides"),
+                "{note}"
+            );
+            assert!(
+                note.contains("reported in people with inherited prion disease"),
+                "{note}"
+            );
+            assert!(note.contains("penetrance"), "{note}");
+        } else if matches!(ci, "5-6" | "8-9") {
+            assert!(
+                note.contains("cannot resolve how many octapeptides"),
+                "{ci}: {note}"
             );
         }
     }

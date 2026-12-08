@@ -147,7 +147,7 @@ fn recollection_note(l: &Value) -> Result<Option<&'static str>, Malformed> {
             "Smaller C9ORF72 expansions have uncertain clinical significance. There is no validated diagnostic cutoff. Refresh the repeat section to apply the current interpretation.",
         ),
         "PRNP" => Some(
-            "The reference tract has four octapeptides and is measured separately from the adjacent nonapeptide. One to four extra octapeptides have uncertain clinical significance. Refresh this summary from the original repeat calls to assess the evidence. A targeted clinical PRNP test can confirm the repeat sequence and size.",
+            "The reference tract has four octapeptides and is measured separately from the adjacent nonapeptide. One extra octapeptide has uncertain clinical significance. Two to four extra octapeptides have been reported in people with inherited prion disease, with reduced or unknown penetrance. Refresh this summary from the original repeat calls to assess the evidence. A targeted clinical PRNP test can confirm the repeat sequence and size.",
         ),
         "ZFHX3" => Some(
             "Short-read estimates of 42 or more GGC repeats have been reported in people with SCA4. Refresh this summary from the original repeat calls to assess the sizing evidence. Clinical testing can confirm repeat length and check for interruptions.",

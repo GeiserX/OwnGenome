@@ -30,6 +30,7 @@ const EXTRA_SETUP: &str = "STR_EXTRA_LOCI=yes ./scripts/setup.sh --strchive-data
 const LRP12_REVIEW_MIN: i128 = 50;
 const LRP12_CITATION: &str = "Hobara et al., PMID 39013564, and Naruse et al., PMID 42788121";
 const PRNP_CITATION: &str = "https://www.vallabhminikel.org/publications/goldman-vallabh-2022-genetic-counseling-for-prion-disease.pdf";
+const PRNP_OPRI_CITATION: &str = "https://pubmed.ncbi.nlm.nih.gov/37689591/";
 const ZFHX3_CITATION: &str = "https://pubmed.ncbi.nlm.nih.gov/38035881/";
 const TAF1_CITATION: &str = "https://pmc.ncbi.nlm.nih.gov/articles/PMC5754783/";
 const TAF1_REFERENCE_NOTE: &str = "This reference repeat is outside the disease-associated TAF1 SVA insertion. Step 50 screens the insertion site if it was assessed. A nearby SVA call needs targeted clinical confirmation of the insertion.";
@@ -363,10 +364,15 @@ fn clinical_band(locus: &str, n: i128) -> Option<ClinicalBand> {
             "Pure GAA tracts above 300 repeats are associated with SCA27B. This screen does not establish repeat purity or exact length. A clinical assay can confirm both.",
             "https://www.ncbi.nlm.nih.gov/books/NBK599589/",
         ),
-        "PRNP" if (5..=8).contains(&n) => (
+        "PRNP" if n == 5 => (
             "uncertain",
-            "The reference has four octapeptide units in this tract, excluding the adjacent nonapeptide. Five to eight units would mean one to four additional octapeptides, of uncertain clinical significance. Targeted PRNP testing can confirm the sequence and number of inserted repeats.",
+            "The reference has four octapeptide units in this tract, excluding the adjacent nonapeptide. Five units would mean one additional octapeptide, of uncertain clinical significance. Targeted PRNP testing can confirm the sequence and number of inserted repeats.",
             PRNP_CITATION,
+        ),
+        "PRNP" if (6..=8).contains(&n) => (
+            "uncertain",
+            "The reference has four octapeptide units in this tract, excluding the adjacent nonapeptide. Six to eight units would mean two to four additional octapeptides. Insertions of this size have been reported in people with inherited prion disease, but penetrance is reduced or unknown and some carriers stay unaffected. Targeted PRNP testing can confirm the sequence and number of inserted repeats.",
+            PRNP_OPRI_CITATION,
         ),
         "PRNP" if n >= 9 => (
             "uncertain",
