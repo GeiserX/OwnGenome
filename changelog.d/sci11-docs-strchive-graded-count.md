@@ -1,0 +1,1 @@
+- Docs: the home page and the pipeline overview now say that 70 of STRchive's 82 disease loci get a repeat-size grade; the other 12 are genotyped without one.
