@@ -75,6 +75,10 @@ exon_bed() {
 # of a pair overlap once, not twice, and does not count the bases of a deletion
 # in the CIGAR. With it, a short-insert pair or a deletion lifts bases to 10x
 # that fewer than 10 fragments read, and a gene reads as read when it was not.
+# Supplementary records (0x800) still count, as mosdepth's default flag mask
+# keeps them and its overlap rule leaves them out: where a split read's
+# supplementary piece overlaps its own primary piece or its mate, that
+# fragment counts twice. This is rare and adds one read over a few bases.
 callability_pass() {
   local work="${OUTPUT_DIR}/callability.part"
   rm -rf "$work"
