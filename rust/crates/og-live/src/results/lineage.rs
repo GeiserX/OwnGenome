@@ -108,9 +108,23 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     }
                 }
                 out.fields_table(
-                    &["Level", "Branch", "Derived", "Ancestral", "No call", "Ancestral SNPs"],
+                    &[
+                        "Level",
+                        "Branch",
+                        "Derived",
+                        "Ancestral",
+                        "No call",
+                        "Ancestral SNPs",
+                    ],
                     array(t, "path")?,
-                    &["Level", "Branch", "Derived", "Ancestral", "No_call", "Ancestral_SNPs"],
+                    &[
+                        "Level",
+                        "Branch",
+                        "Derived",
+                        "Ancestral",
+                        "No_call",
+                        "Ancestral_SNPs",
+                    ],
                 );
                 out.extra("widget", widgets::y_path(t));
             }

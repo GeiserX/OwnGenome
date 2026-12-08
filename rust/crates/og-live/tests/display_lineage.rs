@@ -223,6 +223,9 @@ fn live_y_card_names_the_ancestral_snps_and_the_ancient_table_its_group_sizes() 
         }}"#,
         "ancient",
     );
-    assert!(card.contains("People"), "missing the People column in {card}");
+    assert!(
+        card.contains("People"),
+        "missing the People column in {card}"
+    );
     assert!(card.contains("\"24\""), "missing a group size in {card}");
 }
