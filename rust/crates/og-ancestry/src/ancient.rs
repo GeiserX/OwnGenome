@@ -931,13 +931,18 @@ fn rounded(x: f64) -> String {
 }
 
 /// A date in years before 1950 as `N BCE` or `N CE`, the AADR's own
-/// reading: BCE = BP - 1950 and CE = 1950 - BP, with 1950 BP as 1 BCE.
+/// reading: BCE = BP - 1950 and CE = 1950 - BP, so 1951 BP is 1 BCE and
+/// 1949 BP is 1 CE. 1950 BP is the year 0 of that reading, which the
+/// calendar does not have, so it stays `1950 BP` and no two BP dates share
+/// a label.
 fn year_label(bp: f64) -> String {
     let y = 1950.0 - round_int(bp).unwrap_or(0.0);
     if y >= 1.0 {
         format!("{} CE", whole(y))
+    } else if y <= -1.0 {
+        format!("{} BCE", whole(-y))
     } else {
-        format!("{} BCE", whole(if -y > 1.0 { -y } else { 1.0 }))
+        "1950 BP".to_owned()
     }
 }
 
@@ -1552,8 +1557,11 @@ mod tests {
     #[test]
     fn year_labels() {
         assert_eq!(year_label(4250.0), "2300 BCE");
-        assert_eq!(year_label(1950.0), "1 BCE");
+        assert_eq!(year_label(1951.0), "1 BCE");
+        assert_eq!(year_label(1950.0), "1950 BP");
         assert_eq!(year_label(1949.0), "1 CE");
+        assert_eq!(range_label(1951.0, 1950.0), "1 BCE-1950 BP");
+        assert_eq!(range_label(1951.0, 1949.0), "1 BCE-1 CE");
         assert_eq!(year_label(1750.5), "200 CE");
         assert_eq!(year_label(8025.0), "6075 BCE");
         assert_eq!(year_label(450.0), "1500 CE");
