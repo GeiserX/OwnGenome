@@ -30,6 +30,7 @@ fn hit(gene: &str, pos: &str, alt: &str, genotype: &str) -> ClinvarHit {
         genotype: genotype.to_owned(),
         geneinfo: Some(format!("{gene}:1")),
         clnsig: Some("Pathogenic".to_owned()),
+        part_of: None,
     }
 }
 
@@ -81,6 +82,59 @@ fn isolated_heterozygous_hprt1_does_not_trigger_a_deficiency_warning() {
             "{gt}: {out:#?}"
         );
     }
+}
+
+/// Two distinct HPRT1 variants in a woman may sit on both X copies:
+/// HGPRT deficiency is then possible and the mycophenolate line is a
+/// review WARNING that says the phase is not known. A combined allele and
+/// the parts step 06 marks with PGP_PART_OF are one variant.
+#[test]
+fn two_heterozygous_hprt1_variants_warn_with_phase_unknown() {
+    let out = lines(&[
+        hit("HPRT1", "134499000", "A", "0/1"),
+        hit("HPRT1", "134499500", "T", "0/1"),
+    ]);
+    let w = warnings(&out);
+    assert_eq!(w.len(), 2, "{out:#?}");
+    assert!(
+        w.iter().all(|l| l.contains("mycophenolic acid")
+            && l.contains("2 variants in HPRT1 (phase not known)")),
+        "{w:#?}"
+    );
+    assert!(
+        out.iter().any(|l| l.contains("possible HGPRT deficiency")),
+        "{out:#?}"
+    );
+    assert!(!out.iter().any(|l| l.contains("NOTE:")), "{out:#?}");
+    // One heterozygous variant stays a NOTE; the same variant twice is one.
+    let out = lines(&[
+        hit("HPRT1", "134499000", "A", "0/1"),
+        hit("HPRT1", "134499000", "A", "0/1"),
+    ]);
+    assert!(warnings(&out).is_empty(), "{out:#?}");
+    // A combined record and its two parts are one allele: NOTEs only.
+    let mut combined = hit("HPRT1", "134499000", "ATG", "0/1");
+    combined.ref_ = "GCC".to_owned();
+    let part = |pos: &str, alt: &str| ClinvarHit {
+        part_of: Some("chrX:134499000:GCC:ATG".to_owned()),
+        ..hit("HPRT1", pos, alt, "0/1")
+    };
+    let out = lines(&[combined, part("134499000", "A"), part("134499002", "G")]);
+    assert!(warnings(&out).is_empty(), "{out:#?}");
+    assert_eq!(
+        out.iter().filter(|l| l.contains("NOTE:")).count(),
+        3,
+        "{out:#?}"
+    );
+    // A part whose combined record is not a P/LP hit here still counts.
+    let out = lines(&[
+        ClinvarHit {
+            part_of: Some("chrX:134499000:GCC:ATG".to_owned()),
+            ..hit("HPRT1", "134499000", "A", "0/1")
+        },
+        hit("HPRT1", "134499500", "T", "0/1"),
+    ]);
+    assert_eq!(warnings(&out).len(), 2, "{out:#?}");
 }
 
 #[test]

@@ -467,6 +467,9 @@ pub struct ClinvarHit {
     pub genotype: String,
     pub geneinfo: Option<String>,
     pub clnsig: Option<String>,
+    /// Step 06's `PGP_PART_OF`: the combined records (`CHROM:POS:REF:ALT`,
+    /// joined by `|`) this hit is a part of. Only the hits VCF has it.
+    pub part_of: Option<String>,
 }
 
 /// The rows of step 06's hits table.
@@ -501,6 +504,7 @@ fn clinvar_tsv(path: &str, text: &str) -> Result<Vec<(ClinvarHit, bool)>, PyErr>
                 genotype: cell_or(r, "genotype", ""),
                 geneinfo: cell(r, "geneinfo").map(str::to_owned),
                 clnsig: cell(r, "clnsig").map(str::to_owned),
+                part_of: None,
             };
             (hit, numeric("gq") || numeric("dp"))
         })
@@ -592,6 +596,7 @@ pub(crate) fn clinical_clinvar_hits(
                         genotype: genotype.to_owned(),
                         geneinfo: info("GENEINFO"),
                         clnsig: info("CLNSIG"),
+                        part_of: info("PGP_PART_OF"),
                     },
                     usable,
                 ))

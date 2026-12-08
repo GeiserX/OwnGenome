@@ -2414,3 +2414,60 @@ fn control_without_the_polg_row_no_valproate_line() {
         "control: without the POLG row the same hit gives no valproic acid line"
     );
 }
+
+/// Two HPRT1 variants in the hits VCF give the mycophenolate review
+/// WARNING; a combined allele with its PGP_PART_OF parts stays one allele.
+#[test]
+fn hprt1_two_variants_from_the_hits_vcf() {
+    let work = Scratch::new("hprt1vcf");
+    let report = pheno_report(Some("2.0"));
+    let head =
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tHPRT\n";
+    let row = |pos: &str, r: &str, a: &str, extra: &str| {
+        format!(
+            "chrX\t{pos}\t.\t{r}\t{a}\t.\tPASS\tGENEINFO=HPRT1:3251;CLNSIG=Pathogenic{extra}\tGT:GQ:DP\t0/1:60:35\n"
+        )
+    };
+    let two = format!(
+        "{head}{}{}",
+        row("134499000", "G", "A", ""),
+        row("134499500", "C", "T", "")
+    );
+    let got = run_report(
+        &work,
+        "HPRT",
+        &report,
+        &contra_opts(contra(), Some(two), None),
+    );
+    let text = contra_section(&got.rec);
+    assert_eq!(
+        text.matches("WARNING: mycophenolic acid -- HPRT1").count(),
+        2,
+        "{text}"
+    );
+    assert!(
+        text.contains("2 variants in HPRT1 (phase not known)"),
+        "{text}"
+    );
+    let part = ";PGP_PART_OF=chrX:134499000:GCC:ATG";
+    let combined = format!(
+        "{head}{}{}{}",
+        row(
+            "134499000",
+            "GCC",
+            "ATG",
+            ";PGP_JOINED_FROM=chrX:134499000:G:A|chrX:134499002:C:G"
+        ),
+        row("134499000", "G", "A", part),
+        row("134499002", "C", "G", part)
+    );
+    let got = run_report(
+        &work,
+        "HPRT",
+        &report,
+        &contra_opts(contra(), Some(combined), None),
+    );
+    let text = contra_section(&got.rec);
+    assert!(!text.contains("WARNING: mycophenolic acid"), "{text}");
+    assert_eq!(text.matches("NOTE: mycophenolic acid").count(), 3, "{text}");
+}
