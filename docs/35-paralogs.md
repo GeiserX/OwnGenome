@@ -142,7 +142,7 @@ The SMN1 row (`SMN1.gz`, region chr5:70,951,946, SMN1 exon 7, table `smn`) is re
 |---|---|---|---|
 | `GBA.gz` | GBA1, GBAP1 | carrier | `gba1` |
 | `PMS2.gz` | PMS2, PMS2CL | SF | `pms2_pms2cl` |
-| `STRC.gz` | STRC, STRCP1 | carrier | `strc` |
+| `STRC.gz` | STRC, STRCP1 (the region also covers CATSPER2) | carrier | `strc` |
 | `NCF1.gz` | NCF1, NCF1B, NCF1C | carrier | `ncf1` |
 | `OTOA.gz` | OTOA, OTOAP1 | carrier | `otoa` |
 | `NEB.gz` | NEB (the triplicate repeat) | carrier | `neb` |
@@ -292,7 +292,7 @@ For a PacBio HiFi BAM, [Paraphase](https://github.com/PacificBiosciences/parapha
 | CYP21A2 | congenital adrenal hyperplasia | copies of the RCCX module (each holds CYP21A2 or its pseudogene CYP21A1P), and Paraphase's annotation of each CYP21A2 allele |
 | GBA1 | Gaucher disease, Parkinson's risk | copies of GBA1 apart from GBAP1 when Paraphase tells them apart, else of the family; the detail says which, and names a GBA1/GBAP1 fusion |
 | PMS2 | Lynch syndrome | copies of PMS2, apart from PMS2CL |
-| STRC | hearing loss | copies of STRC, apart from STRCP1 |
+| STRC | hearing loss; with CATSPER2, deafness-infertility syndrome | copies of STRC, apart from STRCP1. The common STRC deletion often also removes the neighbouring CATSPER2; on both chromosomes in a male that is deafness-infertility syndrome (hearing loss and male infertility; Zhang 2007, PMID 17098888) |
 | NCF1 | chronic granulomatous disease | copies of NCF1, apart from NCF1B and NCF1C |
 | OTOA | hearing loss | copies of OTOA apart from its pseudogene when Paraphase tells them apart, else of the family; the detail says which |
 | F8 intron 22 | haemophilia A | copies of the intron 22 homology region, and the intron 22 inversion or h1/h2 deletion by name (`sv_called`) |

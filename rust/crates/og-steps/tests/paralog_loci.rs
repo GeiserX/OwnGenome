@@ -499,3 +499,37 @@ fn one_owner_per_locus() {
         "control: owner '.' is refused"
     );
 }
+
+/// The STRC model's region also holds CATSPER2 (its coding exons in
+/// assets/callability_exons.tsv lie inside it), and the common STRC deletion
+/// often takes CATSPER2 too: on both chromosomes in a male that is
+/// deafness-infertility syndrome (Zhang 2007, PMID 17098888). The reading
+/// says the count is regional and names the second condition; CATSPER2 stays
+/// out of the genes column, which names the genes a row owns.
+#[test]
+fn the_strc_reading_names_catsper2() {
+    let rows = table_rows(&fix().catalog);
+    let strc = rows.iter().find(|r| r["table"] == "strc").unwrap();
+    let (chrom, start, end) = span(&strc["region"]).unwrap();
+    let exons = read(&repo("assets/callability_exons.tsv"));
+    let inside = exons
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .map(|l| l.split('\t').collect::<Vec<_>>())
+        .filter(|c| c.len() >= 6 && c[1] == "CATSPER2" && c[3] == chrom)
+        .filter(|c| {
+            let (s, e): (i64, i64) = (c[4].parse().unwrap(), c[5].parse().unwrap());
+            s >= start && e <= end
+        })
+        .count();
+    assert!(inside > 0, "control: CATSPER2 exons lie in the STRC region");
+    let reading = &strc["reading"];
+    assert!(reading.contains("also covers CATSPER2"), "{reading}");
+    assert!(reading.contains("not STRC alone"), "{reading}");
+    assert!(
+        reading.contains("deafness-infertility syndrome"),
+        "{reading}"
+    );
+    assert!(reading.contains("male infertility"), "{reading}");
+    assert_eq!(strc["genes"], "STRC,STRCP1");
+}
