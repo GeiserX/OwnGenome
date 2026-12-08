@@ -67,6 +67,8 @@ case "${1:-}" in -h|--help) sed -n '2,/^set -euo/p' "$0" | sed -e '$d' -e 's/^# 
 # The sex is optional: an empty second argument, or one that starts with '-' (a nextflow option), gives none.
 SAMPLE=${1:-} SEX=${2:-}
 [[ "$SEX" != -* ]] || SEX=""
+# Any case, as main.nf reads the samplesheet's sex (Male is male). tr, not ${SEX,,}: bash 3.2 must reach the check below.
+SEX=$(printf '%s' "$SEX" | tr '[:upper:]' '[:lower:]')
 [ -n "$SAMPLE" ] && [[ "$SEX" =~ ^(male|female)?$ ]] || { { echo "Usage: $0 <sample> [male|female] [nextflow options]"
   [ -z "$SEX" ] || echo "ERROR: sex must be 'male' or 'female' (or left out for a VCF-only sample), got '${SEX}'."; } >&2; exit 2; }
 ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404)) || { echo "ERROR: run-all.sh needs bash 4.4 or later (this is ${BASH_VERSION}); on macOS: brew install bash" >&2; exit 2; }

@@ -12,10 +12,12 @@
 #     where the sex would be         -> the same, and the option reaches nextflow
 #   FASTQ, no sex                    -> exit 2 before nextflow, DeepVariant named
 #   BAM, no sex                      -> exit 2 before nextflow
-#   VCF alone, sex 'Male'            -> exit 2: the sex is male or female
+#   VCF alone, sex 'Male'            -> runs as male (any case, as main.nf)
+#   VCF alone, sex 'Mal'             -> exit 2: the sex is male or female
 # With NEXTFLOW set to a real nextflow (the Nextflow workflow sets it), main.nf
 # -stub runs on the samplesheet run-all.sh wrote for the first case: it ends
-# well and publishes qc/<id>_sex.tsv; and on the same row as a FASTQ row
+# well, publishes qc/<id>_sex.tsv, and HTML_REPORT stages it and reports the
+# declared sex (none; then male for the same row with a sex); and on the same row as a FASTQ row
 # without a sex it stops with the DeepVariant message, as run-all.sh does.
 #
 #   bash tests/test_sex_optional.sh [RUN_ALL]
@@ -74,10 +76,14 @@ if [ "$RC" -eq 2 ] && ! started_nextflow && grep -q "starts from a BAM: DeepVari
   pass "a BAM sample without a sex stops before nextflow"
 else fail "a BAM sample without a sex stops before nextflow (rc ${RC})" "${WORK}/b1.out"; fi
 
-# 5. A sex that is neither male nor female
-run v1 Male
-if [ "$RC" -eq 2 ] && grep -q "sex must be 'male' or 'female'" "${WORK}/v1.out"; then pass "'Male' is refused"
-else fail "'Male' is refused (rc ${RC})" "${WORK}/v1.out"; fi
+# 5. The sex in any case, as main.nf reads it; a word that is no sex is refused
+seed_fixture_pair "$G" v3; rm -f "${G}/v3/vcf/v3.g.vcf.gz"*
+run v3 Male
+if [ "$(sheet_sex v3)" = "[male]" ] && started_nextflow; then pass "'Male' is read as male, as main.nf reads it"
+else fail "'Male' is read as male (rc ${RC}, sex $(sheet_sex v3))" "${WORK}/v3.out"; fi
+run v3 Mal
+if [ "$RC" -eq 2 ] && grep -q "sex must be 'male' or 'female'" "${WORK}/v3.out"; then pass "'Mal' is refused"
+else fail "'Mal' is refused (rc ${RC})" "${WORK}/v3.out"; fi
 
 # main.nf on the same rows, when a real nextflow is given
 if [ -n "${NEXTFLOW:-}" ]; then
@@ -89,6 +95,21 @@ if [ -n "${NEXTFLOW:-}" ]; then
   if [ "$nf_rc" -eq 0 ] && grep -qx $'sex_from\tunknown' "${out}/v1/qc/v1_sex.tsv" 2>/dev/null; then
     pass "main.nf runs the samplesheet run-all.sh wrote and publishes qc/v1_sex.tsv"
   else fail "main.nf runs the samplesheet run-all.sh wrote (rc ${nf_rc})" "${WORK}/nf.out"; fi
+  # HTML_REPORT links the table where og summary collect reads it (qc/), and
+  # hands og report render the declared sex, never the inferred one.
+  if find "${WORK}/nf-work" -path '*/layout/v1/qc/v1_sex.tsv' 2>/dev/null | grep -q . \
+    && grep -qx 'declared_sex=' "${out}/v1/v1_report.html" 2>/dev/null; then
+    pass "HTML_REPORT stages qc/v1_sex.tsv and reports no declared sex"
+  else fail "HTML_REPORT stages qc/v1_sex.tsv and reports no declared sex" "${WORK}/nf.out"; fi
+  # A VCF-only row with a sex: the report's declared sex is the given one.
+  given="${WORK}/vcf_male.csv" nf_rc=0
+  awk -F, -v OFS=, 'NR == 1 { for (i = 1; i <= NF; i++) if ($i == "sex") c = i } NR == 2 { $c = "male" } 1' "$sheet" > "$given"
+  (cd "$REPO" && "$NEXTFLOW" run main.nf -profile test -stub -ansi-log false --input "$given" --outdir "${WORK}/nf-out3" \
+    -work-dir "${WORK}/nf-work3") > "${WORK}/nf3.out" 2>&1 || nf_rc=$?
+  if [ "$nf_rc" -eq 0 ] && grep -qx $'declared_sex\tmale' "${WORK}/nf-out3/v1/qc/v1_sex.tsv" 2>/dev/null \
+    && grep -qx 'declared_sex=male' "${WORK}/nf-out3/v1/v1_report.html" 2>/dev/null; then
+    pass "a VCF-only row's given sex reaches SEX_INFER and the report as declared"
+  else fail "a VCF-only row's given sex reaches the report as declared (rc ${nf_rc})" "${WORK}/nf3.out"; fi
   fq="${WORK}/fastq_no_sex.csv"
   printf 'sample,fastq_1,fastq_2,bam,bam_index,vcf,vcf_index,sex\nf1,%s,%s,,,,,\n' \
     "${G}/f1/fastq/f1_R1.fastq.gz" "${G}/f1/fastq/f1_R2.fastq.gz" > "$fq"

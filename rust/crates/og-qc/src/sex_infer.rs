@@ -9,16 +9,26 @@
 //! to somalier's counts in step 33): heterozygous over homozygous-ALT calls
 //! under [`X_MALE_BELOW`] is one X, over [`X_FEMALE_ABOVE`] two, in between
 //! nothing; it needs more than [`X_MIN_SITES`] calls. Here the calls are the
-//! VCF's PASS SNVs on chrX's single-copy part ([`SINGLE_COPY_X`], step 33's
-//! GIAB pieces): the pseudoautosomal regions, where a man has two copies,
-//! and the X-transposed region, whose reads also map to chrY, are left out.
-//! A haploid call (`1`) is homozygous.
+//! VCF's PASS non-reference SNV calls (multiallelic SNVs included) on chrX's
+//! single-copy part ([`SINGLE_COPY_X`], step 33's GIAB pieces): the
+//! pseudoautosomal regions, where a man has two copies, and the
+//! X-transposed region, whose reads also map to chrY, are left out. A
+//! haploid call (`1`) is homozygous. A `0/0` row is not counted: it says
+//! nothing about the number of X.
 //!
-//! **chrY.** The calls on chrY's single-copy part ([`SINGLE_COPY_Y`]), any
-//! genotype that is not missing. One X needs [`Y_MALE_MIN_CALLS`] or more:
-//! with fewer it is a 45,X sample or a VCF without chrY. Two X allow at most
-//! [`Y_FEMALE_MAX_CALLS`]: with more it is a 47,XXY or a mixed sample. Each
-//! of those is `unknown`, never a guess.
+//! **chrY.** The non-reference SNV calls (heterozygous or homozygous-ALT)
+//! on chrY's single-copy part ([`SINGLE_COPY_Y`]). One X needs
+//! [`Y_MALE_MIN_CALLS`] or more: with fewer it is a 45,X sample or a VCF
+//! without chrY. Two X allow at most [`Y_FEMALE_MAX_CALLS`]: with more it is
+//! a 47,XXY or a mixed sample. Each of those is `unknown`, never a guess.
+//!
+//! **Two X and no chrY in the header** (a chip or an exome VCF that left
+//! chrY out): female, and the note says 47,XXY cannot be ruled out. Only
+//! the header can tell "no Y calls" from "no Y in the file".
+//!
+//! **Input.** Only the first sample's column is read. A gVCF reads as its
+//! variant calls: reference blocks (`END=` in INFO) are skipped and a
+//! `<NON_REF>` or `<*>` allele is ignored.
 //!
 //! The table (`key\tvalue`) holds the declared and the inferred sex, the sex
 //! the run uses (the declared one, else the inferred one, else none), where
@@ -74,12 +84,17 @@ pub fn x_rule(n: f64, het: f64, hom: f64) -> Option<Sex> {
 /// The calls the rule reads.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Counts {
-    /// Called SNV sites on chrX's single-copy part.
+    /// Non-reference SNV calls on chrX's single-copy part: `x_het +
+    /// x_hom_alt`. A `0/0` row says nothing about the number of X, so it
+    /// never counts towards somalier's minimum.
     pub x_sites: usize,
     pub x_het: usize,
     pub x_hom_alt: usize,
-    /// Called sites on chrY's single-copy part.
+    /// Non-reference SNV calls on chrY's single-copy part.
     pub y_calls: usize,
+    /// The header declares a chrY (or `Y`) contig. Without it a sample with
+    /// two X reads as female, and 47,XXY cannot be ruled out.
+    pub y_in_header: bool,
 }
 
 /// A genotype as the rule reads it.
@@ -91,8 +106,11 @@ enum Gt {
     HomAlt,
 }
 
-/// The first sample's `GT`, the first FORMAT key as VCF requires.
-fn genotype(format: &str, sample: &str) -> Gt {
+/// The first sample's `GT`, the first FORMAT key as VCF requires. `alts`
+/// says, per ALT allele (1-based in the GT), whether it is a real base: an
+/// allele index past the list or onto a symbolic allele (a gVCF's
+/// `<NON_REF>`) makes the call unreadable, so it is missing.
+fn genotype(format: &str, sample: &str, alts: &[bool]) -> Gt {
     if format.split(':').next() != Some("GT") {
         return Gt::Missing;
     }
@@ -100,6 +118,13 @@ fn genotype(format: &str, sample: &str) -> Gt {
     let alleles: Vec<&str> = gt.split(['/', '|']).collect();
     if alleles.iter().any(|a| a.is_empty() || *a == ".") {
         return Gt::Missing;
+    }
+    for a in &alleles {
+        match a.parse::<usize>() {
+            Ok(0) => {}
+            Ok(i) if alts.get(i - 1) == Some(&true) => {}
+            _ => return Gt::Missing,
+        }
     }
     let first = alleles[0];
     if alleles.iter().any(|a| *a != first) {
@@ -111,7 +136,45 @@ fn genotype(format: &str, sample: &str) -> Gt {
     }
 }
 
-/// Reads the counts of a VCF (plain, gzip or BGZF).
+/// A gVCF's symbolic "any other allele": `<NON_REF>` (GATK) or `<*>`
+/// (DeepVariant, bcftools).
+fn symbolic_any(a: &str) -> bool {
+    a == "<NON_REF>" || a == "<*>"
+}
+
+/// Per ALT allele, whether it is one base (not `*`, not symbolic). `None`
+/// when the record is no SNV: a multi-base REF, an indel or other symbolic
+/// ALT, or no real ALT at all (`.`, or a gVCF reference block whose only
+/// ALT is `<NON_REF>`).
+fn snv_alts(reference: &str, alt: &str) -> Option<Vec<bool>> {
+    if reference.chars().count() != 1 || alt == "." {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut any = false;
+    for a in alt.split(',') {
+        if symbolic_any(a) {
+            out.push(false);
+        } else if a.chars().count() == 1 && a != "*" && a != "." {
+            out.push(true);
+            any = true;
+        } else {
+            return None;
+        }
+    }
+    any.then_some(out)
+}
+
+/// A gVCF reference block: `END=` in INFO. Its genotype is `0/0` over a
+/// stretch, never a call at one site.
+fn ref_block(info: &str) -> bool {
+    info.split(';').any(|kv| kv.starts_with("END="))
+}
+
+/// Reads the counts of a VCF (plain, gzip or BGZF). A gVCF reads as its
+/// variant calls: reference blocks (`END=`) are skipped, and a symbolic
+/// `<NON_REF>` or `<*>` allele is ignored. Only the first sample's column is
+/// read.
 pub fn counts(path: &str) -> Result<Counts, ReadError> {
     let mut lines = lines(path)?;
     let mut c = Counts::default();
@@ -123,12 +186,26 @@ pub fn counts(path: &str) -> Result<Counts, ReadError> {
             Ok(false) => break,
             Err(e) => return Err(ReadError::io(&e, path, n + 1)),
         }
+        if let Some(meta) = line.strip_prefix("##contig=<") {
+            let id = meta
+                .trim_end()
+                .trim_end_matches('>')
+                .split(',')
+                .find_map(|kv| kv.strip_prefix("ID="));
+            if id.is_some_and(|id| bare(id) == "Y") {
+                c.y_in_header = true;
+            }
+            continue;
+        }
         if line.starts_with('#') {
             continue;
         }
         let mut p = [""; 10];
         let mut k = 0;
-        for (slot, col) in p.iter_mut().zip(line.splitn(10, '\t')) {
+        for (slot, col) in p
+            .iter_mut()
+            .zip(text::rstrip(&line, Some("\r\n")).split('\t'))
+        {
             *slot = col;
             k += 1;
         }
@@ -142,30 +219,27 @@ pub fn counts(path: &str) -> Result<Counts, ReadError> {
         };
         let pieces = if on_y { SINGLE_COPY_Y } else { SINGLE_COPY_X };
         let pos = int(p[1])?;
-        if !single_copy(pieces, pos - 1, pos) || !matches!(p[6], "PASS" | ".") {
+        if !single_copy(pieces, pos - 1, pos) || !matches!(p[6], "PASS" | ".") || ref_block(p[7]) {
             continue;
         }
-        let gt = genotype(p[8], text::rstrip(p[9], Some("\n")));
-        if gt == Gt::Missing {
+        // SNVs only, multiallelic ones included, as somalier's sites are.
+        let Some(alts) = snv_alts(p[3], p[4]) else {
             continue;
-        }
-        if on_y {
-            c.y_calls += 1;
-            continue;
-        }
-        // An SNV, or a reference call (ALT `.`), as somalier's sites are.
-        if p[3].chars().count() != 1 || !(p[4] == "." || p[4].chars().count() == 1) || p[4] == "*" {
-            continue;
-        }
-        c.x_sites += 1;
-        match gt {
-            Gt::Het => c.x_het += 1,
-            Gt::HomAlt => c.x_hom_alt += 1,
+        };
+        let gt = genotype(p[8], p[9], &alts);
+        match (on_y, gt) {
+            (true, Gt::Het | Gt::HomAlt) => c.y_calls += 1,
+            (false, Gt::Het) => c.x_het += 1,
+            (false, Gt::HomAlt) => c.x_hom_alt += 1,
             _ => {}
         }
     }
+    c.x_sites = c.x_het + c.x_hom_alt;
     Ok(c)
 }
+
+/// What the note adds when chrY could not have been called at all.
+const NO_Y_CAVEAT: &str = "the VCF's header declares no chrY, so 47,XXY cannot be ruled out";
 
 /// The sex the counts say, with the reason in words.
 pub fn infer(c: &Counts) -> (Option<Sex>, String) {
@@ -183,7 +257,7 @@ pub fn infer(c: &Counts) -> (Option<Sex>, String) {
         return (
             None,
             format!(
-                "only {} calls on chrX's single-copy part, more than {X_MIN_SITES} needed; {evidence}",
+                "only {} non-reference calls on chrX's single-copy part, more than {X_MIN_SITES} needed; {evidence}",
                 c.x_sites
             ),
         );
@@ -207,6 +281,14 @@ pub fn infer(c: &Counts) -> (Option<Sex>, String) {
                 "chrX reads as two X, but chrY has more than {Y_FEMALE_MAX_CALLS} calls: 47,XXY or a mixed sample; {evidence}"
             ),
         ),
+        // Two X and a VCF that never had chrY: female, with the caveat. A
+        // 47,XXY man looks the same on chrX; the header is the only way to
+        // tell "no Y calls" from "no Y in the file". OwnGenome calls it
+        // female rather than unknown, so a 46,XX sample from a chip or an
+        // exome keeps her chrX scores; the note says what it cannot exclude.
+        Some(Sex::Female) if !c.y_in_header => {
+            (Some(Sex::Female), format!("{evidence}; {NO_Y_CAVEAT}"))
+        }
         Some(s) => (Some(s), evidence),
     }
 }
@@ -276,6 +358,10 @@ pub fn table(declared: Option<Sex>, c: &Counts) -> Vec<(&'static str, String)> {
         ("x_hom_alt", c.x_hom_alt.to_string()),
         ("x_het_ratio", ratio),
         ("y_calls", c.y_calls.to_string()),
+        (
+            "y_in_header",
+            if c.y_in_header { "yes" } else { "no" }.to_owned(),
+        ),
         ("sex_note", note),
     ]
 }
