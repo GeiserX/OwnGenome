@@ -8,7 +8,7 @@
 use pycompat::json::Value;
 
 use crate::model::{Card, Colour, HtmlPart, Inline, Line, Malformed, Section, State, Summary, py};
-use crate::notes::{EXPLORE_NOTE, HAPLOCHECK_NOTE};
+use crate::notes::{EXPLORE_NOTE, HAPLOCHECK_NOTE, MT_HAPLOGROUP_NOTE, Y_HAPLOGROUP_NOTE};
 use crate::sections::ancestry::{explore_html, explore_lines, get_text, need_text};
 use crate::sections::{y_tree, ystr};
 use crate::{html, text};
@@ -141,6 +141,7 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
             "  Contamination (haplocheck): {}",
             contamination_text(&sec)?
         ));
+        w.push(format!("  {MT_HAPLOGROUP_NOTE}"));
         if negative(&sec)? {
             w.push(format!("  {HAPLOCHECK_NOTE}"));
         }
@@ -185,6 +186,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                 Inline::Text(contamination_text(&sec)?),
             ),
         ];
+        c.caveats.push(MT_HAPLOGROUP_NOTE);
         if negative(&sec)? {
             c.caveats.push(HAPLOCHECK_NOTE);
         }
@@ -218,6 +220,7 @@ fn y_text(s: &Summary) -> Result<Vec<String>, Malformed> {
             n("valid_markers")?,
             n("qc_score")?
         ));
+        w.push(format!("  {Y_HAPLOGROUP_NOTE}"));
         w.extend(
             explore_lines(sec.data, &p)?
                 .iter()
@@ -252,6 +255,7 @@ fn y_card(s: &Summary) -> Result<Option<Card>, Malformed> {
         }
         let (links, note) = explore_html(sec.data, &p)?;
         c.body.extend(links);
+        c.caveats.push(Y_HAPLOGROUP_NOTE);
         if note {
             c.caveats.push(EXPLORE_NOTE);
         }

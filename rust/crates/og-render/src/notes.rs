@@ -116,6 +116,12 @@ pub const DEEP_INTRONIC_NOTE: &str = "Known pathogenic deep intronic sites, repo
 pub const HLA_DERIVED_NOTE: &str = "Information about alleles, not a diagnosis: each line is an association reported in the \
     cited study. Carrying an allele does not mean the condition or reaction will happen, \
     and not carrying it does not rule it out. The genotypes are unphased.";
+pub const MT_HAPLOGROUP_NOTE: &str = "The mitochondrial haplogroup follows one line only, the direct maternal line (your \
+    mother, her mother and so on back): one line among the many ancestors you descend from. \
+    It does not give your ethnicity or your overall ancestry.";
+pub const Y_HAPLOGROUP_NOTE: &str = "The Y haplogroup follows one line only, the direct paternal line (your father, his \
+    father and so on back): one line among the many ancestors you descend from. It does not \
+    give your ethnicity or your overall ancestry.";
 pub const KIR_NOTE: &str = "KIR genotypes as T1K typed them. No step interprets them: they matter for transplant \
     matching and some immune conditions, not for drug guidance.";
 pub const MOSAIC_NOTE: &str = "Loss of chrY in a share of the blood cells of men, and of one chrX in women, becomes \
@@ -394,7 +400,7 @@ pub const CONSUMER_NOTE: &str = "These files stay on this machine. Uploading one
     weigh first.";
 
 /// Report caveats by name, including the ROH allele-frequency modes.
-pub const NOTES: [(&str, &str); 69] = [
+pub const NOTES: [(&str, &str); 71] = [
     ("CLINVAR_FREQ_NOTE", CLINVAR_FREQ_NOTE),
     ("CLINVAR_SCOPE_NOTE", CLINVAR_SCOPE_NOTE),
     ("CALLABILITY_NOTE", CALLABILITY_NOTE),
@@ -421,6 +427,8 @@ pub const NOTES: [(&str, &str); 69] = [
     ("DEEP_INTRONIC_NOTE", DEEP_INTRONIC_NOTE),
     ("HLA_DERIVED_NOTE", HLA_DERIVED_NOTE),
     ("KIR_NOTE", KIR_NOTE),
+    ("MT_HAPLOGROUP_NOTE", MT_HAPLOGROUP_NOTE),
+    ("Y_HAPLOGROUP_NOTE", Y_HAPLOGROUP_NOTE),
     ("MOSAIC_NOTE", MOSAIC_NOTE),
     ("COMPHET_NOTE", COMPHET_NOTE),
     ("ANNOTSV_NOTE", ANNOTSV_NOTE),
@@ -522,10 +530,18 @@ pub const SECTION_NOTES: [(&str, &[&str]); 37] = [
     ("hla", &["HLA_NOTE", "HLA_DERIVED_NOTE", "KIR_NOTE"]),
     ("locityper", &["LOCITYPER_NOTE"]),
     ("ancestry-fine", &["ANCESTRY_FINE_NOTE"]),
-    ("mt-haplogroup", &["HAPLOCHECK_NOTE", "EXPLORE_NOTE"]),
+    (
+        "mt-haplogroup",
+        &["MT_HAPLOGROUP_NOTE", "HAPLOCHECK_NOTE", "EXPLORE_NOTE"],
+    ),
     (
         "y-chromosome",
-        &["Y_TREE_NOTE", "YSTR_NOTE", "EXPLORE_NOTE"],
+        &[
+            "Y_HAPLOGROUP_NOTE",
+            "Y_TREE_NOTE",
+            "YSTR_NOTE",
+            "EXPLORE_NOTE",
+        ],
     ),
     ("archaic", &["ARCHAIC_NOTE"]),
     ("ancient", &["ANCIENT_NOTE"]),
