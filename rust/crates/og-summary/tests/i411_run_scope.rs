@@ -306,9 +306,10 @@ fn a_stale_genome_wide_result_never_reads_as_complete() {
     }
 }
 
-/// The sample VCF of `folder`, with `meta` added to its header, and a
-/// ClinVar screen of it that found nothing.
-fn chip_folder(tag: &str, meta: &str) -> Dir {
+/// The sample VCF of `folder` at `rel` (compressed when it ends in `.gz`),
+/// with `meta` added to its header, and a ClinVar screen of it that found
+/// nothing.
+fn chip_folder(tag: &str, meta: &str, rel: &str) -> Dir {
     let names = autosomes();
     let contigs: Vec<&str> = names.iter().map(String::as_str).collect();
     let d = folder(tag, &contigs);
@@ -321,7 +322,13 @@ fn chip_folder(tag: &str, meta: &str) -> Dir {
             1_000_000 + i
         ));
     }
-    d.put_gz("vcf/S.vcf.gz", &vcf);
+    if rel.ends_with(".gz") {
+        d.put_gz(rel, &vcf);
+    } else {
+        // Only the plain VCF, as the chip converter can leave it.
+        fs::remove_file(d.0.join("vcf/S.vcf.gz")).unwrap();
+        d.put(rel, vcf.as_bytes());
+    }
     d.put(
         "clinvar/S_clinvar_hits.vcf",
         format!(
@@ -345,31 +352,38 @@ fn says_array(lines: &Value) -> bool {
 
 #[test]
 fn a_chip_vcf_on_all_autosomes_is_partial_and_its_empty_screen_is_not_a_negative() {
-    let v = collect(&chip_folder("chip", "##source=OwnGenome-chip-to-vcf\n"));
+    for rel in ["vcf/S.vcf.gz", "vcf/S.vcf"] {
+        chip_vcf_is_partial(rel);
+    }
+}
+
+fn chip_vcf_is_partial(rel: &str) {
+    let tag = format!("chip-{}", rel.replace(['/', '.'], "-"));
+    let v = collect(&chip_folder(&tag, "##source=OwnGenome-chip-to-vcf\n", rel));
     assert!(
         says_array(at(&v, &["not_assessed"])),
         "{:?}",
         at(&v, &["not_assessed"])
     );
     let scope = at(&v, &["scope"]);
-    assert_eq!(at(scope, &["autosomes_covered"]), &Value::Int(22));
-    assert_eq!(at(scope, &["partial"]), &Value::Bool(true));
-    assert_eq!(st(at(scope, &["mark"])), ARRAY_MARK);
+    assert_eq!(at(scope, &["autosomes_covered"]), &Value::Int(22), "{rel}");
+    assert_eq!(at(scope, &["partial"]), &Value::Bool(true), "{rel}");
+    assert_eq!(st(at(scope, &["mark"])), ARRAY_MARK, "{rel}");
     let clinvar = at(&v, &["sections", "clinvar"]);
-    assert_eq!(st(at(clinvar, &["state"])), "ok", "{clinvar:?}");
-    assert_eq!(st(at(clinvar, &["partial"])), ARRAY_MARK);
+    assert_eq!(st(at(clinvar, &["state"])), "ok", "{rel} {clinvar:?}");
+    assert_eq!(st(at(clinvar, &["partial"])), ARRAY_MARK, "{rel}");
     for key in GENOME_WIDE {
         assert_eq!(
             st(at(&v, &["sections", key, "partial"])),
             ARRAY_MARK,
-            "{key}"
+            "{rel} {key}"
         );
     }
 }
 
 #[test]
 fn the_same_vcf_without_the_array_header_reads_as_a_whole_genome() {
-    let v = collect(&chip_folder("nochip", ""));
+    let v = collect(&chip_folder("nochip", "", "vcf/S.vcf.gz"));
     assert!(!says_array(at(&v, &["not_assessed"])));
     let scope = at(&v, &["scope"]);
     assert_eq!(at(scope, &["partial"]), &Value::Bool(false));

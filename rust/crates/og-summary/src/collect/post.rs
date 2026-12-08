@@ -160,20 +160,16 @@ pub fn collect_within(input: &Input) -> Result<Value, String> {
 }
 
 fn collect_folder(input: &Input, folder: Folder) -> Result<Value, String> {
+    // One sample VCF, compressed or plain, for both the array header and
+    // the scope scan, so a plain array VCF is not array input and full scope.
     let vcf = folder
-        .index
-        .first(&[format!(
-            "vcf/{}.vcf.gz",
-            pycompat::mtime::escape(&input.sample)
-        )])
-        .map(|rel| crate::join(&input.sample_dir, rel));
-    let array = folder
         .index
         .first(&[
             format!("vcf/{}.vcf.gz", pycompat::mtime::escape(&input.sample)),
             format!("vcf/{}.vcf", pycompat::mtime::escape(&input.sample)),
         ])
-        .is_some_and(|rel| super::clinvar::has_array_header(&crate::join(&input.sample_dir, rel)));
+        .map(|rel| crate::join(&input.sample_dir, rel));
+    let array = vcf.as_deref().is_some_and(super::clinvar::has_array_header);
     // Group a reads the sample VCF, the input that takes time, on its own
     // thread, and so does the read of its contigs; groups b and c read
     // their sections meanwhile, one at a time, so the peak memory stays
