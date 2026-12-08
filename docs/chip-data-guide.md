@@ -99,128 +99,15 @@ export GENOME_DIR=/path/to/your/data
 ./scripts/chip-to-vcf.sh your_name ancestrydna
 ```
 
-The block below shows the stages the script runs, so you can see what each one does. It is for reading, not a second way to convert. It leaves out both build checks above: a file on build 36 or 38 would come out of it with its genotypes at the wrong positions, and with no warning. Convert with `chip-to-vcf.sh`.
+Convert with `chip-to-vcf.sh`: it is the one way to convert. What it does, in order:
 
-```bash
-# For reading only: chip-to-vcf.sh runs these stages after its two build
-# checks. Run by hand, they convert a file from any build without a warning.
-source versions.env   # from the repository root
-REF_FASTA=reference/GRCh38_no_alt_analysis_set.fasta   # see 00-reference-setup.md#the-reference-path-on-every-page
-SAMPLE=your_name
-GENOME_DIR=/path/to/your/data
-mkdir -p "${GENOME_DIR}/${SAMPLE}/vcf"
+1. **Format.** It reads the vendor's file (23andMe, AncestryDNA or MyHeritage, found from the file, or the one you name) into one table of rsID, chromosome, position and genotype, sorted by chromosome and position. 23andMe numbers its MT sites on hg19's chrM, so the script moves each one to the rCRS through the chrM block of the hg19 to hg38 chain.
+2. **Build named in the header.** A header line that names build 36 or 38 (NCBI36, GRCh38, hg18, hg38) and not build 37 too stops the conversion before anything is converted.
+3. **Stage 1, GRCh37 VCF.** `bcftools convert --tsv2vcf` reads the REF base of each position from the GRCh37 FASTA and writes the genotypes against it. It reads the base at whatever position the file gives and does not check that the position belongs to GRCh37.
+4. **Build check on the data.** On GRCh37 a heterozygous call nearly always carries the reference base. When more than 10% of at least 200 heterozygous calls miss it, the conversion stops, whatever the header says. This check runs on stage 1's output, before the liftover.
+5. **Stage 2, GRCh38.** Picard LiftoverVcf moves the nuclear records to GRCh38 with `hg19ToHg38.over.chain.gz`. chrM is not lifted: GRCh37's MT and GRCh38's chrM are both the rCRS. The lifted records and chrM are joined, sorted and indexed as `vcf/<sample>.vcf.gz`.
 
-RAW="${GENOME_DIR}/${SAMPLE}/raw"
-TSV="${RAW}/${SAMPLE}_tsv2vcf.tsv"
-
-# --- Pre-step: one TSV of rsid, chromosome, position, genotype ---
-# 23andMe: drop the comment header. Its MT positions are on hg19's chrM, not
-# the rCRS: chip-to-vcf.sh moves them through the chain's chrM block; here,
-# simply drop them (the awk filter below).
-grep -v '^#' "${RAW}/${SAMPLE}_raw.txt" | awk -F'\t' '$2 != "MT"' > "$TSV"
-
-# MyHeritage instead: quoted CSV fields, its own header and often Windows
-# (CRLF) line endings; drop the carriage returns first.
-tr -d '\r' < "${RAW}/MyHeritage_raw_dna_data.csv" | sed 's/"//g' | \
-  awk -F',' -v OFS='\t' '/^#/ || NF == 0 || tolower($1) == "rsid" {next} {print $1, $2, $3, $4}' \
-  > "$TSV"
-
-# AncestryDNA instead: skip the header row, join the two allele columns,
-# map 23 and 25 to X, 24 to Y, 26 to MT, and a no-call (0) to "--".
-# A row without five columns or with an empty allele stops here with its line
-# number (a cut file); fix or re-download the file before you go on.
-tr -d '\r' < "${RAW}/${SAMPLE}_raw.txt" | awk -F'\t' -v OFS='\t' '/^#/ || NF == 0 || tolower($1) == "rsid" {next}
-  NF != 5 || $4 == "" || $5 == "" {printf "ERROR: line %d: want five columns with both alleles: %s\n", NR, $0 > "/dev/stderr"; exit 1}
-  {c = $2; if (c == "23" || c == "25") c = "X"; else if (c == "24") c = "Y"; else if (c == "26") c = "MT"
-   a = $4; b = $5; if (a == "0" || b == "0") {a = "-"; b = "-"}; print $1, c, $3, a b}' \
-  > "$TSV" || { echo "Stopped: fix the AncestryDNA file first."; rm -f "$TSV"; }
-
-# All formats: sort by chromosome, then position. bcftools writes rows in
-# input order, and the index needs each chromosome in one block (AncestryDNA
-# lists its X pseudoautosomal rows after Y).
-LC_ALL=C sort -t "$(printf '\t')" -k2,2 -k3,3n "$TSV" -o "$TSV"
-
-# --- Stage 1: Import genotypes + fix ref/alt (single step) ---
-#
-# bcftools convert --tsv2vcf reads the TSV and looks up the REF allele
-# from the FASTA at each position. This correctly handles:
-#   - Homozygous reference (e.g., AA where REF=A → GT 0/0)
-#   - Heterozygous (e.g., AG where REF=A → GT 0/1)
-#   - Homozygous ALT (e.g., AA where REF=T → GT 1/1)
-# The -c flag maps columns: ID=rsid, CHROM=chromosome, POS=position, AA=genotype
-
-docker run --rm --user root \
-  -v "${GENOME_DIR}:/genome" \
-  "${BCFTOOLS_IMAGE}" \
-  bcftools convert --tsv2vcf "/genome/${SAMPLE}/raw/${SAMPLE}_tsv2vcf.tsv" \
-    -f /genome/reference_hg19/human_g1k_v37.fasta \
-    -s "${SAMPLE}" \
-    -c ID,CHROM,POS,AA \
-    -Oz -o "/genome/${SAMPLE}/raw/${SAMPLE}_hg19.vcf.gz"
-
-# Add "chr" prefix (required by the liftover chain file)
-# Build chr-prefix rename map (MT -> chrM to match GRCh38)
-{
-  seq 1 22 | awk '{print $1" chr"$1}'
-  echo "X chrX"
-  echo "Y chrY"
-  echo "MT chrM"
-} > "${GENOME_DIR}/reference_hg19/chr_rename.txt"
-
-docker run --rm --user root \
-  -v "${GENOME_DIR}:/genome" \
-  "${BCFTOOLS_IMAGE}" \
-  bcftools annotate \
-    --rename-chrs /genome/reference_hg19/chr_rename.txt \
-    "/genome/${SAMPLE}/raw/${SAMPLE}_hg19.vcf.gz" \
-    -Oz -o "/genome/${SAMPLE}/raw/${SAMPLE}_hg19_chr.vcf.gz"
-
-docker run --rm --user root \
-  -v "${GENOME_DIR}:/genome" \
-  "${BCFTOOLS_IMAGE}" \
-  bcftools index -t "/genome/${SAMPLE}/raw/${SAMPLE}_hg19_chr.vcf.gz"
-
-# --- Stage 2: Liftover to GRCh38, chrM kept in place ---
-#
-# GRCh37's MT and GRCh38's chrM are the same sequence (the rCRS), so chrM is
-# not lifted: the UCSC chain maps hg19's chrM (the Yoruba sequence, two bases
-# longer) and would move rCRS positions, m.1555 to 1553. Split it off, give it
-# GRCh38's contig lines and merge it back after the liftover.
-
-docker run --rm --user root \
-  -v "${GENOME_DIR}:/genome" \
-  "${BCFTOOLS_IMAGE}" \
-  sh -c "bcftools view -t ^chrM /genome/${SAMPLE}/raw/${SAMPLE}_hg19_chr.vcf.gz -Oz -o /genome/${SAMPLE}/raw/${SAMPLE}_hg19_nuclear.vcf.gz &&
-    bcftools view -t chrM /genome/${SAMPLE}/raw/${SAMPLE}_hg19_chr.vcf.gz -Oz -o /genome/${SAMPLE}/raw/${SAMPLE}_chrM_unlifted.vcf.gz &&
-    bcftools reheader --fai /genome/${REF_FASTA}.fai -o /genome/${SAMPLE}/raw/${SAMPLE}_chrM.vcf.gz /genome/${SAMPLE}/raw/${SAMPLE}_chrM_unlifted.vcf.gz"
-
-docker run --rm --user root \
-  -v "${GENOME_DIR}:/genome" \
-  "${PICARD_IMAGE}" \
-  java -jar /usr/picard/picard.jar LiftoverVcf \
-    I="/genome/${SAMPLE}/raw/${SAMPLE}_hg19_nuclear.vcf.gz" \
-    O="/genome/${SAMPLE}/raw/${SAMPLE}_lifted.vcf.gz" \
-    CHAIN=/genome/liftover/hg19ToHg38.over.chain.gz \
-    R="/genome/${REF_FASTA}" \
-    REJECT="/genome/${SAMPLE}/raw/${SAMPLE}_liftover_rejected.vcf.gz" \
-    WARN_ON_MISSING_CONTIG=true
-
-# The lifted records and chrM in one file, in the GRCh38 contig order
-docker run --rm --user root \
-  -v "${GENOME_DIR}:/genome" \
-  "${BCFTOOLS_IMAGE}" \
-  bash -eo pipefail -c "bcftools concat /genome/${SAMPLE}/raw/${SAMPLE}_lifted.vcf.gz /genome/${SAMPLE}/raw/${SAMPLE}_chrM.vcf.gz -Ou |
-    bcftools annotate -x FILTER --header-line '##source=OwnGenome-chip-to-vcf' -Ou - |
-    bcftools sort -Oz -o /genome/${SAMPLE}/vcf/${SAMPLE}.vcf.gz -"
-
-# Index the final VCF
-docker run --rm --user root \
-  -v "${GENOME_DIR}:/genome" \
-  "${BCFTOOLS_IMAGE}" \
-  bcftools index -t -f "/genome/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
-
-echo "Done. VCF at: ${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
-```
+Steps 2 and 4 are what keep a file from build 36 or 38 out. Without them, stages 1 and 2 turn such a file into a normal-looking GRCh38 VCF with its genotypes at the wrong positions, and nothing warns you. So do not rebuild the stages by hand. If your file is on another build, lift it to GRCh37 first, or ask the vendor for a build 37 download.
 
 **Expected output:** A bgzipped, tabix-indexed VCF on GRCh38 coordinates with ~600,000 SNPs. Some variants (~0.3%) are rejected during liftover; ~900 have swapped REF/ALT between builds.
 
