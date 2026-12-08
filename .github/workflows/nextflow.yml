@@ -229,7 +229,7 @@ jobs:
       # Every tool with no container engine: the stubs only touch files. Each
       # process writes the tag of the image Nextflow gave it (task.container)
       # into its versions.yml. --pedigree adds the family workflow over the
-      # FASTQ and BAM-only rows (the two DEEPVARIANT gives a gVCF). It is given
+      # FASTQ row and the male BAM-only row (two of the rows DEEPVARIANT gives a gVCF). It is given
       # here and not in conf/test_all.config, because other runs of the profile
       # bring their own samplesheet, which the stub pedigree does not name.
       # --hpo turns on exomiser (step 48) for the one sample it names, for the
@@ -322,9 +322,10 @@ jobs:
           fi
           exit "$bad"
 
-      # The stub samplesheet has four samples with alignments (one aligned
-      # from FASTQ, one given as CRAM): the T1K index is built once for all of
-      # them, each is typed, and each went through INDEXCOV.
+      # The stub samplesheet has five samples with alignments (one aligned
+      # from FASTQ, one given as CRAM, one BAM with no sex): the T1K index is
+      # built once for all of them, each is typed, and each went through
+      # INDEXCOV. DEEPVARIANT calls the FASTQ and the two BAM-only rows.
       - name: T1K_BUILD ran once, HLA_TYPING once per sample with a BAM
         if: steps.scope.outputs.run == 'true'
         run: |
@@ -333,7 +334,7 @@ jobs:
           build=$(count T1K_BUILD) typing=$(count HLA_TYPING) indexcov=$(count INDEXCOV) dv=$(count DEEPVARIANT)
           bams=$(awk -F, 'NR == 1 {for (i = 1; i <= NF; i++) c[$i] = i; next} $c["bam"] != "" || $c["fastq_1"] != "" || $c["cram"] != ""' assets/test_samplesheet.csv | wc -l)
           echo "samples with a BAM: ${bams}; T1K_BUILD tasks: ${build}; HLA_TYPING tasks: ${typing}; INDEXCOV tasks: ${indexcov}; DEEPVARIANT tasks: ${dv}"
-          [ "$bams" -ge 2 ] && [ "$build" -eq 1 ] && [ "$typing" -eq "$bams" ] && [ "$indexcov" -eq "$bams" ] && [ "$dv" -eq 2 ]
+          [ "$bams" -ge 2 ] && [ "$build" -eq 1 ] && [ "$typing" -eq "$bams" ] && [ "$indexcov" -eq "$bams" ] && [ "$dv" -eq 3 ]
 
       # A FASTQ row is aligned by one task that pipes minimap2 into samtools
       # fixmate, sort and markdup, as step 02 does: no task writes the SAM to
@@ -395,6 +396,16 @@ jobs:
         env:
           PRS_LAUNCH_REQUIRE: '1'
         run: bash tests/test_prs_prepare_launch.sh
+
+      # No sample needs a sex, and run-all.sh and main.nf agree: the
+      # samplesheets run-all.sh writes for a VCF, a FASTQ and a BAM sample
+      # without one run here (SEX_INFER or SEX_FROM_COVERAGE publishes the
+      # table), and DeepVariant calls the inferred sex. Guard runs
+      # the run-all.sh half alone; this leg gives the test a real nextflow.
+      - name: run-all.sh and main.nf agree on a sample without a sex
+        if: steps.scope.outputs.run == 'true'
+        timeout-minutes: 20
+        run: NEXTFLOW="$(command -v nextflow)" bash tests/test_sex_optional.sh
 
       # gen-containers-config.sh --check (Guard) proves every process in
       # modules/ has a selector; this proves every one of them ran and got

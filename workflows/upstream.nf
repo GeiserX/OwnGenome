@@ -7,10 +7,15 @@
     BAM rows without a VCF join them for calling.
 
     Every BAM, also the one of a VCF+BAM row, then goes through INDEXCOV,
-    and nothing downstream sees a BAM before its sex check passed: a sample
-    whose declared sex disagrees with the sex indexcov infers stops the run
-    here (--sex_check warn logs it and goes on), before DeepVariant or
-    ExpansionHunter use the declared sex. An exome (--model_type WES) skips
+    and nothing downstream sees a BAM before its sex is settled:
+      - a declared sex indexcov disagrees with is logged and kept (the
+        default --sex_check warn; --sex_check fail stops the run here),
+        before DeepVariant or ExpansionHunter use it;
+      - a row DeepVariant calls with no sex given takes the sex indexcov
+        infers (SEX_FROM_COVERAGE writes qc/<id>_sex.tsv), or none when
+        indexcov cannot tell: DeepVariant then calls chrX and chrY diploid
+        and the steps that need the sex skip the sample.
+    An exome (--model_type WES) skips
     INDEXCOV: indexcov reads depth along the whole genome from the BAM index,
     and an exome has none outside its capture. Its sex check is somalier's,
     from the reads (sample_qc, which main.nf requires with WES), in
@@ -27,6 +32,7 @@ include { MINIMAP2_INDEX } from '../modules/local/align_minimap2/main'
 include { ALIGN_MINIMAP2 } from '../modules/local/align_minimap2/main'
 include { INDEXCOV       } from '../modules/local/indexcov/main'
 include { DEEPVARIANT    } from '../modules/local/deepvariant/main'
+include { SEX_FROM_COVERAGE; sex_from_table; unsexed; sex_said } from '../modules/local/sex_infer/main'
 
 workflow UPSTREAM {
 
@@ -77,37 +83,66 @@ workflow UPSTREAM {
     //
     // Sex check: every BAM of a whole genome waits for it
     //
-    ch_bam      = ch_all_bam      // an exome skips indexcov
-    ch_indexcov = Channel.empty()
+    // unsexed(meta): a row this run calls with no sex given (see
+    // modules/local/sex_infer).
+    ch_bam       = ch_all_bam     // an exome skips indexcov
+    ch_indexcov  = Channel.empty()
+    ch_sex_table = Channel.empty()
     if (params.model_type != 'WES') {
         INDEXCOV(ch_all_bam)
         ch_indexcov = INDEXCOV.out.indexcov
         ch_versions = ch_versions.mix(INDEXCOV.out.versions)
 
-        ch_sex_checked = INDEXCOV.out.sex.map { meta, tsv ->
+        // A row with no sex: og qc infer-sex calls it from the copy numbers
+        // and bin counts of goleft's .ped. A row with a sex: the check below,
+        // on goleft's own call.
+        SEX_FROM_COVERAGE(
+            INDEXCOV.out.indexcov
+                .filter { meta, _dir -> unsexed(meta) }
+                .map { meta, dir -> [meta, dir.resolve('indexcov-indexcov.ped')] }
+        )
+        ch_sex_table = SEX_FROM_COVERAGE.out.table
+        ch_versions  = ch_versions.mix(SEX_FROM_COVERAGE.out.versions)
+
+        ch_sex_checked = INDEXCOV.out.sex.filter { meta, _tsv -> !unsexed(meta) }.map { meta, tsv ->
             def fields   = tsv.text.readLines()[1].split('\t')
             def inferred = fields[0]
             def cn       = "CNchrX=${fields[1]}, CNchrY=${fields[2]}"
             if (meta.sex && inferred != meta.sex) {
-                def msg = "Sample '${meta.id}': the samplesheet says sex ${meta.sex}, but indexcov infers ${inferred} " +
-                          "from the BAM index (${cn}). Either the sample is not the one you think, the declared sex " +
+                def said = meta.containsKey('declared_sex') && !meta.declared_sex ?
+                    "the VCF reads as ${meta.sex}" : "the samplesheet says sex ${meta.sex}"
+                def msg = "Sample '${meta.id}': ${said}, but indexcov infers ${inferred} " +
+                          "from the BAM index (${cn}). Either the sample is not the one you think, the sex " +
                           "is wrong, or the sample has a sex-chromosome aneuploidy. DeepVariant's chrX/chrY ploidy, " +
-                          "ExpansionHunter and Delly take the declared sex."
+                          "ExpansionHunter and Delly take ${meta.sex}."
                 if (params.sex_check == 'warn') {
-                    log.warn "${msg} --sex_check warn is set: going on with ${meta.sex}."
+                    log.warn "${msg} Going on with ${meta.sex} (--sex_check fail would stop here)."
                 } else {
                     error "${msg} Correct the sex column, or rerun with --sex_check warn to go on with the declared sex."
                 }
             } else {
-                log.info "Sample '${meta.id}': indexcov infers ${inferred} (${cn}); declared ${meta.sex ?: 'nothing'}."
+                log.info "Sample '${meta.id}': indexcov infers ${inferred} (${cn}); sex ${sex_said(meta)}."
             }
-            [meta.id, inferred]
-        }
+            [meta.id, meta]
+        }.mix(
+            // The row from here on: the inferred sex, else none
+            SEX_FROM_COVERAGE.out.table.map { meta, table -> [meta.id, sex_from_table(meta, table)] }
+        )
 
         ch_bam = ch_all_bam
-            .map { meta, bam, bai -> [meta.id, meta, bam, bai] }
+            .map { meta, bam, bai -> [meta.id, bam, bai] }
             .join(ch_sex_checked)
-            .map { _id, meta, bam, bai, _inferred -> [meta, bam, bai] }
+            .map { _id, bam, bai, meta -> [meta, bam, bai] }
+    } else {
+        // An exome has no indexcov: a row called with no sex stays without one,
+        // and its table says why
+        SEX_FROM_COVERAGE(
+            ch_all_bam
+                .filter { meta, _bam, _bai -> unsexed(meta) }
+                .map { meta, _bam, _bai -> [meta, []] }
+        )
+        ch_sex_table = SEX_FROM_COVERAGE.out.table
+        ch_versions  = ch_versions.mix(SEX_FROM_COVERAGE.out.versions)
     }
 
     //
@@ -125,8 +160,9 @@ workflow UPSTREAM {
     ch_versions = ch_versions.mix(DEEPVARIANT.out.versions)
 
     emit:
-    bam        = ch_bam                  // [meta, bam, bai]: every BAM, after the sex check (an exome's: none here)
+    bam        = ch_bam                  // [meta, bam, bai]: every BAM, after the sex check, with its settled sex (an exome's: none here)
     indexcov   = ch_indexcov             // [meta, indexcov/]: goleft's folder, for the report's sex check (none for an exome)
+    sex_table  = ch_sex_table            // [meta, <id>_sex.tsv]: SEX_FROM_COVERAGE's, for a row called with no sex given
     read_count = ALIGN_MINIMAP2.out.read_count // [meta, <id>_read_count.tsv]: the FASTQ rows only, for the report
     vcf        = DEEPVARIANT.out.vcf     // [meta, vcf, tbi]
     gvcf       = DEEPVARIANT.out.gvcf    // [meta, g.vcf.gz, tbi]

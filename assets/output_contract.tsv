@@ -216,6 +216,7 @@ file	{sample}/qc/verifybamid2/{sample}.marker_check	33	VERIFYBAMID2	nextflow	bin
 file	{sample}/qc/verifybamid2/{sample}.selfSM	33	VERIFYBAMID2	both	bin	experimental	-	-
 file	{sample}/qc/{sample}_read_count.tsv	02	ALIGN_MINIMAP2	both	tsv	stable	bash	-
 file	{sample}/qc/{sample}_sample_qc.tsv	33	SAMPLE_QC	both	tsv	experimental	-	-
+file	{sample}/qc/{sample}_sex.tsv	03	SEX_INFER	nextflow	tsv	experimental	-	-
 file	{sample}/roh/{sample}_roh.txt	11	ROH	nextflow	text	stable	nextflow	-
 file	{sample}/roh/{sample}_roh_summary.txt	11	ROH	nextflow	tsv	stable	nextflow	chrom,start,end,length_bp,length_mb
 file	{sample}/run_manifest.tsv	-	-	both	tsv	stable	bash	-

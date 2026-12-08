@@ -19,6 +19,9 @@ pub const KEYS: [&str; 4] = ["coverage", "sex_check", "sample_qc", "read_count"]
 
 /// What somalier says when the declared and the measured sex agree.
 pub const SEX_CHECK_AGREE: &str = "declared and measured sex agree";
+/// The same, for a sample with no declared sex: somalier checked the sex
+/// the run inferred from the VCF or the BAM index.
+pub const SEX_CHECK_AGREE_INFERRED: &str = "agrees with the sex the run inferred";
 
 /// The label for a similarity signal that did not settle identity.
 pub const POSSIBLE_MATCH: &str = "Possible match to";
@@ -184,11 +187,49 @@ pub fn karyotype_lines(s: &Summary) -> Result<Vec<String>, Malformed> {
     Ok(out)
 }
 
-/// The text report's block, when any of its four keys is in the summary.
+/// The sex a row with no sex given ran with (`run.sex_inference`, og qc
+/// infer-sex from its VCF or its BAM index), or a VCF-only row's check:
+/// the sex the genome reads as, whether it contradicts the declared one,
+/// and the sentence that says where the sex came from and on what evidence.
+pub struct SexInference {
+    /// "Sex from the VCF", "Sex from the BAM index", or "Inferred sex"
+    /// when there was nothing to read it from.
+    pub label: &'static str,
+    pub inferred: String,
+    pub mismatch: bool,
+    pub from: String,
+    pub note: String,
+}
+
+pub fn sex_inference(s: &Summary) -> Option<SexInference> {
+    let t = s
+        .get("run")
+        .and_then(|r| pycompat::value::get(r, "sex_inference").ok().flatten())?;
+    let cell = |k: &str| match pycompat::value::get(t, k).ok().flatten() {
+        Some(Value::Str(v)) => v.clone(),
+        _ => String::new(),
+    };
+    let label = match cell("sex_evidence").as_str() {
+        "bam_index" => "Sex from the BAM index",
+        "none" => "Inferred sex",
+        _ => "Sex from the VCF",
+    };
+    Some(SexInference {
+        label,
+        inferred: cell("inferred_sex"),
+        mismatch: cell("sex_check") == "mismatch",
+        from: cell("sex_from"),
+        note: cell("sex_note"),
+    })
+}
+
+/// The text report's block, when any of its four keys is in the summary or
+/// the run inferred the sex from the VCF.
 pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     let secs = KEYS.map(|k| s.section(k));
     let [_, sexc, sqc, rdc] = secs;
-    if secs.iter().all(|x| x.state == State::Missing) {
+    let inference = sex_inference(s);
+    if secs.iter().all(|x| x.state == State::Missing) && inference.is_none() {
         return Ok(Vec::new());
     }
     let mut w = vec!["## Quality control".to_owned(), "---".to_owned()];
@@ -233,12 +274,33 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         "  Declared sex: {}{clash}",
         or_text(declared, "not declared")?
     ));
+    if let Some(i) = &inference {
+        let flag = if i.mismatch {
+            "  ** DOES NOT MATCH the declared sex **"
+        } else {
+            ""
+        };
+        w.push(format!("  {}: {}{flag}", i.label, i.inferred));
+        w.push(format!("    {}", i.note));
+    }
     if sqc.state.ran() {
+        // somalier checks the sex the run used: the declared one, else the
+        // one inferred from the VCF or the BAM index.
+        let from_inference =
+            declared.is_none() && inference.as_ref().is_some_and(|i| i.from == "inferred");
         let check = sqc.get("sex_check")?;
         let tail = if is_str(check, "mismatch") {
-            "  ** DOES NOT MATCH the declared sex **".to_owned()
+            if from_inference {
+                "  ** DOES NOT MATCH the sex the run inferred **".to_owned()
+            } else {
+                "  ** DOES NOT MATCH the declared sex **".to_owned()
+            }
         } else if is_str(check, "ok") {
-            format!(" ({SEX_CHECK_AGREE})")
+            if from_inference {
+                format!(" ({SEX_CHECK_AGREE_INFERRED})")
+            } else {
+                format!(" ({SEX_CHECK_AGREE})")
+            }
         } else {
             String::new()
         };
@@ -329,6 +391,17 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                 badge(read_count_text(&rdc)?, colour),
             ),
         );
+    }
+    if let Some(i) = sex_inference(s) {
+        let colour = if i.mismatch {
+            Colour::Red
+        } else if i.from == "unknown" {
+            Colour::Yellow
+        } else {
+            Colour::Gray
+        };
+        body.push(stat(i.label, badge(i.inferred, colour)));
+        body.push(stat("How the sex was set", Inline::Quiet(i.note)));
     }
     if sqc.state.ran() {
         let check = sqc.get("sex_check")?;

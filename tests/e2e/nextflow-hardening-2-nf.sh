@@ -164,7 +164,7 @@ cat "$YT" 2>/dev/null
 check_eq "Yleaf's table has a header and one sample row" "$(grep -c . "$YT" 2>/dev/null || true)" 2
 check_ge "Y markers Yleaf read (the stub writes 0)" \
   "$(awk -F'\t' 'NR == 1 {for (i = 1; i <= NF; i++) c[$i] = i; next} NR == 2 {print $c["Valid_markers"]}' "$YT" 2>/dev/null)" 1
-check "the declared sex goes on with a warning" has "indexcov infers .* --sex_check warn is set: going on with male" "$(cat "$STEP_LOG" "${CASE_TMP}/.nextflow.log" 2>/dev/null)"
+check "the declared sex goes on with a warning" has "indexcov infers .* Going on with male \\(--sex_check fail would stop here\\)" "$(cat "$STEP_LOG" "${CASE_TMP}/.nextflow.log" 2>/dev/null)"
 
 # --- HTML_REPORT on the outputs of this run ---------------------------------------------------
 # Each output goes through one case arm of modules/local/html_report/main.nf

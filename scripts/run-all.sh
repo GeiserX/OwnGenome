@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # run-all.sh: the whole pipeline for one sample: validate-setup.sh, then main.nf with -resume (a rerun redoes only what changed).
-# Usage: GENOME_DIR=/data ./scripts/run-all.sh <sample> <male|female> [nextflow options]
-#   Options after the sex go to `nextflow run` as given (--sex_check warn), except -bg, and -w or -work-dir, which become
+# Usage: GENOME_DIR=/data ./scripts/run-all.sh <sample> [male|female] [nextflow options]
+#   The sex is optional. Left out, the pipeline infers it: from the VCF's chrX and chrY calls for a sample with a VCF,
+#   from the BAM index's chrX and chrY copy numbers (indexcov) for a FASTQ or BAM it calls, before DeepVariant; or it
+#   runs without it and says why ("sex unknown: not given and not inferable from the data"). A given sex wins; when the
+#   genome reads as the other one the run warns (--sex_check fail stops it).
+#   Options after the sex go to `nextflow run` as given (--sex_check fail), except -bg, and -w or -work-dir, which become
 #   one absolute -w: the work directory validate-setup.sh checks (below). --max_cpus (THREADS) and --max_memory
 #   cap each task (default: the host's); they do not limit how much runs at once: Nextflow fills the machine's CPUs and RAM.
 #   When the container engine has less (Docker Desktop and colima run the containers in a VM), the defaults are the
@@ -61,11 +65,15 @@
 #   ClinVar or catalog changes a result (docs/recheck.md).
 set -euo pipefail
 case "${1:-}" in -h|--help) sed -n '2,/^set -euo/p' "$0" | sed -e '$d' -e 's/^# \{0,1\}//'; exit 0 ;; esac
+# The sex is optional: an empty second argument, or one that starts with '-' (a nextflow option), gives none.
 SAMPLE=${1:-} SEX=${2:-}
-[ -n "$SAMPLE" ] && [[ "$SEX" =~ ^(male|female)$ ]] || { { echo "Usage: $0 <sample> <male|female> [nextflow options]"
-  [ -z "$SEX" ] || echo "ERROR: sex must be 'male' or 'female', got '${SEX}'."; } >&2; exit 2; }
+[[ "$SEX" != -* ]] || SEX=""
+# Any case, as main.nf reads the samplesheet's sex (Male is male). tr, not ${SEX,,}: bash 3.2 must reach the check below.
+SEX=$(printf '%s' "$SEX" | tr '[:upper:]' '[:lower:]')
+[ -n "$SAMPLE" ] && [[ "$SEX" =~ ^(male|female)?$ ]] || { { echo "Usage: $0 <sample> [male|female] [nextflow options]"
+  [ -z "$SEX" ] || echo "ERROR: sex must be 'male' or 'female' (or left out for a VCF-only sample), got '${SEX}'."; } >&2; exit 2; }
 ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404)) || { echo "ERROR: run-all.sh needs bash 4.4 or later (this is ${BASH_VERSION}); on macOS: brew install bash" >&2; exit 2; }
-shift 2; SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd) USER_THREADS=${THREADS:-}
+if [ -n "$SEX" ] || { [ $# -ge 2 ] && [ -z "$2" ]; }; then shift 2; else shift; fi; SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd) USER_THREADS=${THREADS:-}
 STALL_GRACE_SECONDS=${OWNGENOME_STALL_GRACE_SECONDS:-3600}
 [[ "$STALL_GRACE_SECONDS" =~ ^[1-9][0-9]{0,8}$ ]] || { echo "ERROR: OWNGENOME_STALL_GRACE_SECONDS must be a positive integer of at most nine digits." >&2; exit 2; }
 # The live site's ingest port (og live serve, docs/live-site.md), checked before anything is recorded. It speaks plain
@@ -93,7 +101,7 @@ SWITCHES=(GENOME_DIR INPUT SKIP_VALIDATION THREADS SKIP_TRIM INTERVALS ALIGN_DIR
   PGSC_CALC_DIR ANCIENT_PANEL_DIR VIRAL_REF MEGANE_KMERS MOCHA_DATA GRIDSS TIDDIT IMPUTATION SOMATIC EXTRA_CALLERS BENCHMARK
   FAMILIES OWNGENOME_LIVE_URL OWNGENOME_LIVE_STATE_DIR LOCITYPER_DATA LOCITYPER_BG_REGION EVERYTHING NXF_VER NXF_WORK NXF_HOME NXF_OFFLINE OWNGENOME_STALL_GRACE_SECONDS)
 RERUN_CMD="cd $(printf '%q' "$PWD") && "; for v in "${SWITCHES[@]}"; do [ -z "${!v+x}" ] || RERUN_CMD+="${v}=$(printf '%q' "${!v}") "; done
-RERUN_CMD+=$(printf '%q ' "${SCRIPT_DIR}/run-all.sh" "$SAMPLE" "$SEX" "$@"); RERUN_CMD=${RERUN_CMD% }
+RERUN_CMD+=$(printf '%q ' "${SCRIPT_DIR}/run-all.sh" "$SAMPLE" ${SEX:+"$SEX"} "$@"); RERUN_CMD=${RERUN_CMD% }
 # With -bg nextflow returns at once, and the steps would be recorded and the reports written before the run ends.
 for a in "$@"; do [ "$a" != -bg ] || { echo "ERROR: run-all.sh does not take -bg: it waits for the pipeline to record each step and write the reports. Run it inside tmux or screen, or with nohup." >&2; exit 2; }; done
 export GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
@@ -485,11 +493,23 @@ NOGV="no gVCF: ${GV#"$G"/}"
 if [ "$input_mode" = vcf ] && [ -f "$GV" ]; then
   NOGV="INPUT=vcf: the gVCF beside the VCF is not read"
 fi
+# Without a sex main.nf infers it, as for any samplesheet row: SEX_INFER from the VCF (a VCF row), SEX_FROM_COVERAGE
+# from the BAM index (a FASTQ or BAM row it calls). Their table, qc/<sample>_sex.tsv, is this run's only: an earlier
+# run's goes first (a resumed task publishes its table again).
+rm -f "${S}/qc/${SAMPLE}_sex.tsv"
+SEX_UNKNOWN="sex not given"
+if [ -z "$SEX" ]; then
+  if [ -n "$fv" ]; then SEX_UNKNOWN="sex not given: inferred from the VCF"; SEX_FROM="the VCF's chrX and chrY calls"
+  elif [ -z "$EXOME" ]; then SEX_UNKNOWN="sex not given: inferred from the BAM index"; SEX_FROM="the BAM index's chrX and chrY copy numbers (indexcov), before DeepVariant"
+  else SEX_UNKNOWN="sex not given: an exome, so unknown"; fi
+  if [ -n "${SEX_FROM:-}" ]; then echo "NOTE: no sex given: the pipeline infers it from ${SEX_FROM} (qc/${SAMPLE}_sex.tsv); without a confident answer, the steps that need it run without it."
+  else echo "NOTE: no sex given: an exome has no indexcov to infer it from, so the sex is unknown: DeepVariant calls chrX and chrY diploid, and the steps that need the sex run without it."; fi
+fi
 printf 'sample,fastq_1,fastq_2,bam,bam_index,vcf,vcf_index,sex%s\n%s,%s,%s%s\n' "$GCOL" "$SAMPLE" "$row" "$SEX" "$GROW" > "$SHEET"
 # Step 16 (indexcov) reads depth along the whole genome: main.nf runs it on a whole genome's BAM only.
 if [ -n "$EXOME" ]; then printf 'step\t16\tskipped (not run: exome)\n' >> "$STATUS"
 elif [ -n "$NOBAM" ]; then RUNS=(16); else printf 'step\t16\tskipped (no BAM)\n' >> "$STATUS"; fi
-echo "[Steps] ${SAMPLE} (${SEX})"
+echo "[Steps] ${SAMPLE} (${SEX:-$SEX_UNKNOWN})"
 for p in "07 PharmCAT:pharmcat" "27 CPIC lookup:cpic" "11 ROH:roh" "12 Mito haplogroup:mito_haplogroup" "16b mosdepth:mosdepth" \
          "10 TelomereHunter:telomere_hunter" "20 Mito variants (Mutect2):mito_variants" "04 Manta:manta" \
          "19 Delly:delly" "15 duphold:duphold" "22 SV consensus merge:survivor_merge" "28 MultiQC:multiqc"; do plan "${p%:*}" "${p##*:}" || true; done
@@ -569,7 +589,7 @@ AF=${ANCESTRY_FINE_DIR:-${G}/reference/ancestry_fine/${ANCESTRY_FINE_PANEL}}
 plan "26b Fine-grained ancestry" ancestry_fine "$(if [ "$AF" = none ]; then echo 'ANCESTRY_FINE_DIR=none'; else need "${AF}/model/DONE"; fi)" \
   && NF+=(--ancestry_fine_panel "$AF")
 YD="${G}/reference/yleaf-${YLEAF_DATA_VERSION}/data"
-plan "37 Y haplogroup (Yleaf)" y_haplogroup "$(optin y_haplogroup || if [ "$SEX" = male ]; then need "${YD}/hg38/new_positions.txt"
+plan "37 Y haplogroup (Yleaf)" y_haplogroup "$(optin y_haplogroup || if [ "$SEX" != female ]; then need "${YD}/hg38/new_positions.txt"
   else echo 'female sample: no Y chromosome'; fi)" && NF+=(--yleaf_data "$YD")
 # Step 40 reads the gVCF: a row that starts from a VCF without one beside it has none.
 CS="${G}/reference/consumer/23andme_v5_sites_dbsnp${CONSUMER_DBSNP_BUILD}.tsv.gz"
@@ -603,7 +623,7 @@ if [[ ",${T// /}," == *",ancient,"* ]]; then
     && NF+=(--ancient_panel "$AN")
 else KNOWN+=" ancient"; fi
 # Step 45 (Y-STR repeat counts) is opt-in and listed only when TOOLS names it; it reads chrY, so a female sample is skipped.
-if [[ ",${T// /}," == *",y_str,"* ]]; then plan "45 Y-STR markers (HipSTR)" y_str "$([ "$SEX" = male ] || echo 'female sample: no Y chromosome')" || true
+if [[ ",${T// /}," == *",y_str,"* ]]; then plan "45 Y-STR markers (HipSTR)" y_str "$([ "$SEX" != female ] || echo 'female sample: no Y chromosome')" || true
 else KNOWN+=" y_str"; fi
 # Step 47 (viral DNA in the unmapped reads) is opt-in and listed only when TOOLS names it; it reads the BAM.
 VR=${VIRAL_REF:-${G}/reference/viral-${VIRAL_REF_VERSION}/viral_genomes.fa}
@@ -851,11 +871,23 @@ while IFS=$'\t' read -r p st; do
   t=$(tool_of "$p"); case "$st" in bad) BAD[$t]=1 ;; fin) FIN[$t]=1 ;; open) OPEN[$t]=1 ;;
     *) [[ "${p##*:}" == HAPLOCHECK && ( " ${SEL[*]} " != *" mito_variants "* || -n "${BAD[mito_variants]:-}" ) ]] || OPEN[$t]=1 ;; esac
 done < <(awk -F'\t' 'NR > 1 && NF == 6 {print $1 "\t" ($4 + $5 > 0 ? "bad" : $6 > 0 ? "open" : $2 + $3 > 0 ? "fin" : "none")}' "$PT" 2>/dev/null)
+# The sex the run used when none was given: the inferred one in qc/<sample>_sex.tsv, else none.
+RUN_SEX=$SEX
+if [ -z "$SEX" ]; then for d in "$S" "${NF_OUTDIR}/${SAMPLE}"; do
+  f="${d}/qc/${SAMPLE}_sex.tsv"; [ -f "$f" ] || continue
+  RUN_SEX=$(awk -F'\t' '$1 == "sex" { print $2; exit }' "$f"); break
+done; fi
 for n in "${RUNS[@]}"; do
   t=${TOOL_OF[$n]:-indexcov}; [ "$t" != ancestry ] || t="prs"  # step 26 is computed inside the PRS run
   r="not finished"; if [ "$rc" -eq 0 ] || { [ -n "${FIN[$t]:-}" ] && [ -z "${OPEN[$t]:-}" ]; }; then r=ok; fi
   [ -z "${BAD[$t]:-}" ] || r=failed
   [ "$t" != stranger ] || [ -z "${BAD[expansion_hunter]:-}" ] || r="skipped (expansion_hunter failed)"
+  # With no sex given, the steps that need one skip the sample the run did not find one for (main.nf logs it).
+  if [ "$r" = ok ] && [ -z "$SEX" ]; then case "$t" in
+    y_haplogroup|y_str) case "$RUN_SEX" in male) ;; female) r="skipped (female sample: no Y chromosome)" ;;
+      *) r="skipped (sex unknown: not given and not inferable from the data)" ;; esac ;;
+    expansion_hunter|stranger) [ -n "$RUN_SEX" ] || r="skipped (sex unknown: not given and not inferable from the data)" ;;
+  esac; fi
   printf 'step\t%s\t%s\n' "$n" "$r" >> "$STATUS"
 done
 # Start and task failures leave both saved choices intact. Publish the opt-in

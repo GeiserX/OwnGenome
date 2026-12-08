@@ -17,6 +17,7 @@ og-chip.workspace = true
 og-cn.workspace = true
 og-runlog.workspace = true
 og-vcf.workspace = true
+og-qc.workspace = true
 indexmap.workspace = true
 memchr.workspace = true
 sha2 = "0.11"

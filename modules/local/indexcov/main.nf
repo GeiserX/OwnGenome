@@ -9,9 +9,10 @@
     The process only reports: <sample>_sex_check.tsv holds the inferred sex
     (male, female or unknown) and CNchrX and CNchrY, read from the .ped by
     column name. workflows/upstream.nf compares it with the samplesheet's
-    sex and stops the run on a mismatch (--sex_check warn logs it instead),
-    before DeepVariant or any other BAM step starts, since they take the
-    declared sex.
+    sex before DeepVariant or any other BAM step starts, since they take the
+    declared sex: a mismatch is logged (the default --sex_check warn) or
+    stops the run (--sex_check fail). A row with no sex takes the sex
+    SEX_FROM_COVERAGE calls from the .ped's copy numbers instead.
 
     Equivalent to: scripts/16-indexcov.sh
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -66,10 +67,20 @@ process INDEXCOV {
     """
 
     stub:
-    // The stub agrees with the samplesheet, so a stub run never stops here.
+    // The stub agrees with the samplesheet, so a stub run never stops here,
+    // unless the BAM's name holds ".stub-male.": that BAM reads male whatever
+    // the row says (tests/test_sex_optional.sh: a sex inferred from the
+    // index reaches DeepVariant; a declared female is a mismatch). Any other
+    // row with no sex reads unknown.
+    // Its .ped carries the copy numbers SEX_FROM_COVERAGE reads: 1 and 1
+    // for male, 2 and 0 for female, 1.48 and 0.31 for unknown.
+    def stub_sex = bam.name.contains('.stub-male.') ? 'male' : (meta.sex ?: 'unknown')
+    def cn = [male: '1.00\\t1.00', female: '2.00\\t0.00'][stub_sex] ?: '1.48\\t0.31'
     """
     mkdir -p indexcov
-    printf 'inferred_sex\\tCNchrX\\tCNchrY\\n%s\\tNA\\tNA\\n' ${meta.sex ?: 'unknown'} > ${meta.id}_sex_check.tsv
+    printf 'inferred_sex\\tCNchrX\\tCNchrY\\n%s\\tNA\\tNA\\n' ${stub_sex} > ${meta.id}_sex_check.tsv
+    printf '#family_id\\tsample_id\\tpaternal_id\\tmaternal_id\\tsex\\tphenotype\\tCNchrX\\tCNchrY\\tbins.out\\tbins.lo\\tbins.hi\\tbins.in\\tslope\\tp.out\\n' > indexcov/indexcov-indexcov.ped
+    printf 'unknown\\t%s\\t-9\\t-9\\t-9\\t-9\\t%b\\t9000\\t4000\\t1500\\t160000\\t0.950\\t0.06\\n' ${meta.id} '${cn}' >> indexcov/indexcov-indexcov.ped
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":

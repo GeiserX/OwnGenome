@@ -51,6 +51,7 @@ include { CHIP_PREPARE; CHIP_MUTECT2; CHIP_ANNOTATE; CHIP_REPORT } from './modul
 include { MEI_DEPTH; MEI; MEI_REPORT } from './modules/local/mei/main'
 include { MOCHA_PREP; MOCHA_PHASE; MOCHA_CALL; MOCHA_REPORT } from './modules/local/mocha/main'
 include { exome_dropped } from './workflows/exome'
+include { SEX_INFER; sex_from_table } from './modules/local/sex_infer/main'
 
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -373,7 +374,9 @@ workflow {
     //                    cram,crai optional, and gvcf,gvcf_index optional:
     //                    the gVCF of the same calls (step 03 writes one), read
     //                    by PharmCAT and PRS as DEEPVARIANT's would be
-    // and sex (male or female), required on every row that is called.
+    // and sex (male or female), optional: a row that leaves it empty gets
+    // the sex inferred from its VCF or its BAM index (SEX_INFER and
+    // SEX_FROM_COVERAGE, below), or none.
     // Rows are read and checked here, before any task starts, so a bad row
     // stops the run at once.
     def samplesheet_rows = file(params.input, checkIfExists: true).splitCsv(header: true, strip: true)
@@ -435,19 +438,10 @@ workflow {
             error "Sample '${row.sample}': the row has no input. Give fastq_1 and fastq_2, or bam and bam_index, " +
                   "or cram and crai, or vcf and vcf_index (with an optional bam and bam_index, or cram and crai)."
         }
-        // Sex sets the chrX/chrY ploidy of DeepVariant and of ExpansionHunter
-        // (whose default is female), and INDEXCOV checks it against the BAM
+        // Sex sets the chrX/chrY ploidy of DeepVariant and of ExpansionHunter,
+        // and INDEXCOV checks it against the BAM. It is optional (see ch_rows)
         if (row.sex && !(row.sex.toLowerCase() in ['male', 'female'])) {
             error "Sample '${row.sample}': sex '${row.sex}' is not recognised. Use 'male' or 'female'."
-        }
-        if ((row.fastq_1 || ((row.bam || row.cram) && !row.vcf)) && !row.sex) {
-            error "Sample '${row.sample}': DeepVariant calls this row and needs the sample's sex: a male sample " +
-                  "is called haploid on chrX and chrY outside the pseudoautosomal regions. Add a 'sex' column " +
-                  "(male or female)."
-        }
-        if (tools_list.contains('expansion_hunter') && (row.bam || row.cram) && !row.sex) {
-            error "Sample '${row.sample}': expansion_hunter needs the sample's sex to genotype chrX loci. " +
-                  "Add a 'sex' column (male or female) to the samplesheet, or remove 'expansion_hunter' from --tools."
         }
     }
 
@@ -608,20 +602,45 @@ workflow {
         }
     }
 
-    ch_rows = Channel
+    ch_rows_given = Channel
         .fromList(samplesheet_rows)
         .map { row ->
             def meta = [id: row.sample, sex: row.sex ? row.sex.toLowerCase() : null]
             [meta, row]
         }
+        .branch { meta, row ->
+            vcf_only: row.vcf && !row.fastq_1 && (!(row.bam || row.cram) || !meta.sex)
+            other: true
+        }
+    // No row needs a sex. A row with a VCF (alone, or with a BAM and no sex
+    // given): SEX_INFER reads it from the VCF's own calls before anything
+    // else sees the row. A row DeepVariant calls (FASTQ, or a BAM alone):
+    // UPSTREAM's SEX_FROM_COVERAGE takes indexcov's call from the BAM index
+    // before DeepVariant runs. The row then has the declared sex, else the
+    // inferred one, else none (every step that needs it then runs without
+    // it, and DeepVariant calls chrX and chrY diploid); a declared sex the
+    // genome contradicts is kept, with a warning. run-all.sh passes an
+    // empty sex the same way.
+    SEX_INFER(ch_rows_given.vcf_only.map { meta, row -> [meta, file(row.vcf, checkIfExists: true)] })
+    ch_rows = ch_rows_given.other.mix(
+        SEX_INFER.out.table
+            .join(ch_rows_given.vcf_only)
+            .map { meta, table, row -> [sex_from_table(meta, table), row] }
+    )
 
-    // The PRS score sets the run needs, from the samplesheet alone: with_x for
-    // a row that gives the sex, autosomes for one that does not (the rule
-    // CLINICAL applies to each sample's meta.sex). Known at launch, so
-    // PRS_PREPARE formats the scores while the samples are still aligned and
-    // called, instead of waiting for the first VCF.
+    // The PRS score sets the run needs, from the samplesheet: with_x for a
+    // row that gives the sex (or a VCF row SEX_INFER gave one), autosomes
+    // for one that does not (the rule CLINICAL applies to each sample's
+    // meta.sex), and both for a row DeepVariant calls with no sex given,
+    // whose sex is known only after alignment. Known at launch (a VCF row's
+    // after SEX_INFER's quick read), so PRS_PREPARE formats the scores while
+    // the samples are still aligned and called, instead of waiting for the
+    // first VCF.
     ch_prs_score_sets = ch_rows
-        .map { meta, _row -> meta.sex ? 'with_x' : 'autosomes' }
+        .flatMap { meta, row ->
+            meta.sex ? ['with_x'] :
+                (!meta.containsKey('declared_sex') && params.model_type != 'WES' ? ['with_x', 'autosomes'] : ['autosomes'])
+        }
         .unique()
 
     ch_fastq = ch_rows
@@ -1480,6 +1499,7 @@ workflow {
         .join(CLINICAL.out.cpsr_tsv.map           { meta, f -> [meta.id, f] }, remainder: true)
         .join(CLINICAL.out.cpsr_cdna.map          { meta, f -> [meta.id, f] }, remainder: true)
         .join(UPSTREAM.out.read_count.map         { meta, f -> [meta.id, f] }, remainder: true)
+        .join(SEX_INFER.out.table.mix(UPSTREAM.out.sex_table).map { meta, f -> [meta.id, f] }, remainder: true)
         .join(CLINICAL.out.roh_regions.map        { meta, f -> [meta.id, f] }, remainder: true)
         .join(CLINICAL.out.haplogroup.map         { meta, f -> [meta.id, f] }, remainder: true)
         .join(CLINICAL.out.haplocheck.map         { meta, f -> [meta.id, f] }, remainder: true)
@@ -1595,6 +1615,7 @@ workflow {
     Channel.empty()
         .mix(
             UPSTREAM.out.versions,
+            SEX_INFER.out.versions,
             VCF_PRECHECK.out.versions,
             GVCF_PRECHECK.out.versions,
             ALIGNMENT_PRECHECK.out.versions,
