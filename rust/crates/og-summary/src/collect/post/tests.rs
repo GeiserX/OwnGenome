@@ -387,12 +387,13 @@ fn without_only_the_command_writes_summary_json_in_the_folder() {
 #[test]
 fn a_screen_that_could_not_assess_the_sample_gives_its_reason() {
     // Step 06 on a VCF with no called genotype writes no hits, only the
-    // reason: ClinVar is missing with that reason, never zero hits.
+    // reason in its status file: ClinVar is missing with that reason, never
+    // zero hits.
     let d = Dir::new("post-not-assessed");
     let reason = "not assessed: the VCF has no called genotype on the contigs it shares with ClinVar (no GT, or GT ./. throughout)";
     d.put(
-        "S/clinvar/S_clinvar_not_assessed.txt",
-        &format!("{reason}\n"),
+        "S/clinvar/S_clinvar_screen_status.txt",
+        format!("{reason}\n"),
     );
     // The run selected clinvar: the reason stays, not "selected, no result".
     d.put("S/run_manifest.tsv", "run\ttools\tclinvar\n");
@@ -421,9 +422,29 @@ fn a_screen_that_could_not_assess_the_sample_gives_its_reason() {
         not_run.contains(&format!("ClinVar screen ({reason})")),
         "{not_run:?}"
     );
-    // A called 0/0 VCF: the screen wrote a hits file with no record, an
-    // assessed zero.
-    std::fs::remove_file(d.path("S/clinvar/S_clinvar_not_assessed.txt")).unwrap();
+    // A Nextflow rerun that could not assess: publishDir wrote the new
+    // outcome but left the hits an earlier screen published. The outcome
+    // decides: still missing with the reason, never the old hits or zero.
+    d.put(
+        "S/clinvar/S_clinvar_hits.vcf",
+        "##fileformat=VCFv4.2\n##INFO=<ID=CLNSIG,Number=.,Type=String,Description=\"sig\">\n##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\nchr1\t100\t.\tA\tG\t50\tPASS\tCLNSIG=Pathogenic\tGT\t0/1\n",
+    );
+    let v = summary(&d);
+    for key in ["clinvar", "carrier", "acmg_sf"] {
+        assert_eq!(
+            word(at(&v, &["sections", key, "state"])),
+            "missing",
+            "stale hits, {key}"
+        );
+        assert_eq!(
+            at(&v, &["sections", key, "note"]),
+            &Value::Str(reason.into()),
+            "stale hits, {key}"
+        );
+    }
+    // A later screen that can assess replaces the outcome: its hits count,
+    // here a called 0/0 VCF with a hits file of no record, an assessed zero.
+    d.put("S/clinvar/S_clinvar_screen_status.txt", "assessed\n");
     d.put(
         "S/clinvar/S_clinvar_hits.vcf",
         "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n",

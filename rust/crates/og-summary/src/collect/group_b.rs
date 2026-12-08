@@ -387,7 +387,17 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
     {
         context.copies = (cn.cn_chrx.parse().ok(), cn.cn_chry.parse().ok());
     }
-    let mut hits = one(format!("clinvar/{s}_clinvar_hits.vcf")).map(|(p, rel)| {
+    // Step 06 writes its outcome on every run: "assessed", or "not assessed:
+    // <why>" for a VCF with no called genotype. A Nextflow rerun publishes
+    // the outcome but never removes the hits an earlier screen published, so
+    // the outcome decides: a screen that could not assess the sample has no
+    // hits, and its sections give the reason.
+    let not_assessed = one(format!("clinvar/{s}_clinvar_screen_status.txt"))
+        .and_then(|(p, _)| fs::read_to_string(p).ok())
+        .and_then(|t| t.lines().next().map(|l| l.trim().to_owned()))
+        .filter(|l| l.starts_with(super::sections::NOT_ASSESSED));
+    let hits_file = one(format!("clinvar/{s}_clinvar_hits.vcf")).filter(|_| not_assessed.is_none());
+    let mut hits = hits_file.map(|(p, rel)| {
         context
             .evidence
             .read_rows(Scope::All, "ClinVar hits", &rel, |rows| {
@@ -604,12 +614,6 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
     let reads = [
         clinvar, carrier, acmg_sf, pharmcat, cpic, pypgx, cyrius, cpsr, clinical, slivar,
     ];
-    // Step 06 ran but could not assess the sample (a VCF with no called
-    // genotype): it wrote no hits, only the reason, which its sections give.
-    let not_assessed = one(format!("clinvar/{s}_clinvar_not_assessed.txt"))
-        .and_then(|(p, _)| fs::read_to_string(p).ok())
-        .and_then(|t| t.lines().next().map(|l| l.trim().to_owned()))
-        .filter(|l| l.starts_with(super::sections::NOT_ASSESSED));
     GROUP_B
         .iter()
         .zip(reads)

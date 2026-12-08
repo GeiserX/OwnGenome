@@ -1,5 +1,5 @@
 //! Step 06 on a VCF with no called genotype writes no hits, only the reason
-//! (`clinvar/<sample>_clinvar_not_assessed.txt`); og summary collect makes
+//! (`clinvar/<sample>_clinvar_screen_status.txt`); og summary collect makes
 //! the ClinVar section `missing` with that reason as its note and lists it
 //! under not_run. The HTML card must say "Not assessed" with the reason, not
 //! "Not run", and the text report must give the reason under Steps Not Run.

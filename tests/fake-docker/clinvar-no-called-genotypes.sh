@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # A VCF whose records at ClinVar's positions carry no called genotype (no GT,
 # or GT ./. throughout) must not give a ClinVar screen of zero hits: every
-# allele would read as not carried. Both mirrors write no hits, only a reason
-# file, and end with exit 0, so a Nextflow run goes on with the screen not
-# assessed:
+# allele would read as not carried. Both mirrors write no hits, only the
+# reason in a status file, and end with exit 0, so a Nextflow run goes on with
+# the screen not assessed:
 #   - scripts/06-clinvar-screen.sh, run through the fake docker, with the
 #     container's answer to the called-genotype count set by CALLED_ANSWER;
 #   - modules/local/clinvar_screen/main.nf, its check run as bash with a fake
@@ -13,6 +13,8 @@
 # bin/og, as the Guard fake-docker job builds it, og summary collect and
 # og live results must read the screen as not assessed, with the reason,
 # and a screen of a 0/0 VCF (a hits file with no record) as an assessed zero.
+# A Nextflow rerun publishes the new status but never removes the hits an
+# earlier run published: the status decides, in both directions.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 
@@ -42,7 +44,7 @@ export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/hook-step06"
 HITS="${GENOME_DIR}/sample1/clinvar/sample1_clinvar_hits.vcf"
 MSG="has no called genotype on the contigs it shares with ClinVar"
 REASON="not assessed: the VCF has no called genotype on the contigs it shares with ClinVar (no GT, or GT ./. throughout)"
-NOT_ASSESSED="${GENOME_DIR}/sample1/clinvar/sample1_clinvar_not_assessed.txt"
+STATUS="${GENOME_DIR}/sample1/clinvar/sample1_clinvar_screen_status.txt"
 # json_field FILE KEY: the first string value of KEY in a JSON file.
 json_field() {
   tr -d '\n' < "$1" | sed -n 's/.*"'"$2"'": *"\([^"]*\)".*/\1/p'
@@ -91,7 +93,7 @@ expect_rc step06-none 0
 for f in clinvar_hits.tsv clinvar_conflicting.tsv clinvar_cdna_check.tsv clinvar_deep_intronic.tsv clinvar_cdna_scan.tsv; do
   [ ! -e "${OUT}/sample1_${f}" ] || fail "step 06 left the earlier screen's ${f}"
 done
-[ "$(cat "$NOT_ASSESSED" 2>/dev/null)" = "$REASON" ] || fail "step 06 wrote no reason file, or another reason"
+[ "$(cat "$STATUS" 2>/dev/null)" = "$REASON" ] || fail "step 06 wrote no status file with the reason, or another reason"
 HAVE_OG=false
 if "${REPO_ROOT}/bin/og" version > /dev/null 2>&1; then
   HAVE_OG=true
@@ -107,17 +109,31 @@ fi
 # --- scripts/06: a called genotype goes on ---------------------------------------
 # The step stops later, at an output the fake docker does not write, so its
 # exit code is not checked: the annotate call comes before it.
-# The reason file of the run above goes once the screen can assess.
+# The status of the run above goes once the screen can assess; the step writes
+# "assessed" when it ends.
 : > "$FAKE_DOCKER_LOG"
 CALLED_ANSWER=1 run_rc step06-called "${SCRIPTS}/06-clinvar-screen.sh" sample1
 output_lacks step06-called "$MSG"
 docker_log_has 'bcftools annotate .*pair-logic exact' "step 06 stopped although the VCF has a called genotype"
-[ ! -e "$NOT_ASSESSED" ] || fail "step 06 left the reason file of an earlier run that could not assess"
+[ "$(cat "$STATUS" 2>/dev/null)" != "$REASON" ] || fail "step 06 left the status of an earlier run that could not assess"
+# shellcheck disable=SC2016  # the script's text
+grep -q '^echo "assessed" > "\$SCREEN_STATUS"$' "${SCRIPTS}/06-clinvar-screen.sh" \
+  || fail "step 06 does not write \"assessed\" when it ends"
 if $HAVE_OG; then
   # What a screen of a 0/0 VCF leaves: a hits file with no record, an
   # assessed zero.
   printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n' > "$HITS"
   og_reads called-zero ok true
+  # A Nextflow rerun that could not assess: the new status beside the hits an
+  # earlier run published. Not assessed, never the old hit.
+  printf '##fileformat=VCFv4.2\n##INFO=<ID=CLNSIG,Number=.,Type=String,Description="sig">\n##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\nchr1\t100\t.\tA\tG\t50\tPASS\tCLNSIG=Pathogenic\tGT\t0/1\n' > "$HITS"
+  echo "$REASON" > "$STATUS"
+  og_reads nf-stale-hits missing false "$REASON"
+  # A later Nextflow screen that can assess, over the earlier reason: its
+  # status replaces it and its hits count.
+  printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n' > "$HITS"
+  echo assessed > "$STATUS"
+  og_reads nf-assessed-again ok true
 fi
 
 # --- the Nextflow module ----------------------------------------------------------
@@ -157,11 +173,11 @@ module_check() {
     eval "$1"' _ "$BLOCK" 2>&1) || MRC=$?
 }
 # module_reads NAME: the last module_check ended with exit 0, wrote the
-# reason file and versions.yml, and said why.
+# reason in the status file and versions.yml, and said why.
 module_reads() {
   [ "$MRC" -eq 0 ] || fail "$1: the module stops (exit ${MRC}) instead of writing the reason: ${MOUT}"
   grep -qF "$MSG" <<<"$MOUT" || fail "$1: the module gives no message: ${MOUT}"
-  [ "$(cat "${MDIR}/S1_clinvar_not_assessed.txt" 2>/dev/null)" = "$REASON" ] || fail "$1: the module wrote no reason file, or another reason"
+  [ "$(cat "${MDIR}/S1_clinvar_screen_status.txt" 2>/dev/null)" = "$REASON" ] || fail "$1: the module wrote no status file with the reason, or another reason"
   grep -q '^    bcftools: 1.24$' "${MDIR}/versions.yml" 2>/dev/null || fail "$1: the module wrote no versions.yml"
 }
 module_check "${GT_LINE}"$'\n' $'S1\n' ''
@@ -170,5 +186,16 @@ module_check '##fileformat=VCFv4.2'$'\n' '' ''
 module_reads "a sites-only VCF"
 module_check "${GT_LINE}"$'\n' $'S1\n' $'chr1\t100\t.\tA\tG\t50\tPASS\t.\tGT\t0/0\n'
 [ "$MRC" -eq 0 ] || fail "the module stops on a VCF with a called 0/0 genotype (exit ${MRC}): ${MOUT}"
-[ ! -e "${MDIR}/S1_clinvar_not_assessed.txt" ] || fail "the module wrote a reason file for a VCF with a called 0/0 genotype"
+[ ! -e "${MDIR}/S1_clinvar_screen_status.txt" ] || fail "the module wrote a status before it screened a VCF with a called 0/0 genotype"
+# Every run publishes its status, over an earlier one: the output is not
+# optional, publishDir overwrites (its default under -resume does not), and
+# the screen and the stub write "assessed".
+# shellcheck disable=SC2016  # the module's text
+grep -qF 'path("${meta.id}_clinvar_screen_status.txt"), emit: screen_status' "$MOD" \
+  || fail "the module's status output is missing or optional"
+awk '/^process CLINVAR_SCREEN \{/ { on = 1 } on && /publishDir/ { print; exit }' "$MOD" | grep -q 'overwrite: true' \
+  || fail "the module's publishDir does not overwrite an earlier status"
+# shellcheck disable=SC2016  # the module's text
+[ "$(awk '/^process CLINVAR_SCREEN \{/ { on = 1 } on && /^}/ { exit } on' "$MOD" | grep -cF 'echo "assessed" > ${meta.id}_clinvar_screen_status.txt')" -eq 2 ] \
+  || fail "the module's screen or stub does not write \"assessed\""
 echo "both mirrors read a VCF with no called genotype as not assessed: PASS"

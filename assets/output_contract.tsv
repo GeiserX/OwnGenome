@@ -91,6 +91,7 @@ file	{sample}/clinvar/{sample}_clinvar_conflicting.tsv	06	CLINVAR_SCREEN	both	ts
 file	{sample}/clinvar/{sample}_clinvar_deep_intronic.tsv	06	CLINVAR_SCREEN	both	tsv	stable	both	-
 file	{sample}/clinvar/{sample}_clinvar_hits.tsv	06	CLINVAR_SCREEN	both	tsv	stable	both	chrom,pos,ref,alt,genotype,clinvar_id,geneinfo,clnsig,clnrevstat
 file	{sample}/clinvar/{sample}_clinvar_hits.vcf	06	CLINVAR_SCREEN	both	vcf	stable	both	INFO/GENEINFO,INFO/CLNSIG,INFO/CLNREVSTAT
+file	{sample}/clinvar/{sample}_clinvar_screen_status.txt	06	CLINVAR_SCREEN	both	text	stable	-	-
 file	{sample}/clinvar/{sample}_pass.vcf.gz	06	CLINVAR_SCREEN	both	vcf	stable	both	FORMAT/GT
 file	{sample}/clinvar/{sample}_pass.vcf.gz.tbi	06	CLINVAR_SCREEN	both	index	stable	both	-
 file	{sample}/cnvpytor/{sample}_cnvs.raw.vcf	18	CNVPYTOR	nextflow	vcf	internal	-	-
