@@ -617,8 +617,15 @@ fn files_and_provenance() {
 
 /// A plain-text VCF header naming one sample (og reads plain or gzip).
 fn header(sample: &str) -> String {
+    header_with(
+        "##source=DeepVariant\n##contig=<ID=chr1,length=248956422>\n##contig=<ID=chrX,length=156040895>\n",
+        sample,
+    )
+}
+
+fn header_with(meta: &str, sample: &str) -> String {
     format!(
-        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{sample}\n"
+        "##fileformat=VCFv4.2\n{meta}#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{sample}\n"
     )
 }
 
@@ -628,9 +635,14 @@ fn header(sample: &str) -> String {
 type Record<'a> = &'a dyn Fn(&[String]) -> String;
 
 fn paired(name: &str, gvcf_sample: &str, record: Option<Record<'_>>) -> Built {
+    paired_headers(name, &header(gvcf_sample), record)
+}
+
+/// As [`paired`], with the gVCF's whole header given.
+fn paired_headers(name: &str, gvcf: &str, record: Option<Record<'_>>) -> Built {
     let dir = folder(name, &full_sections());
     let calls = header(SAMPLE);
-    let gvcf = header(gvcf_sample);
+    let gvcf = gvcf.to_owned();
     std::fs::write(dir.join(format!("vcf/{SAMPLE}.vcf.gz")), &calls).unwrap();
     std::fs::write(dir.join(format!("vcf/{SAMPLE}.g.vcf.gz")), &gvcf).unwrap();
     std::fs::write(
@@ -706,6 +718,60 @@ fn a_gvcf_is_listed_only_with_a_call_pair_record_that_binds_it() {
         &paired("pair-sample", "SYN-02", Some(&pair_record)),
         "name different samples",
     );
+}
+
+/// A record that binds the files is not enough: the two headers must pass
+/// the header checks of `input-validation.sh check-pair` too.
+#[test]
+fn a_bound_gvcf_with_an_incompatible_header_is_left_out() {
+    let gone = |name: &str, meta: &str, why: &str| {
+        let b = paired_headers(name, &header_with(meta, SAMPLE), Some(&pair_record));
+        assert_eq!(roles(&b), ["calls_vcf"], "{name}");
+        assert!(
+            b.warnings
+                .iter()
+                .any(|w| w.contains("not listed as the companion gVCF") && w.contains(why)),
+            "{name}: {:?}",
+            b.warnings
+        );
+    };
+    let contigs = "##contig=<ID=chr1,length=248956422>\n##contig=<ID=chrX,length=156040895>\n";
+    gone(
+        "pair-caller",
+        &format!("##source=Clair3\n{contigs}"),
+        "different callers",
+    );
+    // GRCh37 lengths.
+    gone(
+        "pair-lengths",
+        "##source=DeepVariant\n##contig=<ID=chr1,length=249250621>\n##contig=<ID=chrX,length=155270560>\n",
+        "different contig names or lengths",
+    );
+    gone(
+        "pair-contig-missing",
+        "##source=DeepVariant\n##contig=<ID=chr1,length=248956422>\n",
+        "different contig names or lengths",
+    );
+    gone(
+        "pair-no-dictionary",
+        "##source=DeepVariant\n",
+        "does not declare every contig with its length",
+    );
+    gone(
+        "pair-hg19",
+        &format!("##source=DeepVariant\n##reference=file:///ref/hg19.fa\n{contigs}"),
+        "GRCh37/hg19",
+    );
+    // A primary-chromosome alias is the same contig, as in check-pair.
+    let b = paired_headers(
+        "pair-alias",
+        &header_with(
+            "##source=DeepVariant\n##contig=<ID=1,length=248956422>\n##contig=<ID=X,length=156040895>\n",
+            SAMPLE,
+        ),
+        Some(&pair_record),
+    );
+    assert_eq!(roles(&b), ["calls_vcf", "gvcf"], "{:?}", b.warnings);
 }
 
 #[test]

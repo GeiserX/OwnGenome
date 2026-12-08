@@ -2482,7 +2482,8 @@ fn files(sample: &str, dir: &Path, warnings: &mut Vec<String>) -> Result<Vec<Val
 /// Checks the gVCF's call-pair record (`<gvcf>.pair.tsv`, as step 03 and
 /// `input-validation.sh bind-pair` write it): it must bind the calls VCF,
 /// its index, the gVCF and its index (`hashes`, in that order) byte for
-/// byte, and the two files must name the same one sample.
+/// byte. The two headers must then pass the header checks of
+/// `input-validation.sh check-pair` ([`compatible_headers`]).
 fn verified_pair(
     dir: &Path,
     gvcf_rel: &str,
@@ -2514,45 +2515,157 @@ fn verified_pair(
             "its call-pair record ({record_rel}) does not bind these exact VCF, gVCF and index files"
         ));
     }
-    let (a, b) = (one_sample(calls)?, one_sample(gvcf)?);
-    if a != b {
-        return Err(format!(
-            "the calls VCF and the gVCF name different samples ({a} and {b})"
-        ));
-    }
-    Ok(())
+    compatible_headers(&Header::read(calls)?, &Header::read(gvcf)?)
 }
 
-/// The one sample a VCF's `#CHROM` line names.
-fn one_sample(path: &Path) -> Result<String, String> {
-    use std::io::BufRead;
-    let name = path.display();
-    let mut input = og_io::open(path).map_err(|e| format!("{name}: {e}"))?;
-    let mut line = String::new();
-    loop {
-        line.clear();
-        if input
-            .read_line(&mut line)
-            .map_err(|e| format!("{name}: {e}"))?
-            == 0
-        {
-            return Err(format!("{name} has no #CHROM header line"));
-        }
-        if let Some(rest) = line.strip_prefix("#CHROM") {
-            let samples: Vec<&str> = rest
-                .trim_end_matches(['\n', '\r'])
-                .split('\t')
-                .skip(9)
-                .collect();
-            return match samples.as_slice() {
-                [one] if !one.is_empty() => Ok((*one).to_owned()),
-                _ => Err(format!("{name} does not hold exactly one sample")),
-            };
-        }
-        if !line.starts_with('#') {
-            return Err(format!("{name} has no #CHROM header line"));
+/// What `input-validation.sh check-pair` reads from a VCF header: the one
+/// sample, the callers it names and its contig dictionary.
+struct Header {
+    name: String,
+    sample: String,
+    callers: std::collections::BTreeSet<&'static str>,
+    /// `(canonical name, declared length)`, sorted; `None` for a contig
+    /// declared without a length.
+    contigs: Vec<(String, Option<u64>)>,
+    /// A `##reference`, `##assembly` or `##contig` line names GRCh37/hg19.
+    grch37: bool,
+}
+
+/// `canonical_contig_awk`: only primary chromosomes get an alias.
+fn canonical_contig(id: &str) -> String {
+    let primary = matches!(id.parse::<u8>(), Ok(1..=22)) && !id.starts_with('0');
+    if primary || id == "X" || id == "Y" {
+        format!("chr{id}")
+    } else if matches!(id, "M" | "MT" | "chrMT") {
+        "chrM".to_owned()
+    } else {
+        id.to_owned()
+    }
+}
+
+/// `caller_from_header`: the callers a header line names.
+fn header_caller(line: &str) -> Option<&'static str> {
+    let l = line.to_ascii_lowercase();
+    let source = |tool: &str| {
+        let rest = l
+            .strip_prefix("##source=")
+            .map(|r| r.strip_prefix('"').unwrap_or(r));
+        rest.and_then(|r| r.strip_prefix(tool))
+            .is_some_and(|after| !after.starts_with(|c: char| c.is_ascii_lowercase()))
+    };
+    if l.starts_with("##deepvariant_version=") || source("deepvariant") {
+        Some("DeepVariant")
+    } else if l.starts_with("##clair3_version=") || source("clair3") {
+        Some("Clair3")
+    } else if l.starts_with("##gatkcommandline=<id=haplotypecaller,") || source("haplotypecaller") {
+        Some("HaplotypeCaller")
+    } else {
+        None
+    }
+}
+
+impl Header {
+    fn read(path: &Path) -> Result<Header, String> {
+        use std::io::BufRead;
+        let name = path.display().to_string();
+        let mut input = og_io::open(path).map_err(|e| format!("{name}: {e}"))?;
+        let mut h = Header {
+            name: name.clone(),
+            sample: String::new(),
+            callers: Default::default(),
+            contigs: Vec::new(),
+            grch37: false,
+        };
+        let mut line = String::new();
+        loop {
+            line.clear();
+            if input
+                .read_line(&mut line)
+                .map_err(|e| format!("{name}: {e}"))?
+                == 0
+                || !line.starts_with('#')
+            {
+                return Err(format!("{name} has no #CHROM header line"));
+            }
+            let l = line.trim_end_matches(['\n', '\r']);
+            if let Some(rest) = l.strip_prefix("#CHROM") {
+                let samples: Vec<&str> = rest.split('\t').skip(9).collect();
+                h.sample = match samples.as_slice() {
+                    [one] if !one.is_empty() => (*one).to_owned(),
+                    _ => return Err(format!("{name} does not hold exactly one sample")),
+                };
+                h.contigs.sort();
+                return Ok(h);
+            }
+            h.callers.extend(header_caller(l));
+            let lower = l.to_ascii_lowercase();
+            let build_line = lower.starts_with("##reference=")
+                || lower.starts_with("##assembly=")
+                || lower.starts_with("##contig=<");
+            if build_line
+                && ["grch37", "hg19"].iter().any(|b| {
+                    lower.match_indices(b).any(|(i, _)| {
+                        !lower[i + b.len()..].starts_with(|c: char| c.is_ascii_digit())
+                    })
+                })
+            {
+                h.grch37 = true;
+            }
+            if let Some(fields) = l.strip_prefix("##contig=<") {
+                let fields = fields.trim_end_matches('>');
+                let field = |k: &str| {
+                    fields
+                        .split(',')
+                        .find_map(|f| f.strip_prefix(k).and_then(|v| v.strip_prefix('=')))
+                };
+                if let Some(id) = field("ID").filter(|v| !v.is_empty()) {
+                    let length = field("length").and_then(|v| v.parse::<u64>().ok());
+                    h.contigs.push((canonical_contig(id), length));
+                }
+            }
         }
     }
+}
+
+/// The header checks of `input-validation.sh check-pair`
+/// (`compatible_pair`): the same one sample, no two different callers,
+/// and the same contig names and lengths, declared in both, with no
+/// GRCh37/hg19 gVCF. Its checks against the reference FASTA index need the
+/// reference, which this step is not given; a record written by step 03
+/// or `bind-pair` passed them.
+fn compatible_headers(calls: &Header, gvcf: &Header) -> Result<(), String> {
+    if calls.sample != gvcf.sample {
+        return Err(format!(
+            "the calls VCF and the gVCF name different samples ({} and {})",
+            calls.sample, gvcf.sample
+        ));
+    }
+    if !calls.callers.is_empty() && !gvcf.callers.is_empty() && calls.callers != gvcf.callers {
+        let names = |h: &Header| h.callers.iter().copied().collect::<Vec<_>>().join(", ");
+        return Err(format!(
+            "the calls VCF and the gVCF name different callers ({} and {})",
+            names(calls),
+            names(gvcf)
+        ));
+    }
+    if gvcf.grch37 {
+        return Err(format!("{} declares GRCh37/hg19", gvcf.name));
+    }
+    for h in [calls, gvcf] {
+        if h.contigs.is_empty() || h.contigs.iter().any(|(_, l)| l.is_none()) {
+            return Err(format!(
+                "{} does not declare every contig with its length",
+                h.name
+            ));
+        }
+        if h.contigs.windows(2).any(|w| w[0].0 == w[1].0) {
+            return Err(format!("{} declares one contig under two names", h.name));
+        }
+    }
+    if calls.contigs != gvcf.contigs {
+        return Err("the calls VCF and the gVCF declare different contig names or lengths".into());
+    }
+    Ok(())
 }
 
 /// The facts document of the sample folder `dir`.
