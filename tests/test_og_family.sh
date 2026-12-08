@@ -74,7 +74,7 @@ for s in kid dad mum; do
   printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t%s\nchr1\t1\t.\tA\t<*>\t0\t.\tEND=10\tGT:GQ\t0/0:50\n' "$s" | gzip > "${T}/${s}.g.vcf.gz"
   args+=(--gvcf "${s}=${T}/${s}.g.vcf.gz")
 done
-want=$(printf 'family\tdad\t-9\t-9\t1\t-9\nfamily\tkid\tdad\tmum\t1\t-9\nfamily\tmum\t-9\t-9\t2\t-9')
+want=$(printf 'family\tdad\tgrandpa\t-9\t1\t-9\nfamily\tgrandpa\t-9\t-9\t1\t-9\nfamily\tkid\tdad\tmum\t1\t-9\nfamily\tmum\t-9\t-9\t2\t-9')
 if "$OG" "${args[@]}" > "${T}/log" 2>&1 && [ "$(sort "${T}/out/family.ped")" = "$want" ] \
   && grep -qF 'kid and mum: declared parent-child' "${T}/log"; then
   ok "prepare writes somalier's pedigree and names the pairs it checks"

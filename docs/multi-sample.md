@@ -106,7 +106,7 @@ The Nextflow pipeline writes them to `<outdir>/family/` (`<outdir>/<name>/` with
 | File | Content |
 |---|---|
 | `family.vcf.gz` (+ `.tbi`) | the joint call |
-| `members.tsv`, `family.ped`, `trios.ped` | the pedigree as read, somalier's pedigree, WhatsHap's trios |
+| `members.tsv`, `family.ped`, `trios.ped` | the pedigree as read, somalier's pedigree (every person, sequenced or not, with the parents the pedigree names, so somalier expects siblings or cousins whose shared parents were not sequenced to be related), WhatsHap's trios |
 | `family_plan.tsv` | family, analysis, members, decision (`runs`, `skipped`, `waiting`) and reason, for each analysis of steps 38 and 39 |
 | `pedigree.tsv` | the family's own rows (from a families file, without the family column) |
 | `somalier/family.pairs.tsv`, `family.samples.tsv`, `family.html` | somalier relate's own tables and plot |
