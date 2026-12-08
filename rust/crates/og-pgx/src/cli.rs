@@ -786,7 +786,15 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
         ));
     }
     if uncalled.is_empty() {
-        lines.push("  None -- all genes were successfully called.".to_owned());
+        // Not an all-clear while a gene above has no usable result.
+        let open = !ambiguous.is_empty()
+            || !unclassified.is_empty()
+            || by_status(Status::Incomplete).next().is_some();
+        lines.push(if open {
+            "  None in this category. The ambiguous, incomplete or unclassified genes above get no drug guidance either.".to_owned()
+        } else {
+            "  None -- all genes were successfully called.".to_owned()
+        });
     }
     if uncalled.iter().any(|c| c.phenotype == CYP2C19_REVIEW) {
         lines.push(
