@@ -167,7 +167,7 @@ It downloads the new file under `clinvar/.refresh/`, checks the md5, builds both
 
 `validate-setup.sh` prints the release date and warns when it is more than 35 days old.
 
-> **Tip:** Refresh ClinVar monthly for the latest classifications. ClinVar adds ~1000 new pathogenic variants per month. Rerun step 6 afterwards.
+> **Tip:** Refresh ClinVar monthly for the latest classifications. NCBI publishes a new ClinVar VCF every week, and its pathogenic and likely pathogenic records keep growing and being reclassified. Rerun step 6 afterwards.
 
 ## Small pinned data files
 

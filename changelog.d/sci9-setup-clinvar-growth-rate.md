@@ -1,0 +1,1 @@
+- The reference setup guide no longer says ClinVar adds about 1000 pathogenic variants a month; it says NCBI publishes a new ClinVar VCF every week and its P/LP records keep changing.
