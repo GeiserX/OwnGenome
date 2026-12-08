@@ -15,6 +15,9 @@
 #   - a record whose REF is not the reference's is left out before VEP
 #     (bcftools norm -c wx), and step 13 and the VEP_NORM module both print
 #     how many, with the first positions.
+#   - both normalisers split with bcftools norm --multi-overlaps ., so the
+#     other ALT of a 1/2 call reads as missing (1/. and ./1), never as a
+#     REF copy (1/0 and 0/1, bcftools' default 0).
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 # shellcheck source=../../versions.env
@@ -72,6 +75,13 @@ done
 [ "$(cat "${CASE_WORK}/vep-input" 2>/dev/null)" = /genome/sample1/vep/sample1.pass.tmp.vcf.gz ] \
   || fail "vep did not read the PASS records only: --input_file $(cat "${CASE_WORK}/vep-input" 2>/dev/null)"
 [ ! -e "${V}/sample1.pass.tmp.vcf.gz" ] || fail "step 13 left its temporary PASS copy behind"
+# A split 1/2 call writes its other ALT as missing, not as REF.
+docker_log_has '^run image=[^ ]*bcftools.* bcftools norm -m -any --multi-overlaps \. ' \
+  "step 13 splits multiallelic records without --multi-overlaps . (a 1/2 call would read 1/0 and 0/1)"
+MOD_NORM=$(awk '/^process VEP_NORM \{/ { on = 1 } on && /bcftools norm -m -any / { print; exit }' "${REPO_ROOT}/modules/local/vep/main.nf")
+[ -n "$MOD_NORM" ] || fail "the VEP_NORM module runs no bcftools norm -m -any"
+grep -qF -- 'bcftools norm -m -any --multi-overlaps . ' <<<"$MOD_NORM" \
+  || fail "the VEP_NORM module splits multiallelic records without --multi-overlaps . (a 1/2 call would read 1/0 and 0/1): ${MOD_NORM}"
 
 # Two records whose REF is not the reference's: counted, named, left out.
 touch "${CASE_WORK}/mismatch"
