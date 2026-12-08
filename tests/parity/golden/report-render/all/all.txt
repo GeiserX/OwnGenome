@@ -53,7 +53,7 @@
   Pathogenic/Likely Pathogenic hits: 5
   Calls needing confirmation, listed separately: 3
   Low-confidence calls (GQ below 20 or DP below 8), listed but not counted above: 2
-  ClinVar file date: 2026-10-01
+  ClinVar file date: unknown
   By review status: 4 stars 0, 3 stars 2, 2 stars 3, 1 star 0, 0 stars 0
   cDNA read check (alt reads clipped at exon edges): 1 flagged
   gnomAD AF from vep/S_vep.vcf.gz: 2 hit(s) above 1%
@@ -130,7 +130,7 @@
     VUS: 1
     Benign: 1
     .: 1
-  ClinVar release in CPSR's bundle: 20250901; step 6 used the ClinVar file of 2026-10-01
+  ClinVar release in CPSR's bundle: 20250901; step 6 used the ClinVar file of unknown
   Final P/LP rows that CPSR's own rules class benign or likely benign: 1
   Rows where ClinVar and CPSR's own class disagree on P/LP: 2
     BRCA1 17:43057100 C>T: final Pathogenic (ClinVar), ClinVar Pathogenic, CPSR's own Likely_Benign (PVS1)
