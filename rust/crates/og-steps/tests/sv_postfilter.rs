@@ -876,8 +876,7 @@ fn tandem_repeat_rule_names_annotsv_class_and_frameshift_caveat() {
     // called it and that the length was not tested.
     let w = Scratch::new("tr_frameshift");
     let rows: [R7; 1] = [(
-        "BRCA1_FS", "chr17", 43092340, 43092395, "DEL", 5, "manta", "BRCA1", "GT:DHFFC",
-        "0/1:0.45",
+        "BRCA1_FS", "chr17", 43092340, 43092395, "DEL", 5, "manta", "BRCA1", "GT:DHFFC", "0/1:0.45",
     )];
     let c45 = w.put("tr.tsv", &table7(&HEAD7, &rows));
     let o = Opts {
