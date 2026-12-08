@@ -216,6 +216,13 @@ fn roh_upd_flag_lists_imprinted_region_without_syndromes_and_shows_note() {
             out.contains("Long chromosome-focused ROH; investigate possible isodisomy."),
             "{out}"
         );
+        // The flag's first line names both explanations: a child of related
+        // parents often has one chromosome holding most of the long runs.
+        assert!(
+            out.contains("This is common in a child of related parents and can also mean"),
+            "{out}"
+        );
+        assert!(out.contains("uniparental isodisomy"), "{out}");
         assert!(
             out.contains("Sites on all 22 autosomes; marker presence does not establish callable breadth or copy neutrality."),
             "{out}"

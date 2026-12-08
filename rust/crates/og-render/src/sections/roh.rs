@@ -83,8 +83,9 @@ fn items(d: &Section<'_>) -> Result<Vec<Item>, Malformed> {
         let p = format!("{PATH}.upd_flag");
         let chrom = py(need(u, "chrom", &p)?)?;
         out.push(Item::Text(format!(
-            "** {chrom} carries {} MB, more than 50% of the length in runs of 5 MB or more: both copies may \
-             come from one parent (uniparental isodisomy) **",
+            "** {chrom} carries {} MB, more than 50% of the length in runs of 5 MB or more. This is common in a \
+             child of related parents and can also mean both copies come from one parent (uniparental \
+             isodisomy); a clinical test with the parents' samples can tell them apart **",
             py(need(u, "mb", &p)?)?
         )));
         if let Some(note) = get(u, "note", &p)?.filter(|v| truthy(v)) {

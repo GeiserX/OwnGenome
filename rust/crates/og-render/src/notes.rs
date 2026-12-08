@@ -257,8 +257,8 @@ pub const MITO_NOTE: &str = "ClinVar and gnomAD v3.1 (chrM sites) annotate the c
     (mitomap.org) has the curated disease status of mtDNA variants; it is a manual lookup, \
     as it refuses scripted requests.";
 pub const ROH_UPD_NOTE: &str = "Long runs concentrated on one chromosome, with few elsewhere, are the sign of \
-    isodisomy: both copies of that chromosome from one parent. They can also be chance in a \
-    child of related parents. Which parent gave both copies cannot be told without the \
+    isodisomy: both copies of that chromosome from one parent. They are also common in a \
+    child of related parents, even of distant relatives such as second cousins. Which parent gave both copies cannot be told without the \
     parents' samples, and a heterodisomy (two different copies from one parent) leaves no \
     runs at all. The parents' genotypes confirm a UPD. Where an imprinted region is listed, \
     a methylation test of that region tests for its imprinting disorder; on its own it does \
