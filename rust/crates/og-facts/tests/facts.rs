@@ -1255,6 +1255,140 @@ fn gjb2_r75w_review_does_not_inherit_the_recessive_panel_condition() {
     }
 }
 
+/// Step 06's combined-allele notes (og-clinvar combined_note) reach the
+/// facts: an unphased combined allele and a call that may be one allele
+/// with a neighbour are never high confidence and say why; a part of a
+/// combined allele says the two are one allele; a phased combined allele
+/// and a plain hit are unchanged.
+#[test]
+fn combined_allele_notes_hold_confidence_and_name_the_parts() {
+    const UNPHASED: &str = "; unphased, so the parts may sit on different haplotypes";
+    let (r1, a1) = snv(5_000_100);
+    let (r2, a2) = snv(5_000_101);
+    let (r3, a3) = snv(5_000_300);
+    let (r4, a4) = snv(5_000_301);
+    let with = |pos: u64, gene: &str, r: &str, a: &str, note: &str| {
+        hit("chr3", pos, gene, "het", "Pathogenic", 2, Some(r))
+            .replacen(
+                &format!(r#""alt":"{}""#, snv(pos).1),
+                &format!(r#""alt":"{a}""#),
+                1,
+            )
+            .replace(
+                r#""gq":60,"#,
+                &format!(r#""gq":60,"combined_allele":"{note}","#),
+            )
+    };
+    let p1 = format!("chr3:5000100 {r1}>{a1}");
+    let p2 = format!("chr3:5000101 {r2}>{a2}");
+    let joined = format!("chr3:5000100 {r1}{r2}>{a1}{a2}");
+    let records = [
+        // An unphased combined allele, and both its parts as hits.
+        with(
+            5_000_100,
+            "GENEA",
+            &format!("{r1}{r2}"),
+            &format!("{a1}{a2}"),
+            &format!("combined allele of {p1} + {p2}{UNPHASED}"),
+        ),
+        with(
+            5_000_100,
+            "GENEA",
+            &r1,
+            &a1,
+            &format!("part of a combined allele: {joined}{UNPHASED}"),
+        ),
+        with(
+            5_000_101,
+            "GENEA",
+            &r2,
+            &a2,
+            &format!("part of a combined allele: {joined}{UNPHASED}"),
+        ),
+        // A phased combined allele.
+        with(
+            5_000_300,
+            "GENEB",
+            &format!("{r3}{r4}"),
+            &format!("{a3}{a4}"),
+            &format!("combined allele of chr3:5000300 {r3}>{a3} + chr3:5000301 {r4}>{a4}"),
+        ),
+        // A call that may be one allele with a neighbour, and a plain hit.
+        with(
+            5_000_500,
+            "GENEC",
+            &snv(5_000_500).0,
+            &snv(5_000_500).1,
+            "possibly one allele with chr3:5000502 A>G: check ClinVar for a combined record",
+        ),
+        with(
+            5_000_700,
+            "GENED",
+            &snv(5_000_700).0,
+            &snv(5_000_700).1,
+            ".",
+        ),
+    ];
+    let (b, _) = run(
+        "combined-allele-notes",
+        &format!(
+            r#""read_count":{{"state":"ok","data":{{}}}},"clinvar":{{"state":"ok","data":{{"hits":[{}]}}}}"#,
+            records.join(",")
+        ),
+    );
+    let limits = |f: &Value| -> Vec<String> {
+        arr(f, "limitations")
+            .iter()
+            .map(|l| match l {
+                Value::Str(t) => t.clone(),
+                _ => String::new(),
+            })
+            .collect()
+    };
+    let a = fact(&b, "monogenic_pathogenic", "GENEA");
+    assert_eq!(a.len(), 3, "{:?}", facts(&b));
+    let combined = a
+        .iter()
+        .find(|f| st(&arr(f, "variants")[0], &["ref"]).len() == 2)
+        .unwrap();
+    assert_eq!(st(combined, &["confidence", "level"]), "medium");
+    assert!(st(combined, &["confidence", "basis"]).contains("not phased"));
+    assert_eq!(
+        limits(combined),
+        [format!(
+            "Step 06 built this allele from two neighbouring calls ({p1} + {p2}) that are not phased. They may sit on different copies, and then this allele is not present. A clinical test that phases them confirms it."
+        )]
+    );
+    for part in a
+        .iter()
+        .filter(|f| st(&arr(f, "variants")[0], &["ref"]).len() == 1)
+    {
+        assert_eq!(
+            st(part, &["confidence", "level"]),
+            "high",
+            "the part's own call"
+        );
+        assert_eq!(
+            limits(part),
+            [format!(
+                "This call is part of the combined allele {joined}, which ClinVar classifies on its own and which this file can list too. The two describe one allele, not two if both calls sit on one copy; they are not phased."
+            )]
+        );
+    }
+    let phased = fact(&b, "monogenic_pathogenic", "GENEB")[0];
+    assert_eq!(st(phased, &["confidence", "level"]), "high");
+    assert!(limits(phased).is_empty());
+    let one = fact(&b, "monogenic_pathogenic", "GENEC")[0];
+    assert_eq!(st(one, &["confidence", "level"]), "medium");
+    assert!(limits(one)[0].starts_with("This call may be one allele with chr3:5000502 A>G."));
+    let plain = fact(&b, "monogenic_pathogenic", "GENED")[0];
+    assert_eq!(st(plain, &["confidence", "level"]), "high");
+    assert!(limits(plain).is_empty());
+    for f in facts(&b) {
+        assert!(limits(f).iter().all(|l| og_facts::rules::text_ok(l)));
+    }
+}
+
 #[test]
 fn cftr_and_hbb_known_recessive_conditions_match_beside_other_labels() {
     // Public CFTR F508del (VCV7105) and HBB HbS (VCV15333), with synthetic

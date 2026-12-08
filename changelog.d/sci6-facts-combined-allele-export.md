@@ -1,0 +1,1 @@
+- The OwnHealth export no longer gives high confidence to a ClinVar hit that step 06 built from two unphased calls, or to a call that may be one allele with a neighbour: each says why in its limitations, and a part of a combined allele says it is one allele with it.

@@ -59,6 +59,54 @@ pub struct Built {
     pub warnings: Vec<String>,
 }
 
+/// The tail og-clinvar's combined_note puts on a combined allele or a part
+/// of one whose calls are unphased hets.
+const UNPHASED_PARTS: &str = "; unphased, so the parts may sit on different haplotypes";
+
+/// What step 06's combined-allele note on a hit (og-clinvar's
+/// combined_note, `.` for none) does to its fact: the reason to hold its
+/// confidence at medium, and the limitation it carries.
+fn combined_allele_caveat(note: &str) -> (Option<&'static str>, Option<String>) {
+    let unphased = note.ends_with(UNPHASED_PARTS);
+    let bare = note.strip_suffix(UNPHASED_PARTS).unwrap_or(note);
+    if let Some(parts) = bare.strip_prefix("combined allele of ") {
+        if !unphased {
+            return (None, None);
+        }
+        return (
+            Some("a combined allele of two calls that are not phased"),
+            Some(format!(
+                "Step 06 built this allele from two neighbouring calls ({parts}) that are not phased. They may sit on different copies, and then this allele is not present. A clinical test that phases them confirms it."
+            )),
+        );
+    }
+    if let Some(of) = bare.strip_prefix("part of a combined allele: ") {
+        let unless = if unphased {
+            " if both calls sit on one copy; they are not phased"
+        } else {
+            ""
+        };
+        return (
+            None,
+            Some(format!(
+                "This call is part of the combined allele {of}, which ClinVar classifies on its own and which this file can list too. The two describe one allele, not two{unless}."
+            )),
+        );
+    }
+    if let Some(with) = bare.strip_prefix("possibly one allele with ") {
+        let with = with
+            .strip_suffix(": check ClinVar for a combined record")
+            .unwrap_or(with);
+        return (
+            Some("possibly one allele with a neighbouring call"),
+            Some(format!(
+                "This call may be one allele with {with}. ClinVar has no combined record for them, and a combined allele can be classified apart from its parts. Check ClinVar, and confirm the phase with clinical testing."
+            )),
+        );
+    }
+    (None, None)
+}
+
 /// The ACMG SF version the rules of `assets/acmg_sf.tsv` follow.
 pub const ACMG_SF: &str = "acmg_sf_v3.3";
 
@@ -578,7 +626,7 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         };
         let (dp, gq) = (int(get(h, &["dp"])), int(get(h, &["gq"])));
         let low = get(h, &["low_confidence"]) == Some(&Value::Bool(true));
-        let (conf, basis) = match (dp, gq) {
+        let (mut conf, mut basis) = match (dp, gq) {
             _ if genotype_unclear => (
                 "medium",
                 format!(
@@ -601,6 +649,16 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                 "no depth or genotype quality on the call".to_owned(),
             ),
         };
+        // Step 06's combined-allele note: a joined allele the calls do not
+        // phase may not exist, and a call that may be one allele with a
+        // neighbour may not carry its own classification, so neither is
+        // high confidence; a part of a combined allele is one event with it.
+        let (combined_cap, combined_limit) =
+            combined_allele_caveat(text(h, &["combined_allele"]).unwrap_or("."));
+        if let Some(why) = combined_cap {
+            conf = "medium";
+            basis = format!("{basis}; {why}");
+        }
         let mut genotype = obj([
             ("call_state", s("alt")),
             (
@@ -753,6 +811,13 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             None => obj([("level", s("normal"))]),
         };
         put(&mut fact, "sensitivity", sens);
+        if let Some(limit) = combined_limit {
+            put(
+                &mut fact,
+                "limitations",
+                Value::Array(vec![s(&clean_text(&limit))]),
+            );
+        }
         put(&mut fact, "confirm_clinically", Value::Bool(true));
         put(&mut fact, "origin", origin(summary, "clinvar", "06"));
         if matches!(category, "monogenic_pathogenic" | "acmg_sf")
