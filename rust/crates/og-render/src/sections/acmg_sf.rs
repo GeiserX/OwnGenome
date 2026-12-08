@@ -91,6 +91,13 @@ pub fn high_marks(x: &D<'_>, lead: &str) -> Result<String, Malformed> {
     if x.flag("partial_genotype")? {
         marks.push("alternate allele observed with an unread copy".to_owned());
     }
+    if x.flag("last_exon")? {
+        marks.push(
+            "in the last exon: it may escape nonsense-mediated decay, so loss of function is not \
+             certain"
+                .to_owned(),
+        );
+    }
     if marks.is_empty() {
         return Ok(String::new());
     }
