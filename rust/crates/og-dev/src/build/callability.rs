@@ -10,6 +10,11 @@
 //!   matched by symbol, or by the protein-coding gene that covers most of
 //!   its CMRG span when GENCODE has renamed it;
 //! - `segdup`: half or more of the gene body in a segmental duplication;
+//! - `segdup_exon`: half or more of one coding exon of its MANE Select
+//!   transcript (with the 2 splice-site bases on each side, as in the exon
+//!   table) in a segmental duplication. The body is mostly intron, so a
+//!   gene whose duplicated stretch holds coding exons (CHEK2's 3' exons)
+//!   can stay under half of the body;
 //! - `false_duplication`: the gene body overlaps a false duplication of
 //!   GRCh38 (either copy);
 //! - `collapsed`: the gene body overlaps a collapsed duplication;
@@ -45,18 +50,20 @@ use std::io::Write;
 use std::path::Path;
 
 /// The reasons, in the order a row lists them.
-const REASONS: [&str; 5] = [
+const REASONS: [&str; 6] = [
     "CMRG",
     "segdup",
+    "segdup_exon",
     "false_duplication",
     "collapsed",
     "ALT-only",
 ];
 const CMRG: u8 = 1;
 const SEGDUP: u8 = 1 << 1;
-const FALSE_DUP: u8 = 1 << 2;
-const COLLAPSED: u8 = 1 << 3;
-const ALT_ONLY: u8 = 1 << 4;
+const SEGDUP_EXON: u8 = 1 << 2;
+const FALSE_DUP: u8 = 1 << 3;
+const COLLAPSED: u8 = 1 << 4;
+const ALT_ONLY: u8 = 1 << 5;
 
 /// A gene of GENCODE on chr1-22, X or Y: the first record of its HGNC id.
 struct Gene {
@@ -427,6 +434,16 @@ fn reasons(work: &Path, genes: &Genes) -> Result<HashMap<String, u8>, BuildError
         {
             bits |= SEGDUP;
         }
+        // A coding exon with its splice margins, half or more in a segdup,
+        // in whole numbers as above.
+        if genes.mane.get(&g.hgnc).is_some_and(|m| {
+            m.cds.iter().any(|&(_, s, e)| {
+                let (s, e) = ((s - SPLICE_MARGIN).max(0), e + SPLICE_MARGIN);
+                2 * covered(&segdups, g.chrom, s, e) >= u64::try_from(e - s).unwrap_or(0)
+            })
+        }) {
+            bits |= SEGDUP_EXON;
+        }
         if covered(&falsedup, g.chrom, g.start, g.end) > 0 {
             bits |= FALSE_DUP;
         }
@@ -784,7 +801,7 @@ mod tests {
         );
         assert_eq!(
             summary,
-            "Genes: 6 (CMRG 3, segdup 1, false_duplication 1, collapsed 1, ALT-only 1); with an owner: 3"
+            "Genes: 6 (CMRG 3, segdup 1, segdup_exon 0, false_duplication 1, collapsed 1, ALT-only 1); with an owner: 3"
         );
         assert!(text.contains(&format!("\n# {summary}.\n")));
     }
@@ -845,6 +862,73 @@ mod tests {
                 .unwrap()
                 .contains("Coding exons: 4 of 3 genes")
         );
+    }
+
+    /// `segdup_exon`: a MANE Select coding exon (with its splice margins)
+    /// half or more in a segmental duplication lists a gene whose body is
+    /// mostly outside one; under half, or a CDS of another transcript, does
+    /// not.
+    #[test]
+    fn a_coding_exon_in_a_segdup_lists_the_gene() {
+        let dir =
+            std::env::temp_dir().join(format!("og-callability-exon-segdup-{}", std::process::id()));
+        let (work, repo) = fixture(&dir);
+        let gene = |s: u32, e: u32, id: &str, name: &str, h: &str| {
+            format!(
+                "chr2\tX\tgene\t{s}\t{e}\t.\t+\t.\tgene_id \"{id}\"; gene_type \"protein_coding\"; gene_name \"{name}\"; hgnc_id \"{h}\";\n"
+            )
+        };
+        let cds = |s: u32, e: u32, id: &str, n: u32, h: &str, tag: &str| {
+            format!(
+                "chr2\tX\tCDS\t{s}\t{e}\t.\t+\t0\tgene_id \"{id}\"; transcript_id \"T{id}\"; hgnc_id \"{h}\"; exon_number {n};{tag}\n"
+            )
+        };
+        let mane = " tag \"MANE_Select\";";
+        let gtf = [
+            // K: 10 kb body, its last coding exon wholly in a segdup (2%).
+            gene(20_001, 30_000, "GK", "K", "HGNC:20"),
+            cds(20_001, 20_100, "GK", 1, "HGNC:20", mane),
+            cds(29_001, 29_100, "GK", 2, "HGNC:20", mane),
+            // H: 49 of its exon's 104 bases (margins in) in a segdup.
+            gene(40_001, 41_000, "GH", "H", "HGNC:21"),
+            cds(40_501, 40_600, "GH", 1, "HGNC:21", mane),
+            // J: 52 of 104, exactly half.
+            gene(50_001, 51_000, "GJ", "J", "HGNC:22"),
+            cds(50_501, 50_600, "GJ", 1, "HGNC:22", mane),
+            // M: the whole body and its exon in a segdup: both reasons.
+            gene(60_001, 60_100, "GM", "M", "HGNC:23"),
+            cds(60_011, 60_050, "GM", 1, "HGNC:23", mane),
+            // Q: a CDS of a transcript MANE did not select, in a segdup.
+            gene(70_001, 80_000, "GQ", "Q", "HGNC:24"),
+            cds(79_001, 79_100, "GQ", 1, "HGNC:24", ""),
+        ]
+        .concat();
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gz.write_all(gtf.as_bytes()).unwrap();
+        fs::write(work.join("gencode.gtf.gz"), gz.finish().unwrap()).unwrap();
+        fs::write(work.join("cmrg.bed"), "").unwrap();
+        fs::write(
+            work.join("segdups.bed.gz"),
+            "chr2\t28990\t29200\nchr2\t40498\t40547\nchr2\t50498\t50550\nchr2\t60000\t60100\nchr2\t78990\t79200\n",
+        )
+        .unwrap();
+        let b = build(&work, &repo).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        let rows: Vec<&str> = b
+            .genes
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.starts_with("gene\t"))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                "K\tHGNC:20\tchr2\t20000\t30000\tsegdup_exon\t.",
+                "J\tHGNC:22\tchr2\t50000\t51000\tsegdup_exon\t.",
+                "M\tHGNC:23\tchr2\t60000\t60100\tsegdup,segdup_exon\t.",
+            ]
+        );
+        // The listed genes' exons go to the exon table, so step 16b reads them.
+        assert!(b.exons.contains("\nK:exon2\tK\tTGK\tchr2\t28998\t29102\n"));
     }
 
     #[test]

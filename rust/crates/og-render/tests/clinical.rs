@@ -963,9 +963,10 @@ fn supported_homozygote_names_only_its_witness() {
     assert!(!confirmed[0].contains("chr1:45336000"));
 }
 
-const REASONS: [&str; 5] = [
+const REASONS: [&str; 6] = [
     "CMRG",
     "segdup",
+    "segdup_exon",
     "false_duplication",
     "collapsed",
     "ALT-only",
@@ -1024,6 +1025,13 @@ fn the_callability_catalog() {
     }
     for g in ["KCNE1", "CBS", "CRYAA"] {
         assert!(by(g)["reasons"].contains("false_duplication"), "{g}");
+    }
+    // Coding exons in a segmental duplication, under half of the gene
+    // body: listed, with their exons in the exon table for step 16b.
+    let exons = asset("callability_exons.tsv");
+    for g in ["CHEK2", "IKBKG", "TNXB"] {
+        assert!(by(g)["reasons"].contains("segdup_exon"), "{g}");
+        assert!(exons.iter().any(|r| r["gene"] == g), "{g} has no exon rows");
     }
     let parascopy: Vec<String> =
         table(&fs::read_to_string(format!("{REPO}/assets/paralog_loci.tsv")).unwrap())

@@ -28,6 +28,11 @@
 #                      gene that covers most of its CMRG span when GENCODE
 #                      has renamed it)
 #   segdup             half or more of the gene body in a segmental duplication
+#   segdup_exon        half or more of one coding exon of its MANE Select
+#                      transcript (with the 2 splice-site bases on each side)
+#                      in a segmental duplication: the body is mostly intron,
+#                      so a gene whose duplicated stretch holds coding exons
+#                      (CHEK2's 3' exons) can stay under half of the body
 #   false_duplication  the gene body overlaps a false duplication of GRCh38
 #                      (either copy): reads of the real gene get MAPQ 0
 #   collapsed          the gene body overlaps a collapsed duplication: two
@@ -45,11 +50,11 @@
 #
 # assets/paralog_loci.tsv names owners only; it is not a source of rows. The
 # rows say where short reads fail by the measures above, gene body by gene
-# body, and a Parascopy model may cover only part of a gene. Seventeen catalog
-# genes are not rows: seven are pseudogenes (CELP, GBAP1, NCF1B, NCF1C,
-# OTOAP1, PMS2CL, STRCP1), left out as not protein-coding, and no reason
-# above applies to the other ten (ABCC6, CFH, CFHR4, CHRNA7, DEFA3, KRT86,
-# NEB, PIK3CA, PLG, VWF). Step 35's own report section reads all of them.
+# body or coding exon by coding exon, and a Parascopy model may cover only
+# part of a gene. Eight catalog genes are not rows: seven are pseudogenes
+# (CELP, GBAP1, NCF1B, NCF1C, OTOAP1, PMS2CL, STRCP1), left out as not
+# protein-coding, and no reason above applies to DEFA3. Step 35's own report
+# section reads all of them.
 # rust/crates/og-steps/tests/paralog_loci.rs holds that list and goes red when it changes.
 #
 # The rules are in og dev build callability
