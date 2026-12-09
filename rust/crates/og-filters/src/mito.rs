@@ -96,7 +96,7 @@ fn sampled(n: i128, f: f64, k: u32) -> f64 {
 /// (an AF of 0 or less, or a floor of 1 that every read already meets
 /// reads 1).
 pub fn depth_floor(min_af: f64, alt_reads: u32) -> i128 {
-    if !(min_af > 0.0) {
+    if min_af.is_nan() || min_af <= 0.0 {
         return MAX_FLOOR;
     }
     if min_af >= 1.0 {
