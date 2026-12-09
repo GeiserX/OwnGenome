@@ -1,0 +1,1 @@
+- The "Before you panic" table no longer says every ClinVar hit needs two copies to matter: a hit in a dominant gene, an X-linked hit in a male (or in a female for some X-linked conditions) or two hits in one recessive gene can matter, depending on inheritance, genotype, phase and penetrance.
