@@ -85,11 +85,13 @@ About a second, measured in three 30-40x WGS runs ([runtime](hardware-requiremen
 
   | Verdict | When | The report says |
   |---|---|---|
-  | `pathogenic_motif` | 3 or more reads, and at least 20% of them, carry AAGGG or ACAGG | confirm with repeat-primed PCR |
-  | `benign_motif` | all counted reads carry known benign motifs, and AAAAG or AAAGG carries at least half | the flag is not supported by these reads |
+  | `pathogenic_motif` | 3 or more reads, and at least 20% of them, carry a pathogenic motif (AAGGG, ACAGG, or a rare one: AGGGC, AAGGC, AGAGG) | confirm with repeat-primed PCR; for a rare motif, the size and make-up of the expansion need a clinical test |
+  | `benign_motif` | all counted reads carry known benign motifs (AAAAG, AAAGG, AAGAG), and the most common one carries at least half | the flag is not supported by these reads |
   | `uncertain_motif` | otherwise, with 3 or more reads in total, including a benign majority with any pathogenic or unknown motif reads | a pathogenic expansion remains possible, or the dominant motif is not known benign: confirm if symptoms fit |
   | `not_resolved` | fewer than 3 reads carry a run | the motif is not resolved |
   | `not_checked` | no BAM | confirm the flag with repeat-primed PCR |
+
+  Without the STRchive catalog these are the built-in motifs of `og str motif`. AAGAG expansions are benign, and AGGGC, AAGGC and AGAGG are rare motifs found in people with CANVAS, with AAGGG on the other copy, often in large or mixed expansions ([Dominik et al. 2023](https://doi.org/10.1093/brain/awad240)).
 
   A rerun of the script keeps an existing table unless it is `not_checked`, so a BAM added later gets counted.
 

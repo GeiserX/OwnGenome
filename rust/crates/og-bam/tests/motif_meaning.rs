@@ -13,7 +13,8 @@
 //!   expanded AAAAG reads; the eight reads across an unexpanded (AAAAG)11
 //!   allele are not counted: pathogenic_motif with both shares;
 //! - mixed (AAAAG and AAAGG): benign_motif with both shares; acagg:
-//!   pathogenic_motif; unknown (AAGAG): uncertain_motif; few (two reads):
+//!   pathogenic_motif; AAGAG (the read set named unknown): benign_motif,
+//!   a benign expansion (Dominik et al. 2023); few (two reads):
 //!   not_resolved;
 //! - controls, each failing when the rescue it names is off: `--no-softclip`
 //!   counts the 6 clipped reads fewer, `--no-mates` the 3 rescued mates;
@@ -69,7 +70,7 @@ fn each_read_set_gets_its_verdict() {
         ("pathogenic", "pathogenic_motif", "16"),
         ("mixed", "benign_motif", "10"),
         ("acagg", "pathogenic_motif", "5"),
-        ("unknown", "uncertain_motif", "5"),
+        ("unknown", "benign_motif", "5"),
         ("few", "not_resolved", "2"),
     ] {
         let case = format!("motif-{kind}");
@@ -122,8 +123,8 @@ fn the_pathogenic_reads_and_their_shares() {
             get(&unknown, "dominant_motif"),
             get(&unknown, "dominant_class")
         ),
-        ("AAGAG", "unknown"),
-        "unknown: AAGAG named by its smallest form, class unknown"
+        ("AAGAG", "benign"),
+        "AAGAG named by its smallest form, a benign motif (Dominik et al. 2023)"
     );
 }
 
