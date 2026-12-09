@@ -1,0 +1,1 @@
+- The ClinVar results guide no longer says to focus on 2+ star entries: stars show how much review a classification has had, not whether it is right, most pathogenic records have one star, and a worrying hit of any star count goes to a genetic counsellor.
