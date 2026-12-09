@@ -68,13 +68,16 @@ const MIN_LOD: f64 = 4.0;
 const MIN_LENGTH: i64 = 50_000;
 const TOP: usize = 10;
 const SEGMENT_HEADER: &str = "chrom\tstart\tend\tlength_bp\tancestry\tmatched\tlod\tgenes";
-const CAVEAT: &str = "IBDmix finds stretches where your genome matches a Neanderthal or the Denisovan genome more \
+pub const CAVEAT: &str = "IBDmix finds stretches where your genome matches a Neanderthal or the Denisovan genome more \
 closely than the allele frequencies of a modern population explain. A stretch counts when either \
 of your two copies carries it, and the share is of the analysed span of the autosomes. Some of what \
 it finds in anyone is old ancestry shared with the archaic genomes rather than gene flow from them: \
 Chen et al. 2020 find Neanderthal sequence in every population they studied, Africans included. \
-The numbers move with the cutoffs (LOD 4, 50 kb) and with the frequencies used. An estimate, not \
-a measurement.";
+The numbers move with the cutoffs (LOD 4, 50 kb) and with the frequencies used. It joins the \
+Altai and Vindija segments and skips the call-set filters and CpG mask of Chen et al. 2020, so it is \
+larger than their per-person totals by design (2.1 times their median for the benchmark genome \
+HG002): compare it only with other runs of this step, not with the usual figure of about 2%. An \
+estimate, not a measurement.";
 
 /// Why a command stopped: its exit code (2 for a wrong option value the
 /// command checks itself, 1 otherwise) and the message after `ERROR: `.
