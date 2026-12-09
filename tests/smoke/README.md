@@ -2,16 +2,40 @@
 
 Every container image in `versions.env` runs a real command on the e2e fixture
 here, and the test checks what the tool wrote. The **Container Test** workflow
-(`.github/workflows/container-test.yml`) runs the rows of the images a pull
-request changes, and every row once a month.
+(`.github/workflows/container-test.yml`) runs the rows a pull request
+changes, and every row once a month.
 
 - `commands.tsv`: the rows, one or more per `*_IMAGE` variable.
 - `*.sh`, `*.vcf.in`, `*.toml`: files a row needs, mounted at `/smoke` (`*.vcf` is git-ignored, so a VCF here is named `.vcf.in`).
 - `scripts/ci/image-smoke.sh`: prepares the inputs, runs the rows, checks them.
-- `scripts/ci/changed-images.sh`: picks the images a change must run.
+- `scripts/ci/changed-images.sh`: picks the rows a change must run.
 
 An image with no row fails the workflow, so a new image cannot be added
 untested.
+
+## Which rows a pull request runs
+
+- Every row of an image whose value in `versions.env` changed, or that is new.
+- Each row that names a changed variable with `also=`: a coupled data
+  variable, or another image the row reads. A row that reads another
+  `*_IMAGE` variable in its command or its checks must name it with `also=`
+  (`changed-images.sh --check` fails otherwise): the `MINIMAP2_SAMTOOLS_IMAGE`
+  row compares its tools with `SAMTOOLS_IMAGE` and `MINIMAP2_IMAGE`, so a bump
+  of either runs it.
+- Each row that is new or changed here, and each row that reads a changed file
+  of this folder, directly or through another file here. A changed file that
+  no row reads runs every image.
+- When the test itself changed (`commands.tsv`, a file here other than this
+  README, `image-smoke.sh`, `changed-images.sh` or the workflow): four cheap
+  canary rows as well, named with the reason for each in `changed-images.sh`
+  (`CANARY`). On a batch tip (a `lander/` or `review/` branch of this repo)
+  such a change runs every image instead, and so does the label `smoke-full`
+  on a pull request, from its next push.
+
+A job runs one image. When only some of its rows are picked, the job is named
+`smoke (VAR rows K)` (K counts the image's rows from 1), and the other rows
+of that image are left out of the table it runs; each row keeps its line
+number in the log.
 
 ## Run it
 
@@ -31,7 +55,7 @@ Five columns, tab separated. A line starting with `#` is a comment.
 | Column | Meaning |
 |---|---|
 | var | The `*_IMAGE` variable of `versions.env`. |
-| opts | `-`, or a comma list: `root` (run as root), `net` (allow network), `full` (monthly and dispatch only), `also=VAR` (a coupled data variable: a change to it runs this row too), `rw=INPUT` (that input is writable). |
+| opts | `-`, or a comma list: `root` (run as root), `net` (allow network), `full` (monthly and dispatch only), `also=VAR` (a coupled data variable, or another `*_IMAGE` variable the row reads: a change to it runs this row too), `rw=INPUT` (that input is writable). |
 | needs | `-`, or a comma list of inputs (below). |
 | command | Runs as `sh -c` in the image, in an empty `/out`, inputs at `/in` (read-only), this folder at `/smoke`, every `versions.env` variable in the environment, no network unless `net`. |
 | expect | Bash, run on the host in the row's output folder after the command exits 0. Every check prints `[PASS]` or `[FAIL]`. |

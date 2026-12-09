@@ -6,11 +6,17 @@ name: Container Test
 # tests/smoke/commands.tsv says what each image runs and what it must write;
 # scripts/ci/image-smoke.sh runs the rows. The jobs:
 #
-#   plan          picks the images (scripts/ci/changed-images.sh): on a pull
-#                 request the variables whose value changed, every image when
-#                 the test itself changed; monthly and on dispatch every image.
-#                 It also fails when an image has no row, so a new image cannot
-#                 be added untested.
+#   plan          picks the rows (scripts/ci/changed-images.sh). On a pull
+#                 request: every row of an image whose value changed, the rows
+#                 that name a changed variable with also=, the rows that are
+#                 new or changed in commands.tsv or read a changed file of
+#                 tests/smoke/, and, when the test itself changed, a fixed
+#                 canary of 4 cheap rows. Every image on a batch tip whose
+#                 test changed, with the label smoke-full (it counts from the
+#                 next push), monthly and on dispatch. It also fails when an
+#                 image has no row, so a new image cannot be added untested,
+#                 and when a row reads another image without also= for it.
+#                 It decides whether pinned-images runs, too.
 #   manifest      `docker manifest inspect` on every pinned image: metadata
 #                 only, seconds per image, and it catches a digest the
 #                 publisher removed. It resolves the pinned digest alone, so a
@@ -19,20 +25,21 @@ name: Container Test
 #                 proves a moved tag passes and a missing digest fails.
 #                 Skipped when plan picked no image.
 #   smoke         one job per picked image: free disk, prepare the inputs its
-#                 rows need, pull it, run the rows, check the outputs.
+#                 rows need, pull it, run the picked rows, check the outputs.
 #   pinned-images runs setup.sh --pull-only on the images versions.env pins
 #                 by digest and checks that none is left dangling (no tag), so
 #                 `docker image prune` keeps them, and that validate-setup.sh
 #                 reports a missing tag the way the image store answers. Two
 #                 legs: Docker's classic image store and its containerd image
 #                 store (the default for fresh installs since Engine 29). On a
-#                 pull request it pulls
-#                 only when versions.env, setup.sh, validate-setup.sh,
-#                 scripts/lib/common.sh or this file changed; otherwise the job
-#                 passes without pulling. Monthly and on dispatch it always runs.
+#                 pull request it runs only when plan says versions.env,
+#                 setup.sh, validate-setup.sh, scripts/lib/common.sh, og's
+#                 setup code or this file changed; otherwise it is skipped.
+#                 Monthly and on dispatch it always runs.
 #   container-ok  one result for the whole run, so a branch rule can require
 #                 it: green only when plan, manifest and pinned-images passed
-#                 and every picked image passed. It runs on every pull request (no paths filter;
+#                 and every picked image passed. A skipped pinned-images counts
+#                 only when plan said it was out of scope. It runs on every pull request (no paths filter;
 #                 plan takes seconds and the other jobs are skipped when
 #                 nothing changed), so requiring it never leaves a pull request
 #                 waiting on a check that does not start.
@@ -77,6 +84,7 @@ jobs:
     outputs:
       images: ${{ steps.pick.outputs.images }}
       full: ${{ steps.pick.outputs.full }}
+      pinned: ${{ steps.pinned.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -91,12 +99,19 @@ jobs:
       - name: Every image has a row, and every row parses
         run: scripts/ci/image-smoke.sh --check
 
+      - name: A row that reads another image names it with also=, and the canary rows exist
+        run: scripts/ci/changed-images.sh --check
+
       - name: Pick the images
         id: pick
         env:
           EVENT: ${{ github.event_name }}
           IMAGES_IN: ${{ inputs.images }}
           FULL_IN: ${{ inputs.full }}
+          # The tip key: a same-repo pull request from a batch tip branch. A
+          # change to the image test runs every image there.
+          TIP: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')) }}
+          SMOKE_FULL_LABEL: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'smoke-full') }}
         run: |
           full=false
           case "$EVENT" in
@@ -120,14 +135,36 @@ jobs:
               full=true
               list=$(scripts/ci/changed-images.sh --all) ;;
           esac
-          json=$(grep . <<< "$list" | jq -R . | jq -cs . || echo '[]')
+          # One matrix leg per image: {"var": VAR, "rows": ""} runs every row
+          # of VAR, {"var": VAR, "rows": "1,3"} only those rows.
+          json=$(grep . <<< "$list" | jq -R 'split(" ") | {var: .[0], rows: (.[1] // "")}' | jq -cs . || echo '[]')
           echo "images=${json}" >> "$GITHUB_OUTPUT"
           echo "full=${full}" >> "$GITHUB_OUTPUT"
           {
             echo "### Images to run (full rows: ${full})"
             echo
-            if [ "$json" = "[]" ]; then echo "None: no image changed."; else grep . <<< "$list" | sed 's/^/- /'; fi
+            if [ "$json" = "[]" ]; then echo "None: no image and no row changed."
+            else grep . <<< "$list" | sed -E 's/^([^ ]+)$/- \1: every row/; s/^([^ ]+) ([0-9,]+)$/- \1: rows \2/'; fi
           } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # A pull request that changes none of these files cannot change the
+      # result of pinned-images, so that job is skipped. container-ok accepts
+      # the skip only when this step said run=false.
+      - name: Does this pull request touch the pinned images or setup
+        id: pinned
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          git diff --name-only "${BASE}...${HEAD_SHA}" > "${RUNNER_TEMP}/changed.txt"
+          if grep -qxE 'versions\.env|assets/data-sources\.tsv|scripts/setup\.sh|scripts/validate-setup\.sh|scripts/lib/common\.sh|rust/crates/og-setup/.*|rust/og/src/main\.rs|\.github/workflows/container-test\.yml' "${RUNNER_TEMP}/changed.txt"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Nothing the pinned-image check exercises changed: pinned-images is skipped."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
 
   manifest:
     needs: plan
@@ -149,7 +186,7 @@ jobs:
   smoke:
     needs: plan
     if: needs.plan.outputs.images != '[]'
-    name: smoke (${{ matrix.var }})
+    name: smoke (${{ matrix.var }}${{ matrix.rows != '' && format(' rows {0}', matrix.rows) || '' }})
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     # The longest rows (GRIDSS, AnnotSV with its data download) take about an
     # hour; ROW_TIMEOUT stops a single row first.
@@ -163,7 +200,7 @@ jobs:
       # every row still runs, only later.
       max-parallel: 8
       matrix:
-        var: ${{ fromJSON(needs.plan.outputs.images) }}
+        include: ${{ fromJSON(needs.plan.outputs.images) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -197,10 +234,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VAR: ${{ matrix.var }}
+          ROWS: ${{ matrix.rows }}
           FULL: ${{ needs.plan.outputs.full }}
         run: |
           flag=()
           [ "$FULL" = "true" ] && flag=(--full)
+          if [ -n "$ROWS" ]; then
+            # Only the picked rows: the others of this image become comments
+            # in a copy of the table, so each row keeps its line number.
+            export SMOKE_TABLE="${RUNNER_TEMP}/commands.tsv"
+            scripts/ci/changed-images.sh --table "$VAR" "$ROWS" > "$SMOKE_TABLE"
+            echo "Rows ${ROWS} of ${VAR} (the image's rows counted from 1 in tests/smoke/commands.tsv)."
+          fi
           scripts/ci/image-smoke.sh "${flag[@]}" "$VAR"
 
       - name: Upload row logs
@@ -219,6 +264,9 @@ jobs:
   # image a second name either way (pinned_tag in scripts/lib/common.sh);
   # tasks keep running the digest reference.
   pinned-images:
+    needs: plan
+    # plan's answer is run=true or run=false; anything else runs the check.
+    if: needs.plan.outputs.pinned != 'false'
     name: pinned-images (${{ matrix.store }} store)
     # Always GitHub-hosted: each leg rewrites /etc/docker/daemon.json and
     # restarts dockerd, which our runners (no systemd) cannot do.
@@ -231,32 +279,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
-
-      # A pull request that changes none of these files cannot change the
-      # result, so it does not pull from the registries. A failed or missing
-      # answer runs the check (the test below is != 'false').
-      - name: Does this pull request touch the pinned images or setup
-        id: scope
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          if [ "$EVENT" != "pull_request" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          git diff --no-renames --name-only "${BASE}...${HEAD_SHA}" > "${RUNNER_TEMP}/changed.txt"
-          if grep -qxE 'versions\.env|assets/data-sources\.tsv|scripts/setup\.sh|scripts/validate-setup\.sh|scripts/lib/common\.sh|rust/crates/og-setup/.*|rust/og/src/main\.rs|\.github/workflows/container-test\.yml' "${RUNNER_TEMP}/changed.txt"; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "Nothing the pinned-image check exercises changed: it is skipped."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          fi
 
       # Each leg sets the image store itself, so the runner's default does
       # not decide what is tested, and proves the daemon took it.
       - name: Use the ${{ matrix.store }} image store
-        if: steps.scope.outputs.run != 'false'
         env:
           STORE: ${{ matrix.store }}
         run: |
@@ -278,7 +305,6 @@ jobs:
       # setup.sh --pull-only runs in og (og setup install, rust/crates/og-setup),
       # so the job builds this checkout's og and names it as OG.
       - name: Build og, which runs setup.sh --pull-only
-        if: steps.scope.outputs.run != 'false'
         working-directory: rust
         run: |
           channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
@@ -287,7 +313,6 @@ jobs:
           echo "OG=${PWD}/target/debug/og" >> "$GITHUB_ENV"
 
       - name: setup.sh --pull-only leaves no digest-pinned image dangling
-        if: steps.scope.outputs.run != 'false'
         env:
           STORE: ${{ matrix.store }}
         run: |
@@ -460,14 +485,18 @@ jobs:
           MANIFEST: ${{ needs.manifest.result }}
           SMOKE: ${{ needs.smoke.result }}
           PINNED: ${{ needs.pinned-images.result }}
+          PINNED_SCOPE: ${{ needs.plan.outputs.pinned }}
           IMAGES: ${{ needs.plan.outputs.images }}
         run: |
-          echo "plan=${PLAN} manifest=${MANIFEST} smoke=${SMOKE} pinned-images=${PINNED} images=${IMAGES:-<none>}"
+          echo "plan=${PLAN} manifest=${MANIFEST} smoke=${SMOKE} pinned-images=${PINNED} (in scope: ${PINNED_SCOPE:-<none>}) images=${IMAGES:-<none>}"
           if [ "$PLAN" != success ]; then
             echo "::error::plan did not succeed (${PLAN})"; exit 1
           fi
-          if [ "$PINNED" != success ]; then
-            echo "::error::pinned-images did not succeed (${PINNED})"; exit 1
+          if [ "$PINNED" = skipped ] && [ "$PINNED_SCOPE" = false ]; then
+            # plan found no file the check exercises: skipped by design.
+            echo "pinned-images: out of scope for this pull request."
+          elif [ "$PINNED" != success ]; then
+            echo "::error::pinned-images did not succeed (${PINNED}; plan said in scope: ${PINNED_SCOPE:-<none>})"; exit 1
           fi
           if [ "$IMAGES" = "[]" ]; then
             # Nothing picked: manifest and smoke are skipped by design.
