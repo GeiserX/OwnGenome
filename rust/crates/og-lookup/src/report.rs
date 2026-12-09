@@ -437,7 +437,7 @@ fn ann_genotype(r: &Rec, gvcf: &Region, ann: &Region) -> Result<(String, String)
         .filter(|o| o.chrom == r.chrom)
         .filter(|o| matches!(o.alts.as_slice(), [a] if trimmed(o.pos, &o.ref_, a) == key))
         .count();
-    let (sources, failed): (Vec<(&Rec, i128)>, Vec<(&Rec, i128)>) =
+    let (sources, failed): (Vec<_>, Vec<_>) =
         gvcf.records
             .iter()
             .filter(|g| g.chrom == r.chrom && !g.is_block())
