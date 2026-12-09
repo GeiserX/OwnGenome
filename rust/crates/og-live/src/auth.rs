@@ -17,7 +17,8 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, BufRead, Read, Write};
 use std::net::{IpAddr, TcpStream};
-use std::path::Path;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -306,10 +307,58 @@ struct Session {
     seen: f64,
 }
 
+/// What a password file looked like when it was last read: a new hash
+/// written with `mv` gets a new inode, one written in place a new size or
+/// change time.
+type Stamp = Option<(u64, u64, u64, i64, i64, i64, i64)>;
+
+fn stamp(p: &Path) -> Stamp {
+    std::fs::metadata(p).ok().map(|m| {
+        (
+            m.dev(),
+            m.ino(),
+            m.size(),
+            m.mtime(),
+            m.mtime_nsec(),
+            m.ctime(),
+            m.ctime_nsec(),
+        )
+    })
+}
+
+/// The hash in use, and the stamp of the file it was read from.
+struct Current {
+    /// Whether the file was looked at yet.
+    seen: bool,
+    stamp: Stamp,
+    /// Counts the hash changes, so a login checked against an older hash
+    /// starts no session.
+    generation: u64,
+    hash: Option<String>,
+}
+
+/// What [`Auth::refresh`] found.
+#[derive(Debug, PartialEq)]
+pub enum Refresh {
+    /// The hash in use is still the right one.
+    Same,
+    /// The file holds a new hash: it is in use now, and every session and
+    /// failed-login count was dropped.
+    Changed,
+    /// The file changed but holds no usable hash (why): the last good hash
+    /// stays in use.
+    Unusable(String),
+}
+
 /// The password and the logins of a running site.
 pub struct Auth {
-    /// The hash logins are checked against; `None`: no login.
+    /// The hash the site started with; `None`: no login. Logins are checked
+    /// against [`Auth::current_hash`], which follows `password_file`.
     pub hash: Option<String>,
+    /// The file the hash came from (`--password-file`): a new hash written
+    /// to it is in use from the next request on, with no restart.
+    pub password_file: Option<PathBuf>,
+    current: Mutex<Current>,
     /// A login lasts at most this long.
     pub session_hours: f64,
     /// A login unused this long ends.
@@ -330,7 +379,14 @@ impl Auth {
     /// A site with password hash `hash` and the default limits.
     pub fn new(hash: Option<String>) -> Auth {
         Auth {
+            current: Mutex::new(Current {
+                seen: false,
+                stamp: None,
+                generation: 0,
+                hash: hash.clone(),
+            }),
             hash,
+            password_file: None,
             session_hours: 12.0,
             session_idle_minutes: 120.0,
             login_max_failures: 5,
@@ -339,14 +395,87 @@ impl Auth {
         }
     }
 
+    /// The hash logins are checked against now: the newest good hash in
+    /// `password_file`, else the one the site started with.
+    pub fn current_hash(&self) -> Option<String> {
+        lock(&self.current).hash.clone()
+    }
+
+    /// [`Auth::current_hash`] with its generation, for
+    /// [`Auth::new_session_for`].
+    pub fn current_login(&self) -> Option<(String, u64)> {
+        let cur = lock(&self.current);
+        cur.hash.clone().map(|h| (h, cur.generation))
+    }
+
+    /// Reads `password_file` again when it changed since the last read (a
+    /// `stat` per call, a read only on a change). A new hash ends every
+    /// session and forgets the failed logins: a password change is also
+    /// how a forgotten password is reset. A file that is gone, empty or
+    /// not a hash keeps the last good hash: a site with a password never
+    /// opens up because its file broke.
+    pub fn refresh(&self) -> Refresh {
+        let Some(file) = self.password_file.as_deref() else {
+            return Refresh::Same;
+        };
+        if self.hash.is_none() {
+            return Refresh::Same;
+        }
+        // Under the lock, so no request sees the new hash with the old
+        // sessions or failed-login counts, and no slower request writes an
+        // older stamp back.
+        let mut cur = lock(&self.current);
+        let now = stamp(file);
+        if cur.seen && now == cur.stamp {
+            return Refresh::Same;
+        }
+        cur.seen = true;
+        cur.stamp = now;
+        match read_password_hash(Some(file), None) {
+            Ok(Some(h)) if Some(&h) == cur.hash.as_ref() => Refresh::Same,
+            Ok(Some(h)) => {
+                cur.hash = Some(h);
+                cur.generation += 1;
+                lock(&self.sessions).clear();
+                lock(&self.failures).clear();
+                Refresh::Changed
+            }
+            Ok(None) => Refresh::Unusable(format!("{}: no hash in it", file.display())),
+            Err(e) => Refresh::Unusable(e),
+        }
+    }
+
+    /// How many more wrong passwords `client` may send before it is
+    /// blocked.
+    pub fn tries_left(&self, client: &str) -> usize {
+        let t = now();
+        let used = lock(&self.failures).get(client).map_or(0, |f| {
+            f.iter().filter(|x| t - **x < FAIL_WINDOW_SECONDS).count()
+        });
+        self.login_max_failures.saturating_sub(used)
+    }
+
     fn expired(&self, s: Session, t: f64) -> bool {
         t - s.created > self.session_hours * 3600.0 || t - s.seen > self.session_idle_minutes * 60.0
     }
 
     /// A new session: its cookie.
     pub fn new_session(&self) -> io::Result<String> {
+        self.new_session_for(None)?
+            .ok_or_else(|| io::Error::other("no generation to check"))
+    }
+
+    /// A new session for a password checked against the hash of
+    /// `generation` (from [`Auth::current_login`]): `None` when the hash
+    /// changed since, so a login with a password that was just replaced
+    /// starts no session.
+    pub fn new_session_for(&self, generation: Option<u64>) -> io::Result<Option<String>> {
         let token = new_token()?;
         let t = now();
+        let cur = lock(&self.current);
+        if generation.is_some_and(|g| g != cur.generation) {
+            return Ok(None);
+        }
         let mut all = lock(&self.sessions);
         // A cookie that is never shown again would keep its session here.
         all.retain(|_, s| !self.expired(*s, t));
@@ -357,7 +486,7 @@ impl Auth {
                 seen: t,
             },
         );
-        Ok(token)
+        Ok(Some(token))
     }
 
     /// The session id of cookie `token` while it is live (this counts as a
@@ -504,6 +633,29 @@ pub fn begin(req: &mut Req<'_>) -> bool {
     if auth.hash.is_none() {
         return true;
     }
+    match auth.refresh() {
+        Refresh::Same => {}
+        Refresh::Changed => {
+            req.live
+                .access
+                .write(&["-", "-", "password-changed", "-", "-", "-"]);
+            eprintln!(
+                "og live serve: {} the password file changed: the new password works now, and \
+                 everyone logged in must log in again",
+                crate::server::utc_now()
+            );
+        }
+        Refresh::Unusable(why) => {
+            req.live
+                .access
+                .write(&["-", "-", "password-file-unusable", "-", "-", "-"]);
+            eprintln!(
+                "og live serve: {} WARNING: the password file changed but cannot be used ({why}): \
+                 the site keeps the previous password",
+                crate::server::utc_now()
+            );
+        }
+    }
     req.sid = auth.session(cookie_token(req.header("cookie")).as_deref());
     req.session8 = req.sid.as_deref().map_or("-".into(), |s| s[..8].to_owned());
     req.sid.is_some()
@@ -566,24 +718,54 @@ fn next_ok(next: &str) -> bool {
         })
 }
 
+/// The login page's line while an address is blocked. Everyone who
+/// reaches the site through one proxy or tunnel has its address.
+pub const BLOCKED: &str = "Too many wrong passwords from this address. Logins from it are blocked \
+     for 15 minutes. Everyone who reaches this site through the same proxy or tunnel shares \
+     this limit.";
+
+/// The login page's line for a wrong password, `left` wrong tries before
+/// the address is blocked: a warning on the last two.
+pub fn wrong_password(left: usize) -> String {
+    match left {
+        0 => format!("Wrong password. {BLOCKED}"),
+        1 => "Wrong password. One more wrong password blocks logins from this address for \
+              15 minutes."
+            .into(),
+        2 => "Wrong password. Two more wrong passwords block logins from this address for \
+              15 minutes."
+            .into(),
+        _ => "Wrong password.".into(),
+    }
+}
+
+/// The login page's line for a login that ended.
+pub const ENDED: &str = "You were logged out: the site restarted, its password changed, or the \
+     login was unused too long. Log in again.";
+
+/// [`ENDED`] when the browser still sends a cookie of this site that names
+/// no live session, else nothing.
+fn ended(req: &Req<'_>) -> &'static str {
+    let token = cookie_token(req.header("cookie")).filter(|t| !t.is_empty());
+    match token {
+        Some(t) if !req.live.cfg.auth.alive(Some(&t)) => ENDED,
+        _ => "",
+    }
+}
+
 /// `/login`: the form; a POST checks the password.
 pub fn login(req: &mut Req<'_>) -> io::Result<()> {
     if req.method != "POST" {
-        return login_page(req, 200, "", &[]);
+        return login_page(req, 200, ended(req), &[]);
     }
     let auth = Arc::clone(&req.live.cfg.auth);
     let client = req.client.clone();
-    let Some(hash) = auth.hash.clone() else {
+    let Some((hash, generation)) = auth.current_login() else {
         return req.redirect(303, "/");
     };
     if !auth.reserve_attempt(&client) {
         req.log("login-blocked", "-", "-", 429);
-        return login_page(
-            req,
-            429,
-            "Too many failed logins. Wait 15 minutes.",
-            &[("Retry-After", "900".into())],
-        );
+        return login_page(req, 429, BLOCKED, &[("Retry-After", "900".into())]);
     }
     let n = match req.header("content-length") {
         None => 0,
@@ -600,12 +782,17 @@ pub fn login(req: &mut Req<'_>) -> io::Result<()> {
         .unwrap_or_else(|| "/".into());
     if !verify_password(&pw, &hash) {
         req.log("login-fail", "-", "-", 401);
+        let message = wrong_password(auth.tries_left(&client));
         // The form posts to /login with no query: the next try keeps the
         // page the form was for.
-        return login_page_to(req, 401, "Wrong password.", &next, &[]);
+        return login_page_to(req, 401, &message, &next, &[]);
     }
+    let Some(token) = auth.new_session_for(Some(generation))? else {
+        // The password changed while this one was checked.
+        req.log("login-fail", "-", "-", 401);
+        return login_page_to(req, 401, "Wrong password.", &next, &[]);
+    };
     auth.clear_failures(&client);
-    let token = auth.new_session()?;
     req.session8 = session_id(&token)[..8].to_owned();
     req.log("login", "-", "-", 303);
     let max_age = (auth.session_hours * 3600.0) as i64;
@@ -873,6 +1060,24 @@ mod tests {
         assert!(a.reserve_attempt("203.0.113.9"));
         assert!(!lock(&a.failures).contains_key("198.51.100.7"));
         assert_eq!(lock(&a.failures)["203.0.113.9"].len(), 1);
+    }
+
+    #[test]
+    fn a_login_checked_against_a_replaced_hash_starts_no_session() {
+        let p = std::env::temp_dir().join(format!("og-live-gen-{}", std::process::id()));
+        std::fs::write(&p, hash_password("synthetic old 1", 1000).unwrap()).unwrap();
+        let mut a = Auth::new(Some(std::fs::read_to_string(&p).unwrap()));
+        a.password_file = Some(p.clone());
+        assert_eq!(a.refresh(), Refresh::Same);
+        let (_, generation) = a.current_login().unwrap();
+        // The hash changes while that login's password is being checked.
+        std::fs::write(&p, hash_password("synthetic new 22", 10_000).unwrap()).unwrap();
+        assert_eq!(a.refresh(), Refresh::Changed);
+        assert_eq!(a.new_session_for(Some(generation)).unwrap(), None);
+        // Control: a login checked against the current hash gets a session.
+        let (_, now) = a.current_login().unwrap();
+        assert!(a.new_session_for(Some(now)).unwrap().is_some());
+        std::fs::remove_file(&p).unwrap();
     }
 
     #[test]

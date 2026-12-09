@@ -127,6 +127,19 @@ impl Site {
     }
 }
 
+/// Whether `line` is a request line: `og live serve: <UTC time> ...`.
+fn is_request_line(line: &str) -> bool {
+    line.strip_prefix("og live serve: ")
+        .and_then(|rest| rest.split(' ').next())
+        .is_some_and(|t| t.len() == 20 && t.ends_with('Z') && t.as_bytes()[10] == b'T')
+}
+
+/// Whether `err` has a request line that ends with `tail` (`GET / 200`).
+fn has_request_line(err: &str, tail: &str) -> bool {
+    err.lines()
+        .any(|l| is_request_line(l) && l.ends_with(&format!(" {tail}")))
+}
+
 /// The status and body of one request, or why there is none within [`WAIT`].
 fn request(port: u16, method: &str, path: &str, body: &str) -> Result<(u16, String), String> {
     let mut s = TcpStream::connect(("127.0.0.1", port)).map_err(|e| e.to_string())?;
@@ -181,9 +194,10 @@ fn the_default_launcher_answers_get_root() {
         got.map(|(s, _)| s),
         site.stderr()
     );
-    // The default logging is on: the request line reached stderr.
+    // The default logging is on: the request line reached stderr, with
+    // its time and status.
     assert!(
-        site.stderr().contains("og live serve: GET /"),
+        has_request_line(&site.stderr(), "GET / 200"),
         "{}",
         site.stderr()
     );
@@ -273,7 +287,8 @@ fn a_post_to_the_browser_port_never_prints_the_token() {
     drop(site);
     let _ = std::fs::remove_dir_all(&w);
     assert!(
-        err.contains("og live serve: POST /<token>/ingest/run1"),
+        err.lines()
+            .any(|l| is_request_line(l) && l.contains(" POST /<token>/ingest/run1 ")),
         "control: the request line is there, with the token written <token>: {err}"
     );
     assert!(!err.contains(token), "stderr shows the ingest token: {err}");
@@ -331,4 +346,56 @@ fn stdin_results_require_a_filtered_summary() {
             String::from_utf8_lossy(&output.stderr).contains("Generate a filtered summary first.")
         );
     }
+}
+
+#[test]
+fn a_stop_by_signal_leaves_its_row_in_the_access_log() {
+    use std::os::unix::process::ExitStatusExt;
+    let w = dir("signal");
+    let genome = w.join("genome");
+    std::fs::create_dir_all(&genome).unwrap();
+    let state = w.join("state");
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_og"));
+    cmd.args(["live", "serve", "--root"])
+        .arg(&genome)
+        .arg("--state-dir")
+        .arg(&state)
+        .args(["--port", "0", "--ingest-port", "0"])
+        .args(asset_flags());
+    let mut site = Site::start(cmd, &w);
+    assert!(matches!(request(site.port, "GET", "/", ""), Ok((200, _))));
+    let pid = site.child.id().to_string();
+    assert!(
+        Command::new("kill")
+            .args(["-TERM", &pid])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let end = Instant::now() + WAIT;
+    let status = loop {
+        if let Some(s) = site.child.try_wait().unwrap() {
+            break s;
+        }
+        assert!(Instant::now() < end, "the site did not stop on SIGTERM");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let err = site.stderr();
+    let log = std::fs::read_to_string(state.join("access.log")).unwrap_or_default();
+    drop(site);
+    let _ = std::fs::remove_dir_all(&w);
+    // It still ends as a SIGTERM ends a process, for whoever started it.
+    assert_eq!(status.signal(), Some(15), "{status:?}; {err}");
+    let rows: Vec<Vec<&str>> = log
+        .lines()
+        .skip(1)
+        .map(|l| l.split('\t').collect())
+        .collect();
+    assert_eq!(rows.first().map(|r| r[3]), Some("server-start"), "{log}");
+    assert_eq!(
+        rows.last().map(|r| (r[3], r[5])),
+        Some(("server-stop", "SIGTERM")),
+        "{log}"
+    );
+    assert!(err.contains("stopped by SIGTERM"), "{err}");
 }
