@@ -155,3 +155,31 @@ fn partial_scope_is_visible_inside_the_prs_section() {
         prs_card.contains(r#"<div class="stale">partial: not known, from an earlier run</div>"#);
     assert_eq!((text.contains(prs_head), marked), (true, true));
 }
+
+#[test]
+fn the_loss_of_y_range_says_it_is_within_sample_spread() {
+    let section = |floor: &str| {
+        format!(
+            r#""mosaic_sex_loss": {{"state": "ok", "data": {{
+            "chrom": "chrY", "call": "detected", "reason": "the low end of the 95% range is above 10%",
+            "depth_ratio": 0.351, "depth_ratio_expected": "0.5", "loss_depth": 0.298,
+            "loss_depth_low": 0.291, "loss_depth_high": 0.306, "loss_af": null{floor}}}}}"#
+        )
+    };
+    for report in reports("", &section(r#", "floor": 0.1"#)) {
+        assert!(
+            report.contains(
+                "(95% range 29.1% to 30.6% from the spread within this sample; the 10.0% floor \
+                 allows for depth bias between libraries)"
+            ),
+            "{report}"
+        );
+    }
+    // A summary without the floor still says where the range comes from.
+    for report in reports("", &section("")) {
+        assert!(
+            report.contains("(95% range 29.1% to 30.6% from the spread within this sample)"),
+            "{report}"
+        );
+    }
+}
