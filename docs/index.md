@@ -121,6 +121,7 @@ graph LR
 - [What the pipeline does not report](not-reported.md): the results left out on purpose and what short reads cannot see, each with its source. A missing result there is not a normal one.
 - [Genome viewer](viewer.md): open any finding in igv.js with your own reads, served from your computer only.
 - [Look up a variant, an rsID or a gene](lookup.md): your genotype at one site or every variant in one gene, with what the reports say about it.
+- [Use your results from an AI client](mcp.md): ask Claude, Codex or another MCP client about your runs and report, and what that shares (experimental).
 - [Multi-sample comparison](multi-sample.md): partners, siblings, parents; carrier overlap and shared variants.
 - [Long-read sequencing](long-read-guide.md): Nanopore and PacBio HiFi entry paths and which steps change.
 - [Whole exome sequencing](wes-guide.md): what an exome can and cannot feed into the pipeline.

@@ -1,0 +1,1 @@
+- The `og mcp` guide now gives every setup step over ssh, and the docs home page links it.
