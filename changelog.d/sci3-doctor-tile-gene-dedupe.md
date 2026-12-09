@@ -1,0 +1,1 @@
+- The level tiles at the top of a person's live page name each gene once, with a count when it has more than one finding ("KCNH2 (2)"). Two findings in one gene, such as a small variant and a deletion, read "KCNH2, KCNH2" before.

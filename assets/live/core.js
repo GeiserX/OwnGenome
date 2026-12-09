@@ -152,10 +152,23 @@
     return isFinite(x) && isFinite(y) && y > x ? (y - x) / 3600e3 : null;
   }
 
+  // The names of findings for a short preview: each name once, in order, with its count when it names more
+  // than one finding ("KCNH2 (2)"), so two findings in one gene never read as one gene twice.
+  function findingNames(list, max) {
+    var order = [], count = {};
+    list.forEach(function (f) {
+      var k = f.gene || f.title;
+      if (!k) { return; }
+      if (!count[k]) { order.push(k); count[k] = 0; }
+      count[k]++;
+    });
+    return order.slice(0, max).map(function (k) { return count[k] > 1 ? k + ' (' + count[k] + ')' : k; }).join(', ');
+  }
+
   window.PGPUI = { el: el, reportLink: reportLink, filteredResults: filteredResults, svg: svg, add: add, getJSON: getJSON, avatar: avatar, day: day, caveat: caveat,
     facts: facts, table: table, tablist: tablist, firstSentence: firstSentence, level: level, findingLevel: findingLevel,
     LEVEL_WORDS: LEVEL_WORDS, LEVEL_SHORT: LEVEL_SHORT, LEVEL_ORDER: LEVEL_ORDER,
-    hm: hm, dm: dm, hours: hours };
+    hm: hm, dm: dm, hours: hours, findingNames: findingNames };
   // --- the report gate ----------------------------------------------------------------------------------
   // A child's report stays closed while any of the child's results to act on (findings of level "act") is
   // unopened. The page is then a function of the opened results alone and of how many are closed: no view (person.js,
