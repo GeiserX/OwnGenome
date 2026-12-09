@@ -6,6 +6,10 @@
 # 2026-10-27. HGNC ids from rest.genenames.org on 2026-10-27; GRCh38 positions from Ensembl.
 # ClinGen ACMG SF v3.3 export (2026-12-03) supplies additional reportable MONDO pairs and names.
 # https://search.clinicalgenome.org/kb/reports/acmg-activity-summary-report
+# The SDHD and SDHAF2 notes (the parent-of-origin effect): Else T et al., Hereditary
+# Paraganglioma-Pheochromocytoma Syndromes, GeneReviews (NBK1548), Genetic Counseling; and for
+# SDHD, Amar L et al., Nat Rev Endocrinol 2021;17:435-444 (doi:10.1038/s41574-021-00492-3),
+# recommendations 1 and 9.
 # Columns:
 #   gene, hgnc_id   the HGNC symbol and id
 #   inheritance     AD, AR, SD (semidominant) or XL, as Table 1 gives it
@@ -42,7 +46,8 @@
 #                   quotations of a factual reporting rule (six phrases, the longest 44 characters), with
 #                   the citation above. "(See text)" points to the paper's section on the dilated
 #                   cardiomyopathy (DCM) genes
-#   note            what Table 1's footnotes add, in our own words, shown with the finding; "."
+#   note            what Table 1's footnotes add, or a caveat about the gene the finding needs, in our
+#                   own words, shown with the finding; "."
 #   phenotype       the disease Table 1 lists the gene for (its Disease column), as a plain name
 #   phenotype_keys  what a ClinVar condition of a hit (CLNDN, CLNDISDB) is matched against, separated by
 #                   ";": database ids (OMIM:, MedGen:, MONDO:, Orphanet:), first Table 1's MIM disorder
@@ -85,8 +90,8 @@ RET	HGNC:9967	AD	any	.	no	.	.	1.0	All P and LP	.	familial medullary thyroid canc
 BRCA1	HGNC:1100	AD	any	.	yes	.	.	1.0	All P and LP	.	hereditary breast and ovarian cancer	OMIM:604370; breast ovarian cancer; breast and ovarian cancer; breast cancer; cancer of breast; ovarian cancer; pancreatic cancer; prostate cancer; malignant tumor of breast; breast carcinoma; ovarian neoplasm; neoplasm of ovary; breast neoplasm; carcinoma of breast; MONDO:0700268; brca1 related cancer predisposition	3	yes	.
 BRCA2	HGNC:1101	AD	any	.	yes	.	.	1.0	All P and LP	.	hereditary breast and ovarian cancer	OMIM:612555; breast ovarian cancer; breast and ovarian cancer; breast cancer; cancer of breast; ovarian cancer; pancreatic cancer; prostate cancer; malignant tumor of breast; breast carcinoma; ovarian neoplasm; neoplasm of ovary; breast neoplasm; carcinoma of breast; MONDO:0700269; brca2 related cancer predisposition	3	yes	.
 PALB2	HGNC:26144	AD	any	.	no	.	.	3.0	All P and LP	.	hereditary breast and ovarian cancer	OMIM:114480; breast ovarian cancer; breast and ovarian cancer; breast cancer; cancer of breast; ovarian cancer; pancreatic cancer; prostate cancer; malignant tumor of breast; breast carcinoma; ovarian neoplasm; neoplasm of ovary; breast neoplasm; carcinoma of breast; MONDO:0700272; palb2 related cancer predisposition	3	yes	.
-SDHD	HGNC:10683	AD	any	.	no	.	.	1.0	All P and LP	.	hereditary paraganglioma-pheochromocytoma syndrome	OMIM:168000; paraganglioma; pheochromocytoma; MONDO:0017366	3	yes	.
-SDHAF2	HGNC:26034	AD	any	.	no	.	.	1.0	All P and LP	.	hereditary paraganglioma-pheochromocytoma syndrome	OMIM:601650; paraganglioma; pheochromocytoma; MONDO:0017366	3	yes	.
+SDHD	HGNC:10683	AD	any	.	no	.	.	1.0	All P and LP	Tumor risk comes mainly from a variant inherited from the father; one inherited from the mother rarely causes tumors. This analysis cannot tell which parent passed it on.	hereditary paraganglioma-pheochromocytoma syndrome	OMIM:168000; paraganglioma; pheochromocytoma; MONDO:0017366	3	yes	.
+SDHAF2	HGNC:26034	AD	any	.	no	.	.	1.0	All P and LP	Tumor risk comes mainly from a variant inherited from the father; one inherited from the mother rarely causes tumors. This analysis cannot tell which parent passed it on.	hereditary paraganglioma-pheochromocytoma syndrome	OMIM:601650; paraganglioma; pheochromocytoma; MONDO:0017366	3	yes	.
 SDHC	HGNC:10682	AD	any	.	no	.	.	1.0	All P and LP	.	hereditary paraganglioma-pheochromocytoma syndrome	OMIM:605373; paraganglioma; pheochromocytoma; MONDO:0017366	3	yes	.
 SDHB	HGNC:10681	AD	any	.	no	.	.	1.0	All P and LP	.	hereditary paraganglioma-pheochromocytoma syndrome	OMIM:115310; paraganglioma; pheochromocytoma; MONDO:0017366	3	yes	.
 MAX	HGNC:6913	AD	any	.	no	.	.	3.0	All P and LP	.	hereditary paraganglioma-pheochromocytoma syndrome	OMIM:171300; paraganglioma; pheochromocytoma; MONDO:0017366	3	yes	.
