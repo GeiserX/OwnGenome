@@ -735,7 +735,7 @@
       "risk_alleles": null
      }
     ],
-    "risk_alleles": 0,
+    "risk_alleles": null,
     "flag": ".",
     "flag_text": "A blood test measures your Lp(a) level."
    }

@@ -980,9 +980,10 @@ pub fn lpa(c: &Ctx<'_>) -> Out {
     let mut data = data.val();
     let evidence = crate::lpa::evidence(&data);
     if let Value::Object(fields) = &mut data {
+        // Null when rs10455872 was not read: 0 is a called genotype with no G.
         fields.insert(
             "risk_alleles".into(),
-            Value::Int(evidence.g_copies.unwrap_or(0)),
+            evidence.g_copies.map_or(Value::Null, Value::Int),
         );
         fields.insert(
             "flag".into(),
