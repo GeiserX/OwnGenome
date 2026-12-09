@@ -470,17 +470,22 @@ else
   }
 
   # Normalise each caller's VCF once (split multiallelics, left-align indels)
-  # for a fair comparison; every pair below reads the normalised copies.
+  # for a fair comparison; every pair below reads the normalised copies. The
+  # split gives every listed ALT its own record, also an ALT the sample does
+  # not carry (GT 0/1 at A>C,G becomes A>C 0/1 and A>G 0/0): only records
+  # whose genotype carries the ALT are kept, so an uncalled ALT is never
+  # counted as shared or unique.
   declare -a NORM_VCFS=()
   for i in $(seq 0 $((NUM_CALLERS - 1))); do
     NORM="/genome/${SAMPLE}/benchmark/.norm_${CALLER_NAMES[$i]}.vcf.gz"
     echo "Normalising ${CALLER_NAMES[$i]}..."
+    # shellcheck disable=SC2016  # $1-$4 are bash -c's own arguments, expanded inside the container
     run_in \
       --cpus 2 --memory 4g \
       "${BCFTOOLS_IMAGE}" \
       bash -euo pipefail -c \
-        'bcftools norm -m-both -f "$3" "$1" -Oz -o "$2" && bcftools index -f -t "$2"' \
-        _ "${CALLER_VCFS[$i]/#$GENOME_DIR//genome}" "$NORM" "${REF_FASTA_C}"
+        'bcftools norm -m-both -f "$3" "$1" -Ou | bcftools view -i "$4" -Oz -o "$2" && bcftools index -f -t "$2"' \
+        _ "${CALLER_VCFS[$i]/#$GENOME_DIR//genome}" "$NORM" "${REF_FASTA_C}" 'ALT!="." && GT~"[1-9]"'
     NORM_VCFS+=("$NORM")
   done
 

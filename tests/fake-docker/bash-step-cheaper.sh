@@ -92,6 +92,12 @@ run_expect 0 benchmark "${SCRIPTS}/benchmark-variants.sh" sample1
 # The normalisation runs in `bash -c`, which the log shows with escaped spaces.
 n=$(grep -cE '^run .*bcftools(\\)? norm' "$FAKE_DOCKER_LOG" || true)
 [ "$n" -eq 5 ] || fail "benchmark-variants.sh ran ${n} normalisations for 5 callers, want 5"
+# A split record whose GT does not carry its ALT (0/0 after A>C,G at 0/1 is
+# split) must not reach isec, or an uncalled ALT counts as shared.
+# shellcheck disable=SC2016  # the logged command's own text, dollar signs included
+n=$(grep -E '^run .*bcftools(\\)? norm' "$FAKE_DOCKER_LOG" | tr -d "\\" \
+  | grep -F '| bcftools view -i "$4" ' | grep -cF 'ALT!="." && GT~"[1-9]"' || true)
+[ "$n" -eq 5 ] || fail "benchmark-variants.sh kept ALTs the sample does not carry in ${n} of 5 normalisations: $(grep -E '^run .*bcftools(\\)? norm' "$FAKE_DOCKER_LOG" | head -1)"
 n=$(grep -c '^run .*bcftools isec ' "$FAKE_DOCKER_LOG" || true)
 [ "$n" -eq 10 ] || fail "benchmark-variants.sh ran ${n} comparisons for 5 callers, want 10"
 [ -z "$(find "${S}/benchmark" -name '.norm_*')" ] || fail "benchmark-variants.sh left its normalised copies behind"
