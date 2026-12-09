@@ -96,5 +96,5 @@ For a recorded pair, the launcher runs validation containers before the query co
 
 - Positions are GRCh38, the pipeline's reference. A position from a GRCh37 (hg19) source points elsewhere: convert it first, or ask by rsID.
 - The command reads the gVCF's first sample. It changes nothing in your results.
-- The reports part reads `summary.json` as it is. After rerunning a step, rerun `generate-report.sh` so the lookup sees the new result. Sections that did not run are not read; a section from an earlier run is marked stale.
+- The reports part reads `summary.json` as it is. After rerunning a step, rerun `generate-report.sh` so the lookup sees the new result. Sections that did not run are not read; a section from an earlier run is marked stale. When no section mentions the query and some sections were not read, the answer says "none of the reports mentions X in the sections that ran" and names each section not read with its step and state, so a section that never ran does not read as a clean result.
 - An answer here is a reading of your own files, not a clinical result. A finding that matters goes to a genetic counsellor or physician and is confirmed by a clinical test.

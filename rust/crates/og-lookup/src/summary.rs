@@ -239,13 +239,25 @@ pub fn lines(
         Some(Value::Object(m)) => m.iter().collect(),
         Some(_) => return Err(not_dict()),
     };
+    // The sections with no result to read: a search that finds nothing
+    // names them, so "not looked at" never reads as "nothing found".
+    let mut unread = Vec::new();
     for (key, sec) in sections {
         let Value::Object(sec_o) = sec else {
             return Err(not_dict());
         };
+        let title = match sec_o.get("title") {
+            Some(v) if truthy(v) => s(v),
+            _ => key.clone(),
+        };
+        let step = sec_o.get("step").map_or_else(|| "None".to_owned(), s);
         let state = sec_o.get("state");
         let stale = matches!(state, Some(Value::Str(x)) if x == "stale");
         if !(stale || matches!(state, Some(Value::Str(x)) if x == "ok")) {
+            let state = state
+                .filter(|v| truthy(v))
+                .map_or_else(|| "no state".to_owned(), s);
+            unread.push(format!("{title} (step {step}, {state})"));
             continue;
         }
         let data = sec_o.get("data").filter(|v| truthy(v));
@@ -256,11 +268,6 @@ pub fn lines(
         if hits.is_empty() {
             continue;
         }
-        let title = match sec_o.get("title") {
-            Some(v) if truthy(v) => s(v),
-            _ => key.clone(),
-        };
-        let step = sec_o.get("step").map_or_else(|| "None".to_owned(), s);
         let stale = if stale {
             " (stale: from an earlier run)"
         } else {
@@ -292,7 +299,14 @@ pub fn lines(
         } else {
             names.join(", ")
         };
-        out.push(format!("  none of the reports mentions {what}"));
+        if unread.is_empty() {
+            out.push(format!("  none of the reports mentions {what}"));
+        } else {
+            out.push(format!(
+                "  none of the reports mentions {what} in the sections that ran; not read: {}",
+                unread.join(", ")
+            ));
+        }
     }
     Ok(out)
 }
