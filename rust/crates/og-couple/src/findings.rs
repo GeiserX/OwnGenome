@@ -730,9 +730,16 @@ pub fn delly(
     Ok((out, skip))
 }
 
-/// FMR1 and FXN alleles in their expanded range (ExpansionHunter).
-pub fn repeats(path: &str, sample: &str, list: &CarrierList) -> Result<Vec<Finding>, Die> {
+/// FMR1 and FXN alleles in their expanded range (ExpansionHunter), and the
+/// text of an FMR1 record that reaches only the intermediate range (45–54
+/// CGG): no finding, and no risk model, but shown to the couple.
+pub fn repeats(
+    path: &str,
+    sample: &str,
+    list: &CarrierList,
+) -> Result<(Vec<Finding>, Vec<String>), Die> {
     let mut out = Vec::new();
+    let mut intermediate = Vec::new();
     let record = |r: &[&str], column: usize| {
         let locus = info_get(r[7], "VARID")
             .filter(|v| !v.is_empty())
@@ -755,8 +762,11 @@ pub fn repeats(path: &str, sample: &str, list: &CarrierList) -> Result<Vec<Findi
                 .iter()
                 .position(|k| *k == "REPCI")
                 .and_then(|i| vals.get(i));
-            if let Some(finding) = fmr1(cn.copied().unwrap_or("."), ci.copied(), r[6]) {
+            let cn = cn.copied().unwrap_or(".");
+            if let Some(finding) = fmr1(cn, ci.copied(), r[6]) {
                 out.push(finding);
+            } else if let Some(text) = fmr1_intermediate(cn, ci.copied(), r[6]) {
+                intermediate.push(text);
             }
             return Ok(());
         }
@@ -784,7 +794,56 @@ pub fn repeats(path: &str, sample: &str, list: &CarrierList) -> Result<Vec<Findi
         Ok(())
     };
     sample_vcf(path, sample, true, |_| {}, record)?;
-    Ok(out)
+    Ok((out, intermediate))
+}
+
+/// The FMR1 intermediate range (gray zone): not a premutation, so no
+/// finding, but ACMG has laboratories report it.
+const FMR1_INTERMEDIATE: std::ops::RangeInclusive<i64> = 45..=54;
+
+/// The text of an FMR1 record none of whose estimates or intervals reaches
+/// 55 CGG but one of which reaches 45 ([`fmr1`] returns `None` for it), or
+/// `None`.
+fn fmr1_intermediate(cn: &str, ci: Option<&str>, filter: &str) -> Option<String> {
+    let estimates: Vec<_> = cn.split('/').collect();
+    let intervals: Vec<_> = ci
+        .unwrap_or("")
+        .split('/')
+        .map(|r| {
+            let (lo, hi) = r.split_once('-')?;
+            let (lo, hi) = (lo.parse::<i64>().ok()?, hi.parse::<i64>().ok()?);
+            (0 <= lo && lo <= hi).then_some((lo, hi))
+        })
+        .collect();
+    let mut reached = false;
+    let mut alleles = Vec::new();
+    for (i, estimate) in estimates.iter().enumerate() {
+        let size = estimate.parse::<i64>().ok().filter(|&n| n >= 0);
+        let interval = intervals.get(i).copied().flatten();
+        let hi = interval.map_or(-1, |(_, hi)| hi);
+        reached |= size.is_some_and(|n| n >= 45) || hi >= 45;
+        alleles.push(match (size, interval) {
+            (None, Some((lo, hi))) => format!("unresolved repeat estimate ({lo}–{hi} interval)"),
+            (None, None) => "unresolved repeat estimate".to_owned(),
+            (Some(n), Some((lo, hi))) if FMR1_INTERMEDIATE.contains(&lo) && hi <= 54 => {
+                format!("{n} CGG ({lo}–{hi}, intermediate range)")
+            }
+            (Some(n), Some((lo, hi))) if hi >= 45 || n >= 45 => {
+                format!("{n} CGG ({lo}–{hi}, normal or intermediate range)")
+            }
+            (Some(n), Some((lo, hi))) => format!("{n} CGG ({lo}–{hi}, normal range)"),
+            (Some(n), None) if n >= 45 => {
+                format!("{n} CGG (intermediate range, no usable interval)")
+            }
+            (Some(n), None) => format!("{n} CGG (normal range, no usable interval)"),
+        });
+    }
+    reached.then(|| {
+        format!(
+            "FMR1 {} (ExpansionHunter estimate, FILTER {filter})",
+            alleles.join(" / ")
+        )
+    })
 }
 
 /// Each FMR1 repeat estimate and its own interval, including a repeat
