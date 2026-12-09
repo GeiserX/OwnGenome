@@ -499,3 +499,27 @@ fn one_owner_per_locus() {
         "control: owner '.' is refused"
     );
 }
+
+/// NEB's triplicate repeat: one repeat copy more or less than 6 is seen in
+/// healthy people (6 of 60 controls in Kiiski 2016, PMID 26197980); gains of
+/// two or more were found in recessive nemaline myopathy. The reading must
+/// not tie every one-copy change to the disease.
+#[test]
+fn the_neb_reading_says_a_one_copy_change_is_seen_in_healthy_people() {
+    let rows = table_rows(&fix().catalog);
+    let neb = rows
+        .iter()
+        .find(|r| r["model"] == "NEB.gz")
+        .expect("a row for NEB.gz");
+    let reading = &neb["reading"];
+    assert!(
+        reading.contains("5 or 7") && reading.contains("healthy people"),
+        "{reading}"
+    );
+    assert!(reading.contains("2 or more"), "{reading}");
+    assert!(
+        !reading.contains("a gain or loss of a repeat copy is linked"),
+        "{reading}"
+    );
+    assert!(neb["source"].contains("PMID 26197980"), "{}", neb["source"]);
+}
