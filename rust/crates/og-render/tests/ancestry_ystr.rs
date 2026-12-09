@@ -858,6 +858,15 @@ fn the_summary_counts_the_confidences_and_the_card_lists_the_called_markers() {
         "the convention note"
     );
     let txt = text::report(&s).unwrap();
+    // A lab sizes the whole fragment, so an indel beside the repeat moves its
+    // value for one allele only; the note must not promise a fixed offset.
+    for out in [&page, &txt] {
+        assert!(
+            out.contains("an insertion or deletion beside the repeat")
+                && out.contains("DYS533 allele of 11 repeats"),
+            "the note leaves out the allele-specific flank difference: {out}"
+        );
+    }
     assert!(
         txt.contains("  Y-12   DYS393        13     (high)"),
         "{txt}"

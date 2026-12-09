@@ -318,7 +318,7 @@
 ## Y-STR Markers (HipSTR)
 ---
   Markers called: 1 high and 1 low confidence of 4; 1 no call, 1 not callable from short reads
-  Repeat counts read from the genome with HipSTR, in FamilyTreeDNA's Y-111 order. A count can differ from FamilyTreeDNA's by a fixed number of repeats at some markers, as labs count some repeat blocks differently: compare with a known result before trusting a difference. Multi-copy markers and repeats longer than the reads are not called. Every marker, with its reads and notes, is in y_str/<sample>_y_str.tsv; y_str/<sample>_y_str.csv is the same list for a spreadsheet.
+  Repeat counts read from the genome with HipSTR, in FamilyTreeDNA's Y-111 order. A count can differ from FamilyTreeDNA's by a fixed number of repeats at some markers, as labs count some repeat blocks differently. It can also differ for one man's allele only: a lab sizes the whole amplified fragment, so an insertion or deletion beside the repeat changes the lab's value but not this count (a published DYS533 allele of 11 repeats with such an insertion reads 14.1 in a lab). Compare with a known result before trusting a difference. Multi-copy markers and repeats longer than the reads are not called. Every marker, with its reads and notes, is in y_str/<sample>_y_str.tsv; y_str/<sample>_y_str.csv is the same list for a spreadsheet.
 
 ## Archaic Ancestry (IBDmix, step 43)
 ---
