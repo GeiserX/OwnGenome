@@ -273,7 +273,7 @@ pub fn cpic_html(s: &Summary) -> Result<HtmlPart, Malformed> {
         if sec.state == State::Stale {
             Inline::Badge("Stale".into(), Colour::Yellow)
         } else {
-            Inline::Badge("Complete".into(), Colour::Green)
+            Inline::Badge("Complete".into(), Colour::State)
         },
     )];
     let parse_failed = sec.get("parse_failed")?.is_some_and(truthy);

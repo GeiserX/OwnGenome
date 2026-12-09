@@ -202,7 +202,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         let done = if d.state == State::Stale {
             ("Stale", Colour::Yellow)
         } else {
-            ("Complete", Colour::Green)
+            ("Complete", Colour::State)
         };
         let long = list(
             d.get("autosomal_over_5mb")?,

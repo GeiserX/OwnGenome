@@ -73,9 +73,8 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             Colour::Red
         } else if is_str(status, "possible") {
             Colour::Yellow
-        } else if is_str(status, "negative") {
-            Colour::Green
         } else {
+            // A negative is not an all-clear (VNTYPER_NOTE): gray, never green.
             Colour::Gray
         };
         card.body.push(Line::Stat(
