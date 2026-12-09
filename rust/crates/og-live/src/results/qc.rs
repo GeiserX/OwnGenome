@@ -54,7 +54,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 let contam_uncertain = qc::contamination_is_uncertain(&sample)?;
                 let contamination = if contam == "ok" && !contam_uncertain {
                     format!(
-                        "Below the contamination flag (FREEMIX {}, flag above {})",
+                        "At or below the contamination flag (FREEMIX {}, flag above {})",
                         text(val(d, "freemix")),
                         text(val(d, "freemix_warn_above"))
                     )
