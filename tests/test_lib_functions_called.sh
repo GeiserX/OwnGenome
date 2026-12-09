@@ -12,19 +12,22 @@
 # does not match. A call is the name as a whole word on a line of tracked
 # shell code outside a tests/ directory and outside its definition line:
 # *.sh, *.bash, *.nf, *.config, *.yml, *.yaml and extensionless files with
-# a sh or bash #! line. These do not count: a comment (from a # that starts
-# the line or follows a space, or a // that starts a line), a variable
-# ($name, ${name}), an assignment (name=), another definition (name()), a
+# a sh or bash #! line. These do not count: a comment (from a # outside
+# quotes that starts the line or follows a space, or a // that starts a
+# line), a variable ($name, ${name}), an assignment (name=), another
+# definition (name() or function name), a
 # path or flag part (/name, .name, -name, name-x), and any prose or Rust
 # file (docs and the Rust ports of these helpers share their names).
 #
 # Checks:
 #   1. a planted tree fails and names exactly its uncalled helpers: one
 #      nothing names, one only a test calls, one only a comment names, one
-#      only docs and Rust name, one only a variable shares; and it does not
-#      name its called ones (a script call, a call from another helper in
-#      the same file, a call from a workflow, from a Nextflow module and
-#      from an extensionless #! script in a dotted directory);
+#      only docs and Rust name, one only a variable shares, and one defined
+#      with `function name {` in two files (each definition is not the
+#      other's caller); and it does not name its called ones (a script call,
+#      a call after a quoted #, a call from another helper in the same file,
+#      a call from a workflow, from a Nextflow module and from an
+#      extensionless #! script in a dotted directory);
 #   2. the same tree with an allow-list entry for an uncalled helper passes
 #      that helper;
 #   3. a tree with no helper at all fails (the parser saw nothing);
@@ -86,20 +89,38 @@ uncalled() {
     found=$((found + 1))
     case "$allowed" in *" ${name} "*) continue ;; esac
     if ! awk -v name="$name" -v def="$loc" '
+        # The line up to its first # outside quotes that starts a word.
+        function code(s,   out, i, c, q, prev) {
+          out = ""; q = ""; prev = " "
+          for (i = 1; i <= length(s); i++) {
+            c = substr(s, i, 1)
+            if (q == "") {
+              if (c == "\\") { out = out c substr(s, i + 1, 1); i++; prev = "x"; continue }
+              if (c == "#" && prev ~ /[[:space:]]/) break
+              if (c == "\047" || c == "\"") q = c
+            } else if (q == "\"" && c == "\\") { out = out c substr(s, i + 1, 1); i++; continue }
+            else if (c == q) q = ""
+            out = out c; prev = c
+          }
+          return out
+        }
         {
           i = index($0, ":"); j = index(substr($0, i + 1), ":")
           if (substr($0, 1, i + j - 1) == def) next
           line = substr($0, i + j + 1)
           if (line ~ /^[[:space:]]*(#|\/\/)/) next
-          sub(/(^|[[:space:]])#.*$/, "", line)
-          rest = line
+          line = code(line)
+          rest = line; pos = 0
           while ((k = index(rest, name)) > 0) {
-            before = k > 1 ? substr(rest, k - 1, 1) : ""
+            at = pos + k
+            head = substr(line, 1, at - 1)
+            before = at > 1 ? substr(line, at - 1, 1) : ""
             after = substr(rest, k + length(name))
-            rest = substr(rest, k + length(name))
+            rest = substr(rest, k + length(name)); pos = at + length(name) - 1
             if (before ~ /[A-Za-z0-9_$\/.{-]/) continue
             if (after ~ /^[A-Za-z0-9_=-]/) continue
             if (after ~ /^[[:space:]]*\(\)/) continue
+            if (head ~ /(^|[[:space:];&|({])function[[:space:]]+$/) continue
             found = 1; exit
           }
         }
@@ -135,7 +156,10 @@ only_test() { echo test; }
 function only_comment() { echo comment; }
 only_docs() { echo docs; }
 only_var() { echo var; }
+quoted_hash() { echo quoted; }
+function twice_defined { :; }
 SH
+printf '#!/usr/bin/env bash\nfunction twice_defined { :; }\n' > "${T}/scripts/lib/other.sh"
 cat > "${T}/scripts/run.sh" <<'SH'
 #!/usr/bin/env bash
 . scripts/lib/helpers.sh
@@ -144,6 +168,7 @@ x=$(outer)
 # only_comment is no longer needed here
 echo "$x" # only_comment
 only_var=1; echo "$only_var ${only_var}" ./only_var --only_var
+printf ' # marker'; quoted_hash
 SH
 printf 'jobs:\n  a:\n    steps:\n      - run: from_yaml\n' > "${T}/.github/workflows/w.yml"
 mkdir -p "${T}/.hooks"
@@ -153,7 +178,7 @@ printf '#!/usr/bin/env bash\nonly_test\nnever\n' > "${T}/tests/test_x.sh"
 printf 'Call only_docs, then never.\n' > "${T}/docs/x.md"
 printf 'pub fn only_docs() {}\nfn never() { only_docs(); }\n' > "${T}/rust/src/lib.rs"
 g add -A
-want=$(printf '%s\n' never only_comment only_docs only_test only_var)
+want=$(printf '%s\n' never only_comment only_docs only_test only_var twice_defined twice_defined)
 if out=$(uncalled "$T"); then
   fail "a planted tree with uncalled helpers passes"
 else
@@ -165,11 +190,11 @@ else
 fi
 
 # 2. An allow-list entry passes its helper.
-if out=$(uncalled "$T" never only_comment only_docs only_test only_var); then pass "allow-listed helpers pass"
+if out=$(uncalled "$T" never only_comment only_docs only_test only_var twice_defined); then pass "allow-listed helpers pass"
 else fail "allow-listed helpers pass: ${out}"; fi
 
 # 3. No helper at all.
-g rm -qf scripts/lib/helpers.sh
+g rm -qf scripts/lib/helpers.sh scripts/lib/other.sh
 if out=$(uncalled "$T"); then fail "a tree with no helper fails: ${out}"
 else pass "a tree with no helper fails (the parser saw nothing)"; fi
 
