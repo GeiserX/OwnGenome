@@ -116,7 +116,7 @@ Open `<sample>_fastp.html` in a browser to see:
 - **Adapter rate > 5%**: Normal for some library preps, but indicates trimming is important
 - **Q30 rate < 80% before filtering**: Below-average sequencing quality
 - **PolyG spike at read ends**: Common on NovaSeq — fastp removes these automatically
-- **Uneven base content at read starts**: First 10-15bp often show bias from random hexamer priming (normal, not actionable)
+- **Uneven base content at read starts**: The first 10-15 bp often show a bias from how the library was fragmented. Enzymatic fragmentation and transposase tagmentation (Nextera/Tn5) cut at preferred sequences, and sheared libraries can show a weaker pattern. A bias limited to the first bases is normal and not actionable; compare it with what your library protocol is expected to show
 
 ## MultiQC Integration
 
