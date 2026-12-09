@@ -271,7 +271,16 @@ pub struct Frequency {
     pub exome: Option<f64>,
     pub genome: Option<f64>,
     pub rsids: Vec<String>,
+    /// The highest AF of [`GNOMAD_GROUPS`] in gnomAD's exomes or genomes,
+    /// with its group; `None` when the CSQ has no group field or no value.
+    pub group: Option<(f64, &'static str)>,
 }
+
+/// gnomAD's outbred continental groups, the ones its grpmax reads:
+/// African/African American, Admixed American, East Asian, non-Finnish
+/// European and South Asian. The bottlenecked groups (Ashkenazi Jewish,
+/// Finnish, Amish, Middle Eastern) and "remaining" are left out.
+pub const GNOMAD_GROUPS: [&str; 5] = ["AFR", "AMR", "EAS", "NFE", "SAS"];
 
 impl Hit {
     /// `clinvar_row`: an error is the collector's note (a POS that is no
@@ -409,6 +418,10 @@ impl Hit {
                 "common",
                 Value::Bool(af.is_some_and(|a| a > COMMON_AF)),
             );
+            if let Some((group_af, group)) = f.group {
+                put(&mut m, "group_af", Value::Float(group_af));
+                put(&mut m, "group_af_pop", Value::Str(group.to_owned()));
+            }
         }
         if let Some(c) = &self.cdna {
             put(&mut m, "cdna", c.clone());
@@ -786,6 +799,11 @@ pub fn vep_frequencies(vep: &str, keys: &[VarKey]) -> Result<HashMap<VarKey, Fre
     };
     let index = |c: &str| fmt.iter().position(|x| x == c);
     let cols = [index("gnomADe_AF"), index("gnomADg_AF")];
+    let group_cols: Vec<(usize, &'static str)> = ["gnomADe", "gnomADg"]
+        .iter()
+        .flat_map(|set| GNOMAD_GROUPS.iter().map(move |g| (*set, *g)))
+        .filter_map(|(set, g)| index(&format!("{set}_{g}_AF")).map(|i| (i, g)))
+        .collect();
     let ev = index("Existing_variation");
     let allele_ix = index("Allele").unwrap_or(0);
     let mut sorted: Vec<&VarKey> = keys.iter().collect();
@@ -835,6 +853,7 @@ pub fn vep_frequencies(vep: &str, keys: &[VarKey]) -> Result<HashMap<VarKey, Fre
                 }
             };
             let mut got = [None, None];
+            let mut group: Option<(f64, &'static str)> = None;
             let mut ids: Vec<String> = Vec::new();
             for tr in info_map(r[7]).get("CSQ").copied().unwrap_or("").split(',') {
                 let v: Vec<&str> = tr.split('|').collect();
@@ -850,6 +869,16 @@ pub fn vep_frequencies(vep: &str, keys: &[VarKey]) -> Result<HashMap<VarKey, Fre
                                 .split('&')
                                 .filter_map(|x| pycompat::num::parse_float(x).ok()),
                         );
+                    }
+                }
+                for &(c, g) in &group_cols {
+                    for af in v[c]
+                        .split('&')
+                        .filter_map(|x| pycompat::num::parse_float(x).ok())
+                    {
+                        if group.is_none_or(|(best, _)| af > best) {
+                            group = Some((af, g));
+                        }
                     }
                 }
                 if let Some(e) = ev {
@@ -870,6 +899,7 @@ pub fn vep_frequencies(vep: &str, keys: &[VarKey]) -> Result<HashMap<VarKey, Fre
                     exome: got[0],
                     genome: got[1],
                     rsids: ids,
+                    group,
                 },
             );
         }
@@ -1063,6 +1093,7 @@ fn frequencies(
             exome: None,
             genome: None,
             rsids: Vec::new(),
+            group: None,
         }));
     }
     FrequencySource {
@@ -1078,6 +1109,60 @@ fn frequencies(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pooled_af_keeps_the_highest_continental_group_af_beside_it() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("og-summary-group-af-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let vep = dir.join("S_vep.vcf.gz");
+        // Pooled AF 0.1%, AFR 3%, ASJ 20% (a bottlenecked group, never read).
+        let text = "##fileformat=VCFv4.2\n\
+            ##contig=<ID=chr1,length=1000000>\n\
+            ##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Consequence annotations. Format: \
+            Allele|SYMBOL|Existing_variation|gnomADe_AF|gnomADe_AFR_AF|gnomADe_ASJ_AF|gnomADe_NFE_AF|gnomADg_AF|gnomADg_AFR_AF\">\n\
+            #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
+            chr1\t100\t.\tC\tT\t50\tPASS\tCSQ=T|GENEA|rs1|0.001|0.03|0.2|0.0002|0.0008|0.02\n\
+            chr1\t200\t.\tG\tA\t50\tPASS\tCSQ=A|GENEB|rs2|0.0001|||0.00005||\n";
+        let mut bgzf = og_io::bgzf::Writer::new(Vec::new(), std::num::NonZeroUsize::MIN).unwrap();
+        bgzf.write_all(text.as_bytes()).unwrap();
+        let bytes = bgzf.finish().unwrap();
+        let index = og_io::tabix_write::build(bytes.as_slice()).unwrap();
+        std::fs::write(&vep, &bytes).unwrap();
+        index
+            .write_tbi(&dir.join("S_vep.vcf.gz.tbi"), false)
+            .unwrap();
+        let key =
+            |pos: i128, r: &str, a: &str| ("chr1".to_owned(), pos, r.to_owned(), a.to_owned());
+        let got = vep_frequencies(
+            vep.to_str().unwrap(),
+            &[key(100, "C", "T"), key(200, "G", "A")],
+        )
+        .unwrap();
+        let a = &got[&key(100, "C", "T")];
+        assert_eq!((a.exome, a.genome), (Some(0.001), Some(0.0008)));
+        assert_eq!(a.group, Some((0.03, "AFR")));
+        let b = &got[&key(200, "G", "A")];
+        assert_eq!(b.group, Some((0.00005, "NFE")));
+        // In the summary: the group beside the pooled AF; `common` still
+        // reads the pooled AF.
+        let mut hit = Hit::parse(
+            &"chr1 100 rs1 C T 50 PASS GENEINFO=GENEA:1;CLNSIG=Pathogenic GT 0/1"
+                .split(' ')
+                .map(str::to_owned)
+                .collect::<Vec<_>>(),
+            Floor::default(),
+        )
+        .unwrap();
+        hit.frequency = Some(a.clone());
+        let Value::Object(m) = hit.to_json() else {
+            panic!("a hit is an object")
+        };
+        assert_eq!(m["group_af"], Value::Float(0.03));
+        assert_eq!(m["group_af_pop"], Value::Str("AFR".into()));
+        assert_eq!(m["common"], Value::Bool(false));
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn floor_takes_the_last_value_of_each_key() {

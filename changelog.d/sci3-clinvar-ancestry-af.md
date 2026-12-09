@@ -1,0 +1,1 @@
+- ClinVar hits now show the highest allele frequency among gnomAD's outbred continental groups, with the group, beside the pooled gnomAD frequency, and say when that group frequency is above 1% while the pooled one is not; the "common" mark still reads the pooled frequency.

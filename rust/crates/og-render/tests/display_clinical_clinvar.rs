@@ -325,3 +325,32 @@ fn saved_callability_cutoff_accepts_supported_precision_and_rejects_extra_digits
         );
     }
 }
+
+#[test]
+fn a_hit_shows_its_highest_continental_group_af_beside_the_pooled_one() {
+    let section = |group: &str| {
+        format!(
+            r#""clinvar": {{"title": "ClinVar screen", "state": "ok", "data": {{
+                "count": 1, "by_stars": {{"4": 0, "3": 0, "2": 1, "1": 0, "0": 0}},
+                "frequency": {{"source": "vep/S_vep.vcf.gz", "note": null, "common_af": 0.01}},
+                "hits": [{{"chrom": "chr2", "pos": 47403191, "ref": "C", "alt": "T", "genotype": "het",
+                  "gene": "DEMOA", "significance": "Pathogenic",
+                  "review_status": "criteria provided, multiple submitters, no conflicts", "stars": 2,
+                  "af": 0.001, "common": false{group}}}]}}}}"#
+        )
+    };
+    let [text, html] = reports(&section(r#", "group_af": 0.03, "group_af_pop": "AFR""#));
+    for report in [&text, &html] {
+        assert!(
+            report.contains("gnomAD AF 0.001; highest group AF 0.03 (AFR); above 1% in AFR"),
+            "{report}"
+        );
+        assert!(
+            !report.contains("common: unlikely to be a high-penetrance"),
+            "{report}"
+        );
+    }
+    let [text, _] = reports(&section(""));
+    assert!(text.contains("gnomAD AF 0.001"), "{text}");
+    assert!(!text.contains("highest group AF"), "{text}");
+}
