@@ -1,0 +1,1 @@
+- The Exomiser guide now says the step keeps calls whose FILTER is `PASS` or `.`, not "PASS calls only". A `.` means no filter was applied, so an imported VCF's unfiltered calls are ranked without a site filter.
