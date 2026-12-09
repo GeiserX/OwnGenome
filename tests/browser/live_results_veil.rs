@@ -9,6 +9,8 @@ use std::{fs, path::Path, path::PathBuf, process::Command, time::Duration};
 const CHILD: &str = "/runs/DEMO-003/";
 const FAMILY: &str = "/runs/DEMO-FAMILY/";
 const CLOSED: &str = "[data-opening^=closed]";
+/// The control that opens the report once every result to act on is opened.
+const RELEASE: &str = "[data-release]";
 const GATED: &str = "document.documentElement.dataset.pgpGated === 'true'";
 const OPEN: &str =
     "!document.documentElement.dataset.pgpGated && !!document.querySelector('#results .finding')";
@@ -103,7 +105,8 @@ fn closed_snapshot(b: &mut Browser, expected: usize) -> (Value, Vec<Value>) {
         .eval(
             r#"(() => {
       const visible = GateProperty.snapshot();
-      visible.requests = visible.requests.filter(path => path !== '/favicon.ico');
+      // The browser asks for the page's icon when it likes, so it is left out.
+      visible.requests = visible.requests.filter(path => path !== '/favicon.ico' && path !== '/assets/favicon.svg');
       return visible;
     })()"#,
         )
@@ -330,6 +333,8 @@ fn child_results_stay_closed_until_every_finding_is_opened() {
                 closed_view(&mut b, left - 1);
             }
         }
+        count(&mut b, ".opened-act", total);
+        click(&mut b, RELEASE, 0);
         wait(&mut b, OPEN);
         wait(
             &mut b,
@@ -357,6 +362,8 @@ fn child_results_stay_closed_until_every_finding_is_opened() {
         count(&mut b, CLOSED, left);
         click(&mut b, CLOSED, 0);
     }
+    count(&mut b, RELEASE, 1);
+    click(&mut b, RELEASE, 0);
     wait(&mut b, OPEN);
     assert_eq!(
         b.eval("location.pathname").unwrap(),

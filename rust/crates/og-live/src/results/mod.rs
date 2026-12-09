@@ -361,13 +361,27 @@ fn card(section: &Sec, chapter: &str, summary: &Summary, files: Option<&BTreeSet
             && !caveats.iter().any(|c| plain(c) == *line)
             && !notes::NOTES.iter().any(|(_, c)| plain(c) == *line)
     });
+    // The report leaves out a section that did not run and whose writer then draws no card (a couple screen
+    // with no partner, the Y chromosome of a female sample): it has no anchor there to link to.
+    let in_report = state != "missing"
+        || og_render::chapters::writer(section.id).is_none_or(|(_, html)| {
+            og_render::chapters::guarded(|| html(summary))
+                .map_or(true, |part| !part.cards.is_empty())
+        });
     let mut card = Obj::from([
         ("id".into(), s(section.id)),
         ("title".into(), s(section.title)),
         ("keys".into(), strings(keys)),
         ("steps".into(), Value::Array(steps)),
         ("state".into(), s(state)),
-        ("anchor".into(), s(section.id)),
+        (
+            "anchor".into(),
+            if in_report {
+                s(section.id)
+            } else {
+                Value::Null
+            },
+        ),
         ("attention".into(), Value::Bool(attention)),
         (
             "headline".into(),

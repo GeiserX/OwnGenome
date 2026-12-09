@@ -148,6 +148,13 @@
     });
     if (rolesUnknown) { runs.forEach(function (r) { if (!listed[r.name]) { closedRuns[r.name] = true; } }); }
     function closedTitle(r, f) { return closedRuns[r.name] && f.level === 'act' ? 'A result to act on, closed until opened on the report' : f.title; }
+    // The line of a person and level in the attention list. A child's closed results to act on name none of them,
+    // so the line says how many there are, as the headline counts them: "Two results to act on, closed ...".
+    function attentionLine(x) {
+      var n = x.more + 1;
+      if (closedRuns[x.r.name] && x.f.level === 'act' && n > 1) { return cap(word(n)) + ' results to act on, closed until opened on the report'; }
+      return closedTitle(x.r, x.f) + (x.more ? ' and ' + x.more + ' more' : '');
+    }
     // The dateline and the headline sentence.
     var dl = el('div', { 'class': 'dateline' });
     var today = new Date();
@@ -198,7 +205,7 @@
       var pc = el('span', { 'class': 'pc' }, x.r.name);
       if (colourOf[x.r.name]) { pc.style.setProperty('--pcol', colourOf[x.r.name]); }
       add(who, pc, ' · ' + U.LEVEL_WORDS[x.f.level].toLowerCase());
-      add(a, U.findingLevel(x.f.level, ''), who, el('span', { 'class': 'what' }, closedTitle(x.r, x.f) + (x.more ? ' and ' + x.more + ' more' : '')), el('span', { 'class': 'arr', 'aria-hidden': 'true' }, '→'));
+      add(a, U.findingLevel(x.f.level, ''), who, el('span', { 'class': 'what' }, attentionLine(x)), el('span', { 'class': 'arr', 'aria-hidden': 'true' }, '→'));
       add(ul, add(el('li', {}), a));
     });
     if (!items.length) { add(ul, add(el('li', {}), el('p', { 'class': 'soft' }, runs.length ? 'No finding to act on, for a prescriber or for family planning in what the finished steps assessed. Each report says what its steps do not see.' : 'Nothing yet.'))); }
