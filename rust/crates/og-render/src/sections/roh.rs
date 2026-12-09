@@ -109,9 +109,9 @@ fn items(d: &Section<'_>) -> Result<Vec<Item>, Malformed> {
         }
         if !imprinted.is_some_and(truthy) {
             out.push(Item::Text(format!(
-                "No listed imprinting-disorder region overlaps the flagged runs on {chrom} \
-                 (assets/imprinted_regions.tsv); a recessive variant in the run, if there is one, would be \
-                 homozygous"
+                "The summary lists no imprinted region on {chrom} (assets/imprinted_regions.tsv names \
+                 whole chromosomes, not exact spans); a recessive variant in the run, if there is one, \
+                 would read homozygous (check copy number: a deletion of one copy reads the same)"
             )));
         }
         out.push(Item::Caveats(vec![ROH_UPD_NOTE]));

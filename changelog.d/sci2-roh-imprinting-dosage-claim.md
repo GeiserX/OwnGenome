@@ -1,0 +1,1 @@
+- Stop the ROH report from claiming a run has no imprinted region or that a recessive variant in it is surely homozygous: it now says the summary lists no imprinted region on the chromosome (the list names whole chromosomes) and that a one-copy deletion reads the same.

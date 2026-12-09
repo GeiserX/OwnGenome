@@ -224,6 +224,35 @@ fn roh_upd_flag_lists_imprinted_region_without_syndromes_and_shows_note() {
 }
 
 #[test]
+fn roh_upd_flag_without_an_imprinted_entry_claims_no_overlap_test_or_dosage() {
+    // The imprinting table names whole chromosomes, so the report can only say
+    // that it lists none; a deletion reads homozygous too.
+    let s = summary(
+        r#""roh": {"state": "ok", "source": "vcf/TEST_roh.txt", "data": {
+            "segments": 8, "total_mb": 34.0, "largest_mb": 26.0,
+            "autosomal_over_5mb": [{"region": "chr3:20000000-46000000", "mb": 26.0}],
+            "masked_mb": 0.0, "sex_chromosome_segments": 0,
+            "long_mb": 26.0, "f_roh": 0.0098, "relationship": null,
+            "upd_flag": {"chrom": "chr3", "mb": 26.0, "share": 1.0, "imprinted": []}
+        }}"#,
+    );
+    let txt = text::report(&s).expect("text report");
+    let page = html::report(&s).expect("HTML report");
+    for out in [&txt, &page] {
+        assert!(
+            out.contains("The summary lists no imprinted region on chr3"),
+            "{out}"
+        );
+        assert!(
+            out.contains("would read homozygous (check copy number"),
+            "{out}"
+        );
+        assert!(!out.contains("overlaps the flagged runs"), "{out}");
+        assert!(!out.contains("would be homozygous"), "{out}");
+    }
+}
+
+#[test]
 fn mito_shows_origin_edge_and_low_af_flags_in_text_html_and_chart() {
     let s = summary(
         r#""mito": {"state": "ok", "source": "mito/TEST_chrM_filtered.vcf.gz", "data": {
