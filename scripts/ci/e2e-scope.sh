@@ -43,7 +43,7 @@ TIMES=${E2E_TIMES:-${REPO}/scripts/ci/e2e-case-times.tsv}
 export LC_ALL=C
 
 # The paths the e2e cases exercise. A pull request that changes none of them
-# runs no case. On a main push, e2e.yml passes these globs to push-paths.sh.
+# runs no case. On the nightly run, e2e.yml passes these globs to push-paths.sh.
 SCOPE_DIRS=(scripts modules workflows bin conf assets rust tests/e2e .github/actions)
 SCOPE_FILES=(tests/fixtures/VERSION main.nf nextflow.config nextflow_schema.json versions.env .github/workflows/e2e.yml
   # The committed fixtures the cases read (their rows name them too).

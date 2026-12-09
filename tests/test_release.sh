@@ -7,7 +7,9 @@
 #             tests/test_release_notes.sh); a missing tag fails; a tag whose
 #             tree still holds a changelog.d/ fragment fails.
 #   checks:   only the latest main push and attempt for each required
-#             workflow can satisfy the release's required jobs.
+#             workflow can satisfy the release's required jobs; for E2E,
+#             which runs on no main push, only the newest full dispatch at
+#             the tagged commit on main or on the tag.
 #   declared: a declared X.Y.0 needs no notes page; a manifest with no
 #             version, or one not of the form MAJOR.MINOR.PATCH, fails.
 set -uo pipefail
@@ -122,7 +124,9 @@ cause "release artifact source revision does not match"
 
 # --- required release jobs ---
 # The GitHub Actions run and attempt-job pages were recorded from a main push
-# to GeiserX/OwnGenome at 106cd6c65325639d2fdfd6c656e32247a4c00ea0.
+# to GeiserX/OwnGenome at 106cd6c65325639d2fdfd6c656e32247a4c00ea0. Its E2E
+# run is relabelled a workflow_dispatch on main (run_number added): E2E runs
+# on no main push, and a release takes it from a dispatch at the commit.
 fixture="$REPO/tests/fixtures/release-check-runs.json"
 check_replay="$T/check-replay.json"
 cp "$fixture" "$check_replay"
@@ -131,7 +135,7 @@ cat > "$T/check-api/gh" <<'GH'
 #!/usr/bin/env bash
 set -euo pipefail
 [ "$#" -eq 4 ] && [ "$1 $2 $3" = "api --paginate --slurp" ] || exit 23
-workflow='^repos/test/repo/actions/workflows/([^/]+)/runs\?branch=main&event=push&head_sha=([0-9a-f]{40})&per_page=100$'
+workflow='^repos/test/repo/actions/workflows/([^/]+)/runs\?(branch=main&event=push|event=workflow_dispatch)&head_sha=([0-9a-f]{40})&per_page=100$'
 jobs='^repos/test/repo/actions/runs/([0-9]+)/attempts/([0-9]+)/jobs\?per_page=100$'
 if [[ "$4" =~ /hg002-accuracy[.]yml/runs[?] ]]; then
   cat "$HG002_PAGES"
@@ -149,7 +153,8 @@ check_api_path="$T/check-api:$PATH"
 release_sha=$(jq -r '.runs["guard.yml"][0].workflow_runs[0].head_sha' "$fixture")
 guard_id=$(jq -r '.runs["guard.yml"][0].workflow_runs[0].id' "$fixture")
 lint_id=$(jq -r '.runs["lint.yml"][0].workflow_runs[0].id' "$fixture")
-replay_checks() { CHECK_REPLAY="$check_replay" PATH="$check_api_path" expect "$@" checks-fetch "$release_sha" test/repo; }
+e2e_id=$(jq -r '.runs["e2e.yml"][0].workflow_runs[0].id' "$fixture")
+replay_checks() { CHECK_REPLAY="$check_replay" PATH="$check_api_path" expect "$@" checks-fetch "$release_sha" test/repo v1.0.0; }
 replay_checks 0 "recorded successful main pushes satisfy every required release job"
 
 for state in queued failure; do
@@ -218,7 +223,9 @@ cause "incomplete or malformed API pages"
 
 # With no eligible push or aggregate, an applicable integration check cannot
 # be inferred from other successful jobs or a manual dispatch.
-for entry in 'e2e.yml|e2e' 'docs.yml|build (strict)'; do
+# (E2E runs on no main push: its evidence is checked further down.)
+aggregates=('docs.yml|build (strict)')
+for entry in "${aggregates[@]}"; do
   IFS='|' read -r wf name <<< "$entry"
   id=$(jq -r --arg wf "$wf" '.runs[$wf][0].workflow_runs[0].id' "$fixture")
   for state in queued failure absent; do
@@ -238,8 +245,87 @@ for entry in 'e2e.yml|e2e' 'docs.yml|build (strict)'; do
 done
 cp "$fixture" "$check_replay"
 
-# --- main-push release contract ---
-expect 0 "the actual workflows define each required main-push job" workflow-contract
+# --- E2E: a full dispatch at the tagged commit ---
+# A push to main starts no E2E run. The evidence is the newest e2e.yml
+# dispatch at the commit, on main (while main pointed there) or on the
+# release tag (after main moved on), with e2e, e2e base and every shard of a
+# full run successful.
+# e2e_runs FILTER: the fixture with FILTER applied to the E2E run page.
+e2e_runs() { jq --arg id "$e2e_id" ".runs[\"e2e.yml\"][0] |= ($1)" "$fixture" > "$check_replay"; }
+# e2e_jobs FILTER: the fixture with FILTER applied to the E2E run's jobs.
+e2e_jobs() { jq --arg id "$e2e_id" ".jobs[\$id][\"1\"][0] |= ($1)" "$fixture" > "$check_replay"; }
+replay_checks 0 "a full E2E run dispatched on main at the tagged commit is accepted"
+[[ "$out" == *"e2e.yml dispatch run $e2e_id attempt 1 passed"* ]] || bad "E2E evidence did not come from the dispatch: $out"
+e2e_runs '.workflow_runs[0] |= (.head_branch = "v1.0.0" | .path += "@refs/tags/v1.0.0")'
+replay_checks 0 "a full E2E run dispatched on the tag after main moved on is accepted"
+e2e_runs '.workflow_runs[0] |= (.head_branch = "v1.0.0")'
+replay_checks 0 "a tag dispatch reported with the bare workflow path is accepted"
+e2e_runs '.workflow_runs[0] |= (.head_branch = null | .path += "@refs/tags/v1.0.0")'
+replay_checks 0 "a tag dispatch named only by its qualified path is accepted"
+# A commit inside a rebased batch gets no push of its own: no main push run
+# of any workflow, and no E2E dispatch either.
+jq '.runs |= map_values(.[0] = {total_count: 0, workflow_runs: []})' "$fixture" > "$check_replay"
+replay_checks 1 "a commit no push reached is refused"
+cause "has no main push run"
+e2e_runs '{total_count: 0, workflow_runs: []}'
+replay_checks 1 "a commit with no E2E dispatch is refused"
+cause "no e2e.yml dispatch run for the tagged commit"
+e2e_runs '.workflow_runs[0].event = "push"'
+replay_checks 1 "an old main push E2E run is no release evidence"
+cause "no e2e.yml dispatch run for the tagged commit"
+e2e_runs '.workflow_runs[0].event = "schedule"'
+replay_checks 1 "a scheduled E2E run is no release evidence"
+cause "no e2e.yml dispatch run for the tagged commit"
+e2e_runs '.workflow_runs[0] |= (.head_branch = "topic" | .path += "@refs/heads/topic")'
+replay_checks 1 "an E2E run dispatched on another branch is refused"
+cause "no e2e.yml dispatch run for the tagged commit"
+e2e_runs '.workflow_runs[0] |= (.head_branch = "v1.0.1" | .path += "@refs/tags/v1.0.1")'
+replay_checks 1 "an E2E run dispatched on another release tag is refused"
+cause "no e2e.yml dispatch run for the tagged commit"
+e2e_runs '.workflow_runs[0].head_sha = ("b" * 40)'
+replay_checks 1 "an E2E dispatch at another commit is refused"
+e2e_runs '.workflow_runs[0].path = ".github/workflows/hg002-accuracy.yml"'
+replay_checks 1 "a dispatch of another workflow is no E2E evidence"
+cause "no e2e.yml dispatch run for the tagged commit"
+e2e_runs '.workflow_runs[0].conclusion = "failure"'
+replay_checks 1 "a failed E2E dispatch is refused"
+cause "e2e.yml dispatch run $e2e_id did not succeed"
+for state in queued failure; do
+  e2e_runs '.workflow_runs += [(.workflow_runs[0] | .id += 7 | .run_number += 1
+    | if "'"$state"'" == "queued" then .status = "queued" | .conclusion = null else .conclusion = "failure" end)]
+    | .total_count += 1'
+  replay_checks 1 "a newer $state E2E dispatch at the commit supersedes the green one"
+  cause "e2e.yml dispatch run $((e2e_id + 7)) did not succeed"
+done
+e2e_runs '.workflow_runs += [(.workflow_runs[0] | .id += 7 | .run_number += 1 | .event = "pull_request"
+    | .conclusion = "failure")] | .total_count += 1'
+replay_checks 0 "a newer red run of another event leaves the green dispatch eligible"
+# A scoped run: a traced dispatch is one serial shard, so shards 2 to 6
+# never ran; GitHub still calls the run a success.
+e2e_jobs '.jobs |= map(select(.name | test("^e2e shard [2-6]$") | not)) | .total_count = (.jobs | length)'
+replay_checks 1 "an E2E run without every shard leg is refused"
+cause "requires exactly one successful job 'e2e shard 2'"
+e2e_jobs '(.jobs[] | select(.name == "e2e shard 4")).conclusion = "failure"'
+replay_checks 1 "an E2E run with a failed shard is refused"
+cause "requires exactly one successful job 'e2e shard 4'"
+e2e_jobs '(.jobs[] | select(.name == "e2e base")).conclusion = "skipped"'
+replay_checks 1 "an E2E run whose base leg skipped is refused"
+cause "requires exactly one successful job 'e2e base'"
+e2e_jobs '(.jobs[] | select(.name == "e2e")).conclusion = "skipped"'
+replay_checks 1 "an E2E run whose gate skipped is refused"
+cause "requires exactly one successful job 'e2e'"
+e2e_jobs '.jobs += [(.jobs[] | select(.name == "e2e shard 3") | .id += 99)] | .total_count += 1'
+replay_checks 1 "an E2E run with a shard listed twice is refused"
+cause "requires exactly one successful job 'e2e shard 3'"
+e2e_jobs '.jobs[0].run_id += 1'
+replay_checks 1 "E2E jobs from another run are refused"
+cause "e2e.yml run $e2e_id returned jobs from outside attempt 1"
+cp "$fixture" "$check_replay"
+expect 1 "checks-fetch without the release tag is refused" checks-fetch "$release_sha" test/repo
+cause "expected a commit SHA, repository and release tag"
+
+# --- release workflow contract ---
+expect 0 "the actual workflows define each required release job" workflow-contract
 contract="$T/contract/.github/workflows"
 mkdir -p "$contract"
 cp "$REPO"/.github/workflows/*.yml "$contract/"
@@ -254,9 +340,55 @@ yq -i '."on".push = {"tags": ["v*"]}' "$contract/docs.yml"
 expect 1 "a tag-only push trigger breaks the release contract" --repo "$T/contract" workflow-contract
 cause "the workflow must run on every main push"
 cp "$REPO/.github/workflows/docs.yml" "$contract/docs.yml"
-CONDITION="github.event_name == 'pull_request'" yq -i '.jobs.e2e.if = strenv(CONDITION)' "$contract/e2e.yml"
+CONDITION="github.event_name == 'pull_request'" yq -i '.jobs.ci-ok.if = strenv(CONDITION)' "$contract/guard.yml"
 expect 1 "a job condition that excludes main pushes breaks the release contract" --repo "$T/contract" workflow-contract
-cause "expected one main-push job named e2e"
+cause "expected one main-push job named ci-ok"
+cp "$REPO/.github/workflows/guard.yml" "$contract/guard.yml"
+# E2E runs on no main push: it must run on a schedule (the nightly and
+# weekly runs on main) and on dispatch (a release's evidence), and its gate
+# e2e must run whatever its needs did.
+CONDITION="github.event_name == 'pull_request'" yq -i '.jobs.e2e.if = strenv(CONDITION)' "$contract/e2e.yml"
+expect 1 "an E2E gate that runs only on pull requests breaks the release contract" --repo "$T/contract" workflow-contract
+cause "expected one unconditional job named e2e"
+cp "$REPO/.github/workflows/e2e.yml" "$contract/e2e.yml"
+yq -i 'del(."on".schedule)' "$contract/e2e.yml"
+expect 1 "E2E without a schedule breaks the release contract" --repo "$T/contract" workflow-contract
+cause "the workflow must run on a schedule and on workflow_dispatch"
+cp "$REPO/.github/workflows/e2e.yml" "$contract/e2e.yml"
+yq -i '."on".schedule = []' "$contract/e2e.yml"
+expect 1 "E2E with an empty schedule breaks the release contract" --repo "$T/contract" workflow-contract
+cause "the workflow must run on a schedule and on workflow_dispatch"
+cp "$REPO/.github/workflows/e2e.yml" "$contract/e2e.yml"
+yq -i 'del(."on".workflow_dispatch)' "$contract/e2e.yml"
+expect 1 "E2E without workflow_dispatch breaks the release contract" --repo "$T/contract" workflow-contract
+cause "the workflow must run on a schedule and on workflow_dispatch"
+cp "$REPO/.github/workflows/e2e.yml" "$contract/e2e.yml"
+yq -i '."on" = {"push": {"branches": ["main"]}, "pull_request": {"branches": ["main"]}}' "$contract/e2e.yml"
+expect 1 "E2E back on main pushes alone breaks the release contract" --repo "$T/contract" workflow-contract
+cause "the workflow must run on a schedule and on workflow_dispatch"
+cp "$REPO/.github/workflows/e2e.yml" "$contract/e2e.yml"
+yq -i '."on".push = {"branches": ["main"]}' "$contract/e2e.yml"
+expect 0 "a push trigger beside the schedule and dispatch keeps the contract" --repo "$T/contract" workflow-contract
+cp "$REPO/.github/workflows/e2e.yml" "$contract/e2e.yml"
+
+# The nightly cron is told apart by github.event.schedule: the NIGHTLY_CRON
+# of e2e-scope must be one of the crons on.schedule holds, or every night
+# would take the weekly branch and run every case.
+nightly=$(yq -er '.jobs.e2e-scope.steps[] | select(.name == "Pick the cases") | .env.NIGHTLY_CRON' "$REPO/.github/workflows/e2e.yml")
+if [ -n "$nightly" ] && CRON="$nightly" yq -e '."on".schedule[] | select(.cron == strenv(CRON))' "$REPO/.github/workflows/e2e.yml" >/dev/null 2>&1 \
+    && [ "$(yq '."on".schedule | length' "$REPO/.github/workflows/e2e.yml")" -ge 3 ]; then
+  ok "the nightly cron of e2e-scope is a cron of e2e.yml's schedule, beside the weekly and monthly ones"
+else
+  bad "e2e-scope's NIGHTLY_CRON '${nightly}' is not among e2e.yml's schedule crons"
+fi
+# A run dispatched on a release tag is the release's evidence: it must not
+# weigh the PRS panel measurement that a branch run makes.
+seconds=$(yq -er '.env.E2E_SECONDS' "$REPO/.github/workflows/e2e.yml")
+if [[ "$seconds" == *"github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/')"* ]]; then
+  ok "E2E_SECONDS leaves runs on main and on tags alone"
+else
+  bad "E2E_SECONDS applies to runs dispatched on a tag: ${seconds}"
+fi
 
 # --- exact-commit HG002 accuracy ---
 sha=$(g rev-parse HEAD)
@@ -460,7 +592,9 @@ hg_green="$T/hg-green.json"
 accuracy_run "$release_sha" success | jq '[{total_count:1, workflow_runs:[.]}]' > "$hg_green"
 cp "$hg_green" "$hg_live"
 approval=$(CHECK_REPLAY="$fixture" PATH="$check_api_path" \
-  bash "$CHECK" checks-fetch "$release_sha" test/repo 2>"$T/approval.log" | jq -cs .) || bad "capture approval"
+  bash "$CHECK" checks-fetch "$release_sha" test/repo v1.0.0 2>"$T/approval.log" | jq -cs .) || bad "capture approval"
+jq -e 'map(select(.workflow == "e2e.yml")) | length == 1' <<< "$approval" >/dev/null \
+  || bad "the approval holds no E2E record: $approval"
 hg_id=$(jq -r '.[0].workflow_runs[0].id' "$hg_green")
 publisher_check() {
   SHA="$release_sha" TAG=v1.0.0 GITHUB_REPOSITORY=test/repo \
@@ -501,14 +635,48 @@ else
   cause "guard.yml run $guard_id attempt 1 is no longer current successful evidence"
   ok "a failed main-push retry invalidates approval before publication"
 fi
+cp "$fixture" "$check_replay"
+if out=$(publisher_check 2>&1); then
+  ok "the publisher accepts the approved E2E dispatch while it is the newest"
+else
+  bad "the publisher refused the current E2E dispatch: $out"
+fi
+for state in queued failure; do
+  jq --arg state "$state" '.runs["e2e.yml"][0] |= (.total_count += 1 | .workflow_runs +=
+    [(.workflow_runs[0] | .id += 7 | .run_number += 1 |
+      if $state == "queued" then .status="queued" | .conclusion=null else .conclusion="failure" end)])' \
+    "$fixture" > "$check_replay"
+  if out=$(publisher_check 2>&1); then
+    bad "approval remained valid with a newer $state E2E dispatch"
+  else
+    cause "e2e.yml run $e2e_id attempt 1 is no longer current successful evidence"
+    ok "a newer $state E2E dispatch invalidates the approval before publication"
+  fi
+done
+jq '.runs["e2e.yml"][0].workflow_runs[0].event = "push"' "$fixture" > "$check_replay"
+if out=$(publisher_check 2>&1); then
+  bad "the publisher took a main push E2E run for the approved dispatch"
+else
+  cause "e2e.yml run $e2e_id attempt 1 is no longer current successful evidence"
+  ok "the publisher takes E2E evidence from a dispatch only"
+fi
+cp "$fixture" "$check_replay"
+approval=$(jq -c 'map(select(.workflow != "e2e.yml"))' <<< "$approval")
+if out=$(publisher_check 2>&1); then
+  bad "the publisher accepted an approval without E2E"
+else
+  cause "The approved checks hold no E2E run"
+  ok "an approval without E2E cannot publish"
+fi
 
-# --- scoped main-push workflow paths ---
+# --- scoped nightly (E2E) and main-push (Docs) workflow paths ---
 scope_dir="$T/scope-tree"
 mkdir -p "$scope_dir/scripts/ci" "$scope_dir/modules" "$scope_dir/docs"
 cp "$REPO/scripts/ci/"{e2e-scope,push-paths}.sh "$scope_dir/scripts/ci/"
 step "$REPO/.github/workflows/e2e.yml" e2e-scope 'Pick the cases' > "$T/e2e-scope.sh"
 step "$REPO/.github/workflows/docs.yml" scope 'Check the docs paths on pushes' > "$T/docs-scope.sh"
-# The E2E step reads the newest earlier passing main push from the GitHub API.
+# The E2E step, on the nightly cron, reads the newest earlier passing
+# scheduled run from the GitHub API.
 # A fake gh on PATH answers from a listing file through the step's own --jq
 # filter, so the cases never depend on the live API. FAKE_GH_LIST=fail makes
 # the listing fail, which must fall back to running every case.
@@ -519,7 +687,7 @@ set -euo pipefail
 [ "${FAKE_GH_LIST:-}" != fail ] || { echo 'HTTP 502: listing failed' >&2; exit 1; }
 [ "${1:-}" = api ] || { echo "fake gh: unexpected call: $*" >&2; exit 2; }
 case "$2" in
-  repos/*/actions/workflows/e2e.yml/runs\?*branch=main*event=push*) ;;
+  repos/*/actions/workflows/e2e.yml/runs\?*branch=main*event=schedule*) ;;
   *) echo "fake gh: unexpected path: $2" >&2; exit 2 ;;
 esac
 [ "${3:-}" = --jq ] || { echo 'fake gh: no --jq' >&2; exit 2; }
@@ -541,19 +709,19 @@ runs_listing() {
     > "$T/runs.json"
 }
 scopecase() {
-  local before=$1 want_e2e=$2 want_docs=$3 listing=${5:-$T/runs.json}
+  local before=$1 want_e2e=$2 want_docs=$3 listing=${5:-$T/runs.json} cron=${6:-$nightly}
   : > "$T/e2e-scope.out"
   : > "$T/docs-scope.out"
   : > "$T/e2e-scope.log"
   if (cd "$scope_dir" &&
-      FAKE_GH_LIST="$listing" EVENT=push GITHUB_REPOSITORY=o/r GITHUB_RUN_ID=1000 \
+      FAKE_GH_LIST="$listing" EVENT=schedule SCHEDULE="$cron" NIGHTLY_CRON="$nightly" GITHUB_REPOSITORY=o/r GITHUB_RUN_ID=1000 \
         GITHUB_STEP_SUMMARY=/dev/null GITHUB_OUTPUT="$T/e2e-scope.out" bash -e "$T/e2e-scope-fake-gh.sh" > "$T/e2e-scope.log" 2>&1 &&
       GITHUB_EVENT_NAME=push BEFORE="$before" GITHUB_OUTPUT="$T/docs-scope.out" bash -e "$T/docs-scope.sh") &&
       grep -qx "run=$want_e2e" "$T/e2e-scope.out" &&
       grep -qx "run=$want_docs" "$T/docs-scope.out"; then
-    ok "main-push scope classifies $4"
+    ok "nightly and main-push scope classify $4"
   else
-    bad "wrong main-push scope for $4: $(cat "$T/"{e2e,docs}-scope.out "$T/e2e-scope.log")"
+    bad "wrong nightly or main-push scope for $4: $(cat "$T/"{e2e,docs}-scope.out "$T/e2e-scope.log")"
   fi
 }
 scope_git() { g -C "$scope_dir" "$@"; }
@@ -565,11 +733,22 @@ printf 'docs\n' > "$scope_dir/docs/testing.md"
 scope_git add docs && scope_git commit -qm 'Change docs only'
 runs_listing "$before"
 scopecase "$before" false true "a documentation-only change since the last passing run"
-if grep -qx "base=$before" "$T/e2e-scope.out"; then
-  ok "main-push scope diffs from the newest earlier passing run"
+if grep -qx "base=$before" "$T/e2e-scope.out" && grep -qx nightly=true "$T/e2e-scope.out" \
+    && grep -qF 'a quiet night, no leg runs' "$T/e2e-scope.log"; then
+  ok "the nightly scope diffs from the newest earlier passing scheduled run and says the night is quiet"
 else
-  bad "main-push scope picked the wrong base: $(cat "$T/e2e-scope.out")"
+  bad "nightly scope picked the wrong base: $(cat "$T/e2e-scope.out" "$T/e2e-scope.log")"
 fi
+# The weekly and monthly crons run every case, changed or not; so does a
+# cron the step does not know.
+for cron in "17 2 * * 0" "0 5 2 * *" "1 1 1 1 1"; do
+  scopecase "$before" true true "a documentation-only change on the cron '$cron'" "$T/runs.json" "$cron"
+  if grep -qx select=all "$T/e2e-scope.out" && ! grep -q nightly=true "$T/e2e-scope.out"; then
+    ok "the cron '$cron' selects every case"
+  else
+    bad "the cron '$cron' did not select every case: $(cat "$T/e2e-scope.out")"
+  fi
+done
 before=$(scope_git rev-parse HEAD)
 scope_git mv modules/input.nf README.md
 scope_git commit -qm 'Move a pipeline input out of scope'
@@ -583,7 +762,7 @@ before=$(scope_git rev-parse HEAD)
 printf 'more docs\n' >> "$scope_dir/docs/testing.md"
 scope_git add docs && scope_git commit -qm 'Change docs only again'
 scopecase "$before" true true "a documentation-only change when the run listing fails" fail
-if grep -qF '::warning::Could not list earlier main push runs: every case runs.' "$T/e2e-scope.log"; then
+if grep -qF '::warning::Could not list earlier scheduled runs: every case runs.' "$T/e2e-scope.log"; then
   ok "a failed run listing warns that every case runs"
 else
   bad "a failed run listing gave no warning: $(cat "$T/e2e-scope.log")"

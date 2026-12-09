@@ -123,26 +123,36 @@ a Nextflow task trace, and sampled runner memory and disk use. On pull
 requests, a second run narrows the region in the Nextflow caller to 500 kb.
 The workflow requires that the same accuracy check reject its SNP recall.
 
-To prepare a release, dispatch `HG002 Accuracy` from `main` while it points
-to the release commit. If the evidence is missing or expired after main
-advances, dispatch the benchmark again from the protected release tag.
-The tag's peeled commit must be on main.
+To prepare a release, dispatch `HG002 Accuracy` and `E2E` (job `e2e`, the
+default) from `main` while it points to the release commit. A push to main
+starts no E2E run, so the release commit has E2E evidence only from such a
+dispatch. If the evidence is missing or expired after main advances,
+dispatch both again from the protected release tag. The tag's peeled
+commit must be on main.
 
 ```bash
 gh workflow run hg002-accuracy.yml --ref v1.0.0
+gh workflow run e2e.yml --ref v1.0.0 -f job=e2e
 ```
 
-In GitHub Actions, wait for that exact HG002 Accuracy run to succeed.
-With the CLI, pass its run ID to `gh run watch` with `--exit-status`.
-Then dispatch Release from the same tag.
+In GitHub Actions, wait for those exact runs to succeed: HG002 Accuracy
+takes about 22 minutes, E2E about two hours. With the CLI, pass each run
+ID to `gh run watch` with `--exit-status`. Then dispatch Release from the
+same tag.
 
 ```bash
 gh workflow run publish-release.yml --ref v1.0.0 -f tag=v1.0.0
 ```
 
 Release requires the latest main-push attempt of each release workflow on
-the tagged commit, including the E2E and strict Docs checks. If a selective
-retry omitted a required job, choose **Re-run all jobs** in that workflow.
+the tagged commit, including the strict Docs check. For E2E it requires
+the newest E2E dispatch at the tagged commit, on `main` or on the tag,
+with `e2e`, `e2e base` and every `e2e shard` leg successful. A traced
+dispatch (`trace: true`) runs one shard and does not count, and neither
+does a later dispatch of another E2E job (`build-fixture`,
+`settle-doubts`, `prs-memory`) at the same commit, because the newest
+dispatch is the one Release reads. If a selective retry omitted a required
+job, choose **Re-run all jobs** in that workflow.
 
 Release checks the latest qualifying HG002 dispatch on the tagged commit and
 downloads that run attempt's artifact. The validator checks the archived
