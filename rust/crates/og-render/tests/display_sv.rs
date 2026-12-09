@@ -551,7 +551,8 @@ fn the_kiv2_headline_says_the_interval_is_read_sampling() {
     assert!(
         txt.contains(
             "KIV-2 repeats (both chromosomes): 29.4 (95% interval for read sampling and the error \
-             measured against assembled genomes, 23.8 to 35.8), typical"
+             measured against assembled genomes on BWA-MEM alignments of 30x PCR-free reads, not on \
+             minimap2 alignments, 23.8 to 35.8), typical"
         ),
         "{txt}"
     );

@@ -1,0 +1,1 @@
+- The LPA KIV-2 count now says where its 95% interval's error term was measured (BWA-MEM alignments of 30x PCR-free reads, not this pipeline's minimap2 alignments), that the estimate ran about 11% (4.6 repeats) high there, uncorrected, and that a `typical` result does not rule out a low count.

@@ -319,7 +319,7 @@
         "kiv2_depth": "67.50",
         "flank_depth": "30.72",
         "mapq0_share": "0.900",
-        "message": "about 29 KIV-2 repeats in total over both copies (95% interval for read sampling, 23.5 to 35.1; aligner or library bias not included): within or overlapping the range most people have (30 to 45 for about 70% of the 1000 Genomes samples)"
+        "message": "about 29 KIV-2 repeats in total over both copies (95% interval for read sampling, 23.5 to 35.1; aligner or library bias not included): within or overlapping the range most people have (30 to 45 for about 70% of the 1000 Genomes samples); an interval that reaches under 30 also reads typical, and the estimate ran high on the benchmark, so a typical result does not rule out a low count"
       }
     ],
     [
@@ -339,7 +339,7 @@
         "kiv2_depth": "106.69",
         "flank_depth": "30.72",
         "mapq0_share": "0.900",
-        "message": "about 47 KIV-2 repeats in total over both copies (95% interval for read sampling, 38.3 to 56.6; aligner or library bias not included): within or overlapping the range most people have (30 to 45 for about 70% of the 1000 Genomes samples)"
+        "message": "about 47 KIV-2 repeats in total over both copies (95% interval for read sampling, 38.3 to 56.6; aligner or library bias not included): within or overlapping the range most people have (30 to 45 for about 70% of the 1000 Genomes samples); an interval that reaches under 30 also reads typical, and the estimate ran high on the benchmark, so a typical result does not rule out a low count"
       }
     ],
     [
@@ -439,7 +439,7 @@
         "kiv2_depth": "34.95",
         "flank_depth": "12.23",
         "mapq0_share": "0.500",
-        "message": "about 38 KIV-2 repeats in total over both copies (95% interval for read sampling, 31.0 to 46.5; aligner or library bias not included): within or overlapping the range most people have (30 to 45 for about 70% of the 1000 Genomes samples)"
+        "message": "about 38 KIV-2 repeats in total over both copies (95% interval for read sampling, 31.0 to 46.5; aligner or library bias not included): within or overlapping the range most people have (30 to 45 for about 70% of the 1000 Genomes samples); an interval that reaches under 30 also reads typical, and the estimate ran high on the benchmark, so a typical result does not rule out a low count"
       }
     ],
     [
