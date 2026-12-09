@@ -35,11 +35,20 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # The 26.10 line runs in full on main pushes, the monthly schedule,
+      # manual runs and batch tips. On any other pull request it skips its
+      # steps and reports green: in 29 days no head had 26.10 red with the
+      # pinned line green, so the pinned line covers the pull request. The
+      # job stays in the matrix, so the required check name never changes.
       - name: Skip when the pull request only changes docs
         id: scope
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
+          LINE: ${{ matrix.line }}
+          # The tip key: a same-repo pull request from a batch tip branch.
+          # tests/test_ci_keys.sh checks that every copy is identical.
+          TIP: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')) }}
         run: |
           run=true
           if [ "$EVENT" = pull_request ]; then
@@ -55,10 +64,15 @@ jobs:
                   *) run=true ;;
                 esac
               done <<<"$changed"
+              [ "$run" = true ] || echo "Only docs changed: nothing here can affect the pipeline."
             fi
           fi
+          if [ "$run" = true ] && [ "$EVENT" = pull_request ] && [ "$LINE" != pinned ] && [ "$TIP" != true ]; then
+            run=false
+            echo "Not a batch tip: the ${LINE} line runs on batch tips, main pushes and the monthly run; the pinned line covers this pull request."
+          fi
           echo "run=${run}" >> "$GITHUB_OUTPUT"
-          [ "$run" = true ] || echo "Only docs changed: nothing here can affect the pipeline, skipping the Nextflow steps."
+          [ "$run" = true ] || echo "Skipping the Nextflow steps."
 
       # The stub runs pull every image of the pipeline: the pinned leg ran
       # out of disk on 2026-11-04.
