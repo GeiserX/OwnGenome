@@ -164,7 +164,7 @@ Change its line in `versions.env`, plus the coupled data variable its comment na
 ### pgsc_calc (PRS and ancestry, steps 25 and 26)
 - **pgsc_calc runs as its own Nextflow pipeline** (`PGSC_CALC_VERSION` in versions.env; the `PGSC_*_IMAGE` lines move with it). `setup.sh` unpacks the release into `tools/pgsc_calc-<release>`; with `--pgsc_calc` pointing there the pipeline runs it offline (without it the PRS task fetches the release), and `run-all.sh` passes it when it exists.
 - **Score positions are genotyped from the gVCF**, so a site where the sample matches the reference counts as 0/0. Without a gVCF those sites are missing.
-- **Autosomes only**: rows on chrX, chrY and chrM are dropped from the scoring files, because pgsc_calc's plink2 stops on chrX without the sample's sex.
+- **chrX only with the sex**: rows on chrY and chrM are always dropped from the scoring files. Rows on chrX are kept when the sex is given (`og prs format --keep-x`, the `with_x` score set, plink2 `--update-sex`) and dropped without it, because pgsc_calc's plink2 stops on chrX without the sample's sex.
 - **Percentiles need the ancestry panel** (`setup.sh --ancestry-panel`, `--ancestry_ref`, its `_GRCh38_sites.tsv` beside it). Without it the reports say "raw score only": a raw sum from one person cannot be compared with anyone.
 - **Step 26 is pgsc_calc's projection onto that panel**, inside the PRS run; there is no single-sample PCA any more. It is a placement among reference groups, not a population label.
 - **Labels**: `assets/pgs_scores.tsv` holds each PGS ID with the catalog's trait; `scripts/ci/check-pgs-labels.sh` checks them against the PGS Catalog.
