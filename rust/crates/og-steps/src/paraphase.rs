@@ -589,13 +589,38 @@ fn number_row(r: &Region, gene: &str, field: &str) -> Result<GeneRow, Error> {
         "one haplotype seen and the depth does not settle one copy or two".to_owned()
     };
     if let Some(dels) = r.rsi_get("deletion_haplotypes")?.filter(|v| truthy(v)) {
-        let dels = r.iter_texts(dels, "deletion_haplotypes")?.join(", ");
-        let with = format!("haplotypes with the 11.7 kb deletion: {dels}");
-        detail = if detail.is_empty() {
-            with
-        } else {
-            format!("{detail}; {with}")
-        };
+        // Paraphase names the copy a haplotype sits on (docs/IKBKG.md):
+        // ikbkg_ikbkghap# IKBKG, ikbkg_pseudohap# the pseudogene IKBKGP1.
+        // The 11.7 kb deletion causes incontinentia pigmenti on IKBKG only;
+        // on IKBKGP1 it is found in healthy people.
+        let (mut gene, mut pseudo, mut other) = (Vec::new(), Vec::new(), Vec::new());
+        for h in r.iter_texts(dels, "deletion_haplotypes")? {
+            if h.contains("_ikbkghap") {
+                gene.push(h);
+            } else if h.contains("_pseudohap") {
+                pseudo.push(h);
+            } else {
+                other.push(h);
+            }
+        }
+        for (haps, on) in [
+            (gene, "on IKBKG (the incontinentia pigmenti deletion)"),
+            (
+                pseudo,
+                "on the pseudogene IKBKGP1 (found in healthy people; does not establish incontinentia pigmenti)",
+            ),
+            (other, "on a haplotype not placed on IKBKG or IKBKGP1"),
+        ] {
+            if haps.is_empty() {
+                continue;
+            }
+            let with = format!("11.7 kb deletion {on}: {}", haps.join(", "));
+            detail = if detail.is_empty() {
+                with
+            } else {
+                format!("{detail}; {with}")
+            };
+        }
     }
     Ok(GeneRow::new(gene, cn, detail))
 }

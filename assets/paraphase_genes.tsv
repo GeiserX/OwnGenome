@@ -35,7 +35,7 @@ OTOA	OTOA	final_haplotypes	copies of OTOA apart from its pseudogene when Parapha
 f8	F8 intron 22	sv_called	copies of the F8 intron 22 homology region, and the intron 22 inversion or h1/h2 deletion by name (haemophilia A)	Paraphase docs/F8.md
 opn1lw	OPN1LW	opn1lw_cn	copies of OPN1LW (red-green colour vision)	Paraphase docs/OPN1LW_OPN1MW.md
 opn1lw	OPN1MW	opn1mw_cn	copies of OPN1MW (red-green colour vision)	Paraphase docs/OPN1LW_OPN1MW.md
-ikbkg	IKBKG	gene_cn	copies of IKBKG apart from IKBKGP1, and the haplotypes with the 11.7 kb deletion (incontinentia pigmenti)	Paraphase docs/IKBKG.md
+ikbkg	IKBKG	gene_cn	copies of IKBKG apart from IKBKGP1, and the haplotypes with the 11.7 kb deletion, each named as on IKBKG (the deletion that causes incontinentia pigmenti) or on the pseudogene IKBKGP1 (found in healthy people; it does not establish the condition)	Paraphase docs/IKBKG.md
 neb	NEB triplicate repeat	repeat_name	copies of NEB's triplicate repeat, with the haplotypes Paraphase assigns to TRI1, TRI2 and TRI3 (nemaline myopathy)	Paraphase docs/NEB.md
 CYP11B1	CYP11B1,CYP11B2	fusions_called	copies of CYP11B1 and CYP11B2, and a CYP11B1-CYP11B2 fusion by name (congenital adrenal hyperplasia, glucocorticoid-remediable aldosteronism)	Paraphase docs/json.md
 TPSAB1	TPSAB1,TPSB2	total_cn	copies of the tryptase genes TPSAB1 and TPSB2 together; extra copies can be hereditary alpha-tryptasemia, which needs the alpha and beta copies told apart	Lyons 2016, PMID 27749843; Paraphase docs/regions.md
