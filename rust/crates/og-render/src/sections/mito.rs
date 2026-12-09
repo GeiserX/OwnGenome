@@ -139,11 +139,19 @@ pub fn mito_lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
         .iter()
         .map(|t| text_of(t, "a poly-C tract"))
         .collect();
-        lines.push(format!(
-            "Length heteroplasmy in the D-loop poly-C tracts ({}; common, usually technical): {}",
-            tracts?.join(", "),
-            pc.len()
-        ));
+        lines.push(if has_substitution(pc)? {
+            format!(
+                "Calls in the D-loop poly-C tracts ({}; length variants and substitutions, common and artefact-prone): {}",
+                tracts?.join(", "),
+                pc.len()
+            )
+        } else {
+            format!(
+                "Length heteroplasmy in the D-loop poly-C tracts ({}; common, usually technical): {}",
+                tracts?.join(", "),
+                pc.len()
+            )
+        });
         for x in pc {
             lines.push(format!("  {}", polyc_text(x)?));
         }
@@ -185,10 +193,34 @@ pub fn mito_lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
 fn polyc_text(x: &Value) -> Result<String, Malformed> {
     let p = "sections.mito.data.polyc_heteroplasmic[]";
     Ok(format!(
-        "{}  AF {}",
+        "{}  AF {}{}",
         py(need(x, "variant", p)?)?,
-        py(need(x, "af", p)?)?
+        py(need(x, "af", p)?)?,
+        if polyc_substitution(x)? {
+            "  (substitution, not a length change; not counted as heteroplasmy)"
+        } else {
+            ""
+        }
     ))
+}
+
+/// Whether a poly-C tract call is a base change rather than a length change.
+pub fn polyc_substitution(x: &Value) -> Result<bool, Malformed> {
+    Ok(get(
+        x,
+        "substitution",
+        "sections.mito.data.polyc_heteroplasmic[]",
+    )?
+    .is_some_and(truthy))
+}
+
+fn has_substitution(pc: &[Value]) -> Result<bool, Malformed> {
+    for x in pc {
+        if polyc_substitution(x)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// One confirmed disease variant.
@@ -405,7 +437,11 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             Inline::Text(or_none(mi.get("heteroplasmic")?)?),
         ),
         stat(
-            "Length heteroplasmy in the D-loop poly-C tracts",
+            if has_substitution(pc)? {
+                "Calls in the D-loop poly-C tracts (length variants and substitutions)"
+            } else {
+                "Length heteroplasmy in the D-loop poly-C tracts"
+            },
             Inline::Text(pc.len().to_string()),
         ),
     ];

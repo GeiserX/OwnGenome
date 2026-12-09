@@ -799,7 +799,12 @@ fn mito(s: &Summary) -> Result<Option<Spec>, Malformed> {
         m.locus = Some(format!("chrM:{pos}"));
         m.kind = Some(MarkKind::Polyc);
         m.detail = format!(
-            "length heteroplasmy in a D-loop poly-C tract, allele fraction {}; not counted as heteroplasmic",
+            "{} in a D-loop poly-C tract, allele fraction {}; not counted as heteroplasmic",
+            if crate::sections::mito::polyc_substitution(x)? {
+                "substitution"
+            } else {
+                "length heteroplasmy"
+            },
             py(af)?
         );
         marks.push(m);

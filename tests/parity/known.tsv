@@ -793,3 +793,84 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+# A base change inside a D-loop poly-C tract is marked as a substitution, not a length variant, and the tract line is renamed when it holds one.
+summary-collect	c-full	full.json	the poly-C tract call chrM:16189 T>C is marked as a substitution
+summary-collect	all	all.json	the poly-C tract call chrM:16189 T>C is marked as a substitution
+summary-collect	all-history	all-history.json	the poly-C tract call chrM:16189 T>C is marked as a substitution
+report-render	c-full	c-full.txt	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	all	all.txt	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	all-history	all-history.txt	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	a-full	a-full.html	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	a-full	a-full.txt	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	a-stale	a-stale.html	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	a-stale	a-stale.txt	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	a-failed	a-failed.html	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	a-failed	a-failed.txt	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	a-unreadable	a-unreadable.html	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	a-unreadable	a-unreadable.txt	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	a-missing	a-missing.html	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	a-missing	a-missing.txt	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	a-partial	a-partial.html	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	a-partial	a-partial.txt	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	a-escape	a-escape.html	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	a-escape	a-escape.txt	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	a-painting	a-painting.html	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	a-painting	a-painting.txt	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	a-no-painting	a-no-painting.html	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	a-no-painting	a-no-painting.txt	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	a-prs-raw	a-prs-raw.html	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	a-prs-raw	a-prs-raw.txt	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	a-prs-sex	a-prs-sex.html	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	a-prs-sex	a-prs-sex.txt	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	a-y-calls	a-y-calls.html	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	a-y-calls	a-y-calls.txt	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	a-since	a-since.html	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	a-since	a-since.txt	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	a-numbers	a-numbers.txt	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	s-sexloss-detected	s-sexloss-detected.html	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	s-sexloss-detected	s-sexloss-detected.txt	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	s-sexloss-chrx	s-sexloss-chrx.html	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	s-sexloss-chrx	s-sexloss-chrx.txt	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	s-sexloss-odd	s-sexloss-odd.html	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	s-sexloss-odd	s-sexloss-odd.txt	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.html	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.txt	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.html	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.txt	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	s-sexloss-failed	s-sexloss-failed.html	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	s-sexloss-failed	s-sexloss-failed.txt	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	s-consumer-reasons	s-consumer-reasons.html	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	s-consumer-reasons	s-consumer-reasons.txt	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	s-consumer-stale	s-consumer-stale.html	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	s-consumer-stale	s-consumer-stale.txt	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	s-sv-stale	s-sv-stale.html	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	s-sv-stale	s-sv-stale.txt	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	s-sv-mixed	s-sv-mixed.html	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-render	s-sv-mixed	s-sv-mixed.txt	a poly-C tract substitution is named as one, and the tract line counts length variants and substitutions
+report-charts	c-full	c-full_charts.json	the chart names the poly-C tract substitution as a substitution
+report-charts	all	all_charts.json	the chart names the poly-C tract substitution as a substitution
+report-charts	all-history	all-history_charts.json	the chart names the poly-C tract substitution as a substitution
+report-charts	a-full	a-full_charts.json	the chart names the poly-C tract substitution as a substitution
+report-charts	a-stale	a-stale_charts.json	the chart names the poly-C tract substitution as a substitution
+report-charts	a-failed	a-failed_charts.json	the chart names the poly-C tract substitution as a substitution
+report-charts	a-unreadable	a-unreadable_charts.json	the chart names the poly-C tract substitution as a substitution
+report-charts	a-missing	a-missing_charts.json	the chart names the poly-C tract substitution as a substitution
+report-charts	a-partial	a-partial_charts.json	the chart names the poly-C tract substitution as a substitution
+report-charts	a-escape	a-escape_charts.json	the chart names the poly-C tract substitution as a substitution
+report-charts	a-painting	a-painting_charts.json	the chart names the poly-C tract substitution as a substitution
+report-charts	a-no-painting	a-no-painting_charts.json	the chart names the poly-C tract substitution as a substitution
+report-charts	a-prs-raw	a-prs-raw_charts.json	the chart names the poly-C tract substitution as a substitution
+report-charts	a-prs-sex	a-prs-sex_charts.json	the chart names the poly-C tract substitution as a substitution
+report-charts	a-y-calls	a-y-calls_charts.json	the chart names the poly-C tract substitution as a substitution
+report-charts	a-since	a-since_charts.json	the chart names the poly-C tract substitution as a substitution
+report-charts	a-numbers	a-numbers_charts.json	the chart names the poly-C tract substitution as a substitution
+report-charts	s-sexloss-detected	s-sexloss-detected_charts.json	the chart names the poly-C tract substitution as a substitution
+report-charts	s-sexloss-chrx	s-sexloss-chrx_charts.json	the chart names the poly-C tract substitution as a substitution
+report-charts	s-sexloss-odd	s-sexloss-odd_charts.json	the chart names the poly-C tract substitution as a substitution
+report-charts	s-sexloss-not-estimated	s-sexloss-not-estimated_charts.json	the chart names the poly-C tract substitution as a substitution
+report-charts	s-sexloss-gain-stale	s-sexloss-gain-stale_charts.json	the chart names the poly-C tract substitution as a substitution
+report-charts	s-sexloss-failed	s-sexloss-failed_charts.json	the chart names the poly-C tract substitution as a substitution
+report-charts	s-consumer-reasons	s-consumer-reasons_charts.json	the chart names the poly-C tract substitution as a substitution
+report-charts	s-consumer-stale	s-consumer-stale_charts.json	the chart names the poly-C tract substitution as a substitution
+report-charts	s-sv-stale	s-sv-stale_charts.json	the chart names the poly-C tract substitution as a substitution
+report-charts	s-sv-mixed	s-sv-mixed_charts.json	the chart names the poly-C tract substitution as a substitution

@@ -1706,6 +1706,23 @@ fn extra_repeats_identify_traits_and_pharmcat_tables_from_earlier_runs() {
 }
 
 #[test]
+fn a_substitution_in_a_poly_c_tract_is_not_called_a_length_variant() {
+    // m.16189T>C changes a base, not the length of the C run.
+    let d = Sample::new("mito-polyc-substitution", "S");
+    put_mito_calls(&d);
+    let summary = d.collect();
+    let polyc = array(data(&summary, "mito"), "polyc_heteroplasmic");
+    let substitution = |site: &Value| matches!(site, Value::Object(o) if matches!(o.get("substitution"), Some(Value::Bool(true))));
+    assert_eq!(
+        polyc
+            .iter()
+            .map(|site| (string(site, "variant"), substitution(site)))
+            .collect::<Vec<_>>(),
+        [("chrM:302 AC>ACC,A", false), ("chrM:16189 T>C", true)]
+    );
+}
+
+#[test]
 fn mito_polyc_and_allele_specific_annotation_keep_distinct_readings() {
     let d = Sample::new("mito-annotation", "S");
     put_mito_calls(&d);
