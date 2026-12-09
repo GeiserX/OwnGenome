@@ -1,0 +1,1 @@
+- The interpretation guide now lists all of CPIC's SLCO1B1 phenotypes, including Poor Function, which carries the strongest simvastatin advice, and says that a call the genotype cannot settle reads Indeterminate.
