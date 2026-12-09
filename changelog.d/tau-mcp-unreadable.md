@@ -1,0 +1,1 @@
+- `og mcp`: when a run's files are there but the server's account cannot read them, `og_status` now says so and names a file permission as the likely cause, instead of "no run found" or "try again later".

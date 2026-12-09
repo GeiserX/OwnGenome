@@ -110,7 +110,7 @@ pub fn run_status(env: &Env, folder: &str) -> Result<Option<RunStatus>, ReadErro
     {
         Ok(bytes) => og_runlog::files::parse_run_status(&bytes)
             .map(Some)
-            .map_err(|_| ReadError::Unreadable),
+            .map_err(|_| ReadError::Malformed),
         Err(ReadError::Missing) => Ok(None),
         Err(e) => Err(e),
     }
@@ -119,8 +119,8 @@ pub fn run_status(env: &Env, folder: &str) -> Result<Option<RunStatus>, ReadErro
 /// `summary.json` of `folder`, parsed.
 pub fn summary(env: &Env, folder: &str) -> Result<Value, ReadError> {
     let bytes = env.root.read(&[folder, "summary.json"], SUMMARY_CAP)?;
-    let text = std::str::from_utf8(&bytes).map_err(|_| ReadError::Unreadable)?;
-    pycompat::json::loads(text).map_err(|_| ReadError::Unreadable)
+    let text = std::str::from_utf8(&bytes).map_err(|_| ReadError::Malformed)?;
+    pycompat::json::loads(text).map_err(|_| ReadError::Malformed)
 }
 
 /// Whether `folder` is treated as a child: a readable family lists it with

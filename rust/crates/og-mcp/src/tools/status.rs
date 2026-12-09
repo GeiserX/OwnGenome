@@ -7,6 +7,7 @@ use crate::config::Share;
 use crate::policy::{Ctx, Sf};
 use crate::root::ReadError;
 use og_render::model::{State, Summary};
+use og_runlog::files::RunStatus;
 use pycompat::json::Value;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -27,6 +28,13 @@ pub enum RunState {
     Running,
     Done,
     Failed,
+    /// `logs/run_status.tsv` changed while it was read: try again.
+    Updating,
+    /// `logs/run_status.tsv` is there but this server cannot read it,
+    /// most often a file permission. Trying again does not help.
+    Unreadable,
+    /// `logs/run_status.tsv` is larger than this server reads.
+    TooLarge,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
@@ -35,7 +43,15 @@ pub enum ReportState {
     Missing,
     Ready,
     Stale,
+    /// The report is there but this server cannot read it, most often a
+    /// file permission. Trying again does not help.
     Unreadable,
+    /// The report changed while it was read: it is probably being written.
+    Updating,
+    /// The report is larger than this server reads.
+    TooLarge,
+    /// The report was read but could not be understood.
+    Malformed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
@@ -125,21 +141,47 @@ fn str_field<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
 fn run_of(env: &Env, alias: &str, folder: &str, next: &mut Vec<String>) -> (Run, Sf) {
     let st = run_status(env, folder);
     let sf = sf_of(env, folder);
-    let Ok(Some(st)) = st else {
-        next.push(format!(
-            "{alias}: no run found. A run starts from the person's own terminal (docs/getting-started.md)."
-        ));
-        return (
-            Run {
-                state: RunState::None,
-                started_utc: None,
-                finished_utc: None,
-                steps: None,
-                failed_steps: Vec::new(),
-            },
-            sf,
-        );
+    let (state, line) = match st {
+        Ok(Some(st)) => return (run_from(env, alias, &st, next), sf),
+        Ok(None) | Err(ReadError::Missing) => (
+            RunState::None,
+            format!(
+                "{alias}: no run found. A run starts from the person's own terminal (docs/getting-started.md)."
+            ),
+        ),
+        Err(ReadError::Updating) => (
+            RunState::Updating,
+            format!(
+                "{alias}: the run's status file changed while it was read; the run is probably writing it. Try again in a minute."
+            ),
+        ),
+        Err(ReadError::TooLarge) => (
+            RunState::TooLarge,
+            format!(
+                "{alias}: the run's status file is larger than this server reads. Read the run's state on the live site."
+            ),
+        ),
+        Err(ReadError::Unreadable | ReadError::Malformed) => (
+            RunState::Unreadable,
+            format!(
+                "{alias}: the run's files are there, but this server cannot read them. This is most often a file permission: the person who owns the genome folder makes the run's files readable by the account the MCP server runs as. Trying again will not help until then."
+            ),
+        ),
     };
+    next.push(line);
+    (
+        Run {
+            state,
+            started_utc: None,
+            finished_utc: None,
+            steps: None,
+            failed_steps: Vec::new(),
+        },
+        sf,
+    )
+}
+
+fn run_from(env: &Env, alias: &str, st: &RunStatus, next: &mut Vec<String>) -> Run {
     let finished = st.meta.get("finished_utc").is_some_and(|v| !v.is_empty());
     let mut counts = StepCounts::default();
     let mut failed = Vec::new();
@@ -178,15 +220,18 @@ fn run_of(env: &Env, alias: &str, folder: &str, next: &mut Vec<String>) -> (Run,
             steps.join(", ")
         ));
     }
-    (
-        Run {
-            state,
-            started_utc: opt(st.meta.get("started_utc")),
-            finished_utc: opt(st.meta.get("finished_utc")),
-            steps: Some(counts),
-            failed_steps: failed,
-        },
-        sf,
+    Run {
+        state,
+        started_utc: opt(st.meta.get("started_utc")),
+        finished_utc: opt(st.meta.get("finished_utc")),
+        steps: Some(counts),
+        failed_steps: failed,
+    }
+}
+
+fn malformed(alias: &str) -> String {
+    format!(
+        "{alias}: the report was read but could not be understood. If a run is writing it, try again in a minute; if it stays this way, read docs/troubleshooting.md."
     )
 }
 
@@ -197,45 +242,47 @@ fn report_of(
     next: &mut Vec<String>,
 ) -> (Report, BTreeMap<String, String>) {
     let mut dbs = BTreeMap::new();
+    let empty = |state| Report {
+        state,
+        generated_utc: None,
+        stale_sections: None,
+    };
     let value = match summary(env, folder) {
         Ok(v) => v,
-        Err(ReadError::Missing) => {
-            next.push(format!(
-                "{alias}: no report yet. It is written as the run ends."
-            ));
-            return (
-                Report {
-                    state: ReportState::Missing,
-                    generated_utc: None,
-                    stale_sections: None,
-                },
-                dbs,
-            );
-        }
-        Err(_) => {
-            next.push(format!(
-                "{alias}: the report cannot be read right now; it may be being written. Try again later."
-            ));
-            return (
-                Report {
-                    state: ReportState::Unreadable,
-                    generated_utc: None,
-                    stale_sections: None,
-                },
-                dbs,
-            );
+        Err(e) => {
+            let (state, line) = match e {
+                ReadError::Missing => (
+                    ReportState::Missing,
+                    format!("{alias}: no report yet. It is written as the run ends."),
+                ),
+                ReadError::Updating => (
+                    ReportState::Updating,
+                    format!(
+                        "{alias}: the report changed while it was read; it is probably being written. Try again in a minute."
+                    ),
+                ),
+                ReadError::TooLarge => (
+                    ReportState::TooLarge,
+                    format!(
+                        "{alias}: the report is larger than this server reads. Read it on the live site or in the report file."
+                    ),
+                ),
+                ReadError::Unreadable => (
+                    ReportState::Unreadable,
+                    format!(
+                        "{alias}: the report is there, but this server cannot read it. This is most often a file permission: the person who owns the genome folder makes the report readable by the account the MCP server runs as. Trying again will not help until then."
+                    ),
+                ),
+                ReadError::Malformed => (ReportState::Malformed, malformed(alias)),
+            };
+            next.push(line);
+            return (empty(state), dbs);
         }
     };
     let text = pycompat::json::dumps(&value, &pycompat::json::Dump::default()).unwrap_or_default();
     let Ok(parsed) = Summary::parse(&text) else {
-        return (
-            Report {
-                state: ReportState::Unreadable,
-                generated_utc: None,
-                stale_sections: None,
-            },
-            dbs,
-        );
+        next.push(malformed(alias));
+        return (empty(ReportState::Malformed), dbs);
     };
     let stale = parsed
         .sections()

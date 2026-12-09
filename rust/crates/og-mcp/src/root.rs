@@ -20,8 +20,11 @@ pub enum ReadError {
     TooLarge,
     /// It changed while it was read, twice in a row.
     Updating,
-    /// Any other error of the file system.
+    /// Any other error of the file system, most often a permission.
     Unreadable,
+    /// Read whole, but its contents could not be parsed. The reader itself
+    /// never returns it; the parsers above it do.
+    Malformed,
 }
 
 /// The genome folder, opened once.
