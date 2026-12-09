@@ -793,3 +793,4 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+qc-sex-loss	drift	male.tsv, stdout	the fixture reads chrY on one 220 kb slice (2 stretches of 200 kb); a depth estimate now needs blocks in 5 stretches of the sex chromosome, so the call is not_estimated with that reason
