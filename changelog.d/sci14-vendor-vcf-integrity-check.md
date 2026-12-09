@@ -1,0 +1,1 @@
+- The vendor guide's VCF download check no longer reads only the header, which a cut download keeps: it says to compare the vendor's checksum when there is one, and otherwise reads the whole file (`gzip -t`, the BGZF end-of-file block and `bcftools view -H`).
