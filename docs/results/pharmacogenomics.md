@@ -14,11 +14,11 @@ Part of [Interpreting Your Results](../interpreting-results.md). Read [Before Yo
 |---|---|---|
 | CYP2C19 | PPIs, clopidogrel, SSRIs, voriconazole | Rapid metabolizers burn through drugs too fast |
 | CYP2D6 | Codeine, tramadol, tamoxifen, many psych meds | Poor metabolizers get little pain relief from codeine and tramadol, less benefit from tamoxifen, and a toxic buildup of many psych meds; ultrarapid metabolizers risk opioid toxicity from codeine and tramadol |
-| CYP2C9 | Warfarin, NSAIDs, phenytoin | Dose adjustment needed |
+| CYP2C9 | Warfarin, NSAIDs, phenytoin | Reduced-function results can call for a lower dose or another drug, depending on the drug and the activity score; some intermediate metabolizers keep the usual dose. PharmCAT gives the drug-specific guidance |
 | DPYD | 5-fluorouracil (cancer drug) | Poor metabolizers can die from standard doses |
 | SLCO1B1 | Statins (simvastatin, atorvastatin) | Increased myopathy risk |
 | NAT2 | Isoniazid (TB), hydralazine | Slow acetylators have more side effects |
-| UGT1A1 | Irinotecan, atazanavir | Two \*28 alleles are associated with Gilbert syndrome (elevated bilirubin) |
+| UGT1A1 | Irinotecan, atazanavir | Poor metabolizers (two decreased-function alleles such as \*28, \*6 or \*37) risk severe neutropenia and diarrhoea on irinotecan, where a lower starting dose is advised, and jaundice on atazanavir that can lead to stopping it. The same genotype can cause Gilbert syndrome (raised bilirubin, harmless on its own) |
 
 **What to do:** Share the PharmCAT report with your prescribing physician or pharmacist. PharmCAT is a research tool — its authors explicitly note that missing positions, unphased input, and undetected structural variation (especially CYP2D6) can affect genotype and phenotype calls. The report is a valuable starting point for pharmacogenomic-guided prescribing, but clinical confirmation may be warranted before making medication changes, especially for high-risk drugs (DPYD, CYP2D6-dependent opioids).
 
