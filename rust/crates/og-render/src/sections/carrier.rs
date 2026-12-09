@@ -51,6 +51,52 @@ fn marks(x: &D<'_>) -> Result<String, Malformed> {
     Ok(out)
 }
 
+/// What an X-linked row means, which the partner rule of a recessive
+/// carrier does not cover: a hemizygous call has no unchanged copy; one
+/// changed copy of an X-linked dominant gene can cause the condition; a
+/// woman with one changed copy of another X-linked gene passes it to each
+/// son with a 1 in 2 chance, whatever the partner carries. The mode is the
+/// row's `inheritance` (assets/carrier_genes.tsv): an XL gene whose
+/// `dominant` cell is XLD has another, X-linked dominant, disorder, which
+/// says nothing of the mode for this allele (the couple screen's guard
+/// reads it the same way), so its row says the mode is not known. Empty for
+/// an autosomal row.
+fn x_linked(x: &D<'_>) -> Result<&'static str, Malformed> {
+    let word = |key: &str| -> Result<String, Malformed> {
+        Ok(match x.opt(key)? {
+            Some(v) if !v.is_none() => v.text()?,
+            _ => String::new(),
+        })
+    };
+    let inheritance = word("inheritance")?;
+    let x_dominant = inheritance == "XLD";
+    if !(x_dominant || matches!(inheritance.as_str(), "XL" | "XLR")) {
+        return Ok("");
+    }
+    let other_dominant = !x_dominant && word("dominant")? == "XLD";
+    Ok(match word("genotype")?.as_str() {
+        "hemi" | "hemizygous" => {
+            "; one changed copy on the only X: this is not carrier status, ask a clinician"
+        }
+        "het" | "heterozygous" if x_dominant => {
+            "; X-linked dominant: one changed copy can cause the condition, so this is not \
+             carrier status, ask a clinician"
+        }
+        "het" | "heterozygous" if other_dominant => {
+            "; X-linked: a woman with one changed copy gives each son a 1 in 2 chance of \
+             inheriting it, and a son who inherits it can be affected whatever the partner \
+             carries; another disorder of this gene is X-linked dominant, so whether one \
+             changed copy can cause signs is not known for this change, ask a clinician"
+        }
+        "het" | "heterozygous" => {
+            "; X-linked: a woman with one changed copy gives each son a 1 in 2 chance of \
+             inheriting it, and a son who inherits it can be affected whatever the partner \
+             carries; some women with one changed copy have signs, ask a clinician"
+        }
+        _ => "",
+    })
+}
+
 /// The list's lines, the same in both reports.
 pub fn lines(c: &D<'_>) -> Result<Vec<String>, Malformed> {
     if c.flag("unavailable")? {
@@ -88,14 +134,15 @@ pub fn lines(c: &D<'_>) -> Result<Vec<String>, Malformed> {
     let mut out = vec![head];
     for x in carriers.iter().chain(&uncertain).chain(&both) {
         out.push(format!(
-            "{} ({}; {}): {} {}, ClinVar {}{}",
+            "{} ({}; {}): {} {}, ClinVar {}{}{}",
             x.s("gene")?,
             x.s("condition")?,
             x.s("inheritance")?,
             x.s("variant")?,
             x.s("genotype")?,
             x.s("significance")?,
-            marks(x)?
+            marks(x)?,
+            x_linked(x)?
         ));
     }
     for x in set_aside.items()? {
@@ -153,4 +200,101 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         cards: vec![card],
         files: Vec::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn x_linked_rows_say_how_they_pass_on_not_the_partner_rule() {
+        let c = pycompat::json::loads(
+            r#"{"genes_on_list": 3292, "set_aside": [],
+                "carriers": [
+                  {"gene":"CFTR","condition":"cystic fibrosis","inheritance":"AR","variant":"chr7:117559590 A>G","genotype":"het","significance":"Pathogenic"},
+                  {"gene":"DMD","condition":"Duchenne muscular dystrophy","inheritance":"XL","variant":"chrX:31500000 C>T","genotype":"het","significance":"Pathogenic"},
+                  {"gene":"MECP2","condition":"Rett syndrome","inheritance":"XLD","variant":"chrX:154030000 C>T","genotype":"het","significance":"Pathogenic"}
+                ],
+                "hom_or_hemizygous": [
+                  {"gene":"G6PD","condition":"G6PD deficiency","inheritance":"XL","variant":"chrX:154532000 C>T","genotype":"hemi","significance":"Pathogenic"}
+                ]}"#,
+        )
+        .unwrap();
+        let lines = lines(&D::new(&c, "carrier")).unwrap();
+        let row = |gene: &str| {
+            lines
+                .iter()
+                .find(|l| l.starts_with(&format!("{gene} (")))
+                .unwrap()
+                .clone()
+        };
+        assert!(!row("CFTR").contains("X-linked"), "{}", row("CFTR"));
+        let dmd = row("DMD");
+        assert!(dmd.contains("each son a 1 in 2 chance"), "{dmd}");
+        assert!(dmd.contains("whatever the partner carries"), "{dmd}");
+        let mecp2 = row("MECP2");
+        assert!(
+            mecp2.contains("one changed copy can cause the condition"),
+            "{mecp2}"
+        );
+        let g6pd = row("G6PD");
+        assert!(g6pd.contains("not carrier status"), "{g6pd}");
+    }
+
+    /// An XL gene with a separate X-linked dominant disorder (the `dominant`
+    /// cell) keeps the XL clause: that flag names another disorder, not the
+    /// mode of this allele, so the row says the mode is not known.
+    #[test]
+    fn a_dominant_flag_on_an_xl_gene_does_not_make_the_row_x_linked_dominant() {
+        let c = pycompat::json::loads(
+            r#"{"genes_on_list": 3292, "set_aside": [], "carriers": [
+                  {"gene":"CLCN4","condition":"CLCN4-related X-linked intellectual disability syndrome","inheritance":"XL","dominant":"XLD","variant":"chrX:10200000 C>T","genotype":"het","significance":"Pathogenic"}
+                ]}"#,
+        )
+        .unwrap();
+        let lines = lines(&D::new(&c, "carrier")).unwrap();
+        let row = lines.iter().find(|l| l.starts_with("CLCN4 (")).unwrap();
+        assert!(!row.contains("X-linked dominant:"), "{row}");
+        assert!(row.contains("each son a 1 in 2 chance"), "{row}");
+        assert!(
+            row.contains("whether one changed copy can cause signs is not known"),
+            "{row}"
+        );
+    }
+
+    /// The full card, in both reports: the X-linked row says how it passes
+    /// on, and the card's caveat keeps the partner rule to autosomal
+    /// recessive genes and the father in a daughter's risk.
+    #[test]
+    fn the_full_card_gives_no_blanket_partner_rule_under_an_x_linked_row() {
+        let summary = Summary::parse(
+            r#"{"sample": "S", "generated_utc": "2026-01-02 03:04 UTC",
+                "run": {"started_utc": null, "declared_sex": "female"},
+                "databases": {"clinvar_release": null, "cpsr_clinvar_release": null, "hla_database": null},
+                "cyp2d6": null, "manifest": [], "not_run": [], "not_assessed": [],
+                "sections": {"carrier": {"state": "ok", "data": {"genes_on_list": 3292, "set_aside": [],
+                  "carriers": [{"gene":"DMD","condition":"Duchenne muscular dystrophy","inheritance":"XL","variant":"chrX:31500000 C>T","genotype":"het","significance":"Pathogenic"}]}}}}"#,
+        )
+        .unwrap();
+        for page in [
+            crate::text::report(&summary).unwrap(),
+            crate::html::report(&summary).unwrap(),
+        ] {
+            assert!(page.contains("each son a 1 in 2 chance"), "{page}");
+            assert!(
+                !page.contains("the result matters for a child when a partner carries a change in the same gene"),
+                "{page}"
+            );
+            assert!(
+                page.contains("a child is at risk when both partners carry a disease-causing change for the same condition"),
+                "{page}"
+            );
+            assert!(
+                page.contains(
+                    "the risk for a daughter also depends on the X she gets from her father"
+                ),
+                "{page}"
+            );
+        }
+    }
 }
