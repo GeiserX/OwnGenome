@@ -25,6 +25,11 @@ docker_log_has '^run .* bash /pgp-input-validation.sh normalize .*/vcf/sample1.v
   "step 14 did not validate the VCF against the reference index with tabix output"
 docker_log_has '^run .* chr22 chrX( |$)' "step 14 did not prepare chrX"
 docker_log_has '^run .*bcftools view -f PASS,\. -r ' "step 14 does not select PASS records per chromosome in one bcftools view"
+# The upload hints: TOPMed r3 on its own server, the 20-sample minimum, and no
+# fixed population.
+output_has imputation 'TOPMed r3 on https://imputation\.biodatacatalyst\.nhlbi\.nih\.gov'
+output_has imputation 'at least 20 samples per job'
+output_lacks imputation 'population=eur|TOPMed r2'
 
 missing_sites="${GENOME_DIR}/missing-panel-sites.tsv"
 : > "$FAKE_DOCKER_LOG"

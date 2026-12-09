@@ -233,10 +233,10 @@ The VCF identifies the converter in its header and leaves both nuclear and mitoc
 Imputation can expand your 600K chip variants to ~40M by predicting untyped genotypes from population reference panels. This significantly improves PRS variant matching.
 
 1. Prepare per-chromosome VCFs from the hg19 data
-2. Upload to the [TOPMed Imputation Server](https://imputation.biodatacatalyst.nhlbi.nih.gov/) — accepts single-sample submissions and outputs GRCh38 natively. This sends your genotypes off your machine: read the server's data policy first (see [step 14](14-imputation-prep.md#your-data-leaves-the-machine-here))
+2. Only with a cohort: the [TOPMed Imputation Server](https://imputation.biodatacatalyst.nhlbi.nih.gov/) (GRCh38 output) and the Michigan server both need at least 20 samples per job, so one person's chip file alone is refused. Upload as part of a cohort you have access to. This sends your genotypes off your machine: read the server's data policy first (see [step 14](14-imputation-prep.md#your-data-leaves-the-machine-here))
 3. Download the imputed VCF, filter to R2 > 0.3, and use as your pipeline input
 
-> **Note on Michigan Imputation Server:** MIS may require multiple samples per job (see [step 14 docs](14-imputation-prep.md)). TOPMed is generally more accessible for single-sample chip data. Check each server's current policies before uploading.
+> **Note on the imputation servers:** Neither public server documents a route for a single sample (see [step 14 docs](14-imputation-prep.md)). Without a cohort, use the chip VCF as it is. Check each server's current policies before uploading.
 
 ---
 
@@ -329,7 +329,7 @@ Convert to GRCh38 VCF (bcftools + liftover, see above)
     (optional)
          |
          v
-Impute via TOPMed server
+Impute via a server (needs a cohort of 20+ samples)
          |
          +---> Re-run step 25 with imputed VCF (better PRS)
 ```
@@ -361,7 +361,7 @@ The converter writes `##source=OwnGenome-chip-to-vcf`. For older conversions, th
 | Approach | Cost | Variants | Best For |
 |---|---|---|---|
 | Chip alone | $0 (already have data) | ~600K | PharmCAT, basic PRS |
-| Chip + imputation | $0 (free servers) | ~40M (imputed) | Better PRS |
+| Chip + imputation | $0 (free servers, but 20+ samples per job) | ~40M (imputed) | Better PRS |
 | Budget WGS (Novogene) | $200-400 | ~5M (observed) | Full pipeline |
 | Standard WGS (Nebula, Dante) | $300-600 | ~5M (observed) | Full pipeline + data retention |
 
