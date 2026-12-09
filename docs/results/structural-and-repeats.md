@@ -178,7 +178,7 @@ One SMN1 copy suggests SMA carrier status; two do not rule it out (two copies on
 
 The interval covers read sampling only, unless the locus catalog gives an error measured against assembled genomes: both reports and the live person page label it "95% interval for read sampling only" (or "for read sampling and the error measured against assembled genomes"), as step 46's message says. Aligner and library bias are not in it.
 
-Fewer repeats or a risk allele point to a higher Lp(a); a 4925G>A copy lowers the Lp(a) made from the chromosome that carries it. Neither tells which chromosome carries what, and `not seen` is not proof of absence at low depth. The count is a research estimate: the Lp(a) blood test is the measure, once in every adult. [Step 46](../46-lpa.md) explains the columns.
+Fewer repeats, or a G allele at rs10455872 (in studies of people of European descent), point to a higher Lp(a). rs3798220 is shown without a direction, because its association with Lp(a) differs by population ([Lee et al. 2017](https://pubmed.ncbi.nlm.nih.gov/27831500/)). A 4925G>A copy lowers the Lp(a) made from the chromosome that carries it. Neither tells which chromosome carries what, and `not seen` is not proof of absence at low depth. The count is a research estimate: the Lp(a) blood test is the measure, once in every adult. [Step 46](../46-lpa.md) explains the columns.
 
 ## Mobile Element Insertions (Step 50, opt-in)
 

@@ -1,0 +1,1 @@
+- The structural and repeats results guide now names rs10455872 G as the Lp(a) marker with a higher-Lp(a) association (in European-ancestry studies) and says rs3798220 is shown without a direction, as the report and the step 46 guide already do.
