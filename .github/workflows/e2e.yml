@@ -358,8 +358,9 @@ jobs:
           fi
 
       # On a pull request, only a batch tip (the tip key) and a dependency
-      # update (the dependency key) run the legs; scripts/ci/check-ci-keys.sh
-      # holds both keys. Every other pull request lands only as a car of a
+      # update (the dependency key, both from a branch of this repository)
+      # run the legs; the CI diet writes both keys the same way in every
+      # workflow. Every other pull request lands only as a car of a
       # batch tip, and the tip runs the cases again on the combined tree: the
       # car's own legs had no reader, and cost about 24,500 runner-minutes in
       # 29 days. Such a pull request keeps the picked cases in the summary

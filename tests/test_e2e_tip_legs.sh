@@ -3,8 +3,10 @@
 # dependency update; on any other pull request the legs are skipped and the
 # required check e2e passes, as it does out of scope.
 #   The step legs of e2e-scope reads the tip key and the dependency key,
-#   written exactly as scripts/ci/check-ci-keys.sh holds them, runs only on a
-#   pull request in scope, and the job output run takes its answer first.
+#   written exactly as every workflow writes them, runs only on a pull
+#   request in scope, and the job output run takes its answer first; the
+#   output deferred reaches the job e2e, which runs unless the run was
+#   cancelled, so a skipped leg can never skip the required check.
 #   Its run: script and the first step of the job e2e are then run for each
 #   kind of run: a plain branch, lander/ and review/ tips, renovate/,
 #   dependabot/ and deps/ updates, a fork that names its branch lander/,
@@ -15,7 +17,9 @@
 #   in the wrong order, or from the scope step alone, or the step writing
 #   true), a tip or a dependency update that skips them, a key without
 #   review/, a step that also runs on a push, a leg that does not wait on
-#   the plan, and a gate that fails a deferred pull request.
+#   the plan, a job e2e that is skipped with the legs, an output deferred
+#   that is not wired, and a gate that fails a deferred pull request or
+#   skips the results of a tip.
 # Needs Mike Farah's yq v4, as tests/test_release.sh does.
 # shellcheck disable=SC2016  # ${{ }} is workflow text for yq, never expanded here
 set -uo pipefail
@@ -110,6 +114,18 @@ check() {
   gate="${T}/gate.sh"
   yq -r '.jobs.e2e.steps[] | select(.id == "scope") | .run' "$f" > "$gate"
 
+  local v
+  v=$(yq -r '.jobs."e2e-scope".outputs.deferred' "$f")
+  [ "$v" = "\${{ steps.legs.outputs.deferred }}" ] || say "e2e-scope's output deferred is '${v}', not steps.legs.outputs.deferred"
+  v=$(yq -r '.jobs.e2e.steps[] | select(.id == "scope") | .env.DEFERRED' "$f")
+  [ "$v" = "\${{ needs.e2e-scope.outputs.deferred }}" ] || say "the job e2e reads DEFERRED as '${v}', not needs.e2e-scope.outputs.deferred"
+  v=$(yq -r '.jobs.e2e.steps[] | select(.id == "scope") | .env.RUN' "$f")
+  [ "$v" = "\${{ needs.e2e-scope.outputs.run }}" ] || say "the job e2e reads RUN as '${v}', not needs.e2e-scope.outputs.run"
+  # The required check must run when every leg is skipped: success() would
+  # skip it, and a skipped required check blocks the merge.
+  v=$(yq -r '.jobs.e2e.if' "$f")
+  [ "$v" = '${{ !cancelled() }}' ] || say "the job e2e runs on '${v}', not \${{ !cancelled() }}"
+
   # Every leg (a job on OG_HEAVY_RUNNER) and og wait on e2e-plan or on the
   # scope's run output, so no leg can start when run is false.
   for job in e2e-plan og; do
@@ -159,6 +175,21 @@ check() {
              GITHUB_STEP_SUMMARY=/dev/null bash -e "$gate" 2>&1) || grc=$?
       if [ "$grc" -ne 0 ] || ! grep -qx 'skip=true' "${T}/gout"; then
         say "${s}: the job e2e did not pass with its cases skipped (exit ${grc}): ${gout}"
+      fi
+      if [ "$want_def" = true ] && ! grep -qF 'batch tip' <<< "$gout"; then
+        say "${s}: the job e2e does not say the batch tip runs the cases: ${gout}"
+      fi
+      if [ "$want_def" != true ] && ! grep -qF 'No e2e cases are in scope' <<< "$gout"; then
+        say "${s}: the job e2e does not say no case is in scope: ${gout}"
+      fi
+    else
+      # With legs, the gate must go on to read their results.
+      : > "${T}/gout"
+      grc=0
+      gout=$(SCOPE=success RUN="$run" DEFERRED="$legs_def" GITHUB_OUTPUT="${T}/gout" \
+             GITHUB_STEP_SUMMARY=/dev/null bash -e "$gate" 2>&1) || grc=$?
+      if [ "$grc" -ne 0 ] || grep -q 'skip=' "${T}/gout"; then
+        say "${s}: the job e2e skipped or failed its result check (exit ${grc}): ${gout}"
       fi
     fi
   done
@@ -222,6 +253,12 @@ plant "og does not wait on the scope's answer" "the job og does not wait" \
   '.jobs.og.if = "${{ !cancelled() }}"'
 plant "a shard leg does not wait on the plan" "the leg e2e-shards does not wait" \
   '.jobs."e2e-shards".if = "${{ !cancelled() && needs.e2e-base.result == '"'success'"' }}"'
+plant "the required check skipped when the legs are" "the job e2e runs on" \
+  'del(.jobs.e2e.if)'
+plant "output deferred not wired" "output deferred is" \
+  'del(.jobs."e2e-scope".outputs.deferred)'
+plant "gate skips the result check of a tip" "skipped or failed its result check" \
+  "${G} | .run) |= sub(\"true\\) ;;\"; \"true) echo skip=true >> \\\"\\\$GITHUB_OUTPUT\\\" ;;\")"
 plant "gate fails a deferred pull request" "the job e2e did not pass" \
   "${G} | .run) |= sub(\"if \\\\[ \\\"\\\\\$DEFERRED\\\" = true \\\\]; then\"; \"if [ \\\"\\\$DEFERRED\\\" = true ]; then exit 1;\")"
 
