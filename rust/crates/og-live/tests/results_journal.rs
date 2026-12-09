@@ -615,6 +615,37 @@ fn apoe_text_stays_behind_its_warning() {
 }
 
 #[test]
+fn traits_rows_not_read_stay_on_the_card() {
+    let work = Work::new("journal-traits-unread");
+    let input = r#"{"sections":{"traits":{"state":"ok","data":{
+        "called":1,"not_covered":1,"other_allele":1,"low_gq":0,"rules":[],"apoe":[],"rows":[
+        {"rsid":"rs1","gene":"GENE1","trait":"Read trait","genotype":"A/G","status":"called",
+         "ancestry":"no","reading":"invented reading","note":""},
+        {"rsid":"rs2","gene":"GENE2","trait":"Missing trait","genotype":".","status":"not_covered",
+         "ancestry":"no","reading":"No genotype at this position in the gVCF (no reads, or a no-call): not read.","note":""},
+        {"rsid":"rs3","gene":"GENE3","trait":"Odd trait","genotype":"A/T","status":"other_allele",
+         "ancestry":"no","reading":"An allele this table does not describe at this position: not read.","note":""}
+    ]}}}}"#;
+    let doc = results(&summary(&work, input), &[]);
+    let traits = card(&doc, "traits-panel");
+    let rows = list(field(field(traits, "table"), "rows"));
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    let table = dumps(field(traits, "table"), &Default::default()).unwrap();
+    for want in [
+        "Missing trait",
+        "No genotype at this position in the gVCF",
+        "Odd trait",
+        "An allele this table does not describe at this position: not read.",
+    ] {
+        assert!(table.contains(want), "{want}: {table}");
+    }
+    // The allele the table does not describe is not shown as a genotype.
+    assert!(!table.contains("A/T"), "{table}");
+    let facts = dumps(field(traits, "facts"), &Default::default()).unwrap();
+    assert!(facts.contains("Other allele"), "{facts}");
+}
+
+#[test]
 fn widgets_keep_their_source_values_and_have_browser_drawers() {
     let work = Work::new("journal-widget-values");
     let input = r#"{"sections":{

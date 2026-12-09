@@ -1,0 +1,1 @@
+- The live traits card now keeps the sites that were not read (no genotype, a low-quality call, or an allele the table does not describe) as rows with their "not read" reading, and shows the "Other allele" count, as both reports do, so a marker that was not tested no longer looks like nothing to report.
