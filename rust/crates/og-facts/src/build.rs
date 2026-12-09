@@ -2114,26 +2114,14 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
             (None, None) => cov(gene, panel, "assessed", None, None, None),
         }
     };
-    let hide = secondary_findings::filtered(summary);
-    for (gene, _) in &ctx.panels.acmg {
-        if hide && secondary_findings::hides(gene) {
-            // Only CPIC can report coverage for an opted-out gene.
-            if !ctx.panels.cpic.contains(gene) {
-                seen.insert(gene.clone());
-            }
-        } else if seen.insert(gene.clone()) {
-            rows.push(screen(gene, if hide { "other" } else { ACMG_SF }));
-        }
-    }
-    for gene in &ctx.panels.cpic {
-        if !seen.insert(gene.clone()) {
-            continue;
-        }
-        let row = if gene.starts_with("HLA-") {
+    // The PGx side of a CPIC gene: HLA typing, PharmCAT's call, or step
+    // 36's agreed or probable CYP2D6 call.
+    let pgx_row = |gene: &str| -> Value {
+        if gene.starts_with("HLA-") {
             let typed = hla.is_some_and(|h| {
-                list(h, &["loci"]).iter().any(|l| {
-                    text(l, &["gene"]) == Some(gene.as_str()) && !list(l, &["alleles"]).is_empty()
-                })
+                list(h, &["loci"])
+                    .iter()
+                    .any(|l| text(l, &["gene"]) == Some(gene) && !list(l, &["alleles"]).is_empty())
             });
             if typed {
                 cov(gene, "cpic", "assessed", None, None, None)
@@ -2150,11 +2138,11 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
         } else if let Some(c) = cpic {
             let r = list(c, &["genes"])
                 .iter()
-                .find(|r| text(r, &["gene"]) == Some(gene.as_str()));
+                .find(|r| text(r, &["gene"]) == Some(gene));
             // A call PharmCAT's table does not hold (CYP2D6 from step 36):
             // the agreed call of two read-level callers, or a probable one.
             let own = ctx.facts.iter().find(|f| {
-                text(f, &["category"]) == Some("pgx") && text(f, &["gene"]) == Some(gene.as_str())
+                text(f, &["category"]) == Some("pgx") && text(f, &["gene"]) == Some(gene)
             });
             let agreed = own.is_some_and(|f| {
                 list(f, &["evidence", "tools"])
@@ -2198,7 +2186,43 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
                 None,
                 Some("the PGx steps (07, 27) did not run".to_owned()),
             )
-        };
+        }
+    };
+    let hide = secondary_findings::filtered(summary);
+    for (gene, _) in &ctx.panels.acmg {
+        if hide && secondary_findings::hides(gene) {
+            // Only CPIC can report coverage for an opted-out gene.
+            if !ctx.panels.cpic.contains(gene) {
+                seen.insert(gene.clone());
+            }
+        } else if seen.insert(gene.clone()) {
+            let mut row = screen(gene, if hide { "other" } else { ACMG_SF });
+            // A gene on both lists (RYR1, CACNA1S) has one row: the ClinVar
+            // screen alone does not make it assessed when its PGx call is
+            // missing.
+            if ctx.panels.cpic.contains(gene) && text(&row, &["state"]) == Some("assessed") {
+                let pgx = pgx_row(gene);
+                if text(&pgx, &["state"]) != Some("assessed") {
+                    let why = text(&pgx, &["note"]).unwrap_or("not assessed");
+                    put(&mut row, "state", s("partial"));
+                    put(&mut row, "reason", s("other"));
+                    put(
+                        &mut row,
+                        "note",
+                        s(&clean_text(&format!(
+                            "the ClinVar screen read this gene; for its PGx call, {why}"
+                        ))),
+                    );
+                }
+            }
+            rows.push(row);
+        }
+    }
+    for gene in &ctx.panels.cpic {
+        if !seen.insert(gene.clone()) {
+            continue;
+        }
+        let row = pgx_row(gene);
         // A call stands on the sites that define it. The rest of a carrier
         // gene is the ClinVar screen's, and a gene step 16b could not read
         // keeps that verdict: neither reads "assessed" on the call alone.

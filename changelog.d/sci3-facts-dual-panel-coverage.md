@@ -1,0 +1,1 @@
+- In the OwnHealth coverage map, a gene on both the ACMG secondary-findings list and the CPIC list (RYR1, CACNA1S) now reads partial, with the reason, when the ClinVar screen read it but its PGx call is missing (PharmCAT made no call, does not call the gene, or the PGx steps did not run), instead of assessed.
