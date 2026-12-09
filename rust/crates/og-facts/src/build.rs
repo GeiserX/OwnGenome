@@ -1812,10 +1812,14 @@ fn apoe_fact(ctx: &mut Ctx<'_>, summary: &Value) -> bool {
     true
 }
 
+/// What a short-read reading of the KIV-2 4925G>A splice variant cannot say.
+const LPA_SPLICE_CAVEAT: &str = "The KIV-2 4925G>A splice variant lowers the Lp(a) made from the copy that carries it, mostly on copies with few KIV-2 repeats. Short reads cannot tell which copy or which repeat carries it, so it does not correct or cancel the other LPA results. It is a research reading from a share of the reads; a blood test measures Lp(a).";
+
 /// Lp(a) from step 46 (the KIV-2 count) and step 42's two LPA sites. Only
 /// what was read goes in: a site with no step 42 row is not cited, the rs10455872
 /// G count needs a called genotype, and with neither a KIV-2 count nor a
-/// called site there is no fact. `None` when written, else why not.
+/// called site nor a KIV-2 4925G>A splice variant read as present or
+/// uncertain there is no fact. `None` when written, else why not.
 fn lpa_fact(ctx: &mut Ctx<'_>, summary: &Value) -> Option<&'static str> {
     let Some(lpa) = section(summary, "lpa") else {
         return Some("the Lp(a) step (46) did not run");
@@ -1846,10 +1850,21 @@ fn lpa_fact(ctx: &mut Ctx<'_>, summary: &Value) -> Option<&'static str> {
     let copies = (text(lpa, &["status"]) == Some("estimated"))
         .then(|| number(get(lpa, &["kiv2_copies"])))
         .flatten();
-    if copies.is_none() && called.is_empty() {
+    // Step 46's KIV-2 4925G>A splice variant, read apart from the count:
+    // present or uncertain goes in, with its reads and the copies that
+    // carry it; not seen, too little depth and not assessed do not.
+    let splice = get(lpa, &["null_allele"])
+        .filter(|m| matches!(text(m, &["status"]), Some("present" | "uncertain")));
+    if copies.is_none() && called.is_empty() && splice.is_none() {
         return Some(
             "neither the KIV-2 count (step 46) nor the two LPA sites (step 42) could be read",
         );
+    }
+    if copies.is_none() && called.is_empty() {
+        ctx.left_out.push((
+            "LPA".to_owned(),
+            "only the KIV-2 4925G>A splice variant was read: neither the KIV-2 count (step 46) nor the two LPA sites (step 42) could be read".to_owned(),
+        ));
     }
     let mut value = obj([]);
     let mut parts = Vec::new();
@@ -1886,6 +1901,25 @@ fn lpa_fact(ctx: &mut Ctx<'_>, summary: &Value) -> Option<&'static str> {
     } else {
         parts.push("KIV-2 count not estimated".to_owned());
     }
+    if let Some(m) = splice {
+        let status = text(m, &["status"]).unwrap_or_default();
+        put(&mut value, "kiv2_4925_status", s(status));
+        let reads = [text(m, &["alt_reads"]), text(m, &["depth"])];
+        let mut line = format!("KIV-2 4925G>A splice variant {status}");
+        if let [Some(alt), Some(depth)] = reads
+            && [alt, depth]
+                .iter()
+                .all(|n| n.bytes().all(|b| b.is_ascii_digit()))
+        {
+            line.push_str(&format!(", {alt} of {depth} reads carry it"));
+        }
+        if let Some(c) = number(get(m, &["copies"])) {
+            put(&mut value, "kiv2_4925_copies", Value::Float(c));
+            line.push_str(&format!(", about {c} copies"));
+        }
+        line.push_str(", a variant that lowers the Lp(a) made from the copy that carries it");
+        parts.push(line);
+    }
     // genomics.md 2.1: a finding that cites one site is keyed by its VRS
     // identifier, so when one LPA site is left out the other one keys it.
     let key = match variants.as_slice() {
@@ -1914,12 +1948,20 @@ fn lpa_fact(ctx: &mut Ctx<'_>, summary: &Value) -> Option<&'static str> {
             ("native", s("replicated association with effect size")),
             (
                 "pmids",
-                Value::Array(vec![Value::Int(20032323), Value::Int(27831500)]),
+                Value::Array(
+                    [20032323, 27831500]
+                        .into_iter()
+                        .chain(splice.map(|_| 28444229))
+                        .map(Value::Int)
+                        .collect(),
+                ),
             ),
         ]),
     );
     let basis = if copies.is_some() {
         "KIV-2 count is a read-depth estimate with an interval"
+    } else if called.is_empty() {
+        "the KIV-2 4925G>A splice variant only, a share of the reads over the repeat"
     } else {
         "observed LPA marker genotypes only"
     };
@@ -1931,6 +1973,9 @@ fn lpa_fact(ctx: &mut Ctx<'_>, summary: &Value) -> Option<&'static str> {
     let mut limitations = vec![s("A blood test measures Lp(a).")];
     if c_called {
         limitations.push(s(og_summary::lpa::C_MARKER_CAVEAT));
+    }
+    if splice.is_some() {
+        limitations.push(s(LPA_SPLICE_CAVEAT));
     }
     put(&mut fact, "limitations", Value::Array(limitations));
     put(&mut fact, "sensitivity", obj([("level", s("normal"))]));

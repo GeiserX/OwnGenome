@@ -737,17 +737,33 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
     let lp = data(summary, "lpa");
     let lpa_evidence = og_summary::lpa::evidence(lp);
     if lpa_evidence.has_signal() {
-        found.push(
-            Finding::new(
-                Level::Review,
-                "lpa",
-                &["lpa"],
-                "Genetic finding associated with higher Lp(a)",
-                lpa_evidence.message(),
-            )
-            .gene(&s("LPA"))
-            .evidence_fields(lp, &[("KIV-2 repeats", "kiv2_copies"), ("Class", "class")]),
-        );
+        // Step 46's KIV-2 4925G>A splice variant, read apart from the count:
+        // when present or uncertain, the finding says so beside the signal.
+        let splice = val(lp, "null_allele");
+        let splice_state = matches!(str_val(val(splice, "status")), "present" | "uncertain")
+            .then(|| smn1::marker_state(splice).ok())
+            .flatten();
+        let mut text = lpa_evidence.message();
+        if splice_state.is_some() {
+            text.push_str(
+                " The KIV-2 4925G>A splice variant was also read. It lowers the Lp(a) made from \
+                 the copy that carries it, but short reads cannot tell which copy that is, so it \
+                 does not cancel this finding.",
+            );
+        }
+        let mut finding = Finding::new(
+            Level::Review,
+            "lpa",
+            &["lpa"],
+            "Genetic finding associated with higher Lp(a)",
+            text,
+        )
+        .gene(&s("LPA"))
+        .evidence_fields(lp, &[("KIV-2 repeats", "kiv2_copies"), ("Class", "class")]);
+        if let Some(state) = splice_state {
+            finding = finding.evidence("KIV-2 4925G>A splice variant", &s(&state));
+        }
+        found.push(finding);
     }
     for c in rows(val(data(summary, "chip"), "calls")) {
         add_row(found, "chip", Level::Review, || {
@@ -1531,6 +1547,43 @@ mod tests {
         let found = findings_of(&htt(FULL, ""));
         assert_eq!(found[0].title, "HTT repeat in the full-mutation range");
         assert!(!found[0].text.contains("reduced"), "{}", found[0].text);
+    }
+
+    /// A higher-Lp(a) finding names a KIV-2 4925G>A splice variant read as
+    /// present or uncertain, and only then.
+    #[test]
+    fn live_lpa_finding_names_the_4925_splice_variant() {
+        let at = |status: &str| {
+            parse(&format!(
+                r#""lpa": {{"state": "ok", "data": {{"status": "estimated", "kiv2_copies": "15.0",
+                    "ci95_low": "13.0", "ci95_high": "17.0", "class": "low", "message": "ok",
+                    "advice": ".", "risk_alleles": 0, "variants": [],
+                    "null_allele": {{"marker": "LPA KIV-2 4925G>A", "rsid": "rs1484919544",
+                        "status": "{status}", "alt_reads": "9", "depth": "640", "fraction": ".",
+                        "copies": ".", "kiv2_copies": "15.0", "message": "."}}}}}}"#
+            ))
+        };
+        let found = findings_of(&at("present"));
+        let lpa: Vec<_> = found.iter().filter(|f| f.card == "lpa").collect();
+        assert_eq!(lpa.len(), 1, "{}", found.len());
+        assert!(
+            lpa[0].text.contains("4925G>A splice variant was also read"),
+            "{}",
+            lpa[0].text
+        );
+        assert!(
+            evidence_of(lpa[0])
+                .iter()
+                .any(|e| e.contains("KIV-2 4925G>A splice variant")
+                    && e.contains("present, 9 of 640 reads")),
+            "{:?}",
+            evidence_of(lpa[0])
+        );
+        let found = findings_of(&at("not seen"));
+        let lpa: Vec<_> = found.iter().filter(|f| f.card == "lpa").collect();
+        assert_eq!(lpa.len(), 1, "{}", found.len());
+        assert!(!lpa[0].text.contains("4925G>A"), "{}", lpa[0].text);
+        assert!(!evidence_of(lpa[0]).iter().any(|e| e.contains("4925G>A")));
     }
 
     /// The KIV-2 fact and the whisker say the interval covers read sampling
