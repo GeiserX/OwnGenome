@@ -9,17 +9,19 @@ set -euo pipefail
 . "$(dirname "$0")/family-random.sh"
 awk "$family_random"'
 BEGIN {
-  family_seed(38); OFS = "\t"
+  family_seed(38); OFS = "\t"; q = ":50:30"
   print "##fileformat=VCFv4.2"
   print "##contig=<ID=chr1,length=248956422>"
   print "##contig=<ID=chr2,length=242193529>"
   print "##contig=<ID=chrX,length=156040895>"
   print "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">"
+  print "##FORMAT=<ID=GQ,Number=1,Type=Integer,Description=\"Genotype quality\">"
+  print "##FORMAT=<ID=DP,Number=1,Type=Integer,Description=\"Read depth\">"
   print "#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO", "FORMAT", "gpa", "gma", "dad", "mum", "kid"
   span("chr1", 1000000, 41000000); span("chr2", 1000000, 11000000); span("chr2", 21000000, 31000000)
   span("chrX", 5000000, 15000000)
 }
-function gt(a, b) { return a <= b ? a "/" b : b "/" a }
+function gt(a, b) { return (a <= b ? a "/" b : b "/" a) q }
 function r() { return family_rand() < 0.5 ? 0 : 1 }
 function span(chrom, lo, hi,   pos, gpa1, gpa2, gma1, gma2, mum1, mum2, planted, from_dad) {
   for (pos = lo; pos < hi; pos += 2000) {
@@ -27,12 +29,12 @@ function span(chrom, lo, hi,   pos, gpa1, gpa2, gma1, gma2, mum1, mum2, planted,
     planted = chrom == "chr1" && (pos == 5000000 || pos == 9000000 || pos == 13000000)
     if (planted) { gpa1 = 0; gpa2 = 0; gma1 = 1; gma2 = 1; mum1 = 0; mum2 = 0 }
     if (chrom == "chrX") {
-      print chrom, pos, ".", "A", "G", "50", "PASS", ".", "GT", gpa1, gt(gma1, gma2), gma1, gt(mum1, mum2), mum1
+      print chrom, pos, ".", "A", "G", "50", "PASS", ".", "GT:GQ:DP", gpa1 q, gt(gma1, gma2), gma1 q, gt(mum1, mum2), mum1 q
       continue
     }
     from_dad = (chrom == "chr1" && pos < 20000000) ? gpa1 : gma1
     if (planted) from_dad = gma1
-    print chrom, pos, ".", "A", "G", "50", "PASS", ".", "GT", gt(gpa1, gpa2), gt(gma1, gma2), gt(gpa1, gma1), gt(mum1, mum2), gt(from_dad, mum1)
+    print chrom, pos, ".", "A", "G", "50", "PASS", ".", "GT:GQ:DP", gt(gpa1, gpa2), gt(gma1, gma2), gt(gpa1, gma1), gt(mum1, mum2), gt(from_dad, mum1)
   }
 }' > 3gen.vcf
 gzip -n -c 3gen.vcf > 3gen.vcf.gz

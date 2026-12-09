@@ -104,6 +104,8 @@ fn family_vcf(path: &Path) -> String {
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=248956422>\n\
          ##contig=<ID=chr2,length=242193529>\n##contig=<ID=chrX,length=156040895>\n\
          ##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n\
+         ##FORMAT=<ID=GQ,Number=1,Type=Integer,Description=\"Genotype quality\">\n\
+         ##FORMAT=<ID=DP,Number=1,Type=Integer,Description=\"Read depth\">\n\
          #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT",
     );
     for s in samples {
@@ -150,9 +152,10 @@ fn family_vcf(path: &Path) -> String {
                         gt(from_dad, mum1),
                     ]
                 };
+                let cells: Vec<String> = g.iter().map(|g| format!("{g}:50:30")).collect();
                 out += &format!(
-                    "{chrom}\t{pos}\t.\tA\tG\t50\tPASS\t.\tGT\t{}\n",
-                    g.join("\t")
+                    "{chrom}\t{pos}\t.\tA\tG\t50\tPASS\t.\tGT:GQ:DP\t{}\n",
+                    cells.join("\t")
                 );
                 pos += STEP;
             }
@@ -503,6 +506,80 @@ fn trio_duo_no_par_and_report() {
             a == b,
             "report writes {name}, the same bytes on a second run"
         );
+    }
+    fs::remove_dir_all(d).unwrap();
+}
+
+/// chr1 from 1 Mb, every 25 kb: the grandchild got the grandfather's copy
+/// all along. At 30 sites from 5 Mb (725 kb) the grandmother's column holds
+/// `cell` instead of her true 1/1, with the grandfather 0/1 there: called
+/// 0/0, it makes those sites point to her copy.
+fn weak_run_vcf(path: &Path, cell: &str) -> String {
+    let mut out = String::from(
+        "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=248956422>\n\
+         #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tgpa\tgma\tdad\tmum\tkid\n",
+    );
+    let good = |g: &str| format!("{g}:40:30:PASS");
+    for i in 0..400 {
+        let pos = 1_000_000 + i * 25_000;
+        let planted = (5_000_000..5_000_000 + 30 * 25_000).contains(&pos);
+        let (gpa, gma) = if planted {
+            (good("0/1"), cell.to_owned())
+        } else {
+            (good("0/0"), good("1/1"))
+        };
+        out += &format!(
+            "chr1\t{pos}\t.\tA\tG\t50\tPASS\t.\tGT:GQ:DP:FT\t{gpa}\t{gma}\t{}\t{}\t{}\n",
+            good("0/1"),
+            good("0/0"),
+            good("0/0"),
+        );
+    }
+    fs::write(path, out).unwrap();
+    path.display().to_string()
+}
+
+/// A run of 20 or more weak genotypes over 500 kb is no evidence of a
+/// crossover: a call with GQ under 20, depth under 10, no GQ or depth, or a
+/// failed FT counts as no call. The same run with good calls still makes
+/// a segment of the grandmother's copy.
+#[test]
+fn weak_genotypes_make_no_grandparent_segment() {
+    let d = scratch("weak");
+    let members = members_tsv(&d.join("members.tsv"), true);
+    let cases = [
+        ("0/0:40:30:PASS", 3),
+        ("0/0:0:0:PASS", 1),
+        ("0/0:5:30:PASS", 1),
+        ("0/0:40:3:PASS", 1),
+        ("0/0:.:.:.", 1),
+        ("0/0:40:30:LowQual", 1),
+    ];
+    for (k, (cell, want)) in cases.into_iter().enumerate() {
+        let vcf = weak_run_vcf(&d.join(format!("{k}.vcf")), cell);
+        let out = d.join(format!("out{k}"));
+        let rc = family(&[
+            "segments",
+            "--members",
+            &members,
+            "--vcf",
+            &vcf,
+            "--out-dir",
+            out.to_str().unwrap(),
+        ]);
+        assert_eq!(rc, 0, "og family segments exits 0");
+        let rows = read_tsv(&out.join("kid_segments.tsv"));
+        let pat = pick(&rows, "paternal", "chr1");
+        let names: Vec<&str> = pat.iter().map(|r| r["ancestor"].as_str()).collect();
+        assert_eq!(pat.len(), want, "grandmother's call {cell}: {names:?}");
+        assert_eq!(names[0], "gpa", "grandmother's call {cell}: {names:?}");
+        if want == 1 {
+            assert_eq!(
+                n(pat[0], "sites"),
+                370,
+                "{cell}: the weak sites tell nothing"
+            );
+        }
     }
     fs::remove_dir_all(d).unwrap();
 }

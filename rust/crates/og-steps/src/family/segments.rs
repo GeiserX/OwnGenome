@@ -4,7 +4,8 @@
 //! two copies each stretch is.
 //!
 //! A site tells something when the parent is heterozygous and the
-//! genotypes give the allele the parent passed on. Stretches are smoothed:
+//! genotypes give the allele the parent passed on; a genotype under
+//! [`MIN_GQ`] or [`MIN_DP`] counts as no call. Stretches are smoothed:
 //! a run of sites pointing to the other copy is kept only with
 //! [`MIN_SITES`] sites over [`MIN_BP`] bases; a shorter run (a genotype
 //! error, a gene conversion) is absorbed and counted as discordant. A
@@ -45,6 +46,13 @@ pub const MIN_SITES: usize = 20;
 pub const MIN_BP: i64 = 500_000;
 /// No site for this many bases: the stretch is split.
 pub const MAX_GAP: i64 = 5_000_000;
+/// A genotype the map uses needs GQ and depth (DP, else MIN_DP) of at
+/// least these, the floors of a `pass` de novo candidate, and no failed FT:
+/// a weaker call counts as no call. A run of weak calls (a stretch with no
+/// reads that a joint caller still writes as 0/0) would otherwise read as
+/// a crossover.
+pub const MIN_GQ: i128 = 20;
+pub const MIN_DP: i128 = 10;
 /// chr1 to chr22, then chrX: the map's chromosomes, in its order.
 pub const N_CHROMS: usize = 23;
 const X: usize = 22;
@@ -292,12 +300,13 @@ impl Collector {
         if gi.is_none() {
             return Ok(());
         }
+        let q = Quality::new(cols.get(8).copied().unwrap_or_default());
         for ch in &mut self.children {
-            let Some(cg) = calls.gt(ch.col)? else {
+            let Some(cg) = q.gt(calls, ch.col)? else {
                 continue;
             };
             for ln in &mut ch.links {
-                let Some(pg) = calls.gt(ln.pcol)? else {
+                let Some(pg) = q.gt(calls, ln.pcol)? else {
                     continue;
                 };
                 if pg.len() != 2 || pg[0] == pg[1] {
@@ -314,7 +323,7 @@ impl Collector {
                         Some(cg[0])
                     } else {
                         let fg = match ch.fcol {
-                            Some(c) => calls.gt(c)?,
+                            Some(c) => q.gt(calls, c)?,
                             None => None,
                         };
                         let Some(fg) = fg else { continue };
@@ -329,7 +338,7 @@ impl Collector {
                     }
                     let k = usize::from(ln.side == Side::Maternal);
                     let other = match ch.other[k] {
-                        Some(c) => calls.gt(c)?,
+                        Some(c) => q.gt(calls, c)?,
                         None => None,
                     };
                     passed_on(&cg, Some(&pg), other.as_deref(), ln.side == Side::Paternal)
@@ -345,7 +354,7 @@ impl Collector {
                              calls: &mut Calls<'_>|
                  -> std::result::Result<Option<Alleles>, Die> {
                     match c {
-                        Some(c) => calls.gt(c),
+                        Some(c) => q.gt(calls, c),
                         None => Ok(None),
                     }
                 };
@@ -380,6 +389,57 @@ impl Collector {
             }
         }
         Ok(())
+    }
+}
+
+/// Where GQ, DP, MIN_DP and FT sit in a record's FORMAT.
+struct Quality {
+    gq: Option<usize>,
+    dp: Option<usize>,
+    min_dp: Option<usize>,
+    ft: Option<usize>,
+}
+
+impl Quality {
+    fn new(format: &[u8]) -> Self {
+        let at = |k: &[u8]| vcf::format_index(format, k);
+        Quality {
+            gq: at(b"GQ"),
+            dp: at(b"DP"),
+            min_dp: at(b"MIN_DP"),
+            ft: at(b"FT"),
+        }
+    }
+
+    /// The genotype of the sample in column `col`, `None` when it is not
+    /// called or is under [`MIN_GQ`] or [`MIN_DP`] (a missing value
+    /// counts as under), or its FT is set and not `PASS`.
+    fn gt(&self, calls: &mut Calls<'_>, col: usize) -> std::result::Result<Option<Alleles>, Die> {
+        let Some(g) = calls.gt(col)? else {
+            return Ok(None);
+        };
+        let mut num = |i: Option<usize>| -> std::result::Result<Option<i128>, Die> {
+            let Some(i) = i else { return Ok(None) };
+            Ok(calls
+                .val(col, i)?
+                .and_then(|v| std::str::from_utf8(v).ok())
+                .and_then(|v| pycompat::num::parse_int(v).ok()))
+        };
+        let gq = num(self.gq)?;
+        let dp = match num(self.dp)? {
+            Some(v) => Some(v),
+            None => num(self.min_dp)?,
+        };
+        if gq.is_none_or(|v| v < MIN_GQ) || dp.is_none_or(|v| v < MIN_DP) {
+            return Ok(None);
+        }
+        if let Some(i) = self.ft
+            && let Some(ft) = calls.val(col, i)?
+            && !matches!(ft, b"" | b"." | b"PASS")
+        {
+            return Ok(None);
+        }
+        Ok(Some(g))
     }
 }
 
