@@ -1,0 +1,1 @@
+- The KIR lines of the HLA section now mark a gene low confidence when T1K gives an allele quality 0 or below, and cap its tied candidates as the HLA rows do, so an unconfident KIR call no longer reads as a typed gene.

@@ -204,15 +204,37 @@ pub fn kir_lines(kir: &Value) -> Result<Vec<(String, String)>, Malformed> {
     for g in items(Some(need(kir, "typed", p)?), p)? {
         let alleles = items(Some(need(g, "alleles", gp)?), gp)?;
         let quals = items(Some(need(g, "quality", gp)?), gp)?;
+        let n = items(get(g, "candidates", gp)?.filter(|v| truthy(v)), gp)?;
         let mut parts = Vec::new();
-        for (a, q) in alleles.iter().zip(quals) {
+        for (i, (a, q)) in alleles.iter().zip(quals).enumerate() {
+            let many = match n.get(i) {
+                Some(c) => {
+                    num(Some(c))
+                        .ok_or_else(|| Malformed("a KIR candidate count is not a number".into()))?
+                        > MAX_CANDIDATES
+                }
+                None => false,
+            };
+            if many && !is_str(Some(q), "") && quality(q)? <= 0.0 {
+                parts.push(format!(
+                    "no confident call ({} candidates, quality {})",
+                    py(&n[i])?,
+                    py(q)?
+                ));
+                continue;
+            }
             let mut t = text_of(a, "a KIR allele")?;
             if !is_str(Some(q), "") {
                 t += &format!(" (quality {})", py(q)?);
             }
             parts.push(t);
         }
-        out.push((py(need(g, "gene", gp)?)?, parts.join(" / ")));
+        let mut line = parts.join(" / ");
+        // As for HLA: T1K says to ignore an allele of quality 0 or below.
+        if get(g, "low_confidence", gp)?.is_some_and(truthy) {
+            line += "; low confidence (T1K quality 0 or below)";
+        }
+        out.push((py(need(g, "gene", gp)?)?, line));
     }
     let not_called = need(kir, "not_called", p)?;
     if truthy(not_called) {

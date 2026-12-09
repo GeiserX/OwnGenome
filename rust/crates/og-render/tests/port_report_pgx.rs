@@ -548,6 +548,21 @@ fn the_kir_block_lists_each_typed_gene_then_the_genes_with_no_allele() {
             ),
         ]
     );
+    // A gene the summary marks low confidence says so, and a capped
+    // quality-0 allele reads as no confident call.
+    let weak = loads(
+        r#"{"reason": "", "typed": [{"gene": "KIR3DL2", "alleles": ["KIR3DL2*001,KIR3DL2*002,KIR3DL2*003"],
+            "quality": ["0"], "candidates": [5], "low_confidence": true}], "not_called": []}"#,
+    )
+    .expect("json");
+    assert_eq!(
+        hla::kir_lines(&weak).expect("lines"),
+        [(
+            "KIR3DL2".to_owned(),
+            "no confident call (5 candidates, quality 0); low confidence (T1K quality 0 or below)"
+                .to_owned()
+        )]
+    );
     let why = loads(r#"{"reason": "KIR=false", "typed": [], "not_called": ["X"]}"#).expect("json");
     assert_eq!(
         hla::kir_lines(&why).expect("lines"),
