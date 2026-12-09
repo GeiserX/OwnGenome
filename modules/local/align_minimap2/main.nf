@@ -146,7 +146,7 @@ process ALIGN_MINIMAP2 {
         ${fastq_2} \\
         | samtools fixmate -@ ${task.cpus} -u -m - - \\
         | samtools sort -u -@ ${task.cpus} -m ${sort_mb}M -T sort_tmp/sort - \\
-        | samtools markdup -@ ${task.cpus} --write-index -T sort_tmp/markdup - ${meta.id}_sorted.bam##idx##${meta.id}_sorted.bam.bai \\
+        | samtools markdup -@ ${task.cpus} -S --write-index -T sort_tmp/markdup - ${meta.id}_sorted.bam##idx##${meta.id}_sorted.bam.bai \\
         || {
             pipe_status=("\${PIPESTATUS[@]}")
             rc=1

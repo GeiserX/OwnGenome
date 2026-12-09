@@ -99,6 +99,10 @@ docker_log_has 'fixmate[^|]*-@[^|]*threads[^|]*-u[^|]*-m' \
   "step 02 did not give fixmate -@ THREADS"
 docker_log_has 'markdup[^|]*-@[^|]*threads[^|]*--write-index[^|]*out[^|]*#idx[^|]*out[^|]*[.]bai' \
   "step 02 did not have markdup write the .bai (--write-index, ##idx##<BAM>.bai)"
+docker_log_has 'markdup[^|]* -S ' \
+  "step 02 runs markdup without -S: supplementary records of a duplicate keep no duplicate flag"
+grep -q 'samtools markdup [^|]* -S ' "${REPO_ROOT}/modules/local/align_minimap2/main.nf" ||
+  fail "ALIGN_MINIMAP2 runs markdup without -S: supplementary records of a duplicate keep no duplicate flag"
 if awk '/ samtools index / { bad = 1 } END { exit !bad }' "$FAKE_DOCKER_LOG"; then
   fail "step 02 still reads the BAM again with a separate samtools index"
 fi
@@ -156,6 +160,8 @@ docker_log_has 'fixmate[^|]*-@[^|]*threads[^|]*-u[^|]*-m' \
   "step 02a did not give fixmate -@ THREADS"
 docker_log_has 'markdup[^|]*-@[^|]*threads[^|]*--write-index[^|]*out[^|]*#idx[^|]*out[^|]*[.]bai' \
   "step 02a did not have markdup write the .bai (--write-index, ##idx##<BAM>.bai)"
+docker_log_has 'markdup[^|]* -S ' \
+  "step 02a runs markdup without -S: supplementary records of a duplicate keep no duplicate flag"
 if awk '/ samtools index / { bad = 1 } END { exit !bad }' "$FAKE_DOCKER_LOG"; then
   fail "step 02a still reads the BAM again with a separate samtools index"
 fi
