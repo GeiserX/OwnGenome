@@ -1,0 +1,1 @@
+- `docs/long-read-guide.md` no longer offers Sniffles2 as the long-read replacement for CNVpytor (step 18). Sniffles2 reports some deletions and duplications from split and spanning reads, but the long-read run has no read-depth CNV caller, so genome-wide copy number is not assessed; a depth caller such as Spectre or QDNAseq runs outside the pipeline.
