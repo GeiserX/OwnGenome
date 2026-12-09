@@ -793,3 +793,7 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+vcf-csq-rank	gnomad	out.vcf	per-gene transcript ranking: each gene offers its MANE, else canonical, else most severe entry, and the most severe gene wins; entries without a gene count only when no entry names one (the fuzz records give gene-less entries MANE values)
+vcf-csq-rank	edge	out.vcf	per-gene transcript ranking: each gene offers its MANE, else canonical, else most severe entry, and the most severe gene wins; entries without a gene count only when no entry names one (the fuzz records give gene-less entries MANE values)
+vcf-csq-rank	edge-floors	out.vcf	per-gene transcript ranking: each gene offers its MANE, else canonical, else most severe entry, and the most severe gene wins; entries without a gene count only when no entry names one (the fuzz records give gene-less entries MANE values)
+vcf-csq-rank	synthetic-500k	out.vcf	per-gene transcript ranking: each gene offers its MANE, else canonical, else most severe entry, and the most severe gene wins; entries without a gene count only when no entry names one (the fuzz records give gene-less entries MANE values)
