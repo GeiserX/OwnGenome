@@ -531,7 +531,7 @@ fn a_truncating_apob_clinvar_hit_is_no_hypercholesterolemia_finding() {
         APOB.0, APOB.1, OK.0, OK.1
     );
     for rec in [other_gene, no_csq] {
-        let v = tier(vec![hit(APOB, "APOB")], Some(&[rec.clone()]));
+        let v = tier(vec![hit(APOB, "APOB")], Some(std::slice::from_ref(&rec)));
         let rep = of(&v, "clinvar_hits", "APOB");
         assert_eq!(rep.len(), 1, "{rec}: {v:?}");
         assert!(
