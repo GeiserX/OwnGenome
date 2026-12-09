@@ -1202,9 +1202,25 @@ fn side_values(summary: Option<&Value>) -> Got<Vec<Cell>> {
                 .find(|(k, _)| same_key(k, &s(name)))
                 .map_or(dot.clone(), |e| e.1.clone())
         };
+        // A low or medium call says so in its cell, as the step's own table
+        // does: the side-by-side view has no confidence column.
+        let qualify = |v: Value, k: &Value| -> Got<Value> {
+            let mut conf = None;
+            for x in &systems {
+                if same_key(at(x, "system")?, k) {
+                    conf = Some(at(x, "confidence")?.clone());
+                }
+            }
+            Ok(match (&v, conf) {
+                (Value::Str(p), Some(Value::Str(c))) if c == "low" || c == "medium" => {
+                    s(&format!("{p} ({c} confidence)"))
+                }
+                _ => v,
+            })
+        };
         let named = |k: &str, name: &str| -> Got<Value> {
             let v = at(&bt, k)?;
-            Ok(if truthy(v) { v.clone() } else { look(name) })
+            qualify(if truthy(v) { v.clone() } else { look(name) }, &s(name))
         };
         out.push(("Blood groups".into(), s("ABO"), named("abo", "ABO")?, old));
         out.push(("Blood groups".into(), s("RhD"), named("rhd", "RhD")?, old));
@@ -1216,7 +1232,7 @@ fn side_values(summary: Option<&Value>) -> Got<Vec<Cell>> {
                     .iter()
                     .find(|(o, _)| same_key(o, k))
                     .map_or(dot.clone(), |e| e.1.clone());
-                out.push(("Blood groups".into(), k.clone(), v, old));
+                out.push(("Blood groups".into(), k.clone(), qualify(v, k)?, old));
             }
         }
     }

@@ -124,8 +124,12 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
         }
         "bloodtype" => {
             let d = summary.section("bloodtype").data;
-            out.facts(d, &[("ABO", "abo"), ("RhD", "rhd")]);
             let systems = array(d, "systems")?;
+            // The headline carries its confidence when low or medium.
+            for (label, key) in [("ABO", "abo"), ("RhD", "rhd")] {
+                let value = cell(val(d, key));
+                out.fact(label, bloodtype::headline(&value, label, systems)?);
+            }
             out.fields_table(
                 &["System", "Predicted phenotype", "Genotype", "Confidence"],
                 systems,
@@ -197,8 +201,9 @@ mod tests {
                     {{"gene": "GENE2", "trait": "Example filtered trait", "genotype": "C/T",
                      "status": "low_gq", "reading": "{FILTERED_READING}", "note": "Study note"}}
                 ]}}}},
-                "bloodtype": {{"data": {{"systems": [
-                    {{"system": "ABO", "note": "Rare ABO alleles are outside this panel"}},
+                "bloodtype": {{"data": {{"abo": "A1", "rhd": "D+", "systems": [
+                    {{"system": "ABO", "confidence": "low", "note": "Rare ABO alleles are outside this panel"}},
+                    {{"system": "RhD", "confidence": "high"}},
                     {{"system": "RhD", "note": "RhD needs read depth"}},
                     {{"system": "Duffy", "note": "Duffy phase was unknown"}},
                     {{"system": "Kell", "note": "Kell study note"}}
@@ -244,6 +249,18 @@ mod tests {
                 "ABO: Rare ABO alleles are outside this panel",
                 "RhD: RhD needs read depth",
                 "Duffy: Duffy phase was unknown",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_abo_and_rhd_facts_carry_a_low_confidence() {
+        let bloodtype = card("bloodtype", &summary()).unwrap();
+        assert_eq!(
+            bloodtype.facts,
+            [
+                strings(["ABO", "A1 (low confidence)"]),
+                strings(["RhD", "D+"]),
             ]
         );
     }
