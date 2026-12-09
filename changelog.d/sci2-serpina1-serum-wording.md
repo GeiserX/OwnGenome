@@ -1,0 +1,1 @@
+- Step 42's SERPINA1 rule no longer says that "a serum alpha-1 antitrypsin level confirms a deficiency". Its note now says a deficiency is diagnosed from a serum level read with Pi typing or gene testing, and that inflammation and pregnancy raise the level, so a normal level alone does not rule one out. The PiMM reading says no S and no Z were detected at the two sites read.
