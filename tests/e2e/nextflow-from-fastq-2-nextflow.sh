@@ -121,6 +121,7 @@ HDR=$(sam view -H "$BAM" 2>/dev/null)
 TAB=$'\t'
 check "@RG SM equals the sample name (${P})" has "^@RG.*${TAB}SM:${P}(${TAB}|\$)" "$HDR"
 check "the BAM header records samtools markdup" has '^@PG.*ID:samtools.*markdup' "$HDR"
+check "markdup flagged the supplementary records of duplicates (-S)" has '^@PG.*ID:samtools.*CL:samtools markdup .* -S ' "$HDR"
 check_ge "reads flagged as duplicates" "$(sam flagstat "$BAM" 2>/dev/null | awk '/ duplicates$/ {print $1; exit}')" 1
 check "fastp's report is published" nonempty "${R}/fastq_trimmed/${P}_fastp.json"
 check_eq "trimmed reads published (they stay in the work directory)" \

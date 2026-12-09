@@ -1,0 +1,1 @@
+- Steps 02 and 02a and the Nextflow `ALIGN_MINIMAP2` task run `samtools markdup -S`, so the supplementary records (split-off parts) of a duplicate read are flagged as duplicates too. Before, a duplicated split read still added depth to the gene and exon callability counts. BAMs aligned before this change keep the old marking until they are aligned again.
