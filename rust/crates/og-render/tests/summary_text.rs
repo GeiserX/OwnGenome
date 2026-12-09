@@ -814,13 +814,13 @@ fn repeat_reports_show_the_sizing_limits_and_extra_tract_readings() {
             &[
                 "CFTR intron 9 (legacy IVS8) TG and poly-T tract: TG11/TG12 5T/7T",
                 "    5T: 1 copy",
-                "UGT1A1 promoter TA repeat: *1/*28",
+                "UGT1A1 promoter TA repeat: TA6/TA7",
                 "SLC6A4 5-HTTLPR promoter length polymorphism: not tested",
             ],
         );
         has(
             card(html, "Repeat Expansions"),
-            &["TG11/TG12 5T/7T", "5T: 1 copy", "*1/*28", "5-HTTLPR"],
+            &["TG11/TG12 5T/7T", "5T: 1 copy", "TA6/TA7", "5-HTTLPR"],
         );
     });
 

@@ -1404,7 +1404,7 @@ fn extra_repeats_keep_the_two_cftr_tracts_and_ugt1a1_agreement() {
     expect(cftr, "phase", r#""not_needed""#);
     assert!(string(cftr, "reading").starts_with("5T: 1 copy with the 5T poly-T tract"));
     assert!(string(cftr, "reading").contains("No R117H copy"));
-    ugt1a1_call(&summary, "*1/*28", "agrees");
+    ugt1a1_call(&summary, "TA6/TA7", "agrees");
     assert!(string(repeat_reading(&summary, "UGT1A1"), "reading").contains("TA6/TA7"));
     let slc6a4 = repeat_reading(&summary, "SLC6A4");
     expect(slc6a4, "status", r#""not_tested""#);
@@ -1420,7 +1420,7 @@ fn extra_repeats_without_5t_or_a_pharmcat_call() {
     expect(cftr, "genotype", r#""TG11-7T/TG11-7T""#);
     expect(cftr, "five_t", "false");
     assert!(string(cftr, "reading").starts_with("No 5T copy"));
-    ugt1a1_call(&summary, "*1/*1", "not_compared");
+    ugt1a1_call(&summary, "TA6/TA6", "not_compared");
 }
 
 #[test]
@@ -1443,7 +1443,7 @@ fn extra_repeats_keep_unknown_phase_and_pharmcat_disagreement() {
     expect(cftr, "phase", r#""unknown""#);
     assert!(string(cftr, "reading").contains("phase unknown"));
     assert!(string(cftr, "reading").contains("TG12 on the 5T copy"));
-    ugt1a1_call(&summary, "*28/*28", "differs");
+    ugt1a1_call(&summary, "TA7/TA7", "differs");
 }
 
 #[test]
@@ -1463,7 +1463,7 @@ fn extra_repeats_put_r117h_in_cis_with_two_5t_copies_and_name_ugt1a1_stars() {
     expect(repeat_reading(&summary, "CFTR"), "phase", r#""in_cis""#);
     assert_eq!(
         string(repeat_reading(&summary, "UGT1A1"), "genotype"),
-        "*36/*37"
+        "TA5/TA8"
     );
 }
 
@@ -1497,7 +1497,39 @@ fn combined_ugt1a1_agrees(case: &str, pharmcat: &str) {
             ..ExtraRepeats::default()
         },
     );
-    ugt1a1_call(&d.collect(), "*1/*28", "agrees");
+    ugt1a1_call(&d.collect(), "TA6/TA7", "agrees");
+}
+
+#[test]
+fn a_ta6_pair_is_not_named_star_1_star_1_beside_a_coding_allele_call() {
+    // TA6 is the promoter of *1 and of *6 alike: *6 is a coding variant the
+    // repeat does not read, so two TA6 copies are not a *1/*1 haplotype call.
+    let d = Sample::new("extra-repeats-ugt1a1-star6", "S");
+    put_extra_repeats(
+        &d,
+        ExtraRepeats {
+            ugt: "7/7",
+            pharmcat: Some("*6/*6"),
+            ..ExtraRepeats::default()
+        },
+    );
+    let summary = d.collect();
+    ugt1a1_call(&summary, "TA6/TA6", "agrees");
+    let ugt = repeat_reading(&summary, "UGT1A1");
+    expect(ugt, "pharmcat", r#""*6/*6""#);
+    let reading = string(ugt, "reading");
+    assert!(
+        reading.starts_with("TA6/TA6 (*1/*1 at the promoter, 7/7 TA units"),
+        "{reading}"
+    );
+    assert!(
+        reading.contains("does not read coding alleles such as *6"),
+        "{reading}"
+    );
+    assert!(
+        reading.contains("the same number of *28 and *37 copies"),
+        "{reading}"
+    );
 }
 
 #[test]
@@ -1514,14 +1546,14 @@ fn extra_repeats_do_not_compare_an_incomplete_ugt1a1_call() {
 UGT1A1\t*1/*1\tNormal Metabolizer\t";
     d.put("cpic/S_phenotypes.tsv", format!("{cpic}incomplete\n"));
     let summary = d.collect();
-    ugt1a1_call(&summary, "*1/*1", "not_compared");
+    ugt1a1_call(&summary, "TA6/TA6", "not_compared");
     let ugt = repeat_reading(&summary, "UGT1A1");
     expect(ugt, "pharmcat", r#"".""#);
     assert!(string(ugt, "reading").contains("Not compared with PharmCAT"));
 
     d.put("cpic/S_phenotypes.tsv", format!("{cpic}normal\n"));
     let summary = d.collect();
-    ugt1a1_call(&summary, "*1/*1", "agrees");
+    ugt1a1_call(&summary, "TA6/TA6", "agrees");
     expect(repeat_reading(&summary, "UGT1A1"), "pharmcat", r#""*1/*1""#);
 }
 
@@ -1543,7 +1575,7 @@ UGT1A1\t*1/*28\tIntermediate Metabolizer";
     );
 
     let summary = d.collect();
-    ugt1a1_call(&summary, "*1/*28", "not_compared");
+    ugt1a1_call(&summary, "TA6/TA7", "not_compared");
     let ugt = repeat_reading(&summary, "UGT1A1");
     expect(ugt, "status", r#""read""#);
     expect(ugt, "pharmcat", r#"".""#);
@@ -1556,7 +1588,7 @@ UGT1A1\t*1/*28\tIntermediate Metabolizer";
 
     d.put("cpic/S_phenotypes.tsv", format!("{cpic}\tnon-normal\n"));
     let summary = d.collect();
-    ugt1a1_call(&summary, "*1/*28", "agrees");
+    ugt1a1_call(&summary, "TA6/TA7", "agrees");
     expect(
         repeat_reading(&summary, "UGT1A1"),
         "pharmcat",
@@ -1614,7 +1646,7 @@ fn extra_repeats_do_not_assign_function_to_an_unnamed_ta_length() {
         },
     );
     let summary = d.collect();
-    ugt1a1_call(&summary, "*1/TA10", "not_compared");
+    ugt1a1_call(&summary, "TA6/TA10", "not_compared");
     let reading = string(repeat_reading(&summary, "UGT1A1"), "reading");
     assert!(reading.contains("not compared with PharmCAT"));
     assert!(!reading.contains("decreased-function"));
@@ -1698,7 +1730,7 @@ fn extra_repeats_identify_traits_and_pharmcat_tables_from_earlier_runs() {
         string(repeat_reading(&summary, "CFTR"), "reading")
             .contains("R117H from step 42's traits table of an earlier run")
     );
-    ugt1a1_call(&summary, "*1/*28", "agrees");
+    ugt1a1_call(&summary, "TA6/TA7", "agrees");
     assert!(
         string(repeat_reading(&summary, "UGT1A1"), "reading")
             .contains("step 27's table is from an earlier run")
