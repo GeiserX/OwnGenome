@@ -8,8 +8,8 @@ If you have raw data from a consumer genotyping service instead of whole genome 
 |---|---|---|
 | **Positions tested** | ~3 billion (entire genome) | ~600,000-700,000 (preselected SNPs) |
 | **Coverage** | 100% of sequenceable genome | ~0.02% |
-| **Can detect** | SNPs, indels, SVs, CNVs, repeats, mito | Common SNPs only |
-| **Cannot detect** | — | Rare variants, indels, SVs, STR expansions, CNVs |
+| **Can detect** | SNPs, indels, SVs, CNVs, repeats, mito | Common SNPs reliably; some rare clinical probes, whose calls are often wrong |
+| **Cannot detect** | — | Rare variants reliably (most are not tested, and a rare call is often a false positive), indels, SVs, STR expansions, CNVs |
 | **Raw data format** | FASTQ (reads) or BAM (aligned reads) | Text file of genotypes (no reads) |
 | **Typical file size** | 60-120 GB | 10-30 MB |
 | **Cost** | $200-1,000 | $79-229 |
@@ -246,7 +246,6 @@ Imputation can expand your 600K chip variants to ~40M by predicting untyped geno
 
 | Step | Name | Why It Works | Notes |
 |---|---|---|---|
-| **6** | ClinVar screen | Checks your variants against known pathogenic entries | Only sites on the chip can match. Array matches need clinical confirmation and stay outside the confident ClinVar and ACMG counts. Live Review shows up to 50 ClinVar hits. See `clinvar/${SAMPLE}_clinvar_hits.tsv` for the full list. |
 | **7** | PharmCAT | Pharmacogenomic star alleles from SNP genotypes | Calls many genes (CYP2B6, CYP4F2, DPYD, NUDT15, TPMT, SLCO1B1, UGT1A1) but **misses key genes** like CYP2C19 and VKORC1 on some chip versions due to missing positions. Expect 888+ missing PGx positions. Always compare with WGS results if available. |
 | **11** | ROH analysis | Runs of homozygosity from SNP genotypes | Works, but requires the `-G30` flag (chip VCFs lack PL tags). Large ROH (>1 MB) are detectable. |
 | **27** | CPIC lookup | Drug-gene recommendations | Works if step 7 (PharmCAT) succeeds. |
@@ -255,6 +254,7 @@ Imputation can expand your 600K chip variants to ~40M by predicting untyped geno
 
 | Step | Name | Limitation |
 |---|---|---|
+| **6** | ClinVar screen | Only sites on the chip can match, and a rare pathogenic match can be a chip error. In Weedon et al., sequencing confirmed only 16% of chip heterozygous calls of very rare variants (frequency below 0.001%), and 20 of 21 people with consumer chip data had at least one false-positive rare pathogenic variant. Array matches need clinical confirmation and stay outside the confident ClinVar and ACMG counts. Live Review shows up to 50 ClinVar hits. See `clinvar/${SAMPLE}_clinvar_hits.tsv` for the full list. |
 | **13** | VEP annotation | Runs, but annotating 600K variants is much less useful than annotating 5M. The rare, potentially significant variants are the ones arrays miss. |
 | **17** | CPSR | Runs, but cancer predisposition screening on chip data has very low sensitivity. Most pathogenic variants in cancer genes are rare and not on the chip. A negative CPSR result from chip data does NOT rule out cancer predisposition. |
 | **25** | PRS | pgsc_calc gives a score a sum only when at least 75% of its variants are in your genotypes. A chip holds about 12% of the variants of the large scores (millions of variants), so those get no sum; the small ones (a few hundred variants or fewer, such as PGS000004, PGS000334 and PGS000055) can pass. Imputation (step 14) first gives the large scores a chance. A chip VCF already has your reference calls, so no gVCF is needed. |
@@ -287,7 +287,7 @@ Imputation can expand your 600K chip variants to ~40M by predicting untyped geno
 | Analysis | Usefulness | Confidence |
 |---|---|---|
 | **Pharmacogenomics** | Moderate-High | Calls many genes correctly, but misses some critical ones (e.g., CYP2C19, VKORC1) depending on chip version. Some calls may differ from WGS (e.g., CYP3A5). |
-| **Carrier screening** | Low-moderate | Only finds carriers for variants on the chip |
+| **Carrier screening** | Low | Only finds carriers for variants on the chip, and a rare carrier call can be a chip error: confirm it in a clinical lab |
 | **Cancer predisposition** | Very low | Most pathogenic variants are rare and NOT on the chip |
 | **Polygenic risk scores** | Low-Moderate | Matches a small share of large scoring files. Raw scores differ substantially from WGS and are not comparable without a matched reference cohort. |
 | **Ancestry** | N/A via pipeline | Use your provider's ancestry tools or HaploGrep for mt haplogroup |
@@ -297,7 +297,7 @@ Imputation can expand your 600K chip variants to ~40M by predicting untyped geno
 | Analysis | Usefulness | Confidence |
 |---|---|---|
 | **PRS** | High | Comparable to WGS for well-imputed regions |
-| **ClinVar screening** | Moderate | Imputed rare variants have lower confidence (check R2 scores) |
+| **ClinVar screening** | Low | Imputed rare variants are predictions that impute poorly (limitation 4 below): confirm any hit in a clinical lab |
 | **PharmCAT** | High | Same as chip alone (PGx SNPs are directly genotyped) |
 
 ### What you cannot learn regardless of imputation
