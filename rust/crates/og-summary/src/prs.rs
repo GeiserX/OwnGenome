@@ -32,7 +32,7 @@
 
 use crate::args::{self, Kind, Opt};
 use crate::{basename, finish, float, is_file, join, text_lines, trunc, write_file};
-use og_steps::prs::{CHRX_FILE, EVALS_FILE, Eval, Labels, SCORE_NOTES_FILE};
+use og_steps::prs::{Ambiguous, CHRX_FILE, EVALS_FILE, Eval, Labels, SCORE_NOTES_FILE};
 use pycompat::csv::{DictReader, DictRow, Quoting, Reader};
 use pycompat::fmt::{fixed, general};
 use pycompat::text::{is_space, isdigit};
@@ -451,10 +451,23 @@ pub fn table(i: &Inputs) -> Result<(Vec<TableRow>, Ancestry), String> {
         })?;
     }
     let (mut applies, mut ambig) = (HashMap::new(), HashMap::new());
+    // Ambiguous rows a failed strand check left out of the formatted file.
+    // They still count in Variants_Total, as pgsc_calc counts them
+    // (unmatched) in a default run, so the share is of the catalog score.
+    let mut left_out: HashMap<String, i64> = HashMap::new();
     if is_file(side(SCORE_NOTES_FILE)) {
         each_row(&side(SCORE_NOTES_FILE), '\t', |r| {
             let pid = get(&r, "pgs_id").to_owned();
             let n = r.get("ambiguous_rows").unwrap_or(Some(""));
+            if r.get("ambiguous").flatten() == Some(Ambiguous::StrandCheckFailed.as_str()) {
+                let rows = n.unwrap_or("").parse::<i64>().map_err(|_| {
+                    format!(
+                        "{SCORE_NOTES_FILE}: {pid} has ambiguous_rows '{}', not a count",
+                        n.unwrap_or("")
+                    )
+                })?;
+                left_out.insert(pid.clone(), rows);
+            }
             applies.insert(pid.clone(), get(&r, "applies_to").to_owned());
             let v = if n != Some("") && n != Some("0") {
                 format!("{} {}", shown(Some(n), ""), shown(r.get("ambiguous"), ""))
@@ -588,6 +601,7 @@ pub fn table(i: &Inputs) -> Result<(Vec<TableRow>, Ancestry), String> {
     let variants_only = i.genotypes.is_some_and(|g| !g.lists_reference());
     let mut rows = Vec::with_capacity(totals.len());
     for (pid, (t, label)) in &totals {
+        let t = &(*t + left_out.get(pid).copied().unwrap_or(0));
         let m = matched.get(pid).copied().unwrap_or(0);
         let a = applies.get(pid).map_or("", String::as_str);
         let check = if a.is_empty() {

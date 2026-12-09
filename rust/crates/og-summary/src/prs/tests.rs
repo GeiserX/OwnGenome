@@ -1043,3 +1043,43 @@ fn comment_only_scoring_file_does_not_report_negative_total() {
     assert_eq!(rows[0][4], "0", "Variants_Total must not be negative");
     assert_eq!(rows[0][5], "0.0", "Matched_Pct must not be negative");
 }
+
+/// A failed strand check leaves a score's ambiguous rows out of the file
+/// given to pgsc_calc. They still count in Variants_Total, as in a default
+/// run where pgsc_calc counts them unmatched: 3 of 4 formatted rows plus 3
+/// left out is 3 of 7 (42.9%), not 3 of 4 (75.0%). Ambiguous rows that were
+/// written (dropped or kept) are already in the file's count.
+#[test]
+fn ambiguous_rows_a_failed_strand_check_left_out_stay_in_the_total() {
+    for (fate, total, pct) in [
+        ("dropped, strand check failed", "7", "42.9"),
+        ("dropped", "4", "75.0"),
+        ("kept", "4", "75.0"),
+    ] {
+        let d = Dir::new("prs-strand-failed");
+        let pgs = two_scores(&d);
+        d.put(
+            "pgs/score_notes.tsv",
+            format!("pgs_id\tapplies_to\tambiguous_rows\tambiguous\nPGS000001\t\t3\t{fate}\n"),
+        );
+        results(&d, "raw", false);
+        let res = d.path("raw");
+        let (code, stdout, stderr, rows) = go(&d, &["--results", &res, "--scores", &pgs]);
+        assert_eq!((code, stderr.as_str()), (0, ""), "{fate}");
+        assert_eq!(
+            (
+                &rows[1][1][..],
+                &rows[1][3][..],
+                &rows[1][4][..],
+                &rows[1][5][..]
+            ),
+            ("PGS000001", "3", total, pct),
+            "{fate}"
+        );
+        assert_eq!(rows[1][9], format!("3 {fate}"));
+        assert!(
+            stdout.contains(&format!("3 of {total} variants matched ({pct}%)")),
+            "{fate}: {stdout}"
+        );
+    }
+}
