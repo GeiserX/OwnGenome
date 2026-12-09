@@ -141,9 +141,9 @@ scope=$("$S" scope)
 if [ -z "$have" ] && [ -n "$scope" ] && \
    grep -q 'scripts/ci/e2e-scope\.sh scope' "${REPO}/.github/workflows/e2e.yml" && \
    grep -q 'scripts/ci/push-paths\.sh' "${REPO}/.github/workflows/e2e.yml"; then
-  ok "e2e.yml delegates push path filtering to e2e-scope.sh scope and push-paths.sh"
+  ok "e2e.yml has no push path filter and delegates the nightly path filtering to e2e-scope.sh scope and push-paths.sh"
 else
-  bad "e2e.yml push path wiring differs from e2e-scope.sh scope (push paths: ${have:-none})"
+  bad "e2e.yml path wiring differs from e2e-scope.sh scope (push paths: ${have:-none})"
 fi
 printf '%s\n' bin/og > "${WORK}/changed.txt"
 "$S" select "${WORK}/changed.txt" > "${WORK}/real.txt" 2> /dev/null

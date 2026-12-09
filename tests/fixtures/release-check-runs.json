@@ -7,7 +7,7 @@
     ],
     "e2e.yml": [
       {"total_count": 1, "workflow_runs": [
-        {"id": 46252913069, "head_sha": "106cd6c65325639d2fdfd6c656e32247a4c00ea0", "head_branch": "main", "event": "push", "path": ".github/workflows/e2e.yml", "run_attempt": 1, "status": "completed", "conclusion": "success"}
+        {"id": 46252913069, "run_number": 1201, "head_sha": "106cd6c65325639d2fdfd6c656e32247a4c00ea0", "head_branch": "main", "event": "workflow_dispatch", "path": ".github/workflows/e2e.yml", "run_attempt": 1, "status": "completed", "conclusion": "success"}
       ]}
     ],
     "guard.yml": [

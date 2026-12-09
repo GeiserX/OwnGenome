@@ -7,14 +7,15 @@ name: E2E
 #   build-fixture  builds the data set and publishes it as release assets
 #                  under the tag in tests/fixtures/VERSION. Runs on pull
 #                  requests (a dispatch-only job could not run before this
-#                  file is on main), on a push to main and on dispatch; it
-#                  does nothing when the release already exists and was
-#                  built by the same script.
+#                  file is on main), on a scheduled run that runs cases and
+#                  on dispatch; it does nothing when the release already
+#                  exists and was built by the same script.
 #   e2e-scope, e2e-plan, e2e-base, e2e-shards, e2e
 #                  run the cases of tests/e2e/ on that data set, each once,
 #                  split over parallel legs: e2e-scope picks the cases
 #                  (scripts/ci/e2e-scope.sh: on a pull request only those it
-#                  can affect, every case on main, monthly and on dispatch),
+#                  can affect, every case nightly when main changed, weekly,
+#                  monthly and on dispatch),
 #                  e2e-plan splits them (scripts/ci/e2e-shards.sh), the leg "e2e base" runs the
 #                  base cases and hands what they wrote to the legs
 #                  "e2e shard N", which run the rest. The shard holding them
@@ -25,10 +26,17 @@ name: E2E
 #                  e2e is the required check: it merges every leg's results
 #                  into one table and is red unless every picked case passed
 #                  once. Runs on pull requests that touch the pipeline, on
-#                  main after every merge that does, monthly, on dispatch.
-#                  Every main push and pull request starts this workflow. When
-#                  no pipeline path changed, the legs are skipped and e2e
-#                  records that the change is out of scope.
+#                  main every night when a merge since the last green
+#                  scheduled run touched it, weekly and monthly on main
+#                  regardless, and on dispatch. A push to main starts no run:
+#                  the batch tip ran every case before its pull requests
+#                  landed. A release needs a dispatched run at the tagged
+#                  commit (scripts/ci/check-release.sh checks-fetch). Every
+#                  pull request starts this workflow. When no pipeline path
+#                  changed, the legs are skipped and e2e records that the
+#                  change is out of scope.
+#   scheduled-issue on a scheduled run only: a red run opens one issue, or
+#                  comments on it when it is open; a green run closes it.
 #   settle-doubts  answers questions a code review could not answer without
 #                  running the tools. Not a gate: it prints a table.
 #   prs-memory     on dispatch only: the memory of PRS_PREPARE and pgsc_calc's
@@ -43,16 +51,21 @@ name: E2E
 # runners only when GeiserX opened it from a branch of this repo; forks and
 # bot pull requests run on ubuntu-latest.
 on:
-  push:
-    # Main only. Main does not require a branch to be up to date, so two
-    # pull requests merged close together are first tested together here.
-    # A push to another branch is tested by its pull request: a push run
-    # there would put a skipped e2e job, which counts as passed, on the same
-    # commit as the pull request's required e2e check.
-    branches: [main]
+  # No push trigger: a batch tip runs every case before any of its pull
+  # requests lands, and the nightly run below tests what main holds after
+  # the merges. A release takes its E2E evidence from a run dispatched at
+  # the tagged commit (docs/accuracy.md#hosted-release-benchmark).
   pull_request:
     branches: [main]
   schedule:
+    # Nightly, Monday to Saturday: every case when a path in the e2e scope
+    # changed since the newest green scheduled run, else no leg runs. The
+    # job e2e-scope tells this cron apart by github.event.schedule
+    # (NIGHTLY_CRON there must equal this line; tests/test_release.sh checks).
+    - cron: '17 2 * * 1-6'
+    # Weekly, Sunday: every case, changed or not, so a moved upstream image,
+    # database or URL shows within a week.
+    - cron: '17 2 * * 0'
     # Monthly: catches upstream images, databases or URLs that changed under us.
     - cron: '0 5 2 * *'
   workflow_dispatch:
@@ -94,20 +107,19 @@ env:
   # 44488552622, 44616213787 and 44790003535 on the geiresx fork); elsewhere it
   # takes 0 s, as the table says. Without this its shard got a full share of
   # other cases on top and finished last. Set here, so every job of a run
-  # splits alike.
-  E2E_SECONDS: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && !inputs.trace && 'prs-3-panel-measure=2900' || '' }}
+  # splits alike. A run dispatched on a release tag is the release's E2E
+  # evidence, not a branch run, so it does not measure the panel either.
+  E2E_SECONDS: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') && !inputs.trace && 'prs-3-panel-measure=2900' || '' }}
 
 concurrency:
-  # Main pushes share one group. A run that started always finishes; of the
-  # runs still waiting, GitHub keeps only the newest and cancels the rest. A
-  # burst of merges then keeps at most one run waiting, not one per merge,
-  # and the newest run tests every change since the last run that passed
-  # (e2e-scope). A tagged commit whose waiting run was cancelled has no
-  # release evidence: re-run that run before the release. A re-run gets a
-  # group of its own, so it never cancels the newest waiting push run.
-  # Pull request runs may be replaced as before. Dispatch and schedule runs
-  # are in groups of their own event, so a push never cancels them.
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ (github.event_name == 'push' && github.run_attempt != '1') && github.run_id || github.ref }}
+  # Scheduled runs share one group. A run that started always finishes; of
+  # the runs still waiting, GitHub keeps only the newest and cancels the
+  # rest, and the newest nightly run tests every change since the last
+  # scheduled run that passed (e2e-scope). A re-run gets a group of its own,
+  # so it never cancels the newest waiting scheduled run. Pull request runs
+  # may be replaced as before. Dispatch runs are in a group of their event
+  # and ref, so a dispatch on a release tag never waits behind main.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ (github.event_name == 'schedule' && github.run_attempt != '1') && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -115,11 +127,11 @@ jobs:
     needs: e2e-scope
     if: >-
       !cancelled() &&
-      ((github.event_name == 'push' && needs.e2e-scope.result == 'success' && needs.e2e-scope.outputs.run == 'true') ||
+      ((github.event_name == 'schedule' && needs.e2e-scope.result == 'success' && needs.e2e-scope.outputs.run == 'true') ||
        github.event_name == 'pull_request' ||
        (github.event_name == 'workflow_dispatch' && inputs.job == 'build-fixture'))
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
-    # Main-push runs can overlap, but fixture uploads are serialized.
+    # Scheduled and dispatched runs can overlap, but fixture uploads are serialized.
     concurrency:
       group: e2e-fixture-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
     # VEP --database answers at Ensembl's pace: 20 to 60 minutes so far.
@@ -263,10 +275,11 @@ jobs:
   # it changes no path in the e2e scope, every case when it changes shared
   # wiring or carries the label e2e-full, else the smoke cases plus the cases
   # whose files, table rows or paths (scripts/ci/e2e-case-paths.tsv) it
-  # changed and the cases those need. On a push every case runs only if a
-  # pipeline path changed since the newest earlier main push run that passed,
-  # so the changes of a push whose run was dropped from the queue or failed
-  # are tested here. Every case also runs on schedule or e2e dispatch.
+  # changed and the cases those need. On the nightly run every case runs
+  # only if a pipeline path changed since the newest earlier scheduled run
+  # that passed, so the changes of a night whose run was dropped from the
+  # queue or failed are tested again the next night; otherwise no leg runs.
+  # Every case runs on the weekly and monthly runs and on e2e dispatch.
   # A missing case row or scope answer turns e2e red.
   e2e-scope:
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
@@ -279,10 +292,11 @@ jobs:
       run: ${{ steps.scope.outputs.run }}
       select: ${{ steps.scope.outputs.select }}
       base: ${{ steps.scope.outputs.base }}
+      nightly: ${{ steps.scope.outputs.nightly }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && '0' || '1' }}
+          fetch-depth: ${{ (github.event_name == 'pull_request' || github.event_name == 'schedule') && '0' || '1' }}
           persist-credentials: false
 
       - name: Every case has a paths row
@@ -300,21 +314,32 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR: ${{ github.event.pull_request.number }}
           GH_TOKEN: ${{ github.token }}
+          SCHEDULE: ${{ github.event.schedule }}
+          # The nightly cron of on.schedule, written the same way.
+          NIGHTLY_CRON: '17 2 * * 1-6'
         run: |
           set -o pipefail
-          if [ "$EVENT" = push ]; then
-            # Not github.event.before: the run of that push may have been
-            # cancelled while it waited (see concurrency above), or may have
-            # failed. Diff from the newest earlier main push run that passed,
-            # so main keeps testing a change until a run passes with it. With
-            # no such run, push-paths.sh gets no commit and every case runs.
-            since=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/e2e.yml/runs?branch=main&event=push&status=completed&per_page=100" \
+          if [ "$EVENT" = schedule ] && [ "$SCHEDULE" = "$NIGHTLY_CRON" ]; then
+            # Diff from the newest earlier scheduled run that passed, not
+            # from yesterday's run: that one may have been cancelled while
+            # it waited (see concurrency above), or may have failed, and
+            # main keeps testing a change until a run passes with it. A
+            # green quiet night counts: nothing in scope changed since the
+            # green run before it. With no such run, push-paths.sh gets no
+            # commit and every case runs.
+            echo "nightly=true" >> "$GITHUB_OUTPUT"
+            since=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/e2e.yml/runs?branch=main&event=schedule&status=completed&per_page=100" \
               --jq "[.workflow_runs[] | select(.id < ${GITHUB_RUN_ID} and .conclusion == \"success\")] | max_by(.id) | .head_sha // empty") \
-              || { echo "::warning::Could not list earlier main push runs: every case runs."; since=""; }
+              || { echo "::warning::Could not list earlier scheduled runs: every case runs."; since=""; }
             echo "Changes since ${since:-(no earlier run)}." | tee -a "$GITHUB_STEP_SUMMARY"
             scope=$(scripts/ci/e2e-scope.sh scope)
             mapfile -t paths <<< "$scope"
             run=$(scripts/ci/push-paths.sh "${since:-none}" "${paths[@]}")
+            if [ "$run" = true ]; then
+              echo "A path in the e2e scope changed: every case runs." | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "Nothing in the e2e scope changed since ${since}: a quiet night, no leg runs." | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
             printf 'run=%s\nselect=all\nbase=%s\n' "$run" "$since" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -323,7 +348,9 @@ jobs:
             exit 0
           fi
           if [ "$EVENT" != pull_request ]; then
-            echo "A ${EVENT} run: every case runs." | tee -a "$GITHUB_STEP_SUMMARY"
+            # The weekly and monthly crons, and any cron this step does not
+            # know, run every case.
+            echo "A ${EVENT} run${SCHEDULE:+ (cron ${SCHEDULE})}: every case runs." | tee -a "$GITHUB_STEP_SUMMARY"
             { echo "run=true"; echo "select=all"; } >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -363,7 +390,6 @@ jobs:
     if: >-
       ${{ !cancelled() && needs.e2e-scope.result == 'success' && needs.e2e-scope.outputs.run == 'true' && (
         github.event_name == 'pull_request' ||
-        github.event_name == 'push' ||
         github.event_name == 'schedule' ||
         (github.event_name == 'workflow_dispatch' && inputs.job == 'e2e')) }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
@@ -449,7 +475,6 @@ jobs:
     if: >-
       ${{ !cancelled() && needs.e2e-scope.result == 'success' && needs.e2e-scope.outputs.run == 'true' && (
         github.event_name == 'pull_request' ||
-        github.event_name == 'push' ||
         github.event_name == 'schedule' ||
         (github.event_name == 'workflow_dispatch' && inputs.job == 'e2e')) }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
@@ -522,8 +547,8 @@ jobs:
       # stops when a job of Guard, Lint, Docs, Nextflow or Personal data has
       # failed on the same commit (scripts/ci/fast-gate.sh). Checks that still
       # run, or pass, never stop it, and neither does a failed read. After a
-      # re-run turns the check green, re-run the failed jobs of this run. Pushes
-      # to main and the monthly run never stop: no input could override them.
+      # re-run turns the check green, re-run the failed jobs of this run.
+      # Scheduled runs never stop: no input could override them.
       - name: Stop when a fast check already failed on this commit
         if: ${{ matrix.job != 'base' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.fast_gate)) }}
         env:
@@ -1362,12 +1387,68 @@ jobs:
           path: ${{ runner.temp }}/e2e-case-times.tsv
           if-no-files-found: ignore
 
+  # A scheduled run on main reports to one issue, found by its title under
+  # the label e2e-main: red opens it, or comments on it when it is open;
+  # green closes it. Red is the job e2e or build-fixture failing. The
+  # lander's stop-the-line check reads the newest push or scheduled run of
+  # each workflow on main, so a red night stops landings until a scheduled
+  # run passes. The lander lane that landed the newest batch owns the issue.
+  scheduled-issue:
+    needs: [build-fixture, e2e-scope, e2e]
+    if: ${{ !cancelled() && github.event_name == 'schedule' }}
+    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      issues: write
+    steps:
+      - name: Open, update or close the scheduled E2E issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_ID: ${{ github.run_id }}
+          SCHEDULE: ${{ github.event.schedule }}
+          FIXTURE: ${{ needs.build-fixture.result }}
+          E2E: ${{ needs.e2e.result }}
+          RUN: ${{ needs.e2e-scope.outputs.run }}
+        run: |
+          R="$GITHUB_REPOSITORY"
+          title="Scheduled E2E run failed on main"
+          red=false
+          [ "$E2E" = success ] || red=true
+          case "$FIXTURE" in success|skipped) ;; *) red=true ;; esac
+          # A failed listing stops the step: it must not read as "no issue".
+          n=$(TITLE="$title" gh issue list -R "$R" --label e2e-main --state open --json number,title \
+                --jq 'map(select(.title == env.TITLE))[0].number // empty')
+          if [ "$red" = false ]; then
+            what="every case passed"
+            [ "$RUN" = true ] || what="nothing in the e2e scope changed since the last green scheduled run"
+            echo "Green (${what})."
+            if [ -n "$n" ]; then
+              gh issue comment "$n" -R "$R" --body "Scheduled run ${RUN_URL} (cron \"${SCHEDULE}\") at ${GITHUB_SHA} is green: ${what}. Closing."
+              gh issue close "$n" -R "$R"
+            fi
+            exit 0
+          fi
+          failed=$(gh api "repos/${R}/actions/runs/${RUN_ID}/jobs" --paginate \
+                     --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | "- " + .name')
+          body=$(printf 'The scheduled E2E run (cron "%s") failed on main at %s on %s.\n\nJob e2e: %s. Job build-fixture: %s.\n\nFailed jobs:\n%s\n\nRun: %s\n\nThe job summary of e2e lists each case with its result; the logs are in the e2e-logs-<job> artifacts. The lander stops landing while the newest scheduled E2E run on main is red. The lander lane that landed the newest batch owns this issue; the next green scheduled run closes it.\n' \
+                   "$SCHEDULE" "$GITHUB_SHA" "$(date -u +%Y-%m-%d)" "${E2E:-unknown}" "${FIXTURE:-unknown}" "${failed:-(none reported)}" "$RUN_URL")
+          gh label create e2e-main -R "$R" --color d93f0b \
+            --description "The scheduled E2E run on main failed" 2>/dev/null || true
+          if [ -n "$n" ]; then
+            gh issue comment "$n" -R "$R" --body "$body"
+          else
+            gh issue create -R "$R" --label e2e-main --title "$title" --body "$body"
+          fi
+          echo "::error::The scheduled E2E run is red (e2e ${E2E:-unknown}, build-fixture ${FIXTURE:-unknown})."
+
   settle-doubts:
     needs: [build-fixture, e2e-scope]
     if: >-
       always() &&
       (needs.build-fixture.result == 'success' || needs.build-fixture.result == 'skipped') &&
-      ((github.event_name == 'push' && needs.e2e-scope.outputs.run == 'true') ||
+      ((github.event_name == 'schedule' && needs.e2e-scope.outputs.nightly == 'true' && needs.e2e-scope.outputs.run == 'true') ||
        github.event_name == 'pull_request' ||
        (github.event_name == 'workflow_dispatch' && inputs.job == 'settle-doubts'))
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
@@ -1378,12 +1459,11 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      # On a push or a pull request this job only runs when its own script
-      # changed: since the commit e2e-scope diffed from on a push, or in the
-      # pull request against main. A pull request ignores github.event.before:
-      # on a second push that is the old
-      # head, and the diff to the merge commit would also hold whatever main
-      # changed since.
+      # On the nightly run or a pull request this job only runs when its own
+      # script changed: since the commit e2e-scope diffed from on the nightly
+      # run, or in the pull request against main. A pull request ignores
+      # github.event.before: on a second push that is the old head, and the
+      # diff to the merge commit would also hold whatever main changed since.
       - name: Decide whether to run
         id: need
         env:
@@ -1391,10 +1471,10 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           if [ "$EVENT" = "workflow_dispatch" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          [ "$EVENT" = "push" ] || BEFORE=""
+          [ "$EVENT" = "schedule" ] || BEFORE=""
           base="$BEFORE"
-          # A push with no earlier passing run to diff from runs the doubts.
-          if [ "$EVENT" = "push" ] && { [ -z "$base" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; }; then
+          # A nightly run with no earlier passing run to diff from runs the doubts.
+          if [ "$EVENT" = "schedule" ] && { [ -z "$base" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; }; then
             echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
           if [ -z "$base" ] || [[ "$base" =~ ^0+$ ]] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then

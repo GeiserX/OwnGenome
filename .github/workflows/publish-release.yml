@@ -132,7 +132,9 @@ jobs:
             echo "ERROR: $TAG ($SHA) is not a commit on main" >&2
             exit 1
           fi
-          checks=$(scripts/ci/check-release.sh checks-fetch "$SHA" "$GITHUB_REPOSITORY" | jq -cs .)
+          # E2E comes from a dispatch at this commit on main or on the tag,
+          # not from a main push (docs/accuracy.md#hosted-release-benchmark).
+          checks=$(scripts/ci/check-release.sh checks-fetch "$SHA" "$GITHUB_REPOSITORY" "$TAG" | jq -cs .)
           printf 'checks=%s\nattempt=%s\n' "$checks" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
       - name: The tag matches manifest.version, and the notes exist
@@ -297,26 +299,42 @@ jobs:
                 and (.id | positive_integer) and (.attempt | positive_integer)))
             | .[] | [.workflow, .id, .attempt] | @tsv
           ' <<< "$APPROVED_CHECKS")
-          while IFS=$'\t' read -r workflow id attempt; do
-            runs "$workflow" 'branch=main&event=push' |
-              jq -c --arg sha "$SHA" '
-                map(select(.event == "push" and .head_branch == "main" and .head_sha == $sha))
-                | max_by(.id)
-              ' | ensure_current "$workflow" "$id" "$attempt"
-          done <<< "$rows"
-
-          runs hg002-accuracy.yml 'event=workflow_dispatch' |
-            jq -c --arg sha "$SHA" --arg tag "$TAG" '
-              ".github/workflows/hg002-accuracy.yml" as $path
-              | map(select(.head_sha == $sha and .event == "workflow_dispatch" and (
+          # The newest dispatch of a workflow at SHA on main or on the tag,
+          # the rule of check-release.sh select_dispatch_run.
+          newest_dispatch() {
+            runs "$1" 'event=workflow_dispatch' |
+              jq -c --arg sha "$SHA" --arg tag "$TAG" --arg path ".github/workflows/$1" '
+                map(select(.head_sha == $sha and .event == "workflow_dispatch" and (
                   (.head_branch == "main" and (.path == $path or .path == ($path + "@main")
                     or .path == ($path + "@refs/heads/main")))
                   or (.head_branch == $tag and (.path == $path or .path == ($path + "@" + $tag)))
                   or ((.head_branch == $tag or .head_branch == ("refs/tags/" + $tag) or .head_branch == null)
                     and .path == ($path + "@refs/tags/" + $tag))
                 )))
-              | max_by(.run_number)
-            ' | ensure_current hg002-accuracy.yml "$ACCURACY_RUN" "$ACCURACY_ATTEMPT"
+                | max_by(.run_number)
+              '
+          }
+
+          seen=""
+          while IFS=$'\t' read -r workflow id attempt; do
+            seen+=" $workflow"
+            if [ "$workflow" = e2e.yml ]; then
+              # E2E runs on no main push: its evidence is a dispatch.
+              newest_dispatch e2e.yml | ensure_current "$workflow" "$id" "$attempt"
+              continue
+            fi
+            runs "$workflow" 'branch=main&event=push' |
+              jq -c --arg sha "$SHA" '
+                map(select(.event == "push" and .head_branch == "main" and .head_sha == $sha))
+                | max_by(.id)
+              ' | ensure_current "$workflow" "$id" "$attempt"
+          done <<< "$rows"
+          if [[ "$seen " != *" e2e.yml "* ]]; then
+            echo "::error::The approved checks hold no E2E run. Re-run all Release jobs."
+            exit 1
+          fi
+
+          newest_dispatch hg002-accuracy.yml | ensure_current hg002-accuracy.yml "$ACCURACY_RUN" "$ACCURACY_ATTEMPT"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
