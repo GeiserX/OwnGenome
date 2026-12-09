@@ -1,0 +1,1 @@
+- The "not reported" page no longer says an Exomiser ranking without HPO terms means nothing: without terms it can only rank by how damaging and rare the variants look, which steps 23 and 31 already report, so step 48 runs only when you give terms.
