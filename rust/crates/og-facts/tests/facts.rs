@@ -3174,3 +3174,63 @@ fn unread_step36_leaves_an_untyped_hla_locus_not_assessed() {
     assert_eq!(st(coverage(&b, "HLA-B")[0], &["state"]), "partial");
     assert!(fact(&b, "hla", "HLA-B").is_empty());
 }
+
+/// The export of a TPMT *1/*1 and NUDT15 *1/*1 sample whose PharmCAT
+/// report gives CPIC's azathioprine recommendation for the two together, in
+/// one annotation. NUDT15's *3 position is read or not.
+fn thiopurine_export(name: &str, nudt15_read: bool) -> Built {
+    let nudt15 = if nudt15_read {
+        r#"{"gene":"NUDT15","diplotype":"*1/*1","phenotype":"Normal Metabolizer","status":"normal"}"#
+    } else {
+        r#"{"gene":"NUDT15","diplotype":"*1/*1","phenotype":"Normal Metabolizer [incomplete: positions not read: rs116855232]","status":"incomplete"}"#
+    };
+    let normal = r#"{"gene":"CYP2C19","diplotype":"*38/*38","phenotype":"Normal Metabolizer","status":"normal"}"#;
+    let sections = full_sections().replace(
+        normal,
+        &format!(
+            r#"{normal},{{"gene":"TPMT","diplotype":"*1/*1","phenotype":"Normal Metabolizer","status":"normal"}},{nudt15}"#
+        ),
+    );
+    let dir = folder(name, &sections);
+    let call = if nudt15_read { r#""C/C""# } else { "null" };
+    let report = format!(
+        r#"{{"genes":{{
+            "TPMT":{{"sourceDiplotypes":[{{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}}]}},
+            "NUDT15":{{"sourceDiplotypes":[{{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}}],
+                "variants":[{{"position":1,"dbSnpId":"rs116855232","call":{call},"alleles":["*3"]}}]}}
+        }},"drugs":{{"CPIC Guideline Annotation":{{"azathioprine":{{
+            "guidelines":[{{"annotations":[{{"classification":"Strong",
+                "drugRecommendation":"Synthetic joint recommendation for TPMT normal and NUDT15 normal.",
+                "phenotypes":{{"NUDT15":"Normal Metabolizer","TPMT":"Normal Metabolizer"}},
+                "genotypes":[{{"diplotypes":[
+                    {{"gene":"NUDT15","label":"*1/*1"}},{{"gene":"TPMT","label":"*1/*1"}}]}}]}}]}}]
+        }}}}}}}}"#
+    );
+    std::fs::write(dir.join(format!("pharmcat/{SAMPLE}.report.json")), report).unwrap();
+    build(SAMPLE, &dir, &panels(), &mut genome()).unwrap()
+}
+
+#[test]
+fn a_combined_recommendation_is_left_out_while_the_other_gene_is_incomplete() {
+    // CPIC's thiopurine recommendations are for the TPMT and the NUDT15
+    // phenotype together. NUDT15's *3 position was not read, so the TPMT
+    // fact must not carry the recommendation made for NUDT15 normal.
+    let b = thiopurine_export("thiopurine-unread", false);
+    let tpmt = fact(&b, "pgx", "TPMT")[0];
+    assert!(get(tpmt, &["drug_guidance"]).is_none(), "{tpmt:?}");
+    assert!(
+        arr(tpmt, "limitations").iter().any(|note| matches!(note,
+            Value::Str(note) if note.contains("azathioprine is for a combined genotype and also depends on NUDT15, which is incomplete here (positions not read: rs116855232)"))),
+        "{tpmt:?}"
+    );
+    // The control: NUDT15's position read, the fact keeps it.
+    let b = thiopurine_export("thiopurine-read", true);
+    let tpmt = fact(&b, "pgx", "TPMT")[0];
+    let rows = arr(tpmt, "drug_guidance");
+    assert_eq!(rows.len(), 1, "{tpmt:?}");
+    assert_eq!(
+        st(&rows[0], &["recommendation"]),
+        "Synthetic joint recommendation for TPMT normal and NUDT15 normal."
+    );
+    assert!(get(tpmt, &["limitations"]).is_none(), "{tpmt:?}");
+}

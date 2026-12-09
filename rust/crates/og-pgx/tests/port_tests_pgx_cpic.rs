@@ -2414,3 +2414,63 @@ fn control_without_the_polg_row_no_valproate_line() {
         "control: without the POLG row the same hit gives no valproic acid line"
     );
 }
+
+/// A PharmCAT report with TPMT *1/*3A and NUDT15 *1/*1, and CPIC's
+/// azathioprine recommendation for the two together, as PharmCAT gives it:
+/// one annotation with both diplotypes. NUDT15's *3 position has the call
+/// given, or none when it is not read.
+fn thiopurine_report(nudt15_star3_call: Option<&str>) -> Value {
+    let call = nudt15_star3_call.map_or("null".to_owned(), |c| format!("\"{c}\""));
+    let text = format!(
+        r#"{{"pharmcatVersion": "3.4.0", "genes": {{
+            "TPMT": {{"callSource": "MATCHER", "sourceDiplotypes": [{{
+                "allele1": {{"name": "*1"}}, "allele2": {{"name": "*3A"}},
+                "label": "*1/*3A", "phenotypes": ["Intermediate Metabolizer"]}}]}},
+            "NUDT15": {{"callSource": "MATCHER", "sourceDiplotypes": [{{
+                "allele1": {{"name": "*1"}}, "allele2": {{"name": "*1"}},
+                "label": "*1/*1", "phenotypes": ["Normal Metabolizer"]}}],
+                "variants": [{{"position": 1, "dbSnpId": "rs116855232", "call": {call}, "alleles": ["*3"]}}]}}
+        }}, "drugs": {{"CPIC Guideline Annotation": {{"azathioprine": {{"name": "azathioprine",
+            "guidelines": [{{"annotations": [{{"classification": "Strong",
+                "drugRecommendation": "Synthetic joint recommendation for TPMT intermediate and NUDT15 normal.",
+                "phenotypes": {{"NUDT15": "Normal Metabolizer", "TPMT": "Intermediate Metabolizer"}},
+                "genotypes": [{{"diplotypes": [
+                    {{"gene": "NUDT15", "label": "*1/*1"}},
+                    {{"gene": "TPMT", "label": "*1/*3A"}}]}}]}}]}}]}}}}}}}}"#
+    );
+    loads(&text).unwrap()
+}
+
+#[test]
+fn a_combined_recommendation_is_held_while_the_other_gene_is_incomplete() {
+    // CPIC's thiopurine recommendations are for the TPMT and the NUDT15
+    // phenotype together. With NUDT15's *3 position not read, NUDT15 is
+    // incomplete, so the TPMT row must not show the recommendation made
+    // for NUDT15 normal; it names NUDT15 and the unread position instead.
+    let work = Scratch::new("thiopurine-cogene");
+    let r = plain(&work, "UNREAD", &thiopurine_report(None));
+    assert_eq!(r.rc, 0);
+    assert_eq!(cell(&r.rows, "NUDT15", 3), "incomplete");
+    let b = block(&r.rec, "TPMT");
+    assert!(
+        !b.contains("Synthetic joint recommendation"),
+        "the joint recommendation is held: {b}"
+    );
+    assert!(
+        b.contains(
+            "azathioprine [CPIC]: Not given here. This recommendation is for a combined genotype and also depends on NUDT15, which is incomplete here (positions not read: rs116855232)."
+        ),
+        "{b}"
+    );
+    // The control: NUDT15's position read as reference, the same report
+    // shows the recommendation under TPMT.
+    let r = plain(&work, "READ", &thiopurine_report(Some("C/C")));
+    assert_eq!(r.rc, 0);
+    assert_eq!(cell(&r.rows, "NUDT15", 3), "normal");
+    let b = block(&r.rec, "TPMT");
+    assert!(
+        b.contains("azathioprine [CPIC, Strong]: Synthetic joint recommendation for TPMT intermediate and NUDT15 normal."),
+        "{b}"
+    );
+    assert!(!b.contains("Not given here"), "{b}");
+}

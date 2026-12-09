@@ -1,0 +1,1 @@
+- Step 27 and the health-facts export no longer show a CPIC recommendation made for two genes together (such as TPMT and NUDT15 for thiopurines) when the other gene is incomplete, unresolved, not called or another genotype. The line names the other gene and why instead.

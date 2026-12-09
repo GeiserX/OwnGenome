@@ -877,6 +877,19 @@ fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                 .collect()
         })
         .unwrap_or_default();
+    // The calls as step 27 reads them: an outside call it did not confirm is
+    // not called. A recommendation for several genes together is checked
+    // against these (og_pgx::guidance::unresolved_co_genes).
+    let mut step27_calls = calls.clone();
+    for c in &mut step27_calls {
+        let not_called = list(cpic, &["genes"]).iter().any(|row| {
+            text(row, &["gene"]) == Some(c.gene.as_str())
+                && text(row, &["status"]) == Some("not called")
+        });
+        if c.outside && not_called {
+            c.called = false;
+        }
+    }
     for row in list(cpic, &["genes"]) {
         let Some(gene) = text(row, &["gene"]) else {
             continue;
@@ -1116,6 +1129,18 @@ fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                         g.rec.as_str(),
                     ))
                 {
+                    continue;
+                }
+                let unresolved = og_pgx::guidance::unresolved_co_genes(g, &step27_calls);
+                if !unresolved.is_empty() {
+                    if omitted.insert((drug.clone(), src)) {
+                        let note = format!(
+                            "{src} guidance for {drug} is for a combined genotype and also depends on {}. See the PharmCAT report.",
+                            unresolved.join("; ")
+                        );
+                        ctx.warn(format!("{gene}: {note}"));
+                        guidance_limits.push(s(&note));
+                    }
                     continue;
                 }
                 if matching.unscoped_conflict(g) {

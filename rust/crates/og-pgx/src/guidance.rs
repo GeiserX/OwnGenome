@@ -2,6 +2,7 @@
 //! drug lists of a gene.
 
 use crate::report::{GeneCall, field, list, text, truthy_field};
+use crate::status::Status;
 use pycompat::json::Value;
 use pycompat::text::{lower, split, strip};
 use std::collections::{BTreeSet, HashMap};
@@ -133,6 +134,18 @@ pub struct Guidance {
     pub labels: BTreeSet<String>,
     /// The phenotype the annotation gives the gene, or "".
     pub phenotype: String,
+    /// The other genes of a multi-gene annotation (TPMT and NUDT15 for a
+    /// thiopurine): the recommendation is for their genotypes too.
+    pub co_genes: Vec<CoGene>,
+}
+
+/// Another gene a multi-gene annotation names, with the diplotype labels
+/// and the phenotype it gives that gene.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CoGene {
+    pub gene: String,
+    pub labels: BTreeSet<String>,
+    pub phenotype: String,
 }
 
 impl Guidance {
@@ -240,29 +253,110 @@ fn add_annotation(out: &mut GuidanceMap, ann: &Value, drug: &str, source: &Sourc
             genes.push(g);
         }
     }
-    for gene in genes {
+    let phenotype_of = |gene: &str| {
+        phen.and_then(|p| p.get(gene))
+            .filter(|v| pycompat::value::truthy(v))
+            .map(text)
+            .unwrap_or_default()
+    };
+    let labels_of = |gene: &str| {
+        labels
+            .iter()
+            .find(|(g, _)| g == gene)
+            .map(|(_, s)| s.clone())
+            .unwrap_or_default()
+    };
+    for gene in &genes {
+        let co_genes = genes
+            .iter()
+            .filter(|other| *other != gene)
+            .map(|other| CoGene {
+                gene: (*other).to_owned(),
+                labels: labels_of(other),
+                phenotype: phenotype_of(other),
+            })
+            .collect();
         let entry = Guidance {
             drug: drug.to_owned(),
             source: source.clone(),
             class: class.clone(),
             population: population.clone(),
             rec: rec.clone(),
-            labels: labels
-                .iter()
-                .find(|(g, _)| g == gene)
-                .map(|(_, s)| s.clone())
-                .unwrap_or_default(),
-            phenotype: phen
-                .and_then(|p| p.get(gene))
-                .filter(|v| pycompat::value::truthy(v))
-                .map(text)
-                .unwrap_or_default(),
+            labels: labels_of(gene),
+            phenotype: phenotype_of(gene),
+            co_genes,
         };
-        let entries = out.entry(gene.to_owned()).or_default();
+        let entries = out.entry((*gene).to_owned()).or_default();
         if !entries.contains(&entry) {
             entries.push(entry);
         }
     }
+}
+
+/// A label or phenotype PharmCAT gives a gene it has no result for, such
+/// as `Unknown/Unknown`: the recommendation then assumes nothing about it.
+fn unknown(value: &str) -> bool {
+    let value = lower(strip(value, None));
+    value.is_empty()
+        || matches!(value.as_str(), "no result" | "n/a" | "indeterminate")
+        || value.split('/').all(|part| part.trim() == "unknown")
+}
+
+/// Why a recommendation does not hold for this sample: each other gene its
+/// annotation names a genotype for, when this report's call of that gene
+/// does not establish that genotype. A thiopurine recommendation is for a
+/// TPMT and a NUDT15 genotype together, so it must not stand under TPMT
+/// while NUDT15 is incomplete, unresolved, not called or another genotype.
+/// An empty list means every other gene matches.
+pub fn unresolved_co_genes(entry: &Guidance, calls: &[GeneCall]) -> Vec<String> {
+    let mut out = Vec::new();
+    for co in &entry.co_genes {
+        let labels: BTreeSet<&str> = co
+            .labels
+            .iter()
+            .map(String::as_str)
+            .filter(|l| !unknown(l))
+            .collect();
+        let phenotype = strip(&co.phenotype, None);
+        let phenotype = if unknown(phenotype) { "" } else { phenotype };
+        if labels.is_empty() && phenotype.is_empty() {
+            continue;
+        }
+        let gene = &co.gene;
+        let Some(call) = calls.iter().find(|c| c.gene == *gene) else {
+            out.push(format!("{gene}, which this report does not call"));
+            continue;
+        };
+        let reason = match call.status() {
+            Status::NotCalled => Some(format!("{gene}, which is not called here")),
+            Status::Ambiguous => Some(format!(
+                "{gene}, which has more than one possible result here"
+            )),
+            Status::Incomplete => Some(format!(
+                "{gene}, which is incomplete here (positions not read: {})",
+                call.unread.join(", ")
+            )),
+            _ if !labels.is_empty() => (!call.labels.iter().all(|l| labels.contains(l.as_str())))
+                .then(|| {
+                    format!(
+                        "{gene}, which is called {} here, another genotype than the one this recommendation is for",
+                        call.diplotype
+                    )
+                }),
+            _ => (!call
+                .phenotype
+                .split(';')
+                .any(|p| lower(strip(p, None)) == lower(phenotype)))
+            .then(|| {
+                format!(
+                    "{gene}, which is {} here, not the {phenotype} this recommendation is for",
+                    call.phenotype
+                )
+            }),
+        };
+        out.extend(reason);
+    }
+    out
 }
 
 /// Guidance shared by every possible diplotype, and guidance that differs
@@ -426,6 +520,7 @@ pub fn varying_guidance_note(entry: &Guidance) -> String {
 /// matched recommendations with their populations, then drugs other sources name.
 pub fn drug_lines(
     call: &GeneCall,
+    calls: &[GeneCall],
     guidance: &GuidanceMap,
     related: &HashMap<String, Vec<String>>,
 ) -> Vec<String> {
@@ -437,6 +532,7 @@ pub fn drug_lines(
         let mut shown_drugs = BTreeSet::new();
         let mut shown_rows = BTreeSet::new();
         let mut unscoped_drugs = BTreeSet::new();
+        let mut held = BTreeSet::new();
         let mut has_recommendation = false;
         for e in entries {
             if e.source != Source::Cpic || !shown_rows.insert(e.shown()) {
@@ -449,6 +545,18 @@ pub fn drug_lines(
                         "      - {} [CPIC]: Matching rows differ and this report does not identify every population or indication. See the PharmCAT HTML report and the current CPIC guideline (https://www.clinpgx.org/cpic/guidelines).",
                         e.drug
                     ));
+                }
+                continue;
+            }
+            let unresolved = unresolved_co_genes(e, calls);
+            if !unresolved.is_empty() {
+                let line = format!(
+                    "      - {} [CPIC]: Not given here. This recommendation is for a combined genotype and also depends on {}. See the PharmCAT HTML report.",
+                    e.drug,
+                    unresolved.join("; ")
+                );
+                if held.insert(line.clone()) {
+                    lines.push(line);
                 }
                 continue;
             }
@@ -610,7 +718,7 @@ mod tests {
             "Rapid Metabolizer".to_owned(),
             true,
         );
-        drug_lines(&call, &drug_guidance(&report), &HashMap::new())
+        drug_lines(&call, &[], &drug_guidance(&report), &HashMap::new())
     }
 
     #[test]
@@ -623,6 +731,7 @@ mod tests {
             rec: advice.to_owned(),
             labels: BTreeSet::from([label.to_owned()]),
             phenotype: "Rapid Metabolizer".to_owned(),
+            co_genes: Vec::new(),
         };
         let guidance = GuidanceMap::from([(
             "CYP2C19".to_owned(),
@@ -640,7 +749,7 @@ mod tests {
             true,
         );
         call.labels.push("*2/*17".to_owned());
-        let lines = drug_lines(&call, &guidance, &HashMap::new()).join("\n");
+        let lines = drug_lines(&call, &[], &guidance, &HashMap::new()).join("\n");
         assert!(lines.contains("Shared adult recommendation."), "{lines}");
         assert!(!lines.contains("pediatric recommendation."), "{lines}");
         assert!(lines.contains("possible diplotypes"), "{lines}");
@@ -663,6 +772,7 @@ mod tests {
             rec: rec.to_owned(),
             labels: labels.iter().map(|label| (*label).to_owned()).collect(),
             phenotype: "Rapid Metabolizer".to_owned(),
+            co_genes: Vec::new(),
         };
         let entries = [
             row("voriconazole", Source::Cpic, &[], "shared CPIC guidance"),

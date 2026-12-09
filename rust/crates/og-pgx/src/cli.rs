@@ -648,7 +648,7 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
     for c in &listed {
         lines.push(format!("  {} -- {}:", c.gene, c.shown()));
         lines.push(format!("    Diplotype: {}", c.diplotype));
-        lines.extend(drug_lines(c, &guidance, &related));
+        lines.extend(drug_lines(c, &calls, &guidance, &related));
         lines.push(
             "    Action: Consult CPIC guidelines at https://cpicpgx.org/guidelines/".to_owned(),
         );
