@@ -67,6 +67,9 @@ const MITO_CN_COLS: [&str; 8] = [
     "depth_ratio",
     "mtdna_copies",
 ];
+/// Under this many chrM reads (about 9x at 150 bp) an empty eKLIPse table
+/// is not assessed: no junction can carry enough split reads.
+const MITO_DEL_MIN_CHRM_READS: i128 = 1000;
 const HET_LOW: f64 = 0.05;
 const HET_HIGH: f64 = 0.95;
 /// Under this AF a heteroplasmic call is low level: often somatic or
@@ -253,7 +256,38 @@ fn mito_extended(
         out.put("confirmed", Value::Array(confirmed));
     }
     let s_ = c.s();
+    // eKLIPse needs reads across a deletion's junction: with no or very few
+    // chrM reads an empty table is not assessed, not zero deletions.
+    let copies = match c.find1(format!("mito/{s_}_mtdna_copies.tsv")) {
+        Some(p) => Some(
+            pairs(&p.path)?
+                .into_iter()
+                .collect::<IndexMap<String, String>>(),
+        ),
+        None => None,
+    };
+    let few_chrm_reads = copies.as_ref().and_then(|m| {
+        let reads = m.get("chrm_reads").and_then(|r| r.parse::<i128>().ok());
+        if m.get("reason").map(String::as_str) == Some("no_chrM_reads") {
+            Some("no".to_owned())
+        } else {
+            reads
+                .filter(|r| *r < MITO_DEL_MIN_CHRM_READS)
+                .map(|r| r.to_string())
+        }
+    });
     match c.find1(format!("mito/{s_}_chrM_deletions.tsv")) {
+        Some(p)
+            if few_chrm_reads.is_some() && super::util::table(&p.path, false)?.rows.is_empty() =>
+        {
+            out.put(
+                "deletions_note",
+                s(&format!(
+                    "not assessed: eKLIPse listed none, but the BAM has {} chrM reads (under {MITO_DEL_MIN_CHRM_READS}), too few to look for large deletions, so this is not a negative result",
+                    few_chrm_reads.as_deref().unwrap_or("no")
+                )),
+            );
+        }
         None => out.put(
             "deletions_note",
             s("no deletion table (mito/<id>_chrM_deletions.tsv): step 20 ran before it looked for large deletions, eKLIPse wrote no table (see the step's log), or the Nextflow MITO_DELETIONS task failed (see the Nextflow log)"),
@@ -306,9 +340,8 @@ fn mito_extended(
             );
         }
     }
-    match c.find1(format!("mito/{s_}_mtdna_copies.tsv")) {
-        Some(p) => {
-            let m: IndexMap<String, String> = pairs(&p.path)?.into_iter().collect();
+    match copies {
+        Some(m) => {
             out.put(
                 "copies",
                 MITO_CN_COLS
@@ -750,6 +783,61 @@ mod tests {
             Value::Array(a) => a,
             _ => panic!("not an array: {v:?}"),
         }
+    }
+
+    /// An empty eKLIPse table, with the copy-number table's chrM read
+    /// count beside it.
+    fn deletions_with(copies: &str) -> Value {
+        let d = crate::testutil::Dir::new("chrm-deletions");
+        d.put_gz("mito/S_chrM_filtered.vcf.gz", HEAD);
+        d.put("mito/S_haplocheck.txt", CHECK_NO);
+        d.put("mito/S_chrM_annotated.tsv", ANNOT_HEAD);
+        d.put(
+            "mito/S_chrM_deletions.tsv",
+            format!("{}\n", crate::mito::DEL_COLS.join("\t")),
+        );
+        d.put(
+            "mito/S_mtdna_copies.tsv",
+            format!("metric\tvalue\n{copies}"),
+        );
+        let index = crate::collect::scan::FolderIndex::walk(&d.0);
+        let dir = d.0.display().to_string();
+        let assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets");
+        let c = Ctx {
+            sample: "S",
+            dir: &dir,
+            assets,
+            tables: "",
+            index: &index,
+            secondary_findings: true,
+        };
+        mito(&c).unwrap().expect("a mito section").1
+    }
+
+    #[test]
+    fn an_empty_deletion_table_without_chrm_reads_is_not_a_zero() {
+        for (copies, reads) in [
+            (
+                "status\tnot assessed\nreason\tno_chrM_reads\nchrm_reads\t.\n",
+                "no",
+            ),
+            ("status\tcalled\nreason\t.\nchrm_reads\t400\n", "400"),
+        ] {
+            let v = deletions_with(copies);
+            let Value::Object(m) = &v else {
+                panic!("{v:?}")
+            };
+            assert!(!m.contains_key("deletions"), "{v:?}");
+            let note = match at(&v, &["deletions_note"]) {
+                Value::Str(n) => n.clone(),
+                other => panic!("{other:?}"),
+            };
+            assert!(note.starts_with("not assessed"), "{note}");
+            assert!(note.contains(&format!("{reads} chrM reads")), "{note}");
+        }
+        // Control: enough chrM reads keep the zero.
+        let v = deletions_with("status\tcalled\nreason\t.\nchrm_reads\t250000\n");
+        assert_eq!(at(&v, &["deletions", "total"]), &Value::Int(0));
     }
 
     #[test]
