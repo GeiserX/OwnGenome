@@ -84,7 +84,7 @@ The cost is time. With 8 shards DeepVariant 1.10 took 8 h 50 min to 13 h 30 min 
 ### GATK HaplotypeCaller: when to use it
 
 - **Closer to a clinical lab's calls.** Many clinical genetics labs and CLIA-certified pipelines call with GATK HaplotypeCaller. If you need to compare your calls with a clinical lab report, running GATK alongside DeepVariant helps identify discrepancies. `scripts/03a-gatk-haplotypecaller.sh` is not the full GATK Best Practices germline workflow, though: it calls the duplicate-marked step-02 BAM directly, without base quality score recalibration (BQSR), and writes a plain VCF (`-ERC NONE`). Its calls can differ from a lab's GATK calls for that reason alone.
-- **Cohort calling.** GATK's GVCF mode (`-ERC GVCF`) produces per-sample genomic VCFs that can be joint-genotyped across a cohort with `GenomicsDBImport` + `GenotypeGVCFs`. This is the standard workflow for family studies and population-scale projects. Step 03a writes a plain VCF (`-ERC NONE`), so change that argument to `-ERC GVCF` before you use it this way.
+- **Cohort calling.** GATK's GVCF mode (`-ERC GVCF`) produces per-sample genomic VCFs that can be joint-genotyped across a cohort with `GenomicsDBImport` + `GenotypeGVCFs`. This is GATK's standard workflow for family studies and population-scale projects, but the pipeline does not run it: its family path joint-calls DeepVariant gVCFs with GLnexus (step 38), and GLnexus's DeepVariant presets do not read GATK gVCFs. Step 03a writes a plain VCF (`-ERC NONE`), so change that argument to `-ERC GVCF` before you use it this way outside the pipeline.
 - **Balanced performance.** GATK sits between DeepVariant (highest precision) and FreeBayes (highest sensitivity), offering a different precision/recall tradeoff that can complement either tool.
 
 ### FreeBayes: when to use it
@@ -107,7 +107,7 @@ The cost is time. With 8 shards DeepVariant 1.10 took 8 h 50 min to 13 h 30 min 
 | Closest to a clinical lab's calls | GATK HaplotypeCaller (without BQSR here, so not identical to a lab's GATK Best Practices calls) |
 | Maximum sensitivity (research) | FreeBayes (with quality filtering) |
 | Fastest runtime | Strelka2 (72 min on 8 threads in one historical run; align with BWA-MEM2 for it) |
-| Cohort / family joint calling | GATK HaplotypeCaller (GVCF mode; step 03a needs `-ERC GVCF` for it) |
+| Cohort / family joint calling | DeepVariant gVCFs + GLnexus (step 38 with `GLNEXUS_PRESET`, or Nextflow `--pedigree` with `--glnexus_preset`; see [family analysis](multi-sample.md#family-analysis-step-38-opt-in)). GATK GVCF joint genotyping is an alternative outside the pipeline |
 | Consensus approach (2+ callers agree) | DeepVariant + GATK (or all three) |
 
 **References:**
