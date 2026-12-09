@@ -1,0 +1,1 @@
+- The OwnHealth export (`og facts`) now gives every APOE result the same lock reason, "APOE result". Before, the reason read "APOE e4" when the result held e4, so the lock itself told a reader who had not revealed the result that e4 was there.

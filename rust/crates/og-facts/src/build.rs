@@ -1765,7 +1765,6 @@ fn apoe_fact(ctx: &mut Ctx<'_>, summary: &Value) -> bool {
             }
         }
     }
-    let e4 = pair.contains("e4");
     let reading = rule.and_then(|r| text(r, &["reading"])).unwrap_or_default();
     let fact = obj([
         ("id", s(&fact_id("risk_marker", "APOE", "APOE"))),
@@ -1797,14 +1796,12 @@ fn apoe_fact(ctx: &mut Ctx<'_>, summary: &Value) -> bool {
                 ("basis", s("both sites read from the gVCF")),
             ]),
         ),
-        // Every APOE result is adult-onset, e4 or not: a hidden row only
-        // when e4 is there would itself say e4 is there.
+        // Every APOE result is adult-onset with the same reason, e4 or
+        // not: a lock, or a lock reason, that differs with e4 would itself
+        // say e4 is there.
         (
             "sensitivity",
-            obj([
-                ("level", s("adult_onset")),
-                ("reason", s(if e4 { "APOE e4" } else { "APOE result" })),
-            ]),
+            obj([("level", s("adult_onset")), ("reason", s("APOE result"))]),
         ),
         ("origin", origin(summary, "traits", "42")),
     ]);
