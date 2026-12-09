@@ -1,0 +1,1 @@
+- The ClinVar screen guide no longer says the reports show the secondary-findings card only when step 23 ran. The reports fall back to step 06's card, and its note says why the rare HIGH-impact records are missing.
