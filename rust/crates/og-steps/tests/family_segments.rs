@@ -237,6 +237,66 @@ fn the_svg_check_can_fail() {
     assert!(svg_bars("<svg/><svg/>").is_err());
 }
 
+/// A child whose pedigree sex is unknown has no non-PAR chrX mapped, as
+/// `og family report` skips it: one X or two decides which parent passed
+/// what on. The same son's X, written as a diploid 1/1 the way DeepVariant
+/// writes a son's chrX, maps from his mother once he is declared male.
+#[test]
+fn a_child_of_unknown_sex_has_no_chr_x_mapped() {
+    let d = scratch("unknown-sex");
+    let vcf = family_vcf(&d.join("haploid.vcf"));
+    // the son's chrX as DeepVariant writes it: 0/0 or 1/1
+    let text: String = fs::read_to_string(&vcf)
+        .unwrap()
+        .lines()
+        .map(|l| {
+            let mut f: Vec<String> = l.split('\t').map(str::to_owned).collect();
+            if f[0] == "chrX" {
+                // GT is the cell's first field; any FORMAT fields after it stay.
+                let kid = f.last_mut().unwrap();
+                let (g, rest) = kid.split_once(':').unwrap_or((kid.as_str(), ""));
+                let rest = if rest.is_empty() {
+                    String::new()
+                } else {
+                    format!(":{rest}")
+                };
+                *kid = format!("{g}/{g}{rest}");
+            }
+            f.join("\t") + "\n"
+        })
+        .collect();
+    let vcf = d.join("family.vcf");
+    fs::write(&vcf, text).unwrap();
+    let par = par_bed();
+    for (sex, mapped) in [("unknown", false), ("male", true)] {
+        let members = d.join(format!("members-{sex}.tsv"));
+        let t = fs::read_to_string(members_tsv(&members, true))
+            .unwrap()
+            .replace("kid\tmale\t", &format!("kid\t{sex}\t"));
+        fs::write(&members, t).unwrap();
+        let out = d.join(format!("out-{sex}"));
+        let rc = family(&[
+            "segments",
+            "--members",
+            members.to_str().unwrap(),
+            "--vcf",
+            vcf.to_str().unwrap(),
+            "--par-bed",
+            &par,
+            "--out-dir",
+            out.to_str().unwrap(),
+        ]);
+        assert_eq!(rc, 0, "{sex}: og family segments exits 0");
+        let rows = read_tsv(&out.join("kid_segments.tsv"));
+        assert!(
+            !pick(&rows, "paternal", "chr1").is_empty(),
+            "{sex}: the autosomes are mapped"
+        );
+        let x: Vec<&Row> = rows.iter().filter(|r| r["chrom"] == "chrX").collect();
+        assert_eq!(!x.is_empty(), mapped, "{sex}: chrX rows {x:?}");
+    }
+}
+
 #[test]
 fn trio_duo_no_par_and_report() {
     let d = scratch("all");

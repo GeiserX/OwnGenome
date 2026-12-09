@@ -1,0 +1,1 @@
+- `og family segments` no longer maps non-PAR chrX for a child whose sex is unknown, as `og family report` already skips it; before, such a child was mapped as a daughter.
