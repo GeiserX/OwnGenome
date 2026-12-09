@@ -746,6 +746,11 @@ fn the_report_writes_its_files_and_both_reports_show_them() {
     let s = Summary::parse(&collect(&sd)).unwrap();
     let page = html::report(&s).unwrap();
     assert!(page.contains("<h2>Ancient Populations</h2>"));
+    // The dates column is the range of the members' central estimates.
+    assert!(
+        page.contains("<th>Dates (range of sample estimates)</th>"),
+        "{page}"
+    );
     assert!(page.contains("<td>1</td><td>Steppe_EBA</td><td>2850-2650 BCE</td><td>Russia</td>"));
     assert!(page.contains("data:image/svg+xml;base64,"), "the plot");
     let report = text::report(&s).unwrap();

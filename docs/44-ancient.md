@@ -58,7 +58,7 @@ UCSC allows free non-commercial use of its hg19ToHg38 chain by independent resea
 
 | File | Contents |
 |---|---|
-| `ancient/${SAMPLE}_ancient.tsv` | the 20 nearest ancient groups: `rank`, `group`, `n` (people in the group), `distance`, `pc1`, `pc2` (the group's mean), `date_bp` (the median date, years before 1950), `dates` (the group's span, in BCE/CE), `country`, `locality` (the most common in the group) |
+| `ancient/${SAMPLE}_ancient.tsv` | the 20 nearest ancient groups: `rank`, `group`, `n` (people in the group), `distance`, `pc1`, `pc2` (the group's mean), `date_bp` (the median date, years before 1950), `dates` (the range of the members' central date estimates, in BCE/CE; each person's date has its own uncertainty, often a century or more, so a group of one shows one year that is not exact), `country`, `locality` (the most common in the group) |
 | `ancient/${SAMPLE}_ancient_info.tsv` | `release`, `sites_used` and `panel_sites`, the numbers of present-day and ancient people and of ancient groups, the PCs in the distance, your `pc1` and `pc2` |
 | `ancient/${SAMPLE}_ancient.txt` | the same in words, with the caveat |
 | `ancient/${SAMPLE}_ancient_pca.svg` | PC1 against PC2 on a dark background: present-day people in grey, ancient people coloured by age, the five nearest groups named, you as a ring |
