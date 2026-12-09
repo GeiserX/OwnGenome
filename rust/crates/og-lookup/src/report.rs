@@ -391,12 +391,34 @@ fn site(a: &Ask, out: &mut String) -> Result<(), Error> {
                 .iter()
                 .filter(|r| r.chrom == chrom && r.pos <= pos && pos <= r.end)
                 .collect();
+            // Step 13 annotates only calls that pass the caller's filter, so
+            // a filtered ALT call has no record there but is not reference.
+            let held = a.gvcf.records.iter().find(|r| {
+                r.chrom == chrom
+                    && r.pos <= pos
+                    && pos <= r.end
+                    && !r.is_block()
+                    && filtered(r)
+                    && r.has_alt_call().unwrap_or(false)
+            });
             if recs.is_empty() {
-                push(
-                    out,
-                    "  annotation: no variant of this sample here in the annotated VCF (it holds only the \
-                     sample's variant calls); ClinVar and gnomAD are not read for a reference or no-call site",
-                );
+                if let Some(r) = held {
+                    push(
+                        out,
+                        format!(
+                            "  annotation: none; the ALT call here failed the caller's filter ({}), and the \
+                             annotated VCF (step 13) holds only passing calls, so no consequence, ClinVar or \
+                             gnomAD. This is not a reference site; read the call as uncertain",
+                            r.filter
+                        ),
+                    );
+                } else {
+                    push(
+                        out,
+                        "  annotation: no variant of this sample here in the annotated VCF (it holds only the \
+                         sample's variant calls); ClinVar and gnomAD are not read for a reference or no-call site",
+                    );
+                }
             }
             for r in recs {
                 let (bases, phased) = r.bases()?;
@@ -518,6 +540,7 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
         ),
     );
     let mut listed = 0;
+    let mut shown = Vec::new();
     let inside = |r: &&Rec| r.chrom == chrom && r.end >= start && r.pos <= end;
     if let Some(ann) = a.ann {
         push(out, "  variants called in the gene (annotated VCF):");
@@ -550,7 +573,48 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
             for line in annotation_lines(r, &ann.csq, Some(gene), "      ", a.hide_secondary) {
                 push(out, line);
             }
+            shown.push((r.pos, r.ref_.as_str()));
             listed += 1;
+        }
+        if listed == 0 {
+            push(out, "  - no passing variants in the annotated VCF");
+        }
+        // Step 13 annotates only calls that pass the caller's filter: list the
+        // filtered ALT calls apart, so an empty list is not read as reference.
+        let mut held = Vec::new();
+        for r in a.gvcf.records.iter().filter(inside) {
+            if r.is_block() || !filtered(r) || !r.has_alt_call()? {
+                continue;
+            }
+            if !shown.contains(&(r.pos, r.ref_.as_str())) {
+                held.push(r);
+            }
+        }
+        if !held.is_empty() {
+            push(
+                out,
+                format!(
+                    "  calls that failed the caller's filter ({}; from the gVCF, listed without annotation: step 13 annotates passing calls only; read them as uncertain):",
+                    held.len()
+                ),
+            );
+        }
+        for r in held {
+            let (bases, phased) = r.bases()?;
+            push(
+                out,
+                format!(
+                    "  - {}:{} {}>{} {} ({}; filter {}; {})",
+                    contig_name(&r.chrom),
+                    r.pos,
+                    r.ref_,
+                    r.real_alts().join(","),
+                    fmt_gt(&bases, phased),
+                    zygosity(&bases),
+                    r.filter,
+                    depth_text(r)
+                ),
+            );
         }
     } else {
         push(
@@ -582,9 +646,9 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
             );
             listed += 1;
         }
-    }
-    if listed == 0 {
-        push(out, "  - no variants listed in this file");
+        if listed == 0 {
+            push(out, "  - no variants listed in this file");
+        }
     }
     push(out, "  in the reports:");
     let genes = BTreeSet::from([gene.to_owned()]);
@@ -681,6 +745,78 @@ mod tests {
         assert!(site(150)[0].contains("zero read depth"));
         assert_eq!(covered(&g, "7", 100, 109).unwrap(), 0);
         assert_eq!(covered(&g, "7", 100, 150).unwrap(), 10);
+    }
+
+    #[test]
+    fn a_filtered_alt_call_is_listed_when_the_annotated_vcf_omits_it() {
+        let rec = |l: &str| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap();
+        let g = Region {
+            csq: Csq::default(),
+            records: vec![
+                rec("chr7\t100\t.\tG\t<*>\t0\t.\tEND=199\tGT:GQ:MIN_DP\t0/0:50:30"),
+                rec("chr7\t200\t.\tG\tA,<*>\t10\tLowQual\t.\tGT:GQ:DP\t0/1:30:25"),
+                rec("chr7\t201\t.\tA\t<*>\t0\t.\tEND=300\tGT:GQ:MIN_DP\t0/0:50:30"),
+            ],
+        };
+        // Step 13 keeps passing calls only: nothing of this sample here.
+        let ann = Region {
+            csq: Csq(vec!["SYMBOL".into()]),
+            records: Vec::new(),
+        };
+        let run = |kind: &'static str, start: u64, end: u64| {
+            let row = Row {
+                kind,
+                chrom: "chr7".into(),
+                start,
+                end,
+                ref_: if kind == "site" {
+                    "G".into()
+                } else {
+                    String::new()
+                },
+                source: "position".into(),
+            };
+            let mut out = String::new();
+            write(
+                &Ask {
+                    query: "GENEA",
+                    row: &row,
+                    gvcf: &g,
+                    ann: Some(&ann),
+                    summary: None,
+                    hide_secondary: false,
+                },
+                &mut out,
+            )
+            .unwrap();
+            out
+        };
+        let gene = run("gene", 100, 300);
+        assert!(!gene.contains("no variants listed"), "{gene}");
+        assert!(
+            gene.contains("  - no passing variants in the annotated VCF\n"),
+            "{gene}"
+        );
+        assert!(
+            gene.contains("  calls that failed the caller's filter (1; "),
+            "{gene}"
+        );
+        assert!(
+            gene.contains("  - chr7:200 G>A G/A (heterozygous; filter LowQual; "),
+            "{gene}"
+        );
+        let site = run("site", 200, 200);
+        assert!(!site.contains("reference or no-call site"), "{site}");
+        assert!(
+            site.contains("the ALT call here failed the caller's filter (LowQual)"),
+            "{site}"
+        );
+        // A reference site keeps the reference wording.
+        let reference = run("site", 150, 150);
+        assert!(
+            reference.contains("reference or no-call site"),
+            "{reference}"
+        );
     }
 
     #[test]
