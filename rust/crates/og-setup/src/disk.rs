@@ -16,7 +16,7 @@ use std::process::{Command, Stdio};
 
 /// The free space validate-setup.sh wants on the genome disk and on
 /// Nextflow's work directory before a sample runs: under the minimum it
-/// fails (a resume only warns), under the advice it warns. Setup's own
+/// fails (a resume only warns, unless it rounds to 0 GB), under the advice it warns. Setup's own
 /// start check adds its footprint to the minimum, so the two agree.
 pub const SAMPLE_MIN_FREE_GB: u64 = 200;
 pub const SAMPLE_ADVISED_FREE_GB: u64 = 500;
