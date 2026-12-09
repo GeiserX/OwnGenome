@@ -27,7 +27,7 @@ The report needs `og` in `bin/.og/`, as steps 04, 05 and 07 do: `scripts/setup.s
 | ClinVar (step 06) | Hits added or dropped, a hit whose significance changed (reclassified), whose review status or stars changed (re-starred), or whose genotype changed. A hit is matched by chromosome, position, REF and ALT |
 | CPSR (step 17) | The number of variants in each classification |
 | Pharmacogenomics | Each CPIC gene's diplotype and phenotype (step 27), pypgx's CYP2D6 call (step 32) and the CYP2D6 consensus (step 36) |
-| Polygenic risk scores (step 25) | Scores added or dropped, and a percentile that moved by 5 points or more, or appeared or went away. A smaller move is left out |
+| Polygenic risk scores (step 25) | Scores added or dropped, and a percentile that moved by 5 points or more, or appeared or went away. A percentile ranks the score among one reference group, so a change of group is a change whatever the move, and each value shows its group (`80.0 (EUR) -> 80.0 (AMR)`). A smaller move within one group is left out |
 
 The other sections (structural variants, repeat expansions, HLA alleles, haplogroups, QC metrics) are compared only by whether they ran.
 
