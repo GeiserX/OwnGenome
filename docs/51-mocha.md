@@ -36,7 +36,7 @@ The 22 downloads come to about 30 GB (29.8 GB by the server's sizes on 2026-10-2
 
 - `${SAMPLE}/vcf/${SAMPLE}.vcf.gz` with its `.tbi`, with GT, AD, DP and GQ (DeepVariant writes all four)
 - the panel above
-- `MOCHA_PHASED_VCF=<file inside GENOME_DIR>`: a VCF already phased (GT with `|`), read instead; no Beagle run and no panel needed. The bash step only (`scripts/51-mocha.sh`); the Nextflow processes always phase with Beagle. Without the panel folder's `cnps.bed`, MoChA then runs with no `--cnp` list and says so
+- `MOCHA_PHASED_VCF=<file inside GENOME_DIR>`: a VCF already phased (GT with `|`), read instead; no Beagle run, so of the panel folder only its `cnps.bed` is needed (`MOCHA_DATA` may name a folder that holds only that file). The bash step only (`scripts/51-mocha.sh`); the Nextflow processes always phase with Beagle. Without `cnps.bed` the step stops in both modes: with no `--cnp` list a short common inherited CNV can be reported as mosaic
 
 ## Command
 

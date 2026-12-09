@@ -18,8 +18,9 @@
 #         --mocha-data; MOCHA_DATA overrides, inside GENOME_DIR), whose
 #         cnps.bed (the panel's common germline CNVs) is MoChA's --cnp list
 #         MOCHA_PHASED_VCF=<file inside GENOME_DIR>: a VCF already phased (GT
-#         with '|'), read instead of the sample's; no Beagle run, no panel
-#         needed (without the folder's cnps.bed MoChA runs with no --cnp list)
+#         with '|'), read instead of the sample's; no Beagle run, so of the
+#         panel folder only its cnps.bed is needed (the step stops without it,
+#         as a short common germline CNV would otherwise pass as mosaic)
 # Output: mosaic/<sample>_mocha.tsv          one row per MoChA call, reported or not and why
 #         mosaic/<sample>_mocha_summary.tsv  status, depth, heterozygous sites, the floor
 #         mosaic/<sample>_mocha_calls_raw.tsv, _mocha_stats.tsv  MoChA's own tables
@@ -54,13 +55,14 @@ if [ "$PHASING" = beagle ] && { [ ! -s "${DATA}/DONE" ] || [ ! -f "${DATA}/cnps.
   echo "ERROR: MoChA's phasing panel not found or older than its CNV list: ${DATA}/DONE and cnps.bed (run: ./scripts/setup.sh --mocha-data ${GENOME_DIR})" >&2
   exit 1
 fi
-CNP=""
-if [ -f "${DATA}/cnps.bed" ]; then
-  CNP=$(cpath "${DATA}/cnps.bed")
-  echo "Common germline CNVs (--cnp): ${DATA}/cnps.bed ($(grep -c . "${DATA}/cnps.bed" || true) regions)"
-else
-  echo "[WARN] No ${DATA}/cnps.bed: MoChA runs with no --cnp list, so a short common germline CNV can be reported as mosaic"
+# MoChA's --cnp list in both modes: without it a short common inherited CNV
+# is not typed CNP and can pass the report's filter as a mosaic call.
+if [ ! -f "${DATA}/cnps.bed" ]; then
+  echo "ERROR: ${DATA}/cnps.bed not found: MoChA needs the panel's common germline CNVs (--cnp), or a short common inherited CNV can be reported as mosaic. Install the panel (./scripts/setup.sh --mocha-data ${GENOME_DIR}); with MOCHA_PHASED_VCF, MOCHA_DATA may instead name a folder that holds only its cnps.bed" >&2
+  exit 1
 fi
+CNP=$(cpath "${DATA}/cnps.bed")
+echo "Common germline CNVs (--cnp): ${DATA}/cnps.bed ($(grep -c . "${DATA}/cnps.bed" || true) regions)"
 echo "VCF: ${VCF}$([ "$PHASING" = input ] && echo ' (already phased: no Beagle run)')"
 [ "$PHASING" = input ] || echo "Phasing panel: ${DATA}"
 rm -rf "$W"

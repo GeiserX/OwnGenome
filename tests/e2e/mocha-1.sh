@@ -24,9 +24,10 @@
 #     0.5): exactly one call, CN-LOH, on chr20 over that stretch, with a cell
 #     fraction of 0.10 to 0.20;
 #   - MOSAIC0, the same sites, genotypes and depths with no shift: no call, so
-#     the one-call check fails on it (red control). It runs with no panel
-#     folder, so MoChA gets no --cnp list: the step warns, and the --cnp log
-#     check fails on its log (red control of that check);
+#     the one-call check fails on it (red control). With no panel folder the
+#     step stops, as MoChA would get no --cnp list; with a folder holding only
+#     the panel's cnps.bed it runs, and the --cnp log check fails on its log
+#     with the --cnp line taken out (red control of that check);
 #   - nextflow run main.nf --tools mocha,html_report on HG002 writes the
 #     bash step's call table byte for byte, the same summary values and a
 #     MoChA log naming cnps.bed, and the HTML report has the card. The byte
@@ -149,6 +150,11 @@ for s in MOSAIC MOSAIC0; do
   check_ge "${s}: synthetic records" "$(vcf_count "${s}/vcf/${s}.vcf.gz")" 80000
   if [ "$s" = MOSAIC0 ]; then
     MOCHA_DATA=reference/no-such-panel MOCHA_PHASED_VCF="${s}/vcf/${s}.vcf.gz" run_step 51-mocha.sh "$s"
+    check "MOSAIC0, no panel folder: the step stops (exit ${STEP_RC})" test "$STEP_RC" -ne 0
+    check "MOSAIC0, no panel folder: the step names the missing cnps.bed" has 'cnps\.bed not found' "$(cat "$STEP_LOG")"
+    mkdir -p "${G}/reference/mocha-cnps-only"
+    cp "${MD}/cnps.bed" "${G}/reference/mocha-cnps-only/cnps.bed"
+    MOCHA_DATA=reference/mocha-cnps-only MOCHA_PHASED_VCF="${s}/vcf/${s}.vcf.gz" run_step 51-mocha.sh "$s"
   else
     MOCHA_PHASED_VCF="${s}/vcf/${s}.vcf.gz" run_step 51-mocha.sh "$s"
   fi
@@ -167,8 +173,9 @@ check "MOSAIC: cell fraction 0.10 to 0.20 ($(cut -f7 <<< "$ROW"))" between "$(cu
 check_eq "MOSAIC0 (no shift): no call reported" "$(nrep MOSAIC0)" 0
 check "red control: the one-call check fails on MOSAIC0" test "$(nrep MOSAIC0)" != 1
 check "red control: the no-chr20-call check on HG002 fails on MOSAIC ($(chr20_calls MOSAIC))" differs "$(chr20_calls MOSAIC)" 0
-check "MOSAIC0, no panel folder: the step warns that there is no --cnp list" has 'no --cnp list' "$(cat "$STEP_LOG")"
-check "red control: the --cnp log check fails on MOSAIC0's log" not cnp_logged "${G}/MOSAIC0/mosaic/MOSAIC0_mocha.log"
+check "MOSAIC0, cnps.bed alone: MoChA read it as its --cnp list (its log)" cnp_logged "${G}/MOSAIC0/mosaic/MOSAIC0_mocha.log"
+grep -v '^Regions to genotype: ' "${G}/MOSAIC0/mosaic/MOSAIC0_mocha.log" > "${CASE_TMP}/mocha-no-cnp.log" || true
+check "red control: the --cnp log check fails on MOSAIC0's log without its --cnp line" not cnp_logged "${CASE_TMP}/mocha-no-cnp.log"
 echo "mocha: MOSAIC planted CN-LOH chr20:1-20000000 at 0.15: $(cut -f1-7 <<< "$ROW" | tr '\t' ' ');" \
   "floor $(summ MOSAIC floor), depth $(summ MOSAIC depth)x; MOSAIC0 $(summ MOSAIC0 calls_mocha) MoChA calls" >> "$E2E_NOTES"
 
@@ -201,5 +208,5 @@ check "control: the comparison sees a difference" not_same "${G}/MOSAIC/mosaic/M
 HTML=$(find "$NF_OUT" -name "${SAMPLE}_report.html" | head -n 1)
 check "the HTML report has the MoChA card" has "<h2>Mosaic Chromosomal Alterations \(MoChA\)</h2>" "$(cat "$HTML" 2>/dev/null)"
 
-rm -rf "${G:?}/MOSAIC0" "${G:?}/MOSAIC/vcf/MOSAIC.vcf" "${E2E_WORK:?}/nf-work-mocha"
+rm -rf "${G:?}/reference/mocha-cnps-only" "${G:?}/MOSAIC0" "${G:?}/MOSAIC/vcf/MOSAIC.vcf" "${E2E_WORK:?}/nf-work-mocha"
 finish
