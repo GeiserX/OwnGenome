@@ -793,3 +793,13 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+report-render	c-g2-left	c-g2-left.txt	The text report prints a called traits row's note under it, as the HTML report does.
+report-render	c-g2-shifted	c-g2-shifted.txt	The text report prints a called traits row's note under it, as the HTML report does.
+report-render	c-g2-two	c-g2-two.txt	The text report prints a called traits row's note under it, as the HTML report does.
+report-render	c-g2-gvcf	c-g2-gvcf.txt	The text report prints a called traits row's note under it, as the HTML report does.
+report-render	c-g2-none	c-g2-none.txt	The text report prints a called traits row's note under it, as the HTML report does.
+report-render	c-g2-other	c-g2-other.txt	The text report prints a called traits row's note under it, as the HTML report does.
+report-render	c-g2-nocall	c-g2-nocall.txt	The text report prints a called traits row's note under it, as the HTML report does.
+report-render	c-g2-novcf	c-g2-novcf.txt	The text report prints a called traits row's note under it, as the HTML report does.
+report-render	m-genome-ok	m-genome-ok.txt	The text report prints a called traits row's note under it, as the HTML report does.
+report-render	m-genome-stale	m-genome-stale.txt	The text report prints a called traits row's note under it, as the HTML report does.

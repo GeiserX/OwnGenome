@@ -156,3 +156,26 @@ fn ebv_reads_below_threshold_preserve_the_hhv6_headline() {
         assert!(report.contains("EBV: 4 counted reads"));
     }
 }
+
+#[test]
+fn traits_text_prints_a_called_row_note() {
+    let data = r#"{"called": 2, "not_covered": 0, "other_allele": 0, "rows": [
+        {"rsid": "rs10455872", "trait": "Lipoprotein(a)", "gene": "LPA", "genotype": "A/G",
+         "status": "called", "reading": "One G copy.",
+         "note": "A blood test measures the Lp(a) level; this marker does not.",
+         "ancestry": "yes", "pmids": "20032323"},
+        {"rsid": "rs2", "trait": "Example trait", "gene": "GENE", "genotype": "C/C",
+         "status": "called", "reading": "No copy.", "note": "",
+         "ancestry": "no", "pmids": "1234"}]}"#;
+    let [text, _] = reports("traits", data);
+    assert!(
+        text.contains(
+            "  Lipoprotein(a) (LPA rs10455872): A/G [ancestry]. One G copy. (PMID 20032323)\n    A blood test measures the Lp(a) level; this marker does not.\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("  Example trait (GENE rs2): C/C. No copy. (PMID 1234)\n  "),
+        "an empty note adds no line: {text}"
+    );
+}

@@ -95,6 +95,11 @@ pub fn text_lines(d: &Section<'_>, sample: &str) -> Result<Vec<String>, Malforme
             f("reading")?,
             f("pmids")?
         ));
+        // The row's note, as the HTML table and the live site show it.
+        let note = f("note")?;
+        if !note.trim().is_empty() && note.trim() != "." {
+            out.push(format!("    {}", note.trim()));
+        }
     }
     if !missing.is_empty() {
         out.push(format!(

@@ -1,0 +1,1 @@
+- Text report: each called row of the traits panel now prints its note under it, as the HTML report and the live site do, so caveats such as the Lp(a) blood-test advice and the rs3798220 population note are no longer lost in the text report.
