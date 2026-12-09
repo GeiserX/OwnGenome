@@ -793,3 +793,66 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# Intentional report-render expectations after the LPA note change.
+report-render	c-full	c-full.txt	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	c-float-nan	c-float-nan.txt	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	c-float-inf	c-float-inf.txt	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	c-float--inf	c-float--inf.txt	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	c-nf	c-nf.html	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	c-nf	c-nf.txt	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	all	all.txt	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	all-nf	all-nf.html	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	all-nf	all-nf.txt	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	all-history	all-history.txt	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	a-full	a-full.html	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	a-full	a-full.txt	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	a-stale	a-stale.html	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	a-stale	a-stale.txt	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	a-failed	a-failed.html	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	a-failed	a-failed.txt	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	a-unreadable	a-unreadable.html	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	a-unreadable	a-unreadable.txt	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	a-missing	a-missing.html	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	a-missing	a-missing.txt	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	a-partial	a-partial.html	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	a-partial	a-partial.txt	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	a-escape	a-escape.html	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	a-escape	a-escape.txt	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	a-painting	a-painting.html	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	a-painting	a-painting.txt	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	a-no-painting	a-no-painting.html	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	a-no-painting	a-no-painting.txt	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	a-prs-raw	a-prs-raw.html	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	a-prs-raw	a-prs-raw.txt	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	a-prs-sex	a-prs-sex.html	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	a-prs-sex	a-prs-sex.txt	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	a-y-calls	a-y-calls.html	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	a-y-calls	a-y-calls.txt	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	a-since	a-since.html	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	a-since	a-since.txt	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	a-numbers	a-numbers.txt	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	s-sexloss-detected	s-sexloss-detected.html	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	s-sexloss-detected	s-sexloss-detected.txt	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	s-sexloss-chrx	s-sexloss-chrx.html	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	s-sexloss-chrx	s-sexloss-chrx.txt	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	s-sexloss-odd	s-sexloss-odd.html	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	s-sexloss-odd	s-sexloss-odd.txt	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.html	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.txt	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.html	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.txt	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	s-sexloss-failed	s-sexloss-failed.html	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	s-sexloss-failed	s-sexloss-failed.txt	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	s-consumer-reasons	s-consumer-reasons.html	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	s-consumer-reasons	s-consumer-reasons.txt	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	s-consumer-stale	s-consumer-stale.html	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	s-consumer-stale	s-consumer-stale.txt	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	s-sv-stale	s-sv-stale.html	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	s-sv-stale	s-sv-stale.txt	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	s-sv-mixed	s-sv-mixed.html	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	s-sv-mixed	s-sv-mixed.txt	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	m-genome-ok	m-genome-ok.html	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	m-genome-ok	m-genome-ok.txt	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	m-genome-stale	m-genome-stale.html	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform
+report-render	m-genome-stale	m-genome-stale.txt	the LPA note says the KIV-2 count is a total over both chromosomes and cannot rule out one small apo(a) isoform

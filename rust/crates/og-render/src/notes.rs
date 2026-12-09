@@ -72,7 +72,8 @@ pub const VARIANTS_NOTE: &str = "Counts of the calls DeepVariant made against th
     count says nothing about health on its own.";
 pub const LPA_NOTE: &str = "The KIV-2 repeat count from read depth is a research estimate, not an Lp(a) level: the \
     level is a blood test, and the count explains only part of the difference between \
-    people.";
+    people. The count is the total over both chromosomes: a typical or high total can \
+    still hold one small apo(a) isoform, which goes with a higher Lp(a) level.";
 pub const CDNA_SCAN_NOTE: &str = "A locus with reads that jump from one exon to the next is spliced DNA: cDNA or plasmid \
     contamination, or a processed copy of the gene the person carries. Check the reads \
     before trusting a variant call there.";
