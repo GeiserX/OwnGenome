@@ -22,7 +22,9 @@
 #           VNtyper's test archive (tests/smoke/vntyper_testdata.sh NAME)
 #   assets  the release asset that holds it, or several joined by "+",
 #           whose bytes in that order make the file (GitHub refuses an asset
-#           of 2 GiB or more); each name starts with "mirror-"
+#           of 2 GiB or more); each name starts with "mirror-" and the first
+#           12 hex digits of sha256, then "-": a new pin is a new asset name,
+#           so the release never serves the bytes of an old pin under it
 #   cases   the cases of tests/e2e/ that read it, comma-separated
 #
 # check  refuses a malformed list (run on every pull request by e2e-scope
@@ -43,17 +45,27 @@
 #        that does not open in 30 s, or a transfer under 1 KB/s for 120 s,
 #        fails the try, and so does one transfer that takes more than
 #        MIRROR_TRANSFER_BUDGET seconds (default 1800; the next try resumes it).
+#        Nothing is tried again that would give the same answer: an HTTP 403,
+#        404 or 410, or bytes that do not match the sha256, end that place.
 # drop   after CASE: the files of the mirror folder that no LATER_CASE reads
 #        go, to give the disk back (the copies placed for CASE stay).
 # publish  in the build-fixture job: every asset the release TAG lacks is
 #        downloaded from its source, checked, split when the row names
-#        several assets, and uploaded with gh. A source that cannot be
-#        reached is a ::warning:: (the cases then use the source, and the
-#        next run tries again); a file that does not match its sha256 is
-#        ::error:: and exit 1 (the pin or the source changed: read why).
+#        several assets, and uploaded with gh. An asset counts as there only
+#        once its upload finished (state "uploaded"). A source that cannot be
+#        reached, or an upload that fails, is a ::warning:: (the cases then
+#        use the source, and the next run tries again); a file that does not
+#        match its sha256 is ::error:: and exit 1 (the pin or the source
+#        changed: read why). Two runs may publish at once (each pull request
+#        has its own build-fixture group): the asset names carry the pin, so
+#        both upload the same bytes, an upload never replaces an asset that
+#        finished, and one that lost the race finds the asset there and
+#        moves on.
 #
 # Env: E2E_FIXTURE_MIRROR  the folder URL of the assets (default the release
 #      download folder of tests/fixtures/VERSION in GITHUB_REPOSITORY).
+#      MIRROR_VNTYPER  the script that fetches the vntyper: sources (default
+#      tests/smoke/vntyper_testdata.sh; tests/test_mirror.sh plants a fake).
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -65,6 +77,7 @@ BUDGET=${MIRROR_TRANSFER_BUDGET:-1800}
 ORDER=${E2E_FETCH_ORDER:-mirror-first}
 GH_REPO=${GITHUB_REPOSITORY:-GeiserX/OwnGenome}
 MAX_ASSET=$((2 * 1024 * 1024 * 1024 - 1))
+VNTYPER=${MIRROR_VNTYPER:-${REPO}/tests/smoke/vntyper_testdata.sh}
 
 die() { echo "ERROR: mirror.sh: $*" >&2; exit 1; }
 
@@ -103,10 +116,12 @@ check() {
       err "source must be an https URL or vntyper:positive.bam / vntyper:negative.bam"
     fi
     parts=0
+    [[ "$assets" =~ ^[^+]+(\+[^+]+)*$ ]] || err "assets must be names joined by single '+', with none empty"
     IFS=+ read -r -a alist <<< "$assets"
     for a in "${alist[@]}"; do
       parts=$((parts + 1))
       [[ "$a" =~ ^mirror-[A-Za-z0-9._-]+$ ]] || err "asset '${a}' must match mirror-[A-Za-z0-9._-]+"
+      [[ "$a" == "mirror-${sha:0:12}-"?* ]] || err "asset '${a}' must start with mirror-${sha:0:12}- (the first 12 digits of its sha256), so a new pin is a new asset"
       [[ "$seen_a" == *$'\n'"${a}"$'\n'* ]] && err "asset '${a}' is named twice"
       seen_a+="${a}"$'\n'
     done
@@ -116,6 +131,7 @@ check() {
     fi
     [[ "$seen_p" == *$'\n'"${path}"$'\n'* ]] && err "path is listed twice"
     seen_p+="${path}"$'\n'
+    [[ "$cases" =~ ^[^,]+(,[^,]+)*$ ]] || err "cases must be names joined by single ',', with none empty"
     IFS=, read -r -a clist <<< "$cases"
     for c in "${clist[@]}"; do
       [ -f "${REPO}/tests/e2e/${c}.sh" ] || err "case '${c}' is not tests/e2e/${c}.sh"
@@ -134,6 +150,13 @@ get() {
     rc=0
     curl -fsSL --connect-timeout 30 --speed-limit 1024 --speed-time 120 --max-time "$BUDGET" -C - -o "$out" "$url" 2> "${out}.err" || rc=$?
     [ "$rc" -eq 0 ] && { rm -f "${out}.err"; return 0; }
+    # 403, 404, 410: the file is not there, and asking again will not change
+    # that (fetch_pinned of scripts/ci/lib/fetch-pinned.sh does the same).
+    if grep -qE 'error: (403|404|410)' "${out}.err"; then
+      echo "  ${url}: $(tr '\n' ' ' < "${out}.err")(not tried again)" >&2
+      rm -f "${out}.err" "$out"
+      return 1
+    fi
     # 33: the server cannot resume; 416: the part is past the end. Start over.
     if [ "$rc" -eq 33 ] || grep -q ' 416' "${out}.err"; then rm -f "$out"; fi
     echo "  try ${try} of ${TRIES} failed: ${url}: $(tr '\n' ' ' < "${out}.err")" >&2
@@ -165,11 +188,19 @@ from_source() {
   if [[ "$source" == vntyper:* ]]; then
     d=$(mktemp -d "${out%/*}/.vntyper.XXXXXX")
     local try=1 wait=$WAIT
-    until sh "${REPO}/tests/smoke/vntyper_testdata.sh" "$d" "${source#vntyper:}" > /dev/null; do
-      [ "$try" -lt "$TRIES" ] || { rm -rf "$d"; WHY="tests/smoke/vntyper_testdata.sh ${source#vntyper:} failed ${TRIES} times"; return 1; }
-      echo "  try ${try} of ${TRIES} failed: vntyper_testdata.sh ${source#vntyper:}" >&2
+    until sh "$VNTYPER" "$d" "${source#vntyper:}" > /dev/null 2> "${d}.err"; do
+      # Its own checks of size, CRC-32 and sha256 give the same answer on
+      # every try: that is a changed archive, never a reason to try again.
+      if grep -qE 'sha256 .*, pinned|size or CRC-32 differs|got [0-9]+ bytes, want' "${d}.err"; then
+        WHY="vntyper_testdata.sh ${source#vntyper:}: $(tr '\n' ' ' < "${d}.err")(the list pins ${sha})"
+        rm -rf "$d" "${d}.err"
+        return 1
+      fi
+      [ "$try" -lt "$TRIES" ] || { WHY="vntyper_testdata.sh ${source#vntyper:} failed ${TRIES} times: $(tr '\n' ' ' < "${d}.err")"; rm -rf "$d" "${d}.err"; return 1; }
+      echo "  try ${try} of ${TRIES} failed: vntyper_testdata.sh ${source#vntyper:}: $(tr '\n' ' ' < "${d}.err")" >&2
       sleep "$wait"; try=$((try + 1)) wait=$((wait * 2))
     done
+    rm -f "${d}.err"
     mv "${d}/${source#vntyper:}" "$out" && rm -rf "$d"
   else
     get "$source" "$out" || { rm -f "$out"; WHY="${source} could not be downloaded"; return 1; }
@@ -238,7 +269,8 @@ seed() {
     n=$((n + 1))
     if fill "$path" "$sha" "$source" "$assets"; then place "$path"; else failed=1; fi
   done < <(rows_of "$case")
-  [ "$n" -eq 0 ] || echo "Mirror: ${case}: ${n} file(s) in place"
+  if [ "$failed" -eq 0 ]; then [ "$n" -eq 0 ] || echo "Mirror: ${case}: ${n} file(s) in place"
+  else echo "Mirror: ${case}: not every one of its ${n} file(s) could be placed"; fi
   return "$failed"
 }
 
@@ -254,17 +286,25 @@ drop() {
   done < <(rows_of "$case")
 }
 
+# uploaded TAG: the names of TAG's assets whose upload finished.
+uploaded() { gh release view "$1" -R "$GH_REPO" --json assets --jq '.assets[] | select(.state == "uploaded") | .name'; }
+# all_in LIST NAME...: every NAME is a line of LIST.
+all_in() {
+  local list=$1 a
+  shift
+  for a in "$@"; do grep -qxF "$a" <<< "$list" || return 1; done
+}
+
 publish() {
-  local tag=$1 have path sha bytes source assets cases need a bad=0 work n parts size
-  have=$(gh release view "$tag" -R "$GH_REPO" --json assets --jq '.assets[].name') \
-    || die "cannot list the assets of release ${tag}"
-  work=$(mktemp -d)
-  trap 'rm -rf "$work"' RETURN
+  local tag=$1 have path sha bytes source assets cases a bad=0 n parts size up
+  have=$(uploaded "$tag") || die "cannot list the assets of release ${tag}"
+  # EXIT as well: die inside the loop exits without returning.
+  # TMPDIR spelled out: the mktemp of recent macOS ignores it.
+  work=$(mktemp -d "${TMPDIR:-/tmp}/mirror-publish.XXXXXX")
+  trap 'rm -rf "$work"' EXIT
   while IFS=$'\t' read -r path sha bytes source assets cases; do
-    need=false
     IFS=+ read -r -a alist <<< "$assets"
-    for a in "${alist[@]}"; do grep -qxF "$a" <<< "$have" || need=true; done
-    if ! $need; then echo "Mirror: ${assets} already in ${tag}"; continue; fi
+    if all_in "$have" "${alist[@]}"; then echo "Mirror: ${assets} already in ${tag}"; continue; fi
     WHY=""
     if ! from_source "$source" "$sha" "${work}/file"; then
       if [[ "$WHY" == *"the list pins"* ]]; then
@@ -286,8 +326,25 @@ publish() {
       [ "$(find "$work" -name 'split.*' | wc -l | tr -d ' ')" -eq "$parts" ] || die "split ${path} into a different number of parts than ${parts}"
       for a in "${alist[@]}"; do mv "${work}/split.$(printf '%03d' "$n")" "${work}/${a}"; n=$((n + 1)); done
     fi
-    ( cd "$work" && gh release upload "$tag" -R "$GH_REPO" --clobber "${alist[@]}" ) || die "uploading ${assets} to ${tag} failed"
-    echo "Mirror: ${path} uploaded to ${tag} as ${assets}"
+    # Only the parts still not there now (the download took a while, and
+    # another run may have finished them meanwhile): --clobber then replaces
+    # only a part whose upload broke off, listed but never "uploaded".
+    have=$(uploaded "$tag") || die "cannot list the assets of release ${tag}"
+    if all_in "$have" "${alist[@]}"; then
+      echo "Mirror: ${path}: another run uploaded ${assets} to ${tag} meanwhile"
+      rm -f "${work:?}/file"; for a in "${alist[@]}"; do rm -f "${work:?}/${a}"; done
+      continue
+    fi
+    up=()
+    for a in "${alist[@]}"; do all_in "$have" "$a" || up+=("$a"); done
+    if ( cd "$work" && gh release upload "$tag" -R "$GH_REPO" --clobber "${up[@]}" ); then
+      echo "Mirror: ${path} uploaded to ${tag} as ${assets}"
+    elif have=$(uploaded "$tag") && all_in "$have" "${alist[@]}"; then
+      echo "Mirror: ${path}: another run uploaded ${assets} to ${tag} meanwhile"
+    else
+      echo "::warning::Mirror: ${path}: uploading ${up[*]} to ${tag} failed; the cases download it from its source until a later run uploads it"
+    fi
+    rm -f "${work:?}/file"
     for a in "${alist[@]}"; do rm -f "${work:?}/${a}"; done
   done < <(rows)
   return "$bad"

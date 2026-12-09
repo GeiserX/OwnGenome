@@ -63,7 +63,7 @@ FULL=(main.nf nextflow.config nextflow_schema.json versions.env assets/steps.tsv
   'workflows/*' 'conf/*' 'scripts/lib/*' scripts/run-all.sh
   scripts/02-alignment.sh scripts/03-deepvariant.sh
   tests/fixtures/VERSION scripts/ci/build-fixture.sh
-  tests/fixtures/mirrors.tsv scripts/ci/mirror.sh scripts/ci/e2e-run.sh scripts/ci/e2e-shards.sh scripts/ci/e2e-scope.sh
+  tests/fixtures/mirrors.tsv scripts/ci/mirror.sh scripts/ci/fixture-download.sh scripts/ci/e2e-run.sh scripts/ci/e2e-shards.sh scripts/ci/e2e-scope.sh
   tests/e2e/lib.sh 'tests/e2e/bin/*' .github/workflows/e2e.yml '.github/actions/*')
 
 # Run on every pull request that runs any case: the bash steps and the
