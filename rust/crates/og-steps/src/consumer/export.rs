@@ -480,12 +480,21 @@ impl Rec<'_> {
             .map_or(PhaseSet::Unknown, PhaseSet::Explicit)
     }
 
+    /// Whether the sample's own genotype filter, FORMAT/FT (VCF 4.3,
+    /// 1.6.2), failed: a value other than missing, `.` or PASS. The site
+    /// FILTER can say PASS while the sample's genotype did not.
+    fn sample_filtered(&self) -> bool {
+        self.format(b"FT")
+            .is_some_and(|ft| !matches!(ft, b"" | b"." | b"PASS"))
+    }
+
     /// Why a reference answer from this record is not confident: a FILTER
     /// other than PASS, `.` or DeepVariant's `RefCall` (its label for a
-    /// candidate it called reference), or a GQ below [`MIN_GQ`]. A GQ that
-    /// is missing or `.` stays readable (D10).
+    /// candidate it called reference), a failed sample FT, or a GQ below
+    /// [`MIN_GQ`]. A GQ that is missing or `.` stays readable (D10).
     fn weak_reference(&self) -> bool {
         !matches!(self.filter, b"PASS" | b"." | b"RefCall")
+            || self.sample_filtered()
             || self
                 .format(b"GQ")
                 .and_then(int)
@@ -623,7 +632,9 @@ fn call_from_record(r: &Rec, pos: i64, ref38: u8, tally: &mut Tally) -> Result<C
         return Ok(Call::No(Why::RefMismatch));
     }
     tally.reference_checked += 1;
-    if !matches!(r.filter, b"PASS" | b".") && gt_parts(gt).any(|i| i != b"0") {
+    if (!matches!(r.filter, b"PASS" | b".") || r.sample_filtered())
+        && gt_parts(gt).any(|i| i != b"0")
+    {
         return Ok(Call::No(Why::Filtered));
     }
     if gt_parts(gt).all(|i| i == b"0") && r.weak_reference() {
@@ -700,7 +711,7 @@ fn call_from_split_records<'a>(
             return Ok(Call::No(Why::Unreadable));
         }
         let has_alt = alleles().any(|i| i == Some(alt_index));
-        if has_alt && !matches!(r.filter, b"PASS" | b".") {
+        if has_alt && (!matches!(r.filter, b"PASS" | b".") || r.sample_filtered()) {
             return Ok(Call::No(Why::Filtered));
         }
         if !has_alt && r.weak_reference() {
@@ -1790,6 +1801,53 @@ mod tests {
         }
         let row = "no_call: weak reference call (GQ below 20, or filtered)\t4";
         assert!(tsv.lines().any(|l| l == row), "{row} in {tsv}");
+    }
+
+    #[test]
+    fn a_failed_sample_genotype_filter_is_no_genotype() {
+        // FORMAT/FT is the sample's own genotype filter (VCF 4.3, 1.6.2).
+        // A value other than missing, `.` or PASS makes a variant call
+        // filtered and a reference answer weak, in a reference block, at an
+        // exact record and in split SNV records, even under FILTER PASS.
+        // S passes every FT; T fails four of them.
+        let body = [
+            "chr20\t90\t.\tA\t<*>\t0\tPASS\tEND=120\tGT:GQ:FT\t0/0:30:PASS\t0/0:30:LowGQ",
+            "chr20\t150\t.\tC\tT,<*>\t30\tPASS\t.\tGT:GQ:FT\t0/1:60:PASS\t0/1:60:LowAlleleBalance",
+            "chr20\t160\t.\tG\tA,<*>\t30\tPASS\t.\tGT:GQ:FT\t0/0:30:PASS\t0/0:30:LowDP",
+            "chr20\t170\t.\tT\tC,<*>\t30\tPASS\t.\tGT:GQ:FT\t1/1:60:.\t1/1:60:.",
+            "chr20\t180\t.\tA\tC\t30\tPASS\t.\tGT:FT\t1/0:PASS\t1/0:PASS",
+            "chr20\t180\t.\tA\tG\t30\tPASS\t.\tGT:FT\t0/1:PASS\t0/1:LowGQ",
+        ];
+        let text = format!("{HEAD}\tS\tT\n{}\n", body.join("\n"));
+        // Ids and genotypes apart, so no line pairs an rsID with letters.
+        let ids = ["rs101", "rs102", "rs103", "rs104", "rs105"];
+        for (sample, want, filtered, weak) in [
+            ("S", ["AA", "CT", "GG", "CC", "CG"], 0, 0),
+            ("T", ["--", "--", "--", "CC", "--"], 2, 2),
+        ] {
+            let (calls, tsv) = run_text("sample-ft", &text, sample).expect("export");
+            for (id, g) in ids.iter().zip(want) {
+                assert_eq!(call(&calls, id), g, "{sample} {id}");
+            }
+            // The weak-call label lists its causes ("GQ below 20, ...,
+            // or filtered"), so it is matched by its start and its end.
+            for (label, end, n) in [
+                ("filtered call", "", filtered),
+                ("weak reference call (GQ below 20", "or filtered)", weak),
+            ] {
+                let key = format!("no_call: {label}");
+                let rows: Vec<&str> = tsv
+                    .lines()
+                    .filter(|l| l.starts_with(&key) && l.split('\t').next().unwrap().ends_with(end))
+                    .collect();
+                let got: Vec<&str> = rows.iter().filter_map(|l| l.split('\t').nth(1)).collect();
+                let n = n.to_string();
+                assert!(
+                    got == [n.as_str()] || (n == "0" && got.is_empty()),
+                    "{sample}: {key}... {n} in {tsv}"
+                );
+            }
+        }
     }
 
     #[test]
