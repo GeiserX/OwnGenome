@@ -145,18 +145,37 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
     Ok(out)
 }
 
+/// How step 27 marks a phenotype that rests on unread positions.
+const UNREAD_MARK: &str = "[incomplete: positions not read: ";
+
 pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
     for g in rows(val(data(summary, "cpic"), "genes")) {
         add_row(found, "cpic", Level::Review, || {
             object_row(g)?;
             let status = string(g, "status");
-            if !matches!(status, "non-normal" | "ambiguous") {
+            if !matches!(status, "non-normal" | "ambiguous" | "incomplete") {
                 return Ok(None);
             }
             let gene = val(g, "gene");
             let name = text(gene);
             let diplotype = text(val(g, "diplotype"));
             let phenotype = text(val(g, "phenotype"));
+            if status == "incomplete" {
+                // Step 27 left its drug guidance out: the call rests on
+                // allele-defining positions PharmCAT never read. The heading
+                // does not repeat the normal-looking phenotype.
+                let unread = phenotype
+                    .split_once(UNREAD_MARK)
+                    .and_then(|(_, rest)| rest.split_once(']'))
+                    .map_or_else(
+                        || "positions".to_owned(),
+                        |(list, _)| format!("positions ({list})"),
+                    );
+                return Ok(Some(Finding::new(Level::Review, "cpic", &["pgx", &text_or_null(gene)], format!("{name}: positions not read"),
+                    format!("PharmCAT never read {unread} that define {name} alleles, so its call {diplotype} is not established and the CPIC report gives no drug guidance for {name}. Before a drug {name} bears on, ask for a clinical test of the gene."))
+                    .gene(gene).detail(format!("{name} {diplotype}"))
+                    .evidence_fields(g, &[("Diplotype", "diplotype"), ("Phenotype", "phenotype"), ("Status", "status")])));
+            }
             let title = if status == "ambiguous" {
                 format!("{name}: more than one possible result")
             } else {
@@ -173,6 +192,43 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_incomplete_gene_is_a_finding_beside_a_non_normal_one() {
+        let summary = Summary::parse(
+            r#"{"sections":{"cpic":{"state":"ok","data":{"incomplete":1,"warnings":[],
+            "genes":[{"gene":"CYP3A5","diplotype":"*3/*3","status":"non-normal",
+            "phenotype":"Poor Metabolizer"},
+            {"gene":"CYP2C19","diplotype":"*1/*1","status":"incomplete",
+            "phenotype":"Normal Metabolizer [incomplete: positions not read: rs4244285]"}]}}}}"#,
+        )
+        .expect("summary");
+        let mut found = Vec::new();
+        findings(&summary, &mut found);
+        let got: Vec<(Level, &str)> = found
+            .iter()
+            .filter(|f| f.card == "cpic")
+            .map(|f| (f.level, f.title.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (Level::Medicine, "CYP3A5: Poor Metabolizer"),
+                (Level::Review, "CYP2C19: positions not read"),
+            ]
+        );
+        let f = found
+            .iter()
+            .find(|f| f.title == "CYP2C19: positions not read")
+            .expect("CYP2C19 finding");
+        assert!(f.text.contains("rs4244285"), "{}", f.text);
+        assert!(f.text.contains("no drug guidance"), "{}", f.text);
+        assert!(f.text.contains("not established"), "{}", f.text);
+        assert!(
+            !f.title.contains("Normal"),
+            "the heading does not repeat the normal-looking phenotype"
+        );
+    }
 
     #[test]
     fn incomplete_cpic_calls_set_attention_and_are_counted_and_named() {
