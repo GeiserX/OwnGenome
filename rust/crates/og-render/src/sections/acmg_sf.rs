@@ -98,9 +98,40 @@ pub fn high_marks(x: &D<'_>, lead: &str) -> Result<String, Malformed> {
     Ok(format!("{lead}{}{close}", marks.join("; ")))
 }
 
+/// What the collector says when an unclear phase or copy-number check sits
+/// on a row whose gene rule counts one variant: the check does not decide
+/// that finding.
+pub const UNRESOLVED_NOT_NEEDED: &str = "phase and copy number here are not resolved, which \
+    this gene's one-variant rule does not need";
+
+/// Whether a row's "unclear" is the collector's own phase or copy-number
+/// check (a saved `unclear` outcome) on a gene whose Table 1 rule counts
+/// one variant, the rules `og_summary`'s `saved_assessment_needs_review`
+/// treats as single-allele.
+fn unclear_check_only(x: &D<'_>) -> Result<bool, Malformed> {
+    let one_variant = x.get("rule")?.is_some_and(|r| {
+        [
+            "All P and LP",
+            "All P and LP (See text)",
+            "All hemi, het, homozygous P and LP",
+        ]
+        .iter()
+        .any(|rule| r.is(rule))
+    });
+    let saved_unclear = x
+        .get("clinical_assessment")?
+        .and_then(|a| a.get("outcome").ok().flatten())
+        .is_some_and(|o| o.is("unclear"));
+    Ok(one_variant && saved_unclear)
+}
+
 /// The severity, rule, rule condition, mechanism and two-hit notes of a
 /// row, then the pair word of a recessive gene with its phase and note.
-fn extra(x: &D<'_>, assessment: bool) -> Result<String, Malformed> {
+/// The files the collector could not read are named apart as data gaps,
+/// so they never read as evidence about the variant. `counted`: the gene's
+/// rule counts the row, so an unclear phase or copy-number check is not
+/// its result.
+fn extra(x: &D<'_>, assessment: bool, counted: bool) -> Result<String, Malformed> {
     let mut out = String::new();
     for k in ["rule_note", "rule_condition", "mechanism_note"] {
         if let Some(v) = x.opt(k)? {
@@ -109,14 +140,18 @@ fn extra(x: &D<'_>, assessment: bool) -> Result<String, Malformed> {
     }
     if assessment && let Some((meaning, witness)) = og_summary::collect::phase::interpretation(x.v)
     {
-        out += &format!("; {meaning}");
+        if counted && meaning == og_summary::collect::phase::UNCLEAR && unclear_check_only(x)? {
+            out += &format!("; {UNRESOLVED_NOT_NEEDED}");
+        } else {
+            out += &format!("; {meaning}");
+        }
         if !witness.is_empty() {
             out += &format!(" ({})", witness.join(" and "));
         }
     }
     let evidence = super::two_hits::evidence_notes(x)?;
     if !evidence.is_empty() {
-        out += &format!(" ({evidence})");
+        out += &format!(" (data gaps, not evidence about this variant: {evidence})");
     }
     Ok(out)
 }
@@ -238,6 +273,7 @@ pub fn consensus_ran(s: &Summary) -> Result<bool, Malformed> {
 pub fn rows(sf: &D<'_>, consensus: bool) -> Result<Vec<Row>, Malformed> {
     let mut out = Vec::new();
     for x in sf.at("clinvar_hits")?.items()? {
+        let counted = clinvar_row_counted(&x)?;
         let low = if x.flag("low_confidence")? {
             "; low-confidence call: check the reads"
         } else {
@@ -251,7 +287,7 @@ pub fn rows(sf: &D<'_>, consensus: bool) -> Result<Vec<Row>, Malformed> {
                 "ClinVar {}{low}{}{}",
                 x.at("significance")?.string()?,
                 condition(&x)?,
-                extra(&x, true)?
+                extra(&x, true, counted)?
             ),
         ));
     }
@@ -264,7 +300,7 @@ pub fn rows(sf: &D<'_>, consensus: bool) -> Result<Vec<Row>, Malformed> {
                 "VEP prediction for review: {}{}{}",
                 x.at("consequence")?.string()?,
                 high_marks(&x, "; ")?,
-                extra(&x, false)?
+                extra(&x, false, false)?
             ),
         ));
     }
@@ -289,7 +325,7 @@ pub fn rows(sf: &D<'_>, consensus: bool) -> Result<Vec<Row>, Malformed> {
                 format!(
                     "AnnotSV class {}, {support}{via}{}",
                     x.s("acmg_class")?,
-                    extra(&x, true)?
+                    extra(&x, true, true)?
                 ),
             ));
         }
@@ -348,7 +384,7 @@ pub fn apart_lines(sf: &D<'_>) -> Result<Vec<String>, Malformed> {
             let evidence = if evidence.is_empty() {
                 String::new()
             } else {
-                format!(" ({evidence})")
+                format!(" (data gaps, not evidence about this variant: {evidence})")
             };
             out.push(format!(
                 "{} {} {gt} ({}): not reported, {}{evidence}",
@@ -639,6 +675,47 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
 mod tests {
     use super::*;
     use pycompat::json::loads;
+
+    /// A counted ClinVar SNV in a one-variant gene keeps its ClinVar class
+    /// first; the structural-variant files the collector could not read are
+    /// named as data gaps and do not turn the finding into "result unclear".
+    /// A row under review keeps "result unclear".
+    #[test]
+    fn missing_sv_files_do_not_make_a_counted_snv_unclear() {
+        let value = loads(
+            r#"{"high_impact":[],"clinvar_hits":[
+            {"gene":"KCNH2","variant":"chr7:150960000 C>T","genotype":"het","significance":"Pathogenic",
+             "rule":"All P and LP","interpretation":"result unclear; confirm with clinical testing",
+             "clinical_assessment":{"version":4,"outcome":"unclear","witness":[]},
+             "evidence_notes":["Manta SV calls (sv/S_manta.vcf.gz): file missing"]},
+            {"gene":"KCNH2","variant":"chr7:150960100 G>A","genotype":"het","significance":"Pathogenic",
+             "rule":"All P and LP","low_confidence":true,
+             "interpretation":"result unclear; confirm with clinical testing",
+             "clinical_assessment":{"version":4,"outcome":"unclear","witness":[]},
+             "evidence_notes":["Manta SV calls (sv/S_manta.vcf.gz): file missing"]}
+        ]}"#,
+        )
+        .unwrap();
+        let card = D::new(&value, "test");
+        assert_eq!(counted(&card).unwrap(), [true, false]);
+        let rows = rows(&card, false).unwrap();
+        let act = &rows[0].3;
+        assert!(act.starts_with("ClinVar Pathogenic; "), "{act}");
+        assert!(!act.contains("result unclear"), "{act}");
+        assert!(act.contains(UNRESOLVED_NOT_NEEDED), "{act}");
+        assert!(
+            act.contains(
+                "(data gaps, not evidence about this variant: Manta SV calls (sv/S_manta.vcf.gz): file missing)"
+            ),
+            "{act}"
+        );
+        let review = &rows[1].3;
+        assert!(review.contains("result unclear"), "{review}");
+        assert!(
+            review.contains("data gaps, not evidence about this variant"),
+            "{review}"
+        );
+    }
 
     #[test]
     fn headline_holds_the_same_clinvar_rows_as_the_report_table() {

@@ -1,0 +1,1 @@
+- A secondary finding's "why it is reported" text now names unread files as data gaps, not evidence about the variant, and a counted finding in a one-variant gene no longer reads "result unclear" because a structural-variant file was missing.
