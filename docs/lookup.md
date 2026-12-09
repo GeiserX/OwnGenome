@@ -82,6 +82,7 @@ How to read the genotype line:
 | `no usable call (...; VCF GT ...)` | zero read depth, genotype quality below 20, or a failed caller filter. The original GT and available depth and quality are shown |
 | `A/. (half call ...)` | the file supplies one allele and leaves the other unknown |
 | `this position lies inside the variant called at ...` | the position is part of a longer variant (a deletion) that starts before it |
+| `not resolved (the annotated VCF calls a variant at this position but the gVCF has a reference block here ...)` | step 13 left-aligns indels and the gVCF keeps the caller's position, so in a repeat one indel can sit at different positions in the two files. The `gVCF reading:` line below shows what the block says; read the `variant:` line and check the reads |
 | `filter: RefCall` (or another filter) | the caller did not pass the call; read it as uncertain |
 
 For a gene, `N of M bases have a usable genotype call` counts bases with a complete GT that passes the checks above. Reference blocks use their minimum depth when available. The checks use the quality and depth fields the file supplies. Each base counts once, even where records overlap. A partial alternate call masks an overlapping reference block. A separate variant with a usable genotype still counts those bases if it covers them.

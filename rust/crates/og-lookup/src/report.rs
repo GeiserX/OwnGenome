@@ -375,7 +375,31 @@ fn site(a: &Ask, out: &mut String) -> Result<(), Error> {
             contig_name(&chrom)
         ),
     );
-    for line in site_genotype(a.gvcf, &chrom, pos, &a.row.ref_, a.summary)? {
+    let mut genotype = site_genotype(a.gvcf, &chrom, pos, &a.row.ref_, a.summary)?;
+    // Step 13 left-aligns indels before annotation and the gVCF keeps the
+    // caller's own anchor, so in a repeat the two files can write one indel
+    // at different positions. A reference block here then says nothing
+    // about the allele the annotated VCF calls at this position.
+    let covers = |r: &&Rec| r.chrom == chrom && r.pos <= pos && pos <= r.end;
+    let alt_call = |r: &Rec| !r.is_block() && r.has_alt_call().unwrap_or(false);
+    let annotated_alt = a
+        .ann
+        .is_some_and(|ann| ann.records.iter().filter(covers).any(alt_call));
+    let gvcf_block_only = a.gvcf.records.iter().filter(covers).any(|r| r.is_block())
+        && !a.gvcf.records.iter().filter(covers).any(alt_call);
+    if annotated_alt && gvcf_block_only && !genotype.is_empty() {
+        let reading = genotype[0]
+            .strip_prefix("genotype: ")
+            .unwrap_or(&genotype[0])
+            .to_owned();
+        genotype[0] = "genotype: not resolved (the annotated VCF calls a variant at this \
+                       position but the gVCF has a reference block here; an indel in a repeat \
+                       can be written at another position in each file, so read the variant \
+                       line below and check the reads)"
+            .to_owned();
+        genotype.insert(1, format!("gVCF reading: {reading}"));
+    }
+    for line in genotype {
         push(out, format!("  {line}"));
     }
     let mut genes = BTreeSet::new();
