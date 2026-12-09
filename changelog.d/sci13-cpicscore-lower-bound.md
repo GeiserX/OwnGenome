@@ -1,0 +1,1 @@
+- Step 27's phenoconversion reads PharmCAT's lower-bound CYP2D6 activity scores (`≥4.0` for a diplotype with three or more copies of an allele) instead of saying the report gives no activity score. A moderate inhibitor converts the phenotype only when every score from the bound up gives the same one.
