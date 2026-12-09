@@ -17,7 +17,7 @@
 | **Ancestry & Haplogroups** | Mitochondrial haplogroup (with an mtDNA contamination check), Y-chromosome haplogroup and Y-STR repeat counts in FamilyTreeDNA's order (opt-in), consanguinity check, projection onto a 1000 Genomes reference panel, admixture fractions and a chromosome painting against an 80-population panel (opt-in), the nearest ancient populations on a PCA of the AADR (opt-in) | 11, 12, 26, 26b, 37, 44, 45 |
 | **Telomere Length** | Relative telomere content estimation from WGS reads | 10 |
 | **Mitochondrial** | Heteroplasmy detection, mitochondrial disease variants | 12, 20 |
-| **Polygenic Risk** | Scores for 15 common conditions and traits (CAD, T2D, cancers, blood pressure, lipids, etc.) with pgsc_calc; a percentile among the most similar ancestry group with the panel installed | 25 |
+| **Polygenic Risk** | Scores for 11 common conditions and traits by default (CAD, cancers, blood pressure, lipids, etc.; 4 more, including type 2 diabetes and atrial fibrillation, as an academic-research opt-in) with pgsc_calc; a percentile among the most similar ancestry group with the panel installed | 25 |
 | **Quality Control** | Adapter trimming, coverage statistics, aggregated QC report, sex check, sample identity and contamination, SV filtering | 1b, 15, 16, 16b, 28, 33 |
 | **Storage** | Alignments kept as a checked CRAM, about half the size of the BAM | 34 |
 | **Clonal Haematopoiesis** | Acquired low-VAF mutations of the blood in DNMT3A, TET2, ASXL1, JAK2 and 9 other CHIP genes, with the detection limit at the sample's depth (opt-in) | 49 |
