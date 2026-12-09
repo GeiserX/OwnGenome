@@ -1,0 +1,1 @@
+- Step 43's archaic table no longer gives an archaic allele a modern frequency of 0 at a site where 1000 Genomes has a multi-allelic SNV (A>G,T): such a site now gets no row, as a split one already did. The table format is now `archaic-table-v2`, so `setup.sh --archaic` rebuilds an installed table, including one the Python build wrote.

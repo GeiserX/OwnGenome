@@ -84,6 +84,20 @@ fn panel_stamps_keep_the_published_format() {
     );
 }
 
+/// The archaic table reads the multi-allelic 1000 Genomes SNVs, so that
+/// `og archaic table` keeps no row there instead of a row at frequency 0,
+/// and a table built without them (archaic-table-v1, whose bytes the
+/// Python build also wrote) has another stamp and is rebuilt.
+#[test]
+fn archaic_setup_reads_multi_allelic_snvs_and_rebuilds_older_tables() {
+    assert!(
+        p::ARCHAIC_MODERN_SH.contains(r#"bcftools view "${r[@]}" -m2 -v snps -Ou "$1""#),
+        "{}",
+        p::ARCHAIC_MODERN_SH
+    );
+    assert_eq!(p::ARCHAIC_TABLE_FORMAT, "archaic-table-v2");
+}
+
 #[test]
 fn every_panel_flag_is_ported_and_a_row() {
     for k in p::PORTED.iter().map(|x| x.key) {
