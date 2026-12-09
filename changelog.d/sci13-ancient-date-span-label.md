@@ -1,0 +1,1 @@
+- The ancient-populations tables (HTML report and live results) now head the dates column "Dates (range of sample estimates)", and docs/44 says each person's date has its own uncertainty, so a lone person's single year no longer reads as exact.
