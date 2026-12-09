@@ -101,7 +101,7 @@ Setup keeps the raw downloads in the downloads folder ([The downloads folder](00
 
 ### Total Disk Requirements
 
-Setup, `validate-setup.sh` and this table use the same numbers. `validate-setup.sh` checks the free space on the disk that holds `GENOME_DIR` and on Nextflow's work directory: under 200 GB it fails (on a resume of an earlier run it only warns), and under 500 GB it warns. That 200 GB is what must still be free after setup. A first default setup writes about 90 GB of data and about 70 GB of raw downloads it keeps into `GENOME_DIR`, and about 65 GB of Docker images as `docker system df` counts them (on the same disk when Docker keeps its data there). So a first setup that should pass `validate-setup.sh` needs about 425 GB free when it starts; `setup.sh` warns when it sees less. `--no-keep-downloads` saves the 70 GB, and data already installed counts toward the total.
+Setup, `validate-setup.sh` and this table use the same numbers. `validate-setup.sh` checks the free space on the disk that holds `GENOME_DIR` and on Nextflow's work directory: under 200 GB it fails (on a resume of an earlier run it only warns, unless the free space rounds to 0 GB, which fails), and under 500 GB it warns. That 200 GB is what must still be free after setup. A first default setup writes about 90 GB of data and about 70 GB of raw downloads it keeps into `GENOME_DIR`, and about 65 GB of Docker images as `docker system df` counts them (on the same disk when Docker keeps its data there). So a first setup that should pass `validate-setup.sh` needs about 425 GB free when it starts; `setup.sh` warns when it sees less. `--no-keep-downloads` saves the 70 GB, and data already installed counts toward the total.
 
 | Scenario | Minimum Free Space |
 |---|---|
