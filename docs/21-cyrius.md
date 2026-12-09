@@ -8,7 +8,7 @@ Calls CYP2D6 star alleles (diplotypes) from your WGS BAM using Illumina's Cyrius
 
 ## Why
 
-PharmCAT (step 7) calls no CYP2D6 from a VCF. Cyrius was purpose-built by Illumina to resolve CYP2D6 using read-depth patterns across the CYP2D6/CYP2D7 region. It is the second CYP2D6 caller beside pypgx (step 32): [step 36](36-pgx-consensus.md) passes a CYP2D6 call to PharmCAT only when the two agree. Without Cyrius, no CYP2D6 call reaches PharmCAT, because one depth-based caller alone is not enough to steer drug guidance.
+PharmCAT (step 7) calls no CYP2D6 from a VCF. Cyrius was purpose-built by Illumina to resolve CYP2D6 using read-depth patterns across the CYP2D6/CYP2D7 region. It is the second CYP2D6 caller beside pypgx (step 32): [step 36](36-pgx-consensus.md) passes a CYP2D6 call to PharmCAT only when the two agree. They are distinct callers, but both read copy number from the depth of the same alignment, so an alignment artefact can make them agree. Without Cyrius, no CYP2D6 call reaches PharmCAT, because one depth-based caller alone is not enough to steer drug guidance.
 
 ## Tool
 
