@@ -23,9 +23,12 @@ permissions:
 # release binaries are built and attested on GitHub's throwaway machines, so
 # the build provenance names a runner nobody else controls.
 # A new push to a pull request cancels that pull request's older run.
-# Main and tags never cancel: each of those runs is evidence.
+# Every other run has a group of its own (its run id), so it never waits
+# behind another and is never dropped from the queue: a group keeps one
+# waiting run, and cancel-in-progress false does not keep the others.
+# Each of those runs is evidence.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
