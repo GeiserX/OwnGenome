@@ -793,3 +793,46 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+# A haplocheck NO reads as no mix of distinguishable mtDNA lineages found, not as proof that the mtDNA has one source.
+report-render	a-full	a-full.html	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	a-full	a-full.txt	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	a-no-painting	a-no-painting.html	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	a-no-painting	a-no-painting.txt	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	a-numbers	a-numbers.txt	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	a-painting	a-painting.html	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	a-painting	a-painting.txt	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	a-partial	a-partial.html	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	a-prs-raw	a-prs-raw.html	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	a-prs-raw	a-prs-raw.txt	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	a-prs-sex	a-prs-sex.html	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	a-prs-sex	a-prs-sex.txt	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	a-since	a-since.html	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	a-since	a-since.txt	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	a-stale	a-stale.html	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	a-stale	a-stale.txt	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	all-history	all-history.txt	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	all	all.txt	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	c-float--inf	c-float--inf.txt	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	c-float-inf	c-float-inf.txt	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	c-float-nan	c-float-nan.txt	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	c-full	c-full.txt	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	s-consumer-reasons	s-consumer-reasons.html	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	s-consumer-reasons	s-consumer-reasons.txt	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	s-consumer-stale	s-consumer-stale.html	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	s-consumer-stale	s-consumer-stale.txt	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	s-sexloss-chrx	s-sexloss-chrx.html	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	s-sexloss-chrx	s-sexloss-chrx.txt	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	s-sexloss-detected	s-sexloss-detected.html	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	s-sexloss-detected	s-sexloss-detected.txt	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	s-sexloss-failed	s-sexloss-failed.html	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	s-sexloss-failed	s-sexloss-failed.txt	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.html	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.txt	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.html	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.txt	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	s-sexloss-odd	s-sexloss-odd.html	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	s-sexloss-odd	s-sexloss-odd.txt	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	s-sv-mixed	s-sv-mixed.html	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	s-sv-mixed	s-sv-mixed.txt	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	s-sv-stale	s-sv-stale.html	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen
+report-render	s-sv-stale	s-sv-stale.txt	a haplocheck NO says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen

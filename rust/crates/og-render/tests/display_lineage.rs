@@ -338,3 +338,26 @@ fn y_tree_null_breadth_and_conflict_columns_invent_nothing() {
         assert!(!out.contains("None"), "{out}");
     }
 }
+
+#[test]
+fn haplocheck_no_reads_as_no_distinguishable_mix_not_as_proof_of_origin() {
+    // Haplocheck needs the two lineages to differ at tree positions: a mix of
+    // two people of one maternal line comes back NO.
+    let s = summary(
+        r#""haplogroup": {"state": "ok", "source": "mito/TEST_haplogroup.txt", "data": {
+            "haplogroup": "H1", "contamination_status": "NO", "contamination_level": "."
+        }}"#,
+    );
+    let txt = text::report(&s).expect("text report");
+    let page = html::report(&s).expect("HTML report");
+    for out in [&txt, &page] {
+        assert!(
+            out.contains("no mix of distinguishable mtDNA lineages found (a mix within one maternal line can go unseen)"),
+            "{out}"
+        );
+    }
+    assert!(
+        !txt.contains("Contamination (haplocheck): no (level"),
+        "{txt}"
+    );
+}

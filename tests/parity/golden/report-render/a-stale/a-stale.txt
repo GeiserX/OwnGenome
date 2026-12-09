@@ -303,7 +303,7 @@
 ---
   [STALE: why: <b>&'"]
   Haplogroup: H5a1
-  Contamination (haplocheck): no (level .)
+  Contamination (haplocheck): no mix of distinguishable mtDNA lineages found (a mix within one maternal line can go unseen) (level .)
   FamilyTreeDNA Discover (free, no upload): https://discover.familytreedna.com/mtdna/H5a1
   YFull MTree: https://www.yfull.com/mtree/H5a1/
   More routes, and the files to share: https://github.com/GeiserX/OwnGenome/blob/main/docs/12-mito-haplogroup.md#explore-your-branch-further
