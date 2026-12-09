@@ -1,0 +1,1 @@
+- The repeat screen now explains an ATXN7 allele of 28 to 33 CAG repeats: it is in SCA7's mutable-normal range, has not been associated with the disease, and can expand when passed to a child. The note needs a sized allele whose interval stays within 28 to 33; an interval that reaches 34 reads as unresolved.

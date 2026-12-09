@@ -409,6 +409,58 @@ fn locus_specific_intermediate_results_use_penetrance_and_sequence_caveats() {
     }
 }
 
+#[test]
+fn atxn7_mutable_normal_alleles_carry_a_transmission_note_when_the_interval_stays_in_range() {
+    // (allele, its interval, clinical status, a note it must hold, a note it
+    // must not hold). 28-33 is SCA7's mutable-normal range; an interval that
+    // reaches 34 (reduced penetrance) resolves neither range.
+    for (n, bounds, want, has, lacks) in [
+        (27, "27-27", "", "", "mutable normal"),
+        (28, "28-28", "intermediate", "passed to a child", ""),
+        (30, "29-31", "intermediate", "mutable normal", ""),
+        (33, "33-33", "intermediate", "mutable normal", ""),
+        (
+            30,
+            "30-35",
+            "uncertain",
+            "does not resolve",
+            "mutable normal",
+        ),
+        (
+            34,
+            "34-34",
+            "review",
+            "reduced penetrance",
+            "mutable normal",
+        ),
+    ] {
+        let row = rec(
+            "ATXN7",
+            SPAN2,
+            &format!("10/{n}"),
+            &format!("10-10/{bounds}"),
+            ["12/12", "0/0", "0/0"],
+            "normal,pre_mutation",
+        );
+        let ls = loci(&format!("atxn7-{n}-{bounds}"), &row);
+        let row = locus(&ls, "ATXN7");
+        let status = get(row, "clinical_status").map_or("", text);
+        let note = get(row, "clinical_note").map_or("", text);
+        assert_eq!(status, want, "{n} {bounds}: {row:?}");
+        assert!(note.contains(has), "{n} {bounds}: {note}");
+        assert!(
+            lacks.is_empty() || !note.contains(lacks),
+            "{n} {bounds}: {note}"
+        );
+        if want == "intermediate" {
+            assert!(
+                text(at(row, &["clinical_citation"])).contains("NBK1256"),
+                "{row:?}"
+            );
+        }
+    }
+}
+
 const SPAN2: &str = "SPANNING/SPANNING";
 
 #[test]

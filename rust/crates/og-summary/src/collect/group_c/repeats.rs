@@ -343,6 +343,11 @@ fn clinical_band(locus: &str, n: i128) -> Option<ClinicalBand> {
             "33–34 repeats have reduced penetrance for spinocerebellar ataxia type 2. A clinical test can confirm the size and repeat sequence.",
             "https://www.ncbi.nlm.nih.gov/books/NBK1275/",
         ),
+        "ATXN7" if (28..=33).contains(&n) => (
+            "intermediate",
+            "28–33 repeats are mutable normal. They have not been associated with spinocerebellar ataxia type 7, but they can expand into the disease range when passed to a child.",
+            "https://www.ncbi.nlm.nih.gov/books/NBK1256/",
+        ),
         "ATXN7" if (34..=36).contains(&n) => (
             "review",
             "34–36 repeats have reduced penetrance for spinocerebellar ataxia type 7. Clinical testing can confirm the size.",
