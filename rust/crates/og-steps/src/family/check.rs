@@ -82,14 +82,25 @@ fn verdict(
 }
 
 /// Why somalier's numbers for one pair are no measurement, or None.
-/// somalier writes `nan` (or `inf`) when it had nothing to divide by; every
-/// comparison with NaN is false, so [`verdict`] would bin it as unrelated
-/// and call a pair declared unrelated or distant ok. A negative count, or
-/// more opposite homozygotes (ibs0) or identical genotypes (ibs2) than
-/// sites, is no count somalier can make.
+/// A `nan` (or `inf`) relatedness compares false with everything, so
+/// [`verdict`] would bin it as unrelated and call a pair declared unrelated
+/// or distant ok. A negative count, or more opposite homozygotes (ibs0) or
+/// identical genotypes (ibs2) than sites, is no count somalier can make.
+/// somalier 0.3.7 divides by the heterozygous calls of the two samples at
+/// their shared sites (`hets_ab`), raised to 1 when there are none, so with
+/// no such call it writes a finite relatedness of 0 or less from no
+/// information at all: `hets_ab` 0 is no measurement either. A table with
+/// no `hets_ab` column (`hets_ab` None) skips that check.
 /// Under [`MIN_SITES`] sites [`verdict`] already says too few to tell, the
 /// more useful reason, so only a negative count comes before it.
-fn unmeasured(rel_text: &str, rel: f64, ibs0: i128, ibs2: i128, n: i128) -> Option<String> {
+fn unmeasured(
+    rel_text: &str,
+    rel: f64,
+    ibs0: i128,
+    ibs2: i128,
+    n: i128,
+    hets_ab: Option<i128>,
+) -> Option<String> {
     let counts = || {
         format!(
             "somalier gave ibs0 {ibs0}, ibs2 {ibs2} and {n} sites for this pair: not counts \
@@ -109,6 +120,12 @@ fn unmeasured(rel_text: &str, rel: f64, ibs0: i128, ibs2: i128, n: i128) -> Opti
         return Some(format!(
             "somalier gave relatedness '{}' for this pair: not measured",
             rel_text.trim()
+        ));
+    }
+    if hets_ab.is_some_and(|h| h <= 0) {
+        return Some(format!(
+            "somalier found no heterozygous call in either sample at their {n} shared sites: \
+             the overlapping sites did not support a relatedness estimate, not measured"
         ));
     }
     None
@@ -163,8 +180,13 @@ pub fn run(a: &Args) -> Result<()> {
             let (rel, ibs0, ibs2, n) =
                 (float("relatedness")?, int("ibs0")?, int("ibs2")?, int("n")?);
             let rate = if n != 0 { ibs0 as f64 / n as f64 } else { 0.0 };
+            // An older or hand-made table may have no hets_ab column.
+            let hets_ab = match r.get("hets_ab") {
+                Some(_) => Some(int("hets_ab")?),
+                None => None,
+            };
             let rel_text = cell(r, "relatedness", pairs_path)?;
-            let (v, why) = match unmeasured(rel_text, rel, ibs0, ibs2, n) {
+            let (v, why) = match unmeasured(rel_text, rel, ibs0, ibs2, n, hets_ab) {
                 Some(why) => ("not_checked", why),
                 None => verdict(&d, e, rel, rate, n),
             };
