@@ -87,12 +87,14 @@ run_in --cpus 2 --memory 4g -v "${GENOME_DIR}/${SAMPLE}/vcf:/data" -v "$ref_dir:
 # once a PharmCAT release bundles vcf-parser newer than 0.3.1 (the PHARMCAT
 # module in modules/local/pharmcat/main.nf does the same).
 HEADER_FIX='/^##/ { gsub(/\\"/, "\047"); gsub(/\\/, "/") } { print }'
-# shellcheck disable=SC2016  # $1 to $3 belong to the inner sh
+# pipefail: a preprocessed VCF that does not decompress whole stops the step,
+# instead of handing PharmCAT the part gzip read.
+# shellcheck disable=SC2016  # $1 to $3 belong to the inner bash
 run_in \
   --cpus 1 --memory 1g \
   -v "${GENOME_DIR}/${SAMPLE}/vcf:/data" \
   "${PHARMCAT_IMAGE}" \
-  sh -c 'gzip -dc "$1" | awk "$3" > "$2"' sh \
+  bash -euo pipefail -c 'gzip -dc "$1" | awk "$3" > "$2"' _ \
     "/data/${SAMPLE}.preprocessed.vcf.bgz" "/data/${SAMPLE}.pharmcat_input.vcf" "$HEADER_FIX"
 
 # Step 3: Run PharmCAT on preprocessed VCF. PharmCAT types neither HLA nor
