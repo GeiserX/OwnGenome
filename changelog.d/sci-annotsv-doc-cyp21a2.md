@@ -1,0 +1,1 @@
+- The AnnotSV guide now points to step 35 for CYP21A2 on short reads, not only to the HiFi step 35b.
