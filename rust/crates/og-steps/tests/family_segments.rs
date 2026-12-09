@@ -442,10 +442,10 @@ fn trio_duo_no_par_and_report() {
         out.to_str().unwrap(),
     ]);
     assert_eq!(rc, 0, "no --par-bed: exits 0");
-    let rows = read_tsv(&out.join("kid_segments.tsv"));
-    assert!(
-        !rows.is_empty() && rows.iter().all(|r| r["chrom"] != "chrX"),
-        "no --par-bed: chrX is left out, the autosomes are still mapped"
+    assert_eq!(
+        fs::read_to_string(out.join("kid_segments.tsv")).unwrap(),
+        fs::read_to_string(d.join("trio").join("kid_segments.tsv")).unwrap(),
+        "no --par-bed: GRCh38's PARs, so the map is the trio's with assets/par_grch38.bed"
     );
 
     // 6. og family report, twice

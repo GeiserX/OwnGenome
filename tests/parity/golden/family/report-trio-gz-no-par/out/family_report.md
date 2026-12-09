@@ -16,13 +16,13 @@ Relatedness is twice the kinship coefficient: about the share of the genome the 
 
 Father: dad (sequenced). Mother: mum (sequenced).
 
-Sites of the joint VCF where kid has a genotype and a sequenced parent does too: 17. `kid_inheritance.tsv.gz` lists them.
+Sites of the joint VCF where kid has a genotype and a sequenced parent does too: 18. `kid_inheritance.tsv.gz` lists them.
 
-- the allele from the father is known at 7 (41.2%)
-- the allele from the mother is known at 8 (47.1%)
-- both parents heterozygous like the child, so no origin from the genotypes: 2 (11.8%)
-- inconsistent with the declared parents (a genotype error, a deletion, or a new mutation): 6 (35.3%)
-- left out on chrX or chrY outside the pseudoautosomal regions (sex unknown, or a heterozygous call on a single X or Y): 2
+- the allele from the father is known at 8 (44.4%)
+- the allele from the mother is known at 9 (50.0%)
+- both parents heterozygous like the child, so no origin from the genotypes: 2 (11.1%)
+- inconsistent with the declared parents (a genotype error, a deletion, or a new mutation): 6 (33.3%)
+- left out on chrX or chrY outside the pseudoautosomal regions (sex unknown, or a heterozygous call on a single X or Y): 1
 
 De novo candidates (an allele neither parent has): 5, 2 of them with GQ >= 20 and depth >= 10 in the child and in each parent who passes the site on (on a son's X outside the pseudoautosomal regions the mother, on his Y the father), fewer than 2 reads and under 5% of the reads on the new allele in each such parent and, for a heterozygous call, an allele balance of 0.25 to 0.75 (`de_novo.tsv`). Most candidates of a genome are genotype errors; a candidate that matters needs confirming by another method.
 

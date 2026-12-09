@@ -814,6 +814,15 @@ pub fn declared_relationship(a: &str, b: &str, members: &Members, expected: f64)
     }
 }
 
+/// GRCh38's pseudoautosomal regions as a BED (0-based start, end), the
+/// rows of `assets/par_grch38.bed`.
+pub const GRCH38_PAR: [(&str, i64, i64); 4] = [
+    ("chrX", 10000, 2781479),
+    ("chrX", 155701382, 156030895),
+    ("chrY", 10000, 2781479),
+    ("chrY", 56887902, 57217415),
+];
+
 /// The pseudoautosomal regions of a BED file, per contig.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Par(HashMap<String, Vec<(i64, i64)>>);
@@ -846,6 +855,26 @@ impl Par {
             par.entry(c[0].to_owned()).or_default().push((s, e));
         }
         Ok(Par(par))
+    }
+
+    /// The regions of `path`, or GRCh38's ([`GRCH38_PAR`]) when no path is
+    /// given. A file with no region stops: it would read every X and Y site
+    /// as outside them, so a son's call in PAR1 as one on a single X.
+    pub fn read_or_grch38(path: Option<&str>) -> Result<Par, Die> {
+        let Some(p) = path else {
+            let mut par: HashMap<String, Vec<(i64, i64)>> = HashMap::new();
+            for &(c, s, e) in &GRCH38_PAR {
+                par.entry(c.to_owned()).or_default().push((s, e));
+            }
+            return Ok(Par(par));
+        };
+        let par = Par::read(Some(p))?;
+        if par.is_empty() {
+            return Err(Die::one(format!(
+                "{p}: no pseudoautosomal region in the file (chrom, start, end)"
+            )));
+        }
+        Ok(par)
     }
 
     /// No region at all (no file, or an empty one).
