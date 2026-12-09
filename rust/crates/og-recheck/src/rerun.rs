@@ -136,6 +136,7 @@ pub const SWITCHES: &[&str] = &[
     "TOOLS",
     "KIR",
     "HLA_QC",
+    "DV_GPU",
     "PRS_ACADEMIC",
     "HPO",
     "CPSR_SECONDARY_FINDINGS",

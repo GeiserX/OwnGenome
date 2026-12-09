@@ -55,7 +55,7 @@ The alignment is the second longest step from FASTQ, after DeepVariant. How much
 | **SNP F1 (30X)** | ~0.999 | ~0.998 | ~0.994 |
 | **Indel F1 (30X)** | ~0.994 | ~0.983 | ~0.960 |
 | **Runtime (30X)** | 8 h 50 min - 13 h 30 min with 8 shards (1.10, three measured runs) | 8.6 h on 8 threads (4.6.1, one historical run) | 9.3 h single-threaded (1.3.6, one historical run) |
-| **GPU support** | `call_variants` only, in DeepVariant's `-gpu` image; neither entry point here uses it | No | No |
+| **GPU support** | `call_variants` only, in DeepVariant's `-gpu` image (`DV_GPU=1`, `--deepvariant_gpu`; opt-in) | No | No |
 | **Multi-threading** | Yes (`--num_shards`) | Yes (`--native-pair-hmm-threads`) | No (single-threaded) |
 | **GVCF output** | Yes | Yes (script uses normal VCF; switch to `-ERC GVCF` for cohort workflows) | No |
 | **Region restriction** | No (`INTERVALS` not supported) | Yes (`INTERVALS` env var) | Yes (`INTERVALS` env var) |
@@ -217,7 +217,7 @@ Stick with the defaults. The default tools were chosen for the best single-tool 
 | Do I want maximum accuracy for a specific variant? | Yes | Run DeepVariant + GATK, keep shared calls |
 | Am I exploring broadly and can tolerate false positives? | Yes | Run all three SNP callers |
 | Do I plan to use Strelka2? | Yes | Align with BWA-MEM2 (XS tag required) |
-| Do I have a GPU? | Yes | Neither entry point uses it; only `call_variants` could ([DeepVariant and a GPU](troubleshooting.md#step-3-deepvariant-and-a-gpu)) |
+| Do I have a GPU? | Yes | An NVIDIA GPU with Docker: `DV_GPU=1` runs DeepVariant's `call_variants` on it ([DeepVariant and a GPU](troubleshooting.md#step-3-deepvariant-and-a-gpu)) |
 | Am I analyzing a family/cohort? | Yes | Use GATK HC in GVCF mode for joint genotyping (step 03a writes `-ERC NONE`; switch it to `-ERC GVCF`) |
 | Am I only looking at structural variants? | Yes | Manta + Delly + CNVpytor with consensus merge |
 | Do I want results as fast as possible? | Yes | minimap2 + DeepVariant + Manta (defaults) |

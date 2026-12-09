@@ -81,6 +81,12 @@
                     "default": "fail",
                     "enum": ["fail", "warn"],
                     "fa_icon": "fas fa-venus-mars"
+                },
+                "deepvariant_gpu": {
+                    "type": "boolean",
+                    "description": "Run DeepVariant's -gpu image (DEEPVARIANT_GPU_IMAGE, DV_GPU=1 in scripts/03-deepvariant.sh and scripts/run-all.sh) on an NVIDIA GPU; only call_variants uses the GPU. Needs Docker (-profile docker) with the NVIDIA Container Toolkit and a driver for CUDA 12.3 or newer; the task stops when its container sees no GPU. Set CUDA_VISIBLE_DEVICES (run-all.sh does) so Nextflow 26.10 or newer gives each DeepVariant task a GPU of its own.",
+                    "default": false,
+                    "fa_icon": "fas fa-microchip"
                 }
             }
         },

@@ -24,6 +24,7 @@ commands supported throughout 1.x. After installing `og`, use
 | **RAM** | 16 GB | 32 GB | Every container has a hard memory limit; the 8-CPU steps ask for 32 GB, capped at the machine's RAM. A 16 GB machine needs swap for step 25's pgsc_calc ([step 25, Memory](25-prs.md#memory)) |
 | **Disk** | 500 GB free from a BAM, about 700 GB from FASTQ | 1 TB+ | See [detailed breakdown](hardware-requirements.md#disk-space-breakdown) |
 | **Internet** | Broadband | 100+ Mbps | ~73-78 GB core downloads + ~175 GB optional annotation databases |
+| **GPU** | None | None | Optional: an NVIDIA GPU runs DeepVariant's `call_variants` with `DV_GPU=1` ([DeepVariant and a GPU](troubleshooting.md#step-3-deepvariant-and-a-gpu)) |
 | **OS** | Linux (amd64) | Ubuntu 22.04+ | macOS/ARM works but slower (see below) |
 
 > **Disk space is the #1 surprise.** A single 30X WGS sample produces 60-90 GB of FASTQ, 80-120 GB of BAM, plus reference genomes and databases. See [docs/hardware-requirements.md](hardware-requirements.md) for the full breakdown.

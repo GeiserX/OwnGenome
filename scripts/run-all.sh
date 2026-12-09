@@ -23,6 +23,8 @@
 #   to be PacBio HiFi, PL:PACBIO, or its step fails and the rest goes on; cyrius runs when setup.sh --cyrius installed it, whose
 #   licence is non-commercial: TOOLS without cyrius leaves it out); KIR=true (KIR genes with HLA);
 #   HLA_QC=true (OptiType beside T1K: HLA-A and HLA-B reach PharmCAT only when both agree);
+#   DV_GPU=1 (--deepvariant_gpu true: DeepVariant's GPU image, call_variants on an NVIDIA GPU; needs Docker with the NVIDIA
+#   Container Toolkit, checked before Nextflow starts, and sets CUDA_VISIBLE_DEVICES to the GPUs found when it is unset);
 #   PRS_ACADEMIC=true (--pgs_academic true: step 25 also scores the four PGS Catalog scores free for academic research
 #   use only, after setup.sh --prs-academic; without it summary.json lists them as skipped);
 #   CPSR_SECONDARY_FINDINGS=false hides secondary findings and keeps primary cancer findings;
@@ -88,7 +90,7 @@ fi
 # below that are set, then the arguments, each shell-quoted, run from this directory so relative paths still hold.
 # 'meta switches' names them all, so a replay drops one set now that the run did not have. The replay reads this
 # shape back word by word and starts run-all.sh with those arguments, never through a shell; it refuses any other.
-SWITCHES=(GENOME_DIR INPUT SKIP_VALIDATION THREADS SKIP_TRIM INTERVALS ALIGN_DIR TOOLS KIR HLA_QC PRS_ACADEMIC HPO CPSR_SECONDARY_FINDINGS REF_FASTA EH_CATALOG
+SWITCHES=(GENOME_DIR INPUT SKIP_VALIDATION THREADS SKIP_TRIM INTERVALS ALIGN_DIR TOOLS KIR HLA_QC DV_GPU PRS_ACADEMIC HPO CPSR_SECONDARY_FINDINGS REF_FASTA EH_CATALOG
   MANTA_CALL_REGIONS PARASCOPY_POPULATION PARAPHASE_REGIONS ANCESTRY_PANEL ANCESTRY_FINE_DIR ARCHAIC_DIR ARCHAIC_POP
   PGSC_CALC_DIR ANCIENT_PANEL_DIR VIRAL_REF MEGANE_KMERS MOCHA_DATA GRIDSS TIDDIT IMPUTATION SOMATIC EXTRA_CALLERS BENCHMARK
   FAMILIES OWNGENOME_LIVE_URL OWNGENOME_LIVE_STATE_DIR LOCITYPER_DATA LOCITYPER_BG_REGION EVERYTHING NXF_VER NXF_WORK NXF_HOME NXF_OFFLINE OWNGENOME_STALL_GRACE_SECONDS)
@@ -274,6 +276,8 @@ for f in "${input_files[@]}"; do
   [ -f "$f" ] || { echo "ERROR: INPUT=${input_mode} requires ${f}." >&2; exit 2; }
 done
 on() { [[ "${!1:-}" =~ ^(true|1)$ ]]; }
+# A DV_GPU that is neither on nor off would leave DeepVariant on the CPU without a word.
+case "${DV_GPU:-}" in ''|0|false|1|true) ;; *) echo "ERROR: DV_GPU must be 1 or true (or unset), got '${DV_GPU}'." >&2; exit 2 ;; esac
 SF_DIR="$NF_OUTDIR/$SAMPLE"
 SF_PRIMARY_REV="" SF_OUTDIR_REV=""
 if [ "$SF_EXPLICIT" = true ]; then
@@ -705,6 +709,18 @@ if [[ " $* " != *" --publish_dir_mode"* && " $* " != *" -w "* && " $* " != *" -w
   rm -f "$LP" "${S}/.pgp-link-probe.$$" "${G}/.pgp-link-probe.$$"
 fi
 if on SKIP_TRIM; then NF+=(--skip_trim true); fi
+# DV_GPU=1: the check pulls the GPU image and stops here (exit 2) when Docker cannot give it a GPU, not hours into the
+# run. Nextflow (26.10 or newer) gives each DeepVariant task one GPU of CUDA_VISIBLE_DEVICES, so two samples never share one.
+# A row with a VCF (fv) reuses it: DeepVariant does not run, so there is nothing to check.
+if on DV_GPU && [ -n "$fv" ]; then
+  echo "[GPU] DV_GPU=1: DeepVariant does not run (the VCF is reused), so no GPU is needed."
+elif on DV_GPU; then
+  echo "[GPU] DeepVariant's call_variants runs on the GPU (DV_GPU=1):"
+  require_nvidia_gpu "$DEEPVARIANT_GPU_IMAGE"
+  NF+=(--deepvariant_gpu true)
+  export CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-$NVIDIA_GPU_INDICES}
+  echo "  CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES}"
+fi
 for v in TIDDIT:04a-tiddit GRIDSS:04b-gridss IMPUTATION:14-imputation-prep SOMATIC:29-mutect2-somatic; do if on "${v%%:*}"; then OPTIN+=("${v#*:}.sh"); fi; done
 for c in ${C//,/ }; do OPTIN+=("$(cd "$SCRIPT_DIR" && compgen -G "03[a-d]-${c}*.sh")") || { echo "ERROR: unknown caller '${c}' in EXTRA_CALLERS (gatk, freebayes, strelka2, octopus)" >&2; exit 2; }; done
 if ! on BENCHMARK; then :; elif [ -n "$C" ] || compgen -G "${S}/vcf_*/${SAMPLE}.vcf.gz" >/dev/null || [ -f "${S}/vcf_strelka2/results/variants/variants.vcf.gz" ]; then OPTIN+=(benchmark-variants.sh)

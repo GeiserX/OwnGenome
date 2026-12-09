@@ -123,6 +123,24 @@ workflow {
     if (!(params.pgs_academic.toString() in ['true', 'false'])) {
         error "--pgs_academic takes no value (or true / false), got '${params.pgs_academic}'."
     }
+    // --deepvariant_gpu (conf/deepvariant_gpu.config) gives DEEPVARIANT Docker's
+    // --gpus all, which only Docker with the NVIDIA Container Toolkit has.
+    if (!(params.deepvariant_gpu.toString() in ['true', 'false'])) {
+        error "--deepvariant_gpu takes no value (or true / false), got '${params.deepvariant_gpu}'."
+    }
+    if (params.deepvariant_gpu.toString() == 'true') {
+        if (workflow.containerEngine != 'docker') {
+            error "--deepvariant_gpu runs DeepVariant's GPU image with Docker's --gpus all: use -profile docker " +
+                  "on a host with the NVIDIA Container Toolkit (the container engine here is " +
+                  "${workflow.containerEngine ?: 'none'})."
+        }
+        // Without it Nextflow cannot give each DeepVariant task a GPU of its own.
+        if (!System.getenv('CUDA_VISIBLE_DEVICES')?.trim()) {
+            log.warn "--deepvariant_gpu: CUDA_VISIBLE_DEVICES is not set, so the DeepVariant tasks of several " +
+                     "samples can run at once on the same GPU. Set it to the GPUs to use (0, or 0,1 for two); " +
+                     "scripts/run-all.sh sets it for you."
+        }
+    }
     if (params.reference.endsWith('.gz')) {
         error "--reference ${params.reference} is compressed. The tools here need a plain FASTA with a .fai index: " +
               "decompress it (gunzip, or bgzip -d) and run 'samtools faidx' on the result."

@@ -10,7 +10,8 @@
 //!   dependency;
 //! - `names`: no docker package name carries a `:` or `@`;
 //! - `twins`: `docs/versions.md` holds exactly the images of `versions.env`,
-//!   and `conf/containers.config` holds only those;
+//!   and `conf/containers.config` and `conf/gpu_containers.config` hold only
+//!   those;
 //! - `one-pr`: a dependency gets the same proposals in every file it is in;
 //! - `pins`: every non-image pin of the pins table
 //!   (`scripts/ci/renovate-pins.tsv`) is detected as often as its file pins
@@ -45,7 +46,8 @@ const USAGE: &str = "usage: og dev renovate-check LOG [--pins FILE] [--repo DIR]
 const ENV: &str = "versions.env";
 const DOCS: &str = "docs/versions.md";
 const CONFIG: &str = "conf/containers.config";
-const TWINS: [&str; 2] = [DOCS, CONFIG];
+const GPU_CONFIG: &str = "conf/gpu_containers.config";
+const TWINS: [&str; 3] = [DOCS, CONFIG, GPU_CONFIG];
 const RULE_SKIPS: [&str; 2] = ["disabled", "package-rules"];
 const PINS: &str = "scripts/ci/renovate-pins.tsv";
 
