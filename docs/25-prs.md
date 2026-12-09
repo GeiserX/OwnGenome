@@ -79,13 +79,15 @@ A polygenic score is built and tested mostly in one ancestry, and its effect in 
 - `ancestry`: the 1000 Genomes group each was measured in, as pgsc_calc names your reference group: `EUR;AFR;AMR`. The catalog's broad ancestry terms map to them as "European" to EUR; "African unspecified", "African American or Afro-Caribbean" and "Sub-Saharan African" to AFR; "Hispanic or Latin American" to AMR; "East Asian" to EAS; "South Asian" to SAS. An evaluation in mixed, unreported or other ancestries is not used.
 - `effect`: the odds ratio (OR) or hazard ratio (HR) the catalog records for it: `HR 1.53;HR 1.27;HR 1.53`. It is in the unit the evaluation used. Open the PPM on the catalog (https://www.pgscatalog.org/rest/performance/PPM000591, or the score's page) to read it.
 
+When the catalog holds more than one evaluation of a score in one group, the list keeps one with the same endpoint as the score's other entries (for PGS000014, prevalent type 2 diabetes from the same publication), else, among those whose samples all map to that group, the one with the most cases. `scripts/ci/check-pgs-labels.sh` also prints, as advice and never as a failure, the groups each score lists no evaluation for, so a person can look for one in the catalog.
+
 The evaluations used today:
 
 | Score | Evaluations (ancestry, effect) | Publication |
 |---|---|---|
 | PGS000018, coronary artery disease | PPM000591 (EUR, HR 1.53), PPM000594 (AFR, HR 1.27), PPM000597 (AMR, HR 1.53) | Dikilitas et al. 2020, Am J Hum Genet |
-| PGS000014, type 2 diabetes | PPM021437 (EUR, OR 1.71), PPM021589 (AFR, OR 1.27), PPM021615 (EAS, OR 1.28), PPM021635 (SAS, OR 1.48) | Ritchie et al. 2024, medRxiv (preprint) |
-| PGS000004, breast cancer | PPM000004 (EUR, OR 1.61) | Mavaddat et al. 2018, Am J Hum Genet |
+| PGS000014, type 2 diabetes | PPM021437 (EUR, OR 1.71), PPM021589 (AFR, OR 1.27), PPM021506 (AMR, OR 1.39), PPM021615 (EAS, OR 1.28), PPM021635 (SAS, OR 1.48) | Ritchie et al. 2024, medRxiv (preprint) |
+| PGS000004, breast cancer | PPM000004 (EUR, OR 1.61), PPM022285 (AFR, OR 1.31), PPM038143 (AMR, OR 1.5), PPM038142 (EAS, OR 1.46) | Mavaddat et al. 2018, Am J Hum Genet; Jia et al. 2024; Shang et al. 2024 |
 | PGS000662, prostate cancer | PPM022982 (EUR, HR 1.72), PPM015482 (AFR, OR 1.86) | Liu et al. 2024; Kim et al. 2022 |
 | PGS000016, atrial fibrillation | PPM014988 (EUR, HR 1.4) | Marston et al. 2022 |
 | PGS000334, late-onset Alzheimer's disease | PPM022981 (EUR, HR 1.93) | Liu et al. 2024 |
