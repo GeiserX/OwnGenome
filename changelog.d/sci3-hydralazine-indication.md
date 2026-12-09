@@ -1,0 +1,1 @@
+- Step 27 no longer labels CPIC rows `(general)`, and its NAT2 hydralazine row says CPIC's doses are for oral hydralazine in adults with resistant hypertension, with no NAT2-based dosing for heart failure.
