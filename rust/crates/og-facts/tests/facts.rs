@@ -1516,6 +1516,22 @@ fn proven_hbb_trans_with_disagreeing_labels_does_not_assign_a_condition() {
         assert_eq!(arr(facts[0], "variants").len(), 2);
         assert!(st(facts[0], &["summary"]).contains("separate copies"));
         assert_eq!(get(facts[0], &["condition"]).is_some(), same, "{facts:?}");
+        // Two P/LP variants in trans: the pattern of the condition itself,
+        // which concerns the person's own health, not carrier status.
+        let summary = st(facts[0], &["summary"]);
+        assert!(
+            summary.contains("pattern seen in people who have")
+                && summary.contains("your own health")
+                && !summary.contains("carrier"),
+            "{summary}"
+        );
+        let named = if same {
+            st(facts[0], &["condition", "name"])
+        } else {
+            "the recessive condition"
+        };
+        assert!(summary.contains(named), "{summary}");
+        assert!(!st(facts[0], &["confidence", "basis"]).contains("carrier"));
     }
 }
 
