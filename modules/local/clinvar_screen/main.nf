@@ -144,6 +144,20 @@ process CLINVAR_SCREEN {
         bcftools index -t clinvar_norm.vcf.gz
         CLINVAR_NORM=clinvar_norm.vcf.gz
     fi
+    # Step 1b: only the Pathogenic and Likely_pathogenic records, by setup's own
+    # rule for clinvar_pathogenic_chr.vcf.gz (og-setup install/base/clinvar.rs).
+    # Every record left is read as a P/LP hit downstream, so a full ClinVar file
+    # passed as --clinvar would make benign and uncertain alleles hits. The
+    # setup subset passes unchanged. Conflicting records stay out: they have
+    # their own table (--clinvar_conflicting).
+    bcftools view --no-version -i 'CLNSIG~"Pathogenic" || CLNSIG~"Likely_pathogenic"' \\
+        -Oz -o clinvar_plp.vcf.gz "\${CLINVAR_NORM}"
+    bcftools index -t clinvar_plp.vcf.gz
+    NOT_PLP=\$(( \$(bcftools index -n "\${CLINVAR_NORM}") - \$(bcftools index -n clinvar_plp.vcf.gz) ))
+    if [ "\${NOT_PLP}" -gt 0 ]; then
+        echo "NOTICE: \${NOT_PLP} records of ${clinvar} are not Pathogenic or Likely_pathogenic and are left out; --clinvar takes clinvar_pathogenic_chr.vcf.gz from scripts/setup.sh"
+    fi
+    CLINVAR_NORM=clinvar_plp.vcf.gz
 
     # Step 2: PASS records, or '.,PASS' when the caller never writes PASS
     HAS_PASS=\$( (bcftools view -H -f PASS ${vcf} || true) | head -n 1 | wc -l)
