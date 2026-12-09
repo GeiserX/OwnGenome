@@ -242,9 +242,53 @@ fn field<'a>(fmt: &str, sample: &'a str, key: &str) -> Option<&'a str> {
     sample.split(':').nth(i)
 }
 
-/// The genotype is the ALT allele alone.
-fn carries_alt(gt: Option<&str>) -> bool {
-    gt.is_some_and(|gt| gt.split(['/', '|']).all(|a| a == "1"))
+/// The genotype is ALT allele `k` (1-based) alone.
+fn carries_alt(gt: Option<&str>, k: usize) -> bool {
+    let k = k.to_string();
+    gt.is_some_and(|gt| gt.split(['/', '|']).all(|a| a == k))
+}
+
+/// In a joint VCF, ALT lists every sample's alleles, so a record with
+/// several can still hold one single-base change for this man: the ALT
+/// index his genotype names alone, as an SNV once the bases the two alleles
+/// share at the ends are trimmed. Returns that index, the position and the
+/// two bases.
+fn joint_snv(c: &[&str], col: usize) -> Option<(usize, u64, String, String)> {
+    let pos: u64 = c[1].parse().ok()?;
+    let carried = || {
+        let gt = field(c[8], c[col], "GT")?;
+        let k: usize = gt.split(['/', '|']).next()?.parse().ok()?;
+        if k == 0 || !carries_alt(Some(gt), k) {
+            return None;
+        }
+        let alt = c[4].split(',').nth(k - 1)?;
+        let (mut r, mut a): (Vec<char>, Vec<char>) =
+            (c[3].chars().collect(), alt.chars().collect());
+        while r.len() > 1 && a.len() > 1 && r.last() == a.last() {
+            r.pop();
+            a.pop();
+        }
+        let (mut pos, mut i) = (pos, 0);
+        while r.len() - i > 1 && a.len() - i > 1 && r[i] == a[i] {
+            i += 1;
+            pos += 1;
+        }
+        let (r, a): (String, String) = (r[i..].iter().collect(), a[i..].iter().collect());
+        (is_snv_base(&r) && is_snv_base(&a)).then_some((k, pos, r, a))
+    };
+    // A record of single-base alleles that his genotype does not resolve
+    // (reference, missing or two alleles) is read, and the genotype gate
+    // counts it.
+    carried().or_else(|| {
+        (is_snv_base(c[3]) && c[4].split(',').all(is_snv_base)).then(|| {
+            (
+                1,
+                pos,
+                c[3].to_owned(),
+                c[4].split(',').next().unwrap_or("").to_owned(),
+            )
+        })
+    })
 }
 
 /// `int(s)` for ASCII digits.
@@ -256,19 +300,22 @@ fn uint(s: &str) -> Option<u128> {
     }
 }
 
-/// (depth, ALT fraction) from AD when it is usable, else from DP and VAF.
-fn depth_and_fraction(fmt: &str, sample: &str) -> (Option<u128>, Option<f64>) {
+/// (depth, fraction of ALT allele `k`) from AD when it is usable, else from
+/// DP and VAF.
+fn depth_and_fraction(fmt: &str, sample: &str, k: usize) -> (Option<u128>, Option<f64>) {
     if let Some(ad) = field(fmt, sample, "AD").filter(|s| !s.is_empty()) {
         let counts: Option<Vec<u128>> = ad.split(',').map(uint).collect();
-        if let Some(counts) = counts.filter(|c| c.len() >= 2) {
+        if let Some(counts) = counts.filter(|c| c.len() > k) {
             let total: u128 = counts.iter().sum();
             if total > 0 {
-                return (Some(total), Some(counts[1] as f64 / total as f64));
+                return (Some(total), Some(counts[k] as f64 / total as f64));
             }
         }
     }
+    // VAF has one value per ALT; a single value is ALT 1's.
+    let vaf = |v: &str| v.split(',').nth(k - 1).and_then(crate::float);
     match field(fmt, sample, "DP").and_then(uint) {
-        Some(dp) if dp > 0 => (Some(dp), field(fmt, sample, "VAF").and_then(crate::float)),
+        Some(dp) if dp > 0 => (Some(dp), field(fmt, sample, "VAF").and_then(vaf)),
         _ => (None, None),
     }
 }
@@ -321,15 +368,16 @@ impl Median {
     }
 }
 
-/// One chrY SNV record before the gates, as far as the gates read it.
+/// One chrY SNV record before the gates, as far as the gates read it: ALT
+/// allele `k` at `pos`, `ref_` to `alt`.
 fn gate_record(
     c: &[&str],
     col: usize,
+    (k, pos, ref_, alt): (usize, u64, &str, &str),
     mask: &Mask,
     g: &Gates,
     drops: &mut [u64; 9],
 ) -> Option<Kept> {
-    let pos: u64 = c[1].parse().unwrap_or(u64::MAX);
     let fmt = c[8];
     let sample = c[col];
     let drop = |drops: &mut [u64; 9], gate: Gate| {
@@ -346,10 +394,10 @@ fn gate_record(
         return drop(drops, Gate::Filtered);
     }
     let gt = field(fmt, sample, "GT");
-    if !carries_alt(gt) {
+    if !carries_alt(gt, k) {
         return drop(drops, Gate::Genotype);
     }
-    let (depth, fraction) = depth_and_fraction(fmt, sample);
+    let (depth, fraction) = depth_and_fraction(fmt, sample, k);
     let Some(depth) = depth.filter(|&d| d as i128 >= g.min_depth || d > i128::MAX as u128) else {
         return drop(drops, Gate::Depth);
     };
@@ -369,8 +417,8 @@ fn gate_record(
     };
     Some(Kept {
         pos,
-        ref_: base(c[3]).unwrap_or('N'),
-        alt: base(c[4]).unwrap_or('N'),
+        ref_: base(ref_).unwrap_or('N'),
+        alt: base(alt).unwrap_or('N'),
         depth,
         fraction,
         gq,
@@ -425,12 +473,14 @@ fn private_snps(r: &Run<'_>) -> Outcome {
     // The sample column: the only one, or the one --sample names. Another
     // man's calls in a joint VCF are never this man's private SNPs.
     let mut column: Option<usize> = None;
+    let mut joint = false;
     for line in crate::lines(r.vcf, Utf8::Strict).map_err(fail)? {
         let line = line.map_err(fail)?;
         let text = line.strip_suffix('\n').unwrap_or(&line);
         if let Some(head) = text.strip_prefix("#CHROM\t") {
             let head = head.strip_suffix('\r').unwrap_or(head);
             let names: Vec<&str> = head.split('\t').skip(8).collect();
+            joint = names.len() > 1;
             column = Some(9 + sample_column(r.vcf, &names, r.sample).map_err(fail)?);
             continue;
         }
@@ -455,11 +505,16 @@ fn private_snps(r: &Run<'_>) -> Outcome {
         if c.len() <= col || !matches!(c[0], "chrY" | "Y") || !crate::digits(c[1]) {
             continue;
         }
-        if !is_snv_base(c[3]) || !is_snv_base(c[4]) {
+        let pos: u64 = c[1].parse().unwrap_or(u64::MAX);
+        let (k, pos, ref_, alt) = if is_snv_base(c[3]) && is_snv_base(c[4]) {
+            (1, pos, c[3].to_owned(), c[4].to_owned())
+        } else if let Some(snv) = joint.then(|| joint_snv(&c, col)).flatten() {
+            snv
+        } else {
             continue;
-        }
+        };
         records += 1;
-        if let Some(k) = gate_record(&c, col, &mask, &r.gates, &mut drops) {
+        if let Some(k) = gate_record(&c, col, (k, pos, &ref_, &alt), &mask, &r.gates, &mut drops) {
             kept.push(k);
         }
     }
@@ -619,15 +674,20 @@ mod tests {
         assert_eq!(field("GT:AD:DP", "1:0,30:30", "AD"), Some("0,30"));
         assert_eq!(field("GT:AD:DP", "1:0,30", "DP"), None);
         assert_eq!(field("GT:AD", "1:0,30", "GQ"), None);
-        assert!(carries_alt(Some("1|1")) && carries_alt(Some("1")));
-        assert!(!carries_alt(Some("0/1")) && !carries_alt(Some(".")) && !carries_alt(None));
-        assert_eq!(depth_and_fraction("AD", "6,24"), (Some(30), Some(0.8)));
+        assert!(carries_alt(Some("1|1"), 1) && carries_alt(Some("1"), 1));
+        assert!(
+            !carries_alt(Some("0/1"), 1) && !carries_alt(Some("."), 1) && !carries_alt(None, 1)
+        );
+        assert_eq!(depth_and_fraction("AD", "6,24", 1), (Some(30), Some(0.8)));
         assert_eq!(
-            depth_and_fraction("AD:DP:VAF", "0,0:12:0.95"),
+            depth_and_fraction("AD:DP:VAF", "0,0:12:0.95", 1),
             (Some(12), Some(0.95))
         );
-        assert_eq!(depth_and_fraction("AD:DP:VAF", "x:12:no"), (Some(12), None));
-        assert_eq!(depth_and_fraction("AD:DP", "5:0"), (None, None));
+        assert_eq!(
+            depth_and_fraction("AD:DP:VAF", "x:12:no", 1),
+            (Some(12), None)
+        );
+        assert_eq!(depth_and_fraction("AD:DP", "5:0", 1), (None, None));
     }
 
     fn mask_file(d: &Dir, name: &str, text: &str) -> String {

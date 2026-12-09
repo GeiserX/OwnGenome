@@ -1,0 +1,1 @@
+- `og y private-snps` on a joint VCF reads the named man's haploid call on a record whose ALT also lists another man's allele, using that allele and its depth, instead of skipping the record.

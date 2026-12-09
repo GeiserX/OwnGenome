@@ -318,3 +318,101 @@ fn private_snps_gates_tables_and_mask() {
     );
     fs::remove_dir_all(d).unwrap();
 }
+
+/// A joint VCF lists every man's alleles in ALT. The named man's call reads
+/// as in a VCF of him alone: the ALT his genotype names, its AD and the SNV
+/// left after trimming the bases another man's indel shares.
+#[test]
+fn private_snps_in_a_joint_vcf_take_the_named_mans_allele() {
+    let d = scratch("joint");
+    write_tables(&d);
+    write_mask(&d.join("callable_mask_chrY.fasta.gz"), MASK_Z);
+    let head = "##fileformat=VCFv4.2\n##contig=<ID=chrY,length=57227415>\n\
+        #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tO\tS\n";
+    let joint = d.join("joint.vcf");
+    fs::write(
+        &joint,
+        format!(
+            "{head}\
+             chrY\t7000300\t.\tC\tT,G\t50\tPASS\t.\tGT:AD:DP:GQ\t1:0,30,0:30:50\t2:0,0,30:30:50\n\
+             chrY\t7000400\t.\tCT\tC,GT\t50\tPASS\t.\tGT:AD:DP:GQ\t1:0,30,0:30:50\t2:1,0,29:30:50\n\
+             chrY\t7000600\t.\tC\tT,G\t50\tPASS\t.\tGT:AD:DP:GQ\t1:0,30,0:30:50\t1/2:0,15,15:30:50\n"
+        ),
+    )
+    .unwrap();
+    let alone = d.join("alone.vcf");
+    fs::write(
+        &alone,
+        format!(
+            "{HEADER}\
+             chrY\t7000300\t.\tC\tG\t50\tPASS\t.\tGT:AD:DP:GQ\t1:0,30:30:50\n\
+             chrY\t7000400\t.\tC\tG\t50\tPASS\t.\tGT:AD:DP:GQ\t1:1,29:30:50\n\
+             chrY\t7000600\t.\tC\tG\t50\tPASS\t.\tGT:AD:DP:GQ\t0/1:15,15:30:50\n"
+        ),
+    )
+    .unwrap();
+    let j = run(&d, &joint, "joint", &[]);
+    let a = run(&d, &alone, "alone", &[]);
+    assert_eq!(j.code, 0, "{}", j.stderr);
+    assert_eq!(a.code, 0, "{}", a.stderr);
+    assert_eq!(a.pos(), ["7000300", "7000400"], "{:?}", a.rows);
+    let cols = |r: &Run| -> Vec<Vec<String>> { r.rows.iter().map(|x| x[..6].to_vec()).collect() };
+    assert_eq!(cols(&j), cols(&a), "the joint VCF reads as his own");
+    assert_eq!(j.rows[0][2], "G");
+    assert!(
+        j.stdout.contains("3 chrY SNV records read") && j.head_has("genotype=1"),
+        "the heterozygous record is read and dropped for its genotype: {} {:?}",
+        j.stdout,
+        j.head
+    );
+    fs::remove_dir_all(d).unwrap();
+}
+
+/// Without AD, a joint VCF's fraction comes from DP and VAF, and VAF has one
+/// value per ALT. The named man's call takes the value of the ALT his genotype
+/// names, for the first ALT as for the second, and reads as in a VCF of him
+/// alone.
+#[test]
+fn private_snps_in_a_joint_vcf_take_the_vaf_of_the_named_mans_allele() {
+    let d = scratch("joint-vaf");
+    write_tables(&d);
+    write_mask(&d.join("callable_mask_chrY.fasta.gz"), MASK_Z);
+    let head = "##fileformat=VCFv4.2\n##contig=<ID=chrY,length=57227415>\n\
+        #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tO\tS\n";
+    let joint = d.join("joint.vcf");
+    fs::write(
+        &joint,
+        format!(
+            "{head}\
+             chrY\t7000300\t.\tC\tG,T\t50\tPASS\t.\tGT:DP:VAF:GQ\t2:30:0.05,0.95:50\t1:30:0.95,0.05:50\n\
+             chrY\t7000600\t.\tC\tT,G\t50\tPASS\t.\tGT:DP:VAF:GQ\t1:30:0.95,0.05:50\t2:30:0.05,0.95:50\n"
+        ),
+    )
+    .unwrap();
+    let alone = d.join("alone.vcf");
+    fs::write(
+        &alone,
+        format!(
+            "{HEADER}\
+             chrY\t7000300\t.\tC\tG\t50\tPASS\t.\tGT:DP:VAF:GQ\t1:30:0.95:50\n\
+             chrY\t7000600\t.\tC\tG\t50\tPASS\t.\tGT:DP:VAF:GQ\t1:30:0.95:50\n"
+        ),
+    )
+    .unwrap();
+    let j = run(&d, &joint, "joint", &[]);
+    let a = run(&d, &alone, "alone", &[]);
+    assert_eq!(j.code, 0, "{}", j.stderr);
+    assert_eq!(a.code, 0, "{}", a.stderr);
+    assert_eq!(a.pos(), ["7000300", "7000600"], "{:?} {}", a.rows, a.stdout);
+    // Genotype is the VCF's own GT index, so only it may differ.
+    let cols = |r: &Run| -> Vec<Vec<String>> { r.rows.iter().map(|x| x[..6].to_vec()).collect() };
+    assert_eq!(
+        cols(&j),
+        cols(&a),
+        "the joint VCF reads as his own: {}",
+        j.stdout
+    );
+    let gt: Vec<&str> = j.rows.iter().map(|x| x[6].as_str()).collect();
+    assert_eq!(gt, ["1", "2"]);
+    fs::remove_dir_all(d).unwrap();
+}
