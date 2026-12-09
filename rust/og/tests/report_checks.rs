@@ -1507,6 +1507,125 @@ fn the_telomere_mosaic_paralog_and_export_cards() {
     );
 }
 
+/// Whether `t` says anything about transfusion or donation. The one
+/// phrase let through is `og bloodtype`'s caveat that its groups are not
+/// for such decisions, taken out word for word before the scan; any other
+/// wording, a near-copy of the caveat too, still counts.
+fn blood_use_words(t: &str) -> bool {
+    let l = t.replace(og_bloodtype::LAB_TYPE_CAVEAT, "").to_lowercase();
+    ["transfus", "donat", "donor"].iter().any(|x| l.contains(x))
+}
+
+#[test]
+fn the_blood_group_caveat_is_the_only_blood_use_wording() {
+    let w = Scratch::new("blood-caveat");
+    let vcf = w.p("s.vcf");
+    put(&vcf, VCF_HEAD);
+    let (t, e) = (w.p("t.tsv"), w.p("e.tsv"));
+    let markers = repo("assets/bloodtype_markers.tsv");
+    let loci = repo("bin/cn_loci.tsv");
+    let run = og(&[
+        "bloodtype",
+        "report",
+        "--sample",
+        "S",
+        "--vcf",
+        &vcf,
+        "--markers",
+        &markers,
+        "--cn-loci",
+        &loci,
+        "--out",
+        &t,
+        "--evidence",
+        &e,
+    ]);
+    assert!(run.status.success(), "og bloodtype report runs: {run:?}");
+    let stdout = String::from_utf8(run.stdout).unwrap();
+    let caveat = og_bloodtype::LAB_TYPE_CAVEAT;
+    assert!(
+        stdout
+            .lines()
+            .next()
+            .is_some_and(|h| h.starts_with("Blood groups of S") && h.contains(caveat)),
+        "og bloodtype report: the header line has the caveat:\n{stdout}"
+    );
+    // (i) The output with the caveat alone passes, and so does each
+    // bloodtype golden stdout.
+    assert!(
+        !blood_use_words(&stdout),
+        "og bloodtype report: the caveat alone passes:\n{stdout}"
+    );
+    let golden = repo("tests/parity/golden/bloodtype");
+    let mut cases: Vec<PathBuf> = std::fs::read_dir(&golden)
+        .unwrap()
+        .map(|f| f.unwrap().path().join("stdout"))
+        .filter(|p| p.is_file())
+        .collect();
+    cases.sort();
+    assert!(!cases.is_empty(), "control: there are bloodtype goldens");
+    let with_caveat = cases
+        .iter()
+        .map(|p| std::fs::read_to_string(p).unwrap())
+        .filter(|s| s.contains(caveat))
+        .count();
+    assert!(with_caveat > 0, "control: some goldens have the caveat");
+    for p in &cases {
+        let s = std::fs::read_to_string(p).unwrap();
+        assert!(
+            !blood_use_words(&s),
+            "{}: the caveat alone passes",
+            p.display()
+        );
+    }
+    // (ii) The caveat plus any positive advice still fails, on the header
+    // line or on a line of its own.
+    let advice = [
+        "compatible for transfusion",
+        "you can donate to",
+        "suitable donor",
+        "Compatible for Transfusion with O-negative blood",
+        "a universal DONOR",
+        "donation",
+    ];
+    for a in advice {
+        let same_line = stdout.replacen(caveat, &format!("{caveat}; {a}"), 1);
+        let own_line = format!("{stdout}{a}\n");
+        assert!(
+            same_line.contains(caveat) && blood_use_words(&same_line),
+            "the caveat does not cover advice on its line: {a:?}"
+        );
+        assert!(
+            blood_use_words(&own_line),
+            "the caveat does not cover advice elsewhere: {a:?}"
+        );
+    }
+    // (iii) A near-copy of the caveat, with its words changed, still fails.
+    let near = [
+        caveat.replacen("not for", "for", 1),
+        caveat.replacen("not for", "now fit for", 1),
+        caveat.replacen("not", "Not", 1),
+        caveat.replacen("transfusion", "transfusions", 1),
+        caveat.replacen("transfusion,", "transfusion or", 1),
+        caveat.replacen(", which need a lab blood type", "", 1),
+        caveat.replacen("need a lab blood type", "do not need a lab blood type", 1),
+        caveat.replacen(' ', "  ", 1),
+        caveat.to_uppercase(),
+    ];
+    for n in &near {
+        assert_ne!(n, caveat, "control: the near-copy differs");
+        let header = stdout.replacen(caveat, n, 1);
+        assert!(
+            blood_use_words(n) && blood_use_words(&header),
+            "a near-copy of the caveat still fails: {n:?}"
+        );
+    }
+    assert!(
+        !blood_use_words(caveat),
+        "control: the caveat itself passes"
+    );
+}
+
 #[test]
 fn the_blood_group_and_couple_cards() {
     let w = Scratch::new("blood-couple");
@@ -1552,10 +1671,7 @@ fn the_blood_group_and_couple_cards() {
         !render(&empty).2.contains("Blood Groups"),
         "blood groups: no card without step 41"
     );
-    let words = |t: &str| {
-        let l = t.to_lowercase();
-        ["transfus", "donat", "donor"].iter().any(|x| l.contains(x))
-    };
+    let words = blood_use_words;
     let src = repo("rust/crates/og-bloodtype/src");
     let mut names: Vec<PathBuf> = std::fs::read_dir(&src)
         .unwrap()
