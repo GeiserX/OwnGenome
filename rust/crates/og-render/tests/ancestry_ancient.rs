@@ -758,3 +758,47 @@ fn the_report_writes_its_files_and_both_reports_show_them() {
     assert_eq!(code, 1, "a run without the person stops");
     assert!(err.contains("no row for S"), "{err}");
 }
+
+/// A genome that overlaps the panel at few sites still gets a ranking, but
+/// every report says it is imprecise; one without a site count says the
+/// precision is not checked.
+#[test]
+fn a_sparse_genome_is_ranked_with_a_warning() {
+    use og_ancestry::ancient::site_warning;
+    // The reports say what og ancient report says.
+    for n in ["100000", "99999", "2", "0", ".", "", "1e5"] {
+        assert_eq!(
+            og_render::sections::ancient::site_warning(n),
+            site_warning(n),
+            "{n}"
+        );
+    }
+    assert_eq!(site_warning("100000"), None);
+    assert!(
+        site_warning("99999")
+            .unwrap()
+            .starts_with("WARNING: only 99999 sites used")
+    );
+    assert!(site_warning(".").unwrap().contains("not checked"));
+    let warn = "only 2 sites used, fewer than the 100,000 an ancient person needs here";
+    for (stats, want) in [(true, warn), (false, "Sites used: unknown")] {
+        let d = tmp(if stats { "sparse" } else { "sparse-no-stats" });
+        let r = Report::new(&d);
+        let pe = write(&d, "panel.evec", &evec(&panel(), EVALS));
+        let re = write(&d, "run.evec", &evec(&run_rows(), EVALS));
+        let (code, out, err) = r.run(&pe, &re, stats);
+        assert_eq!(code, 0, "{err}");
+        assert!(out.contains(want), "{out}");
+        assert!(read(&r.txt).contains(want));
+        let sd = d.join("S");
+        std::fs::create_dir_all(sd.join("ancient")).unwrap();
+        for (from, to) in [(&r.tsv, "S_ancient.tsv"), (&r.info, "S_ancient_info.tsv")] {
+            std::fs::copy(from, sd.join("ancient").join(to)).unwrap();
+        }
+        let s = Summary::parse(&collect(&sd)).unwrap();
+        let (page, report) = (html::report(&s).unwrap(), text::report(&s).unwrap());
+        assert!(report.contains(want), "{report}");
+        assert!(page.contains(want), "{page}");
+        assert!(report.contains("1. Steppe_EBA ("), "the ranking stays");
+    }
+}

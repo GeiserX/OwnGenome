@@ -1,5 +1,6 @@
 Ancient populations nearest to S1 (AADR v66, smartpca with lsqproject)
 Sites used: . of .; axes from 40 present-day West Eurasians; 60 ancient people in 7 groups projected.
+Sites used: unknown, so the precision of the placement is not checked.
 Distance: the first 4 PCs, each weighted by the square root of its eigenvalue.
 
    1. Turkey_N                                      8010 BCE-300 CE        Country0             n=9    d=0.0096
