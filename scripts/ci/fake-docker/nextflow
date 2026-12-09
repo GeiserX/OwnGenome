@@ -6,12 +6,20 @@
 # plus the value of NXF_VER, and exits with FAKE_NEXTFLOW_RC (default 0). A
 # case reads the line to check the flags run-all.sh built. `-version` prints
 # NXF_VER, or without it the NEXTFLOW_VERSION versions.env pins, so a Renovate
-# bump of that line needs no edit here.
+# bump of that line needs no edit here. `plugin install` also makes the
+# plugin's folder (below).
 set -uo pipefail
 printf 'nextflow :: cwd=%s :: NXF_VER=%s :: %s\n' "$PWD" "${NXF_VER:-}" "$(printf '%q ' "$@")" >> "${FAKE_DOCKER_LOG:-/dev/null}"
 if [ "${1:-}" = -version ]; then
   v=${NXF_VER:-$(sed -n 's/^NEXTFLOW_VERSION="\(.*\)".*/\1/p' "$(dirname "$0")/../../../versions.env")}
   echo "nextflow version ${v:?the fake nextflow cannot read NEXTFLOW_VERSION from versions.env}"
   exit 0
+fi
+# `plugin install ID@VERSION` makes the folder Nextflow would, unless
+# FAKE_NEXTFLOW_PLUGIN_RC says the install failed.
+if [ "${1:-}" = plugin ] && [ "${2:-}" = install ]; then
+  rc=${FAKE_NEXTFLOW_PLUGIN_RC:-0}
+  [ "$rc" -ne 0 ] || mkdir -p "${NXF_HOME:-${HOME}/.nextflow}/plugins/${3%@*}-${3#*@}"
+  exit "$rc"
 fi
 exit "${FAKE_NEXTFLOW_RC:-0}"
