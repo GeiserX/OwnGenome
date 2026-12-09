@@ -1,0 +1,1 @@
+- The score tables of the ClinVar and annotation guide now separate the indeterminate range from evidence. A SpliceAI score above 0.1 and below 0.2 is indeterminate, not "unlikely to affect splicing" (ClinGen's BP4 range is 0.1 or less), and a REVEL score between 0.290 and 0.644 adds no PP3/BP4 evidence instead of reading "Uncertain significance".

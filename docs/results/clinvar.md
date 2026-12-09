@@ -138,7 +138,7 @@ The levels below are the REVEL row of Table 2 in [Pejaver et al. 2022](https://d
 | > 0.003 to <= 0.016 | BP4_Strong | Strong evidence of benign |
 | > 0.016 to <= 0.183 | BP4_Moderate | Moderate evidence of benign |
 | > 0.183 to <= 0.290 | BP4_Supporting | Supporting evidence of benign |
-| > 0.290 to < 0.644 | No evidence | Uncertain significance |
+| > 0.290 to < 0.644 | No evidence | Indeterminate: adds no PP3/BP4 evidence |
 | >= 0.644 to < 0.773 | PP3_Supporting | Supporting evidence of pathogenicity |
 | >= 0.773 to < 0.932 | PP3_Moderate | Moderate evidence of pathogenicity |
 | >= 0.932 | PP3_Strong | Strong evidence of pathogenicity |
@@ -167,10 +167,13 @@ Deep learning model predicting **splice-altering** variants. Scores four types o
 
 | Max Delta Score | Interpretation |
 |---|---|
-| < 0.2 | Unlikely to affect splicing |
-| 0.2-0.5 | May affect splicing — investigate |
+| <= 0.1 | Low predicted splicing impact (ClinGen BP4 range) |
+| > 0.1 to < 0.2 | Indeterminate: adds no evidence for or against a splice effect |
+| 0.2-0.5 | May affect splicing — investigate. 0.2 is the pipeline's candidate threshold ([step 23](../23-clinical-filter.md#rare-cryptic-splice-step-30)) |
 | 0.5-0.8 | Likely affects splicing |
-| > 0.8 | Strong evidence of splice disruption |
+| > 0.8 | High-precision prediction of splice disruption |
+
+The 0.1 and 0.2 cut-offs are the ClinGen SVI Splicing Subgroup's ([Walker et al. 2023](https://doi.org/10.1016/j.ajhg.2023.06.002)), calibrated for variants outside the canonical GT/AG dinucleotides: 0.2 or more counts as supporting PP3 evidence, 0.1 or less as supporting BP4 evidence, and a score in between counts as neither. A higher score does not raise the evidence above supporting.
 
 **When to use SpliceAI:** VEP already flags canonical splice site variants (GT/AG dinucleotides). SpliceAI catches **cryptic** splice variants — intronic or exonic variants that create new splice sites or disrupt existing ones through more subtle mechanisms.
 
