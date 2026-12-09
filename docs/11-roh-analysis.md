@@ -106,7 +106,7 @@ The reports count autosomes only: Segments, Total and Largest keep chr1 to chr22
 
 ### Total ROH and parental relationship
 
-When parents are related, a child is autozygous (both copies from the same ancestor) over a fraction F of the genome, the inbreeding coefficient. The expected total of long ROH is F times the length of the autosomes, about 2,900 Mb. The table counts **autosomal segments of 5 Mb or more** (the ones the script prints), without their part in the centromere and heterochromatin bands above. Those bands cover about 217 Mb of chr1 to chr22 (7.5% of 2,875 Mb), and the table below uses the full autosomes, so expect a reported total up to about 7.5% under its row. Shorter segments come mostly from distant shared ancestry and population history, not from the parents' relationship.
+When parents are related, a child is autozygous (both copies from the same ancestor) over a fraction F of the genome, the inbreeding coefficient. The expected total of long ROH is F times the length of the autosomes, about 2,900 Mb. The table counts **autosomal segments of 5 Mb or more** (the ones the script prints), without their part in the centromere and heterochromatin bands above. Those bands cover about 217 Mb of chr1 to chr22 (7.5% of 2,875 Mb), and the table below uses the full autosomes, so expect a reported total up to about 7.5% under its row. Shorter segments come mostly from distant shared ancestry and population history, not from the parents' relationship. In an endogamous or founder population, distant shared ancestry also adds runs of 5 Mb or more, so the total can be raised without closely related parents ([Ceballos et al. 2018](https://doi.org/10.1038/nrg.2017.109)).
 
 | Parents' relationship | F | Expected total of ROH segments of 5 Mb or more |
 |---|---|---|
@@ -117,7 +117,7 @@ When parents are related, a child is autozygous (both copies from the same ances
 | Half siblings, uncle and niece, double first cousins | 1/8 | ~360 Mb |
 | Parent and child, full siblings | 1/4 | ~720 Mb |
 
-These are averages. Inheritance is random, so one person's total can be well above or below the value for their parents' relationship, and the ranges of neighbouring rows overlap. A total near one row is consistent with it; it does not prove it.
+These are averages. Inheritance is random, so one person's total can be well above or below the value for their parents' relationship, and the ranges of neighbouring rows overlap. A total near one row is consistent with it; it does not prove it. The row compares the total with a pedigree average and is not a statement about the parents.
 
 `og summary collect` writes **F_ROH**, the measure of McQuillan et al. 2008 ([PMID 18760389](https://pubmed.ncbi.nlm.nih.gov/18760389/)). Its numerator is the length of autosomal runs of 5 Mb or more outside the bands. Its denominator is the GRCh38 length of the chromosomes this run assessed, with their bands removed. With all 22 autosomes, that is 2,875,001,522 bp less 217,000,000 bp, or 2,658,001,522 bp. With chr20 alone it is 64,444,167 bp less 4,700,000 bp, or 59,744,167 bp. A 21 Mb run then gives F_ROH 0.3515, rather than 0.0079.
 
