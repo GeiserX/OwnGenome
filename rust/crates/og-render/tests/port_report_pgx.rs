@@ -226,6 +226,17 @@ fn state_of(json: &str, allele: &str) -> String {
         .unwrap_or_default()
 }
 
+fn reason_of(json: &str, allele: &str) -> String {
+    let v = loads(json).expect("json");
+    let Value::Array(rows) = at(&v, &["sections", "hla", "data", "derived", "alleles"]) else {
+        panic!("no allele table");
+    };
+    rows.iter()
+        .find(|r| s(at(r, &["allele"])) == allele)
+        .map(|r| s(at(r, &["reason"])).to_owned())
+        .unwrap_or_default()
+}
+
 #[test]
 fn the_hla_allele_table_passes_its_schema_and_each_planted_problem_is_caught() {
     let good = fs::read_to_string(root().join("bin/hla_alleles.tsv")).expect("table");
@@ -421,8 +432,52 @@ fn the_allele_table_reads_present_absent_uncertain_and_not_determined() {
     );
     assert_eq!(state_of(&grp, "B*27"), "present");
     assert_eq!(state_of(&grp, "B*57:01"), "uncertain");
-    assert_eq!(state_of(&grp, "C*06:02"), "not_determined");
+    // C*06:02 has quality 0 and C*07:01 quality 40: the good allele does
+    // not carry C*06:02 and the weak one leaves it open.
+    assert_eq!(state_of(&grp, "C*06:02"), "uncertain");
     assert_eq!(state_of(&grp, "DQB1*06:02"), "not_determined");
+    let _ = fs::remove_dir_all(work);
+}
+
+#[test]
+fn a_good_risk_allele_stays_present_beside_a_low_confidence_partner() {
+    // T1K typed B*57:01:01 with quality 60 and the other HLA-B allele with
+    // quality 0. T1K's authors say to ignore the weak allele, not the gene,
+    // and one copy of B*57:01 is enough to be positive: the row is
+    // present, naming the weak partner. HLA-B stays withheld from PharmCAT.
+    let work = scratch("weak-partner");
+    let weak = hla_summary(
+        &work,
+        "weak-partner",
+        &[("HLA-B", "B*57:01:01", 60, Some(("B*07:02:01", 0)))],
+    );
+    assert_eq!(state_of(&weak, "B*57:01"), "present");
+    assert_eq!(
+        reason_of(&weak, "B*57:01"),
+        "other HLA-B allele low confidence (T1K quality 0)"
+    );
+    // A good allele that is not the group leaves it uncertain, not absent.
+    assert_eq!(state_of(&weak, "B*58:01"), "uncertain");
+    assert_eq!(
+        reason_of(&weak, "B*58:01"),
+        "other HLA-B allele low confidence (T1K quality 0)"
+    );
+    // Both alleles weak: nothing to judge on, still not determined.
+    let none = hla_summary(
+        &work,
+        "weak-both",
+        &[("HLA-B", "B*57:01:01", 0, Some(("B*07:02:01", 0)))],
+    );
+    assert_eq!(state_of(&none, "B*57:01"), "not_determined");
+    let v = loads(&weak).expect("json");
+    let Value::Array(loci) = at(&v, &["sections", "hla", "data", "loci"]) else {
+        panic!("no loci");
+    };
+    let b = loci
+        .iter()
+        .find(|l| s(at(l, &["gene"])) == "HLA-B")
+        .expect("HLA-B");
+    assert_eq!(at(b, &["withheld_from_pharmcat"]), &Value::Bool(true));
     let _ = fs::remove_dir_all(work);
 }
 

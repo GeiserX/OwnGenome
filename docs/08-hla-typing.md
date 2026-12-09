@@ -148,7 +148,7 @@ The rules follow Sollid 1989 (J Exp Med, PMID 2909659), which tied coeliac disea
 | HLA-DRB1\*15:01 | disease | multiple sclerosis | Barcellos 2003, PMID 12557126 |
 | HLA-DRB1\*01:01, \*04:01, \*04:04, \*04:05, \*04:08, \*14:02 | disease | rheumatoid arthritis, shared epitope alleles | Gregersen 1987, PMID 2446635 |
 
-Each row reads present, absent, uncertain (the second allele is unresolved, some tied candidates fit, or the allele is a null or questionable-expression form such as `B*57:01:01N`) or not determined (the gene is missing or low confidence). This is information about alleles, not a diagnosis: carrying one does not mean the condition or reaction will happen, and not carrying one does not rule it out.
+Each row reads present, absent, uncertain (the second allele is unresolved, some tied candidates fit, or the allele is a null or questionable-expression form such as `B*57:01:01N`) or not determined (the gene is missing, or every allele T1K typed there has quality 0). When only one allele of a gene has quality 0, the row is judged on the other allele: present when that allele carries it, uncertain when not, with the reason `other HLA-<gene> allele low confidence (T1K quality 0)`. The gene is still not passed to PharmCAT, so a present drug-risk allele there gets no drug guidance from step 27 and needs a clinical HLA test. This is information about alleles, not a diagnosis: carrying one does not mean the condition or reaction will happen, and not carrying one does not rule it out.
 
 **Rows the report shortens or labels.**
 

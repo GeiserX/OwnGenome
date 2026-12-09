@@ -199,6 +199,30 @@ fn carries(l: &Locus, group: &str) -> Match {
     }
 }
 
+/// A table allele at a locus held back as low confidence, judged on the
+/// alleles T1K typed with quality above 0 (T1K's authors say to ignore an
+/// allele of quality 0 or below, not the gene). One such allele of the
+/// group is present: one copy is enough for a drug-risk allele. Otherwise
+/// the weak allele leaves the group uncertain. None when no allele has
+/// quality above 0.
+fn confident_alleles(l: &Locus, group: &str) -> Option<&'static str> {
+    let good: Vec<&String> = l
+        .alleles
+        .iter()
+        .zip(&l.quality)
+        .filter(|(_, q)| quality(q) > 0.0)
+        .map(|(a, _)| a)
+        .collect();
+    if good.is_empty() {
+        return None;
+    }
+    Some(if good.iter().any(|a| matches(a, group) == Match::Yes) {
+        "present"
+    } else {
+        "uncertain"
+    })
+}
+
 fn both(a: Match, b: Match) -> &'static str {
     if a == Match::Yes && b == Match::Yes {
         "present"
@@ -288,13 +312,21 @@ fn derived(loci: &[Locus], table: &[indexmap::IndexMap<String, String>]) -> Resu
         let cell = |k: &str| r.get(k).cloned().ok_or_else(|| key_error(k));
         let allele = cell("allele")?;
         let gene = allele.split('*').next().unwrap_or_default();
-        let (l, why) = usable(gene);
-        let state = match l.map(|l| carries(l, &allele)) {
+        let (l, mut why) = usable(gene);
+        let mut state = match l.map(|l| carries(l, &allele)) {
             Some(Match::Yes) => "present",
             Some(Match::No) => "absent",
             Some(Match::Mixed) => "uncertain",
             None => "not_determined",
         };
+        if let Some(weak) = by
+            .get(gene)
+            .filter(|l| l.low_confidence && !l.conflicting_t1k_rows)
+            && let Some(judged) = confident_alleles(weak, &allele)
+        {
+            state = judged;
+            why = format!("other HLA-{gene} allele low confidence (T1K quality 0)");
+        }
         alleles.push(
             Obj::new()
                 .set("allele", s(&allele))
