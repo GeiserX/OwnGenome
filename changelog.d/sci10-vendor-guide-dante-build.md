@@ -1,0 +1,1 @@
+- The vendor guide no longer lists Dante Labs deliveries as GRCh38 for any entry point: older Dante BAM and VCF files are often on GRCh37, so the guide now says to check the build of a delivered BAM or VCF (chr1 length) and to start from the FASTQ unless the file is on GRCh38.
