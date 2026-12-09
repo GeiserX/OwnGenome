@@ -191,9 +191,9 @@ impl Cpsr {
             // A reason ending in UNCHECKED_CALL is a genotype no one read,
             // not a weak one: the two are counted apart.
             let reasons = |x: &Value, unread: bool| match field(x, "call_check") {
-                Some(Value::Array(why)) => why.iter().any(|w| {
-                    matches!(w, Value::Str(t) if t.ends_with(UNCHECKED_CALL) == unread)
-                }),
+                Some(Value::Array(why)) => why
+                    .iter()
+                    .any(|w| matches!(w, Value::Str(t) if t.ends_with(UNCHECKED_CALL) == unread)),
                 _ => false,
             };
             let weak = c.plp.iter().filter(|x| reasons(x, false)).count();
