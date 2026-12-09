@@ -1,0 +1,4 @@
+NOTE: g.vcf has no .tbi index; reading the whole file (bcftools index -t makes this fast).
+NOTE: the header of g.vcf does not give GRCh38's chromosome lengths, so its build is not verified; lookup reads its positions as GRCh38.
+NOTE: ann.vcf has no .tbi index; reading the whole file (bcftools index -t makes this fast).
+NOTE: the header of ann.vcf does not give GRCh38's chromosome lengths, so its build is not verified; lookup reads its positions as GRCh38.
