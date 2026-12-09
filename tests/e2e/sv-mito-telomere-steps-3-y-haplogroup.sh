@@ -34,7 +34,7 @@ OUT="${GENOME_DIR}/${M}/y_haplogroup/${M}_y_haplogroup.txt"
 cat "$OUT" 2>/dev/null
 check_eq "Yleaf's table has a header and one sample row" "$(grep -c . "$OUT" 2>/dev/null || true)" 2
 check "the step writes a haplogroup or a clean 'insufficient markers' line" \
-  has '^Y haplogroup: ([A-T][^ ]* \([0-9]+ markers|insufficient markers \(Yleaf found [0-9]+ Y markers)' "$(cat "$STEP_LOG")"
+  has "^Y haplogroup: ([A-T][^ ]* \\([0-9]+ markers|(insufficient markers|no placement passed Yleaf's quality checks) \\(Yleaf found [0-9]+ Y markers)" "$(cat "$STEP_LOG")"
 
 F="${SAMPLE}yf"
 copy "$F" 2

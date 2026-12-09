@@ -1,0 +1,1 @@
+- When Yleaf returns no haplogroup although it read Y markers, step 37 and both reports say "no placement passed Yleaf's quality checks" instead of "insufficient markers"; "insufficient markers" is kept for a run with no valid marker.

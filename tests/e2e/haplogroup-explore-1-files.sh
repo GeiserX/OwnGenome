@@ -108,7 +108,7 @@ if [ -n "$YHG" ] && [ "$YHG" != NA ]; then
     has "^  YFull YTree: https://www\.yfull\.com/tree/$(jq -rn --arg s "$B" '$s | @uri')/\$" "$TXT"
 else
   check "the male copy has no Y call (${YHG:-none}), so no Y link" lacks 'yfull\.com/tree/|y-dna/' "$TXT"
-  check "and its report still says insufficient markers" has 'Haplogroup: insufficient markers' "$TXT"
+  check "and its report still says why (insufficient markers or no placement passed Yleaf's checks)" has "Haplogroup: (insufficient markers|no placement passed Yleaf's quality checks)" "$TXT"
 fi
 
 # --- 4. the Nextflow processes -----------------------------------------------------------------

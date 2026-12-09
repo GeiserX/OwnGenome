@@ -156,8 +156,10 @@ cp "$PRED" "$OUT"
 read -r HG MARKERS QC < <(awk -F'\t' 'NR == 1 { for (i = 1; i <= NF; i++) c[$i] = i; next }
   NR == 2 { print $c["Hg"], $c["Valid_markers"], $c["QC-score"] }' "$OUT")
 echo ""
-if [ "$HG" = NA ]; then
-  echo "Y haplogroup: insufficient markers (Yleaf found ${MARKERS} Y markers with haplogroup information; none passes its quality threshold)"
+if [ "$HG" = NA ] && [[ "$MARKERS" =~ ^[0-9]+$ ]] && [ "$MARKERS" -gt 0 ]; then
+  echo "Y haplogroup: no placement passed Yleaf's quality checks (Yleaf found ${MARKERS} Y markers with haplogroup information; none passes its quality threshold)"
+elif [ "$HG" = NA ]; then
+  echo "Y haplogroup: insufficient markers (Yleaf found ${MARKERS:-0} Y markers with haplogroup information)"
 else
   echo "Y haplogroup: ${HG} (${MARKERS} markers, QC-score ${QC})"
 fi
