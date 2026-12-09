@@ -41,4 +41,4 @@ The text and HTML reports and the live CPIC card count and name genes marked `in
 
 The CYP2D6 consensus shows weak pypgx evidence even when the callers agree. The CYP2D6 depth-check line shows the mean depth over CYP2D6 and its flanks, for all reads and for MAPQ >= 1, beside the mapping-quality shares, and says once when no share was measured. The HLA section flags T1K results withheld from PharmCAT because of tied candidates or an expression suffix.
 
-CYP2D6 is the hard gene: a nearby pseudogene and frequent copy-number changes confuse short reads. The pipeline gives CYP2D6 drug guidance only when two callers agree; even then, take any result that would change a prescription to a pharmacist or a certified pharmacogenomics test first.
+CYP2D6 is the hard gene: a nearby pseudogene and frequent copy-number changes confuse short reads. The pipeline gives CYP2D6 drug guidance only when two callers agree. Both read the same alignment, so an alignment artefact can make them agree; even then, take any result that would change a prescription to a pharmacist or a certified pharmacogenomics test first.

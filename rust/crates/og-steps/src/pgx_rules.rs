@@ -893,8 +893,9 @@ pub fn cyp2d6_row(
 
     let pg_ok = pg.as_ref().is_some_and(|(d, _)| is_call(d));
     let cy_ok = cy.as_ref().is_some_and(|(g, f)| is_call(g) && f == "PASS");
-    // A call on weak evidence is flagged, not withheld: Cyrius reads the
-    // BAM on its own, so its agreement is the second line of evidence.
+    // A call on weak evidence is flagged, not withheld: Cyrius is a second,
+    // distinct caller, so its agreement is the second line of evidence. It
+    // is not an independent check: both read depth from the same alignment.
     let pg_txt = match &pg {
         None => "not run".to_owned(),
         Some((p, weak)) if pg_ok && !weak.is_empty() => {
