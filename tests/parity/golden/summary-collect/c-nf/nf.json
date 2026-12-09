@@ -932,7 +932,7 @@
    "file_date": "2021-03-04 05:06 UTC",
    "note": null,
    "data": {
-    "hhv6": "not assessed (no human depth)",
+    "hhv6": "not assessed (HHV-6 is not in the viral panel)",
     "human_depth": ".",
     "found": [],
     "genomes": 1

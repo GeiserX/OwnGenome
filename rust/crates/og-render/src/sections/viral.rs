@@ -35,23 +35,27 @@ fn none_assessed(d: &Section<'_>) -> Result<bool, Malformed> {
 const BELOW_THRESHOLD: &str = "below threshold";
 
 /// The integration result, scoped to the reads when threshold data is available.
-pub fn hhv6_reading<'a>(reading: &'a str, found: &[Value]) -> &'a str {
-    if reading == "no integrated HHV-6"
+/// A negative scoped to one species keeps its scope.
+pub fn hhv6_reading(reading: &str, found: &[Value]) -> String {
+    let scope = reading
+        .strip_prefix("no integrated HHV-6")
+        .filter(|rest| rest.is_empty() || rest.starts_with(' '));
+    if let Some(scope) = scope
         && found.iter().any(|row| {
             matches!(row, Value::Object(fields)
                 if matches!(fields.get("virus"), Some(Value::Str(virus)) if virus.starts_with("HHV-6"))
                     && is_str(fields.get("call"), BELOW_THRESHOLD))
         })
     {
-        "no integration detected"
+        format!("no integration detected{scope}")
     } else {
-        reading
+        reading.to_owned()
     }
 }
 
 fn hhv6(d: &Section<'_>, found: &[Value]) -> Result<String, Malformed> {
     let reading = d.get("hhv6")?.map_or(Ok(".".to_owned()), py)?;
-    Ok(hhv6_reading(&reading, found).to_owned())
+    Ok(hhv6_reading(&reading, found))
 }
 
 /// Explanations for rows with reads below the reporting threshold.

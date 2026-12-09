@@ -1241,12 +1241,28 @@ pub fn viral(c: &Ctx<'_>) -> Out {
         .map(|r| get(r, "virus"))
         .collect();
     let human = get(&keep[0], "human_depth");
+    // The HHV-6 species the viral panel holds, by accession (og viral
+    // report knows them by these two): a custom panel can lack one or both,
+    // and a species not in it was never tested.
+    let species: Vec<&str> = [("NC_001664", "HHV-6A"), ("NC_000898", "HHV-6B")]
+        .into_iter()
+        .filter(|(acc, _)| {
+            keep.iter()
+                .any(|r| get(r, "accession").split('.').next() == Some(acc))
+        })
+        .map(|(_, name)| name)
+        .collect();
     let hhv6 = if !ici.is_empty() {
         format!("inherited integrated {} likely", ici.join(" and "))
+    } else if species.is_empty() {
+        "not assessed (HHV-6 is not in the viral panel)".to_owned()
     } else if keep.iter().any(|r| get(r, "call") == "not assessed") {
         "not assessed (the BAM has no unplaced unmapped reads)".to_owned()
     } else if human == "." {
         "not assessed (no human depth)".to_owned()
+    } else if let [one] = species[..] {
+        let other = if one == "HHV-6A" { "HHV-6B" } else { "HHV-6A" };
+        format!("no integrated HHV-6 ({one} only: {other} is not in the viral panel)")
     } else {
         "no integrated HHV-6".to_owned()
     };
@@ -1724,7 +1740,12 @@ mod tests {
     #[test]
     fn the_hhv6_line_names_both_species_and_not_assessed() {
         let row = |v: &str, call: &str| {
-            format!("{v}\tNC\t2000\t400\t1.0000\t15.000\t15\t30.00\t0.500\t1.0000\t{call}\t\n")
+            let acc = match v {
+                "HHV-6A" => "NC_001664.4",
+                "HHV-6B" => "NC_000898.1",
+                _ => "NC_007605.1",
+            };
+            format!("{v}\t{acc}\t2000\t400\t1.0000\t15.000\t15\t30.00\t0.500\t1.0000\t{call}\t\n")
         };
         let ici = "inherited integrated HHV-6 likely";
         assert_eq!(
@@ -1740,8 +1761,34 @@ mod tests {
             Value::Str("not assessed (the BAM has no unplaced unmapped reads)".into())
         );
         assert_eq!(
-            hhv6_line(&row("HHV-6B", "not found")),
+            hhv6_line(&(row("HHV-6A", "not found") + &row("HHV-6B", "not found"))),
             Value::Str("no integrated HHV-6".into())
+        );
+    }
+
+    /// A custom viral panel can lack HHV-6: a species not in it was never
+    /// tested, so the negative names only the species the table holds, and
+    /// a panel with neither says HHV-6 was not assessed.
+    #[test]
+    fn the_hhv6_negative_names_only_the_species_in_the_panel() {
+        let row = |v: &str, acc: &str| {
+            format!("{v}\t{acc}\t2000\t0\t0.0000\t0.000\t0\t30.00\t0.000\t.\tnot found\t\n")
+        };
+        assert_eq!(
+            hhv6_line(&row("HHV-6B", "NC_000898.1")),
+            Value::Str(
+                "no integrated HHV-6 (HHV-6B only: HHV-6A is not in the viral panel)".into()
+            )
+        );
+        assert_eq!(
+            hhv6_line(&row("HHV-6A", "NC_001664.4")),
+            Value::Str(
+                "no integrated HHV-6 (HHV-6A only: HHV-6B is not in the viral panel)".into()
+            )
+        );
+        assert_eq!(
+            hhv6_line(&row("EBV", "NC_007605.1")),
+            Value::Str("not assessed (HHV-6 is not in the viral panel)".into())
         );
     }
 

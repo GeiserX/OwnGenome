@@ -43,7 +43,7 @@ HCV is an RNA virus with no DNA stage; its row stays because Moustafa et al. 201
 ## Input
 
 - `${SAMPLE}/aligned/${SAMPLE}_sorted.bam` with its `.bai` (`ALIGN_DIR` as for the other BAM steps). A VCF alone has no reads, so a sample without a BAM is left out.
-- the viral FASTA above (`VIRAL_REF` overrides its path, inside `GENOME_DIR`)
+- the viral FASTA above (`VIRAL_REF` overrides its path, inside `GENOME_DIR`). HHV-6 is known by its two accessions, NC_001664 (HHV-6A) and NC_000898 (HHV-6B). With a FASTA that lacks one of them, the HHV-6 line names only the species it holds (`no integrated HHV-6 (HHV-6B only: HHV-6A is not in the viral panel)`); with neither, it reads `not assessed (HHV-6 is not in the viral panel)`.
 
 ## Command
 
