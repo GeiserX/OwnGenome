@@ -749,9 +749,9 @@ fn mixed_note(rows: &[TableRow], ancestry: &Ancestry) -> Option<String> {
         return None;
     };
     Some(format!(
-        "NOTE: the genetic ancestry sits between {pop} (probability {}) and {second} (probability \
-         {}), each at {MIXED_MIN} or more, and each percentile ranks the sample among {pop} \
-         samples only, so it may not fit",
+        "NOTE: the ancestry classifier gave both {pop} (probability {}) and {second} (probability \
+         {}) {MIXED_MIN} or more: the sample may lie between them or match no reference group \
+         well, and each percentile ranks it among {pop} samples only, so it may not fit",
         kv(&format!("probability_{pop}")),
         kv(&format!("probability_{second}"))
     ))

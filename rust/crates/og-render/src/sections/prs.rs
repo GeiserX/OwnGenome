@@ -242,17 +242,19 @@ pub fn note(d: &Value) -> Result<String, Malformed> {
         Some(p) => format!(" of the {} reference panel", py(p)?),
         None => " of the reference panel".to_owned(),
     };
-    // A sample between two groups (`mixed`, from og summary collect) is
-    // ranked among the first only: name both, as step 25's note does.
+    // A split classifier vote (`mixed`, from og summary collect) ranks the
+    // sample among the first group only: name both, as step 25's note does.
+    // The vote does not say the sample lies between them.
     let second = match get(anc, "second_population", &at)?.filter(|v| truthy(v)) {
         Some(p) if is_str(get(anc, "mixed", &at)?, "True") => Some(py(p)?),
         _ => None,
     };
     let low = match second {
         Some(second) => format!(
-            " The ancestry match is low-confidence: the genetic ancestry sits between {group} \
-             and {second}, and the percentile ranks it among {group} samples only. Read the \
-             percentile with care."
+            " The ancestry match is low-confidence: the ancestry classifier gave both {group} \
+             and {second} a probability of 0.2 or more, which can mean the genetic ancestry lies \
+             between them or that no reference group matches it well, and the percentile ranks \
+             it among {group} samples only. Read the percentile with care."
         ),
         None if is_str(get(anc, "low_confidence", &at)?, "True") => {
             " The ancestry match is low-confidence: read the percentile with care.".to_owned()
