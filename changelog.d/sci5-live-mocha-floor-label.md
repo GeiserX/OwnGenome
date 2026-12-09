@@ -1,0 +1,1 @@
+- The live page's MoChA card (step 51) calls its cell-fraction floor a "Reporting floor", not the "Smallest cell fraction it can see", and says beside it that nothing below it is reported, that an event above it can still be missed, and that its read-sampling part is for a 10 Mb event.

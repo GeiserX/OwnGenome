@@ -507,7 +507,19 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 "Calls reported",
                 get(d, "calls_reported").map_or_else(|| calls.len().to_string(), cell),
             );
-            out.fact("Smallest cell fraction it can see", cell(val(d, "floor")));
+            // The floor is where reporting starts, not what MoChA is sure to
+            // find: its read-sampling part is worked out for a 10 Mb event,
+            // and phasing errors and read bias are not in it.
+            let floor = cell(val(d, "floor"));
+            let floor = if matches!(floor.as_str(), "" | ".") {
+                floor
+            } else {
+                format!(
+                    "{floor}: nothing below it is reported, and an event above it can still be \
+                     missed (the read-sampling part is for a 10 Mb gain or loss of one copy)"
+                )
+            };
+            out.fact("Reporting floor (cell fraction)", floor);
             out.fields_table(
                 &[
                     "Chromosome",
@@ -1172,6 +1184,34 @@ mod tests {
             !shown.lines[0].contains("common count"),
             "{:?}",
             shown.lines
+        );
+    }
+
+    /// The MoChA floor is a reporting cut-off, not a detection limit: the
+    /// card names it so and says that events above it can be missed.
+    #[test]
+    fn live_mocha_floor_is_a_reporting_floor_not_a_detection_limit() {
+        let summary = parse(
+            r#""mosaic": {"state": "ok", "data": {"status": "assessed", "calls": [],
+                "calls_reported": 0, "calls_mocha": 3, "floor": "0.05", "floor_read": "0.021",
+                "floor_min": "0.05", "depth": "30", "het_sites": "2900000",
+                "chromosomes": "chr1-chr22"}}"#,
+        );
+        let shown = card("mosaic-mca", &summary).unwrap();
+        let labels: Vec<String> = shown
+            .facts
+            .iter()
+            .map(|f| text(&list(f)[0]).to_owned())
+            .collect();
+        assert!(!labels.iter().any(|l| l.contains("can see")), "{labels:?}");
+        assert!(
+            shown.facts.contains(&strings([
+                "Reporting floor (cell fraction)",
+                "0.05: nothing below it is reported, and an event above it can still be missed \
+                 (the read-sampling part is for a 10 Mb gain or loss of one copy)"
+            ])),
+            "{:?}",
+            shown.facts
         );
     }
 
