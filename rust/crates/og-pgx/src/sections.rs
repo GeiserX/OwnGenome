@@ -502,6 +502,21 @@ pub struct Phenoconversion {
     pub lines: Vec<String>,
 }
 
+/// The drugs whose CYP3A rows in `assets/pgx_inhibitors.tsv` hold the
+/// FDA class of a boosted regimen (`lopinavir and ritonavir`), not of the
+/// drug alone: elvitegravir alone, for one, is a weak CYP3A inhibitor.
+pub const BOOSTED_PARTNERS: [&str; 6] = [
+    "elvitegravir",
+    "indinavir",
+    "lopinavir",
+    "paritaprevir",
+    "saquinavir",
+    "tipranavir",
+];
+
+/// Said after a boosted partner's CYP3A strength.
+pub const BOOSTED: &str = "when boosted with ritonavir or cobicistat";
+
 /// Phenoconversion by an opt-in medication list. Every drug of a line
 /// counts, so a combination product converts by each of its drugs; a line
 /// none of whose drugs is in the inhibitor table is listed as not checked. The genotype phenotype is
@@ -552,7 +567,13 @@ pub fn phenoconversion(
         }
         let on = hits
             .iter()
-            .map(|(n, st, _)| format!("{n} ({st} {gene} inhibitor)"))
+            .map(|(n, st, _)| {
+                if gene.starts_with("CYP3A") && BOOSTED_PARTNERS.contains(n) {
+                    format!("{n} ({st} CYP3A inhibitor {BOOSTED})")
+                } else {
+                    format!("{n} ({st} {gene} inhibitor)")
+                }
+            })
             .collect::<Vec<_>>()
             .join(", ");
         let c = calls.iter().find(|c| c.gene == gene);
@@ -842,6 +863,21 @@ pub fn contraindication_lines(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_boosted_partner_has_its_cyp3a_rows_in_the_table() {
+        let table = include_str!("../../../../assets/pgx_inhibitors.tsv");
+        for drug in BOOSTED_PARTNERS {
+            for gene in ["CYP3A4", "CYP3A5"] {
+                assert!(
+                    table
+                        .lines()
+                        .any(|l| l.starts_with(&format!("{drug}\t{gene}\tstrong\t"))),
+                    "{drug} {gene}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn single_position_alleles_match_pypgx() {

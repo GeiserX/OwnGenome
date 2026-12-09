@@ -1,0 +1,1 @@
+- Step 27 now labels a ritonavir-boosted partner such as lopinavir or elvitegravir a strong CYP3A inhibitor when boosted, instead of a strong CYP3A4 and CYP3A5 inhibitor on its own.

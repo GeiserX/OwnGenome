@@ -7,7 +7,8 @@
 # classes as one ('lopinavir and ritonavir') also has a row under its
 # partner's name (elvitegravir, indinavir, lopinavir, paritaprevir,
 # saquinavir, tipranavir), because a list may name the partner first; the
-# class is the combination's.
+# class is the combination's, and the report says so for these partners
+# ('strong CYP3A inhibitor when boosted with ritonavir or cobicistat').
 # Strength: strong or moderate, as the FDA's table of clinical CYP inhibitors
 # classes the drug for the gene (Class_source; content current as of
 # 2026-05-29, read 2026-11-03). That table lists no strong CYP2C9 inhibitor
