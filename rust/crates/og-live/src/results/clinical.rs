@@ -394,7 +394,11 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
     };
     match selection_error.cloned().map_or_else(displayed, Err) {
         Ok(rows) => {
-            for (lede, counted, (gene, variant, genotype, why)) in rows {
+            // The table lists the ClinVar hits first, in their order.
+            let hits = super::rows(val(sf, "clinvar_hits"));
+            for (i, (lede, counted, (gene, variant, genotype, why))) in rows.into_iter().enumerate()
+            {
+                let record = hits.get(i).filter(|_| counted).and_then(ClinvarPlp::of);
                 found.push(
                     Finding::new(
                         if counted { Level::Act } else { Level::Review },
@@ -414,6 +418,7 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
                     ))
                     .variant(VariantKey::parse(&variant))
                     .event_if_none(EventKey::parse(&variant))
+                    .clinvar_plp(record)
                     .evidence("Variant", &s(&variant))
                     .evidence("Genotype", &s(&genotype))
                     .evidence("Reporting list", &s(&sf_list))
@@ -538,6 +543,25 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
     }
 }
 
+/// The disease ACMG SF lists `gene` for: the `phenotype` column of
+/// `assets/acmg_sf.tsv`, printed without the list's name (a run can opt out
+/// of secondary findings). It describes the gene, not a variant: a P/LP class
+/// in RET can be for Hirschsprung disease, and one in TGFBR1 for multiple
+/// self-healing squamous epithelioma, so it is printed as the gene's
+/// context, never as the title of a finding.
+fn acmg_phenotype(gene: &str) -> Option<&'static str> {
+    const ACMG: &str = include_str!("../../../../../assets/acmg_sf.tsv");
+    let mut lines = ACMG.lines().filter(|l| !l.starts_with('#'));
+    let column = lines.next()?.split('\t').position(|c| c == "phenotype")?;
+    lines.find_map(|line| {
+        let cells: Vec<&str> = line.split('\t').collect();
+        (cells.first()?.eq_ignore_ascii_case(gene))
+            .then(|| cells.get(column).copied())
+            .flatten()
+            .filter(|p| !matches!(*p, "" | "."))
+    })
+}
+
 fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
     use og_summary::collect::cpsr::{classifications_disagree, is_pathogenic_class};
 
@@ -578,6 +602,10 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
             "CPSR reports {gene_name} as {final_class}, with {authority} as the classification source."
         )
     };
+    // The text before the note on the missing condition, for a confident
+    // P/LP call whose row names none: a ClinVar P/LP record of the same
+    // allele names its own (see `Finding::name_by_clinvar`).
+    let mut unnamed = None;
     let (level, title) = if held.is_some() {
         (
             Level::Review,
@@ -627,11 +655,34 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
             )
         }
     } else {
+        unnamed = Some(description.clone());
+        // A CPSR row names no condition for its class (CPSR's panel 0 also
+        // holds genes of conditions other than cancer, and one gene can have
+        // several conditions), so the title names none. Nor does it say that
+        // the genotype fits that condition's inheritance, so the call is for
+        // review, not for a doctor, when CPSR is its only source. A ClinVar
+        // P/LP record of the same allele names its own condition, so the
+        // merged finding keeps the level it supports (`resolve_group`); the
+        // secondary-findings card, which reads the condition, does the same
+        // for a listed gene.
+        if let Some(condition) = acmg_phenotype(&gene_name) {
+            description.push_str(&format!(
+                " Gene context: {gene_name} is known for {condition}. This row does not say \
+                 which condition the classification is for."
+            ));
+        } else {
+            description.push_str(
+                " CPSR's exploratory panel also lists genes of conditions other than cancer, \
+                 and this row does not say which condition the classification is for.",
+            );
+        }
         description.push_str(
-            " This is a variant classification. Personal cancer risk depends on the \
-             associated condition, the genotype, and other clinical evidence.",
+            " This is a variant classification. Personal risk depends on that condition, \
+             the genotype, and other clinical evidence. A clinician can confirm which \
+             condition the classification is for and whether the genotype fits its \
+             inheritance.",
         );
-        (Level::Act, format!("Cancer predisposition ({gene_name})"))
+        (Level::Review, format!("CPSR P/LP variant ({gene_name})"))
     };
     let (key, detail) = if held.is_some() {
         ("cpsr-array", String::new())
@@ -674,6 +725,7 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
         finding = finding.evidence("CPSR classification conflict", &s(COMPARE_CLASSES));
     }
     finding.close_with_act = true;
+    finding.unnamed_plp = unnamed;
     finding
 }
 
@@ -1111,6 +1163,76 @@ mod tests {
     }
 
     #[test]
+    fn a_cpsr_title_names_no_condition_the_row_does_not_give() {
+        // ACMG lists a gene for one condition; a P/LP class in it can be for
+        // another: RET for Hirschsprung disease, TGFBR1 for multiple
+        // self-healing squamous epithelioma, GLA for Fabry disease. A CPSR
+        // row says none of this, so no title names a condition.
+        let row = |gene: &str, genotype: &str, moi: &str| {
+            format!(
+                r#"{{"gene":"{gene}","variant":"1:100 C>T","final":"Pathogenic","authority":"ClinVar",
+                   "clinvar":"Pathogenic","cpsr":"Pathogenic","genotype":"{genotype}","inheritance":"{moi}"}}"#
+            )
+        };
+        let rows = [
+            row("RET", "heterozygous", "AD"),
+            row("TGFBR1", "heterozygous", "AD"),
+            row("GLA", "hemizygous", "XL"),
+            row("BRCA1", "heterozygous", "AD"),
+            row("GENEX", "heterozygous", "AD"),
+        ];
+        let summary = parse(&format!(
+            r#""cpsr":{{"state":"ok","data":{{"plp":[{}]}}}}"#,
+            rows.join(",")
+        ));
+        let mut found = Vec::new();
+        clinical_findings(&summary, &mut found);
+        assert_eq!(found.len(), 5);
+        let get = |gene: &str| {
+            found
+                .iter()
+                .find(|f| f.title.contains(&format!("({gene})")))
+                .unwrap()
+        };
+        for (gene, context) in [
+            (
+                "RET",
+                "familial medullary thyroid cancer, multiple endocrine neoplasia type 2",
+            ),
+            ("TGFBR1", "aortopathy (Loeys-Dietz syndrome)"),
+            ("GLA", "Fabry disease"),
+            ("BRCA1", "hereditary breast and ovarian cancer"),
+        ] {
+            let f = get(gene);
+            assert_eq!(f.title, format!("CPSR P/LP variant ({gene})"));
+            // No condition and no fit to its inheritance: not "Take to a
+            // doctor".
+            assert_eq!(f.level, Level::Review, "{gene}");
+            assert!(
+                f.text.contains(&format!(
+                    "Gene context: {gene} is known for {context}. This row does not say which condition the classification is for."
+                )),
+                "{}",
+                f.text
+            );
+            assert!(!f.text.contains("cancer risk"), "{}", f.text);
+            // The finding is CPSR's: it does not name the secondary-findings
+            // list, which a run can opt out of.
+            assert!(!f.text.contains("ACMG"), "{}", f.text);
+        }
+        let other = get("GENEX");
+        assert_eq!(other.title, "CPSR P/LP variant (GENEX)");
+        assert_eq!(other.level, Level::Review);
+        assert!(
+            other
+                .text
+                .contains("this row does not say which condition the classification is for"),
+            "{}",
+            other.text
+        );
+    }
+
+    #[test]
     fn cpsr_keeps_disagreement_and_recessive_carrier_separate_from_cancer_risk() {
         let summary = parse(
             r#""cpsr":{"state":"ok","data":{"plp":[
@@ -1148,7 +1270,7 @@ mod tests {
                 .iter()
                 .any(|line| line.contains("VUS"))
         );
-        assert!(found[4].level == Level::Act);
+        assert!(found[4].level == Level::Review);
     }
 
     #[test]
@@ -1380,8 +1502,9 @@ mod tests {
             held.iter()
                 .all(|row| str_val(val(row, "level")) == "review")
         );
+        // A CPSR P/LP row with a good call names no condition: review too.
         assert!(sources.iter().any(|r| r.section == "cpsr"
-            && r.level == "act"
+            && r.level == "review"
             && r.detail.as_ref().is_some_and(|d| d.contains("G>C"))));
     }
 
@@ -1389,6 +1512,58 @@ mod tests {
     /// even unasked, the disease it is listed for, and that this is no
     /// diagnosis. The list's name and the ClinVar class stay in the
     /// evidence rows.
+    /// The same BRCA1 P/LP call from CPSR, alone and beside the
+    /// secondary-findings card. Alone, the row gives no condition for its
+    /// class and no fit of the genotype to it: it is worth a look, and the
+    /// lead still says it asks a clinician, never that nothing needs one.
+    /// With the card, which reads ClinVar's condition for the allele (the
+    /// disease the list gives BRCA1) and a heterozygous call for a dominant
+    /// condition, the allele is a finding for a doctor.
+    #[test]
+    fn a_brca1_call_supported_by_its_condition_and_genotype_keeps_its_priority() {
+        let cpsr = r#""cpsr": {"state": "ok", "data": {"plp": [{"gene": "BRCA1",
+            "variant": "chr17:43045712 G>A", "final": "Pathogenic", "authority": "ClinVar",
+            "clinvar": "Pathogenic", "cpsr": "Pathogenic", "genotype": "heterozygous",
+            "inheritance": "AD"}]}}"#;
+        let lead = |summary: &Summary, found: &[Finding]| -> String {
+            crate::headlines::lead(summary, found)
+                .iter()
+                .map(|p| p.text.as_str())
+                .collect()
+        };
+        let alone = parse(cpsr);
+        let mut found = Vec::new();
+        clinical_findings(&alone, &mut found);
+        let row = found
+            .iter()
+            .find(|f| f.title == "CPSR P/LP variant (BRCA1)")
+            .expect("the CPSR row");
+        assert_eq!(row.level, Level::Review);
+        assert!(
+            found.iter().all(|f| f.level != Level::Act),
+            "{:?}",
+            found.iter().map(|f| &f.title).collect::<Vec<_>>()
+        );
+        let said = lead(&alone, &found);
+        assert!(
+            said.contains(
+                "is marked to act on, but one result worth a look asks a clinician to confirm or follow up"
+            ),
+            "{said}"
+        );
+        assert!(!said.contains("needs a doctor"), "{said}");
+        let both = parse(&format!("{BRCA1}, {cpsr}"));
+        let mut found = Vec::new();
+        clinical_findings(&both, &mut found);
+        let sf = found
+            .iter()
+            .find(|f| f.title == "Secondary finding in BRCA1")
+            .expect("the SF finding");
+        assert_eq!(sf.level, Level::Act);
+        let said = lead(&both, &found);
+        assert!(said.contains("one finding should go to a doctor"), "{said}");
+    }
+
     #[test]
     fn the_sf_finding_says_why_in_plain_words() {
         let mut found = Vec::new();

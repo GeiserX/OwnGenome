@@ -1077,8 +1077,11 @@ fn opted_out_run_withholds_a_saved_report_and_search_index_until_replaced() {
     let results = get(srv.port(), &path("results.json")).text();
     for expected in [
         "Variants after the clinical filter",
-        "Cancer predisposition (BRCA1)",
-        "one finding should go to a doctor",
+        "CPSR P/LP variant (BRCA1)",
+        // The row names no condition for its class: worth a look, not a
+        // finding for a doctor. The lead still says it asks a clinician.
+        "One result is worth a look",
+        "is marked to act on, but one result worth a look asks a clinician to confirm or follow up",
         "One medicine result",
         "RYR1: Malignant Hyperthermia Susceptibility",
     ] {

@@ -628,7 +628,7 @@ pub(crate) struct Finding {
     pub(crate) level: Level,
     card: &'static str,
     pub(crate) title: String,
-    text: String,
+    pub(crate) text: String,
     pub(crate) gene: Value,
     /// Every gene the row covers, when `gene` holds only the first; the
     /// page does not show it.
@@ -650,6 +650,38 @@ pub(crate) struct Finding {
     /// The ids its sources gave it before it took the id of its variant or
     /// event: a link to one of them opens this finding.
     aliases: Vec<String>,
+    /// A ClinVar P/LP record of this allele with a confident call, from the
+    /// ClinVar screen or the secondary-findings card.
+    clinvar_plp: Option<ClinvarPlp>,
+    /// A confident CPSR P/LP call whose row names no condition: the text
+    /// before the note on the missing condition.
+    unnamed_plp: Option<String>,
+}
+
+/// A ClinVar P/LP record of one allele: its class and the condition the
+/// record names, when the summary gives it.
+#[derive(Clone, Debug)]
+pub(crate) struct ClinvarPlp {
+    significance: String,
+    condition: Option<String>,
+}
+
+impl ClinvarPlp {
+    /// The record of a ClinVar row (`significance`, `clinvar_condition`)
+    /// when its class is P/LP and its call needs no confirmation.
+    pub(crate) fn of(row: &Value) -> Option<Self> {
+        let significance = str_val(val(row, "significance")).trim();
+        let plp = !significance.is_empty()
+            && significance
+                .split(['/', '|'])
+                .all(og_summary::collect::cpsr::is_pathogenic_class);
+        let held = truthy(val(row, "low_confidence")) || get(row, "call_evidence").is_some();
+        (plp && !held).then(|| Self {
+            significance: significance.to_owned(),
+            condition: Some(plain(str_val(val(row, "clinvar_condition")).trim()))
+                .filter(|c| !c.is_empty() && c != "."),
+        })
+    }
 }
 
 impl Finding {
@@ -679,7 +711,42 @@ impl Finding {
             dominant_condition: false,
             close_with_act: false,
             aliases: Vec::new(),
+            clinvar_plp: None,
+            unnamed_plp: None,
         }
+    }
+
+    fn clinvar_plp(mut self, record: Option<ClinvarPlp>) -> Self {
+        self.clinvar_plp = record;
+        self
+    }
+
+    /// A CPSR P/LP call whose row names no condition, beside a ClinVar P/LP
+    /// record of the same allele: the record names its own condition and
+    /// carries its own review status, so the call is for a doctor, titled
+    /// with the record's condition.
+    fn name_by_clinvar(&mut self, before: &str, record: &ClinvarPlp) {
+        let gene = str_val(&self.gene);
+        let class = record.significance.replace('_', " ").to_lowercase();
+        let (title, said) = match &record.condition {
+            Some(condition) => (
+                format!("{condition} ({gene})"),
+                format!(" ClinVar classifies this allele as {class} for {condition}."),
+            ),
+            None => (
+                format!("{} change in {gene}", record.significance),
+                format!(
+                    " ClinVar classifies this allele as {class}, for the condition its record \
+                     names."
+                ),
+            ),
+        };
+        self.level = Level::Act;
+        self.title = plain(&title);
+        self.text = plain(&format!(
+            "{before}{said} This is a variant classification. Personal risk depends on that \
+             condition, the genotype, and other clinical evidence."
+        ));
     }
 
     fn variant(mut self, key: Option<VariantKey>) -> Self {
@@ -1218,6 +1285,21 @@ fn resolve_group(
     covered: &mut HashSet<&'static str>,
     canonical_ids: bool,
 ) -> Option<Finding> {
+    // A CPSR P/LP row that names no condition has a gap of its own: it does
+    // not lower what a ClinVar P/LP record of the same allele supports. The
+    // record that names its condition comes first.
+    if let Some(record) = members
+        .iter()
+        .filter_map(|f| f.clinvar_plp.as_ref())
+        .min_by_key(|r| r.condition.is_none())
+        .cloned()
+    {
+        for f in &mut members {
+            if let Some(before) = f.unnamed_plp.take() {
+                f.name_by_clinvar(&before, &record);
+            }
+        }
+    }
     // A ClinVar condition of the allele that is dominant is not the
     // carrier list's recessive reading, so ClinVar keeps its level then.
     let carrier_genes: HashSet<_> = members

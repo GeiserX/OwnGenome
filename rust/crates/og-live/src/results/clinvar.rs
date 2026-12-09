@@ -197,6 +197,7 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             .gene(gene)
             .variant(VariantKey::from_parts(&key[1], &key[2], &key[3], &key[4]))
             .dominant_condition(val(h, "clinvar_condition"))
+            .clinvar_plp(ClinvarPlp::of(h))
             .detail(format!(
                 "{} {} {}",
                 text(gene),
