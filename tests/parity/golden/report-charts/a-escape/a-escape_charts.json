@@ -118,7 +118,7 @@
    "kind": "scatter",
    "title": "Heteroplasmic chrM sites",
    "caveat_key": "MITO_NOTE",
-   "caveat": "ClinVar and gnomAD v3.1 (chrM sites) annotate the calls in step 20. MITOMAP (mitomap.org) has the curated disease status of mtDNA variants; it is a manual lookup, as it refuses scripted requests.",
+   "caveat": "ClinVar and gnomAD v3.1 (chrM sites) annotate the calls in step 20. MITOMAP (mitomap.org) has the curated disease status of mtDNA variants; it is a manual lookup, as it refuses scripted requests. Heteroplasmy levels are those of the sampled tissue and can be much higher in others. The level of m.3243A>G in blood falls with age and can drop below detection, so a low level or no call in blood or saliva does not rule out a mitochondrial disease; urine or muscle can be the sample to test.",
    "axis": {
     "min": 0,
     "max": 1,
