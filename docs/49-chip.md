@@ -84,7 +84,7 @@ A `chip` row is a possible finding, not a diagnosis, and its `note` starts with 
 
 ## The read-support limit
 
-The step counts the depth of each coding base with bcftools mpileup, at Mutect2's default read filters (mapping quality 20 and up, base quality 10 and up, duplicates left out). A base with no pileup line has depth 0.
+Here and below, the coding bases are those of the calling BED: each coding exon with 10 bases on each side for the splice sites (step 1), so they include about 3 kb of splice-site sequence among the 35 kb. The step counts the depth of each coding base with bcftools mpileup, at Mutect2's default read filters (mapping quality 20 and up, base quality 10 and up, duplicates left out). A base with no pileup line has depth 0.
 
 Each gene then gets a read-support limit: the smallest VAF at which a clone shows at least 3 reads with the change 8 times in 10, averaged over the gene's coding bases, each at its own depth (a binomial count per base). A base the run did not read counts as a base where no clone can show. With every base at one depth, the limit is about 20% at 20x, 14% at 30x, 10% at 40x, 7% at 60x and 4% at 100x. Uneven depth raises it: half the bases at 20x and half at 40x give about 16%, where the mean of 30x would say 14%.
 
