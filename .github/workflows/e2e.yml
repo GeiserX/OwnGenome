@@ -128,7 +128,7 @@ jobs:
     if: >-
       !cancelled() &&
       ((github.event_name == 'schedule' && needs.e2e-scope.result == 'success' && needs.e2e-scope.outputs.run == 'true') ||
-       github.event_name == 'pull_request' ||
+       (github.event_name == 'pull_request' && needs.e2e-scope.outputs.fixture_changed == 'true') ||
        (github.event_name == 'workflow_dispatch' && inputs.job == 'build-fixture'))
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     # Scheduled and dispatched runs can overlap, but fixture uploads are serialized.
@@ -283,6 +283,12 @@ jobs:
   # that passed, so the changes of a night whose run was dropped from the
   # queue or failed are tested again the next night; otherwise no leg runs.
   # Every case runs on the weekly and monthly runs and on e2e dispatch.
+  # A pull request with cases in scope that is neither a batch tip nor a
+  # dependency update (the dependency key, scripts/ci/check-ci-keys.sh) is
+  # deferred: its legs do not run, its gate is named "e2e (waits for batch
+  # tip)", and the required e2e check comes only from the batch tip that
+  # lands it. On a pull request, fixture_changed and doubts_changed say
+  # whether build-fixture and settle-doubts have anything to do.
   # A missing case row or scope answer turns e2e red.
   e2e-scope:
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
@@ -296,6 +302,9 @@ jobs:
       select: ${{ steps.scope.outputs.select }}
       base: ${{ steps.scope.outputs.base }}
       nightly: ${{ steps.scope.outputs.nightly }}
+      deferred: ${{ steps.scope.outputs.deferred }}
+      fixture_changed: ${{ steps.scope.outputs.fixture_changed }}
+      doubts_changed: ${{ steps.scope.outputs.doubts_changed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -321,8 +330,18 @@ jobs:
           # The nightly cron of on.schedule, written the same way.
           NIGHTLY_CRON: '17 2 * * 1-6'
           TIP: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')) }}
+          DEP: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'renovate/') || startsWith(github.head_ref, 'dependabot/') || startsWith(github.head_ref, 'deps/')) }}
         run: |
           set -o pipefail
+          # A pull request with cases to run that is neither a batch tip nor
+          # a dependency update does not run them: the batch tip that
+          # carries it runs every case before it lands.
+          defer() {
+            if [ "$EVENT" = pull_request ] && [ "$TIP" != true ] && [ "$DEP" != true ]; then
+              echo "deferred=true" >> "$GITHUB_OUTPUT"
+              echo "Neither a batch tip nor a dependency update: these cases run on the batch tip that lands this pull request, not here." | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+          }
           if [ "$EVENT" = schedule ] && [ "$SCHEDULE" = "$NIGHTLY_CRON" ]; then
             # Diff from the newest earlier scheduled run that passed, not
             # from yesterday's run: that one may have been cancelled while
@@ -358,15 +377,23 @@ jobs:
             { echo "run=true"; echo "select=all"; } >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # --no-renames: a moved file counts at its old path and its new one.
+          git diff --no-renames --name-only "${BASE}...${HEAD_SHA}" > "${RUNNER_TEMP}/changed.txt"
+          # What build-fixture and settle-doubts act on. Written before
+          # anything below can stop the step.
+          fixture_changed=false doubts_changed=false
+          grep -qxE 'scripts/ci/build-fixture\.sh|tests/fixtures/VERSION|\.github/workflows/e2e\.yml' "${RUNNER_TEMP}/changed.txt" \
+            && fixture_changed=true
+          grep -qx 'scripts/ci/settle-doubts\.sh' "${RUNNER_TEMP}/changed.txt" && doubts_changed=true
+          printf 'fixture_changed=%s\ndoubts_changed=%s\n' "$fixture_changed" "$doubts_changed" >> "$GITHUB_OUTPUT"
           labels=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR}/labels" --jq '.[].name') \
             || { echo "::warning::Could not read the labels: every case runs."; labels=e2e-full; }
           if grep -qx e2e-full <<< "$labels"; then
             echo "The pull request carries the label e2e-full: every case runs." | tee -a "$GITHUB_STEP_SUMMARY"
             { echo "run=true"; echo "select=all"; } >> "$GITHUB_OUTPUT"
+            defer
             exit 0
           fi
-          # --no-renames: a moved file counts at its old path and its new one.
-          git diff --no-renames --name-only "${BASE}...${HEAD_SHA}" > "${RUNNER_TEMP}/changed.txt"
           git diff --no-renames -U0 "${BASE}...${HEAD_SHA}" -- scripts/ci/e2e-case-paths.tsv scripts/ci/e2e-case-times.tsv \
             | scripts/ci/e2e-scope.sh rows > "${RUNNER_TEMP}/rows.txt"
           echo "Changed: $(paste -sd' ' "${RUNNER_TEMP}/changed.txt")"
@@ -384,8 +411,10 @@ jobs:
             { echo "run=true"; echo "select=all"; } >> "$GITHUB_OUTPUT"
           elif [ "$(wc -l < "${RUNNER_TEMP}/selected.txt")" -eq "$all" ]; then
             { echo "run=true"; echo "select=all"; } >> "$GITHUB_OUTPUT"
+            defer
           else
             { echo "run=true"; echo "select=$(paste -sd' ' "${RUNNER_TEMP}/selected.txt")"; } >> "$GITHUB_OUTPUT"
+            defer
           fi
 
   # Splits the picked cases over the parallel jobs below
@@ -395,7 +424,7 @@ jobs:
   e2e-plan:
     needs: e2e-scope
     if: >-
-      ${{ !cancelled() && needs.e2e-scope.result == 'success' && needs.e2e-scope.outputs.run == 'true' && (
+      ${{ !cancelled() && needs.e2e-scope.result == 'success' && needs.e2e-scope.outputs.run == 'true' && needs.e2e-scope.outputs.deferred != 'true' && (
         github.event_name == 'pull_request' ||
         github.event_name == 'schedule' ||
         (github.event_name == 'workflow_dispatch' && inputs.job == 'e2e')) }}
@@ -480,7 +509,7 @@ jobs:
   og:
     needs: e2e-scope
     if: >-
-      ${{ !cancelled() && needs.e2e-scope.result == 'success' && needs.e2e-scope.outputs.run == 'true' && (
+      ${{ !cancelled() && needs.e2e-scope.result == 'success' && needs.e2e-scope.outputs.run == 'true' && needs.e2e-scope.outputs.deferred != 'true' && (
         github.event_name == 'pull_request' ||
         github.event_name == 'schedule' ||
         (github.event_name == 'workflow_dispatch' && inputs.job == 'e2e')) }}
@@ -522,7 +551,7 @@ jobs:
   # which sums them up.
   e2e-base:
     needs: [e2e-scope, e2e-plan]
-    if: ${{ !cancelled() && needs.e2e-plan.result == 'success' }}
+    if: ${{ !cancelled() && needs.e2e-plan.result == 'success' && needs.e2e-scope.outputs.deferred != 'true' }}
     name: ${{ matrix.job == 'base' && 'e2e base' || format('e2e shard {0}', matrix.job) }}
     # The E2E legs (base and shards) use OG_HEAVY_RUNNER, not OG_LINUX_RUNNER:
     # they are the biggest share of the CI queue, so our own runners take them
@@ -1253,7 +1282,7 @@ jobs:
 
   e2e-shards:
     needs: [e2e-scope, e2e-plan, e2e-base]
-    if: ${{ !cancelled() && needs.e2e-plan.result == 'success' && needs.e2e-base.result == 'success' }}
+    if: ${{ !cancelled() && needs.e2e-plan.result == 'success' && needs.e2e-base.result == 'success' && needs.e2e-scope.outputs.deferred != 'true' }}
     name: ${{ matrix.job == 'base' && 'e2e base' || format('e2e shard {0}', matrix.job) }}
     # Same variable as e2e-base: a shard checks the base leg's checkout path.
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_HEAVY_RUNNER || '"ubuntu-latest"') }}
@@ -1281,8 +1310,13 @@ jobs:
   # leaves cases without a result, which is red too. When the run itself is
   # cancelled (a newer push to the pull request, or by hand), this job is
   # cancelled with it and reads cancelled, not failed: nothing ran to fail.
-  # A cancelled check blocks a merge as a red one does.
+  # A cancelled check blocks a merge as a red one does. On a deferred pull
+  # request (e2e-scope) this job is green and named "e2e (waits for batch
+  # tip)", so the pull request carries no e2e check and GitHub refuses to
+  # merge it by hand: it lands through a batch tip, whose own e2e passed.
+  # scripts/ci/check-release.sh workflow-contract accepts exactly this name.
   e2e:
+    name: ${{ needs.e2e-scope.outputs.deferred == 'true' && 'e2e (waits for batch tip)' || 'e2e' }}
     needs: [e2e-scope, e2e-plan, og, e2e-base, e2e-shards]
     if: ${{ !cancelled() }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
@@ -1296,10 +1330,16 @@ jobs:
         env:
           SCOPE: ${{ needs.e2e-scope.result }}
           RUN: ${{ needs.e2e-scope.outputs.run }}
+          DEFERRED: ${{ needs.e2e-scope.outputs.deferred }}
         run: |
           if [ "$SCOPE" != success ]; then
             echo "::error::e2e-scope ended ${SCOPE:-unknown}: no answer to which cases run, so e2e cannot pass."
             exit 1
+          fi
+          if [ "$DEFERRED" = true ]; then
+            echo "Deferred: the cases in scope run on the batch tip that lands this pull request." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           case "$RUN" in
             true) ;;
@@ -1456,7 +1496,7 @@ jobs:
       always() &&
       (needs.build-fixture.result == 'success' || needs.build-fixture.result == 'skipped') &&
       ((github.event_name == 'schedule' && needs.e2e-scope.outputs.nightly == 'true' && needs.e2e-scope.outputs.run == 'true') ||
-       github.event_name == 'pull_request' ||
+       (github.event_name == 'pull_request' && needs.e2e-scope.outputs.doubts_changed == 'true') ||
        (github.event_name == 'workflow_dispatch' && inputs.job == 'settle-doubts'))
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 120

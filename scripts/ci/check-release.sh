@@ -157,6 +157,11 @@ REQUIRED
 
 # E2E runs on no main push. It runs nightly and weekly on main, and a
 # release dispatches it at the tagged commit (check_dispatch_jobs).
+# The one job name built from an expression the contract accepts: on a pull
+# request whose cases wait for its batch tip, the gate e2e is renamed so the
+# pull request carries no e2e check; on every other run it is literally e2e.
+# shellcheck disable=SC2016 # A GitHub expression, not a shell one.
+E2E_DEFERRED_NAME='${{ needs.e2e-scope.outputs.deferred == '"'true'"' && '"'e2e (waits for batch tip)'"' || '"'e2e'"' }}'
 required_dispatch_jobs() {
   cat <<'REQUIRED'
 e2e.yml|e2e
@@ -171,7 +176,7 @@ check_workflow_contract() {
     # The required jobs use literal names or one literal matrix axis. A job
     # that depends on other jobs needs an explicit aggregate condition, since
     # GitHub otherwise skips it if a dependency fails or is skipped.
-    jq -er --arg required "$required" --arg trigger "$trigger" '
+    jq -er --arg required "$required" --arg trigger "$trigger" --arg deferred "$E2E_DEFERRED_NAME" '
       def scheduled_dispatch:
         .on | type == "object" and (.schedule | type == "array" and length > 0)
           and has("workflow_dispatch");
@@ -190,7 +195,8 @@ check_workflow_contract() {
           ($condition == "" and (.needs == null or .needs == []))
           or $condition == "always()" or $condition == "!cancelled()");
       def names:
-        (.value.name // .key) as $name
+        (.value.name // .key) as $raw
+        | (if .key == "e2e" and $raw == $deferred then "e2e" else $raw end) as $name
         | (.value.strategy.matrix // null) as $matrix
         | if $matrix == null then $name
           elif ($matrix | type == "object" and length == 1) then

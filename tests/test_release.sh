@@ -370,6 +370,30 @@ cp "$REPO/.github/workflows/e2e.yml" "$contract/e2e.yml"
 yq -i '."on".push = {"branches": ["main"]}' "$contract/e2e.yml"
 expect 0 "a push trigger beside the schedule and dispatch keeps the contract" --repo "$T/contract" workflow-contract
 cp "$REPO/.github/workflows/e2e.yml" "$contract/e2e.yml"
+# The gate's name on a deferred pull request is built from an expression;
+# the contract accepts that one expression, written exactly, and only on
+# the job e2e. The real tree passing above is the accepted form.
+if yq -er '.jobs.e2e.name' "$REPO/.github/workflows/e2e.yml" | grep -qF "'e2e (waits for batch tip)' || 'e2e'"; then
+  ok "the real gate e2e carries the deferred name expression"
+else
+  bad "the real gate e2e lost its deferred name expression"
+fi
+for name in \
+  "\${{ needs.e2e-scope.outputs.deferred == 'true' && 'e2e (waits for batch tip)' || 'e2e ' }}" \
+  "\${{ needs.e2e-scope.outputs.deferred != 'true' && 'e2e (waits for batch tip)' || 'e2e' }}" \
+  "\${{ needs.e2e-scope.outputs.run == 'true' && 'e2e (waits for batch tip)' || 'e2e' }}" \
+  "\${{ needs.e2e-scope.outputs.deferred == 'true' && 'e2e' || 'e2e' }}" \
+  "e2e (waits for batch tip)"; do
+  NAME="$name" yq -i '.jobs.e2e.name = strenv(NAME)' "$contract/e2e.yml"
+  expect 1 "the gate name '$name' breaks the release contract" --repo "$T/contract" workflow-contract
+  cause "expected one unconditional job named e2e"
+done
+cp "$REPO/.github/workflows/e2e.yml" "$contract/e2e.yml"
+NAME=$(yq -er '.jobs.e2e.name' "$REPO/.github/workflows/e2e.yml") \
+  yq -i '.jobs.e2e.name = "gate" | .jobs.e2e-copy = .jobs.e2e | .jobs.e2e-copy.name = strenv(NAME)' "$contract/e2e.yml"
+expect 1 "the deferred name expression on another job is no e2e gate" --repo "$T/contract" workflow-contract
+cause "expected one unconditional job named e2e"
+cp "$REPO/.github/workflows/e2e.yml" "$contract/e2e.yml"
 
 # The nightly cron is told apart by github.event.schedule: the NIGHTLY_CRON
 # of e2e-scope must be one of the crons on.schedule holds, or every night
@@ -688,6 +712,8 @@ set -euo pipefail
 [ "${1:-}" = api ] || { echo "fake gh: unexpected call: $*" >&2; exit 2; }
 case "$2" in
   repos/*/actions/workflows/e2e.yml/runs\?*branch=main*event=schedule*) ;;
+  # A pull request's labels: FAKE_LABELS, one per line.
+  repos/*/issues/*/labels) printf '%s\n' "${FAKE_LABELS:-}"; exit 0 ;;
   *) echo "fake gh: unexpected path: $2" >&2; exit 2 ;;
 esac
 [ "${3:-}" = --jq ] || { echo 'fake gh: no --jq' >&2; exit 2; }
@@ -790,6 +816,84 @@ if out=$(SCOPE=success RUN='' bash -e "$T/e2e-aggregate.sh" 2>&1); then
 else
   cause "e2e-scope did not report whether to run the cases"
   ok "the e2e gate rejects a missing scope answer"
+fi
+
+# --- a pull request whose cases wait for its batch tip ---
+# The gate of a deferred pull request must pass without its legs (they never
+# ran), or "Every case passed once" would turn it red and block every car.
+: > "$T/gate.out"
+if out=$(SCOPE=success RUN=true DEFERRED=true GITHUB_OUTPUT="$T/gate.out" GITHUB_STEP_SUMMARY=/dev/null \
+    bash -e "$T/e2e-aggregate.sh" 2>&1) && grep -qx skip=true "$T/gate.out"; then
+  ok "a deferred pull request's gate passes and skips the case check"
+else
+  bad "a deferred pull request's gate did not skip: $out $(cat "$T/gate.out")"
+fi
+: > "$T/gate.out"
+if out=$(SCOPE=failure RUN=true DEFERRED=true GITHUB_OUTPUT="$T/gate.out" GITHUB_STEP_SUMMARY=/dev/null \
+    bash -e "$T/e2e-aggregate.sh" 2>&1); then
+  bad "a deferral passed the gate although e2e-scope failed"
+else
+  cause "e2e-scope ended failure"
+  ok "a deferral never hides a failed e2e-scope"
+fi
+: > "$T/gate.out"
+SCOPE=success RUN=true DEFERRED='' GITHUB_OUTPUT="$T/gate.out" GITHUB_STEP_SUMMARY=/dev/null \
+  bash -e "$T/e2e-aggregate.sh" > /dev/null 2>&1
+if grep -q skip "$T/gate.out"; then
+  bad "a run that is not deferred skipped the case check: $(cat "$T/gate.out")"
+else
+  ok "a run that is not deferred keeps the case check"
+fi
+# Every job that spends a runner on cases stays off a deferred pull request.
+for job in e2e-plan og e2e-base e2e-shards; do
+  if JOB="$job" yq -er '.jobs[strenv(JOB)].if' "$REPO/.github/workflows/e2e.yml" \
+      | grep -qF "needs.e2e-scope.outputs.deferred != 'true'"; then
+    ok "the job $job does not run on a deferred pull request"
+  else
+    bad "the job $job runs on a deferred pull request"
+  fi
+done
+# e2e-scope on a pull request: deferred unless the head is a batch tip or a
+# dependency update; fixture_changed and doubts_changed from the diff. The
+# label e2e-full makes every case in scope without the case tables.
+pr_scope() {
+  local tip=$1 dep=$2
+  : > "$T/pr-scope.out"
+  (cd "$scope_dir" && FAKE_LABELS=e2e-full EVENT=pull_request BASE="$pr_base" HEAD_SHA="$pr_head" PR=7 \
+    TIP="$tip" DEP="$dep" GITHUB_REPOSITORY=o/r RUNNER_TEMP="$T" GITHUB_STEP_SUMMARY=/dev/null \
+    GITHUB_OUTPUT="$T/pr-scope.out" bash -e "$T/e2e-scope-fake-gh.sh" > "$T/pr-scope.log" 2>&1) \
+    || bad "e2e-scope failed on a pull request: $(cat "$T/pr-scope.log")"
+}
+pr_base=$(scope_git rev-parse HEAD)
+mkdir -p "$scope_dir/tests/fixtures"
+printf 'v9\n' > "$scope_dir/tests/fixtures/VERSION"
+scope_git add tests && scope_git commit -qm 'Bump the fixture'
+pr_head=$(scope_git rev-parse HEAD)
+pr_scope false false
+if grep -qx deferred=true "$T/pr-scope.out" && grep -qx run=true "$T/pr-scope.out" \
+    && grep -qx fixture_changed=true "$T/pr-scope.out" && grep -qx doubts_changed=false "$T/pr-scope.out"; then
+  ok "an ordinary pull request in scope is deferred, and its fixture bump still runs build-fixture"
+else
+  bad "an ordinary pull request in scope: $(cat "$T/pr-scope.out")"
+fi
+for keys in "true false" "false true"; do
+  read -r tip dep <<< "$keys"
+  pr_scope "$tip" "$dep"
+  if grep -qx run=true "$T/pr-scope.out" && ! grep -q deferred "$T/pr-scope.out"; then
+    ok "a pull request with tip=$tip dependency=$dep runs its own cases"
+  else
+    bad "a pull request with tip=$tip dependency=$dep was deferred: $(cat "$T/pr-scope.out")"
+  fi
+done
+mkdir -p "$scope_dir/scripts/ci"
+printf 'doubts\n' > "$scope_dir/scripts/ci/settle-doubts.sh"
+scope_git add scripts && scope_git commit -qm 'Change the doubts'
+pr_base=$pr_head pr_head=$(scope_git rev-parse HEAD)
+pr_scope false false
+if grep -qx fixture_changed=false "$T/pr-scope.out" && grep -qx doubts_changed=true "$T/pr-scope.out"; then
+  ok "a pull request that changes only settle-doubts.sh runs settle-doubts and not build-fixture"
+else
+  bad "path outputs for a settle-doubts change: $(cat "$T/pr-scope.out")"
 fi
 
 g checkout -q master 2>/dev/null || g checkout -q main
