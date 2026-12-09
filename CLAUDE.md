@@ -105,7 +105,7 @@ User's FASTQ/BAM/VCF
   ├─ Step 12: step 20's Mutect2 chrM calls, else the VCF's chrM records
   ├─ Post-VCF-analysis: 22 (SV merge), 23 (clinical filter), 24 (report), 27 (CPIC)
   ├─ Both: 5 (needs Manta VCF from step 4)
-  └─ Steps 38 to 53: opt-in, except 42 (traits panel, runs by default) and 43 (archaic ancestry, runs once setup.sh --archaic installed its table); see docs/pipeline-overview.md
+  └─ Steps 38 to 53: opt-in, except 42 (traits panel, runs by default) and 43 (archaic ancestry: run-all.sh runs it once setup.sh --archaic installed its table; a direct Nextflow run needs archaic in --tools and --archaic_data; both need a gVCF); see docs/pipeline-overview.md
 ```
 
 ## Key Rules
