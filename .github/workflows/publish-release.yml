@@ -22,6 +22,12 @@ permissions:
 # Every job here stays on GitHub-hosted runners, never OG_LINUX_RUNNER: the
 # release binaries are built and attested on GitHub's throwaway machines, so
 # the build provenance names a runner nobody else controls.
+# A new push to a pull request cancels that pull request's older run.
+# Main and tags never cancel: each of those runs is evidence.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   resolve:
     runs-on: ubuntu-latest
