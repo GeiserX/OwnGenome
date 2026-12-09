@@ -195,7 +195,9 @@ file	{sample}/paralogs/{sample}_smn_copy_number.tsv	35	PARASCOPY	both	tsv	experi
 file	{sample}/pgx_consensus/{sample}_outside_calls.tsv	36	PGX_CONSENSUS	both	tsv	stable	-	-
 file	{sample}/pgx_consensus/{sample}_pgx_consensus.tsv	36	PGX_CONSENSUS	both	tsv	stable	-	-
 file	{sample}/pharmcat/{sample}.match.json	07	PHARMCAT	nextflow	json	stable	nextflow	-
+file	{sample}/pharmcat/{sample}.missing_pgx_var.vcf	07	PHARMCAT_PREPROCESS	nextflow	vcf	stable	-	-
 file	{sample}/pharmcat/{sample}.phenotype.json	07	PHARMCAT	nextflow	json	stable	nextflow	-
+file	{sample}/pharmcat/{sample}.preprocessed.vcf.bgz	07	PHARMCAT_PREPROCESS	nextflow	vcf	internal	-	-
 file	{sample}/pharmcat/{sample}.report.html	07	PHARMCAT	nextflow	html	stable	nextflow	-
 file	{sample}/pharmcat/{sample}.report.json	07	PHARMCAT	nextflow	json	stable	nextflow	-
 file	{sample}/prs/pgsc_calc	25	PRS	both	dir	stable	-	-
