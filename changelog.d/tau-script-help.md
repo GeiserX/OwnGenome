@@ -1,0 +1,1 @@
+- `scripts/setup.sh --help` and `scripts/validate-setup.sh --help` (and `-h`) now answer at once on a fresh clone: before og is installed they print a short help and download nothing, and once it is installed they print og's full help as before.

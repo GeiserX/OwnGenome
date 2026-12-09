@@ -4,8 +4,13 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 failed=0
+# Code lines only: comments, blank lines and the text of a heredoc (the short
+# help printed when og is not installed yet) do not count.
 for script in scripts/setup.sh scripts/validate-setup.sh; do
-  if [ "$(grep -Evc '^[[:space:]]*(#|$)' "$script")" -gt 12 ]; then
+  code=$(awk 'body { if ($0 == end) body = 0; next }
+    /<<[A-Z]+$/ { end = $0; sub(/.*<</, "", end); body = 1 }
+    !/^[[:space:]]*(#|$)/ { n++ } END { print n + 0 }' "$script")
+  if [ "$code" -gt 22 ]; then
     echo "FAIL: $script contains more than wrapper logic" >&2
     failed=1
   fi
