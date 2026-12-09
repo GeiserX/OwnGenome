@@ -17,7 +17,7 @@ OwnGenome was called Personal-Genome-Pipeline until November 2026.
   <a href="https://github.com/GeiserX/OwnGenome/releases"><img src="https://img.shields.io/github/v/release/GeiserX/OwnGenome?style=flat-square" alt="Release"></a>
   <a href="https://github.com/GeiserX/OwnGenome/actions/workflows/lint.yml"><img src="https://img.shields.io/github/actions/workflow/status/GeiserX/OwnGenome/lint.yml?style=flat-square&label=CI" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/GeiserX/OwnGenome?style=flat-square" alt="License"></a>
-  <a href="https://github.com/GeiserX/OwnGenome/stargazers"><img src="https://img.shields.io/github/stars/GeiserX/OwnGenome?style=flat-square&logo=github" alt="GitHub Stars"></a>
+  <a href="https://github.com/GeiserX/OwnGenome"><img src="https://img.shields.io/github/stars/GeiserX/OwnGenome?style=flat-square&logo=github" alt="GitHub Stars"></a>
   <a href="https://owndata.club/projects/owngenome/"><img src="https://owndata.club/assets/badge/member.svg" alt="Member of OwnDataClub"></a>
 </p>
 
