@@ -807,6 +807,24 @@ mod tests {
         );
     }
 
+    /// A sink that keeps what is written and tells `tx` once the wait line is
+    /// in it, so a test starts its hold when a waiter really waits.
+    struct WaitSignal(Vec<u8>, Option<std::sync::mpsc::Sender<()>>);
+
+    impl Write for WaitSignal {
+        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+            self.0.extend_from_slice(b);
+            if self.1.is_some() && self.0.windows(14).any(|w| w == b"  Waiting for ") {
+                let _ = self.1.take().map(|tx| tx.send(()));
+            }
+            Ok(b.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
     #[test]
     fn a_lock_held_for_two_seconds_still_reports_the_wait() {
         let d = tmp("held-2s");
@@ -814,13 +832,14 @@ mod tests {
         let held = acquire(&lock, &mut std::io::sink()).unwrap();
         let (l, (tx, rx)) = (lock.clone(), std::sync::mpsc::channel());
         let waiter = std::thread::spawn(move || {
-            let (mut out, start) = (Vec::new(), Instant::now());
-            tx.send(()).unwrap();
+            let (mut out, start) = (WaitSignal(Vec::new(), Some(tx)), Instant::now());
             let _got = acquire(&l, &mut out).unwrap();
-            (String::from_utf8(out).unwrap(), start.elapsed())
+            (String::from_utf8(out.0).unwrap(), start.elapsed())
         });
-        // Hold for 2 s from the waiter's own start, far past its grace.
-        rx.recv().unwrap();
+        // Hold for 2 s from the waiter's wait line, far past its grace. The
+        // bound fails a waiter that never reports instead of hanging.
+        rx.recv_timeout(Duration::from_secs(60))
+            .expect("the waiter never reported a wait");
         std::thread::sleep(Duration::from_secs(2));
         drop(held);
         let (out, waited) = waiter.join().unwrap();
@@ -836,13 +855,14 @@ mod tests {
         let held = directory_guard(&d, &label, &mut std::io::sink()).unwrap();
         let (dd, l, (tx, rx)) = (d.clone(), label.clone(), std::sync::mpsc::channel());
         let waiter = std::thread::spawn(move || {
-            let (mut out, start) = (Vec::new(), Instant::now());
-            tx.send(()).unwrap();
+            let (mut out, start) = (WaitSignal(Vec::new(), Some(tx)), Instant::now());
             let _got = directory_guard(&dd, &l, &mut out).unwrap();
-            (String::from_utf8(out).unwrap(), start.elapsed())
+            (String::from_utf8(out.0).unwrap(), start.elapsed())
         });
-        // Hold for 2 s from the waiter's own start, far past its grace.
-        rx.recv().unwrap();
+        // Hold for 2 s from the waiter's wait line, far past its grace. The
+        // bound fails a waiter that never reports instead of hanging.
+        rx.recv_timeout(Duration::from_secs(60))
+            .expect("the waiter never reported a wait");
         std::thread::sleep(Duration::from_secs(2));
         drop(held);
         let (out, waited) = waiter.join().unwrap();
