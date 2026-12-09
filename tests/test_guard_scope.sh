@@ -184,6 +184,18 @@ expect_helpers true  'the og binary' rust/og/src/main.rs
 expect_helpers true  'the lockfile' rust/Cargo.lock
 expect_helpers true  'the workflow' .github/workflows/guard.yml
 expect_helpers true  'the check script' scripts/ci/check-container-helpers.sh
+# A name outside printable ASCII, as Guard's own git diff --name-only
+# prints it: quoted, so it starts with '"' and matches no glob.
+q="${WORK}/quoted"
+git init -q "$q" && git -C "$q" -c user.name=t -c user.email=t@t commit -q --allow-empty -m base
+mkdir -p "$q/scripts" && printf 'x\n' > "$q/scripts/prob$(printf '\303\251').sh"
+git -C "$q" add -A && git -C "$q" -c user.name=t -c user.email=t@t commit -q -m change
+quoted=$(git -C "$q" diff --name-only --no-renames HEAD~1...HEAD)
+if [[ $quoted == \"scripts/* ]]; then
+  expect_helpers true 'a script whose name git quotes' "$quoted"
+else
+  bad "helpers: git did not quote the planted name: '${quoted}'"
+fi
 expect_helpers true  'no changed path'
 # ci-ok accepts the helper-binaries skip only through the helpers output.
 # shellcheck disable=SC2016  # a literal ${{ }} expression, never expanded here
