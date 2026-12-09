@@ -75,19 +75,19 @@ A site one caller calls 0/1 and the other 1/1 counts in `Shared` and in the Jacc
 
 The commands below do the allele part by hand:
 
-Use `bcftools isec` to compute the intersection and unique calls:
+Use `bcftools isec` to compute the intersection and unique calls. Keep `-f .,PASS`, as `benchmark-variants.sh` does: GATK HaplotypeCaller (step 03a) and FreeBayes (step 03b) apply no filter, so every call in their VCFs has FILTER `.`, and `-f PASS` would drop all of them and report no shared call:
 
 ```bash
 source versions.env   # from the repository root
 SAMPLE=your_sample
 GENOME_DIR=/path/to/your/data
 
-# Compare DeepVariant vs GATK (PASS variants only)
+# Compare DeepVariant vs GATK (PASS and unfiltered variants)
 mkdir -p "${GENOME_DIR}/${SAMPLE}/benchmark"
 
 docker run --rm -v "${GENOME_DIR}:/genome" "$BCFTOOLS_IMAGE" \
   bcftools isec -p /genome/${SAMPLE}/benchmark/dv_vs_gatk \
-    -f PASS \
+    -f .,PASS \
     /genome/${SAMPLE}/vcf/${SAMPLE}.vcf.gz \
     /genome/${SAMPLE}/vcf_gatk/${SAMPLE}.vcf.gz
 ```
@@ -355,14 +355,14 @@ source versions.env   # from the repository root
 # DeepVariant vs GATK on chr22
 docker run --rm -v "${GENOME_DIR}:/genome" "$BCFTOOLS_IMAGE" \
   bcftools isec -p /genome/${SAMPLE}/benchmark/chr22_dv_vs_gatk \
-    -f PASS \
+    -f .,PASS \
     /genome/${SAMPLE}/vcf/${SAMPLE}_chr22.vcf.gz \
     /genome/${SAMPLE}/vcf_gatk/${SAMPLE}.vcf.gz
 
 # DeepVariant vs FreeBayes on chr22
 docker run --rm -v "${GENOME_DIR}:/genome" "$BCFTOOLS_IMAGE" \
   bcftools isec -p /genome/${SAMPLE}/benchmark/chr22_dv_vs_fb \
-    -f PASS \
+    -f .,PASS \
     /genome/${SAMPLE}/vcf/${SAMPLE}_chr22.vcf.gz \
     /genome/${SAMPLE}/vcf_freebayes/${SAMPLE}.vcf.gz
 ```
@@ -462,7 +462,7 @@ benchmark/
 
 ## Tips
 
-- **PASS filter and normalization are applied automatically.** The `benchmark-variants.sh` script filters to PASS variants and normalizes VCFs with `bcftools norm -m-both` before running `bcftools isec`. This decomposes MNPs and left-aligns indels for fairer comparison. Without this, representation differences between callers (especially FreeBayes) depress Jaccard values.
+- **PASS filter and normalization are applied automatically.** The `benchmark-variants.sh` script keeps PASS and unfiltered (FILTER `.`) variants and normalizes VCFs with `bcftools norm -m-both` before running `bcftools isec`. This decomposes MNPs and left-aligns indels for fairer comparison. Without this, representation differences between callers (especially FreeBayes) depress Jaccard values.
 - **hap.py handles normalization internally.** It decomposes complex variants and performs genotype-aware matching, so it is more accurate than raw `bcftools isec` for truth set evaluation.
 - **chr22 is representative but not definitive.** It is a good proxy for genome-wide performance on autosomes, but does not test difficult regions (centromeres, segmental duplications, sex chromosomes).
 - **Runtime scales with region size.** hap.py on chr22 alone is far quicker than on the full genome; neither has been timed here.

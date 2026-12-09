@@ -1,0 +1,1 @@
+- The manual pairwise commands in docs/benchmarking.md now pass `bcftools isec -f .,PASS`, as `benchmark-variants.sh` does. GATK HaplotypeCaller and FreeBayes leave FILTER `.` on every call, so `-f PASS` dropped all their calls and showed no shared variant.
