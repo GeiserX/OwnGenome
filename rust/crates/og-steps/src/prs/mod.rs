@@ -37,7 +37,7 @@ mod alleles;
 mod labels;
 mod score;
 
-pub use labels::{Eval, Labels};
+pub use labels::{Eval, Labels, MEASUREMENT};
 pub use score::{Ambiguous, Summary, pgs_id_of};
 
 use alleles::Alleles;
