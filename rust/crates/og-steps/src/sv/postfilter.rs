@@ -862,6 +862,7 @@ fn region_rules(
         .split(';')
         .filter(|g| !g.is_empty())
         .collect();
+    let vdj_kind = matches!(row.kind().as_str(), "DEL" | "INV" | "BND");
     let mut hits: Vec<(&'static str, String)> = Vec::new();
     let mut seen: Vec<RuleKind> = Vec::new();
     let mut remap: Vec<(String, String)> = Vec::new();
@@ -883,6 +884,9 @@ fn region_rules(
                     r.name
                 )));
             }
+            // V(D)J recombination cuts DNA out or turns it round: it makes
+            // deletions, inversions and their breakends, never copy gains.
+            RuleKind::IgTrLocus if !vdj_kind => {}
             RuleKind::IgTrLocus | RuleKind::Mhc if fresh => {
                 let frac = (end.min(r.end) - start.max(r.start)) as f64 / (end - start) as f64;
                 if frac > LOCUS_FRACTION {
