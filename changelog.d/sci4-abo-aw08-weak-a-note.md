@@ -1,0 +1,1 @@
+- Blood groups (step 41): an ABO call that rests on c.802G>A (O.02) now notes that the rare weak A allele ABO\*AW.08 carries the same variant and cannot be told from O.02 with the variants read.

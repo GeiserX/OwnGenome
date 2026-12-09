@@ -935,6 +935,14 @@ fn system_abo(sites: &Genotyped) -> Row {
                 .to_owned(),
         );
     }
+    if n_o2 != 0 {
+        // ISBT lists c.802G>A on ABO*AW.08 too: its other variants
+        // (c.220C>T, c.488C>T among them) are not in the table.
+        extra.push(
+            "c.802G>A is also carried by ABO*AW.08, a rare weak A allele these variants cannot tell from O.02"
+                .to_owned(),
+        );
+    }
     extra.push(
         "ABO alleles outside these five variants (weak A and B subgroups, cis-AB, O alleles other than O.01 and O.02) are not assessed"
             .to_owned(),
