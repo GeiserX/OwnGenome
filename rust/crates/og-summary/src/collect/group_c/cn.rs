@@ -556,13 +556,22 @@ fn parascopy_locus(name: &str, path: &str, row: Option<&DictRow>) -> Result<Valu
     let called = regs.iter().any(|r| r.ok);
     let text = format!(
         "{text}{}",
-        if called {
-            ""
-        } else {
+        if !called {
             ": no region with a whole copy number, filter PASS and quality 20 or more"
+        } else if values.len() > 1 {
+            ": agCN differs between the regions of the locus, so there is no one count for it; read each region's count with the reading"
+        } else {
+            ""
         }
     );
-    let out = out.set("reading", s("."));
+    // A called region keeps the catalog's reading: it says what a count
+    // means, and a partial deletion (one region lower) is the case
+    // Parascopy's regions are there to show.
+    let out = if called {
+        out
+    } else {
+        out.set("reading", s("."))
+    };
     Ok(with(
         out,
         if called { "called" } else { "not resolved" },

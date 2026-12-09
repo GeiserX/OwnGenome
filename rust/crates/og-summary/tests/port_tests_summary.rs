@@ -1779,6 +1779,33 @@ fn mito_polyc_and_allele_specific_annotation_keep_distinct_readings() {
 }
 
 #[test]
+fn a_parascopy_locus_whose_regions_differ_keeps_its_reading() {
+    let d = Sample::new("parascopy-partial", "S");
+    put_parascopy_catalog(&d);
+    // A partial PMS2 deletion: one region at 3, the other at 4, both PASS.
+    d.put(
+        "paralogs/S_pms2_pms2cl_copy_number.tsv",
+        format!(
+            "{SMN_HEADER}chr7\t5896085\t5940000\tPMS2\tPASS\t4\t40\t.\t.\t.\t*\n\
+        chr7\t5940000\t5986844\tPMS2\tPASS\t3\t40\t.\t.\t.\t*\n"
+        ),
+    );
+    let summary = d.collect();
+    let pms2 = row(data(&summary, "parascopy"), "loci", "table", "pms2_pms2cl");
+    expect(pms2, "status", r#""called""#);
+    expect(pms2, "cn", "null");
+    assert!(
+        string(pms2, "reading").contains("Lynch syndrome"),
+        "the catalog's reading stays: {pms2:?}"
+    );
+    assert!(
+        string(pms2, "text").contains("chr7:5940001-5986844 3 (quality 40, filter PASS)")
+            && string(pms2, "text").contains("agCN differs between the regions of the locus"),
+        "{pms2:?}"
+    );
+}
+
+#[test]
 fn parascopy_catalog_survives_missing_smn_and_unreadable_loci() {
     let d = Sample::new("parascopy-catalog", "S");
     put_parascopy_catalog(&d);
@@ -1814,7 +1841,10 @@ fn parascopy_catalog_survives_missing_smn_and_unreadable_loci() {
     let c4 = locus("c4");
     expect(c4, "cn", "null");
     expect(c4, "status", r#""called""#);
-    expect(c4, "reading", r#"".""#);
+    assert!(
+        string(c4, "reading").contains("C4A and C4B together"),
+        "a called locus keeps the catalog's reading: {c4:?}"
+    );
     assert!(string(c4, "text").contains("chr6:31980532-31990000 5 (quality 40, filter PASS)"));
     assert!(string(c4, "text").contains("4 (quality 12, filter LowQual)"));
     expect(locus("amy1"), "status", r#""not assessed""#);

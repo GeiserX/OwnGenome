@@ -997,8 +997,14 @@ fn parascopy_catalog_reports_call_readings_and_unresolved_regions() {
             ],
         );
         let c4 = report_row(txt, "C4A,");
-        has(c4, &["C4A, C4B (agCN): chr6"]);
-        assert!(!c4.contains("Reading: "));
+        // One region passes and one is LowQual: the locus keeps its reading.
+        has(
+            c4,
+            &[
+                "C4A, C4B (agCN): chr6",
+                "Reading: agCN of C4A and C4B together",
+            ],
+        );
         has(
             card(html, "SMN1/SMN2 Copy Number (Parascopy)"),
             &[
