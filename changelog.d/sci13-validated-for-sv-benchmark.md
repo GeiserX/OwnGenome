@@ -1,0 +1,1 @@
+- The "What Each Clinical Section Is Validated For" table now gives the measured whole-genome HG002 numbers from the accuracy page: Manta's SV recall of 0.23 (precision 0.88) for SVs of 50 bp or more, and DeepVariant's SNV and indel recall (0.98 and 0.88), with their scope.
