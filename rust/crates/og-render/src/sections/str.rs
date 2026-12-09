@@ -323,6 +323,9 @@ pub fn notes(d: &Value, l: &Value) -> Result<String, Malformed> {
             py(need(l, "zone_label", &path)?)?,
             py(need(l, "zone_citation", &path)?)?
         ));
+        if let Some(n) = at(l, "zone_note")?.filter(|v| truthy(v)) {
+            out.push(py(n)?);
+        }
     }
     if let Some(p) = penetrance_text(l)? {
         let path = format!("{PATH}.loci[]");
