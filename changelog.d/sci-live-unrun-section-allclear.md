@@ -1,0 +1,1 @@
+- An empty section of the live report says "Not assessed in this run" instead of "No finding in what these steps assessed" when no step that can add a finding there ran, and names a failed step.
