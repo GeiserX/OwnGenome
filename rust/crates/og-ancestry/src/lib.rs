@@ -185,7 +185,7 @@ impl Level {
             ],
             Level::Region => &[
                 ("WAF", "West Africa"),
-                ("EAF", "East Africa"),
+                ("EAF", "East Africa (Bantu-speaking Kenya)"),
                 ("CAF", "Central African rainforest"),
                 ("SAF", "Southern Africa"),
                 ("NWE", "Northwestern Europe"),
@@ -694,6 +694,11 @@ mod tests {
             "West Eurasia (Europe, Middle East, North Africa)"
         );
         assert_eq!(label(Level::Region, "IBE"), "Iberia");
+        // Both EAF populations are Bantu-speaking Kenyans: the label says so.
+        assert_eq!(
+            label(Level::Region, "EAF"),
+            "East Africa (Bantu-speaking Kenya)"
+        );
         assert_eq!(label(Level::Region, "XYZ"), "XYZ");
         assert_eq!(groups_of("Basque"), Some(("WEA", "IBE")));
         assert_eq!(groups_of("ASW"), None);
