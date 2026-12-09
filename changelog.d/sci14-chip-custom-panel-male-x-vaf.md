@@ -1,0 +1,1 @@
+- CHIP (step 49) with a custom gene table now judges a change on chrX outside the pseudoautosomal regions at 4% VAF in a male, who has one copy of chrX (WHO fifth edition), and at 2% otherwise; `og chip report` takes `--sex` from the script's second argument or the samplesheet, and with no sex such a call keeps 2% with a note that says so.

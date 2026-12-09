@@ -95,6 +95,18 @@ fn r882(ad: &str, af: &str, dp: &str) -> String {
 
 /// `og chip report` on the calls: its stdout and its rows by column.
 fn report(calls: &str) -> (String, Vec<HashMap<String, String>>) {
+    run(calls, TABLE, "", "", &[])
+}
+
+/// `og chip report` with another gene table, more GFF and BED lines, and
+/// more arguments.
+fn run(
+    calls: &str,
+    table: &str,
+    more_gff: &str,
+    more_bed: &str,
+    extra: &[&str],
+) -> (String, Vec<HashMap<String, String>>) {
     let n = N.fetch_add(1, Ordering::Relaxed);
     let dir: PathBuf =
         std::env::temp_dir().join(format!("og-chip-classify-{}-{n}", std::process::id()));
@@ -105,18 +117,19 @@ fn report(calls: &str) -> (String, Vec<HashMap<String, String>>) {
         fs::write(&p, body).unwrap();
         p.to_str().unwrap().to_owned()
     };
-    let gff = put("chip.gff3", &gff());
+    let gff = put("chip.gff3", &(gff() + more_gff));
     let bed = put(
         "chip.bed",
-        "chr2\t25233990\t25234510\tDNMT3A\nchr20\t32434421\t32439319\tASXL1\n",
+        &("chr2\t25233990\t25234510\tDNMT3A\nchr20\t32434421\t32439319\tASXL1\n".to_owned()
+            + more_bed),
     );
     let calls = put("calls.tsv", calls);
     let depth = put("depth.tsv", "");
     let out = dir.join("S_chip.tsv").to_str().unwrap().to_owned();
     let dout = dir.join("S_chip_depth.tsv").to_str().unwrap().to_owned();
-    let args: Vec<String> = [
+    let mut args: Vec<String> = [
         "--genes",
-        TABLE,
+        table,
         "--gff",
         &gff,
         "--bed",
@@ -135,6 +148,7 @@ fn report(calls: &str) -> (String, Vec<HashMap<String, String>>) {
     .iter()
     .map(|s| (*s).to_owned())
     .collect();
+    args.extend(extra.iter().map(|s| (*s).to_owned()));
     let (mut so, mut se) = (Vec::new(), Vec::new());
     let code = og_chip::cli("report", &args, &mut so, &mut se);
     assert_eq!(code, 0, "{}", String::from_utf8_lossy(&se));
@@ -320,4 +334,75 @@ fn the_germline_fit_is_a_binomial_tail_at_half() {
     );
     assert!(fits_inherited(10, 30) && fits_inherited(5, 20));
     assert!(!fits_inherited(6, 46) && !fits_inherited(12, 60) && !fits_inherited(0, 0));
+}
+
+/// A custom table with an X-linked gene (ZRSR2, truncating changes count):
+/// a male has one copy of chrX outside the pseudoautosomal regions, so the
+/// WHO fifth edition puts CHIP for an X-linked change in a male at 4% VAF.
+/// Before the fix every call was judged at 2%, whatever the sex.
+#[test]
+fn red_first_an_x_linked_call_in_a_male_needs_4_percent() {
+    const ZRSR2: &str = "ENST00000307771";
+    let dir = std::env::temp_dir().join(format!("og-chip-x-table-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let table = dir.join("chip_genes.tsv");
+    fs::write(
+        &table,
+        fs::read_to_string(TABLE).unwrap() + "ZRSR2\tall\tnone\tAn X-linked test gene.\t35732831\n",
+    )
+    .unwrap();
+    let table = table.to_str().unwrap().to_owned();
+    let gff = format!(
+        "chrX\tensembl\tgene\t15790000\t15800000\t.\t+\t.\tID=gene:ZRSR2;Name=ZRSR2\n\
+         chrX\tensembl\tmRNA\t15790000\t15800000\t.\t+\t.\tID=transcript:{ZRSR2};Parent=gene:ZRSR2;transcript_id={ZRSR2}\n\
+         chrX\tensembl\texon\t15790000\t15790500\t.\t+\t.\tParent=transcript:{ZRSR2};rank=1\n###\n"
+    );
+    let bed = "chrX\t15789989\t15790510\tZRSR2\n";
+    // 3% of 300 reads: 9 reads, enough support; over 2%, under 4%.
+    let call = line(
+        "chrX",
+        15_790_100,
+        "stop_gained",
+        "ZRSR2",
+        ZRSR2,
+        "34Q>34*",
+        ("291,9", "0.030", "300"),
+    );
+    let row = |sex: Option<&str>| {
+        let extra: Vec<&str> = sex.map_or(Vec::new(), |s| vec!["--sex", s]);
+        let (_, mut rows) = run(&call, &table, &gff, bed, &extra);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        rows.remove(0)
+    };
+    let male = row(Some("male"));
+    assert_eq!(male["status"], "low_vaf", "{male:?}");
+    assert!(
+        male["note"]
+            .contains("under the 4% VAF that defines CHIP for an X-linked change in a male"),
+        "{male:?}"
+    );
+    let female = row(Some("female"));
+    assert_eq!(female["status"], "chip", "{female:?}");
+    assert!(!female["note"].contains("X-linked"), "{female:?}");
+    for unknown in [row(None), row(Some(""))] {
+        assert_eq!(unknown["status"], "chip", "{unknown:?}");
+        assert!(
+            unknown["note"]
+                .contains("X-linked: sex not given, so the 2% VAF cut assumes two copies"),
+            "{unknown:?}"
+        );
+    }
+    // At 4% a male's X-linked call counts.
+    let at4 = line(
+        "chrX",
+        15_790_100,
+        "stop_gained",
+        "ZRSR2",
+        ZRSR2,
+        "34Q>34*",
+        ("288,12", "0.040", "300"),
+    );
+    let (_, rows) = run(&at4, &table, &gff, bed, &["--sex", "male"]);
+    assert_eq!(rows[0]["status"], "chip", "{rows:?}");
+    let _ = fs::remove_dir_all(&dir);
 }
