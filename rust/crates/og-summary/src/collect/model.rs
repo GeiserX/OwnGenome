@@ -312,6 +312,10 @@ pub struct Summary {
     pub sections: Vec<Section>,
     /// The CYP2D6 callers side by side (group b).
     pub cyp2d6: Option<super::pgx::Cyp2d6>,
+    /// With a hits VCF: the date of the ClinVar file step 06 used, as it
+    /// stamped it (none when the hits VCF has no stamp). Without one, the
+    /// manifest's date stands.
+    pub hits_clinvar_date: Option<Option<String>>,
 }
 
 impl Summary {
@@ -326,7 +330,15 @@ impl Summary {
         );
         run.insert("declared_sex".into(), opt_str(self.declared_sex.as_deref()));
         let mut databases = IndexMap::new();
-        databases.insert("clinvar_release".into(), db("clinvar_file_date"));
+        // The date of the file that produced the hits, never one read from
+        // the installed files when the report was built.
+        let clinvar_release = match &self.hits_clinvar_date {
+            Some(stamp) => stamp
+                .as_deref()
+                .map_or(Value::Null, |s| Value::Str(s.to_owned())),
+            None => db("clinvar_file_date"),
+        };
+        databases.insert("clinvar_release".into(), clinvar_release);
         databases.insert("cpsr_clinvar_release".into(), db("cpsr_clinvar_release"));
         databases.insert("hla_database".into(), db("hla_database"));
         let mut m = IndexMap::new();

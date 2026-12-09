@@ -134,6 +134,25 @@ impl HitsVcf {
     }
 }
 
+/// The `##fileDate` of the ClinVar file step 06 matched the sample against,
+/// as step 06 stamps it in the hits VCF (`##PGP_CLINVAR_FILEDATE=`); none for
+/// a hits VCF without the stamp (written before step 06 stamped it, or from a
+/// ClinVar file without a `##fileDate`).
+pub fn clinvar_file_date(path: &str) -> Option<String> {
+    use std::io::BufRead;
+    og_io::open(path)
+        .ok()?
+        .lines()
+        .map_while(Result::ok)
+        .take_while(|line| line.starts_with("##"))
+        .find_map(|line| {
+            line.strip_prefix("##PGP_CLINVAR_FILEDATE=")
+                .map(str::trim)
+                .filter(|d| !d.is_empty())
+                .map(str::to_owned)
+        })
+}
+
 /// Check source metadata without reading a whole sample VCF.
 pub(super) fn has_array_header(path: &str) -> bool {
     use std::io::BufRead;

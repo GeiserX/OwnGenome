@@ -793,3 +793,9 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# Intentional summary-collect expectations: the ClinVar date comes from the hits VCF's ##PGP_CLINVAR_FILEDATE.
+summary-collect	all	all.json	the hits VCF has no ##PGP_CLINVAR_FILEDATE line, so the ClinVar date is unknown, not the installed file's date from the manifest
+summary-collect	all-history	all-history.json	the hits VCF has no ##PGP_CLINVAR_FILEDATE line, so the ClinVar date is unknown, not the installed file's date from the manifest
+report-render	all	all.txt	the hits VCF has no ##PGP_CLINVAR_FILEDATE line, so the report gives the ClinVar date as unknown, not the installed file's date from the manifest
+report-render	all-history	all-history.txt	the hits VCF has no ##PGP_CLINVAR_FILEDATE line, so the report gives the ClinVar date as unknown, not the installed file's date from the manifest

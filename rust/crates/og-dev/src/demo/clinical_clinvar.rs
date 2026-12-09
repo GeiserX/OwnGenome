@@ -89,6 +89,9 @@ pub fn clinvar(ctx: &Ctx, _rng: &mut Rng) -> Result<(), String> {
         "##FORMAT=<ID=GQ,Number=1,Type=Integer,Description=\"Genotype quality\">",
         "##FORMAT=<ID=DP,Number=1,Type=Integer,Description=\"Read depth\">",
         "##FORMAT=<ID=AD,Number=R,Type=Integer,Description=\"Allele depths\">",
+        // Step 06 stamps the ##fileDate of the ClinVar file it matched
+        // against (clinvar.vcf.gz below), so the reports date the hits.
+        "##PGP_CLINVAR_FILEDATE=2026-09-28",
     ]);
     for (i, (c, p, r, a, g, s, rev)) in hits.iter().enumerate() {
         let sample_field = if (*c, *p, *r, *a) == PLANTED.hit {
