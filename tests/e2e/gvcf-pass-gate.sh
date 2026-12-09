@@ -27,7 +27,8 @@ for step in 26b-ancestry-fine 44-ancient 25-prs; do
         sub(/-T [^ ]+/, "-T sites.tsv", line)
         sub(/-O[uv].*$/, mode, line)
         if (source ~ /^modules\//) gsub(/\\"/, "\"", line)
-        kind = line ~ /--trim-alt-alleles/ ? "gvcf" : "vcf"
+        # The gVCF branches drop missing genotypes after --gvcf2vcf.
+        kind = line ~ /GT!=/ ? "gvcf" : "vcf"
         print source "\t" kind "\t" line
       }
     ' "${REPO}/${source}" >> "$COMMANDS"
@@ -63,6 +64,23 @@ chr1	70	.	A	G,<*>	40	PASS	.	GT:GQ:DP	0/1:19:1
 chr1	75	.	A	<*>	.	.	END=85	GT:GQ:DP	0/0:0:0
 chr1	90	.	A	G,<*>	40	PASS	.	GT:DP	0/1:30
 EOF
+# Step 26b's VCF branches at multiallelic records: an unused ALT allele must
+# not hide a call of the panel's two alleles (0/2 at A,G,C is an A/C call, 2|0
+# keeps its phase), and a 0/0 there is a reference call. 1/2 stays as it is,
+# and the awk after it drops it.
+cat > "${INPUT}/multi.vcf" <<'EOF'
+##fileformat=VCFv4.2
+##contig=<ID=chr1,length=100>
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+##FORMAT=<ID=AD,Number=R,Type=Integer,Description="Allele depths">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	SYNTHETIC
+chr1	10	.	A	G,C	40	PASS	.	GT:AD	0/2:10,0,9
+chr1	20	.	A	G,C	40	PASS	.	GT:AD	0/0:20,0,0
+chr1	30	.	A	G,C	40	PASS	.	GT:AD	2|0:10,0,9
+chr1	40	.	A	G,C	40	PASS	.	GT:AD	1/2:0,9,9
+chr1	50	.	A	G,C	40	PASS	.	GT:AD	0/1:10,9,0
+chr1	60	.	A	C	40	PASS	.	GT:AD	1/1:0,9
+EOF
 cat > "${INPUT}/run.sh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -76,6 +94,13 @@ while IFS=$'\t' read -r source kind command; do
   printf 'RESULT\t%s\t%s\t' "$source" "$kind"
   bash -euo pipefail -c "$command" < "$input" \
     | bcftools query -f '%POS,' | tr -d '\n'
+  printf '\n'
+done < commands.tsv
+while IFS=$'\t' read -r source kind command; do
+  case "$source:$kind" in *26b-ancestry-fine.sh:vcf | *ancestry_fine/main.nf:vcf) ;; *) continue ;; esac
+  printf 'MULTI\t%s\t' "$source"
+  bash -euo pipefail -c "$command" < multi.vcf \
+    | bcftools query -f '%POS:%REF:%ALT:[%GT],' | tr -d '\n'
   printf '\n'
 done < commands.tsv
 EOF
@@ -97,6 +122,11 @@ else
     got=$(awk -F'\t' -v src="$source" -v k="$kind" '$1 == "RESULT" && $2 == src && $3 == k {print $4}' "$LOG")
     check_eq "$source ($kind) keeps exactly the eligible panel sites" "$got" "$expected"
   done < "$COMMANDS"
+  for source in scripts/26b-ancestry-fine.sh modules/local/ancestry_fine/main.nf; do
+    check_eq "$source (vcf) trims the ALT alleles a multiallelic genotype does not use" \
+      "$(awk -F'\t' -v src="$source" '$1 == "MULTI" && $2 == src {print $3}' "$LOG")" \
+      '10:A:C:0/1,20:A:.:0/0,30:A:C:1|0,40:A:G,C:1/2,50:A:G:0/1,60:A:C:1/1,'
+  done
 fi
 
 # PRS and imputation now share the extraction helper. Use a separate miniature
