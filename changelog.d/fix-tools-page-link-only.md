@@ -1,0 +1,1 @@
+- The live site's asset check now lets the tools page URL through only as the colophon link. A `fetch` or an image of that URL fails the check again. The tools page also says that the docs site counts page views with Umami.
