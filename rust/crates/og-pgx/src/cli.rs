@@ -7,9 +7,9 @@ use crate::report::{
     parse_genes_with_core_hold, related_drugs, text,
 };
 use crate::sections::{
-    NO_CONVERSION, PHENOCONVERSION_GENES, Phenoconversion, compare_with_core_hold, consensus_lines,
-    contraindication_lines, fallback_lines, hit_genes, is_plp, phenoconversion, pypgx_warnings,
-    stale_lines, unconfirm_outside,
+    NO_CONVERSION, PHENOCONVERSION_GENES, Phenoconversion, called_position_lines,
+    compare_with_core_hold, consensus_lines, contraindication_lines, fallback_lines, hit_genes,
+    is_plp, phenoconversion, pypgx_warnings, stale_lines, unconfirm_outside,
 };
 use crate::status::Status;
 use crate::tables::{
@@ -718,6 +718,7 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
                 if n == 1 { "" } else { "s" },
                 c.unread.join(", ")
             ));
+            lines.extend(called_position_lines(c, &data));
         }
         lines.extend(
             [
@@ -742,6 +743,7 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
         ]);
         for c in &unclassified {
             lines.push(format!("  {} -- {} ({})", c.gene, c.shown(), c.diplotype));
+            lines.extend(called_position_lines(c, &data));
         }
         lines.extend(
             [

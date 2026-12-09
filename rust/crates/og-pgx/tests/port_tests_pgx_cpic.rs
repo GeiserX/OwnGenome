@@ -1415,6 +1415,79 @@ fn cyp4f2_and_vkorc1_single_position_fallback() {
     );
 }
 
+/// A CYP4F2 diplotype PharmCAT called, in the shape it writes: no
+/// phenotype (`phenotypes: []`), and the genotype it read at rs2108622.
+fn cyp4f2_called(a1: &str, a2: &str, call: Option<&str>) -> Value {
+    let mut g = vec![(
+        "sourceDiplotypes",
+        a(vec![o(vec![
+            ("allele1", o(vec![("name", s(a1))])),
+            ("allele2", o(vec![("name", s(a2))])),
+            ("label", s(&format!("{a1}/{a2}"))),
+            ("phenotypes", a(vec![])),
+        ])]),
+    )];
+    if let Some(call) = call {
+        g.push((
+            "variants",
+            a(vec![o(vec![
+                ("position", Value::Int(2)),
+                ("dbSnpId", s("rs2108622")),
+                ("call", s(call)),
+                ("referenceAllele", s("C")),
+            ])]),
+        ));
+    }
+    genes(vec![("CYP4F2", o(g))])
+}
+
+#[test]
+fn a_called_cyp4f2_star3_carrier_gets_the_warfarin_rule() {
+    let work = Scratch::new("cyp4f2called");
+    for (sample, a1, a2, call, copies) in [
+        ("C4F2HET", "*1", "*3", "C/T", "one copy"),
+        ("C4F2HOM", "*3", "*3", "T/T", "two copies"),
+    ] {
+        let r = plain(&work, sample, &cyp4f2_called(a1, a2, Some(call)));
+        let b = block(&r.rec, "CYP4F2");
+        assert!(
+            r.rc == 0
+                && r.rec.contains(&format!(
+                    "WARNING: PharmCAT calls CYP4F2 {a1}/{a2} with no function phenotype, so no \
+                     drug list is given for it; rs2108622 reads {call}, {copies} of the *3 \
+                     variant (T, p.V433M)."
+                ))
+                && r.rec.contains("Warfarin (CPIC): the CPIC warfarin dosing algorithm for patients not of African ancestry")
+                && !r.rec.contains(FB),
+            "called CYP4F2 {a1}/{a2}: the *3 warfarin rule under the called gene, not as a fallback\n{b}"
+        );
+        assert_eq!(
+            r.rows,
+            [strs(&[
+                "CYP4F2",
+                &format!("{a1}/{a2}"),
+                "no phenotype assigned",
+                "unclassified"
+            ])],
+            "the phenotypes table keeps PharmCAT's call as it is"
+        );
+    }
+    // No genotype listed at the position: the called diplotype's *3 counts.
+    let r = plain(&work, "C4F2DIP", &cyp4f2_called("*1", "*3", None));
+    assert!(
+        r.rec.contains("WARNING: PharmCAT calls CYP4F2 *1/*3")
+            && r.rec
+                .contains("the diplotype names *3, one copy of the *3 variant"),
+        "called CYP4F2 *1/*3 without a listed genotype: counted from the diplotype"
+    );
+    // No *3: no warning.
+    let r = plain(&work, "C4F2REF", &cyp4f2_called("*1", "*1", Some("C/C")));
+    assert!(
+        !r.rec.contains("WARNING: PharmCAT calls CYP4F2"),
+        "called CYP4F2 *1/*1 with C/C: no warning"
+    );
+}
+
 // --- 7. MT-RNR1 from step 20's chrM calls next to step 36's consensus ---------------
 
 const CHILD: &str = "OG_PORT_TESTS_PGX_CHILD";
