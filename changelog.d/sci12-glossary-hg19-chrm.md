@@ -1,0 +1,1 @@
+- The glossary's GRCh37/hg19 entry now says that hg19's original chrM is a different mitochondrial sequence (16,571 bp), so its positions are one or two bases off the rCRS that GRCh37's MT and GRCh38's chrM use.
