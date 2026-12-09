@@ -61,7 +61,7 @@ Both reports have a Traits section: every row with its genotype, reading, note a
 | Pigmentation, freckles, red hair | rs16891982 (SLC45A2), rs1426654 (SLC24A5), rs12203592 (IRF4), rs1805007, rs1805008, rs1805009 (MC1R) | 15714523, 16357253, 18483556, 24267888, 9302268, 7581459, 11030758 |
 | Hair thickness | rs3827760 (EDAR) | 18065779 |
 | MTHFR enzyme note, not health advice ([why](not-reported.md#not-reported-on-purpose)) | rs1801133 (MTHFR C677T) | 7647779, 23288205 |
-| Secretor status | rs601338 (FUT2) | 7876235, 12692541 |
+| Secretor status | rs601338 (FUT2) | 7876235, 12692541, 7690601 |
 | Vitamin D level | rs2282679 in GC, the vitamin D binding protein gene | 20541252 |
 | Bilirubin, a Gilbert syndrome marker | rs887829 (UGT1A1) | 19414484, 37456363 |
 | Nicotine breakdown | rs1801272 (CYP2A6*2) | 2322567, 9827545 |

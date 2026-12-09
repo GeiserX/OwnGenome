@@ -793,3 +793,24 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+traits	apoe-00	traits-out.tsv	The FUT2 secretor readings name the A, B and H antigens, and a non-secretor reading says Lewis a can still be present in saliva (Prakobphol 1993).
+traits	apoe-01	traits-out.tsv	The FUT2 secretor readings name the A, B and H antigens, and a non-secretor reading says Lewis a can still be present in saliva (Prakobphol 1993).
+traits	apoe-02	traits-out.tsv	The FUT2 secretor readings name the A, B and H antigens, and a non-secretor reading says Lewis a can still be present in saliva (Prakobphol 1993).
+traits	apoe-10	traits-out.tsv	The FUT2 secretor readings name the A, B and H antigens, and a non-secretor reading says Lewis a can still be present in saliva (Prakobphol 1993).
+traits	apoe-11	traits-out.tsv	The FUT2 secretor readings name the A, B and H antigens, and a non-secretor reading says Lewis a can still be present in saliva (Prakobphol 1993).
+traits	apoe-12	traits-out.tsv	The FUT2 secretor readings name the A, B and H antigens, and a non-secretor reading says Lewis a can still be present in saliva (Prakobphol 1993).
+traits	apoe-20	traits-out.tsv	The FUT2 secretor readings name the A, B and H antigens, and a non-secretor reading says Lewis a can still be present in saliva (Prakobphol 1993).
+traits	apoe-21	traits-out.tsv	The FUT2 secretor readings name the A, B and H antigens, and a non-secretor reading says Lewis a can still be present in saliva (Prakobphol 1993).
+traits	apoe-22	traits-out.tsv	The FUT2 secretor readings name the A, B and H antigens, and a non-secretor reading says Lewis a can still be present in saliva (Prakobphol 1993).
+traits	duplicate	traits-out.tsv	The FUT2 secretor readings name the A, B and H antigens, and a non-secretor reading says Lewis a can still be present in saliva (Prakobphol 1993).
+traits	empty	traits-out.tsv	The FUT2 secretor readings name the A, B and H antigens, and a non-secretor reading says Lewis a can still be present in saliva (Prakobphol 1993).
+traits	half	traits-out.tsv	The FUT2 secretor readings name the A, B and H antigens, and a non-secretor reading says Lewis a can still be present in saliva (Prakobphol 1993).
+traits	missing	traits-out.tsv	The FUT2 secretor readings name the A, B and H antigens, and a non-secretor reading says Lewis a can still be present in saliva (Prakobphol 1993).
+traits	other	traits-out.tsv	The FUT2 secretor readings name the A, B and H antigens, and a non-secretor reading says Lewis a can still be present in saliva (Prakobphol 1993).
+traits	phase-empty	traits-out.tsv	The FUT2 secretor readings name the A, B and H antigens, and a non-secretor reading says Lewis a can still be present in saliva (Prakobphol 1993).
+traits	phase-phased	traits-out.tsv	The FUT2 secretor readings name the A, B and H antigens, and a non-secretor reading says Lewis a can still be present in saliva (Prakobphol 1993).
+traits	phase-split	traits-out.tsv	The FUT2 secretor readings name the A, B and H antigens, and a non-secretor reading says Lewis a can still be present in saliva (Prakobphol 1993).
+traits	reference	traits-out.tsv	The FUT2 secretor readings name the A, B and H antigens, and a non-secretor reading says Lewis a can still be present in saliva (Prakobphol 1993).
+traits	shared-vocabulary	traits-out.tsv	The FUT2 secretor readings name the A, B and H antigens, and a non-secretor reading says Lewis a can still be present in saliva (Prakobphol 1993).
+traits	single	traits-out.tsv	The FUT2 secretor readings name the A, B and H antigens, and a non-secretor reading says Lewis a can still be present in saliva (Prakobphol 1993).
+traits	triple	traits-out.tsv	The FUT2 secretor readings name the A, B and H antigens, and a non-secretor reading says Lewis a can still be present in saliva (Prakobphol 1993).
