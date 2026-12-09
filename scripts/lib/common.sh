@@ -21,8 +21,8 @@
 #   THREADS        CPU budget of one step. Default 8; a script that wants another
 #                  default sets THREADS=${THREADS:-N} before sourcing this file.
 #   CONTAINER_ENGINE  docker by default.
-# and the helpers validate_sample, require_image, cpath, run_in, have_output,
-# wrote_vcf, atomic_out, fetch, data_file / install_data_file, install_vep_cache,
+# and the helpers validate_sample, require_image, cpath, run_in, require_docker_for_gpu,
+# require_nvidia_gpu, have_output, wrote_vcf, atomic_out, fetch, data_file / install_data_file, install_vep_cache,
 # lock_acquire / lock_release, pipeline_images,
 # scatter_beds, scatter_jobs and run_parallel, PAR_BED / sample_sex /
 # ploidy_line / ploidy_units, FASTQ_RECORDS_AWK /
@@ -208,6 +208,62 @@ run_in() {
     fi
   fi
   return "$rc"
+}
+
+# require_nvidia_gpu IMAGE: exit 2 with the reason unless Docker can give
+# IMAGE an NVIDIA GPU that TensorFlow in it can use. That takes the NVIDIA
+# Container Toolkit, a driver the image's CUDA accepts (the toolkit checks
+# the image's NVIDIA_REQUIRE_CUDA) and a GPU. It runs in IMAGE itself, so the
+# image is pulled here, before the step's real work: nvidia-smi lists every
+# GPU Docker gives the container, then TensorFlow, which call_variants runs
+# on, counts the GPUs it sees, which are only those CUDA_VISIBLE_DEVICES
+# names when it is set (it is passed on). Without a GPU TensorFlow sees, the
+# -gpu image would run call_variants on the CPU without a word. On success it
+# prints the GPUs and sets NVIDIA_GPU_INDICES to their numbers, comma
+# separated (0, or 0,1). DV_GPU=1 of scripts/03-deepvariant.sh and
+# scripts/run-all.sh call it. require_docker_for_gpu, which it runs first,
+# exits 2 unless CONTAINER_ENGINE is Docker (only Docker's --gpus is
+# supported); step 03 calls it before its first container.
+require_docker_for_gpu() {
+  if [ "${CONTAINER_ENGINE##*/}" != docker ]; then
+    echo "ERROR: DV_GPU=1 runs DeepVariant's GPU image with Docker's --gpus all; CONTAINER_ENGINE is ${CONTAINER_ENGINE}." >&2
+    echo "  Use Docker with the NVIDIA Container Toolkit, or leave DV_GPU unset to run DeepVariant on the CPU." >&2
+    exit 2
+  fi
+}
+require_nvidia_gpu() {
+  local image=${1:?require_nvidia_gpu needs an image} out rc=0 gpus tf env=()
+  require_docker_for_gpu
+  [ -z "${CUDA_VISIBLE_DEVICES+set}" ] || env=(-e "CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES}")
+  out=$(run_in --cpus 1 --memory 1g --gpus all ${env[@]+"${env[@]}"} --entrypoint bash "$image" -c \
+        'nvidia-smi --query-gpu=index,name,driver_version,memory.total --format=csv,noheader &&
+         python3 -c "import tensorflow as tf; print(\"tensorflow-gpus\", len(tf.config.list_physical_devices(\"GPU\")))"' 2>&1) || rc=$?
+  # Only these lines: the output also holds Docker's pull progress and TensorFlow's log.
+  gpus=$(grep -E '^[0-9]+, ' <<<"$out" || true)
+  tf=$(sed -n 's/^tensorflow-gpus \([0-9][0-9]*\)$/\1/p' <<<"$out" | tail -n 1)
+  if [ "$rc" -ne 0 ] || [ -z "$gpus" ]; then
+    echo "ERROR: DV_GPU=1: Docker could not give DeepVariant's GPU image an NVIDIA GPU (exit ${rc}):" >&2
+    awk '{ print "  " $0 }' <<<"$out" >&2
+    case "$out" in
+      *"could not select device driver"*)
+        echo "  Docker has no NVIDIA runtime: install the NVIDIA Container Toolkit, run 'sudo nvidia-ctk runtime configure --runtime=docker' and restart Docker." >&2 ;;
+      *"unsatisfied condition: cuda"*)
+        echo "  The NVIDIA driver is older than the image's CUDA 12.3 needs: update the driver." >&2 ;;
+    esac
+    echo "  'docker run --rm --gpus all ubuntu nvidia-smi' must list the GPU. Or leave DV_GPU unset to run DeepVariant on the CPU." >&2
+    exit 2
+  fi
+  if [ "${tf:-0}" -eq 0 ]; then
+    echo "ERROR: DV_GPU=1: nvidia-smi lists a GPU, but TensorFlow in DeepVariant's GPU image sees none, so call_variants would run on the CPU." >&2
+    awk '{ print "  " $0 }' <<<"$gpus" >&2
+    if [ -n "${CUDA_VISIBLE_DEVICES+set}" ]; then
+      echo "  CUDA_VISIBLE_DEVICES is '${CUDA_VISIBLE_DEVICES}': it must name GPUs of the list above (0, or 0,1), or be unset." >&2
+    fi
+    exit 2
+  fi
+  awk '{ print "  GPU " $0 }' <<<"$gpus"
+  # shellcheck disable=SC2034  # read by scripts/run-all.sh
+  NVIDIA_GPU_INDICES=$(cut -d, -f1 <<<"$gpus" | paste -sd, -)
 }
 
 # run_in_killed DOCKER-RUN-ARGS...: the one ERROR line run_in prints when its

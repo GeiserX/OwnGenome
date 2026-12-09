@@ -292,6 +292,7 @@ param	intervals	-	-	-	-	stable	-	-
 param	model_type	-	-	-	-	stable	-	-
 param	capture_bed	-	-	-	-	stable	-	-
 param	sex_check	-	-	-	-	stable	-	-
+param	deepvariant_gpu	-	-	-	-	experimental	-	-
 param	reference	-	-	-	-	stable	-	-
 param	clinvar	-	-	-	-	stable	-	-
 param	clinvar_conflicting	-	-	-	-	stable	-	-
@@ -428,6 +429,7 @@ switch	ALIGN_DIR	-	-	-	-	stable	-	-
 switch	TOOLS	-	-	-	-	stable	-	-
 switch	KIR	-	-	-	-	experimental	-	-
 switch	HLA_QC	-	-	-	-	experimental	-	-
+switch	DV_GPU	-	-	-	-	experimental	-	-
 switch	PRS_ACADEMIC	-	-	-	-	stable	-	-
 switch	HPO	-	-	-	-	experimental	-	-
 switch	CPSR_SECONDARY_FINDINGS	-	-	-	-	stable	-	-

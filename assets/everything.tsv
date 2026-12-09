@@ -109,6 +109,8 @@ excluded	NXF_OFFLINE	-	-	Nextflow's offline mode, not a step
 excluded	OWNGENOME_STALL_GRACE_SECONDS	-	-	the watchdog margin added to Nextflow's max_time
 excluded	--allow_unfiltered	-	-	accepts a VCF with no FILTER=PASS record: an input choice, not a step
 excluded	--skip_trim	-	-	skips fastp, so it removes a step
+excluded	DV_GPU	-	-	runs DeepVariant on an NVIDIA GPU: a hardware choice, not a step
+excluded	--deepvariant_gpu	-	-	runs DeepVariant on an NVIDIA GPU: a hardware choice, not a step
 excluded	--prs_keep_ambiguous	-	-	changes which rows of a score count, not which steps run
 setup	--cyrius	cyrius	-	Cyrius, under its non-commercial licence
 setup	--prs-academic	PRS_ACADEMIC	-	the four PGS Catalog scores free for academic research use only
@@ -154,6 +156,7 @@ image	HAPPY_IMAGE	BENCHMARK	-	benchmark-variants.sh
 image	YLEAF_IMAGE	y_haplogroup	-	step 37
 image	HIPSTR_IMAGE	y_str	-	step 45
 image	OPTITYPE_IMAGE	HLA_QC	-	step 08 with HLA_QC=true
+image	DEEPVARIANT_GPU_IMAGE	DV_GPU	-	step 03 with DV_GPU=1
 image	PYTHON_IMAGE	cyrius	-	step 21, pulled by setup.sh --cyrius
 image	PARASCOPY_IMAGE	parascopy	-	step 35
 image	PARAPHASE_IMAGE	paraphase	-	step 35b

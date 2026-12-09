@@ -21,6 +21,12 @@
     are off-target strays, and DeepVariant's exome model is trained on the
     targets.
 
+    --deepvariant_gpu (conf/deepvariant_gpu.config) runs the -gpu image of
+    the same release with the GPU; call_variants is the stage that uses it.
+    The task first checks that the container sees an NVIDIA GPU and stops
+    with a clear message when it does not: without one the -gpu image would
+    quietly run call_variants on the CPU.
+
     Equivalent to: scripts/03-deepvariant.sh
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
@@ -34,6 +40,51 @@ def deepvariant_model() {
 // An exome's capture BED, else --intervals, else the whole genome ('')
 def deepvariant_regions(capture_bed) {
     return capture_bed ? "--regions ${capture_bed}" : (params.intervals ? "--regions \"${params.intervals}\"" : '')
+}
+
+// With --deepvariant_gpu, the lines that run before run_deepvariant: the
+// GPUs the container sees, or a stop when TensorFlow, which call_variants
+// runs on, sees none (nvidia-smi lists every GPU of --gpus all, TensorFlow
+// only those CUDA_VISIBLE_DEVICES names). Without the switch, nothing, so
+// the CPU task's script (and its -resume hash) stays as it was. gpu is
+// task.ext.gpu, which conf/deepvariant_gpu.config sets: when the param is
+// true but that file was not read (the param came from a -c config, read
+// after nextflow.config chose its includes), the task has the CPU image, so
+// it stops and says where to set the param.
+def deepvariant_gpu_check(gpu) {
+    if (params.deepvariant_gpu.toString() != 'true') {
+        return ''
+    }
+    if (!gpu) {
+        return '''echo "ERROR: --deepvariant_gpu is true, but conf/deepvariant_gpu.config was not read, so this task has the CPU image." >&2
+    echo "  Set it on the command line (--deepvariant_gpu) or in -params-file; a -c config is read too late to switch the image." >&2
+    exit 1
+    '''
+    }
+    return '''if ! nvidia-smi -L > gpus.txt 2>&1; then
+        cat gpus.txt >&2
+        echo "ERROR: --deepvariant_gpu: the DeepVariant container sees no NVIDIA GPU (nvidia-smi -L failed)." >&2
+        echo "  It needs an NVIDIA driver for CUDA 12.3 or newer and the NVIDIA Container Toolkit set up for Docker;" >&2
+        echo "  docker run --rm --gpus all ubuntu nvidia-smi must list the GPU. Or run without --deepvariant_gpu." >&2
+        exit 1
+    fi
+    cat gpus.txt
+    tf_gpus=$( { python3 -c 'import tensorflow as tf; print(len(tf.config.list_physical_devices("GPU")))' 2> tf.txt || true; } | tail -n 1)
+    if [ "${tf_gpus:-0}" = 0 ]; then
+        tail -n 5 tf.txt >&2
+        echo "ERROR: --deepvariant_gpu: TensorFlow sees no GPU (CUDA_VISIBLE_DEVICES='${CUDA_VISIBLE_DEVICES-}'), so call_variants would run on the CPU." >&2
+        echo "  CUDA_VISIBLE_DEVICES must name GPUs nvidia-smi lists above (0, or 0,1)." >&2
+        exit 1
+    fi
+    rm -f gpus.txt tf.txt
+    '''
+}
+
+// With --deepvariant_gpu, call_variants starts one writer process per host CPU
+// (up to 16) and ignores the task's cpus; this caps them at task.cpus. Without
+// it, nothing, as above.
+def deepvariant_gpu_flags(gpu, cpus) {
+    return params.deepvariant_gpu.toString() == 'true' && gpu ? " --call_variants_extra_args=writer_threads=${cpus}" : ''
 }
 
 process DEEPVARIANT {
@@ -63,7 +114,7 @@ process DEEPVARIANT {
     def haploid = meta.sex == 'male' ? "--haploid_contigs=chrX,chrY --par_regions_bed=${par_bed}" : ''
     def regions = deepvariant_regions(capture_bed)
     """
-    /opt/deepvariant/bin/run_deepvariant \\
+    ${deepvariant_gpu_check(task.ext.gpu)}/opt/deepvariant/bin/run_deepvariant \\
         ${deepvariant_model()} \\
         --ref=${reference} \\
         --reads=${bam} \\
@@ -73,7 +124,7 @@ process DEEPVARIANT {
         --sample_name=${meta.id} \\
         --num_shards=${task.cpus} \\
         ${haploid} \\
-        ${regions}
+        ${regions}${deepvariant_gpu_flags(task.ext.gpu, task.cpus)}
     bash "${validator}" record-pair DeepVariant "\${PWD##*/}" \\
         "Both outputs from this Nextflow DEEPVARIANT task (${params.model_type})" \\
         ${meta.id}.vcf.gz ${meta.id}.vcf.gz.tbi ${meta.id}.g.vcf.gz ${meta.id}.g.vcf.gz.tbi \\
