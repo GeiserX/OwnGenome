@@ -199,6 +199,29 @@ fn carries(l: &Locus, group: &str) -> Match {
     }
 }
 
+/// Subtypes of a one-field table group for which the group's association
+/// was not found in the populations studied, with the study.
+const SUBTYPE_EXCEPTIONS: &[(&str, &str)] = &[
+    ("B*27:06", "L\u{f3}pez-Larrea 1995, Tissue Antigens"),
+    ("B*27:09", "D'Amato 1995, Eur J Immunol"),
+];
+
+/// The expressed two-field subtypes of a one-field group that the locus's
+/// calls name, ties included.
+fn subtypes(l: &Locus, group: &str) -> Vec<String> {
+    let prefix = format!("{group}:");
+    let mut out: Vec<String> = l
+        .alleles
+        .iter()
+        .flat_map(|a| candidates(a))
+        .filter(|c| c.starts_with(&prefix) && !not_expressed(c))
+        .map(|c| c.split(':').take(2).collect::<Vec<_>>().join(":"))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
 fn both(a: Match, b: Match) -> &'static str {
     if a == Match::Yes && b == Match::Yes {
         "present"
@@ -295,17 +318,40 @@ fn derived(loci: &[Locus], table: &[indexmap::IndexMap<String, String>]) -> Resu
             Some(Match::Mixed) => "uncertain",
             None => "not_determined",
         };
-        alleles.push(
-            Obj::new()
-                .set("allele", s(&allele))
-                .set("kind", s(&cell("kind")?))
-                .set("association", s(&cell("association")?))
-                .set("pmids", s(&cell("pmids")?))
-                .set("citation", s(&cell("citation")?))
-                .set("state", s(state))
-                .set("reason", s(&why))
-                .val(),
-        );
+        let association = cell("association")?;
+        let mut row = Obj::new()
+            .set("allele", s(&allele))
+            .set("kind", s(&cell("kind")?))
+            .set("association", s(&association))
+            .set("pmids", s(&cell("pmids")?))
+            .set("citation", s(&cell("citation")?))
+            .set("state", s(state))
+            .set("reason", s(&why));
+        // A one-field group (B*27) names the subtype carried: its
+        // association can differ by subtype.
+        let subs = match l {
+            Some(l) if !allele.contains(':') => subtypes(l, &allele),
+            _ => Vec::new(),
+        };
+        if !subs.is_empty() {
+            let notes: Vec<String> = SUBTYPE_EXCEPTIONS
+                .iter()
+                .filter(|(sub, _)| subs.iter().any(|c| c == sub))
+                .map(|(sub, study)| {
+                    format!(
+                        "{sub} showed little or no association with {association} in the populations studied ({study})"
+                    )
+                })
+                .collect();
+            row.put(
+                "subtypes",
+                Value::Array(subs.iter().map(|c| s(c)).collect()),
+            );
+            if !notes.is_empty() {
+                row.put("subtype_note", s(&notes.join("; ")));
+            }
+        }
+        alleles.push(row.val());
     }
     Ok(Obj::new()
         .set("coeliac", co.val())

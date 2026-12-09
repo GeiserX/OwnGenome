@@ -147,8 +147,21 @@ pub fn hla_derived_lines(d: Option<&Value>) -> Result<Vec<String>, Malformed> {
         if let Some(r) = get(a, "reason", ap)?.filter(|v| truthy(v)) {
             state += &format!(" ({})", py(r)?);
         }
+        // The subtype carried, and a subtype whose association differs.
+        let mut subs = String::new();
+        if let Some(v) = get(a, "subtypes", ap)?.filter(|v| truthy(v)) {
+            let names = items(Some(v), "sections.hla.data.derived.alleles[].subtypes")?
+                .iter()
+                .map(|n| text_of(n, "an allele subtype"))
+                .collect::<Result<Vec<_>, _>>()?;
+            subs = format!(" ({})", names.join(", "));
+        }
+        let note = match get(a, "subtype_note", ap)?.filter(|v| truthy(v)) {
+            Some(n) => format!("; {}", py(n)?),
+            None => String::new(),
+        };
         out.push(format!(
-            "{} {state}: {} ({})",
+            "{} {state}{subs}: {} ({}){note}",
             py(need(a, "allele", ap)?)?,
             py(need(a, "association", ap)?)?,
             py(need(a, "citation", ap)?)?

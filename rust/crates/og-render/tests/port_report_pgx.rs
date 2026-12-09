@@ -427,6 +427,50 @@ fn the_allele_table_reads_present_absent_uncertain_and_not_determined() {
 }
 
 #[test]
+fn a_b27_row_names_its_subtype_and_qualifies_b27_06_and_b27_09() {
+    let work = scratch("b27-subtype");
+    let row = |name: &str, first: &str| {
+        let json = hla_summary(
+            &work,
+            name,
+            &[("HLA-B", first, 40, Some(("B*08:01:01", 40)))],
+        );
+        assert_eq!(schema_errors(&json), Vec::<String>::new());
+        assert_eq!(state_of(&json, "B*27"), "present", "{name}");
+        let (txt, page) = reports(&json);
+        let line = txt
+            .lines()
+            .find(|l| l.contains("B*27 present"))
+            .unwrap_or_else(|| panic!("{name}: no B*27 line: {txt}"))
+            .trim()
+            .to_owned();
+        assert!(page.contains("B*27 present ("), "{name}: HTML");
+        line
+    };
+    let cite = "ankylosing spondylitis (Brewerton 1973, Lancet; Schlosstein 1973, N Engl J Med)";
+    // B*27:05 carries the association: the subtype is shown, no caveat.
+    assert_eq!(
+        row("b2705", "B*27:05:02"),
+        format!("B*27 present (B*27:05): {cite}")
+    );
+    // B*27:09 and B*27:06 showed little or no association.
+    assert_eq!(
+        row("b2709", "B*27:09:01"),
+        format!(
+            "B*27 present (B*27:09): {cite}; B*27:09 showed little or no association with ankylosing spondylitis in the populations studied (D'Amato 1995, Eur J Immunol)"
+        )
+    );
+    // A tie that includes one names both and keeps the caveat.
+    assert_eq!(
+        row("tie", "B*27:05:02,B*27:06:01"),
+        format!(
+            "B*27 present (B*27:05, B*27:06): {cite}; B*27:06 showed little or no association with ankylosing spondylitis in the populations studied (L\u{f3}pez-Larrea 1995, Tissue Antigens)"
+        )
+    );
+    let _ = fs::remove_dir_all(work);
+}
+
+#[test]
 fn both_reports_show_the_hla_rows_the_derived_lines_and_the_note() {
     let work = scratch("hla-report");
     let many: Vec<String> = (1..=12).map(|i| format!("DRB5*01:{i:02}")).collect();

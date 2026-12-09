@@ -134,7 +134,7 @@ The report (step 24 and the text report) lists each T1K row and then derives thr
 
 The rules follow Sollid 1989 (J Exp Med, PMID 2909659), which tied coeliac disease to the DQA1\*05/DQB1\*02 heterodimer in cis or trans, and Karell 2003 (Hum Immunol, PMID 12651074), which names DQ8 as DQA1\*03-DQB1\*03:02 and found that 57 of the 61 patients with neither DQ2.5 nor DQ8 carried one half of DQ2.5, such as the DQB1\*02 of DQ2.2. Each line reads present, absent or uncertain (only some of T1K's tied candidates fit). When DQA1 or DQB1 is missing or low confidence (a quality of 0 or below), the line says "not determined" and why.
 
-**Alleles present or absent.** `bin/hla_alleles.tsv` lists each allele with what it is associated with and the primary paper (PubMed id and citation). An allele group matches at a field boundary: `B*27` matches `B*27:05:02`, `B*57:01` matches `B*57:01:01`. The table sits in `bin/` because the report containers mount only that folder.
+**Alleles present or absent.** `bin/hla_alleles.tsv` lists each allele with what it is associated with and the primary paper (PubMed id and citation). An allele group matches at a field boundary: `B*27` matches `B*27:05:02`, `B*57:01` matches `B*57:01:01`. A one-field group's line names the subtypes the call carries, such as `B*27 present (B*27:05)`, because an association can differ by subtype. For `B*27:06` and `B*27:09` the line adds that they showed little or no association with ankylosing spondylitis in the populations studied (López-Larrea 1995, PMID 7761976; D'Amato 1995, PMID 7489765). The `B*27` group call stays. The table sits in `bin/` because the report containers mount only that folder.
 
 | Allele | Kind | Association | Source |
 |---|---|---|---|

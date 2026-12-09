@@ -1393,6 +1393,15 @@
                },
                "reason": {
                 "type": "string"
+               },
+               "subtypes": {
+                "type": "array",
+                "items": {
+                 "type": "string"
+                }
+               },
+               "subtype_note": {
+                "type": "string"
                }
               }
              }
