@@ -487,6 +487,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let label = match call {
                 "not_detected" => "not detected above 10%",
                 "gain" => "an extra copy, not a loss",
+                "imbalance" => "chrX allele fractions shifted, copy state unresolved",
                 "not_estimated" => "not estimated",
                 _ => call,
             };
@@ -496,7 +497,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             );
             out.lines.push(text_or(val(d, "reason"), ""));
             out.lines.extend(sex_loss::lines(&sec)?);
-            out.attention = matches!(call, "detected" | "gain");
+            out.attention = matches!(call, "detected" | "gain" | "imbalance");
         }
         "mosaic-mca" => {
             let sec = summary.section("mosaic");
