@@ -1,0 +1,1 @@
+- The carrier list no longer reads "0 finding(s), 1 listed separately" when the only result is a homozygous or hemizygous P/LP call. Its header and the live carrier tile now lead with the results that have no unchanged copy ("not a carrier pattern"), then the carrier findings by name, and those rows come first under a "No unchanged copy" heading.
