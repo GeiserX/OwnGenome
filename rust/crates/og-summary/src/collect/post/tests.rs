@@ -383,3 +383,22 @@ fn without_only_the_command_writes_summary_json_in_the_folder() {
     assert_eq!(code, 2);
     assert!(err.contains("--only needs --out"), "{err}");
 }
+
+/// Step 31 phases a pair from the reads when enough of them cover both
+/// sites, so the limits line must not say that phase is never confirmed;
+/// it says when step 31 phases a pair, and that a clinical test confirms it.
+#[test]
+fn the_phase_limit_names_read_backed_phase_and_clinical_confirmation() {
+    let line = NOT_ASSESSED
+        .iter()
+        .find(|l| l.starts_with("Phase:"))
+        .expect("a phase line");
+    assert!(!line.ends_with("not confirmed"), "{line}");
+    assert!(line.contains("step 31"), "{line}");
+    assert!(
+        line.contains("at least 2 reads or read pairs cover both positions and 80% of them agree"),
+        "{line}"
+    );
+    assert!(line.contains("other pairs stay unknown"), "{line}");
+    assert!(line.contains("a clinical test"), "{line}");
+}
