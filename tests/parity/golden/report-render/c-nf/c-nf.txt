@@ -166,7 +166,7 @@
   C*06:02 not determined (HLA-C not typed): psoriasis (Nair 2006, Am J Hum Genet)
   Information about alleles, not a diagnosis: each line is an association reported in the cited study. Carrying an allele does not mean the condition or reaction will happen, and not carrying it does not rule it out. The genotypes are unphased.
   HLA database: unknown
-  HLA typing from short-read WGS is approximate. If either HLA-A or HLA-B allele has a T1K quality of 0 or less, that gene is not passed to PharmCAT (step 36).
+  HLA typing from short-read WGS is approximate. If either HLA-A or HLA-B allele has a T1K quality of 0 or less, that gene is not passed to PharmCAT (step 36). Before starting a drug linked to an HLA allele, confirm the allele, present or absent, with a clinical HLA test. Transplant matching needs clinical HLA typing.
   OptiType check (HLA_QC=true, two fields):
     not compared: OptiType did not run: no class I reads
   KIR genes (T1K, KIR=true):

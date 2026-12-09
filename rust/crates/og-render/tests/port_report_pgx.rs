@@ -516,6 +516,21 @@ fn both_reports_show_the_hla_rows_the_derived_lines_and_the_note() {
     let _ = fs::remove_dir_all(work);
 }
 
+#[test]
+fn the_hla_note_asks_for_a_clinical_test_before_a_drug_and_for_transplant_matching() {
+    let work = scratch("hla-confirm");
+    let cap = hla_summary(
+        &work,
+        "cap",
+        &[("HLA-B", "B*57:01:01", 40, Some(("B*08:01:01", 40)))],
+    );
+    let (txt, page) = reports(&cap);
+    let want = "Before starting a drug linked to an HLA allele, confirm the allele, present or absent, with a clinical HLA test. Transplant matching needs clinical HLA typing.";
+    assert!(txt.contains(want), "{txt}");
+    assert!(page.contains(&og_render::escape::e(want).into_owned()));
+    let _ = fs::remove_dir_all(work);
+}
+
 /// The KIR block of the text report, as one string.
 fn kir_block(txt: &str) -> String {
     let start = txt
