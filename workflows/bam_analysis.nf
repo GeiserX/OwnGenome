@@ -370,12 +370,14 @@ workflow BAM_ANALYSIS {
                 def msg = "Sample '${meta.id}': the samplesheet says sex ${meta.sex}, but somalier infers " +
                           "${qc.inferred_sex} from the reads (chrX sites ${qc.x_sites}: ${qc.x_het} heterozygous, " +
                           "${qc.x_hom_alt} homozygous ALT; chrY depth ratio ${qc.y_depth_ratio}). Either the sample " +
-                          "is not the one you think, the declared sex is wrong, or the sample has a sex-chromosome " +
-                          "aneuploidy. DeepVariant's chrX/chrY ploidy, ExpansionHunter and Delly take the declared sex."
+                          "is not the one you think, the declared sex is wrong, or the chromosomes really differ " +
+                          "from the declared sex: 45,X, or a 46,XY or 46,XX difference of sex development. If the " +
+                          "sample and the samplesheet are right, discuss it with a clinician; a karyotype confirms " +
+                          "it. DeepVariant's chrX/chrY ploidy, ExpansionHunter and Delly take the declared sex."
                 if (params.sex_check == 'warn') {
                     log.warn "${msg} --sex_check warn is set: going on with ${meta.sex}."
                 } else {
-                    error "${msg} Correct the sex column, or rerun with --sex_check warn to go on with the declared sex."
+                    error "${msg} If the sex column is wrong, correct it; if not, rerun with --sex_check warn to go on with the declared sex."
                 }
             } else {
                 log.info "Sample '${meta.id}': somalier infers ${qc.inferred_sex} from the reads; " +
