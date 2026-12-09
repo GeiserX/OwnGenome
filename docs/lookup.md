@@ -59,6 +59,7 @@ The answer is printed; nothing is written beside your results. A made-up example
 == rs1001: chr7:250 (GRCh38; from the annotated VCF (a variant called in this sample))
   genotype: C/T (heterozygous; REF C, ALT T)
   evidence: depth 33, genotype quality 40, QUAL 42.5
+  strand: bases are on the GRCh38 forward (+) strand, as dbSNP gives them; a paper or test may name them on the gene's strand, where each base is the complement (A-T, C-G)
   variant: chr7:250 C>T C/T (heterozygous)
     gene: GENEA
     consequence: missense_variant
@@ -83,6 +84,8 @@ How to read the genotype line:
 | `A/. (half call ...)` | the file supplies one allele and leaves the other unknown |
 | `this position lies inside the variant called at ...` | the position is part of a longer variant (a deletion) that starts before it |
 | `filter: RefCall` (or another filter) | the caller did not pass the call; read it as uncertain |
+
+The `strand:` line says every base in the answer is on the GRCh38 forward (+) strand, the strand dbSNP uses. A paper, a consumer test or a gene resource may name the alleles on the gene's strand instead. For a gene on the minus strand each base is then the complement (A-T, C-G). For example, rs4988235 is G>A here and in dbSNP, and the lactase papers name it -13910 C>T. At an A/T or C/G site the complement of one allele is the other allele, so the letters alone cannot show which strand a source used. There the answer adds a `palindromic site (A/T or C/G)` line. Find the source's strand in the source or in dbSNP before you compare alleles.
 
 For a gene, `N of M bases have a usable genotype call` counts bases with a complete GT that passes the checks above. Reference blocks use their minimum depth when available. The checks use the quality and depth fields the file supplies. Each base counts once, even where records overlap. A partial alternate call masks an overlapping reference block. A separate variant with a usable genotype still counts those bases if it covers them.
 

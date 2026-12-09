@@ -283,6 +283,47 @@ fn site_genotype(
     Ok(lines)
 }
 
+/// The strand the bases are on. A paper or a test may name a gene on the
+/// minus strand by its own strand, where every base is the complement. At
+/// an A/T or C/G site the complement is the other allele, so the letters
+/// alone cannot show which strand a source used.
+fn strand_lines(gvcf: &Region, ann: Option<&Region>, chrom: &str, pos: u64) -> Vec<String> {
+    let mut lines = vec![
+        "strand: bases are on the GRCh38 forward (+) strand, as dbSNP gives them; a paper or test \
+         may name them on the gene's strand, where each base is the complement (A-T, C-G)"
+            .to_owned(),
+    ];
+    let comp = |b: &str| match b {
+        "A" => Some("T"),
+        "T" => Some("A"),
+        "C" => Some("G"),
+        "G" => Some("C"),
+        _ => None,
+    };
+    let palindromic = |r: &Rec| {
+        comp(&text::upper(&r.ref_))
+            .is_some_and(|c| r.real_alts().iter().any(|a| text::upper(a) == c))
+    };
+    let here = |r: &&Rec| r.chrom == chrom && r.pos == pos && !r.is_block();
+    let records = gvcf
+        .records
+        .iter()
+        .filter(here)
+        .chain(ann.into_iter().flat_map(|a| a.records.iter().filter(here)));
+    for r in records {
+        if palindromic(r) {
+            lines.push(
+                "palindromic site (A/T or C/G): the complement of one allele is the other, so the \
+                 bases cannot show which strand a source used; take its strand from the source or \
+                 dbSNP before comparing alleles"
+                    .to_owned(),
+            );
+            break;
+        }
+    }
+    lines
+}
+
 /// VEP writes a comma inside a value as `&`; ClinVar writes spaces as `_`.
 /// Then `re.sub(r"\s*,\s*", ", ", v).strip()`.
 fn clinvar_text(v: &str) -> String {
@@ -376,6 +417,9 @@ fn site(a: &Ask, out: &mut String) -> Result<(), Error> {
         ),
     );
     for line in site_genotype(a.gvcf, &chrom, pos, &a.row.ref_, a.summary)? {
+        push(out, format!("  {line}"));
+    }
+    for line in strand_lines(a.gvcf, a.ann, &chrom, pos) {
         push(out, format!("  {line}"));
     }
     let mut genes = BTreeSet::new();
@@ -651,6 +695,33 @@ mod tests {
             ],
         };
         assert_eq!(covered(&g, "7", 100, 200).unwrap(), 101);
+    }
+
+    #[test]
+    fn a_site_names_its_strand_and_warns_at_a_palindromic_site() {
+        let rec = |line: &str| Rec::parse(&line.split('\t').collect::<Vec<_>>()).unwrap();
+        let region = |lines: &[&str]| Region {
+            csq: Csq::default(),
+            records: lines.iter().map(|l| rec(l)).collect(),
+        };
+        let g = region(&[
+            "chr7\t100\t.\tA\tT,<*>\t50\tPASS\t.\tGT:GQ:DP\t0/1:50:30",
+            "chr7\t200\t.\tC\tT,<*>\t50\tPASS\t.\tGT:GQ:DP\t0/1:50:30",
+            "chr7\t300\t.\tG\t<*>\t0\t.\tEND=310\tGT:GQ:MIN_DP\t0/0:50:25",
+        ]);
+        let ann = region(&["chr7\t400\t.\tc\tg\t50\tPASS\t.\tGT\t1/1"]);
+        let says = |pos| strand_lines(&g, Some(&ann), "7", pos);
+        for pos in [100, 200, 305, 400] {
+            assert!(
+                says(pos)[0].starts_with("strand: bases are on the GRCh38 forward (+) strand"),
+                "{pos}"
+            );
+        }
+        // A>T and C>G are their own complement; C>T and a reference block are not.
+        assert!(says(100)[1].starts_with("palindromic site (A/T or C/G)"));
+        assert!(says(400)[1].starts_with("palindromic site (A/T or C/G)"));
+        assert_eq!(says(200).len(), 1);
+        assert_eq!(says(305).len(), 1);
     }
 
     #[test]
