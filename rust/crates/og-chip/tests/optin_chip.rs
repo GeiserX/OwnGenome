@@ -406,6 +406,28 @@ fn the_chip_classes() {
 }
 
 #[test]
+fn tp53_counts_only_missense_changes_on_the_curated_list() {
+    // The same reads for each: 6 of 30, VAF 0.20, PASS.
+    let tp53 = |aa| Call {
+        ad: "24,6",
+        af: "0.20",
+        dp: "30",
+        ..call("chr17", 7_673_800, D, "TP53", "ENST00000269305", aa)
+    };
+    // R248Q is on the curated list of TP53 CHIP missense changes.
+    let r = rows_of(&[tp53("248R>248Q")]).unwrap();
+    assert_eq!(r[0]["status"], "chip", "{r:?}");
+    assert!(r[0]["note"].ends_with(": R248Q"), "{r:?}");
+    // N235S sits in the DNA-binding domain but keeps p53 function (ClinGen
+    // TP53 VCEP: benign) and is not on the list: listed, not counted.
+    let r = rows_of(&[tp53("235N>235S")]).unwrap();
+    assert_eq!(r[0]["status"], "other_change", "{r:?}");
+    assert_eq!(r[0]["class"], "", "{r:?}");
+    // Another change at a listed residue is not on the list either.
+    assert_eq!(status(&tp53("248R>248L")), "other_change");
+}
+
+#[test]
 fn cbl_exon_nine_extends_beyond_the_linker_and_ring_finger_rule() {
     let cbl = |pos, aa| Call {
         alt: "G",
