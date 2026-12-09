@@ -3,7 +3,9 @@
 #   The repository passes. A tip key that drops 'review/', one that lets
 #   fork pull requests in, a dependency key that drops 'deps/', a branch rule
 #   on github.event.pull_request.head.ref, and a tree with no tip key all
-#   fail, each naming its cause. Two exact keys on one line pass.
+#   fail, each naming its cause, as do a run: step reading $GITHUB_HEAD_REF,
+#   an upper-case context and a key that sits only in a comment. Two exact
+#   keys on one line pass.
 set -uo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -52,6 +54,12 @@ expect 1 "a dependency key without deps/ fails" \
   "$(plant nodeps "    if: \${{ ${TIP} }}" "    if: \${{ ${SAME} && (startsWith(github.head_ref, 'renovate/') || startsWith(github.head_ref, 'dependabot/')) }}")" "x.yml:4"
 expect 1 "a branch rule on pull_request.head.ref fails" \
   "$(plant headref "    if: \${{ ${TIP} }}" "    if: \${{ startsWith(github.event.pull_request.head.ref, 'lander/') }}")" "x.yml:4"
+# shellcheck disable=SC2016  # planted workflow text, never expanded here
+expect 1 "a run: step that reads \$GITHUB_HEAD_REF fails" \
+  "$(plant envref "    if: \${{ ${TIP} }}" '        run: case "$GITHUB_HEAD_REF" in lander/*) echo tip ;; esac')" "x.yml:4"
+expect 1 "an upper-case context fails" \
+  "$(plant upper "    if: \${{ ${TIP} }}" "    if: \${{ startsWith(github.HEAD_REF, 'lander/') }}")" "x.yml:4"
+expect 1 "a key only in a comment does not count" "$(plant comment "    # if: \${{ ${TIP} }}")" "no workflow holds the tip key"
 expect 1 "a tree with no tip key fails" "$(plant none "    if: \${{ ${DEP} }}")" "no workflow holds the tip key"
 
 [ "$fails" -eq 0 ] || { echo "${fails} failure(s)"; exit 1; }
