@@ -429,17 +429,27 @@ fn read_pair(row: &pycompat::csv::DictRow, sample: &str) -> Result<ReadPair, &'s
             .parse::<u64>()
             .map_err(|_| "invalid phase read count")
     };
-    let (cis, trans) = (count("CIS_READS")?, count("TRANS_READS")?);
-    cis.checked_add(trans).ok_or("phase read counts overflow")?;
-    let (verdict, _) = og_bam::comphet::verdict(cis, trans);
-    if get("PHASE")? != verdict {
-        return Err("phase verdict disagrees with its read counts");
-    }
-    let link = match verdict {
-        "cis" => PhaseLink::Cis,
-        "trans" => PhaseLink::Trans,
-        _ if cis > 0 && trans > 0 => PhaseLink::Conflicting,
-        _ => PhaseLink::Uninformative,
+    // Step 31 writes a dot in both count columns, with an unknown phase, for
+    // a pair it did not read (a complex allele, two contigs, no BAM). That
+    // pair is unassessed; the table is not malformed.
+    let link = if get("CIS_READS")? == "." && get("TRANS_READS")? == "." {
+        if get("PHASE")? != "unknown" {
+            return Err("phase verdict disagrees with its read counts");
+        }
+        PhaseLink::Uninformative
+    } else {
+        let (cis, trans) = (count("CIS_READS")?, count("TRANS_READS")?);
+        cis.checked_add(trans).ok_or("phase read counts overflow")?;
+        let (verdict, _) = og_bam::comphet::verdict(cis, trans);
+        if get("PHASE")? != verdict {
+            return Err("phase verdict disagrees with its read counts");
+        }
+        match verdict {
+            "cis" => PhaseLink::Cis,
+            "trans" => PhaseLink::Trans,
+            _ if cis > 0 && trans > 0 => PhaseLink::Conflicting,
+            _ => PhaseLink::Uninformative,
+        }
     };
     let a = allele("POS_1", "REF_1", "ALT_1")?;
     let b = allele("POS_2", "REF_2", "ALT_2")?;
@@ -1600,6 +1610,42 @@ mod tests {
                     label(&unrelated)
                 ])))
             );
+        }
+    }
+
+    #[test]
+    fn an_unread_pair_keeps_read_backed_trans_pairs_in_other_genes() {
+        let dir = crate::testutil::Dir::new("phase-unread-pair");
+        let header = format!(
+            "{PROVENANCE_COLUMN}\tCHROM\tPOS_1\tREF_1\tALT_1\tPOS_2\tREF_2\tALT_2\tGENE\tCIS_READS\tTRANS_READS\tPHASE\n"
+        );
+        let trans = "S\tchr1\t45330500\tC\tT\t45331500\tG\tA\tMUTYH\t0\t12\ttrans\n";
+        let unread = "S\tchr13\t20189400\tA\tAT\t20189500\tG\tA\tGJB2\t.\t.\tunknown\n";
+        let path = dir.put("phase.tsv", format!("{header}{trans}{unread}"));
+        let mut ctx = Context::production(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets"));
+        ctx.load_phase(&path, "S", "phase.tsv").unwrap();
+        let key: VKey = ("1".into(), 45_330_500, "C".into(), "T".into());
+        assert!(
+            ctx.evidence.complete(&key, true),
+            "{:?}",
+            ctx.evidence.notes(&key, true)
+        );
+        assert_eq!(ctx.phase.len(), 2);
+        assert!(matches!(ctx.phase[0].link, PhaseLink::Trans));
+        assert!(matches!(ctx.phase[1].link, PhaseLink::Uninformative));
+
+        // One dot, a dot under a read verdict, or a non-number stays malformed.
+        for bad in [
+            "S\tchr13\t20189400\tA\tAT\t20189500\tG\tA\tGJB2\t.\t3\tunknown\n",
+            "S\tchr13\t20189400\tA\tAT\t20189500\tG\tA\tGJB2\t.\t.\ttrans\n",
+            "S\tchr13\t20189400\tA\tAT\t20189500\tG\tA\tGJB2\tx\t.\tunknown\n",
+        ] {
+            let path = dir.put("bad.tsv", format!("{header}{trans}{bad}"));
+            let mut ctx =
+                Context::production(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets"));
+            ctx.load_phase(&path, "S", "bad.tsv").unwrap();
+            assert!(!ctx.evidence.complete(&key, true), "{bad}");
+            assert_eq!(ctx.phase.len(), 1, "{bad}");
         }
     }
 }
