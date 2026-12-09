@@ -1,0 +1,1 @@
+- The ACMG secondary-findings card no longer disappears from the HTML report when the screen ran and found nothing: it says what was checked. The secondary-findings and carrier notes now say that no finding does not rule out a disease-causing variant or carrier status, and name what can be missed.

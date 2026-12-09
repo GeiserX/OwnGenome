@@ -128,12 +128,18 @@ pub const ACMG_NOTE: &str = "A list to review with a clinician, not a diagnosis.
     rule (assets/acmg_sf.tsv) is applied: one variant in a dominant gene; two in a \
     recessive gene such as MUTYH, BTD or ATP7B, even when their phase is unknown; HFE only \
     as homozygous p.C282Y. A variant the rule does not report is listed apart with the \
-    reason. A rare HIGH-impact record is not a ClinVar classification.";
+    reason. A rare HIGH-impact record is not a ClinVar classification. No finding here does \
+    not rule out a disease-causing variant in these genes: a variant not yet classified in \
+    ClinVar, a copy-number change, a repeat expansion or a change in a region short reads \
+    map poorly can be missed.";
 pub const CARRIER_NOTE: &str = "Carrier list: the ClinVar P/LP hits of this sample in the genes of \
     assets/carrier_genes.tsv (autosomal recessive and X-linked conditions), one person, no \
     partner needed. A carrier of one recessive change is usually healthy; the result \
     matters for a child when a partner carries a change in the same gene (step 39). A \
-    hypomorph or pseudodeficiency allele is set aside.";
+    hypomorph or pseudodeficiency allele is set aside. No finding does not rule out being a \
+    carrier: a variant not classified P/LP in ClinVar is not listed, and copy-number or \
+    repeat changes (such as one SMN1 copy, an alpha-globin deletion or an FMR1 expansion) \
+    need their own sections or a clinical test.";
 pub const Y_TREE_NOTE: &str = "A second placement, on a public tree release newer than the one Yleaf carries, walked \
     from the reads by og y tree-place. The two can differ in depth and in name: branches \
     get renamed and split between releases, and the position tables differ. A branch is \
