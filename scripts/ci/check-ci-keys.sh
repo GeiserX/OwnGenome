@@ -4,8 +4,11 @@
 # missing prefix, a fork PR let in) would skip a check on a real tip or run
 # one on a fork, and nothing else would notice. So:
 #   - every mention of the pull request's branch (github.head_ref,
-#     github.event.pull_request.head.ref) in .github/workflows must sit
-#     inside one of the two expressions below, written exactly so;
+#     github.event.pull_request.head.ref, $GITHUB_HEAD_REF in a run: step;
+#     contexts are case-insensitive, so any case) in .github/workflows must
+#     sit inside one of the two expressions below, written exactly so;
+#   - a comment line is not a rule: it is skipped, and it never counts as a
+#     copy of a key;
 #   - at least one tip key exists, so a rename cannot make this check vacuous.
 # Usage: check-ci-keys.sh [REPO_DIR]
 set -euo pipefail
@@ -24,11 +27,13 @@ for f in "${files[@]}"; do
   n=0
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
-    case "$line" in *head_ref*|*pull_request.head.ref*) ;; *) continue ;; esac
+    [[ "$line" =~ ^[[:space:]]*# ]] && continue
+    lower=${line,,}
+    case "$lower" in *head_ref*|*pull_request.head.ref*) ;; *) continue ;; esac
     rest=$line
     while [[ "$rest" == *"$TIP_KEY"* ]]; do rest=${rest/"$TIP_KEY"/}; tips=$((tips + 1)); done
     while [[ "$rest" == *"$DEP_KEY"* ]]; do rest=${rest/"$DEP_KEY"/}; deps=$((deps + 1)); done
-    case "$rest" in
+    case "${rest,,}" in
       *head_ref*|*pull_request.head.ref*)
         echo "ERROR: ${f#"$REPO"/}:${n}: a branch rule that is not the tip key or the dependency key, written exactly:"
         echo "  ${line}"
