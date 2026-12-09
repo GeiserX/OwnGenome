@@ -792,7 +792,8 @@ fn line(assessed: Option<bool>, why: String) -> Value {
 /// compound-het pairs, and why not. The rule is step 38's (`og family
 /// report`): de novo candidates need both parents sequenced, compound-het
 /// pairs a sequenced parent; a file that is not here, or is a link out of
-/// the folder, means no child was assessed.
+/// the folder, means no child was assessed. A child whose de novo screen
+/// compared no site (`trio_sites.tsv`) was not assessed either.
 fn trio_status(
     d: &Path,
     people: &People,
@@ -865,6 +866,15 @@ fn trio_status(
         .collect::<Vec<_>>()
         .join("; ")
     };
+    // the sites step 38's de novo screen compared, per child; none from a
+    // step 38 older than the count
+    let screened: HashMap<String, u64> = read_tsv(&d.join("trio_sites.tsv"))?
+        .iter()
+        .filter_map(|r| {
+            let n = cell(r, "de_novo_sites")?.parse().ok()?;
+            Some((cell(r, "child")?.to_owned(), n))
+        })
+        .collect();
     let mut out = IndexMap::new();
     for (c, m) in people {
         if m.father.is_none() && m.mother.is_none() {
@@ -875,7 +885,24 @@ fn trio_status(
         } else if !seq(Some(c)) {
             line(Some(false), not_called(c))
         } else if seq(m.father.as_deref()) && seq(m.mother.as_deref()) {
-            line(Some(true), "both parents are sequenced".into())
+            match screened.get(c) {
+                Some(0) => line(
+                    Some(false),
+                    "both parents are sequenced, but at none of the child's variants did each parent \
+                     who passes the site on have a call (trio_sites.tsv)"
+                        .into(),
+                ),
+                Some(n) => line(
+                    Some(true),
+                    format!("both parents are sequenced; {n} of the child's variants compared"),
+                ),
+                None => line(
+                    Some(true),
+                    "both parents are sequenced; how many sites were compared is not recorded \
+                     (no count in trio_sites.tsv)"
+                        .into(),
+                ),
+            }
         } else {
             line(
                 Some(false),

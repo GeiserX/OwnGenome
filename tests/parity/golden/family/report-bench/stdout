@@ -21,6 +21,8 @@ Sites of the joint VCF where DAD has a genotype and a sequenced parent does too:
 - inconsistent with the declared parents (a genotype error, a deletion, or a new mutation): 0 (0.0%)
 - left out on chrX or chrY outside the pseudoautosomal regions (sex unknown, or a heterozygous call on a single X or Y): 49
 
+Sites screened for de novo alleles: 127836, the variants of DAD where each parent who passes the site on has a call (`trio_sites.tsv`).
+
 De novo candidates (an allele neither parent has): 0, 0 of them with GQ >= 20 and depth >= 10 in the child and in each parent who passes the site on (on a son's X outside the pseudoautosomal regions the mother, on his Y the father), fewer than 2 reads and under 5% of the reads on the new allele in each such parent and, for a heterozygous call, an allele balance of 0.25 to 0.75 (`de_novo.tsv`). Most candidates of a genome are genotype errors; a candidate that matters needs confirming by another method.
 
 ## KID
@@ -33,6 +35,8 @@ Sites of the joint VCF where KID has a genotype and a sequenced parent does too:
 - the allele from the mother is known at 176935 (88.5%)
 - both parents heterozygous like the child, so no origin from the genotypes: 23050 (11.5%)
 - inconsistent with the declared parents (a genotype error, a deletion, or a new mutation): 0 (0.0%)
+
+Sites screened for de novo alleles: 128168, the variants of KID where each parent who passes the site on has a call (`trio_sites.tsv`).
 
 De novo candidates (an allele neither parent has): 0, 0 of them with GQ >= 20 and depth >= 10 in the child and in each parent who passes the site on (on a son's X outside the pseudoautosomal regions the mother, on his Y the father), fewer than 2 reads and under 5% of the reads on the new allele in each such parent and, for a heterozygous call, an allele balance of 0.25 to 0.75 (`de_novo.tsv`). Most candidates of a genome are genotype errors; a candidate that matters needs confirming by another method.
 

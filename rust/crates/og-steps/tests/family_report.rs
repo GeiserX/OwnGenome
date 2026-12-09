@@ -953,6 +953,76 @@ fn daughter_x_from_both_parents() {
     );
 }
 
+/// The de novo screen compares only the child's variants where each parent
+/// who passes the site on has a call. A mother with no call at any of them
+/// leaves nothing compared, and trio_sites.tsv says so.
+#[test]
+fn trio_sites_counts_what_the_de_novo_screen_compared() {
+    //                                         dad    kid    mum
+    let rows = |mum: &'static str| -> Vec<Site<'static>> {
+        vec![
+            ("chr1", 100, "A", "G", vec!["0/0", "0/1", mum]),
+            ("chr1", 200, "C", "T", vec!["0/1", "0/1", mum]),
+            ("chr1", 300, "G", "A", vec!["0/1", "0/0", "0/1"]), // no ALT in the child
+        ]
+    };
+    let par = par();
+    for (mum, want, words) in [
+        (
+            "./.:.:.:.",
+            "0",
+            "No site could be screened for de novo alleles",
+        ),
+        ("0/1", "2", "Sites screened for de novo alleles: 2,"),
+    ] {
+        let d = Tmp::new("trio-sites");
+        prepare(&d, TRIO, KDM, &[]);
+        let out = d.j("out");
+        let members = d.j("out/members.tsv");
+        let pairs = pairs_file(&d.j("pairs.tsv"), TRIO_PAIRS);
+        let rel = d.j("out/relationships.tsv");
+        run(&[
+            "check",
+            "--members",
+            &members,
+            "--pairs",
+            &pairs,
+            "--out",
+            &rel,
+        ]);
+        let vcf = joint(
+            &d.j("family.vcf.gz"),
+            &rows(mum),
+            &["dad", "kid", "mum"],
+            false,
+        );
+        let (rc, log) = run(&[
+            "report",
+            "--members",
+            &members,
+            "--relationships",
+            &rel,
+            "--vcf",
+            &vcf,
+            "--par-bed",
+            &par,
+            "--out-dir",
+            &out,
+        ]);
+        assert!(rc == 0, "trio sites: report runs (exit {rc}): {log}");
+        let ts = tsv(&d.j("out/trio_sites.tsv"));
+        assert_eq!(
+            ts.iter()
+                .map(|r| (get(r, "child"), get(r, "de_novo_sites")))
+                .collect::<Vec<_>>(),
+            [("kid", want)],
+            "mother {mum}: the sites the de novo screen compared"
+        );
+        let md = read(&d.j("out/family_report.md"));
+        assert!(md.contains(words), "mother {mum}: the report says it: {md}");
+    }
+}
+
 fn two() -> String {
     format!("{REPO}/tests/fixtures/families/two_families.tsv")
 }

@@ -1,7 +1,8 @@
 //! `og family report`: per child with a sequenced parent, the allele each
 //! parent passed on at every site of the joint VCF where the genotypes
 //! tell (`<child>_inheritance.tsv.gz`), de novo candidates when both
-//! parents are sequenced (`de_novo.tsv`), pairs of candidate variants in
+//! parents are sequenced (`de_novo.tsv`) with the count of sites that
+//! screen compared (`trio_sites.tsv`), pairs of candidate variants in
 //! one gene in trans or in cis (`compound_het.tsv`), the chromosome map
 //! (`<child>_segments.tsv`, `<child>_dnapainter.csv`, `<child>_segments.svg`)
 //! and `family_report.md`, which says it in words.
@@ -183,6 +184,10 @@ struct Counts {
     ambiguous: u64,
     inconsistent: u64,
     skipped_sex: u64,
+    /// sites where the child carries an ALT and every parent who passes
+    /// the site on is sequenced and has a call: where a de novo allele
+    /// could be seen
+    trio: u64,
 }
 
 /// A child's inheritance file, compressed on its own thread.
@@ -492,12 +497,13 @@ impl Pass<'_> {
                 mother: true,
             }
         };
-        if how == How::Inconsistent
-            && ch.f_seq
+        let comparable = ch.f_seq
             && ch.m_seq
             && (!need.father || f_known)
             && (!need.mother || m_known)
-        {
+            && cset.iter().any(|a| *a != 0);
+        ch.n.trio += u64::from(comparable);
+        if how == How::Inconsistent && comparable {
             let mut seen: Vec<u32> = Vec::new();
             if need.father {
                 seen.extend(fset.as_deref().unwrap_or(&[]));
@@ -872,6 +878,18 @@ pub fn run(a: &Args) -> Result<()> {
         ct.push('\n');
     }
     write_file(&out_dir.join("compound_het.tsv"), ct.as_bytes())?;
+    // how many sites the de novo screen compared, so an empty de_novo.tsv
+    // can be told from a screen that had nothing to compare
+    let mut ts = String::from("child\tde_novo_sites\n");
+    for ch in &children {
+        let n = if ch.f_seq && ch.m_seq {
+            ch.n.trio.to_string()
+        } else {
+            ".".to_owned()
+        };
+        ts.push_str(&format!("{}\t{n}\n", ch.name));
+    }
+    write_file(&out_dir.join("trio_sites.tsv"), ts.as_bytes())?;
     for ch in &mut children {
         let f = ch.out.close()?;
         f.commit().map_err(|e| ch.out.fail(&e.to_string()))?;
@@ -1035,6 +1053,20 @@ fn markdown(
                 .filter(|r| r.last().is_some_and(|q| q == "pass"))
                 .count();
             l.extend([
+                String::new(),
+                if ch.n.trio == 0 {
+                    format!(
+                        "No site could be screened for de novo alleles: at none of {}'s variants did each \
+                         parent who passes the site on have a call (`trio_sites.tsv`).",
+                        ch.name
+                    )
+                } else {
+                    format!(
+                        "Sites screened for de novo alleles: {}, the variants of {} where each parent who \
+                         passes the site on has a call (`trio_sites.tsv`).",
+                        ch.n.trio, ch.name
+                    )
+                },
                 String::new(),
                 format!(
                     "De novo candidates (an allele neither parent has): {}, {good} of them with GQ >= {MIN_GQ} and \

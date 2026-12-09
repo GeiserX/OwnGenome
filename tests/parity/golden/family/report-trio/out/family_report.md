@@ -24,6 +24,8 @@ Sites of the joint VCF where kid has a genotype and a sequenced parent does too:
 - inconsistent with the declared parents (a genotype error, a deletion, or a new mutation): 6 (33.3%)
 - left out on chrX or chrY outside the pseudoautosomal regions (sex unknown, or a heterozygous call on a single X or Y): 1
 
+Sites screened for de novo alleles: 15, the variants of kid where each parent who passes the site on has a call (`trio_sites.tsv`).
+
 De novo candidates (an allele neither parent has): 5, 2 of them with GQ >= 20 and depth >= 10 in the child and in each parent who passes the site on (on a son's X outside the pseudoautosomal regions the mother, on his Y the father), fewer than 2 reads and under 5% of the reads on the new allele in each such parent and, for a heterozygous call, an allele balance of 0.25 to 0.75 (`de_novo.tsv`). Most candidates of a genome are genotype errors; a candidate that matters needs confirming by another method.
 
 ## Compound heterozygotes
