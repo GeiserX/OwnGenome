@@ -1,0 +1,1 @@
+- The FAQ on re-running the analysis now says that a new DeepVariant release or model with accuracy fixes can be worth a new call from the existing BAM (step 3), since a database refresh cannot recover a call the old caller missed; realigning is needed only for a reference change.
