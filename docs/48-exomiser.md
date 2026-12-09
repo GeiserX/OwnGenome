@@ -14,10 +14,12 @@ The other steps report what is known to be pathogenic (ClinVar, CPSR) or what lo
 
 ## Tool
 
-- Exomiser 15.1.0 (AGPL-3.0), command `exomiser analyse`, with Exomiser's exome preset: PASS calls only; variants in UTRs, introns and between genes removed; a 2% ceiling on the highest population frequency (UK10K and gnomAD exomes and genomes); REVEL, MVP, AlphaMissense and SpliceAI for pathogenicity; the inheritance filter; then the OMIM and hiPHIVE prioritisers.
+- Exomiser 15.1.0 (AGPL-3.0), command `exomiser analyse`, with Exomiser's exome preset: calls whose FILTER is `PASS` or `.` (no filter applied); variants in UTRs, introns and between genes removed; a 2% ceiling on the highest population frequency (UK10K and gnomAD exomes and genomes); REVEL, MVP, AlphaMissense and SpliceAI for pathogenicity; the inheritance filter; then the OMIM and hiPHIVE prioritisers.
 - `og exomiser prepare` and `og exomiser report` (OwnGenome's Rust binary, [og](rust.md)): check the terms against the HPO release inside Exomiser's data, write the analysis file, and read Exomiser's variants table into the report.
 
 The genome preset of Exomiser also scores non-coding variants, but it needs the separate REMM data and its regulatory features; this step does not install them.
+
+A FILTER of `.` means no filter was applied, not that the call passed one. The pipeline's own VCF marks each call `PASS` or names the filter it failed. An imported VCF can hold `.` records: the bash step reads the VCF as given, and in Nextflow a VCF with some `PASS` records keeps its `.` records ([`--allow_unfiltered`](parameters.md) covers a VCF with none). Exomiser ranks such calls without a site filter from the caller, so check a candidate's call quality before trusting it.
 
 ## Docker Image
 
