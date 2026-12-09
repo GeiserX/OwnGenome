@@ -7,14 +7,18 @@ use pycompat::text::{lower, split, strip};
 use std::collections::{BTreeSet, HashMap};
 
 /// Fallback only: the drugs of a gene when the report itself names none
-/// (no `drugs` section or `relatedDrugs`). Source:
-/// <https://cpicpgx.org/guidelines/>. `docs/27-cpic-lookup.md` lists them.
+/// (no `drugs` section or `relatedDrugs`). It holds every gene-drug pair the
+/// CPIC API's `pair_view` lists at level A or B, not provisional and with a
+/// guideline (queried 2026-12-07; MT-RNR1 names the aminoglycosides as one
+/// group). Some rows also name drugs other sources (DPWG, FDA labels) tie
+/// to the gene. Source: <https://cpicpgx.org/guidelines/>.
 pub const STATIC_DRUGS: &[(&str, &str)] = &[
     ("ABCG2", "rosuvastatin"),
     (
         "CACNA1S",
         "desflurane,enflurane,halothane,isoflurane,methoxyflurane,sevoflurane,succinylcholine",
     ),
+    ("CFTR", "ivacaftor"),
     ("CYP2B6", "efavirenz,sertraline"),
     (
         "CYP2C19",
@@ -22,26 +26,27 @@ pub const STATIC_DRUGS: &[(&str, &str)] = &[
     ),
     (
         "CYP2C9",
-        "warfarin,phenytoin,flurbiprofen,celecoxib,ibuprofen,lornoxicam,meloxicam,piroxicam,tenoxicam,siponimod",
+        "warfarin,phenytoin,flurbiprofen,celecoxib,ibuprofen,lornoxicam,meloxicam,piroxicam,tenoxicam,siponimod,fosphenytoin,fluvastatin",
     ),
     (
         "CYP2D6",
-        "codeine,tramadol,hydrocodone,oxycodone,amitriptyline,clomipramine,desipramine,doxepin,imipramine,nortriptyline,trimipramine,fluvoxamine,paroxetine,atomoxetine,ondansetron,tropisetron,tamoxifen,eliglustat",
+        "codeine,tramadol,hydrocodone,oxycodone,amitriptyline,clomipramine,desipramine,doxepin,imipramine,nortriptyline,trimipramine,fluvoxamine,paroxetine,atomoxetine,ondansetron,tropisetron,tamoxifen,eliglustat,metoprolol,venlafaxine,vortioxetine",
     ),
     ("CYP3A5", "tacrolimus"),
     ("CYP4F2", "warfarin"),
     ("DPYD", "fluorouracil,capecitabine,tegafur"),
     (
         "G6PD",
-        "rasburicase,dapsone,chloroquine,primaquine,nitrofurantoin,methylene-blue",
+        "rasburicase,dapsone,chloroquine,primaquine,nitrofurantoin,methylene-blue,pegloticase,tafenoquine,toluidine-blue",
     ),
     ("HLA-A", "carbamazepine,oxcarbazepine"),
     (
         "HLA-B",
-        "abacavir,carbamazepine,oxcarbazepine,phenytoin,allopurinol",
+        "abacavir,carbamazepine,oxcarbazepine,phenytoin,allopurinol,fosphenytoin",
     ),
     ("IFNL3", "peginterferon-alfa-2a,peginterferon-alfa-2b"),
     ("MT-RNR1", "aminoglycosides"),
+    ("NAT2", "hydralazine"),
     ("NUDT15", "azathioprine,mercaptopurine,thioguanine"),
     (
         "RYR1",
@@ -752,6 +757,71 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert!(lines[1].contains("See the PharmCAT HTML report and the current CPIC guideline"));
         assert!(!lines[1].contains("standard dose"));
+    }
+
+    /// CPIC API `pair_view`, queried 2026-12-07: every pair at level A or B,
+    /// not provisional, with a guideline. A space in a drug name is a hyphen
+    /// in the table.
+    const CPIC_PAIRS: &[(&str, &str)] = &[
+        ("ABCG2", "rosuvastatin"),
+        (
+            "CACNA1S",
+            "desflurane,enflurane,halothane,isoflurane,methoxyflurane,sevoflurane,succinylcholine",
+        ),
+        ("CFTR", "ivacaftor"),
+        ("CYP2B6", "efavirenz,sertraline"),
+        (
+            "CYP2C19",
+            "amitriptyline,citalopram,clomipramine,clopidogrel,dexlansoprazole,doxepin,escitalopram,imipramine,lansoprazole,omeprazole,pantoprazole,sertraline,trimipramine,voriconazole",
+        ),
+        (
+            "CYP2C9",
+            "celecoxib,flurbiprofen,fluvastatin,fosphenytoin,ibuprofen,lornoxicam,meloxicam,phenytoin,piroxicam,tenoxicam,warfarin",
+        ),
+        (
+            "CYP2D6",
+            "amitriptyline,atomoxetine,clomipramine,codeine,desipramine,doxepin,fluvoxamine,hydrocodone,imipramine,metoprolol,nortriptyline,ondansetron,paroxetine,tamoxifen,tramadol,trimipramine,tropisetron,venlafaxine,vortioxetine",
+        ),
+        ("CYP3A5", "tacrolimus"),
+        ("CYP4F2", "warfarin"),
+        ("DPYD", "capecitabine,fluorouracil"),
+        (
+            "G6PD",
+            "dapsone,methylene-blue,nitrofurantoin,pegloticase,primaquine,rasburicase,tafenoquine,toluidine-blue",
+        ),
+        ("HLA-A", "carbamazepine"),
+        (
+            "HLA-B",
+            "abacavir,allopurinol,carbamazepine,fosphenytoin,oxcarbazepine,phenytoin",
+        ),
+        ("MT-RNR1", "aminoglycosides"),
+        ("NAT2", "hydralazine"),
+        ("NUDT15", "azathioprine,mercaptopurine,thioguanine"),
+        (
+            "RYR1",
+            "desflurane,enflurane,halothane,isoflurane,methoxyflurane,sevoflurane,succinylcholine",
+        ),
+        (
+            "SLCO1B1",
+            "atorvastatin,fluvastatin,lovastatin,pitavastatin,pravastatin,rosuvastatin,simvastatin",
+        ),
+        ("TPMT", "azathioprine,mercaptopurine,thioguanine"),
+        ("UGT1A1", "atazanavir"),
+        ("VKORC1", "warfarin"),
+    ];
+
+    #[test]
+    fn the_static_table_holds_every_current_cpic_pair() {
+        let mut missing = Vec::new();
+        for (gene, drugs) in CPIC_PAIRS {
+            let have: Vec<&str> = static_drugs(gene).unwrap_or("").split(',').collect();
+            for d in drugs.split(',').filter(|d| !d.is_empty()) {
+                if !have.contains(&d) {
+                    missing.push(format!("{gene}-{d}"));
+                }
+            }
+        }
+        assert!(missing.is_empty(), "missing CPIC pairs: {missing:?}");
     }
 
     #[test]
