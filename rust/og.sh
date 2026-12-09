@@ -94,7 +94,6 @@ rust_tree_hash() {
 # bind-mounted into OG_BUILDER and hashed into the source stamp.
 EMBEDDED_ASSETS=(
   assets/imprinted_regions.tsv
-  assets/acmg_sf.tsv
   assets/acmg_sf_extra_spans.tsv
   assets/carrier_genes.tsv
   assets/cpsr_acmg_primary.txt
