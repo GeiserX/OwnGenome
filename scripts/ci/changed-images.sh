@@ -33,9 +33,10 @@
 # Values are compared after the shell reads the file, so a comment or a
 # quoting change is not a change.
 #
-# --check fails when a row names another *_IMAGE variable of versions.env in
-# its command or its checks without `also=` for it (a bump of that image
-# would not run the row), or when a CANARY row is missing or marked `full`.
+# --check fails when a row names another variable of versions.env (an image
+# or a data variable) in its command, its checks or a tests/smoke/ script it
+# runs, without `also=` for it (a change of that variable would not run the
+# row), or when a CANARY row is missing or marked `full`.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
@@ -87,7 +88,7 @@ changed() {
   if is_flag TIP; then tip=true; fi
   if is_flag SMOKE_FULL_LABEL; then label=true; fi
   git -C "$root" cat-file -e "${base}^{commit}" 2>/dev/null || { echo "ERROR: ${base} is not a commit" >&2; return 2; }
-  files=$(git -C "$root" diff --name-only "$base" --)
+  files=$(git -C "$root" diff --name-only --no-renames "$base" --)
   files+=$'\n'$(git -C "$root" ls-files --others --exclude-standard)
   if $label; then
     echo "the pull request has the label smoke-full: every image" >&2
@@ -200,25 +201,48 @@ table() {
     {k++; if (index(ks, "," k ",")) print; else print "# (not picked for this run) " $1 " row " k}' "$tab"
 }
 
+# row_text ROOT LINE: the command and the checks of commands.tsv line LINE, on
+# one line, with every file of tests/smoke/ they run as /smoke/NAME (and the
+# files those run in turn), comment lines left out.
+row_text() {
+  local root=$1 text f name new=true
+  local -a seen=()
+  text=$(sed -n "${2}p" "${root}/tests/smoke/commands.tsv" | cut -f4-5)
+  while $new; do
+    new=false
+    while IFS= read -r name; do
+      f="${root}/tests${name}"
+      [[ " ${seen[*]} " == *" ${name} "* ]] && continue
+      seen+=("$name")
+      [ -f "$f" ] || continue
+      text+=" $(grep -vE '^[[:space:]]*#' "$f" | tr '\n\t' '  ')"
+      new=true
+    done < <(grep -oE '/smoke/[A-Za-z0-9_.-]+' <<< "$text" | sort -u)
+  done
+  tr '\n\t' '  ' <<< "$text"
+}
+
 # check ROOT: the table rules of --check.
 check() {
-  local root=$1 errs=0 line n
+  local root=$1 errs=0 line n var k opts
   local table="${root}/tests/smoke/commands.tsv"
   local out
-  # One pass: for each row, each other image of versions.env its command or
-  # its checks name as a whole word, without also= for it.
-  out=$(awk -F'\t' -v imgs="$(image_vars "${root}/versions.env" | paste -sd' ' -)" '
-    BEGIN { n = split(imgs, img, " ") }
-    /^#/ || /^[[:space:]]*$/ { next }
+  # For each row, each other variable of versions.env (an image or a data
+  # variable) that its command, its checks or a tests/smoke/ script it runs
+  # name as a whole word, without also= for it.
+  out=$(while IFS=$'\t' read -r var k opts line; do
+          printf '%s\t%s\t%s\t%s\n' "$line" "$var" "$opts" "$(row_text "$root" "$line")"
+        done < <(rows "$table") |
+    awk -F'\t' -v vars="$(grep -oE '^[A-Z][A-Z0-9_]*=' "${root}/versions.env" | tr -d = | awk '!seen[$0]++' | paste -sd' ' -)" '
+    BEGIN { n = split(vars, v, " ") }
     {
-      text = $4 "\t" $5
       for (i = 1; i <= n; i++) {
-        if (img[i] == $1) continue
-        if (text !~ ("(^|[^A-Za-z0-9_])" img[i] "([^A-Za-z0-9_]|$)")) continue
-        if (index("," $2 ",", ",also=" img[i] ",")) continue
-        printf "ERROR: commands.tsv:%d: the %s row reads %s without also=%s; a bump of %s would not run it\n", NR, $1, img[i], img[i], img[i]
+        if (v[i] == $2) continue
+        if ($4 !~ ("(^|[^A-Za-z0-9_])" v[i] "([^A-Za-z0-9_]|$)")) continue
+        if (index("," $3 ",", ",also=" v[i] ",")) continue
+        printf "ERROR: commands.tsv:%d: the %s row reads %s without also=%s; a change of %s would not run it\n", $1, $2, v[i], v[i], v[i]
       }
-    }' "$table")
+    }')
   if [ -n "$out" ]; then
     echo "$out" >&2
     errs=$(grep -c . <<< "$out")
@@ -232,7 +256,7 @@ check() {
     fi
   done
   [ "$errs" -eq 0 ] || return 1
-  echo "OK: every row that reads another image names it with also=, and the ${#CANARY[@]} canary rows exist."
+  echo "OK: every row that reads another versions.env variable names it with also=, and the ${#CANARY[@]} canary rows exist."
 }
 
 self_test() {
@@ -308,6 +332,9 @@ self_test() {
   echo more >> "${tmp}/tests/smoke/c_panel.bed"
   expect "a data file a script names without its extension picks that row" "C_IMAGE 2 | FASTP_IMAGE | SOMALIER_IMAGE | PYTHON_IMAGE | OG_IMAGE 1"
   reset
+  mkdir -p "${tmp}/old" && git -C "$tmp" mv tests/smoke/b_data.sh old/b_data.sh
+  expect "a file moved out of tests/smoke picks the rows that read it" "B_IMAGE 2 | FASTP_IMAGE | SOMALIER_IMAGE | PYTHON_IMAGE | OG_IMAGE 1"
+  git -C "$tmp" reset -q && reset && rm -rf "${tmp}/old"
   echo x > "${tmp}/tests/smoke/orphan.txt"
   expect "a file of tests/smoke that no row reads picks every image" \
     "A_IMAGE | B_IMAGE | C_IMAGE | AB_IMAGE | FASTP_IMAGE | SOMALIER_IMAGE | PYTHON_IMAGE | OG_IMAGE"
@@ -342,6 +369,17 @@ self_test() {
   # shellcheck disable=SC2016  # row text
   printf 'C_IMAGE\t-\t-\techo $AB_IMAGE_X\ttrue\n' >> "${tmp}/tests/smoke/commands.tsv"
   check_case "--check takes AB_IMAGE_X for no image name" ""
+  reset
+  # shellcheck disable=SC2016  # script text
+  echo 'echo "$C_DATA"' >> "${tmp}/tests/smoke/c.sh"
+  check_case "--check fails a script a row runs that reads a data variable without also=" "the C_IMAGE row reads C_DATA without also=C_DATA"
+  reset
+  # shellcheck disable=SC2016  # script text
+  echo 'echo ${C_DATA}' >> "${tmp}/tests/smoke/b_data.sh"
+  check_case "--check follows a script run by a script" "the B_IMAGE row reads C_DATA without also=C_DATA"
+  reset
+  printf '  # C_DATA is not read here\n' >> "${tmp}/tests/smoke/b.sh"
+  check_case "--check skips comment lines of a script" ""
   reset
   sub $'s/^PYTHON_IMAGE\t-/PYTHON_IMAGE\tfull/' "${tmp}/tests/smoke/commands.tsv"
   check_case "--check fails a canary row marked full" "canary row PYTHON_IMAGE 1 .* is marked full"
