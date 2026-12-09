@@ -44,7 +44,7 @@ Pinned in `versions.env`; [Image versions](versions.md) lists the current tags.
 ./scripts/41-bloodtype.sh your_name
 ```
 
-Both launchers use a verified companion gVCF when available. If the primary VCF has phased heterozygous genotypes near the blood-group markers, both launchers use that VCF to preserve the phase. In the standalone shell step, you can also pass a single VCF or gVCF path inside `GENOME_DIR` as the second argument to select it explicitly.
+Both launchers use a verified companion gVCF when available, so its reference blocks still count as homozygous-reference calls. If the primary VCF has phased heterozygous genotypes near the blood-group markers, both launchers copy that phase (GT and PS) onto the companion's record only where the position, REF, ALT and the two alleles are the same. A record that disagrees keeps the companion's unphased call, and the log says how many disagree. In the standalone shell step, you can also pass a single VCF or gVCF path inside `GENOME_DIR` as the second argument to select it explicitly.
 
 With `run-all.sh`: `TOOLS=...,bloodtype`. It is opt-in and needs no data, so a run lists step 41 only when `TOOLS` names it. In the Nextflow pipeline: `bloodtype` in `--tools` (processes `BLOODTYPE_REGIONS`, `BLOODTYPE_DEPTH` and `BLOODTYPE`).
 

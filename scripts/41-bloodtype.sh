@@ -113,7 +113,7 @@ echo "[2/3] The VCF's records around the marker sites, left-aligned (bcftools no
 # The BLOODTYPE process runs the same commands before og.
 # shellcheck disable=SC2016  # the program's $ belong to the inner bash and awk
 NORM_PROG='
-  MARKERS=$1 VCF=$2 REF=$3 W=$4 OUT=$5 DECLARE=$9 COMPANION=${10}
+  MARKERS=$1 VCF=$2 REF=$3 W=$4 OUT=$5 DECLARE=$9 COMPANION=${10} PHASE=${11}
   grep -v "^#" "$MARKERS" | tail -n +2 \
     | awk -F "\t" -v OFS="\t" "$6" | sort -k1,1 -k2,2n | awk -F "\t" -v OFS="\t" "$7" > "$W/bt_windows.bed"
   cut -f1 "$REF.fai" > "$W/bt_ref_contigs.txt"
@@ -127,14 +127,13 @@ NORM_PROG='
         break
       fi
     done
-    bcftools query -u "$region_flag" "$W/bt_windows.bed" -f "[%GT\n]" "$VCF" > "$W/bt_primary_gt.txt"
-    if awk -F "[|]" -v phased=0 "/^[0-9]+[|][0-9]+\$/ && \$1 != \$2 {phased = 1} END {exit !phased}" "$W/bt_primary_gt.txt"; then
-      echo "Using the primary VCF to preserve phased blood-group genotypes."
-    else
-      echo "Using the companion gVCF for blood-group genotype evidence."
-      VCF=$COMPANION
+    bcftools query -u "$region_flag" "$W/bt_windows.bed" -f "%CHROM\t%POS\t%REF\t%ALT[\t%GT\t%PS]\n" "$VCF" \
+      | awk -F "\t" "NF == 6 && \$5 ~ /^[0-9]+[|][0-9]+\$/ {split(\$5, a, \"|\"); if (a[1] != a[2]) print}" > "$W/bt_phased.tsv"
+    echo "Using the companion gVCF for blood-group genotype evidence."
+    if [ -s "$W/bt_phased.tsv" ]; then
+      echo "Phased genotypes from the primary VCF are kept where the companion has the same record and genotype."
     fi
-    rm -f "$W/bt_primary_gt.txt"
+    VCF=$COMPANION
   fi
   SEL=-T OVERLAP=--targets-overlap HDR=$VCF
   for x in csi tbi; do
@@ -153,17 +152,20 @@ NORM_PROG='
       HDR=$W/bt_header2.vcf
     fi
   fi
+  phase() {
+    if [ -s "$W/bt_phased.tsv" ]; then awk -F "\t" -v OFS="\t" "$PHASE" "$W/bt_phased.tsv" -; else cat; fi
+  }
   pick() {
     if [ ! -s "$1" ]; then bcftools view -h -Ov "$HDR"
     elif [ "$HDR" != "$VCF" ]; then { cat "$HDR"; gzip -cdf "$VCF" | awk "!/^#/"; } | bcftools view -T "$1" --targets-overlap record -Ov -
-    else bcftools view "$SEL" "$1" "$OVERLAP" record -Ov "$VCF"; fi | awk -F "\t" "$DECLARE"
+    else bcftools view "$SEL" "$1" "$OVERLAP" record -Ov "$VCF"; fi | phase | awk -F "\t" "$DECLARE"
   }
   pick "$W/bt_on_ref.bed" | bcftools norm -c w -f "$REF" -Ob -o "$W/bt_on_ref.bcf"
   pick "$W/bt_off_ref.bed" | bcftools view -Ob -o "$W/bt_off_ref.bcf"
   bcftools concat -Ou "$W/bt_on_ref.bcf" "$W/bt_off_ref.bcf" | bcftools sort -T "$W/bt_sort" -Oz -o "$OUT"
   bcftools index -f -t "$OUT"
   rm -f "$W/bt_windows.bed" "$W/bt_ref_contigs.txt" "$W/bt_on_ref.bed" "$W/bt_off_ref.bed" "$W/bt_on_ref.bcf" "$W/bt_off_ref.bcf" \
-    "$W/bt_header.vcf" "$W/bt_contigs.txt" "$W/bt_header2.vcf"'
+    "$W/bt_header.vcf" "$W/bt_contigs.txt" "$W/bt_header2.vcf" "$W/bt_phased.tsv"'
 # Each marker row 100 bp each side, under its chr name and without the chr
 # (og reads a VCF named either way); then the overlapping windows merged.
 # shellcheck disable=SC2016  # awk programs
@@ -187,9 +189,33 @@ DECLARE_AWK='function need(k, t) {if (!(k in d)) {d[k] = 1; a[++na] = "##" k t "
    n = split($8, f, ";"); for (i = 1; i <= n; i++) if (f[i] != ".") {k = f[i]; v = sub(/=.*/, "", k); need("INFO=<ID=" k, v ? ",Number=.,Type=String" : ",Number=0,Type=Flag")}
    n = split($9, f, ":"); for (i = 1; i <= n; i++) need("FORMAT=<ID=" f[i], f[i] == "GT" ? ",Number=1,Type=String" : ",Number=.,Type=String")}
   END {for (i = 1; i <= nh; i++) print h[i]; for (i = 1; i <= na; i++) print a[i]; if (c != "") print c; for (i = 1; i <= nr; i++) print r[i]}'
+# The companion's records, with the primary VCF's phased calls laid over them.
+# The first file holds the primary's phased heterozygous calls (CHROM, POS,
+# REF, ALT, GT, PS). A companion record takes that GT, and that PS, only where
+# CHROM, POS, REF and ALT are the same (a trailing <NON_REF> or <*> ALT of the
+# gVCF aside) and its own GT holds the same two alleles. Every other record,
+# and a record whose genotype disagrees, comes out as the companion wrote it.
+# shellcheck disable=SC2016
+PHASE_AWK='FILENAME == ARGV[1] {p[$1 SUBSEP $2 SUBSEP $3 SUBSEP $4] = $5 "\t" $6; next}
+  /^##FORMAT=<ID=PS,/ {d = 1}
+  /^#CHROM/ && !d {print "##FORMAT=<ID=PS,Number=1,Type=Integer,Description=" sprintf("%c", 34) "Phase set" sprintf("%c", 34) ">"}
+  /^#/ || NF != 10 {print; next}
+  {alt = $5; sub(/,<(NON_REF|\*)>$/, "", alt); k = $1 SUBSEP $2 SUBSEP $4 SUBSEP alt
+   if (!(k in p)) {print; next}
+   split(p[k], q, "\t"); nf = split($9, f, ":"); nv = split($10, v, ":")
+   if (f[1] != "GT" || split(v[1], a, /[\/|]/) != 2 || split(q[1], b, "|") != 2 \
+       || !((a[1] == b[1] && a[2] == b[2]) || (a[1] == b[2] && a[2] == b[1]))) {bad++; print; next}
+   v[1] = q[1]; ps = 0
+   for (i = 2; i <= nf; i++) if (f[i] == "PS") ps = i
+   if (!ps && q[2] != ".") {ps = nf + 1; $9 = $9 ":PS"}
+   if (ps) {for (i = nv + 1; i < ps; i++) v[i] = "."; if (ps > nv) nv = ps; v[ps] = q[2]}
+   s = v[1]; for (i = 2; i <= nv; i++) s = s ":" v[i]
+   $10 = s; kept++; print}
+  END {if (kept) print "  Phase from the primary VCF kept at " kept " record(s)." > "/dev/stderr"
+       if (bad) print "  NOTICE: " bad " phased record(s) of the primary VCF disagree with the companion gVCF; the companion call is kept, unphased." > "/dev/stderr"}'
 run_in -v "${PGP_ROOT}/assets:/pgp-assets:ro" --cpus 1 --memory 2g "$BCFTOOLS_IMAGE" bash -euo pipefail -c "$NORM_PROG" \
   _ /pgp-assets/bloodtype_markers.tsv "$(cpath "$VCF")" "$REF_FASTA_C" "$O" "$(cpath "$NORM")" "$WINDOWS_AWK" "$MERGE_AWK" \
-  "$CONTIG_AWK" "$DECLARE_AWK" "$COMPANION"
+  "$CONTIG_AWK" "$DECLARE_AWK" "$COMPANION" "$PHASE_AWK"
 [ -s "$NORM" ] || { echo "ERROR: no left-aligned VCF written (${NORM})" >&2; exit 1; }
 echo "[3/3] Blood group rules (og bloodtype report)..."
 run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -v "${PGP_ROOT}/assets:/pgp-assets:ro" --cpus 1 --memory 2g "$OG_IMAGE" \
