@@ -68,6 +68,11 @@ assets/par_grch38.bed
     https://www.ncbi.nlm.nih.gov/grc/human (docs/03-variant-calling.md). The
     file has no header because its readers take every line as an interval.
 
+assets/par_grch38_clair3.bed
+    assets/par_grch38.bed with every start and end one higher, for Clair3
+    v2.0.6, which looks up one-based VCF positions in it
+    (scripts/03e-clair3.sh).
+
 assets/parascopy_models_v1.7.txt
     Timofey Prodanov, Parascopy precomputed data,
     https://doi.org/10.5281/zenodo.15019940, CC BY 4.0. Changed: only the

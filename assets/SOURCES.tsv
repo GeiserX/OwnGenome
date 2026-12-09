@@ -52,6 +52,7 @@ assets/ownhealth/genome-facts.v1.json	OwnHealth, https://github.com/GeiserX/OwnH
 assets/ownhealth/grch38_refget.tsv	OwnGenome, written by scripts/ci/build-refget-table.sh from NCBI's RefSeq GRCh38 chromosome FASTA	GCF_000001405.26	GPL-3.0-or-later	NCBI's RefSeq GRCh38 chromosome FASTA (GCF_000001405.26)
 assets/ownhealth/sensitive_genes.tsv	OwnHealth, https://github.com/GeiserX/OwnHealth, data/genome/sensitive_genes.tsv, copied byte for byte (assets/ownhealth/VENDORED.tsv)	commit 117071ef325cd4e3c0bc3f6ade0aeef580a3b3aa	AGPL-3.0-or-later (OwnHealth's licence)	-
 assets/par_grch38.bed	Genome Reference Consortium, GRCh38 PAR1 and PAR2 coordinates, https://www.ncbi.nlm.nih.gov/grc/human (docs/03-variant-calling.md)	GRCh38	facts (coordinates), no restriction on use	-
+assets/par_grch38_clair3.bed	assets/par_grch38.bed with every start and end one higher, for Clair3 v2.0.6's one-based PAR lookup (scripts/03e-clair3.sh)	GRCh38	facts (coordinates), no restriction on use	-
 assets/paralog_loci.tsv	OwnGenome	-	GPL-3.0-or-later	-
 assets/paraphase_genes.tsv	OwnGenome	-	GPL-3.0-or-later	-
 assets/parascopy_models_v1.7.txt	Timofey Prodanov, Parascopy precomputed data, https://doi.org/10.5281/zenodo.15019940	1.7	CC-BY-4.0	Source: Timofey Prodanov, Parascopy precomputed data | licensed CC BY 4.0

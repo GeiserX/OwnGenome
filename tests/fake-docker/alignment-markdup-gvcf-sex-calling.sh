@@ -147,8 +147,16 @@ mkbam "$LRBAM" $'@HD\tVN:1.6\n@RG\tID:sample1\tSM:sample1\tPL:ONT\n'
 clair3_ran() { grep -q 'run_clair3' "$FAKE_DOCKER_LOG"; }
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 clair3-male env PLATFORM=ont CLAIR3_MODEL=/opt/models/r1041_e82_400bps_sup_v520 "${SCRIPTS}/03e-clair3.sh" sample1 male
-docker_log_has 'run_clair3\.sh .*--model_path=/opt/models/r1041_e82_400bps_sup_v520 .*--gender=male --par_regions_bed=/pgp/par_grch38\.bed' \
+docker_log_has 'run_clair3\.sh .*--model_path=/opt/models/r1041_e82_400bps_sup_v520 .*--gender=male --par_regions_bed=/pgp/par_grch38_clair3\.bed' \
   "Clair3 did not get the model override, --gender=male and the PAR BED"
+# Clair3 v2.0.6 looks up one-based VCF positions in the PAR BED: it gets
+# assets/par_grch38_clair3.bed, the standard BED with every start and end one
+# higher, so the last base of each PAR stays diploid.
+docker_log_has '/assets/par_grch38_clair3\.bed:/pgp/par_grch38_clair3\.bed:ro .*run_clair3\.sh' \
+  "Clair3 did not get the PAR BED shifted for its one-based lookup"
+shifted=$(awk -F'\t' -v OFS='\t' '{ print $1, $2 + 1, $3 + 1 }' "${REPO_ROOT}/assets/par_grch38.bed")
+[ "$shifted" = "$(cat "${REPO_ROOT}/assets/par_grch38_clair3.bed" 2>/dev/null)" ] \
+  || fail "assets/par_grch38_clair3.bed is not assets/par_grch38.bed plus one on every row"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 clair3-nosex env PLATFORM=hifi "${SCRIPTS}/03e-clair3.sh" sample1
 if awk '/run_clair3/ && /--gender/ { bad = 1 } END { exit !bad }' "$FAKE_DOCKER_LOG"; then
@@ -162,7 +170,7 @@ mkdir -p "$(dirname "$status")"
 printf 'meta\tdeclared_sex\tmale\n' > "$status"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 clair3-saved-sex env PLATFORM=hifi "${SCRIPTS}/03e-clair3.sh" sample1
-docker_log_has 'run_clair3\.sh .*--gender=male --par_regions_bed=/pgp/par_grch38\.bed' \
+docker_log_has 'run_clair3\.sh .*--gender=male --par_regions_bed=/pgp/par_grch38_clair3\.bed' \
   "Clair3 did not use the recorded male ploidy settings"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 clair3-explicit-sex env PLATFORM=hifi "${SCRIPTS}/03e-clair3.sh" sample1 female
