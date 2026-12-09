@@ -11,7 +11,9 @@ run-name: ${{ github.event_name == 'workflow_dispatch' && format('E2E dispatch j
 # call. The jobs, see docs/testing.md (prs-memory: docs/25-prs.md#memory):
 #
 #   build-fixture  builds the data set and publishes it as release assets
-#                  under the tag in tests/fixtures/VERSION. Runs on pull
+#                  under the tag in tests/fixtures/VERSION, with the checked
+#                  copies of the downloads tests/fixtures/mirrors.tsv lists
+#                  (scripts/ci/mirror.sh). Runs on pull
 #                  requests (a dispatch-only job could not run before this
 #                  file is on main), on a scheduled run that runs cases and
 #                  on dispatch; it does nothing when the release already
@@ -278,6 +280,27 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # Checked copies of the downloads that failed e2e legs at their source
+      # (Zenodo, EBI, MPI-EVA, Harvard Dataverse, Exomiser's data server),
+      # kept as assets of the same release: each row of
+      # tests/fixtures/mirrors.tsv whose asset the release lacks is
+      # downloaded from its source, held to its sha256 and uploaded. The
+      # data of the fixture itself does not change, so VERSION does not
+      # either. A source that is down only warns (the legs then use the
+      # source, and the next run tries again); a sha256 that differs is red.
+      # Not on a fork's pull request, whose token cannot upload.
+      - name: Publish the mirrored downloads
+        if: >-
+          github.event_name != 'pull_request' ||
+          github.event.pull_request.head.repo.full_name == github.repository
+        timeout-minutes: 90
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.need.outputs.tag }}
+          MIRROR_TRIES: 2
+          MIRROR_TRANSFER_BUDGET: 1200
+        run: scripts/ci/mirror.sh publish "$TAG"
+
   # Which cases run (scripts/ci/e2e-scope.sh). On a pull request: none when
   # it changes no path in the e2e scope, every case when it changes shared
   # wiring or carries the label e2e-full, else the smoke cases plus the cases
@@ -315,6 +338,9 @@ jobs:
 
       - name: Every case has a paths row
         run: scripts/ci/e2e-scope.sh check
+
+      - name: The mirror list is well formed
+        run: scripts/ci/mirror.sh check
 
       # Three dots: what the branch changed since it left main, whatever
       # main did meanwhile. The label is read now, not from the event, so a
@@ -1048,6 +1074,12 @@ jobs:
           # The most seconds one data cache fill may take; a fill still
           # running then fails its case instead of the leg's time limit.
           E2E_DATA_BUDGET: 2400
+          # Pull requests, batch tips, main and dispatches take the pinned
+          # downloads from their mirror first (the fixture release for
+          # tests/fixtures/mirrors.tsv, E2E_DATA_MIRROR for the data cache);
+          # the scheduled runs from their source first, as users do, and say
+          # so with a warning when they had to fall back to the mirror.
+          E2E_FETCH_ORDER: ${{ github.event_name == 'schedule' && 'live-first' || 'mirror-first' }}
           E2E_BASE_OUT: ${{ matrix.job == 'base' && format('{0}/base.tar.zst', runner.temp) || '' }}
           E2E_BASE_IN: ${{ matrix.job != 'base' && format('{0}/e2e-base/base.tar.zst', runner.temp) || '' }}
           # Keep the downloads to the end of the job only when a save step uses them.

@@ -43,7 +43,15 @@ REAL="${CASE_TMP}/aadr"
 mkdir -p "$REAL"
 for e in ANNO:anno IND:ind SNP:snp; do
   id_var="AADR_${e%%:*}_ID" md5_var="AADR_${e%%:*}_MD5"
-  curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 -o "${REAL}/aadr.${e#*:}" "https://dataverse.harvard.edu/api/access/datafile/${!id_var}"
+  # From the fixture release when the runner put it in its mirror folder
+  # (scripts/ci/mirror.sh), else from Harvard Dataverse; the md5 check below
+  # holds either copy to versions.env's pin.
+  m="${E2E_MIRROR_CACHE:-}/case/aadr/aadr.${e#*:}"
+  if [ -n "${E2E_MIRROR_CACHE:-}" ] && [ -s "$m" ]; then
+    cp "$m" "${REAL}/aadr.${e#*:}"
+  else
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 -o "${REAL}/aadr.${e#*:}" "https://dataverse.harvard.edu/api/access/datafile/${!id_var}"
+  fi
   check_eq "AADR ${AADR_VERSION} .${e#*:}: the md5 versions.env pins" "$(md5sum "${REAL}/aadr.${e#*:}" | cut -d' ' -f1)" "${!md5_var}"
 done
 "${REPO}/bin/og" ancient select --anno "${REAL}/aadr.anno" --ind "${REAL}/aadr.ind" \
