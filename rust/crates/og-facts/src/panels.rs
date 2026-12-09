@@ -70,6 +70,9 @@ pub struct Panels {
     pub lpa: Vec<Site>,
     /// The site of each one-site PGx gene, which a PGx fact cites.
     pub pgx_sites: Vec<(String, Site)>,
+    /// GRCh38's pseudoautosomal regions (`assets/par_grch38.bed`), where a
+    /// male has two copies of chrX and chrY as on an autosome.
+    pub par: og_intervals::sets::Sets,
 }
 
 /// The PGx genes PharmCAT calls from one site, GRCh38 (PharmCAT's allele
@@ -165,6 +168,10 @@ impl Panels {
             p.sensitive
                 .push((span(&r, &f)?, col(&r, "group", &f)?.to_owned()));
         }
+        let f = assets.join("par_grch38.bed");
+        let bed = std::fs::File::open(&f).map_err(|e| format!("{}: {e}", f.display()))?;
+        p.par = og_intervals::sets::Sets::read(std::io::BufReader::new(bed))
+            .map_err(|e| format!("{}: {e}", f.display()))?;
         let f = oh.join("grch38_refget.tsv");
         for r in rows(&f)? {
             let len = col(&r, "length", &f)?
@@ -245,6 +252,12 @@ impl Panels {
     /// Whether a position is inside OwnHealth's sensitive gene spans.
     pub fn in_sensitive_span(&self, chrom: &str, pos: u64) -> bool {
         self.sensitive.iter().any(|(s, _)| s.holds(chrom, pos))
+    }
+
+    /// Whether the 1-based `pos` on chrX or chrY is outside the PARs, where
+    /// a male has one copy.
+    pub fn haploid_in_male(&self, chrom: &str, pos: u64) -> bool {
+        matches!(chrom, "chrX" | "chrY") && !self.par.contains_pos(chrom, pos)
     }
 
     /// Whether a position is inside the carrier-panel gene spans.
