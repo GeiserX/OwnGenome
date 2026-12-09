@@ -8,7 +8,7 @@ use crate::model::{
     Card, Colour, HtmlPart, Inline, Line, Malformed, Section, State, Summary, get, need, num, py,
     truthy,
 };
-use crate::notes::{self, ROH_BAND_NOTE, ROH_F_NOTE, ROH_NOTE, ROH_UPD_NOTE};
+use crate::notes::{self, ROH_BAND_NOTE, ROH_F_NOTE, ROH_NOTE, ROH_UPD_NOTE, ROH_UPD_SCOPE_NOTE};
 use crate::{html, text};
 
 const PATH: &str = "sections.roh.data";
@@ -117,7 +117,7 @@ fn items(d: &Section<'_>) -> Result<Vec<Item>, Malformed> {
         out.push(Item::Caveats(vec![ROH_UPD_NOTE]));
     }
     if f_roh.is_some() {
-        let mut c = vec![ROH_F_NOTE];
+        let mut c = vec![ROH_F_NOTE, ROH_UPD_SCOPE_NOTE];
         if d.get("relationship")?.is_some_and(truthy) {
             c.push(ROH_BAND_NOTE);
         }

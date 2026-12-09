@@ -1460,6 +1460,24 @@ fn roh_reports_distinguish_an_upd_hint_from_a_relationship_band() {
 }
 
 #[test]
+fn roh_reports_without_an_upd_hint_state_what_the_check_does_not_assess() {
+    let d = Sample::new("report-roh-upd-scope", "S");
+    put_roh_spread(&d);
+    with_reports(&d, |txt, html| {
+        for report in [txt, html] {
+            assert!(!report.contains("may come from one parent"));
+            has(
+                report,
+                &[
+                    "The UPD check flags only a chromosome with at least 20 MB",
+                    "It does not assess shorter or terminal runs",
+                ],
+            );
+        }
+    });
+}
+
+#[test]
 fn annotsv_reports_list_rule_downgrades_separately() {
     let d = Sample::new("report-annotsv-rules", "S");
     put_annotsv_checked(&d, false);

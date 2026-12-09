@@ -216,7 +216,7 @@
     chr2:10000001-17000000  7.0MB
   F_ROH: 0.0294 (7.0 MB in runs of 5 MB or more, over 1 covered autosomes); nearest: no band (partial or unverified chromosome scope)
   Partial or unverified chromosome scope: no relationship band or UPD flag. F_ROH uses only the listed chromosomes, not callable bases.
-  F_ROH is the share of the autosomes (outside the bands) in runs of 5 MB or more.
+  F_ROH is the share of the autosomes (outside the bands) in runs of 5 MB or more. The UPD check flags only a chromosome with at least 20 MB in runs of 5 MB or more, over half of all such runs: whole-chromosome isodisomy. It does not assess shorter or terminal runs, so no flag does not rule out a segmental UPD, for example a terminal run on a chromosome with an imprinted region (docs/11-roh-analysis.md).
   Autosomes only: chrX and chrY are left out, and so is the part of a segment in a centromere or heterochromatin band (GRCh38 cytoband acen, gvar, stalk), where few markers map. No population allele frequencies were used (bcftools roh --AF-dflt 0.4): read the total and the short segments as rough; the long segments are the signal.
 
 ################################################################################
