@@ -26,8 +26,8 @@ fn whole(v: &Value, key: &str) -> Result<String, Malformed> {
         .ok_or_else(|| Malformed(format!("{PATH}.{key} is not a number")))
 }
 
-/// The detection limit sentence: the VAF found 8 times in 10 at this depth,
-/// or that no gene has the depth to find a clone.
+/// The read-support limit sentence: the VAF at which a clone in the median
+/// gene has enough reads 8 times in 10, or that no gene has a gene-wide limit.
 pub fn limit_line(d: &Section<'_>) -> Result<String, Malformed> {
     read_support_line(d, !assessable_shares(d)?.is_empty())
 }
@@ -45,14 +45,27 @@ fn read_support_line(d: &Section<'_>, shares_present: bool) -> Result<String, Ma
                 ));
             }
             Ok(format!(
-                "Detection limit: a clone of VAF about {}% or more is found 8 times in 10 at this depth \
-                 (median {}x over the genes' coding exons). CHIP starts at a VAF of 2%: smaller clones are \
-                 likely missed, so no call does not rule one out.",
+                "Read-support limit: at a VAF of about {}%, a clone in the median CHIP gene has enough \
+                 reads with the change 8 times in 10 at this depth (median {}x over the genes' coding \
+                 exons). The caller and its filters can miss more. CHIP starts at a VAF of 2%, so no call \
+                 does not rule one out.",
                 pycompat::fmt::fixed(pct * 100.0, 0),
                 whole(d.need("median_depth")?, "median_depth")?
             ))
         }
-        None => Ok("No CHIP gene has the depth to find a clone: no result either way.".to_owned()),
+        // A partly covered gene can still have a well-covered hotspot, so a
+        // call can stand beside a missing gene-wide limit.
+        None => Ok(match calls(d)?.len() {
+            0 => "No CHIP gene has the depth for a gene-wide read-support limit. No call does not \
+                  rule out CHIP."
+                .to_owned(),
+            1 => "No CHIP gene has the depth for a gene-wide read-support limit. The call above comes \
+                  from a site with enough reads; no call elsewhere does not rule out CHIP."
+                .to_owned(),
+            _ => "No CHIP gene has the depth for a gene-wide read-support limit. The calls above come \
+                  from sites with enough reads; no call elsewhere does not rule out CHIP."
+                .to_owned(),
+        }),
     }
 }
 

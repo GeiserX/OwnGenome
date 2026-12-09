@@ -233,29 +233,31 @@
     return box;
   }
 
-  // CHIP: each call's VAF against the smallest VAF this depth can see in its own gene. The genes differ:
-  // below the smallest limit no gene sees a clone, between the smallest and the largest some genes do.
+  // CHIP: each call's VAF against its own gene's read-support limit, the VAF at which a clone has enough
+  // reads with the change 8 times in 10 at this depth. It is an estimate over the gene's coding bases, not
+  // what the caller detects: a well-covered site can still give a call below it.
   function vafChart(w) {
     var box = el('div', { 'class': 'widget w-vaf', 'data-widget': 'vaf' });
     var max = w.max || 0.5;
     var limits = (w.genes || []).map(function (g) { return g.limit; }).filter(function (x) { return typeof x === 'number'; });
     var lo = limits.length ? Math.min.apply(null, limits) : null, hi = limits.length ? Math.max.apply(null, limits) : null;
     var parts = [];
-    if (lo !== null) { parts.push(band('w-blind', 0, lo, max, 'below the detection limit of every gene at this depth')); }
-    if (hi !== null && hi > lo) { parts.push(band('w-part', lo, hi, max, 'below the detection limit of some genes at this depth')); }
-    // A call's own gene limit, in words: a call below it is a clone that depth sees only now and then.
+    if (lo !== null) { parts.push(band('w-blind', 0, lo, max, 'below the read-support limit of every gene at this depth')); }
+    if (hi !== null && hi > lo) { parts.push(band('w-part', lo, hi, max, 'below the read-support limit of some genes at this depth')); }
+    // A call's own gene limit, in words: a call below it came from a site with more reads than the gene's average.
     var own = function (c) {
       return typeof c.limit === 'number' ? (c.vaf < c.limit ? 'below' : 'above') + ' the limit of ' + c.gene + ' at this depth (' + c.limit + ')'
-        : 'no detection limit for ' + c.gene;
+        : 'no gene-wide read-support limit for ' + c.gene;
     };
     (w.calls || []).forEach(function (c) {
       parts.push(mark('w-call' + (typeof c.limit === 'number' && c.vaf < c.limit ? ' w-low' : ''), c.vaf, max,
         c.gene + ' ' + (c.change || '') + ': VAF ' + c.vaf + ', ' + own(c)));
     });
     var head = whead('Variant allele fraction', (w.calls || []).length ? (w.calls.length + ' call' + (w.calls.length > 1 ? 's' : ''))
-      : 'no call above the limit');
-    var legend = (lo !== null ? 'Hatched: below the smallest VAF this depth can see in any of the ' + limits.length + ' genes (' + lo +
-      '); a clone that small is not seen. ' + (hi > lo ? 'Shaded: up to ' + hi + ', seen in some genes and not in others (the table below has each gene\'s limit). ' : '') : '') +
+      : 'no call');
+    var legend = (lo !== null ? 'Hatched: below the smallest read-support limit of the ' + limits.length + ' genes (' + lo +
+      '), the VAF at which a clone has enough reads with the change 8 times in 10 at this depth. A smaller clone can still be called at a well-covered site, and the caller can miss more. ' +
+      (hi > lo ? 'Shaded: up to ' + hi + ', below the limit of some genes and not others (the table below has each gene\'s limit). ' : '') : '') +
       'Scale VAF 0 to ' + max + '.';
     add(box, wrow(head, trackOf(max, parts), legend));
     if ((w.calls || []).length) {
@@ -265,8 +267,8 @@
     }
     if ((w.genes || []).length) {
       var d = el('details', { 'class': 'w-fallback' });
-      add(d, el('summary', {}, 'Detection limit per gene'));
-      add(d, U.table({ columns: ['Gene', 'Mean depth', 'Smallest VAF seen', 'Status'],
+      add(d, el('summary', {}, 'Read-support limit per gene'));
+      add(d, U.table({ columns: ['Gene', 'Mean depth', 'Read-support limit (VAF)', 'Status'],
         rows: w.genes.map(function (g) { return [g.gene, g.depth === null ? '.' : String(g.depth), g.limit === null ? '.' : String(g.limit), g.status || '.']; }) }, 40));
       add(box, d);
     }

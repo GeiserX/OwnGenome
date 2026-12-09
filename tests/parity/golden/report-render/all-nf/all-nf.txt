@@ -216,7 +216,7 @@
 ## Clonal Haematopoiesis (CHIP, step 49)
 ---
   No CHIP call.
-  No CHIP gene has the depth to find a clone: no result either way.
+  No CHIP gene has the depth for a gene-wide read-support limit. No call does not rule out CHIP.
   Too shallow or not on the reference: DNMT3A.
   0 other protein changes listed, not counted: chip/S_chip.tsv.
   Clonal haematopoiesis is common with age and most people with it never get a blood cancer: a call here is not a diagnosis. A call is a change in a CHIP gene's published classes, found by Mutect2 without a matched normal; one at a VAF of 35% or more is left out as possibly inherited. docs/49-chip.md says how to read it.

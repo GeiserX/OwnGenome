@@ -461,7 +461,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let calls = array(d, "calls")?;
             out.fact("CHIP calls", calls.len().to_string());
             out.fact(
-                "Typical detection limit at this depth (VAF)",
+                "Median read-support limit (VAF)",
                 cell(val(d, "median_limit")),
             );
             out.fields_table(
