@@ -1286,6 +1286,71 @@ fn read_depth_alleles_add_a_shared_risk() {
 }
 
 #[test]
+fn a_dominant_gjb2_finding_is_no_dfnb1_pair_with_the_deletion() {
+    // del(GJB6-D13S1830) is a recessive DFNB1 allele. A GJB2 finding named
+    // for the dominant keratitis-ichthyosis-deafness syndrome does not pair
+    // with it as a shared risk; one named for DFNB1A does.
+    let f = Fixture::new();
+    let t = Dir::new("cn-dfnb1");
+    let ped = t.put(
+        "ped.tsv",
+        "sample\tsex\tfather\tmother\tpartner\nC\tfemale\t.\t.\tD\nD\tmale\t.\t.\tC\n",
+    );
+    let c_hits = t.put("C.vcf", &format!("{HEAD}{}", f.hit("UGT1A1", "0/1", 0)));
+    let c_iv = t.put(
+        "C_cn_intervals.tsv",
+        &[
+            IVH.to_owned(),
+            ivrow("GJB6_D13S1830", "chr13", 20223037, 20531806, DEL1),
+        ]
+        .concat(),
+    );
+    let gjb2 = |clndn: &str| {
+        f.hit("GJB2", "0/1", 0)
+            .replace(";CLNSIG=", &format!(";CLNDN={clndn};CLNSIG="))
+    };
+    let screen = |name: &str, clndn: &str| {
+        let d = t.put(&format!("{name}.vcf"), &format!("{HEAD}{}", gjb2(clndn)));
+        let out = t.path(name);
+        let (cc, cd, ic) = (format!("C={c_hits}"), format!("D={d}"), format!("C={c_iv}"));
+        let (rc, log) = og(
+            "screen",
+            &[
+                "--pedigree",
+                &ped,
+                "--genes",
+                &f.genes,
+                "--clinvar",
+                &cc,
+                "--clinvar",
+                &cd,
+                "--cn-intervals",
+                &ic,
+                "--out-dir",
+                &out,
+            ],
+        );
+        assert_eq!(rc, 0, "{log}");
+        shared_head(&read(&format!("{out}/couple_C_D.md")))
+    };
+    let line = "- **GJB2/GJB6 (DFNB1)**: C: del(GJB6-D13S1830) present (read depth, step 35: 1 of 2 copies); D: ";
+    let kid = screen("kid", "Keratitis-ichthyosis-deafness_syndrome");
+    assert!(kid.contains(line), "{kid}");
+    assert!(
+        kid.contains("Condition-specific review")
+            && !kid.contains("Both partners may carry a change in GJB2/GJB6 (DFNB1)"),
+        "{kid}"
+    );
+    let dfnb1a = screen("dfnb1a", "Deafness,_autosomal_recessive_1A");
+    assert!(
+        dfnb1a.contains(line)
+            && dfnb1a.contains("Both partners may carry a change in GJB2/GJB6 (DFNB1)")
+            && !dfnb1a.contains("Condition-specific review: a finding here"),
+        "{dfnb1a}"
+    );
+}
+
+#[test]
 fn a_half_call_is_one_copy() {
     let f = Fixture::new();
     let t = Dir::new("half");

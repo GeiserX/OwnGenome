@@ -10,7 +10,7 @@ No listed non-X-linked gene has findings in both partners in the gene table. See
 
 Possible shared risk from read depth (step 35's carrier deletion alleles, not in the gene table):
 
-- **GJB2/GJB6 (DFNB1)**: C: del(GJB6-D13S1830) present (read depth, step 35: 1 of 2 copies); D: chr13:20190221 A>G het, Pathogenic, 2 stars, ClinVar 90000. Both partners may carry a change in GJB2/GJB6 (DFNB1): the gene table does not count read-depth alleles, so a clinical test has to confirm them before the chance for a child can be given.
+- **GJB2/GJB6 (DFNB1)**: C: del(GJB6-D13S1830) present (read depth, step 35: 1 of 2 copies); D: chr13:20190221 A>G het, Pathogenic, 2 stars, ClinVar 90000. Condition-specific review: a finding in GJB2/GJB6 (DFNB1) here does not name the recessive condition the list gives for its gene, so it may not combine with the read-depth allele in a child. A clinical review of the finding, and a clinical test of the read-depth allele, have to come before any chance for a child.
 
 ## X-linked findings
 
