@@ -492,6 +492,78 @@ fn check_against_somalier() {
     );
 }
 
+/// Second cousins and first cousins once removed: c, d and e below are
+/// relatives the pedigree declares, under the third-degree bin.
+const DISTANT_PED: &str = "sample\tsex\tfather\tmother\tpartner\n\
+                           gp\tmale\t.\t.\t.\n\
+                           gm\tfemale\t.\t.\t.\n\
+                           a\tmale\tgp\tgm\t.\n\
+                           b\tfemale\tgp\tgm\t.\n\
+                           x\tmale\ta\t.\t.\n\
+                           c\tfemale\t.\tb\t.\n\
+                           d\tmale\tx\t.\t.\n\
+                           e\tfemale\t.\tc\t.\n";
+
+#[test]
+fn distant_relatives_are_not_declared_unrelated() {
+    let d = Tmp::new("distant");
+    let (rc, out) = prepare(&d, DISTANT_PED, &["c", "d", "e"], &[]);
+    assert!(rc == 0, "prepare: the pedigree is valid (exit {rc}): {out}");
+    assert!(
+        out.contains(
+            "c and d: declared fourth degree or more distant (expected relatedness 0.062)"
+        ),
+        "prepare names first cousins once removed as relatives: {out}"
+    );
+    // c-d first cousins once removed (1/16) measured low, d-e second
+    // cousins (1/32) measured in the third-degree bin, c-e mother and child.
+    let pairs = pairs_file(
+        &d.j("pairs.tsv"),
+        &[
+            ("c", "d", "0.02", 300, 5000),
+            ("d", "e", "0.10", 200, 5000),
+            ("c", "e", "0.50", 2, 5000),
+        ],
+    );
+    let out_tsv = d.j("rel.tsv");
+    let (rc, out) = run(&[
+        "check",
+        "--members",
+        &d.j("out/members.tsv"),
+        "--pairs",
+        &pairs,
+        "--out",
+        &out_tsv,
+    ]);
+    assert!(rc == 0, "check: no pair stops it (exit {rc}): {out}");
+    let rows = tsv(&out_tsv);
+    let row = |a: &str, b: &str| {
+        rows.iter()
+            .find(|r| get(r, "sample_a") == a && get(r, "sample_b") == b)
+            .unwrap_or_else(|| panic!("no row {a} {b}: {rows:?}"))
+    };
+    for (a, b) in [("c", "d"), ("d", "e")] {
+        assert_eq!(
+            get(row(a, b), "declared"),
+            "fourth degree or more distant",
+            "{a} {b}"
+        );
+    }
+    let low = row("c", "d");
+    assert_eq!(get(low, "verdict"), "ok");
+    assert!(
+        !get(low, "reason").contains("as declared")
+            && get(low, "reason").contains("cannot tell relatives beyond third degree"),
+        "a declared distant relative measured low is no 'unrelated, as declared': {low:?}"
+    );
+    let close = row("d", "e");
+    assert_eq!(get(close, "verdict"), "warn");
+    assert!(
+        !get(close, "reason").contains("declared unrelated"),
+        "the pedigree did not declare them unrelated: {close:?}"
+    );
+}
+
 const HEAD: &str = "##fileformat=VCFv4.2\n\
                     ##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Consequence annotations from Ensembl VEP. \
                     Format: Allele|Consequence|IMPACT|SYMBOL\">\n";
