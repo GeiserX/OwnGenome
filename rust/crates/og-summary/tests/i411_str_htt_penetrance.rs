@@ -409,6 +409,39 @@ fn locus_specific_intermediate_results_use_penetrance_and_sequence_caveats() {
     }
 }
 
+#[test]
+fn fgf14_200_to_249_reads_uncertain_with_the_purity_caveat() {
+    // (allele, its interval, clinical status, a note it must hold).
+    for (n, bounds, want, has) in [
+        (180, "180-180", "", ""),
+        (199, "199-199", "", ""),
+        (200, "200-200", "uncertain", "200–249"),
+        (220, "215-225", "uncertain", "repeat purity"),
+        (249, "249-249", "uncertain", "200–249"),
+        // An interval that reaches 250 resolves neither range.
+        (245, "240-255", "uncertain", "does not resolve"),
+        (260, "260-260", "review", "250–300"),
+    ] {
+        let row = rec(
+            "FGF14",
+            SPAN2,
+            &format!("20/{n}"),
+            &format!("20-20/{bounds}"),
+            ["12/12", "0/0", "0/0"],
+            "normal,pre_mutation",
+        );
+        let ls = loci(&format!("fgf14-{n}-{bounds}"), &row);
+        let row = locus(&ls, "FGF14");
+        let status = get(row, "clinical_status").map_or("", text);
+        let note = get(row, "clinical_note").map_or("", text);
+        assert_eq!(status, want, "{n} {bounds}: {row:?}");
+        assert!(note.contains(has), "{n} {bounds}: {note}");
+        if !want.is_empty() {
+            assert!(note.contains("purity"), "{n} {bounds}: {note}");
+        }
+    }
+}
+
 const SPAN2: &str = "SPANNING/SPANNING";
 
 #[test]
