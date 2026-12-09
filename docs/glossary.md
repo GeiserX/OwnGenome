@@ -46,7 +46,7 @@ Terms used throughout this pipeline's documentation, explained for people who ar
 
 **FASTQ** — A text-based format for storing raw sequencing reads and their quality scores. Paired-end sequencing produces two files (R1 and R2).
 
-**gnomAD** — Genome Aggregation Database. Contains allele frequencies from ~140,000 exomes and ~76,000 genomes. The standard reference for how common a variant is in healthy populations.
+**gnomAD** — Genome Aggregation Database. Version 4.1 holds allele frequencies from 730,947 exomes and 76,215 genomes. The standard reference for how common a variant is in the general population. Its participants are not a screened healthy cohort: they were not checked for each condition, cohorts recruited for severe paediatric disease are left out, but people with adult-onset conditions (in biobanks and adult case-control studies) are in it, so a disease allele can be present.
 
 **GRCh37 / hg19** — The older human genome reference assembly (2009). Some vendors still deliver data aligned to this build.
 

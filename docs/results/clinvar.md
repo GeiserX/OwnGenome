@@ -76,7 +76,7 @@ VEP annotates every variant with:
 
 The single most useful annotation VEP adds is the **gnomAD allele frequency** — how common a variant is in the general population. Step 13 runs VEP with `--everything`, which turns on both `--af_gnomade` and `--af_gnomadg`, so each variant gets two frequencies: `gnomADe_AF` from gnomAD's exomes and `gnomADg_AF` from its genomes. A non-coding variant outside exome capture regions has no exome frequency but can still have a genome frequency, so check both before calling a variant absent from gnomAD. The recipes below do that.
 
-**Key principle:** A variant that is common in healthy people is almost certainly benign, regardless of what any prediction tool says.
+**Key principle:** A variant that is common in the general population is almost certainly benign for a rare, severe disease, regardless of what any prediction tool says. gnomAD is not a screened healthy cohort, though: it leaves out cohorts recruited for severe paediatric disease but includes people with adult-onset conditions, so presence in gnomAD alone does not make a variant benign.
 
 | gnomAD AF | Interpretation | Action |
 |---|---|---|
