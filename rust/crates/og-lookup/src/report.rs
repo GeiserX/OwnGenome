@@ -105,6 +105,25 @@ fn zygosity<T: PartialEq>(bases: &[Option<T>]) -> &'static str {
     }
 }
 
+/// Whether a normalised chromosome is the mitochondrial genome.
+fn is_mito(chrom: &str) -> bool {
+    matches!(chrom.strip_prefix("chr").unwrap_or(chrom), "M" | "MT")
+}
+
+/// [`zygosity`], except that a full call on chrM is an "mtDNA call": mtDNA
+/// has many copies per cell, so homozygous and heterozygous do not apply.
+fn zygosity_on<T: PartialEq>(chrom: &str, bases: &[Option<T>]) -> &'static str {
+    match zygosity(bases) {
+        "hemizygous" | "homozygous" | "heterozygous" if is_mito(chrom) => "mtDNA call",
+        word => word,
+    }
+}
+
+/// What a germline genotype on chrM does not show.
+const MITO_NOTE: &str = "mtDNA: a germline call on DNA with many copies per cell. It does not \
+    measure heteroplasmy and can miss a variant carried by a minority of the copies; see the \
+    mitochondrial analysis (step 20).";
+
 fn fmt_gt(bases: &[Option<&str>], phased: bool) -> String {
     if bases.is_empty() {
         return ".".into();
@@ -240,14 +259,16 @@ fn site_genotype(
                 .collect::<Vec<_>>()
                 .join(if phased { "|" } else { "/" });
             let what = if idx.iter().all(is_ref) {
-                if idx.len() == 1 && biologically_haploid(chrom, pos, summary) {
+                if is_mito(chrom) {
+                    "mtDNA reference call"
+                } else if idx.len() == 1 && biologically_haploid(chrom, pos, summary) {
                     "hemizygous reference"
                 } else {
                     "homozygous reference"
                 }
             } else {
                 let marks: Vec<Option<u8>> = idx.iter().map(|i| is_ref(i).then_some(0)).collect();
-                zygosity(&marks)
+                zygosity_on(chrom, &marks)
             };
             lines.push(format!(
                 "genotype: {gt} ({what}, inside the reference block {at})"
@@ -261,14 +282,14 @@ fn site_genotype(
             r.ref_,
             r.real_alts().join(","),
             fmt_gt(&bases, phased),
-            zygosity(&bases)
+            zygosity_on(chrom, &bases)
         ));
     } else {
         let alts = r.real_alts().join(",");
         lines.push(format!(
             "genotype: {} ({}; REF {}, ALT {})",
             fmt_gt(&bases, phased),
-            zygosity(&bases),
+            zygosity_on(chrom, &bases),
             r.ref_,
             if alts.is_empty() { "." } else { &alts }
         ));
@@ -279,6 +300,9 @@ fn site_genotype(
             "filter: {} (the caller did not pass this call; read it as uncertain)",
             r.filter
         ));
+    }
+    if is_mito(chrom) {
+        lines.push(MITO_NOTE.into());
     }
     Ok(lines)
 }
@@ -409,7 +433,7 @@ fn site(a: &Ask, out: &mut String) -> Result<(), Error> {
                         r.ref_,
                         r.alts.join(","),
                         fmt_gt(&bases, phased),
-                        zygosity(&bases)
+                        zygosity_on(&chrom, &bases)
                     ),
                 );
                 for line in annotation_lines(r, &ann.csq, None, "    ", a.hide_secondary) {
@@ -542,7 +566,7 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
                     r.ref_,
                     r.alts.join(","),
                     fmt_gt(&bases, phased),
-                    zygosity(&bases),
+                    zygosity_on(&chrom, &bases),
                     if ids.is_empty() { "no rsID" } else { &ids },
                     depth_text(r)
                 ),
@@ -576,7 +600,7 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
                     r.ref_,
                     r.real_alts().join(","),
                     fmt_gt(&bases, phased),
-                    zygosity(&bases),
+                    zygosity_on(&chrom, &bases),
                     depth_text(r)
                 ),
             );
@@ -585,6 +609,9 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
     }
     if listed == 0 {
         push(out, "  - no variants listed in this file");
+    }
+    if is_mito(&chrom) {
+        push(out, format!("  {MITO_NOTE}"));
     }
     push(out, "  in the reports:");
     let genes = BTreeSet::from([gene.to_owned()]);
@@ -904,7 +931,7 @@ mod tests {
             ),
             "genotype: C (hemizygous reference, inside the reference block chrX:101399700-101399800)"
         );
-        // chrM is hemizygous reference regardless of sex.
+        // chrM is many copies, not one: a reference call, never hemizygous.
         assert_eq!(
             run_site(
                 "chrM",
@@ -913,7 +940,52 @@ mod tests {
                 "chrM\t1500\t.\tA\t<*>\t0\t.\tEND=1600\tGT:GQ:MIN_DP\t0:50:25",
                 Some("female"),
             ),
-            "genotype: A (hemizygous reference, inside the reference block chrM:1500-1600)"
+            "genotype: A (mtDNA reference call, inside the reference block chrM:1500-1600)"
         );
+    }
+
+    #[test]
+    fn a_chrm_call_has_no_diploid_words_and_says_what_it_cannot_see() {
+        let rec = |l: &str| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap();
+        let region = |line: &str| Region {
+            csq: Csq::default(),
+            records: vec![rec(line)],
+        };
+        // DeepVariant calls chrM diploid, so a block reads 0/0 and a call 0/1 or 1/1.
+        let cases = [
+            (
+                "chrM\t3200\t.\tA\t<*>\t0\t.\tEND=3300\tGT:GQ:MIN_DP\t0/0:50:900",
+                "genotype: A/A (mtDNA reference call, inside the reference block chrM:3200-3300)",
+            ),
+            (
+                "chrM\t3243\t.\tA\tG\t50\tPASS\t.\tGT:GQ:DP\t0/1:50:900",
+                "genotype: A/G (mtDNA call; REF A, ALT G)",
+            ),
+            (
+                "chrM\t3243\t.\tA\tG\t50\tPASS\t.\tGT:GQ:DP\t1/1:50:900",
+                "genotype: G/G (mtDNA call; REF A, ALT G)",
+            ),
+        ];
+        for (line, want) in cases {
+            let lines = site_genotype(&region(line), "MT", 3243, "A", None).unwrap();
+            assert_eq!(lines[0], want, "{lines:?}");
+            assert!(
+                lines
+                    .iter()
+                    .any(|l| l.starts_with("mtDNA: ") && l.contains("heteroplasmy")),
+                "{lines:?}"
+            );
+        }
+        // A nuclear call keeps its words and gets no mtDNA line.
+        let lines = site_genotype(
+            &region("chr1\t100\t.\tA\tG\t50\tPASS\t.\tGT:GQ:DP\t0/1:50:30"),
+            "1",
+            100,
+            "A",
+            None,
+        )
+        .unwrap();
+        assert_eq!(lines[0], "genotype: A/G (heterozygous; REF A, ALT G)");
+        assert!(!lines.iter().any(|l| l.starts_with("mtDNA")), "{lines:?}");
     }
 }

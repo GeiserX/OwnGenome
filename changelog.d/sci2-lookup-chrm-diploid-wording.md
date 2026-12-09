@@ -1,0 +1,1 @@
+- `og lookup` no longer calls a chrM genotype homozygous, heterozygous or hemizygous. It says "mtDNA call" or "mtDNA reference call" and adds a line that a germline call does not measure heteroplasmy and can miss a variant carried by a minority of the mtDNA copies.
