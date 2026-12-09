@@ -58,7 +58,8 @@ With `run-all.sh`: `TOOLS=...,consumer_export` (it is opt-in, so a default run l
 |---|---|
 | a confident reference call (`GT 0/0`, a block or a record at the site): `GQ` 20 or more, or no `GQ`, and `FILTER` `PASS`, `.` or `RefCall` | the reference base twice, for example `AA` |
 | a weak reference call: `GQ` under 20, or another `FILTER` such as `LowQual` | `--` |
-| a variant record at the site, `PASS` | its two bases in alphabetical order, for example `AG` |
+| a variant record at the site, `PASS` | its two bases in alphabetical order, for example `AG`: the first base of each called allele, which is the base at the site for an SNV, an MNP or a padded indel (`A>AT` gives `AA`) |
+| a complex replacement at the site whose allele has another length than REF and another first base (`ACG>TA`) | `--`, counted as inside a longer allele |
 | compatible split SNV records at the same position, with all copies called | their combined alternate-allele dosages, for example `CG` for `A>C 1/0` and `A>G 0/1` |
 | conflicting records at one position, or a call with a missing copy (`1/.`) | `--` |
 | a variant record that did not pass its filter, with a non-reference allele | `--` |

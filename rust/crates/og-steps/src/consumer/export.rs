@@ -636,6 +636,13 @@ fn call_from_record(r: &Rec, pos: i64, ref38: u8, tally: &mut Tally) -> Result<C
             .map(u8::to_ascii_uppercase)
         {
             Some(b @ (b'A' | b'C' | b'G' | b'T')) => {
+                // The first base is the base at POS only for an allele as
+                // long as REF (an SNV or MNP) or one that starts with REF's
+                // base (a padded indel); a complex replacement of another
+                // length does not say which of its bases sits at POS.
+                if allele(i).is_some_and(|a| a.len() != r.ref_.len()) && b != ref38 {
+                    return Ok(Call::No(Why::InsideDeletion));
+                }
                 if let Some(slot) = out.get_mut(k) {
                     *slot = b;
                 }
@@ -1789,6 +1796,30 @@ mod tests {
             assert_eq!(call(&calls, &id), g, "{id}");
         }
         let row = "no_call: weak reference call (GQ below 20, or filtered)\t4";
+        assert!(tsv.lines().any(|l| l == row), "{row} in {tsv}");
+    }
+
+    #[test]
+    fn a_record_at_the_site_gives_its_first_base_only_when_that_base_is_defined() {
+        // VCF fixes the base at POS for an allele as long as REF (an SNV or
+        // MNP) or one that starts with REF's base (a padded indel). A
+        // complex replacement of another length says nothing about the
+        // base at POS, so the site is no genotype.
+        let body = [
+            "chr20\t100\t.\tACG\tTA\t30\tPASS\t.\tGT:GQ\t0/1:30",
+            "chr20\t150\t.\tC\tCT\t30\tPASS\t.\tGT:GQ\t1/1:30",
+            "chr20\t160\t.\tGA\tTC\t30\tPASS\t.\tGT:GQ\t0/1:30",
+            "chr20\t170\t.\tT\tAGG\t30\tPASS\t.\tGT:GQ\t0/1:30",
+            "chr20\t180\t.\tAG\tA\t30\tPASS\t.\tGT:GQ\t0/1:30",
+        ];
+        let text = format!("{HEAD}\tS\n{}\n", body.join("\n"));
+        let (calls, tsv) = run_text("complex", &text, "S").expect("export");
+        let ids = (101..=105).map(|n| format!("rs{n}"));
+        let want = ["--", "CC", "GT", "--", "AA"];
+        for (id, g) in ids.zip(want) {
+            assert_eq!(call(&calls, &id), g, "{id}");
+        }
+        let row = "no_call: inside a deletion or a longer allele\t2";
         assert!(tsv.lines().any(|l| l == row), "{row} in {tsv}");
     }
 
