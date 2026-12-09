@@ -35,7 +35,8 @@ Pinned in `versions.env`; [Image versions](versions.md) lists the current tags.
 ## Command
 
 ```bash
-./scripts/setup.sh --chip-data "${GENOME_DIR}"   # once
+./scripts/setup.sh --chip-data "${GENOME_DIR}"      # once
+./scripts/setup.sh --somatic-data "${GENOME_DIR}"   # once, optional and recommended: gnomAD, the panel of normals, the common sites
 ./scripts/49-chip.sh your_name
 ```
 
@@ -115,12 +116,12 @@ So at the depth of a usual 30x genome, a clone has to hold about 14% of the alle
 | File | Contents |
 |---|---|
 | `chip/${SAMPLE}_chip.tsv` | one row per protein change in a CHIP gene: `gene`, `chrom`, `pos`, `ref`, `alt`, `consequence`, `protein_change` (for example `R882H`, `Q1200fs`), `exon`, `vaf`, `alt_reads`, `depth`, `filter`, `status`, `class` (truncating or missense, for a change in the gene's class), `note` |
-| `chip/${SAMPLE}_chip_depth.tsv` | one row per gene: `transcript`, `chrom`, `coding_bases`, `mean_depth`, `detection_limit_vaf` (the read-support limit), `status` (covered, partly_covered, too_shallow, not_on_reference), `callable_fraction`, `assessable_fraction` |
+| `chip/${SAMPLE}_chip_depth.tsv` | one row per gene: `transcript`, `chrom`, `coding_bases`, `mean_depth`, `detection_limit_vaf` (the read-support limit), `status` (covered, partly_covered, too_shallow, not_on_reference), `callable_fraction`, `assessable_fraction`, `filters` (the filters Mutect2 had: `none`, or a comma list of `gnomad`, `pon` and `contamination`; the same on every row) |
 | `chip/${SAMPLE}_chip_filtered.vcf.gz` | Mutect2's calls after FilterMutectCalls |
 | `chip/${SAMPLE}_chip.gff3`, `chip/${SAMPLE}_chip.bed` | the transcripts and exons it called on (the bash step) |
 | `chip/${SAMPLE}_chip_contamination.table` | CalculateContamination's estimate, with the common-sites VCF (the bash step) |
 
-Both reports show a "Clonal Haematopoiesis (CHIP)" section: the calls, the stated read-support limit, the genes that are not covered, and how many other changes were listed.
+Both reports show a "Clonal Haematopoiesis (CHIP)" section: the calls, the stated read-support limit, the genes that are not covered, and how many other changes were listed. Beside a call, the section names each of gnomAD, the panel of normals and the contamination estimate that the run lacked, or says that the run does not record them.
 
 ## Runtime
 

@@ -1361,7 +1361,7 @@ pub fn chip(c: &Ctx<'_>) -> Out {
                 .filter(|k| depth.has(k)),
         )
         .collect();
-    let v = Obj::new()
+    let mut v = Obj::new()
         .set("calls", Value::Array(chip.clone()))
         .set("other", count(calls.rows.len() - chip.len()))
         .set(
@@ -1380,9 +1380,21 @@ pub fn chip(c: &Ctx<'_>) -> Out {
                     .map(|r| opt_s(r.get("gene").flatten()))
                     .collect(),
             ),
-        )
-        .val();
-    Ok(Some((p, v)))
+        );
+    // Which filters Mutect2 had, when the runner said (the same on every
+    // row); an older table does not say, and the summary then has none.
+    if depth.has(og_chip::report::FILTERS_COLUMN) {
+        v = v.set(
+            "filters",
+            opt_s(
+                depth
+                    .rows
+                    .first()
+                    .and_then(|r| r.get(og_chip::report::FILTERS_COLUMN).flatten()),
+            ),
+        );
+    }
+    Ok(Some((p, v.val())))
 }
 
 // --- step 50 --------------------------------------------------------------------

@@ -1368,7 +1368,8 @@ workflow {
                 .map { _id, meta, vcf, bam, bai -> [meta, vcf, bam, bai] },
             CHIP_PREPARE.out.gff, CHIP_PREPARE.out.bed, ch_reference, ch_reference_fai
         )
-        CHIP_REPORT(CHIP_ANNOTATE.out.tables, ch_chip_genes, CHIP_PREPARE.out.gff, CHIP_PREPARE.out.bed)
+        def chip_filters = [germ ? 'gnomad' : null, pon ? 'pon' : null, common ? 'contamination' : null].findAll().join(',') ?: 'none'
+        CHIP_REPORT(CHIP_ANNOTATE.out.tables, ch_chip_genes, CHIP_PREPARE.out.gff, CHIP_PREPARE.out.bed, chip_filters)
         ch_chip          = CHIP_REPORT.out.chip
         ch_chip_depth    = CHIP_REPORT.out.depth
         ch_chip_versions = CHIP_PREPARE.out.versions.mix(CHIP_MUTECT2.out.versions, CHIP_ANNOTATE.out.versions,

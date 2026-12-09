@@ -1,0 +1,1 @@
+- The CHIP report now names, beside a call, each filter Mutect2 ran without (gnomAD, the panel of normals, the contamination estimate), and the docs add `setup.sh --somatic-data` to the command.

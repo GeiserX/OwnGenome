@@ -100,6 +100,7 @@ check "DNMT3A has 10 reads or more on 95% of its coding bases ($(depth "$U" DNMT
   awk -v d="$(depth "$U" DNMT3A callable_fraction)" 'BEGIN {exit !(d >= 0.95 && d <= 1)}'
 check "DNMT3A has a share of bases at the stated limit ($(depth "$U" DNMT3A assessable_fraction))" \
   awk -v d="$(depth "$U" DNMT3A assessable_fraction)" 'BEGIN {exit !(d ~ /^[01]\.[0-9][0-9][0-9]$/ && d > 0)}'
+check_eq "the depth table says Mutect2 had none of the three filters" "$(depth "$U" DNMT3A filters)" none
 check "the step prints the read-support limit and that it is not a diagnosis" \
   has 'Read-support limit \(median [0-9]+x.*does not rule one out\. Not a diagnosis\.' "$(cat "$STEP_LOG")"
 check "the step's count says possible clonal haematopoiesis, not a diagnosis" \

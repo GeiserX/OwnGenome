@@ -558,6 +558,64 @@ fn the_depth_table_and_the_summary_line() {
     assert!(stdout.contains("no result either way"), "{stdout}");
 }
 
+#[test]
+fn the_depth_table_records_the_filters_mutect2_had() {
+    let d = Dir::new("filters");
+    let gff = d.put("chip.gff3", &gff());
+    let bed = d.put("b.bed", "chr2\t100\t110\tDNMT3A\n");
+    let empty = d.put("empty.tsv", "");
+    let (out, dout) = (d.path("S_chip.tsv"), d.path("S_chip_depth.tsv"));
+    let run = |filters: Option<&str>| {
+        let mut args = vec![
+            "--genes",
+            TABLE,
+            "--gff",
+            &gff,
+            "--bed",
+            &bed,
+            "--calls",
+            &empty,
+            "--depth",
+            &empty,
+            "--sample",
+            "S",
+            "--out",
+            &out,
+            "--depth-out",
+            &dout,
+        ];
+        if let Some(f) = filters {
+            args.extend(["--filters", f]);
+        }
+        og("report", &args)
+    };
+    // A run without a panel of normals: every row says what Mutect2 had.
+    let (code, _, err) = run(Some("gnomad,contamination"));
+    assert_eq!(code, 0, "{err}");
+    let text = fs::read_to_string(&dout).unwrap();
+    let mut head = DEPTH_COLUMNS.join("\t");
+    head.push_str("\tfilters");
+    assert_eq!(text.lines().next().unwrap(), head);
+    let got = rows(&text);
+    assert!(!got.is_empty());
+    assert!(got.iter().all(|r| r["filters"] == "gnomad,contamination"));
+    let (code, _, _) = run(Some("none"));
+    assert_eq!(code, 0);
+    assert!(
+        rows(&fs::read_to_string(&dout).unwrap())
+            .iter()
+            .all(|r| r["filters"] == "none")
+    );
+    // A filter it does not know is refused; no flag keeps the old table.
+    let (code, _, err) = run(Some("gnomad,pons"));
+    assert_eq!(code, 1);
+    assert!(err.contains("pons"), "{err}");
+    let (code, _, _) = run(None);
+    assert_eq!(code, 0);
+    let text = fs::read_to_string(&dout).unwrap();
+    assert_eq!(text.lines().next().unwrap(), DEPTH_COLUMNS.join("\t"));
+}
+
 const ENSEMBL: &str = "##gff-version 3
 2\tensembl\tgene\t1000\t5000\t.\t-\t.\tID=gene:G1;Name=DNMT3A;biotype=protein_coding
 2\tensembl\tmRNA\t1000\t5000\t.\t-\t.\tID=transcript:T1;Parent=gene:G1;biotype=protein_coding;tag=basic;transcript_id=T1
