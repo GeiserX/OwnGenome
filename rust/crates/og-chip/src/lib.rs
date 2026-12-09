@@ -98,7 +98,7 @@ const PREPARE: Spec = Spec {
 
 const REPORT: Spec = Spec {
     prog: "og chip report",
-    usage: "usage: og chip report --genes GENES --gff GFF --bed BED --calls CALLS --depth DEPTH --sample SAMPLE --out OUT --depth-out DEPTH_OUT\n",
+    usage: "usage: og chip report --genes GENES --gff GFF --bed BED --calls CALLS --depth DEPTH --sample SAMPLE [--sex SEX] --out OUT --depth-out DEPTH_OUT\n",
     options: &[
         "--genes",
         "--gff",
@@ -106,6 +106,7 @@ const REPORT: Spec = Spec {
         "--calls",
         "--depth",
         "--sample",
+        "--sex",
         "--out",
         "--depth-out",
     ],
@@ -185,7 +186,8 @@ pub fn cli(verb: &str, rest: &[String], out: &mut dyn Write, err: &mut dyn Write
                 out: opt("--out"),
                 depth_out: opt("--depth-out"),
             };
-            let lines = report::report(&files, &opt("--sample"))?;
+            let sex = report::Sex::parse(&opt("--sex"))?;
+            let lines = report::report(&files, &opt("--sample"), sex)?;
             out.write_all(lines.as_bytes())
                 .map_err(|e| Error(format!("cannot write stdout: {e}")))
         }),
