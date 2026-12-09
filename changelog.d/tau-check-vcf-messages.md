@@ -1,0 +1,1 @@
+- `og setup check` no longer suggests running the pipeline on a GRCh37 VCF, and it now says when the VCF or its index is a link to a file outside GENOME_DIR, which the containers cannot read.
