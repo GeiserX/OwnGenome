@@ -1,0 +1,1 @@
+- Blood groups: when ACKR1 c.265C>T has no genotype, the Duffy call no longer counts it as reference. The antigens are still read, but the note says a weak Fya or Fyb allele (such as FY*X) is not ruled out, and the confidence is at most medium.

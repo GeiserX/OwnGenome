@@ -793,3 +793,10 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# Intentional bloodtype expectations after a Duffy call without a c.265 genotype says a weak allele is not ruled out.
+bloodtype	abo-ab-duffy-gata-kell-null	t.tsv	ACKR1 c.265C>T has no genotype in this input, so the Duffy note says a weak Fya or Fyb allele is not ruled out (the confidence is already medium here)
+bloodtype	abo-ab-no-bam	t.tsv	ACKR1 c.265C>T has no genotype in this input, so the Duffy note says a weak Fya or Fyb allele is not ruled out (the confidence is already medium here)
+bloodtype	pseudogene-one-copy	t.tsv	ACKR1 c.265C>T has no genotype in this input, so the Duffy note says a weak Fya or Fyb allele is not ruled out (the confidence is already medium here)
+bloodtype	indexed-abo	t.tsv	ACKR1 c.265C>T has no genotype in this input, so the Duffy note says a weak Fya or Fyb allele is not ruled out (the confidence is already medium here)
+bloodtype	bgzip-no-index-abo	t.tsv	ACKR1 c.265C>T has no genotype in this input, so the Duffy note says a weak Fya or Fyb allele is not ruled out (the confidence is already medium here)

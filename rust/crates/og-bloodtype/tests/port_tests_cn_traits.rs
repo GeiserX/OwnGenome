@@ -745,6 +745,43 @@ fn s05_duffy_and_kell_flip() {
             .as_str(),
         "Fy(a-b+w)",
     );
+    // c.265 not read (no reads there): the antigens stay, but a weak allele
+    // is not ruled out, so the note says so and the call is not high.
+    let read = run(&[vl("FY_125", "0/1")], &d2);
+    let unread = run(&[vl("FY_125", "0/1")], &with(rhd(2.0), "FY_265", 0.0));
+    c.eq(
+        "c.265 read as reference: high, no weak note",
+        (
+            read.ph("Duffy"),
+            read.cf("Duffy"),
+            has(&read.note("Duffy"), "not ruled out"),
+        ),
+        ("Fy(a+b+)".into(), "high".into(), false),
+    );
+    c.eq(
+        "c.265 not read: same antigens, medium, the note names the site",
+        (
+            unread.ph("Duffy"),
+            unread.cf("Duffy"),
+            has(
+                &unread.note("Duffy"),
+                "ACKR1 c.265C>T has no genotype: a weak Fya or Fyb allele (such as FY*X) is not ruled out",
+            ),
+        ),
+        ("Fy(a+b+)".into(), "medium".into(), true),
+    );
+    let silent = run(
+        &[vl("FY_125", "1/1"), vl("FY_GATA", "1/1")],
+        &with(rhd(2.0), "FY_265", 0.0),
+    );
+    c.eq(
+        "c.265 not read with no expressed copy: no weak note",
+        (
+            silent.ph("Duffy"),
+            has(&silent.note("Duffy"), "not ruled out"),
+        ),
+        ("Fy(a-b-)".into(), false),
+    );
     let k = run(&[vl("KEL_578", "0/1")], &d2);
     c.eq(
         "K het: K+k+",

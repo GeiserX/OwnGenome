@@ -791,7 +791,13 @@ fn a_phased_gata_box_goes_on_the_chromosome_the_vcf_gives() {
     let duffy = |fy: &str, gata: &str| {
         let t = run(
             &d,
-            &[recf("FY_GATA", "GT:PS", gata), recf("FY_125", "GT:PS", fy)],
+            // c.265 read as reference: a weak allele is ruled out, so the
+            // confidence shows the phase alone.
+            &[
+                recf("FY_GATA", "GT:PS", gata),
+                recf("FY_125", "GT:PS", fy),
+                recf("FY_265", "GT:PS", "0/0:."),
+            ],
             reads(),
         );
         t["Duffy"].clone()

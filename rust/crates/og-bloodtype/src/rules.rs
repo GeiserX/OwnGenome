@@ -1067,6 +1067,18 @@ fn system_duffy(sites: &Genotyped) -> Row {
         .filter(|s| s.n.is_some())
         .collect::<Vec<_>>();
     let mut confidence = level_of(&used);
+    // c.265C>T makes Fya or Fyb weak. Without its genotype the copies count
+    // as not weak, which only holds when no copy is expressed at all.
+    let weak_unread = s265.n.is_none() && sg.n != Some(2);
+    if weak_unread {
+        extra.push(format!(
+            "{} has no genotype: a weak Fya or Fyb allele (such as FY*X) is not ruled out",
+            s265.row.hgvs
+        ));
+    }
+    if weak_unread && confidence == "high" {
+        confidence = "medium";
+    }
     if !alternatives.is_empty() {
         // A weak label needs resolved phase. Keep all possible weak states in
         // the note and leave the primary prediction's presence/absence visible.
