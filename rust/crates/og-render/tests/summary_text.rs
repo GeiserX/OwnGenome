@@ -1326,6 +1326,25 @@ fn roh_and_telomere_reports_explain_masking_and_the_read_floor() {
     });
 }
 
+/// No read in TelomereHunter's GC normalization bins: the content is
+/// undefined, so neither report may print it as 0 per million.
+#[test]
+fn telomere_report_says_not_assessed_without_gc_normalization_reads() {
+    let d = Sample::new("report-telomere-zero-gc", "S");
+    put_telomere(&d, 4000);
+    let tsv = fs::read_to_string(d.path(TELOMERE)).unwrap();
+    d.put(TELOMERE, tsv.replace("\t150000000\t1.5\n", "\t0\t0\n"));
+    let why =
+        "not assessed (no reads in the 48-52% GC normalization bins, so the ratio is undefined)";
+    with_reports(&d, |txt, html| {
+        has(txt, &[&format!("Telomere content: {why}")]);
+        has(html, &[why]);
+        for report in [txt, html] {
+            assert!(!report.contains("0 intratelomeric reads per million"));
+        }
+    });
+}
+
 #[test]
 fn roh_af_panel_report_and_chart_name_the_frequency_source() {
     let d = Sample::new("report-roh-panel-af", "S");

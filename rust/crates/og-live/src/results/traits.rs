@@ -139,14 +139,16 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
         }
         "telomere" => {
             let sec = summary.section("telomere");
-            out.fact(
-                "Telomere content",
+            let content = if truthy(val(sec.data, "content_check")) {
+                telomere::content(&sec)?
+            } else {
                 format!(
                     "{} ({})",
                     text(val(sec.data, "tel_content")),
                     telomere::TELOMERE_UNIT
-                ),
-            );
+                )
+            };
+            out.fact("Telomere content", content);
             out.lines = telomere::lines(&sec)?;
             out.attention = truthy(val(sec.data, "low_reads"));
         }

@@ -446,6 +446,15 @@ pub fn telomere(c: &Ctx<'_>) -> Out {
                 .map(String::as_str)
         })
     };
+    // TelomereHunter writes 0 when no read falls in its GC normalization
+    // bins: the ratio is undefined then, not zero.
+    if num(col(&["total_reads_with_tel_gc"])) == Some(0.0) {
+        out.put("tel_content", s("not assessed"));
+        out.put(
+            "content_check",
+            s("no reads in the 48-52% GC normalization bins, so the ratio is undefined"),
+        );
+    }
     let intratel = num(col(&["intratel_reads", "intratelomeric_reads"]));
     let total = num(col(&["total_reads"]));
     let lengths: Vec<f64> = col(&["read_lengths", "read_length"])
