@@ -1,0 +1,1 @@
+- The mtDNA annotation table (`<id>_chrM_annotated.tsv`) gains a `gnomad_filter` column with gnomAD's own site filter, and the reports show a filtered site's frequencies as "gnomAD (filtered: indel_stack) AF hom ..." instead of as a plain population frequency.

@@ -588,6 +588,10 @@ pub fn mito(c: &Ctx<'_>) -> Out {
                     o.put(k, opt_s(r.get(k).flatten()));
                 }
             }
+            // gnomAD's site filter: tables before it was written lack it.
+            if let Some(f) = r.get("gnomad_filter").flatten() {
+                o.put("gnomad_filter", s(f));
+            }
             if filter_unresolved {
                 o.put("filter", s(UNRESOLVED_ALLELE_FILTER));
             }
