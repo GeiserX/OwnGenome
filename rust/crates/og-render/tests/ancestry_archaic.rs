@@ -902,6 +902,13 @@ fn the_report_merges_segments_and_both_reports_read_it() {
     assert!(summ["longest_1"].contains("GENEA"));
     let txt = std::fs::read_to_string(p(&d, "out/S1_archaic.txt")).unwrap();
     assert!(txt.contains("An estimate, not a measurement."), "{txt}");
+    // A match can come from gene flow into the Neanderthals too.
+    let both_ways = "gene flow from early modern humans into Neanderthals";
+    assert!(
+        txt.contains(both_ways) && txt.contains("cannot tell the direction"),
+        "{txt}"
+    );
+    assert!(!txt.contains("rather than gene flow from them"), "{txt}");
     let (code, err) = og(&[
         "report",
         "--sample",
@@ -945,6 +952,14 @@ fn the_report_merges_segments_and_both_reports_read_it() {
     let (txt, page) = reports(&sd);
     let shares = "Neanderthal: 5.00% (0.5 Mb in 1 segments)";
     assert!(txt.contains(shares), "the text report: {txt}");
+    for report in [&txt, &page] {
+        assert!(
+            report.contains(both_ways)
+                && report.contains("the share is of the analysed span")
+                && !report.contains("old shared ancestry, not gene flow"),
+            "the archaic note: {report}"
+        );
+    }
     assert!(
         page.contains("<h2>Archaic Ancestry (Neanderthal, Denisovan)</h2>")
             && page.contains(shares),

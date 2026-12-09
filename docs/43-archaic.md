@@ -2,7 +2,7 @@
 
 ## What This Does
 
-Estimates how much of the genome came from Neanderthals and from Denisovans, and lists the stretches where it did. IBDmix compares the genome with three high-coverage archaic genomes, the Altai and Vindija 33.19 Neanderthals and the Altai Denisovan, and calls each stretch of 50 kb or more that matches one of them better than modern allele frequencies explain. Opt-in: it runs once `setup.sh --archaic` has installed its table.
+Estimates how much of the genome matches the Neanderthal and Denisovan genomes, as a share of the analysed span, and lists the stretches that match. IBDmix compares the genome with three high-coverage archaic genomes, the Altai and Vindija 33.19 Neanderthals and the Altai Denisovan, and calls each stretch of 50 kb or more that matches one of them better than modern allele frequencies explain. Opt-in: it runs once `setup.sh --archaic` has installed its table.
 
 The report gives the Neanderthal and the Denisovan share, the number and total length of the segments, and the ten longest with the protein-coding genes inside them. A TSV holds every segment.
 
@@ -148,7 +148,7 @@ What this means for the figure step 43 reports. It is the union of the Altai and
 ## Notes
 
 - **An estimate, not a measurement.** The share moves with the cutoffs (LOD 4, 50 kb) and with the frequencies used.
-- Part of what IBDmix finds in anyone is old ancestry shared with the archaic genomes, not gene flow from them. Chen et al. find Neanderthal sequence in every population they studied, Africans included.
+- A match is not always DNA from the archaic genomes. Part of what IBDmix finds in anyone is sequence the archaic genomes share with modern humans for other reasons, including gene flow from early modern humans into Neanderthals, and IBDmix cannot tell the direction. Chen et al. find such matches in every population they studied, Africans included, and trace much of the African signal to that earlier gene flow into Neanderthals and to later back-migration from Eurasia.
 - A segment counts when either of your two copies carries it. The share is of the analysed span, not of the whole genome.
 - The table has autosomes only: chrX and chrY are not assessed.
 - A site the VCF has no record for is read as the reference allele only inside a confident reference block of the gVCF. Elsewhere it is unknown, so a gap in coverage cannot make a segment, and a missed homozygous ALT call cannot end one as a false mismatch. Before 1.0.0 every such site was read as the reference: one call anywhere on a chromosome was enough to analyse all of it, and a stretch with no reads where the archaic genomes carry the common reference allele could score as a long segment.

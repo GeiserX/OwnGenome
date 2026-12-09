@@ -151,9 +151,12 @@ pub const BLOODTYPE_NOTE: &str = "Predicted from the DNA at the variants that de
     RhD comes from the read depth over RHD; weak and partial D are not assessed. The \
     evidence for each site is in bloodtype/<sample>_bloodtype_evidence.tsv.";
 pub const ARCHAIC_NOTE: &str = "An estimate from IBDmix against the Altai and Vindija Neanderthals and the Altai \
-    Denisovan: a segment counts when either copy carries it, and part of what any person \
-    gets is old shared ancestry, not gene flow (Africans get some too). Every segment: \
-    archaic/<sample>_archaic_segments.tsv; docs/43-archaic.md says where the numbers end.";
+    Denisovan: the share is of the analysed span, and a segment counts when either copy \
+    carries it. A match is not always DNA from them: part of what any person gets is \
+    sequence the archaic genomes share with modern humans for other reasons, including gene \
+    flow from early modern humans into Neanderthals, and IBDmix cannot tell the direction \
+    (Africans get some too). Every segment: archaic/<sample>_archaic_segments.tsv; \
+    docs/43-archaic.md says where the numbers end.";
 pub const CHIP_NOTE: &str = "Clonal haematopoiesis is common with age and most people with it never get a blood \
     cancer: a call here is not a diagnosis. A call is a change in a CHIP gene's published \
     classes, found by Mutect2 without a matched normal; one at a VAF of 35% or more is left \
