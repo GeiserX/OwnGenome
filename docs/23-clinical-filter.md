@@ -117,9 +117,11 @@ source versions.env   # from the repository root
 docker run --rm -v "${GENOME_DIR}:/genome" "${BCFTOOLS_IMAGE}" \
   bcftools isec -n=2 -w1 \
     /genome/${SAMPLE}/clinical/${SAMPLE}_clinical.vcf.gz \
-    /genome/clinvar/clinvar.vcf.gz \
+    /genome/clinvar/clinvar_chr.vcf.gz \
     -Oz -o /genome/${SAMPLE}/clinical/${SAMPLE}_clinical_clinvar.vcf.gz
 ```
+
+Use `clinvar_chr.vcf.gz`, the copy with `chr1, chr2 ...` names like the clinical VCF. NCBI's `clinvar.vcf.gz` names chromosomes `1, 2 ...`, so no record would match. The output keeps the clinical VCF's records that ClinVar also lists, whatever ClinVar's class, benign ones too; step 6's hits are the P/LP subset. `isec` matches exact position, REF and ALT, so an indel written another way in each file can be missed; normalising both with `bcftools norm -f` against the reference first catches more of them.
 
 ### Load in a genome browser
 
