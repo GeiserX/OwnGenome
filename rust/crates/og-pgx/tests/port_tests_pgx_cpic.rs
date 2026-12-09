@@ -2570,3 +2570,36 @@ fn hprt1_two_variants_from_the_hits_vcf() {
     assert!(!text.contains("WARNING: mycophenolic acid"), "{text}");
     assert_eq!(text.matches("NOTE: mycophenolic acid").count(), 3, "{text}");
 }
+
+
+#[test]
+fn an_inhibitor_is_not_listed_among_the_drugs_it_converts() {
+    // Paroxetine is a strong CYP2D6 inhibitor and a CYP2D6 drug. CPIC's
+    // SSRI guideline already allows for its own inhibition, so the
+    // converted phenotype is for the other drugs: paroxetine is left out
+    // of the list and gets a line of its own; codeine stays listed.
+    let work = Scratch::new("phenoself");
+    let r = run_report(
+        &work,
+        "PHENOSELF",
+        &pheno_report(Some("2.0")),
+        &meds("paroxetine\ncodeine\n"),
+    );
+    let sec = section(&r.rec);
+    let listed = sec
+        .lines()
+        .find(|l| l.contains("Drugs affected by CYP2D6:"))
+        .unwrap_or_else(|| panic!("no drug list: {sec}"));
+    assert!(listed.contains("codeine"), "{listed}");
+    assert!(!listed.contains("paroxetine"), "{listed}");
+    assert!(
+        sec.contains(
+            "    Not for paroxetine itself: its own CYP2D6 inhibition is already part of its guidance (for paroxetine, CPIC's SSRI guideline). Read its guideline with the genotype phenotype."
+        ),
+        "{sec}"
+    );
+    assert_eq!(
+        cell(&r.rows, "CYP2D6", 4),
+        "Poor Metabolizer (phenoconverted by paroxetine)"
+    );
+}
