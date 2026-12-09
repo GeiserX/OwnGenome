@@ -94,7 +94,7 @@ Terms used throughout this pipeline's documentation, explained for people who ar
 
 **SIFT** — A tool that predicts whether an amino acid change affects protein function. Scores < 0.05 are predicted "deleterious"; > 0.05 are "tolerated."
 
-**SNP / SNV** — Single Nucleotide Polymorphism / Variant. A single base-pair change (e.g., A>G). The most common type of genetic variant (~4-5 million per genome).
+**SNP / SNV** — Single Nucleotide Polymorphism / Variant. A single base-pair change (e.g., A>G). The most common type of genetic variant (roughly 3.5-4.3 million SNVs per genome, depending on ancestry; about 4-5 million variant sites in all, with indels). These are published medians, a rough guide, not a QC range.
 
 **Star Allele** — A standardized naming system for pharmacogene variants (e.g., CYP2C19\*2, CYP2D6\*4). Used by PharmCAT and pharmacogenomics databases.
 
