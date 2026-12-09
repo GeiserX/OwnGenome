@@ -20,8 +20,10 @@
 //! 6 / sqrt(D x H), D MoChA's median depth and H the heterozygous sites per
 //! 10 Mb. The sample is not assessed when MoChA's sample filter fails
 //! (call rate under 0.97, phased BAF autocorrelation over 0.03) or cannot
-//! be applied, or when an autosome has under 80 percent of its
-//! heterozygous sites phased. Exit 0 whatever the result; 2 on unreadable
+//! be applied, when an autosome has under 80 percent of its
+//! heterozygous sites phased, or when its phased sites lie in more than one
+//! phase set (a seventh column of the sites table: an input VCF phased in
+//! read-backed blocks). Exit 0 whatever the result; 2 on unreadable
 //! input.
 //!
 //! The call-rate half of the sample filter never fires on a WGS VCF:
@@ -157,6 +159,9 @@ pub struct Sites {
     last: i128,
     hets: i128,
     phased: i128,
+    /// The phase sets (FORMAT/PS) the phased sites lie in, from a seventh
+    /// column; `None` in a table of six (the Nextflow processes, Beagle).
+    sets: Option<i128>,
 }
 
 /// A table of MoChA's, checked for the columns it needs.
@@ -191,7 +196,7 @@ fn read_sites(path: &str) -> Result<Vec<Sites>, Error> {
             .unwrap_or(line)
             .split('\t')
             .collect();
-        let v: Option<Vec<i128>> = (c.len() == 6)
+        let v: Option<Vec<i128>> = (c.len() == 6 || c.len() == 7)
             .then(|| {
                 c[1..]
                     .iter()
@@ -211,6 +216,7 @@ fn read_sites(path: &str) -> Result<Vec<Sites>, Error> {
             last: v[1],
             hets: v[3],
             phased: v[4],
+            sets: v.get(5).copied(),
         });
     }
     Ok(out)
@@ -227,6 +233,23 @@ fn few_phased(auto: &[&Sites]) -> Option<String> {
         .map(|s| format!("{} ({} of {})", s.chrom, s.phased, s.hets))
         .collect();
     (!few.is_empty()).then(|| few.join(", "))
+}
+
+/// The autosomes whose phased sites lie in more than one phase set, as
+/// `chr7 (40 phase sets)`; `None` when each has at most one. Phase sets are
+/// read-backed blocks whose orientation to each other is not known, so the
+/// allele order flips at random from one to the next, and MoChA, which
+/// follows one haplotype along the chromosome, adds up shifts that cancel.
+fn split_phase(auto: &[&Sites]) -> Option<String> {
+    let split: Vec<String> = auto
+        .iter()
+        .filter_map(|s| {
+            s.sets
+                .filter(|&k| k > 1)
+                .map(|k| format!("{} ({k} phase sets)", s.chrom))
+        })
+        .collect();
+    (!split.is_empty()).then(|| split.join(", "))
 }
 
 /// The read-sampling floor: 6 / sqrt(D x H); NaN without data.
@@ -349,6 +372,10 @@ pub fn report(
         Some("no heterozygous site on chr1 to chr22 reached MoChA".to_owned())
     } else if phased == 0 {
         Some("no heterozygous site is phased, so MoChA cannot follow a haplotype".into())
+    } else if let Some(split) = split_phase(&auto) {
+        Some(format!(
+            "the phased sites lie in separate read-backed phase sets on {split}, whose orientation to each other is not known, so MoChA cannot follow a haplotype along the chromosome; phase the VCF against a population panel or with a trio"
+        ))
     } else if let Some(few) = few_phased(&auto) {
         Some(format!(
             "under {} of the heterozygous sites are phased on {few}, so MoChA cannot follow a haplotype there",
@@ -592,6 +619,10 @@ mod tests {
     const LOSS: &str = "S\tchr20\t30100000\t42300000\t12200000\tN\tY\t4210\t350000\t0.031\t0.004\t1.86\t48.2\t35.1\tnan\tLoss\t0.120\n";
 
     fn run_with(call_rate: &str, calls: &str) -> Report {
+        run_sets(call_rate, calls, None, "beagle")
+    }
+
+    fn run_sets(call_rate: &str, calls: &str, sets: Option<i128>, phasing: &str) -> Report {
         let d = crate::testutil::Dir::new("mocha");
         let stats = format!(
             "sample_id\tcall_rate\tcov_median\tbaf_auto\tn_hets\nS\t{call_rate}\t31\t0.0124\t2100000\n"
@@ -605,9 +636,39 @@ mod tests {
                 last: 100_010_001,
                 hets: 120_000,
                 phased: 114_000,
+                sets,
             })
             .collect();
-        report("S", &c, &s, &sites, "beagle").unwrap()
+        report("S", &c, &s, &sites, phasing).unwrap()
+    }
+
+    /// An input VCF phased in read-backed blocks: every het phased, so the
+    /// phased share passes, but the blocks' orientation to each other is
+    /// unknown. One phase set per chromosome (or no PS) stays assessed.
+    #[test]
+    fn phase_split_into_blocks_is_not_assessed() {
+        let (rows, summary) = run_sets("0.9981", LOSS, Some(40), "input");
+        assert_eq!(summary[0].1, "not assessed", "{summary:?}");
+        assert_eq!(rows[0][13], "sample not assessed");
+        let why = &summary.iter().find(|(k, _)| *k == "message").unwrap().1;
+        assert!(why.contains("chr1 (40 phase sets)"), "{why}");
+        assert!(why.contains("population panel or with a trio"), "{why}");
+        for sets in [Some(1), None] {
+            let (_, summary) = run_sets("0.9981", LOSS, sets, "input");
+            assert_eq!(summary[0].1, "assessed", "{sets:?}");
+        }
+    }
+
+    #[test]
+    fn a_seventh_sites_column_is_the_phase_sets() {
+        let d = crate::testutil::Dir::new("mocha-sites7");
+        let s = read_sites(&d.put(
+            "s.tsv",
+            "chr1\t1\t100\t10\t4\t4\t3\nchr2\t1\t100\t10\t4\t4\n",
+        ))
+        .unwrap();
+        assert_eq!((s[0].sets, s[1].sets), (Some(3), None));
+        assert!(read_sites(&d.put("b.tsv", "chr1\t1\t100\t10\t4\t4\t3\t9\n")).is_err());
     }
 
     #[test]
