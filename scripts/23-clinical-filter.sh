@@ -172,7 +172,7 @@ fi
 echo "  Population frequency: ${FREQ_NAME:-none in the VEP output (no tier is filtered by frequency)}"
 echo "  ClinVar tier: ${CLINVAR_PLAN}"
 echo "  CADD scores: $([ "$HAS_CADD" -eq 1 ] && echo 'available' || echo 'not annotated (run step 30)')$([ "$HAS_CADD_INDEL" -eq 1 ] && echo ' (+indels)')"
-echo "  SpliceAI scores: $([ "$HAS_SPLICEAI" -eq 1 ] && echo 'available' || echo 'not annotated (run step 30)')$([ "$HAS_SPLICEAI_INDEL" -eq 1 ] && echo ' (+indels)')"
+echo "  SpliceAI scores: $([ "$HAS_SPLICEAI" -eq 1 ] && echo 'available' || echo 'not annotated (run step 30)')$([ "$HAS_SPLICEAI_INDEL" -eq 1 ] && echo ' (+indels: only 1-base insertions and 1-4 base deletions in genes are scored)')"
 echo "  REVEL scores: $([ "$HAS_REVEL" -eq 1 ] && echo 'available' || echo 'not annotated (run step 30)')"
 echo "  AlphaMissense: $([ "$HAS_ALPHAMISSENSE" -eq 1 ] && echo 'available' || echo 'not annotated (run step 30)')"
 echo "  gnomAD constraint: $([ "$HAS_CONSTRAINT" -eq 1 ] && echo 'available' || echo 'not downloaded')"
@@ -373,7 +373,8 @@ if [ "$HAS_SPLICEAI" -eq 1 ] || [ "$HAS_SPLICEAI_INDEL" -eq 1 ]; then
     mv ${C}/${SAMPLE}_spliceai_high.vcf.gz.tmp ${C}/${SAMPLE}_spliceai_high.vcf.gz && \
     bcftools index -f -t ${C}/${SAMPLE}_spliceai_high.vcf.gz"
   SPLICEAI_COUNT=$(count "${SAMPLE}_spliceai_high.vcf.gz")
-  echo "  Found: ${SPLICEAI_COUNT} cryptic splice variants (SpliceAI >= 0.2)"
+  echo "  Found: ${SPLICEAI_COUNT} cryptic splice variants (SpliceAI >= 0.2, among the scored variants)"
+  echo "  Not scored, so not in this tier: indels other than 1-base insertions and 1-4 base deletions, and variants outside genes"
   MERGE_FILES="${MERGE_FILES} ${C}/${SAMPLE}_spliceai_high.vcf.gz"
 fi
 
