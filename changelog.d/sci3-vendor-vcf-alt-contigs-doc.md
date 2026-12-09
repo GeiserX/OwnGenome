@@ -1,0 +1,1 @@
+- The vendor VCF guide and the realignment page now say that a vendor VCF's calls at the HLA genes, CYP2D6, KIR and other loci with ALT copies depend on how the vendor aligned the reads, which a VCF does not show. No finding there can mean the sites were not tested.

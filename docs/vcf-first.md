@@ -11,6 +11,8 @@ With only `sample`, `vcf` and `vcf_index` in the [samplesheet](nextflow.md#sampl
 
 Everything that reads the aligned reads has nothing to work on, so it does not run: coverage (`mosdepth`, and `multiqc`, which reads it), structural variants and copy-number changes (`manta`, `delly`, `cnvpytor`, `duphold`, `annotsv`, `survivor_merge`), HLA typing, repeat expansions, telomere length, mitochondrial heteroplasmy and the read-depth CYP2D6 calls (`cyrius`, `pypgx`). If your provider can send the BAM or FASTQ, get it. The [Vendor Compatibility Guide](vendor-guide.md) says what each provider delivers.
 
+The calls at the HLA genes, CYP2D6, KIR and other regions that GRCh38 also holds as ALT contigs depend on how the provider aligned the reads. On a reference with ALT contigs, an aligner that does not handle them gives most reads there mapping quality 0, and the caller ignores them ([measured loss](realignment.md#how-much-depth-alt-contigs-cost)). The pipeline cannot tell from a VCF which alignment was used, so no finding at those loci can mean the sites were not tested. Ask the provider whether its alignment was ALT-aware, or get the reads.
+
 ## What the pipeline checks first
 
 Before any analysis, `VCF_PRECHECK` reads each VCF once. It stops the run, naming the sample and the fix, when:
