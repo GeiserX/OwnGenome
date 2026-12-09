@@ -257,18 +257,26 @@ docker run --rm -v "${GENOME_DIR}:/genome" "${BCFTOOLS_IMAGE}" \
 
 ### Carrier Inheritance Tracing
 
-If the child is a carrier for a recessive condition, you can check which parent contributed the variant:
+If the child is a carrier for a recessive condition, you can inspect each parent at the site:
 
 ```bash
 source versions.env   # from the repository root
+FATHER="father_name"
+MOTHER="mother_name"
 GENE_REGION="chr13:20189473-20189473"  # Example: GJB2 position
 
-for SAMPLE in $PARENT $CHILD; do
+for SAMPLE in $FATHER $MOTHER $CHILD; do
   echo "--- ${SAMPLE} ---"
   docker run --rm -v "${GENOME_DIR}:/genome" "${BCFTOOLS_IMAGE}" \
     bcftools view -r "$GENE_REGION" /genome/${SAMPLE}/vcf/${SAMPLE}.vcf.gz
 done
 ```
+
+This is a site inspection, not a parental-origin call:
+
+- Compare alleles, not only the position and `GT`. One position can hold different variants: GJB2 c.109G>A and c.109G>T are both at chr13:20189473 on GRCh38. A parent shares the child's variant only when its record has the same `REF` and its `GT` selects the same `ALT`, with all files on the same reference build.
+- No row, or a `./.` genotype, means unknown, not "not a carrier". These VCFs list variant sites only, so a missing row can be a reference call or no call at all. Only the joint call of [step 38](#family-analysis-step-38-opt-in) (`family.vcf.gz`) or the gVCF reference blocks tell the two apart.
+- A shared allele does not show which parent passed it on when the other parent is not sequenced or also carries it. For parental origin, use the trio genotypes or the phased genotypes of step 38 (`<child>_inheritance.tsv.gz`).
 
 ---
 
