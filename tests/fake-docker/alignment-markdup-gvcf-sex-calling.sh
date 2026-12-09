@@ -13,7 +13,11 @@
 #              has no model for, or a model the image lacks stops the step
 #              with the image's models listed, before Clair3 runs.
 #   02b ont    the basecaller model (BASECALL_MODEL, or the unaligned BAM's
-#              own @RG DS) goes into the aligned BAM's @RG as DS.
+#              own @RG DS) goes into the aligned BAM's @RG as DS, and the
+#              DeepVariant next step is offered for R10.4 reads, not R9.4.1.
+#   03 ONT_R104 an R9.4.1 basecall_model= in the BAM's @RG DS stops the step
+#              before DeepVariant runs (it has no R9 model); R10.4.1 runs; no
+#              basecaller recorded runs with a warning.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 
@@ -201,6 +205,25 @@ run_expect 1 clair3-bad-override env PLATFORM=ont CLAIR3_MODEL=/opt/models/no_su
 output_has clair3-bad-override 'no_such_model \(set by CLAIR3_MODEL\) is not in the image'
 ! clair3_ran || fail "Clair3 ran with a CLAIR3_MODEL the image lacks"
 
+# --- 03 ONT_R104: DeepVariant has no model for R9.4.1 reads --------------------------
+dv_ran() { grep -q 'run_deepvariant' "$FAKE_DOCKER_LOG"; }
+mkbam "$LRBAM" $'@HD\tVN:1.6\n@RG\tID:sample1\tSM:sample1\tPL:ONT\tDS:basecall_model=dna_r9.4.1_e8_hac@v3.3\n'
+: > "$FAKE_DOCKER_LOG"
+run_expect 1 dv-ont-r941 env ALIGN_DIR=aligned_longread VCF_OUT_DIR=vcf_dvont MODEL_TYPE=ONT_R104 "${SCRIPTS}/03-deepvariant.sh" sample1
+output_has dv-ont-r941 'dna_r9\.4\.1_e8_hac@v3\.3, an R9 nanopore model\. DeepVariant has no model for R9 reads'
+! dv_ran || fail "DeepVariant ran ONT_R104 on R9.4.1 reads"
+mkbam "$LRBAM" $'@HD\tVN:1.6\n@RG\tID:sample1\tSM:sample1\tPL:ONT\tDS:basecall_model=dna_r10.4.1_e8.2_400bps_sup@v4.2.0\n'
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 dv-ont-r1041 env ALIGN_DIR=aligned_longread VCF_OUT_DIR=vcf_dvont MODEL_TYPE=ONT_R104 "${SCRIPTS}/03-deepvariant.sh" sample1
+output_has dv-ont-r1041 'Basecaller model: dna_r10\.4\.1_e8\.2_400bps_sup@v4\.2\.0'
+output_lacks dv-ont-r1041 'WARNING|ERROR'
+docker_log_has 'run_deepvariant .*--model_type=ONT_R104 ' "DeepVariant did not run ONT_R104 on R10.4.1 reads"
+mkbam "$LRBAM" $'@HD\tVN:1.6\n@RG\tID:sample1\tSM:sample1\tPL:ONT\n'
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 dv-ont-none env ALIGN_DIR=aligned_longread VCF_OUT_DIR=vcf_dvont MODEL_TYPE=ONT_R104 "${SCRIPTS}/03-deepvariant.sh" sample1
+output_has dv-ont-none 'WARNING: the BAM names no basecaller model.*Go on only if the reads are R10\.4\.1'
+dv_ran || fail "DeepVariant did not run ONT_R104 on a BAM that names no basecaller"
+
 # --- 02b ONT carries the basecaller model into the aligned BAM ----------------------
 mkdir -p "${GENOME_DIR}/sample1/fastq"
 printf 'placeholder\n' | gzip -c > "${GENOME_DIR}/sample1/fastq/sample1.fastq.gz"
@@ -208,6 +231,10 @@ printf 'placeholder\n' | gzip -c > "${GENOME_DIR}/sample1/fastq/sample1.fastq.gz
 run_expect 0 longread-basecall-env env PLATFORM=ont BASECALL_MODEL=dna_r10.4.1_e8.2_400bps_sup@v5.0.0 "${SCRIPTS}/02b-alignment-longread.sh" sample1
 docker_log_has 'minimap2 .*LB:sample1[^ ]*tDS:basecall_model=dna_r10\.4\.1_e8\.2_400bps_sup@v5\.0\.0 ' \
   "step 02b did not put BASECALL_MODEL into the read group"
+output_has longread-basecall-env 'Or DeepVariant: ALIGN_DIR=aligned_longread MODEL_TYPE=ONT_R104 '
+run_expect 0 longread-r941 env PLATFORM=ont BASECALL_MODEL=dna_r9.4.1_e8_hac@v3.3 "${SCRIPTS}/02b-alignment-longread.sh" sample1
+output_has longread-r941 'Not DeepVariant: it has no model for R9 reads \(dna_r9\.4\.1_e8_hac@v3\.3\)'
+output_lacks longread-r941 'MODEL_TYPE=ONT_R104'
 mkbam "${GENOME_DIR}/sample1/fastq/sample1.bam" $'@HD\tVN:1.6\n@RG\tID:run1\tPL:ONT\tDS:runid=r1 basecall_model=dna_r10.4.1_e8.2_400bps_sup@v5.2.0 modbase_models=x\n'
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 longread-ubam env PLATFORM=ont INPUT="${GENOME_DIR}/sample1/fastq/sample1.bam" "${SCRIPTS}/02b-alignment-longread.sh" sample1
