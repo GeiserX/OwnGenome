@@ -635,3 +635,35 @@ fn the_verb_writes_both_reports_and_refuses_what_it_does_not_take() {
     assert!(!gone.exists());
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// An exome's mean depth is over the capture targets (`on_target`): both
+/// reports label it on-target and give the capture caveat, not the genome
+/// one. A whole genome keeps "Mean depth" and the genome caveat.
+#[test]
+fn an_exome_mean_depth_is_labelled_on_target_in_both_reports() {
+    let exome = summary("", &base_manifest(), "").replace(
+        r#""data": {"mean_depth": 31.25}"#,
+        r#""data": {"mean_depth": 99.0, "on_target": true}"#,
+    );
+    assert!(exome.contains("\"on_target\": true"));
+    let (txt, page) = render_both(&exome);
+    assert!(
+        txt.contains("  Mean on-target depth (exome capture): 99.0x\n"),
+        "{txt}"
+    );
+    assert!(txt.contains("average over the exome capture"), "{txt}");
+    assert!(!txt.contains("average over the genome"), "{txt}");
+    let qc = frame_of(&page, "qc");
+    assert!(
+        qc.contains("Mean on-target depth (exome capture)</span><span class=\"value\">99.0x"),
+        "{qc}"
+    );
+    assert!(qc.contains("average over the exome capture"), "{qc}");
+    assert!(!page.contains("average over the genome"));
+
+    let (txt, page) = plain();
+    assert!(txt.contains("  Mean depth: 31."), "{txt}");
+    assert!(txt.contains("average over the genome"));
+    assert!(frame_of(&page, "qc").contains("Mean depth</span><span class=\"value\">31."));
+    assert!(!page.contains("on-target"));
+}

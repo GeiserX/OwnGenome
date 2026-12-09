@@ -174,8 +174,9 @@ pub(crate) fn lead(summary: &Summary, found: &[Finding]) -> Vec<LeadPart> {
         } else {
             "the identity and contamination checks have no result here: section 5 says why."
         };
+        let label = og_render::sections::coverage::depth_label_of(Some(val(coverage, "on_target")));
         lead.push(LeadPart::new(
-            format!("Mean depth {}×; {note}", fixed(depth, 1)),
+            format!("{label} {}×; {note}", fixed(depth, 1)),
             false,
         ));
     }

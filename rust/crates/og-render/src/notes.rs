@@ -67,6 +67,12 @@ pub const SV_CALLERS_NOTE: &str = "Short reads find large deletions and duplicat
 pub const COVERAGE_NOTE: &str = "Mean depth is an average over the genome: some genes get far fewer reads, and the gene \
     callability card lists those. The sex, identity and contamination checks catch a \
     swapped or mixed sample, not every lab error.";
+/// COVERAGE_NOTE for an exome: its mean is over the capture targets only.
+pub const COVERAGE_ON_TARGET_NOTE: &str = "Mean on-target depth is an average over the exome capture \
+    targets, a small part of the genome: outside them the genome was barely read and is not \
+    assessed. Some genes get far fewer reads, and the gene callability card lists those. The \
+    sex, identity and contamination checks catch a swapped or mixed sample, not every lab \
+    error.";
 pub const VARIANTS_NOTE: &str = "Counts of the calls DeepVariant made against the reference. A whole genome usually \
     holds 4 to 5 million, most of them common. PASS calls passed the caller's filter; a \
     count says nothing about health on its own.";
@@ -228,6 +234,15 @@ const ROH_UNKNOWN_AF_NOTE: &str =
 /// A global header says why the global frequencies were used at its end
 /// (scripts/11-roh-analysis.sh, modules/local/roh); one without a reason,
 /// from an older run, gets the plain global note.
+/// The caveat of the mean depth: `on_target` is the coverage section's flag,
+/// true for an exome, whose mean is over the capture targets.
+pub fn coverage_note_key(on_target: Option<&pycompat::json::Value>) -> &'static str {
+    match on_target {
+        Some(pycompat::json::Value::Bool(true)) => "COVERAGE_ON_TARGET_NOTE",
+        _ => "COVERAGE_NOTE",
+    }
+}
+
 pub fn roh_note_key(af_used: Option<&pycompat::json::Value>) -> &'static str {
     use pycompat::json::Value;
     let Some(Value::Str(af)) = af_used else {
@@ -289,7 +304,7 @@ pub const CONSUMER_NOTE: &str = "These files stay on this machine. Uploading one
     weigh first.";
 
 /// Report caveats by name, including the ROH allele-frequency modes.
-pub const NOTES: [(&str, &str); 65] = [
+pub const NOTES: [(&str, &str); 66] = [
     ("CLINVAR_FREQ_NOTE", CLINVAR_FREQ_NOTE),
     ("CALLABILITY_NOTE", CALLABILITY_NOTE),
     ("HLA_NOTE", HLA_NOTE),
@@ -308,6 +323,7 @@ pub const NOTES: [(&str, &str); 65] = [
     ("VNTYPER_NOTE", VNTYPER_NOTE),
     ("SV_CALLERS_NOTE", SV_CALLERS_NOTE),
     ("COVERAGE_NOTE", COVERAGE_NOTE),
+    ("COVERAGE_ON_TARGET_NOTE", COVERAGE_ON_TARGET_NOTE),
     ("VARIANTS_NOTE", VARIANTS_NOTE),
     ("LPA_NOTE", LPA_NOTE),
     ("CDNA_SCAN_NOTE", CDNA_SCAN_NOTE),

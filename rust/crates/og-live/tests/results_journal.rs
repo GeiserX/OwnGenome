@@ -726,3 +726,43 @@ fn widgets_keep_their_source_values_and_have_browser_drawers() {
     .unwrap();
     assert_eq!(field(y, "path"), &want);
 }
+
+/// An exome's mean depth is over the capture targets (`on_target`): the qc
+/// card, its caveat and the lead name it so, and never call it an average
+/// over the genome. A whole genome keeps the genome-wide wording.
+#[test]
+fn an_exome_mean_depth_is_named_on_target_everywhere() {
+    let work = Work::new("journal-on-target");
+    for (data, label, note) in [
+        (
+            r#"{"mean_depth":99.0,"on_target":true}"#,
+            "Mean on-target depth (exome capture)",
+            "COVERAGE_ON_TARGET_NOTE",
+        ),
+        (r#"{"mean_depth":31.2}"#, "Mean depth", "COVERAGE_NOTE"),
+    ] {
+        let input = format!(
+            r#"{{"sample":"EXOME","sections":{{"clinvar":{{"state":"ok","data":{{"hits":[],"count":0}}}},
+            "sample_qc":{{"state":"ok","data":{{"contamination":"ok","sex_check":"ok"}}}},
+            "coverage":{{"state":"ok","data":{data}}}}}}}"#
+        );
+        let path = summary(&work, &input);
+        let doc = results(&path, &[]);
+        let qc = card(&doc, "qc");
+        let facts = dumps(field(qc, "facts"), &Default::default()).unwrap();
+        assert!(facts.contains(&format!("\"{label}\"")), "{facts}");
+        let caveats: Vec<_> = list(field(qc, "caveat")).iter().map(text).collect();
+        assert_eq!(caveats.first().copied(), notes::text(note), "{label}");
+        let lead = results(&path, &["--overview"]);
+        let open = text(field(&lead, "lead"));
+        assert!(open.contains(&format!("{label} ")), "{open}");
+        if label != "Mean depth" {
+            assert!(
+                !caveats
+                    .iter()
+                    .any(|c| c.contains("average over the genome"))
+            );
+            assert!(!open.contains("Mean depth "), "{open}");
+        }
+    }
+}
