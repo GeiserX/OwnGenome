@@ -1,0 +1,1 @@
+- The somatic-variant guides (step 29 and the results guide) no longer say clones of about 10% allele fraction are detectable at 30X: they now give step 49's read-support figure, about 14% at a fixed 30X for 3 supporting reads 8 times in 10, and say Mutect2's filters find fewer.
