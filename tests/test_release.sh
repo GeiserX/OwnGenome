@@ -320,6 +320,51 @@ cause "requires exactly one successful job 'e2e shard 3'"
 e2e_jobs '.jobs[0].run_id += 1'
 replay_checks 1 "E2E jobs from another run are refused"
 cause "e2e.yml run $e2e_id returned jobs from outside attempt 1"
+# Only a full untraced E2E dispatch is evidence: a later dispatch of another
+# job of e2e.yml, or a traced one, at the same commit does not hide it. Its
+# run name (e2e.yml run-name) tells them apart.
+for title in "E2E dispatch job=prs-memory trace=false" "E2E dispatch job=build-fixture trace=false" \
+    "E2E dispatch job=settle-doubts trace=false" "E2E dispatch job=e2e trace=true"; do
+  e2e_runs '.workflow_runs += [(.workflow_runs[0] | .id += 7 | .run_number += 1
+    | .display_title = "'"$title"'" | .conclusion = "failure")] | .total_count += 1'
+  replay_checks 0 "a newer dispatch '$title' leaves the full E2E dispatch eligible"
+  [[ "$out" == *"e2e.yml dispatch run $e2e_id attempt 1 passed"* ]] || bad "'$title' replaced the full dispatch: $out"
+done
+e2e_runs '.workflow_runs[0].display_title = "E2E dispatch job=e2e trace=true"'
+replay_checks 1 "a traced E2E dispatch alone is no release evidence"
+cause "no e2e.yml dispatch run for the tagged commit"
+e2e_runs '.workflow_runs[0] |= del(.display_title)'
+replay_checks 1 "an E2E dispatch without the full-run name is no release evidence"
+cause "no e2e.yml dispatch run for the tagged commit"
+# A re-run of every job is a new attempt, and the evidence is that attempt.
+# A "Re-run failed jobs" attempt lists the jobs it did not re-run under the
+# older attempt, so it is refused.
+jq --arg id "$e2e_id" '.runs["e2e.yml"][0].workflow_runs[0].run_attempt = 2
+  | .jobs[$id]["2"] = (.jobs[$id]["1"] | map(.jobs |= map(.run_attempt = 2)))' "$fixture" > "$check_replay"
+replay_checks 0 "a full re-run of the E2E dispatch is accepted as its new attempt"
+[[ "$out" == *"e2e.yml dispatch run $e2e_id attempt 2 passed"* ]] || bad "the E2E re-run was not read at attempt 2: $out"
+jq --arg id "$e2e_id" '.runs["e2e.yml"][0].workflow_runs[0].run_attempt = 2
+  | .jobs[$id]["2"] = (.jobs[$id]["1"] | map(.jobs |= map(if .name == "e2e shard 2" or .name == "e2e" then .run_attempt = 2 else . end)))' \
+  "$fixture" > "$check_replay"
+replay_checks 1 "a re-run of failed E2E jobs only is refused"
+cause "e2e.yml run $e2e_id returned jobs from outside attempt 2"
+# Two runs with one run number make "newest" ambiguous.
+e2e_runs '.workflow_runs += [(.workflow_runs[0] | .id += 7)] | .total_count += 1'
+replay_checks 1 "E2E runs sharing a run number are refused"
+cause "e2e.yml returned malformed workflow runs"
+# The run name the release looks for is the run-name e2e.yml gives a
+# dispatch of job e2e without trace, and the publisher looks for the same.
+run_name=$(yq -er '."run-name"' "$REPO/.github/workflows/e2e.yml")
+title=$(sed -n "s/^E2E_DISPATCH_TITLE='\(.*\)'\$/\1/p" "$REPO/scripts/ci/check-release.sh")
+fmt=$(sed -n "s/.*format('\([^']*\)', inputs\.job, inputs\.trace).*/\1/p" <<< "$run_name")
+want=${fmt/\{0\}/e2e}; want=${want/\{1\}/false}
+if [ -n "$title" ] && [ "$want" = "$title" ] \
+    && [[ "$run_name" == "\${{ github.event_name == 'workflow_dispatch' && format("* ]] \
+    && grep -qF "title='$title'" "$REPO/.github/workflows/publish-release.yml"; then
+  ok "e2e.yml's dispatch run name, check-release.sh and the publisher agree on the full E2E run name"
+else
+  bad "the full E2E run name differs: run-name '$run_name', check-release.sh '$title', publisher $(grep -F "title=" "$REPO/.github/workflows/publish-release.yml")"
+fi
 cp "$fixture" "$check_replay"
 expect 1 "checks-fetch without the release tag is refused" checks-fetch "$release_sha" test/repo
 cause "expected a commit SHA, repository and release tag"
@@ -388,6 +433,32 @@ if [[ "$seconds" == *"github.ref != 'refs/heads/main' && !startsWith(github.ref,
   ok "E2E_SECONDS leaves runs on main and on tags alone"
 else
   bad "E2E_SECONDS applies to runs dispatched on a tag: ${seconds}"
+fi
+# The cases themselves measure by the same rule (panel_measure_on in
+# tests/e2e/lib.sh): only a dispatch on a branch that is not main or a tag,
+# and not traced. Both prs cases ask that one function.
+measure_fn=$(grep -E '^panel_measure_on\(\) ' "$REPO/tests/e2e/lib.sh") || bad "tests/e2e/lib.sh defines no panel_measure_on"
+measure_case() { # WANT EVENT REF TRACE
+  local got=no
+  if (eval "$measure_fn"; unset PGSC_MEASURE; GITHUB_EVENT_NAME=$2 GITHUB_REF=$3 E2E_TRACE=$4 panel_measure_on); then got=yes; fi
+  if [ "$got" = "$1" ]; then
+    ok "the panel measurement is $1 on a $2 run on $3 (trace $4)"
+  else
+    bad "the panel measurement is $got on a $2 run on $3 (trace $4), want $1"
+  fi
+}
+measure_case yes workflow_dispatch refs/heads/topic false
+measure_case no workflow_dispatch refs/heads/topic true
+measure_case no workflow_dispatch refs/heads/main false
+measure_case no workflow_dispatch refs/tags/v1.0.0 false
+measure_case no schedule refs/heads/main false
+measure_case no pull_request refs/pull/1/merge false
+if grep -qx 'if panel_measure_on; then' "$REPO/tests/e2e/prs-1-agreement.sh" \
+    && grep -qx 'measure_on() { panel_measure_on; }' "$REPO/tests/e2e/prs-3-panel-measure.sh" \
+    && ! grep -l 'GITHUB_REF' "$REPO/tests/e2e/prs-1-agreement.sh" "$REPO/tests/e2e/prs-3-panel-measure.sh" >/dev/null; then
+  ok "cases prs-1 and prs-3 take the measurement rule from lib.sh only"
+else
+  bad "case prs-1 or prs-3 has its own measurement rule"
 fi
 
 # --- exact-commit HG002 accuracy ---
@@ -697,15 +768,18 @@ chmod +x "$T/fake-gh/gh"
 # The step itself, with the fake gh first on its PATH.
 # shellcheck disable=SC2016 # $PATH expands when the step runs, not here.
 { printf 'export PATH=%q:"$PATH"\n' "$T/fake-gh"; cat "$T/e2e-scope.sh"; } > "$T/e2e-scope-fake-gh.sh"
-# runs_listing GREEN_SHA: the API page for run 1000, with a passing earlier run
-# on GREEN_SHA (empty: no passing earlier run), a newer failed run and a newer
-# passing one, which must both be ignored.
+# runs_listing GREEN_SHA [EXTRA]: the API page for run 1000, with a passing
+# earlier run 990 on GREEN_SHA (empty: no passing earlier run), an older
+# failed run and newer runs, which must all be ignored. EXTRA is a JSON array
+# of more runs.
 runs_listing() {
-  jq -n --arg green "$1" '{workflow_runs: ([
+  jq -n --arg green "$1" --argjson extra "${2:-[]}" '{workflow_runs: ([
     {id: 900, conclusion: "success", head_sha: "1111111111111111111111111111111111111111"},
     {id: 950, conclusion: "failure", head_sha: "2222222222222222222222222222222222222222"},
-    {id: 1200, conclusion: "success", head_sha: "3333333333333333333333333333333333333333"}]
-    + (if $green == "" then [] else [{id: 990, conclusion: "success", head_sha: $green}] end))}' \
+    {id: 1200, conclusion: "success", head_sha: "3333333333333333333333333333333333333333"},
+    {id: 1300, conclusion: "failure", head_sha: "3333333333333333333333333333333333333333"}]
+    + (if $green == "" then [] else [{id: 990, conclusion: "success", head_sha: $green}] end)
+    + $extra)}' \
     > "$T/runs.json"
 }
 scopecase() {
@@ -739,12 +813,31 @@ if grep -qx "base=$before" "$T/e2e-scope.out" && grep -qx nightly=true "$T/e2e-s
 else
   bad "nightly scope picked the wrong base: $(cat "$T/e2e-scope.out" "$T/e2e-scope.log")"
 fi
+# A red scheduled run (a weekly or monthly one, say) newer than the last
+# green one, at the same commit: the next nightly run must run every case,
+# not diff from the older green run and close the issue on a quiet night.
+for red in failure timed_out startup_failure; do
+  runs_listing "$before" '[{"id": 995, "conclusion": "'"$red"'", "head_sha": "'"$before"'"}]'
+  scopecase "$before" true true "a documentation-only change after a scheduled run that ended $red"
+  if grep -qF "The newest earlier scheduled run 995 ended $red: every case runs." "$T/e2e-scope.log" \
+      && grep -qx select=all "$T/e2e-scope.out"; then
+    ok "a nightly run after a $red scheduled run runs every case"
+  else
+    bad "a nightly run after a $red scheduled run did not run every case: $(cat "$T/e2e-scope.out" "$T/e2e-scope.log")"
+  fi
+done
+# A run cancelled while it waited is no verdict: the green run before it
+# still allows a quiet night.
+runs_listing "$before" '[{"id": 995, "conclusion": "cancelled", "head_sha": "'"$before"'"}, {"id": 996, "conclusion": "skipped", "head_sha": "'"$before"'"}]'
+scopecase "$before" false true "a documentation-only change after a cancelled scheduled run"
+runs_listing "$before"
 # The weekly and monthly crons run every case, changed or not; so does a
 # cron the step does not know.
 for cron in "17 2 * * 0" "0 5 2 * *" "1 1 1 1 1"; do
   scopecase "$before" true true "a documentation-only change on the cron '$cron'" "$T/runs.json" "$cron"
-  if grep -qx select=all "$T/e2e-scope.out" && ! grep -q nightly=true "$T/e2e-scope.out"; then
-    ok "the cron '$cron' selects every case"
+  if grep -qx select=all "$T/e2e-scope.out" && ! grep -q nightly=true "$T/e2e-scope.out" \
+      && grep -qx "base=$before" "$T/e2e-scope.out"; then
+    ok "the cron '$cron' selects every case and names the last green run's commit for settle-doubts"
   else
     bad "the cron '$cron' did not select every case: $(cat "$T/e2e-scope.out")"
   fi
@@ -791,6 +884,131 @@ else
   cause "e2e-scope did not report whether to run the cases"
   ok "the e2e gate rejects a missing scope answer"
 fi
+
+# --- scheduled runs: build-fixture, settle-doubts and the e2e-main issue ---
+# build-fixture and settle-doubts run on a scheduled run only when e2e-scope
+# succeeded and picked cases; a quiet night skips both. settle-doubts must
+# not start once the run is cancelled.
+e2e_wf="$REPO/.github/workflows/e2e.yml"
+sched_clause="github.event_name == 'schedule' && needs.e2e-scope.result == 'success' && needs.e2e-scope.outputs.run == 'true'"
+for job in build-fixture settle-doubts; do
+  cond=$(JOB="$job" yq -er '.jobs[strenv(JOB)].if' "$e2e_wf" | tr -s ' \n' '  ')
+  if [[ "$cond" == '!cancelled() &&'* && "$cond" == *"($sched_clause)"* && "$cond" != *always\(\)* ]]; then
+    ok "$job runs on a scheduled run only when e2e-scope picked cases, and never on a cancelled run"
+  else
+    bad "$job has the wrong scheduled-run condition: $cond"
+  fi
+done
+# settle-doubts on a scheduled run diffs its own script from e2e-scope's
+# base, and runs when there is no base (a red or missing earlier run).
+step "$e2e_wf" settle-doubts 'Decide whether to run' > "$T/settle-need.sh"
+sd_dir="$T/settle-tree"
+mkdir -p "$sd_dir/scripts/ci"
+g -C "$sd_dir" init -q
+printf 'one\n' > "$sd_dir/scripts/ci/settle-doubts.sh"
+printf 'one\n' > "$sd_dir/README.md"
+g -C "$sd_dir" add -A && g -C "$sd_dir" commit -qm 'base'
+sd_base=$(g -C "$sd_dir" rev-parse HEAD)
+printf 'two\n' > "$sd_dir/README.md"
+g -C "$sd_dir" commit -qam 'docs only'
+settle_need() { # WANT BEFORE
+  : > "$T/settle-need.out"
+  if (cd "$sd_dir" && EVENT=schedule BEFORE="$2" GITHUB_OUTPUT="$T/settle-need.out" bash -e "$T/settle-need.sh" >/dev/null 2>&1) \
+      && grep -qx "run=$1" "$T/settle-need.out"; then
+    ok "settle-doubts on a scheduled run with base '${2:-none}' decides run=$1"
+  else
+    bad "settle-doubts on a scheduled run with base '${2:-none}' did not decide run=$1: $(cat "$T/settle-need.out")"
+  fi
+}
+settle_need false "$sd_base"
+settle_need true ""
+printf 'two\n' > "$sd_dir/scripts/ci/settle-doubts.sh"
+g -C "$sd_dir" commit -qam 'change the doubts'
+settle_need true "$sd_base"
+
+# The issue step, against a fake gh that records every call. FAKE_ISSUES is
+# the open-issue listing, FAKE_JOBS the run's jobs; FAKE_ISSUE_LIST=fail makes
+# the listing fail.
+step "$e2e_wf" scheduled-issue 'Open, update or close the scheduled E2E issue' > "$T/sched-issue-step.sh"
+mkdir -p "$T/fake-gh-issue"
+cat > "$T/fake-gh-issue/gh" <<'FAKE'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >> "$FAKE_GH_CALLS"
+jq_arg() { while [ $# -gt 0 ]; do [ "$1" = --jq ] && { printf '%s' "$2"; return; }; shift; done; }
+case "$1 ${2:-}" in
+  "issue list")
+    [ "${FAKE_ISSUE_LIST:-}" != fail ] || { echo 'HTTP 502' >&2; exit 1; }
+    jq -r "$(jq_arg "$@")" "$FAKE_ISSUES" ;;
+  "api "*) jq -r "$(jq_arg "$@")" "$FAKE_JOBS" ;;
+  "issue comment"|"issue close"|"issue create"|"label create") ;;
+  *) echo "fake gh: unexpected call: $*" >&2; exit 2 ;;
+esac
+FAKE
+chmod +x "$T/fake-gh-issue/gh"
+# shellcheck disable=SC2016 # $PATH expands when the step runs, not here.
+{ printf 'export PATH=%q:"$PATH"\n' "$T/fake-gh-issue"; cat "$T/sched-issue-step.sh"; } > "$T/sched-issue.sh"
+jq -n '{jobs: [{name: "e2e base", conclusion: "success"}, {name: "e2e shard 3", conclusion: "cancelled"},
+  {name: "e2e shard 4", conclusion: "failure"}, {name: "e2e", conclusion: "failure"}]}' > "$T/sched-jobs.json"
+# sched_issue E2E FIXTURE RUN OPEN-ISSUES-JSON [list]: runs the step; the
+# calls land in $T/sched-calls.txt, the exit code in $sched_rc.
+sched_issue() {
+  printf '%s' "$4" > "$T/sched-issues.json"
+  : > "$T/sched-calls.txt"
+  sched_rc=0
+  FAKE_GH_CALLS="$T/sched-calls.txt" FAKE_ISSUES="$T/sched-issues.json" FAKE_JOBS="$T/sched-jobs.json" \
+    FAKE_ISSUE_LIST="${5:-}" GH_TOKEN=x GITHUB_REPOSITORY=o/r GITHUB_SHA="$(printf 'a%.0s' {1..40})" \
+    RUN_URL=https://example.invalid/run/5 RUN_ID=5 SCHEDULE='17 2 * * 1-6' \
+    E2E="$1" FIXTURE="$2" RUN="$3" bash -e "$T/sched-issue.sh" > "$T/sched-issue.log" 2>&1 || sched_rc=$?
+}
+no_issue='[]'
+open_issue='[{"number": 7, "title": "Scheduled E2E run failed on main"}, {"number": 3, "title": "Something else"}]'
+sched_issue failure success true "$no_issue"
+if [ "$sched_rc" = 0 ] && grep -q '^issue create -R o/r --label e2e-main --title Scheduled E2E run failed on main' "$T/sched-calls.txt" \
+    && ! grep -q '^issue comment' "$T/sched-calls.txt" \
+    && grep -qF -- '- e2e shard 3 (cancelled)' "$T/sched-calls.txt" && grep -qF -- '- e2e shard 4 (failure)' "$T/sched-calls.txt" \
+    && grep -qF '::error::The scheduled E2E run is red' "$T/sched-issue.log"; then
+  ok "a red scheduled run with no open issue opens one that lists failed and timed-out jobs"
+else
+  bad "a red scheduled run did not open the issue right: $(cat "$T/sched-calls.txt" "$T/sched-issue.log")"
+fi
+sched_issue failure success true "$open_issue"
+if [ "$sched_rc" = 0 ] && grep -q '^issue comment 7 -R o/r --body ' "$T/sched-calls.txt" \
+    && ! grep -q '^issue create' "$T/sched-calls.txt" && ! grep -q '^issue close' "$T/sched-calls.txt"; then
+  ok "a red scheduled run comments on the open issue instead of opening a second one"
+else
+  bad "a red scheduled run with an open issue: $(cat "$T/sched-calls.txt")"
+fi
+sched_issue success failure true "$no_issue"
+if grep -q '^issue create' "$T/sched-calls.txt"; then
+  ok "a failed build-fixture makes a scheduled run red"
+else
+  bad "a failed build-fixture did not open the issue: $(cat "$T/sched-calls.txt")"
+fi
+for run in true false; do
+  sched_issue success skipped "$run" "$open_issue"
+  if [ "$sched_rc" = 0 ] && grep -q '^issue comment 7 ' "$T/sched-calls.txt" && grep -qx 'issue close 7 -R o/r' "$T/sched-calls.txt" \
+      && ! grep -q '^issue create' "$T/sched-calls.txt"; then
+    ok "a green scheduled run (run=$run) closes the open issue"
+  else
+    bad "a green scheduled run (run=$run) did not close the issue: $(cat "$T/sched-calls.txt")"
+  fi
+done
+grep -qF 'nothing in the e2e scope changed' "$T/sched-calls.txt" || bad "a quiet green night did not say why it closed the issue"
+sched_issue success success true "$no_issue"
+if [ "$sched_rc" = 0 ] && ! grep -Eq '^(issue (comment|close|create)|label create)' "$T/sched-calls.txt"; then
+  ok "a green scheduled run with no open issue writes nothing"
+else
+  bad "a green scheduled run with no open issue wrote: $(cat "$T/sched-calls.txt")"
+fi
+for e2e in failure success; do
+  sched_issue "$e2e" success true "$no_issue" fail
+  if [ "$sched_rc" != 0 ] && ! grep -Eq '^issue (comment|close|create)' "$T/sched-calls.txt"; then
+    ok "a failed issue listing stops the step (e2e $e2e) before it writes"
+  else
+    bad "a failed issue listing did not stop the step (e2e $e2e): rc $sched_rc, $(cat "$T/sched-calls.txt")"
+  fi
+done
 
 g checkout -q master 2>/dev/null || g checkout -q main
 # The tag's tree must hold no changelog fragment: join puts them in the entry first.
