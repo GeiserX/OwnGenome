@@ -19,6 +19,16 @@ const TARGET: &str = env!("OG_TARGET");
 #[global_allocator]
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+/// What `og version` prints: the release, then the tree hash the build
+/// came from and its target, `og 1.0.0 (rust tree <hash>, <target>)`.
+fn version_line() -> String {
+    format!(
+        "og {} (rust tree {}, {TARGET})",
+        env!("CARGO_PKG_VERSION"),
+        tree_hash()
+    )
+}
+
 fn tree_hash() -> &'static str {
     &TREE_MARK["og-tree-hash:".len()..TREE_MARK.len() - 1]
 }
@@ -374,7 +384,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         "version" | "--version" if rest.is_empty() => {
-            println!("og rust tree {} ({TARGET})", tree_hash());
+            println!("{}", version_line());
             ExitCode::SUCCESS
         }
         "--tree-hash" if rest.is_empty() => {
