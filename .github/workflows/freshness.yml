@@ -221,16 +221,21 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASES: ${{ github.event.pull_request.base.sha || inputs.pr_base }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        # On a pull request the scope is read against the branch head, not the
+        # merge commit, so a main that moved on does not widen it. Every base
+        # is checked and every base is passed, whatever whitespace splits them.
         run: |
           set -euo pipefail
-          if [ "$EVENT" != pull_request ]; then
-            for b in $BASES; do
+          bases=()
+          for b in $BASES; do
+            if [ "$EVENT" != pull_request ]; then
               [[ "$b" =~ ^[0-9a-f]{40}$ ]] || { echo "ERROR: pr_base takes full commit shas (the value is not echoed)"; exit 1; }
               git merge-base --is-ancestor "$b" HEAD || { echo "ERROR: ${b} is not an ancestor of ${GITHUB_SHA}"; exit 1; }
-            done
-          fi
-          read -ra bases <<< "$BASES"
-          scope=$(scripts/ci/freshness-scope.sh "${bases[@]}")
+            fi
+            bases+=("$b")
+          done
+          scope=$(FRESHNESS_HEAD="$HEAD_SHA" scripts/ci/freshness-scope.sh "${bases[@]}")
           printf '%s\n' "$scope" | tee -a "$GITHUB_OUTPUT"
 
       # The report and the link and label checks use og without the BAM

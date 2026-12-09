@@ -101,7 +101,10 @@ expect 'a script with a URL moved out of scripts/ci/' links=true pull_request=tr
 change "printf 'TOOL_VERSION=\"2.0\"\n' > versions.env"
 expect 'versions.env' sources=true links=true report=true prs=false pull_request=true build=true
 change "printf 'y\tz\n' >> assets/data-sources.tsv"
-expect 'the sources table' sources=true links=true report=false prs=false pull_request=true
+expect 'the sources table' sources=true links=true report=true prs=false pull_request=true
+# og dev links reads the outage list on every run and refuses a bad line.
+change "mkdir -p scripts/ci && printf 'example.org\\tuntil 2099\\n' >> scripts/ci/check-links-outages.tsv"
+expect 'the link outage list' sources=true links=true prs=false report=false pull_request=true build=true
 change "printf 'gene2\n' >> assets/pgx_genes.tsv"
 expect 'a PGx table' sources=true links=true report=true pull_request=true
 
