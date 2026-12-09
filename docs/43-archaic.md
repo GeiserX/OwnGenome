@@ -111,7 +111,7 @@ With `run-all.sh`: step 43 runs once the table is installed (`ARCHAIC_DIR=none` 
 | `archaic/${SAMPLE}_archaic.txt` | the same in plain text, with the caveat |
 | `archaic/work/ibdmix/` | IBDmix's own output per chromosome and archaic genome (bash step) |
 
-Both reports show the shares, the analysed span and the ten longest segments in their "Archaic Ancestry" section.
+Both reports show the shares, the analysed span with the number of sites read, and the ten longest segments in their "Archaic Ancestry" section. The span alone cannot tell a dense scan from a sparse one: few sites over a long span leave gaps no 50 kb segment can bridge, so a share near 0% there says little.
 
 ## Runtime
 

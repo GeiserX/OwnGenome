@@ -29,8 +29,14 @@ pub fn lines(d: &Value) -> Result<Vec<String>, Malformed> {
             n(&format!("{key}_segments"))?
         ));
     }
+    // The span runs from the first to the last site read on each
+    // chromosome; the sites read say how densely it was read.
+    let sites = match get_text(d, "analysed_sites", ".", PATH)?.as_str() {
+        "." => "sites read not recorded".to_owned(),
+        n => format!("{n} sites read"),
+    };
     out.push(format!(
-        "Analysed: {} of the autosomes; modern frequencies: 1000 Genomes {}",
+        "Analysed: {} span of the autosomes, {sites}; modern frequencies: 1000 Genomes {}",
         mb(d, "analysed_bp")?,
         get_text(d, "population", ".", PATH)?
     ));

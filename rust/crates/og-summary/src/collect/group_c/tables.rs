@@ -899,6 +899,11 @@ pub fn archaic(c: &Ctx<'_>) -> Out {
         }
         out.put(k, Value::Int(int_of(v)?));
     }
+    // The sites the scan read: the span alone cannot tell a dense scan from
+    // a sparse one. Absent from tables older than the column.
+    if let Some(v) = data.get("analysed_sites").filter(|v| all_digits(v)) {
+        out.put("analysed_sites", Value::Int(int_of(v)?));
+    }
     for k in ["neanderthal_percent", "denisovan_percent"] {
         let v = data.get(k).map_or("", String::as_str);
         let ok = v
