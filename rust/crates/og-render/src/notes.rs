@@ -278,7 +278,9 @@ pub const MITO_DELETION_NOTE: &str = "A single large mtDNA deletion is often fou
     (docs/20-mtoolbox.md).";
 pub const MITO_COPIES_NOTE: &str = "mtDNA copies per cell: twice the chrM depth over the autosomal depth, from the read \
     counts of the BAM index, for a whole-genome BAM (an exome gives no such number). It \
-    depends on the tissue and the library, so it compares samples of one kind only.";
+    depends on the tissue and the library, so it compares samples of one kind only. In blood \
+    it also depends on the mix of cells: platelets carry mtDNA but no nucleus, so a sample \
+    with more platelets reads higher.";
 pub const VIEWER_NOTE: &str = "    <p class=\"viewer\">The Viewer column opens the reads at each row in the genome \
     viewer on this computer (start it first: scripts/owngenome-view.sh &lt;sample&gt;, \
     docs/viewer.md).</p>";
