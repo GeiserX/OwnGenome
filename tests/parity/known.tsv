@@ -793,3 +793,9 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+clinvar-join-adjacent	prepare	stdout	no combined allele from two records with another call carrying an ALT allele between them on a copy the pair may be on (the combined ALT would take reference bases that copy does not hold)
+clinvar-join-adjacent	prepare-window-3	stdout	no combined allele from two records with another call carrying an ALT allele between them on a copy the pair may be on (the combined ALT would take reference bases that copy does not hold)
+clinvar-join-adjacent	build	stdout	no combined allele from two records with another call carrying an ALT allele between them on a copy the pair may be on (the combined ALT would take reference bases that copy does not hold)
+clinvar-join-adjacent	build-window-3	stdout	no combined allele from two records with another call carrying an ALT allele between them on a copy the pair may be on (the combined ALT would take reference bases that copy does not hold)
+clinvar-join-adjacent	build-synthetic	stdout	no combined allele from two records with another call carrying an ALT allele between them on a copy the pair may be on (the combined ALT would take reference bases that copy does not hold)
+clinvar-join-adjacent	prepare-synthetic	stdout	no combined allele from two records with another call carrying an ALT allele between them on a copy the pair may be on (the combined ALT would take reference bases that copy does not hold)
