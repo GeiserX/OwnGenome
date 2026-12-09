@@ -1,0 +1,1 @@
+- An exome's on-target mean depth (step 16b and the Nextflow MOSDEPTH task) now counts each capture base once: the capture BED is sorted and its overlapping regions merged before mosdepth measures it. Before, a base that two rows of the kit's BED shared counted twice.

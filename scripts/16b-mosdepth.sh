@@ -142,10 +142,18 @@ if [ -n "${CAPTURE_BED:-}" ]; then
     echo "ERROR: CAPTURE_BED not found: ${CAPTURE_BED}" >&2
     exit 1
   fi
-  # Compute container-relative path for the BED file
-  CAPTURE_BED_REL="${CAPTURE_BED#"${GENOME_DIR}/"}"
-  BY_FLAG="/genome/${CAPTURE_BED_REL}"
-  echo "Using capture BED for WES on-target coverage: ${CAPTURE_BED}"
+  # mosdepth counts a base once per BED row in its total_region line, so a
+  # base two overlapping kit rows share would count twice in the on-target
+  # mean: it measures the merged regions (bin/merge-bed), written beside its
+  # output so the container sees them.
+  CAPTURE_MERGED="${OUTPUT_DIR}/${SAMPLE}.capture_merged.bed"
+  "${PGP_ROOT}/bin/merge-bed" "$CAPTURE_BED" > "$CAPTURE_MERGED"
+  if [ ! -s "$CAPTURE_MERGED" ]; then
+    echo "ERROR: CAPTURE_BED holds no region: ${CAPTURE_BED}" >&2
+    exit 1
+  fi
+  BY_FLAG="/genome/${SAMPLE}/mosdepth/${SAMPLE}.capture_merged.bed"
+  echo "Using capture BED for WES on-target coverage: ${CAPTURE_BED} ($(wc -l < "$CAPTURE_MERGED" | tr -d ' ') merged regions)"
 else
   BY_FLAG="500"
 fi
@@ -163,6 +171,7 @@ run_in --cpus "${THREADS}" --memory 4g \
     "/genome/${SAMPLE}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
 
 rm -f "$CALLABLE" "$CALLABLE_EXONS"
+[ -z "${CAPTURE_MERGED:-}" ] || rm -f "$CAPTURE_MERGED"
 callability_pass
 
 echo "=== mosdepth complete ==="
