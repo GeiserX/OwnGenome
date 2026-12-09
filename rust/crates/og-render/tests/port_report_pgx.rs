@@ -427,6 +427,19 @@ fn the_allele_table_reads_present_absent_uncertain_and_not_determined() {
 }
 
 #[test]
+fn one_t1k_allele_of_hla_b_says_why_it_is_not_passed_to_pharmcat() {
+    let work = scratch("hla-one");
+    let json = hla_summary(&work, "one", &[("HLA-B", "B*07:02:01", 40, None)]);
+    assert_eq!(schema_errors(&json), Vec::<String>::new());
+    let (txt, page) = reports(&json);
+    let want =
+        "; T1K reports one allele: homozygous or a missing second copy, not passed to PharmCAT";
+    assert!(txt.contains(want), "{txt}");
+    assert!(page.contains(want), "HTML");
+    let _ = fs::remove_dir_all(work);
+}
+
+#[test]
 fn both_reports_show_the_hla_rows_the_derived_lines_and_the_note() {
     let work = scratch("hla-report");
     let many: Vec<String> = (1..=12).map(|i| format!("DRB5*01:{i:02}")).collect();

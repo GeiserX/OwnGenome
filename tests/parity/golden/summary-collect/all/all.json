@@ -13470,12 +13470,13 @@
        "50"
       ],
       "low_confidence": false,
-      "withheld_from_pharmcat": false,
+      "withheld_from_pharmcat": true,
       "candidates": [
        1,
        1
       ],
-      "one_allele_type": false
+      "one_allele_type": false,
+      "pharmcat_reason": "withheld by step 36 (no reason given)"
      },
      {
       "gene": "HLA-B",

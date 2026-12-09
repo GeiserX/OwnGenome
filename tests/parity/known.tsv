@@ -793,3 +793,9 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+summary-collect	c-bad1	bad1.json	the HLA card follows step 36's per-gene decision (here HLA-A Outside_call no) and, without its table, withholds a single T1K allele, with the reason
+summary-collect	all	all.json	the HLA card follows step 36's per-gene decision (here HLA-A Outside_call no) and, without its table, withholds a single T1K allele, with the reason
+summary-collect	all-bad	all-bad.json	the HLA card follows step 36's per-gene decision (here HLA-A Outside_call no) and, without its table, withholds a single T1K allele, with the reason
+summary-collect	all-history	all-history.json	the HLA card follows step 36's per-gene decision (here HLA-A Outside_call no) and, without its table, withholds a single T1K allele, with the reason
+report-render	all	all.txt	the HLA card follows step 36's per-gene decision (here HLA-A Outside_call no) and, without its table, withholds a single T1K allele, with the reason
+report-render	all-history	all-history.txt	the HLA card follows step 36's per-gene decision (here HLA-A Outside_call no) and, without its table, withholds a single T1K allele, with the reason
