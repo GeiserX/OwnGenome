@@ -12,14 +12,48 @@ fn dot(d: &Section<'_>, key: &str) -> Result<String, Malformed> {
     d.get(key)?.map_or(Ok(".".to_owned()), py)
 }
 
+/// The variant name with VNtyper's naming tier, which grades the name and not
+/// the detection. Tier A needs two callers, so a Kestrel-only name is a
+/// candidate; VNtyper 2.0.47 wrote no tier.
+fn name_line(d: &Section<'_>) -> Result<String, Malformed> {
+    let name = dot(d, "variant")?;
+    let tier = dot(d, "naming_tier")?;
+    let flags = dot(d, "naming_flags")?;
+    let interval = dot(d, "ambiguity_interval")?;
+    if tier == "." {
+        return Ok(format!(
+            "Candidate name: {name} (this VNtyper version gives no naming tier). A confirmation test should not rely on the exact name."
+        ));
+    }
+    let mut detail = format!("VNtyper naming tier {tier}");
+    if flags != "." {
+        let flags: Vec<&str> = flags
+            .split(';')
+            .map(str::trim)
+            .filter(|f| !f.is_empty())
+            .collect();
+        detail.push_str(&format!(": {}", flags.join("; ")));
+    }
+    if interval != "." {
+        detail.push_str(&format!("; interval {interval}"));
+    }
+    Ok(match tier.as_str() {
+        "A" => format!("Variant: {name} ({detail})"),
+        "C" => format!("Variant name not resolved: {name} ({detail})"),
+        _ => format!(
+            "Candidate name: {name} ({detail}). A confirmation test should not rely on the exact name."
+        ),
+    })
+}
+
 /// Step 52's reading, the lines of the text section and of the card.
 pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
     let mut out = vec![format!("Result: {}", dot(d, "status")?), dot(d, "message")?];
     let variant = d.get("variant")?;
     if variant.is_some() && !is_str(variant, ".") {
+        out.push(name_line(d)?);
         out.push(format!(
-            "Variant: {} (Kestrel confidence {}, {} k-mer paths for the variant)",
-            dot(d, "variant")?,
+            "Kestrel detection confidence: {} ({} k-mer paths for the variant)",
             dot(d, "confidence")?,
             dot(d, "alt_depth")?
         ));

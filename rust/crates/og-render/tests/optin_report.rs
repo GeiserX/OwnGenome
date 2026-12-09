@@ -278,8 +278,13 @@ fn the_mocha_lines() {
 const MUC1: &str = "MUC1 VNTR frameshifts (ADTKD-MUC1): step 52 (VNtyper, opt-in) gave no reading; no standard caller sees them";
 
 fn vntyper(status: &str) -> String {
+    vntyper_with(status, "")
+}
+
+/// `extra` adds fields after the first one, each with its trailing comma.
+fn vntyper_with(status: &str, extra: &str) -> String {
     let data = format!(
-        r#"{{"status": "{status}", "confidence": "High_Precision*", "variant": "59dupC", "flag": "Not flagged",
+        r#"{{"status": "{status}", {extra}"confidence": "High_Precision*", "variant": "59dupC", "flag": "Not flagged",
   "alt_depth": "416", "region_depth": "7110", "depth_score": "0.0585", "vntr_mean_depth": "1075.32",
   "vntr_uncovered_pct": "0.00", "coverage_qc": "PASS",
   "sensitivity": "At 1075x the 100x-or-more band: 160 of 161 runs (99%).", "message": "m", "advice": "a"}}"#
@@ -293,11 +298,27 @@ fn the_vntyper_section_in_both_reports() {
     for want in [
         "## MUC1 VNTR Frameshifts (ADTKD-MUC1, VNtyper)",
         "Result: positive",
-        "Variant: 59dupC (Kestrel confidence High_Precision*",
+        "Candidate name: 59dupC (this VNtyper version gives no naming tier). A confirmation test should not rely on the exact name.",
+        "Kestrel detection confidence: High_Precision* (416 k-mer paths for the variant)",
         "160 of 161 runs",
     ] {
         assert!(txt.contains(want), "{want} not in {txt}");
     }
+    assert!(!txt.contains("Variant: 59dupC"), "{txt}");
+    let tier_b = r#""naming_tier": "B", "naming_flags": "motif-context-diverges;position-ambiguous", "ambiguity_interval": "53_59", "#;
+    let (tier_txt, tier_page) = both(&vntyper_with("positive", tier_b));
+    let named = "Candidate name: 59dupC (VNtyper naming tier B: motif-context-diverges; position-ambiguous; interval 53_59). A confirmation test should not rely on the exact name.";
+    assert!(tier_txt.contains(named), "{tier_txt}");
+    assert!(
+        frame_of(&tier_page, "vntyper").contains(named),
+        "{tier_page}"
+    );
+    let tier_a = r#""naming_tier": "A", "naming_flags": ".", "ambiguity_interval": "53_59", "#;
+    let (tier_txt, _) = both(&vntyper_with("positive", tier_a));
+    assert!(
+        tier_txt.contains("Variant: 59dupC (VNtyper naming tier A; interval 53_59)"),
+        "{tier_txt}"
+    );
     let card = frame_of(&page, "vntyper");
     assert!(
         card.contains("<h2>MUC1 VNTR Frameshifts (VNtyper)</h2>")

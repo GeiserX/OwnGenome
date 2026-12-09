@@ -1,0 +1,1 @@
+- The VNtyper result (step 52) now keeps VNtyper's naming tier, its flags and the ambiguity interval. A name below tier A shows as a candidate name, apart from Kestrel's detection confidence, so a High_Precision detection no longer reads as a confirmed allele name.
