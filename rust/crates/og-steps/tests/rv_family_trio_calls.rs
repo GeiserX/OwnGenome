@@ -13,6 +13,9 @@
 //!    that parent.
 //! 3. Parental reads: a parent called 0/0 with reads on the new allele (a
 //!    mosaic parent) keeps a de novo candidate out of `pass`.
+//! 4. A father has one X and one Y: outside the PARs his call with two
+//!    different alleles tells nothing of what he passed on, to a daughter
+//!    on X or to a son on Y.
 
 use std::collections::HashMap;
 use std::fs;
@@ -609,4 +612,98 @@ fn a_parents_reads_on_the_new_allele_keep_it_out_of_pass() {
         vec![("1/2".to_owned(), "low".to_owned())],
         "two reads on the new ALT of a 1/2 in the mother: not pass"
     );
+}
+
+// ---- 4. a father's call with two alleles on his single X or Y ---------------
+
+/// The rows of `kid_inheritance.tsv.gz` at `chrom:pos`.
+fn inheritance_at(out: &Path, chrom: &str, pos: i64) -> Vec<HashMap<String, String>> {
+    use std::io::Read;
+    let mut text = String::new();
+    flate2::read::MultiGzDecoder::new(fs::File::open(out.join("kid_inheritance.tsv.gz")).unwrap())
+        .read_to_string(&mut text)
+        .unwrap();
+    let mut lines = text.lines();
+    let head: Vec<&str> = lines.next().unwrap().split('\t').collect();
+    lines
+        .map(|l| {
+            head.iter()
+                .zip(l.split('\t'))
+                .map(|(h, v)| ((*h).to_owned(), v.to_owned()))
+                .collect::<HashMap<String, String>>()
+        })
+        .filter(|r| r["chrom"] == chrom && r["pos"] == pos.to_string())
+        .collect()
+}
+
+/// A father has one X: outside the PARs his call 0/1 is an artifact, not
+/// two alleles he can pass on. A daughter's 0/1 with a 0/0 mother does not
+/// get her ALT "from the father", and a pair of her candidates with it is
+/// not phased by it; her mother's allele is still read.
+#[test]
+fn a_fathers_two_allele_call_on_his_single_x_tells_nothing_he_passed_on() {
+    let d = scratch("dad-het-x");
+    let m = members(&d, "female");
+    let vcf = joint_vcf(
+        &d,
+        &[
+            (
+                "chrX",
+                50_000_000,
+                "C",
+                "T",
+                ["0/1:15,15:30:99", "0/1:15,15:30:99", GOOD_REF],
+            ),
+            (
+                "chrX",
+                50_001_000,
+                "G",
+                "A",
+                ["0/1:15,15:30:99", "0:30,0:30:99", "0/1:15,15:30:99"],
+            ),
+        ],
+    );
+    let c = candidates(
+        &d,
+        &[
+            ("chrX", 50_000_000, "C", "T", "GX"),
+            ("chrX", 50_001_000, "G", "A", "GX"),
+        ],
+    );
+    let out = report(&d, &m, &vcf, Some(&c));
+    let rows = inheritance_at(&out, "chrX", 50_000_000);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["from_father"], ".", "{rows:?}");
+    assert_eq!(rows[0]["from_mother"], "C", "{rows:?}");
+    let p = pairs(&out);
+    assert_eq!(p.len(), 1, "{p:?}");
+    assert_eq!(p[0][4], ".", "{p:?}");
+    assert_eq!(p[0][5], "mother", "{p:?}");
+    assert_eq!(p[0][6], "unknown", "{p:?}");
+    let md = fs::read_to_string(out.join("family_report.md")).unwrap();
+    assert!(
+        md.contains("the father (one X) called with two different alleles"),
+        "{md}"
+    );
+}
+
+/// A son's Y comes from his father, who has one Y: a father's 0/1 there is
+/// no source of the son's allele, and the site is left out.
+#[test]
+fn a_fathers_two_allele_call_on_his_y_is_left_out() {
+    let d = scratch("dad-het-y");
+    let m = members(&d, "male");
+    let vcf = joint_vcf(
+        &d,
+        &[(
+            "chrY",
+            15_000_300,
+            "A",
+            "T",
+            ["1:0,30:30:99", "0/1:15,15:30:99", "./.:.:.:."],
+        )],
+    );
+    let out = report(&d, &m, &vcf, None);
+    let rows = inheritance_at(&out, "chrY", 15_000_300);
+    assert!(rows.is_empty(), "{rows:?}");
 }
