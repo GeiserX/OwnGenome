@@ -1,0 +1,1 @@
+- Traits: the HFE rule no longer calls one H63D copy a carrier type; H63D without C282Y reads as a common variant that may slightly shift iron measures and does not by itself cause haemochromatosis (EASL 2022, ACG 2019).
