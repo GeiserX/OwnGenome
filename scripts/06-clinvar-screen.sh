@@ -101,6 +101,7 @@ for f in "$VCF" "${VCF}.tbi" "$CLINVAR" "${CLINVAR}.tbi" "$REF" "${REF}.fai" "$S
 done
 
 mkdir -p "$OUTPUT_DIR"
+INPUT_VCF=$VCF
 prepare_variant_inputs "$VCF" "$GVCF" optional "$OUTPUT_DIR"
 VCF=$CHECKED_VCF
 GVCF=$CHECKED_GVCF
@@ -111,6 +112,23 @@ bcftools_run() {
   if [ "$1" = "--rw" ]; then opt=(--rw "$2"); shift 2; fi
   run_in ${opt[@]+"${opt[@]}"} --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" "$@"
 }
+
+# One person per screen, with or without a companion gVCF. The hit filter
+# keeps a site where any sample column carries an ALT, and the summary reads
+# the first column's genotype, so another sample's allele would be counted
+# for this one. The Nextflow precheck refuses such a file the same way.
+N_SAMPLES=$(bcftools_run bcftools view -h "$(cpath "$VCF")" | awk -F'\t' '/^#CHROM/ { print (NF > 9 ? NF - 9 : 0) }')
+if [ "${N_SAMPLES:-0}" != 1 ]; then
+  {
+    echo "ERROR: ${INPUT_VCF} holds ${N_SAMPLES:-0} samples; step 06 screens one person's VCF."
+    echo "  The screen would count an allele any sample carries for ${SAMPLE}. Keep one sample's"
+    echo "  column and index the new file, for example:"
+    echo "    bcftools view -s <sample> -a -c 1 -Oz -o ${SAMPLE}.one.vcf.gz ${INPUT_VCF}"
+    echo "    bcftools index -t ${SAMPLE}.one.vcf.gz"
+    echo "  then put it in place of ${INPUT_VCF} (with its .tbi) and run step 06 again."
+  } >&2
+  exit 1
+fi
 
 # Step 0: the contigs both files hold records on, that the reference has too.
 # bcftools norm stops at the first record whose contig the reference lacks (a

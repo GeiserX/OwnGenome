@@ -1,0 +1,1 @@
+- Step 06 now refuses a VCF that holds more than one sample (or none), with or without a companion gVCF, and says how to keep one sample's column. Before, a second person's ClinVar allele could be counted in this person's report.
