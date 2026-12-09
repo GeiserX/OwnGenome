@@ -953,7 +953,13 @@ fn supported_homozygote_names_only_its_witness() {
     );
     let c = carrier_of(&d);
     let lines = carrier::lines(&D::new(&c, "carrier")).unwrap();
-    assert!(lines[0].contains("1 listed separately"));
+    // A genotype with no unchanged copy leads the header, not "0 finding(s)".
+    assert!(
+        lines[0].contains("1 result(s) with no unchanged copy (not a carrier pattern)"),
+        "{lines:?}"
+    );
+    assert!(!lines[0].contains("0 finding(s)"), "{lines:?}");
+    assert!(lines[1].starts_with("No unchanged copy"), "{lines:?}");
     let confirmed: Vec<_> = lines
         .iter()
         .filter(|line| line.contains("two pathogenic alleles"))
@@ -961,6 +967,57 @@ fn supported_homozygote_names_only_its_witness() {
     assert_eq!(confirmed.len(), 1, "{lines:?}");
     assert!(confirmed[0].contains("chr1:45332000"));
     assert!(!confirmed[0].contains("chr1:45336000"));
+}
+
+/// Rows with no unchanged copy come first, under their own heading, and the
+/// carrier count is named as such.
+#[test]
+fn hom_or_hemizygous_rows_lead_the_carrier_list() {
+    let row = |gene: &str, genotype: &str| {
+        format!(
+            r#"{{"gene": "{gene}", "condition": "c", "inheritance": "AR", "variant": "chr1:100 C>T",
+            "genotype": "{genotype}", "zygosity": "{genotype}", "significance": "Pathogenic",
+            "gq": 50, "dp": 30, "low_confidence": false}}"#
+        )
+    };
+    let data = format!(
+        r#"{{"genes_on_list": 3, "carriers": [{}], "hom_or_hemizygous": [{}], "set_aside": []}}"#,
+        row("CFTR", "heterozygous"),
+        row("MUTYH", "homozygous")
+    );
+    let v = pycompat::json::loads(&data).unwrap();
+    let lines = carrier::lines(&D::new(&v, "carrier")).unwrap();
+    assert_eq!(
+        lines[0],
+        "Carrier list (3 genes): 1 result(s) with no unchanged copy (not a carrier pattern), 1 carrier finding(s)"
+    );
+    assert!(lines[1].starts_with("No unchanged copy"), "{lines:?}");
+    assert!(lines[2].starts_with("MUTYH "), "{lines:?}");
+    assert_eq!(lines[3], "Carrier findings:");
+    assert!(lines[4].starts_with("CFTR "), "{lines:?}");
+
+    // Only a hom row: no zero carrier count reads as the whole result.
+    let data = format!(
+        r#"{{"genes_on_list": 3, "carriers": [], "hom_or_hemizygous": [{}], "set_aside": []}}"#,
+        row("MUTYH", "homozygous")
+    );
+    let v = pycompat::json::loads(&data).unwrap();
+    let lines = carrier::lines(&D::new(&v, "carrier")).unwrap();
+    assert!(
+        lines[0].starts_with("Carrier list (3 genes): 1 result(s) with no unchanged copy"),
+        "{lines:?}"
+    );
+    assert_eq!(lines.len(), 3, "{lines:?}");
+
+    // No hom row: the header reads as before.
+    let data = format!(
+        r#"{{"genes_on_list": 3, "carriers": [{}], "hom_or_hemizygous": [], "set_aside": []}}"#,
+        row("CFTR", "heterozygous")
+    );
+    let v = pycompat::json::loads(&data).unwrap();
+    let lines = carrier::lines(&D::new(&v, "carrier")).unwrap();
+    assert_eq!(lines[0], "Carrier list (3 genes): 1 finding(s)");
+    assert!(lines[1].starts_with("CFTR "), "{lines:?}");
 }
 
 const REASONS: [&str; 5] = [

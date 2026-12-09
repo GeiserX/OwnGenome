@@ -71,23 +71,30 @@ pub fn lines(c: &D<'_>) -> Result<Vec<String>, Malformed> {
         None => Vec::new(),
     };
     let set_aside = c.at("set_aside")?;
-    let mut head = format!(
-        "Carrier list ({} genes): {} finding(s)",
-        c.s("genes_on_list")?,
-        carriers.len()
-    );
-    if !both.is_empty() {
-        head += &format!(", {} listed separately", both.len());
-    }
+    // A row with no unchanged copy is not a carrier result: it leads the
+    // header and the list, and the carrier count is then named as such.
+    let mut head = if both.is_empty() {
+        format!(
+            "Carrier list ({} genes): {} finding(s)",
+            c.s("genes_on_list")?,
+            carriers.len()
+        )
+    } else {
+        format!(
+            "Carrier list ({} genes): {} result(s) with no unchanged copy (not a carrier pattern), {} carrier finding(s)",
+            c.s("genes_on_list")?,
+            both.len(),
+            carriers.len()
+        )
+    };
     if !uncertain.is_empty() {
         head += &format!(", {} requiring confirmation", uncertain.len());
     }
     if set_aside.truthy() {
         head += &format!(", {} set aside", set_aside.len()?);
     }
-    let mut out = vec![head];
-    for x in carriers.iter().chain(&uncertain).chain(&both) {
-        out.push(format!(
+    let row = |x: &D<'_>| -> Result<String, Malformed> {
+        Ok(format!(
             "{} ({}; {}): {} {}, ClinVar {}{}",
             x.s("gene")?,
             x.s("condition")?,
@@ -96,7 +103,23 @@ pub fn lines(c: &D<'_>) -> Result<Vec<String>, Malformed> {
             x.s("genotype")?,
             x.s("significance")?,
             marks(x)?
-        ));
+        ))
+    };
+    let mut out = vec![head];
+    if !both.is_empty() {
+        out.push(
+            "No unchanged copy (homozygous or hemizygous; not the pattern of a carrier, a doctor or genetic counsellor reads it):"
+                .to_owned(),
+        );
+        for x in &both {
+            out.push(row(x)?);
+        }
+        if !carriers.is_empty() || !uncertain.is_empty() {
+            out.push("Carrier findings:".to_owned());
+        }
+    }
+    for x in carriers.iter().chain(&uncertain) {
+        out.push(row(x)?);
     }
     for x in set_aside.items()? {
         out.push(format!(
