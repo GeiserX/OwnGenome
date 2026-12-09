@@ -399,7 +399,9 @@ pub const CONFLICTING_TITLE: &str =
 pub const CONFLICTING_NOTE: &str = "ClinVar calls these records conflicting: at least one lab \
     classed the variant pathogenic or likely pathogenic, and another lab did not. They are not in \
     the P/LP count, the secondary findings, the carrier list or the couple screen. A clinician or \
-    genetic counsellor reviews each one (docs/06-clinvar-screen.md).";
+    genetic counsellor reviews each one (docs/06-clinvar-screen.md). The list puts well-supported \
+    calls first, then records with a larger share of P/LP submissions, then more of them; this \
+    order only decides which rows come before the row limit and is not a clinical ranking.";
 
 /// The list's size, or the note that it was not checked.
 pub fn conflicting_count(c: &D<'_>) -> Result<String, Malformed> {

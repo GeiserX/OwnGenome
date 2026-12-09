@@ -1,0 +1,1 @@
+- The list of conflicting ClinVar records with a P/LP submission now puts well-supported calls first, then a larger share of P/LP submissions, then more of them, so the 50 rows the reports and the live page show are no longer just the first chromosomes. The reports say the order is not a clinical ranking.
