@@ -1,0 +1,1 @@
+- The carrier list no longer counts two pathogenic variants that the reads place on opposite copies (in trans) as carrier findings. Like a homozygous call, the pair is listed apart under `hom_or_hemizygous`, and each row with no unchanged copy now says "possibly affected: confirm with clinical testing".
