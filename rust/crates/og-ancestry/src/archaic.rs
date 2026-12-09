@@ -876,10 +876,15 @@ struct Block {
     reference: bool,
 }
 
+/// The lowest GQ of a gVCF reference block read as the reference: a 1%
+/// chance that the genotype is wrong, as step 44 reads the same gVCF.
+const MIN_REF_GQ: f64 = 20.0;
+
 /// Whether the one sample of a gVCF record is a confident reference call:
-/// FILTER PASS or `.`, every allele of GT `0`, and GQ and depth (MIN_DP,
-/// else DP) of 1 or more where the record gives them. A GQ 0 or depth 0
-/// block is a stretch without reads, as HaplotypeCaller writes it.
+/// FILTER PASS or `.`, every allele of GT `0`, a GQ of 20 or more, and a
+/// depth (MIN_DP, else DP) of 1 or more where the record gives one. A block
+/// without a GQ, or under 20, is too weak for IBDmix's 0.2% error rate: at
+/// a depth of 1 or 2 a heterozygote often shows only the reference allele.
 fn confident_reference(c: &[&str]) -> bool {
     if c[6] != "PASS" && c[6] != "." {
         return false;
@@ -899,7 +904,8 @@ fn confident_reference(c: &[&str]) -> bool {
         return false;
     }
     let at_least_one = |v: Option<&str>| v.is_none_or(|v| v.parse::<f64>().is_ok_and(|x| x >= 1.0));
-    at_least_one(field("GQ")) && at_least_one(field("MIN_DP").or_else(|| field("DP")))
+    field("GQ").is_some_and(|v| v.parse::<f64>().is_ok_and(|x| x >= MIN_REF_GQ))
+        && at_least_one(field("MIN_DP").or_else(|| field("DP")))
 }
 
 /// The confident reference calls of a one-sample gVCF, read alongside the
