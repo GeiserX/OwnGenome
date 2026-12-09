@@ -89,10 +89,36 @@ pub fn count(l: &Value) -> Result<String, Malformed> {
     Ok(out.join("/"))
 }
 
+/// ExpansionHunter's FILTER of a record that did not pass it (`LowDepth`,
+/// or `.` when no filter was applied).
+pub fn failed_filter(l: &Value) -> Result<Option<String>, Malformed> {
+    let f = text_or_empty(l, "filter")?;
+    Ok((!f.is_empty()).then_some(f))
+}
+
+/// A call ExpansionHunter did not pass is not assessed, whatever Stranger
+/// graded from its count; the raw grade stays beside it as evidence.
+fn filtered_status(l: &Value, filter: &str) -> Result<String, Malformed> {
+    let raw = text_or_empty(l, "status")?;
+    let why = if filter == "." {
+        "no ExpansionHunter filter result, FILTER .".to_owned()
+    } else {
+        format!("ExpansionHunter filter {filter}")
+    };
+    Ok(if raw.is_empty() {
+        format!("not assessed ({why})")
+    } else {
+        format!("not assessed ({why}; Stranger: {raw})")
+    })
+}
+
 /// The sizing outcome takes precedence over Stranger's status for a no-call.
 pub fn status(l: &Value) -> Result<String, Malformed> {
     if is_str(at(l, "sizing")?, "no_call") {
         return Ok("no call".to_owned());
+    }
+    if let Some(f) = failed_filter(l)? {
+        return filtered_status(l, &f);
     }
     let st = at(l, "status")?.filter(|v| truthy(v));
     if st.is_none() && at(l, "not_graded")?.is_some_and(truthy) {
@@ -175,6 +201,11 @@ pub fn reading_status(d: &Value, l: &Value) -> Result<String, Malformed> {
     }
     if taf1_reference_repeat(l)? {
         return Ok("reference repeat only".to_owned());
+    }
+    // A call ExpansionHunter did not pass is not assessed under any locus
+    // policy; the locus note (clinical_text) is still shown beside it.
+    if let Some(f) = failed_filter(l)? {
+        return filtered_status(l, &f);
     }
     let stored = clinical_status(l)?;
     let clinical = if withheld_in_saved_summary(d, l)? {
@@ -478,7 +509,10 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
                 "    {} {}  {}",
                 ljust(&py(locus)?, 8),
                 count(full)?,
-                if clinical_status(full)?.is_empty() && !withheld_in_saved_summary(d, full)? {
+                if clinical_status(full)?.is_empty()
+                    && !withheld_in_saved_summary(d, full)?
+                    && failed_filter(full)?.is_none()
+                {
                     py(need(l, "status", &path)?)?
                 } else {
                     reading_status(d, full)?

@@ -310,6 +310,40 @@ fn a_sized_repeat_can_need_action_even_when_stranger_records_normal() {
 }
 
 #[test]
+fn a_repeat_that_failed_its_filter_is_never_read_as_sized() {
+    // Same counts and reads; only ExpansionHunter's FILTER differs.
+    for (filter, sizing, in_unsized) in [
+        ("PASS", "sized", false),
+        ("LowDepth", "low_confidence", true),
+        // `.`: no filter was applied, so the call was never passed.
+        (".", "low_confidence", true),
+    ] {
+        let d = Dir::new("repeat-filter-lowdepth");
+        d.put(
+            "S/expansion_hunter/S_eh_stranger.vcf",
+            format!("chr19\t45770204\t.\tC\t<STR12>\t.\t{filter}\tREPID=DMPK;STR_STATUS=normal,normal;STR_NORMAL_MAX=34;STR_PATHOLOGIC_MIN=50\tGT:REPCN:REPCI:SO:ADSP:ADFL:ADIR\t1/2:5/12:5-5/12-12:SPANNING/SPANNING:2/2:3/3:0/0\n"),
+        );
+        let v = summary(&d, None);
+        let data = at(&v, &["sections", "expansions", "data"]);
+        let locus = at(data, &["loci", "0"]);
+        assert_eq!(text(at(locus, &["sizing"])), sizing, "{filter}");
+        assert_eq!(text(at(locus, &["repeat_count"])), "5/12", "{filter}");
+        let Value::Array(unsized_) = at(data, &["unsized"]) else {
+            panic!("no unsized list")
+        };
+        assert_eq!(
+            unsized_.contains(&Value::Str("DMPK".into())),
+            in_unsized,
+            "{filter}"
+        );
+        match locus {
+            Value::Object(m) if filter == "PASS" => assert!(!m.contains_key("filter")),
+            _ => assert_eq!(text(at(locus, &["filter"])), filter),
+        }
+    }
+}
+
+#[test]
 fn prnp_grade_requires_evidence_for_additional_octapeptides() {
     for (n, ci, filter, support, spanning, in_repeat, motif, expected) in [
         (
