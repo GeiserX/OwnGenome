@@ -349,13 +349,14 @@ All output is written to `${GENOME_DIR}/${SAMPLE}/paralogs/`.
 
 | File | Contents |
 |---|---|
-| `${SAMPLE}_paraphase_copy_number.tsv` | One row per gene: `region`, `gene`, `copy_number`, `status` (`called`, `no call` or `not assessed`), `detail`, `total_cn` (the whole family), `region_depth`, `genome_depth` |
+| `${SAMPLE}_paraphase_copy_number.tsv` | One row per gene: `region`, `gene`, `copy_number`, `status` (`called`, `no call`, `lower bound` or `not assessed`), `detail`, `total_cn` (the whole family), `region_depth`, `genome_depth` |
 | `${SAMPLE}_paraphase_variants.tsv` | One row per variant a gene copy carries: `region`, `chrom`, `pos`, `ref`, `alt`, `filter`, `haplotypes` (the copies that carry it) and `support` (their ALT reads over their depth) |
 | `${SAMPLE}_paraphase/` | Paraphase's own output: `${SAMPLE}.paraphase.json`, `${SAMPLE}_paraphase_vcfs/`, `${SAMPLE}.paraphase.bam` ([described upstream](https://github.com/PacificBiosciences/paraphase#interpreting-the-output)) |
 
 ### Interpreting Results
 
 - **no call** means Paraphase saw one haplotype and the depth did not settle whether it is one copy or two identical ones.
+- **lower bound** (GBA1, OTOA): Paraphase left a haplotype it could not place on the gene or its pseudogene, which may be another copy of the gene. The copy number reads `at least N`, N being the copies it placed on the gene.
 - **HBA1 and HBA2:** most people have four alpha-globin genes (`aa/aa`). `-a` is an allele with one gene lost, `--` one with both lost. The 3.7 kb deletion (`-a3.7`, HBA2 and HBA1 fused into one gene) and the 4.2 kb deletion (`-a4.2`, HBA2 lost) are named, and so are the matching duplications. A `--` allele is a large deletion such as `--SEA`; its breakpoints lie outside the region Paraphase reads, so which large deletion it is cannot be told.
 - **CYP21A2:** most people have four RCCX copies, two per chromosome. The allele annotation names a CYP21A2 deletion or duplication and the common pseudogene-derived variants on each allele.
 - **SMN1 by both tools:** when step 35 (Parascopy) ran on the same BAM, the report shows both SMN1 values and says whether they agree. Parascopy's value counts only with filter `PASS` and quality 20 or more.
