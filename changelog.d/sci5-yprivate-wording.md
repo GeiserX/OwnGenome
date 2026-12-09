@@ -1,0 +1,1 @@
+- The step 37 guide no longer calls the private-SNP list "the Y mutations on no public tree": it lists the chrY SNVs the two installed SNP position tables do not name, and some can still be known SNPs, because those tables place only 85% of the current tree's SNPs and hold no YBrowse list.

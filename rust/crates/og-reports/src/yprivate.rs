@@ -1,5 +1,6 @@
-//! `og y private-snps` (step 37): the chrY SNVs of a sample that no public
-//! SNP table names.
+//! `og y private-snps` (step 37): the chrY SNVs of a sample that the two
+//! installed SNP position tables do not name. Some can still be known SNPs:
+//! the tables place about 85% of the tree's SNPs and hold no YBrowse list.
 //!
 //! ```text
 //! og y private-snps --vcf VCF --tree-dir DIR --sample S --out-prefix P
@@ -9,7 +10,7 @@
 //!
 //! A haplogroup call places a paternal line on the deepest branch the public
 //! trees already have. The variants that would place it further down are
-//! the ones on no public list yet. A record is kept when it passes every
+//! among the ones these tables do not name. A record is kept when it passes every
 //! gate, in this order, and each gate counts what it drops:
 //!
 //! 1. chrY (or `Y`) outside the pseudoautosomal regions;
