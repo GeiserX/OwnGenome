@@ -58,7 +58,7 @@
   [STALE: why <vntyper>]
   Result: positive
   A frameshift <dupC>.
-  Variant: 59dupC (Kestrel confidence High_Precision*, 416 k-mer paths for the variant)
+  Variant: 59dupC (Kestrel confidence High_Precision*, estimated alternate-allele k-mer depth 416)
   VNtyper's coverage check: PASS
   At 1075x the 100x-or-more band: 160 of 161 runs (99%).
   Confirm with SNaPshot.

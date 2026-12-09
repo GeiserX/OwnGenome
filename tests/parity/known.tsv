@@ -793,3 +793,12 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+report-render	m-optin-ok	m-optin-ok.txt	VNtyper's Estimated_Depth_AlternateVariant reads as an estimated alternate-allele k-mer depth, not a count of k-mer paths.
+report-render	m-optin-ok	m-optin-ok.html	VNtyper's Estimated_Depth_AlternateVariant reads as an estimated alternate-allele k-mer depth, not a count of k-mer paths.
+report-render	m-optin-stale	m-optin-stale.txt	VNtyper's Estimated_Depth_AlternateVariant reads as an estimated alternate-allele k-mer depth, not a count of k-mer paths.
+report-render	m-optin-stale	m-optin-stale.html	VNtyper's Estimated_Depth_AlternateVariant reads as an estimated alternate-allele k-mer depth, not a count of k-mer paths.
+report-render	m-optin-since	m-optin-since.txt	VNtyper's Estimated_Depth_AlternateVariant reads as an estimated alternate-allele k-mer depth, not a count of k-mer paths.
+report-render	m-optin-since	m-optin-since.html	VNtyper's Estimated_Depth_AlternateVariant reads as an estimated alternate-allele k-mer depth, not a count of k-mer paths.
+report-render	m-optin-partial	m-optin-partial.txt	VNtyper's Estimated_Depth_AlternateVariant reads as an estimated alternate-allele k-mer depth, not a count of k-mer paths.
+report-render	m-optin-partial	m-optin-partial.html	VNtyper's Estimated_Depth_AlternateVariant reads as an estimated alternate-allele k-mer depth, not a count of k-mer paths.
+report-render	m-optin-odd	m-optin-odd.html	VNtyper's Estimated_Depth_AlternateVariant reads as an estimated alternate-allele k-mer depth, not a count of k-mer paths.
