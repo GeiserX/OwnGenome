@@ -20,7 +20,7 @@ Terms used throughout this pipeline's documentation, explained for people who ar
 
 **BND** — Breakend. A structural variant type where read pairs map to unexpected locations (different chromosomes or distant positions). Most are artifacts.
 
-**Carrier** — A person who has one copy of a recessive disease variant (heterozygous). Carriers are typically unaffected but can pass the variant to children.
+**Carrier** — A person who has one copy of a recessive disease variant (heterozygous). Carriers of an autosomal recessive condition are typically unaffected but can pass the variant to children. A woman with one X-linked variant can have signs of the condition (see X-linked).
 
 **chrM** — Chromosome M (mitochondrial). The small circular genome inside mitochondria (~16,569 bp). Inherited maternally.
 
@@ -112,4 +112,4 @@ Terms used throughout this pipeline's documentation, explained for people who ar
 
 **WGS** — Whole Genome Sequencing. Sequencing the entire ~3.1 billion base pairs of a genome. Produces FASTQ files that are processed through this pipeline.
 
-**X-linked** — A gene located on the X chromosome. Males (XY) have only one copy, so a single pathogenic variant can cause disease. Females (XX) have two copies and may be carriers.
+**X-linked** — A gene located on the X chromosome. Males (XY) have only one copy, so a single pathogenic variant can cause disease. Females (XX) have two copies: often a carrier, but one changed copy can cause signs, mild or full, in some genes (for example Fabry disease, GLA, and OTC deficiency) and causes disease in X-linked dominant conditions. How likely and how severe depends on the condition.
