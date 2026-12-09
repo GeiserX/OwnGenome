@@ -1,0 +1,1 @@
+- The OwnHealth APOE fact of a pair with the rare e1 allele keeps its genotype but no longer cites the e2/e3/e4 Alzheimer's studies as effect-size evidence for it: its evidence is "genotype only" and its value says the Alzheimer's risk is not interpreted.
