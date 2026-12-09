@@ -58,6 +58,28 @@ fn traits_show_the_caller_filter_reason() {
 }
 
 #[test]
+fn text_rule_lines_carry_the_ancestry_mark() {
+    let data = r#"{"called": 0, "not_covered": 0, "other_allele": 0, "rows": [], "rules": [
+        {"rule": "HFE", "trait": "Iron overload", "gene": "HFE", "rsids": "rs1800562,rs1799945",
+         "genotypes": "A/A,C/C", "status": "called", "result": "C282Y/C282Y", "phase": "read_backed",
+         "reading": "Two C282Y copies.", "ancestry": "yes", "note": "Penetrance note.", "pmids": "1"},
+        {"rule": "TAS2R38", "trait": "Bitter taste", "gene": "TAS2R38", "rsids": "rs713598",
+         "genotypes": "C/G", "status": "called", "result": "PAV/AVI", "phase": "read_backed",
+         "reading": "A taster.", "ancestry": "no", "note": "Haplotype note.", "pmids": "2"}]}"#;
+    let [text, _] = reports("traits", data);
+    assert!(
+        text.contains(
+            "    Iron overload (HFE rs1800562, rs1799945): C282Y/C282Y (phased from the reads) [ancestry]. Two C282Y copies. (PMID 1)\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("    Bitter taste (TAS2R38 rs713598): PAV/AVI (phased from the reads). A taster. (PMID 2)\n"),
+        "{text}"
+    );
+}
+
+#[test]
 fn blood_groups_display_the_supplied_notes() {
     let data = r#"{"abo": "A1", "rhd": "not determined", "systems": [
         {"system": "ABO", "phenotype": "A1", "genotype": "A1/O.01", "confidence": "high",
