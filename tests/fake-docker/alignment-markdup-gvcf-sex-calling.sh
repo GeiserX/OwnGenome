@@ -12,8 +12,12 @@
 #              (bin/og) against a fake /opt/models; no basecaller, one Clair3
 #              has no model for, or a model the image lacks stops the step
 #              with the image's models listed, before Clair3 runs.
+#   03e hifi   the model follows the BAM's @RG PM (REVIO: hifi_revio,
+#              SEQUELII: hifi_sequel2); no instrument stops the step unless
+#              CLAIR3_MODEL names the model.
 #   02b ont    the basecaller model (BASECALL_MODEL, or the unaligned BAM's
-#              own @RG DS) goes into the aligned BAM's @RG as DS.
+#              own @RG DS) goes into the aligned BAM's @RG as DS; for HiFi
+#              an unaligned BAM's PM goes in as PM.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 
@@ -130,7 +134,7 @@ cmp -s "${CASE_WORK}/before.pair.tsv" "${V}/sample1.g.vcf.gz.pair.tsv" \
 
 # --- 03e Clair3 ---------------------------------------------------------------------
 "${REPO_ROOT}/bin/og" version > /dev/null || fail "og does not run here: build it into bin/.og (rust/og.sh, the Guard fake-docker job does)"
-for m in r1041_e82_400bps_sup_v500 r1041_e82_400bps_sup_v520 r1041_e82_400bps_hac_v410 r941_prom_sup_g5014 hifi_revio; do
+for m in r1041_e82_400bps_sup_v500 r1041_e82_400bps_sup_v520 r1041_e82_400bps_hac_v410 r941_prom_sup_g5014 hifi_revio hifi_sequel2; do
   mkdir -p "${CASE_WORK}/models/${m}"
 done
 # mkbam FILE HEADER: a BAM that holds only HEADER (gzip reads as BGZF here).
@@ -149,6 +153,7 @@ clair3_ran() { grep -q 'run_clair3' "$FAKE_DOCKER_LOG"; }
 run_expect 0 clair3-male env PLATFORM=ont CLAIR3_MODEL=/opt/models/r1041_e82_400bps_sup_v520 "${SCRIPTS}/03e-clair3.sh" sample1 male
 docker_log_has 'run_clair3\.sh .*--model_path=/opt/models/r1041_e82_400bps_sup_v520 .*--gender=male --par_regions_bed=/pgp/par_grch38\.bed' \
   "Clair3 did not get the model override, --gender=male and the PAR BED"
+mkbam "$LRBAM" $'@HD\tVN:1.6\n@RG\tID:sample1\tSM:sample1\tPL:PACBIO\tPM:REVIO\n'
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 clair3-nosex env PLATFORM=hifi "${SCRIPTS}/03e-clair3.sh" sample1
 if awk '/run_clair3/ && /--gender/ { bad = 1 } END { exit !bad }' "$FAKE_DOCKER_LOG"; then
@@ -169,6 +174,22 @@ run_expect 0 clair3-explicit-sex env PLATFORM=hifi "${SCRIPTS}/03e-clair3.sh" sa
 docker_log_has 'run_clair3\.sh .*--gender=female( |$)' "Explicit sex did not override the recorded sex"
 mv "$status" "${CASE_WORK}/clair3-run-status.tsv"
 
+# --- 03e HiFi: the model follows the instrument ------------------------------------
+mkbam "$LRBAM" $'@HD\tVN:1.6\n@RG\tID:sample1\tSM:sample1\tPL:PACBIO\tPM:SEQUELII\n'
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 clair3-sequel2 env PLATFORM=hifi "${SCRIPTS}/03e-clair3.sh" sample1
+docker_log_has 'run_clair3\.sh .*--model_path=/opt/models/hifi_sequel2 ' \
+  "Clair3 did not get the Sequel II model for a Sequel II BAM"
+mkbam "$LRBAM" $'@HD\tVN:1.6\n@RG\tID:sample1\tSM:sample1\tPL:PACBIO\n'
+: > "$FAKE_DOCKER_LOG"
+run_expect 1 clair3-hifi-no-instrument env PLATFORM=hifi "${SCRIPTS}/03e-clair3.sh" sample1
+output_has clair3-hifi-no-instrument 'names no PacBio instrument.*CLAIR3_MODEL'
+! clair3_ran || fail "Clair3 ran on HiFi reads with no instrument known"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 clair3-hifi-override env PLATFORM=hifi CLAIR3_MODEL=/opt/models/hifi_sequel2 "${SCRIPTS}/03e-clair3.sh" sample1
+docker_log_has 'run_clair3\.sh .*--model_path=/opt/models/hifi_sequel2 ' "CLAIR3_MODEL did not choose the HiFi model"
+mkbam "$LRBAM" $'@HD\tVN:1.6\n@RG\tID:sample1\tSM:sample1\tPL:PACBIO\tPM:REVIO\n'
+
 # --- 03e ONT: the model follows the basecaller -------------------------------------
 mkbam "$LRBAM" $'@HD\tVN:1.6\n@RG\tID:sample1\tSM:sample1\tPL:ONT\tDS:basecall_model=dna_r10.4.1_e8.2_400bps_hac@v4.1.0\n'
 : > "$FAKE_DOCKER_LOG"
@@ -186,7 +207,7 @@ mkbam "$LRBAM" $'@HD\tVN:1.6\n@RG\tID:sample1\tSM:sample1\tPL:ONT\n'
 : > "$FAKE_DOCKER_LOG"
 run_expect 1 clair3-no-basecaller env PLATFORM=ont "${SCRIPTS}/03e-clair3.sh" sample1
 output_has clair3-no-basecaller 'names no basecaller model.*BASECALL_MODEL.*CLAIR3_MODEL'
-output_has clair3-no-basecaller 'models in .*: hifi_revio r1041_e82_400bps_hac_v410 r1041_e82_400bps_sup_v500 r1041_e82_400bps_sup_v520 r941_prom_sup_g5014'
+output_has clair3-no-basecaller 'models in .*: hifi_revio hifi_sequel2 r1041_e82_400bps_hac_v410 r1041_e82_400bps_sup_v500 r1041_e82_400bps_sup_v520 r941_prom_sup_g5014'
 ! clair3_ran || fail "Clair3 ran with no basecaller model known"
 : > "$FAKE_DOCKER_LOG"
 run_expect 1 clair3-fast env PLATFORM=ont BASECALL_MODEL=dna_r10.4.1_e8.2_400bps_fast@v5.0.0 "${SCRIPTS}/03e-clair3.sh" sample1
@@ -222,6 +243,10 @@ docker_log_has 'minimap2 .*LB:sample1[^ ]*tDS:basecall_model=dna_r10\.4\.1_e8\.2
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 longread-hifi env PLATFORM=hifi INPUT="${GENOME_DIR}/sample1/fastq/sample1.bam" BASECALL_MODEL=dna_r10.4.1_e8.2_400bps_sup@v5.0.0 "${SCRIPTS}/02b-alignment-longread.sh" sample1
 if grep -q 'DS:basecall_model' "$FAKE_DOCKER_LOG"; then fail "step 02b wrote a basecaller model for HiFi reads"; fi
+mkbam "${GENOME_DIR}/sample1/fastq/sample1.bam" $'@HD\tVN:1.6\n@RG\tID:m84011\tPL:PACBIO\tPM:REVIO\n'
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 longread-hifi-pm env PLATFORM=hifi INPUT="${GENOME_DIR}/sample1/fastq/sample1.bam" "${SCRIPTS}/02b-alignment-longread.sh" sample1
+docker_log_has 'minimap2 .*LB:sample1[^ ]*tPM:REVIO' "step 02b did not carry the unaligned BAM's instrument into the read group"
 run_expect 2 longread-bad-basecaller env PLATFORM=ont BASECALL_MODEL=$'sup\tx' "${SCRIPTS}/02b-alignment-longread.sh" sample1
 # A basecall_model in the uBAM header that holds a backslash: minimap2 would
 # expand it inside -R, so step 02b warns and leaves DS out instead.
