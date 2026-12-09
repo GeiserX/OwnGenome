@@ -9,9 +9,9 @@ on:
         description: 'Tag to release (e.g. v0.3.0)'
         required: true
         type: string
-  # A dry run: a pull request that changes this file or rust/ builds the og
-  # binaries, THIRD-PARTY-LICENSES.txt and their SHA256SUMS as an artifact;
-  # nothing is released.
+  # A dry run: a batch tip or a dependency update that changes this file or
+  # rust/ builds the og binaries, THIRD-PARTY-LICENSES.txt and their
+  # SHA256SUMS as an artifact; nothing is released (og-binaries' if: below).
   pull_request:
     branches: [main]
     paths: ['.github/workflows/publish-release.yml', '.github/workflows/hg002-accuracy.yml', 'scripts/ci/**', 'tests/test_release*.sh', 'rust/**']
