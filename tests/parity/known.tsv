@@ -793,3 +793,24 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+traits	apoe-00	rules-out.tsv	The MAPT note says the inversion strongly suppresses H1/H2 recombination (not that they never recombine) and that the lineage is inferred from two tag SNPs.
+traits	apoe-01	rules-out.tsv	The MAPT note says the inversion strongly suppresses H1/H2 recombination (not that they never recombine) and that the lineage is inferred from two tag SNPs.
+traits	apoe-02	rules-out.tsv	The MAPT note says the inversion strongly suppresses H1/H2 recombination (not that they never recombine) and that the lineage is inferred from two tag SNPs.
+traits	apoe-10	rules-out.tsv	The MAPT note says the inversion strongly suppresses H1/H2 recombination (not that they never recombine) and that the lineage is inferred from two tag SNPs.
+traits	apoe-11	rules-out.tsv	The MAPT note says the inversion strongly suppresses H1/H2 recombination (not that they never recombine) and that the lineage is inferred from two tag SNPs.
+traits	apoe-12	rules-out.tsv	The MAPT note says the inversion strongly suppresses H1/H2 recombination (not that they never recombine) and that the lineage is inferred from two tag SNPs.
+traits	apoe-20	rules-out.tsv	The MAPT note says the inversion strongly suppresses H1/H2 recombination (not that they never recombine) and that the lineage is inferred from two tag SNPs.
+traits	apoe-21	rules-out.tsv	The MAPT note says the inversion strongly suppresses H1/H2 recombination (not that they never recombine) and that the lineage is inferred from two tag SNPs.
+traits	apoe-22	rules-out.tsv	The MAPT note says the inversion strongly suppresses H1/H2 recombination (not that they never recombine) and that the lineage is inferred from two tag SNPs.
+traits	duplicate	rules-out.tsv	The MAPT note says the inversion strongly suppresses H1/H2 recombination (not that they never recombine) and that the lineage is inferred from two tag SNPs.
+traits	empty	rules-out.tsv	The MAPT note says the inversion strongly suppresses H1/H2 recombination (not that they never recombine) and that the lineage is inferred from two tag SNPs.
+traits	half	rules-out.tsv	The MAPT note says the inversion strongly suppresses H1/H2 recombination (not that they never recombine) and that the lineage is inferred from two tag SNPs.
+traits	missing	rules-out.tsv	The MAPT note says the inversion strongly suppresses H1/H2 recombination (not that they never recombine) and that the lineage is inferred from two tag SNPs.
+traits	other	rules-out.tsv	The MAPT note says the inversion strongly suppresses H1/H2 recombination (not that they never recombine) and that the lineage is inferred from two tag SNPs.
+traits	phase-empty	rules-out.tsv	The MAPT note says the inversion strongly suppresses H1/H2 recombination (not that they never recombine) and that the lineage is inferred from two tag SNPs.
+traits	phase-phased	rules-out.tsv	The MAPT note says the inversion strongly suppresses H1/H2 recombination (not that they never recombine) and that the lineage is inferred from two tag SNPs.
+traits	phase-split	rules-out.tsv	The MAPT note says the inversion strongly suppresses H1/H2 recombination (not that they never recombine) and that the lineage is inferred from two tag SNPs.
+traits	reference	rules-out.tsv	The MAPT note says the inversion strongly suppresses H1/H2 recombination (not that they never recombine) and that the lineage is inferred from two tag SNPs.
+traits	shared-vocabulary	rules-out.tsv	The MAPT note says the inversion strongly suppresses H1/H2 recombination (not that they never recombine) and that the lineage is inferred from two tag SNPs.
+traits	single	rules-out.tsv	The MAPT note says the inversion strongly suppresses H1/H2 recombination (not that they never recombine) and that the lineage is inferred from two tag SNPs.
+traits	triple	rules-out.tsv	The MAPT note says the inversion strongly suppresses H1/H2 recombination (not that they never recombine) and that the lineage is inferred from two tag SNPs.

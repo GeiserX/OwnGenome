@@ -1,0 +1,1 @@
+- Traits (step 42): the MAPT note no longer says H1 and H2 never recombine. It says the 17q21.31 inversion strongly suppresses recombination, with short stretches of exchange known, and that each copy's lineage is inferred from two tag SNPs.
