@@ -1,0 +1,1 @@
+- The CPSR guide and the results guide no longer call step 17's panel "curated" or its hits "clinically actionable". The step runs CPSR's panel 0, an exploratory research superpanel of 500+ genes, many of them not directly linked to tumour risk, so a hit needs the gene's cancer evidence checked.

@@ -64,7 +64,7 @@ For cardiomyopathy genes, the card matches the condition ID or the phrases for t
 
 ## CPSR Report (Step 17)
 
-**What it tells you:** Cancer predisposition screening using CPSR's curated cancer gene panels (panel 0 covers 500+ genes). Step 17 also turns on CPSR's secondary findings: the ACMG SF list, which includes cardiac and metabolic genes outside cancer (see [Before you look](../interpreting-results.md#before-you-look-what-the-pipeline-can-tell-you)).
+**What it tells you:** Cancer predisposition screening with CPSR's panel 0, an exploratory research superpanel of 500+ genes. Many of its genes have no established germline cancer risk, so a hit needs the gene's evidence checked. Step 17 also turns on CPSR's secondary findings: the ACMG SF list, which includes cardiac and metabolic genes outside cancer (see [Before you look](../interpreting-results.md#before-you-look-what-the-pipeline-can-tell-you)).
 
 ### Turn off secondary findings
 

@@ -1,7 +1,7 @@
 # Step 17: Cancer Predisposition Screening with CPSR
 
 ## What This Does
-Screens germline variants against curated cancer predisposition gene panels to identify clinically actionable cancer risk variants. CPSR uses its own panels sourced from Genomics England PanelApp and other curated databases — these are cancer-focused and distinct from the ACMG SF list of secondary findings (which also includes cardiac and metabolic genes not covered by CPSR).
+Screens germline variants in cancer predisposition genes. The step runs CPSR's panel 0, an exploratory, research-based superpanel of 500+ genes; CPSR's authors note that many of its genes are not directly linked to tumour risk, so a P/LP hit needs the gene's cancer evidence checked before it is read as a cancer risk. CPSR uses its own panels sourced from Genomics England PanelApp and other curated databases — these are cancer-focused and distinct from the ACMG SF list of secondary findings (which also includes cardiac and metabolic genes not covered by CPSR).
 
 ## Why
 ClinVar screening (step 6) finds known pathogenic variants, but CPSR applies ACMG/AMP classification criteria to novel or rare variants in cancer predisposition genes — catching variants ClinVar hasn't yet classified.
@@ -150,7 +150,7 @@ The live report shows classification disagreements and low-confidence calls for 
 - **PCGR 2.x breaking changes:** The CLI changed completely from 1.x. The old `--pcgr_dir` flag (which internally appended `/data`) is replaced by `--refdata_dir` and `--vep_dir` as separate mount points. The single monolithic data bundle is split into a smaller ref data bundle + the standard Ensembl VEP cache. Docker volume mounts changed from a single `:/genome` to four separate mounts for VEP, bundle, inputs, and outputs.
 - **Data bundle freshness:** The `20260620` bundle dates from June 2026 (ClinVar 2026-06, GENCODE 49). Check the [PCGR releases page](https://github.com/sigven/pcgr/releases) periodically for updated bundles — newer bundles include more recent ClinVar classifications and gene-disease annotations.
 - **VEP cache version:** PCGR 2.3.2 requires the VEP release-115 cache, while step 13 uses release-116. Both coexist in `vep_cache/homo_sapiens/` (subdirectories `116_GRCh38/` and `115_GRCh38/`). You need both if running both steps.
-- Use `--panel_id 0` for the comprehensive cancer superpanel (500+ genes) — cancer-focused.
+- The step uses `--panel_id 0`, CPSR's non-conservative, research-based superpanel (500+ genes). Many of its genes are linked to other genetic diseases rather than directly to tumour risk (CPSR names ABCB11, COL7A1, HNF1A and PAH), so check the gene's cancer evidence before reading a hit as a cancer risk.
 - CPSR 2.3 classifies every variant in the target genes by itself; 2.2's `--classify_all` is gone and 2.3 refuses it. `--clinvar_trust_level` (0 to 4, default 0) decides when CPSR's class replaces ClinVar's; the step keeps the default.
 - `--secondary_findings` adds genes from the ACMG secondary-findings list when step 17 runs. Set `CPSR_SECONDARY_FINDINGS=false` with step 17 or `run-all.sh` to hide secondary findings. With direct Nextflow, pass `--cpsr_secondary_findings false`. The sample keeps the setting for later runs. See [Turn off secondary findings](results/secondary-findings.md#turn-off-secondary-findings).
 - CPSR is complementary to ClinVar screening — ClinVar finds known variants, CPSR classifies novel ones.
