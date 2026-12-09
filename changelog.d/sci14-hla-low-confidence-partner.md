@@ -1,0 +1,1 @@
+- The HLA allele table no longer hides a drug-risk allele T1K typed with good quality (such as B*57:01) as "not determined" because the other allele of the gene has T1K quality 0. The row is judged on the good allele and names the weak partner; the gene is still not passed to PharmCAT.
