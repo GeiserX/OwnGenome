@@ -324,7 +324,7 @@ No step of this pipeline filters reads. If you want to drop reads under 1 kb, ru
 
 ### Methylation
 
-ONT natively detects methylation (5mC, 6mA) during basecalling with Dorado. Methylation tags are stored in the BAM as MM/ML tags. This pipeline does not process methylation data. When the input is an unaligned BAM, script 2b carries the MM/ML tags into the aligned BAM, where the vendor workflows above can read them.
+ONT natively detects methylation (5mC, 6mA) during basecalling with Dorado. Methylation tags are stored in the BAM as MM/ML tags. This pipeline does not process methylation data. When the input is an unaligned BAM, script 2b carries the MM/ML tags into the aligned BAM, with MN, the read length they were written for, where the vendor workflows above can read them. Tools such as modkit need MN to use supplementary alignments.
 
 ---
 

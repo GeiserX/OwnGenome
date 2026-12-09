@@ -1,0 +1,1 @@
+- Step 2b now keeps the MN tag with MM and ML when it aligns an unaligned BAM, so methylation tools such as modkit can check the offsets and use supplementary alignments.
