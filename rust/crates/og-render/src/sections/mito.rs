@@ -157,6 +157,9 @@ pub fn mito_lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
                 or_text(get(a, "clinvar", ap)?, "unknown")?,
                 or_text(get(a, "gnomad", ap)?, "unknown")?
             ));
+            if let Some(n) = get(a, "numt", ap)?.filter(|v| truthy(v)) {
+                lines.push(numt_text(n)?);
+            }
             lines.push(format!(
                 "ClinVar pathogenic or likely pathogenic: {}",
                 get(a, "clinvar_plp", ap)?.map_or(Ok("0".into()), py)?
@@ -179,6 +182,15 @@ pub fn mito_lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
     }
     lines.extend(mito_extended_lines(d)?);
     Ok(lines)
+}
+
+/// The warning of an annotation whose NuMT filter marked nothing.
+fn numt_text(n: &Value) -> Result<String, Malformed> {
+    Ok(format!(
+        "NuMT filter: {}. No call was checked against nuclear copies of mtDNA, so \
+         low-level heteroplasmy here can come from nuclear copies of mtDNA.",
+        py(n)?
+    ))
 }
 
 /// One poly-C length heteroplasmy: `variant  AF af`.
@@ -534,6 +546,9 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             or_text(get(ma, "clinvar", ap)?, "unknown")?,
             or_text(get(ma, "gnomad", ap)?, "unknown")?
         )));
+        if let Some(n) = get(ma, "numt", ap)?.filter(|v| truthy(v)) {
+            body.push(Line::Note(numt_text(n)?));
+        }
     } else if let Some(n) = get(ma, "note", ap)?.filter(|v| truthy(v)) {
         body.push(Line::Note(format!(
             "ClinVar and gnomAD: not annotated ({})",
