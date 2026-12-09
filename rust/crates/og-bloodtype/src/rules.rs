@@ -1259,8 +1259,26 @@ fn system_rhd(sites: &Genotyped, rhd: &RhdDepth, row: &Locus) -> Result<Row, Err
         .chain(rep("RHD deleted", 2 - call))
         .collect();
     let c2 = fixed(copies, 2);
+    // Read depth counts RHD copies; it does not say which chromosome
+    // carries each. Two slots are written only up to two copies, and a
+    // two-copy call says its phase is not resolved: one copy on each
+    // chromosome and a duplication opposite a deletion read the same.
     let basis = if pseudogene_unknown {
         format!("RHD copies by read depth {c2}")
+    } else if copies > 2.5 {
+        let psi = match n_psi {
+            0 => String::new(),
+            n => format!(", {n} with the RHD*08N.01 markers"),
+        };
+        format!(
+            "{} RHD copies by read depth ({c2}){psi}; which chromosome carries each copy is not known",
+            copies.round()
+        )
+    } else if call == 2 {
+        format!(
+            "{} (RHD copies by read depth {c2}, phase not resolved)",
+            geno.join("/")
+        )
     } else {
         format!("{} (RHD copies by read depth {c2})", geno.join("/"))
     };
@@ -1305,6 +1323,12 @@ fn system_rhd(sites: &Genotyped, rhd: &RhdDepth, row: &Locus) -> Result<Row, Err
     }
     if copies > 2.5 {
         extra.push(format!("read depth gives {c2} RHD copies, more than two"));
+    }
+    if call == 2 {
+        extra.push(
+            "read depth counts RHD copies, not which chromosome carries them: two copies are usually one on each chromosome, but a duplication on one with a deletion on the other gives the same count, so it does not show whether every child inherits an RHD copy"
+                .to_owned(),
+        );
     }
     extra.push("weak and partial D (RHD missense alleles) are not assessed".to_owned());
     if call - n_psi > 0 {

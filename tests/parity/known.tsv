@@ -473,7 +473,7 @@ couple-screen	x-linked-repeats	stdout	same-gene findings now call for condition-
 
 # Intentional blood group expectations after requiring genotype evidence.
 bloodtype	abo-ab-duffy-gata-kell-null	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
-bloodtype	abo-ab-duffy-gata-kell-null	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. Duffy has medium confidence and reports the alternative when GATA phase is unresolved.
+bloodtype	abo-ab-duffy-gata-kell-null	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. Duffy has medium confidence and reports the alternative when GATA phase is unresolved. A two-copy RhD depth call says that its phase is not resolved.
 bloodtype	abo-ab-duffy-gata-kell-null	stdout	The displayed blood group states retain unknown or unresolved phenotype results. The displayed Duffy prediction has medium confidence when phase is unresolved.
 bloodtype	abo-ab-no-bam	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
 bloodtype	abo-ab-no-bam	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. Duffy has medium confidence and reports the alternative when GATA phase is unresolved.
@@ -488,7 +488,7 @@ bloodtype	bam-without-chr1-chr9	e.tsv	BAM coverage is evidence of depth only and
 bloodtype	bam-without-chr1-chr9	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
 bloodtype	bam-without-chr1-chr9	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
 bloodtype	bgzip-no-index-abo	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
-bloodtype	bgzip-no-index-abo	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. Duffy has medium confidence and reports the alternative when GATA phase is unresolved.
+bloodtype	bgzip-no-index-abo	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. Duffy has medium confidence and reports the alternative when GATA phase is unresolved. A two-copy RhD depth call says that its phase is not resolved.
 bloodtype	bgzip-no-index-abo	stdout	The displayed blood group states retain unknown or unresolved phenotype results. The displayed Duffy prediction has medium confidence when phase is unresolved.
 bloodtype	bombay-null-null	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
 bloodtype	bombay-null-null	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
@@ -500,7 +500,7 @@ bloodtype	hna1c	e.tsv	BAM coverage is evidence of depth only and an untyped mark
 bloodtype	hna1c	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
 bloodtype	hna1c	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
 bloodtype	indexed-abo	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
-bloodtype	indexed-abo	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. Duffy has medium confidence and reports the alternative when GATA phase is unresolved.
+bloodtype	indexed-abo	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. Duffy has medium confidence and reports the alternative when GATA phase is unresolved. A two-copy RhD depth call says that its phase is not resolved.
 bloodtype	indexed-abo	stdout	The displayed blood group states retain unknown or unresolved phenotype results. The displayed Duffy prediction has medium confidence when phase is unresolved.
 bloodtype	indexed-blocks	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
 bloodtype	indexed-blocks	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.

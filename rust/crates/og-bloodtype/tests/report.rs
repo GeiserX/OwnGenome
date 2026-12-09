@@ -1018,3 +1018,36 @@ fn a_weak_subgroup_call_is_named_and_h_deficiency_is_reported_without_abo_marker
         ["H-deficient (Bombay subtype not determined)", "."]
     );
 }
+
+#[test]
+fn rhd_depth_gives_a_dosage_not_a_phase() {
+    let d = dir("rhd-dosage");
+    let markers = [rec("RHD_PSI_DUP", "0/0"), rec("RHD_PSI_609", "0/0")];
+    // One copy on each chromosome and a duplication opposite a deletion
+    // give the same depth: the genotype says the phase is not resolved.
+    let two = run(&d, &markers, Some(depth(&d, 2.0, &HashMap::new())));
+    assert_eq!(two["RhD"][0], "D+");
+    assert_eq!(
+        two["RhD"][1],
+        "RHD/RHD (RHD copies by read depth 2.00, phase not resolved)"
+    );
+    assert!(
+        two["RhD"][3].contains("a duplication on one with a deletion on the other"),
+        "{}",
+        two["RhD"][3]
+    );
+    // Near three copies there are not two slots to fill.
+    let three = run(&d, &markers, Some(depth(&d, 3.1, &HashMap::new())));
+    assert_eq!(three["RhD"][0], "D+");
+    assert_eq!(
+        three["RhD"][1],
+        "3 RHD copies by read depth (3.10); which chromosome carries each copy is not known"
+    );
+    assert!(!three["RhD"][1].contains("RHD/RHD"));
+    // One copy has nothing to phase.
+    let one = run(&d, &markers, Some(depth(&d, 1.0, &HashMap::new())));
+    assert_eq!(
+        one["RhD"][1],
+        "RHD/RHD deleted (RHD copies by read depth 1.00)"
+    );
+}
