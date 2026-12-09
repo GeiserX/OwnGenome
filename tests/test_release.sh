@@ -802,15 +802,15 @@ chmod +x "$T/fake-gh/gh"
 # runs_listing GREEN_SHA [EXTRA]: the API page for run 1000, with a passing
 # earlier run 990 on GREEN_SHA (empty: no passing earlier run), an older
 # failed run and newer runs, which must all be ignored. EXTRA is a JSON array
-# of more runs.
+# of more runs; a run without a status has finished (status "completed").
 runs_listing() {
-  jq -n --arg green "$1" --argjson extra "${2:-[]}" '{workflow_runs: ([
+  jq -n --arg green "$1" --argjson extra "${2:-[]}" '{workflow_runs: (([
     {id: 900, conclusion: "success", head_sha: "1111111111111111111111111111111111111111"},
     {id: 950, conclusion: "failure", head_sha: "2222222222222222222222222222222222222222"},
     {id: 1200, conclusion: "success", head_sha: "3333333333333333333333333333333333333333"},
     {id: 1300, conclusion: "failure", head_sha: "3333333333333333333333333333333333333333"}]
     + (if $green == "" then [] else [{id: 990, conclusion: "success", head_sha: $green}] end)
-    + $extra)}' \
+    + $extra) | map(.status //= "completed"))}' \
     > "$T/runs.json"
 }
 scopecase() {
@@ -861,6 +861,23 @@ done
 # still allows a quiet night.
 runs_listing "$before" '[{"id": 995, "conclusion": "cancelled", "head_sha": "'"$before"'"}, {"id": 996, "conclusion": "skipped", "head_sha": "'"$before"'"}]'
 scopecase "$before" false true "a documentation-only change after a cancelled scheduled run"
+# A red run that is being re-run is queued or in progress, with no
+# conclusion: it is no verdict, so the nightly run must not fall back to the
+# older green run (same commit: a quiet night that would close the issue).
+for st in queued in_progress; do
+  runs_listing "$before" '[{"id": 995, "status": "'"$st"'", "conclusion": null, "head_sha": "'"$before"'"}]'
+  scopecase "$before" true true "a documentation-only change while a scheduled run is re-run ($st)"
+  if grep -qF "The newest earlier scheduled run 995 is $st (a re-run with no verdict yet): every case runs." "$T/e2e-scope.log" \
+      && grep -qx select=all "$T/e2e-scope.out" && grep -qx base= "$T/e2e-scope.out"; then
+    ok "a nightly run during a $st re-run of a scheduled run runs every case, with no base"
+  else
+    bad "a nightly run during a $st re-run did not run every case: $(cat "$T/e2e-scope.out" "$T/e2e-scope.log")"
+  fi
+done
+# Only the newest earlier run counts: a re-run of a run older than the last
+# green one leaves the quiet night alone.
+runs_listing "$before" '[{"id": 980, "status": "in_progress", "conclusion": null, "head_sha": "'"$before"'"}]'
+scopecase "$before" false true "a documentation-only change while a run older than the last green one is re-run"
 runs_listing "$before"
 # The weekly and monthly crons run every case, changed or not; so does a
 # cron the step does not know.
@@ -958,8 +975,9 @@ g -C "$sd_dir" commit -qam 'change the doubts'
 settle_need true "$sd_base"
 
 # The issue step, against a fake gh that records every call. FAKE_ISSUES is
-# the open-issue listing, FAKE_JOBS the run's jobs; FAKE_ISSUE_LIST=fail makes
-# the listing fail.
+# the open-issue listing, FAKE_JOBS the run's jobs (fail: the listing fails),
+# FAKE_ISSUE_VIEW the open issue's body and comments; FAKE_ISSUE_LIST=fail
+# makes the listing fail.
 step "$e2e_wf" scheduled-issue 'Open, update or close the scheduled E2E issue' > "$T/sched-issue-step.sh"
 mkdir -p "$T/fake-gh-issue"
 cat > "$T/fake-gh-issue/gh" <<'FAKE'
@@ -971,7 +989,10 @@ case "$1 ${2:-}" in
   "issue list")
     [ "${FAKE_ISSUE_LIST:-}" != fail ] || { echo 'HTTP 502' >&2; exit 1; }
     jq -r "$(jq_arg "$@")" "$FAKE_ISSUES" ;;
-  "api "*) jq -r "$(jq_arg "$@")" "$FAKE_JOBS" ;;
+  "issue view") jq -r "$(jq_arg "$@")" "$FAKE_ISSUE_VIEW" ;;
+  "api "*)
+    [ "$FAKE_JOBS" != fail ] || { echo 'HTTP 502: jobs' >&2; exit 1; }
+    jq -r "$(jq_arg "$@")" "$FAKE_JOBS" ;;
   "issue comment"|"issue close"|"issue create"|"label create") ;;
   *) echo "fake gh: unexpected call: $*" >&2; exit 2 ;;
 esac
@@ -983,11 +1004,16 @@ jq -n '{jobs: [{name: "e2e base", conclusion: "success"}, {name: "e2e shard 3", 
   {name: "e2e shard 4", conclusion: "failure"}, {name: "e2e", conclusion: "failure"}]}' > "$T/sched-jobs.json"
 # sched_issue E2E FIXTURE RUN OPEN-ISSUES-JSON [list]: runs the step; the
 # calls land in $T/sched-calls.txt, the exit code in $sched_rc.
+# SCHED_JOBS replaces the jobs file (fail: the listing fails), SCHED_VIEW
+# the issue's text (default: it names this run, 5, and an older one).
 sched_issue() {
   printf '%s' "$4" > "$T/sched-issues.json"
+  jq -n --arg text "${SCHED_VIEW:-Run: https://github.com/o/r/actions/runs/4 then https://github.com/o/r/actions/runs/5}" \
+    '{body: $text, comments: [{body: "Run: https://github.com/o/r/actions/runs/2"}]}' > "$T/sched-view.json"
   : > "$T/sched-calls.txt"
   sched_rc=0
-  FAKE_GH_CALLS="$T/sched-calls.txt" FAKE_ISSUES="$T/sched-issues.json" FAKE_JOBS="$T/sched-jobs.json" \
+  FAKE_GH_CALLS="$T/sched-calls.txt" FAKE_ISSUES="$T/sched-issues.json" FAKE_JOBS="${SCHED_JOBS:-$T/sched-jobs.json}" \
+    FAKE_ISSUE_VIEW="$T/sched-view.json" \
     FAKE_ISSUE_LIST="${5:-}" GH_TOKEN=x GITHUB_REPOSITORY=o/r GITHUB_SHA="$(printf 'a%.0s' {1..40})" \
     RUN_URL=https://example.invalid/run/5 RUN_ID=5 SCHEDULE='17 2 * * 1-6' \
     E2E="$1" FIXTURE="$2" RUN="$3" bash -e "$T/sched-issue.sh" > "$T/sched-issue.log" 2>&1 || sched_rc=$?
@@ -1026,6 +1052,41 @@ for run in true false; do
   fi
 done
 grep -qF 'nothing in the e2e scope changed' "$T/sched-calls.txt" || bad "a quiet green night did not say why it closed the issue"
+# An older run that passes (a re-run of an earlier night) must leave the
+# issue of a newer failure open; the newest run the issue names counts, in
+# its body or a comment.
+SCHED_VIEW='Run: https://github.com/o/r/actions/runs/7' sched_issue success success true "$open_issue"
+if [ "$sched_rc" = 0 ] && ! grep -Eq '^issue (comment|close|create)' "$T/sched-calls.txt" \
+    && grep -qF 'Issue #7 names the newer run 7: it stays open.' "$T/sched-issue.log"; then
+  ok "a green run older than the run that last reported leaves the issue open"
+else
+  bad "an older green run touched the issue of a newer failure: $(cat "$T/sched-calls.txt" "$T/sched-issue.log")"
+fi
+SCHED_VIEW='Run: https://github.com/o/r/actions/runs/5' sched_issue success success true "$open_issue"
+if [ "$sched_rc" = 0 ] && grep -qx 'issue close 7 -R o/r' "$T/sched-calls.txt"; then
+  ok "a passing re-run of the run that opened the issue closes it"
+else
+  bad "a passing re-run of the reporting run did not close the issue: $(cat "$T/sched-calls.txt" "$T/sched-issue.log")"
+fi
+# A failed job listing still opens the issue, and says the list is missing.
+SCHED_JOBS=fail sched_issue failure success true "$no_issue"
+if [ "$sched_rc" = 0 ] && grep -q '^issue create -R o/r --label e2e-main' "$T/sched-calls.txt" \
+    && grep -qF '(the job list could not be read: see the run)' "$T/sched-calls.txt" \
+    && grep -qF "::warning::Could not list the run's jobs" "$T/sched-issue.log"; then
+  ok "a red run whose job listing fails still opens the issue"
+else
+  bad "a failed job listing kept the red run from reporting: rc $sched_rc, $(cat "$T/sched-calls.txt" "$T/sched-issue.log")"
+fi
+# The reporters of all runs take turns in one queue that never cancels, so
+# two red runs cannot each find no issue and open two.
+sched_cc=$(yq -o=json '.jobs.scheduled-issue.concurrency // {}' "$e2e_wf")
+sched_group=$(jq -r '.group // ""' <<< "$sched_cc")
+if [ -n "$sched_group" ] && [ "$(jq -r '."cancel-in-progress"' <<< "$sched_cc")" = false ] \
+    && [[ "$sched_group" != *run_id* && "$sched_group" != *run_attempt* && "$sched_group" != *github.ref* && "$sched_group" != *event_name* ]]; then
+  ok "scheduled-issue runs in one queue for every run, never cancelled"
+else
+  bad "scheduled-issue has no shared, non-cancelling queue: ${sched_cc}"
+fi
 sched_issue success success true "$no_issue"
 if [ "$sched_rc" = 0 ] && ! grep -Eq '^(issue (comment|close|create)|label create)' "$T/sched-calls.txt"; then
   ok "a green scheduled run with no open issue writes nothing"

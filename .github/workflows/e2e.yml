@@ -330,19 +330,25 @@ jobs:
             # Every scheduled run finds the newest earlier scheduled run that
             # finished and was not cancelled (a run cancelled while it
             # waited, see concurrency above, is no verdict and is passed
-            # over). When it passed, its commit is the base: the nightly run
+            # over), or that is still queued or running. Earlier first
+            # attempts have all finished (they share this run's queue), so
+            # such a run is a re-run: it has no verdict yet, and every case
+            # runs, so a quiet night never closes the issue of a red run
+            # while its re-run is still going. When it passed, its commit is the base: the nightly run
             # diffs from it, and settle-doubts diffs from it on every
             # scheduled run. A green run either ran every case there or was
             # itself a quiet night after a green run. When it failed (a red
             # nightly, weekly or monthly run), there is no base and every
             # case runs, so only a run whose cases passed can close the
             # e2e-main issue. With no such run, every case runs too.
-            last=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/e2e.yml/runs?branch=main&event=schedule&status=completed&per_page=100" \
-              --jq "[.workflow_runs[] | select(.id < ${GITHUB_RUN_ID} and .conclusion != \"cancelled\" and .conclusion != \"skipped\")] | max_by(.id) // empty | \"\\(.id) \\(.conclusion) \\(.head_sha)\"") \
+            last=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/e2e.yml/runs?branch=main&event=schedule&per_page=100" \
+              --jq "[.workflow_runs[] | select(.id < ${GITHUB_RUN_ID} and (.status != \"completed\" or (.conclusion != \"cancelled\" and .conclusion != \"skipped\")))] | max_by(.id) // empty | \"\\(.id) \\(.status) \\(.conclusion) \\(.head_sha)\"") \
               || { echo "::warning::Could not list earlier scheduled runs: every case runs."; last=""; }
             since=""
-            read -r last_id last_conclusion last_sha <<< "$last" || true
-            if [ "${last_conclusion:-}" = success ]; then
+            read -r last_id last_status last_conclusion last_sha <<< "$last" || true
+            if [ -n "${last_id:-}" ] && [ "${last_status:-}" != completed ]; then
+              echo "The newest earlier scheduled run ${last_id} is ${last_status} (a re-run with no verdict yet): every case runs." | tee -a "$GITHUB_STEP_SUMMARY"
+            elif [ "${last_conclusion:-}" = success ]; then
               since=$last_sha
             elif [ -n "${last_id:-}" ]; then
               echo "The newest earlier scheduled run ${last_id} ended ${last_conclusion}: every case runs." | tee -a "$GITHUB_STEP_SUMMARY"
@@ -1418,6 +1424,12 @@ jobs:
   scheduled-issue:
     needs: [build-fixture, e2e-scope, e2e]
     if: ${{ !cancelled() && github.event_name == 'schedule' }}
+    # The reporters of all runs take turns (a re-run has a run queue of its
+    # own), so the second finds the issue the first opened instead of
+    # opening another. Never cancelled: a reporter waits for the one ahead.
+    concurrency:
+      group: ${{ github.workflow }}-scheduled-issue
+      cancel-in-progress: false
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 5
     permissions:
@@ -1447,6 +1459,16 @@ jobs:
             [ "$RUN" = true ] || what="nothing in the e2e scope changed since the last green scheduled run"
             echo "Green (${what})."
             if [ -n "$n" ]; then
+              # Run ids grow, and a re-run keeps its id. A green run older
+              # than the newest run the issue names (a re-run of an earlier
+              # night) leaves the issue of the newer failure open; a passing
+              # re-run of that failing run closes it.
+              reports=$(gh issue view "$n" -R "$R" --json body,comments --jq '[.body, .comments[].body] | join("\n")')
+              newest=$(grep -oE '/actions/runs/[0-9]+' <<< "$reports" | grep -oE '[0-9]+$' | sort -n | tail -n 1 || true)
+              if [ -n "$newest" ] && [ "$RUN_ID" -lt "$newest" ]; then
+                echo "Issue #${n} names the newer run ${newest}: it stays open."
+                exit 0
+              fi
               gh issue comment "$n" -R "$R" --body "Scheduled run ${RUN_URL} (cron \"${SCHEDULE}\") at ${GITHUB_SHA} is green: ${what}. Closing."
               gh issue close "$n" -R "$R"
             fi
@@ -1456,7 +1478,8 @@ jobs:
           # "timed_out"; this step does not run when the run itself was
           # cancelled, so a cancelled job here is one that timed out.
           failed=$(gh api "repos/${R}/actions/runs/${RUN_ID}/jobs" --paginate \
-                     --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled") | "- " + .name + " (" + .conclusion + ")"')
+                     --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled") | "- " + .name + " (" + .conclusion + ")"') \
+            || { echo "::warning::Could not list the run's jobs: the issue says so."; failed="(the job list could not be read: see the run)"; }
           body=$(printf 'The scheduled E2E run (cron "%s") failed on main at %s on %s.\n\nJob e2e: %s. Job build-fixture: %s.\n\nFailed jobs:\n%s\n\nRun: %s\n\nThe job summary of e2e lists each case with its result; the logs are in the e2e-logs-<job> artifacts. The lander stops landing while the newest scheduled E2E run on main is red. The lander lane that landed the newest batch owns this issue; the next green scheduled run closes it.\n' \
                    "$SCHEDULE" "$GITHUB_SHA" "$(date -u +%Y-%m-%d)" "${E2E:-unknown}" "${FIXTURE:-unknown}" "${failed:-(none reported)}" "$RUN_URL")
           gh label create e2e-main -R "$R" --color d93f0b \
