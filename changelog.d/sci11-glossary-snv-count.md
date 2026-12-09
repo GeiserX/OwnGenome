@@ -1,0 +1,1 @@
+- The glossary now gives roughly 3.5-4.3 million SNVs per genome, depending on ancestry, and about 4-5 million variant sites in all with indels, instead of 4-5 million SNVs.
