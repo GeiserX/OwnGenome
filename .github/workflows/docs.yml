@@ -21,9 +21,12 @@ on:
 
 # Keep Pages builds and deploys serialized. A push outside the docs scope
 # must still record its own check without displacing a queued site build.
+# A pull request's group is its own ref, so a new push to it cancels the
+# older run; main keeps its queue.
 concurrency:
   group: pages-${{ github.ref }}
   queue: max
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

@@ -59,6 +59,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels that pull request's older run.
+# Main and tags never cancel: each of those runs is evidence.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # A Renovate PR edits versions.env and the same string in the generated
   # files; the hosted app cannot run the generators. Guard checks
