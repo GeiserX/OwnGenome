@@ -2032,6 +2032,38 @@ fn cyp2c9_and_cyp3a5_inhibitors_give_a_note() {
     );
 }
 
+/// The inhibitor table holds strong CYP3A inhibitors only. Fluconazole is
+/// in it for CYP2C19 and CYP2C9, so it is never "not in the table"; the
+/// section must still say that its moderate CYP3A inhibition, and that of
+/// diltiazem, was not checked, and must not call diltiazem only a brand name
+/// or a weak inhibitor.
+#[test]
+fn a_screen_says_moderate_cyp3a_inhibitors_were_not_checked() {
+    let work = Scratch::new("cyp3a-moderate");
+    let note = "Moderate CYP3A inhibitors (such as fluconazole, diltiazem, verapamil and erythromycin) are not in the table: CYP3A4 and CYP3A5 were checked for strong inhibitors only.";
+    let rep = pheno_report(Some("2.0"));
+    let r = run_report(
+        &work,
+        "PHENOFLUCONAZOLE",
+        &rep,
+        &meds("fluconazole 200 mg\n"),
+    );
+    let sec = section(&r.rec);
+    assert!(
+        sec.contains("on fluconazole (strong CYP2C19 inhibitor)"),
+        "{sec}"
+    );
+    assert!(sec.contains(note), "{sec}");
+    let r = run_report(&work, "PHENODILTIAZEM", &rep, &meds("diltiazem\n"));
+    let sec = section(&r.rec);
+    assert!(
+        sec.contains("Not in the inhibitor table: diltiazem."),
+        "{sec}"
+    );
+    assert!(sec.contains("a moderate CYP3A inhibitor"), "{sec}");
+    assert!(sec.contains(note), "{sec}");
+}
+
 // --- 9. disease-variant contraindications ------------------------------------------
 
 const HITS_HEADER: &str =

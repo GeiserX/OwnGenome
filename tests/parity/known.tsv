@@ -793,3 +793,17 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# Intentional pgx-parse expectations: the medication screen names the moderate CYP3A inhibitors it does not check.
+pgx-parse	pheno-strong	PHENO_STRONG_cpic_recommendations.txt	the medication screen says moderate CYP3A inhibitors are not in the table and were not checked
+pgx-parse	pheno-separator	PHENO_SEPARATOR_cpic_recommendations.txt	the medication screen says moderate CYP3A inhibitors are not in the table and were not checked
+pgx-parse	pheno-moderate	PHENO_MODERATE_cpic_recommendations.txt	the medication screen says moderate CYP3A inhibitors are not in the table and were not checked
+pgx-parse	pheno-moderate-two	PHENO_MODERATE_TWO_cpic_recommendations.txt	the medication screen says moderate CYP3A inhibitors are not in the table and were not checked
+pgx-parse	pheno-differ	PHENO_DIFFER_cpic_recommendations.txt	the medication screen says moderate CYP3A inhibitors are not in the table and were not checked
+pgx-parse	pheno-no-score	PHENO_NO_SCORE_cpic_recommendations.txt	the medication screen says moderate CYP3A inhibitors are not in the table and were not checked
+pgx-parse	pheno-nan	PHENO_NAN_cpic_recommendations.txt	the medication screen says moderate CYP3A inhibitors are not in the table and were not checked
+pgx-parse	pheno-none-listed	PHENO_NONE_LISTED_cpic_recommendations.txt	the medication screen says moderate CYP3A inhibitors are not in the table and were not checked
+pgx-parse	pheno-cyp2c9-cyp3a5	PHENO_CYP2C9_CYP3A5_cpic_recommendations.txt	the medication screen says moderate CYP3A inhibitors are not in the table and were not checked
+pgx-parse	pheno-boosted	PHENO_BOOSTED_cpic_recommendations.txt	the medication screen says moderate CYP3A inhibitors are not in the table and were not checked
+pgx-parse	pheno-not-called	PHENO_NOT_CALLED_cpic_recommendations.txt	the medication screen says moderate CYP3A inhibitors are not in the table and were not checked
+pgx-parse	contra-on-list	CONTRA_ON_LIST_cpic_recommendations.txt	the medication screen says moderate CYP3A inhibitors are not in the table and were not checked
