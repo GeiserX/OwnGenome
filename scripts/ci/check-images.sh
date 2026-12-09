@@ -48,6 +48,7 @@ SCAN='scripts modules workflows conf docs tests .github/workflows main.nf nextfl
 EXEMPT_FILES='
 versions.env                          the one list of images
 conf/containers.config                generated from versions.env
+conf/gpu_containers.config            generated from versions.env
 docs/versions.md                      generated from versions.env
 docs/lessons-learned.md               history: names the tags that failed
 docs/research/                        dated research notes, kept as written

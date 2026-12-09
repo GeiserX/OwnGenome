@@ -16,6 +16,8 @@
 #   YLEAF_DATA_VERSION           must equal the version of YLEAF_IMAGE (3.2.1--pyh... -> 3.2.1)
 #   GENCODE_RELEASE              must be the major of VEP_IMAGE minus 66 (116 -> 50)
 #   VB2_PANEL_TAG                must match the VerifyBamID release of VERIFYBAMID2_IMAGE
+#   DEEPVARIANT_GPU_IMAGE        must be the image of DEEPVARIANT_IMAGE with its tag plus
+#                                -gpu (1.10.0 -> 1.10.0-gpu): DV_GPU=1 runs the same release
 #
 # Usage:
 #   scripts/ci/check-coupled-versions.sh [FILE]     check FILE (default: versions.env)
@@ -30,7 +32,8 @@ check() {
   # shellcheck disable=SC2016  # $1 and ${!v} expand in the inner shell
   vals=$(env -i bash --noprofile --norc -c '. "$1"; for v in VEP_IMAGE VEP_CACHE_RELEASE PYPGX_IMAGE PYPGX_BUNDLE_VERSION \
       ANNOTSV_IMAGE ANNOTSV_ANNOTATIONS_VERSION PCGR_IMAGE PCGR_VEP_CACHE_RELEASE PCGR_DATA_BUNDLE \
-      PCGR_DATA_BYTES PCGR_DATA_SHA256 PCGR_DATA_MEASURED_FOR YLEAF_IMAGE YLEAF_DATA_VERSION VERIFYBAMID2_IMAGE GENCODE_RELEASE VB2_PANEL_TAG; do
+      PCGR_DATA_BYTES PCGR_DATA_SHA256 PCGR_DATA_MEASURED_FOR YLEAF_IMAGE YLEAF_DATA_VERSION VERIFYBAMID2_IMAGE GENCODE_RELEASE VB2_PANEL_TAG \
+      DEEPVARIANT_IMAGE DEEPVARIANT_GPU_IMAGE; do
       printf "%s=%s\n" "$v" "${!v-}"; done' _ "$1") || { echo "FAIL: cannot read $1"; return 1; }
   get() { sed -n "s/^$1=//p" <<<"$vals"; }
   tag() { local i; i=$(get "$1"); i=${i##*/}; [[ "$i" == *:* ]] && echo "${i#*:}"; }
@@ -58,6 +61,10 @@ check() {
     "$(get GENCODE_RELEASE)" "$( [[ "$t" =~ ^[0-9]+$ ]] && echo $((t - 66)))"
   t=$(tag VERIFYBAMID2_IMAGE || true); t=${t%%--*}
   rule "VB2_PANEL_TAG matches the VerifyBamID tag of VERIFYBAMID2_IMAGE" "$(get VB2_PANEL_TAG)" "${t:+v$t}"
+  # The image and tag, without a digest: google/deepvariant:1.10.0 -> google/deepvariant:1.10.0-gpu
+  t=$(get DEEPVARIANT_IMAGE); t=${t%%@*}
+  local g; g=$(get DEEPVARIANT_GPU_IMAGE); g=${g%%@*}
+  rule "DEEPVARIANT_GPU_IMAGE is the -gpu build of DEEPVARIANT_IMAGE's release" "$g" "$( [[ "$t" == *:* ]] && echo "${t}-gpu")"
   local v missing=""
   for v in PCGR_IMAGE PCGR_VEP_CACHE_RELEASE PCGR_DATA_BUNDLE PCGR_DATA_BYTES PCGR_DATA_SHA256; do
     [ -n "$(get "$v")" ] || missing="${missing} ${v}"
@@ -130,6 +137,11 @@ self_test() {
   expect gencode-vep "s/^(VEP_IMAGE=\"[^\"]*:release_)[0-9]+/\\1$((vep + 1))/" "^FAIL GENCODE_RELEASE .*: $((vep - 66)), want $((vep - 65))\$"
   expect vb2 's/^VB2_PANEL_TAG=.*/VB2_PANEL_TAG="v9.9.9"/' \
     "^FAIL VB2_PANEL_TAG .*: v9\\.9\\.9, want v${vb2//./\\.}\$"
+  # One DeepVariant pin bumped without the other.
+  expect dv-gpu 's/^(DEEPVARIANT_GPU_IMAGE="[^":]*:)[^@"]*/\19.9.9-gpu/' \
+    '^FAIL DEEPVARIANT_GPU_IMAGE .*:9\.9\.9-gpu, want [^ ]*:[0-9][^ ]*-gpu$'
+  expect dv-cpu 's/^(DEEPVARIANT_IMAGE="[^":]*:)[^@"]*/\19.9.9/' \
+    '^FAIL DEEPVARIANT_GPU_IMAGE .*, want [^ ]*:9\.9\.9-gpu$'
   [ "$fail" -eq 0 ] && echo "self-test: OK"
   return "$fail"
 }

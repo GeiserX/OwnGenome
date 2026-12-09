@@ -75,6 +75,7 @@ Settings, all optional:
 |---|---|---|
 | `THREADS` | 8 | CPUs of the container and DeepVariant's `--num_shards` |
 | `DV_MEM` | `32g` | container memory |
+| `DV_GPU` | unset | `1` runs `DEEPVARIANT_GPU_IMAGE`, the GPU build of the same release, with Docker's `--gpus all`; `call_variants` then runs on an NVIDIA GPU ([DeepVariant and a GPU](troubleshooting.md#step-3-deepvariant-and-a-gpu)) |
 | `ALIGN_DIR` | `aligned` | where the BAM is, inside the sample directory |
 | `VCF_OUT_DIR` | `vcf` | where the VCF and gVCF go, inside the sample directory |
 | `MODEL_TYPE` | `WGS` | `WGS`, `WES`, `PACBIO` or `ONT_R104` |
@@ -112,7 +113,7 @@ Each region of `INTERVALS` must lie on its contig: a start of 1 or more, an end 
 - CPU: `THREADS` (default 8) sets `--cpus` and `--num_shards`. `make_examples` runs one process per shard; `call_variants` on CPU scales sub-linearly ([upstream](https://github.com/google/deepvariant/blob/r1.10/docs/deepvariant-details.md#call_variants)). `run-all.sh` runs DeepVariant with at most 8 shards, fewer when `--max_cpus` (`THREADS`) is lower; [CPU requirements](hardware-requirements.md#cpu-requirements) shows how to give it more
 - RAM: 32GB recommended (`DV_MEM`)
 - Disk: the intermediate files in `deepvariant_tmp/` need free space in the sample directory while the step runs
-- GPU: neither entry point has a GPU option; only `call_variants` could use one (see [troubleshooting](troubleshooting.md#step-3-deepvariant-and-a-gpu))
+- GPU: optional, `DV_GPU=1` here and in `run-all.sh`, `--deepvariant_gpu` in Nextflow; only `call_variants` uses it ([DeepVariant and a GPU](troubleshooting.md#step-3-deepvariant-and-a-gpu))
 - Time: see [Hardware and storage requirements](hardware-requirements.md#runtime-per-step)
 
 ## Output Interpretation
