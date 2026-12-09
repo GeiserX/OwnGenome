@@ -1,0 +1,1 @@
+- The family relationship check (step 38) now says, when two children with one named parent in common and the other parent left out measure as first degree, that they may be full siblings whose other parent is not recorded, instead of pointing only to a sample swap.
