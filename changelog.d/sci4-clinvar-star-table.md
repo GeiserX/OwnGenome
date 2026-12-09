@@ -1,0 +1,1 @@
+- ClinVar results guide: the star table now lists every ClinVar review status behind 0 and 1 star. One star also means "criteria provided, conflicting classifications", which every record in the conflicting table shows; zero stars also covers "no classification provided". The guide says the stars describe how a classification was reviewed, not a measured chance that it is right.
