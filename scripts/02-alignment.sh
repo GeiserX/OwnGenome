@@ -169,6 +169,18 @@ rc=0
 read_count_check "$PRIMARY" \
   "${FASTQ_SUBDIR}/${SAMPLE}_R1.fastq.gz ${N1} records + ${FASTQ_SUBDIR}/${SAMPLE}_R2.fastq.gz ${N2} records" \
   "${COUNTS}.tmp" "$N1" "$N2" || rc=$?
+# Every primary record is one mate of a pair: minimap2 writes a read whose
+# mate's name does not match as a single read, which the count above misses.
+if [ "$rc" -ne 1 ] && [ "$rc" -ne 2 ]; then
+  UNPAIRED=$(run_in \
+    --cpus "${THREADS}" --memory 2g \
+    "${SAMTOOLS_IMAGE}" \
+    samtools view -c -F 0x901 -@ "${THREADS}" "$(cpath "$TMP_BAM")")
+  urc=0
+  unpaired_check "$UNPAIRED" "${FASTQ_SUBDIR}/${SAMPLE}_R1.fastq.gz + ${FASTQ_SUBDIR}/${SAMPLE}_R2.fastq.gz" || urc=$?
+  [ "$urc" -ne 3 ] || rc=3
+  [ "$urc" -eq 0 ] || [ "$urc" -eq 3 ] || rc=$urc
+fi
 case "$rc" in
   0|3) ;;
   *) echo "ERROR: the BAM was not kept." >&2

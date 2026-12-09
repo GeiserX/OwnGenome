@@ -1,0 +1,1 @@
+- Step 02 and the Nextflow `ALIGN_MINIMAP2` task now stop when primary records of the BAM are not paired (`samtools view -c -F 0x901` above 0): an R2 out of R1's order, or from other reads, passed the read count, because minimap2 writes mates whose names differ as single reads. `READ_COUNT_CHECK=warn` goes on with a warning.
