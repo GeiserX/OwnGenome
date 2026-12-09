@@ -45,8 +45,8 @@ SELF='scripts/ci/freshness-scope\.sh'
 WORKFLOW='\.github/workflows/freshness\.yml'
 PGX='assets/pgx_(contraindications|inhibitors|genes)\.tsv'
 PGS_INPUTS="scripts/25-prs\.sh|assets/pgs_scores\.tsv|scripts/ci/check-pgs-labels\.sh|${WORKFLOW}|${SELF}"
-REPORT_INPUTS="rust/crates/og-fresh/.*|versions\.env|${PGX}|${WORKFLOW}|${SELF}"
-LINK_FILES="versions\.env|assets/(data-sources|pgs_scores)\.tsv|${PGX}|scripts/25-prs\.sh|scripts/ci/check-pgs-labels\.sh|${WORKFLOW}|${SELF}"
+REPORT_INPUTS="rust/crates/og-fresh/.*|versions\.env|assets/data-sources\.tsv|${PGX}|${WORKFLOW}|${SELF}"
+LINK_FILES="versions\.env|assets/(data-sources|pgs_scores)\.tsv|${PGX}|scripts/25-prs\.sh|scripts/ci/check-pgs-labels\.sh|scripts/ci/check-links-outages\.tsv|${WORKFLOW}|${SELF}"
 SOURCES="rust/crates/og-(dev|fresh|setup)/.*|rust/Cargo\.lock|${LINK_FILES}"
 
 WORK=$(mktemp -d) || die "could not create a scratch directory"
