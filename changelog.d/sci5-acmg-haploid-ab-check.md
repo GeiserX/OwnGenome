@@ -1,0 +1,1 @@
+- The ACMG secondary-findings HIGH-impact list now checks allele balance on a hemizygous call (`1` or `|1`, as a ploidy-1 caller writes male non-PAR chrX). A call whose ALT reads are below the homozygous floor (80% by default) is marked weak with "alt reads X of the depth on a hemizygous call" and is listed for review instead of being counted as a rare HIGH-impact finding.

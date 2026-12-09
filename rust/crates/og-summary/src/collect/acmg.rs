@@ -245,12 +245,15 @@ pub fn call_check(
     {
         why.push(format!("DP {d} < {}", floor.call.dp));
     }
-    let alleles = f
-        .get("GT")
-        .and_then(|gt| Gt::parse(gt.as_bytes()))
-        .and_then(|gt| gt.called_diploid());
+    let gt = f.get("GT").and_then(|gt| Gt::parse(gt.as_bytes()));
+    let alleles = gt.as_ref().and_then(Gt::called_diploid);
+    // A hemizygous call (`1`, or VCF 4.4's `|1`) holds one called ALT.
+    let hemi = gt.as_ref().and_then(|g| match g.alleles.as_slice() {
+        [Some(a)] if *a != 0 => Some(*a as usize),
+        _ => None,
+    });
     let depths: Vec<&str> = ad.split(',').collect();
-    if let Some([a, b]) = alleles
+    if (alleles.is_some() || hemi.is_some())
         && depths.len() > 1
         && depths.iter().all(|x| isdigit(x))
     {
@@ -259,16 +262,28 @@ pub fn call_check(
         if tot != 0 {
             let ab = n[1..].iter().sum::<i128>() as f64 / tot as f64;
             let (lo, hi) = floor.het_ab;
-            if (a == 0) != (b == 0) && !(lo <= ab && ab <= hi) {
-                why.push(format!(
-                    "alt reads {} of the depth on a heterozygote",
-                    pycompat::fmt::fixed(ab, 2)
-                ));
-            } else if a == b && b != 0 && ab < floor.hom_ab {
-                why.push(format!(
-                    "alt reads {} of the depth on a homozygous call",
-                    pycompat::fmt::fixed(ab, 2)
-                ));
+            if let Some([a, b]) = alleles {
+                if (a == 0) != (b == 0) && !(lo <= ab && ab <= hi) {
+                    why.push(format!(
+                        "alt reads {} of the depth on a heterozygote",
+                        pycompat::fmt::fixed(ab, 2)
+                    ));
+                } else if a == b && b != 0 && ab < floor.hom_ab {
+                    why.push(format!(
+                        "alt reads {} of the depth on a homozygous call",
+                        pycompat::fmt::fixed(ab, 2)
+                    ));
+                }
+            } else if let Some(alt) = hemi {
+                // The called ALT's own reads; an AD with no element for it
+                // gives that ALT no support.
+                let ab = n.get(alt).copied().unwrap_or(0) as f64 / tot as f64;
+                if ab < floor.hom_ab {
+                    why.push(format!(
+                        "alt reads {} of the depth on a hemizygous call",
+                        pycompat::fmt::fixed(ab, 2)
+                    ));
+                }
             }
         }
     }
@@ -1862,6 +1877,27 @@ mod tests {
         let (c, e, q) = csq_rank(&f2, "T|HIGH|A|a&b");
         assert_eq!((c, q), ("ANY", "none"));
         assert_eq!(e[0].consequence, "a,b");
+    }
+
+    #[test]
+    fn a_hemizygous_call_gets_the_alt_read_check() {
+        let floor = ClinicalFloor::default();
+        let (weak, why, ..) = call_check("GT:GQ:DP:AD", "1:40:20:16,4", &floor);
+        assert!(weak);
+        assert_eq!(why, ["alt reads 0.20 of the depth on a hemizygous call"]);
+        let (weak, why, ..) = call_check("GT:GQ:DP:AD", "1:40:20:1,19", &floor);
+        assert!(!weak, "{why:?}");
+        let prefixed = call_check("GT:GQ:DP:AD", "|1:40:20:16,4", &floor);
+        assert_eq!(prefixed, call_check("GT:GQ:DP:AD", "1:40:20:16,4", &floor));
+        // A second ALT is judged on its own reads.
+        let (weak, why, ..) = call_check("GT:GQ:DP:AD", "2:40:20:1,15,4", &floor);
+        assert!(weak);
+        assert_eq!(why, ["alt reads 0.20 of the depth on a hemizygous call"]);
+        let (weak, ..) = call_check("GT:GQ:DP:AD", "2:40:20:1,1,18", &floor);
+        assert!(!weak);
+        // A haploid reference call has no ALT to check.
+        let (weak, ..) = call_check("GT:GQ:DP:AD", "0:40:20:20,0", &floor);
+        assert!(!weak);
     }
 
     #[test]
