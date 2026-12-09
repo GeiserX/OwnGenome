@@ -766,3 +766,54 @@ fn og_s_own_fixes_in_the_table() {
     ]);
     assert!(rc == 1 && !std::path::Path::new(&cn).exists(), "{rc} {out}");
 }
+
+/// The opsin rows: Paraphase's totals count every OPN1LW and OPN1MW copy,
+/// but only the first two on each X are expressed. Two samples with the
+/// same totals differ when one has its expressed copies resolved, with
+/// their exon 3 amino acids, and the other does not.
+#[test]
+fn opsin_rows_are_totals_and_name_the_expressed_copies() {
+    let genes = repo("assets/paraphase_genes.tsv");
+    let detail = |rsi: &str| -> Vec<(String, String)> {
+        let data = json(&format!(
+            r#"{{"opn1lw": {{"total_cn": 3, "region_specific_info": {{"opn1lw_cn": 1, "opn1mw_cn": 2, {rsi}}}}}}}"#
+        ));
+        cn_table(&data, &genes)
+            .into_iter()
+            .filter(|r| r[0] == "opn1lw")
+            .map(|r| (r[2].clone(), r[4].clone()))
+            .collect()
+    };
+    let phased = detail(
+        r#""phasing_success": true, "annotated_alleles": [["OPN1LW_LIAVA", "OPN1MW_LVAVA"]]"#,
+    );
+    assert_eq!(phased.len(), 2, "{phased:?}");
+    for (_, d) in &phased {
+        assert!(d.contains("total copies, expressed or not"), "{d}");
+        assert!(
+            d.contains("expressed copies with their exon 3 amino acids at p.153, 171, 174, 178 and 180: allele 1: OPN1LW_LIAVA, OPN1MW_LVAVA"),
+            "{d}"
+        );
+    }
+    let unphased =
+        detail(r#""phasing_success": false, "annotated_alleles": [["OPN1LW_LIAVA", null]]"#);
+    for (_, d) in &unphased {
+        assert!(
+            d.contains("could not tell which copies are expressed"),
+            "{d}"
+        );
+        assert!(!d.contains("OPN1LW_LIAVA"), "{d}");
+    }
+    let second =
+        detail(r#""phasing_success": true, "annotated_alleles": [["OPN1LW_LIAVA", null]]"#);
+    for (_, d) in &second {
+        assert!(d.contains("allele 1: OPN1LW_LIAVA, not resolved"), "{d}");
+        assert!(d.contains("could not tell a second expressed copy"), "{d}");
+    }
+    // The same totals, different details.
+    assert_eq!(
+        phased.iter().map(|x| &x.0).collect::<Vec<_>>(),
+        unphased.iter().map(|x| &x.0).collect::<Vec<_>>()
+    );
+    assert_ne!(phased, unphased);
+}

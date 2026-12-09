@@ -296,7 +296,7 @@ For a PacBio HiFi BAM, [Paraphase](https://github.com/PacificBiosciences/parapha
 | NCF1 | chronic granulomatous disease | copies of NCF1, apart from NCF1B and NCF1C |
 | OTOA | hearing loss | copies of OTOA apart from its pseudogene when Paraphase tells them apart, else of the family; the detail says which |
 | F8 intron 22 | haemophilia A | copies of the intron 22 homology region, and the intron 22 inversion or h1/h2 deletion by name (`sv_called`) |
-| OPN1LW, OPN1MW | red-green colour vision | copies of each (`opn1lw_cn`, `opn1mw_cn`) |
+| OPN1LW, OPN1MW | red-green colour vision | total copies of each (`opn1lw_cn`, `opn1mw_cn`), expressed or not. Only the first two copies on each X are expressed: when `phasing_success` is true the detail lists them per allele with their exon 3 amino acids (`annotated_alleles`), and otherwise it says which copies are expressed is not known |
 | IKBKG | incontinentia pigmenti | copies of IKBKG apart from IKBKGP1 (`gene_cn`), and the haplotypes with the 11.7 kb deletion |
 | NEB triplicate repeat | nemaline myopathy | copies of the repeat, with the haplotypes Paraphase assigns to TRI1, TRI2 and TRI3 (`repeat_name`) |
 | CYP11B1, CYP11B2 | congenital adrenal hyperplasia, glucocorticoid-remediable aldosteronism | copies of both, and a fusion by name (`fusions_called`) |
