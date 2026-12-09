@@ -23,7 +23,7 @@ Whole exome sequencing targets the **exons** of your genome -- the ~22,000 prote
 | **Telomere length** | Yes | No |
 | **CNV calling (genome-wide)** | Yes | No |
 
-**Bottom line:** WES is optimized for finding coding variants -- the mutations most likely to directly affect protein function. It has higher per-base depth in exonic regions than typical WGS, which can mean better sensitivity for rare coding variants. But it is completely blind to non-coding regions, structural variants, telomeres, and most repeat expansions.
+**Bottom line:** WES is optimized for finding coding variants -- the mutations most likely to directly affect protein function. It has higher per-base depth in exonic regions than typical WGS, but the capture is uneven: some coding exons get little or no coverage, so an exome misses some coding variants that WGS finds. But it is completely blind to non-coding regions, structural variants, telomeres, and most repeat expansions.
 
 ---
 
@@ -64,7 +64,7 @@ Contact your sequencing provider or download from the capture kit vendor's websi
 
 ### Works Unchanged
 
-These steps operate on VCF data and do not depend on genome-wide BAM coverage. They work identically for WES and WGS.
+These steps operate on VCF data and do not depend on genome-wide BAM coverage. They run the same way for WES and WGS, but they see only what the exome called: a variant in an exon the kit missed or covered poorly is not in the VCF.
 
 | Step | Name | Why It Works |
 |---|---|---|
@@ -72,7 +72,7 @@ These steps operate on VCF data and do not depend on genome-wide BAM coverage. T
 | **8** | HLA Typing (T1K) | HLA genes are included in all major exome capture kits |
 | **12** | Mito Haplogroup | Works if your capture kit includes mitochondrial targets (most clinical kits do) |
 | **13** | VEP Annotation | Annotates whatever variants you supply |
-| **17** | CPSR | Cancer predisposition screening on your VCF. All ACMG SF v3.2 genes are coding |
+| **17** | CPSR | Cancer predisposition screening on your VCF. All ACMG SF v3.3 genes are protein-coding, but a variant outside the captured exons is not seen |
 | **25** | PRS | Matches scoring file variants against your VCF. Expect ~5-15% variant matching (far fewer than from WGS) because most PRS scoring files include non-coding variants |
 
 ### Runs, but Some Answers Are Incomplete
@@ -132,7 +132,7 @@ If you have run WGS before, the variant counts from WES will look very different
 | PharmCAT gene calls | 20+ genes | 20+ genes, some without a defining position ([see below](#drug-gene-answers-on-an-exome)) |
 | VEP HIGH impact | 100-200 | 80-150 |
 
-The coding variant counts are nearly identical because WES specifically targets those regions. Where WES differs is the total count: you are missing ~99% of variants, almost all of which are in non-coding regions. For clinical interpretation of coding mutations, WES and WGS produce comparable results.
+The coding variant counts are nearly identical because WES specifically targets those regions. Where WES differs is the total count: you are missing ~99% of variants, almost all of which are in non-coding regions. Inside well-covered exons the two agree closely. But an exome covers some coding exons poorly or not at all, so it misses some coding variants that WGS finds, indels more often than SNVs ([Belkadi et al., PNAS 2015](https://doi.org/10.1073/pnas.1418631112)). A negative result for a gene holds only where the capture covered its bases at adequate depth. Before you read a gene as clean, check it in step 16b's gene and coding-exon callability tables (`mosdepth/<sample>_callability.bed.gz` and `mosdepth/<sample>_callability_exons.bed.gz`).
 
 ---
 
@@ -313,7 +313,7 @@ If you are choosing between the two:
 |---|---|---|
 | **Cost** | Cheaper ($100-500) | More comprehensive ($200-1,000) |
 | **Storage** | Smaller files (5-15 GB BAM) | Much larger (80-120 GB BAM) |
-| **Coding variant detection** | Higher per-base depth in exons | Same variants, slightly lower depth |
+| **Coding variant detection** | Higher per-base depth in exons | More even coverage; finds some coding variants an exome misses |
 | **Non-coding variants** | None | Full coverage |
 | **Structural variants** | Very limited | Comprehensive |
 | **Pharmacogenomics** | Misses defining variants in promoters and introns (CYP2C19 \*17, CYP3A5 \*3, UGT1A1 \*28 and others) | Reads them |
@@ -321,6 +321,6 @@ If you are choosing between the two:
 | **ClinVar screening** | ~90% of ClinVar pathogenic variants are coding | Catches the other ~10% too |
 | **Future reanalysis value** | Limited to exons | Full genome for future discoveries |
 
-**If you already have WES data:** This pipeline extracts substantial value from it. Run the compatible steps and you will get ClinVar screening, cancer predisposition and functional annotation that is comparable to WGS for coding regions, and drug-gene answers with the gaps listed in [Drug-Gene Answers on an Exome](#drug-gene-answers-on-an-exome).
+**If you already have WES data:** This pipeline extracts substantial value from it. Run the compatible steps and you will get ClinVar screening, cancer predisposition and functional annotation that is comparable to WGS in the coding exons your kit covers well, and drug-gene answers with the gaps listed in [Drug-Gene Answers on an Exome](#drug-gene-answers-on-an-exome).
 
 **If you are ordering new sequencing:** WGS is generally recommended because the price difference has shrunk dramatically while WGS captures everything WES does plus non-coding regions, structural variants, and repeat expansions. The extra data storage is the main downside.
