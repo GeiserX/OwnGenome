@@ -95,16 +95,26 @@ tag_sha() {
     || die "tag $1 does not exist or does not point to a commit"
 }
 
+# The run name of a full, untraced E2E dispatch: e2e.yml's run-name with
+# job=e2e and trace=false. Only these count as E2E release evidence; a newer
+# one, failed or queued, still supersedes an older green one. The publisher
+# (publish-release.yml newest_dispatch) repeats it; tests/test_release.sh
+# checks the three agree.
+E2E_DISPATCH_TITLE='E2E dispatch job=e2e trace=false'
+
 # select_dispatch_run FILE LABEL SHA TAG [--with-attempt] [RUNS.JSON...]
 # The newest dispatch of .github/workflows/FILE at SHA, dispatched on main
 # or on the release tag TAG, must have completed with success. A dispatch on
-# main runs main's head, so after main moves only the tag reaches SHA.
+# main runs main's head, so after main moves only the tag reaches SHA. For
+# e2e.yml only full untraced dispatches count (E2E_DISPATCH_TITLE).
 select_dispatch_run() {
-  local file=$1 label=$2 sha=$3 tag=$4 with_attempt=$5 run id attempt
+  local file=$1 label=$2 sha=$3 tag=$4 with_attempt=$5 run id attempt title=""
   shift 5
-  run=$(jq -c --arg sha "$sha" --arg tag "$tag" --arg path ".github/workflows/$file" '
+  [ "$file" != e2e.yml ] || title=$E2E_DISPATCH_TITLE
+  run=$(jq -c --arg sha "$sha" --arg tag "$tag" --arg path ".github/workflows/$file" --arg title "$title" '
     .workflow_runs
-    | map(select(.head_sha == $sha and .event == "workflow_dispatch" and (
+    | map(select(.head_sha == $sha and .event == "workflow_dispatch"
+        and ($title == "" or .display_title == $title) and (
           (.head_branch == "main" and (.path == $path or .path == ($path + "@main")
             or .path == ($path + "@refs/heads/main")))
           or (.head_branch == $tag and (.path == $path or .path == ($path + "@" + $tag)))
@@ -113,7 +123,7 @@ select_dispatch_run() {
         )))
     | max_by(.run_number)
   ' "$@") || die "could not read $label workflow runs"
-  [ "$run" != null ] || die "no $label run for the tagged commit $sha: dispatch $file on main while it points at $sha, or on $tag"
+  [ "$run" != null ] || die "no $label run for the tagged commit $sha: dispatch $file${title:+ (job e2e, trace off)} on main while it points at $sha, or on $tag"
   id=$(jq -er '.id | select(type == "number" and . > 0)' <<< "$run") || die "invalid $label run ID"
   jq -e '.status == "completed" and .conclusion == "success"' <<< "$run" >/dev/null \
     || die "$label run $id did not succeed for the tagged commit $sha"

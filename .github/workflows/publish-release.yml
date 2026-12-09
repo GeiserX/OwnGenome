@@ -300,11 +300,16 @@ jobs:
             | .[] | [.workflow, .id, .attempt] | @tsv
           ' <<< "$APPROVED_CHECKS")
           # The newest dispatch of a workflow at SHA on main or on the tag,
-          # the rule of check-release.sh select_dispatch_run.
+          # the rule of check-release.sh select_dispatch_run. For e2e.yml only
+          # full untraced dispatches count: check-release.sh
+          # E2E_DISPATCH_TITLE, the same text.
           newest_dispatch() {
+            local title=""
+            [ "$1" != e2e.yml ] || title='E2E dispatch job=e2e trace=false'
             runs "$1" 'event=workflow_dispatch' |
-              jq -c --arg sha "$SHA" --arg tag "$TAG" --arg path ".github/workflows/$1" '
-                map(select(.head_sha == $sha and .event == "workflow_dispatch" and (
+              jq -c --arg sha "$SHA" --arg tag "$TAG" --arg path ".github/workflows/$1" --arg title "$title" '
+                map(select(.head_sha == $sha and .event == "workflow_dispatch"
+                  and ($title == "" or .display_title == $title) and (
                   (.head_branch == "main" and (.path == $path or .path == ($path + "@main")
                     or .path == ($path + "@refs/heads/main")))
                   or (.head_branch == $tag and (.path == $path or .path == ($path + "@" + $tag)))

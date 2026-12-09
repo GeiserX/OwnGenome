@@ -25,6 +25,13 @@ NO_CHECKS_REASON=""
 STEP_RC=""
 STEP_LOG="${CASE_TMP}/step.log"
 
+# panel_measure_on: case prs-3 measures the 1000 Genomes panel (and case
+# prs-1 starts its download) only on a run dispatched on a branch: not on
+# main, not on a release tag, not traced; or when PGSC_MEASURE=1. It must
+# agree with E2E_SECONDS in .github/workflows/e2e.yml, which weights the case
+# by the same rule (tests/test_release.sh checks both).
+panel_measure_on() { [ "${PGSC_MEASURE:-}" = 1 ] || { [ "${GITHUB_EVENT_NAME:-}" = workflow_dispatch ] && [ "${GITHUB_REF:-}" != refs/heads/main ] && [[ "${GITHUB_REF:-}" != refs/tags/* ]] && [ "${E2E_TRACE:-false}" != true ]; }; }
+
 pass() { echo "[PASS] $*"; CHECKS=$((CHECKS + 1)); }
 fail() { echo "[FAIL] $*"; CHECKS=$((CHECKS + 1)); FAILS=$((FAILS + 1)); }
 

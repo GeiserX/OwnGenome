@@ -146,13 +146,15 @@ gh workflow run publish-release.yml --ref v1.0.0 -f tag=v1.0.0
 
 Release requires the latest main-push attempt of each release workflow on
 the tagged commit, including the strict Docs check. For E2E it requires
-the newest E2E dispatch at the tagged commit, on `main` or on the tag,
-with `e2e`, `e2e base` and every `e2e shard` leg successful. A traced
-dispatch (`trace: true`) runs one shard and does not count, and neither
-does a later dispatch of another E2E job (`build-fixture`,
-`settle-doubts`, `prs-memory`) at the same commit, because the newest
-dispatch is the one Release reads. If a selective retry omitted a required
-job, choose **Re-run all jobs** in that workflow.
+the newest full E2E dispatch at the tagged commit, on `main` or on the
+tag, with `e2e`, `e2e base` and every `e2e shard` leg successful. A full
+dispatch is one with `job: e2e` and `trace: false`; its run is named
+`E2E dispatch job=e2e trace=false`. A traced dispatch, or a dispatch of
+another E2E job (`build-fixture`, `settle-doubts`, `prs-memory`), at the
+same commit is not read, so it neither counts nor hides a full one. A newer
+full dispatch that failed or is still running does replace an older green
+one. If a selective retry omitted a required job, choose **Re-run all
+jobs** in that workflow.
 
 Release checks the latest qualifying HG002 dispatch on the tagged commit and
 downloads that run attempt's artifact. The validator checks the archived
