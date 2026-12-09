@@ -793,3 +793,35 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+# Step 37 writes why a Y sample is not placed (Placement column): no SNP called, no derived call, or derived calls blocked by ancestral ones; a file without the column reads "no supported placement".
+report-render	all-nf	all-nf.html	the Y tree placement says why a sample is not placed
+report-render	all-nf	all-nf.txt	the Y tree placement says why a sample is not placed
+report-render	c-nf	c-nf.html	the Y tree placement says why a sample is not placed
+report-render	c-nf	c-nf.txt	the Y tree placement says why a sample is not placed
+summary-collect	all-nf	all-nf.json	the Y tree placement says why a sample is not placed
+summary-collect	c-nf	nf.json	the Y tree placement says why a sample is not placed
+y-tree-place	big-0	o_y_tree.txt	the y_tree.txt row gains a Placement column, and the stdout of an unplaced sample says why
+y-tree-place	big-1	o_y_tree.txt	the y_tree.txt row gains a Placement column, and the stdout of an unplaced sample says why
+y-tree-place	big-2	o_y_tree.txt	the y_tree.txt row gains a Placement column, and the stdout of an unplaced sample says why
+y-tree-place	big-3	o_y_tree.txt	the y_tree.txt row gains a Placement column, and the stdout of an unplaced sample says why
+y-tree-place	big-deep	o_y_tree.txt	the y_tree.txt row gains a Placement column, and the stdout of an unplaced sample says why
+y-tree-place	blocked	o_y_tree.txt	the y_tree.txt row gains a Placement column, and the stdout of an unplaced sample says why
+y-tree-place	contigs	o_y_tree.txt	the y_tree.txt row gains a Placement column, and the stdout of an unplaced sample says why
+y-tree-place	deep	o_y_tree.txt	the y_tree.txt row gains a Placement column, and the stdout of an unplaced sample says why
+y-tree-place	empty-pileup	o_y_tree.txt	the y_tree.txt row gains a Placement column, and the stdout of an unplaced sample says why
+y-tree-place	empty-pileup	stdout	the y_tree.txt row gains a Placement column, and the stdout of an unplaced sample says why
+y-tree-place	marks-depth-1	o_y_tree.txt	the y_tree.txt row gains a Placement column, and the stdout of an unplaced sample says why
+y-tree-place	marks	o_y_tree.txt	the y_tree.txt row gains a Placement column, and the stdout of an unplaced sample says why
+y-tree-place	nocall-depth-5	o_y_tree.txt	the y_tree.txt row gains a Placement column, and the stdout of an unplaced sample says why
+y-tree-place	nocall	o_y_tree.txt	the y_tree.txt row gains a Placement column, and the stdout of an unplaced sample says why
+y-tree-place	none	o_y_tree.txt	the y_tree.txt row gains a Placement column, and the stdout of an unplaced sample says why
+y-tree-place	odd-ancestral	o_y_tree.txt	the y_tree.txt row gains a Placement column, and the stdout of an unplaced sample says why
+y-tree-place	odd-ancestral	stdout	the y_tree.txt row gains a Placement column, and the stdout of an unplaced sample says why
+y-tree-place	odd	o_y_tree.txt	the y_tree.txt row gains a Placement column, and the stdout of an unplaced sample says why
+y-tree-place	onesite	o_y_tree.txt	the y_tree.txt row gains a Placement column, and the stdout of an unplaced sample says why
+y-tree-place	outvoted	o_y_tree.txt	the y_tree.txt row gains a Placement column, and the stdout of an unplaced sample says why
+y-tree-place	split	o_y_tree.txt	the y_tree.txt row gains a Placement column, and the stdout of an unplaced sample says why
+y-tree-place	twoanc	o_y_tree.txt	the y_tree.txt row gains a Placement column, and the stdout of an unplaced sample says why
+y-tree-place	twoanc	stdout	the y_tree.txt row gains a Placement column, and the stdout of an unplaced sample says why
+y-tree-place	twosingles	o_y_tree.txt	the y_tree.txt row gains a Placement column, and the stdout of an unplaced sample says why
+y-tree-place	unblocked	o_y_tree.txt	the y_tree.txt row gains a Placement column, and the stdout of an unplaced sample says why
