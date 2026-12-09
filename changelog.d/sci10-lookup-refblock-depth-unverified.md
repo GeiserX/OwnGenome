@@ -1,0 +1,1 @@
+- Lookup no longer reads "homozygous reference" from a gVCF reference block of more than one base that records neither its lowest depth (MIN_DP) nor a genotype quality. The block's DP is not the depth at the queried base, so the answer is now "no usable call (depth not verified at this base ...)", and such a block no longer counts as a covered base in a gene query.
