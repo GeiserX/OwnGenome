@@ -137,7 +137,8 @@ jobs:
           esac
           # One matrix leg per image: {"var": VAR, "rows": ""} runs every row
           # of VAR, {"var": VAR, "rows": "1,3"} only those rows.
-          json=$(grep . <<< "$list" | jq -R 'split(" ") | {var: .[0], rows: (.[1] // "")}' | jq -cs . || echo '[]')
+          # A jq failure stops the step: an empty list here would skip every image.
+          json=$(set -o pipefail; { grep . <<< "$list" || true; } | jq -R 'split(" ") | {var: .[0], rows: (.[1] // "")}' | jq -cs .)
           echo "images=${json}" >> "$GITHUB_OUTPUT"
           echo "full=${full}" >> "$GITHUB_OUTPUT"
           {
@@ -158,7 +159,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           if [ "$EVENT" != "pull_request" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          git diff --name-only "${BASE}...${HEAD_SHA}" > "${RUNNER_TEMP}/changed.txt"
+          git diff --name-only --no-renames "${BASE}...${HEAD_SHA}" > "${RUNNER_TEMP}/changed.txt"
           if grep -qxE 'versions\.env|assets/data-sources\.tsv|scripts/setup\.sh|scripts/validate-setup\.sh|scripts/lib/common\.sh|rust/crates/og-setup/.*|rust/og/src/main\.rs|\.github/workflows/container-test\.yml' "${RUNNER_TEMP}/changed.txt"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else

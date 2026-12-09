@@ -18,10 +18,12 @@ untested.
 - Every row of an image whose value in `versions.env` changed, or that is new.
 - Each row that names a changed variable with `also=`: a coupled data
   variable, or another image the row reads. A row that reads another
-  `*_IMAGE` variable in its command or its checks must name it with `also=`
+  `versions.env` variable (an image or a data variable) in its command, its
+  checks or a script of this folder it runs must name it with `also=`
   (`changed-images.sh --check` fails otherwise): the `MINIMAP2_SAMTOOLS_IMAGE`
-  row compares its tools with `SAMTOOLS_IMAGE` and `MINIMAP2_IMAGE`, so a bump
-  of either runs it.
+  row compares its tools with `SAMTOOLS_IMAGE` and `MINIMAP2_IMAGE`, and
+  `yleaf.sh` reads `YLEAF_DATA_VERSION`, so a change of any of them runs the
+  row.
 - Each row that is new or changed here, and each row that reads a changed file
   of this folder, directly or through another file here. A changed file that
   no row reads runs every image.
