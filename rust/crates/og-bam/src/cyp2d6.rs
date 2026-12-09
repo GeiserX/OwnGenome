@@ -4,7 +4,11 @@
 //! pypgx (step 32) and Cyrius (step 21) call CYP2D6 copy number from read
 //! depth. Before either calls, mosdepth measures the mean depth over CYP2D6
 //! and two 50 kb flanks outside the CYP2D6-CYP2D8 cluster, once for all
-//! reads and once for reads with MAPQ >= 1 (callers ignore MAPQ 0).
+//! reads and once for reads with MAPQ >= 1. The callers do not filter this
+//! way: both count MAPQ 0 reads (Cyrius also duplicates) and each scales
+//! CYP2D6 depth against its own reference regions (Cyrius: windows across
+//! the genome; pypgx: VDR). The check is a separate sanity check of the
+//! alignment, not a measure of what the callers read.
 //!
 //! - `cyp2d6-bed` prints those regions (GRCh38, 0-based BED, name in column 4).
 //! - `cyp2d6-measure --bam BAM --out SHARES.tsv` counts the depth over
@@ -82,8 +86,9 @@ const MIN_MAPQ1_SHARE: f64 = 0.6;
 /// few reads for its MAPQ share to mean anything: both copies deleted.
 const MIN_GENE_RATIO: f64 = 0.15;
 /// A depth fit for a copy-number call has at least this mean depth in the
-/// flanks at MAPQ >= 1, the reads the callers use. Below it two callers can
-/// agree on noise, so their agreement does not count.
+/// flanks at MAPQ >= 1, the uniquely placed reads (the callers themselves
+/// also count MAPQ 0 reads). Below it two callers can agree on noise, so
+/// their agreement does not count.
 pub const MIN_FLANK_DEPTH: f64 = 10.0;
 
 /// The verdict on the four mean depths.

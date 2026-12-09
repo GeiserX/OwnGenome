@@ -1,0 +1,1 @@
+- The CYP2D6 depth check docs no longer say the callers ignore MAPQ 0 reads. Cyrius and pypgx both count them and each scales depth against its own reference regions, so the MAPQ >= 1 flank depth is described as a separate sanity check of the alignment.

@@ -6,8 +6,8 @@
 # Maps the fixture's CYP2D6-region and MHC-region read pairs to two whole
 # references with step 02's aligner and preset (minimap2 -x sr, not
 # ALT-aware), and prints mosdepth's mean depth over CYP2D6, CYP2D7, their
-# flanks, HLA-A and HLA-B, for all reads and for MAPQ >= 1 (callers ignore
-# MAPQ 0 reads):
+# flanks, HLA-A and HLA-B, for all reads and for MAPQ >= 1 (the uniquely
+# placed reads; the CYP2D6 callers count MAPQ 0 reads too):
 #   no-ALT    NCBI's GRCh38 no-ALT analysis set, today's default (195 sequences)
 #   with-ALT  the Broad hg38 FASTA the pipeline used before (3,366 sequences,
 #             ALT, HLA and decoy contigs)
