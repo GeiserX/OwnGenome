@@ -1,0 +1,1 @@
+- Polygenic scores (step 25): an indel row the PGS Catalog places one base past its VCF anchor base is now written at the anchor, so your genotype at it is matched. The colorectal cancer score PGS000055 has two such rows (rs58791712 and rs72013726) that were never matched before. `og prs format` now always reads the reference and prints how many rows moved.

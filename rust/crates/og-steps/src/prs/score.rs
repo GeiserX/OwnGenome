@@ -61,6 +61,9 @@ pub struct Summary {
     /// Strand check counts (with a reference only).
     pub agree: u64,
     pub flipped: u64,
+    /// Indel rows moved one base left to their VCF anchor base (with a
+    /// reference only).
+    pub anchored: u64,
 }
 
 /// What a score needs from the run.
@@ -190,7 +193,7 @@ impl<'a> Row<'a> {
 struct Placed<'a> {
     chrom: &'a str,
     rank: u8,
-    pos: &'a str,
+    pos: Cow<'a, str>,
     effect: Cow<'a, str>,
     other: Cow<'a, str>,
     weight: &'a str,
@@ -227,7 +230,7 @@ fn placed<'a>(r: &Row<'a>, c: &Columns, keep_x: bool, counts: &mut Counts) -> Op
     Some(Placed {
         chrom,
         rank,
-        pos,
+        pos: Cow::Borrowed(pos),
         effect,
         other,
         weight,
@@ -252,25 +255,16 @@ impl Strand {
         if ea.chars().count() != 1
             || oa.chars().count() != 1
             || ambiguous_pair(ea, oa)
-            || !isdigit(p.pos)
+            || !isdigit(&p.pos)
         {
             return Ok(());
         }
-        let Ok(pos) = u64::try_from(pycompat::num::parse_int(p.pos).unwrap_or(0)) else {
+        let Ok(pos) = u64::try_from(pycompat::num::parse_int(&p.pos).unwrap_or(0)) else {
             return Ok(());
         };
-        let name = self
-            .names
-            .entry(p.chrom.to_owned())
-            .or_insert_with(|| {
-                let alt = format!("chr{}", p.chrom);
-                [p.chrom, alt.as_str()]
-                    .into_iter()
-                    .find(|n| fasta.entry(n).is_some())
-                    .map(str::to_owned)
-            })
-            .as_deref();
-        let Some(name) = name else { return Ok(()) };
+        let Some(name) = fasta_name(&mut self.names, p.chrom, fasta) else {
+            return Ok(());
+        };
         if pos == 0 {
             return Ok(());
         }
@@ -292,6 +286,69 @@ impl Strand {
         }
         Ok(())
     }
+}
+
+/// The reference's name for a score chromosome (`5` or `chr5`), cached.
+fn fasta_name<'n>(
+    names: &'n mut HashMap<String, Option<String>>,
+    chrom: &str,
+    fasta: &Indexed,
+) -> Option<&'n str> {
+    names
+        .entry(chrom.to_owned())
+        .or_insert_with(|| {
+            let alt = format!("chr{chrom}");
+            [chrom, alt.as_str()]
+                .into_iter()
+                .find(|n| fasta.entry(n).is_some())
+                .map(str::to_owned)
+        })
+        .as_deref()
+}
+
+/// The VCF position of an indel row the catalog placed one base past its
+/// anchor, or `None` to keep the row's position. A VCF writes an indel
+/// with the base before it as the first base of both alleles, at that
+/// base's position. The PGS Catalog's harmonised position can be one base
+/// to the right (the Ensembl position of the variant itself, as for
+/// rs58791712, G/GT at chr5:40281696 where GRCh38 has the G at 40281695).
+/// The row moves only when both alleles start with the same base, neither
+/// allele matches the reference at its position, and one does one base
+/// to the left. Every other row is left as it is.
+fn anchored(
+    p: &Placed,
+    fasta: &mut Indexed,
+    names: &mut HashMap<String, Option<String>>,
+) -> Result<Option<u64>, String> {
+    let (ea, oa) = (p.effect.as_bytes(), p.other.as_bytes());
+    let bases = |a: &[u8]| !a.is_empty() && a.iter().all(|b| b"ACGT".contains(b));
+    if !bases(ea) || !bases(oa) || ea.len() == oa.len() || ea[0] != oa[0] || !isdigit(&p.pos) {
+        return Ok(None);
+    }
+    let Ok(pos) = u64::try_from(pycompat::num::parse_int(&p.pos).unwrap_or(0)) else {
+        return Ok(None);
+    };
+    if pos < 2 {
+        return Ok(None);
+    }
+    let Some(name) = fasta_name(names, p.chrom, fasta) else {
+        return Ok(None);
+    };
+    let name = name.to_owned();
+    let longest = ea.len().max(oa.len()) as u64;
+    let mut matches_at = |beg: u64| -> Result<bool, String> {
+        let seq = fasta
+            .fetch(&name, beg, beg + longest)
+            .map_err(|e| format!("the reference: {e}"))?
+            .unwrap_or_default()
+            .to_ascii_uppercase();
+        Ok([ea, oa].iter().any(|a| seq.starts_with(a)))
+    };
+    // 0-based: the row's position is pos - 1, the base before it pos - 2.
+    if matches_at(pos - 1)? || !matches_at(pos - 2)? {
+        return Ok(None);
+    }
+    Ok(Some(pos - 1))
 }
 
 /// The lines of a score file, in Python's text mode with `errors="replace"`.
@@ -374,19 +431,27 @@ fn recycle(mut v: Vec<&str>) -> Vec<&'static str> {
 }
 
 /// Writes `path` as `out_dir/<pid>.txt.gz` and adds its alleles to
-/// `alleles`. The error is the message after `ERROR: `.
+/// `alleles`. With a reference, an indel row placed one base past its VCF
+/// anchor moves to the anchor ([`anchored`]); with `strand_check` too, the
+/// strand check decides the strand-ambiguous rows. The error is the
+/// message after `ERROR: `.
 pub fn format(
     path: &Path,
     out_dir: &Path,
     opts: &Options,
-    fasta: Option<&mut Indexed>,
+    mut fasta: Option<&mut Indexed>,
+    strand_check: bool,
     alleles: &mut Alleles,
 ) -> Result<Summary, String> {
     let name = path
         .file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    let with_ref = fasta.is_some();
-    let mut s = scan(path, opts.keep_x, fasta)?;
+    let with_ref = strand_check && fasta.is_some();
+    let mut s = scan(
+        path,
+        opts.keep_x,
+        fasta.as_deref_mut().filter(|_| strand_check),
+    )?;
     let build = s.header.get("HmPOS_build").map_or("", String::as_str);
     if build != "GRCh38" {
         return Err(format!(
@@ -460,7 +525,9 @@ pub fn format(
         fate,
         agree: s.strand.agree,
         flipped: s.strand.flipped,
+        anchored: 0,
     };
+    let mut names: HashMap<String, Option<String>> = HashMap::new();
     let mut counts = Counts::default();
     let mut mine = ScoreAlleles::default();
     let mut lines = lines(path)?;
@@ -483,7 +550,15 @@ pub fn format(
             continue;
         }
         let row = Row::new(text, std::mem::take(&mut buf));
-        if let Some(p) = placed(&row, &cols, opts.keep_x, &mut counts) {
+        if let Some(mut p) = placed(&row, &cols, opts.keep_x, &mut counts) {
+            let moved = match fasta.as_deref_mut() {
+                Some(f) => anchored(&p, f, &mut names)?.map(|n| n.to_string()),
+                None => None,
+            };
+            if let Some(n) = &moved {
+                p.pos = Cow::Owned(n.clone());
+                sum.anchored += 1;
+            }
             let amb = ambiguous_pair(&p.effect, &p.other);
             if amb {
                 sum.ambiguous += 1;
@@ -504,11 +579,11 @@ pub fn format(
                     } else {
                         (&p.other, &p.effect)
                     };
-                    alleles.push(&mut mine, p.rank, p.pos, &format!("{first}\t{second}"));
+                    alleles.push(&mut mine, p.rank, &p.pos, &format!("{first}\t{second}"));
                 } else {
-                    alleles.push(&mut mine, p.rank, p.pos, &p.effect);
+                    alleles.push(&mut mine, p.rank, &p.pos, &p.effect);
                     if !p.other.is_empty() {
-                        alleles.push(&mut mine, p.rank, p.pos, &p.other);
+                        alleles.push(&mut mine, p.rank, &p.pos, &p.other);
                     }
                 }
             }
@@ -551,6 +626,99 @@ mod tests {
         assert_eq!(single_allele("A/G"), "");
         assert_eq!(single_allele("."), "");
         assert_eq!(single_allele("ß"), "SS");
+    }
+
+    /// Formats one score with rows `chr, pos, effect, other, weight` over a
+    /// synthetic chr5, with or without the reference: the written rows.
+    fn formatted(seq: &str, rows: &[(&str, &str, &str)], with_ref: bool) -> (Vec<String>, u64) {
+        use std::io::Read;
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let d = std::env::temp_dir().join(format!(
+            "og-prs-anchor-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&d).unwrap();
+        let fa = d.join("ref.fa");
+        std::fs::write(&fa, format!(">chr5\n{seq}\n")).unwrap();
+        std::fs::write(
+            d.join("ref.fa.fai"),
+            format!("chr5\t{}\t6\t{}\t{}\n", seq.len(), seq.len(), seq.len() + 1),
+        )
+        .unwrap();
+        let mut text = String::from(
+            "#pgs_id=PGS000055\n#HmPOS_build=GRCh38\nhm_chr\thm_pos\teffect_allele\tother_allele\teffect_weight\n",
+        );
+        for (pos, ea, oa) in rows {
+            text += &format!("5\t{pos}\t{ea}\t{oa}\t-0.09\n");
+        }
+        let score = d.join("PGS000055_hmPOS_GRCh38.txt");
+        std::fs::write(&score, text).unwrap();
+        let out = d.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let mut fasta = with_ref.then(|| Indexed::open(&fa).unwrap());
+        let label = |_: &str| None;
+        let refused = |_: &str| false;
+        let opts = Options {
+            keep_x: false,
+            allele_pairs: true,
+            label: &label,
+            refused: &refused,
+        };
+        let sum = format(
+            &score,
+            &out,
+            &opts,
+            fasta.as_mut(),
+            false,
+            &mut Alleles::default(),
+        )
+        .unwrap();
+        let mut body = String::new();
+        flate2::read::GzDecoder::new(std::fs::File::open(out.join("PGS000055.txt.gz")).unwrap())
+            .read_to_string(&mut body)
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+        let rows = body
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.starts_with("chr_name"))
+            .map(|l| l.split('\t').take(4).collect::<Vec<_>>().join(" "))
+            .collect();
+        (rows, sum.anchored)
+    }
+
+    #[test]
+    fn an_indel_one_base_past_its_vcf_anchor_moves_to_the_anchor() {
+        // GRCh38 around rs58791712 (chr5:40281690-40281705, TTCTTGTTTTTTTTTC)
+        // and rs72013726 (chr12:115453028-115453040, TTCACAAACAGTC), here on
+        // one synthetic sequence. The catalog gives G/GT one base past the
+        // anchor G, and CACAA/C one base past the anchor C.
+        let seq = "TTCTTGTTTTTTTTTCAAAATTCACAAACAGTCAAAA";
+        let g = seq.find("GTTT").unwrap() + 1; // 1-based position of the G
+        let c = seq.find("CACAA").unwrap() + 1;
+        let rows = [
+            ((g + 1).to_string(), "G", "GT"),
+            ((c + 1).to_string(), "CACAA", "C"),
+            (g.to_string(), "GT", "G"),
+            ((g + 2).to_string(), "T", "C"),
+        ];
+        let rows: Vec<(&str, &str, &str)> =
+            rows.iter().map(|(p, e, o)| (p.as_str(), *e, *o)).collect();
+        let (got, moved) = formatted(seq, &rows, true);
+        assert_eq!(
+            got,
+            vec![
+                format!("5 {g} G GT"),
+                format!("5 {c} CACAA C"),
+                format!("5 {g} GT G"),
+                format!("5 {} T C", g + 2),
+            ]
+        );
+        assert_eq!(moved, 2);
+        // Without a reference the rows stay where the catalog put them.
+        let (got, moved) = formatted(seq, &rows, false);
+        assert_eq!(got[0], format!("5 {} G GT", g + 1));
+        assert_eq!(moved, 0);
     }
 
     #[test]
