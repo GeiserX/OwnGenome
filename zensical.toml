@@ -27,6 +27,7 @@ nav = [
   { "Get started" = [
       { "Getting started" = "getting-started.md" },
       { "Upgrading" = "https://github.com/GeiserX/OwnGenome/blob/main/UPGRADING.md" },
+      { "Back up and uninstall OwnGenome" = "backup-and-uninstall.md" },
       { "Hardware and Storage Requirements" = "hardware-requirements.md" },
       { "Why run locally?" = "why-local.md" },
       { "Vendor Compatibility Guide" = "vendor-guide.md" },
