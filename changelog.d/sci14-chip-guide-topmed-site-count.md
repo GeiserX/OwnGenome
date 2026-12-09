@@ -1,0 +1,1 @@
+- The chip guide no longer promises about 40 million imputed sites, the size of the HRC panel, for the TOPMed server it recommends: it gives each panel's size (HRC about 39 million sites, TOPMed r2 about 300 million) and says the count returned and kept depends on the panel, the chromosomes, the job options and the R2 filter.
