@@ -428,6 +428,32 @@ fn blocks(positions: impl Iterator<Item = i64>) -> Vec<std::ops::Range<usize>> {
     out
 }
 
+/// The runs of sorted positions that no stretch of `covered` (sorted,
+/// not overlapping, ends included) holds.
+fn uncovered<'a>(sites: &'a [i64], covered: &[(i64, i64)]) -> Vec<&'a [i64]> {
+    let mut out = Vec::new();
+    let mut k = 0;
+    let mut start: Option<usize> = None;
+    for (i, &p) in sites.iter().enumerate() {
+        while k < covered.len() && covered[k].1 < p {
+            k += 1;
+        }
+        let inside = k < covered.len() && covered[k].0 <= p;
+        match (inside, start) {
+            (true, Some(s)) => {
+                out.push(&sites[s..i]);
+                start = None;
+            }
+            (false, None) => start = Some(i),
+            _ => {}
+        }
+    }
+    if let Some(s) = start {
+        out.push(&sites[s..]);
+    }
+    out
+}
+
 /// A run of one block: `[label, start, end, agree, discordant]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Run {
@@ -610,10 +636,13 @@ impl Collector {
                     if ln.sites[c].is_empty() {
                         continue;
                     }
+                    // The stretches a grandparent row covers.
+                    let mut covered: Vec<(i64, i64)> = Vec::new();
                     if hap && !ln.hap[c].is_empty() {
                         let sites = &ln.hap[c];
                         for blk in blocks(sites.iter().map(|s| s.0)) {
                             for r in smooth(&sites[blk]) {
+                                covered.push((r.start, r.end));
                                 rows.push(Row {
                                     side: ln.side,
                                     parent: ln.parent.clone(),
@@ -627,17 +656,21 @@ impl Collector {
                                 });
                             }
                         }
-                    } else {
-                        let ps = &ln.sites[c];
-                        for blk in blocks(ps.iter().copied()) {
-                            if blk.len() >= MIN_SITES {
+                    }
+                    // Elsewhere the parent's own sites still say the stretch
+                    // came from this parent: too few grandparent sites there
+                    // do not erase it.
+                    let ps = &ln.sites[c];
+                    for blk in blocks(ps.iter().copied()) {
+                        for piece in uncovered(&ps[blk], &covered) {
+                            if piece.len() >= MIN_SITES {
                                 rows.push(Row {
                                     side: ln.side,
                                     parent: ln.parent.clone(),
                                     chrom: c,
-                                    start: ps[blk.start],
-                                    end: ps[blk.end - 1],
-                                    sites: blk.len(),
+                                    start: piece[0],
+                                    end: piece[piece.len() - 1],
+                                    sites: piece.len(),
                                     discordant: 0,
                                     ancestor: ".".to_owned(),
                                     basis: Basis::Parent,
@@ -960,13 +993,26 @@ impl Map {
                     ));
                 } else if mine.iter().any(|r| r.basis == Basis::Grandparents) {
                     let x = crossovers(rows, side);
-                    let mut anc: Vec<&str> = mine.iter().map(|r| r.ancestor.as_str()).collect();
+                    let mut anc: Vec<&str> = mine
+                        .iter()
+                        .filter(|r| r.basis == Basis::Grandparents)
+                        .map(|r| r.ancestor.as_str())
+                        .collect();
                     anc.sort_unstable();
                     anc.dedup();
                     let disc: usize = mine.iter().map(|r| r.discordant).sum();
+                    let plain = mine.iter().filter(|r| r.basis == Basis::Parent).count();
+                    let plain = if plain == 0 {
+                        String::new()
+                    } else {
+                        format!(
+                            "; {plain} of these stretches have too few grandparent sites, so they say only \
+                             that they came from the {who}"
+                        )
+                    };
                     l.push(format!(
                         "- {child}: from the {who} ({name}): {n} stretches over {mb} Mb, told apart as the copy from {}; \
-                         {x} crossover{}, {disc} discordant sites absorbed",
+                         {x} crossover{}, {disc} discordant sites absorbed{plain}",
                         anc.join(" or "),
                         if x == 1 { "" } else { "s" }
                     ));
