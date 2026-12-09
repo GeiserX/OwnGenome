@@ -669,7 +669,7 @@ jq -e 'map(select(.workflow == "e2e.yml")) | length == 1' <<< "$approval" >/dev/
 hg_id=$(jq -r '.[0].workflow_runs[0].id' "$hg_green")
 publisher_check() {
   SHA="$release_sha" TAG=v1.0.0 GITHUB_REPOSITORY=test/repo \
-    ACCURACY_RUN="$hg_id" ACCURACY_ATTEMPT=1 APPROVED_CHECKS="$approval" \
+    ACCURACY_RUN="$hg_id" ACCURACY_ATTEMPT=1 APPROVED_CHECKS="${PUB_APPROVAL:-$approval}" \
     CHECK_REPLAY="$check_replay" HG002_PAGES="$hg_live" PATH="$check_api_path" \
     bash -euo pipefail "$freshness_gate"
 }
@@ -731,6 +731,37 @@ else
   cause "e2e.yml run $e2e_id attempt 1 is no longer current successful evidence"
   ok "the publisher takes E2E evidence from a dispatch only"
 fi
+# A later dispatch of another E2E job, or a traced one, does not make the
+# approved full dispatch stale.
+jq '.runs["e2e.yml"][0] |= (.total_count += 1 | .workflow_runs +=
+  [(.workflow_runs[0] | .id += 7 | .run_number += 1 | .status = "queued" | .conclusion = null
+    | .display_title = "E2E dispatch job=prs-memory trace=false")])' "$fixture" > "$check_replay"
+if out=$(publisher_check 2>&1); then
+  ok "the publisher ignores a newer dispatch of another E2E job"
+else
+  bad "a newer prs-memory dispatch invalidated the approved E2E dispatch: $out"
+fi
+# A new attempt of the approved E2E run needs a new approval.
+jq '.runs["e2e.yml"][0].workflow_runs[0].run_attempt = 2' "$fixture" > "$check_replay"
+if out=$(publisher_check 2>&1); then
+  bad "approval for E2E attempt 1 survived a new attempt of that run"
+else
+  cause "e2e.yml run $e2e_id attempt 1 is no longer current successful evidence"
+  ok "a new attempt of the E2E dispatch needs its own approval"
+fi
+# A dispatch on the release tag (after main moved on) is confirmed too, under
+# either form GitHub reports it in.
+for tag_branch in '"v1.0.0"' null; do
+  jq --argjson b "$tag_branch" '.runs["e2e.yml"][0].workflow_runs[0] |= (.head_branch = $b | .path += "@refs/tags/v1.0.0")' \
+    "$fixture" > "$check_replay"
+  tag_approval=$(CHECK_REPLAY="$check_replay" PATH="$check_api_path" \
+    bash "$CHECK" checks-fetch "$release_sha" test/repo v1.0.0 2>"$T/approval.log" | jq -cs .) || bad "capture tag approval"
+  if out=$(PUB_APPROVAL="$tag_approval" publisher_check 2>&1); then
+    ok "the publisher confirms an E2E dispatch on the tag (head_branch $tag_branch)"
+  else
+    bad "the publisher refused an E2E dispatch on the tag (head_branch $tag_branch): $out"
+  fi
+done
 cp "$fixture" "$check_replay"
 approval=$(jq -c 'map(select(.workflow != "e2e.yml"))' <<< "$approval")
 if out=$(publisher_check 2>&1); then
