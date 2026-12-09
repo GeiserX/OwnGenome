@@ -161,7 +161,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 found,
                 &["virus", "reads", "breadth", "copies_per_cell", "call"],
             );
-            out.lines = viral::threshold_notes(found);
+            out.lines = viral::row_notes(found);
         }
         "consumer-export" => {
             let sec = summary.section("consumer_export");
@@ -245,6 +245,23 @@ mod tests {
                 "RhD: RhD needs read depth",
                 "Duffy: Duffy phase was unknown",
             ]
+        );
+    }
+
+    #[test]
+    fn shows_the_note_of_an_inherited_integrated_hhv6_row() {
+        let summary = Summary::parse(
+            r#"{"sections": {"viral": {"data": {"hhv6": "inherited integrated HHV-6 likely", "genomes": 24, "found": [
+                {"virus": "HHV-6B", "call": "inherited integrated HHV-6 likely", "reads": "9000",
+                 "breadth": "0.9900", "copies_per_cell": "1.0000",
+                 "note": "It can make a blood test read as an active HHV-6 infection."}
+            ]}}}}"#,
+        )
+        .unwrap();
+        let viral = card("viral", &summary).unwrap();
+        assert_eq!(
+            viral.lines,
+            ["HHV-6B: It can make a blood test read as an active HHV-6 infection."]
         );
     }
 

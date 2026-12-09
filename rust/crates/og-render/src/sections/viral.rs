@@ -54,12 +54,13 @@ fn hhv6(d: &Section<'_>, found: &[Value]) -> Result<String, Malformed> {
     Ok(hhv6_reading(&reading, found).to_owned())
 }
 
-/// Explanations for rows with reads below the reporting threshold.
-pub fn threshold_notes(found: &[Value]) -> Vec<String> {
+/// The producer's note for each genome with reads: why a count is below
+/// the threshold, what an inherited integration means, that phiX is a
+/// lab control.
+pub fn row_notes(found: &[Value]) -> Vec<String> {
     let mut notes = Vec::new();
     for row in found {
         if let Value::Object(fields) = row
-            && is_str(fields.get("call"), BELOW_THRESHOLD)
             && let Some(Value::Str(virus)) = fields.get("virus")
             && let Some(Value::Str(note)) = fields.get("note")
             && !matches!(note.trim(), "" | ".")
@@ -111,7 +112,7 @@ pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
             format!("No read on any of the {n} viral genomes.")
         });
     }
-    out.extend(threshold_notes(found));
+    out.extend(row_notes(found));
     out.push(VIRAL_NOTE.to_owned());
     Ok(out)
 }
@@ -196,7 +197,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             })
         });
         card.body
-            .extend(threshold_notes(found).into_iter().map(Line::Note));
+            .extend(row_notes(found).into_iter().map(Line::Note));
     }
     Ok(HtmlPart {
         cards: vec![html::card(&d, card)?],

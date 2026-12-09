@@ -127,6 +127,22 @@ fn viral_reads_below_threshold_do_not_read_as_a_positive_or_a_negative() {
 }
 
 #[test]
+fn viral_notes_are_shown_for_every_found_row() {
+    let data = r#"{"hhv6": "inherited integrated HHV-6 likely", "human_depth": "30.00", "genomes": 24, "found": [
+        {"virus": "HHV-6B", "call": "inherited integrated HHV-6 likely", "reads": "9000", "breadth": "0.9900",
+         "relative_depth": "0.500", "copies_per_cell": "1.0000",
+         "note": "Inherited integrated HHV-6 is in every cell and is passed on to about half of the children; it can make a blood test read as an active HHV-6 infection."},
+        {"virus": "phiX174", "call": "lab control (phiX)", "reads": "40", "breadth": "0.5000",
+         "relative_depth": "0.100", "copies_per_cell": "0.2000",
+         "note": "Illumina adds phiX to the run as a control: these reads were added in the lab."}]}"#;
+    for report in reports("viral", data) {
+        assert!(report.contains("HHV-6B: Inherited integrated HHV-6 is in every cell"));
+        assert!(report.contains("read as an active HHV-6 infection"));
+        assert!(report.contains("phiX174: Illumina adds phiX to the run as a control"));
+    }
+}
+
+#[test]
 fn chip_explains_why_the_whole_gene_has_no_read_support_limit() {
     let data = r#"{"median_depth": 60, "median_limit": 0.09,
     "genes": [{"gene": "DNMT3A", "assessable_fraction": "0.985"}],
