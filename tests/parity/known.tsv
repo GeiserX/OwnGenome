@@ -793,3 +793,26 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# Intentional traits expectations after the ALDH2*2 row (rs671) names the oesophageal cancer risk of drinking with one copy.
+traits	empty	traits-out.tsv	the rs671 row says drinking with one ALDH2*2 copy goes with a much higher oesophageal squamous cell cancer risk and that the flush fading does not lower it (PMID 19320537)
+traits	reference	traits-out.tsv	the rs671 row says drinking with one ALDH2*2 copy goes with a much higher oesophageal squamous cell cancer risk and that the flush fading does not lower it (PMID 19320537)
+traits	apoe-00	traits-out.tsv	the rs671 row says drinking with one ALDH2*2 copy goes with a much higher oesophageal squamous cell cancer risk and that the flush fading does not lower it (PMID 19320537)
+traits	apoe-01	traits-out.tsv	the rs671 row says drinking with one ALDH2*2 copy goes with a much higher oesophageal squamous cell cancer risk and that the flush fading does not lower it (PMID 19320537)
+traits	apoe-02	traits-out.tsv	the rs671 row says drinking with one ALDH2*2 copy goes with a much higher oesophageal squamous cell cancer risk and that the flush fading does not lower it (PMID 19320537)
+traits	apoe-10	traits-out.tsv	the rs671 row says drinking with one ALDH2*2 copy goes with a much higher oesophageal squamous cell cancer risk and that the flush fading does not lower it (PMID 19320537)
+traits	apoe-11	traits-out.tsv	the rs671 row says drinking with one ALDH2*2 copy goes with a much higher oesophageal squamous cell cancer risk and that the flush fading does not lower it (PMID 19320537)
+traits	apoe-12	traits-out.tsv	the rs671 row says drinking with one ALDH2*2 copy goes with a much higher oesophageal squamous cell cancer risk and that the flush fading does not lower it (PMID 19320537)
+traits	apoe-20	traits-out.tsv	the rs671 row says drinking with one ALDH2*2 copy goes with a much higher oesophageal squamous cell cancer risk and that the flush fading does not lower it (PMID 19320537)
+traits	apoe-21	traits-out.tsv	the rs671 row says drinking with one ALDH2*2 copy goes with a much higher oesophageal squamous cell cancer risk and that the flush fading does not lower it (PMID 19320537)
+traits	apoe-22	traits-out.tsv	the rs671 row says drinking with one ALDH2*2 copy goes with a much higher oesophageal squamous cell cancer risk and that the flush fading does not lower it (PMID 19320537)
+traits	other	traits-out.tsv	the rs671 row says drinking with one ALDH2*2 copy goes with a much higher oesophageal squamous cell cancer risk and that the flush fading does not lower it (PMID 19320537)
+traits	missing	traits-out.tsv	the rs671 row says drinking with one ALDH2*2 copy goes with a much higher oesophageal squamous cell cancer risk and that the flush fading does not lower it (PMID 19320537)
+traits	duplicate	traits-out.tsv	the rs671 row says drinking with one ALDH2*2 copy goes with a much higher oesophageal squamous cell cancer risk and that the flush fading does not lower it (PMID 19320537)
+traits	half	traits-out.tsv	the rs671 row says drinking with one ALDH2*2 copy goes with a much higher oesophageal squamous cell cancer risk and that the flush fading does not lower it (PMID 19320537)
+traits	triple	traits-out.tsv	the rs671 row says drinking with one ALDH2*2 copy goes with a much higher oesophageal squamous cell cancer risk and that the flush fading does not lower it (PMID 19320537)
+traits	single	traits-out.tsv	the rs671 row says drinking with one ALDH2*2 copy goes with a much higher oesophageal squamous cell cancer risk and that the flush fading does not lower it (PMID 19320537)
+traits	phase-empty	traits-out.tsv	the rs671 row says drinking with one ALDH2*2 copy goes with a much higher oesophageal squamous cell cancer risk and that the flush fading does not lower it (PMID 19320537)
+traits	phase-phased	traits-out.tsv	the rs671 row says drinking with one ALDH2*2 copy goes with a much higher oesophageal squamous cell cancer risk and that the flush fading does not lower it (PMID 19320537)
+traits	phase-split	traits-out.tsv	the rs671 row says drinking with one ALDH2*2 copy goes with a much higher oesophageal squamous cell cancer risk and that the flush fading does not lower it (PMID 19320537)
+traits	shared-vocabulary	traits-out.tsv	the rs671 row says drinking with one ALDH2*2 copy goes with a much higher oesophageal squamous cell cancer risk and that the flush fading does not lower it (PMID 19320537)
