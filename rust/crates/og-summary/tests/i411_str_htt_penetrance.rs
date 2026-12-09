@@ -409,6 +409,47 @@ fn locus_specific_intermediate_results_use_penetrance_and_sequence_caveats() {
     }
 }
 
+#[test]
+fn sca6_19_and_20_repeats_carry_the_disputed_range_note() {
+    for (n, bounds, want, note) in [
+        (19, "19-19", "review", "Sources differ on 19 CAG repeats"),
+        (20, "20-20", "review", "20 CAG repeats have been reported"),
+        // An interval across 19 and 20 does not resolve which note applies.
+        (20, "19-20", "uncertain", "does not resolve"),
+        (22, "21-23", "action", "spinocerebellar ataxia type 6"),
+    ] {
+        let row = rec(
+            "CACNA1A",
+            SPAN2,
+            &format!("13/{n}"),
+            &format!("13-13/{bounds}"),
+            ["12/12", "0/0", "0/0"],
+            if n > 20 {
+                "full_mutation"
+            } else {
+                "pre_mutation"
+            },
+        );
+        let ls = loci(&format!("sca6-{bounds}"), &row);
+        let row = locus(&ls, "CACNA1A");
+        assert_eq!(text(at(row, &["clinical_status"])), want, "{row:?}");
+        assert!(text(at(row, &["clinical_note"])).contains(note), "{row:?}");
+    }
+    // 18 repeats is in the normal range: no locus note.
+    let row = rec(
+        "CACNA1A",
+        SPAN2,
+        "13/18",
+        "13-13/18-18",
+        ["12/12", "0/0", "0/0"],
+        "normal",
+    );
+    let ls = loci("sca6-18", &row);
+    if let Some((_, row)) = ls.iter().find(|(k, _)| k == "CACNA1A") {
+        assert!(get(row, "clinical_note").is_none(), "{row:?}");
+    }
+}
+
 const SPAN2: &str = "SPANNING/SPANNING";
 
 #[test]

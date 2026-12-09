@@ -281,6 +281,10 @@ struct ClinicalBand {
     citation: &'static str,
 }
 
+/// Hatano et al. 2025: 19–20 CAG repeats are an intermediate zone in which
+/// SCA6 can manifest, and the other allele's length matters.
+const SCA6_CITATION: &str = "https://doi.org/10.1212/NXG.0000000000200245";
+
 fn clinical_band(locus: &str, n: i128) -> Option<ClinicalBand> {
     let (status, note, citation) = match locus {
         "LRP12" if (46..LRP12_REVIEW_MIN).contains(&n) => (
@@ -347,6 +351,16 @@ fn clinical_band(locus: &str, n: i128) -> Option<ClinicalBand> {
             "review",
             "34–36 repeats have reduced penetrance for spinocerebellar ataxia type 7. Clinical testing can confirm the size.",
             "https://www.ncbi.nlm.nih.gov/books/NBK1256/",
+        ),
+        "CACNA1A" if n == 19 => (
+            "review",
+            "Sources differ on 19 CAG repeats for spinocerebellar ataxia type 6: some count them as disease-causing, others as an allele of variable effect. A second allele of 19–20 likely increases the risk. A clinical test can confirm the size.",
+            SCA6_CITATION,
+        ),
+        "CACNA1A" if n == 20 => (
+            "review",
+            "20 CAG repeats have been reported in people with spinocerebellar ataxia type 6, and some sources count 20 as disease-causing, though the catalog's disease range starts at 21. A second allele of 19–20 likely increases the risk. A clinical test can confirm the size.",
+            SCA6_CITATION,
         ),
         "TBP" if (41..=48).contains(&n) => (
             "review",
@@ -435,6 +449,11 @@ fn higher_range(locus: &str, lower: i128) -> Option<ClinicalBand> {
             37,
             "This is above the range of reduced penetrance for spinocerebellar ataxia type 7. Confirm the repeat size clinically.",
             "https://www.ncbi.nlm.nih.gov/books/NBK1256/",
+        ),
+        "CACNA1A" => (
+            21,
+            "This is in the size range associated with spinocerebellar ataxia type 6. Confirm the repeat size clinically.",
+            "https://www.ncbi.nlm.nih.gov/books/NBK1140/",
         ),
         "TBP" => (
             49,
@@ -963,6 +982,7 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                     | "C9ORF72"
                     | "ATXN2"
                     | "ATXN7"
+                    | "CACNA1A"
                     | "TBP"
                     | "FGF14"
                     | "LRP12"
