@@ -230,7 +230,7 @@ The VCF identifies the converter in its header and leaves both nuclear and mitoc
 
 ### Optional: Imputation
 
-Imputation can expand your 600K chip variants to ~40M by predicting untyped genotypes from population reference panels. This significantly improves PRS variant matching.
+Imputation predicts untyped genotypes from a population reference panel, so far more sites than your 600K chip variants come back. This significantly improves PRS variant matching. The panel sizes differ: HRC r1.1 has about 39 million sites, TOPMed r2 about 300 million. How many sites a job returns, and how many are left after the R2 filter, depends on the panel version, the chromosomes, the job options and the filter. Most TOPMed sites are rare, and one array imputes them poorly.
 
 1. Prepare per-chromosome VCFs from the hg19 data
 2. Upload to the [TOPMed Imputation Server](https://imputation.biodatacatalyst.nhlbi.nih.gov/) — accepts single-sample submissions and outputs GRCh38 natively. This sends your genotypes off your machine: read the server's data policy first (see [step 14](14-imputation-prep.md#your-data-leaves-the-machine-here))
@@ -361,7 +361,7 @@ The converter writes `##source=OwnGenome-chip-to-vcf`. For older conversions, th
 | Approach | Cost | Variants | Best For |
 |---|---|---|---|
 | Chip alone | $0 (already have data) | ~600K | PharmCAT, basic PRS |
-| Chip + imputation | $0 (free servers) | ~40M (imputed) | Better PRS |
+| Chip + imputation | $0 (free servers) | Millions imputed (depends on panel and R2 filter) | Better PRS |
 | Budget WGS (Novogene) | $200-400 | ~5M (observed) | Full pipeline |
 | Standard WGS (Nebula, Dante) | $300-600 | ~5M (observed) | Full pipeline + data retention |
 
