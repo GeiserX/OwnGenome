@@ -495,9 +495,51 @@ fn hla_prs_and_lpa() {
         Some(&Value::Float(95.0))
     );
     assert_eq!(st(cad, &["confidence", "level"]), "medium");
+    assert!(
+        !st(cad, &["confidence", "basis"]).contains("low confidence"),
+        "{cad:?}"
+    );
     assert_eq!(
         st(fact(&b, "risk_marker", "LPA")[0], &["evidence", "level"]),
         "E2"
+    );
+}
+
+/// A low-confidence match to the reference group (pgsc_calc's flag, or a
+/// sample between two groups) makes every percentile low confidence, with
+/// the reason in the basis and the limitations, however many of the
+/// score's variants matched.
+#[test]
+fn a_low_confidence_reference_group_makes_the_percentile_low() {
+    let low = full_sections().replace(
+        r#"_prs_summary.tsv","data":{"scores":["#,
+        r#"_prs_summary.tsv","data":{"ancestry":{"population":"EUR","panel":"HGDP+1kGP","low_confidence":"True"},"scores":["#,
+    );
+    assert_ne!(
+        low,
+        full_sections(),
+        "the fixture gained the ancestry block"
+    );
+    let (b, _) = run("prs-low-match", &low);
+    let cad = facts(&b)
+        .iter()
+        .find(|f| st(f, &["value", "pgs_id"]) == "PGS000018")
+        .unwrap();
+    assert_eq!(
+        get(cad, &["value", "matched_pct"]),
+        Some(&Value::Float(95.0))
+    );
+    assert_eq!(st(cad, &["confidence", "level"]), "low", "{cad:?}");
+    assert!(
+        st(cad, &["confidence", "basis"])
+            .ends_with("the reference-group assignment is low confidence"),
+        "{cad:?}"
+    );
+    assert!(
+        arr(cad, "limitations")
+            .iter()
+            .any(|l| l == &Value::Str("The match to the EUR reference group is low confidence, so the percentile may rank you among the wrong group.".into())),
+        "{cad:?}"
     );
 }
 

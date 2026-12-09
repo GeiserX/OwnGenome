@@ -1583,6 +1583,10 @@ fn prs_facts(ctx: &mut Ctx<'_>, summary: &Value) {
     let Some(prs) = section(summary, "prs") else {
         return;
     };
+    // pgsc_calc's own low-confidence flag on the reference-group match, or
+    // a sample between two groups (og summary collect sets it then too):
+    // the percentile may rank the person among the wrong group.
+    let low_match = text(prs, &["ancestry", "low_confidence"]) == Some("True");
     for row in list(prs, &["scores"]) {
         let (Some(pgs), Some(pct)) = (text(row, &["pgs_id"]), number(get(row, &["percentile"])))
         else {
@@ -1599,16 +1603,25 @@ fn prs_facts(ctx: &mut Ctx<'_>, summary: &Value) {
             (Some(m), Some(t)) if t > 0.0 => Some((m / t * 1000.0).round() / 10.0),
             _ => None,
         };
-        let conf = if matched.is_some_and(|m| m >= 90.0) && inside {
+        let conf = if matched.is_some_and(|m| m >= 90.0) && inside && !low_match {
             "medium"
         } else {
             "low"
         };
-        let basis = format!(
-            "matched {} of the score's variants; {group} ancestry {} the groups it was evaluated in",
+        let mut basis = format!(
+            "matched {} of the score's variants; the selected reference group {group} {} the groups it was evaluated in",
             matched.map_or("an unknown share".to_owned(), |m| format!("{m}%")),
             if inside { "inside" } else { "outside" }
         );
+        let mut limitations = vec![s(&format!(
+            "A percentile within the {group} reference group, not an absolute risk."
+        ))];
+        if low_match {
+            basis += "; the reference-group assignment is low confidence";
+            limitations.push(s(&format!(
+                "The match to the {group} reference group is low confidence, so the percentile may rank you among the wrong group."
+            )));
+        }
         let mut value = obj([
             ("condition", s(&clean_text(condition))),
             ("pgs_id", s(pgs)),
@@ -1643,12 +1656,7 @@ fn prs_facts(ctx: &mut Ctx<'_>, summary: &Value) {
                 "confidence",
                 obj([("level", s(conf)), ("basis", s(&basis))]),
             ),
-            (
-                "limitations",
-                Value::Array(vec![s(&format!(
-                    "A percentile within the {group} reference group, not an absolute risk."
-                ))]),
-            ),
+            ("limitations", Value::Array(limitations)),
         ]);
         put(
             &mut fact,
