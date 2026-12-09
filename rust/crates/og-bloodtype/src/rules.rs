@@ -561,12 +561,19 @@ fn with_lacks(mut row: Row, lacks: &[String], used: &[&Site]) -> Row {
 
 /// The table's meaning column for the antigens the person lacks, as a note
 /// part: `lacks HPA-1a: <meaning>`. Only rows with a meaning (HPA, HNA) give one.
+/// HNA-5b is left out: ISBT defines HNA-5a (ITGAL*01) as the HNA-5 antigen,
+/// and no antibody against the c.2372C allele's product is established, so
+/// lacking it carries no antibody risk to name.
 fn meaning(system: &str, lacks: &[String], used: &[&Site]) -> Vec<String> {
     let text = used
         .iter()
         .map(|s| s.row.meaning.as_str())
         .find(|m| !m.is_empty())
         .unwrap_or_default();
+    let lacks: Vec<&String> = lacks
+        .iter()
+        .filter(|a| !(system == "HNA-5" && a.as_str() == "5b"))
+        .collect();
     if text.is_empty() || lacks.is_empty() {
         return Vec::new();
     }
