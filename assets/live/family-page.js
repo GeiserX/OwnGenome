@@ -61,9 +61,13 @@
     var rels = f.relationships || [];
     var checked = rels.filter(function (r) { return r.verdict && r.verdict !== 'not_checked'; }).length;
     if (rels.length) {
-      out.push([flags ? 'A measured relationship differs from the family tree: read chapter II before anything else. '
-        : checked === rels.length ? 'The measured relationships match the family tree. '
+      out.push([flags ? 'Somalier’s relationship check finds a pair that differs from the family tree: read chapter II before anything else. '
+        : checked === rels.length ? 'Somalier’s relationship check matches the family tree. '
           : 'Some relationships could not be checked: chapter II says which. ', !!flags]);
+    }
+    // The IBD degree is never compared with the declared relation: say so, so "matches" is not read as covering it.
+    if ((f.ibd_pairs || []).length) {
+      out.push(['The IBD degrees in chapter II are estimates that no check compares with the family tree: compare each with the declared relation. ', false]);
     }
     if ((st.children || []).length) {
       out.push([(st.children.length === 1 ? 'One child' : st.children.length + ' children') + ': chapter IV shows what each inherited from whom.', false]);
@@ -236,7 +240,7 @@
     function cellText(a, b) {
       var r = byRel[pairKey(a, b)] || {}, i = byIbd[pairKey(a, b)] || {};
       var lines = [];
-      lines.push(i.degree || (r.relatedness ? 'relatedness ' + r.relatedness : 'not measured'));
+      lines.push(i.degree ? 'IBD estimate: ' + i.degree : (r.relatedness ? 'relatedness ' + r.relatedness : 'not measured'));
       if (i.shared_cm) { lines.push(i.shared_cm + ' cM shared'); }
       var declared = r.declared || i.declared;
       if (declared) { lines.push('declared ' + declared); }
@@ -282,8 +286,9 @@
       });
     });
     add(s, ul);
-    add(s, el('p', { 'class': 'dim legend-line' }, 'Each cell: the degree the shared stretches point to (or somalier’s ' +
-      'relatedness), the centimorgans shared and the declared relation. ⚑ marks a pair the measurement does not match.'));
+    add(s, el('p', { 'class': 'dim legend-line' }, 'Each cell: the IBD estimate of the degree the shared stretches point to (or somalier’s ' +
+      'relatedness), the centimorgans shared and the declared relation. ⚑ marks a pair somalier’s relationship check does not ' +
+      'match. The IBD estimate is not compared with the declared relation: compare the two yourself.'));
     var rows = rel.map(function (r) {
       var i = byIbd[pairKey(r.sample_a, r.sample_b)] || {};
       return [r.sample_a + ' and ' + r.sample_b, r.declared, r.relatedness, r.ibs0, r.ibs2, i.shared_cm || '.',
