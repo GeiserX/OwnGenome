@@ -1,0 +1,1 @@
+- Step 01b (and the Nextflow FASTP process) no longer trims low-quality bases from the 5' end of each read (`--cut_front`). Trimming the start moves where a read begins, so copies of one fragment could start at different positions and escape step 2's duplicate marking, which can inflate depth and skew allele balance. 3' quality trimming, adapter trimming and polyG trimming stay.

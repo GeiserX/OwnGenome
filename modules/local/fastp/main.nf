@@ -44,7 +44,6 @@ process FASTP {
         -O fastq_trimmed/${meta.id}_R2.fastq.gz \\
         --detect_adapter_for_pe \\
         --qualified_quality_phred 20 \\
-        --cut_front \\
         --cut_tail \\
         --cut_mean_quality 20 \\
         --length_required 36 \\

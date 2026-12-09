@@ -72,7 +72,10 @@ input_stamp "$R1" "$R2" > "${PART_DIR}/${STAMP##*/}"
 # Flags:
 #   --detect_adapter_for_pe  Enable PE overlap-based adapter detection (off by default for PE)
 #   --qualified_quality_phred 20  Mark bases below Q20 as unqualified
-#   --cut_front / --cut_tail  Sliding window quality trimming from both ends
+#   --cut_tail               Sliding window quality trimming from the 3' end. No
+#                            --cut_front: trimming the 5' end moves where a read
+#                            starts, so copies of one fragment can escape step 02's
+#                            duplicate marking, which groups reads by start.
 #   --cut_mean_quality 20    Window mean quality threshold
 #   --length_required 36     Discard reads shorter than 36bp after trimming
 #   -g / --trim_poly_g       Enable polyG tail trimming (NovaSeq/NextSeq two-color chemistry)
@@ -88,7 +91,6 @@ run_in --cpus "${THREADS}" --memory 4g \
     -O "/genome/${SAMPLE}/fastq_trimmed.part/${SAMPLE}_R2.fastq.gz" \
     --detect_adapter_for_pe \
     --qualified_quality_phred 20 \
-    --cut_front \
     --cut_tail \
     --cut_mean_quality 20 \
     --length_required 36 \
