@@ -1,0 +1,1 @@
+- The callability caveat in the reports and on the live page now says that a gene counts as read on read depth and mapping quality only: base quality is not checked there, so a gene that was read is not proof that every genotype in it was called.
