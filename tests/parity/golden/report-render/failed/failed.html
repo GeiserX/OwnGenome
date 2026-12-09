@@ -210,7 +210,7 @@
   <div class="card">
     <h2>Quality Control</h2>
     <p class="sec-meta">Steps 16b, 16, 33, 02 &middot; <span class="badge badge-red">Failed</span> &middot; <a class="anchor" href="#qc">link to this section</a></p>
-    <p class="caveat">Mean depth is an average over the genome: some genes get far fewer reads, and the gene callability card lists those. The sex, identity and contamination checks catch a swapped or mixed sample, not every lab error.</p>
+    <p class="caveat">Mean depth is an average over the genome: some genes get far fewer reads. The gene callability card checks only a catalog of hard-to-read genes (assets/callability_genes.tsv); other genes are not checked one by one, so a gene missing from the card was not necessarily read well. The sex, identity and contamination checks catch a swapped or mixed sample, not every lab error.</p>
     <div class="stale">Coverage (mosdepth): FAILED: step 16b failed in the run of 2020-02-02 02:02 UTC; its log is in logs/</div>
     <div class="stale">Sex check (indexcov): FAILED: step 16 failed in the run of 2020-02-02 02:02 UTC; its log is in logs/</div>
     <div class="stale">Sample identity and contamination (somalier, VerifyBamID2): FAILED: step 33 failed in the run of 2020-02-02 02:02 UTC; its log is in logs/</div>
