@@ -413,11 +413,13 @@ TOTAL_COUNT=$(count "${SAMPLE}_clinical.vcf.gz")
 # Summary TSV: one row per variant. IMPACT, GENE and Consequence are the
 # ranked transcript's (TRANSCRIPT: MANE, CANONICAL or ANY), WORST_IMPACT and
 # WORST_Consequence the worst over every transcript. FREQ_TIER, CALL_CHECK and
-# CALL_WHY come from og vcf csq-rank. A score, frequency or FORMAT field the
-# input does not carry is written as '.'.
+# CALL_WHY come from og vcf csq-rank. CADD_PHRED is the indel score
+# (INFO/CADD_PHRED_indel) where step 30 gave one, else the SNV score. A score,
+# frequency or FORMAT field the input does not carry is written as '.'.
 echo ""
 echo "Generating human-readable summary..."
 COL_CADD='.'; [ "$HAS_CADD" -eq 1 ] && COL_CADD='%INFO/CADD_PHRED'
+COL_CADD_INDEL='.'; [ "$HAS_CADD_INDEL" -eq 1 ] && COL_CADD_INDEL='%INFO/CADD_PHRED_indel'
 COL_REVEL='.'; [ "$HAS_REVEL" -eq 1 ] && COL_REVEL='%INFO/REVEL'
 COL_AM='.'; has_info AM_class && COL_AM='%INFO/AM_class'
 COL_FREQ='.'; has_field MAX_AF && COL_FREQ='%MAX_AF'
@@ -428,10 +430,16 @@ SUMMARY="${OUTDIR}/${SAMPLE}_clinical_summary.tsv"
 printf 'CHROM\tPOS\tREF\tALT\tGT\tIMPACT\tGENE\tConsequence\tMAX_AF\tCADD_PHRED\tREVEL\tAM_CLASS\tTRANSCRIPT\tWORST_IMPACT\tWORST_Consequence\tFREQ_TIER\tGQ\tDP\tAD\tCALL_CHECK\tCALL_WHY\n' > "${SUMMARY}.tmp"
 run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" \
   bcftools +split-vep "${C}/${SAMPLE}_clinical.vcf.gz" -s worst \
-    -f "%CHROM\t%POS\t%REF\t%ALT[\t%GT]\t%INFO/PGP_IMPACT\t%INFO/PGP_GENE\t%INFO/PGP_CSQ\t${COL_FREQ}\t${COL_CADD}\t${COL_REVEL}\t${COL_AM}\t%INFO/PGP_TX\t%IMPACT\t%Consequence\t%INFO/PGP_FREQ[\t${COL_GQ}\t${COL_DP}\t${COL_AD}]\t%INFO/PGP_CALL\t%INFO/PGP_CALL_WHY\n" \
+    -f "%CHROM\t%POS\t%REF\t%ALT[\t%GT]\t%INFO/PGP_IMPACT\t%INFO/PGP_GENE\t%INFO/PGP_CSQ\t${COL_FREQ}\t${COL_CADD}\t${COL_CADD_INDEL}\t${COL_REVEL}\t${COL_AM}\t%INFO/PGP_TX\t%IMPACT\t%Consequence\t%INFO/PGP_FREQ[\t${COL_GQ}\t${COL_DP}\t${COL_AD}]\t%INFO/PGP_CALL\t%INFO/PGP_CALL_WHY\n" \
   >> "${SUMMARY}.tmp"
-# An empty SYMBOL (an intergenic worst consequence) is written as '.'.
-awk -F'\t' 'BEGIN {OFS = "\t"} NR > 1 && $7 == "" {$7 = "."} {print}' "${SUMMARY}.tmp" > "${SUMMARY}.tmp2"
+# An empty SYMBOL (an intergenic worst consequence) is written as '.'. The
+# indel CADD score (column 11 of a row) goes into CADD_PHRED, column 10, when
+# there is one, and the column is dropped.
+awk -F'\t' 'BEGIN {OFS = "\t"} NR == 1 {print; next} {
+  if ($7 == "") $7 = "."
+  if ($11 != ".") $10 = $11
+  out = $1; for (i = 2; i <= NF; i++) if (i != 11) out = out OFS $i; print out
+}' "${SUMMARY}.tmp" > "${SUMMARY}.tmp2"
 mv "${SUMMARY}.tmp2" "${SUMMARY}.tmp"
 
 # gnomAD gene constraint columns (og table constraint-join exits non-zero when

@@ -122,6 +122,11 @@ check_eq "CLINICAL_FILTER selects the six high-score records and excludes the tw
   cadd_snv,cadd_indel,revel,alphamissense,spliceai_snv,spliceai_indel
 check_eq "CLINICAL_FILTER reports one row per high-score hit" \
   "$(awk 'END {print NR - 1}' "${GENOME_DIR}/${clinical}_clinical_summary.tsv")" 6
+# The indel's CADD score (CADD_PHRED_indel 26) is in the CADD_PHRED column,
+# beside the SNV's own score (25).
+check_eq "CLINICAL_FILTER shows each record's CADD score, the indel's too" \
+  "$(awk -F'\t' 'NR == 1 {for (i = 1; i <= NF; i++) c[$i] = i; next} $2 == 101 || $2 == 202 {print $2 "=" $c["CADD_PHRED"]}' \
+    "${GENOME_DIR}/${clinical}_clinical_summary.tsv" | paste -sd, -)" "101=25,202=26"
 
 run_step 30-vcfanno.sh "$S"
 check_step_exit 30-vcfanno.sh
