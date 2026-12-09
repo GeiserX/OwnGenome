@@ -32,6 +32,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       code: ${{ steps.scope.outputs.code }}
+      helpers: ${{ steps.scope.outputs.helpers }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'pull_request'
@@ -49,23 +50,12 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          if [ "$EVENT" != pull_request ]; then echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "$EVENT" != pull_request ]; then printf 'code=true\nhelpers=true\n' >> "$GITHUB_OUTPUT"; exit 0; fi
           git diff --name-only --no-renames "${BASE}...${HEAD_SHA}" > "${RUNNER_TEMP}/changed.txt"
           cat "${RUNNER_TEMP}/changed.txt"
           code=$(scripts/ci/guard-scope.sh code < "${RUNNER_TEMP}/changed.txt")
-          echo "code=${code}" >> "$GITHUB_OUTPUT"
-
-  image-vars:
-    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Self-test (a planted undefined variable must be caught)
-        run: scripts/ci/check-image-vars.sh --self-test
-
-      - name: Every *_IMAGE a script uses is defined
-        run: scripts/ci/check-image-vars.sh
+          helpers=$(scripts/ci/guard-scope.sh helpers < "${RUNNER_TEMP}/changed.txt")
+          printf 'code=%s\nhelpers=%s\n' "$code" "$helpers" >> "$GITHUB_OUTPUT"
 
   # The one image check: no file names an image outside versions.env, and the
   # two files generated from it (conf/containers.config, docs/versions.md)
@@ -148,35 +138,35 @@ jobs:
           cp "${ctl}/docs.yml" .github/workflows/docs.yml
           "$OG" dev python-gate
 
-  coupled-versions:
-    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Folded in from three one-script jobs (image-vars, coupled-versions,
+      # mito-workdir), to save three runner slots on every head.
+      - name: Self-test (a planted undefined variable must be caught)
+        if: ${{ !cancelled() }}   # runs even when a step above failed, so each result shows
+        run: scripts/ci/check-image-vars.sh --self-test
+
+      - name: Every *_IMAGE a script uses is defined
+        if: ${{ !cancelled() }}   # runs even when a step above failed, so each result shows
+        run: scripts/ci/check-image-vars.sh
 
       - name: Self-test (a VEP cache, pypgx bundle, AnnotSV or Yleaf data version, GENCODE release or VerifyBamID panel that left its image, and a lone PCGR variable, must be caught)
+        if: ${{ !cancelled() }}   # runs even when a step above failed, so each result shows
         run: scripts/ci/check-coupled-versions.sh --self-test
 
       - name: Each data version in versions.env matches the image it belongs to
         if: ${{ !cancelled() }}   # runs even when a step above failed, so each result shows
         run: scripts/ci/check-coupled-versions.sh
 
-  # MITO_HAPLOGROUP runs haplogrep3 in its Nextflow task directory: the
-  # pinned build finds its config and trees beside its jar, and the report
-  # must land where Nextflow collects it. A `cd` or a `readlink -f` in that
-  # process would bring back the run in the binary's directory, which can be
-  # read-only. Only that process is checked: the readlink -f of the
-  # reference in MITO_EXTRACT_CHRM, in the same file, is right.
-  mito-workdir:
-    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
+      # MITO_HAPLOGROUP runs haplogrep3 in its Nextflow task directory: the
+      # pinned build finds its config and trees beside its jar, and the report
+      # must land where Nextflow collects it. A `cd` or a `readlink -f` in that
+      # process would bring back the run in the binary's directory, which can be
+      # read-only. Only that process is checked: the readlink -f of the
+      # reference in MITO_EXTRACT_CHRM, in the same file, is right.
       # The self-test plants its faults first: a cd or readlink -f in
       # MITO_HAPLOGROUP, or a renamed process, must be caught; a cd in
       # MITO_EXTRACT_CHRM must not. Then the module itself.
       - name: MITO_HAPLOGROUP has no cd and no readlink -f (self-test first)
+        if: ${{ !cancelled() }}   # runs even when a step above failed, so each result shows
         run: |
           set -euo pipefail
           # check FILE: exit 1 and name each line when the MITO_HAPLOGROUP
@@ -255,9 +245,11 @@ jobs:
 
   # The helper table is og dev helpers (scripts/ci/check-container-helpers.sh
   # runs it), so this job takes the og the og job builds.
+  # Runs when one of its inputs changed (guard-scope.sh helpers), and always
+  # outside a pull request. A missing answer runs it (the test is != 'false').
   helper-binaries:
     needs: [guard-scope, og]
-    if: ${{ !cancelled() && needs.guard-scope.outputs.code != 'false' && needs.og.result == 'success' }}
+    if: ${{ !cancelled() && needs.guard-scope.outputs.code != 'false' && needs.guard-scope.outputs.helpers != 'false' && needs.og.result == 'success' }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 20
     steps:
@@ -292,9 +284,9 @@ jobs:
         run: scripts/ci/check-container-helpers.sh --orad
 
   # og for the unit tests (OG): the shell tests of a ported tool run og as a
-  # subprocess. Built once here, so
-  # the three shards do not each spend minutes of their 10 on it. The images
-  # job runs its og dev scans with it too.
+  # subprocess. Built once here and shared with the jobs that run og: the
+  # unit tests, rust, parity, fake-docker, helper-binaries and the images
+  # job's og dev scans.
   og:
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 20
@@ -319,19 +311,14 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Three shards: one job ran every test file in about 9.5 of its 10 minutes,
-  # so each new browser test pushed it over. File i runs in shard i % 3, so
-  # every file runs in exactly one shard. The limit is 25 minutes, set when
-  # the shard that held the live page's Python browser tests took about 13;
-  # those tests run in Rust now, in the chrome job.
+  # One job for every test file. The three shards of 2026-11 took 6 to 7
+  # minutes together on main in December, since the browser tests moved to
+  # the chrome job, so sharding only cost two runner slots on every head.
+  # The limit is 25 minutes: it stops a hung test, not a slow one.
   unit-tests:
     needs: og
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -348,10 +335,7 @@ jobs:
       # Every tests/test_*.sh runs with bash, found by glob, so a new test
       # file needs no workflow edit. The planted failure proves the loop
       # reports a failing test. No test is Python (og dev python-gate).
-      - name: Run this shard's tests/test_*.sh
-        env:
-          SHARD: ${{ matrix.shard }}
-          SHARDS: 3
+      - name: Run every tests/test_*.sh
         run: |
           # run_tests DIR [SHARD SHARDS]: run the test files of DIR, or only
           # those whose position in the sorted list is SHARD modulo SHARDS.
@@ -381,7 +365,7 @@ jobs:
           fi
           echo "Control: the planted failure was reported."
 
-          run_tests tests "$SHARD" "$SHARDS"
+          run_tests tests
 
   # OwnGenome's Rust code (rust/, docs/rust.md): format, lint, unit tests
   # with planted failures that must go red. The tests hold pycompat, the
@@ -397,6 +381,14 @@ jobs:
     needs: og
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 40
+    env:
+      # The planted-fault controls (each proves a test can fail) run on main,
+      # schedules, manual runs and batch tips, not on every pull request:
+      # every real defect a control step hit in 29 days, the workspace tests
+      # hit too, and an ordinary pull request lands only through a batch tip.
+      # fmt, clippy, the tests, the contract and the release-mode regression
+      # run on every pull request.
+      CONTROLS: ${{ github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/'))) }}
     defaults:
       run:
         working-directory: rust
@@ -437,6 +429,7 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
       - name: Control (the planted failing test must fail, and be the test that failed)
+        if: env.CONTROLS == 'true'
         run: |
           log="${RUNNER_TEMP}/planted.log"
           if cargo test --locked -p pycompat --features planted-failure planted_failure > "$log" 2>&1; then
@@ -448,6 +441,7 @@ jobs:
           echo "Control: the planted test failed, as it must."
 
       - name: Control (archaic duplicate window must fail when equal positions are split)
+        if: env.CONTROLS == 'true'
         run: |
           source=crates/og-ancestry/src/archaic.rs
           saved=$(mktemp "${RUNNER_TEMP}/archaic-window.XXXXXX")
@@ -466,6 +460,7 @@ jobs:
           echo "Control: splitting the window failed its regression test."
 
       - name: Control (an unreadable PharmCAT report reported as success must fail)
+        if: env.CONTROLS == 'true'
         run: |
           log="${RUNNER_TEMP}/ci-reader-control.log"
           rc=0
@@ -479,6 +474,7 @@ jobs:
       # on one planted mistake of the fault-inject feature, so every one of
       # them must fail, and none may pass.
       - name: Control (every planted mistake of the live ops card must fail its check)
+        if: env.CONTROLS == 'true'
         run: |
           set -o pipefail
           tests=(--test ops --test ops_eta --test ops_headroom)
@@ -499,6 +495,7 @@ jobs:
       # planted-count-closed, og_findings counts one closed result, so the
       # pair that hides a result to act on must fail on that check.
       - name: Control (og mcp counting a closed result must fail its privacy pair)
+        if: env.CONTROLS == 'true'
         run: |
           log="${RUNNER_TEMP}/mcp-planted.log"
           if cargo test --locked --no-fail-fast -p og-mcp --features planted-count-closed --test privacy \
@@ -510,6 +507,7 @@ jobs:
           grep -E '^test a_closed_act_result_leaves_no_trace .*FAILED' "$log" || { cat "$log"; echo "ERROR: the run failed, but not on the privacy pair"; exit 1; }
           echo "Control: counting a closed result failed its privacy pair, as it must."
       - name: Report frame controls (each planted fault of og-render must fail its test)
+        if: env.CONTROLS == 'true'
         run: |
           for pair in fault-new-since-text-qc:the_text_quality_block_carries_the_badge_when_coverage_changed \
                       fault-new-since-html-badge:the_badge_sits_only_on_the_section_whose_result_changed \
@@ -529,6 +527,7 @@ jobs:
       # the label of APOL1 G0/G0 and CAD9p21 nonrisk/nonrisk, exactly those
       # two tests must fail.
       - name: Control (a changed reference-block label fails its independent expectation)
+        if: env.CONTROLS == 'true'
         run: |
           log="${RUNNER_TEMP}/wrong-reference.log"
           rc=0
@@ -543,6 +542,7 @@ jobs:
             || { echo "ERROR: a test other than the two planted ones failed"; exit 1; }
           echo "Control: WRONG_REFERENCE failed reference_blocks_apol1 and reference_blocks_cad9p21."
       - name: Traits controls (diplotype order, REF check and missing phase rows)
+        if: env.CONTROLS == 'true'
         env:
           CARGO_BUILD_JOBS: 3
         run: |
@@ -568,6 +568,7 @@ jobs:
       # The PGx tests moved from Python into cargo test: each planted fault must
       # fail the moved test that guards that rule (one per new test target).
       - name: PGx test controls (a planted fault fails its moved test in each crate)
+        if: env.CONTROLS == 'true'
         run: |
           files="crates/og-steps/src/pgx_rules.rs crates/og-pgx/src/sections.rs crates/og-filters/src/mito.rs crates/og-filters/src/refblock.rs crates/og-bam/tests/data/parity/want/check-multimapped_with_alt/files/check.tsv"
           saved="${RUNNER_TEMP}/pgx-controls"
@@ -606,6 +607,7 @@ jobs:
           echo "Control: each planted PGx fault failed the moved test that guards it."
 
       - name: Control (ROH scope and neutral hints reject planted faults)
+        if: env.CONTROLS == 'true'
         run: |
           reader=crates/og-summary/src/collect/group_c/roh.rs
           table=../assets/imprinted_regions.tsv
@@ -640,6 +642,7 @@ jobs:
         run: cargo test --workspace --locked --no-fail-fast --exclude og-browser --exclude og-live
 
       - name: Control (og-live targets follow Cargo's resolved features)
+        if: env.CONTROLS == 'true'
         run: ../scripts/ci/og-live-test-targets.sh --self-test
 
       # Chrome runs integration tests that call chrome_or_skip. Rust runs
@@ -729,6 +732,7 @@ jobs:
       # The planned-verb test (og/tests/port_scaffold.rs) must fail when a
       # later merge drops a verb's arm.
       - name: The planned-verb test fails when a verb is dropped
+        if: env.CONTROLS == 'true'
         run: |
           cp og/src/main.rs "${RUNNER_TEMP}/main.rs"
           trap 'cp "${RUNNER_TEMP}/main.rs" og/src/main.rs' EXIT
@@ -746,6 +750,7 @@ jobs:
 
       # Each pinned test-only commit still contains the scanner it attacks.
       - name: Scanner controls (both rounds must fail against their pre-fix code)
+        if: env.CONTROLS == 'true'
         run: |
           source=crates/og-dev/src/personal_data.rs
           matcher=crates/og-dev/src/lookaround.rs
@@ -777,6 +782,7 @@ jobs:
           done
 
       - name: Scanner round-three controls (nullable operands and raw-byte paths must fail before the fix)
+        if: env.CONTROLS == 'true'
         run: |
           source=crates/og-dev/src/personal_data.rs
           matcher=crates/og-dev/src/lookaround.rs
@@ -801,6 +807,7 @@ jobs:
         run: bash ../tests/parity/gen/personal-unicode-generate.sh "$RUNNER_TEMP/personal-unicode"
 
       - name: Scanner round-four controls (Unicode versions and symlink targets fail before the fix)
+        if: env.CONTROLS == 'true'
         run: |
           source=crates/og-dev/src/personal_data.rs
           matcher=crates/og-dev/src/lookaround.rs
@@ -822,6 +829,7 @@ jobs:
           echo "Control: all 24 Unicode and four symlink scenarios failed before the fix."
 
       - name: Scanner round-five controls (all five findings must fail before the fix)
+        if: env.CONTROLS == 'true'
         run: |
           source=crates/og-dev/src/personal_data.rs
           matcher=crates/og-dev/src/lookaround.rs
@@ -843,6 +851,7 @@ jobs:
           echo "Control: all five round-five regressions failed before the fix."
 
       - name: Scanner round-six controls (astral cases, range interiors and symlink names fail before the fix)
+        if: env.CONTROLS == 'true'
         run: |
           source=crates/og-dev/src/personal_data.rs
           matcher=crates/og-dev/src/lookaround.rs
@@ -865,6 +874,7 @@ jobs:
           echo "Control: all three regressions failed; stable ranges and uncased astral text passed."
 
       - name: Scanner round-seven controls against the pre-fix scanner
+        if: env.CONTROLS == 'true'
         run: |
           source=crates/og-dev/src/personal_data.rs
           matcher=crates/og-dev/src/lookaround.rs
@@ -902,6 +912,7 @@ jobs:
           echo "Control: the recorded CPython answers rejected the incomplete table."
 
       - name: Scanner matcher controls (word classes and swallowed errors must be caught)
+        if: env.CONTROLS == 'true'
         run: |
           source=crates/og-dev/src/lookaround.rs
           saved="${RUNNER_TEMP}/matcher-controls-fixed.rs"
@@ -1017,13 +1028,21 @@ jobs:
     if: ${{ !cancelled() && needs.guard-scope.outputs.code != 'false' }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 35
+    # On a pull request that is not a batch tip, x86_64 Linux only: the build
+    # took 15 of the job's 17.6 minutes, and the class it alone catches (a
+    # Docker build context that misses an asset) shows on x86_64 too. Batch
+    # tips, main, schedules and manual runs build all four targets. Job-level,
+    # so both `./og.sh check --required` steps see the same list.
+    env:
+      OG_ARCHES: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && 'x86_64 aarch64' || 'x86_64' }}
+      OG_DARWIN_ARCHES: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && 'arm64 x86_64' || '' }}
     defaults:
       run:
         working-directory: rust
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Both musl builds, as scripts/setup.sh --og makes them in OG_BUILDER
+      - name: The og builds OG_ARCHES and OG_DARWIN_ARCHES name, as scripts/setup.sh --og makes them in OG_BUILDER
         run: |
           ../scripts/setup.sh --og
           ./og.sh check --required
@@ -1191,7 +1210,7 @@ jobs:
   # changed), a job scripts/ci/guard-scope.sh jobs lists may be skipped.
   ci-ok:
     if: always()
-    needs: [guard-scope, image-vars, images, coupled-versions, mito-workdir, fake-docker, helper-binaries, og, unit-tests, rust, chrome, og-musl, parity]
+    needs: [guard-scope, images, fake-docker, helper-binaries, og, unit-tests, rust, chrome, og-musl, parity]
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
@@ -1201,12 +1220,16 @@ jobs:
         env:
           RESULTS: ${{ toJSON(needs) }}
           CODE: ${{ needs.guard-scope.outputs.code }}
+          HELPERS: ${{ needs.guard-scope.outputs.helpers }}
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           may_skip='[]'
           if [ "$CODE" = false ]; then
             may_skip=$(scripts/ci/guard-scope.sh jobs | jq -R . | jq -sc .)
             echo "Only docs pages changed: these jobs may skip: ${may_skip}"
+          elif [ "$HELPERS" = false ]; then
+            may_skip='["helper-binaries"]'
+            echo "No input of helper-binaries changed: it may skip."
           fi
           bad=$(echo "$RESULTS" | jq -r --argjson skip "$may_skip" '[to_entries[]
             | select(.value.result != "success" and (.value.result != "skipped" or (.key | IN($skip[]) | not)))
@@ -1224,4 +1247,4 @@ jobs:
             exit 1
           fi
           skipped=$(echo "$RESULTS" | jq -r '[to_entries[] | select(.value.result == "skipped") | .key] | join(", ")')
-          echo "OK: all $(echo "$RESULTS" | jq length) Guard jobs succeeded${skipped:+, except ${skipped}, skipped because only docs pages changed}"
+          echo "OK: all $(echo "$RESULTS" | jq length) Guard jobs succeeded${skipped:+, except ${skipped}, skipped by the scope}"

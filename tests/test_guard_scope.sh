@@ -160,5 +160,37 @@ expect_code true  'real checkout, control: a Rust change' "$REPO" rust/og/src/ma
 expect_code false 'real checkout: docs/index.md and CHANGELOG.md' "$REPO" docs/index.md CHANGELOG.md
 expect_code true  'real checkout: docs/getting-started.md (a fake-docker case reads it)' "$REPO" docs/getting-started.md
 
+# helpers: helper-binaries may skip only when none of its inputs changed.
+# A wrong "false" would let a change to a container call merge unchecked, so
+# each kind of input is planted, and an empty answer must run it.
+expect_helpers() {  # expect_helpers WANT WHAT PATHS...
+  local want=$1 what=$2 got
+  shift 2
+  got=$(if [ "$#" -gt 0 ]; then printf '%s\n' "$@"; fi | "$S" helpers 2> /dev/null)
+  if [ "$got" = "$want" ]; then ok "helpers: ${what}"; else bad "helpers: ${what}: got '${got}', want '${want}'"; fi
+}
+expect_helpers false 'only og-summary changed' rust/crates/og-summary/src/lib.rs
+expect_helpers false 'only docs and tests changed' docs/index.md tests/test_og_check.sh
+expect_helpers true  'a step script' rust/crates/og-summary/src/lib.rs scripts/03-deepvariant.sh
+expect_helpers true  'the shared library' scripts/lib/common.sh
+expect_helpers true  'a module' modules/local/delly/main.nf
+expect_helpers true  'a bin/ helper' bin/og
+expect_helpers true  'the container selectors' conf/containers.config
+expect_helpers true  'versions.env' versions.env
+expect_helpers true  'og dev helpers' rust/crates/og-dev/src/helpers.rs
+expect_helpers true  'the og binary' rust/og/src/main.rs
+expect_helpers true  'the lockfile' rust/Cargo.lock
+expect_helpers true  'the workflow' .github/workflows/guard.yml
+expect_helpers true  'the check script' scripts/ci/check-container-helpers.sh
+expect_helpers true  'no changed path'
+# ci-ok accepts the helper-binaries skip only through the helpers output.
+# shellcheck disable=SC2016  # a literal ${{ }} expression, never expanded here
+if grep -qF "may_skip='[\"helper-binaries\"]'" "$YML" && grep -qF 'HELPERS: ${{ needs.guard-scope.outputs.helpers }}' "$YML" \
+   && grep -qF "needs.guard-scope.outputs.helpers != 'false'" "$YML"; then
+  ok "ci-ok and helper-binaries read the helpers output"
+else
+  bad "guard.yml no longer wires the helpers output into helper-binaries' if: and ci-ok's may_skip"
+fi
+
 if [ "$FAILS" -gt 0 ]; then echo "${FAILS} check(s) failed"; exit 1; fi
 echo "All guard-scope checks passed."
