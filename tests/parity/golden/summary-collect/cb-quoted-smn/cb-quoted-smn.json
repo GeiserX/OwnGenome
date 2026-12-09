@@ -894,26 +894,12 @@
        "dp": 30,
        "ad": "28,2",
        "genotype": "het"
-      },
-      {
-       "gene": "HFE",
-       "variant": "chr6:26093000 C>T",
-       "consequence": "stop_gained",
-       "transcript": "CANONICAL",
-       "frequency": "unknown",
-       "frequency_unknown": true,
-       "weak_call": true,
-       "call_note": "GQ 12 < 20; DP 5 < 8; alt reads 0.57 of the depth on a homozygous call",
-       "gq": 12,
-       "dp": 5,
-       "ad": "3,4",
-       "genotype": "hom"
       }
      ],
      "high_impact_checked": true,
      "high_impact_rare": 1,
-     "high_impact_weak": 2,
-     "high_impact_frequency_unknown": 1,
+     "high_impact_weak": 1,
+     "high_impact_frequency_unknown": 0,
      "high_impact_unverified": 1,
      "structural": [],
      "structural_checked": true,
@@ -992,6 +978,23 @@
        "genotype": "het",
        "source": "HIGH impact",
        "reason": "No genotype quality or read depth. Confirm with clinical testing"
+      },
+      {
+       "gene": "HFE",
+       "variant": "chr6:26093000 C>T",
+       "consequence": "stop_gained",
+       "transcript": "CANONICAL",
+       "frequency": "unknown",
+       "frequency_unknown": true,
+       "weak_call": true,
+       "call_note": "GQ 12 < 20; DP 5 < 8; alt reads 0.57 of the depth on a homozygous call",
+       "gq": 12,
+       "dp": 5,
+       "ad": "3,4",
+       "genotype": "hom",
+       "rule_condition": "HFE is reported only for \"HFE p.C282Y homozygotes only\" (ACMG SF v3.3 Table 1): this predicted loss-of-function call is not a homozygous p.Cys282Tyr (NM_000410.4 c.845G>A)",
+       "source": "HIGH impact",
+       "reason": "HFE is reported only for \"HFE p.C282Y homozygotes only\" (ACMG SF v3.3 Table 1): this predicted loss-of-function call is not a homozygous p.Cys282Tyr (NM_000410.4 c.845G>A)"
       },
       {
        "gene": "MSH2",
