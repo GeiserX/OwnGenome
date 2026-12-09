@@ -1,0 +1,1 @@
+- A person's tile on the live home page now counts data-quality findings (a sample swap, contamination), first in its row. A run whose only finding was a data-quality one read "No finding in what was assessed; read the caveats" on its tile.
