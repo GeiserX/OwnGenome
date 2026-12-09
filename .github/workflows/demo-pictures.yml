@@ -49,7 +49,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Retaking every picture takes about 16 minutes and in 29 days it never
+  # failed, so it runs by hand only. live-picture still runs on pull requests.
   retake:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 45
     steps:
