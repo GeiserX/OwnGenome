@@ -86,7 +86,7 @@ Shows what fraction of each region is covered at key depths:
 | `CMRG` | 273 | GIAB's challenging medically relevant genes, CMRG v1.00 (Wagner et al., Nat Biotechnol 2022, PMID 35132260) |
 | `segdup` | 1,276 | protein-coding genes with half or more of the gene body in a segmental duplication (GIAB genome stratifications v3.6, GRCh38) |
 | `false_duplication` | 22 | genes over a false duplication of GRCh38, either copy: KCNE1, CBS and CRYAA among them (Behera et al., Genome Biol 2023, PMID 36810122; the same GIAB stratifications) |
-| `collapsed` | 50 | genes over a collapsed duplication: two copies in people, one in GRCh38 (GIAB stratifications) |
+| `collapsed` | 50 | genes over a collapsed duplication: two copies in people, one in GRCh38 (GIAB stratifications). The reads of the other copy map onto the one copy with high mapping quality, so such a gene can pass the depth test without being read reliably: the reports name each one with no owner that counted as read (`read_collapsed` in `summary.json`) |
 | `ALT-only` | 19 | protein-coding genes only on an ALT scaffold of GRCh38, so the default no-ALT reference cannot hold them: GSTT1, HLA-DRB3, HLA-DRB4 and others (GENCODE 50, NCBI's GRCh38 assembly report) |
 
 A gene can have several reasons. Gene positions are GENCODE 50 gene spans. The `owner` column names the step that calls the gene with a method of its own: `parascopy` (step 35, the genes of `assets/paralog_loci.tsv`), `pypgx` (step 32, the bam genes of `assets/pgx_genes.tsv` it can call on the no-ALT reference, so not GSTT1) or `cn_loci:<locus>` (the depth engine, `bin/cn_loci.tsv`: the genes a row names, HBA1, HBA2, LPA and RHD, not a gene that only holds one of its targets); `.` for none.
