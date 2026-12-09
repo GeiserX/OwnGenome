@@ -1,0 +1,1 @@
+- Blood groups: HPA-2a and HPA-5a are flagged as high-prevalence platelet antigens like HPA-1a, so a genome that lacks one (2b/2b, 5b/5b) lists that system first with the high-prevalence note.
