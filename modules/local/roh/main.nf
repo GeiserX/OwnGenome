@@ -52,12 +52,17 @@ process ROH {
     set -o pipefail
     AF_LINE=""
     if [ -n "${panel}" ]; then
-        GROUP=\$( [ ! -s "${anc}" ] || awk -F'\\t' '\$1 ~ /^probability_(AFR|AMR|EAS|EUR|SAS)\$/ && \$2 + 0 >= 0.8 {print substr(\$1, 13), \$2}' "${anc}")
+        # A table from a variant-only input (variants_only True) is
+        # biased: no group is picked from it.
+        VONLY=\$( [ ! -s "${anc}" ] || awk -F'\\t' '\$1 == "variants_only" && \$2 == "True" {print "yes"; exit}' "${anc}")
+        GROUP=\$( [ ! -s "${anc}" ] || [ -n "\${VONLY}" ] || awk -F'\\t' '\$1 ~ /^probability_(AFR|AMR|EAS|EUR|SAS)\$/ && \$2 + 0 >= 0.8 {print substr(\$1, 13), \$2}' "${anc}")
         if [ -z "\${GROUP}" ]; then
             ROH_FLAGS=(--AF-file "${panel}")
             # No table: no ancestry asked for, or PRS failed (it is
             # report-only, so ROH goes on without its table).
-            if [ -s "${anc}" ]; then
+            if [ -n "\${VONLY}" ]; then
+                AF_DESC="global (panel ${panel_name}); step 26 ancestry came from a variant-only input, so no group is picked from it"
+            elif [ -s "${anc}" ]; then
                 AF_DESC="global (panel ${panel_name}); no step 26 group at 0.8 or more"
             else
                 AF_DESC="global (panel ${panel_name}); no step 26 ancestry table"

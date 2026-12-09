@@ -68,10 +68,15 @@ if [ -d "${PANEL%/*}" ]; then
   ROH_LOCKED=true
 fi
 if "$ROH_LOCKED" && [ -s "$PANEL" ] && [ -s "${PANEL}.tbi" ]; then
-  GROUP=$( [ ! -s "$ANCESTRY" ] || awk -F'\t' '$1 ~ /^probability_(AFR|AMR|EAS|EUR|SAS)$/ && $2 + 0 >= 0.8 {print substr($1, 13), $2}' "$ANCESTRY")
+  # A table from a variant-only input (variants_only True) is biased: no
+  # group is picked from it.
+  VONLY=$( [ ! -s "$ANCESTRY" ] || awk -F'\t' '$1 == "variants_only" && $2 == "True" {print "yes"; exit}' "$ANCESTRY")
+  GROUP=$( [ ! -s "$ANCESTRY" ] || [ -n "$VONLY" ] || awk -F'\t' '$1 ~ /^probability_(AFR|AMR|EAS|EUR|SAS)$/ && $2 + 0 >= 0.8 {print substr($1, 13), $2}' "$ANCESTRY")
   if [ -z "$GROUP" ]; then
     ROH_FLAGS=(--AF-file "/genome/roh_af/${PANEL##*/}")
-    if [ -s "$ANCESTRY" ]; then
+    if [ -n "$VONLY" ]; then
+      AF_DESC="global (panel ${PANEL##*/}); step 26 ancestry came from a variant-only input, so no group is picked from it"
+    elif [ -s "$ANCESTRY" ]; then
       AF_DESC="global (panel ${PANEL##*/}); no step 26 group at 0.8 or more"
     else
       AF_DESC="global (panel ${PANEL##*/}); no step 26 ancestry table"
