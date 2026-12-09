@@ -15,6 +15,9 @@
 #   6000 HIGH and 6100 MODERATE in one gene, both het and rare
 #                                    -> step 31's compound-het TSV, with the
 #                                       gnomAD AF and the MANE consequence
+#   7000 intronic only, ClinVar pathogenic, and 7100 MODERATE, in one gene
+#                                    -> step 31 pairs them: slivar's default
+#                                       skip list would drop the intronic one
 # Then step 23 again with CLINICAL_MIN_GQ=0: 2000 is no longer weak, 2500 still
 # is (its alt reads), so the floor is the one the variable sets.
 . "$(dirname "$0")/lib.sh"
@@ -62,6 +65,10 @@ stop_gained HIGH GENEG - - 0.0001 0.0001 0.0001 -
 stop_gained HIGH GENEH YES NM_0008.1 0.0002 0.0001 0.0002 -
 6100 G A 0/1:50:30:15,15 1
 missense_variant MODERATE GENEH YES NM_0008.1 0.0002 0.0001 0.0002 -
+7000 C T 0/1:50:30:15,15 1
+intron_variant MODIFIER GENEI YES NM_0009.1 0.0001 0.0001 0.0001 pathogenic
+7100 G A 0/1:50:30:15,15 1
+missense_variant MODERATE GENEI YES NM_0009.1 0.0001 0.0001 0.0001 -
 RECORDS
 } > "${GENOME_DIR}/${S}/vep/${S}_vep.vcf"
 grep -v '^##' "${GENOME_DIR}/${S}/vep/${S}_vep.vcf"
@@ -81,7 +88,7 @@ C="${S}/clinical/${S}"
 SUM="${GENOME_DIR}/${C}_clinical_summary.tsv"
 cat "$SUM" 2>/dev/null
 check_eq "step 23: rare HIGH tier on the MANE Select transcript" "$(positions "${C}_high_impact.vcf.gz")" 2000,2500,2600,6000
-check_eq "step 23: rare MODERATE tier (5000 on its canonical transcript)" "$(positions "${C}_rare_moderate.vcf.gz")" 5000,6100
+check_eq "step 23: rare MODERATE tier (5000 on its canonical transcript)" "$(positions "${C}_rare_moderate.vcf.gz")" 5000,6100,7100
 check_eq "step 23: the deletion with no frequency is in its own tier" "$(positions "${C}_freq_unknown.vcf.gz")" 3000
 check "step 23: the log counts it apart" has 'Frequency unknown \(not rare\): 1$' "$LOG23"
 check_eq "step 23: 1000 (HIGH off MANE) keeps its MANE consequence in the summary" \
@@ -113,7 +120,7 @@ check_eq "step 31: the deletion with no frequency is not rare_high" \
   "$(positions "${L}_freq_unknown.vcf.gz")" 3000
 check "step 31: the log counts it apart" has 'freq_unknown \(HIGH/MODERATE, not rare\): 1$' "$LOG31"
 check_eq "step 31: prioritized keeps it for the compound-het search" \
-  "$(positions "${L}_prioritized.vcf.gz")" 1000,2000,2500,2600,3000,5000,6000,6100
+  "$(positions "${L}_prioritized.vcf.gz")" 1000,2000,2500,2600,3000,5000,6000,6100,7000,7100
 SUM31="${GENOME_DIR}/${L}_slivar_summary.tsv"
 CH="${GENOME_DIR}/${L}_compound_hets.tsv"
 cat "$SUM31" "$CH" 2>/dev/null
@@ -128,5 +135,7 @@ check_eq "step 31: the GENEH pair's first row carries its gnomAD AF and MANE con
   "$(cell "$CH" 6000 gnomADe_AF) $(cell "$CH" 6000 gnomADg_AF) $(cell "$CH" 6000 FREQ_TIER) $(cell "$CH" 6000 MANE_Consequence)" \
   "0.0001 0.0002 rare stop_gained"
 check_eq "step 31: and its partner" "$(cell "$CH" 6100 GENE) $(cell "$CH" 6100 MANE_Consequence)" "GENEH missense_variant"
+check_eq "step 31: an intronic ClinVar pathogenic variant keeps its pair" \
+  "$(cell "$CH" 7000 GENE) $(cell "$CH" 7000 Consequence) $(cell "$CH" 7100 GENE)" "GENEI intron_variant GENEI"
 
 finish
