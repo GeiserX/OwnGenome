@@ -323,7 +323,7 @@ pub fn cpic_html(s: &Summary) -> Result<HtmlPart, Malformed> {
             || incomplete.is_some();
         let warnings = items(sec.get("warnings")?, "sections.cpic.data.warnings")?;
         let notes = items(sec.get("notes")?, "sections.cpic.data.notes")?;
-        if has_gene_details || (!parse_failed && !(warnings.is_empty() && notes.is_empty())) {
+        if has_gene_details || (!parse_failed && (!warnings.is_empty() || !notes.is_empty())) {
             let mut body = Vec::new();
             if has_gene_details {
                 let mut rows = Vec::new();

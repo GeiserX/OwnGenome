@@ -2425,7 +2425,10 @@ fn an_rs12777823_note_reaches_the_summary_as_a_note_not_a_warning() {
     expect(cpic, "genes.0.phenotype", r#""Normal Metabolizer""#);
 
     // No note in the file: no notes key, as before.
-    d.put("cpic/S_cpic_recommendations.txt", "  WARNING: Synthetic warning\n");
+    d.put(
+        "cpic/S_cpic_recommendations.txt",
+        "  WARNING: Synthetic warning\n",
+    );
     let summary = d.collect();
     let Value::Object(cpic) = data(&summary, "cpic") else {
         panic!("cpic data is not an object")

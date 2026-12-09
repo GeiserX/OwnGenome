@@ -1471,7 +1471,10 @@ fn an_rs12777823_a_carrier_gets_the_cpic_warfarin_note() {
             o(vec![
                 ("phenotypes", o(vec![("CYP2C9", s("Normal Metabolizer"))])),
                 ("population", s("n/a")),
-                ("highlightedVariants", a(vec![s(&format!("rs12777823:{gt}"))])),
+                (
+                    "highlightedVariants",
+                    a(vec![s(&format!("rs12777823:{gt}"))]),
+                ),
             ])
         };
         let report = with(
