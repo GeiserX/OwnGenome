@@ -708,10 +708,7 @@ fn sf_structural(
             // points without evidence such as a tandem copy that shifts the
             // reading frame (ACMG/ClinGen CNV standard, gains, section 2;
             // ClinGen PVS1). Such a call is listed for review.
-            let intragenic = x
-                .intragenic_genes
-                .as_ref()
-                .map(|genes| genes.contains(&g));
+            let intragenic = x.intragenic_genes.as_ref().map(|genes| genes.contains(&g));
             let apart = if partial {
                 Some("The structural variant has a partial genotype. Confirm the genotype before interpreting it.".into())
             } else if sv_type != "DEL" {
