@@ -668,10 +668,22 @@ pub fn phenoconversion(
                 ));
             }
         }
+        // An inhibitor on the list that is also a drug of the gene
+        // (paroxetine for CYP2D6) is left out: its own inhibition is
+        // already part of its guidance, so the converted phenotype is for
+        // the other drugs taken with it.
+        let (own, drugs): (Vec<String>, Vec<String>) = drugs
+            .into_iter()
+            .partition(|d| hits.iter().any(|h| h.0.eq_ignore_ascii_case(d)));
         if !drugs.is_empty() {
             lines.push(format!(
                 "    Drugs affected by {gene}: {}.",
                 drugs.join(", ")
+            ));
+        }
+        for d in own {
+            lines.push(format!(
+                "    Not for {d} itself: its own {gene} inhibition is already part of its guidance (for paroxetine, CPIC's SSRI guideline). Read its guideline with the genotype phenotype."
             ));
         }
     }

@@ -1,0 +1,1 @@
+- Step 27's phenoconversion no longer lists the inhibitor itself among the drugs to read with the converted phenotype. Paroxetine's own CYP2D6 inhibition is already part of CPIC's SSRI guidance; it now gets a line saying to read its guideline with the genotype phenotype.
