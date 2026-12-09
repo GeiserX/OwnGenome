@@ -1106,8 +1106,12 @@ fn complement(b: u8) -> Option<u8> {
 }
 
 /// `finalise`: the ploidy rules of the chip files and the GRCh37 strand;
-/// each call becomes the letters written, sorted.
-fn finalise(table: &mut Table, sex: &str, par: &Par) -> Result<(), Fail> {
+/// each call becomes the letters written, sorted. Returns how many
+/// heterozygous chrX calls outside the PAR the `male` rule made `--`: two
+/// different X alleles mean two X copies (for example 47,XXY), which the
+/// declared sex cannot rule out.
+fn finalise(table: &mut Table, sex: &str, par: &Par) -> Result<u64, Fail> {
+    let mut x_het_dropped = 0;
     for k in 0..table.sites.len() {
         let s = table.sites[k];
         let mut call = s.call;
@@ -1134,6 +1138,9 @@ fn finalise(table: &mut Table, sex: &str, par: &Par) -> Result<(), Fail> {
                     n = 1;
                 } else {
                     call = Call::No(Why::HaploidHet);
+                    if s.chrom == X {
+                        x_het_dropped += 1;
+                    }
                 }
             }
             if !matches!(call, Call::No(_)) {
@@ -1155,7 +1162,7 @@ fn finalise(table: &mut Table, sex: &str, par: &Par) -> Result<(), Fail> {
         }
         table.sites[k].call = call;
     }
-    Ok(())
+    Ok(x_het_dropped)
 }
 
 /// The letters of a final call, or None for `--`.
@@ -1306,7 +1313,7 @@ pub fn export(a: &ExportArgs, workers: NonZero<usize>) -> Result<String, Fail> {
     let mut input = og_io::bgzf::open(a.gvcf, workers).map_err(|e| Fail::io(a.gvcf, &e))?;
     genotype_all(a.gvcf, &mut input, a.sample, &mut table, &mut tally)?;
     drop(input);
-    finalise(&mut table, a.sex, &par)?;
+    let x_het_dropped = finalise(&mut table, a.sex, &par)?;
     let (checked, bad) = (tally.reference_checked, tally.reference_mismatch);
     if bad > 10.max((checked + bad) / 100) {
         return Err(Fail::data(format!(
@@ -1432,11 +1439,21 @@ pub fn export(a: &ExportArgs, workers: NonZero<usize>) -> Result<String, Fail> {
     for (k, v) in &reasons {
         tsv.push_str(&format!("{k}\t{v}\n"));
     }
+    if x_het_dropped > 0 {
+        tsv.push_str(&format!("male_chrx_het_dropped\t{x_het_dropped}\n"));
+    }
     let summary = format!("{base}_consumer_export.tsv");
     let mut f = AtomicFile::create(&summary).map_err(|e| Fail::io(&summary, &e))?;
     f.write_all(tsv.as_bytes())
         .and_then(|()| f.commit())
         .map_err(|e| Fail::io(&summary, &e))?;
+    if x_het_dropped > 0 {
+        eprintln!(
+            "WARNING: {x_het_dropped} heterozygous non-PAR X calls dropped for --sex male; \
+             for a known sex-chromosome aneuploidy (for example 47,XXY) rerun with --sex \
+             empty to keep the gVCF ploidy"
+        );
+    }
 
     let pct = 100.0 * called as f64 / n as f64;
     let mut out = format!(
@@ -1602,10 +1619,15 @@ mod tests {
             "no_call: no-call in the gVCF\t1",
             "no_call: inside a deletion or a longer allele\t1",
             "reference_mismatch\t0",
+            // rs203, a chrX het outside the PAR, is '--' for a male: the
+            // summary counts it, since two X alleles can mean two X copies
+            // (47,XXY). A female keeps it and gets no such row.
+            "male_chrx_het_dropped\t1",
         ] {
             assert!(tsv.lines().any(|l| l == row), "{row} in {tsv}");
         }
-        let (female, _) = run("unit.g.vcf.gz", "unit-sites.tsv.gz", "female").expect("export");
+        let (female, ftsv) = run("unit.g.vcf.gz", "unit-sites.tsv.gz", "female").expect("export");
+        assert!(!ftsv.contains("male_chrx_het_dropped"), "{ftsv}");
         // Ids and genotypes apart, so no line pairs an rsID with letters.
         let ids = ["rs301", "rs202", "rs203", "rs204"];
         let want = ["--", "TT", "CT", "G"];
