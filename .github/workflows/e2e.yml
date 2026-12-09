@@ -276,9 +276,12 @@ jobs:
       pull-requests: read
       actions: read
     outputs:
-      run: ${{ steps.scope.outputs.run }}
+      # The step legs sets run only on a pull request in scope; it can turn
+      # the answer to false, never to true (tests/test_e2e_tip_legs.sh).
+      run: ${{ steps.legs.outputs.run || steps.scope.outputs.run }}
       select: ${{ steps.scope.outputs.select }}
       base: ${{ steps.scope.outputs.base }}
+      deferred: ${{ steps.legs.outputs.deferred }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -353,6 +356,41 @@ jobs:
           else
             { echo "run=true"; echo "select=$(paste -sd' ' "${RUNNER_TEMP}/selected.txt")"; } >> "$GITHUB_OUTPUT"
           fi
+
+      # On a pull request, only a batch tip (the tip key) and a dependency
+      # update (the dependency key) run the legs; scripts/ci/check-ci-keys.sh
+      # holds both keys. Every other pull request lands only as a car of a
+      # batch tip, and the tip runs the cases again on the combined tree: the
+      # car's own legs had no reader, and cost about 24,500 runner-minutes in
+      # 29 days. Such a pull request keeps the picked cases in the summary
+      # above, runs no plan, og or leg, and the job e2e passes as on a pull
+      # request out of scope, so the required check keeps its name. A
+      # dependency update keeps its legs: it lands on its own run. To run
+      # the legs of any other branch, dispatch this workflow on it (job e2e).
+      # The label e2e-full does not bring them back. This step can only turn
+      # run to false (job outputs above), and tests/test_e2e_tip_legs.sh
+      # holds it to that.
+      - name: Leave the legs to the batch tip
+        id: legs
+        if: ${{ github.event_name == 'pull_request' && steps.scope.outputs.run == 'true' }}
+        env:
+          TIP: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')) }}
+          DEP: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'renovate/') || startsWith(github.head_ref, 'dependabot/') || startsWith(github.head_ref, 'deps/')) }}
+        run: |
+          case "${TIP}:${DEP}" in
+            true:false)
+              echo "A batch tip: the picked cases run." | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "run=true" >> "$GITHUB_OUTPUT" ;;
+            false:true)
+              echo "A dependency update: the picked cases run." | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "run=true" >> "$GITHUB_OUTPUT" ;;
+            false:false)
+              echo "Not a batch tip and not a dependency update: no leg runs here. The batch tip that carries this pull request runs the cases." | tee -a "$GITHUB_STEP_SUMMARY"
+              { echo "run=false"; echo "deferred=true"; } >> "$GITHUB_OUTPUT" ;;
+            *)
+              echo "::error::The tip key read '${TIP}' and the dependency key '${DEP}'; each must be true or false, and not both true."
+              exit 1 ;;
+          esac
 
   # Splits the picked cases over the parallel jobs below
   # (scripts/ci/e2e-shards.sh, with the measured times and needs of
@@ -1264,6 +1302,7 @@ jobs:
         env:
           SCOPE: ${{ needs.e2e-scope.result }}
           RUN: ${{ needs.e2e-scope.outputs.run }}
+          DEFERRED: ${{ needs.e2e-scope.outputs.deferred }}
         run: |
           if [ "$SCOPE" != success ]; then
             echo "::error::e2e-scope ended ${SCOPE:-unknown}: no answer to which cases run, so e2e cannot pass."
@@ -1272,7 +1311,11 @@ jobs:
           case "$RUN" in
             true) ;;
             false)
-              echo "No e2e cases are in scope for this run." | tee -a "$GITHUB_STEP_SUMMARY"
+              if [ "$DEFERRED" = true ]; then
+                echo "Not a batch tip: the batch tip that carries this pull request runs its e2e cases (step legs of e2e-scope)." | tee -a "$GITHUB_STEP_SUMMARY"
+              else
+                echo "No e2e cases are in scope for this run." | tee -a "$GITHUB_STEP_SUMMARY"
+              fi
               echo "skip=true" >> "$GITHUB_OUTPUT"
               ;;
             *)
