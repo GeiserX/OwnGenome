@@ -11,10 +11,13 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 
-const FIELDS: [&str; 13] = [
+const FIELDS: [&str; 16] = [
     "status",
     "confidence",
     "variant",
+    "naming_tier",
+    "naming_flags",
+    "ambiguity_interval",
     "flag",
     "alt_depth",
     "region_depth",

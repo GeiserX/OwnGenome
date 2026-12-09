@@ -578,6 +578,31 @@ fn vntyper_section_and_the_muc1_line() {
     assert!(not_assessed(&s).iter().any(|x| x == MUC1) && missing(&s, "vntyper"));
 }
 
+/// VNtyper 2.0.50's naming tier reaches the report; an older table has none.
+#[test]
+fn vntyper_naming_tier_is_carried_when_the_table_has_it() {
+    let d = Dir::new("vntyper-tier");
+    let tier = "naming_tier\tB\nnaming_flags\tmotif-context-diverges;position-ambiguous\nambiguity_interval\t53_59\n";
+    d.put(
+        "S/vntyper/S_vntyper.tsv",
+        &format!("{}{tier}", vntyper_table("positive")),
+    );
+    let s = collect(&d.p("S"), "S");
+    let v = data(&s, "vntyper");
+    assert_eq!(text(at(v, &["naming_tier"])), "B");
+    assert_eq!(
+        text(at(v, &["naming_flags"])),
+        "motif-context-diverges;position-ambiguous"
+    );
+    assert_eq!(text(at(v, &["ambiguity_interval"])), "53_59");
+    d.put("S/vntyper/S_vntyper.tsv", &vntyper_table("positive"));
+    let s = collect(&d.p("S"), "S");
+    let Value::Object(old) = data(&s, "vntyper") else {
+        panic!("not an object")
+    };
+    assert!(!old.contains_key("naming_tier"), "{old:?}");
+}
+
 // --- step 53, Locityper -------------------------------------------------------------
 
 const LOCITYPER: &str = "locus\tregion\tstatus\tgenotype\thaplotype_1\thaplotype_2\tquality\ttotal_reads\tunexplained_reads\tweighted_distance\twarnings\tfilter\treason\n\

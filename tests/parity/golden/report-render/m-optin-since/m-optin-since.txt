@@ -55,7 +55,8 @@
 ---
   Result: positive
   A frameshift <dupC>.
-  Variant: 59dupC (Kestrel confidence High_Precision*, 416 k-mer paths for the variant)
+  Candidate name: 59dupC (this VNtyper version gives no naming tier). A confirmation test should not rely on the exact name.
+  Kestrel detection confidence: High_Precision* (416 k-mer paths for the variant)
   VNtyper's coverage check: PASS
   At 1075x the 100x-or-more band: 160 of 161 runs (99%).
   Confirm with SNaPshot.

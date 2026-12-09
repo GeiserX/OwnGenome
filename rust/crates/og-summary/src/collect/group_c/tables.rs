@@ -1009,7 +1009,7 @@ pub fn vntyper(c: &Ctx<'_>) -> Out {
             VNTYPER_STATUSES.join(", ")
         ));
     }
-    let v = [
+    let mut v = [
         "status",
         "confidence",
         "variant",
@@ -1022,9 +1022,14 @@ pub fn vntyper(c: &Ctx<'_>) -> Out {
         "advice",
     ]
     .iter()
-    .fold(Obj::new(), |o, k| o.set(k, s(&kv_dot(&kv, k))))
-    .val();
-    Ok(Some((p, v)))
+    .fold(Obj::new(), |o, k| o.set(k, s(&kv_dot(&kv, k))));
+    // The naming tier of VNtyper 2.0.50, when the table carries it.
+    for k in ["naming_tier", "naming_flags", "ambiguity_interval"] {
+        if kv_get(&kv, k).is_some() {
+            v.put(k, s(&kv_dot(&kv, k)));
+        }
+    }
+    Ok(Some((p, v.val())))
 }
 
 // --- step 53 --------------------------------------------------------------------
