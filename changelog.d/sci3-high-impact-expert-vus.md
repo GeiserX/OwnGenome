@@ -1,0 +1,1 @@
+- The secondary-findings note now says that a HIGH-impact row is not checked against ClinVar's other classes. The ClinVar screen reads only pathogenic and likely pathogenic records, so an uncertain or benign class for the same allele, even an expert panel's, is not shown. The note asks the reader to look the allele up in ClinVar before acting on it.
