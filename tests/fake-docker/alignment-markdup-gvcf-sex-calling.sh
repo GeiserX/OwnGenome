@@ -110,6 +110,20 @@ L=$(dv_line)
 if grep -q -- '--haploid_contigs' <<<"$L"; then fail "no sex: DeepVariant got --haploid_contigs"; fi
 output_has dv-nosex 'chrX and chrY are called diploid'
 run_expect 2 dv-badsex "${SCRIPTS}/03-deepvariant.sh" sample1 m
+# With no sex given, the sex run-all.sh recorded for the sample counts, as in
+# steps 03a to 03e.
+mkdir -p "${GENOME_DIR}/sample1/logs"
+printf 'meta\tdeclared_sex\tmale\n' > "${GENOME_DIR}/sample1/logs/run_status.tsv"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 dv-recorded-male "${SCRIPTS}/03-deepvariant.sh" sample1
+L=$(dv_line)
+grep -qE -- '--haploid_contigs=chrX\\?,chrY ' <<<"$L" || fail "recorded male: DeepVariant call lacks --haploid_contigs=chrX,chrY: ${L}"
+grep -qF -- '--par_regions_bed=/pgp/par_grch38.bed ' <<<"$L" || fail "recorded male: DeepVariant call lacks --par_regions_bed: ${L}"
+output_has dv-recorded-male 'chrX and chrY haploid outside the PARs'
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 dv-recorded-male-female "${SCRIPTS}/03-deepvariant.sh" sample1 female
+if grep -q -- '--haploid_contigs' <<<"$(dv_line)"; then fail "an explicit female lost to the recorded sex"; fi
+rm -f "${GENOME_DIR}/sample1/logs/run_status.tsv"
 
 # --- VCF_OUT_DIR keeps the primary VCF ------------------------------------------
 before=$(od -An -tx1 < "${V}/sample1.vcf.gz" | tr -d ' \n')

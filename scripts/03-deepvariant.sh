@@ -9,9 +9,11 @@
 #
 # Sex: with `male`, chrX and chrY are called haploid outside the
 #   pseudoautosomal regions (assets/par_grch38.bed), so a male sample gets no
-#   impossible heterozygous call there. `female` and no sex call every contig
-#   diploid. The alternative callers 03a to 03d take the same sex
-#   argument and use the same pseudoautosomal regions.
+#   impossible heterozygous call there. `female` calls every contig diploid.
+#   With no sex, the sex run-all.sh recorded for the sample in
+#   logs/run_status.tsv counts; with none there either, every contig is called
+#   diploid and a note says so. The alternative callers 03a to 03d take the
+#   same sex argument and use the same pseudoautosomal regions.
 # Optional environment:
 #   INTERVALS="chr20:10000001-10500000 chr22:1-50818468" calls only those
 #     regions (space-separated region literals, passed to --regions). Unset
@@ -25,15 +27,11 @@
 set -euo pipefail
 
 SAMPLE=${1:?Usage: $0 <sample_name> [male|female]}
-SEX=${2:-}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
 validate_sample "$SAMPLE"
-case "$SEX" in
-  ''|male|female) ;;
-  *) echo "ERROR: sex must be 'male' or 'female' (or left out), got '${SEX}'." >&2; exit 2 ;;
-esac
+SEX=$(sample_sex "${2:-}")
 ALIGN_DIR=${ALIGN_DIR:-aligned}
 VCF_OUT_DIR=${VCF_OUT_DIR:-vcf}
 if [[ ! "$VCF_OUT_DIR" =~ ^[A-Za-z0-9._-]+$ ]] || [ "$VCF_OUT_DIR" = . ] || [ "$VCF_OUT_DIR" = .. ]; then
