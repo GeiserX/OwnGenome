@@ -1197,14 +1197,14 @@ const CC_TWO_FROM_ONE: &str = "chr20\t6000050\td6b\tN\t<DEL>\t60\tPASS\tSUPP=2;S
 /// share no base.
 const CC_CHAIN: &str = "chr20\t6000300\tb6\tN\t<DEL>\t60\tPASS\tSUPP=3;SUPP_VEC=111;SVLEN=-600;SVTYPE=DEL;SVMETHOD=SURVIVOR1.0.7;CHR2=chr20;END=6000900;CIPOS=-300,400;CIEND=-300,400;STRANDS=+-\tGT:PSV:LN:DR:ST:QV:TY:ID:RAL:AAL:CO\t0/1:NA:600:0,0:+-:60:DEL:a6:NA:NA:chr20_6000000-chr20_6000600\t0/1:NA:600:0,0:+-:60:DEL:b6:NA:NA:chr20_6000300-chr20_6000900\t0/1:NA:600:0,0:+-:60:DEL:c6:NA:NA:chr20_6000700-chr20_6001300";
 
-/// A Delly-shaped insertion pair (`<INS>`, END = POS + 1, SVLEN, CT=NtoN
-/// in the input) starting 200 bp apart, of `a` and `b` bp, as SURVIVOR
-/// merged it. Delly's CT=NtoN gives ++ strands. Manta insertions have +-
-/// strands.
+/// A Manta and a Delly insertion (`<INS>`, END = POS + 1, SVLEN; Delly's
+/// with CT=NtoN, Manta's with no CT) starting 200 bp apart, of `a` and `b`
+/// bp, as SURVIVOR merged them. An insertion has no orientation: both get
+/// the +- strands SURVIVOR gives an insertion with no CT.
 fn cc_ins(a: i64, b: i64) -> String {
     let mean = ((a + b) as f64 / 2.0).round() as i64;
     format!(
-        "chr20\t4000200\tb4\tN\t<INS>\t60\tPASS\tSUPP=2;SUPP_VEC=110;SVLEN={mean};SVTYPE=INS;SVMETHOD=SURVIVOR1.0.7;CHR2=chr20;END=4000201;CIPOS=-200,0;CIEND=0,0;STRANDS=++\t{CC_FORMAT}\t0/1:NA:{a}:0,0:++:60:INS:a4:NA:NA:chr20_4000000-chr20_4000001\t0/1:NA:{b}:0,0:++:60:INS:b4:NA:NA:chr20_4000200-chr20_4000201\t{CC_EMPTY}"
+        "chr20\t4000200\tb4\tN\t<INS>\t60\tPASS\tSUPP=2;SUPP_VEC=110;SVLEN={mean};SVTYPE=INS;SVMETHOD=SURVIVOR1.0.7;CHR2=chr20;END=4000201;CIPOS=-200,0;CIEND=0,0;STRANDS=+-\t{CC_FORMAT}\t0/1:NA:{a}:0,0:+-:60:INS:a4:NA:NA:chr20_4000000-chr20_4000001\t0/1:NA:{b}:0,0:+-:60:INS:b4:NA:NA:chr20_4000200-chr20_4000201\t{CC_EMPTY}"
     )
 }
 
@@ -1241,7 +1241,12 @@ fn cc_sources() -> [String; 3] {
     ];
     for (caller, pos, id, kind, end, len) in rows {
         use std::fmt::Write as _;
-        let extra = if kind == "INS" { ";CT=NtoN" } else { "" };
+        // Delly writes CT=NtoN on an insertion; Manta writes no CT.
+        let extra = if kind == "INS" && caller == 1 {
+            ";CT=NtoN"
+        } else {
+            ""
+        };
         writeln!(
             sources[caller],
             "chr20\t{pos}\t{id}\tN\t<{kind}>\t60\tPASS\tSVTYPE={kind};END={end};SVLEN={len}{extra}\tGT\t0/1"
@@ -1321,6 +1326,42 @@ fn a_deletion_and_a_duplication_are_not_one_event() {
     // DUP:TANDEM is a DUP.
     let tandem = member("DUP:TANDEM", "-+", 7_000_000, 7_003_000, 3000);
     assert_eq!(consensus_check::apart(&dup, &tandem), None);
+}
+
+#[test]
+fn a_manta_and_a_delly_insertion_of_one_event_agree() {
+    // Manta's insertion has no CT, Delly's CT=NtoN: one event, one record.
+    let like = cc_ins(1000, 600);
+    let (out, c) = cc_text(&[&like]);
+    assert_eq!(cc_records(&out), [like.as_str()], "{out}");
+    assert_eq!((c.records, c.kept, c.split, c.dropped), (1, 1, 0, 0));
+}
+
+#[test]
+fn survivor_prep_drops_ct_from_insertions_only() {
+    let input = format!(
+        "{SV_HEAD}\
+         chr20\t4000200\tins\tN\t<INS>\t60\tPASS\tPRECISE;SVTYPE=INS;END=4000201;SVLEN=600;CT=NtoN\tGT\t0/1\n\
+         chr20\t5000000\tdel\tN\t<DEL>\t60\tPASS\tSVTYPE=DEL;END=5001000;CT=3to5\tGT\t0/1\n"
+    );
+    let (out, c) = prep_text(&input, "delly");
+    assert_eq!(c.kept, 2);
+    let records: Vec<&str> = out.lines().filter(|l| !l.starts_with('#')).collect();
+    assert_eq!(
+        records,
+        [
+            "chr20\t4000200\tins\tN\t<INS>\t60\tPASS\tPRECISE;SVTYPE=INS;END=4000201;SVLEN=600\tGT\t0/1",
+            "chr20\t5000000\tdel\tN\t<DEL>\t60\tPASS\tSVTYPE=DEL;END=5001000;CT=3to5\tGT\t0/1",
+        ]
+    );
+    assert_eq!(
+        survivor_prep::unstranded_info("SVTYPE=INS;CT=NtoN"),
+        "SVTYPE=INS"
+    );
+    assert_eq!(
+        survivor_prep::unstranded_info("SVTYPE=DUP;CT=NtoN"),
+        "SVTYPE=DUP;CT=NtoN"
+    );
 }
 
 #[test]
@@ -1606,7 +1647,7 @@ fn cc_ambiguous_join_drops_only_that_members_vote() {
 #[test]
 fn cc_unstated_insertion_length_does_not_vote() {
     let mut sources = cc_sources();
-    sources[0] = sources[0].replace("END=8000001;SVLEN=300;", "END=8000001;");
+    sources[0] = sources[0].replace("END=8000001;SVLEN=300\t", "END=8000001\t");
     let (out, counts) = cc_text_from(&[cc_review(8)], &sources.each_ref().map(String::as_str));
     assert!(cc_records(&out).is_empty(), "{out}");
     assert_eq!((counts.unresolved, counts.written()), (1, 0));
