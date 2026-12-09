@@ -739,14 +739,18 @@ fn same_structural_event_counts_once_and_small_variant_at_start_survives() {
         }}}}"#
     ));
     let got = ids(&doc);
-    assert_eq!(level(&doc, "act"), 2, "{got:?}");
+    // The event is one finding for a doctor. The small variant at its start
+    // stays a finding of its own; CPSR is its only source and its row names
+    // no condition, so it is worth a look.
+    assert_eq!(level(&doc, "act"), 1, "{got:?}");
     assert_eq!(
         got.iter().filter(|(_, lv, _)| lv == "act").count(),
-        2,
+        1,
         "{got:?}"
     );
     assert!(
-        got.iter().any(|(id, _, _)| id.starts_with("variant-17-")),
+        got.iter()
+            .any(|(id, lv, _)| id.starts_with("variant-17-") && lv == "review"),
         "{got:?}"
     );
     let sv = list(field(&doc, "findings"))
@@ -862,6 +866,75 @@ fn failed_or_stale_step_23_card_does_not_hide_the_cpsr_result() {
             "{f:?}"
         );
     }
+}
+
+/// A CPSR P/LP row and a ClinVar P/LP record of one allele. The CPSR row
+/// names no condition for its class; the ClinVar record names its own
+/// condition and has its own review status. The gap in the CPSR row does not
+/// lower what the ClinVar record supports: the finding stays for a doctor,
+/// titled with the ClinVar condition.
+#[test]
+fn a_cpsr_call_without_a_condition_keeps_the_level_of_the_clinvar_record() {
+    const CPSR: &str = r#""cpsr": {"state": "ok", "data": {"plp": [{"gene": "DEMO",
+        "variant": "13:200 A>G", "final": "Pathogenic", "authority": "ClinVar",
+        "clinvar": "Pathogenic", "cpsr": "Pathogenic", "genotype": "heterozygous",
+        "inheritance": "AD", "low_confidence": false}]}}"#;
+    let clinvar = |low_confidence: bool| {
+        format!(
+            r#""clinvar": {{"state": "ok", "data": {{"count": 1, "hits": [{{"chrom": "chr13",
+                "pos": 200, "ref": "A", "alt": "G", "genotype": "het", "gene": "DEMO",
+                "significance": "Pathogenic", "stars": 2, "low_confidence": {low_confidence},
+                "clinvar_condition": "Demo syndrome 1"}}]}}}}"#
+        )
+    };
+    let doc = build_from(&format!(
+        r#"{{"sections": {{ {CPSR}, {} }}}}"#,
+        clinvar(false)
+    ));
+    let findings = list(field(&doc, "findings"));
+    assert_eq!(findings.len(), 1, "{:?}", ids(&doc));
+    let f = &findings[0];
+    assert_eq!(text(field(f, "level")), "act", "{f:?}");
+    assert_eq!(text(field(f, "card")), "cpsr", "{f:?}");
+    assert_eq!(text(field(f, "title")), "Demo syndrome 1 (DEMO)", "{f:?}");
+    let said = text(field(f, "text"));
+    assert!(
+        said.contains("ClinVar classifies this allele as pathogenic for Demo syndrome 1."),
+        "{said}"
+    );
+    assert!(!said.contains("does not say which condition"), "{said}");
+    assert_eq!((level(&doc, "act"), level(&doc, "review")), (1, 0));
+    assert!(
+        evidence_pairs(f)
+            .iter()
+            .any(|(k, v)| k == "ClinVar condition" && v == "Demo syndrome 1"),
+        "{f:?}"
+    );
+
+    // Control: the CPSR row alone names no condition, so it stays worth a
+    // look under its own title.
+    let alone = build_from(&format!(r#"{{"sections": {{ {CPSR} }}}}"#));
+    let f = &list(field(&alone, "findings"))[0];
+    assert_eq!(text(field(f, "level")), "review", "{f:?}");
+    assert_eq!(text(field(f, "title")), "CPSR P/LP variant (DEMO)");
+    assert_eq!(level(&alone, "act"), 0);
+
+    // Control: a ClinVar record whose call needs confirmation does not lift
+    // the CPSR row.
+    let held = build_from(&format!(
+        r#"{{"sections": {{ {CPSR}, {} }}}}"#,
+        clinvar(true)
+    ));
+    assert_eq!(ids(&held).len(), 1, "{:?}", ids(&held));
+    assert_eq!(level(&held, "act"), 0, "{:?}", ids(&held));
+
+    // Control: a ClinVar record of another allele does not lift it either.
+    let other = build_from(&format!(
+        r#"{{"sections": {{ {CPSR}, {} }}}}"#,
+        clinvar(false).replace(r#""alt": "G""#, r#""alt": "T""#)
+    ));
+    assert_eq!(ids(&other).len(), 2, "{:?}", ids(&other));
+    assert_eq!(level(&other, "act"), 0, "{:?}", ids(&other));
 }
 
 #[test]

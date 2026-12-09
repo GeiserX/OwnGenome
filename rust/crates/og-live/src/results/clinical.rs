@@ -394,7 +394,11 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
     };
     match selection_error.cloned().map_or_else(displayed, Err) {
         Ok(rows) => {
-            for (lede, counted, (gene, variant, genotype, why)) in rows {
+            // The table lists the ClinVar hits first, in their order.
+            let hits = super::rows(val(sf, "clinvar_hits"));
+            for (i, (lede, counted, (gene, variant, genotype, why))) in rows.into_iter().enumerate()
+            {
+                let record = hits.get(i).filter(|_| counted).and_then(ClinvarPlp::of);
                 found.push(
                     Finding::new(
                         if counted { Level::Act } else { Level::Review },
@@ -414,6 +418,7 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
                     ))
                     .variant(VariantKey::parse(&variant))
                     .event_if_none(EventKey::parse(&variant))
+                    .clinvar_plp(record)
                     .evidence("Variant", &s(&variant))
                     .evidence("Genotype", &s(&genotype))
                     .evidence("Reporting list", &s(&sf_list))
@@ -597,6 +602,10 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
             "CPSR reports {gene_name} as {final_class}, with {authority} as the classification source."
         )
     };
+    // The text before the note on the missing condition, for a confident
+    // P/LP call whose row names none: a ClinVar P/LP record of the same
+    // allele names its own (see `Finding::name_by_clinvar`).
+    let mut unnamed = None;
     let (level, title) = if held.is_some() {
         (
             Level::Review,
@@ -646,12 +655,16 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
             )
         }
     } else {
+        unnamed = Some(description.clone());
         // A CPSR row names no condition for its class (CPSR's panel 0 also
         // holds genes of conditions other than cancer, and one gene can have
         // several conditions), so the title names none. Nor does it say that
         // the genotype fits that condition's inheritance, so the call is for
-        // review, not for a doctor: the secondary-findings card, which reads
-        // the condition, puts a listed gene there.
+        // review, not for a doctor, when CPSR is its only source. A ClinVar
+        // P/LP record of the same allele names its own condition, so the
+        // merged finding keeps the level it supports (`resolve_group`); the
+        // secondary-findings card, which reads the condition, does the same
+        // for a listed gene.
         if let Some(condition) = acmg_phenotype(&gene_name) {
             description.push_str(&format!(
                 " Gene context: {gene_name} is known for {condition}. This row does not say \
@@ -712,6 +725,7 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
         finding = finding.evidence("CPSR classification conflict", &s(COMPARE_CLASSES));
     }
     finding.close_with_act = true;
+    finding.unnamed_plp = unnamed;
     finding
 }
 
