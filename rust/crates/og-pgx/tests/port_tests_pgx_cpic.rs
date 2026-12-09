@@ -828,9 +828,9 @@ fn pypgx_call_where_pharmcat_has_no_result() {
     );
     assert!(
         r.rec.contains(
-            "NOTE: PharmCAT has no result for CYP2C9; pypgx (step 32) called *1/*1 (Normal Metabolizer)."
+            "NOTE: PharmCAT has no result for CYP2C9; pypgx (step 32) called *1/*1 (Normal Metabolizer), unconfirmed: pypgx reads a position missing from the VCF as reference"
         ) && !r.rec.contains("WARNING: PharmCAT has no result for CYP2C9"),
-        "pypgx: a normal pypgx call is a NOTE, not a WARNING"
+        "pypgx: a normal pypgx call is a NOTE that says it is unconfirmed, not a WARNING"
     );
     assert!(
         r.rec.contains("CYP2D6 -- No Result (not callable"),
