@@ -1,0 +1,1 @@
+- The insurance note now says GINA covers health plans and most employers, not all: its employment rules leave out employers with fewer than 15 employees, and its health-coverage rules do not apply to TRICARE, the VA or the Indian Health Service.
