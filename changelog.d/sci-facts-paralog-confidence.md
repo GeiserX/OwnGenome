@@ -1,0 +1,1 @@
+- OwnHealth export: a ClinVar hit in a gene the export's coverage map marks `paralog` (such as PMS2 when step 16b could not read it) is now medium confidence, never high. Its basis and summary say the gene has a near-identical copy, so short reads may place the variant in the wrong copy. Before, a good GQ and DP alone made such a hit high confidence.
