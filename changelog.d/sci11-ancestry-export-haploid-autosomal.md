@@ -1,0 +1,1 @@
+- `og consumer export` now writes a no-call for a one-allele genotype (a GT with one value) on an autosome, in the PAR, or on a female's chrX, and counts it as `one allele at a two-copy site`. Before, the AncestryDNA layout repeated the one allele as a homozygote, and on an autosome the strict reader stopped the whole export.

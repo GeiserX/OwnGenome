@@ -142,6 +142,7 @@ pub enum Why {
     NoRecord,
     ChrYFemale,
     HaploidHet,
+    OneAllele,
 }
 
 impl fmt::Display for Why {
@@ -160,6 +161,7 @@ impl fmt::Display for Why {
             Why::HaploidHet => {
                 "two alleles on a haploid site (chrM heteroplasmy, or male chrX/chrY)"
             }
+            Why::OneAllele => "one allele at a two-copy site",
         })
     }
 }
@@ -1136,6 +1138,15 @@ fn finalise(table: &mut Table, sex: &str, par: &Par) -> Result<(), Fail> {
                     call = Call::No(Why::HaploidHet);
                 }
             }
+            // A one-value GT holds one allele. On an autosome, or on chrX or
+            // chrY where the given sex makes the site two-copy, writing it
+            // would claim a second copy (the AncestryDNA layout repeats the
+            // letter), so it is '--'. Without a sex, chrX and chrY keep the
+            // ploidy of the call.
+            let two_copy = s.chrom < X || (!sex.is_empty() && !haploid && s.chrom != MT);
+            if two_copy && n == 1 {
+                call = Call::No(Why::OneAllele);
+            }
             if !matches!(call, Call::No(_)) {
                 if s.minus {
                     for x in &mut b[..usize::from(n)] {
@@ -1607,8 +1618,10 @@ mod tests {
         }
         let (female, _) = run("unit.g.vcf.gz", "unit-sites.tsv.gz", "female").expect("export");
         // Ids and genotypes apart, so no line pairs an rsID with letters.
+        // rs204 sits in a one-copy reference block (GT 0) on chrX: one
+        // allele where a female has two, so '--'.
         let ids = ["rs301", "rs202", "rs203", "rs204"];
-        let want = ["--", "TT", "CT", "G"];
+        let want = ["--", "TT", "CT", "--"];
         for (id, g) in ids.iter().zip(want) {
             assert_eq!(call(&female, id), g, "female {id}");
         }
@@ -1634,6 +1647,82 @@ mod tests {
         );
         let e = run("unsorted.g.vcf.gz", "unit-sites.tsv.gz", "").unwrap_err();
         assert!(e.code == 1 && e.msg.contains("is not sorted"), "{e:?}");
+    }
+
+    /// A one-value GT on an autosome (or on a female's chrX) is one allele,
+    /// not a homozygote: both layouts write '--' and the summary counts it.
+    /// A male's chrX outside the PAR keeps its one letter, and without a
+    /// sex chrX keeps the ploidy of its call.
+    #[test]
+    fn one_allele_at_a_two_copy_site_is_a_no_call() {
+        let dir = std::env::temp_dir().join(format!("og-consumer-one-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a scratch directory");
+        let gvcf = dir.join("one.g.vcf");
+        std::fs::write(
+            &gvcf,
+            "##fileformat=VCFv4.2\n\
+             ##contig=<ID=chr7,length=159345973>\n\
+             ##contig=<ID=chrX,length=156040895>\n\
+             #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+             chr7\t100\t.\tA\tG,<*>\t30\tPASS\t.\tGT:GQ\t1:30\n\
+             chr7\t200\t.\tC\tT,<*>\t30\tPASS\t.\tGT:GQ\t0/1:30\n\
+             chrX\t5000000\t.\tC\tT,<*>\t30\tPASS\t.\tGT:GQ\t1:30\n",
+        )
+        .expect("a gVCF");
+        let sites = dir.join("one-sites.tsv");
+        std::fs::write(
+            &sites,
+            "## table_format: 2\n## template_sites: 3\n## dropped: 0\n\
+             #rsid\tchrom\tpos37\tref37\tpos38\tref38\tstrand\n\
+             rs1\t7\t1100\tA\t100\tA\t+\n\
+             rs2\t7\t1200\tC\t200\tC\t+\n\
+             rs3\tX\t5100000\tC\t5000000\tC\t+\n",
+        )
+        .expect("a table");
+        let par = input("par_grch38.bed");
+        let (gvcf, sites) = (gvcf.to_string_lossy(), sites.to_string_lossy());
+        // The 23andMe genotypes, the AncestryDNA allele pairs and the summary.
+        let run = |sex: &str| {
+            let out = dir.join(format!("out-{sex}"));
+            let out_dir = out.to_string_lossy().into_owned();
+            let a = ExportArgs {
+                gvcf: &gvcf,
+                sites: &sites,
+                sample: "S",
+                sex,
+                par: Some(&par),
+                out_dir: &out_dir,
+                date: DosDate::parse("2026-01-02").expect("a date"),
+            };
+            export(&a, NonZero::new(2).expect("2 > 0")).expect("export");
+            let rows = |zip_name: &str, keep: fn(&[&str]) -> String| -> Vec<String> {
+                let z = std::fs::read(out.join(zip_name)).expect("the zip");
+                let members = zip::read_all(&z).expect("a zip");
+                let text = String::from_utf8(members[0].1.clone()).expect("ASCII");
+                text.lines()
+                    .filter(|l| !l.starts_with('#') && !l.starts_with("rsid"))
+                    .map(|l| keep(&l.split('\t').collect::<Vec<_>>()))
+                    .collect()
+            };
+            let t23 = rows("S_23andme_v5.zip", |c| c[3].to_owned());
+            let anc = rows("S_ancestrydna_layout.zip", |c| format!("{}{}", c[3], c[4]));
+            let tsv = std::fs::read_to_string(out.join("S_consumer_export.tsv")).expect("tsv");
+            (t23, anc, tsv)
+        };
+        let reason = "no_call: one allele at a two-copy site";
+        let (t23, anc, tsv) = run("male");
+        assert_eq!(t23, ["--", "CT", "T"], "male 23andMe");
+        assert_eq!(anc, ["00", "CT", "TT"], "male AncestryDNA");
+        assert!(tsv.lines().any(|l| l == format!("{reason}\t1")), "{tsv}");
+        let (t23, anc, tsv) = run("female");
+        assert_eq!(t23, ["--", "CT", "--"], "female 23andMe");
+        assert_eq!(anc, ["00", "CT", "00"], "female AncestryDNA");
+        assert!(tsv.lines().any(|l| l == format!("{reason}\t2")), "{tsv}");
+        let (t23, _, tsv) = run("");
+        assert_eq!(t23, ["--", "CT", "T"], "no sex 23andMe");
+        assert!(tsv.lines().any(|l| l == format!("{reason}\t1")), "{tsv}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A table with no `## table_format: 2` line, as every build before the
