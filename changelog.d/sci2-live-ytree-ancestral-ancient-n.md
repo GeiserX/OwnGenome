@@ -1,0 +1,1 @@
+- Show on the live page what the reports already show: the Y-tree's ancestral SNPs (inside the terminal branch, outvoted on the path, and per path level), and the number of people in each nearest ancient group, since a group of one or two has a noisy mean.
