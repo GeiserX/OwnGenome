@@ -86,6 +86,8 @@ How to read the genotype line:
 
 For a gene, `N of M bases have a usable genotype call` counts bases with a complete GT that passes the checks above. Reference blocks use their minimum depth when available. The checks use the quality and depth fields the file supplies. Each base counts once, even where records overlap. A partial alternate call masks an overlapping reference block. A separate variant with a usable genotype still counts those bases if it covers them.
 
+An rsID found in a site or pipeline table gives a position, not an allele. So under each `variant:` line of an rsID query, lookup says when that record is not the rsID: `this is a different variant at the same position, not rs... (this record: rs...)` when the record names other rsIDs, or `matched by position only` when it names none. Its gene, consequence and ClinVar lines then belong to that other variant.
+
 Two ClinVar lines can appear. `ClinVar (pipeline's ClinVar file)` comes from the ClinVar release step 13 annotated with, the one [step 6](06-clinvar-screen.md) screens against. `clinical significance (VEP cache)` is Ensembl's copy inside the VEP cache, fixed with the cache release, so it can be older than the first.
 
 ## Runtime
