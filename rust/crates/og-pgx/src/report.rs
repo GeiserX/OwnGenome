@@ -69,8 +69,8 @@ pub struct GeneCall {
     /// Where the phenotype came from, when not the gene level.
     pub note: Option<&'static str>,
     /// PharmCAT's `activityScore` of each possible diplotype, when it is a
-    /// finite number.
-    pub scores: Vec<Option<f64>>,
+    /// finite number or a lower bound.
+    pub scores: Vec<Option<Score>>,
     /// The positions of a called gene that PharmCAT never read and that
     /// define an allele (see [`unread_positions`]). An allele defined there
     /// could not be called, so the call may hide it.
@@ -150,9 +150,20 @@ impl GeneCall {
     }
 }
 
+/// One activity score. PharmCAT gives a diplotype with an allele of three
+/// or more copies (`x≥3`) only a lower bound, such as `≥4.0`: the true
+/// score is that value or more.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Score {
+    pub value: f64,
+    /// The score is `value` or more.
+    pub at_least: bool,
+}
+
 /// `float(value)` of an activity score, when it is a finite number (a NaN
-/// would fall into the ultrarapid band).
-pub fn score(v: &Value) -> Option<f64> {
+/// would fall into the ultrarapid band), or a lower bound written `≥X`.
+pub fn score(v: &Value) -> Option<Score> {
+    let mut at_least = false;
     let x = match v {
         Value::Bool(b) => f64::from(u8::from(*b)),
         // An activity score is a small number; Python's float() of a huge
@@ -160,10 +171,20 @@ pub fn score(v: &Value) -> Option<f64> {
         #[allow(clippy::cast_precision_loss)]
         Value::Int(i) => *i as f64,
         Value::Float(x) => *x,
-        Value::Str(s) => pycompat::num::parse_float(s).ok()?,
+        Value::Str(s) => {
+            let t = s.trim();
+            let t = match t.strip_prefix('≥').or_else(|| t.strip_prefix(">=")) {
+                Some(rest) => {
+                    at_least = true;
+                    rest
+                }
+                None => t,
+            };
+            pycompat::num::parse_float(t).ok()?
+        }
         _ => return None,
     };
-    x.is_finite().then_some(x)
+    x.is_finite().then_some(Score { value: x, at_least })
 }
 
 /// (label, phenotype, called) of one diplotype object.
@@ -755,15 +776,32 @@ mod tests {
     }
 
     #[test]
-    fn activity_scores_are_finite_numbers() {
+    fn activity_scores_are_finite_numbers_or_lower_bounds() {
+        let exact = |value| {
+            Some(Score {
+                value,
+                at_least: false,
+            })
+        };
+        let bound = |value| {
+            Some(Score {
+                value,
+                at_least: true,
+            })
+        };
         for (v, want) in [
-            ("1", Some(1.0)),
-            ("1.5", Some(1.5)),
-            ("\"1.0\"", Some(1.0)),
-            ("\"\u{2265}3\"", None),
+            ("1", exact(1.0)),
+            ("1.5", exact(1.5)),
+            ("\"1.0\"", exact(1.0)),
+            // PharmCAT's score of a diplotype with an x>=3 allele.
+            ("\"\u{2265}3\"", bound(3.0)),
+            ("\"\u{2265}4.0\"", bound(4.0)),
+            ("\">=5.0\"", bound(5.0)),
+            ("\"\u{2265}\"", None),
             ("\"NaN\"", None),
+            ("\"\u{2265}NaN\"", None),
             ("null", None),
-            ("true", Some(1.0)),
+            ("true", exact(1.0)),
             ("[1]", None),
         ] {
             assert_eq!(score(&loads(v).unwrap()), want, "{v}");

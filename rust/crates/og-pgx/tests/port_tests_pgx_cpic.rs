@@ -2414,3 +2414,52 @@ fn control_without_the_polg_row_no_valproate_line() {
         "control: without the POLG row the same hit gives no valproic acid line"
     );
 }
+
+/// A synthetic report: CYP2D6 *1/*1x≥3, an ultrarapid metabolizer whose
+/// activity score PharmCAT gives only as a lower bound (`≥4.0`, `≥5.0`).
+fn duplication_report(score: &str) -> Value {
+    let mut d6 = dip("*1", "*1x≥3", "Ultrarapid Metabolizer");
+    if let Value::Array(v) = at(&mut d6, "sourceDiplotypes")
+        && let Value::Object(m) = &mut v[0]
+    {
+        m.insert("activityScore".to_owned(), s(score));
+    }
+    o(vec![
+        ("pharmcatVersion", s("3.4.0")),
+        ("genes", o(vec![("CYP2D6", d6)])),
+    ])
+}
+
+#[test]
+fn a_moderate_inhibitor_reads_a_lower_bound_activity_score() {
+    // CPIC multiplies the score by 0.5 for a moderate inhibitor. At least
+    // 4 gives at least 2, Normal or Ultrarapid: not converted, and the
+    // reason is the bound, not a missing score. At least 5 gives at least
+    // 2.5, above 2.25 whatever the true score: Ultrarapid.
+    let work = Scratch::new("phenobound");
+    let r = run_report(
+        &work,
+        "PHENOBOUND4",
+        &duplication_report("≥4.0"),
+        &meds("duloxetine\n"),
+    );
+    assert_eq!(
+        cell(&r.rows, "CYP2D6", 4),
+        "not converted: the report gives only a lower bound for the activity score (at least 4), and multiplied by 0.5 it allows Normal Metabolizer or Ultrarapid Metabolizer"
+    );
+    let r = run_report(
+        &work,
+        "PHENOBOUND5",
+        &duplication_report("≥5.0"),
+        &meds("duloxetine\n"),
+    );
+    assert_eq!(
+        cell(&r.rows, "CYP2D6", 4),
+        "Ultrarapid Metabolizer (phenoconverted by duloxetine)"
+    );
+    assert!(
+        section(&r.rec).contains("activity score at least 5 x 0.5 = at least 2.5"),
+        "{}",
+        section(&r.rec)
+    );
+}

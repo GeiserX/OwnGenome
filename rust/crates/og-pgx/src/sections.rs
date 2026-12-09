@@ -3,7 +3,7 @@
 
 use crate::guidance::{GuidanceMap, gene_drugs};
 use crate::pyio::PyErr;
-use crate::report::{GeneCall, STEP36_GENES, position_read, text, truthy_field};
+use crate::report::{GeneCall, STEP36_GENES, Score, position_read, text, truthy_field};
 use crate::status::{Status, is_normal};
 use crate::tables::{
     ClinvarHit, ConsensusRow, Contraindication, Inhibitors, Medication, PypgxCall, ReportIf,
@@ -482,6 +482,14 @@ fn cpic_cyp2d6_rule(strength: &str) -> Option<&'static str> {
     }
 }
 
+/// CPIC's CYP2D6 phenotypes, lowest activity first.
+const CYP2D6_BANDS: [&str; 4] = [
+    "Poor Metabolizer",
+    "Intermediate Metabolizer",
+    "Normal Metabolizer",
+    "Ultrarapid Metabolizer",
+];
+
 /// CPIC's CYP2D6 phenotype for an activity score.
 pub fn cyp2d6_band(score: f64) -> &'static str {
     if score == 0.0 {
@@ -585,42 +593,78 @@ pub fn phenoconversion(
                 .iter()
                 .find(|h| h.2 == Some(factor))
                 .map_or("", |h| h.1);
-            let scores: Vec<Option<f64>> = c.scores.clone();
-            let all: Option<Vec<f64>> = scores.iter().copied().collect();
+            let scores: Vec<Option<Score>> = c.scores.clone();
+            let all: Option<Vec<Score>> = scores.iter().copied().collect();
+            // Every phenotype a score can convert to: one, or for a lower
+            // bound each band from the bound's up to ultrarapid.
+            let bands = |all: &[Score]| {
+                let mut out: Vec<&'static str> = Vec::new();
+                for s in all {
+                    let low = cyp2d6_band(s.value * factor);
+                    let from = CYP2D6_BANDS.iter().position(|b| *b == low).unwrap_or(0);
+                    let to = if s.at_least {
+                        CYP2D6_BANDS.len()
+                    } else {
+                        from + 1
+                    };
+                    for b in &CYP2D6_BANDS[from..to] {
+                        if !out.contains(b) {
+                            out.push(b);
+                        }
+                    }
+                }
+                out.sort_by_key(|b| CYP2D6_BANDS.iter().position(|x| x == b));
+                out
+            };
+            let shown = |s: &Score, x: f64| {
+                if s.at_least {
+                    format!("at least {}", general(x, 6))
+                } else {
+                    general(x, 6)
+                }
+            };
             let (converted, how) = if factor == 0.0 {
                 (
                     "Poor Metabolizer",
                     "activity score adjusted to 0".to_owned(),
                 )
-            } else if let Some(all) = all.filter(|a| {
-                !a.is_empty()
-                    && a.iter()
-                        .map(|s| cyp2d6_band(s * factor))
-                        .collect::<HashSet<_>>()
-                        .len()
-                        == 1
-            }) {
+            } else if let Some(all) = all.clone().filter(|a| !a.is_empty() && bands(a).len() == 1) {
                 let mut parts: Vec<String> = Vec::new();
                 for s in &all {
                     let p = format!(
                         "{} x {} = {}",
-                        general(*s, 6),
+                        shown(s, s.value),
                         general(factor, 6),
-                        general(s * factor, 6)
+                        shown(s, s.value * factor)
                     );
                     if !parts.contains(&p) {
                         parts.push(p);
                     }
                 }
                 (
-                    cyp2d6_band(all[0] * factor),
+                    bands(&all)[0],
                     format!("activity score {}", parts.join(", ")),
                 )
             } else {
-                let why = if scores.is_empty() || scores.contains(&None) {
-                    "the report gives no activity score"
-                } else {
-                    "the possible diplotypes convert to different phenotypes"
+                let why = match &all {
+                    None => "the report gives no activity score".to_owned(),
+                    Some(a) if a.is_empty() => "the report gives no activity score".to_owned(),
+                    Some(a) if a.iter().any(|s| s.at_least) => {
+                        let mut bounds: Vec<String> = Vec::new();
+                        for s in a {
+                            let b = shown(s, s.value);
+                            if !bounds.contains(&b) {
+                                bounds.push(b);
+                            }
+                        }
+                        format!(
+                            "the report gives only a lower bound for the activity score ({}), and multiplied by {} it allows {}",
+                            bounds.join(", "),
+                            general(factor, 6),
+                            bands(a).join(" or ")
+                        )
+                    }
+                    Some(_) => "the possible diplotypes convert to different phenotypes".to_owned(),
                 };
                 column.insert(gene, format!("not converted: {why}"));
                 lines.push(format!("  {gene} -- on {on}: not converted, {why}."));
