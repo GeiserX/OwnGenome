@@ -1215,6 +1215,56 @@ fn a_hypomorph_on_the_carrier_list_is_never_a_carrier_finding_on_its_own() {
 }
 
 #[test]
+fn a_homozygous_hypomorph_or_pseudodeficiency_allele_is_set_aside_too() {
+    // carrier_genes.tsv: RBM8A chr1:145927447:C:T is a hypomorph (TAR
+    // syndrome needs a null allele on the other copy); HEXA
+    // chr15:72350584:G:A (p.Arg247Trp) a pseudodeficiency allele.
+    // Synthetic genotypes.
+    for (name, gene, chrom, pos, r, a, why) in [
+        (
+            "hom-hypomorph",
+            "RBM8A",
+            "chr1",
+            145_927_447_u64,
+            "C",
+            "T",
+            "hypomorph",
+        ),
+        (
+            "hom-pseudo",
+            "HEXA",
+            "chr15",
+            72_350_584,
+            "G",
+            "A",
+            "pseudodeficiency",
+        ),
+    ] {
+        let row = format!(
+            r#"{{"stars":2,"chrom":"{chrom}","pos":{pos},"ref":"{r}","alt":"{a}","genotype":"hom","gene":"{gene}",
+            "significance":"Pathogenic","dp":35,"gq":60,"low_confidence":false}}"#
+        );
+        let sections = full_sections().replacen("\"hits\":[", &format!("\"hits\":[{row},"), 1);
+        let dir = folder(name, &sections);
+        let mut g = genome();
+        g.0.insert((chrom.to_owned(), pos - 1), r.as_bytes()[0]);
+        let b = build(SAMPLE, &dir, &panels(), &mut g).expect("builds");
+        let at = pos.to_string();
+        assert!(
+            facts(&b).iter().all(|f| !format!("{f:?}").contains(&at)),
+            "{name}: {:?}",
+            facts(&b)
+                .iter()
+                .filter(|f| st(f, &["gene"]) == gene)
+                .collect::<Vec<_>>()
+        );
+        let cover = coverage(&b, gene)[0];
+        assert_eq!(st(cover, &["state"]), "partial", "{name}: {cover:?}");
+        assert!(st(cover, &["note"]).contains(why), "{name}: {cover:?}");
+    }
+}
+
+#[test]
 fn gjb2_r75w_review_does_not_inherit_the_recessive_panel_condition() {
     // ClinVar VCV000017011, GJB2 c.223C>T (p.Arg75Trp), with a synthetic genotype.
     let dominant = r#"{"stars":2,"chrom":"chr13","pos":20189359,"ref":"C","alt":"T",

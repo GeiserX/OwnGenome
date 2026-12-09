@@ -541,15 +541,17 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             && carrier_row.is_none_or(|(_, row)| text(row, &["genotype"]) == Some("het"))
             && !is_primary(&gene);
         let key = format!("{chrom}:{pos}:{r}:{a}");
+        // At any zygosity: two copies of a hypomorph or a pseudodeficiency
+        // allele do not cause the panel's disease on their own either.
         if let Some((_, kind)) = carrier
             .and_then(|c| c.set_aside.iter().find(|(k, _)| *k == key))
-            .filter(|_| in_panel && zygosity == "het" && !is_primary(&gene) && !is_sf(&gene))
+            .filter(|_| in_panel && !is_primary(&gene) && !is_sf(&gene))
         {
             ctx.leave_out(
                 &gene,
                 &format!("{sig} {gene} {at}"),
                 &format!(
-                    "a {kind} allele, which the carrier list sets aside: never a carrier finding on its own"
+                    "a {kind} allele, which the carrier list sets aside: never a carrier or disease finding on its own, even on both copies"
                 ),
             );
             continue;
