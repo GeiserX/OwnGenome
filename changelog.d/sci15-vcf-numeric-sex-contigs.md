@@ -1,0 +1,1 @@
+- A VCF with records on PLINK's numeric contigs (`23` to `26`, `chr23` to `chr26` or `XY`, which hold chrX, chrY, the X PAR and chrM) now stops at the input check with the rename to use, instead of passing while every X, Y and mitochondrial call was left out.

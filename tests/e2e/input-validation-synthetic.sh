@@ -70,6 +70,19 @@ bash "$checker" normalize mixed.vcf.gz ref.fa.fai VCF normalized.vcf.gz tbi
 matches=$(bcftools isec -n=2 -w1 -Ou normalized.vcf.gz clinvar.vcf.gz | bcftools query -f '%CHROM:%POS\n')
 [ "$matches" = $'chr7:20\nchrM:20' ]
 
+# PLINK writes chrX, chrY, the X PAR and chrM as 23, 24, 25 (XY) and 26: a VCF
+# with records there stops, since no step would read them. X is renamed.
+for code in 23 24 25 26 XY chr23; do
+  printf '1\t20\t.\tA\tG\t60\tPASS\t.\tGT\t0/1\n%s\t30\t.\tC\tT\t60\tPASS\t.\tGT\t0/1\n' "$code" |
+    make_vcf "plink-$code.vcf.gz" PLINK TEST '##contig=<ID=1,length=248956422>' "##contig=<ID=$code>"
+  reject "records on $code, a PLINK-style numeric code" \
+    bash "$checker" normalize "plink-$code.vcf.gz" ref.fa.fai VCF rejected.vcf.gz tbi
+done
+printf '1\t20\t.\tA\tG\t60\tPASS\t.\tGT\t0/1\nX\t30\t.\tC\tT\t60\tPASS\t.\tGT\t0/1\n' |
+  make_vcf plink-x.vcf.gz PLINK TEST '##contig=<ID=1,length=248956422>' '##contig=<ID=X>'
+bash "$checker" normalize plink-x.vcf.gz ref.fa.fai VCF plink-x-normalized.vcf.gz tbi
+[ "$(bcftools query -f '%CHROM:%POS\n' plink-x-normalized.vcf.gz)" = $'chr1:20\nchrX:30' ]
+
 # A breakend's partner must be normalized with the record's own chromosome.
 printf '%s\n' \
   $'7\t20\t.\tA\tA]7:25]\t60\tPASS\t.\tGT\t0/1' \

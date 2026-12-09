@@ -69,6 +69,10 @@ contig_map() {
     $3 == "0" { next }
     {
       id = $1
+      # PLINK and AncestryDNA write chrX, chrY, the X PAR and chrM as 23, 24,
+      # 25 (XY) and 26. Left as they are, no step reads their records.
+      if (id ~ /^(chr)?(2[3-6]|XY)$/)
+        error("records on " id ", a PLINK-style numeric code (23 = chrX, 24 = chrY, 25 or XY = the X PAR, 26 = chrM) that no step reads: rename 23 to chrX, 24 to chrY and 26 to chrM with bcftools annotate --rename-chrs, and merge 25/XY into chrX by hand after checking its positions are GRCh38 chrX positions")
       key = register(id)
       if (key != id && !(id in declared))
         error("indexed alias " id " has no ##contig declaration")
