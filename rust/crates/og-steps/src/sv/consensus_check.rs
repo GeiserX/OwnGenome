@@ -25,7 +25,7 @@ const INS_MIN_RATIO: f64 = 0.5;
 const BND_MAX_DIST: u64 = 1000;
 const MAX_GROUP_COMBINATIONS: usize = 1_000_000;
 
-pub const HEADER: &str = "##og_sv_consensus_check=<Description=\"Each record has two or more caller records verified against the input VCFs: same type and strands, reciprocal overlap >= 0.5; insertions within 1000 bp and size ratio >= 0.5; intercontig breakends agree on both contigs and are within 1000 bp at both ends. Unresolved members do not vote.\">";
+pub const HEADER: &str = "##og_sv_consensus_check=<Description=\"Each record has two or more caller records verified against the input VCFs: same type and strands, reciprocal overlap >= 0.5; insertions within 1000 bp and size ratio >= 0.5; intercontig breakends agree on both contigs and are within 1000 bp at both ends. Unresolved members do not vote. An INV is a junction-level record: two callers agree on at least one inversion junction (a same-contig BND counts), not on a whole reciprocal inversion. Insertions match on site and size, not on the inserted sequence.\">";
 
 const EMPTY: &str = "./.:NaN:0:0,0:--:NaN:NaN:NaN:NAN:NAN:NAN";
 const SURVIVOR_FORMAT: &str = "GT:PSV:LN:DR:ST:QV:TY:ID:RAL:AAL:CO";
