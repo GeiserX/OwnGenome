@@ -21,7 +21,7 @@ use pycompat::fmt::ljust;
 use crate::model::{
     Card, Cell, HtmlPart, Inline, Layout, Line, Malformed, Section, Summary, Table,
 };
-use crate::notes::ACMG_NOTE;
+use crate::notes::{ACMG_NOTE, ACMG_SV_GENES};
 use crate::sections::annotsv::unknown_reason;
 use crate::sections::clinvar::{D, viewer_of};
 use crate::{html, text};
@@ -439,7 +439,10 @@ fn sf_text(sf: &D<'_>, s: &Summary) -> Result<Vec<String>, Malformed> {
         );
     }
     if sf.flag("structural_checked")? {
-        line += &format!(", {} class 4/5 SV(s)", sf.at("structural")?.len()?);
+        line += &format!(
+            ", {} class 4/5 SV(s) (screened only in {ACMG_SV_GENES})",
+            sf.at("structural")?.len()?
+        );
     }
     if let Some(nr) = sf.opt("not_reported")? {
         let label = if nr.items()?.iter().any(|row| row.has("call_evidence")) {
