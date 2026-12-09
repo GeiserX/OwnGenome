@@ -172,6 +172,13 @@ helpers() {
   while IFS= read -r path; do
     [ -n "$path" ] || continue
     n=$((n + 1))
+    # git diff --name-only quotes a path with bytes outside printable ASCII
+    # ("scripts/prob\303\251.sh"), so no glob below would match it. Its
+    # real name is not known here: it counts as an input.
+    if [[ $path == \"* ]]; then
+      echo "${path} is a name git quoted: helper-binaries runs" >&2
+      echo true; return 0
+    fi
     for g in "${HELPER_INPUTS[@]}"; do
       # shellcheck disable=SC2053  # $g is a glob on purpose
       if [[ $path == $g ]]; then
