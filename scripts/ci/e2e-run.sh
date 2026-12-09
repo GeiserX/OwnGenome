@@ -57,8 +57,9 @@
 #                that reads them is still to run (default E2E_WORK/mirror)
 #      E2E_DATA_BUDGET  the most seconds one data cache fill may take
 #                (default 2400); a fill still running then fails its case
-#      E2E_MIRROR_BUDGET  the most seconds one file may take on the mirror
-#                before its source is tried (default 900, or half of
+#      E2E_MIRROR_BUDGET  the most seconds one file may take at its first
+#                place (the mirror, or its source with live-first) before
+#                the second is tried (default 900, or half of
 #                E2E_DATA_BUDGET when that is less)
 #
 # Every run writes $E2E_WORK/report/results.tsv ("CASE RESULT SECONDS JOB",
@@ -339,25 +340,32 @@ within() {
 # mfetch URL DEST KIND SUM: fetch from the mirror, then from URL (from URL,
 # then the mirror, with E2E_FETCH_ORDER=live-first). Called
 # inside data_fetch, after it sources scripts/lib/common.sh for fetch. The
-# mirror try gets E2E_MIRROR_BUDGET seconds (default 900, or half of
-# E2E_DATA_BUDGET when that is less), so a mirror that trickles leaves the
-# source its turn within the fill's budget.
+# first place gets E2E_MIRROR_BUDGET seconds (default 900, or half of
+# E2E_DATA_BUDGET when that is less), so one that trickles leaves the
+# second its turn within the fill's budget.
 mfetch() {
   local secs=${E2E_MIRROR_BUDGET:-} rc=0
+  if [ -n "${E2E_DATA_MIRROR:-}" ] && [ -z "$secs" ]; then
+    secs=$(( ${E2E_DATA_BUDGET:-2400} / 2 ))
+    [ "$secs" -le 900 ] || secs=900
+    [ "$secs" -ge 1 ] || secs=1
+  fi
   # The scheduled runs (E2E_FETCH_ORDER=live-first) download from the source
-  # first, as a user does, and take the mirror only when that fails.
+  # first, as a user does, and take the mirror only when that fails. The
+  # source then gets the first place's time, so a source that trickles still
+  # leaves the mirror its turn within the fill's budget.
   if [ "${E2E_FETCH_ORDER:-mirror-first}" = live-first ] && [ -n "${E2E_DATA_MIRROR:-}" ]; then
-    fetch "$@" && { echo "Data cache: ${1##*/} from its source"; return 0; }
-    echo "::warning::Data cache: ${1##*/}: the download from its source failed; trying the mirror ${E2E_DATA_MIRROR}"
+    within "$secs" fetch "$@" || rc=$?
+    [ "$rc" -eq 0 ] && { echo "Data cache: ${1##*/} from its source"; return 0; }
+    if [ "$rc" -eq 124 ]; then
+      echo "::warning::Data cache: ${1##*/}: the download from its source took more than ${secs} s; trying the mirror ${E2E_DATA_MIRROR}"
+    else
+      echo "::warning::Data cache: ${1##*/}: the download from its source failed; trying the mirror ${E2E_DATA_MIRROR}"
+    fi
     fetch "${E2E_DATA_MIRROR%/}/${1##*/}" "$2" "$3" "$4"
     return
   fi
   if [ -n "${E2E_DATA_MIRROR:-}" ]; then
-    if [ -z "$secs" ]; then
-      secs=$(( ${E2E_DATA_BUDGET:-2400} / 2 ))
-      [ "$secs" -le 900 ] || secs=900
-      [ "$secs" -ge 1 ] || secs=1
-    fi
     FETCH_TRIES=1 within "$secs" fetch "${E2E_DATA_MIRROR%/}/${1##*/}" "$2" "$3" "$4" 2> /dev/null || rc=$?
     if [ "$rc" -eq 0 ]; then
       echo "Data cache: ${1##*/} from the mirror"
@@ -763,7 +771,9 @@ until fixture_complete; do
   if gh release view "$TAG" -R "$GH_REPO" >/dev/null 2>&1; then
     # Inside the condition, so a failed download (assets still uploading, a
     # network error) waits for the next try instead of ending the run.
-    if gh release download "$TAG" -R "$GH_REPO" -D "$FIXTURE_DIR" --clobber && fixture_complete; then
+    # The files SHA256SUMS lists only: the release also holds the mirror
+    # copies (mirror-*, about 4.9 GB) that scripts/ci/mirror.sh fetches.
+    if "${REPO}/scripts/ci/fixture-download.sh" "$TAG" "$FIXTURE_DIR" && fixture_complete; then
       break
     fi
     echo "Release ${TAG} could not be downloaded, is incomplete or its checksums do not match."
@@ -1046,8 +1056,11 @@ for c in "${CASES[@]}"; do
   echo "${name}: ${result}"
 done
 # What the mirror folder still holds is no case's output: it must not go
-# into the base archive.
-rm -rf "${E2E_MIRROR_CACHE:?}"
+# into the base archive. Only a folder inside E2E_WORK: a caller's own
+# E2E_MIRROR_CACHE elsewhere is the caller's to keep.
+case "$E2E_MIRROR_CACHE" in
+  "${E2E_WORK%/}"/*) rm -rf "${E2E_MIRROR_CACHE:?}" ;;
+esac
 if [ "${#names[@]}" -eq 0 ]; then
   echo "ERROR: no case matches '${PATTERN}'${CASE_LIST:+ or is listed in ${CASE_LIST}}" >&2
   exit 1
