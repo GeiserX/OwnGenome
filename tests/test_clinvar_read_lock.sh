@@ -16,8 +16,8 @@ set -euo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 FROM=${CLINVAR_READ_LOCK_FROM:-${REPO}/scripts/lib/common.sh}
 WORK=$(mktemp -d)
-holder=""
-trap '[ -z "$holder" ] || kill "$holder" 2>/dev/null || true; rm -rf "$WORK"' EXIT
+holder="" reader=""
+trap '[ -z "$holder" ] || kill "$holder" 2>/dev/null || true; [ -z "$reader" ] || kill "$reader" 2>/dev/null || true; rm -rf "$WORK"' EXIT
 fails=0
 fail() { echo "FAIL: $*"; fails=$((fails + 1)); }
 
@@ -41,9 +41,10 @@ if [ -z "$SRC" ]; then
 fi
 printf '%s\n' "$SRC" > "${WORK}/fn.sh"
 
-# A script that takes the lock, says so, then keeps running for HOLD seconds
-# (default 0) before it ends. It writes "fd7 open" when fd 7 is open after the
-# call. PATH is the caller's.
+# A script that takes the lock, says so, then ends; with RELEASE=FILE it keeps
+# running until FILE exists (at most 60 s), so the test decides when the lock
+# goes, not a timer. It writes "fd7 open" when fd 7 is open after the call.
+# PATH is the caller's.
 cat > "${WORK}/reader.sh" <<'READER'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -51,7 +52,7 @@ set -euo pipefail
 clinvar_read_lock "$2"
 if { true >&7; } 2>/dev/null || { : <&7; } 2>/dev/null; then echo "fd7 open"; else echo "fd7 closed"; fi
 : > "$3"
-[ "${HOLD:-0}" = 0 ] || sleep "$HOLD"
+[ -z "${RELEASE:-}" ] || for _ in $(seq 1 600); do [ -e "$RELEASE" ] && break; sleep 0.1; done
 READER
 
 # --- No clinvar/ folder: nothing happens ------------------------------------
@@ -81,7 +82,8 @@ G="${WORK}/g-hold"
 L="${G}/clinvar/.refresh.lock"
 mkdir -p "${G}/clinvar"
 ready="${WORK}/ready-hold"
-HOLD=3 bash "${WORK}/reader.sh" "${WORK}/fn.sh" "$G" "$ready" > "${WORK}/hold.out" 2>&1 &
+release="${WORK}/release-hold"
+RELEASE="$release" bash "${WORK}/reader.sh" "${WORK}/fn.sh" "$G" "$ready" > "${WORK}/hold.out" 2>&1 &
 reader=$!
 for _ in $(seq 1 50); do [ -e "$ready" ] && break; sleep 0.1; done
 [ -e "$ready" ] || fail "held: the reader never got past the lock"
@@ -90,26 +92,42 @@ if flock -x -n "$L" true 2>/dev/null; then
   fail "held: an exclusive flock took ${L} while the reader runs (fd 7 is not held)"
 fi
 flock -s -n "$L" true 2>/dev/null || fail "held: a second shared reader could not take ${L}"
+: > "$release"
 wait "$reader" || fail "held: the reader exited non-zero: $(cat "${WORK}/hold.out")"
+reader=""
 [ "$(cat "${WORK}/hold.out")" = "fd7 open" ] || fail "held: expected only 'fd7 open', got: $(cat "${WORK}/hold.out")"
 flock -x -n "$L" true 2>/dev/null || fail "held: ${L} stayed locked after the reader ended"
 
 # --- A refresh going on: the same waiting line, then the lock ----------------
+# The refresh says when it holds the lock and keeps it until the test lets go,
+# so the reader starts only once the lock is taken, however slow either side is.
 G="${WORK}/g-wait"
 L="${G}/clinvar/.refresh.lock"
 mkdir -p "${G}/clinvar"
 : > "$L"
-flock -x "$L" sleep 2 &
+acquired="${WORK}/acquired-wait"
+release="${WORK}/release-wait"
+ready="${WORK}/ready-wait"
+# shellcheck disable=SC2016  # the inner script expands its own arguments
+flock -x "$L" bash -c ': > "$1"; for _ in $(seq 1 600); do [ -e "$2" ] && exit 0; sleep 0.1; done' _ "$acquired" "$release" &
 holder=$!
+for _ in $(seq 1 100); do [ -e "$acquired" ] && break; sleep 0.1; done
+[ -e "$acquired" ] || fail "refresh: the refresh never took ${L}"
+want="Waiting for the ClinVar refresh that holds ${L} to end ..."
+bash "${WORK}/reader.sh" "${WORK}/fn.sh" "$G" "$ready" > "${WORK}/wait.out" 2> "${WORK}/wait.err" &
+reader=$!
+for _ in $(seq 1 100); do grep -qxF "$want" "${WORK}/wait.out" && break; sleep 0.1; done
+grep -qxF "$want" "${WORK}/wait.out" || fail "refresh: the reader never printed the waiting line: $(cat "${WORK}/wait.out" "${WORK}/wait.err")"
+# A reader that printed the line but did not wait would be past the lock by now.
 sleep 0.5
-start=$SECONDS
-out=$(bash "${WORK}/reader.sh" "${WORK}/fn.sh" "$G" "${WORK}/ready-wait")
-waited=$((SECONDS - start))
+[ ! -e "$ready" ] || fail "refresh: the reader got past ${L} while the refresh still held it"
+: > "$release"
 wait "$holder" || true
 holder=""
-want="Waiting for the ClinVar refresh that holds ${L} to end ..."
+wait "$reader" || fail "refresh: the reader exited non-zero: $(cat "${WORK}/wait.err")"
+reader=""
+out=$(cat "${WORK}/wait.out")
 [ "$out" = "${want}"$'\n'"fd7 open" ] || fail "refresh: expected the waiting line then 'fd7 open', got: ${out}"
-[ "$waited" -ge 1 ] || fail "refresh: the reader returned after ${waited}s, before the refresh let go"
 
 # --- A lock file it cannot read is left alone --------------------------------
 if [ "$(id -u)" -ne 0 ]; then
