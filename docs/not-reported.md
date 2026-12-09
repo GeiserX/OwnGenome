@@ -22,7 +22,7 @@ Some of these are results other services sell; the rest are tools we chose not t
 - **ExpansionHunter Denovo on one sample.** It finds new expansions by comparing many genomes against each other, as an outlier test (Dolzhenko et al., Genome Biol 2020, PMID 32345345). One genome has nothing to compare with. Step 9 genotypes the known disease repeats.
 - **SMNCopyNumberCaller, Gauchian, Aldy and StellarPGx.** Other steps own these loci: Parascopy (step 35) for SMN1, SMN2 and GBA1, pypgx (step 32, with Cyrius in step 21 for CYP2D6) for the star alleles. Aldy's academic licence is also not compatible with GPL-3.0, so it stays a documented manual command ([step 21](21-cyrius.md)). Gauchian's GBA1 calls were also found unreliable (Tayebi et al., Commun Biol 2025, PMID 40346301).
 - **ClassifyCNV, peddy, Hail, arcasHLA, GATK gCNV and HLA\*LA.** Other steps cover the same ground: AnnotSV classifies CNVs (step 5), somalier checks identity and relatedness (step 33; Pedersen et al., Genome Med 2020, PMID 32664994), T1K types HLA (step 8; Song et al., Genome Res 2023, PMID 37169596) and CNVpytor calls CNVs from depth (step 18).
-- **Exomiser without symptoms.** Exomiser ranks genes by how well they explain a list of HPO terms (Smedley et al., Nat Protoc 2015, PMID 26562621). Without terms the ranking means nothing, so step 48 runs only when you give them.
+- **Exomiser without symptoms.** Exomiser ranks genes by how well they explain a list of HPO terms (Smedley et al., Nat Protoc 2015, PMID 26562621). Without terms Exomiser can only rank by how damaging and rare the variants look, which steps 23 and 31 already report; the symptom match is what step 48 adds, so it runs only when you give them.
 
 ## Not visible on short reads
 
