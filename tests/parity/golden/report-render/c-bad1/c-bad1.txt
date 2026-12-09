@@ -115,7 +115,7 @@
 ## Y-Chromosome Haplogroup (Yleaf)
 ---
   [could not be read: S_y_haplogroup.txt has no Hg column or no sample row]
-## Y Placement on the Current Public Tree
+## Y Placement on the Pinned YFull Tree
 ---
   [could not be read: S_y_tree.txt lacks a column of Hg, Level, Tree]
 ## Y-STR Markers (HipSTR)

@@ -1,0 +1,1 @@
+- The Y tree section of both reports is now titled "Y Placement on the Pinned YFull Tree" instead of "Y Placement on the Current Public Tree". The step places the sample on the YFull release pinned in `versions.env`, which can be older than the tree YFull shows online, and the section's Tree line names that release.

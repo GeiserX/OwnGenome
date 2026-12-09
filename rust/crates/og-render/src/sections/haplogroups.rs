@@ -1,6 +1,6 @@
 //! The haplogroups: the mitochondrial one with haplocheck's contamination
 //! verdict (step 12), and the Y chromosome section, which shows Yleaf's
-//! haplogroup (step 37), the second placement on the current public tree
+//! haplogroup (step 37), the second placement on the pinned YFull tree
 //! ([`crate::sections::y_tree`]) and the Y-STR markers
 //! ([`crate::sections::ystr`]). Each haplogroup carries the links where it
 //! can be explored further.

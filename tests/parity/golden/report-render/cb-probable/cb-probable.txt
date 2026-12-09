@@ -74,7 +74,7 @@
   - Runs of homozygosity
   - Mitochondrial haplogroup
   - Y-chromosome haplogroup (Yleaf)
-  - Y placement on the current public tree
+  - Y placement on the pinned YFull tree
   - Y-STR markers (HipSTR)
   - Raw-data export (23andMe v5 layout)
   - Blood groups (predicted)

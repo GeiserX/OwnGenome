@@ -307,7 +307,7 @@
 ---
   Haplogroup: R1b1a1b1a1a2*(xR-L21) (40 markers, QC-score 0.98)
 
-## Y Placement on the Current Public Tree
+## Y Placement on the Pinned YFull Tree
 ---
   Branch: R-Z2105 (level 12, ISOGG 2026)
   Path SNPs: 30 derived, . ancestral, . no call; 400 SNPs called at depth . or more

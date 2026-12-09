@@ -547,7 +547,7 @@
       "data": {}
     },
     "y_tree": {
-      "title": "Y placement on the current public tree",
+      "title": "Y placement on the pinned YFull tree",
       "step": "37",
       "state": "unreadable",
       "source": null,
