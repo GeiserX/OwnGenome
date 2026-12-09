@@ -1,0 +1,1 @@
+- The always-report ClinVar sites (the six deep intronic sites) now read every gVCF record over a one-base site. Before, the first record won, so an upstream multi-base reference record, such as a DeepVariant RefCall deletion candidate, could hide a filtered alt call, a no-call or a weaker reference call at the site and report a plain `ref`.

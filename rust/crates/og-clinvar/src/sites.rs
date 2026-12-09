@@ -280,101 +280,86 @@ fn call(st: &[&[u8]], vcf: &[Vec<&[u8]>], gvcf: &[Vec<&[u8]>], o: &Options) -> (
     let ref_len = nth(st, 3).len() as u64;
     let site_pos = pos as u64;
     let site_end = site_pos.saturating_add(ref_len.saturating_sub(1));
-    if site_end <= site_pos {
-        let over = gvcf.iter().find(|gr| {
-            same(nth(gr, 1), nth(st, 1))
-                && leading_number(nth(gr, 2)) <= pos
-                && leading_number(nth(gr, 3)) >= pos
-        });
-        if let Some(gr) = over {
-            let (gt, filter) = (nth(gr, 6), nth(gr, 9));
-            return match Gt::of(gt, haploid) {
-                Gt::Ref => o.reference(nth(gr, 7), nth(gr, 8), filter, true),
-                state => (
-                    b"no call".to_vec(),
-                    unread(b"the gVCF record over the site", gt, filter, state),
-                ),
-            };
+    // Every gVCF record over the site counts, a 1-bp site too: records come
+    // in POS order, so an upstream multi-base record (a RefCall deletion
+    // candidate) can sit before the record at the site itself.
+    let mut ref_spans: Vec<(u64, u64, &Vec<&[u8]>)> = Vec::new();
+    let mut first_non_ref: Option<(&[u8], &[u8], Gt)> = None;
+    for gr in gvcf {
+        if !same(nth(gr, 1), nth(st, 1)) {
+            continue;
         }
-    } else {
-        let mut ref_spans: Vec<(u64, u64, &Vec<&[u8]>)> = Vec::new();
-        let mut first_non_ref: Option<(&[u8], &[u8], Gt)> = None;
-        for gr in gvcf {
-            if !same(nth(gr, 1), nth(st, 1)) {
-                continue;
+        let s = leading_number(nth(gr, 2)) as u64;
+        let e = leading_number(nth(gr, 3)) as u64;
+        if s == 0 || e < s || s > site_end || e < site_pos {
+            continue;
+        }
+        let (gt, filter) = (nth(gr, 6), nth(gr, 9));
+        match Gt::of(gt, haploid) {
+            Gt::Ref => ref_spans.push((s.max(site_pos), e.min(site_end), gr)),
+            state => {
+                first_non_ref.get_or_insert((gt, filter, state));
             }
-            let s = leading_number(nth(gr, 2)) as u64;
-            let e = leading_number(nth(gr, 3)) as u64;
-            if s == 0 || e < s || s > site_end || e < site_pos {
-                continue;
-            }
-            let (gt, filter) = (nth(gr, 6), nth(gr, 9));
-            match Gt::of(gt, haploid) {
-                Gt::Ref => ref_spans.push((s.max(site_pos), e.min(site_end), gr)),
-                state => {
-                    first_non_ref.get_or_insert((gt, filter, state));
+        }
+    }
+    if !ref_spans.is_empty() || first_non_ref.is_some() {
+        ref_spans.sort_by_key(|&(s, e, _)| (s, e));
+        let mut covered_to: Option<u64> = None;
+        let mut gap = false;
+        for &(s, e, _) in &ref_spans {
+            match covered_to {
+                None => {
+                    if s > site_pos {
+                        gap = true;
+                        break;
+                    }
+                    covered_to = Some(e);
                 }
-            }
-        }
-        if !ref_spans.is_empty() || first_non_ref.is_some() {
-            ref_spans.sort_by_key(|&(s, e, _)| (s, e));
-            let mut covered_to: Option<u64> = None;
-            let mut gap = false;
-            for &(s, e, _) in &ref_spans {
-                match covered_to {
-                    None => {
-                        if s > site_pos {
-                            gap = true;
-                            break;
-                        }
+                Some(cur) => {
+                    if s > cur.saturating_add(1) {
+                        gap = true;
+                        break;
+                    }
+                    if e > cur {
                         covered_to = Some(e);
                     }
-                    Some(cur) => {
-                        if s > cur.saturating_add(1) {
-                            gap = true;
-                            break;
-                        }
-                        if e > cur {
-                            covered_to = Some(e);
-                        }
-                    }
                 }
             }
-            if first_non_ref.is_none() && !gap && covered_to.is_some_and(|cur| cur >= site_end) {
-                let rank = |call: &[u8]| match call {
-                    b"ref (low confidence)" => 0u8,
-                    b"ref (shallow)" => 1,
-                    _ => 2,
+        }
+        if first_non_ref.is_none() && !gap && covered_to.is_some_and(|cur| cur >= site_end) {
+            let rank = |call: &[u8]| match call {
+                b"ref (low confidence)" => 0u8,
+                b"ref (shallow)" => 1,
+                _ => 2,
+            };
+            let mut best = None;
+            for &(_, _, gr) in &ref_spans {
+                let gq = nth(gr, 7);
+                let res = o.reference(gq, nth(gr, 8), nth(gr, 9), true);
+                let gq_num = if is_digits(gq) {
+                    leading_number(gq) as u64
+                } else {
+                    0
                 };
-                let mut best = None;
-                for &(_, _, gr) in &ref_spans {
-                    let gq = nth(gr, 7);
-                    let res = o.reference(gq, nth(gr, 8), nth(gr, 9), true);
-                    let gq_num = if is_digits(gq) {
-                        leading_number(gq) as u64
-                    } else {
-                        0
-                    };
-                    let key = (rank(&res.0), gq_num);
-                    if best.as_ref().is_none_or(|(bk, _)| key < *bk) {
-                        best = Some((key, res));
-                    }
-                }
-                if let Some((_, res)) = best {
-                    return res;
+                let key = (rank(&res.0), gq_num);
+                if best.as_ref().is_none_or(|(bk, _)| key < *bk) {
+                    best = Some((key, res));
                 }
             }
-            if let Some((gt, filter, state)) = first_non_ref {
-                return (
-                    b"no call".to_vec(),
-                    unread(b"the gVCF record over the site", gt, filter, state),
-                );
+            if let Some((_, res)) = best {
+                return res;
             }
+        }
+        if let Some((gt, filter, state)) = first_non_ref {
             return (
                 b"no call".to_vec(),
-                b"the gVCF reference blocks do not cover the full span of the site".to_vec(),
+                unread(b"the gVCF record over the site", gt, filter, state),
             );
         }
+        return (
+            b"no call".to_vec(),
+            b"the gVCF reference blocks do not cover the full span of the site".to_vec(),
+        );
     }
     if let Some(w) = why.or(why_other) {
         return (b"no call".to_vec(), w);
@@ -839,5 +824,40 @@ mod tests {
             ),
             "no call|the gVCF record over the site is not a reference call (GT 0/1)"
         );
+    }
+
+    /// A 1-bp site reads every gVCF record over it, not the first one: an
+    /// upstream multi-base RefCall (a rejected deletion candidate) must not
+    /// hide a filtered alt, a no-call or a weaker reference record at the site.
+    #[test]
+    fn one_base_site_reads_every_overlapping_gvcf_record() {
+        let refcall = "chr1\t98\t103\tTTACGT\tT\t0/0\t50\t30\tRefCall\n";
+        assert_eq!(
+            run(
+                "",
+                &format!("{refcall}chr1\t100\t100\tA\tG,<*>\t0/1\t30\t20\tLowQual\n"),
+                true
+            ),
+            "no call|the gVCF record over the site is not a reference call (GT 0/1, FILTER LowQual)"
+        );
+        assert_eq!(
+            run(
+                "",
+                &format!("{refcall}chr1\t100\t100\tA\t<*>\t./.\t.\t.\t.\n"),
+                true
+            ),
+            "no call|the gVCF record over the site has no genotype (GT ./.)"
+        );
+        // Two reference records: the weaker one speaks.
+        assert_eq!(
+            run(
+                "",
+                &format!("{refcall}chr1\t100\t100\tA\t<*>\t0/0\t12\t30\t.\n"),
+                true
+            ),
+            run("", "chr1\t100\t100\tA\t<*>\t0/0\t12\t30\t.\n", true)
+        );
+        // One record over the site reads as before.
+        assert_eq!(run("", refcall, true), "ref|GQ 50 (gVCF block)");
     }
 }
