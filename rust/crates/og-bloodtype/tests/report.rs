@@ -991,6 +991,50 @@ fn a_gvcf_block_that_reaches_a_marker_through_end_is_a_reference_call() {
 }
 
 #[test]
+fn adjacent_reference_blocks_together_cover_a_deletion_marker() {
+    let d = dir("block-tiles");
+    let m = read_markers(&markers()).unwrap()["VEL_01N01"].clone();
+    let last = m.pos + i64::try_from(m.ref_.len()).unwrap() - 1;
+    let block = |from: i64, end: i64, gq: i64| {
+        format!(
+            "{}\t{from}\t.\tA\t<*>\t0\t.\tEND={end}\tGT:GQ:MIN_DP\t0/0:{gq}:20\n",
+            m.chrom
+        )
+    };
+    // Two 0/0 blocks meet inside the 18-base Vel marker (a GQ bin change):
+    // together they cover every base of it, so it is a reference call.
+    let split = m.pos + 7;
+    let recs = [
+        block(m.pos - 10, split, 50),
+        block(split + 1, last + 20, 45),
+    ];
+    assert_eq!(
+        site_both_ways(&d, &recs, "VEL_01N01"),
+        ("called".to_owned(), Some(0), String::new())
+    );
+    // The weaker block sets the call's quality.
+    let recs = [block(m.pos - 10, split, 50), block(split + 1, last + 20, 7)];
+    let (plain, _) = both_ways(&d, &recs);
+    let (sites, _) = read_vcf(&plain.to_string_lossy(), read_markers(&markers()).unwrap()).unwrap();
+    assert_eq!(sites["VEL_01N01"].weak, "GQ 7 under 20");
+    // A one-base gap between the blocks leaves the marker unread.
+    let recs = [
+        block(m.pos - 10, split, 50),
+        block(split + 2, last + 20, 45),
+    ];
+    assert_eq!(site_both_ways(&d, &recs, "VEL_01N01").0, "absent");
+    // A block that is not 0/0 does not fill the rest.
+    let other = format!(
+        "{}\t{}\t.\tA\t<*>\t0\t.\tEND={}\tGT:GQ:MIN_DP\t./.:50:20\n",
+        m.chrom,
+        split + 1,
+        last + 20
+    );
+    let recs = [block(m.pos - 10, split, 50), other];
+    assert_ne!(site_both_ways(&d, &recs, "VEL_01N01").0, "called");
+}
+
+#[test]
 fn a_weak_subgroup_call_is_named_and_h_deficiency_is_reported_without_abo_markers() {
     let d = dir("abo-1061-bombay");
     let reads = || Some(depth(&d, 2.0, &HashMap::new()));

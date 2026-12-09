@@ -139,21 +139,29 @@ pub fn norm_chrom(c: &str) -> String {
     }
 }
 
-/// The sites at each (chrom, pos), in table order.
-struct ByPos(HashMap<String, BTreeMap<i64, Vec<usize>>>);
+/// The sites at each (chrom, pos), in table order, and the longest marker
+/// REF (a record can start inside a marker that far back).
+struct ByPos(HashMap<String, BTreeMap<i64, Vec<usize>>>, i64);
 
 impl ByPos {
     fn new(sites: &Genotyped) -> ByPos {
         let mut m: HashMap<String, BTreeMap<i64, Vec<usize>>> = HashMap::new();
+        let mut longest = 1;
         for (i, s) in sites.values().enumerate() {
             m.entry(s.row.chrom.clone())
                 .or_default()
                 .entry(s.row.pos)
                 .or_default()
                 .push(i);
+            longest = longest.max(ref_len(&s.row));
         }
-        ByPos(m)
+        ByPos(m, longest)
     }
+}
+
+/// The number of reference bases a marker spans (at least one).
+fn ref_len(m: &Marker) -> i64 {
+    i64::try_from(m.ref_.len().max(1)).unwrap_or(1)
 }
 
 /// `int(s)` as Python reads a POS.
@@ -295,6 +303,9 @@ struct Evidence {
     phase_conflict: bool,
     /// Why the first weak call of a marker ALT is weak.
     alt_weak: Option<String>,
+    /// The parts of a multi-base marker's REF span that reference blocks
+    /// and 0/0 records read, inclusive, each with its quality.
+    tiles: Vec<(i64, i64, Quality)>,
 }
 
 impl Evidence {
@@ -335,8 +346,46 @@ impl Evidence {
         }
     }
 
+    /// A reference call when no record read the marker on its own but
+    /// reference blocks and 0/0 records together read every base of its REF
+    /// span (a gVCF splits blocks where the GQ bin changes), with the
+    /// weakest GQ and depth among them.
+    fn tiled(&self, m: &Marker) -> Option<Reading> {
+        let (first, last) = (m.pos, m.pos + ref_len(m) - 1);
+        let mut tiles: Vec<&(i64, i64, Quality)> = self.tiles.iter().collect();
+        tiles.sort_by_key(|t| t.0);
+        let mut next = first;
+        let mut worst = Quality::default();
+        let low = |a: &Option<(String, f64)>, b: &Option<(String, f64)>| match (a, b) {
+            (Some(x), Some(y)) => Some(if y.1 < x.1 { y.clone() } else { x.clone() }),
+            (x, y) => x.clone().or_else(|| y.clone()),
+        };
+        for (from, to, q) in tiles {
+            if *from > next || next > last {
+                break;
+            }
+            if *to >= next {
+                next = to + 1;
+            }
+            worst.gq = low(&worst.gq, &q.gq);
+            worst.dp = low(&worst.dp, &q.dp);
+        }
+        (next > last).then(|| Reading {
+            weight: Weight::Reference,
+            status: Status::Called,
+            n: Some(0),
+            note: String::new(),
+            alts: BTreeMap::new(),
+            weak: worst.weak(),
+            phase: None,
+        })
+    }
+
     /// The site as the records leave it; `Absent` when none said anything.
-    fn settle(self, site: &mut Site) {
+    fn settle(mut self, site: &mut Site) {
+        if self.span.is_none() && self.best.is_none() {
+            self.best = self.tiled(&site.row);
+        }
         if let Some(note) = self.span {
             site.status = Status::NoCall;
             site.n = None;
@@ -461,11 +510,20 @@ fn apply_record(
         }
     };
     let span = block_end.map_or(span, |e| span.max(e - p + 1));
+    let reach = p.saturating_add(span) - 1;
+    // The multi-base markers whose REF span the record reads part of, from
+    // one that starts up to the longest marker REF before it.
+    let partial: Vec<(i64, usize)> = here
+        .range(p.saturating_sub(by_pos.1 - 1)..=reach)
+        .filter(|(at, _)| only.is_none_or(|o| o == **at))
+        .flat_map(|(at, names)| names.iter().map(move |&i| (*at, i)))
+        .filter(|&(at, i)| ref_len(&sites[i].row) > 1 && at + ref_len(&sites[i].row) > p)
+        .collect();
     let mut hits = here
         .range(p..p.saturating_add(span))
         .filter(|(at, _)| only.is_none_or(|o| o == **at))
         .peekable();
-    if hits.peek().is_none() {
+    if hits.peek().is_none() && partial.is_empty() {
         return;
     }
     let f: Vec<&str> = line.split('\t').collect();
@@ -483,6 +541,19 @@ fn apply_record(
         .unwrap_or(".");
     let alleles: Vec<&str> = gt.split(['/', '|']).collect();
     let quality = Quality::of(&fmt, &smp, gt);
+    // A reference block or a 0/0 record reads the reference at every base
+    // it reaches.
+    if matches!(filt, "PASS" | "." | "RefCall")
+        && alleles.len() == 2
+        && alleles.iter().all(|a| *a == "0")
+    {
+        for &(at, i) in &partial {
+            let last = at + ref_len(&sites[i].row) - 1;
+            ev[i]
+                .tiles
+                .push((p.max(at), reach.min(last), quality.clone()));
+        }
+    }
     // A block covers a marker when it reaches the marker's last REF base.
     let covers = |i: usize, at: i64| {
         block_end.is_some_and(|e| {
@@ -722,18 +793,21 @@ fn indexed_records(path: &str, sites: &Genotyped) -> Result<Option<Vec<(i64, Str
     drop(lines);
     // Each marker position once, in table order; the index's names that
     // read as its chromosome, in file order.
-    let mut wanted: IndexMap<(String, i64), ()> = IndexMap::new();
+    // Each marker position once with its longest REF, so a record that
+    // starts inside a multi-base marker is read too.
+    let mut wanted: IndexMap<(String, i64), i64> = IndexMap::new();
     for s in sites.values() {
-        wanted.insert((s.row.chrom.clone(), s.row.pos), ());
+        let len = wanted.entry((s.row.chrom.clone(), s.row.pos)).or_insert(1);
+        *len = (*len).max(ref_len(&s.row));
     }
     let names: Vec<String> = reader.index().names().to_vec();
     let mut out = Vec::new();
-    for (chrom, pos) in wanted.keys() {
-        let Ok(beg) = u64::try_from(*pos - 1) else {
+    for ((chrom, pos), len) in &wanted {
+        let (Ok(beg), Ok(len)) = (u64::try_from(*pos - 1), u64::try_from(*len)) else {
             continue;
         };
         for name in names.iter().filter(|n| norm_chrom(n) == *chrom) {
-            for got in reader.query(name, beg, beg + 1) {
+            for got in reader.query(name, beg, beg + len) {
                 let Ok(raw) = got else {
                     return Ok(None);
                 };
