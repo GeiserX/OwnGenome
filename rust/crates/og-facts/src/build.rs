@@ -1619,6 +1619,30 @@ fn prs_facts(ctx: &mut Ctx<'_>, summary: &Value) {
         if let Some(m) = matched {
             put(&mut value, "matched_pct", Value::Float(m));
         }
+        let mut limitations = vec![s(&format!(
+            "A percentile within the {group} reference group, not an absolute risk."
+        ))];
+        // A score built for one sex, and the chrX rows left out of it, as
+        // the reports show them (og prs table's Applies_To, Sex_Check, ChrX).
+        let applies_to = text(row, &["applies_to"]).filter(|a| matches!(*a, "female" | "male"));
+        if let Some(a) = applies_to {
+            put(&mut value, "applies_to", s(a));
+        }
+        let sex_check = text(row, &["sex_check"]).filter(|c| !matches!(*c, "" | "."));
+        if let Some(c) = sex_check {
+            put(&mut value, "sex_check", s(c));
+        }
+        if let (Some(a), Some(og_summary::prs::SEX_NOT_DECLARED)) = (applies_to, sex_check) {
+            let who = if a == "female" { "women" } else { "men" };
+            limitations.push(s(&format!(
+                "This score was built for {who} only. No sex was declared for this sample, so the percentile is shown whatever the sample's sex."
+            )));
+        }
+        if let Some(x) = text(row, &["chrx"]).filter(|x| x.contains("left out")) {
+            limitations.push(s(&clean_text(&format!(
+                "Variants of this score on chrX were not scored ({x}), so the percentile rests on the other variants only."
+            ))));
+        }
         let adult = condition.to_lowercase().contains("alzheimer");
         let pct_text = pycompat::fmt::repr(pct);
         let mut fact = obj([
@@ -1643,12 +1667,7 @@ fn prs_facts(ctx: &mut Ctx<'_>, summary: &Value) {
                 "confidence",
                 obj([("level", s(conf)), ("basis", s(&basis))]),
             ),
-            (
-                "limitations",
-                Value::Array(vec![s(&format!(
-                    "A percentile within the {group} reference group, not an absolute risk."
-                ))]),
-            ),
+            ("limitations", Value::Array(limitations)),
         ]);
         put(
             &mut fact,

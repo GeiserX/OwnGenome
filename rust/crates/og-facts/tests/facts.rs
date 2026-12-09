@@ -3174,3 +3174,57 @@ fn unread_step36_leaves_an_untyped_hla_locus_not_assessed() {
     assert_eq!(st(coverage(&b, "HLA-B")[0], &["state"]), "partial");
     assert!(fact(&b, "hla", "HLA-B").is_empty());
 }
+
+#[test]
+fn a_sex_specific_prs_says_who_it_was_built_for_and_what_chrx_lost() {
+    // No sex declared: og prs table keeps both one-sex scores' percentiles
+    // and leaves the prostate score's 8 chrX rows out.
+    let scores = r#""prs":{"state":"ok","source":"prs/x.tsv","data":{"scores":[
+        {"condition":"Breast cancer","pgs_id":"PGS000004","matched":"300","total":"313","percentile":"70.0","group":"EUR","evaluated_in":["EUR"],
+         "applies_to":"female","sex_check":"no sex declared","chrx":"0"},
+        {"condition":"Prostate cancer","pgs_id":"PGS000662","matched":"260","total":"269","percentile":"55.0","group":"EUR","evaluated_in":["EUR"],
+         "applies_to":"male","sex_check":"no sex declared","chrx":"8 left out"},
+        {"condition":"Coronary artery disease","pgs_id":"PGS000018","matched":"1900","total":"2000","percentile":"86.0","group":"EUR","evaluated_in":["EUR"],
+         "applies_to":"","sex_check":"","chrx":"0"}]}}"#;
+    let (b, _) = run("prs-sex", &swap("prs", scores));
+    let by_id = |id: &str| {
+        *facts(&b)
+            .iter()
+            .filter(|f| st(f, &["category"]) == "prs")
+            .collect::<Vec<_>>()
+            .iter()
+            .find(|f| st(f, &["value", "pgs_id"]) == id)
+            .unwrap_or_else(|| panic!("{id}: {:?}", facts(&b)))
+    };
+    let limits = |f: &Value| -> Vec<String> {
+        arr(f, "limitations")
+            .iter()
+            .map(|l| match l {
+                Value::Str(t) => t.clone(),
+                _ => String::new(),
+            })
+            .collect()
+    };
+    let breast = by_id("PGS000004");
+    assert_eq!(st(breast, &["value", "applies_to"]), "female");
+    assert_eq!(st(breast, &["value", "sex_check"]), "no sex declared");
+    assert!(
+        limits(breast)
+            .iter()
+            .any(|l| l.contains("built for women only")),
+        "{breast:?}"
+    );
+    let prostate = by_id("PGS000662");
+    assert_eq!(st(prostate, &["value", "applies_to"]), "male");
+    let l = limits(prostate);
+    assert!(l.iter().any(|l| l.contains("built for men only")), "{l:?}");
+    assert!(
+        l.iter()
+            .any(|l| l.contains("chrX were not scored (8 left out)")),
+        "{l:?}"
+    );
+    // A score for both sexes says neither.
+    let cad = by_id("PGS000018");
+    assert!(get(cad, &["value", "applies_to"]).is_none(), "{cad:?}");
+    assert_eq!(limits(cad).len(), 1, "{cad:?}");
+}
