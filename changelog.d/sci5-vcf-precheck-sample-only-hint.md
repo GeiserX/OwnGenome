@@ -1,0 +1,1 @@
+- When a VCF holds more than one sample, the intake message and `validate-setup.sh` now also give the split with `bcftools view -s <name>` alone, for a file that lists every site for every sample, such as a chip or array export. The `-a -c 1` split dropped every site where that person is 0/0, and PRS, fine-scale ancestry and blood groups read those calls.

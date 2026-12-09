@@ -3103,7 +3103,9 @@ impl Check {
                 ));
                 r.say("         bcftools index -t /genome/<name>/vcf/<name>.vcf.gz");
                 r.say("       (-a drops the ALT alleles that sample does not carry, -c 1 the sites where it carries none:");
-                r.say("       the result is a variant-only VCF)");
+                r.say("       the result is a variant-only VCF, which suits a joint-called file)");
+                r.say("       A file that lists every site for every sample, such as a chip or array export, holds 0/0");
+                r.say("       calls that later steps read. Split it with -s <name> alone, without -a -c 1, so they stay.");
             } else if n == 1 {
                 r.pass(&format!("VCF holds one sample ({samples})"));
             }
