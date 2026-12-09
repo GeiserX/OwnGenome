@@ -9,7 +9,10 @@ use crate::model::{Malformed, Section, State, py};
 
 pub const CLINVAR_FREQ_NOTE: &str = "Check every P/LP hit's population frequency, a heterozygous hit in a dominant gene as \
     well as a homozygous one: a hit above 1% in gnomAD is unlikely to be a high-penetrance \
-    finding, and a hit whose frequency is unknown has not been checked.";
+    finding, and a hit whose frequency is unknown has not been checked. ClinVar evidence \
+    comes unevenly from different ancestries, and some older P/LP records have proven to be \
+    common, benign variants in under-studied groups; check the condition-specific record and \
+    the variant's frequency in the matching population.";
 pub const CALLABILITY_NOTE: &str = "A gene listed as not read could not be read reliably: too few of its reads were placed \
     on it with confidence, so a 'no finding' in it says nothing. A gene with a caller of \
     its own is left to that caller's section.";
@@ -493,5 +496,18 @@ mod tests {
                 "{k}: {t}"
             );
         }
+    }
+
+    /// The ClinVar card says that P/LP evidence is uneven across ancestries
+    /// and that the frequency to check is the one of the matching
+    /// population, not only the global one.
+    #[test]
+    fn the_clinvar_note_says_evidence_is_uneven_across_ancestries() {
+        let t = text("CLINVAR_FREQ_NOTE").unwrap();
+        assert!(
+            t.contains("comes unevenly from different ancestries"),
+            "{t}"
+        );
+        assert!(t.contains("frequency in the matching population"), "{t}");
     }
 }
