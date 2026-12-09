@@ -485,6 +485,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let d = sec.data;
             let call = string(d, "call");
             let label = match call {
+                "not_detected" if sex_loss::depth_only(&sec)? => sex_loss::DEPTH_ONLY_LABEL,
                 "not_detected" => "not detected above 10%",
                 "gain" => "an extra copy, not a loss",
                 "not_estimated" => "not estimated",

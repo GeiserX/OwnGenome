@@ -1433,6 +1433,39 @@ fn the_telomere_mosaic_paralog_and_export_cards() {
             && card_m.contains("badge-gray\">not detected above 10%<"),
         "mosaic: not detected says 'above 10%', a missing depth ratio prints '?':\n{txt}"
     );
+    // A woman's chrX with no allele-fraction estimate: depth cannot see a
+    // copy-neutral loss, so the negative is limited to a copy loss.
+    let female_no_af = with(&[
+        ("sex", "female"),
+        ("chrom", "chrX"),
+        ("depth_ratio", "0.990"),
+        ("depth_ratio_expected", "1.0"),
+        ("loss_depth", "0.010"),
+        ("loss_depth_low", "-0.020"),
+        ("loss_depth_high", "0.040"),
+        ("call", "not_detected"),
+    ]);
+    let (txt, html) = mosaic_table(&female_no_af);
+    let card_m = card(&html, "Mosaic Loss of Chromosome Y or X");
+    let depth_only = "no copy loss seen in depth; copy-neutral loss not assessed";
+    assert!(
+        txt.contains(&format!("chrX: {depth_only} ("))
+            && !txt.contains("not detected above 10%")
+            && card_m.contains(&format!("badge-gray\">{depth_only}<")),
+        "mosaic: a chrX negative from depth alone says copy-neutral loss was not assessed:\n{txt}"
+    );
+    let mut female_af = female_no_af.clone();
+    female_af.extend([
+        ("x_het_sites", "600"),
+        ("loss_af", "0.010"),
+        ("loss_af_low", "-0.010"),
+        ("loss_af_high", "0.030"),
+    ]);
+    let (txt, _) = mosaic_table(&female_af);
+    assert!(
+        txt.contains("chrX: not detected above 10%") && !txt.contains(depth_only),
+        "mosaic: with allele fractions the chrX negative covers both kinds of loss:\n{txt}"
+    );
     put(
         &format!("{d}/qc/S_sample_qc.tsv"),
         "key\tvalue\nsample\tS\ninferred_sex\tmale\n",
