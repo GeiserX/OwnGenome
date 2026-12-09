@@ -100,8 +100,11 @@ const TOP: usize = 20;
 /// Two runs on the same panel give the same axes; a PC whose present-day
 /// coordinates correlate less than this between the two is a mismatch.
 const MIN_AXIS_CORRELATION: f64 = 0.999;
-const CAVEAT: &str = "Closeness on a PCA is genetic similarity, not descent: a genome near an ancient group \
-shares ancestry with it, it does not descend from those people.";
+pub const CAVEAT: &str = "Closeness on a PCA is genetic similarity, not descent: it neither shows nor rules out \
+descent from those people.";
+/// The axes come from present-day West Eurasians only.
+pub const SCOPE_NOTE: &str = "The axes describe West Eurasia: a genome with most of its ancestry from elsewhere \
+falls at the edge.";
 const QPADM_NOTE: &str = "qpAdm models of ancestry proportions are not part of this step.";
 
 /// The `.anno` columns read, matched by the start of the header cell (the
@@ -1316,6 +1319,11 @@ fn svg_plot(
         ly + 26,
         e(CAVEAT)
     ));
+    out.push(format!(
+        "<text x=\"{LEFT}\" y=\"{}\" font-size=\"12\">{}</text>",
+        ly + 42,
+        e(SCOPE_NOTE)
+    ));
     out.push("</svg>".to_owned());
     Ok(out.join("\n") + "\n")
 }
@@ -1459,7 +1467,12 @@ fn cmd_report(a: &Args, out: &mut dyn Write) -> Result<()> {
             fixed(r.distance, 4)
         ));
     }
-    lines.extend([String::new(), CAVEAT.to_owned(), QPADM_NOTE.to_owned()]);
+    lines.extend([
+        String::new(),
+        CAVEAT.to_owned(),
+        SCOPE_NOTE.to_owned(),
+        QPADM_NOTE.to_owned(),
+    ]);
     let body = lines.join("\n") + "\n";
     files.put(PathBuf::from(a.req("--out-svg")), svg.as_bytes())?;
     files.put(PathBuf::from(a.req("--out-txt")), body.as_bytes())?;
