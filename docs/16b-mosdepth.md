@@ -10,7 +10,7 @@ Reads the BAM file and computes:
 1. **Mean coverage** per chromosome and genome-wide
 2. **Coverage distribution** — cumulative fraction of bases at each depth level
 3. **Region coverage** — mean depth in 500bp windows across the genome
-4. **Threshold report** — fraction of bases at 1x, 5x, 10x, 15x, 20x, 30x, 50x depth
+4. **Threshold report** — for each 500bp window (or capture region), the number of its bases at or above 1x, 5x, 10x, 15x, 20x, 30x and 50x depth
 5. **Gene callability** — for each gene of `assets/callability_genes.tsv` on chr1-22, X and Y, and for each coding exon of those genes in `assets/callability_exons.tsv`, the bases with 10 or more reads of mapping quality 20 or more (a second mosdepth pass, which counts the two mates of a pair once where they overlap)
 
 ## Why
@@ -48,7 +48,7 @@ export GENOME_DIR=/path/to/data
 | `mosdepth/<sample>.mosdepth.summary.txt` | Per-chromosome mean coverage + genome total |
 | `mosdepth/<sample>.mosdepth.global.dist.txt` | Cumulative coverage distribution (for plotting) |
 | `mosdepth/<sample>.regions.bed.gz` | Mean depth per 500bp window |
-| `mosdepth/<sample>.thresholds.bed.gz` | Fraction of bases at 1x/5x/10x/15x/20x/30x/50x |
+| `mosdepth/<sample>.thresholds.bed.gz` | Bases at or above 1x/5x/10x/15x/20x/30x/50x in each 500bp window (or capture region): counts, not fractions |
 | `mosdepth/<sample>_callability.bed.gz` | Per gene of `assets/callability_genes.tsv` with a position: chrom, start, end, gene, and the bases with 10 or more reads of MAPQ 20 or more (mosdepth's thresholds table, column `10X`) |
 | `mosdepth/<sample>_callability_exons.bed.gz` | The same per coding exon of those genes in `assets/callability_exons.tsv`, the region named `GENE:exonN`; only when the exon table names a gene of the gene table |
 
@@ -72,7 +72,7 @@ total   3088286401  91784821430    29.72   0    312
 
 ### Threshold report
 
-Shows what fraction of each region is covered at key depths:
+`<sample>.thresholds.bed.gz` holds, for each region (a 500bp window, or a capture region), the number of its bases at or above each depth: a count, not a fraction. For a whole genome, the genome-wide share at a depth is in the `total` rows of `<sample>.mosdepth.global.dist.txt` (depth, then the fraction of bases at or above it). For a capture BED, divide a column's sum by the sum of the region lengths (end minus start) in the same file. These rules apply to those shares:
 - **>95% at 10x**: Adequate for most germline variant callers
 - **>90% at 20x**: Good quality WGS
 - **>80% at 30x**: High-quality WGS
