@@ -20,7 +20,7 @@ Part of [Interpreting Your Results](../interpreting-results.md). Read [Before Yo
 | NAT2 | Isoniazid (TB), hydralazine | Slow acetylators have more side effects |
 | UGT1A1 | Irinotecan, atazanavir | Two \*28 alleles are associated with Gilbert syndrome (elevated bilirubin) |
 
-**What to do:** Share the PharmCAT report with your prescribing physician or pharmacist. PharmCAT is a research tool — its authors explicitly note that missing positions, unphased input, and undetected structural variation (especially CYP2D6) can affect genotype and phenotype calls. The report is a valuable starting point for pharmacogenomic-guided prescribing, but clinical confirmation may be warranted before making medication changes, especially for high-risk drugs (DPYD, CYP2D6-dependent opioids).
+**What to do:** Share the PharmCAT report with your prescribing physician or pharmacist. PharmCAT is a research tool — its authors explicitly note that missing positions, unphased input, and undetected structural variation (especially CYP2D6) can affect genotype and phenotype calls. The report is a starting point for a talk with your prescriber, not a result to act on alone. Confirm any result in a certified clinical laboratory before a prescription changes, above all for high-risk drugs: fluoropyrimidines (DPYD), clopidogrel (CYP2C19) and CYP2D6-dependent opioids.
 
 ---
 
