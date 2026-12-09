@@ -11,7 +11,7 @@
 //! the GQ and the DP it carries, so `og clinvar hits` and the reports judge
 //! it against the call floor as they judge a single call.
 
-use crate::text::{cmp_digits, is_digits, nth, split};
+use crate::text::{cmp_digits, cmp_quality, is_digits, is_quality, nth, split};
 
 /// A genotype that carries an ALT allele on a haplotype the GT can name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,9 +46,16 @@ pub fn gt_of<'a>(fmt: &[u8], smp: &'a [u8]) -> &'a [u8] {
 }
 
 /// A call's FORMAT value `key` (GQ or DP) as `og clinvar hits` reads it:
-/// the last such key's value when it is a whole number, else none.
+/// the last such key's value when it is a whole number, or for GQ a number
+/// with a fraction ([`is_quality`]), else none.
 pub fn metric<'a>(fmt: &[u8], smp: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
-    format_value(fmt, smp, key, false).filter(|v| is_digits(v))
+    format_value(fmt, smp, key, false).filter(|v| {
+        if key == b"GQ" {
+            is_quality(v)
+        } else {
+            is_digits(v)
+        }
+    })
 }
 
 /// How the VCF header defines one metric (GQ or DP).
@@ -56,9 +63,13 @@ pub fn metric<'a>(fmt: &[u8], smp: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
 pub enum Declared {
     /// A `##FORMAT` line defines it as a whole number (`Type=Integer`).
     Integer,
-    /// A `##FORMAT` line defines it with another type, such as the
-    /// `Type=Float` GQ FreeBayes writes: `og clinvar hits` reads no value
-    /// that is not a whole number, so such a call is not judged on it.
+    /// A `##FORMAT` line defines GQ as a decimal (`Type=Float`, as FreeBayes
+    /// writes it), which [`metric`] reads. A caller may define it and write
+    /// it on no call (FreeBayes without `-=`), so it is measured only where
+    /// a part has it.
+    Float,
+    /// A `##FORMAT` line defines it with another type, such as a
+    /// `Type=Float` DP: a call without a value for it is not judged on it.
     Other,
     /// No `##FORMAT` line defines it.
     Absent,
@@ -76,8 +87,12 @@ impl Declared {
             match c {
                 b'"' => quoted = !quoted,
                 b',' | b'>' if !quoted => {
-                    if &rest[start..i] == b"Type=Integer" {
+                    let field = &rest[start..i];
+                    if field == b"Type=Integer" {
                         return Some(Declared::Integer);
+                    }
+                    if key == b"GQ" && field == b"Type=Float" {
+                        return Some(Declared::Float);
                     }
                     start = i + 1;
                 }
@@ -89,16 +104,17 @@ impl Declared {
 }
 
 /// The value of one metric (GQ or DP) on the combined record of parts with
-/// values `a` and `b`: the lower of the two. A part with no whole-number
-/// value counts as `0` when the header defines the metric as a whole number
-/// (`Type=Integer`), or defines no type for it while the other part has it:
-/// nothing measured supports that part. When the header defines the metric
-/// with another type, a part without a whole number gives the combined
+/// values `a` and `b` ([`metric`]): the lower of the two, a GQ of `12.5`
+/// below one of `35`. A part with no value counts as `0` when the header
+/// defines the metric as a whole number (`Type=Integer`), or defines GQ as
+/// a decimal (`Type=Float`) or no type for the metric while the other part
+/// has it: nothing measured supports that part. When the header defines the
+/// metric with another type, a part without a value gives the combined
 /// record no value, as `og clinvar hits` judges no such single call on it.
 /// A metric neither part has, and no `Type=Integer` line defines, stays off.
 pub fn weakest(a: Option<&[u8]>, b: Option<&[u8]>, declared: Declared) -> Option<Vec<u8>> {
     match (a, b, declared) {
-        (Some(x), Some(y), _) => Some(if cmp_digits(x, y).is_le() { x } else { y }.to_vec()),
+        (Some(x), Some(y), _) => Some(if cmp_quality(x, y).is_le() { x } else { y }.to_vec()),
         (None, None, Declared::Integer) => Some(b"0".to_vec()),
         (None, None, _) | (_, _, Declared::Other) => None,
         _ => Some(b"0".to_vec()),
@@ -246,18 +262,33 @@ mod tests {
 
     #[test]
     fn a_combined_record_takes_the_weaker_part() {
-        use Declared::{Absent, Integer, Other};
+        use Declared::{Absent, Float, Integer, Other};
         let w = |a: Option<&[u8]>, b: Option<&[u8]>, d| weakest(a, b, d);
         assert_eq!(w(Some(b"40"), Some(b"9"), Integer), Some(b"9".to_vec()));
         assert_eq!(w(Some(b"9"), Some(b"40"), Absent), Some(b"9".to_vec()));
         assert_eq!(w(Some(b"9"), Some(b"40"), Other), Some(b"9".to_vec()));
         assert_eq!(w(Some(b"010"), Some(b"9"), Integer), Some(b"9".to_vec()));
+        assert_eq!(
+            w(Some(b"35.0"), Some(b"12.5"), Other),
+            Some(b"12.5".to_vec())
+        );
+        assert_eq!(w(Some(b"9"), Some(b"12.5"), Other), Some(b"9".to_vec()));
         assert_eq!(w(Some(b"40"), None, Integer), Some(b"0".to_vec()));
         assert_eq!(w(Some(b"40"), None, Absent), Some(b"0".to_vec()));
         assert_eq!(w(None, Some(b"40"), Absent), Some(b"0".to_vec()));
         assert_eq!(w(Some(b"40"), None, Other), None);
         assert_eq!(w(None, None, Integer), Some(b"0".to_vec()));
         assert_eq!(w(None, None, Absent), None);
+        // A Float GQ: a part without one beside a weak 12.5 counts as 0, so
+        // the combined record stays weak; with none on either part (a
+        // caller that defines it and writes none), it stays off.
+        assert_eq!(w(Some(b"12.5"), None, Float), Some(b"0".to_vec()));
+        assert_eq!(w(None, Some(b"35.0"), Float), Some(b"0".to_vec()));
+        assert_eq!(
+            w(Some(b"35.0"), Some(b"12.5"), Float),
+            Some(b"12.5".to_vec())
+        );
+        assert_eq!(w(None, None, Float), None);
         assert_eq!(w(None, None, Other), None);
     }
 
@@ -267,11 +298,17 @@ mod tests {
         let int = "##FORMAT=<ID=GQ,Number=1,Type=Integer,Description=\"q\">";
         let float = "##FORMAT=<ID=GQ,Number=1,Type=Float,Description=\"q\">";
         assert_eq!(d(int, "GQ"), Some(Declared::Integer));
-        assert_eq!(d(float, "GQ"), Some(Declared::Other));
+        // GQ is read as a decimal too, so a Float GQ is measured where a
+        // part has it; a Float DP is not, as DP is read as a whole number.
+        assert_eq!(d(float, "GQ"), Some(Declared::Float));
+        assert_eq!(
+            d("##FORMAT=<ID=DP,Number=1,Type=Float>", "DP"),
+            Some(Declared::Other)
+        );
         assert_eq!(d(int, "DP"), None);
         assert_eq!(d("##INFO=<ID=GQ,Number=1,Type=Integer>", "GQ"), None);
         assert_eq!(d("##FORMAT=<ID=GQX,Number=1,Type=Integer>", "GQ"), None);
-        let said = "##FORMAT=<ID=GQ,Number=1,Type=Float,Description=\"was Type=Integer,\">";
+        let said = "##FORMAT=<ID=GQ,Number=1,Type=String,Description=\"was Type=Integer,\">";
         assert_eq!(d(said, "GQ"), Some(Declared::Other));
         let last = "##FORMAT=<ID=DP,Description=\"Depth\",Type=Integer>";
         assert_eq!(d(last, "DP"), Some(Declared::Integer));
@@ -289,7 +326,22 @@ mod tests {
         assert_eq!(m("GT:GQ:DP", "0/1:3:2", "GQ"), Some(b"3".to_vec()));
         assert_eq!(m("GT:GQ:DP", "0/1:3:2", "DP"), Some(b"2".to_vec()));
         assert_eq!(m("GT:GQ", "0/1:.", "GQ"), None);
-        assert_eq!(m("GT:GQ", "0/1:4.5", "GQ"), None);
+        assert_eq!(m("GT:GQ", "0/1:4.5", "GQ"), Some(b"4.5".to_vec()));
+        assert_eq!(m("GT:DP", "0/1:4.5", "DP"), None);
+        // VCF Float syntax, as bcftools re-encodes it: an exponent, a bare
+        // fraction or a bare point is a value.
+        for good in ["2.5e-05", "1e3", "4.", ".5", "+7"] {
+            assert_eq!(
+                m("GT:GQ", &format!("0/1:{good}"), "GQ"),
+                Some(good.as_bytes().to_vec()),
+                "{good}"
+            );
+        }
+        for bad in [
+            "-1", "-2.5e-05", "nan", "NaN", "inf", "Inf", "1e400", " 5", ".",
+        ] {
+            assert_eq!(m("GT:GQ", &format!("0/1:{bad}"), "GQ"), None, "{bad}");
+        }
         assert_eq!(m("GT:GQ", "0/1", "GQ"), None);
         assert_eq!(m("GT", "0/1", "DP"), None);
     }

@@ -17,11 +17,14 @@
 //! GQ and DP, the weaker part's value ([`crate::hap::weakest`]): `0` when a
 //! part lacks a value the VCF measures (a `##FORMAT` line defines it as a
 //! whole number, `Type=Integer`, or the other part has it while no line
-//! defines it). A metric defined with another type, such as FreeBayes's
-//! `Type=Float` GQ, is never read as 0: a part without a whole number there
-//! leaves it off the combined record. So a combined allele of weak or unmeasured parts is a
-//! low-confidence call to `og clinvar hits` and the reports, and leaves the
-//! headline count as any low-confidence call does.
+//! defines it). A GQ defined as a decimal (`Type=Float`, as FreeBayes writes
+//! it) is read as a value, `12.5` say: a part without one counts as `0`
+//! when the other part has one, and with none on either part the combined
+//! record has none. A metric defined with another type is never read as 0:
+//! a part without a value leaves it off the combined record. So a combined
+//! allele of weak or unmeasured parts is a low-confidence call to `og clinvar
+//! hits` and the reports, and leaves the headline count as any
+//! low-confidence call does.
 //!
 //! - [`Mode::Build`] reads the sample's split, left-aligned calls and writes
 //!   the combined records, reading the reference bases from the FASTA.

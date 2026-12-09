@@ -304,7 +304,9 @@ impl Hit {
             HashMap::new()
         };
         let dp = digits(fmt.get("DP").copied());
-        let gq = digits(fmt.get("GQ").copied());
+        // A fractional GQ (FreeBayes writes GQ as a Float) keeps its whole
+        // part ([`text::gq`]).
+        let gq = text::gq(fmt.get("GQ").copied());
         let array = array || r[7].split(';').any(|item| item == ARRAY_ROW);
         let call_evidence = unverified_call(array, gq.is_some(), dp.is_some());
         let pos = text::pos(r)?;
@@ -639,7 +641,9 @@ fn conflicting(path: &str, hide: bool) -> Result<Value, String> {
             ("clinvar_condition", opt_s(dot("condition"))),
             ("clinvar_condition_ids", Value::Array(ids)),
             ("dp", n("dp")),
-            ("gq", n("gq")),
+            // A fractional GQ keeps its whole part ([`text::gq`]), as on
+            // the hits; DP stays a whole number.
+            ("gq", opt_int(text::gq(text::cell(&r, "gq")))),
             (
                 "low_confidence",
                 Value::Bool(text::cell(&r, "low_confidence") == Some("yes")),
@@ -711,6 +715,28 @@ mod conflicting_tests {
                 Value::Str("OMIM:101000".into())
             ])
         );
+        assert_eq!(r["low_confidence"], Value::Bool(true));
+        assert_eq!(r["gq"], Value::Int(20));
+        // `og clinvar conflicting-hits` writes a FreeBayes Float GQ as it
+        // stands: a low 12.5 is kept, so the report shows the GQ beside the
+        // low-confidence mark, not the depth alone.
+        let p = write(
+            "float.tsv",
+            &format!(
+                "{HEAD}chr22\t100\tC\tT\thet\tNF2\t9900101\t1\tcriteria provided, conflicting classifications\tPathogenic(2), Uncertain_significance(1)\t2\t.\t.\t30\t12.5\tyes\n"
+            ),
+        );
+        let Value::Object(v) = conflicting(&p, false).unwrap() else {
+            panic!("not an object")
+        };
+        let Value::Array(h) = &v["hits"] else {
+            panic!("no hits")
+        };
+        let Value::Object(r) = &h[0] else {
+            panic!("no row")
+        };
+        assert_eq!(r["gq"], Value::Int(12));
+        assert_eq!(r["dp"], Value::Int(30));
         assert_eq!(r["low_confidence"], Value::Bool(true));
         let p = write("empty.tsv", HEAD);
         let Value::Object(v) = conflicting(&p, false).unwrap() else {
@@ -1134,6 +1160,34 @@ mod tests {
         let bare = conditions(&info_map("CLNDN=Medullary_thyroid_carcinoma")).unwrap();
         assert_eq!(bare[0].name, "Medullary thyroid carcinoma");
         assert!(bare[0].ids.is_empty());
+    }
+
+    /// FreeBayes writes GQ as a Float: a GQ of 12.5 under the default floor
+    /// of 30 is a low-confidence call, not a call judged on depth alone.
+    #[test]
+    fn a_fractional_gq_is_judged_against_the_floor() {
+        let rec = |gq: &str| -> Vec<String> {
+            format!(
+                "chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1;CLNSIG=Pathogenic;\
+                 CLNREVSTAT=reviewed_by_expert_panel\tGT:GQ:DP\t0/1:{gq}:35"
+            )
+            .split('\t')
+            .map(str::to_owned)
+            .collect()
+        };
+        let weak = Hit::parse(&rec("12.5"), Floor::default()).unwrap();
+        assert_eq!(weak.gq, Some(12));
+        assert!(weak.low_confidence);
+        assert_eq!(weak.call_evidence, None);
+        let edge = Hit::parse(&rec("29.9"), Floor::default()).unwrap();
+        assert!(edge.low_confidence);
+        // bcftools may re-encode 0.000025 as 2.5e-05.
+        let tiny = Hit::parse(&rec("2.5e-05"), Floor::default()).unwrap();
+        assert_eq!(tiny.gq, Some(0));
+        assert!(tiny.low_confidence);
+        let strong = Hit::parse(&rec("35.0"), Floor::default()).unwrap();
+        assert_eq!(strong.gq, Some(35));
+        assert!(!strong.low_confidence);
     }
 
     #[test]

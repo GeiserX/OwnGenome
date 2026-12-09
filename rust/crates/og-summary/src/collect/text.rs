@@ -261,6 +261,19 @@ pub fn digits(x: Option<&str>) -> Option<i128> {
     x.filter(|v| isdigit(v)).and_then(|v| crate::int(v).ok())
 }
 
+/// A FORMAT/GQ value as the call floor reads it: a whole number, or a
+/// finite decimal of 0 or more in VCF Float syntax (FreeBayes writes GQ as a
+/// Float, and bcftools may re-encode `0.000025` as `2.5e-05`), cut to its
+/// whole part. The floor is a whole number, so `12.5 < 20` exactly when
+/// `12 < 20`, and the call is judged as `og clinvar hits` judges it.
+pub fn gq(x: Option<&str>) -> Option<i128> {
+    digits(x).or_else(|| {
+        x.filter(|v| og_clinvar::text::is_quality(v.as_bytes()))
+            .and_then(|v| og_clinvar::text::number(v.as_bytes()))
+            .map(|n| n.floor() as i128)
+    })
+}
+
 /// `info_map`: a VCF INFO field as a map, a later key over an earlier one.
 pub fn info_map(field: &str) -> HashMap<&str, &str> {
     field
