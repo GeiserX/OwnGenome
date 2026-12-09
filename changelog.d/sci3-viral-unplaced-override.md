@@ -1,0 +1,1 @@
+- Viral DNA (step 47) on a BAM with no unplaced unmapped read keeps a call that the reads it did keep support (on chrEBV, or unmapped beside a mapped mate), with a note that the counts are a floor. Only a genome with no call above the threshold reads "not assessed". Before, every genome read "not assessed", even beside counted reads that met the rule.

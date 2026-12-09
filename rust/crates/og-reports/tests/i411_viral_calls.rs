@@ -363,3 +363,34 @@ fn no_unplaced_unmapped_read_is_not_assessed() {
         "S: 6 viral genomes; not assessed: the BAM has no unplaced unmapped read\n"
     );
 }
+
+/// A BAM with no unplaced unmapped read can still give reads: on chrEBV,
+/// or unmapped beside a mapped mate. Counted evidence keeps its call, with
+/// a note that the counts are a floor; only a negative or a call under the
+/// threshold reads "not assessed".
+#[test]
+fn reads_a_cut_bam_kept_still_count() {
+    let hits: String = (0..30).map(|i| read(EBV, 0, 1 + i * 50, 50)).collect();
+    let o = run(
+        "cut-ebv",
+        Case {
+            depth: HashMap::from([(EBV, depth(|_| 1))]),
+            aligned: HashMap::from([(EBV, 30), (HBV, 3)]),
+            hits: hits
+                + &(0..3)
+                    .map(|i| read(HBV, 0, 1 + i * 100, 50))
+                    .collect::<String>(),
+            unplaced: Some(0),
+        },
+    );
+    assert_eq!(cell(&o, EBV, "call"), "viral DNA found");
+    assert_eq!(cell(&o, EBV, "reads"), "30");
+    assert!(cell(&o, EBV, "note").contains("the counts are a floor"));
+    for acc in [A, B, HBV, VZV, PHIX] {
+        assert_eq!(cell(&o, acc, "call"), "not assessed", "{acc}");
+    }
+    assert_eq!(
+        o.stdout,
+        "S: 6 viral genomes; Human gammaherpesvirus 4 (viral DNA found); the rest not assessed: the BAM has no unplaced unmapped read\n"
+    );
+}
