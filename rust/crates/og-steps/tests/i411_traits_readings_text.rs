@@ -17,7 +17,8 @@
 //!    assay of Powe 2013 reads the types differently (Denburg 2016);
 //! 5. the APOE rule says its odds ratios are of clinic and autopsy studies,
 //!    with their age and sex limits, and the HFE rule cites the cohorts its
-//!    penetrance comes from;
+//!    penetrance comes from, and the SERPINA1 PiSZ and PiMZ readings name
+//!    the liver risk of a Z copy (Fromme 2022);
 //! 6. `og traits table` on synthetic genotypes: the -22018 tag reads its
 //!    "only when -13910 has no genotype" hint whether or not -13910 is
 //!    covered, and the e1/e4 and e1/e2 pairs read e1 on both site rows;
@@ -309,6 +310,38 @@ fn apoe_and_hfe_rules_name_the_limits_of_their_numbers() {
     for p in ["8696333", "18199861", "19554541", "11812557"] {
         assert!(rule[7].split(',').any(|x| x == p), "{p}: {}", rule[7]);
     }
+}
+
+#[test]
+fn serpina1_sz_and_mz_name_the_liver_risk() {
+    let text = read("assets/genotype_rules.tsv");
+    let lines = rule_lines(&text, "SERPINA1");
+    let reading = |pair: &str| -> String {
+        lines
+            .iter()
+            .find(|c| c[0] == "combination" && c[2] == pair)
+            .unwrap_or_else(|| panic!("no SERPINA1 {pair} line"))[4]
+            .clone()
+    };
+    let sz = reading("S/Z");
+    assert!(sz.contains("emphysema"), "{sz}");
+    assert!(sz.contains("liver fibrosis and cirrhosis"), "{sz}");
+    let mz = reading("M/Z");
+    assert!(mz.contains("Smoking"), "{mz}");
+    assert!(mz.contains("modest added risk of liver scarring"), "{mz}");
+    for want in ["alcohol", "obesity", "diabetes"] {
+        assert!(mz.contains(want), "{want}: {mz}");
+    }
+    // No individual risk number in a reading: the odds ratios are the
+    // cohort's, in the note.
+    for r in [&sz, &mz] {
+        assert!(!r.contains("1.7") && !r.contains("3.1"), "{r}");
+    }
+    let rule = lines.iter().find(|c| c[0] == "rule").unwrap();
+    for want in ["Fromme 2022", "UK Biobank", "1.7", "3.1"] {
+        assert!(rule[6].contains(want), "{want}: {}", rule[6]);
+    }
+    assert!(rule[7].split(',').any(|p| p == "33632708"), "{}", rule[7]);
 }
 
 /// `og traits table` over the shipped tables and these genotypes; the
