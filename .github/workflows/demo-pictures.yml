@@ -17,8 +17,8 @@ name: Demo pictures
 # and its partner page on a 390 px phone. Both come back as the artifact
 # `demo-live-picture`.
 #
-# On pull requests it runs only when the picture tooling changes, so a change
-# that breaks the script turns that pull request red. It is not a required
+# On pull requests only live runs, and only when the picture tooling changes,
+# so a change that breaks it turns that pull request red. retake runs by hand. It is not a required
 # check, so the paths filter cannot leave a pull request waiting.
 #
 # Runners: each Linux job runs where the OG_LINUX_RUNNER repo variable says
