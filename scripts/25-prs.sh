@@ -388,8 +388,10 @@ OWN_LINE=$(bash "${PGP_ROOT}/modules/local/prs/pgsc_error_override.sh" "$PGSC_CA
   echo 'docker.runOptions = '"'"'-u $(id -u):$(id -g) --network none'"${MOUNT}'"
 } > "${WORK}/images.config"
 printf 'sampleset,path_prefix,chrom,format\n%s,%s,,vcf\n' "$SAMPLESET" "${WORK}/target" > "${WORK}/samplesheet.csv"
-PGSC_ARGS=()
-if $USE_PANEL; then PGSC_ARGS=(--run_ancestry "$PANEL"); fi
+# --keep_multiallelic: a called record with two ALTs (GT 1/2) stays whole.
+# pgsc_calc's default drops it, losing the effect allele copies it holds.
+PGSC_ARGS=(--keep_multiallelic)
+if $USE_PANEL; then PGSC_ARGS+=(--run_ancestry "$PANEL"); fi
 if $KEEP_AMBIGUOUS; then PGSC_ARGS+=(--keep_ambiguous); fi
 LOG="${WORK}/pgsc_calc.log"
 rc=0
