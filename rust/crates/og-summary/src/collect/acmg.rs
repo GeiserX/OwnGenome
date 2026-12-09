@@ -1585,6 +1585,9 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
     let pheno = phenotypes(i.assets).unwrap_or_default();
     let mut clinvar: Vec<Cand> = Vec::new();
     let mut unverified = HashMap::new();
+    // The alleles step 06's cDNA read check flagged: a HIGH-impact record of
+    // the same allele is held too, even with a sound call of its own.
+    let mut cdna = HashMap::new();
     if let Some(h) = i.hits {
         let (floor, recs) = match h {
             Ok(x) => x,
@@ -1592,7 +1595,10 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
         };
         for r in recs {
             let row = Hit::parse(r, *floor)?;
-            if let Some(reason) = row.call_evidence {
+            if let Some(flag) = &row.cdna_review {
+                cdna.insert(row.key(), flag.clone());
+            }
+            if let Some(reason) = row.evidence() {
                 unverified.insert(row.key(), reason);
             }
             let info = info_map(&r[7]);
@@ -1614,8 +1620,8 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 f.insert("significance".into(), Value::Str(row.significance.clone()));
                 f.insert("stars".into(), Value::Int(row.stars.into()));
                 f.insert("low_confidence".into(), Value::Bool(row.low_confidence));
-                if let Some(reason) = row.call_evidence {
-                    f.insert("call_evidence".into(), Value::Str(reason.to_owned()));
+                if let Some(reason) = row.evidence() {
+                    f.insert("call_evidence".into(), Value::Str(reason));
                 }
                 if row.combined_allele != "." {
                     f.insert(
@@ -1678,7 +1684,7 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                     recessive_condition: phenotype
                         .is_some_and(|p| recessive_condition(g, p, conditions)),
                     dominant_missense_condition: dominant_missense_condition(g, conditions),
-                    apart: review.or_else(|| row.call_evidence.map(str::to_owned)),
+                    apart: review.or_else(|| row.evidence()),
                 });
             }
         }
@@ -1724,15 +1730,21 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                     f.insert("last_exon".into(), Value::Bool(true));
                 }
                 let key = (ch.clone(), *pos, r.clone(), a.clone());
-                let unverified = x.call_evidence().map(|reason| {
-                    if reason == og_clinvar::ARRAY_REVIEW {
-                        reason
-                    } else {
-                        unverified.get(&key).copied().unwrap_or(reason)
-                    }
-                });
-                if let Some(reason) = unverified {
-                    f.insert("call_evidence".into(), Value::Str(reason.to_owned()));
+                let unverified = x
+                    .call_evidence()
+                    .map(|reason| {
+                        if reason == og_clinvar::ARRAY_REVIEW {
+                            reason.to_owned()
+                        } else {
+                            unverified
+                                .get(&key)
+                                .cloned()
+                                .unwrap_or_else(|| reason.to_owned())
+                        }
+                    })
+                    .or_else(|| cdna.get(&key).cloned());
+                if let Some(reason) = &unverified {
+                    f.insert("call_evidence".into(), Value::Str(reason.clone()));
                 }
                 if x.partial_genotype() {
                     f.insert("partial_genotype".into(), Value::Bool(true));
@@ -1765,7 +1777,7 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                     disease: Disease::default(),
                     recessive_condition: false,
                     dominant_missense_condition: false,
-                    apart: unverified.map(str::to_owned),
+                    apart: unverified,
                 });
             }
         }
