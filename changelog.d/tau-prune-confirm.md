@@ -1,0 +1,1 @@
+- `og setup prune` now lists the raw downloads it would delete and asks before it deletes them; with no terminal it deletes nothing unless you add `--yes`, and `og setup prune --help` explains what it deletes and what stays.

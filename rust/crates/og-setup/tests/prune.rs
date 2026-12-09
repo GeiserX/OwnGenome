@@ -1,0 +1,187 @@
+//! `og setup prune`: its help, and that it lists before it deletes, asks on
+//! a terminal and refuses with no terminal unless `--yes` is given. Setup's
+//! own delete under `SETUP_KEEP_DOWNLOADS=false` never asks.
+
+use og_setup::fetch::Ctx;
+use og_setup::install::keep;
+use og_setup::prune::{Ask, cli_with, run};
+use std::collections::HashMap;
+use std::fs;
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
+
+const TABLE: &str = "# a table\n\
+    id\tinstallers\tsteps\tpath\tparts\turl\tcheck\tvalue\tbytes\tlicence\tinstalled\n\
+    raw\tsetup\t13\tdownloads/raw.tar.gz\t\thttps://h/raw.tar.gz\t\t\t\t\traw.done\n\
+    fam\tsetup\t43\tdownloads/f/{part}.gz\t1..2\thttps://h/{part}.gz\t\t\t\t\tf{part}.done\n\
+    inst\tsetup\t33\treference/inst.vcf.gz\t\thttps://h/inst.vcf.gz\t\t\t\t\t-\n";
+
+/// The kept downloads of the table, and two files prune must never touch.
+const KEPT: [&str; 3] = [
+    "downloads/raw.tar.gz",
+    "downloads/raw.tar.gz.part",
+    "downloads/f/2.gz",
+];
+const OTHERS: [&str; 2] = ["downloads/mine.txt", "reference/inst.vcf.gz"];
+
+/// A checkout with the table and a genome folder holding every file.
+fn setup(name: &str) -> (PathBuf, Ctx) {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let base = std::env::var_os("TMPDIR").map_or_else(std::env::temp_dir, PathBuf::from);
+    let d = base.join(format!("og-setup-prune-{name}-{}-{n}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(d.join("assets")).unwrap();
+    fs::write(d.join("assets/data-sources.tsv"), TABLE).unwrap();
+    fs::write(d.join("versions.env"), "").unwrap();
+    let g = d.join("g");
+    for f in KEPT.iter().chain(&OTHERS) {
+        fs::create_dir_all(g.join(f).parent().unwrap()).unwrap();
+        fs::write(g.join(f), b"data").unwrap();
+    }
+    let env: HashMap<String, String> =
+        HashMap::from([("GENOME_DIR".to_owned(), g.display().to_string())]);
+    let ctx = Ctx::new(&d, Box::new(move |k| env.get(k).cloned())).unwrap();
+    (d, ctx)
+}
+
+fn left(d: &Path, files: &[&str]) -> Vec<String> {
+    files
+        .iter()
+        .filter(|f| d.join("g").join(f).exists())
+        .map(|f| (*f).to_owned())
+        .collect()
+}
+
+fn prune(ctx: &Ctx, dry: bool, ask: Ask) -> (u8, String, String) {
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = run(ctx, &[], dry, ask, &mut out, &mut err);
+    let s = |b: Vec<u8>| String::from_utf8(b).unwrap();
+    (code, s(out), s(err))
+}
+
+#[test]
+fn help_says_what_it_deletes_what_stays_and_how_to_skip_the_question() {
+    for word in ["--help", "-h"] {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = cli_with(&[word.to_owned()], None, &mut out, &mut err);
+        let help = String::from_utf8(out).unwrap();
+        assert_eq!(code, 0, "{}", String::from_utf8_lossy(&err));
+        for want in [
+            "usage: og setup prune [ID...] [--dry-run] [--yes]",
+            "downloads folder",
+            "It deletes nothing else.",
+            "The installed data\nstays",
+            "downloads it again only when it must install that source",
+            "--dry-run   only list",
+            "--yes       delete without asking",
+            "With no terminal it deletes\nnothing unless --yes is given.",
+            "https://geiserx.github.io/OwnGenome/00-reference-setup/#the-downloads-folder",
+        ] {
+            assert!(help.contains(want), "{word}: no {want:?} in:\n{help}");
+        }
+    }
+}
+
+#[test]
+fn dry_run_lists_the_files_and_the_total_and_deletes_nothing() {
+    let (d, ctx) = setup("dry");
+    let (code, out, err) = prune(&ctx, true, Ask::NoTerminal);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out.matches("would remove ").count(), 3, "{out}");
+    assert!(out.ends_with("3 files, would free 12 bytes.\n"), "{out}");
+    assert_eq!(left(&d, &KEPT), KEPT);
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn no_terminal_and_no_yes_lists_refuses_and_deletes_nothing() {
+    let (d, ctx) = setup("noterm");
+    let (code, out, err) = prune(&ctx, false, Ask::NoTerminal);
+    assert_eq!(code, 1);
+    assert_eq!(out.matches("would remove ").count(), 3, "{out}");
+    assert!(out.ends_with("3 files, 12 bytes to delete.\n"), "{out}");
+    assert!(
+        err.contains("no terminal") && err.contains("Nothing was removed") && err.contains("--yes"),
+        "{err}"
+    );
+    assert_eq!(left(&d, &KEPT), KEPT);
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn on_a_terminal_only_a_yes_deletes() {
+    for answer in ["", "\n", "n\n", "no\n", "sure\n"] {
+        let (d, ctx) = setup("declined");
+        let mut input = Cursor::new(answer.as_bytes());
+        let (code, _, err) = prune(&ctx, false, Ask::Terminal(&mut input));
+        assert_eq!(code, 1, "answer {answer:?}");
+        assert!(
+            err.starts_with(
+                "Delete the 3 files listed (12 bytes)? The installed data stays. [y/N] "
+            ),
+            "{err}"
+        );
+        assert!(err.ends_with("Nothing was removed.\n"), "{err}");
+        assert_eq!(left(&d, &KEPT), KEPT, "answer {answer:?}");
+        let _ = fs::remove_dir_all(&d);
+    }
+    for answer in ["y\n", "Yes\n"] {
+        let (d, ctx) = setup("agreed");
+        let mut input = Cursor::new(answer.as_bytes());
+        let (code, out, err) = prune(&ctx, false, Ask::Terminal(&mut input));
+        assert_eq!(code, 0, "{err}");
+        assert!(out.ends_with("3 files, freed 12 bytes.\n"), "{out}");
+        assert!(left(&d, &KEPT).is_empty(), "answer {answer:?}");
+        assert_eq!(left(&d, &OTHERS), OTHERS);
+        let _ = fs::remove_dir_all(&d);
+    }
+}
+
+#[test]
+fn yes_deletes_the_downloads_and_nothing_else_without_asking() {
+    let (d, ctx) = setup("yes");
+    let (code, out, err) = prune(&ctx, false, Ask::Yes);
+    assert_eq!(code, 0, "{err}");
+    assert!(err.is_empty(), "{err}");
+    assert_eq!(out.matches("would remove ").count(), 3, "{out}");
+    assert_eq!(
+        out.lines().filter(|l| l.starts_with("removed ")).count(),
+        3,
+        "{out}"
+    );
+    assert!(out.ends_with("3 files, freed 12 bytes.\n"), "{out}");
+    assert!(left(&d, &KEPT).is_empty());
+    assert_eq!(left(&d, &OTHERS), OTHERS);
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn nothing_to_delete_needs_no_answer() {
+    let (d, ctx) = setup("empty");
+    for f in KEPT {
+        fs::remove_file(d.join("g").join(f)).unwrap();
+    }
+    let (code, out, err) = prune(&ctx, false, Ask::NoTerminal);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out, "0 files, would free 0 bytes.\n");
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn setup_without_kept_downloads_still_deletes_with_no_question() {
+    // SETUP_KEEP_DOWNLOADS=false (setup.sh --no-keep-downloads) deletes in
+    // install::keep, not through og setup prune: it reads no answer.
+    let (d, _) = setup("nokeep");
+    let raw = d.join("g/downloads/raw.tar.gz");
+    let name = raw.display().to_string();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let ok = keep::done_with_keep(Some("false"), &[&name], &mut out, &mut err);
+    assert!(ok, "{}", String::from_utf8_lossy(&err));
+    assert!(!raw.exists() && !d.join("g/downloads/raw.tar.gz.part").exists());
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        format!("  Deleted the raw download {name} (SETUP_KEEP_DOWNLOADS=false).\n")
+    );
+    let _ = fs::remove_dir_all(&d);
+}
