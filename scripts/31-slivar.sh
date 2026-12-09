@@ -540,7 +540,7 @@ if [ -f "$CONSTRAINT_TSV" ] && [ -f "$SUMMARY_TSV" ]; then
   CONSTRAINED_COUNT=$(tail -n +2 "$SUMMARY_TSV" 2>/dev/null | awk -F'\t' '$NF=="YES"' | wc -l | tr -d ' ')
   if [ "$CONSTRAINED_COUNT" -gt 0 ]; then
     echo "  Variants in constrained genes:        ${CONSTRAINED_COUNT}"
-    echo "  (LOEUF < 0.35 or pLI > 0.9 — loss-of-function intolerant)"
+    echo "  (LOEUF < 0.6 or pLI >= 0.9, gnomAD v4.1 — loss-of-function intolerant)"
     echo ""
     echo "  Top constrained gene hits:"
     tail -n +2 "$SUMMARY_TSV" | awk -F'\t' '$NF=="YES" {print "    "$6" ("$5") "$7}' | sort -u | head -10
