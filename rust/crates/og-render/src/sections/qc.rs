@@ -138,7 +138,7 @@ pub fn freemix_text(q: &Section<'_>) -> Result<String, Malformed> {
     let freemix = py(freemix.expect("checked above"))?;
     let warn = q.get("freemix_warn_above")?.map_or(Ok(String::new()), py)?;
     let few = if is_str(q.get("verifybamid2_marker_check")?, "skipped") {
-        "; fewer than 1,000 panel markers had reads, so VerifyBamID2 ran without its marker check"
+        "; too few panel markers had reads for VerifyBamID2's marker check (it needs more than 1,000 and more than a tenth of the panel), so VerifyBamID2 ran without it"
     } else {
         ""
     };

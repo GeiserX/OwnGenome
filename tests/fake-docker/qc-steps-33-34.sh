@@ -221,7 +221,7 @@ output_has qc-bad-threshold 'FREEMIX_WARN must be a fraction between 0 and 1'
 
 : > "$FAKE_DOCKER_LOG"
 FAKE_VB2_FEW=true run_expect 0 qc-few-markers "${SCRIPTS}/33-sample-qc.sh" sample1
-output_has qc-few-markers 'Fewer than 1,000 panel markers have reads'
+output_has qc-few-markers 'Too few panel markers have reads'
 [ "$(grep -c ' verifybamid2 --SVDPrefix ' "$FAKE_DOCKER_LOG")" -eq 2 ] || fail "VerifyBamID2 did not run exactly twice"
 docker_log_has 'verifybamid2 .*--DisableSanityCheck' "the second VerifyBamID2 call lacks --DisableSanityCheck"
 [ "$(tval verifybamid2_marker_check)" = skipped ] || fail "the skipped marker check was not recorded"

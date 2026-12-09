@@ -793,3 +793,5 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+report-render	m-sex	m-sex.txt	A skipped VerifyBamID2 marker check names its rule (more than 1,000 markers and more than a tenth of the panel), not fewer than 1,000 markers.
+report-render	m-sex	m-sex.html	A skipped VerifyBamID2 marker check names its rule (more than 1,000 markers and more than a tenth of the panel), not fewer than 1,000 markers.

@@ -84,6 +84,30 @@ fn contamination_warning_precedes_uncertainty() {
 }
 
 #[test]
+fn a_skipped_marker_check_names_its_rule_not_a_wrong_count() {
+    // 6,000 of 100,000 markers: above 1,000 but not above a tenth of the
+    // panel, so VerifyBamID2 skipped its check
+    let reason = "VerifyBamID2 skipped its marker check: its first run kept 6000 markers, too few for that check (more than 1,000 and more than a tenth of the panel), so FREEMIX is a rough estimate";
+    let [text, html] = reports(
+        "",
+        &format!(
+            r#""sample_qc": {{"state": "ok", "data": {{
+          "contamination": "warn", "freemix": "0.0930", "freemix_warn_above": "0.03",
+          "verifybamid2_marker_check": "skipped", "verifybamid2_markers": "6000",
+          "panel_markers": "100000", "contamination_confidence": "uncertain",
+          "contamination_confidence_reason": "{reason}"}}}}"#
+        ),
+    );
+    let few = "; too few panel markers had reads for VerifyBamID2's marker check (it needs more than 1,000 and more than a tenth of the panel), so VerifyBamID2 ran without it";
+    let few_html = few.replace('\'', "&#x27;");
+    for (report, few) in [(text, few), (html, few_html.as_str())] {
+        assert!(!report.contains("fewer than 1,000"), "{report}");
+        assert!(report.contains(few), "{report}");
+        assert!(report.contains("kept 6000 markers"), "{report}");
+    }
+}
+
+#[test]
 fn selected_steps_show_the_reason_the_summary_records() {
     let sections = r#"
         "carrier": {"title": "Carrier screen <A & B>", "state": "missing",
