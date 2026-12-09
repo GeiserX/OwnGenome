@@ -22,25 +22,41 @@ static EVAL: LazyLock<Regex> =
 /// The SVG namespace name: a URL in the text, never fetched.
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
 /// The project's tools and discounts page, linked from the live site's colophon:
-/// a link the reader may follow, never fetched by the page. Only this exact URL
-/// is let through; any other outside URL is still a problem.
+/// a link the reader may follow, never fetched by the page. It is let through
+/// only as the `href` of an `<a>` tag in an `.html` file; anywhere else (a
+/// `fetch`, an `<img src>`, a `<link>`) it is a problem like any outside URL.
 pub const TOOLS_PAGE: &str = "https://geiserx.github.io/OwnGenome/tools/";
+/// An `<a>` tag whose `href` is exactly [`TOOLS_PAGE`], double-quoted; group 1
+/// is the URL.
+static TOOLS_LINK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r#"<[aA]\s[^>]*?\b[hH][rR][eE][fF]\s*=\s*"({})""#,
+        regex::escape(TOOLS_PAGE)
+    ))
+    .unwrap()
+});
 
-/// (file, problem) for each outside URL in any file (but the SVG namespace
-/// and [`TOOLS_PAGE`]), each inline
+/// (file, problem) for each outside URL in any file (but the SVG namespace,
+/// and [`TOOLS_PAGE`] as a link in an `.html` file), each inline
 /// `<script>` (one without `src=`) and `on*=` attribute in an `.html` file,
 /// and each `eval(` or `new Function(` in a `.js` file. `texts` maps a
 /// file's name to its text; the result follows the names' order.
 pub fn asset_problems(texts: &BTreeMap<String, String>) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for (name, t) in texts {
+        let links: Vec<usize> = if name.ends_with(".html") {
+            TOOLS_LINK
+                .captures_iter(t)
+                .map(|c| c.get(1).expect("group 1").start())
+                .collect()
+        } else {
+            Vec::new()
+        };
         let mut add = |p: &str| out.push((name.clone(), p.to_string()));
-        for u in URL
-            .find_iter(t)
-            .map(|m| m.as_str())
-            .filter(|u| *u != SVG_NS && *u != TOOLS_PAGE)
-        {
-            add(u);
+        for m in URL.find_iter(t).filter(|m| {
+            m.as_str() != SVG_NS && !(m.as_str() == TOOLS_PAGE && links.contains(&m.start()))
+        }) {
+            add(m.as_str());
         }
         if name.ends_with(".html") {
             for tag in SCRIPT_TAG.find_iter(t).map(|m| m.as_str()) {
@@ -167,6 +183,33 @@ mod tests {
             .is_empty()
         );
         assert!(one("a.js", "fetch('/state.json'); var u = 'a//b';").is_empty());
+    }
+
+    #[test]
+    fn the_tools_page_passes_only_as_a_link() {
+        let link = format!("<a class=\"tools\" href=\"{TOOLS_PAGE}\" target=\"_blank\">");
+        assert!(one("a.html", &link).is_empty());
+        assert!(one("a.html", &format!("<A HREF=\"{TOOLS_PAGE}\">")).is_empty());
+        let named = |f: &str| vec![(f.to_string(), TOOLS_PAGE.to_string())];
+        for bad in [
+            format!("<img src=\"{TOOLS_PAGE}\">"),
+            format!("<link rel=\"prefetch\" href=\"{TOOLS_PAGE}\">"),
+        ] {
+            assert_eq!(one("a.html", &bad), named("a.html"), "{bad}");
+        }
+        let text = format!("<a href=\"/x\">{TOOLS_PAGE}</a>"); // the URL as text, not the href
+        assert_eq!(one("a.html", &text).len(), 1);
+        assert_eq!(
+            one("live.js", &format!("fetch('{TOOLS_PAGE}');")),
+            named("live.js")
+        );
+        assert_eq!(
+            one(
+                "live.js",
+                &format!("el.innerHTML = '<a href=\"{TOOLS_PAGE}\">';")
+            ),
+            named("live.js")
+        );
     }
 
     #[test]

@@ -19,4 +19,4 @@ Tools and discounts that pair well with OwnGenome — from getting 30X whole-gen
 
 If OwnGenome saved you time or money, you can star the repo on [GitHub](https://github.com/GeiserX/OwnGenome) or back development directly via [GitHub Sponsors](https://github.com/sponsors/geiserx) or [Buy Me a Coffee](https://www.buymeacoffee.com/geiser).
 
-<sub>Some links on this page may be affiliate links — if you use them, the author may earn a small commission at no extra cost to you, which helps keep OwnGenome maintained. Nothing on external sites loads until you click a link, and OwnGenome never sends them your data.</sub>
+<sub>Some links on this page may be affiliate links — if you use them, the author may earn a small commission at no extra cost to you, which helps keep OwnGenome maintained. The affiliate sites load nothing until you click their links, and OwnGenome never sends them your data. This docs site counts page views with a self-hosted Umami script.</sub>
