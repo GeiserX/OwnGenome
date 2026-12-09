@@ -54,7 +54,7 @@ Contact your sequencing provider or download from the capture kit vendor's websi
 | KAPA HyperExome | Roche | ~43 Mb | [Roche Sequencing Solutions](https://sequencing.roche.com/) |
 | Nextera Rapid Capture Exome | Illumina | ~37 Mb | [Illumina support](https://support.illumina.com/) |
 
-> **Build matters.** Make sure the BED file matches your reference genome build (GRCh38/hg38). If you only have an hg19/GRCh37 BED, convert it with UCSC liftOver or Picard LiftoverVcf before using it.
+> **Build matters.** Make sure the BED file matches your reference genome build (GRCh38/hg38). If you only have an hg19/GRCh37 BED, convert it with UCSC liftOver, or with Picard LiftOverIntervalList after BedToIntervalList (and IntervalListToBed after it), before using it. Then compare the lifted BED with the original: the number of targets and the bases they cover should be about the same, and the targets that failed to map, listed in liftOver's unmapped file or Picard's REJECT file, should be reviewed.
 
 > **If you cannot find your BED file:** Ask your sequencing provider directly. The lab that performed your sequencing knows exactly which capture kit was used and can provide the target regions file. Without it, coverage QC and some variant-calling adjustments cannot be applied correctly.
 
