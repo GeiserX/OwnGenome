@@ -256,6 +256,10 @@ pub const MITO_POLYC_NOTE: &str = "Length heteroplasmy in the D-loop poly-C trac
 pub const MITO_NOTE: &str = "ClinVar and gnomAD v3.1 (chrM sites) annotate the calls in step 20. MITOMAP \
     (mitomap.org) has the curated disease status of mtDNA variants; it is a manual lookup, \
     as it refuses scripted requests.";
+pub const HAPLOCHECK_NOTE: &str = "haplocheck looks for a second mtDNA haplogroup in the reads. Another person of the \
+    same maternal lineage, or a mixture below its detection limit, can go undetected, so a \
+    no here does not rule out contamination; step 33 (VerifyBamID2 FREEMIX) checks nuclear \
+    DNA for it.";
 pub const ROH_UPD_NOTE: &str = "Long runs concentrated on one chromosome, with few elsewhere, are the sign of \
     isodisomy: both copies of that chromosome from one parent. They can also be chance in a \
     child of related parents. Which parent gave both copies cannot be told without the \
@@ -289,7 +293,7 @@ pub const CONSUMER_NOTE: &str = "These files stay on this machine. Uploading one
     weigh first.";
 
 /// Report caveats by name, including the ROH allele-frequency modes.
-pub const NOTES: [(&str, &str); 65] = [
+pub const NOTES: [(&str, &str); 66] = [
     ("CLINVAR_FREQ_NOTE", CLINVAR_FREQ_NOTE),
     ("CALLABILITY_NOTE", CALLABILITY_NOTE),
     ("HLA_NOTE", HLA_NOTE),
@@ -346,6 +350,7 @@ pub const NOTES: [(&str, &str); 65] = [
     ("CNVPYTOR_NOTE", CNVPYTOR_NOTE),
     ("MITO_POLYC_NOTE", MITO_POLYC_NOTE),
     ("MITO_NOTE", MITO_NOTE),
+    ("HAPLOCHECK_NOTE", HAPLOCHECK_NOTE),
     ("ROH_UPD_NOTE", ROH_UPD_NOTE),
     ("ROH_F_NOTE", ROH_F_NOTE),
     ("ROH_BAND_NOTE", ROH_BAND_NOTE),
@@ -408,7 +413,7 @@ pub const SECTION_NOTES: [(&str, &[&str]); 37] = [
     ("hla", &["HLA_NOTE", "HLA_DERIVED_NOTE", "KIR_NOTE"]),
     ("locityper", &["LOCITYPER_NOTE"]),
     ("ancestry-fine", &["ANCESTRY_FINE_NOTE"]),
-    ("mt-haplogroup", &["EXPLORE_NOTE"]),
+    ("mt-haplogroup", &["HAPLOCHECK_NOTE", "EXPLORE_NOTE"]),
     (
         "y-chromosome",
         &["Y_TREE_NOTE", "YSTR_NOTE", "EXPLORE_NOTE"],

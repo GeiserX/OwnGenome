@@ -303,7 +303,8 @@
 ---
   [STALE: why: <b>&'"]
   Haplogroup: H5a1
-  Contamination (haplocheck): no (level .)
+  Contamination (haplocheck): no second mtDNA haplogroup detected (level .)
+  haplocheck looks for a second mtDNA haplogroup in the reads. Another person of the same maternal lineage, or a mixture below its detection limit, can go undetected, so a no here does not rule out contamination; step 33 (VerifyBamID2 FREEMIX) checks nuclear DNA for it.
   FamilyTreeDNA Discover (free, no upload): https://discover.familytreedna.com/mtdna/H5a1
   YFull MTree: https://www.yfull.com/mtree/H5a1/
   More routes, and the files to share: https://github.com/GeiserX/OwnGenome/blob/main/docs/12-mito-haplogroup.md#explore-your-branch-further
