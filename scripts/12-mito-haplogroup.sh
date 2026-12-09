@@ -117,4 +117,4 @@ else
 fi
 [ -s "$FASTA" ] && echo "mtDNA sequence for YFull or FamilyTreeDNA Discover: ${FASTA} (nothing is uploaded; docs/12-mito-haplogroup.md lists the routes)"
 echo ""
-echo "Quality > 0.9 = high confidence. Common European: H, U, J, T, K, V, W, X"
+echo "Quality: how well the variants fit the branch, not a probability. Over 0.90 fine; 0.80 to 0.90 moderate and 0.80 or less low: the haplogroup is tentative."

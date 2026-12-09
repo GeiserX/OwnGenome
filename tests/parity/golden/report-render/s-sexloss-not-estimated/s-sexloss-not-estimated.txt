@@ -306,6 +306,7 @@
 ## Mitochondrial Haplogroup
 ---
   Haplogroup: H5a1
+  Fit to the tree (HaploGrep quality): not recorded (tree phylotree-fu-rcrs@1.2)
   Contamination (haplocheck): no (level .)
   FamilyTreeDNA Discover (free, no upload): https://discover.familytreedna.com/mtdna/H5a1
   YFull MTree: https://www.yfull.com/mtree/H5a1/

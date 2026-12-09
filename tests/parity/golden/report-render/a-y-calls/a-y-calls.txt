@@ -301,6 +301,7 @@
 ## Mitochondrial Haplogroup
 ---
   Haplogroup: H5a1
+  Fit to the tree (HaploGrep quality): not recorded (tree phylotree-fu-rcrs@1.2)
   Contamination (haplocheck): not checked (needs step 20's Mutect2 chrM calls)
 
 ## Y-Chromosome Haplogroup (Yleaf)

@@ -301,6 +301,7 @@
 ## Mitochondrial Haplogroup
 ---
   Haplogroup: H<b>&"x'
+  Fit to the tree (HaploGrep quality): not recorded (tree phylotree-fu-rcrs@1.2)
   Contamination (haplocheck): YES, two mtDNA haplogroups in the reads (another person's DNA?) (level 0.4<)
   FamilyTreeDNA Discover (free, no upload): https://discover.familytreedna.com/mtdna/"><script>alert(1)</script>
   <i>YFull</i> & co: https://www.yfull.com/mtree/H5a1/

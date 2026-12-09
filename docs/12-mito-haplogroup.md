@@ -89,6 +89,6 @@ Names differ between trees. haplogrep3 uses PhyloTree 17 names (`phylotree-fu-rc
 
 ## Interpretation
 - Common European haplogroups: H, U, J, T, K, V, W, X
-- Output includes quality score (0-1): >0.9 = high confidence
+- The output includes HaploGrep's quality score (0 to 1): how well the sample's variants fit the branch on the tree, a [Kulczynski measure](https://haplogrep.readthedocs.io/en/stable/kulczynski/), not a probability. Both reports show it as "Fit to the tree (HaploGrep quality)", with the tree. HaploGrep's own bands: over 0.90 fine, 0.80 to 0.90 moderate, 0.80 or less low. At moderate or low the reports call the haplogroup tentative. A report from before the score was kept says "not recorded".
 - Discordant variants alone do not establish heteroplasmy. Read step 20's allele fractions and haplocheck's contamination report alongside the haplogroup.
 - Contamination `YES` with a level of a few percent: compare with step 33's VerifyBamID2 estimate, which reads the nuclear genome. The two can differ when the mtDNA copy number differs between the two people's cells.

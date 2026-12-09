@@ -558,9 +558,20 @@ pub fn haplogroup(c: &Ctx<'_>) -> Out {
                 .to_owned()
         }
     };
+    // HaploGrep's Quality: how well the variants fit the branch (a
+    // Kulczynski score from 0 to 1), absent from older or shorter reports.
+    let quality = t
+        .rows
+        .first()
+        .and_then(|r| r.get("Quality").flatten())
+        .map(|x| x.trim_matches('"'))
+        .filter(|x| !x.is_empty());
     let mut out = Obj::new()
         .set("haplogroup", s(if hg.is_empty() { "." } else { &hg }))
         .set("explore", explore("mt", &hg));
+    if let Some(q) = quality {
+        out.put("quality", s(q));
+    }
     if let Some(hc) = c.find1(format!("mito/{s_}_haplocheck.txt")) {
         let (status, level) = haplocheck(&hc.path)?;
         out.put("contamination_status", s(&status));
