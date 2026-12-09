@@ -226,6 +226,9 @@ chr2\tensembl\texon\t4000\t5000\t.\t-\t.\tParent=transcript:T2;rank=1\n",
     let c = data(&s, "chip");
     assert_eq!(column(at(c, &["calls"]), "protein_change"), ["R882H"]);
     assert_eq!(texts(at(c, &["not_covered"])), ["JAK2"]);
+    // The reads at each hotspot codon reach the reports: this GFF has no
+    // coding parts, so R882 is not placed; JAK2 has no BED row.
+    assert_eq!(column(at(c, &["genes"]), "hotspot_depth"), ["R882:-", "."]);
 }
 
 // --- step 47, viral -----------------------------------------------------------------

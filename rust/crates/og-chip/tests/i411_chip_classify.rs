@@ -321,3 +321,177 @@ fn the_germline_fit_is_a_binomial_tail_at_half() {
     assert!(fits_inherited(10, 30) && fits_inherited(5, 20));
     assert!(!fits_inherited(6, 46) && !fits_inherited(12, 60) && !fits_inherited(0, 0));
 }
+
+/// `og chip report` with no calls on a GFF, BED and depth file of the
+/// test's own, with the real gene table: the depth table by gene.
+fn depth_table(gff: &str, bed: &str, depth: &str) -> HashMap<String, HashMap<String, String>> {
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    let dir: PathBuf =
+        std::env::temp_dir().join(format!("og-chip-hotspot-{}-{n}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let put = |f: &str, body: &str| {
+        let p = dir.join(f);
+        fs::write(&p, body).unwrap();
+        p.to_str().unwrap().to_owned()
+    };
+    let (gff, bed, depth) = (
+        put("chip.gff3", gff),
+        put("chip.bed", bed),
+        put("depth.tsv", depth),
+    );
+    let calls = put("calls.tsv", "");
+    let out = dir.join("S_chip.tsv").to_str().unwrap().to_owned();
+    let dout = dir.join("S_chip_depth.tsv").to_str().unwrap().to_owned();
+    let args: Vec<String> = [
+        "--genes",
+        TABLE,
+        "--gff",
+        &gff,
+        "--bed",
+        &bed,
+        "--calls",
+        &calls,
+        "--depth",
+        &depth,
+        "--sample",
+        "S",
+        "--out",
+        &out,
+        "--depth-out",
+        &dout,
+    ]
+    .iter()
+    .map(|s| (*s).to_owned())
+    .collect();
+    let (mut so, mut se) = (Vec::new(), Vec::new());
+    let code = og_chip::cli("report", &args, &mut so, &mut se);
+    assert_eq!(code, 0, "{}", String::from_utf8_lossy(&se));
+    let text = fs::read_to_string(&dout).unwrap();
+    let mut lines = text.lines();
+    let head: Vec<&str> = lines.next().unwrap().split('\t').collect();
+    let rows = lines
+        .map(|l| {
+            let row: HashMap<String, String> = head
+                .iter()
+                .zip(l.split('\t'))
+                .map(|(k, v)| ((*k).to_owned(), v.to_owned()))
+                .collect();
+            (row["gene"].clone(), row)
+        })
+        .collect();
+    let _ = fs::remove_dir_all(&dir);
+    rows
+}
+
+/// A synthetic JAK2 on the + strand (one coding part, 1001-3000, so codon
+/// 617 is 2849-2851) and U2AF1 on the - strand (coding parts 6001-6600 and
+/// 5001-5300, read from 6600 down: S34 is 6499-6501, Q157 6130-6132).
+fn hotspot_gff() -> String {
+    let mut s = "##gff-version 3\n".to_owned();
+    s += "chr9\te\tgene\t900\t3100\t.\t+\t.\tID=gene:J;Name=JAK2\n";
+    s += "chr9\te\tmRNA\t900\t3100\t.\t+\t.\tID=transcript:TJ;Parent=gene:J;transcript_id=TJ\n";
+    s += "chr9\te\texon\t900\t3100\t.\t+\t.\tParent=transcript:TJ;rank=1\n";
+    s += "chr9\te\tCDS\t1001\t3000\t.\t+\t0\tParent=transcript:TJ\n###\n";
+    s += "chr21\te\tgene\t4900\t6700\t.\t-\t.\tID=gene:U;Name=U2AF1\n";
+    s += "chr21\te\tmRNA\t4900\t6700\t.\t-\t.\tID=transcript:TU;Parent=gene:U;transcript_id=TU\n";
+    s += "chr21\te\texon\t4900\t5300\t.\t-\t.\tParent=transcript:TU;rank=2\n";
+    s += "chr21\te\tCDS\t5001\t5300\t.\t-\t0\tParent=transcript:TU\n";
+    s += "chr21\te\texon\t6001\t6700\t.\t-\t.\tParent=transcript:TU;rank=1\n";
+    s += "chr21\te\tCDS\t6001\t6600\t.\t-\t0\tParent=transcript:TU\n###\n";
+    s
+}
+
+const HOTSPOT_BED: &str =
+    "chr9\t990\t3010\tJAK2\nchr21\t4990\t5310\tU2AF1\nchr21\t5990\t6610\tU2AF1\n";
+
+/// Every BED base at 30 reads, except `low` (contig, pos, reads); a base at
+/// `None` has no line.
+fn depth_with(low: &[(&str, u64, Option<u64>)]) -> String {
+    let mut s = String::new();
+    for (c, a, z) in [
+        ("chr9", 991, 3010),
+        ("chr21", 4991, 5310),
+        ("chr21", 5991, 6610),
+    ] {
+        for p in a..=z {
+            match low.iter().find(|l| l.0 == c && l.1 == p) {
+                Some((_, _, None)) => {}
+                Some((_, _, Some(d))) => s += &format!("{c}\t{p}\t{d}\n"),
+                None => s += &format!("{c}\t{p}\t30\n"),
+            }
+        }
+    }
+    s
+}
+
+#[test]
+fn red_first_a_hotspot_only_gene_is_read_at_its_hotspot_codons() {
+    // Evenly read: each hotspot at 30x, the limit of 30x (0.138).
+    let t = depth_table(&hotspot_gff(), HOTSPOT_BED, &depth_with(&[]));
+    let jak2 = &t["JAK2"];
+    assert_eq!(
+        (
+            jak2["status"].as_str(),
+            jak2["detection_limit_vaf"].as_str(),
+            jak2["hotspot_depth"].as_str()
+        ),
+        ("covered", "0.138", "V617F:30"),
+        "{jak2:?}"
+    );
+    assert_eq!(t["U2AF1"]["hotspot_depth"], "S34:30,Q157:30", "{t:?}");
+    assert_eq!(t["U2AF1"]["status"], "covered");
+
+    // JAK2 codon 617 at 2 reads inside a gene read at 30x: the gene-wide
+    // average still gives a limit, but no clone at V617F can show 3 reads.
+    let low = [
+        ("chr9", 2849, Some(2)),
+        ("chr9", 2850, Some(2)),
+        ("chr9", 2851, Some(2)),
+        // U2AF1 Q157 unread (no pileup line), S34 at 30x.
+        ("chr21", 6130, None),
+        ("chr21", 6131, None),
+        ("chr21", 6132, None),
+    ];
+    let t = depth_table(&hotspot_gff(), HOTSPOT_BED, &depth_with(&low));
+    let jak2 = &t["JAK2"];
+    assert_eq!(
+        (
+            jak2["status"].as_str(),
+            jak2["detection_limit_vaf"].as_str(),
+            jak2["hotspot_depth"].as_str(),
+            jak2["callable_fraction"].as_str()
+        ),
+        ("too_shallow", "", "V617F:2", "0.000"),
+        "{jak2:?}"
+    );
+    assert_eq!(jak2["coding_bases"], "2020", "the gene-wide count stays");
+    // The worst hotspot decides.
+    let u2af1 = &t["U2AF1"];
+    assert_eq!(
+        (
+            u2af1["status"].as_str(),
+            u2af1["detection_limit_vaf"].as_str(),
+            u2af1["hotspot_depth"].as_str()
+        ),
+        ("too_shallow", "", "S34:30,Q157:0"),
+        "{u2af1:?}"
+    );
+
+    // One base of the codon at 2 reads: some reads, no limit at that codon.
+    let t = depth_table(
+        &hotspot_gff(),
+        HOTSPOT_BED,
+        &depth_with(&[("chr9", 2850, Some(2))]),
+    );
+    assert_eq!(
+        (
+            t["JAK2"]["status"].as_str(),
+            t["JAK2"]["hotspot_depth"].as_str()
+        ),
+        ("partly_covered", "V617F:2")
+    );
+    // A gene not read at its hotspots only (no row) has no hotspot cell.
+    assert_eq!(t["SRSF2"]["status"], "not_on_reference");
+    assert_eq!(t["SRSF2"]["hotspot_depth"], "");
+}
