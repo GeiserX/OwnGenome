@@ -275,7 +275,10 @@ jobs:
   # it changes no path in the e2e scope, every case when it changes shared
   # wiring or carries the label e2e-full, else the smoke cases plus the cases
   # whose files, table rows or paths (scripts/ci/e2e-case-paths.tsv) it
-  # changed and the cases those need. On the nightly run every case runs
+  # changed and the cases those need. A batch tip (the tip key,
+  # scripts/ci/check-ci-keys.sh) that changes any path in the e2e scope runs
+  # every case: the tip is the E2E evidence for every pull request in it,
+  # and the cars may combine in ways no single scope foresees. On the nightly run every case runs
   # only if a pipeline path changed since the newest earlier scheduled run
   # that passed, so the changes of a night whose run was dropped from the
   # queue or failed are tested again the next night; otherwise no leg runs.
@@ -317,6 +320,7 @@ jobs:
           SCHEDULE: ${{ github.event.schedule }}
           # The nightly cron of on.schedule, written the same way.
           NIGHTLY_CRON: '17 2 * * 1-6'
+          TIP: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')) }}
         run: |
           set -o pipefail
           if [ "$EVENT" = schedule ] && [ "$SCHEDULE" = "$NIGHTLY_CRON" ]; then
@@ -375,6 +379,9 @@ jobs:
           all=$(scripts/ci/e2e-shards.sh plan 1 | wc -l)
           if [ ! -s "${RUNNER_TEMP}/selected.txt" ]; then
             echo "run=false" >> "$GITHUB_OUTPUT"
+          elif [ "$TIP" = true ]; then
+            echo "A batch tip that changes the e2e scope: every case runs." | tee -a "$GITHUB_STEP_SUMMARY"
+            { echo "run=true"; echo "select=all"; } >> "$GITHUB_OUTPUT"
           elif [ "$(wc -l < "${RUNNER_TEMP}/selected.txt")" -eq "$all" ]; then
             { echo "run=true"; echo "select=all"; } >> "$GITHUB_OUTPUT"
           else
