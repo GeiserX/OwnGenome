@@ -366,7 +366,13 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 ],
             );
             let a = val(d, "annotation");
-            if let Some(n) = get(a, "clinvar_plp") {
+            // Without a ClinVar file step 20 looked nothing up: no count.
+            if string(a, "clinvar").starts_with("not annotated") {
+                out.fact(
+                    "ClinVar pathogenic or likely pathogenic",
+                    "not assessed (no ClinVar file)",
+                );
+            } else if let Some(n) = get(a, "clinvar_plp") {
                 out.fact("ClinVar pathogenic or likely pathogenic", cell(n));
             }
             let unresolved_filter = get(a, "clinvar_plp_unresolved_filter")
@@ -958,6 +964,18 @@ mod tests {
         assert!(shown.facts.contains(&strings([
             "ClinVar P/LP observations with unresolved allele filters",
             "1",
+        ])));
+    }
+
+    #[test]
+    fn mito_without_a_clinvar_file_shows_no_count() {
+        let (shown, _) = mito_review_card(
+            r#""annotation":{"source":"VEP","clinvar":"not annotated: no ClinVar file given",
+                "clinvar_plp":0,"variants":[]}"#,
+        );
+        assert!(shown.facts.contains(&strings([
+            "ClinVar pathogenic or likely pathogenic",
+            "not assessed (no ClinVar file)",
         ])));
     }
 

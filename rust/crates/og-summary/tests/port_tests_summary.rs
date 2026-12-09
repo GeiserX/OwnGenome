@@ -1774,8 +1774,19 @@ fn mito_polyc_and_allele_specific_annotation_keep_distinct_readings() {
             .all(|item| !matches!(string(item, "pos"), "73" | "9000"))
     );
 
+    // Without a ClinVar file no allele was looked up: the summary gives no
+    // count, not a count of 0, and says why.
     annotate_mito(&d, false);
-    expect(data(&d.collect(), "mito"), "annotation.clinvar_plp", "0");
+    let summary = d.collect();
+    let annotation = at(data(&summary, "mito"), "annotation");
+    assert!(
+        string(annotation, "clinvar").starts_with("not annotated"),
+        "{annotation:?}"
+    );
+    assert!(
+        matches!(annotation, Value::Object(fields) if !fields.contains_key("clinvar_plp")),
+        "{annotation:?}"
+    );
 }
 
 #[test]

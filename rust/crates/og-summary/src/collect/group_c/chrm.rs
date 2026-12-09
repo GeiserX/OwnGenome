@@ -604,7 +604,13 @@ pub fn mito(c: &Ctx<'_>) -> Out {
     }
     if ann.0.contains_key("source") {
         ann.put("variants", Value::Array(listed));
-        ann.put("clinvar_plp", Value::Int(plp));
+        // Without a ClinVar file no allele was looked up, so a count of 0
+        // would claim a search that did not happen: no count then.
+        let looked_up =
+            !matches!(ann.0.get("clinvar"), Some(Value::Str(v)) if v.starts_with("not annotated"));
+        if looked_up {
+            ann.put("clinvar_plp", Value::Int(plp));
+        }
         if unresolved_plp > 0 {
             ann.put("clinvar_plp_unresolved_filter", Value::Int(unresolved_plp));
         }
@@ -815,6 +821,45 @@ mod tests {
         match &d {
             Value::Object(m) => assert!(!m.contains_key("shifted_pass")),
             _ => panic!("not an object"),
+        }
+    }
+
+    #[test]
+    fn no_clinvar_file_means_no_clinvar_count() {
+        let annot = "chrM\t3243\tA\tG\tPASS\t0.3\t.\t.\t.\t.\t0\t0\t0\n";
+        let calls = "chrM\t3243\t.\tA\tG\t50\tPASS\t.\tGT:AF\t0/1:0.3\n";
+        for (clinvar, counted) in [
+            ("# clinvar\tnot annotated\tno ClinVar file given\n", false),
+            ("# clinvar\t2026-10-01\t-\n", true),
+        ] {
+            let d = crate::testutil::Dir::new("chrm-no-clinvar");
+            d.put_gz("mito/S_chrM_filtered.vcf.gz", &format!("{HEAD}{calls}"));
+            d.put("mito/S_haplocheck.txt", CHECK_NO);
+            d.put(
+                "mito/S_chrM_annotated.tsv",
+                format!(
+                    "{clinvar}{}{annot}",
+                    &ANNOT_HEAD[ANNOT_HEAD.find("# gnomad").unwrap()..]
+                ),
+            );
+            let index = crate::collect::scan::FolderIndex::walk(&d.0);
+            let dir = d.0.display().to_string();
+            let c = Ctx {
+                sample: "S",
+                dir: &dir,
+                assets: concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets"),
+                tables: "",
+                index: &index,
+                secondary_findings: true,
+            };
+            let v = mito(&c).unwrap().expect("a mito section").1;
+            let Value::Object(a) = at(&v, &["annotation"]) else {
+                panic!("no annotation")
+            };
+            assert_eq!(a.contains_key("clinvar_plp"), counted, "{clinvar}: {a:?}");
+            if counted {
+                assert_eq!(a.get("clinvar_plp"), Some(&Value::Int(0)));
+            }
         }
     }
 
