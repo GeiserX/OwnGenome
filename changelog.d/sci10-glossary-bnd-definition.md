@@ -1,0 +1,1 @@
+- The glossary now defines a BND (breakend) as VCF notation for one side of a junction, which can encode a deletion, duplication, inversion or translocation, instead of a read-pair event type that is mostly artifacts.
