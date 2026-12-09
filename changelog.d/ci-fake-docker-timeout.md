@@ -1,0 +1,1 @@
+- The fake-docker check now has 30 minutes instead of 20. Its cases take 15 to 18 minutes on a hosted runner, so a slow runner made it time out and fail a good change.
