@@ -198,8 +198,11 @@ fi
 
 # Step 2: filter the sample. Callers that never write PASS (FILTER '.') would lose
 # every record under -f PASS, so fall back to '.,PASS' only when no record is PASS.
+# pipefail: a failed bcftools must stop the step, not read as "no PASS record".
+# awk reads to the end, so bcftools never dies of SIGPIPE as it would under head.
+# shellcheck disable=SC2016  # $1 is bash -c's own argument, expanded in the container
 HAS_PASS=$(run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
-  sh -c "bcftools view -H -f PASS '$(cpath "$VCF")' | head -n 1 | wc -l")
+  bash -o pipefail -c 'bcftools view -H -f PASS -G "$1" | awk "END { print (NR > 0) }"' _ "$(cpath "$VCF")")
 if [ "$HAS_PASS" -gt 0 ]; then
   FILTER="PASS"
   echo "Filter mode: PASS records only"

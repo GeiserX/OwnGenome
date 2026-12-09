@@ -1,0 +1,1 @@
+- Step 06 (bash and Nextflow) now stops when bcftools fails while it checks whether the sample VCF has PASS records. Before, the failure read as "no PASS record", and the screen silently fell back to records with FILTER `.` or PASS, which can let filtered-out calls through on a caller that writes PASS.

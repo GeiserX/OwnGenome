@@ -146,7 +146,9 @@ process CLINVAR_SCREEN {
     fi
 
     # Step 2: PASS records, or '.,PASS' when the caller never writes PASS
-    HAS_PASS=\$( (bcftools view -H -f PASS ${vcf} || true) | head -n 1 | wc -l)
+    # A failed bcftools fails the task (bash -o pipefail), never reads as "no
+    # PASS record"; awk reads to the end, so bcftools never dies of SIGPIPE.
+    HAS_PASS=\$(bcftools view -H -f PASS -G ${vcf} | awk 'END { print (NR > 0) }')
     if [ "\${HAS_PASS}" -gt 0 ]; then
         FILTER=PASS
     else
