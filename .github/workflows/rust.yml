@@ -18,6 +18,11 @@ name: Rust
 #
 # Runners: OG_LINUX_RUNNER (a JSON label array), else ubuntu-latest. A pull
 # request uses our own runners only when GeiserX opened it from this repo.
+#
+# When: on a pull request only for a batch tip or a dependency update (the
+# tip key and the dependency key, scripts/ci/check-ci-keys.sh); any other
+# pull request lands only through a batch tip, which runs this. Weekly on
+# main, and by hand.
 on:
   pull_request:
     branches: [main]
@@ -30,6 +35,8 @@ on:
       - 'scripts/validate-setup.sh'
       - 'assets/data-sources.tsv'
       - '.github/workflows/rust.yml'
+  schedule:
+    - cron: '41 5 * * 1'   # weekly on main
   workflow_dispatch:
 
 permissions:
@@ -41,6 +48,7 @@ concurrency:
 
 jobs:
   images:
+    if: ${{ github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/'))) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'renovate/') || startsWith(github.head_ref, 'dependabot/') || startsWith(github.head_ref, 'deps/'))) }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 30
     steps:

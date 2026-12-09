@@ -71,8 +71,12 @@ jobs:
   # THIRD-PARTY-LICENSES.txt (the notices of every crate and C library they
   # link) and SHA256SUMS over all five.
   # A checkout of the tag downloads them instead of building (rust/og.sh).
+  # On a pull request only for a batch tip or a dependency update (the tip
+  # key and the dependency key, scripts/ci/check-ci-keys.sh); any other pull
+  # request lands only through a batch tip, which runs this.
   og-binaries:
     needs: resolve
+    if: ${{ github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/'))) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'renovate/') || startsWith(github.head_ref, 'dependabot/') || startsWith(github.head_ref, 'deps/'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
