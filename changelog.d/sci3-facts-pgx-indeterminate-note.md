@@ -1,0 +1,1 @@
+- The OwnHealth export keeps the phenotype of a gene PharmCAT left Indeterminate at gene level when step 27 took it from PharmCAT's drug annotations: the fact holds the phenotype term at medium confidence, with that source in its confidence basis, instead of dropping the phenotype as an unknown term.

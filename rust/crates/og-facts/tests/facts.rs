@@ -2110,6 +2110,44 @@ fn a_non_normal_pgx_call_with_unread_positions_keeps_its_phenotype_at_medium_con
 }
 
 #[test]
+fn a_phenotype_from_pharmcats_drug_annotations_keeps_its_term_at_medium_confidence() {
+    // Step 27 gives a gene PharmCAT left Indeterminate at gene level the
+    // phenotype its drug annotations agree on, with a note. The fact keeps
+    // the phenotype, on the fact and its guidance, at medium confidence,
+    // with the note in the basis; also beside an unread-position mark.
+    let note = og_pgx::guidance::INDETERMINATE_NOTE;
+    for (name, extra) in [
+        ("pgx-drug-level", ""),
+        (
+            "pgx-drug-level-unread",
+            " [incomplete: positions not read: rs200893121]",
+        ),
+    ] {
+        let nat2 = format!(
+            r#"{{"gene":"NAT2","diplotype":"*1/*1","phenotype":"Rapid Metabolizer [{note}]{extra}","status":"non-normal"}},"#
+        );
+        let (b, _) = run(
+            name,
+            &full_sections().replacen("\"genes\":[", &format!("\"genes\":[{nat2}"), 1),
+        );
+        let found = fact(&b, "pgx", "NAT2");
+        assert_eq!(found.len(), 1, "{name}: {:?}", facts(&b));
+        let f = found[0];
+        assert_eq!(st(f, &["value", "phenotype"]), "Rapid Metabolizer", "{f:?}");
+        assert_eq!(st(f, &["confidence", "level"]), "medium", "{f:?}");
+        assert!(st(f, &["confidence", "basis"]).contains(note), "{f:?}");
+        for g in arr(f, "drug_guidance") {
+            assert_eq!(st(g, &["phenotype"]), "Rapid Metabolizer", "{g:?}");
+        }
+        assert!(
+            !b.warnings.iter().any(|w| w.starts_with("NAT2: phenotype")),
+            "{name}: {:?}",
+            b.warnings
+        );
+    }
+}
+
+#[test]
 fn guidance_belongs_to_the_call_the_fact_holds() {
     // PharmCAT's report holds an outside CYP2D6 call (*1/*3) that step 27
     // did not confirm; the fact holds pypgx's probable *4/*5, so none of

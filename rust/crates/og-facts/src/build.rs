@@ -1039,6 +1039,18 @@ fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                 format!("a defining site has a low genotype quality: {weakest}"),
             );
         }
+        // Step 27 gives a gene PharmCAT left Indeterminate the phenotype its
+        // drug annotations agree on, with a note. The fact keeps the
+        // phenotype without the note, which goes in the basis, at medium
+        // confidence at most: the gene-level call was Indeterminate.
+        let note = format!(" [{}]", og_pgx::guidance::INDETERMINATE_NOTE);
+        if let Some(base) = phenotype.strip_suffix(&note) {
+            phenotype = base.to_owned();
+            if conf == "high" {
+                conf = "medium";
+            }
+            basis = format!("{basis}; {}", og_pgx::guidance::INDETERMINATE_NOTE);
+        }
         // genomics.md 2.2 rule 1: a call without variants[] carries its own
         // call_state; a one-site gene also cites its site.
         let call_state = pgx_call_state(gene, &diplotype);
