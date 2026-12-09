@@ -7,9 +7,11 @@
 //!    one REF/ALT with the reference bases between them; 0/1 and 1/0 are
 //!    the same het call.
 //! 2. Phased records join only in the same phase set with the same GT.
-//! 3. A het next to a hom, an unphased half call, overlapping records and
-//!    records 11 bp apart are not joined; 10 bp apart are; a phased half
-//!    call joins a record with its ALT on the same haplotype.
+//! 3. A het next to a haploid call, a hom next to a half call, an unphased
+//!    half call, overlapping records and records 11 bp apart are not
+//!    joined; 10 bp apart are; a phased half call joins a record with its
+//!    ALT on the same haplotype. A hom alt part joins a het part on the
+//!    het part's copies.
 //! 4. A single SNV gives no combined record.
 //! 5. finish drops a combined record whose part disagrees with the
 //!    reference.
@@ -258,9 +260,14 @@ fn neighbouring_records_join_into_one_allele() {
         ),
         // 3. what is not one allele, and the window's edge
         (
-            "a het next to a hom: not joined",
+            "a het next to a hom on another ploidy: not joined",
             rec(30000203, "T", "A", "0/1", None),
-            rec(30000208, "T", "C", "1/1", None),
+            rec(30000208, "T", "C", "1", None),
+        ),
+        (
+            "a hom next to a half call (1/.): not joined",
+            rec(30000203, "T", "A", "1/1", None),
+            rec(30000208, "T", "C", "1/.", None),
         ),
         (
             "unphased half calls (./1): not joined",
@@ -706,4 +713,65 @@ chr22\t30000210\t30000210\tC\tT,<*>\t0/1\t40\t30\n"
         ),
         "always-report: a site no record covers gives no call, and why"
     );
+}
+
+/// A hom alt part sits on every copy, so a het part next to it shares one
+/// copy with it: the combined allele is carried once, on the copy the het
+/// part names, whatever the phase set of the hom part.
+#[test]
+fn a_hom_part_joins_a_het_part_on_the_het_copy() {
+    let w = Scratch::new("join-hom-het");
+    let fasta = write_reference(&w.0);
+    let j = |records: &[String]| joined(&fasta, records);
+    for (desc, a, b, want) in [
+        (
+            "unphased hom then het",
+            rec(30000203, "T", "A", "1/1", None),
+            rec(30000208, "T", "C", "0/1", None),
+            ["GT", "0/1"],
+        ),
+        (
+            "unphased het then hom",
+            rec(30000203, "T", "A", "1/0", None),
+            rec(30000208, "T", "C", "1/1", None),
+            ["GT", "0/1"],
+        ),
+        (
+            "phased hom without a phase set, phased het in one",
+            rec(30000203, "T", "A", "1|1", None),
+            rec(30000208, "T", "C", "0|1", Some(100)),
+            ["GT:PS", "0|1:100"],
+        ),
+        (
+            "phased het, then a hom in another phase set",
+            rec(30000203, "T", "A", "1|0", Some(100)),
+            rec(30000208, "T", "C", "1|1", Some(200)),
+            ["GT:PS", "1|0:100"],
+        ),
+        (
+            "unphased hom, phased half call",
+            rec(30000203, "T", "A", "1/1", None),
+            rec(30000208, "T", "C", ".|1", Some(100)),
+            ["GT:PS", ".|1:100"],
+        ),
+        (
+            "a hom and a hom",
+            rec(30000203, "T", "A", "1|1", Some(100)),
+            rec(30000208, "T", "C", "1/1", None),
+            ["GT", "1/1"],
+        ),
+    ] {
+        let (out, raw) = j(&[a, b]);
+        assert_eq!(
+            core(&out),
+            [["30000203", "TGTAAT", "AGTAAC", want[0], want[1]]],
+            "{desc}: {raw}"
+        );
+    }
+    // Two phased hets on the two copies of one phase set stay apart.
+    let (out, raw) = j(&[
+        rec(30000203, "T", "A", "0|1", Some(100)),
+        rec(30000208, "T", "C", "1|0", Some(100)),
+    ]);
+    assert!(out.is_empty(), "opposite copies: {raw}");
 }

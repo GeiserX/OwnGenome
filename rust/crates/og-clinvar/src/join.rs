@@ -11,7 +11,9 @@
 //!
 //! Two records can be one allele when the second starts at most `window`
 //! bases after the first ends (a record that overlaps the other is never
-//! joined) and their [`Hap`] signatures are equal.
+//! joined) and their [`Hap`] signatures can be one allele ([`Hap::joins`]):
+//! equal, or one part a complete hom alt, which sits on every copy, so the
+//! combined allele takes the other part's copies.
 //!
 //! The combined record carries the GT (and PS) of the pair and, for each of
 //! GQ and DP, the weaker part's value ([`crate::hap::weakest`]): `0` when a
@@ -379,11 +381,14 @@ pub fn join(
         let chrom_now = chrom.clone().unwrap_or_default();
         for b in &parts {
             let d = pos - b.end;
-            if d < 1 || d > window || b.hap != hap {
+            if d < 1 || d > window {
                 continue;
             }
-            let (mut fmt, mut smp) = hap.format_columns(
-                &hap.joined_gt(&b.gt, &gt),
+            let Some(pair) = b.hap.joins(&hap) else {
+                continue;
+            };
+            let (mut fmt, mut smp) = pair.format_columns(
+                &pair.joined_gt(&b.gt, &gt),
                 weakest(b.gq.as_deref(), gq, has_gq).as_deref(),
                 weakest(b.dp.as_deref(), dp, has_dp).as_deref(),
             );
@@ -496,8 +501,9 @@ fn genes(info: &[u8]) -> Vec<Vec<u8>> {
 /// Marks the hits of step 06's hits VCF: `PGP_PART_OF` on each part of a
 /// matched combined allele (naming every combined record it is part of, in
 /// file order), and `PGP_ONE_ALLELE` on a hit with another hit in the same
-/// gene, on the same haplotype, at most `window` bases away, when neither is
-/// a combined record or a part of one (naming those hits in file order).
+/// gene that can be one allele with it ([`Hap::joins`]), at most `window`
+/// bases away, when neither is a combined record or a part of one (naming
+/// those hits in file order).
 pub fn tag(input: impl BufRead, window: u64, out: &mut impl Write) -> io::Result<()> {
     let window = window as i64;
     let mut lines = Vec::new();
@@ -555,7 +561,7 @@ pub fn tag(input: impl BufRead, window: u64, out: &mut impl Write) -> io::Result
                     || o.combined
                     || part_of.contains_key(&o.key)
                     || !same(&o.chrom, &h.chrom)
-                    || o.hap.as_ref() != Some(hap)
+                    || o.hap.as_ref().and_then(|x| x.joins(hap)).is_none()
                 {
                     continue;
                 }
