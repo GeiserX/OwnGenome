@@ -49,7 +49,7 @@ Mitochondrial haplogroups have weak associations with some diseases (Parkinson's
 
 ### Exploring Your Branch
 
-Both reports link your haplogroup to FamilyTreeDNA Discover (free, no upload) and to YFull's tree. Discover shows the branch's age, where its testers live and the ancient DNA samples on it. For the Y haplogroup of step 37 the reports add the same two links, along with the current-tree placement's path breadth and any competing-lineage conflict, and step 45's Y-STR counts on the FamilyTreeDNA scale with their confidence counts. The free and paid routes, what each one takes and what an upload shares: [step 12](../12-mito-haplogroup.md#explore-your-branch-further) and [step 37](../37-y-haplogroup.md#explore-your-branch-further). The pipeline never uploads anything.
+Both reports link your haplogroup to FamilyTreeDNA Discover (free, no upload) and to YFull's tree. Discover shows the branch's age, where its testers live and the ancient DNA samples on it. For the Y haplogroup of step 37 the reports add the same two links, along with the current-tree placement's path breadth and any competing-lineage conflict, and step 45's Y-STR counts on the FamilyTreeDNA scale with their confidence counts ([step 45](../45-y-str.md#output) says what each confidence means). The free and paid routes, what each one takes and what an upload shares: [step 12](../12-mito-haplogroup.md#explore-your-branch-further) and [step 37](../37-y-haplogroup.md#explore-your-branch-further). The pipeline never uploads anything.
 
 ---
 
@@ -88,6 +88,18 @@ GATK Mutect2 in mitochondrial mode detects variants with heteroplasmy fractions 
 **Cross-reference:** Compare with step 12 (haplogrep3) — your homoplasmic variants should match your assigned haplogroup.
 
 ---
+
+## Ancestry Projection (Step 26)
+
+**Where to look:** `${SAMPLE}/ancestry/${SAMPLE}_ancestry.tsv`: `population`, the most similar of the panel's five continental groups, `population_low_confidence`, and `probability_<POP>` for each group.
+
+The population is a placement among reference groups, not an origin, and the probabilities say how the classifier split its vote, not what share of your genome comes from each group. A top probability under 0.5, or two groups both at 0.2 or more, means you sit between groups, and step 25's percentiles are then less reliable. [Step 26](../26-ancestry.md#interpreting-results) explains the columns.
+
+## Archaic Ancestry (Step 43, opt-in)
+
+**Where to look:** `${SAMPLE}/archaic/${SAMPLE}_archaic.tsv`, the Neanderthal and Denisovan share of the analysed span with the segment count and the longest segments, and `${SAMPLE}/archaic/${SAMPLE}_archaic_segments.tsv`, every segment.
+
+The percentage is inflated relative to published totals: on public HG002 the Neanderthal total was 2.1 times the median of the published per-person calls, and for one person with released calls it was 3.0 to 3.2 times that person's released figure. So it compares only between runs of this step, not with a consumer test or a published percentage. Part of what any person gets is old shared ancestry, not gene flow. [Step 43](../43-archaic.md#runtime) gives the measurements.
 
 ## Fine-Grained Ancestry (Step 26b, opt-in)
 
