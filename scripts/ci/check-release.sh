@@ -19,13 +19,17 @@
 #   check-release.sh source SHA FILE
 #       Check the build artifact's recorded source SHA.
 #
-#   check-release.sh checks-fetch SHA REPO
+#   check-release.sh checks-fetch SHA REPO TAG
 #       Require the fixed release jobs in each workflow's newest main push
-#       on the tagged commit, using that run's latest attempt. Print the
-#       approved workflow, run ID and attempt as JSON records.
+#       on the tagged commit, using that run's latest attempt. E2E runs on no
+#       main push: its jobs (e2e, e2e base and every shard) come from the
+#       newest E2E dispatch at the tagged commit, on main or on TAG, the
+#       rule HG002 Accuracy follows. Print the approved workflow, run ID and
+#       attempt as JSON records.
 #
 #   check-release.sh workflow-contract
-#       Check the required job names and main-push triggers in the checkout.
+#       Check the required job names and their triggers in the checkout:
+#       main push for most workflows, schedule and dispatch for E2E.
 #       Requires Mike Farah's yq v4.
 #
 #   check-release.sh accuracy SHA RUNS.JSON TAG
@@ -91,12 +95,15 @@ tag_sha() {
     || die "tag $1 does not exist or does not point to a commit"
 }
 
-select_accuracy_run() {
-  local sha=$1 tag=$2 with_attempt=$3 run id attempt
-  shift 3
-  run=$(jq -c --arg sha "$sha" --arg tag "$tag" '
-    ".github/workflows/hg002-accuracy.yml" as $path
-    | .workflow_runs
+# select_dispatch_run FILE LABEL SHA TAG [--with-attempt] [RUNS.JSON...]
+# The newest dispatch of .github/workflows/FILE at SHA, dispatched on main
+# or on the release tag TAG, must have completed with success. A dispatch on
+# main runs main's head, so after main moves only the tag reaches SHA.
+select_dispatch_run() {
+  local file=$1 label=$2 sha=$3 tag=$4 with_attempt=$5 run id attempt
+  shift 5
+  run=$(jq -c --arg sha "$sha" --arg tag "$tag" --arg path ".github/workflows/$file" '
+    .workflow_runs
     | map(select(.head_sha == $sha and .event == "workflow_dispatch" and (
           (.head_branch == "main" and (.path == $path or .path == ($path + "@main")
             or .path == ($path + "@refs/heads/main")))
@@ -105,19 +112,21 @@ select_accuracy_run() {
             and .path == ($path + "@refs/tags/" + $tag))
         )))
     | max_by(.run_number)
-  ' "$@") || die "could not read HG002 Accuracy workflow runs"
-  [ "$run" != null ] || die "no HG002 Accuracy run for the tagged commit $sha"
-  id=$(jq -er '.id | select(type == "number" and . > 0)' <<< "$run") || die "invalid HG002 Accuracy run ID"
+  ' "$@") || die "could not read $label workflow runs"
+  [ "$run" != null ] || die "no $label run for the tagged commit $sha: dispatch $file on main while it points at $sha, or on $tag"
+  id=$(jq -er '.id | select(type == "number" and . > 0)' <<< "$run") || die "invalid $label run ID"
   jq -e '.status == "completed" and .conclusion == "success"' <<< "$run" >/dev/null \
-    || die "HG002 Accuracy run $id did not succeed for the tagged commit $sha"
+    || die "$label run $id did not succeed for the tagged commit $sha"
   if [ "$with_attempt" = --with-attempt ]; then
     attempt=$(jq -er '.run_attempt | select(type == "number" and . > 0 and floor == .)' <<< "$run") \
-      || die "HG002 Accuracy run $id has an invalid latest attempt"
+      || die "$label run $id has an invalid latest attempt"
     printf '%s\t%s\n' "$id" "$attempt"
   else
     echo "$id"
   fi
 }
+
+select_accuracy_run() { select_dispatch_run hg002-accuracy.yml "HG002 Accuracy" "$@"; }
 
 release_api_entries() {
   local endpoint=$1 key=$2 pages
@@ -139,7 +148,6 @@ release_api_entries() {
 required_push_jobs() {
   cat <<'REQUIRED'
 docs.yml|build (strict)
-e2e.yml|e2e
 guard.yml|ci-ok
 lint.yml|actionlint|data-sources|gitleaks|markdown-links|promtool|shellcheck
 nextflow.yml|nextflow (pinned)|nextflow (26.10)
@@ -147,15 +155,26 @@ personal-data.yml|personal-data
 REQUIRED
 }
 
+# E2E runs on no main push. It runs nightly and weekly on main, and a
+# release dispatches it at the tagged commit (check_dispatch_jobs).
+required_dispatch_jobs() {
+  cat <<'REQUIRED'
+e2e.yml|e2e
+REQUIRED
+}
+
 check_workflow_contract() {
-  local workflow required definition
-  while IFS='|' read -r workflow required; do
+  local workflow required definition trigger
+  while IFS='|' read -r trigger workflow required; do
     definition=$(yq -o=json '.' "$ROOT/.github/workflows/$workflow") \
       || die "could not read the definition of $workflow"
     # The required jobs use literal names or one literal matrix axis. A job
     # that depends on other jobs needs an explicit aggregate condition, since
     # GitHub otherwise skips it if a dependency fails or is skipped.
-    jq -er --arg required "$required" '
+    jq -er --arg required "$required" --arg trigger "$trigger" '
+      def scheduled_dispatch:
+        .on | type == "object" and (.schedule | type == "array" and length > 0)
+          and has("workflow_dispatch");
       def main_push:
         .on | if type == "string" then . == "push"
         elif type == "array" then index("push") != null
@@ -180,19 +199,75 @@ check_workflow_contract() {
             | $axis.value[] as $v
             | $name | gsub("[$][{][{][[:space:]]*matrix[.]" + $axis.key + "[[:space:]]*[}][}]"; ($v | tostring))
           else empty end;
-      if main_push | not then error("the workflow must run on every main push") else . end
+      if $trigger == "push" and (main_push | not) then error("the workflow must run on every main push")
+      elif $trigger == "dispatch" and (scheduled_dispatch | not) then
+        error("the workflow must run on a schedule and on workflow_dispatch")
+      else . end
       | [.jobs | to_entries[] | select(.value | eligible) | names] as $names
       | ($required | split("|"))[] as $name
       | if ($names | map(select(. == $name)) | length) == 1 then "OK: \($name)"
-        else error("expected one main-push job named \($name)") end
+        elif $trigger == "push" then error("expected one main-push job named \($name)")
+        else error("expected one unconditional job named \($name)") end
     ' <<< "$definition" || die "$workflow does not match the release workflow contract"
-  done < <(required_push_jobs)
+  done < <(required_push_jobs | sed 's/^/push|/'; required_dispatch_jobs | sed 's/^/dispatch|/')
+}
+
+# require_jobs WORKFLOW ID ATTEMPT SHA REPO NAME...: each NAME is exactly one
+# successful job of that run attempt.
+require_jobs() {
+  local workflow=$1 id=$2 attempt=$3 sha=$4 repo=$5 jobs name
+  shift 5
+  jobs=$(release_api_entries "repos/$repo/actions/runs/$id/attempts/$attempt/jobs?per_page=100" jobs) \
+    || exit 1
+  jq -e --argjson id "$id" --argjson attempt "$attempt" --arg sha "$sha" '
+    all(.[]; .run_id == $id and .run_attempt == $attempt and .head_sha == $sha)
+  ' <<< "$jobs" >/dev/null || die "$workflow run $id returned jobs from outside attempt $attempt or $sha"
+  for name in "$@"; do
+    jq -e --arg name "$name" '
+      map(select(.name == $name)) | length == 1 and .[0].status == "completed" and .[0].conclusion == "success"
+    ' <<< "$jobs" >/dev/null || die "$workflow run $id attempt $attempt requires exactly one successful job '$name'"
+  done
+}
+
+# check_dispatch_jobs SHA REPO TAG: E2E at the tagged commit. A push to main
+# starts no E2E run, so the evidence is the newest dispatch of e2e.yml at SHA
+# on main or on TAG (select_dispatch_run), and its latest attempt must hold a
+# successful e2e, e2e base and every shard leg of a full run: a run with a
+# shard missing (a traced run) or failed is refused. The shard count is the
+# E2E_SHARDS of the tagged tree's e2e.yml.
+check_dispatch_jobs() {
+  local sha=$1 repo=$2 tag=$3 workflow required runs row id attempt shards names i
+  while IFS='|' read -r workflow required; do
+    runs=$(release_api_entries \
+      "repos/$repo/actions/workflows/$workflow/runs?event=workflow_dispatch&head_sha=$sha&per_page=100" workflow_runs) \
+      || exit 1
+    jq -e 'all(.[]; (.event | type == "string") and (.head_sha | type == "string" and test("^[0-9a-f]{40}$"))
+      and (has("head_branch") and (.head_branch | type == "string" or type == "null"))
+      and (.path | type == "string") and (.run_number | type == "number" and . > 0 and floor == .))
+      and (unique_by(.run_number) | length) == length' <<< "$runs" >/dev/null \
+      || die "$workflow returned malformed workflow runs"
+    row=$(select_dispatch_run "$workflow" "$workflow dispatch" "$sha" "$tag" --with-attempt <<< "{\"workflow_runs\": $runs}") \
+      || exit 1
+    IFS=$'\t' read -r id attempt <<< "$row"
+    names=()
+    IFS='|' read -r -a names <<< "$required"
+    if [ "$workflow" = e2e.yml ]; then
+      shards=$(awk '/^  E2E_SHARDS:/ {print $2}' "$ROOT/.github/workflows/e2e.yml")
+      [[ "$shards" =~ ^[1-9][0-9]*$ ]] || die "e2e.yml declares no E2E_SHARDS count"
+      names+=("e2e base")
+      for ((i = 1; i <= shards; i++)); do names+=("e2e shard $i"); done
+    fi
+    require_jobs "$workflow" "$id" "$attempt" "$sha" "$repo" "${names[@]}"
+    echo "OK: $workflow dispatch run $id attempt $attempt passed its required jobs" >&2
+    jq -nc --arg workflow "$workflow" --argjson id "$id" --argjson attempt "$attempt" \
+      '{workflow: $workflow, id: $id, attempt: $attempt}'
+  done < <(required_dispatch_jobs)
 }
 
 check_push_jobs() {
-  local sha=$1 repo=$2 workflow required runs run id attempt jobs name
-  # These workflows run on every main push. E2E and Docs jobs aggregate
-  # their path-scoped results inside the workflow.
+  local sha=$1 repo=$2 workflow required runs run id attempt names
+  # These workflows run on every main push. Docs jobs aggregate their
+  # path-scoped results inside the workflow.
   while IFS='|' read -r workflow required; do
     runs=$(release_api_entries \
       "repos/$repo/actions/workflows/$workflow/runs?branch=main&event=push&head_sha=$sha&per_page=100" workflow_runs) \
@@ -211,18 +286,9 @@ check_push_jobs() {
       || die "$workflow run $id has an invalid latest attempt"
     jq -e '.status == "completed" and .conclusion == "success"' <<< "$run" >/dev/null \
       || die "$workflow main push run $id attempt $attempt did not succeed for the tagged commit $sha"
-
-    jobs=$(release_api_entries "repos/$repo/actions/runs/$id/attempts/$attempt/jobs?per_page=100" jobs) \
-      || exit 1
-    jq -e --argjson id "$id" --argjson attempt "$attempt" --arg sha "$sha" '
-      all(.[]; .run_id == $id and .run_attempt == $attempt and .head_sha == $sha)
-    ' <<< "$jobs" >/dev/null || die "$workflow run $id returned jobs from outside attempt $attempt or $sha"
-
-    while IFS= read -r name; do
-      jq -e --arg name "$name" '
-        map(select(.name == $name)) | length == 1 and .[0].status == "completed" and .[0].conclusion == "success"
-      ' <<< "$jobs" >/dev/null || die "$workflow run $id attempt $attempt requires exactly one successful job '$name'"
-    done < <(printf '%s\n' "$required" | tr '|' '\n')
+    names=()
+    IFS='|' read -r -a names <<< "$required"
+    require_jobs "$workflow" "$id" "$attempt" "$sha" "$repo" "${names[@]}"
     echo "OK: $workflow main push run $id attempt $attempt passed its required jobs" >&2
     jq -nc --arg workflow "$workflow" --argjson id "$id" --argjson attempt "$attempt" \
   '{workflow: $workflow, id: $id, attempt: $attempt}'
@@ -264,9 +330,10 @@ case "$MODE" in
     fi
     ;;
   checks-fetch)
-    [ "$#" -eq 2 ] && [[ "$1" =~ ^[0-9a-f]{40}$ && "$2" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]] \
-      || die "expected a commit SHA and repository for the required main push jobs"
+    [ "$#" -eq 3 ] && [[ "$1" =~ ^[0-9a-f]{40}$ && "$2" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ && "$3" =~ $semver ]] \
+      || die "expected a commit SHA, repository and release tag for the required release jobs"
     check_push_jobs "$1" "$2"
+    check_dispatch_jobs "$1" "$2" "$3"
     ;;
   workflow-contract)
     [ $# -eq 0 ] || die "workflow-contract takes no arguments"
@@ -364,6 +431,6 @@ case "$MODE" in
     echo "OK: the og binaries and THIRD-PARTY-LICENSES.txt match SHA256SUMS, and the notices of the Rust standard library, musl, htslib and htscodecs are in it"
     ;;
   *)
-    die "usage: $0 [--repo DIR] {tag TAG | tag-sha TAG | remote-tag TAG SHA | source SHA FILE | checks-fetch SHA REPO | workflow-contract | accuracy SHA RUNS.JSON TAG | accuracy-fetch SHA REPO TAG [--with-attempt] | accuracy-source REF EVENT_SHA REF_PROTECTED | release-source EVENT REF EVENT_SHA TAG | declared | dist DIR}"
+    die "usage: $0 [--repo DIR] {tag TAG | tag-sha TAG | remote-tag TAG SHA | source SHA FILE | checks-fetch SHA REPO TAG | workflow-contract | accuracy SHA RUNS.JSON TAG | accuracy-fetch SHA REPO TAG [--with-attempt] | accuracy-source REF EVENT_SHA REF_PROTECTED | release-source EVENT REF EVENT_SHA TAG | declared | dist DIR}"
     ;;
 esac
