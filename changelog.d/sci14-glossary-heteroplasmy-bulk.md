@@ -1,0 +1,1 @@
+- The glossary now defines heteroplasmy as more than one mitochondrial DNA sequence in a cell or tissue, and says OwnGenome reports the share of mtDNA reads with the variant in the sequenced sample, averaged over many cells, not the mixture inside one cell.
