@@ -1,0 +1,1 @@
+- Interpreting results: the "does not assess" list no longer says mosaic copy-neutral loss of heterozygosity is never assessed. It now says the opt-in step 51 (MoChA) screens the autosomes for it above a cell-fraction floor of at least 5%, and that no call from step 51 does not rule an event out.
