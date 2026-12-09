@@ -1,0 +1,1 @@
+- The getting started page no longer frames OwnGenome as the alternative to a genetics consultant you cannot afford. It now says the pipeline is not a clinical test, and that a finding to act on goes to a doctor or genetic counselor and needs confirmation by a certified clinical laboratory.

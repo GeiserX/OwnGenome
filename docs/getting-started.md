@@ -10,7 +10,9 @@ commands supported throughout 1.x. After installing `og`, use
 - You got WGS from **Nebula/DNA Complete, Dante Labs, Sequencing.com, Novogene**, or any other vendor and want to analyze it yourself
 - You have clinical WGS data (Illumina DRAGEN, BAM+VCF from a hospital) and want deeper analysis than the lab report
 - You're a biohacker, researcher, or patient advocate who wants full control over your genomic data
-- You can't afford a $500/hour genetics consultant but you have a computer and curiosity
+- You're curious about your own genome and have a computer that can run the analysis
+
+This is not a clinical test. Take a finding you might act on, such as a disease variant or a drug-response result, to a doctor or genetic counselor, and have it confirmed by a certified clinical laboratory before it changes any care. [Why local](why-local.md) says how the pipeline fits beside them.
 
 > **Only have 23andMe / MyHeritage / AncestryDNA?** You can still run pharmacogenomics, polygenic risk scores, ClinVar screening, and ROH analysis. See the **[chip data guide](chip-data-guide.md)** for step-by-step conversion instructions and which pipeline steps work with ~600K SNP array data.
 
