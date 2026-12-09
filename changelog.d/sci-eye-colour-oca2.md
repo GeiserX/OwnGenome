@@ -1,0 +1,1 @@
+- Eye colour: the rs12913832 A/G reading now names green or hazel eyes, and the OCA2 419Q rows say that with A/G it makes green or hazel more likely.
