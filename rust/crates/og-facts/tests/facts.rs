@@ -925,11 +925,16 @@ fn cyp2d6_is_high_only_when_two_callers_agree() {
     );
     let disagree = r#"{"calls":{"PharmCAT":"*1/*4","pypgx":"*1/*4","Cyrius":"*1/*1"},"agree":false,
         "consensus":{"result":"*1/*4","passed_to_pharmcat":true,"reason":"x","source":null},"probable":null}"#;
+    // Cyrius and PyPGx disagree: PharmCAT's call and its guidance stay out,
+    // and the gene is partial with a note that says why.
     let dir = folder_with("d6-disagree", &called, disagree);
     let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
-    assert_eq!(
-        st(fact(&b, "pgx", "CYP2D6")[0], &["confidence", "level"]),
-        "medium"
+    assert!(fact(&b, "pgx", "CYP2D6").is_empty());
+    let row = coverage(&b, "CYP2D6")[0];
+    assert_eq!(st(row, &["state"]), "partial", "{row:?}");
+    assert!(
+        st(row, &["note"]).contains("Cyrius and PyPGx disagree"),
+        "{row:?}"
     );
     // Two callers agree, but step 36 withheld the call (its depth check failed): no fact.
     let withheld = r#"{"calls":{"PharmCAT":"not called","pypgx":"*1/*1","Cyrius":"*1/*1"},"agree":true,
@@ -937,11 +942,26 @@ fn cyp2d6_is_high_only_when_two_callers_agree() {
     let dir = folder_with("d6-withheld", &full_sections(), withheld);
     let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
     assert!(fact(&b, "pgx", "CYP2D6").is_empty());
-    // The two read-level callers agree on another call than PharmCAT's, and
-    // step 36 did not hand theirs to PharmCAT: the fact shows PharmCAT's call, unconfirmed.
-    let other = r#"{"calls":{"PharmCAT":"*1/*4","pypgx":"*1/*1","Cyrius":"*1/*1"},"agree":true,
-        "consensus":{"result":"*1/*1","passed_to_pharmcat":false,"reason":"x","source":null},"probable":null}"#;
+    // The two read-level callers agree on another call than PharmCAT's (step
+    // 07 read an older outside call): PharmCAT's call and its guidance stay
+    // out, and the note says to rerun step 07.
+    let other = r#"{"calls":{"PharmCAT":"*1/*4","pypgx":"*1/*2x2","Cyrius":"*1/*2x2"},"agree":true,
+        "consensus":{"result":"*1/*2x2","passed_to_pharmcat":true,"reason":"x","source":null},"probable":null}"#;
     let dir = folder_with("d6-other", &called, other);
+    let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+    assert!(fact(&b, "pgx", "CYP2D6").is_empty());
+    let row = coverage(&b, "CYP2D6")[0];
+    assert_eq!(st(row, &["state"]), "partial", "{row:?}");
+    assert!(
+        st(row, &["note"]).contains("agree on *1/*2x2 instead"),
+        "{row:?}"
+    );
+    assert!(st(row, &["note"]).contains("Rerun step 07"), "{row:?}");
+    // Step 36 withheld its consensus (indeterminate): PharmCAT's call stays,
+    // unconfirmed, as before.
+    let unsure = r#"{"calls":{"PharmCAT":"*1/*4","pypgx":"*1/*1","Cyrius":"*1/*1"},"agree":true,
+        "consensus":{"result":"indeterminate","passed_to_pharmcat":false,"reason":"the depth check failed","source":null},"probable":null}"#;
+    let dir = folder_with("d6-unsure", &called, unsure);
     let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
     let d6 = fact(&b, "pgx", "CYP2D6")[0];
     assert_eq!(st(d6, &["confidence", "level"]), "medium");
@@ -2366,8 +2386,9 @@ fn a_sample_name_longer_than_ownhealth_holds_is_refused() {
 #[test]
 fn the_consensus_confirms_only_the_cyp2d6_call_it_agrees_with() {
     // PharmCAT's table holds *1/*4, while the two read-level callers agreed
-    // on *4/*5 and step 36 handed theirs over: the fact keeps *1/*4, and
-    // the consensus's high confidence and callers do not go with it.
+    // on *4/*5 and step 36 handed theirs over (step 07 read an older call):
+    // neither call goes in, so the consensus's high confidence and callers
+    // never go with PharmCAT's call or its guidance.
     let called = full_sections().replace(
         r#"{"gene":"CYP2D6","diplotype":"Unknown/Unknown","phenotype":"No Result","status":"not called"}"#,
         r#"{"gene":"CYP2D6","diplotype":"*1/*4","phenotype":"Intermediate Metabolizer","status":"non-normal"}"#,
@@ -2376,10 +2397,13 @@ fn the_consensus_confirms_only_the_cyp2d6_call_it_agrees_with() {
         "consensus":{"result":"*4/*5","passed_to_pharmcat":true,"reason":"pypgx and Cyrius agree","source":null},"probable":null}"#;
     let dir = folder_with("d6-passed-other", &called, other);
     let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
-    let d6 = fact(&b, "pgx", "CYP2D6")[0];
-    assert_eq!(st(d6, &["value", "diplotype"]), "*1/*4");
-    assert_eq!(st(d6, &["confidence", "level"]), "medium", "{d6:?}");
-    assert!(!format!("{:?}", get(d6, &["evidence", "tools"])).contains("Cyrius"));
+    assert!(fact(&b, "pgx", "CYP2D6").is_empty());
+    let row = coverage(&b, "CYP2D6")[0];
+    assert_eq!(st(row, &["state"]), "partial", "{row:?}");
+    assert!(
+        st(row, &["note"]).contains("agree on *4/*5 instead"),
+        "{row:?}"
+    );
 }
 
 #[test]

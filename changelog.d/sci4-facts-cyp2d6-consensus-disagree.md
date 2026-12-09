@@ -1,0 +1,1 @@
+- The OwnHealth export (`og facts`) no longer exports PharmCAT's CYP2D6 call and its drug guidance when step 36's two read-level callers (Cyrius and PyPGx) disagree, or agree on another diplotype, such as a duplication or deletion PharmCAT's older call lacks. CYP2D6 is then left out, its coverage is partial, and the note says why or to rerun step 07.

@@ -932,6 +932,15 @@ fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                     diplotype = c.to_owned();
                     phenotype.clear();
                 }
+            } else if status != "not called"
+                && let Some(why) = cyp2d6_conflict(cyp, consensus, &diplotype)
+            {
+                // PharmCAT has a call, but the two read-level callers of step
+                // 36 disagree, or agree on another pair: PharmCAT's call (an
+                // outside call step 07 read before step 36 changed) and its
+                // guidance are not the genome's current CYP2D6 result.
+                ctx.leave_out(gene, &format!("{gene} {diplotype}"), &why);
+                continue;
             } else if status == "not called"
                 && let Some(p) = probable
             {
@@ -1698,6 +1707,27 @@ fn site_genotype(site: &Site, status: &str, genotype: &str) -> Value {
         put(&mut g, "zygosity", s(zyg));
     }
     g
+}
+
+/// Why PharmCAT's CYP2D6 call `called` stands against step 36: Cyrius and
+/// PyPGx disagree, or they agree on another diplotype. `None` when step 36
+/// has no usable verdict (one caller missing, or a consensus withheld as
+/// indeterminate), which leaves PharmCAT's call unconfirmed.
+fn cyp2d6_conflict(cyp: Option<&Value>, consensus: Option<&str>, called: &str) -> Option<String> {
+    match cyp.and_then(|c| get(c, &["agree"])) {
+        Some(Value::Bool(false)) => Some(
+            "Cyrius and PyPGx disagree on CYP2D6, so neither PharmCAT's call nor its drug guidance is confirmed"
+                .to_owned(),
+        ),
+        Some(Value::Bool(true)) => consensus
+            .filter(|c| c.contains('/') && !same_diplotype(called, c))
+            .map(|c| {
+                format!(
+                    "Cyrius and PyPGx agree on {c} instead. Rerun step 07 with step 36's consensus, then regenerate the summary"
+                )
+            }),
+        _ => None,
+    }
 }
 
 /// Two diplotypes name the same pair of alleles, in either order.
