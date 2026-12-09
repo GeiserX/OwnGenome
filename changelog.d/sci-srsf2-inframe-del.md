@@ -1,0 +1,1 @@
+- The CHIP step now counts SRSF2 c.284_307del (p.P95_R102del), the recurrent in-frame deletion of the P95 hotspot, in the P95 class (class `inframe_deletion`). Before, only missense changes at P95 counted, and this deletion was `other_change`. Only this exact allele counts; other deletions near P95 are still not counted.

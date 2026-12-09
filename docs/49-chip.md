@@ -56,7 +56,7 @@ With `run-all.sh`: `TOOLS=...,chip`. It is opt-in, so a run lists step 49 only w
 | TP53 | truncating anywhere; missense in the DNA-binding core domain, residues 102 to 292 | 25426837, 8023157 |
 | PPM1D | truncating in the last exon (6) | 23242139, 29954749 |
 | SF3B1 | missense at K700 | 21995386, 23335386 |
-| SRSF2 | missense at P95 | 21909114, 23335386 |
+| SRSF2 | missense at P95, and the recurrent in-frame deletion P95_R102del (c.284_307del, this exact allele only) | 21909114, 23335386 |
 | U2AF1 | missense at S34 and Q157 | 22158538, 23335386 |
 | CBL | missense candidates at residues 366 to 420 in the studied linker and RING-finger region ([UniProt P22681](https://www.uniprot.org/uniprotkb/P22681/entry)) | 19620960, 19276253 |
 | GNB1 | missense at K57 | 25485910 |
@@ -114,7 +114,7 @@ So at the depth of a usual 30x genome, a clone has to hold about 14% of the alle
 
 | File | Contents |
 |---|---|
-| `chip/${SAMPLE}_chip.tsv` | one row per protein change in a CHIP gene: `gene`, `chrom`, `pos`, `ref`, `alt`, `consequence`, `protein_change` (for example `R882H`, `Q1200fs`), `exon`, `vaf`, `alt_reads`, `depth`, `filter`, `status`, `class` (truncating or missense, for a change in the gene's class), `note` |
+| `chip/${SAMPLE}_chip.tsv` | one row per protein change in a CHIP gene: `gene`, `chrom`, `pos`, `ref`, `alt`, `consequence`, `protein_change` (for example `R882H`, `Q1200fs`), `exon`, `vaf`, `alt_reads`, `depth`, `filter`, `status`, `class` (truncating, missense or inframe_deletion, for a change in the gene's class), `note` |
 | `chip/${SAMPLE}_chip_depth.tsv` | one row per gene: `transcript`, `chrom`, `coding_bases`, `mean_depth`, `detection_limit_vaf` (the read-support limit), `status` (covered, partly_covered, too_shallow, not_on_reference), `callable_fraction`, `assessable_fraction` |
 | `chip/${SAMPLE}_chip_filtered.vcf.gz` | Mutect2's calls after FilterMutectCalls |
 | `chip/${SAMPLE}_chip.gff3`, `chip/${SAMPLE}_chip.bed` | the transcripts and exons it called on (the bash step) |

@@ -73,6 +73,20 @@ pub const GERMLINE_FIT_P: f64 = 0.01;
 /// it does not diagnose CHIP.
 pub const CHIP_LABEL: &str = "possible clonal haematopoiesis (not a diagnosis)";
 
+/// SRSF2 c.284_307del (p.P95_R102del), the recurrent in-frame deletion of
+/// the P95 hotspot (Yoshida et al. 2011, PMID 21909114). It removes GRCh38
+/// chr17:76,736,854-76,736,877 (the gene is on the minus strand), and
+/// `bcftools norm` left-aligns it to this allele. It counts in the P95
+/// class when the table counts that hotspot. Only this exact allele: other
+/// deletions near P95 are not curated here.
+pub fn srsf2_p95_del(gene: &str, chrom: &str, pos: &str, r: &str, a: &str) -> bool {
+    gene == "SRSF2"
+        && matches!(chrom, "chr17" | "17")
+        && pos == "76736853"
+        && r == "CGGCGGCTGTGGTGTGAGTCCGGGG"
+        && a == "C"
+}
+
 /// `P(X <= alt)` for `X ~ Binomial(depth, 0.5)`, summed in log space so a
 /// deep base neither overflows nor underflows. 1 when `alt >= depth`.
 pub fn het_lower_tail(alt: u64, depth: u64) -> f64 {
@@ -438,7 +452,20 @@ pub fn classify(
                 continue;
             }
             let exon = info.exon_of(int(pos, path)?);
-            let (cls, why) = in_class(row, &b, exon, info.exons.len());
+            let (cls, why) = match in_class(row, &b, exon, info.exons.len()) {
+                ("", _)
+                    if srsf2_p95_del(g, chrom, pos, field(2), field(3))
+                        && parse_missense(&row.missense)
+                            .unwrap_or_default()
+                            .contains(&Missense::Codon(b'P', 95)) =>
+                {
+                    (
+                        "inframe_deletion",
+                        "P95_R102del, the in-frame deletion at hotspot P95".to_owned(),
+                    )
+                }
+                other => other,
+            };
             let ads: Vec<Option<f64>> = if ad.is_empty() || ad == "." {
                 Vec::new()
             } else {
