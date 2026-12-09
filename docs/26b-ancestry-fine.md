@@ -35,7 +35,7 @@ The bucket reports a crc32c checksum per file. `versions.env` pins the sha256 of
 
 ### The groups
 
-A group name is ours: a set of reference populations we put together and named, not a nationality. Admixed populations (between continental groups) are in no group and are never a reference: ACB, ASW, CLM, MXL, PEL, PUR, Hazara and Uygur. Related people are no reference either: a person is related when gnomAD's metadata flags it (`sample_filters.all_samples_related`).
+A group name is ours: a set of reference populations we put together and named, not a nationality. Admixed populations (between continental groups) are in no group and are never a reference: ACB, ASW, CLM, MXL, PEL, PUR, Hazara and Uygur. Related people are no reference either: a person is related when gnomAD's metadata flags it (`sample_filters.all_samples_related`). The populations stay whole, though: some of the HGDP Maya and Pima reference people carry recent European ancestry (up to about 23% in Maya, Jimenez-Kaufmann et al. 2021, [doi:10.3389/fgene.2021.719791](https://doi.org/10.3389/fgene.2021.719791)), and no one is screened out for it.
 
 **A group needs 10 unrelated reference people.** A regional group with fewer leaves the model: its people are no reference at either level and no painting reference. A continental group leaves with it when none of its regional groups is left. The install log and every report name the groups left out.
 
@@ -181,6 +181,7 @@ The painter as first shipped painted one copy of an unadmixed Native American ge
 ## Limitations
 
 - A label such as Iberia is a cluster we name after the reference populations in it, not a nationality or an ethnicity.
+- The Native American references include HGDP Maya and Pima people with some recent European ancestry, so a Native American fraction may hold a little European ancestry. The report says so beside a Native American fraction of 1% or more.
 - Continental-level similarity is well supported. Country-level similarity is supported only where the panel has that country and its neighbours are genetically apart. Below that the step says little.
 - Splits within Iberia are weak for every method; the panel has IBS (Spanish) and Basque only.
 - Greek and Southern Italian ancestry overlap, and the panel has no Greek population at all: a Greek genome is described with Italy, the Levant and the Caucasus.

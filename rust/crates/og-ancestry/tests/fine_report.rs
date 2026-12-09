@@ -326,6 +326,11 @@ fn report_fractions_painting_png_and_text() {
         "report: the text says which group the model left out and why: {text}"
     );
 
+    assert!(
+        !text.contains("Native American references"),
+        "report: no Native American caveat without a Native American fraction: {text}"
+    );
+
     fs::remove_file(paint.join("failed.txt")).unwrap();
     fs::remove_file(paint.join("chr20.msp.tsv")).unwrap();
     let (_, out, _) = og(&argv);
@@ -334,4 +339,49 @@ fn report_fractions_painting_png_and_text() {
         "report: without a painting the text says none: {out}"
     );
     let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_native_american_fraction_carries_the_admixed_reference_caveat() {
+    // Some HGDP Maya and Pima reference people carry recent European
+    // ancestry, so a Native American fraction says so.
+    let d = scratch("report-amr");
+    let model = d.join("model");
+    fs::create_dir_all(&model).unwrap();
+    fs::write(model.join("levels.tsv"), "continent\t2\tAMR,WEA\n").unwrap();
+    fs::write(
+        d.join("samples.tsv"),
+        format!("{MAP_HEADER}m1\tMaya\tAMR\tAMR\t1\t1\ni1\tIBS\tWEA\tIBE\t1\t1\n"),
+    )
+    .unwrap();
+    let radm = d.join("admixture");
+    fs::create_dir_all(&radm).unwrap();
+    fs::write(radm.join("S_continent.2.Q"), "0.3 0.7\n").unwrap();
+    let paint = d.join("paint");
+    fs::create_dir_all(&paint).unwrap();
+    let rep = d.join("out");
+    let args = [
+        "report".to_owned(),
+        "--sample".into(),
+        "S".into(),
+        "--model".into(),
+        p(&model),
+        "--admixture".into(),
+        p(&radm),
+        "--paint".into(),
+        p(&paint),
+        "--panel".into(),
+        "test".into(),
+        "--out".into(),
+        p(&rep),
+    ];
+    let argv: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (code, out, err) = og(&argv);
+    assert_eq!((code, err.as_str()), (0, ""), "report: exits 0");
+    assert!(
+        out.contains(
+            "Native American references: some of the HGDP Maya and Pima reference people carry recent"
+        ) && out.contains("fraction may hold a little European ancestry."),
+        "report: the caveat beside a Native American fraction: {out}"
+    );
 }

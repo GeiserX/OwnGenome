@@ -1,0 +1,1 @@
+- Step 26b's report and guide now say that some HGDP Maya and Pima reference people carry recent European ancestry, so a Native American fraction may hold a little European ancestry. The reference groups are unchanged.

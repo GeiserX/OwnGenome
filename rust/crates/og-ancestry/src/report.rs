@@ -513,8 +513,28 @@ pub fn text_block(s: &Summary<'_>) -> String {
         ));
     }
     out.push(String::new());
+    if shows_native_american(s.fractions) {
+        out.extend(AMR_REFERENCES.iter().map(|l| (*l).to_owned()));
+    }
     out.extend(LIMITS.iter().map(|l| (*l).to_owned()));
     out.join("\n") + "\n"
+}
+
+/// Shown when the Native American group has a fraction worth reading.
+const AMR_REFERENCES: [&str; 3] = [
+    "Native American references: some of the HGDP Maya and Pima reference people carry recent",
+    "European ancestry (up to about 23% in Maya; Jimenez-Kaufmann 2021), so a Native American",
+    "fraction may hold a little European ancestry.",
+];
+
+/// A continental Native American fraction of 1% or more, or one whose
+/// range reaches 5%.
+fn shows_native_american(fractions: &[Fraction]) -> bool {
+    fractions.iter().any(|r| {
+        r.level == Level::Continent
+            && r.code == "AMR"
+            && (r.fraction >= 0.01 || r.spread.is_some_and(|(_, _, high)| high >= 0.05))
+    })
 }
 
 /// Python's `os.path.normpath` on a POSIX path.

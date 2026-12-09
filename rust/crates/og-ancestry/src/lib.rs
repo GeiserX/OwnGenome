@@ -48,7 +48,10 @@ use std::path::Path;
 /// Population of the panel (gnomAD's HGDP + 1000 Genomes, v2 metadata
 /// labels) to (continental group, regional group). Admixed populations,
 /// between the continental groups, are in no group and so never a
-/// reference: ACB, ASW, CLM, MXL, PEL, PUR, Hazara and Uygur.
+/// reference: ACB, ASW, CLM, MXL, PEL, PUR, Hazara and Uygur. Some of the
+/// HGDP Maya and Pima people still carry recent European ancestry (up to
+/// about 23% in Maya, Jimenez-Kaufmann et al. 2021); nothing screens them
+/// one by one, and the report says so beside a Native American fraction.
 const GROUPS: &[(&str, &str, &str)] = &[
     // Africa
     ("YRI", "AFR", "WAF"),
