@@ -312,13 +312,8 @@ fn depth_and_fraction(fmt: &str, sample: &str, k: usize) -> (Option<u128>, Optio
             }
         }
     }
-    let vaf = |v: &str| {
-        if k == 1 {
-            crate::float(v)
-        } else {
-            v.split(',').nth(k - 1).and_then(crate::float)
-        }
-    };
+    // VAF has one value per ALT; a single value is ALT 1's.
+    let vaf = |v: &str| v.split(',').nth(k - 1).and_then(crate::float);
     match field(fmt, sample, "DP").and_then(uint) {
         Some(dp) if dp > 0 => (Some(dp), field(fmt, sample, "VAF").and_then(vaf)),
         _ => (None, None),
