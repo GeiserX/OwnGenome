@@ -507,7 +507,13 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 "Calls reported",
                 get(d, "calls_reported").map_or_else(|| calls.len().to_string(), cell),
             );
-            out.fact("Smallest cell fraction it can see", cell(val(d, "floor")));
+            // The floor counts every heterozygous site of the input, also
+            // the ones MoChA's 400 bp spacing drops, and leaves out phasing
+            // errors and read bias: a lower bound, not what it can see.
+            out.fact(
+                "Reporting floor (approximate lower bound)",
+                cell(val(d, "floor")),
+            );
             out.fields_table(
                 &[
                     "Chromosome",
@@ -1571,5 +1577,22 @@ mod tests {
             strings(["KIV-2 repeats", "29.4 (95% interval 23.8 to 35.8)"])
         );
         assert!(get(shown.extra.get("widget").unwrap(), "interval").is_none());
+    }
+
+    #[test]
+    fn live_mocha_floor_is_a_reporting_floor_not_what_it_can_see() {
+        let summary = parse(
+            r#""mosaic": {"state": "ok", "data": {"status": "assessed", "calls_reported": "0",
+                "floor": "0.05", "calls": []}}"#,
+        );
+        let shown = card("mosaic-mca", &summary).unwrap();
+        assert!(
+            shown.facts.contains(&strings([
+                "Reporting floor (approximate lower bound)",
+                "0.05"
+            ])),
+            "{:?}",
+            shown.facts
+        );
     }
 }
