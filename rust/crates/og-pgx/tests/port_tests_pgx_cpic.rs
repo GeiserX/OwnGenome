@@ -1797,6 +1797,13 @@ fn a_strong_cyp2d6_inhibitor_phenoconverts_and_cyp2c19_gets_a_note() {
         sec.contains("an aid for your clinician, not advice"),
         "phenoconversion: the docs line says it is an aid for the clinician"
     );
+    assert!(
+        sec.contains("it can last after the last dose")
+            && sec.contains("5 weeks for fluoxetine")
+            && sec.contains("tell your clinician about recent use")
+            && !sec.contains("holds while the inhibitor is taken. "),
+        "phenoconversion: the section says inhibition can outlast the last dose: {sec}"
+    );
 
     // a line that starts with a separator still names its drug
     let r = run_report(
