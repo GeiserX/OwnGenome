@@ -793,3 +793,10 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+vntyper-report	thin	out.tsv	A run that did not assess the MUC1 VNTR gets advice that it gives no evidence either way, not the advice of a covered negative.
+vntyper-report	nok	out.tsv	A run that did not assess the MUC1 VNTR gets advice that it gives no evidence either way, not the advice of a covered negative.
+vntyper-report	na	out.tsv	A run that did not assess the MUC1 VNTR gets advice that it gives no evidence either way, not the advice of a covered negative.
+vntyper-report	hdr	out.tsv	A run that did not assess the MUC1 VNTR gets advice that it gives no evidence either way, not the advice of a covered negative.
+vntyper-report	no-read-log	out.tsv	A run that did not assess the MUC1 VNTR gets advice that it gives no evidence either way, not the advice of a covered negative.
+vntyper-report	missing-log	out.tsv	A run that did not assess the MUC1 VNTR gets advice that it gives no evidence either way, not the advice of a covered negative.
+vntyper-report	exit-code	out.tsv	A run that did not assess the MUC1 VNTR gets advice that it gives no evidence either way, not the advice of a covered negative.
