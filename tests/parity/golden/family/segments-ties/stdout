@@ -5,4 +5,4 @@ For each child, the stretches of each chromosome that came from each parent, fro
 
 - kid: from the father (dad): 2 stretches over 1.6 Mb, told apart as the copy from gma or gpa; 1 crossover, 3 discordant sites absorbed
 
-A stretch starts and ends at its first and last informative site: a crossover lies somewhere between two stretches, not at a base. Short reads give no long-range phase, so without a sequenced grandparent the map says only which parent a stretch came from.
+A stretch starts and ends at its first and last informative site: a crossover lies somewhere between two stretches, not at a base. Short reads give no long-range phase, so without a sequenced grandparent the map says only which parent a stretch came from. The map assumes one copy of each chromosome from each parent: it does not test for uniparental disomy (both copies from one parent), where a chromosome can still be drawn as coming from both.

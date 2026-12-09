@@ -1,0 +1,1 @@
+- Step 38's `family_report.md` names uniparental disomy among the causes of sites inconsistent with the declared parents, when many cluster on one chromosome, and its chromosome map now says it assumes one copy of each chromosome from each parent and does not test for uniparental disomy. `docs/multi-sample.md` says the same. No uniparental disomy is called.

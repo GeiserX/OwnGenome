@@ -18,7 +18,7 @@ Sites of the joint VCF where dad has a genotype and a sequenced parent does too:
 - the allele from the father is known at 26293 (75.1%)
 - the allele from the mother is known at 31293 (89.4%)
 - both parents heterozygous like the child, so no origin from the genotypes: 3707 (10.6%)
-- inconsistent with the declared parents (a genotype error, a deletion, or a new mutation): 0 (0.0%)
+- inconsistent with the declared parents (a genotype error, a deletion, a new mutation, or, when many cluster on one chromosome, uniparental disomy): 0 (0.0%)
 
 De novo candidates (an allele neither parent has): 0, 0 of them with GQ >= 20 and depth >= 10 in the child and in each parent who passes the site on (on a son's X outside the pseudoautosomal regions the mother, on his Y the father), fewer than 2 reads and under 5% of the reads on the new allele in each such parent and, for a heterozygous call, an allele balance of 0.25 to 0.75 (`de_novo.tsv`). Most candidates of a genome are genotype errors; a candidate that matters needs confirming by another method.
 
@@ -31,7 +31,7 @@ Sites of the joint VCF where kid has a genotype and a sequenced parent does too:
 - the allele from the father is known at 22455 (74.8%)
 - the allele from the mother is known at 22455 (74.8%)
 - both parents heterozygous like the child, so no origin from the genotypes: 7545 (25.1%)
-- inconsistent with the declared parents (a genotype error, a deletion, or a new mutation): 0 (0.0%)
+- inconsistent with the declared parents (a genotype error, a deletion, a new mutation, or, when many cluster on one chromosome, uniparental disomy): 0 (0.0%)
 
 The mother is not sequenced. At 22455 of these sites (74.8%) the genotypes give the allele the mother passed on to kid: that is the half of the mother's genome kid carries. The other half was not passed on and is not seen here.
 
@@ -50,4 +50,4 @@ For each child, the stretches of each chromosome that came from each parent, fro
 - kid: from the father (dad): 4 stretches over 59.9 Mb, told apart as the copy from gma or gpa; 1 crossover, 0 discordant sites absorbed
 - kid: from the mother (mum, not sequenced): 3 stretches over 59.9 Mb, the copy that did not come from the sequenced parent
 
-A stretch starts and ends at its first and last informative site: a crossover lies somewhere between two stretches, not at a base. Short reads give no long-range phase, so without a sequenced grandparent the map says only which parent a stretch came from.
+A stretch starts and ends at its first and last informative site: a crossover lies somewhere between two stretches, not at a base. Short reads give no long-range phase, so without a sequenced grandparent the map says only which parent a stretch came from. The map assumes one copy of each chromosome from each parent: it does not test for uniparental disomy (both copies from one parent), where a chromosome can still be drawn as coming from both.

@@ -19,7 +19,7 @@ Sites of the joint VCF where kid has a genotype and a sequenced parent does too:
 - the allele from the father is known at 2 (66.7%)
 - the allele from the mother is known at 2 (66.7%)
 - both parents heterozygous like the child, so no origin from the genotypes: 1 (33.3%)
-- inconsistent with the declared parents (a genotype error, a deletion, or a new mutation): 0 (0.0%)
+- inconsistent with the declared parents (a genotype error, a deletion, a new mutation, or, when many cluster on one chromosome, uniparental disomy): 0 (0.0%)
 
 The father is not sequenced. At 2 of these sites (66.7%) the genotypes give the allele the father passed on to kid: that is the half of the father's genome kid carries. The other half was not passed on and is not seen here.
 
@@ -34,4 +34,4 @@ No candidate variants were given (the clinical filter, step 23, did not run for 
 For each child, the stretches of each chromosome that came from each parent, from the sites where that parent is heterozygous and the genotypes give the allele passed on. When a parent's own parent is sequenced too, each stretch also says which of the parent's two copies it is (the grandfather's or the grandmother's), and a change between them is a crossover. `<child>_segments.tsv` lists them, `<child>_dnapainter.csv` is the same list in DNA Painter's import format (GRCh38 positions), `<child>_segments.svg` draws it.
 
 
-A stretch starts and ends at its first and last informative site: a crossover lies somewhere between two stretches, not at a base. Short reads give no long-range phase, so without a sequenced grandparent the map says only which parent a stretch came from.
+A stretch starts and ends at its first and last informative site: a crossover lies somewhere between two stretches, not at a base. Short reads give no long-range phase, so without a sequenced grandparent the map says only which parent a stretch came from. The map assumes one copy of each chromosome from each parent: it does not test for uniparental disomy (both copies from one parent), where a chromosome can still be drawn as coming from both.

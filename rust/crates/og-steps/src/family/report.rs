@@ -999,7 +999,8 @@ fn markdown(
             pct(n.ambiguous as f64, sites)
         ));
         l.push(format!(
-            "- inconsistent with the declared parents (a genotype error, a deletion, or a new mutation): {} ({})",
+            "- inconsistent with the declared parents (a genotype error, a deletion, a new mutation, or, when many \
+             cluster on one chromosome, uniparental disomy): {} ({})",
             n.inconsistent,
             pct(n.inconsistent as f64, sites)
         ));

@@ -982,7 +982,9 @@ impl Map {
         l.push(
             "A stretch starts and ends at its first and last informative site: a crossover lies somewhere \
              between two stretches, not at a base. Short reads give no long-range phase, so without a sequenced \
-             grandparent the map says only which parent a stretch came from."
+             grandparent the map says only which parent a stretch came from. The map assumes one copy of each \
+             chromosome from each parent: it does not test for uniparental disomy (both copies from one parent), \
+             where a chromosome can still be drawn as coming from both."
                 .to_owned(),
         );
         l
