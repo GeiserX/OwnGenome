@@ -1,0 +1,1 @@
+- "Before You Look" now warns that the default repeat results for HTT, C9orf72, the SCA genes and PRNP can predict serious adult-onset brain diseases with no cure, that predictive testing for them is normally done with genetic counselling, and to decide before opening step 9's output, the report's repeat section or the live site.
