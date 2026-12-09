@@ -22,8 +22,8 @@ commands supported throughout 1.x. After installing `og`, use
 |---|---|---|---|
 | **CPU** | 4 cores | 8-16 cores | `run-all.sh` runs DeepVariant with at most 8 shards, fewer when `--max_cpus` is lower; more cores run other steps beside it ([CPU](hardware-requirements.md#cpu-requirements)) |
 | **RAM** | 16 GB | 32 GB | Every container has a hard memory limit; the 8-CPU steps ask for 32 GB, capped at the machine's RAM. A 16 GB machine needs swap for step 25's pgsc_calc ([step 25, Memory](25-prs.md#memory)) |
-| **Disk** | 500 GB free from a BAM, about 700 GB from FASTQ | 1 TB+ | See [detailed breakdown](hardware-requirements.md#disk-space-breakdown) |
-| **Internet** | Broadband | 100+ Mbps | ~73-78 GB core downloads + ~175 GB optional annotation databases |
+| **Disk** | 500 GB free from a BAM, about 700 GB from FASTQ | 1 TB+ | A first setup uses about 225 GB of it; `validate-setup.sh` fails under 200 GB free. See [detailed breakdown](hardware-requirements.md#disk-space-breakdown) |
+| **Internet** | Broadband | 100+ Mbps | ~80 GB core downloads + ~175 GB optional annotation databases |
 | **OS** | Linux (amd64) | Ubuntu 22.04+ | macOS/ARM works but slower (see below) |
 
 > **Disk space is the #1 surprise.** A single 30X WGS sample produces 60-90 GB of FASTQ, 80-120 GB of BAM, plus reference genomes and databases. See [docs/hardware-requirements.md](hardware-requirements.md) for the full breakdown.
@@ -48,15 +48,15 @@ Every analysis tool runs inside Docker: no conda environments, no Python version
 | ClinVar database | ~200 MB | Step 6 (ClinVar screen) |
 | VEP cache | ~26 GB | Step 13 (VEP annotation) |
 | PCGR/CPSR data bundle + VEP 115 cache | ~31 GB | Step 17 (cancer predisposition) |
-| Docker images (all steps) | ~10-15 GB | All steps |
+| Docker images (all steps) | ~17 GB download, ~60 GB on disk (65 GB in `docker system df`; measured 2026-12-07) | All steps |
 | Annotation databases (CADD, SpliceAI, REVEL, AlphaMissense) | ~175 GB | Steps 30-31 (optional) |
-| **Total one-time setup (core)** | **~73-78 GB** | |
-| **Total with annotation enrichment** | **~250 GB** | |
+| **Total one-time setup (core)** | **~80 GB download, ~148 GB on disk** | |
+| **Total with annotation enrichment** | **~255 GB download** | |
 
 See [docs/00-reference-setup.md](00-reference-setup.md) for download instructions.
 
 Plain setup includes VEP 116, the PCGR/CPSR bundle and VEP 115: about 57 GB of clinical downloads and 65 GB unpacked.
-Allow 1 to 3 hours. Setup checks each install's disk peak plus a 5 GB margin and warns if it skips one.
+Both VEP caches come from one public server, `ftp.ensembl.org`, and its speed varies a lot by location: allow from about an hour to two days or more. An interrupted download resumes when setup runs again. Setup checks each install's disk peak plus a 5 GB margin and warns if it skips one.
 Use `./scripts/setup.sh --no-clinical-data "$GENOME_DIR"` to opt out.
 Use `./scripts/setup.sh --clinical-data "$GENOME_DIR"` to add or retry only these data later.
 `run-all.sh` skips steps whose data are still missing; inspect its plan and setup warnings.

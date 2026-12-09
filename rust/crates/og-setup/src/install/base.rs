@@ -9,7 +9,9 @@ use super::{
     run_module, shell_quote, small,
 };
 use crate::components::{ANNOTATION_SCORE_TERMS, CYRIUS_TERMS, PRS_ACADEMIC_TERMS};
-use crate::disk::{Probe, Shell};
+use crate::disk::{
+    Probe, SAMPLE_MIN_FREE_GB, SETUP_DATA_GB, SETUP_DATA_NO_CLINICAL_GB, SETUP_IMAGES_GB, Shell,
+};
 use crate::engine::{Place, RunIn, cpath};
 use crate::images::{Engine, PullCounts, pipeline_images, pull_images_counts};
 use std::fs::{self, File, Permissions};
@@ -72,6 +74,26 @@ fn phase(out: &mut dyn Write, name: &str) {
     let _ = writeln!(out, "\n=== {name} ===");
 }
 
+/// Setup's start check: the free space against what a first setup writes
+/// plus the minimum validate-setup.sh wants left free, so a disk setup
+/// calls fine is one validate-setup.sh passes after it.
+fn free_space(gib: u64, clinical: bool, g: &str, out: &mut dyn Write) {
+    let (data, kind) = if clinical {
+        (SETUP_DATA_GB, "default setup")
+    } else {
+        (SETUP_DATA_NO_CLINICAL_GB, "setup with --no-clinical-data")
+    };
+    let need = data + SETUP_IMAGES_GB + SAMPLE_MIN_FREE_GB;
+    if gib < need {
+        let _ = writeln!(
+            out,
+            "WARNING: Only {gib} GB free in {g}. A first {kind} needs up to about {need} GB on this disk:\n  about {data} GB of data and kept raw downloads here, about {SETUP_IMAGES_GB} GB of Docker images\n  (on this disk when Docker keeps its data here), and {SAMPLE_MIN_FREE_GB} GB left free: validate-setup.sh\n  fails under {SAMPLE_MIN_FREE_GB} GB before a sample runs. Data already installed counts toward this;\n  optional data adds more (bin/og setup plan shows its downloads)."
+        );
+    } else {
+        let _ = writeln!(out, "[OK] {gib} GB free in {g}.");
+    }
+}
+
 fn full(r: &Run, clinical: bool, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     if !banner(r, out) {
         return 1;
@@ -92,13 +114,7 @@ fn full(r: &Run, clinical: bool, out: &mut dyn Write, err: &mut dyn Write) -> u8
         return 1;
     };
     let gib = free / 1_048_576;
-    if gib < 50 {
-        let _ = writeln!(
-            out,
-            "WARNING: Only {gib} GB free in {g}. Need at least 50 GB for references."
-        );
-    }
-    let _ = writeln!(out, "[OK] {gib} GB free in {g}.");
+    free_space(gib, clinical, g, out);
 
     let fasta = r.vars.get("REF_FASTA").unwrap_or_default();
     let refdir = keep::dirname(fasta);
@@ -117,7 +133,10 @@ fn full(r: &Run, clinical: bool, out: &mut dyn Write, err: &mut dyn Write) -> u8
     if !clinvar::install(r, &cv, out, err) {
         return 1;
     }
-    phase(out, "Phase 3: Docker Images (~10-15 GB total)");
+    phase(
+        out,
+        "Phase 3: Docker Images (~18 GB download, ~65 GB on disk)",
+    );
     let images = match pipeline_images(&r.root) {
         Ok(images) => images,
         Err(e) => {
@@ -567,6 +586,32 @@ fn container(r: &Run, rw: &str, args: &[&str], out: &mut dyn Write, err: &mut dy
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn free_text(gib: u64, clinical: bool) -> String {
+        let mut out = Vec::new();
+        free_space(gib, clinical, "/g", &mut out);
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn start_check_counts_setup_and_the_validate_minimum() {
+        // 213 GB passed the old 50 GB check, then validate-setup.sh failed.
+        let low = free_text(213, true);
+        assert!(
+            low.starts_with(
+                "WARNING: Only 213 GB free in /g. A first default setup needs up to about 425 GB"
+            ),
+            "{low}"
+        );
+        assert!(low.contains("200 GB left free: validate-setup.sh"), "{low}");
+        assert_eq!(free_text(425, true), "[OK] 425 GB free in /g.\n");
+        assert!(
+            free_text(294, false).contains("about 295 GB"),
+            "{}",
+            free_text(294, false)
+        );
+        assert_eq!(free_text(295, false), "[OK] 295 GB free in /g.\n");
+    }
 
     #[test]
     fn full_setup_reports_cleanup_failure_without_missing_data() {
