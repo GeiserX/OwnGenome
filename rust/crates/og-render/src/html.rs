@@ -99,7 +99,10 @@ fn line(out: &mut Vec<String>, l: &Line) {
             out.push("    </ul>".to_owned());
         }
         Line::Warn(t) => out.push(format!("    <div class=\"stale\">{}</div>", e(t))),
-        Line::ViewerNote => out.push(VIEWER_NOTE.to_owned()),
+        Line::ViewerNote => {
+            out.push(VIEWER_NOTE.to_owned());
+            out.push(VIEWER_OFFLINE.to_owned());
+        }
         Line::Folded(summary, t) => {
             out.push(format!("    <details><summary>{}</summary>", e(summary)));
             table(out, t);
@@ -113,6 +116,13 @@ fn line(out: &mut Vec<String>, l: &Line) {
 
 /// The genome viewer on this computer, which a Viewer cell opens.
 pub const VIEWER_URL: &str = "http://127.0.0.1:8765/";
+/// Under the viewer note: where the Viewer links fail. They name the
+/// viewer's port on this computer, so they work only here, while it runs.
+/// The live site drops it when it points the links at its own viewer.
+pub const VIEWER_OFFLINE: &str = "    <p class=\"viewer-offline\">The links go to 127.0.0.1:8765, the viewer on the \
+    computer where you open this report. They work only while the viewer runs there. A copy of the report on \
+    another computer cannot connect: open the report on the computer that holds the run, and start the viewer \
+    there.</p>";
 
 fn cell(c: &Cell) -> String {
     match c {

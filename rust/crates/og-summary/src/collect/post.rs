@@ -28,7 +28,7 @@
 //! out, as before; the comparison itself has no error to hide.
 
 use super::group_c::Others;
-use super::model::{Section, State, Summary};
+use super::model::{RunStatus, Section, State, Summary};
 use super::sections::Data;
 use super::{Folder, Input, declared, group_b, post_c, qc_declared, read_a, read_c, scan, time};
 use og_runlog::{delta, files};
@@ -194,7 +194,11 @@ fn collect_folder(input: &Input, folder: Folder) -> Result<Value, String> {
         &NOT_A_STEP,
         declared_sex.as_deref(),
     );
-    let not_run = not_run(&sections, selected.as_deref().unwrap_or_default());
+    let not_run = not_run(
+        &sections,
+        selected.as_deref().unwrap_or_default(),
+        folder.run.as_ref(),
+    );
     let not_assessed = not_assessed(&sections);
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -369,9 +373,10 @@ fn in_order(mut sections: Vec<Section>) -> Vec<Section> {
 }
 
 /// The steps whose section has no file, with " (step N failed)" for a step
-/// that failed in the last run and " (selected, no result)" for one the run
-/// selected (`selected`, section keys).
-fn not_run(sections: &[Section], selected: &[&str]) -> Vec<String> {
+/// that failed in the last run, " (selected, no result)" for one the run
+/// selected (`selected`, section keys), and " (skipped: why)" for one the
+/// last run skipped, with the reason `run_status.tsv` gives.
+fn not_run(sections: &[Section], selected: &[&str], run: Option<&RunStatus>) -> Vec<String> {
     sections
         .iter()
         .filter(|s| matches!(s.state, State::Missing | State::Failed))
@@ -381,11 +386,23 @@ fn not_run(sections: &[Section], selected: &[&str]) -> Vec<String> {
                 format!("{} (step {} failed)", s.spec.title, s.spec.step)
             } else if selected.contains(&s.spec.key) {
                 format!("{} ({})", s.spec.title, super::sections::SELECTED_NO_RESULT)
+            } else if let Some(why) = skip_reason(run, s.spec.step) {
+                format!("{} (skipped: {why})", s.spec.title)
             } else {
                 s.spec.title.to_owned()
             }
         })
         .collect()
+}
+
+/// Why the last run skipped `step`: the text in brackets of its
+/// `skipped (...)` row in `run_status.tsv`.
+fn skip_reason<'a>(run: Option<&'a RunStatus>, step: &str) -> Option<&'a str> {
+    run?.steps
+        .get(step)?
+        .strip_prefix("skipped (")?
+        .strip_suffix(')')
+        .filter(|why| !why.is_empty())
 }
 
 /// What no step assessed for this sample.
