@@ -17,6 +17,7 @@
   ClinVar file date: unknown
   cDNA scan of every exon: not run: no BAM
   Check every P/LP hit's population frequency, a heterozygous hit in a dominant gene as well as a homozygous one: a hit above 1% in gnomAD is unlikely to be a high-penetrance finding, and a hit whose frequency is unknown has not been checked.
+  The screen reads only the small variants (single bases and short insertions or deletions) that ClinVar lists as pathogenic or likely pathogenic. No hit is not an all-clear: structural variants, repeat expansions, variants ClinVar does not list and genes that could not be read reliably are not screened. A hit needs clinical confirmation before any decision.
 
 ## Clinical Variant Filter
 ---

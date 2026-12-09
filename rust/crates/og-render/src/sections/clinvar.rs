@@ -16,7 +16,7 @@ use crate::model::{
     Card, Cell, Colour, HtmlPart, Inline, Layout, Line, Malformed, Section, Summary, Table,
     contains, num, py, py_eq, truthy,
 };
-use crate::notes::{CLINVAR_FREQ_NOTE, DEEP_INTRONIC_NOTE};
+use crate::notes::{CLINVAR_FREQ_NOTE, CLINVAR_SCOPE_NOTE, DEEP_INTRONIC_NOTE};
 use crate::sections::{cdna, cdna_scan, deep_intronic};
 use crate::{html, text};
 
@@ -647,6 +647,7 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         w.push(format!("  {DEEP_INTRONIC_NOTE}"));
     }
     w.push(format!("  {CLINVAR_FREQ_NOTE}"));
+    w.push(format!("  {CLINVAR_SCOPE_NOTE}"));
     w.push(String::new());
     Ok(w)
 }
@@ -746,7 +747,7 @@ fn screen_card(s: &Summary, d: &D<'_>) -> Result<Card, Malformed> {
     }
     Ok(Card {
         title: "ClinVar Screening".to_owned(),
-        caveats: vec![CLINVAR_FREQ_NOTE],
+        caveats: vec![CLINVAR_FREQ_NOTE, CLINVAR_SCOPE_NOTE],
         body,
         ..Card::default()
     })
