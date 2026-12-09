@@ -1,0 +1,1 @@
+- The pipeline overview no longer says structural variants come from "4 callers + consensus". A default run uses Manta, Delly and CNVpytor, and GRIDSS is opt-in and outside the consensus.
