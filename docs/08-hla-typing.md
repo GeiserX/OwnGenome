@@ -101,7 +101,7 @@ OptiType's bundled sequences are an older IPD-IMGT/HLA release than `HLA_DB_RELE
 
 > **Known issue:** in this pipeline's tests the image below crashes during graph alignment, and HLA-LA is still unsolved (see [Troubleshooting](troubleshooting.md#hla-typing-step-8-known-difficulties)). The command is kept for reference; use T1K for results.
 
-For a second opinion or when T1K results are ambiguous:
+Do not use it as a second opinion: it does not run here. The pipeline's working second caller is OptiType (`HLA_QC=true`, above). Both callers read the same extracted reads, so their agreement is extra evidence, not independent confirmation.
 
 ```bash
 docker run --rm \
@@ -117,7 +117,7 @@ docker run --rm \
 ```
 
 - Docker image is 4.5GB (includes pre-built graph)
-- Slower but uses a different algorithm — useful for validation
+- Slower and uses a different algorithm, but it does not run in this pipeline (see the known issue above)
 
 ## What the Report Derives
 
@@ -159,5 +159,5 @@ Each row reads present, absent, uncertain (the second allele is unresolved, some
 - HLA typing from WGS is **approximate** — clinical HLA typing for transplant or critical drug decisions uses dedicated high-resolution panels (sequence-based typing)
 - WGS-based HLA is sufficient for pharmacogenomic screening (presence/absence of risk alleles)
 - `scripts/08-hla-typing.sh` runs `t1k-build.pl` itself when the index for its T1K version and database release is missing (a few minutes). The gene positions come from GENCODE's annotation, not from the FASTA: built from the FASTA or its `.fai`, every gene gets `-1 -1` coordinates and T1K extracts no reads. The step stops when one of the six typed genes has no coordinates
-- Running both T1K and HLA-LA and comparing results increases confidence in the calls
+- For a second caller, use OptiType (`HLA_QC=true`); it shares T1K's extracted reads, so the two can agree on the same wrong pair. A drug decision needs a clinical HLA test
 - HLA region is the most polymorphic in the human genome — ambiguous calls are expected for rare alleles
