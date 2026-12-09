@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Every workflow decides "is this run a batch tip" and "is this run a
+# dependency update" with the same two expressions. A copy that drifts (a
+# missing prefix, a fork PR let in) would skip a check on a real tip or run
+# one on a fork, and nothing else would notice. So:
+#   - every mention of the pull request's branch (github.head_ref,
+#     github.event.pull_request.head.ref) in .github/workflows must sit
+#     inside one of the two expressions below, written exactly so;
+#   - at least one tip key exists, so a rename cannot make this check vacuous.
+# Usage: check-ci-keys.sh [REPO_DIR]
+set -euo pipefail
+
+REPO=${1:-$(cd "$(dirname "$0")/../.." && pwd)}
+SAME="github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository"
+TIP_KEY="${SAME} && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/'))"
+DEP_KEY="${SAME} && (startsWith(github.head_ref, 'renovate/') || startsWith(github.head_ref, 'dependabot/') || startsWith(github.head_ref, 'deps/'))"
+
+shopt -s nullglob
+files=("$REPO"/.github/workflows/*.yml "$REPO"/.github/workflows/*.yaml)
+[ "${#files[@]}" -gt 0 ] || { echo "ERROR: no workflow files under ${REPO}/.github/workflows"; exit 1; }
+
+fail=0 tips=0 deps=0
+for f in "${files[@]}"; do
+  n=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    case "$line" in *head_ref*|*pull_request.head.ref*) ;; *) continue ;; esac
+    rest=$line
+    while [[ "$rest" == *"$TIP_KEY"* ]]; do rest=${rest/"$TIP_KEY"/}; tips=$((tips + 1)); done
+    while [[ "$rest" == *"$DEP_KEY"* ]]; do rest=${rest/"$DEP_KEY"/}; deps=$((deps + 1)); done
+    case "$rest" in
+      *head_ref*|*pull_request.head.ref*)
+        echo "ERROR: ${f#"$REPO"/}:${n}: a branch rule that is not the tip key or the dependency key, written exactly:"
+        echo "  ${line}"
+        fail=1 ;;
+    esac
+  done < "$f"
+done
+if [ "$tips" -eq 0 ]; then
+  echo "ERROR: no workflow holds the tip key; expected at least one copy of:"
+  echo "  ${TIP_KEY}"
+  fail=1
+fi
+[ "$fail" -eq 0 ] || exit 1
+echo "OK: ${tips} tip key(s) and ${deps} dependency key(s), every branch rule is one of them."
