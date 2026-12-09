@@ -55,16 +55,29 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let mut rows = Vec::new();
             for (level, label) in ancestry_fine::LEVELS {
                 rows.extend(ancestry_fine::rows(d, level)?.into_iter().map(|r| {
+                    let (low, high) = (val(&r, "low"), val(&r, "high"));
+                    // No bootstrap (ANCESTRY_FINE_BOOTSTRAP=0): one mark, not ". to .".
+                    let range = if num(Some(low)).is_none() && num(Some(high)).is_none() {
+                        ".".to_owned()
+                    } else {
+                        format!("{} to {}", share(low), share(high))
+                    };
                     vec![
                         label.into(),
                         cell(val(&r, "group")),
                         share(val(&r, "fraction")),
-                        format!("{} to {}", share(val(&r, "low")), share(val(&r, "high"))),
+                        range,
                     ]
                 }));
             }
             out.table(&["Level", "Group", "Share", "Bootstrap range"], rows);
             out.fact("Chromosome painting", ancestry_fine::painted(d)?);
+            // A group the panel cannot model is spread over the groups shown:
+            // the reports name it, and so does this card.
+            let left = ancestry_fine::left_out(d)?;
+            if !left.is_empty() {
+                out.lines.push(left);
+            }
         }
         "mt-haplogroup" => {
             let sec = summary.section("haplogroup");
