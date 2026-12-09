@@ -955,7 +955,7 @@ Possible causes:
 
 ### HLA Typing (Step 8): Known difficulties
 
-**T1K (default):** See [Step 8: HLA Typing](08-hla-typing.md). Step 8 runs T1K by default, builds its index automatically from GENCODE coordinates (not from the FASTA or `.fai`), and stops if any of the six typed genes lacks coordinates. To run OptiType alongside T1K, set `HLA_QC=true` for the step script and `run-all.sh`, or pass `--hla_qc true` to a direct Nextflow run.
+**T1K (default):** See [Step 8: HLA Typing](08-hla-typing.md). Step 8 runs T1K by default, builds its index automatically from GENCODE coordinates (not from the FASTA or `.fai`), and stops if any of the six typed genes lacks coordinates. To run OptiType alongside T1K, set `HLA_QC=true` for the step script and `run-all.sh`. A direct Nextflow run types HLA only with `hla_typing` in `--tools` (the default list leaves it out) and with `--hla_dat` and `--hla_genes`; add `--hla_qc true` there to run OptiType.
 
 **HLA-LA:** Requires a pre-serialized 40 GB graph. Most Docker images do not include it. The one image that does (`jiachenzdocker/hla-la`, pinned by digest in [step 8](08-hla-typing.md#alternative-hla-la)) crashes during graph alignment. **Status: UNSOLVED.**
 
