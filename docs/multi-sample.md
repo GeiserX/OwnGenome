@@ -196,16 +196,16 @@ comm -12 /tmp/${PARTNER_A}_genes.txt /tmp/${PARTNER_B}_genes.txt
 3. The gene follows **autosomal recessive** inheritance (check OMIM or ClinVar)
 4. Both partners are **heterozygous** (carriers), not homozygous
 
-### Common Carrier Genes (Not Usually a Concern)
+### Common Carrier Genes
 
-These genes frequently show up in ClinVar carrier screens. Being a carrier is very common and only relevant if your partner carries the same gene:
+These genes frequently show up in ClinVar carrier screens. Being a carrier is very common. For your children, it matters when your partner carries a change in the same gene. A single MUTYH change can also matter for your own health (see its row):
 
 | Gene | Condition | Carrier Frequency |
 |---|---|---|
 | CFTR | Cystic fibrosis | 1 in 25 (European) |
 | GJB2 | Hearing loss (DFNB1) | 1 in 30 |
 | HFE | Hemochromatosis | 1 in 10 (H63D), 1 in 150 (C282Y) |
-| MUTYH | Colorectal cancer risk | 1 in 50 |
+| MUTYH | Colorectal cancer risk. A single MUTYH change can matter for your own colon screening if a parent, sibling or child had colorectal cancer: tell your doctor | 1 in 50 |
 | HEXA | Tay-Sachs disease | 1 in 30 (Ashkenazi), 1 in 300 (general) |
 
 Spinal muscular atrophy is not in this table on purpose. Most SMA carriers have one copy of SMN1 instead of two: a copy-number loss, not a small variant. ClinVar screening of a VCF cannot see it, so this check says nothing about SMA carrier status.
