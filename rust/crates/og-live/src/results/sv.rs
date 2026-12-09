@@ -440,7 +440,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             out.fact("Class", cell(val(d, "class")));
             if truthy(val(d, "null_allele")) {
                 out.fact(
-                    "KIV-2 4925G>A null allele",
+                    "KIV-2 4925G>A splice variant",
                     smn1::marker_state(val(d, "null_allele"))?,
                 );
             }

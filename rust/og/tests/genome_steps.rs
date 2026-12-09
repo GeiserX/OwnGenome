@@ -1007,7 +1007,7 @@ fn kiv2_4925_prints_between_the_count_and_the_risk_variants() {
             .map_or(String::new(), |x| x.1.split(R1).next().unwrap().to_owned())
     };
     assert!(
-        beside(&txt).contains("KIV-2 4925G>A null allele (rs1484919544): not assessed\n"),
+        beside(&txt).contains("KIV-2 4925G>A splice variant (rs1484919544): not assessed\n"),
         "{txt}"
     );
     assert!(txt.contains("step 46 wrote no S_lpa_kiv2_4925.tsv") && txt.contains(cav));
@@ -1049,7 +1049,7 @@ fn kiv2_4925_prints_between_the_count_and_the_risk_variants() {
     assert_eq!(rc, 0, "{err}");
     let (txt, html) = reports(&summary(&w.path("nul0/S")));
     let b = beside(&txt);
-    assert!(b.contains("KIV-2 4925G>A null allele (rs1484919544): present, 35 of 700 reads carry it, about 2.0 copies\n"), "{b}");
+    assert!(b.contains("KIV-2 4925G>A splice variant (rs1484919544): present, 35 of 700 reads carry it, about 2.0 copies\n"), "{b}");
     assert!(
         b.contains("cannot say which chromosome or which repeat") && b.contains(cav),
         "{b}"
@@ -1059,7 +1059,7 @@ fn kiv2_4925_prints_between_the_count_and_the_risk_variants() {
         .map_or("", |x| x.1.split("<h2>").next().unwrap());
     assert!(
         card.contains(&e(
-            "KIV-2 4925G>A null allele (rs1484919544): present, 35 of 700 reads carry it"
+            "KIV-2 4925G>A splice variant (rs1484919544): present, 35 of 700 reads carry it"
         )),
         "{card}"
     );
@@ -1070,7 +1070,7 @@ fn kiv2_4925_prints_between_the_count_and_the_risk_variants() {
     )
     .unwrap();
     let (txt, _) = reports(&summary(&w.path("nul0/S")));
-    assert!(txt.contains("KIV-2 4925G>A null allele (rs1484919544): not assessed\n"));
+    assert!(txt.contains("KIV-2 4925G>A splice variant (rs1484919544): not assessed\n"));
     assert!(
         txt.contains("S_lpa_kiv2_4925.tsv has no status row"),
         "never a result"
