@@ -1,0 +1,1 @@
+- The ancient-populations step (44) no longer says that every group with recent East Eurasian ancestry is left out of its axes: its guide now names the Turkish group (medieval East Eurasian admixture) and the Estonian, Finnish and Russian groups (older Siberian-related ancestry) that build the axes.

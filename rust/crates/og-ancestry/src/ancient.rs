@@ -37,9 +37,11 @@ use std::path::{Path, PathBuf};
 
 /// Present-day groups of the AADR 1240K file (Group ID, as written in the
 /// `.anno` file of v66.p1) that build the axes: Europe, the Caucasus and
-/// the Near East. North African groups and groups with recent East
-/// Eurasian ancestry are left out, so the axes describe West Eurasian
-/// variation only.
+/// the Near East. North African groups and most groups with recent East
+/// Eurasian ancestry are left out, so the axes describe mostly West
+/// Eurasian variation. Some groups kept carry East Eurasian admixture:
+/// Turkish a medieval one (Yunusbayev et al. 2015), and Estonian, FIN,
+/// Finnish and Russian an older Siberian-related one (Lamnidis et al. 2018).
 pub const MODERN_GROUPS: [&str; 41] = [
     "Abkhasian",
     "Adygei",
