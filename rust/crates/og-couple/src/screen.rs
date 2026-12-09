@@ -31,7 +31,7 @@ use crate::findings::{self, Benign, DEPTH_MIN, Exons, Finding, Pars, SV_MIN_SIZE
 use crate::list::{CarrierList, GeneIndex};
 use crate::prose::{self, Assessed, Outcome, Report};
 use og_pedigree::Die;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
 
@@ -263,6 +263,8 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
         let mut gaps: Vec<String> = Vec::new();
         let mut cn_lines: Vec<String> = Vec::new();
         let mut ivs: HashMap<String, Intervals> = HashMap::new();
+        // Partners whose ClinVar screen read genotyping array data.
+        let mut array: HashSet<String> = HashSet::new();
         for s in [x, y] {
             let sex = sexes.get(s).and_then(|v| v.as_deref());
             if let Some(p) = of("cn-intervals", s) {
@@ -291,6 +293,16 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
                 ),
                 ..Assessed::default()
             };
+            if cv.array {
+                // An array tests only its preselected sites, so a gene with
+                // no hit is untested, not negative.
+                info.clinvar += " (genotyping array: its preselected sites only)";
+                gaps.push(format!(
+                    "ClinVar screen of {s}: genotyping array data. Only the array's preselected sites were \
+                     tested, so no finding in a gene is not a negative carrier result for {s}."
+                ));
+                array.insert(s.clone());
+            }
             for note in &cv.aside {
                 gaps.push(format!(
                     "Set aside for {s}, not a carrier finding on its own: {note}."
@@ -391,7 +403,26 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
             found.insert(s.clone(), f);
             assessed.insert(s.clone(), info);
         }
-        let rows = prose::screen_couple(x, y, &sexes, &found, &list);
+        let mut rows = prose::screen_couple(x, y, &sexes, &found, &list);
+        for r in &mut rows {
+            if r.outcome != Outcome::OnePartner {
+                continue;
+            }
+            let other = if r.findings_a == "." {
+                &r.partner_a
+            } else if r.findings_b == "." {
+                &r.partner_b
+            } else {
+                continue;
+            };
+            if array.contains(other) {
+                r.explanation = format!(
+                    "{} {other}'s ClinVar screen read genotyping array data: only the array's preselected \
+                     sites were tested, so {other}'s carrier status in this gene is unknown.",
+                    r.explanation
+                );
+            }
+        }
         let shared_cn = cn::shared(x, y, &ivs, &found, &list);
         let base = Path::new(out_dir)
             .join(format!("couple_{x}_{y}"))

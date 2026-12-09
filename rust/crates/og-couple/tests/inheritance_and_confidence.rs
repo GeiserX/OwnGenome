@@ -463,6 +463,34 @@ fn an_array_match_alone_does_not_supply_a_partner_carrier_call() {
 }
 
 #[test]
+fn an_array_partner_without_hits_is_not_read_as_a_negative_screen() {
+    let t = Dir::new("array-scope");
+    let carrier = plain(&[hit("CFTR", "GT:GQ:DP", "0/1:60:35", "")]);
+    let array = plain(&[]).replacen("#CHROM", "##source=OwnGenome-chip-to-vcf\n#CHROM", 1);
+    let gap = "ClinVar screen of B: genotyping array data. Only the array's preselected sites were tested, \
+               so no finding in a gene is not a negative carrier result for B.";
+    let mark = "B's ClinVar screen read genotyping array data: only the array's preselected sites were \
+                tested, so B's carrier status in this gene is unknown.";
+    let (rows, report) = screen(&t, "array", &carrier, &array, true);
+    assert_eq!(cell(&rows, "CFTR", "result"), "one_partner");
+    assert!(report.contains(&format!("- {gap}")), "{report}");
+    assert!(
+        cell(&rows, "CFTR", "explanation").ends_with(mark),
+        "{rows:?}"
+    );
+    assert!(report.contains(mark), "{report}");
+    assert!(
+        report.contains("| B | 0 / 0 (genotyping array: its preselected sites only) |"),
+        "{report}"
+    );
+    // Control: the same empty file from sequencing is an ordinary negative.
+    let (rows, report) = screen(&t, "sequenced", &carrier, &plain(&[]), true);
+    assert_eq!(cell(&rows, "CFTR", "result"), "one_partner");
+    assert!(!report.contains("genotyping array"), "{report}");
+    assert!(!cell(&rows, "CFTR", "explanation").contains("genotyping array"));
+}
+
+#[test]
 fn a_same_gene_hold_blocks_the_model_without_hiding_supported_findings() {
     let t = Dir::new("same-gene-hold");
     let confirmed = hit("CFTR", "GT:GQ:DP", "0/1:60:35", "Cystic_fibrosis");
