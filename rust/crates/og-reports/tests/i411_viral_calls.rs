@@ -345,6 +345,32 @@ fn supplementary_records_add_breadth_not_reads() {
     assert_eq!(cell(&o, PHIX, "call"), "lab control (phiX)");
 }
 
+/// phiX is a spike-in the lab adds to the run, not DNA of the person's
+/// cells: its row has no copies per cell, while viral DNA found keeps its
+/// depth ratio.
+#[test]
+fn the_phix_control_has_no_copies_per_cell() {
+    let mut hits: String = (0..10).map(|i| read(PHIX, 0, 1 + i * 40, 40)).collect();
+    hits += &(0..14)
+        .map(|i| read(EBV, 0, 1 + i * 100, 100))
+        .collect::<String>();
+    let o = run(
+        "phix-copies",
+        Case {
+            depth: HashMap::from([
+                (EBV, depth(|q: usize| u32::from(q <= 1400) * 3)),
+                (PHIX, depth(|_| 3)),
+            ]),
+            aligned: HashMap::from([(EBV, 14), (PHIX, 10)]),
+            hits,
+            ..Case::default()
+        },
+    );
+    assert_eq!(cell(&o, PHIX, "call"), "lab control (phiX)");
+    assert_eq!(cell(&o, PHIX, "copies_per_cell"), ".");
+    assert_ne!(cell(&o, EBV, "copies_per_cell"), ".", "{:?}", o.rows[EBV]);
+}
+
 /// Red first (#411 trait-53): a BAM with no unplaced unmapped read was cut
 /// or filtered, so every genome reads "not assessed", not "not found".
 #[test]

@@ -793,3 +793,31 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+report-render	m-optin-ok	m-optin-ok.html	The viral table labels its depth ratio copies per diploid genome; per cell stays only for an integration, and phiX gets none.
+report-render	m-optin-stale	m-optin-stale.html	The viral table labels its depth ratio copies per diploid genome; per cell stays only for an integration, and phiX gets none.
+report-render	m-optin-odd	m-optin-odd.html	The viral table labels its depth ratio copies per diploid genome; per cell stays only for an integration, and phiX gets none.
+report-render	m-optin-since	m-optin-since.html	The viral table labels its depth ratio copies per diploid genome; per cell stays only for an integration, and phiX gets none.
+report-render	m-optin-partial	m-optin-partial.html	The viral table labels its depth ratio copies per diploid genome; per cell stays only for an integration, and phiX gets none.
+report-render	a-full	a-full.html	The viral table labels its depth ratio copies per diploid genome; per cell stays only for an integration, and phiX gets none.
+report-render	a-stale	a-stale.html	The viral table labels its depth ratio copies per diploid genome; per cell stays only for an integration, and phiX gets none.
+report-render	a-failed	a-failed.html	The viral table labels its depth ratio copies per diploid genome; per cell stays only for an integration, and phiX gets none.
+report-render	a-unreadable	a-unreadable.html	The viral table labels its depth ratio copies per diploid genome; per cell stays only for an integration, and phiX gets none.
+report-render	a-missing	a-missing.html	The viral table labels its depth ratio copies per diploid genome; per cell stays only for an integration, and phiX gets none.
+report-render	a-partial	a-partial.html	The viral table labels its depth ratio copies per diploid genome; per cell stays only for an integration, and phiX gets none.
+report-render	a-escape	a-escape.html	The viral table labels its depth ratio copies per diploid genome; per cell stays only for an integration, and phiX gets none.
+report-render	a-painting	a-painting.html	The viral table labels its depth ratio copies per diploid genome; per cell stays only for an integration, and phiX gets none.
+report-render	a-no-painting	a-no-painting.html	The viral table labels its depth ratio copies per diploid genome; per cell stays only for an integration, and phiX gets none.
+report-render	a-prs-raw	a-prs-raw.html	The viral table labels its depth ratio copies per diploid genome; per cell stays only for an integration, and phiX gets none.
+report-render	a-prs-sex	a-prs-sex.html	The viral table labels its depth ratio copies per diploid genome; per cell stays only for an integration, and phiX gets none.
+report-render	a-y-calls	a-y-calls.html	The viral table labels its depth ratio copies per diploid genome; per cell stays only for an integration, and phiX gets none.
+report-render	a-since	a-since.html	The viral table labels its depth ratio copies per diploid genome; per cell stays only for an integration, and phiX gets none.
+report-render	s-sexloss-detected	s-sexloss-detected.html	The viral table labels its depth ratio copies per diploid genome; per cell stays only for an integration, and phiX gets none.
+report-render	s-sexloss-chrx	s-sexloss-chrx.html	The viral table labels its depth ratio copies per diploid genome; per cell stays only for an integration, and phiX gets none.
+report-render	s-sexloss-odd	s-sexloss-odd.html	The viral table labels its depth ratio copies per diploid genome; per cell stays only for an integration, and phiX gets none.
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.html	The viral table labels its depth ratio copies per diploid genome; per cell stays only for an integration, and phiX gets none.
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.html	The viral table labels its depth ratio copies per diploid genome; per cell stays only for an integration, and phiX gets none.
+report-render	s-sexloss-failed	s-sexloss-failed.html	The viral table labels its depth ratio copies per diploid genome; per cell stays only for an integration, and phiX gets none.
+report-render	s-consumer-reasons	s-consumer-reasons.html	The viral table labels its depth ratio copies per diploid genome; per cell stays only for an integration, and phiX gets none.
+report-render	s-consumer-stale	s-consumer-stale.html	The viral table labels its depth ratio copies per diploid genome; per cell stays only for an integration, and phiX gets none.
+report-render	s-sv-stale	s-sv-stale.html	The viral table labels its depth ratio copies per diploid genome; per cell stays only for an integration, and phiX gets none.
+report-render	s-sv-mixed	s-sv-mixed.html	The viral table labels its depth ratio copies per diploid genome; per cell stays only for an integration, and phiX gets none.

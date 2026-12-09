@@ -78,7 +78,7 @@ Per genome, `og viral report` writes:
 | `breadth` | the fraction of the genome covered by a counted read |
 | `mean_depth`, `mode_depth` | the mean depth, and the most common depth over the genome's bases, from every primary alignment |
 | `relative_depth` | `mode_depth` / human depth |
-| `copies_per_cell` | for an integration, 2 x `mode_depth` / human depth (a cell holds two copies of each autosome); for viral DNA found and phiX, 2 x `mean_depth` / human depth; `.` for the other calls, where the depth is a pile on a few bases and no count per cell |
+| `copies_per_cell` | copies per diploid genome, a depth ratio: for an integration, 2 x `mode_depth` / human depth (a cell holds two copies of each autosome, so this is per cell); for viral DNA found, 2 x `mean_depth` / human depth, which does not show the DNA is inside cells; `.` for phiX, a spike-in the lab adds, and for the other calls, where the depth is a pile on a few bases |
 | `call` | see below |
 
 The calls:

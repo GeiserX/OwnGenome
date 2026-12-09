@@ -88,10 +88,17 @@ pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
     let mut out = vec![format!("HHV-6: {}", hhv6(d, found)?)];
     for x in found {
         let copies = need(x, "copies_per_cell", PATH)?;
+        // Per cell only for an integration, which is in every cell; other
+        // viral DNA is a depth ratio, not a count inside cells.
         let copies = if is_str(Some(copies), ".") {
             String::new()
-        } else {
+        } else if is_str(
+            Some(need(x, "call", PATH)?),
+            "inherited integrated HHV-6 likely",
+        ) {
             format!(", {} copies per cell", py(copies)?)
+        } else {
+            format!(", {} copies per diploid genome, a depth ratio", py(copies)?)
         };
         out.push(format!(
             "{}: {} ({} reads, {} of the genome{copies})",
@@ -186,7 +193,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                     "Reads",
                     "Breadth",
                     "Depth / human",
-                    "Copies per cell",
+                    "Copies per diploid genome (depth ratio)",
                 ]
                 .map(str::to_owned)
                 .to_vec(),

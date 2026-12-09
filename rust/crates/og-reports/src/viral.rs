@@ -777,12 +777,13 @@ pub fn report(sample: &str, f: &Files<'_>) -> Result<String, Error> {
     let io = |e: std::io::Error| Error::io(&e, f.out);
     w.write_row(HEADER).map_err(io)?;
     for r in &rows {
-        // Copies per cell where the call stands on depth: the mode for an
-        // integration (two copies per cell for each human chromosome pair),
-        // the mean for DNA found and the phiX control; none otherwise.
+        // Copies per diploid genome where the call stands on depth: the
+        // mode for an integration (two copies per cell for each human
+        // chromosome pair), the mean for DNA found; none otherwise. The phiX
+        // control is a spike-in the lab adds, not DNA of the person's cells.
         let copies = match r.call {
             ViralCall::Ici => Some(r.mode as f64),
-            ViralCall::Found | ViralCall::LabControl => Some(r.mean),
+            ViralCall::Found => Some(r.mean),
             _ => None,
         };
         let mut cells = r.cells.clone();
