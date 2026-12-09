@@ -1,0 +1,1 @@
+- The live report lead no longer says that no finding needs a doctor when a finding worth a look asks for a clinician; it now says no finding is marked to act on and counts those requests.

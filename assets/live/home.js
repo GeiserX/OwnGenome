@@ -60,7 +60,7 @@
     add(div, meta);
     var lead = r && (closedRuns[m.sample] ? r.lead_closed || '' : r.lead);
     if (lead) {
-      // Two sentences: the first often says only that nothing needs a doctor, the second names what differs.
+      // Two sentences: the first often says only that nothing is marked to act on, the second names what differs.
       var one = U.firstSentence(lead), rest = lead.slice(one.length).trim();
       add(div, el('p', { 'class': 'lead' }, rest ? one + ' ' + U.firstSentence(rest) : one));
     }
@@ -134,8 +134,13 @@
     var acts = runs.reduce(function (a, r) { return a + ((r.levels && r.levels.act) || 0); }, 0);
     var assessed = runs.filter(function (r) { return r.levels; }).length;
     // Runs with a clinical screen's result (ClinVar, the clinical filter or CPSR): only those can say that
-    // nothing needs a doctor.
+    // nothing is marked to act on.
     var screened = runs.filter(function (r) { return r.levels && r.screened; }).length;
+    // With nothing marked to act on, the findings worth a look that ask a clinician to confirm or follow up, as
+    // the leads count them: the headline gives the number only, never which finding or whose.
+    var followUp = runs.reduce(function (a, r) { return a + (r.levels && r.screened && r.follow_up > 0 ? r.follow_up : 0); }, 0);
+    var askClause = followUp ? ', but ' + word(followUp) + ' result' + (followUp === 1 ? '' : 's') + ' worth a look ' +
+      (followUp === 1 ? 'asks' : 'ask') + ' a clinician to confirm or follow up.' : '.';
     // A child of a family: results to act on stay closed on this page too (the report opens them).
     closedRuns = {};
     var listed = {};
@@ -166,8 +171,8 @@
         (acts ? word(acts) + ' finding' + (acts === 1 ? ' should' : 's should') + ' go to a doctor.'
           : !assessed ? 'none has results to read yet.'
             : !screened ? 'no clinical screen has a result yet.'
-              : screened < runs.length ? 'no finding in the ' + word(screened) + ' with a clinical screen so far needs a doctor.'
-                : 'no finding in what was assessed needs a doctor.'));
+              : screened < runs.length ? 'no finding in the ' + word(screened) + ' with a clinical screen so far is marked to act on' + askClause
+                : 'no finding in what was assessed is marked to act on' + askClause));
     }
     add(left, h1);
     var sub = fams.map(function (f) { return 'Family ' + f.name + ': ' + f.members.filter(function (m) { return m.sequenced; }).length + ' genomes, read alone and together.'; });

@@ -36,6 +36,22 @@ fn screened(summary: &Summary) -> bool {
         .any(|key| summary.section(key).state.ran())
 }
 
+/// Whether a finding's text asks the reader to see a clinician: to confirm
+/// it with clinical testing, or for a follow-up such as a cardiac check.
+fn asks_a_clinician(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    [
+        "clinician",
+        "doctor",
+        "genetic counsellor",
+        "genetic counselor",
+        "clinical testing",
+        "clinical confirmation",
+    ]
+    .iter()
+    .any(|words| text.contains(words))
+}
+
 fn names(found: &[&Finding], limit: usize) -> String {
     let mut titles = found
         .iter()
@@ -96,8 +112,23 @@ pub(crate) fn lead(summary: &Summary, found: &[Finding]) -> Vec<LeadPart> {
             names_act: true,
         });
     } else if screened(summary) {
+        // Only the Act level is empty: a result worth a look can still ask
+        // for a clinician (a confirmation, a cardiac check).
+        let clinician = by(Level::Review)
+            .iter()
+            .filter(|f| asks_a_clinician(&f.text))
+            .count();
         lead.push(LeadPart::new(
-            "No finding in what these steps assessed needs a doctor; ",
+            if clinician == 0 {
+                "No finding in what these steps assessed is marked to act on; ".to_owned()
+            } else {
+                format!(
+                    "No finding in what these steps assessed is marked to act on, but {} worth a \
+                     look {} a clinician to confirm or follow up; ",
+                    count(clinician, "result", "results", false),
+                    if clinician == 1 { "asks" } else { "ask" }
+                )
+            },
             true,
         ));
         lead.push(LeadPart::new(
@@ -227,10 +258,17 @@ pub(crate) fn overview(summary: &Summary, doc: &Value) -> Value {
             closed.push_str(text);
         }
     }
+    // The findings worth a look that ask a clinician to confirm or follow up,
+    // as the lead counts them: the home headline says how many, never which.
+    let follow_up = list(val(doc, "findings"))
+        .iter()
+        .filter(|f| string(f, "level") == "review" && asks_a_clinician(string(f, "text")))
+        .count();
     let mut overview = obj([
         ("attention", val(doc, "attention").clone()),
         ("levels", val(doc, "levels").clone()),
         ("screened", Value::Bool(screened(summary))),
+        ("follow_up", Value::Int(follow_up as i128)),
         (
             "top",
             Value::Array(

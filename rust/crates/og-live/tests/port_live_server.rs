@@ -851,6 +851,11 @@ fn cli_configuration_serves_the_journal_and_finding_pages() {
         .find(|run| s(get_key(run, "name")) == RUN)
         .unwrap();
     assert_eq!(get_key(run, "screened"), &Value::Bool(true));
+    // The home headline's count of findings worth a look that ask a clinician.
+    assert!(
+        matches!(get_key(run, "follow_up"), Value::Int(_)),
+        "{run:?}"
+    );
     let rows = log_rows(&w);
     assert_eq!(
         rows.iter()
