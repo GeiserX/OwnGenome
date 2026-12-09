@@ -270,6 +270,58 @@ fn carrier_rows(summary: &Value) -> impl Iterator<Item = &Value> {
     })
 }
 
+/// A qualifier ClinVar puts on a pathogenic classification: the allele is
+/// no fully penetrant cause of the condition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Qualifier {
+    /// A P/LP part reads "low penetrance" (`Pathogenic,_low_penetrance`).
+    LowPenetrance,
+    /// The aggregate also lists the allele as a `risk_factor`.
+    RiskFactor,
+}
+
+impl Qualifier {
+    fn basis(self) -> &'static str {
+        match self {
+            Qualifier::LowPenetrance => {
+                "ClinVar classifies the allele as low penetrance, so confidence is at most medium"
+            }
+            Qualifier::RiskFactor => {
+                "ClinVar also lists the allele as a risk factor, so confidence is at most medium"
+            }
+        }
+    }
+
+    fn summary(self) -> &'static str {
+        match self {
+            Qualifier::LowPenetrance => {
+                "ClinVar lists this allele as low penetrance: many people with it never develop the condition."
+            }
+            Qualifier::RiskFactor => {
+                "ClinVar also lists this allele as a risk factor: it can raise the chance of a condition \
+                 without causing it on its own."
+            }
+        }
+    }
+}
+
+/// The qualifier of a ClinVar classification (`CLNSIG`, with `_` or
+/// spaces), or `None` for a plain one. Low penetrance wins over risk factor.
+fn clinvar_qualifier(sig: &str) -> Option<Qualifier> {
+    let sig = sig.to_ascii_lowercase().replace('_', " ");
+    let parts: Vec<&str> = sig.split(['/', '|', ';']).map(str::trim).collect();
+    if parts
+        .iter()
+        .any(|p| p.contains("pathogenic") && p.contains("low penetrance"))
+    {
+        Some(Qualifier::LowPenetrance)
+    } else if parts.contains(&"risk factor") {
+        Some(Qualifier::RiskFactor)
+    } else {
+        None
+    }
+}
+
 fn clinvar_review_stars(stars: i128) -> String {
     if stars == 1 {
         "1 star".to_owned()
@@ -578,7 +630,8 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         };
         let (dp, gq) = (int(get(h, &["dp"])), int(get(h, &["gq"])));
         let low = get(h, &["low_confidence"]) == Some(&Value::Bool(true));
-        let (conf, basis) = match (dp, gq) {
+        let qualifier = clinvar_qualifier(sig);
+        let (conf, mut basis) = match (dp, gq) {
             _ if genotype_unclear => (
                 "medium",
                 format!(
@@ -600,6 +653,15 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                 "medium",
                 "no depth or genotype quality on the call".to_owned(),
             ),
+        };
+        // A low-penetrance or risk-factor classification keeps its category
+        // but never reads as a confident disease genotype.
+        let conf = match qualifier {
+            Some(q) => {
+                basis.push_str(&format!("; {}", q.basis()));
+                if conf == "high" { "medium" } else { conf }
+            }
+            None => conf,
         };
         let mut genotype = obj([
             ("call_state", s("alt")),
@@ -685,6 +747,10 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             summary_text.push_str(
                 " The carrier assessment could not resolve which copies carry the variants.",
             );
+        }
+        if let Some(q) = qualifier {
+            summary_text.push(' ');
+            summary_text.push_str(q.summary());
         }
         if x_het {
             summary_text.push_str(" People with one changed copy of an X-linked gene can have signs. Ask a clinician about health implications and how the variant can be passed on.");

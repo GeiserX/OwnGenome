@@ -354,6 +354,58 @@ fn clinvar_hits_are_carrier_acmg_sf_or_monogenic() {
 }
 
 #[test]
+fn low_penetrance_and_risk_factor_alleles_are_never_high_confidence() {
+    // SERPINA1 PI*S and HFE C282Y as ClinVar classifies them, homozygous.
+    let sections = full_sections().replacen(
+        "\"hits\":[",
+        &format!(
+            "\"hits\":[{},{},",
+            hit(
+                "chr14",
+                94_380_925,
+                "SERPINA1",
+                "hom",
+                "Pathogenic/Pathogenic,_low_penetrance|other",
+                2,
+                None
+            ),
+            hit(
+                "chr6",
+                26_092_913,
+                "HFE",
+                "hom",
+                "Pathogenic|risk_factor",
+                2,
+                None
+            ),
+        ),
+        1,
+    );
+    let (b, _) = run("low-penetrance", &sections);
+    let serpina1 = fact(&b, "monogenic_pathogenic", "SERPINA1");
+    assert_eq!(serpina1.len(), 1, "{:?}", facts(&b));
+    let f = serpina1[0];
+    assert_eq!(st(f, &["confidence", "level"]), "medium", "{f:?}");
+    assert!(
+        st(f, &["confidence", "basis"]).contains("low penetrance"),
+        "{f:?}"
+    );
+    assert!(
+        st(f, &["summary"]).contains("many people with it never develop the condition"),
+        "{f:?}"
+    );
+    assert_eq!(st(f, &["evidence", "level"]), "E1", "the stars stay apart");
+    let hfe = fact(&b, "monogenic_pathogenic", "HFE");
+    assert_eq!(hfe.len(), 1, "{:?}", facts(&b));
+    assert_eq!(st(hfe[0], &["confidence", "level"]), "medium");
+    assert!(st(hfe[0], &["summary"]).contains("risk factor"));
+    // A plain classification is unchanged.
+    let cftr = fact(&b, "monogenic_pathogenic", "CFTR");
+    assert_eq!(st(cftr[0], &["confidence", "level"]), "high");
+    assert!(!st(cftr[0], &["summary"]).contains("penetrance"));
+}
+
+#[test]
 fn clinvar_condition_mismatches_are_held_with_a_review_reason() {
     let het = hit("chr7", 117_300_000, "CFTR", "het", "Pathogenic", 3, None);
     let raw = full_sections().replacen(
