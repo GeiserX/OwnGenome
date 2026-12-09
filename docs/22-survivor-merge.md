@@ -87,7 +87,7 @@ Delly genotypes every site it reports, so a PASS Delly record with `0/0` is comm
 
 | Calls | Rule |
 |---|---|
-| All calls | Same type and orientation. A same-contig `BND` matches `INV`. An intercontig `BND` matches `TRA`. |
+| All calls | Same type and orientation. A same-contig `BND` matches `INV`. An intercontig `BND` matches `TRA`. Orientation comes from `STRANDS`, Delly's `CT`, or Manta's inversion flags: `INV3` is `++` and `INV5` is `--`, the same junctions as Delly's `CT=3to3` and `CT=5to5`. |
 | Deletions, duplications, inversions | Reciprocal overlap of at least 0.5. The overlap covers at least half of the longer call. |
 | Insertions | Starts within 1,000 bp and the shorter call at least half the length of the longer call. |
 | Intercontig breakends | Same pair of contigs in the same order and both breakpoints within 1,000 bp. |

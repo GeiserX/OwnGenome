@@ -237,11 +237,21 @@ fn source_strands(kind: &str, info: &str, mate: Option<(&str, i64, &str)>) -> Op
         return (matches!(pair, "++" | "+-" | "-+" | "--") && pairs.all(|p| p == pair))
             .then(|| pair.to_owned());
     }
+    // Manta's converted inversions carry a flag for the junction they are,
+    // INV3 (3' to 3', ++) or INV5 (5' to 5', --), and no CT or STRANDS.
+    let flag = |name: &str| info.split(';').any(|field| field == name);
     let pair = match info_value(info, "CT") {
         "3to3" | "NtoN" => "++",
         "3to5" => "+-",
         "5to3" => "-+",
         "5to5" => "--",
+        "" | "." if kind == "INV" && flag("INV3") != flag("INV5") => {
+            if flag("INV5") {
+                "--"
+            } else {
+                "++"
+            }
+        }
         "" | "." => match kind {
             "DEL" | "INS" => "+-",
             "DUP" => "-+",
