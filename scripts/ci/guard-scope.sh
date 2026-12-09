@@ -156,9 +156,10 @@ code() {
 
 # The inputs of the helper-binaries job: the scripts and modules whose
 # container calls it reads (check-container-helpers.sh), the image and
-# selector files, the bin/ helpers (check-exec-bits.sh), og dev helpers and
+# selector files, the bin/ helpers and the pipeline files that call them by
+# name (check-exec-bits.sh reads main.nf and workflows/ too), og dev helpers and
 # the og binary that runs it, and the workflow itself.
-HELPER_INPUTS=('scripts/*' 'modules/*' 'bin/*' 'conf/*' versions.env
+HELPER_INPUTS=('scripts/*' 'modules/*' 'workflows/*' main.nf 'bin/*' 'conf/*' versions.env
   'rust/crates/og-dev/*' 'rust/og/*' rust/Cargo.toml rust/Cargo.lock
   .github/workflows/guard.yml)
 

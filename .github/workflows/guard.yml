@@ -1,9 +1,10 @@
 name: Guard
 
 # Checks that run the pipeline's own code, on every pull request with no
-# path filter, so a change anywhere cannot skip them. One exception: a pull
-# request that changes only docs pages skips the jobs no page is an input of
-# (guard-scope below), and ci-ok accepts exactly those skips.
+# path filter, so a change anywhere cannot skip them. Two exceptions, both
+# decided by guard-scope below: a pull request that changes only docs pages
+# skips the jobs no page is an input of, and one that changes no input of
+# helper-binaries skips that job. ci-ok accepts exactly those skips.
 on:
   push:
     branches: [main]
@@ -1206,8 +1207,9 @@ jobs:
 
   # The one check the ruleset requires for this workflow: it runs even when a
   # job above failed or was skipped, and fails unless every one succeeded.
-  # The one exception: when guard-scope said code=false (only docs pages
-  # changed), a job scripts/ci/guard-scope.sh jobs lists may be skipped.
+  # The exceptions: when guard-scope said code=false (only docs pages
+  # changed), a job scripts/ci/guard-scope.sh jobs lists may be skipped;
+  # when it said helpers=false, helper-binaries may be skipped.
   ci-ok:
     if: always()
     needs: [guard-scope, images, fake-docker, helper-binaries, og, unit-tests, rust, chrome, og-musl, parity]

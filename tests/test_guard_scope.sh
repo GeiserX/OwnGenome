@@ -174,6 +174,8 @@ expect_helpers false 'only docs and tests changed' docs/index.md tests/test_og_c
 expect_helpers true  'a step script' rust/crates/og-summary/src/lib.rs scripts/03-deepvariant.sh
 expect_helpers true  'the shared library' scripts/lib/common.sh
 expect_helpers true  'a module' modules/local/delly/main.nf
+expect_helpers true  'the pipeline entry' main.nf
+expect_helpers true  'a subworkflow' workflows/germline.nf
 expect_helpers true  'a bin/ helper' bin/og
 expect_helpers true  'the container selectors' conf/containers.config
 expect_helpers true  'versions.env' versions.env
