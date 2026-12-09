@@ -976,6 +976,11 @@ pub(super) fn read_sv_overlaps(
                     });
                 }
             }
+            // A single breakend (VCF 4.3 section 5.4.9: `.ALT` or `ALT.`)
+            // has no mate; its own position was recorded above.
+            if !breakend && single_breakend_allele(alt) {
+                continue;
+            }
             if breakend || single_breakend || kind == Some("BND") {
                 let (contig, pos) = breakend_mate(alt)
                     .ok_or("a structural breakend has an invalid or unlocated mate")?;
@@ -995,6 +1000,15 @@ pub(super) fn read_sv_overlaps(
         return Err("invalid structural variant VCF header".into());
     }
     Ok(records)
+}
+
+/// A well-formed single breakend: one `.` before or after a run of bases.
+fn single_breakend_allele(alt: &str) -> bool {
+    let bases = alt
+        .strip_prefix('.')
+        .or_else(|| alt.strip_suffix('.'))
+        .unwrap_or("");
+    !bases.is_empty() && bases.bytes().all(|b| b"ACGTNacgtn".contains(&b))
 }
 
 fn breakend_mate(alt: &str) -> Option<(&str, i128)> {
@@ -1110,6 +1124,42 @@ mod tests {
             .unwrap();
         std::fs::remove_dir_all(d).unwrap();
         rows
+    }
+
+    #[test]
+    fn a_single_breakend_keeps_its_own_position_and_no_mate() {
+        let d = std::env::temp_dir().join(format!("og-two-hits-sbnd-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("sv.vcf").to_string_lossy().into_owned();
+        let head =
+            "##fileformat=VCFv4.3\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+        let read = |body: &str| {
+            std::fs::write(&p, format!("{head}{body}")).unwrap();
+            let mut rows = EvidenceRows::default();
+            let found = read_sv_overlaps(&p, false, &mut rows).unwrap();
+            (found, rows.diagnostic())
+        };
+        // GRIDSS writes both orientations of a single breakend.
+        let (found, diagnostic) = read(
+            "chr2\t100\tgridss0b\tA\tA.\t50\tPASS\tSVTYPE=BND\tGT\t0/1\n\
+             chr2\t300\tgridss1b\tC\t.CTTG\t50\tPASS\tSVTYPE=BND\tGT\t0/1\n",
+        );
+        assert_eq!(diagnostic, None);
+        assert_eq!(
+            found
+                .iter()
+                .map(|r| (r.chrom.as_str(), r.start, r.end))
+                .collect::<Vec<_>>(),
+            [("chr2", 100, 100), ("chr2", 300, 300)]
+        );
+        // A paired breakend still adds its mate; a malformed one is still rejected.
+        let (found, diagnostic) = read(
+            "chr2\t100\t.\tN\tN]chr1:500]\t.\tPASS\tSVTYPE=BND\tGT\t0/1\n\
+             chr2\t200\t.\tN\tN..\t.\tPASS\tSVTYPE=BND\tGT\t0/1\n",
+        );
+        assert!(found.iter().any(|r| r.chrom == "chr1" && r.start == 500));
+        assert!(diagnostic.is_some_and(|d| d.contains("invalid or unlocated mate")));
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]
