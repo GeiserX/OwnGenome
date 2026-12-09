@@ -21,7 +21,7 @@ Raw FASTQ reads contain adapter contamination and low-quality bases that can cau
 
 This is particularly important for **BGI/MGI (DNBseq)** and **Nebula Genomics** data, where adapter contamination rates are higher than typical Illumina libraries. Aligners like minimap2 and BWA-MEM2 do **not** detect or remove adapters — they only soft-clip unmapped portions as a side effect of local alignment.
 
-DeepVariant uses base quality as one of its 6 input channels. Adapter bases carry inflated quality scores that DeepVariant cannot distinguish from real sequence.
+DeepVariant reads base quality as one of its input channels (7 for the Illumina WGS and exome models of the pinned DeepVariant 1.10). Adapter bases are sequenced with ordinary quality scores, so a short adapter tail the aligner does not clip aligns as mismatches near the read end, with qualities that look like those of real sequence.
 
 ## Tool
 
