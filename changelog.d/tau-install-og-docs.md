@@ -1,0 +1,1 @@
+- Getting started now opens with what OwnGenome and `og` are and which command to run first, and shows how to check an `og` binary you download from a release (SHA256SUMS, build attestation) and make it run.
