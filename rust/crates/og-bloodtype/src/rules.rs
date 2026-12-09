@@ -1467,6 +1467,15 @@ pub fn predict(sites: &Genotyped, rhd: &RhdDepth, rhd_row: &Locus) -> Result<Vec
             "weak secretor alleles (such as FUT2 c.418A>T, also written c.385A>T) and a deletion of the whole FUT2 gene are not assessed",
         );
     }
+    // C- is read from RHCE c.307 alone: an RHD-CE-D hybrid at the RHD locus
+    // can still put a partial C on the red cells.
+    if let Some(rhce) = rows.iter_mut().find(|r| r.system == "RhCE")
+        && rhce.phenotype.starts_with("C-")
+    {
+        rhce.add_note(
+            "C- is read from RHCE alone: partial C from an RHD-CE-D hybrid gene (such as RHD*DIIIa-CE(4-7)-D) is not assessed",
+        );
+    }
     bombay(&mut rows);
     let (mut first, rest): (Vec<Row>, Vec<Row>) =
         rows.into_iter().partition(|r| !r.lacks_high.is_empty());

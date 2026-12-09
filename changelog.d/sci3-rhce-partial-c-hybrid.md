@@ -1,0 +1,1 @@
+- Blood groups: a C- RhCE result now notes that it comes from RHCE alone, and that partial C from an RHD-CE-D hybrid gene such as RHD*DIIIa-CE(4-7)-D is not assessed. Such a hybrid can put partial C on red cells that read C- here.
