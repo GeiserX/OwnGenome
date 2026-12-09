@@ -183,6 +183,24 @@ fn no_unplaced_reads_is_not_assessed_not_no_read() {
     assert!(frame_of(&page, "viral").contains("No read on any viral genome."));
 }
 
+/// A run with no read on any viral genome says, on the text report and the
+/// HTML card, that this rules out no infection, HIV-1 and hepatitis B among
+/// them, and does not replace a clinical test.
+#[test]
+fn a_viral_negative_rules_nothing_out() {
+    let none =
+        r#"{"hhv6": "no integrated HHV-6", "human_depth": "30.00", "genomes": 24, "found": []}"#;
+    let want = "No read, or too few, does not rule out an infection (HIV-1, HTLV-1, hepatitis B or \
+                genital HPV included) and does not replace a clinical test.";
+    let (txt, page) = both(&viral_summary(none));
+    assert!(
+        txt.contains("No read on any of the 24 viral genomes."),
+        "{txt}"
+    );
+    assert!(txt.contains(want), "{txt}");
+    assert!(frame_of(&page, "viral").contains(want));
+}
+
 // --- step 50, MEI -------------------------------------------------------------------
 
 const MEI_DATA: &str = r#"{"calls": 2, "by_element": {"Alu": 1, "SVA": 1}, "sites": [

@@ -1,0 +1,1 @@
+- The viral DNA step (47) now says, on the text report, the HTML card and the live card, that no read or too few rules out no infection, HIV-1, HTLV-1, hepatitis B and genital HPV included, and does not replace a clinical test.

@@ -167,7 +167,9 @@ pub const LOCITYPER_NOTE: &str = "A second opinion beside the primary caller, ne
     locityper/<sample>_locityper.tsv.";
 pub const VIRAL_NOTE: &str = "From the reads that do not map to the human genome, realigned to a fixed set of human \
     viral genomes. Not a test for an infection: most adults carry herpesviruses that stay \
-    in their cells, and reagents carry viral DNA too. HHV-6 integration follows Liu et al. \
+    in their cells, and reagents carry viral DNA too. No read, or too few, does not rule out \
+    an infection (HIV-1, HTLV-1, hepatitis B or genital HPV included) and does not replace \
+    a clinical test. HHV-6 integration follows Liu et al. \
     2020 (depth over the viral genome at 0.30 of the human depth or more). Every genome: \
     viral/<sample>_viral.tsv.";
 pub const MEI_NOTE: &str = "Alu, L1 and SVA copies the genome carries and the reference does not, found and \

@@ -408,6 +408,32 @@ fn clinvar_has_a_table_for_hits_and_a_caveat_for_no_hits() {
     );
 }
 
+/// The viral card's caveats say that no read rules out no infection and does
+/// not replace a clinical test, beside the "Genomes searched" count.
+#[test]
+fn viral_card_says_a_negative_rules_nothing_out() {
+    let work = Work::new("journal-viral-negative");
+    let doc = results(
+        &summary(
+            &work,
+            r#"{"sections":{"viral":{"state":"ok","data":{"hhv6":"no integrated HHV-6",
+                "human_depth":"30.00","genomes":24,"found":[]}}}}"#,
+        ),
+        &[],
+    );
+    let caveats: Vec<_> = list(field(card(&doc, "viral"), "caveat"))
+        .iter()
+        .map(text)
+        .collect();
+    assert!(
+        caveats.iter().any(|c| c.contains(
+            "No read, or too few, does not rule out an infection (HIV-1, HTLV-1, hepatitis B or \
+             genital HPV included) and does not replace a clinical test."
+        )),
+        "{caveats:?}"
+    );
+}
+
 #[test]
 fn journal_rules_assign_levels_and_use_safe_finding_ids() {
     let work = Work::new("journal-levels");
