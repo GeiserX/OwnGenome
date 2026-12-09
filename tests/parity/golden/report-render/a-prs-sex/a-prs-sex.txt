@@ -394,8 +394,8 @@
 ---
   [partial: covers 1 of 22 autosomes]
   Prostate                            1 (5/6 variants matched) PGS2  not applicable to the declared sex (male-specific score)
-  Breast                              2 (7/9 variants matched) PGS3  percentile 40 (AFR)  no published OR or HR for AFR
-  Height                              3 (1/2 variants matched) PGS4  percentile 60 (AFR)  no published OR or HR for AFR; evaluated in EUR, AFR
+  Breast                              2 (7/9 variants matched) PGS3  percentile 40 (AFR)  no OR or HR selected for AFR in this report's list
+  Height                              3 (1/2 variants matched) PGS4  percentile 60 (AFR)  no OR or HR selected for AFR in this report's list; listed for EUR, AFR
   Percentile: where the score falls among the AFR samples of the reference panel, the group whose genetic ancestry is most similar to this sample's (pgsc_calc). The ancestry match is low-confidence: read the percentile with care. A percentile is not a risk. Effect: the odds ratio (OR) or hazard ratio (HR) a published evaluation of the score measured in people of the same reference group, in that evaluation's unit (its PGS Catalog PPM page says which). It describes the score in that group, not your own risk, and is shown only for a group the score was evaluated in. Most PRS scores were developed in European-ancestry populations and predict less well for other ancestries, even with an ancestry-adjusted percentile. See docs/25-prs.md. Rows on chrX were left out, because the sample's sex was not given: PGS3 (3). Give the sex to score them (docs/25-prs.md). No sex was declared, so these sex-specific scores are shown for any sex: PGS3 (female). Give the sex to mark a score of the other sex not applicable (docs/25-prs.md).
 
 ## Blood Groups (predicted from the genome)
