@@ -514,7 +514,7 @@
   A second opinion beside the primary caller, never the call itself. Locityper (Prodanov et al. 2025, Nat Genet, PMID 41107551) picks the two haplotypes of the HPRC pangenome panel that best explain the reads at each locus; it names haplotypes of panel people (<sample>.1 or .2), not alleles, so the two callers are shown side by side and not compared. Filter: the authors' HLA and KIR benchmark filter (no warning, weighted distance of 30 or less, fewer than 1000 or 20% unexplained reads). Every column: locityper/<sample>_locityper.tsv.
 
 ################################################################################
-#  5. ANCESTRY: Where do my ancestors come from?
+#  5. ANCESTRY: Which reference groups do I resemble? Which lineages do I carry?
 ################################################################################
 
 ## Fine-Grained Ancestry

@@ -1,0 +1,1 @@
+- The Ancestry chapter of the HTML and text reports, and the Origins chapter of the live site, now open with "Which reference groups do I resemble? Which lineages do I carry?" instead of "Where do my ancestors come from?", because the results below measure genetic similarity to reference samples and single lines of descent, not where a person's ancestors lived.

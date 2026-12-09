@@ -111,7 +111,7 @@ pub const CHAPTERS: [Chapter; 7] = [
     Chapter {
         id: "ancestry",
         title: "Ancestry",
-        question: "Where do my ancestors come from?",
+        question: "Which reference groups do I resemble? Which lineages do I carry?",
         sections: &[
             sec("ancestry-fine", "Fine-grained ancestry", &["ancestry_fine"]),
             sec("mt-haplogroup", "Mitochondrial haplogroup", &["haplogroup"]),
@@ -459,6 +459,21 @@ impl FrameState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_ancestry_question_asks_about_similarity_not_origin() {
+        let ancestry = CHAPTERS.iter().find(|c| c.id == "ancestry").unwrap();
+        assert!(
+            !ancestry.question.contains("ancestors come from"),
+            "{}",
+            ancestry.question
+        );
+        assert!(
+            ancestry.question.contains("reference groups"),
+            "{}",
+            ancestry.question
+        );
+    }
 
     #[test]
     fn frame_state_folds_as_the_python_did() {
