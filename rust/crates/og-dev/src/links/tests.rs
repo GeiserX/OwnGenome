@@ -116,6 +116,11 @@ fn table_only_changes_preserve_url_paths_and_freshness_scope() {
         "docs/install.md",
         "outside https://fixture.test/ignored\n~~~sh\nfetch https://fixture.test/from-fence\n~~~\n",
     );
+    executable(
+        root,
+        "scripts/ci/freshness-scope.sh",
+        include_str!("../../../../../scripts/ci/freshness-scope.sh"),
+    );
     smoke::commit(root).unwrap();
     table(
         root,
@@ -202,7 +207,11 @@ fn table_only_changes_preserve_url_paths_and_freshness_scope() {
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(read(&root.join("status")).unwrap(), "run=true\n");
+    // The table holds URLs: the self-tests and the link check both run.
+    assert_eq!(
+        read(&root.join("status")).unwrap(),
+        "sources=true\nlinks=true\nprs=false\nreport=false\npull_request=true\nbuild=true\n"
+    );
 }
 
 #[test]
@@ -871,9 +880,14 @@ fn test_path(root: &Path) -> std::ffi::OsString {
 }
 
 #[test]
-fn workflow_scope_only_accepts_a_real_grep_no_match() {
+fn workflow_scope_writes_only_a_whole_answer() {
     let tree = Scratch::new().unwrap();
     let root = &tree.0;
+    executable(
+        root,
+        "scripts/ci/freshness-scope.sh",
+        include_str!("../../../../../scripts/ci/freshness-scope.sh"),
+    );
     smoke::commit(root).unwrap();
     let run = |marker| {
         let mut command = workflow_step(root, marker);
@@ -885,9 +899,16 @@ fn workflow_scope_only_accepts_a_real_grep_no_match() {
         ]);
         command
     };
-    let output = run("id: scope").output().unwrap();
-    assert!(output.status.success(), "{output:?}");
-    assert_eq!(read(&root.join("status")).unwrap(), "run=false\n");
+    for marker in ["id: scope", "id: changed"] {
+        fs::write(root.join("status"), "").unwrap();
+        let output = run(marker).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            read(&root.join("status")).unwrap(),
+            "sources=false\nlinks=false\nprs=false\nreport=false\npull_request=false\nbuild=false\n",
+            "{marker}"
+        );
+    }
 
     executable(root, "bin/grep", "exit 2\n");
     for marker in ["id: scope", "id: changed"] {
@@ -896,7 +917,7 @@ fn workflow_scope_only_accepts_a_real_grep_no_match() {
         assert_eq!(output.status.code(), Some(2), "{output:?}");
         let error = String::from_utf8(output.stderr).unwrap();
         assert!(error.contains("grep exited 2"), "{error}");
-        assert_eq!(read(&root.join("status")).unwrap(), "");
+        assert_eq!(read(&root.join("status")).unwrap(), "", "{marker}");
     }
 }
 
