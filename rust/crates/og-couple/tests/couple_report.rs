@@ -410,6 +410,52 @@ fn x_linked_genes_and_repeats() {
     assert_eq!(cell(&r5, "FXN", "result"), "shared", "FXN expanded in both");
 }
 
+/// The X-linked section of a report: its heading to the next heading.
+fn x_linked_section(md: &str) -> &str {
+    md.split("## X-linked findings\n\n")
+        .nth(1)
+        .and_then(|x| x.split("\n## ").next())
+        .unwrap_or_default()
+}
+
+#[test]
+fn an_empty_x_linked_list_is_no_negative_for_checks_not_run() {
+    let f = Fixture::new();
+    let t = Dir::new("xl-none");
+    // No ExpansionHunter and no Delly for either partner.
+    let (rc, log, _, md) = empty_screen(&f, &t, "bare", &[]);
+    assert_eq!(rc, 0, "{log}");
+    let x = x_linked_section(&md);
+    assert!(!md.contains("No change in an X-linked gene"), "{md}");
+    assert_eq!(
+        x.trim_end(),
+        "No qualifying X-linked finding in the inputs screened. Not assessed: FMR1 repeats of A (no \
+         ExpansionHunter, step 09); deletions of A (no Delly calls, step 19); FMR1 repeats of B (no \
+         ExpansionHunter, step 09); deletions of B (no Delly calls, step 19) (see What was assessed).",
+        "{md}"
+    );
+    // ExpansionHunter and Delly with exons for both: nothing left to name.
+    let eh_none = t.put("eh.vcf", &format!("{HEAD}{}", eh("FMR1", &[30, 29])));
+    let dl_none = t.put("dl.vcf", HEAD);
+    let exons = t.put("exons.bed", "chrX\t31000000\t31000100\tDMD\n");
+    let (ea, eb) = (format!("A={eh_none}"), format!("B={eh_none}"));
+    let (da, db) = (format!("A={dl_none}"), format!("B={dl_none}"));
+    let (rc, log, _, md) = empty_screen(
+        &f,
+        &t,
+        "full",
+        &[
+            "--eh", &ea, "--eh", &eb, "--delly", &da, "--delly", &db, "--exons", &exons,
+        ],
+    );
+    assert_eq!(rc, 0, "{log}");
+    assert_eq!(
+        x_linked_section(&md).trim_end(),
+        "No qualifying X-linked finding in the inputs screened.",
+        "{md}"
+    );
+}
+
 /// Runs a screen of A and B with no ClinVar hit plus `extra`: the table by
 /// gene and the report.
 fn empty_screen(
