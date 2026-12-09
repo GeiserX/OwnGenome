@@ -1051,7 +1051,7 @@ mod tests {
         };
         dir.put(
             "clinvar/S_clinvar_hits.vcf",
-            &format!(
+            format!(
                 "{header}{}{}{}",
                 hit("chr7", 117_559_590, "CFTR"),
                 hit("chr13", 32_340_300, "BRCA2"),
@@ -1064,7 +1064,7 @@ mod tests {
         let flag = "possible cDNA/transgene contamination: check the reads";
         dir.put(
             "clinvar/S_clinvar_cdna_check.tsv",
-            &format!(
+            format!(
                 "chrom\tpos\tref\talt\tcdna_check\tcdna_note\talt_reads\talt_clipped\t\
                  ref_reads\tref_clipped\tconstruct_site\n{}{}{}",
                 row("chr7", 117_559_590, "flagged", flag),
@@ -1155,7 +1155,7 @@ mod tests {
         // the sound VEP record of the same allele is still held.
         dir.put(
             "clinvar/S_clinvar_hits.vcf",
-            &format!(
+            format!(
                 "{header}{}{}chr17\t43094464\t.\tG\tA\t50\tPASS\tGENEINFO=BRCA1:1;\
                  CLNSIG=Pathogenic;CLNREVSTAT=reviewed_by_expert_panel\tGT:AD\t0/1:20,20\n",
                 hit("chr7", 117_559_590, "CFTR"),
