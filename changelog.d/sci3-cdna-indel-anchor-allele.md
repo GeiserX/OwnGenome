@@ -1,0 +1,1 @@
+- The read checks that count the reads carrying a hit's indel (the cDNA read check, and the read-backed phase checks that use the same reader) now count a read for the allele only when its anchor base is REF's, and for the reference only when it has REF's own bases with nothing inserted among them; a read carrying another allele at the same place no longer adds to either count.
