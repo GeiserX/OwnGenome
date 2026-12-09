@@ -135,9 +135,9 @@ The final class is ClinVar's whenever ClinVar has a trusted record, so the break
 
 - the ClinVar release in CPSR's bundle (the `source_version` of the `clinvar` row in the bundle's `data/grch38/.METADATA/tsv/*_metadata.tsv`, recorded by `bin/write_manifest.sh` as `cpsr_clinvar_release`) beside the date of the ClinVar file step 6 used. The bundle's release is older, so the two can disagree on a variant ClinVar reclassified in between;
 - how many final P/LP rows CPSR's own class calls benign or likely benign;
-- every row where ClinVar's class (`CLINVAR_CLASSIFICATION`) and CPSR's own (`CPSR_CLASSIFICATION`) disagree on P/LP, in either direction, with CPSR's ACMG codes (`ACMG_CODE`). A table without `CPSR_CLASSIFICATION` shows no disagreement and says so;
-- the P/LP rows whose depth (`DP_CONTROL`) is below step 6's depth floor (DP 10 unless step 6 ran with another), as low-confidence calls. CPSR writes no genotype quality, so only depth is compared;
-- the cDNA read check of the P/LP rows, when step 17 wrote it, and the flagged rows.
+- every row where ClinVar's class (`CLINVAR_CLASSIFICATION`) and CPSR's own (`CPSR_CLASSIFICATION`) disagree on P/LP, in either direction, with CPSR's ACMG codes (`ACMG_CODE`). A row that only CPSR's own class calls P/LP, under a final class that is not, is listed here and not counted as a P/LP row. A table without `CPSR_CLASSIFICATION` shows no disagreement and says so;
+- the final P/LP rows whose depth (`DP_CONTROL`) is below step 6's depth floor (DP 10 unless step 6 ran with another), as low-confidence calls. CPSR writes no genotype quality, so only depth is compared;
+- the cDNA read check of the final P/LP rows, when step 17 wrote it, and the flagged rows.
 
 The live report shows classification disagreements and low-confidence calls for review. It preserves the reported genotype and mode of inheritance. One heterozygous P/LP variant in a recessive cancer predisposition gene can indicate carrier status. The variant class describes the allele, and personal cancer risk depends on the condition, genotype, and clinical evidence.
 
