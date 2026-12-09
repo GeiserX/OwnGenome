@@ -1,0 +1,1 @@
+- The OwnHealth export (`og facts`) of a run that started from a VCF, with no reads, now caps every PharmCAT call at medium confidence, with the reason "the reads were not checked here". Before, every gene but CYP2D6 was exported at high, although no read checked the depth or quality at its defining sites.
