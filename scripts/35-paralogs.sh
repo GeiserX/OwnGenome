@@ -65,6 +65,9 @@
 #                         Parascopy's GC model needs, and it stops on them.
 #                         Give it 1,000 windows or more: with fewer, Parascopy
 #                         stops with an IndexError even with --no-gc.
+#                         The windows are also the footprint of the interval
+#                         rows: a row they do not cover is not assessed
+#                         (outside_footprint), so tile what was sequenced.
 #   PARALOG_LOCI          the catalog (default assets/paralog_loci.tsv)
 #
 # Output: ${GENOME_DIR}/${SAMPLE}/paralogs/${SAMPLE}_<table>_copy_number.tsv
@@ -383,6 +386,13 @@ rm -rf "$CYP21_WORK"
 # fails, the table is the header alone and the log says no row was assessed.
 INTERVAL_OUT="${OUTDIR}/${SAMPLE}_cn_intervals.tsv"
 INTERVAL_WORK="${OUTDIR}/cn_intervals.part"
+# A BAM of part of the genome: its background windows are also the footprint
+# of the interval rows, so a row whose targets or controls they do not cover
+# is not assessed rather than read as a deletion of what was not sequenced.
+FOOTPRINT=()
+if [ -n "${PARASCOPY_DEPTH_BED:-}" ]; then
+  FOOTPRINT=(--footprint "$(cpath "$PARASCOPY_DEPTH_BED")")
+fi
 rm -rf "$INTERVAL_OUT" "$INTERVAL_WORK"
 mkdir -p "$INTERVAL_WORK"
 if ! { run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "${PARASCOPY_IMAGE}" \
@@ -391,7 +401,7 @@ if ! { run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "${PARASCOPY_IMAGE}" \
          samtools bedcov "$(cpath "${INTERVAL_WORK}/regions.bed")" "$(cpath "$BAM")" > "${INTERVAL_WORK}/bedcov.tsv" \
        && run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "${PARASCOPY_IMAGE}" \
          /pgp-bin/og cn intervals --bedcov "$(cpath "${INTERVAL_WORK}/bedcov.tsv")" \
-           --sex "$SEX" --out "$(cpath "$INTERVAL_OUT")"; }; then
+           --sex "$SEX" ${FOOTPRINT[@]+"${FOOTPRINT[@]}"} --out "$(cpath "$INTERVAL_OUT")"; }; then
   echo "WARNING: the interval depth check failed; ${INTERVAL_OUT##*/} lists every row as not assessed." >&2
   run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "${PARASCOPY_IMAGE}" \
     /pgp-bin/og cn intervals --failed --out "$(cpath "$INTERVAL_OUT")" \

@@ -1537,6 +1537,103 @@ fn og_cn_intervals_writes_one_line_per_interval_row() {
     );
 }
 
+/// A BAM of part of the genome (Parascopy's background windows given): a row
+/// whose targets or controls the windows do not cover is not assessed, so a
+/// target that was never sequenced does not read as a zero-copy deletion.
+#[test]
+fn og_cn_intervals_leaves_rows_outside_the_footprint_not_assessed() {
+    let (c, w) = (cat(), Scratch::new("intervals-footprint"));
+    let cp = catalog_path();
+    let (rc, bed, err) = og_cn(&["bed", "--catalog", &cp, "--kind", "interval"]);
+    assert_eq!(rc, 0, "{err}");
+    let (q29, a_d) = (&c.loci["3q29"], &c.loci["22q11.2_DGS_proximal_A-D"]);
+    // 3q29's targets have no read (not in the slice); its controls do.
+    let zero: HashSet<String> = q29.targets.iter().map(|s| s.name.clone()).collect();
+    let half: HashSet<String> = a_d.targets.iter().map(|s| s.name.clone()).collect();
+    let cov = w.put("cov.tsv", &fakecov(&bed, &half, &zero));
+    let run = |extra: &[&str]| {
+        let tab = w.path("iv.tsv");
+        let mut args = vec![
+            "intervals",
+            "--catalog",
+            &cp,
+            "--bedcov",
+            &cov,
+            "--sex",
+            "female",
+            "--out",
+            &tab,
+        ];
+        args.extend_from_slice(extra);
+        let (rc, _, err) = og_cn(&args);
+        assert_eq!(rc, 0, "{err}");
+        read(&tab)
+            .lines()
+            .skip(1)
+            .map(|l| {
+                let c: Vec<String> = l.split('\t').map(str::to_owned).collect();
+                (c[0].clone(), c)
+            })
+            .collect::<IndexMap<String, Vec<String>>>()
+    };
+    // Control: without a footprint the unsequenced target is a 0-copy call.
+    let all = run(&[]);
+    assert_eq!(
+        all[q29.id.as_str()][5..9],
+        ["called", "0", "2", "deletion"],
+        "{:?}",
+        all[q29.id.as_str()]
+    );
+    // The windows: 3q29's controls, and every segment of 22q11.2 A-D, each
+    // cut in two adjacent windows.
+    let mut windows = String::from("# background windows\n");
+    for (chrom, segs) in [
+        (&q29.chrom, q29.controls.iter().collect::<Vec<_>>()),
+        (
+            &a_d.chrom,
+            a_d.targets.iter().chain(&a_d.controls).collect::<Vec<_>>(),
+        ),
+    ] {
+        for s in segs {
+            let mid = (s.start + s.end) / 2;
+            windows += &format!("{chrom}\t{}\t{mid}\n{chrom}\t{mid}\t{}\n", s.start, s.end);
+        }
+    }
+    let fp = w.put("windows.bed", &windows);
+    let got = run(&["--footprint", &fp]);
+    let r = &got[q29.id.as_str()];
+    assert_eq!(
+        (r[5].as_str(), r[6].as_str(), r[8].as_str(), r[10].as_str()),
+        ("not assessed", ".", ".", "outside_footprint"),
+        "{r:?}"
+    );
+    assert_eq!(
+        got[a_d.id.as_str()][5..9],
+        ["called", "1", "2", "deletion"],
+        "a row inside the windows is still called"
+    );
+    assert_eq!(got["17p12_HNPP_CMT1A"][10], "outside_footprint");
+    for loc in ["AZFa", "AZFb", "AZFc_DAZ"] {
+        assert_eq!(got[loc][5], "not applicable", "{loc} on a female");
+    }
+    let bad = w.put("bad.bed", "chr1\tx\t10\n");
+    let tab = w.path("iv2.tsv");
+    let (rc, _, err) = og_cn(&[
+        "intervals",
+        "--catalog",
+        &cp,
+        "--bedcov",
+        &cov,
+        "--sex",
+        "female",
+        "--footprint",
+        &bad,
+        "--out",
+        &tab,
+    ]);
+    assert!(rc != 0 && err.contains("bad.bed"), "{rc} {err}");
+}
+
 // 10. the CYP21A2 row (call psv)
 
 const CYP_SITES: [&str; 6] = [

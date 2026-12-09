@@ -82,6 +82,9 @@ pub enum Reason {
     BrokenControl,
     CheckFailed,
     PsvLowDepth,
+    /// A target or control the given footprint (a partial BAM's windows)
+    /// does not cover.
+    OutsideFootprint,
 }
 
 impl fmt::Display for Reason {
@@ -99,6 +102,7 @@ impl fmt::Display for Reason {
             Reason::BrokenControl => "broken_control",
             Reason::CheckFailed => "check_failed",
             Reason::PsvLowDepth => "psv_low_depth",
+            Reason::OutsideFootprint => "outside_footprint",
         })
     }
 }
@@ -436,6 +440,32 @@ pub fn assess(row: &Locus, m: &Means, q1: Option<&Means>, sex: Sex) -> Result<Bl
     }
     b.status = Status::Called;
     Ok(b)
+}
+
+/// Whether `windows` (chrom, start, end; BED) cover every base of each
+/// target and control of `row`. A BAM of part of the genome has no read
+/// outside what was sequenced, so a row it does not cover reads as a
+/// deletion that is not there.
+pub fn in_footprint(row: &Locus, windows: &[(String, i64, i64)]) -> bool {
+    let mut on: Vec<(i64, i64)> = windows
+        .iter()
+        .filter(|w| w.0 == row.chrom)
+        .map(|w| (w.1, w.2))
+        .collect();
+    on.sort_unstable();
+    row.targets.iter().chain(&row.controls).all(|s| {
+        let mut pos = s.start;
+        for &(a, b) in &on {
+            if a > pos {
+                break;
+            }
+            pos = pos.max(b);
+            if pos >= s.end {
+                break;
+            }
+        }
+        pos >= s.end
+    })
 }
 
 /// The number of cut points a value reaches (`cut:0.5,1.5` gives 0, 1 or 2).

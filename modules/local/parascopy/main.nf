@@ -23,6 +23,8 @@
     --parascopy_depth_bed (windows of one size) for a BAM that covers only
     part of the genome, without GC stratification (--no-gc): a few regions
     rarely span the GC range Parascopy's GC model needs, and it stops on them.
+    Those windows are then also the interval rows' footprint: a row they do
+    not cover is not assessed (outside_footprint).
 
     HBA1 and HBA2 have no Parascopy model: samtools bedcov (in the same
     image) sums the depth over both gene bodies and two single-copy flanks,
@@ -101,6 +103,9 @@ process PARASCOPY {
 
     script:
     def background = depth_bed ? "-b ${depth_bed} --no-gc" : '-g GRCh38'
+    // A partial BAM's windows are also the interval rows' footprint: a row they
+    // do not cover is not assessed (outside_footprint), never a deletion.
+    def footprint = depth_bed ? "--footprint ${depth_bed}" : ''
     def loci = paralogSpecs()
     def sex = meta.sex in ['male', 'female'] ? meta.sex : 'unknown'
     """
@@ -233,7 +238,7 @@ process PARASCOPY {
     # then the verdict; a failed pass writes every row as not assessed (check_failed)
     if ! { og cn bed --kind interval > interval_regions.bed \
             && samtools bedcov interval_regions.bed ${bam} > interval_bedcov.tsv \
-            && og cn intervals --bedcov interval_bedcov.tsv --sex ${sex} --out ${meta.id}_cn_intervals.tsv; }; then
+            && og cn intervals --bedcov interval_bedcov.tsv --sex ${sex} ${footprint} --out ${meta.id}_cn_intervals.tsv; }; then
         echo "WARNING: the interval depth check failed; ${meta.id}_cn_intervals.tsv lists every row as not assessed." >&2
         og cn intervals --failed --out ${meta.id}_cn_intervals.tsv
     fi
