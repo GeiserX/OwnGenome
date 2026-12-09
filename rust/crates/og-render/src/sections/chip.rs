@@ -39,7 +39,7 @@ fn read_support_line(d: &Section<'_>, shares_present: bool) -> Result<String, Ma
                 .ok_or_else(|| Malformed(format!("{PATH}.median_limit is not a number")))?;
             if shares_present {
                 return Ok(format!(
-                    "Read-support limit: at a VAF of about {}%, a clone in the median CHIP gene has enough reads with the change 8 times in 10, calculated from the depth at each coding base (median gene depth {}x). The caller and its filters can miss more. No call here does not rule out CHIP.",
+                    "Read-support limit: at a VAF of about {}%, a clone in the median CHIP gene has enough reads with the change 8 times in 10, calculated from the depth at each coding base (median gene depth {}x). The caller and its filters can miss more, and a call at a VAF of 35% or more is set aside as likely inherited, so below about 25x a clone near that VAF is counted less often still. No call here does not rule out CHIP.",
                     pycompat::fmt::fixed(pct * 100.0, 0),
                     whole(d.need("median_depth")?, "median_depth")?
                 ));

@@ -227,7 +227,7 @@ fn uniform_30x_states_the_binomial_limit_and_says_what_it_is() {
     for want in [
         "Read-support limit (median 30x",
         "a clone with a VAF of about 14% or more shows at least 3 reads with the change 8 times in 10",
-        "Mutect2 and its filters call fewer than that.",
+        "Mutect2 and its filters call fewer than that, and a call at a VAF of 35% or more",
         "does not rule one out. Not a diagnosis.",
     ] {
         assert!(r.stdout.contains(want), "{want:?} not in {}", r.stdout);
@@ -275,4 +275,36 @@ fn red_first_a_base_two_genes_share_is_read_for_both() {
     assert_eq!(r.cell("TET2", "mean_depth"), "33.0");
     assert_eq!(r.cell("TET2", "detection_limit_vaf"), lim33);
     assert_eq!(r.cell("TET2", "callable_fraction"), "1.000");
+}
+
+/// A clone found 8 times in 10 only at a VAF of 35% or more has no limit: a
+/// call at that VAF reads `likely_germline` and is never counted. Before,
+/// every base at 10x gave "0.381 covered", and the report stated a limit of
+/// about 38% for a run where no clone near it could become a CHIP call.
+#[test]
+fn red_first_a_limit_at_the_germline_cut_is_no_limit() {
+    let at10 = detection_limit(10.0).unwrap().unwrap();
+    assert!(at10 >= 0.35, "{at10}");
+    let mut depth = even("chr2", 1000, 1500, 10);
+    depth.extend(even("chr4", 5000, 5500, 12));
+    let r = report(
+        "germline-cut",
+        &[("chr2", 1000, 1500, "DNMT3A"), ("chr4", 5000, 5500, "TET2")],
+        &depth,
+    );
+    assert_eq!(r.cell("DNMT3A", "status"), "partly_covered");
+    assert_eq!(r.cell("DNMT3A", "detection_limit_vaf"), "");
+    // 12x stays under the cut, at 0.324: still a limit, and the summary
+    // line says the cut takes more clones below about 25x.
+    let at12 = detection_limit(12.0).unwrap().unwrap();
+    assert!(at12 < 0.35, "{at12}");
+    assert_eq!(r.cell("TET2", "status"), "covered");
+    assert_eq!(r.cell("TET2", "detection_limit_vaf"), up3(at12));
+    assert!(
+        r.stdout.contains(
+            "a call at a VAF of 35% or more is set aside as likely inherited, so below about 25x"
+        ),
+        "{}",
+        r.stdout
+    );
 }
