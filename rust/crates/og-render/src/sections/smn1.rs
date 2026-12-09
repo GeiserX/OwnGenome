@@ -7,9 +7,10 @@ use pycompat::json::Value;
 use crate::model::{Malformed, get, is_str, need, py, truthy};
 
 /// What the SMN1 marker can and cannot say.
-pub const SMN1_MARKER_CAVEAT: &str = "The marker raises the chance that two SMN1 copies sit on one \
-    chromosome (2+0, a silent carrier); it does not prove 2+0, and a carrier test in a clinical \
-    laboratory confirms it.";
+pub const SMN1_MARKER_CAVEAT: &str = "Found on SMN1 by a test specific to SMN1, the marker raises \
+    the chance that two SMN1 copies sit on one chromosome (2+0, a silent carrier); these reads pool \
+    SMN1 and SMN2, so they cannot say whether SMN1 carries it. The marker does not prove 2+0, and a \
+    carrier test in a clinical laboratory confirms it.";
 
 /// A copy-aware marker's state in a few words: present or uncertain with
 /// the reads and the copies that carry it, not seen with the reads, too

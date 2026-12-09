@@ -1061,10 +1061,10 @@ fn paralog_reports_explain_hba_marker_and_copy_number_readings() {
                 "## SMN1/SMN2 Copy Number (Parascopy, short reads)",
                 "  SMN2 copies: 2 (quality 30, filter PASS)\n",
                 "  SMN1 and SMN2 together (agCN) at exon 7: 4 (quality 60, filter PASS)\n",
-                "  Reading: two SMN1 copies: not a carrier",
+                "  Reading: two SMN1 copies: reduced carrier risk by copy number, not a non-carrier result; small variants inside SMN1 and both copies on one chromosome (2+0, a silent carrier) are not assessed\n",
                 &format!("{after_cn}not assessed\n"),
                 "step 35 wrote no S_smn1_marker.tsv",
-                "SMN1 marker caveat: The marker raises the chance that two SMN1 copies sit on one",
+                "SMN1 marker caveat: Found on SMN1 by a test specific to SMN1, the marker raises",
                 "HBA1/HBA2 copy number (alpha-thalassaemia deletions): neither step 35's read-depth count",
             ],
         );
@@ -1077,14 +1077,33 @@ fn paralog_reports_explain_hba_marker_and_copy_number_readings() {
                 ">SMN1 copies<",
                 "2 (quality 33, filter PASS)",
                 ">SMN2 copies<",
-                "not a carrier by copy number",
+                "reduced carrier risk by copy number, not a non-carrier result",
+                "small variants inside SMN1",
                 "CYP21A2 and the gene-dosage loci have no Parascopy model",
                 "step 35 counts them from read depth against flanking sequence",
             ],
         );
     });
+    // put_parascopy writes a marker table of an older step 35, whose message
+    // gave a higher risk of 2+0 from the pooled reads. The report reads it
+    // again from its counts: the counts stay, the direction is conditional.
     put_parascopy(&d);
     with_reports(&d, |txt, html| {
+        for report in [txt, html] {
+            assert!(
+                !report.contains("this marker goes with a higher chance"),
+                "{report}"
+            );
+            has(
+                report,
+                &[
+                    "5 of 40 reads carry G at the SMN1 and SMN2 copies of the site together",
+                    "these pooled reads do not resolve whether SMN1 carries the marker",
+                    "a G on SMN2 alone gives this reading",
+                    "An SMN1-specific test can",
+                ],
+            );
+        }
         let caveat = og_render::sections::smn1::SMN1_MARKER_CAVEAT;
         has(
             txt,
@@ -1137,6 +1156,55 @@ fn paralog_reports_explain_hba_marker_and_copy_number_readings() {
             txt,
             &["  Reading: one SMN1 copy: the pattern of an SMA carrier\n"],
         )
+    });
+}
+
+#[test]
+fn an_older_summary_with_a_non_carrier_smn1_reading_is_read_again() {
+    // A summary written by an older step 35 says "not a carrier by copy
+    // number" for two SMN1 copies. Rendering it alone, with no new collect,
+    // must not print that: the report reads the stored SMN1 count again, or
+    // drops the old words when no count is stored.
+    fn put(summary: &mut Value, path: &[&str], to: Value) {
+        let mut v = summary;
+        for k in path {
+            let Value::Object(o) = v else { panic!("{k}") };
+            v = o.get_mut(*k).expect(k);
+        }
+        *v = to;
+    }
+    let d = Sample::new("report-legacy-smn-reading", "S");
+    d.put(SMN, format!("{SMN_HEADER}{SMN_ELSEWHERE}{SMN_EXON_7}"));
+    let legacy = "two SMN1 copies: not a carrier by copy number; a 2+0 carrier (both copies on one chromosome) cannot be ruled out";
+    let mut summary = d.collect();
+    let data = ["sections", "parascopy", "data"];
+    put(
+        &mut summary,
+        &[&data[..], &["reading"]].concat(),
+        Value::Str(legacy.to_owned()),
+    );
+    render_value(&d, &summary, |txt, html| {
+        for report in [txt, html] {
+            assert!(!report.contains("not a carrier by copy number"), "{report}");
+            has(
+                report,
+                &["two SMN1 copies: reduced carrier risk by copy number, not a non-carrier result"],
+            );
+        }
+    });
+    put(
+        &mut summary,
+        &[&data[..], &["smn1", "cn"]].concat(),
+        Value::Null,
+    );
+    render_value(&d, &summary, |txt, html| {
+        for report in [txt, html] {
+            assert!(!report.contains("not a carrier by copy number"), "{report}");
+            has(
+                report,
+                &["not assessed: an older step 35 wrote this reading as a non-carrier result"],
+            );
+        }
     });
 }
 

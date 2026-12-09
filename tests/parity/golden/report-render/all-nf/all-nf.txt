@@ -257,7 +257,7 @@
   SMN1 copies: no row covers exon 7
   SMN1 g.27134T>G silent-carrier marker (rs143838139): not assessed
   SMN1 marker reading: SMN1 g.27134T>G: not assessed, step 35 wrote no S_smn1_marker.tsv (a run from before this reader, or the check did not run).
-  SMN1 marker caveat: The marker raises the chance that two SMN1 copies sit on one chromosome (2+0, a silent carrier); it does not prove 2+0, and a carrier test in a clinical laboratory confirms it.
+  SMN1 marker caveat: Found on SMN1 by a test specific to SMN1, the marker raises the chance that two SMN1 copies sit on one chromosome (2+0, a silent carrier); these reads pool SMN1 and SMN2, so they cannot say whether SMN1 carries it. The marker does not prove 2+0, and a carrier test in a clinical laboratory confirms it.
   SMN2 copies: no row covers exon 7
   SMN1 and SMN2 together (agCN) at exon 7: . (quality ., filter .)
   Reading: SMN1 and SMN2 not assessed: no model: no carrier reading
