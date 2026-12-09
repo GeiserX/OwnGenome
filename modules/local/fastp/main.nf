@@ -4,7 +4,11 @@
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     Adapter detection by pair overlap, Q20 sliding-window trimming from both
     ends, polyG tail removal and a 36 bp length floor, with the flags of
-    scripts/01b-fastp-qc.sh. The trimmed reads go to fastq_trimmed/, under the
+    scripts/01b-fastp-qc.sh. -g forces the polyG trimming on every read,
+    whatever the instrument: fastp turns it on by itself only for reads named
+    with a NovaSeq or NextSeq instrument ID, and many FASTQs carry none. It
+    cuts a 3' run of 10 or more G without reading base quality, so a read
+    that ends inside a real G run loses that tail too. The trimmed reads go to fastq_trimmed/, under the
     names the script writes, so they never share a name with the staged input
     (fastp would write through the input's symlink).
 

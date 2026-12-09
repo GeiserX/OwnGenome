@@ -1,0 +1,1 @@
+- The fastp step (01b) and its guide now say that poly-G tail trimming (`-g`) runs on every read, whatever the instrument, not only on NovaSeq or NextSeq data, and that it also cuts a read ending inside a real run of 10 or more G. The trimming itself is unchanged.
