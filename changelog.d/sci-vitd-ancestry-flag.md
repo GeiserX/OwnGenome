@@ -1,0 +1,1 @@
+- Traits: the vitamin D row (rs2282679, GC) is now marked ancestry. Its note says that rs2282679 stands in for the Gc2 allele (rs4588) only in European ancestry, and that in African Americans it was not associated with 25-hydroxyvitamin D. It also says a blood test measures the actual level. The row used to quote European cohort means with no ancestry mark.

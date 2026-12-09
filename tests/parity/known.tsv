@@ -793,3 +793,26 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# Intentional traits expectations after the vitamin D row (rs2282679) is marked ancestry and names its limits in African ancestry.
+traits	empty	traits-out.tsv	rs2282679 tags Gc2 (rs4588) only in European ancestry (YRI r2 0.11, PMID 34014961), so its row is marked ancestry yes and its note says so and points to a blood test
+traits	reference	traits-out.tsv	rs2282679 tags Gc2 (rs4588) only in European ancestry (YRI r2 0.11, PMID 34014961), so its row is marked ancestry yes and its note says so and points to a blood test
+traits	apoe-00	traits-out.tsv	rs2282679 tags Gc2 (rs4588) only in European ancestry (YRI r2 0.11, PMID 34014961), so its row is marked ancestry yes and its note says so and points to a blood test
+traits	apoe-01	traits-out.tsv	rs2282679 tags Gc2 (rs4588) only in European ancestry (YRI r2 0.11, PMID 34014961), so its row is marked ancestry yes and its note says so and points to a blood test
+traits	apoe-02	traits-out.tsv	rs2282679 tags Gc2 (rs4588) only in European ancestry (YRI r2 0.11, PMID 34014961), so its row is marked ancestry yes and its note says so and points to a blood test
+traits	apoe-10	traits-out.tsv	rs2282679 tags Gc2 (rs4588) only in European ancestry (YRI r2 0.11, PMID 34014961), so its row is marked ancestry yes and its note says so and points to a blood test
+traits	apoe-11	traits-out.tsv	rs2282679 tags Gc2 (rs4588) only in European ancestry (YRI r2 0.11, PMID 34014961), so its row is marked ancestry yes and its note says so and points to a blood test
+traits	apoe-12	traits-out.tsv	rs2282679 tags Gc2 (rs4588) only in European ancestry (YRI r2 0.11, PMID 34014961), so its row is marked ancestry yes and its note says so and points to a blood test
+traits	apoe-20	traits-out.tsv	rs2282679 tags Gc2 (rs4588) only in European ancestry (YRI r2 0.11, PMID 34014961), so its row is marked ancestry yes and its note says so and points to a blood test
+traits	apoe-21	traits-out.tsv	rs2282679 tags Gc2 (rs4588) only in European ancestry (YRI r2 0.11, PMID 34014961), so its row is marked ancestry yes and its note says so and points to a blood test
+traits	apoe-22	traits-out.tsv	rs2282679 tags Gc2 (rs4588) only in European ancestry (YRI r2 0.11, PMID 34014961), so its row is marked ancestry yes and its note says so and points to a blood test
+traits	other	traits-out.tsv	rs2282679 tags Gc2 (rs4588) only in European ancestry (YRI r2 0.11, PMID 34014961), so its row is marked ancestry yes and its note says so and points to a blood test
+traits	missing	traits-out.tsv	rs2282679 tags Gc2 (rs4588) only in European ancestry (YRI r2 0.11, PMID 34014961), so its row is marked ancestry yes and its note says so and points to a blood test
+traits	duplicate	traits-out.tsv	rs2282679 tags Gc2 (rs4588) only in European ancestry (YRI r2 0.11, PMID 34014961), so its row is marked ancestry yes and its note says so and points to a blood test
+traits	half	traits-out.tsv	rs2282679 tags Gc2 (rs4588) only in European ancestry (YRI r2 0.11, PMID 34014961), so its row is marked ancestry yes and its note says so and points to a blood test
+traits	triple	traits-out.tsv	rs2282679 tags Gc2 (rs4588) only in European ancestry (YRI r2 0.11, PMID 34014961), so its row is marked ancestry yes and its note says so and points to a blood test
+traits	single	traits-out.tsv	rs2282679 tags Gc2 (rs4588) only in European ancestry (YRI r2 0.11, PMID 34014961), so its row is marked ancestry yes and its note says so and points to a blood test
+traits	phase-empty	traits-out.tsv	rs2282679 tags Gc2 (rs4588) only in European ancestry (YRI r2 0.11, PMID 34014961), so its row is marked ancestry yes and its note says so and points to a blood test
+traits	phase-phased	traits-out.tsv	rs2282679 tags Gc2 (rs4588) only in European ancestry (YRI r2 0.11, PMID 34014961), so its row is marked ancestry yes and its note says so and points to a blood test
+traits	phase-split	traits-out.tsv	rs2282679 tags Gc2 (rs4588) only in European ancestry (YRI r2 0.11, PMID 34014961), so its row is marked ancestry yes and its note says so and points to a blood test
+traits	shared-vocabulary	traits-out.tsv	rs2282679 tags Gc2 (rs4588) only in European ancestry (YRI r2 0.11, PMID 34014961), so its row is marked ancestry yes and its note says so and points to a blood test
