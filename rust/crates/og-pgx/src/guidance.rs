@@ -35,7 +35,8 @@ pub const STATIC_DRUGS: &[(&str, &str)] = &[
         "G6PD",
         "rasburicase,dapsone,chloroquine,primaquine,nitrofurantoin,methylene-blue",
     ),
-    ("HLA-A", "carbamazepine,oxcarbazepine"),
+    // CPIC bases its oxcarbazepine advice on HLA-B*15:02 only.
+    ("HLA-A", "carbamazepine"),
     (
         "HLA-B",
         "abacavir,carbamazepine,oxcarbazepine,phenytoin,allopurinol",
@@ -574,6 +575,15 @@ pub fn drug_level_phenotype(call: &GeneCall, guidance: &GuidanceMap) -> Option<S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_hla_a_fallback_names_carbamazepine_only() {
+        // CPIC 2017: HLA-A*31:01 guides carbamazepine; its oxcarbazepine
+        // recommendation rests on HLA-B*15:02, and evidence for HLA-A*31:01
+        // with oxcarbazepine is insufficient.
+        assert_eq!(static_drugs("HLA-A"), Some("carbamazepine"));
+        assert!(static_drugs("HLA-B").is_some_and(|d| d.split(',').any(|x| x == "oxcarbazepine")));
+    }
 
     #[test]
     fn tags_become_spaces() {
