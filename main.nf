@@ -1167,6 +1167,7 @@ workflow {
         }
         def ch_couple_outputs = couple_ids && tools_list.contains('clinvar') ? Channel.empty().mix(
             PGX.out.clinvar_dir, SV.out.delly_vcf, BAM_ANALYSIS.out.expansion_vcf, BAM_ANALYSIS.out.smn_copy_number,
+            BAM_ANALYSIS.out.smn1_marker,
             BAM_ANALYSIS.out.cn_intervals, SV.out.cnvpytor_vcf, BAM_ANALYSIS.out.cyp21a2
         ).filter { meta, f -> couple_ids.contains(meta.id) }.map { meta, f -> f } : Channel.empty()
         FAMILY(

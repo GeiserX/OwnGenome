@@ -872,8 +872,9 @@ fn fmr1(cn: &str, ci: Option<&str>, filter: &str) -> Option<Finding> {
 }
 
 /// SMN1 copy number from step 35's table (the one rule, `og_cn::smn`):
-/// the findings, and the text of what was read.
-pub fn smn(path: &str, list: &CarrierList) -> Result<(Vec<Finding>, String), Die> {
+/// the findings, the text of what was read, and whether it read two copies
+/// (a result that can hide a silent 2+0 carrier).
+pub fn smn(path: &str, list: &CarrierList) -> Result<(Vec<Finding>, String, bool), Die> {
     let p = og_cn::smn::read(Some(path), og_cn::smn::SMN1_EXON7.0, &[])
         .map_err(|e| Die::one(format!("{path}: {e}")))?;
     // Step 35 writes a row it could not assess with the filter "not
@@ -887,21 +888,44 @@ pub fn smn(path: &str, list: &CarrierList) -> Result<(Vec<Finding>, String), Die
         return Ok((
             Vec::new(),
             format!("SMN1 not assessed: {reason}; copy number not resolved"),
+            false,
         ));
     }
     let cn = match p.pscn {
         Some(cn) if list.contains("SMN1") => cn,
-        _ => return Ok((Vec::new(), format!("SMN1 copy number {}", p.text))),
+        _ => return Ok((Vec::new(), format!("SMN1 copy number {}", p.text), false)),
     };
     if cn >= 2 {
-        return Ok((Vec::new(), format!("SMN1 {cn} copies")));
+        return Ok((Vec::new(), format!("SMN1 {cn} copies"), cn == 2));
     }
     let word = if cn == 1 { "copy" } else { "copies" };
     let text = format!("SMN1 {cn} {word} (Parascopy: {})", p.text);
     Ok((
         vec![Finding::new("SMN1", text, if cn == 1 { 1 } else { 2 })],
         format!("SMN1 {cn} {word}"),
+        false,
     ))
+}
+
+/// Step 35's SMN1 g.27134T>G table (`<id>_smn1_marker.tsv`, metric and
+/// value) in a few words: its status, with the reads when it has them. The
+/// reads pool the SMN1 and SMN2 copies of the site, so this is never a
+/// genotype of SMN1.
+pub fn smn1_marker(path: &str) -> Result<String, Die> {
+    let t = cyp21a2_table(path)?;
+    let get = |k: &str| {
+        t.get(k)
+            .map(|v| v.trim())
+            .filter(|v| !v.is_empty() && *v != ".")
+    };
+    Ok(match (get("status"), get("alt_reads"), get("depth")) {
+        (None, ..) => "not assessed (the table has no status)".to_owned(),
+        (Some("not assessed"), ..) => "not assessed".to_owned(),
+        (Some(st), Some(alt), Some(depth)) => {
+            format!("{st}, {alt} of {depth} reads carry G at SMN1 and SMN2 together")
+        }
+        (Some(st), ..) => st.to_owned(),
+    })
 }
 
 /// Step 35's CYP21A2 table (metric, value), a later metric over an earlier.

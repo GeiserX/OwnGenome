@@ -55,7 +55,7 @@ workflow FAMILY {
     ch_reference_fai  // channel: val(path) — reference .fai
     ch_par_bed        // channel: val(path) — assets/par_grch38.bed
     ch_couple_outputs // channel: path — the partners' ClinVar hits, Delly VCF, ExpansionHunter VCF, SMN1
-                      //   table, step 35's interval table and CNVpytor VCF, named <id>_*; empty when the
+                      //   table and marker, step 35's interval table and CNVpytor VCF, named <id>_*; empty when the
                       //   pedigree marks no partners
     ch_carrier_genes  // channel: val(path) — assets/carrier_genes.tsv
     ch_exons          // channel: val(path) — GENCODE exons BED (--gencode_exons), or []

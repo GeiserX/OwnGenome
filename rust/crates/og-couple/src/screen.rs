@@ -7,7 +7,8 @@
 //!                  [--eh ID=EH.vcf ...] [--smn ID=SMN.tsv ...]
 //!                  [--exons EXONS.bed] [--benign-sv BENIGN_LOSS.bed]
 //!                  [--cn-intervals ID=CN_INTERVALS.tsv ...] [--cnvpytor ID=CNVS.vcf.gz ...]
-//!                  [--cyp21a2 ID=CYP21A2_PSV.tsv ...] [--par-bed PAR.bed]
+//!                  [--cyp21a2 ID=CYP21A2_PSV.tsv ...] [--smn1-marker ID=SMN1_MARKER.tsv ...]
+//!                  [--par-bed PAR.bed]
 //!                  [--declared-sex ID=SEX ...] --out-dir D
 //! ```
 //!
@@ -38,6 +39,7 @@ use std::path::Path;
 const USAGE: &str =
     "usage: og couple screen --pedigree PEDIGREE --genes GENES [--clinvar ID=VCF] [--delly ID=VCF]
                         [--eh ID=VCF] [--smn ID=TSV] [--cn-intervals ID=TSV] [--cyp21a2 ID=TSV]
+                        [--smn1-marker ID=TSV]
                         [--cnvpytor ID=VCF] [--exons BED] [--benign-sv BED] [--par-bed BED]
                         [--declared-sex ID=SEX] --out-dir OUT_DIR
 ";
@@ -54,6 +56,7 @@ const SPEC: Spec = Spec {
         ("--smn", Kind::Append),
         ("--cn-intervals", Kind::Append),
         ("--cyp21a2", Kind::Append),
+        ("--smn1-marker", Kind::Append),
         ("--cnvpytor", Kind::Append),
         ("--exons", Kind::One),
         ("--benign-sv", Kind::One),
@@ -65,7 +68,7 @@ const SPEC: Spec = Spec {
 };
 
 /// The per-sample inputs, in the order they are checked.
-const INPUTS: [&str; 7] = [
+const INPUTS: [&str; 8] = [
     "clinvar",
     "delly",
     "eh",
@@ -73,6 +76,7 @@ const INPUTS: [&str; 7] = [
     "cn-intervals",
     "cnvpytor",
     "cyp21a2",
+    "smn1-marker",
 ];
 
 /// `og couple screen ARGS`.
@@ -263,6 +267,8 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
         let mut gaps: Vec<String> = Vec::new();
         let mut cn_lines: Vec<String> = Vec::new();
         let mut ivs: HashMap<String, Intervals> = HashMap::new();
+        // The partners read at two SMN1 copies, with their g.27134T>G marker.
+        let mut two_smn1: HashMap<String, String> = HashMap::new();
         for s in [x, y] {
             let sex = sexes.get(s).and_then(|v| v.as_deref());
             if let Some(p) = of("cn-intervals", s) {
@@ -346,7 +352,7 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
                 }
             }
             if let Some(p) = of("smn", s) {
-                let (m, txt) = findings::smn(p, &list)?;
+                let (m, txt, two) = findings::smn(p, &list)?;
                 if m.is_empty()
                     && (txt.contains("not resolved")
                         || txt.contains("not assessed")
@@ -355,6 +361,16 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
                     gaps.push(format!("SMN1 copy number of {s}: {txt}."));
                 }
                 info.smn = txt;
+                if two {
+                    let marker = match of("smn1-marker", s) {
+                        Some(mp) => format!("g.27134T>G marker {}", findings::smn1_marker(mp)?),
+                        None => "g.27134T>G marker not assessed (step 35's marker table was not passed, \
+                                 --smn1-marker)"
+                            .to_owned(),
+                    };
+                    info.smn = format!("{}; {marker}", info.smn);
+                    two_smn1.insert(s.clone(), marker);
+                }
                 f.extend(m);
             } else {
                 info.smn = "not assessed (no Parascopy, step 35)".to_owned();
@@ -391,7 +407,23 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
             found.insert(s.clone(), f);
             assessed.insert(s.clone(), info);
         }
-        let rows = prose::screen_couple(x, y, &sexes, &found, &list);
+        let mut rows = prose::screen_couple(x, y, &sexes, &found, &list);
+        // One partner with an SMN1 finding, the other read at two copies:
+        // copy number alone cannot exclude a silent (2+0) carrier.
+        for r in rows
+            .iter_mut()
+            .filter(|r| r.gene == "SMN1" && r.outcome == Outcome::OnePartner)
+        {
+            let other = if r.findings_a == "." { x } else { y };
+            if let Some(marker) = two_smn1.get(other) {
+                r.explanation.push_str(&format!(
+                    " {other}'s two SMN1 copies were read by copy number only: a silent carrier (both copies on \
+                     one chromosome, 2+0) is not excluded. {other}'s {marker}; step 35 reads that site on SMN1 and \
+                     SMN2 together, so the marker neither proves nor rules out 2+0, and what it means depends on \
+                     ancestry. A clinical SMN1 carrier test of {other} answers it."
+                ));
+            }
+        }
         let shared_cn = cn::shared(x, y, &ivs, &found, &list);
         let base = Path::new(out_dir)
             .join(format!("couple_{x}_{y}"))
