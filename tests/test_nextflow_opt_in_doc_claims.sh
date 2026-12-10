@@ -20,7 +20,10 @@
 #   3. a planted copy of the step 43 line that drops the gVCF fails;
 #   4. while main.nf has no prs row and workflows/clinical.nf only warns
 #      when --pgs_scoring is unset, the getting-started line that says
-#      main.nf stops names that exception, and a copy without it fails.
+#      main.nf stops names that exception, and a copy without it fails;
+#   5. while clinical.nf only warns when --ancestry_ref is unset, that line
+#      and the conf/everything.config header name that exception too, and a
+#      copy without it fails.
 #
 # Run: bash tests/test_nextflow_opt_in_doc_claims.sh
 set -euo pipefail
@@ -119,6 +122,31 @@ if [ -z "$(flags prs)" ] && grep -qF 'prs skipped: --pgs_scoring is not set' "${
   fi
 else
   pass "main.nf stops on a missing --pgs_scoring or clinical.nf no longer warns: no exception to name"
+fi
+
+# anc_note TEXT: prints what TEXT lacks about the --ancestry_ref exception.
+anc_note() {
+  [[ "$1" == *"--ancestry_ref"* && "$1" == *"ancestry table"* ]] || { echo "lacks: the --ancestry_ref exception"; return 1; }
+}
+# The header comment of conf/everything.config, joined into one line.
+CONF_NOTE=$(sed -n '/^\/\*/,/^\*\//p' "${REPO}/conf/everything.config" | tr '\n' ' ')
+if [ -z "$(flags ancestry)" ] && grep -qF 'ancestry skipped: --ancestry_ref' "${REPO}/workflows/clinical.nf"; then
+  for doc in getting-started everything.config; do
+    if [ "$doc" = getting-started ]; then text=$EVERY; else text=$CONF_NOTE; fi
+    if out=$(anc_note "$text"); then
+      pass "${doc} names the --ancestry_ref exception to the stop before any task"
+    else
+      fail "${doc}: ${out}"
+    fi
+  done
+  planted='Two options differ and only warn: without --pgs_scoring the run skips PRS (prs skipped).'
+  if out=$(anc_note "$planted"); then
+    fail "control: a line without the --ancestry_ref exception passed"
+  else
+    pass "control: a line without the --ancestry_ref exception fails: ${out}"
+  fi
+else
+  pass "main.nf stops on a missing --ancestry_ref or clinical.nf no longer warns: no exception to name"
 fi
 
 if [ "$FAILS" -ne 0 ]; then
