@@ -299,6 +299,9 @@ jobs:
           TAG: ${{ steps.need.outputs.tag }}
           MIRROR_TRIES: 2
           MIRROR_TRANSFER_BUDGET: 1200
+          # 70 of the step's 90 minutes for downloads: the uploads and the
+          # warnings for the rows left still fit before the timeout.
+          MIRROR_PUBLISH_BUDGET: 4200
         run: scripts/ci/mirror.sh publish "$TAG"
 
   # Which cases run (scripts/ci/e2e-scope.sh). On a pull request: none when

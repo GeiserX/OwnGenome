@@ -45,6 +45,10 @@
 #        that does not open in 30 s, or a transfer under 1 KB/s for 120 s,
 #        fails the try, and so does one transfer that takes more than
 #        MIRROR_TRANSFER_BUDGET seconds (default 1800; the next try resumes it).
+#        All the files of CASE share MIRROR_SEED_BUDGET seconds (default 2400):
+#        the first place of a file gets at most half the time left, so the
+#        second keeps its turn, and a file still missing when the time is up
+#        is ::error::, so the case fails instead of the leg running out.
 #        Nothing is tried again that would give the same answer: an HTTP 403,
 #        404 or 410, or bytes that do not match the sha256, end that place.
 # drop   after CASE: the files of the mirror folder that no LATER_CASE reads
@@ -60,7 +64,14 @@
 #        has its own build-fixture group): the asset names carry the pin, so
 #        both upload the same bytes, an upload never replaces an asset that
 #        finished, and one that lost the race finds the asset there and
-#        moves on.
+#        moves on. An upload never uses --clobber: a part whose upload broke
+#        off more than 2 hours ago (longer than any publish step runs) is
+#        deleted on its own first, and a newer one is left to the run that
+#        may still be uploading it. A part already uploaded whose sha256
+#        differs from this run's part (the row names a new split of the same
+#        file under old names) is ::error::. With MIRROR_PUBLISH_BUDGET set,
+#        no download runs past that many seconds: the rows left then warn,
+#        so the step stops cleanly before its own timeout.
 #
 # Env: E2E_FIXTURE_MIRROR  the folder URL of the assets (default the release
 #      download folder of tests/fixtures/VERSION in GITHUB_REPOSITORY).
@@ -74,6 +85,11 @@ HEADER=$'path\tsha256\tbytes\tsource\tassets\tcases'
 TRIES=${MIRROR_TRIES:-4}
 WAIT=${MIRROR_WAIT:-10}
 BUDGET=${MIRROR_TRANSFER_BUDGET:-1800}
+SEED_BUDGET=${MIRROR_SEED_BUDGET:-2400}
+PUBLISH_BUDGET=${MIRROR_PUBLISH_BUDGET:-}
+# DEADLINE: when every download of this command must be done (empty: no
+# limit); UNTIL: the same for the place being tried now. Epoch seconds.
+DEADLINE="" UNTIL=""
 ORDER=${E2E_FETCH_ORDER:-mirror-first}
 GH_REPO=${GITHUB_REPOSITORY:-GeiserX/OwnGenome}
 MAX_ASSET=$((2 * 1024 * 1024 * 1024 - 1))
@@ -96,7 +112,7 @@ vntyper_sha() {
 }
 
 check() {
-  local bad=0 n=0 path sha bytes source assets cases a c rest parts seen_p seen_a
+  local bad=0 n=0 path sha bytes source assets cases a c rest parts seen_p seen_a chunk
   [ -s "$LIST" ] || die "no list at ${LIST}"
   [ "$(head -n 1 "$LIST")" = "$HEADER" ] || { echo "ERROR: ${LIST}: the first line must be the header: ${HEADER//$'\t'/<TAB>}" >&2; return 1; }
   seen_p=$'\n' seen_a=$'\n'
@@ -108,6 +124,9 @@ check() {
       || { err "needs exactly 6 tab-separated fields, none empty"; continue; }
     [[ "$path" =~ ^(genome|work|case)/[A-Za-z0-9._/-]+$ ]] && [[ "$path" != *..* ]] && [[ "$path" != */ ]] \
       || err "path must be genome/, work/ or case/ followed by a relative file path with no '..'"
+    # One file, one spelling: a/./b or a//b would pass the duplicate check
+    # below as a second path and overwrite the first one's cache file.
+    [[ "/${path}/" != *//* && "/${path}/" != */./* ]] || err "path must have no empty or '.' part"
     [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || err "sha256 must be 64 lowercase hex digits"
     [[ "$bytes" =~ ^[1-9][0-9]*$ ]] || err "bytes must be a positive whole number"
     if [[ "$source" =~ ^vntyper:(positive|negative)\.bam$ ]]; then
@@ -129,12 +148,21 @@ check() {
     if [[ "$bytes" =~ ^[0-9]+$ ]] && [ "$parts" -ge 1 ] && [ $(( (bytes + parts - 1) / parts )) -gt "$MAX_ASSET" ]; then
       err "${parts} asset(s) of ${bytes} bytes: each part must stay under 2 GiB; name more assets"
     fi
+    # publish splits into chunks of ceil(bytes / parts): that must give
+    # exactly one chunk per asset named.
+    if [[ "$bytes" =~ ^[1-9][0-9]*$ ]] && [ "$parts" -gt 1 ]; then
+      chunk=$(( (bytes + parts - 1) / parts ))
+      [ $(( (bytes + chunk - 1) / chunk )) -eq "$parts" ] \
+        || err "${bytes} bytes in chunks of ${chunk} make $(( (bytes + chunk - 1) / chunk )) parts, not the ${parts} assets named"
+    fi
     [[ "$seen_p" == *$'\n'"${path}"$'\n'* ]] && err "path is listed twice"
     seen_p+="${path}"$'\n'
     [[ "$cases" =~ ^[^,]+(,[^,]+)*$ ]] || err "cases must be names joined by single ',', with none empty"
     IFS=, read -r -a clist <<< "$cases"
     for c in "${clist[@]}"; do
-      [ -f "${REPO}/tests/e2e/${c}.sh" ] || err "case '${c}' is not tests/e2e/${c}.sh"
+      # The cases the runner runs: tests/e2e/*.sh but lib.sh (e2e-run.sh).
+      [[ "$c" != */* ]] && [ "$c" != lib ] && [ -f "${REPO}/tests/e2e/${c}.sh" ] \
+        || err "case '${c}' is not a case of tests/e2e/ (lib.sh is the cases' library, never run)"
     done
   done < <(rows)
   [ "$n" -gt 0 ] || { echo "ERROR: ${LIST} lists no file" >&2; return 1; }
@@ -143,12 +171,18 @@ check() {
 }
 
 # get URL OUT: OUT is URL's bytes, with TRIES tries and a doubling wait.
-# A broken transfer is resumed by the next try.
+# A broken transfer is resumed by the next try. No try runs past UNTIL.
 get() {
-  local url=$1 out=$2 try=1 wait=$WAIT rc
+  local url=$1 out=$2 try=1 wait=$WAIT rc max now
   while :; do
+    max=$BUDGET
+    if [ -n "$UNTIL" ]; then
+      now=$(date +%s)
+      [ "$now" -lt "$UNTIL" ] || { echo "  ${url}: not tried: the time for this download ran out" >&2; return 1; }
+      [ $((UNTIL - now)) -ge "$max" ] || max=$((UNTIL - now))
+    fi
     rc=0
-    curl -fsSL --connect-timeout 30 --speed-limit 1024 --speed-time 120 --max-time "$BUDGET" -C - -o "$out" "$url" 2> "${out}.err" || rc=$?
+    curl -fsSL --connect-timeout 30 --speed-limit 1024 --speed-time 120 --max-time "$max" -C - -o "$out" "$url" 2> "${out}.err" || rc=$?
     [ "$rc" -eq 0 ] && { rm -f "${out}.err"; return 0; }
     # 403, 404, 410: the file is not there, and asking again will not change
     # that (fetch_pinned of scripts/ci/lib/fetch-pinned.sh does the same).
@@ -162,6 +196,10 @@ get() {
     echo "  try ${try} of ${TRIES} failed: ${url}: $(tr '\n' ' ' < "${out}.err")" >&2
     rm -f "${out}.err"
     [ "$try" -lt "$TRIES" ] || return 1
+    if [ -n "$UNTIL" ] && [ $(( $(date +%s) + wait )) -ge "$UNTIL" ]; then
+      echo "  ${url}: no try ${try} more: the time for this download ran out" >&2
+      return 1
+    fi
     sleep "$wait"
     try=$((try + 1)) wait=$((wait * 2))
   done
@@ -197,6 +235,9 @@ from_source() {
         return 1
       fi
       [ "$try" -lt "$TRIES" ] || { WHY="vntyper_testdata.sh ${source#vntyper:} failed ${TRIES} times: $(tr '\n' ' ' < "${d}.err")"; rm -rf "$d" "${d}.err"; return 1; }
+      if [ -n "$UNTIL" ] && [ $(( $(date +%s) + wait )) -ge "$UNTIL" ]; then
+        WHY="vntyper_testdata.sh ${source#vntyper:} failed and the time for this download ran out: $(tr '\n' ' ' < "${d}.err")"; rm -rf "$d" "${d}.err"; return 1
+      fi
       echo "  try ${try} of ${TRIES} failed: vntyper_testdata.sh ${source#vntyper:}: $(tr '\n' ' ' < "${d}.err")" >&2
       sleep "$wait"; try=$((try + 1)) wait=$((wait * 2))
     done
@@ -211,7 +252,7 @@ from_source() {
 # fill PATH SHA SOURCE ASSETS: the file in the mirror folder, from the two
 # places in ORDER. Returns 1 with an ::error:: when neither gives it.
 fill() {
-  local path=$1 sha=$2 source=$3 assets=$4 f first second why1 rc
+  local path=$1 sha=$2 source=$3 assets=$4 f first second why1 rc now
   f="${CACHE}/${path}"
   if [ -s "$f" ] && [ "$(sha256_of "$f")" = "$sha" ]; then return 0; fi
   mkdir -p "${f%/*}"
@@ -222,19 +263,27 @@ fill() {
   esac
   WHY=""
   rc=0
+  # The first place gets at most half the time left, so the second keeps
+  # its turn when the first trickles.
+  UNTIL=""
+  if [ -n "$DEADLINE" ]; then now=$(date +%s); UNTIL=$(( now + (DEADLINE - now) / 2 )); fi
   if [ "$first" = mirror ]; then from_mirror "$assets" "$sha" "${f}.part" || rc=$?
   else from_source "$source" "$sha" "${f}.part" || rc=$?; fi
   if [ "$rc" -eq 0 ]; then
-    mv "${f}.part" "$f"
+    # fill runs as the condition of an if: set -e does not stop a failed mv.
+    mv "${f}.part" "$f" || { rm -f "${f}.part"; echo "::error::Mirror: ${path}: the checked copy could not be moved to ${f}"; return 1; }
     echo "Mirror: ${path} from $([ "$first" = mirror ] && echo "the fixture release" || echo "its source, ${source}")"
     return 0
   fi
   why1=$WHY WHY=""
   rc=0
+  UNTIL=$DEADLINE
+  # The first place's partial file is not the second's to resume.
+  rm -f "${f}.part"
   if [ "$second" = mirror ]; then from_mirror "$assets" "$sha" "${f}.part" || rc=$?
   else from_source "$source" "$sha" "${f}.part" || rc=$?; fi
   if [ "$rc" -eq 0 ]; then
-    mv "${f}.part" "$f"
+    mv "${f}.part" "$f" || { rm -f "${f}.part"; echo "::error::Mirror: ${path}: the checked copy could not be moved to ${f}"; return 1; }
     if [ "$second" = mirror ]; then
       echo "::warning::Mirror: ${path}: the download users make failed (${why1}); took the copy in the fixture release instead"
     else
@@ -244,6 +293,9 @@ fill() {
   fi
   rm -f "${f}.part"
   echo "::error::Mirror: ${path}: no copy matches sha256 ${sha}. ${first}: ${why1}. ${second}: ${WHY}"
+  if [ -n "$DEADLINE" ] && [ "$(date +%s)" -ge "$DEADLINE" ]; then
+    echo "::error::Mirror: ${path}: the ${SEED_BUDGET} s the case has for its downloads (MIRROR_SEED_BUDGET) ran out"
+  fi
   return 1
 }
 
@@ -253,11 +305,10 @@ place() {
   case "$path" in
     genome/*) dest="${GENOME_DIR:?GENOME_DIR is not set}/${path#genome/}" ;;
     work/*) dest="${E2E_WORK:?E2E_WORK is not set}/${path#work/}" ;;
-    case/*) return 0 ;;
+    case/*) [ -s "${CACHE}/${path}" ] || { echo "::error::Mirror: ${path}: not in the mirror folder ${CACHE}"; return 1; }; return 0 ;;
   esac
-  mkdir -p "${dest%/*}"
-  rm -f "$dest"
-  ln "${CACHE}/${path}" "$dest" 2> /dev/null || cp "${CACHE}/${path}" "$dest"
+  { mkdir -p "${dest%/*}" && rm -f "$dest" && { ln "${CACHE}/${path}" "$dest" 2> /dev/null || cp "${CACHE}/${path}" "$dest"; }; } \
+    || { echo "::error::Mirror: ${path}: could not be placed at ${dest}"; return 1; }
 }
 
 # rows_of CASE: the rows whose cases field names CASE.
@@ -265,9 +316,11 @@ rows_of() { rows | awk -F'\t' -v c="$1" '{ n = split($6, a, ","); for (i = 1; i 
 
 seed() {
   local case=$1 path sha bytes source assets cases failed=0 n=0
+  [[ "$SEED_BUDGET" =~ ^[1-9][0-9]*$ ]] || die "MIRROR_SEED_BUDGET must be a positive whole number of seconds, not '${SEED_BUDGET}'"
+  DEADLINE=$(( $(date +%s) + SEED_BUDGET ))
   while IFS=$'\t' read -r path sha bytes source assets cases; do
     n=$((n + 1))
-    if fill "$path" "$sha" "$source" "$assets"; then place "$path"; else failed=1; fi
+    fill "$path" "$sha" "$source" "$assets" && place "$path" || failed=1
   done < <(rows_of "$case")
   if [ "$failed" -eq 0 ]; then [ "$n" -eq 0 ] || echo "Mirror: ${case}: ${n} file(s) in place"
   else echo "Mirror: ${case}: not every one of its ${n} file(s) could be placed"; fi
@@ -286,18 +339,36 @@ drop() {
   done < <(rows_of "$case")
 }
 
-# uploaded TAG: the names of TAG's assets whose upload finished.
-uploaded() { gh release view "$1" -R "$GH_REPO" --json assets --jq '.assets[] | select(.state == "uploaded") | .name'; }
-# all_in LIST NAME...: every NAME is a line of LIST.
+# uploaded TAG: "NAME<TAB>DIGEST" of each asset of TAG whose upload finished.
+uploaded() { gh release view "$1" -R "$GH_REPO" --json assets --jq '.assets[] | select(.state == "uploaded") | "\(.name)\t\(.digest // "")"'; }
+# all_in LIST NAME...: every NAME is the name of a line of LIST.
 all_in() {
   local list=$1 a
   shift
-  for a in "$@"; do grep -qxF "$a" <<< "$list" || return 1; done
+  for a in "$@"; do awk -F'\t' -v n="$a" '$1 == n { f = 1 } END { exit !f }' <<< "$list" || return 1; done
+}
+# digest_of LIST NAME: the digest LIST gives NAME ("sha256:HEX"), or nothing.
+digest_of() { awk -F'\t' -v n="$2" '$1 == n { print $2; exit }' <<< "$1"; }
+# drop_stale TAG NAME...: delete each NAME of TAG whose upload broke off more
+# than 2 hours ago. A newer one may be another run's upload in progress.
+drop_stale() {
+  local tag=$1 name url
+  shift
+  while IFS=$'\t' read -r name url; do
+    printf '%s\n' "$@" | grep -qxF "$name" || continue
+    if gh api -X DELETE "$url" > /dev/null; then echo "Mirror: ${name}: its upload broke off over 2 hours ago; deleted it to upload it again"
+    else echo "::warning::Mirror: ${name}: could not delete its broken-off upload"; fi
+  done < <(gh release view "$tag" -R "$GH_REPO" --json assets \
+             --jq '.assets[] | select(.state != "uploaded" and (now - (.createdAt | fromdateiso8601)) > 7200) | "\(.name)\t\(.apiUrl)"' || true)
 }
 
 publish() {
-  local tag=$1 have path sha bytes source assets cases a bad=0 n parts size up
+  local tag=$1 have path sha bytes source assets cases a bad=0 n parts size up clash d
   have=$(uploaded "$tag") || die "cannot list the assets of release ${tag}"
+  if [ -n "$PUBLISH_BUDGET" ]; then
+    [[ "$PUBLISH_BUDGET" =~ ^[1-9][0-9]*$ ]] || die "MIRROR_PUBLISH_BUDGET must be a positive whole number of seconds, not '${PUBLISH_BUDGET}'"
+    DEADLINE=$(( $(date +%s) + PUBLISH_BUDGET )) UNTIL=$(( $(date +%s) + PUBLISH_BUDGET ))
+  fi
   # EXIT as well: die inside the loop exits without returning.
   # TMPDIR spelled out: the mktemp of recent macOS ignores it.
   work=$(mktemp -d "${TMPDIR:-/tmp}/mirror-publish.XXXXXX")
@@ -305,6 +376,10 @@ publish() {
   while IFS=$'\t' read -r path sha bytes source assets cases; do
     IFS=+ read -r -a alist <<< "$assets"
     if all_in "$have" "${alist[@]}"; then echo "Mirror: ${assets} already in ${tag}"; continue; fi
+    if [ -n "$DEADLINE" ] && [ "$(date +%s)" -ge "$DEADLINE" ]; then
+      echo "::warning::Mirror: ${path}: not tried: MIRROR_PUBLISH_BUDGET=${PUBLISH_BUDGET} s ran out; ${assets} stays missing from ${tag} until a later run"
+      continue
+    fi
     WHY=""
     if ! from_source "$source" "$sha" "${work}/file"; then
       if [[ "$WHY" == *"the list pins"* ]]; then
@@ -315,11 +390,15 @@ publish() {
       fi
       continue
     fi
+    size=$(size_of "${work}/file")
+    if [ "$size" != "$bytes" ]; then
+      echo "::error::Mirror: ${path}: the pinned file has ${size} bytes, the row says ${bytes}"
+      bad=1; rm -f "${work:?}/file"; continue
+    fi
     parts=${#alist[@]}
     if [ "$parts" -eq 1 ]; then
       mv "${work}/file" "${work}/${alist[0]}"
     else
-      size=$(size_of "${work}/file")
       n=0
       split -b "$(( (size + parts - 1) / parts ))" -a 3 -d "${work}/file" "${work}/split."
       rm -f "${work}/file"
@@ -327,17 +406,30 @@ publish() {
       for a in "${alist[@]}"; do mv "${work}/split.$(printf '%03d' "$n")" "${work}/${a}"; n=$((n + 1)); done
     fi
     # Only the parts still not there now (the download took a while, and
-    # another run may have finished them meanwhile): --clobber then replaces
-    # only a part whose upload broke off, listed but never "uploaded".
+    # another run may have finished them meanwhile).
     have=$(uploaded "$tag") || die "cannot list the assets of release ${tag}"
     if all_in "$have" "${alist[@]}"; then
       echo "Mirror: ${path}: another run uploaded ${assets} to ${tag} meanwhile"
       rm -f "${work:?}/file"; for a in "${alist[@]}"; do rm -f "${work:?}/${a}"; done
       continue
     fi
+    # A part already there must be this run's part: else the row names a
+    # new split of the file under old names, and joining would mix them.
+    clash=()
+    for a in "${alist[@]}"; do
+      d=$(digest_of "$have" "$a")
+      [ -z "$d" ] || [ "$d" = "sha256:$(sha256_of "${work}/${a}")" ] || clash+=("$a")
+    done
+    if [ "${#clash[@]}" -gt 0 ]; then
+      echo "::error::Mirror: ${path}: ${tag} holds ${clash[*]} with other bytes than this row's split makes; a new split needs new asset names"
+      bad=1
+      for a in "${alist[@]}"; do rm -f "${work:?}/${a}"; done
+      continue
+    fi
     up=()
     for a in "${alist[@]}"; do all_in "$have" "$a" || up+=("$a"); done
-    if ( cd "$work" && gh release upload "$tag" -R "$GH_REPO" --clobber "${up[@]}" ); then
+    drop_stale "$tag" "${up[@]}"
+    if ( cd "$work" && gh release upload "$tag" -R "$GH_REPO" "${up[@]}" ); then
       echo "Mirror: ${path} uploaded to ${tag} as ${assets}"
     elif have=$(uploaded "$tag") && all_in "$have" "${alist[@]}"; then
       echo "Mirror: ${path}: another run uploaded ${assets} to ${tag} meanwhile"
