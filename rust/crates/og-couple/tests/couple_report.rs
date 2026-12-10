@@ -607,6 +607,49 @@ fn q318x_stays_unresolved_with_sparse_sites_a_deletion_or_a_rounding_tie() {
     assert_eq!(cell(&rows, "CYP21A2", "result"), "shared");
 }
 
+/// Red first (second review): a deletion table step 35 wrote before the
+/// Q318X rule names no low site and has no verdict row. Its site rows show
+/// Q318X alone low beside three copies at the other sites, so it is
+/// unresolved here, as in the summary; the same table with the other sites
+/// at two stays a finding.
+#[test]
+fn an_older_deletion_table_with_q318x_alone_low_is_unresolved() {
+    let f = Fixture::new();
+    let t = Dir::new("cyp21a2-q318x-older-deletion");
+    let table = |others: u32| {
+        let mut s = format!(
+            "metric\tvalue\nstatus\tcalled\ncyp21a2_copies\t{}\nmodule_total\t3\n\
+             expected_total\t4\nfinding\tdeletion\nconversion_sites\t.\n",
+            others - 1
+        );
+        for site in ["In2G", "I172N", "V237E", "V281L", "Q318X", "R356W"] {
+            let c = if site == "Q318X" { others - 1 } else { others };
+            let (g, p) = (15 * c, 15 * (3 - c));
+            s += &format!(
+                "psv_PSV_{site}\t{g} gene, {p} pseudogene, 0 other reads; copies {c} ({c}.00); ratio 1.00\n"
+            );
+        }
+        s
+    };
+    let older = t.put("older.tsv", &table(3));
+    let carrier = t.put("carrier.tsv", &table(2));
+    let b = format!("B={carrier}");
+    let a = format!("A={older}");
+    let (rc, log, rows, report) =
+        empty_screen(&f, &t, "older", &["--cyp21a2", &a, "--cyp21a2", &b]);
+    assert_eq!(rc, 0, "{log}");
+    assert_eq!(cell(&rows, "CYP21A2", "result"), "one_partner");
+    assert_eq!(cell(&rows, "CYP21A2", "findings_a"), ".");
+    assert!(
+        report.contains("CYP21A2 carrier status unresolved"),
+        "{report}"
+    );
+    let a = format!("A={carrier}");
+    let (rc, log, rows, _) = empty_screen(&f, &t, "both", &["--cyp21a2", &a, "--cyp21a2", &b]);
+    assert_eq!(rc, 0, "{log}");
+    assert_eq!(cell(&rows, "CYP21A2", "result"), "shared");
+}
+
 #[test]
 fn smn1_and_cyp21a2() {
     let f = Fixture::new();

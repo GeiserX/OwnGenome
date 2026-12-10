@@ -573,16 +573,30 @@ pub fn psv_assess(row: &Locus, mut b: Block, counts: &HashMap<String, SiteCounts
         })
         .collect::<Vec<_>>()
         .join(", ");
-    let word = match row.readings.get(Q318X_BESIDE_DUPLICATE) {
-        Some(_) if beside_duplicate => Q318X_BESIDE_DUPLICATE,
-        _ => finding.as_str(),
+    // An older catalog has no reading for the rule: its own words would
+    // give the carrier pattern, so the built-in reading stands in.
+    let reading = if beside_duplicate {
+        row.readings
+            .get(Q318X_BESIDE_DUPLICATE)
+            .cloned()
+            .unwrap_or_else(|| Q318X_BESIDE_DUPLICATE_READING.to_owned())
+    } else {
+        row.reading_word(finding.as_str())
     };
-    b.reading = row.reading_word(word).replace("{sites}", &sites);
+    b.reading = reading.replace("{sites}", &sites);
     b
 }
 
 /// The catalog's reading key for [`q318x_beside_duplicate`].
 pub const Q318X_BESIDE_DUPLICATE: &str = "conversion_q318x_beside_duplicate";
+
+/// The reading when [`q318x_beside_duplicate`] holds and the catalog has
+/// no `conversion_q318x_beside_duplicate` key (an older catalog), and for a
+/// saved table that predates the rule: the words of `bin/cn_loci.tsv`.
+pub const Q318X_BESIDE_DUPLICATE_READING: &str = "fewer CYP21A2 copies carry the gene's own base at {sites} than at the other sites, which read more than two CYP21A2 copies, or with more RCCX modules than usual while some of those sites were not read: carrier status unresolved; Q318X often sits beside a functional CYP21A2 copy on a chromosome with a duplicated CYP21A2, which is not a carrier allele, and short reads cannot tell that from Q318X on a chromosome's only copy, which is; unconfirmed: a clinical test (MLPA and copy-specific sequencing) resolves it";
+
+/// The words every unresolved Q318X reading holds.
+pub const Q318X_UNRESOLVED: &str = "carrier status unresolved";
 
 /// Whether a CYP21A2 deficit is Q318X alone with the other sites read
 /// above the `usual` gene count (the median of their estimates rounds
@@ -625,6 +639,107 @@ pub fn q318x_beside_duplicate(
         (others[mid - 1] + others[mid]) / 2.0
     };
     round_i(median) > usual
+}
+
+/// The estimate of a CYP21A2 table's `psv_<site>` row (`... copies 2
+/// (2.00); ratio 1.00`), `None` when the site was not read.
+pub fn psv_row_estimate(v: &str) -> Option<f64> {
+    v.split_once("copies ")?
+        .1
+        .split_once(" (")?
+        .1
+        .split_once(')')?
+        .0
+        .parse()
+        .ok()
+}
+
+/// What a saved CYP21A2 table says of [`q318x_beside_duplicate`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Q318xTable {
+    /// The rule holds: carrier status unresolved.
+    pub beside_duplicate: bool,
+    /// The low sites: the table's `conversion_sites`, or for a deletion in
+    /// a table that predates the rule, the sites its rows show low.
+    pub low: Vec<String>,
+    /// A site other than Q318X has an estimate.
+    pub others_read: bool,
+    /// Every site other than Q318X has an estimate.
+    pub all_others_read: bool,
+}
+
+/// Step 35's CYP21A2 table (`<id>_cyp21a2_psv.tsv`, metric to value) read
+/// for [`q318x_beside_duplicate`], the same way by every reader of a saved
+/// table (the couple screen and the summary). Only a called `conversion`
+/// or `deletion` can hold it. The table's own `q318x_beside_duplicate` row
+/// (`yes` or `no`) wins: step 35 judged the estimates before the table
+/// rounded them. A table that predates the row is judged from its `psv_`
+/// rows; its deletion names no low site, so they are found again from the
+/// printed estimates as `psv_assess` finds them. A table without another
+/// site's estimate falls back to extra RCCX modules.
+pub fn q318x_table<'a>(rows: impl IntoIterator<Item = (&'a str, &'a str)>) -> Q318xTable {
+    let rows: Vec<(&str, &str)> = rows.into_iter().collect();
+    let get = |k: &str| {
+        rows.iter()
+            .find(|(n, _)| *n == k)
+            .map_or(".", |(_, v)| v.trim())
+    };
+    let is_q318x = |n: &str| n == "PSV_Q318X" || n == "Q318X";
+    let sites: Vec<(&str, Option<f64>)> = rows
+        .iter()
+        .filter_map(|(k, v)| Some((k.strip_prefix("psv_")?, psv_row_estimate(v))))
+        .collect();
+    let others: Vec<Option<f64>> = sites
+        .iter()
+        .filter(|(n, _)| !is_q318x(n))
+        .map(|(_, e)| *e)
+        .collect();
+    let others_read = others.iter().any(Option::is_some);
+    let all_others_read = others_read && others.iter().all(Option::is_some);
+    let total = get("module_total").parse::<i64>().ok();
+    let expected = get("expected_total").parse::<i64>().ok();
+    let extra_modules = total.zip(expected).is_some_and(|(t, e)| e > 0 && t > e);
+    // CYP21A2 has two targets (gene and pseudogene), as psv_assess divides.
+    let usual = expected.map_or(2, |e| e.div_euclid(2));
+    let finding = get("finding");
+    let mut low: Vec<String> = get("conversion_sites")
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !matches!(*s, "" | "."))
+        .map(str::to_owned)
+        .collect();
+    if low.is_empty() && finding == "deletion" {
+        let mut est: Vec<f64> = sites.iter().filter_map(|(_, e)| *e).collect();
+        est.sort_by(f64::total_cmp);
+        if !est.is_empty() {
+            let mid = est.len() / 2;
+            let median = if est.len() % 2 == 1 {
+                est[mid]
+            } else {
+                (est[mid - 1] + est[mid]) / 2.0
+            };
+            let floor = round_i(median).max(usual) as f64;
+            low = sites
+                .iter()
+                .filter(|(_, e)| e.is_some_and(|e| e < floor - PSV_MARGIN))
+                .map(|(n, _)| (*n).to_owned())
+                .collect();
+        }
+    }
+    let deficit = get("status") == "called" && matches!(finding, "conversion" | "deletion");
+    let beside_duplicate = deficit
+        && match get("q318x_beside_duplicate") {
+            "yes" => true,
+            "no" => false,
+            _ if others_read => q318x_beside_duplicate(&sites, &low, usual, extra_modules),
+            _ => extra_modules && matches!(low.as_slice(), [only] if is_q318x(only)),
+        };
+    Q318xTable {
+        beside_duplicate,
+        low,
+        others_read,
+        all_others_read,
+    }
 }
 
 #[cfg(test)]

@@ -1777,6 +1777,11 @@ fn site_numbers(v: &str) -> Option<(f64, f64)> {
 /// og cn call on a CYP21A2 genome; `mapq0` is the share of every segment's
 /// depth from MAPQ 0 reads (0.1 as HG002's reads give over the two targets).
 fn cyp_call(bed: &str, pileup: &str, mapq0: f64) -> Cyp {
+    cyp_call_with(&catalog_path(), bed, pileup, mapq0)
+}
+
+/// `cyp_call` with a catalog of its own.
+fn cyp_call_with(catalog: &str, bed: &str, pileup: &str, mapq0: f64) -> Cyp {
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let w = Scratch::new(&format!(
         "cyp-{}",
@@ -1801,7 +1806,7 @@ fn cyp_call(bed: &str, pileup: &str, mapq0: f64) -> Cyp {
     let (_, out, _) = og_cn(&[
         "call",
         "--catalog",
-        &catalog_path(),
+        catalog,
         "--locus",
         "CYP21A2",
         "--bedcov",
@@ -2077,4 +2082,108 @@ fn q318x_beside_duplicate_needs_every_other_site_to_clear_extra_modules() {
     let full: Vec<(&str, Option<f64>)> =
         sparse.iter().map(|(n, e)| (*n, e.or(Some(2.0)))).collect();
     assert!(!q318x_beside_duplicate(&full, &low, 2, true));
+}
+
+/// Red first (second review): a catalog that predates the Q318X rule has
+/// no `conversion_q318x_beside_duplicate` reading, and its `conversion`
+/// and `deletion` words give the carrier pattern. The table says `yes`, so
+/// the reading must say unresolved too: the built-in words stand in, and
+/// they are the words of `bin/cn_loci.tsv`.
+#[test]
+fn an_older_catalog_without_the_q318x_reading_still_reads_unresolved() {
+    use og_cn::engine::{Q318X_BESIDE_DUPLICATE, Q318X_BESIDE_DUPLICATE_READING};
+    assert_eq!(
+        cyp_row()
+            .readings
+            .get(Q318X_BESIDE_DUPLICATE)
+            .map(String::as_str),
+        Some(Q318X_BESIDE_DUPLICATE_READING)
+    );
+    let w = Scratch::new("cyp-older-catalog");
+    let key = format!("|{Q318X_BESIDE_DUPLICATE}={Q318X_BESIDE_DUPLICATE_READING}");
+    let text = read(&catalog_path());
+    assert!(text.contains(&key));
+    let older = w.put("cn_loci.tsv", &text.replace(&key, ""));
+    assert!(
+        !Catalog::load(&older).unwrap().loci["CYP21A2"]
+            .readings
+            .contains_key(Q318X_BESIDE_DUPLICATE)
+    );
+    let r = cyp_row();
+    let dup: Vec<(&str, f64)> = CYP_SITES
+        .iter()
+        .map(|n| (*n, if *n == "PSV_Q318X" { 2.0 } else { 3.0 }))
+        .collect();
+    for (total, finding) in [(3.0, "deletion"), (4.0, "conversion"), (5.0, "conversion")] {
+        let (bed, pile) = cyp_fixture(&r, total, &dup);
+        let b = cyp_call_with(&older, &bed, &pile, 0.1);
+        assert_eq!(b.v("finding"), Some(finding), "{b:?}");
+        assert_eq!(b.v("q318x_beside_duplicate"), Some("yes"), "{b:?}");
+        let reading = b.v("reading").unwrap_or_default();
+        assert!(
+            reading.contains("carrier status unresolved")
+                && reading.contains("PSV_Q318X (")
+                && !reading.contains("a carrier pattern for 21-hydroxylase deficiency")
+                && !reading.contains("a common cause of carrier status"),
+            "module total {total}: {reading}"
+        );
+    }
+    // The carrier pattern keeps the older catalog's own words.
+    let (bed, pile) = cyp_fixture(&r, 4.0, &[("PSV_Q318X", 1.0)]);
+    let b = cyp_call_with(&older, &bed, &pile, 0.1);
+    assert_eq!(b.v("q318x_beside_duplicate"), Some("no"), "{b:?}");
+    assert!(
+        b.v("reading")
+            .unwrap_or_default()
+            .contains("a carrier pattern for 21-hydroxylase deficiency"),
+        "{b:?}"
+    );
+}
+
+/// Red first (second review): a saved table read by the summary and the
+/// couple screen alike. Step 35's own verdict wins; a table that predates
+/// it is judged from its site rows, and its deletion, which names no low
+/// site, gets its low site from the printed estimates.
+#[test]
+fn a_saved_cyp21a2_table_is_judged_by_the_same_q318x_rule() {
+    use og_cn::engine::q318x_table;
+    let table = |total: u32, finding: &str, sites: &str, verdict: Option<&str>, others: u32| {
+        let mut rows = vec![
+            ("status".to_owned(), "called".to_owned()),
+            ("module_total".to_owned(), total.to_string()),
+            ("expected_total".to_owned(), "4".to_owned()),
+            ("finding".to_owned(), finding.to_owned()),
+            ("conversion_sites".to_owned(), sites.to_owned()),
+        ];
+        if let Some(v) = verdict {
+            rows.push(("q318x_beside_duplicate".to_owned(), v.to_owned()));
+        }
+        for n in CYP_SITES {
+            let c = if n == "PSV_Q318X" { others - 1 } else { others };
+            rows.push((
+                format!("psv_{n}"),
+                format!("1 gene, 1 pseudogene, 0 other reads; copies {c} ({c}.00); ratio 1.00"),
+            ));
+        }
+        rows
+    };
+    let judge =
+        |rows: &[(String, String)]| q318x_table(rows.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+    // A deletion written before the rule names no site.
+    let q = judge(&table(3, "deletion", ".", None, 3));
+    assert!(q.beside_duplicate && q.all_others_read, "{q:?}");
+    assert_eq!(q.low, ["PSV_Q318X"]);
+    for total in [4, 5] {
+        let q = judge(&table(total, "conversion", "PSV_Q318X", None, 3));
+        assert!(q.beside_duplicate, "{total}: {q:?}");
+    }
+    // The other sites at two keep the carrier pattern, for a conversion
+    // and for a deletion.
+    assert!(!judge(&table(4, "conversion", "PSV_Q318X", None, 2)).beside_duplicate);
+    assert!(!judge(&table(3, "deletion", ".", None, 2)).beside_duplicate);
+    // Step 35's verdict wins over the printed estimates.
+    assert!(judge(&table(4, "conversion", "PSV_Q318X", Some("yes"), 2)).beside_duplicate);
+    assert!(!judge(&table(4, "conversion", "PSV_Q318X", Some("no"), 3)).beside_duplicate);
+    // Only a called deficit holds it.
+    assert!(!judge(&table(4, "none", ".", Some("yes"), 3)).beside_duplicate);
 }

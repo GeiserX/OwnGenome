@@ -2390,3 +2390,63 @@ fn secondary_findings_opt_out_keeps_pgx_and_filters_result_counts() {
     assert!(!json.contains("MYH7"));
     assert!(!json.contains("ACMG SF"));
 }
+
+/// A CYP21A2 table step 35 wrote before its Q318X rule: no verdict row, the
+/// catalog's carrier wording, and site rows with Q318X at `others - 1`
+/// copies and the other five at `others`.
+fn older_cyp21a2(total: u32, finding: &str, sites: &str, others: u32, reading: &str) -> String {
+    let mut s = format!(
+        "metric\tvalue\nstatus\tcalled\ncyp21a2_copies\t{}\nmodule_total\t{total}\nexpected_total\t4\n\
+         estimate\t{total}.00\nfinding\t{finding}\nconversion_sites\t{sites}\n",
+        others - 1
+    );
+    for site in ["In2G", "I172N", "V237E", "V281L", "Q318X", "R356W"] {
+        let c = if site == "Q318X" { others - 1 } else { others };
+        let (g, p) = (15 * c, 15 * (total - c));
+        s += &format!(
+            "psv_PSV_{site}\t{g} gene, {p} pseudogene, 0 other reads; copies {c} ({c}.00); ratio 1.00\n"
+        );
+    }
+    s + &format!("target_depth\t45.00\ncontrol_depth\t30.00\nreason\t.\nreading\t{reading}\n")
+}
+
+/// Red first (second review): a saved step 35 table whose sites show Q318X
+/// alone low beside three copies at the other sites reads unresolved in
+/// the summary, as the couple screen reads it, whatever its own older
+/// carrier wording; a deletion names its low site. The other sites at two
+/// keep the table's carrier reading.
+#[test]
+fn a_saved_cyp21a2_table_with_q318x_beside_extra_copies_reads_unresolved() {
+    const CARRIER: &str = "fewer CYP21A2 copies carry the gene's own base at PSV_Q318X than at the other sites: a possible conversion of one CYP21A2 copy to the pseudogene sequence there, a carrier pattern for 21-hydroxylase deficiency (congenital adrenal hyperplasia) when it sits on one chromosome";
+    const DELETION: &str = "one RCCX module fewer and one CYP21A2 copy fewer at the differing sites: the pattern of the 30 kb CYP21A1P/CYP21A2 chimeric deletion, a common cause of carrier status for 21-hydroxylase deficiency";
+    let d = Sample::new("cyp21a2-q318x-saved", "S");
+    for (total, finding, sites, reading) in [
+        (3, "deletion", ".", DELETION),
+        (4, "conversion", "PSV_Q318X", CARRIER),
+        (5, "conversion", "PSV_Q318X", CARRIER),
+    ] {
+        d.put(CYP21A2, older_cyp21a2(total, finding, sites, 3, reading));
+        let summary = d.collect();
+        let c = at(data(&summary, "parascopy"), "cyp21a2");
+        let got = string(c, "reading");
+        assert!(
+            got.contains("carrier status unresolved")
+                && got.contains("beside a functional CYP21A2 copy")
+                && !got.contains("a carrier pattern for 21-hydroxylase deficiency")
+                && !got.contains("a common cause of carrier status"),
+            "{total} modules: {got}"
+        );
+        expect(c, "finding", &format!("{finding:?}"));
+        expect(c, "conversion_sites", r#""PSV_Q318X""#);
+    }
+    for (total, finding, sites, reading) in [
+        (3, "deletion", ".", DELETION),
+        (4, "conversion", "PSV_Q318X", CARRIER),
+    ] {
+        d.put(CYP21A2, older_cyp21a2(total, finding, sites, 2, reading));
+        let summary = d.collect();
+        let c = at(data(&summary, "parascopy"), "cyp21a2");
+        assert_eq!(string(c, "reading"), reading, "{total} modules");
+        expect(c, "conversion_sites", &format!("{sites:?}"));
+    }
+}

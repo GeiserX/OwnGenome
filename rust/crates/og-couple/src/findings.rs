@@ -927,19 +927,6 @@ fn py_repr(v: Option<&str>) -> String {
     }
 }
 
-/// The estimate of a CYP21A2 table's `psv_<site>` row (`copies 2 (2.00);
-/// ...`), `None` when the site was not read.
-fn site_estimate(v: &str) -> Option<f64> {
-    v.split_once("copies ")?
-        .1
-        .split_once(" (")?
-        .1
-        .split_once(')')?
-        .0
-        .parse()
-        .ok()
-}
-
 /// What step 35's CYP21A2 table says.
 pub struct Cyp21a2 {
     pub findings: Vec<Finding>,
@@ -994,45 +981,14 @@ pub fn cyp21a2(path: &str, list: &CarrierList) -> Result<Cyp21a2, Die> {
     let mut findings = Vec::new();
     if matches!(kind, Some("deletion" | "conversion")) && list.contains("CYP21A2") {
         let sites = get("conversion_sites");
-        let extra_modules = get("module_total")
-            .parse::<u64>()
-            .ok()
-            .zip(get("expected_total").parse::<u64>().ok())
-            .is_some_and(|(total, expected)| expected > 0 && total > expected);
         // Q318X can sit beside a functional copy on a duplicated chromosome
         // (Kleinle et al., PMID 19773403). Short reads do not allocate copies.
         // og-cn's rule reads the other sites' copies, whatever the module
-        // total; a table without them falls back to extra modules.
-        let low: Vec<String> = sites
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !matches!(*s, "" | "."))
-            .map(str::to_owned)
-            .collect();
-        let site_estimates: Vec<(&str, Option<f64>)> = t
-            .iter()
-            .filter_map(|(k, v)| Some((k.strip_prefix("psv_")?, site_estimate(v))))
-            .collect();
-        let others: Vec<Option<f64>> = site_estimates
-            .iter()
-            .filter(|(n, _)| !matches!(*n, "PSV_Q318X" | "Q318X"))
-            .map(|(_, e)| *e)
-            .collect();
-        let others_read = others.iter().any(Option::is_some);
-        let all_others_read = others_read && others.iter().all(Option::is_some);
-        let usual = get("expected_total")
-            .parse::<i64>()
-            .map_or(2, |e| e.div_euclid(2));
-        // Step 35 writes its own verdict, from the estimates before the
-        // table rounds them; an older table is read from its rows.
-        let beside_duplicate = match get("q318x_beside_duplicate") {
-            "yes" => true,
-            "no" => false,
-            _ if others_read => {
-                og_cn::engine::q318x_beside_duplicate(&site_estimates, &low, usual, extra_modules)
-            }
-            _ => extra_modules && matches!(sites.trim(), "PSV_Q318X" | "Q318X"),
-        };
+        // total, and step 35's own verdict when the table has it; the
+        // summary reads a saved table the same way.
+        let q = og_cn::engine::q318x_table(t.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+        let (beside_duplicate, others_read, all_others_read) =
+            (q.beside_duplicate, q.others_read, q.all_others_read);
         if beside_duplicate {
             let mut gap = format!(
                 "CYP21A2 carrier status unresolved: a Q318X PSV deficit with {} RCCX modules ({} expected){} can occur when a functional CYP21A2 copy shares the same chromosome.",

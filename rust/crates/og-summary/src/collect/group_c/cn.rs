@@ -441,7 +441,7 @@ pub fn parascopy(c: &Ctx<'_>) -> Out {
         .set("rows", count(nrows))
         .set("hba", opt(&hp, read_hba)?)
         .set("cn_intervals", opt(&ip, read_cn_intervals)?)
-        .set("cyp21a2", opt(&cp, read_hba)?)
+        .set("cyp21a2", opt(&cp, read_cyp21a2)?)
         .set("dosage", opt(&dp, read_cn_dosage)?)
         .set("reading", s(&reading))
         .set("loci", Value::Array(loci));
@@ -662,6 +662,44 @@ fn read_hba(path: &str) -> Result<Value, String> {
             .val());
     }
     Ok(Value::Object(out))
+}
+
+/// Step 35's CYP21A2 table, read as og-cn's Q318X rule reads it: a lone
+/// Q318X deficit beside more than two CYP21A2 copies at the other sites is
+/// carrier status unresolved, as the couple screen says. A table written
+/// before the rule (or with an older catalog) keeps the carrier wording, so
+/// its reading gives way to the unresolved one, and a deletion names its
+/// low site.
+fn read_cyp21a2(path: &str) -> Result<Value, String> {
+    let mut v = read_hba(path)?;
+    let Value::Object(o) = &mut v else {
+        return Ok(v);
+    };
+    let rows: Vec<(String, String)> = o
+        .iter()
+        .filter_map(|(k, x)| match x {
+            Value::Str(x) => Some((k.clone(), x.clone())),
+            _ => None,
+        })
+        .collect();
+    let q = og_cn::engine::q318x_table(rows.iter().map(|(k, x)| (k.as_str(), x.as_str())));
+    if !q.beside_duplicate {
+        return Ok(v);
+    }
+    let text = |k: &str| match o.get(k) {
+        Some(Value::Str(x)) => x.trim().to_owned(),
+        _ => ".".to_owned(),
+    };
+    let (sites, reading) = (text("conversion_sites"), text("reading"));
+    if matches!(sites.as_str(), "" | ".") {
+        o.insert("conversion_sites".into(), s(&q.low.join(",")));
+    }
+    if !reading.contains(og_cn::engine::Q318X_UNRESOLVED) {
+        let reading =
+            og_cn::engine::Q318X_BESIDE_DUPLICATE_READING.replace("{sites}", &q.low.join(", "));
+        o.insert("reading".into(), s(&reading));
+    }
+    Ok(v)
 }
 
 /// The Paraphase regions shown gene by gene, in the order of

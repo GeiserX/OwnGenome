@@ -726,3 +726,59 @@ fn widgets_keep_their_source_values_and_have_browser_drawers() {
     .unwrap();
     assert_eq!(field(y, "path"), &want);
 }
+
+/// Red first (second review of the CYP21A2 Q318X rule): a run whose step 35
+/// table predates the rule (no `q318x_beside_duplicate` row, the catalog's
+/// carrier wording) and whose sites show Q318X alone low beside three
+/// copies at the other five. The summary the collector writes, both reports
+/// and the live results must all say carrier status unresolved, as the
+/// couple screen does, and none of them the carrier pattern.
+#[test]
+fn a_saved_q318x_deficit_beside_extra_cyp21a2_copies_reads_unresolved_everywhere() {
+    const CARRIER: &str = "a carrier pattern for 21-hydroxylase deficiency";
+    let work = Work::new("cyp21a2-q318x-saved");
+    let run = work.dir.join("S");
+    let mut table = "metric\tvalue\nstatus\tcalled\ncyp21a2_copies\t2\nmodule_total\t5\n\
+        expected_total\t4\nestimate\t5.00\nfinding\tconversion\nconversion_sites\tPSV_Q318X\n"
+        .to_owned();
+    for site in ["In2G", "I172N", "V237E", "V281L", "Q318X", "R356W"] {
+        let c = if site == "Q318X" { 2 } else { 3 };
+        table += &format!(
+            "psv_PSV_{site}\t{} gene, {} pseudogene, 0 other reads; copies {c} ({c}.00); ratio 1.00\n",
+            15 * c,
+            15 * (5 - c)
+        );
+    }
+    table += &format!(
+        "target_depth\t45.00\ncontrol_depth\t30.00\nreason\t.\nreading\tfewer CYP21A2 copies carry \
+         the gene's own base at PSV_Q318X than at the other sites: a possible conversion of one \
+         CYP21A2 copy to the pseudogene sequence there, {CARRIER} (congenital adrenal \
+         hyperplasia) when it sits on one chromosome\n"
+    );
+    fs::create_dir_all(run.join("paralogs")).unwrap();
+    fs::write(run.join("paralogs/S_cyp21a2_psv.tsv"), table).unwrap();
+    let collected = og_summary::collect::post::collect(&og_summary::collect::Input {
+        sample: "S".to_owned(),
+        sample_dir: run.to_str().unwrap().to_owned(),
+        declared_sex: None,
+        assets: repo().join("assets").to_str().unwrap().to_owned(),
+        group: og_summary::collect::Group::All,
+        tables: repo().join("bin").to_str().unwrap().to_owned(),
+    })
+    .unwrap();
+    let json = dumps(&collected, &Default::default()).unwrap();
+    let s = og_render::model::Summary::parse(&json).unwrap();
+    for (name, page) in [
+        ("text report", og_render::text::report(&s).unwrap()),
+        ("HTML report", og_render::html::report(&s).unwrap()),
+        ("live results", {
+            let doc = results(&summary(&work, &json), &[]);
+            dumps(card(&doc, "paralogs"), &Default::default()).unwrap()
+        }),
+    ] {
+        assert!(
+            page.contains("carrier status unresolved") && !page.contains(CARRIER),
+            "{name}: {page}"
+        );
+    }
+}
