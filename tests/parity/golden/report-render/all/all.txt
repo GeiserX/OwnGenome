@@ -393,7 +393,7 @@
 ---
   Report: pharmcat/S.report.json (PharmCAT 3.4.0)
   HTML report beside it (open in a browser for full details)
-  PharmCAT calls star alleles and phenotypes from the variants this genome holds in the genes it covers. A variant it cannot see (a deletion, a duplication, a hybrid gene outside CYP2D6) is not in its answer. Its drug guidance is for a prescriber to read with you: never change a medicine on this report alone.
+  PharmCAT calls star alleles and phenotypes from the positions the VCF of this genome holds, in the genes it covers. It reads single-base changes and short insertions or deletions there, but sees no whole-gene deletion, duplication or hybrid gene, and an allele defined at a position the VCF does not hold is missing evidence, not absent. It does not call CYP2D6, HLA-A or HLA-B from the VCF: step 36 passes them on as outside calls when it can, CYP2D6 only when pypgx and Cyrius agree. Its drug guidance is for a prescriber to read with you: never change a medicine on this report alone.
 
 ## CPIC Drug-Gene Recommendations
 ---

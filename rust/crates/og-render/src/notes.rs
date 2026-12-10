@@ -42,10 +42,13 @@ pub const COUPLE_NOTE: &str = "A screen, not a diagnosis: the couple report (cou
     result, or on its absence (docs/39-couple.md).";
 pub const PRS_ANCESTRY_NOTE: &str = "Most PRS scores were developed in European-ancestry populations and predict less well \
     for other ancestries, even with an ancestry-adjusted percentile.";
-pub const PHARMCAT_NOTE: &str = "PharmCAT calls star alleles and phenotypes from the variants this genome holds in the \
-    genes it covers. A variant it cannot see (a deletion, a duplication, a hybrid gene \
-    outside CYP2D6) is not in its answer. Its drug guidance is for a prescriber to read \
-    with you: never change a medicine on this report alone.";
+pub const PHARMCAT_NOTE: &str = "PharmCAT calls star alleles and phenotypes from the positions the VCF of this genome \
+    holds, in the genes it covers. It reads single-base changes and short insertions or \
+    deletions there, but sees no whole-gene deletion, duplication or hybrid gene, and an \
+    allele defined at a position the VCF does not hold is missing evidence, not absent. It \
+    does not call CYP2D6, HLA-A or HLA-B from the VCF: step 36 passes them on as outside \
+    calls when it can, CYP2D6 only when pypgx and Cyrius agree. Its drug guidance is for a \
+    prescriber to read with you: never change a medicine on this report alone.";
 pub const CPIC_NOTE: &str = "CPIC recommendations follow the phenotype PharmCAT called. They are guidance for \
     prescribers, not a prescription. A gene that was not called has no recommendation here, \
     and that is not the same as a typical response.";
