@@ -131,13 +131,24 @@ CNVpytor detects **copy number variants** using read depth analysis — compleme
 # Significant CNVs that pass the read-quality filters (e-value < 0.01, q0 < 0.5, pN < 0.5)
 awk -F'\t' '$5 < 0.01 && $9 < 0.5 && $10 < 0.5' ${SAMPLE}_cnvs.txt
 
-# Large deletions (>100kb, potentially clinically relevant)
+# Deletions over 100 kb (an example size cut: a smaller deletion can be
+# pathogenic when it removes exons of a disease gene)
 awk -F'\t' '$1 == "deletion" && $3 > 100000 && $5 < 0.01 && $9 < 0.5 && $10 < 0.5' ${SAMPLE}_cnvs.txt
 
-# Large duplications
+# Duplications over 100 kb (the same example cut)
 awk -F'\t' '$1 == "duplication" && $3 > 100000 && $5 < 0.01 && $9 < 0.5 && $10 < 0.5' ${SAMPLE}_cnvs.txt
+
+# Significant calls of any size that overlap a gene list. exons.bed holds
+# chrom, start, end, gene (BED, 0-based start), for example the coding exons
+# of the ACMG secondary-finding genes; the gene is added as the last column.
+awk -F'\t' 'NR == FNR {c[NR] = $1; s[NR] = $2; e[NR] = $3; g[NR] = $4; n = NR; next}
+  $5 < 0.01 && $9 < 0.5 && $10 < 0.5 {split($2, r, /[:-]/)
+    for (i = 1; i <= n; i++) if (r[1] == c[i] && r[2] <= e[i] && r[3] > s[i]) print $0 "\t" g[i]}' \
+  exons.bed ${SAMPLE}_cnvs.txt
 ```
 The reports also leave out calls that touch a centromere or heterochromatin band, and chrY calls when the declared sex is female. These commands do not, so check those regions by hand ([step 18](../18-cnvpytor.md#filtering) lists the rules).
+
+Whether a CNV matters depends on the genes and exons it changes, not on its size. The ACMG/ClinGen CNV standard scores a call by its overlap with dosage-sensitive genes, and many pathogenic CNVs are a single exon or a few kilobases. A size cut is only a way to shorten the list.
 
 **Multi-caller overlap:** CNVs found by both Manta AND CNVpytor have lower false-positive rates. Cross-reference by checking if the same genomic region appears in both output files.
 
