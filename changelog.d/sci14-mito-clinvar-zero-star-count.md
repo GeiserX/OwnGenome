@@ -1,0 +1,1 @@
+- A mitochondrial ClinVar pathogenic or likely pathogenic record with no star (no assertion criteria), or one whose only condition is a trait of cultured cells such as chloramphenicol resistance, is still listed but no longer counted or raised as a disease signal in the reports and the live view; its row says why.
