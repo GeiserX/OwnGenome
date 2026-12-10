@@ -165,6 +165,7 @@ This step screens against **Pathogenic and Likely_pathogenic variants only** —
 - The always-report list holds six sites. A "ref" there is a reference call at that one position, not a clean result for the gene.
 - The screen sees only small variants in the VCF. Copy-number losses and gene deletions (for example SMN1 in spinal muscular atrophy) are invisible to it.
 - A common allele with a P/LP record is often low-penetrance or misclassified. That holds for a heterozygous hit in a dominant gene as much as for a homozygous one, so read every hit with its gnomAD frequency, and look a hit up by hand when its frequency is unknown. The report's hit-count badge is never green for this reason.
+- ClinVar evidence comes unevenly from different ancestries, and some older P/LP records have proven to be common, benign variants in under-studied groups (Manrai et al., N Engl J Med 2016, doi:10.1056/NEJMsa1507092). Check the condition-specific record and the variant's frequency in the matching population.
 - The call floor reads only GQ and DP. A call above it can still be wrong (in a repeat, a segmental duplication or a region of no-calls), and a call below it can be right; the mark says to look at the reads.
 - Results are **research-grade**, not clinical diagnoses. Do not make medical decisions based solely on this output.
 
