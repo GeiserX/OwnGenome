@@ -1,0 +1,1 @@
+- One SMIM1 null copy now reads Vel+ (often weak, Vel+w) at medium confidence at most, with a note that carriers often have weak Vel that some serology types as Vel-negative.
