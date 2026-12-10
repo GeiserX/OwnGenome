@@ -8,6 +8,8 @@
 //      the family view or the page, and the page is the same with or without those rows: no count, no heading.
 //   2. Opened on the page with its button, both children's rows show.
 //   3. With no result to act on, every row shows.
+//   4. The side-by-side table prints the note its haplogroup rows carry (a haplogroup follows one line of
+//      ancestry only), and not the note of a row only the closed DEMO-003 has a value in.
 // Controls: the same checks on a core.js with the trio rule cut out must fail.
 //
 // Run: node tests/live/family_hide_closed.js [DIR], DIR holding assets/live (default: this repo).
@@ -131,8 +133,8 @@ const ROWS = {
 // The values a row of each child would put on the page.
 const SEEN = { 'DEMO-003': ['48211904', 'KCNH2', '150960000'], 'DEMO-005': ['51122233', 'G0187', '94371020'] };
 const ACT = { id: 'act-kcnh2', level: 'act', gene: 'KCNH2', title: 'A change in KCNH2', detail: 'chr7:150960000 C>T', text: 'Invented.', plan: ['Invented.'] };
-function files(rows, act) {
-  const out = { '/runs/DEMO-FAMILY/family.json': family(rows) };
+function files(rows, act, side) {
+  const out = { '/runs/DEMO-FAMILY/family.json': Object.assign(family(rows), side ? { side_by_side: side } : {}) };
   out['/runs/DEMO-003/results.json'] = { findings: (act ? [ACT] : []).concat([{ id: 'look-1', level: 'review', gene: 'G0001', title: 'Invented' }]) };
   out['/runs/DEMO-005/results.json'] = { findings: [{ id: 'look-2', level: 'review', gene: 'G0002', title: 'Invented' }] };
   return out;
@@ -183,11 +185,28 @@ async function noActChecks(core) {
   return [['no result to act on: every row shows', shows(p.text, 'DEMO-003').length === 3 && shows(p.text, 'DEMO-005').length === 3 &&
     p.headings.filter((h) => /De novo|Compound-het/.test(h)).length === 4, p.headings]];
 }
+// The side-by-side table: each haplogroup row carries its note (og-live's family.rs); invented notes here.
+const NOTE_MT = 'Invented mitochondrial note: one line only.', NOTE_Y = 'Invented Y note: one line only.';
+const SIDE = { members: ['DEMO-001', 'DEMO-003'], rows: [
+  { group: 'Haplogroups', label: 'Mitochondrial', values: ['H1', 'U5'], stale: [false, false], note: NOTE_MT },
+  { group: 'Haplogroups', label: 'Y chromosome', values: ['.', 'I-M253'], stale: [false, false], note: NOTE_Y }] };
+async function sideChecks(core) {
+  const shut = load(core, files(NONE, true, SIDE));
+  await settle(shut);
+  const closed = pageOf(shut).text;
+  const open = load(core, files(NONE, false, SIDE));
+  await settle(open);
+  const all = pageOf(open).text;
+  return [['side by side: the mitochondrial row\'s note shows under the table', closed.indexOf(NOTE_MT) >= 0 && all.indexOf(NOTE_MT) >= 0],
+    ['side by side: the Y row\'s note shows when its row does', all.indexOf(NOTE_Y) >= 0],
+    ['side by side: no note of a row only the closed DEMO-003 has', closed.indexOf(NOTE_Y) < 0 && closed.indexOf('I-M253') < 0]];
+}
 
 (async () => {
   for (const c of await closedChecks(CORE, 'core.js')) { check(c[0], c[1], c[2]); }
   for (const c of await openedChecks(CORE)) { check(c[0], c[1], c[2]); }
   for (const c of await noActChecks(CORE)) { check(c[0], c[1], c[2]); }
+  for (const c of await sideChecks(CORE)) { check(c[0], c[1], c[2]); }
   // Controls: the trio rule cut out of core.js (rows kept whoever is gated) must fail the closed checks.
   const PARENT = 'function parentGated(s) { return parentsOf(s).some(function (p) { return p && gated(p); }); }';
   const CHILD = 'copy((raw[key] || []).filter(function (r) { return !gated(r.child); }))';

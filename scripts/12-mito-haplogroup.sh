@@ -104,6 +104,8 @@ if [ -f "${OUTPUT_DIR}/${SAMPLE}_haplogroup.txt" ]; then
   echo ""
   echo "Haplogroup:"
   head -5 "${OUTPUT_DIR}/${SAMPLE}_haplogroup.txt"
+  # The report's note (og-render notes.rs MT_HAPLOGROUP_NOTE), word for word.
+  echo "The mitochondrial haplogroup follows one line only, the direct maternal line (your mother, her mother and so on back): one line among the many ancestors you descend from. It does not give your ethnicity or your overall ancestry."
 fi
 if [ -s "$CHECK" ]; then
   # Columns by header name; haplocheck quotes its values.

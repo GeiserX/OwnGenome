@@ -1,0 +1,1 @@
+- Steps 12 and 37 now print the report's note under the haplogroup they show: a haplogroup follows one line only (the direct maternal or paternal line) and does not give your ethnicity or overall ancestry. The family page's side-by-side table prints the same note under its haplogroup rows.
