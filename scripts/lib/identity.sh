@@ -14,8 +14,11 @@
 #     (relate --unknown, for a whole-genome VCF that leaves out hom-ref
 #     sites) or none (an exome or chip VCF: nothing to run). og identity bind
 #     then decides and writes the private record under
-#     GENOME_DIR/.owngenome-identity. Prints bind's label, verdict, kind and
-#     status lines; a refusal is og's ERROR line and return 1. IDENTITY_REF
+#     GENOME_DIR/.owngenome-identity. Without IDENTITY_SITES nothing is
+#     compared: bind gets --no-sites, keeps the label rules, and binds a
+#     pairing as not checked with a WARNING (a refusal needs a check that
+#     ran). Prints bind's label, verdict, kind, status and note lines; a
+#     refusal is og's ERROR line and return 1. IDENTITY_REF
 #     is the reference FASTA, IDENTITY_RUN the run's name, IDENTITY_ASSAY
 #     wgs (the default) or exome, and OG_IDENTITY_UNVERIFIED=accept the
 #     operator's override.
@@ -23,7 +26,9 @@
 #     Binds a samplesheet row's inputs in the order given (the first one sets
 #     the anchor of a new sample), starting from the records in PRIOR (a run's
 #     .owngenome-identity folder, or a missing path), and writes STATUS: the
-#     sample's identity status for the report, with no label or genotype.
+#     sample's identity status for the report (verified, single_source,
+#     not_checked or inconclusive_override) and its note, the status in
+#     words, with no label or genotype.
 #
 # The tools run through two hooks a caller may define again: identity_og ARGS
 # runs `og ARGS`, identity_somalier CMD... runs CMD where somalier is. Paths
@@ -70,12 +75,13 @@ identity_check() {
       extra+=(--pairs "${with}=${work}/pairs-${n}.pairs.tsv")
     done <<<"$plan"
   fi
+  [ -n "${IDENTITY_SITES:-}" ] || extra+=(--no-sites)
   if [ "${OG_IDENTITY_UNVERIFIED:-}" = accept ]; then extra+=(--allow-unverified); fi
   identity_og identity bind "${common[@]}" ${extra[@]+"${extra[@]}"}
 }
 
 identity_row() {
-  local sample=$1 genome=$2 work=$3 roster=$4 prior=$5 status_file=$6 spec role file index out status=""
+  local sample=$1 genome=$2 work=$3 roster=$4 prior=$5 status_file=$6 spec role file index out status="" note=""
   shift 6
   mkdir -p "${genome}/.owngenome-identity" "$work"
   chmod 700 "${genome}/.owngenome-identity" "$work"
@@ -90,8 +96,10 @@ identity_row() {
       ln -s "$(cd "$(dirname "$index")" && pwd)/$(basename "$index")" "${file}.${index##*.}"
     fi
     out=$(identity_check "$sample" "$role" "$file" "$genome" "$work" "$roster") || return 1
-    printf '%s\n' "$out" | awk -F'\t' '$1 != "status"' >&2
+    printf '%s\n' "$out" | awk -F'\t' '$1 != "status" && $1 != "note"' >&2
     status=$(printf '%s\n' "$out" | awk -F'\t' '$1 == "status" { print $2 }')
+    note=$(printf '%s\n' "$out" | awk -F'\t' '$1 == "note" { print $2 }')
   done
-  printf 'key\tvalue\nsample\t%s\nidentity\t%s\ninputs\t%s\n' "$sample" "${status:-not_checked}" "$#" > "$status_file"
+  printf 'key\tvalue\nsample\t%s\nidentity\t%s\ninputs\t%s\nnote\t%s\n' "$sample" "${status:-not_checked}" "$#" \
+    "${note:-NOT CHECKED: no input was bound}" > "$status_file"
 }

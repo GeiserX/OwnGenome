@@ -8,8 +8,10 @@
 //!   for `somalier relate --unknown`, or `none`: run nothing). Its stdout is
 //!   for `scripts/lib/identity.sh`, which never prints it.
 //! - `bind` decides with the sketch and the pairs tables and writes the
-//!   record. It prints `label`, `verdict`, `kind` and `status` lines, and
-//!   its notices on stderr.
+//!   record. It prints `label`, `verdict`, `kind`, `status` and `note` (the
+//!   status in words) lines, and
+//!   its notices on stderr. `--no-sites`: the run has no somalier sites
+//!   file, so no comparison ran and the input is bound as not checked.
 //! - `cohort plan|decide` settles the labels rows of one Nextflow run share:
 //!   `plan` prints one `pair<TAB>A<TAB>B<TAB>SKETCH_A<TAB>SKETCH_B<TAB>METHOD`
 //!   line per pair, `decide` reads their pairs tables (`--pairs A:B=FILE`).
@@ -31,9 +33,9 @@ use crate::label::{Role, Verdict};
 pub const USAGE: &str = "usage: og identity plan --genome-dir DIR --sample S --role bam|cram|vcf|gvcf --input FILE [--header FILE] [--roster FILE]
                         [--run ID] [--assay wgs|exome]
        og identity bind --genome-dir DIR --sample S --role bam|cram|vcf|gvcf --input FILE [--header FILE] [--roster FILE]
-                        [--run ID] [--assay wgs|exome] [--sketch FILE] [--pairs SAMPLE=PAIRS.tsv]... [--allow-unverified]
+                        [--run ID] [--assay wgs|exome] [--sketch FILE] [--pairs SAMPLE=PAIRS.tsv]... [--allow-unverified] [--no-sites]
        og identity cohort plan --genome-dir DIR --roster FILE
-       og identity cohort decide --genome-dir DIR --roster FILE [--pairs A:B=PAIRS.tsv]... [--allow-unverified]
+       og identity cohort decide --genome-dir DIR --roster FILE [--pairs A:B=PAIRS.tsv]... [--allow-unverified] [--no-sites]
        og identity compare PAIRS.tsv
 ";
 
@@ -50,6 +52,7 @@ struct Args {
     sketch: Option<PathBuf>,
     pairs: Vec<(String, PathBuf)>,
     allow_unverified: bool,
+    no_sites: bool,
 }
 
 fn parse(verb: &str, args: &[String]) -> Result<Args, String> {
@@ -57,7 +60,7 @@ fn parse(verb: &str, args: &[String]) -> Result<Args, String> {
     let mut i = 0;
     while i < args.len() {
         let flag = args[i].as_str();
-        let takes = !matches!(flag, "--allow-unverified");
+        let takes = !matches!(flag, "--allow-unverified" | "--no-sites");
         let value = if takes {
             i += 1;
             Some(
@@ -92,6 +95,7 @@ fn parse(verb: &str, args: &[String]) -> Result<Args, String> {
             "--allow-unverified" if verb == "bind" || verb == "cohort decide" => {
                 a.allow_unverified = true
             }
+            "--no-sites" if verb == "bind" || verb == "cohort decide" => a.no_sites = true,
             other => return Err(format!("unrecognized argument '{other}'")),
         }
         i += 1;
@@ -208,6 +212,7 @@ fn run(
                 sketch: a.sketch.clone(),
                 pairs,
                 allow_unverified: a.allow_unverified,
+                no_sites: a.no_sites,
             };
             let o = bind::bind(&req, &ev).map_err(Ok)?;
             for n in &o.notices {
@@ -217,6 +222,7 @@ fn run(
             let _ = writeln!(out, "verdict\t{}", verdict_word(&o.verdict));
             let _ = writeln!(out, "kind\t{}", o.kind.as_str());
             let _ = writeln!(out, "status\t{}", o.status.as_str());
+            let _ = writeln!(out, "note\t{}", o.status.words());
         }
         _ => unreachable!("routed verbs only"),
     }
@@ -262,7 +268,7 @@ fn run_cohort(args: &[String], out: &mut dyn Write) -> Result<(), Result<Identit
         tables.insert(k.clone(), read_text(f).map_err(Ok)?);
     }
     let mut first_error = None;
-    for v in cohort::decide(&pairs, &tables, a.allow_unverified) {
+    for v in cohort::decide(&pairs, &tables, a.allow_unverified, a.no_sites) {
         match v {
             Ok(notice) => eprintln!("{notice}"),
             Err(e) => {

@@ -110,6 +110,7 @@ pub fn vcf_label(sample: &str, input: &str, header: &str) -> Result<String, Iden
             sample: sample.to_owned(),
             input: input.to_owned(),
             count: names.len(),
+            names: names.into_iter().take(3).collect(),
         });
     }
     Ok(names.remove(0))
@@ -286,10 +287,20 @@ mod tests {
             Err(IdentityError::Columns { count: 0, .. })
         ));
         let two = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tA\tB\n";
-        assert!(matches!(
-            vcf_label("S", "s.vcf.gz", two),
-            Err(IdentityError::Columns { count: 2, .. })
-        ));
+        let e = vcf_label("S", "in1/s.vcf.gz", two).unwrap_err();
+        assert!(matches!(e, IdentityError::Columns { count: 2, .. }));
+        // The names and the command that keeps one, as VCF_PRECHECK words it.
+        assert_eq!(
+            e.to_string(),
+            "sample 'S': in1/s.vcf.gz holds 2 samples (A, B); a single-sample input needs exactly 1, or the steps would mix people. Keep one with: bcftools view -s A -a -c 1 -Oz -o A.vcf.gz s.vcf.gz"
+        );
+        let five = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tA\tB\tC\tD\tE\n";
+        assert!(
+            vcf_label("S", "s.vcf.gz", five)
+                .unwrap_err()
+                .to_string()
+                .contains("holds 5 samples (A, B, C, ...)")
+        );
     }
 
     #[test]

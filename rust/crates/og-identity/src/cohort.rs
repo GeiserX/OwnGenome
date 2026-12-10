@@ -5,7 +5,9 @@
 //! are bound and settles each such pair by the same rules as [`crate::bind`]:
 //! two people share the label, one person under two rows is refused, two
 //! chips share it with no comparison, and a pair the genotypes cannot
-//! settle is refused unless the operator overrides it.
+//! settle is refused unless the operator overrides it. A pair no comparison
+//! could run for (no sites file, or an anchor bound without one) keeps the
+//! label as not checked, with a WARNING: a refusal needs a check that ran.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -77,10 +79,12 @@ pub fn plan(genome_dir: &Path, roster: &[String]) -> Result<Vec<Pair>, IdentityE
 }
 
 /// The verdict of each pair: a notice for the log, or the refusal.
+/// `no_sites`: the run has no somalier sites file, so nothing was related.
 pub fn decide(
     pairs: &[Pair],
     tables: &BTreeMap<String, String>,
     allow_unverified: bool,
+    no_sites: bool,
 ) -> Vec<Result<String, IdentityError>> {
     pairs
         .iter()
@@ -92,16 +96,37 @@ pub fn decide(
                     p.a, p.b, p.label
                 ));
             }
+            let unsketched = p.sketch_a.is_none() || p.sketch_b.is_none();
+            if no_sites || unsketched {
+                return Ok(format!(
+                    "WARNING: samples '{}' and '{}' share the label '{}'; their genotypes were not compared ({}), so it is kept as a shared label and neither is checked against the other. To turn the check on, install the sites file (./scripts/setup.sh --sample-qc-data) and pass it with --somalier_sites (SOMALIER_SITES for the scripts).",
+                    p.a,
+                    p.b,
+                    p.label,
+                    if no_sites {
+                        "the run has no somalier sites file"
+                    } else {
+                        "one was bound without somalier's sites file"
+                    }
+                ));
+            }
             let verdict = if p.method == Method::Cannot {
                 Err(Unsure::Sparse)
             } else {
-                match (&p.sketch_a, &p.sketch_b, tables.get(&p.key())) {
-                    (Some(_), Some(_), Some(t)) => match genotype::from_pairs(t) {
+                match tables.get(&p.key()) {
+                    Some(t) => match genotype::from_pairs(t) {
                         Ok(v @ Gt::Inconclusive { .. }) => Err(v.unsure().expect("inconclusive")),
                         Ok(v) => Ok(v),
                         Err(e) => return Err(e),
                     },
-                    _ => Err(Unsure::NoSites),
+                    None => {
+                        return Err(IdentityError::Io(format!(
+                            "samples '{}' and '{}': no somalier comparison of their inputs was given (og identity cohort decide needs --pairs {}=PAIRS.tsv, or --no-sites when the run has no sites file)",
+                            p.a,
+                            p.b,
+                            p.key()
+                        )));
+                    }
                 }
             };
             match verdict {
@@ -129,7 +154,7 @@ pub fn decide(
                         Unsure::Sites(n) => format!("{} shared sites", crate::thousands(n)),
                         Unsure::Hets(n) => format!("{} heterozygous sites on one side", crate::thousands(n)),
                         Unsure::Sparse => "an exome or chip VCF".to_owned(),
-                        Unsure::NoSites | Unsure::NoAnchor => "no genotype check".to_owned(),
+                        Unsure::NoAnchor => "no genotype check".to_owned(),
                     }
                 )),
                 Err(why) => Err(IdentityError::Unverified {
@@ -196,13 +221,13 @@ mod tests {
         );
         let two = BTreeMap::from([("A:B".to_owned(), table("0.05", "6000"))]);
         assert!(
-            decide(&pairs, &two, false)[0]
+            decide(&pairs, &two, false, false)[0]
                 .as_ref()
                 .unwrap()
                 .contains("the genotypes show two people")
         );
         let one = BTreeMap::from([("A:B".to_owned(), table("0.99", "6000"))]);
-        let e = decide(&pairs, &one, false).remove(0).unwrap_err();
+        let e = decide(&pairs, &one, false, false).remove(0).unwrap_err();
         assert!(
             e.to_string().contains(
                 "sample 'B': its input labelled 'sample1' is the same person as sample 'A'"
@@ -211,14 +236,14 @@ mod tests {
         );
         let thin = BTreeMap::from([("A:B".to_owned(), table("0.99", "300"))]);
         assert!(matches!(
-            decide(&pairs, &thin, false)[0],
+            decide(&pairs, &thin, false, false)[0],
             Err(IdentityError::Unverified {
                 why: Unsure::Sites(300),
                 ..
             })
         ));
         assert!(
-            decide(&pairs, &thin, true)[0]
+            decide(&pairs, &thin, true, false)[0]
                 .as_ref()
                 .unwrap()
                 .contains("identity override")
@@ -234,7 +259,7 @@ mod tests {
         row(&g, "C", "sample1", Kind::Dense);
         let roster: Vec<String> = ["A", "B", "C"].map(String::from).to_vec();
         let pairs = plan(&g, &roster).unwrap();
-        let v = decide(&pairs, &BTreeMap::new(), false);
+        let v = decide(&pairs, &BTreeMap::new(), false, false);
         assert_eq!(pairs.len(), 3);
         assert!(v[0].as_ref().unwrap().contains("both are chips"));
         assert!(matches!(
@@ -244,6 +269,49 @@ mod tests {
                 ..
             })
         ));
+        let _ = std::fs::remove_dir_all(&g);
+    }
+
+    #[test]
+    fn without_a_sites_file_a_shared_placeholder_is_kept_as_not_checked() {
+        let g = tmp("nosites");
+        row(&g, "A", "sample1", Kind::Dense);
+        row(&g, "B", "sample1", Kind::WgsVcf);
+        let roster: Vec<String> = ["A", "B"].map(String::from).to_vec();
+        let pairs = plan(&g, &roster).unwrap();
+        // No sites file: nothing was related, and nothing is refused.
+        let v = decide(&pairs, &BTreeMap::new(), false, true);
+        let w = v[0].as_ref().unwrap();
+        assert!(
+            w.starts_with("WARNING: samples 'A' and 'B' share the label 'sample1'"),
+            "{w}"
+        );
+        assert!(w.contains("the run has no somalier sites file"), "{w}");
+        assert!(
+            w.contains("setup.sh --sample-qc-data") && w.contains("--somalier_sites"),
+            "{w}"
+        );
+        // An anchor bound without the sites file has no sketch: not checked
+        // either, even when this run has the file.
+        let mut b = Binding::load(&g, "B").unwrap();
+        b.inputs[0].sketch = None;
+        b.save(&g).unwrap();
+        let pairs = plan(&g, &roster).unwrap();
+        let w = decide(&pairs, &BTreeMap::new(), false, false)
+            .remove(0)
+            .unwrap();
+        assert!(
+            w.contains("one was bound without somalier's sites file"),
+            "{w}"
+        );
+        // With the sites file and both sketches, a missing table is the
+        // caller's error, never a silent pass.
+        row(&g, "B", "sample1", Kind::WgsVcf);
+        let pairs = plan(&g, &roster).unwrap();
+        let e = decide(&pairs, &BTreeMap::new(), false, false)
+            .remove(0)
+            .unwrap_err();
+        assert!(e.to_string().contains("no somalier comparison"), "{e}");
         let _ = std::fs::remove_dir_all(&g);
     }
 }

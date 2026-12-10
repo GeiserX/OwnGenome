@@ -9,7 +9,7 @@
 # sites when either is THIN), and logs each call's flags to RELATE_LOG.
 #
 #   - a row's first input sets the anchor; a second input of the same person
-#     is bound (status checked) and another person's is refused;
+#     is bound (status verified) and another person's is refused;
 #   - a BAM whose read groups name two samples is refused (the
 #     deepvariant/main.nf:73 case: DeepVariant would call them as one);
 #   - a VCF whose one sample is another row's declared name is refused;
@@ -20,8 +20,12 @@
 #     person under another row's vendor label is refused; two chips share
 #     a placeholder with no comparison;
 #   - too few sites is refused unless OG_IDENTITY_UNVERIFIED=accept, which
-#     the status then names; without a sites file a single input is
-#     not_checked and a pairing is refused;
+#     the status then names (inconclusive_override); without a sites file
+#     nothing is compared: a single input and a pairing are not_checked,
+#     the pairing with a WARNING, another person's file too (nothing ran),
+#     and a roster collision is still refused;
+#   - each status file holds a note, the status in words, whose head never
+#     reads as another status's;
 #   - the record folder is the owner's only, and no output line names a
 #     sketch or the record folder;
 #   - IDENTITY_BIND's script: block, rendered as Nextflow would, runs the
@@ -118,6 +122,15 @@ row() {
   set -e
 }
 status_of() { awk -F'\t' '$1 == "identity" { print $2 }' "${TASK}/status.tsv"; }
+note_of() { awk -F'\t' '$1 == "note" { print $2 }' "${TASK}/status.tsv"; }
+# words STATUS: the note og writes for STATUS (bind's note line).
+words() {
+  case "$1" in
+    verified) echo "verified: somalier's genotypes show the sample's inputs are one person" ;;
+    not_checked) echo "NOT CHECKED: the genotypes were not compared, because somalier's sites file was missing when an input was bound; only the labels were read. To check, install it (setup.sh --sample-qc-data) and pass --somalier_sites (SOMALIER_SITES for the scripts)" ;;
+    inconclusive_override) echo "INCONCLUSIVE, accepted under the override: the genotype check could not tie the inputs to one person, and the run was told to accept them (--allow_unverified_identity, OG_IDENTITY_UNVERIFIED=accept for the scripts)" ;;
+  esac
+}
 ALL_OUT=""
 note() { ALL_OUT="${ALL_OUT}${OUT}"$'\n'; }
 
@@ -127,7 +140,7 @@ vcf "${WORK}/s1.vcf" HG002 P1
 # The BAM's sketch: the fake reads the person from the gzip text.
 { gzip -dc "${WORK}/s1.bam"; printf '##test_person=P1\n'; } | gzip -c > "${WORK}/s1p.bam"
 row S1 "S1" -- "bam=${WORK}/s1p.bam" "vcf=${WORK}/s1.vcf"; note
-if [ "$RC" -eq 0 ] && [ "$(status_of)" = checked ] &&
+if [ "$RC" -eq 0 ] && [ "$(status_of)" = verified ] && [ "$(note_of)" = "$(words verified)" ] &&
    grep -q "NOTICE: sample 'S1': binding input label 'HG002' as an alias of 'S1'" <<<"$OUT"; then
   pass "a BAM+VCF row of one person is bound, its vendor label logged as an alias"
 else
@@ -236,23 +249,41 @@ else
   fail "thin pair: rc=${RC}: ${OUT}"
 fi
 OG_IDENTITY_UNVERIFIED=accept row T "T" -- "gvcf=${WORK}/t2.vcf"; note
-if [ "$RC" -eq 0 ] && [ "$(status_of)" = override ] && grep -q 'identity override' <<<"$OUT"; then
+if [ "$RC" -eq 0 ] && [ "$(status_of)" = inconclusive_override ] && [ "$(note_of)" = "$(words inconclusive_override)" ] &&
+   grep -q 'identity override' <<<"$OUT"; then
   pass "the override accepts it, and the status names the override"
 else
   fail "thin pair with the override: rc=${RC}: ${OUT}"
 fi
 
-# --- no sites file: labels only ----------------------------------------------------
+# --- no sites file: labels only, nothing refused that never ran ------------------
 vcf "${WORK}/n1.vcf" N P5
 SITES="" row N "N" -- "vcf=${WORK}/n1.vcf"; note
-first_rc=$RC first_status=$(status_of)
+first_rc=$RC first_status=$(status_of) first_note=$(note_of)
 vcf "${WORK}/n2.vcf" N P5
 SITES="" row N "N" -- "gvcf=${WORK}/n2.vcf"; note
-if [ "$first_rc" -eq 0 ] && [ "$first_status" = not_checked ] && [ "$RC" -ne 0 ] &&
-   grep -q "somalier's sites file is missing" <<<"$OUT"; then
-  pass "without a sites file one input is not_checked and a pairing is refused"
+if [ "$first_rc" -eq 0 ] && [ "$first_status" = not_checked ] && [ "$first_note" = "$(words not_checked)" ] &&
+   [ "$RC" -eq 0 ] && [ "$(status_of)" = not_checked ] && [ "$(note_of)" = "$(words not_checked)" ] &&
+   grep -q "WARNING: sample 'N': .* was not checked against the sample's first input: the run has no somalier sites file" <<<"$OUT" &&
+   grep -q -- "--sample-qc-data) and pass it with --somalier_sites (SOMALIER_SITES for the scripts)" <<<"$OUT"; then
+  pass "without a sites file one input is not_checked, and a pairing is accepted as not_checked with the WARNING"
 else
-  fail "no sites file: first ${first_rc}/${first_status}, then rc=${RC}: ${OUT}"
+  fail "no sites file: first ${first_rc}/${first_status}, then rc=${RC}/$(status_of): ${OUT}"
+fi
+: > "$RELATE_LOG"
+vcf "${WORK}/n3.vcf" N P6
+SITES="" row N "N" -- "vcf=${WORK}/n3.vcf"; note
+if [ "$RC" -eq 0 ] && [ "$(status_of)" = not_checked ] && [ ! -s "$RELATE_LOG" ]; then
+  pass "without a sites file nothing runs, so even another person's file is not refused, only not checked"
+else
+  fail "no sites file, another person: rc=${RC}, relate $(cat "$RELATE_LOG"): ${OUT}"
+fi
+vcf "${WORK}/n4.vcf" M P5
+SITES="" row N "$(printf 'N\nM')" -- "vcf=${WORK}/n4.vcf"; note
+if [ "$RC" -ne 0 ] && grep -q "names sample 'M', which is another sample here" <<<"$OUT"; then
+  pass "without a sites file the label rules still refuse a roster collision"
+else
+  fail "no sites file, roster collision: rc=${RC}: ${OUT}"
 fi
 
 # --- IDENTITY_BIND's script: block --------------------------------------------------
@@ -284,6 +315,7 @@ RC=$?
 set -e
 note
 if [ "$RC" -eq 0 ] && grep -qx $'identity\tsingle_source' "${T2}/M.identity.tsv" &&
+   grep -q $'^note\tone input: ' "${T2}/M.identity.tsv" &&
    [ -f "${T2}/rec/M/binding.json" ] && owner_only "${T2}/rec/M" &&
    [ -L "${T2}/in1/m.vcf.gz.tbi" ] && grep -q 'somalier: test' "${T2}/versions.yml" &&
    ! grep -q 'KITM' "${T2}/M.identity.tsv"; then

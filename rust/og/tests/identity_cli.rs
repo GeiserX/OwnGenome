@@ -91,7 +91,10 @@ fn plan_then_bind_a_vcf_read_by_og_itself() {
     assert_eq!(code, 0, "{err}");
     assert_eq!(
         out,
-        "label\tKIT7\nverdict\tnew-alias\nkind\twgs-vcf\nstatus\tsingle_source\n"
+        format!(
+            "label\tKIT7\nverdict\tnew-alias\nkind\twgs-vcf\nstatus\tsingle_source\nnote\t{}\n",
+            og_identity::bind::Status::SingleSource.words()
+        )
     );
     assert_eq!(
         err,

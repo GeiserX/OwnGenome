@@ -59,11 +59,13 @@ pub enum IdentityError {
     },
     /// Read groups that mix a named and an unnamed `SM`.
     MixedReadGroups { sample: String, input: String },
-    /// A single-sample VCF with no or several sample columns.
+    /// A single-sample VCF with no or several sample columns. `names`: the
+    /// first few columns' names.
     Columns {
         sample: String,
         input: String,
         count: usize,
+        names: Vec<String>,
     },
     /// A joint VCF that lacks a roster member or names one twice.
     Members {
@@ -132,15 +134,22 @@ impl fmt::Display for IdentityError {
                 sample,
                 input,
                 count,
-            } => write!(
-                f,
-                "sample '{sample}': {input} has {count} sample columns; a single-sample input needs exactly 1. {}",
-                if *count == 0 {
-                    "A sites-only VCF has no genotypes: give the sample's own VCF."
-                } else {
-                    "Give one sample's VCF, or split it with 'bcftools view -s NAME'."
+                names,
+            } => match names.first() {
+                None => write!(
+                    f,
+                    "sample '{sample}': {input} has {count} sample columns; a single-sample input needs exactly 1. A sites-only VCF has no genotypes: give the sample's own VCF."
+                ),
+                Some(first) => {
+                    let file = input.rsplit('/').next().unwrap_or(input);
+                    let more = if *count > names.len() { ", ..." } else { "" };
+                    write!(
+                        f,
+                        "sample '{sample}': {input} holds {count} samples ({}{more}); a single-sample input needs exactly 1, or the steps would mix people. Keep one with: bcftools view -s {first} -a -c 1 -Oz -o {first}.vcf.gz {file}",
+                        names.join(", ")
+                    )
                 }
-            ),
+            },
             IdentityError::Members {
                 sample,
                 input,
@@ -202,10 +211,6 @@ impl fmt::Display for IdentityError {
                         thousands(*n),
                         thousands(MIN_IDENTITY_HETS)
                     )?,
-                    Unsure::NoSites => write!(
-                        f,
-                        "sample '{sample}': no genotype check could run for {input} against {whom} (somalier's sites file is missing; ./scripts/setup.sh installs it as reference/somalier/sites.hg38.vcf.gz). Install the sites file."
-                    )?,
                     Unsure::NoAnchor => write!(
                         f,
                         "sample '{sample}': {input} carries a label of {whom}, and that sample has no genotype record to compare with (its folder is from before this check). Check that the file is not that sample's, then rename the label with 'bcftools reheader' or 'samtools reheader'."
@@ -239,8 +244,6 @@ pub enum Unsure {
     Sites(i128),
     /// Fewer hets on one side than [`MIN_IDENTITY_HETS`].
     Hets(i128),
-    /// No sketch: the sites file was missing when one side was bound.
-    NoSites,
     /// An exome or chip VCF on one side.
     Sparse,
     /// The other sample has no genotype record: its folder predates the

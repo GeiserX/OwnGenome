@@ -39,9 +39,9 @@ pub struct Input {
     pub size: u64,
     pub header_sha256: String,
     pub label: Option<String>,
-    /// `anchor`, `same`, `different-shared` (a shared label held by another
-    /// person), `known` (the label alone settled it) or
-    /// `unverified-override`.
+    /// `anchor`, `anchor-unchecked` (no sketch: no sites file), `same`,
+    /// `known` (the label alone settled it), `not-checked` (no comparison
+    /// could run: no sites file) or `unverified-override`.
     pub verdict: String,
     /// The sketch's file name in the record's folder, when one was made.
     pub sketch: Option<String>,

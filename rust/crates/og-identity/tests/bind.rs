@@ -102,6 +102,15 @@ fn ev(sketch: Option<PathBuf>, pairs: &[(&str, &str)]) -> Evidence {
             .map(|(s, f)| (s.to_string(), data(f)))
             .collect::<BTreeMap<_, _>>(),
         allow_unverified: false,
+        no_sites: false,
+    }
+}
+
+/// `ev` for a run with no somalier sites file.
+fn no_sites() -> Evidence {
+    Evidence {
+        no_sites: true,
+        ..ev(None, &[])
     }
 }
 
@@ -203,7 +212,7 @@ fn a_declared_name_from_an_earlier_run_is_settled_by_genotypes() {
         ),
     )
     .unwrap();
-    assert_eq!(o.status, Status::Checked);
+    assert_eq!(o.status, Status::Verified);
     let e = bind::bind(
         &req(&g, "C", Role::Vcf, &f, &h),
         &ev(
@@ -361,7 +370,7 @@ fn a_second_input_of_the_same_person_is_bound_and_another_person_is_refused() {
         &ev(None, &[("S", "same.pairs.tsv")]),
     )
     .unwrap();
-    assert_eq!(o.status, Status::Checked);
+    assert_eq!(o.status, Status::Verified);
     let b = Binding::load(&g.dir, "S").unwrap();
     assert_eq!(b.inputs[1].verdict, "same");
     assert_eq!(b.inputs[1].sketch, None, "only the anchor's sketch is kept");
@@ -406,7 +415,7 @@ fn the_override_accepts_a_pairing_that_cannot_be_settled_and_says_so() {
     let mut e = ev(None, &[("S", "thin.pairs.tsv")]);
     e.allow_unverified = true;
     let o = bind::bind(&req(&g, "S", Role::Gvcf, &fv, &vcf), &e).unwrap();
-    assert_eq!(o.status, Status::Override);
+    assert_eq!(o.status, Status::InconclusiveOverride);
     assert!(
         o.notices.iter().any(|n| n.contains("identity override")),
         "{:?}",
@@ -415,21 +424,136 @@ fn the_override_accepts_a_pairing_that_cannot_be_settled_and_says_so() {
 }
 
 #[test]
-fn without_a_sites_file_a_pairing_is_refused_unless_overridden() {
+fn without_a_sites_file_a_pairing_is_accepted_as_not_checked() {
     let g = Genome::new("no-sites");
     let bam = bam_header(&["S"]);
     let fb = g.input("s.bam", &bam);
-    let o = bind::bind(&req(&g, "S", Role::Bam, &fb, &bam), &ev(None, &[])).unwrap();
+    let o = bind::bind(&req(&g, "S", Role::Bam, &fb, &bam), &no_sites()).unwrap();
     assert_eq!(o.status, Status::NotChecked);
-    let vcf = vcf_header("S");
+    let vcf = vcf_header("KIT9");
     let fv = g.input("s.vcf", &vcf);
     let p = bind::plan(&req(&g, "S", Role::Vcf, &fv, &vcf)).unwrap();
     assert_eq!(p.compare[0].sketch, None);
-    let e = bind::bind(&req(&g, "S", Role::Vcf, &fv, &vcf), &ev(None, &[])).unwrap_err();
+    // Nothing ran, so nothing is refused: the pairing is bound as not
+    // checked, and the WARNING says how to turn the check on.
+    let o = bind::bind(&req(&g, "S", Role::Vcf, &fv, &vcf), &no_sites()).unwrap();
+    assert_eq!(o.status, Status::NotChecked);
+    let w = o
+        .notices
+        .iter()
+        .find(|n| n.starts_with("WARNING: sample 'S': "))
+        .unwrap_or_else(|| panic!("{:?}", o.notices));
     assert!(
-        e.to_string().contains("somalier's sites file is missing"),
-        "{e}"
+        w.contains(
+            "was not checked against the sample's first input: the run has no somalier sites file"
+        ),
+        "{w}"
     );
+    assert!(
+        w.contains("./scripts/setup.sh --sample-qc-data")
+            && w.contains("--somalier_sites (SOMALIER_SITES for the scripts)"),
+        "{w}"
+    );
+    let b = Binding::load(&g.dir, "S").unwrap();
+    assert_eq!(
+        b.inputs
+            .iter()
+            .map(|i| i.verdict.as_str())
+            .collect::<Vec<_>>(),
+        ["anchor-unchecked", "not-checked"]
+    );
+    // The label rules still apply: a roster collision is refused.
+    let swapped = vcf_header("T");
+    let ft = g.input("t.vcf", &swapped);
+    let mut r = req(&g, "S", Role::Gvcf, &ft, &swapped);
+    r.roster = Some("S\nT\n");
+    let e = bind::bind(&r, &no_sites()).unwrap_err();
+    assert!(matches!(e, IdentityError::Transposed { .. }), "{e}");
+}
+
+#[test]
+fn a_sketched_anchor_in_a_run_without_sites_file_is_still_not_checked() {
+    // The anchor was bound with the sites file; this run has none.
+    let g = Genome::new("no-sites-later");
+    anchor(&g, "S", "S");
+    let vcf = vcf_header("S");
+    let fv = g.input("s2.vcf", &format!("{vcf}later"));
+    let o = bind::bind(&req(&g, "S", Role::Gvcf, &fv, &vcf), &no_sites()).unwrap();
+    assert_eq!(
+        o.status,
+        Status::NotChecked,
+        "never verified, never single source"
+    );
+    assert!(
+        o.notices
+            .iter()
+            .any(|n| n.contains("the run has no somalier sites file"))
+    );
+}
+
+#[test]
+fn an_anchor_bound_without_sites_file_leaves_a_later_pairing_not_checked() {
+    let g = Genome::new("unsketched-anchor");
+    let bam = bam_header(&["S"]);
+    let fb = g.input("s.bam", &bam);
+    bind::bind(&req(&g, "S", Role::Bam, &fb, &bam), &no_sites()).unwrap();
+    // This run has the sites file, but the anchor has no sketch.
+    let vcf = vcf_header("S");
+    let fv = g.input("s.vcf", &vcf);
+    let o = bind::bind(
+        &req(&g, "S", Role::Vcf, &fv, &vcf),
+        &ev(Some(g.sketch("v.somalier")), &[]),
+    )
+    .unwrap();
+    assert_eq!(o.status, Status::NotChecked);
+    assert!(
+        o.notices
+            .iter()
+            .any(|n| n.contains("its first input was bound without somalier's sites file")),
+        "{:?}",
+        o.notices
+    );
+}
+
+#[test]
+fn with_a_sites_file_a_missing_comparison_is_an_error_not_a_pass() {
+    let g = Genome::new("missing-pairs");
+    anchor(&g, "S", "S");
+    let vcf = vcf_header("S");
+    let fv = g.input("s2.vcf", &format!("{vcf}x"));
+    let e = bind::bind(
+        &req(&g, "S", Role::Gvcf, &fv, &vcf),
+        &ev(Some(g.sketch("v.somalier")), &[]),
+    )
+    .unwrap_err();
+    assert!(e.to_string().contains("no somalier comparison"), "{e}");
+}
+
+#[test]
+fn the_status_words_never_read_alike() {
+    // verified, not checked and the override each have their own head
+    // word, and a caveat never reads as verified.
+    let heads: Vec<&str> = Status::ALL
+        .iter()
+        .map(|s| s.words().split(':').next().unwrap())
+        .collect();
+    assert_eq!(
+        heads,
+        [
+            "verified",
+            "one input",
+            "NOT CHECKED",
+            "INCONCLUSIVE, accepted under the override"
+        ]
+    );
+    for s in Status::ALL {
+        assert_eq!(Status::parse(s.as_str()), Some(s));
+        if s.caveat() {
+            assert!(!s.words().to_lowercase().starts_with("verified"), "{s:?}");
+        }
+    }
+    assert!(Status::NotChecked.caveat() && Status::InconclusiveOverride.caveat());
+    assert!(!Status::Verified.caveat() && !Status::SingleSource.caveat());
 }
 
 // --- shared vendor labels -----------------------------------------------------
@@ -454,7 +578,7 @@ fn two_people_with_the_same_vendor_label_are_both_accepted() {
         ),
     )
     .unwrap();
-    assert_eq!(o.status, Status::Checked);
+    assert_eq!(o.status, Status::Verified);
     assert!(
         o.notices[0].contains(
             "input label 'sample1' is also a label of 'A'; the genotypes show two people"
@@ -772,7 +896,11 @@ fn no_message_names_a_sketch_the_private_folder_or_a_genotype() {
         &ev(None, &[]),
     )
     .map_err(|e| messages.push(e.to_string()));
-    assert!(messages.len() >= 7, "{messages:?}");
+    let fw = g.input("w.vcf", "w");
+    if let Ok(o) = bind::bind(&req(&g, "S", Role::Vcf, &fw, &vcf), &no_sites()) {
+        messages.extend(o.notices);
+    }
+    assert!(messages.len() >= 8, "{messages:?}");
     for m in &messages {
         for bad in [".somalier", PRIVATE_DIR, "0/1", "1/1", "GT:"] {
             assert!(!m.contains(bad), "a message names '{bad}': {m}");

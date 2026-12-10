@@ -112,7 +112,7 @@ process IDENTITY_BIND {
     stub:
     """
     mkdir -p 'rec/${meta.id}'
-    printf 'key\\tvalue\\nsample\\t%s\\nidentity\\tnot_checked\\ninputs\\t0\\n' '${meta.id}' > '${meta.id}.identity.tsv'
+    printf 'key\\tvalue\\nsample\\t%s\\nidentity\\tnot_checked\\ninputs\\t0\\nnote\\tNOT CHECKED: a stub run\\n' '${meta.id}' > '${meta.id}.identity.tsv'
     printf '"%s":\\n    somalier: %s\\n    owngenome: stub\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" > versions.yml
     """
 }

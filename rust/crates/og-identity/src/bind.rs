@@ -15,8 +15,12 @@
 //!   earlier run) is compared with that sample's anchor: a different person
 //!   shares it; the same person is refused. Two chips share it with no
 //!   comparison: a chip needs no genotype rule.
-//! - Too few sites, no sketch to compare (no sites file), or an exome or
-//!   chip VCF in a comparison is refused unless the operator overrides it.
+//! - A comparison that ran and could not decide (too few sites or hets, an
+//!   exome or chip VCF, a holder with no record) is refused unless the
+//!   operator overrides it.
+//! - Without somalier's sites file no comparison runs: the label rules
+//!   still apply, the input is accepted as not checked, and a WARNING says
+//!   how to turn the check on. A refusal needs a check that ran.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -128,44 +132,111 @@ pub struct Evidence {
     pub pairs: BTreeMap<String, String>,
     /// The operator accepts a pairing the genotypes cannot settle.
     pub allow_unverified: bool,
+    /// The run has no somalier sites file: no comparison could run.
+    pub no_sites: bool,
 }
 
-/// The identity status a report shows for a sample.
+/// The identity status a report shows for a sample. Each has its own code
+/// and its own words, and no two read alike: a report must never show an
+/// input that was not checked, or one accepted under the override, as
+/// verified.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
     /// Two sources were compared and are one person.
-    Checked,
+    Verified,
     /// One source, with a sketch: labels checked, nothing to compare yet.
     SingleSource,
-    /// No sketch (no sites file): labels only.
+    /// No comparison ran (no sites file when an input was bound): labels
+    /// only.
     NotChecked,
-    /// The operator accepted a pairing the genotypes could not settle.
-    Override,
+    /// The genotypes could not settle a pairing, and the operator accepted
+    /// it.
+    InconclusiveOverride,
 }
 
 impl Status {
+    pub const ALL: [Status; 4] = [
+        Status::Verified,
+        Status::SingleSource,
+        Status::NotChecked,
+        Status::InconclusiveOverride,
+    ];
+
+    /// The code in the status file, the summary and facts.
     pub fn as_str(self) -> &'static str {
         match self {
-            Status::Checked => "checked",
+            Status::Verified => "verified",
             Status::SingleSource => "single_source",
             Status::NotChecked => "not_checked",
-            Status::Override => "override",
+            Status::InconclusiveOverride => "inconclusive_override",
         }
+    }
+
+    pub fn parse(s: &str) -> Option<Status> {
+        Status::ALL.into_iter().find(|v| v.as_str() == s)
+    }
+
+    /// What the status means, for the reports, og-live and the status file.
+    /// Each starts with its own head word.
+    pub fn words(self) -> &'static str {
+        match self {
+            Status::Verified => {
+                "verified: somalier's genotypes show the sample's inputs are one person"
+            }
+            Status::SingleSource => {
+                "one input: its label was read and its genotypes kept; there was no second input to compare them with"
+            }
+            Status::NotChecked => {
+                "NOT CHECKED: the genotypes were not compared, because somalier's sites file was missing when an input was bound; only the labels were read. To check, install it (setup.sh --sample-qc-data) and pass --somalier_sites (SOMALIER_SITES for the scripts)"
+            }
+            Status::InconclusiveOverride => {
+                "INCONCLUSIVE, accepted under the override: the genotype check could not tie the inputs to one person, and the run was told to accept them (--allow_unverified_identity, OG_IDENTITY_UNVERIFIED=accept for the scripts)"
+            }
+        }
+    }
+
+    /// A status the reports flag: the inputs were not shown to be one
+    /// person, though there was more than one or none was sketched.
+    pub fn caveat(self) -> bool {
+        matches!(self, Status::NotChecked | Status::InconclusiveOverride)
     }
 
     /// The status of a sample's record.
     pub fn of(b: &Binding) -> Status {
         if b.inputs.iter().any(|i| i.verdict == "unverified-override") {
-            Status::Override
-        } else if b.anchor_input().is_none_or(|a| a.sketch.is_none()) {
+            Status::InconclusiveOverride
+        } else if b.anchor_input().is_none_or(|a| a.sketch.is_none())
+            || b.inputs.iter().any(|i| i.verdict == "not-checked")
+        {
             Status::NotChecked
         } else if b.inputs.iter().any(|i| i.verdict == "same") || b.aliases.iter().any(|a| a.shared)
         {
-            Status::Checked
+            Status::Verified
         } else {
             Status::SingleSource
         }
     }
+}
+
+/// Why no comparison ran for one pair.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NotRun {
+    /// The run has no sites file.
+    NoSites,
+    /// The anchor was bound without one, so it has no sketch.
+    AnchorUnsketched,
+}
+
+/// The WARNING of an input bound with no comparison.
+pub fn not_checked_warning(sample: &str, input: &str, whom: &str, unsketched: bool) -> String {
+    let why = if unsketched {
+        "its first input was bound without somalier's sites file, so there is no sketch to compare with"
+    } else {
+        "the run has no somalier sites file"
+    };
+    format!(
+        "WARNING: sample '{sample}': {input} was not checked against {whom}: {why}. Its label was read; its genotypes were not compared, and every report shows the sample as not checked. To turn the check on, install the sites file (./scripts/setup.sh --sample-qc-data) and pass it with --somalier_sites (SOMALIER_SITES for the scripts)."
+    )
 }
 
 /// What a bind did.
@@ -276,6 +347,7 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
     }
     let label_text = p.label.clone().unwrap_or_default();
     let mut overridden = false;
+    let mut not_run = Vec::new();
     let mut same_as_anchor = false;
     let mut shared = false;
     for c in &p.compare {
@@ -296,6 +368,16 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
             shared = true;
             continue;
         }
+        let whom = if c.own {
+            "the sample's first input".to_owned()
+        } else {
+            format!("sample '{}', which carries the same label", c.with)
+        };
+        // No sites file: nothing ran, so nothing is refused.
+        if ev.no_sites {
+            not_run.push((whom, NotRun::NoSites));
+            continue;
+        }
         let verdict = if c.method == Method::Cannot {
             Err(Unsure::Sparse)
         } else {
@@ -307,7 +389,16 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
                     v => Ok(v),
                 },
                 _ if !c.anchored => Err(Unsure::NoAnchor),
-                _ => Err(Unsure::NoSites),
+                (None, _) => {
+                    not_run.push((whom, NotRun::AnchorUnsketched));
+                    continue;
+                }
+                (Some(_), None) => {
+                    return Err(IdentityError::Io(format!(
+                        "sample '{}': no somalier comparison of {input} with sample '{}' was given (og identity bind needs --pairs {}=PAIRS.tsv, or --no-sites when the run has no sites file)",
+                        req.sample, c.with, c.with
+                    )));
+                }
             }
         };
         match (c.own, verdict) {
@@ -353,6 +444,14 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
             req.sample
         ));
     }
+    for (whom, why) in &not_run {
+        notices.push(not_checked_warning(
+            req.sample,
+            &input,
+            whom,
+            *why == NotRun::AnchorUnsketched,
+        ));
+    }
     let mut sketch = None;
     if p.first
         && let Some(src) = &ev.sketch
@@ -372,6 +471,8 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
         } else {
             "anchor-unchecked"
         }
+    } else if !not_run.is_empty() {
+        "not-checked"
     } else if same_as_anchor {
         "same"
     } else {
