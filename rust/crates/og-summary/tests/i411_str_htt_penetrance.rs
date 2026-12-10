@@ -643,3 +643,41 @@ fn a_broken_table_is_refused_and_a_missing_one_labels_nothing() {
         other => panic!("{other:?}"),
     }
 }
+
+/// HDL2 (JPH3 29-39 CTG): Stranger reads such a count as a bare
+/// `pre_mutation`. GeneReviews calls it of uncertain significance, a
+/// possible premutation or reduced penetrance, so the summary names the
+/// range, an uncertain note and its source. 40 or more is a confirmation
+/// reading, and a normal count gets neither.
+#[test]
+fn jph3_names_its_uncertain_hdl2_range() {
+    let one = |tag: &str, cn: &str, st: &str| {
+        let (a, b) = cn.split_once('/').unwrap();
+        let ci = format!("{a}-{a}/{b}-{b}");
+        let ls = loci(
+            tag,
+            &rec("JPH3", SPAN2, cn, &ci, ["12/9", "0/0", "0/0"], st),
+        );
+        locus(&ls, "JPH3").clone()
+    };
+    let status = |l: &Value| get(l, "clinical_status").map(|v| text(v).to_owned());
+    let band = one("JPH3-band", "15/33", "normal,pre_mutation");
+    assert_eq!(status(&band).as_deref(), Some("uncertain"), "{band:?}");
+    assert_eq!(text(at(&band, &["penetrance"])), "29-39", "{band:?}");
+    let note = text(at(&band, &["clinical_note"]));
+    assert!(
+        note.contains("Huntington disease-like 2") && note.contains("reduced penetrance"),
+        "{band:?}"
+    );
+    assert!(
+        text(at(&band, &["clinical_citation"])).contains("NBK1529"),
+        "{band:?}"
+    );
+    assert_eq!(text(at(&band, &["status"])), "normal,pre_mutation");
+    let full = one("JPH3-full", "15/45", "normal,full_mutation");
+    assert!(get(&full, "penetrance").is_none(), "{full:?}");
+    assert_eq!(status(&full).as_deref(), Some("action"), "{full:?}");
+    let normal = one("JPH3-normal", "15/20", "normal");
+    assert!(get(&normal, "penetrance").is_none(), "{normal:?}");
+    assert!(status(&normal).is_none(), "{normal:?}");
+}
