@@ -672,9 +672,10 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
         for c in &ambiguous {
             let more = if c.phenotypes.len() > 5 { ", ..." } else { "" };
             lines.push(format!(
-                "  {} -- {} possible diplotypes with different phenotypes ({}{more}).",
+                "  {} -- {} possible diplotypes, {} different phenotypes ({}{more}).",
                 c.gene,
                 c.labels.len(),
+                c.phenotypes.len(),
                 c.phenotypes[..c.phenotypes.len().min(5)].join(", ")
             ));
         }
