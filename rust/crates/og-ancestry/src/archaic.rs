@@ -68,6 +68,11 @@ const MIN_LOD: f64 = 4.0;
 const MIN_LENGTH: i64 = 50_000;
 const TOP: usize = 10;
 const SEGMENT_HEADER: &str = "chrom\tstart\tend\tlength_bp\tancestry\tmatched\tlod\tgenes";
+/// The line above the segments' header: a merged segment's `lod` is the
+/// highest LOD of the calls merged into it, each the evidence for its own
+/// interval against one archaic genome, not the support of the whole
+/// merged length.
+const LOD_NOTE: &str = "# lod: the highest IBDmix LOD among the calls merged into the segment, not the support of its whole length";
 const CAVEAT: &str = "IBDmix finds stretches where your genome matches a Neanderthal or the Denisovan genome more \
 closely than the allele frequencies of a modern population explain. A stretch counts when either \
 of your two copies carries it, and the share is of the analysed span of the autosomes. Some of what \
@@ -1665,7 +1670,7 @@ fn cmd_report(a: &Args, out: &mut dyn Write) -> Out<()> {
     std::fs::create_dir_all(out_dir).map_err(|e| cannot_write(Path::new(out_dir), &e))?;
 
     let seg_name = format!("{sample}_archaic_segments.tsv");
-    let mut text = format!("{SEGMENT_HEADER}\n");
+    let mut text = format!("{LOD_NOTE}\n{SEGMENT_HEADER}\n");
     for (c, s, e, anc, who, lod) in &rows {
         let g = genes_of(c, *s, *e);
         text += &format!(
@@ -1795,7 +1800,7 @@ fn cmd_report(a: &Args, out: &mut dyn Write) -> Out<()> {
         for (c, s, e, anc, who, lod) in &longest {
             let g = genes_of(c, *s, *e);
             lines.push(format!(
-                "    {c}:{s}-{e}  {} Mb  {anc} ({}, LOD {})  genes: {}",
+                "    {c}:{s}-{e}  {} Mb  {anc} ({}, max LOD {} of the merged calls)  genes: {}",
                 fixed((e - s) as f64 / 1e6, 2),
                 who.join("/"),
                 fixed(*lod, 0),

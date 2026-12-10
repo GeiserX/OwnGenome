@@ -44,7 +44,7 @@ dk() { local img=$1; shift; docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp 
 kv() { awk -F'\t' -v k="$2" '$1 == k {print $2}' "${G}/$1/archaic/$1_archaic.tsv" 2>/dev/null; }
 # covered SAMPLE ANCESTRY FROM TO: bp of FROM-TO under the sample's segments of that ancestry
 covered() {
-  awk -F'\t' -v a="$2" -v f="$3" -v t="$4" 'NR > 1 && $1 == "chr22" && $5 == a {
+  awk -F'\t' -v a="$2" -v f="$3" -v t="$4" '!/^#/ && $1 == "chr22" && $5 == a {
       s = ($2 > f ? $2 : f); e = ($3 < t ? $3 : t); if (e > s) n += e - s } END {print n + 0}' \
     "${G}/$1/archaic/$1_archaic_segments.tsv" 2>/dev/null
 }
@@ -174,7 +174,7 @@ echo "  chr22 Neanderthal bp: ${NEA} (published EUR: lowest 51000, p5 153000, me
 printf '#### Step 43 HG002 chr22 Neanderthal\n\n%s bp. Published EUR calls of Chen et al. on chr22: lowest 51000, median 541000, 95th 1132000, highest 1716000 bp.\n\n' \
   "${NEA:-0}" >> "$E2E_NOTES"
 check "the segments file has its header" has '^chrom	start	end	length_bp	ancestry	matched	lod	genes$' \
-  "$(head -n 1 "${G}/${H}/archaic/${H}_archaic_segments.tsv" 2>/dev/null)"
+  "$(grep -v '^#' "${G}/${H}/archaic/${H}_archaic_segments.tsv" 2>/dev/null | head -n 1)"
 
 # --- PLANT: one chromosome copied from Vindija over 1 Mb -------------------------------------
 { dk "$BCFTOOLS_IMAGE" bcftools view -h "${T}/hg002.vcf.gz"
@@ -189,10 +189,10 @@ step "$P"
 cat "${G}/${P}/archaic/${P}_archaic_segments.tsv" 2>/dev/null | head -20
 check_ge "a Neanderthal segment covers 70% of the planted window (bp)" "$(covered "$P" Neanderthal "$W_FROM" "$W_TO")" 700000
 check "and it names Vindija among the genomes it matches" \
-  awk -F'\t' -v f="$W_FROM" -v t="$W_TO" 'NR > 1 && $5 == "Neanderthal" && $2 < t && $3 > f && $6 ~ /Vindija/ {ok = 1} END {exit !ok}' \
+  awk -F'\t' -v f="$W_FROM" -v t="$W_TO" '!/^#/ && $5 == "Neanderthal" && $2 < t && $3 > f && $6 ~ /Vindija/ {ok = 1} END {exit !ok}' \
   "${G}/${P}/archaic/${P}_archaic_segments.tsv"
 check "the segment lists the protein-coding genes it crosses" \
-  awk -F'\t' -v f="$W_FROM" -v t="$W_TO" 'NR > 1 && $5 == "Neanderthal" && $2 < t && $3 > f && $8 ~ /[A-Z]/ {ok = 1} END {exit !ok}' \
+  awk -F'\t' -v f="$W_FROM" -v t="$W_TO" '!/^#/ && $5 == "Neanderthal" && $2 < t && $3 > f && $8 ~ /[A-Z]/ {ok = 1} END {exit !ok}' \
   "${G}/${P}/archaic/${P}_archaic_segments.tsv"
 NP=$(kv "$P" neanderthal_bp) NH=$(kv "$H" neanderthal_bp)
 check_ge "the plant adds Neanderthal sequence to HG002's (bp)" "$(( ${NP:-0} - ${NH:-0} ))" 1

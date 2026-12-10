@@ -107,7 +107,7 @@ With `run-all.sh`: step 43 runs once the table is installed (`ARCHAIC_DIR=none` 
 | File | Contents |
 |---|---|
 | `archaic/${SAMPLE}_archaic.tsv` | key and value: population, analysed span, Neanderthal and Denisovan segment count, total bp, percent and longest segment, `longest_1` to `longest_10` |
-| `archaic/${SAMPLE}_archaic_segments.tsv` | every segment: `chrom`, `start`, `end`, `length_bp`, `ancestry` (Neanderthal or Denisovan), `matched` (the archaic genomes it matches), `lod`, `genes` |
+| `archaic/${SAMPLE}_archaic_segments.tsv` | every segment: `chrom`, `start`, `end`, `length_bp`, `ancestry` (Neanderthal or Denisovan), `matched` (the archaic genomes it matches), `lod` (the highest LOD among the IBDmix calls merged into the segment, not the support of its whole length; a comment line above the header says so), `genes` |
 | `archaic/${SAMPLE}_archaic.txt` | the same in plain text, with the caveat |
 | `archaic/work/ibdmix/` | IBDmix's own output per chromosome and archaic genome (bash step) |
 

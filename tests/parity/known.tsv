@@ -793,3 +793,9 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+archaic-report	genes	rep/S_archaic.txt	the LOD of a merged segment is labelled the highest LOD of the merged calls
+archaic-report	genes	rep/S_archaic_segments.tsv	the LOD of a merged segment is labelled the highest LOD of the merged calls
+archaic-report	genes	stdout	the LOD of a merged segment is labelled the highest LOD of the merged calls
+archaic-report	no-genes	rep/S_archaic.txt	the LOD of a merged segment is labelled the highest LOD of the merged calls
+archaic-report	no-genes	rep/S_archaic_segments.tsv	the LOD of a merged segment is labelled the highest LOD of the merged calls
+archaic-report	no-genes	stdout	the LOD of a merged segment is labelled the highest LOD of the merged calls

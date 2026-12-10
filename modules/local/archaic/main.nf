@@ -172,7 +172,7 @@ process ARCHAIC_REPORT {
     stub:
     """
     printf 'key\\tvalue\\nsample\\t${meta.id}\\n' > ${meta.id}_archaic.tsv
-    printf 'chrom\\tstart\\tend\\tlength_bp\\tancestry\\tmatched\\tlod\\tgenes\\n' > ${meta.id}_archaic_segments.tsv
+    printf '# lod: the highest IBDmix LOD among the calls merged into the segment, not the support of its whole length\\nchrom\\tstart\\tend\\tlength_bp\\tancestry\\tmatched\\tlod\\tgenes\\n' > ${meta.id}_archaic_segments.tsv
     echo stub > ${meta.id}_archaic.txt
 
     cat <<-END_VERSIONS > versions.yml
