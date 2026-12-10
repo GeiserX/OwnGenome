@@ -349,13 +349,24 @@ mosaic_call\tdetected\nmosaic_depth_ratio\t0.8\nmosaic_floor\tinf\nmosaic_x_het_
         get(section(&summary(&d, "S"), "mosaic_sex_loss"), "state"),
         &s("missing")
     );
+    // Depth and allele fractions that disagree are a call of their own.
+    d.put(
+        "S/qc/S_sample_qc.tsv",
+        "key\tvalue\ninferred_sex\tfemale\nmosaic_call\tinconclusive\n",
+    );
+    assert_eq!(
+        get(section(&summary(&d, "S"), "mosaic_sex_loss"), "state"),
+        &s("ok")
+    );
     d.put(
         "S/qc/S_sample_qc.tsv",
         "key\tvalue\ninferred_sex\tmale\nmosaic_call\tmaybe\n",
     );
     assert_eq!(
         get(section(&summary(&d, "S"), "mosaic_sex_loss"), "note"),
-        &s("S_sample_qc.tsv has no mosaic_call row (detected, not_detected, gain, not_estimated)")
+        &s(
+            "S_sample_qc.tsv has no mosaic_call row (detected, not_detected, gain, inconclusive, not_estimated)"
+        )
     );
     d.put("S/qc/S_sample_qc.tsv", "key\tvalue\nsex_check\tok\n");
     assert_eq!(

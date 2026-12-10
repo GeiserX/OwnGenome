@@ -10,6 +10,9 @@ use crate::{html, text};
 
 const KEY: &str = "mosaic_sex_loss";
 
+/// The words of a woman's call when depth and allele fractions disagree.
+pub const INCONCLUSIVE: &str = "inconclusive: depth and allele fractions disagree";
+
 /// The words and badge colour of each call; a call not listed reads as it
 /// is, in grey.
 fn call_label(call: &str) -> Option<(&'static str, Colour)> {
@@ -17,6 +20,7 @@ fn call_label(call: &str) -> Option<(&'static str, Colour)> {
         "detected" => Some(("detected", Colour::Yellow)),
         "not_detected" => Some(("not detected above 10%", Colour::Gray)),
         "gain" => Some(("an extra copy, not a loss", Colour::Yellow)),
+        "inconclusive" => Some((INCONCLUSIVE, Colour::Gray)),
         "not_estimated" => Some(("not estimated", Colour::Gray)),
         _ => None,
     }
@@ -136,4 +140,31 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         cards: vec![card],
         files: Vec::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_disagreement_reads_inconclusive_never_detected() {
+        let s = Summary::parse(
+            r#"{"sections": {"mosaic_sex_loss": {"state": "ok", "data": {
+                "call": "inconclusive", "chrom": "chrX",
+                "reason": "depth and allele fractions disagree"}}}}"#,
+        )
+        .unwrap();
+        let text = text(&s).unwrap().join("\n");
+        assert!(
+            text.contains("chrX: inconclusive: depth and allele fractions disagree"),
+            "{text}"
+        );
+        assert!(!text.contains("detected"), "{text}");
+        let html = html(&s).unwrap();
+        assert!(
+            format!("{:?}", html.cards).contains(INCONCLUSIVE),
+            "{:?}",
+            html.cards
+        );
+    }
 }

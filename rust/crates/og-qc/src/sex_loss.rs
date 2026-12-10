@@ -744,7 +744,7 @@ pub fn estimate(
     set("mosaic_chrom", format!("chr{chrom}"));
     set("mosaic_depth_ratio_expected", fmt::fixed(sex.expected(), 1));
     let mut why: Vec<String> = Vec::new();
-    let (mut dep_lo, mut dep_hi, mut af_lo) = (None, None, None);
+    let (mut dep_lo, mut dep_hi, mut af_lo, mut af_hi) = (None, None, None, None);
     match regions.filter(|p| !p.is_empty()) {
         None => why.push(
             "no mosdepth windows (step 16b's <sample>.regions.bed.gz): depth not read".to_owned(),
@@ -774,7 +774,7 @@ pub fn estimate(
                     set("mosaic_loss_af", fmt3(a.loss));
                     set("mosaic_loss_af_low", fmt3(a.low));
                     set("mosaic_loss_af_high", fmt3(a.high));
-                    af_lo = Some(a.low);
+                    (af_lo, af_hi) = (Some(a.low), Some(a.high));
                 }
                 Ok(Err(reason)) => why.push(format!("allele fractions not estimated: {reason}")),
                 Err(e) => why.push(format!(
@@ -804,6 +804,19 @@ pub fn estimate(
             ),
         );
         "gain"
+    } else if dep_lo.is_some_and(|l| l > FLOOR) && af_hi.is_some_and(|h| h < FLOOR) {
+        // A loss of one X in a share of the cells shifts every heterozygous
+        // chrX site: allele fractions that rule it out outweigh a depth drop.
+        why.insert(
+            0,
+            format!(
+                "depth and allele fractions disagree: chrX depth fell, but its allele fractions \
+                 put a loss of {what} below {floor}, and a real loss would shift them; a depth \
+                 artefact (GC content, mappability, contamination) or a partial change, not \
+                 the loss of an X"
+            ),
+        );
+        "inconclusive"
     } else if dep_lo.is_some_and(|l| l > FLOOR) {
         why.insert(
             0,
