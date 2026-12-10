@@ -793,3 +793,26 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# The FUT2 note pairs c.461G>A with p.Trp154Ter (NM_000511.6) and the original c.428G>A with W143X.
+traits	apoe-00	traits-out.tsv	the FUT2 note pairs NM_000511.6:c.461G>A with p.Trp154Ter and the original c.428G>A with W143X
+traits	apoe-01	traits-out.tsv	the FUT2 note pairs NM_000511.6:c.461G>A with p.Trp154Ter and the original c.428G>A with W143X
+traits	apoe-02	traits-out.tsv	the FUT2 note pairs NM_000511.6:c.461G>A with p.Trp154Ter and the original c.428G>A with W143X
+traits	apoe-10	traits-out.tsv	the FUT2 note pairs NM_000511.6:c.461G>A with p.Trp154Ter and the original c.428G>A with W143X
+traits	apoe-11	traits-out.tsv	the FUT2 note pairs NM_000511.6:c.461G>A with p.Trp154Ter and the original c.428G>A with W143X
+traits	apoe-12	traits-out.tsv	the FUT2 note pairs NM_000511.6:c.461G>A with p.Trp154Ter and the original c.428G>A with W143X
+traits	apoe-20	traits-out.tsv	the FUT2 note pairs NM_000511.6:c.461G>A with p.Trp154Ter and the original c.428G>A with W143X
+traits	apoe-21	traits-out.tsv	the FUT2 note pairs NM_000511.6:c.461G>A with p.Trp154Ter and the original c.428G>A with W143X
+traits	apoe-22	traits-out.tsv	the FUT2 note pairs NM_000511.6:c.461G>A with p.Trp154Ter and the original c.428G>A with W143X
+traits	duplicate	traits-out.tsv	the FUT2 note pairs NM_000511.6:c.461G>A with p.Trp154Ter and the original c.428G>A with W143X
+traits	empty	traits-out.tsv	the FUT2 note pairs NM_000511.6:c.461G>A with p.Trp154Ter and the original c.428G>A with W143X
+traits	half	traits-out.tsv	the FUT2 note pairs NM_000511.6:c.461G>A with p.Trp154Ter and the original c.428G>A with W143X
+traits	missing	traits-out.tsv	the FUT2 note pairs NM_000511.6:c.461G>A with p.Trp154Ter and the original c.428G>A with W143X
+traits	other	traits-out.tsv	the FUT2 note pairs NM_000511.6:c.461G>A with p.Trp154Ter and the original c.428G>A with W143X
+traits	phase-empty	traits-out.tsv	the FUT2 note pairs NM_000511.6:c.461G>A with p.Trp154Ter and the original c.428G>A with W143X
+traits	phase-phased	traits-out.tsv	the FUT2 note pairs NM_000511.6:c.461G>A with p.Trp154Ter and the original c.428G>A with W143X
+traits	phase-split	traits-out.tsv	the FUT2 note pairs NM_000511.6:c.461G>A with p.Trp154Ter and the original c.428G>A with W143X
+traits	reference	traits-out.tsv	the FUT2 note pairs NM_000511.6:c.461G>A with p.Trp154Ter and the original c.428G>A with W143X
+traits	shared-vocabulary	traits-out.tsv	the FUT2 note pairs NM_000511.6:c.461G>A with p.Trp154Ter and the original c.428G>A with W143X
+traits	single	traits-out.tsv	the FUT2 note pairs NM_000511.6:c.461G>A with p.Trp154Ter and the original c.428G>A with W143X
+traits	triple	traits-out.tsv	the FUT2 note pairs NM_000511.6:c.461G>A with p.Trp154Ter and the original c.428G>A with W143X

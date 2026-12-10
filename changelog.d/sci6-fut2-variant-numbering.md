@@ -1,0 +1,1 @@
+- The FUT2 secretor row's note (step 42) now pairs each numbering with its own protein change: NM_000511.6:c.461G>A is p.Trp154Ter on the current transcript, and W143X is c.428G>A in the original numbering. It had written c.461G>A next to W143X.
