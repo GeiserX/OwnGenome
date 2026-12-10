@@ -908,13 +908,16 @@ fn mito_reports_show_polyc_and_annotation_status() {
         has(
             txt,
             &[
-                "Heteroplasmic (AF 0.05 to 0.95, outside the D-loop poly-C tracts): 1",
-                "Length heteroplasmy in the D-loop poly-C tracts (m.303-315, m.16184-16193; common, usually technical): 2",
+                "Heteroplasmic (AF 0.05 to 0.95, outside the D-loop length-variable tracts): 1",
+                "Length heteroplasmy in the D-loop length-variable tracts (m.303-315, m.514-524, m.568-573, m.16184-16193; common, usually technical): 2",
                 "ClinVar and gnomAD: not annotated (no annotation table",
                 "MITO_VARIANTS",
             ],
         );
-        has(html, &["Length heteroplasmy in the D-loop poly-C tracts"]);
+        has(
+            html,
+            &["Length heteroplasmy in the D-loop length-variable tracts"],
+        );
     });
     put_mito_databases(&d);
     annotate_mito(&d, true);
