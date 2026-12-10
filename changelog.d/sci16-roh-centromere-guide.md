@@ -1,0 +1,1 @@
+- Docs: the ROH guide no longer tells readers to ignore runs near centromeres, and the step 11 example in the results guide shows what the step prints now. Step 11 already takes the part of a run inside a centromere or heterochromatin band out of its length; what is left is real, and dropping it by hand would shrink the total and could hide a run behind the UPD flag.

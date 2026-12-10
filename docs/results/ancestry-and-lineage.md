@@ -19,9 +19,9 @@ Add up the autosomal segments of 5 Mb or more and compare the total with the tab
 - **Many small segments (1-5 Mb):** population-level background, typical of population isolates (Ashkenazi, Finnish, etc.)
 - **One chromosome carrying most of the long runs:** possible uniparental disomy rather than related parents. The reports flag a chromosome when its segments of 5 Mb or more add up to at least 20 Mb and to more than half of all such autosomal segments ([step 11](../11-roh-analysis.md#one-chromosome-carrying-most-of-the-runs-possible-uniparental-disomy)). The flag lists overlapping imprinted regions with PubMed citations and names no syndrome; when chromosome scope is partial or unverified, the reports show F_ROH over the covered autosomes with no relationship band or UPD flag
 
-### Centromeric Artifacts
+### Centromeres and Heterochromatin { #centromeric-artifacts }
 
-Some apparent ROH near centromeres are artifacts of low-coverage sequencing in repetitive regions. These can be ignored.
+The step already removes the part of a run that lies in a centromere or heterochromatin band, where few markers map and runs are artefacts. The length the report gives is the part outside the bands, and it is real: do not subtract anything by hand. A run next to a centromere can matter, for example near the imprinted 15q11-q13 region beside the chromosome 15 centromere ([step 11](../11-roh-analysis.md#centromere-and-heterochromatin-bands)).
 
 ---
 
