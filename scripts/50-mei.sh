@@ -45,7 +45,9 @@ validate_sample "$SAMPLE"
 require_image MEGANE_IMAGE SAMTOOLS_IMAGE OG_IMAGE
 case "$SEX" in
   male|female) ;;
-  "") SEX=unknown ;;
+  # MEGAnE's own default: it estimates the sex from the chrX and chrY depth.
+  # "unknown" would read both as diploid, which MEGAnE does not recommend.
+  "") SEX=auto ;;
   *) echo "ERROR: sex must be 'male' or 'female' (or left out), got '${SEX}'." >&2; exit 2 ;;
 esac
 
@@ -85,7 +87,11 @@ if [ -d "${ANNOTATIONS_DIR}/Annotations_Human/Genes/GRCh38" ]; then
 fi
 echo "BAM: ${BAM}"
 echo "k-mer set: ${MK}"
-echo "Sex: ${SEX}"
+if [ "$SEX" = auto ]; then
+  echo "Sex: not declared (MEGAnE estimates it from the chrX and chrY depth)"
+else
+  echo "Sex: ${SEX}"
+fi
 if $ANNOTSV; then
   echo "AnnotSV: ${ANNOTATIONS_DIR}/"
 else
