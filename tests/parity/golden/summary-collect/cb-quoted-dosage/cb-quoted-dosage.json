@@ -1,7 +1,7 @@
 {
  "schema_version": 2,
  "sample": "S",
- "generated_utc": "2026-11-19 23:00 UTC",
+ "generated_utc": "2026-12-07 23:45 UTC",
  "run": {
   "status_file": true,
   "started_utc": "2020-01-01 00:00 UTC",
@@ -414,17 +414,12 @@
       "stars": 2,
       "gq": 50,
       "dp": 30,
-      "low_confidence": false,
+      "low_confidence": true,
+      "call_evidence": "The cDNA read check flagged this allele as a possible artefact: 6 of the 12 reads that carry it are clipped at an exon edge, and 0 of the 10 reference reads are (a flag needs at least 2 reads with the allele, at least half of them clipped, and at most 20% of the reference reads clipped), as spliced cDNA or a transgene gives. Confirm with clinical testing",
       "inheritance": "AR",
       "condition": "MUTYH-related polyposis",
       "genotype": "unknown",
-      "zygosity": "unknown",
-      "interpretation": "result unclear; confirm with clinical testing",
-      "clinical_assessment": {
-       "version": 4,
-       "outcome": "unclear",
-       "witness": []
-      }
+      "zygosity": "unknown"
      },
      {
       "gene": "HFE",
@@ -560,6 +555,175 @@
       }
      }
     ]
+   }
+  },
+  "acmg_sf": {
+   "title": "ACMG secondary findings",
+   "step": "06",
+   "state": "ok",
+   "source": "clinvar/S_clinvar_hits.vcf",
+   "file_date": "2021-03-04 05:06 UTC",
+   "note": null,
+   "data": {
+    "version": "ACMG SF v3.3",
+    "genes_on_list": 84,
+    "rules": "assets/acmg_sf.tsv",
+    "clinvar_hits": [
+     {
+      "gene": "BRCA1",
+      "variant": "chr17:43057100 C>T",
+      "significance": "Pathogenic",
+      "stars": 3,
+      "low_confidence": false,
+      "combined_allele": "part of a combined allele: chr17:43057100 C>T, chr17:43057102 A>G; unphased, so the parts may sit on different haplotypes",
+      "genotype": "unknown",
+      "interpretation": "result unclear; confirm with clinical testing",
+      "clinical_assessment": {
+       "version": 4,
+       "outcome": "unclear",
+       "witness": []
+      },
+      "rule": "All P and LP",
+      "rule_note": null,
+      "severity": null
+     }
+    ],
+    "clinvar_checked": true,
+    "high_impact": [
+     {
+      "gene": "MUTYH",
+      "variant": "chr1:45332000 G>A",
+      "consequence": "stop_gained",
+      "transcript": "MANE",
+      "frequency": "rare",
+      "frequency_unknown": false,
+      "weak_call": false,
+      "call_note": null,
+      "gq": 40,
+      "dp": 30,
+      "ad": "15,15",
+      "genotype": "het"
+     },
+     {
+      "gene": "MSH2",
+      "variant": "chr2:47414000 A>AT",
+      "consequence": "frameshift_variant",
+      "transcript": "CANONICAL",
+      "frequency": "rare",
+      "frequency_unknown": false,
+      "weak_call": true,
+      "call_note": "alt reads 0.07 of the depth on a heterozygote",
+      "gq": 50,
+      "dp": 30,
+      "ad": "28,2",
+      "genotype": "het"
+     },
+     {
+      "gene": "HFE",
+      "variant": "chr6:26093000 C>T",
+      "consequence": "stop_gained",
+      "transcript": "CANONICAL",
+      "frequency": "unknown",
+      "frequency_unknown": true,
+      "weak_call": true,
+      "call_note": "GQ 12 < 20; DP 5 < 8; alt reads 0.57 of the depth on a homozygous call",
+      "gq": 12,
+      "dp": 5,
+      "ad": "3,4",
+      "genotype": "hom"
+     }
+    ],
+    "high_impact_checked": true,
+    "high_impact_rare": 1,
+    "high_impact_weak": 2,
+    "high_impact_frequency_unknown": 1,
+    "high_impact_unverified": 1,
+    "structural": [],
+    "structural_checked": true,
+    "structural_note": null,
+    "not_reported": [
+     {
+      "gene": "MUTYH",
+      "variant": "chr1:45331556 C>T",
+      "significance": "Pathogenic",
+      "stars": 2,
+      "low_confidence": true,
+      "call_evidence": "The cDNA read check flagged this allele as a possible artefact: 6 of the 12 reads that carry it are clipped at an exon edge, and 0 of the 10 reference reads are (a flag needs at least 2 reads with the allele, at least half of them clipped, and at most 20% of the reference reads clipped), as spliced cDNA or a transgene gives. Confirm with clinical testing",
+      "genotype": "unknown",
+      "source": "ClinVar",
+      "reason": "The cDNA read check flagged this allele as a possible artefact: 6 of the 12 reads that carry it are clipped at an exon edge, and 0 of the 10 reference reads are (a flag needs at least 2 reads with the allele, at least half of them clipped, and at most 20% of the reference reads clipped), as spliced cDNA or a transgene gives. Confirm with clinical testing"
+     },
+     {
+      "gene": "HFE",
+      "variant": "chr6:26092913 G>A",
+      "significance": "Pathogenic",
+      "stars": 3,
+      "low_confidence": false,
+      "genotype": "unknown",
+      "interpretation": "result unclear; confirm with clinical testing",
+      "clinical_assessment": {
+       "version": 4,
+       "outcome": "unclear",
+       "witness": []
+      },
+      "source": "ClinVar",
+      "reason": "result unclear; confirm with clinical testing"
+     },
+     {
+      "gene": "BTD",
+      "variant": "chr3:15645186 G>C",
+      "significance": "Pathogenic/Likely pathogenic",
+      "stars": 1,
+      "low_confidence": true,
+      "call_evidence": "No genotype quality or read depth. Confirm with clinical testing",
+      "severity": "hypomorph",
+      "genotype": "unknown",
+      "source": "ClinVar",
+      "reason": "p.Asp444His (p.Asp424His on NM_001370658.1), partial biotinidase deficiency: hypomorph allele"
+     },
+     {
+      "gene": "GLA",
+      "variant": "chrX:101398000 C>T",
+      "significance": "Pathogenic",
+      "stars": 0,
+      "low_confidence": true,
+      "call_evidence": "No genotype quality or read depth. Confirm with clinical testing",
+      "combined_allele": "possibly one allele with chrX:101398004 G>A: check ClinVar for a combined record",
+      "genotype": "unknown",
+      "source": "ClinVar",
+      "reason": "No genotype quality or read depth. Confirm with clinical testing"
+     },
+     {
+      "gene": "MYBPC3",
+      "variant": "chr11:47332000 G>A",
+      "consequence": "splice_donor_variant,intron_variant",
+      "transcript": "ANY",
+      "frequency": "rare",
+      "frequency_unknown": false,
+      "weak_call": false,
+      "call_evidence": "No genotype quality or read depth. Confirm with clinical testing",
+      "call_unverified": true,
+      "call_note": null,
+      "gq": null,
+      "dp": null,
+      "ad": null,
+      "genotype": "het",
+      "source": "HIGH impact",
+      "reason": "No genotype quality or read depth. Confirm with clinical testing"
+     },
+     {
+      "gene": "MSH2",
+      "variant": "DEL chr2:47386000-47388000",
+      "acmg_class": "4",
+      "caller": "Delly",
+      "support": null,
+      "via": "EPCAM exons 8 and 9, the 3' end (ENST00000263735)",
+      "source": "AnnotSV",
+      "reason": "Population evidence for a comparable structural variant is incomplete. Review the breakpoints and coding effect.",
+      "rule_condition": "Population evidence for a comparable structural variant is incomplete. Review the breakpoints and coding effect."
+     }
+    ],
+    "two_hit_note": null
    }
   },
   "pharmcat": {
@@ -924,16 +1088,11 @@
        "variant": "chr1:45331556 C>T",
        "significance": "Pathogenic",
        "stars": 2,
-       "low_confidence": false,
+       "low_confidence": true,
+       "call_evidence": "The cDNA read check flagged this allele as a possible artefact: 6 of the 12 reads that carry it are clipped at an exon edge, and 0 of the 10 reference reads are (a flag needs at least 2 reads with the allele, at least half of them clipped, and at most 20% of the reference reads clipped), as spliced cDNA or a transgene gives. Confirm with clinical testing",
        "genotype": "unknown",
-       "interpretation": "result unclear; confirm with clinical testing",
-       "clinical_assessment": {
-        "version": 4,
-        "outcome": "unclear",
-        "witness": []
-       },
        "source": "ClinVar",
-       "reason": "result unclear; confirm with clinical testing"
+       "reason": "The cDNA read check flagged this allele as a possible artefact: 6 of the 12 reads that carry it are clipped at an exon edge, and 0 of the 10 reference reads are (a flag needs at least 2 reads with the allele, at least half of them clipped, and at most 20% of the reference reads clipped), as spliced cDNA or a transgene gives. Confirm with clinical testing"
       },
       {
        "gene": "HFE",

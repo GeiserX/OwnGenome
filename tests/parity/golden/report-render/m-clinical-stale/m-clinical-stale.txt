@@ -78,7 +78,7 @@
     MUTYH    chr1:45332000 G>A  het  VEP prediction for review: stop_gained
     MSH2     chr2:47414000 A>AT  het  VEP prediction for review: frameshift_variant; weak call (alt reads 0.07 of the depth on a heterozygote): check the reads
     HFE      chr6:26093000 C>T  hom  VEP prediction for review: stop_gained; frequency unknown, not counted as rare; weak call (GQ 12 < 20; DP 5 < 8; alt reads 0.57 of the depth on a homozygous call): check the reads
-    MUTYH chr1:45331556 C>T unknown (ClinVar): not reported, result unclear; confirm with clinical testing
+    MUTYH chr1:45331556 C>T unknown (ClinVar): not reported, The cDNA read check flagged this allele as a possible artefact: 6 of the 12 reads that carry it are clipped at an exon edge, and 0 of the 10 reference reads are (a flag needs at least 2 reads with the allele, at least half of them clipped, and at most 20% of the reference reads clipped), as spliced cDNA or a transgene gives. Confirm with clinical testing
     HFE chr6:26092913 G>A unknown (ClinVar): not reported, result unclear; confirm with clinical testing
     BTD chr3:15645186 G>C unknown (ClinVar): not reported, p.Asp444His (p.Asp424His on NM_001370658.1), partial biotinidase deficiency: hypomorph allele; No genotype quality or read depth. Confirm with clinical testing
     GLA chrX:101398000 C>T unknown (ClinVar): not reported, No genotype quality or read depth. Confirm with clinical testing
@@ -166,7 +166,7 @@
 ---
   [STALE: note of carrier <&>]
   Carrier list (3292 genes): 0 finding(s), 8 requiring confirmation, 1 set aside
-  MUTYH (MUTYH-related polyposis; AR): chr1:45331556 C>T unknown, ClinVar Pathogenic; result unclear; confirm with clinical testing
+  MUTYH (MUTYH-related polyposis; AR): chr1:45331556 C>T unknown, ClinVar Pathogenic (The cDNA read check flagged this allele as a possible artefact: 6 of the 12 reads that carry it are clipped at an exon edge, and 0 of the 10 reference reads are (a flag needs at least 2 reads with the allele, at least half of them clipped, and at most 20% of the reference reads clipped), as spliced cDNA or a transgene gives. Confirm with clinical testing)
   HFE (Symptomatic form of HFE-related hemochromatosis; AR): chr6:26092913 G>A unknown, ClinVar Pathogenic; result unclear; confirm with clinical testing
   CFTR (Cystic fibrosis; AR): chr7:117559590 ATCT>A unknown, ClinVar Pathogenic; low-confidence call: check the reads; result unclear; confirm with clinical testing
   GJB2 (Nonsyndromic hearing loss, recessive (DFNB1A); AR): chr13:20189473 C>T unknown, ClinVar Likely pathogenic; low-confidence call: check the reads; result unclear; confirm with clinical testing

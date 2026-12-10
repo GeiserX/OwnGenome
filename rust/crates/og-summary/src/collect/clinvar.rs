@@ -74,6 +74,26 @@ pub type HitRecords = (Floor, Vec<Vec<String>>);
 // Carry a file-level array declaration with the parsed hits. This internal
 // token keeps HitRecords and all published VCF/TSV fields compatible.
 const ARRAY_ROW: &str = "PGP_OWNGENOME_ARRAY";
+// Marks a record whose allele step 06's cDNA read check flagged, on the
+// copy of the hits the ACMG and carrier collectors read.
+const CDNA_ROW: &str = "PGP_OWNGENOME_CDNA_FLAGGED";
+
+/// Why a call the cDNA read check flagged is held for review.
+pub const CDNA_REVIEW: &str = "The cDNA read check flagged this allele as a possible artefact: at least 2 reads carry it, at least half of them are clipped at an exon edge, and at most 20% of the reference reads are, as spliced cDNA or a transgene gives. Confirm with clinical testing";
+
+/// [`CDNA_REVIEW`] with the read counts of the check table, when it has
+/// them all (`alt_clipped`, `alt_reads`, `ref_clipped`, `ref_reads`).
+fn cdna_review(counts: &str) -> Option<String> {
+    let n: Vec<i128> = counts.split(',').filter_map(|v| v.parse().ok()).collect();
+    let [ac, a, rc, r] = n[..] else { return None };
+    Some(format!(
+        "The cDNA read check flagged this allele as a possible artefact: {ac} of the {a} reads \
+         that carry it are clipped at an exon edge, and {rc} of the {r} reference reads are \
+         (a flag needs at least 2 reads with the allele, at least half of them clipped, and at \
+         most 20% of the reference reads clipped), as spliced cDNA or a transgene gives. \
+         Confirm with clinical testing"
+    ))
+}
 
 /// The hits VCF, read once: its call floor and its data lines.
 #[derive(Debug, Clone)]
@@ -164,6 +184,11 @@ pub struct Hit {
     pub gq: Option<i128>,
     pub low_confidence: bool,
     pub call_evidence: Option<&'static str>,
+    /// The cDNA hold of an allele step 06's cDNA read check flagged, with
+    /// the check's read counts when it has them, on the copy of the hits the
+    /// ACMG and carrier collectors read. It is kept whatever other reason
+    /// holds the call (a missing GQ and DP, say); see [`Hit::evidence`].
+    pub cdna_review: Option<String>,
     pub frequency: Option<Frequency>,
     pub cdna: Option<Value>,
     /// The conditions ClinVar names for the allele; `None` when the record
@@ -306,7 +331,16 @@ impl Hit {
         let dp = digits(fmt.get("DP").copied());
         let gq = digits(fmt.get("GQ").copied());
         let array = array || r[7].split(';').any(|item| item == ARRAY_ROW);
-        let call_evidence = unverified_call(array, gq.is_some(), dp.is_some());
+        let cdna_mark = r[7]
+            .split(';')
+            .find(|item| *item == CDNA_ROW || item.starts_with(&format!("{CDNA_ROW}=")));
+        let call_evidence = unverified_call(array, gq.is_some(), dp.is_some())
+            .or_else(|| cdna_mark.map(|_| CDNA_REVIEW));
+        let cdna_review = cdna_mark.map(|m| {
+            m.strip_prefix(&format!("{CDNA_ROW}="))
+                .and_then(cdna_review)
+                .unwrap_or_else(|| CDNA_REVIEW.to_owned())
+        });
         let pos = text::pos(r)?;
         let s = |v: &str| v.replace('_', " ");
         let or_dot = |v: String| if v.is_empty() { ".".to_owned() } else { v };
@@ -333,10 +367,25 @@ impl Hit {
                 || gq.is_some_and(|v| v < floor.gq)
                 || dp.is_some_and(|v| v < floor.dp),
             call_evidence,
+            cdna_review,
             frequency: None,
             cdna: None,
             conditions: conditions(&info),
         })
+    }
+
+    /// Why the call is held, as the ACMG and carrier cards show it: the
+    /// cDNA hold with its read counts when the check table has them, after
+    /// any other reason, since the read pattern is a reason of its own.
+    pub fn evidence(&self) -> Option<String> {
+        match (&self.cdna_review, self.call_evidence) {
+            (Some(text), None | Some(CDNA_REVIEW)) => Some(text.clone()),
+            (Some(text), Some(reason)) => Some(format!(
+                "{}. {text}",
+                reason.trim_end_matches(". Confirm with clinical testing")
+            )),
+            (None, reason) => reason.map(str::to_owned),
+        }
     }
 
     pub fn key(&self) -> (String, i128, String, String) {
@@ -476,6 +525,54 @@ pub fn cdna_checks(path: &str) -> Result<HashMap<CdnaKey, Value>, String> {
         );
     }
     Ok(out)
+}
+
+/// The hits with each record the cDNA read check flagged marked, so the
+/// ACMG and carrier collectors hold it for review. `None` without a check
+/// table or when the hits or the table cannot be read (the ClinVar section
+/// gives that note).
+pub(super) fn with_cdna_flags(
+    hits: &HitsVcf,
+    side: &dyn Fn(&str) -> Option<(String, String)>,
+    s: &str,
+) -> Option<HitsVcf> {
+    let (p, _) = side(&format!("clinvar/{s}_clinvar_cdna_check.tsv"))?;
+    let table = cdna_checks(&p).ok()?;
+    let (floor, recs) = hits.read.as_ref().ok()?;
+    let mut recs = recs.clone();
+    for r in &mut recs {
+        let flagged = if r.len() > 7 {
+            text::pos(r)
+                .ok()
+                .and_then(|pos| table.get(&cdna_key(&r[0], pos, &r[3], &r[4])))
+                .filter(|check| check_word(check) == Some("flagged"))
+        } else {
+            None
+        };
+        if let Some(check) = flagged {
+            // The read counts go with the mark, so the hold can give them.
+            let count = |k: &str| match check {
+                Value::Object(m) => match m.get(k) {
+                    Some(Value::Int(n)) => n.to_string(),
+                    _ => ".".to_owned(),
+                },
+                _ => ".".to_owned(),
+            };
+            let counts = ["alt_clipped", "alt_reads", "ref_clipped", "ref_reads"].map(count);
+            let info = &mut r[7];
+            if info.as_str() == "." {
+                info.clear();
+            } else if !info.is_empty() {
+                info.push(';');
+            }
+            info.push_str(&format!("{CDNA_ROW}={}", counts.join(",")));
+        }
+    }
+    Some(HitsVcf {
+        path: hits.path.clone(),
+        rel: hits.rel.clone(),
+        read: Ok((*floor, recs)),
+    })
 }
 
 /// The check of a variant the table does not hold.
