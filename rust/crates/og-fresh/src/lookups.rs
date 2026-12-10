@@ -1007,6 +1007,19 @@ fn fda_parts(name: &str) -> Vec<&str> {
 /// a stale copy is not a check.
 pub const FDA_CAPTURE_MAX_AGE_DAYS: i64 = 92;
 
+/// `s` percent-encoded for a URL query value: every byte but A-Z, a-z,
+/// 0-9 and `-._~` as %XX.
+fn query_escape(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                char::from(b).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
 /// The FDA table's page, and where it came from (empty: fda.gov itself).
 /// fda.gov answers HTTP 404 to GitHub's runners, so when it refuses, the
 /// newest Wayback Machine capture of the page is read instead, and the row
@@ -1021,8 +1034,10 @@ pub fn fda_page(c: &Ctx<'_>) -> Lookup<(String, String)> {
         Err(e) => e,
     };
     let fallback = || -> Lookup<(String, String)> {
+        // Encoded: written raw, the API answers no capture (2026-12-10).
         let body = c.fetch.json(&format!(
-            "https://archive.org/wayback/available?url={FDA_CYP_TABLE}"
+            "https://archive.org/wayback/available?url={}",
+            query_escape(FDA_CYP_TABLE)
         ))?;
         let closest = match opt_field(&body, "archived_snapshots")? {
             Some(s) => opt_field(s, "closest")?,
@@ -1428,6 +1443,61 @@ mod tests {
         let e = fda_page(&c).unwrap_err();
         assert!(e.is_unreachable(), "{e}");
         assert!(e.to_string().contains("archive.org"), "{e}");
+    }
+
+    /// The Wayback Machine's availability API answers an empty
+    /// archived_snapshots for `url=https://www.fda.gov/...` written raw, and
+    /// the capture for the same URL percent-encoded (2026-12-10: 6 of 6
+    /// empty raw, 3 of 3 found encoded). The fallback must ask it encoded.
+    #[test]
+    fn the_fda_fallback_asks_the_wayback_machine_for_the_page_encoded() {
+        use std::sync::Mutex;
+        struct Asked(crate::http::GitHub, Mutex<Vec<String>>);
+        impl Fetch for Asked {
+            fn github_api(&self) -> &crate::http::GitHub {
+                &self.0
+            }
+            fn request(&self, req: &Request<'_>) -> Lookup<(Body, crate::http::Headers)> {
+                self.1.lock().unwrap().push(req.url.to_string());
+                Err(LookupError::Unreachable(format!("{}: no answer", req.url)))
+            }
+        }
+        struct NoRegistry;
+        impl Registry for NoRegistry {
+            fn list_tags(&self, _: &str, _: &str) -> Lookup<Vec<String>> {
+                Ok(vec![])
+            }
+            fn manifest_digest(&self, _: &str, _: &str, _: &str) -> Lookup<String> {
+                Ok(String::new())
+            }
+        }
+        let asked = Asked(
+            crate::http::GitHub {
+                api: "https://api.github.invalid".into(),
+                token: None,
+            },
+            Mutex::new(vec![]),
+        );
+        let pins = Pins::parse("");
+        let c = Ctx {
+            fetch: &asked,
+            registry: &NoRegistry,
+            pins: &pins,
+            versions: Path::new("/nonexistent"),
+            sources: Path::new("/nonexistent"),
+            now: jiff::Timestamp::now(),
+        };
+        let _ = fda_page(&c);
+        let urls = asked.1.lock().unwrap().clone();
+        assert_eq!(
+            urls.iter()
+                .find(|u| u.contains("wayback/available"))
+                .map(String::as_str),
+            Some(
+                "https://archive.org/wayback/available?url=https%3A%2F%2Fwww.fda.gov%2Fdrugs%2Fdrug-interactions-labeling%2Fhealthcare-professionals-fdas-examples-drugs-interact-cyp-enzymes-and-transporter-systems"
+            ),
+            "{urls:?}"
+        );
     }
 
     /// Setup checks out PYPGX_BUNDLE_COMMIT while the version names the
