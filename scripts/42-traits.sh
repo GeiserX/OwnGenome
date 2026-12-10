@@ -137,7 +137,11 @@ echo "A reading is what the cited studies found on average, not a diagnosis. APO
 echo "for Alzheimer's disease: docs/42-traits.md says what it means before you read it."
 echo ""
 echo "Traits (${OUT}):"
-awk -F'\t' 'NR > 1 { printf "  %-45s %-12s %s\n", substr($5, 1, 45), $6, $8 }' "$OUT"
+awk -F'\t' 'NR > 1 && $2 != "APOE" { printf "  %-45s %-12s %s\n", substr($5, 1, 45), $6, $8 }' "$OUT"
+# APOE stays off the terminal: a person decides before reading it (docs/42-traits.md#apoe).
+if awk -F'\t' 'NR > 1 && $2 == "APOE" { found = 1 } END { exit !found }' "$OUT"; then
+  echo "  APOE: written to ${OUT}, not shown here (docs/42-traits.md#apoe)"
+fi
 echo ""
 echo "Genotype rules (${RULES_OUT}):"
 awk -F'\t' 'NR > 1 && $1 != "APOE" { printf "  %-45s %-12s %s\n", substr($3, 1, 45), ($11 == "called" ? $10 : $11), $12 }' "$RULES_OUT"

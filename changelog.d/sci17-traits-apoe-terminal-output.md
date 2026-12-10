@@ -1,0 +1,1 @@
+- Traits (step 42): the step no longer prints the APOE genotype and its Alzheimer odds ratio to the terminal or the pipeline log. It prints one line naming the file that holds them, so a person can decide before reading the result, as the reports already allow.
