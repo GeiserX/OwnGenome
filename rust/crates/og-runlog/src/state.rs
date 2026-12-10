@@ -49,7 +49,7 @@ impl StepState {
 }
 
 /// The run's state. `Stopped`: no end record, and nothing heard from it for
-/// longer than [`stale_after`]; only when the caller asks for it.
+/// longer than `stale_after`; only when the caller asks for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunState {
     NotStarted,

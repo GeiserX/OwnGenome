@@ -8,7 +8,7 @@
 //! gzip) are Rust here, with the same bytes; og's own panel tools (`og
 //! ancient`, `og archaic`, `og ancestry-fine`, `og consumer build-sites`,
 //! `og setup genetic-map`) run as og on the host instead of inside
-//! OG_IMAGE ([`og_tool`]).
+//! OG_IMAGE (`og_tool`).
 //!
 //! The stamps (`panel/DONE`, `model/DONE`, `maps/DONE`, `chrN.stamp`, the
 //! MoChA and archaic `DONE`, the ancient `DONE`) are built by the

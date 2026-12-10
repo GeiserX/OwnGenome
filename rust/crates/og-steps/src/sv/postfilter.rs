@@ -21,7 +21,7 @@
 //!   `Population_source` then says `no frequency data` ([`NO_FREQUENCY`]);
 //! - `Benign_match`, after `Common`, only when AnnotSV's table has a
 //!   `B_*_coord` column: whether a benign record AnnotSV lists for the type
-//!   is about the call's size or much larger ([`benign_match`]);
+//!   is about the call's size or much larger (`benign_match`);
 //! - `Clinical_common`: `yes` when a single benign BED record has AF at
 //!   least 1% and at least 50% reciprocal overlap with the call. A check
 //!   with insufficient evidence reads `unknown`;

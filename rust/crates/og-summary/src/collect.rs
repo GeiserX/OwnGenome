@@ -19,7 +19,7 @@
 //! step assessed, the last database re-check and what changed since the
 //! previous run. That is the whole summary.json.
 //!
-//! How it reads a folder: one walk of the folder ([`scan::FolderIndex`])
+//! How it reads a folder: one walk of the folder (`scan::FolderIndex`)
 //! instead of a `glob` per candidate path; each input read once (the
 //! step 33 table feeds two sections); the sample VCF, the one big input,
 //! read on its own thread with BGZF inflated on many cores while the other
