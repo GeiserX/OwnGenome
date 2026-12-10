@@ -29,13 +29,15 @@ BASE_HEADER='##fileformat=VCFv4.1
 CHROM_LINE=$(printf '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO')
 
 # The answers step 06 reads from bcftools: one contig with records on both
-# sides, a PASS record, record counts, and ClinVar's header from
+# sides (the sample's from its records, ClinVar's from its index), a PASS
+# record, record counts, and ClinVar's header from
 # ${CASE_WORK}/clinvar-header.txt. Every call also gets its outputs created.
 cat > "${CASE_WORK}/hook-step06" <<'HOOK'
 #!/usr/bin/env bash
 "${CASE_WORK:?}/hook-outputs" "$@" || exit $?
 shift
 case "$*" in
+  *"query -f '%CHROM"*) echo chr1 ;;
   *"index -s "*) printf 'chr1\t248956422\t3\n' ;;
   *"index -n "*) echo 3 ;;
   *"view -H -f PASS "*) echo 1 ;;
