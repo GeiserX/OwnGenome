@@ -68,7 +68,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 }
                 let (firm, possible) = qc::same_person(&sample)?;
                 if let Some(ref p) = firm {
-                    out.fact("The same person as", p);
+                    out.fact(qc::GENETIC_MATCH, format!("{p} ({})", qc::MATCH_CAUSES));
                 }
                 if let Some(ref p) = possible {
                     out.fact(qc::POSSIBLE_MATCH, p);
@@ -204,8 +204,8 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
                     Level::Trust,
                     "qc",
                     &["same-person"],
-                    format!("The same person as {firm}"),
-                    "Two runs of this server hold the same genome.",
+                    format!("{} {firm}", qc::GENETIC_MATCH),
+                    "Two runs of this server hold the same genome: a duplicate, a sample swap or an identical twin.",
                 )
                 .evidence("Matches", &Value::Str(firm)),
             ))
@@ -477,7 +477,10 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
         assert_eq!(
             tail,
             [
-                strings(["The same person as", "T (0.99)"]),
+                strings([
+                    "Genetic match with",
+                    "T (0.99) (a duplicate, a sample swap or an identical twin)"
+                ]),
                 strings([
                     "Possible match to",
                     "U (0.97) (on fewer than 1,000 shared sites)"
@@ -491,7 +494,7 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
                 .map(|(_, title)| title.as_str())
                 .collect::<Vec<_>>(),
             [
-                "The same person as T (0.99)",
+                "Genetic match with T (0.99)",
                 "Possible match to U (0.97) (on fewer than 1,000 shared sites)"
             ],
             "{t:?}"
@@ -507,10 +510,13 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
         let shown = card("qc", &summary).unwrap();
         assert_eq!(
             shown.facts.last(),
-            Some(&strings(["The same person as", "T (0.99), U (0.95)"]))
+            Some(&strings([
+                "Genetic match with",
+                "T (0.99), U (0.95) (a duplicate, a sample swap or an identical twin)"
+            ]))
         );
         let t = titles(&summary);
         assert_eq!(t.len(), 1, "{t:?}");
-        assert_eq!(t[0].1, "The same person as T (0.99), U (0.95)");
+        assert_eq!(t[0].1, "Genetic match with T (0.99), U (0.95)");
     }
 }

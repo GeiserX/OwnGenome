@@ -22,6 +22,11 @@ pub const SEX_CHECK_AGREE: &str = "declared and measured sex agree";
 
 /// The label for a similarity signal that did not settle identity.
 pub const POSSIBLE_MATCH: &str = "Possible match to";
+/// A firm match (relatedness 0.9 or more on 1,000 shared sites or more):
+/// somalier's sites cannot tell a duplicate or a swap from an identical twin.
+pub const GENETIC_MATCH: &str = "Genetic match with";
+/// What a firm genetic match can be.
+pub const MATCH_CAUSES: &str = "a duplicate, a sample swap or an identical twin";
 
 /// Why a same-person match is only possible when identity was checked on
 /// another pair: the two share fewer than og-summary's
@@ -261,9 +266,7 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         }
         let (firm, possible) = same_person(&sqc)?;
         if let Some(p) = firm {
-            w.push(format!(
-                "  ** The same person as: {p} (a duplicate or a sample swap) **"
-            ));
+            w.push(format!("  ** {GENETIC_MATCH}: {p} ({MATCH_CAUSES}) **"));
         }
         if let Some(p) = possible {
             w.push(format!("  {POSSIBLE_MATCH}: {p}"));
@@ -362,7 +365,10 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         }
         let (firm, possible) = same_person(&sqc)?;
         if let Some(p) = firm {
-            body.push(stat("The same person as", badge(p, Colour::Red)));
+            body.push(stat(
+                GENETIC_MATCH,
+                badge(format!("{p} ({MATCH_CAUSES})"), Colour::Red),
+            ));
         }
         if let Some(p) = possible {
             body.push(stat(POSSIBLE_MATCH, badge(p, Colour::Yellow)));
@@ -478,7 +484,7 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
              S\tT\t0.99\t0\t300\t12000\nU\tS\t0.97\t0\t300\t300\nS\tV\t0.1\t9\t300\t15000\n",
         );
         assert!(
-            txt.contains("  ** The same person as: T (0.99) (a duplicate or a sample swap) **\n"),
+            txt.contains("  ** Genetic match with: T (0.99) (a duplicate, a sample swap or an identical twin) **\n"),
             "{txt}"
         );
         assert!(
@@ -487,7 +493,11 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
         );
         assert!(!txt.contains("Sample identity"), "{txt}");
         assert!(
-            page.contains(&stat("The same person as", "red", "T (0.99)")),
+            page.contains(&stat(
+                "Genetic match with",
+                "red",
+                "T (0.99) (a duplicate, a sample swap or an identical twin)"
+            )),
             "{page}"
         );
         assert!(
@@ -513,13 +523,17 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
         );
         assert!(
             txt.contains(
-                "  ** The same person as: T (0.99), U (0.95) (a duplicate or a sample swap) **\n"
+                "  ** Genetic match with: T (0.99), U (0.95) (a duplicate, a sample swap or an identical twin) **\n"
             ),
             "{txt}"
         );
         assert!(!txt.contains("Possible match to"), "{txt}");
         assert!(
-            page.contains(&stat("The same person as", "red", "T (0.99), U (0.95)")),
+            page.contains(&stat(
+                "Genetic match with",
+                "red",
+                "T (0.99), U (0.95) (a duplicate, a sample swap or an identical twin)"
+            )),
             "{page}"
         );
         assert!(!page.contains("Possible match to"), "{page}");
@@ -542,7 +556,7 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
             "{page}"
         );
         for report in [&txt, &page] {
-            assert!(!report.contains("The same person as"), "{report}");
+            assert!(!report.contains("Genetic match with"), "{report}");
         }
     }
 
