@@ -1,0 +1,1 @@
+- The reference setup page no longer lists the rCRS mitochondrial sequence as a GRCh38 advantage over GRCh37: GRCh37 (b37) uses the rCRS too, and only UCSC's original hg19 chrM is the older Yoruba sequence, whose positions differ.
