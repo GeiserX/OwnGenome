@@ -1145,9 +1145,10 @@ fn each_multi_snp_rule_prints_its_trait_and_result_in_the_html_report() {
         if rid == "APOL1" {
             let (_, html) = reports(&summary(&d));
             assert!(
-                html.contains("2 G1 copies detected. The combined APOL1 genotype is unresolved."),
-                "two G1 copies with no G2 coverage remain visible as unresolved"
+                html.contains("G2 was not read, but two G1 copies leave no copy for G2."),
+                "two G1 copies leave no copy for G2, so G1/G1 stands without G2 coverage"
             );
+            assert!(!html.contains("2 G1 copies detected"));
             w.dir("S/vcf");
             let file = std::fs::File::create(w.path("S/vcf/S.g.vcf.gz")).unwrap();
             let mut gvcf = og_io::bgzf::Writer::new(file, NonZeroUsize::MIN).unwrap();

@@ -793,3 +793,12 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+summary-collect	c-g2-two	g2-two.json	Two G1 copies leave no copy for G2, so an unread G2 site no longer withholds the G1/G1 call.
+summary-collect	c-g2-other	g2-other.json	Two G1 copies leave no copy for G2, so an unread G2 site no longer withholds the G1/G1 call.
+summary-collect	c-g2-novcf	g2-novcf.json	Two G1 copies leave no copy for G2, so an unread G2 site no longer withholds the G1/G1 call.
+report-render	c-g2-two	c-g2-two.txt	Two G1 copies leave no copy for G2, so an unread G2 site no longer withholds the G1/G1 call.
+report-render	c-g2-two	c-g2-two.html	Two G1 copies leave no copy for G2, so an unread G2 site no longer withholds the G1/G1 call.
+report-render	c-g2-other	c-g2-other.txt	Two G1 copies leave no copy for G2, so an unread G2 site no longer withholds the G1/G1 call.
+report-render	c-g2-other	c-g2-other.html	Two G1 copies leave no copy for G2, so an unread G2 site no longer withholds the G1/G1 call.
+report-render	c-g2-novcf	c-g2-novcf.txt	Two G1 copies leave no copy for G2, so an unread G2 site no longer withholds the G1/G1 call.
+report-render	c-g2-novcf	c-g2-novcf.html	Two G1 copies leave no copy for G2, so an unread G2 site no longer withholds the G1/G1 call.
