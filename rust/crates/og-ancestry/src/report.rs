@@ -410,13 +410,16 @@ fn fmt4(x: Option<f64>) -> String {
     x.map_or_else(|| ".".to_owned(), |x| fixed(x, 4))
 }
 
-const LIMITS: [&str; 6] = [
+const LIMITS: [&str; 9] = [
     "What this means: each name is a group of reference populations we put together and named,",
     "not a nationality. The fractions say which groups your genome is most similar to; the range",
-    "after each is the 2.5 to 97.5 percentile of the bootstrap. Continental groups are well apart;",
-    "neighbouring regions are not: splits within Iberia are weak for every method, and Greek and",
-    "Southern Italian ancestry overlap (the panel has no Greek population at all). Read a regional",
-    "fraction with its range, never as one exact percentage. See docs/26b-ancestry-fine.md.",
+    "after each is the 2.5 to 97.5 percentile of the bootstrap. Continental groups are well apart",
+    "except West Eurasia and Central and South Asia, which lie on a cline: a split between them,",
+    "or a painted segment of one in the other, is weak evidence (72% of bases painted right in",
+    "a 50/50 benchmark mix of the two). Neighbouring regions are not well apart either:",
+    "splits within Iberia are weak for every method, and Greek and Southern Italian ancestry",
+    "overlap (the panel has no Greek population at all). Read a regional fraction with its",
+    "range, never as one exact percentage. See docs/26b-ancestry-fine.md.",
 ];
 
 /// What the plain-text summary says.

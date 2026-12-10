@@ -310,6 +310,10 @@ fn ancestry_fine_uses_own_method_headings_not_admixture_or_rfmix() {
     for out in [&txt, &page] {
         assert!(out.contains("Fine-Grained Ancestry"), "{out}");
         assert!(out.contains("Continental groups"), "{out}");
+        assert!(
+            out.contains("except West Eurasia and Central and South Asia, which lie on a cline"),
+            "{out}"
+        );
         assert!(out.contains("Regional groups"), "{out}");
         assert!(!out.to_lowercase().contains("admixture"), "{out}");
         assert!(!out.to_lowercase().contains("rfmix"), "{out}");

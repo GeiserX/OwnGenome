@@ -126,7 +126,7 @@ The evidence weight stays 0.2, and no setting changed for this benchmark.
 
 ## Simulation and hold-outs
 
-The benchmark starts from a gnomAD HGDP + 1000 Genomes panel installed with `scripts/setup.sh --ancestry-fine-panel`. It holds out a fixed list of 19 people. Each projects at least 0.99 to their own continental group against the full-panel frequencies. Each group gives four people, except AMR, which gives three Karitiana and Surui people. Restricting AMR to those populations avoids people whose own-group score is inflated, because Maya references dominate the panel's AMR frequencies.
+The benchmark starts from a gnomAD HGDP + 1000 Genomes panel installed with `scripts/setup.sh --ancestry-fine-panel`. It holds out a fixed list of 19 people. Each projects at least 0.99 to their own continental group against the full-panel frequencies, so S0 does not measure people who sit on a cline between two groups, such as West Eurasia and Central and South Asia. Each group gives four people, except AMR, which gives three Karitiana and Surui people. Restricting AMR to those populations avoids people whose own-group score is inflated, because Maya references dominate the panel's AMR frequencies.
 
 The benchmark removes the held-out people from the phasing panel, the painting map and the frequency model. The simulated genomes copy haplotypes only from the held-out people, with fixed seeds. Beagle phases each genome once, and both painters paint those phased genotypes. The bench compares og's projection with ADMIXTURE `-P` at the model's 14,384 SNVs on these chromosomes, with no bootstrap.
 
