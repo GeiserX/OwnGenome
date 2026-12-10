@@ -3174,3 +3174,21 @@ fn unread_step36_leaves_an_untyped_hla_locus_not_assessed() {
     assert_eq!(st(coverage(&b, "HLA-B")[0], &["state"]), "partial");
     assert!(fact(&b, "hla", "HLA-B").is_empty());
 }
+
+/// A gene in the catalog for a coding exon in a segmental duplication
+/// (`segdup_exon`) that step 16b could not read is a paralog problem, like
+/// one listed for its body (`segdup`), not low depth.
+#[test]
+fn an_unread_segdup_exon_gene_reads_as_paralog() {
+    let sections = full_sections().replace(
+        r#"{"gene":"PMS2","reasons":["segdup"],"share":0.81,"status":"not read"}"#,
+        r#"{"gene":"PMS2","reasons":["segdup_exon"],"share":0.81,"status":"not read"}"#,
+    );
+    let (bundle, _) = run("unread-segdup-exon", &sections);
+    let row = coverage(&bundle, "PMS2")[0];
+    assert_eq!(
+        (st(row, &["state"]), st(row, &["reason"])),
+        ("partial", "paralog"),
+        "{row:?}"
+    );
+}

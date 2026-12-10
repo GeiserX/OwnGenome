@@ -19,7 +19,7 @@
 //!  4. one owner per locus: no catalog model overlaps a cn-depth row of
 //!     bin/cn_loci.tsv but RHCE's cross-check of RHD; every catalog gene
 //!     assets/callability_genes.tsv lists has the owner parascopy, and the
-//!     catalog genes it does not list are the 17 of NOT_IN_CALLABILITY.
+//!     catalog genes it does not list are the 8 of NOT_IN_CALLABILITY.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -48,11 +48,10 @@ const CN_DEPTH_EXEMPT: [(&str, &str); 1] = [("RHCE.gz", "RHD")];
 /// build-callability.sh takes its genes from GIAB's CMRG list and genome
 /// stratifications only, never from this catalog: seven are pseudogenes,
 /// which it leaves out as not protein-coding, and none of its reasons
-/// applies to the other ten. A new catalog gene missing there, or one of
-/// these listed, changes this set and goes red: rebuild, or extend the set.
-const NOT_IN_CALLABILITY: [&str; 17] = [
-    "CELP", "GBAP1", "NCF1B", "NCF1C", "OTOAP1", "PMS2CL", "STRCP1", "ABCC6", "CFH", "CFHR4",
-    "CHRNA7", "DEFA3", "KRT86", "NEB", "PIK3CA", "PLG", "VWF",
+/// applies to DEFA3. A new catalog gene missing there, or one of these
+/// listed, changes this set and goes red: rebuild, or extend the set.
+const NOT_IN_CALLABILITY: [&str; 8] = [
+    "CELP", "GBAP1", "NCF1B", "NCF1C", "OTOAP1", "PMS2CL", "STRCP1", "DEFA3",
 ];
 
 /// Data lines (no comment, no blank), split on tabs.
@@ -472,17 +471,17 @@ fn one_owner_per_locus() {
     assert_eq!(
         unlisted(&cal),
         want,
-        "the 17 known catalog genes the callability catalog does not list"
+        "the 8 known catalog genes the callability catalog does not list"
     );
-    let mut planted_neb = cal.clone();
-    let mut neb = cal[0].clone();
-    neb.insert("gene".into(), "NEB".into());
-    neb.insert("owner".into(), "parascopy".into());
-    planted_neb.push(neb);
+    let mut planted_defa3 = cal.clone();
+    let mut defa3 = cal[0].clone();
+    defa3.insert("gene".into(), "DEFA3".into());
+    defa3.insert("owner".into(), "parascopy".into());
+    planted_defa3.push(defa3);
     assert_ne!(
-        unlisted(&planted_neb),
+        unlisted(&planted_defa3),
         want,
-        "control: a row for NEB makes the set differ"
+        "control: a row for DEFA3 makes the set differ"
     );
     let planted_cal: Vec<HashMap<String, String>> = cal
         .iter()

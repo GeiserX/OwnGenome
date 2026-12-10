@@ -2024,10 +2024,12 @@ fn callability_row(id: &str, panel: &str, e: &Value, min_share: f64) -> Value {
             Some("not on the reference this run used".to_owned()),
         );
     };
-    let reason = if reasons
-        .iter()
-        .any(|r| matches!(*r, "segdup" | "collapsed" | "false_duplication"))
-    {
+    let reason = if reasons.iter().any(|r| {
+        matches!(
+            *r,
+            "segdup" | "segdup_exon" | "collapsed" | "false_duplication"
+        )
+    }) {
         "paralog"
     } else if reasons.contains(&"ALT-only") {
         "other"
