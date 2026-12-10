@@ -167,6 +167,37 @@ if [ "$rc" != 0 ] && [ -z "$(find "${SL}/bad.cache" -name '*.txt.gz' 2> /dev/nul
   echo "PASS: a mirror whose bytes do not match the pins is refused and leaves no score in the entry (exit ${rc})"
 else echo "FAIL: the bad mirror gave exit ${rc}: $(find "${SL}/bad.cache" -type f 2> /dev/null | head -3) $(tail -n 3 "${SL}/bad.log")"; failed=1; fi
 
+# The exon case reads only the callability folder of entry catalogs, so its
+# fill asks for that folder's files alone (data_name's fourth field, passed
+# as E2E_CATALOG_ONLY): a download of another builder that trickles cannot
+# stop it. A 404 mirror with the sources blocked ends each fill at its first
+# file, which names the folder the fill began with; with no filter that is
+# callability's first file (the control).
+fns=$(sed -n '/^data_name() {/,/^}/p' "$RUN")
+only=$(eval "$fns"; GENOME_DIR=/g; data_name i411-callability-exons-2-catalog.sh | awk '{print $4}')
+if [ "$only" = callability ]; then echo "PASS: data_name gives the exon case the callability folder alone"
+else echo "FAIL: data_name gives the exon case '${only}', want callability"; failed=1; fi
+catfill() {  # catfill TAG [ONLY]: --data-fill catalogs; its log in ${SL}/TAG.log
+  local port pid
+  "$OG" dev stub-http '*=404' > "${SL}/port.$1" & pid=$!
+  for _ in $(seq 50); do [ -s "${SL}/port.$1" ] && break; sleep 0.1; done
+  port=$(head -n 1 "${SL}/port.$1")
+  env http_proxy=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 \
+    no_proxy=127.0.0.1 NO_PROXY=127.0.0.1 E2E_FETCH_TRIES=1 E2E_FETCH_WAIT=0 E2E_CATALOG_ONLY="${2:-}" \
+    E2E_DATA_CACHE="${SL}/$1.cache" E2E_DATA_MIRROR="http://127.0.0.1:${port}" \
+    timeout 60 "$RUN" --data-fill catalogs > "${SL}/$1.log" 2>&1
+  kill "$pid" 2> /dev/null; wait "$pid" 2> /dev/null
+}
+first_of() { bash "${REPO}/scripts/ci/build-$1.sh" --list | head -n 1 | awk '{ n = $2; sub(/.*\//, "", n); print n }'; }
+cal=$(first_of callability) cn=$(first_of cn-intervals)
+catfill cat-all
+catfill cat-cn cn-intervals
+if grep -qF "Data cache: ${cal} not on the mirror" "${SL}/cat-all.log"; then echo "PASS: control: an unfiltered catalogs fill begins with callability's ${cal}"
+else echo "FAIL: control: the unfiltered fill did not ask for ${cal}: $(tail -n 3 "${SL}/cat-all.log")"; failed=1; fi
+if grep -qF "Data cache: ${cn} not on the mirror" "${SL}/cat-cn.log" && ! grep -qF "$cal" "${SL}/cat-cn.log"; then
+  echo "PASS: E2E_CATALOG_ONLY=cn-intervals fills that folder alone (${cn}, never ${cal})"
+else echo "FAIL: E2E_CATALOG_ONLY=cn-intervals: $(tail -n 3 "${SL}/cat-cn.log")"; failed=1; fi
+
 # --- kill_tree: the parent stops before its children ------------------------
 # A parent that starts its next command when its child dies (mfetch starts
 # the source download when the mirror try ends) must not get to start it: a

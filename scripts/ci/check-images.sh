@@ -68,6 +68,7 @@ scripts/cyrius-constraints.txt    python:3.11   the image the constraints were f
 docs/troubleshooting.md           quay.io/biocontainers/toolname:tag   a placeholder, not an image
 tests/bench/ancestry-engines.sh   quay.io/biocontainers/rfmix:2.03.r0.9505bfa--h503566f_8   the bench pins it: og replaced RFMix in step 26b
 tests/bench/ancestry-engines.sh   quay.io/biocontainers/admixture:1.3.0--0   the bench pins it: og replaced ADMIXTURE in step 26b
+tests/test_quarantine.sh          rust:og_setup   a quarantine row that names a Rust test, not an image
 '
 
 # scan: print one line per literal image in the tree at $ROOT; exit 1 if any.

@@ -199,6 +199,9 @@ _sha256() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
 # With E2E_FETCH_ORDER=live-first (the scheduled runs) a panel not in the
 # cache or installed comes from EBI first, as a user's does, and the mirror
 # is tried only when that download fails, with a ::warning:: that says so.
+# That download gets E2E_EBI_BUDGET seconds (default 1500): an EBI that
+# trickles without stalling would else hold the case to its own timeout and
+# leave the mirror no turn.
 setup_ancestry_panel() {
   local name=$1 panel=$2 cached="${E2E_DATA_CACHE:-}/hapnest/${1}.tar.zst" from="" live=false rc
   if [ "$name" = GRCh38_HAPNEST_reference ] && [ -n "${E2E_DATA_CACHE:-}" ] && [ -s "$cached" ]; then
@@ -219,15 +222,21 @@ setup_ancestry_panel() {
   if [ -z "$from" ] && [ "$name" = GRCh38_HAPNEST_reference ] && [ -n "${E2E_DATA_MIRROR:-}" ] \
      && [ "${E2E_FETCH_ORDER:-mirror-first}" = live-first ]; then
     echo "+ ANCESTRY_PANEL_NAME=${name} scripts/setup.sh --ancestry-panel (panel from: EBI first, the scheduled run's order)"
-    ANCESTRY_PANEL_NAME="$name" "${REPO}/bin/og" setup install --ancestry-panel "$GENOME_DIR" 2>&1 | tee "$STEP_LOG"
+    ANCESTRY_PANEL_NAME="$name" timeout -k 30 "${E2E_EBI_BUDGET:-1500}" "${REPO}/bin/og" setup install --ancestry-panel "$GENOME_DIR" 2>&1 | tee "$STEP_LOG"
     rc=${PIPESTATUS[0]}
     if [ "$rc" -eq 0 ] && [ "$(_sha256 "$panel")" = "$HAPNEST_SHA256" ]; then
       live=true
       check_eq "setup.sh --ancestry-panel exits 0" "$rc" 0
       check_eq "the downloaded panel matches its pin" "$(_sha256 "$panel")" "$HAPNEST_SHA256"
     else
-      echo "::warning::Ancestry panel: the download from EBI failed (setup.sh exit ${rc}, or the panel does not match its pin); trying the mirror ${E2E_DATA_MIRROR}"
-      rm -f "$panel"
+      if [ "$rc" -eq 124 ]; then
+        echo "::warning::Ancestry panel: the download from EBI took more than E2E_EBI_BUDGET=${E2E_EBI_BUDGET:-1500} s; trying the mirror ${E2E_DATA_MIRROR}"
+      else
+        echo "::warning::Ancestry panel: the download from EBI failed (setup.sh exit ${rc}, or the panel does not match its pin); trying the mirror ${E2E_DATA_MIRROR}"
+      fi
+      # The sites list setup.sh derived from the rejected archive goes too:
+      # with it left, the offline install below would keep it for the mirror's.
+      rm -f "$panel" "${panel%/*}/${name}_GRCh38_sites.tsv"
     fi
   fi
   if ! $live && [ -z "$from" ] && [ "$name" = GRCh38_HAPNEST_reference ] && [ -n "${E2E_DATA_MIRROR:-}" ]; then
