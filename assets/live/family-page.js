@@ -443,6 +443,10 @@
       group = r.group;
     });
     add(s, U.table({ columns: ['', 'Gene or system'].concat(sb.members), rows: rows }, 14));
+    // The blood group report note, under a table that shows a blood group (its rows are the open members' only).
+    if (sb.caveat && sb.rows.some(function (r) { return r.group === 'Blood groups'; })) {
+      add(s, el('p', { 'class': 'dim', 'data-caveat': 'bloodtype' }, 'Blood groups: ' + sb.caveat));
+    }
     if (old) {
       add(s, el('p', { 'class': 'dim', 'data-stale': String(old) }, 'Marked' + STALE + ': the member’s result file is from an ' +
         'earlier run, and the latest run did not write it again; that member’s page says why.'));
