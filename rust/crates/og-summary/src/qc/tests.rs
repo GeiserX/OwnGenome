@@ -12,6 +12,7 @@ struct Case<'a> {
     x_het: &'a str,
     x_hom_alt: &'a str,
     y_depth: &'a str,
+    y_n: &'a str,
     mid: &'a str,
 }
 
@@ -22,13 +23,14 @@ const MALE: Case = Case {
     x_het: "0",
     x_hom_alt: "39",
     y_depth: "14.0",
+    y_n: "5",
     mid: "0.010",
 };
 
 fn samples(c: &Case) -> String {
     format!(
-        "{HEAD}S\tS\t-9\t-9\t{}\t-9\t{}\t30.0\t60\t40\t20\t{}\t15.0\t{}\t0\t{}\t{}\t{}\t5\n",
-        c.sex, c.ped, c.mid, c.x_n, c.x_het, c.x_hom_alt, c.y_depth
+        "{HEAD}S\tS\t-9\t-9\t{}\t-9\t{}\t30.0\t60\t40\t20\t{}\t15.0\t{}\t0\t{}\t{}\t{}\t{}\n",
+        c.sex, c.ped, c.mid, c.x_n, c.x_het, c.x_hom_alt, c.y_depth, c.y_n
     )
 }
 
@@ -60,6 +62,8 @@ fn somalier_pedigree_sex_is_a_call_only_when_chrx_agrees() {
         (t["inferred_sex"].as_str(), t["sex_check"].as_str()),
         ("unknown", "not_checked")
     );
+    // chrY has depth on its 5 sites: nothing said against a declared male.
+    assert!(!t["sex_check_reason"].contains("chrY"), "{t:?}");
     let c = Case {
         ped: "female",
         ..MALE
@@ -100,6 +104,102 @@ fn somalier_pedigree_sex_is_a_call_only_when_chrx_agrees() {
         (t["inferred_sex"].as_str(), t["sex_check"].as_str()),
         ("male", "ok")
     );
+}
+
+#[test]
+fn chry_depth_decides_when_chrx_cannot() {
+    // chrX het/hom-alt 60/240 = 0.25: between somalier's male and female
+    // lines, so chrX cannot tell.
+    let middling = Case {
+        x_n: "300",
+        x_het: "60",
+        x_hom_alt: "240",
+        ..MALE
+    };
+    // A full chrY dosage (15 of 30) over 20 sites against a declared female.
+    let y = Case {
+        sex: "-2",
+        ped: "female",
+        y_depth: "15.0",
+        y_n: "20",
+        ..middling
+    };
+    let t = verdict(&y, Some(Sex::Female));
+    assert_eq!(
+        (t["inferred_sex"].as_str(), t["sex_check"].as_str()),
+        ("male", "mismatch"),
+        "{t:?}"
+    );
+    assert!(
+        t["sex_check_reason"].contains("from chrY depth only (0.50 of the depth at 20 chrY sites)"),
+        "{t:?}"
+    );
+    // The same reads under a declared male agree.
+    let t = verdict(
+        &Case {
+            sex: "1",
+            ped: "male",
+            ..y
+        },
+        Some(Sex::Male),
+    );
+    assert_eq!(
+        (t["inferred_sex"].as_str(), t["sex_check"].as_str()),
+        ("male", "ok"),
+        "{t:?}"
+    );
+    assert!(
+        t["sex_check_reason"].contains("from chrY depth only"),
+        "{t:?}"
+    );
+    // No chrY depth under a declared male: no call, but the reason says so.
+    for (depth, n) in [("0.3", "20"), ("0.0", "0")] {
+        let t = verdict(
+            &Case {
+                sex: "1",
+                ped: "male",
+                y_depth: depth,
+                y_n: n,
+                ..middling
+            },
+            Some(Sex::Male),
+        );
+        assert_eq!(
+            (t["inferred_sex"].as_str(), t["sex_check"].as_str()),
+            ("unknown", "not_checked"),
+            "{t:?}"
+        );
+        let why = &t["sex_check_reason"];
+        assert!(
+            why.contains("could not tell the sex from 300 chrX sites"),
+            "{why}"
+        );
+        assert!(why.contains("chrY has little or no depth"), "{why}");
+        assert!(why.contains("although declared male"), "{why}");
+        assert!(why.contains("an exome may not capture chrY"), "{why}");
+    }
+    // A full chrY dosage on too few sites is named, never a call.
+    let t = verdict(&Case { y_n: "6", ..y }, Some(Sex::Female));
+    assert_eq!(t["sex_check"], "not_checked", "{t:?}");
+    assert!(
+        t["sex_check_reason"].contains(
+            "chrY has reads (0.50 of the depth at 6 chrY sites) although declared female"
+        ),
+        "{t:?}"
+    );
+    // chrY depth that agrees with the declared sex adds nothing.
+    let t = verdict(
+        &Case {
+            sex: "2",
+            ped: "female",
+            y_depth: "0.0",
+            y_n: "0",
+            ..middling
+        },
+        Some(Sex::Female),
+    );
+    assert_eq!(t["sex_check"], "not_checked", "{t:?}");
+    assert!(!t["sex_check_reason"].contains("chrY"), "{t:?}");
 }
 
 #[test]
