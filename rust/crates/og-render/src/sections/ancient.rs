@@ -24,6 +24,32 @@ fn nearest(d: &Value) -> Result<Vec<&Value>, Malformed> {
     }
 }
 
+/// Shown when a group of one or two people is among the nearest: its
+/// position is one projection, or the mean of two, so it is noisy and its
+/// rank is partly chance.
+pub const SMALL_GROUP_NOTE: &str =
+    "Groups of one or two people are single noisy projections; read their rank with care.";
+
+/// A group's size with what it means: one person is a single noisy
+/// position, two a noisy mean.
+fn people(n: &str) -> String {
+    match n.trim() {
+        "1" => "1 person, a single noisy position".to_owned(),
+        "2" => "2 people, a noisy mean".to_owned(),
+        _ => format!("{n} people"),
+    }
+}
+
+/// Whether a group of one or two people is among the nearest shown.
+fn small_group_shown(d: &Value) -> Result<bool, Malformed> {
+    for r in nearest(d)? {
+        if matches!(need_text(r, "n", ROW)?.trim(), "1" | "2") {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Step 44's lines, the same in both reports: what the PCA was built from,
 /// then the nearest groups.
 pub fn lines(d: &Value) -> Result<Vec<String>, Malformed> {
@@ -44,13 +70,16 @@ pub fn lines(d: &Value) -> Result<Vec<String>, Malformed> {
     for r in nearest(d)? {
         let n = |k: &str| need_text(r, k, ROW);
         out.push(format!(
-            "  {}. {} ({}, {}; {} people)",
+            "  {}. {} ({}, {}; {})",
             need_align(r, "rank", 2, Align::Right, ROW)?,
             n("group")?,
             n("dates")?,
             n("country")?,
-            n("n")?
+            people(&n("n")?)
         ));
+    }
+    if small_group_shown(d)? {
+        out.push(SMALL_GROUP_NOTE.to_owned());
     }
     Ok(out)
 }
@@ -98,12 +127,17 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         let first = lines(d)?.swap_remove(0);
         let mut rows = Vec::new();
         for r in nearest(d)? {
-            rows.push(
-                ["rank", "group", "dates", "country", "locality", "n"]
-                    .iter()
-                    .map(|k| need_text(r, k, ROW).map(Cell::Text))
-                    .collect::<Result<Vec<_>, Malformed>>()?,
-            );
+            let mut row = ["rank", "group", "dates", "country", "locality"]
+                .iter()
+                .map(|k| need_text(r, k, ROW).map(Cell::Text))
+                .collect::<Result<Vec<_>, Malformed>>()?;
+            let n = need_text(r, "n", ROW)?;
+            row.push(Cell::Text(match n.trim() {
+                "1" => "1 (a single noisy position)".to_owned(),
+                "2" => "2 (a noisy mean)".to_owned(),
+                _ => n,
+            }));
+            rows.push(row);
         }
         c.body = vec![
             Line::Para(first),
@@ -125,6 +159,9 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             )));
         }
         c.caveats.push(ANCIENT_NOTE);
+        if small_group_shown(d)? {
+            c.caveats.push(SMALL_GROUP_NOTE);
+        }
     }
     Ok(HtmlPart {
         cards: vec![html::card(&sec, c)?],

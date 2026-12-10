@@ -76,7 +76,7 @@ Measured on public HG002 by the `ancient-footprint` job of `public-evidence.yml`
 
 ## Notes
 
-- A group with one or two people has a noisy mean; the `n` column says how many there are.
+- A group of one or two people is a single projected person, or the mean of two, so its position is noisy and its rank is partly chance; the `n` column says how many there are. Both reports mark such a group among the ten nearest ("1 person, a single noisy position", "2 people, a noisy mean") and add a caveat. The ranking still includes them.
 - The ranking compares projected positions only. smartpca's `shrinkmode`, which corrects the shrinking of projected samples towards the centre, is not used: it would need one double per person and site of the whole release in memory, and the people it corrects for are the ones that build the axes, not the projected ones.
 - The axes describe variation within West Eurasia. A genome with most of its ancestry from elsewhere falls at the edge of the plot, and its nearest groups say little.
 - Ancient genomes are pseudo-haploid at most sites and differ in coverage; `lsqproject` places them without the missing sites, but a low-coverage person still lands less precisely than a present-day genome.

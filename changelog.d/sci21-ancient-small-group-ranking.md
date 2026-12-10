@@ -1,0 +1,1 @@
+- The Ancient Populations section of both reports now marks a nearest ancient group of one or two people as a single noisy position or a noisy mean, and adds a caveat to read its rank with care. The ranking itself is unchanged.

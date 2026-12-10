@@ -758,3 +758,66 @@ fn the_report_writes_its_files_and_both_reports_show_them() {
     assert_eq!(code, 1, "a run without the person stops");
     assert!(err.contains("no row for S"), "{err}");
 }
+
+/// A step 44 section whose nearest groups have `ns` people each.
+fn ancient_summary(ns: &[&str]) -> Summary {
+    let rows: Vec<String> = ns
+        .iter()
+        .enumerate()
+        .map(|(i, n)| {
+            format!(
+                r#"{{"rank": "{}", "group": "G{}", "dates": "2850-2650 BCE", "country": "Russia",
+                    "locality": "Samara", "n": "{n}", "distance": "0.01"}}"#,
+                i + 1,
+                i + 1
+            )
+        })
+        .collect();
+    Summary::parse(&format!(
+        r#"{{
+ "schema_version": 2, "sample": "S", "generated_utc": "2026-11-24 12:00 UTC",
+ "run": {{"started_utc": "2026-11-24 10:00 UTC", "declared_sex": "female"}},
+ "databases": {{"clinvar_release": "2026-10-01", "cpsr_clinvar_release": null, "hla_database": null}},
+ "manifest": [],
+ "sections": {{"ancient": {{"title": "Ancient", "state": "ok", "step": "44",
+   "source": "ancient/S_ancient.tsv", "file_date": "2026-11-24 11:00:00", "note": null,
+   "data": {{"release": "v62", "sites_used": "2", "panel_sites": "3",
+     "present_day_people": "5", "ancient_people": "9", "ancient_groups": "3",
+     "nearest": [{}]}}}}}},
+ "cyp2d6": null, "not_run": [], "not_assessed": []
+}}"#,
+        rows.join(", ")
+    ))
+    .expect("a summary")
+}
+
+#[test]
+fn a_group_of_one_or_two_people_is_marked_as_noisy() {
+    const SMALL: &str = "Groups of one or two people are single noisy projections";
+    let s = ancient_summary(&["1", "40", "2"]);
+    let report = text::report(&s).unwrap();
+    assert!(
+        report.contains("1. G1 (2850-2650 BCE, Russia; 1 person, a single noisy position)"),
+        "{report}"
+    );
+    assert!(
+        report.contains("2. G2 (2850-2650 BCE, Russia; 40 people)"),
+        "{report}"
+    );
+    assert!(
+        report.contains("3. G3 (2850-2650 BCE, Russia; 2 people, a noisy mean)"),
+        "{report}"
+    );
+    assert!(report.contains(SMALL), "{report}");
+    let page = html::report(&s).unwrap();
+    assert!(
+        page.contains("<td>Samara</td><td>1 (a single noisy position)</td>"),
+        "{page}"
+    );
+    assert!(page.contains("<td>Samara</td><td>40</td>"), "{page}");
+    assert!(page.contains(SMALL), "the caveat under the card");
+    // Only large groups: no mark and no caveat.
+    let s = ancient_summary(&["40", "12"]);
+    assert!(!text::report(&s).unwrap().contains(SMALL));
+    assert!(!html::report(&s).unwrap().contains(SMALL));
+}
