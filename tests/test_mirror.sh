@@ -123,6 +123,7 @@ cat > "${T}/bin/vntyper_testdata.sh" <<'EOF'
 echo x >> "$FAKE_VNT_LOG"
 case "${FAKE_VNT:-}" in
   mismatch) echo "data/x.bam: sha256 1111, pinned 2222" >&2; exit 1 ;;
+  hang) sleep 30; exit 7 ;;
   *) echo "curl: (7) Failed to connect to zenodo.org port 443" >&2; exit 7 ;;
 esac
 EOF
@@ -320,6 +321,13 @@ if [ "$RC" -ne 0 ] && has mv1 '::error::Mirror: case/c/c.bam: the checked copy c
   ok "a checked copy that cannot be moved into place: red, and not reported as in place"
 else cat "${T}/mv1.out"; no "a failed move of the checked copy turns seed red"; fi
 
+# A directory where the file goes: red before any download, never "in place".
+rm -rf "${T}/w" && mkdir -p "${T}/w/genome" "${T}/w/mirror/case/c/c.bam/inside"
+KEEP=1 run dir1 mirror-first seed vntyper-1
+if [ "$RC" -ne 0 ] && has dir1 '::error::Mirror: case/c/c.bam: .* is a directory' && [ ! -s "${T}/dir1.urls" ]; then
+  ok "a directory at a file's path in the mirror folder: red before any download"
+else cat "${T}/dir1.out"; no "a directory at a file's path is red before any download"; fi
+
 # --- a case no row names -----------------------------------------------------------
 run n1 mirror-first seed mocha-1
 if [ "$RC" -eq 0 ] && [ ! -s "${T}/n1.urls" ]; then ok "a case no row names: nothing fetched"; else cat "${T}/n1.out"; no "a case no row names"; fi
@@ -427,5 +435,14 @@ for mode in mismatch down; do
     else cat "${T}/v-down.out"; no "publish, VNtyper's archive unreachable: a warning after 2 tries (got ${calls})"; fi
   fi
 done
+
+# A VNtyper download that hangs is cut at the deadline too.
+rm -f "$FAKE_VNT_LOG"
+t0=$(date +%s)
+FAKE_VNT=hang MIRROR_PUBLISH_BUDGET=2 MIRROR_LIST="${T}/vnt.tsv" run v-hang mirror-first publish fixture-test
+secs=$(( $(date +%s) - t0 ))
+if [ "$RC" -eq 0 ] && [ "$secs" -lt 20 ] && has v-hang '::warning::Mirror: case/v/positive.bam:.*stays missing'; then
+  ok "publish, a VNtyper download that hangs: cut at MIRROR_PUBLISH_BUDGET (${secs} s), a warning, exit 0"
+else cat "${T}/v-hang.out"; no "publish, a hanging VNtyper download must stop at MIRROR_PUBLISH_BUDGET (${secs} s)"; fi
 
 exit "$failed"
