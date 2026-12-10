@@ -6,7 +6,8 @@
 # The curated part is the CURATED table below: each variant, the disease it
 # was first described in, the PubMed ids of the primary papers and a note on
 # heteroplasmy. ClinVar gives the rest: the variation id of the same allele,
-# the gene and the HGVS name. A variant whose ClinVar record is missing, or is
+# the gene and the HGVS name. A deletion's genes come from the RCRS_GENES
+# table below instead (every gene it overlaps). A variant whose ClinVar record is missing, or is
 # no longer classed pathogenic, stops the build, so the list cannot keep a
 # variant ClinVar has dropped. MITOMAP is not read: it refuses scripted
 # requests and its redistribution terms are not settled (docs/20-mtoolbox.md).
@@ -51,6 +52,48 @@ snv	3460	G	A	Leber hereditary optic neuropathy (LHON)	1928099	Usually homoplasmi
 snv	14484	T	C	Leber hereditary optic neuropathy (LHON)	1417830	Usually homoplasmic; not everyone who carries it loses vision.
 deletion	8469	-	4977	The common 4977 bp deletion, between two 13 bp direct repeats: Kearns-Sayre syndrome, chronic progressive external ophthalmoplegia (CPEO), Pearson syndrome	2711184;2541333;20301382	A single large deletion is heteroplasmic and usually arises new rather than inherited; in Kearns-Sayre syndrome and CPEO it is often found in muscle and not in blood, in Pearson syndrome in blood.'
 
+# The 37 genes of the rCRS (NC_012920.1) with their first and last base, from
+# MITOMAP's genome loci (https://www.mitomap.org/foswiki/bin/view/MITOMAP/GenomeLoci).
+# A deletion's gene column lists every gene it overlaps: ClinVar's GENEINFO
+# for the common deletion leaves out MT-TR and MT-TS2, which lie inside it.
+RCRS_GENES='MT-TF	577	647
+MT-RNR1	648	1601
+MT-TV	1602	1670
+MT-RNR2	1671	3229
+MT-TL1	3230	3304
+MT-ND1	3307	4262
+MT-TI	4263	4331
+MT-TQ	4329	4400
+MT-TM	4402	4469
+MT-ND2	4470	5511
+MT-TW	5512	5579
+MT-TA	5587	5655
+MT-TN	5657	5729
+MT-TC	5761	5826
+MT-TY	5826	5891
+MT-CO1	5904	7445
+MT-TS1	7446	7514
+MT-TD	7518	7585
+MT-CO2	7586	8269
+MT-TK	8295	8364
+MT-ATP8	8366	8572
+MT-ATP6	8527	9207
+MT-CO3	9207	9990
+MT-TG	9991	10058
+MT-ND3	10059	10404
+MT-TR	10405	10469
+MT-ND4L	10470	10766
+MT-ND4	10760	12137
+MT-TH	12138	12206
+MT-TS2	12207	12265
+MT-TL2	12266	12336
+MT-ND5	12337	14148
+MT-ND6	14149	14673
+MT-TE	14674	14742
+MT-CYB	14747	15887
+MT-TT	15888	15953
+MT-TP	15956	16023'
+
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
@@ -79,6 +122,7 @@ CHROM=$(bcf index -s "$CV" 2>/dev/null | awk '$1 == "MT" || $1 == "chrM" {print 
   echo "# assets/mito_confirmed.tsv: confirmed mtDNA disease variants, named in step 20's report section."
   echo "# Written by scripts/ci/build-mito-confirmed.sh from ClinVar (variation id, gene, HGVS) and the primary"
   echo "# papers (disease, pmids, note): edit the script's CURATED table, then rerun it; never edit this file."
+  echo "# A deletion's gene column lists every rCRS gene it overlaps (the script's RCRS_GENES), not ClinVar's genes."
   echo "# pos, end: rCRS (chrM) positions of the changed bases; a deletion's are its first and last deleted base."
   printf 'kind\tpos\tend\tref\talt\thgvs\tgene\tdisease\tclinvar_id\tpmids\theteroplasmy_note\n'
 } > "${TMP}/out.tsv"
@@ -108,6 +152,7 @@ while IFS=$'\t' read -r kind pos ref alt disease pmids note; do
     start=$pos end=$pos
   else
     start=$((pos + 1)) end=$((pos + alt)) ref=. alt=.
+    gene=$(awk -F'\t' -v s="$start" -v e="$end" '$2 <= e && $3 >= s {print $1}' <<< "$RCRS_GENES" | sort | paste -sd, -)
   fi
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$kind" "$start" "$end" "$ref" "$alt" "$hgvs" "${gene:-.}" \
     "$disease" "$id" "$pmids" "$note" >> "${TMP}/out.tsv"
