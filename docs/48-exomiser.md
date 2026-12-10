@@ -95,7 +95,7 @@ Not measured on a whole genome here. In CI (a 4-core GitHub runner, `EXOMISER_ME
 
 ## Notes
 
-- What it does not see: structural variants, repeat expansions, mitochondrial heteroplasmy, and variants outside coding and splice regions. Steps 4, 9 and 20 cover the first three.
+- What it does not see: structural variants, repeat expansions, mitochondrial heteroplasmy, and variants outside coding and splice regions. Variants in introns (including deep-intronic splice changes, whatever their SpliceAI score), UTRs and between genes are removed before scoring. Steps 4, 9 and 20 cover the first three.
 - The result depends on the terms. Different terms give a different ranking; try a second set if the first is unsure.
 - The bash step runs Exomiser with no network: the terms and the results stay on your computer.
 - CI runs Exomiser for real, on Exomiser's own test release (hg19, 2.8 GB) and the Pfeiffer syndrome exome from its repository, with the four terms its documentation gives for it (`EXOMISER_DATA` and `EXOMISER_ASSEMBLY=hg19` point the step at that release; only CI sets them). The full hg38 release is too large for a CI runner. The case checks that FGFR2 ranks first with the planted variant, that unrelated terms lower FGFR2's symptom match, that in the family run marking the sibling without the variant as affected removes FGFR2 from the dominant ranks, and that the Nextflow modules write the same files as the bash step.

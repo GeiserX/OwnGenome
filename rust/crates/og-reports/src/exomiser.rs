@@ -140,7 +140,7 @@ const REMOVED_EFFECTS: [&str; 11] = [
 /// Genes written to Exomiser's own files: the report shows `--top` of them.
 const OUTPUT_GENES: i128 = 50;
 
-pub const NOTE: &str = "A ranking to bring to a clinical geneticist, not a diagnosis. A high score means a rare variant, predicted to be damaging, in a gene linked to symptoms like the ones given; it does not show that the variant causes them. A low score or an empty list does not rule a genetic cause out: this search reads coding and splice variants against the terms given, and not structural variants, repeat expansions, mitochondrial heteroplasmy or variants outside genes.";
+pub const NOTE: &str = "A ranking to bring to a clinical geneticist, not a diagnosis. A high score means a rare variant, predicted to be damaging, in a gene linked to symptoms like the ones given; it does not show that the variant causes them. A low score or an empty list does not rule a genetic cause out: this search reads coding and splice variants against the terms given. Variants in introns (including deep-intronic splice changes, whatever their SpliceAI score), UTRs and between genes are removed before scoring, and structural variants, repeat expansions and mitochondrial heteroplasmy are not read.";
 
 /// `re.split(r"[,\s]+", text)` without the empty items.
 fn split_list(text: &str) -> Vec<&str> {
@@ -1004,5 +1004,17 @@ mod tests {
             "[kid heterozygous, mum does not carry it]"
         );
         assert_eq!(genotype_text("1|1", &[]), "homozygous");
+    }
+
+    #[test]
+    fn note_says_the_effect_filter_removes_intronic_splice_changes() {
+        // The effect filter runs before the SpliceAI-based pathogenicity
+        // filter, so a deep-intronic splice change never reaches scoring.
+        assert!(REMOVED_EFFECTS.contains(&"CODING_TRANSCRIPT_INTRON_VARIANT"));
+        assert!(
+            NOTE.contains("Variants in introns (including deep-intronic splice changes, whatever their SpliceAI score), UTRs and between genes are removed before scoring"),
+            "{NOTE}"
+        );
+        assert!(!NOTE.contains("variants outside genes"), "{NOTE}");
     }
 }

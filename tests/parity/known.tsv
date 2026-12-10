@@ -793,3 +793,8 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+exomiser	report-top-3	words.txt	The note says that intronic (including deep-intronic splice), UTR and intergenic variants are removed before scoring.
+exomiser	report-top-default	words.txt	The note says that intronic (including deep-intronic splice), UTR and intergenic variants are removed before scoring.
+exomiser	report-top-1	words.txt	The note says that intronic (including deep-intronic splice), UTR and intergenic variants are removed before scoring.
+exomiser	report-header-only	words.txt	The note says that intronic (including deep-intronic splice), UTR and intergenic variants are removed before scoring.
+exomiser	report-family	words.txt	The note says that intronic (including deep-intronic splice), UTR and intergenic variants are removed before scoring.
