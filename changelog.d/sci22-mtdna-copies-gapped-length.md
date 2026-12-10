@@ -1,0 +1,1 @@
+- The step 20 guide now says that the mtDNA copy number divides by full chromosome lengths, assembly gaps included, so it runs about 4% high next to a method that counts over non-gap bases.
