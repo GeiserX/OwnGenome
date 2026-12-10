@@ -398,6 +398,20 @@ fn gate(
                 }
             }
         }
+        Limit::ParalogConfirm { regions, name } => {
+            let last = key.1 + key.2.len().max(1) as i128 - 1;
+            let inside = regions
+                .iter()
+                .any(|(c, start, end)| same_chrom(&key.0, c) && *start <= last && key.1 <= *end);
+            Ok(inside.then(|| {
+                format!(
+                    "This variant lies in {name}: short reads can place a pseudogene variant on \
+                     {gene}, and gene conversion swaps bases between the two, so it is not yet a \
+                     {gene} finding. A {gene}-specific test (long-range PCR or a clinical test \
+                     built for {gene}) must confirm it before anyone acts on it"
+                )
+            }))
+        }
         Limit::MissenseNeedsCaseEvidence if trunc => Ok(None),
         Limit::MissenseNeedsCaseEvidence if high => Ok(None),
         Limit::MissenseNeedsCaseEvidence => Ok(Some(format!(
@@ -1458,6 +1472,19 @@ mod tests {
         homozygous: bool,
         gt_override: Option<&str>,
     ) -> Value {
+        sf_case_at(assets, gene, condition, id, homozygous, gt_override, None)
+    }
+
+    /// [`sf_case`] with the hit at `at` instead of the gene's default site.
+    fn sf_case_at(
+        assets: &str,
+        gene: &str,
+        condition: &str,
+        id: Option<&str>,
+        homozygous: bool,
+        gt_override: Option<&str>,
+        at: Option<Key>,
+    ) -> Value {
         let rules = acmg_sf_rules(assets).unwrap();
         let rule = &rules[gene];
         let (gt, ad, copies) = if homozygous
@@ -1487,6 +1514,7 @@ mod tests {
             "GLA" | "OTC" | "ABCD1" => ("chrX".into(), 20_000_000, "C".into(), "T".into()),
             _ => ("chr1".into(), 1_000_000, "C".into(), "T".into()),
         };
+        let key = at.unwrap_or(key);
         let (chrom, pos, reference, alt) = &key;
         let name = condition.replace(' ', "_");
         let mut info = format!(
@@ -1577,6 +1605,50 @@ mod tests {
         assert_eq!(row.get("gene"), Some(&Value::Str(gene.into())));
         assert_ne!(row.get("condition_not_acmg"), Some(&Value::Bool(true)));
         reported[0].clone()
+    }
+
+    /// A PMS2 P/LP hit in exons 11 to 15, which PMS2CL copies, waits for a
+    /// PMS2-specific test; one in exon 5 counts.
+    #[test]
+    fn a_pms2_hit_in_the_pms2cl_exons_goes_to_review() {
+        let at = |pos| ("chr7".to_owned(), pos, "C".to_owned(), "T".to_owned());
+        let lists = |pos| {
+            let summary = sf_case_at(
+                SF_CASE_ASSETS,
+                "PMS2",
+                "Lynch syndrome",
+                None,
+                false,
+                None,
+                Some(at(pos)),
+            );
+            let Value::Object(f) = summary else {
+                panic!("{summary:?}")
+            };
+            let rows = |k: &str| match f.get(k) {
+                Some(Value::Array(a)) => a.clone(),
+                other => panic!("{k}: {other:?}"),
+            };
+            (rows("clinvar_hits"), rows("not_reported"))
+        };
+        // Exon 13.
+        let (reported, apart) = lists(5_978_650);
+        assert!(reported.is_empty(), "{reported:?}");
+        assert_eq!(apart.len(), 1, "{apart:?}");
+        let Value::Object(row) = &apart[0] else {
+            panic!("{apart:?}")
+        };
+        let Some(Value::Str(why)) = row.get("rule_condition") else {
+            panic!("{row:?}")
+        };
+        assert!(
+            why.contains("PMS2CL") && why.contains("PMS2-specific test"),
+            "{why}"
+        );
+        // Exon 5.
+        let (reported, apart) = lists(6_002_500);
+        assert_eq!(reported.len(), 1, "{reported:?}");
+        assert!(apart.is_empty(), "{apart:?}");
     }
 
     #[test]
@@ -2114,6 +2186,22 @@ mod tests {
         );
         // Outside the regions even a ClinVar hit with no record is apart.
         assert!(gate("TTN", &ttn, &k("chr2", 250), false, None, Some(false)).is_err());
+        let pms2 = rule(
+            Lof::Yes,
+            Limit::ParalogConfirm {
+                regions: vec![("chr7".into(), 100, 200)],
+                name: "exons shared with a pseudogene".into(),
+            },
+        );
+        for (pos, high, consequence) in [(150, false, None), (150, true, Some("stop_gained"))] {
+            assert!(
+                matches!(gate("PMS2", &pms2, &k("7", pos), high, consequence, Some(true)), Ok(Some(c)) if c.contains("exons shared with a pseudogene") && c.contains("PMS2-specific test"))
+            );
+        }
+        assert_eq!(
+            gate("PMS2", &pms2, &k("chr7", 250), false, None, Some(true)),
+            Ok(None)
+        );
         let lmna = rule(Lof::Yes, Limit::MissenseNeedsCaseEvidence);
         assert!(
             matches!(gate("LMNA", &lmna, &k("chr1", 1), false, None, Some(false)), Ok(Some(c)) if c.contains("footnote e"))

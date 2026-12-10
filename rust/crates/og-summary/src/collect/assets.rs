@@ -68,6 +68,15 @@ pub enum Limit {
     /// cannot see: such a finding is reported with that condition. LMNA,
     /// footnote e.
     MissenseNeedsCaseEvidence,
+    /// A variant at a position in one of the regions, where short reads
+    /// cannot tell the gene from a near-identical pseudogene, needs a
+    /// gene-specific test: such a finding is reported with that condition.
+    /// PMS2 exons 11 to 15 (PMS2CL).
+    ParalogConfirm {
+        /// `(chrom, start, end)`, 1-based and inclusive.
+        regions: Vec<(String, i128, i128)>,
+        name: String,
+    },
 }
 
 /// The reporting rule of one ACMG gene.
@@ -98,7 +107,8 @@ fn parse_lof(cell: Option<&str>) -> Result<Lof, String> {
 }
 
 /// The `limit` cell: `.`, `truncating_in CHROM:START-END[,CHROM:START-END...]
-/// NAME` (1-based, inclusive) or `missense_needs_case_evidence`.
+/// NAME` or `paralog_confirm CHROM:START-END[,...] NAME` (1-based, inclusive)
+/// or `missense_needs_case_evidence`.
 pub fn parse_limit(cell: Option<&str>) -> Result<Limit, String> {
     let cell = pycompat::text::strip(cell.unwrap_or(""), None);
     if cell.is_empty() || cell == "." {
@@ -109,11 +119,14 @@ pub fn parse_limit(cell: Option<&str>) -> Result<Limit, String> {
     }
     let bad = || {
         format!(
-            "limit must be ., missense_needs_case_evidence or truncating_in CHROM:START-END[,...] NAME, \
-             not '{cell}'"
+            "limit must be ., missense_needs_case_evidence, truncating_in CHROM:START-END[,...] NAME \
+             or paralog_confirm CHROM:START-END[,...] NAME, not '{cell}'"
         )
     };
-    let rest = cell.strip_prefix("truncating_in ").ok_or_else(bad)?;
+    let (paralog, rest) = match cell.strip_prefix("paralog_confirm ") {
+        Some(rest) => (true, rest),
+        None => (false, cell.strip_prefix("truncating_in ").ok_or_else(bad)?),
+    };
     let (loc, name) = rest.split_once(' ').unwrap_or((rest, ""));
     let mut regions = Vec::new();
     for one in loc.split(',') {
@@ -125,9 +138,11 @@ pub fn parse_limit(cell: Option<&str>) -> Result<Limit, String> {
         }
         regions.push((chrom.to_owned(), start, end));
     }
-    Ok(Limit::TruncatingIn {
-        regions,
-        name: if name.is_empty() { loc } else { name }.to_owned(),
+    let name = if name.is_empty() { loc } else { name }.to_owned();
+    Ok(if paralog {
+        Limit::ParalogConfirm { regions, name }
+    } else {
+        Limit::TruncatingIn { regions, name }
     })
 }
 
@@ -436,6 +451,8 @@ mod tests {
             "truncating_in chr2:20-10 x",
             "truncating_in chr2 x",
             "truncating_in chr2:10-20,chr2:40-30 x",
+            "paralog_confirm chr7:20-10 x",
+            "paralog_confirm chr7 x",
             "truncating_in chr2:10-20, x",
             "truncating",
             "odd",
@@ -487,8 +504,15 @@ mod tests {
         assert!(regions.iter().all(|(c, _, _)| c == "chr2"));
         assert!(name.contains("PSI over 90%"), "{name}");
         assert_eq!(r["LMNA"].limit, Limit::MissenseNeedsCaseEvidence);
+        // PMS2 exons 11 to 15 (MANE Select ENST00000265849, minus strand)
+        // and exon 11's canonical splice acceptor: the PMS2CL span.
+        let Limit::ParalogConfirm { regions, name } = &r["PMS2"].limit else {
+            panic!("{:?}", r["PMS2"].limit)
+        };
+        assert_eq!(regions, &[("chr7".to_owned(), 5_970_924, 5_987_622)]);
+        assert!(name.contains("PMS2CL"), "{name}");
         let limited = r.values().filter(|x| x.limit != Limit::None).count();
-        assert_eq!(limited, 2);
+        assert_eq!(limited, 3);
     }
 
     /// The `#` lines of `acmg_sf.tsv` (its source, its columns, the note
