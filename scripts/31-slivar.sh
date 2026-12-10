@@ -390,16 +390,30 @@ rm -f "${CLINVAR_UNRANKED:?}"
 # Merge all tiers into a single prioritized VCF
 echo ""
 echo "  Merging filter tiers into prioritized VCF..."
-MERGE_FILES="/genome/${SAMPLE}/slivar/${SAMPLE}_rare_high.vcf.gz /genome/${SAMPLE}/slivar/${SAMPLE}_rare_moderate_del.vcf.gz"
-[ -n "$FREQ_UNKNOWN_FILE" ] && MERGE_FILES="${MERGE_FILES} ${FREQ_UNKNOWN_FILE}"
-[ -n "$CLINVAR_FILE" ] && MERGE_FILES="${MERGE_FILES} ${CLINVAR_FILE}"
-
+# bcftools concat can produce no stream when every input has only a header.
+# The merge needs only tiers with records, or a header from the ranked VCF.
+# shellcheck disable=SC2016 # The inner bash expands its own arguments.
 run_in --cpus 2 --memory 4g \
   "${BCFTOOLS_IMAGE}" \
-  bash -o pipefail -c "bcftools concat -a -D \
-    ${MERGE_FILES} | \
-    bcftools sort -Oz -o /genome/${SAMPLE}/slivar/${SAMPLE}_prioritized.vcf.gz && \
-    bcftools index -t /genome/${SAMPLE}/slivar/${SAMPLE}_prioritized.vcf.gz"
+  bash -e -o pipefail -c '
+    ranked=$1
+    prioritized=$2
+    shift 2
+    merge_files=()
+    for tier in "$@"; do
+      [ -s "$tier" ] || continue
+      records=$(bcftools index -n "$tier")
+      if [ "$records" -gt 0 ]; then merge_files+=("$tier"); fi
+    done
+    if [ "${#merge_files[@]}" -gt 0 ]; then
+      bcftools concat -a -D "${merge_files[@]}" | bcftools sort -Oz -o "$prioritized"
+    else
+      bcftools view -h -Oz -o "$prioritized" "$ranked"
+    fi
+    bcftools index -f -t "$prioritized"
+  ' _ "$RANKED" "${S}/${SAMPLE}_prioritized.vcf.gz" \
+    "${S}/${SAMPLE}_rare_high.vcf.gz" "${S}/${SAMPLE}_rare_moderate_del.vcf.gz" \
+    "$FREQ_UNKNOWN_FILE" "$CLINVAR_FILE"
 
 PRIORITIZED_COUNT=$(run_in \
   --cpus 2 --memory 2g \

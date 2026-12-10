@@ -14,7 +14,7 @@
 # one, and the summary must not list T>C either. Step 31's ClinVar tier reads
 # the same step 6 hits and must hold the same five records.
 # Rerunning step 31 after step 6 writes header-only hits removes the old
-# ClinVar tier and its index.
+# ClinVar tier and its index, and publishes an indexed zero-record VCF.
 # A second sample has no step 6 hits and both ClinVar_CLNSIG (step 13's
 # --custom ClinVar file) and VEP's cached CLIN_SIG: steps 23 and 31 take
 # 30000400, P/LP in ClinVar_CLNSIG only, and not 30000500, pathogenic in the
@@ -85,10 +85,12 @@ run_step 31-slivar.sh "$T"
 check_step_exit 31-slivar.sh
 check "step 31's log names the step 6 hits as the tier's source" has 'ClinVar tier: step 6 hits' "$(cat "$STEP_LOG")"
 TIER31="${T}/slivar/${T}_clinvar_path.vcf.gz"
+PRI31="${T}/slivar/${T}_prioritized.vcf.gz"
 ALLELES31=$(bcf query -f '%CHROM:%POS:%REF:%ALT\n' "$TIER31" 2>/dev/null | LC_ALL=C sort)
 echo "step 31 tier alleles: $(tr '\n' ' ' <<< "$ALLELES31")"
 check_eq "step 31's ClinVar tier holds step 23's five records" "$ALLELES31" "$(LC_ALL=C sort <<< "$ALLELES")"
 check "the ClinVar tier has a tabix index" nonempty "${TIER31}.tbi"
+check_eq "step 31 prioritizes five ClinVar records" "$(vcf_count "$PRI31")" 5
 
 HITS="${GENOME_DIR}/${T}/clinvar/${T}_clinvar_hits.vcf"
 grep '^#' "$HITS" > "${CASE_TMP}/empty-hits.vcf"
@@ -98,7 +100,8 @@ check_step_exit 31-slivar.sh
 check "step 31 used the header-only step 6 hits" has 'Step 6 found no ClinVar hit' "$(cat "$STEP_LOG")"
 check "the previous ClinVar tier is gone" test ! -e "${GENOME_DIR}/${TIER31}"
 check "the previous ClinVar tier index is gone" test ! -e "${GENOME_DIR}/${TIER31}.tbi"
-check_eq "the prioritized VCF contains no records" "$(vcf_count "${T}/slivar/${T}_prioritized.vcf.gz")" 0
+check_eq "the prioritized VCF contains no records" "$(vcf_count "$PRI31")" 0
+check_eq "the prioritized VCF index contains no records" "$(bcf index -n "$PRI31")" 0
 
 # --- ClinVar_CLNSIG before VEP's cached CLIN_SIG --------------------------------
 U="${SAMPLE}cv"

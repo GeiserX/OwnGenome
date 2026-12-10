@@ -119,14 +119,14 @@ process SLIVAR_PRIORITIZE {
     fi
     bcftools index -t ${meta.id}_rare_moderate_del.vcf.gz
 
-    MERGE_FILES="${meta.id}_rare_high.vcf.gz ${meta.id}_rare_moderate_del.vcf.gz"
+    TIER_FILES=(${meta.id}_rare_high.vcf.gz ${meta.id}_rare_moderate_del.vcf.gz)
 
     # --- Filter 2b: freq_unknown (PASS + HIGH or MODERATE + no known frequency; not rare) ---
     if [ "\${HAS_FREQ}" -eq 1 ]; then
         bcftools +split-vep ranked.vcf.gz -c IMPACT -s worst -i 'IMPACT="HIGH" || IMPACT="MODERATE"' | \\
             bcftools view -i 'INFO/PGP_FREQ="unknown"' -Oz -o ${meta.id}_freq_unknown.vcf.gz
         bcftools index -t ${meta.id}_freq_unknown.vcf.gz
-        MERGE_FILES="\${MERGE_FILES} ${meta.id}_freq_unknown.vcf.gz"
+        TIER_FILES+=(${meta.id}_freq_unknown.vcf.gz)
     fi
 
     # --- Filter 3: clinvar_pathogenic (ranked too, for the summary columns) ---
@@ -140,7 +140,7 @@ process SLIVAR_PRIORITIZE {
                 -i 'ClinVar_CLNSIG~"athogenic" && ClinVar_CLNSIG!~"onflicting"' \\
             | rank all | bcftools view -Oz -o ${meta.id}_clinvar_path.vcf.gz
         bcftools index -t ${meta.id}_clinvar_path.vcf.gz
-        MERGE_FILES="\${MERGE_FILES} ${meta.id}_clinvar_path.vcf.gz"
+        TIER_FILES+=(${meta.id}_clinvar_path.vcf.gz)
     elif [ "\${HAS_CLINSIG}" -eq 1 ]; then
         echo "ClinVar tier: VEP's cached CLIN_SIG (set --clinvar for the current ClinVar file)" >&2
         bcftools view -f PASS ${vcf} | \\
@@ -148,14 +148,25 @@ process SLIVAR_PRIORITIZE {
                 -i 'CLIN_SIG~"pathogenic" && CLIN_SIG!~"conflicting"' \\
             | rank all | bcftools view -Oz -o ${meta.id}_clinvar_path.vcf.gz
         bcftools index -t ${meta.id}_clinvar_path.vcf.gz
-        MERGE_FILES="\${MERGE_FILES} ${meta.id}_clinvar_path.vcf.gz"
+        TIER_FILES+=(${meta.id}_clinvar_path.vcf.gz)
     else
         echo "ClinVar tier skipped (neither ClinVar_CLNSIG nor CLIN_SIG in the CSQ fields)"
     fi
 
     # --- Merge tiers into prioritized VCF ---
-    bcftools concat -a -D \${MERGE_FILES} | \\
-        bcftools sort -Oz -o ${meta.id}_prioritized.vcf.gz
+    # As in step 31, join tiers with records or write the ranked VCF's header.
+    MERGE_FILES=()
+    for tier in "\${TIER_FILES[@]}"; do
+        [ -s "\$tier" ] || continue
+        records=\$(bcftools index -n "\$tier")
+        if [ "\$records" -gt 0 ]; then MERGE_FILES+=("\$tier"); fi
+    done
+    if [ "\${#MERGE_FILES[@]}" -gt 0 ]; then
+        bcftools concat -a -D "\${MERGE_FILES[@]}" | \\
+            bcftools sort -Oz -o ${meta.id}_prioritized.vcf.gz
+    else
+        bcftools view -h -Oz -o ${meta.id}_prioritized.vcf.gz ranked.vcf.gz
+    fi
     bcftools index -t ${meta.id}_prioritized.vcf.gz
 
     # --- Generate summary TSV with optional gnomAD constraint enrichment ---
