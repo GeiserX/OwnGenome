@@ -1505,7 +1505,7 @@
        "level_pct": -Infinity,
        "known": {
         "hgvs": "m.8483_13459del",
-        "gene": "MT-ATP6,MT-ATP8,MT-CO3,MT-ND3,MT-ND4,MT-ND4L,MT-ND5,MT-TG,MT-TH,MT-TL2",
+        "gene": "MT-ATP6,MT-ATP8,MT-CO3,MT-ND3,MT-ND4,MT-ND4L,MT-ND5,MT-TG,MT-TH,MT-TL2,MT-TR,MT-TS2",
         "disease": "The common 4977 bp deletion, between two 13 bp direct repeats: Kearns-Sayre syndrome, chronic progressive external ophthalmoplegia (CPEO), Pearson syndrome",
         "clinvar_id": "430680",
         "pmids": "2711184;2541333;20301382",
