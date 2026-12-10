@@ -74,7 +74,8 @@ process ROH {
         ROH_FLAGS=(--AF-dflt 0.4)
     fi
     # >>> roh mode
-    # bcftools roh in PL mode skips a marker without PL, with no count: called
+    # bcftools roh in PL mode skips a marker without PL, with no count (bcftools
+    # 1.25 vcfroh.c L897-L902 and L1069): called
     # PASS records without PL run the whole file in -G30 mode, as
     # scripts/11-roh-analysis.sh does, and the table names the mode.
     if [ "\${HAS_PL}" -eq 0 ]; then
