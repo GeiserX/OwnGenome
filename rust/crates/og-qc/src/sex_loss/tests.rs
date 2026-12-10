@@ -235,8 +235,9 @@ fn a_man_with_one_y_reads_half_and_no_loss() {
     assert!(r.zero_inside(), "{r:?}");
     assert_eq!(r.get("mosaic_call"), "not_detected");
     assert!(
-        r.get("mosaic_reason")
-            .contains("below that nothing can be told at 30x")
+        r.get("mosaic_reason").contains(
+            "below that the depth estimate cannot tell a loss from noise between libraries"
+        )
     );
     assert_eq!(r.get("mosaic_chrom"), "chrY");
     assert_eq!(r.get("mosaic_floor"), "0.100");

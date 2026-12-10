@@ -87,8 +87,10 @@ pub const KIR_NOTE: &str = "KIR genotypes as T1K typed them. No step interprets 
 pub const MOSAIC_NOTE: &str = "Loss of chrY in a share of the blood cells of men, and of one chrX in women, becomes \
     more common with age. Population studies link loss of Y with smoking and with higher \
     rates of heart disease and some cancers; loss of X is less studied. That is a \
-    population-level association, not a diagnosis for one person. Below about 10% of the \
-    cells nothing can be told at 30x (docs/33-sample-qc.md).";
+    population-level association, not a diagnosis for one person. This depth estimate \
+    cannot tell a loss in fewer than about 10% of the cells from depth noise between \
+    libraries; phased allele-balance methods (MoChA over PAR1 or chrX), which this pipeline \
+    does not run on the sex chromosomes, can see smaller losses (docs/33-sample-qc.md).";
 pub const COMPHET_NOTE: &str = "A pair can hit both copies of the gene only in trans. cis: one copy carries both \
     variants. unknown: fewer than 2 reads or read pairs cover both positions, the reads \
     disagree, or there is no BAM; the pairs table gives the reason. A parent's genome or \
