@@ -16,6 +16,8 @@ use crate::sections::pgx::{items, or_none, or_text, text_of};
 use crate::text;
 
 const UNRESOLVED: &str = "origin unresolved (possible contamination)";
+/// A named deletion below the list floor: a trace, not a disease load.
+const MITO_DELETION_LOW_LEVEL: &str = "Low level: traces like this build up with age in healthy tissue and do not by themselves indicate the disease named here.";
 const UNRESOLVED_FILTER_TEXT: &str = "unresolved allele filter";
 pub const UNRESOLVED_PLP_LABEL: &str = "ClinVar P/LP observations with unresolved allele filters";
 
@@ -255,6 +257,9 @@ pub fn mito_deletion_text(r: &Value) -> Result<String, Malformed> {
     if let Some(k) = get(r, "known", p)?.filter(|v| truthy(v)) {
         let kp = "sections.mito.data.deletions.listed[].known";
         let pmids = text_of(need(k, "pmids", kp)?, "a deletion's PubMed ids")?;
+        if get(r, "low_level", p)?.is_some_and(truthy) {
+            out += &format!("  {MITO_DELETION_LOW_LEVEL}");
+        }
         out += &format!(
             "  {}; ClinVar {} ({}); PMID {}",
             py(need(k, "disease", kp)?)?,
