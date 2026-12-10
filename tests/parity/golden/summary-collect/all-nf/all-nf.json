@@ -11669,96 +11669,6 @@
       "status": "not on this reference"
      },
      {
-      "gene": "HLA-DRB3",
-      "hgnc_id": "HGNC:4951",
-      "reasons": [
-       "ALT-only"
-      ],
-      "share": null,
-      "status": "not on this reference"
-     },
-     {
-      "gene": "HLA-DRB4",
-      "hgnc_id": "HGNC:4952",
-      "reasons": [
-       "ALT-only"
-      ],
-      "share": null,
-      "status": "not on this reference"
-     },
-     {
-      "gene": "KIR2DL2",
-      "hgnc_id": "HGNC:6330",
-      "reasons": [
-       "ALT-only"
-      ],
-      "share": null,
-      "status": "not on this reference"
-     },
-     {
-      "gene": "KIR2DL5A",
-      "hgnc_id": "HGNC:16345",
-      "reasons": [
-       "ALT-only"
-      ],
-      "share": null,
-      "status": "not on this reference"
-     },
-     {
-      "gene": "KIR2DL5B",
-      "hgnc_id": "HGNC:16346",
-      "reasons": [
-       "ALT-only"
-      ],
-      "share": null,
-      "status": "not on this reference"
-     },
-     {
-      "gene": "KIR2DS1",
-      "hgnc_id": "HGNC:6333",
-      "reasons": [
-       "ALT-only"
-      ],
-      "share": null,
-      "status": "not on this reference"
-     },
-     {
-      "gene": "KIR2DS2",
-      "hgnc_id": "HGNC:6334",
-      "reasons": [
-       "ALT-only"
-      ],
-      "share": null,
-      "status": "not on this reference"
-     },
-     {
-      "gene": "KIR2DS3",
-      "hgnc_id": "HGNC:6335",
-      "reasons": [
-       "ALT-only"
-      ],
-      "share": null,
-      "status": "not on this reference"
-     },
-     {
-      "gene": "KIR2DS5",
-      "hgnc_id": "HGNC:6337",
-      "reasons": [
-       "ALT-only"
-      ],
-      "share": null,
-      "status": "not on this reference"
-     },
-     {
-      "gene": "KIR3DS1",
-      "hgnc_id": "HGNC:6340",
-      "reasons": [
-       "ALT-only"
-      ],
-      "share": null,
-      "status": "not on this reference"
-     },
-     {
       "gene": "LILRA3",
       "hgnc_id": "HGNC:6604",
       "reasons": [
@@ -12236,6 +12146,86 @@
       "owner_status": "ran",
       "share": 0.5,
       "status": "not read"
+     },
+     {
+      "gene": "HLA-DRB3",
+      "owner": "hla",
+      "owner_step": "08",
+      "owner_status": "ran",
+      "share": null,
+      "status": "not on this reference"
+     },
+     {
+      "gene": "HLA-DRB4",
+      "owner": "hla",
+      "owner_step": "08",
+      "owner_status": "ran",
+      "share": null,
+      "status": "not on this reference"
+     },
+     {
+      "gene": "KIR2DL2",
+      "owner": "kir",
+      "owner_step": "08",
+      "owner_status": "ran",
+      "share": null,
+      "status": "not on this reference"
+     },
+     {
+      "gene": "KIR2DL5A",
+      "owner": "kir",
+      "owner_step": "08",
+      "owner_status": "ran",
+      "share": null,
+      "status": "not on this reference"
+     },
+     {
+      "gene": "KIR2DL5B",
+      "owner": "kir",
+      "owner_step": "08",
+      "owner_status": "ran",
+      "share": null,
+      "status": "not on this reference"
+     },
+     {
+      "gene": "KIR2DS1",
+      "owner": "kir",
+      "owner_step": "08",
+      "owner_status": "ran",
+      "share": null,
+      "status": "not on this reference"
+     },
+     {
+      "gene": "KIR2DS2",
+      "owner": "kir",
+      "owner_step": "08",
+      "owner_status": "ran",
+      "share": null,
+      "status": "not on this reference"
+     },
+     {
+      "gene": "KIR2DS3",
+      "owner": "kir",
+      "owner_step": "08",
+      "owner_status": "ran",
+      "share": null,
+      "status": "not on this reference"
+     },
+     {
+      "gene": "KIR2DS5",
+      "owner": "kir",
+      "owner_step": "08",
+      "owner_status": "ran",
+      "share": null,
+      "status": "not on this reference"
+     },
+     {
+      "gene": "KIR3DS1",
+      "owner": "kir",
+      "owner_step": "08",
+      "owner_status": "ran",
+      "share": null,
+      "status": "not on this reference"
      }
     ],
     "not_on_reference": [

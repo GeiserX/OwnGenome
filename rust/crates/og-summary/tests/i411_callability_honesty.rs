@@ -127,12 +127,10 @@ fn owned(v: &Value) -> Vec<(String, String, String, String)> {
         .collect()
 }
 
-/// The owned genes of the catalog that have a position.
+/// The owned genes of the catalog, with a position or not (an ALT-only
+/// gene step 08 types).
 fn owned_in_catalog() -> usize {
-    catalog()
-        .iter()
-        .filter(|r| r[4] != "." && r[2] != ".")
-        .count()
+    catalog().iter().filter(|r| r[4] != ".").count()
 }
 
 #[test]
@@ -176,6 +174,8 @@ fn an_owned_gene_whose_step_ran_says_ran() {
         "pypgx/S_pypgx_summary.tsv",
         "lpa/S_lpa_kiv2.tsv",
         "bloodtype/S_bloodtype.tsv",
+        "hla/S_hla_genotype.tsv",
+        "kir/S_kir_genotype.tsv",
     ] {
         d.put(f, b"x\n");
     }
@@ -206,6 +206,44 @@ fn each_owner_is_judged_by_its_own_file() {
             assert_eq!(status, "not run", "{gene} ({owner})");
         }
     }
+}
+
+/// HLA-DRB3, HLA-DRB4 and the KIR genes only ALT scaffolds hold are not
+/// on the no-ALT reference, but step 08 types them with T1K: they are
+/// owned, never "no other step calls them".
+#[test]
+fn step_08_owns_the_alt_only_hla_and_kir_genes() {
+    let d = folder("t1k", "mosdepth", |_, _| 0);
+    d.put("hla_t1k/S_hla_genotype.tsv", b"x\n");
+    let v = collect(&d);
+    let got = owned(&v);
+    let row = |g: &str| got.iter().find(|r| r.0 == g).cloned().unwrap();
+    assert_eq!(
+        row("HLA-DRB3"),
+        ("HLA-DRB3".into(), "hla".into(), "08".into(), "ran".into())
+    );
+    assert_eq!(row("HLA-DRB4").3, "ran");
+    // The KIR pass is opt-in and did not run.
+    assert_eq!(
+        row("KIR2DS1"),
+        (
+            "KIR2DS1".into(),
+            "kir".into(),
+            "08".into(),
+            "not run".into()
+        )
+    );
+    assert_eq!(row("KIR3DS1").3, "not run");
+    let data = get(get(get(&v, "sections"), "callability"), "data");
+    let unowned: Vec<&str> = items(get(data, "not_read"))
+        .iter()
+        .map(|g| st(get(g, "gene")))
+        .collect();
+    for g in ["HLA-DRB3", "HLA-DRB4", "KIR2DL2", "KIR2DL5A", "KIR2DS1"] {
+        assert!(!unowned.contains(&g), "{g} is listed as no other step's");
+    }
+    // An ALT-only gene no step types stays there.
+    assert!(unowned.contains(&"LILRA3"), "{unowned:?}");
 }
 
 #[test]

@@ -793,3 +793,21 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# Intentional callability expectations: step 08 (T1K) owns HLA-DRB3, HLA-DRB4 and the ALT-only KIR genes.
+report-render	all	all.txt	assets/callability_genes.tsv gives HLA-DRB3 and HLA-DRB4 the owner hla and the ALT-only KIR genes kir (step 08, T1K), so they leave not_read for not_read_owned
+report-render	all-history	all-history.txt	assets/callability_genes.tsv gives HLA-DRB3 and HLA-DRB4 the owner hla and the ALT-only KIR genes kir (step 08, T1K), so they leave not_read for not_read_owned
+report-render	all-nf	all-nf.html	assets/callability_genes.tsv gives HLA-DRB3 and HLA-DRB4 the owner hla and the ALT-only KIR genes kir (step 08, T1K), so they leave not_read for not_read_owned
+report-render	all-nf	all-nf.txt	assets/callability_genes.tsv gives HLA-DRB3 and HLA-DRB4 the owner hla and the ALT-only KIR genes kir (step 08, T1K), so they leave not_read for not_read_owned
+report-render	full	full.html	assets/callability_genes.tsv gives HLA-DRB3 and HLA-DRB4 the owner hla and the ALT-only KIR genes kir (step 08, T1K), so they leave not_read for not_read_owned
+report-render	full	full.txt	assets/callability_genes.tsv gives HLA-DRB3 and HLA-DRB4 the owner hla and the ALT-only KIR genes kir (step 08, T1K), so they leave not_read for not_read_owned
+report-render	nf	nf.html	assets/callability_genes.tsv gives HLA-DRB3 and HLA-DRB4 the owner hla and the ALT-only KIR genes kir (step 08, T1K), so they leave not_read for not_read_owned
+report-render	nf	nf.txt	assets/callability_genes.tsv gives HLA-DRB3 and HLA-DRB4 the owner hla and the ALT-only KIR genes kir (step 08, T1K), so they leave not_read for not_read_owned
+report-render	stale	stale.html	assets/callability_genes.tsv gives HLA-DRB3 and HLA-DRB4 the owner hla and the ALT-only KIR genes kir (step 08, T1K), so they leave not_read for not_read_owned
+report-render	stale	stale.txt	assets/callability_genes.tsv gives HLA-DRB3 and HLA-DRB4 the owner hla and the ALT-only KIR genes kir (step 08, T1K), so they leave not_read for not_read_owned
+summary-collect	all	all.json	assets/callability_genes.tsv gives HLA-DRB3 and HLA-DRB4 the owner hla and the ALT-only KIR genes kir (step 08, T1K), so they leave not_read for not_read_owned
+summary-collect	all-history	all-history.json	assets/callability_genes.tsv gives HLA-DRB3 and HLA-DRB4 the owner hla and the ALT-only KIR genes kir (step 08, T1K), so they leave not_read for not_read_owned
+summary-collect	all-nf	all-nf.json	assets/callability_genes.tsv gives HLA-DRB3 and HLA-DRB4 the owner hla and the ALT-only KIR genes kir (step 08, T1K), so they leave not_read for not_read_owned
+summary-collect	full	full.json	assets/callability_genes.tsv gives HLA-DRB3 and HLA-DRB4 the owner hla and the ALT-only KIR genes kir (step 08, T1K), so they leave not_read for not_read_owned
+summary-collect	nf	nf.json	assets/callability_genes.tsv gives HLA-DRB3 and HLA-DRB4 the owner hla and the ALT-only KIR genes kir (step 08, T1K), so they leave not_read for not_read_owned
+summary-collect	stale	stale.json	assets/callability_genes.tsv gives HLA-DRB3 and HLA-DRB4 the owner hla and the ALT-only KIR genes kir (step 08, T1K), so they leave not_read for not_read_owned
