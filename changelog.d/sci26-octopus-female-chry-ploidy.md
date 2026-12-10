@@ -1,0 +1,1 @@
+- Octopus (step 03d) no longer calls chrY for a `female` sample. It used to call chrY haploid, Octopus' default, so reads mismapped to chrY became hemizygous calls on a chromosome an XX genome does not have. A female run now leaves chrY out of the calling regions, and records the sex, so a VCF called with no sex is not reused for it.

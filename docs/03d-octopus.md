@@ -40,7 +40,7 @@ INTERVALS=chr22 ./scripts/03d-octopus.sh <sample_name> [male|female]
 
 For a bounded region, use 1-based inclusive coordinates. For example, `INTERVALS=chr22:100-101` calls both bases and `INTERVALS=chr22:100-100` calls one base. Use spaces between regions and choose regions that do not overlap. The script converts the bounds to Octopus coordinates for every sex.
 
-With `male`, chrX and chrY are called with ploidy 1 outside the pseudoautosomal regions (`assets/par_grch38.bed`), as step 03 does, so a male sample gets no impossible heterozygous call there. Octopus sets ploidy per contig, not per region, so those parts are called in a run of their own and joined with the rest. `female` calls every contig as Octopus does by default: diploid, except chrY and chrM, which it calls haploid. With no sex, the sex `run-all.sh` recorded for the sample in `logs/run_status.tsv` counts; with none there either, Octopus' default holds and a note says so.
+With `male`, chrX and chrY are called with ploidy 1 outside the pseudoautosomal regions (`assets/par_grch38.bed`), as step 03 does, so a male sample gets no impossible heterozygous call there. Octopus sets ploidy per contig, not per region, so those parts are called in a run of their own and joined with the rest. `female` leaves chrY out of the calling regions, so it has no calls (an XX genome has no chrY, and reads placed there are mismapped; Octopus 0.7.4 stops on `--contig-ploidies chrY=0`), calls chrM haploid and every other contig diploid. A female run with `INTERVALS` on chrY only stops with an error. With no sex, the sex `run-all.sh` recorded for the sample in `logs/run_status.tsv` counts; with none there either, Octopus' default holds (chrY and chrM haploid, so chrY is called) and a note says so.
 
 ## Output
 
@@ -48,7 +48,7 @@ With `male`, chrX and chrY are called with ploidy 1 outside the pseudoautosomal 
 |---|---|---|
 | VCF | `vcf_octopus/<sample>.vcf.gz` | Germline variant calls |
 | Index | `vcf_octopus/<sample>.vcf.gz.tbi` | Tabix index; the step writes it with bcftools when Octopus did not |
-| Run record | `vcf_octopus/<sample>.run` | How the VCF was called: `INTERVALS`, the BAM and its content stamp, the reference and the image |
+| Run record | `vcf_octopus/<sample>.run` | How the VCF was called: `INTERVALS`, the sex when one was given, the BAM and its content stamp, the reference and the image |
 
 ## Runtime
 
