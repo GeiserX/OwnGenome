@@ -1018,3 +1018,40 @@ fn a_weak_subgroup_call_is_named_and_h_deficiency_is_reported_without_abo_marker
         ["H-deficient (Bombay subtype not determined)", "."]
     );
 }
+
+/// Red first: with c.796C>A unread, B rested on c.803G>C alone, the
+/// c.796/c.803 check could not run, and the row still read high with no
+/// word about it.
+#[test]
+fn a_b_without_c796_says_so_and_is_not_high() {
+    let d = dir("abo-b-796");
+    let reads = || Some(depth(&d, 2.0, &HashMap::new()));
+    let t = run(
+        &d,
+        &[
+            rec("ABO_261", "0/1"),
+            rec("ABO_802", "0/0"),
+            rec("ABO_803", "0/1"),
+            rec("ABO_796", "./."),
+        ],
+        reads(),
+    );
+    assert_eq!(t["ABO"][..3], ["B", "B/O.01", "medium"]);
+    assert!(
+        t["ABO"][3].contains("ABO c.796C>A: no call: B read from c.803G>C alone"),
+        "{:?}",
+        t["ABO"]
+    );
+    // An O/O person needs no B check.
+    let t = run(
+        &d,
+        &[
+            rec("ABO_261", "0/0"),
+            rec("ABO_802", "0/0"),
+            rec("ABO_803", "0/0"),
+            rec("ABO_796", "./."),
+        ],
+        reads(),
+    );
+    assert!(!t["ABO"][3].contains("B read from"), "{:?}", t["ABO"]);
+}
