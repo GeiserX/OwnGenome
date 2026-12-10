@@ -1,0 +1,1 @@
+- The one-copy reading of LPA rs10455872 now quotes the replicated odds ratio of coronary disease, 1.51 (95% CI 1.38 to 1.66) for one risk allele at this marker or at rs3798220, instead of the discovery-stage 1.70, and the step 46 page labels the 1.70 and 1.92 as discovery estimates.
