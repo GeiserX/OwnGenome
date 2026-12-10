@@ -20,7 +20,7 @@ Whole exome sequencing targets the **exons** of your genome -- the ~22,000 prote
 | **Detects intronic/intergenic variants** | Yes | No |
 | **Detects structural variants** | Yes (large SVs) | Limited |
 | **Detects repeat expansions** | Yes | Only within captured regions |
-| **Telomere length** | Yes | No |
+| **Relative telomere content** | Yes | No |
 | **CNV calling (genome-wide)** | Yes | No |
 
 **Bottom line:** WES is optimized for finding coding variants -- the mutations most likely to directly affect protein function. It has higher per-base depth in exonic regions than typical WGS, which can mean better sensitivity for rare coding variants. But it is completely blind to non-coding regions, structural variants, telomeres, and most repeat expansions.
@@ -102,7 +102,7 @@ These steps require genome-wide data and produce incorrect or meaningless result
 | Step | Name | Why It Fails with WES |
 |---|---|---|
 | **4b** | GRIDSS | Assembly-based SV caller that needs genome-wide read pairs. Off-target WES regions have no coverage, causing GRIDSS to generate thousands of false positive breakpoints at capture boundaries. |
-| **10** | TelomereHunter | Estimates telomere length from telomeric repeat reads (TTAGGG). Exome capture kits do not target telomeres, so there are essentially zero telomeric reads. Output will show near-zero telomere content regardless of actual telomere length. |
+| **10** | TelomereHunter | Counts telomeric repeat reads (TTAGGG) as a relative telomere content, not a length. Exome capture kits do not target telomeres, so there are essentially zero telomeric reads. Output will show near-zero telomere content regardless of actual telomere length. |
 | **11** | ROH Analysis | `bcftools roh` reads runs of homozygous genotypes. An exome leaves gaps of megabases between the captured exons, so each run and the share of the genome in runs rest on a few sites. Large runs (>5 Mb) may still show, but their edges and the totals are not reliable. |
 | **16** | indexcov (Coverage QC and sex check) | Designed for whole-genome BAMs. Reports normalized coverage across 16kb windows, which is meaningless when 98% of the genome has zero coverage by design. Use mosdepth with `--by ${CAPTURE_BED}` instead (step 16b), and take the sex check from somalier (step 33). |
 | **18** | CNVpytor | Detects CNVs from read-depth signal across the genome. WES has coverage in ~2% of the genome, making genome-wide read-depth analysis impossible. For exome CNV calling, dedicated tools like ExomeDepth or XHMM are needed (not currently in this pipeline). |

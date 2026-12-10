@@ -258,7 +258,7 @@ results/
 │   ├── hla/                # HLA typing
 │   ├── hla_optitype/       # OptiType's HLA-A and HLA-B, and <sample>_hla_concordance.tsv against T1K (--hla_qc)
 │   ├── expansion_hunter/   # Repeat expansion calls, Stranger's annotation and, when Stranger flags RFC1, its motif count
-│   ├── telomere/           # Telomere length estimation
+│   ├── telomere/           # Relative telomere content
 │   ├── coverage/           # Coverage statistics (mosdepth)
 │   ├── cyrius/             # CYP2D6 star allele (Cyrius, opt-in) and the CYP2D6 depth check
 │   ├── pgx_consensus/      # PharmCAT's outside calls (HLA-A/B, an agreed CYP2D6) and who said what
