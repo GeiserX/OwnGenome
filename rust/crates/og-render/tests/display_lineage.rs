@@ -338,3 +338,38 @@ fn y_tree_null_breadth_and_conflict_columns_invent_nothing() {
         assert!(!out.contains("None"), "{out}");
     }
 }
+
+#[test]
+fn mito_lists_a_no_class_clinvar_record_by_its_condition_not_as_benign() {
+    let s = summary(
+        r#""mito": {"state": "ok", "source": "mito/TEST_chrM_filtered.vcf.gz", "data": {
+            "pass": 30, "heteroplasmic": 0, "heteroplasmy_floor": 0.05,
+            "polyc_tracts": ["m.303-315", "m.16184-16193"],
+            "annotation": {
+                "source": "mito/TEST_chrM_annotated.tsv", "clinvar": "2026-11-01", "gnomad": "v3.1",
+                "clinvar_plp": 0,
+                "variants": [
+                    {"pos": "14864", "ref": "T", "alt": "C", "af": "1.0", "clinvar_significance": "not_provided", "clinvar_review": "no_classification_provided", "clinvar_condition": "MELAS_syndrome", "gnomad_af_hom": ".", "gnomad_af_het": ".", "polyc": false, "origin_edge": false, "low_af": false}
+                ]
+            }
+        }}"#,
+    );
+    let txt = text::report(&s).expect("text report");
+    assert!(
+        txt.contains(
+            "Heteroplasmic, or in ClinVar with a class other than benign \
+             or with no class but a named condition:"
+        ),
+        "{txt}"
+    );
+    assert!(
+        txt.contains(
+            "chrM:14864 T>C  AF 1.0  ClinVar no classification provided \
+             (condition: MELAS_syndrome)"
+        ),
+        "{txt}"
+    );
+    let page = html::report(&s).expect("HTML report");
+    assert!(page.contains("no classification provided"), "{page}");
+    assert!(!page.contains(">not_provided<"), "{page}");
+}
