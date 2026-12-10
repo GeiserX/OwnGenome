@@ -146,10 +146,12 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     Ok(w)
 }
 
+/// Red for a gene not read; gray, never green, for none: a gene that passed
+/// can still hold an unread stretch, and genes off the catalog are not measured.
 fn count_badge(n: usize) -> Inline {
     Inline::Badge(
         n.to_string(),
-        if n > 0 { Colour::Red } else { Colour::Green },
+        if n > 0 { Colour::Red } else { Colour::Gray },
     )
 }
 
