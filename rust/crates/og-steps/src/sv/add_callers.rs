@@ -20,7 +20,7 @@
 //! base record that is a call the sample carries ([`call_holds`]) covers.
 //! Delly's calls go in before CNVpytor's, so a deletion both make is added
 //! once. A covered Delly call that reaches past every call covering it
-//! ([`reaches_past`]) is added anyway, with INFO OVERLAPS naming them. Each record names its caller in INFO SVCALLER. An added record
+//! (`reaches_past`) is added anyway, with INFO OVERLAPS naming them. Each record names its caller in INFO SVCALLER. An added record
 //! keeps FORMAT GT of the first sample; an added Delly record that has RDCN
 //! keeps it too (`GT:RDCN`), so `og sv postfilter` judges the call's read
 //! depth by the value this step checked. The output is sorted
