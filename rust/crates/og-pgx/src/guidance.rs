@@ -152,6 +152,33 @@ impl Guidance {
 pub type GuidanceMap = HashMap<String, Vec<Guidance>>;
 
 /// `" ".join(s.split())`.
+/// CPIC's population codes in words, for a lowercased code. The HLA rows
+/// for carbamazepine, oxcarbazepine, phenytoin and fosphenytoin differ only
+/// by whether the person has taken the drug: "do not use" for a person who
+/// never took it, "cautiously consider" after more than 3 months without a
+/// skin reaction (CPIC HLA guideline, Phillips 2017; Karnes 2021). The
+/// caller keeps the code itself in brackets after the words.
+fn population_words(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "cbz naive" => "never taken carbamazepine",
+        "oxc naive" => "never taken oxcarbazepine",
+        "pht naive" => "never taken phenytoin or fosphenytoin",
+        "cbz use >3mos" | "cbz use >3 mos" => {
+            "taken carbamazepine for more than 3 months without a skin reaction"
+        }
+        "oxc use >3mos" | "oxc use >3 mos" => {
+            "taken oxcarbazepine for more than 3 months without a skin reaction"
+        }
+        "pht use >3mos" | "pht use >3 mos" => {
+            "taken phenytoin or fosphenytoin for more than 3 months without a skin reaction"
+        }
+        "cbz-no alternatives" => "never taken carbamazepine, and no alternative drug available",
+        "child >40kg_adult" => "adults and children over 40 kg",
+        "pediatrics" => "children",
+        _ => return None,
+    })
+}
+
 pub fn collapse(s: &str) -> String {
     split(s, None, None).join(" ")
 }
@@ -227,7 +254,10 @@ fn add_annotation(out: &mut GuidanceMap, ann: &Value, drug: &str, source: &Sourc
                 "cvi acs pci" => "cardiovascular indications with ACS and/or PCI".to_owned(),
                 "cvi non-acs non-pci" => "cardiovascular indications without ACS or PCI".to_owned(),
                 "nvi" => "neurovascular indications".to_owned(),
-                _ => value,
+                code => match population_words(code) {
+                    Some(words) => format!("{words} [{value}]"),
+                    None => value,
+                },
             }
         }
         _ => String::new(),
@@ -706,9 +736,66 @@ mod tests {
             &lines[1..lines.len() - 1],
             [
                 "      - voriconazole [CPIC, Moderate] (adults): Consider an alternative antifungal.",
-                "      - voriconazole [CPIC, Moderate] (pediatrics): Start with the standard dose and monitor trough concentrations.",
+                "      - voriconazole [CPIC, Moderate] (children [pediatrics]): Start with the standard dose and monitor trough concentrations.",
             ]
         );
+    }
+
+    #[test]
+    fn hla_population_codes_read_as_words_with_the_code_kept() {
+        let row = |population: &str, class: &str, advice: &str| {
+            format!(
+                r#"{{"population":"{population}","classification":"{class}",
+                "drugRecommendation":"{advice}",
+                "genotypes":[{{"diplotypes":[{{"gene":"HLA-B","label":"*15:02/*57:01"}}]}}]}}"#
+            )
+        };
+        let annotations = [
+            row("CBZ naive", "Strong", "Do not use carbamazepine."),
+            row("CBZ use >3mos ", "Optional", "Cautiously consider use."),
+            row(
+                "CBZ-no alternatives",
+                "Optional",
+                "Consider use with monitoring.",
+            ),
+        ]
+        .join(",");
+        let json = format!(
+            r#"{{"drugs":{{"CPIC Guideline Annotation":{{
+                "carbamazepine":{{"guidelines":[{{"annotations":[{annotations}]}}]}}
+            }}}}}}"#
+        );
+        let report = pycompat::json::loads(&json).unwrap();
+        let call = GeneCall::single(
+            "HLA-B".to_owned(),
+            "*15:02/*57:01".to_owned(),
+            "*15:02 positive".to_owned(),
+            true,
+        );
+        let lines = drug_lines(&call, &drug_guidance(&report), &HashMap::new());
+        assert_eq!(
+            &lines[1..lines.len() - 1],
+            [
+                "      - carbamazepine [CPIC, Strong] (never taken carbamazepine [CBZ naive]): Do not use carbamazepine.",
+                "      - carbamazepine [CPIC, Optional] (taken carbamazepine for more than 3 months without a skin reaction [CBZ use >3mos]): Cautiously consider use.",
+                "      - carbamazepine [CPIC, Optional] (never taken carbamazepine, and no alternative drug available [CBZ-no alternatives]): Consider use with monitoring.",
+            ]
+        );
+        for (code, words) in [
+            (
+                "OXC use >3 mos",
+                "taken oxcarbazepine for more than 3 months",
+            ),
+            ("PHT naive", "never taken phenytoin or fosphenytoin"),
+            ("child >40kg_adult", "adults and children over 40 kg"),
+        ] {
+            assert!(
+                population_words(&lower(code)).is_some_and(|w| w.starts_with(words)),
+                "{code}"
+            );
+        }
+        // An unknown code is printed as it is.
+        assert_eq!(population_words("general"), None);
     }
 
     #[test]
