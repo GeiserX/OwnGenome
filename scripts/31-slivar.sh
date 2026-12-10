@@ -254,6 +254,7 @@ if [ "$HAS_VCFANNO" -eq 1 ]; then
     SPLICEAI_MARK=" | awk -F'\t' \"\$1\""
     SPLICEAI_UNMARK=" | bcftools annotate -x INFO/PGP_SPLICEAI"
   fi
+  # shellcheck disable=SC2016 # an awk program: awk expands its own $ fields
   SPLICEAI_AWK='BEGIN { OFS = "\t" }
     /^##/ { print; next }
     /^#CHROM/ {
