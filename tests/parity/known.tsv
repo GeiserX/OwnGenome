@@ -283,6 +283,7 @@ sv-svlen-fix	test	stdout	the ORIG_SVLEN and ORIG_END declarations name og sv svl
 
 # Clinical phase, genotype, and structural evidence changes.
 clinvar-hits	hits	stdout	#725: render the leading-zero genotype 01/1 as homozygous after interpreting its allele numbers.
+clinvar-hits	hits	stdout	Say that two unphased het hits tagged as possibly one allele may instead sit on the two copies of the gene.
 # CYP2D6 one-caller evidence must verify the defining ALT genotype.
 summary-collect	all-nf	all-nf.json	Legacy PyPGx output does not verify the reference allele or ALT genotypes and no longer produces a probable call. Only rs10455872 G contributes to the LPA marker signal; rs3798220 is retained as a genotype.
 report-render	all-nf	all-nf.html	Legacy PyPGx output does not verify the reference allele or ALT genotypes and no longer produces a probable call.
