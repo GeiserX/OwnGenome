@@ -185,12 +185,27 @@ pub fn lede(gene: &str, condition: Option<&str>, counted: bool) -> String {
     )
 }
 
+/// A row whose saved assessment is "result unclear" is never counted, for
+/// any rule: the lede that the rule counts it would contradict it.
 fn clinvar_row_counted(row: &D<'_>) -> Result<bool, Malformed> {
     Ok(!row.flag("low_confidence")?
         && !row.flag("condition_not_acmg")?
         && !row.get("genotype")?.is_some_and(|gt| gt.is("unknown"))
         && row.opt("rule_condition")?.is_none()
+        && !saved_unclear(row.v)
         && !saved_assessment_needs_review(row.v))
+}
+
+/// The row's saved clinical assessment says "result unclear".
+fn saved_unclear(row: &pycompat::json::Value) -> bool {
+    use pycompat::json::Value;
+    matches!(
+        row,
+        Value::Object(f) if matches!(
+            f.get("clinical_assessment"),
+            Some(Value::Object(a)) if a.get("outcome") == Some(&Value::Str("unclear".into()))
+        )
+    )
 }
 
 /// Whether the gene's rule counts each row of [`rows`], in the same order.
