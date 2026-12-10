@@ -20,7 +20,10 @@
 # CLAIR3_MODEL overrides the model path inside the image (e.g.
 #   /opt/models/r1041_e82_400bps_sup_v520); for ONT it is still checked.
 # Sex: `male` calls chrX and chrY haploid outside the pseudoautosomal regions
-#   (Clair3 --gender male with assets/par_grch38.bed); `female` leaves chrY
+#   (Clair3 --gender male with assets/par_grch38.bed), in Clair3's haploid
+#   precise mode: a 1/1 call becomes haploid 1 and a 0/1 call is dropped from
+#   the VCF, not reported as hemizygous (DeepVariant's --haploid_contigs on
+#   the short-read path keeps such a site as a haploid call); `female` leaves chrY
 #   out and calls chrX diploid. When omitted, use the sex recorded by
 #   run-all.sh for this sample if available. Without either, call both diploid.
 #
@@ -58,6 +61,7 @@ echo "Reference: ${REF}"
 echo "Output: ${OUTPUT_DIR}/"
 echo "Threads: ${THREADS}"
 echo "Sex: ${SEX:-not given (chrX and chrY called diploid)}"
+[ "$SEX" != male ] || echo "  Clair3 haploid precise mode on chrX/chrY outside the PARs: a 1/1 call becomes haploid 1, a 0/1 call is dropped from the VCF (not reported as hemizygous)"
 
 # Validate inputs
 for f in "$BAM" "${BAM}.bai" "$REF" "${REF}.fai"; do

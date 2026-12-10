@@ -159,7 +159,7 @@ BASECALL_MODEL=dna_r10.4.1_e8.2_400bps_sup@v5.0.0 PLATFORM=ont ./scripts/02b-ali
 
 ### Step 3: Variant Calling (SNPs + Indels)
 
-Choose Clair3 or DeepVariant. Set `SEX=male` for a known XY complement or `SEX=female` for a known XX complement. The male setting applies haploid handling outside GRCh38's pseudoautosomal regions on X and Y. These settings assume typical chromosome complements.
+Choose Clair3 or DeepVariant. Set `SEX=male` for a known XY complement or `SEX=female` for a known XX complement. The male setting applies haploid handling outside GRCh38's pseudoautosomal regions on X and Y. The two callers differ there. DeepVariant re-genotypes such a site as haploid and keeps it. Clair3 uses its haploid precise mode: a 1/1 call becomes haploid 1, and a 0/1 call is dropped from the VCF, not reported as hemizygous, so a real variant that the reads show as 0/1 there leaves no trace. These settings assume typical chromosome complements.
 
 If the chromosome complement is unknown, set `SEX=""`. DeepVariant then uses diploid X and Y settings. Clair3 uses a sex declaration recorded for the sample by `run-all.sh` if available and otherwise uses diploid settings too. Treat non-PAR X and Y zygosity from a diploid default run as unresolved until you check chromosome copy number and rerun with the appropriate setting.
 
