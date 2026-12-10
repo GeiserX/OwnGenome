@@ -1,0 +1,1 @@
+- "Before You Panic" in the results guide now gives the typical count of VEP HIGH-impact variants as from about 150 to a few hundred, not about 100-150: a typical genome has 149-182 protein-truncating sites alone (1000 Genomes Project, 2015).
