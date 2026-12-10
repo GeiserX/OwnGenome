@@ -10,6 +10,14 @@ use std::path::Path;
 /// Alleles that stand for "any other allele", not a variant.
 const SYMBOLIC: [&str; 3] = ["<*>", "<NON_REF>", "*"];
 
+/// A symbolic structural allele (`<DEL>`) or a breakend (`A[chr9:500[`,
+/// `.A`), as opposed to a sequence allele.
+fn structural_allele(a: &str) -> bool {
+    a.starts_with('<')
+        || a.contains(['[', ']'])
+        || (a.len() > 1 && (a.starts_with('.') || a.ends_with('.')))
+}
+
 /// The CSQ field names of VEP's header line, in order.
 #[derive(Debug, Clone, Default)]
 pub struct Csq(pub Vec<String>);
@@ -165,11 +173,43 @@ impl Rec {
     /// breakend (`A[chr9:500[`, `.A`). Its genotype says whether that
     /// structural allele is there, not what the bases are.
     pub fn is_structural(&self) -> bool {
-        self.real_alts().iter().any(|a| {
-            a.starts_with('<')
-                || a.contains(['[', ']'])
-                || (a.len() > 1 && (a.starts_with('.') || a.ends_with('.')))
-        })
+        self.real_alts().into_iter().any(structural_allele)
+    }
+
+    /// Whether the record has an ALT that is a sequence (not structural,
+    /// not a gVCF symbol). VCF 4.5 lets one record mix it with symbolic
+    /// structural alleles (`A` > `T,<DEL>`).
+    pub fn has_sequence_alt(&self) -> bool {
+        self.real_alts().into_iter().any(|a| !structural_allele(a))
+    }
+
+    /// Whether GT names a structural allele on some copy. A literal ALT
+    /// called in a mixed record (`T` of `T,<DEL>`) is not one, and a record
+    /// with no structural ALT never calls one.
+    pub fn calls_structural(&self) -> Result<bool, Error> {
+        if !self.is_structural() {
+            return Ok(false);
+        }
+        let (idx, _) = self.gt()?;
+        Ok(idx.into_iter().flatten().any(|i| {
+            usize::try_from(i)
+                .ok()
+                .and_then(|i| i.checked_sub(1))
+                .and_then(|i| self.alts.get(i))
+                .is_some_and(|a| !SYMBOLIC.contains(&a.as_str()) && structural_allele(a))
+        }))
+    }
+
+    /// The last base whose sequence the GT reads: the REF span in a record
+    /// with a structural ALT (its INFO/END is the structural allele's end,
+    /// VCF 4.5 section 1.6.1 INFO END), else the record's end.
+    pub fn sequence_end(&self) -> u64 {
+        if self.is_structural() {
+            self.end
+                .min(self.pos + (self.ref_.chars().count().max(1) as u64) - 1)
+        } else {
+            self.end
+        }
     }
 
     /// GT's allele indexes (`None` for `.`), and whether it is phased.

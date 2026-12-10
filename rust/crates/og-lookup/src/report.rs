@@ -180,22 +180,49 @@ fn site_genotype(
     ref_: &str,
     summary: Option<&Summary>,
 ) -> Result<Vec<String>, Error> {
-    let (structural, cover): (Vec<&Rec>, Vec<&Rec>) = gvcf
-        .records
-        .iter()
-        .filter(|r| r.chrom == chrom && r.pos <= pos && pos <= r.end)
-        .partition(|r| r.is_structural());
     // A structural record's genotype says whether its structural allele is
     // there, not what the bases of each copy are (GT 0 is only the absence
     // of that allele): it is listed as evidence of its own and never read
-    // as the nucleotide genotype.
+    // as the nucleotide genotype. A record that mixes sequence and
+    // structural ALTs (VCF 4.5) reads as a sequence call over its REF span
+    // when its GT names no structural allele.
+    let mut structural = Vec::new();
+    let mut cover = Vec::new();
+    for r in gvcf
+        .records
+        .iter()
+        .filter(|r| r.chrom == chrom && r.pos <= pos && pos <= r.end)
+    {
+        let sequence = !r.is_structural()
+            || (r.has_sequence_alt()
+                && pos <= r.sequence_end()
+                // An unreadable GT is not taken as a sequence call.
+                && !r.calls_structural().unwrap_or(true));
+        if sequence {
+            cover.push(r);
+        } else {
+            structural.push(r);
+        }
+    }
     let mut sv_lines = Vec::new();
     for r in &structural {
         let problem = call_problem(r)
             .map(|p| format!(", no usable call: {p}"))
             .unwrap_or_default();
+        // In a mixed record, say which index is which allele.
+        let alleles = if r.has_sequence_alt() {
+            let named: Vec<String> = r
+                .alts
+                .iter()
+                .enumerate()
+                .map(|(i, a)| format!("{} {a}", i + 1))
+                .collect();
+            format!(" (alleles: 0 {}, {})", r.ref_, named.join(", "))
+        } else {
+            String::new()
+        };
         sv_lines.push(format!(
-            "structural variant: {}:{}-{} {}, VCF GT {}{problem}; the genotype says whether this structural allele is present, not the bases at this position",
+            "structural variant: {}:{}-{} {}, VCF GT {}{alleles}{problem}; the genotype says whether this structural allele is present, not the bases at this position",
             contig_name(&r.chrom),
             r.pos,
             r.end,
@@ -234,7 +261,9 @@ fn site_genotype(
     let at = format!("{}:{}-{}", contig_name(&r.chrom), r.pos, r.end);
     // A called structural allele over a reference block contradicts the
     // block's reference genotype, as a held ALT does in the coverage count.
-    let sv_called = structural.iter().any(has_alt);
+    let sv_called = structural
+        .iter()
+        .any(|s| s.calls_structural().unwrap_or(true));
     if r.is_block() && sv_called {
         lines.push(format!(
             "genotype: no usable call (the reference block {at} lies under a called structural variant)"
@@ -488,15 +517,35 @@ fn covered(gvcf: &Region, chrom: &str, start: u64, end: u64) -> Result<u64, Erro
         } else {
             false
         };
-        let evidence = match (usable, r.is_block()) {
-            (true, true) => Evidence::Block,
-            // A structural genotype does not call the bases of its span.
-            (true, false) if !r.is_structural() => Evidence::Variant,
-            // A half call containing a real ALT, or a called structural
-            // allele, contradicts reference coverage even though it cannot
-            // establish full coverage.
-            (_, false) if r.has_alt_call().unwrap_or(false) => Evidence::HeldAlt,
-            _ => continue,
+        let (evidence, last) = if r.is_block() {
+            if !usable {
+                continue;
+            }
+            (Evidence::Block, last)
+        } else if r.calls_structural().unwrap_or(true) {
+            // A called structural allele does not call the bases of its
+            // span, but it contradicts reference coverage there (as does
+            // an unreadable GT on a structural record).
+            (Evidence::HeldAlt, last)
+        } else if r.has_sequence_alt() {
+            // A sequence call, read over the REF span only when the record
+            // also holds a structural ALT that GT does not name.
+            let last = r.sequence_end().min(end);
+            if first > last {
+                continue;
+            }
+            if usable {
+                (Evidence::Variant, last)
+            } else if r.has_alt_call().unwrap_or(false) {
+                // A half call containing a real ALT contradicts reference
+                // coverage even though it cannot establish full coverage.
+                (Evidence::HeldAlt, last)
+            } else {
+                continue;
+            }
+        } else {
+            // A structural allele that GT does not name: no sequence call.
+            continue;
         };
         let after_last = u128::from(last) + 1;
         let source = evidence as usize;
@@ -728,6 +777,84 @@ mod tests {
         let snv = "chr7\t140\t.\tA\tT\t50\tPASS\t.\tGT:GQ\t0/1:60";
         let lines = site_genotype(&region(&[block, absent, snv]), "7", 140, "A", None).unwrap();
         assert_eq!(lines[0], "genotype: A/T (heterozygous; REF A, ALT T)");
+    }
+
+    /// VCF 4.5 lets one record hold a literal and a symbolic ALT
+    /// (`A` > `T,<DEL>`). What counts is the allele GT names on each copy:
+    /// a called `T` is a sequence call over the REF base and masks nothing
+    /// past it; a called `<DEL>` is a structural call over its span.
+    #[test]
+    fn a_mixed_literal_and_symbolic_record_reads_by_its_called_alleles() {
+        let rec = |l: &str| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap();
+        let region = |lines: &[&str]| Region {
+            csq: Csq::default(),
+            records: lines.iter().map(|l| rec(l)).collect(),
+        };
+        let mixed = |gt: &str| {
+            format!("chr7\t120\t.\tA\tT,<DEL>\t50\tPASS\tSVTYPE=DEL;END=160\tGT:GQ\t{gt}:60")
+        };
+        let block = "chr7\t100\t.\tC\t<*>\t0\t.\tEND=199\tGT:GQ:MIN_DP\t0/0:40:28";
+        let (snv, ref_, sv, both) = (mixed("0/1"), mixed("0/0"), mixed("0/2"), mixed("1/2"));
+
+        // Gene lookup: only the REF base is a sequence call, and only a
+        // called <DEL> masks the reference block under its span.
+        let count = |lines: &[&str]| covered(&region(lines), "7", 100, 199).unwrap();
+        assert_eq!(count(&[&snv]), 1);
+        assert_eq!(count(&[&ref_]), 1);
+        assert_eq!(count(&[&sv]), 0);
+        assert_eq!(count(&[&both]), 0);
+        assert_eq!(count(&[block, &snv]), 100);
+        assert_eq!(count(&[block, &ref_]), 100);
+        assert_eq!(count(&[block, &sv]), 59);
+        assert_eq!(count(&[block, &both]), 59);
+
+        // Site lookup at POS: the called literal allele is the genotype.
+        let site =
+            |lines: &[&str], pos| site_genotype(&region(lines), "7", pos, "A", None).unwrap();
+        let lines = site(&[block, &snv], 120);
+        assert_eq!(
+            lines[0], "genotype: A/T (heterozygous; REF A, ALT T,<DEL>)",
+            "{lines:?}"
+        );
+        // Past the REF base, the record says nothing about the bases and the
+        // uncalled <DEL> leaves the block's call.
+        let lines = site(&[block, &snv], 140);
+        assert!(
+            lines[0].starts_with(
+                "genotype: A/A (homozygous reference, inside the reference block chr7:100-199)"
+            ),
+            "{lines:?}"
+        );
+        assert!(
+            lines.iter().any(|l| l.starts_with(
+                "structural variant: chr7:120-160 T,<DEL>, VCF GT 0/1 (alleles: 0 A, 1 T, 2 <DEL>);"
+            )),
+            "{lines:?}"
+        );
+        let lines = site(&[&snv], 140);
+        assert_eq!(
+            lines[0],
+            "genotype: no sequence call (only a structural-variant record covers this position)"
+        );
+        // A called <DEL> (alone or with T) is never the site genotype and
+        // masks the block at POS and inside its span.
+        for gt in [&sv, &both] {
+            for pos in [120, 140] {
+                let lines = site(&[block, gt], pos);
+                assert!(
+                    lines[0].starts_with(
+                        "genotype: no usable call (the reference block chr7:100-199 lies under a called structural variant)"
+                    ),
+                    "{pos}: {lines:?}"
+                );
+                let lines = site(&[gt], pos);
+                assert_eq!(
+                    lines[0],
+                    "genotype: no sequence call (only a structural-variant record covers this position)",
+                    "{pos}"
+                );
+            }
+        }
     }
 
     #[test]
