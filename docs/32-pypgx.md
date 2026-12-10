@@ -2,7 +2,7 @@
 
 ## What This Does
 
-Pharmacogenomic star allele calling for 29 genes, 13 of them with structural variation (SV) detection from BAM read depth: gene deletions, duplications and hybrids. Complements PharmCAT (step 7) by covering genes that VCF-only callers miss entirely, including gene deletions and duplications. See Limitations before trusting a CYP2D6 copy-number call.
+Pharmacogenomic star allele calling for 29 listed genes, 28 of them callable on the default reference, 12 of those with structural variation (SV) detection from BAM read depth: gene deletions, duplications and hybrids. GSTT1 needs an ALT contig the default reference does not have (see Limitations). Complements PharmCAT (step 7) by covering genes that VCF-only callers miss entirely, including gene deletions and duplications. See Limitations before trusting a CYP2D6 copy-number call.
 
 ## Why
 
@@ -10,7 +10,7 @@ PharmCAT (step 7) calls ~23 genes from VCF data alone. This works well for simpl
 
 Cyrius (step 21) was designed specifically for CYP2D6 but can fail on some WGS samples due to CYP2D7 pseudogene homology. pypgx calls copy number from read depth, a different method; neither tool settles CYP2D6 alone (see Limitations).
 
-pypgx also calls genes absent from PharmCAT entirely, among them COMT, MTHFR, ABCB1, GSTM1, GSTT1, UGT2B17 and SULT1A1.
+pypgx also calls genes absent from PharmCAT entirely, among them COMT, MTHFR, ABCB1, GSTM1, UGT2B17 and SULT1A1.
 
 ## Tool
 
