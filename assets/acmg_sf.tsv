@@ -59,7 +59,10 @@
 #                   gene ("RYR1-related disorder" on a RYR1 hit) never set the mark. Neither does any
 #                   condition on a variant that truncates the protein in the clinical VCF (stop-gained,
 #                   frameshift, canonical splice) in a gene whose lof is yes: the gene's disease
-#                   mechanism makes it count. Cardiomyopathy keys use the subtypes in Table 1 and its
+#                   mechanism makes it count. A DES variant named for desmin-related myofibrillar
+#                   myopathy (MFM1, OMIM:601419) counts when the clinical VCF holds it and it does not
+#                   truncate (rust/crates/og-summary/src/collect/acmg.rs, dominant_missense_condition); a
+#                   truncating one stays apart. Cardiomyopathy keys use the subtypes in Table 1 and its
 #                   footnotes.
 #   clingen_hi      ClinGen's haploinsufficiency score of the gene as ClinGen writes it: 3 sufficient
 #                   evidence, 2 some, 1 little, 0 none, 30 a gene of an autosomal recessive disease, 40
@@ -96,7 +99,6 @@ BRCA2	HGNC:1101	AD	any	.	yes	.	.	1.0	All P and LP	.	hereditary breast and ovaria
 PALB2	HGNC:26144	AD	any	.	no	.	.	3.0	All P and LP	.	hereditary breast and ovarian cancer	OMIM:114480; breast ovarian cancer; breast and ovarian cancer; breast cancer; cancer of breast; ovarian cancer; pancreatic cancer; malignant tumor of pancreas; prostate cancer; malignant tumor of breast; breast carcinoma; ovarian neoplasm; neoplasm of ovary; breast neoplasm; carcinoma of breast; MONDO:0700272; palb2 related cancer predisposition	3	yes	.
 SDHD	HGNC:10683	AD	any	.	no	.	.	1.0	All P and LP	Tumor risk comes mainly from a variant inherited from the father; one inherited from the mother rarely causes tumors. This analysis cannot tell which parent passed it on.	hereditary paraganglioma-pheochromocytoma syndrome	OMIM:168000; paraganglioma; pheochromocytoma; MONDO:0017366	3	yes	.
 SDHAF2	HGNC:26034	AD	any	.	no	.	.	1.0	All P and LP	Tumor risk comes mainly from a variant inherited from the father; one inherited from the mother rarely causes tumors. This analysis cannot tell which parent passed it on.	hereditary paraganglioma-pheochromocytoma syndrome	OMIM:601650; paraganglioma; pheochromocytoma; MONDO:0017366	3	yes	.
-
 SDHC	HGNC:10682	AD	any	.	no	.	.	1.0	All P and LP	.	hereditary paraganglioma-pheochromocytoma syndrome	OMIM:605373; paraganglioma; pheochromocytoma; MONDO:0017366	3	yes	.
 SDHB	HGNC:10681	AD	any	.	no	.	.	1.0	All P and LP	.	hereditary paraganglioma-pheochromocytoma syndrome	OMIM:115310; paraganglioma; pheochromocytoma; MONDO:0017366	3	yes	.
 MAX	HGNC:6913	AD	any	.	no	.	.	3.0	All P and LP	.	hereditary paraganglioma-pheochromocytoma syndrome	OMIM:171300; paraganglioma; pheochromocytoma; MONDO:0017366	3	yes	.
