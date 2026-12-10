@@ -34,8 +34,11 @@
 //! A call keeps its genotype whatever its quality, but one with a genotype
 //! quality under [`MIN_GQ`] or a read depth under [`MIN_DEPTH`] (FORMAT `GQ`,
 //! with `MIN_DP` when supplied, else `DP`) is marked weak: the rules then give
-//! the systems that use it confidence low. A phased call (`0|1`) keeps the
-//! haplotype that carries the marker's ALT, and its phase set (`PS`).
+//! the systems that use it confidence low. A phased call (`0|1`) with a phase
+//! set (`PS`) keeps the haplotype that carries the marker's ALT, and the set.
+//! A `|` without `PS` reads as unphased: a statistical phaser or an
+//! imputation server writes every call that way, and its phase of a rare
+//! variant is a guess, not read-backed.
 
 use crate::Error;
 use crate::markers::{Marker, Sites};
@@ -79,8 +82,8 @@ impl Status {
 }
 
 /// The phase of a call: which of its two haplotypes carries the marker's
-/// ALT (`0|1` is `[false, true]`), and its phase set (`PS`), `None` when the
-/// record gives none (then the call is phased with the whole chromosome).
+/// ALT (`0|1` is `[false, true]`), and its phase set (`PS`). A call without
+/// `PS` has no phase: only calls of one phase set are read together.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Phase {
     pub alt_on: [bool; 2],
@@ -617,7 +620,8 @@ fn read_record(
     } else {
         String::new()
     };
-    let phase = quality.phased.then(|| Phase {
+    // Only read-backed phase counts: a `|` without PS is unphased.
+    let phase = (quality.phased && quality.ps.is_some()).then(|| Phase {
         alt_on: [0, 1].map(|h| idx.iter().any(|i| i == alleles[h])),
         block: quality.ps.clone(),
     });
@@ -1034,14 +1038,11 @@ mod tests {
                 block: Some("100".to_owned())
             })
         );
+        // No phase set: a statistical phaser's `|`, read as unphased.
         let s = with_format("G", "A", &["1", "0"], &["GT", "PS"], &["1|0", "."]);
-        assert_eq!(
-            s.phase,
-            Some(Phase {
-                alt_on: [true, false],
-                block: None
-            })
-        );
+        assert_eq!(s.phase, None);
+        let s = with_format("G", "A", &["1", "0"], &["GT"], &["1|0"]);
+        assert_eq!(s.phase, None);
         let s = with_format("G", "A", &["0", "1"], &["GT"], &["0/1"]);
         assert_eq!(s.phase, None);
     }
