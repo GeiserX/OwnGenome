@@ -20,7 +20,7 @@
 //!   no hit is not an all-clear.
 //! - `genome` (ideogram), drawn in the ROH section so only when ROH ran:
 //!   chromosomes 1 to 22, X and Y of GRCh38 with the runs of homozygosity of
-//!   5 MB or more, a tick for each ClinVar hit, an outlined span for each
+//!   5 Mb or more, a tick for each ClinVar hit, an outlined span for each
 //!   AnnotSV class 4 or 5 SV and a bar under the chromosome for each MoChA
 //!   call. What has no place on them is counted in `not_drawn`.
 //! - `mito` (scatter): the heteroplasmic chrM sites by position and allele
@@ -91,7 +91,7 @@ pub fn chrom_len(chrom: &str) -> Option<i128> {
 /// The length of chrM.
 pub const MITO_LEN: i128 = 16569;
 
-/// The shortest run of homozygosity the genome chart draws, in MB: the runs
+/// The shortest run of homozygosity the genome chart draws, in Mb: the runs
 /// F_ROH counts (the roh section's own floor).
 pub const ROH_MIN_MB: f64 = og_summary::collect::group_c::roh::ROH_MIN_BP / 1e6;
 

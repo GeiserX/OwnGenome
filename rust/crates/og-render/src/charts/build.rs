@@ -507,13 +507,13 @@ fn genome(s: &Summary) -> Result<Option<Spec>, Malformed> {
         m.end = Some(end);
         m.anchor = Some("roh".into());
         m.kind = Some(MarkKind::Roh);
-        m.detail = format!("{mb_text} MB run of homozygosity at {reg}");
+        m.detail = format!("{mb_text} Mb run of homozygosity at {reg}");
         marks.push(m);
     }
     if short > 0 {
         not_drawn
             .0
-            .insert("runs of homozygosity under 5 MB".into(), short);
+            .insert("runs of homozygosity under 5 Mb".into(), short);
     }
     if let Some(c) = ran(s, "clinvar") {
         let hp = "sections.clinvar.data.hits[]";
