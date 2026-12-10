@@ -316,6 +316,10 @@
       if (!colours[who]) { colours[who] = { n: next > 5 ? 5 : next++, side: r.side, basis: r.basis }; }
       return { who: who, n: colours[who].n };
     }
+    // chrX is mapped from the mother only: a son's other sex chromosome is the father's Y, and a daughter gets
+    // the father's single X whole. The pedigree's sex says which.
+    var person = ((f.layout || {}).people || []).filter(function (p) { return p.sample === child; })[0];
+    var sex = person ? person.sex : null;
     var fig = el('figure', { 'class': 'painting', 'data-painting': child });
     var grid = el('div', { 'class': 'paint-grid', role: 'img', 'aria-label': 'Stretches ' + child + ' got from each parent, ' +
       'per chromosome; the table below lists them' });
@@ -324,7 +328,11 @@
       add(grid, el('span', { 'class': 'paint-chr' }, chrom.replace(/^chr/, '')));
       var both = el('span', { 'class': 'paint-tracks' });
       ['paternal', 'maternal'].forEach(function (side) {
-        var track = el('span', { 'class': 'paint-track ' + side });
+        var fathersX = chrom === 'chrX' && side === 'paternal';
+        if (fathersX && sex === 'male') { return; }
+        var track = el('span', fathersX && sex === 'female'
+          ? { 'class': 'paint-track ' + side, title: 'the father’s X, passed on whole, not mapped' }
+          : { 'class': 'paint-track ' + side });
         track.style.setProperty('--len', (100 * cl[1] / longest).toFixed(2) + '%');
         rows.filter(function (r) { return r.chrom === chrom && r.side === side; }).forEach(function (r) {
           var a = parseInt(r.start, 10), b = parseInt(r.end, 10);
@@ -351,6 +359,8 @@
       add(leg, it);
     });
     add(leg, el('span', { 'class': 'dim' }, ' Grey: no stretch called (no informative site, a gap of the reference).'));
+    add(leg, el('span', { 'class': 'dim' }, ' chrX: only the mother’s copy is mapped; a son’s other sex chromosome is ' +
+      'the father’s Y, and a daughter gets the father’s single X whole.'));
     add(fig, leg);
     var d = el('details', { 'class': 'w-fallback' });
     add(d, el('summary', {}, 'Every stretch (' + rows.length + ')'));

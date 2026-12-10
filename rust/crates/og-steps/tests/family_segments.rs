@@ -506,3 +506,62 @@ fn trio_duo_no_par_and_report() {
     }
     fs::remove_dir_all(d).unwrap();
 }
+
+/// The map reads chrX from the mother only. A son's SVG has no father's
+/// chrX bar (his other sex chromosome is the father's Y); a daughter's
+/// father's chrX bar says it is not mapped; the legend says both.
+#[test]
+fn the_fathers_chrx_bar_follows_the_childs_sex() {
+    let d = scratch("chrx");
+    let vcf = family_vcf(&d.join("family.vcf"));
+    let son = members_tsv(&d.join("members.tsv"), true);
+    let daughter = d.join("members_daughter.tsv");
+    fs::write(
+        &daughter,
+        fs::read_to_string(&son)
+            .unwrap()
+            .replace("kid\tmale\t", "kid\tfemale\t"),
+    )
+    .unwrap();
+    let par = par_bed();
+    let map = |members: &str, name: &str| -> String {
+        let out = d.join(name);
+        let rc = family(&[
+            "segments",
+            "--members",
+            members,
+            "--vcf",
+            &vcf,
+            "--par-bed",
+            &par,
+            "--out-dir",
+            out.to_str().unwrap(),
+        ]);
+        assert_eq!(rc, 0, "{name}: og family segments exits 0");
+        fs::read_to_string(out.join("kid_segments.svg")).unwrap()
+    };
+    let grey = |svg: &str| svg.matches("fill=\"#2a2d33\"").count();
+    let legend = "chrX: only the copy from the mother is mapped. A son's other sex chromosome \
+                  is the father's Y; a daughter gets the father's single X whole.";
+    let label = "<title>the father's X, passed on whole, not mapped</title>";
+
+    let s = map(&son, "son");
+    assert!(s.contains(legend), "son: the legend explains chrX: {s}");
+    assert_eq!(
+        grey(&s),
+        5,
+        "son: chr1, chr2 two bars each, chrX the mother's only"
+    );
+    assert!(!s.contains(label), "son: no father's X");
+    assert!(svg_bars(&s).is_ok(), "son: well-formed");
+
+    let s = map(daughter.to_str().unwrap(), "daughter");
+    assert!(s.contains(legend), "daughter: the legend explains chrX");
+    assert_eq!(grey(&s), 6, "daughter: two bars per chromosome");
+    assert_eq!(
+        s.matches(label).count(),
+        1,
+        "daughter: the father's X is labelled"
+    );
+    assert!(svg_bars(&s).is_ok(), "daughter: well-formed");
+}
