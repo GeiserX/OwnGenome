@@ -1700,7 +1700,8 @@
         "clinvar_id": "430680",
         "pmids": "2711184;2541333;20301382",
         "note": "A single large deletion is heteroplasmic and usually arises new rather than inherited; in Kearns-Sayre syndrome and CPEO it is often found in muscle and not in blood, in Pearson syndrome in blood."
-       }
+       },
+       "low_level": true
       },
       {
        "bkp5": 100,

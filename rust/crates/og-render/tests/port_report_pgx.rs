@@ -976,6 +976,45 @@ fn the_large_deletions_are_counted_listed_and_named() {
 }
 
 #[test]
+fn a_trace_of_the_common_deletion_says_it_builds_up_with_age() {
+    let work = scratch("deletion-trace");
+    let trace = "Low level: traces like this build up with age in healthy tissue";
+    for (level, low) in [(0.3, true), (12.0, false)] {
+        let id = if low { "Strace" } else { "Shigh" };
+        let d = mito_dir(
+            &work,
+            id,
+            &[(73, "A", "G", "1.00")],
+            Some(&[(8469, 13447, level)]),
+            None,
+        );
+        let json = collect(id, &d);
+        let Value::Array(listed) = at(&mito_data(&json), &["deletions", "listed"]).clone() else {
+            panic!("no deletions listed at {level}%");
+        };
+        let row = listed[0].clone();
+        assert!(
+            !matches!(at(&row, &["known"]), Value::Null),
+            "the common deletion is named at {level}%"
+        );
+        assert_eq!(
+            matches!(row, Value::Object(ref m) if m.get("low_level") == Some(&Value::Bool(true))),
+            low,
+            "low_level at {level}%: {row:?}"
+        );
+        let (txt, page) = reports(&json);
+        let line = txt
+            .lines()
+            .find(|l| l.contains("m.8470_13446del (4977 bp)  level "))
+            .expect("the common deletion");
+        assert!(line.contains("The common 4977 bp deletion"), "{line}");
+        assert_eq!(line.contains(trace), low, "{line}");
+        assert_eq!(page.contains(trace), low, "the page at {level}%");
+    }
+    let _ = fs::remove_dir_all(work);
+}
+
+#[test]
 fn the_eklipse_image_is_pinned_by_digest_and_names_its_upstream_commit() {
     let env = fs::read_to_string(root().join("versions.env")).expect("versions.env");
     let line = env

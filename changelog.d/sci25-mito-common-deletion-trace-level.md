@@ -1,0 +1,1 @@
+- Mitochondria: a named large deletion (the common 4977 bp deletion) found below the 1% list floor is now marked low level in both reports: traces like this build up with age in healthy tissue and do not by themselves indicate Kearns-Sayre syndrome, CPEO or Pearson syndrome. Rows at 1% or more read as before.

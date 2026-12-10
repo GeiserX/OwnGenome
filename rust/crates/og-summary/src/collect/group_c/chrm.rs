@@ -291,6 +291,12 @@ fn mito_extended(
                         if origin_unresolved {
                             row.put("origin_unresolved", Value::Bool(true));
                         }
+                        // Below the list floor a named deletion is a trace:
+                        // it builds up with age in healthy tissue (Cortopassi
+                        // and Arnheim 1990, doi:10.1093/nar/18.23.6927).
+                        if level.is_finite() && level < MITO_DEL_LIST_PCT {
+                            row.put("low_level", Value::Bool(true));
+                        }
                     }
                     listed.push(row.val());
                 }
