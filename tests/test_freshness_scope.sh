@@ -92,6 +92,17 @@ change "printf '\x60\x60\x60\n' >> docs/url.md"
 expect 'a fence added in a page with a URL' links=true pull_request=true build=true
 change "printf '~~~\n' >> docs/plain.md"
 expect 'a fence added in a page with no URL' "${SKIP[@]}"
+# Git ends the +++ header with a TAB when the name holds a space. The page
+# must still read as .md, or a fence added above its URL goes unchecked.
+change "printf '# Page\n\nSee https://example.org/space.\n' > 'docs/with space.md'"
+SPACE_BASE=$(g rev-parse HEAD)
+printf '~~~\n' >> "${T}/docs/with space.md"
+g add -A && g commit -qm fence
+if got=$(answer "$SPACE_BASE") && printf '%s\n' "$got" | grep -qx 'links=true'; then
+  ok 'a fence added in a page whose name holds a space: links=true'
+else
+  bad "a fence added in a page whose name holds a space: $(printf '%s' "${got:-}" | grep '^links=' || echo 'no answer'), want links=true"
+fi
 
 # A script moved out of scripts/ci/ brings its URLs into the inventory.
 change 'git mv scripts/ci/tool.sh scripts/tool.sh'

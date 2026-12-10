@@ -207,10 +207,11 @@ fn table_only_changes_preserve_url_paths_and_freshness_scope() {
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
-    // The table holds URLs: the self-tests and the link check both run.
+    // The table holds URLs: the self-tests and the link check both run, and so does the report
+    // dry run, which reads the sources table.
     assert_eq!(
         read(&root.join("status")).unwrap(),
-        "sources=true\nlinks=true\nprs=false\nreport=false\npull_request=true\nbuild=true\n"
+        "sources=true\nlinks=true\nprs=false\nreport=true\npull_request=true\nbuild=true\n"
     );
 }
 
