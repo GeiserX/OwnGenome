@@ -1,0 +1,1 @@
+- Consumer export (step 40): the step doc and the header of both exported files no longer say a `--` (23andMe) or `0 0` (AncestryDNA) genotype means only that the calls hold nothing for a site. They now say it means no confident genotype: no data, a weak or filtered call, or conflicting calls.
