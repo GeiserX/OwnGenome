@@ -8,7 +8,7 @@ Kidd	not determined	.	not determined	SLC14A1 c.838G>A: no call (no VCF record an
 MNS	not determined	.	not determined	GYPA c.59T>C: no call (no VCF record and no depth row (the BAM has no such contig)); GYPB c.143C>T: no call (no VCF record and no depth row (the BAM has no such contig))
 Lutheran	not determined	.	not determined	BCAM c.230G>A: no call (no VCF record and no depth row (the BAM has no such contig))
 Diego	not determined	.	not determined	SLC4A1 c.2561C>T: no call (no VCF record and no depth row (the BAM has no such contig))
-Dombrock	not determined	.	not determined	ART4 c.793G>A: no call (no VCF record and no depth row (the BAM has no such contig))
+Dombrock	not determined	.	not determined	ART4 c.793G>A: no call (no VCF record and no depth row (the BAM has no such contig)); Hy not read; ART4 c.323G>T: no call (no VCF record and no depth row (the BAM has no such contig)); Joa not read; ART4 c.350C>T: no call (no VCF record and no depth row (the BAM has no such contig))
 Colton	not determined	.	not determined	AQP1 c.134C>T: no call (no VCF record and no depth row (the BAM has no such contig))
 Vel	not determined	.	not determined	no null row of Vel was determined; SMIM1 c.64_80delAGCCTAGGGGCTGTGTC: no call (no VCF record and no depth row (the BAM has no such contig))
 Langereis	not determined	.	not determined	no null row of Langereis was determined; ABCB6 c.2383_2385delCTC: no call (no VCF record and no depth row (the BAM has no such contig)); ABCB6 c.2351+1G>A: no call (no VCF record and no depth row (the BAM has no such contig)); ABCB6 c.2256+2T>G: no call (no VCF record and no depth row (the BAM has no such contig))

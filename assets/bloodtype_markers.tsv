@@ -36,9 +36,11 @@
 #   its RefSeq transcript, and the REF is Ensembl's GRCh38 sequence. Where RBCeq2's text has a
 #   slip, the c. change here is VEP's: HPA-13 is ITGA2 c.2483C>T, HPA-16 ITGB3 c.497C>T and
 #   HPA-35 ITGB3 c.1514G>A. rsid is the dbSNP id Ensembl places at the row with the same change,
-#   left empty when there is none.
+#   left empty when there is none. DO_323 and DO_350, the Hy- (DO*B with c.323G>T) and Jo(a-)
+#   (DO*A with c.350C>T) alleles of the ISBT Dombrock table, were checked on GRCh38 with Ensembl
+#   VEP on ART4's MANE transcript (2026-12-09).
 # high_prevalence: the antigen of the row most people carry, so lacking it is rare (ISBT's
-#   high-prevalence antigens Vel, Lan, Jra, H, k, Kpb, Jsb, Ku, Jk3, Lub, Dib, Coa; for platelets
+#   high-prevalence antigens Vel, Lan, Jra, H, k, Kpb, Jsb, Ku, Jk3, Lub, Dib, Hy, Joa, Coa; for platelets
 #   HPA-1a and the a antigen of HPA-4 and HPA-6 to -35 but -15, whose b antigen is a
 #   low-prevalence one). Step 41 lists first the systems where the genome predicts the person
 #   lacks one.
@@ -170,6 +172,8 @@ chr4	143999442	143999443	site	MNS	GYPB_143	G	A	s	S	GYPB c.143C>T	rs7683365	GYPA,
 chr19	44812187	44812188	site	Lutheran	LU_230	G	A	Lub	Lua	BCAM c.230G>A	rs28399653			Lub	
 chr17	44251252	44251253	site	Diego	DI_2561	G	A	Dib	Dia	SLC4A1 c.2561C>T	rs2285644			Dib	
 chr12	14840504	14840505	site	Dombrock	DO_793	C	T	Dob	Doa	ART4 c.793G>A	rs11276				
+chr12	14840974	14840975	site	Dombrock	DO_323	C	A	Hy	Hy-negative	ART4 c.323G>T	rs28362797			Hy	
+chr12	14840947	14840948	site	Dombrock	DO_350	G	A	Joa	Joa-negative	ART4 c.350C>T	rs28362798			Joa	
 chr7	30912042	30912043	site	Colton	CO_134	C	T	Coa	Cob	AQP1 c.134C>T	rs28362692			Coa	
 chr1	3775432	3775433	site	Vel	VEL_01N01	AGTCAGCCTAGGGGCTGT	A	Vel	null	SMIM1 c.64_80delAGCCTAGGGGCTGTGTC	rs566629828			Vel	
 chr2	219210263	219210264	site	Langereis	LAN_01N22	CGAG	C	Lan	null	ABCB6 c.2383_2385delCTC	rs1950559481			Lan	

@@ -1018,3 +1018,68 @@ fn a_weak_subgroup_call_is_named_and_h_deficiency_is_reported_without_abo_marker
         ["H-deficient (Bombay subtype not determined)", "."]
     );
 }
+
+/// The reference records with the markers `over` set to their genotypes.
+fn reference_with(over: &[(&str, &str)]) -> Vec<String> {
+    let markers = read_markers(&markers()).unwrap();
+    let mut recs = Vec::new();
+    for m in markers.values() {
+        let gt = over
+            .iter()
+            .find(|(n, _)| *n == m.name)
+            .map_or("0/0", |(_, g)| *g);
+        recs.push(format!(
+            "{}\t{}\t.\t{}\t{}\t50\tPASS\t.\tGT\t{gt}\n",
+            m.chrom, m.pos, m.ref_, m.alt
+        ));
+    }
+    recs
+}
+
+/// The systems of one report in its row order.
+fn order(d: &Path) -> Vec<String> {
+    std::fs::read_to_string(d.join("t.tsv"))
+        .unwrap()
+        .lines()
+        .skip(1)
+        .map(|l| l.split('\t').next().unwrap().to_owned())
+        .collect()
+}
+
+/// Hy- (ART4 c.323G>T on both copies) and Jo(a-) (c.350C>T) lose a
+/// high-prevalence Dombrock antigen: the row says so and is listed first.
+/// One copy is named in the note; the reference reads as before.
+#[test]
+fn dombrock_reads_hy_and_jo_a() {
+    let d = dir("dombrock");
+    let dp = || Some(depth(&d, 2.0, &HashMap::new()));
+    let t = run(&d, &reference_with(&[("DO_323", "1/1")]), dp());
+    assert_eq!(t["Dombrock"][0], "Do(a-b+) Hy-", "{:?}", t["Dombrock"]);
+    assert!(
+        t["Dombrock"][3].contains("lacks Hy, carried by most people (high prevalence)"),
+        "{:?}",
+        t["Dombrock"]
+    );
+    assert_eq!(order(&d)[0], "Dombrock");
+
+    let t = run(&d, &reference_with(&[("DO_350", "1/1")]), dp());
+    assert_eq!(t["Dombrock"][0], "Do(a-b+) Jo(a-)", "{:?}", t["Dombrock"]);
+    assert!(
+        t["Dombrock"][3].contains("lacks Joa"),
+        "{:?}",
+        t["Dombrock"]
+    );
+
+    let t = run(&d, &reference_with(&[("DO_350", "0/1")]), dp());
+    assert_eq!(t["Dombrock"][0], "Do(a-b+)");
+    assert!(
+        t["Dombrock"][3].contains("one copy of ART4 c.350C>T (Jo(a-) needs two)"),
+        "{:?}",
+        t["Dombrock"]
+    );
+    assert_ne!(order(&d)[0], "Dombrock");
+
+    let t = run(&d, &reference_records(), dp());
+    assert_eq!(t["Dombrock"][..3], ["Do(a-b+)", "Dob/Dob", "high"]);
+    assert_eq!(t["Dombrock"][3], "");
+}
