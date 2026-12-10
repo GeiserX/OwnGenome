@@ -14881,7 +14881,7 @@
       "disease": "Leber hereditary optic neuropathy (LHON)",
       "clinvar_id": "9708",
       "pmids": "3201231",
-      "note": "Usually homoplasmic; not everyone who carries it loses vision.",
+      "note": "Usually homoplasmic. Vision loss is incomplete and depends on sex: about half of male and about one in ten female carriers are affected (GeneReviews: LHON). Smoking and heavy alcohol raise the risk, so carriers are advised not to smoke. A mother passes it to all her children; a father passes it to none.",
       "pos": 11778,
       "filter": "PASS",
       "af": "0.99"

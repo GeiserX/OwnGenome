@@ -781,6 +781,23 @@ fn the_mito_list_has_its_columns_an_id_on_every_row_and_its_first_rows() {
         text.lines()
             .any(|l| l.starts_with("deletion\t8470\t13446\t"))
     );
+    // LHON penetrance is incomplete and depends on sex, and smoking raises it
+    // (GeneReviews NBK1174; Kirkman 2009): each LHON row's note says so.
+    for want in ["m.11778G>A", "m.3460G>A", "m.14484T>C"] {
+        let row = text
+            .lines()
+            .find(|l| l.contains(&format!("\t{want}\t")))
+            .expect(want);
+        let note = row.rsplit('\t').next().unwrap_or("");
+        for part in [
+            "about half of male",
+            "about one in ten female",
+            "Smoking and heavy alcohol raise the risk",
+            "a father passes it to none",
+        ] {
+            assert!(note.contains(part), "{want}: {part} in {note}");
+        }
+    }
     let bad =
         format!("{text}snv\t3271\t3271\tT\tC\tm.3271T>C\tMT-TL1\tMELAS\t.\t.\tno id at all\n");
     assert!(

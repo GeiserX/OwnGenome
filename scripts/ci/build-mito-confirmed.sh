@@ -46,9 +46,9 @@ done
 # disease, PubMed ids (";" between), heteroplasmy note.
 CURATED='snv	3243	A	G	MELAS (mitochondrial encephalomyopathy, lactic acidosis and stroke-like episodes); maternally inherited diabetes and deafness	2102678	Usually heteroplasmic; the level differs between tissues and is often lower in blood than in muscle or urine.
 snv	8344	A	G	MERRF (myoclonic epilepsy with ragged-red fibres)	2112427	Usually heteroplasmic; the level differs between tissues.
-snv	11778	G	A	Leber hereditary optic neuropathy (LHON)	3201231	Usually homoplasmic; not everyone who carries it loses vision.
-snv	3460	G	A	Leber hereditary optic neuropathy (LHON)	1928099	Usually homoplasmic; not everyone who carries it loses vision.
-snv	14484	T	C	Leber hereditary optic neuropathy (LHON)	1417830	Usually homoplasmic; not everyone who carries it loses vision.
+snv	11778	G	A	Leber hereditary optic neuropathy (LHON)	3201231	Usually homoplasmic. Vision loss is incomplete and depends on sex: about half of male and about one in ten female carriers are affected (GeneReviews: LHON). Smoking and heavy alcohol raise the risk, so carriers are advised not to smoke. A mother passes it to all her children; a father passes it to none.
+snv	3460	G	A	Leber hereditary optic neuropathy (LHON)	1928099	Usually homoplasmic. Vision loss is incomplete and depends on sex: about half of male and about one in ten female carriers are affected (GeneReviews: LHON). Smoking and heavy alcohol raise the risk, so carriers are advised not to smoke. A mother passes it to all her children; a father passes it to none.
+snv	14484	T	C	Leber hereditary optic neuropathy (LHON)	1417830	Usually homoplasmic. Vision loss is incomplete and depends on sex: about half of male and about one in ten female carriers are affected (GeneReviews: LHON). Smoking and heavy alcohol raise the risk, so carriers are advised not to smoke. A mother passes it to all her children; a father passes it to none.
 deletion	8469	-	4977	The common 4977 bp deletion, between two 13 bp direct repeats: Kearns-Sayre syndrome, chronic progressive external ophthalmoplegia (CPEO), Pearson syndrome	2711184;2541333;20301382	A single large deletion is heteroplasmic and usually arises new rather than inherited; in Kearns-Sayre syndrome and CPEO it is often found in muscle and not in blood, in Pearson syndrome in blood.'
 
 TMP=$(mktemp -d)
