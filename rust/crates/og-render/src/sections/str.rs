@@ -177,6 +177,9 @@ fn recollection_note(l: &Value) -> Result<Option<&'static str>, Malformed> {
         "ATXN10" if matches!(largest()?, Some(280..=799)) => Some(
             "The reported range of reduced penetrance is 280–850 ATTCT repeats in ATXN10. Short reads may give only a lower bound. Refresh this summary from the original repeat calls to assess the size and the evidence.",
         ),
+        "CBL" if matches!(largest()?, Some(101..)) => Some(
+            "The CBL CGG repeat is the FRA11B fragile site. Its expansion does not cause Jacobsen syndrome in the person who carries it. Refresh this summary from the original repeat calls to assess the sizing evidence.",
+        ),
         "LRP12" => Some(
             "LRP12 CGG expansions from 50 repeats have been reported in people with neuromuscular disease (Hobara et al., PMID 39013564, and Naruse et al., PMID 42788121). Refresh this summary from the original repeat calls to assess the evidence. A clinical laboratory can confirm a suspected expansion.",
         ),
