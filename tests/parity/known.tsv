@@ -793,3 +793,62 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# The blood-group note names the regulator genes (KLF1, GATA1) and the null alleles outside the table that are not read.
+report-render	a-escape	a-escape.html	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	a-escape	a-escape.txt	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	a-failed	a-failed.html	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	a-failed	a-failed.txt	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	a-full	a-full.html	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	a-full	a-full.txt	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	a-missing	a-missing.html	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	a-missing	a-missing.txt	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	a-no-painting	a-no-painting.html	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	a-no-painting	a-no-painting.txt	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	a-numbers	a-numbers.txt	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	a-painting	a-painting.html	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	a-painting	a-painting.txt	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	a-partial	a-partial.html	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	a-partial	a-partial.txt	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	a-prs-raw	a-prs-raw.html	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	a-prs-raw	a-prs-raw.txt	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	a-prs-sex	a-prs-sex.html	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	a-prs-sex	a-prs-sex.txt	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	a-since	a-since.html	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	a-since	a-since.txt	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	a-stale	a-stale.html	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	a-stale	a-stale.txt	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	a-unreadable	a-unreadable.html	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	a-unreadable	a-unreadable.txt	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	a-y-calls	a-y-calls.html	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	a-y-calls	a-y-calls.txt	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	all	all.txt	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	all-history	all-history.txt	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	c-float--inf	c-float--inf.txt	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	c-float-inf	c-float-inf.txt	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	c-float-nan	c-float-nan.txt	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	c-full	c-full.txt	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	m-genome-ok	m-genome-ok.html	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	m-genome-ok	m-genome-ok.txt	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	m-genome-stale	m-genome-stale.html	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	m-genome-stale	m-genome-stale.txt	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	s-consumer-reasons	s-consumer-reasons.html	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	s-consumer-reasons	s-consumer-reasons.txt	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	s-consumer-stale	s-consumer-stale.html	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	s-consumer-stale	s-consumer-stale.txt	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	s-sexloss-chrx	s-sexloss-chrx.html	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	s-sexloss-chrx	s-sexloss-chrx.txt	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	s-sexloss-detected	s-sexloss-detected.html	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	s-sexloss-detected	s-sexloss-detected.txt	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	s-sexloss-failed	s-sexloss-failed.html	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	s-sexloss-failed	s-sexloss-failed.txt	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.html	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.txt	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.html	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.txt	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	s-sexloss-odd	s-sexloss-odd.html	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	s-sexloss-odd	s-sexloss-odd.txt	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	s-sv-mixed	s-sv-mixed.html	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	s-sv-mixed	s-sv-mixed.txt	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	s-sv-stale	s-sv-stale.html	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read
+report-render	s-sv-stale	s-sv-stale.txt	the blood-group note says KLF1 (In(Lu)), GATA1 and null alleles outside the table such as BCAM nulls are not read

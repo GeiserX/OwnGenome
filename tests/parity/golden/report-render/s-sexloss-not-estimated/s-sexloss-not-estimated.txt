@@ -407,7 +407,7 @@
   ABO       A                                  A1/O1                        (high)
   RhD       RhD positive                       .                            (medium)
   Kell      .                                  K-/k+                        (.)
-  Predicted from the DNA at the variants that define each antigen, not typed from blood. RhD comes from the read depth over RHD; weak and partial D are not assessed. The evidence for each site is in bloodtype/<sample>_bloodtype_evidence.tsv.
+  Predicted from the DNA at the variants that define each antigen, not typed from blood. RhD comes from the read depth over RHD; weak and partial D are not assessed. Genes that turn down antigens from elsewhere in the genome are not read, such as KLF1 (the In(Lu) type, which weakens Lutheran) and GATA1, and neither are null alleles outside the table, such as BCAM null alleles behind Lu(a-b-): blood typing can find an antigen weak or absent that is read here as present. The evidence for each site is in bloodtype/<sample>_bloodtype_evidence.tsv.
 
 ## Telomere content (relative, TelomereHunter)
 ---

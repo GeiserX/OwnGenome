@@ -80,6 +80,24 @@ fn blood_groups_display_the_supplied_notes() {
 }
 
 #[test]
+fn blood_group_reports_say_regulator_genes_and_lutheran_nulls_are_not_read() {
+    // Lu(a-b+) is read from BCAM c.230G>A only. In(Lu) (KLF1), the X-linked
+    // GATA1 type and BCAM null alleles can make a serologic Lu(a-b-) that the
+    // DNA here reads as Lu(b+); both reports must say they are not read.
+    let data = r#"{"systems": [
+        {"system": "Lutheran", "phenotype": "Lu(a-b+)", "genotype": "LU*02/LU*02",
+         "confidence": "high", "note": "."}]}"#;
+    let said = reports("bloodtype", data).map(|report| {
+        [
+            report.contains("KLF1 (the In(Lu) type"),
+            report.contains("GATA1"),
+            report.contains("BCAM null alleles"),
+        ]
+    });
+    assert_eq!(said, [[true; 3]; 2]);
+}
+
+#[test]
 fn blood_group_reports_show_both_possible_weak_duffy_phenotypes() {
     let data = r#"{"systems": [
         {"system": "Duffy", "phenotype": "Fy(a+b-)", "genotype": "FY*A weak/FY*B GATA",
