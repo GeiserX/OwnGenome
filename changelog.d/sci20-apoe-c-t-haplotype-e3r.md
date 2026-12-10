@@ -1,0 +1,1 @@
+- Step 42's APOE line no longer calls the rs429358 C / rs7412 T haplotype (Arg112 with Cys158) "e1": that haplotype is e3r. Its pairs read e3r/e4, e3r/e2 and e3r/e3r, still not read, and a double heterozygote could also be e3r/e3. The APOE note now says that these two sites read the rare e1 allele (Gly127Asp) as e2, so an e2 call cannot rule e1 out.
