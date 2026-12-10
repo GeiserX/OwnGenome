@@ -105,6 +105,27 @@ fi
 printf 'run\tmodel_type\tWES\n' > "${T}/model/s1/run_manifest.tsv"
 if MODEL_TYPE=WGS model_manifest && [ -z "$(manifest_model)" ]; then ok "explicit WGS clears WES"; else bad "explicit WGS retained WES"; fi
 
+# Step 05's AnnotSV bundle: a data row with the pinned release, installed
+# or not, so the manifest says which bundle graded the SV classes.
+annotsv_row() {
+  CONTAINER_ENGINE=true GENOME_DIR="${T}/annotsv" bash "${REPO}/bin/write_manifest.sh" s1 test >/dev/null
+  awk -F'\t' '$1 == "data" && $2 == "annotsv_bundle" {print $3}' "${T}/annotsv/s1/run_manifest.tsv"
+}
+pin=$(sed -n 's/^ANNOTSV_ANNOTATIONS_VERSION="\(.*\)".*/\1/p' "${REPO}/versions.env")
+row=$(annotsv_row)
+if [ "$row" = "Annotations_Human_${pin} pinned, not installed (setup.sh --annotsv-data)" ]; then
+  ok "no AnnotSV bundle: the row says not installed"
+else
+  bad "no AnnotSV bundle: annotsv_bundle row is '${row}'"
+fi
+mkdir -p "${T}/annotsv/annotsv_annotations/Annotations_Human/Genes/GRCh38"
+row=$(annotsv_row)
+if [ "$row" = "Annotations_Human_${pin} pinned, annotsv_annotations/ installed" ]; then
+  ok "an AnnotSV bundle in place: the row says installed"
+else
+  bad "an AnnotSV bundle in place: annotsv_bundle row is '${row}'"
+fi
+
 # Pause a model-less refresh at its first image inspection. An explicit
 # writer finishes while it is paused, then the refresh finishes last.
 cat > "${T}/fake/model-engine" <<'ENGINE'

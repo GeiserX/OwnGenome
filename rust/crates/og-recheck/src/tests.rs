@@ -1042,6 +1042,48 @@ fn a_run_on_an_older_locityper_panel_names_step_53_rerun_ready() {
     );
 }
 
+/// Step 05's AnnotSV bundle grades every SV class, and the class 4 and 5
+/// SVs reach the secondary findings: a new bundle pin (or AnnotSV image)
+/// marks step 05, what reads its output, and the report.
+#[test]
+fn a_run_on_an_older_annotsv_bundle_names_step_05_rerun_ready() {
+    for (key, old, new) in [
+        (ANNOTSV_BUNDLE_KEY, "3.4", "3.5"),
+        (
+            "ANNOTSV_IMAGE",
+            "quay.io/biocontainers/annotsv:3.5.9--h0_0",
+            "quay.io/biocontainers/annotsv:3.5.10--h0_0",
+        ),
+    ] {
+        let g = genome(&format!("05-{key}"), Opt::default());
+        g.add_manifest(&[(key, old)]);
+        let c = run_check(&g, &answers(&[]), &with(key, new), Some("3.66.0"));
+        let same = run_check(&g, &answers(&[]), &with(key, old), Some("3.66.0"));
+        assert_eq!(by_item(&c)[key].class, Class::RerunReady, "{key}");
+        for s in ["05", REPORT_STEP] {
+            assert!(c.rerun_ready_steps.iter().any(|x| x == s), "{key}: {s}");
+        }
+        assert!(!same.rerun_ready_steps.iter().any(|x| x == "05"), "{key}");
+    }
+    let g = genome("05-action", Opt::default());
+    g.add_manifest(&[(ANNOTSV_BUNDLE_KEY, "3.4")]);
+    let c = run_check(
+        &g,
+        &answers(&[]),
+        &with(ANNOTSV_BUNDLE_KEY, "3.5"),
+        Some("3.66.0"),
+    );
+    let action = &by_item(&c)[ANNOTSV_BUNDLE_KEY].action;
+    assert!(
+        action.contains("move $GENOME_DIR/annotsv_annotations aside"),
+        "{action}"
+    );
+    assert!(
+        action.contains("./scripts/setup.sh --annotsv-data $GENOME_DIR"),
+        "{action}"
+    );
+}
+
 #[test]
 fn usage_errors_exit_2() {
     assert_eq!(
