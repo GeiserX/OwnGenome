@@ -1,0 +1,1 @@
+- CPIC lookup (step 27): when DPYD drugs come from the fallback table, a line says CPIC gives no tegafur recommendation and points to the DPWG DPYD guideline.

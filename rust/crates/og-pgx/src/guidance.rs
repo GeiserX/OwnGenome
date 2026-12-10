@@ -57,6 +57,13 @@ pub const STATIC_DRUGS: &[(&str, &str)] = &[
 ];
 
 /// The fallback drugs of `gene`, comma separated.
+/// A line shown under a gene's fallback drugs when one of them has no CPIC
+/// recommendation: the generic action line points to CPIC.
+pub const STATIC_NOTES: &[(&str, &str)] = &[(
+    "DPYD",
+    "tegafur: CPIC gives no tegafur recommendation; see the DPWG DPYD guideline (https://pmc.ncbi.nlm.nih.gov/articles/PMC7080718/)",
+)];
+
 pub fn static_drugs(gene: &str) -> Option<&'static str> {
     STATIC_DRUGS
         .iter()
@@ -505,10 +512,17 @@ pub fn drug_lines(
         )];
     }
     if let Some(s) = static_drugs(gene) {
-        return vec![format!(
+        let mut lines = vec![format!(
             "    Drugs (pipeline fallback table; the report names none): {}",
             s.replace(',', ", ")
         )];
+        lines.extend(
+            STATIC_NOTES
+                .iter()
+                .filter(|(g, _)| *g == gene)
+                .map(|(_, note)| format!("      {note}")),
+        );
+        return lines;
     }
     vec![format!(
         "    NOTE: {gene} has a non-normal phenotype but is not in the drug table; see the PharmCAT HTML report."
