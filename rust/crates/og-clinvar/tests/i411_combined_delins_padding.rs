@@ -1,0 +1,217 @@
+//! A combined allele whose parts share a padding base
+//! (`og clinvar join-adjacent`).
+//!
+//! A caller can write the delins AC>G as two records at one position: A>G
+//! and AC>A, whose first A is only the padding base of the deletion. The two
+//! change different bases (A to G, and the C deleted), yet their REF spans
+//! overlap, and the join refused any pair whose REF spans overlap. So the
+//! combined AC>G was never built, and a ClinVar record for AC>G found no
+//! match. Now such a pair is joined when both parts are surely on one copy
+//! and their changes do not touch; a pair on two copies, or two changes of
+//! the same base, still gives nothing.
+//!
+//! Each check builds the combined records of two calls on a small
+//! reference, through `build` and through `prepare`, a fill of
+//! `PGP_JOIN_SEQ` as `bcftools +fill-from-fasta` does it, and `finish`.
+
+use std::path::PathBuf;
+
+use og_clinvar::hits;
+use og_clinvar::join::{self, Mode, WINDOW};
+use og_intervals::fasta::Indexed;
+
+/// GRCh38 chr22 from 30000200, as contig t from position 1. Position 16 is
+/// A and 17 is C, so AC>G at 16 is a delins.
+const SEQ: &str = "GCCTGTAATCCCAGCACTTTGGGAGGCTGAG";
+
+const HEAD: &str = "##fileformat=VCFv4.2\n\
+##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n\
+##FORMAT=<ID=PS,Number=1,Type=Integer,Description=\"Phase set\">\n\
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+
+/// The ClinVar columns step 06 copies onto a matched record.
+const CV: &str = "GENEINFO=SYNTH:1;CLNSIG=Pathogenic;CLNREVSTAT=criteria_provided,_multiple_submitters,_no_conflicts";
+
+/// A scratch reference of its own, removed when dropped.
+struct Ref(PathBuf);
+
+impl Ref {
+    fn new(tag: &str) -> Ref {
+        let dir =
+            std::env::temp_dir().join(format!("og-clinvar-i411-pad-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("ref.fa"), format!(">t\n{SEQ}\n")).unwrap();
+        std::fs::write(
+            dir.join("ref.fa.fai"),
+            format!("t\t{}\t3\t{}\t{}\n", SEQ.len(), SEQ.len(), SEQ.len() + 1),
+        )
+        .unwrap();
+        Ref(dir)
+    }
+}
+
+impl Drop for Ref {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// One call: POS, REF, ALT and the sample's FORMAT and value.
+fn rec(pos: u32, r: &str, a: &str, fmt: &str, smp: &str) -> String {
+    format!("t\t{pos}\t.\t{r}\t{a}\t50\tPASS\t.\t{fmt}\t{smp}\n")
+}
+
+fn records(text: &str) -> Vec<String> {
+    text.lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// What `bcftools +fill-from-fasta -- -c INFO/PGP_JOIN_SEQ` does: the
+/// reference bases from POS for the length of REF.
+fn fill(vcf: &str) -> String {
+    vcf.lines()
+        .map(|line| {
+            if line.starts_with('#') {
+                return line.to_owned() + "\n";
+            }
+            let mut f: Vec<String> = line.split('\t').map(str::to_owned).collect();
+            let pos: usize = f[1].parse().unwrap();
+            let seq = &SEQ[pos - 1..pos - 1 + f[3].len()];
+            f[7] = f[7].replacen("PGP_JOIN_SEQ=.", &format!("PGP_JOIN_SEQ={seq}"), 1);
+            f.join("\t") + "\n"
+        })
+        .collect()
+}
+
+/// The combined records `build` writes for these calls, after checking
+/// that prepare, fill and finish write the same ones.
+fn combined(tag: &str, calls: &[String]) -> Vec<String> {
+    let input = HEAD.to_owned() + &calls.concat();
+    let r = Ref::new(tag);
+    let mut fa = Indexed::open(r.0.join("ref.fa")).unwrap();
+    let mut out = Vec::new();
+    join::join(Mode::Build(&mut fa), WINDOW, input.as_bytes(), &mut out).unwrap();
+    let built = records(&String::from_utf8(out).unwrap());
+    let mut prep = Vec::new();
+    join::join(Mode::Prepare, WINDOW, input.as_bytes(), &mut prep).unwrap();
+    let filled = fill(&String::from_utf8(prep).unwrap());
+    let mut fin = Vec::new();
+    join::finish(filled.as_bytes(), &mut fin).unwrap();
+    assert_eq!(
+        records(&String::from_utf8(fin).unwrap()),
+        built,
+        "prepare | fill | finish writes what build writes"
+    );
+    built
+}
+
+/// CHROM, POS, REF and ALT of a record.
+fn allele(record: &str) -> Vec<&str> {
+    let f: Vec<&str> = record.split('\t').collect();
+    vec![f[0], f[1], f[3], f[4]]
+}
+
+const SNV: (u32, &str, &str) = (16, "A", "G");
+const DEL: (u32, &str, &str) = (16, "AC", "A");
+
+fn call(v: (u32, &str, &str), fmt: &str, smp: &str) -> String {
+    rec(v.0, v.1, v.2, fmt, smp)
+}
+
+#[test]
+fn a_phased_snv_and_deletion_sharing_the_padding_base_give_the_delins() {
+    // Either order of the two records at one position.
+    for (tag, first, second) in [("snv-first", SNV, DEL), ("del-first", DEL, SNV)] {
+        let out = combined(
+            tag,
+            &[
+                call(first, "GT:PS", "0|1:100"),
+                call(second, "GT:PS", "0|1:100"),
+            ],
+        );
+        assert_eq!(out.len(), 1, "{tag}: {out:?}");
+        assert_eq!(allele(&out[0]), ["t", "16", "AC", "G"], "{tag}: {out:?}");
+        let f: Vec<&str> = out[0].split('\t').collect();
+        assert_eq!((f[8], f[9]), ("GT:PS", "0|1:100"), "{tag}");
+        let from = format!(
+            "PGP_JOINED_FROM=t:16:{}:{}|t:16:{}:{}",
+            first.1, first.2, second.1, second.2
+        );
+        assert_eq!(f[7], from, "{tag}");
+
+        // The combined record is the allele of a ClinVar AC>G record, so
+        // with ClinVar's columns on it, it is a hit of its own.
+        let mut c: Vec<String> = f.iter().map(|s| (*s).to_owned()).collect();
+        c[7] = format!("{CV};{}", c[7]);
+        let mut hit = Vec::new();
+        hits::hits(format!("#CHROM\n{}\n", c.join("\t")).as_bytes(), &mut hit).unwrap();
+        let hit = String::from_utf8(hit).unwrap();
+        assert!(
+            hit.contains("combined allele of t:16"),
+            "{tag}: the delins is reported: {hit}"
+        );
+    }
+}
+
+#[test]
+fn both_parts_homozygous_give_the_delins() {
+    let out = combined("hom", &[call(SNV, "GT", "1/1"), call(DEL, "GT", "1/1")]);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(allele(&out[0]), ["t", "16", "AC", "G"]);
+}
+
+#[test]
+fn parts_on_two_copies_or_maybe_on_two_copies_give_nothing() {
+    for (tag, a, b) in [
+        ("opposite", ("GT:PS", "0|1:100"), ("GT:PS", "1|0:100")),
+        ("two-sets", ("GT:PS", "0|1:100"), ("GT:PS", "0|1:200")),
+        // An unphased het pair can be one change on each copy.
+        ("unphased", ("GT", "0/1"), ("GT", "0/1")),
+    ] {
+        let out = combined(tag, &[call(SNV, a.0, a.1), call(DEL, b.0, b.1)]);
+        assert!(out.is_empty(), "{tag}: {out:?}");
+    }
+}
+
+#[test]
+fn two_changes_of_one_base_give_nothing() {
+    let phased = ("GT:PS", "0|1:100");
+    for (tag, first, second) in [
+        // Two ALTs for the same base.
+        ("same-base", (16, "A", "G"), (16, "A", "T")),
+        // The deletion removes the base the SNV changes.
+        ("deleted-base", (16, "AC", "A"), (17, "C", "T")),
+        // In the CCC run, the deleted C can be any of the three, so the
+        // C>T before the run cannot be placed against it.
+        ("repeat", (10, "C", "T"), (10, "CC", "C")),
+        // The deleted C can also be the one at 12, past both REFs, and then
+        // the TA inserted before 12 sits on the other side of it.
+        ("repeat-past-the-span", (10, "CC", "C"), (11, "C", "CTA")),
+    ] {
+        let out = combined(
+            tag,
+            &[
+                call(first, phased.0, phased.1),
+                call(second, phased.0, phased.1),
+            ],
+        );
+        assert!(out.is_empty(), "{tag}: {out:?}");
+    }
+}
+
+#[test]
+fn neighbours_apart_join_as_before() {
+    // T>A at 4 and T>C at 9 on one copy: the reference bases between them.
+    let out = combined(
+        "apart",
+        &[
+            rec(4, "T", "A", "GT:PS", "0|1:100"),
+            rec(9, "T", "C", "GT:PS", "0|1:100"),
+        ],
+    );
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(allele(&out[0]), ["t", "4", "TGTAAT", "AGTAAC"]);
+}
