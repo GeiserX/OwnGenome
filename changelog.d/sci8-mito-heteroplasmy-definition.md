@@ -1,0 +1,1 @@
+- Results guide: heteroplasmy is now defined as the estimated fraction of mitochondrial DNA copies in the sequenced sample (usually blood) that carry a variant, not as the proportion of your mitochondria, and a homoplasmic call is one present in nearly all mtDNA copies in the sample.
