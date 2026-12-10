@@ -1,0 +1,1 @@
+- `docs/ownhealth.md` now names the two evidence levels the OwnHealth export already gives and the page left out: a ClinVar hit with 0 review stars (no assertion criteria provided) is E3, not "a single study", and a PharmCAT call in a gene without a CPIC guideline (CYP3A4, for example) is E2.
