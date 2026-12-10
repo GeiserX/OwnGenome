@@ -1,0 +1,1 @@
+- The chip data guide now says 23andMe writes one allele on MT for every sample, not only for a male, and one allele on X and Y outside the pseudoautosomal regions for a male. AncestryDNA's two letters on X, Y and MT are no longer described as diploid genotypes.
