@@ -180,6 +180,13 @@ fn cnv_note(row: Option<&Row>, dels: Option<&Deletions>) -> Result<&'static str,
     })
 }
 
+/// What a present AZF deletion means for the couple's children (EAA/EMQN
+/// 2023 best practice guidelines on Y-chromosomal microdeletions).
+pub const AZF_SONS: &str = "a Y chromosome deletion passes from a father to every son, also to sons \
+conceived with assisted reproduction (ICSI), and the sons are expected to have the same deletion and \
+impaired sperm production; daughters do not inherit it. Talk to a genetic counsellor about this before \
+fertility treatment.";
+
 /// The report lines of a partner's carrier deletion alleles and AZF regions.
 pub fn lines(
     s: &str,
@@ -189,9 +196,11 @@ pub fn lines(
 ) -> Result<Vec<String>, Die> {
     let mut out = Vec::new();
     let azf: &[(&str, &str)] = if sex == Some("male") { &CN_AZF } else { &[] };
+    let mut azf_present = false;
     for (locus, name) in CN_ALLELES.iter().chain(azf) {
         let r = intervals.get(*locus);
         let (st, text) = state(r);
+        azf_present |= st == State::Present && CN_AZF.iter().any(|(l, _)| l == locus);
         let note = cnv_note(r, dels)?;
         let note = if note.is_empty() {
             String::new()
@@ -202,6 +211,9 @@ pub fn lines(
             "- {s}, {name}: **{}** (read depth, step 35: {text}){note}",
             st.word()
         ));
+    }
+    if azf_present {
+        out.push(format!("- {s}, AZF: {AZF_SONS}"));
     }
     if sex != Some("male") {
         out.push(format!(
@@ -270,4 +282,55 @@ pub fn shared(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(locus: &str, status: &str, copies: &str, expected: &str, change: &str) -> (String, Row) {
+        let cells = [
+            ("locus", locus),
+            ("name", locus),
+            ("chrom", "chrY"),
+            ("start", "100"),
+            ("end", "200000"),
+            ("status", status),
+            ("copies", copies),
+            ("expected", expected),
+            ("change", change),
+            ("reason", "."),
+        ];
+        (
+            locus.to_owned(),
+            cells
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn only_a_present_azf_deletion_says_every_son_inherits_it() {
+        let normal: Intervals = [
+            row("AZFa", "called", "1", "1", "no change"),
+            row("AZFb", "called", "1", "1", "no change"),
+            row("AZFc_DAZ", "called", "4", "4", "no change"),
+        ]
+        .into_iter()
+        .collect();
+        let out = lines("M", Some("male"), &normal, None).unwrap();
+        assert!(!out.iter().any(|l| l.contains("every son")), "{out:?}");
+
+        let mut deleted = normal.clone();
+        deleted.extend([row("AZFc_DAZ", "called", "2", "4", "deletion")]);
+        let out = lines("M", Some("male"), &deleted, None).unwrap();
+        assert_eq!(
+            out.iter().filter(|l| l.contains("every son")).count(),
+            1,
+            "{out:?}"
+        );
+        assert!(out.contains(&format!("- M, AZF: {AZF_SONS}")), "{out:?}");
+        assert!(AZF_SONS.contains("daughters do not inherit it"));
+    }
 }

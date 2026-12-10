@@ -45,6 +45,7 @@ Each allele is present, absent or not assessable from the read depth over it. A 
 - B, AZFa deletion: **absent** (read depth, step 35: 1 of 1 copies)
 - B, AZFb deletion: **absent** (read depth, step 35: 1 of 1 copies)
 - B, AZFc deletion (DAZ copies; gr/gr and b2/b3 leave two of four): **present** (read depth, step 35: 2 of 4 copies); CNVpytor (step 18) calls no deletion here
+- B, AZF: a Y chromosome deletion passes from a father to every son, also to sons conceived with assisted reproduction (ICSI), and the sons are expected to have the same deletion and impaired sperm production; daughters do not inherit it. Talk to a genetic counsellor about this before fertility treatment.
 
 ## What was assessed
 

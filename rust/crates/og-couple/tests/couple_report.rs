@@ -1122,9 +1122,16 @@ fn carrier_deletion_alleles_and_azf() {
         "- B, AZFc deletion (DAZ copies; gr/gr and b2/b3 leave two of four): **present** (read depth, step 35: 2 of 4 copies)",
         "- B, AZFa deletion: **absent** (read depth, step 35: 1 of 1 copies)",
         "- A, AZF regions: not applicable (no Y chromosome)",
+        // a present AZF deletion says what it means for the couple's sons
+        "- B, AZF: a Y chromosome deletion passes from a father to every son, also to sons conceived \
+         with assisted reproduction (ICSI)",
     ] {
         assert!(md.contains(want), "{want}\n{md}");
     }
+    assert!(
+        !md.contains("- A, AZF: "),
+        "only the partner with a present AZF deletion\n{md}"
+    );
     assert!(!md.contains("- B, GJB6_D13S1830"));
     assert!(
         format!("{md}\n")
