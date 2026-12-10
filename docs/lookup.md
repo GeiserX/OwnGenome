@@ -86,6 +86,8 @@ How to read the genotype line:
 
 For a gene, `N of M bases have a usable genotype call` counts bases with a complete GT that passes the checks above. Reference blocks use their minimum depth when available. The checks use the quality and depth fields the file supplies. Each base counts once, even where records overlap. A partial alternate call masks an overlapping reference block. A separate variant with a usable genotype still counts those bases if it covers them.
 
+In the reports part, each entry is one line of `key=value` pairs, cut at 300 characters. The marks that say a call or a variant may not be what it looks like (`low_confidence`, `call_evidence`, `cdna`) come first, so the cut never removes them. When step 6's cDNA/transgene read check flagged a ClinVar hit, a line `cDNA/transgene read check: flagged` with the check's note comes before the entry: its alt reads are clipped at exon edges, the mark of spliced cDNA, a vector or a processed retrocopy rather than of a plain variant, so check the reads before trusting the call.
+
 Two ClinVar lines can appear. `ClinVar (pipeline's ClinVar file)` comes from the ClinVar release step 13 annotated with, the one [step 6](06-clinvar-screen.md) screens against. `clinical significance (VEP cache)` is Ensembl's copy inside the VEP cache, fixed with the cache release, so it can be older than the first.
 
 ## Runtime
