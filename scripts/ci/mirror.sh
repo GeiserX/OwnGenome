@@ -220,6 +220,7 @@ get() {
       [ $((UNTIL - now)) -ge "$max" ] || max=$((UNTIL - now))
     fi
     rc=0
+    # download-retry: this loop tries TRIES times and resumes
     curl -fsSL --connect-timeout 30 --speed-limit 1024 --speed-time 120 --max-time "$max" -C - -o "$out" "$url" 2> "${out}.err" || rc=$?
     [ "$rc" -eq 0 ] && { rm -f "${out}.err"; return 0; }
     # 403, 404, 410: the file is not there, and asking again will not change
