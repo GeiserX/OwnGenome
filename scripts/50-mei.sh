@@ -29,7 +29,7 @@
 #                                        benign frequency and class ("." without AnnotSV's data)
 #         mei/<sample>_mei_annotsv.tsv   AnnotSV's table of those insertions (with its data only)
 #         mei/<sample>_mei_sites.tsv     the catalog with nearby call (unconfirmed) / call filtered out / not seen / not assessed
-#         mei/<sample>_mei_depth.tsv     samtools bedcov over the catalog windows
+#         mei/<sample>_mei_depth.tsv     samtools bedcov over the catalog windows and site flanks
 #         mei/<sample>_megane.log        MEGAnE's log
 # MEGAnE reads the whole BAM; about an hour for a 30x genome on 4 threads, in
 # its authors' measure. It runs with 16 GB of memory, the figure the MEI
@@ -107,9 +107,9 @@ echo "[1/4] Depth over the catalog windows, and the chromosomes to read (samtool
 run_in -v "${SITES}:/pgp-sites.tsv:ro" --cpus 1 --memory 2g "$SAMTOOLS_IMAGE" bash -euo pipefail -c '
     samtools view -H "$1" | awk -F "\t" "\$1 == \"@SQ\" {sub(/^SN:/, \"\", \$2); print \$2}" > "$2_bam_contigs.txt"
     grep -E "^(chr)?([1-9]|1[0-9]|2[0-2]|X|Y)$" "$2_bam_contigs.txt" > "$2_mei_mainchr.txt" || true
-    awk -F "\t" "NR == FNR {c[\$1]; next} !/^#/ && \$1 != \"gene\" && (\$2 in c) {print \$2 \"\t\" \$3 - 1 \"\t\" \$4 \"\t\" \$1}" \
+    awk -F "\t" "NR == FNR {c[\$1]; next} !/^#/ && \$1 != \"gene\" && (\$2 in c) {print \$2 \"\t\" \$3 - 1 \"\t\" \$4 \"\t\" \$1; print \$2 \"\t\" \$5 - 100 \"\t\" \$5 \"\t\" \$1; print \$2 \"\t\" \$5 \"\t\" \$5 + 100 \"\t\" \$1}" \
       "$2_bam_contigs.txt" /pgp-sites.tsv > "$2_mei_sites.bed"
-    if [ -s "$2_mei_sites.bed" ]; then samtools bedcov -c "$2_mei_sites.bed" "$1" > "$2_mei_depth.tsv"; else : > "$2_mei_depth.tsv"; fi
+    if [ -s "$2_mei_sites.bed" ]; then samtools bedcov -Q 20 -j -c "$2_mei_sites.bed" "$1" > "$2_mei_depth.tsv"; else : > "$2_mei_depth.tsv"; fi
     rm -f "$2_bam_contigs.txt" "$2_mei_sites.bed"' _ "$B" "$O"
 [ -s "${P}_mei_mainchr.txt" ] || { echo "ERROR: the BAM has none of chr1-chr22, chrX, chrY: nothing for MEGAnE to read." >&2; exit 1; }
 

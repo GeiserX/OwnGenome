@@ -27,9 +27,11 @@ FKTN\tchr9\t105639156\t105640156\t105639656\tSVA\tautosomal recessive\tFukuyama 
 TAF1\tchrX\t71439993\t71440993\t71440493\tSVA\tX-linked\tX-linked dystonia-parkinsonism\t9862\t29474918
 ";
 
-/// 30x over both windows (30030 bases summed over 1001).
-const DEPTH_30X: &str =
-    "chr9\t105639155\t105640156\tFKTN\t30030\t200\nchrX\t71439992\t71440993\tTAF1\t30030\t200\n";
+/// 30x over both windows (30030 bases summed over 1001), and over the 100
+/// bases on each side of each site.
+const DEPTH_30X: &str = "chr9\t105639155\t105640156\tFKTN\t30030\t200\nchrX\t71439992\t71440993\tTAF1\t30030\t200\n\
+     chr9\t105639556\t105639656\tFKTN\t3000\t40\nchr9\t105639656\t105639756\tFKTN\t3000\t40\n\
+     chrX\t71440393\t71440493\tTAF1\t3000\t40\nchrX\t71440493\t71440593\tTAF1\t3000\t40\n";
 
 /// An SVA call MEGAnE identified (MEPRED=PASS), one copy, with this FILTER.
 fn sva(chrom: &str, pos: u64, filter: &str) -> String {
