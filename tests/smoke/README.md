@@ -108,9 +108,13 @@ release, listed in `tests/fixtures/mirrors.tsv` with its sha256 and
   the EBI file, with a samtools image pinned by digest, and gives the same
   bytes on every run. samtools reads the 95 KB file in one plain GET, so the
   row does not test HTTP range reads.
-- `T1K_IMAGE` builds its HLA index from `hla.dat.zip`, the same bytes that
-  `t1k-build.pl --download IPD-IMGT/HLA` takes from EBI (release 3.66.0,
-  which `HLA_DB_RELEASE` also pins). It runs without network.
+- `T1K_IMAGE` builds its HLA index from `hla.dat.zip` of IPD-IMGT/HLA
+  release 3.66.0 (the release `HLA_DB_RELEASE` pins). Its source is the
+  versioned file in the ANHIG/IMGTHLA repository, tag `v3.66.0-alpha`, which
+  `setup.sh` installs too. EBI serves only the latest release, so a pin on
+  EBI's copy would break when the next release ships. The bytes are the
+  same ones `t1k-build.pl --download IPD-IMGT/HLA` took from EBI for 3.66.0.
+  It runs without network.
 
 Before a row runs, `image-smoke.sh` calls `scripts/ci/mirror.sh seed
 smoke:VAR`. The file goes to `/in/mirror/smoke/`, checked against its sha256.
