@@ -37,7 +37,7 @@
 
 ## Structural Variants, Class 4 and 5 (AnnotSV)
 ---
-  Class 4-5 SVs: 0
+  Class 4-5 SVs: unavailable (AnnotSV produced no classification table)
 
 ## Mobile Element Insertions (step 50)
 ---

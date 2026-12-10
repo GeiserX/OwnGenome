@@ -112,7 +112,7 @@ def report_layout(meta) {
             ${id}_cnvs.txt|${id}_cnvs.vcf.gz)             place cnvpytor "\$f" ;;
             ${id}_sv_consensus.vcf.gz)                    place sv_merged "\$f" ;;
             ${id}_sv_filtered.vcf.gz)                     place sv_filtered "\$f" ;;
-            ${id}_sv_class4_5_checked.tsv|${id}_annotsv_input.vcf) place annotsv "\$f" ;;
+            ${id}_sv_class4_5_checked.tsv|${id}_annotsv_input.vcf|${id}_annotsv_status.tsv) place annotsv "\$f" ;;
             ${id}_pypgx_summary.tsv|${id}_pharmcat_comparison.tsv|${id}_cyp2d6_depth_check.tsv) place pypgx "\$f" ;;
             indexcov)                                     ln -s "\$(readlink -f "\$f")" "\$S/indexcov" ;;
             ${id}_cyp2d6.tsv)                             place cyrius "\$f" ;;

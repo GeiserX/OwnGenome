@@ -73,11 +73,12 @@
 ## Clinical Variant Filter
 ---
   Clinical variants: 6
-  Secondary-findings genes (ACMG SF v3.3, 84 genes): 0 ClinVar P/LP, 1 findings need review, 1 rare HIGH-impact predictions for review (listed apart: 2 weak call(s), 1 of unknown frequency, 1 with neither genotype quality nor read depth), 0 class 4/5 SV(s), 5 listed separately for review
+  Secondary-findings genes (ACMG SF v3.3, 84 genes): 0 ClinVar P/LP, 1 findings need review, 1 rare HIGH-impact predictions for review (listed apart: 2 weak call(s), 1 of unknown frequency, 1 with neither genotype quality nor read depth), 5 listed separately for review
     BRCA1    chr17:43057100 C>T  unknown  ClinVar Pathogenic; result unclear; confirm with clinical testing
     MUTYH    chr1:45332000 G>A  het  VEP prediction for review: stop_gained
     MSH2     chr2:47414000 A>AT  het  VEP prediction for review: frameshift_variant; weak call (alt reads 0.07 of the depth on a heterozygote): check the reads
     HFE      chr6:26093000 C>T  hom  VEP prediction for review: stop_gained; frequency unknown, not counted as rare; weak call (GQ 12 < 20; DP 5 < 8; alt reads 0.57 of the depth on a homozygous call): check the reads
+    the AnnotSV table could not be read: AnnotSV produced no classification table
     MUTYH chr1:45331556 C>T unknown (ClinVar): not reported, result unclear; confirm with clinical testing
     HFE chr6:26092913 G>A unknown (ClinVar): not reported, result unclear; confirm with clinical testing
     BTD chr3:15645186 G>C unknown (ClinVar): not reported, p.Asp444His (p.Asp424His on NM_001370658.1), partial biotinidase deficiency: hypomorph allele; No genotype quality or read depth. Confirm with clinical testing
@@ -150,7 +151,7 @@
 
 ## Structural Variants, Class 4 and 5 (AnnotSV)
 ---
-  Class 4-5 SVs: 0
+  Class 4-5 SVs: unavailable (AnnotSV produced no classification table)
 
 ## Mobile Element Insertions (step 50)
 ---
@@ -242,7 +243,7 @@
   HBA1 (Alpha-thalassemia; AR): chr16:176700 G>A unknown, ClinVar Pathogenic; result unclear; confirm with clinical testing
   SMN1 (Spinal muscular atrophy; AR): chr5:70951946 C>T unknown, ClinVar Pathogenic; result unclear; confirm with clinical testing
   Set aside: BTD chr3:15645186 G>C unknown: p.Asp444His (p.Asp424His on NM_001370658.1), partial biotinidase deficiency is a hypomorph allele, shown separately (No genotype quality or read depth. Confirm with clinical testing)
-  Deletion and sequence findings across callers: none found; deletions read from AnnotSV class 4 and 5 deletions (step 05); step 35's interval table (read depth); not read: step 35's HBA1/HBA2 count: not called; Parascopy's SMN1 count: not resolved
+  Deletion and sequence findings across callers: none found; deletions read from step 35's interval table (read depth); not read: AnnotSV (step 05): AnnotSV produced no classification table; step 35's HBA1/HBA2 count: not called; Parascopy's SMN1 count: not resolved
   Carrier list: the ClinVar P/LP hits of this sample in the genes of assets/carrier_genes.tsv (autosomal recessive and X-linked conditions), one person, no partner needed. A carrier of one recessive change is usually healthy; the result matters for a child when a partner carries a change in the same gene (step 39). A hypomorph or pseudodeficiency allele is set aside.
 
 ## Paralog Genes (Paraphase, PacBio HiFi)

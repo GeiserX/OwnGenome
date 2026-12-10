@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Step 05 (AnnotSV) writes <sample>_annotsv_status.tsv (bin/annotsv-status)
+# and never reports an absent classification as a completed screen:
+#   - AnnotSV given 3 SVs writes no table: the status is unavailable with 3
+#     input SVs, the step says "AnnotSV produced no classification of 3 SVs"
+#     and not "AnnotSV complete", leaves the checked table empty and does not
+#     run og sv postfilter (which would write a header-only table: a zero);
+#   - AnnotSV writes a table that classifies all 3 SVs as class 3: classified,
+#     a completed screen with no class 4 or 5 SV, og sv postfilter runs with
+#     --status;
+#   - an input with no SV: no_input, also a completed zero.
+# shellcheck source=../../scripts/ci/fake-docker/lib.sh
+. "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
+
+export GENOME_DIR="${CASE_WORK}/genome"
+seed_reference "$GENOME_DIR"
+seed_sample "$GENOME_DIR" sample1
+S="${GENOME_DIR}/sample1"
+mkdir -p "${S}/manta/results/variants"
+printf 'placeholder\n' > "${S}/manta/results/variants/diploidSV.vcf.gz"
+ANN="${GENOME_DIR}/annotsv_annotations"
+mkdir -p "${ANN}/Annotations_Human/Genes/GRCh38" "${ANN}/Annotations_Human/SVincludedInFt/BenignSV/GRCh38"
+printf 'NM_000001.1\n' > "${ANN}/mane_select_refseq.txt"
+printf 'gnomAD-SV fixture\n' > "${ANN}/Annotations_Human/SVincludedInFt/BenignSV/GRCh38/gnomad-sv.installed"
+
+use_output_hook
+cat > "${CASE_WORK}/annotsv-hook" <<'HOOK'
+#!/usr/bin/env bash
+set -euo pipefail
+. "${CASE_WORK:?}/host-path.sh"
+args=" ${*:2} "
+case "$args" in
+  *"og sv svlen-fix "*)
+    # AnnotSV's input: FAKE_SVS made-up deletions.
+    printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n'
+    i=0
+    while [ "$i" -lt "${FAKE_SVS:-0}" ]; do
+      i=$((i + 1))
+      printf 'chr20\t%d\tDEL%d\tN\t<DEL>\t50\tPASS\tSVTYPE=DEL;END=%d\tGT\t0/1\n' $((i * 100000)) "$i" $((i * 100000 + 5000))
+    done ;;
+  *" -SVinputFile "*)
+    # AnnotSV: no table, or every SV in class 3 (FAKE_ANNOTSV=class3).
+    if [ "${FAKE_ANNOTSV:-}" = class3 ]; then
+      o=$(sed -n 's/.* -outputFile \([^ ]*\) .*/\1/p' <<<"$args")
+      h=$(host_path "$o")
+      {
+        printf 'AnnotSV_ID\tSV_chrom\tSV_start\tSV_end\tSV_type\tAnnotation_mode\tACMG_class\n'
+        i=0
+        while [ "$i" -lt "${FAKE_SVS:-0}" ]; do
+          i=$((i + 1))
+          printf '20_%d_DEL_1\t20\t%d\t%d\tDEL\tfull\t3\n' "$i" $((i * 100000)) $((i * 100000 + 5000))
+        done
+      } > "$h"
+    fi ;;
+esac
+exec "${CASE_WORK}/hook-outputs" "$@"
+HOOK
+chmod +x "${CASE_WORK}/annotsv-hook"
+export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/annotsv-hook"
+
+STATUS="${S}/annotsv/sample1_annotsv_status.tsv"
+CHECKED="${S}/annotsv/sample1_sv_class4_5_checked.tsv"
+row() { sed -n 2p "$STATUS"; }
+
+# --- 3 SVs in, no table out: unavailable -----------------------------------------------
+: > "$FAKE_DOCKER_LOG"
+FAKE_SVS=3 run_expect 0 annotsv-no-table "${SCRIPTS}/05-annotsv.sh" sample1
+output_has annotsv-no-table 'AnnotSV produced no classification of 3 SVs'
+output_lacks annotsv-no-table 'AnnotSV complete'
+[ "$(row)" = "$(printf 'unavailable\t3\t0\t3')" ] || fail "status row: '$(row)', want unavailable with 3 input SVs"
+[ -f "$CHECKED" ] && [ ! -s "$CHECKED" ] || fail "the checked table is not left empty when AnnotSV classified nothing"
+if grep -q 'og sv postfilter' "$FAKE_DOCKER_LOG"; then
+  fail "step 05 ran og sv postfilter without a classification (its header-only table reads as 0 SVs)"
+fi
+
+# --- 3 SVs in, all class 3: a completed zero --------------------------------------------
+: > "$FAKE_DOCKER_LOG"
+FAKE_SVS=3 FAKE_ANNOTSV=class3 run_expect 0 annotsv-class3 "${SCRIPTS}/05-annotsv.sh" sample1
+output_has annotsv-class3 '=== AnnotSV complete ==='
+output_has annotsv-class3 'Class 4-5 \(pathogenic or likely pathogenic\): 0 SVs'
+output_lacks annotsv-class3 'no classification'
+[ "$(row)" = "$(printf 'classified\t3\t3\t0')" ] || fail "status row: '$(row)', want classified 3 of 3"
+docker_log_has '^run image=[^ ]*annotsv.*/og sv postfilter --class45 /genome/sample1/annotsv/sample1_sv_class4_5\.tsv --status /genome/sample1/annotsv/sample1_annotsv_status\.tsv ' \
+  "step 05 did not pass AnnotSV's status to og sv postfilter"
+
+# --- no SV in: nothing to classify ------------------------------------------------------
+: > "$FAKE_DOCKER_LOG"
+FAKE_SVS=0 run_expect 0 annotsv-no-input "${SCRIPTS}/05-annotsv.sh" sample1
+output_has annotsv-no-input "AnnotSV's input holds no SV"
+output_has annotsv-no-input '=== AnnotSV complete ==='
+[ "$(row)" = "$(printf 'no_input\t0\t0\t0')" ] || fail "status row: '$(row)', want no_input"
+echo "[OK] AnnotSV status"
