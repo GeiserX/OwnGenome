@@ -17,7 +17,10 @@
 # Checks:
 #   1. both passages in this checkout name what a direct run needs;
 #   2. a planted copy of each passage that drops the --tools part fails;
-#   3. a planted copy of the step 43 line that drops the gVCF fails.
+#   3. a planted copy of the step 43 line that drops the gVCF fails;
+#   4. while main.nf has no prs row and workflows/clinical.nf only warns
+#      when --pgs_scoring is unset, the getting-started line that says
+#      main.nf stops names that exception, and a copy without it fails.
 #
 # Run: bash tests/test_nextflow_opt_in_doc_claims.sh
 set -euo pipefail
@@ -93,6 +96,29 @@ if out=$(check "$planted" hla_typing); then
   fail "control: a T1K paragraph without hla_typing in --tools passed"
 else
   pass "control: a T1K paragraph without hla_typing in --tools fails: ${out}"
+fi
+
+# pgs_note TEXT: prints what TEXT lacks about the --pgs_scoring exception.
+pgs_note() {
+  [[ "$1" == *"--pgs_scoring"* && "$1" == *"prs skipped"* ]] || { echo "lacks: the --pgs_scoring exception"; return 1; }
+}
+EVERY=$(grep -F 'stops before any task and names the option a tool lacks' "${REPO}/docs/getting-started.md" || true)
+[ -n "$EVERY" ] || fail "docs/getting-started.md: no line saying main.nf stops before any task"
+if [ -z "$(flags prs)" ] && grep -qF 'prs skipped: --pgs_scoring is not set' "${REPO}/workflows/clinical.nf"; then
+  if out=$(pgs_note "$EVERY"); then
+    pass "getting-started names the --pgs_scoring exception to the stop before any task"
+  else
+    fail "getting-started, the everything profile line: ${out}"
+  fi
+  # shellcheck disable=SC2016 # the backticks are the doc's own Markdown, not a command
+  planted='Pass the database of each tool; `main.nf` stops before any task and names the option a tool lacks.'
+  if out=$(pgs_note "$planted"); then
+    fail "control: an everything profile line without the --pgs_scoring exception passed"
+  else
+    pass "control: an everything profile line without the --pgs_scoring exception fails: ${out}"
+  fi
+else
+  pass "main.nf stops on a missing --pgs_scoring or clinical.nf no longer warns: no exception to name"
 fi
 
 if [ "$FAILS" -ne 0 ]; then
