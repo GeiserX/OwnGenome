@@ -150,10 +150,12 @@ workflow BAM_ANALYSIS {
             ch_reference_fai,
             ch_expansion_catalog        )
         ch_expansion_vcf = EXPANSION_HUNTER.out.vcf
-        // The report reads the loci the catalog gives no thresholds from it.
+        // The report reads the loci the catalog gives no thresholds from it,
+        // and, for a long-read BAM (no catalog then), why the step did not run.
         ch_eh_catalog    = EXPANSION_HUNTER.out.json
             .map { meta, fs -> [meta, (fs instanceof List ? fs : [fs]).find { f -> f.name.endsWith('_eh_catalog.json') }] }
             .filter { _meta, f -> f != null }
+            .mix(EXPANSION_HUNTER.out.not_run)
         ch_versions      = ch_versions.mix(EXPANSION_HUNTER.out.versions)
     }
 

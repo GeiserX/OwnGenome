@@ -33,6 +33,13 @@ BAM="${SAMPLE_DIR}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
 
 echo "=== Stranger STR Annotation: ${SAMPLE} ==="
 
+# Step 09 skips a long-read BAM and says why: so does this step.
+NOT_RUN="${OUTPUT_DIR}/${SAMPLE}_eh_not_run.txt"
+if [ ! -f "$EH_VCF" ] && [ -s "$NOT_RUN" ]; then
+  echo "Stranger $(cat "$NOT_RUN")"
+  exit 0
+fi
+
 # Exit cleanly if the ExpansionHunter VCF does not exist.
 # Step 09 may have been skipped or run separately — this is not an error.
 if [ ! -f "$EH_VCF" ]; then
