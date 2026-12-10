@@ -117,6 +117,8 @@ MNS	GYPB_143	GYPB c.143C>T	rs7683365	chr4	143999443	G	A	covered	.	30.0	no VCF ge
 Lutheran	LU_230	BCAM c.230G>A	rs28399653	chr19	44812188	G	A	no call	.	30.0	genotype ./.
 Diego	DI_2561	SLC4A1 c.2561C>T	rs2285644	chr17	44251253	G	A	no call	.	30.0	genotype 1
 Dombrock	DO_793	ART4 c.793G>A	rs11276	chr12	14840505	C	T	called	1	30.0	
+Dombrock	DO_323	ART4 c.323G>T	rs28362797	chr12	14840975	C	A	no call	.	.	no VCF record and no depth row (the BAM has no such contig)
+Dombrock	DO_350	ART4 c.350C>T	rs28362798	chr12	14840948	G	A	no call	.	.	no VCF record and no depth row (the BAM has no such contig)
 Colton	CO_134	AQP1 c.134C>T	rs28362692	chr7	30912043	C	T	no call	.	30.0	genotype .
 Vel	VEL_01N01	SMIM1 c.64_80delAGCCTAGGGGCTGTGTC	rs566629828	chr1	3775433	AGTCAGCCTAGGGGCTGT	A	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
 Langereis	LAN_01N22	ABCB6 c.2383_2385delCTC	rs1950559481	chr2	219210264	CGAG	C	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
