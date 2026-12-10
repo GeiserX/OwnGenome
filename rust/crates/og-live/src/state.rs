@@ -1414,4 +1414,23 @@ mod tests {
         assert_eq!(with_note(&l(&["A", "B"]), "N.").unwrap(), "A");
         assert_eq!(with_note(&[], "N."), None);
     }
+
+    /// The live step headline for AnnotSV comes from the report's line: an
+    /// absent classification reads unavailable, never "Class 4-5 SVs: 0".
+    #[test]
+    fn an_absent_annotsv_classification_heads_as_unavailable() {
+        let sm = Summary::parse(
+            r#"{"sections": {"annotsv": {"state": "ok", "data": {"count": null, "consensus": null, "rows": [], "downgraded": [],
+            "single_caller": 0, "exon_edge": 0, "exon_edge_checked": true, "common": 0,
+            "annotsv_status": "unavailable", "input_svs": 12, "unannotated_svs": 12,
+            "unavailable": "AnnotSV produced no classification of 12 SVs"}}}}"#,
+        )
+        .unwrap();
+        let (text, attention) = line_of("annotsv", &sm).unwrap().unwrap();
+        assert_eq!(
+            text.as_deref(),
+            Some("Class 4-5 SVs: unavailable (AnnotSV produced no classification of 12 SVs)")
+        );
+        assert!(!attention);
+    }
 }

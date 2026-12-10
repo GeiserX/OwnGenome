@@ -793,3 +793,16 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# An absent AnnotSV classification is no screen: an empty class 4-5 table needs step 05's status to count as zero.
+sv-postfilter	empty	exit	an empty class 4-5 table without --status is no AnnotSV classification, so og sv postfilter refuses it instead of writing a zero
+sv-postfilter	empty	stderr	the refusal names the missing --status, not a summary of 0 checked SVs
+summary-collect	c-nf	nf.json	an empty checked table without step 05's status is no AnnotSV classification: count null and an unavailable reason, not 0
+summary-collect	cb-nf	cb-nf.json	an empty checked table without step 05's status is unread AnnotSV evidence for the two-hit and secondary-findings checks
+summary-collect	all-nf	all-nf.json	an empty checked table without step 05's status is no AnnotSV classification: count null, unread two-hit and secondary-findings evidence
+report-render	c-nf	c-nf.txt	the AnnotSV line says unavailable, not Class 4-5 SVs: 0
+report-render	c-nf	c-nf.html	the AnnotSV card says Unavailable, not Complete with Class 4-5 SVs: 0
+report-render	cb-nf	cb-nf.txt	the secondary findings and two-hit lines name the missing AnnotSV classification instead of 0 class 4/5 SVs
+report-render	cb-nf	cb-nf.html	the secondary findings and two-hit lines name the missing AnnotSV classification instead of 0 class 4/5 SVs
+report-render	all-nf	all-nf.txt	the AnnotSV, secondary findings and two-hit lines say the AnnotSV classification is unavailable instead of 0
+report-render	all-nf	all-nf.html	the AnnotSV card says Unavailable, and the secondary findings and two-hit lines name the missing classification

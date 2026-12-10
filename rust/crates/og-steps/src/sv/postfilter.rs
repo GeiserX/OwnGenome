@@ -38,6 +38,13 @@
 //! - `Rule`, `Rule_detail`: the region rules of `--rules`
 //!   (`assets/sv_rule_regions.tsv`) and the depth rule that fired.
 //!
+//! An empty (0-byte) `--class45` is no table: AnnotSV may have written no
+//! classification at all. It is read as zero class 4 and 5 SVs only when
+//! `--status` (step 05's `<sample>_annotsv_status.tsv`, from
+//! `bin/annotsv-status`) says `classified` or `no_input`; otherwise it is an
+//! `ERROR:` line and exit 1. A table with its header and no row is a
+//! classified zero.
+//!
 //! With `--consensus` (step 22's VCF), `Support` and `Support_callers`
 //! follow, both empty when the consensus cannot tell ([`Membership`]);
 //! then AnnotSV's FORMAT and sample columns. A summary line goes to
@@ -68,7 +75,8 @@ use super::{
     depth_contradicts, info_value, sample_call_holds,
 };
 
-const USAGE: &str = "usage: og sv postfilter --class45 CLASS45.tsv [--genes GENES.bed]
+const USAGE: &str =
+    "usage: og sv postfilter --class45 CLASS45.tsv [--status STATUS.tsv] [--genes GENES.bed]
        [--rules RULES.tsv] [--consensus CONSENSUS.vcf.gz] [--benign-dir GRCh38_DIR]
        [--sex male|female] [--par-bed PAR.bed] --out CHECKED.tsv
 ";
@@ -78,6 +86,7 @@ const SPEC: Spec = Spec {
     usage: USAGE,
     options: &[
         "--class45",
+        "--status",
         "--genes",
         "--rules",
         "--consensus",
@@ -243,6 +252,8 @@ impl Transcripts {
 #[derive(Debug, Clone)]
 pub struct Opts {
     pub class45: String,
+    /// Step 05's AnnotSV status table (`bin/annotsv-status`).
+    pub status: Option<String>,
     pub genes: Option<String>,
     pub rules: Option<String>,
     pub consensus: Option<String>,
@@ -1088,6 +1099,38 @@ struct Checked {
     rows: Vec<HashMap<String, String>>,
 }
 
+/// The `status` column of step 05's AnnotSV status table.
+fn annotsv_status(path: &str) -> Result<String, Error> {
+    let text = std::fs::read_to_string(path).map_err(|e| read_err(path, &e))?;
+    let mut lines = text.lines();
+    let col = lines
+        .next()
+        .and_then(|head| head.split('\t').position(|c| c == "status"));
+    let value = col.and_then(|i| lines.next()?.split('\t').nth(i).map(str::to_owned));
+    value.ok_or_else(|| Error(format!("{path} has no status column and row")))
+}
+
+/// An empty `--class45` is a zero only when AnnotSV's status says it
+/// classified the SVs, or had none to classify.
+fn empty_is_classified(class45: &str, status: Option<&str>) -> Result<(), Error> {
+    let said = match status {
+        Some(p) => annotsv_status(p)?,
+        None => {
+            return Err(Error(format!(
+                "{class45} is empty, which is no AnnotSV classification: give --status with \
+                 step 05's AnnotSV status (bin/annotsv-status) to read it as 0 class 4-5 SVs"
+            )));
+        }
+    };
+    if matches!(said.as_str(), "classified" | "no_input") {
+        return Ok(());
+    }
+    Err(Error(format!(
+        "{class45} is empty and AnnotSV's status is {said}: AnnotSV produced no \
+         classification, so there is no class 4-5 table to check"
+    )))
+}
+
 /// Runs the step; returns the summary line.
 pub fn run(o: &Opts) -> Result<String, Error> {
     run_with_benign(o, None)
@@ -1101,6 +1144,9 @@ fn run_with_benign(o: &Opts, benign_dir: Option<&str>) -> Result<String, Error> 
         p => Par::read(p).map_err(|d| Error(d.lines.join("\n")))?,
     };
     let meta = std::fs::metadata(&o.class45).map_err(|e| read_err(&o.class45, &e))?;
+    if meta.len() == 0 {
+        empty_is_classified(&o.class45, o.status.as_deref())?;
+    }
     let mut keys: Vec<String> = Vec::new();
     let mut rows: Vec<Row> = Vec::new();
     if meta.len() > 0 {
@@ -1440,6 +1486,7 @@ fn opts(argv: &[String]) -> Result<(Opts, Option<String>), u8> {
     let given = |name| p.get(name).filter(|v| !v.is_empty()).map(str::to_owned);
     let opts = Opts {
         class45: p.get("--class45").unwrap_or("").to_owned(),
+        status: given("--status"),
         genes: given("--genes"),
         rules: given("--rules"),
         consensus: given("--consensus"),

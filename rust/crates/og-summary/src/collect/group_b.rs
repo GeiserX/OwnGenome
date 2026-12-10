@@ -17,6 +17,7 @@ use super::carrier::Carrier;
 use super::clinical::{Clinical, Slivar};
 use super::clinvar::{ClinVar, Floor, HitsVcf, has_array_header};
 use super::cpsr::{self, Cpsr};
+use super::group_c;
 use super::model::{Section, Spec, Summary};
 use super::pgx::{Cpic, Cyp2d6, Cyrius, PgxFileStamp, PharmCat, Pypgx, read_pharmcat_report};
 use super::phase::{Context, Scope};
@@ -492,6 +493,29 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
                 rows,
             )
         });
+    // No AnnotSV classification (step 05's status says so, or an empty
+    // checked table without a status) is unread evidence, not zero
+    // deletions.
+    let annotsv = match annotsv {
+        Ok(Some(rows)) => {
+            let status = one(format!("annotsv/{s}_annotsv_status.tsv"))
+                .map(|(path, _)| group_c::annotsv_status(&path))
+                .transpose();
+            let empty = || {
+                one(checked_file.clone())
+                    .is_some_and(|(path, _)| std::fs::metadata(path).is_ok_and(|m| m.len() == 0))
+            };
+            match status {
+                Err(e) => Err(e),
+                Ok(Some(st)) if !st.classified() => {
+                    Err(group_c::AnnotsvStatus::why_unavailable(Some(&st)))
+                }
+                Ok(None) if empty() => Err(group_c::AnnotsvStatus::why_unavailable(None)),
+                Ok(_) => Ok(Some(rows)),
+            }
+        }
+        other => other,
+    };
     let deletions = DeletionInputs {
         annotsv,
         step35: two_hits::read_step35(

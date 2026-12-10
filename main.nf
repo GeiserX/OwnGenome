@@ -1526,6 +1526,7 @@ workflow {
         .join(SV.out.annotsv_input.map            { meta, f -> [meta.id, f] }, remainder: true)
         .join(SV.out.merged_sv.map                { meta, f -> [meta.id, f] }, remainder: true)
         .join(SV.out.annotsv_class4_5.map         { meta, f -> [meta.id, f] }, remainder: true)
+        .join(SV.out.annotsv_status.map           { meta, f -> [meta.id, f] }, remainder: true)
         .join(PGX.out.pypgx_summary.map           { meta, f -> [meta.id, f] }, remainder: true)
         .join(PGX.out.depth_check.map             { meta, f -> [meta.id, f] }, remainder: true)
         .join(PGX.out.cyrius_results.map          { meta, f -> [meta.id, f] }, remainder: true)

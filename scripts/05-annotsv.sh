@@ -147,6 +147,8 @@ mv "${INPUT_VCF}.part" "$INPUT_VCF"
 # step 04 left as breakends on purpose (a lone inversion junction of 1 Mb or
 # more); it annotates them as breakends.
 TSV="${OUTPUT_DIR}/${SAMPLE}_sv_annotated.tsv"
+# A table from an earlier run must not stand in for one this run did not write.
+rm -f "$TSV"
 run_in --rw "$ANNOTATIONS_DIR" --cpus 4 --memory 8g \
   -v "${PGP_ROOT}/bin/annotsv-deletions.tcl:/pgp/annotsv-deletions.tcl:ro" "${ANNOTSV_IMAGE}" \
   tclsh /pgp/annotsv-deletions.tcl \
@@ -158,19 +160,47 @@ run_in --rw "$ANNOTATIONS_DIR" --cpus 4 --memory 8g \
     -txFile /genome/annotsv_annotations/mane_select_refseq.txt \
     -bracketedAltMode DEL,DUP,INS
 
+# Whether AnnotSV classified its input (bin/annotsv-status): classified,
+# no_input (no SV to classify) or unavailable (SVs in, no classified table
+# out). The report reads it, so a missing classification never shows as zero
+# class 4 and 5 SVs.
+STATUS="${OUTPUT_DIR}/${SAMPLE}_annotsv_status.tsv"
+TABLE=/dev/null
+if [ -s "$TSV" ]; then TABLE=$TSV; fi
+awk -f "${PGP_ROOT}/bin/annotsv-status" "$INPUT_VCF" "$TABLE" > "${STATUS}.part"
+mv "${STATUS}.part" "$STATUS"
+IFS=$'\t' read -r ANNOTSV_STATUS INPUT_SVS _ UNANNOTATED_SVS < <(sed -n 2p "$STATUS")
+
 # The class 4 and 5 SVs, one "full" row each, found by column name: AnnotSV
 # drops the columns of annotation files a bundle lacks, so a column number
 # points elsewhere on another bundle.
 CLASS45="${OUTPUT_DIR}/${SAMPLE}_sv_class4_5.tsv"
-if [ -s "$TSV" ]; then
-  awk -f "${PGP_ROOT}/bin/annotsv-class45" "$TSV" > "${CLASS45}.part"
-  mv "${CLASS45}.part" "$CLASS45"
-  N45=$(($(wc -l < "$CLASS45") - 1))
-else
-  echo "WARNING: AnnotSV wrote no ${TSV} (no SV it could annotate)."
-  : > "$CLASS45"
-  N45=0
-fi
+CHECKED="${OUTPUT_DIR}/${SAMPLE}_sv_class4_5_checked.tsv"
+case "$ANNOTSV_STATUS" in
+  classified)
+    awk -f "${PGP_ROOT}/bin/annotsv-class45" "$TSV" > "${CLASS45}.part"
+    mv "${CLASS45}.part" "$CLASS45"
+    N45=$(($(wc -l < "$CLASS45") - 1))
+    if [ "$UNANNOTATED_SVS" -gt 0 ]; then
+      echo "NOTE: AnnotSV left ${UNANNOTATED_SVS} of ${INPUT_SVS} SVs unannotated; they have no class."
+    fi
+    ;;
+  no_input)
+    echo "AnnotSV's input holds no SV, so there was nothing to classify."
+    : > "$CLASS45"
+    N45=0
+    ;;
+  *)
+    echo "WARNING: AnnotSV produced no classification of ${INPUT_SVS} SVs (no table with ACMG classes in ${TSV#"$GENOME_DIR"/})."
+    echo "  The report shows the class 4-5 screen as unavailable, not as 0 SVs. Check AnnotSV's output above."
+    : > "$CLASS45"
+    : > "$CHECKED"
+    echo "=== AnnotSV produced no classification ==="
+    echo "Input: ${INPUT_VCF}"
+    echo "Status: ${STATUS}"
+    exit 0
+    ;;
+esac
 
 # The checks a class 4 or 5 call needs (og sv postfilter): its
 # caller, whether a deletion sits on the exon edges of one transcript of
@@ -184,7 +214,6 @@ fi
 # repeat, the IG and TR loci or the MHC, one the depth contradicts, and one
 # whose gene symbol is a pseudogene's alias. How many callers saw it comes
 # from step 22's consensus, which the reports join when they are written.
-CHECKED="${OUTPUT_DIR}/${SAMPLE}_sv_class4_5_checked.tsv"
 GENES_BED="${ANNOTATIONS_DIR}/Annotations_Human/Genes/GRCh38/genes.RefSeq.sorted.bed"
 GENES_ARGS=()
 if [ -s "$GENES_BED" ]; then
@@ -195,12 +224,14 @@ fi
 run_in --cpus 1 --memory 2g -v "${PGP_ROOT}/bin:/pgp-bin:ro" \
   -v "${RULES_TSV}:/pgp/sv_rule_regions.tsv:ro" \
   -v "${PGP_ROOT}/assets/par_grch38.bed:/pgp/par_grch38.bed:ro" "${ANNOTSV_IMAGE}" \
-  /pgp-bin/og sv postfilter --class45 "$(cpath "$CLASS45")" ${GENES_ARGS[@]+"${GENES_ARGS[@]}"} \
+  /pgp-bin/og sv postfilter --class45 "$(cpath "$CLASS45")" --status "$(cpath "$STATUS")" \
+    ${GENES_ARGS[@]+"${GENES_ARGS[@]}"} \
     --benign-dir "$(cpath "$BENIGN_DIR")" --rules /pgp/sv_rule_regions.tsv \
     --sex "$SEX" --par-bed /pgp/par_grch38.bed --out "$(cpath "$CHECKED")"
 
 echo "=== AnnotSV complete ==="
 echo "Input: ${INPUT_VCF}"
 echo "Results: ${TSV}"
+echo "Status: ${ANNOTSV_STATUS} (${INPUT_SVS} SVs in; ${STATUS})"
 echo "Class 4-5 (pathogenic or likely pathogenic): ${N45} SVs in ${CLASS45}"
 echo "Their caller, exon-edge, population, depth and rule-table checks (ACMG_class after them): ${CHECKED}"

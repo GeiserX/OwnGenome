@@ -74,6 +74,7 @@ impl Drop for Scratch {
 fn opts(class45: &str, out: &str) -> Opts {
     Opts {
         class45: class45.to_owned(),
+        status: None,
         genes: None,
         rules: None,
         consensus: None,
@@ -460,12 +461,25 @@ fn the_command_line_writes_the_table() {
     );
 
     std::fs::write(&c45, "").unwrap();
-    assert_eq!(postfilter::cli(&argv(&["--genes", &genes])), 0);
+    std::fs::remove_file(&dst).unwrap();
+    assert_eq!(
+        postfilter::cli(&argv(&["--genes", &genes])),
+        1,
+        "an empty class 4 and 5 table without a status is no classification"
+    );
+    let status = w.put(
+        "S_annotsv_status.tsv",
+        "status\tinput_svs\tannotated_svs\tunannotated_svs\nno_input\t0\t0\t0\n",
+    );
+    assert_eq!(
+        postfilter::cli(&argv(&["--genes", &genes, "--status", &status])),
+        0
+    );
     let text = std::fs::read_to_string(&dst).unwrap();
     assert_eq!(
         text.lines().count(),
         1,
-        "an empty class 4 and 5 table gives a header and no row: {text:?}"
+        "an empty class 4 and 5 table with nothing to classify gives a header and no row: {text:?}"
     );
 }
 
@@ -1095,4 +1109,63 @@ fn exact_common_deletion_matches_use_the_affected_bases() {
         let wanted = if row["ID"] == "nearby" { "no" } else { "yes" };
         assert_eq!(row["Clinical_common_exact"], wanted, "{}", row["ID"]);
     }
+}
+
+/// An empty class 4-5 file is no table: AnnotSV may have classified
+/// nothing. It reads as 0 class 4-5 SVs only when step 05's status says
+/// AnnotSV classified the SVs or had none; a header with no row is a
+/// classified zero.
+#[test]
+fn an_empty_class45_needs_a_status_that_says_it_was_classified() {
+    let w = Scratch::new("empty-status");
+    let empty = w.put("empty.tsv", "");
+    let out = w.path("out.tsv");
+    let status = |name: &str, value: &str| {
+        w.put(
+            name,
+            &format!("status\tinput_svs\tannotated_svs\tunannotated_svs\n{value}\t12\t0\t12\n"),
+        )
+    };
+    // No status: refused, no table written.
+    let e = postfilter::run(&opts(&empty, &out))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        e.contains("is empty, which is no AnnotSV classification"),
+        "{e}"
+    );
+    assert!(
+        !Path::new(&out).exists(),
+        "no checked table without a status"
+    );
+    // AnnotSV produced no classification of 12 SVs: refused.
+    let o = Opts {
+        status: Some(status("unavailable.tsv", "unavailable")),
+        ..opts(&empty, &out)
+    };
+    let e = postfilter::run(&o).unwrap_err().to_string();
+    assert!(e.contains("AnnotSV's status is unavailable"), "{e}");
+    assert!(
+        !Path::new(&out).exists(),
+        "no checked table when unavailable"
+    );
+    // No SV to classify, or classified: a zero.
+    for value in ["no_input", "classified"] {
+        let o = Opts {
+            status: Some(status(&format!("{value}.tsv"), value)),
+            ..opts(&empty, &out)
+        };
+        postfilter::run(&o).unwrap();
+        let (head, rows) = table(&out);
+        assert!(head.iter().any(|c| c == "ACMG_class"), "{value}: {head:?}");
+        assert!(rows.is_empty(), "{value}");
+        std::fs::remove_file(&out).unwrap();
+    }
+    // A header without rows needs no status.
+    let header = w.put(
+        "header.tsv",
+        "AnnotSV_ID\tSV_chrom\tSV_start\tSV_end\tSV_type\tACMG_class\tAnnotation_mode\n",
+    );
+    postfilter::run(&opts(&header, &out)).unwrap();
+    assert!(table(&out).1.is_empty());
 }

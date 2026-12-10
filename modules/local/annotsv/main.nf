@@ -33,7 +33,11 @@
     after the rule table assets/sv_rule_regions.tsv, which moves to class 3
     a call inside a coding tandem repeat, the IG and TR loci or the MHC,
     one the depth contradicts, and one whose gene symbol is a pseudogene's
-    alias (<id>_sv_class4_5_checked.tsv).
+    alias (<id>_sv_class4_5_checked.tsv). bin/annotsv-status writes
+    <id>_annotsv_status.tsv: classified, no_input (no SV to classify) or
+    unavailable (SVs in, no classified table out), with the input and
+    unannotated SV counts. When unavailable, the checked table is left empty
+    and the report shows the screen as unavailable, not as 0 SVs.
 
     Equivalent to: scripts/05-annotsv.sh, which reads the same duphold-filtered
     calls when step 15 wrote them, and Manta's calls (with a note) otherwise.
@@ -57,6 +61,7 @@ process ANNOTSV {
     tuple val(meta), path("${meta.id}_sv_annotated.tsv"), emit: annotated_tsv
     tuple val(meta), path("${meta.id}_sv_class4_5.tsv"),  emit: class4_5_tsv
     tuple val(meta), path("${meta.id}_sv_class4_5_checked.tsv"), emit: class4_5_checked
+    tuple val(meta), path("${meta.id}_annotsv_status.tsv"), emit: status
     tuple val(meta), path("${meta.id}_annotsv_input.vcf"), emit: input_vcf
     path "versions.yml",                                  emit: versions
 
@@ -90,20 +95,37 @@ process ANNOTSV {
         -txFile ${annotations_dir}/mane_select_refseq.txt \\
         -bracketedAltMode DEL,DUP,INS
 
-    # AnnotSV writes no table when it had no SV to annotate.
+    # Whether AnnotSV classified its input; it writes no table when it had
+    # no SV to annotate, and may write none, or none with classes, when it
+    # fails on SVs it was given.
+    table=/dev/null
+    if [ -s ${meta.id}_sv_annotated.tsv ]; then table=${meta.id}_sv_annotated.tsv; fi
+    annotsv-status ${meta.id}_annotsv_input.vcf "\$table" > ${meta.id}_annotsv_status.tsv
+    status=\$(awk -F'\\t' 'NR == 2 { print \$1 }' ${meta.id}_annotsv_status.tsv)
     [ -s ${meta.id}_sv_annotated.tsv ] || : > ${meta.id}_sv_annotated.tsv
-    annotsv-class45 ${meta.id}_sv_annotated.tsv > ${meta.id}_sv_class4_5.tsv
+    if [ "\$status" = classified ]; then
+        annotsv-class45 ${meta.id}_sv_annotated.tsv > ${meta.id}_sv_class4_5.tsv
+    else
+        : > ${meta.id}_sv_class4_5.tsv
+    fi
 
     # Each class 4 or 5 SV with its caller, an exon-edge flag for a deletion,
     # its benign-set frequency or "no frequency data", its benign match, its
     # clinical common status, its depth support and the class after the rule
     # table. The reports join the step 22 support count.
+    # With no classification (unavailable) the checked table stays empty and
+    # the status file tells the report why.
     genes=${annotations_dir}/Annotations_Human/Genes/GRCh38/genes.RefSeq.sorted.bed
     genes_arg=()
     if [ -s "\$genes" ]; then genes_arg=(--genes "\$genes"); fi
-    og sv postfilter --class45 ${meta.id}_sv_class4_5.tsv \${genes_arg[@]+"\${genes_arg[@]}"} \\
-        --benign-dir "${annotations_dir}/Annotations_Human/SVincludedInFt/BenignSV/GRCh38" \\
-        --rules ${sv_rules} --sex '${meta.sex ?: ''}' --par-bed ${par_bed} --out ${meta.id}_sv_class4_5_checked.tsv
+    if [ "\$status" = classified ] || [ "\$status" = no_input ]; then
+        og sv postfilter --class45 ${meta.id}_sv_class4_5.tsv --status ${meta.id}_annotsv_status.tsv \${genes_arg[@]+"\${genes_arg[@]}"} \\
+            --benign-dir "${annotations_dir}/Annotations_Human/SVincludedInFt/BenignSV/GRCh38" \\
+            --rules ${sv_rules} --sex '${meta.sex ?: ''}' --par-bed ${par_bed} --out ${meta.id}_sv_class4_5_checked.tsv
+    else
+        echo "WARNING: AnnotSV produced no classification of the SVs in ${meta.id}_annotsv_input.vcf; the report shows the class 4-5 screen as unavailable." >&2
+        : > ${meta.id}_sv_class4_5_checked.tsv
+    fi
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
@@ -114,6 +136,7 @@ process ANNOTSV {
     stub:
     """
     touch ${meta.id}_sv_annotated.tsv ${meta.id}_sv_class4_5.tsv ${meta.id}_sv_class4_5_checked.tsv ${meta.id}_annotsv_input.vcf
+    printf 'status\\tinput_svs\\tannotated_svs\\tunannotated_svs\\nno_input\\t0\\t0\\t0\\n' > ${meta.id}_annotsv_status.tsv
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":

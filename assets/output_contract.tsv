@@ -70,6 +70,7 @@ file	{sample}/ancient/{sample}_ancient.txt	44	ANCIENT_REPORT	both	text	experimen
 file	{sample}/ancient/{sample}_ancient_info.tsv	44	ANCIENT_REPORT	both	tsv	experimental	-	-
 file	{sample}/ancient/{sample}_ancient_pca.svg	44	ANCIENT_REPORT	both	svg	experimental	-	-
 file	{sample}/annotsv/{sample}_annotsv_input.vcf	05	ANNOTSV	both	vcf	stable	-	-
+file	{sample}/annotsv/{sample}_annotsv_status.tsv	05	ANNOTSV	both	tsv	stable	-	status,input_svs,annotated_svs,unannotated_svs
 file	{sample}/annotsv/{sample}_sv_annotated.tsv	05	ANNOTSV	both	tsv	stable	-	-
 file	{sample}/annotsv/{sample}_sv_class4_5.tsv	05	ANNOTSV	both	tsv	stable	-	-
 file	{sample}/annotsv/{sample}_sv_class4_5_checked.tsv	05	ANNOTSV	both	tsv	stable	-	-

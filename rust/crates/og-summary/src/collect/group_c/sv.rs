@@ -225,15 +225,71 @@ fn deletion_start_is_inclusive(projected: Option<bool>, kind: &str) -> bool {
     projected.unwrap_or_else(|| kind.eq_ignore_ascii_case("DEL"))
 }
 
+/// Step 05's `<sample>_annotsv_status.tsv` (`bin/annotsv-status`): whether
+/// AnnotSV classified its input, and the SV counts.
+pub struct AnnotsvStatus {
+    pub status: String,
+    pub input_svs: Option<i128>,
+    pub unannotated_svs: Option<i128>,
+}
+
+impl AnnotsvStatus {
+    /// AnnotSV classified the SVs, or had none to classify: an empty
+    /// class 4 and 5 table is then a real zero.
+    pub fn classified(&self) -> bool {
+        matches!(self.status.as_str(), "classified" | "no_input")
+    }
+
+    /// Why there is no class 4 and 5 count.
+    pub fn why_unavailable(status: Option<&Self>) -> String {
+        match status.and_then(|st| st.input_svs) {
+            Some(n) => format!("AnnotSV produced no classification of {n} SVs"),
+            None => "AnnotSV produced no classification table".to_owned(),
+        }
+    }
+}
+
+/// Reads step 05's AnnotSV status table.
+pub fn annotsv_status(path: &str) -> Result<AnnotsvStatus, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| crate::os_error(&e, path))?;
+    let mut lines = text.lines();
+    let head: Vec<&str> = lines.next().unwrap_or_default().split('\t').collect();
+    let row: Vec<&str> = lines.next().unwrap_or_default().split('\t').collect();
+    let cell = |name: &str| {
+        head.iter()
+            .position(|h| *h == name)
+            .and_then(|i| row.get(i).copied())
+            .filter(|v| !v.is_empty())
+    };
+    let number = |name: &str| cell(name).and_then(|v| pycompat::num::parse_int(v).ok());
+    let Some(status) = cell("status") else {
+        return Err(format!("{} has no status", base(path)));
+    };
+    Ok(AnnotsvStatus {
+        status: status.to_owned(),
+        input_svs: number("input_svs"),
+        unannotated_svs: number("unannotated_svs"),
+    })
+}
+
 /// Step 05's class 4 and 5 SVs, each with the callers that support it from
 /// step 22's consensus; a call step 05's rules moved to class 3 listed
-/// apart.
+/// apart. When AnnotSV produced no classification (its status file says
+/// so, or the checked table is empty without a status that says AnnotSV
+/// classified the SVs) the count is `null` and `unavailable` says why: an
+/// absent result is not a screen that found no class 4 or 5 SV.
 pub fn annotsv(c: &Ctx<'_>) -> Out {
     let Some(p) = c.find1(format!("annotsv/{}_sv_class4_5_checked.tsv", c.s())) else {
         return Ok(None);
     };
     let size = std::fs::metadata(&p.path).map_or(0, |m| m.len());
-    let mut t = if size > 0 {
+    let status = match c.beside(&p, &format!("{}_annotsv_status.tsv", c.sample)) {
+        Some(f) => Some(annotsv_status(&f.path)?),
+        None => None,
+    };
+    let classified = status.as_ref().map(AnnotsvStatus::classified);
+    let unavailable = classified == Some(false) || (size == 0 && classified.is_none());
+    let mut t = if size > 0 && !unavailable {
         table(&p.path, false)?
     } else {
         super::util::Table {
@@ -396,13 +452,33 @@ pub fn annotsv(c: &Ctx<'_>) -> Out {
     }
     let counts = annotsv_counts(&keep);
     let mut data = Obj::new()
-        .set("count", count(keep.len()))
+        .set(
+            "count",
+            if unavailable {
+                Value::Null
+            } else {
+                count(keep.len())
+            },
+        )
         .set("rows", Value::Array(keep))
         .set("downgraded", Value::Array(moved))
         .set("consensus", cons.map_or(Value::Null, |f| s(&f.rel)))
         .set("consensus_note", cons_note);
     data.0
         .extend(counts.map(|(key, value)| (key.to_owned(), value)));
+    if let Some(st) = &status {
+        let n = |v: Option<i128>| v.map_or(Value::Null, int);
+        data = data
+            .set("annotsv_status", s(&st.status))
+            .set("input_svs", n(st.input_svs))
+            .set("unannotated_svs", n(st.unannotated_svs));
+    }
+    if unavailable {
+        data = data.set(
+            "unavailable",
+            s(&AnnotsvStatus::why_unavailable(status.as_ref())),
+        );
+    }
     Ok(Some((p, data.val())))
 }
 

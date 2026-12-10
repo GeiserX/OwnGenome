@@ -12625,10 +12625,10 @@
     "two_hits": {
      "genes": [],
      "deletions_read": [
-      "AnnotSV class 4 and 5 deletions (step 05)",
       "step 35's interval table (read depth)"
      ],
      "deletions_not_read": [
+      "AnnotSV (step 05): AnnotSV produced no classification table",
       "step 35's HBA1/HBA2 count: not called",
       "Parascopy's SMN1 count: not resolved"
      ]
@@ -12871,8 +12871,8 @@
     "high_impact_frequency_unknown": 1,
     "high_impact_unverified": 1,
     "structural": [],
-    "structural_checked": true,
-    "structural_note": null,
+    "structural_checked": false,
+    "structural_note": "the AnnotSV table could not be read: AnnotSV produced no classification table",
     "not_reported": [
      {
       "gene": "MUTYH",
@@ -13454,7 +13454,7 @@
    "file_date": "2021-03-04 05:06 UTC",
    "note": null,
    "data": {
-    "count": 0,
+    "count": null,
     "rows": [],
     "downgraded": [],
     "consensus": "sv_merged/S_sv_consensus.vcf.gz",
@@ -13462,7 +13462,8 @@
     "single_caller": 0,
     "exon_edge": 0,
     "exon_edge_checked": true,
-    "common": 0
+    "common": 0,
+    "unavailable": "AnnotSV produced no classification table"
    }
   },
   "expansions": {
@@ -14181,8 +14182,8 @@
      "high_impact_frequency_unknown": 1,
      "high_impact_unverified": 1,
      "structural": [],
-     "structural_checked": true,
-     "structural_note": null,
+     "structural_checked": false,
+     "structural_note": "the AnnotSV table could not be read: AnnotSV produced no classification table",
      "not_reported": [
       {
        "gene": "MUTYH",

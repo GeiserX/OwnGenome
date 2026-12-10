@@ -413,7 +413,7 @@
    "file_date": "2021-03-04 05:06 UTC",
    "note": null,
    "data": {
-    "count": 0,
+    "count": null,
     "rows": [],
     "downgraded": [],
     "consensus": "sv_merged/S_sv_consensus.vcf.gz",
@@ -421,7 +421,8 @@
     "single_caller": 0,
     "exon_edge": 0,
     "exon_edge_checked": true,
-    "common": 0
+    "common": 0,
+    "unavailable": "AnnotSV produced no classification table"
    }
   },
   "expansions": {

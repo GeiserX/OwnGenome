@@ -123,7 +123,13 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 ),
             );
             out.fact("Consensus SVs (2+ callers)", cell(val(sv, "consensus")));
-            out.fact("AnnotSV class 4 and 5", cell(val(a, "count")));
+            out.fact(
+                "AnnotSV class 4 and 5",
+                match val(a, "unavailable") {
+                    Value::Str(why) if !why.is_empty() => format!("unavailable ({why})"),
+                    _ => cell(val(a, "count")),
+                },
+            );
             let mut rows = Vec::new();
             for x in array(a, "rows")? {
                 object_row(x)?;
@@ -1571,5 +1577,28 @@ mod tests {
             strings(["KIV-2 repeats", "29.4 (95% interval 23.8 to 35.8)"])
         );
         assert!(get(shown.extra.get("widget").unwrap(), "interval").is_none());
+    }
+
+    /// AnnotSV produced no classification: the live card says unavailable,
+    /// not "." or 0, and makes no finding and no attention flag.
+    #[test]
+    fn live_sv_card_says_an_absent_classification_is_unavailable() {
+        let summary = parse(
+            r#""annotsv": {"state": "ok", "data": {"count": null, "consensus": null, "rows": [], "downgraded": [],
+            "single_caller": 0, "exon_edge": 0, "exon_edge_checked": true, "common": 0,
+            "annotsv_status": "unavailable", "input_svs": 12, "unannotated_svs": 12,
+            "unavailable": "AnnotSV produced no classification of 12 SVs"}}"#,
+        );
+        let shown = card("structural-variants", &summary).unwrap();
+        assert!(
+            shown.facts.contains(&strings([
+                "AnnotSV class 4 and 5",
+                "unavailable (AnnotSV produced no classification of 12 SVs)"
+            ])),
+            "{:?}",
+            shown.facts
+        );
+        assert!(!shown.attention);
+        assert!(findings_of(&summary).is_empty());
     }
 }
