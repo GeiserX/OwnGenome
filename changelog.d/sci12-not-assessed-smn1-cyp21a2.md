@@ -1,0 +1,1 @@
+- The report's "Not Assessed" list now names SMN1 copy number (SMA carrier status) and the CYP21A2 deletion and gene conversions (congenital adrenal hyperplasia) when neither step 35 nor step 35b made a usable call, so a run without them no longer looks as if it screened both.

@@ -118,6 +118,16 @@ percentiles were withheld and the scores are raw sums";
 const HBA_NOT_ASSESSED: &str = "HBA1/HBA2 copy number (alpha-thalassaemia deletions): neither step 35's read-depth count \
 (short reads) nor step 35b (Paraphase, PacBio HiFi) made a call";
 
+/// Added unless step 35 (Parascopy, short reads) resolved an SMN1 copy
+/// number at exon 7 or step 35b (Paraphase, PacBio HiFi) called SMN1.
+const SMN1_NOT_ASSESSED: &str = "SMN1 copy number (SMA carrier status): neither step 35 (Parascopy, short reads, opt-in) \
+nor step 35b (Paraphase, PacBio HiFi) made a usable call";
+
+/// Added unless step 35's CYP21A2 table or step 35b's RCCX region made a
+/// call.
+const CYP21A2_NOT_ASSESSED: &str = "CYP21A2 30 kb deletion and gene conversions (congenital adrenal hyperplasia): \
+neither step 35 (Parascopy, short reads, opt-in) nor step 35b (Paraphase, PacBio HiFi) made a usable call";
+
 /// Added when step 50 (opt-in, MEGAnE) did not run. A failed step 50 is
 /// listed under not run, and an unreadable table under its section.
 const MEI_NOT_ASSESSED: &str = "Mobile element insertions (Alu, L1 and SVA, the FKTN, TAF1 and BBS1 SVA insertions among them): \
@@ -413,21 +423,36 @@ fn not_assessed(sections: &[Section]) -> Vec<&'static str> {
             PRS_NOT_ADJUSTED
         });
     }
-    // Step 35b on a region subset (--paraphase_regions) may leave hba out.
-    let hba_genes: Vec<&str> = match field("paralogs", "genes") {
-        Some(Value::Array(genes)) => genes
-            .iter()
-            .filter(|g| is(at(Some(g), "region"), "hba") && is(at(Some(g), "status"), "called"))
-            .filter_map(|g| match at(Some(g), "gene") {
-                Some(Value::Str(x)) => Some(x.as_str()),
-                _ => None,
-            })
-            .collect(),
-        _ => Vec::new(),
+    // The genes step 35b called in a region; a region subset
+    // (--paraphase_regions) may leave a region out.
+    let called = |region: &str| -> Vec<&str> {
+        match field("paralogs", "genes") {
+            Some(Value::Array(genes)) => genes
+                .iter()
+                .filter(|g| {
+                    is(at(Some(g), "region"), region) && is(at(Some(g), "status"), "called")
+                })
+                .filter_map(|g| match at(Some(g), "gene") {
+                    Some(Value::Str(x)) => Some(x.as_str()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
     };
+    let hba_genes = called("hba");
     let paraphase_hba = ["HBA1", "HBA2"].iter().all(|g| hba_genes.contains(g));
     if !(paraphase_hba || is(at(field("parascopy", "hba"), "status"), "called")) {
         out.push(HBA_NOT_ASSESSED);
+    }
+    let parascopy_smn1 = matches!(at(field("parascopy", "smn1"), "cn"), Some(Value::Int(_)));
+    if !(parascopy_smn1 || called("smn1").contains(&"SMN1")) {
+        out.push(SMN1_NOT_ASSESSED);
+    }
+    let parascopy_cyp = is(at(field("parascopy", "cyp21a2"), "status"), "called");
+    let paraphase_rccx = !called("rccx").is_empty();
+    if !(parascopy_cyp || paraphase_rccx) {
+        out.push(CYP21A2_NOT_ASSESSED);
     }
     if state("mei") == State::Missing {
         out.push(MEI_NOT_ASSESSED);

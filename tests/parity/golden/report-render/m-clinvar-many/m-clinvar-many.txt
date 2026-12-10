@@ -428,6 +428,7 @@
   - Phase: two variants in one gene are compound-het candidates, not confirmed
   - Variants of uncertain significance (not interpreted)
   - Polygenic score percentiles: no ancestry reference panel was used, so the scores are raw sums
+  - CYP21A2 30 kb deletion and gene conversions (congenital adrenal hyperplasia): neither step 35 (Parascopy, short reads, opt-in) nor step 35b (Paraphase, PacBio HiFi) made a usable call
   - Mobile element insertions (Alu, L1 and SVA, the FKTN, TAF1 and BBS1 SVA insertions among them): not looked for (step 50, MEGAnE, is opt-in)
   - MUC1 VNTR frameshifts (ADTKD-MUC1): step 52 (VNtyper, opt-in) gave no reading; no standard caller sees them
   - Autosomal mosaic chromosomal alterations (large gains, losses and copy-neutral LOH in a share of the blood cells): step 51 (MoChA) did not assess this sample
