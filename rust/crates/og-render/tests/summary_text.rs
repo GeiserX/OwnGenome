@@ -965,7 +965,7 @@ fn mito_review_reports_unresolved_plp_separately_from_attributed_counts() {
             &[
                 "ClinVar pathogenic or likely pathogenic: 0",
                 "ClinVar P/LP observations with unresolved allele filters: 1",
-                "Confirmed disease variants (assets/mito_confirmed.tsv): 0",
+                "Listed mtDNA disease variants (a short list of common point variants, assets/mito_confirmed.tsv; not a full screen): 0",
             ],
         );
         let annotated = txt

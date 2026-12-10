@@ -37,7 +37,7 @@
   PASS variants: 3
   Heteroplasmic (AF 0.05 to 0.95, outside the D-loop poly-C tracts): 0
   ClinVar and gnomAD: not annotated (no <ClinVar>)
-  Confirmed disease variants: not checked (assets/mito_confirmed.tsv is not in assets)
+  Listed mtDNA disease variants: not checked (assets/mito_confirmed.tsv is not in assets)
   Large deletions: not looked for (EKLIPSE=false)
   mtDNA copy number: not counted (no idxstats)
   ClinVar and gnomAD v3.1 (chrM sites) annotate the calls in step 20. MITOMAP (mitomap.org) has the curated disease status of mtDNA variants; it is a manual lookup, as it refuses scripted requests.

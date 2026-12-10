@@ -810,10 +810,16 @@ fn contaminated_mitochondrial_disease_hit_keeps_evidence_without_attribution() {
         assert!(report.contains("AF 0.10"), "{report}");
     }
     assert!(
-        txt.contains("Confirmed disease variants (assets/mito_confirmed.tsv): 0"),
+        txt.contains("Listed mtDNA disease variants (a short list of common point variants, assets/mito_confirmed.tsv; not a full screen): 0"),
         "{txt}"
     );
-    assert!(page.contains("Confirmed disease variants</span><span class=\"value\"><span class=\"badge badge-gray\">0<"), "{page}");
+    assert!(page.contains("Listed mtDNA disease variants (short list; not a full screen)</span><span class=\"value\"><span class=\"badge badge-gray\">0<"), "{page}");
+    for report in [&txt, &page] {
+        assert!(
+            report.contains("Other disease-causing mtDNA variants show only in the ClinVar pathogenic or likely pathogenic count"),
+            "{report}"
+        );
+    }
 }
 
 #[test]
@@ -849,7 +855,7 @@ fn a_confirmed_variant_shows_with_its_level_in_the_summary_and_both_reports() {
         "{txt}"
     );
     assert!(page.contains(
-        "Confirmed disease variants</span><span class=\"value\"><span class=\"badge badge-yellow\">1<"
+        "Listed mtDNA disease variants (short list; not a full screen)</span><span class=\"value\"><span class=\"badge badge-yellow\">1<"
     ));
     assert!(page.contains("m.3243A&gt;G (MT-TL1)  AF 0.12"));
     // Red control: the same VCF without m.3243A>G lists none.
@@ -866,7 +872,7 @@ fn a_confirmed_variant_shows_with_its_level_in_the_summary_and_both_reports() {
         &Value::Array(Vec::new())
     );
     let (txt, _) = reports(&json);
-    assert!(txt.contains("Confirmed disease variants (assets/mito_confirmed.tsv): 0"));
+    assert!(txt.contains("Listed mtDNA disease variants (a short list of common point variants, assets/mito_confirmed.tsv; not a full screen): 0"));
     // Without the list there is no count, only why.
     let no_assets = work.join("no-assets");
     fs::create_dir_all(&no_assets).expect("folder");
@@ -875,9 +881,9 @@ fn a_confirmed_variant_shows_with_its_level_in_the_summary_and_both_reports() {
     assert_eq!(at(&data, &["confirmed"]), &Value::Null);
     assert!(s(at(&data, &["confirmed_note"])).contains("mito_confirmed.tsv is not in"));
     let (txt, page) = reports(&json);
-    assert!(!txt.contains("Confirmed disease variants (assets"));
-    assert!(!page.contains("Confirmed disease variants</span>"));
-    assert!(txt.contains("Confirmed disease variants: not checked"));
+    assert!(!txt.contains("Listed mtDNA disease variants (a short"));
+    assert!(!page.contains("Listed mtDNA disease variants (short list; not a full screen)</span>"));
+    assert!(txt.contains("Listed mtDNA disease variants: not checked"));
     let _ = fs::remove_dir_all(work);
 }
 

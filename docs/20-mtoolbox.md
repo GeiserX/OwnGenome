@@ -95,7 +95,7 @@ Step 13's VEP annotates the main VCF, whose chrM records come from the nuclear c
 
 ### Confirmed disease variants
 
-`assets/mito_confirmed.tsv` is a short list of mtDNA variants whose link to a disease is settled, one row each with its ClinVar variation id and the PubMed ids of the primary papers. The reports name every call of the list with its level (AF) and FILTER, whatever the filter says, so a confirmed variant is never hidden. The first rows:
+`assets/mito_confirmed.tsv` is a short list of mtDNA variants whose link to a disease is settled, one row each with its ClinVar variation id and the PubMed ids of the primary papers. The reports name every call of the list with its level (AF) and FILTER, whatever the filter says, so a confirmed variant is never hidden. The list holds five common point variants and the common deletion, so it is not a full screen: the reports label its count "Listed mtDNA disease variants" and say that other disease-causing mtDNA variants show only in the ClinVar pathogenic or likely pathogenic count, when ClinVar is annotated. The first rows:
 
 | Variant | Gene | Disease | ClinVar | First described |
 |---|---|---|---|---|

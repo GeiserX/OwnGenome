@@ -901,7 +901,7 @@ mod tests {
                     .contains(&strings(["ClinVar pathogenic or likely pathogenic", "0",]))
             );
             assert!(shown.lines.iter().any(|line| {
-                line == "Confirmed disease variants (assets/mito_confirmed.tsv): 0"
+                line == "Listed mtDNA disease variants (a short list of common point variants, assets/mito_confirmed.tsv; not a full screen): 0"
             }));
             if review {
                 assert!(headline.contains("origin is unresolved"), "{headline}");
