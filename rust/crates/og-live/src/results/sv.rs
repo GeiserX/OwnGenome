@@ -187,6 +187,8 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 .collect::<Vec<_>>()
                 .join(", ");
             out.fact("By element", text_or(&s(&elements), "none"));
+            // A Reading column only when a row has one.
+            let read = sites.iter().any(|x| mei::reading(x).is_some());
             // The call MEGAnE made at the site, so "call filtered out (LC)"
             // names the flagged call as the report does.
             let cells = sites
@@ -207,21 +209,23 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     if mei::taf1_candidate(site) {
                         cells[4] = mei::TAF1_CANDIDATE.to_owned();
                     }
+                    if read {
+                        cells.push(mei::reading(site).unwrap_or_default().to_owned());
+                    }
                     cells
                 })
                 .collect();
-            out.table(
-                &[
-                    "Gene",
-                    "Element",
-                    "Condition",
-                    "Inheritance",
-                    "Window status",
-                    "Depth",
-                    "Call",
-                ],
-                cells,
-            );
+            let head = [
+                "Gene",
+                "Element",
+                "Condition",
+                "Inheritance",
+                "Window status",
+                "Depth",
+                "Call",
+                "Reading",
+            ];
+            out.table(&head[..if read { 8 } else { 7 }], cells);
             out.attention = sites
                 .iter()
                 .any(|x| !matches!(string(x, "status"), "" | "not seen"));
@@ -1204,6 +1208,42 @@ mod tests {
         );
         assert_eq!(row(1)[4], "not assessed");
         assert!(shown.attention);
+    }
+
+    /// Red first: a one-copy call at a recessive or X-linked site sat beside
+    /// the disease name with nothing to say one copy is a carrier state.
+    #[test]
+    fn red_first_live_mei_reads_one_copy_as_a_carrier_state() {
+        let summary = parse(
+            r#""mei": {"state": "ok", "data": {"calls": 2, "by_element": {"SVA": 2}, "sites": [
+                {"gene": "FKTN", "element": "SVA", "condition": "FCMD", "inheritance": "autosomal recessive",
+                 "status": "nearby call (unconfirmed)", "mean_depth": "30.0",
+                 "call": "chr9:105639660–. SVA_F 1 copy PASS"},
+                {"gene": "TAF1", "element": "SVA", "condition": "XDP", "inheritance": "X-linked",
+                 "status": "nearby call (unconfirmed)", "mean_depth": "30.0",
+                 "call": "chrX:71440500–. SVA_E 1 copy PASS"}]}}"#,
+        );
+        let table = card("mei", &summary).unwrap().table.unwrap();
+        let columns = list(val(&table, "columns"))
+            .iter()
+            .map(text)
+            .collect::<Vec<_>>();
+        let Value::Array(rows) = val(&table, "rows") else {
+            panic!("{table:?}")
+        };
+        let reading = |i: usize| {
+            let row = list(&rows[i]).iter().map(text).collect::<Vec<_>>();
+            let at = columns.iter().position(|c| c == "Reading");
+            at.map(|at| row[at].clone()).unwrap_or_default()
+        };
+        assert!(
+            reading(0).starts_with("One copy: a carrier state if confirmed."),
+            "{columns:?}"
+        );
+        assert!(
+            reading(1).contains("in a woman, a carrier state"),
+            "{columns:?}"
+        );
     }
 
     /// The range of reduced penetrance `og summary collect` puts on an HTT

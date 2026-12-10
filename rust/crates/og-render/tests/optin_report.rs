@@ -209,13 +209,19 @@ fn the_mei_lines_and_card() {
     assert_eq!(lines[0], "Insertions called: 2 (Alu 1, SVA 1)");
     assert_eq!(
         lines[1],
-        "FKTN SVA (Fukuyama congenital muscular dystrophy; autosomal recessive): nearby call (unconfirmed) (depth 30.0, chr9:105639660 SVA_F 1 copy PASS)"
+        "FKTN SVA (Fukuyama congenital muscular dystrophy; autosomal recessive): nearby call (unconfirmed) (depth 30.0, chr9:105639660 SVA_F 1 copy PASS). One copy: a carrier state if confirmed. The condition needs a disease-causing change on both copies of the gene."
     );
+    // A site with no call gets no reading.
+    assert!(lines[2].ends_with("(depth 30.0)"), "{}", lines[2]);
     assert_eq!(lines.last().unwrap(), mei::note());
     let (_, page) = both(&json);
     let card = frame_of(&page, "mei");
     assert!(page.contains("Mobile Element Insertions") && card.contains("SVA_F"));
     assert!(card.contains("<td>FKTN</td>"), "{card}");
+    assert!(
+        card.contains("<td>One copy: a carrier state if confirmed."),
+        "{card}"
+    );
 }
 
 // --- step 51, MoChA -----------------------------------------------------------------
