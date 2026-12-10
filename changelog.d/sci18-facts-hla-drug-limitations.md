@@ -1,0 +1,1 @@
+- `og facts`: an HLA drug allele the typing did not find now reads "not found in the WGS typing" instead of "not detected", every HLA drug finding carries the limitation that short-read typing is approximate and a clinical HLA test is needed before the drug, and a negative that OptiType did not confirm drops to low confidence.

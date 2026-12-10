@@ -1277,6 +1277,9 @@ fn single_site(diplotype: &str) -> String {
     }
 }
 
+/// What every HLA drug fact says about its own reach (docs/08-hla-typing.md).
+const HLA_LIMITATION: &str = "HLA typing from short-read WGS is approximate; a negative does not rule the allele out; a clinical HLA test is needed before this drug.";
+
 /// The drug-relevant HLA alleles, subject to the run's outside-call
 /// decision and the second caller when it ran.
 fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
@@ -1509,7 +1512,8 @@ fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         } else if present {
             "detected"
         } else {
-            "not detected"
+            // No clinical negative: short-read typing can miss the allele.
+            "not found in the WGS typing"
         };
         let pmids: Vec<Value> = text(a, &["pmids"])
             .unwrap_or_default()
@@ -1525,6 +1529,13 @@ fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             tools.push(s("OptiType"));
         }
         put(&mut evidence, "tools", Value::Array(tools));
+        // A negative that OptiType did not corroborate rests on one caller
+        // of unmeasured sensitivity here, so it cannot clear a drug.
+        let level = if !present && !corroborated {
+            "low"
+        } else {
+            "medium"
+        };
         let fact = obj([
             ("id", s(&fact_id("hla", &gene, &marker))),
             ("category", s("hla")),
@@ -1548,7 +1559,7 @@ fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             (
                 "confidence",
                 obj([
-                    ("level", s("medium")),
+                    ("level", s(level)),
                     (
                         "basis",
                         s(if lone_positive {
@@ -1563,6 +1574,7 @@ fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                     ),
                 ]),
             ),
+            ("limitations", Value::Array(vec![s(HLA_LIMITATION)])),
             ("sensitivity", obj([("level", s("normal"))])),
             ("origin", origin(summary, "hla", "08")),
         ]);
@@ -2279,8 +2291,10 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
             continue;
         };
         if seen.insert(gene.to_owned()) {
+            // An HLA negative is low because it cannot clear a drug, not
+            // because the gene went unread: T1K typed it.
             rows.push(match text(f, &["confidence", "level"]) {
-                Some("low") => cov(
+                Some("low") if cat == "pgx" => cov(
                     gene,
                     "other",
                     "partial",
