@@ -1,0 +1,1 @@
+- Step 43 no longer prints the highest LOD of any merged piece as if it were the LOD of the whole Neanderthal segment. The longest-segment lines say "max LOD N of the merged calls", and the segments TSV has a comment line above its header that says what `lod` holds.

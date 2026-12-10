@@ -1,0 +1,6 @@
+archaic-report	genes	rep/S_archaic.txt	the LOD of a merged segment is labelled the highest LOD of the merged calls
+archaic-report	genes	rep/S_archaic_segments.tsv	the LOD of a merged segment is labelled the highest LOD of the merged calls
+archaic-report	genes	stdout	the LOD of a merged segment is labelled the highest LOD of the merged calls
+archaic-report	no-genes	rep/S_archaic.txt	the LOD of a merged segment is labelled the highest LOD of the merged calls
+archaic-report	no-genes	rep/S_archaic_segments.tsv	the LOD of a merged segment is labelled the highest LOD of the merged calls
+archaic-report	no-genes	stdout	the LOD of a merged segment is labelled the highest LOD of the merged calls
