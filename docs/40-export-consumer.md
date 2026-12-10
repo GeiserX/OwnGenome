@@ -6,7 +6,7 @@ Writes your genotypes at the sites of the 23andMe v5 chip into a file with the l
 
 ## Why
 
-Genealogy and health services that match relatives or read traits take the raw-data file a chip company gives its customers. A whole genome holds those sites too, but a VCF lists only the places where you differ from the reference, so a file made from it by hand misses most of them. This step reads the gVCF, which also records where you match the reference, so a site where you carry two reference bases gets them, and only a site the calls hold nothing for is `--`.
+Genealogy and health services that match relatives or read traits take the raw-data file a chip company gives its customers. A whole genome holds those sites too, but a VCF lists only the places where you differ from the reference, so a file made from it by hand misses most of them. This step reads the gVCF, which also records where you match the reference, so a site where you carry two reference bases gets them. A site with no confident call is `--`: no data, a weak or filtered call, or conflicting calls (the table below lists each case).
 
 ## Uploading is your decision
 
@@ -76,7 +76,7 @@ The exporter refuses gVCFs with chromosome lengths that disagree with GRCh38. To
 | File | Contents |
 |---|---|
 | `consumer_export/${SAMPLE}_23andme_v5.zip` | `${SAMPLE}_23andme_v5.txt`: a comment header, then `rsid`, `chromosome` (1-22, X, Y, MT), `position` (GRCh37) and `genotype`, tab-separated |
-| `consumer_export/${SAMPLE}_ancestrydna_layout.zip` | the same sites in the AncestryDNA layout: `rsid`, `chromosome` (1-22, 23 X, 24 Y, 25 the X pseudoautosomal regions, 26 MT), `position`, `allele1`, `allele2`; a no-call is `0 0`, a one-letter site has the letter twice |
+| `consumer_export/${SAMPLE}_ancestrydna_layout.zip` | the same sites in the AncestryDNA layout: `rsid`, `chromosome` (1-22, 23 X, 24 Y, 25 the X pseudoautosomal regions, 26 MT), `position`, `allele1`, `allele2`; a site with no confident genotype (written `--` in the 23andMe file) is `0 0`, a one-letter site has the letter twice |
 | `consumer_export/${SAMPLE}_consumer_export.tsv` | what was written: the site count, how many got a genotype, how many came from reference blocks, and each reason for a `--` with its count |
 
 The header says the file was written by this pipeline from sequencing calls, not by 23andMe or AncestryDNA. Before zipping, the step reads both files back with a strict reader (`og consumer check`): the column header, the column count, an rsID, a chromosome and a position on every row, a genotype of one or two of `A`, `C`, `G`, `T` or `--`, one letter only on X, Y and MT, rows in chromosome and position order, each rsID once, plain ASCII with Unix line ends. A file that fails stops the step and leaves both `.txt` files unzipped in the folder to look at.
