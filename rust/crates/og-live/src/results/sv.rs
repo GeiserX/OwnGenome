@@ -253,8 +253,13 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 };
                 let shown = match status.as_str() {
                     "" => "not graded".to_owned(),
-                    "not graded" | "not sized" | "no call" => status.clone(),
+                    "not graded" | "not sized" | "no call" | repeats::NOT_TESTED => status.clone(),
                     _ => format!("\"{status}\""),
+                };
+                // STRchive says short reads cannot detect the expansion here.
+                let shown = match repeats::short_read_text(l)? {
+                    Some(limit) => format!("{shown}; {limit}"),
+                    None => shown,
                 };
                 // Stranger reads a count of reduced penetrance as a plain full
                 // mutation: the range says what it is.

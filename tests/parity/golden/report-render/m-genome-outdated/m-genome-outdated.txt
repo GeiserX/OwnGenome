@@ -38,7 +38,7 @@
   Stranger's result is older than ExpansionHunter's. Stranger grades are omitted. Rerun step 9b.
   Every locus (key loci first): repeat count, interpretation, notes
     AR       22         -
-  Repeat-expansion calls from short reads can be wrong at some loci, and a long expansion cannot be sized. Disease thresholds: docs/results/structural-and-repeats.md.
+  Repeat-expansion calls from short reads can be wrong at some loci, and a long expansion cannot be sized. At some loci STRchive says short reads cannot detect an expansion; those rows say so. Disease thresholds: docs/results/structural-and-repeats.md.
 
 ## Mosaic loss of chromosome Y or X
 ---

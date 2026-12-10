@@ -104,7 +104,23 @@ pub fn status(l: &Value) -> Result<String, Malformed> {
     {
         return Ok("not sized".to_owned());
     }
+    if is_str(st, "normal") && at(l, "short_read_limit")?.is_some_and(truthy) {
+        return Ok(NOT_TESTED.to_owned());
+    }
     st.map_or(Ok(String::new()), py)
+}
+
+/// A locus where STRchive says short reads cannot detect the expansion:
+/// Stranger's `normal` there is no negative result.
+pub const NOT_TESTED: &str = "not reliably tested by short reads";
+
+/// STRchive's sentence on what short reads cannot detect at this locus
+/// (`short_read_limit`, from the catalog's `ShortReadLimit`), when it has
+/// one.
+pub fn short_read_text(l: &Value) -> Result<Option<String>, Malformed> {
+    let limit = text_or_empty(l, "short_read_limit")?;
+    Ok((!limit.is_empty())
+        .then(|| format!("short reads may miss an expansion at this locus (STRchive: {limit})")))
 }
 
 /// The TAF1 reference repeat is outside the insertion associated with XDP.
@@ -314,6 +330,9 @@ pub fn notes(d: &Value, l: &Value) -> Result<String, Malformed> {
             "normal max"
         };
         out.push(format!("{source} {}", py(m)?));
+    }
+    if let Some(limit) = short_read_text(l)? {
+        out.push(limit);
     }
     if let Some(z) = at(l, "zone")?.filter(|v| truthy(v)) {
         let path = format!("{PATH}.loci[]");
