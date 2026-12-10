@@ -130,7 +130,7 @@ docker run --rm \
 | CYP2D6 | 25% of all drugs, opioids, tamoxifen | Not called from a VCF; an outside call from step 36 when pypgx and Cyrius agree |
 | UGT1A1 | Irinotecan, bilirubin clearance | Two \*28 alleles are associated with Gilbert's syndrome |
 | DPYD | 5-FU, capecitabine (chemo) | Poor = lethal toxicity |
-| NAT2 | Isoniazid, hydralazine | Slow acetylator = increased toxicity |
+| NAT2 | Hydralazine (CPIC); isoniazid has no CPIC guideline | Rapid or intermediate metabolizer = may need a higher hydralazine dose; Poor Metabolizer (slow acetylator) = lower starting dose, more side effects |
 
 ## Limitations
 - **HLA-A, HLA-B and CYP2D6** are not called from a VCF: PharmCAT 3.4.0 reports them with no result (`callSource` `NONE`). [Step 36](36-pgx-consensus.md) gives PharmCAT T1K's HLA types (step 8) and a CYP2D6 call only when pypgx (step 32) and Cyrius (step 21, opt-in) agree on depth that passed its check; PharmCAT reads them with `-po` (`callSource` `OUTSIDE`). Run step 36 before this step, or run this step again after it. A disagreement, or one caller alone, leaves CYP2D6 without a result, on purpose.
