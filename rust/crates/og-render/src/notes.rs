@@ -97,10 +97,10 @@ pub const ANNOTSV_NOTE: &str = "A class 4 or 5 SV made by one caller, a deletion
     reads of a processed transcript or cDNA aligned across an intron) or one at 1% or more \
     in AnnotSV's benign set is unlikely to be a rare pathogenic SV: check the reads before \
     acting on it (docs/05-annotsv.md). Step 05's rules (assets/sv_rule_regions.tsv and the \
-    read-depth check) move a class 4 or 5 call to class 3 when it lies in a coding tandem \
-    repeat, an immunoglobulin or T-cell receptor locus or the MHC, names a pseudogene by a \
-    disease gene's alias, or its read depth does not show the change; those calls are \
-    listed apart with the reason and are not counted here.";
+    read-depth check) set aside a class 4 or 5 call, its class unchanged, when it lies in a \
+    coding tandem repeat, an immunoglobulin or T-cell receptor locus or the MHC, names a \
+    pseudogene by a disease gene's alias, or its read depth does not show the change; those \
+    calls are listed apart with the reason and are not counted here.";
 pub const RFC1_NOTE: &str = "RFC1: Stranger's catalog sizes the degenerate AARRG unit and flags a low count, so the \
     motif decides. The motif count reads the reads at the locus; it cannot size a long \
     expansion.";
