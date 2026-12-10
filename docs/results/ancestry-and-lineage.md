@@ -45,7 +45,7 @@ Your mitochondrial haplogroup traces your maternal ancestry lineage. It's determ
 
 ### Medical Relevance
 
-Mitochondrial haplogroups have weak associations with some diseases (Parkinson's, diabetes, longevity), but these are population-level statistics, not individual predictions. The main clinical value is in step 20 (GATK Mutect2 mitochondrial mode), which detects disease-causing mitochondrial variants and heteroplasmy.
+The pipeline gives no health reading for a haplogroup. Most reported links between haplogroups and diseases come from small case-control studies, which population structure in mtDNA easily misleads, and many did not replicate (Salas and Elson, J Genet Genomics 2015, PMID 25953355). One effect has clinical support: in people who carry a primary LHON variant (m.11778G>A or m.14484T>C), the haplogroup changes how often they lose vision, and haplogroup J raises it (Hudson et al., Am J Hum Genet 2007, PMID 17668373). It matters only together with an LHON variant from step 20, and the reports do not combine the two. The main clinical value is in step 20 (GATK Mutect2 mitochondrial mode), which detects disease-causing mitochondrial variants and heteroplasmy.
 
 ### Exploring Your Branch
 

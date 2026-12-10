@@ -1,0 +1,1 @@
+- The results guide no longer says mitochondrial haplogroups have weak links to Parkinson's disease, diabetes or longevity. It now says, like the step 12 page, that the pipeline gives no health reading for a haplogroup because most such links did not replicate, and names the one supported effect: the haplogroup changes how often carriers of a primary LHON variant lose vision.
