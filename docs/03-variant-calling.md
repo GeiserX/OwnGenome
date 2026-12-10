@@ -117,8 +117,9 @@ Each region of `INTERVALS` must lie on its contig: a start of 1 or more, an end 
 
 ## Output Interpretation
 - **PASS** variants: high-confidence calls (~4.6M per 30X WGS sample)
-- **RefCall**: site looks like reference (not a variant)
+- **RefCall**: a candidate DeepVariant did not call as a variant. Its GT may be 0/0 or ./., so it is not a confirmed reference genotype
 - **LowQual**: low confidence
+- **NoCall**: no usable reads at the candidate (depth 0, GT ./.); the site was not tested
 - GQ (Genotype Quality): higher = more confident
 - DP (Read Depth): typical 25-35x for a 30X WGS sample
 
