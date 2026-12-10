@@ -364,7 +364,8 @@ All output is written to `${GENOME_DIR}/${SAMPLE}/paralogs/`.
 
 ### What Is and Is Not Assessed
 
-- **Assessed (PacBio HiFi only):** copy number and phased variants in Paraphase's 165 GRCh38 regions; the HBA 3.7 kb and 4.2 kb deletions and duplications by name.
+- **Assessed (PacBio HiFi only):** copy number in Paraphase's 165 GRCh38 regions, read for the genes of `assets/paraphase_genes.tsv`; the HBA 3.7 kb and 4.2 kb deletions and duplications by name.
+- **Called but not interpreted:** the variants Paraphase calls on each gene copy are counted and listed in `${SAMPLE}_paraphase_variants.tsv`, but no step checks them against ClinVar, the ACMG secondary-findings list or the carrier list. The regions outside `assets/paraphase_genes.tsv` are only counted, so their copy numbers and the fusions Paraphase calls there (CATSPER2 and CLCNKB, for example) are not interpreted. Review those files, or ask a clinical laboratory, before reading the absence of a finding there as reassurance.
 - **Not assessed:** short-read and Oxford Nanopore BAMs (refused); which large HBA deletion removes both genes; the F8 intron 1 inversion, whose homology region is short (Paraphase leaves it to a standard HiFi SV caller, its docs/F8.md).
 
 ### Runtime

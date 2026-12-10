@@ -16,6 +16,12 @@ use crate::text;
 
 const PATH: &str = "sections.paralogs.data";
 
+/// What the reports say of the variants Paraphase calls on each gene copy:
+/// counted, not interpreted.
+const PHASED_VARIANTS: &str = "listed in paralogs/<sample>_paraphase_variants.tsv; not compared with ClinVar or the gene lists";
+/// What the reports say of the Paraphase regions outside the gene catalog.
+const OTHER_REGIONS: &str = "their copy numbers and fusions are not interpreted; see paralogs/<sample>_paraphase_copy_number.tsv";
+
 /// The genes Paraphase called (`d.get("genes", [])`).
 fn genes<'a>(d: &Section<'a>) -> Result<&'a [Value], Malformed> {
     match d.get("genes")? {
@@ -86,12 +92,15 @@ fn paraphase_lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
     }
     if let Some(n) = d.get("other_regions")?.filter(|v| truthy(v)) {
         out.push(format!(
-            "Other Paraphase regions: {} ({} with a call)",
+            "Other Paraphase regions: {} ({} with a call; {OTHER_REGIONS})",
             py(n)?,
             py(d.need("other_regions_called")?)?
         ));
     }
-    out.push(format!("Variants on phased haplotypes: {}", variants(d)?));
+    out.push(format!(
+        "Variants on phased gene copies: {} ({PHASED_VARIANTS})",
+        variants(d)?
+    ));
     Ok(out)
 }
 
@@ -245,15 +254,15 @@ fn paraphase_card(d: &Section<'_>) -> Result<Card, Malformed> {
             body.push(Line::Stat(
                 "Other Paraphase regions".to_owned(),
                 Inline::Text(format!(
-                    "{} ({} with a call)",
+                    "{} ({} with a call; {OTHER_REGIONS})",
                     py(n)?,
                     py(d.need("other_regions_called")?)?
                 )),
             ));
         }
         body.push(Line::Stat(
-            "Variants on phased haplotypes".to_owned(),
-            Inline::Text(variants(d)?),
+            "Variants on phased gene copies".to_owned(),
+            Inline::Text(format!("{} ({PHASED_VARIANTS})", variants(d)?)),
         ));
         caveats.push(PARALOG_NOTE);
     }

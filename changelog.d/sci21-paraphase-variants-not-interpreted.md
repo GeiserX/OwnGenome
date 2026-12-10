@@ -1,0 +1,1 @@
+- The Paraphase lines of both reports and `docs/35-paralogs.md` no longer imply that the variants Paraphase calls on each gene copy were assessed: "Variants on phased gene copies" now says they are listed in `<sample>_paraphase_variants.tsv` and not compared with ClinVar or the gene lists, and "Other Paraphase regions" says their copy numbers and fusions are not interpreted.

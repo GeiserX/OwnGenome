@@ -672,7 +672,7 @@ fn the_paraphase_report_distinguishes_disagreement_agreement_and_one_caller() {
             &[
                 "\n  HBA2: 1 (called); genotype -a/aa (3 alpha-globin genes); 4.2 kb deletion (-a4.2): HBA2 lost\n",
                 "\n  SMN1 by both tools: Paraphase 2, Parascopy 1 (quality 33, filter PASS): they DISAGREE: check both before using either\n",
-                "\n  Variants on phased haplotypes: 1\n",
+                "\n  Variants on phased gene copies: 1 (listed in paralogs/<sample>_paraphase_variants.tsv; not compared with ClinVar or the gene lists)\n",
             ],
         );
         has(
@@ -682,7 +682,8 @@ fn the_paraphase_report_distinguishes_disagreement_agreement_and_one_caller() {
                 "they DISAGREE",
                 "PacBio HiFi reads only",
                 "HBA2 lost",
-                "Variants on phased haplotypes",
+                "Variants on phased gene copies",
+                "not compared with ClinVar or the gene lists",
             ],
         );
     });
