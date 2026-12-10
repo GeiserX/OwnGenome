@@ -127,6 +127,8 @@ The new `roh.data.scope` object records `autosomes` in numeric order, `unmasked_
 
 A relationship label or a one-chromosome UPD flag needs sites on all 22 autosomes and the full 2,658,001,522 bp denominator. Below that floor, or without per-site evidence, `relationship` and `upd_flag` are null. A subset F_ROH is a descriptive fraction of the listed chromosomes and must not be mapped to the parental relationship table. The report and live-view wording for this scope is handled separately.
 
+A run limited to intervals (the run manifest's `run intervals`) has no F_ROH, `relationship` or `upd_flag`, also when step 11 saw sites on every autosome or the sample VCF is gone: the denominator would be the whole of each autosome while the calls cover only the intervals. Do not read its runs against the relationship table. bcftools roh builds each run between consecutive markers in the same state on one chromosome and does not cut it at an interval's edge, so a listed run uses the markers inside the intervals and can span gaps between them that were not sampled.
+
 For complete chromosome scope, the relationship is the row whose F is nearest on a log scale. Boundaries are the geometric means of neighbouring rows; for example 1/16 and 1/8 meet at about 0.088. An F_ROH under 1/128 reads "no sign of related parents". A one-chromosome flag suppresses that relationship label.
 To compute the total the table means from the summary file, which takes the band parts out before it keeps the segments of 5 Mb or more, as the reports do:
 

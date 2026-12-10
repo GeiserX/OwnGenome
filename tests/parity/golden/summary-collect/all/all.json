@@ -14434,20 +14434,7 @@
     "long_mb": 34.0,
     "f_roh": 0.0128,
     "relationship": null,
-    "upd_flag": {
-     "chrom": "chr15",
-     "mb": 27.0,
-     "share": 0.79,
-     "imprinted": [
-      {
-       "region": "15q11-q13 (SNRPN, UBE3A)",
-       "maternal_upd": "-",
-       "paternal_upd": "-",
-       "pmid": "22237428;27615419"
-      }
-     ],
-     "note": "Long chromosome-focused ROH; investigate possible isodisomy. A deletion, acquired loss of heterozygosity or shared ancestry can give this pattern. Copy neutrality and parental origin are not established; check copy-number results and parents' genotypes. Heterodisomy can leave no ROH."
-    },
+    "upd_flag": null,
     "scope": {
      "source": "sites",
      "autosomes": [
@@ -14475,8 +14462,8 @@
       "chr22"
      ],
      "unmasked_bp": 2658001522,
-     "partial": false,
-     "note": "Sites on all 22 autosomes; marker presence does not establish callable breadth or copy neutrality."
+     "partial": true,
+     "note": "Partial run: no genome-wide estimate (no relationship band or UPD flag). F_ROH uses only the listed chromosomes, not callable bases."
     }
    },
    "partial": "partial: covers 1 of 22 autosomes"

@@ -18,6 +18,7 @@ Add up the autosomal segments of 5 Mb or more and compare the total with the tab
 - **No segments of 5 Mb or more, or only a few:** no sign that your parents are related
 - **Many small segments (1-5 Mb):** population-level background, typical of population isolates (Ashkenazi, Finnish, etc.)
 - **One chromosome carrying most of the long runs:** possible uniparental disomy rather than related parents. The reports flag a chromosome when its segments of 5 Mb or more add up to at least 20 Mb and to more than half of all such autosomal segments ([step 11](../11-roh-analysis.md#one-chromosome-carrying-most-of-the-runs-possible-uniparental-disomy)). The flag lists overlapping imprinted regions with PubMed citations and names no syndrome; when chromosome scope is partial or unverified, the reports show F_ROH over the covered autosomes with no relationship band or UPD flag
+- **A run limited to intervals (`--intervals`):** the reports show no F_ROH, relationship band or UPD flag, so the table above does not apply. The runs listed are called from the markers inside the intervals, and a run can span gaps between those markers that were not sampled
 
 ### Centromeric Artifacts
 
