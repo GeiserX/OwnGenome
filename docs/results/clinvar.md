@@ -124,7 +124,18 @@ Scores **all** variant types (coding, non-coding, splice, regulatory). The PHRED
 | 25-30 | Top 0.3% to top 0.1% | Higher priority for review |
 | > 30 | Top 0.1% | Highest priority for review |
 
-For **missense** variants only, ClinGen calibrated CADD as PP3/BP4 evidence (Table 2 of [Pejaver et al. 2022](https://doi.org/10.1016/j.ajhg.2022.10.013)): above 0.15 to 17.3 is BP4_Moderate and above 17.3 to 22.7 BP4_Supporting (evidence toward benign), 22.7 to below 25.3 gives no evidence, 25.3 to below 28.1 is PP3_Supporting and 28.1 or above PP3_Moderate. No CADD score reached PP3_Strong. That calibration did not use the CADD v1.7 scores the pipeline installs, and nothing calibrates CADD for non-coding, splice or indel variants.
+ClinGen calibrated CADD as PP3/BP4 evidence for missense variants. The intervals come from Table 2 of [Pejaver et al. 2022](https://doi.org/10.1016/j.ajhg.2022.10.013).
+
+| CADD PHRED | ClinGen evidence level |
+|---|---|
+| ≤ 0.15 | BP4_Strong |
+| > 0.15 to ≤ 17.3 | BP4_Moderate |
+| > 17.3 to ≤ 22.7 | BP4_Supporting |
+| > 22.7 to < 25.3 | No evidence |
+| ≥ 25.3 to < 28.1 | PP3_Supporting |
+| ≥ 28.1 | PP3_Moderate |
+
+These thresholds apply to the missense calibration. PP3_Moderate was the highest evidence strength for pathogenicity. The study predates the CADD v1.7 scores the pipeline installs.
 
 **When to use CADD:** Best for non-coding and splice-region variants where SIFT/PolyPhen don't apply. For missense variants, REVEL and AlphaMissense are more specific.
 
