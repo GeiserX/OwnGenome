@@ -1465,8 +1465,18 @@ fn x_linked_dmd_heterozygote_has_a_personal_health_fact() {
         "{summary}"
     );
     assert!(
+        summary.contains("makes a person a carrier of it")
+            && summary.contains("often milder or later"),
+        "{summary}"
+    );
+    assert!(
         !summary.contains("partner") && !summary.contains("not affected"),
         "{summary}"
+    );
+    assert_eq!(st(reviews[0], &["sensitivity", "level"]), "normal");
+    assert_eq!(
+        st(reviews[0], &["sensitivity", "reason"]),
+        "carrier_x_linked"
     );
 }
 

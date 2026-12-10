@@ -687,7 +687,7 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             );
         }
         if x_het {
-            summary_text.push_str(" People with one changed copy of an X-linked gene can have signs. Ask a clinician about health implications and how the variant can be passed on.");
+            summary_text.push_str(" One changed copy of an X-linked gene makes a person a carrier of it, and people with one changed copy can have signs, often milder or later than with no working copy. Ask a clinician about health implications and how the variant can be passed on.");
         }
         let mut fact = obj([
             ("id", s(&fact_id(category, &gene, &vrs_id))),
@@ -750,6 +750,10 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                     }),
                 ),
             ]),
+            // One changed copy of an X-linked gene is carrier status as well
+            // as a possible personal-health finding. Which category and level
+            // OwnHealth should get is still open; the reason names it.
+            None if x_het => obj([("level", s("normal")), ("reason", s("carrier_x_linked"))]),
             None => obj([("level", s("normal"))]),
         };
         put(&mut fact, "sensitivity", sens);
