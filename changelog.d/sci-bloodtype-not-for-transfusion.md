@@ -1,0 +1,1 @@
+- Blood groups: the step's output header and its docs now say the predicted groups are not for transfusion, transplant or pregnancy (anti-D, RhIG) decisions, which need a blood type from a clinical laboratory. The docs add that a D+ prediction does not rule out a partial D.

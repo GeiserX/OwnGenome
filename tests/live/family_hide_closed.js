@@ -8,6 +8,8 @@
 //      the family view or the page, and the page is the same with or without those rows: no count, no heading.
 //   2. Opened on the page with its button, both children's rows show.
 //   3. With no result to act on, every row shows.
+//   4. The side-by-side table's blood group caveat (family.json side_by_side.caveat) shows under a table with a
+//      blood group row, and not when the only blood group value is the closed child's.
 // Controls: the same checks on a core.js with the trio rule cut out must fail.
 //
 // Run: node tests/live/family_hide_closed.js [DIR], DIR holding assets/live (default: this repo).
@@ -131,8 +133,9 @@ const ROWS = {
 // The values a row of each child would put on the page.
 const SEEN = { 'DEMO-003': ['48211904', 'KCNH2', '150960000'], 'DEMO-005': ['51122233', 'G0187', '94371020'] };
 const ACT = { id: 'act-kcnh2', level: 'act', gene: 'KCNH2', title: 'A change in KCNH2', detail: 'chr7:150960000 C>T', text: 'Invented.', plan: ['Invented.'] };
-function files(rows, act) {
+function files(rows, act, side) {
   const out = { '/runs/DEMO-FAMILY/family.json': family(rows) };
+  if (side) { out['/runs/DEMO-FAMILY/family.json'].side_by_side = side; }
   out['/runs/DEMO-003/results.json'] = { findings: (act ? [ACT] : []).concat([{ id: 'look-1', level: 'review', gene: 'G0001', title: 'Invented' }]) };
   out['/runs/DEMO-005/results.json'] = { findings: [{ id: 'look-2', level: 'review', gene: 'G0002', title: 'Invented' }] };
   return out;
@@ -184,8 +187,31 @@ async function noActChecks(core) {
     p.headings.filter((h) => /De novo|Compound-het/.test(h)).length === 4, p.headings]];
 }
 
+// The side-by-side table: an invented caveat stands in for the one the server sends with the blood groups.
+const BLOOD_CAVEAT = 'Invented blood group caveat: not for any decision.';
+function side(abo) {
+  return { members: ['DEMO-001', 'DEMO-003'], caveat: BLOOD_CAVEAT,
+    rows: [{ group: 'Medicines', label: 'CYP2D6', values: ['*1/*1', '*1/*4'], stale: [false, false] },
+      { group: 'Blood groups', label: 'ABO', values: abo, stale: [false, false] }] };
+}
+async function bloodChecks(core) {
+  const ok = [];
+  const shown = load(core, files(NONE, true, side(['O', 'A'])));
+  await settle(shown);
+  const p = pageOf(shown);
+  ok.push(['side by side: the blood group caveat shows under a table with blood groups',
+    p.text.indexOf(BLOOD_CAVEAT) >= 0 && p.main.querySelectorAll('[data-caveat=bloodtype]').length === 1, p.text.slice(-600)]);
+  const hidden = load(core, files(NONE, true, side(['.', 'A'])));
+  await settle(hidden);
+  const q = pageOf(hidden);
+  ok.push(['side by side: no blood group caveat when the only blood group value is the closed child\'s',
+    q.text.indexOf(BLOOD_CAVEAT) < 0 && q.text.indexOf('CYP2D6') >= 0, q.text.slice(-600)]);
+  return ok;
+}
+
 (async () => {
   for (const c of await closedChecks(CORE, 'core.js')) { check(c[0], c[1], c[2]); }
+  for (const c of await bloodChecks(CORE)) { check(c[0], c[1], c[2]); }
   for (const c of await openedChecks(CORE)) { check(c[0], c[1], c[2]); }
   for (const c of await noActChecks(CORE)) { check(c[0], c[1], c[2]); }
   // Controls: the trio rule cut out of core.js (rows kept whoever is gated) must fail the closed checks.

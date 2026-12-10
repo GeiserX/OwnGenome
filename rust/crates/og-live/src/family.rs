@@ -1242,7 +1242,8 @@ pub fn step41_order() -> Vec<String> {
 }
 
 /// The members' results in one table: `{members, rows: [{group, label,
-/// values, stale}]}`. A member with no summary.json yet says so in its
+/// values, stale}]}`, plus `caveat`, the blood group report note, when a
+/// row is a blood group. A member with no summary.json yet says so in its
 /// column; a row a member's summary does not have is `.`. `stale` holds,
 /// per member, whether that value comes from a section older than its
 /// input. A summary whose fields are not of the shape the report writes
@@ -1314,6 +1315,7 @@ pub fn side_by_side_in(
         })
         .collect();
     ranked.sort_by_key(|r| (r.0, r.1, r.2));
+    let blood = ranked.iter().any(|r| r.3.0 == "Blood groups");
     let rows: Vec<Value> = ranked
         .into_iter()
         .map(|(_, _, _, (g, label))| {
@@ -1344,13 +1346,19 @@ pub fn side_by_side_in(
             ])
         })
         .collect();
-    obj([
+    let mut table = obj([
         (
             "members",
             Value::Array(names.iter().map(|n| s(n)).collect()),
         ),
         ("rows", Value::Array(rows)),
-    ])
+    ]);
+    // The predicted groups are not for transfusion, transplant or pregnancy
+    // decisions: the table says so as the reports do.
+    if blood && let Value::Object(m) = &mut table {
+        m.insert("caveat".into(), s(og_render::notes::BLOODTYPE_NOTE));
+    }
+    table
 }
 
 // --- with what the site knows -----------------------------------------------------------

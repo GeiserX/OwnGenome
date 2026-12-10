@@ -551,7 +551,8 @@
     });
     f.openings = {}; closed.forEach(function (k) { f.openings[k] = (recs[k].acts || []).length; });
     if (raw.side_by_side) {
-      var sb = { members: copy(raw.side_by_side.members), rows: [] }, seenRows = Object.create(null);
+      var sb = { members: copy(raw.side_by_side.members), rows: [], caveat: typeof raw.side_by_side.caveat === 'string' ? raw.side_by_side.caveat : '' },
+        seenRows = Object.create(null);
       // A row is there when an open member has a value in it, never because a gated child has one; the gated
       // child's cell reads "closed". Rows come in a fixed order, so neither a row nor its place depends on the child.
       (raw.side_by_side.rows || []).forEach(function (row) {
