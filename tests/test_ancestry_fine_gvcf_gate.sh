@@ -21,12 +21,15 @@ for f in "$SCRIPT" "$MODULE"; do
   fi
 done
 
+# shellcheck disable=SC2016 # the text grepped for holds a literal $ expansion
 grep -qF 'bash /gvcf-panel-sites.sh "$1" "$2" "$3"' "$SCRIPT" \
   || bad "scripts/26b-ancestry-fine.sh does not read the gVCF through gvcf-panel-sites.sh"
+# shellcheck disable=SC2016 # the text grepped for holds a literal $ expansion
 grep -qF -- '-v "${PGP_ROOT}/scripts/lib/gvcf-panel-sites.sh:/gvcf-panel-sites.sh:ro"' "$SCRIPT" \
   || bad "scripts/26b-ancestry-fine.sh does not mount gvcf-panel-sites.sh into its bcftools container"
 grep -qF 'scripts/lib/gvcf-panel-sites.sh", checkIfExists: true).text' "$MODULE" \
   || bad "modules/local/ancestry_fine/main.nf does not stage gvcf-panel-sites.sh"
+# shellcheck disable=SC2016 # the text grepped for holds a literal $ expansion
 grep -qF 'bash gvcf-panel-sites.sh ${reference} ${panel}/panel/positions.tsv ${vcf}' "$MODULE" \
   || bad "modules/local/ancestry_fine/main.nf does not read the gVCF through gvcf-panel-sites.sh"
 
