@@ -123,7 +123,21 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 ),
             );
             out.fact("Consensus SVs (2+ callers)", cell(val(sv, "consensus")));
-            out.fact("AnnotSV class 4 and 5", cell(val(a, "count")));
+            // With the secondary-findings preference off, step 05's rows
+            // that overlap a secondary-findings gene are withheld whole: the
+            // count is of the SVs shown, and the card says so every time.
+            let withheld = annotsv::withholds(summary);
+            out.fact(
+                if withheld {
+                    "AnnotSV class 4 and 5 shown"
+                } else {
+                    "AnnotSV class 4 and 5"
+                },
+                cell(val(a, "count")),
+            );
+            if withheld {
+                out.lines.push(annotsv::SF_WITHHELD_NOTE.to_owned());
+            }
             let mut rows = Vec::new();
             for x in array(a, "rows")? {
                 object_row(x)?;

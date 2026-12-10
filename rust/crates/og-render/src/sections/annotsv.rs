@@ -87,6 +87,22 @@ pub const BENIGN_EVIDENCE_NOTE: &str = "The benign-set AF is AnnotSV's aggregate
     means AnnotSV gave no AF: the frequency is \
     unknown, which is not the same as rare (docs/05-annotsv.md).";
 
+/// The caveat under the AnnotSV lists when the secondary-findings
+/// preference is off. With it off, step 05's rows that name or overlap a
+/// secondary-findings gene outside the CPSR panel are withheld whole and
+/// not counted, so the lists are not complete. The caveat is the same
+/// whether or not a row was withheld, so it says nothing about the sample.
+pub const SF_WITHHELD_NOTE: &str = "Your secondary-findings preference is off. Any structural \
+    variant here that overlaps a secondary-findings gene outside the CPSR cancer panel is withheld \
+    whole and not counted. This includes a large copy-number change that spans many other genes, \
+    such as a recurrent 16p13.11 deletion or duplication, which contains MYH11. So these lists \
+    are not a complete screen of your structural variants.";
+
+/// Whether the summary withholds secondary-findings rows (the preference is off).
+pub fn withholds(s: &Summary) -> bool {
+    og_summary::secondary_findings::filtered(s.root())
+}
+
 /// Step 05's `Benign_match` in words.
 pub fn benign_match_text(v: &str) -> &str {
     match v {
@@ -251,10 +267,16 @@ pub fn shows_evidence_note(d: &D<'_>) -> Result<bool, Malformed> {
     Ok(false)
 }
 
-/// The class 4-5 lines, the same in both reports.
-pub fn lines(d: &D<'_>) -> Result<Vec<String>, Malformed> {
+/// The class 4-5 lines, the same in both reports. `withheld` is
+/// [`withholds`]: the count is then of the SVs shown, not of all of them.
+pub fn lines(d: &D<'_>, withheld: bool) -> Result<Vec<String>, Malformed> {
     let count = d.at("count")?;
-    let mut head = format!("Class 4-5 SVs: {}", count.text()?);
+    let label = if withheld {
+        "Class 4-5 SVs shown"
+    } else {
+        "Class 4-5 SVs"
+    };
+    let mut head = format!("{label}: {}", count.text()?);
     if count.truthy() {
         let consensus = d.at("consensus")?.truthy();
         let single = if consensus {
@@ -319,7 +341,8 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         return Ok(w);
     }
     let d = D::of(&s.section("annotsv"));
-    w.extend(lines(&d)?.iter().map(|l| format!("  {l}")));
+    let withheld = withholds(s);
+    w.extend(lines(&d, withheld)?.iter().map(|l| format!("  {l}")));
     let consensus = d.at("consensus")?.truthy();
     for x in d.at("rows")?.items()? {
         w.push(format!(
@@ -340,6 +363,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         for x in down.items()? {
             w.push(format!("    {}", moved_text(&x)?));
         }
+    }
+    if withheld {
+        w.push(format!("  {SF_WITHHELD_NOTE}"));
     }
     if d.at("count")?.truthy() || down.is_some() {
         w.push(format!("  {ANNOTSV_NOTE}"));
@@ -373,8 +399,9 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         Inline::Badge("Complete".to_owned(), Colour::Green)
     };
     let mut body = vec![Line::Stat("Status".to_owned(), done)];
+    let withheld = withholds(s);
     if d.truthy() {
-        body.extend(lines(&d)?.into_iter().map(Line::Note));
+        body.extend(lines(&d, withheld)?.into_iter().map(Line::Note));
     }
     let rows = d.opt("rows")?;
     if let Some(rows) = &rows {
@@ -431,6 +458,9 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         }));
     }
     let mut caveats = Vec::new();
+    if withheld && sec.state.ran() {
+        caveats.push(SF_WITHHELD_NOTE);
+    }
     if rows.is_some() || down.is_some() {
         body.push(Line::ViewerNote);
         caveats.push(ANNOTSV_NOTE);

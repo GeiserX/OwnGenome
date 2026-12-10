@@ -987,7 +987,10 @@ fn opted_out_live_results_guard_legacy_annotsv_summary() {
         !results.contains("19:11088300-11089418"),
         "older saved summary exposed a secondary-only overlap"
     );
-    assert!(results.contains(r#"["AnnotSV class 4 and 5", "2"]"#));
+    // Opted out: the count is of the SVs shown, and the card says that
+    // secondary-findings SVs are withheld.
+    assert!(results.contains(r#"["AnnotSV class 4 and 5 shown", "2"]"#));
+    assert!(results.contains("Your secondary-findings preference is off."));
 }
 
 #[test]

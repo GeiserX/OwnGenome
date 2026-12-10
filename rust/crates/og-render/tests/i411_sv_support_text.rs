@@ -128,8 +128,11 @@ fn a_consensus_that_cannot_tell_says_so() {
 #[test]
 fn a_consensus_that_saw_every_row_adds_no_unknown_count() {
     let s = summary(r#""sv_merged/S1_sv_consensus.vcf.gz""#, "2");
-    let lines =
-        annotsv::lines(&og_render::sections::clinvar::D::of(&s.section("annotsv"))).unwrap();
+    let lines = annotsv::lines(
+        &og_render::sections::clinvar::D::of(&s.section("annotsv")),
+        false,
+    )
+    .unwrap();
     assert_eq!(
         lines[0],
         "Class 4-5 SVs: 2 (single caller: 1; deletions on exon edges: 0; common: 0)"
@@ -201,8 +204,11 @@ fn a_row_without_a_support_key_counts_as_not_known() {
         "rows": [{"sv": "chr17:1-2", "type": "DEL", "acmg_class": 5, "genes": ["G"]}]}}}}"#,
     )
     .expect("a summary");
-    let lines =
-        annotsv::lines(&og_render::sections::clinvar::D::of(&s.section("annotsv"))).unwrap();
+    let lines = annotsv::lines(
+        &og_render::sections::clinvar::D::of(&s.section("annotsv")),
+        false,
+    )
+    .unwrap();
     assert_eq!(
         lines[0],
         "Class 4-5 SVs: 1 (single caller: 0, not known: 1; deletions on exon edges: not checked; common: 0)"

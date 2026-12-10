@@ -428,7 +428,13 @@ fn line_of(key: &str, sm: &Summary) -> Result<Option<(Option<String>, bool)>, Ma
             sec::pgx::pypgx_lines(&x)?.into_iter().next(),
             flag("low_gq") || flag("not_callable"),
         ),
-        "annotsv" => (Some(first(sec::annotsv::lines(&d)?)?), flag("count")),
+        "annotsv" => (
+            Some(first(sec::annotsv::lines(
+                &d,
+                sec::annotsv::withholds(sm),
+            )?)?),
+            flag("count"),
+        ),
         "viral" => (
             with_note(&sec::viral::lines(&x)?, VIRAL_NOTE),
             flag("found"),
