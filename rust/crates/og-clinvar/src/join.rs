@@ -354,8 +354,10 @@ fn apart(a: &Edit, b: &Edit, seq: Option<&[u8]>) -> bool {
 /// The combined allele of two parts whose REF spans overlap (the second
 /// starts at or after the first): both changes applied over the span from
 /// `p1` to the end of the part that ends last, then trimmed to the
-/// shortest VCF allele; none when a part is not the reference or the
-/// changes are not apart. `seq` is the reference from `lead` (0 or 1)
+/// shortest VCF allele (a deletion of the whole span keeps the base
+/// before it, or at the start of the sequence the base after); none when a
+/// part is not the reference, the changes are not apart, or a deletion of
+/// the whole sequence has no base to keep. `seq` is the reference from `lead` (0 or 1)
 /// bases before `p1` to one base after the span, that base left out only
 /// at the end of the sequence.
 #[allow(clippy::too_many_arguments)]
@@ -393,7 +395,23 @@ fn overlapping(
         at = e.end;
     }
     alt.extend_from_slice(&seq[at..end]);
-    let mut ref_ = seq[lead..end].to_vec();
+    let (mut pos, mut ref_) = (p1, seq[lead..end].to_vec());
+    if alt.is_empty() {
+        // Together the changes delete every base of the span. A deletion
+        // keeps one unchanged base in REF and ALT (VCF v4.3, section
+        // 1.6.1): the base before, or at the start of the sequence the
+        // base after. With neither, there is no valid record.
+        if lead == 1 {
+            pos -= 1;
+            ref_.insert(0, seq[0]);
+            alt.push(seq[0]);
+        } else if seq.len() > end {
+            ref_.push(seq[end]);
+            alt.push(seq[end]);
+        } else {
+            return None;
+        }
+    }
     while ref_.len() > 1 && alt.len() > 1 && ref_.last() == alt.last() {
         ref_.pop();
         alt.pop();
@@ -406,7 +424,7 @@ fn overlapping(
         .min(ref_.len() - 1)
         .min(alt.len() - 1);
     let (ref_, alt) = (ref_[k..].to_vec(), alt[k..].to_vec());
-    (alt != ref_).then_some((p1 + k as i64, ref_, alt))
+    (alt != ref_).then_some((pos + k as i64, ref_, alt))
 }
 
 /// Whether parts with REF spans that overlap can be one allele: the
@@ -417,6 +435,9 @@ fn joinable_overlap(hap: &Hap, first: (i64, &[u8], &[u8]), second: (i64, &[u8], 
         Hap::Phased { .. } => true,
         Hap::Unphased(gt) => split(gt, b'/').iter().all(|a| *a != b"0"),
     };
+    if second.0 < first.0 {
+        return false;
+    }
     let off = (second.0 - first.0) as usize;
     let (r1, a1, r2, a2) = (
         upper(first.1),
@@ -990,5 +1011,23 @@ mod tests {
                 "GENEINFO=H:1;PGP_ONE_ALLELE=c:300:A:G",
             ]
         );
+    }
+
+    #[test]
+    fn a_deletion_of_the_whole_span_keeps_a_padding_base_or_gives_nothing() {
+        // AC>C deletes the A and AC>A deletes the C: together, AC.
+        let whole = |p, seq: &[u8], lead| overlapping(p, b"AC", b"C", p, b"AC", b"A", seq, lead);
+        // The base before the span is kept.
+        assert_eq!(
+            whole(2, b"TACG", 1),
+            Some((1, b"TAC".to_vec(), b"T".to_vec()))
+        );
+        // At the start of the sequence, the base after.
+        assert_eq!(
+            whole(1, b"ACG", 0),
+            Some((1, b"ACG".to_vec(), b"G".to_vec()))
+        );
+        // The span is the whole sequence: no base to keep, no record.
+        assert_eq!(whole(1, b"AC", 0), None);
     }
 }
