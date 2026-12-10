@@ -9,6 +9,10 @@ use crate::model::{
 use crate::notes::CHIP_NOTE;
 use crate::{html, text};
 
+/// U2AF1 with no read-support limit: on the default GRCh38 reference more
+/// depth does not help (docs/49-chip.md, "U2AF1 on the default reference").
+pub const U2AF1_NOT_READ: &str = "U2AF1: no read-support limit for the whole gene. On the default GRCh38 reference a false copy of it on chr21 leaves its reads at mapping quality 0, so more depth does not help; realign to the masked reference (setup.sh --masked-reference) to read it. No call at S34 or Q157 does not rule one out.";
+
 const PATH: &str = "sections.chip.data";
 
 fn calls<'a>(d: &Section<'a>) -> Result<&'a [Value], Malformed> {
@@ -104,16 +108,25 @@ pub fn lines(d: &Section<'_>, sample: &str) -> Result<Vec<String>, Malformed> {
         let Value::Array(genes) = nc else {
             return Err(Malformed(format!("{PATH}.not_covered is not a list")));
         };
-        let genes = genes.iter().map(py).collect::<Result<Vec<_>, _>>()?;
-        out.push(format!(
-            "{}: {}.",
-            if shares.is_empty() {
-                "Too shallow or not on the reference"
-            } else {
-                "No read-support limit for the whole gene (too shallow or not on the reference)"
-            },
-            genes.join(", ")
-        ));
+        let mut genes = genes.iter().map(py).collect::<Result<Vec<_>, _>>()?;
+        // U2AF1 is not a depth problem on the default reference: its false
+        // copy on chr21 leaves the reads at mapping quality 0.
+        let u2af1 = genes.iter().any(|g| g == "U2AF1");
+        genes.retain(|g| g != "U2AF1");
+        if !genes.is_empty() {
+            out.push(format!(
+                "{}: {}.",
+                if shares.is_empty() {
+                    "Too shallow or not on the reference"
+                } else {
+                    "No read-support limit for the whole gene (too shallow or not on the reference)"
+                },
+                genes.join(", ")
+            ));
+        }
+        if u2af1 {
+            out.push(U2AF1_NOT_READ.to_owned());
+        }
     }
     out.push(format!(
         "{} other protein changes listed, not counted: chip/{sample}_chip.tsv.",
