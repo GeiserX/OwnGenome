@@ -106,7 +106,7 @@ process CLINICAL_FILTER {
     bcftools index -t ${meta.id}_rare_moderate.vcf.gz
     MERGE_FILES="${meta.id}_high_impact.vcf.gz ${meta.id}_rare_moderate.vcf.gz"
 
-    # --- Filter 2b: HIGH or MODERATE with no known frequency: their own tier, not rare ---
+    # --- Filter 2b: HIGH or MODERATE with no known frequency: their own tier, not counted as rare ---
     if [ "\${HAS_FREQ}" -eq 1 ]; then
         bcftools view -i '(INFO/PGP_IMPACT="HIGH" || INFO/PGP_IMPACT="MODERATE") && INFO/PGP_FREQ="unknown"' \\
             rare_pass.vcf.gz -Oz -o ${meta.id}_freq_unknown.vcf.gz

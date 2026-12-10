@@ -536,7 +536,7 @@ fn the_clinical_cards_explain_which_calls_did_not_count_as_rare() {
             txt,
             &[
                 "0 ClinVar P/LP, 2 rare HIGH-impact predictions for review (listed apart: 2 weak call(s), 1 of unknown frequency)",
-                "Frequency unknown (not counted as rare): 1",
+                "No population frequency (may be very rare; not counted as rare): 1",
                 "Weak genotype calls (check the reads): 1",
                 "Frequency unknown (prioritized, not counted as rare): 1",
                 "weak call (GQ 12 < 30): check the reads",
@@ -545,13 +545,17 @@ fn the_clinical_cards_explain_which_calls_did_not_count_as_rare() {
         has(
             html,
             &[
-                "Frequency unknown (not rare)",
+                "No population frequency (may be very rare; not counted as rare)",
                 "Weak genotype calls",
                 "weak call (GQ 12 &lt; 30): check the reads",
             ],
         );
         for report in [txt, html] {
-            has(report, &["frequency unknown, not counted as rare"]);
+            has(
+                report,
+                &["may be very rare or private, or an artefact), not counted as rare"],
+            );
+            assert!(!report.contains("(not rare)"));
         }
     });
 }
