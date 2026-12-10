@@ -14,6 +14,7 @@ pub mod carrier;
 pub mod cdna;
 pub mod cdna_scan;
 pub mod chip;
+pub mod clinical_flags;
 pub mod clinvar;
 pub mod cn_intervals;
 pub mod comphet;

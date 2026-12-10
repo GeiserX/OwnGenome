@@ -1167,8 +1167,8 @@ fn copy_number_reports_distinguish_dosage_interval_and_missing_tables() {
         assert!(!txt.contains("CYP21A2 has no Parascopy model"));
     });
     put_cn_tables(&d);
-    with_reports(&d, |txt, html| {
-        let html = card(html, "SMN1/SMN2 Copy Number (Parascopy)");
+    with_reports(&d, |txt, full| {
+        let html = card(full, "SMN1/SMN2 Copy Number (Parascopy)");
         has(
             txt,
             &[
@@ -1177,10 +1177,33 @@ fn copy_number_reports_distinguish_dosage_interval_and_missing_tables() {
                 "  LCE3B/LCE3C copies (from depth): 1 (estimate 0.98). Reading: LCE3B and LCE3C deleted",
                 "  CCL3L1/CCL3L3 copies (from depth): not assessed (check_failed)\n",
                 "  Copy-number intervals (ClinGen recurrent regions, carrier deletions, AZF; from depth): 3 rows (2 called, 1 not assessed); 1 with a deletion or a duplication\n",
-                "    Deletion: 22q11.2 recurrent (DGS/VCFS) region (proximal, A-D) (includes TBX1) (22q11.2_LCR_A-LCR_D, chr22:18924718-21111383), 1 of 2 copies\n",
+                "    1 with a change that concerns your own health: see Clinical, Structural variants, Recurrent copy-number regions (step 35, from depth)\n",
             ],
         );
         assert!(!txt.contains("CFTRdele2,3"));
+        // The person's own recurrent CNV is a Clinical finding with its
+        // reading, never only a carrier line under "pass on to a child".
+        let row = "  Deletion: 22q11.2 recurrent (DGS/VCFS) region (proximal, A-D) (includes TBX1) (22q11.2_LCR_A-LCR_D, chr22:18924718-21111383), 1 of 2 copies\n    Reading: a change of this region can affect your own health";
+        let at = txt.find(row).expect("the row and its reading");
+        let carrier = txt.find(": What could I pass on to a child?").unwrap();
+        let clinical = txt
+            .find(": Is there anything to take to a doctor?")
+            .unwrap();
+        assert!(clinical < at && at < carrier, "{txt}");
+        assert_eq!(txt.matches("22q11.2_LCR_A-LCR_D, chr22").count(), 1);
+        has(
+            &txt[at..],
+            &[
+                "confirm with a clinical test (chromosomal microarray or MLPA) and see a clinical geneticist",
+            ],
+        );
+        let clinical_card = card(full, "Recurrent copy-number regions (step 35, from depth)");
+        has(
+            clinical_card,
+            &[
+                "<td>22q11.2_LCR_A-LCR_D</td><td>chr22:18924718-21111383</td><td>1 of 2</td><td>deletion</td><td>a change of this region can affect your own health",
+            ],
+        );
         has(
             html,
             &[
@@ -1189,9 +1212,25 @@ fn copy_number_reports_distinguish_dosage_interval_and_missing_tables() {
                 ">HP (haptoglobin) copies (from depth)<",
                 ">CCL3L1/CCL3L3 copies (from depth)<",
                 "3 rows (2 called, 1 not assessed); 1 with a deletion or a duplication",
-                "<td>22q11.2_LCR_A-LCR_D</td><td>chr22:18924718-21111383</td><td>1 of 2</td><td>deletion</td>",
+                "1 with a change that concerns your own health: see Clinical",
             ],
         );
+        assert!(!html.contains("<td>22q11.2_LCR_A-LCR_D</td>"));
+    });
+    // A carrier deletion allele stays a carrier line, with no Clinical block.
+    d.put(INTERVALS, format!("{IV_COLS}CFTR_dele2_3\tCFTRdele2,3\tchr7\t117479000\t117481000\tcalled\t1\t2\tdeletion\t1.01\t.\n"));
+    with_reports(&d, |txt, html| {
+        let at = txt
+            .find("    Deletion: CFTRdele2,3 (CFTR_dele2_3, chr7:117479001-117481000), 1 of 2 copies\n")
+            .expect("the carrier line");
+        assert!(at > txt.find(": What could I pass on to a child?").unwrap());
+        assert!(!txt.contains("Recurrent copy-number regions"));
+        assert!(!txt.contains("concerns your own health"));
+        has(
+            card(html, "SMN1/SMN2 Copy Number (Parascopy)"),
+            &["<td>CFTR_dele2_3</td>"],
+        );
+        assert!(!html.contains("Recurrent copy-number regions"));
     });
     d.put(
         CYP21A2,
