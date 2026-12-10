@@ -155,3 +155,38 @@ fn partial_scope_is_visible_inside_the_prs_section() {
         prs_card.contains(r#"<div class="stale">partial: not known, from an earlier run</div>"#);
     assert_eq!((text.contains(prs_head), marked), (true, true));
 }
+
+#[test]
+fn callability_zero_counts_are_gray_never_green() {
+    let callability = |not_read: &str, owned: &str| {
+        format!(
+            r#""callability": {{"title": "Callability", "state": "ok", "data": {{
+              "read": 1572, "catalog_genes": 1572, "min_share": 0.9, "min_depth": 10,
+              "min_mapq": 20, "exons_checked": 0,
+              "not_read": [{not_read}], "not_read_owned": [{owned}]}}}}"#
+        )
+    };
+    let owned_ran = r#"{"gene": "GENEB", "share": 0.5, "owner": "step B", "owner_status": "ran",
+        "status": "not read"}"#;
+    let [_, html] = reports("", &callability("", owned_ran));
+    let card = &html[html
+        .find("Genes This Genome Could Not Read Reliably")
+        .unwrap()..];
+    assert!(card.contains(
+        r#"Not read, no other caller</span><span class="value"><span class="badge badge-gray">0<"#
+    ));
+    assert!(card.contains(
+        r#"Not read, their own step gave no result</span><span class="value"><span class="badge badge-gray">0<"#
+    ));
+    assert!(!html.contains(r#"badge-green">0<"#));
+    let [_, html] = reports(
+        "",
+        &callability(
+            r#"{"gene": "GENEA", "share": 0.37, "status": "not read"}"#,
+            owned_ran,
+        ),
+    );
+    assert!(html.contains(
+        r#"Not read, no other caller</span><span class="value"><span class="badge badge-red">1<"#
+    ));
+}
