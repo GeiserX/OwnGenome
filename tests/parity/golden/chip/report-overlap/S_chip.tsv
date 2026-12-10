@@ -7,8 +7,8 @@ DNMT3A	chr2	1153	C	T	missense	R882H	2	0.970	35	36	PASS	likely_germline	missense	
 DNMT3A	chr2	1154	C	T	missense	R882H	2	0.340	13	38	PASS	chip	missense	possible clonal haematopoiesis (not a diagnosis): hotspot R882; 13 of 38 reads also fit an inherited heterozygous variant
 DNMT3A	chr2	1155	C	T	missense	R882H	2	0.130	6	46	weak_evidence;strand_bias	filtered	missense	FilterMutectCalls: weak_evidence;strand_bias
 DNMT3A	chr2	1156	C	T	missense	R882H	2	0.060	2	32	PASS	low_support	missense	2 reads with the change, under 3
-DNMT3A	chr2	1157	C	T	missense	R882H	2	0.250	10	40	PASS	chip	missense	possible clonal haematopoiesis (not a diagnosis): hotspot R882
-DNMT3A	chr2	1158	C	T	missense	R882H	2	0.250	10	40	PASS	chip	missense	possible clonal haematopoiesis (not a diagnosis): hotspot R882
+DNMT3A	chr2	1157	C	T	missense	R882H	2	0.250	10	40	PASS	chip	missense	possible clonal haematopoiesis (not a diagnosis): hotspot R882; 10 of 40 reads also fit an inherited heterozygous variant
+DNMT3A	chr2	1158	C	T	missense	R882H	2	0.250	10	40	PASS	chip	missense	possible clonal haematopoiesis (not a diagnosis): hotspot R882; 10 of 40 reads also fit an inherited heterozygous variant
 DNMT3A	chr2	1159	C	T	missense	R882H	2		0		PASS	low_support	missense	0 reads with the change, under 3
 DNMT3A	chr2	1163	C	T	missense&splice_region	R882	2	0.130	6	46	PASS	chip	missense	possible clonal haematopoiesis (not a diagnosis): hotspot R882
 DNMT3A	chr2	1164	C	T	inframe_deletion	R882	2	0.130	6	46	PASS	other_change		a protein change outside the table's classes

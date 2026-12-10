@@ -188,8 +188,23 @@ fn red_first_a_call_that_fits_an_inherited_variant_keeps_chip_with_a_note() {
     let r = one(&r882("21,9", "0.300", "30"));
     assert_eq!(r["status"], "chip");
     assert!(r["note"].contains("9 of 30 reads also fit"), "{r:?}");
-    // 6 of 46 reads: 0.0000009, a clone; and 8 of 40: 0.00011.
-    for (ad, af, dp) in [("40,6", "0.130", "46"), ("32,8", "0.200", "40")] {
+    // From 25% VAF the sentence comes at any depth: 26 of 80 reads (32.5%)
+    // fail the binomial (0.0012), but an inherited variant read there is
+    // common, as real heterozygous fractions spread wider than a binomial.
+    let r = one(&r882("54,26", "0.325", "80"));
+    assert_eq!(r["status"], "chip");
+    assert!(
+        r["note"].contains("26 of 80 reads also fit an inherited heterozygous variant"),
+        "{r:?}"
+    );
+    // 13 of 40 still fits the binomial.
+    assert!(one(&r882("27,13", "0.325", "40"))["note"].contains("13 of 40 reads also fit"));
+    // 6 of 46 reads: 0.0000009, a clone; 8 of 40: 0.00011; 8 of 80 (10%).
+    for (ad, af, dp) in [
+        ("40,6", "0.130", "46"),
+        ("32,8", "0.200", "40"),
+        ("72,8", "0.100", "80"),
+    ] {
         let r = one(&r882(ad, af, dp));
         assert_eq!(r["status"], "chip");
         assert!(!r["note"].contains("inherited"), "{r:?}");
