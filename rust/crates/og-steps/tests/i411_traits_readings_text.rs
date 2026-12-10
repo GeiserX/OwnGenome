@@ -11,7 +11,7 @@
 //!    "cleared normally", MC1R tanning from one copy, "defines e4/e2", the
 //!    Gilbert "carrier", CYP2A6 two *2 copies or nicotine clearance from one
 //!    site, and the unsupported vitamin D comparisons; what replaced them
-//!    names its limits (the *2/*4 ambiguity, the rare e1, the *80 tag, the
+//!    names its limits (the *2/*4 ambiguity, the rare e3r, the *80 tag, the
 //!    population limits of FUT2 and UGT1A1, the MC1R cohort);
 //! 4. the GC rule gives no protein level and no ranking: the monoclonal
 //!    assay of Powe 2013 reads the types differently (Denburg 2016);
@@ -20,7 +20,7 @@
 //!    penetrance comes from;
 //! 6. `og traits table` on synthetic genotypes: the -22018 tag reads its
 //!    "only when -13910 has no genotype" hint whether or not -13910 is
-//!    covered, and the e1/e4 and e1/e2 pairs read e1 on both site rows;
+//!    covered, and the e3r/e4 and e3r/e2 pairs read e3r on both site rows;
 //! 7. the docs of the genotype-rules table say its `result` never shows G2
 //!    and point a script at `summary.json`, and that path holds a G2 result
 //!    the table's result lacks (the summary-collect parity golden, og's own
@@ -214,11 +214,13 @@ fn readings_that_said_more_than_their_studies_are_gone() {
     for want in ["*4", "deleted", "cannot tell", "step 32"] {
         assert!(cyp["hom_alt"].contains(want), "{want}: {}", cyp["hom_alt"]);
     }
-    // APOE: one site alone never names the allele; the rare e1 is said.
+    // APOE: one site alone never names the allele; the rare e3r is said.
+    // Arg112 with Cys158 is e3r, not e1 (Seripa 2007).
     for rsid in ["rs429358", "rs7412"] {
         let r = row(&rows, rsid);
         for k in ["het", "hom_alt", "note"] {
-            assert!(r[k].contains("e1"), "{rsid} {k}: {}", r[k]);
+            assert!(r[k].contains("e3r"), "{rsid} {k}: {}", r[k]);
+            assert!(!r[k].contains("rare e1"), "{rsid} {k}: {}", r[k]);
         }
     }
     // The -22018 tag: when to use it.
@@ -291,13 +293,15 @@ fn apoe_and_hfe_rules_name_the_limits_of_their_numbers() {
     let text = read("assets/genotype_rules.tsv");
     let apoe = rule_lines(&text, "APOE");
     let rule = apoe.iter().find(|c| c[0] == "rule").unwrap();
-    assert!(rule[3].contains("e1"), "{}", rule[3]);
+    assert!(rule[3].contains("e3r"), "{}", rule[3]);
     for want in [
         "clinic and autopsy",
         "not a lifetime risk",
         "after 70",
         "men and women",
-        "rare e1",
+        "rare e3r",
+        // The two sites read a true e1 (Gly127Asp on an e2 copy) as e2.
+        "rare e1 allele (Gly127Asp) as e2",
     ] {
         assert!(rule[6].contains(want), "{want}: {}", rule[6]);
     }
@@ -378,7 +382,7 @@ fn the_lactase_tag_reads_its_hint_with_or_without_the_primary_marker() {
 }
 
 #[test]
-fn e1_pairs_read_e1_on_both_site_rows() {
+fn e3r_pairs_read_e3r_on_both_site_rows() {
     let rows = traits();
     // (rs429358, rs7412, the column of each site row's reading)
     for (a, b, ka, kb) in [
@@ -386,12 +390,12 @@ fn e1_pairs_read_e1_on_both_site_rows() {
         ("T/C", "T/T", "het", "hom_alt"),
     ] {
         let g = format!("chr19\t44908684\tT\tC\t{a}\t40\nchr19\t44908822\tC\tT\t{b}\t40\n");
-        let out = table_of(&format!("e1-{}", ka), &g);
+        let out = table_of(&format!("e3r-{}", ka), &g);
         let (ra, rb) = (&out["rs429358"], &out["rs7412"]);
         assert_eq!(ra[7], row(&rows, "rs429358")[ka], "{a}/{b}");
         assert_eq!(rb[7], row(&rows, "rs7412")[kb], "{a}/{b}");
         assert!(
-            ra[7].contains("e1") && rb[7].contains("e1"),
+            ra[7].contains("e3r") && rb[7].contains("e3r"),
             "{ra:?} {rb:?}"
         );
         let apoe = out
@@ -399,8 +403,11 @@ fn e1_pairs_read_e1_on_both_site_rows() {
             .find(|(k, _)| k.contains('+'))
             .map(|(_, v)| v)
             .expect("the APOE line");
-        assert!(apoe[4].contains("e1"), "{apoe:?}");
-        assert!(apoe[7].contains("rare e1 allele: not read"), "{apoe:?}");
+        assert!(
+            apoe[4].contains("e3r") && !apoe[4].contains("e1"),
+            "{apoe:?}"
+        );
+        assert!(apoe[7].contains("rare e3r haplotype: not read"), "{apoe:?}");
     }
 }
 
