@@ -1665,6 +1665,12 @@ fn the_blood_group_and_couple_cards() {
         (1, 1),
         "blood groups: both reports say it is predicted, not typed from blood"
     );
+    let lab = og_bloodtype::LAB_TYPE_CAVEAT;
+    assert_eq!(
+        (txt.matches(lab).count(), html.matches(lab).count()),
+        (1, 1),
+        "blood groups: both reports carry og bloodtype's caveat word for word: {lab:?}"
+    );
     let empty = w.p("noblood/S");
     std::fs::create_dir_all(&empty).unwrap();
     assert!(
