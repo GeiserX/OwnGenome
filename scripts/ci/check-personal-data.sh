@@ -158,6 +158,7 @@ rust/crates/og-render/tests/display_sv.rs     rs3798220: C/C
 rust/crates/og-render/tests/display_sv.rs     (["HTT", "17/20"], ["FMR1", "29/31"])
 rust/crates/og-summary/src/collect/group_c/tests.rs  REPCN:REPCI:SO:ADSP\t1/1:{n}/{n}:{n}-{n}/{n}-{n}:SPANNING/SPANNING:8/8
 rust/crates/og-summary/src/collect/group_c/tests.rs  REPCN:REPCI:SO:ADSP:ADFL:ADIR\t0/1:{smaller}/{larger}:{smaller}-{smaller}/{interval}:SPANNING/INREPEAT:8/0:0/0:0/20
+rust/crates/og-summary/src/collect/group_c/tests.rs  REPCN:REPCI:SO:ADSP\t0/1:20/40:20-20/40-40:SPANNING/SPANNING:8/8
 rust/crates/og-summary/src/collect/group_c/tests.rs  REPCN:REPCI:SO:ADSP:ADFL:ADIR\t0/1:20/{n}:20-20/{interval}:SPANNING/{so}:8/{adsp}:0/0:0/{adir}
 rust/crates/og-summary/src/collect/group_c/tests.rs  REPCN:REPCI:SO:ADSP:ADFL:ADIR\t0/1:4/{n}:4-4/{ci}:SPANNING/{support}:8/{spanning}:0/0:0/{in_repeat}
 rust/crates/og-summary/src/collect/group_c/tests.rs  REPCN:REPCI:SO:ADSP\t0/1:12/{n}:12-12/{n}-{n}:SPANNING/SPANNING:8/8

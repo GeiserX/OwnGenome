@@ -1,0 +1,13 @@
+[
+ {
+  "LocusId": "NORM",
+  "LocusStructure": "(CAG)*",
+  "ReferenceRegion": "chr1:100-160",
+  "VariantType": "Repeat",
+  "NoThresholds": "STRchive gives no benign maximum. The reference span cannot establish one for this motif.",
+  "Disease": "NORM",
+  "Source": "STRchive",
+  "SourceId": "NORM_GENE",
+  "SourceDisplay": "STRchive-t1"
+ }
+]
