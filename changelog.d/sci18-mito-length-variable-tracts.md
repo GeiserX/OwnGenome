@@ -1,0 +1,1 @@
+- The mitochondrial report now treats indels in the D-loop AC repeat (m.514-524) and the C run at m.568-573 as length variants, like the two poly-C tracts: they are listed apart and no longer counted as heteroplasmy. A base change in those two repeats still counts. The list and its labels now say "D-loop length-variable tracts" and name all four tracts.

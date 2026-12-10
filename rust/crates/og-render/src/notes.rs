@@ -251,8 +251,9 @@ pub fn roh_note_key(af_used: Option<&pycompat::json::Value>) -> &'static str {
 pub const CNVPYTOR_NOTE: &str = "Filtered: e-value below 0.01, under half of the reads with mapping quality 0 (q0) and \
     under half N bases (pN), no overlap with a centromere or heterochromatin band, and no \
     chrY call when the declared sex is female.";
-pub const MITO_POLYC_NOTE: &str = "Length heteroplasmy in the D-loop poly-C tracts is found in most people and is usually \
-    technical; it is listed here and not counted as heteroplasmy.";
+pub const MITO_POLYC_NOTE: &str = "Length heteroplasmy in the D-loop length-variable tracts (the C runs at m.303-315, \
+    m.568-573 and m.16184-16193, and the AC repeat at m.514-524) is found in most people and is \
+    usually technical; it is listed here and not counted as heteroplasmy.";
 pub const MITO_NOTE: &str = "ClinVar and gnomAD v3.1 (chrM sites) annotate the calls in step 20. MITOMAP \
     (mitomap.org) has the curated disease status of mtDNA variants; it is a manual lookup, \
     as it refuses scripted requests.";

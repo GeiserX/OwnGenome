@@ -1,5 +1,5 @@
 //! Step 20's chrM section: the PASS calls and the heteroplasmic ones, the
-//! poly-C tracts counted apart, the annotation table with its ClinVar
+//! D-loop length-variable tracts counted apart, the annotation table with its ClinVar
 //! classes, the confirmed variants of `assets/mito_confirmed.tsv`, the large
 //! deletions and the mtDNA copy number. A heteroplasmic call near the
 //! origin of the circular reference, or under 10% AF, stays counted and
@@ -21,6 +21,13 @@ use std::collections::HashSet;
 
 /// The D-loop poly-C tracts, rCRS m.303-315 and m.16184-16193.
 const POLYC_TRACTS: [(i128, i128); 2] = [(303, 315), (16184, 16193)];
+/// The other two length-variable repeats of the D-loop: the AC repeat at
+/// m.514-523 (the common m.523-524 AC deletion) and the C run at m.568-573.
+/// Only a length change counts there: a base change stays a heteroplasmy.
+const LENGTH_REPEATS: [(i128, i128); 2] = [(514, 524), (568, 573)];
+/// All four length-variable tracts, in rCRS order, as the reports name them.
+const LENGTH_VARIABLE_TRACTS: [(i128, i128); 4] =
+    [(303, 315), (514, 524), (568, 573), (16184, 16193)];
 /// The two ends of the control region, next to the origin of the circular
 /// reference: reads that span the origin align poorly at both edges, unless
 /// the shifted-reference pass called them again ([`SHIFTED_MARK`]).
@@ -91,8 +98,12 @@ fn overlaps(regions: &[(i128, i128)], pos: i128, r: &str, a: &str) -> bool {
     regions.iter().any(|(a, b)| lo <= *b && hi >= *a)
 }
 
+/// Whether a call is in a length-variable tract: any call that touches a
+/// poly-C tract, or an indel that touches the AC repeat or the m.568-573 C
+/// run.
 pub fn in_polyc(pos: i128, r: &str, a: &str) -> bool {
     overlaps(&POLYC_TRACTS, pos, r, a)
+        || (n_chars(r) != n_chars(a) && overlaps(&LENGTH_REPEATS, pos, r, a))
 }
 
 /// Whether the bases an allele changes touch either end of the control
@@ -620,7 +631,11 @@ pub fn mito(c: &Ctx<'_>) -> Out {
     out.put("polyc_heteroplasmic", Value::Array(polyc));
     out.put(
         "polyc_tracts",
-        strs(POLYC_TRACTS.iter().map(|(a, b)| format!("m.{a}-{b}"))),
+        strs(
+            LENGTH_VARIABLE_TRACTS
+                .iter()
+                .map(|(a, b)| format!("m.{a}-{b}")),
+        ),
     );
     out.put("annotation", ann.val());
     out.put("heteroplasmic_origin_edge", super::util::count(het_edge));
@@ -658,6 +673,46 @@ mod tests {
         assert!(in_polyc(315, "C", "T"));
         assert!(!in_polyc(316, "C", "T"));
         assert!(!in_polyc(302, "A", "G"));
+        // The AC repeat and the m.568-573 C run: indels only.
+        assert!(in_polyc(513, "GCA", "G"));
+        assert!(in_polyc(513, "G", "GCA"));
+        assert!(in_polyc(567, "A", "AC"));
+        assert!(in_polyc(567, "AC", "A"));
+        assert!(!in_polyc(516, "C", "T"));
+        assert!(!in_polyc(570, "C", "T"));
+        assert!(!in_polyc(574, "A", "AC"));
+    }
+
+    #[test]
+    fn indels_in_the_ac_repeat_and_hv3_c_run_are_length_variants() {
+        let d = section(
+            "chrM\t513\t.\tGCA\tG\t50\tPASS\t.\tGT:AF\t0/1:0.40\n\
+             chrM\t516\t.\tC\tT\t50\tPASS\t.\tGT:AF\t0/1:0.30\n\
+             chrM\t567\t.\tA\tAC\t50\tPASS\t.\tGT:AF\t0/1:0.30\n\
+             chrM\t16189\t.\tT\tC\t50\tPASS\t.\tGT:AF\t0/1:0.50\n",
+            "",
+        );
+        // Only the base change at m.516 counts as heteroplasmy.
+        assert_eq!(at(&d, &["heteroplasmic"]), &Value::Int(1));
+        let sites = items(at(&d, &["heteroplasmic_sites"]));
+        assert_eq!(sites.len(), 1);
+        assert_eq!(at(&sites[0], &["pos"]), &Value::Int(516));
+        let listed: Vec<&Value> = items(at(&d, &["polyc_heteroplasmic"]))
+            .iter()
+            .map(|x| at(x, &["variant"]))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                &s("chrM:513 GCA>G"),
+                &s("chrM:567 A>AC"),
+                &s("chrM:16189 T>C")
+            ]
+        );
+        assert_eq!(
+            at(&d, &["polyc_tracts"]),
+            &strs(["m.303-315", "m.514-524", "m.568-573", "m.16184-16193"])
+        );
     }
 
     #[test]
