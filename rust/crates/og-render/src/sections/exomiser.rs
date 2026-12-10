@@ -12,6 +12,21 @@ use crate::{html, text};
 
 const PATH: &str = "sections.exomiser.data";
 
+/// The caveat of a run on genotyping-array calls, whose variants each carry
+/// a `call_evidence` label. The live page says the same.
+pub const ARRAY_NOTE: &str = "These variants come from a genotyping array (a consumer chip), not from \
+    sequencing reads. Exomiser has no read evidence to check them against, and a rare variant \
+    called on a chip is often a false positive: confirm any variant here with clinical testing \
+    before acting on it.";
+
+/// A variant's array label (`call_evidence`), when it has one.
+fn call_evidence(v: &Value, path: &str) -> Result<Option<String>, Malformed> {
+    get(v, "call_evidence", path)?
+        .filter(|e| truthy(e))
+        .map(py)
+        .transpose()
+}
+
 /// The terms searched, each with its label when it has one; `.` for none.
 pub fn terms(d: &Section<'_>) -> Result<String, Malformed> {
     let p = format!("{PATH}.terms[]");
@@ -198,6 +213,7 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         }
         let gp = format!("{PATH}.genes[]");
         let vp = format!("{gp}.variants[]");
+        let mut array = false;
         for g in genes {
             let f = |k: &str| need(g, k, &gp).and_then(py);
             w.push(format!(
@@ -216,8 +232,15 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
                 } else {
                     format!("; {}", py(disease)?)
                 };
+                let held = match call_evidence(v, &vp)? {
+                    Some(e) => {
+                        array = true;
+                        format!(" ({e})")
+                    }
+                    None => String::new(),
+                };
                 w.push(format!(
-                    "       {} {} {} {} ACMG {}{disease}",
+                    "       {} {}{held} {} {} ACMG {}{disease}",
                     f("variant")?,
                     named_genotype(&f("genotype")?, &members),
                     f("consequence")?,
@@ -225,6 +248,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
                     f("acmg")?
                 ));
             }
+        }
+        if array {
+            w.push(format!("  {ARRAY_NOTE}"));
         }
         w.push(format!(
             "  {EXOMISER_NOTE} In words: exomiser/{sample}_exomiser.txt"
@@ -253,6 +279,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         let vp = format!("{gp}.variants[]");
         let members = members(&d)?;
         let mut rows = Vec::new();
+        let mut array = false;
         for g in genes(&d)? {
             for (i, v) in list(Some(need(g, "variants", &gp)?), &vp)?
                 .iter()
@@ -268,9 +295,14 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                     vec![Cell::Text(String::new()); 5]
                 };
                 let variant = f("variant")?;
+                let mut sub = format!("{} {}", f("consequence")?, f("hgvs")?);
+                if let Some(e) = call_evidence(v, &vp)? {
+                    array = true;
+                    sub += &format!("; {e}");
+                }
                 row.push(Cell::Sub(
                     format!("{variant} {}", named_genotype(&f("genotype")?, &members)),
-                    format!("{} {}", f("consequence")?, f("hgvs")?),
+                    sub,
                 ));
                 row.push(Cell::Text(f("acmg")?));
                 row.push(Cell::Text(f("disease")?));
@@ -312,6 +344,9 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                 layout: Layout::Indented,
             }));
             card.body.push(Line::ViewerNote);
+        }
+        if array {
+            card.caveats.push(ARRAY_NOTE);
         }
         card.caveats.push(EXOMISER_NOTE);
         card.body.push(Line::Note(format!(

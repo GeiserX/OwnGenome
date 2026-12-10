@@ -1189,6 +1189,7 @@ name = "og-reports"
 version = "1.0.1"
 dependencies = [
  "indexmap",
+ "og-clinvar",
  "og-filters",
  "og-io",
  "og-tsv",
