@@ -78,10 +78,11 @@ match() {
 
 # The added lines that hold "://", and the fence lines added or removed, each
 # with its file. Header lines come before a file's first @@; after it every
-# line starting with + or - is content (with -U0 there is no context).
+# line starting with + or - is content (with -U0 there is no context). Git ends a
+# +++ header with a TAB when the name holds a space: drop it first.
 awk '
   /^diff --git / { hunk = 0; path = ""; next }
-  !hunk && /^\+\+\+ / { path = substr($0, 5); sub(/^"?b\//, "", path); sub(/"$/, "", path); next }
+  !hunk && /^\+\+\+ / { path = substr($0, 5); sub(/\t$/, "", path); sub(/^"?b\//, "", path); sub(/"$/, "", path); next }
   /^@@/ { hunk = 1; next }
   hunk && /^\+/ && index($0, "://") { print "url\t" path }
   hunk && /^[-+][ \t]*(```|~~~)/ && path ~ /\.md$/ { print "fence\t" path }
