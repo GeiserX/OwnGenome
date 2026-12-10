@@ -2,7 +2,7 @@ system	phenotype	genotype	confidence	note
 ABO	not determined	.	not determined	ABO c.261delG: covered (no VCF genotype; BAM depth alone gives no allele call); ABO c.802G>A: covered (no VCF genotype; BAM depth alone gives no allele call); ABO c.803G>C: covered (no VCF genotype; BAM depth alone gives no allele call)
 RhD	not determined	RHD copies by read depth 2.00	not determined	RHD pseudogene (RHD*08N.01) not checked: RHD c.487-19_504dup: covered; RHD c.609G>A: covered
 RhCE	not determined	.	not determined	RHCE c.307C>T: covered (no VCF genotype; BAM depth alone gives no allele call); RHCE c.676G>C: covered (no VCF genotype; BAM depth alone gives no allele call)
-Kell	not determined	.	not determined	KEL c.578C>T: low depth (no VCF record and 3 reads at MAPQ 20 (fewer than 8)); KEL c.841C>T: covered (no VCF genotype; BAM depth alone gives no allele call); KEL c.1790T>C: covered (no VCF genotype; BAM depth alone gives no allele call)
+Kell	not determined	.	not determined	KEL c.578C>T: low depth (no VCF record and 3.0 reads at MAPQ 20 (fewer than 8)); KEL c.841C>T: covered (no VCF genotype; BAM depth alone gives no allele call); KEL c.1790T>C: covered (no VCF genotype; BAM depth alone gives no allele call)
 Duffy	not determined	.	not determined	ACKR1 c.125G>A: covered (no VCF genotype; BAM depth alone gives no allele call); ACKR1 c.-67T>C: covered (no VCF genotype; BAM depth alone gives no allele call)
 Kidd	not determined	.	not determined	SLC14A1 c.838G>A: covered (no VCF genotype; BAM depth alone gives no allele call)
 MNS	not determined	.	not determined	GYPA c.59T>C: covered (no VCF genotype; BAM depth alone gives no allele call); GYPB c.143C>T: covered (no VCF genotype; BAM depth alone gives no allele call)
@@ -10,7 +10,7 @@ Lutheran	not determined	.	not determined	BCAM c.230G>A: covered (no VCF genotype
 Diego	not determined	.	not determined	SLC4A1 c.2561C>T: covered (no VCF genotype; BAM depth alone gives no allele call)
 Dombrock	not determined	.	not determined	ART4 c.793G>A: covered (no VCF genotype; BAM depth alone gives no allele call)
 Colton	not determined	.	not determined	AQP1 c.134C>T: covered (no VCF genotype; BAM depth alone gives no allele call)
-Vel	not determined	.	not determined	no null row of Vel was determined; SMIM1 c.64_80delAGCCTAGGGGCTGTGTC: low depth (no VCF record and 2 reads at MAPQ 20 (fewer than 8))
+Vel	not determined	.	not determined	no null row of Vel was determined; SMIM1 c.64_80delAGCCTAGGGGCTGTGTC: low depth (no VCF record and 2.0 reads at MAPQ 20 (fewer than 8))
 Langereis	not determined	.	not determined	no null row of Langereis was determined; ABCB6 c.2383_2385delCTC: covered (no VCF genotype; BAM depth alone gives no allele call); ABCB6 c.2351+1G>A: covered (no VCF genotype; BAM depth alone gives no allele call); ABCB6 c.2256+2T>G: covered (no VCF genotype; BAM depth alone gives no allele call)
 Junior	not determined	.	not determined	no null row of Junior was determined; ABCG2 c.1820+1G>A: covered (no VCF genotype; BAM depth alone gives no allele call); ABCG2 c.1789_1790insT: covered (no VCF genotype; BAM depth alone gives no allele call); ABCG2 c.1723C>T: covered (no VCF genotype; BAM depth alone gives no allele call)
 H	not determined	.	not determined	no null row of H was determined; FUT1 c.1051G>T: covered (no VCF genotype; BAM depth alone gives no allele call); FUT1 c.1047G>C: covered (no VCF genotype; BAM depth alone gives no allele call); FUT1 c.980A>C: covered (no VCF genotype; BAM depth alone gives no allele call)

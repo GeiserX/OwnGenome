@@ -815,7 +815,7 @@ pub fn apply_depth(sites: &mut Genotyped, depth: Option<&HashMap<String, f64>>) 
                 s.status = Status::LowDepth;
                 s.note = format!(
                     "no VCF record and {} reads at MAPQ 20 (fewer than {})",
-                    pycompat::fmt::fixed(d, 0),
+                    pycompat::fmt::fixed(d, 1),
                     MIN_DEPTH as i64
                 );
             }
@@ -1078,7 +1078,7 @@ mod tests {
         assert_eq!(g["b"].status, Status::LowDepth);
         assert_eq!(
             g["b"].note,
-            "no VCF record and 8 reads at MAPQ 20 (fewer than 8)"
+            "no VCF record and 7.9 reads at MAPQ 20 (fewer than 8)"
         );
         assert_eq!(g["c"].status, Status::NoCall);
         apply_depth(&mut g, None);
