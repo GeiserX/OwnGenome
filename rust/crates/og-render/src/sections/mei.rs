@@ -34,6 +34,48 @@ fn site_cell(site: &Value, key: &str) -> Result<String, Malformed> {
     }
 }
 
+/// One copy at a recessive site: a carrier, not the condition.
+pub const RECESSIVE_ONE_COPY: &str = "One copy: a carrier state if confirmed. The condition needs a disease-causing change on both copies of the gene.";
+/// Two copies at a recessive site.
+pub const RECESSIVE_TWO_COPIES: &str =
+    "Two copies: the insertion may be on both copies of the gene. Confirm with long-range PCR.";
+/// MEGAnE's CN 1.5 at a recessive site.
+pub const RECESSIVE_UNCLEAR: &str = "Copy number unclear: one copy would be a carrier state, two copies would put it on both copies of the gene. Confirm with long-range PCR.";
+/// One copy at an X-linked site.
+pub const X_LINKED_ONE_COPY: &str = "One copy: in a woman, a carrier state if confirmed; in a man, his only copy of the X chromosome.";
+
+/// What the dosage of the call in a catalog window means for the site's
+/// inheritance, so a one-copy call at a recessive or X-linked site is not
+/// read as the condition itself. None for a dominant site, and for a site
+/// with no passing call (a filtered-out call is not a finding).
+pub fn reading(site: &Value) -> Option<&'static str> {
+    let Value::Object(site) = site else {
+        return None;
+    };
+    let text = |k: &str| match site.get(k) {
+        Some(Value::Str(s)) => s.as_str(),
+        _ => "",
+    };
+    if !matches!(text("status"), "seen" | "nearby call (unconfirmed)") {
+        return None;
+    }
+    // The dosage `og mei report` writes inside the call cell.
+    let call = text("call");
+    let (one, two, unclear) = (
+        call.contains(" 1 copy "),
+        call.contains(" 2 copies "),
+        call.contains(" copy number unclear (1 or 2) "),
+    );
+    let inheritance = text("inheritance").to_ascii_lowercase();
+    match inheritance.as_str() {
+        "autosomal recessive" if one => Some(RECESSIVE_ONE_COPY),
+        "autosomal recessive" if two => Some(RECESSIVE_TWO_COPIES),
+        "autosomal recessive" if unclear => Some(RECESSIVE_UNCLEAR),
+        "x-linked" if one => Some(X_LINKED_ONE_COPY),
+        _ => None,
+    }
+}
+
 /// The catalog caveat with the same status wording as the site table.
 pub fn note() -> &'static str {
     static NOTE: LazyLock<String> =
@@ -83,8 +125,9 @@ pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
         } else {
             format!(", {}", py(call)?)
         };
+        let reading = reading(x).map_or(String::new(), |r| format!(". {r}"));
         out.push(format!(
-            "{} {} ({}; {}): {} (depth {}{call})",
+            "{} {} ({}; {}): {} (depth {}{call}){reading}",
             f("gene")?,
             f("element")?,
             f("condition")?,
@@ -127,6 +170,8 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         ..Card::default()
     };
     if d.state.ran() || d.state == State::Other {
+        // A Reading column only when a row has one.
+        let read = sites(&d)?.iter().any(|x| reading(x).is_some());
         let mut rows = Vec::new();
         for x in sites(&d)? {
             let mut row = Vec::new();
@@ -141,22 +186,29 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             ] {
                 row.push(Cell::Text(site_cell(x, k)?));
             }
+            if read {
+                row.push(Cell::Text(reading(x).unwrap_or_default().to_owned()));
+            }
             rows.push(row);
+        }
+        let mut head = [
+            "Gene",
+            "Element",
+            "Condition",
+            "Inheritance",
+            "Status",
+            "Depth",
+            "Call",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        if read {
+            head.push("Reading".to_owned());
         }
         card.body = vec![
             Line::Stat("Insertions called".to_owned(), Inline::Text(counts(&d)?)),
             Line::Table(Table {
-                head: [
-                    "Gene",
-                    "Element",
-                    "Condition",
-                    "Inheritance",
-                    "Status",
-                    "Depth",
-                    "Call",
-                ]
-                .map(str::to_owned)
-                .to_vec(),
+                head,
                 rows,
                 viewer: false,
                 layout: Layout::OneLine,
@@ -188,5 +240,40 @@ mod tests {
         )
         .unwrap();
         assert_eq!(site_cell(&filtered, "status").unwrap(), "call filtered out");
+    }
+
+    /// Red first: a one-copy call at a recessive or X-linked site said
+    /// nothing about what one copy means.
+    #[test]
+    fn red_first_the_dosage_is_read_for_the_inheritance() {
+        let site = |inheritance: &str, call: &str| {
+            pycompat::json::loads(&format!(
+                r#"{{"gene":"G","element":"SVA","inheritance":"{inheritance}","status":"nearby call (unconfirmed)","call":"{call}"}}"#
+            ))
+            .unwrap()
+        };
+        let one = "chr9:105639660–. SVA_F 1 copy PASS";
+        let two = "chr9:105639660–. SVA_F 2 copies PASS";
+        let unclear = "chr9:105639660–. SVA_F copy number unclear (1 or 2) PASS";
+        for (inheritance, call, want) in [
+            ("autosomal recessive", one, Some(RECESSIVE_ONE_COPY)),
+            ("autosomal recessive", two, Some(RECESSIVE_TWO_COPIES)),
+            ("autosomal recessive", unclear, Some(RECESSIVE_UNCLEAR)),
+            ("X-linked", one, Some(X_LINKED_ONE_COPY)),
+            ("X-linked", two, None),
+            ("autosomal dominant", one, None),
+            ("autosomal recessive", ".", None),
+        ] {
+            assert_eq!(
+                reading(&site(inheritance, call)),
+                want,
+                "{inheritance} {call}"
+            );
+        }
+        let filtered = pycompat::json::loads(
+            r#"{"inheritance":"autosomal recessive","status":"call filtered out (LC)","call":"chr9:1–. SVA_F 1 copy LC"}"#,
+        )
+        .unwrap();
+        assert_eq!(reading(&filtered), None);
     }
 }

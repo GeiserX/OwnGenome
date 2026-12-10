@@ -793,3 +793,12 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+report-render	m-optin-ok	m-optin-ok.txt	MEI rows read the dosage of a call at a recessive or X-linked site as a carrier state
+report-render	m-optin-ok	m-optin-ok.html	MEI rows read the dosage of a call at a recessive or X-linked site as a carrier state
+report-render	m-optin-stale	m-optin-stale.txt	MEI rows read the dosage of a call at a recessive or X-linked site as a carrier state
+report-render	m-optin-stale	m-optin-stale.html	MEI rows read the dosage of a call at a recessive or X-linked site as a carrier state
+report-render	m-optin-since	m-optin-since.txt	MEI rows read the dosage of a call at a recessive or X-linked site as a carrier state
+report-render	m-optin-since	m-optin-since.html	MEI rows read the dosage of a call at a recessive or X-linked site as a carrier state
+report-render	m-optin-partial	m-optin-partial.txt	MEI rows read the dosage of a call at a recessive or X-linked site as a carrier state
+report-render	m-optin-partial	m-optin-partial.html	MEI rows read the dosage of a call at a recessive or X-linked site as a carrier state
+report-render	m-optin-odd	m-optin-odd.html	MEI rows read the dosage of a call at a recessive or X-linked site as a carrier state
