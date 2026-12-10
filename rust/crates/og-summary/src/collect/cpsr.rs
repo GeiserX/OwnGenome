@@ -267,9 +267,15 @@ fn compare(
         if is(&final_) && matches!(mine.as_str(), "benign" | "likely benign") {
             own_benign += 1;
         }
-        let is_plp = is(&final_) || is(&mine);
-        let differ = classifications_disagree(&clinvar, &mine);
-        if !(is_plp || differ) {
+        // The final class is the reported call: a row whose final class is
+        // set and not P/LP, but that CPSR's own rules call P/LP (ClinVar
+        // overrode them), is a disagreement, not a P/LP row. A row with no
+        // final class keeps CPSR's own P/LP call.
+        let final_set = !final_.is_empty();
+        let final_plp = is(&final_) || (!final_set && is(&mine));
+        let own_only_plp = final_set && is(&mine) && !is(&final_);
+        let differ = classifications_disagree(&clinvar, &mine) || own_only_plp;
+        if !(final_plp || differ) {
             continue;
         }
         let v = cpsr_variant(cell(r, "VAR_ID"), cell(r, "GENOMIC_CHANGE"))
@@ -336,7 +342,7 @@ fn compare(
             x.insert("call_evidence".into(), Value::Str(reason.to_owned()));
         }
         if let Some(t) = &cdna
-            && is_plp
+            && (final_plp || own_only_plp)
         {
             let found = v.as_ref().and_then(|h| {
                 t.get(&(
@@ -358,7 +364,7 @@ fn compare(
         if differ {
             disagree.push(x.clone());
         }
-        if is_plp {
+        if final_plp {
             plp.push(x);
         }
     }

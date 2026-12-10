@@ -1,0 +1,1 @@
+- The CPSR counts of P/LP rows (below the depth floor, needing confirmation, cDNA read check) and the live CPSR table now hold only rows whose final class is P/LP. A row that only CPSR's own rules call P/LP, where a trusted ClinVar record set a benign or uncertain final class, is listed with the classification disagreements instead.
