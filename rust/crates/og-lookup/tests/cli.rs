@@ -401,3 +401,85 @@ fn opted_out_lookup_refuses_old_summaries_and_hides_secondary_clinvar() {
     assert!(out.contains("Breast cancer"));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// With secondary findings off, a neighbouring ACMG SF gene that VEP lists
+/// only as upstream or downstream does not withhold the ClinVar lines of
+/// the gene the variant lies in, nor does an overlapping SF gene when
+/// ClinVar's own gene (GENEINFO) is another. A variant in an SF gene, by
+/// ClinVar's gene or by its consequence, prints one withheld line instead
+/// of dropping the ClinVar lines without a word.
+#[test]
+fn opted_out_lookup_withholds_by_the_variants_gene_not_a_neighbour() {
+    let dir = std::env::temp_dir().join(format!("og-lookup-sf-neighbour-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("vcf")).unwrap();
+    std::fs::create_dir_all(dir.join("vep")).unwrap();
+    let gvcf = dir.join("vcf/S.g.vcf");
+    let annotated = dir.join("vep/S_vep.vcf");
+    let header = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+    let positions = [201, 202, 203, 204, 205];
+    let gt: String = positions
+        .iter()
+        .map(|p| format!("chr1\t{p}\t.\tA\tT\t.\tPASS\t.\tGT\t0/1\n"))
+        .collect();
+    std::fs::write(&gvcf, format!("{header}{gt}")).unwrap();
+    std::fs::write(
+        &annotated,
+        format!(
+            "##INFO=<ID=CSQ,Description=\"Format: Allele|Consequence|SYMBOL|IMPACT|ClinVar_CLNSIG|CLIN_SIG\">\n\
+             {header}\
+             chr1\t201\t.\tA\tT\t.\tPASS\tCSQ=T|missense_variant|XPC|MODERATE|Pathogenic|pathogenic,T|downstream_gene_variant|TMEM43|MODIFIER||;CLNDN=Neighbour_test_condition_one\tGT\t0/1\n\
+             chr1\t202\t.\tA\tT\t.\tPASS\tCSQ=T|intron_variant|FAS|MODIFIER|Pathogenic|,T|intron_variant|ACTA2|MODIFIER||;GENEINFO=FAS:355;CLNDN=Neighbour_test_condition_two\tGT\t0/1\n\
+             chr1\t203\t.\tA\tT\t.\tPASS\tCSQ=T|missense_variant|MYH7|MODERATE|Pathogenic|pathogenic;CLNDN=Hidden_test_condition_three\tGT\t0/1\n\
+             chr1\t204\t.\tA\tT\t.\tPASS\tCSQ=T|upstream_gene_variant|CFTR|MODIFIER|Pathogenic|;GENEINFO=MYH7:4625;CLNDN=Hidden_test_condition_four\tGT\t0/1\n\
+             chr1\t205\t.\tA\tT\t.\tPASS\tCSQ=T|upstream_gene_variant|MYH7|MODIFIER|Pathogenic|;CLNDN=Hidden_test_condition_five\tGT\t0/1\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(dir.join(".owngenome-secondary-findings"), "false\n").unwrap();
+    let mut args = vec![
+        "query",
+        "--gvcf",
+        gvcf.to_str().unwrap(),
+        "--annotated",
+        annotated.to_str().unwrap(),
+    ];
+    let sites: Vec<String> = positions.iter().map(|p| format!("chr1:{p}")).collect();
+    args.extend(sites.iter().map(String::as_str));
+    let (rc, out, err) = og(&args);
+    assert_eq!(rc, 0, "{err}");
+    let block = |p: u32| {
+        out.split(&format!("== chr1:{p}"))
+            .nth(1)
+            .unwrap()
+            .split("\n== ")
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+    for (p, condition) in [
+        (201, "Neighbour test condition one"),
+        (202, "Neighbour test condition two"),
+    ] {
+        let b = block(p);
+        assert!(
+            b.contains("ClinVar (pipeline's ClinVar file): Pathogenic"),
+            "{b}"
+        );
+        assert!(b.contains(condition), "{b}");
+        assert!(!b.contains("withheld"), "{b}");
+    }
+    for (p, condition) in [
+        (203, "Hidden test condition three"),
+        (204, "Hidden test condition four"),
+        (205, "Hidden test condition five"),
+    ] {
+        let b = block(p);
+        assert!(
+            b.contains("ClinVar classification withheld: secondary findings are off (gene MYH7)"),
+            "{b}"
+        );
+        assert!(!b.contains("Pathogenic") && !b.contains(condition), "{b}");
+        assert_eq!(b.matches("withheld").count(), 1, "{b}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
