@@ -139,7 +139,9 @@ fn filtered(r: &Rec) -> bool {
 }
 
 /// Evidence that prevents a genotype from being used as a call. A missing
-/// depth or quality field is common in imported genotype files.
+/// depth or quality field is common in imported genotype files, so one
+/// missing field does not hold a call. A multi-base reference block with
+/// neither MIN_DP nor GQ does: nothing bounds the depth at the queried base.
 fn call_problem(r: &Rec) -> Option<&'static str> {
     let value = |key| r.fmt(key).and_then(|v| v.parse::<i64>().ok());
     let depth = if r.is_block() {
@@ -153,6 +155,10 @@ fn call_problem(r: &Rec) -> Option<&'static str> {
         Some("genotype quality below 20")
     } else if filtered(r) {
         Some("record failed the caller's filter")
+    } else if r.is_block() && r.end > r.pos && value("MIN_DP").is_none() && value("GQ").is_none() {
+        // A multi-base block's DP is not a per-base depth (GATK writes the
+        // median); without MIN_DP or a block GQ nothing bounds this base.
+        Some("depth not verified at this base: the block has no MIN_DP or GQ")
     } else {
         None
     }
@@ -914,6 +920,74 @@ mod tests {
                 Some("female"),
             ),
             "genotype: A (hemizygous reference, inside the reference block chrM:1500-1600)"
+        );
+    }
+
+    #[test]
+    fn site_genotype_holds_a_multi_base_block_without_min_dp_or_gq() {
+        let rec = |l: &str| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap();
+        let run_site = |pos: u64, line: &str| {
+            let g = Region {
+                csq: Csq::default(),
+                records: vec![rec(line)],
+            };
+            let row = Row {
+                kind: "site",
+                chrom: "chr1".into(),
+                start: pos,
+                end: pos,
+                ref_: "A".into(),
+                source: "position".into(),
+            };
+            let mut out = String::new();
+            write(
+                &Ask {
+                    query: "q",
+                    row: &row,
+                    gvcf: &g,
+                    ann: None,
+                    summary: None,
+                    hide_secondary: false,
+                },
+                &mut out,
+            )
+            .unwrap();
+            out.lines().nth(1).unwrap().trim().to_owned()
+        };
+
+        // A block-level DP is not the depth at an interior base.
+        assert_eq!(
+            run_site(150, "chr1\t100\t.\tA\t<*>\t0\t.\tEND=200\tGT:DP\t0/0:30"),
+            "genotype: no usable call (depth not verified at this base: the block has no MIN_DP or GQ; VCF GT 0/0)"
+        );
+        assert_eq!(
+            run_site(150, "chr1\t100\t.\tA\t<*>\t0\t.\tEND=200\tGT\t0/0"),
+            "genotype: no usable call (depth not verified at this base: the block has no MIN_DP or GQ; VCF GT 0/0)"
+        );
+        // The block's GQ is its minimum over the block, so it still bounds the base.
+        assert_eq!(
+            run_site(
+                150,
+                "chr1\t100\t.\tA\t<*>\t0\t.\tEND=200\tGT:GQ:DP\t0/0:30:30"
+            ),
+            "genotype: A/A (homozygous reference, inside the reference block chr1:100-200)"
+        );
+        // A single-base reference record's DP is the depth at that base.
+        assert_eq!(
+            run_site(150, "chr1\t150\t.\tA\t.\t0\tRefCall\t.\tGT:DP\t0/0:30"),
+            "genotype: no usable call (record failed the caller's filter; VCF GT 0/0)"
+        );
+        assert_eq!(
+            run_site(150, "chr1\t150\t.\tA\t<*>\t0\t.\tEND=150\tGT:DP\t0/0:30"),
+            "genotype: A/A (homozygous reference, inside the reference block chr1:150-150)"
+        );
+        // Unchanged: a block with MIN_DP and no GQ.
+        assert_eq!(
+            run_site(
+                150,
+                "chr1\t100\t.\tA\t<*>\t0\t.\tEND=200\tGT:MIN_DP\t0/0:25"
+            ),
+            "genotype: A/A (homozygous reference, inside the reference block chr1:100-200)"
         );
     }
 }
