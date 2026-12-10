@@ -1783,7 +1783,8 @@
        "gnomad_max_hl": ".",
        "polyc": true,
        "origin_edge": true,
-       "low_af": false
+       "low_af": false,
+       "artifact_prone": true
       },
       {
        "pos": "500",

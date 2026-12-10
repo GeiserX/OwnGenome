@@ -187,14 +187,22 @@ else
 fi
 
 echo "[4/8] Filtering variants..."
+# FilterMutectCalls, then GATK's artifact-prone site mask, as GATK's
+# mitochondria pipeline (AlignAndCall.wdl) and gnomAD apply it: a call at
+# m.301, m.302, m.310, m.316, m.3107 or m.16182, where the sequence context
+# makes real variants hard to tell from artifacts, gets FILTER
+# artifact_prone_site. The calls stay in the VCF; the summary lists them
+# flagged, outside the heteroplasmic count.
+# shellcheck disable=SC2016  # $1 to $4 belong to the inner bash
 run_in --cpus 2 --memory 4g -e JAVA_TOOL_OPTIONS="$(jvm_opts 4g)" \
-  "$GATK_IMAGE" \
-  gatk FilterMutectCalls \
-    -R "${REF_FASTA_C}" \
-    -V "$FILTER_IN" \
-    --stats "${RAW_C}.stats" \
-    --mitochondria-mode \
-    -O "/genome/${SAMPLE}/mito/${SAMPLE}_chrM_mutect2_filtered.vcf.gz"
+  "$GATK_IMAGE" bash -euo pipefail -c '
+    gatk FilterMutectCalls -R "$1" -V "$2" --stats "$3" --mitochondria-mode -O "$4.fmc.vcf.gz"
+    printf "chrM\t300\t301\nchrM\t301\t302\nchrM\t309\t310\nchrM\t315\t316\nchrM\t3106\t3107\nchrM\t16181\t16182\n" > "$4.mask.bed"
+    gatk IndexFeatureFile -I "$4.mask.bed"
+    gatk VariantFiltration -R "$1" -V "$4.fmc.vcf.gz" --apply-allele-specific-filters \
+      --mask "$4.mask.bed" --mask-name artifact_prone_site -O "$4"
+    rm -f "$4.fmc.vcf.gz" "$4.fmc.vcf.gz.tbi" "$4.mask.bed" "$4.mask.bed.idx"
+  ' _ "${REF_FASTA_C}" "$FILTER_IN" "${RAW_C}.stats" "/genome/${SAMPLE}/mito/${SAMPLE}_chrM_mutect2_filtered.vcf.gz"
 
 echo "[5/8] Marking possible NuMTs..."
 # Median autosomal depth: the depth at which half of the chr1-22 bases are

@@ -180,6 +180,19 @@ fn live_mito_table_names_the_flagged_sites() {
 }
 
 #[test]
+fn live_mito_table_flags_a_call_at_an_artifact_prone_site() {
+    let mito = mito_without_annotation(
+        r#"{"pos": 16182, "ref": "A", "alt": "C", "af": 0.3, "origin_edge": false, "low_af": false, "artifact_prone": true},
+           {"pos": 11778, "ref": "G", "alt": "A", "af": 0.42, "origin_edge": false, "low_af": false}"#,
+    );
+    assert!(
+        mito.contains(r#"["m.16182A>C", "30.0%", "artifact-prone site"]"#),
+        "{mito}"
+    );
+    assert!(mito.contains(r#"["m.11778G>A", "42.0%", ""]"#), "{mito}");
+}
+
+#[test]
 fn live_mito_table_has_no_flags_column_when_nothing_is_flagged() {
     let mito = mito_without_annotation(
         r#"{"pos": 11778, "ref": "G", "alt": "A", "af": 0.42, "origin_edge": false, "low_af": false}"#,
