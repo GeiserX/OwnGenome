@@ -12,7 +12,8 @@
 # Ids of 1, 2, 3, 40 and 41 characters. Each must reach CPSR as 3..40
 # characters (unchanged when already inside), and leave
 # <id>.cpsr.grch38.html and <id>.cpsr.grch38.classification.tsv.gz, and no
-# file under the other name.
+# file under the other name. scripts/17-cpsr.sh also records the VCF CPSR
+# read (cpsr/<id>_cpsr_input_vcf.txt), from vcf/ or the folder VCF_DIR names.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -186,6 +187,28 @@ for id in "${IDS[@]}"; do
   check_argv "scripts/17-cpsr.sh" "$id" "${WORK}/argv-17-${#id}"
   check_files "scripts/17-cpsr.sh" "$id" "${GD}/${id}/cpsr" html classification.tsv.gz conf.yaml
 done
+
+# --- scripts/17-cpsr.sh records the VCF CPSR read -----------------------------------
+# The reports read each P/LP row's call in that VCF; VCF_DIR moves it out of
+# vcf/, whose file may then be another callset.
+id=abc
+check_input() {
+  local got
+  got=$(cat "${GD}/${id}/cpsr/${id}_cpsr_input_vcf.txt" 2>/dev/null) || got="(no record)"
+  if [ "$got" = "$1" ]; then pass "scripts/17-cpsr.sh ${2}: records ${got}"
+  else fail "scripts/17-cpsr.sh ${2}: recorded '${got}', want '${1}'"; fi
+}
+check_input "vcf/${id}.vcf.gz" "default VCF_DIR"
+mkdir -p "${GD}/${id}/vcf_long"
+: > "${GD}/${id}/vcf_long/${id}.vcf.gz"
+: > "${WORK}/argv-17-vcf-dir"
+if ! CPSR_ARGV="${WORK}/argv-17-vcf-dir" PATH="${WORK}/bin:${PATH}" GENOME_DIR="$GD" VCF_DIR=vcf_long \
+     bash "${REPO}/scripts/17-cpsr.sh" "$id" > "${WORK}/17-vcf-dir.log" 2>&1; then
+  fail "scripts/17-cpsr.sh VCF_DIR=vcf_long exited non-zero: $(tail -3 "${WORK}/17-vcf-dir.log" | tr '\n' '|')"
+fi
+grep -q -- "-v ${GD}/${id}/vcf_long:/mnt/inputs" "${WORK}/argv-17-vcf-dir" \
+  || fail "scripts/17-cpsr.sh VCF_DIR=vcf_long: CPSR did not get vcf_long mounted"
+check_input "vcf_long/${id}.vcf.gz" "VCF_DIR=vcf_long"
 
 if [ "$FAILS" -ne 0 ]; then
   echo "${FAILS} check(s) failed"

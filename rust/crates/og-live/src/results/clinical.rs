@@ -1396,6 +1396,117 @@ mod tests {
         );
     }
 
+    /// The live page reads the call step 17 recorded as CPSR's input
+    /// (`VCF_DIR`): a `1/.` there and a GQ 5 call are not Act, and a
+    /// zygosity other than CPSR's saved one is not read as CPSR's.
+    #[test]
+    fn cpsr_rows_whose_recorded_call_is_incomplete_weak_or_another_zygosity_are_review() {
+        use og_summary::collect::{Group, Input, group_b};
+        use std::io::Write;
+        use std::path::Path;
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let sample = std::env::temp_dir().join(format!("og-live-cpsr-gt-{}", std::process::id()));
+        for folder in ["vcf", "vcf_long", "cpsr"] {
+            std::fs::create_dir_all(sample.join(folder)).unwrap();
+        }
+        let gzip = |rel: &str, body: &str| {
+            let file = std::fs::File::create(sample.join(rel)).unwrap();
+            let mut z = flate2::write::GzEncoder::new(file, flate2::Compression::default());
+            z.write_all(body.as_bytes()).unwrap();
+            z.finish().unwrap();
+        };
+        let header =
+            "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+        gzip(
+            "cpsr/S.cpsr.grch38.classification.tsv.gz",
+            concat!(
+                "VAR_ID\tSYMBOL\tCLASSIFICATION\tGENOTYPE\tCPG_MOI\tDP_CONTROL\n",
+                "17_43045700_C_T\tBRCA1\tPathogenic\thet\tAD\t40\n",
+                "13_32340300_G_A\tBRCA2\tPathogenic\thet\tAD\t40\n",
+                "1_45330000_C_T\tMUTYH\tPathogenic\thom_alt\tAR\t40\n",
+            ),
+        );
+        // vcf/ holds another callset whose calls all pass.
+        gzip(
+            "vcf/S.vcf.gz",
+            &format!(
+                "{header}{}",
+                concat!(
+                    "chr1\t45330000\t.\tC\tT\t50\tPASS\t.\tGT:GQ:DP:AD\t1/1:50:40:0,40\n",
+                    "chr13\t32340300\t.\tG\tA\t50\tPASS\t.\tGT:GQ:DP:AD\t0/1:50:40:20,20\n",
+                    "chr17\t43045700\t.\tC\tT\t50\tPASS\t.\tGT:GQ:DP:AD\t0/1:50:40:20,20\n",
+                )
+            ),
+        );
+        gzip(
+            "vcf_long/S.vcf.gz",
+            &format!(
+                "{header}{}",
+                concat!(
+                    "chr1\t45330000\t.\tC\tT\t50\tPASS\t.\tGT:GQ:DP:AD\t0/1:50:40:20,20\n",
+                    "chr13\t32340300\t.\tG\tA\t50\tPASS\t.\tGT:GQ:DP:AD\t0/1:5:40:20,20\n",
+                    "chr17\t43045700\t.\tC\tT\t50\tPASS\t.\tGT:DP\t1/.:40\n",
+                )
+            ),
+        );
+        std::fs::write(
+            sample.join("cpsr/S_cpsr_input_vcf.txt"),
+            "vcf_long/S.vcf.gz\n",
+        )
+        .unwrap();
+        let summary = group_b::collect(&Input {
+            sample: "S".into(),
+            sample_dir: sample.display().to_string(),
+            declared_sex: None,
+            assets: root.join("assets").display().to_string(),
+            group: Group::B,
+            tables: root.join("bin").display().to_string(),
+        })
+        .unwrap()
+        .to_json();
+        std::fs::remove_dir_all(&sample).unwrap();
+        let found: Vec<_> = crate::results::findings(&summary)
+            .unwrap()
+            .into_iter()
+            .filter(|f| f.section == "cpsr")
+            .collect();
+        let of = |gene: &str| {
+            found
+                .iter()
+                .find(|f| f.gene.as_deref() == Some(gene))
+                .unwrap_or_else(|| panic!("no CPSR finding for {gene}: {found:?}"))
+        };
+        for (gene, call) in [
+            (
+                "BRCA1",
+                "low confidence: no usable GT (1/. has a missing allele): call not checked",
+            ),
+            ("BRCA2", "low confidence: GQ 5 < 30"),
+            (
+                "MUTYH",
+                "low confidence: genotype 0/1 does not match CPSR's hom_alt",
+            ),
+        ] {
+            let f = of(gene);
+            assert_eq!(f.level, "review", "{gene}: {f:?}");
+            assert_eq!(f.title, format!("CPSR call for review ({gene})"));
+            assert!(
+                f.evidence.contains(&("Call".to_owned(), call.to_owned())),
+                "{gene}: {:?}",
+                f.evidence
+            );
+        }
+        // The genotype shown is the checked call's, not CPSR's stale one.
+        assert!(
+            of("MUTYH")
+                .evidence
+                .contains(&("Genotype".to_owned(), "het".to_owned())),
+            "{:?}",
+            of("MUTYH").evidence
+        );
+    }
+
     #[test]
     fn merged_clinvar_high_and_cpsr_call_without_quality_stays_review() {
         use og_summary::collect::{Group, Input, group_b};

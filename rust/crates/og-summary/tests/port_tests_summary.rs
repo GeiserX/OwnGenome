@@ -2538,3 +2538,121 @@ fn cpsr_missing_depth_is_not_checked_rather_than_passing() {
     );
     expect(cpsr, "depth_unchecked", "1");
 }
+
+/// CPSR rows whose sample call has an incomplete or out-of-range GT, more
+/// than two copies, a one-copy call with too few alt reads, or a zygosity
+/// other than CPSR's saved `GENOTYPE`.
+const CPSR_GT_TABLE: &str = concat!(
+    "VAR_ID\tSYMBOL\tCLASSIFICATION\tGENOTYPE\tCPG_MOI\tDP_CONTROL\n",
+    "17_43045700_C_T\tBRCA1\tPathogenic\thet\tAD\t40\n",
+    "13_32340300_G_A\tBRCA2\tPathogenic\thet\tAD\t40\n",
+    "22_28695800_G_A\tCHEK2\tPathogenic\thet\tAD\t40\n",
+    "1_45330000_C_T\tMUTYH\tPathogenic\thom_alt\tAR\t40\n",
+    "16_23600000_G_A\tPALB2\tPathogenic\tundefined\tAD\t40\n",
+    "X_41000000_C_T\tDEMOX\tPathogenic\thom_alt\tAD\t40\n",
+);
+
+const CPSR_GT_CALLS: &str = concat!(
+    "chr1\t45330000\t.\tC\tT\t50\tPASS\t.\tGT:GQ:DP:AD\t0/1:50:40:20,20\n",
+    "chr13\t32340300\t.\tG\tA\t50\tPASS\t.\tGT:GQ:DP:AD\t1/2:50:40:20,20\n",
+    "chr16\t23600000\t.\tG\tA\t50\tPASS\t.\tGT:GQ:DP:AD\t1/1:50:40:0,40\n",
+    "chr17\t43045700\t.\tC\tT\t50\tPASS\t.\tGT:DP\t1/.:40\n",
+    "chr22\t28695800\t.\tG\tA\t50\tPASS\t.\tGT:GQ:DP:AD\t0/1/1:50:40:20,20\n",
+    "chrX\t41000000\t.\tC\tT\t50\tPASS\t.\tGT:GQ:DP:AD\t1:50:40:30,10\n",
+);
+
+#[test]
+fn cpsr_holds_an_incomplete_gt_and_a_genotype_cpsr_did_not_save() {
+    let d = Sample::new("cpsr-gt-check", "S");
+    d.gzip("cpsr/S.cpsr.grch38.classification.tsv.gz", CPSR_GT_TABLE);
+    d.gzip("vcf/S.vcf.gz", &format!("{VCF}{CPSR_GT_CALLS}"));
+    let summary = d.collect();
+    let cpsr = data(&summary, "cpsr");
+    let call = |gene: &str| row(cpsr, "plp", "gene", gene);
+    // 1/. with a good depth and no GQ or AD: one copy is not read.
+    expect(
+        call("BRCA1"),
+        "call_check",
+        r#"["no usable GT (1/. has a missing allele): call not checked"]"#,
+    );
+    expect(call("BRCA1"), "low_confidence", "true");
+    // The record has one ALT; allele 2 is not in it.
+    expect(
+        call("BRCA2"),
+        "call_check",
+        r#"["no usable GT (1/2 names an allele the record lacks): call not checked"]"#,
+    );
+    expect(
+        call("CHEK2"),
+        "call_check",
+        r#"["no usable GT (0/1/1 has ploidy 3): call not checked"]"#,
+    );
+    // CPSR saved hom_alt, the call is 0/1: the call's zygosity is shown,
+    // and the row is held.
+    expect(
+        call("MUTYH"),
+        "call_check",
+        r#"["genotype 0/1 does not match CPSR's hom_alt"]"#,
+    );
+    expect(call("MUTYH"), "genotype", r#""het""#);
+    expect(call("MUTYH"), "low_confidence", "true");
+    // CPSR could not tell; the checked call can.
+    expect(call("PALB2"), "genotype", r#""hom_alt""#);
+    expect(call("PALB2"), "low_confidence", "false");
+    // A one-copy call with a quarter of the reads.
+    expect(
+        call("DEMOX"),
+        "call_check",
+        r#"["alt reads 0.25 of the depth on a hemizygous call"]"#,
+    );
+    expect(call("DEMOX"), "genotype", r#""hom_alt""#);
+    expect(cpsr, "call_unchecked", "3");
+    expect(cpsr, "weak_calls", "2");
+    expect(cpsr, "low_confidence", "5");
+}
+
+/// Step 17 records the VCF CPSR read; `VCF_DIR` may move it out of vcf/,
+/// whose file can then be another callset.
+#[test]
+fn cpsr_reads_the_call_in_the_vcf_step17_recorded() {
+    let d = Sample::new("cpsr-vcf-dir", "S");
+    d.gzip("cpsr/S.cpsr.grch38.classification.tsv.gz", CPSR_BRCA1);
+    d.gzip(
+        "vcf/S.vcf.gz",
+        &format!("{VCF}chr17\t43045700\t.\tC\tT\t50\tPASS\t.\tGT:GQ:DP:AD\t0/1:50:40:20,20\n"),
+    );
+    d.gzip(
+        "vcf_long/S.vcf.gz",
+        &format!("{VCF}chr17\t43045700\t.\tC\tT\t50\tPASS\t.\tGT:GQ:DP:AD\t0/1:5:40:20,20\n"),
+    );
+    // No record (a Nextflow run, an older step 17): vcf/S.vcf.gz, a good call.
+    expect(
+        row(data(&d.collect(), "cpsr"), "plp", "gene", "BRCA1"),
+        "low_confidence",
+        "false",
+    );
+    d.put("cpsr/S_cpsr_input_vcf.txt", "vcf_long/S.vcf.gz\n");
+    expect(
+        row(data(&d.collect(), "cpsr"), "plp", "gene", "BRCA1"),
+        "call_check",
+        r#"["GQ 5 < 30"]"#,
+    );
+    d.put("cpsr/S_cpsr_input_vcf.txt", "./vcf_long//S.vcf.gz\n");
+    expect(
+        row(data(&d.collect(), "cpsr"), "plp", "gene", "BRCA1"),
+        "call_check",
+        r#"["GQ 5 < 30"]"#,
+    );
+    // An input the folder does not hold: vcf/S.vcf.gz does not stand in.
+    for missing in ["vcf_gone/S.vcf.gz", "../vcf_long/S.vcf.gz", ""] {
+        d.put("cpsr/S_cpsr_input_vcf.txt", format!("{missing}\n"));
+        let summary = d.collect();
+        let cpsr = data(&summary, "cpsr");
+        expect(
+            row(cpsr, "plp", "gene", "BRCA1"),
+            "call_check",
+            r#"["CPSR's input VCF not found in the sample folder: call not checked"]"#,
+        );
+        expect(row(cpsr, "plp", "gene", "BRCA1"), "low_confidence", "true");
+    }
+}

@@ -116,6 +116,9 @@ for result in "$CPSR_STAGE/report/"*; do
   [ -e "$result" ] || break
   mv -f -- "$result" "$OUTPUT_DIR/"
 done
+# The reports read each P/LP row's call in the VCF CPSR read, which VCF_DIR
+# may move out of vcf/: record its path from the sample folder.
+printf '%s\n' "${VCF_DIR}/${SAMPLE}.vcf.gz" > "${OUTPUT_DIR}/${SAMPLE}_cpsr_input_vcf.txt"
 
 # The cDNA read check of step 06 on CPSR's P/LP rows (final class or CPSR's
 # own): spliced cDNA or expression-vector DNA in the sample gives alt reads

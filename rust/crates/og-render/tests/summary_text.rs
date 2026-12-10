@@ -1837,3 +1837,59 @@ fn rendering_an_opted_out_report_requires_a_filtered_summary_and_marks_the_outpu
         assert!(!report.contains(hidden), "{hidden}");
     }
 }
+
+/// The call step 17 recorded as CPSR's input (`VCF_DIR`), not the sample's
+/// vcf/ file: a `1/.` there is not read as a call, and a zygosity other
+/// than CPSR's saved one holds the row; both reports name the reason.
+#[test]
+fn cpsr_reports_name_an_incomplete_gt_and_a_genotype_cpsr_did_not_save() {
+    let sample = Sample::new("report-cpsr-gt", "S");
+    sample.gzip(
+        "cpsr/S.cpsr.grch38.classification.tsv.gz",
+        concat!(
+            "VAR_ID\tSYMBOL\tCLASSIFICATION\tGENOTYPE\tCPG_MOI\tDP_CONTROL\n",
+            "17_43045700_C_T\tBRCA1\tPathogenic\thet\tAD\t40\n",
+            "1_45330000_C_T\tMUTYH\tPathogenic\thom_alt\tAR\t40\n",
+        ),
+    );
+    // vcf/ holds another callset whose calls pass.
+    sample.gzip(
+        "vcf/S.vcf.gz",
+        &format!(
+            "{VCF}{}",
+            concat!(
+                "chr1\t45330000\t.\tC\tT\t50\tPASS\t.\tGT:GQ:DP:AD\t1/1:50:40:0,40\n",
+                "chr17\t43045700\t.\tC\tT\t50\tPASS\t.\tGT:GQ:DP:AD\t0/1:50:40:20,20\n",
+            )
+        ),
+    );
+    sample.gzip(
+        "vcf_long/S.vcf.gz",
+        &format!(
+            "{VCF}{}",
+            concat!(
+                "chr1\t45330000\t.\tC\tT\t50\tPASS\t.\tGT:GQ:DP:AD\t0/1:50:40:20,20\n",
+                "chr17\t43045700\t.\tC\tT\t50\tPASS\t.\tGT:DP\t1/.:40\n",
+            )
+        ),
+    );
+    sample.put("cpsr/S_cpsr_input_vcf.txt", "vcf_long/S.vcf.gz\n");
+    with_reports(&sample, |txt, html| {
+        has(
+            txt,
+            &[
+                "P/LP rows with a weak genotype call (GQ, allele balance or a filter): 1",
+                "P/LP rows whose genotype was not checked (no sample VCF, allele not resolved or no usable GT): 1",
+                "BRCA1 17:43045700 C>T: final Pathogenic; low-confidence call (no usable GT (1/. has a missing allele): call not checked): check the reads",
+                "MUTYH 1:45330000 C>T: final Pathogenic; low-confidence call (genotype 0/1 does not match CPSR's hom_alt): check the reads",
+            ],
+        );
+        has(
+            html,
+            &[
+                "no usable GT (1/. has a missing allele): call not checked",
+                "genotype 0/1 does not match CPSR&#x27;s hom_alt",
+            ],
+        );
+    });
+}

@@ -73,8 +73,9 @@ pub struct Inputs {
     /// Step 17's cDNA read check (full path).
     pub cdna: Option<String>,
     /// The sample VCF CPSR read (full path), for the call's own GQ, DP,
-    /// allele depths and filters.
-    pub vcf: Option<String>,
+    /// allele depths and filters; an error says why it cannot be read
+    /// (step 17 recorded an input the sample folder does not hold).
+    pub vcf: Option<Result<String, String>>,
 }
 
 impl Cpsr {
@@ -348,6 +349,36 @@ struct SampleCall {
     gq: Option<i128>,
     dp: Option<i128>,
     why: Vec<String>,
+    /// The checked genotype's zygosity for this ALT, in CPSR's words
+    /// (`het`, `hom_alt`, or `hemi` for a one-copy call), and its GT.
+    zygosity: Option<(&'static str, String)>,
+}
+
+/// One ALT's share of the reads in a FORMAT/AD value (`allele` 1 for the
+/// first ALT); `None` when AD is missing, not all numbers, or zero.
+fn allele_share(ad: Option<&str>, allele: usize) -> Option<f64> {
+    let n: Vec<i128> = ad?
+        .split(',')
+        .map(|x| crate::int(x).ok().filter(|v| *v >= 0))
+        .collect::<Option<_>>()?;
+    let tot: i128 = n.iter().sum();
+    if n.len() < 2 || tot <= 0 {
+        return None;
+    }
+    Some(*n.get(allele)? as f64 / tot as f64)
+}
+
+/// CPSR's `GENOTYPE` (`het`, `hom_alt`, `hom_ref`; `undefined` when it
+/// could not tell) as a zygosity to compare with the sample's call. A
+/// one-copy call and a homozygous one both hold no reference allele, which
+/// CPSR calls `hom_alt`.
+fn cpsr_zygosity(genotype: &str) -> Option<&'static str> {
+    match genotype.to_ascii_lowercase().as_str() {
+        "het" | "heterozygous" => Some("het"),
+        "hom_alt" | "homalt" | "hom" | "homozygous" | "hemi" | "hemizygous" => Some("hom_alt"),
+        "hom_ref" => Some("hom_ref"),
+        _ => None,
+    }
 }
 
 /// One pass over the sample VCF for the wanted alleles: step 23's
@@ -407,17 +438,62 @@ fn sample_calls(
             {
                 why.push(format!("FT {ft}"));
             }
-            match values
-                .get("GT")
-                .and_then(|gt| Some((gt, og_vcf::Gt::parse(str::as_bytes(gt))?)))
-            {
-                Some((gt, parsed)) if !parsed.alleles.contains(&Some(k as u32 + 1)) => {
-                    why.push(format!("genotype {gt} does not carry this allele"));
-                }
-                Some(_) => {}
+            // Only a complete haploid or diploid GT whose alleles the record
+            // has shows the call (VCF 4.5 section 1.6.2): a missing copy
+            // (`1/.`) or an allele index past the ALTs leaves it unread.
+            let alts = r[4].split(',').count();
+            let mut zygosity = None;
+            let gt = values.get("GT").copied();
+            match gt.and_then(|gt| Some((gt, og_vcf::Gt::parse(gt.as_bytes())?))) {
                 None => why.push(format!("no usable GT{UNCHECKED_CALL}")),
+                Some((gt, parsed)) => {
+                    let ploidy = parsed.alleles.len();
+                    let copies = parsed
+                        .alleles
+                        .iter()
+                        .filter(|a| **a == Some(k as u32 + 1))
+                        .count();
+                    if parsed.alleles.iter().any(Option::is_none) {
+                        why.push(format!(
+                            "no usable GT ({gt} has a missing allele){UNCHECKED_CALL}"
+                        ));
+                    } else if parsed.alleles.iter().flatten().any(|a| *a as usize > alts) {
+                        why.push(format!(
+                            "no usable GT ({gt} names an allele the record lacks){UNCHECKED_CALL}"
+                        ));
+                    } else if !(1..=2).contains(&ploidy) {
+                        why.push(format!(
+                            "no usable GT ({gt} has ploidy {ploidy}){UNCHECKED_CALL}"
+                        ));
+                    } else if copies == 0 {
+                        why.push(format!("genotype {gt} does not carry this allele"));
+                    } else if ploidy == 1 {
+                        zygosity = Some(("hemi", gt.to_owned()));
+                        // A one-copy call holds only this ALT's reads, as a
+                        // homozygous one does.
+                        if let Some(ab) = allele_share(values.get("AD").copied(), k + 1)
+                            && ab < floor.hom_ab
+                        {
+                            why.push(format!(
+                                "alt reads {} of the depth on a hemizygous call",
+                                pycompat::fmt::fixed(ab, 2)
+                            ));
+                        }
+                    } else {
+                        let z = if copies == 1 { "het" } else { "hom_alt" };
+                        zygosity = Some((z, gt.to_owned()));
+                    }
+                }
             }
-            out.insert(key, SampleCall { gq, dp, why });
+            out.insert(
+                key,
+                SampleCall {
+                    gq,
+                    dp,
+                    why,
+                    zygosity,
+                },
+            );
         }
     });
     read.map_err(|e| match e {
@@ -472,7 +548,8 @@ fn compare(
     // The sample's own call of every listed allele: CPSR's table gives
     // only its depth, which says nothing of the genotype's quality.
     let sample: Option<Result<HashMap<VarKey, SampleCall>, String>> = match &i.vcf {
-        Some(path) if !array => {
+        Some(Err(why)) if !array => Some(Err(why.clone())),
+        Some(Ok(path)) if !array => {
             let mut wanted = std::collections::HashSet::new();
             for r in rows {
                 let (.., is_plp, differ) = classes(r);
@@ -491,7 +568,9 @@ fn compare(
                 call: floor,
                 ..Default::default()
             };
-            (!wanted.is_empty()).then(|| sample_calls(path, &wanted, &check))
+            (!wanted.is_empty()).then(|| {
+                sample_calls(path, &wanted, &check).map_err(|_| "sample VCF unreadable".to_owned())
+            })
         }
         _ => None,
     };
@@ -520,6 +599,9 @@ fn compare(
             .unwrap_or_default();
         let mut gq = None;
         let mut call_dp = None;
+        // CPSR's GENOTYPE, unless the checked call shows another one.
+        let saved = stripped(r, "GENOTYPE");
+        let mut genotype = Some(saved).filter(|g| !matches!(*g, "" | "." | "NA"));
         match (&sample, &trimmed) {
             (Some(Ok(calls)), Some(k)) => match calls.get(k) {
                 Some(call) => {
@@ -530,10 +612,24 @@ fn compare(
                             why.push(w.clone());
                         }
                     }
+                    // A table older than the call, or another callset:
+                    // CPSR's zygosity is not the sample's.
+                    if let Some((zygosity, gt)) = &call.zygosity {
+                        let cpsr = cpsr_zygosity(saved);
+                        let same = cpsr.is_some_and(|c| {
+                            c == *zygosity || (c == "hom_alt" && *zygosity == "hemi")
+                        });
+                        if !same {
+                            if cpsr.is_some() {
+                                why.push(format!("genotype {gt} does not match CPSR's {saved}"));
+                            }
+                            genotype = Some(zygosity);
+                        }
+                    }
                 }
                 None => why.push("call not found in the sample VCF".to_owned()),
             },
-            (Some(Err(_)), _) => why.push(format!("sample VCF unreadable{UNCHECKED_CALL}")),
+            (Some(Err(e)), _) => why.push(format!("{e}{UNCHECKED_CALL}")),
             // Depth alone does not show the genotype: a P/LP row whose call
             // cannot be read is held for review.
             (_, None) if is_plp && !array => {
@@ -577,11 +673,12 @@ fn compare(
             },
         );
         x.insert("gene".into(), or_dot(cell(r, "SYMBOL")));
-        for (field, column) in [("genotype", "GENOTYPE"), ("inheritance", "CPG_MOI")] {
-            let value = stripped(r, column);
-            if !matches!(value, "" | "." | "NA") {
-                x.insert(field.into(), Value::Str(value.to_owned()));
-            }
+        if let Some(g) = genotype {
+            x.insert("genotype".into(), Value::Str(g.to_owned()));
+        }
+        let inheritance = stripped(r, "CPG_MOI");
+        if !matches!(inheritance, "" | "." | "NA") {
+            x.insert("inheritance".into(), Value::Str(inheritance.to_owned()));
         }
         x.insert("final".into(), or_dot(cell(r, col)));
         x.insert(

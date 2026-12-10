@@ -637,6 +637,28 @@ struct RestCtx<'a> {
     cpsr_hits: Option<&'a HitsVcf>,
 }
 
+/// The sample VCF step 17 recorded as CPSR's input (`cpsr/<sample>_cpsr_input_vcf.txt`,
+/// its path relative to the sample folder). An error is a record that cannot
+/// be read, or an input the sample folder does not hold: the sample's own
+/// `vcf/` file may be another callset, so it does not stand in.
+fn cpsr_input_vcf(record: &str, find: &Find<'_>) -> Result<(String, String), String> {
+    let line = crate::read_text(record).map_err(|_| "CPSR's input VCF record unreadable")?;
+    let rel: Vec<&str> = line
+        .lines()
+        .next()
+        .unwrap_or("")
+        .trim()
+        .split('/')
+        .filter(|part| !matches!(*part, "" | "."))
+        .collect();
+    let rel = rel.join("/");
+    let inside = !rel.is_empty() && !rel.split('/').any(|part| part == "..");
+    inside
+        .then(|| find(&[pycompat::mtime::escape(&rel)]))
+        .flatten()
+        .ok_or_else(|| "CPSR's input VCF not found in the sample folder".to_owned())
+}
+
 /// The seven sections read on the calling thread, in order.
 fn read_rest(
     ctx: RestCtx<'_>,
@@ -680,10 +702,15 @@ fn read_rest(
             None => Ok(Floor::default()),
             Some(h) => h.read.as_ref().map(|(f, _)| *f).map_err(Clone::clone),
         };
-        let primary_vcf = find(&[format!("vcf/{s}.vcf.gz"), format!("vcf/{s}.vcf")]);
+        // The VCF step 17 gave CPSR: the one it recorded (VCF_DIR picks
+        // another folder), else the sample's own.
+        let primary_vcf = match one(format!("cpsr/{s}_cpsr_input_vcf.txt")) {
+            Some((record, _)) => Some(cpsr_input_vcf(&record, find)),
+            None => find(&[format!("vcf/{s}.vcf.gz"), format!("vcf/{s}.vcf")]).map(Ok),
+        };
         let array = match &primary_vcf {
-            Some((path, _)) => has_array_header(path),
-            None => cpsr_hits.is_some_and(|h| has_array_header(&h.path)),
+            Some(Ok((path, _))) => has_array_header(path),
+            _ => cpsr_hits.is_some_and(|h| has_array_header(&h.path)),
         };
         Cpsr::read_with_call_evidence(
             &cpsr::Inputs {
@@ -692,7 +719,7 @@ fn read_rest(
                 tsv: tsv.as_ref().map(|(p, _)| p.clone()),
                 floor,
                 cdna: one(format!("cpsr/{s}_cpsr_cdna_check.tsv")).map(|(p, _)| p),
-                vcf: primary_vcf.map(|(p, _)| p),
+                vcf: primary_vcf.map(|v| v.map(|(p, _)| p)),
             },
             cpsr_hits,
             clinical,
