@@ -1,0 +1,1 @@
+- WES guide and step 7: the list of PharmCAT positions an exome does not read now includes rs12777823 (chr10:94645745), which lies between genes in the CYP2C cluster. CPIC's warfarin guideline reads it for people of African ancestry, so on an exome their warfarin recommendation is missing this input.

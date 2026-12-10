@@ -247,8 +247,9 @@ These are the PharmCAT 3.4.0 positions that a capture of the coding exons with 5
 | IFNL3 | rs12979860 | in IFNL4, about 3.2 kb from IFNL3's coding exons | the variant allele (T) | the gene has no call |
 | CFTR | rs75039782 (3849+10kbC>T) | deep intron | an ivacaftor-responsive variant | a carrier of this variant reads as having none |
 | F2 | rs1799963 (20210G>A) | 3' UTR, 97 bases after the stop codon | prothrombin 20210A | the gene has no call, unless the kit targets the UTRs |
+| none (CYP2C cluster) | rs12777823 (chr10:94645745) | between genes, about 290 kb from CYP2C9's coding exons | the A allele, which CPIC's warfarin guideline reads for people of African ancestry | the warfarin recommendation loses this input: a carrier of the A allele, for whom CPIC advises a further 15-30% lower dose, is not seen |
 
-Every position of ABCG2, CACNA1S, CYP2C9, CYP4F2, F5, G6PD, NAT2, NUDT15, RYR1, SLCO1B1 and TPMT lies within 50 bases of a coding exon, so a capture reads them where it has depth. CYP2D6, HLA-A, HLA-B and MT-RNR1 do not come from these positions: see [step 7's limitations](07-pharmacogenomics.md#limitations).
+Every position of ABCG2, CACNA1S, CYP2C9, CYP4F2, F5, G6PD, NAT2, NUDT15, RYR1, SLCO1B1 and TPMT lies within 50 bases of a coding exon, so a capture reads them where it has depth. rs12777823, the one PharmCAT position of no gene, is not among them: warfarin dosing for a reader of African ancestry is incomplete on an exome even when CYP2C9, CYP4F2 and VKORC1 are called. CYP2D6, HLA-A, HLA-B and MT-RNR1 do not come from these positions: see [step 7's limitations](07-pharmacogenomics.md#limitations).
 
 Your kit's BED file and the reads at its edges decide the exact list. PharmCAT writes the positions it had no call for to `${SAMPLE}.missing_pgx_var.vcf`. Check that file before you act on a call in one of the genes above, and treat a normal-function call there as unconfirmed. [Step 7's limitations](07-pharmacogenomics.md#limitations) say what the reports show for these genes.
 
