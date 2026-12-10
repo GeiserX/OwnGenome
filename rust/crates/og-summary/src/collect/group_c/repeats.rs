@@ -593,6 +593,83 @@ fn withheld_strchive_grade(source_id: &str) -> Option<&'static str> {
 struct Locus {
     json: Obj,
     locus: String,
+    /// A record on chrX outside the two pseudoautosomal regions, whose
+    /// ploidy ExpansionHunter takes from the sex it was run with.
+    x_nonpar: bool,
+}
+
+/// GRCh38 chrX pseudoautosomal regions (1-based, inclusive): a repeat there
+/// has two copies in every sex.
+const PAR_X: [(i128, i128); 2] = [(10_001, 2_781_479), (155_701_383, 156_030_895)];
+
+fn x_nonpar(chrom: &str, pos: &str) -> bool {
+    matches!(chrom, "chrX" | "X")
+        && str_int(pos).is_some_and(|p| !PAR_X.iter().any(|(a, b)| *a <= p && p <= *b))
+}
+
+/// The X chromosomes a karyotype name holds: `47,XXY` has two.
+fn x_of(karyotype: &str) -> usize {
+    karyotype
+        .split_once(',')
+        .map_or(0, |(_, sex)| sex.matches('X').count())
+}
+
+/// The number of X chromosomes the sample's own checks infer, and how they
+/// name it: a karyotype when one is named, else the inferred sex. Step 33's
+/// table and step 16's indexcov ped are read; `None` when neither gives a
+/// sex, or when they disagree.
+fn inferred_x(c: &Ctx<'_>) -> Option<(usize, String)> {
+    use super::super::sections::{SampleQc, SexCheck, read_tsv};
+    let by_sex = |karyotype: Option<&str>, sex: &str| match (karyotype, sex) {
+        (Some(k), _) => Some((x_of(k), k.to_owned())),
+        (None, "male") => Some((1, "male".to_owned())),
+        (None, "female") => Some((2, "female".to_owned())),
+        _ => None,
+    };
+    let mut seen = Vec::new();
+    if let Some(f) = c.find1(format!("qc/{}_sample_qc.tsv", c.s()))
+        && let Ok(rows) = read_tsv(&f.path)
+        && let Ok(qc) = SampleQc::read(&f.path, &rows)
+    {
+        let sex = qc
+            .rows
+            .get("inferred_sex")
+            .and_then(|v| v.as_deref())
+            .unwrap_or("");
+        seen.extend(by_sex(qc.karyotype, sex));
+    }
+    if let Some(f) = c.find(&[
+        "indexcov/indexcov-indexcov.ped".to_owned(),
+        "indexcov/*-indexcov.ped".to_owned(),
+    ]) && let Ok(cn) = SexCheck::read_sample(
+        &f.path,
+        Some(c.sample),
+        &mut super::super::text::EvidenceRows::default(),
+    ) {
+        seen.extend(by_sex(cn.karyotype, cn.inferred_sex));
+    }
+    let first = seen.first()?.clone();
+    seen.iter().all(|(x, _)| *x == first.0).then(|| {
+        seen.into_iter()
+            .find(|(_, name)| name.contains(','))
+            .unwrap_or(first)
+    })
+}
+
+/// Why the chrX repeats are not assessed: ExpansionHunter sized `copies`
+/// alleles at each, but the sample's checks infer `inferred` X chromosomes.
+fn chrx_mismatch(copies: usize, inferred: &(usize, String)) -> Option<String> {
+    let (x, name) = inferred;
+    let genotyped = match copies {
+        1 => "as male (one copy)",
+        _ => "as female (two copies)",
+    };
+    let wrong = (copies == 1 && *x >= 2) || (copies == 2 && *x == 1);
+    wrong.then(|| {
+        format!(
+            "ExpansionHunter genotyped the chrX repeats {genotyped}, but the sample's sex checks read {name} ({x} X): a count here can hide or merge an allele, so these loci are not assessed. Rerun step 9 with the sex that matches the sample."
+        )
+    })
 }
 
 /// A missing or partial GT cannot supply a trustworthy REPCN.
@@ -760,6 +837,7 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         IndexMap::<String, String>::new(),
     );
     let mut tested = 0;
+    let mut x_copies: Vec<usize> = Vec::new();
     let (mut sca8_cta, mut sca8_ctg) = (Vec::new(), Vec::new());
     let mut sca8_identity_verified = true;
     for r in &records {
@@ -1048,9 +1126,14 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                 no_status += 1;
             }
         }
+        let on_x = x_nonpar(&r[0], &r[1]);
+        if on_x && called {
+            x_copies.push(counts.len());
+        }
         loci.push(Locus {
             json: item,
             locus: rep,
+            x_nonpar: on_x,
         });
     }
     let cta = match sca8_cta.as_slice() {
@@ -1081,6 +1164,44 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         );
         if st.is_some() && matches!(status, "review" | "uncertain") {
             flagged.push(i);
+        }
+    }
+    // ExpansionHunter sizes chrX with the ploidy of the sex it was told.
+    // When the sample's own checks infer another number of X chromosomes,
+    // the counts on chrX can hide or merge an allele: those loci are not
+    // assessed, rather than read as normal.
+    let genotyped_as = match x_copies.first() {
+        Some(&n) if x_copies.iter().all(|c| *c == n) && matches!(n, 1 | 2) => Some(n),
+        _ => None,
+    };
+    let x_not_assessed = genotyped_as
+        .zip(inferred_x(c))
+        .and_then(|(n, inferred)| chrx_mismatch(n, &inferred));
+    if let Some(why) = &x_not_assessed {
+        for (i, l) in loci.iter_mut().enumerate() {
+            if !l.x_nonpar {
+                continue;
+            }
+            flagged.retain(|j| *j != i);
+            let item = &mut l.json;
+            for k in [
+                "clinical_allele_status",
+                "penetrance",
+                "penetrance_label",
+                "penetrance_citation",
+                "rfc1_motif",
+                "motif",
+            ] {
+                item.0.shift_remove(k);
+            }
+            item.put("status", s(""));
+            item.put("zone", s(""));
+            item.put("zone_label", s(""));
+            item.put("zone_citation", s(""));
+            item.put("clinical_status", s("not_graded"));
+            item.put("clinical_note", s(why));
+            item.put("clinical_citation", s(""));
+            item.put("not_graded", s(why));
         }
     }
     flagged.sort_unstable();
@@ -1149,6 +1270,15 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         .set("unsized", strs(&unsized_))
         .set("intermediate", strs(&intermediate))
         .set("readings", readings);
+    if let Some(n) = genotyped_as {
+        out.put(
+            "chrx_genotyped_as",
+            s(if n == 1 { "male" } else { "female" }),
+        );
+    }
+    if let Some(why) = x_not_assessed {
+        out.put("chrx_not_assessed", s(&why));
+    }
     if st.is_some() {
         out.put("flagged", Value::Array(flagged));
         out.put("no_status", count(no_status));

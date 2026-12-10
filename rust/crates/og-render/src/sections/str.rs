@@ -89,6 +89,17 @@ pub fn count(l: &Value) -> Result<String, Malformed> {
     Ok(out.join("/"))
 }
 
+/// The sex ExpansionHunter sized the chrX repeats under, as one line:
+/// `og summary collect` saves it from the copies of each chrX record.
+fn chrx_genotyped_text(d: &Value) -> Result<Option<String>, Malformed> {
+    Ok(match get(d, "chrx_genotyped_as", PATH)? {
+        Some(Value::Str(s)) if s == "male" => Some("as male (one copy each)".to_owned()),
+        Some(Value::Str(s)) if s == "female" => Some("as female (two copies each)".to_owned()),
+        Some(v) if truthy(v) => Some(py(v)?),
+        _ => None,
+    })
+}
+
 /// The sizing outcome takes precedence over Stranger's status for a no-call.
 pub fn status(l: &Value) -> Result<String, Malformed> {
     if is_str(at(l, "sizing")?, "no_call") {
@@ -456,6 +467,12 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     let d = sec.data;
     let g = |k: &str| get(d, k, PATH);
     w.push(format!("  Loci in output: {}", py(sec.need("records")?)?));
+    if let Some(t) = chrx_genotyped_text(d)? {
+        w.push(format!("  chrX loci genotyped {t}"));
+    }
+    if let Some(why) = g("chrx_not_assessed")?.filter(|v| truthy(v)) {
+        w.push(format!("  chrX loci not assessed: {}", py(why)?));
+    }
     let flagged = shown_flags(d)?;
     let stranger_outdated = g("stranger_outdated")?.is_some_and(truthy);
     let stranger = g("stranger")?.is_some_and(truthy);
@@ -618,6 +635,23 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                 Inline::Badge(flagged.len().to_string(), colour),
             )
         });
+        if let Some(t) = chrx_genotyped_text(d)? {
+            let not_assessed = g("chrx_not_assessed")?.filter(|v| truthy(v));
+            body.push(Line::Stat(
+                "chrX loci genotyped".to_owned(),
+                Inline::Badge(
+                    t,
+                    if not_assessed.is_some() {
+                        Colour::Yellow
+                    } else {
+                        Colour::Gray
+                    },
+                ),
+            ));
+            if let Some(why) = not_assessed {
+                body.push(Line::Note(format!("chrX loci not assessed: {}", py(why)?)));
+            }
+        }
         if let Some(u) = g("unsized")?.filter(|v| truthy(v)) {
             body.push(Line::Stat(
                 "Not sized from short reads (not counted as normal)".to_owned(),

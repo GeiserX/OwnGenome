@@ -239,6 +239,7 @@
 ---
   [New since 2021-01-01 00:00 UTC]
   Loci in output: 9
+  chrX loci genotyped as male (one copy each)
   Repeat results to review: 3
     FMR1     58  clinical significance uncertain (Stranger: premutation)
       The repeat count or its interval does not resolve a clinical size range. Confirm with a clinical test. (https://doi.org/10.1038/s41436-021-01115-y)
