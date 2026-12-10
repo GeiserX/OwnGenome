@@ -1,0 +1,1 @@
+- The traits report's note for LPA rs3798220 now says that in East and Southeast Asians, where the allele is more common, a study found it did not go with high Lp(a). Before, the note named only the Dallas Heart Study groups, so a reader of East Asian ancestry could take one copy as a sign of high Lp(a).
