@@ -1,0 +1,1 @@
+- PGx reports: a CPIC warning (step 27) now keeps its indented lines below the `WARNING:` line in the summary, so the text and HTML reports and the live CPIC card name the drug it concerns (warfarin for a VKORC1 fallback, the drug list for a pypgx-only call). They used to show only the first line.
