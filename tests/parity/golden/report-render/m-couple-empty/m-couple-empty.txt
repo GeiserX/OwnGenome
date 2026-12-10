@@ -154,6 +154,15 @@
     DEL 3:15600000-15700000  BTD  AnnotSV class 5 -> 3  (rule not named: no detail)
   A class 4 or 5 SV made by one caller, a deletion on the exon edges of a transcript (the reads of a processed transcript or cDNA aligned across an intron) or one at 1% or more in AnnotSV's benign set is unlikely to be a rare pathogenic SV: check the reads before acting on it (docs/05-annotsv.md). Step 05's rules (assets/sv_rule_regions.tsv and the read-depth check) move a class 4 or 5 call to class 3 when it lies in a coding tandem repeat, an immunoglobulin or T-cell receptor locus or the MHC, names a pseudogene by a disease gene's alias, or its read depth does not show the change; those calls are listed apart with the reason and are not counted here.
 
+## Recurrent copy-number regions (step 35, from depth)
+---
+  Deletion: CFTR region (CFTR_del, chr7:117500001-117600000), 1 of 2 copies
+    Reading: a change of this region can affect your own health; it is a depth-based screen with unknown breakpoints: confirm with a clinical test (chromosomal microarray or MLPA) and see a clinical geneticist
+  Duplication: x (DUP1, chr1:2-100), 3 of 2 copies
+    Reading: a change of this region can affect your own health; it is a depth-based screen with unknown breakpoints: confirm with a clinical test (chromosomal microarray or MLPA) and see a clinical geneticist
+  Deletion: x (GJB6, chr13:x-2), 1 of 2 copies
+    Reading: a change of this region can affect your own health; it is a depth-based screen with unknown breakpoints: confirm with a clinical test (chromosomal microarray or MLPA) and see a clinical geneticist
+
 ################################################################################
 #  3. CARRIER: What could I pass on to a child?
 ################################################################################
@@ -191,9 +200,7 @@
   CYP21A2 (RCCX module, from depth and six PSV sites): not assessed (step 35's <id>_cyp21a2_psv.tsv is not in this run's output)
   Gene-dosage loci (HP, LCE3B/LCE3C, CCL3L1): not assessed (step 35's <id>_cn_dosage.tsv is not in this run's output)
   Copy-number intervals (ClinGen recurrent regions, carrier deletions, AZF; from depth): 3 rows (3 called); 3 with a deletion or a duplication
-    Deletion: CFTR region (CFTR_del, chr7:117500001-117600000), 1 of 2 copies
-    Duplication: x (DUP1, chr1:2-100), 3 of 2 copies
-    Deletion: x (GJB6, chr13:x-2), 1 of 2 copies
+    3 with a change that concerns your own health: see Clinical, Structural variants, Recurrent copy-number regions (step 35, from depth)
   Parascopy reads short reads at SMN1 and SMN2 and at the other loci of its catalog. A quality under 20 or a filter other than PASS leaves a copy unresolved. HBA1 and HBA2, CYP21A2 and the gene-dosage loci have no Parascopy model: step 35 counts them from read depth against flanking sequence (CYP21A2 also from six sites where it differs from its pseudogene CYP21A1P), which cannot say which chromosome lost or gained a copy. The copy-number intervals (ClinGen's recurrent CNV regions, carrier deletion alleles, the AZF regions) are read from depth too. A research estimate, not a diagnostic test: confirm a result with a clinical laboratory (MLPA or qPCR; gap-PCR for alpha-thalassaemia).
 
 ################################################################################

@@ -1,10 +1,42 @@
 //! Step 35's copy-number intervals from read depth: ClinGen's recurrent CNV
 //! regions, carrier deletion alleles and the AZF regions. One summary line,
 //! then the rows with a deletion or a duplication.
+//!
+//! The carrier deletion alleles stay with step 35 in the Carrier chapter. A
+//! change of a ClinGen region or an AZF region is about the person's own
+//! health (Riggs 2020, PMID 31690835), so those rows are shown in the
+//! Clinical chapter, under Structural variants, each with its reading; the
+//! Carrier chapter only points there.
 
 use pycompat::json::Value;
 
-use crate::model::{Cell, Inline, Layout, Line, Malformed, Table, get, need, py, truthy};
+use crate::html;
+use crate::model::{
+    Card, Cell, Inline, Layout, Line, Malformed, Summary, Table, get, need, py, truthy,
+};
+
+/// The carrier deletion alleles of `bin/cn_loci.tsv` (the rows the couple
+/// screen reads): a change of one is a carrier result.
+pub const CARRIER_ALLELES: [&str; 5] = [
+    "GJB6_D13S1830",
+    "CFTR_dele2_3",
+    "HBB_exon3_del",
+    "HBB_619bp_del",
+    "HBD_HBB_Sicilian_del",
+];
+
+/// The title of the Clinical chapter's block.
+pub const HEALTH_TITLE: &str = "Recurrent copy-number regions (step 35, from depth)";
+
+/// What a change of a ClinGen recurrent region means.
+pub const REGION_READING: &str = "a change of this region can affect your own health; it is a depth-based \
+     screen with unknown breakpoints: confirm with a clinical test (chromosomal microarray or MLPA) and \
+     see a clinical geneticist";
+
+/// What a change of an AZF region means.
+pub const AZF_READING: &str = "a change of this region can affect your own fertility (sperm \
+     production); it is a depth-based screen with unknown breakpoints: confirm with a clinical \
+     Y-chromosome microdeletion test and see a clinical geneticist";
 
 /// The label of the summary line.
 pub const LABEL: &str =
@@ -27,6 +59,42 @@ fn changes(iv: Option<&Value>) -> Result<&[Value], Malformed> {
         Some(Value::Array(a)) => Ok(a),
         Some(_) => Err(Malformed(format!("{PATH}.changes is not a list"))),
     }
+}
+
+/// Whether a changed row is a carrier allele, not about the person's own
+/// health.
+fn is_carrier(r: &Value) -> Result<bool, Malformed> {
+    let locus = need(r, "locus", "an interval row").and_then(py)?;
+    Ok(CARRIER_ALLELES.contains(&locus.as_str()))
+}
+
+/// The changed rows that are about the person's own health.
+fn health_rows(iv: Option<&Value>) -> Result<Vec<&Value>, Malformed> {
+    let mut out = Vec::new();
+    for r in changes(iv)? {
+        if !is_carrier(r)? {
+            out.push(r);
+        }
+    }
+    Ok(out)
+}
+
+/// The reading of a row about the person's own health.
+fn reading(r: &Value) -> Result<&'static str, Malformed> {
+    let locus = need(r, "locus", "an interval row").and_then(py)?;
+    Ok(if locus.starts_with("AZF") {
+        AZF_READING
+    } else {
+        REGION_READING
+    })
+}
+
+/// The line in the Carrier chapter that points to the rows the Clinical
+/// chapter shows.
+fn pointer(n: usize) -> String {
+    format!(
+        "{n} with a change that concerns your own health: see Clinical, Structural variants, {HEALTH_TITLE}"
+    )
 }
 
 /// The interval table in one line: rows by status and how many changed.
@@ -100,32 +168,111 @@ fn capitalize(s: &str) -> String {
     }
 }
 
-/// The text report's lines: the summary, then one line per row with a
-/// change.
+/// One changed row as the text report prints it.
+fn row_line(r: &Value) -> Result<String, Malformed> {
+    let f = |k: &str| need(r, k, "an interval row").and_then(py);
+    Ok(format!(
+        "  {}: {} ({}, {}), {} of {} copies",
+        capitalize(&f("change")?),
+        f("name")?,
+        f("locus")?,
+        place(r)?,
+        f("copies")?,
+        f("expected")?
+    ))
+}
+
+/// The text report's lines in the Carrier chapter: the summary, then one
+/// line per carrier allele with a change, then a pointer to the rows the
+/// Clinical chapter shows.
 pub fn lines(iv: Option<&Value>) -> Result<Vec<String>, Malformed> {
     let mut out = vec![summary(iv)?];
     for r in changes(iv)? {
-        let f = |k: &str| need(r, k, "an interval row").and_then(py);
-        out.push(format!(
-            "  {}: {} ({}, {}), {} of {} copies",
-            capitalize(&f("change")?),
-            f("name")?,
-            f("locus")?,
-            place(r)?,
-            f("copies")?,
-            f("expected")?
-        ));
+        if is_carrier(r)? {
+            out.push(row_line(r)?);
+        }
+    }
+    let n = health_rows(iv)?.len();
+    if n > 0 {
+        out.push(format!("  {}", pointer(n)));
     }
     Ok(out)
 }
 
-/// The HTML card's lines: the summary as a stat, then a table of the rows
-/// with a change.
+/// The Clinical chapter's text block: each changed row about the person's
+/// own health, with its reading; nothing when there is none.
+pub fn health_text(s: &Summary) -> Result<Vec<String>, Malformed> {
+    let d = s.section("parascopy");
+    if !d.state.ran() {
+        return Ok(Vec::new());
+    }
+    let rows = health_rows(d.get("cn_intervals")?)?;
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut w = vec![format!("## {HEALTH_TITLE}"), "---".to_owned()];
+    for r in rows {
+        w.push(row_line(r)?);
+        w.push(format!("    Reading: {}", reading(r)?));
+    }
+    w.push(String::new());
+    Ok(w)
+}
+
+/// The Clinical chapter's card: a table of the changed rows about the
+/// person's own health, with their readings; none when there is none.
+pub fn health_html(s: &Summary) -> Result<Vec<Card>, Malformed> {
+    let d = s.section("parascopy");
+    if !d.state.ran() {
+        return Ok(Vec::new());
+    }
+    let rows = health_rows(d.get("cn_intervals")?)?;
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut cells = Vec::new();
+    for r in rows {
+        let f = |k: &str| need(r, k, "an interval row").and_then(py);
+        cells.push(vec![
+            Cell::Text(f("name")?),
+            Cell::Text(f("locus")?),
+            Cell::Text(place(r)?),
+            Cell::Text(format!("{} of {}", f("copies")?, f("expected")?)),
+            Cell::Text(f("change")?),
+            Cell::Text(reading(r)?.to_owned()),
+        ]);
+    }
+    let card = html::card(
+        &d,
+        Card {
+            title: HEALTH_TITLE.to_owned(),
+            body: vec![Line::Table(Table {
+                head: ["Region", "Row", "Place", "Copies", "Change", "Reading"]
+                    .map(str::to_owned)
+                    .to_vec(),
+                rows: cells,
+                layout: Layout::OneLine,
+                ..Table::default()
+            })],
+            ..Card::default()
+        },
+    )?;
+    Ok(vec![card])
+}
+
+/// The HTML card's lines in the Carrier chapter: the summary as a stat, a
+/// table of the carrier alleles with a change, and the pointer to the rows
+/// the Clinical chapter shows.
 pub fn html(iv: Option<&Value>) -> Result<Vec<Line>, Malformed> {
     let s = summary(iv)?;
     let (label, value) = s.split_once(": ").unwrap_or((&s, ""));
     let mut out = vec![Line::Stat(label.to_owned(), Inline::Text(value.to_owned()))];
-    let rows = changes(iv)?;
+    let mut rows = Vec::new();
+    for r in changes(iv)? {
+        if is_carrier(r)? {
+            rows.push(r);
+        }
+    }
     if !rows.is_empty() {
         let mut cells = Vec::new();
         for r in rows {
@@ -146,6 +293,10 @@ pub fn html(iv: Option<&Value>) -> Result<Vec<Line>, Malformed> {
             layout: Layout::OneLine,
             ..Table::default()
         }));
+    }
+    let n = health_rows(iv)?.len();
+    if n > 0 {
+        out.push(Line::Note(pointer(n)));
     }
     Ok(out)
 }
