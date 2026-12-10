@@ -6,7 +6,7 @@
 
 use crate::model::{Card, HtmlPart, Line, Malformed, State, Summary};
 use crate::notes::CARRIER_NOTE;
-use crate::sections::clinvar::D;
+use crate::sections::clinvar::{self, D};
 use crate::sections::two_hits;
 use crate::{html, text};
 use pycompat::json::Value;
@@ -26,11 +26,15 @@ pub fn interpretation(row: &Value) -> Option<(&'static str, Vec<&str>)> {
 }
 
 fn marks(x: &D<'_>) -> Result<String, Malformed> {
+    let allele = clinvar::allele_note(x)?;
     if let Some(reason) = x.opt("call_evidence")? {
         let mut out = format!(" ({})", reason.text()?);
         // A held call keeps a condition mismatch visible: both need review.
         if let Some((meaning, _)) = interpretation(x.v) {
             out += &format!("; {meaning}");
+        }
+        if !allele.is_empty() {
+            out += &format!(". {allele}");
         }
         return Ok(out);
     }
@@ -47,6 +51,9 @@ fn marks(x: &D<'_>) -> Result<String, Malformed> {
     let evidence = two_hits::evidence_notes(x)?;
     if !evidence.is_empty() {
         out += &format!(" ({evidence})");
+    }
+    if !allele.is_empty() {
+        out += &format!(". {allele}");
     }
     Ok(out)
 }

@@ -689,6 +689,10 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         if x_het {
             summary_text.push_str(" People with one changed copy of an X-linked gene can have signs. Ask a clinician about health implications and how the variant can be passed on.");
         }
+        if let Some(note) = text(h, &["allele_note"]) {
+            summary_text.push(' ');
+            summary_text.push_str(note);
+        }
         let mut fact = obj([
             ("id", s(&fact_id(category, &gene, &vrs_id))),
             ("category", s(category)),

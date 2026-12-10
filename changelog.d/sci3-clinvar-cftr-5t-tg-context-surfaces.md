@@ -1,0 +1,1 @@
+- The CFTR 5T note now also appears on the carrier list of both reports, in the live carrier card and its finding, under the live ClinVar table, and in the OwnHealth genome facts export: 5T is a variable-penetrance allele whose effect depends on the TG repeat on the same copy.

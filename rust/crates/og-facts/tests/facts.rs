@@ -3174,3 +3174,32 @@ fn unread_step36_leaves_an_untyped_hla_locus_not_assessed() {
     assert_eq!(st(coverage(&b, "HLA-B")[0], &["state"]), "partial");
     assert!(fact(&b, "hla", "HLA-B").is_empty());
 }
+
+#[test]
+fn a_cftr_5t_fact_carries_the_tg_repeat_note() {
+    // The ClinVar card's note on a CFTR 5T hit reaches the exported fact.
+    let note = og_summary::collect::clinvar::CFTR_5T_NOTE;
+    let pos = 117_300_200;
+    let five_t = hit("chr7", pos, "CFTR", "het", "Pathogenic", 2, None).replacen(
+        "\"clinvar_condition\"",
+        &format!("\"allele_note\":\"{note}\",\"clinvar_condition\""),
+        1,
+    );
+    let other = hit("chr7", pos + 50, "CFTR", "het", "Pathogenic", 2, None);
+    let sections =
+        full_sections().replacen("\"hits\":[", &format!("\"hits\":[{five_t},{other},"), 1);
+    let (b, _) = run("cftr-5t-note", &sections);
+    let found = fact(&b, "carrier", "CFTR");
+    let at = |p: u64| {
+        found
+            .iter()
+            .find(|f| format!("{f:?}").contains(&format!("rs999{p}")))
+            .unwrap_or_else(|| panic!("no CFTR fact at {p}: {:?}", facts(&b)))
+    };
+    assert!(st(at(pos), &["summary"]).ends_with(note), "{:?}", at(pos));
+    assert!(
+        !st(at(pos + 50), &["summary"]).contains("5T"),
+        "{:?}",
+        at(pos + 50)
+    );
+}

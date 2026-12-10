@@ -129,6 +129,17 @@ pub(super) fn card(summary: &Summary) -> Read<Adapter> {
         table,
     );
     out.extra("viewer", strings(viewer));
+    for h in hits.iter().take(HITS_SHOWN) {
+        let note = clinvar::allele_note(&D::new(h, "ClinVar hit"))?;
+        if !note.is_empty() {
+            out.lines.push(format!(
+                "{} {}:{}: {note}",
+                text(val(h, "gene")),
+                text(val(h, "chrom")),
+                text(val(h, "pos"))
+            ));
+        }
+    }
     if let Some(line) = clinvar::freq_line(&D::of(&sec))? {
         out.lines.push(line);
     }
@@ -342,6 +353,15 @@ mod tests {
             found[0].text
         );
         assert!(!found[1].text.contains("5T"), "{}", found[1].text);
+        let lines = card(&summary).unwrap().lines;
+        assert!(
+            lines.contains(
+                &"CFTR chr7:117548628: CFTR 5T (c.1210-12T[5]): the TG on this copy is not known."
+                    .to_owned()
+            ),
+            "{lines:?}"
+        );
+        assert!(lines.iter().all(|l| !l.starts_with("GENEA ")), "{lines:?}");
     }
 
     #[test]

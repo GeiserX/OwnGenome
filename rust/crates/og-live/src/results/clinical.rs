@@ -237,6 +237,11 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                         if !notes.is_empty() {
                             result.push_str(&format!(" ({notes})"));
                         }
+                        let allele =
+                            og_render::sections::clinvar::allele_note(&D::new(c, "carrier"))?;
+                        if !allele.is_empty() {
+                            result.push_str(&format!(". {allele}"));
+                        }
                         cells.push(result);
                         Ok(cells)
                     })
@@ -858,6 +863,7 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                     .dominant_condition(val(c, "clinvar_condition"))
                     .evidence_fields(c, &evidence)
                     .evidence("ClinVar condition", val(c, "clinvar_condition"))
+                    .evidence("Allele note", val(c, "allele_note"))
                     .evidence("Call", &call)
                     .evidence("Evidence gaps", val(c, "evidence_notes"))
                     .evidence("Interpretation", &meaning)
@@ -968,6 +974,33 @@ mod tests {
         assert!(found[0].text.contains("result unclear"));
         assert!(found[0].text.contains("cardiac assessment"));
         assert!(matches!(found[0].level, Level::Review));
+    }
+
+    #[test]
+    fn a_cftr_5t_carrier_row_carries_the_tg_repeat_note() {
+        let note = og_summary::collect::clinvar::CFTR_5T_NOTE;
+        let summary = parse(&format!(
+            r#""carrier":{{"state":"ok","data":{{
+                "carriers":[{{"gene":"CFTR","variant":"chr7:117548628 ATT>A","genotype":"het",
+                    "inheritance":"AR","condition":"Cystic fibrosis","allele_note":"{note}"}},
+                  {{"gene":"GENEB","variant":"chr1:100 C>T","genotype":"het",
+                    "inheritance":"AR","condition":"Synthetic condition"}}]
+            }}}}"#
+        ));
+        let table = card("carrier-list", &summary).unwrap().table.unwrap();
+        let items = rows(val(&table, "rows"));
+        let result = |i: usize| text(&list(&items[i])[7]);
+        assert!(result(0).ends_with(note), "{}", result(0));
+        assert!(!result(1).contains("5T"), "{}", result(1));
+        let mut found = Vec::new();
+        family_findings(&summary, &mut found);
+        assert_eq!(found.len(), 2);
+        assert!(
+            evidence_of(&found[0]).contains(&format!("Allele note: {note}")),
+            "{:?}",
+            evidence_of(&found[0])
+        );
+        assert!(evidence_of(&found[1]).iter().all(|e| !e.contains("5T")));
     }
 
     #[test]

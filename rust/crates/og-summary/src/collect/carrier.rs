@@ -150,6 +150,9 @@ impl Carrier {
                         );
                     }
                 }
+                if let Some(note) = row.allele_note {
+                    item.insert("allele_note".into(), Value::Str(note.to_owned()));
+                }
                 if row.combined_allele != "." {
                     item.insert(
                         "combined_allele".into(),
@@ -375,5 +378,61 @@ mod tests {
                 "{row:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_cftr_5t_row_keeps_the_hits_allele_note() {
+        use super::super::clinvar::{CFTR_5T_ID, CFTR_5T_NOTE};
+        let assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets");
+        let context = Context::production(assets);
+        let hits = Ok((
+            Floor::default(),
+            [
+                ("chr7", "117548628", CFTR_5T_ID, "ATT", "A", "CFTR:1080", "Cystic_fibrosis"),
+                ("chr13", "20189400", "7105", "A", "T", "GJB2:2706", "DFNB1A"),
+            ]
+            .map(|(chrom, pos, id, reference, alternate, gene, label)| {
+                let info = format!(
+                    "GENEINFO={gene};CLNSIG=Pathogenic;CLNREVSTAT=criteria_provided,_multiple_submitters,_no_conflicts;CLNDN={label}"
+                );
+                [
+                    chrom, pos, id, reference, alternate, "50", "PASS", &info, "GT:GQ:DP:AD",
+                    "0/1:60:30:15,15",
+                ]
+                .map(str::to_owned)
+                .to_vec()
+            })
+            .to_vec(),
+        ));
+        let deletions = DeletionInputs {
+            annotsv: Ok(None),
+            step35: Ok(None),
+        };
+        let result = Carrier::read_with_context(assets, &hits, &deletions, &context)
+            .unwrap()
+            .to_json();
+        let Value::Object(fields) = &result else {
+            panic!("{result:?}");
+        };
+        let rows: Vec<&Value> = ["carriers", "uncertain", "hom_or_hemizygous"]
+            .iter()
+            .filter_map(|k| match fields.get(*k) {
+                Some(Value::Array(rows)) => Some(rows),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        let note = |gene: &str| {
+            rows.iter()
+                .find_map(|r| match r {
+                    Value::Object(m) if m.get("gene") == Some(&Value::Str(gene.into())) => {
+                        Some(m.get("allele_note").cloned())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("no {gene} row: {result:?}"))
+        };
+        assert_eq!(note("CFTR"), Some(Value::Str(CFTR_5T_NOTE.into())));
+        assert_eq!(note("GJB2"), None);
     }
 }
