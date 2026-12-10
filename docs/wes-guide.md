@@ -251,7 +251,7 @@ These are the PharmCAT 3.4.0 positions that a capture of the coding exons with 5
 
 Every position of ABCG2, CACNA1S, CYP2C9, CYP4F2, F5, G6PD, NAT2, NUDT15, RYR1, SLCO1B1 and TPMT lies within 50 bases of a coding exon, so a capture reads them where it has depth. rs12777823, the one PharmCAT position of no gene, is not among them: warfarin dosing for an African American reader is incomplete on an exome even when CYP2C9, CYP4F2 and VKORC1 are called. CPIC reads this position in African American patients only, and the data behind it come from African Americans, who are largely of West African descent; whether the same association holds in people from other parts of Africa is not known, and CPIC says not to use the position in people who are not African American. CYP2D6, HLA-A, HLA-B and MT-RNR1 do not come from these positions: see [step 7's limitations](07-pharmacogenomics.md#limitations).
 
-Your kit's BED file and the reads at its edges decide the exact list. PharmCAT writes the positions it had no call for to `${SAMPLE}.missing_pgx_var.vcf`. Check that file before you act on a call in one of the genes above, and treat a normal-function call there as unconfirmed. [Step 7's limitations](07-pharmacogenomics.md#limitations) say what the reports show for these genes.
+Your kit's BED file and the reads at its edges decide the exact list. PharmCAT writes the positions it had no call for to `${SAMPLE}.missing_pgx_var.vcf`. Check that file before you act on a call in one of the genes or positions above, and treat a normal-function call there as unconfirmed. [Step 7's limitations](07-pharmacogenomics.md#limitations) say what the reports show for these genes.
 
 ---
 
