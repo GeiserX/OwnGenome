@@ -20,10 +20,10 @@
 # the reading ends with that assumption, and read-backed phase, when one block holds the sites,
 # confirms it or reads the pair as other_haplotype.
 # ancestry: yes when the reading depends on ancestry (the note says how).
-rule	APOE	APOE	APOE alleles (e2, e3, e4, and the rare e1)	no	yes	Odds ratios of Alzheimer's disease against e3/e3 from a meta-analysis of clinic and autopsy studies of people of European descent (Farrer 1997), adjusted for age: odds ratios of those case-control studies, not a lifetime risk. The e4 effect was seen at every age from 40 to 90 but was smaller after 70, and the risk of a genotype differed between men and women. The e4 effect was weaker in African American and Hispanic people and stronger in Japanese people. The two sites also make the rare e1, whose pairs are not read. Step 25's Alzheimer's score (PGS000334) includes the same two sites; docs/42-traits.md says why step 06 does not list APOE.	8346443,9343467
+rule	APOE	APOE	APOE alleles (e2, e3, e4, and the rare e3r)	no	yes	Odds ratios of Alzheimer's disease against e3/e3 from a meta-analysis of clinic and autopsy studies of people of European descent (Farrer 1997), adjusted for age: odds ratios of those case-control studies, not a lifetime risk. The e4 effect was seen at every age from 40 to 90 but was smaller after 70, and the risk of a genotype differed between men and women. The e4 effect was weaker in African American and Hispanic people and stronger in Japanese people. The two sites also make the rare e3r, whose pairs are not read. They read the rare e1 allele (Gly127Asp) as e2, so an e2 call cannot rule e1 out. Step 25's Alzheimer's score (PGS000334) includes the same two sites; docs/42-traits.md says why step 06 does not list APOE.	8346443,9343467
 site	APOE	rs429358	chr19	44908684	T	C
 site	APOE	rs7412	chr19	44908822	C	T
-haplotype	APOE	e1	C,T
+haplotype	APOE	e3r	C,T
 haplotype	APOE	e2	T,T
 haplotype	APOE	e3	T,C
 haplotype	APOE	e4	C,C
@@ -31,11 +31,11 @@ combination	APOE	e3/e3	e3/e3	e3/e3, the most common pair: the reference group fo
 combination	APOE	e2/e3	e2/e3	e2/e3: odds of Alzheimer's disease about 0.6 times those of e3/e3.
 combination	APOE	e2/e2	e2/e2	e2/e2: odds of Alzheimer's disease about 0.6 times those of e3/e3 (not significant in that study).
 combination	APOE	e3/e4	e3/e4	One e4: odds of late-onset Alzheimer's disease about 3.2 times those of e3/e3. A risk factor, not a diagnosis.
-combination	APOE	e1/e3|e2/e4	e2/e4	e2/e4: odds of Alzheimer's disease about 2.6 times those of e3/e3. Without phase this pair could also be the rare e1/e3. A risk factor, not a diagnosis.
+combination	APOE	e3r/e3|e2/e4	e2/e4	e2/e4: odds of Alzheimer's disease about 2.6 times those of e3/e3. Without phase this pair could also be the rare e3r/e3. A risk factor, not a diagnosis.
 combination	APOE	e4/e4	e4/e4	Two e4: odds of late-onset Alzheimer's disease about 14.9 times those of e3/e3, the highest. Still a risk factor, not a diagnosis.
-combination	APOE	e1/e4	e1/e4	A pair with the rare e1 allele: not read.
-combination	APOE	e1/e2	e1/e2	A pair with the rare e1 allele: not read.
-combination	APOE	e1/e1	e1/e1	A pair with the rare e1 allele: not read.
+combination	APOE	e3r/e4	e3r/e4	A pair with the rare e3r haplotype: not read.
+combination	APOE	e3r/e2	e3r/e2	A pair with the rare e3r haplotype: not read.
+combination	APOE	e3r/e3r	e3r/e3r	A pair with the rare e3r haplotype: not read.
 rule	TAS2R38	TAS2R38	Bitter taste haplotype (TAS2R38, PTC and PROP)	yes	no	The three TAS2R38 sites of the traits table read together: PAV (Pro49, Ala262, Val296) is the taster form and AVI (Ala49, Val262, Ile296) the non-taster form. Kim 2003 found five haplotypes worldwide; this rule reads the two common ones, and a copy with another (AAV, AAI, PVI or a rarer one) is not read. TAS2R38 lies on the minus strand, so the alleles here are the complement of the codon bases.	12595690,15723792
 site	TAS2R38	rs713598	chr7	141973545	C	G
 site	TAS2R38	rs1726866	chr7	141972905	G	A

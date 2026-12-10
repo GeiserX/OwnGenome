@@ -43,57 +43,57 @@ const APOE_GOLDEN: [(&str, &str, &str); 11] = [
     (
         "T/T",
         "C/C",
-        "2b86d32d95173915383e58b95fcc1e519589efb87d5c3160669046a40b75b105",
+        "55a3aeca604d92ad5648532f1f4ba321a86bc5147fe89fa651802c68aa526130",
     ),
     (
         "T/T",
         "C/T",
-        "b017cf02ad018e8490dfc6206f1a41479395ee15514c87f4ad0590738f756537",
+        "8d0d9d892a592174b1c20bbeed051bb86ac6bd215559cbc40ea19f8372f24566",
     ),
     (
         "T/T",
         "T/T",
-        "e2651c654e584c9fb2a43c9c7779d7950694c6b62ca1ddec3cbe3394240a77d9",
+        "bb0aec60e8bf13d0aa60c7fde55ec2646ee3bf1c1887367dbfe9ba33644af30f",
     ),
     (
         "T/C",
         "C/C",
-        "1a60b43daee0d9f83d4040aaf5d2f69c9c8554b2ad688428211ec1bbd04098f9",
+        "470ed69e2aeba09cf4e129d839b9a4ecaa73fa254a54573befc418f276dbbe7e",
     ),
     (
         "T/C",
         "C/T",
-        "ac7868b28771945d04ad569243030ce316012f2a69fe54910551ce959d18526f",
+        "38852b5db173d0081ed3400d56151a01fa5fca72f0c8ee6931fddd4c6a44a6eb",
     ),
     (
         "T/C",
         "T/T",
-        "a028571f1686e47d25ba1dd1b7f659eb6c52da3a5ce38bae5754a31c159e61c4",
+        "6cf4139aab2e379930c180c55a41e3bf09931bef6a30af199158eff6a88f7781",
     ),
     (
         "C/C",
         "C/C",
-        "6e47c4b999a43e76f8d163112a71c1934a6e54a187d37b24537c4a045cccb519",
+        "2b1fdaf10f94be3400b2f9b20741cc017b007db08977bf7af7f9a9939de1b6ab",
     ),
     (
         "C/C",
         "C/T",
-        "5b8c85cd677caa66cf6a6743cec909154c34941903f75fee1fc29a13a6c21ff2",
+        "63e2e8f0e16f94561af38ff8a84492395e0c6e5f9bcd4ea662947659e7230f6e",
     ),
     (
         "C/C",
         "T/T",
-        "5b697d7e0c4a234a3762b842a1bbc6039b32f43251d977014ae275db5520b20e",
+        "bdd8d4c2b4fec60d9050cc40b9e717a5e20cc291e1a778311a91120dbb4b748d",
     ),
     (
         "T/C",
         ".",
-        "0ca82afd9aec8d5fb27738e8a6fce41239e355a3c6228b337f0e5a1f1cae4cdb",
+        "bc7068748b42e67d1f62961ab47a2315b622629572c6a4a43d37ce2df068e668",
     ),
     (
         "T/G",
         "C/C",
-        "6ef8a51c05999ff03d0b801151cd6e3b130b407c18615a2619a32d9a01b6e353",
+        "3d11e5f6db24f8d6e3859fde9bb8197a30fb4c056dcea8076064461cce747530",
     ),
 ];
 
