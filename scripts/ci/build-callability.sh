@@ -41,7 +41,9 @@
 # cn_loci:<locus> for a gene a gene row of bin/cn_loci.tsv names (its locus,
 # the locus up to its first '_', or a target name), in that order; '.' for
 # none. A change to one of those three files changes the owners, so rebuild
-# after it.
+# after it. Before them, a short list in og dev build callability gives the
+# ALT-only genes step 08 types with T1K their owner: hla for HLA-DRB3 and
+# HLA-DRB4, kir for the KIR genes of its opt-in KIR pass.
 #
 # assets/paralog_loci.tsv names owners only; it is not a source of rows. The
 # rows say where short reads fail by the measures above, gene body by gene

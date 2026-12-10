@@ -1016,10 +1016,12 @@ fn the_callability_catalog() {
             .cloned()
             .unwrap_or_default()
     };
-    for g in ["GSTT1", "HLA-DRB3"] {
+    // Step 08 (T1K) types HLA-DRB3 and the ALT-only KIR genes; no step
+    // calls GSTT1 on the no-ALT reference.
+    for (g, owner) in [("GSTT1", "."), ("HLA-DRB3", "hla"), ("KIR2DS1", "kir")] {
         assert_eq!(
             (by(g)["reasons"].as_str(), by(g)["owner"].as_str()),
-            ("ALT-only", ".")
+            ("ALT-only", owner)
         );
     }
     for g in ["KCNE1", "CBS", "CRYAA"] {
@@ -1042,7 +1044,9 @@ fn the_callability_catalog() {
             let o = r["owner"].as_str();
             (parascopy.contains(g) && o != "parascopy")
                 || (!parascopy.contains(g) && pypgx.contains(g) && o != "pypgx")
-                || (![".", "parascopy", "pypgx"].contains(&o) && !o.starts_with("cn_loci:"))
+                || (![".", "parascopy", "pypgx", "hla", "kir"].contains(&o)
+                    && !o.starts_with("cn_loci:"))
+                || (["hla", "kir"].contains(&o) && r["reasons"] != "ALT-only")
         })
         .map(|r| r["gene"].as_str())
         .collect();
