@@ -154,7 +154,7 @@ og live family svg "$GENOME_DIR/my_family" > pedigree.svg   # the same drawing, 
 
 ## Carrier Screening for Partners
 
-The most immediately useful multi-sample analysis: checking whether both partners carry pathogenic variants in the **same recessive gene**. If so, each child has a 25% chance of being affected.
+The most immediately useful multi-sample analysis: checking whether both partners carry pathogenic variants in the **same recessive gene**. If both carry a pathogenic variant for the same condition, each child has a 1 in 4 chance of inheriting both. Whether such a child is affected, and how severely, depends on the condition and the variants (some, such as HFE C282Y or mild CFTR and GJB2 alleles, often cause little or no disease); a genetic counsellor can say.
 
 [Step 39](39-couple.md) does this for two partners of a pedigree: the recessive genes where both carry a change, counting ClinVar hits, Delly deletions of 50 bp or more over an exon (a long one only when read depth shows the loss, and none that matches a common deletion of AnnotSV's benign set), SMN1 copy loss and FMR1 and FXN expansions, the X-linked findings, and what the screen does not see. The cross-check below is the same comparison by hand, for ClinVar hits only.
 
@@ -198,7 +198,7 @@ comm -12 /tmp/${PARTNER_A}_genes.txt /tmp/${PARTNER_B}_genes.txt
 
 ### Common Carrier Genes (Not Usually a Concern)
 
-These genes frequently show up in ClinVar carrier screens. Being a carrier is very common and only relevant if your partner carries the same gene:
+These genes frequently show up in ClinVar carrier screens. Being a carrier is very common and matters for a child only if your partner carries a pathogenic variant for the same condition:
 
 | Gene | Condition | Carrier Frequency |
 |---|---|---|
