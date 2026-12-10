@@ -1,0 +1,1 @@
+- Docs: the chromosome painting guide (step 26b and the ancestry results page) no longer says a short segment of another group can be a recent ancestor. A recent ancestor leaves long segments, tens of cM; a short one is ancestry from many generations back or a painting error.
