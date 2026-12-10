@@ -3174,3 +3174,29 @@ fn unread_step36_leaves_an_untyped_hla_locus_not_assessed() {
     assert_eq!(st(coverage(&b, "HLA-B")[0], &["state"]), "partial");
     assert!(fact(&b, "hla", "HLA-B").is_empty());
 }
+
+#[test]
+fn a_named_carrier_finding_keeps_its_call_stars_and_the_confirm_sentence() {
+    // A 0-star heterozygous call reads no plainer than any other ClinVar fact.
+    let record = hit("chr7", 107_680_004, "SLC26A4", "het", "Pathogenic", 0, None).replace(
+        r#""clinvar_condition":"""#,
+        r#""clinvar_condition":"Pendred syndrome""#,
+    );
+    let (b, _) = run(
+        "carrier-zero-stars",
+        &format!(r#""clinvar":{{"state":"ok","data":{{"hits":[{record}]}}}}"#),
+    );
+    let carriers = fact(&b, "carrier", "SLC26A4");
+    assert_eq!(carriers.len(), 1, "{:?}", facts(&b));
+    assert_eq!(st(carriers[0], &["condition", "name"]), "Pendred syndrome");
+    let summary = st(carriers[0], &["summary"]);
+    for words in [
+        "(het)",
+        "reviewed at 0 stars",
+        "Confirm the research result with clinical testing.",
+        "It is listed for Pendred syndrome.",
+        "Ask a genetic counsellor about reproductive risk",
+    ] {
+        assert!(summary.contains(words), "{words}: {summary}");
+    }
+}
