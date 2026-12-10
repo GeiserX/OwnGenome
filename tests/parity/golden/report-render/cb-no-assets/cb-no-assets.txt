@@ -215,7 +215,7 @@
   Cyrius                     *2/*1
   pypgx and Cyrius agree: yes
   Step 36: *1/*2, passed to PharmCAT (pypgx and Cyrius agree)
-  CYP2D6 sits beside its look-alike CYP2D7, and short reads often cannot tell them apart, so pypgx, Cyrius and step 36 can disagree or give no call. A disagreement or a missing call means the gene was not read reliably here; a clinical CYP2D6 test settles it.
+  CYP2D6 sits beside its look-alike CYP2D7, and short reads often cannot tell them apart, so pypgx, Cyrius and step 36 can disagree or give no call. A disagreement or a missing call means the gene was not read reliably here. A clinical CYP2D6 test is the next step: ask whether it detects the *5 deletion, duplications (and which allele is duplicated) and CYP2D6-CYP2D7 hybrids, because a panel test reports *1 for an allele it does not test.
 
 ## Steps Not Run
 ---
