@@ -21,6 +21,8 @@ family	report-3gen-duo	stdout	#478 explains de novo checks for transmitting pare
 family	report-3gen-duo	out/family_report.md	#478 explains de novo checks for transmitting parents. #622 refreshes counts and segment totals from the portable fixture stream.
 family	report-bench	stdout	#478 explains de novo checks for transmitting parents. #622 refreshes counts and segment totals from the portable fixture stream.
 family	report-bench	out/family_report.md	#478 explains de novo checks for transmitting parents. #622 refreshes counts and segment totals from the portable fixture stream.
+family	report-trio	stdout	the compound-het summary counts the pairs whose phase is unknown because a parent-child relationship is not verified, and says the parents place a pair only when step 38 verified each sequenced parent
+family	report-trio	out/family_report.md	the compound-het summary counts the pairs whose phase is unknown because a parent-child relationship is not verified, and says the parents place a pair only when step 38 verified each sequenced parent
 
 # Intentional report-render expectations after the PRS mixed-ancestry caveat change.
 report-render	a-escape	a-escape.html	the PRS caveat of a mixed ancestry match names the two groups the sample sits between and says the percentile ranks it among one group only

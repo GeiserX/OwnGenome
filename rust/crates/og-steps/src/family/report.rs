@@ -267,6 +267,11 @@ struct Child {
     mother: Option<String>,
     f_seq: bool,
     m_seq: bool,
+    /// Each sequenced parent whose relationship to the child step 38 did
+    /// not verify, with its verdict. The origin at a site is read from
+    /// every sequenced parent's genotype, so one such parent makes a pair's
+    /// phase from the origins unknown.
+    unverified: Vec<(String, String)>,
     col: usize,
     fcol: usize,
     mcol: usize,
@@ -657,6 +662,49 @@ fn de_novo_row(
     ])
 }
 
+/// The sequenced parents of a child whose parent-child row in
+/// `relationships.tsv` (step 38's check) does not say `ok`, each with the
+/// verdict it has, or `no check result` when the table has no such row.
+fn unverified_parents(
+    rels: &[IndexMap<String, String>],
+    child: &str,
+    parents: [(&Option<String>, bool); 2],
+) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for (p, sequenced) in parents {
+        let Some(p) = p.as_deref().filter(|_| sequenced) else {
+            continue;
+        };
+        let row = rels.iter().find(|r| {
+            let (a, b) = (
+                r.get("sample_a").map(String::as_str),
+                r.get("sample_b").map(String::as_str),
+            );
+            (a == Some(child) && b == Some(p)) || (a == Some(p) && b == Some(child))
+        });
+        let verdict = row
+            .and_then(|r| r.get("verdict"))
+            .map(|v| v.trim())
+            .filter(|v| !v.is_empty());
+        match verdict {
+            Some(v) if v.eq_ignore_ascii_case("ok") => {}
+            Some(v) => out.push((p.to_owned(), v.to_owned())),
+            None => out.push((p.to_owned(), "no check result".to_owned())),
+        }
+    }
+    out
+}
+
+/// The phase of a pair whose origins would place it in trans or in cis,
+/// when a parent the origins rest on is not verified as the child's parent.
+fn phase_unverified(unverified: &[(String, String)]) -> String {
+    let why: Vec<String> = unverified
+        .iter()
+        .map(|(p, v)| format!("parent-child relationship of {p} not verified: {v}"))
+        .collect();
+    format!("unknown ({})", why.join("; "))
+}
+
 fn pct(k: f64, n: f64) -> String {
     if n != 0.0 {
         format!("{}%", fixed(100.0 * k / n, 1))
@@ -710,6 +758,14 @@ pub fn run(a: &Args) -> Result<()> {
             mother: m.mother.clone(),
             f_seq: is_seq(&m.father),
             m_seq: is_seq(&m.mother),
+            unverified: unverified_parents(
+                &rels,
+                s,
+                [
+                    (&m.father, is_seq(&m.father)),
+                    (&m.mother, is_seq(&m.mother)),
+                ],
+            ),
             col: 0,
             fcol: 0,
             mcol: 0,
@@ -832,6 +888,8 @@ pub fn run(a: &Args) -> Result<()> {
     }
     write_file(&out_dir.join("de_novo.tsv"), dn.as_bytes())?;
     let mut comp: Vec<[String; 7]> = Vec::new();
+    // pairs whose phase from the origins rests on an unverified parent
+    let mut held = 0usize;
     for ch in &children {
         // variant, origin, VCF line
         type Cand<'a> = (&'a str, Option<&'a str>, u64);
@@ -848,10 +906,16 @@ pub fn run(a: &Args) -> Result<()> {
                     let phase = match (o1, o2) {
                         // the two ALTs of one diploid 1/2 call sit on the
                         // two copies, whoever passed them on
-                        _ if s1 == s2 => "in trans",
-                        (Some(a), Some(b)) if a == b => "in cis",
-                        (Some(_), Some(_)) => "in trans",
-                        _ => "unknown",
+                        _ if s1 == s2 => "in trans".to_owned(),
+                        // the origins come from the parents' genotypes: a
+                        // parent step 38 did not verify cannot place them
+                        (Some(_), Some(_)) if !ch.unverified.is_empty() => {
+                            held += 1;
+                            phase_unverified(&ch.unverified)
+                        }
+                        (Some(a), Some(b)) if a == b => "in cis".to_owned(),
+                        (Some(_), Some(_)) => "in trans".to_owned(),
+                        _ => "unknown".to_owned(),
                     };
                     comp.push([
                         ch.name.clone(),
@@ -860,7 +924,7 @@ pub fn run(a: &Args) -> Result<()> {
                         (*v2).to_owned(),
                         o1.unwrap_or(".").to_owned(),
                         o2.unwrap_or(".").to_owned(),
-                        phase.to_owned(),
+                        phase,
                     ]);
                 }
             }
@@ -885,6 +949,7 @@ pub fn run(a: &Args) -> Result<()> {
         rel_path,
         &children,
         &comp,
+        held,
         !cands.is_empty(),
         phased_path.is_some(),
         seg,
@@ -901,6 +966,7 @@ fn markdown(
     rel_path: &str,
     children: &[Child],
     comp: &[[String; 7]],
+    held: usize,
     have_cands: bool,
     phased: bool,
     seg: Vec<String>,
@@ -1088,9 +1154,12 @@ fn markdown(
         l.push(format!(
             "Pairs of the clinical filter's candidate variants a child carries heterozygous in one gene: \
              {}; in trans (one from each parent, both copies of the gene hit) {t}, in cis (both from one \
-             parent) {c}, origin unknown {} (`compound_het.tsv`).",
+             parent) {c}, phase unknown because a parent-child relationship is not verified {held}, origin \
+             unknown {} (`compound_het.tsv`). The parents place a pair in trans or in cis only when step 38 \
+             verified each sequenced parent's relationship to the child (verdict ok); the two ALTs of one \
+             call are in trans whatever the pedigree.",
             comp.len(),
-            comp.len() - t - c
+            comp.len() - t - c - held
         ));
     }
     l.extend(seg);

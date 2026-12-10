@@ -573,6 +573,88 @@ fn stretches_and_trio_tables_as_the_steps_wrote_them() {
     );
 }
 
+/// The phase of each of DEMO-003's compound-het pairs on the page, by gene.
+fn phase_by_gene(page: &Value) -> Vec<(String, String)> {
+    let mut v: Vec<(String, String)> = list(at(page, &["compound_het"]))
+        .iter()
+        .map(|r| {
+            (
+                st(at(r, &["gene"])).to_owned(),
+                st(at(r, &["phase"])).to_owned(),
+            )
+        })
+        .collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn a_pair_placed_through_an_unverified_parent_shows_as_unknown() {
+    // compound_het.tsv says "in trans" for two pairs; step 38 could not
+    // verify the father (too few sites), so the page must not show them
+    // as one from each parent
+    let d = tmp("unverified-parent");
+    copy_tree(&demo(), &d);
+    let rel = fs::read_to_string(d.join("relationships.tsv")).unwrap();
+    let rel = rel.replace(
+        "DEMO-001\tDEMO-003\tparent-child\t0.5\t0.497\t2\t0.0001\t7380\t14710\tok\tfirst degree, as declared",
+        "DEMO-001\tDEMO-003\tparent-child\t0.5\t0.497\t2\t0.0001\t7380\t800\tnot_checked\ttoo few sites",
+    );
+    assert!(
+        rel.contains("not_checked"),
+        "the planted verdict is in place"
+    );
+    fs::write(d.join("relationships.tsv"), rel).unwrap();
+    let unknown = "unknown (parent-child relationship of DEMO-001 not verified: not_checked)";
+    assert_eq!(
+        phase_by_gene(&family_page("DEMO-FAMILY", &d).unwrap()),
+        vec![
+            ("G0187".to_owned(), unknown.to_owned()),
+            ("G0412".into(), "unknown".into()),
+            ("KCNH2".into(), unknown.into()),
+        ],
+        "no pair is in trans through an unverified father"
+    );
+    // control: the demo as shipped, both parents verified
+    assert_eq!(
+        phase_by_gene(&family_page("DEMO-FAMILY", &demo()).unwrap()),
+        vec![
+            ("G0187".to_owned(), "in trans".to_owned()),
+            ("G0412".into(), "unknown".into()),
+            ("KCNH2".into(), "in trans".into()),
+        ]
+    );
+    // no relationship check at all: nothing is verified
+    fs::remove_file(d.join("relationships.tsv")).unwrap();
+    let none = "unknown (parent-child relationship of DEMO-001 not verified: no check result; \
+                parent-child relationship of DEMO-002 not verified: no check result)";
+    assert!(
+        phase_by_gene(&family_page("DEMO-FAMILY", &d).unwrap())
+            .iter()
+            .filter(|(g, _)| g != "G0412")
+            .all(|(_, p)| p == none),
+        "{:?}",
+        phase_by_gene(&family_page("DEMO-FAMILY", &d).unwrap())
+    );
+}
+
+#[test]
+fn the_two_alts_of_one_call_stay_in_trans_without_a_verified_parent() {
+    let d = tmp("one-site-pair");
+    copy_tree(&demo(), &d);
+    fs::write(
+        d.join("compound_het.tsv"),
+        "child\tgene\tvariant_a\tvariant_b\ta_from\tb_from\tphase\n\
+         DEMO-003\tG0187\tchr7:94371020:G>A\tchr7:94371020:G>C\t.\t.\tin trans\n",
+    )
+    .unwrap();
+    fs::remove_file(d.join("relationships.tsv")).unwrap();
+    assert_eq!(
+        phase_by_gene(&family_page("DEMO-FAMILY", &d).unwrap()),
+        vec![("G0187".to_owned(), "in trans".to_owned())]
+    );
+}
+
 fn bare_ok(p: &Value) -> bool {
     *at(p, &["trio_files"]) == j(r#"{"de_novo.tsv": false, "compound_het.tsv": false}"#)
         && list(at(p, &["de_novo"])).is_empty()

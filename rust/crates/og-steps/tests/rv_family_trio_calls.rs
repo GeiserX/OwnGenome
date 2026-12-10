@@ -13,6 +13,10 @@
 //!    that parent.
 //! 3. Parental reads: a parent called 0/0 with reads on the new allele (a
 //!    mosaic parent) keeps a de novo candidate out of `pass`.
+//! 4. Phase rests on the pedigree: a pair is placed in trans or in cis from
+//!    the parents only when step 38 verified each sequenced parent's
+//!    relationship to the child. The two ALTs of one 1/2 call stay in
+//!    trans, which needs no pedigree.
 
 use std::collections::HashMap;
 use std::fs;
@@ -86,12 +90,31 @@ fn candidates(d: &Path, records: &[(&str, i64, &str, &str, &str)]) -> String {
     p.display().to_string()
 }
 
-/// Runs `og family report` in `d` and returns the output folder.
+/// Runs `og family report` in `d`, with step 38 verifying both parents,
+/// and returns the output folder.
 fn report(d: &Path, members: &str, vcf: &str, cands: Option<&str>) -> PathBuf {
+    report_checked(d, members, vcf, cands, ["ok", "ok"])
+}
+
+/// Runs `og family report` in `d` with step 38's verdicts for the pairs
+/// dad-kid and kid-mum, and returns the output folder.
+fn report_checked(
+    d: &Path,
+    members: &str,
+    vcf: &str,
+    cands: Option<&str>,
+    verdicts: [&str; 2],
+) -> PathBuf {
     let rel = d.join("relationships.tsv");
     fs::write(
         &rel,
-        "sample_a\tsample_b\tdeclared\texpected_relatedness\trelatedness\tibs0_rate\tsites\tverdict\treason\n",
+        format!(
+            "sample_a\tsample_b\tdeclared\texpected_relatedness\trelatedness\tibs0_rate\tsites\tverdict\treason\n\
+             dad\tkid\tparent-child\t0.5\t0.49\t0.0004\t5000\t{}\tfirst degree\n\
+             kid\tmum\tparent-child\t0.5\t0.51\t0.0002\t5000\t{}\tfirst degree\n\
+             dad\tmum\tpartners\t0\t0.01\t0.12\t5000\tok\tunrelated, as declared\n",
+            verdicts[0], verdicts[1]
+        ),
     )
     .unwrap();
     let out = d.join("out");
@@ -608,5 +631,214 @@ fn a_parents_reads_on_the_new_allele_keep_it_out_of_pass() {
         at(5_000_400),
         vec![("1/2".to_owned(), "low".to_owned())],
         "two reads on the new ALT of a 1/2 in the mother: not pass"
+    );
+}
+
+// ---- 4. phase rests on a verified pedigree ---------------------------------
+
+/// A gene with one candidate from the father and one from the mother.
+fn one_from_each(d: &Path) -> (String, String, String) {
+    let m = members(d, "female");
+    let vcf = joint_vcf(
+        d,
+        &[
+            (
+                "chr1",
+                2_000_000,
+                "A",
+                "G",
+                ["0/1:15,15:30:99", "0/1:15,15:30:99", GOOD_REF],
+            ),
+            (
+                "chr1",
+                2_000_100,
+                "C",
+                "T",
+                ["0/1:15,15:30:99", GOOD_REF, "0/1:15,15:30:99"],
+            ),
+            (
+                "chr1",
+                2_000_200,
+                "G",
+                "A",
+                ["0/1:15,15:30:99", "0/1:15,15:30:99", GOOD_REF],
+            ),
+        ],
+    );
+    let c = candidates(
+        d,
+        &[
+            ("chr1", 2_000_000, "A", "G", "G3"),
+            ("chr1", 2_000_100, "C", "T", "G3"),
+            ("chr1", 2_000_200, "G", "A", "G3"),
+        ],
+    );
+    (m, vcf, c)
+}
+
+fn phases(out: &Path) -> Vec<(String, String, String)> {
+    pairs(out)
+        .into_iter()
+        .map(|r| (r[2].clone(), r[3].clone(), r[6].clone()))
+        .collect()
+}
+
+#[test]
+fn an_unverified_father_leaves_the_phase_unknown() {
+    let d = scratch("unverified-father");
+    let (m, vcf, c) = one_from_each(&d);
+    let out = report_checked(&d, &m, &vcf, Some(&c), ["not_checked", "ok"]);
+    let unknown = "unknown (parent-child relationship of dad not verified: not_checked)";
+    assert_eq!(
+        phases(&out),
+        vec![
+            (
+                "chr1:2000000:A>G".into(),
+                "chr1:2000100:C>T".into(),
+                unknown.into()
+            ),
+            (
+                "chr1:2000000:A>G".into(),
+                "chr1:2000200:G>A".into(),
+                unknown.into()
+            ),
+            (
+                "chr1:2000100:C>T".into(),
+                "chr1:2000200:G>A".into(),
+                unknown.into()
+            ),
+        ],
+        "a father step 38 did not verify places no pair in trans or in cis"
+    );
+    let md = fs::read_to_string(out.join("family_report.md")).unwrap();
+    assert!(
+        md.contains(
+            "in trans (one from each parent, both copies of the gene hit) 0, in cis (both from one \
+             parent) 0, phase unknown because a parent-child relationship is not verified 3, origin \
+             unknown 0"
+        ) && md.contains("only when step 38 verified each sequenced parent's relationship"),
+        "the report counts the held pairs and says why: {md}"
+    );
+}
+
+#[test]
+fn a_mismatched_mother_leaves_the_phase_unknown() {
+    // the father's origins also rest on the mother's genotype, so a pair
+    // of two father alleles is not placed in cis either
+    let d = scratch("mismatched-mother");
+    let (m, vcf, c) = one_from_each(&d);
+    let out = report_checked(&d, &m, &vcf, Some(&c), ["ok", "mismatch"]);
+    let unknown = "unknown (parent-child relationship of mum not verified: mismatch)";
+    assert!(
+        phases(&out).iter().all(|(_, _, p)| p == unknown),
+        "{:?}",
+        phases(&out)
+    );
+}
+
+#[test]
+fn verified_parents_keep_trans_and_cis() {
+    let d = scratch("verified");
+    let (m, vcf, c) = one_from_each(&d);
+    let out = report_checked(&d, &m, &vcf, Some(&c), ["ok", "ok"]);
+    assert_eq!(
+        phases(&out),
+        vec![
+            (
+                "chr1:2000000:A>G".into(),
+                "chr1:2000100:C>T".into(),
+                "in trans".into()
+            ),
+            (
+                "chr1:2000000:A>G".into(),
+                "chr1:2000200:G>A".into(),
+                "in cis".into()
+            ),
+            (
+                "chr1:2000100:C>T".into(),
+                "chr1:2000200:G>A".into(),
+                "in trans".into()
+            ),
+        ],
+        "both parents verified: the origins place the pairs"
+    );
+}
+
+#[test]
+fn a_parent_with_no_check_row_is_not_verified() {
+    let d = scratch("no-check-row");
+    let (m, vcf, c) = one_from_each(&d);
+    let out = report_checked(&d, &m, &vcf, Some(&c), ["ok", "ok"]);
+    // step 38's table without the kid-mum row
+    let rel = d.join("relationships.tsv");
+    let kept: String = fs::read_to_string(&rel)
+        .unwrap()
+        .lines()
+        .filter(|l| !l.starts_with("kid\tmum"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    fs::write(&rel, kept).unwrap();
+    let _ = fs::remove_dir_all(&out);
+    let args: Vec<String> = [
+        "report",
+        "--members",
+        &m,
+        "--relationships",
+        rel.to_str().unwrap(),
+        "--vcf",
+        &vcf,
+        "--par-bed",
+        &par_bed(),
+        "--out-dir",
+        out.to_str().unwrap(),
+        "--candidates",
+        &format!("kid={c}"),
+    ]
+    .iter()
+    .map(|s| (*s).to_owned())
+    .collect();
+    assert_eq!(og_steps::family::cli(&args), 0);
+    let unknown = "unknown (parent-child relationship of mum not verified: no check result)";
+    assert!(
+        phases(&out).iter().all(|(_, _, p)| p == unknown),
+        "{:?}",
+        phases(&out)
+    );
+}
+
+#[test]
+fn a_two_alt_call_stays_in_trans_with_an_unverified_parent() {
+    let d = scratch("two-alt-unverified");
+    let m = members(&d, "female");
+    let vcf = joint_vcf(
+        &d,
+        &[(
+            "chr1",
+            1_000_000,
+            "C",
+            "A,G",
+            [
+                "1/2:0,15,15:30:99",
+                "0/1:15,15,0:30:99",
+                "0/2:15,0,15:30:99",
+            ],
+        )],
+    );
+    let c = candidates(
+        &d,
+        &[
+            ("chr1", 1_000_000, "C", "A", "G1"),
+            ("chr1", 1_000_000, "C", "G", "G1"),
+        ],
+    );
+    let out = report_checked(&d, &m, &vcf, Some(&c), ["not_checked", "not_checked"]);
+    assert_eq!(
+        phases(&out),
+        vec![(
+            "chr1:1000000:C>A".into(),
+            "chr1:1000000:C>G".into(),
+            "in trans".into()
+        )],
+        "the two ALTs of one call are on the two copies whatever the pedigree"
     );
 }

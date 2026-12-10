@@ -705,6 +705,62 @@ pub fn file_state(d: &Path, f: &str) -> &'static str {
     if is_file(&p) { "here" } else { "missing" }
 }
 
+/// Step 38 places a compound-het pair in trans or in cis from the parents'
+/// genotypes, which holds only when its relationship check verified each
+/// sequenced parent of the child (verdict `ok` in `relationships.tsv`).
+/// A `compound_het.tsv` written before `og family report` checked that can
+/// still say "in trans" or "in cis": the page shows such a pair as unknown,
+/// in the words the report uses now. The two ALTs of one call (one site)
+/// stay in trans, which needs no pedigree.
+fn hold_unverified_phase(row: &mut Row, people: &People, rels: &[Row]) {
+    if !matches!(cell(row, "phase"), Some("in trans" | "in cis")) {
+        return;
+    }
+    let site = |k: &str| {
+        cell(row, k)
+            .and_then(|v| v.rsplit_once(':'))
+            .map(|(at, _)| at)
+    };
+    if site("variant_a").is_some() && site("variant_a") == site("variant_b") {
+        return;
+    }
+    let Some(child) = cell(row, "child").and_then(|c| people.get_key_value(c)) else {
+        return;
+    };
+    let (child, m) = child;
+    let mut why = Vec::new();
+    for p in [m.father.as_deref(), m.mother.as_deref()]
+        .into_iter()
+        .flatten()
+    {
+        if !people.get(p).is_some_and(|x| x.sequenced) {
+            continue;
+        }
+        let verdict = rels
+            .iter()
+            .find(|r| {
+                let (a, b) = (cell(r, "sample_a"), cell(r, "sample_b"));
+                (a == Some(child.as_str()) && b == Some(p))
+                    || (a == Some(p) && b == Some(child.as_str()))
+            })
+            .and_then(|r| cell(r, "verdict"))
+            .map(str::trim)
+            .filter(|v| !v.is_empty());
+        match verdict {
+            Some(v) if v.eq_ignore_ascii_case("ok") => {}
+            Some(v) => why.push(format!(
+                "parent-child relationship of {p} not verified: {v}"
+            )),
+            None => why.push(format!(
+                "parent-child relationship of {p} not verified: no check result"
+            )),
+        }
+    }
+    if !why.is_empty() {
+        row.insert("phase".into(), format!("unknown ({})", why.join("; ")));
+    }
+}
+
 /// Each child's stretches (step 38's `<child>_segments.tsv`) and the trio
 /// tables, as the steps wrote them: the compound-het pairs in trans first.
 fn child_depth(d: &Path, people: &People) -> Result<Vec<(String, Value)>, Unreadable> {
@@ -736,6 +792,10 @@ fn child_depth(d: &Path, people: &People) -> Result<Vec<(String, Value)>, Unread
         });
         !from_opted_out || !cell(row, "gene").is_some_and(og_summary::secondary_findings::hides)
     });
+    let rels = read_tsv(&d.join("relationships.tsv"))?;
+    for row in &mut comp {
+        hold_unverified_phase(row, people, &rels);
+    }
     comp.sort_by_key(|r| match cell(r, "phase") {
         Some("in trans") => 0,
         Some("in cis") => 2,
