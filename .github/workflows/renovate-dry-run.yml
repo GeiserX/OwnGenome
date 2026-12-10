@@ -146,12 +146,13 @@ jobs:
 
       # The checks are og dev renovate-check (rust/crates/og-dev/src/renovate.rs),
       # with the non-image pins in scripts/ci/renovate-pins.tsv.
-      # x86_64 Linux only: the checks run og here and nothing else. A
-      # dependency update still builds all four targets in Release og-binaries.
+      # Linux only, and only the arch of this runner (OG_LINUX_RUNNER may name
+      # an aarch64 one): the checks run og here and nothing else. A dependency
+      # update still builds all four targets in Release og-binaries.
       - name: Build og as scripts/setup.sh --og does
         if: ${{ !cancelled() && steps.lookup.outcome == 'success' }}
         env:
-          OG_ARCHES: x86_64
+          OG_ARCHES: ${{ runner.arch == 'ARM64' && 'aarch64' || 'x86_64' }}
           OG_DARWIN_ARCHES: ''
         run: |
           scripts/setup.sh --og
