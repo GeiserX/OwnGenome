@@ -1,1 +1,1 @@
-7 Y positions of the current tree (7 branches)
+7 Y positions of the current tree (7 branches; no chrY callable mask at odd/callable_mask_chrY.fasta.gz, so positions in repeated chrY sequence are read too: run scripts/setup.sh --yleaf-data again)
