@@ -578,3 +578,39 @@ fn a_table_that_is_not_utf8_names_its_own_line() {
         "line 4 is not UTF-8"
     );
 }
+
+#[test]
+fn the_allele_fraction_estimate_is_called_a_lower_bound() {
+    let d = Dir::new("af-lower-bound");
+    let bound = "the allele-fraction estimate is a lower bound";
+    let guide = "the depth estimate is clearly larger and is the better guide";
+    // No loss: the wording is there, depth is not preferred.
+    let r = run(
+        &table("female", "female"),
+        Some(&d.put("f.bed", &regions(WOMAN))),
+        Some(&d.put("f.vcf", &vcf(0.0, 0.0, 2))),
+    );
+    assert!(r.get("mosaic_reason").contains(bound), "{r:?}");
+    assert!(!r.get("mosaic_reason").contains(guide), "{r:?}");
+    // Depth reads a loss of 0.7; the sites still called 0/1 read 0.4.
+    let g = Genome {
+        x_depth: Some(30.0 * 0.65),
+        ..WOMAN
+    };
+    let r = run(
+        &table("female", "female"),
+        Some(&d.put("f70.bed", &regions(g))),
+        Some(&d.put("f40.vcf", &vcf(0.4 / (2.0 * (2.0 - 0.4)), 0.0, 3))),
+    );
+    assert!(r.near("mosaic_loss_depth", 0.70, 0.05), "{r:?}");
+    assert!(r.near("mosaic_loss_af", 0.40, 0.08), "{r:?}");
+    assert!(r.get("mosaic_reason").contains(bound), "{r:?}");
+    assert!(r.get("mosaic_reason").contains(guide), "{r:?}");
+    // A man has no allele-fraction estimate, so no such words.
+    let r = run(
+        &table("male", "male"),
+        Some(&d.put("m.bed", &regions(MAN))),
+        None,
+    );
+    assert!(!r.get("mosaic_reason").contains(bound), "{r:?}");
+}

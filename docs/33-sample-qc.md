@@ -100,7 +100,7 @@ The mosaic rows, every one always present (empty when it does not apply):
 | `mosaic_depth_blocks` | The 10 kb blocks of the sex chromosome it rests on |
 | `mosaic_loss_depth`, `_low`, `_high` | The share of cells with the loss, from depth, and its 95% range (a fraction: 0.25 is 25%) |
 | `mosaic_x_het_sites` | Women: the heterozygous chrX SNVs read |
-| `mosaic_loss_af`, `_low`, `_high` | Women: the share of cells with the loss, from allele fractions, and its 95% range |
+| `mosaic_loss_af`, `_low`, `_high` | Women: the share of cells with the loss, from allele fractions, and its 95% range. A lower bound: only sites the caller still calls heterozygous count, and a large loss makes it call the most shifted ones homozygous. `mosaic_reason` says so, and names depth the better guide when the depth range sits above this one |
 | `mosaic_floor` | 0.100: below this, nothing can be told at 30x |
 | `mosaic_call` | `detected`, `not_detected`, `gain` or `not_estimated` |
 | `mosaic_reason` | Why, in words, and any input that was missing |

@@ -18,4 +18,4 @@ mosaic_loss_af_low	0.288
 mosaic_loss_af_high	0.340
 mosaic_floor	0.100
 mosaic_call	detected
-mosaic_reason	chrX allele fractions are shifted beyond 10% but its depth is not: in a share of the cells one X was lost and the other copied (copy-neutral), or the depth cannot tell
+mosaic_reason	chrX allele fractions are shifted beyond 10% but its depth is not: in a share of the cells one X was lost and the other copied (copy-neutral), or the depth cannot tell; the allele-fraction estimate is a lower bound: sites the caller no longer calls heterozygous are left out, so a large loss reads smaller
