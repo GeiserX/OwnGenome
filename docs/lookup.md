@@ -49,7 +49,7 @@ On Nextflow output, which keeps the same per-sample folders, use the output dire
 GENOME_DIR=./results REF_DIR=/path/to/data/reference ./scripts/owngenome-lookup.sh your_name CFTR
 ```
 
-A position is `chr7:117559590`, `7:117559590` or `chr7:117,559,590`; `chrM` and `chrMT` are the same. A gene is its HGNC symbol as GENCODE names it (`CFTR`).
+A position is `chr7:117559590`, `7:117559590` or `chr7:117,559,590`; `chrM` and `chrMT` are the same. The chromosome must be one of GRCh38's (1 to 22, X, Y, M or MT) and the position must lie on it; anything else is refused as an invalid query (exit 2), not answered "no call". PLINK and AncestryDNA number X, Y, the X/Y pseudoautosomal region and MT as 23 to 26: `chr23:5000000` is refused with a hint to ask for `chrX:5000000`. A gene is its HGNC symbol as GENCODE names it (`CFTR`).
 
 ## Output
 
