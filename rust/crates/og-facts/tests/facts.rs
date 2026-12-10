@@ -2167,7 +2167,7 @@ fn export_keeps_distinct_cpic_populations_and_the_dpwg_row() {
         [
             (
                 "CPIC",
-                "pediatrics: Start with standard dosing and monitor levels."
+                "children [pediatrics]: Start with standard dosing and monitor levels."
             ),
             ("CPIC", "adults: Consider an alternative."),
             ("DPWG", "Synthetic DPWG recommendation."),

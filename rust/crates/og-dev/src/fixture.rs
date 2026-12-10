@@ -628,15 +628,22 @@ pub fn trim(d: Value, max: i64) -> Result<Value, String> {
                             Value::Array(dips),
                         )])));
                     }
-                    anns.push(Value::Object(IndexMap::from([
+                    let mut ann = IndexMap::from([
                         ("phenotypes".to_owned(), get(a, "phenotypes")),
                         ("classification".to_owned(), get(a, "classification")),
-                        (
-                            "drugRecommendation".to_owned(),
-                            get(a, "drugRecommendation"),
-                        ),
-                        ("genotypes".to_owned(), Value::Array(gts)),
-                    ])));
+                    ]);
+                    // og pgx prints the population (CPIC's "CBZ naive",
+                    // "PHT use >3mos"): the only field that tells the HLA
+                    // rows of one drug apart.
+                    if a.contains_key("population") {
+                        ann.insert("population".to_owned(), get(a, "population"));
+                    }
+                    ann.insert(
+                        "drugRecommendation".to_owned(),
+                        get(a, "drugRecommendation"),
+                    );
+                    ann.insert("genotypes".to_owned(), Value::Array(gts));
+                    anns.push(Value::Object(ann));
                 }
                 if !anns.is_empty() {
                     gls.push(Value::Object(IndexMap::from([
@@ -783,6 +790,23 @@ mod tests {
             crate::stream_tests::assert_status_errors(cli, &args, false);
         }
         fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn trim_keeps_the_population_of_an_annotation() {
+        let report = json::loads(
+            r#"{"genes":{},"drugs":{"CPIC Guideline Annotation":{"carbamazepine":{
+                "name":"carbamazepine","id":"x","guidelines":[{"annotations":[
+                {"population":"CBZ naive","classification":"Strong","drugRecommendation":"Do not use.",
+                 "phenotypes":{},"genotypes":[]},
+                {"classification":"Optional","drugRecommendation":"Consider.","phenotypes":{},
+                 "genotypes":[]}]}]}}}}"#,
+        )
+        .unwrap();
+        let out = json::dumps(&trim(report, 4).unwrap(), &Dump::default()).unwrap();
+        assert!(out.contains(r#""population": "CBZ naive""#), "{out}");
+        // An annotation without one gains none.
+        assert_eq!(out.matches("population").count(), 1, "{out}");
     }
 
     #[test]
