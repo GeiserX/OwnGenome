@@ -149,7 +149,7 @@ The script auto-detects input files in this order:
 
 Override with: `INPUT=${GENOME_DIR}/your_sample/fastq/custom_reads.fastq.gz PLATFORM=ont ./scripts/02b-alignment-longread.sh your_sample`
 
-For ONT reads the script also records the basecaller model in the aligned BAM's read group (`DS:basecall_model=...`), where step 3e reads it to pick the Clair3 model. It takes `BASECALL_MODEL` when set, else the `basecall_model=` that Dorado writes into an unaligned BAM's read group. A FASTQ does not carry it, so set it for FASTQ input:
+For ONT reads the script also records the basecaller model in the aligned BAM's read group (`DS:basecall_model=...`), where step 3e reads it to pick the Clair3 model. It takes `BASECALL_MODEL` when set, else the `basecall_model=` that Dorado writes into an unaligned BAM's read group. For FASTQ input the script reads no model: MinKNOW and Dorado FASTQ headers usually name it (`basecall_model_version_id=...`), but the script does not look there and does not check `BASECALL_MODEL` against them. Read the model from the first header (`gzip -dc reads.fastq.gz | head -1`) and set it:
 
 ```bash
 BASECALL_MODEL=dna_r10.4.1_e8.2_400bps_sup@v5.0.0 PLATFORM=ont ./scripts/02b-alignment-longread.sh your_sample
@@ -370,7 +370,7 @@ Long-read alignment uses more memory than short-read because the index is loaded
 
 Step 3e stopped before Clair3 ran, because it could not match a model to the reads' basecaller. The message lists the models in `CLAIR3_IMAGE` (`/opt/models/`).
 
-1. No basecaller model, or read groups that do not agree on one: set `BASECALL_MODEL` to the Dorado model the reads were basecalled with. Dorado's BAM names it in its `@RG` line (`samtools view -H reads.bam | grep '^@RG'`), and its FASTQ headers carry `basecall_model_version_id=`.
+1. No basecaller model, or read groups that do not agree on one: set `BASECALL_MODEL` to the Dorado model the reads were basecalled with. Dorado's BAM names it in its `@RG` line (`samtools view -H reads.bam | grep '^@RG'`). Its FASTQ headers usually carry `basecall_model_version_id=` (`gzip -dc reads.fastq.gz | head -1`), but step 02b does not read them, so set `BASECALL_MODEL` from there for FASTQ input.
 2. No Clair3 model or not in the image: set `CLAIR3_MODEL` to the listed model closest to your basecaller, for example `CLAIR3_MODEL=/opt/models/r1041_e82_400bps_sup_v520`, or use a newer `CLAIR3_IMAGE` that ships the matching model.
 
 ### "Sniffles2 needs long reads" or "Sniffles2 produces 0 SVs"
