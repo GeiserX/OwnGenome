@@ -11,14 +11,18 @@
 #      started before this run, pull request), its attempt (every job
 #      listed, each of that attempt, every leg green), the merge it recorded
 #      (one annotation, its own head, this run's base, an ancestor of its
-#      head), the pin, and the search (newest that holds, nothing on a
-#      failed read). A .gitattributes in docs/ is shown to change the
-#      checked-out bytes of a page whose blob it leaves alone.
+#      head), the run read again (still that attempt), the pin, the search
+#      (newest that holds, nothing on a failed read), the label e2e-full on
+#      any page of labels, a symlink or a submodule in the diff, and a
+#      listed page, or a folder above one, that is not a regular file or a
+#      folder in either tree. A .gitattributes in docs/ is shown to change
+#      the checked-out bytes of a page whose blob it leaves alone.
 #   3. e2e.yml: the merge is recorded, labels are read on every page and a
-#      failed read means a full run, the step reuse runs only on a tip and
-#      writes reuse:PIN or nothing, and the job e2e takes only that one
-#      output, refuses a malformed one and judges the pin again. Planted
-#      copies of e2e.yml that break this must be refused.
+#      failed read means a full run, the scope diffs count submodules, the
+#      step reuse runs only on a tip and writes reuse:PIN or nothing, and the
+#      job e2e takes only that one output, refuses a malformed one, judges
+#      the pin again, and cannot be made to pass by continue-on-error.
+#      Planted copies of e2e.yml that break this must be refused.
 # Needs Mike Farah's yq v4, as tests/test_e2e_tip_legs.sh does, and jq.
 # shellcheck disable=SC2016  # ${{ }} is workflow text, never expanded here
 set -uo pipefail
@@ -73,13 +77,30 @@ paths no  "a page beside one .nf" docs/glossary-of-terms.md modules/local/lpa/ma
 # --- 2. reuse on a scratch repository ---------------------------------------
 FAKE="${T}/fake-bin"
 mkdir -p "$FAKE"
-# gh api ENDPOINT answers from ${FAKE_GH}/<endpoint, [^A-Za-z0-9] as _>.
+# gh api [--paginate] ENDPOINT [--jq EXPR] answers from ${FAKE_GH}/<endpoint,
+# [^A-Za-z0-9] as _>: that file is page 1, FILE.p2 page 2, which only
+# --paginate reads. FILE.then answers every read after the first.
 cat > "${FAKE}/gh" << 'EOF'
 #!/usr/bin/env bash
 [ "$1" = api ] || exit 2
-f="${FAKE_GH}/$(printf '%s' "$2" | tr -c 'A-Za-z0-9' '_')"
-[ -f "$f" ] || { echo "fake gh: no answer for $2" >&2; exit 1; }
-cat "$f"
+shift
+pag="" expr="" ep=""
+while [ "$#" -gt 0 ]; do
+  case $1 in
+    --paginate) pag=1 ;;
+    --jq) expr=$2; shift ;;
+    -*) echo "fake gh: unknown flag $1" >&2; exit 2 ;;
+    *) ep=$1 ;;
+  esac
+  shift
+done
+f="${FAKE_GH}/$(printf '%s' "$ep" | tr -c 'A-Za-z0-9' '_')"
+[ -f "$f" ] || { echo "fake gh: no answer for ${ep}" >&2; exit 1; }
+if [ -f "${f}.then" ]; then
+  if [ -f "${f}.seen" ]; then f="${f}.then"; else : > "${f}.seen"; fi
+fi
+{ cat "$f"; if [ -n "$pag" ] && [ -f "${f}.p2" ]; then cat "${f}.p2"; fi; } \
+  | if [ -n "$expr" ]; then jq -r "$expr"; else cat; fi
 EOF
 chmod +x "${FAKE}/gh"
 export PATH="${FAKE}:${PATH}"
@@ -99,7 +120,10 @@ git init -q --bare "${G}/origin.git"
 git clone -q "${G}/origin.git" "${G}/w" 2> /dev/null
 W="${G}/w"
 gitw() { git -C "$W" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
-for f in docs/a.md docs/35-paralogs.md conf/base.config modules/local/x/main.nf rust/src/lib.rs \
+# Every page of DOCS_READ is there, as in the real tree: reuse checks each.
+read -ra LISTED <<< "$(sed -n 's/^DOCS_READ=(\(.*\))$/\1/p' "$S")"
+[ "${#LISTED[@]}" -gt 0 ] || { echo "FAIL: no DOCS_READ=(...) line in ${S}"; exit 1; }
+for f in docs/a.md "${LISTED[@]}" conf/base.config modules/local/x/main.nf rust/src/lib.rs \
          .github/workflows/e2e.yml main.nf README.md tests/fixtures/sv/README.md; do
   mkdir -p "$(dirname "${W}/${f}")"; echo one > "${W}/${f}"
 done
@@ -157,6 +181,8 @@ runs() {
   for id in "$@"; do cat "${GH}/$(key "${API}/actions/runs/${id}")"; done | jq -s '{workflow_runs: .}' > "${GH}/$(key "$LIST")"
 }
 answer "${API}/pulls/77" '{"number": 77, "head": {"ref": "lander/t"}}'
+LABELS="${API}/issues/77/labels?per_page=100"
+answer "$LABELS" '[{"name": "wip"}]'
 
 # reuse WANT NAME [PIN [CAUSE]]: in the scratch repository, reuse (with PIN:
 # reuse PIN) must print WANT ("yes" is 500/1/E) or exit 1 (no), and then say
@@ -352,6 +378,67 @@ else
   else bad "reuse a rebuilt tip: exit ${rc}, '${out}': $(cat "${T}/err")"; fi
 fi
 
+# 2g. Read again after its jobs: a re-run started meanwhile supersedes the
+# attempt that was judged.
+fresh
+mkhead docs "$M" "$E" docs/a.md
+green_run 500 "$E" 2 | jq '.status = "in_progress" | .conclusion = null' > "${GH}/$(key "${API}/actions/runs/500").then"
+reuse no "a re-run started while the jobs were read" "500/1/${E}" "run 500 changed while it was judged"
+rm -f "${GH}/$(key "${API}/actions/runs/500")".then "${GH}/$(key "${API}/actions/runs/500")".seen
+reuse yes "the same run, not re-run" "500/1/${E}"
+
+# 2h. The label e2e-full, read on every page, and a failed read. The job e2e
+# runs reuse PIN, so a label added after the scope step still says no.
+fresh
+answer "$LABELS" '[{"name": "wip"}]'
+printf '%s\n' '[{"name": "e2e-full"}]' > "${GH}/$(key "$LABELS").p2"
+reuse no "the label e2e-full on the second page of labels" "500/1/${E}" "carries the label e2e-full"
+reuse no "the same, searched" "" "carries the label e2e-full"
+rm -f "${GH}/$(key "$LABELS").p2"
+rm -f "${GH}/$(key "$LABELS")"
+reuse no "labels gh cannot read" "500/1/${E}" "could not read the labels of pull request #77"
+answer "$LABELS" '[{"name": "wip"}]'
+reuse yes "labels without e2e-full" "500/1/${E}"
+
+# 2i. Only regular files may differ. A symlink under docs/ (mode 120000) and
+# a submodule (160000) are refused, the submodule even where the config hides
+# submodule changes (diff.ignoreSubmodules=all).
+fresh
+gitw checkout -q --detach "$E"
+ln -s a.md "${W}/docs/link.md"; gitw add docs/link.md; gitw commit -qm link
+HEAD_SHA=$(gitw rev-parse HEAD); export HEAD_SHA
+gitw checkout -q --detach "$M"; gitw merge -q --no-ff --no-edit "$HEAD_SHA" > /dev/null
+reuse no "a symlink added under docs/" "" "docs/link.md is a 120000 entry, not a regular file"
+gitw checkout -q --detach "$E"
+gitw update-index --add --cacheinfo "160000,${M},docs/sub"; gitw commit -qm sub
+HEAD_SHA=$(gitw rev-parse HEAD); export HEAD_SHA
+gitw checkout -q --detach "$M"; gitw merge -q --no-ff --no-edit "$HEAD_SHA" > /dev/null
+gitw config diff.ignoreSubmodules all
+if [ -z "$(gitw diff --name-only "$E" HEAD)" ]; then
+  reuse no "a submodule under docs/, hidden by diff.ignoreSubmodules=all" "" "docs/sub is a 160000 entry, not a regular file"
+else
+  bad "diff.ignoreSubmodules=all did not hide the submodule (the case is vacuous): $(gitw diff --name-only "$E" HEAD | paste -sd' ' -)"
+fi
+gitw config --unset diff.ignoreSubmodules
+
+# 2j. A listed page, and each folder above it, must be a regular file and a
+# folder in both trees: else a listed page could be a symlink to a page the
+# rule lets change. Here the earlier head already had the symlink, so the
+# diff shows only an allowed page.
+gitw checkout -q --detach "$E"
+rm "${W}/docs/35-paralogs.md"; ln -s a.md "${W}/docs/35-paralogs.md"; gitw add -A; gitw commit -qm symlinked
+E3=$(gitw rev-parse HEAD)
+put_green 500 "$E3" "$M"; runs 500
+mkhead docs "$M" "$E3" docs/a.md
+reuse no "a listed page that is a symlink to an allowed page" "500/1/${E3}" "docs/35-paralogs.md is 120000, not a regular file"
+# docs/ itself a symlink: the listed page sits under a link, not a folder.
+gitw checkout -q --detach "$E"
+gitw mv docs notes; rm -rf "${W}/docs"; ln -s notes "${W}/docs"; gitw add -A; gitw commit -qm linked-docs
+E4=$(gitw rev-parse HEAD)
+put_green 500 "$E4" "$M"; runs 500
+mkhead frag "$M" "$E4" changelog.d/x.md
+reuse no "docs/ a symlink above a listed page" "500/1/${E4}" "docs (above docs/11-roh-analysis.md) is 120000, not a folder"
+
 # --- 3. e2e.yml ------------------------------------------------------------
 SAME="github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository"
 TIP_KEY="\${{ ${SAME} && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')) }}"
@@ -487,6 +574,16 @@ check() {
   step "$f" e2e "$SV" "$STUB" PIN="$PIN" && say "the judging step passed when reuse failed"
   stub "124/1/${PIN##*/}" 0
   step "$f" e2e "$SV" "$STUB" PIN="$PIN" && say "the judging step passed when reuse named another run"
+  # continue-on-error would turn a failed gate or judging step green.
+  v=$(yq -r '.jobs.e2e."continue-on-error" // ""' "$f")
+  [ -z "$v" ] || say "the job e2e has continue-on-error: ${v}"
+  for sel in "$SG" "$SV"; do
+    v=$(yq -r ".jobs.e2e.steps[] | select(${sel}) | .\"continue-on-error\" // \"\"" "$f")
+    [ -z "$v" ] || say "a step of the job e2e ($sel) has continue-on-error: ${v}"
+  done
+  # Both scope diffs count submodules whatever the config.
+  v=$(yq -r ".jobs.\"e2e-scope\".steps[] | select(${SS}) | .run" "$f" | grep -c 'git diff --no-renames --ignore-submodules=none ')
+  [ "$v" = 2 ] || say "${v} of the 2 scope diffs pass --ignore-submodules=none"
   [ "$n" -eq 0 ] || { echo "  ${n} rule(s) broken"; return 1; }
 }
 
@@ -549,6 +646,11 @@ plant "Every case passed once also on a reuse" "Every case passed once runs on" 
 plant "a shallow checkout on a reuse" "fetches depth" \
   "(.jobs.e2e.steps[] | select(.uses == \"*checkout*\") | .with.\"fetch-depth\") = 1"
 plant "no checks permission" "cannot read check runs" 'del(.jobs.e2e.permissions.checks)'
+plant "continue-on-error on the job e2e" "the job e2e has continue-on-error" '.jobs.e2e."continue-on-error" = true'
+plant "continue-on-error on the judging step" "has continue-on-error" "${V} | .\"continue-on-error\") = true"
+plant "continue-on-error on the gate step" "has continue-on-error" "${GT} | .\"continue-on-error\") = true"
+plant "a scope diff that a config can blind to submodules" "of the 2 scope diffs" \
+  "${SC} | .run) |= sub(\"--ignore-submodules=none --name-only\"; \"--name-only\")"
 
 [ "$fails" -eq 0 ] || { echo "${fails} failure(s)"; exit 1; }
 echo "All E2E reuse checks passed."

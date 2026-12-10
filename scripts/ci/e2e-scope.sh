@@ -27,9 +27,9 @@
 #            Base cases are never printed: whenever a case
 #            runs, the base leg runs all of them. The reason for each pick
 #            goes to stderr.
-#   docs-reads  exits 1 unless DOCS_READ below lists every docs page the
-#            files a leg runs (DOCS_SOURCES) name; names each fault. check
-#            runs it too.
+#   prune DIR  deletes from the checkout DIR every file under docs/ and
+#            changelog.d/ but the pages of DOCS_READ below (CI only: e2e.yml
+#            runs it after each checkout whose result a reuse stands in for).
 #   reuse [PIN]  on a batch tip, finds the earlier run of the same pull
 #            request whose legs this head may report instead of running
 #            them, and prints its PIN, RUN_ID/ATTEMPT/HEAD_SHA. With PIN,
@@ -50,7 +50,6 @@
 #      E2E_SHARDS (the shard legs of a full run), PR and HEAD_SHA (the pull
 #      request's head), with GitHub's merge commit checked out with its
 #      history.
-#      E2E_DOCS_ROOT  the checkout docs-reads reads (default this one)
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -92,22 +91,20 @@ SMOKE=(nextflow-from-fastq-1-bash nextflow-from-fastq-2-nextflow)
 # matches bin/og, as a change to bin/og itself does.
 OG_SOURCES=('rust/*')
 
-# The docs pages the e2e cases read: a case checks a page's text, or a
-# script a leg runs names it. Each is in the e2e scope and shared wiring,
-# so a change to one runs every case, and the reuse rule never passes one.
-# docs-reads keeps this list whole: it fails when a file of DOCS_SOURCES
-# names a page that is not here, a page here that no file names, the docs
-# directory itself, a page through a variable or a glob, or changelog.d/.
-# The pipeline's own scripts, modules and og name pages only in messages
-# (tests/test_guard_scope.sh holds them to that). A prefix such as docs/11
-# covers every page that starts with it.
+# The docs pages the e2e cases read: a case checks the text of each. Every
+# job of e2e.yml whose result a reuse stands in for (the plan, og and each
+# leg) runs `e2e-scope.sh prune .` right after its checkout, which deletes
+# every other file under docs/ and changelog.d/. So a case that reads a page
+# not listed here fails, and a run that passed never saw another page. A
+# change to a page listed here runs every case, and the reuse rule never
+# passes one. tests/test_e2e_docs_prune.sh holds each to a tracked regular file.
 DOCS_READ=(docs/11-roh-analysis.md docs/25-prs.md docs/35-paralogs.md docs/nextflow.md docs/realignment.md docs/vcf-first.md)
-# The files a leg runs besides the pipeline, as git pathspecs (this file,
-# which holds the list, is left out).
-DOCS_SOURCES=(tests/e2e 'scripts/ci/e2e-*.sh' scripts/ci/fake-docker scripts/ci/fast-gate.sh
-  scripts/ci/parity-diff.sh scripts/ci/fixture-download.sh scripts/ci/mirror.sh 'scripts/ci/build-*.sh')
-SCOPE_FILES+=("${DOCS_READ[@]}")
-FULL+=("${DOCS_READ[@]}")
+# A .gitattributes can change the checked-out bytes of every file below it,
+# whatever its blob: a change to one runs every case, and the reuse rule
+# never passes one.
+ATTRS=(.gitattributes '*/.gitattributes')
+SCOPE_FILES+=("${DOCS_READ[@]}" "${ATTRS[@]}")
+FULL+=("${DOCS_READ[@]}" "${ATTRS[@]}")
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 
@@ -183,7 +180,6 @@ check() {
   done < <(rows_of "$PATHS" | awk -F'\t' 'NF == 2')
   bad=$(sed '/^$/d' <<< "$bad")
   [ -z "$bad" ] || die "$(printf '%s\n' "in ${PATHS}:" "$bad")"
-  docs_reads > /dev/null
   echo "Every one of the $(wc -l <<< "$all" | tr -d ' ') cases has one paths row, and every glob matches a file, inside the e2e scope."
 }
 
@@ -270,52 +266,33 @@ select_cases() {
   cut -f1 <<< "$out"
 }
 
-# docs-reads: DOCS_READ against the files a leg runs.
-docs_reads() {
-  local root=${E2E_DOCS_ROOT:-$REPO} files pages tokens bad="" m t e
-  # The docs directory itself, or a page reached through a variable or a
-  # glob: "$REPO/docs", ${ROOT}/docs/, 'docs', docs/*, find or ls docs,
-  # grep -r x docs/, docs/${page}.md, "${REPO}/docs/results/"*. The bare
-  # word docs (grep -r x docs) counts on lines of code only, as comments
-  # say "the docs" in prose.
-  local dir_re='[$}/]docs/?([]"'"'"') ]|$)|["'"'"']docs/?["'"'"']|docs/\*|(find|ls-files|ls)[^|;]* docs/?( |$)|docs/[A-Za-z0-9._/-]*["'"'"']?[$*{]|(^|[[:space:]=])docs/([[:space:];|)&]|$)'
-  local word_re='(^|[[:space:]=])docs([[:space:];|)&]|$)'
-  # Markdown under them (tests/e2e/README.md) is read by people, not run.
-  mapfile -t files < <(git -C "$root" ls-files -- "${DOCS_SOURCES[@]}" | grep -vx scripts/ci/e2e-scope.sh | grep -v '[.]md$')
-  [ "${#files[@]}" -gt 0 ] || die "docs-reads: no file of DOCS_SOURCES in ${root}"
-  pages=$(git -C "$root" ls-files -- docs)
-  m=$( { (cd "$root" && grep -lIE -- "$dir_re" "${files[@]}")
-         (cd "$root" && grep -nIE -- "$word_re" "${files[@]}") | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' | cut -d: -f1
-       } | sort -u) || true
-  if [ -n "$m" ] && ! in_list 'docs/*' "${DOCS_READ[@]}"; then
-    bad+="these name the docs directory or a page through a variable or a glob, so every page counts as read (list docs/*): $(paste -sd' ' - <<< "$m")"$'\n'
-  fi
-  m=$(cd "$root" && grep -lIF -- changelog.d "${files[@]}") || true
-  [ -z "$m" ] || bad+="these name changelog.d, whose fragments the reuse rule lets change: $(paste -sd' ' - <<< "$m")"$'\n'
-  # Every page a line of code names, as guard-scope.sh reads them: a
-  # leading ${VAR}/, $VAR/, ./ or ../ dropped. A line that is all comment
-  # (# ...) reads nothing; a comment after code counts with its line.
-  tokens=$(cd "$root" && grep -hIE 'docs/' "${files[@]}" | grep -vE '^[[:space:]]*#' \
-    | grep -oE '[A-Za-z0-9._/{}$-]*docs/[A-Za-z0-9._/-]+' \
-    | sed -E 's#[.]$##; s#^.*[}]/##; s#^[$][A-Za-z_][A-Za-z0-9_]*/##; s#^(\.\.?/)+##' | grep '^docs/' | sort -u) || true
-  while IFS= read -r t; do
-    [ -n "$t" ] || continue
-    # A name covers every tracked page that starts with it (docs/11 names
-    # docs/11-roh-analysis.md), or itself when none does.
-    m=$(awk -v t="$t" 'index($0, t) == 1' <<< "$pages")
-    [ -n "$m" ] || m=$t
-    while IFS= read -r e; do
-      in_list "$e" "${DOCS_READ[@]}" || bad+="${e}: a file a leg runs names it (${t}), but DOCS_READ does not list it"$'\n'
-    done <<< "$m"
-  done <<< "$tokens"
-  for e in "${DOCS_READ[@]}"; do
-    [[ $e == *[*?[]* ]] && continue
-    awk -v e="$e" 'index(e, $0) == 1 {f = 1} END {exit !f}' <<< "$tokens" \
-      || bad+="${e}: DOCS_READ lists it, but no file a leg runs names it"$'\n'
+# prune DIR: in the checkout DIR, deletes every file and symlink under docs/
+# and changelog.d/ but the pages of DOCS_READ (a listed page that is a
+# symlink goes too), then the empty folders, and fails unless only those
+# pages are left.
+prune() {
+  local dir=$1 d f n=0 found=()
+  [ -d "$dir" ] || die "prune: no folder ${dir}"
+  cd "$dir"
+  for d in docs changelog.d; do if [ -e "$d" ] || [ -L "$d" ]; then found+=("$d"); fi; done
+  [ "${#found[@]}" -gt 0 ] || die "prune: neither docs/ nor changelog.d/ is in ${dir}"
+  find -P "${found[@]}" ! -type d -print0 > "${TMPF}" || die "prune: could not list ${found[*]}"
+  while IFS= read -r -d '' f; do
+    if [ -f "$f" ] && [ ! -L "$f" ] && in_list "$f" "${DOCS_READ[@]}"; then continue; fi
+    rm -f -- "$f" || die "prune: could not delete ${f}"
+    n=$((n + 1))
+  done < "$TMPF"
+  for d in "${found[@]}"; do
+    if [ -d "$d" ] && [ ! -L "$d" ]; then find -P "$d" -depth -type d -empty -delete || die "prune: could not clear ${d}"; fi
   done
-  bad=$(sed '/^$/d' <<< "$bad")
-  [ -z "$bad" ] || die "$(printf '%s\n' "DOCS_READ in scripts/ci/e2e-scope.sh:" "$bad")"
-  echo "DOCS_READ lists every docs page the ${#files[@]} files a leg runs name."
+  found=(); for d in docs changelog.d; do if [ -e "$d" ] || [ -L "$d" ]; then found+=("$d"); fi; done
+  if [ "${#found[@]}" -gt 0 ]; then
+    find -P "${found[@]}" ! -type d -print0 > "${TMPF}" || die "prune: could not list ${found[*]}"
+    while IFS= read -r -d '' f; do
+      if ! { [ -f "$f" ] && [ ! -L "$f" ] && in_list "$f" "${DOCS_READ[@]}"; }; then die "prune: ${f} is still there"; fi
+    done < "$TMPF"
+  fi
+  echo "Deleted ${n} files under docs/ and changelog.d/ that no case reads. Kept DOCS_READ (scripts/ci/e2e-scope.sh): ${DOCS_READ[*]}. A case that reads another page fails: list the page there."
 }
 
 # Reusing an earlier run's legs. A batch tip runs every case, about two
@@ -336,10 +313,18 @@ docs_reads() {
 #     tested (the annotation e2e-tested, base=<main> head=<head>). That head
 #     is R's head, that base is this run's base, and the base is an
 #     ancestor of R's head, so R tested exactly the tree of R's head.
-# And `git diff --no-renames <R's head> HEAD` holds only pages under docs/
-# and fragments under changelog.d/: never a page the cases read
+#   - still that attempt, completed success, when read again after its jobs.
+# And `git diff --no-renames --ignore-submodules=none <R's head> HEAD` holds
+# only regular files (modes 100644 and 100755 on both sides) that are pages
+# under docs/ or fragments under changelog.d/: never a page the cases read
 # (DOCS_READ) and never a .gitattributes, which can change how other files
-# are checked out. The workflows and scripts are then the ones R ran.
+# are checked out. Each page of DOCS_READ, and each folder above it, is a
+# regular file and a folder in both trees, so no listed page can be a
+# symlink to a page that may change. The workflows and scripts are then the
+# ones R ran, and R's jobs ran without any other file under docs/ or
+# changelog.d/ (prune): what may differ was not there when R passed.
+# The pull request carries no label e2e-full, read on every page; a failed
+# read is a no.
 #
 # reuse takes the newest run that holds. The job e2e calls reuse PIN again
 # and passes only when that same run still holds.
@@ -416,17 +401,24 @@ judge_run() {
     || { echo "run ${id} recorded no single e2e-tested base and head"; return 0; }
   [ "${BASH_REMATCH[2]}" = "$head" ] || { echo "run ${id} tested head ${BASH_REMATCH[2]}, not its own head ${head}"; return 0; }
   [ "${BASH_REMATCH[1]}" = "$BASE" ] || { echo "run ${id} tested on base ${BASH_REMATCH[1]}, not on this run's base ${BASE}"; return 0; }
+  # A re-run started while the jobs were read supersedes the attempt judged.
+  gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${id}" > "$d/again.json" || { echo "run ${id} could not be read again"; return 0; }
+  jq -e --argjson a "$a" '.run_attempt == $a and .status == "completed" and .conclusion == "success"' "$d/again.json" > /dev/null \
+    || { echo "run ${id} changed while it was judged: it is now attempt $(jq -r '"\(.run_attempt) \(.status) \(.conclusion)"' "$d/again.json" 2> /dev/null)"; return 0; }
   JUDGED="${id}/${a}/${head}"
 }
 
 BASE=""
 reuse() {
-  local pin=${1:-} tmp ref ids id pa="" ps="" e
+  local pin=${1:-} tmp ref ids id pa="" ps="" e labels meta sm dm m p t d
   need_env GITHUB_REPOSITORY GITHUB_RUN_ID PR E2E_SHARDS HEAD_SHA
   tmp=$(mktemp -d); TMPS+=("$tmp")
   [ "$(git rev-parse -q --verify 'HEAD^2' 2> /dev/null)" = "$HEAD_SHA" ] \
     || die "HEAD is not GitHub's merge of ${HEAD_SHA} into main"
   BASE=$(git rev-parse HEAD^1)
+  labels=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${PR}/labels?per_page=100" --jq '.[].name') \
+    || die "could not read the labels of pull request #${PR}"
+  if grep -qx e2e-full <<< "$labels"; then die "pull request #${PR} carries the label e2e-full"; fi
   if [ -n "$pin" ]; then
     [[ $pin =~ ^([0-9]+)/([0-9]+)/([0-9a-f]{40})$ ]] || die "the pin '${pin}' is not RUN_ID/ATTEMPT/HEAD_SHA"
     ids=${BASH_REMATCH[1]} pa=${BASH_REMATCH[2]} ps=${BASH_REMATCH[3]}
@@ -452,7 +444,27 @@ reuse() {
   e=${JUDGED##*/}
   git cat-file -e "${e}^{commit}" 2> /dev/null || git fetch -q --no-tags origin "$e" || die "could not fetch ${e}"
   git merge-base --is-ancestor "$BASE" "$e" || die "the base ${BASE} is not an ancestor of ${e}"
-  git diff --no-renames --name-only "$e" HEAD > "$tmp/changed.txt" || die "could not diff ${e} with HEAD"
+  git diff --no-renames --ignore-submodules=none --raw "$e" HEAD > "$tmp/raw.txt" || die "could not diff ${e} with HEAD"
+  # :<mode> <mode> <blob> <blob> <status><TAB><path>, one per path.
+  while IFS=$'\t' read -r meta p; do
+    read -r sm dm _ <<< "${meta#:}"
+    for m in "$sm" "$dm"; do
+      case $m in 000000|100644|100755) ;; *) die "${p} is a ${m} entry, not a regular file" ;; esac
+    done
+    printf '%s\n' "$p"
+  done < "$tmp/raw.txt" > "$tmp/changed.txt"
+  for t in "$e" HEAD; do
+    for p in "${DOCS_READ[@]}"; do
+      d=$p
+      while [[ $d == */* ]]; do
+        d=${d%/*}
+        m=$(git ls-tree "$t" -- "$d" | cut -d' ' -f1)
+        [ "$m" = 040000 ] || die "in ${t}, ${d} (above ${p}) is ${m:-missing}, not a folder"
+      done
+      m=$(git ls-tree "$t" -- "$p" | cut -d' ' -f1)
+      [[ $m == 100644 || $m == 100755 ]] || die "in ${t}, ${p} is ${m:-missing}, not a regular file"
+    done
+  done
   echo "Changed since ${e} (run ${JUDGED%%/*}): $(paste -sd' ' "$tmp/changed.txt")" >&2
   reuse_paths "$tmp/changed.txt" || die "so run ${JUDGED%%/*} cannot stand in for this tree"
   echo "$JUDGED"
@@ -462,6 +474,7 @@ reuse() {
 GITHUB_REPOSITORY=${GITHUB_REPOSITORY:-} GITHUB_RUN_ID=${GITHUB_RUN_ID:-} PR=${PR:-}
 E2E_SHARDS=${E2E_SHARDS:-} HEAD_SHA=${HEAD_SHA:-}
 TMPS=()
+TMPF=$(mktemp); TMPS+=("$TMPF")
 trap 'rm -rf "${TMPS[@]}"' EXIT
 cmd=${1:-}
 [ "$#" -gt 0 ] && shift
@@ -470,8 +483,8 @@ case "$cmd" in
   scope)  scope ;;
   rows)   rows ;;
   select) select_cases "${1:?Usage: $0 select CHANGED [ROWS]}" "${2:-}" ;;
-  docs-reads) docs_reads ;;
+  prune)  prune "${1:?Usage: $0 prune DIR}" ;;
   reuse)  reuse "${1:-}" ;;
   reuse-paths) reuse_paths "${1:?Usage: $0 reuse-paths CHANGED}" ;;
-  *) sed -n '2,53p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,52p' "$0" >&2; exit 2 ;;
 esac

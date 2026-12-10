@@ -444,9 +444,10 @@ jobs:
             exit 0
           fi
           echo "full=false" >> "$GITHUB_OUTPUT"
-          # --no-renames: a moved file counts at its old path and its new one.
-          git diff --no-renames --name-only "${BASE}...${HEAD_SHA}" > "${RUNNER_TEMP}/changed.txt"
-          git diff --no-renames -U0 "${BASE}...${HEAD_SHA}" -- scripts/ci/e2e-case-paths.tsv scripts/ci/e2e-case-times.tsv \
+          # --no-renames: a moved file counts at its old path and its new one;
+          # --ignore-submodules=none: a submodule's change counts, whatever the config.
+          git diff --no-renames --ignore-submodules=none --name-only "${BASE}...${HEAD_SHA}" > "${RUNNER_TEMP}/changed.txt"
+          git diff --no-renames --ignore-submodules=none -U0 "${BASE}...${HEAD_SHA}" -- scripts/ci/e2e-case-paths.tsv scripts/ci/e2e-case-times.tsv \
             | scripts/ci/e2e-scope.sh rows > "${RUNNER_TEMP}/rows.txt"
           echo "Changed: $(paste -sd' ' "${RUNNER_TEMP}/changed.txt")"
           if ! scripts/ci/e2e-scope.sh select "${RUNNER_TEMP}/changed.txt" "${RUNNER_TEMP}/rows.txt" \
@@ -562,6 +563,14 @@ jobs:
         with:
           persist-credentials: false
 
+      # Only the pages a case reads stay (DOCS_READ in scripts/ci/e2e-scope.sh):
+      # every other file under docs/ and changelog.d/ goes before anything
+      # else runs. A case that reads another page fails, and a run that passed
+      # never saw one, so a later head that changes only those may report this
+      # run (step reuse of e2e-scope; tests/test_e2e_docs_prune.sh).
+      - name: Keep only the pages the cases read
+        run: scripts/ci/e2e-scope.sh prune .
+
       # Seconds, no network: a planted registry 500 must be tried again, and a
       # missing tag or a rate limit must not.
       - name: Pull retry self-test
@@ -645,6 +654,14 @@ jobs:
         with:
           persist-credentials: false
 
+      # Only the pages a case reads stay (DOCS_READ in scripts/ci/e2e-scope.sh):
+      # every other file under docs/ and changelog.d/ goes before anything
+      # else runs. A case that reads another page fails, and a run that passed
+      # never saw one, so a later head that changes only those may report this
+      # run (step reuse of e2e-scope; tests/test_e2e_docs_prune.sh).
+      - name: Keep only the pages the cases read
+        run: scripts/ci/e2e-scope.sh prune .
+
       - name: Build og as scripts/setup.sh --og does
         run: |
           scripts/setup.sh --og
@@ -699,6 +716,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # Only the pages a case reads stay (DOCS_READ in scripts/ci/e2e-scope.sh):
+      # every other file under docs/ and changelog.d/ goes before anything
+      # else runs. A case that reads another page fails, and a run that passed
+      # never saw one, so a later head that changes only those may report this
+      # run (step reuse of e2e-scope; tests/test_e2e_docs_prune.sh).
+      - name: Keep only the pages the cases read
+        run: scripts/ci/e2e-scope.sh prune .
 
       # A shard holds a runner for one to two hours, and a commit whose fast
       # check already failed cannot land as it is. So a shard asks first and
