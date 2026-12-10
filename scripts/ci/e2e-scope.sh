@@ -27,17 +27,18 @@
 #            Base cases are never printed: whenever a case
 #            runs, the base leg runs all of them. The reason for each pick
 #            goes to stderr.
-#   reuse    on a batch tip, finds an earlier head of the same pull request
-#            whose E2E run passed every leg and whose tree differs from the
-#            tree this run tests only in documentation, and prints
-#            "RUN_ID SHA" of that run. Exits 1, with the reason on stderr,
-#            when there is none: then every leg runs. The rules are at
-#            reuse() below.
+#   docs-reads  exits 1 unless DOCS_READ below lists every docs page the
+#            files a leg runs (DOCS_SOURCES) name; names each fault. check
+#            runs it too.
+#   reuse [PIN]  on a batch tip, finds the earlier run of the same pull
+#            request whose legs this head may report instead of running
+#            them, and prints its PIN, RUN_ID/ATTEMPT/HEAD_SHA. With PIN,
+#            judges that run only and prints PIN again when it still holds.
+#            Exits 1, with the reason on stderr, when there is none: then
+#            every leg runs. The rule is at reuse() below.
 #   reuse-paths CHANGED  exits 0 when every path in CHANGED (one per line)
 #            may differ from a tested tree without a new run, else 1 and
 #            names the first path that may not.
-#   trusted RUN_ID  exits 0 when run RUN_ID of this repository can stand in
-#            for this run's legs (trusted_run below), else 1 with the reasons.
 #
 # A glob is matched as in bash [[ PATH == GLOB ]]: * matches any characters,
 # slashes too, so modules/local/lpa/* covers the whole module.
@@ -45,10 +46,11 @@
 # Env: E2E_CASE_DIR  the case directory (default tests/e2e)
 #      E2E_PATHS     the paths table (default scripts/ci/e2e-case-paths.tsv)
 #      E2E_TIMES     the times table (default scripts/ci/e2e-case-times.tsv)
-#      reuse and trusted also read GITHUB_REPOSITORY, GITHUB_RUN_ID (this
-#      run, never trusted), E2E_SHARDS (the shard legs of a full run), PR,
-#      and for reuse HEAD_SHA (the pull request's head), with the merge
-#      commit GitHub tests checked out with its history.
+#      reuse also reads GITHUB_REPOSITORY, GITHUB_RUN_ID (this run),
+#      E2E_SHARDS (the shard legs of a full run), PR and HEAD_SHA (the pull
+#      request's head), with GitHub's merge commit checked out with its
+#      history.
+#      E2E_DOCS_ROOT  the checkout docs-reads reads (default this one)
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -89,6 +91,23 @@ SMOKE=(nextflow-from-fastq-1-bash nextflow-from-fastq-2-nextflow)
 # from these, so a change here picks every case whose row has a glob that
 # matches bin/og, as a change to bin/og itself does.
 OG_SOURCES=('rust/*')
+
+# The docs pages the e2e cases read: a case checks a page's text, or a
+# script a leg runs names it. Each is in the e2e scope and shared wiring,
+# so a change to one runs every case, and the reuse rule never passes one.
+# docs-reads keeps this list whole: it fails when a file of DOCS_SOURCES
+# names a page that is not here, a page here that no file names, the docs
+# directory itself, a page through a variable or a glob, or changelog.d/.
+# The pipeline's own scripts, modules and og name pages only in messages
+# (tests/test_guard_scope.sh holds them to that). A prefix such as docs/11
+# covers every page that starts with it.
+DOCS_READ=(docs/11-roh-analysis.md docs/25-prs.md docs/35-paralogs.md docs/nextflow.md docs/realignment.md docs/vcf-first.md)
+# The files a leg runs besides the pipeline, as git pathspecs (this file,
+# which holds the list, is left out).
+DOCS_SOURCES=(tests/e2e 'scripts/ci/e2e-*.sh' scripts/ci/fake-docker scripts/ci/fast-gate.sh
+  scripts/ci/parity-diff.sh scripts/ci/fixture-download.sh scripts/ci/mirror.sh 'scripts/ci/build-*.sh')
+SCOPE_FILES+=("${DOCS_READ[@]}")
+FULL+=("${DOCS_READ[@]}")
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 
@@ -164,6 +183,7 @@ check() {
   done < <(rows_of "$PATHS" | awk -F'\t' 'NF == 2')
   bad=$(sed '/^$/d' <<< "$bad")
   [ -z "$bad" ] || die "$(printf '%s\n' "in ${PATHS}:" "$bad")"
+  docs_reads > /dev/null
   echo "Every one of the $(wc -l <<< "$all" | tr -d ' ') cases has one paths row, and every glob matches a file, inside the e2e scope."
 }
 
@@ -250,63 +270,87 @@ select_cases() {
   cut -f1 <<< "$out"
 }
 
+# docs-reads: DOCS_READ against the files a leg runs.
+docs_reads() {
+  local root=${E2E_DOCS_ROOT:-$REPO} files pages tokens bad="" m t e
+  # The docs directory itself, or a page reached through a variable or a
+  # glob: "$REPO/docs", ${ROOT}/docs/, 'docs', docs/*, find or ls docs,
+  # grep -r x docs/, docs/${page}.md, "${REPO}/docs/results/"*. The bare
+  # word docs (grep -r x docs) counts on lines of code only, as comments
+  # say "the docs" in prose.
+  local dir_re='[$}/]docs/?([]"'"'"') ]|$)|["'"'"']docs/?["'"'"']|docs/\*|(find|ls-files|ls)[^|;]* docs/?( |$)|docs/[A-Za-z0-9._/-]*["'"'"']?[$*{]|(^|[[:space:]=])docs/([[:space:];|)&]|$)'
+  local word_re='(^|[[:space:]=])docs([[:space:];|)&]|$)'
+  # Markdown under them (tests/e2e/README.md) is read by people, not run.
+  mapfile -t files < <(git -C "$root" ls-files -- "${DOCS_SOURCES[@]}" | grep -vx scripts/ci/e2e-scope.sh | grep -v '[.]md$')
+  [ "${#files[@]}" -gt 0 ] || die "docs-reads: no file of DOCS_SOURCES in ${root}"
+  pages=$(git -C "$root" ls-files -- docs)
+  m=$( { (cd "$root" && grep -lIE -- "$dir_re" "${files[@]}")
+         (cd "$root" && grep -nIE -- "$word_re" "${files[@]}") | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' | cut -d: -f1
+       } | sort -u) || true
+  if [ -n "$m" ] && ! in_list 'docs/*' "${DOCS_READ[@]}"; then
+    bad+="these name the docs directory or a page through a variable or a glob, so every page counts as read (list docs/*): $(paste -sd' ' - <<< "$m")"$'\n'
+  fi
+  m=$(cd "$root" && grep -lIF -- changelog.d "${files[@]}") || true
+  [ -z "$m" ] || bad+="these name changelog.d, whose fragments the reuse rule lets change: $(paste -sd' ' - <<< "$m")"$'\n'
+  # Every page a line of code names, as guard-scope.sh reads them: a
+  # leading ${VAR}/, $VAR/, ./ or ../ dropped. A line that is all comment
+  # (# ...) reads nothing; a comment after code counts with its line.
+  tokens=$(cd "$root" && grep -hIE 'docs/' "${files[@]}" | grep -vE '^[[:space:]]*#' \
+    | grep -oE '[A-Za-z0-9._/{}$-]*docs/[A-Za-z0-9._/-]+' \
+    | sed -E 's#[.]$##; s#^.*[}]/##; s#^[$][A-Za-z_][A-Za-z0-9_]*/##; s#^(\.\.?/)+##' | grep '^docs/' | sort -u) || true
+  while IFS= read -r t; do
+    [ -n "$t" ] || continue
+    # A name covers every tracked page that starts with it (docs/11 names
+    # docs/11-roh-analysis.md), or itself when none does.
+    m=$(awk -v t="$t" 'index($0, t) == 1' <<< "$pages")
+    [ -n "$m" ] || m=$t
+    while IFS= read -r e; do
+      in_list "$e" "${DOCS_READ[@]}" || bad+="${e}: a file a leg runs names it (${t}), but DOCS_READ does not list it"$'\n'
+    done <<< "$m"
+  done <<< "$tokens"
+  for e in "${DOCS_READ[@]}"; do
+    [[ $e == *[*?[]* ]] && continue
+    awk -v e="$e" 'index(e, $0) == 1 {f = 1} END {exit !f}' <<< "$tokens" \
+      || bad+="${e}: DOCS_READ lists it, but no file a leg runs names it"$'\n'
+  done
+  bad=$(sed '/^$/d' <<< "$bad")
+  [ -z "$bad" ] || die "$(printf '%s\n' "DOCS_READ in scripts/ci/e2e-scope.sh:" "$bad")"
+  echo "DOCS_READ lists every docs page the ${#files[@]} files a leg runs name."
+}
+
 # Reusing an earlier run's legs. A batch tip runs every case, about two
-# hours, and is often pushed again only to fix the wording of a page. Then
-# the new head may report the result of an earlier run instead of running
-# the legs again, when two things hold.
+# hours, and is often pushed again only to fix a page. Then this run may
+# report an earlier run's legs instead of running them. The rule is small
+# on purpose, and any doubt runs every leg.
 #
-# 1. The earlier run is trusted (trusted_run): a completed run of e2e.yml on
-#    a pull_request event for this same pull request, from a branch of this
-#    repository (never a fork, whose run could be anything), not this run,
-#    whose latest attempt ended success, with e2e-scope, e2e-plan, og, the
-#    base leg, exactly E2E_SHARDS shard legs and the job e2e each ended
-#    success. A run whose legs were skipped (one that itself reused, or one
-#    out of scope) is not trusted, so a reuse never chains on a reuse: it
-#    always points at a run whose legs ran. Every leg means every case: a
-#    tip runs every case whenever its legs run (step scope of e2e.yml), and
-#    the e2e.yml and this file that the earlier run used are the ones here,
-#    since neither is on the list in point 2.
-# 2. What that run tested and what this run tests differ only in paths that
-#    no case reads (reusable_path): on the list (pages under docs/, files
-#    under changelog.d/, Markdown files, and the tests/*doc_claims*.sh
-#    checks), outside the e2e scope (SCOPE_DIRS and SCOPE_FILES above, so no
-#    file under conf/, rust/, tests/e2e/ or another scope directory), and
-#    not named by any file of the case directory. A case directory that
-#    reads such paths by a glob or a variable stops every reuse.
+# The earlier run R, pinned by its id, its attempt and its head SHA, must be:
+#   - a completed pull_request run of e2e.yml for this pull request, from a
+#     lander/ or review/ branch of this repository (never a fork), started
+#     before this run (a lower run id), whose latest attempt ended success;
+#   - whole in that attempt: its job list holds every job (total_count),
+#     each of that attempt, and e2e-scope, e2e-plan, og, the base leg,
+#     exactly E2E_SHARDS shard legs and e2e each ended success. A run whose
+#     legs were skipped, as one that reused, never counts, so a reuse never
+#     chains on a reuse. A tip runs every case whenever its legs run;
+#   - tested on this run's base: its e2e-scope job recorded the merge it
+#     tested (the annotation e2e-tested, base=<main> head=<head>). That head
+#     is R's head, that base is this run's base, and the base is an
+#     ancestor of R's head, so R tested exactly the tree of R's head.
+# And `git diff --no-renames <R's head> HEAD` holds only pages under docs/
+# and fragments under changelog.d/: never a page the cases read
+# (DOCS_READ) and never a .gitattributes, which can change how other files
+# are checked out. The workflows and scripts are then the ones R ran.
 #
-# Which tree each run tested: GitHub tests the merge of the head into main
-# (the merge commit checked out here, whose parents are main M and the head).
-# The earlier run tested the merge of its head E into the main of its day,
-# an ancestor of M (main is never force-pushed). When M is an ancestor of E,
-# that merge is E's own tree, so `git diff E HEAD` is exactly the difference
-# between the two tested trees. When main moved past E, no reuse.
-#
-# Of the trusted runs the newest (highest run id) is taken, and only it: a
-# conservative pick that is normally the previous head of the branch. Every
-# failure along the way (an API call, a fetch, a diff) means no reuse, so
-# the worst case is the legs running as they did before. The job e2e calls
-# trusted on the chosen run again before it reports green.
+# reuse takes the newest run that holds. The job e2e calls reuse PIN again
+# and passes only when that same run still holds.
 
 # reusable_path PATH: whether PATH may differ from a tested tree; when not,
 # prints why.
 reusable_path() {
-  local p=$1 g scope_globs=() rx
-  if [[ $p == tests/*doc_claims*.sh && ${p#tests/} != */* ]]; then :
-  elif [[ $p == docs/* || $p == changelog.d/* || $p == *.md ]]; then :
-  else echo "${p} is not documentation"; return 1; fi
-  for g in "${SCOPE_DIRS[@]}"; do scope_globs+=("${g}/*"); done
-  scope_globs+=("${SCOPE_FILES[@]}")
-  if in_list "$p" "${scope_globs[@]}"; then echo "${p} is in the e2e scope"; return 1; fi
-  # The path as a case would write it: whole, not as the tail of a longer
-  # path, its dots written plain or escaped as in a regular expression.
-  rx=$(sed -e 's/[][\\^$*+?(){}|]/\\&/g' -e 's/\./\\\\?\\./g' <<< "$p")
-  if grep -rqE "(^|[^A-Za-z0-9_./-]|\\}/|REPO/|\\.\\./)${rx}([^A-Za-z0-9_.-]|$)" "$CASE_DIR"; then
-    echo "${p} is named by a case in ${CASE_DIR}"; return 1
-  fi
-  # A case that reads these paths by a glob or a variable could read any.
-  if grep -rqE "/(docs|changelog\\.d)(/?[\$*\"']|/?\$|/[[:space:]])|\\*\\.md|/tests/(test_)?[\$*]" "$CASE_DIR"; then
-    echo "a case in ${CASE_DIR} reads documentation by a glob or a variable"; return 1
-  fi
+  local p=$1
+  if [[ ${p##*/} == .gitattributes ]]; then echo "${p} can change how other files are checked out"; return 1; fi
+  if [[ $p != docs/* && $p != changelog.d/* ]]; then echo "${p} is not a docs page or a changelog fragment"; return 1; fi
+  if in_list "$p" "${DOCS_READ[@]}"; then echo "${p} is a page the e2e cases read (DOCS_READ)"; return 1; fi
 }
 
 reuse_paths() {
@@ -318,13 +362,29 @@ reuse_paths() {
   done < "$changed"
 }
 
-# trusted_run RUN JOBS: the JSON of GET actions/runs/{id} and of its
-# jobs?filter=latest; prints each reason the run cannot stand in for this
-# run's legs, nothing when it can (rule 1 above).
-trusted_run() {
-  jq -nr --slurpfile r "$1" --slurpfile j "$2" --arg repo "$GITHUB_REPOSITORY" \
-    --arg this "$GITHUB_RUN_ID" --argjson pr "$PR" --argjson shards "$E2E_SHARDS" '
-    $r[0] as $r | ($j[0].jobs // []) as $jobs
+need_env() {
+  local v
+  for v in "$@"; do [ -n "${!v:-}" ] || die "$v is not set"; done
+  [[ $PR =~ ^[0-9]+$ ]] || die "PR is '${PR}', not a number"
+  [[ $E2E_SHARDS =~ ^[0-9]+$ ]] || die "E2E_SHARDS is '${E2E_SHARDS}', not a number"
+  [[ $GITHUB_RUN_ID =~ ^[0-9]+$ ]] || die "GITHUB_RUN_ID is '${GITHUB_RUN_ID}', not a number"
+}
+
+# judge_run ID [ATTEMPT HEAD_SHA]: sets JUDGED to ID/ATTEMPT/HEAD_SHA when
+# run ID holds (rule above, on base BASE), else prints why it does not.
+JUDGED=""
+judge_run() {
+  local id=$1 pa=${2:-} ps=${3:-} d a why sid ann head
+  JUDGED=""
+  d=$(mktemp -d); TMPS+=("$d")
+  gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${id}" > "$d/run.json" || { echo "run ${id} could not be read"; return 0; }
+  a=$(jq -r '.run_attempt' "$d/run.json") || a=""
+  [[ $a =~ ^[0-9]+$ ]] || { echo "run ${id} names no attempt"; return 0; }
+  gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${id}/attempts/${a}/jobs?per_page=100" > "$d/jobs.json" \
+    || { echo "the jobs of run ${id} could not be read"; return 0; }
+  why=$(jq -nr --slurpfile r "$d/run.json" --slurpfile j "$d/jobs.json" --arg repo "$GITHUB_REPOSITORY" \
+    --arg this "$GITHUB_RUN_ID" --argjson pr "$PR" --argjson shards "$E2E_SHARDS" --arg pa "$pa" --arg ps "$ps" '
+    $r[0] as $r | $j[0] as $j | ($j.jobs // []) as $jobs
     | def need(c; why): if c then empty else why end;
       def ok(name): [$jobs[] | select(.name | test(name))] as $m
         | need(($m | length) == 1 and $m[0].status == "completed" and $m[0].conclusion == "success";
@@ -334,83 +394,71 @@ trusted_run() {
       need($r.event == "pull_request"; "it ran on \($r.event), not on a pull request"),
       need($r.status == "completed" and $r.conclusion == "success"; "it is \($r.status) \($r.conclusion), not completed success"),
       need($r.repository.full_name == $repo and $r.head_repository.full_name == $repo; "its head is in \($r.head_repository.full_name), not \($repo)"),
-      need(($r.id | tostring) != $this; "it is this run"),
+      need(($r.head_branch // "") | test("^(lander|review)/"); "its branch \($r.head_branch) is not a batch tip"),
+      need($r.id < ($this | tonumber); "it did not start before this run"),
       need([$r.pull_requests[]?.number] | index($pr) != null; "it is not a run of pull request #\($pr)"),
+      need($pa == "" or ($r.run_attempt | tostring) == $pa; "its latest attempt is \($r.run_attempt), not the pinned \($pa)"),
+      need($ps == "" or $r.head_sha == $ps; "its head is \($r.head_sha), not the pinned \($ps)"),
+      need($j.total_count == ($jobs | length); "its attempt lists \($jobs | length) of \($j.total_count) jobs"),
+      need(all($jobs[]; .run_attempt == $r.run_attempt); "a job it lists is from another attempt"),
       ok("^e2e-scope$"), ok("^e2e-plan$"), ok("^og$"), ok("^e2e base( \\(base\\))?$"), ok("^e2e$"),
       need(($sh | length) == $shards and ([$sh[].name] | unique | length) == $shards;
-           "it has \($sh | length) shard legs, not \($shards)"),
+           "it has \($sh | length) shard legs (\([$sh[].name] | unique | length) distinct), not \($shards)"),
       ($sh[] | select(.status != "completed" or .conclusion != "success")
-         | "its leg \(.name) is \(.status) \(.conclusion)")'
+         | "its leg \(.name) is \(.status) \(.conclusion)")') || { echo "run ${id} could not be judged"; return 0; }
+  [ -z "$why" ] || { echo "$why"; return 0; }
+  head=$(jq -r .head_sha "$d/run.json")
+  sid=$(jq -r '.jobs[] | select(.name == "e2e-scope") | .id' "$d/jobs.json")
+  gh api "repos/${GITHUB_REPOSITORY}/check-runs/${sid}/annotations?per_page=100" > "$d/ann.json" \
+    || { echo "the annotations of run ${id} could not be read"; return 0; }
+  ann=$(jq -r '[.[] | select(.title == "e2e-tested") | .message] | if length == 1 then .[0] else "" end' "$d/ann.json") || ann=""
+  [[ $ann =~ ^base=([0-9a-f]{40})\ head=([0-9a-f]{40})$ ]] \
+    || { echo "run ${id} recorded no single e2e-tested base and head"; return 0; }
+  [ "${BASH_REMATCH[2]}" = "$head" ] || { echo "run ${id} tested head ${BASH_REMATCH[2]}, not its own head ${head}"; return 0; }
+  [ "${BASH_REMATCH[1]}" = "$BASE" ] || { echo "run ${id} tested on base ${BASH_REMATCH[1]}, not on this run's base ${BASE}"; return 0; }
+  JUDGED="${id}/${a}/${head}"
 }
 
-need_env() {
-  local v
-  for v in "$@"; do [ -n "${!v:-}" ] || die "$v is not set"; done
-  [[ $PR =~ ^[0-9]+$ ]] || die "PR is '${PR}', not a number"
-  [[ $E2E_SHARDS =~ ^[0-9]+$ ]] || die "E2E_SHARDS is '${E2E_SHARDS}', not a number"
-}
-
-# fetch_run ID DIR: writes DIR/run.json and DIR/jobs.json.
-fetch_run() {
-  gh api "repos/${GITHUB_REPOSITORY}/actions/runs/$1" > "$2/run.json" &&
-    gh api "repos/${GITHUB_REPOSITORY}/actions/runs/$1/jobs?filter=latest&per_page=100" > "$2/jobs.json"
-}
-
-trusted() {
-  local id=$1 tmp why
-  [[ $id =~ ^[0-9]+$ ]] || die "trusted: run id '${id}' is not a number"
-  need_env GITHUB_REPOSITORY GITHUB_RUN_ID PR E2E_SHARDS
-  tmp=$(mktemp -d); TMPS+=("$tmp")
-  fetch_run "$id" "$tmp" || die "could not read run ${id}"
-  why=$(trusted_run "$tmp/run.json" "$tmp/jobs.json") || die "could not judge run ${id}"
-  if [ -n "$why" ]; then
-    echo "Run ${id} cannot stand in for this run's legs:" >&2
-    echo "  ${why//$'\n'/$'\n'  }" >&2
-    return 1
-  fi
-  echo "Run ${id} passed every leg at $(jq -r .head_sha "$tmp/run.json")."
-}
-
+BASE=""
 reuse() {
-  local tmp m ref ids id why e=""
+  local pin=${1:-} tmp ref ids id pa="" ps="" e
   need_env GITHUB_REPOSITORY GITHUB_RUN_ID PR E2E_SHARDS HEAD_SHA
   tmp=$(mktemp -d); TMPS+=("$tmp")
   [ "$(git rev-parse -q --verify 'HEAD^2' 2> /dev/null)" = "$HEAD_SHA" ] \
     || die "HEAD is not GitHub's merge of ${HEAD_SHA} into main"
-  m=$(git rev-parse HEAD^1)
-  gh api "repos/${GITHUB_REPOSITORY}/issues/${PR}/labels" > "$tmp/labels.json" || die "could not read the labels"
-  if jq -e 'any(.[]; .name == "e2e-full")' "$tmp/labels.json" > /dev/null; then
-    die "the pull request carries the label e2e-full"
+  BASE=$(git rev-parse HEAD^1)
+  if [ -n "$pin" ]; then
+    [[ $pin =~ ^([0-9]+)/([0-9]+)/([0-9a-f]{40})$ ]] || die "the pin '${pin}' is not RUN_ID/ATTEMPT/HEAD_SHA"
+    ids=${BASH_REMATCH[1]} pa=${BASH_REMATCH[2]} ps=${BASH_REMATCH[3]}
+  else
+    # The branch comes from the pull request, not from the workflow, where
+    # every branch rule must be the tip key or the dependency key
+    # (scripts/ci/check-ci-keys.sh).
+    gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}" > "$tmp/pr.json" || die "could not read pull request #${PR}"
+    ref=$(jq -er '.head.ref | @uri' "$tmp/pr.json") || die "could not read the branch of pull request #${PR}"
+    gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/e2e.yml/runs?event=pull_request&branch=${ref}&status=completed&per_page=50" \
+      > "$tmp/runs.json" || die "could not list the earlier runs"
+    ids=$(jq -r --argjson pr "$PR" --arg this "$GITHUB_RUN_ID" '
+      [.workflow_runs[] | select(.conclusion == "success" and .id < ($this | tonumber)
+                                 and ([.pull_requests[]?.number] | index($pr) != null))]
+      | sort_by(-.id) | .[].id' "$tmp/runs.json") || die "could not read the earlier runs"
   fi
-  # The branch comes from the pull request, not from the workflow, where
-  # every branch rule must be the tip key or the dependency key
-  # (scripts/ci/check-ci-keys.sh).
-  gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}" > "$tmp/pr.json" || die "could not read pull request #${PR}"
-  ref=$(jq -r '.head.ref | @uri' "$tmp/pr.json") || die "could not read the branch of pull request #${PR}"
-  gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/e2e.yml/runs?event=pull_request&branch=${ref}&status=completed&per_page=50" \
-    > "$tmp/runs.json" || die "could not list the earlier runs"
-  ids=$(jq -r --argjson pr "$PR" --arg this "$GITHUB_RUN_ID" '
-    [.workflow_runs[] | select(.conclusion == "success" and (.id | tostring) != $this
-                               and ([.pull_requests[]?.number] | index($pr) != null))]
-    | sort_by(-.id) | .[].id' "$tmp/runs.json") || die "could not read the earlier runs"
   for id in $ids; do
-    fetch_run "$id" "$tmp" || die "could not read run ${id}"
-    why=$(trusted_run "$tmp/run.json" "$tmp/jobs.json") || die "could not judge run ${id}"
-    if [ -z "$why" ]; then e=$(jq -r .head_sha "$tmp/run.json"); break; fi
-    echo "Run ${id} is passed over: $(head -n 1 <<< "$why")" >&2
+    judge_run "$id" "$pa" "$ps" > "$tmp/why"
+    [ -z "$JUDGED" ] || break
+    echo "Run ${id} is passed over: $(head -n 1 "$tmp/why")" >&2
   done
-  [ -n "$e" ] || die "no earlier run of pull request #${PR} passed every leg"
-  [[ $e =~ ^[0-9a-f]{40}$ ]] || die "run ${id} names head '${e}'"
+  [ -n "$JUDGED" ] || die "no earlier run of pull request #${PR} holds"
+  e=${JUDGED##*/}
   git cat-file -e "${e}^{commit}" 2> /dev/null || git fetch -q --no-tags origin "$e" || die "could not fetch ${e}"
-  git merge-base --is-ancestor "$m" "$e" \
-    || die "main moved to ${m} after ${e}, so run ${id} tested another tree"
+  git merge-base --is-ancestor "$BASE" "$e" || die "the base ${BASE} is not an ancestor of ${e}"
   git diff --no-renames --name-only "$e" HEAD > "$tmp/changed.txt" || die "could not diff ${e} with HEAD"
-  echo "Changed since ${e} (run ${id}): $(paste -sd' ' "$tmp/changed.txt")" >&2
-  reuse_paths "$tmp/changed.txt" || die "so run ${id} cannot stand in for this tree"
-  echo "${id} ${e}"
+  echo "Changed since ${e} (run ${JUDGED%%/*}): $(paste -sd' ' "$tmp/changed.txt")" >&2
+  reuse_paths "$tmp/changed.txt" || die "so run ${JUDGED%%/*} cannot stand in for this tree"
+  echo "$JUDGED"
 }
 
-# Read by reuse and trusted, which refuse to run when one is empty (need_env).
+# Read by reuse, which refuses to run when one is empty (need_env).
 GITHUB_REPOSITORY=${GITHUB_REPOSITORY:-} GITHUB_RUN_ID=${GITHUB_RUN_ID:-} PR=${PR:-}
 E2E_SHARDS=${E2E_SHARDS:-} HEAD_SHA=${HEAD_SHA:-}
 TMPS=()
@@ -422,8 +470,8 @@ case "$cmd" in
   scope)  scope ;;
   rows)   rows ;;
   select) select_cases "${1:?Usage: $0 select CHANGED [ROWS]}" "${2:-}" ;;
-  reuse)  reuse ;;
+  docs-reads) docs_reads ;;
+  reuse)  reuse "${1:-}" ;;
   reuse-paths) reuse_paths "${1:?Usage: $0 reuse-paths CHANGED}" ;;
-  trusted) trusted "${1:?Usage: $0 trusted RUN_ID}" ;;
-  *) sed -n '2,51p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,53p' "$0" >&2; exit 2 ;;
 esac
