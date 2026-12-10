@@ -111,6 +111,38 @@ fn copies_table_and_line() {
     );
 }
 
+#[test]
+fn copies_of_an_exome_are_not_assessed() {
+    let d = Dir::new("mito-copies-wes");
+    // Deep enough to pass the read floor, as an exome's BAM index can be.
+    let ip = d.put("s.idxstats", idxstats(331_380, 10_000_000, "chrM"));
+    let out = d.path("cn.tsv");
+    let (code, stdout, _) = run(
+        cli_of("copies"),
+        &["--idxstats", &ip, "--model-type", "WES", "--out", &out],
+    );
+    assert_eq!(code, 0);
+    assert_eq!(stdout, "  mtDNA copy number: not assessed (exome)\n");
+    assert_eq!(
+        d.read("cn.tsv"),
+        "metric\tvalue\nstatus\tnot assessed\nreason\texome\nchrm_reads\t331380\nchrm_length\t16569\n\
+         autosomal_reads\t220000000\nautosomal_length\t1100000000\ndepth_ratio\t.\nmtdna_copies\t.\n"
+    );
+    // A whole genome still gets its number; a model type step 03 does not
+    // know is refused.
+    let (code, stdout, _) = run(
+        cli_of("copies"),
+        &["--idxstats", &ip, "--model-type", "WGS", "--out", &out],
+    );
+    assert_eq!((code, stdout.as_str()), (0, "  mtDNA copy number: 200.0\n"));
+    let (code, _, stderr) = run(
+        cli_of("copies"),
+        &["--idxstats", &ip, "--model-type", "exome", "--out", &out],
+    );
+    assert_ne!(code, 0);
+    assert!(stderr.contains("--model-type must be"), "{stderr}");
+}
+
 const EK_HEAD: &str = "\"Title\";\"5' breakpoint\";\"3' breakpoint\";\"Freq\";\"Freq For\";\"Freq Rev\";\"5' Blast\";\
 \"3' Blast\";\"5' Depth\";\"3' Depth\";\"Repetition\"\n";
 
