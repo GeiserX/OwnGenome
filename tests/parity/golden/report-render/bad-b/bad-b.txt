@@ -31,7 +31,7 @@
 ## Mosaic loss of chromosome Y or X
 ---
   chrY or chrX: an extra copy, not a loss (None)
-  Loss of chrY in a share of the blood cells of men, and of one chrX in women, becomes more common with age. Population studies link loss of Y with smoking and with higher rates of heart disease and some cancers; loss of X is less studied. That is a population-level association, not a diagnosis for one person. Below about 10% of the cells nothing can be told at 30x (docs/33-sample-qc.md).
+  Loss of chrY in a share of the blood cells of men, and of one chrX in women, becomes more common with age. Population studies link loss of Y with smoking and with higher rates of heart disease and some cancers; loss of X is less studied. That is a population-level association, not a diagnosis for one person. Below about 10% of the cells nothing can be told at 30x (docs/33-sample-qc.md). This reads the DNA as blood DNA: saliva or cheek-swab DNA holds fewer blood cells, so a loss shows in a smaller share and is missed more often.
 
 ################################################################################
 #  3. CARRIER: What could I pass on to a child?
