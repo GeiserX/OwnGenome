@@ -1,0 +1,1 @@
+- CPIC lookup (step 27): a gene with more than one possible result now reads "528 possible diplotypes, 9 different phenotypes (...)". It used to say "528 possible diplotypes with different phenotypes", counting diplotypes where it named phenotypes; most of the diplotypes share a phenotype.
