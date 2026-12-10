@@ -382,9 +382,11 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let rows = sites
                 .iter()
                 .map(|x| {
+                    // VCF-style, as the static report prints it: the raw REF
+                    // and ALT are not HGVS for an indel or a multi-allelic site.
                     let mut row = vec![
                         format!(
-                            "m.{}{}>{}",
+                            "chrM:{} {}>{}",
                             text(val(x, "pos")),
                             text(val(x, "ref")),
                             text(val(x, "alt"))

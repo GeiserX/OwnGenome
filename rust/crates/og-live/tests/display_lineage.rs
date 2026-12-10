@@ -169,14 +169,17 @@ fn live_mito_table_names_the_flagged_sites() {
     );
     assert!(mito.contains(r#""Flags""#), "{mito}");
     assert!(
-        mito.contains(r#"["m.150C>T", "25.0%", "origin edge"]"#),
+        mito.contains(r#"["chrM:150 C>T", "25.0%", "origin edge"]"#),
         "{mito}"
     );
     assert!(
-        mito.contains(r#"["m.3243A>G", "7.0%", "low AF (<10%)"]"#),
+        mito.contains(r#"["chrM:3243 A>G", "7.0%", "low AF (<10%)"]"#),
         "{mito}"
     );
-    assert!(mito.contains(r#"["m.11778G>A", "42.0%", ""]"#), "{mito}");
+    assert!(
+        mito.contains(r#"["chrM:11778 G>A", "42.0%", ""]"#),
+        "{mito}"
+    );
 }
 
 #[test]
@@ -185,5 +188,23 @@ fn live_mito_table_has_no_flags_column_when_nothing_is_flagged() {
         r#"{"pos": 11778, "ref": "G", "alt": "A", "af": 0.42, "origin_edge": false, "low_af": false}"#,
     );
     assert!(!mito.contains(r#""Flags""#), "{mito}");
-    assert!(mito.contains(r#"["m.11778G>A", "42.0%"]"#), "{mito}");
+    assert!(mito.contains(r#"["chrM:11778 G>A", "42.0%"]"#), "{mito}");
+}
+
+#[test]
+fn live_mito_table_labels_indels_and_multi_allelic_sites_as_vcf_alleles() {
+    // Raw VCF alleles are not HGVS: "m.8270CACCCCCTCT>C" would be a false
+    // HGVS string for a deletion, so the table prints the VCF allele.
+    let mito = mito_without_annotation(
+        r#"{"pos": 8270, "ref": "CACCCCCTCT", "alt": "C", "af": 0.3, "origin_edge": false, "low_af": false},
+           {"pos": 302, "ref": "A", "alt": "AC,ACC", "af": 0.4, "origin_edge": false, "low_af": false},
+           {"pos": 11778, "ref": "G", "alt": "A", "af": 0.42, "origin_edge": false, "low_af": false}"#,
+    );
+    assert!(
+        mito.contains(r#"["chrM:8270 CACCCCCTCT>C", "30.0%"]"#),
+        "{mito}"
+    );
+    assert!(mito.contains(r#"["chrM:302 A>AC,ACC", "40.0%"]"#), "{mito}");
+    assert!(mito.contains(r#"["chrM:11778 G>A", "42.0%"]"#), "{mito}");
+    assert!(!mito.contains("m.8270"), "{mito}");
 }
