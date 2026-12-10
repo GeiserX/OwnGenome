@@ -1,0 +1,1 @@
+- `og lookup`: with secondary findings off, an ACMG SF gene that VEP lists only upstream or downstream of a variant no longer withholds the ClinVar lines of the gene the variant lies in (and ClinVar's own gene decides when the record names one); a withheld classification now prints one line saying so instead of disappearing.
