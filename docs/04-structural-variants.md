@@ -75,13 +75,13 @@ Manta writes each inversion junction as two breakend records, flagged `INV3` or 
 The step prints one line with the count of each kind (`Inversion check: ...`). A record it cannot read (fewer than 8 columns, or a `POS` that is not a whole number) stops it with exit 2, naming the file and line. The Nextflow `MANTA` process runs the same filter.
 
 ## Output
-- `results/variants/diploidSV.vcf.gz` — main output (all SV calls), with each inversion junction as one `SVTYPE=INV` record, except a lone junction of 1 Mb or more, which stays its two breakend records (see above); steps 15 and 22 read this file. Step 05 (AnnotSV) reads step 15's duphold-filtered calls (`duphold/<sample>_sv_filtered.vcf.gz`) first, and this file only when those are missing, have no `.tbi` or are older than it
+- `results/variants/diploidSV.vcf.gz` — main output: every SV call Manta scored and genotyped under its diploid model, with its FILTER (`PASS`, or the filters it failed, such as `MinQUAL`, `MinGQ`, `Ploidy`, `MaxDepth`, `NoPairSupport`), and with each inversion junction as one `SVTYPE=INV` record, except a lone junction of 1 Mb or more, which stays its two breakend records (see above); steps 15 and 22 read this file. Step 05 (AnnotSV) reads step 15's duphold-filtered calls (`duphold/<sample>_sv_filtered.vcf.gz`) first, and this file only when those are missing, have no `.tbi` or are older than it
 - `results/variants/diploidSV.raw.vcf.gz` — the same calls as Manta wrote them, where each inversion junction is a pair of breakend (`SVTYPE=BND`) records
-- `results/variants/candidateSV.vcf.gz` — unfiltered candidates
+- `results/variants/candidateSV.vcf.gz` — unscored candidates, with no genotype: Manta neither scores nor filters them
 - `results/variants/candidateSmallIndels.vcf.gz` — small indels
 
 ## Important Notes
-- Raw Manta output is UNFILTERED — most calls are benign
+- `diploidSV.vcf.gz` is scored and filtered by Manta: read FILTER and use the `PASS` records (step 22 merges only records whose FILTER is `PASS` or `.`). Most `PASS` calls are still benign polymorphisms
 - **Must run AnnotSV (step 5)** to classify pathogenicity
 - SVs >5MB in short-read WGS are usually artifacts from segmental duplications
 - Typical results: 7,000-9,000 SVs per 30X WGS sample
