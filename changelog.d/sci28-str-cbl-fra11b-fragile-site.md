@@ -1,0 +1,1 @@
+- Repeat expansions: a CBL CGG count of 101 or more, the FRA11B fragile site, is marked for review with a note that it does not cause Jacobsen syndrome in the person who carries it and has been linked in a few families to a new 11q deletion in a child. It was shown as the person's own full mutation, with advice to see a clinical geneticist.
