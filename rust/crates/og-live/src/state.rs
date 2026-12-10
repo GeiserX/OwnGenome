@@ -1396,7 +1396,13 @@ mod tests {
             r#"{{"genes_on_list": 3, "carriers": [], "hom_or_hemizygous": [{gla}], "set_aside": []}}"#
         ));
         assert_eq!(only.1, "attention", "{}", only.0);
-        assert!(only.0.contains("1 listed separately"), "{}", only.0);
+        assert!(
+            only.0.contains(
+                "1 result(s) with no unchanged copy (not a carrier pattern), 0 carrier finding(s)"
+            ),
+            "{}",
+            only.0
+        );
         let none = carrier_headline(
             r#"{"genes_on_list": 3, "carriers": [], "hom_or_hemizygous": [], "set_aside": []}"#,
         );
