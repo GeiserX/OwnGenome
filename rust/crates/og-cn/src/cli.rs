@@ -33,7 +33,7 @@ use crate::catalog::{self, Catalog, Input, Locus};
 use crate::engine::{self, AssessError, Block, Means, Reason, Sex, Status};
 use crate::layout::{self, INTERVAL_COLUMNS};
 use crate::markers::{self, LPA_KIV2_4925, Marker, SMN1_27134};
-use crate::{Error, input, smn};
+use crate::{Error, input, nested, smn};
 use og_filters::py_repr;
 use std::collections::HashMap;
 use std::io::Write;
@@ -540,7 +540,7 @@ fn call_intervals(
             )));
         }
     }
-    let mut out = Vec::new();
+    let mut read = Vec::new();
     for row in rows {
         let want = row.regions();
         if want.iter().any(|w| !by_name.contains_key(w.3)) {
@@ -572,7 +572,25 @@ fn call_intervals(
                 b
             }
         };
-        out.push(layout::interval_line(row, &block));
+        read.push((*row, block, m));
+    }
+    // A larger row whose change is that of a smaller row inside it is not
+    // reported as a change of its own (nested.rs).
+    let verdicts = nested::resolve(
+        &read.iter().map(|(r, b, m)| (*r, b, m)).collect::<Vec<_>>(),
+        sex,
+    );
+    let mut out = Vec::new();
+    for ((row, mut block, _), verdict) in read.into_iter().zip(verdicts) {
+        let Some(verdict) = verdict else {
+            out.push(layout::interval_line(row, &block));
+            continue;
+        };
+        block.status = Status::NotAssessed;
+        block.copies = None;
+        let mut line = layout::interval_line(row, &block);
+        line[10] = verdict.to_string();
+        out.push(line);
     }
     Ok(out)
 }
