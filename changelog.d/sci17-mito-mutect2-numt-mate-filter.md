@@ -1,0 +1,1 @@
+- Step 20 (mtDNA variants) now runs Mutect2 with the read filters and the read cap of Broad's mitochondria pipeline, on the linear chrM and in the shifted pass, in bash and Nextflow alike. A read whose mate maps to a nuclear chromosome, the typical read of a NuMT, no longer adds low-level heteroplasmy calls.
