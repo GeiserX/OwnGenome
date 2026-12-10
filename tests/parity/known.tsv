@@ -793,3 +793,13 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+lookup-query	indexed	stdout	og lookup: the gene line says the share is over the whole span, introns included, and a coding-exon line follows.
+lookup-query	no-annotation	stdout	og lookup: the gene line says the share is over the whole span, introns included, and a coding-exon line follows.
+lookup-query	plain	stdout	og lookup: the gene line says the share is over the whole span, introns included, and a coding-exon line follows.
+lookup	gene-annotated	stdout	og lookup: the gene line says the share is over the whole span, introns included, and a coding-exon line follows.
+lookup	gene-d1-probe	stdout	og lookup: the gene line says the share is over the whole span, introns included, and a coding-exon line follows.
+lookup	gene-indexed	stdout	og lookup: the gene line says the share is over the whole span, introns included, and a coding-exon line follows.
+lookup	gene-mt	stdout	og lookup: the gene line says the share is over the whole span, introns included, and a coding-exon line follows.
+lookup	gene-no-annotation	stdout	og lookup: the gene line says the share is over the whole span, introns included, and a coding-exon line follows.
+lookup	gene-overlapping	stdout	og lookup: the gene line says the share is over the whole span, introns included, and a coding-exon line follows.
+lookup	gene-x	stdout	og lookup: the gene line says the share is over the whole span, introns included, and a coding-exon line follows.

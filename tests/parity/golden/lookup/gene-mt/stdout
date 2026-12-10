@@ -1,5 +1,6 @@
 == MT-RNR1: chrM:70-1000 (GRCh38; GENCODE_50_(MT-RNR1))
-  gVCF: 1 of 931 bases have a usable genotype call (0.1%)
+  gVCF: 1 of 931 bases of the whole gene span, introns included, have a usable genotype call (0.1%)
+  coding exons: not measured (no coding-exon table given; owngenome-lookup.sh passes assets/callability_exons.tsv)
   variants called in the gene (annotated VCF):
   - chrM:73 A>G G/G (homozygous; rs3003; depth 900, QUAL 60)
       gene: MT-RNR1

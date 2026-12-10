@@ -12,7 +12,7 @@
 # its depth and quality, and, when the annotated VCF of step 13 (or 30) holds
 # a variant there, its gene, consequence, ClinVar significance and gnomAD
 # frequency. A gene gets every variant called in it with the same columns,
-# and how many of its bases have a call. Both end with what the reports
+# and how many of its bases, and of its coding exons, have a call. Both end with what the reports
 # (summary.json, from generate-report.sh) say about the gene or rsID: PGx,
 # ClinVar, carrier screen, traits.
 #
@@ -115,7 +115,10 @@ if [[ -n $CHECKED_INPUT_DIR && $GVCF == "$CHECKED_INPUT_DIR/"* ]]; then
 else
   gvcf_c=$(cpath "$GVCF")
 fi
-ARGS=(--gvcf "$gvcf_c" --table /pgp-assets/traits.tsv --table /pgp-assets/bloodtype_markers.tsv)
+# A gene answer also counts its coding exons (assets/callability_exons.tsv,
+# the MANE Select coding exons step 16b checks).
+ARGS=(--gvcf "$gvcf_c" --table /pgp-assets/traits.tsv --table /pgp-assets/bloodtype_markers.tsv
+  --exons /pgp-assets/callability_exons.tsv)
 [ -z "$ANN" ] || ARGS+=(--annotated "$(cpath "$ANN")")
 [ -z "$SUMMARY" ] || ARGS+=(--summary "$(cpath "$SUMMARY")")
 [ -z "$SITES" ] || ARGS+=(--sites "$(ref_c "$SITES")")
