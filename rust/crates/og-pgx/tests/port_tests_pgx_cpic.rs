@@ -2570,3 +2570,48 @@ fn hprt1_two_variants_from_the_hits_vcf() {
     assert!(!text.contains("WARNING: mycophenolic acid"), "{text}");
     assert_eq!(text.matches("NOTE: mycophenolic acid").count(), 3, "{text}");
 }
+
+    let (code, out, _) = og_output(argv);
+    (code, out)
+}
+
+fn og_output(argv: &[&str]) -> (i32, String, String) {
+        .stderr(Stdio::piped())
+    let err = String::from_utf8_lossy(&done.stderr);
+        Some((_, rest)) => (code, rest.to_owned(), err.to_string()),
+        let dir = work.0.join(name);
+        let input = dir.join("input.vcf");
+        let vcf = opts
+            .vcf_path
+            .as_deref()
+            .unwrap_or_else(|| input.to_str().unwrap());
+        let (code, _, err) = og_output(&[
+            "cpic-report",
+            "--sample",
+            name,
+            "--report",
+            dir.join("report.json").to_str().unwrap(),
+            "--outdir",
+            dir.to_str().unwrap(),
+            "--vcf",
+            vcf,
+        ]);
+        assert_eq!(code, 0);
+        assert!(!err.contains(vcf));
+        assert!(
+            !err.contains(
+                std::path::Path::new(vcf)
+                    .file_name()
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+            )
+        );
+        let warning = if opts.vcf.is_some() {
+            "WARNING: --vcf ends before its #CHROM line"
+        } else {
+            "WARNING: could not read the header of --vcf"
+        };
+        assert!(err.contains(&format!(
+            "{warning}; every call is marked as of unknown source"
+        )));
