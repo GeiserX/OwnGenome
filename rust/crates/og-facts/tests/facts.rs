@@ -2935,6 +2935,33 @@ fn hla_facts_follow_the_second_caller_and_the_step36_decision() {
             expect,
             "{name}"
         );
+        // A WGS negative is never a clinical one: every drug fact names its
+        // limit, and a negative only T1K made is low.
+        let want = match name {
+            "agree-negative" | "corroborated-single" => {
+                Some(("not found in the WGS typing", "medium"))
+            }
+            "agree-positive" => Some(("detected", "medium")),
+            "two-allele-reversed" => Some(("not found in the WGS typing", "low")),
+            _ => None,
+        };
+        if let Some((words, level)) = want {
+            let f = hla[0];
+            assert!(st(f, &["summary"]).contains(words), "{name}: {f:?}");
+            assert_eq!(st(f, &["confidence", "level"]), level, "{name}");
+            assert!(
+                arr(f, "limitations").iter().any(|l| {
+                    matches!(l, Value::Str(t) if t.contains("a negative does not rule the allele out")
+                        && t.contains("clinical HLA test"))
+                }),
+                "{name}: {f:?}"
+            );
+            assert_eq!(
+                st(coverage(&b, "HLA-B")[0], &["state"]),
+                "assessed",
+                "{name}"
+            );
+        }
         if name == "corroborated-single" {
             let tools = get(hla[0], &["evidence", "tools"]).unwrap();
             assert_eq!(
