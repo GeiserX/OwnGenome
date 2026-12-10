@@ -225,7 +225,8 @@ echo ""
 # Run all genes in a single Docker container to avoid repeated startup overhead.
 # pypgx requires a two-phase setup before calling genes:
 #   1. prepare-depth-of-coverage — compute read depth from BAM for SV genes
-#   2. compute-control-statistics — normalize read depth using a control gene (VDR)
+#   2. compute-control-statistics — normalize read depth using a control gene (VDR);
+#      pypgx calls no copy number without it, so a failure here fails the SV genes
 # Then per-gene calling:
 #   - SV genes: --depth-of-coverage + --control-statistics (no --variants to avoid
 #     pseudogene-confounded VCF calls in CYP2D6/CYP2D7 region)
@@ -264,8 +265,11 @@ run_in --cpus 4 --memory 8g \
       echo "--- Computing control statistics (VDR) ---"
       if ! pypgx compute-control-statistics \
         VDR "$CTRL" "$BAM" --assembly GRCh38 2>&1; then
-        echo "WARNING: compute-control-statistics failed; SV calling proceeds without normalization"
-        CTRL=""
+        # pypgx stops a copy-number call that has no control statistics, so
+        # no BAM-based gene can be called: mark them failed, run none.
+        echo "ERROR: compute-control-statistics failed: pypgx cannot call copy number without it, so the BAM-based genes are not called"
+        for GENE in $BAM_GENES; do FAILED="${FAILED} ${GENE}"; done
+        DOC=""
       fi
     fi
 
