@@ -347,11 +347,36 @@ pub fn read_a(input: &Input, folder: &Folder) -> Vec<Section> {
         read_count,
         variants,
     ];
-    GROUP_A
+    let mut sections: Vec<Section> = GROUP_A
         .iter()
         .zip(reads)
         .map(|(spec, r): (&Spec, _)| Section::new(*spec, r, folder.run.as_ref()))
-        .collect()
+        .collect();
+    let declared_sex = declared(input, folder, qc_declared(&sections));
+    without_y(&mut sections, declared_sex.as_deref());
+    sections
+}
+
+/// Leaves the chrY genes out of the callability count when the sample's
+/// sex chromosomes show no Y ([`sections::no_y_chromosome`]).
+fn without_y(sections: &mut [Section], declared: Option<&str>) {
+    let data = |key: &str| sections.iter().find(|s| s.spec.key == key)?.data.as_ref();
+    let qc = match data("sample_qc") {
+        Some(Data::SampleQc(q)) => Some(q),
+        _ => None,
+    };
+    let sex = match data("sex_check") {
+        Some(Data::SexCheck(s)) => Some(s),
+        _ => None,
+    };
+    if !sections::no_y_chromosome(qc, sex, declared) {
+        return;
+    }
+    for s in sections.iter_mut() {
+        if let Some(Data::Callability(c)) = &mut s.data {
+            c.without_y();
+        }
+    }
 }
 
 /// Whether the run manifest says the run was an exome: its `run model_type`
