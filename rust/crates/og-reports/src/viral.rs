@@ -59,6 +59,11 @@ const MIN_READS: i128 = 10;
 /// `covbases * FOUND_BREADTH_DIV >= length`, in whole numbers.
 const FOUND_BREADTH_DIV: i128 = 10;
 const ICI_RELATIVE_DEPTH: f64 = 0.30;
+/// The highest HHV-6 relative depth an inherited integration explains: one
+/// integrated copy per cell gives about 0.5 and two about 1.0. Above this
+/// (more than about 2.6 copies per cell) the DNA is more than inheritance
+/// gives, so the integration call is not made.
+const ICI_MAX_RELATIVE_DEPTH: f64 = 1.30;
 /// The lowest mapping quality a counted read has.
 const MIN_MAPQ: u32 = 20;
 /// A read whose DUST score is above this is low complexity and not counted.
@@ -82,6 +87,7 @@ pub const HEADER: [&str; 12] = [
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ViralCall {
     Ici,
+    AboveInherited,
     LabControl,
     Found,
     FewReads,
@@ -94,6 +100,7 @@ impl ViralCall {
     fn text(self) -> &'static str {
         match self {
             ViralCall::Ici => "inherited integrated HHV-6 likely",
+            ViralCall::AboveInherited => "HHV-6 DNA above the inherited level",
             ViralCall::LabControl => "lab control (phiX)",
             ViralCall::Found => "viral DNA found",
             ViralCall::FewReads => "a few reads",
@@ -630,6 +637,18 @@ fn call_row(acc: &str, e: &Evidence) -> (ViralCall, String) {
         );
     }
     if let (Some(_), Some(rel)) = (hhv6(b), e.relative)
+        && rel > ICI_MAX_RELATIVE_DEPTH
+    {
+        return (
+            ViralCall::AboveInherited,
+            format!(
+                "Depth over the genome at {} of the human depth, above the {} an inherited integration explains (one copy per cell gives about 0.5, two about 1.0). Inheritance alone does not give this much HHV-6 DNA: it can be active or reactivated HHV-6, virus shed into a saliva or cheek-swab sample, or contamination, with or without an inherited copy. Whether HHV-6 is inherited is not assessed here; a clinical test (HHV-6 DNA in hair follicles or nails) tells.",
+                crate::fixed(rel, 2),
+                crate::fixed(ICI_MAX_RELATIVE_DEPTH, 2)
+            ),
+        );
+    }
+    if let (Some(_), Some(rel)) = (hhv6(b), e.relative)
         && rel >= ICI_RELATIVE_DEPTH
     {
         return (
@@ -778,10 +797,11 @@ pub fn report(sample: &str, f: &Files<'_>) -> Result<String, Error> {
     w.write_row(HEADER).map_err(io)?;
     for r in &rows {
         // Copies per cell where the call stands on depth: the mode for an
-        // integration (two copies per cell for each human chromosome pair),
-        // the mean for DNA found and the phiX control; none otherwise.
+        // integration or HHV-6 above it (two copies per cell for each human
+        // chromosome pair), the mean for DNA found and the phiX control; none
+        // otherwise.
         let copies = match r.call {
-            ViralCall::Ici => Some(r.mode as f64),
+            ViralCall::Ici | ViralCall::AboveInherited => Some(r.mode as f64),
             ViralCall::Found | ViralCall::LabControl => Some(r.mean),
             _ => None,
         };
@@ -926,6 +946,26 @@ mod tests {
             call_row("NC_001422.1", &ev(3, 0, 500, None)).0,
             ViralCall::LabControl
         );
+    }
+
+    /// Red first: inherited integration explains a relative depth of about
+    /// 0.5 (one copy per cell) or 1.0 (two), never far more. Above 1.30 the
+    /// HHV-6 call is not inherited and its note never says passed on.
+    #[test]
+    fn red_first_hhv6_far_above_one_copy_per_cell_is_not_called_inherited() {
+        for rel in [0.5, 1.0, 1.30] {
+            let (call, note) = call_row("NC_000898.1", &ev(400, 2000, 2000, Some(rel)));
+            assert_eq!(call, ViralCall::Ici, "{rel}");
+            assert!(note.contains("passed on"), "{note}");
+        }
+        for rel in [1.31, 2.0, 5.0] {
+            let (call, note) = call_row("NC_001664.4", &ev(4000, 2000, 2000, Some(rel)));
+            assert_eq!(call, ViralCall::AboveInherited, "{rel}");
+            assert_eq!(call.text(), "HHV-6 DNA above the inherited level");
+            assert!(!note.contains("passed on"), "{note}");
+            assert!(note.contains("not assessed"), "{note}");
+            assert!(note.contains(&crate::fixed(rel, 2)), "{note}");
+        }
     }
 
     /// Red first (#411 trait-54): 1 to 9 counted reads read "below threshold"

@@ -1240,9 +1240,25 @@ pub fn viral(c: &Ctx<'_>) -> Out {
         .filter(|r| get(r, "call") == "inherited integrated HHV-6 likely")
         .map(|r| get(r, "virus"))
         .collect();
+    // HHV-6 DNA above what an integration gives: inheritance not assessed.
+    let above: Vec<String> = keep
+        .iter()
+        .filter(|r| get(r, "call") == "HHV-6 DNA above the inherited level")
+        .map(|r| get(r, "virus"))
+        .collect();
     let human = get(&keep[0], "human_depth");
-    let hhv6 = if !ici.is_empty() {
-        format!("inherited integrated {} likely", ici.join(" and "))
+    let hhv6 = if !ici.is_empty() || !above.is_empty() {
+        let mut parts = Vec::new();
+        if !ici.is_empty() {
+            parts.push(format!("inherited integrated {} likely", ici.join(" and ")));
+        }
+        if !above.is_empty() {
+            parts.push(format!(
+                "{} DNA above the inherited level (inheritance not assessed)",
+                above.join(" and ")
+            ));
+        }
+        parts.join("; ")
     } else if keep.iter().any(|r| get(r, "call") == "not assessed") {
         "not assessed (the BAM has no unplaced unmapped reads)".to_owned()
     } else if human == "." {
@@ -1742,6 +1758,27 @@ mod tests {
         assert_eq!(
             hhv6_line(&row("HHV-6B", "not found")),
             Value::Str("no integrated HHV-6".into())
+        );
+    }
+
+    /// Red first: HHV-6 far above one copy per cell is never "no integrated
+    /// HHV-6" nor inherited; the line says inheritance was not assessed.
+    #[test]
+    fn red_first_hhv6_above_the_inherited_level_is_not_no_integration() {
+        let row = |v: &str, call: &str| {
+            format!("{v}\tNC\t2000\t4000\t1.0000\t90.000\t90\t30.00\t3.000\t6.0000\t{call}\t\n")
+        };
+        let above = "HHV-6 DNA above the inherited level";
+        assert_eq!(
+            hhv6_line(&row("HHV-6B", above)),
+            Value::Str("HHV-6B DNA above the inherited level (inheritance not assessed)".into())
+        );
+        assert_eq!(
+            hhv6_line(&(row("HHV-6A", "inherited integrated HHV-6 likely") + &row("HHV-6B", above))),
+            Value::Str(
+                "inherited integrated HHV-6A likely; HHV-6B DNA above the inherited level (inheritance not assessed)"
+                    .into()
+            )
         );
     }
 

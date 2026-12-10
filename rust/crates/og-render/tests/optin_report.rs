@@ -152,6 +152,29 @@ fn the_viral_lines() {
     );
 }
 
+/// Red first: HHV-6 far above one copy per cell is not called inherited, and
+/// both reports give its note (what it can be; inheritance not assessed).
+#[test]
+fn hhv6_above_the_inherited_level_shows_its_note() {
+    let note = "Depth over the genome at 3.00 of the human depth, above the 1.30 an inherited integration explains.";
+    let data = format!(
+        r#"{{"hhv6": "HHV-6B DNA above the inherited level (inheritance not assessed)", "human_depth": "30.00", "genomes": 5, "found": [
+      {{"virus": "HHV-6B", "call": "HHV-6 DNA above the inherited level", "reads": "4000", "breadth": "1.0000",
+       "relative_depth": "3.000", "copies_per_cell": "6.0000", "note": "{note}"}}]}}"#
+    );
+    let s = parse(&viral_summary(&data));
+    let lines = viral::lines(&s.section("viral")).unwrap();
+    assert_eq!(
+        lines[0],
+        "HHV-6: HHV-6B DNA above the inherited level (inheritance not assessed)"
+    );
+    assert!(lines.contains(&format!("HHV-6B: {note}")), "{lines:?}");
+    let (txt, page) = both(&viral_summary(&data));
+    assert!(!txt.contains("inherited integrated"), "{txt}");
+    assert!(frame_of(&page, "viral").contains("inheritance not assessed"));
+    assert!(frame_of(&page, "viral").contains("above the 1.30 an inherited integration explains"));
+}
+
 /// Follow-up 454: a BAM with no unplaced unmapped read had nothing to look
 /// in, so the report says the genomes were not assessed, never that none
 /// had a read, in both reports.
