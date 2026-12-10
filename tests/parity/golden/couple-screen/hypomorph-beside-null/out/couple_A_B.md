@@ -32,6 +32,7 @@ Deletions shorter than 50 bp are left to the small-variant caller. Common deleti
 
 ## What this screen does not see
 
+- Relatedness of A and B: not checked, no relationships.tsv from step 38 (--relationships): a related couple is not flagged.
 - Set aside for A, not a carrier finding on its own: chr15:72350584 G>A het in HEXA: c.739C>T p.Arg247Trp, a pseudodeficiency allele.
 - Set aside for A, not a carrier finding on its own: chr1:145927447 C>T het in RBM8A: c.-21G>A (rs139428292), a low-expression allele: TAR syndrome with a null allele such as the 1q21.1 deletion on the other copy, a hypomorph allele.
 - Deletions of A: no Delly calls (step 19).
@@ -51,5 +52,6 @@ Deletions shorter than 50 bp are left to the small-variant caller. Common deleti
 - Delly deletions shorter than 50 bp: they count only when the small-variant caller also calls them and ClinVar lists them, so one it misses is missed here.
 - With AnnotSV's benign set, a deletion that matches a common one there (1% or more, 50% reciprocal overlap) is not counted: a rare pathogenic deletion at the same place as a common one is missed.
 - Low-level mosaicism, and whether two changes of one person in one gene sit on the same copy.
+- A variant both partners inherited from a common ancestor: partners who are related, or who come from the same small community, can share one that is rare, private to the family or of uncertain significance, and only ClinVar's pathogenic and likely pathogenic changes in the listed genes count here.
 
 A result without shared findings leaves residual risk for the screened conditions.

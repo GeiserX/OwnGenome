@@ -13,7 +13,10 @@
     alleles and a male partner's AZF regions from PARASCOPY's interval table,
     with CNVpytor's calls (CNVPYTOR_VCF) as their cross-check, and CYP21A2
     from depth and its pseudogene sites (PARASCOPY's <id>_cyp21a2_psv.tsv,
-    short reads). It writes couple_<a>_<b>.tsv and .md, published
+    short reads). FAMILY_CHECK's relationships.tsv says whether the partners
+    are related (declared in the pedigree, or measured third degree or
+    closer): the report then says that a shared ancestor raises the chance of
+    a recessive condition this screen may not see. It writes couple_<a>_<b>.tsv and .md, published
     under the family's folder, <outdir>/<family>/ (--family_name, default family/), and one copy of the table per partner,
     <id>_couple_carrier.tsv, published under <outdir>/<id>/couple/ for that
     partner's report.
@@ -44,6 +47,7 @@ process COUPLE_CARRIER {
     path(exons)          // GENCODE exons BED, or [] without --gencode_exons
     path(benign_sv)      // AnnotSV's benign_Loss_SV_GRCh38.sorted.bed, or [] without --annotsv_annotations
     path(par_bed)
+    path(relationships)  // FAMILY_CHECK's relationships.tsv, or []: partners declared or measured related get a note
 
     output:
     path "couple_*.tsv",          emit: table
@@ -67,9 +71,10 @@ process COUPLE_CARRIER {
     def sx = [ids, sexes].transpose().findAll { p -> p[1] }.collect { p -> "--declared-sex ${p[0]}=${p[1]}" }.join(' ')
     def ex = exons ? "--exons ${exons}" : ''
     def bn = benign_sv ? "--benign-sv ${benign_sv}" : ''
+    def rel = relationships ? "--relationships ${relationships}" : ''
     """
     og couple screen --pedigree pedigree.tsv --genes carrier_genes.tsv --par-bed ${par_bed} \\
-        ${args} ${ex} ${bn} ${sx} --out-dir .
+        ${args} ${ex} ${bn} ${sx} ${rel} --out-dir .
 
     og_tree=\$(og --tree-hash)
     printf '"%s":\\n    ubuntu: %s\\n    owngenome: %s\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" "\$og_tree" > versions.yml
