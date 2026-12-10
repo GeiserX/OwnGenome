@@ -1,0 +1,1 @@
+- Pharmacogenomics: the "CYP2D6 across callers" caveat no longer says a clinical CYP2D6 test settles a disagreement. It says such a test is the next step and to ask whether it detects the *5 deletion, duplications (and which allele is duplicated) and CYP2D6-CYP2D7 hybrids, because a panel test reports *1 for an allele it does not test.
