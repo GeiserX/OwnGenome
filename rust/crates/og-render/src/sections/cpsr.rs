@@ -9,6 +9,23 @@ use crate::sections::cdna::cdna_text;
 use crate::sections::clinvar::{D, call_text};
 use crate::{html, text};
 
+/// Beside the link to CPSR's own HTML report when step 17 ran with the
+/// secondary findings on. CPSR's secondary-findings section (r-cpsr's
+/// `retrieve_secondary_calls`) drops a listed recessive gene with a single
+/// row, whatever its genotype, and has no rule for CYP27A1 or ABCD1. This
+/// report's own card applies the ACMG SF v3.3 rules (`assets/acmg_sf.tsv`).
+pub const CPSR_SF_NOTE: &str = "CPSR's HTML report has its own secondary-findings section with \
+    simpler rules: it leaves out MUTYH, CASQ2, TRDN, RPE65, GAA, BTD and ATP7B when the gene has \
+    one variant, even a homozygous one, and it does not apply the ACMG SF v3.3 rules for \
+    CYP27A1 and ABCD1. Read the secondary findings in this report instead.";
+
+/// Whether the reports link CPSR's own HTML report with its
+/// secondary-findings section: the report is there and the sample's
+/// secondary-findings preference is not off.
+pub fn shows_sf_note(s: &Summary, d: &D<'_>) -> Result<bool, Malformed> {
+    Ok(d.flag("html_report")? && !og_summary::secondary_findings::filtered(s.root()))
+}
+
 /// One P/LP or disagreement row: variant, gene, the classes and codes.
 pub fn row_text(x: &D<'_>) -> Result<String, Malformed> {
     let mut first = format!("final {}", x.s("final")?);
@@ -132,6 +149,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     if d.flag("html_report")? {
         w.push("  HTML report in cpsr/ (open in a browser)".to_owned());
     }
+    if shows_sf_note(s, &d)? {
+        w.push(format!("  {CPSR_SF_NOTE}"));
+    }
     if let Some(cls) = d.opt("classification")? {
         w.push(format!(
             "  Classification breakdown ({}):",
@@ -180,6 +200,9 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         Inline::Badge("No HTML".to_owned(), Colour::Gray)
     };
     let mut body = vec![Line::Stat("CPSR report".to_owned(), report)];
+    if sec.state.ran() && shows_sf_note(s, &d)? {
+        body.push(Line::Note(CPSR_SF_NOTE.to_owned()));
+    }
     if let Some(cls) = d.opt("classification")? {
         for (k, v) in cls.pairs()? {
             body.push(Line::Stat(k.to_owned(), Inline::Text(v.text()?)));

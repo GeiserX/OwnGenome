@@ -66,6 +66,7 @@
 ## Cancer Predisposition Screening (CPSR)
 ---
   HTML report in cpsr/ (open in a browser)
+  CPSR's HTML report has its own secondary-findings section with simpler rules: it leaves out MUTYH, CASQ2, TRDN, RPE65, GAA, BTD and ATP7B when the gene has one variant, even a homozygous one, and it does not apply the ACMG SF v3.3 rules for CYP27A1 and ABCD1. Read the secondary findings in this report instead.
   Classification breakdown (FINAL_CLASSIFICATION):
     Pathogenic: 1
     .: 1

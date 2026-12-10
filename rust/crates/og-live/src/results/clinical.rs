@@ -137,6 +137,9 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             out.table(&["Gene", "Variant", "Final class", "ClinVar", "Call"], rows);
             let dbs = summary.get("databases").unwrap_or(&Value::Null);
             out.lines = cpsr::lines(&D::of(&sec), &D::new(dbs, "databases"))?;
+            if cpsr::shows_sf_note(summary, &D::of(&sec))? {
+                out.lines.push(cpsr::CPSR_SF_NOTE.to_owned());
+            }
             out.links = vec!["cpsr"];
         }
         "slivar" => {
