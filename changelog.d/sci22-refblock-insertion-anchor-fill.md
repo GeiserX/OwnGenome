@@ -1,0 +1,1 @@
+- The step 7 guide now says that the reference-block fill at PharmCAT's indel positions goes past PharmCAT's own VCF rule, and that at an insertion it checks only the REF bases (the anchor base, or three bases of the UGT1A1 TA repeat), not the repeat tract.
