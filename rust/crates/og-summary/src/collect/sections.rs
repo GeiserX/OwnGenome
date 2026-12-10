@@ -300,7 +300,7 @@ pub struct Gene {
     pub hgnc_id: String,
     pub reasons: Vec<String>,
     pub owner: Option<String>,
-    /// The owner's step and whether it ran, for an owner [`owner_step`] knows.
+    /// The owner's step and whether it ran, for an owner `owner_step` knows.
     pub owner_run: Option<OwnerRun>,
     pub reading: Reading,
     /// Its worst coding exon, when step 16b measured exons and one was

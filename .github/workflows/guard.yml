@@ -458,6 +458,14 @@ jobs:
         if: ${{ !cancelled() }}   # runs even when a step above failed, so each result shows
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
+      # A doc comment that links to a private item, or to nothing, renders as
+      # a dead link and only warns; 25 such links had piled up by 2026-12-10.
+      - name: rustdoc, no broken or private intra-doc links
+        if: ${{ !cancelled() }}
+        env:
+          RUSTDOCFLAGS: -D rustdoc::private_intra_doc_links -D rustdoc::broken_intra_doc_links
+        run: cargo doc --no-deps --workspace --locked
+
       - name: Control (the planted failing test must fail, and be the test that failed)
         if: env.CONTROLS == 'true'
         run: |

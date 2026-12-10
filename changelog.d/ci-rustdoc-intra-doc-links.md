@@ -1,0 +1,1 @@
+- CI: Guard's rust job now fails when a Rust doc comment links to a private item or to an item that does not exist. Such a link shows as a dead link in the generated docs. The 25 links of this kind already in the code are fixed.
