@@ -787,13 +787,15 @@ fn frozen() -> Vec<(&'static str, Value)> {
 /// The FNV-1a of the charts JSON `bin/report_charts.py` wrote at commit
 /// 65095e97 for each frozen summary (render_report.py --charts-json). A
 /// deliberate change to a chart changes its vector: say so in the PR.
+/// Changed on purpose: the PRS strip's title and axis say "percentile among
+/// the reference group", not "risk".
 const ORACLE: [(&str, u64); 6] = [
-    ("fixture", 0x0fb8_e455_9f1d_5688),
-    ("no-hit", 0x97e4_dae4_149c_3c39),
+    ("fixture", 0x6b2d_e8e0_2fdf_9bad),
+    ("no-hit", 0xce24_bb33_60f4_5f3a),
     ("no-panel", 0xd855_b5d4_785b_2c3a),
-    ("no-sites", 0xa570_9eae_3ca9_1850),
-    ("sv-mca", 0x003a_8f9c_2441_ba65),
-    ("edge", 0xca4a_fec8_1f14_13d8),
+    ("no-sites", 0xda63_17c2_b6ab_3625),
+    ("sv-mca", 0x985d_3ffc_9783_902e),
+    ("edge", 0xd92e_f41f_d620_7bdd),
 ];
 
 #[test]
@@ -901,4 +903,38 @@ fn both_report_paths_write_the_charts_beside_the_report() {
     );
     assert!(sh.contains("--charts-json \"${destination}/${SAMPLE}_charts.json\""));
     assert!(sh.contains("publish-run.sh\" report \"$SAMPLE_DIR\" \"$run_id\" \"$stage\""));
+}
+
+#[test]
+fn prs_strip_names_a_measurement_score_and_is_not_a_risk_axis() {
+    let mut s = fixture();
+    set(
+        &mut s,
+        &["sections", "prs", "data", "scores"],
+        r#"[{"condition": "Coronary artery disease", "pgs_id": "PGS000018", "score": "0.5",
+             "matched": "90", "total": "100", "chrx": "0", "ambiguous": "0", "applies_to": "",
+             "sex_check": "", "percentile": "70", "group": "EUR"},
+            {"condition": "HDL cholesterol", "pgs_id": "PGS000064", "score": "0.9",
+             "matched": "90", "total": "100", "chrx": "0", "ambiguous": "0", "applies_to": "",
+             "sex_check": "", "percentile": "95", "group": "EUR"}]"#,
+    );
+    let pr = chart(&s, "prs");
+    assert!(!pr.title.contains("risk"), "{}", pr.title);
+    assert_eq!(
+        pr.axis.get("unit"),
+        Some(&Value::Str("percentile among the reference group".into()))
+    );
+    let (cad, hdl) = (&pr.marks[0], &pr.marks[1]);
+    assert_eq!(cad.label, "Coronary artery disease (PGS000018)");
+    assert!(!cad.detail.contains("measurement"), "{}", cad.detail);
+    assert_eq!(hdl.label, "Predicted HDL cholesterol (PGS000064)");
+    assert!(
+        hdl.detail.starts_with(
+            "a measurement, not a disease: a higher percentile predicts a higher value of \
+             this trait (HDL cholesterol), not a higher risk; "
+        ),
+        "{}",
+        hdl.detail
+    );
+    assert!(pr.svg.contains("Predicted HDL cholesterol (PGS000064)"));
 }
