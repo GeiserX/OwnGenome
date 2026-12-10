@@ -793,3 +793,36 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# ABO c.804dupG (ABO*O.03 and ABO*AEL.01): the marker table, and the fixture copy of it, gain the site, so each evidence table gains its row and ABO reads six sites.
+bloodtype	ref-reads	e.tsv	The marker table gains ABO c.804dupG (rs782782485), so the evidence table lists one more ABO site.
+bloodtype	ref-no-bam	e.tsv	The marker table gains ABO c.804dupG (rs782782485), so the evidence table lists one more ABO site.
+bloodtype	ref-no-bam	t.tsv	ABO reads six sites: c.804dupG joins the five, so the ABO*O.03 and ABO*AEL.01 alleles that keep c.261 no longer read as A.
+bloodtype	rhd-one	e.tsv	The marker table gains ABO c.804dupG (rs782782485), so the evidence table lists one more ABO site.
+bloodtype	rhd-none	e.tsv	The marker table gains ABO c.804dupG (rs782782485), so the evidence table lists one more ABO site.
+bloodtype	rhd-three	e.tsv	The marker table gains ABO c.804dupG (rs782782485), so the evidence table lists one more ABO site.
+bloodtype	rhd-boundary	e.tsv	The marker table gains ABO c.804dupG (rs782782485), so the evidence table lists one more ABO site.
+bloodtype	rhd-hybrid	e.tsv	The marker table gains ABO c.804dupG (rs782782485), so the evidence table lists one more ABO site.
+bloodtype	rhd-low-flank	e.tsv	The marker table gains ABO c.804dupG (rs782782485), so the evidence table lists one more ABO site.
+bloodtype	rhd-broken-flank	e.tsv	The marker table gains ABO c.804dupG (rs782782485), so the evidence table lists one more ABO site.
+bloodtype	low-site-depth	e.tsv	The marker table gains ABO c.804dupG (rs782782485), so the evidence table lists one more ABO site.
+bloodtype	bam-without-chr1-chr9	e.tsv	The marker table gains ABO c.804dupG (rs782782485), so the evidence table lists one more ABO site.
+bloodtype	bam-without-marker-contigs	e.tsv	The marker table gains ABO c.804dupG (rs782782485), so the evidence table lists one more ABO site.
+bloodtype	abo-ab-duffy-gata-kell-null	e.tsv	The marker table gains ABO c.804dupG (rs782782485), so the evidence table lists one more ABO site.
+bloodtype	abo-ab-no-bam	e.tsv	The marker table gains ABO c.804dupG (rs782782485), so the evidence table lists one more ABO site.
+bloodtype	pseudogene-one-copy	e.tsv	The marker table gains ABO c.804dupG (rs782782485), so the evidence table lists one more ABO site.
+bloodtype	abo-odd-fyx-kidd-two-nulls	e.tsv	The marker table gains ABO c.804dupG (rs782782485), so the evidence table lists one more ABO site.
+bloodtype	abo-bad-para-bombay-lan	e.tsv	The marker table gains ABO c.804dupG (rs782782485), so the evidence table lists one more ABO site.
+bloodtype	bombay-null-null	e.tsv	The marker table gains ABO c.804dupG (rs782782485), so the evidence table lists one more ABO site.
+bloodtype	vcf-quirks	e.tsv	The marker table gains ABO c.804dupG (rs782782485), so the evidence table lists one more ABO site.
+bloodtype	gvcf-hna-disagree	e.tsv	The marker table gains ABO c.804dupG (rs782782485), so the evidence table lists one more ABO site.
+bloodtype	hna1c	e.tsv	The marker table gains ABO c.804dupG (rs782782485), so the evidence table lists one more ABO site.
+bloodtype	ref-blocks-second-record	e.tsv	The marker table gains ABO c.804dupG (rs782782485), so the evidence table lists one more ABO site.
+bloodtype	indexed-abo	e.tsv	The marker table gains ABO c.804dupG (rs782782485), so the evidence table lists one more ABO site.
+bloodtype	indexed-blocks	e.tsv	The marker table gains ABO c.804dupG (rs782782485), so the evidence table lists one more ABO site.
+bloodtype	indexed-gvcf	e.tsv	The marker table gains ABO c.804dupG (rs782782485), so the evidence table lists one more ABO site.
+bloodtype	indexed-vcf-quirks	e.tsv	The marker table gains ABO c.804dupG (rs782782485), so the evidence table lists one more ABO site.
+bloodtype	indexed-nochr	e.tsv	The marker table gains ABO c.804dupG (rs782782485), so the evidence table lists one more ABO site.
+bloodtype	indexed-bombay	e.tsv	The marker table gains ABO c.804dupG (rs782782485), so the evidence table lists one more ABO site.
+bloodtype	bgzip-no-index-abo	e.tsv	The marker table gains ABO c.804dupG (rs782782485), so the evidence table lists one more ABO site.
+bloodtype	plain-nochr	e.tsv	The marker table gains ABO c.804dupG (rs782782485), so the evidence table lists one more ABO site.

@@ -142,7 +142,7 @@ check_eq "without a BAM RhD is not determined" "$(cell "$V" RhD phenotype)" "not
 check "and the step says why" has 'No BAM .*RhD needs read depth' "$(cat "$STEP_LOG")"
 check_eq "without a BAM and with no ABO record, ABO is not assessed" \
   "$(cell "$V" ABO phenotype)/$(cell "$V" ABO confidence)" "not assessed/not assessed"
-check "and the note says why" has 'no VCF record or BAM depth at any of its 5 sites' "$(cell "$V" ABO note)"
+check "and the note says why" has 'no VCF record or BAM depth at any of its 6 sites' "$(cell "$V" ABO note)"
 check_eq "control: Kidd, with GIAB's record at c.838, is read without a BAM" "$(cell "$V" Kidd phenotype)" "Jk(a-b+)"
 
 # --- an indel written further right, and a multi-allelic record ------------------------
@@ -165,6 +165,7 @@ ABO_SEQ=$(grep -v '^>' "${T}/abo.fa" 2>/dev/null | tr -d '\n')
 check_eq "bases fetched over ABO" "${#ABO_SEQ}" 3500
 check_eq "GRCh38 at c.1061delC (chr9:133255669-133255673): C, then the run of G" "${ABO_SEQ:668:5}" CGGGT
 check_eq "GRCh38 at c.803 (chr9:133255928)" "${ABO_SEQ:927:1}" C
+check_eq "GRCh38 at c.804dupG (chr9:133255926-133255933): A, then the run of C" "${ABO_SEQ:925:8}" ACCCCCCC
 check_eq "GRCh38 at c.261 (chr9:133257521)" "${ABO_SEQ:2520:1}" T
 REFBT="${G}/reference-bt/chr9_abo.fa"
 mkdir -p "${G}/reference-bt"
@@ -187,8 +188,10 @@ realigned() { awk -F'\t' '/realigned/ {split($2, n, "/"); print n[4]}' "$STEP_LO
 R="${SAMPLE}btr" L="${SAMPLE}btl" M="${SAMPLE}btm"
 ref802='chr9|133255929|.|C|T|50|PASS|.|GT|0/0'
 ref803='chr9|133255928|.|C|G|50|PASS|.|GT|0/0'
-bt_vcf "$R" 'chr9|133255671|.|GG|G|50|PASS|.|GT|1/1' "$ref802" "$ref803" 'chr9|133257521|.|T|TC|50|PASS|.|GT|1/1'
-bt_vcf "$L" 'chr9|133255669|.|CG|C|50|PASS|.|GT|1/1' "$ref802" "$ref803" 'chr9|133257521|.|T|TC|50|PASS|.|GT|1/1'
+# A2 needs c.804dupG read as reference: c.1061delC is also on ABO*O.03 (group O).
+ref804='chr9|133255926|.|A|AC|50|PASS|.|GT|0/0'
+bt_vcf "$R" 'chr9|133255671|.|GG|G|50|PASS|.|GT|1/1' "$ref802" "$ref803" "$ref804" 'chr9|133257521|.|T|TC|50|PASS|.|GT|1/1'
+bt_vcf "$L" 'chr9|133255669|.|CG|C|50|PASS|.|GT|1/1' "$ref802" "$ref803" "$ref804" 'chr9|133257521|.|T|TC|50|PASS|.|GT|1/1'
 bt_vcf "$M" 'chr9|133255669|.|CG|C|50|PASS|.|GT|0/0' "$ref802" 'chr9|133255928|.|C|A,G|50|PASS|.|GT|1/2' 'chr9|133257521|.|T|TC|50|PASS|.|GT|1/1'
 export REF_FASTA="$REFBT"
 sample "$R" "${T}/${R}.vcf.gz" "${T}/win.bam"

@@ -4,6 +4,7 @@ ABO	ABO_802	ABO c.802G>A	rs41302905	chr9	133255929	C	T	called	1	30.0
 ABO	ABO_803	ABO c.803G>C	rs8176747	chr9	133255928	C	G	called	2	30.0	
 ABO	ABO_796	ABO c.796C>A	rs8176746	chr9	133255935	G	T	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
 ABO	ABO_1061	ABO c.1061delC	rs56392308	chr9	133255669	CG	C	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
+ABO	ABO_804	ABO c.804dupG	rs782782485	chr9	133255926	A	AC	no call	.	.	no VCF record and no depth row (the BAM has no such contig)
 RhD	RHD_PSI_DUP	RHD c.487-19_504dup		chr1	25300925	T	TCTTACTGGGTTTTATTGCAGACAGACTACCACATGAA	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
 RhD	RHD_PSI_609	RHD c.609G>A	rs114032679	chr1	25301068	G	A	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
 RhCE	RHCE_307	RHCE c.307C>T	rs676785	chr1	25408711	G	A	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
