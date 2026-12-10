@@ -67,6 +67,26 @@ fn scores(d: &Value) -> Result<Vec<Value>, Malformed> {
     items(need(d, "scores", PATH)?, &format!("{PATH}.scores"))
 }
 
+/// A percentile as the reports show it: a whole number from 1 to 99, `>99`
+/// above 99 and `<1` below 1. pgsc_calc ranks the score among a few hundred
+/// reference samples, so a decimal would be false precision, and 100 or 0
+/// would read as a limit the score cannot have. A text that is not a number
+/// is shown as it is.
+pub fn whole(p: &str) -> String {
+    match p.trim().parse::<f64>() {
+        Ok(x) if x.is_finite() => {
+            if x > 99.0 {
+                ">99".to_owned()
+            } else if x < 1.0 {
+                "<1".to_owned()
+            } else {
+                format!("{}", x.round() as i64)
+            }
+        }
+        _ => p.to_owned(),
+    }
+}
+
 /// The percentile cell: the percentile with its group, the note for a score
 /// of the other sex, or "" when there is none.
 pub fn percentile(r: &Value) -> Result<String, Malformed> {
@@ -77,7 +97,7 @@ pub fn percentile(r: &Value) -> Result<String, Malformed> {
     match on(r, "percentile")? {
         Some(p) => Ok(format!(
             "{} ({})",
-            py(p)?,
+            whole(&py(p)?),
             py_or(on(r, "group")?, "group unknown")?
         )),
         None => Ok(String::new()),
@@ -264,10 +284,26 @@ pub fn note(d: &Value) -> Result<String, Malformed> {
     } else {
         String::new()
     };
+    // The reference samples the rank comes from (og prs table counts them
+    // when pgsc_calc's file says which they are).
+    let size = match get(anc, "group_size", &at)?.filter(|v| truthy(v)) {
+        Some(n) => Some(py(n)?),
+        None => None,
+    };
+    let (counted, few) = match &size {
+        Some(n) => (format!("{n} "), format!("The rank comes from {n} people")),
+        None => (
+            String::new(),
+            "The rank comes from the group's reference samples, at most about a thousand people"
+                .to_owned(),
+        ),
+    };
     Ok(format!(
-        "Percentile: where the score falls among the {group} samples{panel}, the group whose \
-         genetic ancestry is most similar to this sample's (pgsc_calc).{low} A percentile is not \
-         a risk.{eff} {PRS_ANCESTRY_NOTE} See docs/25-prs.md.{tail}"
+        "Percentile: where the score falls among the {counted}{group} samples{panel}, the group \
+         whose genetic ancestry is most similar to this sample's (pgsc_calc). {few}, so it is \
+         coarse and shown as a whole number: it is least certain near 0 and 100, and >99 or <1 \
+         says only that the score lies beyond nearly all of them.{low} A percentile is not a \
+         risk.{eff} {PRS_ANCESTRY_NOTE} See docs/25-prs.md.{tail}"
     ))
 }
 

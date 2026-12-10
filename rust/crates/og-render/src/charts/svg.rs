@@ -315,7 +315,14 @@ fn strip(sp: &Spec) -> Result<String, Malformed> {
                 f(cy)?,
                 m.tone.colour()
             );
-            inner += &text(x1 + 8.0, cy + 4.0, &general(v, 6), &sized(11, "start"))?;
+            // Only the PRS strip uses this chart: its label is the whole
+            // percentile the reports print, not pgsc_calc's decimal.
+            inner += &text(
+                x1 + 8.0,
+                cy + 4.0,
+                &crate::sections::prs::whole(&general(v, 6)),
+                &sized(11, "start"),
+            )?;
         }
         body += &a(m, &inner);
         y += row;

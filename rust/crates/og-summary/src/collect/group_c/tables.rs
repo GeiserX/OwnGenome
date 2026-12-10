@@ -295,6 +295,13 @@ pub fn prs(c: &Ctx<'_>) -> Out {
                 .set("mixed", s(flag))
                 .set("second_population", s(&second));
         }
+        // How many reference samples each percentile ranks the score among
+        // (og prs table counts them); older tables have no such row.
+        if let Some(Value::Str(n)) = kv.get("reference_group_size")
+            && !n.is_empty()
+        {
+            anc = anc.set("group_size", s(n));
+        }
         out.put("ancestry", anc.val());
     }
     Ok(Some((p, out.val())))
