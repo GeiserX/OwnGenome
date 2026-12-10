@@ -74,6 +74,6 @@ The value rests on the intratelomeric reads (`intratelomeric_reads` in TelomereH
 
 ## Important Notes
 - The container runs as you (`--user "$(id -u):$(id -g)"`), so the outputs are yours. A telomere directory an older version wrote as root has to be taken back first: `sudo chown -R "$(id -u):$(id -g)" "${GENOME_DIR}/${SAMPLE}/telomere"`.
-- Short reads cannot measure telomere length: step 10 counts reads made of telomeric repeats, per million reads of 48-52% GC, which is a relative content, not a length in bases
+- Step 10 does not measure telomere length: it counts reads made of telomeric repeats, per million reads of 48-52% GC, which is a relative content, not a length in bases. Other short-read methods, such as TelSeq or Computel, estimate a mean telomere length in kilobases; step 10 does not run them
 - Results are useful as a **relative comparison** between samples, NOT as an absolute telomere length measurement
 - Long-read sequencing (PacBio/ONT) provides more accurate telomere length if absolute values are needed

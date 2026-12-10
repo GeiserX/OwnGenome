@@ -81,7 +81,7 @@ nav = [
           { "Step 8: HLA Typing (T1K)" = "08-hla-typing.md" },
           { "Step 9: Short Tandem Repeat (STR) Expansion Screening" = "09-str-expansions.md" },
           { "Step 9b: STR Clinical Annotation (Stranger)" = "09b-stranger.md" },
-          { "Step 10: Telomere Length Estimation" = "10-telomere-analysis.md" },
+          { "Step 10: Relative Telomere Content" = "10-telomere-analysis.md" },
         ] },
       { "Ancestry, risk and mitochondria" = [
           { "Step 11: Runs of Homozygosity (ROH) Analysis" = "11-roh-analysis.md" },
