@@ -110,7 +110,8 @@ workflow FAMILY {
         file("${params.annotsv_annotations}/Annotations_Human/SVincludedInFt/BenignSV/GRCh38/benign_Loss_SV_GRCh38.sorted.bed") : null
     COUPLE_CARRIER(
         ch_family_ped, ch_ids, ch_sexes, ch_couple_outputs.collect(sort: true),
-        ch_carrier_genes, ch_exons, Channel.value(benign && benign.exists() ? benign : []), ch_par_bed
+        ch_carrier_genes, ch_exons, Channel.value(benign && benign.exists() ? benign : []), ch_par_bed,
+        FAMILY_CHECK.out.relationships
     )
 
     ch_versions = Channel.empty().mix(

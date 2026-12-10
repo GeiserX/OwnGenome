@@ -21,5 +21,6 @@ mod findings;
 pub mod genes;
 mod list;
 mod prose;
+mod related;
 pub mod screen;
 mod xml;
