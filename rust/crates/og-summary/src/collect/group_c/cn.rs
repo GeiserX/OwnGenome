@@ -584,9 +584,27 @@ fn read_cn_intervals(path: &str) -> Result<Value, String> {
     short_row(path, &t, &INTERVAL_COLUMNS)?;
     let mut by: indexmap::IndexMap<String, i128> = indexmap::IndexMap::new();
     let mut changes = Vec::new();
+    let mut nested = Vec::new();
     for r in &t.rows {
         let cell = |k: &str| r.get(k).flatten().unwrap_or_default().to_owned();
         *by.entry(cell("status")).or_default() += 1;
+        // A larger row og cn did not report because a smaller row inside it
+        // holds the change (`explained_by:` or `not_separable_from:` and
+        // that row's locus).
+        let reason = r.get("reason").flatten().unwrap_or_default();
+        if let Some((why, inner)) = reason
+            .split_once(':')
+            .filter(|(w, _)| matches!(*w, "explained_by" | "not_separable_from"))
+        {
+            let keep = ["locus", "name", "chrom", "start", "end"];
+            nested.push(
+                keep.iter()
+                    .fold(Obj::new(), |o, k| o.set(k, s(&cell(k))))
+                    .set("why", s(why))
+                    .set("inner", s(inner))
+                    .val(),
+            );
+        }
         if matches!(cell("change").as_str(), "deletion" | "duplication") {
             let keep = [
                 "locus", "name", "chrom", "start", "end", "copies", "expected", "change",
@@ -598,14 +616,20 @@ fn read_cn_intervals(path: &str) -> Result<Value, String> {
             );
         }
     }
-    Ok(Obj::new()
+    let out = Obj::new()
         .set("rows", count(t.rows.len()))
         .set(
             "by_status",
             Value::Object(by.into_iter().map(|(k, v)| (k, Value::Int(v))).collect()),
         )
-        .set("changes", Value::Array(changes))
-        .val())
+        .set("changes", Value::Array(changes));
+    // Only a table with such a row carries the key.
+    Ok(if nested.is_empty() {
+        out
+    } else {
+        out.set("nested", Value::Array(nested))
+    }
+    .val())
 }
 
 /// Step 35's gene-dosage table: one entry per locus, in the table's order.
@@ -781,4 +805,58 @@ pub fn paralogs(c: &Ctx<'_>) -> Out {
         );
     let _ = strs::<[&str; 0], &str>;
     Ok(Some((p, data.val())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_cn_intervals;
+    use pycompat::json::Value;
+
+    const HEAD: &str =
+        "locus\tname\tchrom\tstart\tend\tstatus\tcopies\texpected\tchange\testimate\treason\n";
+
+    fn read(tag: &str, rows: &str) -> Value {
+        let p =
+            std::env::temp_dir().join(format!("og-summary-iv-{}-{tag}.tsv", std::process::id()));
+        std::fs::write(&p, format!("{HEAD}{rows}")).unwrap();
+        let v = read_cn_intervals(p.to_str().unwrap()).unwrap();
+        let _ = std::fs::remove_file(&p);
+        v
+    }
+
+    fn key<'a>(v: &'a Value, k: &str) -> Option<&'a Value> {
+        match v {
+            Value::Object(o) => o.get(k),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_row_explained_by_a_smaller_row_is_listed_apart_from_the_changes() {
+        let v = read(
+            "nested",
+            "D-F\tD-F region\tchr22\t100\t200\tcalled\t1\t2\tdeletion\t1.00\t.\n\
+             D-G\tD-G region\tchr22\t100\t300\tnot assessed\t.\t2\t.\t1.27\texplained_by:D-F\n",
+        );
+        let Some(Value::Array(changes)) = key(&v, "changes") else {
+            panic!("{v:?}")
+        };
+        assert_eq!(changes.len(), 1);
+        let Some(Value::Array(nested)) = key(&v, "nested") else {
+            panic!("{v:?}")
+        };
+        assert_eq!(nested.len(), 1);
+        assert_eq!(key(&nested[0], "locus"), Some(&Value::Str("D-G".into())));
+        assert_eq!(
+            key(&nested[0], "why"),
+            Some(&Value::Str("explained_by".into()))
+        );
+        assert_eq!(key(&nested[0], "inner"), Some(&Value::Str("D-F".into())));
+        // A table without such a row has no `nested` key.
+        let v = read(
+            "flat",
+            "D-F\tD-F region\tchr22\t100\t200\tcalled\t1\t2\tdeletion\t1.00\t.\n",
+        );
+        assert_eq!(key(&v, "nested"), None);
+    }
 }

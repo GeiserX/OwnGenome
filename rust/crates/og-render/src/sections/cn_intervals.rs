@@ -29,6 +29,36 @@ fn changes(iv: Option<&Value>) -> Result<&[Value], Malformed> {
     }
 }
 
+/// The larger rows og cn did not report because a smaller row inside them
+/// holds the change.
+fn nested(iv: Option<&Value>) -> Result<&[Value], Malformed> {
+    let Some(iv) = iv.filter(|v| truthy(v)) else {
+        return Ok(&[]);
+    };
+    match or_empty(iv, "nested")? {
+        None => Ok(&[]),
+        Some(Value::Array(a)) => Ok(a),
+        Some(_) => Err(Malformed(format!("{PATH}.nested is not a list"))),
+    }
+}
+
+/// Why a nested row is not called, in words.
+fn nested_why(r: &Value) -> Result<String, Malformed> {
+    let f = |k: &str| need(r, k, "a nested interval row").and_then(py);
+    let inner = f("inner")?;
+    Ok(if f("why")? == "not_separable_from" {
+        format!(
+            "not called: it has almost no target outside {inner}, which holds the change, \
+             so depth cannot tell the two apart"
+        )
+    } else {
+        format!(
+            "not called: the change in its depth is that of {inner}, a smaller region inside it, \
+             and the rest of it reads no change"
+        )
+    })
+}
+
 /// The interval table in one line: rows by status and how many changed.
 pub fn summary(iv: Option<&Value>) -> Result<String, Malformed> {
     let Some(iv) = iv.filter(|v| !matches!(v, Value::Null)) else {
@@ -116,6 +146,16 @@ pub fn lines(iv: Option<&Value>) -> Result<Vec<String>, Malformed> {
             f("expected")?
         ));
     }
+    for r in nested(iv)? {
+        let f = |k: &str| need(r, k, "a nested interval row").and_then(py);
+        out.push(format!(
+            "  {} ({}, {}): {}",
+            f("name")?,
+            f("locus")?,
+            place(r)?,
+            nested_why(r)?
+        ));
+    }
     Ok(out)
 }
 
@@ -147,5 +187,69 @@ pub fn html(iv: Option<&Value>) -> Result<Vec<Line>, Malformed> {
             ..Table::default()
         }));
     }
+    let rows = nested(iv)?;
+    if !rows.is_empty() {
+        let mut cells = Vec::new();
+        for r in rows {
+            let f = |k: &str| need(r, k, "a nested interval row").and_then(py);
+            cells.push(vec![
+                Cell::Text(f("name")?),
+                Cell::Text(f("locus")?),
+                Cell::Text(place(r)?),
+                Cell::Text(nested_why(r)?),
+            ]);
+        }
+        out.push(Line::Table(Table {
+            head: ["Larger region", "Row", "Place", "Why"]
+                .map(str::to_owned)
+                .to_vec(),
+            rows: cells,
+            layout: Layout::OneLine,
+            ..Table::default()
+        }));
+    }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{html, lines};
+    use crate::model::Line;
+    use pycompat::json::loads;
+
+    #[test]
+    fn a_larger_row_explained_by_a_smaller_one_says_why_it_is_not_called() {
+        let iv = loads(
+            r#"{"rows": 2, "by_status": {"called": 1, "not assessed": 1},
+                "changes": [{"locus": "D-F", "name": "D-F region", "chrom": "chr22", "start": "99",
+                             "end": "200", "copies": "1", "expected": "2", "change": "deletion"}],
+                "nested": [{"locus": "D-G", "name": "D-G region (includes SMARCB1)", "chrom": "chr22",
+                            "start": "99", "end": "300", "why": "explained_by", "inner": "D-F"}]}"#,
+        )
+        .unwrap();
+        let text = lines(Some(&iv)).unwrap();
+        assert_eq!(
+            text[1],
+            "  Deletion: D-F region (D-F, chr22:100-200), 1 of 2 copies"
+        );
+        assert_eq!(
+            text[2],
+            "  D-G region (includes SMARCB1) (D-G, chr22:100-300): not called: the change in its \
+             depth is that of D-F, a smaller region inside it, and the rest of it reads no change"
+        );
+        assert!(
+            !text.iter().any(|l| l.starts_with("  Deletion: D-G")),
+            "{text:?}"
+        );
+        let page = html(Some(&iv)).unwrap();
+        let tables: Vec<_> = page
+            .iter()
+            .filter_map(|l| match l {
+                Line::Table(t) => Some(t),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tables.len(), 2);
+        assert_eq!(tables[1].head[0], "Larger region");
+    }
 }
