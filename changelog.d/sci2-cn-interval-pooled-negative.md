@@ -1,0 +1,1 @@
+- When no copy-number interval row shows a change, the report no longer says "no deletion or duplication among the called rows". Each row pools the depth of all its targets, so it now says no region-wide copy-number change was seen at the screened targets, and that a change over only part of a region (such as a terminal 1p36 deletion of 2 to 2.5 Mb) can be missed.

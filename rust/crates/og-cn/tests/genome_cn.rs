@@ -1537,6 +1537,55 @@ fn og_cn_intervals_writes_one_line_per_interval_row() {
     );
 }
 
+/// The interval rows pool the depth of all their targets (one length-
+/// weighted mean), so a change over part of a row is diluted: a terminal
+/// 1p36 deletion of about 2 Mb (one copy lost on the distal targets) still
+/// rounds to 2 copies, "no change". The report's negative says so.
+#[test]
+fn a_partial_1p36_deletion_reads_as_no_change_in_the_pooled_row() {
+    let (c, w) = (cat(), Scratch::new("intervals-partial"));
+    let cp = catalog_path();
+    let (rc, bed, err) = og_cn(&["bed", "--catalog", &cp, "--kind", "interval"]);
+    assert_eq!(rc, 0, "{err}");
+    let row = &c.loci["1p36_terminal"];
+    // The targets in the first 2 Mb of chr1 (a 2 Mb terminal deletion).
+    let half: HashSet<String> = row
+        .targets
+        .iter()
+        .filter(|s| s.end <= 2_000_000)
+        .map(|s| s.name.clone())
+        .collect();
+    let lost: i64 = row
+        .targets
+        .iter()
+        .filter(|s| half.contains(&s.name))
+        .map(|s| s.end - s.start)
+        .sum();
+    assert!(lost > 500_000, "the distal targets carry {lost} bp");
+    let cov = w.put("cov.tsv", &fakecov(&bed, &half, &HashSet::new()));
+    let tab = w.path("iv.tsv");
+    let (rc, _, err) = og_cn(&[
+        "intervals",
+        "--catalog",
+        &cp,
+        "--bedcov",
+        &cov,
+        "--sex",
+        "female",
+        "--out",
+        &tab,
+    ]);
+    assert_eq!(rc, 0, "{err}");
+    let text = read(&tab);
+    let r: Vec<&str> = text
+        .lines()
+        .find(|l| l.starts_with("1p36_terminal\t"))
+        .unwrap()
+        .split('\t')
+        .collect();
+    assert_eq!(r[5..9], ["called", "2", "2", "no change"], "{r:?}");
+}
+
 // 10. the CYP21A2 row (call psv)
 
 const CYP_SITES: [&str; 6] = [
