@@ -36,6 +36,9 @@ const AR_CITATION: &str = "https://www.ncbi.nlm.nih.gov/books/NBK1333/";
 /// female, so the reading of a 36-37 CAG allele follows the copy count.
 const AR_ONE_COPY_NOTE: &str = "With one AR copy (as in a male), 36–37 CAG repeats are a reduced-penetrance allele for spinal and bulbar muscular atrophy (SBMA): it may or may not cause the disease; full penetrance starts at 38. A clinical test can confirm the size.";
 const AR_TWO_COPIES_NOTE: &str = "With two AR copies (as in a female), 36–37 CAG repeats are a carried reduced-penetrance allele for spinal and bulbar muscular atrophy (SBMA). Females who carry an SBMA allele are usually not affected; a son who inherits it may or may not develop SBMA. A clinical test can confirm the size.";
+/// GeneReviews SCA17, and the TBP 41-46 / STUB1 digenic report.
+const TBP_CITATION: &str =
+    "https://www.ncbi.nlm.nih.gov/books/NBK1438/; Magri et al. 2022, Genet Med, PMID 34906452";
 const TAF1_CITATION: &str = "https://pmc.ncbi.nlm.nih.gov/articles/PMC5754783/";
 const TAF1_REFERENCE_NOTE: &str = "This reference repeat is outside the disease-associated TAF1 SVA insertion. Step 50 screens the insertion site if it was assessed. A nearby SVA call needs targeted clinical confirmation of the insertion.";
 const CFTR_R117H: &str = "rs78655421";
@@ -414,7 +417,12 @@ fn clinical_band(locus: &str, n: i128) -> Option<ClinicalBand> {
             "20 CAG repeats have been reported in people with spinocerebellar ataxia type 6, and some sources count 20 as disease-causing, though the catalog's disease range starts at 21. A second allele of 19–20 likely increases the risk. A clinical test can confirm the size.",
             SCA6_CITATION,
         ),
-        "TBP" if (41..=48).contains(&n) => (
+        "TBP" if (41..=46).contains(&n) => (
+            "review",
+            "41–48 repeats have reduced penetrance for spinocerebellar ataxia type 17. At 41–46 repeats the disease has been reported mainly together with a pathogenic variant in a second gene, STUB1 (digenic inheritance). This repeat result alone cannot establish that combined genotype or an individual risk. The repeat result needs clinical context.",
+            TBP_CITATION,
+        ),
+        "TBP" if (47..=48).contains(&n) => (
             "review",
             "41–48 repeats have reduced penetrance for spinocerebellar ataxia type 17. The repeat result needs clinical context.",
             "https://www.ncbi.nlm.nih.gov/books/NBK1438/",
