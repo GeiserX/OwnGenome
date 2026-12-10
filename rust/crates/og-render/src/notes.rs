@@ -157,7 +157,9 @@ pub const ARCHAIC_NOTE: &str = "An estimate from IBDmix against the Altai and Vi
 pub const CHIP_NOTE: &str = "Clonal haematopoiesis is common with age and most people with it never get a blood \
     cancer: a call here is not a diagnosis. A call is a change in a CHIP gene's published \
     classes, found by Mutect2 without a matched normal; one at a VAF of 35% or more is left \
-    out as possibly inherited. docs/49-chip.md says how to read it.";
+    out as possibly inherited. This reads the DNA as blood DNA: saliva or cheek-swab DNA \
+    holds fewer blood cells, so a clone shows at a lower VAF and is missed more often. \
+    docs/49-chip.md says how to read it.";
 pub const LOCITYPER_NOTE: &str = "A second opinion beside the primary caller, never the call itself. Locityper (Prodanov \
     et al. 2025, Nat Genet, PMID 41107551) picks the two haplotypes of the HPRC pangenome \
     panel that best explain the reads at each locus; it names haplotypes of panel people \
