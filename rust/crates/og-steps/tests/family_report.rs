@@ -492,6 +492,229 @@ fn check_against_somalier() {
     );
 }
 
+/// somalier relate's samples table: (sample, X_het, X_hom_alt, Y_n,
+/// Y_depth_mean) per row, with depth 30 at its sites; X_n counts the
+/// heterozygous and homozygous-ALT chrX sites.
+fn samples_file(path: &str, rows: &[(&str, u32, u32, u32, &str)]) -> String {
+    let mut text = String::from(
+        "#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\toriginal_pedigree_sex\
+         \tgt_depth_mean\tgt_depth_sd\tdepth_mean\tdepth_sd\tab_mean\tab_std\tn_hom_ref\tn_het\
+         \tn_hom_alt\tn_unknown\tp_middling_ab\tX_depth_mean\tX_n\tX_hom_ref\tX_het\tX_hom_alt\
+         \tY_depth_mean\tY_n\n",
+    );
+    for (s, het, hom, y_n, y_depth) in rows {
+        text += &format!(
+            "fam\t{s}\t-9\t-9\t-9\t-9\tunknown\t30\t5\t30\t5\t0.5\t0.1\t9000\t5000\t3000\t0\
+             \t0.01\t20\t{}\t0\t{het}\t{hom}\t{y_depth}\t{y_n}\n",
+            het + hom
+        );
+    }
+    write(path, &text)
+}
+
+/// A member's sex chromosomes in somalier's samples table: X_het,
+/// X_hom_alt, Y_n, Y_depth_mean.
+type Chr = (u32, u32, u32, &'static str);
+
+/// chrX: no heterozygous site, chrY at half the depth of the autosomes.
+const MALE: Chr = (0, 200, 40, "15");
+/// chrX: heterozygous sites, no chrY depth.
+const FEMALE: Chr = (150, 200, 40, "0.1");
+
+fn sample_rows(rows: &[(&'static str, Chr)]) -> Vec<(&'static str, u32, u32, u32, &'static str)> {
+    rows.iter()
+        .map(|(s, (het, hom, y_n, y))| (*s, *het, *hom, *y_n, *y))
+        .collect()
+}
+
+/// `og family check` with somalier's samples table too.
+fn check_sex(d: &Tmp, members: &str, pairs: &str, rows: &[(&'static str, Chr)]) -> (i32, String) {
+    let samples = samples_file(&d.j("samples.tsv"), &sample_rows(rows));
+    run(&[
+        "check",
+        "--members",
+        members,
+        "--pairs",
+        pairs,
+        "--samples",
+        &samples,
+        "--out",
+        &d.j("rel.tsv"),
+    ])
+}
+
+/// Relatedness cannot see a swap that keeps every relationship: the
+/// parents' samples swapped, or a brother's and a sister's. The sex the
+/// reads show against the pedigree's does.
+#[test]
+fn check_compares_the_sex_the_reads_show_with_the_pedigree() {
+    let d = Tmp::new("check-sex");
+    prepare(&d, TRIO, KDM, &[]);
+    let members = d.j("out/members.tsv");
+    let pairs = pairs_file(&d.j("pairs.tsv"), TRIO_PAIRS);
+
+    let (rc, out) = check_sex(
+        &d,
+        &members,
+        &pairs,
+        &[("kid", MALE), ("dad", MALE), ("mum", FEMALE)],
+    );
+    assert!(
+        rc == 0,
+        "a trio whose reads match the pedigree passes (exit {rc}): {out}"
+    );
+    for m in KDM {
+        assert!(
+            out.contains(&format!("{m}: sex ok")),
+            "{m} is checked: {out}"
+        );
+    }
+
+    // The father's and mother's samples swapped: every pair keeps its
+    // relatedness, and without the samples table the check passes.
+    let (rc, out) = run(&[
+        "check",
+        "--members",
+        &members,
+        "--pairs",
+        &pairs,
+        "--out",
+        &d.j("rel.tsv"),
+    ]);
+    assert!(rc == 0, "relatedness alone passes the swap: {out}");
+    let (rc, out) = check_sex(
+        &d,
+        &members,
+        &pairs,
+        &[("kid", MALE), ("dad", FEMALE), ("mum", MALE)],
+    );
+    assert!(rc == 1, "a parent swap stops the check (exit {rc}): {out}");
+    assert!(
+        out.contains("dad: declared male, but the reads look female; a sample swap with mum (the other parent)?"),
+        "and names the likely swap: {out}"
+    );
+    assert!(
+        out.contains("mum: declared female, but the reads look male"),
+        "{out}"
+    );
+
+    // A brother's and a sister's samples swapped.
+    let sibs_ped = "sample\tsex\tfather\tmother\tpartner\n\
+                    son\tmale\tdad\tmum\t.\n\
+                    girl\tfemale\tdad\tmum\t.\n\
+                    dad\tmale\t.\t.\tmum\n\
+                    mum\tfemale\t.\t.\tdad\n";
+    let d2 = Tmp(d.0.join("sibs"));
+    fs::create_dir_all(&d2.0).unwrap();
+    let (rc0, out0) = prepare(&d2, sibs_ped, &["son", "girl", "dad", "mum"], &[]);
+    assert!(rc0 == 0, "{out0}");
+    let sib_pairs = pairs_file(
+        &d2.j("pairs.tsv"),
+        &[
+            ("dad", "son", "0.5", 2, 5000),
+            ("mum", "son", "0.5", 2, 5000),
+            ("dad", "girl", "0.5", 2, 5000),
+            ("girl", "mum", "0.5", 2, 5000),
+            ("girl", "son", "0.5", 400, 5000),
+            ("dad", "mum", "0.0", 600, 5000),
+        ],
+    );
+    let m2 = d2.j("out/members.tsv");
+    let (rc, out) = check_sex(
+        &d2,
+        &m2,
+        &sib_pairs,
+        &[
+            ("son", MALE),
+            ("girl", FEMALE),
+            ("dad", MALE),
+            ("mum", FEMALE),
+        ],
+    );
+    assert!(rc == 0, "the family passes as declared (exit {rc}): {out}");
+    let (rc, out) = check_sex(
+        &d2,
+        &m2,
+        &sib_pairs,
+        &[
+            ("son", FEMALE),
+            ("girl", MALE),
+            ("dad", MALE),
+            ("mum", FEMALE),
+        ],
+    );
+    assert!(
+        rc == 1,
+        "a brother-sister swap stops the check (exit {rc}): {out}"
+    );
+    assert!(
+        out.contains("son: declared male, but the reads look female; a sample swap with girl (a sibling of the other sex)?"),
+        "{out}"
+    );
+
+    // What the reads cannot tell is not_checked, never a mismatch.
+    let (rc, out) = check_sex(
+        &d,
+        &members,
+        &pairs,
+        &[
+            // chrX looks male but there is no chrY depth.
+            ("kid", (0, 200, 0, "0")),
+            // chrX looks male, chrY far below a male's depth.
+            ("dad", (0, 200, 40, "1")),
+            // chrX looks female, but chrY has a male's depth.
+            ("mum", (150, 200, 40, "15")),
+        ],
+    );
+    assert!(
+        rc == 0,
+        "nothing the reads cannot tell stops the check (exit {rc}): {out}"
+    );
+    assert!(
+        out.contains("kid: sex not_checked; chrX looks male, but somalier has no chrY depth"),
+        "{out}"
+    );
+    assert!(
+        out.contains("dad: sex not_checked; chrX looks male, but chrY has little depth"),
+        "{out}"
+    );
+    assert!(
+        out.contains(
+            "mum: sex not_checked; chrX is heterozygous like a female sample but chrY has reads"
+        ),
+        "{out}"
+    );
+    assert!(out.contains("WARNING: kid: sex not checked"), "{out}");
+    // Too few chrX sites.
+    let (rc, out) = check_sex(
+        &d,
+        &members,
+        &pairs,
+        &[("kid", (0, 5, 40, "15")), ("dad", MALE), ("mum", FEMALE)],
+    );
+    assert!(
+        rc == 0 && out.contains("kid: sex not_checked; somalier could not tell the sex from"),
+        "{out}"
+    );
+
+    // No pedigree sex.
+    let unknown = TRIO.replace("kid\tmale\tdad", "kid\tunknown\tdad");
+    let d3 = Tmp(d.0.join("unknown"));
+    fs::create_dir_all(&d3.0).unwrap();
+    let (rc0, out0) = prepare(&d3, &unknown, KDM, &[]);
+    assert!(rc0 == 0, "{out0}");
+    let (rc, out) = check_sex(
+        &d3,
+        &d3.j("out/members.tsv"),
+        &pairs,
+        &[("kid", FEMALE), ("dad", MALE), ("mum", FEMALE)],
+    );
+    assert!(
+        rc == 0 && out.contains("kid: sex not_checked; the pedigree gives no sex"),
+        "(exit {rc}) {out}"
+    );
+}
+
 const HEAD: &str = "##fileformat=VCFv4.2\n\
                     ##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Consequence annotations from Ensembl VEP. \
                     Format: Allele|Consequence|IMPACT|SYMBOL\">\n";

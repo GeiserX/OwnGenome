@@ -1,6 +1,15 @@
 //! `og family check`: for every pair of sequenced members, the relatedness
 //! the pedigree implies against the one somalier relate measured. Exits 1
 //! when a pair disagrees: a sample swap, or a wrong line in the pedigree.
+//!
+//! Relatedness alone cannot see a swap that keeps every pair's
+//! relationship: a father's and mother's samples swapped, or a brother's
+//! and sister's. With `--samples` (somalier relate's `samples.tsv`) each
+//! sequenced member's sex is read from the reads, by somalier's own rule
+//! ([`chrx_sex`] on chrX, then the chrY depth), and compared with the
+//! pedigree's. A difference also exits 1 and names the likely swap. No
+//! pedigree sex, too few chrX sites, or chrY depth that does not confirm
+//! the chrX reading leave the member `not_checked`, never a mismatch.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
@@ -13,10 +22,11 @@ use super::{Result, print_out, write_file};
 
 pub const SPEC: Spec = Spec {
     prog: "og family check",
-    usage: "usage: og family check [-h] --members MEMBERS --pairs PAIRS --out OUT\n",
+    usage: "usage: og family check [-h] --members MEMBERS --pairs PAIRS [--samples SAMPLES] --out OUT\n",
     options: &[
         ("--members", Kind::One),
         ("--pairs", Kind::One),
+        ("--samples", Kind::One),
         ("--out", Kind::One),
     ],
     required: &["--members", "--pairs", "--out"],
@@ -28,6 +38,189 @@ const MIN_SITES: i128 = 1000;
 /// A parent and child share an allele at every site: the share of sites
 /// where they are opposite homozygotes (IBS0) stays near 0.
 const PARENT_CHILD_MAX_IBS0: f64 = 0.01;
+
+/// somalier's own chrX sex rule (relate.nim, `add_parents_and_check_sex`):
+/// more than 10 chrX sites, heterozygous over homozygous-ALT under 0.05 is
+/// male and over 0.4 female; under 6% of sites with a middling allele
+/// balance (`middling`: `None` when somalier wrote no such column, as older
+/// releases did; `Some(None)` for a value that is no number, which fails).
+/// `og qc sample` applies the same rule.
+pub fn chrx_sex(n: f64, het: f64, hom: f64, middling: Option<Option<f64>>) -> Option<&'static str> {
+    if let Some(m) = middling {
+        match m {
+            Some(m) if m < 0.06 => {}
+            _ => return None,
+        }
+    }
+    if n <= 10.0 {
+        return None;
+    }
+    if hom == 0.0 {
+        return (het > 0.0).then_some("female");
+    }
+    let ratio = het / hom;
+    if ratio < 0.05 {
+        Some("male")
+    } else if ratio > 0.4 {
+        Some("female")
+    } else {
+        None
+    }
+}
+
+/// somalier's chrY rule: twice the chrY depth over the depth at its sites.
+/// Under this a chrX-male sample has an "apparent loss of Y"; over it a
+/// chrX-female sample has "apparent Y".
+const Y_RATIO: f64 = 0.4;
+
+/// (verdict, reason) for one sequenced member, from its row of somalier's
+/// samples table and the pedigree sex.
+fn sex_verdict(
+    row: Option<&indexmap::IndexMap<String, String>>,
+    declared: Option<&str>,
+) -> (&'static str, String) {
+    let Some(declared) = declared else {
+        return ("not_checked", "the pedigree gives no sex".to_owned());
+    };
+    let Some(row) = row else {
+        return (
+            "not_checked",
+            "somalier's samples table has no row for this sample".to_owned(),
+        );
+    };
+    let num = |k: &str| {
+        row.get(k)
+            .and_then(|v| pycompat::num::parse_float(v).ok())
+            .filter(|v| !v.is_nan())
+    };
+    let middling = row.get("p_middling_ab").map(|_| num("p_middling_ab"));
+    let x = match (num("X_n"), num("X_het"), num("X_hom_alt")) {
+        (Some(n), Some(het), Some(hom)) => chrx_sex(n, het, hom, middling),
+        _ => None,
+    };
+    let Some(x) = x else {
+        return (
+            "not_checked",
+            format!(
+                "somalier could not tell the sex from {} chrX sites (it needs more than 10 with \
+                 reads, and allele balances that look like one person)",
+                row.get("X_n").map_or("0", String::as_str)
+            ),
+        );
+    };
+    // A chrY reading only where somalier had chrY sites and a depth.
+    let y = match (num("Y_n"), num("Y_depth_mean"), num("gt_depth_mean")) {
+        (Some(n), Some(y), Some(gt)) if n > 0.0 && gt > 0.0 => Some(2.0 * y / gt),
+        _ => None,
+    };
+    let inferred = match (x, y) {
+        ("male", None) => {
+            return (
+                "not_checked",
+                "chrX looks male, but somalier has no chrY depth to confirm it".to_owned(),
+            );
+        }
+        ("male", Some(r)) if r < Y_RATIO => {
+            return (
+                "not_checked",
+                format!(
+                    "chrX looks male, but chrY has little depth (ratio {}): a loss of chrY, \
+                     a 45,X sample, or a callset without chrY",
+                    fixed(r, 2)
+                ),
+            );
+        }
+        ("female", Some(r)) if r > Y_RATIO => {
+            return (
+                "not_checked",
+                format!(
+                    "chrX is heterozygous like a female sample but chrY has reads (ratio {}): \
+                     a sex-chromosome aneuploidy or a mixed sample",
+                    fixed(r, 2)
+                ),
+            );
+        }
+        (x, _) => x,
+    };
+    if inferred == declared {
+        ("ok", format!("{inferred}, as declared"))
+    } else {
+        (
+            "mismatch",
+            format!("declared {declared}, but the reads look {inferred}"),
+        )
+    }
+}
+
+/// The members whose samples may have been swapped with `x`'s: the other
+/// parent of a child of `x`, and a sibling of `x` of the other declared sex.
+fn swap_partners(x: &str, members: &og_pedigree::Members) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let Some(mx) = members.get(x) else {
+        return out;
+    };
+    let sequenced = |s: &str| members.get(s).is_some_and(|m| m.sequenced);
+    for m in members.values() {
+        let parents: Vec<&str> = m.parents().collect();
+        if parents.contains(&x) {
+            for p in parents {
+                if p != x && sequenced(p) && !out.iter().any(|o| o == p) {
+                    out.push(format!("{p} (the other parent)"));
+                }
+            }
+        }
+    }
+    let mine: Vec<&str> = mx.parents().collect();
+    let mut sibs: Vec<(&String, &og_pedigree::Member)> = members
+        .iter()
+        .filter(|(s, m)| {
+            s.as_str() != x
+                && m.sequenced
+                && m.sex.is_some()
+                && m.sex != mx.sex
+                && m.parents().any(|p| mine.contains(&p))
+        })
+        .collect();
+    sibs.sort_by(|a, b| a.0.cmp(b.0));
+    for (s, _) in sibs {
+        out.push(format!("{s} (a sibling of the other sex)"));
+    }
+    out
+}
+
+/// The sex check of every sequenced member against somalier's samples
+/// table: the stdout lines, the warnings, and the mismatches with their
+/// likely swaps.
+fn sex_check(
+    samples_path: &str,
+    members: &og_pedigree::Members,
+    seq: &[&String],
+) -> std::result::Result<(String, String, Vec<String>), Die> {
+    let mut rows = HashMap::new();
+    for r in read_table(samples_path, true)? {
+        let id = cell(&r, "sample_id", samples_path)?.to_owned();
+        rows.insert(id, r);
+    }
+    let (mut say, mut warn, mut bad) = (String::new(), String::new(), Vec::new());
+    for x in seq {
+        let declared = members.get(x.as_str()).and_then(|m| m.sex.as_deref());
+        let (v, why) = sex_verdict(rows.get(x.as_str()), declared);
+        say.push_str(&format!("{x}: sex {v}; {why}\n"));
+        match v {
+            "ok" => {}
+            "mismatch" => {
+                let partners = swap_partners(x, members);
+                let mut line = format!("{x}: {why}");
+                if !partners.is_empty() {
+                    line.push_str(&format!("; a sample swap with {}?", partners.join(" or ")));
+                }
+                bad.push(line);
+            }
+            _ => warn.push_str(&format!("WARNING: {x}: sex not checked: {why}\n")),
+        }
+    }
+    Ok((say, warn, bad))
+}
 
 /// (verdict, reason) for one pair.
 fn verdict(
@@ -188,6 +381,13 @@ pub fn run(a: &Args) -> Result<()> {
             ]);
         }
     }
+    let mut sex_say = String::new();
+    if let Some(samples) = a.one("--samples").filter(|s| !s.is_empty()) {
+        let (said, warned, mismatched) = sex_check(samples, &members, &seq)?;
+        sex_say = said;
+        warn.push_str(&warned);
+        bad.extend(mismatched);
+    }
     if !warn.is_empty() {
         eprint!("{warn}");
     }
@@ -212,6 +412,7 @@ pub fn run(a: &Args) -> Result<()> {
             row[0], row[1], row[2], row[4], row[3], row[8], row[9]
         ));
     }
+    say.push_str(&sex_say);
     print_out(&say);
     if !bad.is_empty() {
         let mut lines = vec!["the data disagree with the pedigree:".to_owned()];

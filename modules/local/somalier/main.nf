@@ -257,7 +257,10 @@ process SAMPLE_QC {
     FAMILY_CHECK compares, pair by pair, the relatedness the pedigree implies
     with somalier's (og family check, the rule scripts/38-family.sh
     runs too) and stops the run on a pair that disagrees: a sample swap or a
-    wrong line in the pedigree. WhatsHap and the report wait for it.
+    wrong line in the pedigree. From FAMILY_RELATE's samples table it also
+    compares the sex the reads show with the pedigree's, which catches a
+    parent or opposite-sex sibling swap that keeps every relationship.
+    WhatsHap and the report wait for it.
 
     Equivalent to: scripts/38-family.sh (its relationship check)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -329,6 +332,7 @@ process FAMILY_CHECK {
     input:
     path(members)
     path(pairs)
+    path(samples)        // FAMILY_RELATE's: each member's chrX and chrY, for the sex check
 
     output:
     path "relationships.tsv", emit: relationships
@@ -339,7 +343,7 @@ process FAMILY_CHECK {
 
     script:
     """
-    og family check --members ${members} --pairs ${pairs} --out relationships.tsv
+    og family check --members ${members} --pairs ${pairs} --samples ${samples} --out relationships.tsv
 
     og_tree=\$(og --tree-hash)
     printf '"%s":\\n    ubuntu: %s\\n    owngenome: %s\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" "\$og_tree" > versions.yml
