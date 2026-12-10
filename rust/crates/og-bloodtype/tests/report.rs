@@ -769,7 +769,7 @@ fn a_vcf_with_no_chr9_record_reads_abo_not_assessed_without_a_bam() {
     // assessed, not O; Kell, with its record, is read.
     let t = run(&d, &[rec("KEL_578", "0/1")], None);
     assert_eq!(t["ABO"][..3], ["not assessed", ".", "not assessed"]);
-    assert!(t["ABO"][3].contains("no VCF record or BAM depth at any of its 5 sites"));
+    assert!(t["ABO"][3].contains("no VCF record or BAM depth at any of its 6 sites"));
     assert!(t["ABO"][3].contains("chr9"));
     assert_eq!(t["Kell"][0], "K+k+ Kp not determined Js not determined");
     let t = run(&d, &[rec("ABO_802", "0/0")], None);
@@ -879,6 +879,7 @@ fn a_subtype_distinguishes_a2_from_c1061delc_on_the_o_chromosome() {
                 recf("ABO_261", "GT:PS", "0|1:7"),
                 rec("ABO_802", "0/0"),
                 rec("ABO_803", "0/0"),
+                rec("ABO_804", "0/0"),
                 recf("ABO_1061", "GT:PS", subgroup),
             ],
             None,
@@ -892,6 +893,65 @@ fn a_subtype_distinguishes_a2_from_c1061delc_on_the_o_chromosome() {
         assert_eq!(unresolved[..3], ["A", "A/O.01", "low"]);
         assert!(unresolved[3].contains("ABO*O.01.22"));
     }
+}
+
+#[test]
+fn abo_c804dupg_alleles_o03_and_ael01_do_not_read_as_a() {
+    // ABO*O.03 is c.804dupG + c.1061delC with c.261 kept (group O);
+    // ABO*AEL.01 is c.804dupG alone (Ael, typed as O by routine serology).
+    let d = dir("abo-804dup");
+    let abo = |recs: &[String]| run(&d, recs, None)["ABO"].clone();
+    let base = |n261: &str, n804: &str, n1061: &str| {
+        vec![
+            rec("ABO_261", n261),
+            rec("ABO_802", "0/0"),
+            rec("ABO_803", "0/0"),
+            rec("ABO_804", n804),
+            rec("ABO_1061", n1061),
+        ]
+    };
+    // O.03/O.03: two c.261 insertions, both with c.804dupG and c.1061delC.
+    let r = abo(&base("1/1", "1/1", "1/1"));
+    assert_eq!(r[..3], ["O", "O.03/O.03", "low"]);
+    assert!(r[3].contains("confirm the group by serology"), "{}", r[3]);
+    // O.03/O.01: one c.261 insertion carrying both.
+    let r = abo(&base("0/1", "0/1", "0/1"));
+    assert_eq!(r[..2], ["O", "O.03 or AEL.01/O.01"]);
+    // AEL.01/O.01: c.804dupG without c.1061delC.
+    let r = abo(&base("0/1", "0/1", "0/0"));
+    assert_eq!(r[..3], ["O", "AEL.01/O.01", "low"]);
+    assert!(r[3].contains("Ael"), "{}", r[3]);
+    // A1/O.03: c.1061delC with c.804dupG on both het calls reads O.03 and A1
+    // only when phase puts them together.
+    let r = abo(&[
+        rec("ABO_261", "1/1"),
+        rec("ABO_802", "0/0"),
+        rec("ABO_803", "0/0"),
+        recf("ABO_804", "GT:PS", "0|1:5"),
+        recf("ABO_1061", "GT:PS", "0|1:5"),
+    ]);
+    assert_eq!(r[..2], ["A1", "A1/O.03"]);
+    let r = abo(&[
+        rec("ABO_261", "1/1"),
+        rec("ABO_802", "0/0"),
+        rec("ABO_803", "0/0"),
+        recf("ABO_804", "GT:PS", "0|1:5"),
+        recf("ABO_1061", "GT:PS", "1|0:5"),
+    ]);
+    assert_eq!(r[..2], ["A2", "A2/AEL.01"]);
+    let r = abo(&base("1/1", "0/1", "0/1"));
+    assert_eq!(r[..2], ["A", "A/O.03 or AEL.01"]);
+    // A2/O.01 needs c.804 read as reference: without it c.1061delC could be on O.03.
+    let r = abo(&base("1/1", "0/0", "1/1"));
+    assert_eq!(r[..2], ["A2", "A2/A2"]);
+    let r = abo(&[
+        rec("ABO_261", "1/1"),
+        rec("ABO_802", "0/0"),
+        rec("ABO_803", "0/0"),
+        rec("ABO_1061", "1/1"),
+    ]);
+    assert_eq!(r[..2], ["A", "A/A"]);
+    assert!(r[3].contains("ABO*O.03"), "{}", r[3]);
 }
 
 #[test]
@@ -921,7 +981,7 @@ fn an_abo_a_allele_reads_low_and_o_or_b_keeps_its_confidence() {
         reads(),
     );
     assert_eq!(t["ABO"][..3], ["B", "B/O.01", "high"]);
-    assert!(t["ABO"][3].contains("ABO alleles outside these five variants"));
+    assert!(t["ABO"][3].contains("ABO alleles outside these six variants"));
     assert!(!t["ABO"][3].contains("an A allele is read"));
 }
 

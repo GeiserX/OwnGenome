@@ -57,6 +57,7 @@ chr9	133255928	133255929	site	ABO	ABO_802	C	T	not O.02	O.02	ABO c.802G>A	rs41302
 chr9	133255927	133255928	site	ABO	ABO_803	C	G	A	B	ABO c.803G>C	rs8176747				
 chr9	133255934	133255935	site	ABO	ABO_796	G	T	A	B	ABO c.796C>A	rs8176746				
 chr9	133255668	133255669	site	ABO	ABO_1061	CG	C	A1	A2	ABO c.1061delC	rs56392308	a deletion in a run of C: short-read calls are less reliable here			
+chr9	133255925	133255926	site	ABO	ABO_804	A	AC	no c.804dupG	O.03 or AEL.01	ABO c.804dupG	rs782782485	an insertion in a run of C: short-read calls are less reliable here			
 chr1	25300924	25300925	site	RhD	RHD_PSI_DUP	T	TCTTACTGGGTTTTATTGCAGACAGACTACCACATGAA		RHD*08N.01	RHD c.487-19_504dup					
 chr1	25301067	25301068	site	RhD	RHD_PSI_609	G	A		RHD*08N.01	RHD c.609G>A	rs114032679				
 chr1	25408710	25408711	site	RhCE	RHCE_307	G	A	c	C	RHCE c.307C>T	rs676785	RHCE exon 2 of a C allele is RHD-like: short reads can place it on RHD			
