@@ -10,7 +10,12 @@
 //!
 //! `scan images` reads the files to scan (one path relative to DIR per
 //! line) on stdin and prints one `FAIL: <file>:<line> names the image
-//! <image>; ...` per literal image, then `scanned N files`. An image is
+//! <image>; ...` per literal image, then `scanned N files`, N counting every
+//! listed line, the exempt files and the skipped ones too. A file that is
+//! not UTF-8 is skipped, as a binary file names no image; a file that is
+//! not exempt and cannot be read stops the scan, exit 2, with
+//! `ERROR: cannot read <file>: <reason>`, so no listed file goes unchecked
+//! without a word. An exempt file is never read. An image is
 //! `registry/name:tag`, `name@sha256:...`, or a Docker Hub official name
 //! (those `versions.env` uses and the usual base images) with a tag. A line
 //! of `--exempt-pairs` (`file image reason`) allows one occurrence of that
@@ -20,13 +25,15 @@
 //! of the Nextflow alignment task, names in its `versions.env` comment the
 //! minimap2 and samtools releases of `MINIMAP2_IMAGE` and `SAMTOOLS_IMAGE`.
 //!
-//! Exit 0 clean, 1 on a finding, 2 on a usage error or a `versions.env`
-//! the strict reader refuses.
+//! Exit 0 clean, 1 on a finding, 2 on a usage error, a listed file that
+//! cannot be read, or a `versions.env` the strict reader refuses.
 //!
 //! Where it differs from the Python on purpose: an exempt pair whose file
 //! no longer names its image as often as the list allows fails
 //! (`FAIL: <file> no longer names <image>; drop its line ...`), so an
-//! exemption cannot outlive its reason; and `versions.env` is read strictly
+//! exemption cannot outlive its reason; a listed file that cannot be read
+//! (a tracked file deleted from the checkout, a folder) stops the scan
+//! instead of being skipped; and `versions.env` is read strictly
 //! ([`crate::versions_env`]).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -110,12 +117,14 @@ fn patterns(bare: &BTreeSet<String>) -> [Rule; 2] {
 }
 
 /// The text of a file as Python's text mode reads it: strict UTF-8, any
-/// newline turned into `\n`. None for a file that is not UTF-8 or not a
-/// readable file.
-fn read_text(path: &Path) -> Option<String> {
-    let bytes = std::fs::read(path).ok()?;
-    let text = String::from_utf8(bytes).ok()?;
-    Some(text.replace("\r\n", "\n").replace('\r', "\n"))
+/// newline turned into `\n`. None for a file that is not UTF-8 (a binary
+/// file names no image to scan); an error, naming `rel`, for a file that
+/// cannot be read.
+fn read_text(path: &Path, rel: &str) -> Result<Option<String>, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {rel}: {e}"))?;
+    Ok(String::from_utf8(bytes)
+        .ok()
+        .map(|text| text.replace("\r\n", "\n").replace('\r', "\n")))
 }
 
 /// The literal images of one file, with their line numbers; exempt
@@ -215,7 +224,7 @@ fn scan(a: &ScanArgs, list: &str, out: &mut dyn Write) -> Result<bool, String> {
         if skipped {
             continue;
         }
-        if let Some(text) = read_text(&root.join(f)) {
+        if let Some(text) = read_text(&root.join(f), f)? {
             bad |= scan_file(f, &text, &rules, &mut left, out);
         }
     }
@@ -429,6 +438,34 @@ mod tests {
             "{out}"
         );
         assert!(!out.contains(&p("y:~2;")), "{out}");
+    }
+
+    /// A listed file that cannot be read stops the scan with its name; a
+    /// file that is not UTF-8 is skipped; the count is every listed file.
+    #[test]
+    fn an_unreadable_file_stops_the_scan_and_a_binary_one_is_skipped() {
+        let dir = std::env::temp_dir().join(format!("og-dev-images-io-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("folder")).unwrap();
+        std::fs::write(dir.join("versions.env"), "A_IMAGE=\"x/y:1\"\n").unwrap();
+        std::fs::write(dir.join("a.md"), "no image here\n").unwrap();
+        let mut binary = p("quay.io/x/y:~2\n").into_bytes();
+        binary.push(0xff);
+        std::fs::write(dir.join("b.bin"), binary).unwrap();
+        let a = ScanArgs {
+            root: dir.to_string_lossy().into_owned(),
+            exempt_files: vec!["versions.env".into()],
+            pairs: BTreeMap::new(),
+        };
+        let mut out = Vec::new();
+        let clean = scan(&a, "a.md\nb.bin\nversions.env\n", &mut out);
+        let mut out_dir = Vec::new();
+        let unreadable = scan(&a, "a.md\nfolder\n", &mut out_dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(clean, Ok(true));
+        assert_eq!(String::from_utf8(out).unwrap(), "scanned 3 files\n");
+        let e = unreadable.expect_err("a listed file that cannot be read must stop the scan");
+        assert!(e.starts_with("cannot read folder: "), "{e}");
     }
 
     #[test]
