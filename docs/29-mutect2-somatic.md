@@ -166,8 +166,9 @@ docker run --rm -v "${GENOME_DIR}:/genome" "${BCFTOOLS_IMAGE}" \
 | Step | How It Helps |
 |---|---|
 | Step 3 (DeepVariant) | Compare: if DeepVariant calls it at ~50% AF, it is almost certainly germline |
-| Step 6 (ClinVar) | Check if the somatic variant is in ClinVar as pathogenic |
-| Step 13 (VEP) | Annotate somatic calls with functional impact and gnomAD frequencies |
+| Step 6 (ClinVar) | Screens the germline VCF only, against ClinVar's germline classifications: it does not see Mutect2's calls. To look up a somatic call, search ClinVar for it and read its Oncogenicity and Somatic clinical impact classifications, not the germline one (a germline "Pathogenic" names an inherited disease, not the clone) |
+| Step 13 (VEP) | Annotates the germline VCF only. Run VEP on `somatic/${SAMPLE}_somatic_filtered.vcf.gz` by hand to annotate the somatic calls |
+| Step 49 (CHIP) | Calls 13 CHIP genes with its own Mutect2 run and keeps the changes in each gene's published CHIP classes: the place to read a blood clone, not ClinVar's germline class |
 | Step 17 (CPSR) | Cancer predisposition report covers germline cancer gene variants |
 
 ## Runtime
