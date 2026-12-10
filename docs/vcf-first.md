@@ -77,7 +77,7 @@ The map covers the 25 primary chromosomes. Scaffolds keep their Ensembl names, w
 
 ## 3. Remove the reference blocks (gVCF only)
 
-If your provider sent a VCF and a gVCF from the same call run, skip this step and keep both files. Give the VCF in the `vcf` column and the gVCF in the `gvcf` column of the [samplesheet](nextflow.md#samplesheet-format), with a call-pair record. The pipeline then checks the pair and reads the reference blocks for PharmCAT. Use this step only when the gVCF is the only file you have.
+If your provider sent a VCF and a gVCF from the same call run, skip this step and keep both files: [A VCF and its gVCF from the same call run](#a-vcf-and-its-gvcf-from-the-same-call-run) gives them to the pipeline as a pair, which checks them and reads the reference blocks for PharmCAT. Use this step only when the gVCF is the only file you have.
 
 ```bash
 bcftools view -e 'INFO/END!="." && N_ALT<=1 && (ALT="<*>" || ALT="<NON_REF>" || ALT=".")' -Ou "$IN" | bcftools view --trim-unseen-allele -Oz -o "$LABEL.variants.vcf.gz"
@@ -87,7 +87,7 @@ IN="$LABEL.variants.vcf.gz"
 
 The first `view` drops the reference blocks: records with an `END` whose only ALT is `<*>`, `<NON_REF>` or `.`, the rule the precheck uses. A record with an `END` and another ALT, such as a called `<DEL>`, is a variant and stays. `--trim-unseen-allele` removes the `<*>` or `<NON_REF>` allele that gVCF callers add to every variant record. The new name has no `.g.vcf` in it, so PharmCAT accepts it.
 
-This is a workaround, and it costs PharmCAT calls. Without the blocks, PharmCAT cannot tell "you match the reference here" from "this position was not covered", so a variants-only VCF leaves about half of its genes Unknown. Keep the original gVCF. A gVCF is the better PharmCAT input. Step 7 run as a script expands the blocks of the gVCF that step 3 writes from FASTQ. The Nextflow pipeline expands a vendor gVCF given in the `gvcf` column beside its VCF, with a call-pair record, as described above.
+This is a workaround, and it costs PharmCAT calls. Without the blocks, PharmCAT cannot tell "you match the reference here" from "this position was not covered", so a variants-only VCF leaves about half of its genes Unknown. Keep the original gVCF. A gVCF is the better PharmCAT input. Step 7 run as a script expands the blocks of the gVCF that step 3 writes from FASTQ. The Nextflow pipeline expands a vendor gVCF given in the `gvcf` column beside its VCF, with a call-pair record, as [the paired route](#a-vcf-and-its-gvcf-from-the-same-call-run) does.
 
 ## 4. Take your name out of the file
 
@@ -109,3 +109,39 @@ nextflow run "$OWNGENOME/main.nf" -profile docker --input samplesheet.csv --refe
 ```
 
 `results/sample1/sample1_report.html` (with your `LABEL`) shows PharmCAT, the CPIC lookup, runs of homozygosity and the mitochondrial haplogroup. Add `clinvar` with `--clinvar` and `--clinvar_index` pointing at `clinvar_pathogenic_chr.vcf.gz` from [Step 0](00-reference-setup.md) for the ClinVar screen; the other tools and their databases are in [Nextflow Execution](nextflow.md).
+
+## A VCF and its gVCF from the same call run
+
+<!-- tests/test_vcf_pair_doc_claims.sh runs this section's text blocks, in order, on a small pair. -->
+
+The pipeline checks a VCF and gVCF pair before it reads the gVCF. Both files must name the same sample, and the call-pair record must hold the SHA-256 digest of each file and each index as they are when the pipeline runs ([Samplesheet Format](nextflow.md#samplesheet-format)). So change both files the same way, and write the record last.
+
+1. Do steps 1 and 4 above on the VCF. Skip step 3: the gVCF keeps the reference blocks. Skip step 2, or run it on the gVCF too; the pipeline renames the primary aliases of both files itself.
+2. Take your name out of the gVCF the same way, so both sample columns read `LABEL`. The gVCF sits in the same folder as the VCF, with its `.tbi` beside it:
+
+    ```text
+    GVCF=/path/to/your_vendor_file.g.vcf.gz
+    G=$(basename "$GVCF")
+    bcftools view --no-version -h "$G" | grep -E '^(##(fileformat|FILTER|INFO|FORMAT|ALT|contig)=|#CHROM)' > gvcf-header.txt
+    bcftools reheader -h gvcf-header.txt -s names.txt -o "$LABEL.g.vcf.gz" "$G"
+    bcftools index -t "$LABEL.g.vcf.gz"
+    ```
+
+3. Check the pair and write its record from the four final files. Put in the caller, the run identifier and the evidence from your provider's records: sample names and file dates do not prove that two files came from one call run. If you change a file or an index after this, write the record again.
+
+    ```text
+    export -f bcftools
+    bash "$OWNGENOME/scripts/lib/input-validation.sh" bind-pair "$REF.fai" DeepVariant RUN_ID \
+      'Provider manifest RUN_ID lists both outputs from the same GRCh38 calling job' \
+      "$LABEL.vcf.gz" "$LABEL.vcf.gz.tbi" "$LABEL.g.vcf.gz" "$LABEL.g.vcf.gz.tbi" > "$LABEL.g.vcf.gz.pair.tsv"
+    ```
+
+4. Write the samplesheet with the gVCF columns, then run the `nextflow run` command of step 5:
+
+    ```text
+    printf 'sample,vcf,vcf_index,gvcf,gvcf_index,gvcf_provenance\n%s,%s,%s,%s,%s,%s\n' "$LABEL" \
+      "$PWD/$LABEL.vcf.gz" "$PWD/$LABEL.vcf.gz.tbi" "$PWD/$LABEL.g.vcf.gz" "$PWD/$LABEL.g.vcf.gz.tbi" \
+      "$PWD/$LABEL.g.vcf.gz.pair.tsv" > samplesheet.csv
+    ```
+
+The variants-only route of steps 3 to 5 still works when the gVCF is the only file you have.
