@@ -793,3 +793,34 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+report-render	a-escape	a-escape.txt	A ClinVar chrM record with no classification (not_provided) is not benign: the mitochondrial list heading names the rule that lists one with a named condition.
+report-render	a-failed	a-failed.txt	A ClinVar chrM record with no classification (not_provided) is not benign: the mitochondrial list heading names the rule that lists one with a named condition.
+report-render	a-full	a-full.txt	A ClinVar chrM record with no classification (not_provided) is not benign: the mitochondrial list heading names the rule that lists one with a named condition.
+report-render	a-missing	a-missing.txt	A ClinVar chrM record with no classification (not_provided) is not benign: the mitochondrial list heading names the rule that lists one with a named condition.
+report-render	a-no-painting	a-no-painting.txt	A ClinVar chrM record with no classification (not_provided) is not benign: the mitochondrial list heading names the rule that lists one with a named condition.
+report-render	a-numbers	a-numbers.txt	A ClinVar chrM record with no classification (not_provided) is not benign: the mitochondrial list heading names the rule that lists one with a named condition.
+report-render	a-painting	a-painting.txt	A ClinVar chrM record with no classification (not_provided) is not benign: the mitochondrial list heading names the rule that lists one with a named condition.
+report-render	a-partial	a-partial.txt	A ClinVar chrM record with no classification (not_provided) is not benign: the mitochondrial list heading names the rule that lists one with a named condition.
+report-render	a-prs-raw	a-prs-raw.txt	A ClinVar chrM record with no classification (not_provided) is not benign: the mitochondrial list heading names the rule that lists one with a named condition.
+report-render	a-prs-sex	a-prs-sex.txt	A ClinVar chrM record with no classification (not_provided) is not benign: the mitochondrial list heading names the rule that lists one with a named condition.
+report-render	a-since	a-since.txt	A ClinVar chrM record with no classification (not_provided) is not benign: the mitochondrial list heading names the rule that lists one with a named condition.
+report-render	a-stale	a-stale.txt	A ClinVar chrM record with no classification (not_provided) is not benign: the mitochondrial list heading names the rule that lists one with a named condition.
+report-render	a-unreadable	a-unreadable.txt	A ClinVar chrM record with no classification (not_provided) is not benign: the mitochondrial list heading names the rule that lists one with a named condition.
+report-render	a-y-calls	a-y-calls.txt	A ClinVar chrM record with no classification (not_provided) is not benign: the mitochondrial list heading names the rule that lists one with a named condition.
+report-render	all-history	all-history.txt	A ClinVar chrM record with no classification (not_provided) is not benign: the mitochondrial list heading names the rule that lists one with a named condition.
+report-render	all	all.txt	A ClinVar chrM record with no classification (not_provided) is not benign: the mitochondrial list heading names the rule that lists one with a named condition.
+report-render	c-float--inf	c-float--inf.txt	A ClinVar chrM record with no classification (not_provided) is not benign: the mitochondrial list heading names the rule that lists one with a named condition.
+report-render	c-float-inf	c-float-inf.txt	A ClinVar chrM record with no classification (not_provided) is not benign: the mitochondrial list heading names the rule that lists one with a named condition.
+report-render	c-float-nan	c-float-nan.txt	A ClinVar chrM record with no classification (not_provided) is not benign: the mitochondrial list heading names the rule that lists one with a named condition.
+report-render	c-full	c-full.txt	A ClinVar chrM record with no classification (not_provided) is not benign: the mitochondrial list heading names the rule that lists one with a named condition.
+report-render	m-mito-ok	m-mito-ok.txt	A ClinVar chrM record with no classification (not_provided) is not benign: the mitochondrial list heading names the rule that lists one with a named condition.
+report-render	s-consumer-reasons	s-consumer-reasons.txt	A ClinVar chrM record with no classification (not_provided) is not benign: the mitochondrial list heading names the rule that lists one with a named condition.
+report-render	s-consumer-stale	s-consumer-stale.txt	A ClinVar chrM record with no classification (not_provided) is not benign: the mitochondrial list heading names the rule that lists one with a named condition.
+report-render	s-sexloss-chrx	s-sexloss-chrx.txt	A ClinVar chrM record with no classification (not_provided) is not benign: the mitochondrial list heading names the rule that lists one with a named condition.
+report-render	s-sexloss-detected	s-sexloss-detected.txt	A ClinVar chrM record with no classification (not_provided) is not benign: the mitochondrial list heading names the rule that lists one with a named condition.
+report-render	s-sexloss-failed	s-sexloss-failed.txt	A ClinVar chrM record with no classification (not_provided) is not benign: the mitochondrial list heading names the rule that lists one with a named condition.
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.txt	A ClinVar chrM record with no classification (not_provided) is not benign: the mitochondrial list heading names the rule that lists one with a named condition.
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.txt	A ClinVar chrM record with no classification (not_provided) is not benign: the mitochondrial list heading names the rule that lists one with a named condition.
+report-render	s-sexloss-odd	s-sexloss-odd.txt	A ClinVar chrM record with no classification (not_provided) is not benign: the mitochondrial list heading names the rule that lists one with a named condition.
+report-render	s-sv-mixed	s-sv-mixed.txt	A ClinVar chrM record with no classification (not_provided) is not benign: the mitochondrial list heading names the rule that lists one with a named condition.
+report-render	s-sv-stale	s-sv-stale.txt	A ClinVar chrM record with no classification (not_provided) is not benign: the mitochondrial list heading names the rule that lists one with a named condition.
