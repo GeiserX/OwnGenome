@@ -270,6 +270,9 @@ pgx-refblock-fill	min-gq-51	stdout	the PGX_REFBLOCK declaration names og pgx ref
 pgx-refblock-fill	min-gq-51	stderr	report the alternate below the GQ floor
 pgx-refblock-fill	no-final-newline	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
 pgx-refblock-fill	same-start	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
+str-catalog	release	catalog.json	a locus STRchive rates only Limited or Provisional keeps its thresholds and gains an Evidence field
+str-catalog	release-extra	catalog.json	a locus STRchive rates only Limited or Provisional keeps its thresholds and gains an Evidence field
+str-catalog	release-no-ranges	catalog.json	a locus STRchive rates only Limited or Provisional keeps its thresholds and gains an Evidence field
 str-catalog	mix	str_ranges.tsv	the ranges header names og str catalog
 str-catalog	release-extra	str_ranges.tsv	the ranges header names og str catalog
 str-catalog	release	str_ranges.tsv	the ranges header names og str catalog
