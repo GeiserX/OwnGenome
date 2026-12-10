@@ -368,9 +368,9 @@ fn variant(v: &str, gt: &str, acmg: &str) -> String {
     )
 }
 
-fn gene(rank: &str, name: &str, variants: &[String]) -> String {
+fn gene(rank: &str, name: &str, moi: &str, variants: &[String]) -> String {
     format!(
-        r#"{{"rank": "{rank}", "gene": "{name}", "moi": "AD", "exomiser_score": "0.998", "phenotype_score": "0.800",
+        r#"{{"rank": "{rank}", "gene": "{name}", "moi": "{moi}", "exomiser_score": "0.998", "phenotype_score": "0.800",
   "variants": [{}]}}"#,
         variants.join(", ")
     )
@@ -383,11 +383,13 @@ fn the_exomiser_section_in_both_reports() {
         gene(
             "1",
             "GENEA",
+            "AD",
             &[variant("chr10:123256215 T>G", "0/1", "LIKELY_PATHOGENIC")]
         ),
         gene(
             "2",
             "GENEB",
+            "AR",
             &[
                 variant("chr6:1000 G>A", "0/1", "UNCERTAIN_SIGNIFICANCE"),
                 variant("chr6:2000 C>T", "1|0", "PATHOGENIC")
@@ -396,6 +398,7 @@ fn the_exomiser_section_in_both_reports() {
         gene(
             "3",
             "GENEC",
+            "XR",
             &[variant("chrX:5000 A>G", "1", "UNCERTAIN_SIGNIFICANCE")]
         )
     );
@@ -420,6 +423,30 @@ fn the_exomiser_section_in_both_reports() {
     let card = frame_of(&page, "exomiser");
     assert_eq!(card.matches("<tr>").count(), 1 + 4, "{card}");
     assert!(card.contains("Brachydactyly (HP:0001156)") && card.contains("not a diagnosis"));
+    // Red first: GENEB's two heterozygous variants under AR are a pair of
+    // unknown phase, in both reports; GENEC's one hemizygous variant is not.
+    let unphased = "Two heterozygous variants: they explain a recessive condition only if they are on different copies of the gene (in trans). Exomiser reads no phase from the reads; both parents' genotypes or long reads can show it.";
+    let after_geneb = txt.split("2. GENEB (AR)").nth(1).unwrap_or_default();
+    let block = after_geneb.split("3. GENEC").next().unwrap_or_default();
+    assert!(block.contains(unphased), "{txt}");
+    assert!(
+        !txt.split("3. GENEC")
+            .nth(1)
+            .unwrap_or_default()
+            .split("\n\n")
+            .next()
+            .unwrap_or_default()
+            .contains("in trans"),
+        "{txt}"
+    );
+    assert!(
+        card.contains(">AR (phase not read)<") && card.contains(">XR<"),
+        "{card}"
+    );
+    assert!(
+        card.contains("marks a recessive rank on two heterozygous variants"),
+        "{card}"
+    );
     // The Viewer cell opens every position of the first chromosome a
     // variant names.
     assert_eq!(
