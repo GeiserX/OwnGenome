@@ -918,6 +918,61 @@ fn lpa_states_only_what_was_read() {
 }
 
 #[test]
+fn the_lpa_fact_carries_the_rs10455872_caveat_the_report_gives() {
+    let limits = |b: &Built| -> Vec<String> {
+        arr(fact(b, "risk_marker", "LPA")[0], "limitations")
+            .iter()
+            .map(|l| st(l, &[]).to_owned())
+            .collect()
+    };
+    let with_g = |name: &str, genotype: &str| {
+        let lpa = format!(
+            r#""lpa":{{"state":"ok","source":"lpa/x.tsv","data":{{"status":"not assessed","variants":[{{"rsid":"rs10455872","genotype":"{genotype}","status":"called"}}]}}}}"#
+        );
+        run(name, &swap("lpa", &lpa)).0
+    };
+    // One G copy: the association comes from studies of European descent.
+    let b = with_g("lpa-g", "A/G");
+    assert_eq!(
+        get(
+            fact(&b, "risk_marker", "LPA")[0],
+            &["value", "risk_alleles"]
+        ),
+        Some(&Value::Int(1))
+    );
+    let l = limits(&b);
+    assert!(
+        l.contains(&og_summary::lpa::G_MARKER_CAVEAT.to_owned()),
+        "{l:?}"
+    );
+    assert!(
+        !l.contains(&og_summary::lpa::G_MARKER_ABSENT.to_owned()),
+        "{l:?}"
+    );
+    // No G copy: that does not rule out a raised Lp(a).
+    let l = limits(&with_g("lpa-no-g", "A/A"));
+    assert!(
+        l.contains(&og_summary::lpa::G_MARKER_ABSENT.to_owned()),
+        "{l:?}"
+    );
+    assert!(
+        !l.contains(&og_summary::lpa::G_MARKER_CAVEAT.to_owned()),
+        "{l:?}"
+    );
+    // Not read: nothing about the marker, as in the report.
+    let b = run(
+        "lpa-kiv2-only",
+        &swap(
+            "lpa",
+            r#""lpa":{"state":"ok","source":"lpa/x.tsv","data":{"status":"estimated","kiv2_copies":"37.0","variants":[]}}"#,
+        ),
+    )
+    .0;
+    let l = limits(&b);
+    assert!(!l.iter().any(|x| x.contains("rs10455872")), "{l:?}");
+}
+
+#[test]
 fn cyp2d6_is_high_only_when_two_callers_agree() {
     let called = full_sections().replace(
         r#"{"gene":"CYP2D6","diplotype":"Unknown/Unknown","phenotype":"No Result","status":"not called"}"#,
