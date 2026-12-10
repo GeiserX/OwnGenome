@@ -113,6 +113,8 @@ case "$1 $2" in
   "clinvar ref-check") echo "ClinVar build check: passed (fake)" ;;
   "clinvar join-adjacent")
     if [ "$4" = tag ]; then cat "$5"; else cat; fi ;;
+  "clinvar hits")
+    printf 'chrom\tpos\tref\talt\tgenotype\n' ;;
   "clinvar deep-intronic")
     cat > /dev/null
     printf 'chrom\tpos\tref\talt\tgenotype\n' ;;
