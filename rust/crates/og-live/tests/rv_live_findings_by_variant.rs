@@ -1485,7 +1485,7 @@ fn cpsr_x_linked_heterozygote_is_review_not_cancer_predisposition() {
         assert_eq!(lvl, "review", "{gene}: {title}");
         assert_eq!(title, format!("CPSR X-linked finding ({gene})"));
     }
-    // A hemizygous (written homozygous) call keeps its level.
+    // A hemizygous (written homozygous) call in an XL gene keeps its level.
     assert_eq!(level("GPC3").0, "act");
     // XL alone does not say a heterozygote is mild: AMER1 heterozygous
     // females have osteopathia striata with cranial sclerosis, in which
@@ -1578,5 +1578,84 @@ fn cpsr_mixed_x_linked_mode_is_read_whole_not_by_prefix() {
             "{gene}: {w}"
         );
         assert!(!w.contains("X-linked recessive gene"), "{gene}: {w}");
+    }
+}
+
+#[test]
+fn cpsr_x_linked_dominant_or_unknown_genotype_is_never_cancer_predisposition() {
+    // CPSR writes a male X call as "homozygous" and an uncalled genotype as
+    // "undefined"; og-summary drops an empty or NA genotype.
+    let doc = build_from(
+        r#"{"sections": {"cpsr": {"state": "ok", "data": {"plp": [
+          {"gene": "FMR1", "variant": "X:147912010 G>A", "final": "Pathogenic",
+           "clinvar": "Pathogenic", "genotype": "homozygous", "inheritance": "XD",
+           "low_confidence": false},
+          {"gene": "FMR1", "variant": "X:147912020 C>T", "final": "Pathogenic",
+           "clinvar": "Pathogenic", "genotype": "hemizygous", "inheritance": "XLD",
+           "low_confidence": false},
+          {"gene": "FMR1", "variant": "X:147912030 G>T", "final": "Pathogenic",
+           "clinvar": "Pathogenic", "genotype": "undefined", "inheritance": "XD",
+           "low_confidence": false},
+          {"gene": "DKC1", "variant": "X:154765010 G>A", "final": "Pathogenic",
+           "clinvar": "Pathogenic", "genotype": "undefined", "inheritance": "XR",
+           "low_confidence": false},
+          {"gene": "WAS", "variant": "X:48683810 C>T", "final": "Pathogenic",
+           "clinvar": "Pathogenic", "inheritance": "XL",
+           "low_confidence": false}
+        ]}}}}"#,
+    );
+    let findings = list(field(&doc, "findings"));
+    let finding = |variant: &str| {
+        findings
+            .iter()
+            .find(|f| text(field(f, "detail")).ends_with(variant))
+            .unwrap_or_else(|| panic!("no {variant} finding: {findings:?}"))
+    };
+    for (gene, variant) in [
+        ("FMR1", "X:147912010 G>A"),
+        ("FMR1", "X:147912020 C>T"),
+        ("FMR1", "X:147912030 G>T"),
+        ("DKC1", "X:154765010 G>A"),
+        ("WAS", "X:48683810 C>T"),
+    ] {
+        let f = finding(variant);
+        let (lvl, title, words) = (
+            text(field(f, "level")),
+            text(field(f, "title")),
+            text(field(f, "text")),
+        );
+        assert_eq!(lvl, "review", "{variant}: {title}");
+        assert_eq!(
+            title,
+            format!("CPSR X-linked finding ({gene})"),
+            "{variant}"
+        );
+        assert!(!words.contains("often unaffected"), "{variant}: {words}");
+        assert!(!words.contains("carrier"), "{variant}: {words}");
+    }
+    assert!(
+        !findings
+            .iter()
+            .any(|f| text(field(f, "title")).starts_with("Cancer predisposition")),
+        "{findings:?}"
+    );
+    // XD: no cancer claim whatever the genotype, worded for the genotype.
+    for variant in ["X:147912010 G>A", "X:147912020 C>T"] {
+        let words = text(field(finding(variant), "text"));
+        assert!(words.contains("no normal copy of the gene"), "{words}");
+        assert!(
+            words.contains("does not say that this condition raises the risk of cancer"),
+            "{words}"
+        );
+        assert!(!words.contains("one heterozygous"), "{words}");
+    }
+    let words = text(field(finding("X:147912030 G>T"), "text"));
+    assert!(words.contains("no usable genotype"), "{words}");
+    assert!(!words.contains("one heterozygous"), "{words}");
+    // Recessive or XL with no usable genotype: cannot tell carrier from affected.
+    for variant in ["X:154765010 G>A", "X:48683810 C>T"] {
+        let words = text(field(finding(variant), "text"));
+        assert!(words.contains("no usable genotype"), "{words}");
+        assert!(words.contains("whether a normal copy"), "{words}");
     }
 }
