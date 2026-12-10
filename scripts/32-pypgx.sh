@@ -227,8 +227,8 @@ echo ""
 #   1. prepare-depth-of-coverage — compute read depth from BAM for SV genes
 #   2. compute-control-statistics — normalize read depth using a control gene (VDR)
 # Then per-gene calling:
-#   - SV genes: --depth-of-coverage + --control-statistics (no --variants to avoid
-#     pseudogene-confounded VCF calls in CYP2D6/CYP2D7 region)
+#   - SV genes: --variants + --depth-of-coverage + --control-statistics, as
+#     pypgx's WGS pipeline takes them (copy number from depth, star alleles from both)
 #   - VCF genes: --variants only
 # Individual gene failures are logged but do not stop the loop. Each gene is
 # called into <gene>.part, renamed to <gene> only when pypgx exits 0.
