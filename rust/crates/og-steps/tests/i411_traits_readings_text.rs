@@ -267,7 +267,10 @@ fn fut2_note_pairs_each_numbering_with_its_own_protein_change() {
         "{note}"
     );
     assert!(note.contains("c.428G>A (W143X)"), "{note}");
-    assert!(!note.contains("W143X in the original numbering (c.461G>A"), "{note}");
+    assert!(
+        !note.contains("W143X in the original numbering (c.461G>A"),
+        "{note}"
+    );
 }
 
 /// The lines of a rule in the rules table, split at tabs.
