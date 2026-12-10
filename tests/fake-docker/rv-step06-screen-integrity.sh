@@ -104,6 +104,8 @@ printf '%s\n' "og $*" >> "$FAKE_TOOL_LOG"
 case "$1 $2" in
   "clinvar join-adjacent")
     if [ "$4" = tag ]; then cat "$5"; else cat; fi ;;
+  "clinvar hits")
+    printf 'chrom\tpos\tref\talt\tgenotype\n' ;;
   "clinvar deep-intronic")
     cat > /dev/null
     printf 'chrom\tpos\tref\talt\tgenotype\n' ;;

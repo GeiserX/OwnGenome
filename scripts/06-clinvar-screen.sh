@@ -297,9 +297,7 @@ run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
       -c '${CLINVAR_COLS}' -Ou '$(cpath "$SHARED")' \
       | bcftools view --no-version -i 'GT~\"[1-9]\"' -Ov -o '$(cpath "${HITS}.untagged")'
     /pgp-bin/og clinvar join-adjacent --mode tag '$(cpath "${HITS}.untagged")' > '$(cpath "${HITS}.part")'
-    rm -f '$(cpath "${HITS}.untagged")'
-    bcftools query -f '%CHROM\\t%POS\\t%REF\\t%ALT\\t[%GT]\\t%ID\\t%INFO/GENEINFO\\t%INFO/CLNSIG\\t%INFO/CLNREVSTAT\\n' \
-      -o '$(cpath "${HITS_TSV}.body")' '$(cpath "${HITS}.part")'"
+    rm -f '$(cpath "${HITS}.untagged")'"
 # Store the producer's record count in the VCF header so step 39 can
 # reject a truncated copy that ends on a complete record or header line.
 awk -v gq="$MIN_GQ" -v dp="$MIN_DP" '
@@ -311,11 +309,11 @@ awk -v gq="$MIN_GQ" -v dp="$MIN_DP" '
   { print }
 ' "${HITS}.part" "${HITS}.part" > "${HITS}.header"
 mv "${HITS}.header" "${HITS}.part"
-# The same hits as a table, one row per hit.
-{
-  printf 'chrom\tpos\tref\talt\tgenotype\tclinvar_id\tgeneinfo\tclnsig\tclnrevstat\n'
-  cat "${HITS_TSV}.body"
-} > "${HITS_TSV}.part"
+# The same hits as a table, one row per hit (og clinvar hits --table): the
+# record's nine columns, then the marks the reports show (genotype in words,
+# combined allele, DP, GQ, low confidence, the confirmation reason) and CLNDN.
+run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$BCFTOOLS_IMAGE" \
+  /pgp-bin/og clinvar hits --table "$(cpath "${HITS}.part")" > "${HITS_TSV}.part"
 mv "${HITS}.part" "$HITS"
 mv "${HITS_TSV}.part" "$HITS_TSV"
 
