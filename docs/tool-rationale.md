@@ -56,8 +56,8 @@ The alignment is the second longest step from FASTQ, after DeepVariant. How much
 | **Indel F1 (30X)** | ~0.994 | ~0.983 | ~0.960 |
 | **Runtime (30X)** | 8 h 50 min - 13 h 30 min with 8 shards (1.10, three measured runs) | 8.6 h on 8 threads (4.6.1, one historical run) | 9.3 h single-threaded (1.3.6, one historical run) |
 | **GPU support** | `call_variants` only, in DeepVariant's `-gpu` image; neither entry point here uses it | No | No |
-| **Multi-threading** | Yes (`--num_shards`) | Yes (`--native-pair-hmm-threads`) | No (single-threaded) |
-| **GVCF output** | Yes | Yes (script uses normal VCF; switch to `-ERC GVCF` for cohort workflows) | No |
+| **Multi-threading** | Yes (`--num_shards`) | Yes (`--native-pair-hmm-threads`) | No: one thread per process, but parallel by region (`freebayes-parallel`; step 03b scatters by chromosome) |
+| **GVCF output** | Yes | Yes (script uses normal VCF; switch to `-ERC GVCF` for cohort workflows) | Yes (`--gvcf`; step 03b writes a plain VCF) |
 | **Region restriction** | No (`INTERVALS` not supported) | Yes (`INTERVALS` env var) | Yes (`INTERVALS` env var) |
 | **Extra reference files** | FASTA + FAI | FASTA + FAI + .dict | FASTA + FAI |
 
@@ -95,7 +95,7 @@ The cost is time. With 8 shards DeepVariant 1.10 took 8 h 50 min to 13 h 30 min 
 
 ### FreeBayes: caveats
 
-- **Single-threaded.** FreeBayes does not support multi-threading. Full-genome calling on 30X data takes 8-20+ hours. Use the `INTERVALS` variable to restrict to a chromosome or region for faster results.
+- **Single-threaded.** One FreeBayes process uses one thread, so full-genome calling in one process on 30X data takes 8-20+ hours. It runs in parallel by region instead (`freebayes-parallel` upstream): step 03b scatters the genome by chromosome and runs `SCATTER_JOBS` processes at a time. Use the `INTERVALS` variable to restrict to a chromosome or region for faster results.
 - **Requires post-filtering.** Raw FreeBayes output includes many low-quality calls. Always filter to PASS variants or apply quality thresholds (`QUAL > 20`, `DP > 10`) before downstream analysis.
 - **Highest false positive rate.** Among the three callers, FreeBayes has the lowest precision. Its extra sensitivity comes at the cost of more false positives, particularly for indels.
 
