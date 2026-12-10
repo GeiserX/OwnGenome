@@ -190,8 +190,9 @@ pub const NULL_HOSTS: [&str; 2] = ["Kell", "Kidd"];
 /// checks c.194.
 pub const HNA1_SITES: [&str; 4] = ["FCGR3B_108", "FCGR3B_114", "FCGR3B_244", "FCGR3B_316"];
 
-/// The sites the special rules (ABO, RhD, Duffy, HNA-1) read by name.
-pub const SPECIAL_SITES: [&str; 16] = [
+/// The sites the special rules (ABO, RhD, Duffy, HNA-1, and Dombrock's Hy
+/// and Jo(a)) read by name.
+pub const SPECIAL_SITES: [&str; 18] = [
     "ABO_261",
     "ABO_802",
     "ABO_803",
@@ -208,7 +209,16 @@ pub const SPECIAL_SITES: [&str; 16] = [
     "FCGR3B_316",
     "FCGR3B_194",
     "FCGR3B_233",
+    "DO_323",
+    "DO_350",
 ];
+
+/// Dombrock's high-prevalence antigens read beside Do(a)/Do(b): the site,
+/// the antigen and the phenotype without it. Hy is lost on DO*B with ART4
+/// c.323G>T, Jo(a) on DO*A with c.350C>T; both alleles are found mostly in
+/// people of African ancestry.
+const DOMBROCK_HIGH: [(&str, &str, &str); 2] =
+    [("DO_323", "Hy", "Hy-"), ("DO_350", "Joa", "Jo(a-)")];
 
 /// A system and its two-allele sites (`None` for ABO, RhD, Duffy, HNA-1
 /// and the systems read from null rows alone).
@@ -713,6 +723,42 @@ fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
         notes_of(&used_all, extra),
     );
     with_lacks(row, &lacks, &used_all)
+}
+
+/// Dombrock's row with Hy and Jo(a) read: two copies of an allele that
+/// loses one give `Hy-` or `Jo(a-)` after the Do(a)/Do(b) phenotype, and
+/// the row lacks a high-prevalence antigen; one copy is named in the note.
+/// Such red cells type Do(b) or Do(a) weakly.
+fn dombrock(mut row: Row, sites: &Genotyped) -> Row {
+    let shown = row.phenotype != NOT_DETERMINED && row.phenotype != NOT_ASSESSED;
+    let (mut lacks, mut used) = (Vec::new(), Vec::new());
+    for (name, antigen, minus) in DOMBROCK_HIGH {
+        let s = site(sites, name);
+        match s.n {
+            Some(2) => {
+                if shown {
+                    row.phenotype.push_str(&format!(" {minus}"));
+                }
+                row.add_note(&format!(
+                    "{} on both copies: {minus} (Do(a) or Do(b) reads weak on such cells)",
+                    s.row.hgvs
+                ));
+                if level_of(&[s]) == "low" {
+                    row.confidence = "low";
+                }
+                lacks.push(antigen.to_owned());
+                used.push(s);
+            }
+            Some(1) => row.add_note(&format!("one copy of {} ({minus} needs two)", s.row.hgvs)),
+            Some(_) => {}
+            None => row.add_note(&format!("{antigen} not read; {}", status_part(s))),
+        }
+    }
+    if lacks.is_empty() {
+        row
+    } else {
+        with_lacks(row, &lacks, &used)
+    }
 }
 
 /// A system read from its null rows alone (Vel, Langereis, Junior, H, secretor).
@@ -1402,6 +1448,7 @@ fn system_sites<'a>(system: &str, names: Option<&[&str]>, sites: &'a Genotyped) 
             "FCGR3B_233",
         ],
         "RhD" => return Vec::new(),
+        "Dombrock" => &["DO_793", "DO_323", "DO_350"],
         _ => names.unwrap_or_default(),
     };
     let mut out: Vec<&Site> = named.iter().map(|n| site(sites, n)).collect();
@@ -1455,6 +1502,7 @@ pub fn predict(sites: &Genotyped, rhd: &RhdDepth, rhd_row: &Locus) -> Result<Vec
             ("RhD", _) => system_rhd(sites, rhd, rhd_row)?,
             ("Duffy", _) => system_duffy(sites),
             ("HNA-1", _) => system_hna1(sites),
+            ("Dombrock", Some(names)) => dombrock(system_pairs("Dombrock", names, sites), sites),
             (s, Some(names)) => system_pairs(s, names, sites),
             (s, None) => system_null(null_system(s).expect("a system read from null rows"), sites),
         });
