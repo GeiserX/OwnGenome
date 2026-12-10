@@ -14,6 +14,48 @@ pub enum Query {
     Gene(String),
 }
 
+/// GRCh38's chromosomes, normalised, and their lengths
+/// (`assets/ownhealth/grch38_refget.tsv`, from the assembly report).
+const GRCH38: [(&str, u64); 25] = [
+    ("1", 248_956_422),
+    ("2", 242_193_529),
+    ("3", 198_295_559),
+    ("4", 190_214_555),
+    ("5", 181_538_259),
+    ("6", 170_805_979),
+    ("7", 159_345_973),
+    ("8", 145_138_636),
+    ("9", 138_394_717),
+    ("10", 133_797_422),
+    ("11", 135_086_622),
+    ("12", 133_275_309),
+    ("13", 114_364_328),
+    ("14", 107_043_718),
+    ("15", 101_991_189),
+    ("16", 90_338_345),
+    ("17", 83_257_441),
+    ("18", 80_373_285),
+    ("19", 58_617_616),
+    ("20", 64_444_167),
+    ("21", 46_709_983),
+    ("22", 50_818_468),
+    ("X", 156_040_895),
+    ("Y", 57_227_415),
+    ("MT", 16_569),
+];
+
+/// The GRCh38 chromosome PLINK and AncestryDNA mean by 23 to 26, and
+/// what to ask for instead.
+fn plink_code(c: &str) -> Option<(&'static str, &'static str)> {
+    match c {
+        "23" => Some(("X", "chrX")),
+        "24" => Some(("Y", "chrY")),
+        "25" => Some(("the X/Y pseudoautosomal region", "chrX")),
+        "26" => Some(("the mitochondrial genome", "chrM")),
+        _ => None,
+    }
+}
+
 /// `rs` and one or more ASCII digits, in any case.
 pub fn is_rsid(q: &str) -> bool {
     let b = q.as_bytes();
@@ -23,7 +65,9 @@ pub fn is_rsid(q: &str) -> bool {
 /// Reads a query: an rsID (`rs123`), a position (`chr7:117,559,590`,
 /// `7_117559590`, `chrMT-5`) or a gene symbol (`CFTR`). Digits are ASCII
 /// only; a comma anywhere after the first digit is dropped, so `chr7:1,2,3`
-/// is position 123, as it always was.
+/// is position 123, as it always was. The chromosome must be one of
+/// GRCh38's (1 to 22, X, Y, M or MT) and the position on it: PLINK's 23 to
+/// 26 are refused with the chromosome they stand for.
 pub fn parse(q: &str) -> Result<Query, Error> {
     let q = text::strip(q, None);
     if is_rsid(q) {
@@ -49,7 +93,24 @@ pub fn parse(q: &str) -> Result<Query, Error> {
             if pos < 1 {
                 return Err(Error::value(format!("position must be 1 or more: {q}")));
             }
-            return Ok(Query::Site(norm_chrom(chrom), pos));
+            let c = norm_chrom(chrom);
+            let Some(&(_, len)) = GRCH38.iter().find(|(name, _)| *name == c) else {
+                return Err(Error::value(match plink_code(&c) {
+                    Some((meaning, ask)) => format!(
+                        "chr{c} is not a GRCh38 chromosome: PLINK and AncestryDNA number {meaning} {c}; ask for {ask}:{clean}"
+                    ),
+                    None => {
+                        format!("chr{c} is not a GRCh38 chromosome (1 to 22, X, Y, M or MT): {q}")
+                    }
+                }));
+            };
+            if pos > len {
+                return Err(Error::value(format!(
+                    "position {pos} is past the end of {} ({len} bp in GRCh38): {q}",
+                    contig_name(&c)
+                )));
+            }
+            return Ok(Query::Site(c, pos));
         }
     }
     let b = q.as_bytes();
@@ -115,6 +176,46 @@ mod tests {
         for bad in ["chr7:0", "a b", "rs12;x", "", "chr7:,1", "-x"] {
             assert!(parse(bad).is_err(), "{bad:?} was accepted");
         }
+        // Red first: a chromosome GRCh38 does not have, or a position past
+        // a chromosome's end, is refused, not answered "no call".
+        for bad in [
+            "chr0:100",
+            "chr27:5",
+            "99:5",
+            "07:5",
+            "chr1:300000000",
+            "chrM:16570",
+        ] {
+            let e = parse(bad).unwrap_err();
+            assert_eq!(e.code, 2, "{bad:?}: {}", e.msg);
+        }
+        for (bad, hint) in [
+            ("chr23:5000000", "number X 23; ask for chrX:5000000"),
+            ("24:100", "number Y 24; ask for chrY:100"),
+            (
+                "25:2,700,000",
+                "pseudoautosomal region 25; ask for chrX:2700000",
+            ),
+            ("chr26:73", "mitochondrial genome 26; ask for chrM:73"),
+        ] {
+            let e = parse(bad).unwrap_err();
+            assert_eq!(e.code, 2);
+            assert!(e.msg.ends_with(hint), "{bad:?}: {}", e.msg);
+        }
+        assert!(
+            parse("chr1:300000000")
+                .unwrap_err()
+                .msg
+                .starts_with("position 300000000 is past the end of chr1 (248956422 bp")
+        );
+        assert_eq!(
+            parse("chr22:50818468").unwrap(),
+            Query::Site("22".into(), 50818468)
+        );
+        assert_eq!(
+            parse("chrMT:16569").unwrap(),
+            Query::Site("MT".into(), 16569)
+        );
         // Unicode digits are not digits here (Python's \d took them).
         assert!(parse("rs\u{661}\u{662}").is_err());
         let e = parse("a b").unwrap_err();
