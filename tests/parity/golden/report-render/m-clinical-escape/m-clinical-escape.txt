@@ -87,13 +87,16 @@
 ## Cancer Predisposition Screening (CPSR)
 ---
   HTML report in cpsr/ (open in a browser)
-  Classification breakdown (CLASSIFICATION):
+  Variant rows by final class (CLASSIFICATION):
     Pathogenic: 1
     Likely_Pathogenic: 1
     VUS: 1
     Benign: 1
     .: 1
   ClinVar release in CPSR's bundle: unknown; step 6 used the ClinVar file of unknown
+  Final P/LP rows (gene, variant, genotype, inheritance): 2
+    BRCA1 17:43057100 C>T (genotype not recorded; inheritance not recorded): final Pathogenic; the call needs confirmation (below)
+    BRCA2 13:32338000 G>A (genotype not recorded; inheritance not recorded): final Likely_Pathogenic; a variant classification; personal cancer risk depends on the condition, the genotype and other clinical evidence
   Final P/LP rows that CPSR's own rules class benign or likely benign: 1
   Rows where ClinVar and CPSR's own class disagree on P/LP: 2
     BRCA1 17:43057100 C>T: final Pathogenic (ClinVar), ClinVar Pathogenic, CPSR's own Likely_Benign (PVS1)

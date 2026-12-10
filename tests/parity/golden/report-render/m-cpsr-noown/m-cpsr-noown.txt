@@ -89,6 +89,9 @@
   HTML report in cpsr/ (open in a browser)
   Classification table has no CLASSIFICATION column.
   ClinVar release in CPSR's bundle: unknown; step 6 used the ClinVar file of unknown
+  Final P/LP rows (gene, variant, genotype, inheritance): 2
+    BRCA1 17:43057100 C>T (genotype not recorded; inheritance not recorded): final Pathogenic; the call needs confirmation (below)
+    BRCA2 13:32338000 G>A (genotype not recorded; inheritance not recorded): final Likely_Pathogenic; a variant classification; personal cancer risk depends on the condition, the genotype and other clinical evidence
   The classification table has no CPSR_CLASSIFICATION column, so no disagreement can be shown.
   P/LP rows below the depth floor (DP below 8): 1
     BRCA1 17:43057100 C>T: final Pathogenic (ClinVar), ClinVar Pathogenic, CPSR's own Likely_Benign (PVS1); low-confidence call (DP 6): check the reads
