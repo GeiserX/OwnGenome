@@ -1,7 +1,9 @@
 use super::clinvar::text_or_null;
 use super::*;
 use crate::widgets;
-use og_render::sections::{acmg_sf, carrier, clinvar::D, comphet, cpsr, parascopy, smn1, two_hits};
+use og_render::sections::{
+    acmg_sf, carrier, clinvar::D, comphet, cpsr, exomiser, parascopy, smn1, two_hits,
+};
 
 fn sf_rows(summary: &Summary, sf: &Value) -> Read<Vec<acmg_sf::Row>> {
     if !truthy(sf) || truthy(val(sf, "unavailable")) {
@@ -163,6 +165,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 .join(", ");
             out.fact("Symptoms searched", text_or(&s(&terms), "none"));
             let mut hits = Vec::new();
+            let mut held = false;
             for g in array(d, "genes")? {
                 object_row(g)?;
                 let variants = array(g, "variants")?;
@@ -179,8 +182,19 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                         cell(val(v, "variant"))
                     });
                     r.extend(row(v, &["genotype", "acmg", "disease"]));
+                    // A genotyping-array call keeps its label beside the
+                    // genotype, as the reports show it.
+                    if let Value::Str(e) = val(v, "call_evidence")
+                        && !e.is_empty()
+                    {
+                        held = true;
+                        r[5] = format!("{} ({e})", r[5]);
+                    }
                     hits.push(r);
                 }
+            }
+            if held {
+                out.lines.push(exomiser::ARRAY_NOTE.to_owned());
             }
             out.table(
                 &[
@@ -968,6 +982,32 @@ mod tests {
         assert!(found[0].text.contains("result unclear"));
         assert!(found[0].text.contains("cardiac assessment"));
         assert!(matches!(found[0].level, Level::Review));
+    }
+
+    #[test]
+    fn the_exomiser_card_keeps_the_array_label_and_caveat() {
+        let label = "Genotyping array call. Confirm with clinical testing";
+        let summary = parse(&format!(
+            r#""exomiser":{{"state":"ok","data":{{"terms":[],"genes":[
+              {{"rank":"1","gene":"GENEA","moi":"AD","exomiser_score":"0.95",
+                "variants":[{{"variant":"chr1:100 A>G","genotype":"0/1","hgvs":"GENEA:c.1A>G",
+                  "acmg":"PATHOGENIC","disease":".","call_evidence":"{label}"}}]}}]}}}}"#
+        ));
+        let adapter = card("exomiser", &summary).unwrap();
+        let table = adapter.table.unwrap();
+        let items = rows(val(&table, "rows"));
+        assert_eq!(list(&items[0])[5], s(&format!("0/1 ({label})")));
+        assert_eq!(adapter.lines, [exomiser::ARRAY_NOTE]);
+        let plain = parse(
+            r#""exomiser":{"state":"ok","data":{"terms":[],"genes":[
+              {"rank":"1","gene":"GENEA","moi":"AD","exomiser_score":"0.95",
+                "variants":[{"variant":"chr1:100 A>G","genotype":"0/1","hgvs":"GENEA:c.1A>G",
+                  "acmg":"PATHOGENIC","disease":"."}]}]}}"#,
+        );
+        let adapter = card("exomiser", &plain).unwrap();
+        let items = rows(val(adapter.table.as_ref().unwrap(), "rows")).to_vec();
+        assert_eq!(list(&items[0])[5], s("0/1"));
+        assert!(adapter.lines.is_empty());
     }
 
     #[test]

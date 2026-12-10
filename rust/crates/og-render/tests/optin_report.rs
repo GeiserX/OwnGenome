@@ -428,6 +428,63 @@ fn the_exomiser_section_in_both_reports() {
     );
 }
 
+/// A ranking made from genotyping-array calls: each variant keeps its
+/// array label and the card says the calls need confirmation.
+#[test]
+fn the_exomiser_section_marks_array_calls() {
+    let label = "Genotyping array call. Confirm with clinical testing";
+    let held = variant("chr10:123256215 T>G", "0/1", "PATHOGENIC").replace(
+        r#""disease": "."}"#,
+        &format!(r#""disease": ".", "call_evidence": "{label}"}}"#),
+    );
+    let data = format!(
+        r#"{{"terms": [{{"id": "HP:0001156", "label": "Brachydactyly"}}], "genes": [{}]}}"#,
+        gene("1", "GENEA", &[held])
+    );
+    let json = summary(
+        &[(
+            "exomiser",
+            "Symptom-driven ranking (Exomiser)",
+            "48",
+            "ok",
+            &data,
+        )],
+        "",
+    );
+    let (txt, page) = both(&json);
+    assert!(
+        txt.contains(&format!(
+            "chr10:123256215 T>G 0/1 ({label}) missense_variant"
+        )),
+        "{txt}"
+    );
+    assert!(txt.contains(exomiser::ARRAY_NOTE), "{txt}");
+    let card = frame_of(&page, "exomiser");
+    assert!(card.contains(label), "{card}");
+    assert!(card.contains("often a false positive"), "{card}");
+    // A sequencing run's card has neither.
+    let plain = format!(
+        r#"{{"terms": [], "genes": [{}]}}"#,
+        gene(
+            "1",
+            "GENEA",
+            &[variant("chr10:123256215 T>G", "0/1", "PATHOGENIC")]
+        )
+    );
+    let (txt, page) = both(&summary(
+        &[(
+            "exomiser",
+            "Symptom-driven ranking (Exomiser)",
+            "48",
+            "ok",
+            &plain,
+        )],
+        "",
+    ));
+    assert!(!txt.contains(label) && !txt.contains(exomiser::ARRAY_NOTE));
+    assert!(!frame_of(&page, "exomiser").contains("often a false positive"));
+}
+
 // --- telomere content and runs of homozygosity --------------------------------------
 
 #[test]

@@ -14,7 +14,7 @@ The other steps report what is known to be pathogenic (ClinVar, CPSR) or what lo
 
 ## Tool
 
-- Exomiser 15.1.0 (AGPL-3.0), command `exomiser analyse`, with Exomiser's exome preset: PASS calls only; variants in UTRs, introns and between genes removed; a 2% ceiling on the highest population frequency (UK10K and gnomAD exomes and genomes); REVEL, MVP, AlphaMissense and SpliceAI for pathogenicity; the inheritance filter; then the OMIM and hiPHIVE prioritisers.
+- Exomiser 15.1.0 (AGPL-3.0), command `exomiser analyse`, with Exomiser's exome preset: PASS or unfiltered (FILTER `.`) calls; variants in UTRs, introns and between genes removed; a 2% ceiling on the highest population frequency (UK10K and gnomAD exomes and genomes); REVEL, MVP, AlphaMissense and SpliceAI for pathogenicity; the inheritance filter; then the OMIM and hiPHIVE prioritisers.
 - `og exomiser prepare` and `og exomiser report` (OwnGenome's Rust binary, [og](rust.md)): check the terms against the HPO release inside Exomiser's data, write the analysis file, and read Exomiser's variants table into the report.
 
 The genome preset of Exomiser also scores non-coding variants, but it needs the separate REMM data and its regulatory features; this step does not install them.
@@ -95,6 +95,7 @@ Not measured on a whole genome here. In CI (a 4-core GitHub runner, `EXOMISER_ME
 
 ## Notes
 
+- A VCF made from consumer-chip data ([chip data guide](chip-data-guide.md)) is ranked too: its calls have FILTER `.`, which the preset keeps, and no read depths. A rare variant called on a genotyping array is often a false positive ([Weedon et al. 2021, BMJ](https://doi.org/10.1136/bmj.n214)). On such a VCF `prepare` adds a `call_evidence` column to the terms file, `report` adds a `call_evidence` column to the top table with "Genotyping array call. Confirm with clinical testing" on every row, and the text and both reports add a note that the calls need clinical confirmation.
 - What it does not see: structural variants, repeat expansions, mitochondrial heteroplasmy, and variants outside coding and splice regions. Steps 4, 9 and 20 cover the first three.
 - The result depends on the terms. Different terms give a different ranking; try a second set if the first is unsure.
 - The bash step runs Exomiser with no network: the terms and the results stay on your computer.
