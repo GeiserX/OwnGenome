@@ -441,8 +441,12 @@ rm -f "$FAKE_VNT_LOG"
 t0=$(date +%s)
 FAKE_VNT=hang MIRROR_PUBLISH_BUDGET=2 MIRROR_LIST="${T}/vnt.tsv" run v-hang mirror-first publish fixture-test
 secs=$(( $(date +%s) - t0 ))
-if [ "$RC" -eq 0 ] && [ "$secs" -lt 20 ] && has v-hang '::warning::Mirror: case/v/positive.bam:.*stays missing'; then
-  ok "publish, a VNtyper download that hangs: cut at MIRROR_PUBLISH_BUDGET (${secs} s), a warning, exit 0"
-else cat "${T}/v-hang.out"; no "publish, a hanging VNtyper download must stop at MIRROR_PUBLISH_BUDGET (${secs} s)"; fi
+calls=$(wc -l < "$FAKE_VNT_LOG" 2> /dev/null | tr -d ' ')
+# The child must have started (once) and been cut by the deadline: a wrapper
+# that never starts it would also end fast with the same warning.
+if [ "$RC" -eq 0 ] && [ "$secs" -lt 20 ] && [ "${calls:-0}" -eq 1 ] \
+   && has v-hang '::warning::Mirror: case/v/positive.bam:.*the time for this download ran out.*stays missing'; then
+  ok "publish, a VNtyper download that hangs: started once, cut at MIRROR_PUBLISH_BUDGET (${secs} s), a warning, exit 0"
+else cat "${T}/v-hang.out"; no "publish, a hanging VNtyper download must start once and stop at MIRROR_PUBLISH_BUDGET (${secs} s, ${calls:-0} call(s))"; fi
 
 exit "$failed"
