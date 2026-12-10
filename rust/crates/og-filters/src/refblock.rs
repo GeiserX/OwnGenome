@@ -283,6 +283,13 @@ fn block_depth(blocks: &Blocks, chrom: &str, pos: i128, mark: &DepthMark) -> Opt
     from.map(|deep| deep && over == 1)
 }
 
+/// The sample's own filter (FORMAT/FT) failed: a value other than `PASS`
+/// or missing. VCF keeps it apart from the site FILTER, so a PASS site can
+/// still hold a genotype its caller rejected.
+fn sample_failed(ft: Option<&str>) -> bool {
+    ft.is_some_and(|ft| !matches!(ft, "" | "." | "PASS"))
+}
+
 #[derive(PartialEq, Eq)]
 enum Call {
     Reference,
@@ -300,16 +307,18 @@ fn call(c: &[&str], min_gq: i128, from_gvcf: bool, block: Option<bool>) -> Call 
     let (Some(keys), Some(vals)) = (c.get(8), c.get(9)) else {
         return Call::Other;
     };
-    let (mut gt, mut gq, mut min_dp, mut dp) = ("", None, None, None);
+    let (mut gt, mut gq, mut min_dp, mut dp, mut ft) = ("", None, None, None, None);
     for (key, value) in keys.split(':').zip(vals.split(':')) {
         match key {
             "GT" => gt = value,
             "GQ" if !matches!(value, "." | "") => gq = Some(value),
             "MIN_DP" => min_dp = Some(value),
             "DP" => dp = Some(value),
+            "FT" => ft = Some(value),
             _ => {}
         }
     }
+    let sample_ok = !sample_failed(ft);
     let weak = gq.is_some_and(|gq| {
         gq.parse::<f64>()
             .map_or(true, |value| !value.is_finite() || value < min_gq as f64)
@@ -317,7 +326,7 @@ fn call(c: &[&str], min_gq: i128, from_gvcf: bool, block: Option<bool>) -> Call 
     let pass = matches!(c[6], "." | "PASS");
     let alleles = || gt.split(['/', '|']);
     if alleles().all(|a| a == "0") {
-        if !pass && c[6] != "RefCall" {
+        if (!pass && c[6] != "RefCall") || !sample_ok {
             return Call::FilteredReference;
         }
         if weak || (from_gvcf && gq.is_none()) {
@@ -332,7 +341,13 @@ fn call(c: &[&str], min_gq: i128, from_gvcf: bool, block: Option<bool>) -> Call 
         }
         return Call::Reference;
     }
-    if (!pass || weak) && alleles().any(|a| a.parse::<u32>().is_ok_and(|n| n > 0)) {
+    // A partial reference call (`0/.`) whose sample filter failed: the
+    // caller rejected the genotype, so it is left out like a failed `0/0`.
+    // PharmCAT reads a kept `0/.` as one reference allele.
+    if !sample_ok && alleles().any(|a| a == "0") && alleles().all(|a| matches!(a, "0" | ".")) {
+        return Call::FilteredReference;
+    }
+    if (!pass || !sample_ok || weak) && alleles().any(|a| a.parse::<u32>().is_ok_and(|n| n > 0)) {
         return Call::FailedAlternate;
     }
     Call::Other
@@ -496,7 +511,12 @@ fn scan_calls(
             fmt.get("DP").copied(),
             end == pos,
         );
-        let kind = block(c[4], c[6], gt, gq, depth, min_gq);
+        // A block whose sample filter failed is no confident reference.
+        let kind = if sample_failed(fmt.get("FT").copied()) {
+            Block::NotConfident
+        } else {
+            block(c[4], c[6], gt, gq, depth, min_gq)
+        };
         for j in hits {
             let t = &ts[j];
             let span = usize::try_from(t.end - t.start + 1).unwrap_or(0);
