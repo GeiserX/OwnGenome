@@ -448,3 +448,118 @@ fn tree_place_and_tree_positions() {
     );
     fs::remove_dir_all(d).unwrap();
 }
+
+/// A plain chrY mask FASTA, `P` from m.1 to `len` except at `out`.
+fn write_mask(path: &Path, len: usize, out: &[u32]) {
+    let mut seq = vec![b'P'; len];
+    for &p in out {
+        seq[p as usize - 1] = b'Z';
+    }
+    let mut text = b">chrY\n".to_vec();
+    for line in seq.chunks(60) {
+        text.extend_from_slice(line);
+        text.push(b'\n');
+    }
+    fs::write(path, text).unwrap();
+}
+
+/// The pileup lines at the positions `tree-positions` wrote, as
+/// `samtools mpileup -l` reads only those.
+fn restrict(pileup_file: &Path, positions: &Path) {
+    let want: Vec<String> = fs::read_to_string(positions)
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    let kept: String = fs::read_to_string(pileup_file)
+        .unwrap()
+        .lines()
+        .filter(|l| {
+            let mut c = l.split('\t');
+            let key = format!("{}\t{}", c.next().unwrap(), c.next().unwrap());
+            want.contains(&key)
+        })
+        .map(|l| format!("{l}\n"))
+        .collect();
+    fs::write(pileup_file, kept).unwrap();
+}
+
+/// One derived call outside the chrY callable mask cannot set the terminal
+/// branch: tree-positions leaves the site out, so the pileup never reads it.
+#[test]
+fn tree_positions_keep_only_the_callable_mask() {
+    let d = scratch("mask");
+    write_tables(&d);
+    let out = d.join("pos.txt");
+    let tree = d.display().to_string();
+    let positions = |extra: &[&str]| {
+        let mut args = vec!["--tree-dir".to_owned(), tree.clone()];
+        args.extend(extra.iter().map(|s| (*s).to_owned()));
+        args.push(out.display().to_string());
+        y("tree-positions", &args)
+    };
+    // C (c1, c2): c1 derived, c2 not read.
+    let states = with(&with(&ALL_A, &ALL_B), &[("c1", St::D)]);
+
+    let c1 = pos_of("c1").0;
+    // c1 outside the mask: its site is never asked for, and the placement
+    // stops at B, whose three SNPs are all derived.
+    write_mask(&d.join("callable_mask_chrY.fasta.gz"), 3_001_400, &[c1]);
+    let (code, stdout, err) = positions(&[]);
+    assert_eq!(code, 0, "{err}");
+    let text = fs::read_to_string(&out).unwrap();
+    assert!(!text.contains("chrY\t3000600\n"), "c1 is left out: {text}");
+    assert!(text.contains("chrY\t3000700\n"), "c2 stays: {text}");
+    assert!(
+        stdout.contains("1 outside the chrY callable mask left out"),
+        "the step line counts what the mask left out: {stdout}"
+    );
+    let p = d.join("mask.pileup");
+    pileup(&p, &states);
+    restrict(&p, &out);
+    let r = place(&d, &p, "mask", &[]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert_eq!(
+        (r.get("Hg"), r.get("Level")),
+        ("B", "2"),
+        "a single derived call outside the mask does not set the terminal branch"
+    );
+
+    fs::remove_file(d.join("callable_mask_chrY.fasta.gz")).unwrap();
+    // Without a mask in the tree folder every position stays, and the step
+    // line says the mask is missing.
+    let (code, stdout, err) = positions(&[]);
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        stdout.contains("no chrY callable mask at"),
+        "the step line names the missing mask: {stdout}"
+    );
+    assert!(
+        fs::read_to_string(&out)
+            .unwrap()
+            .contains("chrY\t3000600\n")
+    );
+    let p = d.join("nomask.pileup");
+    pileup(&p, &states);
+    restrict(&p, &out);
+    let r = place(&d, &p, "nomask", &[]);
+    assert_eq!(r.get("Hg"), "C", "no mask: c1 alone sets C");
+
+    // --callable-mask names another mask; one that is not there stops the tool.
+    let other = d.join("other.fa");
+    write_mask(&other, 3_001_400, &[]);
+    let (code, _, err) = positions(&["--callable-mask", other.to_str().unwrap()]);
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        fs::read_to_string(&out)
+            .unwrap()
+            .contains("chrY\t3000600\n")
+    );
+    let missing = d.join("missing.fa");
+    let (code, _, err) = positions(&["--callable-mask", missing.to_str().unwrap()]);
+    assert!(
+        code != 0 && err.contains("no chrY callable mask at"),
+        "a named mask that is missing stops the tool: {err}"
+    );
+    fs::remove_dir_all(d).unwrap();
+}
