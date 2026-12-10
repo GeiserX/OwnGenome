@@ -2197,7 +2197,9 @@ fn a_pathogenic_polg_hit_adds_the_valproate_warning() {
         let sec = contra_section(&r.rec);
         assert!(
             !sec.contains("WARNING")
-                && sec.contains("No pathogenic or likely pathogenic ClinVar hit in POLG"),
+                && sec.contains(
+                    "No ClinVar pathogenic or likely pathogenic variant was found among the called variants in POLG"
+                ),
             "contraindications: a POLG hit classed {sig} adds no drug line: {sec}"
         );
     }
@@ -2301,6 +2303,68 @@ fn contraindications_require_call_evidence_from_the_hits_file() {
         ),
     );
     assert!(!contra_section(&unrelated.rec).contains("need clinical confirmation"));
+}
+
+/// An empty screen says what it did not check, on both of its branches, and
+/// names a genotyping array as the input. It is not a test for the disorders.
+#[test]
+fn an_empty_contraindication_screen_says_its_scope() {
+    let work = Scratch::new("contrascope");
+    let report = pheno_report(Some("2.0"));
+    let base = "##fileformat=VCFv4.2\n";
+    let chip = "##source=OwnGenome-chip-to-vcf\n";
+    let header = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+    let polg = "chr15\t89300000\t1\tC\tT\t.\tPASS\tGENEINFO=POLG:5428;CLNSIG=Pathogenic";
+    let brca1 = polg.replace("POLG:5428", "BRCA1:672");
+    let scope = "This is not a test for these disorders: copy-number changes, variants ClinVar does not list, and positions the data did not read are not checked.";
+    let none = "No ClinVar pathogenic or likely pathogenic variant was found among the called variants in POLG, ";
+    let held = "No ClinVar hit with sufficient call evidence for the drug screen in POLG, ";
+    for (name, hits, lead, array) in [
+        (
+            "SCOPESEQ",
+            format!("{base}{header}{brca1}\tGT:GQ:DP\t0/1:60:35\n"),
+            none,
+            false,
+        ),
+        (
+            "SCOPECHIP",
+            format!("{base}{chip}{header}{brca1}\tGT\t0/1\n"),
+            none,
+            true,
+        ),
+        (
+            "SCOPEHELD",
+            format!("{base}{chip}{header}{polg}\tGT\t0/1\n"),
+            held,
+            true,
+        ),
+        (
+            "SCOPELOW",
+            format!("{base}{header}{polg}\tGT\t0/1\n"),
+            held,
+            false,
+        ),
+    ] {
+        let got = run_report(
+            &work,
+            name,
+            &report,
+            &contra_opts(contra(), Some(hits), None),
+        );
+        let text = contra_section(&got.rec);
+        assert!(!text.contains("WARNING"), "{name}: {text}");
+        assert!(text.contains(lead), "{name}: {text}");
+        assert!(text.contains(scope), "{name}: {text}");
+        assert_eq!(
+            text.contains("Input: genotyping array."),
+            array,
+            "{name}: {text}"
+        );
+        assert!(
+            !text.contains("No pathogenic or likely pathogenic ClinVar hit in"),
+            "{name}: {text}"
+        );
+    }
 }
 
 #[test]

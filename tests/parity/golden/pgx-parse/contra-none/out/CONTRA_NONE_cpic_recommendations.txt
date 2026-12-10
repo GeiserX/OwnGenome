@@ -18,7 +18,8 @@ Affected Medications:
 Drug Contraindications From Disease Variants (ClinVar hits, step 06):
 ------------------------------------------------------------------------
 
-  No pathogenic or likely pathogenic ClinVar hit in POLG, ASL, ASS1, CPS1, NAGS, OTC, HPRT1.
+  No ClinVar pathogenic or likely pathogenic variant was found among the called variants in POLG, ASL, ASS1, CPS1, NAGS, OTC, HPRT1.
+  This is not a test for these disorders: copy-number changes, variants ClinVar does not list, and positions the data did not read are not checked.
 
 Uncallable Genes:
 ------------------------------------------------------------------------

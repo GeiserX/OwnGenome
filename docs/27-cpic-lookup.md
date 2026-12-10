@@ -97,7 +97,7 @@ Only with a medication list. A drug can make you metabolize like a different phe
 
 ### Drug Contraindications From Disease Variants
 
-A pathogenic variant in some disease genes makes a drug dangerous, and PharmCAT does not call those genes. This section checks step 06's ClinVar hits against `assets/pgx_contraindications.tsv`. A `WARNING:` line names the drug, the variant and its genotype, a paraphrase of the drug label, and a link to the label. In a recessive gene one variant makes a carrier, not a patient: that gets a `NOTE:` line, not a warning. Whether a line applies to you depends on the disorder, so read it with your clinician. Without step 06 the section says these genes were not checked; that is not an all-clear.
+A pathogenic variant in some disease genes makes a drug dangerous, and PharmCAT does not call those genes. This section checks step 06's ClinVar hits against `assets/pgx_contraindications.tsv`. A `WARNING:` line names the drug, the variant and its genotype, a paraphrase of the drug label, and a link to the label. In a recessive gene one variant makes a carrier, not a patient: that gets a `NOTE:` line, not a warning. Whether a line applies to you depends on the disorder, so read it with your clinician. Without step 06 the section says these genes were not checked; that is not an all-clear. When step 06 found no pathogenic or likely pathogenic variant in these genes, the section says so and adds that this is not a test for these disorders: copy-number changes, variants ClinVar does not list, and positions the data did not read are not checked. On a genotyping array it also says `Input: genotyping array.`
 
 ### PharmCAT and pypgx
 

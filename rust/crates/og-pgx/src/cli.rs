@@ -303,6 +303,9 @@ fn medications(
     }
 }
 
+/// What an empty contraindication screen did not check.
+const CONTRA_SCOPE: &str = "  This is not a test for these disorders: copy-number changes, variants ClinVar does not list, and positions the data did not read are not checked.";
+
 /// The `Drug Contraindications From Disease Variants` section: the
 /// contraindication table against step 06's ClinVar hits. Never fails the
 /// step: an unreadable file is said in the section.
@@ -340,7 +343,7 @@ fn contraindication_section(a: &CpicArgs, table_path: &str) -> Vec<String> {
         ]);
         return out;
     };
-    let (hits, held) = match clinical_clinvar_hits(hits_path, &a.sample) {
+    let (hits, held, array) = match clinical_clinvar_hits(hits_path, &a.sample) {
         Ok(h) => h,
         Err(e) => {
             eprintln!("WARNING: could not read the ClinVar hits table ({e})");
@@ -376,13 +379,20 @@ fn contraindication_section(a: &CpicArgs, table_path: &str) -> Vec<String> {
     let found = contraindication_lines(&hits, &table, &med_names);
     if found.is_empty() {
         let result = if held == 0 {
-            format!("  No pathogenic or likely pathogenic ClinVar hit in {genes}.")
+            format!(
+                "  No ClinVar pathogenic or likely pathogenic variant was found among the called variants in {genes}."
+            )
         } else {
             format!(
                 "  No ClinVar hit with sufficient call evidence for the drug screen in {genes}."
             )
         };
-        out.extend([result, String::new()]);
+        out.push(result);
+        if array {
+            out.push("  Input: genotyping array.".to_owned());
+        }
+        // A negative screen is not a negative test for these disorders.
+        out.extend([CONTRA_SCOPE.to_owned(), String::new()]);
         return out;
     }
     out.extend(found);
