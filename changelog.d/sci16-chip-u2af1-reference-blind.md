@@ -1,0 +1,1 @@
+- The CHIP report no longer says U2AF1 has no read-support limit because it is too shallow. On the default GRCh38 reference a false copy of U2AF1 on chr21 leaves its reads at mapping quality 0, so more depth does not help: the report, the HTML card and the live page now say so and point to the masked reference.
