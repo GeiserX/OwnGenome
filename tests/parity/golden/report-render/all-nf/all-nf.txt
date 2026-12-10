@@ -88,10 +88,12 @@
 ## Cancer Predisposition Screening (CPSR)
 ---
   HTML report in cpsr/ (open in a browser)
-  Classification breakdown (FINAL_CLASSIFICATION):
+  Variant rows by final class (FINAL_CLASSIFICATION):
     Pathogenic: 1
     .: 1
   ClinVar release in CPSR's bundle: unknown; step 6 used the ClinVar file of unknown
+  Final P/LP rows (gene, variant, genotype, inheritance): 1
+    A . (genotype not recorded; inheritance not recorded): final Pathogenic; a variant classification; personal cancer risk depends on the condition, the genotype and other clinical evidence
   Final P/LP rows that CPSR's own rules class benign or likely benign: 1
   Rows where ClinVar and CPSR's own class disagree on P/LP: 0
   P/LP rows below the depth floor (DP below 8): 0
