@@ -321,6 +321,56 @@ fn query_answers_every_query_and_says_how_it_read() {
 }
 
 #[test]
+fn a_record_the_plp_only_clinvar_file_lacks_says_so_before_the_cache_class() {
+    let dir = std::env::temp_dir().join(format!("og-lookup-plp-only-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let gvcf = dir.join("S.g.vcf");
+    let header = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+    std::fs::write(
+        &gvcf,
+        format!("{header}chr1\t101\t.\tA\tT\t.\tPASS\t.\tGT\t0/1\nchr1\t102\t.\tA\tC\t.\tPASS\t.\tGT\t0/1\n"),
+    )
+    .unwrap();
+    let body = "chr1\t101\t.\tA\tT\t.\tPASS\tCSQ=T|DEMOA|HIGH||pathogenic\tGT\t0/1\n\
+                chr1\t102\t.\tA\tC\t.\tPASS\tCSQ=C|DEMOB|HIGH|Pathogenic|pathogenic\tGT\t0/1\n";
+    let csq =
+        "##INFO=<ID=CSQ,Description=\"Format: Allele|SYMBOL|IMPACT|ClinVar_CLNSIG|CLIN_SIG\">\n";
+    let custom = "##INFO=<ID=ClinVar_CLNSIG,Number=.,Type=String,\
+                  Description=\"CLNSIG. CLNSIG field from [PATH]/clinvar_pathogenic_chr.vcf.gz\">\n";
+    let note = "ClinVar (pipeline's ClinVar file): not listed as pathogenic or likely pathogenic";
+    let cache = "clinical significance (VEP cache): pathogenic";
+    for (name, plp_only) in [("plp.vcf", true), ("other.vcf", false)] {
+        let annotated = dir.join(name);
+        let extra = if plp_only { custom } else { "" };
+        std::fs::write(&annotated, format!("{extra}{csq}{header}{body}")).unwrap();
+        let (rc, out, err) = og(&[
+            "query",
+            "--gvcf",
+            gvcf.to_str().unwrap(),
+            "--annotated",
+            annotated.to_str().unwrap(),
+            "chr1:101",
+            "chr1:102",
+        ]);
+        assert_eq!(rc, 0, "{err}");
+        let (first, second) = out.split_once("== chr1:102").unwrap();
+        if plp_only {
+            let at = first.find(note).unwrap_or_else(|| panic!("{out}"));
+            assert!(at < first.find(cache).unwrap(), "{out}");
+        } else {
+            assert!(!first.contains(note), "{out}");
+        }
+        // A record the file holds keeps its own class, with no note.
+        assert!(
+            second.contains("ClinVar (pipeline's ClinVar file): Pathogenic"),
+            "{out}"
+        );
+        assert!(!second.contains(note), "{out}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn opted_out_lookup_refuses_old_summaries_and_hides_secondary_clinvar() {
     let dir = std::env::temp_dir().join(format!("og-lookup-opt-out-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("vcf")).unwrap();

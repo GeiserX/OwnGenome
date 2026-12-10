@@ -10,27 +10,36 @@ use std::path::Path;
 /// Alleles that stand for "any other allele", not a variant.
 const SYMBOLIC: [&str; 3] = ["<*>", "<NON_REF>", "*"];
 
-/// The CSQ field names of VEP's header line, in order.
+/// The CSQ field names of VEP's header line, in order, and whether VEP's
+/// `ClinVar` custom source is the pipeline's P/LP-only subset
+/// (`clinvar_pathogenic_chr.vcf.gz`, which setup builds with only the
+/// Pathogenic and Likely_pathogenic records).
 #[derive(Debug, Clone, Default)]
-pub struct Csq(pub Vec<String>);
+pub struct Csq(pub Vec<String>, pub bool);
 
 impl Csq {
-    /// The names from the `##INFO=<ID=CSQ,...Format: a|b|c">` line among
-    /// `header`, or none.
+    /// The names from the first `##INFO=<ID=CSQ,...Format: a|b|c">` line
+    /// among `header`, or none; and whether a `ClinVar` custom field's
+    /// header names the P/LP subset (VEP writes the source file's name in
+    /// it, "... field from [PATH]/clinvar_pathogenic_chr.vcf.gz").
     pub fn from_header<'a>(header: impl IntoIterator<Item = &'a str>) -> Csq {
+        let mut names = None;
+        let mut plp_only = false;
         for h in header {
-            if let Some(rest) = h.strip_prefix("##INFO=<ID=CSQ,")
+            if names.is_none()
+                && let Some(rest) = h.strip_prefix("##INFO=<ID=CSQ,")
                 && let Some(at) = rest.find("Format: ")
             {
                 let tail = &rest[at + "Format: ".len()..];
                 // `[^"]+"`: at least one character, then a quote.
                 if let Some(q) = tail.find('"').filter(|&q| q > 0) {
-                    let names = pycompat::text::strip(&tail[..q], None);
-                    return Csq(names.split('|').map(str::to_owned).collect());
+                    let n = pycompat::text::strip(&tail[..q], None);
+                    names = Some(n.split('|').map(str::to_owned).collect());
                 }
             }
+            plp_only |= h.starts_with("##INFO=<ID=ClinVar") && h.contains("clinvar_pathogenic");
         }
-        Csq(Vec::new())
+        Csq(names.unwrap_or_default(), plp_only)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -466,7 +475,7 @@ mod tests {
 
     #[test]
     fn csq_fields_read_like_a_dict_of_a_zip() {
-        let f = Csq(vec!["A".into(), "B".into(), "A".into()]);
+        let f = Csq(vec!["A".into(), "B".into(), "A".into()], false);
         let r = rec("chr7\t1\t.\tC\tT\t.\t.\tCSQ=x|y|z,p|q\tGT\t0/1");
         let e = r.csq(&f);
         assert_eq!((e[0].get("A"), e[0].get("B")), ("z", "y"));
@@ -475,5 +484,12 @@ mod tests {
             "##INFO=<ID=CSQ,Number=.,Type=String,Description=\"VEP. Format: Allele|SYMBOL\">",
         ]);
         assert_eq!(h.0, ["Allele", "SYMBOL"]);
+        assert!(!h.1);
+        let h = Csq::from_header([
+            "##INFO=<ID=ClinVar_CLNSIG,Number=.,Type=String,Description=\"CLNSIG. CLNSIG field from [PATH]/clinvar_pathogenic_chr.vcf.gz\">",
+            "##INFO=<ID=CSQ,Number=.,Type=String,Description=\"VEP. Format: Allele|ClinVar_CLNSIG\">",
+        ]);
+        assert_eq!(h.0, ["Allele", "ClinVar_CLNSIG"]);
+        assert!(h.1);
     }
 }

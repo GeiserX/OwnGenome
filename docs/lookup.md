@@ -86,7 +86,7 @@ How to read the genotype line:
 
 For a gene, `N of M bases have a usable genotype call` counts bases with a complete GT that passes the checks above. Reference blocks use their minimum depth when available. The checks use the quality and depth fields the file supplies. Each base counts once, even where records overlap. A partial alternate call masks an overlapping reference block. A separate variant with a usable genotype still counts those bases if it covers them.
 
-Two ClinVar lines can appear. `ClinVar (pipeline's ClinVar file)` comes from the ClinVar release step 13 annotated with, the one [step 6](06-clinvar-screen.md) screens against. `clinical significance (VEP cache)` is Ensembl's copy inside the VEP cache, fixed with the cache release, so it can be older than the first.
+Two ClinVar lines can appear. `ClinVar (pipeline's ClinVar file)` comes from the ClinVar release step 13 annotated with, the one [step 6](06-clinvar-screen.md) screens against. That file holds only the Pathogenic and Likely pathogenic records, so the line shows a class only for a variant that release calls P/LP. For any other annotated variant it reads `not listed as pathogenic or likely pathogenic in this release`: a benign, uncertain or conflicting class in the current release is not shown, and neither is a variant ClinVar does not list. `clinical significance (VEP cache)` is Ensembl's copy inside the VEP cache, fixed with the cache release, so it can be older than the first. A variant that the cache still calls pathogenic but the current release has downgraded shows the cache's class under the `not listed` line.
 
 ## Runtime
 
