@@ -46,12 +46,13 @@
 #   phenotype       the disease Table 1 lists the gene for (its Disease column), as a plain name
 #   phenotype_keys  what a ClinVar condition of a hit (CLNDN, CLNDISDB) is matched against, separated by
 #                   ";": database ids (OMIM:, MedGen:, MONDO:, Orphanet:), first Table 1's MIM disorder
-#                   numbers, then phrases that must start a word of ClinVar's condition name (case, commas
-#                   and dashes ignored). A hit whose every named condition matches no key is marked
-#                   condition_not_acmg in summary.json and set aside for review; "not provided", "not
-#                   specified", panel names such as "Hereditary cancer-predisposing syndrome" and a name
-#                   that only names the hit's own gene ("RYR1-related disorder" on a RYR1 hit) never
-#                   set the mark. Cardiomyopathy keys use the subtypes in Table 1 and its footnotes.
+#                   numbers, then phrases that must start a word of ClinVar's condition name (case,
+#                   commas, dashes and accents ignored: "Muir-Torré" reads as "muir torre"). A hit whose
+#                   every named condition matches no key is marked condition_not_acmg in summary.json and
+#                   set aside for review; "not provided", "not specified", panel names such as
+#                   "Hereditary cancer-predisposing syndrome" and a name that only names the hit's own
+#                   gene ("RYR1-related disorder" on a RYR1 hit) never set the mark. Cardiomyopathy keys
+#                   use the subtypes in Table 1 and its footnotes.
 #   clingen_hi      ClinGen's haploinsufficiency score of the gene as ClinGen writes it: 3 sufficient
 #                   evidence, 2 some, 1 little, 0 none, 30 a gene of an autosomal recessive disease, 40
 #                   dosage sensitivity unlikely; "." when ClinGen has not curated the gene. Source: ClinGen
@@ -94,8 +95,8 @@ TMEM127	HGNC:26038	AD	any	.	no	.	.	3.0	All P and LP	.	hereditary paraganglioma-p
 BMPR1A	HGNC:1076	AD	any	.	no	.	.	2.0	All P and LP	.	juvenile polyposis syndrome	OMIM:174900; juvenile polyposis; MONDO:0017380	3	yes	.
 SMAD4	HGNC:6770	AD	any	.	no	.	.	2.0	All P and LP	.	juvenile polyposis syndrome, hereditary hemorrhagic telangiectasia	OMIM:175050; juvenile polyposis; hemorrhagic telangiectasia; telangiectasia hereditary hemorrhagic; MONDO:0008278	3	yes	.
 TP53	HGNC:11998	AD	any	.	no	.	.	1.0	All P and LP	.	Li-Fraumeni syndrome	OMIM:151623; li fraumeni; adrenocortical carcinoma; MONDO:0018875	3	yes	.
-MLH1	HGNC:7127	AD	any	.	yes	.	.	1.0	All P and LP	.	Lynch syndrome	OMIM:609310; lynch syndrome; hereditary nonpolyposis; hereditary non polyposis; muir torre; lynch like; carcinoma of colon; colorectal cancer; colon cancer; endometrial carcinoma; endometrial cancer; MONDO:0005835; MONDO:0010159; mismatch repair cancer syndrome 1; constitutional mismatch repair deficiency; cmmrd; OMIM:276300	3	yes	.
-MSH2	HGNC:7325	AD	any	.	yes	chr2:47385166-47387020 EPCAM exons 8 and 9, the 3' end (ENST00000263735)	.	1.0	All P and LP	A deletion of the 3' end of EPCAM silences MSH2 and counts as an MSH2 finding.	Lynch syndrome	OMIM:120435; lynch syndrome; hereditary nonpolyposis; hereditary non polyposis; muir torre; lynch like; carcinoma of colon; colorectal cancer; colon cancer; endometrial carcinoma; endometrial cancer; MONDO:0005835; MONDO:0010159; mismatch repair cancer syndrome 1; constitutional mismatch repair deficiency; cmmrd; OMIM:619096	3	yes	.
+MLH1	HGNC:7127	AD	any	.	yes	.	.	1.0	All P and LP	.	Lynch syndrome	OMIM:609310; lynch syndrome; hereditary nonpolyposis; hereditary non polyposis; muir torre; OMIM:158320; lynch like; carcinoma of colon; colorectal cancer; colon cancer; endometrial carcinoma; endometrial cancer; MONDO:0005835; MONDO:0010159; mismatch repair cancer syndrome 1; constitutional mismatch repair deficiency; cmmrd; OMIM:276300	3	yes	.
+MSH2	HGNC:7325	AD	any	.	yes	chr2:47385166-47387020 EPCAM exons 8 and 9, the 3' end (ENST00000263735)	.	1.0	All P and LP	A deletion of the 3' end of EPCAM silences MSH2 and counts as an MSH2 finding.	Lynch syndrome	OMIM:120435; lynch syndrome; hereditary nonpolyposis; hereditary non polyposis; muir torre; OMIM:158320; lynch like; carcinoma of colon; colorectal cancer; colon cancer; endometrial carcinoma; endometrial cancer; MONDO:0005835; MONDO:0010159; mismatch repair cancer syndrome 1; constitutional mismatch repair deficiency; cmmrd; OMIM:619096	3	yes	.
 MSH6	HGNC:7329	AD	any	.	no	.	.	1.0	All P and LP	.	Lynch syndrome	OMIM:614350; lynch syndrome; hereditary nonpolyposis; hereditary non polyposis; muir torre; lynch like; carcinoma of colon; colorectal cancer; colon cancer; endometrial carcinoma; endometrial cancer; MONDO:0010159; mismatch repair cancer syndrome 1; MONDO:0005835; constitutional mismatch repair deficiency; cmmrd; OMIM:619097	3	yes	.
 PMS2	HGNC:9122	AD	any	.	no	.	.	1.0	All P and LP	.	Lynch syndrome	OMIM:614337; lynch syndrome; hereditary nonpolyposis; hereditary non polyposis; muir torre; lynch like; carcinoma of colon; colorectal cancer; colon cancer; endometrial carcinoma; endometrial cancer; MONDO:0005835; MONDO:0010159; mismatch repair cancer syndrome 1; constitutional mismatch repair deficiency; cmmrd; OMIM:619101	3	yes	.
 MEN1	HGNC:7010	AD	any	.	no	.	.	1.0	All P and LP	.	multiple endocrine neoplasia type 1	OMIM:131100; multiple endocrine neoplasia type 1; multiple endocrine neoplasia 1; men1; MONDO:0007540	3	yes	.
