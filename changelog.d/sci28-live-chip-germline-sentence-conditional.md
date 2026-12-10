@@ -1,0 +1,1 @@
+- Live results: a possible CHIP finding now says where the call likely comes from, following step 49's germline-fit test. A call whose reads also fit an inherited heterozygous variant says so; a low-fraction call that does not fit says it is more likely acquired. Every call used to say that an inherited variant could give the same read counts.
