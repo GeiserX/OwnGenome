@@ -1,0 +1,1 @@
+- Blood groups (step 41): the confidence legend in `docs/41-bloodtype.md` now names every case the rules give: `medium` also for a Duffy call whose unresolved phase allows another phenotype, and `not determined` also for markers that contradict each other and for an H- result whose secretor status is unresolved.
