@@ -401,3 +401,66 @@ fn opted_out_lookup_refuses_old_summaries_and_hides_secondary_clinvar() {
     assert!(out.contains("Breast cancer"));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// Red first: a site asked as chr:pos is named by the tables an rsID is
+/// looked up in, so the reports that index it by rsID are found. Before,
+/// chr7:150 (rs2002, in the traits panel) said that no report mentions it.
+#[test]
+fn a_position_finds_the_reports_through_the_rsid_a_table_gives_it() {
+    let (sites, traits) = (p("sites.tsv.gz"), p("traits.tsv"));
+    let (rc, out) = resolve(&["--query", "chr7:150", "--sites", &sites]);
+    assert_eq!(
+        (rc, out.as_str()),
+        (
+            0,
+            "site\tchr7\t150\t150\tA\tposition as given; rs2002 in the consumer site table (dbSNP positions)\n"
+        )
+    );
+    // traits.tsv gives the GRCh38 base of chr7:180.
+    let (rc, out) = resolve(&["--query", "7:180", "--table", &traits]);
+    assert_eq!(
+        (rc, out.as_str()),
+        (
+            0,
+            "site\tchr7\t180\t180\tG\tposition as given; rs6006 in traits.tsv\n"
+        )
+    );
+    let (rc, out) = resolve(&["--query", "chr7:405", "--sites", &sites, "--table", &traits]);
+    assert_eq!(
+        (rc, out.as_str()),
+        (0, "site\tchr7\t405\t405\t.\tposition as given\n")
+    );
+
+    let (g, s) = (p("g.vcf"), p("summary.json"));
+    let ask = |q: &str| {
+        og(&[
+            "query",
+            "--gvcf",
+            &g,
+            "--summary",
+            &s,
+            "--sites",
+            &sites,
+            "--table",
+            &traits,
+            "--",
+            q,
+        ])
+    };
+    let (rc, out, err) = ask("chr7:150");
+    assert_eq!(rc, 0, "{err}");
+    assert!(
+        out.contains("genotype: A/A (homozygous reference")
+            && out.contains("Traits panel (step 42) (stale: from an earlier run):")
+            && !out.contains("none of the reports mentions"),
+        "{out}"
+    );
+    // A position no table names: no name to look for, which is not a no.
+    let (rc, out, err) = ask("chr7:405");
+    assert_eq!(rc, 0, "{err}");
+    assert!(
+        out.contains("no report section is indexed by this position alone")
+            && !out.contains("none of the reports mentions"),
+        "{out}"
+    );
+}
