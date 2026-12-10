@@ -1,9 +1,9 @@
 system	phenotype	genotype	confidence	note
-Kell	K+k- Kp not determined Js not determined	K/null	low	KEL c.841C>T: absent (no VCF genotype or BAM depth); KEL c.1790T>C: absent (no VCF genotype or BAM depth); null allele: KEL c.246T>A x1; 56 null rows not determined (KEL c.71G>A: absent; KEL c.160_161delinsCTCC: absent; KEL c.184dupT: absent; ...); each null copy is placed with k, Kpb, Jsb first, the alleles the ISBT table finds it with (phase relative to antigen markers is not read); a null allele the table does not hold (one of two or more variants, or a large deletion) goes unseen; lacks k, carried by most people (high prevalence)
+Kell	K+k- Kp not determined Js not determined	K/null	low	KEL c.841C>T: absent (no VCF genotype or BAM depth); KEL c.1790T>C: absent (no VCF genotype or BAM depth); null allele: KEL c.246T>A x1; 56 null rows not determined (KEL c.71G>A: absent; KEL c.160_161delinsCTCC: absent; KEL c.184dupT: absent; ...); each null copy is placed with k, Kpb, Jsb first, the alleles the ISBT table finds it with (phase relative to antigen markers is not read); a null allele the table does not hold (one of two or more variants, or a large deletion) goes unseen; no read quality (no GQ or DP): confirm by serology or a clinical genotyping lab; lacks k, carried by most people (high prevalence)
 ABO	not determined	.	not determined	ABO c.802G>A: absent (no VCF genotype or BAM depth)
 RhD	not determined	.	not determined	needs the BAM: the common RhD-negative allele (RHD*01N.01) deletes the whole RHD gene, which a VCF does not show
 RhCE	not assessed	.	not assessed	no VCF record or BAM depth at any of its 2 sites on chr1
-Duffy	Fy(a+b-)	FY*A/FY*B GATA	medium	c.-67T>C (GATA box) stops Duffy expression on red cells only; without shared phase the primary prediction puts it on Fyb (FY*02N.01); phase unresolved, possible alternative: Fy(a-b+) (FY*A GATA/FY*B)
+Duffy	Fy(a+b-)	FY*A/FY*B GATA	low	c.-67T>C (GATA box) stops Duffy expression on red cells only; without shared phase the primary prediction puts it on Fyb (FY*02N.01); phase unresolved, possible alternative: Fy(a-b+) (FY*A GATA/FY*B); no read quality (no GQ or DP): confirm by serology or a clinical genotyping lab
 Kidd	not assessed	.	not assessed	no VCF record or BAM depth at any of its 41 sites on chr18
 MNS	not assessed	.	not assessed	no VCF record or BAM depth at any of its 2 sites on chr4
 Lutheran	not assessed	.	not assessed	no VCF record or BAM depth at any of its 1 site on chr19
@@ -29,7 +29,7 @@ HPA-11	not assessed	.	not assessed	no VCF record or BAM depth at any of its 1 si
 HPA-12	not assessed	.	not assessed	no VCF record or BAM depth at any of its 1 site on chr22
 HPA-13	not assessed	.	not assessed	no VCF record or BAM depth at any of its 1 site on chr5
 HPA-14	not assessed	.	not assessed	no VCF record or BAM depth at any of its 1 site on chr17
-HPA-15	HPA-15(a+b-)	15a/15a	high	lacks HPA-15b: a platelet antigen a person lacks can raise antibodies in a pregnancy (against the baby's platelets: fetal and neonatal alloimmune thrombocytopenia, FNAIT) or after a transfusion (post-transfusion purpura, refractoriness to platelet transfusions)
+HPA-15	HPA-15(a+b-)	15a/15a	low	lacks HPA-15b: a platelet antigen a person lacks can raise antibodies in a pregnancy (against the baby's platelets: fetal and neonatal alloimmune thrombocytopenia, FNAIT) or after a transfusion (post-transfusion purpura, refractoriness to platelet transfusions); no read quality (no GQ or DP): confirm by serology or a clinical genotyping lab
 HPA-16	not assessed	.	not assessed	no VCF record or BAM depth at any of its 1 site on chr17
 HPA-17	not assessed	.	not assessed	no VCF record or BAM depth at any of its 1 site on chr17
 HPA-18	not assessed	.	not assessed	no VCF record or BAM depth at any of its 1 site on chr5

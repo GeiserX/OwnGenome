@@ -1,7 +1,7 @@
 Blood groups of S, predicted from the genome (not a serological typing):
-  Kell      K-k- Kp(a-b-) Js(a-b-)             high
-  Kidd      Jk(a-b-)                           high
-  H         H- (Bombay, Oh)                    high
+  Kell      K-k- Kp(a-b-) Js(a-b-)             low
+  Kidd      Jk(a-b-)                           low
+  H         H- (Bombay, Oh)                    low
   ABO       Oh (Bombay)                        not determined
   RhD       not determined                     not determined
   RhCE      not determined                     not determined
@@ -14,7 +14,7 @@ Blood groups of S, predicted from the genome (not a serological typing):
   Vel       not determined                     not determined
   Langereis not determined                     not determined
   Junior    not determined                     not determined
-  Secretor  non-secretor                       high
+  Secretor  non-secretor                       low
   HPA-1     not determined                     not determined
   HPA-2     not determined                     not determined
   HPA-3     not determined                     not determined
