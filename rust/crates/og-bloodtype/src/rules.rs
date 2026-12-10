@@ -339,11 +339,16 @@ fn is_stray(s: &Site) -> bool {
 }
 
 /// Confidence from the sites a call used: low for a caveat, a stray
-/// allele or a weak call, else high. Another ALT at a null row's position is not that null
+/// allele, a weak call or a call that needs confirmation (an array call or
+/// one with no read quality), else high. Another ALT at a null row's position is not that null
 /// allele and leaves the antigens read, so it is only named in the note.
 fn level_of(used: &[&Site]) -> &'static str {
     for s in used {
-        if !s.row.caveat.is_empty() || (is_stray(s) && !s.row.is_null()) || !s.weak.is_empty() {
+        if !s.row.caveat.is_empty()
+            || (is_stray(s) && !s.row.is_null())
+            || !s.weak.is_empty()
+            || s.unverified.is_some()
+        {
             return "low";
         }
     }
@@ -361,6 +366,12 @@ fn notes_of(used: &[&Site], extra: Vec<String>) -> String {
         }
         if !s.weak.is_empty() {
             out.push(format!("{}: weak call ({})", s.row.hgvs, s.weak));
+        }
+        if let Some(why) = s.unverified {
+            let note = format!("{why}: confirm by serology or a clinical genotyping lab");
+            if !out.contains(&note) {
+                out.push(note);
+            }
         }
     }
     out.join("; ")
@@ -1604,6 +1615,7 @@ mod tests {
                     note: String::new(),
                     weak: String::new(),
                     phase: None,
+                    unverified: None,
                 },
             );
         }

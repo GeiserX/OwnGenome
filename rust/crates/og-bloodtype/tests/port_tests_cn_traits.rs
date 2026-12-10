@@ -181,8 +181,10 @@ fn vcf_with(name: &str, gt: &str, o: Line<'_>) -> String {
         "50",
         o.filt,
         ".",
-        "GT",
-        gt,
+        // A sequencing call: GQ and DP above the floors (a call without
+        // them reads low, as an unverified one).
+        "GT:GQ:DP",
+        &format!("{gt}:50:30"),
     ]
     .join("\t")
         + "\n"
@@ -193,7 +195,7 @@ fn vl(name: &str, gt: &str) -> String {
 }
 
 fn raw_line(chrom: &str, pos: i64, ref_: &str, alt: &str, gt: &str) -> String {
-    format!("{chrom}\t{pos}\t.\t{ref_}\t{alt}\t50\tPASS\t.\tGT\t{gt}\n")
+    format!("{chrom}\t{pos}\t.\t{ref_}\t{alt}\t50\tPASS\t.\tGT:GQ:DP\t{gt}:50:30\n")
 }
 
 /// Mean depth per region name, `*` for every other one.
@@ -1549,8 +1551,8 @@ fn s14_two_null_copies_need_no_pair_site() {
     );
     let two = run30(&[
         vl("JK_838", "0/1"),
-        vl("JK_02N21", "0|1:7").replace("\tGT\t", "\tGT:PS\t"),
-        vl("JK_01N32", "1|0:7").replace("\tGT\t", "\tGT:PS\t"),
+        vl("JK_02N21", "0|1:7").replace("\tGT:GQ:DP\t", "\tGT:PS:GQ:DP\t"),
+        vl("JK_01N32", "1|0:7").replace("\tGT:GQ:DP\t", "\tGT:PS:GQ:DP\t"),
     ]);
     c.eq(
         "two Kidd nulls with different null_on: the note names each allele's placement",

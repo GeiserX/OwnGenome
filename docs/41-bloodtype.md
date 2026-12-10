@@ -111,7 +111,7 @@ Confidence:
 
 - **high**: required marker genotypes were called and passed the confidence checks
 - **medium**: the system uses a prediction with incomplete null-marker evidence
-- **low**: a site in a region where short reads are unreliable, named in the note (RHCE exon 2 for C/c, which is RHD-like on a C allele; GYPA, GYPB and GYPE, which are near copies), markers that disagree, another allele at a site of a two-antigen pair, a weak call (see [Weak calls](#weak-calls)), or an ABO A allele (no variant shows A: it is a functional allele with neither c.802G>A nor c.803G>C, so a rare O allele that keeps c.261 or a weak A subgroup reads A too)
+- **low**: a site in a region where short reads are unreliable, named in the note (RHCE exon 2 for C/c, which is RHD-like on a C allele; GYPA, GYPB and GYPE, which are near copies), markers that disagree, another allele at a site of a two-antigen pair, a weak call (see [Weak calls](#weak-calls)), a genotyping array call or a call with neither GQ nor DP (the note says to confirm it by serology or a clinical genotyping lab), or an ABO A allele (no variant shows A: it is a functional allele with neither c.802G>A nor c.803G>C, so a rare O allele that keeps c.261 or a weak A subgroup reads A too)
 - **not determined**: a required genotype was missing, null-marker phase was ambiguous, or RhD had insufficient depth or unresolved pseudogene or hybrid evidence
 - **not assessed**: no VCF genotype or coverage evidence at any of the system's sites
 

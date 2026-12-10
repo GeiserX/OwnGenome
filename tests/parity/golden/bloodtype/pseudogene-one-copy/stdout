@@ -1,9 +1,9 @@
 Blood groups of S, predicted from the genome (not a serological typing):
   Kell      K+k- Kp not determined Js not determined low
   ABO       not determined                     not determined
-  RhD       D-                                 high
+  RhD       D-                                 low
   RhCE      not determined                     not determined
-  Duffy     Fy(a+b-)                           medium
+  Duffy     Fy(a+b-)                           low
   Kidd      not determined                     not determined
   MNS       not determined                     not determined
   Lutheran  not determined                     not determined
@@ -29,7 +29,7 @@ Blood groups of S, predicted from the genome (not a serological typing):
   HPA-12    not determined                     not determined
   HPA-13    not determined                     not determined
   HPA-14    not determined                     not determined
-  HPA-15    HPA-15(a+b-)                       high
+  HPA-15    HPA-15(a+b-)                       low
   HPA-16    not determined                     not determined
   HPA-17    not determined                     not determined
   HPA-18    not determined                     not determined

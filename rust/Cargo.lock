@@ -913,6 +913,7 @@ version = "1.0.0"
 dependencies = [
  "flate2",
  "indexmap",
+ "og-clinvar",
  "og-cn",
  "og-filters",
  "og-io",

@@ -29,13 +29,10 @@ fn dir(name: &str) -> PathBuf {
 const HEAD: &str =
     "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
 
-/// A one-sample VCF record at the marker `name`.
+/// A one-sample VCF record at the marker `name`: a sequencing call with GQ
+/// and DP above the floors.
 fn rec(name: &str, gt: &str) -> String {
-    let m = &read_markers(&markers()).unwrap()[name];
-    format!(
-        "{}\t{}\t.\t{}\t{}\t50\tPASS\t.\tGT\t{gt}\n",
-        m.chrom, m.pos, m.ref_, m.alt
-    )
+    recf(name, "GT", gt)
 }
 
 /// Explicit reference genotypes for the markers of a synthetic sample.
@@ -45,7 +42,7 @@ fn reference_records() -> Vec<String> {
         .values()
         .map(|m| {
             format!(
-                "{}\t{}\t.\t{}\t{}\t50\tPASS\t.\tGT\t0/0\n",
+                "{}\t{}\t.\t{}\t{}\t50\tPASS\t.\tGT:GQ:DP\t0/0:50:30\n",
                 m.chrom, m.pos, m.ref_, m.alt
             )
         })
@@ -293,8 +290,8 @@ fn phased_null_markers_count_chromosomes() {
             .values()
             .filter(|m| m.system == "H")
             .map(|m| match m.name.as_str() {
-                "FUT1_01N01" => rec(&m.name, gt1).replace("\tGT\t", "\tGT:PS\t"),
-                "FUT1_01N02" => rec(&m.name, gt2).replace("\tGT\t", "\tGT:PS\t"),
+                "FUT1_01N01" => recf(&m.name, "GT:PS", gt1),
+                "FUT1_01N02" => recf(&m.name, "GT:PS", gt2),
                 _ => rec(&m.name, "0/0"),
             })
             .collect();
@@ -375,9 +372,9 @@ fn an_index_older_than_its_vcf_is_not_used() {
     assert_eq!(how, Access::Stream);
 }
 
-/// A one-sample VCF record line.
+/// A one-sample VCF record line: a sequencing call with GQ and DP.
 fn line(chrom: &str, pos: i64, r: &str, alt: &str, filt: &str, gt: &str) -> String {
-    format!("{chrom}\t{pos}\t.\t{r}\t{alt}\t50\t{filt}\t.\tGT\t{gt}\n")
+    format!("{chrom}\t{pos}\t.\t{r}\t{alt}\t50\t{filt}\t.\tGT:GQ:DP\t{gt}:50:30\n")
 }
 
 /// `records` (sorted, under 64 KiB) as a plain VCF and as a bgzipped VCF
@@ -712,7 +709,17 @@ fn incompatible_null_alt_dosages_are_no_call_in_both_readers() {
 }
 
 /// A one-sample VCF record at the marker `name` with these FORMAT keys and values.
+/// A record with the FORMAT keys `fmt`. Without GQ, DP or MIN_DP it gets
+/// GQ 50 and DP 30: a sequencing call (one with neither reads low).
 fn recf(name: &str, fmt: &str, smp: &str) -> String {
+    let (fmt, smp) = if ["GQ", "DP", "MIN_DP"]
+        .iter()
+        .any(|k| fmt.split(':').any(|f| f == *k))
+    {
+        (fmt.to_owned(), smp.to_owned())
+    } else {
+        (format!("{fmt}:GQ:DP"), format!("{smp}:50:30"))
+    };
     let m = &read_markers(&markers()).unwrap()[name];
     format!(
         "{}\t{}\t.\t{}\t{}\t50\tPASS\t.\t{fmt}\t{smp}\n",
@@ -1017,4 +1024,66 @@ fn a_weak_subgroup_call_is_named_and_h_deficiency_is_reported_without_abo_marker
         t["ABO"][..2],
         ["H-deficient (Bombay subtype not determined)", "."]
     );
+}
+
+/// A genotyping array call, or a call with neither GQ nor DP, is not a
+/// read-supported genotype: the row it decides reads low, with a note to
+/// confirm it. A sequencing call with GQ and DP keeps its level.
+#[test]
+fn array_and_gt_only_calls_read_low_with_a_confirmation_note() {
+    let d = dir("unverified");
+    let m = read_markers(&markers()).unwrap()["JK_01N06"].clone();
+    let raw = |fmt: &str, smp: &str| {
+        format!(
+            "{}\t{}\t.\t{}\t{}\t50\tPASS\t.\t{fmt}\t{smp}\n",
+            m.chrom, m.pos, m.ref_, m.alt
+        )
+    };
+    let kidd = |head: &str, record: String| {
+        let vcf = d.join("u.vcf");
+        std::fs::write(&vcf, format!("{head}{record}")).unwrap();
+        let files = Files {
+            vcf: vcf.to_string_lossy().into_owned(),
+            markers: markers(),
+            depth: None,
+            cn_loci: Some(cn_loci()),
+            out: d.join("u.tsv").to_string_lossy().into_owned(),
+            evidence: d.join("ue.tsv").to_string_lossy().into_owned(),
+        };
+        report(&files).unwrap();
+        std::fs::read_to_string(&files.out)
+            .unwrap()
+            .lines()
+            .find(|l| l.starts_with("Kidd\t"))
+            .unwrap()
+            .split('\t')
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let chip = HEAD.replace("#CHROM", "##source=OwnGenome-chip-to-vcf\n#CHROM");
+    let confirm = "confirm by serology or a clinical genotyping lab";
+
+    let seq = kidd(HEAD, raw("GT:GQ:DP", "1/1:50:30"));
+    assert_eq!(seq[1..4], ["Jk(a-b-)", "null/null", "high"], "{seq:?}");
+    assert!(!seq[4].contains(confirm), "{seq:?}");
+
+    let gt_only = kidd(HEAD, raw("GT", "1/1"));
+    assert_eq!(
+        gt_only[1..4],
+        ["Jk(a-b-)", "null/null", "low"],
+        "{gt_only:?}"
+    );
+    assert!(
+        gt_only[4].contains(&format!("no read quality (no GQ or DP): {confirm}")),
+        "{gt_only:?}"
+    );
+
+    for record in [raw("GT", "1/1"), raw("GT:GQ:DP", "1/1:50:30")] {
+        let array = kidd(&chip, record);
+        assert_eq!(array[1..4], ["Jk(a-b-)", "null/null", "low"], "{array:?}");
+        assert!(
+            array[4].contains(&format!("genotyping array call: {confirm}")),
+            "{array:?}"
+        );
+    }
 }
