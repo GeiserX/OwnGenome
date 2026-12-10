@@ -85,8 +85,8 @@ const USAGE: &str =
        og live serve hash-password
 ";
 
-/// What `og live serve --help` prints: [`USAGE`], what the command does,
-/// each option and the docs page. An error prints [`USAGE`] alone.
+/// What `og live serve --help` prints: `USAGE`, what the command does,
+/// each option and the docs page. An error prints `USAGE` alone.
 pub const HELP: &str = "
 The live site: a browser page that follows each run under GENOME_DIR as it
 goes, and shows its results once it ends. It listens on 127.0.0.1:8787 and
