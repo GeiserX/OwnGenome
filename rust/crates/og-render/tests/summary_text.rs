@@ -91,7 +91,7 @@ fn bash_and_nextflow_show_the_collected_counts_and_rows() {
     let nf = Sample::new("report-nextflow", "S");
     put_nextflow(&nf);
     with_reports(&nf, |txt, html| {
-        has(txt, &["Autosomal ROH > 5MB: 1", "31.2x"]);
+        has(txt, &["Autosomal ROH > 5 Mb: 1", "31.2x"]);
         has(html, &["31.2x", "B*07:02:01", "B*08:01:01"]);
     });
 }
@@ -1308,7 +1308,7 @@ fn roh_and_telomere_reports_explain_masking_and_the_read_floor() {
         has(
             txt,
             &[
-                "Left out in centromere and heterochromatin bands: 46.5 MB",
+                "Left out in centromere and heterochromatin bands: 46.5 Mb",
                 "No population allele frequencies were used",
                 "Segments on chrX/chrY, not counted: 1",
                 "Intratelomeric reads: 40",
@@ -1411,7 +1411,7 @@ fn roh_reports_distinguish_an_upd_hint_from_a_relationship_band() {
         for report in [txt, html] {
             has(
                 report,
-                &["chr15 carries 81.5 MB", "15q11-q13 (SNRPN, UBE3A)"],
+                &["chr15 carries 81.5 Mb", "15q11-q13 (SNRPN, UBE3A)"],
             );
             assert!(!report.contains("Prader-Willi"));
             assert!(!report.contains("Angelman"));
@@ -1437,9 +1437,9 @@ fn roh_reports_distinguish_an_upd_hint_from_a_relationship_band() {
         for report in [txt, html] {
             has(
                 report,
-                &["chr2 carries 25.1 MB, more than 50% of the length"],
+                &["chr2 carries 25.1 Mb, more than 50% of the length"],
             );
-            assert!(!report.contains("MB, 50%"));
+            assert!(!report.contains("Mb, 50%"));
         }
     });
     put_roh_spread(&d);
@@ -1768,4 +1768,35 @@ fn rendering_an_opted_out_report_requires_a_filtered_summary_and_marks_the_outpu
     ] {
         assert!(!report.contains(hidden), "{hidden}");
     }
+}
+
+/// Megabases are Mb; MB is megabytes. No report text spells a length MB.
+#[test]
+fn lengths_are_megabases_not_megabytes() {
+    fn walk(dir: &std::path::Path, bad: &mut Vec<String>) {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                walk(&p, bad);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                let text = std::fs::read_to_string(&p).unwrap();
+                for (i, line) in text.lines().enumerate() {
+                    let megabytes = |w: &str| {
+                        w.strip_suffix("MB")
+                            .is_some_and(|n| n.chars().all(|c| c.is_ascii_digit()))
+                    };
+                    let mut words = line.split(|c: char| !c.is_ascii_alphanumeric() && c != '_');
+                    if words.any(megabytes) {
+                        bad.push(format!("{}:{}: {line}", p.display(), i + 1));
+                    }
+                }
+            }
+        }
+    }
+    let mut bad = Vec::new();
+    walk(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut bad,
+    );
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
 }

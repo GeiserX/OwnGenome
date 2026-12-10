@@ -264,7 +264,7 @@ pub const ROH_UPD_NOTE: &str = "Long runs concentrated on one chromosome, with f
     a methylation test of that region tests for its imprinting disorder; on its own it does \
     not prove a UPD (docs/11-roh-analysis.md).";
 pub const ROH_F_NOTE: &str =
-    "F_ROH is the share of the autosomes (outside the bands) in runs of 5 MB or more.";
+    "F_ROH is the share of the autosomes (outside the bands) in runs of 5 Mb or more.";
 pub const ROH_BAND_NOTE: &str = "The band is the row of docs/11-roh-analysis.md's table it is nearest to: an average, \
     and neighbouring rows overlap, so it is consistent with that relationship, not a proof \
     of it.";

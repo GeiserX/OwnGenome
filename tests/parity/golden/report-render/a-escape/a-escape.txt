@@ -351,18 +351,18 @@
 ## Runs of Homozygosity
 ---
   [partial: covers 1 of 22 autosomes]
-  Segments: 3  Total: 37.5 MB  Largest: 27.0 MB
-  Autosomal ROH > 5MB: 2
-    chr2:10000001-17000000  7.0MB
-    chr15:23000001-50000000  27.0MB
-  F_ROH: 0.0128 (34.0 MB in runs of 5 MB or more); nearest: no band (one chromosome holds most of the runs)
+  Segments: 3  Total: 37.5 Mb  Largest: 27.0 Mb
+  Autosomal ROH > 5 Mb: 2
+    chr2:10000001-17000000  7.0 Mb
+    chr15:23000001-50000000  27.0 Mb
+  F_ROH: 0.0128 (34.0 Mb in runs of 5 Mb or more); nearest: no band (one chromosome holds most of the runs)
   Sites on all 22 autosomes; marker presence does not establish callable breadth or copy neutrality.
-  ** chr15 carries 27.0 MB, more than 50% of the length in runs of 5 MB or more: both copies may come from one parent (uniparental isodisomy) **
+  ** chr15 carries 27.0 Mb, more than 50% of the length in runs of 5 Mb or more: both copies may come from one parent (uniparental isodisomy) **
   Long chromosome-focused ROH; investigate possible isodisomy. A deletion, acquired loss of heterozygosity or shared ancestry can give this pattern. Copy neutrality and parental origin are not established; check copy-number results and parents' genotypes. Heterodisomy can leave no ROH.
   Imprinted region on chr15: 15q11-q13 (SNRPN, UBE3A) (PMID 22237428;27615419)
   Long runs concentrated on one chromosome, with few elsewhere, are the sign of isodisomy: both copies of that chromosome from one parent. They can also be chance in a child of related parents. Which parent gave both copies cannot be told without the parents' samples, and a heterodisomy (two different copies from one parent) leaves no runs at all. The parents' genotypes confirm a UPD. Where an imprinted region is listed, a methylation test of that region tests for its imprinting disorder; on its own it does not prove a UPD (docs/11-roh-analysis.md).
-  F_ROH is the share of the autosomes (outside the bands) in runs of 5 MB or more.
-  Left out in centromere and heterochromatin bands: 46.5 MB
+  F_ROH is the share of the autosomes (outside the bands) in runs of 5 Mb or more.
+  Left out in centromere and heterochromatin bands: 46.5 Mb
   Segments on chrX/chrY, not counted: 1
   Autosomes only: chrX and chrY are left out, and so is the part of a segment in a centromere or heterochromatin band (GRCh38 cytoband acen, gvar, stalk), where few markers map. No population allele frequencies were used (bcftools roh --AF-dflt 0.4): read the total and the short segments as rough; the long segments are the signal.
 

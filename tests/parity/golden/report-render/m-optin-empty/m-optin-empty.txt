@@ -93,8 +93,8 @@
 
 ## Runs of Homozygosity
 ---
-  Segments: 0  Total: 0.0 MB  Largest: 0.0 MB
-  Autosomal ROH > 5MB: 0
+  Segments: 0  Total: 0.0 Mb  Largest: 0.0 Mb
+  Autosomal ROH > 5 Mb: 0
   Autosomes only: chrX and chrY are left out, and so is the part of a segment in a centromere or heterochromatin band (GRCh38 cytoband acen, gvar, stalk), where few markers map. No population allele frequencies were used (bcftools roh --AF-dflt 0.4): read the total and the short segments as rough; the long segments are the signal.
 
 ################################################################################
