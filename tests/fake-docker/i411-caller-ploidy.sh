@@ -23,9 +23,13 @@
 #                  ploidy.
 #   03d Octopus    `male` runs Octopus twice, the haploid regions with
 #                  --contig-ploidies chrX=1 chrY=1 and the rest with MT=1
-#                  chrM=1, and joins the two VCFs. Female and unspecified-sex
-#                  calls keep Octopus' default ploidy. Bounded regions use the
-#                  same coordinates for all three cases.
+#                  chrM=1, and joins the two VCFs. `female` runs once on
+#                  every contig but chrY (an XX genome has none), with no
+#                  ploidy option, and stops when only chrY was asked for; no
+#                  sex keeps Octopus' default (chrY called haploid). The two
+#                  record different sexes, so neither reuses the other's VCF.
+#                  Bounded regions use the same coordinates for all three
+#                  cases.
 #   All four      a cut at the PARs that fails part way (here at the chrX unit)
 #                  stops a male run with exit 1 before any call, and leaves no
 #                  result to reuse.
@@ -262,19 +266,31 @@ docker_log_has 'bcftools concat -a -D .*/vcf_octopus/ploidy/001\.vcf\.gz /genome
 test -s "${OD}/sample1.vcf.gz.tbi" || fail "03d male ended without the index"
 grep -q '^INTERVALS= sex=male bam=' "${OD}/sample1.run" || fail "03d male did not record sex=male"
 [ ! -e "${OD}/ploidy" ] || fail "03d kept its ploidy folder"
-# A female run calls again, once, as before: no region file, no ploidy.
+# A female run calls again, once, on every contig but chrY, with no ploidy:
+# Octopus 0.7.4 stops on a ploidy of 0, so chrY is left out of the regions.
 fresh
 run_expect 0 octopus-female "${SCRIPTS}/03d-octopus.sh" sample1 female
-output_has octopus-female "^Ploidy: female, every contig diploid but chrY and chrM \(Octopus' default\)"
+output_has octopus-female "^Ploidy: female, chrY not called \(left out of the calling regions\)"
 [ "$(octopus_runs)" -eq 1 ] || fail "03d female did not run Octopus once"
-[ "$(count ' octopus .*(--regions-file|--contig-ploidies)')" -eq 0 ] || fail "03d female passed a region file or a ploidy"
+[ "$(count ' octopus .*--contig-ploidies')" -eq 0 ] || fail "03d female passed a ploidy"
+same "03d female: the regions, chrY left out" "$(calls octopus)" \
+  $'dip\tchr1:0-248956422,chrX:0-156040895,chrM:0-16569,'
+grep -q '^INTERVALS= sex=female bam=' "${OD}/sample1.run" || fail "03d female did not record sex=female"
+[ ! -e "${OD}/ploidy" ] || fail "03d female kept its ploidy folder"
+# No sex keeps Octopus' default (chrY haploid), so the female VCF is not reused.
+fresh
+run_expect 0 octopus-nosex "${SCRIPTS}/03d-octopus.sh" sample1
+output_has octopus-nosex "^Ploidy: no sex given, chrX is called diploid and chrY haploid"
+[ "$(octopus_runs)" -eq 1 ] || fail "03d with no sex reused the female call"
+[ "$(count ' octopus .*(--regions-file|--contig-ploidies)')" -eq 0 ] || fail "03d with no sex passed a region file or a ploidy"
+grep -q '^INTERVALS= bam=' "${OD}/sample1.run" || fail "03d with no sex recorded a sex"
 # Both bases of 100-101 and the single base 200 reach every calling path.
 for sex in male female unspecified; do
   fresh
   octopus_args=(sample1)
   if [ "$sex" = unspecified ]; then
     # Simulate the old female/unspecified run record. The fix must recall it.
-    sed 's/ interval_coordinates=1-based-inclusive$//' "${OD}/sample1.run" > "${OD}/sample1.run.old"
+    sed -e 's/ interval_coordinates=1-based-inclusive$//' -e 's/ sex=female / /' "${OD}/sample1.run" > "${OD}/sample1.run.old"
     mv -f "${OD}/sample1.run.old" "${OD}/sample1.run"
   else
     octopus_args+=("$sex")
@@ -284,6 +300,12 @@ for sex in male female unspecified; do
   same "03d ${sex} bounded intervals" "$(calls octopus)" $'dip\tchr1:99-101,chr1:199-200,'
 done
 output_has octopus-unspecified-intervals '^Ploidy: no sex given'
+# A female run asked for chrY only has nothing to call: it stops before Octopus.
+fresh
+INTERVALS=chrY run_expect 1 octopus-female-chry "${SCRIPTS}/03d-octopus.sh" sample1 female
+output_has octopus-female-chry "ERROR: no calling regions left: a female sample's chrY is not called"
+[ "$(octopus_runs)" -eq 0 ] || fail "03d female called chrY"
+[ ! -e "${OD}/ploidy" ] || fail "03d female kept its ploidy folder after it stopped"
 
 # The last base of PAR1 and the first base beyond it go to separate runs.
 fresh

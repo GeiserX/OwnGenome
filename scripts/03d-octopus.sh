@@ -12,16 +12,17 @@
 # pseudoautosomal regions (assets/par_grch38.bed), as step 03 does, so a male
 # sample gets no impossible heterozygous call there. Octopus sets ploidy per
 # contig (--contig-ploidies), not per region, so those parts are called in a
-# run of their own and joined with the rest. `female` calls every contig as
-# Octopus does by default: diploid, except chrY and chrM, which it calls
-# haploid. With no sex, the sex run-all.sh recorded for the sample in
-# logs/run_status.tsv counts; with none there either, Octopus' default holds
-# and a note says so.
+# run of their own and joined with the rest. `female` leaves chrY out of the
+# calling regions (an XX genome has no chrY, and reads placed there are
+# mismapped; Octopus refuses a ploidy of 0), calls chrM haploid and every
+# other contig diploid. With no sex, the sex run-all.sh recorded for the
+# sample in logs/run_status.tsv counts; with none there either, Octopus'
+# default holds (chrY and chrM haploid, so chrY is called) and a note says so.
 #
 # Rerun: a finished VCF with its index, called with the same INTERVALS, sex
-# (male, or not), BAM (the same file content), reference and image, is kept
-# (run-all.sh runs this step on every invocation with EXTRA_CALLERS=octopus);
-# delete it to call again.
+# (male, female or none), BAM (the same file content), reference and image, is
+# kept (run-all.sh runs this step on every invocation with
+# EXTRA_CALLERS=octopus); delete it to call again.
 set -euo pipefail
 
 SAMPLE=${1:?Usage: $0 <sample_name> [male|female]}
@@ -40,8 +41,8 @@ echo "=== Octopus: ${SAMPLE} ==="
 echo "BAM: ${BAM}"
 case "$SEX" in
   male) ploidy_line male ;;
-  female) echo "Ploidy: female, every contig diploid but chrY and chrM (Octopus' default)" ;;
-  *) echo "Ploidy: no sex given, chrX is called diploid (chrY and chrM haploid, Octopus' default). Pass male or female as the second argument." ;;
+  female) echo "Ploidy: female, chrY not called (left out of the calling regions), chrM haploid, every other contig diploid" ;;
+  *) echo "Ploidy: no sex given, chrX is called diploid and chrY haploid (Octopus' default, chrM haploid too). Pass male or female as the second argument." ;;
 esac
 
 # Validate inputs
@@ -54,17 +55,17 @@ done
 
 # A finished VCF is reused only when it is complete (a whole BGZF file with a
 # VCF header), its index is there, and it was called the way this run would
-# call it: RUN_FILE, written last, holds INTERVALS, sex=male for a male
-# sample, the BAM's path, the reference and the image on its first line, then
-# the BAM's input_stamp (size, modification time and the sha256 of its first
-# and last MiB). A file cut
-# short by a killed run, a VCF without its .tbi, a VCF of other INTERVALS and
-# one called from another BAM, even under the same name, are called again. A
-# female sample and one of no sex are called the same way, so they share a
-# record.
+# call it: RUN_FILE, written last, holds INTERVALS, sex=male or sex=female
+# when a sex is given, the BAM's path, the reference and the image on its
+# first line, then the BAM's input_stamp (size, modification time and the
+# sha256 of its first and last MiB). A file cut short by a killed run, a VCF
+# without its .tbi, a VCF of other INTERVALS and one called from another BAM,
+# even under the same name, are called again. A female sample (no chrY) and
+# one of no sex (chrY haploid) are called differently, so neither reuses the
+# other's VCF.
 OUT="${OUTPUT_DIR}/${SAMPLE}.vcf.gz"
 RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
-RUN_DESC="INTERVALS=${INTERVALS:-}$([ "$SEX" != male ] || echo ' sex=male') bam=${BAM} reference=${REF_FASTA} image=${OCTOPUS_IMAGE}"
+RUN_DESC="INTERVALS=${INTERVALS:-}$(case "$SEX" in male | female) echo " sex=${SEX}" ;; esac) bam=${BAM} reference=${REF_FASTA} image=${OCTOPUS_IMAGE}"
 # Recall bounded non-male runs made before both paths used the same coordinates.
 if [[ "$SEX" != male && "${INTERVALS:-}" == *:* ]]; then
   RUN_DESC+=" interval_coordinates=1-based-inclusive"
@@ -109,11 +110,24 @@ run_octopus() {
 }
 
 # Both paths interpret INTERVALS as 1-based inclusive. Male calls also need
-# the BED for a whole-genome run, so ploidy_units can split at the PARs.
+# the BED for a whole-genome run, so ploidy_units can split at the PARs, and
+# female calls so chrY can be left out.
 UNITS_DIR="${OUTPUT_DIR}/ploidy"
 CALL_BED=
-if [ "$SEX" = male ] || [ -n "${INTERVALS:-}" ]; then
+if [ "$SEX" = male ] || [ "$SEX" = female ] || [ -n "${INTERVALS:-}" ]; then
   CALL_BED=$(SCATTER=false scatter_beds "$UNITS_DIR" "${INTERVALS:-}") || exit 1
+fi
+if [ "$SEX" = female ]; then
+  # An XX genome has no chrY, so reads placed there are mismapped: leave chrY
+  # out rather than call it haploid. Octopus 0.7.4's single-sample caller
+  # stops on a ploidy of 0, so --contig-ploidies chrY=0 cannot do this.
+  awk -F'\t' '$1 != "chrY" && $1 != "Y"' "$CALL_BED" > "${CALL_BED}.tmp"
+  mv -f "${CALL_BED}.tmp" "$CALL_BED"
+  if [ ! -s "$CALL_BED" ]; then
+    echo "ERROR: no calling regions left: a female sample's chrY is not called (INTERVALS=${INTERVALS:-})." >&2
+    rm -rf "$UNITS_DIR"
+    exit 1
+  fi
 fi
 
 echo "Running Octopus (this takes 2-4 hours for 30X WGS)..."
