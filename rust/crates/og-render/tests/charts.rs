@@ -786,14 +786,16 @@ fn frozen() -> Vec<(&'static str, Value)> {
 
 /// The FNV-1a of the charts JSON `bin/report_charts.py` wrote at commit
 /// 65095e97 for each frozen summary (render_report.py --charts-json). A
-/// deliberate change to a chart changes its vector: say so in the PR.
+/// deliberate change to a chart changes its vector: say so in the PR. The
+/// ClinVar chart's caveat (CLINVAR_FREQ_NOTE) no longer says a hit above 1% in
+/// gnomAD is unlikely to be high penetrance, which changed every vector.
 const ORACLE: [(&str, u64); 6] = [
-    ("fixture", 0x0fb8_e455_9f1d_5688),
-    ("no-hit", 0x97e4_dae4_149c_3c39),
-    ("no-panel", 0xd855_b5d4_785b_2c3a),
-    ("no-sites", 0xa570_9eae_3ca9_1850),
-    ("sv-mca", 0x003a_8f9c_2441_ba65),
-    ("edge", 0xca4a_fec8_1f14_13d8),
+    ("fixture", 0x15b1_334f_ee8e_6d2a),
+    ("no-hit", 0xd1e1_7d60_2ad6_1867),
+    ("no-panel", 0x8d47_6c6d_660f_b804),
+    ("no-sites", 0x107d_cbbe_9f55_57ee),
+    ("sv-mca", 0x0908_2c34_45b9_b337),
+    ("edge", 0xd47c_925e_f650_7c26),
 ];
 
 #[test]
