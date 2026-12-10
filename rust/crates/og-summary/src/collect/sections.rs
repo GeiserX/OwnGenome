@@ -679,7 +679,7 @@ impl Callability {
 
     /// Marks the unread genes of the male-specific part of chrY as having
     /// no Y chromosome to read, for a sample whose sex chromosomes show
-    /// none ([`super::no_y_chromosome`]). They then leave the count. A
+    /// none (`super::no_y_chromosome`). They then leave the count. A
     /// gene there that was read says the Y is there after all, so nothing
     /// is marked.
     pub fn without_y(&mut self) {
