@@ -726,3 +726,40 @@ fn widgets_keep_their_source_values_and_have_browser_drawers() {
     .unwrap();
     assert_eq!(field(y, "path"), &want);
 }
+
+/// Step 48's caveat on an X-linked recessive rank scored without the
+/// proband's sex reaches the live card and the gene's finding; a rank
+/// without one gets neither.
+#[test]
+fn red_first_an_exomiser_rank_keeps_its_sex_caveat() {
+    const WHY: &str =
+        "The sex was not given, so a heterozygous chrX call was scored as if hemizygous.";
+    let work = Work::new("exomiser-sex-caveat");
+    let input = format!(
+        r#"{{"sections":{{"exomiser":{{"state":"ok","data":{{"genes":[
+        {{"rank":"1","gene":"DMD","moi":"XR","exomiser_score":"0.950","caveat":"{WHY}",
+          "variants":[{{"variant":"X:100 A>G","genotype":"0/1","hgvs":"c.1A>G","acmg":".","disease":"."}}]}},
+        {{"rank":"2","gene":"GENEB","moi":"AD","exomiser_score":"0.900",
+          "variants":[{{"variant":"1:100 A>G","genotype":"0/1","hgvs":"c.2A>G","acmg":".","disease":"."}}]}}]}}}}}}}}"#
+    );
+    let doc = results(&summary(&work, &input), &[]);
+    let lines: Vec<&str> = list(field(card(&doc, "exomiser"), "lines"))
+        .iter()
+        .map(text)
+        .collect();
+    assert_eq!(lines, [format!("DMD (rank 1, XR): {WHY}")]);
+    let findings = list(field(&doc, "findings"));
+    let finding = |id: &str| {
+        let f = findings
+            .iter()
+            .find(|f| text(field(f, "id")) == id)
+            .unwrap_or_else(|| panic!("no {id} in {findings:?}"));
+        text(field(f, "text")).to_owned()
+    };
+    assert!(
+        finding("exomiser-dmd").ends_with(WHY),
+        "{}",
+        finding("exomiser-dmd")
+    );
+    assert!(!finding("exomiser-geneb").contains(WHY));
+}

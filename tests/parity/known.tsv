@@ -798,3 +798,8 @@ exomiser	prepare-no-obo	terms.tsv	the terms file records the proband's sex Exomi
 exomiser	prepare-hg19	terms.tsv	the terms file records the proband's sex Exomiser was given (proband_sex), unknown with no --sex
 exomiser	prepare-family	terms.tsv	the terms file records the proband's sex, from the pedigree in the family mode
 exomiser	prepare-bad-assembly	stderr	the usage line names the new --sex option
+exomiser	report-top-3	top.tsv	the top table ends in a caveat column for an X-linked recessive rank scored without the proband sex; "." on every row here
+exomiser	report-top-default	top.tsv	the top table ends in a caveat column for an X-linked recessive rank scored without the proband sex; "." on every row here
+exomiser	report-top-1	top.tsv	the top table ends in a caveat column for an X-linked recessive rank scored without the proband sex; "." on every row here
+exomiser	report-header-only	top.tsv	the top table ends in a caveat column for an X-linked recessive rank scored without the proband sex; "." on every row here
+exomiser	report-family	top.tsv	the top table ends in a caveat column for an X-linked recessive rank scored without the proband sex; "." on every row here

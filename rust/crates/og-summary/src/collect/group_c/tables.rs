@@ -1607,6 +1607,17 @@ pub fn exomiser(c: &Ctx<'_>) -> Out {
                 .fold(Obj::new(), |o, k| o.set(k, cell(r, k)));
             genes.push((rank, o, Vec::new()));
         }
+        // The rank's caveat (step 48's `caveat` column): an X-linked
+        // recessive rank scored without the proband's sex.
+        if let Some(why) = r
+            .get("caveat")
+            .flatten()
+            .filter(|w| !w.is_empty() && *w != ".")
+            && let Some(g) = genes.last_mut()
+            && !g.1.0.contains_key("caveat")
+        {
+            g.1.put("caveat", s(why));
+        }
         let v = [
             "variant",
             "genotype",
@@ -1831,6 +1842,41 @@ S\tN150-115\t9\t18\t0\t5\t.\t6108\t10\tsynthetic\ttables\t.\n",
             count_terms(&crate::collect::scan::FolderIndex::walk(path)),
             1
         );
+    }
+
+    /// Red first: step 48's `caveat` column (an X-linked recessive rank
+    /// scored without the proband's sex) reaches the rank's data; a rank
+    /// with `.` gets no caveat.
+    #[test]
+    fn red_first_an_exomiser_rank_keeps_its_caveat() {
+        let d = crate::testutil::Dir::new("exomiser-caveat");
+        d.put(
+            "sample/exomiser/S_exomiser_top.tsv",
+            "rank\tgene\tmoi\texomiser_score\tphenotype_score\tvariant\tgenotype\tconsequence\thgvs\tacmg\tdisease\tcaveat\n\
+             1\tDMD\tXR\t0.950\t0.900\tX:100 A>G\t0/1\tstop_gained\t.\t.\t.\tSex not given.\n\
+             1\tDMD\tXR\t0.950\t0.900\tX:200 A>G\t0/1\tstop_gained\t.\t.\t.\tSex not given.\n\
+             2\tGENEB\tAD\t0.900\t0.800\t1:100 A>G\t0/1\tmissense_variant\t.\t.\t.\t.\n",
+        );
+        let root = d.path("sample");
+        let index = crate::collect::scan::FolderIndex::walk(std::path::Path::new(&root));
+        let c = Ctx {
+            sample: "S",
+            dir: &root,
+            assets: "",
+            tables: "",
+            index: &index,
+            secondary_findings: true,
+        };
+        let (_, data) = exomiser(&c).unwrap().unwrap();
+        let Some(Value::Array(genes)) = text_at(&data, "genes") else {
+            panic!("missing genes");
+        };
+        assert_eq!(genes.len(), 2);
+        assert_eq!(
+            text_at(&genes[0], "caveat"),
+            Some(&Value::Str("Sex not given.".into()))
+        );
+        assert_eq!(text_at(&genes[1], "caveat"), None);
     }
 
     #[test]

@@ -165,6 +165,17 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let mut hits = Vec::new();
             for g in array(d, "genes")? {
                 object_row(g)?;
+                // An X-linked recessive rank scored without the proband's
+                // sex carries step 48's caveat.
+                if truthy(val(g, "caveat")) {
+                    out.lines.push(format!(
+                        "{} (rank {}, {}): {}",
+                        text(val(g, "gene")),
+                        text(val(g, "rank")),
+                        text(val(g, "moi")),
+                        text(val(g, "caveat"))
+                    ));
+                }
                 let variants = array(g, "variants")?;
                 let entries = if variants.is_empty() {
                     &[Value::Null]

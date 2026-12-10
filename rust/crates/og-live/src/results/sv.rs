@@ -829,7 +829,16 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                     "exomiser",
                     &["exomiser", &text_or_null(gene)],
                     title,
-                    "A ranking to bring to a clinical geneticist, not a diagnosis.",
+                    // An X-linked recessive rank scored without the
+                    // proband's sex carries step 48's caveat.
+                    if truthy(val(x, "caveat")) {
+                        format!(
+                            "A ranking to bring to a clinical geneticist, not a diagnosis. {}",
+                            text(val(x, "caveat"))
+                        )
+                    } else {
+                        "A ranking to bring to a clinical geneticist, not a diagnosis.".to_owned()
+                    },
                 )
                 .gene(gene)
                 .evidence_fields(x, &[("Score", "exomiser_score"), ("Inheritance", "moi")]),

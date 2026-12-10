@@ -428,6 +428,50 @@ fn the_exomiser_section_in_both_reports() {
     );
 }
 
+/// Red first: step 48's caveat on an X-linked recessive rank scored
+/// without the proband's sex shows in the text and the HTML report, beside
+/// that rank only.
+#[test]
+fn red_first_the_exomiser_sex_caveat_in_both_reports() {
+    const WHY: &str =
+        "The sex was not given, so a heterozygous chrX call was scored as if hemizygous.";
+    let xr = format!(
+        r#"{{"rank": "1", "gene": "DMD", "moi": "XR", "exomiser_score": "0.950", "phenotype_score": "0.900",
+  "caveat": "{WHY}", "variants": [{}]}}"#,
+        variant("chrX:100 A>G", "0/1", "PATHOGENIC")
+    );
+    let data = format!(
+        r#"{{"terms": [{{"id": "HP:0003560", "label": "Muscular dystrophy"}}], "genes": [{xr}, {}]}}"#,
+        gene(
+            "2",
+            "GENEB",
+            &[variant("chr6:1000 G>A", "0/1", "UNCERTAIN_SIGNIFICANCE")]
+        )
+    );
+    let json = summary(
+        &[(
+            "exomiser",
+            "Symptom-driven ranking (Exomiser)",
+            "48",
+            "ok",
+            &data,
+        )],
+        "",
+    );
+    let (txt, page) = both(&json);
+    let lines: Vec<&str> = txt.lines().collect();
+    let at = lines
+        .iter()
+        .position(|l| l.contains("1. DMD (XR) score 0.950"))
+        .unwrap_or_else(|| panic!("no DMD rank in {txt}"));
+    assert_eq!(lines[at + 1], format!("     Caveat: {WHY}"), "{txt}");
+    assert_eq!(txt.matches(WHY).count(), 1, "{txt}");
+    let card = frame_of(&page, "exomiser");
+    assert!(card.contains("DMD (rank 1, XR): "), "{card}");
+    assert_eq!(card.matches(WHY).count(), 1, "{card}");
+    assert!(!card.contains("GENEB (rank 2"), "{card}");
+}
+
 // --- telomere content and runs of homozygosity --------------------------------------
 
 #[test]

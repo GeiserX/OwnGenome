@@ -30,7 +30,10 @@
 //! `report` writes the top `--top` ranks (a gene under one mode of
 //! inheritance is one rank) with each variant that contributes to the
 //! gene's score, in a table and in words. In a family run the PED beside
-//! the variants names each member's genotype.
+//! the variants names each member's genotype. An X-linked recessive rank
+//! that rests on a heterozygous call of the proband, whose sex Exomiser was
+//! not given, carries a caveat in the table's `caveat` column and in the
+//! words.
 //!
 //! What changes on purpose: the summary `report` prints on stdout is the
 //! "Symptoms searched" line and one line per rank kept; the Python counted
@@ -51,11 +54,20 @@ pub const TERMS_HEADER: [&str; 3] = ["hpo_id", "label", "given_as"];
 /// The column `prepare` adds to the terms TSV: the proband's sex as
 /// Exomiser was given it (`male`, `female` or `unknown`).
 pub const PROBAND_SEX: &str = "proband_sex";
-/// Said beside an X-linked recessive rank with a heterozygous call when the
-/// proband's sex is not known: Exomiser (Jannovar's X-recessive check) then
-/// takes a heterozygous chrX call as compatible, as if it were a man's one
-/// copy.
+/// Said beside an X-linked recessive rank with a heterozygous call of the
+/// proband when the proband's sex is not known: Exomiser (Jannovar's
+/// `MendelianCheckerXRHom`) then takes a heterozygous chrX call as
+/// compatible, as if it were a man's one copy. In a family run this is the
+/// only X-linked recessive check that reads the calls.
 pub const XR_SEX_UNKNOWN: &str = "The sex was not given, so a heterozygous chrX call was scored as if hemizygous (a man's one copy); in a woman one such variant is usually a carrier state, not an X-linked recessive cause.";
+/// Said instead in a single-sample run when two or more of the rank's
+/// calls are heterozygous: Jannovar's `MendelianCheckerXRCompoundHet` reads
+/// a one-person pedigree whose sex is not male as a woman and accepts two
+/// heterozygous chrX calls as compound heterozygous.
+pub const XR_SEX_UNKNOWN_TWO: &str = "The sex was not given, so two heterozygous chrX calls were scored as compound heterozygous (one on each X); a man has one X, so this reading does not apply to him, and in a woman it holds only if the two variants sit on different copies, which these unphased calls do not show.";
+/// The column `report` adds after [`OUT_HEADER`]: the rank's caveat, `.`
+/// for none.
+pub const CAVEAT: &str = "caveat";
 pub const OUT_HEADER: [&str; 16] = [
     "rank",
     "gene",
@@ -809,7 +821,7 @@ fn words(
     rows: &[TopRow],
     terms: &[(String, Option<String>)],
     members: &[String],
-    sex_known: bool,
+    caveats: &HashMap<&str, &'static str>,
 ) -> (Vec<String>, usize) {
     let named: Vec<String> = terms
         .iter()
@@ -867,18 +879,77 @@ fn words(
             })
             .collect();
         let mut line = format!("{head} {}.", parts.join("; "));
-        let het = vs.iter().any(|v| {
-            v[8].split(':')
-                .any(|gt| matches!(gt.replace('|', "/").as_str(), "0/1" | "1/0"))
-        });
-        if g[2] == "XR" && !sex_known && het {
+        if let Some(c) = caveats.get(rank) {
             line.push(' ');
-            line.push_str(XR_SEX_UNKNOWN);
+            line.push_str(c);
         }
         lines.push(line);
     }
     lines.push(NOTE.into());
     (lines, by_rank.len())
+}
+
+/// The proband's calls in Exomiser's `GENOTYPE` cell: the one call of a
+/// one-person run, else the proband's by the PED's member order; every
+/// member's when the PED does not say which is the proband's, so a caveat
+/// is not lost.
+fn proband_calls<'a>(gt: &'a str, members: &[String], proband: &str) -> Vec<&'a str> {
+    let gts: Vec<&str> = gt.split(':').collect();
+    match members.iter().position(|m| m == proband) {
+        Some(i) if gts.len() > 1 && members.len() == gts.len() => vec![gts[i]],
+        _ => gts,
+    }
+}
+
+/// The caveat of each X-linked recessive rank (by its rank cell) that
+/// rests on a heterozygous call of the proband when Exomiser was not given
+/// the proband's sex. A one-person run with two or more heterozygous calls
+/// gets [`XR_SEX_UNKNOWN_TWO`], every other such rank [`XR_SEX_UNKNOWN`].
+fn caveats<'a>(
+    rows: &'a [TopRow],
+    members: &[String],
+    proband: &str,
+    sex_known: bool,
+) -> HashMap<&'a str, &'static str> {
+    let mut by_rank: IndexMap<&str, Vec<&TopRow>> = IndexMap::new();
+    for r in rows {
+        by_rank.entry(r[0].as_str()).or_default().push(r);
+    }
+    let mut out = HashMap::new();
+    if sex_known {
+        return out;
+    }
+    for (rank, vs) in by_rank {
+        if vs[0][2] != "XR" {
+            continue;
+        }
+        let het = vs
+            .iter()
+            .filter(|v| {
+                proband_calls(&v[8], members, proband)
+                    .iter()
+                    .any(|gt| matches!(gt.replace('|', "/").as_str(), "0/1" | "1/0"))
+            })
+            .count();
+        let one_person = vs.iter().all(|v| !v[8].contains(':'));
+        match het {
+            0 => {}
+            1 => {
+                out.insert(rank, XR_SEX_UNKNOWN);
+            }
+            _ => {
+                out.insert(
+                    rank,
+                    if one_person {
+                        XR_SEX_UNKNOWN_TWO
+                    } else {
+                        XR_SEX_UNKNOWN
+                    },
+                );
+            }
+        }
+    }
+    out
 }
 
 /// The arguments of `report`.
@@ -895,7 +966,13 @@ pub struct Report<'a> {
 pub fn report(a: &Report<'_>) -> Result<String, Error> {
     let (terms, sex_known) = read_terms(a.terms)?;
     let rows = top_rows(&read_variants(a.variants)?, a.top)?;
-    let mut tsv = OUT_HEADER.join("\t") + "\n";
+    let dir = std::path::absolute(a.variants)
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .unwrap_or_default();
+    let members = ped_members(&dir.join(format!("{}_exomiser.ped", a.sample)));
+    let caveats = caveats(&rows, &members, a.sample, sex_known);
+    let mut tsv = format!("{}\t{CAVEAT}\n", OUT_HEADER.join("\t"));
     for r in &rows {
         tsv.push_str(
             &r.iter()
@@ -903,15 +980,12 @@ pub fn report(a: &Report<'_>) -> Result<String, Error> {
                 .collect::<Vec<_>>()
                 .join("\t"),
         );
+        tsv.push('\t');
+        tsv.push_str(caveats.get(r[0].as_str()).copied().unwrap_or("."));
         tsv.push('\n');
     }
     crate::write_atomic(a.out, tsv.as_bytes())?;
-    let dir = std::path::absolute(a.variants)
-        .ok()
-        .and_then(|p| p.parent().map(Path::to_path_buf))
-        .unwrap_or_default();
-    let members = ped_members(&dir.join(format!("{}_exomiser.ped", a.sample)));
-    let (text, ranks) = words(&rows, &terms, &members, sex_known);
+    let (text, ranks) = words(&rows, &terms, &members, &caveats);
     crate::write_atomic(a.text, (text.join("\n") + "\n").as_bytes())?;
     // The searched line and one line per rank kept.
     let shown = if rows.is_empty() { 1 } else { 1 + ranks };
@@ -1084,7 +1158,7 @@ mod tests {
             &rows,
             &[("HP:0001250".into(), Some("Seizure".into()))],
             &[],
-            true,
+            &HashMap::new(),
         );
         assert_eq!(ranks, 2);
         assert_eq!(text[0], "Symptoms searched: Seizure (HP:0001250).");

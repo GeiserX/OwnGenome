@@ -7,13 +7,19 @@
 //! variant in an X-linked recessive gene then ranks as a full X-linked
 //! recessive explanation. So a single-sample `prepare` writes a one-line PED
 //! with the sex it is given, and `report` says beside each X-linked
-//! recessive rank when the sex was not given. The family mode keeps its PED.
+//! recessive rank when the sex was not given, in the words and in the
+//! table's `caveat` column. It reads the proband's own call, and a
+//! one-person run with two heterozygous calls gets the compound
+//! heterozygous caveat (Jannovar's singleton rule for it reads a sex that is
+//! not male as female). The family mode keeps its PED.
 //!
 //! Every input is synthetic: one- and three-sample VCF headers, a pedigree,
 //! and an Exomiser variants TSV with one X-linked recessive and one
 //! dominant rank.
 
-use og_reports::exomiser::{NEED, PROBAND_SEX, XR_SEX_UNKNOWN, cli};
+use og_reports::exomiser::{
+    CAVEAT, NEED, OUT_HEADER, PROBAND_SEX, XR_SEX_UNKNOWN, XR_SEX_UNKNOWN_TWO, cli,
+};
 use pycompat::json::Value;
 use std::fs;
 use std::path::PathBuf;
@@ -116,43 +122,81 @@ fn terms_sex(d: &Dir) -> String {
 
 /// Rank 1 DMD under XR (a heterozygous stop-gain), rank 2 GENEB under AD.
 fn variants(d: &Dir) -> String {
+    variant_rows(
+        d,
+        &[
+            ("1", "DMD", "XR", "X", "100", "0/1"),
+            ("2", "GENEB", "AD", "1", "100", "0/1"),
+        ],
+    )
+}
+
+/// An Exomiser variants TSV of `(rank, gene, moi, contig, start, genotype)`
+/// rows, each contributing.
+fn variant_rows(d: &Dir, rows: &[(&str, &str, &str, &str, &str, &str)]) -> String {
     let mut head: Vec<&str> = NEED.to_vec();
     head.push("CONTRIBUTING_VARIANT");
-    let row = |rank: &str, gene: &str, moi: &str, contig: &str| -> String {
-        head.iter()
-            .map(|k| match *k {
-                "#RANK" => rank,
-                "GENE_SYMBOL" => gene,
-                "MOI" => moi,
-                "EXOMISER_GENE_COMBINED_SCORE" => "0.95",
-                "EXOMISER_GENE_PHENO_SCORE" => "0.9",
-                "EXOMISER_GENE_VARIANT_SCORE" => "1.0",
-                "CONTRIBUTING_VARIANT" => "1",
-                "CONTIG" => contig,
-                "START" => "100",
-                "REF" => "A",
-                "ALT" => "G",
-                "GENOTYPE" => "0/1",
-                "FUNCTIONAL_CLASS" => "stop_gained",
-                _ => "",
-            })
-            .collect::<Vec<_>>()
-            .join("\t")
-    };
-    d.put(
-        "variants.tsv",
-        &format!(
-            "{}\n{}\n{}\n",
-            head.join("\t"),
-            row("1", "DMD", "XR", "X"),
-            row("2", "GENEB", "AD", "1")
-        ),
-    )
+    let row =
+        |&(rank, gene, moi, contig, start, gt): &(&str, &str, &str, &str, &str, &str)| -> String {
+            head.iter()
+                .map(|k| match *k {
+                    "#RANK" => rank,
+                    "GENE_SYMBOL" => gene,
+                    "MOI" => moi,
+                    "EXOMISER_GENE_COMBINED_SCORE" => "0.95",
+                    "EXOMISER_GENE_PHENO_SCORE" => "0.9",
+                    "EXOMISER_GENE_VARIANT_SCORE" => "1.0",
+                    "CONTRIBUTING_VARIANT" => "1",
+                    "CONTIG" => contig,
+                    "START" => start,
+                    "REF" => "A",
+                    "ALT" => "G",
+                    "GENOTYPE" => gt,
+                    "FUNCTIONAL_CLASS" => "stop_gained",
+                    _ => "",
+                })
+                .collect::<Vec<_>>()
+                .join("\t")
+        };
+    let mut text = head.join("\t") + "\n";
+    for r in rows {
+        text += &row(r);
+        text.push('\n');
+    }
+    d.put("variants.tsv", &text)
 }
 
 /// `report` on the terms `prepare` wrote: the text's rank lines.
 fn report(d: &Dir) -> Vec<String> {
-    let v = variants(d);
+    variants(d);
+    report_on(d)
+}
+
+/// The `caveat` cell of each row of the table `report` wrote, with its
+/// gene.
+fn top_caveats(d: &Dir) -> Vec<(String, String)> {
+    let text = d.read("top.tsv");
+    let mut lines = text.lines();
+    let head: Vec<&str> = lines.next().unwrap().split('\t').collect();
+    assert_eq!(
+        head[..OUT_HEADER.len()],
+        OUT_HEADER,
+        "the columns before it stay"
+    );
+    assert_eq!(head.last(), Some(&CAVEAT), "{head:?}");
+    lines
+        .map(|l| {
+            let c: Vec<&str> = l.split('\t').collect();
+            assert_eq!(c.len(), head.len(), "{l}");
+            (c[1].to_owned(), c[head.len() - 1].to_owned())
+        })
+        .collect()
+}
+
+/// `report` of S1 on the variants TSV already written: the text's rank
+/// lines.
+fn report_on(d: &Dir) -> Vec<String> {
+    let v = d.p("variants.tsv");
     let (t, o, x) = (d.p("terms.tsv"), d.p("top.tsv"), d.p("out.txt"));
     let (code, err) = og(
         "report",
@@ -172,7 +216,10 @@ fn report(d: &Dir) -> Vec<String> {
     assert_eq!(code, 0, "{err}");
     d.read("out.txt")
         .lines()
-        .filter(|l| l.starts_with("1. ") || l.starts_with("2. "))
+        .filter(|l| {
+            l.split_once(". ")
+                .is_some_and(|(n, _)| n.parse::<u32>().is_ok())
+        })
         .map(str::to_owned)
         .collect()
 }
@@ -200,6 +247,10 @@ fn red_first_a_single_sample_run_gives_exomiser_the_sex() {
         lines.iter().all(|l| !l.contains(XR_SEX_UNKNOWN)),
         "the sex is known: {lines:?}"
     );
+    assert_eq!(
+        top_caveats(&d),
+        [("DMD".into(), ".".into()), ("GENEB".into(), ".".into())]
+    );
 
     let (code, err) = prepare(&d, &["VCF_NAME"], &["--sex", "male", "--ped", &ped]);
     assert_eq!(code, 0, "{err}");
@@ -226,6 +277,14 @@ fn red_first_an_unknown_sex_puts_a_caveat_beside_each_xr_rank() {
         "{lines:?}"
     );
     assert!(!lines[1].contains(XR_SEX_UNKNOWN), "{lines:?}");
+    // The table carries it too, on the X-linked recessive rank only.
+    assert_eq!(
+        top_caveats(&d),
+        [
+            ("DMD".into(), XR_SEX_UNKNOWN.into()),
+            ("GENEB".into(), ".".into())
+        ]
+    );
 
     // No --sex and no --ped: no PED, the sex unknown, the same caveat.
     let (code, err) = prepare(&d, &["S1"], &[]);
@@ -276,4 +335,98 @@ fn the_family_mode_takes_the_sex_from_the_pedigree() {
     with_sex.extend(["--sex", "male"]);
     let (code, err) = prepare(&d, &["S1", "DAD", "MUM"], &with_sex);
     assert!(code == 1 && err.contains("come from --pedigree"), "{err}");
+}
+
+/// Red first: a one-person run with the sex unknown and two heterozygous
+/// calls in an X-linked recessive gene. Jannovar's compound heterozygous
+/// check for one person reads a sex that is not male as female, so the two
+/// calls were scored as one on each X: the caveat says so, not "as if
+/// hemizygous". One heterozygous call beside a homozygous one keeps the
+/// hemizygous caveat; homozygous or hemizygous calls alone get none.
+#[test]
+fn red_first_two_heterozygous_calls_of_one_person_get_the_compound_caveat() {
+    let d = Dir::new("two-het");
+    let ped = d.p("S1_exomiser.ped");
+    let (code, err) = prepare(&d, &["S1"], &["--sex", "unknown", "--ped", &ped]);
+    assert_eq!(code, 0, "{err}");
+    variant_rows(
+        &d,
+        &[
+            ("1", "DMD", "XR", "X", "100", "0/1"),
+            ("1", "DMD", "XR", "X", "200", "0|1"),
+            ("2", "F8", "XR", "X", "300", "1/1"),
+            ("2", "F8", "XR", "X", "400", "0/1"),
+            ("3", "F9", "XR", "X", "500", "1/1"),
+            ("4", "OTC", "XR", "X", "600", "1"),
+        ],
+    );
+    let lines = report_on(&d);
+    assert!(lines[0].ends_with(XR_SEX_UNKNOWN_TWO), "{lines:?}");
+    assert!(!lines[0].contains(XR_SEX_UNKNOWN), "{lines:?}");
+    assert!(lines[1].ends_with(XR_SEX_UNKNOWN), "{lines:?}");
+    assert!(
+        !lines[2].contains("The sex was not given") && !lines[3].contains("The sex was not given"),
+        "{lines:?}"
+    );
+    let two = || XR_SEX_UNKNOWN_TWO.to_owned();
+    let one = || XR_SEX_UNKNOWN.to_owned();
+    assert_eq!(
+        top_caveats(&d),
+        [
+            ("DMD".into(), two()),
+            ("DMD".into(), two()),
+            ("F8".into(), one()),
+            ("F8".into(), one()),
+            ("F9".into(), ".".into()),
+            ("OTC".into(), ".".into()),
+        ]
+    );
+}
+
+const PEDIGREE_NO_SEX: &str = "sample\tsex\tfather\tmother\tpartner
+S1\t.\tDAD\tMUM\t.
+DAD\tmale\t.\t.\tMUM
+MUM\tfemale\t.\t.\tDAD
+";
+
+/// Red first: in a family run whose pedigree has no sex for the proband,
+/// the caveat follows the proband's own call (the PED's member order), not
+/// any member's. Jannovar's family check counts an affected member of
+/// unknown sex with a heterozygous call as hemizygous; it does not run the
+/// compound heterozygous check on chrX calls, so two heterozygous calls get
+/// the hemizygous caveat.
+#[test]
+fn red_first_a_family_run_reads_the_probands_own_call() {
+    let d = Dir::new("family-no-sex");
+    let pedigree = d.put("pedigree.tsv", PEDIGREE_NO_SEX);
+    let ped = d.p("S1_exomiser.ped");
+    let fam = ["--pedigree", pedigree.as_str(), "--ped", ped.as_str()];
+    let (code, err) = prepare(&d, &["S1", "DAD", "MUM"], &fam);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(terms_sex(&d), "unknown");
+    variant_rows(
+        &d,
+        &[
+            // The proband homozygous, her mother heterozygous: no caveat.
+            ("1", "DMD", "XR", "X", "100", "1/1:0/0:0/1"),
+            // The proband heterozygous: the caveat.
+            ("2", "F8", "XR", "X", "200", "0/1:0/0:0/1"),
+            // Two heterozygous calls of the proband: still hemizygous.
+            ("3", "F9", "XR", "X", "300", "0/1:0/0:0/1"),
+            ("3", "F9", "XR", "X", "400", "0/1:0/0:0/0"),
+        ],
+    );
+    let lines = report_on(&d);
+    assert!(!lines[0].contains("The sex was not given"), "{lines:?}");
+    assert!(lines[1].ends_with(XR_SEX_UNKNOWN), "{lines:?}");
+    assert!(lines[2].ends_with(XR_SEX_UNKNOWN), "{lines:?}");
+    assert_eq!(
+        top_caveats(&d),
+        [
+            ("DMD".into(), ".".into()),
+            ("F8".into(), XR_SEX_UNKNOWN.into()),
+            ("F9".into(), XR_SEX_UNKNOWN.into()),
+            ("F9".into(), XR_SEX_UNKNOWN.into()),
+        ]
+    );
 }

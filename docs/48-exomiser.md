@@ -78,7 +78,7 @@ HPO=HP:0001156,HP:0001363 EXOMISER_FAMILY=my_family EXOMISER_UNAFFECTED=mother,f
 
 | File | Contents |
 |---|---|
-| `exomiser/${SAMPLE}_exomiser_top.tsv` | the top 10 ranks, one row per contributing variant: `rank`, `gene`, `moi` (AD, AR, XD, XR, MT), `exomiser_score`, `phenotype_score`, `variant_score`, `p_value`, `variant` (contig:position REF>ALT), `genotype`, `consequence`, `hgvs`, `acmg`, `acmg_evidence`, `disease`, `clinvar`, `max_frequency` |
+| `exomiser/${SAMPLE}_exomiser_top.tsv` | the top 10 ranks, one row per contributing variant: `rank`, `gene`, `moi` (AD, AR, XD, XR, MT), `exomiser_score`, `phenotype_score`, `variant_score`, `p_value`, `variant` (contig:position REF>ALT), `genotype`, `consequence`, `hgvs`, `acmg`, `acmg_evidence`, `disease`, `clinvar`, `max_frequency`, `caveat` (`.` for none; the X-linked recessive caveat below) |
 | `exomiser/${SAMPLE}_exomiser.txt` | the same in words, with the terms searched and the note on what the ranking is; in the family mode each variant's genotype is given per member, by name (the `genotype` column of the table keeps Exomiser's value, one genotype per member joined by `:` in the order of `family.vcf.gz`) |
 | `exomiser/${SAMPLE}_exomiser_terms.tsv` | the terms searched: `hpo_id`, `label`, `given_as`, and `proband_sex`, the sex Exomiser was given |
 | `exomiser/${SAMPLE}_exomiser.variants.tsv`, `.genes.tsv`, `.html` | Exomiser's own files, for the top 50 genes |
@@ -95,7 +95,7 @@ Not measured on a whole genome here. In CI (a 4-core GitHub runner, `EXOMISER_ME
 
 ## Notes
 
-- Exomiser gets the person's sex in a one-line PED file (`${SAMPLE}_exomiser.ped`): the second argument of the step, else the sex `run-all.sh` was given, else the sex step 33 infers from the reads; in Nextflow, the samplesheet's `sex`. Without a sex, Exomiser's X-linked recessive check takes a heterozygous chrX call as if it were a man's one copy, so a woman's single carrier variant in a gene such as DMD or F8 could rank as an X-linked recessive cause; when no sex is known, the text says so beside each X-linked recessive rank.
+- Exomiser gets the person's sex in a one-line PED file (`${SAMPLE}_exomiser.ped`): the second argument of the step, else the sex `run-all.sh` was given, else the sex step 33 infers from the reads; in Nextflow, the samplesheet's `sex`. Without a sex, Exomiser's X-linked recessive check takes a heterozygous chrX call as if it were a man's one copy, so a woman's single carrier variant in a gene such as DMD or F8 could rank as an X-linked recessive cause; when no sex is known, each X-linked recessive rank that rests on a heterozygous call of the person says so, in the `caveat` column, the text, both reports and the live results. With two heterozygous calls in one gene of a one-person run the caveat says they were scored as one on each X, which only a woman has and these unphased calls do not show.
 - What it does not see: structural variants, repeat expansions, mitochondrial heteroplasmy, and variants outside coding and splice regions. Steps 4, 9 and 20 cover the first three.
 - The result depends on the terms. Different terms give a different ranking; try a second set if the first is unsure.
 - The bash step runs Exomiser with no network: the terms and the results stay on your computer.

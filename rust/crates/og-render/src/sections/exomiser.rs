@@ -95,6 +95,15 @@ fn viewer_of(text: &str) -> Cell {
     }
 }
 
+/// The rank's caveat (an X-linked recessive rank scored without the
+/// proband's sex), when it has one.
+fn caveat(g: &Value, path: &str) -> Result<Option<String>, Malformed> {
+    get(g, "caveat", path)?
+        .filter(|v| truthy(v) && !is_str(Some(v), "."))
+        .map(py)
+        .transpose()
+}
+
 fn genes<'a>(d: &Section<'a>) -> Result<&'a [Value], Malformed> {
     list(Some(d.need("genes")?), &format!("{PATH}.genes"))
 }
@@ -133,6 +142,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
                 f("exomiser_score")?,
                 f("phenotype_score")?
             ));
+            if let Some(c) = caveat(g, &gp)? {
+                w.push(format!("     Caveat: {c}"));
+            }
             for v in list(Some(need(g, "variants", &gp)?), &vp)? {
                 let f = |k: &str| need(v, k, &vp).and_then(py);
                 let disease = need(v, "disease", &vp)?;
@@ -177,7 +189,16 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         let gp = format!("{PATH}.genes[]");
         let vp = format!("{gp}.variants[]");
         let mut rows = Vec::new();
+        let mut warns = Vec::new();
         for g in genes(&d)? {
+            if let Some(c) = caveat(g, &gp)? {
+                warns.push(format!(
+                    "{} (rank {}, {}): {c}",
+                    need(g, "gene", &gp).and_then(py)?,
+                    need(g, "rank", &gp).and_then(py)?,
+                    need(g, "moi", &gp).and_then(py)?
+                ));
+            }
             for (i, v) in list(Some(need(g, "variants", &gp)?), &vp)?
                 .iter()
                 .enumerate()
@@ -229,6 +250,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                 viewer: true,
                 layout: Layout::Indented,
             }));
+            card.body.extend(warns.into_iter().map(Line::Warn));
             card.body.push(Line::ViewerNote);
         }
         card.caveats.push(EXOMISER_NOTE);
