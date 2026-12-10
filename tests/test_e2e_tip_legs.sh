@@ -38,7 +38,7 @@ SAME="github.event_name == 'pull_request' && github.event.pull_request.head.repo
 TIP_KEY="${SAME} && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/'))"
 DEP_KEY="${SAME} && (startsWith(github.head_ref, 'renovate/') || startsWith(github.head_ref, 'dependabot/') || startsWith(github.head_ref, 'deps/'))"
 LEGS_IF="\${{ github.event_name == 'pull_request' && steps.scope.outputs.run == 'true' }}"
-RUN_OUT="\${{ steps.legs.outputs.run || steps.scope.outputs.run }}"
+RUN_OUT="\${{ steps.reuse.outputs.run || steps.legs.outputs.run || steps.scope.outputs.run }}"
 
 # The kinds of run: EVENT SAME_REPO HEAD_REF SCOPE_RUN WANT_LEGS WANT_DEFERRED.
 # SCOPE_RUN is what the step scope answered; WANT_LEGS whether the legs run.
@@ -71,6 +71,8 @@ key() {
 # output_run EXPR LEGS SCOPE: the value of e2e-scope's output run, given the
 # outputs of the steps legs and scope ("" when a step did not run or wrote
 # nothing). Only a || chain of steps.<id>.outputs.run terms is understood.
+# The step reuse writes nothing here: when it does write, it writes
+# run=false (tests/test_e2e_reuse.sh).
 output_run() {
   local expr=$1 legs=$2 scope=$3 term v
   [[ "$expr" =~ ^\$\{\{\ (.*)\ \}\}$ ]] || return 1
@@ -78,6 +80,7 @@ output_run() {
   while :; do
     term=${expr%% || *}
     case "$term" in
+      steps.reuse.outputs.run) v="" ;;
       steps.legs.outputs.run) v=$legs ;;
       steps.scope.outputs.run) v=$scope ;;
       *) return 1 ;;

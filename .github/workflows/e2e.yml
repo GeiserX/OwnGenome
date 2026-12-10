@@ -327,12 +327,14 @@ jobs:
       pull-requests: read
       actions: read
     outputs:
-      # The step legs sets run only on a pull request in scope; it can turn
-      # the answer to false, never to true (tests/test_e2e_tip_legs.sh).
-      run: ${{ steps.legs.outputs.run || steps.scope.outputs.run }}
+      # The steps legs and reuse set run only on a pull request in scope;
+      # each can turn the answer to false, never to true
+      # (tests/test_e2e_tip_legs.sh, tests/test_e2e_reuse.sh).
+      run: ${{ steps.reuse.outputs.run || steps.legs.outputs.run || steps.scope.outputs.run }}
       select: ${{ steps.scope.outputs.select }}
       base: ${{ steps.scope.outputs.base }}
       deferred: ${{ steps.legs.outputs.deferred }}
+      reused: ${{ steps.reuse.outputs.reused }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -484,6 +486,42 @@ jobs:
               echo "::error::The tip key read '${TIP}' and the dependency key '${DEP}'; each must be true or false, and not both true."
               exit 1 ;;
           esac
+
+      # A batch tip pushed again only to fix documentation reports the legs
+      # of its earlier head instead of running them again: when an earlier
+      # run of this pull request passed every leg, and the tree it tested
+      # differs from this one only in pages no case reads. The rules, and
+      # why that run is trusted, are at reuse() in scripts/ci/e2e-scope.sh.
+      # Any doubt, or any failure here, runs every leg. The job e2e checks
+      # the reused run again before it passes. This step can only turn run
+      # to false (tests/test_e2e_reuse.sh).
+      - name: Reuse the legs of an earlier head
+        id: reuse
+        if: ${{ steps.legs.outputs.run == 'true' }}
+        env:
+          TIP: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')) }}
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$TIP" != true ]; then
+            echo "Not a batch tip: no earlier head is reused."
+            exit 0
+          fi
+          if found=$(scripts/ci/e2e-scope.sh reuse 2> "${RUNNER_TEMP}/reuse.txt") &&
+             read -r id sha <<< "$found" && [[ $id =~ ^[0-9]+$ ]]; then
+            {
+              echo "### E2E reuse"
+              echo
+              echo "No leg runs: run ${id} passed every leg at ${sha}, and this head differs from it only in documentation."
+              echo
+              echo '```'; cat "${RUNNER_TEMP}/reuse.txt"; echo '```'
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+            { echo "run=false"; echo "reused=${id}"; } >> "$GITHUB_OUTPUT"
+          else
+            cat "${RUNNER_TEMP}/reuse.txt"
+            echo "No earlier head to reuse: every leg runs." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
 
   # Splits the picked cases over the parallel jobs below
   # (scripts/ci/e2e-shards.sh, with the measured times and needs of
@@ -1380,7 +1418,10 @@ jobs:
   # leaves cases without a result, which is red too. When the run itself is
   # cancelled (a newer push to the pull request, or by hand), this job is
   # cancelled with it and reads cancelled, not failed: nothing ran to fail.
-  # A cancelled check blocks a merge as a red one does.
+  # A cancelled check blocks a merge as a red one does. When e2e-scope
+  # reused the legs of an earlier head, green only when that run still
+  # passes scripts/ci/e2e-scope.sh trusted: a red, missing or foreign run
+  # turns it red.
   e2e:
     needs: [e2e-scope, e2e-plan, og, e2e-base, e2e-shards]
     if: ${{ !cancelled() }}
@@ -1396,6 +1437,7 @@ jobs:
           SCOPE: ${{ needs.e2e-scope.result }}
           RUN: ${{ needs.e2e-scope.outputs.run }}
           DEFERRED: ${{ needs.e2e-scope.outputs.deferred }}
+          REUSED: ${{ needs.e2e-scope.outputs.reused }}
         run: |
           if [ "$SCOPE" != success ]; then
             echo "::error::e2e-scope ended ${SCOPE:-unknown}: no answer to which cases run, so e2e cannot pass."
@@ -1404,6 +1446,11 @@ jobs:
           case "$RUN" in
             true) ;;
             false)
+              if [ -n "$REUSED" ]; then
+                echo "The legs of run ${REUSED} stand in for this head; the next steps check that run again."
+                echo "reuse=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
               if [ "$DEFERRED" = true ]; then
                 echo "Not a batch tip: the batch tip that carries this pull request runs its e2e cases (step legs of e2e-scope)." | tee -a "$GITHUB_STEP_SUMMARY"
               else
@@ -1422,8 +1469,19 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: The reused run passed every leg
+        if: steps.scope.outputs.reuse == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REUSED: ${{ needs.e2e-scope.outputs.reused }}
+        run: |
+          set -o pipefail
+          scripts/ci/e2e-scope.sh trusted "$REUSED" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Its run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${REUSED}" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Every case passed once
-        if: steps.scope.outputs.skip != 'true'
+        if: steps.scope.outputs.skip != 'true' && steps.scope.outputs.reuse != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.run_id }}

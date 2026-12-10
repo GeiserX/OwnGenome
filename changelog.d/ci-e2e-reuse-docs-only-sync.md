@@ -1,0 +1,1 @@
+- A batch tip pushed again only to fix documentation reports the E2E result of its earlier head instead of running the seven legs again, when that run passed every leg and the two trees differ only in pages no case reads (`docs/testing.md`, "Which cases a pull request runs").
