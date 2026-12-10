@@ -793,3 +793,37 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+bloodtype	ref-reads	e.tsv	The evidence table has a row for the Kidd weak-allele site SLC14A1 c.130G>A (JK_130), which the Kidd row now reads.
+bloodtype	ref-no-bam	e.tsv	The evidence table has a row for the Kidd weak-allele site SLC14A1 c.130G>A (JK_130), which the Kidd row now reads.
+bloodtype	ref-no-bam	t.tsv	Kidd reads SLC14A1 c.130G>A (JK_130): one more Kidd site, and a note when it has no call.
+bloodtype	rhd-one	e.tsv	The evidence table has a row for the Kidd weak-allele site SLC14A1 c.130G>A (JK_130), which the Kidd row now reads.
+bloodtype	rhd-none	e.tsv	The evidence table has a row for the Kidd weak-allele site SLC14A1 c.130G>A (JK_130), which the Kidd row now reads.
+bloodtype	rhd-three	e.tsv	The evidence table has a row for the Kidd weak-allele site SLC14A1 c.130G>A (JK_130), which the Kidd row now reads.
+bloodtype	rhd-boundary	e.tsv	The evidence table has a row for the Kidd weak-allele site SLC14A1 c.130G>A (JK_130), which the Kidd row now reads.
+bloodtype	rhd-hybrid	e.tsv	The evidence table has a row for the Kidd weak-allele site SLC14A1 c.130G>A (JK_130), which the Kidd row now reads.
+bloodtype	rhd-low-flank	e.tsv	The evidence table has a row for the Kidd weak-allele site SLC14A1 c.130G>A (JK_130), which the Kidd row now reads.
+bloodtype	rhd-broken-flank	e.tsv	The evidence table has a row for the Kidd weak-allele site SLC14A1 c.130G>A (JK_130), which the Kidd row now reads.
+bloodtype	low-site-depth	e.tsv	The evidence table has a row for the Kidd weak-allele site SLC14A1 c.130G>A (JK_130), which the Kidd row now reads.
+bloodtype	bam-without-chr1-chr9	e.tsv	The evidence table has a row for the Kidd weak-allele site SLC14A1 c.130G>A (JK_130), which the Kidd row now reads.
+bloodtype	bam-without-marker-contigs	e.tsv	The evidence table has a row for the Kidd weak-allele site SLC14A1 c.130G>A (JK_130), which the Kidd row now reads.
+bloodtype	abo-ab-duffy-gata-kell-null	e.tsv	The evidence table has a row for the Kidd weak-allele site SLC14A1 c.130G>A (JK_130), which the Kidd row now reads.
+bloodtype	abo-ab-no-bam	e.tsv	The evidence table has a row for the Kidd weak-allele site SLC14A1 c.130G>A (JK_130), which the Kidd row now reads.
+bloodtype	abo-ab-no-bam	t.tsv	Kidd reads SLC14A1 c.130G>A (JK_130): one more Kidd site, and a note when it has no call.
+bloodtype	pseudogene-one-copy	e.tsv	The evidence table has a row for the Kidd weak-allele site SLC14A1 c.130G>A (JK_130), which the Kidd row now reads.
+bloodtype	abo-odd-fyx-kidd-two-nulls	e.tsv	The evidence table has a row for the Kidd weak-allele site SLC14A1 c.130G>A (JK_130), which the Kidd row now reads.
+bloodtype	abo-bad-para-bombay-lan	e.tsv	The evidence table has a row for the Kidd weak-allele site SLC14A1 c.130G>A (JK_130), which the Kidd row now reads.
+bloodtype	bombay-null-null	e.tsv	The evidence table has a row for the Kidd weak-allele site SLC14A1 c.130G>A (JK_130), which the Kidd row now reads.
+bloodtype	vcf-quirks	e.tsv	The evidence table has a row for the Kidd weak-allele site SLC14A1 c.130G>A (JK_130), which the Kidd row now reads.
+bloodtype	gvcf-hna-disagree	e.tsv	The evidence table has a row for the Kidd weak-allele site SLC14A1 c.130G>A (JK_130), which the Kidd row now reads.
+bloodtype	hna1c	e.tsv	The evidence table has a row for the Kidd weak-allele site SLC14A1 c.130G>A (JK_130), which the Kidd row now reads.
+bloodtype	ref-blocks-second-record	e.tsv	The evidence table has a row for the Kidd weak-allele site SLC14A1 c.130G>A (JK_130), which the Kidd row now reads.
+bloodtype	indexed-abo	e.tsv	The evidence table has a row for the Kidd weak-allele site SLC14A1 c.130G>A (JK_130), which the Kidd row now reads.
+bloodtype	indexed-blocks	e.tsv	The evidence table has a row for the Kidd weak-allele site SLC14A1 c.130G>A (JK_130), which the Kidd row now reads.
+bloodtype	indexed-gvcf	e.tsv	The evidence table has a row for the Kidd weak-allele site SLC14A1 c.130G>A (JK_130), which the Kidd row now reads.
+bloodtype	indexed-vcf-quirks	e.tsv	The evidence table has a row for the Kidd weak-allele site SLC14A1 c.130G>A (JK_130), which the Kidd row now reads.
+bloodtype	indexed-nochr	e.tsv	The evidence table has a row for the Kidd weak-allele site SLC14A1 c.130G>A (JK_130), which the Kidd row now reads.
+bloodtype	indexed-nochr	t.tsv	Kidd reads SLC14A1 c.130G>A (JK_130): one more Kidd site, and a note when it has no call.
+bloodtype	indexed-bombay	e.tsv	The evidence table has a row for the Kidd weak-allele site SLC14A1 c.130G>A (JK_130), which the Kidd row now reads.
+bloodtype	bgzip-no-index-abo	e.tsv	The evidence table has a row for the Kidd weak-allele site SLC14A1 c.130G>A (JK_130), which the Kidd row now reads.
+bloodtype	plain-nochr	e.tsv	The evidence table has a row for the Kidd weak-allele site SLC14A1 c.130G>A (JK_130), which the Kidd row now reads.
+bloodtype	plain-nochr	t.tsv	Kidd reads SLC14A1 c.130G>A (JK_130): one more Kidd site, and a note when it has no call.

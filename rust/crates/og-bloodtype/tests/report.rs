@@ -165,6 +165,43 @@ fn abo_a1b_and_two_kidd_nulls() {
 }
 
 #[test]
+fn kidd_c130_weakens_the_antigen_on_its_chromosome() {
+    let d = dir("kidd-130");
+    // Every Kidd null row reads reference, so confidence can be high.
+    let nulls: Vec<String> = read_markers(&markers())
+        .unwrap()
+        .values()
+        .filter(|m| m.system == "Kidd" && m.alt_means == "null")
+        .map(|m| rec(&m.name, "0/0"))
+        .collect();
+    let kidd = |r130: &str, r838: &str| {
+        let mut records = nulls.clone();
+        records.extend([rec("JK_838", r838), rec("JK_130", r130)]);
+        run(&d, &records, None)["Kidd"].clone()
+    };
+    // c.130A in cis with Jka (c.838G): Jk(a+w b+).
+    let cis = kidd("1|0", "0|1");
+    assert_eq!(cis[..3], ["Jk(a+wb+)", "Jka/Jkb", "high"]);
+    assert!(cis[3].contains("weakens Jka (JK*01W.01)"), "{}", cis[3]);
+    // c.130A with Jkb (c.838A): Jk(a+ b+w).
+    assert_eq!(kidd("0|1", "0|1")[0], "Jk(a+b+w)");
+    // No phase: both antigens could be the weak one.
+    let unphased = kidd("0/1", "0/1");
+    assert_eq!(unphased[..3], ["Jk(a+b+)", "Jka/Jkb", "medium"]);
+    assert!(
+        unphased[3].contains("phase does not say which"),
+        "{}",
+        unphased[3]
+    );
+    // Two copies on a Jka homozygote: Jk(a+w b-).
+    assert_eq!(kidd("1/1", "0/0")[..3], ["Jk(a+wb-)", "Jka/Jka", "high"]);
+    // The reference base changes nothing.
+    let plain = kidd("0/0", "0/1");
+    assert_eq!(plain[..3], ["Jk(a+b+)", "Jka/Jkb", "high"]);
+    assert!(!plain[3].contains("c.130G>A"), "{}", plain[3]);
+}
+
+#[test]
 fn rhd_hybrid_needs_an_exon_under_half_a_copy() {
     let d = dir("hybrid");
     let exons = |c: f64| (3..=7).map(|e| (e, c)).collect::<HashMap<i64, f64>>();

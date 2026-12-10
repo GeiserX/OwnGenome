@@ -37,6 +37,9 @@
 #   slip, the c. change here is VEP's: HPA-13 is ITGA2 c.2483C>T, HPA-16 ITGB3 c.497C>T and
 #   HPA-35 ITGB3 c.1514G>A. rsid is the dbSNP id Ensembl places at the row with the same change,
 #   left empty when there is none.
+# JK_130 (SLC14A1 c.130G>A, p.Glu44Lys) is the one weak-expression site of Kidd: RBCeq2 2.4.4 lists
+#   it alone as JK*01W.01, Jk(a+w), and with c.838G>A as JK*02W.04, Jk(b+w). Its GRCh38 position and
+#   REF were checked with Ensembl VEP on NM_015865.7 (2026-12-09). Other weak alleles are not read.
 # high_prevalence: the antigen of the row most people carry, so lacking it is rare (ISBT's
 #   high-prevalence antigens Vel, Lan, Jra, H, k, Kpb, Jsb, Ku, Jk3, Lub, Dib, Coa; for platelets
 #   HPA-1a and the a antigen of HPA-4 and HPA-6 to -35 but -15, whose b antigen is a
@@ -125,6 +128,7 @@ chr1	159205563	159205564	site	Duffy	FY_125	G	A	Fya	Fyb	ACKR1 c.125G>A	rs12075
 chr1	159204892	159204893	site	Duffy	FY_GATA	T	C		no red cell expression	ACKR1 c.-67T>C	rs2814778				
 chr1	159205703	159205704	site	Duffy	FY_265	C	T		Fyb weak (FY*X)	ACKR1 c.265C>T	rs34599082				
 chr18	45739553	45739554	site	Kidd	JK_838	G	A	Jka	Jkb	SLC14A1 c.838G>A	rs1058396				
+chr18	45730449	45730450	site	Kidd	JK_130	G	A		weak Jka or Jkb (JK*01W.01, JK*02W.04)	SLC14A1 c.130G>A	rs2298720				
 chr18	45730324	45730325	site	Kidd	JK_01N09	AGGACAGCCCCACTATGGTTAGAGT	A	Jk3	null	SLC14A1 c.27_50del	rs547922260			Jk3	Jka
 chr18	45730437	45730438	site	Kidd	JK_02N21	G	A	Jk3	null	SLC14A1 c.118G>A	rs145283450			Jk3	Jkb
 chr18	45730471	45730472	site	Kidd	JK_01N32	G	C	Jk3	null	SLC14A1 c.151+1G>C				Jk3	Jka

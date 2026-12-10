@@ -72,6 +72,7 @@ Duffy	FY_125	ACKR1 c.125G>A	rs12075	chr1	159205564	G	A	called	1	30.0
 Duffy	FY_GATA	ACKR1 c.-67T>C	rs2814778	chr1	159204893	T	C	called	1	30.0	
 Duffy	FY_265	ACKR1 c.265C>T	rs34599082	chr1	159205704	C	T	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
 Kidd	JK_838	SLC14A1 c.838G>A	rs1058396	chr18	45739554	G	A	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
+Kidd	JK_130	SLC14A1 c.130G>A	rs2298720	chr18	45730450	G	A	no call	.	.	no VCF record and no depth row (the BAM has no such contig)
 Kidd	JK_01N09	SLC14A1 c.27_50del	rs547922260	chr18	45730325	AGGACAGCCCCACTATGGTTAGAGT	A	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
 Kidd	JK_02N21	SLC14A1 c.118G>A	rs145283450	chr18	45730438	G	A	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
 Kidd	JK_01N32	SLC14A1 c.151+1G>C		chr18	45730472	G	C	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
