@@ -696,7 +696,9 @@ fn pgx_and_hla_facts_carry_their_call_state() {
         .map(|f| (st(f, &["value", "marker"]), st(f, &["value", "call_state"])))
         .collect();
     assert_eq!(hla, [("HLA-B*57:01", "ref"), ("HLA-B*58:01", "alt")]);
-    assert_eq!(og_facts::build::pgx_call_state("NAT2", "*4/*4"), "ref");
+    // PharmCAT 3.4.0: NAT2's reference is *1; *4 carries rs1208 A.
+    assert_eq!(og_facts::build::pgx_call_state("NAT2", "*4/*4"), "alt");
+    assert_eq!(og_facts::build::pgx_call_state("NAT2", "*1/*1"), "ref");
     assert_eq!(og_facts::build::pgx_call_state("TPMT", "*1/*3A"), "alt");
     assert_eq!(
         og_facts::build::pgx_call_state("TPMT", "*1/Unknown"),
@@ -2315,6 +2317,19 @@ fn a_consensus_handed_over_replaces_an_ambiguous_cyp2d6_row() {
 
 #[test]
 fn cftrs_no_cpic_variants_label_is_a_reference_call() {
+    // PharmCAT 3.4.0 names the CFTR reference allele this way.
+    assert_eq!(
+        og_facts::build::pgx_call_state(
+            "CFTR",
+            "ivacaftor non-responsive CFTR sequence/ivacaftor non-responsive CFTR sequence"
+        ),
+        "ref"
+    );
+    assert_eq!(
+        og_facts::build::pgx_call_state("CFTR", "ivacaftor non-responsive CFTR sequence/G551D"),
+        "alt"
+    );
+    // Older PharmCAT wrote this label for the same call.
     assert_eq!(
         og_facts::build::pgx_call_state("CFTR", "No CPIC variants found/No CPIC variants found"),
         "ref"
@@ -2323,6 +2338,14 @@ fn cftrs_no_cpic_variants_label_is_a_reference_call() {
         og_facts::build::pgx_call_state("CFTR", "No CPIC variants found/G551D"),
         "alt"
     );
+}
+
+#[test]
+fn cyp2c19s_reference_is_star_38_not_star_1() {
+    // PharmCAT 3.4.0: CYP2C19's reference is *38; *1 carries c.991A>G.
+    assert_eq!(og_facts::build::pgx_call_state("CYP2C19", "*38/*38"), "ref");
+    assert_eq!(og_facts::build::pgx_call_state("CYP2C19", "*1/*1"), "alt");
+    assert_eq!(og_facts::build::pgx_call_state("CYP2C19", "*1/*38"), "alt");
 }
 
 #[test]
