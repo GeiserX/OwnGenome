@@ -154,6 +154,8 @@ The script auto-detects input files in this order:
 
 Override with: `INPUT=${GENOME_DIR}/your_sample/fastq/custom_reads.fastq.gz PLATFORM=ont ./scripts/02b-alignment-longread.sh your_sample`
 
+Steps 2b and 3e check `PLATFORM` against the BAM's read groups (`og longread platform-check`) and stop when they name the other platform: `PL:ONT` or a `basecall_model=` for nanopore reads, `PL:PACBIO` or a `READTYPE=` for PacBio reads. A HiFi preset and model on nanopore reads, or the other way round, still write a VCF, with wrong calls. Step 2b checks an unaligned BAM only, because a FASTQ names no platform. In step 3e, `CLAIR3_MODEL` skips the check.
+
 For ONT reads the script also records the basecaller model in the aligned BAM's read group (`DS:basecall_model=...`), where step 3e reads it to pick the Clair3 model. It takes `BASECALL_MODEL` when set, else the `basecall_model=` that Dorado writes into an unaligned BAM's read group. For FASTQ input the script reads no model: FASTQ headers usually name it: MinKNOW writes `basecall_model_version_id=...`, and Dorado writes it inside the read group tag, `RG:Z:<run_id>_<model>` (a barcode can follow the model). The script does not look there and does not check `BASECALL_MODEL` against them. Read the model from the first header (`gzip -dc reads.fastq.gz | head -1`) and set it:
 
 ```bash
