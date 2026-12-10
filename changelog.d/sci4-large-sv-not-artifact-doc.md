@@ -1,0 +1,1 @@
+- `docs/04-structural-variants.md` no longer says SVs over 5 Mb from short reads are usually artifacts. It now says to check a large deletion or duplication by read depth (duphold, CNVpytor, step 35), an inversion or translocation by its breakpoints, and to confirm a large call that matters with a clinical test. The unsourced "~25% of all genetic disease" figure is gone.

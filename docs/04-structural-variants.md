@@ -4,7 +4,7 @@
 Detects large DNA changes (>50bp) that DeepVariant misses: deletions, duplications, inversions, translocations, and insertions.
 
 ## Why
-Structural variants cause ~25% of all genetic disease but are invisible to standard SNP/indel callers.
+Structural variants, such as large deletions and duplications, cause many genetic diseases, and standard SNP and indel callers do not see them.
 
 ## Tool
 - **Manta** (Illumina) — structural variant and indel caller
@@ -83,5 +83,5 @@ The step prints one line with the count of each kind (`Inversion check: ...`). A
 ## Important Notes
 - Raw Manta output is UNFILTERED — most calls are benign
 - **Must run AnnotSV (step 5)** to classify pathogenicity
-- SVs >5MB in short-read WGS are usually artifacts from segmental duplications
+- Do not judge a call by its size alone. Large deletions and duplications are real in short-read genomes: gnomAD-SV found a rare SV of 1 Mb or more in about 4% of people (Collins 2020, PMID 32461652), and a larger copy change holds more genes, which makes it more likely to matter, not less (Riggs 2020, PMID 31690835). Check a deletion or duplication by its read depth: duphold ([step 15](15-duphold.md)) and CNVpytor ([step 18](18-cnvpytor.md)) show whether the depth falls or rises over it, and [step 35](35-paralogs.md) counts the copies of the loci in its catalog. An inversion or translocation does not change the depth: it needs both of its breakpoints (see the inversion check above) or another method. Confirm a large call that matters with a clinical test, such as a chromosomal microarray
 - Typical results: 7,000-9,000 SVs per 30X WGS sample
