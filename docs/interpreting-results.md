@@ -122,6 +122,7 @@ Genomic databases are updated continuously. Variants classified as VUS today may
 | VEP cache | Every 6 months | Step 13 (VEP annotation) | Download new release from Ensembl FTP |
 | PCGR/CPSR data | Every 6-12 months | Step 17 (CPSR) | Download new bundle from PCGR GitHub releases |
 | PharmCAT | Every few months | Step 7 (pharmacogenomics) | Bump `PHARMCAT_IMAGE` in `versions.env`, then pull it |
+| AnnotSV annotations (ClinGen dosage, OMIM morbid genes, known pathogenic and benign SVs) | With each AnnotSV release (about yearly) | Step 5 (AnnotSV), and the SV class 4 and 5 calls in the secondary findings and the reports | Bump `ANNOTSV_IMAGE` and `ANNOTSV_ANNOTATIONS_VERSION` together in `versions.env`. Move `$GENOME_DIR/annotsv_annotations` aside (setup keeps a bundle already in place), run `./scripts/setup.sh --annotsv-data $GENOME_DIR`, then rerun step 5 and the reports (`bin/og recheck --rerun` does it) |
 
 ### Recommended Re-analysis Schedule
 
@@ -132,7 +133,7 @@ Genomic databases are updated continuously. Variants classified as VUS today may
 ### What You Do NOT Need to Re-run
 
 - Steps 2-3 (alignment + variant calling): Your variants don't change. Only re-run if a major DeepVariant version is released with improved accuracy.
-- Steps 4, 18, 19 (SV callers): Structural variant calling is compute-intensive and results don't change with database updates.
+- Steps 4, 18, 19 (SV callers): Structural variant calling is compute-intensive, and the SV calls do not change with database updates. Their AnnotSV class does: it comes from step 5 and its annotation bundle (see the table above).
 - Step 10 (telomere): Telomere content doesn't change with database updates.
 
 ---
