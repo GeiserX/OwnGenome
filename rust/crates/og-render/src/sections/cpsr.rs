@@ -5,7 +5,7 @@
 
 use crate::model::{Card, Colour, HtmlPart, Inline, Line, Malformed, Summary};
 use crate::notes::CPSR_NOTE;
-use crate::sections::cdna::cdna_text;
+use crate::sections::cdna::{CONSTRUCT_CAVEAT, cdna_text};
 use crate::sections::clinvar::{D, call_text};
 use crate::{html, text};
 
@@ -106,10 +106,18 @@ pub fn lines(d: &D<'_>, dbs: &D<'_>) -> Result<Vec<String>, Malformed> {
             "cDNA read check of the P/LP rows (alt reads clipped at exon edges): {} flagged",
             d.s("cdna_flagged")?
         ));
+        let mut site = false;
         for x in &plp {
-            if x.at("cdna")?.at("check")?.is("flagged") {
+            let c = x.at("cdna")?;
+            if c.at("check")?.is("flagged") {
                 out.push(format!("  {}; reads: {}", row_text(x)?, cdna_text(x)?));
+                site |= c.flag("construct")?;
             }
+        }
+        // A row marked at a known lab-construct site: a real carrier is the
+        // likelier cause, as step 06's log and the ClinVar card say.
+        if site {
+            out.push(format!("  {CONSTRUCT_CAVEAT}"));
         }
     }
     Ok(out)

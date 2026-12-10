@@ -132,6 +132,12 @@ pub(super) fn card(summary: &Summary) -> Read<Adapter> {
     if let Some(line) = clinvar::freq_line(&D::of(&sec))? {
         out.lines.push(line);
     }
+    // A hit marked at a known lab-construct site: a real carrier is the
+    // likelier cause, as step 06's log and both reports say.
+    let all: Vec<D<'_>> = hits.iter().map(|h| D::new(h, "ClinVar hit")).collect();
+    if !cdna::construct_past_cap(&all, 0)?.is_empty() {
+        out.lines.push(cdna::CONSTRUCT_CAVEAT.to_owned());
+    }
     out.lines.extend(cdna_scan::lines(&sec)?);
     conflicting(&D::of(&sec), &mut out)?;
     for x in array(d, "deep_intronic")? {
@@ -209,6 +215,14 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             .evidence("ClinVar condition", val(h, "clinvar_condition"))
             .evidence("Frequency", &s(&frequency(&d)?))
             .evidence("Call", &s(&call(&d)?))
+            .evidence(
+                "Known lab-construct site",
+                &if cdna::construct_past_cap(std::slice::from_ref(&d), 0)?.is_empty() {
+                    Value::Null
+                } else {
+                    s(cdna::CONSTRUCT_CAVEAT)
+                },
+            )
             .viewer(locus(h));
             finding.af = val(h, "af").clone();
             Ok(Some(finding))
@@ -288,6 +302,64 @@ mod tests {
         assert_eq!(
             a.iter().map(|f| f.id.clone()).collect::<Vec<_>>(),
             b.iter().map(|f| f.id.clone()).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn a_hit_at_a_construct_site_says_a_real_carrier_is_likelier() {
+        let at_site = |construct: &str| {
+            Summary::parse(&format!(
+                r#"{{"sections":{{"clinvar":{{"state":"ok","data":{{"count":1,"by_stars":{{}},
+                  "hits":[{{"chrom":"chr21","pos":1151,"ref":"A","alt":"C","genotype":"het","gene":"GENEX",
+                    "significance":"Pathogenic","stars":2,
+                    "cdna":{{"check":"clear","note":"","alt_reads":8,"alt_clipped":0,"ref_reads":6,
+                      "ref_clipped":0,"construct":{construct}}}}}]}}}}}}}}"#
+            ))
+            .unwrap()
+        };
+        let evidence = |summary: &Summary| {
+            let mut found = Vec::new();
+            findings(summary, true, &mut found);
+            assert_eq!(found.len(), 1);
+            found[0]
+                .evidence
+                .iter()
+                .map(|e| list(e).iter().map(text).collect::<Vec<_>>().join(": "))
+                .collect::<Vec<_>>()
+        };
+        let site = at_site(r#""GENEX X1Y""#);
+        let shown = card(&site).unwrap();
+        assert!(
+            shown.lines.contains(&cdna::CONSTRUCT_CAVEAT.to_owned()),
+            "{:?}",
+            shown.lines
+        );
+        let ev = evidence(&site);
+        assert!(
+            ev.iter()
+                .any(|e| e.contains("known lab-construct site (GENEX X1Y)")),
+            "{ev:?}"
+        );
+        assert!(
+            ev.contains(&format!(
+                "Known lab-construct site: {}",
+                cdna::CONSTRUCT_CAVEAT
+            )),
+            "{ev:?}"
+        );
+        // Control: a hit at no construct site gets neither.
+        let plain = at_site("null");
+        assert!(
+            !card(&plain)
+                .unwrap()
+                .lines
+                .contains(&cdna::CONSTRUCT_CAVEAT.to_owned())
+        );
+        assert!(
+            !evidence(&plain)
+                .iter()
+                .any(|e| e.contains(cdna::CONSTRUCT_CAVEAT)),
+            "control"
         );
     }
 

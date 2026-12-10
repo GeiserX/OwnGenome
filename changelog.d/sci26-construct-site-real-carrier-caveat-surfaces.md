@@ -1,0 +1,1 @@
+- The live ClinVar card, each live ClinVar finding at a known lab-construct site, and the CPSR block of the reports and the live results now say what step 06's log and the ClinVar card say beside the construct mark: real carriers have these alleles too, a real carrier is much more likely, and the mark means check the reads, not doubt the call.
