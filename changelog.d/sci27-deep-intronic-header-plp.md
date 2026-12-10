@@ -1,0 +1,1 @@
+- ClinVar screen (step 06): the always-report list of deep intronic sites and its doc now say that each site is a ClinVar Pathogenic or Pathogenic/Likely pathogenic record (USH2A c.7595-2144A>G is Pathogenic/Likely pathogenic) with an expert-panel, practice-guideline or multi-submitter review.
