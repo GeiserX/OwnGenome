@@ -183,6 +183,7 @@ fn collect_folder(input: &Input, folder: Folder) -> Result<Value, String> {
         .map(str::trim)
         .filter(|v| !v.is_empty())
         .map(str::to_owned);
+    let exome = super::exome(&folder);
     let declared_sex = declared(input, &folder, qc_declared(&a));
     post_c(input, &folder, &mut c, &others(&b), declared_sex.as_deref());
     let cyp2d6 = group_b::cyp2d6(input, &folder.index, &b);
@@ -233,8 +234,8 @@ fn collect_folder(input: &Input, folder: Folder) -> Result<Value, String> {
                 .collect(),
         ),
     );
-    if let Some(scope) = scope(contigs.as_deref(), intervals.as_deref()) {
-        mark_partial(m, &scope);
+    if let Some(scope) = scope(contigs.as_deref(), intervals.as_deref(), exome) {
+        mark_partial(m, &scope, exome);
         m.insert("scope".into(), scope);
     }
     let dir = Path::new(&input.sample_dir);
@@ -263,16 +264,26 @@ pub const GENOME_WIDE: [&str; 6] = [
     "archaic",
 ];
 
+/// The sections whose result is limited to the capture targets on an
+/// exome: a count of matches reads as a whole-genome screen without the
+/// mark. Marked only on an exome, not on a run limited to intervals.
+pub const EXOME_SCOPED: [&str; 1] = ["clinvar"];
+
+/// The mark of an exome run (`run model_type` WES in the run manifest).
+pub const EXOME_MARK: &str = "partial: exome, limited to the capture targets";
+
 /// `scope`: what part of the genome the run called, from the contigs of
-/// the sample VCF's records (`chr20` and `20` alike) and the intervals the
-/// run manifest records (`run intervals`). `None` (no `scope` key) without a
-/// sample VCF read to its end: the scope is then not known, and nothing
-/// is marked.
+/// the sample VCF's records (`chr20` and `20` alike), the intervals the
+/// run manifest records (`run intervals`) and whether it records an exome
+/// (`run model_type` WES). `None` (no `scope` key) without a sample VCF read
+/// to its end: the scope is then not known, and nothing is marked.
 ///
-/// The run is partial when the calls cover fewer than the 22 autosomes, or
-/// when the run was limited to intervals. chrX is recorded but makes no run
-/// partial: the genome-wide sections read the autosomes.
-fn scope(contigs: Option<&[String]>, intervals: Option<&str>) -> Option<Value> {
+/// The run is partial when it is an exome, when the calls cover fewer than
+/// the 22 autosomes, or when the run was limited to intervals. An exome has
+/// calls on every autosome, but only inside the capture targets. chrX is
+/// recorded but makes no run partial: the genome-wide sections read the
+/// autosomes.
+fn scope(contigs: Option<&[String]>, intervals: Option<&str>, exome: bool) -> Option<Value> {
     let names: Vec<&str> = contigs?
         .iter()
         .map(|c| c.strip_prefix("chr").unwrap_or(c))
@@ -283,7 +294,9 @@ fn scope(contigs: Option<&[String]>, intervals: Option<&str>) -> Option<Value> {
         .map(|n| format!("chr{n}"))
         .collect();
     let n = autosomes.len();
-    let mark = if n < 22 {
+    let mark = if exome {
+        Some(EXOME_MARK.to_owned())
+    } else if n < 22 {
         Some(format!("partial: covers {n} of 22 autosomes"))
     } else {
         intervals.map(|i| format!("partial: limited to the run's intervals ({i})"))
@@ -312,7 +325,8 @@ const STALE_MARK: &str = "partial: not known, from an earlier run";
 /// (ok) takes the scope's mark when the run was partial. A stale result is
 /// from an earlier run, whose scope this run's VCF does not tell: it takes
 /// `STALE_MARK` whatever this run covered, so it never reads as complete.
-fn mark_partial(summary: &mut indexmap::IndexMap<String, Value>, scope: &Value) {
+/// On an exome the sections of [`EXOME_SCOPED`] that ran take the mark too.
+fn mark_partial(summary: &mut indexmap::IndexMap<String, Value>, scope: &Value, exome: bool) {
     let mark = match at(Some(scope), "mark") {
         Some(Value::Str(m)) => Some(m.clone()),
         _ => None,
@@ -333,6 +347,17 @@ fn mark_partial(summary: &mut indexmap::IndexMap<String, Value>, scope: &Value) 
         };
         if let Some(text) = text {
             sec.insert("partial".into(), Value::Str(text));
+        }
+    }
+    if !exome {
+        return;
+    }
+    for key in EXOME_SCOPED {
+        if let Some(Value::Object(sec)) = sections.get_mut(key)
+            && is(sec.get("state"), "ok")
+            && let Some(text) = &mark
+        {
+            sec.insert("partial".into(), Value::Str(text.clone()));
         }
     }
 }

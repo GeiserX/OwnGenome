@@ -1,0 +1,1 @@
+- An exome run (`--model_type WES`) is now marked "partial: exome, limited to the capture targets": the genome-wide sections and the ClinVar screen carry the mark in the text and HTML reports, and the live ClinVar card shows it as its scope, so a count of ClinVar matches no longer reads as a whole-genome screen.
