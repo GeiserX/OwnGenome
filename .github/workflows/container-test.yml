@@ -194,12 +194,15 @@ jobs:
     timeout-minutes: 180
     strategy:
       fail-fast: false
-      # The account runs 20 jobs at once. A change that picks every image
-      # starts about 66 rows: they held the runners for up to two hours while
-      # the E2E run of the same commit waited 54 minutes for runners (runs
-      # 44721158887 and 44720913761 on the geiresx fork). At 8 at a time
-      # every row still runs, only later.
-      max-parallel: 8
+      # The account runs 40 jobs at once (GitHub Pro since 2026-12-09), shared
+      # with the CashPilot repositories. A change that picks every image
+      # starts about 66 rows: on 20 runners at 8 at a time they held the
+      # runners for up to two hours while the E2E run of the same commit
+      # waited 54 minutes (runs 44721158887 and 44720913761 on the geiresx
+      # fork). At 16 at a time the smoke stage takes half as long and leaves
+      # 24 runners to the E2E legs and the other repositories; every row
+      # still runs.
+      max-parallel: 16
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.images) }}
     steps:
