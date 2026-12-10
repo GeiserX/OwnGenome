@@ -1,0 +1,1 @@
+- Blood groups: ABO now reads c.804dupG. ABO*O.03 (c.804dupG with c.1061delC, group O) and ABO*AEL.01 (c.804dupG alone, typed as O by routine serology) no longer read as A2 or A1, and A2 is only named when c.804 is read as reference; without a call there the A subgroup stays undetermined.
