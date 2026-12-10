@@ -325,3 +325,24 @@ fn saved_callability_cutoff_accepts_supported_precision_and_rejects_extra_digits
         );
     }
 }
+
+#[test]
+fn a_cftr_5t_hit_shows_its_tg_repeat_note_in_both_reports() {
+    let note = "CFTR 5T (c.1210-12T[5]) is a variable-penetrance allele: the TG on this copy is not known.";
+    let section = format!(
+        r#""clinvar": {{"title": "ClinVar screen", "state": "ok", "data": {{
+            "count": 1, "by_stars": {{"4": 0, "3": 0, "2": 1, "1": 0, "0": 0}},
+            "hits": [{{"chrom": "chr7", "pos": 117548628, "ref": "ATT", "alt": "A", "genotype": "het",
+              "gene": "CFTR", "significance": "Pathogenic/Likely pathogenic",
+              "review_status": "criteria provided, multiple submitters, no conflicts", "stars": 2,
+              "allele_note": "{note}"}}]}}}}"#
+    );
+    let [text, html] = reports(&section);
+    assert!(text.contains(&format!("note: {note}")), "{text}");
+    assert!(html.contains("chr7:117548628"), "{html}");
+    assert!(html.contains("the TG on this copy is not known"), "{html}");
+    // A hit without the note shows none.
+    for report in reports(&clinvar(None)) {
+        assert!(!report.contains("variable-penetrance"), "{report}");
+    }
+}

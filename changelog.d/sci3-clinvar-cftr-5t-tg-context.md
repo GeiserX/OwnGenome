@@ -1,0 +1,1 @@
+- A CFTR 5T ClinVar hit (c.1210-12T[5], ClinVar 242535) now carries a note in step 06's output, both reports and the live finding: 5T is a variable-penetrance allele whose effect depends on the TG repeat on the same copy and on the other copy, and step 09's CFTR TG and poly-T row says which TG sits on the 5T copy when it can be read.
