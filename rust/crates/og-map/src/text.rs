@@ -69,6 +69,12 @@ when it names a gene but no position. A finding with neither stays on the page o
 
 pub const FINDINGS_EMPTY: &str = "No finding has a place on the map.";
 
+/// The words of an open stretch with no finding drawn when the run was
+/// limited to intervals and none of them reaches the stretch: no small
+/// variant was called there, so no marker is no answer.
+pub const FINDINGS_OUTSIDE: &str =
+    "Outside this run's small-variant calling intervals: not assessed.";
+
 /// The note of a findings layer with no results body on stdin.
 pub const FINDINGS_MISSING: &str =
     "No results for this run yet: the findings come from its summary (step 24).";

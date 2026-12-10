@@ -428,6 +428,20 @@ const MAP_READY: &str = "document.documentElement.dataset.pgpResults && (functio
     return f && /^(drawn|failed|nodecompress)$/.test(f.dataset.pgpMap || '') \
     && (f.dataset.pgpMap !== 'drawn' || !!f.dataset.level); }())";
 
+/// Records every text the canvas draws from now on in `pgpCanvasText`.
+const CANVAS_HOOK: &str = r#"(function () {
+  var P = CanvasRenderingContext2D.prototype;
+  if (!P.pgpFill) { P.pgpFill = P.fillText; P.fillText = function (t) { window.pgpCanvasText.push(String(t)); return P.pgpFill.apply(this, arguments); }; }
+  window.pgpCanvasText = [];
+  return true;
+}())"#;
+
+/// The map's view, its narration and the canvas texts `CANVAS_HOOK` recorded, joined by spaces.
+const STRETCH_JS: &str = r#"JSON.stringify((function () {
+  var f = document.getElementById('genome-map'), n = f.querySelector('.gm-narration');
+  return { narr: n ? n.textContent : '', canvas: (window.pgpCanvasText || []).join(' ') };
+}()))"#;
+
 /// The card, the Nearest button, the genes drawn and the search box's lines, read at once.
 const NEAR_JS: &str = r#"JSON.stringify((function () {
   var f = document.getElementById('genome-map'), n = f.querySelector('.gm-nearest'), c = f.querySelector('.gm-card');
@@ -782,6 +796,85 @@ impl Demo {
             }
             _ => vec![format!("the missing ROH layer reads {row:?}")],
         }
+    }
+
+    /// The narration at `hash`, opened from where the map is, and every text the canvas drew on the
+    /// way, joined by spaces.
+    fn stretch_words(&mut self, hash: &str) -> (String, String) {
+        self.ev(CANVAS_HOOK);
+        self.ev(&format!("location.hash = {}; true", js_str(hash)));
+        sleep(2500); // the camera eases for about 0.6 s, then the margin follows 140 ms after it settles
+        let v = self.jv(STRETCH_JS);
+        (st(get(&v, "narr")), st(get(&v, "canvas")))
+    }
+
+    /// An open view with no finding drawn says what the map does not show, on the canvas and in
+    /// the narration, never "No finding in this stretch.": a stretch beside DEMOB on chr11, a
+    /// chromosome with no finding, and on a phone. With the findings layer limited to intervals
+    /// around the chr2 finding, the stretch beside DEMOB on chr11 says it was not assessed, and a
+    /// stretch of chr2 they reach keeps the generic words.
+    fn empty_stretch_problems(&mut self) -> Vec<String> {
+        const STRETCH: &str =
+            "No report marker in this stretch. The map does not show which sites were assessed.";
+        const CHROM: &str = "The map does not show which sites were assessed.";
+        const OUTSIDE: &str = "Outside this run's small-variant calling intervals: not assessed.";
+        const OLD: &str = "No finding in this stretch.";
+        let mut bad = vec![];
+        let want =
+            |bad: &mut Vec<String>, at: &str, (narr, canvas): (String, String), words: &str| {
+                if !narr.contains(words)
+                    || !canvas.contains(words)
+                    || narr.contains(OLD)
+                    || canvas.contains(OLD)
+                {
+                    bad.push(format!(
+                        "{at}: narration {narr:?}, canvas {canvas:?}, want {words:?}"
+                    ));
+                }
+            };
+        self.map_page(S, "");
+        let w = self.stretch_words("#chr11:100.0-101.0M");
+        want(&mut bad, "#chr11:100.0-101.0M", w, STRETCH);
+        let w = self.stretch_words("#chr3");
+        want(&mut bad, "#chr3", w, CHROM);
+        self.viewport(390, 844, 2);
+        self.map_page(S, "");
+        let w = self.stretch_words("#chr11:100.0-101.0M");
+        want(&mut bad, "#chr11:100.0-101.0M at 390 px", w, STRETCH);
+        self.viewport(1440, 900, 1);
+
+        let path = self.map_json();
+        let _keep = Keep::new(&path);
+        let mut doc = read_map(&path);
+        let f = at(&mut doc, &["layers", "findings"]);
+        obj(f).insert(
+            "intervals".into(),
+            loads(r#"[["chr2",47000000,47500000]]"#).unwrap(),
+        );
+        obj(f).insert("outside".into(), s(OUTSIDE));
+        write_map(&path, &doc);
+        self.map_page(S, "");
+        let w = self.stretch_words("#chr11:100.0-101.0M");
+        want(
+            &mut bad,
+            "#chr11:100.0-101.0M outside the intervals",
+            w,
+            OUTSIDE,
+        );
+        self.map_page(S, "");
+        let w = self.stretch_words("#chr2:47.0-47.2M");
+        if w.0.contains(OUTSIDE) || w.1.contains(OUTSIDE) {
+            bad.push(format!(
+                "#chr2:47.0-47.2M, inside the intervals, says {w:?}"
+            ));
+        }
+        want(
+            &mut bad,
+            "#chr2:47.0-47.2M inside the intervals",
+            w,
+            STRETCH,
+        );
+        bad
     }
 
     /// A replay before the runs-of-homozygosity step ended says nothing about them on an open
@@ -1267,6 +1360,19 @@ fn map_levels_search_and_veil() {
     }
     let bad = d.missing_layer_problems();
     d.r.check("map: a missing layer says why in words, never a blank", bad);
+    let bad = d.empty_stretch_problems();
+    d.r.check("map: an open view with no finding says what the map does not show, on the canvas and in the narration, at 1440 and 390 px; outside the run's intervals it says not assessed", bad);
+    {
+        let _p = plant(
+            &mjs,
+            &[(
+                "(onChrom ? 'No report marker in this stretch.' : noFindingHere()) + ' ' + unknown",
+                "onChrom ? 'No finding in this stretch.' : noFindingHere()",
+            )],
+        );
+        let bad = d.empty_stretch_problems();
+        d.r.control("map.js that says No finding in this stretch", bad);
+    }
     let bad = d.runs_sentence_problems();
     d.r.check(
         "map: a replay says an open chromosome's runs sentence only once the runs' step ended",
