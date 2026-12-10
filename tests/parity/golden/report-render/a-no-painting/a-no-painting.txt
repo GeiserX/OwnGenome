@@ -328,7 +328,7 @@
   Y-12   DYS393        13     (high)
   Y-12   DYS390        24     (low)
   Y-25   DYS464        .      (not callable)
-  Repeat counts read from the genome with HipSTR, in FamilyTreeDNA's Y-111 order. A count can differ from FamilyTreeDNA's by a fixed number of repeats at some markers, as labs count some repeat blocks differently: compare with a known result before trusting a difference. Multi-copy markers and repeats longer than the reads are not called. Every marker, with its reads and notes, is in y_str/<sample>_y_str.tsv; y_str/<sample>_y_str.csv is the same list for a spreadsheet.
+  Repeat counts read from the genome with HipSTR, in FamilyTreeDNA's Y-111 order. A count can differ from FamilyTreeDNA's by a fixed number of repeats at some markers, as labs count some repeat blocks differently: compare with a known result before trusting a difference. Multi-copy markers, repeats longer than the reads and markers with no region in HipSTR's marker set are not called. Every marker, with its reads and notes, is in y_str/<sample>_y_str.tsv; y_str/<sample>_y_str.csv is the same list for a spreadsheet.
 
 ## Archaic Ancestry (IBDmix, step 43)
 ---

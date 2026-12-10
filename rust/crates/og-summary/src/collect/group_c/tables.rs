@@ -751,8 +751,22 @@ pub fn y_str(c: &Ctx<'_>) -> Out {
     for (k, n) in kinds.iter().zip(counts) {
         out.put(&k.replace(' ', "_"), count(n));
     }
+    // Of the not-callable markers, those HipSTR's marker set has no region
+    // for: a gap in the marker set, not a limit of short reads.
+    let no_region = t
+        .rows
+        .iter()
+        .filter(|r| {
+            or(r, "confidence", "") == "not callable" && or(r, "note", "").contains(YSTR_NO_REGION)
+        })
+        .count();
+    out.put("no_region", count(no_region));
     Ok(Some((p, out.val())))
 }
+
+/// The note `og y str-report` gives a marker with no region in the HipSTR
+/// marker set.
+const YSTR_NO_REGION: &str = "no region for it in the HipSTR marker set";
 
 // --- step 40 --------------------------------------------------------------------
 
