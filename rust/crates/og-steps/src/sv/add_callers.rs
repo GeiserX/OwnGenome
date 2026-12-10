@@ -17,7 +17,7 @@
 //!
 //! A call is covered when a record of the same type on the same contig
 //! overlaps it by at least `--min-overlap` of the longer of the two. Only a
-//! base record that is a call the sample carries ([`call_holds`]) covers.
+//! base record that is a call the sample carries (`call_holds`) covers.
 //! Delly's calls go in before CNVpytor's, so a deletion both make is added
 //! once. Each record names its caller in INFO SVCALLER. An added record
 //! keeps FORMAT GT of the first sample; an added Delly record that has RDCN

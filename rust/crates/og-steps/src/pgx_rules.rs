@@ -244,7 +244,7 @@ fn and_list(items: &[String]) -> String {
 /// `alleles` are T1K's allele fields (one or two, each possibly a tie).
 ///
 /// PharmCAT reads HLA-A and HLA-B as present or absent per allele of
-/// [`PHARMCAT_HLA`]. Such an allele is certain when one of T1K's alleles
+/// `PHARMCAT_HLA`. Such an allele is certain when one of T1K's alleles
 /// is it and nothing else, and absent when no candidate names it. In
 /// between, a tie that holds it beside another candidate, or a form with
 /// an expression suffix (`*57:01:01N`), PharmCAT's answer would depend on

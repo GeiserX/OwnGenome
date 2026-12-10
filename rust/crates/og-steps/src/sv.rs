@@ -11,8 +11,8 @@
 //! This module holds the rules both share, and that step 39's couple
 //! screen (`og couple screen`) applies too: the read-depth rule for a
 //! long Delly call ([`depth_contradicts`]), whether a record is a call the
-//! sample carries ([`call_holds`]) and the reciprocal-overlap index
-//! ([`OverlapIndex`]).
+//! sample carries (`call_holds`) and the reciprocal-overlap index
+//! (`OverlapIndex`).
 
 pub mod add_callers;
 pub mod consensus_check;
