@@ -8,7 +8,7 @@ This is not a diagnosis. CHIP becomes common with age, and most people who have 
 
 ## Why
 
-A whole genome from blood holds the blood's acquired mutations as well as the inherited ones. Jaiswal et al. found such mutations in 9.5% of people aged 70 to 79 in exome data of 17,182 people, most of them in DNMT3A, TET2 and ASXL1, and they were linked to a higher risk of blood cancer, of coronary heart disease and of death (PMID 25426837; Genovese et al., PMID 25426838, found the same). Bick et al. found CHIP in 4,229 of 97,691 whole genomes of the TOPMed programme (PMID 33057201). The term CHIP and its threshold, a VAF of at least 2% in a gene recurrently mutated in blood cancers, are from Steensma et al. (PMID 25931582).
+A whole genome from blood holds the blood's acquired mutations as well as the inherited ones. Jaiswal et al. found such mutations in 9.5% of people aged 70 to 79 in exome data of 17,182 people, most of them in DNMT3A, TET2 and ASXL1, and they were linked to a higher risk of blood cancer, of coronary heart disease and of death (PMID 25426837; Genovese et al., PMID 25426838, found the same for blood cancer and death; Jaiswal et al. 2017, PMID 28636844, for coronary heart disease). Bick et al. found CHIP in 4,229 of 97,691 whole genomes of the TOPMed programme (PMID 33057201). The term CHIP and its threshold, a VAF of at least 2% in a gene recurrently mutated in blood cancers, are from Steensma et al. (PMID 25931582).
 
 The germline caller of step 3 is built for 50% and 100% alleles and does not report a change carried by a few reads. Step 29 runs Mutect2 on these genes but leaves its calls unread. This step reads them.
 
