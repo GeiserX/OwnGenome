@@ -184,6 +184,9 @@ pub fn reading_status(d: &Value, l: &Value) -> Result<String, Malformed> {
             "normal" if is_str(at(l, "locus")?, "ATXN8OS") => {
                 "within the usual combined size range"
             }
+            "normal" if is_str(at(l, "locus")?, "PABPN1") => {
+                "one 11-repeat allele, no disease on its own"
+            }
             "normal" => "within the usual size range",
             "review" => "clinical follow-up",
             "uncertain" => "clinical significance uncertain",
