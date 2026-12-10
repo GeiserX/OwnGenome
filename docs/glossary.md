@@ -68,7 +68,7 @@ Terms used throughout this pipeline's documentation, explained for people who ar
 
 **INV** — Inversion. A structural variant where a segment of DNA is flipped in orientation relative to the reference.
 
-**Likely Pathogenic** — A variant classification one step below "Pathogenic." Strong evidence of disease association but not yet definitive.
+**Likely Pathogenic** — A variant classification one step below "Pathogenic": very probably disease-causing (by the ACMG/AMP convention, more than 90% certainty), with somewhat less evidence than Pathogenic. It is treated like Pathogenic for follow-up. Whether it causes disease in you still depends on the gene, the inheritance and the penetrance.
 
 **Loss of Function (LoF)** — A variant that is predicted to destroy the function of a gene (stop-gain, frameshift, splice donor/acceptor disruption). Also called "HIGH impact" by VEP.
 

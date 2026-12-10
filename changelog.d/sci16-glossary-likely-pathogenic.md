@@ -1,0 +1,1 @@
+- The glossary now defines Likely Pathogenic as the ACMG/AMP class for a variant that is very probably disease-causing (more than 90% certainty by convention), not as "strong evidence of disease association".
