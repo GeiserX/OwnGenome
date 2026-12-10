@@ -849,3 +849,86 @@ fn cnvpytor_ignores_nan_evalue_calls() {
     assert_eq!(at(data, &["significant"]), &Value::Int(1));
     assert_eq!(at(data, &["significant_filtered"]), &Value::Int(1));
 }
+
+/// One PABPN1 (GCN)11 allele is a polymorphism (about 2% of people) and
+/// causes oculopharyngeal muscular dystrophy only on both copies or beside
+/// an expanded allele (Brais et al. 1998, doi:10.1038/ng0298-164).
+#[test]
+fn one_pabpn1_gcn11_allele_beside_a_normal_allele_is_not_a_repeat_result() {
+    for (gt, counts, ci, support, wanted, in_flagged) in [
+        (
+            "0/1",
+            "10/11",
+            "10-10/11-11",
+            "SPANNING/SPANNING",
+            "normal",
+            false,
+        ),
+        (
+            "0/1",
+            "11/10",
+            "11-11/10-10",
+            "SPANNING/SPANNING",
+            "normal",
+            false,
+        ),
+        (
+            "1/1",
+            "11/11",
+            "11-11/11-11",
+            "SPANNING/SPANNING",
+            "review",
+            true,
+        ),
+        (
+            "1/2",
+            "11/13",
+            "11-11/13-13",
+            "SPANNING/SPANNING",
+            "action",
+            true,
+        ),
+        // The normal-looking allele must be sized with its whole interval
+        // at 10 or less, else the (GCN)11 allele keeps its review grade.
+        (
+            "0/1",
+            "10/11",
+            "10-11/11-11",
+            "SPANNING/SPANNING",
+            "review",
+            true,
+        ),
+        (
+            "0/1",
+            "10/11",
+            "10-10/11-11",
+            "FLANKING/SPANNING",
+            "review",
+            true,
+        ),
+    ] {
+        let d = Dir::new("repeat-pabpn1-gcn11");
+        d.put(
+            "S/expansion_hunter/S_eh_stranger.vcf",
+            format!("chr14\t23321471\t.\tG\t<STR11>\t.\tPASS\tREPID=PABPN1;STR_STATUS=pre_mutation;STR_NORMAL_MAX=10;STR_PATHOLOGIC_MIN=12\tGT:REPCN:REPCI:SO:ADSP\t{gt}:{counts}:{ci}:{support}:8/8\n"),
+        );
+        let v = summary(&d, None);
+        let card = at(&v, &["sections", "expansions", "data"]);
+        let locus = at(card, &["loci", "0"]);
+        assert_eq!(
+            text(at(locus, &["clinical_status"])),
+            wanted,
+            "{counts} {ci} {support}"
+        );
+        let note = text(at(locus, &["clinical_note"]));
+        assert_eq!(
+            note.contains("does not cause oculopharyngeal muscular dystrophy on its own"),
+            wanted == "normal",
+            "{counts}: {note}"
+        );
+        let Value::Array(flagged) = at(card, &["flagged"]) else {
+            panic!("flagged is a list")
+        };
+        assert_eq!(!flagged.is_empty(), in_flagged, "{counts} {ci} {support}");
+    }
+}

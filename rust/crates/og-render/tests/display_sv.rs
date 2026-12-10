@@ -606,10 +606,16 @@ fn repeat_status_reserves_combined_normal_size_for_atxn8os() {
     let (txt, page) = reports(&repeat_loci(&[
         r#"{"locus": "ATXN8OS", "sizing": "sized", "repeat_count": "19", "clinical_status": "normal"}"#,
         r#"{"locus": "ATXN2", "sizing": "sized", "repeat_count": "22", "clinical_status": "normal", "status": "normal"}"#,
+        r#"{"locus": "PABPN1", "sizing": "sized", "repeat_count": "10/11", "clinical_status": "normal", "status": "pre_mutation"}"#,
     ]));
     let card = frame(&page, "expansions");
     for (locus, count, status) in [
         ("ATXN8OS", "19", "within the usual combined size range"),
+        (
+            "PABPN1",
+            "10/11",
+            "one 11-repeat allele, no disease on its own (Stranger: pre_mutation)",
+        ),
         (
             "ATXN2",
             "22",
