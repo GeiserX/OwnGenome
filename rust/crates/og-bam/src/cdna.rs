@@ -396,6 +396,11 @@ fn bare(c: &str) -> &str {
 
 type ConstructKey = (String, i64, String, String);
 
+/// Said once under the `KNOWN CONSTRUCT SITE` lines, as both reports say it
+/// (`og-render` sections/cdna.rs): a real carrier of a founder allele such
+/// as LRRK2 G2019S is far more common than a sample with construct DNA in it.
+pub const CONSTRUCT_CAVEAT: &str = "Lab constructs carry these alleles, but so do real carriers, and in a person's own genome a real carrier is much more likely. The mark means check the reads, not doubt the call.";
+
 /// The construct catalog: `GENE name` by (contig without chr, pos, REF, ALT).
 pub fn read_construct(path: &str) -> Result<HashMap<ConstructKey, String>, String> {
     let mut t: Table = Options::default()
@@ -482,7 +487,12 @@ impl CheckRow {
                 r[9]
             );
         }
-        format!("  KNOWN CONSTRUCT SITE {place}: {}, {counts}", r[8])
+        let check = if self.check == "clear" {
+            "clear, no sign of construct DNA in the reads"
+        } else {
+            &r[8]
+        };
+        format!("  KNOWN CONSTRUCT SITE {place}: {check}, {counts}")
     }
 }
 
@@ -679,9 +689,14 @@ pub fn check_cli(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u
             c[0], c[1], c[2], c[3], c[5], c[4], c[7], c[6]
         );
     }
-    for r in rows.iter().filter(|r| !r.construct.is_empty()) {
+    let mut sites = rows.iter().filter(|r| !r.construct.is_empty()).peekable();
+    let any_site = sites.peek().is_some();
+    for r in sites {
         said += &r.construct_line();
         said.push('\n');
+    }
+    if any_site {
+        said += &format!("  {CONSTRUCT_CAVEAT}\n");
     }
     match out.write_all(said.as_bytes()) {
         Ok(()) => 0,
@@ -1293,8 +1308,8 @@ mod tests {
         };
         assert_eq!(
             row(Some(c(8, 0, 6, 0)), "clear", "").construct_line(),
-            "  KNOWN CONSTRUCT SITE GENET X1Y at chrT:1151 A>C: clear, 0 of 8 alt reads and 0 of 6 ref reads \
-             clipped at an exon edge"
+            "  KNOWN CONSTRUCT SITE GENET X1Y at chrT:1151 A>C: clear, no sign of construct DNA in the \
+             reads, 0 of 8 alt reads and 0 of 6 ref reads clipped at an exon edge"
         );
         assert_eq!(
             row(

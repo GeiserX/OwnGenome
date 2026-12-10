@@ -476,9 +476,20 @@ fn both_reports_explain_construct_reads_and_always_report_calls() {
                 ],
             );
         }
-        let site = "known lab-construct site (APP Swedish K670N/M671L): clear (0 of 12 alt reads and 0 of 10 ref reads clipped at an exon edge)";
+        let site = "known lab-construct site (APP Swedish K670N/M671L): clear, no sign of construct DNA in the reads (0 of 12 alt reads and 0 of 10 ref reads clipped at an exon edge)";
         has(txt, &[&format!("reads: {site}")]);
         has(html, &[&format!("<td>{site}</td>")]);
+        // A real carrier is the likelier cause: the mark asks for a look at
+        // the reads, not for doubt about the call.
+        for report in [txt, html] {
+            has(
+                report,
+                &[
+                    "Lab constructs carry these alleles, but so do real carriers",
+                    "The mark means check the reads, not doubt the call.",
+                ],
+            );
+        }
     });
     d.put(
         CONSTRUCT_SCAN,
@@ -1526,7 +1537,7 @@ fn construct_hits_past_the_first_fifty_still_get_a_report_line() {
         .chain([app])
         .collect();
     render_value(&d, &summary, |txt, html| {
-        let past = "APP chr21:25897626 TC>GA het: known lab-construct site (APP Swedish K670N/M671L): clear (0 of 12 alt reads and 0 of 10 ref reads clipped at an exon edge)";
+        let past = "APP chr21:25897626 TC>GA het: known lab-construct site (APP Swedish K670N/M671L): clear, no sign of construct DNA in the reads (0 of 12 alt reads and 0 of 10 ref reads clipped at an exon edge)";
         has(
             txt,
             &[

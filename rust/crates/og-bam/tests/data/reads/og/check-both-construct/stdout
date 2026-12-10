@@ -1,0 +1,5 @@
+cDNA read check: 0 flagged, 2 clear, 3 not checked
+  KNOWN CONSTRUCT SITE GENET X1Y at chrT:1151 A>C: clear, no sign of construct DNA in the reads, 9 of 9 alt reads and 6 of 6 ref reads clipped at an exon edge
+  KNOWN CONSTRUCT SITE GENEQ Q2R at chrQ:500 A>G: not checked (the BAM has no contig chrQ)
+  KNOWN CONSTRUCT SITE GENET X1Y at T:1151 a>c: clear, no sign of construct DNA in the reads, 9 of 9 alt reads and 6 of 6 ref reads clipped at an exon edge
+  Lab constructs carry these alleles, but so do real carriers, and in a person's own genome a real carrier is much more likely. The mark means check the reads, not doubt the call.
