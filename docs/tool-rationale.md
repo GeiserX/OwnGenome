@@ -90,7 +90,7 @@ The cost is time. With 8 shards DeepVariant 1.10 took 8 h 50 min to 13 h 30 min 
 ### FreeBayes: when to use it
 
 - **Maximum sensitivity.** FreeBayes calls more variants than either DeepVariant or GATK. Some of these extra calls are real variants in difficult regions that the other callers missed. Many are false positives.
-- **Second-opinion caller.** Running FreeBayes as a complement to DeepVariant is useful for research exploration. Variants called by both tools are very likely real. Variants unique to FreeBayes deserve manual inspection.
+- **Second-opinion caller.** Running FreeBayes as a complement to DeepVariant is useful for research exploration. Use the overlap to flag calls for review, not to confirm them: both tools read the same BAM, so a mapping artefact in a segmental duplication or a paralog is often called by both. Calls the two tools disagree on deserve manual inspection.
 - **No GATK dependency.** FreeBayes does not require a sequence dictionary (.dict) file or Java.
 
 ### FreeBayes: caveats
@@ -108,7 +108,7 @@ The cost is time. With 8 shards DeepVariant 1.10 took 8 h 50 min to 13 h 30 min 
 | Maximum sensitivity (research) | FreeBayes (with quality filtering) |
 | Fastest runtime | Strelka2 (72 min on 8 threads in one historical run; align with BWA-MEM2 for it) |
 | Cohort / family joint calling | GATK HaplotypeCaller (GVCF mode; step 03a needs `-ERC GVCF` for it) |
-| Consensus approach (2+ callers agree) | DeepVariant + GATK (or all three) |
+| Review of discordant calls | DeepVariant, with GATK (or GATK and FreeBayes) to flag the calls they disagree on; agreement is not confirmation |
 
 **References:**
 - [PLOS ONE variant caller comparison (2024)](https://doi.org/10.1371/journal.pone.0339891)
@@ -189,11 +189,11 @@ Run all available callers and compare. This gives you the broadest view of your 
 
 ### High-confidence analysis
 
-Use a consensus of two or more callers. Variants called by multiple independent tools have lower false positive rates. This is the approach used by many production WGS pipelines.
+Use DeepVariant alone for single-sample accuracy. A second caller finds calls to review; it does not confirm them. Every caller here reads the same BAM from the same aligner, so agreement between them is not independent confirmation: a mapping artefact in a segmental duplication or a paralog is often called by both. Keeping only the calls both make drops every real variant the weaker caller misses, pathogenic indels included. Step 03a also runs GATK without BQSR and without variant filtering.
 
 **Recommended configuration:**
 - Alignment: BWA-MEM2 (clinical compatibility, XS tags)
-- SNP/indel: DeepVariant + GATK HaplotypeCaller (keep intersection)
+- SNP/indel: DeepVariant, plus GATK HaplotypeCaller to review discordant calls
 - SV: Manta + Delly with consensus merge
 
 **Time estimate:** more than a default run, which took about 20-21 hours from FASTQ on a 16-thread server (measured); DeepVariant alone took 8 h 50 min to 13 h 30 min.
