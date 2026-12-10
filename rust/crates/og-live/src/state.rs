@@ -391,13 +391,27 @@ fn line_of(key: &str, sm: &Summary) -> Result<Option<(Option<String>, bool)>, Ma
     Ok(Some(match key {
         "clinvar" => {
             let n = or_zero(get(data, "count"));
+            // Held and low-confidence calls stay outside the count, but they
+            // are still P/LP matches: name them and ask for attention.
+            let (held, below) = sec::clinvar::call_quality_counts(&d)?;
+            let below = match below {
+                None | Some(Value::Null) => 0,
+                Some(Value::Int(b)) => usize::try_from(b.max(0)).unwrap_or(usize::MAX),
+                Some(_) => return Err(Malformed("low_confidence is not a count".into())),
+            };
+            let more = held.saturating_add(below);
+            let held_text = match more {
+                0 => String::new(),
+                1 => "1 more needs confirmation or falls below the call floor. ".to_owned(),
+                m => format!("{m} more need confirmation or fall below the call floor. "),
+            };
             (
                 Some(format!(
-                    "Pathogenic/Likely Pathogenic hits: {}. {}",
+                    "Pathogenic/Likely Pathogenic hits: {}. {held_text}{}",
                     py_str(&n).map_err(|e| Malformed(e.to_string()))?,
                     og_render::notes::CLINVAR_FREQ_NOTE
                 )),
-                positive(&n)?,
+                positive(&n)? || more > 0,
             )
         }
         "carrier" => (
@@ -1404,6 +1418,69 @@ mod tests {
         // A summary written before the list existed reads as before.
         let old = carrier_headline(r#"{"genes_on_list": 3, "carriers": [], "set_aside": []}"#);
         assert_eq!(old.1, "info", "{}", old.0);
+    }
+
+    /// The ClinVar headline of a summary whose ClinVar section is `data`.
+    fn clinvar_headline(data: &str) -> (String, &'static str) {
+        let sec = format!(r#"{{"state": "ok", "title": "ClinVar screen", "data": {data}}}"#);
+        let summary = og_render::model::Summary::parse(&format!(
+            r#"{{"databases": {{}}, "sections": {{"clinvar": {sec}}}}}"#
+        ))
+        .unwrap();
+        let raw = pycompat::json::loads(&sec).unwrap();
+        headline("clinvar", Some(&raw), &summary).unwrap()
+    }
+
+    #[test]
+    fn a_clinvar_headline_names_the_calls_held_out_of_the_count() {
+        // Two array calls held for confirmation and one call below the
+        // GQ/DP floor: none is in the confident count, all three are P/LP.
+        let hit = |extra: &str| {
+            format!(
+                r#"{{"gene": "GENEA", "variant": "chr1:100 C>T", "significance": "Pathogenic",
+                "low_confidence": true{extra}}}"#
+            )
+        };
+        let held = hit(r#", "call_evidence": "array call""#);
+        let low = hit(r#", "gq": 12, "dp": 4"#);
+        let data = format!(
+            r#"{{"count": 0, "low_confidence": 3, "call_floor": {{"GQ": 30, "DP": 10}},
+            "hits": [{held}, {held}, {low}]}}"#
+        );
+        let (text, tone) = clinvar_headline(&data);
+        assert!(
+            text.starts_with("Pathogenic/Likely Pathogenic hits: 0. "),
+            "{text}"
+        );
+        assert!(
+            text.contains("3 more need confirmation or fall below the call floor."),
+            "{text}"
+        );
+        assert!(text.contains(og_render::notes::CLINVAR_FREQ_NOTE), "{text}");
+        assert_eq!(tone, "attention", "{text}");
+        // Only calls below the floor, none held: the saved total counts.
+        let (one, tone) = clinvar_headline(&format!(
+            r#"{{"count": 0, "low_confidence": 1, "hits": [{low}]}}"#
+        ));
+        assert!(
+            one.contains("1 more needs confirmation or falls below the call floor."),
+            "{one}"
+        );
+        assert_eq!(tone, "attention", "{one}");
+        // No hit held or below the floor: neutral, as before.
+        let (none, tone) = clinvar_headline(r#"{"count": 0, "low_confidence": 0, "hits": []}"#);
+        assert!(!none.contains("more need"), "{none}");
+        assert_eq!(tone, "info", "{none}");
+        // A summary written before low_confidence existed reads as before.
+        let (old, tone) = clinvar_headline(r#"{"count": 0, "hits": []}"#);
+        assert_eq!(
+            old,
+            format!(
+                "Pathogenic/Likely Pathogenic hits: 0. {}",
+                og_render::notes::CLINVAR_FREQ_NOTE
+            )
+        );
+        assert_eq!(tone, "info");
     }
 
     #[test]
