@@ -1086,7 +1086,7 @@ mod tests {
         }
         dir.put("logs/run_status.tsv", &status);
         if let Some(t) = tools {
-            dir.put("run_manifest.tsv", &format!("run\ttools\t{t}\n"));
+            dir.put("run_manifest.tsv", format!("run\ttools\t{t}\n"));
         }
         if table {
             dir.put(
