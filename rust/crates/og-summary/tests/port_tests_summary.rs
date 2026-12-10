@@ -763,6 +763,8 @@ fn clinical_mane_and_call_quality_keep_weak_and_unknown_rows_out_of_the_rare_cou
     let sf = at(cl, "acmg_sf");
     expect(cl, "frequency_unknown", "1");
     expect(cl, "weak_calls", "1");
+    // No call of the fixture lacks GQ, DP and AD.
+    assert!(!matches!(cl, Value::Object(m) if m.contains_key("unverified_calls")));
     expect(data(&summary, "slivar"), "frequency_unknown", "1");
     expect(sf, "high_impact_rare", "2");
     expect(sf, "high_impact_weak", "2");
@@ -792,6 +794,23 @@ fn clinical_mane_and_call_quality_keep_weak_and_unknown_rows_out_of_the_rare_cou
     let sf = at(data(&summary, "clinical"), "acmg_sf");
     expect(sf, "high_impact_rare", "4");
     expect(sf, "high_impact_weak", "0");
+}
+
+#[test]
+fn calls_with_nothing_to_check_are_counted_apart_from_weak_calls() {
+    let d = Sample::new("clinical-unverified", "S");
+    put_clinical_mane(&d, false);
+    d.put(
+        "clinical/S_clinical_summary.tsv",
+        "CHROM\tPOS\tREF\tALT\tGT\tIMPACT\tGENE\tConsequence\tFREQ_TIER\tCALL_CHECK\n\
+        chr13\t200\tA\tAT\t0/1\tHIGH\tBRCA2\tframeshift_variant\trare\tweak\n\
+        chr14\t500\tCTTT\tC\t0/1\tHIGH\tDSP\tframeshift_variant\tunknown\tunknown\n\
+        chr11\t400\tG\tA\t1/1\tHIGH\tMYBPC3\tstop_gained\trare\tunknown\n",
+    );
+    let summary = d.collect();
+    let cl = data(&summary, "clinical");
+    expect(cl, "weak_calls", "1");
+    expect(cl, "unverified_calls", "2");
 }
 
 #[test]
