@@ -1,0 +1,1 @@
+- Blood groups (step 41): Kidd now reads SLC14A1 c.130G>A (rs2298720), the common weak allele JK*01W.01 on Jka and JK*02W.04 on Jkb. The weakened antigen reads `+w` when phase places it; without phase the note says Jka or Jkb may be weak and confidence is at most medium. Before, a Kidd call came from c.838 alone and never mentioned weak expression.

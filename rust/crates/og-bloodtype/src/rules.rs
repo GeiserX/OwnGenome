@@ -190,8 +190,9 @@ pub const NULL_HOSTS: [&str; 2] = ["Kell", "Kidd"];
 /// checks c.194.
 pub const HNA1_SITES: [&str; 4] = ["FCGR3B_108", "FCGR3B_114", "FCGR3B_244", "FCGR3B_316"];
 
-/// The sites the special rules (ABO, RhD, Duffy, HNA-1) read by name.
-pub const SPECIAL_SITES: [&str; 16] = [
+/// The sites the special rules (ABO, RhD, Duffy, HNA-1, Kidd's weak
+/// allele) read by name.
+pub const SPECIAL_SITES: [&str; 17] = [
     "ABO_261",
     "ABO_802",
     "ABO_803",
@@ -208,6 +209,7 @@ pub const SPECIAL_SITES: [&str; 16] = [
     "FCGR3B_316",
     "FCGR3B_194",
     "FCGR3B_233",
+    "JK_130",
 ];
 
 /// A system and its two-allele sites (`None` for ABO, RhD, Duffy, HNA-1
@@ -1322,6 +1324,109 @@ fn system_rhd(sites: &Genotyped, rhd: &RhdDepth, row: &Locus) -> Result<Row, Err
     ))
 }
 
+/// SLC14A1 c.130G>A weakens the Kidd antigen on its chromosome: JK*01W.01
+/// on Jka, JK*02W.04 on Jkb. The antigen it weakens reads `+w` when every
+/// copy of it carries c.130A; when phase cannot say which antigen that is,
+/// the note says so and confidence is at most medium.
+fn kidd_weak(row: &mut Row, sites: &Genotyped) {
+    if matches!(row.phenotype.as_str(), NOT_DETERMINED | NOT_ASSESSED) {
+        return;
+    }
+    let expressed: Vec<String> = row
+        .genotype
+        .split('/')
+        .filter(|a| *a == "Jka" || *a == "Jkb")
+        .map(str::to_owned)
+        .collect();
+    if expressed.is_empty() {
+        return;
+    }
+    let s = site(sites, "JK_130");
+    let Some(n) = s.n else {
+        row.add_note(&format!(
+            "{} (weak Jka or Jkb) not determined ({}): a weak antigen is not ruled out",
+            s.row.hgvs,
+            s.status.as_str()
+        ));
+        return;
+    };
+    if level_of(&[s]) == "low" {
+        row.confidence = "low";
+        row.add_note(&notes_of(&[s], Vec::new()));
+    }
+    if n == 0 {
+        return;
+    }
+    let tail = "a weak antigen can type negative with some anti-sera";
+    let allele = |a: &str| if a == "Jka" { "JK*01W.01" } else { "JK*02W.04" };
+    let has = |a: &str| expressed.iter().any(|x| x == a);
+    // The antigens whose every copy carries c.130A, or None when phase
+    // cannot tell.
+    let weak: Option<Vec<&str>> = if n >= 2 {
+        Some(["Jka", "Jkb"].into_iter().filter(|a| has(a)).collect())
+    } else if expressed.len() == 2 && expressed[0] == expressed[1] {
+        Some(Vec::new())
+    } else if expressed.len() == 2 {
+        let s838 = site(sites, "JK_838");
+        match (&s838.phase, &s.phase) {
+            (Some(p), Some(q)) if s838.n == Some(1) && p.block == q.block => {
+                Some(vec![if p.alt_on == q.alt_on { "Jkb" } else { "Jka" }])
+            }
+            _ => None,
+        }
+    } else {
+        None
+    };
+    match weak {
+        Some(weak) if weak.is_empty() => row.add_note(&format!(
+            "{} x1: one of the two {} copies carries it ({}), the other expresses {} normally",
+            s.row.hgvs,
+            expressed[0],
+            allele(&expressed[0]),
+            expressed[0]
+        )),
+        Some(weak) => {
+            let mark = |a: &str| {
+                if !has(a) {
+                    "-"
+                } else if weak.contains(&a) {
+                    "+w"
+                } else {
+                    "+"
+                }
+            };
+            row.phenotype = format!("Jk(a{}b{})", mark("Jka"), mark("Jkb"));
+            let named: Vec<String> = weak
+                .iter()
+                .map(|a| format!("{a} ({})", allele(a)))
+                .collect();
+            row.add_note(&format!(
+                "{} x{n} weakens {}: {tail}",
+                s.row.hgvs,
+                named.join(" and ")
+            ));
+        }
+        None => {
+            let which = if expressed.len() == 2 {
+                "Jka (JK*01W.01) or Jkb (JK*02W.04)".to_owned()
+            } else {
+                format!(
+                    "{} ({}), or sits on the null copy",
+                    expressed[0],
+                    allele(&expressed[0])
+                )
+            };
+            row.add_note(&format!(
+                "{} x1 weakens the antigen on its chromosome, and phase does not say which: it weakens {which}; {tail}",
+                s.row.hgvs
+            ));
+            if row.confidence == "high" {
+                row.confidence = "medium";
+            }
+        }
+    }
+}
+
 /// H on red cells needs FUT1: without it (two FUT1 null copies) the ABO
 /// alleles make no A or B there. Names Bombay or para-Bombay from the
 /// secretor row, and says so in the ABO row.
@@ -1393,6 +1498,7 @@ fn system_sites<'a>(system: &str, names: Option<&[&str]>, sites: &'a Genotyped) 
     let named: &[&str] = match system {
         "ABO" => &["ABO_261", "ABO_802", "ABO_803", "ABO_796", "ABO_1061"],
         "Duffy" => &["FY_125", "FY_GATA", "FY_265"],
+        "Kidd" => &["JK_838", "JK_130"],
         "HNA-1" => &[
             "FCGR3B_108",
             "FCGR3B_114",
@@ -1466,6 +1572,9 @@ pub fn predict(sites: &Genotyped, rhd: &RhdDepth, rhd_row: &Locus) -> Result<Vec
         se.add_note(
             "weak secretor alleles (such as FUT2 c.418A>T, also written c.385A>T) and a deletion of the whole FUT2 gene are not assessed",
         );
+    }
+    if let Some(kidd) = rows.iter_mut().find(|r| r.system == "Kidd") {
+        kidd_weak(kidd, sites);
     }
     bombay(&mut rows);
     let (mut first, rest): (Vec<Row>, Vec<Row>) =

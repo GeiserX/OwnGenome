@@ -72,6 +72,7 @@ Duffy	FY_125	ACKR1 c.125G>A	rs12075	chr1	159205564	G	A	called	1	.
 Duffy	FY_GATA	ACKR1 c.-67T>C	rs2814778	chr1	159204893	T	C	called	1	.	
 Duffy	FY_265	ACKR1 c.265C>T	rs34599082	chr1	159205704	C	T	absent	.	.	no VCF genotype or BAM depth
 Kidd	JK_838	SLC14A1 c.838G>A	rs1058396	chr18	45739554	G	A	absent	.	.	no VCF genotype or BAM depth
+Kidd	JK_130	SLC14A1 c.130G>A	rs2298720	chr18	45730450	G	A	absent	.	.	no VCF genotype or BAM depth
 Kidd	JK_01N09	SLC14A1 c.27_50del	rs547922260	chr18	45730325	AGGACAGCCCCACTATGGTTAGAGT	A	absent	.	.	no VCF genotype or BAM depth
 Kidd	JK_02N21	SLC14A1 c.118G>A	rs145283450	chr18	45730438	G	A	absent	.	.	no VCF genotype or BAM depth
 Kidd	JK_01N32	SLC14A1 c.151+1G>C		chr18	45730472	G	C	absent	.	.	no VCF genotype or BAM depth
