@@ -104,7 +104,7 @@ process SLIVAR_PRIORITIZE {
         PREDICTOR_PARTS="\${PREDICTOR_PARTS:+\${PREDICTOR_PARTS} || }INFO/AM_class=\\"likely_pathogenic\\""
     # SpliceAI is ALLELE|SYMBOL|DS_AG|DS_AL|DS_DG|DS_DL|DP_AG|DP_AL|DP_DG|DP_DL
     # per gene joined by ',', as scripts/31-slivar.sh: awk flags a record with
-    # a delta score of 0.2 or more for any gene (PGP_SPLICEAI, removed after).
+    # a delta score of 0.2 or more for a gene on a record ALT (PGP_SPLICEAI).
     # A score of 0.00 predicts no splice change, so a value alone is no hit.
     HAS_SPLICEAI=0
     grep -q -e 'ID=SpliceAI,' -e 'ID=SpliceAI_indel,' <<< "\$INFO_HEADER" && HAS_SPLICEAI=1
@@ -120,6 +120,9 @@ process SLIVAR_PRIORITIZE {
             }
             {
                 hit = 0
+                for (alt in alts) delete alts[alt]
+                nalt = split(\$5, record_alts, ",")
+                for (k = 1; k <= nalt; k++) alts[record_alts[k]] = 1
                 n = split(\$8, kv, ";")
                 for (i = 1; i <= n; i++) {
                     if (kv[i] !~ /^SpliceAI(_indel)?=/) continue
@@ -127,6 +130,7 @@ process SLIVAR_PRIORITIZE {
                     na = split(v, genes, ",")
                     for (a = 1; a <= na; a++) {
                         split(genes[a], sp, "|")
+                        if (!(sp[1] in alts)) continue
                         for (j = 3; j <= 6; j++) if (sp[j] != "" && sp[j] != "." && sp[j] + 0 >= 0.2) hit = 1
                     }
                 }

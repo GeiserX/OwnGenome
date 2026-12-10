@@ -46,7 +46,7 @@ The tiers take the impact of the most severe consequence over every transcript (
   - CADD PHRED >= 20 (SNV and/or indel tags, whichever are present)
   - REVEL >= 0.5 (deliberately below ClinGen's PP3_Supporting threshold of 0.644, so this tier casts a wider net; a hit here is not PP3 evidence)
   - AlphaMissense "likely_pathogenic"
-  - SpliceAI delta score >= 0.2 (any of the four, for any gene of the value, as in step 23). A SpliceAI value alone is not a hit: a score of 0.00 predicts no splice change
+  - SpliceAI delta score >= 0.2 in any of the four delta fields for a gene on one of the record's alternate alleles
 - Without vcfanno: all rare MODERATE variants included (same as step 23)
 - Only annotation tags that exist in the VCF header are referenced — partial installs (e.g., CADD SNVs only) work correctly
 
