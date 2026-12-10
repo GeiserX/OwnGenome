@@ -793,3 +793,6 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# Intentional pgx-parse expectations after step 27 leaves out ClinVar hits older than the VCF.
+pgx-parse	contra-no-hits	out/CONTRA_NO_HITS_cpic_recommendations.txt	the not-checked line also covers a ClinVar hits table older than the VCF, which step 27 leaves out

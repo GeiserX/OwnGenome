@@ -115,7 +115,18 @@ CLINVAR_HITS="${GENOME_DIR}/${SAMPLE}/clinvar/${SAMPLE}_clinvar_hits.vcf"
 if [ ! -f "$CLINVAR_HITS" ] && [ -f "${CLINVAR_HITS%.vcf}.tsv" ]; then
   CLINVAR_HITS="${CLINVAR_HITS%.vcf}.tsv"
 fi
-if [ -f "$CLINVAR_HITS" ]; then
+# Step 06 reads the VCF and, when there is one, the gVCF: a hits table
+# older than either comes from another call set, so it is not used.
+HITS_NEWER_INPUT=""
+for f in "$VCF" "${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.g.vcf.gz"; do
+  if [ -f "$CLINVAR_HITS" ] && [ -f "$f" ] && [ "$f" -nt "$CLINVAR_HITS" ]; then
+    HITS_NEWER_INPUT="$f"
+    break
+  fi
+done
+if [ -n "$HITS_NEWER_INPUT" ]; then
+  echo "WARNING: ClinVar hits (step 06) ${CLINVAR_HITS} are older than ${HITS_NEWER_INPUT}: run step 06 again; the disease-gene contraindications are not checked." >&2
+elif [ -f "$CLINVAR_HITS" ]; then
   echo "ClinVar hits (step 06): ${CLINVAR_HITS} (drug contraindications of disease genes)"
   CONTRA_ARGS+=(--clinvar-hits "$(cpath "$CLINVAR_HITS")")
 else

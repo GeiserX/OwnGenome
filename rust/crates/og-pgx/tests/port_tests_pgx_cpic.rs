@@ -2355,7 +2355,9 @@ fn no_or_an_unreadable_hits_table() {
     );
     let sec = contra_section(&r.rec);
     assert!(
-        sec.contains("Not checked: no ClinVar hits table") && sec.contains("POLG"),
+        sec.contains("Not checked: no current ClinVar hits table")
+            && sec.contains("or its table is older than the VCF")
+            && sec.contains("POLG"),
         "contraindications: without a hits table the genes are listed as not checked"
     );
     let r = run_report(
