@@ -228,8 +228,7 @@ fn deletion_start_is_inclusive(projected: Option<bool>, kind: &str) -> bool {
 }
 
 /// Step 05's class 4 and 5 SVs, each with the callers that support it from
-/// step 22's consensus; a call step 05's rules moved to class 3 listed
-/// apart.
+/// step 22's consensus; a call step 05's rules set aside listed apart.
 pub fn annotsv(c: &Ctx<'_>) -> Out {
     let Some(p) = c.find1(format!("annotsv/{}_sv_class4_5_checked.tsv", c.s())) else {
         return Ok(None);
@@ -767,8 +766,11 @@ mod tests {
             })
             .unwrap()
             .to_json();
-            report_field(report_field(report_field(&summary, "sections"), "annotsv"), "data")
-                .clone()
+            report_field(
+                report_field(report_field(&summary, "sections"), "annotsv"),
+                "data",
+            )
+            .clone()
         };
         let aside = data("set aside: ig_tr_locus");
         assert_eq!(report_field(&aside, "count"), &int(3));

@@ -694,7 +694,11 @@ fn duphold_thresholds_set_the_call_aside() {
             get(0, "ACMG_class"),
             get(0, "Review_status")
         ),
-        ("no".into(), "4".into(), "set aside: no_depth_support".into())
+        (
+            "no".into(),
+            "4".into(),
+            "set aside: no_depth_support".into()
+        )
     );
     assert_eq!(get(0, "Rule"), "no_depth_support");
     assert_eq!(

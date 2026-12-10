@@ -837,7 +837,8 @@ fn region_rules_and_the_depth_check() {
     );
 
     assert!(
-        got.iter().all(|(_, r)| r["ACMG_class"] == r["AnnotSV_class"]),
+        got.iter()
+            .all(|(_, r)| r["ACMG_class"] == r["AnnotSV_class"]),
         "no row's class is written over: ACMG_class keeps AnnotSV's class"
     );
     let mut aside: Vec<&str> = got
@@ -1011,7 +1012,10 @@ fn cnvpytor_depth_support_does_not_supply_a_genotype() {
     assert!(!rows["unresolved"]["Rule"].contains("source_call_not_supported"));
     for id in ["failed_ft", "reference", "manta"] {
         assert_eq!(rows[id]["ACMG_class"], "5");
-        assert_eq!(rows[id]["Review_status"], "set aside: source_call_not_supported");
+        assert_eq!(
+            rows[id]["Review_status"],
+            "set aside: source_call_not_supported"
+        );
         assert!(rows[id]["Rule"].contains("source_call_not_supported"));
     }
 }
@@ -1069,7 +1073,10 @@ fn checked_rows_preserve_source_filter_and_gene_disruption() {
     assert_eq!(rows["exonic"]["Source_filter"], "PASS");
     assert_eq!(rows["failed"]["Source_filter"], "LowQual");
     assert_eq!(rows["failed"]["ACMG_class"], "5");
-    assert_eq!(rows["failed"]["Review_status"], "set aside: source_call_not_supported");
+    assert_eq!(
+        rows["failed"]["Review_status"],
+        "set aside: source_call_not_supported"
+    );
     assert!(rows["failed"]["Rule"].contains("source_call_not_supported"));
     assert_eq!(rows["exonic"]["ACMG_class"], "5");
     assert_eq!(rows["exonic"]["Disrupted_genes"], "BRCA1");

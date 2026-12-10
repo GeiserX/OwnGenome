@@ -1143,7 +1143,11 @@ mod tests {
              KEPT\t1\t300\t400\tDEL\t5\tmanta\tno\t\tno\t5\n",
         );
         let ids: Vec<&str> = rows.iter().map(|r| r.sv.as_str()).collect();
-        assert_eq!(ids, ["1:300-400"], "an older table's class 3 row is left out");
+        assert_eq!(
+            ids,
+            ["1:300-400"],
+            "an older table's class 3 row is left out"
+        );
     }
 
     #[test]
