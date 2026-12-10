@@ -34,6 +34,7 @@
 
 use crate::{Error, Outcome};
 use indexmap::IndexMap;
+use og_clinvar::{ARRAY_REVIEW, array_source};
 use og_filters::args::Spec;
 use og_io::Utf8;
 use og_tsv::{Options, Quoting};
@@ -43,6 +44,12 @@ use std::io::Write;
 use std::path::Path;
 
 pub const TERMS_HEADER: [&str; 3] = ["hpo_id", "label", "given_as"];
+/// The column `prepare` adds to the terms TSV, and `report` to the top
+/// table, when the VCF came from a genotyping array: Exomiser has no read
+/// evidence to weigh, so each ranked variant needs confirmation.
+pub const CALL_EVIDENCE: &str = "call_evidence";
+/// The terms TSV's `call_evidence` value of an array run.
+const ARRAY_INPUT: &str = "array";
 pub const OUT_HEADER: [&str; 16] = [
     "rank",
     "gene",
@@ -139,6 +146,8 @@ const REMOVED_EFFECTS: [&str; 11] = [
 ];
 /// Genes written to Exomiser's own files: the report shows `--top` of them.
 const OUTPUT_GENES: i128 = 50;
+
+pub const ARRAY_NOTE: &str = "These variants come from a genotyping array (a consumer chip), not from sequencing reads. Exomiser has no read evidence to check them against, and a rare variant called on a chip is often a false positive: confirm any variant here with clinical testing before acting on it.";
 
 pub const NOTE: &str = "A ranking to bring to a clinical geneticist, not a diagnosis. A high score means a rare variant, predicted to be damaging, in a gene linked to symptoms like the ones given; it does not show that the variant causes them. A low score or an empty list does not rule a genetic cause out: this search reads coding and splice variants against the terms given, and not structural variants, repeat expansions, mitochondrial heteroplasmy or variants outside genes.";
 
@@ -266,19 +275,22 @@ fn check_terms(given: &[&str], obo: Option<&str>) -> Result<Vec<[String; 3]>, Er
     Ok(out)
 }
 
-/// The sample names of a VCF's `#CHROM` line.
-fn vcf_samples(path: &str) -> Result<Vec<String>, Error> {
+/// The sample names of a VCF's `#CHROM` line, and whether its header names
+/// a genotyping array as the source ([`og_clinvar::array_source`]).
+fn vcf_samples(path: &str) -> Result<(Vec<String>, bool), Error> {
     let file = og_io::open(path).map_err(|e| Error::io(&e, path))?;
     let mut lines = og_io::Lines::new(file, Utf8::Replace);
     let mut line = String::new();
+    let mut array = false;
     while lines
         .read_line(&mut line)
         .map_err(|e| Error::io(&e, path))?
     {
-        if line.starts_with("#CHROM") {
-            let l = line.strip_suffix('\n').unwrap_or(&line);
-            return Ok(l.split('\t').skip(9).map(str::to_owned).collect());
+        let l = line.trim_end_matches(['\r', '\n']);
+        if l.starts_with("#CHROM") {
+            return Ok((l.split('\t').skip(9).map(str::to_owned).collect(), array));
         }
+        array |= array_source(l);
         if !line.starts_with('#') {
             break;
         }
@@ -486,26 +498,25 @@ pub fn prepare(a: &Prepare<'_>) -> Result<String, Error> {
     ];
     let (affected, unaffected) = (split_list(a.affected), split_list(a.unaffected));
     let mut ped = None;
+    let array;
     if let Some(pedigree) = a.pedigree {
         let Some(out) = a.ped else {
             return Err(Error(
                 "--pedigree needs --ped, the PED file to write".into(),
             ));
         };
-        let text = ped_text(
-            pedigree,
-            &vcf_samples(a.vcf)?,
-            a.sample,
-            &affected,
-            &unaffected,
-        )?;
+        let (members, chip) = vcf_samples(a.vcf)?;
+        array = chip;
+        let text = ped_text(pedigree, &members, a.sample, &affected, &unaffected)?;
         ped = Some((out, text));
         analysis.push(("ped", s(out)));
         analysis.push(("proband", s(a.sample)));
     } else if !affected.is_empty() || !unaffected.is_empty() {
         return Err(Error("--affected and --unaffected name family members: they need --pedigree and the family VCF".into()));
     } else {
-        let n = vcf_samples(a.vcf)?.len();
+        let (members, chip) = vcf_samples(a.vcf)?;
+        array = chip;
+        let n = members.len();
         if n != 1 {
             return Err(Error(format!(
                 "{} has {n} samples; one person's VCF has one (a family VCF goes with --pedigree)",
@@ -531,9 +542,18 @@ pub fn prepare(a: &Prepare<'_>) -> Result<String, Error> {
         ..Dump::default()
     };
     let json = pycompat::json::dumps(&doc, &dump).map_err(|e| Error(e.to_string()))? + "\n";
-    let mut tsv = TERMS_HEADER.join("\t") + "\n";
+    let mut tsv = TERMS_HEADER.join("\t");
+    if array {
+        tsv.push('\t');
+        tsv.push_str(CALL_EVIDENCE);
+    }
+    tsv.push('\n');
     for t in &terms {
         tsv.push_str(&t.join("\t"));
+        if array {
+            tsv.push('\t');
+            tsv.push_str(ARRAY_INPUT);
+        }
         tsv.push('\n');
     }
     if let Some((path, text)) = &ped {
@@ -551,12 +571,23 @@ pub fn prepare(a: &Prepare<'_>) -> Result<String, Error> {
             }
         })
         .collect();
-    Ok(format!("HPO terms: {}\n", shown.join(", ")))
+    let mut out = format!("HPO terms: {}\n", shown.join(", "));
+    if array {
+        out.push_str("Genotyping array input: each ranked variant is marked for confirmation by clinical testing\n");
+    }
+    Ok(out)
 }
 
-/// `(hpo_id, label)` of the terms TSV `prepare` wrote; the label is `None`
-/// on a row that ends before it.
-fn read_terms(path: &str) -> Result<Vec<(String, Option<String>)>, Error> {
+/// The terms of the TSV `prepare` wrote.
+struct Terms {
+    /// `(hpo_id, label)`; the label is `None` on a row that ends before it.
+    terms: Vec<(String, Option<String>)>,
+    /// The VCF came from a genotyping array (`call_evidence` is `array`).
+    array: bool,
+}
+
+/// The terms TSV `prepare` wrote.
+fn read_terms(path: &str) -> Result<Terms, Error> {
     let (header, rows) = crate::read_table(path, Options::default().quoting(Quoting::None))?;
     if rows.is_empty() || TERMS_HEADER.iter().any(|k| !header.iter().any(|h| h == k)) {
         return Err(Error(format!(
@@ -564,7 +595,10 @@ fn read_terms(path: &str) -> Result<Vec<(String, Option<String>)>, Error> {
             TERMS_HEADER.join(", ")
         )));
     }
-    Ok(rows
+    let array = rows
+        .iter()
+        .any(|r| r.get(CALL_EVIDENCE) == Some(ARRAY_INPUT));
+    let terms = rows
         .iter()
         .map(|r| {
             (
@@ -572,7 +606,8 @@ fn read_terms(path: &str) -> Result<Vec<(String, Option<String>)>, Error> {
                 r.get("label").map(str::to_owned),
             )
         })
-        .collect())
+        .collect();
+    Ok(Terms { terms, array })
 }
 
 /// `"%.3f" % float(v)`, "." when it is no number.
@@ -734,11 +769,13 @@ fn top_rows(rows: &[og_tsv::Row], top: i64) -> Result<Vec<TopRow>, Error> {
 }
 
 /// The text file's lines: what was searched, each rank in a sentence, then
-/// the note. Also the number of rank lines.
+/// the note (after the array note on an array run, whose variants are each
+/// marked). Also the number of rank lines.
 fn words(
     rows: &[TopRow],
     terms: &[(String, Option<String>)],
     members: &[String],
+    array: bool,
 ) -> (Vec<String>, usize) {
     let named: Vec<String> = terms
         .iter()
@@ -771,8 +808,13 @@ fn words(
         let parts: Vec<String> = vs
             .iter()
             .map(|v| {
+                let mark = if array {
+                    format!(" ({ARRAY_REVIEW})")
+                } else {
+                    String::new()
+                };
                 let mut p = format!(
-                    "{} {}, {} {}, ACMG {}",
+                    "{} {}{mark}, {} {}, ACMG {}",
                     v[7],
                     genotype_text(&v[8], members),
                     v[9],
@@ -797,6 +839,9 @@ fn words(
             .collect();
         lines.push(format!("{head} {}.", parts.join("; ")));
     }
+    if array {
+        lines.push(ARRAY_NOTE.into());
+    }
     lines.push(NOTE.into());
     (lines, by_rank.len())
 }
@@ -813,9 +858,14 @@ pub struct Report<'a> {
 
 /// `og exomiser report`: writes the table and the text; the stdout lines.
 pub fn report(a: &Report<'_>) -> Result<String, Error> {
-    let terms = read_terms(a.terms)?;
+    let Terms { terms, array } = read_terms(a.terms)?;
     let rows = top_rows(&read_variants(a.variants)?, a.top)?;
-    let mut tsv = OUT_HEADER.join("\t") + "\n";
+    let mut tsv = OUT_HEADER.join("\t");
+    if array {
+        tsv.push('\t');
+        tsv.push_str(CALL_EVIDENCE);
+    }
+    tsv.push('\n');
     for r in &rows {
         tsv.push_str(
             &r.iter()
@@ -823,6 +873,10 @@ pub fn report(a: &Report<'_>) -> Result<String, Error> {
                 .collect::<Vec<_>>()
                 .join("\t"),
         );
+        if array {
+            tsv.push('\t');
+            tsv.push_str(ARRAY_REVIEW);
+        }
         tsv.push('\n');
     }
     crate::write_atomic(a.out, tsv.as_bytes())?;
@@ -831,7 +885,7 @@ pub fn report(a: &Report<'_>) -> Result<String, Error> {
         .and_then(|p| p.parent().map(Path::to_path_buf))
         .unwrap_or_default();
     let members = ped_members(&dir.join(format!("{}_exomiser.ped", a.sample)));
-    let (text, ranks) = words(&rows, &terms, &members);
+    let (text, ranks) = words(&rows, &terms, &members, array);
     crate::write_atomic(a.text, (text.join("\n") + "\n").as_bytes())?;
     // The searched line and one line per rank kept.
     let shown = if rows.is_empty() { 1 } else { 1 + ranks };
@@ -989,7 +1043,12 @@ mod tests {
         assert_eq!(rows[0][15], "GNOMAD_E_NFE 0.01%");
         let rows1 = top_rows(&read_variants(&p).unwrap(), 1).unwrap();
         assert_eq!(rows1.len(), 2);
-        let (text, ranks) = words(&rows, &[("HP:0001250".into(), Some("Seizure".into()))], &[]);
+        let (text, ranks) = words(
+            &rows,
+            &[("HP:0001250".into(), Some("Seizure".into()))],
+            &[],
+            false,
+        );
         assert_eq!(ranks, 2);
         assert_eq!(text[0], "Symptoms searched: Seizure (HP:0001250).");
         assert!(text[1].starts_with("1. A (autosomal dominant): Exomiser score 0.900 (symptom match 0.800, variant 0.700). 1:10 A>G heterozygous, missense_variant A:c.1A>G, ACMG likely pathogenic (PM2), linked disease A disease (OMIM:1), ClinVar pathogenic (2 stars), highest population frequency GNOMAD_E_NFE 0.01%; 1:20"));

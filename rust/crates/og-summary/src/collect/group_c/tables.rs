@@ -1607,7 +1607,7 @@ pub fn exomiser(c: &Ctx<'_>) -> Out {
                 .fold(Obj::new(), |o, k| o.set(k, cell(r, k)));
             genes.push((rank, o, Vec::new()));
         }
-        let v = [
+        let mut v = [
             "variant",
             "genotype",
             "consequence",
@@ -1616,8 +1616,17 @@ pub fn exomiser(c: &Ctx<'_>) -> Out {
             "disease",
         ]
         .iter()
-        .fold(Obj::new(), |o, k| o.set(k, cell(r, k)))
-        .val();
+        .fold(Obj::new(), |o, k| o.set(k, cell(r, k)));
+        // Optional: `og exomiser report` labels each variant of a
+        // genotyping-array run; older tables lack the column.
+        if let Some(e) = r
+            .get("call_evidence")
+            .flatten()
+            .filter(|e| !e.is_empty() && *e != ".")
+        {
+            v = v.set("call_evidence", s(e));
+        }
+        let v = v.val();
         if let Some(g) = genes.last_mut() {
             g.2.push(v);
         }
@@ -1831,6 +1840,46 @@ S\tN150-115\t9\t18\t0\t5\t.\t6108\t10\tsynthetic\ttables\t.\n",
             count_terms(&crate::collect::scan::FolderIndex::walk(path)),
             1
         );
+    }
+
+    #[test]
+    fn exomiser_keeps_the_array_label_of_each_variant() {
+        let d = crate::testutil::Dir::new("exomiser-array");
+        let head = "rank\tgene\tmoi\texomiser_score\tphenotype_score\tvariant\tgenotype\tconsequence\thgvs\tacmg\tdisease";
+        let row =
+            "1\tGENEA\tAD\t0.950\t0.800\t1:100 A>G\t0/1\tstop_gained\tGENEA:c.1A>G\tPATHOGENIC\t.";
+        let root = d.path("sample");
+        let read = |top: &str| {
+            d.put("sample/exomiser/S_exomiser_top.tsv", top);
+            let index = crate::collect::scan::FolderIndex::walk(std::path::Path::new(&root));
+            let c = Ctx {
+                sample: "S",
+                dir: &root,
+                assets: "",
+                tables: "",
+                index: &index,
+                secondary_findings: true,
+            };
+            let (_, data) = exomiser(&c).unwrap().unwrap();
+            let Value::Object(top) = data else { panic!() };
+            let Some(Value::Array(genes)) = top.get("genes") else {
+                panic!()
+            };
+            let Value::Object(g) = &genes[0] else {
+                panic!()
+            };
+            let Some(Value::Array(vs)) = g.get("variants") else {
+                panic!()
+            };
+            let Value::Object(v) = &vs[0] else { panic!() };
+            v.get("call_evidence").cloned()
+        };
+        let label = og_clinvar::ARRAY_REVIEW;
+        assert_eq!(
+            read(&format!("{head}\tcall_evidence\n{row}\t{label}\n")),
+            Some(Value::Str(label.into()))
+        );
+        assert_eq!(read(&format!("{head}\n{row}\n")), None);
     }
 
     #[test]
