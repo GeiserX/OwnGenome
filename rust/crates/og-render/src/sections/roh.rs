@@ -140,6 +140,59 @@ fn items(d: &Section<'_>) -> Result<Vec<Item>, Malformed> {
     Ok(out)
 }
 
+/// The relationship bands of parents related as first cousins or closer
+/// (og summary collect's `roh_band`).
+const CLOSE_BANDS: [&str; 3] = ["(F 1/16)", "(F 1/8)", "(F 1/4)"];
+
+/// A result of this block to take to a doctor: the badge the HTML card
+/// shows and the line the Clinical chapter points here with.
+pub struct Flag {
+    pub badge: String,
+    pub line: String,
+}
+
+/// What this block, filed in the Ancestry chapter, holds that is a clinical
+/// finding: a possible uniparental isodisomy, and runs of homozygosity at
+/// the level of parents related as first cousins or closer. Both raise the
+/// chance of a recessive condition, and a UPD over an imprinted region can
+/// cause an imprinting disorder (ACMG, Genet Med 2020;22:1133 and
+/// 2013;15:150). Empty when the step did not run.
+pub fn clinical_flags(d: &Section<'_>) -> Result<Vec<Flag>, Malformed> {
+    let mut out = Vec::new();
+    if !d.state.ran() {
+        return Ok(out);
+    }
+    if let Some(u) = d.get("upd_flag")?.filter(|v| truthy(v)) {
+        let p = format!("{PATH}.upd_flag");
+        let chrom = py(need(u, "chrom", &p)?)?;
+        let imprinted = !list(get(u, "imprinted", &p)?, &format!("{p}.imprinted"))?.is_empty();
+        out.push(Flag {
+            badge: format!("possible uniparental isodisomy ({chrom})"),
+            line: format!(
+                "{chrom}: possible uniparental isodisomy (both copies may come from one parent){}",
+                if imprinted {
+                    ", over a listed imprinted region"
+                } else {
+                    ""
+                }
+            ),
+        });
+    }
+    if let Some(b) = d.get("relationship")?.filter(|v| truthy(v)) {
+        let band = py(b)?;
+        if CLOSE_BANDS.iter().any(|c| band.contains(c)) {
+            out.push(Flag {
+                badge: "parents related as first cousins or closer".to_owned(),
+                line: format!(
+                    "Runs of homozygosity at the level expected for parents related as {band}: \
+                     a higher chance of a recessive condition"
+                ),
+            });
+        }
+    }
+    Ok(out)
+}
+
 /// The lines under the headline, the same in both reports.
 pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
     Ok(items(d)?
@@ -222,6 +275,12 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             ),
             stat("Autosomal ROH > 5 MB", long.len().to_string()),
         ];
+        for f in clinical_flags(&d)? {
+            card.body.push(Line::Stat(
+                "To discuss with a doctor".to_owned(),
+                Inline::Badge(f.badge, Colour::Red),
+            ));
+        }
         for r in long {
             card.body.push(Line::Note(region(
                 r,

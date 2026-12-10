@@ -23,6 +23,10 @@
 #  2. CLINICAL: Is there anything to take to a doctor?
 ################################################################################
 
+## Results from other chapters to discuss with a doctor
+---
+  chr15: possible uniparental isodisomy (both copies may come from one parent), over a listed imprinted region. See Runs of homozygosity, in the Ancestry chapter.
+
 ## Symptom-Driven Ranking (Exomiser, step 48)
 ---
   Symptoms searched: Seizure (HP:0001250), HP:0000001
