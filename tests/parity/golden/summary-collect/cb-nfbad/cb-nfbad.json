@@ -59,6 +59,11 @@
       "alt": "T",
       "genotype": "het",
       "gene": "BRCA1,NBR2",
+      "genes": [
+       "BRCA1",
+       "NBR2"
+      ],
+      "gene_resolved": false,
       "significance": "Pathogenic",
       "review_status": "reviewed by expert panel",
       "combined_allele": "part of a combined allele: chr17:43057100 C>T, chr17:43057102 A>G; unphased, so the parts may sit on different haplotypes",
@@ -378,14 +383,10 @@
       "condition": "Fanconi anemia",
       "dominant": "AD",
       "combined_allele": "part of a combined allele: chr17:43057100 C>T, chr17:43057102 A>G; unphased, so the parts may sit on different haplotypes",
+      "gene_note": "ClinVar lists this variant under BRCA1 and NBR2 and does not say which gene the classification is for",
       "genotype": "unknown",
       "zygosity": "unknown",
-      "interpretation": "result unclear; confirm with clinical testing",
-      "clinical_assessment": {
-       "version": 4,
-       "outcome": "unclear",
-       "witness": []
-      }
+      "carrier_condition_mismatch": true
      },
      {
       "gene": "GLA",

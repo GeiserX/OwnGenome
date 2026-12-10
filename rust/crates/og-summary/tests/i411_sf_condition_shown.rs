@@ -933,3 +933,164 @@ fn ryr1_competing_condition_holds_across_review_levels() {
         }
     }
 }
+
+/// GENEINFO names every gene a variant falls in. ClinVar lists the FBXO11
+/// variants at the 3' end of MSH6 under both genes, though it classified
+/// them in FBXO11 (VCV 872795 is NM_001190274.2(FBXO11):c.2758G>T).
+const MSH6_FBXO11: &str = "MSH6:2956|FBXO11";
+const FBXO11_POS: i128 = 47_808_144;
+
+#[test]
+fn a_hit_listed_under_two_genes_with_no_condition_is_not_an_msh6_finding() {
+    let v = tier(
+        ASSETS,
+        vec![hit(
+            "chr2",
+            FBXO11_POS,
+            MSH6_FBXO11,
+            ";CLNDN=not_provided;CLNDISDB=MedGen:CN517202",
+        )],
+    );
+    assert!(rows(&v, "clinvar_hits").is_empty(), "{v:?}");
+    let m = sf_row(&v, FBXO11_POS);
+    assert_eq!(s(m, "gene"), "MSH6");
+    assert_eq!(
+        s(m, "reason"),
+        "ClinVar lists this variant under MSH6 and FBXO11 and does not say which gene the classification is for",
+    );
+}
+
+#[test]
+fn a_hit_listed_under_two_genes_with_a_panel_term_is_not_an_msh6_finding() {
+    let v = tier(
+        ASSETS,
+        vec![hit(
+            "chr2",
+            FBXO11_POS,
+            MSH6_FBXO11,
+            ";CLNDN=Inborn_genetic_diseases;CLNDISDB=MeSH:D030342,MedGen:C0950123",
+        )],
+    );
+    assert!(rows(&v, "clinvar_hits").is_empty(), "{v:?}");
+    assert!(
+        s(sf_row(&v, FBXO11_POS), "reason").contains("under MSH6 and FBXO11"),
+        "{v:?}"
+    );
+}
+
+#[test]
+fn a_hit_listed_under_two_genes_with_the_acmg_disease_stays_reported() {
+    let v = tier(
+        ASSETS,
+        vec![hit(
+            "chr2",
+            FBXO11_POS,
+            MSH6_FBXO11,
+            ";CLNDN=Lynch_syndrome_5;CLNDISDB=OMIM:614350",
+        )],
+    );
+    let reported = rows(&v, "clinvar_hits");
+    assert_eq!(reported.len(), 1, "{v:?}");
+    assert_eq!(s(reported[0], "gene"), "MSH6");
+}
+
+#[test]
+fn a_one_gene_hit_with_no_condition_is_unchanged() {
+    let v = tier(
+        ASSETS,
+        vec![hit(
+            "chr2",
+            FBXO11_POS,
+            "MSH6",
+            ";CLNDN=not_provided;CLNDISDB=MedGen:CN517202",
+        )],
+    );
+    assert_eq!(rows(&v, "clinvar_hits").len(), 1, "{v:?}");
+    // NCBI's LOC placeholder loci are not genes ClinVar classifies for.
+    let v = tier(
+        ASSETS,
+        vec![hit(
+            "chr2",
+            FBXO11_POS,
+            "MSH6:2956|LOC106721785",
+            ";CLNDN=not_provided;CLNDISDB=MedGen:CN517202",
+        )],
+    );
+    assert_eq!(rows(&v, "clinvar_hits").len(), 1, "{v:?}");
+}
+
+#[test]
+fn a_carrier_row_of_a_hit_listed_under_two_genes_is_held_for_review() {
+    let one = |gene: &str| {
+        let h: Result<HitRecords, String> = Ok((
+            Floor::default(),
+            vec![hit(
+                "chr2",
+                FBXO11_POS,
+                gene,
+                ";CLNDN=not_provided;CLNDISDB=MedGen:CN517202",
+            )],
+        ));
+        Carrier::read(ASSETS, &h, &no_deletions())
+            .unwrap()
+            .to_json()
+    };
+    let c = one(MSH6_FBXO11);
+    assert!(rows(&c, "carriers").is_empty(), "{c:?}");
+    let held = rows(&c, "uncertain");
+    let genes: Vec<&str> = held.iter().map(|m| s(m, "gene")).collect();
+    assert_eq!(genes, ["MSH6", "FBXO11"], "{c:?}");
+    for m in held {
+        assert_eq!(
+            m.get("carrier_condition_mismatch"),
+            Some(&Value::Bool(true)),
+            "{m:?}"
+        );
+        assert!(s(m, "gene_note").contains("under MSH6 and FBXO11"), "{m:?}");
+    }
+    let c = one("MSH6");
+    for m in rows(&c, "carriers")
+        .into_iter()
+        .chain(rows(&c, "uncertain"))
+    {
+        assert!(!m.contains_key("carrier_condition_mismatch"), "{m:?}");
+        assert!(!m.contains_key("gene_note"), "{m:?}");
+    }
+}
+
+#[test]
+fn the_clinvar_section_hit_lists_every_gene() {
+    let hits = HitsVcf {
+        path: "hits.vcf".into(),
+        rel: "clinvar/S_clinvar_hits.vcf".into(),
+        read: Ok((
+            Floor::default(),
+            vec![
+                hit("chr2", FBXO11_POS, MSH6_FBXO11, ""),
+                hit("chr2", FBXO11_POS + 1, "MSH6", ""),
+            ],
+        )),
+    };
+    let none = |_: &str| -> Option<(String, String)> { None };
+    let cv = ClinVar::read(&hits, "", &none, "S").unwrap().to_json();
+    let all = rows(&cv, "hits");
+    let two = all
+        .iter()
+        .find(|m| m.get("pos") == Some(&Value::Int(FBXO11_POS)))
+        .unwrap();
+    assert_eq!(s(two, "gene"), "MSH6,FBXO11");
+    assert_eq!(
+        two.get("genes"),
+        Some(&Value::Array(vec![
+            Value::Str("MSH6".into()),
+            Value::Str("FBXO11".into())
+        ]))
+    );
+    assert_eq!(two.get("gene_resolved"), Some(&Value::Bool(false)));
+    let one = all
+        .iter()
+        .find(|m| m.get("pos") == Some(&Value::Int(FBXO11_POS + 1)))
+        .unwrap();
+    assert!(!one.contains_key("genes"), "{one:?}");
+    assert!(!one.contains_key("gene_resolved"), "{one:?}");
+}

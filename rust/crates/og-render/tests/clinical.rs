@@ -1320,3 +1320,54 @@ fn a_rule_condition_keeps_a_saved_severity_reason_visible_in_the_apart_lines() {
         ]
     );
 }
+
+/// GENEINFO names every gene a variant falls in. A carrier row of a hit
+/// ClinVar lists under two genes, with no condition to tell which one it
+/// classified, says so on the list.
+#[test]
+fn a_carrier_row_listed_under_two_genes_names_both() {
+    use og_summary::collect::carrier::Carrier;
+    use og_summary::collect::clinvar::{Floor, HitRecords};
+    use og_summary::collect::two_hits::DeletionInputs;
+    let hits: Result<HitRecords, String> = Ok((
+        Floor::default(),
+        vec![
+            [
+                "chr2",
+                "47808144",
+                ".",
+                "G",
+                "T",
+                ".",
+                "PASS",
+                "GENEINFO=MSH6:2956|FBXO11:80204;CLNSIG=Pathogenic;\
+                 CLNREVSTAT=criteria_provided,_single_submitter;CLNDN=not_provided",
+                "GT:GQ:DP:AD",
+                "0/1:60:35:17,18",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        ],
+    ));
+    let deletions = DeletionInputs {
+        annotsv: Ok(None),
+        step35: Ok(None),
+    };
+    let c = Carrier::read(&format!("{REPO}/assets"), &hits, &deletions)
+        .unwrap()
+        .to_json();
+    let lines = carrier::lines(&D::new(&c, "carrier")).unwrap();
+    assert!(lines[0].contains(": 0 finding(s)"), "{lines:?}");
+    for gene in ["MSH6", "FBXO11"] {
+        let row = lines
+            .iter()
+            .find(|l| l.starts_with(&format!("{gene} (")))
+            .unwrap_or_else(|| panic!("{gene}: {lines:?}"));
+        assert!(
+            row.contains(
+                "ClinVar lists this variant under MSH6 and FBXO11 and does not say which gene the classification is for"
+            ),
+            "{row}"
+        );
+    }
+}

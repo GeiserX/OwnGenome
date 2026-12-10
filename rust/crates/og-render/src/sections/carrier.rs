@@ -26,13 +26,18 @@ pub fn interpretation(row: &Value) -> Option<(&'static str, Vec<&str>)> {
 }
 
 fn marks(x: &D<'_>) -> Result<String, Malformed> {
+    // A hit ClinVar lists under several genes names them all.
+    let gene_note = match x.opt("gene_note")? {
+        Some(note) => format!("; {}", note.text()?),
+        None => String::new(),
+    };
     if let Some(reason) = x.opt("call_evidence")? {
         let mut out = format!(" ({})", reason.text()?);
         // A held call keeps a condition mismatch visible: both need review.
         if let Some((meaning, _)) = interpretation(x.v) {
             out += &format!("; {meaning}");
         }
-        return Ok(out);
+        return Ok(out + &gene_note);
     }
     let mut out = String::new();
     if x.flag("low_confidence")? {
@@ -44,6 +49,7 @@ fn marks(x: &D<'_>) -> Result<String, Malformed> {
             out += &format!(" ({})", witness.join(" and "));
         }
     }
+    out += &gene_note;
     let evidence = two_hits::evidence_notes(x)?;
     if !evidence.is_empty() {
         out += &format!(" ({evidence})");

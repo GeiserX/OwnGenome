@@ -167,6 +167,20 @@ impl Carrier {
                 let conditions = row.conditions.as_deref().unwrap_or_default();
                 let dominant = x.inheritance == "AR"
                     && conditions.iter().any(|c| names_dominant_condition(&c.name));
+                let matches = |condition: &super::clinvar::Condition| {
+                    !dominant
+                        && (matches_condition(g, &x.condition, &condition.name)
+                            || phenotypes.get(g).is_some_and(|p| p.matches(condition)))
+                };
+                let mut disease = Disease::of(g, conditions, matches);
+                // GENEINFO can list genes that only overlap the one ClinVar
+                // classified the variant in. Such a hit is a carrier row of
+                // this gene only when its condition is this gene's; else it
+                // is held for review like a condition mismatch.
+                if let Some(note) = row.gene_note().filter(|_| !conditions.iter().any(matches)) {
+                    disease.mismatch = true;
+                    item.insert("gene_note".into(), Value::Str(note));
+                }
                 groups.entry(g.to_owned()).or_default().push(items.len());
                 items.push(Raw {
                     key: key.clone(),
@@ -174,11 +188,7 @@ impl Carrier {
                     ad: gt_field(r, "AD"),
                     gq: row.gq,
                     dp: row.dp,
-                    disease: Disease::of(g, conditions, |condition| {
-                        !dominant
-                            && (matches_condition(g, &x.condition, &condition.name)
-                                || phenotypes.get(g).is_some_and(|p| p.matches(condition)))
-                    }),
+                    disease,
                     aside: sev.is_some(),
                     unverified: row.call_evidence.is_some(),
                     item,
