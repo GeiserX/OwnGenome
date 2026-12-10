@@ -112,6 +112,7 @@ Not measured on a whole genome here. In CI (a 4-core GitHub runner, `EXOMISER_ME
 
 ## Notes
 
+- A VCF made from consumer-chip data ([chip data guide](chip-data-guide.md)) is ranked too: its calls have FILTER `.`, which the preset keeps, and no read depths. A rare variant called on a genotyping array is often a false positive ([Weedon et al. 2021, BMJ](https://doi.org/10.1136/bmj.n214)). On such a VCF `prepare` adds a `call_evidence` column to the terms file, `report` adds a `call_evidence` column to the top table with "Genotyping array call. Confirm with clinical testing" on every row, and the text and both reports add a note that the calls need clinical confirmation.
 - What it does not see: structural variants, repeat expansions, mitochondrial heteroplasmy, and variants outside coding and splice regions. Steps 4, 9 and 20 cover the first three.
 - The result depends on the terms. Different terms give a different ranking; try a second set if the first is unsure.
 - The bash step runs Exomiser with no network: the terms and the results stay on your computer.
