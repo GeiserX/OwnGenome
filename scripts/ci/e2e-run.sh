@@ -916,6 +916,7 @@ data_seed() {
   # connect to <host> port 443 via 127.0.0.1" (the 26.04 runners, 2026-11-05).
   # (A variable, not a pipe: under pipefail curl's own failure would fail it.)
   local out
+  # download-retry: none; a probe that must fail at the closed port
   out=$("${OFFLINE[@]}" curl -fsS --max-time 20 -o /dev/null https://raw.githubusercontent.com/ 2>&1 || true)
   if ! offline_blocked "$out"; then
     echo "$out"
