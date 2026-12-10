@@ -1,0 +1,1 @@
+- A design note, `docs/design/sample-identity.md`, sets out one shared check that ties every BAM, VCF and tool output to the person it belongs to. The check stops a run before another person's data can reach a report or be mixed with this person's data. Vendor files whose sample name differs from your label stay accepted, with the name logged as an alias.
