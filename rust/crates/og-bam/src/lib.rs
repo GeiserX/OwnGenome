@@ -150,6 +150,55 @@ pub fn contigs_cli(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) ->
     }
 }
 
+/// How many primary reads with a sequence `og bam read-length` reads.
+pub const READ_LENGTH_SAMPLE: usize = 10_000;
+
+/// The longest sequence among the first [`READ_LENGTH_SAMPLE`] primary
+/// reads (no secondary or supplementary flag) that have one, as samtools
+/// stats' maximum read length (`RL`) gives it; `None` when there is none.
+pub fn read_length(path: &Path) -> Result<Option<usize>, Error> {
+    let mut r = bam::Reader::from_path(path)?;
+    let mut rec = Record::new();
+    let (mut n, mut longest) = (0, None);
+    while n < READ_LENGTH_SAMPLE {
+        match r.read(&mut rec) {
+            None => break,
+            Some(res) => res?,
+        }
+        if rec.flags() & 0x900 != 0 || rec.seq_len() == 0 {
+            continue;
+        }
+        n += 1;
+        longest = longest.max(Some(rec.seq_len()));
+    }
+    Ok(longest)
+}
+
+/// `og bam read-length BAM`: [`read_length`], one number. Exit 2 when the
+/// file cannot be read or has no primary read with a sequence.
+pub fn read_length_cli(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+    let [path] = argv else {
+        let _ = writeln!(
+            err,
+            "usage: og bam read-length BAM\nog: error: takes one BAM"
+        );
+        return 2;
+    };
+    let run = || -> Result<String, String> {
+        match read_length(Path::new(path)).map_err(|e| format!("{path}: {e}"))? {
+            Some(n) => Ok(format!("{n}\n")),
+            None => Err(format!("{path}: no primary read with a sequence")),
+        }
+    };
+    match run().and_then(|s| out.write_all(s.as_bytes()).map_err(|e| e.to_string())) {
+        Ok(()) => 0,
+        Err(e) => {
+            let _ = writeln!(err, "ERROR: {e}");
+            2
+        }
+    }
+}
+
 fn none_or<T: std::fmt::Display>(v: Option<T>) -> String {
     v.map_or_else(|| "None".to_owned(), |v| v.to_string())
 }

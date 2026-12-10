@@ -213,3 +213,31 @@ fn a_change_counts_from_the_familytreedna_reference() {
     // DYS449's two parts each gain a repeat: 29 + 2.
     assert_eq!(t["DYS449"][0], "31");
 }
+
+/// The CSV is the table pasted next to other men's FamilyTreeDNA results:
+/// each count names its scale, so a count on the reference's scale is not
+/// read as FamilyTreeDNA's. A row with no count names none.
+#[test]
+fn the_csv_names_the_scale_of_every_count() {
+    let d = tmp("csv");
+    reference_table(&d.0, "0");
+    let csv = std::fs::read_to_string(d.0.join("o.csv")).unwrap();
+    let mut lines = csv.lines();
+    assert_eq!(lines.next(), Some("marker,value,confidence,scale"));
+    let offsets: BTreeMap<String, String> = offsets().into_iter().collect();
+    let (mut ftdna, mut reference) = (0, 0);
+    for l in lines {
+        let c: Vec<&str> = l.split(',').collect();
+        assert_eq!(c.len(), 4, "{l}");
+        let want = match (c[1].is_empty(), offsets[c[0]].as_str()) {
+            (true, _) => "",
+            (false, ".") => "reference",
+            (false, _) => "ftdna",
+        };
+        assert_eq!(c[3], want, "{l}");
+        ftdna += usize::from(c[3] == "ftdna");
+        reference += usize::from(c[3] == "reference");
+    }
+    assert_eq!(ftdna, REFERENCE.len(), "{csv}");
+    assert!(reference > 0, "{csv}");
+}
