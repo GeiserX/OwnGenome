@@ -1,0 +1,1 @@
+- The `og facts` coverage map no longer marks a gene outside the gene callability catalog (assets/callability_genes.tsv), such as BRCA1, as assessed with no note. Such a gene stays assessed, and its row now says it was assessed on the genome's mean depth only and was not necessarily read well, as the report's Quality Control caveat says.
