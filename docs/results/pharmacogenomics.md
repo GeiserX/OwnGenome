@@ -16,7 +16,7 @@ Part of [Interpreting Your Results](../interpreting-results.md). Read [Before Yo
 | CYP2D6 | Codeine, tramadol, tamoxifen, many psych meds | Poor metabolizers get little pain relief from codeine and tramadol, less benefit from tamoxifen, and a toxic buildup of many psych meds; ultrarapid metabolizers risk opioid toxicity from codeine and tramadol |
 | CYP2C9 | Warfarin, NSAIDs, phenytoin | Reduced-function results can call for a lower dose or another drug, depending on the drug and the activity score; some intermediate metabolizers keep the usual dose. PharmCAT gives the drug-specific guidance |
 | DPYD | 5-fluorouracil (cancer drug) | Intermediate and poor metabolizers have a higher risk of severe or fatal toxicity at standard doses: CPIC advises a reduced starting dose for intermediate metabolizers and usually avoiding the drug for poor metabolizers |
-| SLCO1B1 | Statins (simvastatin, atorvastatin) | Increased myopathy risk |
+| SLCO1B1 | All statins (CPIC 2022: simvastatin, atorvastatin, rosuvastatin, pravastatin, pitavastatin, lovastatin, fluvastatin) | Decreased or Poor Function raises the risk of statin muscle symptoms; CPIC limits the dose or the choice of statin |
 | NAT2 | Isoniazid (TB), hydralazine | Slow acetylators have more side effects |
 | UGT1A1 | Irinotecan, atazanavir | Poor metabolizers (two decreased-function alleles such as \*28, \*6 or \*37) risk severe neutropenia and diarrhoea on irinotecan, where a lower starting dose is advised, and jaundice on atazanavir that can lead to stopping it. The same genotype can cause Gilbert syndrome (raised bilirubin, harmless on its own) |
 
