@@ -850,6 +850,14 @@ fn the_report_merges_segments_and_both_reports_read_it() {
     assert_eq!(code, 0, "{err}");
     let segs = std::fs::read_to_string(p(&d, "out/S1_archaic_segments.tsv")).unwrap();
     let segs: Vec<Vec<&str>> = segs.lines().map(|l| l.split('\t').collect()).collect();
+    // The merged lod is the highest of its calls, and the file says so.
+    assert_eq!(
+        segs[0],
+        [
+            "# lod: the highest IBDmix LOD among the calls merged into the segment, not the support of its whole length"
+        ]
+    );
+    let segs = &segs[1..];
     assert_eq!(
         segs[0],
         [
@@ -903,6 +911,13 @@ fn the_report_merges_segments_and_both_reports_read_it() {
     assert!(summ["longest_1"].contains("GENEA"));
     let txt = std::fs::read_to_string(p(&d, "out/S1_archaic.txt")).unwrap();
     assert!(txt.contains("An estimate, not a measurement."), "{txt}");
+    // Altai LOD 40 over 1.0-1.3 Mb and Vindija LOD 50 over 1.2-1.5 Mb: 50
+    // is the highest of the merged calls, not the support of 0.5 Mb.
+    assert!(
+        txt.contains("Neanderthal (Altai/Vindija/Denisova, max LOD 50 of the merged calls)"),
+        "{txt}"
+    );
+    assert!(!txt.contains(", LOD 50)"), "{txt}");
     let (code, err) = og(&[
         "report",
         "--sample",

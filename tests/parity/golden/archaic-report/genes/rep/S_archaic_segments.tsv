@@ -1,3 +1,4 @@
+# lod: the highest IBDmix LOD among the calls merged into the segment, not the support of its whole length
 chrom	start	end	length_bp	ancestry	matched	lod	genes
 chr21	1000000	1600000	600000	Neanderthal	Altai,Vindija,Denisova	12.5	TOUCHES_START,INSIDE
 chr21	9000000	9500000	500000	Neanderthal	Altai,Vindija	45.5	.
