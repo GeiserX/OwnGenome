@@ -333,7 +333,7 @@ fn contraindication_section(a: &CpicArgs, table_path: &str) -> Vec<String> {
     let genes = genes.join(", ");
     let Some(hits_path) = &a.clinvar_hits else {
         out.extend([
-            "  Not checked: no ClinVar hits table (step 06, or clinvar in --tools, did not run)."
+            "  Not checked: no current ClinVar hits table (step 06, or clinvar in --tools, did not run, or its table is older than the VCF)."
                 .to_owned(),
             format!("  Genes it would check: {genes}."),
             String::new(),

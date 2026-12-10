@@ -8,6 +8,8 @@
 #     gives CYP2C9 a note in the fifth column; one heterozygous ASS1 hit (a
 #     recessive urea-cycle gene) gives a carrier NOTE and no WARNING, and an
 #     SCN1A hit gives no drug line;
+#   - a VCF newer than the hits table: step 27 does not use the table, says
+#     to run step 06 again and lists the genes as not checked;
 #   - the same sample without the hits table lists the genes as not checked
 #     and gives no valproic acid line (the bash control);
 #   - Nextflow with --tools pharmcat,clinvar,cpic on the HG002 VCF and a
@@ -59,12 +61,31 @@ check "step 27: the step's log names the hits VCF" grep -q 'ClinVar hits (step 0
 check "step 27: fluconazole gives CYP2C9 a note in the fifth column" \
   grep -q $'^CYP2C9\t\\*1/\\*1\tNormal Metabolizer\tnormal\tnot computed: fluconazole inhibits CYP2C9' "$PHENO"
 
+# A VCF newer than the hits table (re-called after step 06): the table is
+# not used, the log says to run step 06 again, and the genes read as not
+# checked. The PharmCAT report stays newer than the VCF, as step 07 leaves it.
+mkdir -p "${G}/${S2}/vcf"
+: > "${G}/${S2}/vcf/${S2}.vcf.gz"
+touch -t 202601010000 "$HITS"
+touch -t 202601020000 "${G}/${S2}/vcf/${S2}.vcf.gz"
+touch -t 202601030000 "${G}/${S2}/pharmcat/${S2}.report.json"
+MEDICATIONS="$MED" run_step 27-cpic-lookup.sh "$S2"
+check_step_exit 27-cpic-lookup.sh
+OUT=$(cat "$REC" 2>/dev/null)
+check "step 27, hits older than the VCF: the log says to run step 06 again" \
+  grep -q 'ClinVar hits (step 06) .* are older than .*: run step 06 again' "$STEP_LOG"
+check "step 27, hits older than the VCF: the genes are listed as not checked" \
+  has 'Not checked: no current ClinVar hits table' "$OUT"
+check "step 27, hits older than the VCF: no valproic acid line from the old hits" \
+  lacks 'valproic acid --' "$OUT"
+rm -rf "${G:?}/${S2}/vcf"
+
 rm -f "$HITS"
 run_step 27-cpic-lookup.sh "$S2"
 check_step_exit 27-cpic-lookup.sh
 OUT=$(cat "$REC" 2>/dev/null)
 check "control, step 27 without the hits table: the genes are listed as not checked" \
-  has 'Not checked: no ClinVar hits table' "$OUT"
+  has 'Not checked: no current ClinVar hits table' "$OUT"
 check "control, step 27 without the hits table: no valproic acid line" lacks 'WARNING: valproic acid' "$OUT"
 
 # --- Nextflow: CLINVAR_SCREEN's hits reach CPIC_LOOKUP -----------------------------
