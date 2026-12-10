@@ -25,14 +25,57 @@ pub fn interpretation(row: &Value) -> Option<(&'static str, Vec<&str>)> {
     og_summary::collect::phase::interpretation(row)
 }
 
+/// The note on a row whose gene also has a hypomorph allele set aside in
+/// this sample (`hypomorph_also`), with the read-backed phase between the
+/// two, and whether the row is more than a carrier result: the hypomorph
+/// is, or may be, on the other copy, so the pair can be a milder or
+/// partial form of the condition.
+pub fn hypomorph_note(x: &D<'_>) -> Result<Option<(String, bool)>, Malformed> {
+    let Some(found) = x.opt("hypomorph_also")? else {
+        return Ok(None);
+    };
+    const PAIR: &str = "the two together can cause a milder or partial form of the condition";
+    const ASK: &str = "Ask a genetics professional";
+    let mut notes = Vec::new();
+    let mut beyond_carrier = false;
+    for h in found.items()? {
+        let phase = h.s_or("phase", "unknown")?;
+        let said = match phase.as_str() {
+            "cis" => "Read-backed phase puts it on the same copy, so the other copy does not \
+                      carry it"
+                .to_owned(),
+            "trans" => format!(
+                "Read-backed phase puts it on the other copy: {PAIR}, so this is not only a \
+                 carrier result. {ASK}"
+            ),
+            "both" => format!(
+                "It was called on both copies, so it is also on the other copy: {PAIR}, so this \
+                 is not only a carrier result. {ASK}"
+            ),
+            _ => format!("Phase not determined: if it is on the other copy, {PAIR}. {ASK}"),
+        };
+        beyond_carrier |= phase != "cis";
+        notes.push(format!(
+            "A reduced-function (hypomorph) allele of this gene was also found, {} ({}). {said}",
+            h.s("variant")?,
+            h.s("name")?
+        ));
+    }
+    Ok(Some((notes.join("; "), beyond_carrier)))
+}
+
 fn marks(x: &D<'_>) -> Result<String, Malformed> {
+    let hypomorph = match hypomorph_note(x)? {
+        Some((note, _)) => format!("; {note}"),
+        None => String::new(),
+    };
     if let Some(reason) = x.opt("call_evidence")? {
         let mut out = format!(" ({})", reason.text()?);
         // A held call keeps a condition mismatch visible: both need review.
         if let Some((meaning, _)) = interpretation(x.v) {
             out += &format!("; {meaning}");
         }
-        return Ok(out);
+        return Ok(out + &hypomorph);
     }
     let mut out = String::new();
     if x.flag("low_confidence")? {
@@ -48,7 +91,7 @@ fn marks(x: &D<'_>) -> Result<String, Malformed> {
     if !evidence.is_empty() {
         out += &format!(" ({evidence})");
     }
-    Ok(out)
+    Ok(out + &hypomorph)
 }
 
 /// The list's lines, the same in both reports.

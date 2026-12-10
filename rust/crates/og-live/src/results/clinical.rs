@@ -237,6 +237,13 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                         if !notes.is_empty() {
                             result.push_str(&format!(" ({notes})"));
                         }
+                        if let Some((note, _)) = carrier::hypomorph_note(&D::new(c, "carrier"))? {
+                            result = if result == "." {
+                                note
+                            } else {
+                                format!("{result}; {note}")
+                            };
+                        }
                         cells.push(result);
                         Ok(cells)
                     })
@@ -820,6 +827,23 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                     )
                 }
             };
+            // A hypomorph of the same gene, set aside, that is or may be on
+            // the other copy makes the pair more than a carrier result.
+            let (level, title, lede) = match carrier::hypomorph_note(&D::new(c, "carrier"))? {
+                Some((note, beyond_carrier)) => {
+                    let lede = format!("{lede} {note}.");
+                    if beyond_carrier && level == Level::Carrier {
+                        (
+                            Level::Review,
+                            format!("{name}: a carrier allele beside a reduced-function allele"),
+                            lede,
+                        )
+                    } else {
+                        (level, title, lede)
+                    }
+                }
+                None => (level, title, lede),
+            };
             let finding = Finding::new(level, "carrier-list", &key, title, lede)
                 .detail(format!("{g} {} {gt}", text_or(variant, "")))
                 .evidence("Genotype", &s(&gt));
@@ -968,6 +992,64 @@ mod tests {
         assert!(found[0].text.contains("result unclear"));
         assert!(found[0].text.contains("cardiac assessment"));
         assert!(matches!(found[0].level, Level::Review));
+    }
+
+    #[test]
+    fn a_cf_causing_carrier_beside_the_5t_allele_names_it_and_its_phase() {
+        let summary = |phase: &str| {
+            parse(&format!(
+                r#""carrier":{{"state":"ok","data":{{"carriers":[
+                  {{"gene":"CFTR","variant":"chr7:117559590 ATCT>A","genotype":"het",
+                   "inheritance":"AR","condition":"Cystic fibrosis",
+                   "hypomorph_also":[{{"variant":"chr7:117548628 GTT>G",
+                     "name":"c.1210-12T[5], the 5T allele: its penetrance depends on the TG repeat on the same copy",
+                     "phase":"{phase}"}}]}}
+                ],"set_aside":[{{"gene":"CFTR","variant":"chr7:117548628 GTT>G","genotype":"het",
+                   "name":"c.1210-12T[5], the 5T allele","kind":"hypomorph"}}]}}}}"#
+            ))
+        };
+        for (phase, level, said) in [
+            (
+                "trans",
+                Level::Review,
+                "Read-backed phase puts it on the other copy: the two together can cause a milder or \
+                 partial form of the condition, so this is not only a carrier result",
+            ),
+            (
+                "both",
+                Level::Review,
+                "It was called on both copies, so it is also on the other copy",
+            ),
+            (
+                "unknown",
+                Level::Review,
+                "Phase not determined: if it is on the other copy",
+            ),
+            (
+                "cis",
+                Level::Carrier,
+                "Read-backed phase puts it on the same copy, so the other copy does not carry it",
+            ),
+        ] {
+            let summary = summary(phase);
+            let mut found = Vec::new();
+            family_findings(&summary, &mut found);
+            assert_eq!(found.len(), 1, "{phase}");
+            let text = &found[0].text;
+            assert_eq!(found[0].level, level, "{phase}: {text}");
+            for needle in [
+                "A reduced-function (hypomorph) allele of this gene was also found, \
+                 chr7:117548628 GTT>G (c.1210-12T[5], the 5T allele: its penetrance depends on \
+                 the TG repeat on the same copy)",
+                said,
+            ] {
+                assert!(text.contains(needle), "{phase}: {needle}\n{text}");
+            }
+            let table = card("carrier-list", &summary).unwrap().table.unwrap();
+            let shown = str_val(&list(&rows(val(&table, "rows"))[0])[7]).to_owned();
+            assert!(shown.contains(said), "{phase}: {shown}");
+            assert!(shown.contains("TG repeat"), "{phase}: {shown}");
+        }
     }
 
     #[test]

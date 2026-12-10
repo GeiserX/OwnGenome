@@ -3174,3 +3174,48 @@ fn unread_step36_leaves_an_untyped_hla_locus_not_assessed() {
     assert_eq!(st(coverage(&b, "HLA-B")[0], &["state"]), "partial");
     assert!(fact(&b, "hla", "HLA-B").is_empty());
 }
+
+#[test]
+fn a_cftr_carrier_fact_names_the_5t_allele_beside_it_and_their_phase() {
+    // A synthetic CF-causing CFTR call beside the 5T allele, c.1210-12T[5],
+    // which the carrier list sets aside as a hypomorph.
+    let pos = 117_300_000;
+    let (r, a) = snv(pos);
+    let key = format!("chr7:{pos} {r}>{a}");
+    let hits = hit("chr7", pos, "CFTR", "het", "Pathogenic", 3, None);
+    for (phase, said) in [
+        (
+            "trans",
+            "is also on the other copy: the two together can cause a milder or partial form of the condition, so this is not only a carrier result",
+        ),
+        (
+            "unknown",
+            "phase not determined: if it is on the other copy, the two together can cause a milder or partial form of the condition",
+        ),
+        (
+            "cis",
+            "was also found on the same copy, by read-backed phase",
+        ),
+    ] {
+        let (b, _) = run(
+            &format!("cftr-5t-{phase}"),
+            &format!(
+                r#""clinvar":{{"state":"ok","data":{{"hits":[{hits}]}}}},
+                "carrier":{{"state":"ok","data":{{"carriers":[{{"gene":"CFTR","variant":"{key}",
+                  "genotype":"het","inheritance":"AR","hypomorph_also":[{{
+                  "variant":"chr7:117548628 GTT>G","name":"c.1210-12T[5], the 5T allele","phase":"{phase}"}}]}}]}}}}"#,
+            ),
+        );
+        let carriers = fact(&b, "carrier", "CFTR");
+        assert_eq!(carriers.len(), 1, "{phase}: {:?}", facts(&b));
+        let summary = st(carriers[0], &["summary"]);
+        assert!(
+            summary.contains(
+                "A reduced-function (hypomorph) allele of CFTR, chr7:117548628 GTT>G \
+                 (c.1210-12T[5], the 5T allele),"
+            ),
+            "{phase}: {summary}"
+        );
+        assert!(summary.contains(said), "{phase}: {summary}");
+    }
+}

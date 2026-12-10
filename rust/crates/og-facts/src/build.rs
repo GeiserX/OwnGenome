@@ -689,6 +689,32 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         if x_het {
             summary_text.push_str(" People with one changed copy of an X-linked gene can have signs. Ask a clinician about health implications and how the variant can be passed on.");
         }
+        // A hypomorph of the same gene that the carrier list sets aside,
+        // with the read-backed phase between the two (`hypomorph_also`).
+        for found in carrier_row.map_or(&[][..], |(_, row)| list(row, &["hypomorph_also"])) {
+            let (Some(other), Some(name)) = (text(found, &["variant"]), text(found, &["name"]))
+            else {
+                continue;
+            };
+            const PAIR: &str =
+                "the two together can cause a milder or partial form of the condition";
+            let said = match text(found, &["phase"]) {
+                Some("cis") => "was also found on the same copy, by read-backed phase".to_owned(),
+                Some("trans") => format!(
+                    "is also on the other copy: {PAIR}, so this is not only a carrier result"
+                ),
+                Some("both") => format!(
+                    "was called on both copies, so it is also on the other copy: {PAIR}, so this \
+                     is not only a carrier result"
+                ),
+                _ => format!(
+                    "was also found, phase not determined: if it is on the other copy, {PAIR}"
+                ),
+            };
+            summary_text.push_str(&format!(
+                " A reduced-function (hypomorph) allele of {gene}, {other} ({name}), {said}."
+            ));
+        }
         let mut fact = obj([
             ("id", s(&fact_id(category, &gene, &vrs_id))),
             ("category", s(category)),

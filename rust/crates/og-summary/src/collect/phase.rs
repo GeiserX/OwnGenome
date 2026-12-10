@@ -180,6 +180,11 @@ pub(super) struct Row {
     pub decision: Option<Decision>,
     pub report: bool,
     evidence_notes: Vec<String>,
+    /// The call's copy in a read-backed phase block, `(block, copy)`:
+    /// two calls of one block share a copy exactly when their `copy`
+    /// flags are equal. `None` when no undisputed read-backed phase
+    /// places the call, so it cannot be compared with another.
+    pub copy: Option<(usize, bool)>,
 }
 
 impl Row {
@@ -1110,11 +1115,13 @@ pub(super) fn evaluate(
                 } else {
                     Vec::new()
                 };
+            let copy = phase_of(i).filter(|_| !conflicts[i] && !disputed[i]);
             Row {
                 genotype,
                 decision,
                 report,
                 evidence_notes,
+                copy,
             }
         })
         .collect();

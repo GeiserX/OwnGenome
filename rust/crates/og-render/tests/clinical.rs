@@ -735,6 +735,61 @@ fn the_carrier_list_of_one_sample_sets_aside_a_pseudodeficiency_allele() {
     assert_eq!(kinds, ["pseudodeficiency"]);
 }
 
+/// A CF-causing CFTR allele beside the 5T allele (c.1210-12T[5]): both
+/// reports name 5T on the CF-causing row, with its TG-dependent reading and
+/// the read-backed phase between the two.
+#[test]
+fn both_reports_name_the_cftr_5t_allele_and_its_phase_on_the_cf_causing_row() {
+    let t = Dir::new("carrier-5t");
+    let hits = [
+        h("chr7", 117548628, "GTT", "G", "CFTR", "0/1"),
+        h("chr7", 117559590, "ATCT", "A", "CFTR", "0/1"),
+    ];
+    let header = "GENE\tCHROM\tPOS_1\tREF_1\tALT_1\tPOS_2\tREF_2\tALT_2\tDISTANCE\tPHASE\t\
+                  CIS_READS\tTRANS_READS\tPHASE_NOTE\tPGP_READ_PHASE_V2\n";
+    for (name, phase, said) in [
+        (
+            "trans",
+            Some(
+                "CFTR\tchr7\t117548628\tGTT\tG\t117559590\tATCT\tA\t10962\ttrans\t0\t4\tread support\tS\n",
+            ),
+            "Read-backed phase puts it on the other copy: the two together can cause a milder or \
+             partial form of the condition, so this is not only a carrier result",
+        ),
+        (
+            "unphased",
+            None,
+            "Phase not determined: if it is on the other copy, the two together can cause a milder \
+             or partial form of the condition",
+        ),
+    ] {
+        let d = sample(&t, name, &hits, None);
+        if let Some(row) = phase {
+            t.put(
+                &format!("{d}/slivar/S_compound_het_pairs.tsv"),
+                &format!("{header}{row}"),
+            );
+        }
+        let summ = collect(&d);
+        let (txt, html) = reports(&summ);
+        let html_plain = html.replace("&gt;", ">");
+        for report in [&txt, &html_plain] {
+            let row = report
+                .lines()
+                .find(|l| l.contains("CFTR (Cystic fibrosis; AR): chr7:117559590 ATCT>A het"))
+                .unwrap_or_else(|| panic!("{name}: {report}"));
+            for needle in [
+                "A reduced-function (hypomorph) allele of this gene was also found, \
+                 chr7:117548628 GTT>G (c.1210-12T[5], the 5T allele: its penetrance depends on \
+                 the TG repeat on the same copy",
+                said,
+            ] {
+                assert!(row.contains(needle), "{name}: {needle}\n{row}");
+            }
+        }
+    }
+}
+
 /// test_acmg_sf_rules.py checks 8 and 9.
 #[test]
 fn both_reports_print_the_sf_verdicts_and_the_carrier_list() {

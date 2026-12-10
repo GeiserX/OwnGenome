@@ -9,6 +9,7 @@ use super::phase::{self, Call, Context, Decision, Disease, Genotype, Quality, Ru
 use super::text::{self, gt_field};
 use super::two_hits::{DeletionInputs, locus_records};
 use indexmap::IndexMap;
+use og_clinvar::biallelic_diploid_alt_copies;
 use pycompat::json::Value;
 
 /// The section's data: the list, or why it could not be made.
@@ -188,6 +189,7 @@ impl Carrier {
         let (evidence, read, unread) = locus_records(deletions);
         let combined = phase::CombinedAlleles::from_hits(recs);
         let mut rows = Vec::new();
+        let mut hypomorphs = IndexMap::new();
         for (gene, indexes) in &groups {
             let calls: Vec<_> = indexes
                 .iter()
@@ -239,12 +241,54 @@ impl Carrier {
                     row.decision = Some(Decision::Unclear);
                 }
             }
+            // A hypomorph stays set aside, but beside a P/LP allele of the
+            // same gene it can be the second hit of a milder or partial form
+            // (the CFTR 5T allele, the GALT Duarte variants). The other
+            // allele's row names it and the read-backed phase between the
+            // two; counting is unchanged.
+            for (&i, row) in indexes.iter().zip(&result.rows) {
+                let raw = &items[i];
+                if raw.aside || biallelic_diploid_alt_copies(raw.gt.as_bytes()) != Some(1) {
+                    continue;
+                }
+                let found: Vec<_> = indexes
+                    .iter()
+                    .zip(&result.rows)
+                    .filter_map(|(&j, other)| {
+                        let hypomorph = &items[j];
+                        if !hypomorph.aside
+                            || hypomorph.item.get("kind") != Some(&Value::Str("hypomorph".into()))
+                            || !phase::has_alt(&hypomorph.gt)
+                            || same_allele(&hypomorph.key, &raw.key)
+                        {
+                            return None;
+                        }
+                        let copies = biallelic_diploid_alt_copies(hypomorph.gt.as_bytes());
+                        let phase =
+                            match (copies, row.copy, other.copy) {
+                                (Some(2), _, _) => "both",
+                                (_, Some((a, mine)), Some((b, theirs))) if a == b => {
+                                    if mine == theirs { "cis" } else { "trans" }
+                                }
+                                _ => "unknown",
+                            };
+                        Some(obj([
+                            ("variant", hypomorph.item["variant"].clone()),
+                            ("name", hypomorph.item["name"].clone()),
+                            ("phase", Value::Str(phase.into())),
+                        ]))
+                    })
+                    .collect();
+                if !found.is_empty() {
+                    hypomorphs.insert(i, Value::Array(found));
+                }
+            }
             rows.extend(indexes.iter().copied().zip(result.rows));
         }
         rows.sort_by_key(|(i, _)| *i);
         let (mut carriers, mut both, mut set_aside, mut uncertain) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        for (raw, (_, mut row)) in items.into_iter().zip(rows) {
+        for (raw, (i, mut row)) in items.into_iter().zip(rows) {
             if !raw.aside
                 && row.genotype == Genotype::Het
                 && context.verified_one_copy_x_het(&raw.key)
@@ -261,6 +305,9 @@ impl Carrier {
             let mismatch = raw.disease.mismatch && row.genotype != Genotype::Reference;
             if mismatch {
                 item.insert("carrier_condition_mismatch".into(), Value::Bool(true));
+            }
+            if let Some(found) = hypomorphs.shift_remove(&i) {
+                item.insert("hypomorph_also".into(), found);
             }
             let item = Value::Object(item);
             if raw.aside {
@@ -373,6 +420,106 @@ mod tests {
                 matches!(phase::interpretation(row), Some((phase::TWO, witness))
                 if witness == ["chr13:20189400 A>T", "chr13:20189500 G>A"]),
                 "{row:?}"
+            );
+        }
+    }
+
+    /// A CF-causing CFTR allele beside the 5T allele (c.1210-12T[5]), set
+    /// aside as a hypomorph: the CF-causing row names 5T, its TG-dependent
+    /// reading and the read-backed phase between the two.
+    #[test]
+    fn a_cf_causing_allele_names_the_5t_allele_and_their_phase() {
+        let assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets");
+        let (cf, five_t) = (("117559600", "C", "T"), ("117548628", "GTT", "G"));
+        let card = |phase: Option<&str>, five_t_gt: &str| {
+            let dir = Dir::new("cftr-5t-phase");
+            let mut context = Context::production(assets);
+            context.source = phase::SourceSites::Supplied;
+            if let Some(verdict) = phase {
+                let (cis, trans) = if verdict == "trans" { (0, 12) } else { (12, 0) };
+                let file = dir.put(
+                    "phase.tsv",
+                    format!(
+                        "{}\tCHROM\tPOS_1\tREF_1\tALT_1\tPOS_2\tREF_2\tALT_2\tGENE\tCIS_READS\tTRANS_READS\tPHASE\n\
+                         S\tchr7\t{}\t{}\t{}\t{}\t{}\t{}\tCFTR\t{cis}\t{trans}\t{verdict}\n",
+                        og_bam::comphet::PROVENANCE_COLUMN,
+                        five_t.0,
+                        five_t.1,
+                        five_t.2,
+                        cf.0,
+                        cf.1,
+                        cf.2,
+                    ),
+                );
+                context.load_phase(&file, "S", "phase.tsv").unwrap();
+            }
+            let hits = Ok((
+                Floor::default(),
+                [(cf, "0/1:60:30:15,15"), (five_t, five_t_gt)]
+                    .map(|((pos, reference, alternate), sample)| {
+                        [
+                            "chr7",
+                            pos,
+                            ".",
+                            reference,
+                            alternate,
+                            ".",
+                            "PASS",
+                            "GENEINFO=CFTR:1080;CLNSIG=Pathogenic;CLNREVSTAT=criteria_provided,_multiple_submitters,_no_conflicts;CLNDN=Cystic_fibrosis",
+                            "GT:GQ:DP:AD",
+                            sample,
+                        ]
+                        .map(str::to_owned)
+                        .to_vec()
+                    })
+                    .to_vec(),
+            ));
+            let deletions = DeletionInputs {
+                annotsv: Ok(None),
+                step35: Ok(None),
+            };
+            Carrier::read_with_context(assets, &hits, &deletions, &context)
+                .unwrap()
+                .to_json()
+        };
+        for (phase, five_t_gt, expected) in [
+            (Some("trans"), "0/1:60:30:15,15", "trans"),
+            (Some("cis"), "0/1:60:30:15,15", "cis"),
+            (None, "0/1:60:30:15,15", "unknown"),
+            (None, "1/1:60:30:0,30", "both"),
+        ] {
+            let card = card(phase, five_t_gt);
+            let Value::Object(fields) = &card else {
+                panic!("{card:?}");
+            };
+            let list = |key: &str| match fields.get(key) {
+                Some(Value::Array(rows)) => rows.clone(),
+                _ => Vec::new(),
+            };
+            let carriers = list("carriers");
+            assert_eq!(carriers.len(), 1, "{expected}: {card:?}");
+            assert_eq!(list("set_aside").len(), 1, "{expected}: {card:?}");
+            let Value::Object(row) = &carriers[0] else {
+                panic!("{card:?}");
+            };
+            assert_eq!(
+                row.get("variant"),
+                Some(&Value::Str("chr7:117559600 C>T".into()))
+            );
+            let Some(Value::Array(found)) = row.get("hypomorph_also") else {
+                panic!("{expected}: {row:?}");
+            };
+            let [Value::Object(h)] = found.as_slice() else {
+                panic!("{expected}: {found:?}");
+            };
+            assert_eq!(
+                h.get("variant"),
+                Some(&Value::Str("chr7:117548628 GTT>G".into()))
+            );
+            assert_eq!(h.get("phase"), Some(&Value::Str(expected.into())), "{h:?}");
+            assert!(
+                matches!(h.get("name"), Some(Value::Str(n)) if n.contains("the 5T allele") && n.contains("TG repeat")),
+                "{h:?}"
             );
         }
     }
