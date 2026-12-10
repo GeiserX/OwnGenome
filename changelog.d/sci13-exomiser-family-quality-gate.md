@@ -1,0 +1,1 @@
+- A family Exomiser run (step 48) now says that Exomiser's call-quality filter reads every member of the family VCF, so one relative with low depth or genotype quality at a site can remove a candidate that is well called in the proband. The guide no longer says Exomiser does not filter on relatives of unknown status.

@@ -140,6 +140,9 @@ const REMOVED_EFFECTS: [&str; 11] = [
 /// Genes written to Exomiser's own files: the report shows `--top` of them.
 const OUTPUT_GENES: i128 = 50;
 
+/// A family run's extra caveat: Exomiser's quality gate reads every member.
+pub const FAMILY_NOTE: &str = "In a family run Exomiser's call-quality filter reads every member of the family VCF, relatives of unknown status included: a locus is dropped when any member's genotype has a genotype quality below 20, a depth below 10, or (heterozygous) an allele balance outside 0.15 to 0.85. So one relative with low coverage at a site can remove a candidate that is well called in the person the symptoms describe, and an empty list or a missing gene here can come from a relative's data, not the proband's. Rerun without the family to compare.";
+
 pub const NOTE: &str = "A ranking to bring to a clinical geneticist, not a diagnosis. A high score means a rare variant, predicted to be damaging, in a gene linked to symptoms like the ones given; it does not show that the variant causes them. A low score or an empty list does not rule a genetic cause out: this search reads coding and splice variants against the terms given, and not structural variants, repeat expansions, mitochondrial heteroplasmy or variants outside genes.";
 
 /// `re.split(r"[,\s]+", text)` without the empty items.
@@ -797,6 +800,9 @@ fn words(
             .collect();
         lines.push(format!("{head} {}.", parts.join("; ")));
     }
+    if members.len() > 1 {
+        lines.push(FAMILY_NOTE.into());
+    }
     lines.push(NOTE.into());
     (lines, by_rank.len())
 }
@@ -994,6 +1000,20 @@ mod tests {
         assert_eq!(text[0], "Symptoms searched: Seizure (HP:0001250).");
         assert!(text[1].starts_with("1. A (autosomal dominant): Exomiser score 0.900 (symptom match 0.800, variant 0.700). 1:10 A>G heterozygous, missense_variant A:c.1A>G, ACMG likely pathogenic (PM2), linked disease A disease (OMIM:1), ClinVar pathogenic (2 stars), highest population frequency GNOMAD_E_NFE 0.01%; 1:20"));
         assert_eq!(text.len(), 4);
+        assert!(!text.iter().any(|l| l == FAMILY_NOTE));
+    }
+
+    #[test]
+    fn a_family_run_says_a_relative_can_remove_a_candidate() {
+        let terms = [("HP:0001250".to_owned(), Some("Seizure".to_owned()))];
+        let family = ["kid".to_owned(), "mum".into(), "dad".into()];
+        let (text, _) = words(&[], &terms, &family);
+        assert!(text.iter().any(|l| l == FAMILY_NOTE), "{text:?}");
+        assert!(FAMILY_NOTE.contains("relatives of unknown status included"));
+        let (single, _) = words(&[], &terms, &["kid".to_owned()]);
+        assert!(!single.iter().any(|l| l == FAMILY_NOTE), "{single:?}");
+        let (none, _) = words(&[], &terms, &[]);
+        assert!(!none.iter().any(|l| l == FAMILY_NOTE), "{none:?}");
     }
 
     #[test]

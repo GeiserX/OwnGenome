@@ -72,7 +72,7 @@ With the genotypes of relatives Exomiser can tell which variants fit the way the
 HPO=HP:0001156,HP:0001363 EXOMISER_FAMILY=my_family EXOMISER_UNAFFECTED=mother,father ./scripts/48-exomiser.sh child
 ```
 
-`EXOMISER_FAMILY` is the step 38 folder (`family.vcf.gz` and `pedigree.tsv`); the sample on the command line is the person the terms describe, marked affected. `EXOMISER_AFFECTED` names other members who have the condition, `EXOMISER_UNAFFECTED` those who do not, and everyone else is unknown, which Exomiser does not filter on. The pedigree of step 38 has no affected column, so the step asks rather than guesses. The PED file it writes is `${SAMPLE}_exomiser.ped`. The Nextflow pipeline runs the single-sample mode only.
+`EXOMISER_FAMILY` is the step 38 folder (`family.vcf.gz` and `pedigree.tsv`); the sample on the command line is the person the terms describe, marked affected. `EXOMISER_AFFECTED` names other members who have the condition, `EXOMISER_UNAFFECTED` those who do not, and everyone else is unknown, which the inheritance filter does not use. Exomiser's call-quality filter still reads every member's genotype, relatives of unknown status included: a locus is dropped when any member has a genotype quality below 20, a depth below 10, or a heterozygous allele balance outside 0.15 to 0.85. So one relative with low coverage at a site can remove a candidate that is well called in the proband, and the text report of a family run says so. The pedigree of step 38 has no affected column, so the step asks rather than guesses. The PED file it writes is `${SAMPLE}_exomiser.ped`. The Nextflow pipeline runs the single-sample mode only.
 
 ## Output
 
