@@ -8,7 +8,8 @@
 //!                  [--exons EXONS.bed] [--benign-sv BENIGN_LOSS.bed]
 //!                  [--cn-intervals ID=CN_INTERVALS.tsv ...] [--cnvpytor ID=CNVS.vcf.gz ...]
 //!                  [--cyp21a2 ID=CYP21A2_PSV.tsv ...] [--par-bed PAR.bed]
-//!                  [--declared-sex ID=SEX ...] --out-dir D
+//!                  [--declared-sex ID=SEX ...] [--relationships RELATIONSHIPS.tsv]
+//!                  --out-dir D
 //! ```
 //!
 //! For every two samples the pedigree marks as partners, and that both have
@@ -21,6 +22,12 @@
 //!
 //! Without `--par-bed` the PARs are GRCh38's, the rows of `assets/par_grch38.bed`.
 //!
+//! `--relationships` is step 38's `relationships.tsv` (`og family check`).
+//! Partners the pedigree declares related, or whom somalier measures third
+//! degree or closer, get a note at the top of their report: a shared
+//! ancestor raises the chance that both carry the same recessive variant,
+//! often one this screen cannot see.
+//!
 //! A rerun discards prior outputs for the named pairs before checking the
 //! screen inputs. Every couple is computed before any new report is written.
 //! Exits 1 when no couple could be screened, 2 on an input problem.
@@ -30,6 +37,7 @@ use crate::cn::{self, Intervals};
 use crate::findings::{self, Benign, DEPTH_MIN, Exons, Finding, Pars, SV_MIN_SIZE};
 use crate::list::{CarrierList, GeneIndex};
 use crate::prose::{self, Assessed, Outcome, Report};
+use crate::related::Relationships;
 use og_pedigree::Die;
 use std::collections::{BTreeSet, HashMap};
 use std::io::{self, BufRead, BufReader, Write};
@@ -39,7 +47,7 @@ const USAGE: &str =
     "usage: og couple screen --pedigree PEDIGREE --genes GENES [--clinvar ID=VCF] [--delly ID=VCF]
                         [--eh ID=VCF] [--smn ID=TSV] [--cn-intervals ID=TSV] [--cyp21a2 ID=TSV]
                         [--cnvpytor ID=VCF] [--exons BED] [--benign-sv BED] [--par-bed BED]
-                        [--declared-sex ID=SEX] --out-dir OUT_DIR
+                        [--declared-sex ID=SEX] [--relationships TSV] --out-dir OUT_DIR
 ";
 
 const SPEC: Spec = Spec {
@@ -59,6 +67,7 @@ const SPEC: Spec = Spec {
         ("--benign-sv", Kind::One),
         ("--par-bed", Kind::One),
         ("--declared-sex", Kind::Append),
+        ("--relationships", Kind::One),
         ("--out-dir", Kind::One),
     ],
     required: &["--pedigree", "--genes", "--out-dir"],
@@ -239,6 +248,16 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
         }
     }
     let par = Pars::read(a.one("--par-bed"))?;
+    let relationships = a
+        .one("--relationships")
+        .map(|p| {
+            if Path::new(p).is_file() {
+                Relationships::read(p)
+            } else {
+                Err(Die::one(format!("--relationships: no file {p}")))
+            }
+        })
+        .transpose()?;
     std::fs::create_dir_all(out_dir)
         .map_err(|e| Die::one(format!("cannot create {out_dir}: {e}")))?;
     let mut done: Vec<Written> = Vec::new();
@@ -261,6 +280,20 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
         let mut found: HashMap<String, Vec<Finding>> = HashMap::new();
         let mut assessed: HashMap<String, Assessed> = HashMap::new();
         let mut gaps: Vec<String> = Vec::new();
+        let ancestry = match &relationships {
+            Some(r) => {
+                let (note, gap) = r.couple(x, y);
+                gaps.extend(gap);
+                note
+            }
+            None => {
+                gaps.push(format!(
+                    "Relatedness of {x} and {y}: not checked, no relationships.tsv from step 38 \
+                     (--relationships): a related couple is not flagged."
+                ));
+                None
+            }
+        };
         let mut cn_lines: Vec<String> = Vec::new();
         let mut ivs: HashMap<String, Intervals> = HashMap::new();
         for s in [x, y] {
@@ -408,6 +441,7 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
             common: &common,
             cn: &cn_lines,
             shared_cn: &shared_cn,
+            ancestry: ancestry.as_deref(),
         }
         .markdown();
         let count = |k: Outcome| rows.iter().filter(|r| r.outcome == k).count();
