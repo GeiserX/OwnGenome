@@ -111,6 +111,10 @@ if [ ! -f "${PGP_ROOT}/assets/pgx_contraindications.tsv" ]; then
   exit 1
 fi
 CONTRA_ARGS=(--contraindications /pgp-assets/pgx_contraindications.tsv)
+# PharmCAT's input VCF: its header says whether the calls come from a
+# genotyping array (chip-to-vcf.sh), and the report then labels every call so.
+VCF_ARGS=()
+[ ! -f "$VCF" ] || VCF_ARGS=(--vcf "$(cpath "$VCF")")
 CLINVAR_HITS="${GENOME_DIR}/${SAMPLE}/clinvar/${SAMPLE}_clinvar_hits.vcf"
 if [ ! -f "$CLINVAR_HITS" ] && [ -f "${CLINVAR_HITS%.vcf}.tsv" ]; then
   CLINVAR_HITS="${CLINVAR_HITS%.vcf}.tsv"
@@ -195,7 +199,8 @@ run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -v "${PGP_ROOT}/assets:/pgp-assets:ro" \
     --outdir "$(cpath "$OUTDIR")" \
     ${PYPGX_ARGS[@]+"${PYPGX_ARGS[@]}"} \
     ${MED_ARGS[@]+"${MED_ARGS[@]}"} \
-    "${CONTRA_ARGS[@]}" || RC=$?
+    "${CONTRA_ARGS[@]}" \
+    ${VCF_ARGS[@]+"${VCF_ARGS[@]}"} || RC=$?
 
 echo ""
 echo "============================================"

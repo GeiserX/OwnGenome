@@ -199,6 +199,8 @@ struct Opts<'a> {
     inhibitors: Option<String>,
     contraindications: Option<String>,
     hits: Option<String>,
+    /// The header of PharmCAT's input VCF, given with --vcf.
+    vcf: Option<&'a str>,
 }
 
 /// What one run wrote: exit code, recommendations text, phenotypes rows,
@@ -274,6 +276,10 @@ fn run_report(work: &Scratch, name: &str, data: &Value, o: &Opts) -> Report {
         };
         fs::write(&path, h).unwrap();
         opt("--clinvar-hits", path);
+    }
+    if let Some(v) = o.vcf {
+        fs::write(p("input.vcf"), v).unwrap();
+        opt("--vcf", p("input.vcf"));
     }
     let comp = p("comparison.tsv");
     if let Some(rows) = &o.pypgx {
@@ -2412,5 +2418,89 @@ fn control_without_the_polg_row_no_valproate_line() {
     assert!(
         !contra_section(&r.rec).contains("valproic acid"),
         "control: without the POLG row the same hit gives no valproic acid line"
+    );
+}
+
+/// PGx calls from a chip-to-vcf.sh file are labelled as array calls in the
+/// gene results, the drug lines and a WARNING the summary carries; a VCF
+/// from sequencing, or none, leaves the report as it was.
+#[test]
+fn array_input_labels_every_call_as_an_array_call() {
+    let work = Scratch::new("array");
+    let ann = o(vec![
+        (
+            "phenotypes",
+            o(vec![("DPYD", s("Intermediate Metabolizer"))]),
+        ),
+        ("classification", s("Strong")),
+        ("drugRecommendation", s("Reduce the starting dose by 50%.")),
+        (
+            "genotypes",
+            a(vec![o(vec![(
+                "diplotypes",
+                a(vec![o(vec![("gene", s("DPYD")), ("label", s("*1/*2A"))])]),
+            )])]),
+        ),
+    ]);
+    let data = with(
+        genes(vec![
+            ("DPYD", dip("*1", "*2A", "Intermediate Metabolizer")),
+            ("CYP3A5", dip("*1", "*1", "Normal Metabolizer")),
+        ]),
+        "drugs",
+        cpic_drugs("fluorouracil", vec![ann]),
+    );
+    const CHIP: &str = "##fileformat=VCFv4.2\n##source=OwnGenome-chip-to-vcf\n\
+                        #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+    const WGS: &str = "##fileformat=VCFv4.2\n##source=DeepVariant\n\
+                       #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+    let chip = run_report(
+        &work,
+        "CHIP",
+        &data,
+        &Opts {
+            vcf: Some(CHIP),
+            ..Opts::default()
+        },
+    );
+    assert_eq!(chip.rc, 0, "{}", chip.rec);
+    assert!(
+        chip.rec
+            .lines()
+            .any(|l| l.starts_with("WARNING: The input VCF holds genotyping array (chip) calls.")),
+        "a WARNING the summary keeps says the input is array data: {}",
+        chip.rec
+    );
+    for gene in ["DPYD", "CYP3A5"] {
+        let row = between(&chip.rec, "Gene Results:", "Affected Medications:")
+            .lines()
+            .find(|l| l.starts_with(gene))
+            .unwrap_or_default();
+        assert!(
+            row.ends_with("[Genotyping array call. Confirm with clinical testing]"),
+            "the {gene} result is labelled an array call: {row:?}"
+        );
+    }
+    let b = block(&chip.rec, "DPYD");
+    assert!(
+        b.contains("Unverified: a genotyping array call. Confirm with clinical testing")
+            && b.contains("Reduce the starting dose by 50%."),
+        "the DPYD drug lines say the call is unverified and keep the guidance: {b}"
+    );
+
+    let wgs = run_report(
+        &work,
+        "SEQ",
+        &data,
+        &Opts {
+            vcf: Some(WGS),
+            ..Opts::default()
+        },
+    );
+    let none = plain(&work, "SEQ", &data);
+    assert!(
+        wgs.rec == none.rec && !wgs.rec.contains("genotyping array"),
+        "a sequencing VCF changes nothing: {}",
+        wgs.rec
     );
 }

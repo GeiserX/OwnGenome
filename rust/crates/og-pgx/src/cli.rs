@@ -16,11 +16,12 @@ use crate::tables::{
     Medication, clinical_clinvar_hits, read_consensus, read_contraindications, read_inhibitors,
     read_medications, read_pypgx_with_marker,
 };
+use og_clinvar::{ARRAY_REVIEW, array_source};
 use og_io::write_atomic;
 use pycompat::csv::Writer;
 use pycompat::json::Value;
 use std::collections::HashSet;
-use std::io;
+use std::io::{self, BufRead};
 use std::path::Path;
 
 const USAGE: &str = "usage: og pgx cpic-report --sample S --report R.json --outdir DIR
@@ -29,6 +30,7 @@ const USAGE: &str = "usage: og pgx cpic-report --sample S --report R.json --outd
                           [--medications LIST --inhibitors pgx_inhibitors.tsv]
                           [--contraindications pgx_contraindications.tsv
                            [--clinvar-hits S_clinvar_hits.vcf|.tsv]]
+                          [--vcf S.vcf.gz]
        og pgx step36-outside --report R.json
 ";
 
@@ -36,7 +38,9 @@ const USAGE: &str = "usage: og pgx cpic-report --sample S --report R.json --outd
 const VERBS: &str = "
   cpic-report     writes DIR/S_phenotypes.tsv and DIR/S_cpic_recommendations.txt from
                   PharmCAT's report, and with --pypgx and --comparison the PharmCAT/pypgx
-                  comparison; --medications, --consensus and --contraindications add sections
+                  comparison; --medications, --consensus and --contraindications add sections;
+                  --vcf (PharmCAT's input VCF) marks every call as an array call when its
+                  header says it came from a genotyping array
   step36-outside  prints the step 36 genes (CYP2D6, HLA-A, HLA-B) the report calls from an
                   outside call, one per line
   An optional option given as an empty string counts as not given.
@@ -56,6 +60,9 @@ pub struct CpicArgs {
     pub inhibitors: Option<String>,
     pub contraindications: Option<String>,
     pub clinvar_hits: Option<String>,
+    /// PharmCAT's input VCF. Its header says whether the genotypes came
+    /// from a genotyping array (chip-to-vcf.sh).
+    pub vcf: Option<String>,
     /// The `Date:` line (`YYYY-MM-DD`); today in UTC when `None`. Hidden:
     /// for fixed test outputs.
     pub date: Option<String>,
@@ -106,7 +113,7 @@ pub fn main(args: &[String]) -> u8 {
     }
     match args.first().map(String::as_str) {
         Some("cpic-report") => {
-            const NAMES: [&str; 11] = [
+            const NAMES: [&str; 12] = [
                 "--sample",
                 "--report",
                 "--outdir",
@@ -118,6 +125,7 @@ pub fn main(args: &[String]) -> u8 {
                 "--contraindications",
                 "--clinvar-hits",
                 "--date",
+                "--vcf",
             ];
             let v = match options(&args[1..], &NAMES) {
                 Ok(v) => v,
@@ -148,6 +156,7 @@ pub fn main(args: &[String]) -> u8 {
                 contraindications: given(8),
                 clinvar_hits: given(9),
                 date: given(10),
+                vcf: given(11),
             };
             if a.medications.is_some() && a.inhibitors.is_none() {
                 return usage_error("--medications needs --inhibitors (assets/pgx_inhibitors.tsv)");
@@ -405,6 +414,24 @@ fn contraindication_section(a: &CpicArgs, table_path: &str) -> Vec<String> {
 /// Exit 1 when the report cannot be read or yields no gene, after writing a
 /// report that says so: a report that parses to nothing is a format change,
 /// never an all-clear.
+/// Whether the header of PharmCAT's input VCF says its genotypes come from
+/// a genotyping array (scripts/chip-to-vcf.sh), as step 06 reads it.
+fn array_input(path: &str) -> io::Result<bool> {
+    let mut array = false;
+    for line in og_io::open(path)?.lines() {
+        let line = line?;
+        if !line.starts_with("##") {
+            break;
+        }
+        array |= array_source(&line);
+    }
+    Ok(array)
+}
+
+/// The report's header line for array input. A `WARNING:` line, so the
+/// summary and the reports carry it.
+const ARRAY_WARNING: &str = "WARNING: The input VCF holds genotyping array (chip) calls. Every gene result and drug line below is a genotyping array call: an array can miss the rare variants that define many alleles, and a rare variant it reports is often not there. Confirm with clinical testing before acting on any of them.";
+
 pub fn cpic_report(a: &CpicArgs) -> u8 {
     let date = a.date.clone().unwrap_or_else(today_utc);
     let dir = Path::new(&a.outdir);
@@ -453,6 +480,17 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
     };
     let guidance = drug_guidance(&data);
     let related = related_drugs(&data);
+    let array = match a.vcf.as_deref().map(array_input) {
+        Some(Ok(array)) => array,
+        Some(Err(e)) => {
+            eprintln!(
+                "WARNING: could not read the header of {} ({e}); its calls are not checked for array input",
+                a.vcf.as_deref().unwrap_or_default()
+            );
+            false
+        }
+        None => false,
+    };
 
     let mut consensus = Vec::new();
     let mut consensus_error = None;
@@ -584,15 +622,25 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
         format!("Sample: {}", a.sample),
         format!("Date: {date}"),
         pycompat::text::rstrip(&source, None).to_owned(),
+    ];
+    if array {
+        lines.push(ARRAY_WARNING.to_owned());
+    }
+    lines.extend([
         String::new(),
         "Gene Results:".to_owned(),
         rule(),
         format!("{:<12} {:<30} Phenotype", "Gene", "Diplotype"),
-    ];
+    ]);
+    let chip = if array {
+        format!("  [{ARRAY_REVIEW}]")
+    } else {
+        String::new()
+    };
     for c in &calls {
         let outside = if c.outside { "  [outside call]" } else { "" };
         lines.push(format!(
-            "{:<12} {:<30} {}{outside}",
+            "{:<12} {:<30} {}{outside}{chip}",
             c.gene,
             c.diplotype,
             c.shown()
@@ -648,6 +696,12 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
     for c in &listed {
         lines.push(format!("  {} -- {}:", c.gene, c.shown()));
         lines.push(format!("    Diplotype: {}", c.diplotype));
+        if array {
+            lines.push(
+                "    Unverified: a genotyping array call. Confirm with clinical testing before acting on the guidance below."
+                    .to_owned(),
+            );
+        }
         lines.extend(drug_lines(c, &guidance, &related));
         lines.push(
             "    Action: Consult CPIC guidelines at https://cpicpgx.org/guidelines/".to_owned(),

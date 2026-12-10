@@ -237,8 +237,9 @@ workflow PGX {
             .join(ch_pypgx_summary.map { meta, tsv -> [meta.id, tsv] }, remainder: true)
             .join(ch_consensus.map { meta, tsv -> [meta.id, tsv] }, remainder: true)
             .join(ch_clinvar_dir.map { meta, dir -> [meta.id, dir] }, remainder: true)
+            .join(ch_pgx_vcf.map { meta, vcf, idx -> [meta.id, vcf] }, remainder: true)
             .filter { row -> row[1] != null && row[2] != null }
-            .map { row -> tuple(row[1], row[2], row[3] ?: [], row[4] ?: [], row[5] ?: []) }
+            .map { row -> tuple(row[1], row[2], row[3] ?: [], row[4] ?: [], row[5] ?: [], row[6] ?: []) }
         CPIC_LOOKUP(ch_cpic_input, ch_medications, ch_inhibitors, ch_contraindications)
         ch_cpic_recommendations = CPIC_LOOKUP.out.recommendations
         ch_cpic_phenotypes      = CPIC_LOOKUP.out.phenotypes
