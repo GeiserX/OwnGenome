@@ -788,10 +788,50 @@ fn umbrella(gene: &str, name: &str) -> bool {
             .is_some_and(|tail| UMBRELLA_TAILS.contains(&tail))
 }
 
-/// A name as the matching reads it: lower case, and every run of
-/// characters other than letters and digits one space.
+/// A Latin letter with a diacritic as its plain letters (é as e, ö as o,
+/// ß as ss), and a combining mark dropped: ClinVar writes "Alstrom" and
+/// "Muir-Torré" where a panel writes "Alström" and "Muir-Torre", the same
+/// disease. `None` keeps the character.
+fn plain(c: char) -> Option<&'static str> {
+    Some(match c {
+        '\u{0300}'..='\u{036f}' => "",
+        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => "a",
+        'æ' => "ae",
+        'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => "c",
+        'ď' | 'đ' | 'ð' => "d",
+        'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => "e",
+        'ĝ' | 'ğ' | 'ġ' | 'ģ' => "g",
+        'ĥ' | 'ħ' => "h",
+        'ì' | 'í' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' => "i",
+        'ĵ' => "j",
+        'ķ' => "k",
+        'ĺ' | 'ļ' | 'ľ' | 'ŀ' | 'ł' => "l",
+        'ñ' | 'ń' | 'ņ' | 'ň' => "n",
+        'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ŏ' | 'ő' => "o",
+        'œ' => "oe",
+        'ŕ' | 'ŗ' | 'ř' => "r",
+        'ś' | 'ŝ' | 'ş' | 'š' => "s",
+        'ß' => "ss",
+        'ţ' | 'ť' | 'ŧ' => "t",
+        'ù' | 'ú' | 'û' | 'ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => "u",
+        'ŵ' => "w",
+        'ý' | 'ÿ' | 'ŷ' => "y",
+        'ź' | 'ż' | 'ž' => "z",
+        _ => return None,
+    })
+}
+
+/// A name as the matching reads it: lower case, accents dropped ([`plain`]),
+/// and every run of characters other than letters and digits one space.
 pub fn words(s: &str) -> String {
-    s.to_lowercase()
+    let mut folded = String::with_capacity(s.len());
+    for c in s.to_lowercase().chars() {
+        match plain(c) {
+            Some(p) => folded.push_str(p),
+            None => folded.push(c),
+        }
+    }
+    folded
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
         .collect::<Vec<_>>()
@@ -1589,6 +1629,29 @@ mod tests {
         assert_eq!(row.get("gene"), Some(&Value::Str(gene.into())));
         assert_ne!(row.get("condition_not_acmg"), Some(&Value::Bool(true)));
         reported[0].clone()
+    }
+
+    #[test]
+    fn accents_do_not_part_a_disease_from_its_plain_spelling() {
+        assert_eq!(words("Muir-Torré syndrome"), "muir torre syndrome");
+        assert_eq!(words("Alström syndrome"), "alstrom syndrome");
+        assert_eq!(
+            words("Imerslund-Gräsbeck syndrome"),
+            "imerslund grasbeck syndrome"
+        );
+        // The same letter written as a base letter and a combining mark.
+        assert_eq!(words("Muir-Torre\u{301} syndrome"), "muir torre syndrome");
+        for gene in ["MLH1", "MSH2"] {
+            // Counted: qualifying_sf_row checks the gene and no set-aside mark.
+            qualifying_sf_row(gene, "Muir-Torré syndrome", None);
+            // Muir-Torre's own OMIM id, under a name no key holds.
+            qualifying_sf_row(gene, "Sebaceous neoplasia syndrome", Some("OMIM:158320"));
+        }
+        assert!(super::super::carrier::matches_condition(
+            "ALMS1",
+            "Alström syndrome",
+            "Alstrom syndrome"
+        ));
     }
 
     #[test]
