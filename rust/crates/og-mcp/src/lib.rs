@@ -65,6 +65,10 @@ pub fn run(args: &[String], tree_hash: &str) -> ExitCode {
         eprintln!("{m}");
         ExitCode::from(2)
     };
+    if args.iter().any(|a| a == "-h" || a == "--help") {
+        println!("{}{}", config::USAGE, config::HELP.trim_end());
+        return ExitCode::SUCCESS;
+    }
     let settings = match config::parse(args) {
         Ok(Mode::Serve(s)) => s,
         Ok(Mode::PrintConfig(client, rest, genome)) => {
