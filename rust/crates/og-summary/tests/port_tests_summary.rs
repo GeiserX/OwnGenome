@@ -1174,7 +1174,7 @@ fn repeat_sizing_uses_flanking_spanning_and_in_repeat_evidence() {
     };
     expect(locus("HTT"), "normal_max", r#""26""#);
     expect(locus("HTT"), "zone", r#""27-35""#);
-    assert!(string(locus("HTT"), "zone_label").contains("may expand in offspring"));
+    assert!(string(locus("HTT"), "zone_label").contains("mostly when passed on by the father"));
     assert!(string(locus("HTT"), "zone_citation").contains("NBK1305"));
     expect(locus("FMR1"), "zone", r#""""#);
     expect(locus("ATXN1"), "zone", r#""""#);
