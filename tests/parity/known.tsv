@@ -793,3 +793,5 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+report-render	a-escape	a-escape.txt	With haplocheck YES the mitochondrial haplogroup is marked unreliable (two mtDNA lineages in the reads) and its explore links are left out.
+report-render	a-escape	a-escape.html	With haplocheck YES the mitochondrial haplogroup is marked unreliable (two mtDNA lineages in the reads) and its explore links are left out.

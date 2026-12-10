@@ -68,12 +68,23 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
         }
         "mt-haplogroup" => {
             let sec = summary.section("haplogroup");
-            out.fact("Haplogroup", cell(val(sec.data, "haplogroup")));
+            let two = haplogroups::two_lineages(&sec)?;
+            let hg = cell(val(sec.data, "haplogroup"));
+            out.fact(
+                "Haplogroup",
+                match &two {
+                    Some(w) => format!("{hg} ({w})"),
+                    None => hg,
+                },
+            );
             out.fact(
                 "Two mtDNA haplogroups in the reads",
                 haplogroups::contamination_text(&sec)?,
             );
-            out.extra("explore", explore(sec.data)?);
+            // The links would lead to a branch the reads may not support.
+            if two.is_none() {
+                out.extra("explore", explore(sec.data)?);
+            }
         }
         "y-chromosome" => {
             let y = summary.section("y_haplogroup").data;
