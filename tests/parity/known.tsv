@@ -793,3 +793,11 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# Intentional summary-collect and report-render expectations after the inconclusive mosaic call.
+summary-collect	bad-a	bad-a.json	the malformed mosaic_call note lists inconclusive, the call step 33 now writes when a woman's chrX depth and allele fractions disagree
+summary-collect	all-bad	all-bad.json	the malformed mosaic_call note lists inconclusive, the call step 33 now writes when a woman's chrX depth and allele fractions disagree
+report-render	bad-a	bad-a.txt	the malformed mosaic_call note lists inconclusive, the call step 33 now writes when a woman's chrX depth and allele fractions disagree
+report-render	bad-a	bad-a.html	the malformed mosaic_call note lists inconclusive, the call step 33 now writes when a woman's chrX depth and allele fractions disagree
+report-render	all-bad	all-bad.txt	the malformed mosaic_call note lists inconclusive, the call step 33 now writes when a woman's chrX depth and allele fractions disagree
+report-render	all-bad	all-bad.html	the malformed mosaic_call note lists inconclusive, the call step 33 now writes when a woman's chrX depth and allele fractions disagree
