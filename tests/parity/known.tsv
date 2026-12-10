@@ -793,3 +793,13 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+qc-sex-loss	female	female.tsv	mosaic_reason calls the chrX allele-fraction estimate a lower bound (only sites still called heterozygous count).
+qc-sex-loss	female	stdout	mosaic_reason calls the chrX allele-fraction estimate a lower bound (only sites still called heterozygous count).
+qc-sex-loss	female-loss-30	female.tsv	mosaic_reason calls the chrX allele-fraction estimate a lower bound (only sites still called heterozygous count).
+qc-sex-loss	female-loss-30	stdout	mosaic_reason calls the chrX allele-fraction estimate a lower bound (only sites still called heterozygous count).
+qc-sex-loss	copy-neutral	female.tsv	mosaic_reason calls the chrX allele-fraction estimate a lower bound (only sites still called heterozygous count).
+qc-sex-loss	copy-neutral	stdout	mosaic_reason calls the chrX allele-fraction estimate a lower bound (only sites still called heterozygous count).
+qc-sex-loss	noisy	female.tsv	mosaic_reason calls the chrX allele-fraction estimate a lower bound (only sites still called heterozygous count).
+qc-sex-loss	noisy	stdout	mosaic_reason calls the chrX allele-fraction estimate a lower bound (only sites still called heterozygous count).
+qc-sex-loss	huge-ad	female.tsv	mosaic_reason calls the chrX allele-fraction estimate a lower bound (only sites still called heterozygous count).
+qc-sex-loss	huge-ad	stdout	mosaic_reason calls the chrX allele-fraction estimate a lower bound (only sites still called heterozygous count).

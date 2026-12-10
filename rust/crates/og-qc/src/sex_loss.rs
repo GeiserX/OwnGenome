@@ -24,6 +24,10 @@
 //! `u = (alt - ref)² / n` has mean `φ + 4 (n - 1) d²`, `φ` the library's
 //! spread at that depth, which chr1-22 measure:
 //! `d² = (mean u on chrX - mean u on chr1-22) / (4 (mean n - 1))`.
+//! Only sites whose GT is still heterozygous count, and a germline caller
+//! calls the most shifted ones homozygous, so the reason calls this
+//! estimate a lower bound, and names depth the better guide when the low
+//! end of its range is above the high end of this one.
 //!
 //! **Uncertainty**, as a 95% range: each median's standard error
 //! (`1.2533 × 1.4826 × MAD / √blocks`) and each mean's (from the sample
@@ -775,6 +779,20 @@ pub fn estimate(
                     set("mosaic_loss_af_low", fmt3(a.low));
                     set("mosaic_loss_af_high", fmt3(a.high));
                     af_lo = Some(a.low);
+                    // Only sites still called 0/1 count, and the sites that
+                    // move most are the ones a germline caller calls
+                    // homozygous, so a large loss reads smaller.
+                    why.push(
+                        "the allele-fraction estimate is a lower bound: sites the caller no longer calls \
+                         heterozygous are left out, so a large loss reads smaller"
+                            .to_owned(),
+                    );
+                    if dep_lo.is_some_and(|l| l > a.high) {
+                        why.push(
+                            "the depth estimate is clearly larger and is the better guide to the share"
+                                .to_owned(),
+                        );
+                    }
                 }
                 Ok(Err(reason)) => why.push(format!("allele fractions not estimated: {reason}")),
                 Err(e) => why.push(format!(
