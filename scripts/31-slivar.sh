@@ -382,6 +382,8 @@ if [ -s "$CLINVAR_UNRANKED" ]; then
     bcftools view -H "/genome/${SAMPLE}/slivar/${SAMPLE}_clinvar_path.vcf.gz" 2>/dev/null | wc -l || echo 0)
   echo "      Found: ${CLINVAR_COUNT} variants"
   CLINVAR_FILE="/genome/${SAMPLE}/slivar/${SAMPLE}_clinvar_path.vcf.gz"
+else
+  rm -f "${OUTDIR}/${SAMPLE}_clinvar_path.vcf.gz" "${OUTDIR}/${SAMPLE}_clinvar_path.vcf.gz.tbi"
 fi
 rm -f "${CLINVAR_UNRANKED:?}"
 
