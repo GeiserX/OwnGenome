@@ -1,0 +1,1 @@
+- The live mitochondrial heteroplasmy table labels each site with its VCF alleles (`chrM:8270 CACCCCCTCT>C`), as the static report does, instead of a false HGVS string for indels and multi-allelic sites.
