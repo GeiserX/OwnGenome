@@ -1,0 +1,1 @@
+- Step 02a runs bwa-mem2 with a fixed batch size (`-K 100000000`), so its alignments no longer change with `THREADS`.
