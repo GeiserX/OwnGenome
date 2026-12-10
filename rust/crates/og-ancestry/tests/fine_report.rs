@@ -325,6 +325,13 @@ fn report_fractions_painting_png_and_text() {
         ),
         "report: the text says which group the model left out and why: {text}"
     );
+    assert!(
+        text.contains(
+            "The continental and regional fractions are two separate fits. The continental one \
+             counts each group's frequencies over all of its reference people"
+        ),
+        "report: the text says the two levels are separate fits: {text}"
+    );
 
     fs::remove_file(paint.join("failed.txt")).unwrap();
     fs::remove_file(paint.join("chr20.msp.tsv")).unwrap();

@@ -175,7 +175,7 @@ The painter as first shipped painted one copy of an unadmixed Native American ge
 
 - **The fractions** say which reference groups your genome is most similar to, and in what proportion. They are not percentages of your ancestors from a country.
 - **The bootstrap range** is how much a fraction moves when the SNVs are resampled. A regional fraction with a wide range is not supported by the data; read it as "somewhere in this range", never as one exact percentage.
-- **The two levels** are two answers to one question. When the regional fractions inside West Eurasia add up to the continental one, the regional split is how the step divides it, not a second measurement.
+- **The two levels** are two separate fits. The step solves one projection on the continental groups and another on the regional groups, and nothing ties the two together. The continental frequencies count each group over all of its reference people, so a large population weighs more than a small one: in West Eurasia the 1000 Genomes Europeans outweigh the Middle Eastern, North African and Caucasus groups, and in Africa the West Africans outweigh the Central and Southern African groups. So the regional fractions inside a continent need not add up to its continental fraction. A genome close to a smaller region of its continent can get small fractions of other continents at the continental level that the regional level puts back in that region. The reports say so under the groups.
 - **The painting** shows where along each chromosome each continental group is most similar. A short segment of another group can be a real recent ancestor or noise; long segments are the stronger evidence.
 
 ## Limitations

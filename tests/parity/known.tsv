@@ -793,3 +793,53 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# Intentional fine-ancestry expectations: the two-level caveat.
+ancestry-fine	report	out/S_ancestry_fine.txt	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+ancestry-fine	report	stdout	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+ancestry-fine	report-no-painting	S_ancestry_fine.txt	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+ancestry-fine	report-no-painting	stdout	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	a-escape	a-escape.html	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	a-escape	a-escape.txt	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	a-full	a-full.html	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	a-full	a-full.txt	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	a-no-painting	a-no-painting.html	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	a-no-painting	a-no-painting.txt	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	a-numbers	a-numbers.txt	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	a-painting	a-painting.html	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	a-painting	a-painting.txt	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	a-partial	a-partial.html	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	a-prs-raw	a-prs-raw.html	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	a-prs-raw	a-prs-raw.txt	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	a-prs-sex	a-prs-sex.html	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	a-prs-sex	a-prs-sex.txt	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	a-since	a-since.html	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	a-since	a-since.txt	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	a-stale	a-stale.html	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	a-stale	a-stale.txt	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	a-y-calls	a-y-calls.html	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	a-y-calls	a-y-calls.txt	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	all	all.txt	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	all-history	all-history.txt	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	c-float-inf	c-float-inf.txt	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	c-full	c-full.txt	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	s-consumer-reasons	s-consumer-reasons.html	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	s-consumer-reasons	s-consumer-reasons.txt	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	s-consumer-stale	s-consumer-stale.html	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	s-consumer-stale	s-consumer-stale.txt	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	s-sexloss-chrx	s-sexloss-chrx.html	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	s-sexloss-chrx	s-sexloss-chrx.txt	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	s-sexloss-detected	s-sexloss-detected.html	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	s-sexloss-detected	s-sexloss-detected.txt	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	s-sexloss-failed	s-sexloss-failed.html	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	s-sexloss-failed	s-sexloss-failed.txt	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.html	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.txt	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.html	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.txt	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	s-sexloss-odd	s-sexloss-odd.html	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	s-sexloss-odd	s-sexloss-odd.txt	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	s-sv-mixed	s-sv-mixed.html	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	s-sv-mixed	s-sv-mixed.txt	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	s-sv-stale	s-sv-stale.html	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one
+report-render	s-sv-stale	s-sv-stale.txt	the reports say the continental and regional fractions are two separate fits, so the regional fractions need not add up to the continental one

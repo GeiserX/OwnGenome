@@ -14,6 +14,8 @@ Regional groups (projection on the frequencies of 4 groups, 7 bootstrap replicat
   Iberia                                               60%  (55% to 67%)
   Italy                                                39%  (32% to 44%)
 
+The continental and regional fractions are two separate fits. The continental one counts each group's frequencies over all of its reference people, so its larger populations weigh more, and the regional fractions of a continent need not add up to its continental fraction.
+
 Chromosome painting (og, continental groups) of chr2, chr20, chrX: share of the 546.0 Mb painted on the two haplotypes
   West Eurasia (Europe, Middle East, North Africa)     59%
   East Asia                                            18%

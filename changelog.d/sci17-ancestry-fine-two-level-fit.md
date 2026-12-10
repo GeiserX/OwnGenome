@@ -1,0 +1,1 @@
+- Fine ancestry (step 26b): when both the continental and the regional fractions are shown, the step's own report and the text and HTML reports now say that they are two separate fits, that the continental one weighs each group's larger populations more, and that a continent's regional fractions need not add up to its continental fraction.

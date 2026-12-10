@@ -410,6 +410,14 @@ fn fmt4(x: Option<f64>) -> String {
     x.map_or_else(|| ".".to_owned(), |x| fixed(x, 4))
 }
 
+/// Under the groups when both levels have rows: the two levels are two
+/// projections, and the continental frequencies pool each group's
+/// reference people, so the levels can disagree.
+pub const TWO_LEVELS: &str = "The continental and regional fractions are two separate fits. The \
+     continental one counts each group's frequencies over all of its reference people, so its \
+     larger populations weigh more, and the regional fractions of a continent need not add up to \
+     its continental fraction.";
+
 const LIMITS: [&str; 6] = [
     "What this means: each name is a group of reference populations we put together and named,",
     "not a nationality. The fractions say which groups your genome is most similar to; the range",
@@ -483,6 +491,13 @@ pub fn text_block(s: &Summary<'_>) -> String {
                 rjust(&pct(Some(r.fraction)), 5)
             ));
         }
+        out.push(String::new());
+    }
+    if Level::ALL
+        .iter()
+        .all(|l| s.fractions.iter().any(|r| r.level == *l))
+    {
+        out.push(TWO_LEVELS.to_owned());
         out.push(String::new());
     }
     if !s.shares.is_empty() {

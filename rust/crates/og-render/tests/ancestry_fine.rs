@@ -195,3 +195,30 @@ fn without_a_picture_the_card_has_no_image() {
         "no legend without the painting"
     );
 }
+
+#[test]
+fn both_reports_say_the_two_levels_are_separate_fits() {
+    let (txt, page) = reports(&sample("levels", false));
+    let caveat = "The continental and regional fractions are two separate fits. The continental \
+                  one counts each group's frequencies over all of its reference people, so its \
+                  larger populations weigh more, and the regional fractions of a continent need \
+                  not add up to its continental fraction.";
+    assert!(txt.contains(&format!("  {caveat}\n")), "{txt}");
+    assert!(page.contains(&caveat.replace('\'', "&#x27;")), "{page}");
+    assert_eq!(
+        og_render::sections::ancestry_fine::TWO_LEVELS,
+        og_ancestry::report::TWO_LEVELS,
+        "the reports and the step's own text say the same"
+    );
+    // With one level only there is nothing to compare: no caveat.
+    let d = Tmp::new("fine", "one-level");
+    std::fs::create_dir(d.join("ancestry_fine")).unwrap();
+    std::fs::write(
+        d.join("ancestry_fine/S_ancestry_fine.tsv"),
+        "level\tcode\tgroup\tfraction\tse\tlow\thigh\ncontinent\tWEA\tWest Eurasia\t1.0000\t.\t.\t.\n",
+    )
+    .unwrap();
+    let (txt, page) = reports(&d);
+    assert!(!txt.contains("two separate fits"), "{txt}");
+    assert!(!page.contains("two separate fits"), "{page}");
+}

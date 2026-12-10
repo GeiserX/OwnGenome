@@ -152,6 +152,14 @@ pub fn painted(d: &Value) -> Result<String, Malformed> {
     Ok(text)
 }
 
+/// Under the groups when both levels have rows. The same words as the
+/// step's own text (og_ancestry::report::TWO_LEVELS; a test holds them
+/// equal): the two levels are separate fits and can disagree.
+pub const TWO_LEVELS: &str = "The continental and regional fractions are two separate fits. The \
+     continental one counts each group's frequencies over all of its reference people, so its \
+     larger populations weigh more, and the regional fractions of a continent need not add up to \
+     its continental fraction.";
+
 /// The text report's block.
 pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     let Some(head) = text::head(s, "ancestry_fine", Some("Fine-Grained Ancestry"))? else {
@@ -162,11 +170,13 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         return Ok(w);
     }
     let d = s.section("ancestry_fine").data;
+    let mut levels = 0;
     for (level, title) in LEVELS {
         let rs = rows(d, level)?;
         if rs.is_empty() {
             continue;
         }
+        levels += 1;
         w.push(format!("  {title} (fraction, bootstrap range):"));
         let at = format!("{PATH}.{level}[]");
         for r in &rs {
@@ -184,6 +194,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
                 spread(r, &at)?
             ));
         }
+    }
+    if levels == LEVELS.len() {
+        w.push(format!("  {}", TWO_LEVELS));
     }
     let lo = left_out(d)?;
     if !lo.is_empty() {
@@ -214,6 +227,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     };
     if shows_body(&sec) {
         let d = sec.data;
+        let mut levels = 0;
         for (level, title) in LEVELS {
             let at = format!("{PATH}.{level}[]");
             let mut cells = Vec::new();
@@ -227,6 +241,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                 ]);
             }
             if !cells.is_empty() {
+                levels += 1;
                 c.body.extend([
                     Line::Raw(format!("    <h3>{}</h3>", e(title))),
                     Line::Table(Table {
@@ -239,6 +254,9 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                     }),
                 ]);
             }
+        }
+        if levels == LEVELS.len() {
+            c.body.push(Line::Para(TWO_LEVELS.to_owned()));
         }
         let lo = left_out(d)?;
         if !lo.is_empty() {

@@ -14,6 +14,8 @@ Regional groups (projection on the frequencies of 4 groups, 0 bootstrap replicat
   Iberia                                               60%
   Italy                                                39%
 
+The continental and regional fractions are two separate fits. The continental one counts each group's frequencies over all of its reference people, so its larger populations weigh more, and the regional fractions of a continent need not add up to its continental fraction.
+
 Chromosome painting: none. No chromosome had enough genotyped SNVs spanning 5 cM.
 
 What this means: each name is a group of reference populations we put together and named,
