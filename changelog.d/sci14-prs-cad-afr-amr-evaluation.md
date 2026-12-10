@@ -1,0 +1,1 @@
+- The PRS guide (docs/25-prs.md) now gives the cohort and case counts behind the coronary score's AFR and AMR effects (eMERGE, 311 and 120 incident cases) and says that the much larger Million Veteran Program evaluations of the same score found smaller effects.

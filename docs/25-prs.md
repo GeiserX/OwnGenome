@@ -83,13 +83,15 @@ The evaluations used today:
 
 | Score | Evaluations (ancestry, effect) | Publication |
 |---|---|---|
-| PGS000018, coronary artery disease | PPM000591 (EUR, HR 1.53), PPM000594 (AFR, HR 1.27), PPM000597 (AMR, HR 1.53) | Dikilitas et al. 2020, Am J Hum Genet |
+| PGS000018, coronary artery disease | PPM000591 (EUR, HR 1.53), PPM000594 (AFR, HR 1.27; 7,070 African American participants, 311 incident cases), PPM000597 (AMR, HR 1.53; 2,194 Hispanic or Latin American participants, 120 incident cases) | Dikilitas et al. 2020, Am J Hum Genet (eMERGE) |
 | PGS000014, type 2 diabetes | PPM021437 (EUR, OR 1.71), PPM021589 (AFR, OR 1.27), PPM021615 (EAS, OR 1.28), PPM021635 (SAS, OR 1.48) | Ritchie et al. 2024, medRxiv (preprint) |
 | PGS000004, breast cancer | PPM000004 (EUR, OR 1.61) | Mavaddat et al. 2018, Am J Hum Genet |
 | PGS000662, prostate cancer | PPM022982 (EUR, HR 1.72), PPM015482 (AFR, OR 1.86) | Liu et al. 2024; Kim et al. 2022 |
 | PGS000016, atrial fibrillation | PPM014988 (EUR, HR 1.4) | Marston et al. 2022 |
 | PGS000334, late-onset Alzheimer's disease | PPM022981 (EUR, HR 1.93) | Liu et al. 2024 |
 | PGS002727, asthma | PPM014751 (EUR, OR 1.57), PPM014752 (AFR, OR 1.43), PPM014753 (AMR, OR 1.63), PPM014754 (EAS, OR 1.32), PPM014755 (SAS, OR 1.32) | Namjou et al. 2022, J Allergy Clin Immunol |
+
+The AFR and AMR effects of PGS000018 come from small eMERGE groups, so read them as rough. The Million Veteran Program evaluated the same score in far larger groups and found smaller effects, as odds ratios: OR 1.12 (1.10-1.14) for coronary artery disease in 76,709 African American participants with 17,202 cases ([PPM017205](https://www.pgscatalog.org/rest/performance/PPM017205)), and OR 1.39 (1.34-1.43) for coronary artery disease and OR 1.24 (1.17-1.32) for incident disease in 30,648 Hispanic or Latin American participants ([PPM017204](https://www.pgscatalog.org/rest/performance/PPM017204), [PPM017210](https://www.pgscatalog.org/rest/performance/PPM017210); Tcheandjieu et al. 2022, Nat Med). These are other endpoints and another ratio, so they are not a drop-in replacement; the report keeps the eMERGE hazard ratios until that choice is made.
 
 The other eight have none (checked on 2026-11-03). BMI, blood pressure, the lipids and height are measurements: their scores are evaluated with a beta or a variance explained, and an odds ratio for a related diagnosis (obesity, hypertension) is not the effect on the trait the score measures, so none is used. The catalog has no OR or HR evaluation of PGS000017 (inflammatory bowel disease) or PGS000055 (colorectal cancer).
 
