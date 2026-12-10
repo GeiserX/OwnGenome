@@ -1,0 +1,1 @@
+- The CNVpytor results guide no longer calls only deletions over 100 kb "potentially clinically relevant". The 100 kb filters are marked as an example size cut, a new recipe keeps significant calls of any size that overlap a gene list, and the guide says that a CNV matters for the genes it changes, not its size.
