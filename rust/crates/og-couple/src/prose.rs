@@ -357,6 +357,7 @@ pub fn screen_couple(
     a: &str,
     b: &str,
     sexes: &HashMap<String, Option<String>>,
+    unresolved: &HashMap<String, String>,
     found: &HashMap<String, Vec<Finding>>,
     list: &CarrierList,
 ) -> Vec<Row> {
@@ -370,7 +371,15 @@ pub fn screen_couple(
             .collect()
     };
     let (full_a, full_b) = (full(a), full(b));
-    let sex = |s: &str| sexes.get(s).and_then(|x| x.as_deref());
+    // A partner whose DNA does not show the pedigree's sex, or shows no XX
+    // or XY sex, has no sex to model X-linked transmission with.
+    let sex = |s: &str| {
+        if unresolved.contains_key(s) {
+            None
+        } else {
+            sexes.get(s).and_then(|x| x.as_deref())
+        }
+    };
     let mut rows = Vec::new();
     for name in full_a.union(&full_b) {
         let Some(g) = list.get(name) else { continue };
@@ -418,7 +427,15 @@ pub fn screen_couple(
                 .into_iter()
                 .filter(|(_, f)| !f.is_empty())
                 .map(|(who, f)| {
-                    if repeat {
+                    if let Some(why) = unresolved.get(who) {
+                        (
+                            format!("{who}: transmission unresolved"),
+                            format!(
+                                "{who}: transmission unresolved, the genetic sex does not match the pedigree's or \
+                                 is not XX or XY: {why}."
+                            ),
+                        )
+                    } else if repeat {
                         fmr1_lines(who, sex(who), f)
                     } else if g.name == "PCDH19" {
                         pcdh19_lines(who, sex(who), f)
@@ -468,6 +485,15 @@ pub fn screen_couple(
             }
             if fa.len() > 1 || fb.len() > 1 {
                 why.push_str(" Multiple findings in one partner may require phasing.");
+            }
+            if x_linked {
+                for (who, f) in [(a, &fa), (b, &fb)] {
+                    if let Some(w) = unresolved.get(who).filter(|_| !f.is_empty()) {
+                        why.push_str(&format!(
+                            " X-linked transmission from {who} is unresolved: {w}."
+                        ));
+                    }
+                }
             }
             ("condition-specific review".to_owned(), why)
         };

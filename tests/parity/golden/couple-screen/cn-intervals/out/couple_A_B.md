@@ -57,10 +57,12 @@ Deletions shorter than 50 bp are left to the small-variant caller. Common deleti
 
 ## What this screen does not see
 
+- Genetic sex of A: not checked (no step 33 sample QC table, --sample-qc, and no step 16 sex check, --sex-check): the X-linked lines take the pedigree's sex on trust.
 - Deletions of A: no Delly calls (step 19).
 - SMN1 copy number of A: no Parascopy (step 35).
 - CYP21A2 deletion and conversions of A: step 35's CYP21A2 table was not passed to the couple screen (--cyp21a2).
 - FMR1 and FXN repeats of A: no ExpansionHunter (step 09).
+- Genetic sex of B: not checked (no step 33 sample QC table, --sample-qc, and no step 16 sex check, --sex-check): the X-linked lines take the pedigree's sex on trust.
 - Deletions of B: no Delly calls (step 19).
 - SMN1 copy number of B: no Parascopy (step 35).
 - CYP21A2 deletion and conversions of B: step 35's CYP21A2 table was not passed to the couple screen (--cyp21a2).
