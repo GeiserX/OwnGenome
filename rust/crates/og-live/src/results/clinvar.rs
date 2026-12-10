@@ -84,6 +84,13 @@ pub(super) fn card(summary: &Summary) -> Read<Adapter> {
         "ClinVar file date",
         text_or(val(dbs, "clinvar_release"), "unknown"),
     );
+    // The run's scope, when the summary marks the screen (an exome).
+    let sections = summary.get("sections").unwrap_or(&Value::Null);
+    if let Value::Str(mark) = val(val(sections, "clinvar"), "partial")
+        && !mark.is_empty()
+    {
+        out.fact("Scope", mark.clone());
+    }
     let (held, below) = clinvar::call_quality_counts(&D::of(&sec))?;
     if held > 0 {
         out.fact(clinvar::CONFIRMATION_COUNT_LABEL, held.to_string());
@@ -288,6 +295,31 @@ mod tests {
         assert_eq!(
             a.iter().map(|f| f.id.clone()).collect::<Vec<_>>(),
             b.iter().map(|f| f.id.clone()).collect::<Vec<_>>()
+        );
+    }
+
+    /// An exome's screen carries the summary's scope mark, so its count
+    /// does not read as a whole-genome screen; a whole genome has none.
+    #[test]
+    fn an_exome_screen_shows_its_capture_scope() {
+        let marked = Summary::parse(
+            r#"{"sections":{"clinvar":{"state":"ok",
+              "partial":"partial: exome, limited to the capture targets",
+              "data":{"count":0,"by_stars":{},"hits":[]}}}}"#,
+        )
+        .unwrap();
+        let facts = card(&marked).unwrap().facts;
+        assert!(
+            facts.contains(&strings([
+                "Scope",
+                "partial: exome, limited to the capture targets"
+            ])),
+            "{facts:?}"
+        );
+        let facts = card(&summary("")).unwrap().facts;
+        assert!(
+            !facts.iter().any(|f| format!("{f:?}").contains("Scope")),
+            "{facts:?}"
         );
     }
 

@@ -234,6 +234,60 @@ fn intervals_the_run_manifest_records_make_a_whole_genome_run_partial() {
     }
 }
 
+/// A Nextflow exome (`--model_type WES`) has calls on all 22 autosomes and
+/// no interval row, so before the fix it read as a whole genome: no mark on
+/// the genome-wide sections, and none on the ClinVar screen, whose count
+/// covers only the capture targets.
+#[test]
+fn an_exome_run_is_partial_and_its_clinvar_screen_says_so() {
+    let names = autosomes();
+    let contigs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let d = folder("exome", &contigs);
+    d.put("run_manifest.tsv", b"run\tmodel_type\tWES\n");
+    d.put(
+        "clinvar/S_clinvar_hits.vcf",
+        b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n",
+    );
+    let v = collect(&d);
+    let scope = at(&v, &["scope"]);
+    assert_eq!(at(scope, &["autosomes_covered"]), &Value::Int(22));
+    assert_eq!(at(scope, &["partial"]), &Value::Bool(true));
+    let mark = "partial: exome, limited to the capture targets";
+    assert_eq!(st(at(scope, &["mark"])), mark);
+    for key in GENOME_WIDE {
+        let sec = at(&v, &["sections", key]);
+        if st(at(sec, &["state"])) == "ok" {
+            assert_eq!(st(at(sec, &["partial"])), mark, "{key}");
+        }
+    }
+    let clinvar = at(&v, &["sections", "clinvar"]);
+    assert_eq!(st(at(clinvar, &["state"])), "ok", "{clinvar:?}");
+    assert_eq!(st(at(clinvar, &["partial"])), mark);
+}
+
+/// A run limited to intervals marks the genome-wide sections only: the
+/// ClinVar screen is marked on an exome alone.
+#[test]
+fn an_intervals_run_leaves_the_clinvar_screen_unmarked() {
+    let names = autosomes();
+    let contigs: Vec<&str> = names.iter().map(String::as_str).collect();
+    for (tag, manifest) in [
+        ("cv-intervals", &b"run\tintervals\tchr1:1-1000000\n"[..]),
+        ("cv-wgs", &b"run\tmodel_type\tWGS\n"[..]),
+    ] {
+        let d = folder(tag, &contigs);
+        d.put("run_manifest.tsv", manifest);
+        d.put(
+            "clinvar/S_clinvar_hits.vcf",
+            b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n",
+        );
+        let v = collect(&d);
+        let clinvar = at(&v, &["sections", "clinvar"]);
+        assert_eq!(st(at(clinvar, &["state"])), "ok", "{tag}: {clinvar:?}");
+        assert!(get(clinvar, "partial").is_none(), "{tag}: {clinvar:?}");
+    }
+}
+
 #[test]
 fn without_a_readable_sample_vcf_no_scope_is_written_and_nothing_is_marked() {
     let d = folder("novcf", &["chr20"]);
