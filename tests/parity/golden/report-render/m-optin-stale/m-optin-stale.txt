@@ -41,9 +41,10 @@
   2. GENEB (AR) score 0.9 (symptom match 0.8)
        chr6:1000 G>A 0/1 splice_donor_variant c.10+1G>A ACMG UNCERTAIN_SIGNIFICANCE
        chr6:2000 C>T + chr6:900 A>C 1|0 stop_gained p.(Gln100*) ACMG PATHOGENIC
+       Two heterozygous variants: they explain a recessive condition only if they are on different copies of the gene (in trans). Exomiser reads no phase from the reads; both parents' genotypes or long reads can show it.
   3. GENEC (XR) score 0.5 (symptom match 0.4)
        no locus 1 missense_variant p.? ACMG VUS; D
-  A ranking to bring to a clinical geneticist, not a diagnosis: a high score means a rare, likely damaging variant in a gene linked to symptoms like these, not that it causes them, and an empty or low list does not rule a genetic cause out. Coding and splice variants only (docs/48-exomiser.md). In words: exomiser/S_exomiser.txt
+  A ranking to bring to a clinical geneticist, not a diagnosis: a high score means a rare, likely damaging variant in a gene linked to symptoms like these, not that it causes them, and an empty or low list does not rule a genetic cause out. Coding and splice variants only (docs/48-exomiser.md). A recessive rank on two heterozygous variants does not show that they are on different copies of the gene. In words: exomiser/S_exomiser.txt
 
 ## Mobile Element Insertions (step 50)
 ---
