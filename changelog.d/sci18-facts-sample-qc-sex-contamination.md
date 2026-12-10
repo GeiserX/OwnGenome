@@ -1,0 +1,1 @@
+- `og facts` now reads the sample checks: the OwnHealth file carries `qc.sex_check`, the FREEMIX contamination estimate and the inferred karyotype, and when step 33 reports possible or unexcluded contamination, or the measured sex differs from the declared one, every finding drops to low confidence with the reason in its basis.

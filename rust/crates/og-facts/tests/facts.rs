@@ -3174,3 +3174,145 @@ fn unread_step36_leaves_an_untyped_hla_locus_not_assessed() {
     assert_eq!(st(coverage(&b, "HLA-B")[0], &["state"]), "partial");
     assert!(fact(&b, "hla", "HLA-B").is_empty());
 }
+
+/// The full run with step 33's verdict (summary.json's `sample_qc`) added.
+fn with_sample_qc(rows: &str) -> String {
+    format!(
+        r#"{},"sample_qc":{{"state":"ok","data":{{{rows}}}}}"#,
+        full_sections()
+    )
+}
+
+fn levels(b: &Built) -> Vec<&str> {
+    facts(b)
+        .iter()
+        .map(|f| st(f, &["confidence", "level"]))
+        .collect()
+}
+
+#[test]
+fn sample_qc_contamination_or_a_sex_mismatch_caps_every_fact_at_low() {
+    let schema = json::loads(
+        &std::fs::read_to_string(repo().join("assets/ownhealth/genome-facts.v1.json")).unwrap(),
+    )
+    .unwrap();
+    // No sample check ran: the file says so and the calls keep their level.
+    let (b, _) = run("qc-none", &full_sections());
+    assert_eq!(st(&b.doc, &["qc", "sex_check"]), "not_run");
+    assert!(get(&b.doc, &["qc", "contamination"]).is_none());
+    assert!(get(&b.doc, &["subject", "inferred_karyotype"]).is_none());
+    assert_eq!(
+        st(fact(&b, "carrier", "CFTR")[0], &["confidence", "level"]),
+        "high"
+    );
+    // A clean sample: pass, FREEMIX and the karyotype written, levels kept.
+    let (b, _) = run(
+        "qc-clean",
+        &with_sample_qc(
+            r#""declared_sex":"female","inferred_sex":"female","sex_check":"ok","contamination":"ok",
+            "freemix":"0.0040","contamination_confidence":"ok","karyotype":null"#,
+        ),
+    );
+    assert_eq!(st(&b.doc, &["qc", "sex_check"]), "pass");
+    assert_eq!(
+        get(&b.doc, &["qc", "contamination"]),
+        Some(&Value::Float(0.004))
+    );
+    assert_eq!(st(&b.doc, &["qc", "contamination_status"]), "ok");
+    assert_eq!(st(&b.doc, &["subject", "inferred_karyotype"]), "XX");
+    assert_eq!(
+        st(fact(&b, "carrier", "CFTR")[0], &["confidence", "level"]),
+        "high"
+    );
+    assert!(!levels(&b).iter().all(|l| *l == "low"));
+    // Possible contamination: every fact is low, with the reason.
+    let (b, _) = run(
+        "qc-warn",
+        &with_sample_qc(
+            r#""declared_sex":"female","inferred_sex":"female","sex_check":"ok","contamination":"warn",
+            "freemix":"0.0812","contamination_confidence":"ok","karyotype":null"#,
+        ),
+    );
+    assert_eq!(
+        get(&b.doc, &["qc", "contamination"]),
+        Some(&Value::Float(0.0812))
+    );
+    assert_eq!(st(&b.doc, &["qc", "contamination_status"]), "warn");
+    assert_eq!(st(&b.doc, &["qc", "sex_check"]), "pass");
+    assert!(
+        levels(&b)
+            .iter()
+            .all(|l| matches!(*l, "low" | "unconfirmed"))
+    );
+    let cftr = fact(&b, "carrier", "CFTR")[0];
+    assert_eq!(st(cftr, &["confidence", "level"]), "low");
+    let basis = st(cftr, &["confidence", "basis"]);
+    assert!(basis.contains("another person's DNA may be mixed in (FREEMIX 0.0812)"));
+    assert!(basis.contains("GQ 60, DP 35"), "{basis}");
+    assert!(b.warnings.iter().any(|w| w.contains("low confidence")));
+    assert!(
+        og_dev::schema::validate(&schema, &b.doc)
+            .unwrap()
+            .is_empty()
+    );
+    // An uncertain estimate does not rule contamination out either.
+    let (b, _) = run(
+        "qc-uncertain",
+        &with_sample_qc(
+            r#""declared_sex":"female","inferred_sex":"female","sex_check":"ok","contamination":"ok",
+            "freemix":"0.0010","contamination_confidence":"uncertain","karyotype":null"#,
+        ),
+    );
+    assert_eq!(st(&b.doc, &["qc", "contamination_status"]), "uncertain");
+    assert!(
+        levels(&b)
+            .iter()
+            .all(|l| matches!(*l, "low" | "unconfirmed"))
+    );
+    // A sex mismatch, a possible swap: mismatch, and every fact low.
+    let (b, _) = run(
+        "qc-swap",
+        &with_sample_qc(
+            r#""declared_sex":"female","inferred_sex":"male","sex_check":"mismatch","contamination":"ok",
+            "freemix":"0.0040","contamination_confidence":"ok","karyotype":null"#,
+        ),
+    );
+    assert_eq!(st(&b.doc, &["qc", "sex_check"]), "mismatch");
+    assert_eq!(st(&b.doc, &["subject", "inferred_karyotype"]), "XY");
+    assert!(
+        levels(&b)
+            .iter()
+            .all(|l| matches!(*l, "low" | "unconfirmed"))
+    );
+    assert!(st(fact(&b, "carrier", "CFTR")[0], &["confidence", "basis"]).contains("swapped"));
+    assert!(
+        og_dev::schema::validate(&schema, &b.doc)
+            .unwrap()
+            .is_empty()
+    );
+    // A named aneuploidy is the karyotype OwnHealth spells.
+    let (b, _) = run(
+        "qc-45x",
+        &with_sample_qc(
+            r#""declared_sex":"female","inferred_sex":"female","sex_check":"ok","contamination":"not_run",
+            "freemix":"","karyotype":"45,X""#,
+        ),
+    );
+    assert_eq!(st(&b.doc, &["subject", "inferred_karyotype"]), "X0");
+    assert!(get(&b.doc, &["qc", "contamination"]).is_none());
+    assert_eq!(st(&b.doc, &["qc", "contamination_status"]), "not_run");
+    // Without step 33, step 16's sex is compared with the declared one.
+    let (b, _) = run(
+        "qc-step16",
+        &format!(
+            r#"{},"sex_check":{{"state":"ok","data":{{"inferred_sex":"male","cn_chrX":"1.0","cn_chrY":"1.0","karyotype":null}}}}"#,
+            full_sections()
+        ),
+    );
+    assert_eq!(st(&b.doc, &["qc", "sex_check"]), "mismatch");
+    assert_eq!(st(&b.doc, &["subject", "inferred_karyotype"]), "XY");
+    assert_eq!(
+        st(fact(&b, "carrier", "CFTR")[0], &["confidence", "level"]),
+        "low"
+    );
+}

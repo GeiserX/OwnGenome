@@ -2403,6 +2403,124 @@ fn locus(id: &str, why: &str) -> Value {
     ])
 }
 
+/// What the run's sample checks say about the DNA the facts were read from:
+/// the `qc` block, the karyotype for `subject.inferred_karyotype` (when a
+/// check ran) and the reasons no fact may stay above low confidence.
+///
+/// Step 33 (`sample_qc`) is read first; without it, step 16's sex from the
+/// depth of chrX and chrY (`sex_check`) is compared with the declared sex.
+/// Contamination turns real homozygous sites into heterozygous calls, and a
+/// sex that differs from the declared one is the usual sign of a swapped
+/// sample, so neither GQ nor DP can vouch for a call then
+/// (docs/33-sample-qc.md).
+struct SampleQc {
+    qc: Value,
+    karyotype: Option<&'static str>,
+    reasons: Vec<String>,
+}
+
+fn sample_qc(summary: &Value, declared: &str) -> SampleQc {
+    let mismatch = "sample QC: the sex the reads show differs from the declared sex: a swapped or mislabelled sample, or a real sex-chromosome difference";
+    let mut reasons = Vec::new();
+    let mut qc = obj([]);
+    let (sex_check, inferred, karyotype) = if let Some(q) = section(summary, "sample_qc") {
+        let check = match text(q, &["sex_check"]) {
+            Some("ok") => "pass",
+            Some("mismatch") => "mismatch",
+            _ => "not_run",
+        };
+        let freemix = number(get(q, &["freemix"]));
+        if let Some(f) = freemix {
+            put(&mut qc, "contamination", Value::Float(f));
+        }
+        let shown = freemix.map_or_else(String::new, |f| format!(" (FREEMIX {f})"));
+        let uncertain = text(q, &["contamination_confidence"]) == Some("uncertain");
+        let status = match text(q, &["contamination"]) {
+            Some("warn") => {
+                reasons.push(format!(
+                    "sample QC: another person's DNA may be mixed in{shown}"
+                ));
+                "warn"
+            }
+            Some("ok") if uncertain => {
+                reasons.push(format!(
+                    "sample QC: the contamination estimate is uncertain{shown}, so another person's DNA is not ruled out"
+                ));
+                "uncertain"
+            }
+            Some("ok") => "ok",
+            _ => "not_run",
+        };
+        put(&mut qc, "contamination_status", s(status));
+        (
+            check,
+            text(q, &["inferred_sex"]),
+            text(q, &["karyotype"]).map(str::to_owned),
+        )
+    } else if let Some(x) = section(summary, "sex_check") {
+        let inferred = text(x, &["inferred_sex"]);
+        let check = match (declared, inferred) {
+            ("male" | "female", Some(i @ ("male" | "female"))) if i == declared => "pass",
+            ("male" | "female", Some("male" | "female")) => "mismatch",
+            _ => "not_run",
+        };
+        (check, inferred, text(x, &["karyotype"]).map(str::to_owned))
+    } else {
+        put(&mut qc, "sex_check", s("not_run"));
+        return SampleQc {
+            qc,
+            karyotype: None,
+            reasons,
+        };
+    };
+    if sex_check == "mismatch" {
+        reasons.push(mismatch.to_owned());
+    }
+    put(&mut qc, "sex_check", s(sex_check));
+    // OwnHealth names five karyotypes; another named aneuploidy is unknown.
+    let karyotype = match karyotype.as_deref() {
+        Some("45,X") => "X0",
+        Some("47,XXY") => "XXY",
+        Some("47,XYY") => "XYY",
+        Some(_) => "unknown",
+        None => match inferred {
+            Some("male") => "XY",
+            Some("female") => "XX",
+            _ => "unknown",
+        },
+    };
+    SampleQc {
+        qc,
+        karyotype: Some(karyotype),
+        reasons,
+    }
+}
+
+/// Every fact at low confidence at most, with the sample-QC reasons in its
+/// basis: a call cannot be more certain than the DNA it was read from.
+fn downgrade(facts: &mut [Value], reasons: &[String]) {
+    if reasons.is_empty() {
+        return;
+    }
+    let why = reasons.join("; ");
+    for f in facts {
+        let Some(Value::Object(c)) = (match f {
+            Value::Object(m) => m.get_mut("confidence"),
+            _ => None,
+        }) else {
+            continue;
+        };
+        if matches!(c.get("level"), Some(Value::Str(l)) if l == "high" || l == "medium") {
+            c.insert("level".to_owned(), s("low"));
+        }
+        let basis = match c.get("basis") {
+            Some(Value::Str(b)) if !b.is_empty() => format!("{why}; {b}"),
+            _ => why.clone(),
+        };
+        c.insert("basis".to_owned(), s(&clean_text(&basis)));
+    }
+}
+
 /// The database versions of the run: the manifest's `data` rows, PharmCAT's
 /// version and data version, and the ACMG SF list.
 fn db_versions(summary: &Value, dir: &Path) -> Value {
@@ -2594,12 +2712,21 @@ pub fn build(
     if let Some(d) = section(&summary, "coverage").and_then(|c| number(get(c, &["mean_depth"]))) {
         put(&mut assay, "mean_depth", Value::Float(d));
     }
+    let qc = sample_qc(&summary, declared);
+    downgrade(&mut ctx.facts, &qc.reasons);
+    if !qc.reasons.is_empty() {
+        ctx.warn(format!(
+            "every finding is at low confidence: {}",
+            qc.reasons.join("; ")
+        ));
+    }
+    let mut subject = obj([("sample_id", s(sample)), ("declared_sex", s(declared))]);
+    if let Some(k) = qc.karyotype {
+        put(&mut subject, "inferred_karyotype", s(k));
+    }
     let doc = obj([
         ("schema", s("ownhealth.genome-facts/v1")),
-        (
-            "subject",
-            obj([("sample_id", s(sample)), ("declared_sex", s(declared))]),
-        ),
+        ("subject", subject),
         ("assay", assay),
         ("provenance", provenance),
         (
@@ -2612,6 +2739,7 @@ pub fn build(
         ),
         ("coverage", Value::Array(cover)),
         ("facts", Value::Array(std::mem::take(&mut ctx.facts))),
+        ("qc", qc.qc),
     ]);
     Ok(Built {
         doc,
