@@ -665,10 +665,12 @@ fn read_hba(path: &str) -> Result<Value, String> {
 }
 
 /// Step 35's CYP21A2 table, read as [`read_hba`] reads it. A called table
-/// written before step 35 named its unread PSV sites still says "at the six
-/// sites read" when some sites had too few reads, so the reading is rebuilt
-/// from the `psv_` rows: each site tests its own change, and a site with no
-/// copies (under the read count) is named as not assessed.
+/// written before step 35 named its unread PSV sites, or by a catalog whose
+/// `none` text still says "at the six sites read", can claim all six sites
+/// when some had too few reads, so the reading is rebuilt from the `psv_`
+/// rows: each site tests its own change, a site with no copies (under the
+/// read count) is named as not assessed, and the six-site claim goes even
+/// when the clause naming them is already there.
 fn read_cyp21a2(path: &str) -> Result<Value, String> {
     let mut v = read_hba(path)?;
     let Value::Object(out) = &mut v else {
@@ -682,21 +684,8 @@ fn read_cyp21a2(path: &str) -> Result<Value, String> {
         .filter(|(_, v)| matches!(v, Value::Str(s) if s.contains("copies . (")))
         .filter_map(|(k, _)| k.strip_prefix("psv_").map(str::to_owned))
         .collect();
-    let note = "; not read (under ";
-    if let Some(Value::Str(reading)) = out.get_mut("reading")
-        && !unread.is_empty()
-        && !reading.contains(note)
-    {
-        let mut r = reading.replace("at the six sites read", "at the sites read");
-        if r == "." {
-            r.clear();
-        }
-        r += &format!(
-            "{note}{} reads), so not assessed there: {}",
-            og_cn::engine::PSV_MIN_READS,
-            unread.join(", ")
-        );
-        *reading = r.trim_start_matches("; ").to_owned();
+    if let Some(Value::Str(reading)) = out.get_mut("reading") {
+        *reading = og_cn::engine::name_unread_sites(reading, &unread);
     }
     Ok(v)
 }

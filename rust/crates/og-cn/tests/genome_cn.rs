@@ -1777,6 +1777,11 @@ fn site_numbers(v: &str) -> Option<(f64, f64)> {
 /// og cn call on a CYP21A2 genome; `mapq0` is the share of every segment's
 /// depth from MAPQ 0 reads (0.1 as HG002's reads give over the two targets).
 fn cyp_call(bed: &str, pileup: &str, mapq0: f64) -> Cyp {
+    cyp_call_with(&catalog_path(), bed, pileup, mapq0)
+}
+
+/// `cyp_call` with the catalog at `catalog`.
+fn cyp_call_with(catalog: &str, bed: &str, pileup: &str, mapq0: f64) -> Cyp {
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let w = Scratch::new(&format!(
         "cyp-{}",
@@ -1801,7 +1806,7 @@ fn cyp_call(bed: &str, pileup: &str, mapq0: f64) -> Cyp {
     let (_, out, _) = og_cn(&[
         "call",
         "--catalog",
-        &catalog_path(),
+        catalog,
         "--locus",
         "CYP21A2",
         "--bedcov",
@@ -2042,4 +2047,61 @@ fn a_cyp21a2_call_names_the_sites_it_could_not_read() {
         !b.v("reading").unwrap_or_default().contains("not read"),
         "{b:?}"
     );
+}
+
+/// One site read and five under 30 reads, called with an older catalog
+/// whose `none` text still says "at the six sites read": the reading drops
+/// that claim and names the five unread sites, in the table and on stdout.
+#[test]
+fn an_older_catalog_six_site_negative_is_qualified_when_sites_are_unread() {
+    let r = cyp_row();
+    let (bed, pile) = cyp_fixture(&r, 4.0, &[]);
+    let keep: Vec<String> = [r.psv[0].gene_pos, r.psv[0].pseudo_pos]
+        .iter()
+        .map(|p| (p + 1).to_string())
+        .collect();
+    let thin: String = pile
+        .lines()
+        .map(|l| {
+            let c: Vec<&str> = l.split('\t').collect();
+            if keep.iter().any(|k| k == c[1]) {
+                format!("{l}\n")
+            } else {
+                format!("{}\t{}\tN\t1\tC\tI\n", c[0], c[1])
+            }
+        })
+        .collect();
+    let new = "conversion at the sites read;";
+    let text = read(&catalog_path());
+    assert!(text.contains(new), "the catalog's none text moved");
+    let w = Scratch::new("cyp-older-catalog");
+    let older = w.put(
+        "cn_loci.tsv",
+        &text.replace(new, "conversion at the six sites read;"),
+    );
+    let b = cyp_call_with(&older, &bed, &thin, 0.1);
+    assert_eq!(
+        (b.v("status"), b.v("finding")),
+        (Some("called"), Some("none")),
+        "{b:?}"
+    );
+    let reading = b.v("reading").unwrap_or_default();
+    assert!(!reading.contains("six sites"), "{reading}");
+    assert!(
+        reading.contains("conversion at the sites read"),
+        "{reading}"
+    );
+    assert!(
+        reading.contains("not read (under 30 reads), so not assessed there"),
+        "{reading}"
+    );
+    for s in &r.psv[1..] {
+        assert!(reading.contains(&s.name), "{} in {reading}", s.name);
+    }
+    assert!(!b.line.contains("six sites"), "{}", b.line);
+    // Every site read: the older text is true, and it is kept.
+    let b = cyp_call_with(&older, &bed, &pile, 0.1);
+    let reading = b.v("reading").unwrap_or_default();
+    assert!(reading.contains("at the six sites read"), "{reading}");
+    assert!(!reading.contains("not read"), "{reading}");
 }

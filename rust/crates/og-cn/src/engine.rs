@@ -561,13 +561,38 @@ pub fn psv_assess(row: &Locus, mut b: Block, counts: &HashMap<String, SiteCounts
         .filter(|(_, s)| s.estimate.is_none())
         .map(|(p, s)| format!("{} ({})", s.name, p.text))
         .collect();
-    if !unread.is_empty() {
-        b.reading += &format!(
-            "; not read (under {PSV_MIN_READS} reads), so not assessed there: {}",
-            unread.join(", ")
-        );
-    }
+    b.reading = name_unread_sites(&b.reading, &unread);
     b
+}
+
+/// The claim an older catalog's CYP21A2 `none` reading makes, true only
+/// when every site was read.
+pub const SIX_SITES_READ: &str = "at the six sites read";
+
+/// The words that start the clause naming the unread CYP21A2 sites.
+pub const UNREAD_NOTE: &str = "; not read (under ";
+
+/// A CYP21A2 reading qualified for the sites under `PSV_MIN_READS` reads:
+/// with any such site, "at the six sites read" (an older or custom
+/// catalog's `none` text) becomes "at the sites read", and the clause
+/// naming the unread sites is added once. With none unread, the reading is
+/// kept as it is.
+pub fn name_unread_sites(reading: &str, unread: &[String]) -> String {
+    if unread.is_empty() {
+        return reading.to_owned();
+    }
+    let mut r = reading.replace(SIX_SITES_READ, "at the sites read");
+    if r.contains(UNREAD_NOTE) {
+        return r;
+    }
+    if r == "." {
+        r.clear();
+    }
+    r += &format!(
+        "{UNREAD_NOTE}{PSV_MIN_READS} reads), so not assessed there: {}",
+        unread.join(", ")
+    );
+    r.trim_start_matches("; ").to_owned()
 }
 
 #[cfg(test)]

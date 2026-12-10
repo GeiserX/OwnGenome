@@ -1769,3 +1769,36 @@ fn rendering_an_opted_out_report_requires_a_filtered_summary_and_marks_the_outpu
         assert!(!report.contains(hidden), "{hidden}");
     }
 }
+
+/// A CYP21A2 table called with an older catalog: one site read, the clause
+/// naming the five unread sites, and the old "six sites read" none text.
+/// Neither report claims six sites; both name the unread sites.
+#[test]
+fn an_older_catalog_cyp21a2_negative_is_qualified_in_both_reports() {
+    let d = Sample::new("report-cyp-older-catalog", "S");
+    let mut t = String::from(
+        "metric\tvalue\nstatus\tcalled\ncyp21a2_copies\t2\nmodule_total\t4\n\
+         expected_total\t4\nestimate\t4.01\nfinding\tnone\nconversion_sites\t.\n\
+         psv_PSV_In2G\t20 gene, 20 pseudogene, 0 other reads; copies 2 (2.00); ratio 1.00\n",
+    );
+    for site in ["I172N", "V237E", "V281L", "Q318X", "R356W"] {
+        t += &format!(
+            "psv_PSV_{site}\t5 gene, 6 pseudogene, 0 other reads; copies . (.); ratio .\n"
+        );
+    }
+    t += "target_depth\t40.00\ncontrol_depth\t20.00\nreason\t.\n\
+          reading\tno sign of the 30 kb chimeric deletion or of a pseudogene conversion at the six sites read; short reads see neither a change elsewhere in CYP21A2 nor two copies on one chromosome and none on the other; not read (under 30 reads), so not assessed there: PSV_I172N (c.518T>A (p.I172N, exon 4)), PSV_V237E (c.713T>A (p.V237E, exon 6 cluster)), PSV_V281L (c.844G>T (p.V281L, exon 7)), PSV_Q318X (c.955C>T (p.Q318X, exon 8)), PSV_R356W (c.1069C>T (p.R356W, exon 8))\n";
+    d.put(CYP21A2, t);
+    with_reports(&d, |txt, html| {
+        for report in [txt, html] {
+            assert!(!report.contains("six sites read"), "{report}");
+            has(
+                report,
+                &[
+                    "conversion at the sites read",
+                    "not read (under 30 reads), so not assessed there: PSV_I172N",
+                ],
+            );
+        }
+    });
+}
