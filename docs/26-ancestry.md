@@ -36,8 +36,10 @@ The images of step 25, all pinned in `versions.env`: `PGSC_UTILS_IMAGE`, `PLINK2
 
 ```bash
 ./scripts/setup.sh --ancestry-panel /path/to/genome_dir   # once
-./scripts/26-ancestry.sh your_name
+./scripts/26-ancestry.sh your_name <male|female>
 ```
+
+Step 26 reruns step 25, which rewrites the PRS summary the report reads, so give it the same sex as step 25. Without one it takes the sex `run-all.sh` recorded, else the sex the existing PRS summary was made with; with none of these, step 25 leaves out the chrX rows and the sex check. If step 25 fails, the summary it had is kept.
 
 `run-all.sh` runs it inside the pipeline's PRS run (step 25) whenever the panel and a PRS scoring file (`prs_scores/`, step 25) are installed, so a plain run includes it; without a scoring file, PRS is skipped and step 26 is listed as `skipped (needs PRS)`:
 
