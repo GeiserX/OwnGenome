@@ -518,7 +518,7 @@ pub fn table(rows: &[Row]) -> String {
 }
 
 /// What the screen does not see, whatever the inputs.
-fn residual() -> [String; 9] {
+fn residual() -> [String; 10] {
     [
         "Changes ClinVar does not list as pathogenic or likely pathogenic: a new loss-of-function change, or one \
          of uncertain significance, is not counted."
@@ -547,6 +547,11 @@ fn residual() -> [String; 9] {
             crate::findings::COMMON_OVERLAP_PERCENT
         ),
         "Low-level mosaicism, and whether two changes of one person in one gene sit on the same copy.".to_owned(),
+        "A variant both partners inherited from a common ancestor: partners who are related, or who come from \
+         the same small community, can share one that is rare, private to the family or of uncertain \
+         significance, and only ClinVar's pathogenic and likely pathogenic changes in the listed genes count \
+         here."
+            .to_owned(),
     ]
 }
 
@@ -575,6 +580,8 @@ pub struct Report<'a> {
     pub common: &'a str,
     pub cn: &'a [String],
     pub shared_cn: &'a [String],
+    /// The note for partners who are related ([`crate::related`]), or None.
+    pub ancestry: Option<&'a str>,
 }
 
 impl Report<'_> {
@@ -624,9 +631,13 @@ impl Report<'_> {
                 self.genes
             ),
             String::new(),
-            COUNSEL.to_owned(),
-            String::new(),
         ];
+        if let Some(note) = self.ancestry {
+            out.push(note.to_owned());
+            out.push(String::new());
+        }
+        out.push(COUNSEL.to_owned());
+        out.push(String::new());
         let shared_none = if self.shared_cn.is_empty() {
             "No listed non-X-linked gene has findings in both partners."
         } else {

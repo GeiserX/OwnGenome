@@ -29,6 +29,7 @@ Deletions shorter than 50 bp are left to the small-variant caller. Common deleti
 
 ## What this screen does not see
 
+- Relatedness of A and B: not checked, no relationships.tsv from step 38 (--relationships): a related couple is not flagged.
 - Deletions of A: no Delly calls (step 19).
 - SMN1 copy number of A: SMN1 copy number 1 (quality 5, filter PASS), not resolved.
 - CYP21A2 deletion and conversions of A: step 35's CYP21A2 table was not passed to the couple screen (--cyp21a2).
@@ -45,5 +46,6 @@ Deletions shorter than 50 bp are left to the small-variant caller. Common deleti
 - Delly deletions shorter than 50 bp: they count only when the small-variant caller also calls them and ClinVar lists them, so one it misses is missed here.
 - With AnnotSV's benign set, a deletion that matches a common one there (1% or more, 50% reciprocal overlap) is not counted: a rare pathogenic deletion at the same place as a common one is missed.
 - Low-level mosaicism, and whether two changes of one person in one gene sit on the same copy.
+- A variant both partners inherited from a common ancestor: partners who are related, or who come from the same small community, can share one that is rare, private to the family or of uncertain significance, and only ClinVar's pathogenic and likely pathogenic changes in the listed genes count here.
 
 A result without shared findings leaves residual risk for the screened conditions.

@@ -1528,3 +1528,69 @@ fn genes_rebuilds_the_list() {
         "an --out that cannot be written says so: {rc} {log}"
     );
 }
+
+/// step 38's relationships.tsv with one row for A and B.
+fn relationships(t: &Dir, declared: &str, rel: &str, verdict: &str, reason: &str) -> String {
+    t.put(
+        "relationships.tsv",
+        &format!(
+            "sample_a\tsample_b\tdeclared\texpected_relatedness\trelatedness\tibs0\tibs0_rate\tibs2\tsites\tverdict\treason\n\
+             A\tB\t{declared}\t0.000\t{rel}\t10\t0.0010\t5000\t10000\t{verdict}\t{reason}\n"
+        ),
+    )
+}
+
+#[test]
+fn related_partners_are_told_their_added_risk() {
+    let f = Fixture::new();
+    let t = Dir::new("related");
+    let head = "**The partners are related.**";
+    // somalier measures first cousins, the pedigree says nothing.
+    let cousins = relationships(&t, "partners", "0.125", "ok", "third degree, as declared");
+    let (rc, _, _, md) = empty_screen(&f, &t, "cousins", &["--relationships", &cousins]);
+    assert_eq!(rc, 0);
+    assert!(md.contains(&format!(
+        "{head} A and B: somalier measures relatedness 0.125 (third degree), though the pedigree does not \
+         declare them related."
+    )));
+    assert!(md.contains("Genetic counselling is advised whatever the screen finds."));
+    assert!(!md.contains("Relatedness of A and B"));
+    // The pedigree declares them related, and somalier agrees.
+    let declared = relationships(
+        &t,
+        "partners, second degree",
+        "0.240",
+        "ok",
+        "second degree, as declared",
+    );
+    let (_, _, _, md) = empty_screen(&f, &t, "declared", &["--relationships", &declared]);
+    assert!(md.contains(&format!(
+        "{head} A and B: the pedigree declares them related (second degree) and somalier measures \
+         relatedness 0.240 (second degree)."
+    )));
+    // Unrelated: no note, nothing missing.
+    let unrelated = relationships(&t, "partners", "0.010", "ok", "unrelated, as declared");
+    let (_, _, _, md) = empty_screen(&f, &t, "unrelated", &["--relationships", &unrelated]);
+    assert!(!md.contains(head));
+    assert!(!md.contains("Relatedness of A and B"));
+    // Too few sites: not measured, and the report says so.
+    let few = relationships(
+        &t,
+        "partners",
+        "0.300",
+        "not_checked",
+        "somalier compared the two at 40 sites",
+    );
+    let (_, _, _, md) = empty_screen(&f, &t, "few", &["--relationships", &few]);
+    assert!(!md.contains(head));
+    assert!(md.contains(
+        "- Relatedness of A and B: not measured (somalier compared the two at 40 sites)."
+    ));
+    // No file: the gap is named; the residual list names shared ancestry.
+    let (_, _, _, md) = empty_screen(&f, &t, "none", &[]);
+    assert!(!md.contains(head));
+    assert!(
+        md.contains("- Relatedness of A and B: not checked, no relationships.tsv from step 38")
+    );
+    assert!(md.contains("- A variant both partners inherited from a common ancestor"));
+}
