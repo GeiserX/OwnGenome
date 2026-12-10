@@ -19,7 +19,7 @@
 //!
 //! It has no login and needs none on loopback, but every account on the
 //! machine can reach 127.0.0.1. Two requests are refused with 403: a `Host`
-//! header that is not 127.0.0.1, localhost or [::1] (a web page reaching it
+//! header that is not 127.0.0.1, localhost or `[::1]` (a web page reaching it
 //! through a DNS name pointed at 127.0.0.1), and a request a proxy forwarded
 //! (a `Forwarded`, `X-Forwarded-*` or `X-Real-IP` header): a reverse proxy
 //! would hand the sample to whoever reaches the proxy, and the viewer has no
@@ -553,7 +553,7 @@ fn head(
 }
 
 /// Sends `src`, or the one byte range `range` asks for (206, or 416 past
-/// the end), [`CHUNK`] bytes at a time. Returns the status sent.
+/// the end), `CHUNK` bytes at a time. Returns the status sent.
 pub fn send_file(
     out: &mut dyn Write,
     is_head: bool,
