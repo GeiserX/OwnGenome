@@ -185,8 +185,10 @@ pub const MCA_NOTE: &str = "Large gains, losses and copy-neutral losses of heter
     In a UK Biobank study they became more common with age and went with a higher risk of a \
     later blood cancer (Loh et al. 2018). That is a population-level association, not a \
     diagnosis; an event is confirmed on a new blood sample. Below the floor nothing is \
-    reported, and an event above it can still be missed. Every MoChA call, with the reason \
-    it was or was not reported: mosaic/<sample>_mocha.tsv.";
+    reported, and an event above it can still be missed. This reads the DNA as blood DNA: \
+    saliva or cheek-swab DNA holds fewer blood cells, so an event shows in a smaller share \
+    and is missed more often. Every MoChA call, with the reason it was or was not \
+    reported: mosaic/<sample>_mocha.tsv.";
 macro_rules! roh_note {
     (group $group:literal) => {
         roh_note!(concat!(
