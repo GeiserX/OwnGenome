@@ -12,8 +12,9 @@
       GLNEXUS         joint call of the gVCFs with the selected DeepVariant preset
       GLNEXUS_VCF     the joint VCF, family.vcf.gz
       FAMILY_RELATE   somalier extract on each gVCF, relate over the family
-      FAMILY_CHECK    declared against measured relatedness: stops the run
-                      on a pair that disagrees (a sample swap)
+      FAMILY_CHECK    declared against measured relatedness, and the sex the
+                      reads show against the pedigree's: stops the run on a
+                      pair or a member that disagrees (a sample swap)
       WHATSHAP_PED    phase the children of complete trios by inheritance
       FAMILY_REPORT   allele origin per child, de novo candidates (both
                       parents sequenced), compound heterozygotes, the
@@ -78,7 +79,7 @@ workflow FAMILY {
     GLNEXUS(ch_ids, ch_files, FAMILY_PREPARE.out.members, ch_glnexus_preset)
     GLNEXUS_VCF(GLNEXUS.out.bcf)
     FAMILY_RELATE(ch_ids, ch_files, ch_indexes, ch_sites, ch_reference, ch_reference_fai, FAMILY_PREPARE.out.ped)
-    FAMILY_CHECK(FAMILY_PREPARE.out.members, FAMILY_RELATE.out.pairs)
+    FAMILY_CHECK(FAMILY_PREPARE.out.members, FAMILY_RELATE.out.pairs, FAMILY_RELATE.out.samples)
     WHATSHAP_PED(GLNEXUS_VCF.out.vcf, FAMILY_PREPARE.out.trios, FAMILY_CHECK.out.relationships)
 
     ch_cands   = ch_candidates.toSortedList { a, b -> a[0].id <=> b[0].id }
