@@ -542,7 +542,7 @@ fn the_example_report_has_three_non_normal_and_seven_unclassified_genes() {
     }
     assert!(
         block(&r.rec, "CYP2D6").contains(
-            "- codeine [CPIC, Moderate]: Use codeine label recommended age- or weight-specific dosing. \
+            "- codeine [CPIC, Moderate] (general): Use codeine label recommended age- or weight-specific dosing. \
              If no response and opioid use is warranted, consider a non-tramadol opioid."
         ),
         "example CYP2D6 *1/*3 (Intermediate): codeine's recommendation for that diplotype"
