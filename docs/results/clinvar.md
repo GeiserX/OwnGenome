@@ -43,8 +43,9 @@ Not all ClinVar classifications are equally reliable. Each entry has a **review 
 - The `CLNSIG` field confirms the classification
 
 **What to expect:**
-- A handful of pathogenic/likely pathogenic hits is typical for a 30X WGS. This is a rough guide, not a measured range: the count depends on your ancestry, the ClinVar release, read depth and the caller, and step 6 counts records of every review status. Read each hit, not the count
-- Most pathogenic hits are **carrier status** (heterozygous) for recessive conditions — you carry one copy but aren't affected
+- OwnGenome gives no typical number of hits for a 30X WGS. The count is not a measured range: it depends on your ancestry, the ClinVar release, read depth and the caller, and step 6 counts records of every review status. Read each hit, not the count
+- Many pathogenic hits are **carrier status** (heterozygous) for recessive conditions — you carry one copy but aren't affected
+- Because step 6 keeps P/LP records at every review status and population frequency, the hits also include common zero-star records, records in dominant genes and likely artefacts, some of them homozygous. The stars and the gnomAD frequency beside each hit say which ones deserve attention
 - A heterozygous pathogenic variant in a recessive gene (like GJB2 for hearing loss) means you're a **carrier**, not affected
 - A homozygous pathogenic variant, or a heterozygous variant in a dominant gene, needs attention
 
