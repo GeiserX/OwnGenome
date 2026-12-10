@@ -132,9 +132,16 @@ NORM_PROG='
   awk -F "\t" "NR == FNR {c[\$1] = 1; next} \$1 in c" "$W/bt_ref_contigs.txt" "$W/bt_windows.bed" > "$W/bt_on_ref.bed"
   awk -F "\t" "NR == FNR {c[\$1] = 1; next} !(\$1 in c)" "$W/bt_ref_contigs.txt" "$W/bt_windows.bed" > "$W/bt_off_ref.bed"
   if [ -n "$COMPANION" ]; then
-    bcftools query -u -R "$W/bt_windows.bed" -f "[%GT\n]" "$VCF" > "$W/bt_primary_gt.txt"
-    if awk -F "[|]" -v phased=0 "/^[0-9]+[|][0-9]+\$/ && \$1 != \$2 {phased = 1} END {exit !phased}" "$W/bt_primary_gt.txt"; then
-      echo "Using the primary VCF to preserve phased blood-group genotypes."
+    region_flag=-T
+    for x in csi tbi; do
+      if [ -f "$VCF.$x" ]; then
+        if [ ! "$VCF" -nt "$VCF.$x" ]; then region_flag=-R; fi
+        break
+      fi
+    done
+    bcftools query -u "$region_flag" "$W/bt_windows.bed" -f "[%GT\t%PS\n]" "$VCF" > "$W/bt_primary_gt.txt"
+    if awk -F "\t" -v phased=0 "\$1 ~ /^[0-9]+[|][0-9]+\$/ && \$2 != \".\" && \$2 != \"\" {split(\$1, a, \"|\"); if (a[1] != a[2]) phased = 1} END {exit !phased}" "$W/bt_primary_gt.txt"; then
+      echo "Using the primary VCF to preserve read-backed phased blood-group genotypes (PS)."
     else
       echo "Using the companion gVCF for blood-group genotype evidence."
       VCF=$COMPANION
