@@ -34,6 +34,10 @@
 # other than the default is written into the hits VCF as
 # ##PGP_CALL_FLOOR=GQ=..,DP=.., so og clinvar hits and both reports read
 # the floor this run used; without the line they use the default.
+# A ClinVar contig the sample VCF holds no record on (an autosome-only VCF has
+# no chrX) was not screened: ##PGP_CLINVAR_UNSCREENED_CONTIGS in the hits VCF
+# names each with its P/LP record count (none when there is none), and the
+# reports print them.
 # clinvar/${SAMPLE}_clinvar_conflicting.tsv lists, apart from the hits, the
 # sample's records that match a ClinVar record labelled conflicting where at least
 # one lab submitted Pathogenic or Likely_pathogenic (clinvar_conflicting_plp_chr.vcf.gz,
@@ -119,7 +123,8 @@ bcftools_run() {
 # look clean, so the step stops and says which file is named the other way.
 REF_CONTIGS=$(cut -f1 "${REF}.fai" | sort -u)
 SAMPLE_CONTIGS=$(bcftools_run bcftools index -s "$(cpath "$VCF")" | awk '$3 > 0 {print $1}' | sort -u)
-CLINVAR_CONTIGS=$(bcftools_run bcftools index -s "$(cpath "$CLINVAR")" | awk '$3 > 0 {print $1}' | sort -u)
+CLINVAR_STATS=$(bcftools_run bcftools index -s "$(cpath "$CLINVAR")" | awk '$3 > 0')
+CLINVAR_CONTIGS=$(awk '{print $1}' <<< "$CLINVAR_STATS" | sort -u)
 # ClinVar's side depends on the reference only, so the normalised copy below
 # stays valid for every sample.
 CLINVAR_KEEP=$(comm -12 <(printf '%s\n' "$CLINVAR_CONTIGS") <(printf '%s\n' "$REF_CONTIGS") | grep . || true)
@@ -140,6 +145,17 @@ CLINVAR_TARGETS="${OUTPUT_DIR}/${SAMPLE}_clinvar_targets.tsv"
 SAMPLE_TARGETS="${OUTPUT_DIR}/${SAMPLE}_sample_targets.tsv"
 printf '%s\n' "$CLINVAR_KEEP" | awk -v OFS='\t' '{print $1, 1, 2147483647}' > "$CLINVAR_TARGETS"
 printf '%s\n' "$SAMPLE_KEEP" | awk -v OFS='\t' '{print $1, 1, 2147483647}' > "$SAMPLE_TARGETS"
+# A ClinVar contig the sample VCF holds no record on was not screened: no hit
+# there is not a negative result (an autosome-only VCF has no chrX record). Each
+# is named with its P/LP record count, in the log and in the hits VCF header as
+# ##PGP_CLINVAR_UNSCREENED_CONTIGS=chrX:26504,chrM:190 (none when there is none).
+UNSCREENED=$(comm -23 <(printf '%s\n' "$CLINVAR_KEEP") <(printf '%s\n' "$SAMPLE_KEEP") | grep . || true)
+UNSCREENED_CONTIGS=none
+if [ -n "$UNSCREENED" ]; then
+  UNSCREENED_CONTIGS=$(awk 'NR == FNR { n[$1] = $3; next } { printf "%s%s:%s", (k++ ? "," : ""), $1, n[$1] }' \
+    <(printf '%s\n' "$CLINVAR_STATS") <(printf '%s\n' "$UNSCREENED"))
+  echo "NOTICE: not screened: the sample VCF has no record on $(grep -c . <<< "$UNSCREENED") ClinVar contigs (contig:P/LP records): ${UNSCREENED_CONTIGS}. No hit there is not a negative result."
+fi
 SAMPLE_DROPPED=$(comm -23 <(printf '%s\n' "$SAMPLE_CONTIGS") <(printf '%s\n' "$SAMPLE_KEEP") | grep . || true)
 
 # Step 1: normalise ClinVar once (split multiallelics, left-align), rebuilt when the
@@ -301,11 +317,13 @@ run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
     bcftools query -f '%CHROM\\t%POS\\t%REF\\t%ALT\\t[%GT]\\t%ID\\t%INFO/GENEINFO\\t%INFO/CLNSIG\\t%INFO/CLNREVSTAT\\n' \
       -o '$(cpath "${HITS_TSV}.body")' '$(cpath "${HITS}.part")'"
 # Store the producer's record count in the VCF header so step 39 can
-# reject a truncated copy that ends on a complete record or header line.
-awk -v gq="$MIN_GQ" -v dp="$MIN_DP" '
+# reject a truncated copy that ends on a complete record or header line, and
+# the ClinVar contigs step 0 could not screen.
+awk -v gq="$MIN_GQ" -v dp="$MIN_DP" -v unscreened="$UNSCREENED_CONTIGS" '
   NR == FNR { if ($0 !~ /^#/) n++; next }
   /^#CHROM/ {
     print "##PGP_CLINVAR_HIT_COUNT=" n+0
+    print "##PGP_CLINVAR_UNSCREENED_CONTIGS=" unscreened
     if (gq != 30 || dp != 10) print "##PGP_CALL_FLOOR=GQ=" gq ",DP=" dp
   }
   { print }

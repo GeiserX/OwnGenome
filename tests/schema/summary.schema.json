@@ -557,6 +557,28 @@
             }
            }
           },
+          "unscreened_contigs": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "required": [
+             "contig",
+             "plp_records"
+            ],
+            "properties": {
+             "contig": {
+              "type": "string"
+             },
+             "plp_records": {
+              "type": [
+               "integer",
+               "null"
+              ],
+              "minimum": 0
+             }
+            }
+           }
+          },
           "call_floor": {
            "type": "object",
            "required": [

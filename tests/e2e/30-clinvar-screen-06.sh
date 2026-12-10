@@ -11,5 +11,7 @@ check_ge "planted $(planted chrom):$(planted pos) is among the sample's ClinVar 
   "$(sample_side_hits "$DIR" "")" 1
 check_ge "the hit names its gene (${GENE}) in a file that holds the sample's call" \
   "$(sample_side_hits "$DIR" "$GENE")" 1
+check_ge "the hits VCF says which ClinVar contigs the sample VCF holds no record on" \
+  "$(grep -c '^##PGP_CLINVAR_UNSCREENED_CONTIGS=' "${DIR}/${SAMPLE}_clinvar_hits.vcf" || true)" 1
 
 finish

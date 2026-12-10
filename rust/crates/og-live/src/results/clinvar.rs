@@ -72,6 +72,9 @@ pub(super) fn card(summary: &Summary) -> Read<Adapter> {
     let d = sec.data;
     let mut out = Adapter::default();
     out.fact("P/LP matches", default(d, "count", "0"));
+    if let Some(list) = clinvar::unscreened(summary, &D::of(&sec))? {
+        out.fact(clinvar::UNSCREENED_LABEL, list);
+    }
     let by = val(d, "by_stars");
     out.fact(
         "By review stars (4/3/2/1/0)",
@@ -311,6 +314,23 @@ mod tests {
         assert!(!facts.contains(&strings([held, "2"])), "{facts:?}");
         assert!(facts.contains(&strings([held, "1"])), "{facts:?}");
         assert!(facts.contains(&strings([numeric, "1"])), "{facts:?}");
+    }
+
+    #[test]
+    fn contigs_with_no_calls_are_a_fact_of_the_card() {
+        let listed = card(&summary(
+            r#", "unscreened_contigs": [{"contig": "chrX", "plp_records": 26504}]"#,
+        ))
+        .unwrap();
+        assert_eq!(
+            listed.facts[1],
+            strings([
+                clinvar::UNSCREENED_LABEL,
+                "chrX (26504 ClinVar P/LP records)"
+            ])
+        );
+        let full = card(&summary(r#", "unscreened_contigs": []"#)).unwrap();
+        assert_eq!(full.facts, card(&summary("")).unwrap().facts);
     }
 
     #[test]

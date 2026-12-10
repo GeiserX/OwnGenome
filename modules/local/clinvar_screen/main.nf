@@ -13,7 +13,11 @@
     Both files are read only on the contigs they share with each other and
     with the reference: bcftools norm stops at the first record whose contig
     the reference lacks (a vendor scaffold, ClinVar's NT_ contigs), and a
-    record on a contig the other file lacks cannot match anyway.
+    record on a contig the other file lacks cannot match anyway. A ClinVar
+    contig the sample VCF holds no record on (an autosome-only VCF has no
+    chrX) was not screened: the hits VCF names it with its P/LP record count
+    in ##PGP_CLINVAR_UNSCREENED_CONTIGS=chrX:26504,chrM:190 (none when every
+    ClinVar contig was screened), and the reports print it.
 
     Two neighbouring records that can be one allele are also matched as their
     combined allele (og clinvar join-adjacent): a matched combined
@@ -113,7 +117,8 @@ process CLINVAR_SCREEN {
     # which file is named the other way.
     cut -f1 ${reference_fai} | sort -u > ref_contigs.txt
     bcftools index -s ${vcf} | awk '\$3 > 0 { print \$1 }' | sort -u > sample_contigs.txt
-    bcftools index -s ${clinvar} | awk '\$3 > 0 { print \$1 }' | sort -u > clinvar_contigs.txt
+    bcftools index -s ${clinvar} | awk '\$3 > 0' > clinvar_stats.txt
+    awk '{ print \$1 }' clinvar_stats.txt | sort -u > clinvar_contigs.txt
     comm -12 clinvar_contigs.txt ref_contigs.txt > clinvar_keep.txt
     comm -12 sample_contigs.txt clinvar_keep.txt > sample_keep.txt
     if [ ! -s sample_keep.txt ]; then
@@ -130,6 +135,17 @@ process CLINVAR_SCREEN {
     # Targets with a constant end: a header without contig lengths cannot shorten them
     awk -v OFS='\\t' '{ print \$1, 1, 2147483647 }' clinvar_keep.txt > clinvar_targets.tsv
     awk -v OFS='\\t' '{ print \$1, 1, 2147483647 }' sample_keep.txt > sample_targets.tsv
+    # A ClinVar contig the sample VCF holds no record on was not screened: no
+    # hit there is not a negative result. Named with its P/LP record count in
+    # the log and in the hits VCF header (none when there is none).
+    comm -23 clinvar_keep.txt sample_keep.txt > unscreened.txt
+    if [ -s unscreened.txt ]; then
+        awk 'NR == FNR { n[\$1] = \$3; next } { printf "%s%s:%s", (k++ ? "," : ""), \$1, n[\$1] }' \
+            clinvar_stats.txt unscreened.txt > unscreened_contigs.txt
+        echo "NOTICE: not screened: the sample VCF has no record on \$(grep -c . unscreened.txt) ClinVar contigs (contig:P/LP records): \$(cat unscreened_contigs.txt). No hit there is not a negative result."
+    else
+        printf none > unscreened_contigs.txt
+    fi
     comm -23 sample_contigs.txt sample_keep.txt > sample_dropped.txt
 
     # Step 1: ClinVar split and left-aligned. Reuse the copy step 06 (bash) keeps beside
@@ -220,9 +236,10 @@ process CLINVAR_SCREEN {
         | bcftools view --no-version -i 'GT~"[1-9]"' -Ov -o hits_untagged.vcf
     # Keep the record count with the VCF so step 39 can detect a truncated copy.
     og clinvar join-adjacent --mode tag hits_untagged.vcf > hits_tagged.vcf
-    awk -v l="${floor_line}" '
+    # And the ClinVar contigs step 0 could not screen.
+    awk -v l="${floor_line}" -v u="\$(cat unscreened_contigs.txt)" '
         NR == FNR { if (\$0 !~ /^#/) n++; next }
-        /^#CHROM/ { print "##PGP_CLINVAR_HIT_COUNT=" n+0; if (l != "") print l }
+        /^#CHROM/ { print "##PGP_CLINVAR_HIT_COUNT=" n+0; print "##PGP_CLINVAR_UNSCREENED_CONTIGS=" u; if (l != "") print l }
         { print }
     ' hits_tagged.vcf hits_tagged.vcf > ${meta.id}_clinvar_hits.vcf
 

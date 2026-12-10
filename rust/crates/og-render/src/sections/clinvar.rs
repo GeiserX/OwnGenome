@@ -168,6 +168,54 @@ impl<'a> D<'a> {
     }
 }
 
+/// The label of the ClinVar contigs step 06 could not screen.
+pub const UNSCREENED_LABEL: &str =
+    "Not screened (the VCF has no calls there, so no hit is not a negative result)";
+
+/// A sample known to be female: inferred or declared female, and neither
+/// says male. chrY holds nothing to screen for her.
+fn known_female(s: &Summary) -> bool {
+    let word = |v: Option<&Value>| match v {
+        Some(Value::Str(x)) => x.trim().to_ascii_lowercase(),
+        _ => String::new(),
+    };
+    let inferred = word(
+        crate::model::get(s.section("sex_check").data, "inferred_sex", "sex_check")
+            .ok()
+            .flatten(),
+    );
+    let declared = word(
+        s.get("run")
+            .and_then(|r| crate::model::get(r, "declared_sex", "run").ok().flatten()),
+    );
+    let female = |w: &str| matches!(w, "female" | "f");
+    let male = |w: &str| matches!(w, "male" | "m");
+    (female(&inferred) || female(&declared)) && !male(&inferred) && !male(&declared)
+}
+
+/// The ClinVar contigs step 06 could not screen, each with its P/LP record
+/// count: `chrX (26504 ClinVar P/LP records), chrM (190 ClinVar P/LP
+/// records)`. `None` when every contig was screened or the summary does not
+/// say. chrY is left out only for a sample known to be female.
+pub fn unscreened(s: &Summary, d: &D<'_>) -> Result<Option<String>, Malformed> {
+    let Some(list) = d.get("unscreened_contigs")? else {
+        return Ok(None);
+    };
+    let female = known_female(s);
+    let mut parts = Vec::new();
+    for x in list.items()? {
+        let contig = x.at("contig")?.string()?;
+        if female && contig == "chrY" {
+            continue;
+        }
+        parts.push(match x.get("plp_records")?.filter(|n| !n.is_none()) {
+            Some(n) => format!("{contig} ({} ClinVar P/LP records)", n.text()?),
+            None => contig.to_owned(),
+        });
+    }
+    Ok((!parts.is_empty()).then(|| parts.join(", ")))
+}
+
 /// `d.get(key) or []` as a list.
 pub fn list_or_empty<'a>(d: &D<'a>, key: &str) -> Result<Vec<D<'a>>, Malformed> {
     d.opt(key)?.map_or(Ok(Vec::new()), |x| x.items())
@@ -564,6 +612,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         "  Pathogenic/Likely Pathogenic hits: {}",
         d.s("count")?
     ));
+    if let Some(list) = unscreened(s, &d)? {
+        w.push(format!("  {UNSCREENED_LABEL}: {list}"));
+    }
     w.extend(floor_lines(&d)?.into_iter().map(|line| format!("  {line}")));
     w.push(format!("  ClinVar file date: {}", clinvar_release(s)?));
     let hits = d.at("hits")?;
@@ -738,6 +789,15 @@ fn screen_card(s: &Summary, d: &D<'_>) -> Result<Card, Malformed> {
             Line::Stat(
                 CONFIRMATION_COUNT_LABEL.to_owned(),
                 Inline::Badge(held.to_string(), Colour::Yellow),
+            ),
+        );
+    }
+    if let Some(list) = unscreened(s, d)? {
+        body.insert(
+            1,
+            Line::Stat(
+                UNSCREENED_LABEL.to_owned(),
+                Inline::Badge(list, Colour::Yellow),
             ),
         );
     }

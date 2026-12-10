@@ -147,6 +147,51 @@ pub(super) fn has_array_header(path: &str) -> bool {
         .any(|line| array_source(&line))
 }
 
+/// The ClinVar contigs step 06 could not screen, from the hits VCF's
+/// `##PGP_CLINVAR_UNSCREENED_CONTIGS=chrX:26504,chrM:190` line: the sample
+/// VCF holds no record on them, so no hit there is not a negative result.
+/// `none` is an empty list. A file without the line (written before step 06
+/// checked) gives `None`: unknown, never a complete screen.
+pub(super) fn unscreened_contigs(path: &str) -> Option<Value> {
+    use std::io::BufRead;
+    let reader = og_io::open(path).ok()?;
+    let line = reader
+        .lines()
+        .map_while(Result::ok)
+        .take_while(|line| line.starts_with("##"))
+        .find_map(|line| {
+            line.strip_prefix("##PGP_CLINVAR_UNSCREENED_CONTIGS=")
+                .map(str::to_owned)
+        })?;
+    unscreened_value(&line)
+}
+
+/// Each contig with its P/LP record count (null when the count is missing).
+fn unscreened_value(line: &str) -> Option<Value> {
+    let line = line.trim();
+    if line.is_empty() {
+        return None;
+    }
+    if line == "none" {
+        return Some(Value::Array(Vec::new()));
+    }
+    let contigs = line
+        .split(',')
+        .filter(|x| !x.is_empty())
+        .map(|x| {
+            let (contig, n) = match x.rsplit_once(':') {
+                Some((c, n)) => (c, n.parse::<i128>().ok()),
+                None => (x, None),
+            };
+            obj([
+                ("contig", Value::Str(contig.to_owned())),
+                ("plp_records", opt_int(n)),
+            ])
+        })
+        .collect();
+    Some(Value::Array(contigs))
+}
+
 /// One hit as `clinvar_row` reads it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hit {
@@ -897,6 +942,9 @@ pub struct ClinVar {
     /// Step 06's conflicting records some labs call pathogenic, when it
     /// wrote their table.
     pub conflicting: Option<Value>,
+    /// The ClinVar contigs the sample VCF holds no record on, each with its
+    /// P/LP record count; `None` when the hits VCF does not say (unknown).
+    pub unscreened: Option<Value>,
 }
 
 impl ClinVar {
@@ -966,6 +1014,7 @@ impl ClinVar {
             cdna_scan,
             deep_intronic,
             conflicting,
+            unscreened: unscreened_contigs(&hits.path),
         })
     }
 
@@ -1024,6 +1073,9 @@ impl ClinVar {
         }
         if let Some(v) = &self.conflicting {
             m.insert("conflicting".into(), v.clone());
+        }
+        if let Some(v) = &self.unscreened {
+            m.insert("unscreened_contigs".into(), v.clone());
         }
         Value::Object(m)
     }
@@ -1134,6 +1186,55 @@ mod tests {
         let bare = conditions(&info_map("CLNDN=Medullary_thyroid_carcinoma")).unwrap();
         assert_eq!(bare[0].name, "Medullary thyroid carcinoma");
         assert!(bare[0].ids.is_empty());
+    }
+
+    #[test]
+    fn unscreened_contigs_come_from_the_header_line() {
+        let dir = std::env::temp_dir().join(format!("og-unscreened-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, line: &str| {
+            let p = dir.join(name);
+            std::fs::write(
+                &p,
+                format!(
+                    "##fileformat=VCFv4.2\n{line}#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+                ),
+            )
+            .unwrap();
+            p.to_string_lossy().into_owned()
+        };
+        let listed = write(
+            "listed.vcf",
+            "##PGP_CLINVAR_UNSCREENED_CONTIGS=chrM:190,chrX:26504\n",
+        );
+        assert_eq!(
+            unscreened_contigs(&listed),
+            Some(Value::Array(vec![
+                obj([
+                    ("contig", Value::Str("chrM".into())),
+                    ("plp_records", Value::Int(190))
+                ]),
+                obj([
+                    ("contig", Value::Str("chrX".into())),
+                    ("plp_records", Value::Int(26504))
+                ]),
+            ]))
+        );
+        let hits = HitsVcf::read(listed.clone(), "clinvar/S_clinvar_hits.vcf".into());
+        let json = ClinVar::read(&hits, "", &|_| None, "S").unwrap().to_json();
+        let Value::Object(m) = &json else {
+            panic!("not an object")
+        };
+        assert_eq!(
+            m.get("unscreened_contigs"),
+            unscreened_contigs(&listed).as_ref()
+        );
+        let none = write("none.vcf", "##PGP_CLINVAR_UNSCREENED_CONTIGS=none\n");
+        assert_eq!(unscreened_contigs(&none), Some(Value::Array(Vec::new())));
+        // An older hits VCF has no line: unknown, not an empty list.
+        let old = write("old.vcf", "");
+        assert_eq!(unscreened_contigs(&old), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
