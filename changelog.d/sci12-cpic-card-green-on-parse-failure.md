@@ -1,0 +1,1 @@
+- Reports: the CPIC card's status badge is no longer green. It reads `Not parsed` in red when step 27 could not parse PharmCAT's report (`Not parsed (stale)` when the result is also stale), and `Complete` in the neutral colour otherwise, as the PharmCAT card beside it does.

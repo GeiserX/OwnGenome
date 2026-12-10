@@ -57,6 +57,46 @@ fn reports_count_and_name_a_cpic_call_with_unread_positions() {
     )));
 }
 
+/// The CPIC card's status badge: never green, red when step 27 could not
+/// parse PharmCAT's report, and still saying stale when it is.
+#[test]
+fn the_cpic_status_is_not_parsed_when_the_report_was_not_parsed() {
+    let badge = |state: &str, parse_failed: bool| {
+        let s = summary(
+            &format!(
+                r#""cpic": {{"state": "{state}", "source": "cpic/TEST_cpic_summary.tsv", "data": {{
+        "parse_failed": {parse_failed}, "non_normal": 0, "ambiguous": 0, "not_called": 0,
+        "genes": [], "warnings": []}}}}"#
+            ),
+            "null",
+        );
+        let page = html::report(&s).expect("HTML report");
+        let at = page
+            .find("CPIC Drug Recommendations")
+            .expect("the CPIC card");
+        let card = &page[at..];
+        let status = "<span class=\"label\">Status</span><span class=\"value\">";
+        let start = card.find(status).expect("a status") + status.len();
+        card[start..start + card[start..].find("</span>").unwrap()].to_owned()
+    };
+    assert_eq!(
+        badge("ok", true),
+        "<span class=\"badge badge-red\">Not parsed"
+    );
+    assert_eq!(
+        badge("stale", true),
+        "<span class=\"badge badge-red\">Not parsed (stale)"
+    );
+    assert_eq!(
+        badge("stale", false),
+        "<span class=\"badge badge-yellow\">Stale"
+    );
+    assert_eq!(
+        badge("ok", false),
+        "<span class=\"badge badge-state\">Complete"
+    );
+}
+
 fn depth_line(shares: &str) -> String {
     let s = summary(
         &format!(
