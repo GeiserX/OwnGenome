@@ -1,0 +1,1 @@
+- The family report and docs/multi-sample.md now say that `<child>_dnapainter.csv` holds GRCh38 positions with no cM while DNA Painter works on build 37 (GRCh37), so the segments land in the wrong place there unless they are lifted over to GRCh37 first. The docs used to say only that DNA Painter's import page names no build.

@@ -21,7 +21,8 @@
 //! 4. the SVG is well-formed XML with a bar per segment;
 //! 5. without `--par-bed` chrX is left out and the autosomes are mapped;
 //! 6. `og family report` writes the files and a "Chromosome map" section in
-//!    family_report.md that counts the crossover; a second run writes the
+//!    family_report.md that counts the crossover and says the DNA Painter CSV
+//!    is GRCh38 while DNA Painter maps on build 37; a second run writes the
 //!    same bytes.
 
 use std::collections::BTreeSet;
@@ -474,6 +475,12 @@ fn trio_duo_no_par_and_report() {
     }
     let md = fs::read_to_string(outs[0].join("family_report.md")).unwrap();
     assert!(md.contains("## Chromosome map"), "a Chromosome map section");
+    assert!(
+        md.contains("The CSV holds GRCh38 positions and no cM")
+            && md.contains("DNA Painter draws its chromosome map on build 37 (GRCh37)")
+            && md.contains("unless they are lifted over to GRCh37 first"),
+        "the section says the DNA Painter CSV is GRCh38 and DNA Painter maps on build 37"
+    );
     let line = md
         .lines()
         .find(|x| x.starts_with("- kid: from the father (dad)"))
