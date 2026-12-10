@@ -21,9 +21,12 @@
 //! regular VCF or an alternate call can lack GQ. Reference calls from the
 //! gVCF still need GQ (issue #411), and a read depth of [`MIN_DP`] or more:
 //! DeepVariant writes 0/0 blocks even where it saw few or no reads, so a
-//! reference call without that depth is left out too. A rejected alternate
-//! also blocks any overlapping reference call, including one written by
-//! block expansion.
+//! reference call without that depth is left out too. So is an alternate
+//! call whose read depth (FORMAT/DP, else the sum of FORMAT/AD) is given and
+//! below [`MIN_DP`]: a call over no reads shows no allele. An alternate call
+//! without DP or AD, as a genotyping chip writes, is judged as before. A
+//! rejected alternate also blocks any overlapping reference call, including
+//! one written by block expansion.
 //! `--input-kind vcf` filters an ordinary VCF without synthesizing calls.
 //!
 //! Fixes against the Python, each with a golden in `tests/parity`:
@@ -290,6 +293,30 @@ fn sample_failed(ft: Option<&str>) -> bool {
     ft.is_some_and(|ft| !matches!(ft, "" | "." | "PASS"))
 }
 
+/// An explicit genotype's read depth is given and below [`MIN_DP`]:
+/// FORMAT/DP, else the sum of FORMAT/AD, is 0, below the floor or not a
+/// number. A sequencing call over no reads shows neither allele, and
+/// PharmCAT takes every genotype it is given as called. A genotype without
+/// DP or AD (a genotyping chip, a VCF with GT only) has no depth to judge
+/// and is not short.
+fn reads_short(dp: Option<&str>, ad: Option<&str>) -> bool {
+    let given = |v: &&str| !matches!(*v, "." | "");
+    if let Some(dp) = dp.filter(given) {
+        return pycompat::num::parse_int(dp).map_or(true, |d| d < MIN_DP);
+    }
+    let Some(ad) = ad.filter(given) else {
+        return false;
+    };
+    let mut depth: Option<i128> = None;
+    for a in ad.split(',').filter(given) {
+        let Ok(n) = pycompat::num::parse_int(a) else {
+            return true;
+        };
+        depth = Some(depth.unwrap_or(0).saturating_add(n));
+    }
+    depth.is_some_and(|d| d < MIN_DP)
+}
+
 #[derive(PartialEq, Eq)]
 enum Call {
     Reference,
@@ -298,6 +325,9 @@ enum Call {
     ShallowReference,
     FilteredReference,
     FailedAlternate,
+    /// An alternate call whose read depth is given and below [`MIN_DP`]
+    /// (see [`reads_short`]). Held like a [`Call::FailedAlternate`].
+    ShallowAlternate,
     Other,
 }
 
@@ -307,13 +337,14 @@ fn call(c: &[&str], min_gq: i128, from_gvcf: bool, block: Option<bool>) -> Call 
     let (Some(keys), Some(vals)) = (c.get(8), c.get(9)) else {
         return Call::Other;
     };
-    let (mut gt, mut gq, mut min_dp, mut dp, mut ft) = ("", None, None, None, None);
+    let (mut gt, mut gq, mut min_dp, mut dp, mut ad, mut ft) = ("", None, None, None, None, None);
     for (key, value) in keys.split(':').zip(vals.split(':')) {
         match key {
             "GT" => gt = value,
             "GQ" if !matches!(value, "." | "") => gq = Some(value),
             "MIN_DP" => min_dp = Some(value),
             "DP" => dp = Some(value),
+            "AD" => ad = Some(value),
             "FT" => ft = Some(value),
             _ => {}
         }
@@ -347,8 +378,12 @@ fn call(c: &[&str], min_gq: i128, from_gvcf: bool, block: Option<bool>) -> Call 
     if !sample_ok && alleles().any(|a| a == "0") && alleles().all(|a| matches!(a, "0" | ".")) {
         return Call::FilteredReference;
     }
-    if (!pass || !sample_ok || weak) && alleles().any(|a| a.parse::<u32>().is_ok_and(|n| n > 0)) {
+    let alternate = alleles().any(|a| a.parse::<u32>().is_ok_and(|n| n > 0));
+    if (!pass || !sample_ok || weak) && alternate {
         return Call::FailedAlternate;
+    }
+    if alternate && reads_short(dp, ad) {
+        return Call::ShallowAlternate;
     }
     Call::Other
 }
@@ -468,7 +503,10 @@ fn scan_calls(
             Some(e) => int_at(path, number, "END", e)?,
             None => pos + i128::try_from(crate::chars(c[3])).unwrap_or(i128::MAX) - 1,
         };
-        if call(&c, min_gq, from_gvcf, None) == Call::FailedAlternate {
+        if matches!(
+            call(&c, min_gq, from_gvcf, None),
+            Call::FailedAlternate | Call::ShallowAlternate
+        ) {
             held.entry(chrom.to_owned()).or_default().push((pos, end));
         }
         let format_value = |name: &str| {
@@ -593,7 +631,8 @@ struct Fill {
 /// What [`run`] wrote: the labels of the records it filled, the positions
 /// where it kept the stream's own record instead, and the reference calls
 /// below the GQ floor it left out (how many, and the labels of those at
-/// PharmCAT positions), and the same for those below the depth floor.
+/// PharmCAT positions), and the same for those below the depth floor and for
+/// the alternate calls below the depth floor.
 #[derive(Debug, Default)]
 pub struct Outcome {
     pub filled: Vec<String>,
@@ -603,6 +642,8 @@ pub struct Outcome {
     pub shallow: usize,
     pub shallow_at: Vec<String>,
     pub rejected_alternates: usize,
+    pub shallow_alternates: usize,
+    pub shallow_alternates_at: Vec<String>,
     pub filtered_references: usize,
     pub held_references: usize,
 }
@@ -733,8 +774,17 @@ fn filter(
             from_gvcf,
             block_depth(&blocks, c[0], key.1, &depth_mark(&c)),
         );
-        if call == Call::FailedAlternate {
-            outcome.rejected_alternates += 1;
+        if call == Call::FailedAlternate || call == Call::ShallowAlternate {
+            if call == Call::FailedAlternate {
+                outcome.rejected_alternates += 1;
+            } else {
+                outcome.shallow_alternates += 1;
+                if let Some(gene) = targets.genes.get(&(c[0].to_owned(), key.1)) {
+                    outcome
+                        .shallow_alternates_at
+                        .push(format!("{gene} {}:{}", c[0], key.1));
+                }
+            }
             // Keep this position occupied even if the expanded stream and
             // the source used to prepare the fills disagree about the ALT.
             kept_key = Some(key);
@@ -849,6 +899,20 @@ pub fn cli(argv: &[String]) -> u8 {
                     o.shallow
                 );
             }
+            if o.shallow_alternates > 0 {
+                let at = if o.shallow_alternates_at.is_empty() {
+                    "; none at a PharmCAT position".to_owned()
+                } else {
+                    format!(
+                        "; at PharmCAT positions: {}",
+                        o.shallow_alternates_at.join(", ")
+                    )
+                };
+                eprintln!(
+                    "{PREFIX}: {} alternate calls with read depth (DP, else AD) below {MIN_DP} left out, so PharmCAT reads them as missing{at}",
+                    o.shallow_alternates
+                );
+            }
             if o.filtered_references > 0 {
                 eprintln!(
                     "{PREFIX}: {} reference calls rejected by FILTER",
@@ -923,6 +987,25 @@ mod tests {
         assert_eq!(depth_of(None, Some("30"), false), None);
         assert_eq!(depth_of(Some("."), Some("30"), false), None);
         assert_eq!(depth_of(Some("12"), Some("30"), false), Some(12));
+    }
+
+    #[test]
+    fn an_alternate_is_short_only_when_its_depth_is_given_and_low() {
+        // DP first: 0, below 10 or not a number is short.
+        for dp in ["0", "9", "x", "-1"] {
+            assert!(reads_short(Some(dp), Some("20,20")), "DP {dp}");
+        }
+        assert!(!reads_short(Some("10"), Some("0,0")));
+        // AD only when DP is missing: the sum of the given counts.
+        assert!(reads_short(None, Some("0,0")));
+        assert!(reads_short(Some("."), Some("4,5")));
+        assert!(reads_short(None, Some("4,x")));
+        assert!(!reads_short(None, Some("4,6")));
+        assert!(!reads_short(None, Some("12,.")));
+        // Neither given (a chip, a GT-only VCF): not short.
+        assert!(!reads_short(None, None));
+        assert!(!reads_short(Some("."), Some(".")));
+        assert!(!reads_short(Some(""), Some(".,.")));
     }
 
     #[test]

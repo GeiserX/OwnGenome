@@ -23,13 +23,18 @@ const HEADER: &str = "##fileformat=VCFv4.2\n\
 ##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n\
 ##FORMAT=<ID=GQ,Number=1,Type=Integer,Description=\"Genotype quality\">\n\
 ##FORMAT=<ID=MIN_DP,Number=1,Type=Integer,Description=\"Minimum DP\">\n\
+##FORMAT=<ID=DP,Number=1,Type=Integer,Description=\"Read depth\">\n\
+##FORMAT=<ID=AD,Number=R,Type=Integer,Description=\"Allelic depths\">\n\
+##contig=<ID=chr1,length=248956422>\n\
 ##contig=<ID=chr10,length=133797422>\n\
 #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n";
 
-/// PharmCAT's positions: CYP2C19 *2 (one base) and *17 (one base), and a
-/// CYP2C9 deletion (two bases), as in its positions file.
+/// PharmCAT's positions: DPYD *13 (c.1679T>G, one base), CYP2C19 *2 (one
+/// base) and *17 (one base), and a CYP2C9 deletion (two bases), as in its
+/// positions file.
 const POSITIONS: &str = "##fileformat=VCFv4.2\n\
 #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tPharmCAT\n\
+chr1\t97515839\trs55886062\tA\tC\t.\tPASS\tPX=DPYD\tGT\t0/0\n\
 chr10\t94761900\trs12248560\tC\tT\t.\tPASS\tPX=CYP2C19\tGT\t0/0\n\
 chr10\t94781859\trs4244285\tG\tA\t.\tPASS\tPX=CYP2C19\tGT\t0/0\n\
 chr10\t94942205\trs1\tCT\tC\t.\tPASS\tPX=CYP2C9\tGT\t0/0\n";
@@ -485,4 +490,102 @@ fn only_a_reference_block_lends_its_depth_and_an_overlap_is_held() {
         format!("{one}chr10\t94781857\t.\tT\t<*>\t0\t.\tEND=94781861\tGT:GQ:MIN_DP\t0/0:50:4\n");
     let r = fill(&two, &expanded, MIN_GQ);
     assert_eq!(at_rs4244285(&r.out), None, "two blocks over the base: held");
+}
+
+const DPYD13: &str = "chr1\t97515839";
+
+/// The records the output holds at DPYD *13.
+fn at_dpyd13(out: &str) -> Vec<String> {
+    out.lines()
+        .filter(|l| l.starts_with(&format!("{DPYD13}\t")))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A deep GQ 50 reference block over DPYD *13 (chr1:97515830-97515850) and
+/// the records the expansion writes for it, with the explicit call at *13
+/// in its place in both.
+fn block_around_dpyd13(call: &str) -> (String, String) {
+    let records =
+        format!("chr1\t97515830\t.\tA\t<*>\t0\t.\tEND=97515850\tGT:GQ:MIN_DP\t0/0:50:30\n{call}");
+    let mut stream = String::new();
+    for p in 97_515_830..=97_515_850 {
+        stream.push_str(&format!(
+            "chr1\t{p}\t.\tN\t.\t0\t.\t.\tGT:GQ:MIN_DP\t0/0:50:30\n"
+        ));
+        if p == 97_515_839 {
+            stream.push_str(call);
+        }
+    }
+    (records, stream)
+}
+
+#[test]
+fn red_first_a_zero_depth_dpyd13_alternate_is_no_call() {
+    // A PASS DPYD *13 (no function) call over 0 reads, inside a deep
+    // reference block: PharmCAT must read neither *13 nor reference there.
+    let call = format!("{DPYD13}\trs55886062\tA\tC\t30\tPASS\t.\tGT:DP:GQ\t0/1:0:.\n");
+    let (records, stream) = block_around_dpyd13(&call);
+    let r = fill(&records, &stream, MIN_GQ);
+    assert_eq!(
+        at_dpyd13(&r.out),
+        Vec::<String>::new(),
+        "a 0/1 over 0 reads at DPYD *13 must not reach PharmCAT, and no reference block may fill it"
+    );
+    // The bases of the block around it stay.
+    assert!(r.out.contains("chr1\t97515838\t"), "the base before stays");
+    // The same when only the call is given (no block).
+    let r = fill(&call, &call, MIN_GQ);
+    assert_eq!(
+        at_dpyd13(&r.out),
+        Vec::<String>::new(),
+        "a lone 0/1 over 0 reads"
+    );
+}
+
+#[test]
+fn an_alternate_with_reads_or_without_depth_fields_is_kept() {
+    for (format, sample, kept) in [
+        // Below the floor of 10 reads, by DP, else by AD.
+        ("GT:DP:GQ", "0/1:9:40", false),
+        ("GT:AD", "0/1:0,0", false),
+        ("GT:AD:GQ", "1/1:1,3:40", false),
+        ("GT:DP:AD", "0/1:x:20,20", false),
+        // Enough reads.
+        ("GT:DP:GQ", "0/1:35:50", true),
+        ("GT:AD", "0/1:6,6", true),
+        ("GT:DP:AD", "0/1:.:20,20", true),
+        // A genotyping chip or a GT-only VCF: no depth to judge.
+        ("GT", "0/1", true),
+        ("GT:DP", "0/1:.", true),
+    ] {
+        let call = format!("{DPYD13}\trs55886062\tA\tC\t30\tPASS\t.\t{format}\t{sample}\n");
+        let r = fill(&call, &call, MIN_GQ);
+        let want = if kept {
+            vec![call.trim_end().to_owned()]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(at_dpyd13(&r.out), want, "{format} {sample}");
+    }
+}
+
+#[test]
+fn a_shallow_alternate_is_counted_and_named() {
+    let call = format!("{DPYD13}\trs55886062\tA\tC\t30\tPASS\t.\tGT:DP:GQ\t0/1:0:.\n");
+    let (records, stream) = block_around_dpyd13(&call);
+    let r = fill(&records, &stream, MIN_GQ);
+    assert_eq!(r.outcome.shallow_alternates, 1);
+    assert_eq!(
+        r.outcome.shallow_alternates_at,
+        vec!["DPYD chr1:97515839".to_owned()]
+    );
+    assert_eq!(
+        r.outcome.rejected_alternates, 0,
+        "not a FILTER or GQ reject"
+    );
+    assert_eq!(
+        r.outcome.held_references, 1,
+        "the block's base under it is held"
+    );
 }
