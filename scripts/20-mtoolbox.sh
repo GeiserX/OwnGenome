@@ -28,7 +28,9 @@
 #
 # Then the mtDNA copy number: chrM reads per base over autosomal reads per base
 # in the BAM index (samtools idxstats), times 2, into mito/<sample>_mtdna_copies.tsv
-# (not assessed under 20 reads per kb of autosome, as on a sliced BAM). And large deletions: eKLIPse
+# (not assessed under 20 reads per kb of autosome, as on a sliced BAM, nor
+# with MODEL_TYPE=WES, step 03's setting for an exome, whose capture holds the
+# autosomal reads so the ratio does not measure copies). And large deletions: eKLIPse
 # (EKLIPSE_IMAGE) on the chrM reads, into mito/<sample>_chrM_deletions.tsv. The
 # report names the variants and deletions of assets/mito_confirmed.tsv among
 # the calls.
@@ -254,6 +256,7 @@ run_in --cpus 1 --memory 1g "$SAMTOOLS_IMAGE" \
 run_in --cpus 1 --memory 1g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$OG_IMAGE" \
   /pgp-bin/og mito copies \
     --idxstats "/genome/${SAMPLE}/mito/${SAMPLE}_idxstats.txt" \
+    --model-type "${MODEL_TYPE:-WGS}" \
     --out "/genome/${SAMPLE}/mito/${SAMPLE}_mtdna_copies.tsv"
 
 echo "[8/8] Large deletions (eKLIPse, soft-clipped chrM reads)..."
