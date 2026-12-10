@@ -1,0 +1,1 @@
+- Sample QC: the sex-check reason for somalier's `-2` now names the threshold it rests on, chrY depth above 0.4 copies, instead of saying "chrY has reads". Less chrY than that leaves somalier's sex at 2, so step 33's doc now says a little chrY signal is not flagged here and points at the `y_depth_ratio` row for the number.

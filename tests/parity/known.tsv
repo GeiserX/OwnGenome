@@ -793,3 +793,7 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+qc-sample	x-and-y	q.tsv	the sex-check reason names the threshold somalier measures, chrY depth above 0.4 copies, instead of saying chrY has reads
+qc-sample	x-and-y	stdout	the sex-check reason names the threshold somalier measures, chrY depth above 0.4 copies, instead of saying chrY has reads
+qc-sample	x-and-y-undeclared	q.tsv	the sex-check reason names the threshold somalier measures, chrY depth above 0.4 copies, instead of saying chrY has reads
+qc-sample	x-and-y-undeclared	stdout	the sex-check reason names the threshold somalier measures, chrY depth above 0.4 copies, instead of saying chrY has reads
