@@ -171,6 +171,28 @@ pub fn norm_diplotype(diplotype: &str) -> Vec<String> {
     alleles
 }
 
+/// pypgx 0.26.0 and PharmCAT 3.4.0 give one sequence two names in these
+/// genes: `(gene, pypgx name, PharmCAT name)`. pypgx names the NAT2
+/// haplotype of the GRCh38 reference `*12` (its GRCh38 default, with no core
+/// variant); PharmCAT names the same haplotype `*1`, its reference allele.
+const PYPGX_ALIASES: &[(&str, &str, &str)] = &[("NAT2", "*12", "*1")];
+
+/// pypgx's diplotype of `gene` with its allele names as PharmCAT gives the
+/// same sequences, for comparing the two; the report still shows pypgx's.
+fn pypgx_as_pharmcat(gene: &str, diplotype: &str) -> String {
+    diplotype
+        .split('/')
+        .map(|allele| {
+            let a = allele.trim();
+            PYPGX_ALIASES
+                .iter()
+                .find(|(g, from, _)| *g == gene && *from == a)
+                .map_or(allele, |(_, _, to)| to)
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 /// True when any of PharmCAT's diplotype labels for `c` (falling back to
 /// `c.diplotype` when `labels` is empty) matches `other` after normalization.
 fn matches_call(c: &GeneCall, other: &str) -> bool {
@@ -264,7 +286,11 @@ pub(crate) fn compare_with_core_hold(
             (false, true) if pc_core_unresolved => ("unresolved", "unresolved"),
             (false, true) => ("pypgx only", "pypgx only"),
             (true, false) => ("PharmCAT only", "PharmCAT only"),
-            (true, true) if c.is_some_and(|c| matches_call(c, &pg_dip)) => ("Yes", "both"),
+            (true, true)
+                if c.is_some_and(|c| matches_call(c, &pypgx_as_pharmcat(gene, &pg_dip))) =>
+            {
+                ("Yes", "both")
+            }
             (true, true) => ("No", "both"),
         };
         rows.push(Comparison {
@@ -856,6 +882,44 @@ mod tests {
         assert_eq!(norm_diplotype("*2/*1"), norm_diplotype("*1/*2"));
         assert_eq!(norm_allele(" reference "), "Reference");
         assert_eq!(norm_allele("rs1 variant (TN)"), "rs1 variant (TN)");
+    }
+
+    fn call(gene: &str, diplotype: &str) -> GeneCall {
+        GeneCall {
+            gene: gene.to_owned(),
+            outside: false,
+            diplotype: diplotype.to_owned(),
+            phenotype: "Intermediate Metabolizer".to_owned(),
+            called: true,
+            labels: Vec::new(),
+            phenotypes: vec!["Intermediate Metabolizer".to_owned()],
+            note: None,
+            scores: Vec::new(),
+            unread: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn pypgx_nat2_star_12_is_pharmcats_star_1() {
+        let matched = |gene: &str, pharmcat: &str, pypgx: &str| {
+            let p = HashMap::from([(
+                gene.to_owned(),
+                PypgxCall {
+                    diplotype: pypgx.to_owned(),
+                    phenotype: String::new(),
+                },
+            )]);
+            let rows = compare(&[call(gene, pharmcat)], &p);
+            assert_eq!(rows.len(), 1, "{rows:?}");
+            assert_eq!(rows[0].pypgx, pypgx, "the report shows pypgx's own names");
+            rows[0].matched
+        };
+        assert_eq!(matched("NAT2", "*1/*4", "*4/*12"), "Yes");
+        assert_eq!(matched("NAT2", "*1/*1", "*12/*12"), "Yes");
+        assert_eq!(matched("NAT2", "*5/*6", "*4/*12"), "No");
+        assert_eq!(matched("NAT2", "*1/*4", "*4/*4"), "No");
+        assert_eq!(matched("CYP2C9", "*1/*1", "*12/*12"), "No");
+        assert_eq!(matched("CYP2C9", "*1/*12", "*1/*12"), "Yes");
     }
 
     #[test]

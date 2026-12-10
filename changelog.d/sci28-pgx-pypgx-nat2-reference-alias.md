@@ -1,0 +1,1 @@
+- The PharmCAT and pypgx comparison (step 32) no longer counts a NAT2 conflict when the two tools only name the reference haplotype differently: pypgx calls the GRCh38 reference NAT2 haplotype `*12` and PharmCAT 3.4.0 calls it `*1`, so pypgx `*4/*12` now matches PharmCAT `*1/*4`. Most samples showed a false NAT2 conflict before.
