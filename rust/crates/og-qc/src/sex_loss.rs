@@ -46,6 +46,12 @@ use std::io::{self, Write};
 
 /// Below this share of the cells nothing can be told at 30x.
 pub const FLOOR: f64 = 0.10;
+/// An excess of depth reads as an extra copy only when the whole 95% range
+/// of the loss estimate is at or below minus this: a whole extra chrX in a
+/// woman (47,XXX) or chrY in a man (47,XYY) reads -1. A smaller excess is a
+/// gain in a share of the cells or a depth bias of the library, which moves
+/// a sex chromosome's depth by a few percent.
+pub const WHOLE_COPY: f64 = 0.70;
 /// bp per block of mosdepth windows.
 const BLOCK: i128 = 10_000;
 /// bp per stretch, for the drift of depth along the genome.
@@ -792,18 +798,33 @@ pub fn estimate(
     let call = if dep_lo.is_none() && af_lo.is_none() {
         "not_estimated"
     } else if dep_hi.is_some_and(|h| h < -FLOOR) {
-        // An extra copy also shifts chrX allele fractions (1/3 and 2/3 in 47,XXX).
-        let copies = match sex {
-            Sex::Male => "one copy",
-            Sex::Female => "two copies",
+        // An extra copy also shifts chrX allele fractions (1/3 and 2/3 in
+        // 47,XXX), so an excess is read before them.
+        let (copies, karyotype) = match sex {
+            Sex::Male => ("one copy", "47,XYY"),
+            Sex::Female => ("two copies", "47,XXX"),
         };
-        why.insert(
-            0,
-            format!(
-                "more chr{chrom} depth than {copies}: an extra copy (47,XYY or 47,XXX) or a gain, not a loss"
-            ),
-        );
-        "gain"
+        if dep_hi.is_some_and(|h| h <= -WHOLE_COPY) {
+            why.insert(
+                0,
+                format!(
+                    "more chr{chrom} depth than {copies}, near a whole extra copy: {karyotype} when \
+                     every cell has it, or a gain of part of chr{chrom}; not a loss, and only a karyotype \
+                     or a chromosomal microarray can tell which"
+                ),
+            );
+            "gain"
+        } else {
+            why.insert(
+                0,
+                format!(
+                    "more chr{chrom} depth than {copies}, but the 95% range does not reach a whole \
+                     extra copy: a depth bias of this library or a gain in a share of the cells; not a \
+                     loss"
+                ),
+            );
+            "not_detected"
+        }
     } else if dep_lo.is_some_and(|l| l > FLOOR) {
         why.insert(
             0,

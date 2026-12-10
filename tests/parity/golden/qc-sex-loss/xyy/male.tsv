@@ -18,4 +18,4 @@ mosaic_loss_af_low
 mosaic_loss_af_high	
 mosaic_floor	0.100
 mosaic_call	gain
-mosaic_reason	more chrY depth than one copy: an extra copy (47,XYY or 47,XXX) or a gain, not a loss
+mosaic_reason	more chrY depth than one copy, near a whole extra copy: 47,XYY when every cell has it, or a gain of part of chrY; not a loss, and only a karyotype or a chromosomal microarray can tell which
