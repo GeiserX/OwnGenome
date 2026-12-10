@@ -51,6 +51,7 @@ conf/containers.config                generated from versions.env
 docs/versions.md                      generated from versions.env
 docs/lessons-learned.md               history: names the tags that failed
 docs/research/                        dated research notes, kept as written
+docs/reports/                         dated sweep reports: their file:line references read as images
 scripts/ci/check-images.sh            this file: the exemptions and the faults its self-test plants
 scripts/ci/changed-images.sh          reads image references; its self-test plants made-up ones
 tests/fixtures/                       provenance notes name the image that wrote each fixture
