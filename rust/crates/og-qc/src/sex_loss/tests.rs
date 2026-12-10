@@ -292,6 +292,61 @@ fn a_lost_y_is_detected_and_an_extra_y_is_a_gain() {
 }
 
 #[test]
+fn a_few_percent_more_x_depth_is_no_extra_copy_and_names_only_the_karyotype_of_the_sex() {
+    // 8% more chrX depth in a woman: within what a library's GC and
+    // mappability bias give a sex chromosome, far from the 50% of 47,XXX.
+    let d = Dir::new("x-excess");
+    let g = Genome {
+        x_depth: Some(30.0 * 1.08),
+        ..WOMAN
+    };
+    let r = run(
+        &table("female", "female"),
+        Some(&d.put("f108.bed", &regions(g))),
+        None,
+    );
+    assert!(r.near("mosaic_depth_ratio", 1.08, 0.03), "{r:?}");
+    assert!(
+        r.num("mosaic_loss_depth_high") < -0.10,
+        "an excess past the floor: {r:?}"
+    );
+    assert_eq!(r.get("mosaic_call"), "not_detected", "{r:?}");
+    let why = r.get("mosaic_reason");
+    assert!(why.contains("does not reach a whole extra copy"), "{why}");
+    assert!(!why.contains("47,"), "{why}");
+
+    // A whole extra X: 47,XXX, never 47,XYY.
+    let g = Genome {
+        x_depth: Some(45.0),
+        ..WOMAN
+    };
+    let r = run(
+        &table("female", "female"),
+        Some(&d.put("xxx.bed", &regions(g))),
+        None,
+    );
+    assert_eq!(r.get("mosaic_call"), "gain", "{r:?}");
+    let why = r.get("mosaic_reason");
+    assert!(why.contains("47,XXX"), "{why}");
+    assert!(!why.contains("47,XYY"), "{why}");
+
+    // A whole extra Y: 47,XYY, never 47,XXX.
+    let g = Genome {
+        y_depth: 30.0,
+        ..MAN
+    };
+    let r = run(
+        &table("male", "male"),
+        Some(&d.put("xyy.bed", &regions(g))),
+        None,
+    );
+    assert_eq!(r.get("mosaic_call"), "gain", "{r:?}");
+    let why = r.get("mosaic_reason");
+    assert!(why.contains("47,XYY"), "{why}");
+    assert!(!why.contains("47,XXX"), "{why}");
+}
+
+#[test]
 fn a_woman_reads_from_depth_and_from_allele_fractions() {
     let d = Dir::new("woman");
     let reg = d.put("f.bed", &regions(WOMAN));

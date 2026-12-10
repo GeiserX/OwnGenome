@@ -1,0 +1,2 @@
+qc-sex-loss	xyy	male.tsv	A gain names only the karyotype of the sex (47,XYY for a man) and needs the whole depth range near a whole extra copy.
+qc-sex-loss	xyy	stdout	A gain names only the karyotype of the sex (47,XYY for a man) and needs the whole depth range near a whole extra copy.
