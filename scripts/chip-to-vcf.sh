@@ -427,13 +427,20 @@ run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" \
 liftover homref_copies homref_rescued homref_unrescued
 
 # The lifted records and chrM in one file, sorted in the GRCh38 contig order.
+# The rescued calls start again at chr1 after the lifted file has reached
+# chrX, and a plain concat stops on a chromosome that comes back in a later
+# file. concat -a merges the indexed files by position instead.
 # Picard can serialize unfiltered nuclear records as PASS. Restore FILTER '.'
 # for every probe so the mixed output does not hide chrM from PASS-only screens.
+# shellcheck disable=SC2016 # The container shell expands the four paths.
 run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" \
-  bcftools concat "/genome/${SAMPLE}/raw/${SAMPLE}_lifted.vcf.gz" \
-    "/genome/${SAMPLE}/raw/${SAMPLE}_homref_rescued.vcf.gz" \
-    "/genome/${SAMPLE}/raw/${SAMPLE}_chrM.vcf.gz" \
-    -Oz -o "/genome/${SAMPLE}/raw/${SAMPLE}_merged.vcf.gz"
+  bash -o pipefail -c '
+    for f in "$1" "$2" "$3"; do bcftools index -f -t "$f"; done
+    bcftools concat -a "$1" "$2" "$3" -Oz -o "$4"
+  ' _ "/genome/${SAMPLE}/raw/${SAMPLE}_lifted.vcf.gz" \
+  "/genome/${SAMPLE}/raw/${SAMPLE}_homref_rescued.vcf.gz" \
+  "/genome/${SAMPLE}/raw/${SAMPLE}_chrM.vcf.gz" \
+  "/genome/${SAMPLE}/raw/${SAMPLE}_merged.vcf.gz"
 # shellcheck disable=SC2016 # The container shell expands the two paths.
 run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" \
   bash -o pipefail -c '
