@@ -1,0 +1,1 @@
+- A CHIP call at a VAF of 25% or more now always gets the sentence that its reads also fit an inherited variant. The binomial test at exactly 50% used before left inherited variants read at 30% to 34% without it from about 40x, though real inherited variants spread wider than that test allows. docs/49-chip.md also says that a call without the sentence is not shown to be acquired.

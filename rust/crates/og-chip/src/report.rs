@@ -21,8 +21,9 @@
 //!   c.1934dupG under [`ASXL1_DUP_MIN_VAF`] ([`asxl1_slippage`]);
 //! - `chip`: in the table's classes. The note says it is a possible finding,
 //!   not a diagnosis, and adds a germline-fit sentence when its reads fit an
-//!   inherited heterozygous variant ([`fits_inherited`]), and a weak-support
-//!   sentence under [`WEAK_ALT_READS`] reads or [`WEAK_DEPTH`];
+//!   inherited heterozygous variant ([`fits_inherited`]) or its VAF is
+//!   [`GERMLINE_FIT_VAF`] or more, and a weak-support sentence under
+//!   [`WEAK_ALT_READS`] reads or [`WEAK_DEPTH`];
 //! - `other_change`: a protein change outside them.
 //!
 //! A base counts once per gene, even when the depth file lists it twice.
@@ -74,6 +75,11 @@ pub const CHIP_MIN_VAF: f64 = 0.02;
 /// 0.5)`) gets the germline-fit note: 9 or 10 of 30 reads fit, 6 of 46 do
 /// not.
 pub const GERMLINE_FIT_P: f64 = 0.01;
+/// From this VAF a `chip` call gets the germline-fit note at any depth.
+/// Real inherited heterozygous variants spread wider than a binomial at
+/// 50% (overdispersion, reference bias, indels and hard exons), so from
+/// about 40x a germline variant read at 30% to 34% fails the binomial test.
+pub const GERMLINE_FIT_VAF: f64 = 0.25;
 /// What a `chip` row's note starts with: the step finds a possible clone,
 /// it does not diagnose CHIP.
 pub const CHIP_LABEL: &str = "possible clonal haematopoiesis (not a diagnosis)";
@@ -666,7 +672,8 @@ pub fn classify(
                 // The reads the table shows: alt_reads of the depth column.
                 if let Some(d) = depth.filter(|d| d.is_finite() && *d >= 1.0)
                     && alt_reads >= 0
-                    && fits_inherited(alt_reads as u64, d as u64)
+                    && (fits_inherited(alt_reads as u64, d as u64)
+                        || vaf.is_some_and(|v| v >= GERMLINE_FIT_VAF))
                 {
                     note.push_str(&format!(
                         "; {alt_reads} of {} reads also fit an inherited heterozygous variant",
