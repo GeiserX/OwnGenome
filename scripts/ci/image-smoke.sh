@@ -864,7 +864,21 @@ run_row() {  # run_row INDEX K
     # matches in neither place stops the row before anything else.
     local mirror_ok=true
     if mirrored "$var"; then
-      E2E_MIRROR_CACHE="${IN}/mirror" MIRROR_LIST="$MIRROR_LIST" bash "${REPO}/scripts/ci/mirror.sh" seed "smoke:${var}" || mirror_ok=false
+      # Assets this row reads over https from SMOKE_MIRROR must be verified
+      # fresh from SMOKE_MIRROR itself, never served from a retained
+      # SMOKE_WORK cache or satisfied by falling back to source.
+      local m_asset m_path release_only=""
+      while read -r m_asset; do
+        [ -n "$m_asset" ] || continue
+        m_asset=${m_asset#*/}
+        release_only="${release_only:+${release_only} }${m_asset}"
+        m_path=$(awk -F'\t' -v a="$m_asset" -v c="smoke:${var}" \
+          'NR > 1 && !/^#/ && $5 == a { n = split($6, x, ","); for (j = 1; j <= n; j++) if (x[j] == c) { print $1; exit } }' \
+          "$MIRROR_LIST")
+        [ -n "$m_path" ] && rm -f "${IN}/mirror/${m_path}"
+      done < <(grep -oE '\$\{?SMOKE_MIRROR\}?/[^"'"'"'[:space:]]*' <<< "${R_CMD[$i]}")
+      E2E_MIRROR_CACHE="${IN}/mirror" MIRROR_LIST="$MIRROR_LIST" MIRROR_RELEASE_ONLY_ASSETS="$release_only" \
+        bash "${REPO}/scripts/ci/mirror.sh" seed "smoke:${var}" || mirror_ok=false
     fi
     if $mirror_ok && [ "$needs" != "-" ]; then
       IFS=, read -r -a list <<< "$needs"

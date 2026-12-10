@@ -65,10 +65,13 @@
 #        downloaded from its source, checked, split when the row names
 #        several assets, and uploaded with gh. An asset counts as there only
 #        once its upload finished (state "uploaded"). A source that cannot be
-#        reached, or an upload that fails, is a ::warning:: (the cases then
-#        use the source, and the next run tries again); a file that does not
-#        match its sha256 is ::error:: and exit 1 (the pin or the source
-#        changed: read why). Two runs may publish at once (each pull request
+#        reached, or an upload that fails, is a ::warning:: for rows with a
+#        source fallback (the cases then use the source, and the next run tries
+#        again); a build: row has no fallback at seed time, so publish rechecks
+#        missing build: assets at the end (accepting one a concurrent run
+#        uploaded) and exits 1 with ::error:: if any remain missing. A file
+#        that does not match its sha256 is ::error:: and exit 1 (the pin or the
+#        source changed: read why). Two runs may publish at once (each pull request
 #        has its own build-fixture group): the asset names carry the pin, so
 #        both upload the same bytes, an upload never replaces an asset that
 #        finished, and one that lost the race finds the asset there and
@@ -271,8 +274,8 @@ from_source() {
     rm -f "${d}.err"
     mv "${d}/${source#vntyper:}" "$out" && rm -rf "$d"
   elif [[ "$source" == build:* ]]; then
-    # One try: the recipe's own reads retry, and a failed build warns, so
-    # the next publish tries again.
+    # One try: the recipe's own reads retry; publish rechecks whether a
+    # concurrent run uploaded the asset and fails if it remains missing.
     local recipe="${BUILD_DIR}/${source#build:}.sh" bcmd left
     bcmd=(bash "$recipe" "$out")
     if [ -n "$UNTIL" ]; then
@@ -303,7 +306,10 @@ fill() {
     *) echo "::error::mirror.sh: E2E_FETCH_ORDER must be mirror-first or live-first, not '${ORDER}'"; return 1 ;;
   esac
   # A build: file has no download users make; its one place is the release.
+  # An asset named in MIRROR_RELEASE_ONLY_ASSETS (read directly from
+  # SMOKE_MIRROR over https) must also come from the release alone.
   [[ "$source" == build:* ]] && first=mirror second=none
+  case " ${MIRROR_RELEASE_ONLY_ASSETS:-} " in *" ${assets} "*) first=mirror second=none ;; esac
   WHY=""
   rc=0
   # The first place gets at most half the time left, so the second keeps
@@ -321,7 +327,11 @@ fill() {
   why1=$WHY WHY=""
   if [ "$second" = none ]; then
     rm -f "${f}.part"
-    echo "::error::Mirror: ${path}: the fixture release has no copy that matches sha256 ${sha} (${why1}). ${source} is made only by publish (build-fixture), never here."
+    if [[ "$source" == build:* ]]; then
+      echo "::error::Mirror: ${path}: the fixture release has no copy that matches sha256 ${sha} (${why1}). ${source} is made only by publish (build-fixture), never here."
+    else
+      echo "::error::Mirror: ${path}: the fixture release has no copy that matches sha256 ${sha} (${why1})."
+    fi
     return 1
   fi
   rc=0
@@ -412,6 +422,7 @@ drop_stale() {
 
 publish() {
   local tag=$1 have path sha bytes source assets cases a bad=0 n parts size up clash d
+  local -a build_pending=()
   have=$(uploaded "$tag") || die "cannot list the assets of release ${tag}"
   if [ -n "$PUBLISH_BUDGET" ]; then
     [[ "$PUBLISH_BUDGET" =~ ^[1-9][0-9]*$ ]] || die "MIRROR_PUBLISH_BUDGET must be a positive whole number of seconds, not '${PUBLISH_BUDGET}'"
@@ -426,6 +437,7 @@ publish() {
     if all_in "$have" "${alist[@]}"; then echo "Mirror: ${assets} already in ${tag}"; continue; fi
     if [ -n "$DEADLINE" ] && [ "$(date +%s)" -ge "$DEADLINE" ]; then
       echo "::warning::Mirror: ${path}: not tried: MIRROR_PUBLISH_BUDGET=${PUBLISH_BUDGET} s ran out; ${assets} stays missing from ${tag} until a later run"
+      [[ "$source" == build:* ]] && build_pending+=("$path")
       continue
     fi
     WHY=""
@@ -433,6 +445,9 @@ publish() {
       if [[ "$WHY" == *"the list pins"* ]]; then
         echo "::error::Mirror: ${path}: ${WHY}. Read what changed upstream before moving the pin in ${LIST#"${REPO}"/}."
         bad=1
+      elif [[ "$source" == build:* ]]; then
+        echo "::warning::Mirror: ${path}: ${WHY}"
+        build_pending+=("$path")
       else
         echo "::warning::Mirror: ${path}: ${WHY}; ${assets} stays missing from ${tag} until a later run (the cases download it from its source meanwhile)"
       fi
@@ -481,12 +496,29 @@ publish() {
       echo "Mirror: ${path} uploaded to ${tag} as ${assets}"
     elif have=$(uploaded "$tag") && all_in "$have" "${alist[@]}"; then
       echo "Mirror: ${path}: another run uploaded ${assets} to ${tag} meanwhile"
+    elif [[ "$source" == build:* ]]; then
+      echo "::warning::Mirror: ${path}: uploading ${up[*]} to ${tag} failed"
+      build_pending+=("$path")
     else
       echo "::warning::Mirror: ${path}: uploading ${up[*]} to ${tag} failed; the cases download it from its source until a later run uploads it"
     fi
     rm -f "${work:?}/file"
     for a in "${alist[@]}"; do rm -f "${work:?}/${a}"; done
   done < <(rows)
+  if [ "${#build_pending[@]}" -gt 0 ]; then
+    have=$(uploaded "$tag") || die "cannot list the assets of release ${tag}"
+    while IFS=$'\t' read -r path sha bytes source assets cases; do
+      [[ "$source" == build:* ]] || continue
+      printf '%s\n' "${build_pending[@]}" | grep -qxF "$path" || continue
+      IFS=+ read -r -a alist <<< "$assets"
+      if all_in "$have" "${alist[@]}"; then
+        echo "Mirror: ${path}: another run uploaded ${assets} to ${tag} meanwhile"
+      else
+        echo "::error::Mirror: ${path}: ${assets} is still missing from ${tag}; ${source} has no fallback at seed time"
+        bad=1
+      fi
+    done < <(rows)
+  fi
   return "$bad"
 }
 
