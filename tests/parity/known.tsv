@@ -793,3 +793,11 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# Intentional summary-collect expectations after the STRC reading names CATSPER2.
+summary-collect	c-full	full.json	the STRC reading says the modeled region also covers CATSPER2 and names deafness-infertility syndrome
+summary-collect	c-float-nan	float-nan.json	the STRC reading says the modeled region also covers CATSPER2 and names deafness-infertility syndrome
+summary-collect	c-float-inf	float-inf.json	the STRC reading says the modeled region also covers CATSPER2 and names deafness-infertility syndrome
+summary-collect	c-float--inf	float--inf.json	the STRC reading says the modeled region also covers CATSPER2 and names deafness-infertility syndrome
+summary-collect	all	all.json	the STRC reading says the modeled region also covers CATSPER2 and names deafness-infertility syndrome
+summary-collect	all-history	all-history.json	the STRC reading says the modeled region also covers CATSPER2 and names deafness-infertility syndrome
