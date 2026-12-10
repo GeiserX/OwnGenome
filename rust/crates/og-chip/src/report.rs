@@ -14,10 +14,14 @@
 //!   large clone);
 //! - `filtered`: FilterMutectCalls did not pass it;
 //! - `low_support`: fewer than [`MIN_ALT_READS`] reads with the change;
-//! - `low_vaf`: VAF under [`CHIP_MIN_VAF`], the 2% that defines CHIP;
+//! - `low_vaf`: VAF under [`CHIP_MIN_VAF`], the 2% that defines CHIP, or
+//!   under [`CHIP_MIN_VAF_MALE_X`] for a call on chrX outside the
+//!   pseudoautosomal regions when `--sex` is male (one copy of chrX);
 //! - `chip`: in the table's classes. The note says it is a possible finding,
 //!   not a diagnosis, and adds a germline-fit sentence when its reads fit an
-//!   inherited heterozygous variant ([`fits_inherited`]);
+//!   inherited heterozygous variant ([`fits_inherited`]), and a ploidy
+//!   sentence for a call on chrX outside the pseudoautosomal regions when
+//!   no sex was given;
 //! - `other_change`: a protein change outside them.
 //!
 //! A base counts once per gene, even when the depth file lists it twice.
@@ -64,6 +68,43 @@ pub const GERMLINE_VAF: f64 = 0.35;
 /// CHIP is defined from a VAF of 2% (Steensma et al. 2015, PMID 25931582):
 /// a call under it is `low_vaf`, not counted.
 pub const CHIP_MIN_VAF: f64 = 0.02;
+/// For an X-linked change in a male, with one copy of chrX, the WHO fifth
+/// edition puts CHIP at a VAF of 4% (Khoury et al. 2022, PMID 35732831):
+/// the same 2% of cells as 2% VAF on two copies.
+pub const CHIP_MIN_VAF_MALE_X: f64 = 0.04;
+/// The note of a `chip` call on one-copy chrX when no sex was given.
+const X_PLOIDY_NOTE: &str = "X-linked: sex not given, so the 2% VAF cut assumes two copies of chrX (in a male the cut is 4%)";
+
+/// The sample's sex, as `--sex` gives it: `male`, `female`, or empty when
+/// not known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sex {
+    Male,
+    Female,
+    Unknown,
+}
+
+impl Sex {
+    /// `male`, `female` or empty; any other value is an error.
+    pub fn parse(s: &str) -> Result<Sex, Error> {
+        match s {
+            "male" => Ok(Sex::Male),
+            "female" => Ok(Sex::Female),
+            "" => Ok(Sex::Unknown),
+            other => Err(Error(format!(
+                "--sex must be male or female (or empty), got {}",
+                og_filters::py_repr(other)
+            ))),
+        }
+    }
+}
+
+/// True on chrX outside the pseudoautosomal regions, where a male has one
+/// copy.
+fn x_one_copy(chrom: &str, pos: i128) -> bool {
+    chrom.strip_prefix("chr").unwrap_or(chrom) == "X"
+        && u64::try_from(pos).is_ok_and(|p| og_io::one_copy(chrom.as_bytes(), p))
+}
 /// A `chip` call whose alt reads are this likely or more under an inherited
 /// heterozygous variant (one-sided, `P(X <= alt)` with `X ~ Binomial(depth,
 /// 0.5)`) gets the germline-fit note: 9 or 10 of 30 reads fit, 6 of 46 do
@@ -419,6 +460,7 @@ pub fn classify(
     table: &[Row],
     genes: &IndexMap<String, GeneModel>,
     path: &str,
+    sex: Sex,
 ) -> Result<Vec<OutRow>, Error> {
     let rows: HashMap<&str, &Row> = table.iter().map(|r| (r.gene.as_str(), r)).collect();
     let mut out = Vec::new();
@@ -437,7 +479,17 @@ pub fn classify(
             if !b.csq.iter().any(|c| PROTEIN.contains(&c.as_str())) {
                 continue;
             }
-            let exon = info.exon_of(int(pos, path)?);
+            let at = int(pos, path)?;
+            let exon = info.exon_of(at);
+            let x_linked = x_one_copy(chrom, at);
+            let (min_vaf, cut) = if x_linked && sex == Sex::Male {
+                (
+                    CHIP_MIN_VAF_MALE_X,
+                    "the 4% VAF that defines CHIP for an X-linked change in a male (one copy of chrX)",
+                )
+            } else {
+                (CHIP_MIN_VAF, "the 2% VAF that defines CHIP")
+            };
             let (cls, why) = in_class(row, &b, exon, info.exons.len());
             let ads: Vec<Option<f64>> = if ad.is_empty() || ad == "." {
                 Vec::new()
@@ -486,13 +538,10 @@ pub fn classify(
                     "low_support",
                     format!("{alt_reads} reads with the change, under {MIN_ALT_READS}"),
                 )
-            } else if let Some(v) = vaf.filter(|v| *v < CHIP_MIN_VAF) {
+            } else if let Some(v) = vaf.filter(|v| *v < min_vaf) {
                 (
                     "low_vaf",
-                    format!(
-                        "VAF {}: under the 2% VAF that defines CHIP, not counted",
-                        fixed(v, 3)
-                    ),
+                    format!("VAF {}: under {cut}, not counted", fixed(v, 3)),
                 )
             } else if !cls.is_empty() {
                 let mut note = format!("{CHIP_LABEL}: {why}");
@@ -505,6 +554,9 @@ pub fn classify(
                         "; {alt_reads} of {} reads also fit an inherited heterozygous variant",
                         d as u64
                     ));
+                }
+                if x_linked && sex == Sex::Unknown {
+                    note.push_str(&format!("; {X_PLOIDY_NOTE}"));
                 }
                 ("chip", note)
             } else {
@@ -892,10 +944,16 @@ fn read_calls(path: &str) -> Result<Vec<Vec<String>>, Error> {
 
 /// `og chip report`: writes both tables (each whole or not at all) and
 /// returns the two lines for stdout.
-pub fn report(files: &Files, sample: &str) -> Result<String, Error> {
+pub fn report(files: &Files, sample: &str, sex: Sex) -> Result<String, Error> {
     let table = read_table(&files.genes)?;
     let genes = read_gff(&files.gff)?;
-    let rows = classify(&read_calls(&files.calls)?, &table, &genes, &files.calls)?;
+    let rows = classify(
+        &read_calls(&files.calls)?,
+        &table,
+        &genes,
+        &files.calls,
+        sex,
+    )?;
     let depth = depth_rows(&table, &genes, &files.bed, &files.depth)?;
     let summary = summary_line(&depth);
     write_atomic(&files.out, tsv(&OUT_COLUMNS, &rows).as_bytes())?;
@@ -1014,7 +1072,15 @@ mod tests {
             ]
             .map(str::to_owned)
             .to_vec();
-            classify(&[c], &[row("none", "R882")], &genes, "calls.tsv").unwrap()[0][12].clone()
+            classify(
+                &[c],
+                &[row("none", "R882")],
+                &genes,
+                "calls.tsv",
+                Sex::Unknown,
+            )
+            .unwrap()[0][12]
+                .clone()
         };
         assert_eq!(at("0.34"), "chip");
         assert_eq!(at("0.35"), "likely_germline");
@@ -1087,7 +1153,31 @@ mod tests {
         ]
         .map(str::to_owned)
         .to_vec();
-        let res = classify(&[c], &[row("none", "R882")], &genes, "calls.tsv");
+        let res = classify(
+            &[c],
+            &[row("none", "R882")],
+            &genes,
+            "calls.tsv",
+            Sex::Unknown,
+        );
         assert!(res.is_err(), "non-finite AF must be rejected, got {res:?}");
+    }
+
+    #[test]
+    fn one_copy_chrx_is_outside_the_pseudoautosomal_regions() {
+        assert!(x_one_copy("chrX", 15_790_100));
+        assert!(x_one_copy("X", 15_790_100));
+        assert!(!x_one_copy("chrX", 1_000_000), "PAR1");
+        assert!(!x_one_copy("chrX", 155_800_000), "PAR2");
+        assert!(!x_one_copy("chr2", 25_234_373));
+        assert!(!x_one_copy("chrY", 10_000_000), "only chrX has the 4% cut");
+    }
+
+    #[test]
+    fn sex_is_male_female_or_empty() {
+        assert_eq!(Sex::parse("male"), Ok(Sex::Male));
+        assert_eq!(Sex::parse("female"), Ok(Sex::Female));
+        assert_eq!(Sex::parse(""), Ok(Sex::Unknown));
+        assert!(Sex::parse("M").is_err());
     }
 }

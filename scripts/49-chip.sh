@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 49-chip.sh — Clonal haematopoiesis (CHIP): acquired blood-cell mutations in DNMT3A, TET2, ASXL1, JAK2 and others
-# Usage: ./scripts/49-chip.sh <sample_name>
+# Usage: ./scripts/49-chip.sh <sample_name> [male|female]
 #
 # Calls low-VAF changes with GATK Mutect2 in tumour-only mode on the coding
 # exons (10 bases wider on each side) of the genes in assets/chip_genes.tsv,
@@ -28,14 +28,18 @@
 #         chip/<sample>_chip_filtered.vcf.gz (Mutect2's calls),
 #         chip/<sample>_chip_contamination.table (the estimate, with the common-sites VCF)
 # CHIP_GENES=FILE uses another gene table with the columns of assets/chip_genes.tsv.
+# The sex (second argument, else the one run-all.sh recorded) sets the VAF cut
+# of a change on chrX outside the pseudoautosomal regions: 4% in a male, who
+# has one copy, and 2% otherwise. Only a custom table can hold such a gene.
 set -euo pipefail
 
-SAMPLE=${1:?Usage: $0 <sample_name>}
+SAMPLE=${1:?Usage: $0 <sample_name> [male|female]}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 THREADS=${THREADS:-4}   # common.sh defaults to 8
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
 validate_sample "$SAMPLE"
+SEX=$(sample_sex "${2:-}")
 require_image GATK_IMAGE BCFTOOLS_IMAGE OG_IMAGE
 
 S="${GENOME_DIR}/${SAMPLE}"
@@ -130,7 +134,7 @@ run_in --cpus 1 --memory 2g "$BCFTOOLS_IMAGE" bash -euo pipefail -c '
 
 echo "[4/4] CHIP classes, germline exclusion and detection limit..."
 "${OG[@]}" report --genes "$(cpath "${OUTDIR}/chip_genes.tsv")" --gff "$(cpath "${P}.gff3")" --bed "$(cpath "${P}.bed")" \
-  --calls "$(cpath "${P}_calls.tsv")" --depth "$(cpath "${P}_pileup.tsv")" --sample "$SAMPLE" \
+  --calls "$(cpath "${P}_calls.tsv")" --depth "$(cpath "${P}_pileup.tsv")" --sample "$SAMPLE" --sex "$SEX" \
   --out "$(cpath "${P}.tsv")" --depth-out "$(cpath "${P}_depth.tsv")"
 rm -f "${P}_pileup.tsv" "${P}_f1r2.tar.gz" "${P}_orientation.tar.gz" "${P}_pileups.table" "${P}_segments.table"
 

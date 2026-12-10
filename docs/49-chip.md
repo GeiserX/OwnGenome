@@ -39,7 +39,7 @@ Pinned in `versions.env`; [Image versions](versions.md) lists the current tags.
 ./scripts/49-chip.sh your_name
 ```
 
-With `run-all.sh`: `TOOLS=...,chip`. It is opt-in, so a run lists step 49 only when `TOOLS` names it, and it is skipped without a BAM or without the annotation. In the Nextflow pipeline: `chip` in `--tools` with `--chip_gff` (and optionally `--chip_germline_resource`, `--chip_pon` and `--chip_common_sites`; `run-all.sh` passes each one installed under `somatic/`), processes `CHIP_PREPARE`, `CHIP_MUTECT2`, `CHIP_ANNOTATE` and `CHIP_REPORT`. `CHIP_GENES=FILE` runs the script with another table in the same layout.
+With `run-all.sh`: `TOOLS=...,chip`. It is opt-in, so a run lists step 49 only when `TOOLS` names it, and it is skipped without a BAM or without the annotation. In the Nextflow pipeline: `chip` in `--tools` with `--chip_gff` (and optionally `--chip_germline_resource`, `--chip_pon` and `--chip_common_sites`; `run-all.sh` passes each one installed under `somatic/`), processes `CHIP_PREPARE`, `CHIP_MUTECT2`, `CHIP_ANNOTATE` and `CHIP_REPORT`. `CHIP_GENES=FILE` runs the script with another table in the same layout. A change on chrX outside the pseudoautosomal regions is judged at 4% VAF in a male, who has one copy of chrX (WHO fifth edition, Khoury et al. 2022, PMID 35732831), so give the sex: the script's second argument (`male` or `female`, else the sex `run-all.sh` was given), or the samplesheet's `sex` in Nextflow. With no sex such a call keeps the 2% cut and its note says so. The shipped table has no gene on chrX.
 
 ## How it decides
 
@@ -73,7 +73,7 @@ With `run-all.sh`: `TOOLS=...,chip`. It is opt-in, so a run lists step 49 only w
 | `likely_germline` | VAF 35% or more. An inherited variant sits near 50% or 100%, and without a matched normal sample it cannot be told apart from a large clone |
 | `filtered` | FilterMutectCalls did not pass it; its filters are in the `note` column |
 | `low_support` | fewer than 3 reads with the change |
-| `low_vaf` | VAF under 2%, the VAF that defines CHIP (Steensma et al., PMID 25931582). Not counted |
+| `low_vaf` | VAF under 2%, the VAF that defines CHIP (Steensma et al., PMID 25931582), or under 4% for a change on chrX outside the pseudoautosomal regions in a male. Not counted |
 | `other_change` | a protein change outside the gene's class |
 
 The rules are tested in that order, so a call is `low_vaf` only when it passed the filters and has 3 reads. Synonymous, intronic and UTR changes are left out.
