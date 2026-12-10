@@ -1,0 +1,1 @@
+- The pharmacogenomics results guide now lists all seven statins CPIC 2022 covers for SLCO1B1 and says the muscle-symptom risk applies to Decreased or Poor Function.
