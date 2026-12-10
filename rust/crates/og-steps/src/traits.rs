@@ -1279,21 +1279,24 @@ fn run(verb: &str, opts: &HashMap<String, String>) -> Result<u8> {
         lines.len(),
         lines
             .iter()
-            .map(|r| format!(
-                "{} {}",
-                r["rule"],
-                r[if r["status"] == "called" {
-                    "result"
-                } else {
-                    "status"
-                }]
-            ))
+            .map(summary_part)
             .collect::<Vec<_>>()
             .join(", "),
         opts["rules-out"]
     );
     Ok(0)
 }
+/// One rule in the stdout summary: its result, or its status when not
+/// called. APOE's result stays out of the terminal and the logs: a person
+/// decides before reading it (docs/42-traits.md#apoe); the tables keep it.
+fn summary_part(r: &Row) -> String {
+    match (r["rule"].as_str(), r["status"].as_str()) {
+        ("APOE", "called") => "APOE called (result not shown)".to_owned(),
+        (rule, "called") => format!("{rule} {}", r["result"]),
+        (rule, status) => format!("{rule} {status}"),
+    }
+}
+
 /// Run the three traits verbs. Usage errors exit 2; data and I/O errors exit 1.
 pub fn cli(args: &[String]) -> u8 {
     let usage = "usage: og traits table|phase-sites|check [--table TABLE] --rules RULES [--genotypes G --sample S --out OUT --rules-out OUT]";
@@ -1360,6 +1363,26 @@ pub fn cli(args: &[String]) -> u8 {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn the_stdout_summary_leaves_the_apoe_result_out() {
+        let row = |rule: &str, status: &str, result: &str| -> Row {
+            [("rule", rule), ("status", status), ("result", result)]
+                .into_iter()
+                .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                .collect()
+        };
+        let apoe = summary_part(&row("APOE", "called", "e3/e4"));
+        assert_eq!(apoe, "APOE called (result not shown)");
+        assert_eq!(
+            summary_part(&row("APOE", "not_covered", "")),
+            "APOE not_covered"
+        );
+        assert_eq!(
+            summary_part(&row("TAS2R38", "called", "PAV/AVI")),
+            "TAS2R38 PAV/AVI"
+        );
+    }
     use std::sync::atomic::{AtomicU64, Ordering};
     static SEQ: AtomicU64 = AtomicU64::new(0);
     struct Scratch(PathBuf);

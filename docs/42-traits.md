@@ -131,7 +131,7 @@ Write the rule, site, haplotype and combination lines from the primary papers. T
 
 ## APOE
 
-Many people choose not to learn their APOE result. Decide before you open the Traits section; the reports keep the APOE lines last, and the HTML report folds them away.
+Many people choose not to learn their APOE result. Decide before you open the Traits section; the reports keep the APOE lines last, and the HTML report folds them away. The step does not print the APOE result: its terminal output and log name only the file that holds it.
 
 The APOE line is the APOE rule of `assets/genotype_rules.tsv`, written into the traits table after the two APOE rows; `rust/crates/og-steps/tests/genome_traits.rs` pins its sha256 for eleven genotype pairs, so any change to it shows. It combines rs429358 (Cys112Arg) and rs7412 (Arg158Cys) into the ε2, ε3 and ε4 alleles: Arg112 with Arg158 is ε4, Cys112 with Cys158 is ε2, Cys112 with Arg158 is ε3, and Arg112 with Cys158 is the rare ε1. The odds ratios it quotes for Alzheimer's disease, against ε3/ε3, are those of a meta-analysis of people of European descent from clinic and autopsy studies (Farrer et al., JAMA 1997), adjusted for age: ε2/ε3 0.6, ε3/ε4 3.2, ε2/ε4 2.6, ε4/ε4 14.9. They are odds ratios of those case-control studies, not a lifetime risk. The ε4 effect was seen at every age from 40 to 90 but was smaller after 70, and the risk of a genotype differed between men and women. The ε4 effect was weaker in African American and Hispanic people and stronger in Japanese people. ε4 is a risk factor, not a diagnosis. Without phase a heterozygote at both sites reads as ε2/ε4, which could also be the rare ε1/ε3; a pair with the rare ε1 allele is not read.
 
