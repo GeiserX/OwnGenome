@@ -1,0 +1,1 @@
+- The chip data guide no longer says runs of homozygosity over 1 Mb are detectable on chip data: the ROH report lists only autosomal runs of 5 Mb or more outside the centromere and heterochromatin bands, and shorter runs stay in `vcf/${SAMPLE}_roh.txt`.
