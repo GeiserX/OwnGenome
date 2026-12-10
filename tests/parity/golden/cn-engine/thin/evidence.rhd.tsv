@@ -1,6 +1,6 @@
 system	name	variant	rsid	chrom	pos	ref	alt	status	alt_copies	depth	note
-RhD	RHD_PSI_DUP	RHD c.487-19_504dup		chr1	25300925	T	TCTTACTGGGTTTTATTGCAGACAGACTACCACATGAA	low depth	.	4.0	no VCF record and 4 reads at MAPQ 20 (fewer than 8)
-RhD	RHD_PSI_609	RHD c.609G>A	rs114032679	chr1	25301068	G	A	low depth	.	3.0	no VCF record and 3 reads at MAPQ 20 (fewer than 8)
+RhD	RHD_PSI_DUP	RHD c.487-19_504dup		chr1	25300925	T	TCTTACTGGGTTTTATTGCAGACAGACTACCACATGAA	low depth	.	4.0	no VCF record and 4.0 reads at MAPQ 20 (fewer than 8)
+RhD	RHD_PSI_609	RHD c.609G>A	rs114032679	chr1	25301068	G	A	low depth	.	3.0	no VCF record and 3.0 reads at MAPQ 20 (fewer than 8)
 RhD	RHD_FLANK_UP	flank 12 kb upstream of RHD, outside the RHD deletion		chr1	25200000-25260000			depth	.	5.0	
 RhD	RHD_FLANK_DOWN	flank downstream of RHD (TMEM50A), outside the RHD deletion		chr1	25335000-25360000			depth	.	4.7	
 RhD	RHD_GENE	RHD, first to last base (ENST00000328664)		chr1	25272393-25330445			depth	1.95	4.8	copies = 2 x depth / flank depth

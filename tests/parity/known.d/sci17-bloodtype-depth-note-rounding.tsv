@@ -1,0 +1,2 @@
+bloodtype	low-site-depth	e.tsv	The low-depth note gives the mean depth to one decimal, as the depth column does, so it never reads 8 reads under a floor of 8.
+bloodtype	low-site-depth	t.tsv	The low-depth note gives the mean depth to one decimal, as the depth column does, so it never reads 8 reads under a floor of 8.
