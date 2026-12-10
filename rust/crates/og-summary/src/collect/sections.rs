@@ -335,9 +335,13 @@ pub struct OwnerRun {
 /// The step behind an owner of `assets/callability_genes.tsv` and the file
 /// that step writes in the sample folder (`{s}` the sample, `{t}` the
 /// gene's table in `assets/paralog_loci.tsv`) when it ran. `None` for an
-/// owner this list does not know.
+/// owner this list does not know. Step 08's T1K tables are under
+/// `hla_t1k/` and `kir_t1k/` from the bash step, `hla/` and `kir/` from
+/// the pipeline: [`owner_also`] names the second place.
 fn owner_step(owner: &str) -> Option<(&'static str, &'static str)> {
     Some(match owner {
+        "hla" => ("08", "hla_t1k/{s}_hla_genotype.tsv"),
+        "kir" => ("08", "kir_t1k/{s}_kir_genotype.tsv"),
         "parascopy" => ("35", "paralogs/{s}_{t}_copy_number.tsv"),
         "pypgx" => ("32", "pypgx/{s}_pypgx_summary.tsv"),
         "cn_loci:HBA" => ("35", "paralogs/{s}_hba_copy_number.tsv"),
@@ -349,13 +353,25 @@ fn owner_step(owner: &str) -> Option<(&'static str, &'static str)> {
     })
 }
 
+/// Where the Nextflow pipeline publishes an owner's file that the bash
+/// step writes elsewhere.
+fn owner_also(owner: &str) -> Option<&'static str> {
+    match owner {
+        "hla" => Some("hla/{s}_hla_genotype.tsv"),
+        "kir" => Some("kir/{s}_kir_genotype.tsv"),
+        _ => None,
+    }
+}
+
 /// The file the owner's step writes for this gene in `dir`, the sample
 /// folder, and its step. A Parascopy gene without a table has no file:
-/// step 35 never answers for it.
+/// step 35 never answers for it. Of two places, the one that holds the
+/// file.
 fn owner_file(
     r: &CatalogRow,
     dir: &std::path::Path,
     s: &str,
+    index: &super::scan::FolderIndex,
 ) -> Option<(&'static str, Option<std::path::PathBuf>)> {
     let (step, file) = owner_step(&r.owner)?;
     let file = if r.owner == "parascopy" {
@@ -363,7 +379,14 @@ fn owner_file(
     } else {
         Some(file.to_owned())
     };
-    Some((step, file.map(|f| dir.join(f.replace("{s}", s)))))
+    let path = |f: &str| dir.join(f.replace("{s}", s));
+    let file = file
+        .map(|f| path(&f))
+        .map(|p| match owner_also(&r.owner).map(path) {
+            Some(other) if !index.is_file(&p) && index.is_file(&other) => other,
+            _ => p,
+        });
+    Some((step, file))
 }
 
 /// What the owner's step left at `file`, judged as a section is
@@ -647,7 +670,7 @@ impl Callability {
             };
             let owner = (r.owner != ".").then(|| r.owner.clone());
             let owner_run = match (folder, sample) {
-                (Some(dir), Some(s)) => owner_file(r, dir, s).map(|(step, file)| OwnerRun {
+                (Some(dir), Some(s)) => owner_file(r, dir, s, index).map(|(step, file)| OwnerRun {
                     step,
                     status: owner_status(step, file.as_deref(), run.as_ref(), index),
                 }),

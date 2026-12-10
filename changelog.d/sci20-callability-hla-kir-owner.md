@@ -1,0 +1,1 @@
+- The callability section no longer lists HLA-DRB3, HLA-DRB4 and the KIR genes that only GRCh38's ALT scaffolds hold as genes "no other step calls". Step 08 types them with T1K, so `assets/callability_genes.tsv` now names `hla` or `kir` as their owner, and the report says whether step 08 (or its opt-in KIR pass) ran for the sample.
