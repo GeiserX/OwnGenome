@@ -1,2 +1,2 @@
-report-render	m-mito-ok	m-mito-ok.txt	the mtDNA copy-number note says an exome can pass the read floor and still get a number, which means nothing for an exome
-report-render	m-mito-ok	m-mito-ok.html	the mtDNA copy-number note says an exome can pass the read floor and still get a number, which means nothing for an exome
+report-render	m-mito-ok	m-mito-ok.txt	the mtDNA copy-number note says step 20 gives no number for an exome run with MODEL_TYPE=WES, and that an exome run without it can pass the read floor and still get a number, which means nothing for an exome
+report-render	m-mito-ok	m-mito-ok.html	the mtDNA copy-number note says step 20 gives no number for an exome run with MODEL_TYPE=WES, and that an exome run without it can pass the read floor and still get a number, which means nothing for an exome
