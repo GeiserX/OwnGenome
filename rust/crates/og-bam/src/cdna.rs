@@ -158,7 +158,7 @@ impl Exons {
     }
 
     /// The BED's name for the BAM's contig `contig`: itself, or with `chr`
-    /// added or removed, as [`bam_contig`] finds the BAM's name for a hit;
+    /// added or removed, as `bam_contig` finds the BAM's name for a hit;
     /// none when the BED has no exon there.
     pub fn contig<'a>(&'a self, contig: &str) -> Option<&'a str> {
         [
