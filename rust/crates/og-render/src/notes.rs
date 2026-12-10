@@ -153,7 +153,9 @@ pub const BLOODTYPE_NOTE: &str = "Predicted from the DNA at the variants that de
 pub const ARCHAIC_NOTE: &str = "An estimate from IBDmix against the Altai and Vindija Neanderthals and the Altai \
     Denisovan: a segment counts when either copy carries it, and part of what any person \
     gets is old shared ancestry, not gene flow (Africans get some too). Every segment: \
-    archaic/<sample>_archaic_segments.tsv; docs/43-archaic.md says where the numbers end.";
+    archaic/<sample>_archaic_segments.tsv; docs/43-archaic.md says where the numbers end. A gene \
+    listed beside a segment overlaps it; this says nothing about whether you carry an archaic \
+    change in that gene or about any health effect.";
 pub const CHIP_NOTE: &str = "Clonal haematopoiesis is common with age and most people with it never get a blood \
     cancer: a call here is not a diagnosis. A call is a change in a CHIP gene's published \
     classes, found by Mutect2 without a matched normal; one at a VAF of 35% or more is left \

@@ -47,6 +47,9 @@ const VCF_HEAD: &str =
     "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
 const ARCHAICS: [&str; 3] = ["Altai", "Vindija", "Denisova"];
 
+/// What the step's caveat and the reports' note say of a listed gene.
+const OVERLAP: &str = "A gene listed beside a segment overlaps it; this says nothing about whether you carry an archaic change in that gene or about any health effect.";
+
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
@@ -903,6 +906,16 @@ fn the_report_merges_segments_and_both_reports_read_it() {
     assert!(summ["longest_1"].contains("GENEA"));
     let txt = std::fs::read_to_string(p(&d, "out/S1_archaic.txt")).unwrap();
     assert!(txt.contains("An estimate, not a measurement."), "{txt}");
+    // A gene is listed because it overlaps the segment, and the text says
+    // that this is no archaic change in it and no health effect.
+    assert!(txt.contains("overlapping genes: GENEA"), "{txt}");
+    assert!(!txt.contains("  genes: "), "{txt}");
+    assert!(txt.contains(OVERLAP), "{txt}");
+    assert!(
+        summ["longest_1"].contains("; overlapping genes: GENEA"),
+        "{}",
+        summ["longest_1"]
+    );
     let (code, err) = og(&[
         "report",
         "--sample",
@@ -944,6 +957,10 @@ fn the_report_merges_segments_and_both_reports_read_it() {
     );
     assert!(lines[1].starts_with("Denisovan: 2.00%"), "{lines:?}");
     let (txt, page) = reports(&sd);
+    assert!(
+        txt.contains(OVERLAP) && page.contains(OVERLAP),
+        "both reports say what an overlapping gene means"
+    );
     let shares = "Neanderthal: 5.00% (0.5 Mb in 1 segments)";
     assert!(txt.contains(shares), "the text report: {txt}");
     assert!(
