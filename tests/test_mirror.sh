@@ -466,7 +466,12 @@ printf 'built file\n' > "${T}/built"
 SD=$(sha "${T}/built") AD="mirror-$(printf %.12s "$(sha "${T}/built")")-d.cram"
 cat > "${T}/build/hdr.sh" <<EOF2
 echo x >> "${T}/build.log"
-if [ "\${FAKE_BUILD:-}" = other ]; then printf 'other\\n' > "\$1"; else cp "${T}/built" "\$1"; fi
+case "\${FAKE_BUILD:-}" in
+  other) printf 'other\\n' > "\$1" ;;
+  fail) echo "recipe exited nonzero" >&2; exit 1 ;;
+  race) cp "${T}/built" "${T}/rel/${AD}"; echo "recipe exited nonzero after concurrent publish" >&2; exit 1 ;;
+  *) cp "${T}/built" "\$1" ;;
+esac
 EOF2
 { echo "$H"; printf 'smoke/d.cram\t%s\t11\tbuild:hdr\t%s\tsmoke:SAMTOOLS_HTTPS_IMAGE\n' "$SD" "$AD"; } > "${T}/build.tsv"
 export MIRROR_BUILD_DIR="${T}/build"
@@ -481,6 +486,24 @@ MIRROR_LIST="${T}/build.tsv" FAKE_BUILD=other run bp1 mirror-first publish fixtu
 if [ "$RC" -ne 0 ] && has bp1 '::error::Mirror: smoke/d.cram: build:hdr gave sha256 .*the list pins' && [ ! -s "$FAKE_UPLOADS" ]; then
   ok "publish, a recipe that makes other bytes than the pin: red, nothing uploaded"
 else cat "${T}/bp1.out"; no "publish, a recipe that makes other bytes: red"; fi
+MIRROR_LIST="${T}/build.tsv" FAKE_BUILD=fail run bp1_fail mirror-first publish fixture-test
+if [ "$RC" -ne 0 ] && has bp1_fail '::error::Mirror: smoke/d.cram: .* still missing' && [ ! -s "$FAKE_UPLOADS" ]; then
+  ok "publish, a build: recipe that exits nonzero and stays missing: red"
+else cat "${T}/bp1_fail.out"; no "publish, a build: recipe that exits nonzero and stays missing: red"; fi
+MIRROR_LIST="${T}/build.tsv" FAKE_UPLOAD=fail run bp1_upfail mirror-first publish fixture-test
+if [ "$RC" -ne 0 ] && has bp1_upfail '::error::Mirror: smoke/d.cram: .* still missing' && [ ! -e "${T}/rel/${AD}" ]; then
+  ok "publish, a build: upload that fails and stays missing: red"
+else cat "${T}/bp1_upfail.out"; no "publish, a build: upload that fails and stays missing: red"; fi
+MIRROR_LIST="${T}/build.tsv" FAKE_BUILD=race run bp1_race mirror-first publish fixture-test
+if [ "$RC" -eq 0 ] && has bp1_race 'another run uploaded' && [ "$(sha "${T}/rel/${AD}")" = "$SD" ]; then
+  ok "publish, a build: recipe that fails after a concurrent publisher uploaded the asset: green"
+else cat "${T}/bp1_race.out"; no "publish, a build: recipe that fails after a concurrent publisher uploaded: green"; fi
+rm -f "${T}/rel/${AD}"
+MIRROR_LIST="${T}/build.tsv" FAKE_UPLOAD=race run bp1_uprace mirror-first publish fixture-test
+if [ "$RC" -eq 0 ] && has bp1_uprace 'another run uploaded' && [ "$(sha "${T}/rel/${AD}")" = "$SD" ]; then
+  ok "publish, a build: upload that loses a race to a concurrent publisher: green"
+else cat "${T}/bp1_uprace.out"; no "publish, a build: upload race to a concurrent publisher: green"; fi
+rm -f "${T}/rel/${AD}"; : > "$FAKE_UPLOADS"
 MIRROR_LIST="${T}/build.tsv" run bp2 mirror-first publish fixture-test
 if [ "$RC" -eq 0 ] && grep -qx "$AD" "$FAKE_UPLOADS" && [ "$(sha "${T}/rel/${AD}")" = "$SD" ]; then
   ok "publish: a build: row is made by its recipe, held to its sha256 and uploaded"
@@ -520,5 +543,27 @@ for pin in bad good; do
     else cat "${T}/smoke-good.out" "${T}/docker.log"; no "image-smoke.sh, the right pin: the image runs with SMOKE_MIRROR"; fi
   fi
 done
+# With retained SMOKE_WORK, replacing the mirror asset must still fail before
+# the HTTPS row runs (a stale local cache in SMOKE_WORK must not bypass it).
+printf 'replaced bytes\n' > "${T}/mirror/${AD}"
+: > "${T}/docker.log"; RC=0
+FAKE_DOCKER_LOG="${T}/docker.log" MIRROR_LIST="${T}/build.tsv" SMOKE_TABLE="${T}/smoke.tsv" SMOKE_WORK="${T}/smoke-w" \
+  bash "${REPO}/scripts/ci/image-smoke.sh" SAMTOOLS_HTTPS_IMAGE > "${T}/smoke-retained.out" 2>&1 || RC=$?
+ran=$(grep -c '^run .*samtools view -H' "${T}/docker.log" || true)
+if [ "$RC" -ne 0 ] && [ "$ran" -eq 0 ] && grep -q '::error::Mirror: smoke/d.cram' "${T}/smoke-retained.out" && grep -q 'the image did not run' "${T}/smoke-retained.out"; then
+  ok "image-smoke.sh, retained SMOKE_WORK with replaced mirror asset: re-checks SMOKE_MIRROR and fails before the image runs"
+else cat "${T}/smoke-retained.out" "${T}/docker.log"; no "image-smoke.sh, retained SMOKE_WORK with replaced mirror asset: fails before the image runs"; fi
+# Even for an https:// source row, an asset read via SMOKE_MIRROR must match on
+# SMOKE_MIRROR itself rather than falling back to live.test and running with
+# bad bytes at SMOKE_MIRROR.
+cp "${T}/built" "${T}/live/d.cram"
+{ echo "$H"; printf 'smoke/d.cram\t%s\t11\thttps://live.test/d.cram\t%s\tsmoke:SAMTOOLS_HTTPS_IMAGE\n' "$SD" "$AD"; } > "${T}/https-smoke.tsv"
+rm -rf "${T}/smoke-w2"; : > "${T}/docker.log"; RC=0
+FAKE_DOCKER_LOG="${T}/docker.log" MIRROR_LIST="${T}/https-smoke.tsv" SMOKE_TABLE="${T}/smoke.tsv" SMOKE_WORK="${T}/smoke-w2" \
+  bash "${REPO}/scripts/ci/image-smoke.sh" SAMTOOLS_HTTPS_IMAGE > "${T}/smoke-nofallback.out" 2>&1 || RC=$?
+ran=$(grep -c '^run .*samtools view -H' "${T}/docker.log" || true)
+if [ "$RC" -ne 0 ] && [ "$ran" -eq 0 ] && grep -q '::error::Mirror: smoke/d.cram' "${T}/smoke-nofallback.out" && grep -q 'the image did not run' "${T}/smoke-nofallback.out"; then
+  ok "image-smoke.sh, replaced SMOKE_MIRROR asset on an https source row: fails without falling back to source"
+else cat "${T}/smoke-nofallback.out" "${T}/docker.log"; no "image-smoke.sh, replaced SMOKE_MIRROR asset on an https source row: fails without falling back to source"; fi
 
 exit "$failed"
