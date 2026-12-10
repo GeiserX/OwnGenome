@@ -173,7 +173,9 @@ jobs:
             exit 0
           fi
           have=""
-          if gh release download "$tag" -R "$GITHUB_REPOSITORY" -p MANIFEST.txt -D "${RUNNER_TEMP}/manifest" 2>/dev/null; then
+          # retry: one 503 here would rebuild the fixture for nothing.
+          . tests/smoke/retry.sh
+          if retry gh release download "$tag" -R "$GITHUB_REPOSITORY" -p MANIFEST.txt -D "${RUNNER_TEMP}/manifest" 2>/dev/null; then
             have=$(awk '/^build_script_sha256:/ {print $2}' "${RUNNER_TEMP}/manifest/MANIFEST.txt")
           fi
           if [ "$REBUILD" = "true" ] || [ -z "$have" ]; then

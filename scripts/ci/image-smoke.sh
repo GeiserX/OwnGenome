@@ -409,15 +409,18 @@ hsam() { hrun "$SAMTOOLS_IMAGE" samtools "$@"; }
 hbcf() { hrun "$BCFTOOLS_IMAGE" bcftools "$@"; }
 
 # ---------------------------------------------------------------- fixture
+# retry CMD...: 5 tries, 10 s apart, so one 503 from GitHub does not fail a row.
+# shellcheck source=tests/smoke/retry.sh
+. "${SMOKE_DIR}/retry.sh"
 fx_get() {
   local f
   mkdir -p "$FX"
   if [ ! -s "${FX}/SHA256SUMS" ]; then
-    gh release download "$TAG" -R "$GH_REPO" -p SHA256SUMS -D "$FX" --clobber || return 1
+    retry gh release download "$TAG" -R "$GH_REPO" -p SHA256SUMS -D "$FX" --clobber || return 1
   fi
   for f in "$@"; do
     if [ ! -s "${FX}/${f}" ]; then
-      gh release download "$TAG" -R "$GH_REPO" -p "$f" -D "$FX" --clobber || return 1
+      retry gh release download "$TAG" -R "$GH_REPO" -p "$f" -D "$FX" --clobber || return 1
     fi
     (cd "$FX" && grep -E "  ${f//./\\.}\$" SHA256SUMS | sha256sum --quiet -c -) || {
       echo "fixture file ${f} does not match SHA256SUMS" >&2; rm -f "${FX}/${f}"; return 1; }
