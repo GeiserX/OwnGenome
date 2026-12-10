@@ -131,7 +131,7 @@ TREE_LINE="Current tree: not installed (${YTREE}); run scripts/setup.sh --yleaf-
 if $TREE; then
   TREE_LINE=$(run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 1 --memory 4g "$YLEAF_IMAGE" \
     /pgp-bin/og y tree-place --tree-dir "$(cpath "$YTREE")" --pileup "${O}/tree_pileup.txt" \
-      --sample "$SAMPLE" --out-prefix "${O}/${SAMPLE}")
+      --sample "$SAMPLE" --out-prefix "${O}/${SAMPLE}" --yleaf "${O}/yleaf/hg_prediction.hg")
   rm -f "${OUTDIR}/tree_positions.txt" "${OUTDIR}/tree_pileup.txt"
 fi
 

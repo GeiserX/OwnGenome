@@ -666,6 +666,7 @@ pub fn y_tree(c: &Ctx<'_>) -> Out {
         ("conflict", "Conflict"),
         ("conflict_support", "Conflict_support"),
         ("terminal_support", "Terminal_support"),
+        ("yleaf_relation", "Yleaf_relation"),
     ] {
         if t.has(col) {
             out.put(k, s(&or_dot(r, col)));
@@ -1773,6 +1774,19 @@ S\tN150-115\t9\t18\t0\t5\t.\t6108\t10\tsynthetic\ttables\t.\t6376\t0.783\tN668-5
         assert_eq!(m.get("conflict"), Some(&Value::Str("N668-51".into())));
         assert_eq!(m.get("conflict_support"), Some(&Value::Str("1".into())));
         assert_eq!(m.get("terminal_support"), Some(&Value::Str("10".into())));
+        assert!(!m.contains_key("yleaf_relation"));
+        // Red first: where Yleaf's branch sits on the current tree was dropped.
+        d.put(
+            "y_haplogroup/S_y_tree.txt",
+            "Sample_name\tHg\tLevel\tPath_derived\tPath_ancestral\tPath_no_call\tAncestral_in_terminal\tSNPs_called\tMin_depth\tTree\tPositions\tOutvoted_ancestral\tInformative_callable\tPath_breadth\tConflict\tConflict_support\tTerminal_support\tYleaf_relation\n\
+S\tN150-115\t9\t18\t0\t5\t.\t6108\t10\tsynthetic\ttables\t.\t6376\t0.783\t.\t.\t.\tother lineage\n",
+        );
+        let (_, v) = y_tree(&c).unwrap().unwrap();
+        let Value::Object(m) = v else { panic!() };
+        assert_eq!(
+            m.get("yleaf_relation"),
+            Some(&Value::Str("other lineage".into()))
+        );
         // Legacy file without the 5 columns omits those keys for compatibility.
         d.put(
             "y_haplogroup/S_y_tree.txt",
