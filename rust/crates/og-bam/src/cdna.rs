@@ -905,7 +905,7 @@ fn linked(ex: &Exons, contig: &str, found: &Junctions, j: (i64, i64), k: (i64, i
 /// The listed loci of one contig, by position: junctions with
 /// [`MIN_READS`] reads, grouped while each donor lies within [`LOCUS_GAP`]
 /// of the group's furthest acceptor, then split into the junctions
-/// [`linked`] to each other, each part kept with [`MIN_JUNCTIONS`] or more.
+/// `linked` to each other, each part kept with [`MIN_JUNCTIONS`] or more.
 pub fn loci(ex: &Exons, contig: &str, found: &Junctions) -> Vec<Locus> {
     let mut kept: Vec<(i64, i64)> = found
         .iter()
