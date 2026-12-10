@@ -1,0 +1,1 @@
+- `docs/ownhealth.md` says that with secondary findings off, a TGFBR1 finding goes to OwnHealth with the sensitivity reason `cancer_predisposition`, although TGFBR1 is a cardiovascular gene (Loeys-Dietz syndrome) whose risk is aortic dissection, not cancer.
