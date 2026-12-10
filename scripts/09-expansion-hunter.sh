@@ -45,6 +45,27 @@ done
 
 mkdir -p "$OUTPUT_DIR"
 
+# Short reads only. ExpansionHunter sizes a repeat from reads of one fixed
+# length (spanning, flanking and in-repeat reads); on PacBio or Oxford
+# Nanopore reads it still writes sizes, but they are not valid. A BAM whose
+# read groups say PL:PACBIO or PL:ONT gets no run: the earlier results are
+# removed and <sample>_eh_not_run.txt says why, which step 9b and the
+# report read.
+NOT_RUN="${OUTPUT_DIR}/${SAMPLE}_eh_not_run.txt"
+LONG_READS=$(run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "${OG_IMAGE}" \
+  /pgp-bin/og longread platform "$(cpath "$BAM")")
+if [ -n "$LONG_READS" ]; then
+  rm -f "${OUTPUT_DIR}/${SAMPLE}_eh.vcf" "${OUTPUT_DIR}/${SAMPLE}_eh.json" \
+    "${OUTPUT_DIR}/${SAMPLE}_eh_realigned.bam" "${OUTPUT_DIR}/${SAMPLE}_eh_catalog.json" \
+    "${OUTPUT_DIR}/${SAMPLE}_eh_stranger.vcf" "${OUTPUT_DIR}/${SAMPLE}_rfc1_motif.tsv" \
+    "${OUTPUT_DIR}/${SAMPLE}_str_motifs.tsv"
+  echo "not run: long reads (PL:${LONG_READS// /, PL:}); ExpansionHunter sizes repeats from short reads" > "$NOT_RUN"
+  echo "ExpansionHunter $(cat "$NOT_RUN")"
+  echo "TRGT (PacBio) or Straglr (ONT) size repeats from long reads; see docs/long-read-guide.md."
+  exit 0
+fi
+rm -f "$NOT_RUN"
+
 # ExpansionHunter v5.0.0 via biocontainer
 # The variant catalog (31 pathogenic GRCh38 loci) is bundled inside the container
 # at /usr/local/share/ExpansionHunter/variant_catalog/grch38/variant_catalog.json
