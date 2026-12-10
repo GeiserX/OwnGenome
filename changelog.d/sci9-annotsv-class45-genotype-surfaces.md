@@ -1,0 +1,1 @@
+- The live structural-variant card and each live class 4 or 5 SV finding now give the reports' genotype caveat beside the SV caller's genotype: a call from short reads can miss or misjudge one of the two copies, so confirm it by another method before reading it as one copy or both.
