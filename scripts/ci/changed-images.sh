@@ -131,19 +131,21 @@ changed() {
   done < <(rows "$table")
   rm -f "$old" "$oldtab"
 
-  # Images whose mirrored files (tests/fixtures/mirrors.tsv, smoke:VAR) changed.
-  local mlist="${root}/tests/fixtures/mirrors.tsv" mlines
-  if grep -qx 'scripts/ci/mirror\.sh' <<< "$files"; then
-    mlines=$(cat "$mlist" 2>/dev/null || true)
-    [ -z "$mlines" ] || echo "scripts/ci/mirror.sh changed: every row of an image with mirrored files" >&2
-  elif grep -qx 'tests/fixtures/mirrors\.tsv' <<< "$files"; then
-    mlines=$(comm -3 <(git -C "$root" show "${base}:tests/fixtures/mirrors.tsv" 2>/dev/null | sort) <(sort "$mlist" 2>/dev/null) || true)
+  # Images whose mirrored files (tests/fixtures/mirrors.tsv, smoke:VAR) changed:
+  # the rows added, changed or removed, and every current row when
+  # scripts/ci/mirror.sh changed.
+  local mlist="${root}/tests/fixtures/mirrors.tsv" mlines=""
+  if grep -qx 'tests/fixtures/mirrors\.tsv' <<< "$files"; then
+    mlines=$(comm -3 <(git -C "$root" show "${base}:tests/fixtures/mirrors.tsv" 2>/dev/null | sort) <(sort "$mlist" 2>/dev/null) | sed 's/^\t//' || true)
+  fi
+  if grep -qx 'scripts/ci/mirror\.sh' <<< "$files" && [ -s "$mlist" ]; then
+    echo "scripts/ci/mirror.sh changed: every row of an image with mirrored files" >&2
+    mlines+=$'\n'$(cat "$mlist")
   fi
   while read -r var; do
-    [ -n "$var" ] || continue
     echo "mirrored files changed: ${var}" >&2
     pick[$var]=all
-  done < <(grep -oE '(^|,|[[:space:]])smoke:[A-Z0-9_]+_IMAGE(,|$)' <<< "${mlines:-}" | grep -oE '[A-Z0-9_]+_IMAGE' | sort -u)
+  done < <(awk -F'\t' 'NF >= 6 { n = split($6, c, ","); for (i = 1; i <= n; i++) if (c[i] ~ /^smoke:[A-Z0-9_]+_IMAGE$/) print substr(c[i], 7) }' <<< "$mlines" | sort -u)
 
   # Rows that read a changed file of tests/smoke/, directly or through another
   # file there that reads it.
@@ -302,7 +304,7 @@ self_test() {
   printf 'x\n' > "${tmp}/tests/smoke/c_panel.bed"
   printf 'notes\n' > "${tmp}/tests/smoke/README.md"
   mkdir -p "${tmp}/tests/fixtures" "${tmp}/scripts/ci"
-  printf 'path\tsha256\tbytes\tsource\tassets\tcases\ncase/x\t1\t1\thttps://x.test/x\tmirror-x\tsome-case-1\nsmoke/y\t1\t1\thttps://x.test/y\tmirror-y\tsome-case-1,smoke:C_IMAGE\n' \
+  printf 'path\tsha256\tbytes\tsource\tassets\tcases\ncase/x\t1\t1\thttps://x.test/x\tmirror-x\tsome-case-1\nsmoke/y\t1\t1\thttps://x.test/y\tmirror-y\tsome-case-1,smoke:C_IMAGE\nsmoke/z\t1\t1\thttps://x.test/z\tmirror-z\tsmoke:A_IMAGE,smoke:B_IMAGE\n' \
     > "${tmp}/tests/fixtures/mirrors.tsv"
   printf 'true\n' > "${tmp}/scripts/ci/mirror.sh"
   git -C "$tmp" init -q
@@ -363,6 +365,9 @@ self_test() {
   sub $'s|^smoke/y\t1|smoke/y\t2|' "${tmp}/tests/fixtures/mirrors.tsv"
   expect "a changed pin of a smoke:VAR row of mirrors.tsv picks that image" "C_IMAGE"
   reset
+  sub $'s|^smoke/z\t1|smoke/z\t2|' "${tmp}/tests/fixtures/mirrors.tsv"
+  expect "a changed row read by two smoke:VAR consumers picks both images" "A_IMAGE | B_IMAGE"
+  reset
   sub $'s|^case/x\t1|case/x\t2|' "${tmp}/tests/fixtures/mirrors.tsv"
   expect "a changed mirrors.tsv row that names no smoke row picks nothing" ""
   reset
@@ -370,7 +375,9 @@ self_test() {
   expect "a smoke:VAR row gone from mirrors.tsv picks that image" "C_IMAGE"
   reset
   echo '# changed' >> "${tmp}/scripts/ci/mirror.sh"
-  expect "a change to scripts/ci/mirror.sh picks every image with mirrored files" "C_IMAGE"
+  expect "a change to scripts/ci/mirror.sh picks every image with mirrored files" "A_IMAGE | B_IMAGE | C_IMAGE"
+  sub '\|^smoke/z|d' "${tmp}/tests/fixtures/mirrors.tsv"
+  expect "mirror.sh and a removed smoke:VAR row changed together: the removed row's images too" "A_IMAGE | B_IMAGE | C_IMAGE"
   reset
   got=$( (unset SMOKE_FULL_LABEL; export TIP=yes; changed "$tmp" HEAD) 2>&1 >/dev/null; echo "rc=$?")
   if grep -q 'TIP=yes (want true or false)' <<< "$got" && grep -q 'rc=2' <<< "$got"; then echo "[PASS] TIP=yes exits 2 with its reason"
