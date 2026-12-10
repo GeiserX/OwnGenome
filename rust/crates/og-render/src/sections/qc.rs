@@ -11,7 +11,7 @@ use crate::model::{
     py_eq, truthy,
 };
 use crate::notes::{COVERAGE_NOTE, KARYOTYPE_NOTE, stale_note};
-use crate::sections::coverage::mean_depth;
+use crate::sections::coverage::{THIN_EXOME_NOTE, mean_depth, thin_exome};
 use crate::text;
 
 /// The four summary keys of the section, in the order their notes show.
@@ -211,6 +211,12 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         Some(md) => format!("  Mean depth: {md}"),
         None => "  Mean depth: not available".to_owned(),
     });
+    if thin_exome(s)? {
+        if let Some(last) = w.last_mut() {
+            last.push_str("  ** LOW DEPTH OVER THE CAPTURE REGIONS **");
+        }
+        w.push(format!("  {THIN_EXOME_NOTE}"));
+    }
     if rdc.state.ran() {
         let flag = if is_str(rdc.get("read_count_check")?, "mismatch") {
             "  ** READS LOST IN ALIGNMENT **"
@@ -305,10 +311,16 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         ),
         _ => Inline::Text(or_text(inferred, "not available")?),
     };
+    let depth = mean_depth(s)?.unwrap_or_else(|| "not available".to_owned());
+    let thin = thin_exome(s)?;
     let mut body = vec![
         stat(
             "Mean depth",
-            Inline::Text(mean_depth(s)?.unwrap_or_else(|| "not available".to_owned())),
+            if thin {
+                badge(depth, Colour::Red)
+            } else {
+                Inline::Text(depth)
+            },
         ),
         stat("Inferred sex (indexcov)", sex),
         stat(
@@ -374,10 +386,13 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         ));
     }
     let mut caveats = Vec::new();
+    if thin {
+        caveats.push(THIN_EXOME_NOTE);
+    }
     for line in karyotype_lines(s)? {
         let named = line.split_once(": ").map_or("", |(_, b)| b).to_owned();
         body.push(stat("Sex chromosomes", badge(named, Colour::Red)));
-        if caveats.is_empty() {
+        if !caveats.contains(&KARYOTYPE_NOTE) {
             caveats.push(KARYOTYPE_NOTE);
         }
     }
@@ -543,6 +558,63 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
         );
         for report in [&txt, &page] {
             assert!(!report.contains("The same person as"), "{report}");
+        }
+    }
+
+    /// Both reports of a run whose coverage section holds `coverage`.
+    fn coverage_reports(coverage: &str) -> [String; 2] {
+        let summary = Summary::parse(&format!(
+            r#"{{"sample": "S", "generated_utc": "2026-01-02 03:04 UTC",
+                "run": {{"started_utc": null, "declared_sex": "male"}},
+                "databases": {{"clinvar_release": null, "cpsr_clinvar_release": null, "hla_database": null}},
+                "cyp2d6": null, "manifest": [], "not_run": [], "not_assessed": [],
+                "sections": {{"coverage": {{"state": "ok", "data": {coverage}}}}}}}"#
+        ))
+        .unwrap();
+        [
+            text::report(&summary).unwrap(),
+            html::report(&summary).unwrap(),
+        ]
+    }
+
+    #[test]
+    fn an_exome_read_near_zero_over_its_capture_regions_is_flagged() {
+        // A GRCh37/hg19 capture BED on the GRCh38 run: mosdepth measured
+        // wrong-build intervals, so the on-target mean is near zero.
+        let [txt, page] = coverage_reports(r#"{"mean_depth": 1.2, "on_target": true}"#);
+        assert!(
+            txt.contains("  Mean depth: 1.2x  ** LOW DEPTH OVER THE CAPTURE REGIONS **\n"),
+            "{txt}"
+        );
+        assert!(txt.contains(super::THIN_EXOME_NOTE), "{txt}");
+        assert!(super::THIN_EXOME_NOTE.contains("GRCh37/hg19"));
+        assert!(page.contains(&stat("Mean depth", "red", "1.2x")), "{page}");
+        assert!(
+            page.contains("a GRCh37/hg19 BED on this GRCh38 run"),
+            "{page}"
+        );
+    }
+
+    #[test]
+    fn a_well_read_exome_and_a_thin_genome_are_not_flagged() {
+        // 9.9x of a whole genome is no capture problem; 80x of an exome is fine.
+        for coverage in [
+            r#"{"mean_depth": 80.0, "on_target": true}"#,
+            r#"{"mean_depth": 9.9}"#,
+            r#"{"mean_depth": null, "on_target": true}"#,
+        ] {
+            let [txt, page] = coverage_reports(coverage);
+            assert!(
+                !txt.contains("LOW DEPTH OVER THE CAPTURE"),
+                "{coverage}: {txt}"
+            );
+            assert!(!page.contains("GRCh37/hg19 BED"), "{coverage}: {page}");
+            assert!(
+                !page.contains(
+                    r#"<span class="label">Mean depth</span><span class="value"><span class="badge"#
+                ),
+                "{coverage}: {page}"
+            );
         }
     }
 

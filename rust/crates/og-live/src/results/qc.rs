@@ -1,4 +1,5 @@
 use super::*;
+use og_render::sections::coverage::{THIN_EXOME_NOTE, thin_exome};
 use og_render::sections::qc;
 use og_summary::callability::{CALLABLE_SHARE, OwnerCounts, OwnerStatus, format_percent};
 use pycompat::fmt::fixed;
@@ -81,6 +82,9 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     || possible.is_some();
             }
             out.lines = qc::karyotype_lines(summary)?;
+            if thin_exome(summary)? {
+                out.lines.insert(0, THIN_EXOME_NOTE.to_owned());
+            }
             out.attention |= !out.lines.is_empty();
             out.links = vec!["multiqc", "fastp", "_fastp"];
         }
@@ -172,6 +176,22 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
 }
 
 pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
+    // A coverage section it cannot read is the card's to report.
+    if thin_exome(summary).unwrap_or(false) {
+        found.push(
+            Finding::new(
+                Level::Trust,
+                "qc",
+                &["thin-exome"],
+                "The exome's capture regions were barely read",
+                THIN_EXOME_NOTE,
+            )
+            .evidence(
+                "Mean depth over the capture regions",
+                val(data(summary, "coverage"), "mean_depth"),
+            ),
+        );
+    }
     let d = data(summary, "sample_qc");
     if string(d, "sex_check") == "mismatch" {
         found.push(Finding::new(Level::Trust, "qc", &["sex"], "Declared and measured sex differ",
@@ -239,6 +259,42 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_exome_read_near_zero_over_its_capture_regions_needs_reading_first() {
+        let thin = Summary::parse(
+            r#"{"sections":{"coverage":{"state":"ok","data":{"mean_depth":1.2,"on_target":true}}}}"#,
+        )
+        .unwrap();
+        let shown = card("qc", &thin).unwrap();
+        assert!(shown.attention);
+        assert_eq!(
+            shown.lines.first().map(String::as_str),
+            Some(THIN_EXOME_NOTE)
+        );
+        let mut found = Vec::new();
+        findings(&thin, &mut found);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].level, Level::Trust);
+        assert_eq!(
+            found[0].title,
+            "The exome's capture regions were barely read"
+        );
+
+        for data in [
+            r#"{"mean_depth":80.0,"on_target":true}"#,
+            r#"{"mean_depth":1.2}"#,
+        ] {
+            let summary = Summary::parse(&format!(
+                r#"{{"sections":{{"coverage":{{"state":"ok","data":{data}}}}}}}"#
+            ))
+            .unwrap();
+            assert!(!card("qc", &summary).unwrap().attention, "{data}");
+            let mut found = Vec::new();
+            findings(&summary, &mut found);
+            assert!(found.is_empty(), "{data}");
+        }
+    }
 
     #[test]
     fn live_qc_facts_qualify_uncertain_evidence() {

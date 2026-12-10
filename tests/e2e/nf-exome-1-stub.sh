@@ -18,7 +18,9 @@
 #      --exome, INDEXCOV and the whole-genome steps run;
 #   4. the stops: WES without --capture_bed, --capture_bed without WES, an
 #      unknown model, WES without sample_qc, WES with --intervals, a capture
-#      BED whose contigs are not the reference's (plain and bgzipped).
+#      BED whose contigs are not the reference's (plain and bgzipped), and a
+#      chr-named BED of another build: an interval past the end of its
+#      contig in the reference, or a header that names hg19.
 # The options checked in 1 and 3 are built by one function per module that
 # both the script and the stub call, so a change to what runs shows here.
 # The stubs only touch files; nothing here needs a database or an image.
@@ -28,7 +30,14 @@ command -v nextflow >/dev/null || { fail "nextflow is not on PATH"; finish; }
 
 ST="${REPO}/assets/stub"
 BED="${CASE_TMP}/capture_regions.bed"
-printf 'chr1\t1000\t2000\tEXON1\nchr2\t5000\t5300\tEXON2\n' > "$BED"
+# The stub reference has one contig, chr1 of 10 bp; chr2 is not in it.
+printf 'chr1\t2\t8\tEXON1\nchr2\t5000\t5300\tEXON2\n' > "$BED"
+# chr names, but intervals past chr1's end in the reference (another build)
+PAST="${CASE_TMP}/capture_past_end.bed"
+printf 'chr1\t1000\t2000\tEXON1\nchr2\t5000\t5300\tEXON2\n' > "$PAST"
+# chr names and intervals that fit, under a track line that names hg19
+TAGGED="${CASE_TMP}/capture_hg19_tag.bed"
+printf 'track name=kit db=hg19\nchr1\t2\t8\tEXON1\n' > "$TAGGED"
 # The same regions named as b37 names them ('1', not 'chr1')
 NOCHR="${CASE_TMP}/capture_nochr.bed"
 printf '1\t1000\t2000\tEXON1\n2\t5000\t5300\tEXON2\n' > "$NOCHR"
@@ -152,7 +161,17 @@ stub_run nochr-gz --model_type WES --capture_bed "${NOCHR}.gz" --tools mosdepth,
 check "WES, a bgzipped BED named 1 not chr1: the run stops (exit ${RC})" test "$RC" -ne 0
 check "WES, a bgzipped BED named 1 not chr1: the message names the contigs" has "none of its contigs \\(1, 2\\) is in the reference" "$LOG"
 
-for n in no-bed bed-only bad-model no-qc intervals nochr nochr-gz; do
+stub_run past-end --model_type WES --capture_bed "$PAST" --tools mosdepth,sample_qc,hla_typing
+check "WES, a chr-named BED past chr1's end: the run stops (exit ${RC})" test "$RC" -ne 0
+check "WES, a chr-named BED past chr1's end: the message names the interval" \
+  has "end past the end of their contig in the reference, the first chr1:1000-2000" "$LOG"
+check "WES, a chr-named BED past chr1's end: the message names liftOver" has "hg19ToHg38 chain" "$LOG"
+
+stub_run hg19-tag --model_type WES --capture_bed "$TAGGED" --tools mosdepth,sample_qc,hla_typing
+check "WES, a BED whose header names hg19: the run stops (exit ${RC})" test "$RC" -ne 0
+check "WES, a BED whose header names hg19: the message says so" has "its header names another build" "$LOG"
+
+for n in no-bed bed-only bad-model no-qc intervals nochr nochr-gz past-end hg19-tag; do
   check_eq "${n}: no task ran" "$(find "${CASE_TMP}/${n}/work" -name .command.run 2>/dev/null | wc -l | tr -d ' ')" 0
 done
 

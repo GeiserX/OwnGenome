@@ -58,6 +58,8 @@ Contact your sequencing provider or download from the capture kit vendor's websi
 
 > **If you cannot find your BED file:** Ask your sequencing provider directly. The lab that performed your sequencing knows exactly which capture kit was used and can provide the target regions file. Without it, coverage QC and some variant-calling adjustments cannot be applied correctly.
 
+> **A BED in the wrong build stops the run.** UCSC's hg19 and hg38 BEDs both name chromosomes `chr1`, `chr2` and so on, so the names do not show the build. The pipeline (`--capture_bed`) and step 16b (`CAPTURE_BED`) stop when an interval of the BED ends past the end of its chromosome in the GRCh38 reference, or when a `track`, `browser` or `#` header line names hg19, hg18, GRCh37, b37 or hs37d5 and no header line names hg38 or GRCh38. A whole-exome hg19 BED has targets past the GRCh38 end of several chromosomes, so it stops. A small hg19 panel with no such interval and no such header passes. Its reads then miss most targets, and the report shows the on-target mean depth in red, with a note, when it is under 10x.
+
 ---
 
 ## Per-Step WES Compatibility

@@ -142,6 +142,15 @@ if [ -n "${CAPTURE_BED:-}" ]; then
     echo "ERROR: CAPTURE_BED not found: ${CAPTURE_BED}" >&2
     exit 1
   fi
+  # A GRCh37/hg19 kit BED has chr names too: stop one whose intervals run
+  # past the reference's contig ends or whose header names an older build.
+  if [ ! -s "${REF_FASTA}.fai" ]; then
+    echo "WARNING: ${REF_FASTA}.fai not found: the build of CAPTURE_BED is checked from its header only." >&2
+  fi
+  if ! why=$(bash "${PGP_ROOT}/scripts/lib/capture-bed-check.sh" "$CAPTURE_BED" "${REF_FASTA}.fai"); then
+    echo "ERROR: ${why:-cannot read CAPTURE_BED ${CAPTURE_BED}}" >&2
+    exit 1
+  fi
   # Compute container-relative path for the BED file
   CAPTURE_BED_REL="${CAPTURE_BED#"${GENOME_DIR}/"}"
   BY_FLAG="/genome/${CAPTURE_BED_REL}"

@@ -242,6 +242,20 @@ workflow {
                       "${ref_contigs.take(3).join(', ')}, ...). The pipeline's reference is GRCh38 with chr names: " +
                       "use the kit's GRCh38 BED, or add chr to a BED named like '1' (sed 's/^/chr/'; chrMT is chrM)."
             }
+            // Names do not tell the build: a GRCh37/hg19 kit BED has chr names
+            // too. scripts/lib/capture-bed-check.sh, which step 16b also runs,
+            // stops a BED with an interval past its contig's end in the
+            // reference, or a header naming an older build. A BED in object
+            // storage is not checked here.
+            def build_check = capture.scheme != 'file' ? null :
+                ['bash', "${projectDir}/scripts/lib/capture-bed-check.sh", capture.toString(), ref_fai.toString()].execute()
+            def build_out = new StringBuilder()
+            def build_err = new StringBuilder()
+            build_check?.waitForProcessOutput(build_out, build_err)
+            if (build_check && build_check.exitValue() != 0) {
+                error "--capture_bed: " + (build_out.toString().trim() ?:
+                      "${params.capture_bed}: ${build_err.toString().trim()}")
+            }
         }
         def dropped = exome_dropped(tools_list)
         if (dropped) {
