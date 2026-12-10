@@ -1,0 +1,1 @@
+- At a multiallelic mtDNA site, each passing alternate allele is now read at its own fraction. A minor allele at AF 0.08 beside one at 0.90 gets its own low-AF row instead of being merged into a single 0.90 row. A minor heteroplasmic allele beside a near-homoplasmic one is no longer dropped. The heteroplasmy count is now a count of alleles.
