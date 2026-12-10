@@ -368,17 +368,21 @@ fn placeholders_and_panel_names_never_mark() {
 
 #[test]
 fn a_hit_without_the_condition_gets_no_new_field() {
-    // A hits VCF from before step 06 kept CLNDN: the row is as it was.
+    // A hits VCF from before step 06 kept CLNDN: no ClinVar condition and no
+    // mark, but the row still names the disease ACMG lists the gene for.
     let v = tier(ASSETS, vec![hit("chr10", 43_114_500, "RET", "")]);
     let m = sf_row(&v, 43_114_500);
     for k in [
         "clinvar_condition",
         "clinvar_condition_ids",
-        "acmg_phenotype",
         "condition_not_acmg",
     ] {
         assert!(!m.contains_key(k), "{k} in {m:?}");
     }
+    assert!(
+        matches!(m.get("acmg_phenotype"), Some(Value::Str(p)) if !p.is_empty()),
+        "{m:?}"
+    );
 }
 
 #[test]

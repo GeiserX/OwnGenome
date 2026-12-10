@@ -105,6 +105,7 @@
        "gq": 40,
        "dp": 30,
        "ad": "15,15",
+       "acmg_phenotype": "MUTYH-associated polyposis",
        "genotype": "het"
       },
       {
@@ -119,6 +120,7 @@
        "gq": 50,
        "dp": 30,
        "ad": "28,2",
+       "acmg_phenotype": "Lynch syndrome",
        "genotype": "het"
       },
       {
@@ -133,6 +135,7 @@
        "gq": 12,
        "dp": 5,
        "ad": "3,4",
+       "acmg_phenotype": "hereditary hemochromatosis",
        "genotype": "hom"
       }
      ],
@@ -159,6 +162,7 @@
        "gq": null,
        "dp": null,
        "ad": null,
+       "acmg_phenotype": "hypertrophic cardiomyopathy",
        "genotype": "het",
        "source": "HIGH impact",
        "reason": "No genotype quality or read depth. Confirm with clinical testing"

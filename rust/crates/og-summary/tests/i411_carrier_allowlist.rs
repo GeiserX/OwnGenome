@@ -777,6 +777,30 @@ fn witness_does_not_attach_to_another_row() {
 }
 
 #[test]
+fn a_structural_row_names_the_condition_acmg_lists_its_gene_for() {
+    let mut sv = deletion("chr17:100000-100100", "0/1", ".", "BRCA1");
+    sv.clinical_common = Some("no".into());
+    let v = acmg_sf(&Inputs {
+        assets: ASSETS,
+        hits: None,
+        clinical: None,
+        deletions: &DeletionInputs {
+            annotsv: Ok(Some(vec![sv])),
+            step35: Ok(None),
+        },
+    })
+    .unwrap();
+    let Value::Array(rows) = &object(&v)["structural"] else {
+        panic!("{v:?}")
+    };
+    assert_eq!(rows.len(), 1, "{v:?}");
+    assert_eq!(
+        object(&rows[0]).get("acmg_phenotype"),
+        Some(&Value::Str("hereditary breast and ovarian cancer".into()))
+    );
+}
+
+#[test]
 fn partial_structural_genotype_stays_for_review() {
     let structural = |gt| {
         let mut sv = deletion("chr17:100000-100100", gt, ".", "BRCA1");

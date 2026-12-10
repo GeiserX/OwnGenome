@@ -1217,7 +1217,20 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
             x.apart = Some(format!("{}: {kind} allele", s.name));
         }
     }
-    let (svs, sv_checked, sv_note) = sf_structural(i.deletions, &rules);
+    let (mut svs, sv_checked, sv_note) = sf_structural(i.deletions, &rules);
+    // The disease ACMG lists each gene for, on every row: the cards name it
+    // in a finding's first sentence, whatever the row's source.
+    for x in clinvar
+        .iter_mut()
+        .chain(high.iter_mut())
+        .chain(svs.iter_mut())
+    {
+        if let Some(p) = pheno.get(&x.gene) {
+            x.fields
+                .entry("acmg_phenotype".into())
+                .or_insert_with(|| Value::Str(p.name.clone()));
+        }
+    }
 
     let (evidence, _, _) = locus_records(i.deletions);
     let combined = i
