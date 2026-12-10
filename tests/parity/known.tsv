@@ -793,3 +793,7 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# Intentional family prepare expectations: somalier's pedigree keeps every person.
+family	prepare-trio	out/family.ped	family.ped keeps every pedigree person with the parents the pedigree names, so somalier relate expects relatives joined through people who were not sequenced
+family	prepare-duo	out/family.ped	family.ped keeps every pedigree person with the parents the pedigree names, so somalier relate expects relatives joined through people who were not sequenced

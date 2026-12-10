@@ -236,11 +236,12 @@ fn prepare_writes_the_pedigrees_and_stops_on_a_bad_one() {
         assert_eq!(
             ped,
             [
-                "family\tdad\t-9\t-9\t1\t-9",
+                "family\tdad\tgrandpa\t-9\t1\t-9",
+                "family\tgrandpa\t-9\t-9\t1\t-9",
                 "family\tkid\tdad\tmum\t1\t-9",
                 "family\tmum\t-9\t-9\t2\t-9"
             ],
-            "somalier's pedigree: three rows, the kid with both parents, the unsequenced grandpa as -9"
+            "somalier's pedigree: every person, the kid with both parents, dad with the unsequenced grandpa"
         );
         let trios: Vec<String> = read(&d.j("out/trios.ped"))
             .lines()
@@ -264,6 +265,26 @@ fn prepare_writes_the_pedigrees_and_stops_on_a_bad_one() {
             "",
             "a duo has no trio: {out}"
         );
+    }
+    {
+        // Two sequenced siblings whose parents were not sequenced: somalier
+        // reads them as siblings only when the parents keep their rows and
+        // the siblings name them (with -9 it expected no relation).
+        let d = Tmp::new("prepare-sibs");
+        let sibs = "sample\tsex\tfather\tmother\tpartner\n\
+                    sib1\tmale\tdad\tmum\t.\n\
+                    sib2\tfemale\tdad\tmum\t.\n";
+        let (rc, out) = prepare(&d, sibs, &["sib1", "sib2"], &[]);
+        assert!(rc == 0, "prepare: two siblings pass (exit {rc}): {out}");
+        assert_eq!(
+            read_req(&d.j("out/family.ped")),
+            "family\tsib1\tdad\tmum\t1\t-9\n\
+             family\tsib2\tdad\tmum\t2\t-9\n\
+             family\tdad\t-9\t-9\t1\t-9\n\
+             family\tmum\t-9\t-9\t2\t-9\n",
+            "somalier's pedigree: the sequenced siblings first, naming their unsequenced parents, then the parents"
+        );
+        assert_eq!(read_req(&d.j("out/trios.ped")), "", "no trio for WhatsHap");
     }
 
     let bad: Vec<(&str, String, &str)> = vec![

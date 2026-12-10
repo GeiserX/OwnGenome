@@ -1,8 +1,9 @@
 //! `og family prepare`: reads and checks the pedigree, or one family of a
 //! families file, and checks that each gVCF names its own sample. Writes
 //! `members.tsv` (every person of the pedigree), `family.ped` (somalier
-//! relate's pedigree: the sequenced members), `trios.ped` (WhatsHap's: the
-//! children whose two parents are sequenced) and `family_plan.tsv`.
+//! relate's pedigree: every person, the sequenced members first), `trios.ped`
+//! (WhatsHap's: the children whose two parents are sequenced) and
+//! `family_plan.tsv`.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -147,15 +148,21 @@ pub fn run(a: &Args) -> Result<()> {
         Some("female") => "2",
         _ => none,
     };
+    // Every person, with the parents the pedigree names: somalier relate
+    // takes the expected relatedness of two sequenced members from this
+    // graph, so siblings or cousins whose shared parents or grandparents
+    // were not sequenced need those people's rows (somalier pairs only the
+    // samples it has files for; the other rows add no pair).
+    let mut unsequenced: Vec<&String> = members.keys().filter(|s| !seq.contains(*s)).collect();
+    unsequenced.sort();
     let mut ped = String::new();
-    for s in &seq {
+    for s in seq.iter().chain(unsequenced) {
         let m = &members[s];
         let parent = |p: &Option<String>| {
-            if in_seq(p) {
-                p.clone().unwrap_or_default()
-            } else {
-                "-9".to_owned()
-            }
+            p.as_deref()
+                .filter(|p| members.contains_key(*p))
+                .unwrap_or("-9")
+                .to_owned()
         };
         ped.push_str(&format!(
             "family\t{s}\t{}\t{}\t{}\t-9\n",
