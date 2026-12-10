@@ -242,8 +242,9 @@ impl Carrier {
                 }
             }
             // A hypomorph stays set aside, but beside a P/LP allele of the
-            // same gene it can be the second hit of a milder or partial form
-            // (the CFTR 5T allele, the GALT Duarte variants). The other
+            // same gene it can be the second hit of the condition or of a milder
+            // or partial form (the CFTR 5T allele, the GALT Duarte variants,
+            // the RBM8A low-expression alleles of TAR syndrome). The other
             // allele's row names it and the read-backed phase between the
             // two; counting is unchanged.
             for (&i, row) in indexes.iter().zip(&result.rows) {

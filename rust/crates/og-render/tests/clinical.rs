@@ -753,14 +753,14 @@ fn both_reports_name_the_cftr_5t_allele_and_its_phase_on_the_cf_causing_row() {
             Some(
                 "CFTR\tchr7\t117548628\tGTT\tG\t117559590\tATCT\tA\t10962\ttrans\t0\t4\tread support\tS\n",
             ),
-            "Read-backed phase puts it on the other copy: the two together can cause a milder or \
-             partial form of the condition, so this is not only a carrier result",
+            "Read-backed phase puts it on the other copy: the two together can cause the \
+             condition or a milder or partial form of it, so this is not only a carrier result",
         ),
         (
             "unphased",
             None,
-            "Phase not determined: if it is on the other copy, the two together can cause a milder \
-             or partial form of the condition",
+            "Phase not determined: if it is on the other copy, the two together can cause the \
+             condition or a milder or partial form of it",
         ),
     ] {
         let d = sample(&t, name, &hits, None);

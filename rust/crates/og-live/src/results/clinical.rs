@@ -1012,8 +1012,8 @@ mod tests {
             (
                 "trans",
                 Level::Review,
-                "Read-backed phase puts it on the other copy: the two together can cause a milder or \
-                 partial form of the condition, so this is not only a carrier result",
+                "Read-backed phase puts it on the other copy: the two together can cause the \
+                 condition or a milder or partial form of it, so this is not only a carrier result",
             ),
             (
                 "both",

@@ -28,13 +28,13 @@ pub fn interpretation(row: &Value) -> Option<(&'static str, Vec<&str>)> {
 /// The note on a row whose gene also has a hypomorph allele set aside in
 /// this sample (`hypomorph_also`), with the read-backed phase between the
 /// two, and whether the row is more than a carrier result: the hypomorph
-/// is, or may be, on the other copy, so the pair can be a milder or
-/// partial form of the condition.
+/// is, or may be, on the other copy, so the pair can cause the condition
+/// or a milder or partial form of it.
 pub fn hypomorph_note(x: &D<'_>) -> Result<Option<(String, bool)>, Malformed> {
     let Some(found) = x.opt("hypomorph_also")? else {
         return Ok(None);
     };
-    const PAIR: &str = "the two together can cause a milder or partial form of the condition";
+    const PAIR: &str = "the two together can cause the condition or a milder or partial form of it";
     const ASK: &str = "Ask a genetics professional";
     let mut notes = Vec::new();
     let mut beyond_carrier = false;

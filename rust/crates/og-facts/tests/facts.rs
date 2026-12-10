@@ -3186,11 +3186,11 @@ fn a_cftr_carrier_fact_names_the_5t_allele_beside_it_and_their_phase() {
     for (phase, said) in [
         (
             "trans",
-            "is also on the other copy: the two together can cause a milder or partial form of the condition, so this is not only a carrier result",
+            "is also on the other copy: the two together can cause the condition or a milder or partial form of it, so this is not only a carrier result",
         ),
         (
             "unknown",
-            "phase not determined: if it is on the other copy, the two together can cause a milder or partial form of the condition",
+            "phase not determined: if it is on the other copy, the two together can cause the condition or a milder or partial form of it",
         ),
         (
             "cis",

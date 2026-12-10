@@ -697,7 +697,7 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                 continue;
             };
             const PAIR: &str =
-                "the two together can cause a milder or partial form of the condition";
+                "the two together can cause the condition or a milder or partial form of it";
             let said = match text(found, &["phase"]) {
                 Some("cis") => "was also found on the same copy, by read-backed phase".to_owned(),
                 Some("trans") => format!(
