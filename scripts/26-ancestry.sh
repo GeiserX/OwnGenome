@@ -48,5 +48,25 @@ if [ ! -s "$OUT" ]; then
 fi
 echo ""
 echo "  Population most similar to ${SAMPLE}: $(awk -F'\t' '$1 == "population" {print $2}' "$OUT")"
+# A low-confidence match (pgsc_calc's flag, a top probability under 0.5) or a
+# vote split between two groups each at 0.2 or more (og summary collect's
+# rule, docs/26-ancestry.md) is said here too, with the two top groups.
+SPLIT=$(awk -F'\t' '
+  $1 == "population_low_confidence" {low = $2}
+  $1 ~ /^probability_/ && $2 ~ /^[0-9.eE+-]+$/ {
+    g = substr($1, 13); v = $2 + 0
+    if (n == 0 || v > a || (v == a && g < an)) {b = a; bn = an; a = v; an = g}
+    else if (bn == "" || v > b || (v == b && g < bn)) {b = v; bn = g}
+    n++
+  }
+  END {
+    if (n == 0 || (low != "True" && (n < 2 || b < 0.2))) exit
+    printf "%s %s", an, a
+    if (n >= 2) printf ", %s %s", bn, b
+  }' "$OUT")
+if [ -n "$SPLIT" ]; then
+  echo "  Low-confidence match: ${SPLIT}. You sit between groups or far from all of them;"
+  echo "  read the label as a split between groups, not one ancestry (docs/26-ancestry.md)."
+fi
 echo "  Principal components and the probability of each panel population: ${OUT}"
 echo "  See docs/26-ancestry.md for what the label means and what it does not."
