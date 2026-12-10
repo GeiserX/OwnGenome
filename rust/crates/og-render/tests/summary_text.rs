@@ -887,7 +887,7 @@ fn clinvar_reports_show_call_quality_and_allele_frequency() {
         for report in [txt, html] {
             has(
                 report,
-                &["a heterozygous hit in a dominant gene as well as a homozygous one"],
+                &["some recessive and founder alleles are that common"],
             );
         }
     });

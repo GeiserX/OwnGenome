@@ -45,7 +45,7 @@
     GLA        chrX:101398000 C>T  1  Pathogenic [no assertion criteria provided] 0*  (possibly one allele with chrX:101398004 G>A: check ClinVar for a combined record)
                frequency: gnomAD AF unknown
                call: No genotype quality or read depth. Confirm with clinical testing
-  Check every P/LP hit's population frequency, a heterozygous hit in a dominant gene as well as a homozygous one: a hit above 1% in gnomAD is unlikely to be a high-penetrance finding, and a hit whose frequency is unknown has not been checked.
+  Check every P/LP hit's population frequency. A hit above 1% in gnomAD argues against a high-penetrance dominant condition, but some recessive and founder alleles are that common (CFTR p.Phe508del, HFE p.Cys282Tyr): read the condition's inheritance and the ClinVar review before setting a hit aside. A hit whose frequency is unknown has not been checked.
 
 ## Clinical Variant Filter
 ---
