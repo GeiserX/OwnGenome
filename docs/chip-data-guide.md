@@ -14,7 +14,7 @@ If you have raw data from a consumer genotyping service instead of whole genome 
 | **Typical file size** | 60-120 GB | 10-30 MB |
 | **Cost** | $200-1,000 | $79-229 |
 
-**Bottom line:** Arrays test positions that were preselected because they are common in human populations and useful for ancestry or trait prediction. They miss the rare variants that are most likely to be clinically significant. But for pharmacogenomics and polygenic risk, common variants are exactly what you need.
+**Bottom line:** Arrays test positions that were preselected because they are common in human populations and useful for ancestry or trait prediction. They miss the rare variants that are most likely to be clinically significant. For pharmacogenomics, many key positions are on the chip. Most polygenic scores need imputation first, and their results stay approximate.
 
 ---
 
@@ -346,7 +346,7 @@ The converter writes `##source=OwnGenome-chip-to-vcf`. For older conversions, th
 
 1. **A clean ClinVar screen does NOT mean you have no pathogenic variants.** The chip only tests ~600K positions out of 3 billion. The vast majority of known pathogenic variants are rare and not on the chip.
 
-2. **PRS from chip data is reasonable but less precise** than PRS from WGS. The scoring files may reference variants that aren't on your chip and can't be imputed.
+2. **PRS from chip data is limited.** Without imputation, large scores match too few of their variants to get a sum (see step 25 above), and only small scores can pass. A score that does run is approximate: the scoring files may reference variants that aren't on your chip and can't be imputed.
 
 3. **PharmCAT coverage depends on chip version.** With MyHeritage GSA chip data, PharmCAT called CYP2B6, CYP4F2, DPYD, NUDT15, TPMT, and UGT1A1 — but **failed to call CYP2C19** (25 missing positions) and **VKORC1** (1 missing position), and can **miscall CYP3A5** as the reference diplotype (4 of its defining positions are missing from the chip). 23andMe v5 may cover more PGx positions. PharmCAT will report "Not called" for genes without sufficient data — this is preferable to a wrong call.
 
@@ -360,9 +360,9 @@ The converter writes `##source=OwnGenome-chip-to-vcf`. For older conversions, th
 
 | Approach | Cost | Variants | Best For |
 |---|---|---|---|
-| Chip alone | $0 (already have data) | ~600K | PharmCAT, basic PRS |
+| Chip alone | $0 (already have data) | ~600K | PharmCAT; PRS only for small scores |
 | Chip + imputation | $0 (free servers) | ~40M (imputed) | Better PRS |
 | Budget WGS (Novogene) | $200-400 | ~5M (observed) | Full pipeline |
 | Standard WGS (Nebula, Dante) | $300-600 | ~5M (observed) | Full pipeline + data retention |
 
-If you are serious about genomic analysis, WGS is worth the investment. But if you already have chip data and want to start exploring, the pharmacogenomics and PRS steps deliver real value today.
+If you are serious about genomic analysis, WGS is worth the investment. But if you already have chip data and want to start exploring, the pharmacogenomics step delivers real value today, and the PRS step gives approximate results for the scores it can match.
