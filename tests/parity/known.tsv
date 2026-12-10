@@ -793,3 +793,5 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+qc-sample	x-and-y-unknown	q.tsv	When chrX cannot tell, the reason names chrY depth that goes against the declared sex.
+qc-sample	x-and-y-unknown	stdout	When chrX cannot tell, the reason names chrY depth that goes against the declared sex.

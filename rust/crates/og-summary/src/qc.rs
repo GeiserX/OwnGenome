@@ -178,6 +178,63 @@ pub fn x_sex(row: &Row) -> Option<Sex> {
     }
 }
 
+/// somalier's chrY depth: its mean depth at the chrY sites it genotyped,
+/// over the mean depth at all its sites, and the count of those sites.
+struct ChrY {
+    ratio: Option<f64>,
+    sites: Option<f64>,
+}
+
+impl ChrY {
+    /// The chrY sites somalier needs, as for chrX (more than 10).
+    const SITES: f64 = 10.0;
+    /// A full chrY dosage: somalier's own "apparent Y" line is 2 x the
+    /// ratio above 0.4. One copy of chrY gives about 0.5.
+    const PRESENT: f64 = 0.2;
+    /// Little or no chrY depth.
+    const ABSENT: f64 = 0.05;
+
+    fn of(gt: Option<f64>, y_depth: Option<f64>, sites: Option<f64>) -> ChrY {
+        let ratio = match (gt, y_depth) {
+            (Some(g), Some(d)) if g != 0.0 => Some(d / g),
+            _ => None,
+        };
+        ChrY { ratio, sites }
+    }
+
+    fn present(&self) -> bool {
+        self.sites.is_some_and(|n| n > Self::SITES) && self.ratio.is_some_and(|r| r > Self::PRESENT)
+    }
+
+    fn depth(&self) -> String {
+        format!(
+            "{} of the depth at {} chrY sites",
+            self.ratio
+                .map_or_else(|| "no depth".to_owned(), |r| fixed(r, 2)),
+            self.sites.map_or(0, |n| n as i64)
+        )
+    }
+
+    /// What the chrY depth adds to a chrX that could not tell, when it goes
+    /// against the declared sex: never a call of its own.
+    fn against(&self, declared: Sex) -> String {
+        let (Some(ratio), Some(sites)) = (self.ratio, self.sites) else {
+            return String::new();
+        };
+        match declared {
+            Sex::Male if sites == 0.0 || ratio < Self::ABSENT => format!(
+                "; chrY has little or no depth ({}) although declared male: on a genome this can mean 45,X, X/XY mosaicism, an extreme loss of Y or a sample swap, and an exome may not capture chrY, so chrY depth alone is not a call",
+                self.depth()
+            ),
+            Sex::Female if ratio > Self::PRESENT => format!(
+                "; chrY has reads ({}) although declared female, on too few sites to call the sex from",
+                self.depth()
+            ),
+            _ => String::new(),
+        }
+    }
+}
+
 /// The inputs of the verdict.
 #[derive(Debug, Default)]
 pub struct Inputs<'a> {
@@ -246,6 +303,14 @@ pub fn table(i: &Inputs) -> Result<Vec<(&'static str, String)>, String> {
         inferred = None;
     }
     let x_and_y = sex_col == "-2" && (ped.is_none() || x_says == Some(Sex::Female));
+    // chrY depth is the other half of the check: when chrX cannot tell, a
+    // full chrY dosage over enough sites still calls a male.
+    let gt = num(cell(row, "gt_depth_mean"));
+    let y = ChrY::of(gt, num(cell(row, "Y_depth_mean")), num(cell(row, "Y_n")));
+    let from_y = !x_and_y && inferred.is_none() && i.declared.is_some() && y.present();
+    if from_y {
+        inferred = Some(Sex::Male);
+    }
     let inferred_word = inferred.map_or("unknown", Sex::word);
     let (check, why) = if x_and_y {
         (
@@ -257,8 +322,9 @@ pub fn table(i: &Inputs) -> Result<Vec<(&'static str, String)>, String> {
             None => (
                 SexCheck::NotChecked,
                 format!(
-                    "somalier could not tell the sex from {} chrX sites (it needs more than 10 with reads, and allele balances that look like one person)",
-                    cell(row, "X_n").unwrap_or("0")
+                    "somalier could not tell the sex from {} chrX sites (it needs more than 10 with reads, and allele balances that look like one person){}",
+                    cell(row, "X_n").unwrap_or("0"),
+                    y.against(declared)
                 ),
             ),
             Some(s) => (
@@ -267,13 +333,20 @@ pub fn table(i: &Inputs) -> Result<Vec<(&'static str, String)>, String> {
                 } else {
                     SexCheck::Mismatch
                 },
-                format!("declared {}, somalier infers {}", declared.word(), s.word()),
+                if from_y {
+                    format!(
+                        "declared {}, the reads say male from chrY depth only ({}): chrX could not tell",
+                        declared.word(),
+                        y.depth()
+                    )
+                } else {
+                    format!("declared {}, somalier infers {}", declared.word(), s.word())
+                },
             ),
         }
     } else {
         (SexCheck::NotChecked, "no declared sex".to_owned())
     };
-    let gt = num(cell(row, "gt_depth_mean"));
     let ratio = |k: &str| match (gt, num(cell(row, k))) {
         (Some(g), Some(d)) if g != 0.0 => fixed(d / g, 2),
         _ => String::new(),
