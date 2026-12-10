@@ -538,3 +538,20 @@ fn the_lpa_two_copy_reading_keeps_the_coronary_association() {
         r["het"]
     );
 }
+
+#[test]
+fn both_lpa_readings_give_the_same_per_copy_estimate_and_interval() {
+    let r = row(&traits(), "rs10455872");
+    for genotype in ["het", "hom_alt"] {
+        let reading = &r[genotype];
+        assert!(reading.contains("PROCARDIS"), "{reading}");
+        assert!(
+            reading.contains("odds ratio 1.70 for each copy, 95% CI 1.49 to 1.95"),
+            "{reading}"
+        );
+        assert!(
+            !reading.contains("1.51") && !reading.contains("2.57"),
+            "{reading}"
+        );
+    }
+}

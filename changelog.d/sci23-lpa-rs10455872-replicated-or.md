@@ -1,0 +1,1 @@
+- Both LPA rs10455872 readings now give the PROCARDIS coronary disease odds ratio per G copy and its 95% confidence interval. The guide distinguishes the replication results and the two-marker score.
