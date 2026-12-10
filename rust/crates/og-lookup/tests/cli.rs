@@ -320,6 +320,43 @@ fn query_answers_every_query_and_says_how_it_read() {
     assert_eq!(rc, 2, "{err}");
 }
 
+/// Red first: a PLINK chromosome code or a chromosome GRCh38 does not have
+/// is an invalid query (exit 2), not "no call" in the sample's file.
+#[test]
+fn a_chromosome_grch38_does_not_have_is_refused() {
+    let run = |q: &str| {
+        og(&[
+            "query",
+            "--sites",
+            &p("sites.tsv.gz"),
+            "--genes",
+            &p("gencode.v50.basic.genes.gtf"),
+            "--table",
+            &p("traits.tsv"),
+            "--gvcf",
+            &p("g.vcf.gz"),
+            "--annotated",
+            &p("ann.vcf.gz"),
+            "--",
+            q,
+        ])
+    };
+    let (rc, out, err) = run("chr23:5000000");
+    assert_eq!(rc, 2, "{out}{err}");
+    assert!(!out.contains("no call"), "{out}");
+    assert!(
+        err.contains("chr23 is not a GRCh38 chromosome: PLINK and AncestryDNA number X 23; ask for chrX:5000000"),
+        "{err}"
+    );
+    for q in ["chr0:100", "chr1:300000000"] {
+        let (rc, out, err) = run(q);
+        assert_eq!(rc, 2, "{q}: {out}{err}");
+        assert!(!out.contains("no call"), "{q}: {out}");
+    }
+    let (rc, _, err) = run("chr7:250");
+    assert_eq!(rc, 0, "{err}");
+}
+
 #[test]
 fn opted_out_lookup_refuses_old_summaries_and_hides_secondary_clinvar() {
     let dir = std::env::temp_dir().join(format!("og-lookup-opt-out-{}", std::process::id()));
