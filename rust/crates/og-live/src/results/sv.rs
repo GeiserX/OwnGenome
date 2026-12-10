@@ -1304,6 +1304,33 @@ mod tests {
         }
     }
 
+    /// A locus STRchive rates only Limited stays a review finding: the
+    /// summary grades its full mutation uncertain, with the note.
+    #[test]
+    fn live_weak_strchive_link_is_reviewed_not_acted_on() {
+        let repeat = |locus: &str, extra: &str| {
+            parse(&format!(
+                r#""expansions": {{"state": "ok", "data": {{"records": 1, "stranger": true,
+                    "loci": [{{"locus": "{locus}", "repeat_count": "12/25", "status": "full_mutation",
+                    "normal_max": "15", "pathologic_min": "25", "ci": "12-12/25-25",
+                    "sizing": "sized", "allele_sizing": "sized/sized", "zone": ""{extra}}}],
+                    "unsized": [], "intermediate": [], "withheld_by_source": true}}}}"#
+            ))
+        };
+        let weak = repeat(
+            "TBX1",
+            r#", "clinical_status": "uncertain", "clinical_note": "STRchive rates the evidence for this repeat-disease link as Limited: few reports support it. A count in this range is not an established diagnosis.", "clinical_citation": "https://strchive.org/critria/""#,
+        );
+        let found = findings_of(&weak);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].level, Level::Review);
+        assert!(found[0].text.contains("as Limited"));
+        assert!(!found[0].text.contains("See a clinical geneticist"));
+        // Control: the same grade with no clinical note is an action.
+        let plain = findings_of(&repeat("HTT", ""));
+        assert_eq!(plain[0].level, Level::Act);
+    }
+
     #[test]
     fn live_repeat_results_require_clinical_evidence_before_action() {
         let repeat_in = |locus: &str, extra: &str, section: &str| {

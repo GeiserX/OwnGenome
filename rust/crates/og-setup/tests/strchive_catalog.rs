@@ -423,6 +423,25 @@ fn the_converter_on_the_pinned_files() {
         );
         assert!(by[id].contains_key("AssociationType"));
     }
+    // A Limited or Provisional link keeps its thresholds and names its tier;
+    // a stronger one carries no Evidence field.
+    for (id, evidence) in [
+        ("ZIC3", "Limited"),
+        ("TBX1", "Limited"),
+        ("CSNK1E", "Limited"),
+        ("EP400", "Provisional"),
+    ] {
+        assert_eq!(
+            by[id].get("Evidence"),
+            Some(&Value::Array(vec![Value::Str(evidence.into())])),
+            "{id}"
+        );
+        assert!(by[id].contains_key("PathologicMin"), "{id}");
+        assert!(!by[id].contains_key("NoThresholds"), "{id}");
+    }
+    for id in ["HTT", "PRNP", "ABCD3"] {
+        assert!(!by[id].contains_key("Evidence"), "{id}");
+    }
     assert!(
         none.iter()
             .all(|k| !by[k].contains_key("NormalMax") && !by[k].contains_key("PathologicMin")),
