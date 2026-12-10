@@ -17,7 +17,7 @@
 //!   top-level keys (json). `--observe` also lists every file under
 //!   `DIR/S` with what it has.
 //! - `--baseline FILE`: the contract of the last release, against this one
-//!   ([`check_baseline`]): every stable row of FILE still has a row here,
+//!   (`check_baseline`): every stable row of FILE still has a row here,
 //!   still stable; a stable file keeps its format, every leg that wrote it
 //!   and every field it required. New rows, and changes to experimental and
 //!   internal rows, are free. Guard's `rust` job runs it against the newest
