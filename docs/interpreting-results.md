@@ -45,7 +45,7 @@ A count outside a range is not a finding by itself. Read the findings, not the c
 |---|---|---|
 | Total variants | about 4.5-5.5 million | Sounds like millions of "mutations" — but >99.9% are normal human variation |
 | ClinVar pathogenic hits (step 6) | a handful, often under 10 | Step 6 screens against Pathogenic/Likely_pathogenic only, at any review status. Most hits are recessive carriers — you need TWO copies to be affected |
-| HIGH impact variants (VEP) | about 100-150 | Most are heterozygous in non-essential genes. For recessive genes, one copy is typically tolerated (but see haploinsufficiency). |
+| HIGH impact variants (VEP) | from about 150 to a few hundred (a typical genome has 149-182 protein-truncating sites alone, [1000 Genomes 2015](https://doi.org/10.1038/nature15393); VEP's HIGH class also counts start and stop losses and takes the most severe effect on any transcript) | Most are heterozygous in non-essential genes. For recessive genes, one copy is typically tolerated (but see haploinsufficiency). |
 | Structural variants | thousands | Most are in non-coding regions. Your parents had them too. The count depends strongly on the callers you ran. |
 | Low-level heteroplasmic mitochondrial variants | from none to dozens | The count depends on read depth on chrM and on the caller's allele-fraction floor. Low-level heteroplasmy is common and often age-related. |
 | VUS (Variants of Uncertain Significance) | 20-200+ | "Uncertain" means **not enough data yet**, not "probably bad" |
