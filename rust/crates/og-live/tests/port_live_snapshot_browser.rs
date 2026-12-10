@@ -2,7 +2,6 @@
 //! synthetic run files. The fetch fixture lets a publication land between
 //! navigation and the initial snapshot without a timing race in the test.
 
-#[path = "port_live_server_util.rs"]
 mod util;
 
 use og_browser::{Browser, Value, chrome_or_skip, js_str};

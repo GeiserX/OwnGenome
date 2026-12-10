@@ -69,7 +69,7 @@ Nothing is uploaded:
 - It serves only the page, igv.js and the files listed above. It sends nothing else from `GENOME_DIR`.
 - Every response carries a Content-Security-Policy that lets the page talk to this server and nowhere else. igv.js has features that call outside services: the genome list and gene-name search on igv.org, and BLAT. The browser blocks those calls. The viewer turns off the genome list, which igv.js would otherwise fetch at start.
 - It refuses a request whose `Host` header is not `127.0.0.1` or `localhost`. That stops a web page from reaching the server through a domain name that points at your own machine.
-- It refuses a request a proxy forwarded (one with a `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto` or `X-Real-IP` header) with 403. Without a password, a reverse proxy in front of the viewer would hand the sample to anyone who reaches the proxy. An ssh port forward adds no such header, so it keeps working.
+- It refuses a request a proxy forwarded (one with a `Forwarded`, `X-Real-IP` or any `X-Forwarded-*` header, such as `X-Forwarded-For` or `X-Forwarded-Port`; the live site refuses the same headers) with 403. Without a password, a reverse proxy in front of the viewer would hand the sample to anyone who reaches the proxy. An ssh port forward adds no such header, so it keeps working.
 
 The only download is igv.js itself, once, from jsDelivr's copy of the npm release. It is checked against the pinned sha256 before use.
 

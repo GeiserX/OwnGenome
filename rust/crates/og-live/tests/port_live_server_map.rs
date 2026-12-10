@@ -17,7 +17,6 @@
 //! 7. one access-log row `map` per request, naming only the run or
 //!    `genes`; there is no POST route.
 
-#[path = "port_live_server_util.rs"]
 mod util;
 
 use og_live::plugins::ResultsFns;

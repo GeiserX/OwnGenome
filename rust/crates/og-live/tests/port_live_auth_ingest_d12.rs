@@ -8,7 +8,6 @@
 //! site with a password that serves plain HTTP off loopback warns as it
 //! starts. Each check failed on the parity commit, before the refusals.
 
-#[path = "port_live_server_util.rs"]
 mod util;
 
 use og_live::auth::{self, Auth};

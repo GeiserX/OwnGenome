@@ -5,7 +5,6 @@
 //! server's tests that need no login; the login, the sessions and the
 //! ingest listener are `port_live_auth_ingest*.rs`.
 
-#[path = "port_live_server_util.rs"]
 mod util;
 
 use og_live::server::{self, Server};

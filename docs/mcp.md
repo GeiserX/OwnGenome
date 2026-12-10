@@ -57,7 +57,7 @@ Write a config file, for example `~/.config/owngenome/mcp.json`:
 
 - `samples` maps an alias to a sample folder under `genome_dir`. An alias starts with a lower-case letter or a digit, then lower-case letters, digits, `_` or `-`, up to 32 characters in all. Clients only ever see the alias.
 - `open` lists, per alias, the kinds you open: `"act"`, `"sensitive"`, both, or none.
-- The server refuses a config file that others can write to (`chmod go-w` it).
+- The server refuses a config file that is not your own: it must be a regular file that the account running `og mcp` owns and that its group and others cannot write (`chmod go-w` it). The server opens the file once and makes these checks on the open file before it reads it.
 
 Then print the line or block for your client:
 

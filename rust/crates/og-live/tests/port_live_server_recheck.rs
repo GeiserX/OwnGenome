@@ -12,7 +12,6 @@
 //!    `flock`; CI fails without it). Its control: the block with its `flock`
 //!    call taken out must fail the check.
 
-#[path = "port_live_server_util.rs"]
 mod util;
 
 use og_live::recheck;
