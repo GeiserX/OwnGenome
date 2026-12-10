@@ -311,6 +311,39 @@ fn apoe_and_hfe_rules_name_the_limits_of_their_numbers() {
     }
 }
 
+/// The e4/e4 reading keeps its case-control odds ratio apart from the
+/// biomarker finding (Fortea 2024) and names the ARIA risk of anti-amyloid
+/// antibodies, without a diagnosis or a treatment claim; e3/e4 is unchanged.
+#[test]
+fn apoe_e4e4_reads_biomarker_and_aria_context() {
+    let apoe = rule_lines(&read("assets/genotype_rules.tsv"), "APOE");
+    let combo = |label: &str| {
+        apoe.iter()
+            .find(|c| c[0] == "combination" && c[3] == label)
+            .unwrap_or_else(|| panic!("no {label} line"))[4]
+            .clone()
+    };
+    let two = combo("e4/e4");
+    for want in [
+        "14.9 times those of e3/e3 in case-control studies",
+        "Fortea 2024, PMID 38710950",
+        "does not predict dementia at a given age",
+        "(ARIA)",
+        "clinical APOE test",
+        "not a diagnosis",
+    ] {
+        assert!(two.contains(want), "{want}: {two}");
+    }
+    assert!(
+        !two.contains("eligib"),
+        "no treatment-eligibility claim: {two}"
+    );
+    assert_eq!(
+        combo("e3/e4"),
+        "One e4: odds of late-onset Alzheimer's disease about 3.2 times those of e3/e3. A risk factor, not a diagnosis."
+    );
+}
+
 /// `og traits table` over the shipped tables and these genotypes; the
 /// traits output as one map per line, keyed by rsid.
 fn table_of(name: &str, genotypes: &str) -> HashMap<String, Vec<String>> {
