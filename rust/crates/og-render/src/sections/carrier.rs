@@ -13,14 +13,24 @@ use pycompat::json::Value;
 
 const TITLE: &str = "Carrier List (this sample)";
 
-/// A condition mismatch requires review independently of the genotype and phase.
+/// The meaning of a row held because ClinVar lists its variant under
+/// several genes and no condition it names is this gene's; the row's
+/// `gene_note` names the genes.
+pub const GENE_UNRESOLVED: &str = "Review which gene ClinVar classified the variant for before interpreting it as a carrier finding";
+
+/// A condition mismatch, or a gene ClinVar does not say it classified the
+/// variant for, requires review independently of the genotype and phase.
 pub fn interpretation(row: &Value) -> Option<(&'static str, Vec<&str>)> {
-    if matches!(row, Value::Object(fields) if fields.get("carrier_condition_mismatch") == Some(&Value::Bool(true)))
-    {
+    let flag =
+        |k: &str| matches!(row, Value::Object(fields) if fields.get(k) == Some(&Value::Bool(true)));
+    if flag("carrier_condition_mismatch") {
         return Some((
             "ClinVar's condition could not be matched to the carrier-list condition. Review the variant before interpreting it as a carrier finding",
             Vec::new(),
         ));
+    }
+    if flag("carrier_gene_unresolved") {
+        return Some((GENE_UNRESOLVED, Vec::new()));
     }
     og_summary::collect::phase::interpretation(row)
 }

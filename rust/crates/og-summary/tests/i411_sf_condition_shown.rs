@@ -954,10 +954,12 @@ fn a_hit_listed_under_two_genes_with_no_condition_is_not_an_msh6_finding() {
     assert!(rows(&v, "clinvar_hits").is_empty(), "{v:?}");
     let m = sf_row(&v, FBXO11_POS);
     assert_eq!(s(m, "gene"), "MSH6");
-    assert_eq!(
-        s(m, "reason"),
-        "ClinVar lists this variant under MSH6 and FBXO11 and does not say which gene the classification is for",
-    );
+    let note = "ClinVar lists this variant under MSH6 and FBXO11 and does not say which gene the classification is for";
+    assert_eq!(s(m, "reason"), note);
+    // Saved as an open rule condition, the hold reaches every report that
+    // lists the card's review rows (the live page reads only this field
+    // for a row with no condition mismatch and no held call).
+    assert_eq!(s(m, "rule_condition"), note, "{m:?}");
 }
 
 #[test]
@@ -1041,11 +1043,14 @@ fn a_carrier_row_of_a_hit_listed_under_two_genes_is_held_for_review() {
     let genes: Vec<&str> = held.iter().map(|m| s(m, "gene")).collect();
     assert_eq!(genes, ["MSH6", "FBXO11"], "{c:?}");
     for m in held {
+        // ClinVar named no condition: the row is held for its gene, not
+        // described as a condition that failed to match.
         assert_eq!(
-            m.get("carrier_condition_mismatch"),
+            m.get("carrier_gene_unresolved"),
             Some(&Value::Bool(true)),
             "{m:?}"
         );
+        assert!(!m.contains_key("carrier_condition_mismatch"), "{m:?}");
         assert!(s(m, "gene_note").contains("under MSH6 and FBXO11"), "{m:?}");
     }
     let c = one("MSH6");
@@ -1093,4 +1098,33 @@ fn the_clinvar_section_hit_lists_every_gene() {
         .unwrap();
     assert!(!one.contains_key("genes"), "{one:?}");
     assert!(!one.contains_key("gene_resolved"), "{one:?}");
+}
+
+#[test]
+fn a_carrier_row_listed_under_two_genes_with_another_disease_is_a_condition_mismatch() {
+    let h: Result<HitRecords, String> = Ok((
+        Floor::default(),
+        vec![hit(
+            "chr2",
+            FBXO11_POS,
+            MSH6_FBXO11,
+            ";CLNDN=Intellectual_developmental_disorder_with_dysmorphic_facies_and_behavioral_abnormalities\
+             ;CLNDISDB=OMIM:618089",
+        )],
+    ));
+    let c = Carrier::read(ASSETS, &h, &no_deletions())
+        .unwrap()
+        .to_json();
+    let held = rows(&c, "uncertain");
+    let msh6 = held.iter().find(|m| s(m, "gene") == "MSH6").expect("MSH6");
+    assert_eq!(
+        msh6.get("carrier_condition_mismatch"),
+        Some(&Value::Bool(true)),
+        "{msh6:?}"
+    );
+    assert!(!msh6.contains_key("carrier_gene_unresolved"), "{msh6:?}");
+    assert!(
+        s(msh6, "gene_note").contains("under MSH6 and FBXO11"),
+        "{msh6:?}"
+    );
 }

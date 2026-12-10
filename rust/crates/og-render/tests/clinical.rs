@@ -1369,5 +1369,58 @@ fn a_carrier_row_listed_under_two_genes_names_both() {
             ),
             "{row}"
         );
+        // ClinVar named no condition, so the row does not say one failed
+        // to match: it asks which gene the classification is for.
+        assert!(row.contains(carrier::GENE_UNRESOLVED), "{row}");
+        assert!(!row.contains("could not be matched"), "{row}");
     }
+}
+
+/// The card's review line of a hit ClinVar lists under two genes, with no
+/// condition to tell which one it classified, names both and says so.
+#[test]
+fn an_sf_review_line_listed_under_two_genes_names_both() {
+    use og_summary::collect::acmg::{Inputs, acmg_sf};
+    use og_summary::collect::clinvar::{Floor, HitRecords};
+    use og_summary::collect::two_hits::DeletionInputs;
+    let hits: Result<HitRecords, String> = Ok((
+        Floor::default(),
+        vec![
+            [
+                "chr2",
+                "47808144",
+                ".",
+                "G",
+                "T",
+                ".",
+                "PASS",
+                "GENEINFO=MSH6:2956|FBXO11:80204;CLNSIG=Pathogenic;\
+                 CLNREVSTAT=criteria_provided,_single_submitter;CLNDN=not_provided",
+                "GT:GQ:DP:AD",
+                "0/1:60:35:17,18",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        ],
+    ));
+    let deletions = DeletionInputs {
+        annotsv: Ok(None),
+        step35: Ok(None),
+    };
+    let sf = acmg_sf(&Inputs {
+        assets: &format!("{REPO}/assets"),
+        hits: Some(&hits),
+        clinical: None,
+        deletions: &deletions,
+    })
+    .unwrap();
+    let disp = og_render::sections::clinvar::D::new(&sf, "acmg_sf");
+    let lines = og_render::sections::acmg_sf::apart_lines(&disp).unwrap();
+    assert_eq!(
+        lines,
+        [
+            "MSH6 chr2:47808144 G>T het (ClinVar): not reported, ClinVar lists this variant under MSH6 and FBXO11 and does not say which gene the classification is for"
+        ],
+        "{lines:?}"
+    );
 }

@@ -386,7 +386,7 @@
       "gene_note": "ClinVar lists this variant under BRCA1 and NBR2 and does not say which gene the classification is for",
       "genotype": "unknown",
       "zygosity": "unknown",
-      "carrier_condition_mismatch": true
+      "carrier_gene_unresolved": true
      },
      {
       "gene": "GLA",

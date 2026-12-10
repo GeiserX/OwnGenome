@@ -3174,3 +3174,57 @@ fn unread_step36_leaves_an_untyped_hla_locus_not_assessed() {
     assert_eq!(st(coverage(&b, "HLA-B")[0], &["state"]), "partial");
     assert!(fact(&b, "hla", "HLA-B").is_empty());
 }
+
+/// GENEINFO names every gene a variant falls in. A hit ClinVar lists under
+/// MSH6 and FBXO11 with no condition (an FBXO11 variant at the 3' end of
+/// MSH6) is held for review on the card and the carrier list, so it is no
+/// fact of either gene: each keeps it as a call left out, with the reason.
+/// When step 23 reports it under MSH6 (its condition is Lynch syndrome),
+/// it is an MSH6 secondary finding.
+#[test]
+fn a_hit_listed_under_two_genes_is_a_fact_only_of_the_gene_it_is_reported_under() {
+    let pos = 47_808_144;
+    let (r, a) = snv(pos);
+    let record = hit("chr2", pos, "MSH6,FBXO11", "het", "Pathogenic", 1, None).replace(
+        r#""gene":"MSH6,FBXO11","#,
+        r#""gene":"MSH6,FBXO11","genes":["MSH6","FBXO11"],"gene_resolved":false,"#,
+    );
+    let note = "ClinVar lists this variant under MSH6 and FBXO11 and does not say which gene the classification is for";
+    let held = |gene: &str| {
+        format!(
+            r#"{{"gene":"{gene}","variant":"chr2:{pos} {r}>{a}","genotype":"het","inheritance":"AR",
+                "carrier_gene_unresolved":true,"gene_note":"{note}"}}"#
+        )
+    };
+    let sections = format!(
+        r#""clinvar":{{"state":"ok","data":{{"hits":[{record}]}}}},
+        "clinical":{{"state":"ok","data":{{"acmg_sf":{{"clinvar_hits":[],"not_reported":[
+            {{"gene":"MSH6","variant":"chr2:{pos} {r}>{a}","genotype":"het","source":"ClinVar",
+              "rule_condition":"{note}","reason":"{note}"}}]}}}}}},
+        "carrier":{{"state":"ok","data":{{"carriers":[],"uncertain":[{},{}]}}}}"#,
+        held("MSH6"),
+        held("FBXO11")
+    );
+    let (b, _) = run("two-genes-held", &sections);
+    for gene in ["MSH6", "FBXO11"] {
+        let of_gene: Vec<_> = facts(&b)
+            .iter()
+            .filter(|f| st(f, &["gene"]) == gene)
+            .collect();
+        assert!(of_gene.is_empty(), "{gene}: {of_gene:?}");
+        let rows = coverage(&b, gene);
+        assert!(
+            rows.iter().any(|c| st(c, &["note"]).contains(note)),
+            "{gene}: {rows:?}"
+        );
+    }
+
+    let reported = format!(
+        r#""clinvar":{{"state":"ok","data":{{"hits":[{record}]}}}},
+        "clinical":{{"state":"ok","data":{{"acmg_sf":{{"clinvar_hits":[
+            {{"gene":"MSH6","variant":"chr2:{pos} {r}>{a}","genotype":"het"}}]}}}}}}"#
+    );
+    let (b, _) = run("two-genes-reported", &reported);
+    assert_eq!(fact(&b, "acmg_sf", "MSH6").len(), 1, "{:?}", facts(&b));
+    assert!(fact(&b, "acmg_sf", "FBXO11").is_empty());
+}

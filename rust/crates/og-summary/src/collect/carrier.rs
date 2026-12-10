@@ -22,6 +22,8 @@ struct Raw {
     gq: Option<i128>,
     dp: Option<i128>,
     disease: Disease,
+    /// A condition ClinVar names is another disease than the list's.
+    condition_mismatch: bool,
     aside: bool,
     unverified: bool,
     item: IndexMap<String, Value>,
@@ -173,10 +175,12 @@ impl Carrier {
                             || phenotypes.get(g).is_some_and(|p| p.matches(condition)))
                 };
                 let mut disease = Disease::of(g, conditions, matches);
+                let condition_mismatch = disease.mismatch;
                 // GENEINFO can list genes that only overlap the one ClinVar
                 // classified the variant in. Such a hit is a carrier row of
                 // this gene only when its condition is this gene's; else it
-                // is held for review like a condition mismatch.
+                // is held for review like a condition mismatch, and marked
+                // apart from one: ClinVar may have named no condition.
                 if let Some(note) = row.gene_note().filter(|_| !conditions.iter().any(matches)) {
                     disease.mismatch = true;
                     item.insert("gene_note".into(), Value::Str(note));
@@ -189,6 +193,7 @@ impl Carrier {
                     gq: row.gq,
                     dp: row.dp,
                     disease,
+                    condition_mismatch,
                     aside: sev.is_some(),
                     unverified: row.call_evidence.is_some(),
                     item,
@@ -270,7 +275,12 @@ impl Carrier {
             }
             let mismatch = raw.disease.mismatch && row.genotype != Genotype::Reference;
             if mismatch {
-                item.insert("carrier_condition_mismatch".into(), Value::Bool(true));
+                let flag = if raw.condition_mismatch {
+                    "carrier_condition_mismatch"
+                } else {
+                    "carrier_gene_unresolved"
+                };
+                item.insert(flag.into(), Value::Bool(true));
             }
             let item = Value::Object(item);
             if raw.aside {

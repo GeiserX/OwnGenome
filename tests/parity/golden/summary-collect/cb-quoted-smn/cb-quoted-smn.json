@@ -504,7 +504,7 @@
       "gene_note": "ClinVar lists this variant under BRCA1 and NBR2 and does not say which gene the classification is for",
       "genotype": "unknown",
       "zygosity": "unknown",
-      "carrier_condition_mismatch": true
+      "carrier_gene_unresolved": true
      },
      {
       "gene": "GLA",
@@ -952,13 +952,8 @@
        "stars": 3,
        "low_confidence": false,
        "combined_allele": "part of a combined allele: chr17:43057100 C>T, chr17:43057102 A>G; unphased, so the parts may sit on different haplotypes",
+       "rule_condition": "ClinVar lists this variant under BRCA1 and NBR2 and does not say which gene the classification is for",
        "genotype": "unknown",
-       "interpretation": "result unclear; confirm with clinical testing",
-       "clinical_assessment": {
-        "version": 4,
-        "outcome": "unclear",
-        "witness": []
-       },
        "source": "ClinVar",
        "reason": "ClinVar lists this variant under BRCA1 and NBR2 and does not say which gene the classification is for"
       },
