@@ -33,7 +33,7 @@ Long reads solve problems that short reads cannot:
 | Repeat expansions | Indirect (ExpansionHunter) | Direct measurement |
 | Phasing (which allele is on which chromosome) | Statistical | Read-based, much more accurate |
 | Segmental duplications / tandem repeats | Mostly invisible | Resolvable |
-| Methylation | Requires bisulfite conversion | Native (ONT) |
+| Methylation | Requires bisulfite conversion | Native (ONT; PacBio HiFi 5mCpG calls in the MM/ML tags, which step 02b keeps) |
 
 ---
 
