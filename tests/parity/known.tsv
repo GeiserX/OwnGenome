@@ -793,3 +793,10 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+bloodtype	abo-bad-para-bombay-lan	t.tsv	A red-cell null note names the antibody the person can make (anti-H for Bombay, anti-Ku, anti-Jk3) and the rare blood it needs.
+bloodtype	bombay-null-null	t.tsv	A red-cell null note names the antibody the person can make (anti-H for Bombay, anti-Ku, anti-Jk3) and the rare blood it needs.
+bloodtype	vcf-quirks	t.tsv	A red-cell null note names the antibody the person can make (anti-H for Bombay, anti-Ku, anti-Jk3) and the rare blood it needs.
+bloodtype	gvcf-hna-disagree	t.tsv	A red-cell null note names the antibody the person can make (anti-H for Bombay, anti-Ku, anti-Jk3) and the rare blood it needs.
+bloodtype	indexed-gvcf	t.tsv	A red-cell null note names the antibody the person can make (anti-H for Bombay, anti-Ku, anti-Jk3) and the rare blood it needs.
+bloodtype	indexed-vcf-quirks	t.tsv	A red-cell null note names the antibody the person can make (anti-H for Bombay, anti-Ku, anti-Jk3) and the rare blood it needs.
+bloodtype	indexed-bombay	t.tsv	A red-cell null note names the antibody the person can make (anti-H for Bombay, anti-Ku, anti-Jk3) and the rare blood it needs.
