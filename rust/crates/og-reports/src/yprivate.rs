@@ -57,7 +57,7 @@ const MIN_GQ: i128 = 20;
 /// Yleaf's `-b` default (90%).
 const MIN_FRACTION: f64 = 0.9;
 const MAX_DEPTH_FACTOR: f64 = 2.0;
-const MASK: &str = "callable_mask_chrY.fasta.gz";
+pub(crate) const MASK: &str = "callable_mask_chrY.fasta.gz";
 
 /// The gates, in the order a record meets them and the `# dropped` line
 /// prints them.
@@ -96,13 +96,13 @@ struct Gates {
 
 /// The chrY accessibility mask: one bit per base, set where the base is `P`.
 #[derive(Debug)]
-struct Mask {
+pub(crate) struct Mask {
     bits: Vec<u64>,
     len: u64,
 }
 
 impl Mask {
-    fn passes(&self, pos: u64) -> bool {
+    pub(crate) fn passes(&self, pos: u64) -> bool {
         // 1-based; the Python indexed mask[pos - 1].
         pos >= 1
             && pos <= self.len
@@ -110,7 +110,7 @@ impl Mask {
     }
 }
 
-fn read_mask(path: &str) -> Result<Mask, Error> {
+pub(crate) fn read_mask(path: &str) -> Result<Mask, Error> {
     if !is_file(path) {
         return Err(Error(format!(
             "no chrY callable mask at {path}: install the current Y tree with scripts/setup.sh --yleaf-data <genome_dir>"

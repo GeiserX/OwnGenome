@@ -20,7 +20,8 @@
                     haplogroup (og y yleaf-no-reads writes that table when
                     the pileup is empty, where Yleaf stops)
     Each process also does the same for the pinned YFull YTree release in
-    <yleaf_data>/ytree (og y tree-positions and og y tree-place): its SNP positions, a second
+    <yleaf_data>/ytree (og y tree-positions and og y tree-place): its SNP positions inside
+    the folder's chrY callable mask (all of them, with a warning, when it has none), a second
     pileup at them, and the placement, published as <id>_y_tree.txt and
     <id>_y_tree_path.tsv. Without that folder (an install older than this
     step's current tree) the three say so and Yleaf's result stands alone.

@@ -793,3 +793,6 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+y-tree-positions	small	stdout	The step line says when the tree folder has no chrY callable mask, so the positions are not limited to it.
+y-tree-positions	big	stdout	The step line says when the tree folder has no chrY callable mask, so the positions are not limited to it.
+y-tree-positions	odd	stdout	The step line says when the tree folder has no chrY callable mask, so the positions are not limited to it.
