@@ -1,0 +1,1 @@
+- The rare deleterious missense tier (step 23 and the Nextflow clinical filter) now keeps only variants that are missense on the ranked (MANE Select) transcript. REVEL and AlphaMissense are the highest score over every transcript, so a variant that is synonymous, intronic or UTR on the ranked transcript could enter the tier with another isoform's score.

@@ -390,7 +390,12 @@ if [ "$HAS_REVEL" -eq 1 ] || [ "$HAS_ALPHAMISSENSE" -eq 1 ]; then
     MISSENSE_FILTER="${MISSENSE_FILTER:+${MISSENSE_FILTER} || }INFO/AM_pathogenicity>=0.564"
     MISSENSE_LABEL="${MISSENSE_LABEL:+${MISSENSE_LABEL} or }AlphaMissense >= 0.564 (its likely_pathogenic class boundary, not an ACMG evidence level)"
   fi
-  echo "[8] Extracting rare deleterious missense variants: ${MISSENSE_LABEL}..."
+  # INFO/REVEL is the highest score over every transcript (vcfanno ops max),
+  # so a variant that is synonymous, intronic or UTR on the ranked transcript
+  # can carry another isoform's score. Only records whose ranked consequence
+  # is missense enter the tier.
+  MISSENSE_FILTER="INFO/PGP_CSQ~\"missense_variant\" && (${MISSENSE_FILTER})"
+  echo "[8] Extracting rare deleterious missense variants (missense on the ranked transcript): ${MISSENSE_LABEL}..."
   run_in --cpus 4 --memory 4g "${BCFTOOLS_IMAGE}" \
     bash -c "bcftools view -i '${MISSENSE_FILTER}' ${RARE} \
       -Oz -o ${C}/${SAMPLE}_missense_deleterious.vcf.gz && \
