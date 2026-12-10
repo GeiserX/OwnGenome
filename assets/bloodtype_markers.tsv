@@ -37,6 +37,8 @@
 #   slip, the c. change here is VEP's: HPA-13 is ITGA2 c.2483C>T, HPA-16 ITGB3 c.497C>T and
 #   HPA-35 ITGB3 c.1514G>A. rsid is the dbSNP id Ensembl places at the row with the same change,
 #   left empty when there is none.
+#   JR_421 is not a null row: ABCG2 c.421C>A (p.Gln141Lys, rs2231142), ISBT ABCG2*01W.01, a weak
+#   Jra allele (Jr(a+w)), common in East Asians; it shares the position and REF of JR_01N15.
 # high_prevalence: the antigen of the row most people carry, so lacking it is rare (ISBT's
 #   high-prevalence antigens Vel, Lan, Jra, H, k, Kpb, Jsb, Ku, Jk3, Lub, Dib, Coa; for platelets
 #   HPA-1a and the a antigen of HPA-4 and HPA-6 to -35 but -15, whose b antigen is a
@@ -225,6 +227,7 @@ chr4	88121756	88121757	site	Junior	JR_01N19	TC	T	Jra	null	ABCG2 c.566delG				Jra
 chr4	88121780	88121781	site	Junior	JR_01N08	C	CT	Jra	null	ABCG2 c.542dup	rs1445054262			Jra	
 chr4	88131152	88131153	site	Junior	JR_01N26	G	A	Jra	null	ABCG2 c.439C>T	rs372192400			Jra	
 chr4	88131170	88131171	site	Junior	JR_01N15	G	GT	Jra	null	ABCG2 c.420dup	rs1560695576			Jra	
+chr4	88131170	88131171	site	Junior	JR_421	G	T	Jra	Jra weak	ABCG2 c.421C>A	rs2231142				
 chr4	88131804	88131805	site	Junior	JR_01N01	G	A	Jra	null	ABCG2 c.376C>T	rs72552713			Jra	
 chr4	88131843	88131844	site	Junior	JR_01N04	G	A	Jra	null	ABCG2 c.337C>T	rs201121511			Jra	
 chr4	88131891	88131892	site	Junior	JR_01N18	T	A	Jra	null	ABCG2 c.289A>T				Jra	

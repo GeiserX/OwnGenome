@@ -190,6 +190,12 @@ pub const NULL_HOSTS: [&str; 2] = ["Kell", "Kidd"];
 /// checks c.194.
 pub const HNA1_SITES: [&str; 4] = ["FCGR3B_108", "FCGR3B_114", "FCGR3B_244", "FCGR3B_316"];
 
+/// ABCG2 c.421C>A (p.Gln141Lys, rs2231142), ISBT ABCG2*01W.01: a weak Jra
+/// allele, Jr(a+w), on about 30% of East Asian and 10% of European
+/// chromosomes. The Junior row reads it beside the null rows when the
+/// marker table has it (a table without it reads as before).
+pub const JR_WEAK: &str = "JR_421";
+
 /// The sites the special rules (ABO, RhD, Duffy, HNA-1) read by name.
 pub const SPECIAL_SITES: [&str; 16] = [
     "ABO_261",
@@ -732,25 +738,71 @@ fn system_null(ns: &NullSystem, sites: &Genotyped) -> Row {
     if nc.ambiguous_phase || (n < 2 && !nc.missing.is_empty()) {
         return unknown(ns.system, &[], &nc.extra.join("; "));
     }
-    let conf = null_confidence(&used, &nc);
+    let mut used = used;
+    let mut extra = nc.extra.clone();
+    let mut phenotype = if n >= 2 { ns.minus } else { ns.plus };
+    let mut cap = false;
+    if ns.system == "Junior"
+        && n < 2
+        && let Some(w) = sites.get(JR_WEAK)
+    {
+        let (p, c) = junior_weak(w, n, &mut used, &mut extra);
+        (phenotype, cap) = (p.unwrap_or(phenotype), c);
+    }
+    let mut conf = null_confidence(&used, &nc);
+    if cap && conf == "high" {
+        conf = "medium";
+    }
     let lacks = if n >= 2 {
         vec![nulls[0].row.ref_means.clone()]
     } else {
         Vec::new()
     };
-    let mut extra = nc.extra.clone();
     if n < 2 {
         extra.push(NULL_LIMIT.to_owned());
     }
     let geno: Vec<&str> = rep(ns.ok, 2 - n).chain(rep(ns.null, n)).collect();
     let row = Row::new(
         ns.system,
-        if n >= 2 { ns.minus } else { ns.plus },
+        phenotype,
         geno.join("/"),
         conf,
         notes_of(&used, extra),
     );
     with_lacks(row, &lacks, &used)
+}
+
+/// The weak Jra allele beside `n` null copies (0 or 1): the phenotype when
+/// it may leave only weak Jra, whether to cap the confidence at medium, and
+/// a note. The c.1714A>C weak allele is not in the table.
+fn junior_weak<'a>(
+    w: &'a Site,
+    n: i64,
+    used: &mut Vec<&'a Site>,
+    extra: &mut Vec<String>,
+) -> (Option<&'static str>, bool) {
+    const NAME: &str = "ABCG2 c.421C>A (p.Gln141Lys), a weak Jra allele common in East Asians";
+    let Some(k) = w.n else {
+        extra.push(format!("{NAME}: not read ({})", w.status.as_str()));
+        return (None, false);
+    };
+    used.push(w);
+    if k >= 2 {
+        extra.push(format!(
+            "{NAME}, on both copies: the red cells may type Jr(a+w), weaker than Jr(a+)"
+        ));
+        (Some("Jr(a+w) possible"), true)
+    } else if k == 1 && n == 1 {
+        extra.push(format!(
+            "{NAME}, on one copy and a null allele on the other unless both sit on one chromosome (phase not read): the red cells may type Jr(a+w), or weaker"
+        ));
+        (Some("Jr(a+w) possible"), true)
+    } else if k == 1 {
+        extra.push(format!("{NAME}, on one copy; the other copy makes Jra"));
+        (None, false)
+    } else {
+        (None, false)
+    }
 }
 
 fn site<'a>(sites: &'a Genotyped, name: &str) -> &'a Site {
@@ -1402,6 +1454,7 @@ fn system_sites<'a>(system: &str, names: Option<&[&str]>, sites: &'a Genotyped) 
             "FCGR3B_233",
         ],
         "RhD" => return Vec::new(),
+        "Junior" if sites.contains_key(JR_WEAK) => &[JR_WEAK],
         _ => names.unwrap_or_default(),
     };
     let mut out: Vec<&Site> = named.iter().map(|n| site(sites, n)).collect();
