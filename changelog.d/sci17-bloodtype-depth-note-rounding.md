@@ -1,0 +1,1 @@
+- Blood groups (step 41): the low-depth note of a marker site now gives the mean depth to one decimal, as the depth column does. A site at 7.9 reads used to say "8 reads at MAPQ 20 (fewer than 8)".
