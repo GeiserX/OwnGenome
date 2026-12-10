@@ -110,7 +110,9 @@ if [ -s "$CHECK" ]; then
   awk -F'\t' 'NR == 1 { for (i = 1; i <= NF; i++) { h = $i; gsub(/"/, "", h); c[h] = i }; next }
     NR == 2 { s = $c["Contamination Status"]; l = $c["Contamination Level"]; gsub(/"/, "", s); gsub(/"/, "", l)
               print "Contamination (haplocheck): " s " (level " l ")"
-              if (s == "YES") print "Haplocheck found evidence of mixed mitochondrial lineages. The origin of disease-associated variants is unresolved." }' "$CHECK"
+              if (s == "YES") print "Haplocheck found evidence of mixed mitochondrial lineages. The origin of disease-associated variants is unresolved."
+              # What a NO does not rule out, as the report says it (og-render notes.rs HAPLOCHECK_NOTE), word for word.
+              if (s == "NO") print "haplocheck looks for a second mtDNA haplogroup in the reads. Another person of the same maternal lineage, or a mixture below its detection limit, can go undetected, so a no here does not rule out contamination; step 33 (VerifyBamID2 FREEMIX) checks nuclear DNA for it." }' "$CHECK"
   echo "  Report: ${CHECK}"
 else
   echo "Contamination (haplocheck): not checked (needs step 20's Mutect2 calls)"
