@@ -793,3 +793,44 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# Intentional report-render expectations after the construct-site caveat: a real carrier is the likelier cause of a hit at a known lab-construct site, and a clear read check says the reads show no sign of construct DNA.
+report-render	cb-full	cb-full.html	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	cb-full	cb-full.txt	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	cb-quoted-smn	cb-quoted-smn.html	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	cb-quoted-smn	cb-quoted-smn.txt	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	cb-quoted-interval	cb-quoted-interval.html	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	cb-quoted-interval	cb-quoted-interval.txt	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	cb-quoted-dosage	cb-quoted-dosage.html	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	cb-quoted-dosage	cb-quoted-dosage.txt	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	cb-unicode-contig	cb-unicode-contig.html	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	cb-unicode-contig	cb-unicode-contig.txt	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	cb-no-assets	cb-no-assets.html	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	cb-no-assets	cb-no-assets.txt	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	all	all.txt	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	all-history	all-history.txt	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	m-couple	m-couple.html	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	m-couple	m-couple.txt	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	m-couple-empty	m-couple-empty.html	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	m-couple-empty	m-couple-empty.txt	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	m-clinical-stale	m-clinical-stale.html	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	m-clinical-stale	m-clinical-stale.txt	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	m-clinvar-many	m-clinvar-many.html	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	m-clinvar-many	m-clinvar-many.txt	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	m-clinvar-none	m-clinvar-none.html	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	m-clinvar-freq-note	m-clinvar-freq-note.html	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	m-clinvar-freq-note	m-clinvar-freq-note.txt	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	m-cpsr-noown	m-cpsr-noown.html	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	m-cpsr-noown	m-cpsr-noown.txt	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	m-cpsr-none	m-cpsr-none.html	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	m-cpsr-none	m-cpsr-none.txt	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	m-slivar-phase	m-slivar-phase.html	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	m-slivar-phase	m-slivar-phase.txt	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	m-slivar-unphased	m-slivar-unphased.html	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	m-slivar-unphased	m-slivar-unphased.txt	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	m-sf-notes	m-sf-notes.html	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	m-sf-notes	m-sf-notes.txt	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	m-clinical-escape	m-clinical-escape.html	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	m-clinical-escape	m-clinical-escape.txt	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	m-since-clinical	m-since-clinical.html	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA
+report-render	m-since-clinical	m-since-clinical.txt	the construct mark says that real carriers also have these alleles and that a clear read check shows no sign of construct DNA

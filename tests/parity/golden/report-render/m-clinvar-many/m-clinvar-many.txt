@@ -200,8 +200,9 @@
   Hits at a known lab-construct site past the first 50:
     MUTYH chr1:45331556 C>T het: known lab-construct site (yes): possible cDNA/transgene contamination: check the reads (6 of 12 alt reads and 0 of 10 ref reads clipped at an exon edge)
     SMN1 chr5:70951946 C>T hom: known lab-construct site (pcDNA3): clipped <x> (3 of 4 alt reads and 0 of 10 ref reads clipped at an exon edge)
-    BTD chr3:15645186 G>C het: known lab-construct site (EGFP): clear (0 of 4 alt reads and 0 of 10 ref reads clipped at an exon edge)
+    BTD chr3:15645186 G>C het: known lab-construct site (EGFP): clear, no sign of construct DNA in the reads (0 of 4 alt reads and 0 of 10 ref reads clipped at an exon edge)
     . chr2:100 A>G het: known lab-construct site (lentiviral): not checked
+  Lab constructs carry these alleles, but so do real carriers, and in a person's own genome a real carrier is much more likely. The mark means check the reads, not doubt the call.
   cDNA scan of every exon: 1 loci with reads across two or more exon junctions (2 genes with spliced reads)
     chr1:100-200: 2 junctions, 5 reads
   A locus with reads that jump from one exon to the next is spliced DNA: cDNA or plasmid contamination, or a processed copy of the gene the person carries. Check the reads before trusting a variant call there.
