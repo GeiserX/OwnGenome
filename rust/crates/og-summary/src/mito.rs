@@ -721,6 +721,9 @@ pub enum CnReason {
     NoChrmReads,
     /// Under [`CN_MIN_READS_PER_KB`] on the autosomes.
     LowAutosomalDepth,
+    /// An exome (`--model-type WES`): its autosomal reads lie inside the
+    /// capture, so the whole-genome depth ratio does not measure copies.
+    Exome,
 }
 
 impl CnReason {
@@ -728,6 +731,7 @@ impl CnReason {
         match self {
             CnReason::NoChrmReads => "no_chrM_reads",
             CnReason::LowAutosomalDepth => "low_autosomal_depth",
+            CnReason::Exome => "exome",
         }
     }
 }
@@ -845,7 +849,9 @@ pub fn copies(idxstats: &str) -> Result<Copies, String> {
 const ANNOTATE_USAGE: &str =
     "usage: og mito annotate --vcf VCF [--clinvar VCF] [--gnomad VCF] [--numt-default] --out F\n";
 const DELETIONS_USAGE: &str = "usage: og mito deletions --eklipse CSV --out F\n";
-const COPIES_USAGE: &str = "usage: og mito copies --idxstats F --out F\n";
+const COPIES_USAGE: &str = "usage: og mito copies --idxstats F [--model-type T] --out F\n";
+/// Step 03's MODEL_TYPE values; only WES stops the copy number.
+const MODEL_TYPES: [&str; 4] = ["WGS", "WES", "PACBIO", "ONT_R104"];
 
 /// `og mito VERB ARGS`: the exit code.
 pub fn cli(verb: Option<&str>, argv: &[String], out: &mut impl Write, err: &mut impl Write) -> u8 {
@@ -871,6 +877,7 @@ pub fn cli(verb: Option<&str>, argv: &[String], out: &mut impl Write, err: &mut 
             COPIES_USAGE,
             &[
                 Opt("--idxstats", Kind::Value, true),
+                Opt("--model-type", Kind::Value, false),
                 Opt("--out", Kind::Value, true),
             ],
         ),
@@ -944,7 +951,17 @@ pub fn cli(verb: Option<&str>, argv: &[String], out: &mut impl Write, err: &mut 
                 say(format!("  {} large deletions (eKLIPse)", rows.len()))
             }
             _ => {
-                let b = copies(&read_text(a.text("--idxstats"))?)?;
+                let model = a.get("--model-type").filter(|v| !v.is_empty());
+                if let Some(m) = model.filter(|m| !MODEL_TYPES.contains(m)) {
+                    return Err(format!(
+                        "--model-type must be WGS, WES, PACBIO or ONT_R104, got '{m}'"
+                    ));
+                }
+                let mut b = copies(&read_text(a.text("--idxstats"))?)?;
+                if model == Some("WES") {
+                    // The counts stay in the table; the ratio is not given.
+                    b.call = Err(CnReason::Exome);
+                }
                 let mut body = String::from("metric\tvalue\n");
                 for (k, v) in b.rows() {
                     body.push_str(&format!("{k}\t{v}\n"));

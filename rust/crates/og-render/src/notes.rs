@@ -277,9 +277,10 @@ pub const MITO_DELETION_NOTE: &str = "A single large mtDNA deletion is often fou
     Pearson syndrome), so a blood sample with none does not rule one out \
     (docs/20-mtoolbox.md).";
 pub const MITO_COPIES_NOTE: &str = "mtDNA copies per cell: twice the chrM depth over the autosomal depth, from the read \
-    counts of the BAM index, for a whole-genome BAM. An exome can pass the read floor and \
-    still get a number, which means nothing for an exome. It depends on the tissue and the \
-    library, so it compares samples of one kind only.";
+    counts of the BAM index, for a whole-genome BAM. Step 20 run as an exome (MODEL_TYPE=WES) \
+    gives none; an exome run without it can pass the read floor and still get a number, which \
+    means nothing for an exome. It depends on the tissue and the library, so it compares \
+    samples of one kind only.";
 pub const VIEWER_NOTE: &str = "    <p class=\"viewer\">The Viewer column opens the reads at each row in the genome \
     viewer on this computer (start it first: scripts/owngenome-view.sh &lt;sample&gt;, \
     docs/viewer.md).</p>";
