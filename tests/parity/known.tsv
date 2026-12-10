@@ -793,3 +793,24 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+traits	apoe-00	traits-out.tsv	The FUT2 row cites Carlsson 2009 (PMID 19440360) for the strain limit of the norovirus reading.
+traits	apoe-01	traits-out.tsv	The FUT2 row cites Carlsson 2009 (PMID 19440360) for the strain limit of the norovirus reading.
+traits	apoe-02	traits-out.tsv	The FUT2 row cites Carlsson 2009 (PMID 19440360) for the strain limit of the norovirus reading.
+traits	apoe-10	traits-out.tsv	The FUT2 row cites Carlsson 2009 (PMID 19440360) for the strain limit of the norovirus reading.
+traits	apoe-11	traits-out.tsv	The FUT2 row cites Carlsson 2009 (PMID 19440360) for the strain limit of the norovirus reading.
+traits	apoe-12	traits-out.tsv	The FUT2 row cites Carlsson 2009 (PMID 19440360) for the strain limit of the norovirus reading.
+traits	apoe-20	traits-out.tsv	The FUT2 row cites Carlsson 2009 (PMID 19440360) for the strain limit of the norovirus reading.
+traits	apoe-21	traits-out.tsv	The FUT2 row cites Carlsson 2009 (PMID 19440360) for the strain limit of the norovirus reading.
+traits	apoe-22	traits-out.tsv	The FUT2 row cites Carlsson 2009 (PMID 19440360) for the strain limit of the norovirus reading.
+traits	duplicate	traits-out.tsv	The FUT2 row cites Carlsson 2009 (PMID 19440360) for the strain limit of the norovirus reading.
+traits	empty	traits-out.tsv	The FUT2 row cites Carlsson 2009 (PMID 19440360) for the strain limit of the norovirus reading.
+traits	half	traits-out.tsv	The FUT2 row cites Carlsson 2009 (PMID 19440360) for the strain limit of the norovirus reading.
+traits	missing	traits-out.tsv	The FUT2 row cites Carlsson 2009 (PMID 19440360) for the strain limit of the norovirus reading.
+traits	other	traits-out.tsv	The FUT2 row cites Carlsson 2009 (PMID 19440360) for the strain limit of the norovirus reading.
+traits	phase-empty	traits-out.tsv	The FUT2 row cites Carlsson 2009 (PMID 19440360) for the strain limit of the norovirus reading.
+traits	phase-phased	traits-out.tsv	The FUT2 row cites Carlsson 2009 (PMID 19440360) for the strain limit of the norovirus reading.
+traits	phase-split	traits-out.tsv	The FUT2 row cites Carlsson 2009 (PMID 19440360) for the strain limit of the norovirus reading.
+traits	reference	traits-out.tsv	The FUT2 row cites Carlsson 2009 (PMID 19440360) for the strain limit of the norovirus reading.
+traits	shared-vocabulary	traits-out.tsv	The FUT2 row cites Carlsson 2009 (PMID 19440360) for the strain limit of the norovirus reading.
+traits	single	traits-out.tsv	The FUT2 row cites Carlsson 2009 (PMID 19440360) for the strain limit of the norovirus reading.
+traits	triple	traits-out.tsv	The FUT2 row cites Carlsson 2009 (PMID 19440360) for the strain limit of the norovirus reading.
