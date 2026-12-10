@@ -32,6 +32,7 @@ fn marks(x: &D<'_>) -> Result<String, Malformed> {
         if let Some((meaning, _)) = interpretation(x.v) {
             out += &format!("; {meaning}");
         }
+        out += &own_risk(x)?;
         return Ok(out);
     }
     let mut out = String::new();
@@ -48,7 +49,41 @@ fn marks(x: &D<'_>) -> Result<String, Malformed> {
     if !evidence.is_empty() {
         out += &format!(" ({evidence})");
     }
+    out += &own_risk(x)?;
     Ok(out)
+}
+
+/// X-linked genes where a heterozygous woman has a health risk of her own,
+/// which the carrier note ("usually healthy") does not cover. The list keeps
+/// them X-linked recessive; this only says so on the row.
+pub const HET_FEMALE_RISK: [(&str, &str); 3] = [
+    (
+        "OTC",
+        "heterozygous women can have episodes of high blood ammonia, often brought on by a \
+         protein load, childbirth, illness or some drugs; ACMG reports this genotype as a \
+         secondary finding",
+    ),
+    (
+        "ABCD1",
+        "many heterozygous women develop spinal cord (myelopathy) symptoms in adulthood",
+    ),
+    (
+        "DMD",
+        "some heterozygous women develop heart or muscle involvement",
+    ),
+];
+
+/// The own-risk line of a heterozygous row in one of [`HET_FEMALE_RISK`].
+fn own_risk(x: &D<'_>) -> Result<String, Malformed> {
+    if x.s("genotype")? != "het" {
+        return Ok(String::new());
+    }
+    let gene = x.s("gene")?;
+    Ok(HET_FEMALE_RISK
+        .iter()
+        .find(|(g, _)| *g == gene)
+        .map(|(_, risk)| format!("; not only a carrier result: {risk}: review with a clinician"))
+        .unwrap_or_default())
 }
 
 /// The list's lines, the same in both reports.

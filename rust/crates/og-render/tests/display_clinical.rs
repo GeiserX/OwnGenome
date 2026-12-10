@@ -382,6 +382,41 @@ fn a_carrier_row_without_marks_prints_as_before() {
     );
 }
 
+/// A heterozygous woman in OTC, ABCD1 or DMD has a risk of her own: her
+/// carrier row says so instead of leaving her under "usually healthy".
+#[test]
+fn a_heterozygous_otc_row_names_the_womans_own_risk() {
+    let x = |gene: &str, genotype: &str| {
+        carrier_row(gene, genotype, r#", "low_confidence": false"#)
+            .replace(r#""inheritance": "AR""#, r#""inheritance": "XL""#)
+    };
+    let s = carrier(
+        &format!(
+            "[{}, {}, {}]",
+            x("OTC", "het"),
+            x("ABCD1", "het"),
+            x("F8", "het")
+        ),
+        &format!("[{}]", x("DMD", "hemizygous")),
+    );
+    let (t, h) = reports(&s);
+    for page in [&t, &h] {
+        assert!(
+            page.contains("ClinVar Pathogenic; not only a carrier result: heterozygous women can have episodes of high blood ammonia"),
+            "{page}"
+        );
+        assert!(
+            page.contains("not only a carrier result: many heterozygous women develop spinal cord (myelopathy) symptoms in adulthood: review with a clinician"),
+            "{page}"
+        );
+        assert_eq!(
+            page.matches("not only a carrier result").count(),
+            2,
+            "{page}"
+        );
+    }
+}
+
 // --- the two-hit line ----------------------------------------------------------------------
 
 #[test]
