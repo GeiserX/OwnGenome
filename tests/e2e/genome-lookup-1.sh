@@ -91,7 +91,8 @@ REF_DIR="$RD" lookup "$V_SYM"
 check_eq "gene lookup exits 0" "$STEP_RC" 0
 check "the gene span comes from the REF_DIR file" has "^== ${V_SYM}: ${V_CHR}:$((V_POS - 500))-$((V_POS + 500)) " "$OUT"
 check "the variant ${V_CHR}:${V_POS} is listed" has "^  - ${V_CHR}:${V_POS} " "$OUT"
-check "the share of bases with a call" has 'of 1,001 bases have a usable genotype call' "$OUT"
+check "the share of bases with a call" has 'of 1,001 bases of the whole gene span, introns included, have a usable genotype call' "$OUT"
+check "a coding-exon line follows" has '^  coding exons' "$OUT"
 
 # --- an rsID found nowhere --------------------------------------------------------------
 lookup rs999999999999
