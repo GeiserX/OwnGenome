@@ -75,6 +75,10 @@ The thresholds step 9b grades with on the STRchive v2.28.0 catalog, in repeat un
 
 Stranger's pre-mutation band is everything between the two thresholds; it is wider than a clinical intermediate range at some loci. At FMR1 it covers both the gray zone and the premutation below. At HTT, Stranger's full mutation starts at 36, but 36 to 39 is the reduced-penetrance range of GeneReviews: such a count can cause Huntington disease, but not in everyone who carries it. `og summary collect` marks a sized HTT count of 36 to 39 as reduced penetrance in `summary.json`, from `assets/str_penetrance_ranges.tsv`. Both step 24 and the Nextflow report read the same table ([how to read it](results/structural-and-repeats.md#how-to-read-expansionhunter-output)). `setup.sh` also writes `reference/strchive-<version>/str_ranges.tsv`, one row per locus with these two thresholds and STRchive's own intermediate range.
 
+At ATN1 (dentatorubral-pallidoluysian atrophy, DRPLA), the STRchive catalog has Stranger read 36 to 47 CAG as `pre_mutation`. GeneReviews calls these counts reduced in penetrance and usually milder, and they can expand when passed on ([DRPLA GeneReviews](https://www.ncbi.nlm.nih.gov/books/NBK1491/)). `og summary collect` marks a sized ATN1 count of 36 to 47 with that range and a review note; 48 or more gets a note to confirm the expansion clinically.
+
+At PPP2R2B (spinocerebellar ataxia type 12), the STRchive catalog has Stranger read 33 to 50 CAG as `pre_mutation`. Counts of 43 to 50 have been reported in people with SCA12, with reduced penetrance and no agreed diagnostic cutoff ([Srivastava et al. 2017](https://academic.oup.com/brain/article/140/1/27/2670174)). `og summary collect` marks a sized PPP2R2B count of 43 to 50 with that range and a review note; 51 or more gets a note to confirm the expansion clinically.
+
 ## FMR1 Clinical Zones
 
 FMR1 (Fragile X) has four distinct clinical zones — the intermediate zone (45-54 repeats) is often omitted but clinically relevant:
