@@ -1627,5 +1627,4 @@ mod tests {
         assert!(matches!(ctx.phase[0].link, PhaseLink::Trans));
         assert!(matches!(ctx.phase[1].link, PhaseLink::Uninformative));
     }
-
 }
