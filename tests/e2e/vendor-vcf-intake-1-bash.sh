@@ -15,7 +15,7 @@ HITS="${G}/${SAMPLE}/clinvar/${SAMPLE}_clinvar_hits.vcf"
 TSV="${G}/${SAMPLE}/clinvar/${SAMPLE}_clinvar_hits.tsv"
 check "step 06 wrote the hits TSV" test -s "$TSV"
 check_eq "hits TSV header" "$(head -n 1 "$TSV" 2>/dev/null)" \
-  "$(printf 'chrom\tpos\tref\talt\tgenotype\tclinvar_id\tgeneinfo\tclnsig\tclnrevstat')"
+  "$(printf 'chrom\tpos\tref\talt\tgenotype\tclinvar_id\tgeneinfo\tclnsig\tclnrevstat\tzygosity\tcombined_allele\tdp\tgq\tlow_confidence\tconfirmation\tclndn')"
 check_eq "hits TSV has one row per hit in the VCF" \
   "$(awk 'NR > 1' "$TSV" 2>/dev/null | grep -c . || true)" "$(grep -vc '^#' "$HITS" 2>/dev/null || true)"
 check_ge "the planted hit is a TSV row with its gene ($(planted gene))" \
