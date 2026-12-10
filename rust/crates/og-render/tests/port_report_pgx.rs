@@ -226,6 +226,53 @@ fn state_of(json: &str, allele: &str) -> String {
         .unwrap_or_default()
 }
 
+fn association_of(json: &str, allele: &str) -> String {
+    let v = loads(json).expect("json");
+    let Value::Array(rows) = at(&v, &["sections", "hla", "data", "derived", "alleles"]) else {
+        panic!("no allele table");
+    };
+    rows.iter()
+        .find(|r| s(at(r, &["allele"])) == allele)
+        .map(|r| s(at(r, &["association"])).to_owned())
+        .unwrap_or_default()
+}
+
+#[test]
+fn disease_rows_name_the_group_the_cited_study_found() {
+    // The shared-epitope association is with ACPA (anti-CCP) positive
+    // rheumatoid arthritis (Huizinga 2005), and the cited C*06:02 study
+    // typed early-onset psoriasis families (Nair 2006).
+    let work = scratch("subgroups");
+    let j = hla_summary(
+        &work,
+        "subgroups",
+        &[
+            ("HLA-DRB1", "DRB1*04:01:01", 40, Some(("DRB1*07:01:01", 40))),
+            ("HLA-C", "C*06:02:01", 40, Some(("C*07:01:01", 40))),
+        ],
+    );
+    assert_eq!(state_of(&j, "DRB1*04:01"), "present");
+    for se in [
+        "DRB1*01:01",
+        "DRB1*04:01",
+        "DRB1*04:04",
+        "DRB1*04:05",
+        "DRB1*04:08",
+        "DRB1*14:02",
+    ] {
+        assert_eq!(
+            association_of(&j, se),
+            "ACPA (anti-CCP) positive rheumatoid arthritis, shared epitope allele",
+            "{se}"
+        );
+    }
+    assert_eq!(
+        association_of(&j, "C*06:02"),
+        "psoriasis susceptibility, strongest for early-onset (type I) disease"
+    );
+    let _ = fs::remove_dir_all(work);
+}
+
 #[test]
 fn the_hla_allele_table_passes_its_schema_and_each_planted_problem_is_caught() {
     let good = fs::read_to_string(root().join("bin/hla_alleles.tsv")).expect("table");

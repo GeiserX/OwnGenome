@@ -13640,7 +13640,7 @@
       {
        "allele": "C*06:02",
        "kind": "disease",
-       "association": "psoriasis",
+       "association": "psoriasis susceptibility, strongest for early-onset (type I) disease",
        "pmids": "16642438",
        "citation": "Nair 2006, Am J Hum Genet",
        "state": "uncertain",
@@ -13667,54 +13667,54 @@
       {
        "allele": "DRB1*01:01",
        "kind": "disease",
-       "association": "rheumatoid arthritis, shared epitope allele",
-       "pmids": "2446635",
-       "citation": "Gregersen 1987, Arthritis Rheum",
+       "association": "ACPA (anti-CCP) positive rheumatoid arthritis, shared epitope allele",
+       "pmids": "2446635,16255021",
+       "citation": "Gregersen 1987, Arthritis Rheum; Huizinga 2005, Arthritis Rheum",
        "state": "absent",
        "reason": ""
       },
       {
        "allele": "DRB1*04:01",
        "kind": "disease",
-       "association": "rheumatoid arthritis, shared epitope allele",
-       "pmids": "2446635",
-       "citation": "Gregersen 1987, Arthritis Rheum",
+       "association": "ACPA (anti-CCP) positive rheumatoid arthritis, shared epitope allele",
+       "pmids": "2446635,16255021",
+       "citation": "Gregersen 1987, Arthritis Rheum; Huizinga 2005, Arthritis Rheum",
        "state": "absent",
        "reason": ""
       },
       {
        "allele": "DRB1*04:04",
        "kind": "disease",
-       "association": "rheumatoid arthritis, shared epitope allele",
-       "pmids": "2446635",
-       "citation": "Gregersen 1987, Arthritis Rheum",
+       "association": "ACPA (anti-CCP) positive rheumatoid arthritis, shared epitope allele",
+       "pmids": "2446635,16255021",
+       "citation": "Gregersen 1987, Arthritis Rheum; Huizinga 2005, Arthritis Rheum",
        "state": "absent",
        "reason": ""
       },
       {
        "allele": "DRB1*04:05",
        "kind": "disease",
-       "association": "rheumatoid arthritis, shared epitope allele",
-       "pmids": "2446635",
-       "citation": "Gregersen 1987, Arthritis Rheum",
+       "association": "ACPA (anti-CCP) positive rheumatoid arthritis, shared epitope allele",
+       "pmids": "2446635,16255021",
+       "citation": "Gregersen 1987, Arthritis Rheum; Huizinga 2005, Arthritis Rheum",
        "state": "absent",
        "reason": ""
       },
       {
        "allele": "DRB1*04:08",
        "kind": "disease",
-       "association": "rheumatoid arthritis, shared epitope allele",
-       "pmids": "2446635",
-       "citation": "Gregersen 1987, Arthritis Rheum",
+       "association": "ACPA (anti-CCP) positive rheumatoid arthritis, shared epitope allele",
+       "pmids": "2446635,16255021",
+       "citation": "Gregersen 1987, Arthritis Rheum; Huizinga 2005, Arthritis Rheum",
        "state": "absent",
        "reason": ""
       },
       {
        "allele": "DRB1*14:02",
        "kind": "disease",
-       "association": "rheumatoid arthritis, shared epitope allele",
-       "pmids": "2446635",
-       "citation": "Gregersen 1987, Arthritis Rheum",
+       "association": "ACPA (anti-CCP) positive rheumatoid arthritis, shared epitope allele",
+       "pmids": "2446635,16255021",
+       "citation": "Gregersen 1987, Arthritis Rheum; Huizinga 2005, Arthritis Rheum",
        "state": "absent",
        "reason": ""
       }

@@ -1,0 +1,1 @@
+- The HLA allele table names the group each disease association was found in: the shared-epitope DRB1 alleles read "ACPA (anti-CCP) positive rheumatoid arthritis" with Huizinga 2005 added, and HLA-C*06:02 reads "psoriasis susceptibility, strongest for early-onset (type I) disease".

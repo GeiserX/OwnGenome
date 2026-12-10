@@ -143,10 +143,10 @@ The rules follow Sollid 1989 (J Exp Med, PMID 2909659), which tied coeliac disea
 | HLA-B\*57:01 | drug | abacavir hypersensitivity; flucloxacillin liver injury | Mallal 2008, PMID 18256392; Daly 2009, PMID 19483685 |
 | HLA-B\*58:01 | drug | allopurinol severe skin reactions | Hung 2005, PMID 15743917 |
 | HLA-B\*27 | disease | ankylosing spondylitis | Brewerton 1973, PMID 4123836; Schlosstein 1973, PMID 4688372 |
-| HLA-C\*06:02 | disease | psoriasis | Nair 2006, PMID 16642438 |
+| HLA-C\*06:02 | disease | psoriasis susceptibility, strongest for early-onset (type I) disease | Nair 2006, PMID 16642438 |
 | HLA-DQB1\*06:02 | disease | narcolepsy with cataplexy | Mignot 2001, PMID 11179016 |
 | HLA-DRB1\*15:01 | disease | multiple sclerosis | Barcellos 2003, PMID 12557126 |
-| HLA-DRB1\*01:01, \*04:01, \*04:04, \*04:05, \*04:08, \*14:02 | disease | rheumatoid arthritis, shared epitope alleles | Gregersen 1987, PMID 2446635 |
+| HLA-DRB1\*01:01, \*04:01, \*04:04, \*04:05, \*04:08, \*14:02 | disease | ACPA (anti-CCP) positive rheumatoid arthritis, shared epitope alleles | Gregersen 1987, PMID 2446635; Huizinga 2005, PMID 16255021 |
 
 Each row reads present, absent, uncertain (the second allele is unresolved, some tied candidates fit, or the allele is a null or questionable-expression form such as `B*57:01:01N`) or not determined (the gene is missing or low confidence). This is information about alleles, not a diagnosis: carrying one does not mean the condition or reaction will happen, and not carrying one does not rule it out.
 
