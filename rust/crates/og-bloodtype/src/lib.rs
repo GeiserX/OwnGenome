@@ -183,6 +183,7 @@ pub fn check_markers(path: &str, cn_loci: Option<&str>) -> Result<Vec<String>, E
         .iter()
         .map(|(n, _)| n.as_str())
         .chain(rules::SPECIAL_SITES)
+        .chain([rules::JR_WEAK])
         .chain(nulls.iter().copied())
         .collect();
     let owned = |it: &mut dyn Iterator<Item = &str>| it.map(str::to_owned).collect::<BTreeSet<_>>();
@@ -222,7 +223,15 @@ pub fn check_markers(path: &str, cn_loci: Option<&str>) -> Result<Vec<String>, E
     let mut shared = BTreeSet::new();
     for m in sites.values() {
         if let Some(first) = seen.insert((m.chrom.as_str(), m.pos), m.name.as_str()) {
-            shared.insert(format!("{first} and {}", m.name));
+            // The weak Jra allele shares a null row's position and REF; the
+            // reader keeps both apart by their ALT.
+            let weak_beside_null = [first, m.name.as_str()].contains(&rules::JR_WEAK)
+                && sites
+                    .get(first)
+                    .is_some_and(|f| f.ref_ == m.ref_ && f.system == m.system);
+            if !weak_beside_null {
+                shared.insert(format!("{first} and {}", m.name));
+            }
         }
     }
     fail("sites at one position", shared);
