@@ -16,7 +16,11 @@
 # at MIRROR_PUBLISH_BUDGET; a checked copy that cannot be moved into place is
 # red; publish never uses --clobber, deletes only an upload that broke off
 # over 2 hours ago, and refuses a part already there with other bytes (a new
-# split under old names). A fake curl serves
+# split under old names). A build: row is taken from the fixture release
+# alone at seed time (its recipe never runs there) and made by its recipe at
+# publish time; a smoke:VAR row is seeded for image-smoke.sh, which stops the
+# row before its image runs when the pin matches nowhere (the red control)
+# and runs it, with SMOKE_MIRROR, when it matches. A fake curl serves
 # https://mirror.test/ and https://live.test/ from two folders, a fake gh
 # holds the release and a fake vntyper_testdata.sh stands in for Zenodo, so
 # nothing touches the network.
@@ -219,10 +223,15 @@ refuse "a path with a '.' part (a second spelling of one file)" "case/x/./y\t${S
 refuse "a path with an empty part" "case/x//y\t${SA}\t1\thttps://live.test/x\t${X}\texomiser-1"
 refuse "a split publish cannot make (5 bytes over 4 assets is 3 chunks of 2)" "genome/x\t${SA}\t5\thttps://live.test/x\tmirror-${SA:0:12}-1+mirror-${SA:0:12}-2+mirror-${SA:0:12}-3+mirror-${SA:0:12}-4\texomiser-1"
 refuse "the case lib (the cases' library, which never runs)" "genome/x\t${SA}\t1\thttps://live.test/x\t${X}\tlib"
+refuse "a build: source with no recipe" "smoke/x\t${SA}\t1\tbuild:no-such-recipe\t${X}\tsmoke:T1K_IMAGE"
+refuse "a smoke: consumer with no row in commands.tsv" "smoke/x\t${SA}\t1\thttps://live.test/x\t${X}\tsmoke:NO_SUCH_IMAGE"
+refuse "a smoke: consumer that is not an *_IMAGE name" "smoke/x\t${SA}\t1\thttps://live.test/x\t${X}\tsmoke:t1k"
 HEAD=$'path\tsha256\tbytes\tsource\tasset\tcases' refuse "a wrong header" "genome/x\t${SA}\t1\thttps://live.test/x\t${X}\texomiser-1"
 # The control for the refusals: the same row, well formed, passes.
 { echo "$H"; printf '%b\n' "genome/x\t${SA}\t2\thttps://live.test/x\t${X}+${Y}\texomiser-1,vntyper-1"; } > "${T}/fine.tsv"
 if MIRROR_LIST="${T}/fine.tsv" "$M" check > /dev/null 2>&1; then ok "control: the well-formed row the refusals start from passes"; else no "control: the well-formed row passes"; fi
+{ echo "$H"; printf '%b\n' "smoke/x\t${SA}\t2\tbuild:na12878-header-cram\t${X}\tsmoke:SAMTOOLS_HTTPS_IMAGE,exomiser-1"; } > "${T}/fine2.tsv"
+if MIRROR_LIST="${T}/fine2.tsv" "$M" check > /dev/null 2>&1; then ok "control: a smoke/ path, a build: source with its recipe and a smoke:VAR consumer pass"; else MIRROR_LIST="${T}/fine2.tsv" "$M" check; no "control: smoke/, build: and smoke:VAR pass"; fi
 
 # --- seed, mirror-first ----------------------------------------------------------
 run m1 mirror-first seed exomiser-1
@@ -448,5 +457,68 @@ if [ "$RC" -eq 0 ] && [ "$secs" -lt 20 ] && [ "${calls:-0}" -eq 1 ] \
    && has v-hang '::warning::Mirror: case/v/positive.bam:.*the time for this download ran out.*stays missing'; then
   ok "publish, a VNtyper download that hangs: started once, cut at MIRROR_PUBLISH_BUDGET (${secs} s), a warning, exit 0"
 else cat "${T}/v-hang.out"; no "publish, a hanging VNtyper download must start once and stop at MIRROR_PUBLISH_BUDGET (${secs} s, ${calls:-0} call(s))"; fi
+
+# --- build: sources ---------------------------------------------------------------
+# A fake recipe writes the pinned bytes, or with FAKE_BUILD=other other
+# bytes, and logs each run.
+mkdir -p "${T}/build"
+printf 'built file\n' > "${T}/built"
+SD=$(sha "${T}/built") AD="mirror-$(printf %.12s "$(sha "${T}/built")")-d.cram"
+cat > "${T}/build/hdr.sh" <<EOF2
+echo x >> "${T}/build.log"
+if [ "\${FAKE_BUILD:-}" = other ]; then printf 'other\\n' > "\$1"; else cp "${T}/built" "\$1"; fi
+EOF2
+{ echo "$H"; printf 'smoke/d.cram\t%s\t11\tbuild:hdr\t%s\tsmoke:SAMTOOLS_HTTPS_IMAGE\n' "$SD" "$AD"; } > "${T}/build.tsv"
+export MIRROR_BUILD_DIR="${T}/build"
+rm -f "${T}/rel/"* "${T}/build.log"; : > "$FAKE_UPLOADS"
+for order in mirror-first live-first; do
+  MIRROR_LIST="${T}/build.tsv" run "bs-${order}" "$order" seed smoke:SAMTOOLS_HTTPS_IMAGE
+  if [ "$RC" -ne 0 ] && has "bs-${order}" '::error::Mirror: smoke/d.cram: the fixture release has no copy' && [ ! -e "${T}/build.log" ] && [ ! -e "${T}/w/mirror/smoke/d.cram" ]; then
+    ok "${order}: a build: file missing from the release is red at seed, and its recipe does not run there"
+  else cat "${T}/bs-${order}.out"; no "${order}: a build: file missing from the release is red at seed, without the recipe"; fi
+done
+MIRROR_LIST="${T}/build.tsv" FAKE_BUILD=other run bp1 mirror-first publish fixture-test
+if [ "$RC" -ne 0 ] && has bp1 '::error::Mirror: smoke/d.cram: build:hdr gave sha256 .*the list pins' && [ ! -s "$FAKE_UPLOADS" ]; then
+  ok "publish, a recipe that makes other bytes than the pin: red, nothing uploaded"
+else cat "${T}/bp1.out"; no "publish, a recipe that makes other bytes: red"; fi
+MIRROR_LIST="${T}/build.tsv" run bp2 mirror-first publish fixture-test
+if [ "$RC" -eq 0 ] && grep -qx "$AD" "$FAKE_UPLOADS" && [ "$(sha "${T}/rel/${AD}")" = "$SD" ]; then
+  ok "publish: a build: row is made by its recipe, held to its sha256 and uploaded"
+else cat "${T}/bp2.out"; no "publish: a build: row is made by its recipe and uploaded"; fi
+cp "${T}/rel/${AD}" "${T}/mirror/${AD}"
+rm -f "${T}/build.log"
+MIRROR_LIST="${T}/build.tsv" run bs2 live-first seed smoke:SAMTOOLS_HTTPS_IMAGE
+if [ "$RC" -eq 0 ] && [ "$(sha "${T}/w/mirror/smoke/d.cram")" = "$SD" ] && [ ! -e "${T}/build.log" ] && ! has bs2 '::warning::'; then
+  ok "live-first: a build: file comes from the release, into the mirror folder's smoke/, with no warning and no recipe run"
+else cat "${T}/bs2.out"; no "a build: file is seeded from the release into smoke/"; fi
+
+# --- image-smoke.sh: a wrong pin stops the row before its image runs ----------------
+# A fake docker logs each call; the row reads its mirrored file over https
+# (SAMTOOLS_HTTPS_IMAGE) and must get SMOKE_MIRROR. Red control: the release
+# serves other bytes than the pin.
+cat > "${T}/bin/docker" <<'EOF2'
+#!/usr/bin/env bash
+echo "$*" >> "$FAKE_DOCKER_LOG"
+exit 0
+EOF2
+chmod +x "${T}/bin/docker"
+# shellcheck disable=SC2016  # ${SMOKE_MIRROR} is row text, expanded in the container
+printf 'SAMTOOLS_HTTPS_IMAGE\tnet\t-\tsamtools view -H "${SMOKE_MIRROR}/%s" > h.sam\tsame "control" 1 1\n' "$AD" > "${T}/smoke.tsv"
+for pin in bad good; do
+  if [ "$pin" = bad ]; then printf 'other bytes\n' > "${T}/mirror/${AD}"; else cp "${T}/built" "${T}/mirror/${AD}"; fi
+  rm -rf "${T}/smoke-w"; : > "${T}/docker.log"; RC=0
+  FAKE_DOCKER_LOG="${T}/docker.log" MIRROR_LIST="${T}/build.tsv" SMOKE_TABLE="${T}/smoke.tsv" SMOKE_WORK="${T}/smoke-w" \
+    bash "${REPO}/scripts/ci/image-smoke.sh" SAMTOOLS_HTTPS_IMAGE > "${T}/smoke-${pin}.out" 2>&1 || RC=$?
+  ran=$(grep -c '^run .*samtools view -H' "${T}/docker.log" || true)
+  if [ "$pin" = bad ]; then
+    if [ "$RC" -ne 0 ] && [ "$ran" -eq 0 ] && grep -q '::error::Mirror: smoke/d.cram' "${T}/smoke-bad.out" && grep -q 'the image did not run' "${T}/smoke-bad.out"; then
+      ok "image-smoke.sh, a release copy whose sha256 is not the pin: the row fails at the check and its image never runs"
+    else cat "${T}/smoke-bad.out" "${T}/docker.log"; no "image-smoke.sh, a copy that does not match the pin: the row fails before its image runs"; fi
+  else
+    if [ "$RC" -eq 0 ] && [ "$ran" -eq 1 ] && grep -q -- '-e SMOKE_MIRROR=https://mirror.test ' "${T}/docker.log" && [ "$(sha "${T}/smoke-w/in/mirror/smoke/d.cram")" = "$SD" ]; then
+      ok "image-smoke.sh, the right pin: the file is checked, then the image runs once with SMOKE_MIRROR"
+    else cat "${T}/smoke-good.out" "${T}/docker.log"; no "image-smoke.sh, the right pin: the image runs with SMOKE_MIRROR"; fi
+  fi
+done
 
 exit "$failed"
