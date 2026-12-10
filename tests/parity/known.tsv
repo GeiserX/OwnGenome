@@ -793,3 +793,9 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+chip	report-calls	S_chip.tsv	A chip call at a VAF of 25% or more gets the germline-fit sentence at any depth (10 of 40 reads, 25%, now does).
+chip	report-calls	stdout	A chip call at a VAF of 25% or more gets the germline-fit sentence at any depth (10 of 40 reads, 25%, now does).
+chip	report-table	S_chip.tsv	A chip call at a VAF of 25% or more gets the germline-fit sentence at any depth (10 of 40 reads, 25%, now does).
+chip	report-table	stdout	A chip call at a VAF of 25% or more gets the germline-fit sentence at any depth (10 of 40 reads, 25%, now does).
+chip	report-overlap	S_chip.tsv	A chip call at a VAF of 25% or more gets the germline-fit sentence at any depth (10 of 40 reads, 25%, now does).
+chip	report-overlap	stdout	A chip call at a VAF of 25% or more gets the germline-fit sentence at any depth (10 of 40 reads, 25%, now does).
