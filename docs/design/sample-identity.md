@@ -7,145 +7,131 @@ One person's report must hold only that person's data. Today a file from another
 Every step trusts the sample label it was given (the samplesheet row or the folder name) and never asks the data whose it is. The defects have three shapes.
 
 **A producer relabels its input without reading it.** It writes the declared label over whatever sample the input names.
-- `modules/local/deepvariant/main.nf:73` calls a BAM whose read groups name two samples as one person.
-- `scripts/03-deepvariant.sh:108` calls a BAM whose `@RG SM` names a different person, and labels the VCF with the folder's sample.
-- The same pattern is at `scripts/03e-clair3.sh:105`, `scripts/04c-sniffles2.sh:97`, `scripts/52-vntyper.sh:52`, `scripts/50-mei.sh:134`, `scripts/17-cpsr.sh:110` and their Nextflow modules. It is also at `modules/local/somalier/main.nf:64` and in the silent Delly reheader (`scripts/19-delly.sh:70-81`).
+- `modules/local/deepvariant/main.nf:73` calls a BAM whose read groups name two samples as one person. `scripts/03-deepvariant.sh:108` labels another person's BAM with the folder's sample.
+- The same is at `scripts/03e-clair3.sh:105`, `04c-sniffles2.sh:97`, `52-vntyper.sh:52`, `50-mei.sh:134`, `17-cpsr.sh:110`, their modules, `modules/local/somalier/main.nf:64` and the silent Delly reheader (`scripts/19-delly.sh:70-81`).
 
-**An intake accepts any single sample.** It counts sample columns and never compares the name with the declared sample or with the other rows.
-- `modules/local/vcf_precheck/main.nf:106` accepts a transposed single-sample VCF, sample A's file under row B. It also accepts a VCF with no sample column.
-- `scripts/41-bloodtype.sh:68` combines a VCF given as the second argument with RhD depth from the BAM in the named sample's folder. One person's ABO can then be shown with another person's RhD.
-- The same gap is in `og-bloodtype/src/genotypes.rs:167`, `og-steps/src/consumer/export.rs:1066` and `og-lookup/src/vcf.rs:101`. Only `og-steps/src/family/prepare.rs:95-110` compares the name today.
+**An intake accepts any single sample.** It counts sample columns and never compares the name with the declared sample or the other rows.
+- `modules/local/vcf_precheck/main.nf:106` accepts a transposed VCF (sample A's file under row B), and a VCF with no sample column.
+- `scripts/41-bloodtype.sh:68` combines a VCF from the second argument with RhD depth from the named sample's BAM.
+- The same gap is in `og-bloodtype/src/genotypes.rs:167`, `og-steps/src/consumer/export.rs:1066`, `og-lookup/src/vcf.rs:101`, `og-ancestry/src/archaic.rs:940` (it counts columns only), `og-ancestry/src/project.rs:212` (zero columns pass) and `og-ancestry/src/paint.rs:206`. Only `og-steps/src/family/prepare.rs:95-110` compares the name.
 
 **A collector picks a file by a pattern that does not pin the sample, and ignores the sample the file names.**
-- `og-summary/src/collect/group_c/repeats.rs:718` can take another sample's `*_eh_stranger.vcf` over this sample's HTT call.
-- `og-summary/src/collect/group_b.rs:676` can publish another sample's CPSR classification row.
-- `og-summary/src/prs.rs:515` filters pgsc_calc rows by sampleset only. A second person's row in the same sampleset overwrites the score.
-- `og-summary/src/collect` holds 12 such patterns in all, plus three loose matches (`pharmcat_at` at `group_b.rs:810-889`, where the newest file in any folder wins; `two_hits.rs:527`; `cn.rs:295`). Among them are Cyrius, HLA, ROH, TelomereHunter, Manta and indexcov. For indexcov, `sections.rs:799` takes the last row of the PED unchecked.
+- `og-summary/src/collect/group_c/repeats.rs:718` can take another sample's `*_eh_stranger.vcf` for HTT; `og-summary/src/collect/group_b.rs:676` can publish another sample's CPSR row; `og-summary/src/prs.rs:515` filters pgsc_calc rows by sampleset only.
+- `og-summary/src/collect` holds 12 such patterns, plus loose matches: `pharmcat_at` (`group_b.rs:810-889`, the newest file in any folder wins), `og-summary/src/collect/two_hits.rs:527`, `og-summary/src/collect/group_c/cn.rs:295`, and `og-summary/src/collect/sections.rs:799` (the last PED row, unchecked).
+- `og-steps/src/paraphase.rs:842-858` merges every `*.vcf` of the folder into this sample's table.
 
 ## 2. Fixed points
 
-- A vendor BAM or VCF whose one sample name differs from the declared label stays accepted (`docs/vcf-first.md:92-99`, `docs/nextflow.md:315`). Identity rests on genotype evidence and a logged alias, never on name equality.
+- A vendor BAM or VCF whose one sample name differs from the declared label stays accepted: the name passes through to outputs (`docs/nextflow.md:315`). Identity rests on genotypes and a logged alias, never on name equality.
 - A genotype fingerprint can identify a person. It never goes into the sample folder, a log, the report, og-live, facts or an export.
 - Chips, gVCF-only and VCF-only inputs, family runs, the standalone scripts and consumer exports keep working.
 
 ## 3. The primitive: a sample binding
 
-A new crate, `rust/crates/og-identity`, owns every identity decision. It has three thin callers: the CLI `og identity` in the `og` binary, `scripts/lib/identity.sh` for the step scripts, and one Nextflow module, `modules/local/identity/main.nf`. No other code compares sample names or fingerprints.
+A new crate, `rust/crates/og-identity`, owns every identity decision. Its callers are the CLI `og identity`, `scripts/lib/identity.sh` and `modules/local/identity/main.nf`. No other code compares sample names or parses `#CHROM` sample columns.
 
-**The record.** There is one record per declared sample: `GENOME_DIR/.owngenome-identity/<sample>/binding.json`, in a private folder (§6). It holds `declared` (the label); `aliases` (each label the sample's own inputs used, with the input role and the run that first bound it); `anchor` (the somalier sketch that first established the person, with the sites file's sha256 and the input kind); and `inputs` (per bound primary input: role, path, size, the sha256 of its header text, the label it named and the verdict). The record holds no genotypes. The sketch is a separate file next to it.
+**The record.** One per declared sample: `.owngenome-identity/<sample>/binding.json` under `GENOME_DIR` for the scripts and under `params.outdir` for Nextflow, in a private folder (§6). It holds `declared`; `aliases` (each label the sample's inputs used, its role, the run that bound it, and whether another sample shares it); `anchor` (the input that first established the person, with its somalier sketch beside the record); and `inputs` (role, path, size, sha256 of the header text, label, verdict). It holds no genotypes. Only the anchor's sketch is kept.
 
-**Label rules** run on every input and cost only a header read.
-- BAM or CRAM: more than one distinct `SM` is refused. Read groups that mix a named and an unnamed `SM` are refused. No `SM` at all binds the input as unlabelled.
-- Single-sample VCF or gVCF: exactly one sample column is required. Zero or two or more are refused.
-- Joint or family VCF: each roster member must appear exactly once. The rule returns a member-to-column map.
-- A label equal to the declared name, or to one of this sample's aliases, passes.
-- A label equal to another sample's declared name is refused. The rule uses the run's samplesheet roster and every record under `.owngenome-identity`. This is the transposition rule.
-- A label equal only to another sample's alias proves nothing: some vendors stamp every kit `sample1` or a batch id. The genotype rule runs against that sample's anchor. Same person is refused; different person accepts the label as a shared alias, logged; inconclusive follows question 1.
-- Any other label becomes a new alias. It is logged as `NOTICE: sample 'B': binding input label 'KIT123' as an alias of 'B'`.
+**Label rules** cost a header read.
+- BAM or CRAM: more than one distinct `SM` is refused; read groups that mix a named and an unnamed `SM` are refused; no `SM` binds as unlabelled, and somalier gets `SOMALIER_SAMPLE_NAME`.
+- Single-sample VCF or gVCF: exactly one sample column. Joint or family VCF: each roster member exactly once.
+- The declared name or one of this sample's aliases passes. Another sample's declared name **in this run's roster** is refused: the rows are swapped.
+- A label equal to another sample's alias, or to a declared name from an earlier run's record or folder, proves nothing: vendors stamp kits `sample1`, and `docs/vcf-first.md:42` suggests `LABEL=sample1`. The genotype rule settles it against that sample's anchor: same person refused, different person kept as a shared alias (logged), cannot tell follows question 1. Two chip-only samples skip the genotype rule and share the alias, logged.
+- Any other label becomes a new alias: `NOTICE: sample 'B': binding input label 'KIT123' as an alias of 'B'`.
 
-**Genotype rule.** This rule uses somalier 0.3.7 (pinned, `versions.env:91`) and its 17,766 coding sites, which setup already installs (`reference/somalier/sites.hg38.vcf.gz`). `somalier extract` makes a sketch from the BAM, CRAM, VCF or gVCF. A site that a variants-only VCF leaves out counts as unknown, not as reference. `somalier relate` compares two sketches, and `og identity` reads `relatedness` and `n` from its pairs table.
-- Same person: relatedness of at least 0.9 over at least 1,000 sites. These are the cutoffs the QC section already uses (`og-summary/src/qc.rs:43,48`). They move into `og-identity`, so QC and intake share one definition.
-- Different person: at least 1,000 sites and a lower relatedness. First-degree relatives, near 0.5, are different persons.
-- Inconclusive: fewer than 1,000 sites.
+**Genotype rule.** somalier 0.3.7 (`versions.env:91`) and its 17,766 coding sites (`reference/somalier/sites.hg38.vcf.gz`, installed by setup). `somalier extract` sketches a BAM, CRAM, VCF or gVCF; `somalier relate` compares two sketches. The metric depends on what each side can say about a hom-ref site:
+- **Dense** inputs know hom-ref: BAM, CRAM, gVCF. Dense against dense: same person at relatedness of at least 0.9 over at least 1,000 shared sites, the QC cutoffs (`og-summary/src/qc.rs:43,48`), which move into `og-identity`.
+- A **variants-only VCF** leaves hom-ref unknown. Between two of them `ibs0` is always 0, so relatedness inflates: unrelated people reach 0.67 to 0.9 and siblings can pass 0.9. A whole-genome variants-only VCF is therefore compared with `relate --unknown`, which reads an absent site as hom-ref, as somalier's README asks for single-sample VCFs. `ibs0` then counts again, and the dense cutoffs apply.
+- An exome or chip VCF (chip-to-vcf's `##source` line; the exome flag of the run) cannot use `--unknown`: an absent site there is uncovered, not hom-ref. Its comparisons are inconclusive and follow question 1, or question 7 for chips.
+- Different person: at least 1,000 sites below 0.9; first-degree relatives, near 0.5, are different persons. Inconclusive: fewer sites.
 
-The rule runs only when it can decide something: when a row or a step pairs two primary sources, such as a BAM with a VCF; when a new primary input arrives for a sample that already has an anchor; and when an input is unlabelled and an anchor exists. The first primary input of a new sample sets the anchor. On its own it cannot prove whose it is: a file that arrived already swapped, with a plausible label, is not detectable on its first run.
+The tests use pairs tables of one person, a parent, an unrelated person and a thin pair; the e2e test compares HG002 with HG003 and HG004 (GIAB), dense and `--unknown`.
 
-**Output rule.** This rule covers files the pipeline wrote into the sample's folder. The file must be at the exact path built from the declared name. If its format names a sample, that sample must be in the allowed set: the declared name, the aliases, and the tool-made forms of them, such as `bin/cpsr_sample_id`.
-- VCF `#CHROM` (EH and Stranger, ClinVar hits, Manta, Delly, mito).
-- CPSR `SAMPLE_ID` and `GENOME_VERSION`.
-- PharmCAT `sampleId`.
-- pgsc_calc `IID`: exactly one distinct IID among the sampleset's target rows.
-- indexcov `sample_id`, Cyrius `Sample`, ROH column 2, TelomereHunter `PID`.
+The rule runs only when it can decide something: a second primary input of a sample (the VCF of a BAM+VCF row, a new file in a later run), an unlabelled input when an anchor exists, and a shared label. The first input sets the anchor: a file that arrived already swapped, with a plausible label, is not detectable on its first run.
 
-**Stamps.** A step that reads an input that is already bound compares its size and header sha256 with the record. A changed file is bound again. That costs one header read, not a full-file hash.
+**Output rule.** A file the pipeline wrote into the sample's folder must be at the exact path built from the declared name. If its format names a sample, that name must be the declared name, an alias, or a tool-made form of them (`bin/cpsr_sample_id`): VCF `#CHROM` (EH and Stranger, ClinVar hits, Manta, Delly, mito), CPSR `SAMPLE_ID`, PharmCAT `sampleId`, pgsc_calc `IID` (exactly one per sampleset), indexcov `sample_id`, Cyrius `Sample`, ROH column 2, TelomereHunter `PID`, paraphase's per-region VCFs.
+
+**Stamps.** A step that reads a bound input compares its size and header sha256 with the record; a changed file is bound again.
 
 ## 4. API and call sites
 
-**Rust (`og_identity`).** `Binding::load(genome_dir, sample)`; `bind(&mut Binding, Role, header, Option<Sketch>) -> Result<Bound, IdentityError>`; `vcf_columns(&Header, &Binding, Mode::Single | Mode::Members(&[..]))`; `check_label(observed, &Binding, Tool)`; `compare(&Sketch, &Sketch) -> Same | Different | Inconclusive{n}`.
-- `SampleFiles`: the only way a collector finds and opens a per-sample output. A collector asks for an output kind, and `SampleFiles` builds the exact path from the declared name, runs that kind's content check and returns a `Bound<File>`.
+**Rust (`og_identity`).** `bind::plan(&Request) -> Plan` (label rules, stamp, the comparisons needed); `bind::bind(&Request, &Evidence) -> Outcome` (genotype rule, record); `label::{vcf_label, member_columns, alignment_label}`; `genotype::from_pairs`; `output::check_label`. `SampleFiles` is the only way a collector opens a per-sample output: it builds the exact path from the declared name, runs that kind's content check and returns a `Bound<File>`. `FolderIndex` (`og-summary/src/collect/scan.rs:30`), the `read_dir` scans of `pharmcat_at`, `prs.rs`, `two_hits.rs` and `paraphase.rs`, and the `#CHROM` parsers of `og-bloodtype`, `og-couple`, `og-lookup`, `og-ancestry`, consumer export and family prepare move behind it.
 
-`FolderIndex` (`og-summary/src/collect/scan.rs:30`), the `read_dir` scans in `pharmcat_at`, `prs.rs` and `two_hits.rs:527`, and the hand-written `#CHROM` parsers in `og-bloodtype`, `og-couple`, `og-lookup`, consumer export and family prepare all move behind it.
+**CLI.** `og` stays free of htslib, so the macOS build keeps the check; og reads BAM and VCF headers itself, and samtools gives a CRAM's.
+- `og identity plan|bind --genome-dir G --sample S --role bam|cram|vcf|gvcf --input F [--header F] [--roster F] [--assay wgs|exome]`; `bind` adds `--sketch F`, `--pairs SAMPLE=F` and `--allow-unverified`.
+- `og identity cohort` settles labels shared within one Nextflow run; `og identity compare PAIRS`; `og identity check-output --sample S --kind K FILE`.
 
-**CLI.** CRAM is read by samtools or somalier in their own images. `og` stays free of htslib, so the macOS build keeps the check.
-- `og identity bind --genome-dir G --sample S --role bam|vcf|gvcf|joint --header FILE|- [--roster FILE] [--sketch F]`
-- `og identity compare A.somalier.pairs.tsv`
-- `og identity check-output --sample S --kind K FILE`
+**Bash.** `scripts/lib/identity.sh`: `identity_check` and `identity_row` run plan, somalier and bind; the step wrappers `identity_bind ROLE PATH` and `identity_pair BAM VCF` run them in the tools' images (`run_in --rw` on the private folder).
+- Steps 03 to 03e and every step that takes a BAM or VCF from an argument or override call `identity_bind` first, step 41 with a second argument `identity_pair`. `companion-input.sh` and `chip-to-vcf.sh` call it at intake.
+- FASTQ aligners (02, 02a, 02b, `ALIGN_MINIMAP2`) write `SM:` from the declared name; the BAM they make is bound after alignment, with the sketch step 33 already makes.
 
-**Bash.** `scripts/lib/identity.sh` provides `identity_bind ROLE PATH` and `identity_pair BAM VCF`. They read the header in the tool's image, run `somalier extract` in `SOMALIER_IMAGE` when the genotype rule applies, and call `og identity`.
-- Steps 02, 02a, 02b and 03 to 03e call `identity_bind` before they write a label.
-- `scripts/lib/companion-input.sh` and `chip-to-vcf.sh` call it at intake.
-- Every step that takes a BAM or VCF from an argument or override calls it, including step 41 with a second argument (`identity_pair`).
+**Nextflow.** `IDENTITY_BIND` runs per row after `ALIGNMENT_PRECHECK` and `CRAM_TO_BAM`, on the row's primary inputs, the run's roster (`IDENTITY_ROSTER`) and the records under `params.outdir/.owngenome-identity/`. A BAM+VCF row runs the genotype rule before either file is released. Rows of one run that share a label have no anchors yet, so `IDENTITY_COHORT`, a barrier like `SOMALIER_RELATE_COHORT` (`workflows/bam_analysis.nf:308`), relates their sketches and settles them by the rules above. Analysis reads its inputs only from channels joined to the cohort's verdict. `DEEPVARIANT` and the other relabelling processes keep `--sample_name=${meta.id}`: once bound, the declared name is correct. This replaces the concordance on the open `sci2-bam-vcf-identity-check` branch. `sci29-bam-multiple-sample-readgroups` lands first, as it is; its check moves into the label rules, with its test kept, only after it is on main.
 
-**Nextflow.** `IDENTITY_BIND` runs after `ALIGNMENT_PRECHECK`, `VCF_PRECHECK` and `GVCF_PRECHECK`. It takes the row's primary inputs and a roster of every row's labels, which one small `IDENTITY_ROSTER` task collects. It emits `[meta, binding]`. The analysis workflows read their inputs only from channels joined to that output, so no process can start on an unbound row. `DEEPVARIANT`, `DELLY` and the other relabelling processes keep `--sample_name=${meta.id}`: once the input is bound, writing the declared name is correct. A BAM+VCF row runs the genotype rule before either file is released. This replaces the hand-made concordance on the open `sci2-bam-vcf-identity-check` branch. The read-group check on `sci29-bam-multiple-sample-readgroups` lands first, as it is. It moves into the label rules, with its test kept, only after it is on main.
+**Family runs.** Members' gVCFs are bound, then reheadered to the declared name at intake, so GLnexus columns, `scripts/38-family.sh:295` and `FAMILY_RELATE` keep exact member names.
 
 ## 5. Failure
 
-An intake mismatch stops the step or run before any analysis, with exit 1. A collector mismatch withholds only that section. The section shows "withheld: this file names another sample". The rest of the report is published. Each message says what was found, by label and count only, and what to do:
+An intake mismatch stops the step or run before any analysis, with exit 1. A collector mismatch withholds only that section: it shows "withheld: this file names another sample" on every surface, and the rest of the report is published. Each message gives labels and counts only, and what to do:
 
-- `ERROR: sample 'B': aligned/B_sorted.bam has read groups for 2 samples (2 labels). Split it with 'samtools split' and give each sample its own row.`
-- `ERROR: sample 'B': the VCF names sample 'A', which is another row of this samplesheet. Check that the two rows' VCF paths are not swapped.`
-- `ERROR: sample 'B': the BAM and the VCF are not one person (relatedness 0.08 over 6,412 sites; 0.9 needed). Give B's own BAM and VCF.`
-- `ERROR: sample 'B': too few shared sites (412 of 1,000 needed) to tell whether the BAM and the VCF are one person. Give the BAM alone, or rerun with --allow_unverified_identity; every report surface then names the override.`
+- `ERROR: sample 'B': aligned/B_sorted.bam has read groups for 2 samples (A, B). Split it with 'samtools split' and give each sample its own row or folder.`
+- `ERROR: sample 'B': b.vcf.gz names sample 'A', which is another sample here. Check that the two samples' files are not swapped.`
+- `ERROR: sample 'B': b.vcf.gz is not the same person as the sample's first input (relatedness 0.08 over 6,412 sites; 0.9 needed). Give B's own file.`
+- `ERROR: sample 'B': too few shared sites (412 of 1,000 needed) ... rerun with --allow_unverified_identity; every report surface then names the override.`
 
-A refusal deletes nothing and writes no result. A sample without a usable sites file gets label rules only. Its identity shows as "not checked", and the identity rule refuses any pairing unless the override is given.
+A refusal deletes nothing and writes no result. Without a sites file a sample gets label rules only, shows "not checked", and a pairing is refused unless overridden.
 
 ## 6. Privacy
 
-The private folder is `GENOME_DIR/.owngenome-identity/`. og-live already skips dot folders (`og-live/src/runs.rs:118`) and serves only an allow-list of linked files. `publish-run.sh`, `og facts`, consumer export, the demo copy and `run_manifest.tsv` read only named files, so none of them reaches it.
-
-Logs and messages print labels, counts and relatedness, never genotypes. Every container mounts `GENOME_DIR` read-only and runs with `--network none` (`scripts/lib/common.sh:182-185`), so steps of other samples can read the folder but cannot send it anywhere. Today `SOMALIER` publishes `*.somalier` to `<id>/qc/somalier/` (`modules/local/somalier/main.nf:46`), and step 33 keeps its sketch there (`scripts/33-sample-qc.sh:94-110`). Both move into the private folder.
+The private folder `.owngenome-identity/` is mode 0700. og-live skips dot folders (`og-live/src/runs.rs:118`); `publish-run.sh`, `og facts`, consumer export, the demo copy and `run_manifest.tsv` read only named files. `docs/nextflow.md` "Before you share outputs" names the folder. Messages print labels, counts and relatedness, never genotypes or the sketch's path. Containers run with `--network none` (`scripts/lib/common.sh:176`) and `GENOME_DIR` read-only (`:185`); the bind call gets `run_in --rw` (`:165`) on the private folder only. `SOMALIER` publishes `*.somalier` to `<id>/qc/somalier/` (`modules/local/somalier/main.nf:46`) and step 33 keeps its sketch there (`scripts/33-sample-qc.sh:94-110`): both move into the private folder.
 
 ## 7. Run-time cost
 
 | Check | Cost |
 | --- | --- |
-| Label rules and stamps | A header read: milliseconds per input. |
-| Output rule | The header or first rows of each collected file: under 1 ms. |
-| BAM sketch | `somalier extract`, about 3 minutes on one CPU for a 30x genome (Pedersen 2020). Paid only when the genotype rule applies, once per bound input. |
-| VCF or gVCF sketch | Seconds, with the index. |
-| `somalier relate` on two sketches | Under a second. |
-| Nextflow | One task per row, plus one roster task. |
+| Label rules, stamps, output rule | A header or the first rows: milliseconds. |
+| BAM sketch | `somalier extract`, about 3 minutes on one CPU at 30x (Pedersen 2020); only when the genotype rule applies, once per bound input. |
+| VCF sketch; `relate` on two sketches | Seconds; under a second. |
+| Nextflow | One task per row, one roster task, one cohort task. |
 
 ## 8. Enforcement
 
-`scripts/ci/check-sample-identity.sh` runs in `guard.yml` after its own `--self-test`, which plants each bypass in an archived copy of the tree and requires a failure. It follows the pattern of `scripts/ci/check-name.sh`. It has five rules:
+`scripts/ci/check-sample-identity.sh` runs in `guard.yml` after its `--self-test`, which plants each bypass in an archived copy of the tree and requires a failure (as `scripts/ci/check-name.sh` does). Exceptions are on an ALLOW list by file and line, with the reason.
 
-1. **Relabels.** A line that sets a sample name is allowed only in a script that calls `identity_bind` first, or in a process whose input tuple carries the binding. Such lines use `--sample_name`, `--sample-name`, `--sample-id`, `--sample_id`, `-sample_name`, `SOMALIER_SAMPLE_NAME`, `reheader -s` or an `SM:` stamp. This rule catches `deepvariant/main.nf:73` and `03-deepvariant.sh:108`.
-2. **Script intake.** A step script that opens a BAM, CRAM, VCF or gVCF path must call `identity_bind` or `identity_pair` on it. A path from an argument or an override counts, and so does `aligned/` or `vcf/` read next to an override. This rule catches `41-bloodtype.sh:68`.
-3. **Nextflow wiring.** In `main.nf` and `workflows/`, channels that feed analysis must come from `IDENTITY_BIND.out`. This rule catches `vcf_precheck/main.nf:106`, whose output reaches analysis directly today.
-4. **Collectors.** In `og-summary`, `og-live` and `og-facts`, a file pattern with `*`, a `read_dir` on a sample folder, or `FolderIndex` use outside `og-identity` fails. This rule catches `repeats.rs:718`, `group_b.rs:676` and every other pattern and scan.
-5. **Content checks.** A table test in `og-identity` runs every `SampleFiles` kind on a fixture that names another sample and requires a refusal. A new kind without a fixture fails. This rule catches `prs.rs:515`: aggregated scores become a kind, and its two-IID fixture is refused.
-
-The ALLOW list names each exception, by file and line, with its reason.
+1. **Relabels.** A line that sets a sample name (`--sample_name`, `--sample-name`, `--sample-id`, `--sample_id`, `-sample_name`, `SOMALIER_SAMPLE_NAME`, `reheader -s`, `SM:`) only in a script that calls `identity_bind` first, or a process whose input carries the binding. Allowed: the FASTQ aligners' `SM:` (no input label exists) and `SOMALIER_SAMPLE_NAME` in `identity.sh` and step 33 (unlabelled BAMs). Catches `deepvariant/main.nf:73`, `03-deepvariant.sh:108`.
+2. **Script intake.** A step script that opens a BAM, CRAM, VCF or gVCF path from an argument, an override or `aligned/`/`vcf/` next to one calls `identity_bind` or `identity_pair` on it. Catches `41-bloodtype.sh:68`.
+3. **Nextflow wiring.** In `main.nf` and `workflows/`, channels that feed analysis come from the cohort's verdict. Catches `vcf_precheck/main.nf:106`.
+4. **Collectors.** In `og-summary`, `og-live`, `og-facts` and `og-steps`, a file pattern with `*`, a `read_dir` on a sample folder, or `FolderIndex` outside `og-identity` fails. Catches `repeats.rs:718`, `group_b.rs:676`, `paraphase.rs:842` and every other scan.
+5. **Sample columns.** Splitting a `#CHROM` line into sample columns outside `og-identity` fails, in Rust and in shell. Catches `archaic.rs:940`, `project.rs:212`, `paint.rs:206`.
+6. **Content checks.** A table test runs every `SampleFiles` kind on a fixture that names another sample and requires a refusal; a kind without a fixture fails. Catches `prs.rs:515` (two IIDs in one sampleset).
 
 ## 9. Rollout
 
-The PRs are stacked in landing order. Each one stays under 90 files, tests and goldens included. Every instance test fails on main and passes with its PR.
+Stacked PRs in landing order, each under 90 files with tests and goldens. Every instance test fails on main and passes with its PR.
 
 | PR | Scope | Tests it adds |
 | --- | --- | --- |
-| 2 `og-identity` | Crate, CLI, `identity.sh`, `IDENTITY_BIND` and `IDENTITY_ROSTER` modules, not yet wired; about 25 files | Label rules (two SM, mixed SM, zero and two columns, collision, new alias); `compare` on recorded somalier pairs tables (same, relative, unrelated, under 1,000 sites); two people with one vendor label accepted, a declared-name collision refused; record round trip; stamps; no sketch path or genotype in any message |
-| 3 Nextflow intake | Lands after `sci29-bam-multiple-sample-readgroups`, and does not copy its shell check while that branch is open. Wire `IDENTITY_BIND`; `VCF_PRECHECK` refuses zero samples; BAM+VCF rows; the report head, og-live and facts show the identity status; the `.somalier` move; about 35 files | `tests/test_alignment_precheck_samples.sh`: two-SM BAM refused (deepvariant/main.nf:73); `tests/test_vcf_precheck_samples.sh`: transposed rows refused, vendor label still accepted (vcf_precheck:106); e2e: HG002 BAM against an HG003 VCF refused and against the HG002 VCF accepted; render, live and facts tests of the status |
-| 4 Script intake | `identity.sh` in steps 02 to 03e, `companion-input.sh`, `chip-to-vcf.sh`, step 41 and every override step; step 33 sketch move; about 60 files | fake-docker: step 03 refuses a BAM labelled as another sample and accepts a new vendor label (03-deepvariant.sh:108); step 41 refuses an override VCF from another person with this sample's BAM (41-bloodtype.sh:68); `tests/test_identity_sh.sh` |
-| 5 Collectors | `SampleFiles` in og-summary; drop the 12 patterns and 3 loose matches; content checks; withheld sections on HTML and text, og-live and facts; about 55 files | `cargo test -p og-summary`: another sample's newer Stranger VCF never sets HTT (repeats.rs:718); another sample's CPSR table is withheld (group_b.rs:676); two IIDs in one sampleset are refused (prs.rs:515); PharmCAT, Cyrius, indexcov, ROH, TelomereHunter, Manta foreign-label cases; golden `cb-nf` (it publishes `T.cpsr...` for sample S today) and its report-render case change, with `known.tsv` rows |
-| 6 Other readers | og-bloodtype, consumer export, og-lookup, og-couple, family prepare on `og_identity`; about 25 files | Each reader refuses a single column that names another declared sample and accepts the sample's alias |
-| 7 Enforcement | `check-sample-identity.sh`, its self-test and guard wiring; about 6 files | Self-test plants all five bypasses, one per rule |
+| 2 `og-identity` | Crate, CLI (plan, bind, compare), the core of `identity.sh`, `IDENTITY_ROSTER` and `IDENTITY_BIND`, not wired | Label rules (two SM, mixed SM, zero and two columns, roster collision, new alias); `compare` on one person, parent, unrelated and thin pairs tables; the metric per pair type (`--unknown` only for whole-genome VCFs, inconclusive for exome and chip); two people with one vendor label accepted, the same person refused, a roster collision refused, an old record's declared name settled by genotypes; record round trip; stamps; no sketch path or genotype in any message |
+| 3 Nextflow intake | After `sci29-bam-multiple-sample-readgroups`, without copying its check. Wire `IDENTITY_BIND` and `IDENTITY_COHORT`; `VCF_PRECHECK` refuses zero samples; BAM+VCF rows; the identity status in the report head (text and HTML), og-live and facts (`qc.identity`, `assets/ownhealth/genome-facts.v1.json:66`); the `.somalier` move | Two-SM BAM refused (deepvariant/main.nf:73); transposed rows refused, a vendor label accepted (vcf_precheck:106); two rows sharing a placeholder settled by the cohort; e2e: HG002 BAM with HG003's VCF refused, with HG002's accepted; render, live and facts tests of the status |
+| 4 Script intake | `identity_bind` and `identity_pair` in steps 03 to 03e, the aligners (after alignment), `companion-input.sh`, `chip-to-vcf.sh`, step 41 and every override step; step 33's sketch moves and unlabelled BAMs get `SOMALIER_SAMPLE_NAME` | fake-docker: step 03 refuses a BAM labelled as another sample and accepts a new vendor label (03-deepvariant.sh:108); step 41 refuses another person's VCF (41-bloodtype.sh:68); a BAM without `SM` is sketched |
+| 5 Collectors | `SampleFiles` in og-summary and og-steps; drop the patterns and loose matches; withheld sections rendered as withheld on HTML, text and og-live (never hidden), and in facts as `coverage[].state = not_assessed`, `reason = other` with a note (`genome-facts.v1.json:90-96`); adoption for old folders (question 4) | another sample's Stranger VCF never sets HTT (repeats.rs:718); another sample's CPSR row withheld (group_b.rs:676); two IIDs refused (prs.rs:515); PharmCAT, Cyrius, indexcov, ROH, TelomereHunter, Manta, paraphase foreign-label cases; golden `cb-nf` and its render case, with `known.tsv` rows |
+| 6 Other readers | og-bloodtype, consumer export, og-lookup, og-couple, og-ancestry (archaic, project, paint), family prepare with the reheader at intake | Each refuses a column naming another declared sample, refuses zero columns, and accepts the sample's alias |
+| 7 Enforcement | `check-sample-identity.sh`, its self-test, guard wiring | The self-test plants one bypass per rule |
 
 ## 10. Choices made
 
-- **Somalier, not a new panel.** It is pinned and published, its sites are installed, and the repo already uses its cutoffs. Cutoffs we invent would need their own validation first.
-- **Logged aliases, not approval prompts.** Accepting vendor labels is a product promise. The transposition rule and the anchor catch the swaps that labels can reveal; a shared alias is settled by genotypes, not by the name.
-- **Header stamps, not signed receipts.** The failures are mix-ups, not forgeries. A size plus header digest catches a replaced file cheaply.
-- **Exact paths and a content check.** Either one alone leaves a gap: a foreign file under the right name, or the right file under a pattern.
-- **Per sample, not per read group.** Contamination stays with VerifyBamID2. Identical twins cannot be told apart by any genotype check.
+- **Somalier, not a new panel.** It is pinned and published, its sites are installed, the repo uses its cutoffs. Variants-only VCFs use the mode its README prescribes, or none.
+- **Logged aliases, not approval prompts.** Accepting vendor labels is a product promise; roster collisions, anchors and genotypes catch the swaps labels can reveal.
+- **Header stamps, not signed receipts.** The failures are mix-ups, not forgeries.
+- **Exact paths and a content check.** Either alone leaves a gap.
+- **Per sample, not per read group.** Contamination stays with VerifyBamID2. No genotype check tells identical twins apart: twins sharing a placeholder label are refused as one person, the override does not apply (it covers too few sites only), and they reheader one file.
 
 ## 11. Open product questions (defaults chosen)
 
-1. **Pairing with too few sites.** Default: refuse, unless the operator passes `--allow_unverified_identity` (`OG_IDENTITY_UNVERIFIED=accept` for scripts). Every surface then names the override.
-2. **Strict mode.** Should there be an option that refuses any alias, for users who want name equality? Default: no option in this work.
-3. **BAM without `SM`.** Default: accept as unlabelled and use the genotype rule when an anchor exists.
-4. **Folders from before this change.** Default: the first `og report` on such a folder adopts its primary VCF's label as the alias and records "adopted". It does not refuse.
-5. **Existing `.somalier` files in `qc/somalier/`.** Default: the next run moves them into the private folder.
-6. **The sites file.** Somalier's sites carry no stated licence (the software is MIT). Default: keep installing them as setup does now, and add them to `docs/licences.md` with that note.
-7. **Chip-only samples.** Their overlap with the coding sites may fall under 1,000. Default: a chip alone needs no genotype rule. A chip paired with another source follows question 1.
-8. **Shared vendor placeholder labels.** Two people's files can carry the same vendor label. Default: a label equal to another sample's declared name is refused; a label equal only to another sample's alias runs the genotype rule against that sample's anchor, accepts it as a shared alias when the two are different people, refuses it when they are the same person, and follows question 1 when it cannot tell.
+1. **Pairing with too few sites.** Refuse, unless `--allow_unverified_identity` (`OG_IDENTITY_UNVERIFIED=accept` for scripts). Every surface then names the override.
+2. **Strict mode** refusing any alias? No option in this work.
+3. **BAM without `SM`.** Accept as unlabelled; sketch it under `SOMALIER_SAMPLE_NAME`; the genotype rule applies when an anchor exists.
+4. **Folders from before this change.** The first `og report` adopts the primary VCF's `#CHROM` name and the primary BAM's `SM` as aliases ("adopted"); a BAM-only folder adopts the `SM`. On a read-only genome folder it adopts in memory and writes nothing. It never refuses.
+5. **Existing `.somalier` files in `qc/somalier/`.** The next run moves them into the private folder.
+6. **The sites file** has no stated licence (somalier is MIT). Keep installing it, and say so in `docs/licences.md`.
+7. **Chip-only samples.** A chip alone needs no genotype rule; two chips sharing a placeholder share the alias, logged. A chip paired with another source follows question 1.
+8. **Shared vendor placeholder labels.** A label equal to another sample's declared name in this run is refused. A label equal to another sample's alias, or to a declared name from an earlier run, is settled by the genotypes against that sample's anchor (within one Nextflow run, by `IDENTITY_COHORT`): different people share the alias, the same person is refused, cannot tell follows question 1 (question 7 for two chips).
