@@ -2,6 +2,9 @@ metric	value
 status	negative
 confidence	Negative
 variant	.
+naming_tier	.
+naming_flags	.
+ambiguity_interval	.
 flag	.
 alt_depth	.
 region_depth	.

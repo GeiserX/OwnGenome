@@ -793,3 +793,27 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+vntyper-report	pos	out.tsv	VNtyper 2.0.50 grades the variant name apart from Kestrel's detection: the table carries the naming tier, flags and ambiguity interval, and a name below tier A reads as a candidate.
+vntyper-report	low	out.tsv	VNtyper 2.0.50 grades the variant name apart from Kestrel's detection: the table carries the naming tier, flags and ambiguity interval, and a name below tier A reads as a candidate.
+vntyper-report	flag	out.tsv	VNtyper 2.0.50 grades the variant name apart from Kestrel's detection: the table carries the naming tier, flags and ambiguity interval, and a name below tier A reads as a candidate.
+vntyper-report	holes	out.tsv	VNtyper 2.0.50 grades the variant name apart from Kestrel's detection: the table carries the naming tier, flags and ambiguity interval, and a name below tier A reads as a candidate.
+vntyper-report	nounc	out.tsv	VNtyper 2.0.50 grades the variant name apart from Kestrel's detection: the table carries the naming tier, flags and ambiguity interval, and a name below tier A reads as a candidate.
+vntyper-report	neg	out.tsv	VNtyper 2.0.50 grades the variant name apart from Kestrel's detection: the table carries the naming tier, flags and ambiguity interval, and a name below tier A reads as a candidate.
+vntyper-report	red	out.tsv	VNtyper 2.0.50 grades the variant name apart from Kestrel's detection: the table carries the naming tier, flags and ambiguity interval, and a name below tier A reads as a candidate.
+vntyper-report	thin	out.tsv	VNtyper 2.0.50 grades the variant name apart from Kestrel's detection: the table carries the naming tier, flags and ambiguity interval, and a name below tier A reads as a candidate.
+vntyper-report	na	out.tsv	VNtyper 2.0.50 grades the variant name apart from Kestrel's detection: the table carries the naming tier, flags and ambiguity interval, and a name below tier A reads as a candidate.
+vntyper-report	hdr	out.tsv	VNtyper 2.0.50 grades the variant name apart from Kestrel's detection: the table carries the naming tier, flags and ambiguity interval, and a name below tier A reads as a candidate.
+vntyper-report	nok	out.tsv	VNtyper 2.0.50 grades the variant name apart from Kestrel's detection: the table carries the naming tier, flags and ambiguity interval, and a name below tier A reads as a candidate.
+vntyper-report	crlf	out.tsv	VNtyper 2.0.50 grades the variant name apart from Kestrel's detection: the table carries the naming tier, flags and ambiguity interval, and a name below tier A reads as a candidate.
+vntyper-report	exit-code	out.tsv	VNtyper 2.0.50 grades the variant name apart from Kestrel's detection: the table carries the naming tier, flags and ambiguity interval, and a name below tier A reads as a candidate.
+vntyper-report	no-read-log	out.tsv	VNtyper 2.0.50 grades the variant name apart from Kestrel's detection: the table carries the naming tier, flags and ambiguity interval, and a name below tier A reads as a candidate.
+vntyper-report	missing-log	out.tsv	VNtyper 2.0.50 grades the variant name apart from Kestrel's detection: the table carries the naming tier, flags and ambiguity interval, and a name below tier A reads as a candidate.
+report-render	m-optin-ok	m-optin-ok.txt	The variant name shows as a candidate with VNtyper's naming tier, on a line apart from Kestrel's detection confidence.
+report-render	m-optin-ok	m-optin-ok.html	The variant name shows as a candidate with VNtyper's naming tier, on a line apart from Kestrel's detection confidence.
+report-render	m-optin-stale	m-optin-stale.txt	The variant name shows as a candidate with VNtyper's naming tier, on a line apart from Kestrel's detection confidence.
+report-render	m-optin-stale	m-optin-stale.html	The variant name shows as a candidate with VNtyper's naming tier, on a line apart from Kestrel's detection confidence.
+report-render	m-optin-since	m-optin-since.txt	The variant name shows as a candidate with VNtyper's naming tier, on a line apart from Kestrel's detection confidence.
+report-render	m-optin-since	m-optin-since.html	The variant name shows as a candidate with VNtyper's naming tier, on a line apart from Kestrel's detection confidence.
+report-render	m-optin-partial	m-optin-partial.txt	The variant name shows as a candidate with VNtyper's naming tier, on a line apart from Kestrel's detection confidence.
+report-render	m-optin-partial	m-optin-partial.html	The variant name shows as a candidate with VNtyper's naming tier, on a line apart from Kestrel's detection confidence.
+report-render	m-optin-odd	m-optin-odd.html	The variant name shows as a candidate with VNtyper's naming tier, on a line apart from Kestrel's detection confidence.

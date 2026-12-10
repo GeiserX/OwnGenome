@@ -30,10 +30,13 @@ use std::io::Write;
 use std::path::Path;
 
 /// The rows of `FIELDS`, in order.
-pub const FIELDS: [&str; 13] = [
+pub const FIELDS: [&str; 16] = [
     "status",
     "confidence",
     "variant",
+    "naming_tier",
+    "naming_flags",
+    "ambiguity_interval",
     "flag",
     "alt_depth",
     "region_depth",
@@ -255,7 +258,27 @@ pub fn read(run_dir: &str, exit_code: i64, log_text: &str) -> Result<Reading, Er
                 v.to_owned()
             }
         };
+        // VNtyper 2.0.50 grades the name apart from the detection: tier A
+        // needs two callers, so a Kestrel-only name is at best a candidate.
+        // Rows from 2.0.47 have no such columns.
+        let tier = crate::strip(get("Nomenclature_Tier"));
+        let tier = if tier.is_empty() { "." } else { tier };
+        let naming_flags = crate::strip(get("Nomenclature_Flags"));
+        let interval = crate::strip(get("Ambiguity_Interval"));
         out.set("variant", variant);
+        out.set("naming_tier", tier);
+        out.set(
+            "naming_flags",
+            if naming_flags.is_empty() {
+                "."
+            } else {
+                naming_flags
+            },
+        );
+        out.set(
+            "ambiguity_interval",
+            if interval.is_empty() { "." } else { interval },
+        );
         out.set("flag", if flag.is_empty() { "." } else { &flag });
         out.set("alt_depth", or_dot("Estimated_Depth_AlternateVariant"));
         out.set(
@@ -264,8 +287,13 @@ pub fn read(run_dir: &str, exit_code: i64, log_text: &str) -> Result<Reading, Er
         );
         out.set("depth_score", or_dot("Depth_Score"));
         out.set("advice", ADVICE_CALL);
+        let name = match tier {
+            "A" => variant.to_owned(),
+            "C" => format!("name not resolved: {variant}"),
+            _ => format!("candidate name {variant}"),
+        };
         let what = format!(
-            "a MUC1 VNTR frameshift ({variant}), Kestrel confidence {}",
+            "a MUC1 VNTR frameshift ({name}), Kestrel detection confidence {}",
             conf.text()
         );
         let high = matches!(
@@ -436,6 +464,81 @@ mod tests {
             r.get("message"),
             "VNtyper wrote no kestrel/kestrel_result.tsv."
         );
+    }
+
+    /// VNtyper 2.0.50 grades the name apart from Kestrel's detection grade.
+    #[test]
+    fn the_naming_tier_is_kept_apart_from_the_detection_grade() {
+        let head = "Motif\tVariant\tPOS\tREF\tALT\tMotif_sequence\tEstimated_Depth_AlternateVariant\tEstimated_Depth_Variant_ActiveRegion\tDepth_Score\tConfidence\tFlag\thaplo_count\tNomenclature\tNomenclature_Tier\tNomenclature_Flags\tAmbiguity_Interval\n";
+        let row = |name: &str, tier: &str, flags: &str, interval: &str| {
+            format!(
+                "{head}X\tInsertion\t67\tG\tGC\tm\t416\t7110\t0.0585\tHigh_Precision\tNot flagged\t3\t{name}\t{tier}\t{flags}\t{interval}\n"
+            )
+        };
+        let pass = cov("212.4", "0.0", "PASS");
+        let b = run(
+            Some(&row(
+                "59dupC",
+                "B",
+                "motif-context-diverges;position-ambiguous",
+                "53_59",
+            )),
+            Some(&pass),
+            0,
+            "",
+        );
+        assert_eq!(b.get("status"), "positive", "the tier grades the name only");
+        assert_eq!(b.get("variant"), "59dupC");
+        assert_eq!(b.get("naming_tier"), "B");
+        assert_eq!(
+            b.get("naming_flags"),
+            "motif-context-diverges;position-ambiguous"
+        );
+        assert_eq!(b.get("ambiguity_interval"), "53_59");
+        assert_eq!(
+            b.get("message"),
+            "VNtyper calls a MUC1 VNTR frameshift (candidate name 59dupC), Kestrel detection confidence High_Precision."
+        );
+        let a = run(Some(&row("59dupC", "A", "", "53_59")), Some(&pass), 0, "");
+        assert_eq!(a.get("naming_flags"), ".");
+        assert!(
+            a.get("message")
+                .contains("frameshift (59dupC), Kestrel detection")
+        );
+        let c = run(
+            Some(&row(
+                "frameshift +1, allele undetermined",
+                "C",
+                "allele-undetermined",
+                "",
+            )),
+            Some(&pass),
+            0,
+            "",
+        );
+        assert_eq!(c.get("ambiguity_interval"), ".");
+        assert!(
+            c.get("message")
+                .contains("(name not resolved: frameshift +1, allele undetermined)")
+        );
+        let old = run(
+            Some(&call("High_Precision", "Not flagged")),
+            Some(&pass),
+            0,
+            "",
+        );
+        assert_eq!(old.get("naming_tier"), ".");
+        assert!(old.get("message").contains("(candidate name dupC)"));
+        let neg = run(
+            Some(&format!(
+                "{KHEAD}x\tNone\t\t\t\t\t\t\t\tNegative\tNot flagged\t\n"
+            )),
+            Some(&cov("80", "0", "PASS")),
+            0,
+            "",
+        );
+        assert_eq!(neg.get("status"), "negative");
+        assert_eq!(neg.get("naming_tier"), ".");
     }
 
     /// Red first: a call with exactly half the VNTR uncovered is positive.
