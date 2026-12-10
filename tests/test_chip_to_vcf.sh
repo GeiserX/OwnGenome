@@ -206,9 +206,13 @@ run_fixture 23andme 23andme.txt auto
 # kept, two different calls are a no-call, and a one-letter PAR row is a
 # no-call, never a one-copy call. For a male the X het outside the PAR is a no-call and the Y
 # call one copy; for a female the X het stays and the Y call conflicts with
-# the sex given: a no-call, with a warning.
+# the XX ploidy that female is read as: a no-call, with a warning that names
+# the assumption (sex alone does not establish XX) and the route that keeps
+# the call. That route, the same file with no sex given (par-none), keeps the
+# X het and writes the Y call as one copy, with no warning.
 setup_genome "${WORK}/par-male" 61000
 setup_genome "${WORK}/par-female" 61000
+setup_genome "${WORK}/par-none" 61000
 par_rows=$(awk 'BEGIN { split("A C G T", base, " "); for (i = 1; i <= 4; i++) next_of[base[i]] = base[i % 4 + 1] }
   /^>/ { c = substr($1, 2); next } c == "X" { x = x $0 } c == "Y" { y = y $0 }
   END {
@@ -261,15 +265,28 @@ par_rows=$(awk 'BEGIN { split("A C G T", base, " "); for (i = 1; i <= 4; i++) ne
     printf "WANT female chrX:60010 %s/%s 0/1\n", b[60010], n[60010]
     printf "WANT female chrX:60011 %s/%s 0/1\n", b[60011], n[60011]
     printf "WANT female chrX:60012 %s/%s 0/1\n", b[60012], n[60012]
+    printf "WANT none chrX:60000 %s/%s 0/1\n", b[60000], n[60000]
+    printf "WANT none chrX:60001 %s/%s 0/1\n", b[60001], n[60001]
+    printf "WANT none chrX:60002 %s/%s 0/1\n", b[60002], n[60002]
+    printf "WANT none chrX:60004 %s/%s 0/1\n", b[60004], n[60004]
+    printf "WANT none chrX:60005 %s/%s 0/1\n", b[60005], n[60005]
+    printf "WANT none chrX:60008 %s/%s 0/1\n", b[60008], n[60008]
+    printf "WANT none chrX:60009 %s/%s 0/1\n", b[60009], n[60009]
+    printf "WANT none chrX:60010 %s/%s 0/1\n", b[60010], n[60010]
+    printf "WANT none chrX:60011 %s/%s 0/1\n", b[60011], n[60011]
+    printf "WANT none chrX:60012 %s/%s 0/1\n", b[60012], n[60012]
+    printf "WANT none chrY:10000 %s 0\n", yb
   }' "${WORK}/par-male/reference_hg19/human_g1k_v37.fasta")
-for par_sex in male female; do
+for par_sex in male female none; do
   par_g="${WORK}/par-${par_sex}"
+  par_arg=$par_sex
+  [ "$par_sex" = none ] && par_arg=
   mkdir -p "${par_g}/S1/raw"
   grep -v '^WANT' <<<"$par_rows" > "${par_g}/S1/raw/S1_raw.txt"
-  echo "--- par-${par_sex}: chip-to-vcf.sh S1 23andme ${par_sex}"
+  echo "--- par-${par_sex}: chip-to-vcf.sh S1 23andme ${par_arg}"
   rc=0
   GENOME_DIR="$par_g" REF_FASTA="${par_g}/reference/test38.fasta" \
-    "${REPO}/scripts/chip-to-vcf.sh" S1 23andme "$par_sex" > "${WORK}/par-${par_sex}.log" 2>&1 || rc=$?
+    "${REPO}/scripts/chip-to-vcf.sh" S1 23andme ${par_arg:+"$par_arg"} > "${WORK}/par-${par_sex}.log" 2>&1 || rc=$?
   sed 's/^/    /' "${WORK}/par-${par_sex}.log"
   if [ "$rc" -eq 0 ]; then pass "par-${par_sex}: chip-to-vcf.sh exited 0"
   else fail "par-${par_sex}: chip-to-vcf.sh exited ${rc}"; fi
@@ -298,9 +315,27 @@ done
 if grep -q '^WARNING: 1 call(s) on Y outside the pseudoautosomal regions in a sample given as female' "${WORK}/par-female.log"; then
   pass "par-female: a Y call outside the PARs warns that it conflicts with the sex given"
 else fail "par-female: no warning for a Y call outside the PARs"; fi
-if grep -q 'WARNING: .* on Y outside the pseudoautosomal regions' "${WORK}/par-male.log"; then
-  fail "par-male: a male's Y call warns"
-else pass "par-male: no warning for a male's Y call"; fi
+# The warning names the XX assumption, says that sex alone does not establish
+# it, and names the route that keeps the calls. It makes no categorical claim
+# that a female has no Y.
+if grep -q '^Sex: female (read as XX, an assumption' "${WORK}/par-female.log"; then
+  pass "par-female: the log says female is read as an XX assumption"
+else fail "par-female: no line saying female is read as an XX assumption"; fi
+if grep -q 'female is read as an XX ploidy assumption, and these calls conflict with it. Sex alone does not' "${WORK}/par-female.log" \
+  && grep -q 'establish XX: a female can have a Y chromosome (46,XY)' "${WORK}/par-female.log"; then
+  pass "par-female: the warning names the XX ploidy assumption and says sex alone does not establish it"
+else fail "par-female: the warning does not name the XX ploidy assumption"; fi
+if grep -q 'To keep them, run again without the sex argument' "${WORK}/par-female.log"; then
+  pass "par-female: the warning names the run without a sex as the route that keeps the Y calls"
+else fail "par-female: the warning does not say how to keep the Y calls"; fi
+if grep -qi 'female has no copy of Y\|if the sample is male' "${WORK}/par-female.log"; then
+  fail "par-female: the log says a female has no Y, or that only a male keeps the calls"
+else pass "par-female: no categorical claim that a female has no Y"; fi
+for par_sex in male none; do
+  if grep -q 'WARNING: .* on Y outside the pseudoautosomal regions' "${WORK}/par-${par_sex}.log"; then
+    fail "par-${par_sex}: the Y call warns"
+  else pass "par-${par_sex}: no warning for the Y call"; fi
+done
 
 # A cut AncestryDNA file (its last row lost the second allele) stops with the
 # line number and writes no VCF. The script before this check skipped the row

@@ -32,7 +32,11 @@ CHAIN="${GENOME_DIR}/liftover/hg19ToHg38.over.chain.gz"
 
 echo "=== Chip-to-VCF Converter: ${SAMPLE} ==="
 echo "Format: ${FORMAT}"
-echo "Sex: ${SEX:-not given}"
+case "$SEX" in
+  male) echo "Sex: male (read as XY, an assumption: one copy of X outside the pseudoautosomal regions, one copy of Y)" ;;
+  female) echo "Sex: female (read as XX, an assumption: two copies of X, and a call on Y outside the pseudoautosomal regions conflicts with it)" ;;
+  *) echo "Sex: not given" ;;
+esac
 echo "UCSC allows free non-commercial use of its hg19ToHg38 chain by independent researchers and nonprofit organisations. Other uses require a commercial licence. See docs/chip-data-guide.md."
 
 # --- Validate prerequisites ---
@@ -258,9 +262,14 @@ esac
 # row, or its first Y row when it has none. An I/D indel probe row is not a
 # base call: it is never joined, moved or counted, and a base call at its
 # locus stays as it is.
-# Y outside the PARs has no copy in a female: a call there for a sample given
-# as female conflicts with the sex given, so it becomes a no-call (not
-# assessed), with a warning.
+# The sex given is read as a ploidy assumption: male as XY, female as XX.
+# Sex does not establish the chromosomes: a female can be 46,XY (10 of 29
+# females with complete gonadal dysgenesis in Rocha et al. 2011, PMID
+# 21982289), and the sex given or the sample can be wrong. Under the XX
+# assumption Y outside the PARs has no copy, so a call there conflicts with
+# it: it becomes a no-call (not assessed), and a warning says so and names
+# the route that keeps these calls (run again without a sex, which writes Y
+# outside the PARs as one copy and leaves X as the file gives it).
 awk -F'\t' -v OFS='\t' -v sex="$SEX" '
   function ypar_to_x(p) {
     if (p >= 10001 && p <= 2649520) return p + 50000
@@ -322,8 +331,11 @@ awk -F'\t' -v OFS='\t' -v sex="$SEX" '
     if (sex == "") print "  Sex not given: X calls outside the PARs are kept as the file gives them (pass male or female as the third argument); X PAR calls can still change (joined with their Y rows, or a no-call)" > "/dev/stderr"
     if (female_y) {
       printf "WARNING: %d call(s) on Y outside the pseudoautosomal regions in a sample given as female.\n", female_y > "/dev/stderr"
-      print "  A female has no copy of Y there, so these calls are written as no-calls (not assessed)." > "/dev/stderr"
-      print "  Check the sex given: if the sample is male, run again with male." > "/dev/stderr"
+      print "  female is read as an XX ploidy assumption, and these calls conflict with it. Sex alone does not" > "/dev/stderr"
+      print "  establish XX: a female can have a Y chromosome (46,XY), or the sex given or the sample may be wrong." > "/dev/stderr"
+      print "  Under the XX assumption these calls are written as no-calls (not assessed)." > "/dev/stderr"
+      print "  To keep them, run again without the sex argument: Y outside the pseudoautosomal regions is then" > "/dev/stderr"
+      print "  written as one-copy calls, and X as the file gives it." > "/dev/stderr"
     }
   }' "$CHIP_TSV" "$CHIP_TSV" > "${CHIP_TSV}.ploidy"
 mv -f "${CHIP_TSV}.ploidy" "$CHIP_TSV"
