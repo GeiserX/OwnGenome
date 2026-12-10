@@ -36,7 +36,8 @@
 #   its RefSeq transcript, and the REF is Ensembl's GRCh38 sequence. Where RBCeq2's text has a
 #   slip, the c. change here is VEP's: HPA-13 is ITGA2 c.2483C>T, HPA-16 ITGB3 c.497C>T and
 #   HPA-35 ITGB3 c.1514G>A. rsid is the dbSNP id Ensembl places at the row with the same change,
-#   left empty when there is none.
+#   left empty when there is none. KEL_842 (Kpc, KEL*02.03) sits in the codon of KEL_841 and is
+#   read with it; it was checked on GRCh38 with Ensembl VEP on KEL's MANE transcript (2026-12-09).
 # high_prevalence: the antigen of the row most people carry, so lacking it is rare (ISBT's
 #   high-prevalence antigens Vel, Lan, Jra, H, k, Kpb, Jsb, Ku, Jk3, Lub, Dib, Coa; for platelets
 #   HPA-1a and the a antigen of HPA-4 and HPA-6 to -35 but -15, whose b antigen is a
@@ -63,6 +64,7 @@ chr1	25408710	25408711	site	RhCE	RHCE_307	G	A	c	C	RHCE c.307C>T	rs676785	RHCE ex
 chr1	25390873	25390874	site	RhCE	RHCE_676	C	G	e	E	RHCE c.676G>C	rs609320				
 chr7	142957920	142957921	site	Kell	KEL_578	G	A	k	K	KEL c.578C>T	rs8176058			k	
 chr7	142954266	142954267	site	Kell	KEL_841	G	A	Kpb	Kpa	KEL c.841C>T	rs8176059			Kpb	
+chr7	142954265	142954266	site	Kell	KEL_842	C	T	Kpb	Kpc	KEL c.842G>A	rs61729036			Kpb	
 chr7	142943025	142943026	site	Kell	KEL_1790	A	G	Jsb	Jsa	KEL c.1790T>C	rs8176038			Jsb	
 chr7	142961804	142961805	site	Kell	KEL_02N30	C	T	Ku	null	KEL c.71G>A	rs753369164			Ku	k Kpb Jsb
 chr7	142961421	142961422	site	Kell	KEL_02N46	AT	GGAG	Ku	null	KEL c.160_161delinsCTCC				Ku	k Kpb Jsb

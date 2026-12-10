@@ -793,3 +793,34 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+bloodtype	ref-reads	e.tsv	Kell reads Kpc (KEL c.842G>A): one more evidence row
+bloodtype	ref-no-bam	e.tsv	Kell reads Kpc (KEL c.842G>A): one more evidence row
+bloodtype	ref-no-bam	t.tsv	Kell reads Kpc (KEL c.842G>A): one more evidence row
+bloodtype	rhd-one	e.tsv	Kell reads Kpc (KEL c.842G>A): one more evidence row
+bloodtype	rhd-none	e.tsv	Kell reads Kpc (KEL c.842G>A): one more evidence row
+bloodtype	rhd-three	e.tsv	Kell reads Kpc (KEL c.842G>A): one more evidence row
+bloodtype	rhd-boundary	e.tsv	Kell reads Kpc (KEL c.842G>A): one more evidence row
+bloodtype	rhd-hybrid	e.tsv	Kell reads Kpc (KEL c.842G>A): one more evidence row
+bloodtype	rhd-low-flank	e.tsv	Kell reads Kpc (KEL c.842G>A): one more evidence row
+bloodtype	rhd-broken-flank	e.tsv	Kell reads Kpc (KEL c.842G>A): one more evidence row
+bloodtype	low-site-depth	e.tsv	Kell reads Kpc (KEL c.842G>A): one more evidence row
+bloodtype	bam-without-chr1-chr9	e.tsv	Kell reads Kpc (KEL c.842G>A): one more evidence row
+bloodtype	bam-without-marker-contigs	e.tsv	Kell reads Kpc (KEL c.842G>A): one more evidence row
+bloodtype	abo-ab-duffy-gata-kell-null	e.tsv	Kell reads Kpc (KEL c.842G>A): one more evidence row
+bloodtype	abo-ab-no-bam	e.tsv	Kell reads Kpc (KEL c.842G>A): one more evidence row
+bloodtype	pseudogene-one-copy	e.tsv	Kell reads Kpc (KEL c.842G>A): one more evidence row
+bloodtype	abo-odd-fyx-kidd-two-nulls	e.tsv	Kell reads Kpc (KEL c.842G>A): one more evidence row
+bloodtype	abo-bad-para-bombay-lan	e.tsv	Kell reads Kpc (KEL c.842G>A): one more evidence row
+bloodtype	bombay-null-null	e.tsv	Kell reads Kpc (KEL c.842G>A): one more evidence row
+bloodtype	vcf-quirks	e.tsv	Kell reads Kpc (KEL c.842G>A): one more evidence row
+bloodtype	gvcf-hna-disagree	e.tsv	Kell reads Kpc (KEL c.842G>A): one more evidence row
+bloodtype	hna1c	e.tsv	Kell reads Kpc (KEL c.842G>A): one more evidence row
+bloodtype	ref-blocks-second-record	e.tsv	Kell reads Kpc (KEL c.842G>A): one more evidence row
+bloodtype	indexed-abo	e.tsv	Kell reads Kpc (KEL c.842G>A): one more evidence row
+bloodtype	indexed-blocks	e.tsv	Kell reads Kpc (KEL c.842G>A): one more evidence row
+bloodtype	indexed-gvcf	e.tsv	Kell reads Kpc (KEL c.842G>A): one more evidence row
+bloodtype	indexed-vcf-quirks	e.tsv	Kell reads Kpc (KEL c.842G>A): one more evidence row
+bloodtype	indexed-nochr	e.tsv	Kell reads Kpc (KEL c.842G>A): one more evidence row
+bloodtype	indexed-bombay	e.tsv	Kell reads Kpc (KEL c.842G>A): one more evidence row
+bloodtype	bgzip-no-index-abo	e.tsv	Kell reads Kpc (KEL c.842G>A): one more evidence row
+bloodtype	plain-nochr	e.tsv	Kell reads Kpc (KEL c.842G>A): one more evidence row

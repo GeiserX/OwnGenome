@@ -23,7 +23,8 @@ const NULL_LIMIT: &str = "a null allele the table does not hold (one of two or m
 
 /// A two-allele site: its label and its phenotype template, where
 /// `{antigen}` is replaced by `+` or `-`. The antigen names are the marker
-/// table's `ref_means` and `alt_means`.
+/// table's `ref_means` and `alt_means`. A third antigen read at another site
+/// (Kpc at KEL c.842) shows only when the genome carries it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pair {
     pub label: String,
@@ -74,7 +75,7 @@ pub static PAIRS: LazyLock<Vec<(String, Pair)>> = LazyLock::new(|| {
         ("RHCE_307", "C/c", "C{C}c{c}"),
         ("RHCE_676", "E/e", "E{E}e{e}"),
         ("KEL_578", "K/k", "K{K}k{k}"),
-        ("KEL_841", "Kp", "Kp(a{Kpa}b{Kpb})"),
+        ("KEL_841", "Kp", "Kp(a{Kpa}b{Kpb}c{Kpc})"),
         ("KEL_1790", "Js", "Js(a{Jsa}b{Jsb})"),
         ("JK_838", "Jk", "Jk(a{Jka}b{Jkb})"),
         ("GYPA_59", "M/N", "M{M}N{N}"),
@@ -190,8 +191,8 @@ pub const NULL_HOSTS: [&str; 2] = ["Kell", "Kidd"];
 /// checks c.194.
 pub const HNA1_SITES: [&str; 4] = ["FCGR3B_108", "FCGR3B_114", "FCGR3B_244", "FCGR3B_316"];
 
-/// The sites the special rules (ABO, RhD, Duffy, HNA-1) read by name.
-pub const SPECIAL_SITES: [&str; 16] = [
+/// The sites the special rules (ABO, RhD, Duffy, HNA-1, Kell's Kpc) read by name.
+pub const SPECIAL_SITES: [&str; 17] = [
     "ABO_261",
     "ABO_802",
     "ABO_803",
@@ -208,7 +209,12 @@ pub const SPECIAL_SITES: [&str; 16] = [
     "FCGR3B_316",
     "FCGR3B_194",
     "FCGR3B_233",
+    "KEL_842",
 ];
+
+/// KEL c.842G>A (Kpc), in the codon of c.841C>T (Kpa): a copy with it
+/// carries Kpc and neither Kpa nor Kpb. It is read with `KEL_841`.
+const KPC_SITE: &str = "KEL_842";
 
 /// A system and its two-allele sites (`None` for ABO, RhD, Duffy, HNA-1
 /// and the systems read from null rows alone).
@@ -406,14 +412,30 @@ fn pair_part(name: &str, s: &Site, left: Option<&Left>) -> Option<(String, Strin
         (None, None) => return None,
     };
     let (alt, rf) = (&s.row.alt_means, &s.row.ref_means);
-    let (na, nr) = (count(left, alt), count(left, rf));
-    let tmpl = &pair(name)
+    let mut antigens: Vec<&str> = vec![alt, rf];
+    for (a, _) in left {
+        if !antigens.contains(&a.as_str()) {
+            antigens.push(a);
+        }
+    }
+    let mut pheno = pair(name)
         .expect("a two-allele site has a template")
-        .template;
-    let pheno = tmpl
-        .replace(&format!("{{{alt}}}"), sign(na > 0))
-        .replace(&format!("{{{rf}}}"), sign(nr > 0));
-    let mut alleles: Vec<&str> = rep(alt, na).chain(rep(rf, nr)).collect();
+        .template
+        .clone();
+    let mut alleles: Vec<&str> = Vec::new();
+    for (i, a) in antigens.iter().enumerate() {
+        let c = count(left, a);
+        // A third antigen (Kpc) shows only when the genome carries it.
+        if i < 2 || c > 0 {
+            pheno = pheno.replace(&format!("{{{a}}}"), sign(c > 0));
+        }
+        alleles.extend(rep(a, c));
+    }
+    // Drop each antigen left unshown, with the letter before it: `c{Kpc}`.
+    while let Some(i) = pheno.find('{') {
+        let j = i + pheno[i..].find('}').expect("a closed antigen name");
+        pheno.replace_range(i.saturating_sub(1)..=j, "");
+    }
     alleles.sort_unstable();
     let pad = 2 - alleles.len() as i64;
     alleles.extend(rep("null", pad));
@@ -575,6 +597,49 @@ fn meaning(system: &str, lacks: &[String], used: &[&Site]) -> Vec<String> {
     vec![format!("lacks {}: {text}", names.join(", "))]
 }
 
+/// What KEL c.842 (Kpc) adds to the Kp site.
+#[derive(Default)]
+struct KpC<'a> {
+    /// The c.842 site, when its call was read.
+    site: Option<&'a Site>,
+    /// c.842 has no call: a copy read as Kpb may carry Kpc.
+    unread: bool,
+    /// c.841 and c.842 together count more than two copies.
+    clash: bool,
+    note: Option<String>,
+}
+
+/// Moves the Kpc copies of c.842 (`c`) out of the Kpb copies `l` holds for
+/// c.841 (`kp`, with `n` copies of Kpa).
+fn with_kpc<'a>(l: &mut Left, kp: &Site, n: i64, c: &'a Site) -> KpC<'a> {
+    let Some(m) = c.n else {
+        return KpC {
+            unread: true,
+            note: Some(format!("{} not read; {}", c.row.alt_means, status_part(c))),
+            ..KpC::default()
+        };
+    };
+    if n + m > 2 {
+        return KpC {
+            site: Some(c),
+            clash: true,
+            note: Some(format!(
+                "{} x{n} and {} x{m} make more than two copies (a copy with both reads a stop codon)",
+                kp.row.hgvs, c.row.hgvs
+            )),
+            ..KpC::default()
+        };
+    }
+    if let Some(b) = l.iter_mut().find(|(a, _)| *a == c.row.ref_means) {
+        b.1 -= m;
+    }
+    l.push((c.row.alt_means.clone(), m));
+    KpC {
+        site: Some(c),
+        ..KpC::default()
+    }
+}
+
 fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
     let (mut parts, mut genos) = (Vec::new(), Vec::new());
     let (mut used, mut missing): (Vec<&Site>, Vec<&Site>) = (Vec::new(), Vec::new());
@@ -588,9 +653,17 @@ fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
     // null_on column first (the chromosome the ISBT table finds it on), else
     // the other.
     let mut left: Vec<(&str, Left)> = Vec::new();
+    let mut kp = KpC::default();
     for &name in names {
         if let Some(n) = sites[name].n {
-            left.push((name, site_left(&sites[name], n)));
+            let mut l = site_left(&sites[name], n);
+            if name == "KEL_841" {
+                kp = with_kpc(&mut l, &sites[name], n, site(sites, KPC_SITE));
+                if kp.clash {
+                    continue;
+                }
+            }
+            left.push((name, l));
         }
     }
     for &x in &nc.copies {
@@ -607,6 +680,7 @@ fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
                         .find(|a| count(cnt, a) > 0)
                         .cloned()
                 })
+                .or_else(|| cnt.iter().find(|(_, c)| *c > 0).map(|(a, _)| a.clone()))
                 .expect("a site holds two copies, more than the null copies take");
             if let Some(c) = cnt.iter_mut().rev().find(|(a, _)| *a == pick) {
                 c.1 -= 1;
@@ -629,7 +703,12 @@ fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
     let left_of = |name: &str| left.iter().find(|(n, _)| *n == name).map(|(_, l)| l);
     for &name in names {
         let s = &sites[name];
-        match pair_part(name, s, left_of(name)) {
+        let part = if kp.clash && name == "KEL_841" {
+            None
+        } else {
+            pair_part(name, s, left_of(name))
+        };
+        match part {
             None => {
                 let label = &pair(name).expect("a two-allele site").label;
                 parts.push(format!("{label} {NOT_DETERMINED}"));
@@ -646,13 +725,18 @@ fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
         return unknown(system, &missing, "");
     }
     let mut used_all = used.clone();
+    used_all.extend(kp.site);
     used_all.extend(nulls.iter().copied().filter(|s| s.n.is_some()));
-    let conf = if missing.is_empty() {
+    let mut conf = if missing.is_empty() {
         null_confidence(&used_all, &nc)
     } else {
         "low"
     };
+    if kp.unread && conf == "high" {
+        conf = "medium";
+    }
     let mut extra: Vec<String> = missing.iter().map(|s| status_part(s)).collect();
+    extra.extend(kp.note);
     extra.extend(nc.extra.iter().cloned());
     let placed: Vec<&Site> = nc
         .found
@@ -1402,6 +1486,7 @@ fn system_sites<'a>(system: &str, names: Option<&[&str]>, sites: &'a Genotyped) 
             "FCGR3B_233",
         ],
         "RhD" => return Vec::new(),
+        "Kell" => &["KEL_578", "KEL_841", "KEL_1790", KPC_SITE],
         _ => names.unwrap_or_default(),
     };
     let mut out: Vec<&Site> = named.iter().map(|n| site(sites, n)).collect();

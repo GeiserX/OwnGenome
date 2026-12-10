@@ -1018,3 +1018,62 @@ fn a_weak_subgroup_call_is_named_and_h_deficiency_is_reported_without_abo_marker
         ["H-deficient (Bombay subtype not determined)", "."]
     );
 }
+
+/// The reference genotypes with `over` in place of some markers'; the
+/// markers set to `""` get no record.
+fn reference_with(over: &[(&str, &str)]) -> Vec<String> {
+    read_markers(&markers())
+        .unwrap()
+        .values()
+        .filter_map(|m| {
+            let gt = over
+                .iter()
+                .find(|(n, _)| *n == m.name)
+                .map_or("0/0", |(_, g)| *g);
+            (!gt.is_empty()).then(|| rec(&m.name, gt))
+        })
+        .collect()
+}
+
+#[test]
+fn kell_reads_kp_c_at_c_842() {
+    let d = dir("kpc");
+    let t = run(&d, &reference_with(&[("KEL_842", "1/1")]), None);
+    assert_eq!(
+        t["Kell"][..3],
+        ["K-k+ Kp(a-b-c+) Js(a-b+)", "k/k Kpc/Kpc Jsb/Jsb", "high"]
+    );
+    assert!(t["Kell"][3].contains("lacks Kpb"), "{}", t["Kell"][3]);
+    let t = run(
+        &d,
+        &reference_with(&[("KEL_841", "0/1"), ("KEL_842", "0/1")]),
+        None,
+    );
+    assert_eq!(
+        t["Kell"][..2],
+        ["K-k+ Kp(a+b-c+) Js(a-b+)", "k/k Kpa/Kpc Jsb/Jsb"]
+    );
+    assert!(t["Kell"][3].contains("lacks Kpb"), "{}", t["Kell"][3]);
+    let t = run(&d, &reference_with(&[("KEL_842", "0/1")]), None);
+    assert_eq!(
+        t["Kell"][..2],
+        ["K-k+ Kp(a-b+c+) Js(a-b+)", "k/k Kpb/Kpc Jsb/Jsb"]
+    );
+    // c.842 not read: Kp is read from c.841 alone, at medium confidence.
+    let t = run(
+        &d,
+        &reference_with(&[("KEL_841", "0/1"), ("KEL_842", "")]),
+        None,
+    );
+    assert_eq!(
+        t["Kell"][..3],
+        ["K-k+ Kp(a+b+) Js(a-b+)", "k/k Kpa/Kpb Jsb/Jsb", "medium"]
+    );
+    assert!(t["Kell"][3].contains("Kpc not read"), "{}", t["Kell"][3]);
+    // A reference genome reads as before.
+    let t = run(&d, &reference_with(&[]), None);
+    assert_eq!(
+        t["Kell"][..3],
+        ["K-k+ Kp(a-b+) Js(a-b+)", "k/k Kpb/Kpb Jsb/Jsb", "high"]
+    );
+}
