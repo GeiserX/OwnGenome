@@ -298,16 +298,48 @@ pub fn collect(input: &Input) -> Result<Summary, String> {
         let declared_sex = declared(input, &folder, qc_declared(&sections));
         (sections, declared_sex)
     };
+    let sex_inference = sex_inference(input, &folder);
+    let declared_sex = shown_declared(declared_sex, sex_inference.as_deref());
     Ok(Summary {
         sample: input.sample.clone(),
         generated_utc: time::utc_minute(now()).unwrap_or_default(),
         run: folder.run,
         manifest: folder.manifest,
         secondary_findings: folder.secondary_findings,
+        sex_inference,
         declared_sex,
         sections,
         cyp2d6: None,
     })
+}
+
+/// The declared sex the reports show: SEX_INFER's `declared_sex` when the
+/// run wrote its table, since main.nf then hands the steps (the report's
+/// `--declared-sex` among them) the inferred sex; else `declared`.
+pub fn shown_declared(
+    declared: Option<String>,
+    table: Option<&[(String, String)]>,
+) -> Option<String> {
+    match table {
+        Some(t) => t
+            .iter()
+            .find(|(k, _)| k == "declared_sex")
+            .map(|(_, v)| v.clone())
+            .filter(|v| !v.is_empty()),
+        None => declared,
+    }
+}
+
+/// SEX_INFER's table (`qc/<sample>_sex.tsv`), when the run wrote one (a
+/// VCF-only row) and it reads as a key/value table. run-all.sh removes an
+/// earlier run's before a run from a BAM or FASTQ.
+pub fn sex_inference(input: &Input, folder: &Folder) -> Option<Vec<(String, String)>> {
+    let s = pycompat::mtime::escape(&input.sample);
+    let path = crate::join(
+        &input.sample_dir,
+        folder.index.first(&[format!("qc/{s}_sex.tsv")])?,
+    );
+    og_qc::sex_loss::read_table(&path).ok()
 }
 
 /// Reads the sections of group a, in [`GROUP_A`] order: the sample VCF on

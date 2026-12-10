@@ -309,6 +309,9 @@ pub struct Summary {
     pub manifest: Option<Manifest>,
     pub secondary_findings: bool,
     pub declared_sex: Option<String>,
+    /// `qc/<sample>_sex.tsv`, SEX_INFER's table for a VCF-only row: the sex
+    /// the run used, where it came from, and the evidence.
+    pub sex_inference: Option<Vec<(String, String)>>,
     pub sections: Vec<Section>,
     /// The CYP2D6 callers side by side (group b).
     pub cyp2d6: Option<super::pgx::Cyp2d6>,
@@ -325,6 +328,14 @@ impl Summary {
             opt_str(self.run.as_ref().and_then(|r| r.started_utc.as_deref())),
         );
         run.insert("declared_sex".into(), opt_str(self.declared_sex.as_deref()));
+        // Only when the run inferred it: every other summary keeps its shape.
+        if let Some(rows) = &self.sex_inference {
+            let mut sex = IndexMap::new();
+            for (k, v) in rows {
+                sex.insert(k.clone(), Value::Str(v.clone()));
+            }
+            run.insert("sex_inference".into(), Value::Object(sex));
+        }
         let mut databases = IndexMap::new();
         databases.insert("clinvar_release".into(), db("clinvar_file_date"));
         databases.insert("cpsr_clinvar_release".into(), db("cpsr_clinvar_release"));

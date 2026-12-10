@@ -105,9 +105,12 @@ pub fn collect(input: &Input) -> Result<Summary, String> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64());
+    let sex_inference = super::sex_inference(input, &folder);
+    let declared_sex = super::shown_declared(declared_sex, sex_inference.as_deref());
     Ok(Summary {
         sample: input.sample.clone(),
         generated_utc: super::time::utc_minute(now).unwrap_or_default(),
+        sex_inference,
         run: folder.run,
         manifest: folder.manifest,
         secondary_findings: folder.secondary_findings,

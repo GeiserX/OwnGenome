@@ -57,6 +57,13 @@
 // The task's first half, which the stub runs too: link each input into the
 // folder layout og summary collect reads. An input with no place stops the
 // task, so a stub run fails on an input the real task would reject.
+// The sex the samplesheet declared, for --declared-sex. A VCF-only row's
+// meta.sex may be the one SEX_INFER inferred; its meta.declared_sex is the
+// given one (empty for none), so an inferred sex is never shown as declared.
+def declared_sex(meta) {
+    meta.containsKey('declared_sex') ? (meta.declared_sex ?: '') : (meta.sex ?: '')
+}
+
 def report_layout(meta) {
     def id = meta.id
     // single-quoted on the command line below, so a ' in a name is closed, escaped and reopened
@@ -94,7 +101,7 @@ def report_layout(meta) {
             ${id}_y_str.tsv)                              place y_str "\$f" ;;
             ${id}_paraphase_copy_number.tsv|${id}_paraphase_variants.tsv|${id}_*_copy_number.tsv) place paralogs "\$f" ;;
             ${id}.mosdepth.summary.txt|${id}_callability.bed.gz|${id}_callability_exons.bed.gz) place coverage "\$f" ;;
-            ${id}_sample_qc.tsv|${id}_read_count.tsv)     place qc "\$f" ;;
+            ${id}_sample_qc.tsv|${id}_read_count.tsv|${id}_sex.tsv) place qc "\$f" ;;
             ${id}_cn_intervals.tsv)                       place paralogs "\$f" ;;
             ${id}_cn_dosage.tsv|${id}_cyp21a2_psv.tsv)    place paralogs "\$f" ;;
             ${id}_smn1_marker.tsv)                        place paralogs "\$f" ;;
@@ -199,7 +206,7 @@ process HTML_REPORT {
         --sample-dir "\$S" \\
         --json summary.json \\
         ${run_id} \\
-        --declared-sex "${meta.sex ?: ''}" \\
+        --declared-sex "${declared_sex(meta)}" \\
         -o ${id}_report.html \\
         --search-index ${id}_search_index.json \\
         --charts-json ${id}_charts.json
@@ -212,7 +219,7 @@ process HTML_REPORT {
     def sf_setting = meta.secondary_findings == false ? 'false' : 'true'
     """
     ${report_layout(meta)}
-    printf 'secondary_findings=%s\\n' '${sf_setting}' > ${meta.id}_report.html
+    printf 'secondary_findings=%s\\ndeclared_sex=%s\\n' '${sf_setting}' '${declared_sex(meta)}' > ${meta.id}_report.html
     printf '{"run_id":"%s","sections":{}}\\n' '${meta.run_id}' > summary.json
     printf '{}\\n' > ${meta.id}_search_index.json
     printf '{}\\n' > ${meta.id}_charts.json

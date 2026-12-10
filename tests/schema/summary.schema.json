@@ -240,6 +240,49 @@
       "string",
       "null"
      ]
+    },
+    "sex_inference": {
+     "type": "object",
+     "required": [
+      "inferred_sex",
+      "sex",
+      "sex_from",
+      "sex_check",
+      "sex_note"
+     ],
+     "properties": {
+      "inferred_sex": {
+       "enum": [
+        "male",
+        "female",
+        "unknown"
+       ]
+      },
+      "sex": {
+       "enum": [
+        "male",
+        "female",
+        ""
+       ]
+      },
+      "sex_from": {
+       "enum": [
+        "declared",
+        "inferred",
+        "unknown"
+       ]
+      },
+      "sex_check": {
+       "enum": [
+        "ok",
+        "mismatch",
+        "not_checked"
+       ]
+      }
+     },
+     "additionalProperties": {
+      "type": "string"
+     }
     }
    }
   },
