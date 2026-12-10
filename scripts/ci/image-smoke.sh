@@ -22,6 +22,15 @@
 # Env: SMOKE_WORK   work area (default ${RUNNER_TEMP:-/tmp}/image-smoke)
 #      GH_TOKEN     for `gh release download` of the fixture
 #      ROW_TIMEOUT  seconds per row (default 3600)
+#      MIRROR_LIST, E2E_FIXTURE_MIRROR  as for scripts/ci/mirror.sh
+#
+# A row whose image tests/fixtures/mirrors.tsv names as smoke:VAR gets those
+# files first, each held to its sha256 (scripts/ci/mirror.sh seed), in
+# /in/mirror/smoke/. When one matches neither in the fixture release nor at
+# its source, the row fails before its image runs. Every row gets
+# SMOKE_MIRROR, the folder URL of the release assets: a row that reads an
+# asset over https names it as ${SMOKE_MIRROR}/ASSET, and --check holds ASSET
+# to a mirrors.tsv row of that image, so the bytes read are the ones checked.
 #
 # The table format and the inputs a row can ask for: tests/smoke/README.md.
 # Each row runs `sh -c COMMAND` in its image with the prepared inputs at /in
@@ -48,6 +57,10 @@ ROWS_DIR="${WORK}/rows"
 ROW_TIMEOUT=${ROW_TIMEOUT:-3600}
 GH_REPO=${GITHUB_REPOSITORY:-GeiserX/OwnGenome}
 TAG=$(tr -d '[:space:]' < "${REPO}/tests/fixtures/VERSION")
+MIRROR_LIST=${MIRROR_LIST:-${REPO}/tests/fixtures/mirrors.tsv}
+# The same folder scripts/ci/mirror.sh fetches the assets from.
+SMOKE_MIRROR=${E2E_FIXTURE_MIRROR:-https://github.com/${GH_REPO}/releases/download/${TAG}}
+SMOKE_MIRROR=${SMOKE_MIRROR%/}
 SUMMARY=${GITHUB_STEP_SUMMARY:-/dev/null}
 NEEDS_KNOWN="ref reads bam longreads longbam truth fullref slice telobam vcf vcf50 pgxvcf revel sv dels bundle cyrius mito hlareads qc ehcatalog chain annotsv chrx"
 OPTS_KNOWN="root net full also= rw="
@@ -109,7 +122,20 @@ load_table() {
         grep -qw -- "$o" <<< "$NEEDS_KNOWN" || TABLE_ERRORS+=("commands.tsv:${n}: unknown input '${o}' (known: ${NEEDS_KNOWN})")
       done
     fi
+    # An asset read over https must be one mirror.sh checks for this row
+    # first: a single-asset row of mirrors.tsv that names smoke:VAR.
+    while read -r o; do
+      [ -n "$o" ] || continue
+      o=${o#*/}
+      awk -F'\t' -v a="$o" -v c="smoke:${var}" 'NR > 1 && !/^#/ && $5 == a { n = split($6, x, ","); for (j = 1; j <= n; j++) if (x[j] == c) f = 1 } END { exit !f }' "$MIRROR_LIST" 2> /dev/null \
+        || TABLE_ERRORS+=("commands.tsv:${n}: reads \${SMOKE_MIRROR}/${o}, but no row of ${MIRROR_LIST#"${REPO}"/} has the asset ${o} for smoke:${var}, so nothing checks its sha256 before the row runs")
+    done < <(grep -oE '\$\{?SMOKE_MIRROR\}?/[^"'"'"'[:space:]]*' <<< "${R_CMD[$i]}")
   done
+}
+
+# mirrored VAR: tests/fixtures/mirrors.tsv lists a file for the rows of VAR.
+mirrored() {
+  awk -F'\t' -v c="smoke:$1" 'NR > 1 && !/^#/ { n = split($6, x, ","); for (j = 1; j <= n; j++) if (x[j] == c) f = 1 } END { exit !f }' "$MIRROR_LIST"
 }
 
 # Every *_IMAGE of versions.env needs a row: a new image cannot be added untested.
@@ -128,10 +154,12 @@ self_test() {
   tmp=$(mktemp -d)
   printf '%s\n' 'A_IMAGE="a:1"' 'B_IMAGE="b:1"' 'A_DATA="1"' > "${tmp}/versions.env"
   printf 'A_IMAGE\talso=A_DATA\tref\ttrue\ttrue\nB_IMAGE\t-\t-\ttrue\ttrue\n' > "${tmp}/good.tsv"
+  printf 'path\tsha256\tbytes\tsource\tassets\tcases\nsmoke/b\t%s\t1\thttps://x.test/b\tmirror-b\tsmoke:B_IMAGE\nsmoke/c\t%s\t1\thttps://x.test/c\tmirror-c\tsmoke:A_IMAGE\n' \
+    "$(printf 'b%.0s' {1..64})" "$(printf 'c%.0s' {1..64})" > "${tmp}/mirrors.tsv"
   t() {  # t DESCRIPTION WANT_REGEX TABLE_LINES...
     local desc=$1 want=$2; shift 2
     printf '%s\n' "$@" > "${tmp}/t.tsv"
-    out=$(env -i PATH="$PATH" SMOKE_TABLE="${tmp}/t.tsv" SMOKE_VERSIONS="${tmp}/versions.env" bash "$0" --check 2>&1); rc=$?
+    out=$(env -i PATH="$PATH" SMOKE_TABLE="${tmp}/t.tsv" SMOKE_VERSIONS="${tmp}/versions.env" MIRROR_LIST="${tmp}/mirrors.tsv" bash "$0" --check 2>&1); rc=$?
     if [ -z "$want" ]; then
       if [ "$rc" -eq 0 ]; then echo "[PASS] ${desc}"; else echo "[FAIL] ${desc}: ${out}"; fails=$((fails + 1)); fi
     elif [ "$rc" -ne 0 ] && grep -Eq -- "$want" <<< "$out"; then echo "[PASS] ${desc}"
@@ -145,6 +173,12 @@ self_test() {
   t "an unknown input fails" "unknown input 'genome'" "$A" $'B_IMAGE\t-\tgenome\ttrue\ttrue'
   t "also= on an unset variable fails" "also=B_DATA is not set" "$A" $'B_IMAGE\talso=B_DATA\t-\ttrue\ttrue'
   t "a row with four columns fails" "3 tabs, want 4" "$A" $'B_IMAGE\t-\t-\ttrue'
+  # shellcheck disable=SC2016  # ${SMOKE_MIRROR} is text of the table
+  t "a mirror asset the row's image has in mirrors.tsv passes" "" "$A" $'B_IMAGE\tnet\t-\tcat "${SMOKE_MIRROR}/mirror-b"\ttrue'
+  # shellcheck disable=SC2016
+  t "a mirror asset mirrors.tsv does not list fails" "reads .*SMOKE_MIRROR.*/mirror-x, but no row" "$A" $'B_IMAGE\tnet\t-\tcat "${SMOKE_MIRROR}/mirror-x"\ttrue'
+  # shellcheck disable=SC2016
+  t "a mirror asset listed for another image fails" "no row of .* has the asset mirror-c for smoke:B_IMAGE" "$A" $'B_IMAGE\tnet\t-\tcat $SMOKE_MIRROR/mirror-c\ttrue'
   printf '{"value": 1}\n' > "${tmp}/r.json"
   out=$(CHECK_FAILS=0; jqcheck "true filter" "${tmp}/r.json" '.value == 1'; jqcheck "false filter" "${tmp}/r.json" '.value == 2'; echo "fails=$CHECK_FAILS")
   if grep -q '^\[PASS\] true filter' <<< "$out" && grep -q '^\[FAIL\] false filter' <<< "$out" && grep -q '^fails=1$' <<< "$out"; then
@@ -812,7 +846,7 @@ run_row() {  # run_row INDEX K
   log="${LOGS}/${name}.log"
   rm -rf "$ROW_DIR" && mkdir -p "$ROW_DIR"
   start=$(date +%s)
-  local -a args=(run --rm --env-file "$ENV_FILE" -e HOME=/tmp -v "${IN}:/in:ro" -v "${SMOKE_DIR}:/smoke:ro"
+  local -a args=(run --rm --env-file "$ENV_FILE" -e HOME=/tmp -e "SMOKE_MIRROR=${SMOKE_MIRROR}" -v "${IN}:/in:ro" -v "${SMOKE_DIR}:/smoke:ro"
                  -v "${ROW_DIR}:/out" -w /out --entrypoint sh)
   if [ "$var" = OG_IMAGE ]; then args+=(-v "${REPO}/bin:/pgp-bin:ro"); fi
   # An image may set a non-root USER, so root is asked for, not assumed.
@@ -826,11 +860,20 @@ run_row() {  # run_row INDEX K
   {
     echo "row: tests/smoke/commands.tsv line ${R_LINE[$i]}"
     echo "image: ${img}"
-    if [ "$needs" != "-" ]; then
+    # First the files mirrors.tsv lists for this image: a sha256 that
+    # matches in neither place stops the row before anything else.
+    local mirror_ok=true
+    if mirrored "$var"; then
+      E2E_MIRROR_CACHE="${IN}/mirror" MIRROR_LIST="$MIRROR_LIST" bash "${REPO}/scripts/ci/mirror.sh" seed "smoke:${var}" || mirror_ok=false
+    fi
+    if $mirror_ok && [ "$needs" != "-" ]; then
       IFS=, read -r -a list <<< "$needs"
       for o in "${list[@]}"; do need "$o" || ok=false; done
     fi
-    if ! $ok; then
+    if ! $mirror_ok; then
+      echo "ERROR: a file tests/fixtures/mirrors.tsv lists for ${var} matched its sha256 neither in the fixture release nor at its source; the image did not run"
+      rc=97
+    elif ! $ok; then
       echo "ERROR: an input of this row could not be prepared"
       rc=98
     elif ! pull "$img"; then

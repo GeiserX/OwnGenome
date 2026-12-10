@@ -93,11 +93,38 @@ at the planted deletion), `vcf_field`, `tsv_cell`, `tsv_count`, `csv_cell`,
 | chain | A chain file that maps `mini.fa` onto itself. |
 | annotsv | AnnotSV's annotation data (5.3 GB download). |
 
+## Files from the fixture release
+
+Two rows read a file that used to come from EBI at run time. An EBI outage
+then failed the row for hours. Each file is now a checked copy in the fixture
+release, listed in `tests/fixtures/mirrors.tsv` with its sha256 and
+`smoke:VAR` in its `cases` column:
+
+- `SAMTOOLS_HTTPS_IMAGE` reads, over https, a CRAM with the header of the
+  1000 Genomes 30x NA12878 alignment that `docs/quick-test.md` uses, and no
+  reads. Its only job is fetching over https, so it still runs with `net`. It
+  checks the 3,366 `@SQ` lines and the line of chr22 with its GRCh38 length.
+  `tests/fixtures/mirror-build/na12878-header-cram.sh` makes that CRAM from
+  the EBI file, with a samtools image pinned by digest, and gives the same
+  bytes on every run. samtools reads the 95 KB file in one plain GET, so the
+  row does not test HTTP range reads.
+- `T1K_IMAGE` builds its HLA index from `hla.dat.zip`, the same bytes that
+  `t1k-build.pl --download IPD-IMGT/HLA` takes from EBI (release 3.66.0,
+  which `HLA_DB_RELEASE` also pins). It runs without network.
+
+Before a row runs, `image-smoke.sh` calls `scripts/ci/mirror.sh seed
+smoke:VAR`. The file goes to `/in/mirror/smoke/`, checked against its sha256.
+A copy that matches in neither the fixture release nor its source fails the
+row before its image starts. A file made by a recipe (`build:` source) comes
+from the release only. The container gets `SMOKE_MIRROR`, the folder URL of
+the release assets. A row that reads an asset over https names it as
+`${SMOKE_MIRROR}/ASSET`, and `--check` fails unless a `mirrors.tsv` row of
+that image lists the asset. The build-fixture job of the E2E workflow uploads
+an asset the release lacks (`mirror.sh publish`). A change to a `smoke:` row
+of `mirrors.tsv`, or to `mirror.sh`, runs the rows of those images.
+
 ## What the runner cannot test
 
-- `SAMTOOLS_HTTPS_IMAGE` reads the header of the public 1000 Genomes CRAM
-  over https instead of a fixture file, because its only job is fetching over
-  https. That row depends on `ftp.sra.ebi.ac.uk` being up.
 - VEP runs with `--database` on 50 variants. The offline cache (about 26 GB)
   does not fit a runner.
 - PCGR: the CPSR report needs the PCGR data bundle and the VEP cache of
