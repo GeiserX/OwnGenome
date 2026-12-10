@@ -155,14 +155,14 @@ fn calls_the_sample_carries() {
 #[test]
 fn reciprocal_overlap_is_measured_on_the_longer_call() {
     let mut ix = OverlapIndex::default();
-    ix.add("chr1", SvKind::Del, 10_000, 20_000);
+    ix.add("chr1", SvKind::Del, 10_000, 20_000, "a");
     // Red-first control: 4 kb inside 10 kb is 40% of the longer call.
     assert!(!ix.covers("chr1", SvKind::Del, 10_000, 14_000, 0.5));
     assert!(ix.covers("chr1", SvKind::Del, 10_000, 16_000, 0.5));
     assert!(!ix.covers("chr1", SvKind::Dup, 10_000, 20_000, 0.5));
     assert!(!ix.covers("chr2", SvKind::Del, 10_000, 20_000, 0.5));
     // A long call far left still reaches a query through max_len.
-    ix.add("chr1", SvKind::Del, 1_000, 100_000);
+    ix.add("chr1", SvKind::Del, 1_000, 100_000, "b");
     assert!(ix.covers("chr1", SvKind::Del, 40_000, 100_000, 0.5));
 }
 
@@ -260,6 +260,55 @@ fn delly_admission_uses_sample_ft_and_both_par_breakpoints() {
             .any(|id| matches!(id.as_str(), "FAILED_FT" | "NEUTRAL_DUP" | "NON_PAR_DEL"))
     );
     assert!(vcf.contains("\tGT:RDCN\t0|1:1\n"), "{vcf}");
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn a_delly_call_that_reaches_past_the_call_covering_it_is_added_too() {
+    let d = scratch("add-reach");
+    // M1: an intronic Manta deletion. Each Delly call overlaps it by half
+    // the longer call or more.
+    let base = put(
+        &d,
+        "base.vcf",
+        &format!("{HEAD}chr1\t10000\tM1\tN\t<DEL>\t50\tPASS\tEND=20000;SVTYPE=DEL\tGT\t0/1\n"),
+    );
+    let mut o = opts(&base);
+    o.delly = Some(put(
+        &d,
+        "delly.vcf",
+        &format!(
+            "{HEAD}chr1\t10000\tD_REACH\tN\t<DEL>\t60\tPASS\tPRECISE;SVTYPE=DEL;END=25000\tGT:RDCN\t0/1:1\n\
+             chr1\t10050\tD_INSIDE\tN\t<DEL>\t60\tPASS\tPRECISE;SVTYPE=DEL;END=19950\tGT:RDCN\t0/1:1\n\
+             chr1\t10000\tD_WOBBLE\tN\t<DEL>\t60\tPASS\tIMPRECISE;SVTYPE=DEL;END=20400;CIPOS=-500,500;CIEND=-500,500\tGT:RDCN\t0/1:1\n"
+        ),
+    ));
+    o.cnvpytor = Some(put(
+        &d,
+        "calls_cnvs.vcf",
+        &format!(
+            "{HEAD}chr1\t10001\tC_REACH\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=27000;pytorP1=0.001;pytorQ0=0\tGT\t0/1\n"
+        ),
+    ));
+    put(
+        &d,
+        "calls_cnvs.txt",
+        "deletion\tchr1:10001-27000\t17000\t0.5\t0.001\t0\t0\t0\t0\t0\n",
+    );
+    let (vcf, _) = add_callers::run_text(&o).unwrap();
+    assert_eq!(
+        ids(&vcf),
+        ["M1", "D_REACH"],
+        "only the Delly call that runs 5 kb past M1 is added; one inside M1, one within its breakpoint interval and a bin-rounded CNVpytor call are not: {vcf}"
+    );
+    assert!(
+        vcf.contains("\tEND=25000;SVTYPE=DEL;SVCALLER=delly;OVERLAPS=M1\tGT:RDCN\t0/1:1\n"),
+        "{vcf}"
+    );
+    assert!(
+        vcf.contains("\n##INFO=<ID=OVERLAPS,Number=.,Type=String,"),
+        "{vcf}"
+    );
     std::fs::remove_dir_all(d).unwrap();
 }
 
