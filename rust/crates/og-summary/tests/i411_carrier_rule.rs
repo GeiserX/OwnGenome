@@ -760,3 +760,74 @@ fn both_cards_follow_the_same_conservative_rule() {
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
+
+/// CFTR c.1210-12T[5], the 5T allele, as ClinVar (VCV000242535) writes it.
+const CFTR_5T: Site = ("chr7", 117_548_628, "GTT", "G");
+/// A synthetic CF-causing CFTR allele.
+const CFTR_CF: Site = ("chr7", 117_559_600, "C", "T");
+
+#[test]
+fn the_cftr_5t_allele_is_set_aside_as_a_hypomorph() {
+    let card = |hits: Vec<Row>| {
+        let h: Result<HitRecords, String> = Ok((Floor::default(), hits));
+        let d = DeletionInputs {
+            annotsv: Ok(None),
+            step35: Ok(None),
+        };
+        Carrier::read(ASSETS, &h, &d).unwrap().to_json()
+    };
+    let rows = |c: &Value, key: &str| -> Vec<IndexMap<String, Value>> {
+        match object(c).get(key) {
+            Some(Value::Array(rows)) => rows
+                .iter()
+                .map(|r| object(r).clone())
+                .filter(|r| r.get("gene") == Some(&Value::Str("CFTR".into())))
+                .collect(),
+            _ => Vec::new(),
+        }
+    };
+    let at = |r: &IndexMap<String, Value>, site: Site| {
+        r.get("variant")
+            == Some(&Value::Str(format!(
+                "{}:{} {}>{}",
+                site.0, site.1, site.2, site.3
+            )))
+    };
+    for (name, hits) in [
+        ("5T het", vec![call(CFTR_5T, "CFTR", "0/1", ".", "")]),
+        ("5T/5T", vec![call(CFTR_5T, "CFTR", "1/1", ".", "")]),
+        (
+            "5T beside a CF-causing allele",
+            vec![
+                call(CFTR_5T, "CFTR", "0/1", ".", ""),
+                call(CFTR_CF, "CFTR", "0/1", ".", ""),
+            ],
+        ),
+    ] {
+        let c = card(hits);
+        let aside = rows(&c, "set_aside");
+        assert!(
+            aside.iter().any(|r| at(r, CFTR_5T)
+                && r.get("kind") == Some(&Value::Str("hypomorph".into()))
+                && matches!(r.get("name"), Some(Value::Str(n)) if n.contains("the 5T allele"))),
+            "{name}: {c:?}"
+        );
+        let counted: Vec<_> = ["carriers", "hom_or_hemizygous", "uncertain"]
+            .iter()
+            .flat_map(|k| rows(&c, k))
+            .collect();
+        assert!(!counted.iter().any(|r| at(r, CFTR_5T)), "{name}: {c:?}");
+        let words = words(
+            &c,
+            "CFTR",
+            &["carriers", "hom_or_hemizygous", "set_aside", "uncertain"],
+        )
+        .join("|");
+        assert!(!words.contains(TWO), "{name}: {words}");
+        assert!(!words.contains(PHASE), "{name}: {words}");
+    }
+    // The CF-causing allele alone is a carrier finding, as before.
+    let c = card(vec![call(CFTR_CF, "CFTR", "0/1", ".", "")]);
+    assert_eq!(rows(&c, "carriers").len(), 1, "{c:?}");
+    assert!(rows(&c, "set_aside").is_empty(), "{c:?}");
+}

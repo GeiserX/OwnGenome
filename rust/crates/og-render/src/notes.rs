@@ -133,7 +133,9 @@ pub const CARRIER_NOTE: &str = "Carrier list: the ClinVar P/LP hits of this samp
     assets/carrier_genes.tsv (autosomal recessive and X-linked conditions), one person, no \
     partner needed. A carrier of one recessive change is usually healthy; the result \
     matters for a child when a partner carries a change in the same gene (step 39). A \
-    hypomorph or pseudodeficiency allele is set aside.";
+    hypomorph or pseudodeficiency allele is set aside. The CFTR 5T allele is one: its effect \
+    depends on the TG repeat on the same copy, and beside a CF-causing allele on the other \
+    copy it can cause CBAVD or a mild CFTR-related disorder.";
 pub const Y_TREE_NOTE: &str = "A second placement, on a public tree release newer than the one Yleaf carries, walked \
     from the reads by og y tree-place. The two can differ in depth and in name: branches \
     get renamed and split between releases, and the position tables differ. A branch is \

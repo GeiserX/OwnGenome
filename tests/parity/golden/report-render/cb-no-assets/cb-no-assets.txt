@@ -150,7 +150,7 @@
 ## Carrier List (this sample)
 ---
   Carrier list: not made, carrier_genes.tsv is not in nowhere: the report needs the repository's assets/ folder (og report render --assets)
-  Carrier list: the ClinVar P/LP hits of this sample in the genes of assets/carrier_genes.tsv (autosomal recessive and X-linked conditions), one person, no partner needed. A carrier of one recessive change is usually healthy; the result matters for a child when a partner carries a change in the same gene (step 39). A hypomorph or pseudodeficiency allele is set aside.
+  Carrier list: the ClinVar P/LP hits of this sample in the genes of assets/carrier_genes.tsv (autosomal recessive and X-linked conditions), one person, no partner needed. A carrier of one recessive change is usually healthy; the result matters for a child when a partner carries a change in the same gene (step 39). A hypomorph or pseudodeficiency allele is set aside. The CFTR 5T allele is one: its effect depends on the TG repeat on the same copy, and beside a CF-causing allele on the other copy it can cause CBAVD or a mild CFTR-related disorder.
 
 ## SMN1/SMN2 Copy Number (Parascopy, short reads)
 ---

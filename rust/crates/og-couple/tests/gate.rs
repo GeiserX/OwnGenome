@@ -889,3 +889,28 @@ fn a_zero_findings_pair_can_repeat_and_a_colliding_pair_is_preserved() {
     assert_eq!([read(&tsv), read(&md)], prior);
     assert!(log.contains("belongs to another couple"), "{log}");
 }
+
+#[test]
+fn a_cftr_5t_partner_is_not_a_shared_cystic_fibrosis_carrier() {
+    // c.1210-12T[5] (VCV000242535) is a variable-penetrance allele: beside
+    // the other partner's CF-causing allele it is a gene to review, not a
+    // 1 in 4 chance of cystic fibrosis.
+    let t = Dir::new("gate-cftr-5t");
+    let five_t = hit(
+        "chr7\t117548628\t242535\tGTT\tG",
+        "CFTR",
+        "Cystic_fibrosis",
+        "0/1:60:30",
+    );
+    let cf = hit(
+        "chr7\t117559600\t.\tC\tT",
+        "CFTR",
+        "Cystic_fibrosis",
+        "0/1:60:30",
+    );
+    let (rc, log) = run(&t, &vcf("A", &five_t), &vcf("B", &cf), &[]);
+    assert_eq!(rc, 0, "{log}");
+    let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+    assert_eq!(cell(&rows, "CFTR", "genotype_model"), ".");
+    assert!(cell(&rows, "CFTR", "explanation").contains("low-function allele"));
+}

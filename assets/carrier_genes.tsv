@@ -1319,7 +1319,7 @@ LAMB1	chr7	107921975	108004434	AR	Orphanet	Cobblestone lissencephaly without mus
 NRCAM	chr7	108147623	108456717	AR	Orphanet	Non-specific syndromic intellectual disability	.	.
 CAV1	chr7	116524985	116561179	AR	Orphanet	Congenital generalized lipodystrophy type 3; and 1 other	.	.
 MET	chr7	116672051	116798391	AR	Orphanet	Autosomal recessive non-syndromic genetic deafness	.	.
-CFTR	chr7	117287120	117715971	AR	ACMG,ACOG	Cystic fibrosis	.	.
+CFTR	chr7	117287120	117715971	AR	ACMG,ACOG	Cystic fibrosis	hypomorph chr7:117548628:GTT:G c.1210-12T[5], the 5T allele: its penetrance depends on the TG repeat on the same copy (the CFTR line of the repeats card), and beside a CF-causing allele on the other copy it can cause CBAVD or a mild CFTR-related disorder	.
 TSPAN12	chr7	120786660	120858402	AR	Orphanet	Familial exudative vitreoretinopathy	.	.
 AASS	chr7	122064583	122144489	AR	Orphanet	Hyperlysinemia; and 1 other	.	.
 FEZF1	chr7	122301303	122310735	AR	Orphanet	Kallmann syndrome	.	.
