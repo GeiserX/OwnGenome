@@ -1,0 +1,1 @@
+- The text report and the live results now give the APOE genotype line its note, as the HTML report does: the odds ratios come from case-control studies of people of European descent and are not a lifetime risk.

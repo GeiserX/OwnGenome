@@ -19,15 +19,34 @@ pub fn text_lines(rows: &[Value]) -> Result<Vec<String>, Malformed> {
     let mut out = vec![format!("  {APOE_WARNING}")];
     for r in rows {
         let f = |k: &str| need(r, k, "sections.traits.data.apoe[]").and_then(py);
-        out.push(format!(
-            "    {} ({}): {}. {}",
+        let rsid = f("rsid")?;
+        let mut line = format!(
+            "    {} ({rsid}): {}. {}",
             f("trait")?,
-            f("rsid")?,
             f("genotype")?,
             f("reading")?
-        ));
+        );
+        // The genotype rule's line (both sites read together) reads odds
+        // ratios: its note, which the HTML table shows under the reading,
+        // says whose studies they come from and that they are no lifetime risk.
+        if rsid.contains('+')
+            && let Some(Value::Str(note)) = rule_note(r)
+            && !note.trim().is_empty()
+        {
+            line.push(' ');
+            line.push_str(note.trim());
+        }
+        out.push(line);
     }
     Ok(out)
+}
+
+/// A row's note, when it has one.
+fn rule_note(r: &Value) -> Option<&Value> {
+    match r {
+        Value::Object(o) => o.get("note"),
+        _ => None,
+    }
 }
 
 /// The HTML report's APOE table, folded away behind the warning: `head` is

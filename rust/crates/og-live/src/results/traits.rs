@@ -212,6 +212,33 @@ mod tests {
         .unwrap()
     }
 
+    /// The folded APOE text gives the genotype rule's odds ratios with the
+    /// rule's note (whose studies, not a lifetime risk), as the HTML report
+    /// does under the reading; a site row keeps its reading alone.
+    #[test]
+    fn the_apoe_rule_keeps_its_note_in_the_folded_text() {
+        let note = "Odds ratios of case-control studies, not a lifetime risk.";
+        let summary = Summary::parse(&format!(
+            r#"{{"sections": {{"traits": {{"data": {{"called": 2, "not_covered": 0, "rows": [], "apoe": [
+                {{"gene": "APOE", "trait": "APOE allele (rs429358)", "rsid": "rs429358",
+                 "genotype": "T/C", "status": "called", "reading": "One e4 change.", "note": "Site note"}},
+                {{"gene": "APOE", "trait": "APOE alleles", "rsid": "rs429358+rs7412",
+                 "genotype": "e3/e4", "status": "called", "reading": "Odds ratio about 3.", "note": "{note}"}}
+            ]}}}}}}}}"#
+        ))
+        .unwrap();
+        let traits = card("traits-panel", &summary).unwrap();
+        let hidden = text(val(
+            traits.extra.get("hidden").expect("the folded APOE text"),
+            "text",
+        ));
+        assert!(
+            hidden.ends_with(&format!("Odds ratio about 3. {note}")),
+            "{hidden}"
+        );
+        assert!(!hidden.contains("Site note"), "{hidden}");
+    }
+
     #[test]
     fn counts_low_quality_trait_calls() {
         let traits = card("traits-panel", &summary()).unwrap();
