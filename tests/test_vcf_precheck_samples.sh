@@ -92,7 +92,7 @@ render() {
 render "${REPO}/modules/local/vcf_precheck/main.nf" vcf=input.vcf.gz vcf.name=input.vcf.gz meta.id=S1 \
   'allow_unfiltered=${TEST_ALLOW_UNFILTERED:-false}' task.process=VCF_PRECHECK \
   reference=ref.fa reference_fai=ref.fa.fai validator=validator.sh \
-  vcf_index=input.vcf.gz.tbi index_type=tbi > "${WORK}/precheck.sh"
+  vcf_index=input.vcf.gz.tbi index_type=tbi declared_sex= sex_check=fail > "${WORK}/precheck.sh"
 
 # --- a fake bcftools, from the plain-text VCF beside the input -----------------
 mkdir -p "${WORK}/bin"
