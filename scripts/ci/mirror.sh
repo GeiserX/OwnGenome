@@ -225,8 +225,16 @@ from_source() {
   rm -f "$out"
   if [[ "$source" == vntyper:* ]]; then
     d=$(mktemp -d "${out%/*}/.vntyper.XXXXXX")
-    local try=1 wait=$WAIT
-    until sh "$VNTYPER" "$d" "${source#vntyper:}" > /dev/null 2> "${d}.err"; do
+    local try=1 wait=$WAIT left vcmd
+    # Its curl has no overall limit: with UNTIL set, timeout bounds each try.
+    while :; do
+      vcmd=(sh "$VNTYPER" "$d" "${source#vntyper:}")
+      if [ -n "$UNTIL" ]; then
+        left=$(( UNTIL - $(date +%s) ))
+        [ "$left" -gt 0 ] || { WHY="vntyper_testdata.sh ${source#vntyper:}: not tried: the time for this download ran out"; rm -rf "$d" "${d}.err"; return 1; }
+        vcmd=(timeout -k 10 "$left" "${vcmd[@]}")
+      fi
+      "${vcmd[@]}" > /dev/null 2> "${d}.err" && break
       # Its own checks of size, CRC-32 and sha256 give the same answer on
       # every try: that is a changed archive, never a reason to try again.
       if grep -qE 'sha256 .*, pinned|size or CRC-32 differs|got [0-9]+ bytes, want' "${d}.err"; then
@@ -254,6 +262,8 @@ from_source() {
 fill() {
   local path=$1 sha=$2 source=$3 assets=$4 f first second why1 rc now
   f="${CACHE}/${path}"
+  # mv would put the file inside a directory there and say it worked.
+  if [ -d "$f" ]; then echo "::error::Mirror: ${path}: ${f} is a directory, not a file"; return 1; fi
   if [ -s "$f" ] && [ "$(sha256_of "$f")" = "$sha" ]; then return 0; fi
   mkdir -p "${f%/*}"
   case "$ORDER" in
