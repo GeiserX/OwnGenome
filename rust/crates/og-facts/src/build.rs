@@ -1976,18 +1976,36 @@ fn unread_exon_note(e: &Value, min_share: f64, limit: usize) -> Option<String> {
     Some(format!("Exon {name}{suffix}"))
 }
 
+/// Whether this file carries the result of a gene's dedicated caller:
+/// PyPGx's calls feed the PGx facts and the KIV-2 count the LPA fact. The
+/// copy numbers of Parascopy and of the other step 35 loci (SMN1,
+/// HBA1/HBA2, CYP21A2, STRC, ...) stay in the HTML report.
+fn owner_result_exported(owner: &str) -> bool {
+    matches!(owner, "pypgx" | "cn_loci:LPA_KIV2")
+}
+
 fn dedicated_caller_note(e: &Value) -> Option<String> {
     let owner = text(e, &["owner"])?;
     let caller = match text(e, &["owner_step"]) {
         Some(step) => format!("{owner}, step {step}"),
         None => owner.to_owned(),
     };
+    // A caller that ran is no finding: say when its result is not here.
+    let exported = owner_result_exported(owner);
     let (prefix, suffix) = match OwnerStatus::from_row(e) {
-        OwnerStatus::Ran => ("the dedicated caller (", ") ran"),
+        OwnerStatus::Ran if exported => ("the dedicated caller (", ") ran"),
+        OwnerStatus::Ran => (
+            "the dedicated caller (",
+            ") ran, but its result is not part of this file: read the HTML report or ask for a clinical test",
+        ),
         OwnerStatus::NotRun => ("the dedicated caller (", ") did not run"),
-        OwnerStatus::Earlier => (
+        OwnerStatus::Earlier if exported => (
             "the dedicated caller (",
             ") has a result from an earlier run",
+        ),
+        OwnerStatus::Earlier => (
+            "the dedicated caller (",
+            ") has a result from an earlier run, which is not part of this file: read the HTML report or ask for a clinical test",
         ),
         OwnerStatus::Unknown => ("run status of the dedicated caller (", ") is unknown"),
     };
@@ -2047,12 +2065,27 @@ fn callability_row(id: &str, panel: &str, e: &Value, min_share: f64) -> Value {
 /// then every catalogue gene the run could not read.
 fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
     let call = section(summary, "callability");
+    // The summary gives no reasons for a gene a dedicated caller owns; the
+    // catalogue's own reasons say a paralog is why reads miss it, not depth.
+    let owned: Vec<Value> = call
+        .map(|c| list(c, &["not_read_owned"]))
+        .unwrap_or_default()
+        .iter()
+        .map(|e| {
+            let mut e = e.clone();
+            if get(&e, &["reasons"]).is_none()
+                && let Some(reasons) =
+                    text(&e, &["gene"]).and_then(|g| ctx.panels.callability_reasons.get(g))
+            {
+                let reasons = reasons.iter().map(|r| s(r)).collect();
+                put(&mut e, "reasons", Value::Array(reasons));
+            }
+            e
+        })
+        .collect();
     let mut unread: BTreeMap<String, &Value> = BTreeMap::new();
     if let Some(c) = call {
-        for e in list(c, &["not_read"])
-            .iter()
-            .chain(list(c, &["not_read_owned"]))
-        {
+        for e in list(c, &["not_read"]).iter().chain(&owned) {
             if let Some(g) = text(e, &["gene"]) {
                 unread.insert(g.to_owned(), e);
             }

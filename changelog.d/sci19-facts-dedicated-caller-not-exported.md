@@ -1,0 +1,1 @@
+- The OwnHealth coverage row of a gene with a step 35 copy-number caller (SMN1, GBA1, HBA1/HBA2, CYP21A2, STRC and others) no longer says only that the caller ran. It now says that the caller's result is not part of the file: read the HTML report or ask for a clinical test. Its reason is now `paralog`, from the callability catalogue, instead of `low_depth`.

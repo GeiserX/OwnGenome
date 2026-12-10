@@ -2777,6 +2777,48 @@ fn ownhealth_distinguishes_dedicated_caller_run_states() {
 }
 
 #[test]
+fn a_copy_number_caller_that_ran_is_not_read_as_a_finding() {
+    // og facts reads no step 35 copy number: the row says so, and its
+    // reason is the paralog the catalogue names, not depth.
+    let mut failures = Vec::new();
+    for (gene, owner) in [
+        ("SMN1", "parascopy"),
+        ("GBA1", "parascopy"),
+        ("STRC", "parascopy"),
+        ("HBA1", "cn_loci:HBA"),
+        ("CYP21A2", "cn_loci:CYP21A2"),
+    ] {
+        for (status, said) in [
+            ("ran", "ran, but its result is not part of this file"),
+            (
+                "from an earlier run",
+                "has a result from an earlier run, which is not part of this file",
+            ),
+        ] {
+            let owned = format!(
+                r#""not_read_owned":[{{"gene":"{gene}","owner":"{owner}","owner_step":"35","owner_status":"{status}","share":0.0,"status":"not read"}}]"#
+            );
+            let sections = full_sections().replacen(r#""not_read_owned":[]"#, &owned, 1);
+            let (bundle, _) = run(&format!("copy-number-{gene}-{}", status.len()), &sections);
+            let rows = coverage(&bundle, gene);
+            if rows.is_empty() {
+                failures.push(format!("{gene}, {status}: no coverage row"));
+            }
+            for row in rows {
+                let note = st(row, &["note"]);
+                if st(row, &["reason"]) != "paralog"
+                    || !note.contains(&format!("the dedicated caller ({owner}, step 35) {said}"))
+                    || !note.contains("read the HTML report or ask for a clinical test")
+                {
+                    failures.push(format!("{gene}, {status}: {row:?}"));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
 fn hla_facts_follow_the_second_caller_and_the_step36_decision() {
     for (name, alleles, state, optitype, step36, expect) in [
         (

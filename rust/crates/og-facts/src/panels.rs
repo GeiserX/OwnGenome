@@ -70,6 +70,10 @@ pub struct Panels {
     pub lpa: Vec<Site>,
     /// The site of each one-site PGx gene, which a PGx fact cites.
     pub pgx_sites: Vec<(String, Site)>,
+    /// Why short reads miss each gene of the callability catalogue
+    /// (`callability_genes.tsv`: segdup, collapsed, CMRG, ...). The summary
+    /// gives these only for the genes no dedicated caller owns.
+    pub callability_reasons: HashMap<String, Vec<String>>,
 }
 
 /// The PGx genes PharmCAT calls from one site, GRCh38 (PharmCAT's allele
@@ -206,6 +210,19 @@ impl Panels {
                     ref_: col(&r, "ref", &f)?.to_owned(),
                     alt: col(&r, "alt", &f)?.to_owned(),
                 });
+            }
+        }
+        // An assets folder without the catalogue leaves the reasons unknown.
+        let f = assets.join("callability_genes.tsv");
+        if f.is_file() {
+            for r in rows(&f)? {
+                let reasons = col(&r, "reasons", &f)?
+                    .split(',')
+                    .filter(|x| !x.is_empty() && *x != ".")
+                    .map(str::to_owned)
+                    .collect();
+                p.callability_reasons
+                    .insert(col(&r, "gene", &f)?.to_owned(), reasons);
             }
         }
         p.pgx_sites = PGX_SITES
