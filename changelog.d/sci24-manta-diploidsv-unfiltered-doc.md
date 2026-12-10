@@ -1,0 +1,1 @@
+- Manta guide (step 4): `diploidSV.vcf.gz` is no longer called unfiltered. Manta scores, genotypes and filters it, so read FILTER and use the `PASS` records; `candidateSV.vcf.gz` is the unscored candidate set. Most `PASS` calls are still benign, so AnnotSV (step 5) is still needed.
