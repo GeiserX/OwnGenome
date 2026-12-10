@@ -37,6 +37,15 @@ fn val(x: Option<&Value>) -> Result<String, Malformed> {
     }
 }
 
+/// Why a ClinVar P/LP row is left out of the count (`og summary collect`:
+/// a 0-star record, or a trait of cultured cells), when it is.
+fn not_counted(v: &Value, p: &str) -> Result<Option<String>, Malformed> {
+    get(v, "clinvar_not_counted", p)?
+        .filter(|x| truthy(x))
+        .map(py)
+        .transpose()
+}
+
 /// One annotated chrM call as a line.
 pub fn mito_variant_text(v: &Value) -> Result<String, Malformed> {
     let p = "sections.mito.data.annotation.variants[]";
@@ -76,6 +85,8 @@ pub fn mito_variant_text(v: &Value) -> Result<String, Malformed> {
     if is_str(g("filter")?, UNRESOLVED_ALLELE_FILTER) {
         flags.push(UNRESOLVED_FILTER_TEXT);
     }
+    let not_counted = not_counted(v, p)?;
+    flags.extend(not_counted.as_deref());
     let tail = if flags.is_empty() {
         String::new()
     } else {
@@ -457,6 +468,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                         get(v, "filter", vp).ok().flatten(),
                         UNRESOLVED_ALLELE_FILTER,
                     )
+                    || not_counted(v, vp).ok().flatten().is_some()
             });
             let mut rows = Vec::new();
             for v in vs_items {
@@ -497,6 +509,8 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                     if is_str(get(v, "filter", vp)?, UNRESOLVED_ALLELE_FILTER) {
                         flags.push(UNRESOLVED_FILTER_TEXT);
                     }
+                    let not_counted = not_counted(v, vp)?;
+                    flags.extend(not_counted.as_deref());
                     row.push(Cell::Text(flags.join("; ")));
                 }
                 row.push(Cell::Viewer(if truthy(pos) {

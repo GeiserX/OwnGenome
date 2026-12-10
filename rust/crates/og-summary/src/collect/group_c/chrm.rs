@@ -55,6 +55,39 @@ const CLINVAR_BENIGN: [&str; 4] = [
     "Benign/Likely_benign",
     "not_provided",
 ];
+/// ClinVar review statuses of no star: the submitter gave no assertion
+/// criteria, so the class is not counted as a disease signal.
+const CLINVAR_ZERO_STAR: [&str; 3] = [
+    "no_assertion_criteria_provided",
+    "no_classification_provided",
+    "no_assertion_provided",
+];
+/// ClinVar conditions that are a trait of cultured cells, not a disease.
+const CLINVAR_NOT_DISEASE: [&str; 1] = ["Chloramphenicol_resistance"];
+const NOT_COUNTED_ZERO_STAR: &str = "0-star ClinVar record (no assertion criteria): not counted";
+const NOT_COUNTED_NOT_DISEASE: &str =
+    "a trait of cultured cells, not a disease (ClinVar condition): not counted";
+
+/// Why a ClinVar P/LP row is not counted as a disease signal, if it is not.
+fn clinvar_not_counted(r: &DictRow) -> Option<&'static str> {
+    let review = r.get("clinvar_review").flatten().unwrap_or("").trim();
+    let conditions: Vec<&str> = r
+        .get("clinvar_condition")
+        .flatten()
+        .unwrap_or("")
+        .split('|')
+        .map(str::trim)
+        .filter(|c| !c.is_empty() && *c != ".")
+        .collect();
+    if !conditions.is_empty() && conditions.iter().all(|c| CLINVAR_NOT_DISEASE.contains(c)) {
+        Some(NOT_COUNTED_NOT_DISEASE)
+    } else if CLINVAR_ZERO_STAR.contains(&review) {
+        Some(NOT_COUNTED_ZERO_STAR)
+    } else {
+        None
+    }
+}
+
 const MITO_DEL_TOLERANCE: i128 = 50;
 const MITO_DEL_LIST_PCT: f64 = 1.0;
 const MITO_CN_COLS: [&str; 8] = [
@@ -555,6 +588,8 @@ pub fn mito(c: &Ctx<'_>) -> Out {
     for r in &rows {
         let terms = clinvar_terms(r.get("clinvar_significance").flatten());
         let is_plp = terms.iter().any(|t| CLINVAR_PLP.contains(t));
+        let not_counted = if is_plp { clinvar_not_counted(r) } else { None };
+        let counted = is_plp && not_counted.is_none();
         let pos = py_int(col(r, "pos")?)?;
         let rf = col(r, "ref")?.unwrap_or("");
         let al = col(r, "alt")?.unwrap_or("");
@@ -569,9 +604,9 @@ pub fn mito(c: &Ctx<'_>) -> Out {
             if !is_plp {
                 continue;
             }
-            unresolved_plp += 1;
+            unresolved_plp += i128::from(counted);
         } else {
-            plp += i128::from(is_plp && !origin_unresolved);
+            plp += i128::from(counted && !origin_unresolved);
         }
         let af = r
             .get("af")
@@ -593,6 +628,9 @@ pub fn mito(c: &Ctx<'_>) -> Out {
             }
             if is_plp && origin_unresolved {
                 o.put("origin_unresolved", Value::Bool(true));
+            }
+            if let Some(why) = not_counted {
+                o.put("clinvar_not_counted", s(why));
             }
             o.put("polyc", Value::Bool(in_polyc(pos, rf, al)));
             o.put("origin_edge", Value::Bool(edge(pos, rf, al)));
@@ -816,6 +854,35 @@ mod tests {
             Value::Object(m) => assert!(!m.contains_key("shifted_pass")),
             _ => panic!("not an object"),
         }
+    }
+
+    #[test]
+    fn zero_star_and_cell_culture_clinvar_rows_are_listed_but_not_counted() {
+        let d = section(
+            "chrM\t3243\t.\tA\tG\t50\tPASS\t.\tGT:AF\t0/1:0.60\n\
+             chrM\t5000\t.\tC\tT\t50\tPASS\t.\tGT:AF\t0/1:0.40\n\
+             chrM\t2939\t.\tC\tA\t50\tPASS\t.\tGT:AF\t0/1:0.30\n",
+            "chrM\t3243\tA\tG\tPASS\t0.6\t9589\tPathogenic\tcriteria_provided,_single_submitter\tMELAS\t0\t0\t0\n\
+             chrM\t5000\tC\tT\tPASS\t0.4\t1\tPathogenic\tno_assertion_criteria_provided\tTetralogy_of_Fallot\t0\t0\t0\n\
+             chrM\t2939\tC\tA\tPASS\t0.3\t9626\tPathogenic\tcriteria_provided,_single_submitter\tChloramphenicol_resistance\t0\t0\t0\n",
+        );
+        // Only the 1-star disease record is a disease signal.
+        assert_eq!(at(&d, &["annotation", "clinvar_plp"]), &Value::Int(1));
+        let why: Vec<Option<&Value>> = items(at(&d, &["annotation", "variants"]))
+            .iter()
+            .map(|v| match v {
+                Value::Object(m) => m.get("clinvar_not_counted"),
+                _ => panic!("not an object"),
+            })
+            .collect();
+        assert_eq!(
+            why,
+            [
+                None,
+                Some(&s(NOT_COUNTED_ZERO_STAR)),
+                Some(&s(NOT_COUNTED_NOT_DISEASE))
+            ]
+        );
     }
 
     #[test]
