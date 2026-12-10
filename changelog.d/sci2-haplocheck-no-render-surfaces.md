@@ -1,0 +1,1 @@
+- When haplocheck finds no second mtDNA haplogroup, step 12 now prints, under its verdict, the report's note on what that does not rule out: another person of the same maternal lineage, or a small mixture, can go undetected, and step 33 checks nuclear DNA for contamination.
