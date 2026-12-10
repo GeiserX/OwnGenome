@@ -15,7 +15,7 @@ For hands-on benchmarking instructions, see [benchmarking.md](benchmarking.md).
 | **Docker image** | `MINIMAP2_IMAGE` | set in the script |
 | **Speed (30X WGS)** | 3 h 51 min - 5 h 21 min with duplicate marking, measured on 30-40x ([runtime](hardware-requirements.md#runtime-per-step)) | not measured here |
 | **Index build time** | 1-3 minutes, measured | not measured here |
-| **Index size** | ~7 GB (.mmi) | ~24 GB (multiple files) |
+| **Index size** | ~7 GB (.mmi) | ~10 GB (multiple files) |
 | **XS tag** | Not produced | Produced |
 | **Germline SNP/indel accuracy** | Equivalent to BWA-MEM2 | Equivalent to minimap2 |
 | **Somatic calling accuracy** | Slightly lower (no XS tag) | Slightly higher |
@@ -26,7 +26,7 @@ minimap2 is the default because:
 
 1. **Speed.** For Illumina reads longer than 100 bp, minimap2's authors measured it at about three times the speed of BWA-MEM ([minimap2 README](https://github.com/lh3/minimap2#readme)), and BWA-MEM2's authors report 1.3-3.1x the speed of BWA-MEM ([BWA-MEM2 README](https://github.com/bwa-mem2/bwa-mem2#readme)). Neither compares minimap2 with BWA-MEM2 directly, and BWA-MEM2 has not been timed here. Speed matters on consumer hardware, where the alignment is the second longest step.
 2. **Equivalent germline accuracy.** For single-sample germline variant calling (this pipeline's focus), minimap2-aligned BAMs produce indistinguishable SNP and indel call sets compared to BWA-MEM2. The [UMCCR comparison](https://umccr.org/blog/bwa-mem-vs-minimap2/) found no significant accuracy difference for germline calls.
-3. **Simpler index.** A single `.mmi` file (~7 GB) vs multiple BWA-MEM2 index files (~24 GB total).
+3. **Simpler index.** A single `.mmi` file (~7 GB) vs several BWA-MEM2 index files (about 10 GB total).
 
 ### When to use BWA-MEM2 instead
 
