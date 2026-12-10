@@ -1,0 +1,1 @@
+- The archaic ancestry report now says that a gene listed beside a Neanderthal or Denisovan segment only overlaps it, and that this says nothing about an archaic change in that gene or about any health effect. The longest-segment lines say "overlapping genes".
