@@ -766,3 +766,41 @@ fn og_s_own_fixes_in_the_table() {
     ]);
     assert!(rc == 1 && !std::path::Path::new(&cn).exists(), "{rc} {out}");
 }
+
+/// A CYP11B1/CYP11B2 duplication and deletion point to opposite conditions:
+/// the chimera on a duplicated allele is the structure of dominant
+/// glucocorticoid-remediable aldosteronism, the reciprocal chimera on a
+/// deleted allele a recessive 11-beta-hydroxylase deficiency allele. Each
+/// event names its own condition and never the other.
+#[test]
+fn cyp11b_fusion_type_names_its_condition() {
+    let genes = repo("assets/paraphase_genes.tsv");
+    let detail = |kind: &str| {
+        let data = json(&format!(
+            r#"{{"CYP11B1": {{"total_cn": 3, "region_specific_info": {{"fusions_called": {{"CYP11B1_hap3": {{"type": "{kind}"}}}}}}}}}}"#
+        ));
+        let rows = cn_table(&data, &genes);
+        let row = rows
+            .iter()
+            .find(|r| r.len() > 4 && r[1] == "CYP11B1,CYP11B2")
+            .unwrap_or_else(|| panic!("{rows:?}"))
+            .clone();
+        row[4].clone()
+    };
+    let dup = detail("duplication");
+    assert!(dup.contains("duplication (CYP11B1_hap3)"), "{dup}");
+    assert!(
+        dup.contains("glucocorticoid-remediable aldosteronism (autosomal dominant)"),
+        "{dup}"
+    );
+    assert!(dup.contains("aldosterone and renin"), "{dup}");
+    assert!(!dup.contains("11-beta-hydroxylase"), "{dup}");
+    let del = detail("deletion");
+    assert!(del.contains("deletion (CYP11B1_hap3)"), "{del}");
+    assert!(del.contains("11-beta-hydroxylase deficiency"), "{del}");
+    assert!(del.contains("autosomal recessive"), "{del}");
+    assert!(!del.contains("aldosteronism"), "{del}");
+    // Another type, and another region with fusions, keep the bare name.
+    let other = detail("fusion");
+    assert!(other.ends_with("fusion (CYP11B1_hap3)"), "{other}");
+}
