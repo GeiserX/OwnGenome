@@ -248,7 +248,7 @@ Imputation can expand your 600K chip variants to ~40M by predicting untyped geno
 |---|---|---|---|
 | **6** | ClinVar screen | Checks your variants against known pathogenic entries | Only sites on the chip can match. Array matches need clinical confirmation and stay outside the confident ClinVar and ACMG counts. Live Review shows up to 50 ClinVar hits. See `clinvar/${SAMPLE}_clinvar_hits.tsv` for the full list. |
 | **7** | PharmCAT | Pharmacogenomic star alleles from SNP genotypes | Calls many genes (CYP2B6, CYP4F2, DPYD, NUDT15, TPMT, SLCO1B1, UGT1A1) but **misses key genes** like CYP2C19 and VKORC1 on some chip versions due to missing positions. Expect 888+ missing PGx positions. Always compare with WGS results if available. |
-| **11** | ROH analysis | Runs of homozygosity from SNP genotypes | Works, but requires the `-G30` flag (chip VCFs lack PL tags). Large ROH (>1 MB) are detectable. |
+| **11** | ROH analysis | Runs of homozygosity from SNP genotypes | Works, but requires the `-G30` flag (chip VCFs lack PL tags). The report lists autosomal runs of 5 Mb or more outside the centromere and heterochromatin bands; shorter runs are only in `vcf/${SAMPLE}_roh.txt`. |
 | **27** | CPIC lookup | Drug-gene recommendations | Works if step 7 (PharmCAT) succeeds. |
 
 ### Works with Limitations
