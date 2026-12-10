@@ -6,6 +6,7 @@
 //! A field of an unexpected JSON type reads as missing, where the Python
 //! stopped with a traceback.
 
+use crate::sections::SINGLE_POSITION;
 use crate::status::{Status, is_non_normal, is_normal};
 use pycompat::json::Value;
 use pycompat::text::{lower, strip};
@@ -164,6 +165,27 @@ pub fn score(v: &Value) -> Option<f64> {
         _ => return None,
     };
     x.is_finite().then_some(x)
+}
+
+/// The note on a VKORC1 phenotype step 27 derives itself.
+pub const VKORC1_DERIVED_NOTE: &str =
+    "derived from the called rs9923231 genotype; PharmCAT 3.3 and later assign VKORC1 no phenotype";
+
+/// The VKORC1 `-1639` genotype of a PharmCAT label made of two of
+/// `rs9923231 reference (C)` and `rs9923231 variant (T)`: `-1639 GG`, `GA`
+/// or `AA`. PharmCAT 3.3.0 dropped its VKORC1 phenotype file, so 3.4.0
+/// writes `phenotypes: []` for every VKORC1 call; the warfarin rule needs
+/// the genotype (CPIC warfarin guideline, Johnson et al. 2017).
+fn vkorc1_phenotype(label: &str) -> Option<String> {
+    let sp = SINGLE_POSITION.iter().find(|s| s.gene == "VKORC1")?;
+    let reference = format!("{} reference ({})", sp.rsid, sp.reference);
+    let variant = format!("{} variant ({})", sp.rsid, sp.variant);
+    let alleles: Vec<&str> = label.split(['/', '|']).map(str::trim).collect();
+    if alleles.len() != 2 || alleles.iter().any(|a| *a != reference && *a != variant) {
+        return None;
+    }
+    let n = alleles.iter().filter(|a| **a == variant).count();
+    Some((sp.spell)(n))
 }
 
 /// (label, phenotype, called) of one diplotype object.
@@ -438,6 +460,20 @@ fn diplotype_call(
         _ => Vec::new(),
     };
     let mut parsed: Vec<_> = dips.iter().map(|d| one_diplotype(d)).collect();
+    // A called VKORC1 that PharmCAT gave no phenotype takes its -1639
+    // genotype, which the non-normal rule reads.
+    let mut derived = false;
+    if name == "VKORC1" {
+        for (label, phenotype, called) in &mut parsed {
+            if *called
+                && phenotype == "no phenotype assigned"
+                && let Some(p) = vkorc1_phenotype(label)
+            {
+                *phenotype = p;
+                derived = true;
+            }
+        }
+    }
     if allow_scalar && parsed.is_empty() {
         let label = field(g, "diplotype").map_or_else(|| "N/A".to_owned(), text);
         let phenotype = field(g, "phenotype").map_or_else(|| "N/A".to_owned(), text);
@@ -462,7 +498,12 @@ fn diplotype_call(
             }
         };
 
-    let source = build_gene_call(name, g, &dips, parsed);
+    let source = build_gene_call(name, g, &dips, parsed).map(|mut c| {
+        if derived {
+            c.note = Some(VKORC1_DERIVED_NOTE);
+        }
+        c
+    });
     if needs_review {
         // Keep the first held source that named a diplotype, even if an
         // earlier entry supplied only marker evidence.
