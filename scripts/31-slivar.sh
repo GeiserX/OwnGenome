@@ -263,6 +263,9 @@ if [ "$HAS_VCFANNO" -eq 1 ]; then
     }
     {
       hit = 0
+      for (alt in alts) delete alts[alt]
+      nalt = split($5, record_alts, ",")
+      for (k = 1; k <= nalt; k++) alts[record_alts[k]] = 1
       n = split($8, kv, ";")
       for (i = 1; i <= n; i++) {
         if (kv[i] !~ /^SpliceAI(_indel)?=/) continue
@@ -270,6 +273,7 @@ if [ "$HAS_VCFANNO" -eq 1 ]; then
         na = split(v, genes, ",")
         for (a = 1; a <= na; a++) {
           split(genes[a], sp, "|")
+          if (!(sp[1] in alts)) continue
           for (j = 3; j <= 6; j++) if (sp[j] != "" && sp[j] != "." && sp[j] + 0 >= 0.2) hit = 1
         }
       }
