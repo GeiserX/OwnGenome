@@ -90,12 +90,13 @@ in_genome() {
 bcf() { in_genome "$BCFTOOLS_IMAGE" bcftools "$@"; }
 
 # Paths, including the optional reference index, are relative to GENOME_DIR.
+# PAIR_CALLER names the caller in the record (default synthetic).
 bind_fixture_pair() {
   local sample=$1 evidence=$2 fai=${3:-reference/GRCh38_no_alt_analysis_set.fasta.fai}
   local vcf="${sample}/vcf/${sample}.vcf.gz" gvcf="${sample}/vcf/${sample}.g.vcf.gz"
   docker run --rm -v "${GENOME_DIR}:/genome:ro" -w /genome \
     -v "${REPO}/scripts/lib/input-validation.sh:/input-validation.sh:ro" \
-    "$BCFTOOLS_IMAGE" bash /input-validation.sh bind-pair "$fai" synthetic \
+    "$BCFTOOLS_IMAGE" bash /input-validation.sh bind-pair "$fai" "${PAIR_CALLER:-synthetic}" \
     "${CASE_NAME}/${sample}" "$evidence" "$vcf" "${vcf}.tbi" "$gvcf" "${gvcf}.tbi" \
     > "${GENOME_DIR}/${gvcf}.pair.tsv"
 }

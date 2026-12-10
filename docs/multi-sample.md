@@ -141,7 +141,7 @@ og live family svg "$GENOME_DIR/my_family" > pedigree.svg   # the same drawing, 
 
 ### Limits
 
-- The gVCFs must be DeepVariant's: the GLnexus preset reads DeepVariant's fields.
+- The gVCFs must be DeepVariant's: the GLnexus preset reads DeepVariant's fields. The Nextflow pipeline stops before the joint call when a member's supplied gVCF has a call-pair record that names another caller.
 - `run-all.sh` decides from the files under `GENOME_DIR`, not from whether a member's run succeeded: a member whose gVCF is there counts as ready. Step 38 runs on the members ready at that moment; a member processed later needs step 38 run again (the next member's `run-all.sh` does it, or `38-family.sh` by hand).
 - In the Nextflow pipeline the folder is `family/` unless `--family_name` names it, also when a families file holds one family.
 - No reads are used for phasing, so an all-heterozygous trio site stays unphased, and a duo is phased only where the genotypes tell.
