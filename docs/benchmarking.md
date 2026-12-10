@@ -9,7 +9,7 @@ Benchmarking lets you:
 1. **Quantify accuracy** against a known truth set (GIAB) -- precision, recall, and F1 for your data and hardware
 2. **Measure concordance** between callers -- understand how much they agree and where they diverge
 3. **Choose the right caller** for your use case -- highest accuracy for a clinical question, broadest sensitivity for research exploration, or fastest runtime for iterative analyses
-4. **Build confidence** in your results -- variants called by two or more independent tools are far more likely to be real
+4. **Find calls to review** -- a call the callers disagree on deserves a look at the reads. Agreement is not independent confirmation: every caller reads the same BAM, so a mapping artefact in a segmental duplication or a paralog is often called by all of them
 
 For background on caller performance differences, see:
 - [PLOS ONE variant caller comparison (2024)](https://doi.org/10.1371/journal.pone.0339891) -- systematic comparison of DeepVariant, GATK, and FreeBayes on WGS data
