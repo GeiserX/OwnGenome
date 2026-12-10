@@ -1,0 +1,1 @@
+- Step 12's closing line now offers the mtDNA FASTA for YFull's mtDNA analysis only; FamilyTreeDNA Discover takes no file, only the haplogroup name in its link.
