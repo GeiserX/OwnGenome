@@ -608,6 +608,8 @@ struct Cand {
     gt: String,
     disease: Disease,
     recessive_condition: bool,
+    /// ClinVar names a condition of [`dominant_missense_condition`].
+    dominant_missense_condition: bool,
     apart: Option<String>,
 }
 
@@ -726,6 +728,7 @@ fn sf_structural(
                 gt: String::new(),
                 disease: Disease::default(),
                 recessive_condition: false,
+                dominant_missense_condition: false,
                 apart,
             });
         }
@@ -845,6 +848,33 @@ fn recessive_condition(gene: &str, phenotype: &Phenotype, conditions: &[Conditio
     supported
         .next()
         .is_some_and(|first| is_recessive(first) && supported.all(is_recessive))
+}
+
+/// Whether ClinVar names a condition that, for this gene, is the ACMG
+/// disease only when a missense or in-frame variant causes it. DES:
+/// desmin-related myofibrillar myopathy (MFM1, OMIM 601419) is one disease
+/// with the cardiomyopathy and conduction disease ACMG lists DES for, from
+/// dominant missense and in-frame variants; DES null alleles cause a
+/// recessive myopathy (`assets/acmg_lof_overrides.tsv`). Such a condition
+/// is not a key of `phenotype_keys`: the tier counts it only for a variant
+/// the clinical VCF holds and that does not truncate.
+fn dominant_missense_condition(gene: &str, conditions: &[Condition]) -> bool {
+    let (ids, phrases): (&[&str], &[&str]) = match gene {
+        "DES" => (
+            &["OMIM:601419", "MONDO:0011076"],
+            &[
+                "desmin related myofibrillar myopathy",
+                "myofibrillar myopathy 1",
+                "myopathy myofibrillar 1",
+                "desminopathy",
+            ],
+        ),
+        _ => return false,
+    };
+    conditions.iter().any(|c| {
+        c.ids.iter().any(|id| ids.contains(&disease_id(id)))
+            || matches_phrase(&words(&c.name), phrases.iter().copied())
+    })
 }
 
 fn matches_phrase<'a>(name: &str, phrases: impl Iterator<Item = &'a str>) -> bool {
@@ -1079,6 +1109,7 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                     }),
                     recessive_condition: phenotype
                         .is_some_and(|p| recessive_condition(g, p, conditions)),
+                    dominant_missense_condition: dominant_missense_condition(g, conditions),
                     apart: review.or_else(|| row.call_evidence.map(str::to_owned)),
                 });
             }
@@ -1155,6 +1186,7 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                     gt: x.genotype.clone(),
                     disease: Disease::default(),
                     recessive_condition: false,
+                    dominant_missense_condition: false,
                     apart: unverified.map(str::to_owned),
                 });
             }
@@ -1210,6 +1242,54 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 gene = x.gene
             )),
         );
+    }
+    // DES: ClinVar names most dominant DES variants for desmin-related
+    // myofibrillar myopathy, whose carriers have the cardiomyopathy ACMG
+    // lists DES for. A variant the clinical VCF holds and that does not
+    // truncate counts for it. A truncating one stays apart (DES null
+    // alleles cause a recessive myopathy), and so does one whose
+    // consequence is not known here; each says why.
+    for x in clinvar
+        .iter_mut()
+        .filter(|x| x.disease.mismatch && x.dominant_missense_condition)
+    {
+        let Some(k) = &x.key else { continue };
+        let truncates = clinical_high
+            .and_then(|h| h.get(k))
+            .and_then(|r| r.genes.get(&x.gene))
+            .is_some_and(|c| truncating(c));
+        let held = clinical_vcf.is_some_and(|c| c.held.contains(k));
+        let named = match x.fields.get("clinvar_condition") {
+            Some(Value::Str(name)) => name.clone(),
+            _ => "another condition".into(),
+        };
+        let listed = match x.fields.get("acmg_phenotype") {
+            Some(Value::Str(name)) => name.clone(),
+            _ => "the disease ACMG lists it for".into(),
+        };
+        let gene = &x.gene;
+        let note = if truncates {
+            format!(
+                "ClinVar names {named}. A truncating {gene} variant causes the recessive \
+                 myopathy, not {listed}, so it is not counted for {listed}"
+            )
+        } else if held {
+            x.disease.mismatch = false;
+            x.fields
+                .insert("condition_not_acmg".into(), Value::Bool(false));
+            format!(
+                "ClinVar names {named}. A dominant missense or in-frame {gene} variant \
+                 that causes it also causes {listed} and conduction disease, so this \
+                 variant counts for {listed}"
+            )
+        } else {
+            format!(
+                "ClinVar names {named}. A missense or in-frame {gene} variant that causes \
+                 it also causes {listed}, a truncating one does not; the clinical VCF does \
+                 not give this variant's consequence, so check it"
+            )
+        };
+        x.fields.insert("mechanism_note".into(), Value::Str(note));
     }
     // A held call still gets its gene rule's review condition.
     for x in clinvar
@@ -1805,6 +1885,99 @@ mod tests {
             );
             assert!(field(row, "mechanism_note").is_none(), "{row:?}");
         }
+    }
+
+    /// DES variants ClinVar names only for desmin-related myofibrillar
+    /// myopathy (MFM1): a missense or in-frame one counts for the
+    /// cardiomyopathy ACMG lists DES for; a truncating one, or one whose
+    /// consequence the clinical VCF does not give, stays apart with a note.
+    #[test]
+    fn a_des_missense_named_for_myofibrillar_myopathy_counts() {
+        for (condition, id, consequence) in [
+            (
+                "Myofibrillar myopathy 1",
+                Some("OMIM:601419"),
+                "missense_variant",
+            ),
+            (
+                "Desmin-related myofibrillar myopathy",
+                Some("MONDO:MONDO:0011076,OMIM:601419"),
+                "missense_variant",
+            ),
+            ("Myofibrillar myopathy 1", None, "inframe_deletion"),
+        ] {
+            let summary = sf_case_with_consequence(
+                SF_CASE_ASSETS,
+                "DES",
+                condition,
+                id,
+                false,
+                None,
+                Some(consequence),
+            );
+            let row = clinvar_row(&summary, "clinvar_hits", "DES")
+                .unwrap_or_else(|| panic!("{condition} {consequence} not counted: {summary:?}"));
+            assert_eq!(
+                field(row, "condition_not_acmg"),
+                Some(&Value::Bool(false)),
+                "{row:?}"
+            );
+            let Some(Value::Str(note)) = field(row, "mechanism_note") else {
+                panic!("{row:?}");
+            };
+            assert!(note.contains("counts for dilated cardiomyopathy"), "{note}");
+        }
+        for (consequence, says) in [
+            (Some("stop_gained"), "recessive myopathy"),
+            (Some("frameshift_variant"), "recessive myopathy"),
+            (None, "check it"),
+        ] {
+            let summary = sf_case_with_consequence(
+                SF_CASE_ASSETS,
+                "DES",
+                "Myofibrillar myopathy 1",
+                Some("OMIM:601419"),
+                false,
+                None,
+                consequence,
+            );
+            assert!(
+                clinvar_row(&summary, "clinvar_hits", "DES").is_none(),
+                "{consequence:?} counted: {summary:?}"
+            );
+            let row = clinvar_row(&summary, "not_reported", "DES")
+                .unwrap_or_else(|| panic!("{consequence:?}: {summary:?}"));
+            assert_eq!(
+                field(row, "condition_not_acmg"),
+                Some(&Value::Bool(true)),
+                "{row:?}"
+            );
+            let Some(Value::Str(note)) = field(row, "mechanism_note") else {
+                panic!("{row:?}");
+            };
+            assert!(note.contains(says), "{note}");
+        }
+        // A DES variant named for the cardiomyopathy counts as before.
+        let summary = sf_case_with_consequence(
+            SF_CASE_ASSETS,
+            "DES",
+            "Dilated cardiomyopathy 1I",
+            Some("OMIM:604765"),
+            false,
+            None,
+            Some("missense_variant"),
+        );
+        let row =
+            clinvar_row(&summary, "clinvar_hits", "DES").unwrap_or_else(|| panic!("{summary:?}"));
+        assert!(field(row, "mechanism_note").is_none(), "{row:?}");
+        // Another gene's myofibrillar myopathy is not this rule.
+        assert!(!dominant_missense_condition(
+            "FLNC",
+            &[Condition {
+                name: "Myofibrillar myopathy 1".into(),
+                ids: vec!["OMIM:601419".into()],
+            }]
+        ));
     }
 
     #[test]
