@@ -31,7 +31,12 @@ pub const VERSION: u32 = 1;
 
 /// Every path under GENOME_DIR the map reads, as written in
 /// `assets/output_contract.tsv` (`{sample}` is the run).
-pub const INPUT_PATHS: &[&str] = &[roh::PATHS[0], roh::PATHS[1], facts::SEX_PATH];
+pub const INPUT_PATHS: &[&str] = &[
+    roh::PATHS[0],
+    roh::PATHS[1],
+    facts::SEX_PATH,
+    findings::SUMMARY_PATH,
+];
 
 /// A layer's state: three answers, never two. A missing input is
 /// `missing`; an input that cannot be read is `unreadable`; a read input
@@ -69,6 +74,12 @@ pub struct Layer {
     pub caveat: String,
     /// The sentence for a read file with no rows.
     pub empty: Option<String>,
+    /// The intervals the run was limited to, as (chromosome index, 0-based
+    /// start, end), when the summary records them and each one can be read.
+    /// `None` for a whole-genome run and for intervals that cannot be read.
+    pub intervals: Option<Vec<(usize, u64, u64)>>,
+    /// The words of a stretch none of `intervals` reaches.
+    pub outside: Option<String>,
 }
 
 impl Layer {
@@ -83,6 +94,8 @@ impl Layer {
             totals: None,
             caveat: String::new(),
             empty: None,
+            intervals: None,
+            outside: None,
         }
     }
 }
@@ -165,6 +178,10 @@ impl Request<'_> {
             self.assets.join(reference::BAND_FILE),
             self.root
                 .join(facts::SEX_PATH.replace("{sample}", self.run)),
+            // The run's intervals (scope.intervals) mark the stretches the
+            // run did not call.
+            self.root
+                .join(findings::SUMMARY_PATH.replace("{sample}", self.run)),
             // The genes file that places gene-only findings; while none is
             // installed, the folder setup installs it in, so its arrival
             // changes the stamp.
