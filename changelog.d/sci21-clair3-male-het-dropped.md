@@ -1,0 +1,1 @@
+- Step 03e (Clair3), the long-read guide and the variant-calling page now say what Clair3's male setting does outside the pseudoautosomal regions of chrX and chrY: its haploid precise mode turns a 1/1 call into haploid 1 and drops a 0/1 call from the VCF instead of reporting it as hemizygous, unlike DeepVariant on the short-read path. A male run of step 03e prints the same line.
