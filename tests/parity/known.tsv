@@ -154,6 +154,7 @@ consumer	export-old-table	out/S_consumer_export.tsv	og consumer export refuses a
 lookup	site-in-deletion	stdout	#681: upstream passing called deletion (chr7:500 ACGT>A) now wins over the covering gVCF ref block (chr7:501-520)
 lookup	site-hemizygous-block	stdout	#681: haploid GT=0 gVCF ref block at non-PAR chrX:1500 is now labeled hemizygous reference
 lookup	site-half-block	stdout	#709: a half call with genotype quality below 20 is no usable call
+lookup	site-filtered	stdout	sci-lookup-split-ref-allele: the annotated G>A 0/1 at chr7:600 prints 'A carried' because its gVCF call has genotype quality 5, so the 0 is not shown as a REF copy
 vcf-csq-rank	gnomad	out.vcf	#681: CRLF line endings are stripped before reading trailing FORMAT fields (DP=10 -> PGP_CALL=ok) and 1/2 calls check alt allele balance (AB0.20 -> PGP_CALL=weak)
 vcf-csq-rank	edge	out.vcf	#681: CRLF stripping and compound-het 1/2 allele-balance check update canonical out.vcf checksum
 vcf-csq-rank	edge-floors	out.vcf	#681: CRLF stripping and compound-het 1/2 allele-balance check update canonical out.vcf checksum
