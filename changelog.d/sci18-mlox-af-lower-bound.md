@@ -1,0 +1,1 @@
+- Step 33: the reason of the mosaic loss-of-X estimate now calls the chrX allele-fraction figure a lower bound, because only sites the caller still calls heterozygous count and a large loss makes it call the most shifted ones homozygous; when the depth range sits above it, the reason names depth as the better guide.

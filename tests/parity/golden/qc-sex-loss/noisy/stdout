@@ -13,4 +13,4 @@
   mosaic_loss_af_high: 0.104
   mosaic_floor: 0.100
   mosaic_call: not_detected
-  mosaic_reason: the 95% range does not put a loss of one X above 10%; below that nothing can be told at 30x
+  mosaic_reason: the 95% range does not put a loss of one X above 10%; below that nothing can be told at 30x; the allele-fraction estimate is a lower bound: sites the caller no longer calls heterozygous are left out, so a large loss reads smaller
