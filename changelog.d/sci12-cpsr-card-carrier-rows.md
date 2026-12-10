@@ -1,0 +1,1 @@
+- The CPSR card in the HTML and text reports now lists each final P/LP row with its gene, variant, genotype and inheritance, and says when one heterozygous variant in a recessive cancer gene (such as MUTYH) is compatible with carrier status rather than with the cancer syndrome; the per-class totals are labelled as variant rows by final class.

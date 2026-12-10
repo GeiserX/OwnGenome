@@ -793,3 +793,45 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+report-render	cb-full	cb-full.html	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	cb-full	cb-full.txt	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	cb-quoted-smn	cb-quoted-smn.html	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	cb-quoted-smn	cb-quoted-smn.txt	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	cb-quoted-interval	cb-quoted-interval.html	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	cb-quoted-interval	cb-quoted-interval.txt	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	cb-quoted-dosage	cb-quoted-dosage.html	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	cb-quoted-dosage	cb-quoted-dosage.txt	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	cb-unicode-contig	cb-unicode-contig.html	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	cb-unicode-contig	cb-unicode-contig.txt	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	cb-nf	cb-nf.html	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	cb-nf	cb-nf.txt	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	cb-no-assets	cb-no-assets.html	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	cb-no-assets	cb-no-assets.txt	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	all	all.txt	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	all-nf	all-nf.html	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	all-nf	all-nf.txt	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	all-history	all-history.txt	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	m-couple	m-couple.html	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	m-couple	m-couple.txt	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	m-couple-empty	m-couple-empty.html	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	m-couple-empty	m-couple-empty.txt	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	m-clinical-stale	m-clinical-stale.html	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	m-clinical-stale	m-clinical-stale.txt	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	m-clinvar-many	m-clinvar-many.html	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	m-clinvar-many	m-clinvar-many.txt	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	m-clinvar-none	m-clinvar-none.html	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	m-clinvar-none	m-clinvar-none.txt	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	m-clinvar-freq-note	m-clinvar-freq-note.html	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	m-clinvar-freq-note	m-clinvar-freq-note.txt	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	m-cpsr-noown	m-cpsr-noown.html	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	m-cpsr-noown	m-cpsr-noown.txt	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	m-slivar-phase	m-slivar-phase.html	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	m-slivar-phase	m-slivar-phase.txt	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	m-slivar-unphased	m-slivar-unphased.html	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	m-slivar-unphased	m-slivar-unphased.txt	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	m-sf-notes	m-sf-notes.html	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	m-sf-notes	m-sf-notes.txt	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	m-clinical-escape	m-clinical-escape.html	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	m-clinical-escape	m-clinical-escape.txt	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	m-since-clinical	m-since-clinical.html	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
+report-render	m-since-clinical	m-since-clinical.txt	The CPSR card lists each final P/LP row with its genotype and inheritance, and says what a heterozygous call in a recessive gene means.
