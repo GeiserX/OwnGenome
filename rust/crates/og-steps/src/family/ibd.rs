@@ -63,6 +63,12 @@ pub const MAX_DISCORD: usize = 1;
 /// Share of a first-degree pair's genome in both copies from which the
 /// pair reads as full siblings (about 25%) rather than parent and child (0%).
 pub const SIBLING_MIN_IBD2: f64 = 0.10;
+/// Below the fourth-degree bin, a pair whose longest stretch is this long or
+/// longer is not called "short segments only": second cousins (relatedness
+/// about 0.031) fall below the last bin yet often share stretches of 20 cM
+/// and more. 7 cM is the common genealogy floor under which a single shared
+/// segment is often not recent descent (ISOGG wiki, "Identical by descent").
+pub const SHORT_SEGMENT_CM: f64 = 7.0;
 const DEGREES: [(f64, &str); 5] = [
     (0.707, "same person or identical twins"),
     (0.354, "first degree"),
@@ -405,8 +411,11 @@ pub fn stitch(iv: &[Iv], pos: &[i64], dx: &[Dosage], dy: &[Dosage]) -> Vec<Iv> {
     out
 }
 
-/// The degree a relatedness points to.
-fn degree(rel: f64, ibd2_frac: f64, n: usize) -> String {
+/// The degree a relatedness points to. Below the last bin the label says
+/// "unrelated" only when every stretch is short (`longest_cm` under
+/// [`SHORT_SEGMENT_CM`]); a longer stretch reads as below the fourth-degree
+/// threshold, which a fifth-degree relative such as a second cousin is.
+fn degree(rel: f64, ibd2_frac: f64, n: usize, longest_cm: f64) -> String {
     if n == 0 {
         return "no shared segment".to_owned();
     }
@@ -422,6 +431,9 @@ fn degree(rel: f64, ibd2_frac: f64, n: usize) -> String {
             }
             return name.to_owned();
         }
+    }
+    if longest_cm >= SHORT_SEGMENT_CM {
+        return "below the fourth-degree threshold".to_owned();
     }
     "distant or unrelated (short segments only)".to_owned()
 }
@@ -606,7 +618,7 @@ pub fn run(a: &Args) -> Result<()> {
             let frac2 = if total > 0.0 { both / total } else { 0.0 };
             let rel = 2.0 * ((frac - frac2) / 4.0 + frac2 / 2.0);
             let (d, e) = declared.pair(&mut kin, x, y);
-            let deg = degree(rel, frac2, n);
+            let deg = degree(rel, frac2, n, longest);
             pair_out.push_str(&format!(
                 "{x}\t{y}\t{d}\t{e}\t{n}\t{}\t{}\t{}\t{}\t{}\t{}\t{deg}\n",
                 fixed(shared, 2),

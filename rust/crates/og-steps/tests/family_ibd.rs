@@ -243,6 +243,33 @@ fn owned(v: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
+/// D shares one 8 cM stretch with B (10 to 18 Mb) and is 1/1 elsewhere.
+fn dos_long(s: &str, mb: i64) -> u8 {
+    match s {
+        "D" if (10..=18).contains(&mb) => 1,
+        "D" => 2,
+        _ => 0,
+    }
+}
+
+#[test]
+fn a_long_stretch_below_the_fourth_degree_bin_is_not_called_unrelated() {
+    // 8 cM of 98 cM: relatedness 0.041, below the fourth-degree bin (0.0442),
+    // as a second cousin is; the stretch is not short, so not "unrelated".
+    let d = scratch("long");
+    let rows: [Seg; 1] = [("D", 2, "B", 1, "chr1", 10 * MB, 18 * MB, Some(8.0))];
+    write_chrom(&d, "chr1", &SAMPLES, (1, 99), &rows, 100, &dos_long);
+    assert_eq!(run(&d, &["chr1"], PEDIGREE), 0);
+    let (_, pairs) = table(&d.join("out").join("ibd_pairs.tsv"));
+    let p = by_pair(&pairs);
+    let bd = get(&p, "B", "D");
+    assert_eq!(bd["longest_cm"], "8.00", "{bd:?}");
+    assert_eq!(bd["relatedness"], "0.041", "{bd:?}");
+    assert_eq!(bd["degree"], "below the fourth-degree threshold", "{bd:?}");
+    let md = fs::read_to_string(d.join("out").join("ibd_report.md")).unwrap();
+    assert!(!md.contains("unrelated"), "{md}");
+}
+
 #[test]
 fn one_and_two_chromosomes() {
     let d = scratch("main");
