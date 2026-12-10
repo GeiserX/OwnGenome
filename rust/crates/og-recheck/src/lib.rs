@@ -56,6 +56,9 @@ pub const PINNED: &[(&str, &str)] = &[
     ("PHARMCAT_IMAGE", "PharmCAT"),
     ("hla_database", "IPD-IMGT/HLA"),
 ];
+/// Step 05's AnnotSV bundle pin. setup keeps a bundle already in place, so
+/// a new pin needs the old folder moved aside first.
+pub const ANNOTSV_BUNDLE_KEY: &str = "ANNOTSV_ANNOTATIONS_VERSION";
 /// The opt-in steps' pins: the setup.sh option that installs their data and
 /// image (the main setup leaves them out). VNtyper's reference data is
 /// inside its image, which the run pulls, so it needs no option.
@@ -459,6 +462,11 @@ pub fn action(item: &Item, sample: &str) -> String {
     let rerun = format!("bin/og recheck --sample {sample} --rerun");
     let inst = item.installed.as_deref().unwrap_or("None");
     match item.class {
+        Class::RerunReady if item.kind == Kind::Pin && item.item == ANNOTSV_BUNDLE_KEY => format!(
+            "this checkout pins {inst}: setup keeps an AnnotSV bundle already in place, so move \
+             $GENOME_DIR/annotsv_annotations aside, run ./scripts/setup.sh --annotsv-data \
+             $GENOME_DIR, then rerun: {rerun}"
+        ),
         Class::RerunReady if item.kind == Kind::Pin => {
             match OPT_IN_SETUP.iter().find(|(k, _)| *k == item.item) {
                 Some((_, opt)) => {
