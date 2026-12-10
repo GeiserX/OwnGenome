@@ -793,3 +793,5 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+clinvar-join-adjacent	build-synthetic	stdout	A same-haplotype pair whose REF spans overlap only through a shared padding base (A>G and AC>A at one position) now gives its combined allele (AC>G), when both parts are phased in one set or both homozygous and their changes, with every place an indel in a repeat can sit, do not touch.
+clinvar-join-adjacent	prepare-synthetic	stdout	Such a pair now writes a candidate: REF is N over both REFs and one base on each side, ALT a lone N, and finish builds the allele from the parts.

@@ -10,8 +10,16 @@
 //! ALT1, the reference bases between the parts, then ALT2.
 //!
 //! Two records can be one allele when the second starts at most `window`
-//! bases after the first ends (a record that overlaps the other is never
-//! joined) and their [`Hap`] signatures are equal.
+//! bases after the first ends and their [`Hap`] signatures are equal.
+//!
+//! Two records whose REF spans overlap can also be one allele, when they
+//! change different bases: at one position, A>G and AC>A (whose first A is
+//! only the padding base of the deletion) are AC>G on the haplotype that
+//! carries both. Such a pair is joined only when both parts are surely on
+//! one copy (phased in one phase set, or both homozygous; an unphased het
+//! pair can sit on the two copies) and their changes neither overlap nor
+//! touch any place an indel in a repeat could also be written at. The
+//! combined allele then spans both REFs, trimmed to its shortest VCF form.
 //!
 //! The combined record carries the GT (and PS) of the pair and, for each of
 //! GQ and DP, the weaker part's value ([`crate::hap::weakest`]): `0` when a
@@ -152,11 +160,11 @@ impl Pair {
         .concat()
     }
 
-    fn line(&self, ref_: &[u8], alt: &[u8], info: &[u8]) -> Vec<u8> {
+    fn line(&self, pos: i64, ref_: &[u8], alt: &[u8], info: &[u8]) -> Vec<u8> {
         [
             &self.chrom[..],
             b"\t",
-            self.first.0.to_string().as_bytes(),
+            pos.to_string().as_bytes(),
             b"\t.\t",
             ref_,
             b"\t",
@@ -171,30 +179,57 @@ impl Pair {
         .concat()
     }
 
-    /// The candidate line `prepare` writes.
+    /// The candidate line `prepare` writes. For parts whose REF spans
+    /// overlap, REF is `N` over both spans and one base on each side (see
+    /// [`Pair::lead`]) and ALT a lone `N`: `finish` builds the allele from
+    /// the parts and the filled bases.
     fn prepare(&self) -> Vec<u8> {
+        let info = [&b"PGP_JOIN_SEQ=.;PGP_JOINED_FROM="[..], &self.joined_from()].concat();
+        if self.d < 1 {
+            let ref_ = vec![b'N'; (self.lead() + self.span() + 1) as usize];
+            return self.line(self.first.0 - self.lead(), &ref_, b"N", &info);
+        }
         let n = vec![b'N'; (self.d - 1) as usize];
         let ref_ = [&self.first.1[..], &n, &self.second.1].concat();
         let alt = [&self.first.2[..], &n, &self.second.2].concat();
-        let info = [&b"PGP_JOIN_SEQ=.;PGP_JOINED_FROM="[..], &self.joined_from()].concat();
-        self.line(&ref_, &alt, &info)
+        self.line(self.first.0, &ref_, &alt, &info)
     }
 
-    /// The combined record over the reference bases `seq` (from the first
-    /// part's start, as long as the candidate's REF), or none when a part
-    /// disagrees with the reference, the reference is shorter, or ALT would
-    /// equal REF.
+    /// For parts whose REF spans overlap, the reference base before the
+    /// first part is read too (none at the start of the sequence), and so
+    /// is the base after the span: whether an indel can slide past the
+    /// span's edge decides whether the two changes can be placed apart.
+    fn lead(&self) -> i64 {
+        i64::from(self.d < 1 && self.first.0 > 1)
+    }
+
+    /// The bases from the first part's start to the end of the part that
+    /// ends last.
+    fn span(&self) -> i64 {
+        let end1 = self.first.0 + self.first.1.len() as i64;
+        let end2 = self.second.0 + self.second.1.len() as i64;
+        (end1.max(end2) - self.first.0).max(0)
+    }
+
+    /// The combined record over the reference bases `seq` (from
+    /// [`Pair::lead`] bases before the first part's start, as long as the
+    /// candidate's REF), or none when a part disagrees with the reference,
+    /// the reference is shorter, or ALT would equal REF.
     fn finish(&self, seq: &[u8]) -> Option<Vec<u8>> {
         let from = self.joined_from();
         let (p1, r1, a1) = &self.first;
         let (p2, r2, a2) = &self.second;
-        combine(*p1, r1, a1, *p2, r2, a2, seq)
-            .map(|(seq, alt)| self.line(&seq, &alt, &[&b"PGP_JOINED_FROM="[..], &from].concat()))
+        combine(*p1, r1, a1, *p2, r2, a2, seq, self.lead()).map(|(pos, seq, alt)| {
+            self.line(pos, &seq, &alt, &[&b"PGP_JOINED_FROM="[..], &from].concat())
+        })
     }
 }
 
-/// REF and ALT of the combined allele of parts at `p1` and `p2`, over the
-/// reference `seq` from `p1`; none when they cannot be one.
+/// POS, REF and ALT of the combined allele of parts at `p1` and `p2`, over
+/// the reference `seq` from `p1` to the second part's end (for parts whose
+/// REF spans overlap, from `lead` bases before `p1`, see [`overlapping`]);
+/// none when they cannot be one.
+#[allow(clippy::too_many_arguments)]
 fn combine(
     p1: i64,
     r1: &[u8],
@@ -203,11 +238,18 @@ fn combine(
     r2: &[u8],
     a2: &[u8],
     seq: &[u8],
-) -> Option<(Vec<u8>, Vec<u8>)> {
+    lead: i64,
+) -> Option<(i64, Vec<u8>, Vec<u8>)> {
     let seq = upper(seq);
     let (r1, a1, r2, a2) = (upper(r1), upper(a1), upper(r2), upper(a2));
     let gap = p2 - (p1 + r1.len() as i64);
-    if gap < 0 || seq.len() as i64 != p2 + r2.len() as i64 - p1 {
+    if gap < 0 {
+        return overlapping(p1, &r1, &a1, p2, &r2, &a2, &seq, lead);
+    }
+    if lead != 0 {
+        return None;
+    }
+    if seq.len() as i64 != p2 + r2.len() as i64 - p1 {
         return None;
     }
     let second = (p2 - p1) as usize;
@@ -215,7 +257,174 @@ fn combine(
         return None;
     }
     let alt = [&a1[..], &seq[r1.len()..r1.len() + gap as usize], &a2].concat();
-    (alt != seq).then_some((seq, alt))
+    (alt != seq).then_some((p1, seq, alt))
+}
+
+/// One part's change to the reference: the bases `start..end` (none for an
+/// insertion, which goes before `start`) become `alt`, once the bases REF
+/// and ALT share at their start (such as the padding base of an indel) and
+/// then at their end are trimmed off. Offsets count from `at`, the part's
+/// POS.
+struct Edit {
+    start: usize,
+    end: usize,
+    alt: Vec<u8>,
+}
+
+impl Edit {
+    fn of(at: usize, r: &[u8], a: &[u8]) -> Edit {
+        let k = r.iter().zip(a).take_while(|(x, y)| x == y).count();
+        let (r, a) = (&r[k..], &a[k..]);
+        let s = r
+            .iter()
+            .rev()
+            .zip(a.iter().rev())
+            .take_while(|(x, y)| x == y)
+            .count();
+        Edit {
+            start: at + k,
+            end: at + k + r.len() - s,
+            alt: a[..a.len() - s].to_vec(),
+        }
+    }
+
+    fn none(&self) -> bool {
+        self.start == self.end && self.alt.is_empty()
+    }
+
+    fn insertion(&self) -> bool {
+        self.start == self.end
+    }
+
+    /// Where the change can be written: a deletion or an insertion in a
+    /// repeat of `seq` gives the same sequence at each place along it, so
+    /// its zone runs over all of them (an insertion's zone is the first and
+    /// last place it can go before). Without `seq`, the change as written.
+    fn zone(&self, seq: Option<&[u8]>) -> (usize, usize) {
+        let Some(seq) = seq else {
+            return (self.start, self.end);
+        };
+        if self.insertion() {
+            let n = self.alt.len();
+            let (mut x, mut ins) = (self.start, self.alt.clone());
+            while x > 0 && seq[x - 1] == ins[n - 1] {
+                ins.rotate_right(1);
+                x -= 1;
+            }
+            let lo = x;
+            let (mut x, mut ins) = (self.start, self.alt.clone());
+            while x < seq.len() && seq[x] == ins[0] {
+                ins.rotate_left(1);
+                x += 1;
+            }
+            (lo, x)
+        } else if self.alt.is_empty() {
+            let (mut l, mut r) = (self.start, self.end);
+            while l > 0 && seq[l - 1] == seq[r - 1] {
+                l -= 1;
+                r -= 1;
+            }
+            let lo = l;
+            let (mut l, mut r) = (self.start, self.end);
+            while r < seq.len() && seq[l] == seq[r] {
+                l += 1;
+                r += 1;
+            }
+            (lo, r)
+        } else {
+            (self.start, self.end)
+        }
+    }
+}
+
+/// Whether two changes are apart: each changes something, and neither's
+/// zone overlaps the other's (two insertions may not even share a place).
+fn apart(a: &Edit, b: &Edit, seq: Option<&[u8]>) -> bool {
+    if a.none() || b.none() {
+        return false;
+    }
+    let ((a0, a1), (b0, b1)) = (a.zone(seq), b.zone(seq));
+    if a.insertion() && b.insertion() {
+        a1 < b0 || b1 < a0
+    } else {
+        a1 <= b0 || b1 <= a0
+    }
+}
+
+/// The combined allele of two parts whose REF spans overlap (the second
+/// starts at or after the first): both changes applied over the span from
+/// `p1` to the end of the part that ends last, then trimmed to the
+/// shortest VCF allele; none when a part is not the reference or the
+/// changes are not apart. `seq` is the reference from `lead` (0 or 1)
+/// bases before `p1` to one base after the span, that base left out only
+/// at the end of the sequence.
+#[allow(clippy::too_many_arguments)]
+fn overlapping(
+    p1: i64,
+    r1: &[u8],
+    a1: &[u8],
+    p2: i64,
+    r2: &[u8],
+    a2: &[u8],
+    seq: &[u8],
+    lead: i64,
+) -> Option<(i64, Vec<u8>, Vec<u8>)> {
+    if p2 < p1 || !(0..=1).contains(&lead) {
+        return None;
+    }
+    let lead = lead as usize;
+    let second = lead + (p2 - p1) as usize;
+    let end = (lead + r1.len()).max(second + r2.len());
+    if !(end..=end + 1).contains(&seq.len())
+        || seq[lead..lead + r1.len()] != r1[..]
+        || seq[second..second + r2.len()] != r2[..]
+    {
+        return None;
+    }
+    let mut edits = [Edit::of(lead, r1, a1), Edit::of(second, r2, a2)];
+    if !apart(&edits[0], &edits[1], Some(seq)) {
+        return None;
+    }
+    edits.sort_by_key(|e| (e.start, e.end));
+    let (mut alt, mut at) = (Vec::with_capacity(end), lead);
+    for e in &edits {
+        alt.extend_from_slice(&seq[at..e.start]);
+        alt.extend_from_slice(&e.alt);
+        at = e.end;
+    }
+    alt.extend_from_slice(&seq[at..end]);
+    let mut ref_ = seq[lead..end].to_vec();
+    while ref_.len() > 1 && alt.len() > 1 && ref_.last() == alt.last() {
+        ref_.pop();
+        alt.pop();
+    }
+    let k = ref_
+        .iter()
+        .zip(&alt)
+        .take_while(|(x, y)| x == y)
+        .count()
+        .min(ref_.len() - 1)
+        .min(alt.len() - 1);
+    let (ref_, alt) = (ref_[k..].to_vec(), alt[k..].to_vec());
+    (alt != ref_).then_some((p1 + k as i64, ref_, alt))
+}
+
+/// Whether parts with REF spans that overlap can be one allele: the
+/// signature puts both surely on one copy (phased, or every allele an ALT,
+/// such as 1/1), and their changes are apart as written.
+fn joinable_overlap(hap: &Hap, first: (i64, &[u8], &[u8]), second: (i64, &[u8], &[u8])) -> bool {
+    let one_copy = match hap {
+        Hap::Phased { .. } => true,
+        Hap::Unphased(gt) => split(gt, b'/').iter().all(|a| *a != b"0"),
+    };
+    let off = (second.0 - first.0) as usize;
+    let (r1, a1, r2, a2) = (
+        upper(first.1),
+        upper(first.2),
+        upper(second.1),
+        upper(second.2),
+    );
+    one_copy && apart(&Edit::of(0, &r1, &a1), &Edit::of(off, &r2, &a2), None)
 }
 
 /// Only these bases can be joined: no symbolic allele, no `*`, no `.`.
@@ -276,9 +485,8 @@ fn flush(
                     return Err(JoinError::Samples(samples));
                 }
                 let name = String::from_utf8_lossy(&pair.chrom).into_owned();
-                let beg = (pair.first.0 - 1).max(0) as u64;
-                let span =
-                    (pair.second.0 + pair.second.1.len() as i64 - pair.first.0).max(0) as u64;
+                let beg = (pair.first.0 - 1 - pair.lead()).max(0) as u64;
+                let span = (pair.lead() + pair.span() + i64::from(pair.d < 1)) as u64;
                 let seq = fasta
                     .fetch(&name, beg, beg + span)?
                     .ok_or(JoinError::NoSequence(name))?;
@@ -379,7 +587,10 @@ pub fn join(
         let chrom_now = chrom.clone().unwrap_or_default();
         for b in &parts {
             let d = pos - b.end;
-            if d < 1 || d > window || b.hap != hap {
+            if d > window || b.hap != hap {
+                continue;
+            }
+            if d < 1 && !joinable_overlap(&hap, (b.pos, &b.ref_, &b.alt), (pos, ref_, alt)) {
                 continue;
             }
             let (mut fmt, mut smp) = hap.format_columns(
@@ -451,10 +662,12 @@ pub fn finish(mut input: impl BufRead, out: &mut impl Write) -> io::Result<()> {
             continue;
         }
         let (a, b) = (split(ends[0], b':'), split(ends[1], b':'));
-        let (Some(p1), Some(p2)) = (whole(nth(&a, 2)), whole(nth(&b, 2))) else {
+        let (Some(p1), Some(p2), Some(at)) =
+            (whole(nth(&a, 2)), whole(nth(&b, 2)), whole(nth(&f, 2)))
+        else {
             continue;
         };
-        let Some((seq, alt)) = combine(
+        let Some((pos, seq, alt)) = combine(
             p1 as i64,
             nth(&a, 3),
             nth(&a, 4),
@@ -462,10 +675,11 @@ pub fn finish(mut input: impl BufRead, out: &mut impl Write) -> io::Result<()> {
             nth(&b, 3),
             nth(&b, 4),
             seq,
+            p1 as i64 - at as i64,
         ) else {
             continue;
         };
-        let mut rec = set_column(&line, 2, p1.to_string().as_bytes());
+        let mut rec = set_column(&line, 2, pos.to_string().as_bytes());
         rec = set_column(&rec, 4, &seq);
         rec = set_column(&rec, 5, &alt);
         rec = set_column(&rec, 8, &[&b"PGP_JOINED_FROM="[..], from].concat());
