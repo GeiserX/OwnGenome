@@ -181,7 +181,7 @@ The painter as first shipped painted one copy of an unadmixed Native American ge
 ## Limitations
 
 - A label such as Iberia is a cluster we name after the reference populations in it, not a nationality or an ethnicity.
-- Continental-level similarity is well supported. Country-level similarity is supported only where the panel has that country and its neighbours are genetically apart. Below that the step says little.
+- Continental-level similarity is well supported, except between West Eurasia and Central and South Asia, which lie on a cline: a split between them, or a painted segment of one in the other, is weak evidence. In the benchmark's 50/50 mix of the two, og painted 72% of bases right (scenario S3 in [the benchmark](research/ancestry-engine-benchmark.md)). Country-level similarity is supported only where the panel has that country and its neighbours are genetically apart. Below that the step says little.
 - Splits within Iberia are weak for every method; the panel has IBS (Spanish) and Basque only.
 - Greek and Southern Italian ancestry overlap, and the panel has no Greek population at all: a Greek genome is described with Italy, the Levant and the Caucasus.
 - Groups the panel samples poorly (Native American, North African) are estimated less well. The painting has 70 Native American reference haplotypes, fewer than any other group. Each group is measured on about equal reference counts. But a Native American population with no reference of its own is still painted from more distant ones. In the benchmark, the six unadmixed Native American genomes scored 0.984 to 0.995 on four chromosomes, where RFMix scored 0.994 to 1.000. Oceania is not modelled at all on the default panel (see [The groups](#the-groups)).
