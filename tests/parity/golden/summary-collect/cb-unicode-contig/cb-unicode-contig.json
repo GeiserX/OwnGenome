@@ -1001,8 +1001,8 @@
        "support": null,
        "via": "EPCAM exon 9, the last exon with the 3' end (ENST00000263735.9)",
        "source": "AnnotSV",
-       "reason": "Population evidence for a comparable structural variant is incomplete. Review the breakpoints and coding effect.",
-       "rule_condition": "Population evidence for a comparable structural variant is incomplete. Review the breakpoints and coding effect."
+       "reason": "The breakpoints of this deletion are not exact, or not shown to be (no source INFO, IMPRECISE, CIPOS or CIEND): it may not remove all of EPCAM's last exon, or may reach EPCAM's first exon and promoter. Only a deletion of EPCAM's last exon that keeps its promoter is known to silence MSH2: check the breakpoints before reading it as a MSH2 finding. Population evidence for a comparable structural variant is incomplete. Review the breakpoints and coding effect.",
+       "rule_condition": "The breakpoints of this deletion are not exact, or not shown to be (no source INFO, IMPRECISE, CIPOS or CIEND): it may not remove all of EPCAM's last exon, or may reach EPCAM's first exon and promoter. Only a deletion of EPCAM's last exon that keeps its promoter is known to silence MSH2: check the breakpoints before reading it as a MSH2 finding. Population evidence for a comparable structural variant is incomplete. Review the breakpoints and coding effect."
       }
      ],
      "two_hit_note": null

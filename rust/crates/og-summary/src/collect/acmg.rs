@@ -635,17 +635,19 @@ const EPCAM_EXON1_END: i128 = 47_369_581;
 /// by them, or not, so the ranges hold both readings: `start` may be the
 /// first base minus `CIPOS`'s left offset, and `end` the end plus `CIEND`'s
 /// right one. A call without them has exact breakpoints, unless the source
-/// flags it `IMPRECISE` (its `POS` and `END` are estimates): then, or when
-/// `CIPOS` or `CIEND` cannot be read, the third value is false, as the
-/// ranges are not known.
+/// flags it `IMPRECISE` (its `POS` and `END` are estimates). The third value
+/// is false, as the ranges are not known, when the source INFO is missing
+/// (a table without it cannot show the call is precise), when the call is
+/// `IMPRECISE` without both intervals, or when `CIPOS` or `CIEND` cannot be
+/// read or is reversed (its lower offset above its upper one).
 fn breakpoint_bounds(
     start: i128,
     end: i128,
     info: Option<&str>,
 ) -> ((i128, i128), (i128, i128), bool) {
+    let mut known = info.is_some();
     let info = text::info_map(info.unwrap_or(""));
     let imprecise = info.contains_key("IMPRECISE");
-    let mut known = true;
     let mut ci = |key: &str| {
         let Some(v) = info.get(key) else {
             known &= !imprecise;
@@ -653,7 +655,7 @@ fn breakpoint_bounds(
         };
         let n = |v: &str| v.trim().parse::<i128>().ok();
         match v.split_once(',').map(|(a, b)| (n(a), n(b))) {
-            Some((Some(a), Some(b))) => (a.min(0), b.max(0)),
+            Some((Some(a), Some(b))) if a <= b => (a.min(0), b.max(0)),
             _ => {
                 known = false;
                 (0, 0)
@@ -765,8 +767,8 @@ fn sf_structural(
                         ))
                     } else if !known || s1 > *rs || e0 < *re || s0 <= EPCAM_EXON1_END {
                         Some(format!(
-                            "The breakpoints of this deletion are not exact (IMPRECISE, CIPOS or CIEND): \
-                             it may not remove all of EPCAM's last exon, or may reach EPCAM's first exon and \
+                            "The breakpoints of this deletion are not exact, or not shown to be (no source \
+                             INFO, IMPRECISE, CIPOS or CIEND): it may not remove all of EPCAM's last exon, or may reach EPCAM's first exon and \
                              promoter. Only a deletion of EPCAM's last exon that keeps its promoter is \
                              known to silence {g}: check the breakpoints before reading it as a {g} \
                              finding."
@@ -796,9 +798,7 @@ fn sf_structural(
                 x.gt.as_deref()
                     .and_then(|gt| Gt::parse(gt.as_bytes()))
                     .is_some_and(|gt| gt.is_partial());
-            let apart = if let Some(why) = epcam_held.remove(&g) {
-                Some(why)
-            } else if partial {
+            let other = if partial {
                 Some("The structural variant has a partial genotype. Confirm the genotype before interpreting it.".into())
             } else {
                 match x.clinical_common.as_deref() {
@@ -806,6 +806,11 @@ fn sf_structural(
                     Some("no") => None,
                     _ => Some("Population evidence for a comparable structural variant is incomplete. Review the breakpoints and coding effect.".into()),
                 }
+            };
+            // An EPCAM hold keeps the genotype or population caveat beside it.
+            let apart = match (epcam_held.remove(&g), other) {
+                (Some(why), Some(other)) => Some(format!("{why} {other}")),
+                (why, other) => why.or(other),
             };
             out.push(Cand {
                 kind: Kind::Sv,
@@ -1663,7 +1668,9 @@ mod tests {
             common: false,
             clinical_common: Some("no".into()),
         };
-        let del_in = |start: i128, stop: i128, genes: &[&str]| del_ci(start, stop, genes, None);
+        let del_in = |start: i128, stop: i128, genes: &[&str]| {
+            del_ci(start, stop, genes, Some("SVTYPE=DEL"))
+        };
         let del = |start: i128, stop: i128| del_in(start, stop, &["EPCAM"]);
         let run = |row: SvRow| {
             let inp = DeletionInputs {
@@ -1756,6 +1763,30 @@ mod tests {
         ] {
             held(del_ci(47_370_000, end, &["EPCAM"], Some(info)), "not exact");
         }
+        // A table without the source INFO cannot show the call is precise,
+        // and a reversed interval cannot be read: held, though the
+        // coordinates would remove the last exon and keep exon 1.
+        held(
+            del_ci(47_370_000, 47_388_000, &["EPCAM"], None),
+            "not exact",
+        );
+        // It keeps a population caveat beside the hold.
+        let mut row = del_ci(47_370_000, 47_388_000, &["EPCAM"], None);
+        row.clinical_common = None;
+        held(row.clone(), "not exact");
+        held(
+            row,
+            "Population evidence for a comparable structural variant is incomplete",
+        );
+        for info in [
+            "SVTYPE=DEL;END=47388000;CIPOS=5,-5",
+            "SVTYPE=DEL;END=47388000;CIEND=50,-50",
+        ] {
+            held(
+                del_ci(47_370_000, 47_388_000, &["EPCAM"], Some(info)),
+                "not exact",
+            );
+        }
         // A precise call at the same breakpoints counts, as does an
         // IMPRECISE one whose intervals stay clear of both boundaries.
         assert_eq!(
@@ -1796,8 +1827,13 @@ mod tests {
     #[test]
     fn a_breakpoint_range_holds_both_readings_of_annotsv() {
         assert_eq!(
-            breakpoint_bounds(100, 200, None),
+            breakpoint_bounds(100, 200, Some("SVTYPE=DEL")),
             ((100, 100), (200, 200), true)
+        );
+        // Without the source INFO the call is not shown to be precise.
+        assert_eq!(
+            breakpoint_bounds(100, 200, None),
+            ((100, 100), (200, 200), false)
         );
         assert_eq!(
             breakpoint_bounds(90, 210, Some("END=200;CIPOS=-10,10;CIEND=-10,10")),
@@ -1808,8 +1844,14 @@ mod tests {
             breakpoint_bounds(100, 200, Some("CIEND=-5,10")),
             ((100, 100), (185, 210), true)
         );
-        // An unreadable interval leaves the range unknown.
-        for info in ["CIPOS=x,y", "CIPOS=5", "SVTYPE=DEL;CIEND=-5,"] {
+        // An unreadable or reversed interval leaves the range unknown.
+        for info in [
+            "CIPOS=x,y",
+            "CIPOS=5",
+            "SVTYPE=DEL;CIEND=-5,",
+            "CIPOS=5,-5",
+            "END=200;CIEND=10,-10",
+        ] {
             assert!(!breakpoint_bounds(100, 200, Some(info)).2, "{info}");
         }
         // An IMPRECISE call is bounded only by both of its intervals.

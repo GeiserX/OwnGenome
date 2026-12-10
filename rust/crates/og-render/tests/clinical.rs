@@ -662,16 +662,21 @@ fn sf_deletions_and_btd_severity() {
             )
         })
         .collect();
-    assert_eq!(st.len(), 3, "{st:?}");
+    assert_eq!(st.len(), 2, "{st:?}");
     assert_eq!(
         st.iter().filter(|(gene, _)| gene == "BRCA1").count(),
         2,
         "both the PASS and unset-filter deletions should report: {st:?}"
     );
+    // This table has no source INFO, so nothing shows the EPCAM deletion's
+    // breakpoints are exact: it is held for review, not counted for MSH2.
     assert!(
-        st.iter().any(|(g, v)| g == "MSH2" && v.contains("EPCAM")),
-        "an EPCAM 3' deletion counts for MSH2: {st:?}"
+        !st.iter().any(|(g, _)| g == "MSH2"),
+        "an EPCAM deletion without source INFO is held: {st:?}"
     );
+    let msh2 = apart(&sfv, "MSH2");
+    assert_eq!(msh2.len(), 1);
+    assert!(s(at(msh2[0], &["reason"])).contains("not shown to be (no source INFO"));
     assert!(
         !st.iter().any(|(g, _)| g == "MUTYH"),
         "MUTYH has no SV rule"
@@ -703,6 +708,55 @@ fn sf_deletions_and_btd_severity() {
 }
 
 /// test_acmg_sf_rules.py check 7 (the one-sample part).
+/// An EPCAM 3' deletion counts for MSH2 only when the source INFO shows its
+/// breakpoints; without it, or with a reversed interval, it is held, and
+/// both reports give the reason.
+#[test]
+fn an_epcam_deletion_without_exact_breakpoints_is_held_in_both_reports() {
+    let t = Dir::new("sf-epcam-info");
+    let row = |a: i64, info: &str| {
+        format!(
+            "2\t{a}\t47390000\t{}\tDEL\tEPCAM\t5\tmanta\tno\t.\t\t\tno\t{info}\tPASS\tEPCAM\tno\tno\tGT\t0/1\n",
+            47390000 - a
+        )
+    };
+    let table = format!(
+        "{ANNOTSV_COLS}\tINFO\tSource_filter\tDisrupted_genes\tClinical_common\tClinical_common_exact\tFORMAT\tS\n{}{}{}",
+        row(47380000, "SVTYPE=DEL;END=47390000"),
+        row(47381000, "."),
+        row(47382000, "SVTYPE=DEL;END=47390000;CIPOS=5,-5"),
+    );
+    let d = sample(&t, "epcam", &[], Some(&table));
+    sf(&t, &d);
+    let summ = collect(&d);
+    let sfv = at(&summ, &["sections", "clinical", "data", "acmg_sf"]);
+    let counted: Vec<&str> = genes_of(sfv, "structural", "MSH2")
+        .iter()
+        .map(|x| s(at(x, &["variant"])))
+        .collect();
+    assert_eq!(counted, ["DEL chr2:47380000-47390000"]);
+    let held: Vec<&str> = apart(sfv, "MSH2")
+        .iter()
+        .map(|x| s(at(x, &["variant"])))
+        .collect();
+    assert_eq!(
+        held,
+        ["DEL chr2:47381000-47390000", "DEL chr2:47382000-47390000"]
+    );
+    let disp = og_render::sections::clinvar::D::new(sfv, "acmg_sf");
+    let lines = og_render::sections::acmg_sf::apart_lines(&disp).unwrap();
+    let (txt, html) = reports(&summ);
+    for start in [47381000, 47382000] {
+        let line = lines
+            .iter()
+            .find(|l| l.contains(&format!("chr2:{start}-47390000")))
+            .expect("listed apart");
+        assert!(line.contains("not shown to be (no source INFO"), "{line}");
+        assert!(txt.contains(line.as_str()), "text: {line}");
+        assert!(html.contains(&*og_render::escape::e(line)), "HTML: {line}");
+    }
+}
+
 #[test]
 fn the_carrier_list_of_one_sample_sets_aside_a_pseudodeficiency_allele() {
     let t = Dir::new("carrier");
