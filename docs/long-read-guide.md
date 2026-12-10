@@ -87,7 +87,8 @@ These tools are specifically designed for short-read data and will produce incor
 | 4 | Manta | Illumina-specific insert size model | Sniffles2 |
 | 4a | TIDDIT | Short-read coverage/discordance model | Sniffles2 |
 | 4b | GRIDSS | Assembly-based, short-read specific | Sniffles2 |
-| 9 | ExpansionHunter | Illumina short-read graph model; expects paired-end data | TRGT (PacBio) or Straglr (ONT), outside this pipeline (vendor workflows) |
+| 9 | ExpansionHunter | Illumina short-read graph model; expects paired-end data | TRGT (PacBio) or Straglr (ONT), outside this pipeline (vendor workflows). Steps 9 and 9b skip a BAM whose read groups say `PL:PACBIO` or `PL:ONT`, and the report says why |
+| 10 | TelomereHunter | Counts telomeric repeats per short read and scales by the reads with 48-52% GC; its telomere content from long reads is on another scale | A long-read telomere method, outside this pipeline. Step 10 skips a BAM whose read groups say `PL:PACBIO` or `PL:ONT`, and the report says why |
 | 15 | duphold | Adds depth fold-change tags (DHFFC, DHBFC) to Manta's calls and filters on them; reads Manta's VCF and the short-read BAM only | Not needed: Sniffles2 writes its own QUAL and GQ |
 | 18 | CNVpytor | Read-depth model calibrated for short reads | Sniffles2 detects CNVs natively |
 | 19 | Delly | Paired-end and split-read model | Sniffles2 |

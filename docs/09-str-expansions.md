@@ -96,6 +96,7 @@ FMR1 (Fragile X) has four distinct clinical zones — the intermediate zone (45-
 The second argument (`male`/`female`) is **required** — it affects X-linked loci (FMR1, AR): males have one allele, females have two.
 
 ## Notes
+- **Short reads only.** ExpansionHunter sizes a repeat from short reads of one length (spanning, flanking and in-repeat reads). On PacBio or Oxford Nanopore reads its sizes are not valid. So the step reads the BAM's read groups first (`og longread platform`). When one says `PL:PACBIO` or `PL:ONT`, the step does not run, removes the earlier results and writes `expansion_hunter/<sample>_eh_not_run.txt`. Step 9b then does not run either, and the report lists the step as not run, with the reason. TRGT (PacBio) and Straglr (ONT) size repeats from long reads ([long-read guide](long-read-guide.md)).
 - Uses ExpansionHunter **v5.0.0** (`EXPANSIONHUNTER_IMAGE`)
 - v5 CLI: `--reads`, `--reference`, `--variant-catalog` (JSON file), `--output-prefix` (auto-generates .vcf, .json)
 - **Why STRchive, not a larger catalog.** STRchive lists the loci with a published disease link, each with the sources of its thresholds. Larger catalogs (tens of thousands of loci) are for research, have no thresholds, and would make step 9b's grades meaningless. Illumina has published no newer catalog than the bundled one (2021).

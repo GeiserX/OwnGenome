@@ -77,3 +77,4 @@ The value rests on the intratelomeric reads (`intratelomeric_reads` in TelomereH
 - Short-read WGS (150bp reads) systematically underestimates true telomere length because reads cannot span long repetitive regions
 - Results are useful as a **relative comparison** between samples, NOT as an absolute telomere length measurement
 - Long-read sequencing (PacBio/ONT) provides more accurate telomere length if absolute values are needed
+- **Short reads only.** TelomereHunter counts the telomeric repeats in each short read and scales by the reads with 48-52% GC, so its telomere content from PacBio or Oxford Nanopore reads is on another scale. The step reads the BAM's read groups first (`og longread platform`). When one says `PL:PACBIO` or `PL:ONT`, the step does not run, removes the earlier results and writes `telomere/<sample>/<sample>_telomere_not_run.txt`. The report lists the step as not run, with the reason.

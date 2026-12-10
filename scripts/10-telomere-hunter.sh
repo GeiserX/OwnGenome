@@ -30,6 +30,23 @@ done
 
 mkdir -p "$OUTPUT_DIR"
 
+# Short reads only. TelomereHunter2 counts the telomeric repeats in each
+# read and scales the telomeric reads by the reads with 48-52% GC, both
+# measured on short reads; on PacBio or Oxford Nanopore reads its
+# tel_content is on another scale. A BAM whose read groups say PL:PACBIO
+# or PL:ONT gets no run: the earlier results are removed and
+# <sample>_telomere_not_run.txt says why, which the report reads.
+NOT_RUN="${OUTPUT_DIR}/${SAMPLE}_telomere_not_run.txt"
+LONG_READS=$(run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "${OG_IMAGE}" \
+  /pgp-bin/og longread platform "$(cpath "$BAM")")
+if [ -n "$LONG_READS" ]; then
+  rm -rf "${OUTPUT_DIR:?}/${SAMPLE}"
+  echo "not run: long reads (PL:${LONG_READS// /, PL:}); TelomereHunter measures telomere content on short reads" > "$NOT_RUN"
+  echo "TelomereHunter $(cat "$NOT_RUN")"
+  exit 0
+fi
+rm -f "$NOT_RUN"
+
 # TelomereHunter2 sorts telomeric reads into intratelomeric, subtelomeric and
 # junction classes by chromosome band. The BAM is GRCh38, so it always gets
 # UCSC's GRCh38 bands: the copy setup.sh installs, or, when that is missing,
