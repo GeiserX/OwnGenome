@@ -825,7 +825,7 @@ pub(super) fn strchive(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> boo
     let eh_sha = r.version("STRCHIVE_EH_SHA256");
     let loci_sha = r.version("STRCHIVE_LOCI_SHA256");
     let stamp = format!(
-        "release={release} eh={eh_sha} loci={loci_sha} converter=og-str-catalog-3 extra={extra_sha}"
+        "release={release} eh={eh_sha} loci={loci_sha} converter=og-str-catalog-4 extra={extra_sha}"
     );
     if nonempty(Path::new(&catalog))
         && nonempty(Path::new(&ranges))
@@ -886,6 +886,15 @@ pub(super) fn strchive(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> boo
     ];
     if extra {
         args.extend(["--extra", "/pgp-extra/str_extra_loci.json"]);
+    }
+    // The off-target regions of FMR1 and C9ORF72 must be contigs of the
+    // reference, checked when its index is in place and in the container.
+    let fai = format!("{}.fai", r.vars.get("REF_FASTA").unwrap_or(""));
+    let fai_c = (fai != ".fai" && nonempty(Path::new(&fai)))
+        .then(|| container_path(r, &fai, &mut io::sink()))
+        .flatten();
+    if let Some(c) = &fai_c {
+        args.extend(["--fai", c]);
     }
     if !container(r, &dir, &args, out, err)
         || !nonempty(Path::new(&catalog))

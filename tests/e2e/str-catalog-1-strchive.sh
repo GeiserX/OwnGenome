@@ -45,13 +45,14 @@ mkdir -p "${SD}/aligned"
 ln -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" "${SD}/aligned/${S}_sorted.bam"
 ln -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam.bai" "${SD}/aligned/${S}_sorted.bam.bai"
 SUB="${GENOME_DIR}/reference/strchive_fixture.json"
-# The loci whose every reference region is on a fixture contig; then their
+# The loci whose every reference and off-target region is on a fixture
+# contig (FMR1 and C9ORF72 have off-target regions); then their
 # count, their repeats, the graded ones (with NormalMax) and the ids of the
 # ones the catalog leaves ungraded (NoThresholds).
 # shellcheck disable=SC2016  # jq programs
 jq --rawfile fai "${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta.fai" '
   ($fai | split("\n") | map(split("\t")[0] | select(. != null and . != "")) | map({(.): true}) | add) as $c
-  | map(select([.ReferenceRegion | if type == "array" then .[] else . end | split(":")[0] | $c[.]] | all))' \
+  | map(select([(.ReferenceRegion, .OfftargetRegions // []) | if type == "array" then .[] else . end | split(":")[0] | $c[.]] | all))' \
   "$CAT" > "$SUB"
 jq -r '"\(length) \(map(.ReferenceRegion | if type == "array" then length else 1 end) | add // 0)" +
   " \(map(select(has("NormalMax"))) | length) \(map(select(has("NoThresholds")) | .LocusId) | join(","))"' \

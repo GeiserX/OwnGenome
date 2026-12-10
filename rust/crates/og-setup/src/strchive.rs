@@ -4,7 +4,8 @@
 //! ```text
 //! og str catalog --eh STRchive-disease-loci-<v>.hg38.expansionhunter.json \
 //!                --loci STRchive-loci-<v>.json --release <v> --out catalog.json \
-//!                [--ranges str_ranges.tsv] [--extra assets/str_extra_loci.json]
+//!                [--ranges str_ranges.tsv] [--extra assets/str_extra_loci.json] \
+//!                [--fai reference.fasta.fai]
 //! ```
 //!
 //! STRchive publishes the disease repeats as an ExpansionHunter catalog and,
@@ -21,7 +22,13 @@
 //! kept benign at the sizes short reads see (Cortese et al. 2019, PMID
 //! 30926972), though STRchive lists it pathogenic. `--extra` appends
 //! repeats STRchive leaves out, each checked first. `--ranges` writes the
-//! size ranges as a table. `docs/09-str-expansions.md` has the rest.
+//! size ranges as a table. STRchive lists every locus as a plain `Repeat`,
+//! which ExpansionHunter sizes only up to the fragment length; FMR1 and
+//! C9ORF72 take the `RareRepeat` type and off-target regions of
+//! ExpansionHunter v5.0.0's bundled catalog ([`RARE_REPEATS`]), so a full
+//! mutation is sized past it. `--fai` stops when one of those regions is
+//! on a contig the reference does not have. `docs/09-str-expansions.md`
+//! has the rest.
 //!
 //! The catalog matches the archived `bin/strchive_convert.py` output
 //! (`tests/parity`, tool `str-catalog`). The ranges header names
@@ -44,6 +51,12 @@ const MIN_PERIOD: usize = 2;
 const MAX_PERIOD: usize = 6;
 /// Listed pathogenic, benign at the sizes short reads see.
 const SIZE_DEPENDENT: &[(&str, &[&str])] = &[("CANVAS_RFC1", &["AAAGG"])];
+/// The `RareRepeat` loci of ExpansionHunter v5.0.0's bundled GRCh38
+/// catalog (C9ORF72 and FMR1), with their off-target regions. STRchive
+/// lists both as plain `Repeat`, which ExpansionHunter sizes only up to
+/// the fragment length; with the off-target regions it also reads the
+/// in-repeat pairs the aligner put elsewhere and sizes past it.
+const RARE_REPEATS: &str = include_str!("../data/eh-v5.0.0-grch38-rarerepeat.json");
 
 const EXTRA_FIELDS: [&str; 9] = [
     "LocusId",
@@ -455,6 +468,119 @@ fn strs(v: &[String]) -> Value {
     Value::Array(v.iter().map(|s| Value::Str(s.clone())).collect())
 }
 
+/// A bundled region with `chr` added where it has none: the reference is
+/// GRCh38 with UCSC names.
+fn with_chr(r: &str) -> String {
+    if r.starts_with("chr") {
+        r.to_owned()
+    } else {
+        format!("chr{r}")
+    }
+}
+
+/// One `RareRepeat` locus of [`RARE_REPEATS`]: its name, motif, region and
+/// off-target regions, all with `chr` names.
+struct RareRepeat {
+    id: String,
+    motif: String,
+    region: (String, i128, i128),
+    offtarget: Vec<String>,
+}
+
+fn rare_repeats() -> R<Vec<RareRepeat>> {
+    let doc = json::loads(RARE_REPEATS).map_err(|e| Bad(decode_error(&e, RARE_REPEATS)))?;
+    let doc = obj(&doc, "the bundled RareRepeat list")?;
+    let Value::Array(loci) = get(doc, "loci")? else {
+        return bad("the bundled RareRepeat list has no loci");
+    };
+    let mut out = Vec::new();
+    for l in loci {
+        let l = obj(l, "a bundled RareRepeat locus")?;
+        let id = text(get(l, "LocusId")?, "LocusId")?.to_owned();
+        let structure = text(get(l, "LocusStructure")?, "LocusStructure")?;
+        let [motif] = motifs_of(structure)[..] else {
+            return bad(format!("{id}: not one repeat in {structure}"));
+        };
+        let rr = with_chr(text(get(l, "ReferenceRegion")?, "ReferenceRegion")?);
+        let at = region(&Value::Str(rr))?;
+        let offtarget = as_list(get(l, "OfftargetRegions")?)
+            .into_iter()
+            .map(|r| {
+                let r = with_chr(text(r, "an off-target region")?);
+                region(&Value::Str(r.clone()))?;
+                Ok(r)
+            })
+            .collect::<R<Vec<_>>>()?;
+        if offtarget.is_empty() {
+            return bad(format!("{id}: no off-target regions"));
+        }
+        out.push(RareRepeat {
+            id,
+            motif: motif.to_owned(),
+            region: at,
+            offtarget,
+        });
+    }
+    Ok(out)
+}
+
+/// The bundled `RareRepeat` locus a one-repeat STRchive entry is: same
+/// contig, overlapping region, same motif. An overlap with another motif
+/// is an error, so a moved locus never takes another's regions.
+fn rare_repeat_of<'a>(
+    sid: &str,
+    e: &IndexMap<String, Value>,
+    rare: &'a [RareRepeat],
+) -> R<Option<&'a RareRepeat>> {
+    let regions = as_list(get(e, "ReferenceRegion")?);
+    let [r] = regions[..] else {
+        return Ok(None);
+    };
+    let (chrom, start, end) = region(r)?;
+    let ls = structure_of(e)?;
+    for x in rare {
+        let (c, s, t) = &x.region;
+        if *c != chrom || end < *s || *t < start {
+            continue;
+        }
+        let ok = matches!(motifs_of(ls)[..], [m] if same_motif(m, &x.motif));
+        if !ok {
+            return bad(format!(
+                "{sid}: {ls} overlaps ExpansionHunter's {} ({}) but is another repeat",
+                x.id, x.motif
+            ));
+        }
+        return Ok(Some(x));
+    }
+    Ok(None)
+}
+
+/// Stops when an off-target region of the catalog is on a contig the
+/// reference index (a `.fai`, its first column) does not list.
+pub fn check_contigs(cat: &[IndexMap<String, Value>], fai: &str, name: &str) -> R<()> {
+    let contigs: Vec<&str> = fai
+        .lines()
+        .filter_map(|l| l.split('\t').next())
+        .filter(|c| !c.is_empty())
+        .collect();
+    for e in cat {
+        let Some(off) = e.get("OfftargetRegions") else {
+            continue;
+        };
+        for r in as_list(off) {
+            let (chrom, _, _) = region(r)?;
+            if !contigs.contains(&chrom.as_str()) {
+                return bad(format!(
+                    "{}: the off-target region {} is on {chrom}, which {name} does not list",
+                    py_str(get(e, "LocusId")?),
+                    py_str(r)
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The converted catalog: one entry per ExpansionHunter locus.
 pub fn convert(eh: &Value, loci: &Value, release: &str) -> R<Vec<IndexMap<String, Value>>> {
     let eh: Vec<&IndexMap<String, Value>> = match eh {
@@ -484,6 +610,7 @@ pub fn convert(eh: &Value, loci: &Value, release: &str) -> R<Vec<IndexMap<String
         ));
     }
     let ids = names(&eh, &by)?;
+    let rare = rare_repeats()?;
     let mut out = Vec::new();
     let mut seen: Vec<String> = Vec::new();
     for e in &eh {
@@ -499,7 +626,18 @@ pub fn convert(eh: &Value, loci: &Value, release: &str) -> R<Vec<IndexMap<String
             get(e, "LocusStructure")?.clone(),
         );
         entry.insert("ReferenceRegion".to_owned(), rr.clone());
-        entry.insert("VariantType".to_owned(), get(e, "VariantType")?.clone());
+        match rare_repeat_of(sid, e, &rare)? {
+            Some(x) => {
+                entry.insert(
+                    "VariantType".to_owned(),
+                    Value::Str("RareRepeat".to_owned()),
+                );
+                entry.insert("OfftargetRegions".to_owned(), strs(&x.offtarget));
+            }
+            None => {
+                entry.insert("VariantType".to_owned(), get(e, "VariantType")?.clone());
+            }
+        }
         let pi = pathogenic_index(e, rec)?;
         let ls = structure_of(e)?;
         let mot = motifs_of(ls);
@@ -849,9 +987,10 @@ struct Args {
     out: Option<String>,
     ranges: Option<String>,
     extra: Option<String>,
+    fai: Option<String>,
 }
 
-const USAGE: &str = "usage: og str catalog --eh EH --loci LOCI --release RELEASE --out OUT [--ranges RANGES] [--extra EXTRA]";
+const USAGE: &str = "usage: og str catalog --eh EH --loci LOCI --release RELEASE --out OUT [--ranges RANGES] [--extra EXTRA] [--fai FAI]";
 
 fn parse(args: &[String]) -> Result<Args, String> {
     let mut a = Args::default();
@@ -868,6 +1007,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--out" => &mut a.out,
             "--ranges" => &mut a.ranges,
             "--extra" => &mut a.extra,
+            "--fai" => &mut a.fai,
             other => return Err(format!("unrecognized arguments: {other}")),
         };
         let v = match inline {
@@ -908,6 +1048,10 @@ fn build(a: &Args, release: &str) -> R<(Catalog, Option<String>)> {
         let more = extra_entries(&load(x)?, &cat)?;
         cat.extend(more);
     }
+    if let Some(f) = &a.fai {
+        let fai = std::fs::read_to_string(f).map_err(|e| Bad(os_error(&e, f)))?;
+        check_contigs(&cat, &fai, f)?;
+    }
     let table = match &a.ranges {
         Some(_) => Some(ranges(&cat, &loci, release)?),
         None => None,
@@ -940,7 +1084,7 @@ fn write_all(out: &str, ranges: Option<(&str, &str)>, catalog: &str) -> std::io:
 pub fn cli(args: &[String]) -> u8 {
     if args.iter().any(|a| a == "-h" || a == "--help") {
         println!(
-            "{USAGE}\n\nJoins STRchive's ExpansionHunter catalog (--eh) and loci file (--loci) into\nthe catalog of steps 09 and 9b (--out), with the size ranges of each locus\n(--ranges) and the loci of --extra appended."
+            "{USAGE}\n\nJoins STRchive's ExpansionHunter catalog (--eh) and loci file (--loci) into\nthe catalog of steps 09 and 9b (--out), with the size ranges of each locus\n(--ranges) and the loci of --extra appended. FMR1 and C9ORF72 take the\nRareRepeat type and off-target regions of ExpansionHunter's bundled catalog;\n--fai checks their contigs against the reference index."
         );
         return 0;
     }
@@ -1060,6 +1204,74 @@ mod tests {
         assert_eq!(e["PathogenicMotifs"], v(r#"["AAGGG", "ACAGG"]"#));
         assert_eq!(e["NormalMax"], Value::Int(11));
         assert_eq!(e["InheritanceMode"], Value::Str("AR".into()));
+    }
+
+    const FMR1_EH: &str = r#"[{"LocusId": "FXS_FMR1", "LocusStructure": "(CGG)*",
+        "ReferenceRegion": "chrX:147912049-147912111", "VariantType": "Repeat"},
+        {"LocusId": "HD_HTT", "LocusStructure": "(CAG)*",
+        "ReferenceRegion": "chr4:3074876-3074933", "VariantType": "Repeat"}]"#;
+    const FMR1_LOCI: &str = r#"[{"id": "FXS_FMR1", "gene": "FMR1", "start_hg38": 147912049,
+        "stop_hg38": 147912111, "benign_max": 44, "pathogenic_min": 201},
+        {"id": "HD_HTT", "gene": "HTT", "start_hg38": 3074876,
+        "stop_hg38": 3074933, "benign_max": 26, "pathogenic_min": 36}]"#;
+
+    #[test]
+    fn the_bundled_rare_repeats_parse() {
+        let rare = rare_repeats().unwrap();
+        let got: Vec<(&str, usize)> = rare
+            .iter()
+            .map(|x| (x.id.as_str(), x.offtarget.len()))
+            .collect();
+        assert_eq!(got, [("C9ORF72", 75), ("FMR1", 214)]);
+        assert!(rare.iter().all(|x| x.region.0.starts_with("chr")));
+    }
+
+    #[test]
+    fn fmr1_is_a_rare_repeat_and_htt_stays_a_repeat() {
+        let cat = convert(&v(FMR1_EH), &v(FMR1_LOCI), "v1").unwrap();
+        let fmr1 = &cat[0];
+        assert_eq!(fmr1["LocusId"], Value::Str("FMR1".into()));
+        assert_eq!(fmr1["VariantType"], Value::Str("RareRepeat".into()));
+        let off = as_list(&fmr1["OfftargetRegions"]);
+        assert_eq!(off.len(), 214);
+        assert!(off.iter().all(|r| py_str(r).starts_with("chr")));
+        let keys: Vec<&str> = fmr1.keys().map(String::as_str).take(5).collect();
+        assert_eq!(
+            keys,
+            [
+                "LocusId",
+                "LocusStructure",
+                "ReferenceRegion",
+                "VariantType",
+                "OfftargetRegions"
+            ]
+        );
+        assert_eq!(cat[1]["VariantType"], Value::Str("Repeat".into()));
+        assert!(!cat[1].contains_key("OfftargetRegions"));
+    }
+
+    #[test]
+    fn another_repeat_over_fmr1_is_refused() {
+        let eh = FMR1_EH.replacen("(CGG)*", "(CA)*", 1);
+        let err = convert(&v(&eh), &v(FMR1_LOCI), "v1").unwrap_err();
+        assert!(err.0.contains("overlaps ExpansionHunter's FMR1"), "{err:?}");
+    }
+
+    #[test]
+    fn an_off_target_contig_the_reference_lacks_is_refused() {
+        let cat = convert(&v(FMR1_EH), &v(FMR1_LOCI), "v1").unwrap();
+        let all: String = (1..=22)
+            .map(|n| format!("chr{n}\t10\n"))
+            .chain(["chrX\t10\n".to_owned()])
+            .collect();
+        assert_eq!(check_contigs(&cat, &all, "ref.fai"), Ok(()));
+        let less = all.replace("chr7\t10\n", "");
+        let err = check_contigs(&cat, &less, "ref.fai").unwrap_err();
+        assert!(
+            err.0.starts_with("FMR1: the off-target region chr7:")
+                && err.0.ends_with("is on chr7, which ref.fai does not list"),
+            "{err:?}"
+        );
     }
 
     #[test]

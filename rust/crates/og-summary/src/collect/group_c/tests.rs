@@ -678,6 +678,59 @@ fn clinical_repeat_policy_preserves_unresolved_size_and_excludes_old_refuted_gra
 }
 
 #[test]
+fn a_fragment_capped_fmr1_or_c9orf72_estimate_says_it_is_a_lower_bound() {
+    // A female FMR1 full-mutation carrier on a catalog where FMR1 is a plain
+    // Repeat: the expanded allele stops near the fragment length (in-repeat
+    // reads only), in the premutation range.
+    const FMR1: &str = "chrX\t147912049\t.\tC\t<STR30>,<STR150>\t.\tPASS\tREPID=FMR1;STR_STATUS=normal,pre_mutation\tGT:REPCN:REPCI:SO:ADSP:ADFL:ADIR\t1/2:30/150:30-30/140-160:SPANNING/INREPEAT:12/0:4/0:0/30\n";
+    const C9: &str = "chr9\t27573484\t.\tC\t<STR6>,<STR55>\t.\tPASS\tREPID=C9ORF72;STR_STATUS=normal,full_mutation\tGT:REPCN:REPCI:SO:ADSP:ADFL:ADIR\t1/2:6/55:6-6/50-60:SPANNING/INREPEAT:12/0:4/0:0/30\n";
+    const PLAIN: &str = r#"[{"LocusId": "FMR1", "LocusStructure": "(CGG)*", "ReferenceRegion": "chrX:147912049-147912111", "VariantType": "Repeat"},
+        {"LocusId": "C9ORF72", "LocusStructure": "(CCCCGG)*", "ReferenceRegion": "chr9:27573484-27573546", "VariantType": "Repeat"}]"#;
+    const RARE: &str = r#"[{"LocusId": "FMR1", "LocusStructure": "(CGG)*", "ReferenceRegion": "chrX:147912049-147912111", "VariantType": "RareRepeat", "OfftargetRegions": ["chr1:1-100"]},
+        {"LocusId": "C9ORF72", "LocusStructure": "(CCCCGG)*", "ReferenceRegion": "chr9:27573484-27573546", "VariantType": "RareRepeat", "OfftargetRegions": ["chr2:1-100"]}]"#;
+    let limit = "cannot size an expansion longer than the sequencing fragment";
+    for (catalog, capped) in [(Some(PLAIN), true), (Some(RARE), false), (None, false)] {
+        let d = Dir::new("repeat-fragment-capped");
+        d.put(
+            "S/expansion_hunter/S_eh_stranger.vcf",
+            format!("{FMR1}{C9}"),
+        );
+        if let Some(cat) = catalog {
+            d.put("S/expansion_hunter/S_eh_catalog.json", cat);
+        }
+        let v = summary(&d, None);
+        let data = at(&v, &["sections", "expansions", "data"]);
+        for (i, locus) in ["FMR1", "C9ORF72"].iter().enumerate() {
+            let row = at(data, &["loci", &i.to_string()]);
+            assert_eq!(text(at(row, &["locus"])), *locus);
+            assert_eq!(text(at(row, &["clinical_status"])), "uncertain");
+            assert_eq!(
+                text(at(row, &["clinical_note"])).contains(limit),
+                capped,
+                "{locus} with catalog {catalog:?}"
+            );
+            let flagged = at(data, &["flagged", &i.to_string()]);
+            assert_eq!(
+                text(at(flagged, &["clinical_note"])).contains(limit),
+                capped
+            );
+        }
+    }
+
+    // Reads that span both alleles were not capped: no caveat.
+    let d = Dir::new("repeat-fragment-spanned");
+    d.put(
+        "S/expansion_hunter/S_eh_stranger.vcf",
+        "chrX\t147912049\t.\tC\t<STR30>,<STR60>\t.\tPASS\tREPID=FMR1;STR_STATUS=normal,pre_mutation\tGT:REPCN:REPCI:SO:ADSP:ADFL:ADIR\t1/2:30/60:30-30/60-60:SPANNING/SPANNING:12/8:0/0:0/0\n",
+    );
+    d.put("S/expansion_hunter/S_eh_catalog.json", PLAIN);
+    let v = summary(&d, None);
+    let row = at(&v, &["sections", "expansions", "data", "loci", "0"]);
+    assert_eq!(text(at(row, &["clinical_status"])), "review");
+    assert!(!text(at(row, &["clinical_note"])).contains(limit));
+}
+
+#[test]
 fn bundled_catalog_repeat_keeps_its_stranger_grade() {
     // Stranger's bundled GRCh38 catalog grades DIP2B, and its records carry
     // no STRchive source, so the collector keeps the flag.

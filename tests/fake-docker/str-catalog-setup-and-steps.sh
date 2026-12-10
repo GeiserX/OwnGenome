@@ -38,6 +38,10 @@
 
 export GENOME_DIR="${CASE_WORK}/genome"
 seed_reference "$GENOME_DIR"
+# The primary contigs, where the off-target regions of FMR1 and C9ORF72 lie:
+# og str catalog --fai checks them against the reference index.
+FAI="${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta.fai"
+for c in $(seq 1 22) X Y M; do printf 'chr%s\t1000000\t6\t60\t61\n' "$c"; done > "$FAI"
 seed_sample "$GENOME_DIR" sample1
 use_output_hook   # writes host-path.sh, which the hook below reads
 DIR="${GENOME_DIR}/reference/strchive-${STRCHIVE_VERSION}"
@@ -143,8 +147,12 @@ output_has setup "\[OK\] STRchive ${STRCHIVE_VERSION//./\\.} catalog \(steps 09 
 [ "$(fetches)" -eq 2 ] || fail "setup.sh downloaded the STRchive files $(fetches) times, expected 2"
 docker_log_has "image=${OG_IMAGE//./\\.} .* -w /genome/reference/strchive-${STRCHIVE_VERSION//./\\.} .*/pgp-bin/og str catalog --eh ${EH_FILE//./\\.} " \
   "setup.sh did not run og str catalog in OG_IMAGE from the catalog's folder"
+docker_log_has "/pgp-bin/og str catalog .* --fai /genome/reference/GRCh38_no_alt_analysis_set\\.fasta\\.fai" \
+  "setup.sh did not check the off-target regions against the reference index"
 N=$(jq length "${DIR}/catalog.json" 2>/dev/null || echo 0)
 [ "$N" -eq 82 ] || fail "catalog.json has ${N} loci, expected 82"
+[ "$(jq -r '[.[] | select(.VariantType == "RareRepeat") | "\(.LocusId):\(.OfftargetRegions | length)"] | join(" ")' "${DIR}/catalog.json")" = "C9ORF72:75 FMR1:214" ] \
+  || fail "FMR1 and C9ORF72 are not RareRepeat loci with ExpansionHunter's off-target regions"
 : > "$FAKE_DOCKER_LOG"
 FAKE_DOWNLOAD_DIR="$SERVED" run_expect 0 setup-again "${SCRIPTS}/setup.sh" --strchive-data "$GENOME_DIR"
 output_has setup-again "already present"
@@ -159,6 +167,16 @@ FAKE_DOWNLOAD_DIR="$BAD" run_expect 1 setup-stale "${SCRIPTS}/setup.sh" --strchi
 [ ! -e "${DIR}/catalog.json" ] || fail "setup.sh kept the stale catalog.json after its refetch failed, so step 09 would run on it"
 [ ! -e "${DIR}/str_ranges.tsv" ] || fail "setup.sh kept the stale str_ranges.tsv after its refetch failed"
 FAKE_DOWNLOAD_DIR="$SERVED" run_expect 0 setup-restore "${SCRIPTS}/setup.sh" --strchive-data "$GENOME_DIR"
+
+# --- 2c. a reference without the off-target contigs: no catalog -----------------------------
+cp "$FAI" "${FAI}.full"
+printf 'chr1\t248956422\t6\t60\t61\n' > "$FAI"
+echo stale > "${DIR}/catalog.stamp"
+FAKE_DOWNLOAD_DIR="$SERVED" run_expect 1 setup-no-contigs "${SCRIPTS}/setup.sh" --strchive-data "$GENOME_DIR"
+output_has setup-no-contigs "the off-target region chr[0-9XY]*:[0-9]*-[0-9]* is on chr[0-9XY]*, which .*\\.fai does not list"
+[ ! -e "${DIR}/catalog.json" ] || fail "setup.sh wrote a catalog whose off-target regions the reference lacks"
+mv "${FAI}.full" "$FAI"
+FAKE_DOWNLOAD_DIR="$SERVED" run_expect 0 setup-contigs-back "${SCRIPTS}/setup.sh" --strchive-data "$GENOME_DIR"
 
 # --- 3. steps 09 and 9b on the STRchive catalog -------------------------------------------------
 EH_DIR="${GENOME_DIR}/sample1/expansion_hunter"

@@ -244,19 +244,25 @@ fn motif_row(r: &pycompat::csv::DictRow) -> Value {
         .val()
 }
 
-/// `{locus: reason}` of the loci the catalog step 09 ran on gives no
-/// thresholds (its NoThresholds field), from the copy beside its VCF.
-fn not_graded(c: &Ctx<'_>) -> IndexMap<String, String> {
-    let mut out = IndexMap::new();
+/// The entries of the catalog step 09 ran on, from the copy beside its
+/// VCF; none for the catalog inside the image, which step 09 does not copy.
+fn eh_catalog(c: &Ctx<'_>) -> Vec<Value> {
     let Some(p) = c.find1(format!("expansion_hunter/{}_eh_catalog.json", c.s())) else {
-        return out;
+        return Vec::new();
     };
     let Ok(text) = std::fs::read(&p.path).map(String::from_utf8) else {
-        return out;
+        return Vec::new();
     };
-    let Ok(Ok(Value::Array(cat))) = text.map(|t| pycompat::json::loads(&t)) else {
-        return out;
-    };
+    match text.map(|t| pycompat::json::loads(&t)) {
+        Ok(Ok(Value::Array(cat))) => cat,
+        _ => Vec::new(),
+    }
+}
+
+/// `{locus: reason}` of the loci the catalog step 09 ran on gives no
+/// thresholds (its NoThresholds field).
+fn not_graded(cat: &[Value]) -> IndexMap<String, String> {
+    let mut out = IndexMap::new();
     for e in cat {
         let Value::Object(m) = e else { continue };
         let (Some(id), Some(why)) = (m.get("LocusId"), m.get("NoThresholds")) else {
@@ -267,6 +273,35 @@ fn not_graded(c: &Ctx<'_>) -> IndexMap<String, String> {
             && let (Value::Str(id), Ok(why)) = (id, pycompat::value::py_str(why))
         {
             out.insert(id.clone(), why);
+        }
+    }
+    out
+}
+
+/// The loci that ExpansionHunter sizes past the fragment length only as a
+/// `RareRepeat` with off-target regions, as its bundled catalog has them.
+const RARE_REPEAT_LOCI: [&str; 2] = ["FMR1", "C9ORF72"];
+const FRAGMENT_LIMIT_NOTE: &str = "The repeat catalog step 09 used cannot size an expansion longer than the sequencing fragment, so this estimate is a lower bound: a full mutation can read as premutation or intermediate. Rebuild the catalog with setup.sh --strchive-data and re-run steps 09 and 9b, or confirm with a clinical test.";
+const FRAGMENT_LIMIT_CITATION: &str =
+    "https://github.com/Illumina/ExpansionHunter/blob/v5.0.0/docs/04_VariantCatalogFiles.md";
+
+/// Of [`RARE_REPEAT_LOCI`], those the catalog step 09 ran on lists as a
+/// plain repeat or without off-target regions (STRchive catalogs that older
+/// versions of og str catalog wrote, or an EH_CATALOG of the user's).
+fn fragment_limited(cat: &[Value]) -> Vec<String> {
+    let mut out = Vec::new();
+    for e in cat {
+        let Value::Object(m) = e else { continue };
+        let Some(Value::Str(id)) = m.get("LocusId") else {
+            continue;
+        };
+        if !RARE_REPEAT_LOCI.contains(&id.as_str()) {
+            continue;
+        }
+        let rare = m.get("VariantType") == Some(&Value::Str("RareRepeat".to_owned()))
+            && matches!(m.get("OfftargetRegions"), Some(Value::Array(a)) if !a.is_empty());
+        if !rare {
+            out.push(id.clone());
         }
     }
     out
@@ -746,11 +781,13 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
             }
         }
     }
-    let ungraded = if st.is_some() {
-        not_graded(c)
+    let catalog = if st.is_some() {
+        eh_catalog(c)
     } else {
-        IndexMap::new()
+        Vec::new()
     };
+    let ungraded = not_graded(&catalog);
+    let limited = fragment_limited(&catalog);
     let mut records = Vec::new();
     vcf_lines(&p.path, |l| records.push(cells(l)))?;
     let (mut loci, mut flagged, mut no_status, mut graded_none) = (
@@ -1008,6 +1045,27 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                     passed,
                     &mut item,
                 );
+                // An allele not spanned by reads was sized against the
+                // fragment: on such a catalog its estimate is capped there.
+                if limited.contains(&rep)
+                    && clinical_status != Some("action")
+                    && clinical_sizing
+                        .iter()
+                        .any(|z| matches!(z, Sizing::InRepeat | Sizing::FlankingOnly))
+                {
+                    let note = match item.0.get("clinical_note") {
+                        Some(Value::Str(n)) if !n.is_empty() => {
+                            format!("{n} {FRAGMENT_LIMIT_NOTE}")
+                        }
+                        _ => FRAGMENT_LIMIT_NOTE.to_owned(),
+                    };
+                    item.put("clinical_note", s(&note));
+                    if clinical_status.is_none() {
+                        item.put("clinical_status", s("uncertain"));
+                        item.put("clinical_citation", s(FRAGMENT_LIMIT_CITATION));
+                        clinical_status = Some("uncertain");
+                    }
+                }
             }
         }
         // The motif keys follow the clinical keys, in the order of the flagged list.
