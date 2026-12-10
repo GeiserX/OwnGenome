@@ -144,16 +144,26 @@ fn sample_filter(r: &Rec) -> Option<&str> {
     r.fmt("FT").filter(|v| !matches!(*v, "PASS" | "." | ""))
 }
 
-/// The flag of a listed variant whose record or genotype failed a filter.
+/// The flag of a listed variant whose record failed the caller's filter.
 fn filter_flag(r: &Rec) -> String {
-    let mut flag = String::new();
     if filtered(r) {
-        flag.push_str(&format!(", filter {}", r.filter));
+        format!(", filter {}", r.filter)
+    } else {
+        String::new()
     }
-    if let Some(ft) = sample_filter(r) {
-        flag.push_str(&format!(", sample filter FT={ft}"));
+}
+
+/// The genotype and its label for a listed variant. A genotype that failed
+/// its own filter (FORMAT/FT) is no usable call: its raw VCF GT is shown with
+/// that label, never an allele pair and a zygosity.
+fn listed_call(r: &Rec, bases: &[Option<&str>], phased: bool) -> (String, String) {
+    match sample_filter(r) {
+        Some(ft) => (
+            format!("VCF GT {}", r.fmt("GT").unwrap_or(".")),
+            format!("no usable call: sample genotype failed its filter (FT={ft})"),
+        ),
+        None => (fmt_gt(bases, phased), zygosity(bases).to_owned()),
     }
-    flag
 }
 
 /// Evidence that prevents a genotype from being used as a call. A missing
@@ -418,19 +428,11 @@ fn site(a: &Ask, out: &mut String) -> Result<(), Error> {
             }
             for r in recs {
                 let (bases, phased) = r.bases()?;
-                // A genotype that failed its own filter is no call: its raw
-                // GT is shown, never a zygosity.
-                let call = match sample_filter(r) {
-                    Some(ft) => format!(
-                        "VCF GT {} (no usable call: sample genotype failed its filter (FT={ft}))",
-                        r.fmt("GT").unwrap_or(".")
-                    ),
-                    None => format!("{} ({})", fmt_gt(&bases, phased), zygosity(&bases)),
-                };
+                let (gt, label) = listed_call(r, &bases, phased);
                 push(
                     out,
                     format!(
-                        "  variant: {}:{} {}>{} {call}",
+                        "  variant: {}:{} {}>{} {gt} ({label})",
                         contig_name(&r.chrom),
                         r.pos,
                         r.ref_,
@@ -554,16 +556,15 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
             let (bases, phased) = r.bases()?;
             let ids = r.ids(&ann.csq).join(",");
             let flag = filter_flag(r);
+            let (gt, label) = listed_call(r, &bases, phased);
             push(
                 out,
                 format!(
-                    "  - {}:{} {}>{} {} ({}; {}; {}{flag})",
+                    "  - {}:{} {}>{} {gt} ({label}; {}; {}{flag})",
                     contig_name(&r.chrom),
                     r.pos,
                     r.ref_,
                     r.alts.join(","),
-                    fmt_gt(&bases, phased),
-                    zygosity(&bases),
                     if ids.is_empty() { "no rsID" } else { &ids },
                     depth_text(r)
                 ),
@@ -584,16 +585,15 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
             }
             let (bases, phased) = r.bases()?;
             let flag = filter_flag(r);
+            let (gt, label) = listed_call(r, &bases, phased);
             push(
                 out,
                 format!(
-                    "  - {}:{} {}>{} {} ({}; {}{flag})",
+                    "  - {}:{} {}>{} {gt} ({label}; {}{flag})",
                     contig_name(&r.chrom),
                     r.pos,
                     r.ref_,
                     r.real_alts().join(","),
-                    fmt_gt(&bases, phased),
-                    zygosity(&bases),
                     depth_text(r)
                 ),
             );
@@ -642,7 +642,7 @@ mod tests {
         );
         assert_eq!(covered(&g, "7", 100, 100).unwrap(), 0);
         let r = &g.records[0];
-        assert_eq!(filter_flag(r), ", sample filter FT=FailAB");
+        assert_eq!(filter_flag(r), "");
         // A passing, missing or empty FT changes nothing.
         for ft in ["PASS", ".", ""] {
             let g = Region {
@@ -715,6 +715,78 @@ mod tests {
                 out.contains("variant: chr7:100 A>T A/T (heterozygous)\n"),
                 "{ft}: {out}"
             );
+        }
+    }
+
+    /// A complete gene answer, with and without the annotated VCF, whose
+    /// variant row passed its site filter and failed its own genotype filter:
+    /// neither list reads it as a heterozygous call.
+    #[test]
+    fn a_gene_answer_never_lists_an_ft_failed_genotype_as_a_call() {
+        let rec = |l: &str| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap();
+        let line =
+            |ft: &str| format!("chr7\t100\t.\tA\tT\t50\tPASS\t.\tGT:DP:GQ:FT\t0/1:30:60:{ft}");
+        let answer = |ft: &str, annotated: bool| {
+            let g = Region {
+                csq: Csq::default(),
+                records: vec![rec(&line(ft))],
+            };
+            let ann = Region {
+                csq: Csq::default(),
+                records: vec![rec(&line(ft))],
+            };
+            let row = Row {
+                kind: "gene",
+                chrom: "7".into(),
+                start: 100,
+                end: 100,
+                ref_: ".".into(),
+                source: String::new(),
+            };
+            let mut out = String::new();
+            write(
+                &Ask {
+                    query: "GENE1",
+                    row: &row,
+                    gvcf: &g,
+                    ann: annotated.then_some(&ann),
+                    summary: None,
+                    hide_secondary: false,
+                },
+                &mut out,
+            )
+            .unwrap();
+            out
+        };
+        for annotated in [true, false] {
+            let out = answer("FailAB", annotated);
+            assert!(
+                out.contains(
+                    "  - chr7:100 A>T VCF GT 0/1 (no usable call: sample genotype failed its filter (FT=FailAB); "
+                ),
+                "annotated={annotated}: {out}"
+            );
+            assert!(
+                !out.contains("heterozygous"),
+                "annotated={annotated}: {out}"
+            );
+            assert!(!out.contains("A/T"), "annotated={annotated}: {out}");
+            assert!(
+                out.contains("gVCF: 0 of 1 bases have a usable genotype call"),
+                "annotated={annotated}: {out}"
+            );
+            // FT=PASS, `.` or empty supplies no failed-filter evidence.
+            for ft in ["PASS", ".", ""] {
+                let out = answer(ft, annotated);
+                assert!(
+                    out.contains("  - chr7:100 A>T A/T (heterozygous; "),
+                    "annotated={annotated} {ft}: {out}"
+                );
+                assert!(
+                    !out.contains("no usable call"),
+                    "annotated={annotated} {ft}: {out}"
+                );
+            }
         }
     }
 
