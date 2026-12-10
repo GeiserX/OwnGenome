@@ -152,6 +152,27 @@ fn the_viral_lines() {
     );
 }
 
+/// The mode-depth ratio is the HHV-6 integration measure: a partly covered
+/// genome's mode depth is 0, so its row shows `.` there, never a 0.000 beside
+/// a copies-per-cell value from the mean depth.
+#[test]
+fn the_viral_table_shows_the_mode_depth_ratio_for_hhv6_only() {
+    let data = r#"{"hhv6": "no integrated HHV-6", "human_depth": "30.00", "genomes": 5, "found": [
+      {"virus": "HHV-6B", "call": "below threshold", "reads": "40", "breadth": "0.9000",
+       "relative_depth": "0.020", "copies_per_cell": "0.0400"},
+      {"virus": "Human gammaherpesvirus 4", "call": "viral DNA found", "reads": "60", "breadth": "0.1200",
+       "relative_depth": "0.000", "copies_per_cell": "0.0213"}]}"#;
+    let (_, page) = both(&viral_summary(data));
+    let card = frame_of(&page, "viral");
+    assert!(
+        card.contains("<th>Mode depth / human depth (HHV-6)</th>"),
+        "{card}"
+    );
+    assert!(card.contains("<td>0.020</td>"), "{card}");
+    assert!(card.contains("<td>0.0213</td>"), "{card}");
+    assert!(!card.contains("<td>0.000</td>"), "{card}");
+}
+
 /// Follow-up 454: a BAM with no unplaced unmapped read had nothing to look
 /// in, so the report says the genomes were not assessed, never that none
 /// had a read, in both reports.

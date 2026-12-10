@@ -1,0 +1,1 @@
+- The HTML viral table now shows the mode-depth ratio only for HHV-6 rows, where it is the integration measure, under the header "Mode depth / human depth (HHV-6)". Other viruses show a dot there instead of a 0.000 that sat beside a non-zero copies-per-cell value.
