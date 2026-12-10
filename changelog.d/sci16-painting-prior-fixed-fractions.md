@@ -1,0 +1,1 @@
+- Fine-grained ancestry (step 26b): the painted-genome shares in the text, HTML and live reports now say they start from the continental fractions and lean toward them, so they are not a second, independent estimate, and a group the projection put at 0% can barely appear. The painting itself is unchanged.

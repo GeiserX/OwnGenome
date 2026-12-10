@@ -296,7 +296,7 @@
     Iberia                                               60% (50% to 70%)
     Wide                                                  0% (0% to 6%)
   Left out of the model: Oceania (continental and regional group), Papua (regional group), Odd (name) (x group), Plain. The panel has fewer than 12 unrelated reference people for it, so its ancestry is spread over the groups shown.
-  Chromosome painting, share of the painted genome: Africa 30%, West Eurasia 70%
+  Chromosome painting, share of the painted genome: Africa 30%, West Eurasia 70%. These shares start from the continental fractions above, so they lean toward them and are not a second, independent estimate; a group the projection put at 0% can barely appear.
   Each name is a group of reference populations we put together and named, not a nationality. Continental groups are well apart; neighbouring regions are not: splits within Iberia are weak for every method, and Greek and Southern Italian ancestry overlap. Read a regional fraction with its bootstrap range. See docs/26b-ancestry-fine.md.
 
 ## Mitochondrial Haplogroup

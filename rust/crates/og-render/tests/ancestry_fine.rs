@@ -195,3 +195,21 @@ fn without_a_picture_the_card_has_no_image() {
         "no legend without the painting"
     );
 }
+
+/// The painting draws each segment's group from the continental fractions
+/// and keeps them fixed, so both reports say its shares lean toward them
+/// and are not a second estimate.
+#[test]
+fn the_painted_shares_say_they_start_from_the_fractions() {
+    let (txt, page) = reports(&sample("full", true));
+    for doc in [&txt, &page] {
+        assert!(
+            doc.contains(
+                "the painting failed on chr19. These shares start from the continental fractions \
+                 above, so they lean toward them and are not a second, independent estimate; a \
+                 group the projection put at 0% can barely appear."
+            ),
+            "{doc}"
+        );
+    }
+}

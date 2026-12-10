@@ -149,8 +149,18 @@ pub fn painted(d: &Value) -> Result<String, Malformed> {
     if !failed.is_empty() {
         text += &format!("; not painted: the painting failed on {failed}");
     }
+    if has(d, "painting", PATH)? {
+        text += &format!(". {PAINTING_PRIOR}");
+    }
     Ok(text)
 }
+
+/// The painting draws each new segment's group from the continental
+/// fractions and keeps them fixed (og-admix paint), so its shares are not
+/// a second estimate of them.
+pub const PAINTING_PRIOR: &str = "These shares start from the continental fractions above, so they lean \
+     toward them and are not a second, independent estimate; a group the projection put at 0% can \
+     barely appear.";
 
 /// The text report's block.
 pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
