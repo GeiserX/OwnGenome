@@ -253,14 +253,19 @@ fn collect_folder(input: &Input, folder: Folder) -> Result<Value, String> {
 
 /// The sections whose result is a share, a sum or a placement over the
 /// whole genome: a run over a part of it gives a different result that
-/// reads the same.
-pub const GENOME_WIDE: [&str; 6] = [
+/// reads the same. MoChA's negative covers only the chromosomes it read,
+/// the ancient PCA places the sample from the sites it has, and mosdepth's
+/// `total` mean leaves out the contigs with no reads.
+pub const GENOME_WIDE: [&str; 9] = [
     "callability",
     "prs",
     "ancestry_fine",
     "telomere",
     "roh",
     "archaic",
+    "mosaic",
+    "ancient",
+    "coverage",
 ];
 
 /// `scope`: what part of the genome the run called, from the contigs of

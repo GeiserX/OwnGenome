@@ -2,8 +2,8 @@
 //! partial mark on each genome-wide section of a run that covered less.
 //!
 //! A run on a part of the genome (`--intervals`, a sliced VCF or BAM) gives
-//! ROH, archaic, ancestry, PRS, callability and telomere results that read
-//! as whole-genome results. The collector reads the contigs of the sample
+//! ROH, archaic, ancestry, ancient-population, PRS, callability, telomere,
+//! mosaic (MoChA) and mean-depth results that read as whole-genome results. The collector reads the contigs of the sample
 //! VCF's records, writes them as `scope`, and marks each of those sections
 //! "partial: covers N of 22 autosomes" when fewer than 22 are there.
 
@@ -16,13 +16,16 @@ use std::path::PathBuf;
 const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
 
 /// The sections whose result is a share or a sum over the whole genome.
-const GENOME_WIDE: [&str; 6] = [
+const GENOME_WIDE: [&str; 9] = [
     "callability",
     "prs",
     "ancestry_fine",
     "telomere",
     "roh",
     "archaic",
+    "mosaic",
+    "ancient",
+    "coverage",
 ];
 
 struct Dir(PathBuf);
@@ -144,6 +147,28 @@ fn folder(tag: &str, contigs: &[&str]) -> Dir {
           denisovan_segments\t0\ndenisovan_bp\t0\nanalysed_bp\t1000000\n\
           neanderthal_percent\t1.5\ndenisovan_percent\t0.0\n",
     );
+    // Step 51: MoChA assessed the sample and reported no alteration.
+    d.put(
+        "mosaic/S_mocha_summary.tsv",
+        b"metric\tvalue\nstatus\tassessed\nmessage\tno alteration\ncalls_mocha\t0\ncalls_reported\t0\n",
+    );
+    d.put(
+        "mosaic/S_mocha.tsv",
+        b"chrom\tstart\tend\tlength_mb\tarms\ttype\tcell_fraction\tn_hets\tlod_baf_phase\treported\treason\n",
+    );
+    // Step 44: the nearest ancient group in the PCA.
+    d.put(
+        "ancient/S_ancient.tsv",
+        b"rank\tgroup\tn\tdistance\tdates\tcountry\tlocality\n1\tG\t5\t0.01\t3000 BP\tX\tY\n",
+    );
+    // Step 16b: mosdepth's summary, whose total row is the mean depth over
+    // the contigs that have reads.
+    let mut depth = String::from("chrom\tlength\tbases\tmean\tmin\tmax\n");
+    for c in contigs {
+        depth.push_str(&format!("{c}\t1000\t30000\t30.00\t0\t60\n"));
+    }
+    depth.push_str("total\t2000\t60000\t30.00\t0\t60\n");
+    d.put("mosdepth/S.mosdepth.summary.txt", depth.as_bytes());
     d
 }
 
