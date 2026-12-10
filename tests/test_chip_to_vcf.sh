@@ -291,7 +291,10 @@ else fail "het-hit: did not read all 6000 rows"; fi
 # no-call has no genotype to keep and stays out. The third-base het and the
 # multiallelic record are not biallelic SNPs with the GRCh38 base as ALT, so
 # Picard cannot recover them: they stay out as reference mismatches. Each kind
-# has its own count. A control site at 2101 is unchanged.
+# has its own count. Control sites at chr1 2101 and chrX 2101 are unchanged.
+# The chrX control lifts in the first pass, so the lifted file ends with chrX
+# while the rescued file starts again at chr1: the merge must accept a
+# chromosome that comes back in a later file.
 refchange_g="${WORK}/refchange"
 setup_genome "$refchange_g"
 awk 'BEGIN { split("A C G T", base, " "); for (i = 1; i <= 4; i++) next_of[base[i]] = base[i % 4 + 1] }
@@ -322,12 +325,15 @@ refchange_rows=$(awk 'BEGIN { split("A C G T", base, " "); for (i = 1; i <= 4; i
     printf "rs9200007\t1\t2006\t%s%s\n", n[2006], t[2006]
     xb = substr(x, 2001, 1)
     printf "rs9200008\tX\t2001\t%s\n", xb
+    xc = substr(x, 2101, 1)
+    printf "rs9200009\tX\t2101\t%s\n", xc
     # what each should be on GRCh38: the GRCh38 base, then GT with its alleles
     printf "WANT chr1:2001 %s %s/%s 1/1\n", n[2001], b[2001], b[2001]
     printf "WANT chr1:2002 %s %s/%s 1/0\n", n[2002], b[2002], n[2002]
     printf "WANT chr1:2003 %s %s/%s 0/0\n", n[2003], n[2003], n[2003]
     printf "WANT chr1:2101 %s %s/%s 0/0\n", substr(s, 2101, 1), substr(s, 2101, 1), substr(s, 2101, 1)
     printf "WANT chrX:2001 %s %s 1\n", next_of[xb], xb
+    printf "WANT chrX:2101 %s %s 0\n", xc, xc
   }' "${refchange_g}/reference_hg19/human_g1k_v37.fasta")
 grep -v '^WANT' <<<"$refchange_rows" > "${refchange_g}/S1/raw/S1_raw.txt"
 echo "--- refchange: chip-to-vcf.sh S1 23andme"
