@@ -353,7 +353,7 @@
     kidney (APOL1 rs73885319, rs60910145): G0/G1. one G1 (PMID 20647424)
       With G2 (rs71785313): G1/G2. G2 (rs71785313): 1 copy of the deletion called. Two APOL1 risk copies (G1/G2): the high-risk genotype of Genovese 2010, which went with focal segmental glomerulosclerosis and hypertension-attributed kidney failure in African Americans. A risk factor, not a diagnosis.
   APOE and Alzheimer's disease: a risk factor, not a diagnosis. Many people choose not to learn their APOE result; docs/42-traits.md explains it.
-    APOE (rs429358): T/C. e3/e4
+    APOE (rs429358): T/C. e3/e4 (PMID 1)
 
 ## Polygenic Risk Scores
 ---
