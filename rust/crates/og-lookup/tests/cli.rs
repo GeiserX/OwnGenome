@@ -203,7 +203,7 @@ fn a_gene_lists_its_variants_and_its_called_bases() {
     // 100-200, 250, 251-299, 500-520 (the deletion 500-503 and the block
     // 501-520 count once), 650 and 660: 174 of 611 usable bases.
     assert!(
-        out.contains("174 of 611 bases have a usable genotype call (28.5%)"),
+        out.contains("174 of 611 bases of the whole gene span, introns included, have a usable genotype call (28.5%)"),
         "{out}"
     );
     let (_, out) = report("gene", "GENEA", "chr7", 90, 700, &["--gvcf", &g]);
@@ -227,7 +227,9 @@ fn coverage_counts_overlapping_records_once() {
     let (rc, out) = report("gene", "GENED", "chr7", 100, 109, &["--gvcf", &d1]);
     assert_eq!(rc, 0);
     assert!(
-        out.contains("  gVCF: 9 of 10 bases have a usable genotype call (90.0%)"),
+        out.contains(
+            "  gVCF: 9 of 10 bases of the whole gene span, introns included, have a usable genotype call (90.0%)"
+        ),
         "{out}"
     );
 }
@@ -400,4 +402,53 @@ fn opted_out_lookup_refuses_old_summaries_and_hides_secondary_clinvar() {
     assert!(!out.contains("Cardiomyopathy"));
     assert!(out.contains("Breast cancer"));
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Red first: a gene's answer measures its coding exons, which the
+/// whole-span share hides. GENEA's exon 2 (chr7:340-360) has no call, and
+/// exon 3 is 96% read but its first splice-site pair has no call: both are
+/// listed by name. Before, the answer gave only the span's 28.5%.
+#[test]
+fn a_gene_names_its_coding_exons_without_a_usable_call() {
+    let dir = std::env::temp_dir().join(format!("og-lookup-exons-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let exons = dir.join("callability_exons.tsv");
+    std::fs::write(
+        &exons,
+        "# synthetic: start 0-based, end 1-based\nexon\tgene\ttranscript\tchrom\tstart\tend\n\
+         GENEA:exon1\tGENEA\tENST1\tchr7\t99\t150\n\
+         GENEA:exon2\tGENEA\tENST1\tchr7\t339\t360\n\
+         GENEA:exon3\tGENEA\tENST1\tchr7\t247\t299\n\
+         GENEB:exon1\tGENEB\tENST2\tchr7\t99\t150\n",
+    )
+    .unwrap();
+    let ex = exons.to_string_lossy().into_owned();
+    let g = p("g.vcf");
+    let gene = |name: &str, extra: &[&str]| {
+        let mut f = vec!["--gvcf", g.as_str()];
+        f.extend_from_slice(extra);
+        report("gene", name, "chr7", 90, 700, &f).1
+    };
+    let out = gene("GENEA", &["--exons", &ex]);
+    assert!(
+        out.contains("(28.5%)")
+            && out.contains(
+                "  coding exons (3 of the MANE Select transcript, with 2 splice-site bases each side): 101 of 124 bases have a usable genotype call (81.5%)"
+            ),
+        "{out}"
+    );
+    assert!(
+        out.contains("    - GENEA:exon2 chr7:340-360: 0 of 21 bases usable (0.0%)")
+            && out.contains(
+                "    - GENEA:exon3 chr7:248-299: 50 of 52 bases usable (96.2%), an edge base pair (splice site) has no usable call"
+            )
+            && !out.contains("GENEA:exon1 "),
+        "{out}"
+    );
+    // A gene the table has no exons for, and no table: not measured.
+    assert!(gene("GENEZ", &["--exons", &ex]).contains(
+        "coding exons: not measured (callability_exons.tsv has no coding exons of GENEZ"
+    ),);
+    assert!(gene("GENEA", &[]).contains("coding exons: not measured (no coding-exon table given"));
+    std::fs::remove_dir_all(&dir).unwrap();
 }

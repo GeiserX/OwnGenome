@@ -1,5 +1,6 @@
 == GENEX: chrX:900-1100 (GRCh38; GENCODE_50_(GENEX))
-  gVCF: 101 of 201 bases have a usable genotype call (50.2%)
+  gVCF: 101 of 201 bases of the whole gene span, introns included, have a usable genotype call (50.2%)
+  coding exons: not measured (no coding-exon table given; owngenome-lookup.sh passes assets/callability_exons.tsv)
   variants called in the gene (annotated VCF):
   - chrX:1000 G>A A (hemizygous; rs4004,rs4005; depth 12, QUAL 44)
       gene: GENEX
