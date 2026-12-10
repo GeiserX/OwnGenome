@@ -1,0 +1,1 @@
+- The README and the pipeline overview now say step 10 gives relative telomere content, not a telomere length. TelomereHunter reports telomeric reads per million GC-matched reads, which the report already labels as relative content.
