@@ -564,7 +564,7 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
         let mut summary_text = match category {
             "carrier" => match matched_condition {
                 Some(name) => format!(
-                    "ClinVar lists one {lower} {gene} variant for {name}. Ask a genetic counsellor about reproductive risk and whether testing a partner would help."
+                    "{confirmed} It is listed for {name}. Ask a genetic counsellor about reproductive risk and whether testing a partner would help."
                 ),
                 None => format!(
                     "{confirmed} This is a possible carrier finding from the recessive panel. The ClinVar condition is unspecified. Ask a genetic counsellor to confirm the condition and what the variant means."
