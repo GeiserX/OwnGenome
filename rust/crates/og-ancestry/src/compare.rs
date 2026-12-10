@@ -143,6 +143,10 @@ fn rows_set(rows: Option<&Rows>, chrom: &str) -> Set {
 fn read_mine(path: &str, into: &mut Rows) -> Result<()> {
     let mut first = true;
     lines(Path::new(path), |line| {
+        // Step 43 writes a `# lod: ...` note above the header.
+        if line.starts_with('#') {
+            return Ok(());
+        }
         let c: Vec<&str> = line.split('\t').collect();
         if std::mem::take(&mut first) {
             if c.len() < 5 || c[..5] != SEGMENT_HEADER {
@@ -592,6 +596,30 @@ mod tests {
         assert!(
             out.contains("x: 300 bp, 0.86 times the released A figure;"),
             "{out}"
+        );
+    }
+
+    #[test]
+    fn the_comment_line_above_the_header_is_skipped() {
+        let d = setup("comment");
+        put(
+            &d,
+            "mine.tsv",
+            &format!(
+                "# lod: the highest IBDmix LOD among the calls merged into the segment\n{MINE}"
+            ),
+        );
+        let (code, out, err) = run_cmp(&d, &[]);
+        assert_eq!(code, 0, "{err}");
+        assert!(
+            out.contains("x: 300 bp, 0.86 times the released A figure;"),
+            "{out}"
+        );
+        put(&d, "mine.tsv", "# lod: a note only\n");
+        assert_eq!(
+            run_cmp(&d, &[]).0,
+            1,
+            "a note without a header is no segments file"
         );
     }
 
