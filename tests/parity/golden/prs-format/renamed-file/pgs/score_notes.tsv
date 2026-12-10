@@ -1,2 +1,2 @@
-pgs_id	applies_to	ambiguous_rows	ambiguous
-PGS000008	male	0	dropped
+pgs_id	applies_to	ambiguous_rows	ambiguous	ambiguous_variance_pct	ambiguous_largest
+PGS000008	male	0	dropped		

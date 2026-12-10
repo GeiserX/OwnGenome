@@ -1,2 +1,2 @@
-pgs_id	applies_to	ambiguous_rows	ambiguous
-PGS000003		2	kept
+pgs_id	applies_to	ambiguous_rows	ambiguous	ambiguous_variance_pct	ambiguous_largest
+PGS000003		2	kept		

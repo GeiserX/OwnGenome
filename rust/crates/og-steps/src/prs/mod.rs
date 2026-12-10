@@ -50,7 +50,9 @@ use std::path::{Path, PathBuf};
 
 /// Beside the scores: per score its chrX rows and whether they were scored.
 pub const CHRX_FILE: &str = "chrx_rows.tsv";
-/// Beside the scores: per score the sex it applies to and its ambiguous rows.
+/// Beside the scores: per score the sex it applies to, its ambiguous rows, and
+/// for those left out the share of the score's variance they carry and the
+/// one with the largest weight.
 pub const SCORE_NOTES_FILE: &str = "score_notes.tsv";
 /// Beside the scores: per score its PGS Catalog evaluations.
 pub const EVALS_FILE: &str = "score_evaluations.tsv";
@@ -356,14 +358,19 @@ pub fn run(a: &Args, out: &mut impl Write) -> Result<(), String> {
         text += &format!("{}\t{}\t{chrx}\n", s.pid, s.chrx);
     }
     write(CHRX_FILE, text)?;
-    let mut text = String::from("pgs_id\tapplies_to\tambiguous_rows\tambiguous\n");
+    let mut text = String::from(
+        "pgs_id\tapplies_to\tambiguous_rows\tambiguous\tambiguous_variance_pct\tambiguous_largest\n",
+    );
     for (s, _) in &done {
         text += &format!(
-            "{}\t{}\t{}\t{}\n",
+            "{}\t{}\t{}\t{}\t{}\t{}\n",
             s.pid,
             labels.applies_to(&s.pid).unwrap_or(""),
             s.ambiguous,
-            s.fate.as_str()
+            s.fate.as_str(),
+            s.left_out_pct
+                .map_or_else(String::new, |v| pycompat::fmt::fixed(v, 1)),
+            s.left_out_largest
         );
     }
     write(SCORE_NOTES_FILE, text)?;
@@ -482,11 +489,38 @@ mod tests {
         );
         assert_eq!(
             fs::read_to_string(d.0.join("pgs/score_notes.tsv")).expect("notes"),
-            "pgs_id\tapplies_to\tambiguous_rows\tambiguous\nPGS1\tfemale\t1\tdropped\n"
+            "pgs_id\tapplies_to\tambiguous_rows\tambiguous\tambiguous_variance_pct\tambiguous_largest\n\
+             PGS1\tfemale\t1\tdropped\t64.0\t1:3\n"
         );
         assert_eq!(
             fs::read_to_string(d.0.join("pgs/chrx_rows.tsv")).expect("chrx"),
             "pgs_id\tchrx_rows\tchrx\nPGS1\t1\tscored\n"
+        );
+    }
+
+    #[test]
+    fn notes_the_variance_share_and_largest_weight_of_dropped_ambiguous_rows() {
+        let d = Dir::new("left-out");
+        fs::create_dir_all(d.0.join("in")).expect("in");
+        // rs2 and rs3 are A/T and C/G. By the AFR frequencies they carry
+        // (0.25*0.5 + 0.04*0.5) / (1*0.18 + 0.125 + 0.02) = 44.6% of the
+        // variance, by the EUR ones 3.8%; the larger is noted.
+        fs::write(
+            d.0.join("in/PGS3.txt"),
+            "#HmPOS_build=GRCh38
+\
+             rsID\thm_chr\thm_pos\teffect_allele\tother_allele\teffect_weight\t\
+             allelefrequency_effect_European\tallelefrequency_effect_African\n\
+             rs1\t1\t10\tA\tG\t1.0\t0.5\t0.1\n\
+             rs2\t1\t20\tA\tT\t0.5\t0\t0.5\n\
+             rs3\t1\t30\tC\tG\t-0.2\t0.5\t0.5\n",
+        )
+        .expect("score");
+        run(&args(&d.0, &[]), &mut Vec::new()).expect("run");
+        assert_eq!(
+            fs::read_to_string(d.0.join("pgs/score_notes.tsv")).expect("notes"),
+            "pgs_id\tapplies_to\tambiguous_rows\tambiguous\tambiguous_variance_pct\tambiguous_largest\n\
+             PGS3\t\t2\tdropped\t44.6\trs2\n"
         );
     }
 
@@ -560,7 +594,7 @@ mod tests {
         assert!(
             fs::read_to_string(d.0.join("pgs/score_notes.tsv"))
                 .expect("notes")
-                .ends_with("\t1\tdropped, strand check failed\n")
+                .ends_with("\t1\tdropped, strand check failed\t25.0\t1:3\n")
         );
     }
 

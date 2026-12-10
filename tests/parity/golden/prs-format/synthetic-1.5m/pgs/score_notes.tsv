@@ -1,9 +1,9 @@
-pgs_id	applies_to	ambiguous_rows	ambiguous
-PGS900001		63	dropped
-PGS900002	female	49649	dropped
-PGS900003	male	36928	dropped
-PGS900004		24658	dropped
-PGS900005		12358	dropped
-PGS900006		6214	dropped
-PGS900007		1208	dropped
-PGS900008		49515	dropped
+pgs_id	applies_to	ambiguous_rows	ambiguous	ambiguous_variance_pct	ambiguous_largest
+PGS900001		63	dropped	5.3	rs615
+PGS900002	female	49649	dropped	12.9	rs74946
+PGS900003	male	36928	dropped	12.6	rs95861
+PGS900004		24658	dropped	12.6	rs67246
+PGS900005		12358	dropped	12.8	rs2758
+PGS900006		6214	dropped	12.8	rs43126
+PGS900007		1208	dropped	12.4	rs4475
+PGS900008		49515	dropped	12.7	rs381975

@@ -2202,7 +2202,8 @@ fn prs_format_copies_the_legacy_score_evaluations_and_applies_to() {
         assert_eq!(
             fs::read_to_string(out.join(prs::SCORE_NOTES_FILE)).unwrap(),
             format!(
-                "pgs_id\tapplies_to\tambiguous_rows\tambiguous\nPGS000018\t{applies_to}\t0\tdropped\n"
+                "pgs_id\tapplies_to\tambiguous_rows\tambiguous\tambiguous_variance_pct\tambiguous_largest\n\
+                 PGS000018\t{applies_to}\t0\tdropped\t\t\n"
             )
         );
         assert_eq!(

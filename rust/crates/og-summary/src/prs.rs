@@ -70,6 +70,9 @@ pub const WITHHELD: &str = "percentile withheld: the input lists variants only";
 /// flags a placement as low-confidence only when the top probability is under
 /// 0.5, so a sample at 0.55 and 0.45 was placed among one group with no word.
 pub const MIXED_MIN: f64 = 0.2;
+/// Above this share (percent) of a score's variance left out as
+/// strand-ambiguous rows, the published effect of the full score is qualified.
+pub const LEFT_OUT_MAX_PCT: f64 = 5.0;
 
 /// Sex_Check of a sex-specific score.
 pub const SEX_APPLIES: &str = "applies";
@@ -427,6 +430,22 @@ pub fn mixed(probs: &[(String, f64)], population: &str) -> Option<(bool, String)
     Some((by[1].1 >= MIXED_MIN, second))
 }
 
+/// What qualifies a published effect when the strand-ambiguous rows left out
+/// of the score carry more than [`LEFT_OUT_MAX_PCT`] of its variance: the
+/// effect was measured on the full score, not on the one scored here.
+fn left_out_note(n: &str, largest: &str, fate: &str) -> String {
+    let why = if fate.contains("strand check failed") {
+        "the score failed the strand check, so they could not be kept"
+    } else {
+        "PRS_KEEP_AMBIGUOUS=true (--prs_keep_ambiguous in Nextflow) keeps them on a run with a gVCF"
+    };
+    format!(
+        "published for the full score; {n} strand-ambiguous variants, including {largest} \
+         (the largest weight left out), were left out, so this effect overstates what was \
+         scored; {why}"
+    )
+}
+
 /// The table rows and the ancestry rows (key, value).
 pub fn table(i: &Inputs) -> Result<(Vec<TableRow>, Ancestry), String> {
     let totals = totals(i.scores)?;
@@ -450,12 +469,27 @@ pub fn table(i: &Inputs) -> Result<(Vec<TableRow>, Ancestry), String> {
             Ok(())
         })?;
     }
-    let (mut applies, mut ambig) = (HashMap::new(), HashMap::new());
+    let (mut applies, mut ambig, mut left_out) = (HashMap::new(), HashMap::new(), HashMap::new());
     if is_file(side(SCORE_NOTES_FILE)) {
         each_row(&side(SCORE_NOTES_FILE), '\t', |r| {
             let pid = get(&r, "pgs_id").to_owned();
             let n = r.get("ambiguous_rows").unwrap_or(Some(""));
             applies.insert(pid.clone(), get(&r, "applies_to").to_owned());
+            // Files written before these columns existed have none.
+            let pct = r.get("ambiguous_variance_pct").flatten().unwrap_or("");
+            if let Ok(pct) = float(pct)
+                && pct > LEFT_OUT_MAX_PCT
+            {
+                let fate = r.get("ambiguous").flatten().unwrap_or("");
+                left_out.insert(
+                    pid.clone(),
+                    left_out_note(
+                        get(&r, "ambiguous_rows"),
+                        get(&r, "ambiguous_largest"),
+                        fate,
+                    ),
+                );
+            }
             let v = if n != Some("") && n != Some("0") {
                 format!("{} {}", shown(Some(n), ""), shown(r.get("ambiguous"), ""))
             } else {
@@ -619,6 +653,10 @@ pub fn table(i: &Inputs) -> Result<(Vec<TableRow>, Ancestry), String> {
                 .find(|e| e.ancestry == g)
                 .map(|e| format!("{} ({}, {})", e.effect, e.ancestry, e.ppm))
                 .unwrap_or_default()
+        };
+        let eff = match left_out.get(pid) {
+            Some(n) if !eff.is_empty() => format!("{eff}; {n}"),
+            _ => eff,
         };
         let evaluated_in: Vec<&str> = ev.iter().map(|e| e.ancestry.as_str()).collect();
         let label = label.clone().unwrap_or_else(|| pid.clone());

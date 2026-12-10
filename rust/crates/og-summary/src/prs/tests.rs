@@ -1043,3 +1043,74 @@ fn comment_only_scoring_file_does_not_report_negative_total() {
     assert_eq!(rows[0][4], "0", "Variants_Total must not be negative");
     assert_eq!(rows[0][5], "0.0", "Matched_Pct must not be negative");
 }
+
+/// The Effect cell of PGS000001 (EUR, HR 1.53) with these score notes.
+fn effect_with_notes(d: &Dir, notes: &str) -> String {
+    let pgs = two_scores(d);
+    d.put("pgs/score_notes.tsv", notes);
+    results(d, "adj", true);
+    let (res, out) = (d.path("adj"), d.path("out.tsv"));
+    let (code, _, stderr) = run(
+        cli,
+        &[
+            "--sample",
+            "S",
+            "--sampleset",
+            "sample",
+            "--input-kind",
+            "gvcf",
+            "--results",
+            &res,
+            "--scores",
+            &pgs,
+            "--panel",
+            "p",
+            "--out",
+            &out,
+        ],
+    );
+    assert_eq!((code, stderr.as_str()), (0, ""));
+    let rows: Vec<Vec<String>> = std::fs::read_to_string(&out)
+        .unwrap()
+        .lines()
+        .map(|l| l.split('\t').map(str::to_owned).collect())
+        .collect();
+    cell(&rows, 1, "Effect").to_owned()
+}
+
+#[test]
+fn a_published_effect_is_qualified_when_dropped_ambiguous_rows_carry_much_of_the_score() {
+    let head = "pgs_id\tapplies_to\tambiguous_rows\tambiguous\tambiguous_variance_pct\tambiguous_largest\n";
+    let d = Dir::new("prs-left-out");
+    assert_eq!(
+        effect_with_notes(
+            &d,
+            &format!("{head}PGS000001\t\t31\tdropped\t8.6\trs11571833\n")
+        ),
+        "HR 1.53 (EUR, PPM000591); published for the full score; 31 strand-ambiguous \
+         variants, including rs11571833 (the largest weight left out), were left out, so \
+         this effect overstates what was scored; PRS_KEEP_AMBIGUOUS=true \
+         (--prs_keep_ambiguous in Nextflow) keeps them on a run with a gVCF"
+    );
+    let d = Dir::new("prs-left-out-strand");
+    assert!(
+        effect_with_notes(
+            &d,
+            &format!("{head}PGS000001\t\t3\tdropped, strand check failed\t12.0\t1:3\n")
+        )
+        .ends_with("including 1:3 (the largest weight left out), were left out, so this effect overstates what was scored; the score failed the strand check, so they could not be kept")
+    );
+    // At or below 5%, kept rows, and notes written before the share existed:
+    // the effect as published.
+    for (i, notes) in [
+        format!("{head}PGS000001\t\t2\tdropped\t5.0\trs1\n"),
+        format!("{head}PGS000001\t\t2\tkept\t\t\n"),
+        "pgs_id\tapplies_to\tambiguous_rows\tambiguous\nPGS000001\t\t2\tdropped\n".to_owned(),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let d = Dir::new(&format!("prs-left-out-none-{i}"));
+        assert_eq!(effect_with_notes(&d, notes), "HR 1.53 (EUR, PPM000591)");
+    }
+}

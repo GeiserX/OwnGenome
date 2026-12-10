@@ -58,6 +58,12 @@ pub struct Summary {
     pub chrx: u64,
     pub ambiguous: u64,
     pub fate: Ambiguous,
+    /// The share of the score's variance, in percent, that the ambiguous rows
+    /// left out carry; `None` when none is left out or no weight is a number.
+    pub left_out_pct: Option<f64>,
+    /// The rsID (else chr:pos) of the left-out ambiguous row with the largest
+    /// absolute weight; empty when none is left out.
+    pub left_out_largest: String,
     /// Strand check counts (with a reference only).
     pub agree: u64,
     pub flipped: u64,
@@ -142,6 +148,9 @@ struct Columns {
     other: Option<usize>,
     inferred: Option<usize>,
     models: [Option<usize>; 2],
+    rsid: Option<usize>,
+    /// The `allelefrequency_effect*` columns (overall or per ancestry).
+    freqs: Vec<usize>,
 }
 
 impl Columns {
@@ -157,6 +166,10 @@ impl Columns {
             other: at("other_allele"),
             inferred: at("hm_inferOtherAllele"),
             models: [at(MODELS[0]), at(MODELS[1])],
+            rsid: at("rsID").or_else(|| at("hm_rsID")),
+            freqs: (0..names.len())
+                .filter(|&i| names[i].starts_with("allelefrequency_effect"))
+                .collect(),
             names,
         }
     }
@@ -291,6 +304,69 @@ impl Strand {
             self.flipped += 1;
         }
         Ok(())
+    }
+}
+
+/// How much of a score's variance its left-out ambiguous rows carry: per
+/// `allelefrequency_effect*` column, the sum of w^2 * 2p(1-p) over the rows
+/// with a frequency there, and the largest share of these (the columns are
+/// often per ancestry, and the share differs by ancestry); the sum of w^2
+/// when no row has a frequency.
+#[derive(Default)]
+struct LeftOut {
+    plain: (f64, f64),
+    by_freq: Vec<(f64, f64)>,
+    largest: Option<(f64, String)>,
+}
+
+impl LeftOut {
+    fn add(&mut self, r: &Row, c: &Columns, p: &Placed, out: bool) {
+        let Ok(w) = pycompat::num::parse_float(p.weight) else {
+            return;
+        };
+        if !w.is_finite() {
+            return;
+        }
+        let w2 = w * w;
+        let add = |t: &mut (f64, f64), v: f64| {
+            t.1 += v;
+            if out {
+                t.0 += v;
+            }
+        };
+        add(&mut self.plain, w2);
+        self.by_freq.resize(c.freqs.len(), (0.0, 0.0));
+        for (t, &i) in self.by_freq.iter_mut().zip(&c.freqs) {
+            if let Ok(f) = pycompat::num::parse_float(r.get(Some(i)))
+                && (0.0..=1.0).contains(&f)
+            {
+                add(t, w2 * 2.0 * f * (1.0 - f));
+            }
+        }
+        if out && self.largest.as_ref().is_none_or(|(m, _)| w.abs() > *m) {
+            let id = r.get(c.rsid);
+            let id = if id.is_empty() || id == "." {
+                format!("{}:{}", p.chrom, p.pos)
+            } else {
+                id.to_owned()
+            };
+            self.largest = Some((w.abs(), id));
+        }
+    }
+
+    /// The share in percent, and the row with the largest weight.
+    fn result(self) -> (Option<f64>, String) {
+        let Some((_, id)) = self.largest else {
+            return (None, String::new());
+        };
+        let pct = |v: Vec<(f64, f64)>| {
+            v.into_iter()
+                .filter(|(_, all)| *all > 0.0)
+                .map(|(out, all)| 100.0 * out / all)
+                .fold(None, |m: Option<f64>, v| Some(m.map_or(v, |m| m.max(v))))
+        };
+        let share = pct(self.by_freq).or_else(|| pct(vec![self.plain]));
+        (share, id)
     }
 }
 
@@ -460,7 +536,10 @@ pub fn format(
         fate,
         agree: s.strand.agree,
         flipped: s.strand.flipped,
+        left_out_pct: None,
+        left_out_largest: String::new(),
     };
+    let mut left_out = LeftOut::default();
     let mut counts = Counts::default();
     let mut mine = ScoreAlleles::default();
     let mut lines = lines(path)?;
@@ -488,6 +567,7 @@ pub fn format(
             if amb {
                 sum.ambiguous += 1;
             }
+            left_out.add(&row, &cols, &p, amb && fate != Ambiguous::Kept);
             if !(amb && fate == Ambiguous::StrandCheckFailed) {
                 writeln!(
                     w,
@@ -517,6 +597,7 @@ pub fn format(
     }
     sum.off_autosomes = counts.off;
     sum.chrx = counts.x;
+    (sum.left_out_pct, sum.left_out_largest) = left_out.result();
     if sum.written == 0 {
         // The temporary file goes with the dropped writer.
         return Err(format!(

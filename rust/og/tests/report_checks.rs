@@ -187,7 +187,9 @@ fn formatted(
     );
     put(
         &format!("{out}/score_notes.tsv"),
-        &format!("pgs_id\tapplies_to\tambiguous_rows\tambiguous\n{pid}\t{applies}\t{amb}\n"),
+        &format!(
+            "pgs_id\tapplies_to\tambiguous_rows\tambiguous\tambiguous_variance_pct\tambiguous_largest\n{pid}\t{applies}\t{amb}\n"
+        ),
     );
     let ev = if evals.is_empty() {
         String::new()
@@ -375,7 +377,7 @@ fn prs_format_writes_the_folder_pgsc_calc_reads() {
         1,
         "left out",
         "",
-        "0\tdropped",
+        "0\tdropped\t\t",
         "",
     );
     og_writes(
@@ -412,7 +414,7 @@ fn prs_format_writes_the_folder_pgsc_calc_reads() {
         1,
         "scored",
         "",
-        "0\tdropped",
+        "0\tdropped\t\t",
         "",
     );
     og_writes(
@@ -526,7 +528,7 @@ fn prs_format_writes_the_folder_pgsc_calc_reads() {
         (
             0,
             vec!["2".into(), "3".into(), "4".into(), "5".into()],
-            vec!["PGS000003\t\t2\tdropped".into()]
+            vec!["PGS000003\t\t2\tdropped\t50.0\t1:3".into()]
         ),
         "4d: default: the 2 ambiguous rows are written and counted as dropped"
     );
@@ -535,7 +537,7 @@ fn prs_format_writes_the_folder_pgsc_calc_reads() {
         (
             0,
             vec!["2".into(), "3".into(), "4".into(), "5".into()],
-            vec!["PGS000003\t\t2\tkept".into()]
+            vec!["PGS000003\t\t2\tkept\t\t".into()]
         ),
         "4d: --keep-ambiguous, every other row agrees with the reference: kept"
     );
@@ -544,7 +546,7 @@ fn prs_format_writes_the_folder_pgsc_calc_reads() {
         (
             0,
             vec!["2".into(), "5".into(), "7".into()],
-            vec!["PGS000003\t\t2\tdropped, strand check failed".into()]
+            vec!["PGS000003\t\t2\tdropped, strand check failed\t40.0\t1:3".into()]
         ),
         "4d: --keep-ambiguous, a row that agrees only on the other strand: the ambiguous rows are left out"
     );
@@ -566,7 +568,7 @@ fn prs_format_writes_the_folder_pgsc_calc_reads() {
         0,
         "left out",
         "",
-        "2\tdropped",
+        "2\tdropped\t50.0\t1:3",
         "",
     );
     og_writes(
@@ -592,7 +594,7 @@ fn score_folder(dir: &str) {
         1,
         "left out",
         "",
-        "0\tdropped",
+        "0\tdropped\t\t",
         "",
     );
     put_gz(
@@ -801,7 +803,7 @@ fn prs_table_reads_pgsc_calc_and_the_reports_show_sex_specific_scores() {
             1,
             "left out",
             applies,
-            "0\tdropped",
+            "0\tdropped\t\t",
             evals,
         );
         og_writes(
@@ -933,7 +935,7 @@ fn prs_table_reads_pgsc_calc_and_the_reports_show_sex_specific_scores() {
         0,
         "left out",
         "",
-        "2\tdropped",
+        "2\tdropped\t50.0\t1:3",
         "",
     );
     put(
@@ -978,7 +980,7 @@ fn prs_table_reads_pgsc_calc_and_the_reports_show_sex_specific_scores() {
         1,
         "scored",
         "",
-        "0\tdropped",
+        "0\tdropped\t\t",
         "",
     );
     pgsc_results(&wp("xpanel"), true, "PGS000001");

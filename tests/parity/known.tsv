@@ -793,3 +793,15 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+prs-format	basic	pgs/score_notes.tsv	Two new columns: the share of the score variance and the largest-weight row of the strand-ambiguous rows left out, which og prs table uses to qualify the published effect.
+prs-format	evaluations-and-sexes	pgs/score_notes.tsv	Two new columns: the share of the score variance and the largest-weight row of the strand-ambiguous rows left out, which og prs table uses to qualify the published effect.
+prs-format	ids-subset	pgs/score_notes.tsv	Two new columns: the share of the score variance and the largest-weight row of the strand-ambiguous rows left out, which og prs table uses to qualify the published effect.
+prs-format	keep-ambiguous-fail	pgs/score_notes.tsv	Two new columns: the share of the score variance and the largest-weight row of the strand-ambiguous rows left out, which og prs table uses to qualify the published effect.
+prs-format	keep-ambiguous-pass	pgs/score_notes.tsv	Two new columns: the share of the score variance and the largest-weight row of the strand-ambiguous rows left out, which og prs table uses to qualify the published effect.
+prs-format	keep-x	pgs/score_notes.tsv	Two new columns: the share of the score variance and the largest-weight row of the strand-ambiguous rows left out, which og prs table uses to qualify the published effect.
+prs-format	late-header-crlf	pgs/score_notes.tsv	Two new columns: the share of the score variance and the largest-weight row of the strand-ambiguous rows left out, which og prs table uses to qualify the published effect.
+prs-format	odd-positions	pgs/score_notes.tsv	Two new columns: the share of the score variance and the largest-weight row of the strand-ambiguous rows left out, which og prs table uses to qualify the published effect.
+prs-format	renamed-file	pgs/score_notes.tsv	Two new columns: the share of the score variance and the largest-weight row of the strand-ambiguous rows left out, which og prs table uses to qualify the published effect.
+prs-format	several	pgs/score_notes.tsv	Two new columns: the share of the score variance and the largest-weight row of the strand-ambiguous rows left out, which og prs table uses to qualify the published effect.
+prs-format	synthetic-1.5m-strand	pgs/score_notes.tsv	Two new columns: the share of the score variance and the largest-weight row of the strand-ambiguous rows left out, which og prs table uses to qualify the published effect.
+prs-format	synthetic-1.5m	pgs/score_notes.tsv	Two new columns: the share of the score variance and the largest-weight row of the strand-ambiguous rows left out, which og prs table uses to qualify the published effect.
