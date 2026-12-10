@@ -140,7 +140,7 @@ The rules follow Sollid 1989 (J Exp Med, PMID 2909659), which tied coeliac disea
 |---|---|---|---|
 | HLA-A\*31:01 | drug | carbamazepine hypersensitivity reactions in Europeans | McCormack 2011, PMID 21428769 |
 | HLA-B\*15:02 | drug | carbamazepine Stevens-Johnson syndrome in Han Chinese | Chung 2004, PMID 15057820 |
-| HLA-B\*57:01 | drug | abacavir hypersensitivity; flucloxacillin liver injury | Mallal 2008, PMID 18256392; Daly 2009, PMID 19483685 |
+| HLA-B\*57:01 | drug | abacavir hypersensitivity; flucloxacillin liver injury (rare even in carriers; routine testing before flucloxacillin is not recommended) | Mallal 2008, PMID 18256392; Daly 2009, PMID 19483685 |
 | HLA-B\*58:01 | drug | allopurinol severe skin reactions | Hung 2005, PMID 15743917 |
 | HLA-B\*27 | disease | ankylosing spondylitis | Brewerton 1973, PMID 4123836; Schlosstein 1973, PMID 4688372 |
 | HLA-C\*06:02 | disease | psoriasis | Nair 2006, PMID 16642438 |
