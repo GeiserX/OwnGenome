@@ -20,7 +20,8 @@
 #            clinvar_conflicting (step 06's conflicting subset: its ##fileDate
 #            and sha256, or "not installed"), gnomad_mito
 #            (step 20's gnomAD chrM sites, installed or not), vep_cache,
-#            pcgr_bundle, cpsr_clinvar_release (the ClinVar release in the PCGR
+#            pcgr_bundle, annotsv_bundle (step 05's AnnotSV bundle: the
+#            pinned release, installed or not), cpsr_clinvar_release (the ClinVar release in the PCGR
 #            bundle CPSR uses), pypgx_bundle, ancestry_panel (pgsc_calc's panel,
 #            installed or not), hla_database (the newest IPD-IMGT/HLA release
 #            named in the hla.dat the run used), pgs:<ID> (the header lines of
@@ -188,6 +189,15 @@ elif [ -d "${GENOME_DIR}/pcgr_data/${PCGR_DATA_BUNDLE}/data" ]; then
   cpsr_clinvar="not found (the PCGR bundle has no data/grch38/.METADATA/tsv)"
 fi
 row data cpsr_clinvar_release "$cpsr_clinvar"
+# Step 05's AnnotSV bundle (ClinGen dosage, OMIM morbid genes, the known
+# pathogenic and benign SV sets), which grades every SV class. Its release is
+# the pin ANNOTSV_ANNOTATIONS_VERSION; setup keeps a bundle already in place,
+# so after a bump the older one stays until annotsv_annotations/ is moved.
+if [ -d "${GENOME_DIR}/annotsv_annotations/Annotations_Human/Genes/GRCh38" ]; then
+  row data annotsv_bundle "Annotations_Human_${ANNOTSV_ANNOTATIONS_VERSION} pinned, annotsv_annotations/ installed"
+else
+  row data annotsv_bundle "Annotations_Human_${ANNOTSV_ANNOTATIONS_VERSION} pinned, not installed (setup.sh --annotsv-data)"
+fi
 bundle="${GENOME_DIR}/reference/pypgx-bundle"
 if [ -d "$bundle" ]; then
   ref=$(git -C "$bundle" describe --tags --always 2>/dev/null || echo "present, not a git checkout")
