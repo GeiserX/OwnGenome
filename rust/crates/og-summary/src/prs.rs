@@ -617,7 +617,7 @@ pub fn table(i: &Inputs) -> Result<(Vec<TableRow>, Ancestry), String> {
         } else {
             ev.iter()
                 .find(|e| e.ancestry == g)
-                .map(|e| format!("{} ({}, {})", e.effect, e.ancestry, e.ppm))
+                .map(Eval::shown)
                 .unwrap_or_default()
         };
         let evaluated_in: Vec<&str> = ev.iter().map(|e| e.ancestry.as_str()).collect();

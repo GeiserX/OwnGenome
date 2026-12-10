@@ -211,6 +211,30 @@ fn panel_percentile_group_effect_and_ancestry() {
     );
 }
 
+/// With the list's context columns, the effect says what it compares, its
+/// 95% CI and the outcome the evaluation measured.
+#[test]
+fn the_effect_carries_its_contrast_interval_and_outcome() {
+    let d = Dir::new("prs-effect-context");
+    let pgs = two_scores(&d);
+    d.put(
+        "pgs/score_evaluations.tsv",
+        "pgs_id\tppm_id\tancestry\teffect\teffect_ci\teffect_contrast\toutcome\n\
+         PGS000001\tPPM014751;PPM014754\tEUR;EAS\tOR 1.57;OR 1.32\t1.55-1.60;0.99-1.77\tper SD;per SD\t\
+         pediatric asthma;pediatric asthma\n",
+    );
+    results(&d, "adj", true);
+    let res = d.path("adj");
+    let (code, stdout, _, rows) = go(&d, &["--results", &res, "--scores", &pgs, "--panel", "p"]);
+    assert_eq!(code, 0);
+    let want = "OR 1.57 per SD (95% CI 1.55-1.60), pediatric asthma (EUR, PPM014751)";
+    assert_eq!(rows[1][13], want);
+    assert!(
+        stdout.contains(&format!("effect in that group {want}\n")),
+        "{stdout}"
+    );
+}
+
 #[test]
 fn a_score_for_the_other_sex_keeps_its_sum_and_loses_its_percentile() {
     let d = Dir::new("prs-sex");

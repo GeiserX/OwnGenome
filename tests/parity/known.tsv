@@ -793,3 +793,48 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# Intentional report-render expectations after the PRS effect footnote names the contrast, interval and outcome.
+report-render	c-full	c-full.txt	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	c-float-nan	c-float-nan.txt	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	c-float-inf	c-float-inf.txt	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	c-float--inf	c-float--inf.txt	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	all	all.txt	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	all-history	all-history.txt	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	a-full	a-full.html	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	a-full	a-full.txt	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	a-stale	a-stale.html	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	a-stale	a-stale.txt	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	a-escape	a-escape.html	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	a-escape	a-escape.txt	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	a-painting	a-painting.html	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	a-painting	a-painting.txt	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	a-no-painting	a-no-painting.html	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	a-no-painting	a-no-painting.txt	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	a-prs-sex	a-prs-sex.html	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	a-prs-sex	a-prs-sex.txt	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	a-y-calls	a-y-calls.html	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	a-y-calls	a-y-calls.txt	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	a-since	a-since.html	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	a-since	a-since.txt	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	a-numbers	a-numbers.txt	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	s-sexloss-detected	s-sexloss-detected.html	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	s-sexloss-detected	s-sexloss-detected.txt	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	s-sexloss-chrx	s-sexloss-chrx.html	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	s-sexloss-chrx	s-sexloss-chrx.txt	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	s-sexloss-odd	s-sexloss-odd.html	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	s-sexloss-odd	s-sexloss-odd.txt	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.html	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.txt	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.html	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.txt	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	s-sexloss-failed	s-sexloss-failed.html	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	s-sexloss-failed	s-sexloss-failed.txt	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	s-consumer-reasons	s-consumer-reasons.html	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	s-consumer-reasons	s-consumer-reasons.txt	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	s-consumer-stale	s-consumer-stale.html	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	s-consumer-stale	s-consumer-stale.txt	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	s-sv-stale	s-sv-stale.html	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	s-sv-stale	s-sv-stale.txt	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	s-sv-mixed	s-sv-mixed.html	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit
+report-render	s-sv-mixed	s-sv-mixed.txt	the PRS footnote says the effect shows what the ratio compares, its 95% CI and the measured outcome, and no longer sends the reader to the PPM page for the unit

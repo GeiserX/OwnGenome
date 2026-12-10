@@ -25,19 +25,26 @@
 # true), and setup.sh downloads it only with --prs-academic or --everything.
 # scripts/ci/check-pgs-labels.sh compares the column with the API and fails
 # on any other licence text.
-pgs_id	trait_reported	applies_to	ppm_id	ancestry	effect	licence
-PGS000018	Coronary artery disease		PPM000591;PPM000594;PPM000597	EUR;AFR;AMR	HR 1.53;HR 1.27;HR 1.53	author
-PGS000014	Type 2 diabetes (T2D)		PPM021437;PPM021589;PPM021615;PPM021635	EUR;AFR;EAS;SAS	OR 1.71;OR 1.27;OR 1.28;OR 1.48	academic-research
-PGS000004	Breast cancer	female	PPM000004	EUR	OR 1.61	author
-PGS000662	Prostate cancer	male	PPM022982;PPM015482	EUR;AFR	HR 1.72;OR 1.86	author
-PGS000016	Atrial fibrillation		PPM014988	EUR	HR 1.4	academic-research
-PGS000334	Late-onset Alzheimer’s disease		PPM022981	EUR	HR 1.93	author
-PGS000027	Body mass index (BMI)					academic-research
-PGS000017	Inflammatory bowel disease					academic-research
-PGS000055	Colorectal cancer					author
-PGS002257	Systolic blood pressure					author
-PGS000065	LDL cholesterol					author
-PGS000064	HDL cholesterol					author
-PGS000066	Triglycerides (TG)					author
-PGS002727	Asthma		PPM014751;PPM014752;PPM014753;PPM014754;PPM014755	EUR;AFR;AMR;EAS;SAS	OR 1.57;OR 1.43;OR 1.63;OR 1.32;OR 1.32	author
-PGS002802	Height					author
+# effect_ci, effect_contrast and outcome say what each effect is, one entry
+# per evaluation in the order of ppm_id: its 95% confidence interval as the
+# catalog records it, what the ratio compares (per SD of the score, or a top
+# group against a middle one, from the evaluating paper; empty where the
+# paper could not be checked), and the outcome and the people it was
+# measured in (the catalog's phenotyping_reported, with the cohort when it is
+# not a general population). The reports print them beside the effect.
+pgs_id	trait_reported	applies_to	ppm_id	ancestry	effect	licence	effect_ci	effect_contrast	outcome
+PGS000018	Coronary artery disease		PPM000591;PPM000594;PPM000597	EUR;AFR;AMR	HR 1.53;HR 1.27;HR 1.53	author	1.46-1.60;1.13-1.43;1.23-1.90	per SD;per SD;per SD	incident coronary heart disease;incident coronary heart disease;incident coronary heart disease
+PGS000014	Type 2 diabetes (T2D)		PPM021437;PPM021589;PPM021615;PPM021635	EUR;AFR;EAS;SAS	OR 1.71;OR 1.27;OR 1.28;OR 1.48	academic-research	1.67-1.74;1.18-1.38;1.01-1.61;1.39-1.58		type 2 diabetes;type 2 diabetes;type 2 diabetes;type 2 diabetes
+PGS000004	Breast cancer	female	PPM000004	EUR	OR 1.61	author	1.57-1.65	per SD	invasive breast cancer
+PGS000662	Prostate cancer	male	PPM022982;PPM015482	EUR;AFR	HR 1.72;OR 1.86	author	1.46-2.02;1.41-2.47	per SD;top 10% vs middle 20% of the score	incident prostate cancer;prostate cancer (case-control study in sub-Saharan Africa)
+PGS000016	Atrial fibrillation		PPM014988	EUR	HR 1.4	academic-research	1.32-1.49	per SD	atrial fibrillation in patients with cardiovascular disease (four TIMI trials)
+PGS000334	Late-onset Alzheimer’s disease		PPM022981	EUR	HR 1.93	author	1.73-2.15	per SD	incident Alzheimer’s disease
+PGS000027	Body mass index (BMI)					academic-research			
+PGS000017	Inflammatory bowel disease					academic-research			
+PGS000055	Colorectal cancer					author			
+PGS002257	Systolic blood pressure					author			
+PGS000065	LDL cholesterol					author			
+PGS000064	HDL cholesterol					author			
+PGS000066	Triglycerides (TG)					author			
+PGS002727	Asthma		PPM014751;PPM014752;PPM014753;PPM014754;PPM014755	EUR;AFR;AMR;EAS;SAS	OR 1.57;OR 1.43;OR 1.63;OR 1.32;OR 1.32	author	1.55-1.60;1.24-1.65;1.36-1.95;0.99-1.77;1.18-1.48	per SD;per SD;per SD;per SD;per SD	pediatric asthma;pediatric asthma;pediatric asthma;pediatric asthma;pediatric asthma
+PGS002802	Height					author			
