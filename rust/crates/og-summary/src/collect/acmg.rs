@@ -16,7 +16,10 @@
 //! the disease ACMG lists the gene for (`phenotype`). When every condition
 //! named is another disease (a RET variant asserted for Hirschsprung
 //! disease only, not for MEN2), the row carries `condition_not_acmg: true`.
-//! The secondary-findings card sets it aside for review.
+//! The secondary-findings card sets it aside for review. A variant that
+//! truncates the protein in a gene where loss of function causes the ACMG
+//! disease (`lof` yes) is not marked: it counts for that disease, with
+//! ClinVar's other condition in `mechanism_note`.
 //!
 //! HIGH-impact records are predictions for review. The `lof` column guides
 //! review according to the disease mechanism. It is built from ClinGen
@@ -1167,6 +1170,47 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
         _ => None,
     };
     let clinical_high = clinical_vcf.and_then(|c| c.high.as_ref().ok());
+    // ACMG lists a gene for its disease, and ClinVar's CLNDN is every
+    // condition any submitter named, not the one the class rests on. In a
+    // gene where loss of function causes that disease (lof yes), a P/LP
+    // variant that truncates the protein in the clinical VCF counts for it
+    // whatever other condition ClinVar names: an LMNA stop-gain named for
+    // Charcot-Marie-Tooth type 2, a BRCA2 frameshift named for Fanconi
+    // anemia D1. A variant that does not truncate, or whose consequence is
+    // not known here, keeps the condition check.
+    for x in clinvar
+        .iter_mut()
+        .filter(|x| x.disease.mismatch && rules[&x.gene].lof == Lof::Yes)
+    {
+        let truncates = x
+            .key
+            .as_ref()
+            .and_then(|k| clinical_high.and_then(|h| h.get(k)))
+            .and_then(|r| r.genes.get(&x.gene))
+            .is_some_and(|c| truncating(c));
+        if !truncates {
+            continue;
+        }
+        x.disease.mismatch = false;
+        x.fields
+            .insert("condition_not_acmg".into(), Value::Bool(false));
+        let named = match x.fields.get("clinvar_condition") {
+            Some(Value::Str(name)) => name.clone(),
+            _ => "another condition".into(),
+        };
+        let listed = match x.fields.get("acmg_phenotype") {
+            Some(Value::Str(name)) => name.clone(),
+            _ => "the disease ACMG lists it for".into(),
+        };
+        x.fields.insert(
+            "mechanism_note".into(),
+            Value::Str(format!(
+                "ClinVar names {named}. Loss of function causes {listed} in {gene}, so a \
+                 truncating variant of {gene} counts for {listed}",
+                gene = x.gene
+            )),
+        );
+    }
     // A held call still gets its gene rule's review condition.
     for x in clinvar
         .iter_mut()
@@ -1458,6 +1502,30 @@ mod tests {
         homozygous: bool,
         gt_override: Option<&str>,
     ) -> Value {
+        let consequence = matches!(gene, "TTN" | "LMNA").then_some("stop_gained");
+        sf_case_with_consequence(
+            assets,
+            gene,
+            condition,
+            id,
+            homozygous,
+            gt_override,
+            consequence,
+        )
+    }
+
+    /// [`sf_case`] with the clinical VCF holding the variant with
+    /// `consequence` (a HIGH-impact record when it truncates), or with no
+    /// clinical VCF for `None`.
+    fn sf_case_with_consequence(
+        assets: &str,
+        gene: &str,
+        condition: &str,
+        id: Option<&str>,
+        homozygous: bool,
+        gt_override: Option<&str>,
+        consequence: Option<&str>,
+    ) -> Value {
         let rules = acmg_sf_rules(assets).unwrap();
         let rule = &rules[gene];
         let (gt, ad, copies) = if homozygous
@@ -1511,12 +1579,17 @@ mod tests {
                 format!("{gt}:60:35:{ad}"),
             ]],
         ));
-        let clinical = matches!(gene, "TTN" | "LMNA").then(|| {
+        let clinical = consequence.map(|consequence| {
             let mut record = rec(gt, Some(60), Some(35), Some(ad));
-            record.genes.insert(gene.into(), "stop_gained".into());
+            record.genes.insert(gene.into(), consequence.into());
+            let high = if truncating(consequence) {
+                IndexMap::from([(key.clone(), record)])
+            } else {
+                IndexMap::new()
+            };
             Ok(ClinicalVcf {
                 records: 1,
-                high: Ok(IndexMap::from([(key.clone(), record)])),
+                high: Ok(high),
                 held: HashSet::from([key.clone()]),
             })
         });
@@ -1577,6 +1650,161 @@ mod tests {
         assert_eq!(row.get("gene"), Some(&Value::Str(gene.into())));
         assert_ne!(row.get("condition_not_acmg"), Some(&Value::Bool(true)));
         reported[0].clone()
+    }
+
+    /// The ClinVar row of `gene` in one of the tier's lists, if any.
+    fn clinvar_row<'a>(summary: &'a Value, list: &str, gene: &str) -> Option<&'a Value> {
+        let Value::Object(fields) = summary else {
+            panic!("{summary:?}");
+        };
+        let Some(Value::Array(rows)) = fields.get(list) else {
+            panic!("{list}: {summary:?}");
+        };
+        rows.iter().find(|row| {
+            matches!(row, Value::Object(m)
+                if m.get("gene") == Some(&Value::Str(gene.into()))
+                    && m.get("source").is_none_or(|s| *s == Value::Str("ClinVar".into())))
+        })
+    }
+
+    fn field<'a>(row: &'a Value, key: &str) -> Option<&'a Value> {
+        let Value::Object(m) = row else {
+            panic!("{row:?}");
+        };
+        m.get(key)
+    }
+
+    /// A truncating P/LP variant of a gene where loss of function causes the
+    /// ACMG disease counts for it whatever other condition ClinVar names
+    /// (ACMG SF v3.2 and v3.3 report every P/LP variant of these genes).
+    #[test]
+    fn a_truncating_variant_counts_whatever_condition_clinvar_names() {
+        for (gene, condition, id, consequence) in [
+            (
+                "LMNA",
+                "Charcot-Marie-Tooth disease type 2B1",
+                Some("OMIM:605588"),
+                "stop_gained",
+            ),
+            (
+                "LMNA",
+                "Cardiovascular phenotype|Charcot-Marie-Tooth disease, type II",
+                None,
+                "stop_gained",
+            ),
+            (
+                "BRCA1",
+                "Fanconi anemia, complementation group S",
+                Some("MONDO:MONDO:0054748,OMIM:617883"),
+                "frameshift_variant",
+            ),
+            (
+                "BRCA2",
+                "Fanconi anemia complementation group D1",
+                Some("OMIM:605724"),
+                "frameshift_variant",
+            ),
+            (
+                "PALB2",
+                "Fanconi anemia complementation group N",
+                Some("OMIM:610832"),
+                "splice_donor_variant",
+            ),
+            ("PALB2", "Gastric cancer", None, "stop_gained"),
+        ] {
+            let summary = sf_case_with_consequence(
+                SF_CASE_ASSETS,
+                gene,
+                condition,
+                id,
+                false,
+                None,
+                Some(consequence),
+            );
+            let row = clinvar_row(&summary, "clinvar_hits", gene)
+                .unwrap_or_else(|| panic!("{gene} {condition} not counted: {summary:?}"));
+            assert_eq!(
+                field(row, "condition_not_acmg"),
+                Some(&Value::Bool(false)),
+                "{row:?}"
+            );
+            // One allele is enough: the Fanconi anemia label is the
+            // recessive disease of the same gene, not a two-allele rule.
+            let rule = if gene == "LMNA" {
+                "All P and LP (See text)"
+            } else {
+                "All P and LP"
+            };
+            assert_eq!(
+                field(row, "rule"),
+                Some(&Value::Str(rule.into())),
+                "{row:?}"
+            );
+            let Some(Value::Str(note)) = field(row, "mechanism_note") else {
+                panic!("{row:?}");
+            };
+            assert!(note.contains("ClinVar names"), "{note}");
+            assert!(
+                note.contains(&format!("truncating variant of {gene}")),
+                "{note}"
+            );
+            assert!(clinvar_row(&summary, "not_reported", gene).is_none());
+        }
+    }
+
+    /// The condition check still holds where the variant does not truncate,
+    /// where its consequence is not known (no clinical VCF), and where loss
+    /// of function is not how the gene causes the ACMG disease.
+    #[test]
+    fn the_condition_check_still_holds_for_other_variants() {
+        for (gene, condition, id, consequence) in [
+            (
+                "LMNA",
+                "Charcot-Marie-Tooth disease type 2B1",
+                Some("OMIM:605588"),
+                Some("missense_variant"),
+            ),
+            (
+                "BRCA2",
+                "Fanconi anemia complementation group D1",
+                Some("OMIM:605724"),
+                Some("missense_variant"),
+            ),
+            (
+                "BRCA2",
+                "Fanconi anemia complementation group D1",
+                Some("OMIM:605724"),
+                None,
+            ),
+            (
+                "RET",
+                "Hirschsprung disease, susceptibility to, 1",
+                Some("OMIM:142623"),
+                Some("stop_gained"),
+            ),
+        ] {
+            let summary = sf_case_with_consequence(
+                SF_CASE_ASSETS,
+                gene,
+                condition,
+                id,
+                false,
+                None,
+                consequence,
+            );
+            assert!(
+                clinvar_row(&summary, "clinvar_hits", gene).is_none(),
+                "{gene} {condition} {consequence:?} counted: {summary:?}"
+            );
+            let row = clinvar_row(&summary, "not_reported", gene)
+                .unwrap_or_else(|| panic!("{gene}: {summary:?}"));
+            assert_eq!(
+                field(row, "condition_not_acmg"),
+                Some(&Value::Bool(true)),
+                "{row:?}"
+            );
+            assert!(field(row, "mechanism_note").is_none(), "{row:?}");
+        }
     }
 
     #[test]
