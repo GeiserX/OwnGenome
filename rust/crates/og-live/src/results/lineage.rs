@@ -99,6 +99,9 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 if let Some(cf) = y_tree::conflict_text(t)? {
                     out.fact("Conflict", cf);
                 }
+                if let Some(l) = y_tree::lineage_text(t)? {
+                    out.fact("Lineage check", l);
+                }
                 out.fields_table(
                     &["Level", "Branch", "Derived", "Ancestral", "No call"],
                     array(t, "path")?,

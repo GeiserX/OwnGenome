@@ -338,3 +338,38 @@ fn y_tree_null_breadth_and_conflict_columns_invent_nothing() {
         assert!(!out.contains("None"), "{out}");
     }
 }
+
+/// Red first: the reports said two Y placements differ only in depth or
+/// name, even when Yleaf's branch sits on another lineage of the tree.
+#[test]
+fn y_tree_says_when_yleaf_is_on_another_lineage() {
+    let with = |relation: &str| {
+        summary(&r#""y_tree": {"state": "ok", "source": "y_haplogroup/TEST_y_tree.txt", "data": {
+            "haplogroup": "R-Y672703", "level": "14", "tree": "YFull YTree v14.06.0",
+            "path_derived": "40", "path_ancestral": "1", "path_no_call": "5",
+            "ancestral_in_terminal": ".", "outvoted_ancestral": ".",
+            "snps_called": "6108", "min_depth": "10",
+            "yleaf_relation": "RELATION", "explore": [],
+            "path": [{"Level": "14", "Branch": "R-Y672703", "Derived": "4", "Ancestral": "0", "No_call": "0", "Ancestral_SNPs": "."}]
+        }}"#.replace("RELATION", relation))
+    };
+    let s = with("other lineage");
+    let txt = text::report(&s).expect("text report");
+    let page = html::report(&s).expect("HTML report");
+    for out in [&txt, &page] {
+        assert!(
+            out.contains("the two placements disagree on the lineage, not only in depth or name"),
+            "missing lineage check in {out}"
+        );
+    }
+    let s = with("not on this tree");
+    let txt = text::report(&s).expect("text report");
+    assert!(
+        txt.contains("so the two placements were not compared"),
+        "{txt}"
+    );
+    for relation in ["same", "ancestor", "descendant", "."] {
+        let txt = text::report(&with(relation)).expect("text report");
+        assert!(!txt.contains("Lineage check"), "{relation}: {txt}");
+    }
+}

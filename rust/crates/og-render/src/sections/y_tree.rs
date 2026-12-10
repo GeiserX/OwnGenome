@@ -73,6 +73,26 @@ pub fn conflict_text(d: &pycompat::json::Value) -> Result<Option<String>, Malfor
     }
 }
 
+/// What the reports say when Yleaf's branch is on another lineage of this
+/// tree than the branch found here.
+pub const OTHER_LINEAGE: &str = "Yleaf's branch is on another lineage of this tree, \
+    neither above nor below this branch: the two placements disagree on the lineage, not \
+    only in depth or name, so neither call is reliable. Compare the per-level table and \
+    the Conflict line before you use either.";
+/// What the reports say when Yleaf's branch is not on this tree release.
+pub const NOT_COMPARED: &str = "Yleaf's branch is not on this tree release (renamed or \
+    removed since Yleaf's), so the two placements were not compared.";
+
+/// The line on how Yleaf's branch sits against this one, when it is not on
+/// the same lineage or could not be compared (`og y tree-place --yleaf`).
+pub fn lineage_text(d: &pycompat::json::Value) -> Result<Option<&'static str>, Malformed> {
+    Ok(match column(d, "yleaf_relation")? {
+        Some(pycompat::json::Value::Str(r)) if r == "other lineage" => Some(OTHER_LINEAGE),
+        Some(pycompat::json::Value::Str(r)) if r == "not on this tree" => Some(NOT_COMPARED),
+        _ => None,
+    })
+}
+
 /// The text report's block.
 pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     let Some(head) = text::head(s, "y_tree", Some("Y Placement on the Current Public Tree"))?
@@ -104,6 +124,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     }
     if let Some(c) = conflict_text(d)? {
         w.push(format!("  Conflict: {c}"));
+    }
+    if let Some(l) = lineage_text(d)? {
+        w.push(format!("  Lineage check: {l}"));
     }
     for (label, key) in ANCESTRAL {
         if shown(d, key, PATH)?.is_some() {
@@ -163,6 +186,12 @@ pub fn card(s: &Summary) -> Result<Option<Card>, Malformed> {
         if let Some(cf) = conflict_text(d)? {
             c.body
                 .push(Line::Stat("Conflict".to_owned(), Inline::Text(cf)));
+        }
+        if let Some(l) = lineage_text(d)? {
+            c.body.push(Line::Stat(
+                "Lineage check".to_owned(),
+                Inline::Text(l.to_owned()),
+            ));
         }
         for (label, key) in ANCESTRAL {
             if let Some(v) = shown(d, key, PATH)? {

@@ -1,0 +1,1 @@
+- Step 37 now checks where Yleaf's branch sits on the current YFull tree against the branch `og y tree-place` finds (`Yleaf_relation` in `<sample>_y_tree.txt`). When the two are on different lineages, both reports and the live Y card say the placements disagree and neither call is reliable; the note no longer puts every difference down to renaming or depth.
