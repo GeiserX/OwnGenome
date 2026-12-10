@@ -793,3 +793,7 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+couple-screen	cn-intervals	out/couple_A_B.md	the GJB6 interval row names both nested DFNB1 deletions, del(GJB6-D13S1830) and del(GJB6-D13S1854), which depth cannot tell apart
+couple-screen	cn-intervals-one-side	out/couple_A_B.md	the GJB6 interval row names both nested DFNB1 deletions, del(GJB6-D13S1830) and del(GJB6-D13S1854), which depth cannot tell apart
+couple-screen	cn-shared	out/couple_C_D.md	the GJB6 interval row names both nested DFNB1 deletions, del(GJB6-D13S1830) and del(GJB6-D13S1854), which depth cannot tell apart
+couple-screen	cn-shared-dfnb1	out/couple_C_D.md	the GJB6 interval row names both nested DFNB1 deletions, del(GJB6-D13S1830) and del(GJB6-D13S1854), which depth cannot tell apart

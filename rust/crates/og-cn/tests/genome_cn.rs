@@ -1385,6 +1385,20 @@ fn the_interval_rows_are_the_clingen_regions_then_the_hand_rows() {
 }
 
 #[test]
+fn the_gjb6_row_names_both_nested_deletions() {
+    // del(GJB6-D13S1854) (232 kb) lies inside the D13S1830 span: a carrier's
+    // pooled depth reads as a loss there, so the row must not name one allele.
+    let c = cat();
+    let label = &c.loci["GJB6_D13S1830"].targets[0].label;
+    assert!(
+        label.contains("del(GJB6-D13S1830)")
+            && label.contains("del(GJB6-D13S1854)")
+            && label.contains("cannot tell them apart"),
+        "{label}"
+    );
+}
+
+#[test]
 fn interval_rows_call_deletions_duplications_and_follow_the_sex() {
     let c = cat();
     let (a_d, p17) = (

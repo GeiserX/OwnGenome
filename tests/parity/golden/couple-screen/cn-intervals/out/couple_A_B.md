@@ -31,13 +31,13 @@ No change in an X-linked gene of the list.
 
 Each allele is present, absent or not assessable from the read depth over it. A present deletion needs a clinical test. The AZF regions are read on a male partner only. The three beta-globin rows overlap: the Sicilian deletion covers both HBB rows, and the 619 bp and exon 3 rows share 487 bp, so one deletion can read as present on two or three of them; only a clinical test tells which allele it is.
 
-- A, del(GJB6-D13S1830): **present** (read depth, step 35: 1 of 2 copies); CNVpytor (step 18) calls no deletion here
+- A, GJB6-CRYL1 deletion (del(GJB6-D13S1830) or the nested del(GJB6-D13S1854); depth cannot tell them apart, a breakpoint test names the allele): **present** (read depth, step 35: 1 of 2 copies); CNVpytor (step 18) calls no deletion here
 - A, CFTRdele2,3: **absent** (read depth, step 35: 2 of 2 copies)
 - A, HBB exon 3 deletion: **not assessable** (read depth, step 35: not assessed (between_counts))
 - A, HBB 619 bp deletion: **absent** (read depth, step 35: 2 of 2 copies)
 - A, Sicilian (delta-beta)0 deletion: **absent** (read depth, step 35: 2 of 2 copies)
 - A, AZF regions: not applicable (no Y chromosome)
-- B, del(GJB6-D13S1830): **absent** (read depth, step 35: 2 of 2 copies)
+- B, GJB6-CRYL1 deletion (del(GJB6-D13S1830) or the nested del(GJB6-D13S1854); depth cannot tell them apart, a breakpoint test names the allele): **absent** (read depth, step 35: 2 of 2 copies)
 - B, CFTRdele2,3: **absent** (read depth, step 35: 2 of 2 copies); CNVpytor (step 18) calls a deletion here
 - B, HBB exon 3 deletion: **present** (read depth, step 35: 1 of 2 copies)
 - B, HBB 619 bp deletion: **present** (read depth, step 35: 1 of 2 copies)

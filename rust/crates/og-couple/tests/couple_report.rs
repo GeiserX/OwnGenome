@@ -1091,7 +1091,7 @@ fn carrier_deletion_alleles_and_azf() {
     let md = read(&format!("{out}/couple_A_B.md"));
     for p in ["A", "B"] {
         for n in [
-            "del(GJB6-D13S1830)",
+            "GJB6-CRYL1 deletion (del(GJB6-D13S1830) or the nested del(GJB6-D13S1854); depth cannot tell them apart, a breakpoint test names the allele)",
             "CFTRdele2,3",
             "HBB exon 3 deletion",
             "HBB 619 bp deletion",
@@ -1105,14 +1105,14 @@ fn carrier_deletion_alleles_and_azf() {
         }
     }
     for want in [
-        "- A, del(GJB6-D13S1830): **present** (read depth, step 35: 1 of 2 copies)",
+        "- A, GJB6-CRYL1 deletion (del(GJB6-D13S1830) or the nested del(GJB6-D13S1854); depth cannot tell them apart, a breakpoint test names the allele): **present** (read depth, step 35: 1 of 2 copies)",
         "- A, HBB exon 3 deletion: **not assessable** (read depth, step 35: not assessed (between_counts))",
         "- B, CFTRdele2,3: **absent**",
         "- B, Sicilian (delta-beta)0 deletion: **present** (read depth, step 35: 1 of 2 copies)",
         "- B, HBB 619 bp deletion: **present** (read depth, step 35: 1 of 2 copies)",
         "- A, Sicilian (delta-beta)0 deletion: **absent** (read depth, step 35: 2 of 2 copies)",
         // where CNVpytor and the depth call disagree, both are printed
-        "- A, del(GJB6-D13S1830): **present** (read depth, step 35: 1 of 2 copies); CNVpytor (step 18) calls no deletion here",
+        "- A, GJB6-CRYL1 deletion (del(GJB6-D13S1830) or the nested del(GJB6-D13S1854); depth cannot tell them apart, a breakpoint test names the allele): **present** (read depth, step 35: 1 of 2 copies); CNVpytor (step 18) calls no deletion here",
         "- B, CFTRdele2,3: **absent** (read depth, step 35: 2 of 2 copies); CNVpytor (step 18) calls a deletion here",
         // no CNVpytor note under two of its 1 kb bins; the 13.4 kb Sicilian gets it
         "- B, HBB 619 bp deletion: **present** (read depth, step 35: 1 of 2 copies)\n",
@@ -1128,7 +1128,7 @@ fn carrier_deletion_alleles_and_azf() {
     assert!(!md.contains("- B, GJB6_D13S1830"));
     assert!(
         format!("{md}\n")
-            .contains("- B, del(GJB6-D13S1830): **absent** (read depth, step 35: 2 of 2 copies)\n")
+            .contains("- B, GJB6-CRYL1 deletion (del(GJB6-D13S1830) or the nested del(GJB6-D13S1854); depth cannot tell them apart, a breakpoint test names the allele): **absent** (read depth, step 35: 2 of 2 copies)\n")
     );
     assert!(!md.contains("- A, AZFa"));
     let nocn = t.path("nocn");
@@ -1265,7 +1265,7 @@ fn read_depth_alleles_add_a_shared_risk() {
     let (rc, log, md, _) = screen2(&f.genes, &g_hits, &g_iv, None, "cn4");
     let head = shared_head(&md);
     assert_eq!(rc, 0, "{log}");
-    let dfnb1 = "- **GJB2/GJB6 (DFNB1)**: C: del(GJB6-D13S1830) present (read depth, step 35: 1 of 2 copies); D: ";
+    let dfnb1 = "- **GJB2/GJB6 (DFNB1)**: C: GJB6-CRYL1 deletion (del(GJB6-D13S1830) or the nested del(GJB6-D13S1854); depth cannot tell them apart, a breakpoint test names the allele) present (read depth, step 35: 1 of 2 copies); D: ";
     assert!(head.contains(dfnb1), "{head}");
     assert!(head.split_once("; D: ").unwrap().1.contains("GJB2"));
     // A carrier list without CFTR: CFTRdele2,3 in both is no shared risk; HBB still is
