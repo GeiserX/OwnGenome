@@ -162,14 +162,47 @@ fn a_far_call_fails_at_hla_and_kir_and_reads_uncalibrated_elsewhere() {
 }
 
 #[test]
-fn hla_and_kir_loci_by_name() {
-    use og_reports::locityper::calibrated;
-    for l in ["HLA-DRB1", "HLA-DQB1", "HLA-A", "KIR", "KIR2DL1"] {
-        assert!(calibrated(l), "{l}");
+fn only_the_shipped_hla_and_kir_loci_by_name_and_region() {
+    use og_reports::locityper::{CALIBRATED_LOCI, calibrated};
+    for (l, r) in [
+        ("HLA-DRB1", "chr6:32484348-32593538"),
+        ("HLA-DQB1", "chr6:32652604-32669077"),
+        ("KIR", "chr19:54723154-54868521"),
+    ] {
+        assert!(calibrated(l, r), "{l} {r}");
     }
-    for l in ["CYP2D6", "FCGR", "FCGR3A", "C4", "LPA", "hla-a", "HLA", ""] {
-        assert!(!calibrated(l), "{l}");
+    for (l, r) in [
+        ("HLA-DRB1", "chr6:32484347-32593538"),
+        ("HLA-A", "chr6:29941260-29945884"),
+        ("HLA-X", "chr1:1000001-1050000"),
+        ("KIR2DL1", "chr19:54723154-54868521"),
+        ("CYP2D6", "chr22:42122285-42152960"),
+        ("FCGR", "chr1:161506762-161681047"),
+        ("", ""),
+    ] {
+        assert!(!calibrated(l, r), "{l} {r}");
     }
+    // The list is the HLA and KIR rows of the shipped BED, no more, no less.
+    let bed = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../assets/locityper_loci.bed"
+    );
+    let shipped: Vec<(String, String)> = fs::read_to_string(bed)
+        .unwrap()
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        .map(|l| {
+            let c: Vec<&str> = l.split('\t').collect();
+            let start: u64 = c[1].parse().unwrap();
+            (c[3].to_owned(), format!("{}:{}-{}", c[0], start + 1, c[2]))
+        })
+        .filter(|(n, _)| n.starts_with("HLA-") || n.starts_with("KIR"))
+        .collect();
+    let listed: Vec<(String, String)> = CALIBRATED_LOCI
+        .iter()
+        .map(|(n, r)| ((*n).to_owned(), (*r).to_owned()))
+        .collect();
+    assert_eq!(listed, shipped);
 }
 
 #[test]
@@ -191,5 +224,58 @@ fn only_hla_and_kir_calls_count_as_passing() {
     assert!(
         stdout.starts_with("5 of 5 loci called, 1 pass the authors' filter, 2 uncalibrated"),
         "{stdout}"
+    );
+}
+
+/// A locus of the user's own list (`LOCITYPER_LOCI`) is calibrated only when
+/// its name and coordinates are those of a shipped HLA or KIR locus: an HLA
+/// name on another region, or a shipped name moved, reads uncalibrated.
+#[test]
+fn a_custom_locus_with_an_hla_or_kir_name_is_not_calibrated() {
+    let d = Dir::new("custom");
+    let bed = d.p("loci.bed");
+    fs::write(
+        &bed,
+        "chr6\t32484347\t32593538\tHLA-DRB1\n\
+         chr1\t1000000\t1050000\tHLA-X\n\
+         chr6\t32700000\t32710000\tHLA-DQB1\n\
+         chr19\t54723153\t54868521\tKIR2DL1\n",
+    )
+    .unwrap();
+    let root = d.p("gt");
+    for name in ["HLA-DRB1", "HLA-X", "HLA-DQB1", "KIR2DL1"] {
+        locus(&root, name, CLEAN);
+    }
+    let out = d.p("out.tsv");
+    let args: Vec<String> = ["--gt-dir", &root, "--loci", &bed, "--out", &out]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+    let (mut o, mut e) = (Vec::new(), Vec::new());
+    let code = og_reports::locityper::cli(Some("report"), &args, &mut o, &mut e);
+    assert_eq!(code, 0, "{}", String::from_utf8_lossy(&e));
+    let text = fs::read_to_string(&out).unwrap();
+    let mut lines = text.lines();
+    let head: Vec<&str> = lines.next().unwrap().split('\t').collect();
+    let f = head.iter().position(|h| *h == "filter").unwrap();
+    let got: Vec<(String, String)> = lines
+        .map(|l| {
+            let c: Vec<&str> = l.split('\t').collect();
+            (c[0].to_owned(), c[f].to_owned())
+        })
+        .collect();
+    let want = [
+        ("HLA-DRB1", "pass"),
+        ("HLA-X", "uncalibrated"),
+        ("HLA-DQB1", "uncalibrated"),
+        ("KIR2DL1", "uncalibrated"),
+    ];
+    assert_eq!(
+        got,
+        want.map(|(l, f)| (l.to_owned(), f.to_owned())).to_vec()
+    );
+    assert_eq!(
+        String::from_utf8(o).unwrap(),
+        "4 of 4 loci called, 1 pass the authors' filter, 3 uncalibrated (outside HLA and KIR)\n"
     );
 }
