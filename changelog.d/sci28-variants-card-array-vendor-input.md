@@ -1,0 +1,1 @@
+- The report no longer shows a genotyping chip file or a vendor VCF as "Variant Calling (DeepVariant)". It titles the card "Input genotypes (genotyping array)" or "(vendor VCF)", counts the non-reference genotypes apart from the hom-ref probes and no-calls, and shows a PASS count only when the file was filtered. A chip file used to read as about 600,000 variants with 0 PASS.

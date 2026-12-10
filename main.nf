@@ -663,6 +663,9 @@ workflow {
     def cram_ids = samplesheet_rows.findAll { row -> row.cram }.collect { row -> row.sample } as Set
     def alignment_vcf_ids = samplesheet_rows.findAll { row -> (row.bam || row.cram) && row.vcf }
         .collect { row -> row.sample } as Set
+    // Every sample whose VCF is the samplesheet's, not DEEPVARIANT's:
+    // HTML_REPORT records it so the report does not call it step 03's calls
+    def vcf_input_ids = samplesheet_rows.findAll { row -> row.vcf }.collect { row -> row.sample } as Set
     ch_cram = ch_rows
         .filter { meta, row -> row.cram }
         .map { meta, row -> [meta, file(row.cram, checkIfExists: true), file(row.crai, checkIfExists: true)] }
@@ -1565,12 +1568,14 @@ workflow {
         // --hpo added it): HTML_REPORT records it, so a selected step that
         // wrote nothing reads "selected, no result" instead of not run.
         // meta.model_type is --model_type: HTML_REPORT records an exome, so
-        // the report's mean depth is mosdepth's on-target one.
+        // the report's mean depth is mosdepth's on-target one. meta.vcf_input
+        // marks a sample whose VCF came from the samplesheet.
         .map { meta, vcf, files -> [meta.id, meta, vcf, files] }
         .join(ch_gvcf.map { meta, gvcf, idx -> [meta.id, [gvcf, idx]] }, remainder: true)
         .filter { items -> items[1] != null }
         .map { id, meta, vcf, files, gvcf ->
-            def report_meta = meta + [tools: tools_list, model_type: params.model_type, run_id: report_run_id]
+            def report_meta = meta + [tools: tools_list, model_type: params.model_type, run_id: report_run_id,
+                                      vcf_input: vcf_input_ids.contains(id)]
             if (!sf_by_sample[id]) report_meta.secondary_findings = false
             gvcf ? [report_meta + [gvcf: gvcf.collect { f -> f.name }], vcf, files + gvcf] : [report_meta, vcf, files]
         }

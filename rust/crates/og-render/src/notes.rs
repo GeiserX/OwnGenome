@@ -70,6 +70,9 @@ pub const COVERAGE_NOTE: &str = "Mean depth is an average over the genome: some 
 pub const VARIANTS_NOTE: &str = "Counts of the calls DeepVariant made against the reference. A whole genome usually \
     holds 4 to 5 million, most of them common. PASS calls passed the caller's filter; a \
     count says nothing about health on its own.";
+pub const ARRAY_VARIANTS_NOTE: &str = "Counts of the genotypes in the input file, not calls this pipeline made from \
+    reads. A genotyping chip reads only its probe sites, and most of them match the reference; a \
+    vendor VCF holds the calls of the vendor's own pipeline. A count says nothing about health on its own.";
 pub const LPA_NOTE: &str = "The KIV-2 repeat count from read depth is a research estimate, not an Lp(a) level: the \
     level is a blood test, and the count explains only part of the difference between \
     people.";
@@ -289,7 +292,7 @@ pub const CONSUMER_NOTE: &str = "These files stay on this machine. Uploading one
     weigh first.";
 
 /// Report caveats by name, including the ROH allele-frequency modes.
-pub const NOTES: [(&str, &str); 65] = [
+pub const NOTES: [(&str, &str); 66] = [
     ("CLINVAR_FREQ_NOTE", CLINVAR_FREQ_NOTE),
     ("CALLABILITY_NOTE", CALLABILITY_NOTE),
     ("HLA_NOTE", HLA_NOTE),
@@ -309,6 +312,7 @@ pub const NOTES: [(&str, &str); 65] = [
     ("SV_CALLERS_NOTE", SV_CALLERS_NOTE),
     ("COVERAGE_NOTE", COVERAGE_NOTE),
     ("VARIANTS_NOTE", VARIANTS_NOTE),
+    ("ARRAY_VARIANTS_NOTE", ARRAY_VARIANTS_NOTE),
     ("LPA_NOTE", LPA_NOTE),
     ("CDNA_SCAN_NOTE", CDNA_SCAN_NOTE),
     ("DEEP_INTRONIC_NOTE", DEEP_INTRONIC_NOTE),
