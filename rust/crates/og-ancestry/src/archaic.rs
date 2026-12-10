@@ -74,7 +74,8 @@ of your two copies carries it, and the share is of the analysed span of the auto
 it finds in anyone is old ancestry shared with the archaic genomes rather than gene flow from them: \
 Chen et al. 2020 find Neanderthal sequence in every population they studied, Africans included. \
 The numbers move with the cutoffs (LOD 4, 50 kb) and with the frequencies used. An estimate, not \
-a measurement.";
+a measurement. A gene listed beside a segment overlaps it; this says nothing about whether you carry \
+an archaic change in that gene or about any health effect.";
 
 /// Why a command stopped: its exit code (2 for a wrong option value the
 /// command checks itself, 1 otherwise) and the message after `ERROR: `.
@@ -1756,7 +1757,7 @@ fn cmd_report(a: &Args, out: &mut dyn Write) -> Out<()> {
     for (i, (c, s, e, anc, who, _)) in longest.iter().enumerate() {
         let g = genes_of(c, *s, *e);
         text += &format!(
-            "longest_{}\t{c}:{s}-{e} {anc} {} Mb ({}); genes: {}\n",
+            "longest_{}\t{c}:{s}-{e} {anc} {} Mb ({}); overlapping genes: {}\n",
             i + 1,
             fixed((e - s) as f64 / 1e6, 2),
             who.join("/"),
@@ -1795,7 +1796,7 @@ fn cmd_report(a: &Args, out: &mut dyn Write) -> Out<()> {
         for (c, s, e, anc, who, lod) in &longest {
             let g = genes_of(c, *s, *e);
             lines.push(format!(
-                "    {c}:{s}-{e}  {} Mb  {anc} ({}, LOD {})  genes: {}",
+                "    {c}:{s}-{e}  {} Mb  {anc} ({}, LOD {})  overlapping genes: {}",
                 fixed((e - s) as f64 / 1e6, 2),
                 who.join("/"),
                 fixed(*lod, 0),

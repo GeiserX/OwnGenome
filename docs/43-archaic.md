@@ -4,7 +4,7 @@
 
 Estimates how much of the genome came from Neanderthals and from Denisovans, and lists the stretches where it did. IBDmix compares the genome with three high-coverage archaic genomes, the Altai and Vindija 33.19 Neanderthals and the Altai Denisovan, and calls each stretch of 50 kb or more that matches one of them better than modern allele frequencies explain. Opt-in: it runs once `setup.sh --archaic` has installed its table.
 
-The report gives the Neanderthal and the Denisovan share, the number and total length of the segments, and the ten longest with the protein-coding genes inside them. A TSV holds every segment.
+The report gives the Neanderthal and the Denisovan share, the number and total length of the segments, and the ten longest with the protein-coding genes that overlap them. A listed gene only overlaps the segment, perhaps at one end: it says nothing about whether you carry an archaic change in that gene or about any health effect. A TSV holds every segment.
 
 ## Why
 

@@ -345,7 +345,7 @@
     a
     b
     j
-  An estimate from IBDmix against the Altai and Vindija Neanderthals and the Altai Denisovan: a segment counts when either copy carries it, and part of what any person gets is old shared ancestry, not gene flow (Africans get some too). Every segment: archaic/<sample>_archaic_segments.tsv; docs/43-archaic.md says where the numbers end.
+  An estimate from IBDmix against the Altai and Vindija Neanderthals and the Altai Denisovan: a segment counts when either copy carries it, and part of what any person gets is old shared ancestry, not gene flow (Africans get some too). Every segment: archaic/<sample>_archaic_segments.tsv; docs/43-archaic.md says where the numbers end. A gene listed beside a segment overlaps it; this says nothing about whether you carry an archaic change in that gene or about any health effect.
 ## Ancient Populations (AADR PCA, step 44)
 ---
   AADR v62: 500000 of . sites used; axes from . present-day West Eurasians, . ancient people in . groups projected.
