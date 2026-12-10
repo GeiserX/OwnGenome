@@ -1,0 +1,1 @@
+- Pharmacogenomics docs: the NAT2 rows now name hydralazine, CPIC's only NAT2 guideline, say that isoniazid has none, and say that rapid and intermediate metabolizers may need a higher hydralazine dose while a Poor Metabolizer (slow acetylator) starts lower.
