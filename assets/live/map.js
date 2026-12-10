@@ -650,12 +650,14 @@
       var lvl = level();
       var inView = fs.filter(function (r) { return r.e > v[0] && r.s < v[1] && drawsAt('findings', r, lvl); });
       if (!inView.length) {
-        var nr = nearest(), words0 = fs.length ? 'No finding in this stretch.' : noFindingHere();
-        laneWords(ctx, words0, g + 4, L.fy + 16);
+        var nr = nearest(), words0 = emptyStretch(fs.length > 0, ch, v);
+        var lines = laneLines(words0, plotW() - 8);
+        lines.forEach(function (t, i) { laneWords(ctx, t, g + 4, L.fy + (lines.length > 1 ? 10 + 14 * i : 16)); });
         if (nr) {
           // The way to the nearest finding, on the side it lies: the same button as the margin's.
-          var t = nr.words, font = '500 11.5px ' + SANS, tw = measure(font, t), ww = measure('italic 11.5px ' + SANS, words0);
-          var tx = nr.side < 0 ? g + 4 : Math.max(g + ww + 18, g + plotW() - tw - 4), ty = L.fy + 34;
+          var t = nr.words, font = '500 11.5px ' + SANS, tw = measure(font, t);
+          var ww = Math.max.apply(null, lines.map(function (x) { return measure('italic 11.5px ' + SANS, x); }));
+          var tx = nr.side < 0 ? g + 4 : Math.max(g + ww + 18, g + plotW() - tw - 4), ty = L.fy + (lines.length > 1 ? 40 : 34);
           ctx.textBaseline = 'middle';
           label(ctx, t, tx, ty, font, BRASS);
           hits.push({ kind: 'nearest', x0: tx - 4, x1: tx + tw + 4, y0: ty - 9, y1: ty + 9 });
@@ -862,6 +864,25 @@
     }
     function noFindingHere() {
       return closedAny() ? 'No open finding with a place on this chromosome.' : 'No finding with a place on this chromosome.';
+    }
+    // The words of an open view with no finding drawn, the same on the canvas and in the narration. No marker is
+    // not a negative result: the map does not know which sites were called and read well. When the run was
+    // limited to intervals (the findings layer's intervals, from the summary's scope) and none reaches the view,
+    // nothing was called there. The words never depend on a closed finding, so they cannot reveal one.
+    function emptyStretch(onChrom, ch, v) {
+      var lay = M.layers.findings || {}, iv = lay.intervals, unknown = 'The map does not show which sites were assessed.';
+      if (lay.outside && iv && iv.length && !iv.some(function (x) { return x[0] === ch.n && x[2] > v[0] && x[1] < v[1]; })) {
+        return lay.outside;
+      }
+      return (onChrom ? 'No report marker in this stretch.' : noFindingHere()) + ' ' + unknown;
+    }
+    // A lane's words on one line, or on two at a word break when the lane is too narrow for one.
+    function laneLines(text, maxW) {
+      var font = 'italic 11.5px ' + SANS;
+      if (measure(font, text) <= maxW) { return [text]; }
+      var w = text.split(' '), a = w.shift();
+      while (w.length && measure(font, a + ' ' + w[0]) <= maxW) { a += ' ' + w.shift(); }
+      return w.length ? [a, w.join(' ')] : [a];
     }
     function closedAny() { return M.closable.some(function (id) { return stateOf(id) === 'closed'; }); }
     function layerWords(lay) {
@@ -1084,7 +1105,7 @@
         if (list.length > cap) { add(p, ' And ' + (list.length - cap) + ' more on the map.'); }
         add(narr, p);
       } else if (lv !== 'genome') {
-        add(narr, el('p', {}, fs.some(function (r) { return r.chrom === ch.n; }) ? 'No finding in this stretch.' : noFindingHere()));
+        add(narr, el('p', {}, emptyStretch(fs.some(function (r) { return r.chrom === ch.n; }), ch, v)));
       }
       if (lv === 'genome') {
         var rl = rohLayer();
