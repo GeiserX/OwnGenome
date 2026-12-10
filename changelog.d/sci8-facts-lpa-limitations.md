@@ -1,0 +1,1 @@
+- The OwnHealth export's LPA fact now says what each number cannot show: with an rs10455872 G count, that the marker tracks higher Lp(a) mainly in people of European ancestry and is rare in many others, so no G copy does not rule out a high Lp(a); with a KIV-2 count, that it is the total of both chromosomes and cannot show one short allele.
