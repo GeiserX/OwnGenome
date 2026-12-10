@@ -147,6 +147,12 @@ fn drift_regions(y_level: f64) -> String {
 /// per-site spread of the true fraction on every chromosome (a noisy
 /// library). Then records the estimate must skip.
 fn vcf(d: f64, spread: f64, seed: u64) -> String {
+    vcf_sites(d, spread, seed, 3000, 600)
+}
+
+/// [`vcf`] with `auto_sites` heterozygous chr1 sites and `x_sites`
+/// heterozygous chrX sites over the same 1.2 Mb.
+fn vcf_sites(d: f64, spread: f64, seed: u64, auto_sites: u64, x_sites: u64) -> String {
     let mut rng = Rng(seed);
     let mut o = String::from(
         "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n",
@@ -165,17 +171,17 @@ fn vcf(d: f64, spread: f64, seed: u64) -> String {
             n - a
         );
     };
-    for i in 0..3000 {
-        site(&mut o, "chr1", 1_000_000 + 1000 * i, 0.5);
+    for i in 0..auto_sites {
+        site(&mut o, "chr1", 1_000_000 + 3_000_000 / auto_sites * i, 0.5);
     }
     let mut side = Rng(seed + 100);
-    for i in 0..600 {
+    for i in 0..x_sites {
         let p = if side.uniform() < 0.5 {
             0.5 + d
         } else {
             0.5 - d
         };
-        site(&mut o, "chrX", 73_200_000 + 2000 * i, p);
+        site(&mut o, "chrX", 73_200_000 + 1_200_000 / x_sites * i, p);
     }
     // hom-ALT, not PASS, an indel, PAR1, depth below 10
     o.push_str("chrX\t73100000\t.\tA\tG\t40\tPASS\t.\tGT:AD\t1/1:0,30\n");
@@ -330,6 +336,32 @@ fn a_woman_reads_from_depth_and_from_allele_fractions() {
     assert_eq!(r.get("mosaic_call"), "detected");
     assert!(r.get("mosaic_reason").contains("copy-neutral"));
     assert!(r.near("mosaic_loss_depth", 0.0, 0.05), "{r:?}");
+}
+
+#[test]
+fn a_depth_drop_the_allele_fractions_rule_out_is_not_a_loss() {
+    let d = Dir::new("woman-disagree");
+    let g = Genome {
+        x_depth: Some(30.0 * 0.85),
+        ..WOMAN
+    };
+    let r = run(
+        &table("female", "female"),
+        Some(&d.put("f30.bed", &regions(g))),
+        Some(&d.put("f0.vcf", &vcf_sites(0.0, 0.0, 7, 20_000, 20_000))),
+    );
+    // Depth alone reads a loss well above the floor ...
+    assert!(r.num("mosaic_loss_depth_low") > 0.10, "{r:?}");
+    // ... while 20,000 heterozygous chrX sites (a 30x genome has more) put
+    // it below.
+    assert!(r.num("mosaic_loss_af_high") < 0.10, "{r:?}");
+    assert_eq!(r.get("mosaic_call"), "inconclusive");
+    let reason = r.get("mosaic_reason");
+    assert!(
+        reason.contains("depth and allele fractions disagree"),
+        "{reason}"
+    );
+    assert!(!reason.contains("lost one X"), "{reason}");
 }
 
 #[test]

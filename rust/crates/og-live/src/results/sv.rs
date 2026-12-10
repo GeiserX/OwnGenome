@@ -487,6 +487,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let label = match call {
                 "not_detected" => "not detected above 10%",
                 "gain" => "an extra copy, not a loss",
+                "inconclusive" => sex_loss::INCONCLUSIVE,
                 "not_estimated" => "not estimated",
                 _ => call,
             };
