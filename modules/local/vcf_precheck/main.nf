@@ -43,6 +43,11 @@
     record with exit 2 during the FILTER/reference-block scan. Records
     without GT are allowed by this ordering check.
 
+    Sex. A row that declares a sex has it read against the VCF: the share
+    of heterozygous calls among the ALT SNV calls on chrX outside the PARs
+    (below 15% one X, above 35% two). A disagreement stops the run, or with
+    --sex_check warn is logged; fewer than 100 such calls is not checked.
+
     Build. The pipeline is GRCh38 only. A ##contig line for chr1-22, chrX or
     chrY (or 1-22, X, Y) whose length is not GRCh38's stops here, naming the
     contigs: a GRCh37 (hg19) file named the chr way would otherwise run to
@@ -85,6 +90,8 @@ process VCF_PRECHECK {
     script:
     def allow_unfiltered = params.allow_unfiltered?.toString() == 'true' ? 'true' : 'false'
     def index_type = vcf_index.name.endsWith('.csi') ? 'csi' : 'tbi'
+    def declared_sex = meta.sex ? meta.sex.toString().toLowerCase() : ''
+    def sex_check = params.sex_check?.toString() == 'warn' ? 'warn' : 'fail'
     """
     mkdir checked
     bash "${validator}" normalize "${vcf}" "${reference_fai}" VCF "checked/${vcf.name}" ${index_type}
@@ -228,6 +235,56 @@ process VCF_PRECHECK {
         GVCF=blocks
     fi
     echo "${meta.id}: gVCF \${GVCF}, reference-block records \${N_BLOCKS}"
+
+    # Sex: the declared sex picks the PRS sex-specific percentiles and the
+    # consumer export's chrX and chrY ploidy, and the BAM checks (INDEXCOV,
+    # somalier) never see a VCF-only row. Among the PASS (or '.') SNV calls
+    # that carry an ALT allele on chrX outside the PARs (GRCh38
+    # 2781480-155701382), one X gives almost no heterozygous call and two X
+    # give about half or more: below 15% reads male, above 35% female, and
+    # in between is not decided. Fewer than 100 such calls (a sparse chip
+    # VCF) is not checked. A disagreement stops the run, or is logged with
+    # --sex_check warn. chrY calls outside its PARs only go in the message.
+    DECLARED_SEX='${declared_sex}'
+    SEX_CHECK='${sex_check}'
+    if [ -z "\${DECLARED_SEX}" ]; then
+        echo "${meta.id}: no sex declared: not checked against the VCF"
+    else
+        bcftools view -H -f 'PASS,.' -v snps -t chrX,chrY "checked/${vcf.name}" \\
+            | awk -F'\\t' '
+                {
+                    split(\$10, f, ":")
+                    n = split(f[1], a, /[\\/|]/)
+                    alt = 0; het = 0
+                    if (n == 1 && a[1] != "." && a[1] > 0) alt = 1
+                    if (n == 2 && a[1] != "." && a[2] != ".") {
+                        alt = (a[1] > 0 || a[2] > 0)
+                        het = (a[1] != a[2])
+                    }
+                    if (!alt || \$2 < 2781480) next
+                    if (\$1 == "chrX" && \$2 <= 155701382) { x++; h += het }
+                    if (\$1 == "chrY" && \$2 <= 56887902) y++
+                }
+                END { printf "%d %d %d\\n", x, h, y }' > sex_counts.txt
+        read -r N_X N_X_HET N_Y < sex_counts.txt
+        if [ "\${N_X}" -lt 100 ]; then
+            echo "${meta.id}: sex not checked against the VCF: \${N_X} ALT SNV calls on chrX outside the PARs (needs 100)"
+        else
+            read -r HET_PCT INFERRED_SEX <<< "\$(awk -v h="\${N_X_HET}" -v n="\${N_X}" 'BEGIN {
+                f = h / n; printf "%.1f %s\\n", 100 * f, (f < 0.15 ? "male" : (f > 0.35 ? "female" : "undecided")) }')"
+            SEX_FACTS="\${N_X_HET} of \${N_X} ALT SNV calls on chrX outside the PARs are heterozygous (\${HET_PCT}%), and \${N_Y} chrY ones"
+            echo "${meta.id}: \${SEX_FACTS}: reads as \${INFERRED_SEX}, declared \${DECLARED_SEX}"
+            if [ "\${INFERRED_SEX}" != undecided ] && [ "\${INFERRED_SEX}" != "\${DECLARED_SEX}" ]; then
+                SEX_MSG="Sample '${meta.id}': the samplesheet declares \${DECLARED_SEX}, but ${vcf.name} reads as \${INFERRED_SEX}: \${SEX_FACTS}. The declared sex picks the sex-specific PRS percentiles and the chrX and chrY ploidy of the consumer export."
+                if [ "\${SEX_CHECK}" = warn ]; then
+                    echo "WARNING: \${SEX_MSG} --sex_check warn is set: going on with \${DECLARED_SEX}." >&2
+                else
+                    echo "ERROR: \${SEX_MSG} Correct the sex column, or rerun with --sex_check warn to go on with the declared sex." >&2
+                    exit 1
+                fi
+            fi
+        fi
+    fi  # the sex check
 
     if [ "\${N_PASS}" -gt 0 ]; then
         FILTER_STATUS=pass
