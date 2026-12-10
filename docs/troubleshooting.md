@@ -1172,19 +1172,20 @@ RESOURCE CAUTION:
 
 ### Wrong number of variants (too many ClinVar hits)
 
-**Symptom:** ClinVar screen returns hundreds of "pathogenic" hits, which seems too many.
+**Symptom:** The ClinVar screen returns more pathogenic/likely pathogenic hits than you expected.
 
-**Cause:** The ClinVar pathogenic filter includes `CLNSIG~"Pathogenic"`, which matches variants where pathogenicity depends on context. Some variants are "Pathogenic" for one condition but "Benign" for another (compound `CLNSIG` fields like `Pathogenic/Likely_benign`).
+**What the screen keeps:** Setup keeps the ClinVar records whose `CLNSIG` contains `Pathogenic` or `Likely_pathogenic` (`CLNSIG~"Pathogenic" || CLNSIG~"Likely_pathogenic"`, case-sensitive). ClinVar has no `Pathogenic/Likely_benign` value: records that labs classify differently are `Conflicting_classifications_of_pathogenicity`, which this rule does not keep, and step 6 lists them apart in `clinvar/${SAMPLE}_clinvar_conflicting.tsv`, never as hits. The screen keeps a P/LP record at every review status, zero stars included, and at any population frequency. So a correct run can list common zero-star records, records in dominant genes and likely artefacts, some of them homozygous. OwnGenome gives no expected number of hits, and a count is not a fault test ([step 6](06-clinvar-screen.md#important-notes)). Read each hit with its review stars and gnomAD frequency.
 
-**Expected ClinVar hit counts:**
+**Checks that find real faults:**
 
-| Category | Expected Count |
-|---|---|
-| Total ClinVar matches (any significance) | 50-150 |
-| Pathogenic + Likely pathogenic | 0-10 |
-| True actionable findings | 0-3 |
-
-**If you see more than ~15 pathogenic hits:** The ClinVar VCF may not be filtered correctly, or chromosome naming may be mismatched (causing position-only matches without allele verification). Re-run the ClinVar screen from [step 0 setup](00-reference-setup.md).
+1. The hits hold only P/LP classes. List the `CLNSIG` values:
+   ```bash
+   source versions.env   # from the repository root
+   docker run --rm -v ${GENOME_DIR}:/genome "${BCFTOOLS_IMAGE}" \
+     bcftools query -f '%INFO/CLNSIG\n' /genome/${SAMPLE}/clinvar/${SAMPLE}_clinvar_hits.vcf | sort | uniq -c
+   ```
+   A value with neither `Pathogenic` nor `Likely_pathogenic` in it (for example `Benign` or `Uncertain_significance`) means the ClinVar file was not built by setup. Rebuild it with `./scripts/setup.sh --refresh clinvar ${GENOME_DIR}` and rerun step 6.
+2. The sample VCF and the ClinVar file are on the same build (GRCh38) and name chromosomes the same way (`chr1`). See [step 0 setup](00-reference-setup.md).
 
 ---
 

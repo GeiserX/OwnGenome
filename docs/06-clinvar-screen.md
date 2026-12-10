@@ -169,8 +169,8 @@ This step screens against **Pathogenic and Likely_pathogenic variants only** —
 - Results are **research-grade**, not clinical diagnoses. Do not make medical decisions based solely on this output.
 
 ## Important Notes
-- Most hits will be **heterozygous carriers of recessive conditions** — this is normal and expected
-- Most 30X genomes show a handful of pathogenic/likely pathogenic hits, mostly carrier states for recessive conditions. The count is a rough guide, not a measured range: it depends on your ancestry, the ClinVar release, read depth and the caller, and the screen counts records of every review status. A count outside it is not a finding by itself
+- The screen keeps P/LP records at every review status and population frequency, so the hits often include common zero-star records, records in dominant genes and likely artefacts, some of them homozygous, beside carrier states for recessive conditions. The review stars and the gnomAD frequency of each hit say which ones deserve attention
+- OwnGenome gives no expected number of hits. The count is not a measured range: it depends on your ancestry, the ClinVar release, read depth and the caller, and the screen counts records of every review status. A count is not a finding by itself
 - Focus review on: homozygous pathogenic, any autosomal dominant pathogenic, and compound heterozygous variants in the same gene
 - The ClinVar pathogenic database must be chr-prefixed to match the BAM/VCF coordinate system (done in step 00)
 - ClinVar is updated monthly — re-download periodically to catch newly classified variants
