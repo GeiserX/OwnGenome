@@ -174,7 +174,7 @@ else echo "FAIL: the bad mirror gave exit ${rc}: $(find "${SL}/bad.cache" -type 
 # file, which names the folder the fill began with; with no filter that is
 # callability's first file (the control).
 fns=$(sed -n '/^data_name() {/,/^}/p' "$RUN")
-only=$(eval "$fns"; GENOME_DIR=/g; data_name i411-callability-exons-2-catalog.sh | awk '{print $4}')
+only=$(eval "$fns"; data_name i411-callability-exons-2-catalog.sh | awk '{print $4}')
 if [ "$only" = callability ]; then echo "PASS: data_name gives the exon case the callability folder alone"
 else echo "FAIL: data_name gives the exon case '${only}', want callability"; failed=1; fi
 catfill() {  # catfill TAG [ONLY]: --data-fill catalogs; its log in ${SL}/TAG.log
