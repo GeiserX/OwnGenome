@@ -28,6 +28,9 @@ pub struct Row {
     pub ref_: String,
     /// Where the region came from.
     pub source: String,
+    /// For a position asked as `chr:pos`, the rsID a table gives it: the
+    /// name the reports use for the site.
+    pub rsid: Option<String>,
 }
 
 impl Row {
@@ -116,18 +119,60 @@ pub fn resolve_all(queries: &[String], inp: &Inputs) -> Vec<Result<Vec<Row>, Err
         Some(p) if !genes.is_empty() => Some(gene_spans(p, &genes)),
         _ => None,
     };
+    // A position's name and GRCh38 base, from the same tables an rsID is
+    // looked up in: the reports name fixed sites by rsID, so a position
+    // asked as chr:pos finds them through it. A table that cannot be read
+    // leaves the position unnamed; it does not stop the answer.
+    let positions: Vec<(String, u64)> = parsed
+        .iter()
+        .filter_map(|q| match q {
+            Ok(Query::Site(c, p)) => Some((norm_chrom(c), *p)),
+            _ => None,
+        })
+        .collect();
+    let mut named: Vec<(PosHits, String)> = Vec::new();
+    if !positions.is_empty() {
+        if let Some(Ok(h)) = inp.sites.as_ref().map(|p| sites_at(p, &positions)) {
+            named.push((h, SITES_SOURCE.to_owned()));
+        }
+        for t in &inp.tables {
+            if let Ok(h) = table_at(t, &positions) {
+                named.push((h, t.rsplit('/').next().unwrap_or(t).to_owned()));
+            }
+        }
+    }
 
     parsed
         .into_iter()
         .map(|q| match q? {
-            Query::Site(c, p) => Ok(vec![Row {
-                kind: "site",
-                chrom: c,
-                start: p,
-                end: p,
-                ref_: ".".into(),
-                source: "position as given".into(),
-            }]),
+            Query::Site(c, p) => {
+                let key = (norm_chrom(&c), p);
+                let hit = named
+                    .iter()
+                    .find_map(|(h, src)| h.get(&key).and_then(|v| v.first()).map(|x| (x, src)));
+                let (rsid, ref_, source) = match hit {
+                    Some(((id, base), src)) => (
+                        Some(id.clone()),
+                        named
+                            .iter()
+                            .flat_map(|(h, _)| h.get(&key).into_iter().flatten())
+                            .map(|(_, b)| b.clone())
+                            .find(|b| !b.is_empty() && b != ".")
+                            .unwrap_or_else(|| base.clone()),
+                        format!("position as given; {id} in {src}"),
+                    ),
+                    None => (None, ".".to_owned(), "position as given".to_owned()),
+                };
+                Ok(vec![Row {
+                    kind: "site",
+                    chrom: c,
+                    start: p,
+                    end: p,
+                    ref_: if ref_.is_empty() { ".".into() } else { ref_ },
+                    source,
+                    rsid,
+                }])
+            }
             Query::Rsid(r) => rsid_rows(&r, inp, &sites, &tables, &annotated),
             Query::Gene(g) => gene_rows(&g, inp, &spans),
         })
@@ -177,6 +222,7 @@ fn rsid_rows(
             end: p,
             ref_: if base.is_empty() { ".".into() } else { base },
             source,
+            rsid: None,
         });
     }
     if rows.is_empty() {
@@ -231,6 +277,99 @@ fn text_lines(path: &str) -> Result<impl Iterator<Item = Result<String, Error>>,
     let f = og_io::open(path).map_err(|e| Error::io(&e, path))?;
     let p = path.to_owned();
     Ok(Lines::new(f, Utf8::Replace).map(move |l| l.map_err(|e| Error::io(&e, &p))))
+}
+
+/// The rsIDs (lower case) and GRCh38 bases a table gives each asked
+/// position.
+type PosHits = HashMap<(String, u64), Vec<(String, String)>>;
+
+/// The consumer site table's rsIDs at `want` (normalised chromosome,
+/// position). A row whose position is no number is passed over.
+fn sites_at(path: &str, want: &[(String, u64)]) -> Result<PosHits, Error> {
+    let mut out = PosHits::new();
+    let mut head: Option<HashMap<String, usize>> = None;
+    for line in text_lines(path)? {
+        let line = line?;
+        if line.starts_with("##") || text::strip(&line, None).is_empty() {
+            continue;
+        }
+        let c: Vec<&str> = line.split('\t').collect();
+        let Some(h) = &head else {
+            let h: HashMap<String, usize> = c
+                .iter()
+                .enumerate()
+                .map(|(i, k)| (k.trim_start_matches('#').to_owned(), i))
+                .collect();
+            if !["rsid", "chrom", "pos38", "ref38"]
+                .iter()
+                .all(|k| h.contains_key(*k))
+            {
+                return Err(Error::value(format!(
+                    "{path}: not a consumer site table (columns {})",
+                    c.join(", ")
+                )));
+            }
+            head = Some(h);
+            continue;
+        };
+        let col = |k: &str| c.get(h[k]).copied().unwrap_or("");
+        let Some(pos) = int(col("pos38")).ok().and_then(|v| u64::try_from(v).ok()) else {
+            continue;
+        };
+        let key = (norm_chrom(col("chrom")), pos);
+        let id = text::lower(col("rsid"));
+        if want.contains(&key) && id.starts_with("rs") {
+            out.entry(key)
+                .or_default()
+                .push((id, col("ref38").to_owned()));
+        }
+    }
+    Ok(out)
+}
+
+/// A pipeline table's rsIDs at `want`, read as [`table_rsid`] reads it. A
+/// row whose position is no number is passed over.
+fn table_at(path: &str, want: &[(String, u64)]) -> Result<PosHits, Error> {
+    let mut out = PosHits::new();
+    let mut head: Option<Vec<String>> = None;
+    for line in text_lines(path)? {
+        let line = line?;
+        if line.starts_with('#') || text::strip(&line, None).is_empty() {
+            continue;
+        }
+        let c: Vec<&str> = line.split('\t').collect();
+        let Some(h) = &head else {
+            head = Some(c.iter().map(|s| (*s).to_owned()).collect());
+            continue;
+        };
+        let get = |k: &str| -> Option<&str> {
+            let n = h.len().min(c.len());
+            (0..n).rev().find(|&i| h[i] == k).map(|i| c[i])
+        };
+        let Some(pos) = get("pos")
+            .or_else(|| get("end"))
+            .and_then(|p| int(p).ok())
+            .and_then(|v| u64::try_from(v).ok())
+        else {
+            continue;
+        };
+        let Some(chrom) = get("chrom") else {
+            continue;
+        };
+        let key = (norm_chrom(chrom), pos);
+        let id = text::lower(get("rsid").unwrap_or(""));
+        if !want.contains(&key) || !id.starts_with("rs") {
+            continue;
+        }
+        let r = get("ref").filter(|r| !r.is_empty()).unwrap_or(".");
+        let base = if r == "." {
+            ".".to_owned()
+        } else {
+            r.chars().take(1).collect()
+        };
+        out.entry(key).or_default().push((id, base));
+    }
+    Ok(out)
 }
 
 /// The consumer site table's rows for `rsids`. It opens with `## key:
@@ -442,6 +581,7 @@ impl Spans {
             end: *e,
             ref_: ".".into(),
             source: format!("{} ({n})", self.source),
+            rsid: None,
         };
         let exact: Vec<Row> = self.genes.iter().filter(|g| g.0 == gene).map(row).collect();
         if !exact.is_empty() {

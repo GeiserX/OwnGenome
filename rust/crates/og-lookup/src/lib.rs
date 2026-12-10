@@ -369,6 +369,7 @@ fn run_report(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         end,
         ref_: a.get("--ref").unwrap_or(".").to_owned(),
         source: a.get("--source").unwrap_or_default().to_owned(),
+        rsid: None,
     };
     let summary = match LookupSummary::load(&inp) {
         Ok(summary) => summary,
