@@ -96,7 +96,8 @@ else
 fi
 echo "  Allele frequencies: ${AF_DESC}"
 # >>> roh mode
-# bcftools roh in PL mode skips a marker without PL, with no count. A VCF that
+# bcftools roh in PL mode skips a marker without PL, with no count (bcftools
+# 1.25 vcfroh.c L897-L902 and L1069). A VCF that
 # declares FORMAT/PL can still hold called PASS records without it, so they
 # are counted first: any one runs the whole file in -G30 genotype-only mode.
 # The table names the mode it ran in. The Nextflow ROH module does the same.
