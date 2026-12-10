@@ -17,6 +17,15 @@ use crate::text;
 
 const UNRESOLVED: &str = "origin unresolved (possible contamination)";
 const UNRESOLVED_FILTER_TEXT: &str = "unresolved allele filter";
+/// The flag of a heteroplasmic call when Haplocheck found mixed lineages.
+pub const POSSIBLE_CONTAMINATION: &str = "possible contamination";
+/// In front of the heteroplasmy count whenever Haplocheck has not found
+/// these chrM calls free of a second lineage (it said YES, could not tell,
+/// is missing or older than the calls): a contaminating lineage's
+/// haplogroup alleles look like heteroplasmy.
+pub const HETEROPLASMY_CAVEAT: &str = "The heteroplasmic sites may include a second mitochondrial \
+     lineage's alleles, not only this sample's own: Haplocheck has not shown these calls to be \
+     free of contamination (see below).";
 pub const UNRESOLVED_PLP_LABEL: &str = "ClinVar P/LP observations with unresolved allele filters";
 
 /// Whether the catalog hit has usable evidence attributable to the sample.
@@ -72,6 +81,9 @@ pub fn mito_variant_text(v: &Value) -> Result<String, Malformed> {
     }
     if g("origin_unresolved")?.is_some_and(truthy) {
         flags.push(UNRESOLVED);
+    }
+    if g("possible_contamination")?.is_some_and(truthy) {
+        flags.push(POSSIBLE_CONTAMINATION);
     }
     if is_str(g("filter")?, UNRESOLVED_ALLELE_FILTER) {
         flags.push(UNRESOLVED_FILTER_TEXT);
@@ -361,6 +373,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     if head.ran {
         let d = s.section("mito");
         w.push(format!("  PASS variants: {}", py(d.need("pass")?)?));
+        if d.get("contamination_note")?.is_some_and(truthy) {
+            w.push(format!("  {HETEROPLASMY_CAVEAT}"));
+        }
         w.push(format!(
             "  Heteroplasmic (AF 0.05 to 0.95, outside the D-loop poly-C tracts): {}",
             py(d.need("heteroplasmic")?)?
@@ -395,11 +410,14 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         "sections.mito.data.polyc_heteroplasmic",
     )?;
     let mut caveats = Vec::new();
-    let mut body = vec![
-        stat(
-            "chrM variants (PASS)",
-            Inline::Text(or_none(mi.get("pass")?)?),
-        ),
+    let mut body = vec![stat(
+        "chrM variants (PASS)",
+        Inline::Text(or_none(mi.get("pass")?)?),
+    )];
+    if mi.get("contamination_note")?.is_some_and(truthy) {
+        body.push(Line::Note(HETEROPLASMY_CAVEAT.to_owned()));
+    }
+    body.extend([
         stat(
             "Heteroplasmic (AF 0.05 to 0.95, outside the D-loop poly-C tracts)",
             Inline::Text(or_none(mi.get("heteroplasmic")?)?),
@@ -408,7 +426,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             "Length heteroplasmy in the D-loop poly-C tracts",
             Inline::Text(pc.len().to_string()),
         ),
-    ];
+    ]);
     if let Some(n) = mi.get("heteroplasmic_origin_edge")?.filter(|v| truthy(v)) {
         body.push(stat(
             "Flagged near chrM origin (origin edge)",
@@ -453,6 +471,10 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                         .ok()
                         .flatten()
                         .is_some_and(truthy)
+                    || get(v, "possible_contamination", vp)
+                        .ok()
+                        .flatten()
+                        .is_some_and(truthy)
                     || is_str(
                         get(v, "filter", vp).ok().flatten(),
                         UNRESOLVED_ALLELE_FILTER,
@@ -493,6 +515,9 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                     }
                     if get(v, "origin_unresolved", vp)?.is_some_and(truthy) {
                         flags.push(UNRESOLVED);
+                    }
+                    if get(v, "possible_contamination", vp)?.is_some_and(truthy) {
+                        flags.push(POSSIBLE_CONTAMINATION);
                     }
                     if is_str(get(v, "filter", vp)?, UNRESOLVED_ALLELE_FILTER) {
                         flags.push(UNRESOLVED_FILTER_TEXT);

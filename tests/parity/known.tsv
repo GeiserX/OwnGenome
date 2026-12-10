@@ -793,3 +793,11 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# Intentional mito report expectations: the heteroplasmy caveat when Haplocheck has not cleared contamination.
+report-render	all-nf	all-nf.html	with Haplocheck not clearing the chrM calls, the reports say the heteroplasmic sites may include a second lineage's alleles
+report-render	all-nf	all-nf.txt	with Haplocheck not clearing the chrM calls, the reports say the heteroplasmic sites may include a second lineage's alleles
+report-render	c-bad2	c-bad2.html	with Haplocheck not clearing the chrM calls, the reports say the heteroplasmic sites may include a second lineage's alleles
+report-render	c-bad2	c-bad2.txt	with Haplocheck not clearing the chrM calls, the reports say the heteroplasmic sites may include a second lineage's alleles
+report-render	c-nf	c-nf.html	with Haplocheck not clearing the chrM calls, the reports say the heteroplasmic sites may include a second lineage's alleles
+report-render	c-nf	c-nf.txt	with Haplocheck not clearing the chrM calls, the reports say the heteroplasmic sites may include a second lineage's alleles

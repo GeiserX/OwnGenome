@@ -178,3 +178,5 @@ In the Nextflow pipeline `MITO_DELETIONS` runs stages 7 and 8 on the same BAM, b
 
 
 If Haplocheck reports mixed mitochondrial lineages, the reports retain disease-associated observations and their measured allele fractions with an unresolved-origin warning. These observations do not count as disease alleles attributable to the sample. Haplocheck cannot determine which lineage carries a particular allele from its fraction alone.
+
+The filter here runs without a contamination estimate, because Haplocheck runs later, in step 12. So whenever Haplocheck reports mixed lineages, cannot tell, or has not checked the current calls, the reports say in front of the heteroplasmy count that the heteroplasmic sites may include a second lineage's alleles. When Haplocheck reports mixed lineages, each heteroplasmic site is also flagged "possible contamination". Broad's mitochondria pipeline instead runs Haplocheck first and passes its level to FilterMutectCalls as `--contamination-estimate`.

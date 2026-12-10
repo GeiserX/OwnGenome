@@ -441,9 +441,7 @@ fn contamination_note(c: &Ctx<'_>, vcf: &Found) -> Result<Option<&'static str>, 
     }
     Ok(match super::tables::haplocheck(&f.path) {
         Ok((status, _)) if status.eq_ignore_ascii_case("NO") => None,
-        Ok((status, _)) if status.eq_ignore_ascii_case("YES") => Some(
-            "Haplocheck found evidence of mixed mitochondrial lineages. The origin of disease-associated variants is unresolved.",
-        ),
+        Ok((status, _)) if status.eq_ignore_ascii_case("YES") => Some(MIXED_LINEAGES),
         Ok(_) => Some(
             "Haplocheck did not determine the contamination status. The origin of disease-associated variants is unresolved.",
         ),
@@ -452,6 +450,9 @@ fn contamination_note(c: &Ctx<'_>, vcf: &Found) -> Result<Option<&'static str>, 
         ),
     })
 }
+
+/// The note [`contamination_note`] gives when Haplocheck says `YES`.
+const MIXED_LINEAGES: &str = "Haplocheck found evidence of mixed mitochondrial lineages. The origin of disease-associated variants is unresolved.";
 
 pub fn mito(c: &Ctx<'_>) -> Out {
     let Some(p) = c.find1(format!("mito/{}_chrM_filtered.vcf.gz", c.s())) else {
@@ -548,6 +549,17 @@ pub fn mito(c: &Ctx<'_>) -> Out {
     }
     let contamination_note = contamination_note(c, &p)?;
     let origin_unresolved = contamination_note.is_some();
+    // Haplocheck found a second lineage: its haplogroup alleles show up as
+    // heteroplasmy at about the contamination level, so every heteroplasmic
+    // call may be the other person's.
+    let mixed = contamination_note == Some(MIXED_LINEAGES);
+    if mixed {
+        for site in &mut sites {
+            if let Value::Object(m) = site {
+                m.insert("possible_contamination".into(), Value::Bool(true));
+            }
+        }
+    }
     let (mut ann, rows) = mito_annotation(c, &p)?;
     let mut listed = Vec::new();
     let mut plp = 0i128;
@@ -599,6 +611,9 @@ pub fn mito(c: &Ctx<'_>) -> Out {
             // Low level only when heteroplasmic: a homoplasmic or absent AF
             // is not a low-level call.
             o.put("low_af", Value::Bool(het_row && af.is_some_and(low_af)));
+            if mixed && het_row {
+                o.put("possible_contamination", Value::Bool(true));
+            }
             listed.push(o.val());
         }
     }
@@ -933,6 +948,41 @@ mod tests {
         match &d {
             Value::Object(m) => assert!(!m.contains_key("contamination_note")),
             _ => panic!("not an object"),
+        }
+    }
+
+    #[test]
+    fn mixed_lineages_flag_every_heteroplasmic_call() {
+        // Haplocheck YES: the second lineage's haplogroup alleles look like
+        // heteroplasmy, so every heteroplasmic site and annotated
+        // heteroplasmic row says it may be contamination. NO, missing or
+        // could-not-tell leave the rows unflagged (the reports carry the
+        // caveat for those from contamination_note).
+        let calls = "chrM\t5000\t.\tC\tT\t50\tPASS\t.\tGT:AF\t0/1:0.30\n\
+                     chrM\t9000\t.\tC\tT\t50\tPASS\t.\tGT:AF\t1:0.99\n";
+        let annot = "chrM\t5000\tC\tT\tPASS\t0.30\t7\tUncertain_significance\t.\t.\t.\t.\t.\n\
+                     chrM\t9000\tC\tT\tPASS\t0.99\t8\tUncertain_significance\t.\t.\t.\t.\t.\n";
+        let yes = "Sample\tContamination Status\tContamination Level\nS\tYES\t0.10\n";
+        let flag = |d: &Value| -> Vec<bool> {
+            let mut out = Vec::new();
+            for x in items(at(d, &["heteroplasmic_sites"]))
+                .iter()
+                .chain(items(at(d, &["annotation", "variants"])).iter())
+            {
+                out.push(matches!(x, Value::Object(m) if m.get("possible_contamination") == Some(&Value::Bool(true))));
+            }
+            out
+        };
+        let d = section_with_check_at(HEAD, calls, annot, Some(yes), false);
+        assert!(
+            matches!(at(&d, &["contamination_note"]), Value::Str(n) if n.contains("mixed mitochondrial lineages")),
+            "{d:?}"
+        );
+        // One heteroplasmic site; two annotated rows, the homoplasmic one unflagged.
+        assert_eq!(flag(&d), [true, true, false]);
+        for check in [Some(CHECK_NO), None] {
+            let d = section_with_check_at(HEAD, calls, annot, check, false);
+            assert_eq!(flag(&d), [false, false, false], "{check:?}");
         }
     }
 

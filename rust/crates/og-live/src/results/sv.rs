@@ -358,13 +358,11 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
         "mito" => {
             let sec = summary.section("mito");
             let d = sec.data;
-            out.facts(
-                d,
-                &[
-                    ("PASS variants on chrM", "pass"),
-                    ("Heteroplasmic sites", "heteroplasmic"),
-                ],
-            );
+            out.facts(d, &[("PASS variants on chrM", "pass")]);
+            if truthy(val(d, "contamination_note")) {
+                out.fact("Second lineage", mito::HETEROPLASMY_CAVEAT);
+            }
+            out.facts(d, &[("Heteroplasmic sites", "heteroplasmic")]);
             let a = val(d, "annotation");
             if let Some(n) = get(a, "clinvar_plp") {
                 out.fact("ClinVar pathogenic or likely pathogenic", cell(n));
@@ -376,9 +374,11 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             }
             let sites = array(d, "heteroplasmic_sites")?;
             let flagged = |x: &Value, key: &str| truthy(val(x, key));
-            let has_flags = sites
-                .iter()
-                .any(|x| flagged(x, "origin_edge") || flagged(x, "low_af"));
+            let has_flags = sites.iter().any(|x| {
+                flagged(x, "origin_edge")
+                    || flagged(x, "low_af")
+                    || flagged(x, "possible_contamination")
+            });
             let rows = sites
                 .iter()
                 .map(|x| {
@@ -400,6 +400,9 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                         }
                         if flagged(x, "low_af") {
                             flags.push("low AF (<10%)");
+                        }
+                        if flagged(x, "possible_contamination") {
+                            flags.push(mito::POSSIBLE_CONTAMINATION);
                         }
                         row.push(flags.join("; "));
                     }

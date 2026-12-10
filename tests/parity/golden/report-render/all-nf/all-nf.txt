@@ -191,6 +191,7 @@
 ## Mitochondrial Variants (Mutect2)
 ---
   PASS variants: 1
+  The heteroplasmic sites may include a second mitochondrial lineage's alleles, not only this sample's own: Haplocheck has not shown these calls to be free of contamination (see below).
   Heteroplasmic (AF 0.05 to 0.95, outside the D-loop poly-C tracts): 1
   Haplocheck has not checked these chrM calls (no mito/<id>_haplocheck.txt; run step 12 after step 20). The origin of disease-associated variants is unresolved.
   Length heteroplasmy in the D-loop poly-C tracts (m.303-315, m.16184-16193; common, usually technical): 0
