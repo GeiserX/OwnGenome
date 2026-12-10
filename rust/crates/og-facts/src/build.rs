@@ -1593,27 +1593,34 @@ fn prs_facts(ctx: &mut Ctx<'_>, summary: &Value) {
         }
         let condition = text(row, &["condition"]).unwrap_or_default();
         let group = text(row, &["group"]).unwrap_or("reference");
+        // Step 25's `evaluated_in` holds only the groups whose published odds
+        // or hazard ratio the report prints (assets/pgs_scores.tsv), not every
+        // group the PGS Catalog evaluated the score in: a score evaluated by
+        // R2 or AUC alone has none. So the basis and `effect_evaluated_in` say
+        // what the list is, and `evaluated_in` keeps its v1 name with the same
+        // value.
         let evaluated: Vec<Value> = list(row, &["evaluated_in"]).to_vec();
-        let inside = evaluated.iter().any(|e| e == &s(group));
+        let effect_shown = evaluated.iter().any(|e| e == &s(group));
         let matched = match (number(get(row, &["matched"])), number(get(row, &["total"]))) {
             (Some(m), Some(t)) if t > 0.0 => Some((m / t * 1000.0).round() / 10.0),
             _ => None,
         };
-        let conf = if matched.is_some_and(|m| m >= 90.0) && inside {
+        let conf = if matched.is_some_and(|m| m >= 90.0) && effect_shown {
             "medium"
         } else {
             "low"
         };
         let basis = format!(
-            "matched {} of the score's variants; {group} ancestry {} the groups it was evaluated in",
+            "matched {} of the score's variants; {group}: a published OR/HR for this group is {}",
             matched.map_or("an unknown share".to_owned(), |m| format!("{m}%")),
-            if inside { "inside" } else { "outside" }
+            if effect_shown { "shown" } else { "not shown" }
         );
         let mut value = obj([
             ("condition", s(&clean_text(condition))),
             ("pgs_id", s(pgs)),
             ("percentile", Value::Float(pct)),
             ("most_similar_pop", s(group)),
+            ("effect_evaluated_in", Value::Array(evaluated.clone())),
             ("evaluated_in", Value::Array(evaluated)),
         ]);
         if let Some(m) = matched {
