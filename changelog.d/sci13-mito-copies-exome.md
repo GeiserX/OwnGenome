@@ -1,0 +1,1 @@
+- Step 20 run as an exome (`MODEL_TYPE=WES`) no longer prints an mtDNA copy number: its table reads `not assessed` with the reason `exome`. The report note no longer says every exome gives no number, because an exome run without `MODEL_TYPE=WES` still gets one, which means nothing for an exome.
