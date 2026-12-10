@@ -793,3 +793,17 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+report-render	all-nf	all-nf.html	DQB1*06:02 now carries how common the allele is against how rare narcolepsy is, with its own source, so a present or uncertain call is not read as a likely diagnosis.
+report-render	all-nf	all-nf.txt	DQB1*06:02 now carries how common the allele is against how rare narcolepsy is, with its own source, so a present or uncertain call is not read as a likely diagnosis.
+report-render	c-nf	c-nf.html	DQB1*06:02 now carries how common the allele is against how rare narcolepsy is, with its own source, so a present or uncertain call is not read as a likely diagnosis.
+report-render	c-nf	c-nf.txt	DQB1*06:02 now carries how common the allele is against how rare narcolepsy is, with its own source, so a present or uncertain call is not read as a likely diagnosis.
+summary-collect	all	all.json	DQB1*06:02 now carries how common the allele is against how rare narcolepsy is, with its own source, so a present or uncertain call is not read as a likely diagnosis.
+summary-collect	all-bad	all-bad.json	DQB1*06:02 now carries how common the allele is against how rare narcolepsy is, with its own source, so a present or uncertain call is not read as a likely diagnosis.
+summary-collect	all-history	all-history.json	DQB1*06:02 now carries how common the allele is against how rare narcolepsy is, with its own source, so a present or uncertain call is not read as a likely diagnosis.
+summary-collect	all-nf	all-nf.json	DQB1*06:02 now carries how common the allele is against how rare narcolepsy is, with its own source, so a present or uncertain call is not read as a likely diagnosis.
+summary-collect	c-bad1	bad1.json	DQB1*06:02 now carries how common the allele is against how rare narcolepsy is, with its own source, so a present or uncertain call is not read as a likely diagnosis.
+summary-collect	c-float--inf	float--inf.json	DQB1*06:02 now carries how common the allele is against how rare narcolepsy is, with its own source, so a present or uncertain call is not read as a likely diagnosis.
+summary-collect	c-float-inf	float-inf.json	DQB1*06:02 now carries how common the allele is against how rare narcolepsy is, with its own source, so a present or uncertain call is not read as a likely diagnosis.
+summary-collect	c-float-nan	float-nan.json	DQB1*06:02 now carries how common the allele is against how rare narcolepsy is, with its own source, so a present or uncertain call is not read as a likely diagnosis.
+summary-collect	c-full	full.json	DQB1*06:02 now carries how common the allele is against how rare narcolepsy is, with its own source, so a present or uncertain call is not read as a likely diagnosis.
+summary-collect	c-nf	nf.json	DQB1*06:02 now carries how common the allele is against how rare narcolepsy is, with its own source, so a present or uncertain call is not read as a likely diagnosis.

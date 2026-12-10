@@ -1,0 +1,1 @@
+- HLA typing (step 08): a present or uncertain HLA-DQB1*06:02 line now says the allele is common (about 12-38% of people carry it) and narcolepsy with cataplexy rare, so most carriers never develop it.
