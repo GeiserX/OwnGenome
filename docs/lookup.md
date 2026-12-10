@@ -75,8 +75,9 @@ How to read the genotype line:
 
 | Genotype line | Meaning |
 |---|---|
-| `A/A (homozygous reference, inside the reference block ...)` | you match the reference here; the base is shown when the site table or a pipeline table knows it, else `ref/ref` |
+| `A/A (homozygous reference, inside the reference block ...)` | no variant was called here, with two copies assumed; the base is shown when the site table or a pipeline table knows it, else `ref/ref` |
 | `C/T (heterozygous ...)`, `T/T (homozygous ...)` | a variant call, the alleles in the order of the gVCF's GT field |
+| `copy number: not checked; ...` | under a homozygous or homozygous-reference line: the genotype comes from the small-variant calls, which assume two copies. A deletion of one copy (for example CYP2D6 `*5`) leaves only the other copy's reads, so it reads the same. `og lookup` does not read the structural-variant or copy-number output; look for a deletion over the site in those sections of the report |
 | `no call (no gVCF record covers this position)` | the file gives no genotype evidence here |
 | `no call (reference block ... has no genotype)` | the block supplies no called allele |
 | `no usable call (...; VCF GT ...)` | zero read depth, genotype quality below 20, or a failed caller filter. The original GT and available depth and quality are shown |
