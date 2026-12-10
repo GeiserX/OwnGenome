@@ -75,8 +75,8 @@ const CHUNK: usize = 1 << 20;
 const USAGE: &str = "usage: og view serve --sample NAME --fasta FASTA --igv-js FILE --assets DIR\n\
      \x20                    [--reads BAM|CRAM] [--vcf VCF] [--sv-vcf VCF] [--locus LOCUS] [--port N]\n";
 
-/// What `og view serve --help` prints after [`USAGE`]: what the command
-/// does, each option and the docs page. An error prints [`USAGE`] alone.
+/// What `og view serve --help` prints after `USAGE`: what the command
+/// does, each option and the docs page. An error prints `USAGE` alone.
 pub const HELP: &str = "
 The genome viewer: igv.js over one sample's reads and calls, served on
 127.0.0.1 until you stop it with Ctrl+C. ./scripts/owngenome-view.sh SAMPLE
