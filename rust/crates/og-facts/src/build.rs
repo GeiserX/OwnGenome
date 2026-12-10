@@ -62,6 +62,15 @@ pub struct Built {
 /// The ACMG SF version the rules of `assets/acmg_sf.tsv` follow.
 pub const ACMG_SF: &str = "acmg_sf_v3.3";
 
+/// What the ClinVar screen (step 06) covers, as the report's ClinVar card
+/// says it (og-render's `CLINVAR_SCOPE_NOTE`, word for word): a gene it
+/// assessed with no hit is not an all-clear.
+pub const CLINVAR_SCOPE_NOTE: &str = "The screen reads only the small variants (single bases and short insertions or \
+    deletions) that ClinVar lists as pathogenic or likely pathogenic. No hit is not an \
+    all-clear: structural variants, repeat expansions, variants ClinVar does not list and \
+    genes that could not be read reliably are not screened. A hit needs clinical \
+    confirmation before any decision.";
+
 fn s(text: &str) -> Value {
     Value::Str(text.to_owned())
 }
@@ -2251,6 +2260,18 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
         if seen.insert(c.span.gene.clone()) {
             rows.push(screen(&c.span.gene, "carrier"));
         }
+    }
+    // The genes the ClinVar screen marks assessed were read for its small
+    // P/LP variants only: one row for the screen says what it does not see.
+    if clinvar {
+        rows.push(obj([
+            ("scope", s("panel")),
+            ("id", s("clinvar")),
+            ("panel", s("other")),
+            ("state", s("partial")),
+            ("reason", s("assay_cannot_detect")),
+            ("note", s(CLINVAR_SCOPE_NOTE)),
+        ]));
     }
     if call.is_none() {
         rows.push(obj([

@@ -416,6 +416,9 @@ echo "cDNA scan of every exon: ${SCAN_TSV}"
 echo "Known deep intronic sites, always reported: ${DEEP_TSV}"
 awk -F'\t' 'NR > 1 {printf "  %s %s %s:%s %s>%s: %s%s\n", $5, $6, $1, $2, $3, $4, $8, ($9 != "" ? ", " $9 : "")}' "$DEEP_TSV"
 echo "Count: ${HIT_COUNT} pathogenic hits"
+# What the screen covers, as the report's note says it (og-render notes.rs
+# CLINVAR_SCOPE_NOTE), word for word: a count of 0 is not an all-clear.
+echo "The screen reads only the small variants (single bases and short insertions or deletions) that ClinVar lists as pathogenic or likely pathogenic. No hit is not an all-clear: structural variants, repeat expansions, variants ClinVar does not list and genes that could not be read reliably are not screened. A hit needs clinical confirmation before any decision."
 if grep -q '^# not checked: ' "$CONFLICTING_TSV"; then
   echo "Conflicting records some labs call pathogenic: $(sed -n '1s/^# //p' "$CONFLICTING_TSV")"
 else

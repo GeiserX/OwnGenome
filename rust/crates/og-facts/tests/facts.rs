@@ -590,6 +590,47 @@ fn a_section_the_run_did_not_do_is_not_assessed_never_negative() {
     }
 }
 
+/// The report's ClinVar scope note (og-render's CLINVAR_SCOPE_NOTE), as its
+/// source holds it.
+fn clinvar_scope_note() -> String {
+    let src = std::fs::read_to_string(repo().join("rust/crates/og-render/src/notes.rs")).unwrap();
+    let start = src
+        .find("pub const CLINVAR_SCOPE_NOTE: &str = \"")
+        .expect("og-render holds CLINVAR_SCOPE_NOTE");
+    let body = &src[start..];
+    let body = &body[body.find('"').unwrap() + 1..];
+    let body = &body[..body.find("\";").unwrap()];
+    // A backslash at a line end drops the newline and the next line's indent.
+    body.split("\\\n")
+        .map(str::trim_start)
+        .collect::<Vec<_>>()
+        .concat()
+}
+
+#[test]
+fn the_clinvar_screen_says_what_an_assessed_gene_was_not_screened_for() {
+    let (b, _) = run("clinvar-scope", &full_sections());
+    // BRCA1 is assessed with no hit: the map says that is no all-clear.
+    assert_eq!(st(coverage(&b, "BRCA1")[0], &["state"]), "assessed");
+    let rows = coverage(&b, "clinvar");
+    assert_eq!(rows.len(), 1, "one row for the ClinVar screen");
+    let row = rows[0];
+    assert_eq!(
+        (
+            st(row, &["scope"]),
+            st(row, &["state"]),
+            st(row, &["reason"])
+        ),
+        ("panel", "partial", "assay_cannot_detect")
+    );
+    assert_eq!(st(row, &["note"]), clinvar_scope_note());
+    assert_eq!(st(row, &["note"]), og_facts::build::CLINVAR_SCOPE_NOTE);
+    // A run without the screen has no such row: its genes are not assessed.
+    let (b, _) = run("clinvar-scope-missing", &swap("clinvar", ""));
+    assert!(coverage(&b, "clinvar").is_empty());
+    assert_eq!(st(coverage(&b, "BRCA1")[0], &["state"]), "not_assessed");
+}
+
 #[test]
 fn files_and_provenance() {
     let (b, _) = run("files", &full_sections());
