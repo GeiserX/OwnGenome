@@ -534,7 +534,7 @@ pub struct ClinicalVcf {
     /// truncate is told apart from one it does not hold at all. Step 23's
     /// clinical VCF has a few hundred records.
     pub held: HashSet<Key>,
-    /// The splice-region terms ([`SPLICE_REGION`]) of every record that has
+    /// The splice-region terms (`SPLICE_REGION`) of every record that has
     /// any, by gene (`CSQ` SYMBOL): a ClinVar hit's own evidence that it may
     /// change an exon's splicing.
     pub splice: HashMap<Key, Vec<(String, String)>>,
