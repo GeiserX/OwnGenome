@@ -1,0 +1,1 @@
+- A heterozygous GLA or OTC call outside the pseudoautosomal regions of a sample with one measured X copy now shows genotype unknown and result unclear, as the carrier card already did, so the reports and the live site list it for review instead of counting it as a secondary finding.
