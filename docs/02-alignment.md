@@ -100,5 +100,5 @@ For an input you know is odd, `READ_COUNT_CHECK=warn` keeps the BAM with a warni
 
 ## Notes
 - Use `-x sr` for Illumina short reads (short-read preset), for the index and for mapping
-- Alternative: `bwa-mem2` is equally valid but minimap2 is faster (see `scripts/02a-alignment-bwamem2.sh`). It writes `aligned_bwamem2/` with the same fixmate, sort and markdup steps, piped, with no SAM file on disk. Its one-time index build needs about 90 GB of RAM for GRCh38 (28 GB per Gbp of reference, see [reference setup](00-reference-setup.md)); the script stops with that message when the build is killed for lack of memory.
+- Alternative: `bwa-mem2` is equally valid but minimap2 is faster (see `scripts/02a-alignment-bwamem2.sh`). It writes `aligned_bwamem2/` with the same fixmate, sort and markdup steps, piped, with no SAM file on disk. It runs `bwa-mem2 mem -K 100000000`, the batch size the GATK reference pipelines use, so the BAM does not depend on `THREADS`: without `-K`, bwa-mem2 reads `THREADS` times as many bases per batch and estimates the insert size from each batch. Its one-time index build needs about 90 GB of RAM for GRCh38 (28 GB per Gbp of reference, see [reference setup](00-reference-setup.md)); the script stops with that message when the build is killed for lack of memory.
 - The BAM index (`.bai`) must always accompany the BAM file
