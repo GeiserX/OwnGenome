@@ -771,7 +771,51 @@ fn a_gene_is_assessed_only_with_evidence_that_it_was_read() {
     );
     assert!(st(brca1, &["note"]).contains("mean depth"), "{brca1:?}");
     let (b, _) = run("read", &full_sections());
-    assert_eq!(st(coverage(&b, "BRCA1")[0], &["state"]), "assessed");
+    let brca1 = coverage(&b, "BRCA1")[0];
+    assert_eq!(st(brca1, &["state"]), "assessed");
+    // BRCA1 is not in assets/callability_genes.tsv: step 16b never checked
+    // it, only the genome's mean depth stands for it, and its row says so.
+    assert!(
+        st(brca1, &["note"]).contains("not necessarily read well"),
+        "{brca1:?}"
+    );
+    // PTEN is in the catalogue and step 16b did not list it as unread.
+    let pten = coverage(&b, "PTEN")[0];
+    assert_eq!(
+        (st(pten, &["state"]), st(pten, &["note"])),
+        ("assessed", "")
+    );
+}
+
+/// The report's QC caveat (og-render's COVERAGE_NOTE), as its source holds it.
+fn coverage_note() -> String {
+    let src = std::fs::read_to_string(repo().join("rust/crates/og-render/src/notes.rs")).unwrap();
+    let start = src.find("pub const COVERAGE_NOTE: &str = \"").unwrap();
+    let body = &src[start..];
+    let body = &body[body.find('"').unwrap() + 1..];
+    let body = &body[..body.find("\";").unwrap()];
+    // A backslash at a line end drops the newline and the next line's indent.
+    body.split("\\\n")
+        .map(str::trim_start)
+        .collect::<Vec<_>>()
+        .concat()
+}
+
+#[test]
+fn a_gene_off_the_callability_catalogue_carries_the_reports_coverage_scope() {
+    let (b, _) = run("read-scope", &full_sections());
+    let note = st(coverage(&b, "BRCA1")[0], &["note"]).to_owned();
+    let report = coverage_note();
+    for part in [
+        "checks only a catalog of hard-to-read genes (assets/callability_genes.tsv); other genes are not checked one by one",
+        "not necessarily read well",
+    ] {
+        assert!(
+            report.contains(part),
+            "COVERAGE_NOTE lost {part:?}: {report}"
+        );
+        assert!(note.contains(part), "the BRCA1 row lost {part:?}: {note}");
+    }
 }
 
 #[test]
