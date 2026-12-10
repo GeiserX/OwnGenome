@@ -3,12 +3,12 @@ ABO	ABO_261	ABO c.261delG	rs8176719	chr9	133257521	T	TC	covered	.	30.0	no VCF ge
 ABO	ABO_802	ABO c.802G>A	rs41302905	chr9	133255929	C	T	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
 ABO	ABO_803	ABO c.803G>C	rs8176747	chr9	133255928	C	G	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
 ABO	ABO_796	ABO c.796C>A	rs8176746	chr9	133255935	G	T	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
-ABO	ABO_1061	ABO c.1061delC	rs56392308	chr9	133255669	CG	C	low depth	.	7.0	no VCF record and 7 reads at MAPQ 20 (fewer than 8)
+ABO	ABO_1061	ABO c.1061delC	rs56392308	chr9	133255669	CG	C	low depth	.	7.0	no VCF record and 7.0 reads at MAPQ 20 (fewer than 8)
 RhD	RHD_PSI_DUP	RHD c.487-19_504dup		chr1	25300925	T	TCTTACTGGGTTTTATTGCAGACAGACTACCACATGAA	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
 RhD	RHD_PSI_609	RHD c.609G>A	rs114032679	chr1	25301068	G	A	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
 RhCE	RHCE_307	RHCE c.307C>T	rs676785	chr1	25408711	G	A	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
 RhCE	RHCE_676	RHCE c.676G>C	rs609320	chr1	25390874	C	G	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
-Kell	KEL_578	KEL c.578C>T	rs8176058	chr7	142957921	G	A	low depth	.	3.0	no VCF record and 3 reads at MAPQ 20 (fewer than 8)
+Kell	KEL_578	KEL c.578C>T	rs8176058	chr7	142957921	G	A	low depth	.	3.0	no VCF record and 3.0 reads at MAPQ 20 (fewer than 8)
 Kell	KEL_841	KEL c.841C>T	rs8176059	chr7	142954267	G	A	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
 Kell	KEL_1790	KEL c.1790T>C	rs8176038	chr7	142943026	A	G	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
 Kell	KEL_02N30	KEL c.71G>A	rs753369164	chr7	142961805	C	T	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
@@ -17,7 +17,7 @@ Kell	KEL_02N23	KEL c.184dupT	rs751207765	chr7	142961398	G	GA	covered	.	30.0	no V
 Kell	KEL_02N54	KEL c.201C>A		chr7	142961382	G	T	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
 Kell	KEL_02N01	KEL c.223+1G>C, c.223+1G>A, c.223+1G>T	rs369569464	chr7	142961359	C	G,T,A	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
 Kell	KEL_02N28	KEL c.230G>T	rs2116352619	chr7	142961098	C	A	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
-Kell	KEL_02N03	KEL c.246T>A	rs61729058	chr7	142961082	A	T	low depth	.	2.0	no VCF record and 2 reads at MAPQ 20 (fewer than 8)
+Kell	KEL_02N03	KEL c.246T>A	rs61729058	chr7	142961082	A	T	low depth	.	2.0	no VCF record and 2.0 reads at MAPQ 20 (fewer than 8)
 Kell	KEL_02N41	KEL c.267C>G	rs879327552	chr7	142961061	G	C	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
 Kell	KEL_02N42	KEL c.299G>C	rs200268316	chr7	142961029	C	G	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
 Kell	KEL_02N43	KEL c.328delA	rs1796941672	chr7	142960999	CT	C	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
@@ -118,7 +118,7 @@ Lutheran	LU_230	BCAM c.230G>A	rs28399653	chr19	44812188	G	A	covered	.	30.0	no VC
 Diego	DI_2561	SLC4A1 c.2561C>T	rs2285644	chr17	44251253	G	A	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
 Dombrock	DO_793	ART4 c.793G>A	rs11276	chr12	14840505	C	T	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
 Colton	CO_134	AQP1 c.134C>T	rs28362692	chr7	30912043	C	T	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
-Vel	VEL_01N01	SMIM1 c.64_80delAGCCTAGGGGCTGTGTC	rs566629828	chr1	3775433	AGTCAGCCTAGGGGCTGT	A	low depth	.	2.0	no VCF record and 2 reads at MAPQ 20 (fewer than 8)
+Vel	VEL_01N01	SMIM1 c.64_80delAGCCTAGGGGCTGTGTC	rs566629828	chr1	3775433	AGTCAGCCTAGGGGCTGT	A	low depth	.	2.0	no VCF record and 2.0 reads at MAPQ 20 (fewer than 8)
 Langereis	LAN_01N22	ABCB6 c.2383_2385delCTC	rs1950559481	chr2	219210264	CGAG	C	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
 Langereis	LAN_01N34	ABCB6 c.2351+1G>A	rs150574070	chr2	219210380	C	T	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
 Langereis	LAN_01N10	ABCB6 c.2256+2T>G	rs1559234527	chr2	219210709	A	C	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
