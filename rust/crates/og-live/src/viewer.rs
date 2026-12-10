@@ -29,7 +29,7 @@
 //! The live site's server reuses [`sample_files`], [`build_config`],
 //! [`parse_range`] and the policies here for its per-run viewer.
 
-use indexmap::IndexMap;
+use crate::state::{obj, s};
 use pycompat::json::{self, Dump, Value};
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -275,19 +275,6 @@ fn file_name(path: &Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default()
-}
-
-fn obj(pairs: Vec<(&str, Value)>) -> Value {
-    Value::Object(
-        pairs
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v))
-            .collect::<IndexMap<_, _>>(),
-    )
-}
-
-fn s(text: &str) -> Value {
-    Value::Str(text.to_owned())
 }
 
 /// The config for `sample`: the reference (`fasta`, with its `.fai`

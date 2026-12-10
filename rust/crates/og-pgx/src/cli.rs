@@ -16,11 +16,11 @@ use crate::tables::{
     Medication, clinical_clinvar_hits, read_consensus, read_contraindications, read_inhibitors,
     read_medications, read_pypgx_with_marker,
 };
-use og_io::AtomicFile;
+use og_io::write_atomic;
 use pycompat::csv::Writer;
 use pycompat::json::Value;
 use std::collections::HashSet;
-use std::io::{self, Write};
+use std::io;
 use std::path::Path;
 
 const USAGE: &str = "usage: og pgx cpic-report --sample S --report R.json --outdir DIR
@@ -206,14 +206,6 @@ fn today_utc() -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
-/// Writes `body` to `path` atomically, so a killed task leaves no half file
-/// a later `[ -s ]` check would trust.
-fn write_atomic(path: &Path, body: &[u8]) -> io::Result<()> {
-    let mut f = AtomicFile::create(path)?;
-    f.write_all(body)?;
-    f.commit()
-}
-
 /// The rows as Python's `csv.writer(f, delimiter="\t", lineterminator="\n")`.
 fn tsv<R, I>(rows: R) -> Vec<u8>
 where
@@ -247,11 +239,11 @@ fn write_failure(a: &CpicArgs, date: &str, why: &str) -> io::Result<()> {
         a.sample
     );
     write_atomic(
-        &dir.join(format!("{}_cpic_recommendations.txt", a.sample)),
+        dir.join(format!("{}_cpic_recommendations.txt", a.sample)),
         body.as_bytes(),
     )?;
     write_atomic(
-        &dir.join(format!("{}_phenotypes.tsv", a.sample)),
+        dir.join(format!("{}_phenotypes.tsv", a.sample)),
         b"Gene\tDiplotype\tPhenotype\tStatus\n",
     )
 }

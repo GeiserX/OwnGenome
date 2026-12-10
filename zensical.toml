@@ -157,6 +157,7 @@ nav = [
       { Glossary = "glossary.md" },
       { "Recommended Resources" = "resources.md" },
     ] },
+  { "Tools & Discounts" = "tools.md" },
 ]
 
 [project.validation]

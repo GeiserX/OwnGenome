@@ -1062,10 +1062,7 @@ pub fn hla_concordance(t1k: &str, optitype: &str, out: &str) -> Result<String, E
         &CONCORDANCE_HEADER,
         rows.iter().map(|r| r.each_ref().map(String::as_str)),
     );
-    let fail = |e: io::Error| Error::io(&e, out);
-    let mut f = og_io::AtomicFile::create(out).map_err(fail)?;
-    f.write_all(&table).map_err(fail)?;
-    f.commit().map_err(fail)?;
+    og_io::write_atomic(out, &table).map_err(|e| Error::io(&e, out))?;
     let mut log = String::new();
     for [gene, t, o, agree, note] in &rows {
         let note = if note == "-" {

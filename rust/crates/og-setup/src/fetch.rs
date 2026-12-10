@@ -425,12 +425,7 @@ pub fn on_path(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path)
         .map(|d| d.join(name))
-        .find(|p| is_executable(p))
-}
-
-fn is_executable(p: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        .find(|p| crate::install::is_executable(p))
 }
 
 /// Where one transfer writes.
@@ -1594,42 +1589,6 @@ pub fn root_of(arg: Option<&str>) -> PathBuf {
         }
     }
     PathBuf::from(".")
-}
-
-/// Checkout discovery that enforces the UTF-8 rule before probing any
-/// checkout marker on disk.
-pub fn checked_root_of(arg: Option<&str>) -> Result<PathBuf, String> {
-    let exe = std::env::current_exe().ok();
-    checked_root_with(arg, exe.as_deref(), |r| r.join(TABLE).is_file())
-}
-
-/// Testable core of [`checked_root_of`]: validates candidate paths before
-/// invoking `has_marker`.
-pub fn checked_root_with(
-    arg: Option<&str>,
-    exe: Option<&Path>,
-    mut has_marker: impl FnMut(&Path) -> bool,
-) -> Result<PathBuf, String> {
-    if let Some(r) = arg {
-        return Ok(PathBuf::from(r));
-    }
-    if let Some(r) = std::env::var_os("PGP_ROOT").filter(|v| !v.is_empty()) {
-        if r.to_str().is_none() {
-            return Err("PGP_ROOT is not valid UTF-8".to_owned());
-        }
-        return Ok(PathBuf::from(r));
-    }
-    if let Some(exe) = exe
-        && let Some(r) = exe.parent().and_then(Path::parent).and_then(Path::parent)
-    {
-        if r.to_str().is_none() {
-            return Err(format!("checkout path {r:?} is not valid UTF-8"));
-        }
-        if has_marker(r) {
-            return Ok(r.to_path_buf());
-        }
-    }
-    Ok(PathBuf::from("."))
 }
 
 /// Takes `--name VALUE` out of ARGS.

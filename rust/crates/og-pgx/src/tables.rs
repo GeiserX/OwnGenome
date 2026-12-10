@@ -469,11 +469,6 @@ pub struct ClinvarHit {
     pub clnsig: Option<String>,
 }
 
-/// The rows of step 06's hits table.
-pub fn read_clinvar_hits(path: &str) -> Result<Vec<ClinvarHit>, PyErr> {
-    clinvar_tsv(path, &read_text(path)?).map(|rows| rows.into_iter().map(|(hit, _)| hit).collect())
-}
-
 fn clinvar_tsv(path: &str, text: &str) -> Result<Vec<(ClinvarHit, bool)>, PyErr> {
     let (header, rows) = dict_rows(text)?;
     let names: HashSet<&str> = header.iter().flatten().map(String::as_str).collect();
@@ -888,7 +883,9 @@ mod tests {
         );
         let p = tmp("hits.tsv", "nothing\there\n");
         assert_eq!(
-            read_clinvar_hits(&p).unwrap_err().to_string(),
+            clinvar_tsv(&p, &read_text(&p).unwrap())
+                .unwrap_err()
+                .to_string(),
             format!("ValueError: {p}: no column alt, chrom, clnsig, geneinfo, genotype, pos, ref")
         );
     }

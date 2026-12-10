@@ -4,7 +4,7 @@
 //! pass when they ran. The rules are docs/08-hla-typing.md's "What the
 //! report derives".
 
-use super::util::{Obj, at, bin_rows, count, key_error, lines, s, strs, table};
+use super::util::{Obj, bin_rows, count, key_error, lines, s, strs, table};
 use super::{Ctx, Out};
 use og_steps::pgx_rules::{Allele, HLA_GENES, pharmcat_ambiguity, same_t1k_evidence};
 use pycompat::json::Value;
@@ -560,7 +560,6 @@ pub fn hla(c: &Ctx<'_>) -> Out {
             .collect();
         out.put("step36_sha256", s(&digest));
     }
-    let _ = at;
     Ok(Some((p, out.val())))
 }
 

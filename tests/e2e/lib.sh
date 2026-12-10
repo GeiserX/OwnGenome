@@ -25,6 +25,13 @@ NO_CHECKS_REASON=""
 STEP_RC=""
 STEP_LOG="${CASE_TMP}/step.log"
 
+# panel_measure_on: case prs-3 measures the 1000 Genomes panel (and case
+# prs-1 starts its download) only on a run dispatched on a branch: not on
+# main, not on a release tag, not traced; or when PGSC_MEASURE=1. It must
+# agree with E2E_SECONDS in .github/workflows/e2e.yml, which weights the case
+# by the same rule (tests/test_release.sh checks both).
+panel_measure_on() { [ "${PGSC_MEASURE:-}" = 1 ] || { [ "${GITHUB_EVENT_NAME:-}" = workflow_dispatch ] && [ "${GITHUB_REF:-}" != refs/heads/main ] && [[ "${GITHUB_REF:-}" != refs/tags/* ]] && [ "${E2E_TRACE:-false}" != true ]; }; }
+
 pass() { echo "[PASS] $*"; CHECKS=$((CHECKS + 1)); }
 fail() { echo "[FAIL] $*"; CHECKS=$((CHECKS + 1)); FAILS=$((FAILS + 1)); }
 
@@ -189,8 +196,14 @@ _sha256() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
 # against HAPNEST_SHA256; then setup.sh runs with the network blocked. When
 # none has it, setup.sh downloads it from EBI as a user's run does. With E2E_HAPNEST_KEEP=true a
 # panel that matches the pin and did not come from the cache goes into it.
+# With E2E_FETCH_ORDER=live-first (the scheduled runs) a panel not in the
+# cache or installed comes from EBI first, as a user's does, and the mirror
+# is tried only when that download fails, with a ::warning:: that says so.
+# That download gets E2E_EBI_BUDGET seconds (default 1500): an EBI that
+# trickles without stalling would else hold the case to its own timeout and
+# leave the mirror no turn.
 setup_ancestry_panel() {
-  local name=$1 panel=$2 cached="${E2E_DATA_CACHE:-}/hapnest/${1}.tar.zst" from=""
+  local name=$1 panel=$2 cached="${E2E_DATA_CACHE:-}/hapnest/${1}.tar.zst" from="" live=false rc
   if [ "$name" = GRCh38_HAPNEST_reference ] && [ -n "${E2E_DATA_CACHE:-}" ] && [ -s "$cached" ]; then
     if [ "$(_sha256 "$cached")" = "$HAPNEST_SHA256" ]; then
       mkdir -p "${panel%/*}"
@@ -206,7 +219,27 @@ setup_ancestry_panel() {
      && [ "$(_sha256 "$panel")" = "$HAPNEST_SHA256" ]; then
     from="an earlier install"
   fi
-  if [ -z "$from" ] && [ "$name" = GRCh38_HAPNEST_reference ] && [ -n "${E2E_DATA_MIRROR:-}" ]; then
+  if [ -z "$from" ] && [ "$name" = GRCh38_HAPNEST_reference ] && [ -n "${E2E_DATA_MIRROR:-}" ] \
+     && [ "${E2E_FETCH_ORDER:-mirror-first}" = live-first ]; then
+    echo "+ ANCESTRY_PANEL_NAME=${name} scripts/setup.sh --ancestry-panel (panel from: EBI first, the scheduled run's order)"
+    ANCESTRY_PANEL_NAME="$name" timeout -k 30 "${E2E_EBI_BUDGET:-1500}" "${REPO}/bin/og" setup install --ancestry-panel "$GENOME_DIR" 2>&1 | tee "$STEP_LOG"
+    rc=${PIPESTATUS[0]}
+    if [ "$rc" -eq 0 ] && [ "$(_sha256 "$panel")" = "$HAPNEST_SHA256" ]; then
+      live=true
+      check_eq "setup.sh --ancestry-panel exits 0" "$rc" 0
+      check_eq "the downloaded panel matches its pin" "$(_sha256 "$panel")" "$HAPNEST_SHA256"
+    else
+      if [ "$rc" -eq 124 ]; then
+        echo "::warning::Ancestry panel: the download from EBI took more than E2E_EBI_BUDGET=${E2E_EBI_BUDGET:-1500} s; trying the mirror ${E2E_DATA_MIRROR}"
+      else
+        echo "::warning::Ancestry panel: the download from EBI failed (setup.sh exit ${rc}, or the panel does not match its pin); trying the mirror ${E2E_DATA_MIRROR}"
+      fi
+      # The sites list setup.sh derived from the rejected archive goes too:
+      # with it left, the offline install below would keep it for the mirror's.
+      rm -f "$panel" "${panel%/*}/${name}_GRCh38_sites.tsv"
+    fi
+  fi
+  if ! $live && [ -z "$from" ] && [ "$name" = GRCh38_HAPNEST_reference ] && [ -n "${E2E_DATA_MIRROR:-}" ]; then
     mkdir -p "${panel%/*}"
     # Allow up to 15 minutes including retries, then fall back to EBI.
     if timeout 900 curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors \
@@ -220,12 +253,15 @@ setup_ancestry_panel() {
       echo "Data cache: ${name} not on the mirror or not matching its pin; setup.sh downloads it from EBI"
     fi
   fi
-  echo "+ ANCESTRY_PANEL_NAME=${name} scripts/setup.sh --ancestry-panel (panel from: ${from:-EBI, by setup.sh})"
-  if [ -n "$from" ]; then
+  if $live; then
+    from=EBI
+  elif [ -n "$from" ]; then
+    echo "+ ANCESTRY_PANEL_NAME=${name} scripts/setup.sh --ancestry-panel (panel from: ${from})"
     "${NET_BLOCKED[@]}" ANCESTRY_PANEL_NAME="$name" "${REPO}/bin/og" setup install --ancestry-panel "$GENOME_DIR" 2>&1 | tee "$STEP_LOG"
     check_eq "setup.sh --ancestry-panel exits 0 from the panel of ${from}, with EBI unreachable" "${PIPESTATUS[0]}" 0
     check "and downloads nothing" lacks 'Downloading' "$(cat "$STEP_LOG")"
   else
+    echo "+ ANCESTRY_PANEL_NAME=${name} scripts/setup.sh --ancestry-panel (panel from: EBI, by setup.sh)"
     ANCESTRY_PANEL_NAME="$name" "${REPO}/bin/og" setup install --ancestry-panel "$GENOME_DIR" 2>&1 | tee "$STEP_LOG"
     check_eq "setup.sh --ancestry-panel exits 0" "${PIPESTATUS[0]}" 0
     if [ "$name" = GRCh38_HAPNEST_reference ]; then

@@ -262,11 +262,14 @@ fn mate(bam: &mut Bam, r: &Record) -> Result<Option<Record>, String> {
     if r.mtid() < 0 || r.mpos() < 0 {
         return Ok(None);
     }
+    // The mate's own position stays out of the message: it can lie outside
+    // the locus the command asked for.
+    let at = |e: crate::Error| format!("mate lookup: {e}");
     for m in bam
         .fetch_tid(r.mtid(), r.mpos(), r.mpos() + 1)
-        .map_err(|e| e.to_string())?
+        .map_err(at)?
     {
-        let m = m.map_err(|e| e.to_string())?;
+        let m = m.map_err(at)?;
         if m.flags() & want != 0 && m.qname() == r.qname() && usable(&m) {
             return Ok(Some(m));
         }

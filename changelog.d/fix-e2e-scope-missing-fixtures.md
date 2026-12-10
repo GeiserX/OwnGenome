@@ -1,0 +1,1 @@
+- Internal: a pull request that changes only the Stranger input fixture, the VNtyper test-data script or the countless stub index now runs the e2e cases that read it; before, the e2e scope missed these three files and no case ran.

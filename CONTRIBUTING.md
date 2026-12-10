@@ -23,6 +23,8 @@ Before implementing a new step, open an issue to discuss it. Include:
 
 ### Submitting Pull Requests
 
+For now, please open an [issue](https://github.com/GeiserX/OwnGenome/issues/new) instead of a pull request. Describe the change you have in mind, or paste your patch in the issue, and we will take it from there. Pull requests from outside the project are closed for the moment. The steps below still apply when they open again.
+
 1. Fork the repository and create a feature branch
 2. Follow the conventions below
 3. Test your changes on at least one sample

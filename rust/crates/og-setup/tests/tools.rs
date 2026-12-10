@@ -30,8 +30,7 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 fn write_exe(path: &Path, body: &str) {
-    fs::write(path, body).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    og_io::write_executable_script(path, body, 0o755).unwrap();
 }
 
 /// `awk PROGRAM FILES...` with AWK_ARGS before the program: its stdout.
@@ -582,7 +581,10 @@ fn tree(dir: &Path, mask: &[(&Path, &str)]) -> Vec<String> {
                 walk(&p, base, rows);
             } else {
                 let bytes = fs::read(&p).unwrap();
-                rows.push(format!("{rel} {mode:o} {}", tools::sha256_of(&bytes)));
+                rows.push(format!(
+                    "{rel} {mode:o} {}",
+                    install::keep::sha256_of(&bytes)
+                ));
             }
         }
     }
@@ -670,7 +672,7 @@ fn standin_root(d: &Path, fixture: &Path) -> PathBuf {
     fs::create_dir_all(fixture).unwrap();
     fs::write(fixture.join("panel.vcf.gz"), "fixture panel\n").unwrap();
     fs::write(fixture.join("panel.vcf.gz.tbi"), "fixture panel index\n").unwrap();
-    let tbi_sha = tools::sha256_of(b"fixture panel index\n");
+    let tbi_sha = install::keep::sha256_of(b"fixture panel index\n");
     let url = format!("file://{}/panel.vcf.gz", fixture.display());
     let text = fs::read_to_string(root().join("versions.env")).unwrap();
     let mut swapped = 0;

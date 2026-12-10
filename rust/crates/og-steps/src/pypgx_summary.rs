@@ -1147,10 +1147,7 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
     for r in &rows {
         let _ = w.write_row(r);
     }
-    let fail = |e: io::Error| Error::io(&e, &a.out);
-    let mut f = og_io::AtomicFile::create(&a.out).map_err(fail)?;
-    f.write_all(&w.into_inner()).map_err(fail)?;
-    f.commit().map_err(fail)?;
+    og_io::write_atomic(&a.out, &w.into_inner()).map_err(|e| Error::io(&e, &a.out))?;
     let called = rows.iter().filter(|r| r[5] == "called").count();
     let mut log = format!("Genes called: {called}/{}\n", rows.len());
     let low: Vec<String> = rows

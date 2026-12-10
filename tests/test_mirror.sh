@@ -1,0 +1,452 @@
+#!/usr/bin/env bash
+# scripts/ci/mirror.sh and tests/fixtures/mirrors.tsv: the real list is well
+# formed and its check refuses malformed rows; seed puts each file in place
+# from the fixture release first (mirror-first) or from its source first
+# (live-first), warns when it took the second place, and fails, with the
+# case not run, when neither copy matches the pinned sha256 (the red control
+# of a corrupted pin); a broken transfer is tried again and resumed, but a
+# 404 or bytes that do not match are never tried again; split assets are
+# joined; a corrupted copy in the mirror folder is fetched again; drop keeps
+# what a later case reads; publish uploads only the missing assets (a part
+# whose upload broke off counts as missing), splits a file over its parts,
+# warns on a source that is down or an upload that fails, takes an asset
+# another run uploaded meanwhile, and fails on a source whose bytes differ
+# from the pin, VNtyper's archive included. Each case has MIRROR_SEED_BUDGET
+# seconds for its downloads (the first place at most half) and publish stops
+# at MIRROR_PUBLISH_BUDGET; a checked copy that cannot be moved into place is
+# red; publish never uses --clobber, deletes only an upload that broke off
+# over 2 hours ago, and refuses a part already there with other bytes (a new
+# split under old names). A fake curl serves
+# https://mirror.test/ and https://live.test/ from two folders, a fake gh
+# holds the release and a fake vntyper_testdata.sh stands in for Zenodo, so
+# nothing touches the network.
+set -uo pipefail
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+M="${REPO}/scripts/ci/mirror.sh"
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+failed=0
+ok() { echo "PASS: $1"; }
+no() { echo "FAIL: $1"; failed=1; }
+sha() { if command -v sha256sum > /dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
+
+# --- the real list -------------------------------------------------------------
+if out=$("$M" check 2>&1); then ok "tests/fixtures/mirrors.tsv is well formed: ${out}"; else echo "$out"; no "tests/fixtures/mirrors.tsv is well formed"; fi
+
+# --- fakes ---------------------------------------------------------------------
+mkdir -p "${T}/bin" "${T}/mirror" "${T}/live" "${T}/rel" "${T}/tmp"
+cat > "${T}/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+# Fake curl: [-C -] -o OUT URL. https://mirror.test/X is $FAKE_MIRROR/X and
+# https://live.test/X is $FAKE_LIVE/X; with -C - and OUT there it appends
+# the rest, as curl resumes. A missing file is a 404 (exit 22), a host in
+# $FAKE_DOWN does not answer (exit 7). The first $FAKE_FLAKY requests fail
+# with no bytes (exit 56); the first $FAKE_BREAK write half the file and
+# fail (exit 56); the first $FAKE_33 write other bytes and say the server
+# cannot resume (exit 33). Counters live in $FAKE_COUNT.
+out="" url="" resume=false
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -o) out=$2; shift 2 ;;
+    -C) [ "$2" = - ] && resume=true; shift 2 ;;
+    --max-time) echo "max-time $2" >> "${FAKE_MAXLOG:-/dev/null}"; shift 2 ;;
+    --connect-timeout|--speed-limit|--speed-time|-r) shift 2 ;;
+    -*) shift ;;
+    *) url=$1; shift ;;
+  esac
+done
+echo "$url" >> "${FAKE_LOG:-/dev/null}"
+[ -z "${FAKE_SLOW:-}" ] || sleep "$FAKE_SLOW"
+n=$(cat "${FAKE_COUNT}" 2> /dev/null || echo 0); echo $((n + 1)) > "$FAKE_COUNT"
+if [ "$n" -lt "${FAKE_FLAKY:-0}" ]; then echo "curl: (56) Recv failure: Connection reset by peer" >&2; exit 56; fi
+host=${url#https://}; host=${host%%/*}; path=${url#https://"$host"/}
+case " ${FAKE_DOWN:-} " in *" ${host} "*) echo "curl: (7) Failed to connect to ${host} port 443" >&2; exit 7 ;; esac
+case "$host" in mirror.test) src="${FAKE_MIRROR}/${path}" ;; live.test) src="${FAKE_LIVE}/${path}" ;; *) echo "curl: (6) Could not resolve host: ${host}" >&2; exit 6 ;; esac
+[ -f "$src" ] || { echo "curl: (22) The requested URL returned error: 404" >&2; exit 22; }
+if [ "$n" -lt "${FAKE_33:-0}" ]; then printf 'not the file' > "$out"; echo "curl: (33) HTTP server doesn't seem to support byte ranges. Cannot resume." >&2; exit 33; fi
+have=0
+if $resume && [ -f "$out" ]; then have=$(wc -c < "$out" | tr -d ' '); else : > "$out"; fi
+if [ "$n" -lt "${FAKE_BREAK:-0}" ]; then
+  total=$(wc -c < "$src" | tr -d ' ')
+  tail -c +$((have + 1)) "$src" | head -c $(( (total - have) / 2 )) >> "$out"
+  echo "curl: (56) Recv failure: Connection reset by peer" >&2; exit 56
+fi
+tail -c +$((have + 1)) "$src" >> "$out"
+EOF
+cat > "${T}/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+# Fake gh. release view lists $FAKE_REL; a file NAME whose NAME.open exists
+# is an upload that broke off ("old" in NAME.open: over 2 hours ago). It
+# answers the three --jq of mirror.sh as GitHub would: the finished assets
+# as "NAME<TAB>sha256:HEX", the stale ones as "NAME<TAB>URL", else names.
+# release upload TAG -R R [--clobber] FILE... copies the files there and
+# refuses a name already there without --clobber, as GitHub does;
+# $FAKE_UPLOAD=fail fails it, =race copies and then fails (another run won).
+# api -X DELETE URL deletes that asset. Every call goes to $FAKE_GH_LOG.
+echo "$*" >> "${FAKE_GH_LOG:-/dev/null}"
+sha() { if command -v sha256sum > /dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
+if [ "$1 $2" = "release view" ]; then
+  mode=all
+  case "$*" in *'select(.state == "uploaded")'*) mode=done ;; *'select(.state != "uploaded"'*) mode=stale ;; esac
+  for f in "$FAKE_REL"/*; do
+    [ -e "$f" ] || continue
+    case "$f" in *.open) continue ;; esac
+    n=$(basename "$f")
+    case $mode in
+      all) echo "$n" ;;
+      done) [ -e "${f}.open" ] || printf '%s\tsha256:%s\n' "$n" "$(sha "$f")" ;;
+      stale) if [ "$(cat "${f}.open" 2> /dev/null)" = old ]; then printf '%s\thttps://api.test/assets/%s\n' "$n" "$n"; fi ;;
+    esac
+  done
+  exit 0
+fi
+if [ "$1 $2 $3" = "api -X DELETE" ]; then
+  n=${4##*/}; rm -f "${FAKE_REL:?}/$n" "${FAKE_REL}/$n.open"; exit 0
+fi
+if [ "$1 $2" = "release upload" ]; then
+  [ "${FAKE_UPLOAD:-}" = fail ] && { echo "HTTP 422: Validation Failed" >&2; exit 1; }
+  shift 3
+  clobber=false files=()
+  while [ "$#" -gt 0 ]; do case "$1" in -R) shift 2 ;; --clobber) clobber=true; shift ;; *) files+=("$1"); shift ;; esac; done
+  if [ "${FAKE_UPLOAD:-}" != race ] && ! $clobber; then
+    for x in "${files[@]}"; do [ ! -e "$FAKE_REL/$x" ] || { echo "HTTP 422: already_exists: $x" >&2; exit 1; }; done
+  fi
+  for x in "${files[@]}"; do cp "$x" "$FAKE_REL/"; rm -f "$FAKE_REL/$x.open"; echo "$x" >> "$FAKE_UPLOADS"; done
+  [ "${FAKE_UPLOAD:-}" = race ] && { echo "HTTP 422: already_exists" >&2; exit 1; }
+  exit 0
+fi
+exit 1
+EOF
+# Fake vntyper_testdata.sh OUTDIR NAME: $FAKE_VNT=mismatch fails the archive's
+# sha256 check, =down fails as a refused connection does.
+cat > "${T}/bin/vntyper_testdata.sh" <<'EOF'
+echo x >> "$FAKE_VNT_LOG"
+case "${FAKE_VNT:-}" in
+  mismatch) echo "data/x.bam: sha256 1111, pinned 2222" >&2; exit 1 ;;
+  hang) sleep 30; exit 7 ;;
+  *) echo "curl: (7) Failed to connect to zenodo.org port 443" >&2; exit 7 ;;
+esac
+EOF
+# Fake split: the real one, or with $FAKE_SPLIT=bad one part too few.
+cat > "${T}/bin/split" <<EOF
+#!/usr/bin/env bash
+[ "\${FAKE_SPLIT:-}" = bad ] || exec $(command -v split) "\$@"
+for a in "\$@"; do last=\$a; done
+: > "\${last}000"
+EOF
+# Fake mv: the real one, or with $FAKE_MV_FAIL a failure for a target that
+# ends in it (a full disk, a lost permission).
+cat > "${T}/bin/mv" <<EOF
+#!/usr/bin/env bash
+for a in "\$@"; do last=\$a; done
+if [ -n "\${FAKE_MV_FAIL:-}" ] && [[ "\$last" == *"\${FAKE_MV_FAIL}" ]]; then echo "mv: \$last: Permission denied" >&2; exit 1; fi
+exec $(command -v mv) "\$@"
+EOF
+chmod +x "${T}/bin/curl" "${T}/bin/gh" "${T}/bin/split" "${T}/bin/mv"
+export PATH="${T}/bin:${PATH}" FAKE_MIRROR="${T}/mirror" FAKE_LIVE="${T}/live" FAKE_REL="${T}/rel" FAKE_UPLOADS="${T}/uploads" \
+  FAKE_COUNT="${T}/count" FAKE_VNT_LOG="${T}/vnt.log" MIRROR_VNTYPER="${T}/bin/vntyper_testdata.sh" \
+  E2E_FIXTURE_MIRROR=https://mirror.test MIRROR_WAIT=0 MIRROR_TRIES=2 TMPDIR="${T}/tmp"
+
+# Three files: A goes to GENOME_DIR, B (two assets) to E2E_WORK, C stays in
+# the mirror folder for the case. A and B are read by exomiser-1, C by
+# vntyper-1 and exomiser-1.
+printf 'genome file\n' > "${T}/live/a.tar.gz"
+head -c 5000 /dev/urandom > "${T}/live/b.zip"
+printf 'case file\n' > "${T}/live/c.bam"
+SA=$(sha "${T}/live/a.tar.gz") SB=$(sha "${T}/live/b.zip") SC=$(sha "${T}/live/c.bam")
+AA="mirror-${SA:0:12}-a.tar.gz" AB1="mirror-${SB:0:12}-b.zip.1" AB2="mirror-${SB:0:12}-b.zip.2" AC="mirror-${SC:0:12}-c.bam"
+cp "${T}/live/a.tar.gz" "${T}/mirror/${AA}"
+head -c 2500 "${T}/live/b.zip" > "${T}/mirror/${AB1}"
+tail -c 2500 "${T}/live/b.zip" > "${T}/mirror/${AB2}"
+cp "${T}/live/c.bam" "${T}/mirror/${AC}"
+list() {
+  printf 'path\tsha256\tbytes\tsource\tassets\tcases\n'
+  printf 'genome/downloads/x/a.tar.gz\t%s\t12\thttps://live.test/a.tar.gz\tmirror-%s-a.tar.gz\texomiser-1\n' "${1:-$SA}" "$(printf %.12s "${1:-$SA}")"
+  printf 'work/b.zip\t%s\t5000\thttps://live.test/b.zip\t%s+%s\texomiser-1\n' "$SB" "$AB1" "$AB2"
+  printf 'case/c/c.bam\t%s\t10\thttps://live.test/c.bam\t%s\tvntyper-1,exomiser-1\n' "$SC" "$AC"
+}
+list > "${T}/good.tsv"
+export MIRROR_LIST="${T}/good.tsv"
+
+# run NAME ORDER CMD...: mirror.sh with a fresh work area (KEEP=1 keeps the
+# last one); output in $T/NAME.out, the URLs it asked for in $T/NAME.urls.
+run() {
+  local name=$1 order=$2; shift 2
+  [ -n "${KEEP:-}" ] || { rm -rf "${T}/w" && mkdir -p "${T}/w/genome"; }
+  rm -f "$FAKE_COUNT" "${T}/${name}.urls"
+  RC=0
+  E2E_FETCH_ORDER=$order E2E_WORK="${T}/w" GENOME_DIR="${T}/w/genome" E2E_MIRROR_CACHE="${T}/w/mirror" \
+    FAKE_LOG="${T}/${name}.urls" "$M" "$@" > "${T}/${name}.out" 2>&1 || RC=$?
+}
+placed() {
+  [ "$(sha "${T}/w/genome/downloads/x/a.tar.gz")" = "$SA" ] && [ "$(sha "${T}/w/b.zip")" = "$SB" ] \
+    && [ "$(sha "${T}/w/mirror/case/c/c.bam")" = "$SC" ]
+}
+has() { grep -q -- "$2" "${T}/$1.out"; }
+# asked NAME TEXT: how many requests of run NAME had TEXT in the URL.
+asked() { grep -c -- "$2" "${T}/$1.urls" 2> /dev/null || true; }
+
+# --- check refuses malformed rows ------------------------------------------------
+H=$'path\tsha256\tbytes\tsource\tassets\tcases'
+refuse() {
+  local desc=$1 row=$2
+  { printf '%s\n' "${HEAD:-$H}"; [ -z "$row" ] || printf '%b\n' "$row"; } > "${T}/bad.tsv"
+  if MIRROR_LIST="${T}/bad.tsv" "$M" check > "${T}/bad.out" 2>&1; then no "check refuses ${desc}"; else ok "check refuses ${desc}: $(grep -m1 ERROR "${T}/bad.out" | cut -c1-140)"; fi
+}
+X="mirror-${SA:0:12}-x" Y="mirror-${SA:0:12}-y"
+refuse "a short sha256" "genome/x\tabc\t1\thttps://live.test/x\tmirror-abc-x\texomiser-1"
+refuse "a path with .." "genome/../x\t${SA}\t1\thttps://live.test/x\t${X}\texomiser-1"
+refuse "a root other than genome, work, case" "tmp/x\t${SA}\t1\thttps://live.test/x\t${X}\texomiser-1"
+refuse "a path that ends in /" "genome/x/\t${SA}\t1\thttps://live.test/x\t${X}\texomiser-1"
+refuse "an asset without the mirror- prefix" "genome/x\t${SA}\t1\thttps://live.test/x\tMANIFEST.txt\texomiser-1"
+refuse "an asset without the sha256 prefix (a new pin would keep the old name)" "genome/x\t${SA}\t1\thttps://live.test/x\tmirror-x\texomiser-1"
+refuse "an asset with another file's sha256 prefix" "genome/x\t${SA}\t1\thttps://live.test/x\tmirror-${SB:0:12}-x\texomiser-1"
+refuse "a case that does not exist" "genome/x\t${SA}\t1\thttps://live.test/x\t${X}\tno-such-case-1"
+refuse "a plain-http source" "genome/x\t${SA}\t1\thttp://live.test/x\t${X}\texomiser-1"
+refuse "an empty field" "genome/x\t${SA}\t\thttps://live.test/x\t${X}\texomiser-1"
+refuse "zero bytes" "genome/x\t${SA}\t0\thttps://live.test/x\t${X}\texomiser-1"
+refuse "one asset of 2 GiB or more" "genome/x\t${SA}\t2147483648\thttps://live.test/x\t${X}\texomiser-1"
+refuse "an asset named twice" "genome/x\t${SA}\t1\thttps://live.test/x\t${X}\texomiser-1\ngenome/y\t${SA}\t1\thttps://live.test/y\t${X}\texomiser-1"
+refuse "a path listed twice" "genome/x\t${SA}\t1\thttps://live.test/x\t${X}\texomiser-1\ngenome/x\t${SA}\t1\thttps://live.test/y\t${Y}\texomiser-1"
+refuse "a trailing + in assets" "genome/x\t${SA}\t1\thttps://live.test/x\t${X}+\texomiser-1"
+refuse "a leading + in assets" "genome/x\t${SA}\t1\thttps://live.test/x\t+${X}\texomiser-1"
+refuse "a doubled + in assets" "genome/x\t${SA}\t1\thttps://live.test/x\t${X}++${Y}\texomiser-1"
+refuse "a trailing , in cases" "genome/x\t${SA}\t1\thttps://live.test/x\t${X}\texomiser-1,"
+refuse "a doubled , in cases" "genome/x\t${SA}\t1\thttps://live.test/x\t${X}\texomiser-1,,vntyper-1"
+refuse "a vntyper row whose sha256 is not the script's pin" "case/v.bam\t${SA}\t1\tvntyper:positive.bam\t${X}\tvntyper-1"
+refuse "a list with no file" ""
+refuse "a path with a '.' part (a second spelling of one file)" "case/x/./y\t${SA}\t1\thttps://live.test/x\t${X}\texomiser-1"
+refuse "a path with an empty part" "case/x//y\t${SA}\t1\thttps://live.test/x\t${X}\texomiser-1"
+refuse "a split publish cannot make (5 bytes over 4 assets is 3 chunks of 2)" "genome/x\t${SA}\t5\thttps://live.test/x\tmirror-${SA:0:12}-1+mirror-${SA:0:12}-2+mirror-${SA:0:12}-3+mirror-${SA:0:12}-4\texomiser-1"
+refuse "the case lib (the cases' library, which never runs)" "genome/x\t${SA}\t1\thttps://live.test/x\t${X}\tlib"
+HEAD=$'path\tsha256\tbytes\tsource\tasset\tcases' refuse "a wrong header" "genome/x\t${SA}\t1\thttps://live.test/x\t${X}\texomiser-1"
+# The control for the refusals: the same row, well formed, passes.
+{ echo "$H"; printf '%b\n' "genome/x\t${SA}\t2\thttps://live.test/x\t${X}+${Y}\texomiser-1,vntyper-1"; } > "${T}/fine.tsv"
+if MIRROR_LIST="${T}/fine.tsv" "$M" check > /dev/null 2>&1; then ok "control: the well-formed row the refusals start from passes"; else no "control: the well-formed row passes"; fi
+
+# --- seed, mirror-first ----------------------------------------------------------
+run m1 mirror-first seed exomiser-1
+if [ "$RC" -eq 0 ] && placed && has m1 'from the fixture release' && ! has m1 '::warning::' && [ "$(asked m1 live.test)" -eq 0 ]; then
+  ok "mirror-first: every file from the fixture release (split assets joined), no warning, no request to the source"
+else cat "${T}/m1.out"; no "mirror-first: every file from the fixture release"; fi
+FAKE_DOWN=live.test run m2 mirror-first seed exomiser-1
+if [ "$RC" -eq 0 ] && placed && ! has m2 '::warning::'; then ok "mirror-first with the sources unreachable: passes from the fixture release"
+else cat "${T}/m2.out"; no "mirror-first with the sources unreachable"; fi
+mv "${T}/mirror/${AC}" "${T}/c.bam.away"
+run m3 mirror-first seed vntyper-1
+if [ "$RC" -eq 0 ] && has m3 '::warning::Mirror: case/c/c.bam: not had from the fixture release' && [ "$(sha "${T}/w/mirror/case/c/c.bam")" = "$SC" ] \
+   && [ "$(asked m3 mirror.test)" -eq 1 ]; then
+  ok "mirror-first, an asset missing from the release: asked once (a 404 is not tried again), a warning, then the source"
+else cat "${T}/m3.out"; no "mirror-first, an asset missing from the release: one request, then the source"; fi
+FAKE_DOWN=live.test run m4 mirror-first seed vntyper-1
+if [ "$RC" -ne 0 ] && has m4 '::error::Mirror: case/c/c.bam: no copy matches' && ! has m4 'in place'; then ok "mirror-first, asset missing and source down: red, and not reported as in place"
+else cat "${T}/m4.out"; no "mirror-first, asset missing and source down: red"; fi
+mv "${T}/c.bam.away" "${T}/mirror/${AC}"
+# A corrupted asset, and a corrupted part of a split one: one request each
+# (bytes that do not match give the same answer again), then the source.
+cp "${T}/mirror/${AC}" "${T}/c.keep"; echo corrupted >> "${T}/mirror/${AC}"
+cp "${T}/mirror/${AB2}" "${T}/b2.keep"; echo corrupted >> "${T}/mirror/${AB2}"
+run m5 mirror-first seed exomiser-1
+if [ "$RC" -eq 0 ] && placed && [ "$(grep -c '::warning::Mirror: .*the list pins' "${T}/m5.out")" -eq 2 ] \
+   && [ "$(asked m5 "$AC")" -eq 1 ] && [ "$(asked m5 "$AB2")" -eq 1 ]; then
+  ok "mirror-first, a corrupted asset and a corrupted part: each asked once, a warning naming the sha256, then the source"
+else cat "${T}/m5.out"; cat "${T}/m5.urls"; no "mirror-first, corrupted assets: asked once each, then the source"; fi
+mv "${T}/c.keep" "${T}/mirror/${AC}"; mv "${T}/b2.keep" "${T}/mirror/${AB2}"
+# A corrupted copy already in the mirror folder is not used: it is fetched again.
+run m6 mirror-first seed vntyper-1
+echo corrupted >> "${T}/w/mirror/case/c/c.bam"
+KEEP=1 run m7 mirror-first seed vntyper-1
+if [ "$RC" -eq 0 ] && [ "$(sha "${T}/w/mirror/case/c/c.bam")" = "$SC" ] && [ "$(asked m7 "$AC")" -eq 1 ]; then
+  ok "a corrupted copy in the mirror folder is fetched again"
+else cat "${T}/m7.out"; no "a corrupted copy in the mirror folder is fetched again"; fi
+KEEP=1 run m8 mirror-first seed vntyper-1
+if [ "$RC" -eq 0 ] && [ ! -s "${T}/m8.urls" ]; then ok "control: a good copy in the mirror folder is used as it is, no request"
+else cat "${T}/m8.out"; no "control: a good copy in the mirror folder is used as it is"; fi
+
+# --- seed, live-first (the scheduled runs) -----------------------------------------
+run l1 live-first seed exomiser-1
+if [ "$RC" -eq 0 ] && placed && has l1 'from its source' && ! has l1 '::warning::' && [ "$(asked l1 mirror.test)" -eq 0 ]; then
+  ok "live-first with the sources up: every file from its source, no fallback, no warning"
+else cat "${T}/l1.out"; no "live-first with the sources up"; fi
+FAKE_DOWN=live.test run l2 live-first seed exomiser-1
+if [ "$RC" -eq 0 ] && placed && [ "$(grep -c '::warning::Mirror: .*the download users make failed' "${T}/l2.out")" -eq 3 ]; then
+  ok "live-first with the sources down: one warning per file, then the fixture release"
+else cat "${T}/l2.out"; no "live-first with the sources down"; fi
+cp "${T}/live/a.tar.gz" "${T}/a.keep"; echo changed >> "${T}/live/a.tar.gz"
+run l3 live-first seed exomiser-1
+if [ "$RC" -eq 0 ] && placed && has l3 'gave sha256 .* the list pins' && [ "$(asked l3 live.test/a.tar.gz)" -eq 1 ]; then
+  ok "live-first, a source whose bytes changed: asked once, a warning naming the sha256, then the fixture release"
+else cat "${T}/l3.out"; no "live-first, a source whose bytes changed"; fi
+mv "${T}/a.keep" "${T}/live/a.tar.gz"
+
+# --- red control: a corrupted pin --------------------------------------------------
+list 0000000000000000000000000000000000000000000000000000000000000000 > "${T}/corrupt.tsv"
+for order in mirror-first live-first; do
+  MIRROR_LIST="${T}/corrupt.tsv" run "c-${order}" "$order" seed exomiser-1
+  if [ "$RC" -ne 0 ] && has "c-${order}" '::error::Mirror: genome/downloads/x/a.tar.gz: no copy matches sha256 0000' && [ ! -e "${T}/w/genome/downloads/x/a.tar.gz" ]; then
+    ok "${order}: a corrupted sha256 in the list turns seed red and places nothing for that file"
+  else cat "${T}/c-${order}.out"; no "${order}: a corrupted sha256 turns seed red"; fi
+done
+run o1 any-first seed exomiser-1
+if [ "$RC" -ne 0 ] && has o1 '::error::mirror.sh: E2E_FETCH_ORDER must be'; then ok "an E2E_FETCH_ORDER other than mirror-first or live-first is red"
+else cat "${T}/o1.out"; no "an unknown E2E_FETCH_ORDER is red"; fi
+
+# --- a broken transfer is tried again, and resumed --------------------------------
+FAKE_FLAKY=1 run f1 mirror-first seed vntyper-1
+if [ "$RC" -eq 0 ] && has f1 'try 1 of 2 failed' && ! has f1 '::warning::'; then ok "a connection reset is tried again, on the same place"
+else cat "${T}/f1.out"; no "a connection reset is tried again"; fi
+FAKE_BREAK=1 run f2 mirror-first seed exomiser-1
+if [ "$RC" -eq 0 ] && placed && has f2 'try 1 of 2 failed' && ! has f2 '::warning::'; then ok "a transfer cut half way is resumed by the next try and matches its sha256"
+else cat "${T}/f2.out"; no "a cut transfer is resumed"; fi
+FAKE_33=1 run f3 mirror-first seed vntyper-1
+if [ "$RC" -eq 0 ] && [ "$(sha "${T}/w/mirror/case/c/c.bam")" = "$SC" ] && ! has f3 '::warning::'; then
+  ok "a server that cannot resume (curl 33): the partial file is dropped and the next try starts over"
+else cat "${T}/f3.out"; no "curl 33: the next try starts over"; fi
+
+# --- the time a case has for its downloads ------------------------------------------
+: > "${T}/max.log"
+FAKE_MAXLOG="${T}/max.log" MIRROR_SEED_BUDGET=100 run b1 mirror-first seed vntyper-1
+first=$(head -n 1 "${T}/max.log" | cut -d' ' -f2)
+if [ "$RC" -eq 0 ] && [ -n "$first" ] && [ "$first" -le 50 ] && [ "$first" -ge 45 ]; then
+  ok "the first place of a file gets at most half of MIRROR_SEED_BUDGET (curl --max-time ${first} of 100)"
+else cat "${T}/b1.out" "${T}/max.log"; no "the first place gets at most half of MIRROR_SEED_BUDGET (got --max-time ${first:-none})"; fi
+FAKE_SLOW=2 MIRROR_SEED_BUDGET=1 run b2 mirror-first seed exomiser-1
+if [ "$RC" -ne 0 ] && has b2 'MIRROR_SEED_BUDGET) ran out' && ! has b2 'file(s) in place'; then
+  ok "a case whose MIRROR_SEED_BUDGET runs out: red, with the reason, so the case fails instead of the leg running out"
+else cat "${T}/b2.out"; no "a MIRROR_SEED_BUDGET that runs out turns seed red"; fi
+
+# --- a checked copy that cannot be moved into place ---------------------------------
+FAKE_MV_FAIL=c/c.bam run mv1 mirror-first seed vntyper-1
+if [ "$RC" -ne 0 ] && has mv1 '::error::Mirror: case/c/c.bam: the checked copy could not be moved' && ! has mv1 'file(s) in place'; then
+  ok "a checked copy that cannot be moved into place: red, and not reported as in place"
+else cat "${T}/mv1.out"; no "a failed move of the checked copy turns seed red"; fi
+
+# A directory where the file goes: red before any download, never "in place".
+rm -rf "${T}/w" && mkdir -p "${T}/w/genome" "${T}/w/mirror/case/c/c.bam/inside"
+KEEP=1 run dir1 mirror-first seed vntyper-1
+if [ "$RC" -ne 0 ] && has dir1 '::error::Mirror: case/c/c.bam: .* is a directory' && [ ! -s "${T}/dir1.urls" ]; then
+  ok "a directory at a file's path in the mirror folder: red before any download"
+else cat "${T}/dir1.out"; no "a directory at a file's path is red before any download"; fi
+
+# --- a case no row names -----------------------------------------------------------
+run n1 mirror-first seed mocha-1
+if [ "$RC" -eq 0 ] && [ ! -s "${T}/n1.urls" ]; then ok "a case no row names: nothing fetched"; else cat "${T}/n1.out"; no "a case no row names"; fi
+
+# --- drop ---------------------------------------------------------------------------
+rm -rf "${T}/w" && mkdir -p "${T}/w/genome"
+E2E_WORK="${T}/w" GENOME_DIR="${T}/w/genome" E2E_MIRROR_CACHE="${T}/w/mirror" "$M" seed exomiser-1 > /dev/null 2>&1
+E2E_WORK="${T}/w" GENOME_DIR="${T}/w/genome" E2E_MIRROR_CACHE="${T}/w/mirror" "$M" drop exomiser-1 pgx-4-parascopy vntyper-1
+if [ ! -e "${T}/w/mirror/genome/downloads/x/a.tar.gz" ] && [ ! -e "${T}/w/mirror/work/b.zip" ] && [ -s "${T}/w/mirror/case/c/c.bam" ] \
+   && [ -s "${T}/w/genome/downloads/x/a.tar.gz" ] && [ -s "${T}/w/b.zip" ]; then
+  ok "drop: the mirror folder keeps only what a later case reads; the placed copies stay"
+else no "drop"; fi
+
+# --- publish ---------------------------------------------------------------------------
+: > "$FAKE_UPLOADS"
+cp "${T}/mirror/${AA}" "${T}/mirror/${AB1}" "${T}/rel/"
+run p1 mirror-first publish fixture-test
+cat "${T}/rel/${AB1}" "${T}/rel/${AB2}" > "${T}/joined" 2> /dev/null
+if [ "$RC" -eq 0 ] && ! grep -q "$AA" "$FAKE_UPLOADS" && ! grep -qx "$AB1" "$FAKE_UPLOADS" && grep -qx "$AB2" "$FAKE_UPLOADS" \
+   && grep -qx "$AC" "$FAKE_UPLOADS" && [ "$(sha "${T}/joined")" = "$SB" ]; then
+  ok "publish: uploads only the missing assets (one part of two missing: that part); the two parts join to the pinned file"
+else cat "${T}/p1.out"; cat "$FAKE_UPLOADS"; no "publish: uploads only the missing assets"; fi
+if [ -z "$(ls -A "${T}/tmp")" ]; then ok "publish leaves no work folder behind"; else ls -A "${T}/tmp"; no "publish leaves no work folder behind"; fi
+rm -f "${T}/rel/${AB2}"
+FAKE_SPLIT=bad run p1a mirror-first publish fixture-test
+if [ "$RC" -ne 0 ] && has p1a 'split work/b.zip into a different number' && [ -z "$(ls -A "${T}/tmp")" ]; then
+  ok "publish that stops on an error (die, exit 1) still removes its work folder"
+else cat "${T}/p1a.out"; ls -A "${T}/tmp"; no "publish that stops on an error still removes its work folder"; fi
+rm -rf "${T}/tmp"/*
+cp "${T}/mirror/${AB2}" "${T}/rel/"
+# An upload that broke off over 2 hours ago is listed but not "uploaded":
+# publish deletes that asset on its own, then uploads it, with no --clobber.
+: > "$FAKE_UPLOADS"; : > "${T}/gh.log"; echo partial > "${T}/rel/${AC}"; echo old > "${T}/rel/${AC}.open"
+FAKE_GH_LOG="${T}/gh.log" run p1b mirror-first publish fixture-test
+if [ "$RC" -eq 0 ] && grep -qx "$AC" "$FAKE_UPLOADS" && [ "$(sha "${T}/rel/${AC}")" = "$SC" ] && [ ! -e "${T}/rel/${AC}.open" ] \
+   && grep -q "^api -X DELETE .*/${AC}$" "${T}/gh.log" && ! grep -q -- '--clobber' "${T}/gh.log"; then
+  ok "publish: an upload that broke off over 2 hours ago is deleted on its own and uploaded again, never with --clobber"
+else cat "${T}/p1b.out" "${T}/gh.log"; no "publish: an old broken-off upload is deleted, then uploaded, never with --clobber"; fi
+# A newer one may be another run's upload in progress: left alone.
+: > "$FAKE_UPLOADS"; : > "${T}/gh.log"; echo partial > "${T}/rel/${AC}"; echo new > "${T}/rel/${AC}.open"
+FAKE_GH_LOG="${T}/gh.log" run p1c mirror-first publish fixture-test
+if [ "$RC" -eq 0 ] && has p1c "::warning::Mirror: case/c/c.bam: uploading ${AC}" && [ "$(cat "${T}/rel/${AC}")" = partial ] \
+   && ! grep -q 'api -X DELETE' "${T}/gh.log" && ! grep -q -- '--clobber' "${T}/gh.log"; then
+  ok "publish: an upload in progress (under 2 hours) is neither deleted nor replaced: a warning"
+else cat "${T}/p1c.out" "${T}/gh.log"; no "publish: an upload in progress is left alone"; fi
+rm -f "${T}/rel/${AC}.open"; cp "${T}/mirror/${AC}" "${T}/rel/${AC}"
+rm -f "${T}/rel/${AC}"
+FAKE_DOWN=live.test run p2 mirror-first publish fixture-test
+if [ "$RC" -eq 0 ] && has p2 '::warning::Mirror: case/c/c.bam:.*stays missing'; then ok "publish, a source that is down: a warning, exit 0"
+else cat "${T}/p2.out"; no "publish, a source that is down"; fi
+FAKE_UPLOAD=fail run p2b mirror-first publish fixture-test
+if [ "$RC" -eq 0 ] && has p2b '::warning::Mirror: case/c/c.bam: uploading' && [ ! -e "${T}/rel/${AC}" ]; then ok "publish, an upload that fails: a warning, exit 0"
+else cat "${T}/p2b.out"; no "publish, an upload that fails"; fi
+FAKE_UPLOAD=race run p2c mirror-first publish fixture-test
+if [ "$RC" -eq 0 ] && has p2c 'another run uploaded' && ! has p2c '::warning::'; then ok "publish, another run uploaded the asset first: taken as done, no warning"
+else cat "${T}/p2c.out"; no "publish, another run uploaded the asset first"; fi
+rm -f "${T}/rel/${AC}"
+echo changed >> "${T}/live/c.bam"
+run p3 mirror-first publish fixture-test
+if [ "$RC" -ne 0 ] && has p3 '::error::Mirror: case/c/c.bam:.*the list pins' && [ ! -e "${T}/rel/${AC}" ] && [ "$(asked p3 live.test/c.bam)" -eq 1 ]; then
+  ok "publish, a source whose bytes differ from the pin: red, asked once, nothing uploaded"
+else cat "${T}/p3.out"; no "publish, a source whose bytes differ from the pin"; fi
+
+printf 'case file\n' > "${T}/live/c.bam"
+# A new split of b.zip under its old names: the part already there differs.
+rm -f "${T}/rel/"*; : > "$FAKE_UPLOADS"
+cp "${T}/mirror/${AB1}" "${T}/rel/"
+AB3="mirror-${SB:0:12}-b.zip.3"
+{ echo "$H"; printf 'work/b.zip\t%s\t5000\thttps://live.test/b.zip\t%s+%s+%s\texomiser-1\n' "$SB" "$AB1" "$AB2" "$AB3"; } > "${T}/three.tsv"
+MIRROR_LIST="${T}/three.tsv" run p4 mirror-first publish fixture-test
+if [ "$RC" -ne 0 ] && has p4 "::error::Mirror: work/b.zip: fixture-test holds ${AB1} with other bytes" && [ ! -s "$FAKE_UPLOADS" ]; then
+  ok "publish: a new split under old names (a part there with other bytes) is red and uploads nothing"
+else cat "${T}/p4.out"; cat "$FAKE_UPLOADS"; no "publish: a new split under old names is red"; fi
+rm -f "${T}/rel/"*; : > "$FAKE_UPLOADS"
+{ echo "$H"; printf 'work/b.zip\t%s\t4999\thttps://live.test/b.zip\t%s+%s\texomiser-1\n' "$SB" "$AB1" "$AB2"; } > "${T}/bytes.tsv"
+MIRROR_LIST="${T}/bytes.tsv" run p5 mirror-first publish fixture-test
+if [ "$RC" -ne 0 ] && has p5 '::error::Mirror: work/b.zip: the pinned file has 5000 bytes, the row says 4999' && [ ! -s "$FAKE_UPLOADS" ]; then
+  ok "publish: a row whose bytes is not the pinned file's size is red before any split"
+else cat "${T}/p5.out"; no "publish: a wrong bytes field is red"; fi
+# MIRROR_PUBLISH_BUDGET: the first row's slow download ends after it, so
+# the second row is not tried: a warning, exit 0.
+rm -f "${T}/rel/"*; : > "$FAKE_UPLOADS"
+list | head -n 3 > "${T}/ab.tsv"
+FAKE_SLOW=2 MIRROR_PUBLISH_BUDGET=1 MIRROR_LIST="${T}/ab.tsv" run p6 mirror-first publish fixture-test
+if [ "$RC" -eq 0 ] && has p6 '::warning::Mirror: work/b.zip: not tried: MIRROR_PUBLISH_BUDGET=1 s ran out' && ! grep -qx "$AB1" "$FAKE_UPLOADS"; then
+  ok "publish stops at MIRROR_PUBLISH_BUDGET: the rows left warn and stay missing, exit 0"
+else cat "${T}/p6.out"; no "publish stops at MIRROR_PUBLISH_BUDGET"; fi
+
+# --- VNtyper's archive -------------------------------------------------------------
+# The real pin of positive.bam (check holds the row to it); the fake script
+# never yields the bytes, so these runs cover the failures only.
+VS=$(sed -n 's/^ *positive.bam) echo ".* \([0-9a-f]\{64\}\)" ;;$/\1/p' "${REPO}/tests/smoke/vntyper_testdata.sh")
+{ echo "$H"; printf 'case/v/positive.bam\t%s\t6194149\tvntyper:positive.bam\tmirror-%s-v.bam\tvntyper-1\n' "$VS" "${VS:0:12}"; } > "${T}/vnt.tsv"
+for mode in mismatch down; do
+  rm -f "$FAKE_VNT_LOG"
+  FAKE_VNT=$mode MIRROR_LIST="${T}/vnt.tsv" run "v-${mode}" mirror-first publish fixture-test
+  calls=$(wc -l < "$FAKE_VNT_LOG" | tr -d ' ')
+  if [ "$mode" = mismatch ]; then
+    if [ "$RC" -ne 0 ] && has v-mismatch '::error::Mirror: case/v/positive.bam: vntyper_testdata.sh positive.bam: .*the list pins' && [ "$calls" -eq 1 ]; then
+      ok "publish, VNtyper's archive fails its sha256: red, and not tried again (${calls} call)"
+    else cat "${T}/v-mismatch.out"; no "publish, VNtyper's archive fails its sha256: red, one call (got ${calls})"; fi
+  else
+    if [ "$RC" -eq 0 ] && has v-down '::warning::Mirror: case/v/positive.bam: vntyper_testdata.sh positive.bam failed 2 times' && [ "$calls" -eq 2 ]; then
+      ok "publish, VNtyper's archive unreachable: a warning after 2 tries, exit 0"
+    else cat "${T}/v-down.out"; no "publish, VNtyper's archive unreachable: a warning after 2 tries (got ${calls})"; fi
+  fi
+done
+
+# A VNtyper download that hangs is cut at the deadline too.
+rm -f "$FAKE_VNT_LOG"
+t0=$(date +%s)
+FAKE_VNT=hang MIRROR_PUBLISH_BUDGET=2 MIRROR_LIST="${T}/vnt.tsv" run v-hang mirror-first publish fixture-test
+secs=$(( $(date +%s) - t0 ))
+calls=$(wc -l < "$FAKE_VNT_LOG" 2> /dev/null | tr -d ' ')
+# The child must have started (once) and been cut by the deadline: a wrapper
+# that never starts it would also end fast with the same warning.
+if [ "$RC" -eq 0 ] && [ "$secs" -lt 20 ] && [ "${calls:-0}" -eq 1 ] \
+   && has v-hang '::warning::Mirror: case/v/positive.bam:.*the time for this download ran out.*stays missing'; then
+  ok "publish, a VNtyper download that hangs: started once, cut at MIRROR_PUBLISH_BUDGET (${secs} s), a warning, exit 0"
+else cat "${T}/v-hang.out"; no "publish, a hanging VNtyper download must start once and stop at MIRROR_PUBLISH_BUDGET (${secs} s, ${calls:-0} call(s))"; fi
+
+exit "$failed"
