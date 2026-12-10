@@ -18,8 +18,9 @@ pub const HLA_NOTE: &str = "HLA typing from short-read WGS is approximate. If ei
 pub const EH_NOTE: &str = "Repeat-expansion calls from short reads can be wrong at some loci, and a long expansion \
     cannot be sized. Disease thresholds: docs/results/structural-and-repeats.md.";
 pub const TELOMERE_NOTE: &str = "Relative telomere content (intratelomeric reads per million reads with 48-52% GC), not \
-    a telomere length: compare it only with samples of a similar age sequenced on the same \
-    platform (docs/10-telomere-analysis.md).";
+    a telomere length: compare it only with samples of a similar age from the same specimen type \
+    (saliva and blood differ), the same library preparation and the same sequencing batch or lab; \
+    a shared platform alone is not enough (docs/10-telomere-analysis.md).";
 pub const ANCESTRY_FINE_NOTE: &str = "Each name is a group of reference populations we put together and named, not a \
     nationality. Continental groups are well apart; neighbouring regions are not: splits \
     within Iberia are weak for every method, and Greek and Southern Italian ancestry \
@@ -464,6 +465,19 @@ mod tests {
             for n in names {
                 assert!(text(n).is_some(), "{sid}: no caveat {n}");
             }
+        }
+    }
+
+    #[test]
+    fn the_telomere_note_asks_for_the_same_specimen_library_and_batch() {
+        for want in [
+            "similar age",
+            "same specimen type",
+            "same library preparation",
+            "same sequencing batch or lab",
+            "a shared platform alone is not enough",
+        ] {
+            assert!(TELOMERE_NOTE.contains(want), "{want}: {TELOMERE_NOTE}");
         }
     }
 

@@ -12,7 +12,7 @@ Telomeres are protective caps at the ends of chromosomes that shorten with cell 
 
 - **Higher `tel_content` = more telomeric reads** (generally correlates with longer telomeres)
 - **Lower `tel_content` = fewer telomeric reads** (generally correlates with shorter telomeres)
-- There is no universal "normal" range — compare between samples of similar age, sequenced on the same platform
+- There is no universal "normal" range — compare only with samples of a similar age from the same specimen type (saliva and blood differ), the same library preparation and the same sequencing batch or lab; a shared platform alone is not enough
 - Typical `tel_content` for 30X WGS: 300-800 (varies by sequencing platform and coverage)
 
 ### Limitations
@@ -20,7 +20,7 @@ Telomeres are protective caps at the ends of chromosomes that shorten with cell 
 - **Not a clinical telomere length measurement.** TelomereHunter was developed for cancer genome analysis, not as a validated healthy-population aging assay
 - **Not an age.** Telomere length follows age only across a population. For one person it is a rough estimate, and it is not an established standalone risk marker (Vaiserman and Krasnienkov 2021, Frontiers in Genetics 11:630186, https://doi.org/10.3389/fgene.2020.630186)
 - Short-read WGS systematically underestimates telomere length compared to dedicated assays (TRF, FlowFISH)
-- Useful only for **relative comparisons** between samples run on the same platform — not absolute measurements and not individual health predictions
+- Useful only for **relative comparisons** between samples of the same specimen type, library preparation and sequencing batch or lab — not absolute measurements and not individual health predictions
 
 ---
 

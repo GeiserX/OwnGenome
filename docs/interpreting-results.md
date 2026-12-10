@@ -231,7 +231,7 @@ No line under the heading means no segment of 5 Mb or more: no evidence of relat
 tel_content: <value>
 ```
 
-No universal "normal" range — compare between samples of the same age, sequenced on the same platform.
+No universal "normal" range — compare only with samples of a similar age from the same specimen type (saliva and blood differ), the same library preparation and the same sequencing batch or lab; a shared platform alone is not enough.
 
 ---
 
