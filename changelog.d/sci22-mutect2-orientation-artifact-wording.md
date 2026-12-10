@@ -1,0 +1,1 @@
+- The step 29 FILTER guide no longer calls the `orientation` artifact rare in blood or saliva WGS: oxidation during library preparation (8-oxoG) makes it in any sample, so a call with that filter stays an artifact.
