@@ -97,7 +97,6 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 }
                 if let Some(l) = y_tree::lineage_text(t)? {
                     out.fact("Lineage check", l);
-
                 }
                 out.fields_table(
                     &[

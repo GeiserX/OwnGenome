@@ -309,7 +309,6 @@ fn live_y_card_names_the_ancestral_snps_and_the_ancient_table_its_group_sizes() 
     assert!(card.contains("\"24\""), "missing a group size in {card}");
 }
 
-
 /// Red first: the live Y card showed both placements with no word when
 /// Yleaf's branch is on another lineage of the current tree.
 #[test]
