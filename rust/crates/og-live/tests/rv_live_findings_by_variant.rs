@@ -1463,6 +1463,9 @@ fn cpsr_x_linked_heterozygote_is_review_not_cancer_predisposition() {
            "low_confidence": false},
           {"gene": "FMR1", "variant": "X:147912000 G>A", "final": "Pathogenic",
            "clinvar": "Pathogenic", "genotype": "heterozygous", "inheritance": "XD",
+           "low_confidence": false},
+          {"gene": "TP53", "variant": "17:7675088 C>T", "final": "Pathogenic",
+           "clinvar": "Pathogenic", "genotype": "heterozygous", "inheritance": "AD",
            "low_confidence": false}
         ]}}}}"#,
     );
@@ -1506,10 +1509,74 @@ fn cpsr_x_linked_heterozygote_is_review_not_cancer_predisposition() {
         );
     }
     assert!(words("DKC1").contains("X-linked recessive gene"));
-    // X-linked dominant: one copy can cause the condition, so it is not
-    // moved down to a review.
+    // X-linked dominant: one copy can cause the gene's condition, but the
+    // mode says nothing about cancer. CPSR's superpanel lists FMR1 as XD
+    // with no cancer phenotype, so the token alone must not raise a
+    // "Cancer predisposition" to act on.
     assert_eq!(
         level("FMR1"),
-        ("act".to_owned(), "Cancer predisposition (FMR1)".to_owned())
+        (
+            "review".to_owned(),
+            "CPSR X-linked finding (FMR1)".to_owned()
+        )
     );
+    let fmr1 = words("FMR1");
+    assert!(fmr1.contains("X-linked dominant"), "{fmr1}");
+    assert!(
+        fmr1.contains("does not say that this condition raises the risk of cancer"),
+        "{fmr1}"
+    );
+    assert!(!fmr1.contains("often unaffected"), "{fmr1}");
+    // Dominant routing still reaches Act for an autosomal dominant cancer
+    // gene: CPSR lists TP53 as AD with Li-Fraumeni syndrome among its
+    // phenotypes.
+    assert_eq!(
+        level("TP53"),
+        ("act".to_owned(), "Cancer predisposition (TP53)".to_owned())
+    );
+}
+
+#[test]
+fn cpsr_mixed_x_linked_mode_is_read_whole_not_by_prefix() {
+    let doc = build_from(
+        r#"{"sections": {"cpsr": {"state": "ok", "data": {"plp": [
+          {"gene": "PHF6", "variant": "X:134400000 C>T", "final": "Pathogenic",
+           "clinvar": "Pathogenic", "genotype": "heterozygous", "inheritance": "XD/XLR",
+           "low_confidence": false},
+          {"gene": "ATRX", "variant": "X:77600000 G>A", "final": "Pathogenic",
+           "clinvar": "Pathogenic", "genotype": "heterozygous", "inheritance": "AD/XL",
+           "low_confidence": false},
+          {"gene": "TFE3", "variant": "X:49030000 C>T", "final": "Pathogenic",
+           "clinvar": "Pathogenic", "genotype": "heterozygous", "inheritance": "XLR&mosaic",
+           "low_confidence": false}
+        ]}}}}"#,
+    );
+    let findings = list(field(&doc, "findings"));
+    let finding = |gene: &str| {
+        findings
+            .iter()
+            .find(|f| text(field(f, "gene")) == gene)
+            .unwrap_or_else(|| panic!("no {gene} finding: {findings:?}"))
+    };
+    let level = |gene: &str| {
+        let f = finding(gene);
+        (
+            text(field(f, "level")).to_owned(),
+            text(field(f, "title")).to_owned(),
+        )
+    };
+    let words = |gene: &str| text(field(finding(gene), "text")).to_owned();
+    // A mode that mixes an X-linked label with another is read whole, never
+    // by its first part: no carrier wording from XLR, no Act from XD or AD.
+    for gene in ["PHF6", "ATRX", "TFE3"] {
+        let (lvl, title) = level(gene);
+        assert_eq!(lvl, "review", "{gene}: {title}");
+        assert_eq!(title, format!("CPSR X-linked finding ({gene})"));
+        let w = words(gene);
+        assert!(
+            w.contains("does not say whether one copy causes the condition"),
+            "{gene}: {w}"
+        );
+        assert!(!w.contains("X-linked recessive gene"), "{gene}: {w}");
+    }
 }

@@ -538,6 +538,41 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
     }
 }
 
+/// CPSR's mode of inheritance for an X-linked gene.
+#[derive(Clone, Copy)]
+enum XLinked {
+    /// XLR or XR: a heterozygote with two X chromosomes is a carrier, often
+    /// unaffected.
+    Recessive,
+    /// XD or XLD: one copy can cause the gene's condition. The label says
+    /// nothing about whether that condition carries a cancer risk (CPSR lists
+    /// FMR1 as XD with no cancer phenotype).
+    Dominant,
+    /// XL alone, or a mode that mixes an X-linked label with another one
+    /// (such as `XD/XLR` or `AD/XL`): neither says whether one copy causes the
+    /// condition. Some XL cancer genes do (AMER1: heterozygous females have
+    /// osteopathia striata with cranial sclerosis, which carries a Wilms
+    /// tumour risk).
+    Unspecified,
+}
+
+/// Reads CPSR's `CPG_MOI` by exact token. Only a whole `XLR`/`XR`,
+/// `XD`/`XLD` or `XL` is read as that mode; any other value with an X-linked
+/// part is `Unspecified`, so a mixed value is never read as one of its parts.
+/// `None`: no X-linked part.
+fn x_linked_mode(inheritance: &str) -> Option<XLinked> {
+    let moi = inheritance.trim().to_ascii_uppercase();
+    match moi.as_str() {
+        "XLR" | "XR" => Some(XLinked::Recessive),
+        "XD" | "XLD" => Some(XLinked::Dominant),
+        "XL" => Some(XLinked::Unspecified),
+        _ => moi
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|part| part.starts_with('X'))
+            .then_some(XLinked::Unspecified),
+    }
+}
+
 fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
     use og_summary::collect::cpsr::{classifications_disagree, is_pathogenic_class};
 
@@ -556,18 +591,7 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
         || classifications_disagree(cpsr, final_class);
     let inheritance = str_val(val(row, "inheritance"));
     let recessive = inheritance.eq_ignore_ascii_case("AR");
-    // CPSR's mode of inheritance for an X-linked gene (XL, XR, XLR, XD,
-    // ...). X-linked dominant (XD, XLD): one copy can cause the condition,
-    // so such a call stays where a dominant one goes. X-linked recessive
-    // (XR, XLR): a heterozygote with two X chromosomes is a carrier, often
-    // unaffected. XL alone says neither: some XL cancer genes cause the
-    // condition in heterozygotes (AMER1: heterozygous females have
-    // osteopathia striata with cranial sclerosis, which carries a Wilms
-    // tumour risk).
-    let moi = inheritance.to_ascii_uppercase();
-    let x_dominant = moi.starts_with("XD") || moi.starts_with("XLD");
-    let x_recessive = moi.starts_with("XR") || moi.starts_with("XLR");
-    let x_linked = moi.starts_with('X') && !x_dominant;
+    let x_mode = x_linked_mode(inheritance);
     let heterozygous = matches!(
         str_val(val(row, "genotype")).to_ascii_lowercase().as_str(),
         "heterozygous" | "het" | "0/1" | "1/0" | "0|1" | "1|0"
@@ -606,17 +630,26 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
     } else if low_confidence || flagged_reads {
         description.push_str(" This call needs confirmation.");
         (Level::Review, format!("CPSR call for review ({gene_name})"))
-    } else if x_linked && heterozygous {
-        description.push_str(if x_recessive {
-            " CPSR found one heterozygous variant of this class in an X-linked recessive gene. \
-             A person with two X chromosomes who carries one copy is often unaffected or \
-             mildly affected, and a son can inherit it. The personal risk needs review."
-        } else {
-            " CPSR found one heterozygous variant of this class in an X-linked gene and does \
-             not say whether one copy causes the condition. In some X-linked genes a person \
-             with one copy can be affected; in others a carrier is often unaffected. A son \
-             can inherit it. The personal risk needs review with the condition and family \
-             history."
+    } else if let Some(mode) = x_mode.filter(|_| heterozygous) {
+        description.push_str(match mode {
+            XLinked::Recessive => {
+                " CPSR found one heterozygous variant of this class in an X-linked recessive gene. \
+                 A person with two X chromosomes who carries one copy is often unaffected or \
+                 mildly affected, and a son can inherit it. The personal risk needs review."
+            }
+            XLinked::Dominant => {
+                " CPSR found one heterozygous variant of this class in a gene it lists as X-linked \
+                 dominant, so one copy can cause the gene's condition. The mode of inheritance \
+                 does not say that this condition raises the risk of cancer. A child can inherit \
+                 it. The personal risk needs review with the condition and family history."
+            }
+            XLinked::Unspecified => {
+                " CPSR found one heterozygous variant of this class in an X-linked gene and does \
+                 not say whether one copy causes the condition. In some X-linked genes a person \
+                 with one copy can be affected; in others a carrier is often unaffected. A son \
+                 can inherit it. The personal risk needs review with the condition and family \
+                 history."
+            }
         });
         (
             Level::Review,
