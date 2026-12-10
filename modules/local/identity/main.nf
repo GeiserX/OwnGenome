@@ -67,7 +67,7 @@ process IDENTITY_BIND {
 
     // Copied: a link into the work folder would leave the record there.
     publishDir "${params.outdir}/.owngenome-identity", mode: 'copy',
-        saveAs: { f -> f == 'record' ? meta.id : null }
+        saveAs: { f -> f in ["rec/${meta.id}".toString(), meta.id] ? meta.id : null }
     publishDir { "${params.outdir}/${meta.id}/qc" }, mode: params.publish_dir_mode,
         pattern: "*.identity.tsv"
 
@@ -83,7 +83,7 @@ process IDENTITY_BIND {
 
     output:
     tuple val(meta), path("${meta.id}.identity.tsv"), emit: binding
-    path "record",                                    emit: record
+    path "rec/${meta.id}",                            emit: record
     path "versions.yml",                              emit: versions
 
     when:
@@ -101,8 +101,9 @@ process IDENTITY_BIND {
     IDENTITY_SITES='${sites_path}' IDENTITY_REF='${reference}' IDENTITY_RUN='${workflow.runName}' \\
         IDENTITY_ASSAY='${assay}' OG_IDENTITY_UNVERIFIED='${allow}' \\
         identity_row '${meta.id}' genome work '${roster}' prior '${meta.id}.identity.tsv' ${specs}
-    cp -R 'genome/.owngenome-identity/${meta.id}' record
-    chmod 700 record
+    mkdir -m 700 rec
+    cp -R 'genome/.owngenome-identity/${meta.id}' 'rec/${meta.id}'
+    chmod 700 'rec/${meta.id}'
 
     og_tree=\$(og --tree-hash)
     printf '"%s":\\n    somalier: %s\\n    owngenome: %s\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" "\$og_tree" > versions.yml
@@ -110,7 +111,7 @@ process IDENTITY_BIND {
 
     stub:
     """
-    mkdir record
+    mkdir -p 'rec/${meta.id}'
     printf 'key\\tvalue\\nsample\\t%s\\nidentity\\tnot_checked\\ninputs\\t0\\n' '${meta.id}' > '${meta.id}.identity.tsv'
     printf '"%s":\\n    somalier: %s\\n    owngenome: stub\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" > versions.yml
     """

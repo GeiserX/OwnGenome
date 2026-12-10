@@ -284,7 +284,7 @@ RC=$?
 set -e
 note
 if [ "$RC" -eq 0 ] && grep -qx $'identity\tsingle_source' "${T2}/M.identity.tsv" &&
-   [ -f "${T2}/record/binding.json" ] && owner_only "${T2}/record" &&
+   [ -f "${T2}/rec/M/binding.json" ] && owner_only "${T2}/rec/M" &&
    [ -L "${T2}/in1/m.vcf.gz.tbi" ] && grep -q 'somalier: test' "${T2}/versions.yml" &&
    ! grep -q 'KITM' "${T2}/M.identity.tsv"; then
   pass "IDENTITY_BIND's block binds the row, writes the status without a label, and keeps the record private"
