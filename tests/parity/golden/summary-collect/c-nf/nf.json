@@ -1,7 +1,7 @@
 {
  "schema_version": 2,
  "sample": "S",
- "generated_utc": "2026-11-15 22:16 UTC",
+ "generated_utc": "2026-12-10 02:42 UTC",
  "run": {
   "status_file": true,
   "started_utc": "2020-01-01 00:00 UTC",
@@ -863,6 +863,8 @@
     "polyc_heteroplasmic": [],
     "polyc_tracts": [
      "m.303-315",
+     "m.514-524",
+     "m.568-573",
      "m.16184-16193"
     ],
     "annotation": {

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Step 20 annotates its chrM calls with ClinVar and gnomAD v3.1's chrM sites,
 # validate-setup.sh warns without the pinned gnomAD file and fails with another
-# file under its name, and the text report shows the annotation, the poly-C tract
+# file under its name, and the text report shows the annotation, the length-variable tract
 # count, the autosomal ROH lines and the telomere read count.
 #
 # Red first: the earlier step-20 cases ran without the gnomAD file, so the
@@ -60,10 +60,10 @@ run_step generate-report.sh "$SAMPLE"
 check_step_exit generate-report.sh
 TXT=$(cat "${GENOME_DIR}/${SAMPLE}/${SAMPLE}_report.txt" 2>/dev/null)
 grep -A 12 '^## Mitochondrial Variants' <<< "$TXT" | head -n 20
-check "the report counts heteroplasmy outside the poly-C tracts" \
-  has '^  Heteroplasmic \(AF 0\.05 to 0\.95, outside the D-loop poly-C tracts\): [0-9]+$' "$TXT"
-check "the report has the poly-C tract count" \
-  has '^  Length heteroplasmy in the D-loop poly-C tracts \(m\.303-315, m\.16184-16193; common, usually technical\): [0-9]+$' "$TXT"
+check "the report counts heteroplasmy outside the length-variable tracts" \
+  has '^  Heteroplasmic \(AF 0\.05 to 0\.95, outside the D-loop length-variable tracts\): [0-9]+$' "$TXT"
+check "the report has the length-variable tract count" \
+  has '^  Length heteroplasmy in the D-loop length-variable tracts \(m\.303-315, m\.514-524, m\.568-573, m\.16184-16193; common, usually technical\): [0-9]+$' "$TXT"
 check "the report names the annotation and both sources" \
   has "^  Annotation \\(mito/${SAMPLE}_chrM_annotated\\.tsv\\): ClinVar clinvar_chr\\.vcf\\.gz \\([0-9]{4}-?[0-9]{2}-?[0-9]{2}\\); gnomAD gnomad\\.genomes\\.v3\\.1\\.sites\\.chrM\\.vcf\\.bgz\$" "$TXT"
 check "the report counts ClinVar P/LP chrM calls" has '^  ClinVar pathogenic or likely pathogenic: [0-9]+$' "$TXT"

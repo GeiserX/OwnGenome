@@ -71,7 +71,7 @@ GATK Mutect2 in mitochondrial mode detects variants with heteroplasmy fractions 
 **What to expect:**
 - Homoplasmic variants mark your haplogroup. Their number depends on how far your maternal line is from the reference mitochondrial sequence, so it differs a lot between haplogroups.
 - Low-level heteroplasmic calls (mostly under 5%) range from none to dozens. Their number depends on read depth on chrM, the caller's allele-fraction floor and the age of the person. We have no measured range for them.
-- Length variants in the D-loop poly-C tracts (m.303-315 and m.16184-16193) in most samples: the reports list them apart and do not count them as heteroplasmy
+- Length variants in the D-loop length-variable tracts (the poly-C tracts m.303-315 and m.16184-16193, the AC repeat m.514-524 and the C run m.568-573) in most samples: the reports list them apart and do not count them as heteroplasmy
 
 **When to investigate further:**
 - Heteroplasmic variant at a known disease position: the report lists each heteroplasmic call, and each call ClinVar classes as anything but benign, with its ClinVar class and gnomAD v3.1 frequency (`mito/<sample>_chrM_annotated.tsv`). [MITOMAP](https://www.mitomap.org/) has the curated status; look it up by hand, as it refuses scripted requests
