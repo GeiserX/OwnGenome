@@ -7,7 +7,11 @@
 # compared with the reference instead: more than 5% of the first 1000
 # records different stops the run, 5% or less goes on. A GT key after
 # another FORMAT key stops the run with exit 2 before a reader can mistake
-# depth or quality for a genotype.
+# depth or quality for a genotype. The index supplied with the VCF is never
+# used: precheck indexes the file again in its task folder, without writing
+# through the staged link into the user's folder, so an index older than
+# the file cannot hide a contig, and it stops when the index it reads does
+# not list the records the file holds.
 #
 # VCF_PRECHECK (modules/local/vcf_precheck/main.nf) applies the rule, and it
 # is run here on the synthetic VCFs in tests/fixtures/vcf/: its script: block
@@ -91,11 +95,26 @@ mkdir -p "${WORK}/bin"
 cat > "${WORK}/bin/bcftools" <<'FAKE'
 #!/usr/bin/env bash
 # Answers the calls VCF_PRECHECK makes. The input is gzip-compressed text.
+# An index is a snapshot of the records of each contig when it was built,
+# so an index older than the file lists what the file held then.
+# FAKE_INDEX_DROP names a contig a new index leaves out.
+snapshot() {
+  gzip -dc "$1" | awk -F'\t' -v drop="${FAKE_INDEX_DROP:-}" '
+    !/^#/ && $1 != drop { n[$1]++ } END { for (c in n) printf "%s\t.\t%d\n", c, n[c] }'
+}
 case "$1 ${2:-}" in
   "index -s")
-    gzip -dc "$3" | awk -F'\t' '!/^#/ { n[$1]++ } END { for (c in n) printf "%s\t.\t%d\n", c, n[c] }' ;;
+    for kind in tbi csi; do
+      if [ -e "$3.$kind" ]; then cat "$3.$kind"; exit 0; fi
+    done
+    echo "fake bcftools: no index for $3" >&2; exit 1 ;;
   "index -t")
-    : > "$3.tbi" ;;
+    snapshot "$3" > "$3.tbi" ;;
+  "index -f")
+    # index -f --tbi|--csi FILE. Like the real one, it writes through a link
+    # that already sits at the index path.
+    case "$3" in --tbi|--csi) ;; *) echo "fake bcftools: unexpected index call: $*" >&2; exit 2 ;; esac
+    snapshot "$4" > "$4.${3#--}" ;;
   "view -H")
     gzip -dc "$3" | grep -v '^#' ;;
   "view -h")
@@ -168,10 +187,16 @@ awk -v fa="${WORK}/ref.fa" -v fai="${WORK}/ref.fa.fai" '
   }'
 
 # run_precheck VCF_TEXT_FILE [ALLOW_UNFILTERED]: sets TASK_DIR, OUT and RC.
+# With USER_INDEX set, the staged index is a link to that file, as Nextflow
+# stages the user's index.
 run_precheck() {
   TASK_DIR=$(mktemp -d "${WORK}/task.XXXXXX")
   gzip -c "$1" > "${TASK_DIR}/input.vcf.gz"
-  : > "${TASK_DIR}/input.vcf.gz.tbi"
+  if [ -n "${USER_INDEX:-}" ]; then
+    ln -s "$USER_INDEX" "${TASK_DIR}/input.vcf.gz.tbi"
+  else
+    : > "${TASK_DIR}/input.vcf.gz.tbi"
+  fi
   ln -s "${WORK}/validator.sh" "${TASK_DIR}/validator.sh"
   ln -s "${WORK}/ref.fa" "${TASK_DIR}/ref.fa"
   ln -s "${WORK}/ref.fa.fai" "${TASK_DIR}/ref.fa.fai"
@@ -458,6 +483,36 @@ if [ "$RC" -eq 0 ] && grep -q 'no record is on a reference contig: REF bases not
   pass "VCF_PRECHECK leaves out records on contigs the reference lacks"
 else
   fail "VCF_PRECHECK on records off the reference: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+fi
+
+# --- the supplied index is not trusted ----------------------------------------
+# A re-export added chrM records but kept the index of the chr1-only file.
+grep '^#' "${FIX}/one_sample.vcf" > "${WORK}/reexport.vcf"
+printf 'chr1\t10000100\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n' >> "${WORK}/reexport.vcf"
+printf 'chrM\t100\t.\tT\tC\t50\tPASS\t.\tGT\t1/1\n' >> "${WORK}/reexport.vcf"
+mkdir -p "${WORK}/user"
+printf 'chr1\t.\t1\n' > "${WORK}/user/stale.tbi"
+cp "${WORK}/user/stale.tbi" "${WORK}/user/stale.tbi.orig"
+USER_INDEX="${WORK}/user/stale.tbi" run_precheck "${WORK}/reexport.vcf"
+checked_index=$(cat "${TASK_DIR}/checked/input.vcf.gz.tbi" 2>/dev/null || true)
+if [ "$RC" -eq 0 ] && grep -q '^chrM' <<<"$checked_index" && grep -q '^chr1' <<<"$checked_index"; then
+  pass "VCF_PRECHECK hands on a fresh index that lists every contig with records, not the stale one"
+else
+  fail "VCF_PRECHECK on a stale index: rc=${RC}, checked index: $(tr '\n' '|' <<<"$checked_index"), output: $(tr '\n' '|' <<<"$OUT")"
+fi
+if cmp -s "${WORK}/user/stale.tbi" "${WORK}/user/stale.tbi.orig"; then
+  pass "VCF_PRECHECK leaves the user's index file as it was"
+else
+  fail "VCF_PRECHECK wrote into the user's index file through the staged link"
+fi
+
+# An index that leaves a contig out stops the run, naming the contig.
+FAKE_INDEX_DROP=chrM run_precheck "${WORK}/reexport.vcf"
+if [ "$RC" -ne 0 ] && grep -q 'does not list the records the file holds' <<<"$OUT" \
+   && grep -q 'chrM: 1 records, the index lists 0' <<<"$OUT"; then
+  pass "VCF_PRECHECK stops when the index does not list a contig's records"
+else
+  fail "VCF_PRECHECK on an index without chrM: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
 fi
 
 echo ""
