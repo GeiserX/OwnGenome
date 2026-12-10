@@ -162,9 +162,9 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 if let Some(n) = annotsv::same_size_common(&d)? {
                     out.fact(annotsv::SAME_SIZE_LABEL, n);
                 }
-                // The SVs step 05's rules moved from class 4 or 5 to class 3
-                // (an MHC or repeat-locus call, say): the count and one line
-                // each, in the report's words and order, so the move is seen.
+                // The class 4 or 5 SVs step 05's rules set aside (an MHC or
+                // repeat-locus call, say): the count and one line each, in the
+                // report's words and order, so the set-aside call is seen.
                 if let Some(down) = d.opt("downgraded")? {
                     out.fact(annotsv::MOVED_LABEL, down.len()?.to_string());
                     out.lines.push(annotsv::MOVED_HEAD.to_owned());

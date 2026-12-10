@@ -793,3 +793,158 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+# Step 05 set-aside SVs read "set aside by step 05's rules (not reclassified)" with AnnotSV's class, not "moved to class 3", and the HTML table drops the always-3 Class column.
+report-render	c-full	c-full.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	c-float-nan	c-float-nan.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	c-float-inf	c-float-inf.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	c-float--inf	c-float--inf.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	cb-full	cb-full.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	cb-full	cb-full.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	cb-quoted-smn	cb-quoted-smn.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	cb-quoted-smn	cb-quoted-smn.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	cb-quoted-interval	cb-quoted-interval.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	cb-quoted-interval	cb-quoted-interval.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	cb-quoted-dosage	cb-quoted-dosage.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	cb-quoted-dosage	cb-quoted-dosage.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	cb-unicode-contig	cb-unicode-contig.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	cb-unicode-contig	cb-unicode-contig.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	cb-no-assets	cb-no-assets.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	cb-no-assets	cb-no-assets.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	all	all.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	all-history	all-history.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	m-couple	m-couple.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	m-couple	m-couple.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	m-couple-empty	m-couple-empty.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	m-couple-empty	m-couple-empty.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	m-clinical-stale	m-clinical-stale.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	m-clinical-stale	m-clinical-stale.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	m-clinical-failed	m-clinical-failed.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	m-clinical-failed	m-clinical-failed.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	m-clinical-unreadable	m-clinical-unreadable.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	m-clinical-unreadable	m-clinical-unreadable.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	m-clinvar-many	m-clinvar-many.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	m-clinvar-many	m-clinvar-many.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	m-clinvar-none	m-clinvar-none.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	m-clinvar-none	m-clinvar-none.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	m-clinvar-freq-note	m-clinvar-freq-note.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	m-clinvar-freq-note	m-clinvar-freq-note.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	m-cpsr-noown	m-cpsr-noown.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	m-cpsr-noown	m-cpsr-noown.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	m-cpsr-none	m-cpsr-none.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	m-cpsr-none	m-cpsr-none.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	m-slivar-phase	m-slivar-phase.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	m-slivar-phase	m-slivar-phase.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	m-slivar-unphased	m-slivar-unphased.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	m-slivar-unphased	m-slivar-unphased.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	m-sf-notes	m-sf-notes.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	m-sf-notes	m-sf-notes.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	m-clinical-escape	m-clinical-escape.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	m-clinical-escape	m-clinical-escape.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	m-since-clinical	m-since-clinical.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	m-since-clinical	m-since-clinical.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	a-full	a-full.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	a-full	a-full.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	a-stale	a-stale.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	a-stale	a-stale.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	a-failed	a-failed.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	a-failed	a-failed.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	a-unreadable	a-unreadable.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	a-unreadable	a-unreadable.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	a-missing	a-missing.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	a-missing	a-missing.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	a-partial	a-partial.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	a-partial	a-partial.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	a-escape	a-escape.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	a-escape	a-escape.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	a-painting	a-painting.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	a-painting	a-painting.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	a-no-painting	a-no-painting.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	a-no-painting	a-no-painting.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	a-prs-raw	a-prs-raw.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	a-prs-raw	a-prs-raw.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	a-prs-sex	a-prs-sex.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	a-prs-sex	a-prs-sex.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	a-y-calls	a-y-calls.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	a-y-calls	a-y-calls.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	a-since	a-since.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	a-since	a-since.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	a-numbers	a-numbers.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	s-sexloss-detected	s-sexloss-detected.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	s-sexloss-detected	s-sexloss-detected.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	s-sexloss-chrx	s-sexloss-chrx.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	s-sexloss-chrx	s-sexloss-chrx.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	s-sexloss-odd	s-sexloss-odd.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	s-sexloss-odd	s-sexloss-odd.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	s-sexloss-failed	s-sexloss-failed.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	s-sexloss-failed	s-sexloss-failed.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	s-consumer-reasons	s-consumer-reasons.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	s-consumer-reasons	s-consumer-reasons.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	s-consumer-stale	s-consumer-stale.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	s-consumer-stale	s-consumer-stale.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	s-sv-stale	s-sv-stale.html	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+report-render	s-sv-stale	s-sv-stale.txt	SVs step 05's rules set aside read as set aside with AnnotSV's class, not as moved to class 3
+sv-postfilter	checks	out.tsv	new Review_status column (set aside: <rules>); ACMG_class keeps AnnotSV's class instead of 3 for a set-aside call
+sv-postfilter	checks	stderr	the log line says set aside: N in place of moved to class 3: N
+sv-postfilter	bare	out.tsv	new Review_status column (set aside: <rules>); ACMG_class keeps AnnotSV's class instead of 3 for a set-aside call
+sv-postfilter	bare	stderr	the log line says set aside: N in place of moved to class 3: N
+sv-postfilter	consensus-gone	out.tsv	new Review_status column (set aside: <rules>); ACMG_class keeps AnnotSV's class instead of 3 for a set-aside call
+sv-postfilter	consensus-gone	stderr	the log line says set aside: N in place of moved to class 3: N
+sv-postfilter	consensus-empty	out.tsv	new Review_status column (set aside: <rules>); ACMG_class keeps AnnotSV's class instead of 3 for a set-aside call
+sv-postfilter	consensus-empty	stderr	the log line says set aside: N in place of moved to class 3: N
+sv-postfilter	consensus-ids	out.tsv	new Review_status column (set aside: <rules>); ACMG_class keeps AnnotSV's class instead of 3 for a set-aside call
+sv-postfilter	consensus-ids	stderr	the log line says set aside: N in place of moved to class 3: N
+sv-postfilter	empty	out.tsv	new Review_status column (set aside: <rules>); ACMG_class keeps AnnotSV's class instead of 3 for a set-aside call
+sv-postfilter	empty	stderr	the log line says set aside: N in place of moved to class 3: N
+sv-postfilter	header-only	out.tsv	new Review_status column (set aside: <rules>); ACMG_class keeps AnnotSV's class instead of 3 for a set-aside call
+sv-postfilter	header-only	stderr	the log line says set aside: N in place of moved to class 3: N
+sv-postfilter	rules	out.tsv	new Review_status column (set aside: <rules>); ACMG_class keeps AnnotSV's class instead of 3 for a set-aside call
+sv-postfilter	rules	stderr	the log line says set aside: N in place of moved to class 3: N
+sv-postfilter	no-rules	out.tsv	new Review_status column (set aside: <rules>); ACMG_class keeps AnnotSV's class instead of 3 for a set-aside call
+sv-postfilter	no-rules	stderr	the log line says set aside: N in place of moved to class 3: N
+sv-postfilter	sex-male	out.tsv	new Review_status column (set aside: <rules>); ACMG_class keeps AnnotSV's class instead of 3 for a set-aside call
+sv-postfilter	sex-male	stderr	the log line says set aside: N in place of moved to class 3: N
+sv-postfilter	sex-female	out.tsv	new Review_status column (set aside: <rules>); ACMG_class keeps AnnotSV's class instead of 3 for a set-aside call
+sv-postfilter	sex-female	stderr	the log line says set aside: N in place of moved to class 3: N
+sv-postfilter	sex-none	out.tsv	new Review_status column (set aside: <rules>); ACMG_class keeps AnnotSV's class instead of 3 for a set-aside call
+sv-postfilter	sex-none	stderr	the log line says set aside: N in place of moved to class 3: N
+sv-postfilter	traps	out.tsv	new Review_status column (set aside: <rules>); ACMG_class keeps AnnotSV's class instead of 3 for a set-aside call
+sv-postfilter	traps	stderr	the log line says set aside: N in place of moved to class 3: N
+sv-postfilter	frac-rdcn	out.tsv	new Review_status column (set aside: <rules>); ACMG_class keeps AnnotSV's class instead of 3 for a set-aside call
+sv-postfilter	frac-rdcn	stderr	the log line says set aside: N in place of moved to class 3: N
+sv-postfilter	multiline	out.tsv	new Review_status column (set aside: <rules>); ACMG_class keeps AnnotSV's class instead of 3 for a set-aside call
+sv-postfilter	multiline	stderr	the log line says set aside: N in place of moved to class 3: N
+sv-postfilter	benign-coords	out.tsv	new Review_status column (set aside: <rules>); ACMG_class keeps AnnotSV's class instead of 3 for a set-aside call
+sv-postfilter	benign-coords	stderr	the log line says set aside: N in place of moved to class 3: N
+sv-postfilter	benign-coords-bed	out.tsv	new Review_status column (set aside: <rules>); ACMG_class keeps AnnotSV's class instead of 3 for a set-aside call
+sv-postfilter	benign-coords-bed	stderr	the log line says set aside: N in place of moved to class 3: N
+# The AnnotSV caveat says step 05's rules set a class 4 or 5 call aside with its class unchanged, not that they move it to class 3.
+report-charts	a-escape	a-escape_charts.json	the AnnotSV caveat says step 05's rules set a call aside with its class unchanged, not that they move it to class 3
+report-charts	a-failed	a-failed_charts.json	the AnnotSV caveat says step 05's rules set a call aside with its class unchanged, not that they move it to class 3
+report-charts	a-full	a-full_charts.json	the AnnotSV caveat says step 05's rules set a call aside with its class unchanged, not that they move it to class 3
+report-charts	a-missing	a-missing_charts.json	the AnnotSV caveat says step 05's rules set a call aside with its class unchanged, not that they move it to class 3
+report-charts	a-no-painting	a-no-painting_charts.json	the AnnotSV caveat says step 05's rules set a call aside with its class unchanged, not that they move it to class 3
+report-charts	a-numbers	a-numbers_charts.json	the AnnotSV caveat says step 05's rules set a call aside with its class unchanged, not that they move it to class 3
+report-charts	a-painting	a-painting_charts.json	the AnnotSV caveat says step 05's rules set a call aside with its class unchanged, not that they move it to class 3
+report-charts	a-partial	a-partial_charts.json	the AnnotSV caveat says step 05's rules set a call aside with its class unchanged, not that they move it to class 3
+report-charts	a-prs-raw	a-prs-raw_charts.json	the AnnotSV caveat says step 05's rules set a call aside with its class unchanged, not that they move it to class 3
+report-charts	a-prs-sex	a-prs-sex_charts.json	the AnnotSV caveat says step 05's rules set a call aside with its class unchanged, not that they move it to class 3
+report-charts	a-since	a-since_charts.json	the AnnotSV caveat says step 05's rules set a call aside with its class unchanged, not that they move it to class 3
+report-charts	a-stale	a-stale_charts.json	the AnnotSV caveat says step 05's rules set a call aside with its class unchanged, not that they move it to class 3
+report-charts	a-unreadable	a-unreadable_charts.json	the AnnotSV caveat says step 05's rules set a call aside with its class unchanged, not that they move it to class 3
+report-charts	a-y-calls	a-y-calls_charts.json	the AnnotSV caveat says step 05's rules set a call aside with its class unchanged, not that they move it to class 3
+report-charts	all	all_charts.json	the AnnotSV caveat says step 05's rules set a call aside with its class unchanged, not that they move it to class 3
+report-charts	all-history	all-history_charts.json	the AnnotSV caveat says step 05's rules set a call aside with its class unchanged, not that they move it to class 3
+report-charts	c-full	c-full_charts.json	the AnnotSV caveat says step 05's rules set a call aside with its class unchanged, not that they move it to class 3
+report-charts	s-consumer-reasons	s-consumer-reasons_charts.json	the AnnotSV caveat says step 05's rules set a call aside with its class unchanged, not that they move it to class 3
+report-charts	s-consumer-stale	s-consumer-stale_charts.json	the AnnotSV caveat says step 05's rules set a call aside with its class unchanged, not that they move it to class 3
+report-charts	s-sexloss-chrx	s-sexloss-chrx_charts.json	the AnnotSV caveat says step 05's rules set a call aside with its class unchanged, not that they move it to class 3
+report-charts	s-sexloss-detected	s-sexloss-detected_charts.json	the AnnotSV caveat says step 05's rules set a call aside with its class unchanged, not that they move it to class 3
+report-charts	s-sexloss-failed	s-sexloss-failed_charts.json	the AnnotSV caveat says step 05's rules set a call aside with its class unchanged, not that they move it to class 3
+report-charts	s-sexloss-gain-stale	s-sexloss-gain-stale_charts.json	the AnnotSV caveat says step 05's rules set a call aside with its class unchanged, not that they move it to class 3
+report-charts	s-sexloss-not-estimated	s-sexloss-not-estimated_charts.json	the AnnotSV caveat says step 05's rules set a call aside with its class unchanged, not that they move it to class 3
+report-charts	s-sexloss-odd	s-sexloss-odd_charts.json	the AnnotSV caveat says step 05's rules set a call aside with its class unchanged, not that they move it to class 3
+report-charts	s-sv-stale	s-sv-stale_charts.json	the AnnotSV caveat says step 05's rules set a call aside with its class unchanged, not that they move it to class 3
