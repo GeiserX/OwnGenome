@@ -767,13 +767,35 @@ fn roh_scope_sparse_all_autosomes_keep_the_whole_genome_band() {
     assert_eq!(at(&r, &["f_roh"]), &Value::Float(0.003));
     assert_eq!(
         at(&r, &["relationship"]),
-        &Value::Str("no sign of related parents".into())
+        &Value::Str(
+            "below the second-cousin range (F < 1/128); does not exclude distantly related parents"
+                .into()
+        )
     );
     assert_eq!(
         at(&r, &["scope", "unmasked_bp"]),
         &Value::Int(2_658_001_522)
     );
     assert_eq!(at(&r, &["scope", "partial"]), &Value::Bool(false));
+}
+
+#[test]
+fn roh_two_10mb_runs_under_1_128_do_not_read_as_unrelated_parents() {
+    // Two 10 Mb runs on different autosomes: F_ROH 0.0075, under 1/128,
+    // and no one-chromosome flag. A child of second cousins can read this.
+    let sites: Vec<u8> = (1..=22).collect();
+    let r = roh_scope_summary(
+        &sites,
+        "RG\tS\tchr2\t10000001\t20000000\t10000000\nRG\tS\tchr5\t10000001\t20000000\t10000000\n",
+    );
+    assert_eq!(at(&r, &["f_roh"]), &Value::Float(0.0075));
+    assert_eq!(at(&r, &["largest_mb"]), &Value::Float(10.0));
+    assert_eq!(at(&r, &["upd_flag"]), &Value::Null);
+    let band = at(&r, &["relationship"]);
+    assert!(
+        matches!(band, Value::Str(b) if !b.contains("no sign") && b.contains("does not exclude")),
+        "{band:?}"
+    );
 }
 
 #[test]

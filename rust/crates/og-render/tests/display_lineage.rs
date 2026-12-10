@@ -180,6 +180,42 @@ fn roh_shows_partial_scope_over_covered_autosomes_without_claiming_upd() {
 }
 
 #[test]
+fn roh_long_runs_under_the_lowest_band_still_point_to_related_parents() {
+    let s = summary(
+        r#""roh": {"state": "ok", "source": "vcf/TEST_roh.txt", "data": {
+            "segments": 2, "total_mb": 20.0, "largest_mb": 10.0,
+            "autosomal_over_5mb": [
+                {"region": "chr2:10000001-20000000", "mb": 10.0},
+                {"region": "chr5:10000001-20000000", "mb": 10.0}
+            ],
+            "masked_mb": 0.0, "sex_chromosome_segments": 0,
+            "long_mb": 20.0, "f_roh": 0.0075,
+            "relationship": "below the second-cousin range (F < 1/128); does not exclude distantly related parents",
+            "upd_flag": null,
+            "scope": {
+                "source": "sites",
+                "autosomes": ["chr1","chr2","chr3","chr4","chr5","chr6","chr7","chr8","chr9","chr10","chr11","chr12","chr13","chr14","chr15","chr16","chr17","chr18","chr19","chr20","chr21","chr22"],
+                "unmasked_bp": 2658001522,
+                "partial": false,
+                "note": "Sites on all 22 autosomes; marker presence does not establish callable breadth or copy neutrality."
+            }
+        }}"#,
+    );
+    let txt = text::report(&s).expect("text report");
+    let page = html::report(&s).expect("HTML report");
+    for out in [&txt, &page] {
+        assert!(!out.contains("no sign of related parents"), "{out}");
+        assert!(
+            out.contains(
+                "Largest autosomal run 10.0 MB: a run of 10 MB or more points to recent shared \
+                 ancestry between the parents, whatever the band"
+            ),
+            "{out}"
+        );
+    }
+}
+
+#[test]
 fn roh_upd_flag_lists_imprinted_region_without_syndromes_and_shows_note() {
     let s = summary(
         r#""roh": {"state": "ok", "source": "vcf/TEST_roh.txt", "data": {
@@ -208,6 +244,10 @@ fn roh_upd_flag_lists_imprinted_region_without_syndromes_and_shows_note() {
     for out in [&txt, &page] {
         assert!(out.contains("15q11-q13"), "{out}");
         assert!(out.contains("PMID 37532735"), "{out}");
+        assert!(
+            !out.contains("points to recent shared"),
+            "a one-chromosome flag has its own reading: {out}"
+        );
         assert!(
             !out.contains("from the mother: -"),
             "must not print placeholder dash syndromes: {out}"
