@@ -2,7 +2,7 @@
 //! chromosome on the current YFull YTree from the reads.
 //!
 //! ```text
-//! og y tree-positions --tree-dir DIR OUT
+//! og y tree-positions --tree-dir DIR [--callable-mask FASTA] OUT
 //! og y tree-place --tree-dir DIR --pileup PILEUP --sample S --out-prefix P [--min-depth N]
 //! ```
 //!
@@ -19,8 +19,14 @@
 //! `version.txt` (`tree<TAB>...` and `positions<TAB>...` lines).
 //!
 //! `tree-positions` writes `chrY<TAB>pos` for every tree SNP the tables
-//! place outside the pseudoautosomal regions, sorted, for
-//! `samtools mpileup -l`. `tree-place` reads that pileup (made without
+//! place outside the pseudoautosomal regions and inside the chrY callable
+//! mask (`--callable-mask`, by default `DIR/callable_mask_chrY.fasta.gz`,
+//! the one `og y private-snps` reads), sorted, for `samtools mpileup -l`.
+//! Outside the mask a call is mostly a difference between near-identical
+//! copies of repeated chrY sequence, and one such call could set the
+//! terminal branch. A tree folder without the mask, from before
+//! `setup.sh --yleaf-data` installed it, keeps every position, and the step
+//! line says so. `tree-place` reads that pileup (made without
 //! `-f`) and writes `P_y_tree.txt` (one result row) and `P_y_tree_path.tsv`
 //! (one row per branch from the root to the terminal one).
 //!
@@ -68,6 +74,7 @@
 
 use crate::y::{is_file, path_join};
 use crate::yjson::{Event, Reader};
+use crate::yprivate::{MASK, read_mask};
 use crate::{Error, Outcome};
 use og_filters::args::Spec;
 use og_io::Utf8;
@@ -468,8 +475,9 @@ fn splitlines(s: &str) -> Vec<&str> {
     out
 }
 
-/// `tree-positions`: the sorted distinct positions; the step line.
-fn positions(dir: &str, out: &str) -> Outcome {
+/// `tree-positions`: the sorted distinct positions inside the callable
+/// mask; the step line.
+fn positions(dir: &str, mask: Option<&str>, out: &str) -> Outcome {
     let l = load(dir).map_err(|e| (e, 1))?;
     let mut pos: Vec<u32> = l.table.iter().flatten().map(|s| s.pos).collect();
     pos.sort_unstable();
@@ -480,13 +488,44 @@ fn positions(dir: &str, out: &str) -> Outcome {
             1,
         ));
     }
+    // A named mask must be there; the default one may be missing from an
+    // older install.
+    let mask_path = mask.map_or_else(|| path_join(dir, MASK), str::to_owned);
+    let mask = if mask.is_some() || is_file(&mask_path) {
+        Some(read_mask(&mask_path).map_err(|e| (e, 1))?)
+    } else {
+        None
+    };
+    let all = pos.len();
+    if let Some(m) = &mask {
+        pos.retain(|&p| m.passes(u64::from(p)));
+        if pos.is_empty() {
+            return Err((
+                Error(format!(
+                    "no tree SNP on the position tables in {dir} is inside the chrY callable mask {mask_path}"
+                )),
+                1,
+            ));
+        }
+    }
     let mut body = String::with_capacity(pos.len() * 14);
     for p in &pos {
         let _ = writeln!(body, "chrY\t{p}");
     }
     crate::write_atomic(out, body.as_bytes()).map_err(|e| (e, 1))?;
+    let masked = if mask.is_some() {
+        format!(
+            "; {} outside the chrY callable mask left out",
+            all - pos.len()
+        )
+    } else {
+        format!(
+            "; no chrY callable mask at {mask_path}, so positions in repeated chrY sequence are read too: \
+             run scripts/setup.sh --yleaf-data again"
+        )
+    };
     Ok(format!(
-        "{} Y positions of the current tree ({} branches)\n",
+        "{} Y positions of the current tree ({} branches{masked})\n",
         pos.len(),
         l.tree.nodes.len()
     ))
@@ -921,8 +960,8 @@ fn id_or_empty(n: &Node) -> &str {
 
 const POSITIONS: Spec = Spec {
     prog: "og y tree-positions",
-    usage: "usage: og y tree-positions [-h] --tree-dir TREE_DIR out\n",
-    options: &["--tree-dir"],
+    usage: "usage: og y tree-positions [-h] --tree-dir TREE_DIR [--callable-mask CALLABLE_MASK] out\n",
+    options: &["--tree-dir", "--callable-mask"],
     positionals: &["out"],
     required: &["--tree-dir"],
 };
@@ -943,7 +982,12 @@ const PLACE: Spec = Spec {
 
 pub(crate) fn positions_cli(rest: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     crate::run(&POSITIONS, rest, out, err, |a| {
-        Ok(positions(crate::opt(a, "--tree-dir"), &a.pos[0]))
+        Ok(positions(
+            crate::opt(a, "--tree-dir"),
+            // An empty --callable-mask is the default, as in private-snps.
+            a.get("--callable-mask").filter(|m| !m.is_empty()),
+            &a.pos[0],
+        ))
     })
 }
 
