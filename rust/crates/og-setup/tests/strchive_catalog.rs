@@ -8,12 +8,12 @@
 //! 2. The converter: one entry per STRchive ExpansionHunter locus (82), no
 //!    name twice, every ExpansionHunter LocusId traced to one entry by its
 //!    STRchive id; the report's key loci keep their names; the thresholds
-//!    of HTT, FMR1 and SAMD12; the motif loci; the loci without thresholds
+//!    of HTT and FMR1; the motif loci; the loci without thresholds
 //!    and why; and a planted ExpansionHunter locus with no STRchive record
 //!    stops it (exit 2, nothing written).
 //! 3. Stranger (`STRANGER_IMAGE`, through docker) on the catalog: HTT 26,
-//!    27 and 36 give normal, pre_mutation and full_mutation; SAMD12 1 and 2
-//!    normal and pre_mutation; MUC1 no status; control: Stranger's bundled
+//!    27 and 36 give normal, pre_mutation and full_mutation; SAMD12 and
+//!    MUC1 no status; control: Stranger's bundled
 //!    GRCh38 catalog does not call HTT 27 pre_mutation.
 //! 4. The repeats STRchive leaves out (`assets/str_extra_loci.json`,
 //!    `--extra`): merged after STRchive's 82 entries, copied as they are,
@@ -363,14 +363,13 @@ fn the_converter_on_the_pinned_files() {
             strs(s12.get("VariantId")),
         ),
         (
-            Some(1),
-            Some(105),
+            None,
+            None,
             Some(vec!["TAAAA"]),
             Some(vec!["TGAAA"]),
             Some(vec!["SAMD12_TAAAA", "SAMD12"])
         ),
-        "SAMD12 (FAME1): no benign maximum in STRchive, so normal is the reference count (1 TGAAA), pathogenic \
-         from 105; TTTTA benign, TTTCA pathogenic"
+        "SAMD12 keeps its motif definitions and variant IDs without size thresholds"
     );
     let rfc1 = by["RFC1"];
     assert_eq!(
@@ -406,10 +405,11 @@ fn the_converter_on_the_pinned_files() {
     assert_eq!(
         none.iter().copied().collect::<Vec<_>>(),
         [
-            "CEL", "DIP2B", "DMD", "GOLGA8A", "MIR7-2", "MUC1", "NIPA1", "PLIN4", "POLG", "TAF1",
-            "TYMS", "VWA1",
+            "BEAN1", "CEL", "DIP2B", "DMD", "GOLGA8A", "MARCHF6", "MIR7-2", "MUC1", "NIPA1",
+            "PLIN4", "POLG", "RAI1", "RAPGEF2", "SAMD12", "STARD7", "TAF1", "TNRC6A", "TYMS",
+            "VWA1", "YEATS2",
         ],
-        "no thresholds: unsupported associations, four large reference repeats, two without a cutoff, and one contraction"
+        "no thresholds: unsupported associations, four large reference repeats, missing bounds, and one contraction"
     );
     for (id, evidence) in [
         ("DMD", "Refuted"),
@@ -608,8 +608,8 @@ fn stranger_grades_with_the_catalog() {
         ("HTT.0", "normal"),
         ("HTT.1", "pre_mutation"),
         ("HTT.2", "full_mutation"),
-        ("SAMD12.3", "normal"),
-        ("SAMD12.4", "pre_mutation"),
+        ("SAMD12.3", ""),
+        ("SAMD12.4", ""),
         ("MUC1.5", ""),
     ]
     .iter()
@@ -617,8 +617,7 @@ fn stranger_grades_with_the_catalog() {
     .collect();
     assert_eq!(
         got, want,
-        "Stranger on the catalog: HTT 26 normal, 27 pre_mutation, 36 full_mutation; SAMD12 1 normal, 2 \
-         pre_mutation; MUC1 no status"
+        "Stranger on the catalog: HTT 26 normal, 27 pre_mutation, 36 full_mutation; SAMD12 and MUC1 no status"
     );
     let bundled = stranger(&w.0, None, &recs[..3]);
     assert_ne!(
