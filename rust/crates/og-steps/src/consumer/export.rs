@@ -1189,7 +1189,7 @@ fn header(t: &Table, today: &str, layout: Layout) -> Vec<String> {
             "# It was not made by 23andMe: the genotypes come from whole-genome sequencing calls, not from a chip.\n".to_owned(),
             format!("# Written {today}. Sites: the 23andMe v5 chip list, {n} of {template} sites.\n"),
             "# We are using reference human assembly build 37 (also known as GRCh37); genotypes are on its + strand.\n".to_owned(),
-            "# A genotype of -- means no confident genotype for that site: no data, a weak or filtered call, or conflicting calls.\n".to_owned(),
+            "# A genotype of -- means no genotype is given for that site: no data, a weak or filtered call, conflicting calls, or a call the file cannot hold (two alleles on a one-copy site: chrM, or a male's chrX or chrY outside the pseudoautosomal regions; a chrY site of a female; a site inside a deletion; a reference base that differs from the site list). OwnGenome's consumer_export.tsv counts each reason.\n".to_owned(),
             format!("# More: {DOC_URL}\n"),
             "#\n".to_owned(),
             format!("{}\n", check::HEADER_23ANDME),
@@ -1200,7 +1200,7 @@ fn header(t: &Table, today: &str, layout: Layout) -> Vec<String> {
             "#It was not made by AncestryDNA: the genotypes come from whole-genome sequencing calls, not from a chip,\n".to_owned(),
             format!("#at the sites of the 23andMe v5 chip list ({n} of {template} sites). Written {today}.\n"),
             "#Positions are on human assembly build 37 (GRCh37), alleles on its + strand.\n".to_owned(),
-            "#0 0 means no confident genotype for that site: no data, a weak or filtered call, or conflicting calls.\n".to_owned(),
+            "#0 0 means no genotype is given for that site: no data, a weak or filtered call, conflicting calls, or a call the file cannot hold (two alleles on a one-copy site: chrM, or a male's chrX or chrY outside the pseudoautosomal regions; a chrY site of a female; a site inside a deletion; a reference base that differs from the site list). OwnGenome's consumer_export.tsv counts each reason.\n".to_owned(),
             "#Chromosome codes: 1-22, 23 = X, 24 = Y, 25 = X pseudoautosomal, 26 = MT.\n".to_owned(),
             format!("#More: {DOC_URL}\n"),
             format!("{}\n", check::HEADER_ANCESTRY),
@@ -1625,7 +1625,9 @@ mod tests {
     }
 
     /// `--` (23andMe) and `0 0` (AncestryDNA) are written for a weak or
-    /// filtered call and for conflicting calls too, not only where the gVCF
+    /// filtered call, for conflicting calls and for a call the file cannot
+    /// hold (a male's heterozygous chrX call outside the PAR) too, not only
+    /// where the gVCF
     /// holds nothing, and the header of each file says so.
     #[test]
     fn the_header_says_what_a_missing_genotype_covers() {
@@ -1642,6 +1644,15 @@ mod tests {
             date: DosDate::parse("2026-01-02").expect("a date"),
         };
         export(&a, NonZero::new(2).expect("2 > 0")).expect("export");
+        // A filtered call and a male's heterozygous chrX call are written
+        // as missing, with their reasons in the summary table.
+        let tsv = std::fs::read_to_string(out.join("S_consumer_export.tsv")).expect("tsv");
+        for row in [
+            "no_call: filtered call\t1",
+            "no_call: two alleles on a haploid site (chrM heteroplasmy, or male chrX/chrY)\t2",
+        ] {
+            assert!(tsv.lines().any(|l| l == row), "{row} in {tsv}");
+        }
         for (zip_name, missing) in [
             ("S_23andme_v5.zip", "# A genotype of -- means"),
             ("S_ancestrydna_layout.zip", "#0 0 means"),
@@ -1653,8 +1664,17 @@ mod tests {
                 .lines()
                 .find(|l| l.starts_with(missing))
                 .unwrap_or_else(|| panic!("{zip_name}: no {missing:?} line in {text}"));
+            for words in [
+                "no genotype is given for that site",
+                "no data, a weak or filtered call, conflicting calls",
+                "two alleles on a one-copy site",
+                "a chrY site of a female",
+                "consumer_export.tsv counts each reason",
+            ] {
+                assert!(line.contains(words), "{zip_name}: {words:?} in {line}");
+            }
             assert!(
-                line.contains("no data, a weak or filtered call, or conflicting calls"),
+                !line.contains("no confident genotype"),
                 "{zip_name}: {line}"
             );
         }
