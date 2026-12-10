@@ -1,0 +1,1 @@
+- Internal: the summary collector's readers for the opt-in step tables (VNtyper, Locityper, viral DNA, CHIP, Exomiser, mobile elements and MoChA) moved with their tests from `group_c/tables.rs` into their own `group_c/optin.rs`, unchanged; summaries are byte-identical.
