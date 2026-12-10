@@ -10,6 +10,8 @@
 #   GENEF  SNVs at 20000 and 70000, 50 kb apart             -> unknown
 # CHPS is the same fixture with GENEC's deletion on the other copy: the same
 # positions now read trans, so the cis check rests on the alleles in the reads.
+# Both run step 31 with the fixture's chrP as REF_FASTA, which tells og that
+# GENEC's deletion is not in a repeat; without it the pair would be unknown.
 # The fixture sample (case 42) and MANEQ (case clinical-filter-mane-and-quality-1,
 # no BAM) are checked too: every pair gets a verdict, and without a BAM it is
 # unknown with the reason.
@@ -32,6 +34,8 @@ make_sample() {
   mkdir -p "${GENOME_DIR}/${s}/vep" "${GENOME_DIR}/${s}/aligned"
   sed "s/CHPH/${s}/g" "${f}/vep.vcf" > "${GENOME_DIR}/${s}/vep/${s}_vep.vcf"
   sed "s/CHPH/${s}/g" "${f}/reads.sam" > "${GENOME_DIR}/${s}/aligned/${s}.sam"
+  mkdir -p "${GENOME_DIR}/${s}/reference"
+  cp "${f}/reference.fa" "${f}/reference.fa.fai" "${GENOME_DIR}/${s}/reference/"
   sam sort -o "${s}/aligned/${s}_sorted.bam" "${s}/aligned/${s}.sam"
   sam index "${s}/aligned/${s}_sorted.bam"
   check "${s}: the fixture BAM is indexed" nonempty "${s}/aligned/${s}_sorted.bam.bai"
@@ -39,7 +43,7 @@ make_sample() {
 
 # --- step 31 on CHPH -----------------------------------------------------------
 make_sample CHPH
-run_step 31-slivar.sh CHPH
+REF_FASTA="${GENOME_DIR}/CHPH/reference/reference.fa" run_step 31-slivar.sh CHPH
 check_step_exit 31-slivar.sh
 LOG=$(cat "$STEP_LOG")
 P="${GENOME_DIR}/CHPH/slivar/CHPH_compound_het_pairs.tsv"
@@ -60,7 +64,7 @@ check_eq "step 31: each variant's PHASE" \
 
 # --- control: the deletion on the other copy -----------------------------------
 make_sample CHPS --swap
-run_step 31-slivar.sh CHPS
+REF_FASTA="${GENOME_DIR}/CHPS/reference/reference.fa" run_step 31-slivar.sh CHPS
 check_step_exit 31-slivar.sh
 check_eq "control CHPS: GENEC with the deletion on the other copy reads trans" \
   "$(pair "${GENOME_DIR}/CHPS/slivar/CHPS_compound_het_pairs.tsv" GENEC)" "trans 0 22"
@@ -89,13 +93,15 @@ mkdir -p "$NP" "$O"
 cp -R "${REPO}/bin" "${NP}/bin"
 V="${GENOME_DIR}/CHPH/slivar/CHPH_compound_hets.vcf.gz"
 B="${GENOME_DIR}/CHPH/aligned/CHPH_sorted.bam"
+R="${GENOME_DIR}/CHPH/reference/reference.fa"
 cat > "${NP}/main.nf" <<NF
 include { COMPHET_PHASE } from '${REPO}/modules/local/slivar/main'
 
 workflow {
     COMPHET_PHASE(channel.of(
         [[id: 'CHPH'], file('${V}'), file('${B}'), file('${B}.bai')],
-        [[id: 'NOBAM'], file('${V}'), [], []]))
+        [[id: 'NOBAM'], file('${V}'), [], []]),
+        file('${R}'), file('${R}.fai'))
 }
 NF
 cat > "${NP}/nextflow.config" <<NFCONF

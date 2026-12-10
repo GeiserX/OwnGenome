@@ -138,12 +138,15 @@ workflow ANNOTATION {
         SLIVAR(SLIVAR_PRIORITIZE.out.vcf.join(SLIVAR_PRIORITIZE.out.ped))
         // The phase of each compound-het pair from the sample's BAM, as
         // scripts/31 does, or [] for a sample without one (every pair unknown).
+        // The reference tells whether an indel sits in a repeat.
         COMPHET_PHASE(
             SLIVAR.out.compound_het_vcf
                 .map { meta, vcf -> [meta.id, meta, vcf] }
                 .join(ch_bam.map { meta, bam, bai -> [meta.id, [bam, bai]] }, remainder: true)
                 .filter { row -> row[1] != null }
-                .map { row -> tuple(row[1], row[2], row[3] ? row[3][0] : [], row[3] ? row[3][1] : []) }
+                .map { row -> tuple(row[1], row[2], row[3] ? row[3][0] : [], row[3] ? row[3][1] : []) },
+            ch_reference,
+            ch_reference_fai
         )
         ch_versions  = ch_versions.mix(SLIVAR_PRIORITIZE.out.versions, SLIVAR.out.versions, COMPHET_PHASE.out.versions)
         ch_slivar_vcf    = SLIVAR_PRIORITIZE.out.vcf

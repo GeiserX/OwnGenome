@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 indexmap.workspace = true
+og-intervals.workspace = true
 og-io.workspace = true
 og-tsv.workspace = true
 pycompat.workspace = true

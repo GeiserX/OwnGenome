@@ -21,6 +21,7 @@ use std::io::Write;
 use std::path::Path;
 
 use indexmap::IndexMap;
+use og_intervals::fasta::Indexed;
 use og_io::{AtomicFile, Lines, Utf8};
 use pycompat::num::parse_int;
 use rustc_hash::FxHashMap;
@@ -28,6 +29,11 @@ use rustc_hash::FxHashMap;
 use crate::Bam;
 use crate::args::Args;
 use crate::reads::{Filter, Seen, Site, allele_at_with_quality, complex_allele};
+
+/// The note of a pair with an indel in a repeat.
+const IN_REPEAT: &str = "an indel in a repeat: not phased from the reads";
+/// The note of a pair with an indel whose reference sequence is not known.
+const NO_REFERENCE: &str = "an indel without the reference sequence: not phased from the reads";
 
 /// The fewest fragments a verdict rests on.
 pub const MIN_READS: u64 = 2;
@@ -216,11 +222,22 @@ pub fn verdict(cis: u64, trans: u64) -> (&'static str, String) {
 
 type Fragments = FxHashMap<(Vec<u8>, bool), Seen>;
 
+/// A contig's two names: itself, and with `chr` removed or added.
+fn names(chrom: &str) -> [String; 2] {
+    let other = match chrom.strip_prefix("chr") {
+        Some(bare) => bare.to_owned(),
+        None => format!("chr{chrom}"),
+    };
+    [chrom.to_owned(), other]
+}
+
 /// The fragments at each variant, each variant read once from the BAM.
 pub struct Reads {
     bam: Bam,
     join_mates: bool,
     cache: HashMap<Var, Fragments>,
+    /// The reference FASTA with its `.fai`, or why there is none.
+    reference: Result<Indexed, String>,
 }
 
 impl Reads {
@@ -229,68 +246,83 @@ impl Reads {
             bam: Bam::open(Path::new(path)).map_err(|e| format!("{path}: {e}"))?,
             join_mates,
             cache: HashMap::new(),
+            reference: Err("no reference FASTA given".to_owned()),
         })
+    }
+
+    /// The reference FASTA (uncompressed, with its `.fai`) that tells
+    /// whether an indel sits in a repeat. Without one, or when it cannot be
+    /// opened, every pair with an indel is unknown.
+    #[must_use]
+    pub fn with_reference(mut self, fasta: &str) -> Reads {
+        self.reference = Indexed::open(fasta).map_err(|e| format!("{fasta}: {e}"));
+        self
+    }
+
+    /// Why the reference FASTA cannot be read, if it cannot.
+    pub fn reference_problem(&self) -> Option<&str> {
+        self.reference.as_ref().err().map(String::as_str)
     }
 
     /// The BAM's name for `chrom`: itself, else with `chr` removed or added.
     pub fn contig(&self, chrom: &str) -> Option<String> {
-        let other = match chrom.strip_prefix("chr") {
-            Some(bare) => bare.to_owned(),
-            None => format!("chr{chrom}"),
-        };
-        [chrom.to_owned(), other]
-            .into_iter()
-            .find(|c| self.bam.tid(c).is_some())
+        names(chrom).into_iter().find(|c| self.bam.tid(c).is_some())
     }
 
-    /// Whether an indel can sit at more than one place in a repeat: its
-    /// inserted or deleted bases start with the base after them, so the
-    /// same sequence results with the indel moved right. The VCF holds it
-    /// left-aligned (step 13 and VEP_NORM run `bcftools norm -f`), at the
-    /// left end of the repeat, but an aligner may put it anywhere in it,
-    /// and a read that carries it there shows reference bases at the VCF's
-    /// place. The base after the indel is the one after REF; with no
-    /// reference sequence here, it is taken from the reads: at least
-    /// [`MIN_READS`] reads that show the moved bases' first base there are
-    /// enough to refuse. A SNV or MNV never moves.
-    fn in_repeat(&mut self, var: &Var) -> Result<bool, String> {
+    /// Why a pair with this variant is not phased from the reads: `None`
+    /// for a SNV or MNV, and for an indel that cannot move. An indel can
+    /// sit at more than one place in a repeat when its inserted or deleted
+    /// bases start with the reference base after REF: the same sequence
+    /// results with the indel moved right. The VCF holds it left-aligned
+    /// (step 13 and VEP_NORM run `bcftools norm -f`), at the left end of
+    /// the repeat, but an aligner may put it anywhere in it, and a read that
+    /// carries it there shows aligned bases at the VCF's place, which count
+    /// as the reference. That base comes from the reference FASTA, never
+    /// from the reads: a read can show another base there (a SNV, a read
+    /// error) and hide the repeat. Without the reference base, the indel is
+    /// not phased either.
+    fn refusal(&mut self, var: &Var) -> Result<Option<&'static str>, String> {
         let (chrom, pos, reference, alt) = var;
         let (r, a) = (reference.chars().count(), alt.chars().count());
         if r == a {
-            return Ok(false);
+            return Ok(None);
         }
-        let long: Vec<char> = if r > a { reference } else { alt }
-            .chars()
-            .map(|c| c.to_ascii_uppercase())
-            .collect();
-        let n = r.min(a);
-        let Some(&first) = long.get(n) else {
-            return Ok(true);
+        let long = if r > a { reference } else { alt };
+        let Some(first) = long.chars().nth(r.min(a)) else {
+            return Ok(Some(NO_REFERENCE));
         };
-        let contig = self
-            .contig(chrom)
-            .ok_or_else(|| format!("the BAM has no contig {chrom}"))?;
-        let after = pos - 1 + i64::try_from(r).map_err(|e| e.to_string())?;
-        let first = first.to_string();
-        let probe = Site::new(after, &first, &first);
-        let (lo, hi) = probe.window();
-        let mut shown = 0;
-        for read in self
-            .bam
-            .fetch(&contig, lo, hi)
-            .map_err(|e| format!("{contig}:{lo}-{hi}: {e}"))?
-        {
-            let read = read.map_err(|e| e.to_string())?;
-            if Filter::PHASE.keeps(&read)
-                && allele_at_with_quality(&read, &probe, MIN_BASEQ).is_some()
-            {
-                shown += 1;
-                if shown >= MIN_READS {
-                    return Ok(true);
-                }
+        let Ok(fasta) = self.reference.as_mut() else {
+            return Ok(Some(NO_REFERENCE));
+        };
+        let Ok(after) = u64::try_from(pos - 1 + i64::try_from(r).map_err(|e| e.to_string())?)
+        else {
+            return Ok(Some(NO_REFERENCE));
+        };
+        for name in names(chrom) {
+            let base = fasta
+                .base(&name, after)
+                .map_err(|e| format!("reference {name}:{}: {e}", after + 1))?;
+            if let Some(b) = base {
+                let b = char::from(b.to_ascii_uppercase());
+                return Ok(if !"ACGT".contains(b) {
+                    Some(NO_REFERENCE)
+                } else if b == first.to_ascii_uppercase() {
+                    Some(IN_REPEAT)
+                } else {
+                    None
+                });
             }
         }
-        Ok(false)
+        Ok(Some(NO_REFERENCE))
+    }
+
+    /// Why a pair is not phased from the reads: the first variant's
+    /// reason, else the second's.
+    fn pair_refusal(&mut self, v1: &Var, v2: &Var) -> Result<Option<&'static str>, String> {
+        match self.refusal(v1)? {
+            Some(why) => Ok(Some(why)),
+            None => self.refusal(v2),
+        }
     }
 
     fn at(&mut self, var: &Var) -> Result<&Fragments, String> {
@@ -325,7 +357,8 @@ pub struct Row {
     pub v2: Var,
     pub phase: &'static str,
     /// (cis, trans), `None` when the pair was not read; `(0, 0)` for a
-    /// pair with an indel in a repeat, whose reads are not used.
+    /// pair with an indel in a repeat or without its reference sequence,
+    /// whose reads are not used.
     pub counts: Option<(u64, u64)>,
     pub note: String,
 }
@@ -376,14 +409,10 @@ pub fn phase(
                     unread("the two variants are on different contigs".to_owned())
                 } else if complex_allele(&v1.2, &v1.3) || complex_allele(&v2.2, &v2.3) {
                     unread("a complex allele: not phased from the reads".to_owned())
-                } else if r.in_repeat(&v1)? || r.in_repeat(&v2)? {
+                } else if let Some(why) = r.pair_refusal(&v1, &v2)? {
                     // No read is used: zero counts, which the summary reads
                     // as an unassessed pair, not as a malformed row.
-                    (
-                        "unknown",
-                        Some((0, 0)),
-                        "an indel in a repeat: not phased from the reads".to_owned(),
-                    )
+                    ("unknown", Some((0, 0)), why.to_owned())
                 } else {
                     let a1 = r.at(&v1)?.clone();
                     let (cis, trans) = phase_counts(&a1, r.at(&v2)?);
@@ -488,7 +517,7 @@ fn write_rows(path: &str, rows: &[Row], sample: Option<&str>) -> Result<(), Stri
 /// `og comphet phase ARGS`: the exit code; a refused command line is exit 2.
 pub fn cli(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     const USAGE: &str = "usage: og comphet phase --vcf VCF --out OUT [--bam BAM] [--skip SKIP] \
-                         [--variants VARIANTS] [--variants-out VARIANTS_OUT]";
+                         [--reference FASTA] [--variants VARIANTS] [--variants-out VARIANTS_OUT]";
     let refuse = |err: &mut dyn Write, e: &str| {
         let _ = writeln!(err, "{USAGE}\nog: error: {e}");
         2
@@ -500,6 +529,7 @@ pub fn cli(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             "--out",
             "--bam",
             "--skip",
+            "--reference",
             "--variants",
             "--variants-out",
             // The pipeline requests this from the executable so an older
@@ -540,6 +570,15 @@ pub fn cli(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let mut run = || -> Result<Vec<Row>, String> {
         let pairs = read_pairs(vcf, err)?;
         let mut reads = bam.map(|b| Reads::open(b, true)).transpose()?;
+        if let Some(fasta) = given("--reference") {
+            reads = reads.map(|r| r.with_reference(fasta));
+            if let Some(why) = reads.as_ref().and_then(Reads::reference_problem) {
+                let _ = writeln!(
+                    err,
+                    "WARNING: {why}; every pair with an indel stays unknown"
+                );
+            }
+        }
         let rows = phase(pairs, reads.as_mut(), skip)?;
         if let Some((src, dst)) = variants {
             add_phase_column(src, dst, &rows)?;

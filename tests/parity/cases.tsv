@@ -1066,8 +1066,8 @@ dev-versions-expand	urls	dev-scanners/versions.env,gen:dev-scanners-urls-dev-ver
 dev-pgs-trait	matching	dev-scanners/trait.json,gen:dev-scanners-matching-dev-pgs-trait.sh	--id PGS000001	-	bytes	dev pgs trait
 dev-pgs-label	matching	-	synthetic synthetic-trait	-	bytes	dev pgs label-match
 dev-pgs-metric	effect-format	dev-scanners/metric.json,gen:dev-scanners-matching-dev-pgs-metric.sh	--id PGS000001 --ppm PPM000001 --ancestry EUR --effect OR	-	bytes	dev pgs metric-match
-dev-fixture-comphet	plain	-	out	out/reads.sam,out/vep.vcf,out/comphet.vcf	bytes	dev fixture comphet
-dev-fixture-comphet	swap	-	out --swap	out/reads.sam,out/vep.vcf,out/comphet.vcf	bytes	dev fixture comphet
+dev-fixture-comphet	plain	-	out	out/reads.sam,out/vep.vcf,out/comphet.vcf,out/reference.fa,out/reference.fa.fai	bytes	dev fixture comphet
+dev-fixture-comphet	swap	-	out --swap	out/reads.sam,out/vep.vcf,out/comphet.vcf,out/reference.fa,out/reference.fa.fai	bytes	dev fixture comphet
 dev-fixture-trim-pharmcat	report-3.2.0	fixture:pgx-fixtures	report-3.2.0.json out.json	out.json	json:mask=_fixture_note	dev fixture trim-pharmcat
 dev-fixture-trim-pharmcat	report-3.4.0	fixture:pgx-fixtures	report-3.4.0.json out.json	out.json	json:mask=_fixture_note	dev fixture trim-pharmcat
 dev-fixture-trim-pharmcat	pharmcat-docs-example	fixture:pgx-fixtures	pharmcat-docs-example.json out.json	out.json	json:mask=_fixture_note	dev fixture trim-pharmcat

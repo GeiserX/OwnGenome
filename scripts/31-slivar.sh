@@ -449,10 +449,16 @@ fi
 # (cis, one copy of the gene hit) or apart (trans, both copies hit). Pairs
 # further apart than a read pair spans stay unknown. The pairs table holds the
 # verdict and the read counts; the per-variant table gets a PHASE column after
-# GT. og reads the BAM itself and writes relative paths from OUTDIR.
+# GT. og reads the BAM itself and writes relative paths from OUTDIR. The
+# reference FASTA tells og whether an indel sits in a repeat, where the
+# aligner may place it away from the VCF's position; without the FASTA and
+# its .fai, every pair with an indel stays unknown.
 BAM="${SAMPLE_DIR}/${ALIGN_DIR:-aligned}/${SAMPLE}_sorted.bam"
 if [ -f "$BAM" ] && [ -f "${BAM}.bai" ]; then
   PHASE_ARGS=(--bam "$(cpath "$BAM")")
+  if [ -s "$REF_FASTA" ] && [ -s "${REF_FASTA}.fai" ]; then
+    PHASE_ARGS+=(--reference "$REF_FASTA_C")
+  fi
 else
   PHASE_ARGS=(--skip "no BAM (${ALIGN_DIR:-aligned}/${SAMPLE}_sorted.bam with its .bai)")
 fi

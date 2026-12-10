@@ -205,9 +205,11 @@ pub mod comphet {
     //! - GENEF: SNVs at 20000 and 70000, one on each copy, 50 kb apart: no
     //!   read pair covers both (unknown).
     //!
-    //! Files: `reads.sam`, `vep.vcf` (with a VEP CSQ, for step 31) and
+    //! Files: `reads.sam`, `vep.vcf` (with a VEP CSQ, for step 31),
     //! `comphet.vcf` (the pairs as slivar names them, for `og comphet
-    //! phase`).
+    //! phase`) and `reference.fa` with its `reference.fa.fai` (the contig,
+    //! which `og comphet phase` reads to tell whether an indel sits in a
+    //! repeat).
 
     use super::Mt19937;
     use std::fmt::Write as _;
@@ -403,16 +405,31 @@ pub mod comphet {
         out
     }
 
-    /// Writes the three files into `dir`, made if missing.
+    /// The contig as a FASTA of 60 bases a line, and its `.fai`.
+    pub fn fasta(seq: &[u8]) -> (String, String) {
+        let head = format!(">{CONTIG}\n");
+        let mut text = head.clone();
+        for line in seq.chunks(60) {
+            text.push_str(&String::from_utf8_lossy(line));
+            text.push('\n');
+        }
+        let fai = format!("{CONTIG}\t{}\t{}\t60\t61\n", seq.len(), head.len());
+        (text, fai)
+    }
+
+    /// Writes the five files into `dir`, made if missing.
     pub fn write(dir: &Path, swap: bool) -> Result<(), String> {
         let seq = reference();
         let vs = variants(&seq, swap);
+        let (fa, fai) = fasta(&seq);
         fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let mut staged = Vec::new();
         for (name, text) in [
             ("reads.sam", sam(&seq, &vs)),
             ("vep.vcf", vep_vcf(&vs)),
             ("comphet.vcf", comphet_vcf(&vs)),
+            ("reference.fa", fa),
+            ("reference.fa.fai", fai),
         ] {
             let path = dir.join(name);
             let (pending, mut file) = crate::evidence::PendingOutput::new(&path)?;
@@ -423,7 +440,7 @@ pub mod comphet {
             staged.push(pending);
         }
         // Every file is staged and every destination checked before publication.
-        // Three renames are still not one transaction.
+        // Five renames are still not one transaction.
         for pending in staged {
             pending.commit()?;
         }

@@ -900,6 +900,7 @@ name = "og-bam"
 version = "1.0.0"
 dependencies = [
  "indexmap",
+ "og-intervals",
  "og-io",
  "og-tsv",
  "pycompat",

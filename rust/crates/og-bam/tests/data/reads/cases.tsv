@@ -30,9 +30,9 @@ scan-no-exons	cdna-scan	--bam	{d}/reads/in/scan_spliced.bam	--exons	{d}/reads/in
 scan-no-shared-contig	cdna-scan	--bam	{d}/reads/in/scan_spliced.bam	--exons	{d}/reads/in/scan_exons_other.bed	--out	{o}/scan.tsv
 scan-empty-exons	cdna-scan	--bam	{d}/reads/in/scan_spliced.bam	--exons	{d}/reads/in/scan_exons_empty.bed	--out	{o}/scan.tsv
 scan-no-reads	cdna-scan	--bam	{d}/reads/in/scan_spliced.bam	--out	{o}/scan.tsv
-phase-fixture	comphet-phase	--vcf	{d}/reads/in/comphet_fixture.vcf	--bam	{d}/reads/in/comphet_fixture.bam	--out	{o}/pairs.tsv	--variants	{d}/reads/in/comphet_fixture_variants.tsv	--variants-out	{o}/variants.tsv
-phase-swap	comphet-phase	--vcf	{d}/reads/in/comphet_swap.vcf	--bam	{d}/reads/in/comphet_swap.bam	--out	{o}/pairs.tsv	--variants	{d}/reads/in/comphet_swap_variants.tsv	--variants-out	{o}/variants.tsv
-phase-gz	comphet-phase	--vcf	{d}/reads/in/comphet_fixture.vcf.gz	--bam	{d}/reads/in/comphet_fixture.bam	--out	{o}/pairs.tsv
+phase-fixture	comphet-phase	--vcf	{d}/reads/in/comphet_fixture.vcf	--bam	{d}/reads/in/comphet_fixture.bam	--reference	{d}/reads/in/comphet_fixture.fa	--out	{o}/pairs.tsv	--variants	{d}/reads/in/comphet_fixture_variants.tsv	--variants-out	{o}/variants.tsv
+phase-swap	comphet-phase	--vcf	{d}/reads/in/comphet_swap.vcf	--bam	{d}/reads/in/comphet_swap.bam	--reference	{d}/reads/in/comphet_fixture.fa	--out	{o}/pairs.tsv	--variants	{d}/reads/in/comphet_swap_variants.tsv	--variants-out	{o}/variants.tsv
+phase-gz	comphet-phase	--vcf	{d}/reads/in/comphet_fixture.vcf.gz	--bam	{d}/reads/in/comphet_fixture.bam	--reference	{d}/reads/in/comphet_fixture.fa	--out	{o}/pairs.tsv
 phase-skip	comphet-phase	--vcf	{d}/reads/in/comphet_fixture.vcf.gz	--skip	no BAM	--out	{o}/pairs.tsv
 phase-skip-no-gt	comphet-phase	--vcf	{d}/reads/in/comphet_fixture.vcf.gz	--skip	no BAM	--out	{o}/pairs.tsv	--variants	{d}/reads/in/comphet_variants_nogt.tsv	--variants-out	{o}/variants.tsv
 phase-odd	comphet-phase	--vcf	{d}/reads/in/comphet_odd.vcf	--bam	{d}/reads/in/comphet_fixture.bam	--out	{o}/pairs.tsv

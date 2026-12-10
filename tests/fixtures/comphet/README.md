@@ -3,8 +3,10 @@
 `bin/og dev fixture comphet OUT_DIR [--swap]` writes the fixture
 (`rust/crates/og-dev/src/fixture.rs`): read pairs of 100 bp
 from 500 bp fragments on a made-up 80 kb contig (`chrP`, seeded random
-sequence), a VEP VCF of six heterozygous variants for step 31, and the three
-pairs as slivar names them. The reads and variants are made up; they describe
+sequence), a VEP VCF of six heterozygous variants for step 31, the three
+pairs as slivar names them, and the contig as `reference.fa` with its
+`reference.fa.fai`: `og comphet phase` reads the base after an indel there to
+tell whether the indel sits in a repeat. The reads and variants are made up; they describe
 no person. The same arguments give the same files. The e2e case
 `tests/e2e/comphet-phasing-1-reads.sh` builds the BAM from `reads.sam` with
 samtools. The `og comphet phase` parity cases keep the BAMs it gives, plain and

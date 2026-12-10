@@ -252,7 +252,10 @@ process SLIVAR {
     alt with ref is trans (both copies are hit). It writes
     <id>_compound_het_pairs.tsv with the verdict and the counts. bam and bai
     are [] for a sample without a BAM: every pair is then unknown, with the
-    reason. og reads the BAM itself (no pysam); the task keeps PYPGX_IMAGE
+    reason. fasta and fai are the reference, which tells og whether an
+    indel sits in a repeat (the aligner may place it away from the VCF's
+    position); without them a pair with an indel stays unknown. og reads
+    the BAM itself (no pysam); the task keeps PYPGX_IMAGE
     (conf/containers.config), as the bash step does.
 
     Equivalent to: scripts/31-slivar.sh, the phase of the pairs
@@ -267,6 +270,8 @@ process COMPHET_PHASE {
     input:
     // Fixed names: a samplesheet path may hold any character, and these go on a command line.
     tuple val(meta), path(vcf, stageAs: 'compound_hets.vcf.gz'), path(bam, stageAs: 'sample.bam'), path(bai, stageAs: 'sample.bam.bai')
+    path(fasta, stageAs: 'reference.fa')
+    path(fai, stageAs: 'reference.fa.fai')
 
     output:
     tuple val(meta), path("${meta.id}_compound_het_pairs.tsv"), emit: pairs
@@ -276,7 +281,7 @@ process COMPHET_PHASE {
     task.ext.when == null || task.ext.when
 
     script:
-    def reads = bam ? "--bam ${bam}" : "--skip 'no BAM for this sample in the samplesheet'"
+    def reads = bam ? "--bam ${bam}" + (fasta && fai ? " --reference ${fasta}" : "") : "--skip 'no BAM for this sample in the samplesheet'"
     """
     og comphet phase --vcf ${vcf} --out ${meta.id}_compound_het_pairs.tsv --evidence-sample "${meta.id}" ${reads}
 
