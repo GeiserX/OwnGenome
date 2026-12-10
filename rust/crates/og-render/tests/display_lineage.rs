@@ -313,6 +313,30 @@ fn ancestry_fine_uses_own_method_headings_not_admixture_or_rfmix() {
         assert!(out.contains("Regional groups"), "{out}");
         assert!(!out.to_lowercase().contains("admixture"), "{out}");
         assert!(!out.to_lowercase().contains("rfmix"), "{out}");
+        assert!(!out.contains("outside its own bootstrap range"), "{out}");
+    }
+}
+
+#[test]
+fn ancestry_fine_says_when_a_fraction_lies_outside_its_range() {
+    // Reference frequencies from small panels can pull the estimate off the
+    // centre of the bootstrap replicates, which redraw reference people too.
+    let s = summary(
+        r#""ancestry_fine": {"state": "ok", "source": "ancestry_fine/TEST_ancestry_fine.tsv", "data": {
+            "continent": [{"code": "WEA", "group": "West Eurasian", "fraction": 0.94, "low": 0.95, "high": 0.99}],
+            "region": [],
+            "painting": [{"code": "WEA", "group": "West Eurasian", "fraction": 0.95}],
+            "left_out": [], "not_painted": [], "min_references": 20, "painting_png": null, "legend": []
+        }}"#,
+    );
+    let txt = text::report(&s).expect("text report");
+    let page = html::report(&s).expect("HTML report");
+    for out in [&txt, &page] {
+        assert!(
+            out.contains("A fraction above lies outside its own bootstrap range"),
+            "{out}"
+        );
+        assert!(out.contains("not a calibrated interval"), "{out}");
     }
 }
 

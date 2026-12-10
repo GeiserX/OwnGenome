@@ -67,8 +67,8 @@ report-render	s-sv-stale	s-sv-stale.txt	the PRS caveat of a mixed ancestry match
 
 # Intentional ancestry-fine expectations after the painter moved into og.
 ancestry-fine	check-map-problems	stderr	#625: check-map accepts 1 painting reference per continental group (the painter copies from that person's two haplotypes), so the RFMix floor of 2 is no longer reported.
-ancestry-fine	report	stdout	#625: the report names og's model, not ADMIXTURE or RFMix (SNVs of the model).
-ancestry-fine	report	out/S_ancestry_fine.txt	#625: the report names og's model, not ADMIXTURE or RFMix (SNVs of the model).
+ancestry-fine	report	stdout	#625: the report names og's model, not ADMIXTURE or RFMix (SNVs of the model). The report says when a fraction lies outside its own bootstrap range, and that the range is not a calibrated interval.
+ancestry-fine	report	out/S_ancestry_fine.txt	#625: the report names og's model, not ADMIXTURE or RFMix (SNVs of the model). The report says when a fraction lies outside its own bootstrap range, and that the range is not a calibrated interval.
 
 # Intentional report-render expectations after the secondary-findings and callability display changes.
 report-render	all	all.txt	#628 and #629: the secondary-findings card prints the marks of each row (the pair word with its phase, a HIGH-impact call with no GQ, DP or AD) and the carrier list its low-confidence mark; a run whose step 23 left no clinical VCF shows the step 6 card; callability shares print at one decimal, the report says whether coding exons were checked, and genes whose own step gave no result get a line of their own.

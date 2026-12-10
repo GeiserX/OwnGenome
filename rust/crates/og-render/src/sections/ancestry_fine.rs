@@ -58,6 +58,37 @@ pub fn spread(r: &Value, at: &str) -> Result<String, Malformed> {
     }
 }
 
+/// Said when a fraction shown lies outside its own bootstrap range.
+pub const OFF_RANGE_NOTE: &str = "A fraction above lies outside its own bootstrap range. The range is the \
+    spread of fitted replicates that redraw both SNV blocks and reference people: it is not a \
+    calibrated interval and need not contain the estimate. Each group's frequencies come from \
+    a finite panel, as few as 10 reference people, and a small group can push an estimate \
+    toward a more mixed result.";
+
+/// Whether a row shown lies outside its bootstrap range.
+pub fn off_range(d: &Value) -> Result<bool, Malformed> {
+    for (level, _) in LEVELS {
+        let at = format!("{PATH}.{level}[]");
+        for r in rows(d, level)? {
+            let (Some(lo), Some(hi)) = (
+                get(&r, "low", &at)?.filter(|v| !matches!(v, Value::Null)),
+                get(&r, "high", &at)?.filter(|v| !matches!(v, Value::Null)),
+            ) else {
+                continue;
+            };
+            let f = number(need(&r, "fraction", &at)?, &format!("{at}.fraction"))?;
+            let (lo, hi) = (
+                number(lo, &format!("{at}.low"))?,
+                number(hi, &format!("{at}.high"))?,
+            );
+            if f < lo || f > hi {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// `(.*) \((.*) group\)` matched against the whole name: the group and its
 /// kind (`Oceania (continental group)`), or the name alone.
 fn name_and_kind(group: &str) -> (&str, &str) {
@@ -195,6 +226,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         "  Chromosome painting: "
     };
     w.push(format!("{lead}{}", painted(d)?));
+    if off_range(d)? {
+        w.push(format!("  {OFF_RANGE_NOTE}"));
+    }
     w.push(format!("  {ANCESTRY_FINE_NOTE}"));
     w.push(String::new());
     Ok(w)
@@ -270,6 +304,9 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                 "    <p>{} <span style=\"color:#e1e1e1\">&#9632;</span> not painted</p>",
                 keys.join(" ")
             )));
+        }
+        if off_range(d)? {
+            c.caveats.push(OFF_RANGE_NOTE);
         }
         c.caveats.push(ANCESTRY_FINE_NOTE);
     }

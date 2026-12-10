@@ -513,8 +513,31 @@ pub fn text_block(s: &Summary<'_>) -> String {
         ));
     }
     out.push(String::new());
+    if off_range(s.fractions) {
+        out.extend(OFF_RANGE.iter().map(|l| (*l).to_owned()));
+    }
     out.extend(LIMITS.iter().map(|l| (*l).to_owned()));
     out.join("\n") + "\n"
+}
+
+/// Said when a fraction shown lies outside its own bootstrap range.
+const OFF_RANGE: [&str; 5] = [
+    "A fraction above lies outside its own bootstrap range. The range is the spread of fitted",
+    "replicates that redraw both SNV blocks and reference people: it is not a calibrated interval",
+    "and need not contain the estimate. Each group's frequencies come from a finite panel, as few",
+    "as 10 reference people, and a small group can push an estimate toward a more mixed result.",
+    "",
+];
+
+/// Whether a fraction the block shows lies outside its bootstrap range.
+fn off_range(fractions: &[Fraction]) -> bool {
+    fractions.iter().any(|r| {
+        let Some((_, lo, hi)) = r.spread else {
+            return false;
+        };
+        let shown = r.level == Level::Continent || r.fraction >= 0.01 || hi >= 0.05;
+        shown && (r.fraction < lo || r.fraction > hi)
+    })
 }
 
 /// Python's `os.path.normpath` on a POSIX path.

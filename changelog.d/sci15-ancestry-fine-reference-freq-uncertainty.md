@@ -1,0 +1,1 @@
+- Step 26b's report and guide say that its bootstrap range is not a calibrated interval and need not contain the estimate, that group frequencies from small panels can push an estimate toward a more mixed result, and the report says when a fraction lies outside its own range.

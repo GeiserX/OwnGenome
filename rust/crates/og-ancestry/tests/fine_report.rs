@@ -215,7 +215,7 @@ fn report_fractions_painting_png_and_text() {
     let boot: String = (0..11)
         .map(|i| format!("0.05 0.{:02} 0.{:02}\n", 80 + i, 15 - i))
         .collect();
-    fs::write(radm.join("S_continent.boot.Q"), boot).unwrap();
+    fs::write(radm.join("S_continent.boot.Q"), &boot).unwrap();
     fs::write(radm.join("S_region.2.Q"), "0.6 0.4\n").unwrap();
     let paint = d.join("paint");
     fs::create_dir_all(&paint).unwrap();
@@ -325,6 +325,22 @@ fn report_fractions_painting_png_and_text() {
         ),
         "report: the text says which group the model left out and why: {text}"
     );
+    // 90% lies above its own range (80% to 90%, 0.8975): the replicates
+    // redraw reference people, so the range need not contain the estimate.
+    assert!(
+        text.contains("A fraction above lies outside its own bootstrap range"),
+        "report: an estimate outside its range is said to be so: {text}"
+    );
+    let centred: String = (0..11)
+        .map(|i| format!("0.05 0.{:02} 0.{:02}\n", 85 + i, 10 - i))
+        .collect();
+    fs::write(radm.join("S_continent.boot.Q"), centred).unwrap();
+    let (_, centred, _) = og(&argv);
+    assert!(
+        !centred.contains("outside its own bootstrap range"),
+        "report: no such note when every estimate is inside its range: {centred}"
+    );
+    fs::write(radm.join("S_continent.boot.Q"), &boot).unwrap();
 
     fs::remove_file(paint.join("failed.txt")).unwrap();
     fs::remove_file(paint.join("chr20.msp.tsv")).unwrap();
