@@ -44,7 +44,7 @@ Each allele is present, absent or not assessable from the read depth over it. A 
 - B, Sicilian (delta-beta)0 deletion: **present** (read depth, step 35: 1 of 2 copies); CNVpytor (step 18) calls no deletion here
 - B, AZFa deletion: **absent** (read depth, step 35: 1 of 1 copies)
 - B, AZFb deletion: **absent** (read depth, step 35: 1 of 1 copies)
-- B, AZFc deletion (DAZ copies; gr/gr and b2/b3 leave two of four): **present** (read depth, step 35: 2 of 4 copies); CNVpytor (step 18) calls no deletion here
+- B, AZFc (DAZ copies; a complete AZFc deletion leaves none, gr/gr and b2/b3 leave two of four): **reduced** (read depth, step 35: 2 of 4 copies); a reduced DAZ count: possibly a partial AZFc deletion (gr/gr or b2/b3), which read depth cannot tell apart; such a partial deletion is a modest risk factor whose effect differs between populations and Y lineages, not a cause of infertility by itself, and DAZ copy number also varies between Y lineages; CNVpytor (step 18) calls no deletion here
 
 ## What was assessed
 
