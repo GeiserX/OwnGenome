@@ -15,7 +15,7 @@
 | **MUC1 VNTR (ADTKD-MUC1)** | Frameshifts inside the MUC1 coding repeat, which no standard caller sees, read by VNtyper with its sensitivity at the sample's depth (opt-in; needs the BAM) | 52 |
 | **Lp(a)** | LPA KIV-2 repeat count from read depth and the rs10455872 and rs3798220 markers (opt-in; needs the BAM) | 46 |
 | **Ancestry & Haplogroups** | Mitochondrial haplogroup (with an mtDNA contamination check), Y-chromosome haplogroup and Y-STR repeat counts in FamilyTreeDNA's order (opt-in), consanguinity check, projection onto a 1000 Genomes reference panel, admixture fractions and a chromosome painting against an 80-population panel (opt-in), the nearest ancient populations on a PCA of the AADR (opt-in) | 11, 12, 26, 26b, 37, 44, 45 |
-| **Telomere Length** | Relative telomere content estimation from WGS reads | 10 |
+| **Relative Telomere Content** | Telomeric reads per million GC-matched reads, from WGS reads; not a length | 10 |
 | **Mitochondrial** | Heteroplasmy detection, mitochondrial disease variants | 12, 20 |
 | **Polygenic Risk** | Scores for 15 common conditions and traits (CAD, T2D, cancers, blood pressure, lipids, etc.) with pgsc_calc; a percentile among the most similar ancestry group with the panel installed | 25 |
 | **Quality Control** | Adapter trimming, coverage statistics, aggregated QC report, sex check, sample identity and contamination, SV filtering | 1b, 15, 16, 16b, 28, 33 |
