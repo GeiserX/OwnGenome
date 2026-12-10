@@ -1,0 +1,1 @@
+- Docs: the README, the docs home page, the pharmacogenomics results page and step 32's page now say pypgx lists 29 genes but calls 28 on the default reference, 12 of them with copy number from the BAM. GSTT1 lies only on an ALT contig that the default reference leaves out, so step 32 always reports it as not callable.
