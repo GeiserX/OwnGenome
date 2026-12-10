@@ -13,6 +13,8 @@
 # and the unsplit record: five records, and not T>C. Every record is common and MODIFIER, so no other tier keeps
 # one, and the summary must not list T>C either. Step 31's ClinVar tier reads
 # the same step 6 hits and must hold the same five records.
+# Rerunning step 31 after step 6 writes header-only hits removes the old
+# ClinVar tier and its index.
 # A second sample has no step 6 hits and both ClinVar_CLNSIG (step 13's
 # --custom ClinVar file) and VEP's cached CLIN_SIG: steps 23 and 31 take
 # 30000400, P/LP in ClinVar_CLNSIG only, and not 30000500, pathogenic in the
@@ -23,8 +25,8 @@ T="${SAMPLE}am"
 rm -rf "${GENOME_DIR:?}/${T}"
 mkdir -p "${GENOME_DIR}/${T}/vep" "${GENOME_DIR}/${T}/clinvar"
 
-CSQ_FMT='Allele|Consequence|IMPACT|SYMBOL|Gene|Feature_type|Feature|BIOTYPE|CANONICAL|MANE_SELECT|MAX_AF'
-csq() { echo "CSQ=${1}|intergenic_variant|MODIFIER||||||||0.3"; }
+CSQ_FMT='Allele|Consequence|IMPACT|SYMBOL|Gene|Feature_type|Feature|BIOTYPE|CANONICAL|MANE_SELECT|MAX_AF|Existing_variation'
+csq() { echo "CSQ=${1}|intergenic_variant|MODIFIER||||||||0.3|."; }
 row() { printf 'chr22\t%s\t.\t%s\t%s\t50\tPASS\t%s\tGT:GQ:DP:AD\t0/1:50:30:15,15\n' "$1" "$2" "$3" "$(csq "$4")"; }
 {
   printf '##fileformat=VCFv4.2\n'
@@ -80,11 +82,23 @@ check_eq "the summary has no row for chr22:30000200 T>C" \
 check_eq "the summary lists the five tier records" "$(awk 'NR > 1' "$SUMMARY" | wc -l | tr -d ' ')" 5
 
 run_step 31-slivar.sh "$T"
+check_step_exit 31-slivar.sh
 check "step 31's log names the step 6 hits as the tier's source" has 'ClinVar tier: step 6 hits' "$(cat "$STEP_LOG")"
 TIER31="${T}/slivar/${T}_clinvar_path.vcf.gz"
 ALLELES31=$(bcf query -f '%CHROM:%POS:%REF:%ALT\n' "$TIER31" 2>/dev/null | LC_ALL=C sort)
 echo "step 31 tier alleles: $(tr '\n' ' ' <<< "$ALLELES31")"
 check_eq "step 31's ClinVar tier holds step 23's five records" "$ALLELES31" "$(LC_ALL=C sort <<< "$ALLELES")"
+check "the ClinVar tier has a tabix index" nonempty "${TIER31}.tbi"
+
+HITS="${GENOME_DIR}/${T}/clinvar/${T}_clinvar_hits.vcf"
+grep '^#' "$HITS" > "${CASE_TMP}/empty-hits.vcf"
+cp -f "${CASE_TMP}/empty-hits.vcf" "$HITS"
+run_step 31-slivar.sh "$T"
+check_step_exit 31-slivar.sh
+check "step 31 used the header-only step 6 hits" has 'Step 6 found no ClinVar hit' "$(cat "$STEP_LOG")"
+check "the previous ClinVar tier is gone" test ! -e "${GENOME_DIR}/${TIER31}"
+check "the previous ClinVar tier index is gone" test ! -e "${GENOME_DIR}/${TIER31}.tbi"
+check_eq "the prioritized VCF contains no records" "$(vcf_count "${T}/slivar/${T}_prioritized.vcf.gz")" 0
 
 # --- ClinVar_CLNSIG before VEP's cached CLIN_SIG --------------------------------
 U="${SAMPLE}cv"
@@ -108,6 +122,7 @@ check_step_exit 23-clinical-filter.sh
 check_eq "step 23's ClinVar tier follows ClinVar_CLNSIG" \
   "$(bcf query -f '%POS\n' "${U}/clinical/${U}_clinvar_pathogenic.vcf.gz" 2>/dev/null | paste -sd, -)" 30000400
 run_step 31-slivar.sh "$U"
+check_step_exit 31-slivar.sh
 check "step 31's log names ClinVar_CLNSIG as the tier's source" has 'ClinVar tier: ClinVar_CLNSIG' "$(cat "$STEP_LOG")"
 check_eq "step 31's ClinVar tier follows ClinVar_CLNSIG, not the cached CLIN_SIG" \
   "$(bcf query -f '%POS\n' "${U}/slivar/${U}_clinvar_path.vcf.gz" 2>/dev/null | paste -sd, -)" 30000400
