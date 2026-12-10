@@ -10,6 +10,7 @@ RhCE	RHCE_307	RHCE c.307C>T	rs676785	chr1	25408711	G	A	covered	.	30.0	no VCF gen
 RhCE	RHCE_676	RHCE c.676G>C	rs609320	chr1	25390874	C	G	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
 Kell	KEL_578	KEL c.578C>T	rs8176058	chr7	142957921	G	A	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
 Kell	KEL_841	KEL c.841C>T	rs8176059	chr7	142954267	G	A	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
+Kell	KEL_842	KEL c.842G>A	rs61729036	chr7	142954266	C	T	no call	.	.	no VCF record and no depth row (the BAM has no such contig)
 Kell	KEL_1790	KEL c.1790T>C	rs8176038	chr7	142943026	A	G	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
 Kell	KEL_02N30	KEL c.71G>A	rs753369164	chr7	142961805	C	T	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
 Kell	KEL_02N46	KEL c.160_161delinsCTCC		chr7	142961422	AT	GGAG	covered	.	30.0	no VCF genotype; BAM depth alone gives no allele call
