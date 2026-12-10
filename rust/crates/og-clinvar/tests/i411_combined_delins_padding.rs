@@ -215,3 +215,53 @@ fn neighbours_apart_join_as_before() {
     assert_eq!(out.len(), 1, "{out:?}");
     assert_eq!(allele(&out[0]), ["t", "4", "TGTAAT", "AGTAAC"]);
 }
+
+#[test]
+fn two_deletions_that_remove_the_whole_span_keep_a_padding_base() {
+    let phased = ("GT:PS", "0|1:100");
+    for (tag, a, b, want) in [
+        // At 16, AC>C deletes the A and AC>A deletes the C. Together they
+        // delete AC, written with the C at 15 before it.
+        (
+            "inside",
+            (16, "AC", "C"),
+            (16, "AC", "A"),
+            ["t", "15", "CAC", "C"],
+        ),
+        // At the start of the sequence there is no base before, so the
+        // deletion keeps the base after it (VCF v4.3, section 1.6.1).
+        (
+            "at-start",
+            (1, "GC", "C"),
+            (1, "GC", "G"),
+            ["t", "1", "GCC", "C"],
+        ),
+    ] {
+        for (order, first, second) in [("ab", a, b), ("ba", b, a)] {
+            let tag = format!("{tag}-{order}");
+            let out = combined(
+                &tag,
+                &[
+                    call(first, phased.0, phased.1),
+                    call(second, phased.0, phased.1),
+                ],
+            );
+            assert_eq!(out.len(), 1, "{tag}: {out:?}");
+            assert_eq!(allele(&out[0]), want, "{tag}: {out:?}");
+        }
+    }
+}
+
+#[test]
+fn records_out_of_order_give_nothing() {
+    // A record before the one above it cannot be placed against it.
+    let phased = ("GT:PS", "0|1:100");
+    let out = combined(
+        "unsorted",
+        &[
+            call((17, "C", "T"), phased.0, phased.1),
+            call((16, "A", "G"), phased.0, phased.1),
+        ],
+    );
+    assert!(out.is_empty(), "{out:?}");
+}
