@@ -1,0 +1,1 @@
+- Step 50 (mobile-element insertions): without a declared sex, MEGAnE now estimates it from the chrX and chrY depth (`-sex auto`, its default) instead of being told `-sex unknown`, which genotyped chrX and chrY as diploid in every sample.

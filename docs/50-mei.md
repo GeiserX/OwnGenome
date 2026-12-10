@@ -72,7 +72,7 @@ The catalog is `assets/mei_sites.tsv`: one row per insertion, with its GRCh38 si
 
 - `${SAMPLE}/aligned/${SAMPLE}_sorted.bam` with its `.bai` (`ALIGN_DIR` as for the other BAM steps), paired-end short reads. A VCF alone has no reads, so a sample without a BAM is left out.
 - the k-mer set above
-- the sex (`male` or `female`), optional: MEGAnE uses it to genotype chrX and chrY
+- the sex (`male` or `female`), optional: MEGAnE uses it to genotype chrX and chrY. Without a declared sex, step 50 passes `-sex auto`, MEGAnE's default, and MEGAnE estimates the sex from the chrX and chrY depth
 - AnnotSV's data, optional: `annotsv_annotations/` in `GENOME_DIR`, as `setup.sh` installs it for [step 05](05-annotsv.md), with the MANE Select list and gnomAD-SV's common SVs (`setup.sh --annotsv-data`). The step stops when the folder is there without those two files. Without the folder, the calls get no gene or frequency.
 
 ## Command
