@@ -1,0 +1,1 @@
+- CI: the Container Test smoke stage runs 16 rows at once instead of 8, so a run that picks every image finishes in about half the time on the account's 40 runners.
