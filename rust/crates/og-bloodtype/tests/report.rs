@@ -162,6 +162,27 @@ fn abo_a1b_and_two_kidd_nulls() {
     let t = run(&d, &recs, Some(depth(&d, 2.0, &HashMap::new())));
     assert_eq!(t["ABO"][..2], ["A1B", "A1/B"]);
     assert_eq!(t["Kidd"][..2], ["Jk(a-b-)", "null/null"]);
+    assert!(
+        t["Kidd"][3].contains("can make anti-Jk3"),
+        "{}",
+        t["Kidd"][3]
+    );
+}
+
+#[test]
+fn a_red_cell_null_names_the_antibody_and_rare_blood() {
+    let d = dir("null-antibody");
+    let t = run(&d, &[rec("JR_01N01", "1/1"), rec("VEL_01N01", "0/1")], None);
+    assert_eq!(t["Junior"][..2], ["Jr(a-)", "null/null"]);
+    assert!(
+        t["Junior"][3].contains("can make anti-Jra")
+            && t["Junior"][3].contains("rare-donor programmes"),
+        "{}",
+        t["Junior"][3]
+    );
+    // One null copy: the antigen is still there, so no antibody.
+    assert_eq!(t["Vel"][0], "Vel+");
+    assert!(!t["Vel"][3].contains("anti-"), "{}", t["Vel"][3]);
 }
 
 #[test]
@@ -264,7 +285,14 @@ fn h_deficiency_overrides_red_cell_abo_but_preserves_abo_genotype() {
     );
     let mut bombay = records.to_vec();
     bombay.push(rec("FUT2_01N02", "1/1"));
-    assert_eq!(run(&d, &bombay, None)["ABO"][..2], ["Oh (Bombay)", "A1/B"]);
+    let oh = run(&d, &bombay, None);
+    assert_eq!(oh["ABO"][..2], ["Oh (Bombay)", "A1/B"]);
+    assert!(
+        oh["ABO"][3].contains("anti-H in their plasma from birth")
+            && oh["ABO"][3].contains("only Bombay red cells are compatible"),
+        "{}",
+        oh["ABO"][3]
+    );
     let mut secretor = records.to_vec();
     let markers = read_markers(&markers()).unwrap();
     secretor.extend(

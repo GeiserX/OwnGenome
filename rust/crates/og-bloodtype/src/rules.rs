@@ -575,6 +575,15 @@ fn meaning(system: &str, lacks: &[String], used: &[&Site]) -> Vec<String> {
     vec![format!("lacks {}: {text}", names.join(", "))]
 }
 
+/// What two null copies of a red-cell system mean for a transfusion: the
+/// person can make an antibody to the high-prevalence antigen they lack, and
+/// only rare blood lacks it too.
+fn null_antibody(antigen: &str) -> String {
+    format!(
+        "a person who lacks {antigen} can make anti-{antigen}, mostly after a transfusion or a pregnancy, and red cells without {antigen} come from rare-donor programmes: a blood bank confirms the type by serology"
+    )
+}
+
 fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
     let (mut parts, mut genos) = (Vec::new(), Vec::new());
     let (mut used, mut missing): (Vec<&Site>, Vec<&Site>) = (Vec::new(), Vec::new());
@@ -695,6 +704,7 @@ fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
             0,
             format!("two null copies: no {system} antigen on the red cells ({antigen}-)"),
         );
+        extra.insert(1, null_antibody(antigen));
     }
     let geno = if n >= 2 && missing.is_empty() {
         "null/null".to_owned()
@@ -741,6 +751,10 @@ fn system_null(ns: &NullSystem, sites: &Genotyped) -> Row {
     let mut extra = nc.extra.clone();
     if n < 2 {
         extra.push(NULL_LIMIT.to_owned());
+    } else if !matches!(ns.system, "H" | "Secretor") {
+        // H- is named in the ABO row (see bombay); a non-secretor lacks no
+        // red-cell antigen.
+        extra.push(null_antibody(&nulls[0].row.ref_means));
     }
     let geno: Vec<&str> = rep(ns.ok, 2 - n).chain(rep(ns.null, n)).collect();
     let row = Row::new(
@@ -1342,7 +1356,7 @@ fn bombay(rows: &mut [Row]) {
         (
             "H- (Bombay, Oh)",
             "Oh (Bombay)",
-            "H deficiency prevents red-cell A and B expression even when the ABO genotype encodes those antigens",
+            "H deficiency prevents red-cell A and B expression even when the ABO genotype encodes those antigens; Bombay (Oh) people have anti-H in their plasma from birth, which destroys red cells of every ABO group, O included, so only Bombay red cells are compatible. Forward typing reads them as group O: a blood bank confirms Bombay by serology (reverse typing, anti-H)",
         )
     } else if rows[se].phenotype == ss.plus {
         (
@@ -1354,7 +1368,7 @@ fn bombay(rows: &mut [Row]) {
         (
             "H-",
             "H-deficient (Bombay subtype not determined)",
-            "H deficiency affects red-cell A and B expression; secretor status is unresolved",
+            "H deficiency affects red-cell A and B expression; secretor status is unresolved. If this is Bombay (Oh, a non-secretor), the plasma holds anti-H from birth, which destroys red cells of every ABO group, O included, and only Bombay red cells are compatible",
         )
     };
     let evidence = [
