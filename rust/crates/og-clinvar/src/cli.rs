@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! og clinvar join-adjacent --mode prepare|finish|tag|build [--fasta REF] [--window N] [VCF]
-//! og clinvar hits [--with-call-evidence] [HITS_VCF]
+//! og clinvar hits [--with-call-evidence | --table] [HITS_VCF]
 //! og clinvar deep-intronic [--no-gvcf] [--min-gq N] [--min-dp N] SITES VCF_CALLS GVCF_CALLS
 //! og clinvar conflicting-subset [CLINVAR_VCF]
 //! og clinvar conflicting-hits [--min-gq N] [--min-dp N] [--skip WHY | HITS_VCF]
@@ -24,7 +24,7 @@ use crate::join::{self, Mode, WINDOW};
 use crate::{CallFloor, conflicting, hits, refcheck, sites};
 
 const USAGE: &str = "usage: og clinvar join-adjacent --mode prepare|finish|tag|build [--fasta REF] [--window N] [VCF]
-       og clinvar hits [--with-call-evidence] [HITS_VCF]
+       og clinvar hits [--with-call-evidence | --table] [HITS_VCF]
        og clinvar deep-intronic [--no-gvcf] [--min-gq N] [--min-dp N] SITES VCF_CALLS GVCF_CALLS
        og clinvar conflicting-subset [CLINVAR_VCF]
        og clinvar conflicting-hits [--min-gq N] [--min-dp N] [--skip WHY | HITS_VCF]
@@ -42,6 +42,9 @@ fn help() -> String {
   --min-dp N    deep-intronic: the depth floor, the lowest DP of a plain reference call; conflicting-hits: a call with a lower DP is low confidence (default 10)
   --skip WHY    conflicting-hits: the subset was not checked; write '# not checked: WHY' and the header, no row
   --with-call-evidence  hits: append the clinical confirmation reason as column 14
+  --table       hits: write step 06's hits table instead: a header, the record's chrom, pos, ref, alt, genotype (GT),
+                clinvar_id, geneinfo, clnsig and clnrevstat, then zygosity, combined_allele, dp, gq,
+                low_confidence, confirmation and clndn
   --no-gvcf     deep-intronic: there is no gVCF, so a site with no record is a no call
   --log FILE    ref-check: the standard error of bcftools norm -c w -f REF over the ClinVar file
   --label NAME  ref-check: the file to name in the messages (default: NORMALISED_VCF)
@@ -155,11 +158,17 @@ pub fn main(args: &[String]) -> u8 {
     let mut out = BufWriter::with_capacity(1 << 16, stdout.lock());
     let code = match verb.as_str() {
         "join-adjacent" => join_adjacent(rest, &mut out),
-        "hits" => match Line::parse(rest, &[], &["--with-call-evidence"]) {
+        "hits" => match Line::parse(rest, &[], &["--with-call-evidence", "--table"]) {
             Err(e) => return refuse(&e),
             Ok(l) if l.files.len() > 1 => return refuse("og clinvar hits reads one hits VCF"),
+            Ok(l) if l.flags.contains(&"--table") && l.flags.contains(&"--with-call-evidence") => {
+                return refuse("argument --table: not allowed with argument --with-call-evidence");
+            }
             Ok(l) => match input(l.files.first().map(String::as_str)) {
                 Err(e) => fail("hits", &e),
+                Ok(i) if l.flags.contains(&"--table") => {
+                    hits::write_table(i, &mut out).map_or_else(|e| fail("hits", &e), |()| 0)
+                }
                 Ok(i) => hits::write_hits(i, &mut out, l.flags.contains(&"--with-call-evidence"))
                     .map_or_else(|e| fail("hits", &e), |()| 0),
             },
