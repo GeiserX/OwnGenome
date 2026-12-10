@@ -140,7 +140,7 @@ const REMOVED_EFFECTS: [&str; 11] = [
 /// Genes written to Exomiser's own files: the report shows `--top` of them.
 const OUTPUT_GENES: i128 = 50;
 
-pub const NOTE: &str = "A ranking to bring to a clinical geneticist, not a diagnosis. A high score means a rare variant, predicted to be damaging, in a gene linked to symptoms like the ones given; it does not show that the variant causes them. A low score or an empty list does not rule a genetic cause out: this search reads coding and splice variants against the terms given, and not structural variants, repeat expansions, mitochondrial heteroplasmy or variants outside genes.";
+pub const NOTE: &str = "A ranking to bring to a clinical geneticist, not a diagnosis. A high score means a rare variant, predicted to be damaging, in a gene linked to symptoms like the ones given; it does not show that the variant causes them. A low score or an empty list does not rule a genetic cause out: this search reads coding and splice variants against the terms given, and not structural variants, repeat expansions, mitochondrial heteroplasmy or variants outside genes. The ACMG-style class beside each variant is Exomiser's automatic one, not an independent classification of the variant: it adds PP4 at Moderate strength when the gene matches the symptom terms given, and PP5 (up to Strong) from ClinVar, so the class changes with the terms. The letters in brackets are the criteria it applied.";
 
 /// `re.split(r"[,\s]+", text)` without the empty items.
 fn split_list(text: &str) -> Vec<&str> {
@@ -772,7 +772,7 @@ fn words(
             .iter()
             .map(|v| {
                 let mut p = format!(
-                    "{} {}, {} {}, ACMG {}",
+                    "{} {}, {} {}, Exomiser's automated ACMG-style class {}",
                     v[7],
                     genotype_text(&v[8], members),
                     v[9],
@@ -992,8 +992,35 @@ mod tests {
         let (text, ranks) = words(&rows, &[("HP:0001250".into(), Some("Seizure".into()))], &[]);
         assert_eq!(ranks, 2);
         assert_eq!(text[0], "Symptoms searched: Seizure (HP:0001250).");
-        assert!(text[1].starts_with("1. A (autosomal dominant): Exomiser score 0.900 (symptom match 0.800, variant 0.700). 1:10 A>G heterozygous, missense_variant A:c.1A>G, ACMG likely pathogenic (PM2), linked disease A disease (OMIM:1), ClinVar pathogenic (2 stars), highest population frequency GNOMAD_E_NFE 0.01%; 1:20"));
+        assert!(text[1].starts_with("1. A (autosomal dominant): Exomiser score 0.900 (symptom match 0.800, variant 0.700). 1:10 A>G heterozygous, missense_variant A:c.1A>G, Exomiser's automated ACMG-style class likely pathogenic (PM2), linked disease A disease (OMIM:1), ClinVar pathogenic (2 stars), highest population frequency GNOMAD_E_NFE 0.01%; 1:20"));
         assert_eq!(text.len(), 4);
+    }
+
+    /// Exomiser's class takes PP4 from the terms given and PP5 from
+    /// ClinVar: the text names it as Exomiser's automatic class, keeps its
+    /// criteria, and the note says where the two criteria come from.
+    #[test]
+    fn the_acmg_class_is_named_exomisers_and_the_note_says_it_uses_the_terms() {
+        let d = Dir::new("exo-acmg");
+        let p = d.put("v.tsv", &format!("{VHEAD}{}", v(1, "A", "1", 10)));
+        let rows = top_rows(&read_variants(&p).unwrap(), 10).unwrap();
+        let (text, _) = words(&rows, &[("HP:0001250".into(), None)], &[]);
+        assert!(
+            text[1].contains("Exomiser's automated ACMG-style class likely pathogenic (PM2)"),
+            "{}",
+            text[1]
+        );
+        assert!(!text[1].contains(", ACMG likely"), "{}", text[1]);
+        let note = text.last().unwrap();
+        for want in [
+            "not an independent classification",
+            "PP4 at Moderate strength",
+            "symptom terms given",
+            "PP5 (up to Strong) from ClinVar",
+            "changes with the terms",
+        ] {
+            assert!(note.contains(want), "{want} not in {note}");
+        }
     }
 
     #[test]

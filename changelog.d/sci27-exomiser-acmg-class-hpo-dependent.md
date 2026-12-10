@@ -1,0 +1,1 @@
+- Exomiser (step 48): the text file and the live page now call Exomiser's ACMG class its automated ACMG-style class and say that it adds PP4 at Moderate strength from the symptom terms given and PP5 from ClinVar, so it changes with the terms and is not an independent classification of the variant.

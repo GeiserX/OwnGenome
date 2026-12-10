@@ -793,3 +793,12 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+exomiser	report-top-3	stdout	sci27-exomiser-acmg-class-hpo-dependent: the text names Exomiser's automated ACMG-style class, and its note says the class adds PP4 from the symptom terms and PP5 from ClinVar
+exomiser	report-top-3	words.txt	sci27-exomiser-acmg-class-hpo-dependent: the text names Exomiser's automated ACMG-style class, and its note says the class adds PP4 from the symptom terms and PP5 from ClinVar
+exomiser	report-top-default	stdout	sci27-exomiser-acmg-class-hpo-dependent: the text names Exomiser's automated ACMG-style class, and its note says the class adds PP4 from the symptom terms and PP5 from ClinVar
+exomiser	report-top-default	words.txt	sci27-exomiser-acmg-class-hpo-dependent: the text names Exomiser's automated ACMG-style class, and its note says the class adds PP4 from the symptom terms and PP5 from ClinVar
+exomiser	report-top-1	stdout	sci27-exomiser-acmg-class-hpo-dependent: the text names Exomiser's automated ACMG-style class, and its note says the class adds PP4 from the symptom terms and PP5 from ClinVar
+exomiser	report-top-1	words.txt	sci27-exomiser-acmg-class-hpo-dependent: the text names Exomiser's automated ACMG-style class, and its note says the class adds PP4 from the symptom terms and PP5 from ClinVar
+exomiser	report-family	stdout	sci27-exomiser-acmg-class-hpo-dependent: the text names Exomiser's automated ACMG-style class, and its note says the class adds PP4 from the symptom terms and PP5 from ClinVar
+exomiser	report-family	words.txt	sci27-exomiser-acmg-class-hpo-dependent: the text names Exomiser's automated ACMG-style class, and its note says the class adds PP4 from the symptom terms and PP5 from ClinVar
+exomiser	report-header-only	words.txt	sci27-exomiser-acmg-class-hpo-dependent: the text names Exomiser's automated ACMG-style class, and its note says the class adds PP4 from the symptom terms and PP5 from ClinVar
