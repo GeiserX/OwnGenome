@@ -1,0 +1,1 @@
+- PRS docs: the blood-pressure score (PGS002257) was evaluated by five other publications in the PGS Catalog, not four. The page now gives the count with its date and links the catalog page instead of a bare number that drifts.
