@@ -57,7 +57,12 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     })
                     .collect();
                 out.table(
-                    &["Gene", "Diplotype", "Phenotype (CPIC's words)", "Status"],
+                    &[
+                        "Gene",
+                        "Diplotype",
+                        "Phenotype (PharmCAT's words)",
+                        "Status",
+                    ],
                     rows,
                 );
             }
@@ -145,6 +150,10 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
     Ok(out)
 }
 
+/// Genes PharmCAT gives a phenotype for that CPIC does not define: the
+/// phenotype and its drug guidance come from DPWG.
+const DPWG_ONLY: [&str; 1] = ["CYP3A4"];
+
 pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
     for g in rows(val(data(summary, "cpic"), "genes")) {
         add_row(found, "cpic", Level::Review, || {
@@ -162,10 +171,35 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
             } else {
                 format!("{name}: {phenotype}")
             };
-            Ok(Some(Finding::new(Level::Medicine, "cpic", &["pgx", &text_or_null(gene)], title,
-                format!("{name} {diplotype} reads as \"{phenotype}\" in CPIC's words. The drugs it bears on are in the CPIC report; tell whoever prescribes."))
-                .gene(gene).detail(format!("{name} {diplotype}"))
-                .evidence_fields(g, &[("Diplotype", "diplotype"), ("Phenotype", "phenotype"), ("Status", "status")])))
+            // PharmCAT also gives phenotypes CPIC does not define; name their source.
+            let said = if DPWG_ONLY.contains(&name.as_str()) {
+                format!(
+                    "{name} {diplotype} reads as \"{phenotype}\", a phenotype from DPWG via PharmCAT: CPIC defines none for {name}. The drugs it bears on are in the step 27 drug report under DPWG guidance; tell whoever prescribes."
+                )
+            } else {
+                format!(
+                    "{name} {diplotype} reads as \"{phenotype}\" in PharmCAT's words. The drugs it bears on are in the CPIC report; tell whoever prescribes."
+                )
+            };
+            Ok(Some(
+                Finding::new(
+                    Level::Medicine,
+                    "cpic",
+                    &["pgx", &text_or_null(gene)],
+                    title,
+                    said,
+                )
+                .gene(gene)
+                .detail(format!("{name} {diplotype}"))
+                .evidence_fields(
+                    g,
+                    &[
+                        ("Diplotype", "diplotype"),
+                        ("Phenotype", "phenotype"),
+                        ("Status", "status"),
+                    ],
+                ),
+            ))
         });
     }
 }
@@ -173,6 +207,43 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// PharmCAT's phenotype is credited to PharmCAT, and a CYP3A4 phenotype,
+    /// which CPIC does not define, to DPWG.
+    #[test]
+    fn a_phenotype_names_its_source_and_cyp3a4_names_dpwg() {
+        let summary = Summary::parse(
+            r#"{"sections":{"cpic":{"state":"ok","data":{"warnings":[],"genes":[
+            {"gene":"CYP2C19","diplotype":"*1/*2","status":"non-normal","phenotype":"Intermediate Metabolizer"},
+            {"gene":"CYP3A4","diplotype":"*1/*22","status":"non-normal","phenotype":"Intermediate Metabolizer"}]}}}}"#,
+        )
+        .expect("summary");
+        let mut found = Vec::new();
+        findings(&summary, &mut found);
+        assert_eq!(found.len(), 2);
+        let text = |gene: &str| {
+            found
+                .iter()
+                .find(|f| f.title.starts_with(gene))
+                .map(|f| f.text.clone())
+                .expect("a finding")
+        };
+        let cyp2c19 = text("CYP2C19");
+        assert!(cyp2c19.contains("in PharmCAT's words"), "{cyp2c19}");
+        assert!(cyp2c19.contains("the CPIC report"), "{cyp2c19}");
+        let cyp3a4 = text("CYP3A4");
+        assert!(!cyp3a4.contains("CPIC's words"), "{cyp3a4}");
+        assert!(!cyp3a4.contains("the CPIC report"), "{cyp3a4}");
+        assert!(cyp3a4.contains("from DPWG via PharmCAT"), "{cyp3a4}");
+        assert!(cyp3a4.contains("CPIC defines none for CYP3A4"), "{cyp3a4}");
+        let out = card("cpic", &summary).expect("CPIC card");
+        let table = out.table.expect("CPIC rows");
+        let columns = array(&table, "columns").expect("CPIC columns");
+        assert!(
+            columns.contains(&Value::Str("Phenotype (PharmCAT's words)".into())),
+            "{columns:?}"
+        );
+    }
 
     #[test]
     fn incomplete_cpic_calls_set_attention_and_are_counted_and_named() {
