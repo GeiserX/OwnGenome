@@ -793,3 +793,69 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# A null copy number other than SMN1 or SMN2 names no cause (Paraphase defines the one-haplotype reading for SMN only).
+paraphase-table	regions	cn.tsv	A null OPN1MW copy number reads "Paraphase could not resolve the copy number"; only SMN1 and SMN2 say one haplotype was seen.
+report-render	c-full	c-full.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	c-float-nan	c-float-nan.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	c-float-inf	c-float-inf.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	c-float--inf	c-float--inf.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	c-nf	c-nf.html	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	c-nf	c-nf.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	all	all.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	all-nf	all-nf.html	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	all-nf	all-nf.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	all-history	all-history.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	a-full	a-full.html	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	a-full	a-full.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	a-stale	a-stale.html	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	a-stale	a-stale.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	a-failed	a-failed.html	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	a-failed	a-failed.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	a-unreadable	a-unreadable.html	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	a-unreadable	a-unreadable.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	a-missing	a-missing.html	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	a-missing	a-missing.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	a-partial	a-partial.html	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	a-partial	a-partial.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	a-escape	a-escape.html	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	a-escape	a-escape.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	a-painting	a-painting.html	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	a-painting	a-painting.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	a-no-painting	a-no-painting.html	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	a-no-painting	a-no-painting.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	a-prs-raw	a-prs-raw.html	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	a-prs-raw	a-prs-raw.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	a-prs-sex	a-prs-sex.html	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	a-prs-sex	a-prs-sex.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	a-y-calls	a-y-calls.html	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	a-y-calls	a-y-calls.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	a-since	a-since.html	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	a-since	a-since.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	a-numbers	a-numbers.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	s-sexloss-detected	s-sexloss-detected.html	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	s-sexloss-detected	s-sexloss-detected.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	s-sexloss-chrx	s-sexloss-chrx.html	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	s-sexloss-chrx	s-sexloss-chrx.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	s-sexloss-odd	s-sexloss-odd.html	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	s-sexloss-odd	s-sexloss-odd.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.html	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.html	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	s-sexloss-failed	s-sexloss-failed.html	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	s-sexloss-failed	s-sexloss-failed.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	s-consumer-reasons	s-consumer-reasons.html	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	s-consumer-reasons	s-consumer-reasons.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	s-consumer-stale	s-consumer-stale.html	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	s-consumer-stale	s-consumer-stale.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	s-sv-stale	s-sv-stale.html	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	s-sv-stale	s-sv-stale.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	s-sv-mixed	s-sv-mixed.html	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	s-sv-mixed	s-sv-mixed.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	m-genome-ok	m-genome-ok.html	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	m-genome-ok	m-genome-ok.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	m-genome-stale	m-genome-stale.html	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	m-genome-stale	m-genome-stale.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	m-genome-no-stranger	m-genome-no-stranger.html	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.
+report-render	m-genome-no-stranger	m-genome-no-stranger.txt	The Paraphase note says a no call means the copy number was not resolved, and gives the one-haplotype reason for SMN1 and SMN2 only.

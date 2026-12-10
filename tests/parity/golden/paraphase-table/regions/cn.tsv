@@ -8,7 +8,7 @@ ikbkg	IKBKG	2	called	haplotypes with the 11.7 kb deletion: ikbkg_pseudohap1, 7	4
 ncf1	NCF1	2	called	.	6	.	.
 neb	NEB triplicate repeat	6	called	TRI1: 2 haplotype(s); TRI2: 1 haplotype(s); TRI3: x haplotype(s)	6	.	.
 opn1lw	OPN1LW	1	called	.	2	.	.
-opn1lw	OPN1MW	.	no call	one haplotype seen and the depth does not settle one copy or two	2	.	.
+opn1lw	OPN1MW	.	no call	Paraphase could not resolve the copy number	2	.	.
 pms2	PMS2	2	called	.	4	33.25	.
 rccx	CYP21A2 (RCCX)	4	called	RCCX module copies (each carries CYP21A2 or its pseudogene CYP21A1P); CYP21A2 alleles: WT / WT; the copies could not be phased into two alleles	4	.	.
 smn1	SMN1	2	called	.	4	120	31.5

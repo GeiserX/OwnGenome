@@ -766,3 +766,36 @@ fn og_s_own_fixes_in_the_table() {
     ]);
     assert!(rc == 1 && !std::path::Path::new(&cn).exists(), "{rc} {out}");
 }
+
+/// A null copy-number field: Paraphase defines it as one haplotype with a
+/// depth that does not settle one copy or two only for SMN1 and SMN2
+/// (docs/SMN1_SMN2.md). Another gene's null names no cause.
+#[test]
+fn a_no_call_names_one_haplotype_only_for_smn() {
+    let genes = repo("assets/paraphase_genes.tsv");
+    let one = "one haplotype seen";
+    let data = json(
+        r#"{"smn1": {"total_cn": 4, "region_specific_info": {"smn1_cn": 2, "smn2_cn": null, "smn_del78_cn": 0}},
+            "pms2": {"total_cn": 4, "region_specific_info": {"gene_cn": null}},
+            "opn1lw": {"total_cn": 2, "region_specific_info": {"opn1lw_cn": 1, "opn1mw_cn": null}}}"#,
+    );
+    let tb = cn_table(&data, &genes);
+    let row = |gene: &str| {
+        tb.iter()
+            .find(|x| x.get(1).map(String::as_str) == Some(gene))
+            .unwrap_or_else(|| panic!("{gene}: {tb:?}"))
+            .clone()
+    };
+    let smn2 = row("SMN2");
+    assert_eq!(smn2[3], "no call");
+    assert!(smn2[4].contains(one), "{smn2:?}");
+    for gene in ["PMS2", "OPN1MW"] {
+        let x = row(gene);
+        assert_eq!((x[2].as_str(), x[3].as_str()), (".", "no call"), "{x:?}");
+        assert!(!x[4].contains(one), "{gene}: {x:?}");
+        assert!(
+            x[4].contains("Paraphase could not resolve the copy number"),
+            "{gene}: {x:?}"
+        );
+    }
+}
