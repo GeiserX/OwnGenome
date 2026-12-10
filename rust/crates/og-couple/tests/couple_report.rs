@@ -511,6 +511,27 @@ fn smn1_and_cyp21a2() {
         ),
         "{md}"
     );
+    // A one-copy psCN whose SMN1+SMN2 total Parascopy did not trust.
+    let sg = t.put(
+        "G_smn.tsv",
+        &format!(
+            "{}chr5\t70951000\t70953000\tSMN1\tLowQual\t3\t12\tPASS\t1,2\t45,40\tchr5:70076000-70078000\n",
+            common::PARASCOPY_HEAD
+        ),
+    );
+    let g = format!("A={sg}");
+    let (_, _, r, md) = empty_screen(&f, &t, "smng", &["--smn", &g, "--smn", &b]);
+    assert_eq!(
+        cell(&r, "SMN1", "findings_a"),
+        ".",
+        "a psCN on an untrusted total is no finding: {r:?}"
+    );
+    assert!(
+        md.contains(
+            "SMN1 copy number of A: SMN1 copy number 1 (quality 45, filter PASS), not resolved: the total copy number it rests on is uncertain (agCN quality 12, filter LowQual)"
+        ),
+        "{md}"
+    );
     let first = common::PARASCOPY_HEAD;
     let sn = t.put(
         "N_smn.tsv",

@@ -119,8 +119,9 @@ fn region(h: &str) -> Option<(String, i128, i128)> {
 
 /// The paralog-specific copy number (psCN) of the row, or of its
 /// homologous region, that holds a position, with the row's aggregate
-/// value (agCN). `cn` is `None` unless the filter is PASS, the quality 20
-/// or more and the value a whole number (Parascopy's threshold).
+/// value (agCN). `cn` is `None` unless both the psCN and the agCN it rests
+/// on have filter PASS and quality 20 or more, and the value is a whole
+/// number (`og_cn::smn::pscn`).
 fn cn_at_rows<'r>(
     rows: impl Iterator<Item = &'r dyn Fn(&str) -> Option<String>>,
     chrom: &str,
@@ -144,14 +145,12 @@ fn cn_at_rows<'r>(
         let cn_txt = cns.get(idx).copied().unwrap_or("?");
         let q_txt = quals.get(idx).copied().unwrap_or("*");
         let filt = val("psCN_filter").unwrap_or_else(|| ".".into());
-        let q = pycompat::num::parse_float(q_txt).ok();
-        let ok = filt == "PASS" && q.is_some_and(|q| q >= 20.0) && isdigit(cn_txt);
+        let ag_filt = val("agCN_filter").unwrap_or_else(|| ".".into());
+        let ag_qual = val("agCN_qual").unwrap_or_default();
+        let (cn, text) = og_cn::smn::pscn(cn_txt, q_txt, &filt, &ag_qual, &ag_filt);
         return CnAt {
-            cn: if ok { crate::int(cn_txt).ok() } else { None },
-            text: format!(
-                "{cn_txt} (quality {q_txt}, filter {filt}){}",
-                if ok { "" } else { ", not resolved" }
-            ),
+            cn: cn.map(i128::from),
+            text,
             agcn: val("agCN").unwrap_or_else(|| ".".into()),
             agcn_qual: val("agCN_qual").unwrap_or_else(|| ".".into()),
             agcn_filter: val("agCN_filter").unwrap_or_else(|| ".".into()),
@@ -213,7 +212,7 @@ pub fn parascopy_smn1(path: &str) -> Result<(Option<i128>, String), String> {
 pub fn smn_reading(smn1: Option<i128>) -> String {
     match smn1 {
         None => {
-            "SMN1 not resolved (quality under 20 or filter not PASS): no carrier reading".into()
+            "SMN1 not resolved (quality under 20 or filter not PASS, for SMN1 or for the SMN1 and SMN2 total it rests on): no carrier reading".into()
         }
         Some(0) => "no SMN1 copy: the pattern of spinal muscular atrophy (SMA) itself".into(),
         Some(1) => "one SMN1 copy: the pattern of an SMA carrier".into(),

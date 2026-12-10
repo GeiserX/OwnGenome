@@ -278,3 +278,30 @@ fn smn1_from_parascopy_and_beside_paraphase() {
     assert_eq!(compare(".", &p), Value::Null);
     assert_eq!(compare("2", &p3), Value::Null);
 }
+
+#[test]
+fn the_report_reads_no_smn1_copies_from_a_pscn_on_an_untrusted_total() {
+    // psCN 2 at quality 40 under an SMN1+SMN2 total of quality 12: a total
+    // of 3 (one SMN1 copy, a carrier) is still likely.
+    let t = Dir::new("agcn");
+    let d = t.path("S");
+    t.put(
+        "S/paralogs/S_smn_copy_number.tsv",
+        &format!(
+            "{PARASCOPY_HEAD}chr5\t70951000\t70953000\tSMN1\tPASS\t4\t12\tPASS\t2,2\t40,40\tchr5:70076000-70078000\n"
+        ),
+    );
+    let s = summary(&d);
+    let data = at(&s, &["sections", "parascopy", "data"]);
+    assert_eq!(at(data, &["smn1", "cn"]), &Value::Null);
+    assert!(
+        text(at(data, &["reading"])).starts_with("SMN1 not resolved"),
+        "{data:?}"
+    );
+    assert!(!text(at(data, &["reading"])).contains("not a carrier"));
+    assert!(
+        text(at(data, &["smn1", "text"]))
+            .contains("the total copy number it rests on is uncertain"),
+        "{data:?}"
+    );
+}

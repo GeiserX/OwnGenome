@@ -28,6 +28,39 @@ pub struct SmnRead {
     pub agcn: Option<i64>,
 }
 
+/// Whether a quality and filter let a copy number count: filter PASS and
+/// quality 20 or more, Parascopy's threshold.
+fn passes(qual: &str, filter: &str) -> bool {
+    filter == "PASS" && pycompat::num::parse_float(qual).is_ok_and(|q| q >= 20.0)
+}
+
+/// A psCN value of one region and how it reads. Parascopy estimates psCN
+/// for one fixed agCN, so its own paralog-specific output takes the union
+/// of the two filters and the lower of the two qualities: a psCN counts
+/// only when its filter and the row's agCN filter are PASS, both qualities
+/// are 20 or more, and the value is a whole number. Every reader of step
+/// 35's SMN table (the reports, the marker, the Paraphase comparison and
+/// the couple screen) goes through this rule.
+pub fn pscn(
+    cn: &str,
+    qual: &str,
+    filter: &str,
+    agcn_qual: &str,
+    agcn_filter: &str,
+) -> (Option<i64>, String) {
+    let own = passes(qual, filter) && !cn.is_empty() && cn.bytes().all(|c| c.is_ascii_digit());
+    let total = passes(agcn_qual, agcn_filter);
+    let n = if own && total { cn.parse().ok() } else { None };
+    let tail = match (own, total) {
+        (true, true) => String::new(),
+        (true, false) => format!(
+            ", not resolved: the total copy number it rests on is uncertain (agCN quality {agcn_qual}, filter {agcn_filter})"
+        ),
+        _ => ", not resolved".to_owned(),
+    };
+    (n, format!("{cn} (quality {qual}, filter {filter}){tail}"))
+}
+
 /// One value of a `psCN`/`agCN` column (comma separated, one per region).
 fn value(row: &[(&str, &str)], kind: &str, idx: usize) -> (Option<i64>, String) {
     let get = |k: &str| {
@@ -45,10 +78,14 @@ fn value(row: &[(&str, &str)], kind: &str, idx: usize) -> (Option<i64>, String) 
     };
     let v = vals.get(idx).copied().unwrap_or("?");
     let q = quals.get(idx).copied().unwrap_or("*");
-    let ok = filt == "PASS"
-        && pycompat::num::parse_float(q).is_ok_and(|q| q >= 20.0)
-        && !v.is_empty()
-        && v.bytes().all(|c| c.is_ascii_digit());
+    if kind == "psCN" {
+        let ag_filt = match get("agCN_filter") {
+            "" => ".",
+            f => f,
+        };
+        return pscn(v, q, filt, get("agCN_qual"), ag_filt);
+    }
+    let ok = passes(q, filt) && !v.is_empty() && v.bytes().all(|c| c.is_ascii_digit());
     let n = if ok { v.parse().ok() } else { None };
     let text = format!(
         "{v} (quality {q}, filter {filt}){}",
@@ -183,6 +220,39 @@ mod tests {
         drop(a);
         let r = read(Some(&b.0), "chr5", &SITES).unwrap();
         assert_eq!(r.pscn, Some(2));
+    }
+
+    #[test]
+    fn a_pscn_counts_only_when_the_agcn_it_rests_on_passes_too() {
+        // psCN is estimated for one agCN, so it is only as good as that agCN.
+        for (ag_filter, ag_qual, want) in [
+            ("LowQual", "30", None),
+            ("PASS", "12", None),
+            (".", "30", None),
+            ("PASS", "20", Some(1)),
+        ] {
+            let p = table(&[&format!(
+                "chr5\t70925000\t70955000\tSMN1\t{ag_filter}\t3\t{ag_qual}\tPASS\t1,2\t30,30\tchr5:70049000-70080000\n"
+            )]);
+            let r = read(Some(&p.0), "chr5", &SITES).unwrap();
+            assert_eq!(r.pscn, want, "{ag_filter} {ag_qual}: {r:?}");
+            if want.is_none() {
+                assert_eq!(
+                    r.text,
+                    format!(
+                        "1 (quality 30, filter PASS), not resolved: the total copy number it rests on is uncertain (agCN quality {ag_qual}, filter {ag_filter})"
+                    )
+                );
+            } else {
+                assert_eq!(r.text, "1 (quality 30, filter PASS)");
+            }
+        }
+        assert_eq!(pscn("2", "40", "PASS", "12", "PASS").0, None);
+        assert_eq!(pscn("2", "40", "PASS", "25", "PASS").0, Some(2));
+        assert_eq!(
+            pscn("2", "12", "PASS", "25", "PASS").1,
+            "2 (quality 12, filter PASS), not resolved"
+        );
     }
 
     #[test]

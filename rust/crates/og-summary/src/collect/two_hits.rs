@@ -9,7 +9,6 @@ use og_steps::sv::postfilter::{
     SOURCE_FILTER,
 };
 use pycompat::csv::DictRow;
-use pycompat::text::isdigit;
 use std::collections::HashMap;
 
 /// A local structural or copy-number observation.
@@ -282,8 +281,9 @@ fn read_hba(path: &str, checked: &mut EvidenceRows) -> Result<IndexMap<String, S
     Ok(out)
 }
 
-/// The psCN of SMN1 at exon 7 when Parascopy resolved it (filter PASS,
-/// quality 20 or more, a whole number), as `parascopy_cn_at` reads it.
+/// The psCN of SMN1 at exon 7 when Parascopy resolved it (psCN and agCN
+/// filter PASS and quality 20 or more, a whole number), as
+/// `parascopy_cn_at` reads it.
 fn smn1_cn<'a>(rows: impl IntoIterator<Item = &'a DictRow>) -> Option<i128> {
     let (chrom, pos) = SMN1_EXON7;
     for r in rows {
@@ -321,14 +321,16 @@ fn smn1_cn<'a>(rows: impl IntoIterator<Item = &'a DictRow>) -> Option<i128> {
         let cns: Vec<&str> = text::cell_or(r, "psCN").split(',').collect();
         let quals: Vec<&str> = text::cell_or(r, "psCN_qual").split(',').collect();
         let cn = cns.get(idx).copied().unwrap_or("?");
-        let q = quals
-            .get(idx)
-            .and_then(|q| pycompat::num::parse_float(q).ok());
-        let filt = cell(r, "psCN_filter")
-            .filter(|v| !v.is_empty())
-            .unwrap_or(".");
-        let ok = filt == "PASS" && q.is_some_and(|q| q >= 20.0) && isdigit(cn);
-        return if ok { crate::int(cn).ok() } else { None };
+        let q = quals.get(idx).copied().unwrap_or("*");
+        let set = |k: &str| cell(r, k).filter(|v| !v.is_empty());
+        let filt = set("psCN_filter").unwrap_or(".");
+        let (ag_qual, ag_filt) = (
+            set("agCN_qual").unwrap_or(""),
+            set("agCN_filter").unwrap_or("."),
+        );
+        return og_cn::smn::pscn(cn, q, filt, ag_qual, ag_filt)
+            .0
+            .map(i128::from);
     }
     None
 }

@@ -1,0 +1,1 @@
+- SMN1 copies (step 35) count only when the SMN1 and SMN2 total they rest on passed too: a psCN whose row has an agCN filter other than `PASS` or an agCN quality under 20 now reads "not resolved" in both reports, the marker reading, the Paraphase comparison and the couple screen, instead of a carrier or non-carrier reading.

@@ -196,7 +196,7 @@
   SMN1 marker caveat: The marker raises the chance that two SMN1 copies sit on one chromosome (2+0, a silent carrier); it does not prove 2+0, and a carrier test in a clinical laboratory confirms it.
   SMN2 copies: 3 (quality *, filter PASS), not resolved
   SMN1 and SMN2 together (agCN) at exon 7: 4 (quality -inf, filter PASS)
-  Reading: SMN1 not resolved (quality under 20 or filter not PASS): no carrier reading
+  Reading: SMN1 not resolved (quality under 20 or filter not PASS, for SMN1 or for the SMN1 and SMN2 total it rests on): no carrier reading
   HBA1 and HBA2 together (alpha-globin genes, from depth): . (.; estimate .)
   CYP21A2 (RCCX module, from depth and six PSV sites): . CYP21A2 copies, module total 4 of ., finding none
   HP (haptoglobin) copies (from depth): 2 (estimate 2.1). Reading: usual

@@ -145,7 +145,7 @@
       "reading": "."
      }
     ],
-    "reading": "SMN1 not resolved (quality under 20 or filter not PASS): no carrier reading",
+    "reading": "SMN1 not resolved (quality under 20 or filter not PASS, for SMN1 or for the SMN1 and SMN2 total it rests on): no carrier reading",
     "loci": [
      {
       "table": "gba1",
