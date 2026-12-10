@@ -117,7 +117,10 @@ hba\tHBA1\t2\tcalled\tgenotype -a/aa (3 alpha-globin genes); 4.2 kb deletion (-a
 hba\tHBA2\t1\tcalled\tgenotype -a/aa (3 alpha-globin genes); 4.2 kb deletion (-a4.2): HBA2 lost (hba_4p2delhap1)\t3\t90\t31.5\n\
 ncf1\tNCF1\t2\tcalled\t.\t6\t.\t.\n\
 pms2\tPMS2\t2\tcalled\t.\t4\t.\t.\n\
-rccx\tCYP21A2 (RCCX)\t4\tcalled\tRCCX module copies (each carries CYP21A2 or its pseudogene CYP21A1P); CYP21A2 alleles: WT / WT\t4\t.\t.\n\
+rccx\tCYP21A2 (RCCX)\t4\tcalled\tRCCX module copies (each carries CYP21A2 or its pseudogene CYP21A1P); \
+CYP21A2 alleles: no copy-number change or common pseudogene-derived variant / \
+no copy-number change or common pseudogene-derived variant; Paraphase checks only RCCX copy number \
+and 10 common pseudogene-derived CYP21A2 variants, not rare CYP21A2 variants\t4\t.\t.\n\
 smn1\tSMN1\t2\tcalled\t.\t4\t120\t31.5\n\
 smn1\tSMN2\t.\tno call\tone haplotype seen and the depth does not settle one copy or two\t4\t120\t31.5\n\
 smn1\tSMN exon 7-8 deletion\t0\tcalled\t.\t4\t120\t31.5\n\
@@ -414,7 +417,10 @@ fn table_reads_each_region() {
     assert_eq!(g("smn1", "SMN1", "region_depth"), "120");
     assert_eq!(g("smn1", "SMN1", "genome_depth"), "31.5");
     assert_eq!(cnv("rccx", "CYP21A2 (RCCX)"), "4");
-    assert!(g("rccx", "CYP21A2 (RCCX)", "detail").contains("WT / WT"));
+    assert!(g("rccx", "CYP21A2 (RCCX)", "detail").contains(
+        "CYP21A2 alleles: no copy-number change or common pseudogene-derived variant / \
+             no copy-number change or common pseudogene-derived variant"
+    ));
     assert_eq!(
         cnv("GBA", "GBA1"),
         "2",
@@ -664,6 +670,51 @@ fn the_region_catalog() {
     let rc_ = &got["CYP21A2 (RCCX)"];
     assert_eq!((rc_[2].as_str(), rc_[3].as_str()), ("4", "called"));
     assert!(!rc_[4].contains("alleles:"), "{rc_:?}");
+}
+
+/// Paraphase's `WT` covers only RCCX copy number and its 10 common
+/// pseudogene-derived sites, and it names sites from the initiator Met,
+/// one higher than the traditional names step 35 prints.
+#[test]
+fn rccx_alleles_in_words() {
+    let genes = repo("assets/paraphase_genes.tsv");
+    let detail = |alleles: &str| {
+        let data = json(&format!(
+            r#"{{"rccx": {{"total_cn": 4, "region_specific_info": {{"annotated_alleles": {alleles}, "phasing_success": true}}}}}}"#
+        ));
+        let rows = cn_table(&data, &genes);
+        rows.iter()
+            .find(|r| r.get(1).map(String::as_str) == Some("CYP21A2 (RCCX)"))
+            .unwrap_or_else(|| panic!("{rows:?}"))[4]
+            .clone()
+    };
+    let wt = detail(r#"["WT", "WT"]"#);
+    assert!(!wt.contains("WT / WT"), "{wt}");
+    assert!(
+        wt.contains(
+            "CYP21A2 alleles: no copy-number change or common pseudogene-derived variant / \
+             no copy-number change or common pseudogene-derived variant; Paraphase checks only \
+             RCCX copy number and 10 common pseudogene-derived CYP21A2 variants, not rare \
+             CYP21A2 variants"
+        ),
+        "{wt}"
+    );
+    let var = detail(r#"["V282L", "duplication_WT_plus_Q319X"]"#);
+    assert!(
+        var.contains(
+            "CYP21A2 alleles: V282L (traditional V281L) / \
+             duplication_WT_plus_Q319X (traditional Q318X)"
+        ),
+        "{var}"
+    );
+    let del = detail(r#"["deletion_P31L,G111Vfs", "I173N,R357W_pseudogene_duplication"]"#);
+    assert!(
+        del.contains(
+            "CYP21A2 alleles: deletion_P31L (traditional P30L),G111Vfs / \
+             I173N (traditional I172N),R357W (traditional R356W)_pseudogene_duplication"
+        ),
+        "{del}"
+    );
 }
 
 /// Every count of Paraphase regions a text states ("162 GRCh38 regions",
