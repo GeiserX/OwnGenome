@@ -354,7 +354,10 @@ fn the_hcv_note_points_to_contamination_and_an_rna_test() {
     ] {
         assert!(note.contains(part), "{part:?} missing: {note}");
     }
-    assert!(!note.contains("point to a contamination or an integration"), "{note}");
+    assert!(
+        !note.contains("point to a contamination or an integration"),
+        "{note}"
+    );
 }
 
 #[test]
