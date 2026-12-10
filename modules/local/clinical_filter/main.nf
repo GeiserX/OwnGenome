@@ -173,12 +173,17 @@ process CLINICAL_FILTER {
     fi
 
     # --- Filter 6: REVEL >= 0.644 (ClinGen PP3 Supporting) or AlphaMissense >= 0.564
-    #     (its likely_pathogenic class boundary), rare ---
+    #     (its likely_pathogenic class boundary), rare, missense on the ranked
+    #     transcript. INFO/REVEL is the highest score over every transcript
+    #     (vcfanno ops max), so a variant that is synonymous, intronic or UTR on
+    #     the ranked transcript can carry another isoform's score: only records
+    #     whose ranked consequence is missense are kept (as scripts/23) ---
     MISSENSE_FILTER=""
     has_info REVEL && MISSENSE_FILTER="INFO/REVEL>=0.644"
     has_info AM_pathogenicity && MISSENSE_FILTER="\${MISSENSE_FILTER:+\${MISSENSE_FILTER} || }INFO/AM_pathogenicity>=0.564"
     if [ -n "\${MISSENSE_FILTER}" ]; then
-        bcftools view -i "\${MISSENSE_FILTER}" rare_pass.vcf.gz -Oz -o ${meta.id}_missense_deleterious.vcf.gz
+        bcftools view -i "INFO/PGP_CSQ~\\"missense_variant\\" && (\${MISSENSE_FILTER})" rare_pass.vcf.gz \\
+            -Oz -o ${meta.id}_missense_deleterious.vcf.gz
         bcftools index -t ${meta.id}_missense_deleterious.vcf.gz
         MERGE_FILES="\${MERGE_FILES} ${meta.id}_missense_deleterious.vcf.gz"
     fi

@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Run all six synthetic score tracks through both annotation paths and feed
-# the Nextflow output into CLINICAL_FILTER. Only the high scores select hits.
+# the Nextflow output into CLINICAL_FILTER, and step 30's output into step 23.
+# Only the high scores select hits. Record 808 is synonymous on its only CSQ
+# entry but carries REVEL 0.9 (as a score from another isoform would): it must
+# stay out of the missense tier in both paths.
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
@@ -36,7 +39,8 @@ VCF
       505 cadd_below AAG AG intron_variant \
       550 missense_below G G missense_variant \
       606 spliceai_snv C C intron_variant \
-      707 spliceai_indel AT T intron_variant
+      707 spliceai_indel AT T intron_variant \
+      808 revel_synonymous G G synonymous_variant
   } > "${GENOME_DIR}/${VEP}"
 
   printf '#Chrom\tPos\tRef\tAlt\tRawScore\tPHRED\n1\t101\tA\tC\t3.1\t25\n' \
@@ -47,7 +51,8 @@ VCF
     $'#chr\tpos\tref\talt\tREVEL' \
     $'chr1\t303\tA\tG\t0.9' \
     $'chr1\t404\tA\tT\t0.1' \
-    $'chr1\t550\tA\tG\t0.2' > "$ANNOT/revel_grch38.tsv"
+    $'chr1\t550\tA\tG\t0.2' \
+    $'chr1\t808\tA\tG\t0.9' > "$ANNOT/revel_grch38.tsv"
   printf '%s\n' \
     $'#CHROM\tPOS\tREF\tALT\tgenome\tuniprot_id\ttranscript_id\tprotein_variant\tam_pathogenicity\tam_class' \
     $'chr1\t303\tA\tG\thg38\tPTEST\tTX1\tA1G\t0.1\tlikely_benign' \
@@ -125,6 +130,15 @@ check_eq "CLINICAL_FILTER reports one row per high-score hit" \
 
 run_step 30-vcfanno.sh "$S"
 check_step_exit 30-vcfanno.sh
+
+run_step 23-clinical-filter.sh "$S"
+check_step_exit 23-clinical-filter.sh
+check_eq "step 23's missense tier keeps the missense records and leaves out the synonymous one with REVEL 0.9" \
+  "$(bcf query -f '%ID\n' "${S}/clinical/${S}_missense_deleterious.vcf.gz" | paste -sd, -)" \
+  revel,alphamissense
+check_eq "step 23 selects the six high-score records and leaves out the synonymous one" \
+  "$(bcf query -f '%ID\n' "${S}/clinical/${S}_clinical.vcf.gz" | paste -sd, -)" \
+  cadd_snv,cadd_indel,revel,alphamissense,spliceai_snv,spliceai_indel
 
 info_types() {
   bcf view -h "$1" | sed -nE 's/^##INFO=<ID=(CADD_PHRED(_indel)?|SpliceAI(_indel)?|REVEL|AM_pathogenicity|AM_class),Number=[^,]+,Type=([^,]+),.*/\1=\4/p' | LC_ALL=C sort
