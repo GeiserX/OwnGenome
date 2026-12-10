@@ -2405,6 +2405,31 @@ fn locus(id: &str, why: &str) -> Value {
 
 /// The database versions of the run: the manifest's `data` rows, PharmCAT's
 /// version and data version, and the ACMG SF list.
+/// A run whose input is a genotyping array, as og summary tells one for its
+/// CPSR card: the `##` header of the sample VCF (`vcf/<sample>.vcf.gz`, which
+/// chip-to-vcf.sh writes with `##source=OwnGenome-chip-to-vcf`), else of step
+/// 06's hits VCF, which keeps the sample VCF's header (a Nextflow run does
+/// not publish its input VCF). Neither file there reads as not an array.
+fn array_input(sample: &str, dir: &Path) -> bool {
+    use std::io::BufRead;
+    let header = |p: &Path| {
+        og_io::open(p).is_ok_and(|r| {
+            r.lines()
+                .map_while(Result::ok)
+                .take_while(|l| l.starts_with("##"))
+                .any(|l| og_summary::collect::clinvar::array_source(&l))
+        })
+    };
+    let vcf = [format!("vcf/{sample}.vcf.gz"), format!("vcf/{sample}.vcf")]
+        .into_iter()
+        .map(|f| dir.join(f))
+        .find(|p| p.is_file());
+    match vcf {
+        Some(p) => header(&p),
+        None => header(&dir.join(format!("clinvar/{sample}_clinvar_hits.vcf"))),
+    }
+}
+
 fn db_versions(summary: &Value, dir: &Path) -> Value {
     let mut m = obj([]);
     for row in list(summary, &["manifest"]) {
@@ -2584,6 +2609,7 @@ pub fn build(
         (
             "type",
             s(match (reads, exome) {
+                (false, _) if array_input(sample, dir) => "chip",
                 (false, _) => "vcf_only",
                 (true, true) => "wes",
                 (true, false) => "wgs",

@@ -2382,6 +2382,56 @@ fn the_consensus_confirms_only_the_cyp2d6_call_it_agrees_with() {
     assert!(!format!("{:?}", get(d6, &["evidence", "tools"])).contains("Cyrius"));
 }
 
+/// The sections of a run from a VCF alone: no read count, depth or callability.
+fn vcf_only_sections() -> String {
+    swap("callability", "")
+        .replace(r#""read_count":{"state":"ok","data":{}},"#, "")
+        .replace(
+            r#""coverage":{"state":"ok","data":{"mean_depth":31.5}},"#,
+            "",
+        )
+}
+
+#[test]
+fn a_chip_vcf_is_assay_type_chip() {
+    // chip-to-vcf.sh marks its VCF `##source=OwnGenome-chip-to-vcf`, the header
+    // og summary reads as an array: OwnHealth's schema has `chip` for it.
+    const CHIP: &str = "##fileformat=VCFv4.2\n##source=OwnGenome-chip-to-vcf\n\
+        #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+    let dir = folder("chip", &vcf_only_sections());
+    std::fs::write(dir.join(format!("vcf/{SAMPLE}.vcf.gz")), CHIP).unwrap();
+    let b = build(SAMPLE, &dir, &panels(), &mut genome()).expect("builds");
+    assert_eq!(st(&b.doc, &["assay", "type"]), "chip");
+    let schema_text =
+        std::fs::read_to_string(repo().join("assets/ownhealth/genome-facts.v1.json")).unwrap();
+    let schema = json::loads(&schema_text).unwrap();
+    let errors = og_dev::schema::validate(&schema, &b.doc).unwrap();
+    assert!(errors.is_empty(), "{errors:?}");
+    // The cap of a VCF-only run stays: an array call is no better evidence.
+    let cftr = fact(&b, "carrier", "CFTR")[0];
+    assert_eq!(st(cftr, &["confidence", "level"]), "medium");
+    // A Nextflow results folder has no input VCF; step 06's hits VCF keeps its header.
+    let dir = folder("chip-hits", &vcf_only_sections());
+    std::fs::remove_file(dir.join(format!("vcf/{SAMPLE}.vcf.gz"))).unwrap();
+    std::fs::write(dir.join(format!("clinvar/{SAMPLE}_clinvar_hits.vcf")), CHIP).unwrap();
+    let b = build(SAMPLE, &dir, &panels(), &mut genome()).expect("builds");
+    assert_eq!(st(&b.doc, &["assay", "type"]), "chip");
+    // A sequencing VCF given alone stays vcf_only.
+    let dir = folder("seq-vcf", &vcf_only_sections());
+    std::fs::write(
+        dir.join(format!("vcf/{SAMPLE}.vcf.gz")),
+        CHIP.replace("OwnGenome-chip-to-vcf", "DeepVariant"),
+    )
+    .unwrap();
+    let b = build(SAMPLE, &dir, &panels(), &mut genome()).expect("builds");
+    assert_eq!(st(&b.doc, &["assay", "type"]), "vcf_only");
+    // Reads make it a sequenced run whatever the VCF header says.
+    let dir = folder("chip-header-reads", &full_sections());
+    std::fs::write(dir.join(format!("vcf/{SAMPLE}.vcf.gz")), CHIP).unwrap();
+    let b = build(SAMPLE, &dir, &panels(), &mut genome()).expect("builds");
+    assert_eq!(st(&b.doc, &["assay", "type"]), "wgs");
+}
+
 #[test]
 fn an_exome_is_assay_type_wes() {
     // og summary marks an exome's coverage section `on_target` (the run
