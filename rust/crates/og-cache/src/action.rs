@@ -3,7 +3,7 @@
 //! these inputs make; [`Action::seal`] records that they are.
 
 use crate::digest::{FileDigest, Memo, digest};
-use crate::receipt::{Receipt, compute_key, receipt_path, recipe_hash};
+use crate::receipt::{Receipt, compute_key, receipt_path, recipe_hash, sorted_images};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -68,6 +68,8 @@ pub struct Action {
     params: BTreeMap<String, String>,
     inputs: Vec<In>,
     hints: BTreeMap<String, String>,
+    /// A required input's producer and its current `CACHE_RECIPE`.
+    producers: BTreeMap<String, u64>,
     outputs: Vec<(String, PathBuf)>,
     memo: Option<Memo>,
     genome: Option<PathBuf>,
@@ -111,6 +113,7 @@ fn write_snapshot(d: &Path, m: &BTreeMap<String, String>) {
 /// The inputs as found on disk: the key's inputs and the lineage.
 struct Resolved {
     key: String,
+    number: u64,
     recipe: String,
     inputs: BTreeMap<String, Option<String>>,
     lineage: BTreeMap<String, String>,
@@ -215,6 +218,14 @@ impl Action {
         self
     }
 
+    /// The current `CACHE_RECIPE` of the step that writes the required input
+    /// `role`: a receipt with another number is older code's output, and so
+    /// is a file with no receipt once the number is above 1.
+    pub fn producer_recipe(mut self, role: &str, number: u64) -> Self {
+        self.producers.insert(role.to_owned(), number);
+        self
+    }
+
     /// The command that makes the required input `role` again, for its message.
     pub fn hint(mut self, role: &str, text: &str) -> Self {
         self.hints.insert(role.to_owned(), text.to_owned());
@@ -242,6 +253,12 @@ impl Action {
     }
 
     fn resolve(&self) -> Result<Resolved, Refused> {
+        let number: u64 = self.recipe.parse().map_err(|_| {
+            Refused(format!(
+                "ERROR: step {}: CACHE_RECIPE must be a number, not {:?}.",
+                self.step, self.recipe
+            ))
+        })?;
         let memo = self.memo.as_ref();
         // What each input is on disk: None for an absent optional one.
         let mut found: Vec<Option<(PathBuf, String, Option<Receipt>)>> = Vec::new();
@@ -327,18 +344,33 @@ impl Action {
                 Some(g) if !k.starts_with("res/") => format!("{g}/{k}"),
                 _ => k.to_owned(),
             };
+            let refuse = |why: &str| {
+                Refused(format!(
+                    "ERROR: {} ({}) {why}.{}",
+                    shown(path),
+                    i.role,
+                    self.redo(&i.role)
+                ))
+            };
+            let producer = self.producers.get(&i.role).copied();
+            if i.kind == Kind::Require
+                && let (Some(r), Some(n)) = (receipt, producer)
+                && r.cache_recipe != n
+            {
+                return Err(refuse(&format!(
+                    "was made by an older version of its step (recipe {}, now {n})",
+                    r.cache_recipe
+                )));
+            }
             if i.kind == Kind::Require && receipt.is_none() {
-                let refuse = |why: &str| {
-                    Refused(format!(
-                        "ERROR: {} ({}) {why}.{}",
-                        shown(path),
-                        i.role,
-                        self.redo(&i.role)
-                    ))
-                };
                 if receipt_path(path).exists() {
                     return Err(refuse(
                         "was changed after the step that wrote it recorded it",
+                    ));
+                }
+                if producer.unwrap_or(1) != 1 {
+                    return Err(refuse(
+                        "was made before OwnGenome kept receipts, by an older version of its step",
                     ));
                 }
                 // Made before receipts existed: it counts as made from its
@@ -374,10 +406,11 @@ impl Action {
             }
             inputs.insert(q, Some(id.clone()));
         }
-        let recipe = recipe_hash(&self.recipe, &self.images, self.og.as_deref());
+        let recipe = recipe_hash(number, &self.images, self.og.as_deref());
         let key = compute_key(&self.step, &recipe, &self.params, &inputs);
         Ok(Resolved {
             key,
+            number,
             recipe,
             inputs,
             lineage: lineage.into_iter().map(|(k, (v, _))| (k, v)).collect(),
@@ -429,6 +462,14 @@ impl Action {
     pub fn seal(&self, adopted: bool) -> Result<Sealed, Refused> {
         let r = self.resolve()?;
         if adopted {
+            // A raised number means the output's meaning changed since
+            // receipts began: an output from before them is older code's.
+            if r.number != 1 {
+                return Ok(Sealed::NotAdopted(format!(
+                    "CACHE_RECIPE is {}, so an output from before receipts was made by an older version of step {}",
+                    r.number, self.step
+                )));
+            }
             for (_, path) in &self.outputs {
                 if !path.exists() {
                     return Ok(Sealed::NotAdopted(format!(
@@ -457,6 +498,9 @@ impl Action {
         for (role, path) in &self.outputs {
             let rec = Receipt {
                 step: self.step.clone(),
+                cache_recipe: r.number,
+                images: sorted_images(&self.images),
+                og: self.og.clone(),
                 recipe: r.recipe.clone(),
                 params: self.params.clone(),
                 inputs: r.inputs.clone(),

@@ -372,3 +372,22 @@ fn a_bad_call_exits_2_with_the_usage() {
     assert_eq!(rc, 0);
     assert!(out.starts_with("usage: og cache"));
 }
+
+#[test]
+fn an_old_output_is_not_adopted_once_the_step_recipe_is_above_1() {
+    let d = scratch("adopt-raised");
+    let cache = d.0.join("cache");
+    let g = genome(&d.0);
+    fs::write(g.join("S1/out.txt"), "made by older code\n").unwrap();
+    let a = step(&g, "seal", "a", "2");
+    let mut a: Vec<&str> = a.iter().map(String::as_str).collect();
+    a.insert(1, "--adopted");
+    let (rc, _, err) = og(&g, Some(&cache), &a);
+    assert_eq!(rc, 1, "{err}");
+    assert!(
+        err.contains("not adopted") && err.contains("CACHE_RECIPE is 2"),
+        "{err}"
+    );
+    assert!(!g.join("S1/out.txt.ogkey").exists());
+    assert_eq!(run(&g, &cache, "hit", "a", "2"), 1, "the step runs");
+}

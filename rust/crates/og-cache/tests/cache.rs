@@ -572,3 +572,97 @@ fn a_folder_digest_changes_with_any_file_in_it() {
     }
     assert_eq!(digest(&w, None).unwrap(), digest(&v, None).unwrap());
 }
+
+/// Step 36 at CACHE_RECIPE `n`.
+fn step36_at(dir: &Path, n: &str) -> Action {
+    Action::new("36", n)
+        .input(
+            Kind::Input,
+            "alignment",
+            None,
+            Some(&dir.join("a.bam")),
+            false,
+        )
+        .output("outside_calls", &dir.join("S1_outside_calls.tsv"))
+}
+
+#[test]
+fn an_output_of_older_code_is_neither_adopted_nor_taken_as_current() {
+    // Adoption only while the step's number is 1.
+    let d = scratch("older-adopt");
+    made(&d);
+    let raised = Action::new("29", "2")
+        .input(
+            Kind::Input,
+            "alignment",
+            None,
+            Some(&d.join("S1.bam")),
+            false,
+        )
+        .output("vcf", &d.join("S1_somatic.vcf.gz"));
+    let Ok(Sealed::NotAdopted(why)) = raised.seal(true) else {
+        panic!("an output from before receipts must not be adopted at recipe 2");
+    };
+    assert!(why.contains("CACHE_RECIPE is 2"), "{why}");
+    assert!(!og_cache::receipt_path(&d.join("S1_somatic.vcf.gz")).exists());
+
+    // A consumer told the producer's current number refuses a receipt with
+    // another one, and takes one with the same number.
+    let d = scratch("older-require");
+    write(&d.join("a.bam"), b"bam A");
+    write(&d.join("S1_outside_calls.tsv"), b"CYP2D6\t*1/*4\n");
+    write(&d.join("S1_pharmcat.json"), b"{}");
+    step36_at(&d, "1").seal(false).unwrap();
+    let r = og_cache::Receipt::read(&d.join("S1_outside_calls.tsv"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(r.cache_recipe, 1);
+    assert!(
+        step07(&d, "a.bam")
+            .producer_recipe("outside_calls", 1)
+            .hit()
+            .is_ok()
+    );
+    let Err(Refused(msg)) = step07(&d, "a.bam")
+        .producer_recipe("outside_calls", 2)
+        .hit()
+    else {
+        panic!("outside calls from recipe 1 must not pass once step 36 is at 2");
+    };
+    assert!(
+        msg.contains("older version") && msg.contains("recipe 1, now 2"),
+        "{msg}"
+    );
+    assert!(msg.contains("scripts/36-pgx-consensus.sh S1"), "{msg}");
+    step36_at(&d, "2").seal(false).unwrap();
+    assert!(
+        step07(&d, "a.bam")
+            .producer_recipe("outside_calls", 2)
+            .hit()
+            .is_ok()
+    );
+}
+
+#[test]
+fn a_prerequisite_from_before_receipts_is_older_code_once_its_producer_is_above_1() {
+    let g = scratch("older-snapshot");
+    fs::create_dir_all(g.join("S1")).unwrap();
+    write(&g.join("S1/a.bam"), b"bam A");
+    write(
+        &g.join("S1/S1_outside_calls.tsv"),
+        b"made before the upgrade",
+    );
+    assert!(
+        step07_in(&g, "a.bam")
+            .producer_recipe("outside_calls", 1)
+            .hit()
+            .is_ok()
+    );
+    let Err(Refused(msg)) = step07_in(&g, "a.bam")
+        .producer_recipe("outside_calls", 2)
+        .hit()
+    else {
+        panic!("the snapshot must not vouch for older code's output");
+    };
+    assert!(msg.contains("older version of its step"), "{msg}");
+}

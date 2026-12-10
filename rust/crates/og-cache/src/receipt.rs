@@ -1,6 +1,8 @@
 //! The receipt: `<output>.ogkey`, written beside each output a step seals.
 //!
-//! It holds the step, its recipe, its settings, the id of every input by
+//! It holds the step, its recipe (with its `CACHE_RECIPE` number, images and
+//! og identity in the clear, so a reader can tell output of older code), its
+//! settings, the id of every input by
 //! role, the lineage (each role the output depends on through any chain of
 //! steps, with its id), the digest of every output and the key. It holds no
 //! path, sample name or genotype. The key is the SHA-256 of a canonical text
@@ -25,6 +27,12 @@ pub const SUFFIX: &str = ".ogkey";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Receipt {
     pub step: String,
+    /// The step's `CACHE_RECIPE` number.
+    pub cache_recipe: u64,
+    pub images: Vec<String>,
+    /// og's identity, for a step whose output og computes.
+    pub og: Option<String>,
+    /// [`recipe_hash`] of the three above.
     pub recipe: String,
     pub params: BTreeMap<String, String>,
     /// Every input by role: its id, or None for an optional input that is absent.
@@ -77,11 +85,9 @@ pub fn compute_key(
 
 /// The recipe of a step: its `CACHE_RECIPE` number, its pinned images and,
 /// for a step whose output og computes, og's identity.
-pub fn recipe_hash(number: &str, images: &[String], og: Option<&str>) -> String {
-    let mut images = images.to_vec();
-    images.sort();
-    images.dedup();
-    let mut s = format!("cache_recipe\t{}\n", esc(number));
+pub fn recipe_hash(number: u64, images: &[String], og: Option<&str>) -> String {
+    let images = sorted_images(images);
+    let mut s = format!("cache_recipe\t{number}\n");
     for i in &images {
         s.push_str(&format!("image\t{}\n", esc(i)));
     }
@@ -89,6 +95,14 @@ pub fn recipe_hash(number: &str, images: &[String], og: Option<&str>) -> String 
         s.push_str(&format!("og\t{}\n", esc(og)));
     }
     sha256_hex(s.as_bytes())
+}
+
+/// Images sorted and without repeats, as the recipe counts them.
+pub fn sorted_images(images: &[String]) -> Vec<String> {
+    let mut images = images.to_vec();
+    images.sort();
+    images.dedup();
+    images
 }
 
 impl Receipt {
@@ -113,6 +127,14 @@ impl Receipt {
         let mut o = Map::new();
         o.insert("format".into(), Value::String(FORMAT.into()));
         o.insert("step".into(), Value::String(self.step.clone()));
+        o.insert("cache_recipe".into(), Value::from(self.cache_recipe));
+        o.insert(
+            "images".into(),
+            Value::Array(self.images.iter().cloned().map(Value::String).collect()),
+        );
+        if let Some(og) = &self.og {
+            o.insert("og".into(), Value::String(og.clone()));
+        }
         o.insert("recipe".into(), Value::String(self.recipe.clone()));
         o.insert("params".into(), strings(&self.params));
         o.insert(
@@ -184,8 +206,21 @@ impl Receipt {
                 is_sha256(&sha256).then(|| (k.clone(), FileDigest { sha256, size }))
             })
             .collect::<Option<BTreeMap<_, _>>>()?;
+        let images = o
+            .get("images")?
+            .as_array()?
+            .iter()
+            .map(|v| v.as_str().map(str::to_owned))
+            .collect::<Option<Vec<_>>>()?;
+        let og = match o.get("og") {
+            None => None,
+            Some(v) => Some(v.as_str()?.to_owned()),
+        };
         let r = Receipt {
             step: s("step")?,
+            cache_recipe: o.get("cache_recipe")?.as_u64()?,
+            images,
+            og,
             recipe: s("recipe")?,
             params: strings("params")?,
             inputs,
@@ -195,10 +230,12 @@ impl Receipt {
             this: s("self")?,
             adopted: o.get("adopted").and_then(Value::as_bool).unwrap_or(false),
         };
-        // The key must be the key of what the receipt says; a receipt edited
-        // by hand is no receipt.
+        // The key must be the key of what the receipt says, and the recipe
+        // the hash of its number, images and og; a receipt edited by hand is
+        // no receipt.
         let key = compute_key(&r.step, &r.recipe, &r.params, &r.inputs);
-        (r.key == key && r.outputs.contains_key(&r.this)).then_some(r)
+        let recipe = recipe_hash(r.cache_recipe, &r.images, r.og.as_deref());
+        (r.key == key && r.recipe == recipe && r.outputs.contains_key(&r.this)).then_some(r)
     }
 
     /// The receipt beside `output`: None when there is none or it does not
@@ -228,7 +265,8 @@ mod tests {
         inputs.insert("pon".to_owned(), None);
         let mut params = BTreeMap::new();
         params.insert("intervals".to_owned(), "chip".to_owned());
-        let key = compute_key("29", "r", &params, &inputs);
+        let recipe = recipe_hash(1, &[], None);
+        let key = compute_key("29", &recipe, &params, &inputs);
         let mut outputs = BTreeMap::new();
         outputs.insert(
             "vcf".to_owned(),
@@ -239,7 +277,10 @@ mod tests {
         );
         Receipt {
             step: "29".into(),
-            recipe: "r".into(),
+            cache_recipe: 1,
+            images: Vec::new(),
+            og: None,
+            recipe,
             params,
             inputs,
             lineage: BTreeMap::new(),
@@ -257,6 +298,13 @@ mod tests {
         let edited = r.to_json().replace("\"chip\"", "\"genome\"");
         assert_eq!(Receipt::parse(&edited), None);
         assert_eq!(Receipt::parse("{}"), None);
+        // A number edited to pass as the current recipe: the recipe hash
+        // no longer matches it.
+        let raised = r
+            .to_json()
+            .replace("\"cache_recipe\": 1", "\"cache_recipe\": 2");
+        assert_ne!(raised, r.to_json());
+        assert_eq!(Receipt::parse(&raised), None);
     }
 
     #[test]
@@ -283,8 +331,8 @@ mod tests {
     fn the_recipe_ignores_image_order_and_counts_og_only_when_asked() {
         let i = vec!["b@sha256:2".to_owned(), "a@sha256:1".to_owned()];
         let j = vec!["a@sha256:1".to_owned(), "b@sha256:2".to_owned()];
-        assert_eq!(recipe_hash("1", &i, None), recipe_hash("1", &j, None));
-        assert_ne!(recipe_hash("1", &i, None), recipe_hash("2", &i, None));
-        assert_ne!(recipe_hash("1", &i, None), recipe_hash("1", &i, Some("t")));
+        assert_eq!(recipe_hash(1, &i, None), recipe_hash(1, &j, None));
+        assert_ne!(recipe_hash(1, &i, None), recipe_hash(2, &i, None));
+        assert_ne!(recipe_hash(1, &i, None), recipe_hash(1, &i, Some("t")));
     }
 }
