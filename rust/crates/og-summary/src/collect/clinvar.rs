@@ -75,7 +75,7 @@ pub type HitRecords = (Floor, Vec<Vec<String>>);
 // token keeps HitRecords and all published VCF/TSV fields compatible.
 const ARRAY_ROW: &str = "PGP_OWNGENOME_ARRAY";
 
-/// ClinVar's variation id of the CFTR 5T allele, NM_000492.3(CFTR):c.1210-12T[5].
+/// ClinVar's variation id of the CFTR 5T allele, `NM_000492.3(CFTR):c.1210-12T[5]`.
 pub const CFTR_5T_ID: &str = "242535";
 
 /// What a CFTR 5T hit needs beside its ClinVar classification: its effect
