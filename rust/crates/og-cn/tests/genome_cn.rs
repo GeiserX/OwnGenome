@@ -1997,3 +1997,24 @@ fn the_cyp21a2_mapq0_guard() {
         ("called", "none", "0.100", ".")
     );
 }
+
+#[test]
+fn a_v281l_conversion_reads_as_a_non_classic_allele() {
+    let r = cyp_row();
+    let (bed, pile) = cyp_fixture(&r, 4.0, &[("PSV_V281L", 1.0)]);
+    let b = cyp_call(&bed, &pile, 0.1);
+    assert_eq!(
+        (b.v("finding"), b.conversion_sites()),
+        (Some("conversion"), vec!["PSV_V281L"])
+    );
+    let reading = b.v("reading").unwrap_or_default();
+    assert!(
+        reading.contains("p.V281L, exon 7, a non-classic (mild) CAH allele"),
+        "{reading}"
+    );
+    // A classic site carries no such label.
+    let (bed, pile) = cyp_fixture(&r, 4.0, &[("PSV_I172N", 1.0)]);
+    let classic = cyp_call(&bed, &pile, 0.1);
+    let reading = classic.v("reading").unwrap_or_default();
+    assert!(!reading.contains("non-classic"), "{reading}");
+}

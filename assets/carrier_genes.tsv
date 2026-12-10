@@ -1096,7 +1096,7 @@ C2	chr6	31897785	31945677	AR	Orphanet	Immunodeficiency due to a classical compon
 SKIC2	chr6	31959025	31969852	AR	Orphanet	Trichohepatoenteric syndrome	.	.
 C4A	chr6	31981991	32005247	AR	Orphanet	Immunodeficiency due to a classical component pathway complement deficiency	.	.
 C4B	chr6	32014725	32035975	AR	Orphanet	Immunodeficiency due to a classical component pathway complement deficiency	.	.
-CYP21A2	chr6	32038297	32042321	AR	ACMG	Congenital adrenal hyperplasia due to 21-hydroxylase deficiency	.	.
+CYP21A2	chr6	32038297	32042321	AR	ACMG	Congenital adrenal hyperplasia due to 21-hydroxylase deficiency	hypomorph chr6:32040110:G:T p.Val282Leu (V281L), non-classic (mild) CAH	.
 TNXB	chr6	32041153	32115334	AR	ACMG	Ehlers-Danlos-like syndrome due to tenascin-X deficiency	.	.
 TAP2	chr6	32821833	32838802	AR	Orphanet	Immunodeficiency by defective expression of MHC class I	.	.
 PSMB8	chr6	32840717	32844679	AR	Orphanet	Proteasome-associated autoinflammatory syndrome	.	.
