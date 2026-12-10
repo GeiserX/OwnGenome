@@ -131,7 +131,7 @@ After FilterMutectCalls, each variant gets a FILTER status:
 | `weak_evidence` | Low quality scores / insufficient reads supporting the variant |
 | `strand_bias` | Variant reads come overwhelmingly from one strand (artifact signal) |
 | `contamination` | Possible sample contamination |
-| `orientation` | Orientation bias artifact (common in FFPE samples, rare in saliva or blood WGS) |
+| `orientation` | Read-orientation bias from DNA damage before sequencing: oxidation during library preparation (8-oxoG, G>T/C>A) in any sample, deamination (C>T) in FFPE. Expected at low VAF in blood and saliva WGS too: treat it as an artifact |
 
 ### Allele Fraction (AF) Interpretation
 
