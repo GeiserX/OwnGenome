@@ -1,1 +1,1 @@
-8582 Y positions of the current tree (4000 branches)
+8582 Y positions of the current tree (4000 branches; no chrY callable mask at big/callable_mask_chrY.fasta.gz, so positions in repeated chrY sequence are read too: run scripts/setup.sh --yleaf-data again)
