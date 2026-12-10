@@ -1,0 +1,1 @@
+- The mtDNA copy-number note no longer says an exome gives no number: an exome can pass the read floor and still get one, and that number means nothing for an exome.
