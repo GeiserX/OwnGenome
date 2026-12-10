@@ -14963,7 +14963,7 @@
        "af": "0.40",
        "clinvar_id": "9589",
        "clinvar_significance": "Pathogenic",
-       "clinvar_review": "criteria",
+       "clinvar_review": "criteria_provided,_single_submitter",
        "clinvar_condition": "MELAS",
        "gnomad_af_hom": "0",
        "gnomad_af_het": "0",

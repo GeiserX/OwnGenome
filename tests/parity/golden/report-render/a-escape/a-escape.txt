@@ -131,7 +131,7 @@
   Annotation (mito/S_chrM_annotated.tsv): ClinVar 2026-10-01; gnomAD not annotated: no file
   ClinVar pathogenic or likely pathogenic: 1
   Heteroplasmic, or in ClinVar with a class other than benign:
-    chrM:3243 A>G  AF 0.40  ClinVar Pathogenic (criteria; MELAS)  gnomAD AF hom 0, het 0
+    chrM:3243 A>G  AF 0.40  ClinVar Pathogenic (criteria_provided,_single_submitter; MELAS)  gnomAD AF hom 0, het 0
     chrM:302 A>AC  AF 0.3  not in ClinVar  not in gnomAD  poly-C tract; origin edge
     chrM:500 C>T  AF 0.99  ClinVar Uncertain_significance (.; .)  not in gnomAD  origin edge
   Confirmed disease variants (assets/mito_confirmed.tsv): 2

@@ -961,6 +961,89 @@ mod tests {
         ])));
     }
 
+    /// The live mito card and headline of a synthetic sample whose only
+    /// ClinVar P/LP chrM records have no star, from `og summary collect`'s
+    /// own reading of its folder.
+    fn zero_star_mito_card(haplocheck: Option<&str>) -> (Adapter, (String, &'static str)) {
+        use og_summary::collect::{Group, Input};
+        use std::io::Write;
+        use std::path::Path;
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let sample = std::env::temp_dir().join(format!(
+            "og-live-zero-star-{}-{}",
+            std::process::id(),
+            haplocheck.is_some()
+        ));
+        std::fs::create_dir_all(sample.join("mito")).unwrap();
+        let mut vcf = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        vcf.write_all(
+            b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+              chrM\t5000\t.\tC\tT\t50\tPASS\t.\tGT:AF\t0/1:0.40\n\
+              chrM\t5001\t.\tC\tT\t50\tPASS\t.\tGT:AF\t0/1:0.40\n",
+        )
+        .unwrap();
+        std::fs::write(
+            sample.join("mito/S_chrM_filtered.vcf.gz"),
+            vcf.finish().unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            sample.join("mito/S_chrM_annotated.tsv"),
+            "# clinvar\t2026-10-01\t-\n# gnomad\tv3.1\t-\n\
+             chrom\tpos\tref\talt\tfilter\taf\tclinvar_id\tclinvar_significance\tclinvar_review\t\
+             clinvar_condition\tgnomad_af_hom\tgnomad_af_het\tgnomad_max_hl\n\
+             chrM\t5000\tC\tT\tPASS\t0.4\t1\tPathogenic\tno_assertion_criteria_provided\tTetralogy_of_Fallot\t0\t0\t0\n\
+             chrM\t5001\tC\tT\tPASS\t0.4\t2\tLikely_pathogenic\tno_classification_for_the_single_variant\tTetralogy_of_Fallot\t0\t0\t0\n",
+        )
+        .unwrap();
+        if let Some(check) = haplocheck {
+            std::fs::write(sample.join("mito/S_haplocheck.txt"), check).unwrap();
+        }
+        let collected = og_summary::collect::collect(&Input {
+            sample: "S".into(),
+            sample_dir: sample.display().to_string(),
+            declared_sex: None,
+            assets: root.join("assets").display().to_string(),
+            group: Group::C,
+            tables: root.join("bin").display().to_string(),
+        })
+        .unwrap()
+        .to_json();
+        std::fs::remove_dir_all(&sample).unwrap();
+        let text = pycompat::json::dumps(&collected, &Default::default()).unwrap();
+        let summary = Summary::parse(&text).unwrap();
+        let section = get(get(&collected, "sections").unwrap(), "mito")
+            .unwrap()
+            .clone();
+        let shown = card("mito", &summary).unwrap();
+        let headline = crate::state::headline("mito", Some(&section), &summary).unwrap();
+        (shown, headline)
+    }
+
+    #[test]
+    fn zero_star_mito_clinvar_records_raise_no_live_attention() {
+        // A Haplocheck report that found no contamination: the records
+        // would count. No report: their origin would need review.
+        for check in [
+            Some("Sample\tContamination Status\tContamination Level\nS\tNO\t0.00\n"),
+            None,
+        ] {
+            let (shown, (headline, tone)) = zero_star_mito_card(check);
+            assert_eq!(
+                (shown.attention, tone),
+                (false, "info"),
+                "{check:?}: {headline}"
+            );
+            assert!(
+                shown
+                    .facts
+                    .contains(&strings(["ClinVar pathogenic or likely pathogenic", "0",])),
+                "{check:?}"
+            );
+        }
+    }
+
     #[test]
     fn possible_chip_keeps_the_inherited_variant_evidence() {
         let summary = parse(
