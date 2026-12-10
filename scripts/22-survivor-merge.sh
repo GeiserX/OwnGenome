@@ -124,6 +124,8 @@ for c in "${CALLERS[@]}"; do
   # after the input samples, and three columns all named after the sample
   # would be one name three times. og prints what it left out.
   # CNVpytor's VCF writes int(pN), so its gap fraction comes from the table.
+  # A VCF made above from the table declares pytorPN Float: og reads that
+  # value itself, since it writes POS 1 where CNVpytor's VCF writes 2.
   TABLE=()
   if [ "$name" = cnvpytor ] && [ -f "$CNV_TXT" ]; then
     TABLE=(--cnvpytor-table "$(cpath "$CNV_TXT")")

@@ -28,10 +28,14 @@
 //!   depth there says little. The gap fraction is the table's pN (column
 //!   10), as step 05 reads it: CNVpytor 1.3.2 writes `int(pN)` into its
 //!   VCF's `pytorPN` (declared `Type=Integer`), so a call with 0.8 of its
-//!   bases in gaps reads 0 there. Without the table, `pytorPN` is read only
-//!   from a VCF whose header declares it `Type=Float` (the VCF step 22 makes
-//!   from the table), and no other CNVpytor call votes. The sample's sex is
-//!   not known here, so that rule's female chrY part does not apply.
+//!   bases in gaps reads 0 there. A VCF whose header declares `pytorPN`
+//!   `Type=Float` (the VCF step 22 makes from the table) carries the
+//!   fraction itself, so its own `pytorPN` is read, with or without the
+//!   table: that VCF writes POS 1 for a table call starting at 1, where
+//!   CNVpytor's own VCF writes 2, so the table join would miss it. A
+//!   `pytorPN` outside 0 to 1 (a negative sentinel, say) is no fraction, and
+//!   that call does not vote. No other CNVpytor call votes. The sample's sex
+//!   is not known here, so that rule's female chrY part does not apply.
 //!
 //! The kept records are written as plain text with one sample column named
 //! after the caller: SURVIVOR names its output columns after the input
@@ -115,7 +119,8 @@ fn info_number(info: &str, key: &str) -> f64 {
 pub enum GapFraction<'a> {
     /// Step 18's table, by contig, type, POS and END.
     Table(&'a CnvGaps),
-    /// The VCF's `pytorPN`, declared `Type=Float`: a fraction.
+    /// The VCF's `pytorPN`, declared `Type=Float`: a fraction, read only
+    /// when it is from 0 to 1.
     Vcf,
     /// Neither: CNVpytor's own VCF writes `int(pN)`, which cannot tell.
     Unknown,
@@ -145,7 +150,9 @@ pub fn verdict(fields: &[&str], cnvpytor: bool, gaps: GapFraction<'_>) -> Option
         // The table's pN, not the VCF's pytorPN, which CNVpytor truncates.
         let pn = match gaps {
             GapFraction::Table(g) => native_pn(g, fields),
-            GapFraction::Vcf => Some(info_number(info, "pytorPN")).filter(|v| !v.is_nan()),
+            GapFraction::Vcf => {
+                Some(info_number(info, "pytorPN")).filter(|v| (0.0..=1.0).contains(v))
+            }
             GapFraction::Unknown => None,
         };
         let start = fields[1].parse::<i128>().unwrap_or(0);
@@ -260,9 +267,11 @@ pub fn prep(
             return Err(Error::Short(path.to_owned(), i + 1));
         }
         c.records += 1;
+        // A Float pytorPN is the table's own fraction: it wins over the
+        // table join, which keys a call starting at 1 under POS 2.
         let source = match gaps {
+            _ if pn_float => GapFraction::Vcf,
             Some(g) => GapFraction::Table(g),
-            None if pn_float => GapFraction::Vcf,
             None => GapFraction::Unknown,
         };
         match verdict(&f, cnvpytor, source) {

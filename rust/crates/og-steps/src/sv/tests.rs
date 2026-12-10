@@ -1167,6 +1167,68 @@ fn cnvpytor_votes_only_outside_gaps_and_masked_bands() {
     assert_eq!(c.kept, 4);
 }
 
+/// The VCF step 22 makes from the table declares pytorPN Float and holds
+/// the table's own fraction. It writes POS 1 for a table call starting at
+/// 1, where CNVpytor's own VCF writes 2, so the table join (which step 22
+/// passes too) would miss that call: the VCF's own value is read instead.
+/// A Float pytorPN outside 0 to 1 is no fraction and gives no vote.
+#[test]
+fn a_table_made_cnvpytor_vcf_reads_its_own_fraction() {
+    let rec = |id: &str, pos: u64, end: u64, pn: &str| {
+        format!(
+            "chr20\t{pos}\t{id}\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END={end};SVLEN=-{};pytorP1=1e-08;pytorQ0=0.01;pytorPN={pn}\tGT\t./.\n",
+            end - pos
+        )
+    };
+    let from_table = [
+        CNV_HEAD.to_owned(),
+        rec("START1", 1, 5000, "0.1"),
+        rec("CLEAN", 11000, 15000, "0"),
+        rec("GAPS", 21000, 25000, "0.8"),
+        rec("NEGATIVE", 31000, 35000, "-1"),
+        rec("ABOVE1", 41000, 45000, "1.5"),
+        rec("NAN", 51000, 55000, "nan"),
+    ]
+    .concat();
+    let table = "deletion\tchr20:1-5000\t5000\t0.5\t1e-08\t0\t0\t0\t0.01\t0.1\t1000\n\
+                 deletion\tchr20:11000-15000\t4001\t0.5\t1e-08\t0\t0\t0\t0.01\t0\t1000\n\
+                 deletion\tchr20:21000-25000\t4001\t0.5\t1e-08\t0\t0\t0\t0.01\t0.8\t1000\n\
+                 deletion\tchr20:31000-35000\t4001\t0.5\t1e-08\t0\t0\t0\t0.01\t0\t1000\n";
+    let gaps = read_cnv_gaps(table.as_bytes()).unwrap();
+    // Red first: before this, START1 had no vote with the table (the join
+    // looks for POS 2) and NEGATIVE voted without it.
+    for gaps in [Some(&gaps), None] {
+        let (out, c) = prep_with(&from_table, "cnvpytor", gaps);
+        assert_eq!(ids(&out), ["START1", "CLEAN"], "table: {}", gaps.is_some());
+        assert_eq!((c.kept, c.region), (2, 4));
+    }
+    // The CLI path step 22's script takes: the table-made VCF and the table.
+    let d = scratch("svprep-float-pos1");
+    let input = put(&d, "S_cnvs.vcf", &from_table);
+    let table = put(&d, "S_cnvs.txt", table);
+    let out = d.join("cnvpytor.vcf").to_string_lossy().into_owned();
+    let argv: Vec<String> = [
+        "--caller",
+        "cnvpytor",
+        "--cnvpytor-table",
+        &table,
+        &input,
+        &out,
+    ]
+    .iter()
+    .map(|s| (*s).to_owned())
+    .collect();
+    let (mut o, mut e) = (Vec::new(), Vec::new());
+    let code = survivor_prep::cli(&argv, &mut o, &mut e);
+    let err = String::from_utf8(e).unwrap();
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        ids(&std::fs::read_to_string(&out).unwrap()),
+        ["START1", "CLEAN"]
+    );
+    assert!(err.contains("4 on reference gaps"), "{err}");
+}
+
 #[test]
 fn a_header_without_gt_or_samples_does_not_stop_it() {
     // Sites only and no GT declared: SURVIVOR still gets a GT column.
