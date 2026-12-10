@@ -283,7 +283,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 }
                 r.extend(row(l, &["ci", "sizing"]));
                 r.push(if truthy(zone) {
-                    format!("{} ({})", text(val(l, "zone_label")), text(zone))
+                    repeats::zone_text(l)?.unwrap_or_else(|| ".".into())
                 } else {
                     ".".into()
                 });
@@ -607,7 +607,12 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 Some("pre_mutation") => "catalog intermediate size band".to_owned(),
                 Some("full_mutation") => "full-mutation range".to_owned(),
                 Some(s) => s.replace('_', " "),
-                None => format!("{} range", text_or(val(l, "zone_label"), "intermediate")),
+                // The class only: the label's reassurance (not disease-causing)
+                // is about one allele, and the zone column names that allele.
+                None => {
+                    let label = text_or(val(l, "zone_label"), "intermediate");
+                    format!("{} range", label.split(" (").next().unwrap_or(&label))
+                }
             };
             let count = if truthy(val(l, "repeat_count")) {
                 repeats::count(l)?
