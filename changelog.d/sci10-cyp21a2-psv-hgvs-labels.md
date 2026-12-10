@@ -1,0 +1,1 @@
+- The CYP21A2 copy-number reading now names its coding PSV sites in NM_000500.9 HGVS with the legacy name marked, for example c.713T>A (p.Val238Glu, legacy V237E). The c.713 site no longer reads as the whole exon 6 cluster: it is one of that cluster's three sites, and the other two are not read.
