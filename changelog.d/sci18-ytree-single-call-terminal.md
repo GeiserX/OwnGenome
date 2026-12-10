@@ -1,0 +1,1 @@
+- The current-tree Y placement now reads only tree SNPs inside the chrY callable mask, the same mask the private-SNP list uses. One "derived" call in repeated chrY sequence, which is mostly a difference between near-identical copies, can no longer set the terminal branch. A tree folder without the mask keeps every SNP, and the step line says to run `setup.sh --yleaf-data` again.
