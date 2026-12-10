@@ -1,0 +1,3 @@
+
+# Intentional pgx-parse expectations after step 27 leaves out ClinVar hits older than the VCF.
+pgx-parse	contra-no-hits	out/CONTRA_NO_HITS_cpic_recommendations.txt	the not-checked line also covers a ClinVar hits table older than the VCF, which step 27 leaves out
