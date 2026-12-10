@@ -2,7 +2,10 @@
 //! reads the first sample column only, so a joint VCF with the asked-for
 //! person in a later column would answer with another person's genotype
 //! under their name. The lookup refuses a genotype or annotation file with
-//! more than one sample column, plain, streamed or read through an index.
+//! more than one sample column, plain, streamed or read through an index. It
+//! also refuses a file that cannot say whose genotypes it holds (no or a
+//! malformed `#CHROM` line, or no sample column), and, when told the sample's
+//! name, a file whose one sample has another name and is not a given alias.
 
 use std::fs::{self, File};
 use std::io::Write;
@@ -160,4 +163,152 @@ fn genotype_and_annotation_files_of_different_samples_are_refused() {
     ]);
     assert_eq!(rc, 0, "{out}{err}");
     assert!(out.contains("genotype: T/T"), "{out}");
+}
+
+/// The record of `vcf` at chr20:100 under `header` instead of the VCF's own.
+fn with_header(header: &str, record: &str) -> String {
+    format!("{header}chr20\t100\t.\tA\tT\t30\tPASS\t.{record}\n")
+}
+
+/// The lookup stopped on `err` before it printed any genotype or variant.
+fn stopped(rc: u8, out: &str, err: &str, why: &str) {
+    assert_ne!(rc, 0, "{out}{err}");
+    assert!(!out.contains("genotype: "), "{out}");
+    assert!(!out.contains("variant: "), "{out}");
+    assert!(err.contains(why), "{err}");
+}
+
+/// A genotype file with no `#CHROM` line, or a malformed one, does not say
+/// whose genotypes it holds. Before, its first column was read as anyone's.
+#[test]
+fn a_headerless_or_malformed_genotype_file_is_refused() {
+    let d = dir("rv_lookup_one_sample_headerless");
+    let cases = [
+        ("bare.vcf", with_header("", "\tGT:GQ\t0/1:30")),
+        (
+            "no_chrom.vcf",
+            with_header("##fileformat=VCFv4.2\n", "\tGT:GQ\t0/1:30"),
+        ),
+        (
+            "no_format.vcf",
+            with_header(
+                "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tSYNTH_A\n",
+                "\tGT:GQ\t0/1:30",
+            ),
+        ),
+        (
+            "short.vcf",
+            with_header("##fileformat=VCFv4.2\n#CHROM\tPOS\n", "\tGT:GQ\t0/1:30"),
+        ),
+    ];
+    for (name, text) in cases {
+        let path = d.join(name);
+        fs::write(&path, &text).unwrap();
+        let (rc, out, err) = lookup(&["--gvcf", path.to_str().unwrap()]);
+        stopped(rc, &out, &err, "has no VCF header line");
+    }
+}
+
+/// A sites-only VCF holds no one's genotype, as the genotype file or as the
+/// annotated VCF beside it.
+#[test]
+fn a_sites_only_file_is_refused() {
+    let d = dir("rv_lookup_one_sample_sites_only");
+    let fixed = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO";
+    let sites = d.join("sites.vcf");
+    fs::write(&sites, with_header(&format!("{fixed}\n"), "")).unwrap();
+    let format_only = d.join("format_only.vcf");
+    fs::write(
+        &format_only,
+        with_header(&format!("{fixed}\tFORMAT\n"), "\tGT:GQ"),
+    )
+    .unwrap();
+    for path in [&sites, &format_only] {
+        let (rc, out, err) = lookup(&["--gvcf", path.to_str().unwrap()]);
+        stopped(rc, &out, &err, "has no sample column");
+    }
+
+    let one = d.join("one.vcf");
+    fs::write(&one, vcf(&["SYNTH_B"], &["0/1"])).unwrap();
+    let (rc, out, err) = lookup(&[
+        "--gvcf",
+        one.to_str().unwrap(),
+        "--annotated",
+        sites.to_str().unwrap(),
+    ]);
+    stopped(rc, &out, &err, "has no sample column");
+}
+
+/// Told whose genotype to read, the lookup refuses a one-sample file of
+/// another name: it would print that person's genotype under the asked-for
+/// name. A provider's id given as an alias is the same person and answers.
+#[test]
+fn a_named_sample_must_match_the_file_or_an_alias() {
+    let d = dir("rv_lookup_one_sample_named");
+    let b = d.join("b.vcf");
+    fs::write(&b, vcf(&["SYNTH_B"], &["0/1"])).unwrap();
+    let b = b.to_str().unwrap();
+
+    let (rc, out, err) = lookup(&["--gvcf", b, "--sample", "SYNTH_A"]);
+    stopped(rc, &out, &err, "holds sample SYNTH_B, not SYNTH_A");
+    assert!(err.contains("--sample-alias SYNTH_B"), "{err}");
+
+    let (rc, out, err) = lookup(&[
+        "--gvcf",
+        b,
+        "--sample",
+        "SYNTH_A",
+        "--sample-alias",
+        "VENDOR_9",
+    ]);
+    stopped(rc, &out, &err, "not SYNTH_A or VENDOR_9");
+
+    for extra in [
+        &["--sample", "SYNTH_B"][..],
+        &["--sample", "SYNTH_A", "--sample-alias", "SYNTH_B"][..],
+    ] {
+        let mut args = vec!["--gvcf", b];
+        args.extend_from_slice(extra);
+        let (rc, out, err) = lookup(&args);
+        assert_eq!(rc, 0, "{out}{err}");
+        assert!(
+            out.contains("genotype: A/T (heterozygous; REF A, ALT T)"),
+            "{out}"
+        );
+    }
+
+    // The report half takes the same names.
+    let report = |sample: &str| {
+        let args: Vec<String> = [
+            "report",
+            "--query",
+            "chr20:100",
+            "--kind",
+            "site",
+            "--chrom",
+            "chr20",
+            "--start",
+            "100",
+            "--end",
+            "100",
+            "--gvcf",
+            b,
+            "--sample",
+            sample,
+        ]
+        .map(String::from)
+        .to_vec();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let rc = og_lookup::cli(&args, &mut out, &mut err);
+        (
+            rc,
+            String::from_utf8(out).unwrap(),
+            String::from_utf8(err).unwrap(),
+        )
+    };
+    let (rc, out, err) = report("SYNTH_A");
+    stopped(rc, &out, &err, "holds sample SYNTH_B, not SYNTH_A");
+    let (rc, out, err) = report("SYNTH_B");
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(out.contains("genotype: A/T"), "{out}");
 }

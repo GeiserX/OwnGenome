@@ -293,7 +293,6 @@ pub struct Span<'a> {
 /// the region's chromosome is not trusted either: the file may have gained
 /// that chromosome after the index was built.
 pub fn read(path: &str, span: Span, note: &mut dyn Write) -> Result<Region, Error> {
-    sole_sample(path)?;
     {
         let index = [".tbi", ".csi"]
             .iter()
@@ -330,34 +329,52 @@ pub fn read(path: &str, span: Span, note: &mut dyn Write) -> Result<Region, Erro
     read_stream(path, span)
 }
 
-/// The one sample a VCF's `#CHROM` line names, or `None` when it has no
-/// sample column. Refuses a VCF that names more than one: a record's
-/// genotype is read from the first sample column only, so a joint VCF would
-/// answer with that column's person whoever the lookup is for.
-pub fn sole_sample(path: &str) -> Result<Option<String>, Error> {
+/// The VCF header line's fixed column names (VCF v4.5, section 1.5), then
+/// FORMAT before the sample columns.
+const HEADER: [&str; 9] = [
+    "#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO", "FORMAT",
+];
+
+/// The one sample the `#CHROM` header line of `path` names. A record's
+/// genotype is read from the first sample column only, so the lookup must
+/// know whose it is. It refuses a file whose `#CHROM` line is missing or
+/// malformed (a headerless file cannot say whose genotypes it holds), a
+/// sites-only file with no sample column, and a joint VCF with more than
+/// one sample, whose first column may be another person.
+pub fn sole_sample(path: &str) -> Result<String, Error> {
     let file = og_io::open(path).map_err(|e| Error::io(&e, path))?;
+    let mut header = None;
     for line in Lines::new(file, Utf8::Replace) {
         let line = line.map_err(|e| Error::io(&e, path))?;
-        if !line.starts_with('#') {
+        if !line.starts_with("##") {
+            header = Some(line);
             break;
         }
-        if line.starts_with("#CHROM") {
-            let samples: Vec<&str> = line
-                .trim_end_matches(['\r', '\n'])
-                .split('\t')
-                .skip(9)
-                .collect();
-            if samples.len() > 1 {
-                return Err(Error::other(format!(
-                    "{path} holds {} samples ({}); a lookup reads one person's genotypes, so give it a VCF with one sample (bcftools view -s NAME)",
-                    samples.len(),
-                    samples.join(", ")
-                )));
-            }
-            return Ok(samples.first().map(|s| (*s).to_owned()));
-        }
     }
-    Ok(None)
+    let line = header.unwrap_or_default();
+    let line = line.trim_end_matches(['\r', '\n']);
+    let cols: Vec<&str> = line.split('\t').collect();
+    let fixed = cols.len().min(HEADER.len());
+    if fixed < 8 || cols[..fixed] != HEADER[..fixed] {
+        return Err(Error::other(format!(
+            "{path} has no VCF header line (#CHROM POS ID REF ALT QUAL FILTER INFO FORMAT SAMPLE) before its records, so it does not say whose genotypes it holds; a lookup reads one named sample's genotypes"
+        )));
+    }
+    let samples = &cols[fixed..];
+    match samples {
+        [] => Err(Error::other(format!(
+            "{path} has no sample column (a sites-only VCF), so it holds no genotype of anyone; a lookup reads one named sample's genotypes, so give it that sample's VCF"
+        ))),
+        [one] if !one.is_empty() => Ok((*one).to_owned()),
+        [_] => Err(Error::other(format!(
+            "{path} names an empty sample on its #CHROM line; a lookup reads one named sample's genotypes"
+        ))),
+        _ => Err(Error::other(format!(
+            "{path} holds {} samples ({}); a lookup reads one person's genotypes, so give it a VCF with one sample (bcftools view -s NAME)",
+            samples.len(),
+            samples.join(", ")
+        ))),
+    }
 }
 
 /// Whether `index` was last written before `path`, the way og-bloodtype
