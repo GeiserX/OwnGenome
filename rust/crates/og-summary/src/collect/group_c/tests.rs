@@ -678,6 +678,45 @@ fn clinical_repeat_policy_preserves_unresolved_size_and_excludes_old_refuted_gra
 }
 
 #[test]
+fn cbl_fragile_site_expansion_is_a_review_for_children_not_an_action() {
+    for (so, n, raw, wanted, note) in [
+        (
+            "SPANNING",
+            120,
+            "full_mutation",
+            "review",
+            "new 11q deletion in a child",
+        ),
+        ("INREPEAT", 120, "full_mutation", "uncertain", "FRA11B"),
+        ("SPANNING", 60, "normal", "", ""),
+    ] {
+        let d = Dir::new("repeat-cbl");
+        d.put(
+            "S/expansion_hunter/S_eh_stranger.vcf",
+            format!(
+                "chr11\t119206289\t.\tC\t<STR{n}>\t.\tPASS\tREPID=CBL;STR_STATUS={raw};STR_NORMAL_MAX=79;STR_PATHOLOGIC_MIN=101\tGT:REPCN:REPCI:SO:ADSP\t0/1:20/{n}:20-20/{n}-{n}:SPANNING/{so}:8/8\n"
+            ),
+        );
+        let v = summary(&d, None);
+        let locus = at(&v, &["sections", "expansions", "data", "loci", "0"]);
+        let Value::Object(fields) = locus else {
+            panic!("expected locus object")
+        };
+        assert_eq!(text(at(locus, &["status"])), raw, "{so} {n}");
+        assert_eq!(
+            fields.get("clinical_status").map_or("", text),
+            wanted,
+            "{so} {n}"
+        );
+        let said = fields.get("clinical_note").map_or("", text);
+        assert!(said.contains(note), "{so} {n}: {said}");
+        if !wanted.is_empty() {
+            assert!(said.contains("does not cause Jacobsen syndrome in the person"));
+        }
+    }
+}
+
+#[test]
 fn bundled_catalog_repeat_keeps_its_stranger_grade() {
     // Stranger's bundled GRCh38 catalog grades DIP2B, and its records carry
     // no STRchive source, so the collector keeps the flag.
