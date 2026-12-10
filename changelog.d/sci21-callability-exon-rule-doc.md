@@ -1,0 +1,1 @@
+- The results guide now gives the full rule for "Genes this genome could not read reliably": a gene is listed when fewer than 90% of its bases, or of the bases of any one coding exon, had 10 or more reads of mapping quality 20 or more.
