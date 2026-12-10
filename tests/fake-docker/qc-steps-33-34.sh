@@ -64,10 +64,10 @@ case "$*" in
       ped_code=$(awk -F'\t' '{print $5; exit}' "$(host_path "$ped")")
       case "$ped_code" in 1) ped_sex=male ;; 2) ped_sex=female ;; *) ped_sex=unknown ;; esac
     fi
-    printf '#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\toriginal_pedigree_sex\tgt_depth_mean\tn_hom_ref\tn_het\tn_hom_alt\tX_depth_mean\tX_n\tX_hom_ref\tX_het\tX_hom_alt\tY_depth_mean\tY_n\n%s\t%s\t-9\t-9\t%s\t-9\t%s\t30.0\t%s\t%s\t%s\t15.0\t%s\t40\t%s\t260\t14.0\t17\n' \
+    printf '#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\toriginal_pedigree_sex\tgt_depth_mean\tn_hom_ref\tn_het\tn_hom_alt\tX_depth_mean\tX_n\tX_hom_ref\tX_het\tX_hom_alt\tY_depth_mean\tY_n\n%s\t%s\t-9\t-9\t%s\t-9\t%s\t30.0\t%s\t%s\t%s\t15.0\t%s\t40\t%s\t260\t%s\t%s\n' \
       "${FAKE_SM:-sample1}" "${FAKE_SM:-sample1}" "${FAKE_SOMALIER_SEX:-$ped_code}" "$ped_sex" \
       "${FAKE_HOM_REF:-5000}" "${FAKE_HET:-6000}" "${FAKE_HOM_ALT:-4000}" \
-      "${FAKE_X_N:-300}" "${FAKE_X_HET:-0}" > "${o}samples.tsv"
+      "${FAKE_X_N:-300}" "${FAKE_X_HET:-0}" "${FAKE_Y_DEPTH:-14.0}" "${FAKE_Y_N:-17}" > "${o}samples.tsv"
     # FAKE_PAIRS: the pair rows (\t and \n escapes), with n, the sites the
     # pair shares, as og qc sample reads it.
     if [ -n "${FAKE_PAIRS:-}" ]; then
@@ -182,11 +182,17 @@ FAKE_HOM_REF=100 FAKE_HET=120 FAKE_HOM_ALT=80 FAKE_PAIRS='sample1\tT\t0.99\t0\t3
 output_has qc-pair-uncertain '^Possible match to: T \(0\.99\)$'
 output_lacks qc-pair-uncertain 'The same person as'
 
-FAKE_SOMALIER_SEX=-9 run_expect 0 qc-unknown "${SCRIPTS}/33-sample-qc.sh" sample1 female
+FAKE_SOMALIER_SEX=-9 FAKE_Y_DEPTH=0.3 run_expect 0 qc-unknown "${SCRIPTS}/33-sample-qc.sh" sample1 female
 output_has qc-unknown 'Sex check: not done \(somalier could not tell the sex'
 
-# 2 chrX sites: somalier keeps the pedigree's male, which is no call from the reads
-FAKE_X_N=2 run_expect 0 qc-ped-kept "${SCRIPTS}/33-sample-qc.sh" sample1 male
+# chrX cannot tell, but chrY has a full dosage over 17 sites: a declared
+# female is a mismatch from chrY depth alone
+FAKE_SOMALIER_SEX=-9 run_expect 1 qc-y-only "${SCRIPTS}/33-sample-qc.sh" sample1 female
+output_has qc-y-only "SEX CHECK MISMATCH: declared female, somalier infers male"
+
+# 2 chrX sites and 1 chrY site: somalier keeps the pedigree's male, which is no
+# call from the reads
+FAKE_X_N=2 FAKE_Y_N=1 run_expect 0 qc-ped-kept "${SCRIPTS}/33-sample-qc.sh" sample1 male
 output_has qc-ped-kept 'Sex check: not done \(somalier could not tell the sex from 2 chrX sites'
 [ "$(tval inferred_sex)" = unknown ] || fail "the pedigree's sex somalier kept was read as its call: $(tval inferred_sex)"
 
@@ -210,7 +216,7 @@ output_has qc-x-and-y 'Sex check: not done \(chrX is heterozygous like a female 
 FAKE_SOMALIER_SEX=-2 FAKE_X_HET=150 run_expect 0 qc-x-and-y-undeclared "${SCRIPTS}/33-sample-qc.sh" sample1
 output_has qc-x-and-y-undeclared 'Sex check: not done \(chrX is heterozygous like a female sample but chrY has reads'
 
-FAKE_SOMALIER_SEX=2 FAKE_FREEMIX=0.12 run_expect 0 qc-contaminated "${SCRIPTS}/33-sample-qc.sh" sample1 female
+FAKE_SOMALIER_SEX=2 FAKE_X_HET=150 FAKE_Y_DEPTH=0.3 FAKE_FREEMIX=0.12 run_expect 0 qc-contaminated "${SCRIPTS}/33-sample-qc.sh" sample1 female
 output_has qc-contaminated 'FREEMIX 0\.1200 is above 0\.03: about 12% of the reads may come'
 [ "$(tval contamination)" = warn ] || fail "FREEMIX 0.12 was not reported as a warning"
 
