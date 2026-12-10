@@ -550,7 +550,8 @@ fn residual() -> [String; 10] {
         "A variant both partners inherited from a common ancestor: partners who are related, or who come from \
          the same small community, can share one that is rare, private to the family or of uncertain \
          significance, and only ClinVar's pathogenic and likely pathogenic changes in the listed genes count \
-         here."
+         here. For partners who are second cousins or closer, ACMG suggests broader carrier testing (its tier \
+         4, near the whole exome) than this screen of listed genes."
             .to_owned(),
     ]
 }
@@ -582,12 +583,32 @@ pub struct Report<'a> {
     pub shared_cn: &'a [String],
     /// The note for partners who are related ([`crate::related`]), or None.
     pub ancestry: Option<&'a str>,
+    /// The relatedness somalier measured for the pair, and the words the
+    /// shared-findings heading adds when it is third degree or closer
+    /// ([`crate::related::Relationships::measured`]).
+    pub relatedness: Option<(&'a str, Option<&'a str>)>,
 }
 
 impl Report<'_> {
     fn section(&self, out: &mut Vec<String>, title: &str, keep: Outcome, none: &str) {
+        self.section_with(out, title, &[], keep, none);
+    }
+
+    /// [`Self::section`] with `lead` lines printed under the heading.
+    fn section_with(
+        &self,
+        out: &mut Vec<String>,
+        title: &str,
+        lead: &[&str],
+        keep: Outcome,
+        none: &str,
+    ) {
         out.push(format!("## {title}"));
         out.push(String::new());
+        for l in lead {
+            out.push((*l).to_owned());
+            out.push(String::new());
+        }
         let sel: Vec<&Row> = self.rows.iter().filter(|r| r.outcome == keep).collect();
         if sel.is_empty() {
             out.push(none.to_owned());
@@ -643,12 +664,14 @@ impl Report<'_> {
         } else {
             "No listed non-X-linked gene has findings in both partners in the gene table. See the read-depth candidates below."
         };
-        self.section(
-            &mut out,
-            "Shared findings in non-X-linked genes",
-            Outcome::Shared,
-            shared_none,
-        );
+        let shared_title = match self.relatedness {
+            Some((_, Some(how))) => {
+                format!("Shared findings in non-X-linked genes (related partners: {how})")
+            }
+            _ => "Shared findings in non-X-linked genes".to_owned(),
+        };
+        let lead: Vec<&str> = self.relatedness.iter().map(|(line, _)| *line).collect();
+        self.section_with(&mut out, &shared_title, &lead, Outcome::Shared, shared_none);
         if !self.shared_cn.is_empty() {
             out.push(
                 "Possible shared risk from read depth (step 35's carrier deletion alleles, not in the gene table):"

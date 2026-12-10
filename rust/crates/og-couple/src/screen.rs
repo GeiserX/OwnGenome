@@ -280,6 +280,7 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
         let mut found: HashMap<String, Vec<Finding>> = HashMap::new();
         let mut assessed: HashMap<String, Assessed> = HashMap::new();
         let mut gaps: Vec<String> = Vec::new();
+        let relatedness = relationships.as_ref().and_then(|r| r.measured(x, y));
         let ancestry = match &relationships {
             Some(r) => {
                 let (note, gap) = r.couple(x, y);
@@ -442,6 +443,9 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
             cn: &cn_lines,
             shared_cn: &shared_cn,
             ancestry: ancestry.as_deref(),
+            relatedness: relatedness
+                .as_ref()
+                .map(|(line, how)| (line.as_str(), how.as_deref())),
         }
         .markdown();
         let count = |k: Outcome| rows.iter().filter(|r| r.outcome == k).count();

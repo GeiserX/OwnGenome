@@ -1,0 +1,1 @@
+- The couple carrier screen now prints the partners' measured relatedness (somalier, step 38) under its shared-findings heading, and names it in the heading at third degree or closer. Its list of what the screen does not see now adds that ACMG suggests broader carrier testing (its tier 4) for partners who are second cousins or closer.

@@ -1594,3 +1594,50 @@ fn related_partners_are_told_their_added_risk() {
     );
     assert!(md.contains("- A variant both partners inherited from a common ancestor"));
 }
+
+#[test]
+fn the_shared_findings_heading_names_measured_relatedness() {
+    let f = Fixture::new();
+    let t = Dir::new("related-heading");
+    let tier4 = "- A variant both partners inherited from a common ancestor: partners who are related, or who \
+                 come from the same small community, can share one that is rare, private to the family or of \
+                 uncertain significance, and only ClinVar's pathogenic and likely pathogenic changes in the \
+                 listed genes count here. For partners who are second cousins or closer, ACMG suggests broader \
+                 carrier testing (its tier 4, near the whole exome) than this screen of listed genes.";
+    // First cousins: the heading says so, with the measured value under it.
+    let cousins = relationships(&t, "partners", "0.125", "ok", "third degree");
+    let (rc, _, _, md) = empty_screen(&f, &t, "cousins", &["--relationships", &cousins]);
+    assert_eq!(rc, 0);
+    assert!(
+        md.contains(
+            "## Shared findings in non-X-linked genes (related partners: relatedness 0.125, third degree)\n\n\
+             Measured relatedness of A and B (somalier, step 38): 0.125 (third degree).\n"
+        ),
+        "{md}"
+    );
+    assert!(md.contains(tier4), "{md}");
+    // Unrelated: the plain heading, and the value under it with its limit.
+    let unrelated = relationships(&t, "partners", "0.010", "ok", "unrelated");
+    let (_, _, _, md) = empty_screen(&f, &t, "unrelated", &["--relationships", &unrelated]);
+    assert!(
+        md.contains(
+            "## Shared findings in non-X-linked genes\n\nMeasured relatedness of A and B (somalier, step \
+             38): 0.010 (below third degree; somalier does not tell more distant relatives, such as second \
+             cousins, apart from unrelated partners).\n"
+        ),
+        "{md}"
+    );
+    assert!(!md.contains("related partners:"), "{md}");
+    assert!(md.contains(tier4), "{md}");
+    // Not measured, or no file: no value, and the residual item stays.
+    let few = relationships(&t, "partners", "0.300", "not_checked", "40 sites");
+    let (_, _, _, md) = empty_screen(&f, &t, "few", &["--relationships", &few]);
+    assert!(!md.contains("Measured relatedness"), "{md}");
+    assert!(
+        md.contains("## Shared findings in non-X-linked genes\n"),
+        "{md}"
+    );
+    let (_, _, _, md) = empty_screen(&f, &t, "none", &[]);
+    assert!(!md.contains("Measured relatedness"), "{md}");
+    assert!(md.contains(tier4), "{md}");
+}
