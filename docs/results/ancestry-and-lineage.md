@@ -65,7 +65,7 @@ GATK Mutect2 in mitochondrial mode detects variants with heteroplasmy fractions 
 |---|---|
 | 0.95 or more | Homoplasmic: in nearly all copies. Most are haplogroup markers, but some pathogenic variants are usually homoplasmic, such as the LHON variants m.11778G>A, m.3460G>A and m.14484T>C, and MT-RNR1 m.1555A>G (hearing loss after aminoglycosides) |
 | 0.10 to under 0.95 | Heteroplasmic: in some copies. Whether a level matters depends on the variant and the tissue, not on this range |
-| 0.05 to under 0.10 | Low-level heteroplasmy: often age-related somatic, and the range where reads from nuclear copies of mtDNA (NUMTs) pass as heteroplasmy. The report flags these calls (`low_af`) |
+| 0.05 to under 0.10 | Low-level heteroplasmy: often age-related somatic, and the range where reads from nuclear copies of mtDNA (NUMTs) pass as heteroplasmy. The report flags these calls (`low_af`). A site with several passing alleles takes its highest allele fraction: at a site with alleles at 0.06 and 0.20, the chrM chart shows both alleles without the flag and the low-level count leaves the site out, while the 0.06 allele's own row in the annotated list still carries `low_af` |
 | <0.05 | Near the detection limit: the report does not count these calls as heteroplasmy |
 
 **What to expect:**
@@ -74,7 +74,7 @@ GATK Mutect2 in mitochondrial mode detects variants with heteroplasmy fractions 
 - Length variants in the D-loop poly-C tracts (m.303-315 and m.16184-16193) in most samples: the reports list them apart and do not count them as heteroplasmy
 
 **When to investigate further:**
-- A known pathogenic variant at any fraction, homoplasmic ones included: the report lists each call ClinVar classes as anything but benign, whatever its AF. It leaves out an allele that fails its own filter at a multiallelic site, even when the site passes, so a missing row is not proof that the VCF has no such call: check the VCF itself
+- A known pathogenic variant at any fraction, homoplasmic ones included: the report lists each call ClinVar classes as anything but benign, whatever its AF. At a multiallelic site that passes, it leaves out an allele that fails its own filter. It also leaves out an allele whose own filter is unresolved (Mutect2's `AS_FilterStatus` gives it no status, as in `PASS|.`) unless ClinVar classes it pathogenic or likely pathogenic, so such an allele classed as a VUS is missing too. A missing row is not proof that the VCF has no such call: check the VCF itself
 - Heteroplasmic variant at a known disease position: the report lists each heteroplasmic call, and each call ClinVar classes as anything but benign, with its ClinVar class and gnomAD v3.1 frequency (`mito/<sample>_chrM_annotated.tsv`). [MITOMAP](https://www.mitomap.org/) has the curated status; look it up by hand, as it refuses scripted requests
 - m.3243A>G (MELAS) or m.8344A>G (MERRF) at detectable heteroplasmy levels
 - Any position in MT-ATP6, MT-ND genes with AF >0.10
