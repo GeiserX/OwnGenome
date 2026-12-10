@@ -39,13 +39,11 @@ use std::io::Write;
 
 /// VerifyBamID2's FREEMIX above this is reported as possible contamination.
 pub const FREEMIX_WARN: f64 = 0.03;
-/// somalier relatedness at or above this: the same person.
-pub const SAME_PERSON: f64 = 0.9;
-/// Informative sites (genotyped by somalier, or shared by a pair) below
-/// which identity is `uncertain`: about one in 18 of somalier's 17,766
-/// sites. A whole genome at 30x genotypes most of them; a sliced, targeted
-/// or very shallow BAM falls below the floor.
-pub const MIN_IDENTITY_SITES: i128 = 1000;
+/// somalier relatedness at or above `SAME_PERSON` is the same person, and
+/// fewer informative sites than `MIN_IDENTITY_SITES` leave identity
+/// `uncertain`. og-identity owns both, so this section and the intake check
+/// (docs/design/sample-identity.md) use one definition.
+pub use og_identity::{MIN_IDENTITY_SITES, SAME_PERSON};
 /// Markers VerifyBamID2 kept below which FREEMIX is `uncertain`: five times
 /// the 1,000 its own marker check asks for, and half of the 10% of the
 /// 100,000-marker panel that check also asks for.

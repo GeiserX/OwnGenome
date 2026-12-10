@@ -1,0 +1,97 @@
+# shellcheck shell=bash
+# identity.sh: tie an input to the sample a step works for
+# (docs/design/sample-identity.md). og identity decides; this file runs the
+# tools it needs around it. Nextflow's IDENTITY_BIND (modules/local/identity)
+# sources it; it parses under bash 3.2.
+#
+#   identity_check SAMPLE ROLE INPUT GENOME_DIR WORK [ROSTER] [HEADER]
+#     og identity plan reads INPUT's label (ROLE bam, cram, vcf or gvcf) and
+#     refuses a label that is another row's declared name (ROSTER). When the
+#     genotype rule applies and IDENTITY_SITES names somalier's sites file,
+#     somalier extract makes a sketch of INPUT in WORK (a folder that exists,
+#     outside every sample folder) and somalier relate compares it with each
+#     anchor og names, by the method og names for the pair: plain, unknown
+#     (relate --unknown, for a whole-genome VCF that leaves out hom-ref
+#     sites) or none (an exome or chip VCF: nothing to run). og identity bind
+#     then decides and writes the private record under
+#     GENOME_DIR/.owngenome-identity. Prints bind's label, verdict, kind and
+#     status lines; a refusal is og's ERROR line and return 1. IDENTITY_REF
+#     is the reference FASTA, IDENTITY_RUN the run's name, IDENTITY_ASSAY
+#     wgs (the default) or exome, and OG_IDENTITY_UNVERIFIED=accept the
+#     operator's override.
+#   identity_row SAMPLE GENOME_DIR WORK ROSTER PRIOR STATUS ROLE=FILE[=INDEX]...
+#     Binds a samplesheet row's inputs in the order given (the first one sets
+#     the anchor of a new sample), starting from the records in PRIOR (a run's
+#     .owngenome-identity folder, or a missing path), and writes STATUS: the
+#     sample's identity status for the report, with no label or genotype.
+#
+# The tools run through two hooks a caller may define again: identity_og ARGS
+# runs `og ARGS`, identity_somalier CMD... runs CMD where somalier is. Paths
+# are the ones those tools see. No line here prints a sketch, a genotype or
+# the record's path: only labels, counts and relatedness, from og.
+
+identity_og() { og "$@"; }
+identity_somalier() { "$@"; }
+
+identity_check() {
+  local sample=$1 role=$2 input=$3 genome=$4 work=$5 roster=${6:-} header=${7:-}
+  local plan name key with path method n=0 log
+  local -a common extra unknown
+  common=(--genome-dir "$genome" --sample "$sample" --role "$role" --input "$input" --run "${IDENTITY_RUN:-}"
+    --assay "${IDENTITY_ASSAY:-wgs}")
+  extra=()
+  [ -z "$roster" ] || common+=(--roster "$roster")
+  [ -z "$header" ] || common+=(--header "$header")
+  plan=$(identity_og identity plan "${common[@]}") || return 1
+  if printf '%s\n' "$plan" | grep -qx 'action	sketch' && [ -n "${IDENTITY_SITES:-}" ]; then
+    # A name of its own inside the sketch, so relate never sees two samples
+    # of one name; the anchor keeps it.
+    name="og-identity-${role}-$$-${RANDOM}"
+    log="${work}/${name}.log"
+    if ! identity_somalier env SOMALIER_SAMPLE_NAME="$name" somalier extract -d "$work" \
+        --sites "$IDENTITY_SITES" -f "${IDENTITY_REF:?identity_check needs IDENTITY_REF}" "$input" > "$log" 2>&1; then
+      echo "ERROR: sample '${sample}': somalier extract failed on the ${role} input; its genotypes could not be read" >&2
+      return 1
+    fi
+    extra+=(--sketch "${work}/${name}.somalier")
+    while IFS=$'\t' read -r key with path method; do
+      [ "$key" = compare ] && [ "$path" != - ] && [ "$method" != none ] || continue
+      n=$((n + 1))
+      unknown=()
+      [ "$method" != unknown ] || unknown=(--unknown)
+      # --sites on every call: only the sites file says which sites store
+      # REF as the B allele, and --unknown imputes those wrongly without it.
+      # One call per pair, as --unknown applies to the whole call.
+      if ! identity_somalier somalier relate ${unknown[@]+"${unknown[@]}"} --sites "$IDENTITY_SITES" -o "${work}/pairs-${n}." \
+          "${work}/${name}.somalier" "$path" >> "$log" 2>&1; then
+        echo "ERROR: sample '${sample}': somalier relate failed; the ${role} input could not be compared with sample '${with}'" >&2
+        return 1
+      fi
+      extra+=(--pairs "${with}=${work}/pairs-${n}.pairs.tsv")
+    done <<<"$plan"
+  fi
+  if [ "${OG_IDENTITY_UNVERIFIED:-}" = accept ]; then extra+=(--allow-unverified); fi
+  identity_og identity bind "${common[@]}" ${extra[@]+"${extra[@]}"}
+}
+
+identity_row() {
+  local sample=$1 genome=$2 work=$3 roster=$4 prior=$5 status_file=$6 spec role file index out status=""
+  shift 6
+  mkdir -p "${genome}/.owngenome-identity" "$work"
+  chmod 700 "${genome}/.owngenome-identity" "$work"
+  if [ -d "$prior" ]; then cp -R "${prior}/." "${genome}/.owngenome-identity/"; fi
+  for spec in "$@"; do
+    role=${spec%%=*}
+    file=${spec#*=}
+    index=""
+    case "$file" in *=*) index=${file#*=}; file=${file%%=*} ;; esac
+    # htslib finds an index beside its file under the name it expects.
+    if [ -n "$index" ] && [ ! -e "${file}.${index##*.}" ]; then
+      ln -s "$(cd "$(dirname "$index")" && pwd)/$(basename "$index")" "${file}.${index##*.}"
+    fi
+    out=$(identity_check "$sample" "$role" "$file" "$genome" "$work" "$roster") || return 1
+    printf '%s\n' "$out" | awk -F'\t' '$1 != "status"' >&2
+    status=$(printf '%s\n' "$out" | awk -F'\t' '$1 == "status" { print $2 }')
+  done
+  printf 'key\tvalue\nsample\t%s\nidentity\t%s\ninputs\t%s\n' "$sample" "${status:-not_checked}" "$#" > "$status_file"
+}

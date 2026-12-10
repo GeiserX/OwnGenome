@@ -1,0 +1,307 @@
+#!/usr/bin/env bash
+# og-leg: OG_REQUIRED
+# scripts/lib/identity.sh and the IDENTITY_BIND module tie each input of a
+# row to its sample (docs/design/sample-identity.md), with og identity and
+# a fake somalier on PATH. The fake reads the person from a `##test_person`
+# header line: extract writes it into the sketch. relate refuses a call
+# without --sites and writes a pairs table in somalier 0.3.7's layout
+# (relatedness 0.98 over 6,412 sites for one person, 0.05 for two, and 412
+# sites when either is THIN), and logs each call's flags to RELATE_LOG.
+#
+#   - a row's first input sets the anchor; a second input of the same person
+#     is bound (status checked) and another person's is refused;
+#   - a BAM whose read groups name two samples is refused (the
+#     deepvariant/main.nf:73 case: DeepVariant would call them as one);
+#   - a VCF whose one sample is another row's declared name is refused;
+#   - relate runs with --unknown when a whole-genome VCF is in the pair and
+#     without it for BAM against gVCF; an exome VCF (IDENTITY_ASSAY=exome)
+#     is not compared, so it is refused unless overridden;
+#   - two people with one vendor label are both accepted, and the same
+#     person under another row's vendor label is refused; two chips share
+#     a placeholder with no comparison;
+#   - too few sites is refused unless OG_IDENTITY_UNVERIFIED=accept, which
+#     the status then names; without a sites file a single input is
+#     not_checked and a pairing is refused;
+#   - the record folder is the owner's only, and no output line names a
+#     sketch or the record folder;
+#   - IDENTITY_BIND's script: block, rendered as Nextflow would, runs the
+#     same and writes the status and the record.
+#
+# Needs og built for this machine (scripts/setup.sh --og, or OG=path/to/og).
+# Without og the test is skipped with a note; with OG_REQUIRED set, the skip
+# is a failure (the og-musl job of guard.yml sets it).
+set -euo pipefail
+
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+OG_BIN=${OG:-${REPO}/bin/og}
+if ! "$OG_BIN" --tree-hash >/dev/null 2>&1; then
+  if [ -n "${OG_REQUIRED:-}" ]; then
+    echo "FAIL: og is not built (scripts/setup.sh --og), and OG_REQUIRED is set"
+    exit 1
+  fi
+  echo "SKIP: og is not built (scripts/setup.sh --og)"
+  exit 0
+fi
+
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+FAILS=0
+fail() { echo "FAIL: $*"; FAILS=$((FAILS + 1)); }
+pass() { echo "ok:   $*"; }
+
+mkdir -p "${WORK}/bin"
+ln -s "$OG_BIN" "${WORK}/bin/og"
+cat > "${WORK}/bin/somalier" <<'FAKE'
+#!/usr/bin/env bash
+set -euo pipefail
+person() { gzip -dcf "$1" | awk -F= '/^##test_person=/ { print $2; exit }'; }
+case "$1" in
+  extract)
+    shift; dir="" input=""
+    while [ $# -gt 0 ]; do
+      case "$1" in -d) dir=$2; shift 2 ;; --sites|-f) shift 2 ;; *) input=$1; shift ;; esac
+    done
+    mkdir -p "$dir"
+    person "$input" > "${dir}/${SOMALIER_SAMPLE_NAME:?}.somalier" ;;
+  relate)
+    shift; flags=""
+    if [ "$1" = --unknown ]; then flags=unknown; shift; fi
+    # relate needs the sites file, or --unknown misreads flipped sites.
+    [ "$1" = --sites ] && [ -e "$2" ] || { echo "fake somalier: relate without --sites: $*" >&2; exit 2; }
+    shift 2
+    echo "relate ${flags:-plain}" >> "${RELATE_LOG:?}"
+    set -- relate "$@"
+    [ "$2" = -o ] || { echo "fake somalier: unexpected relate call: $*" >&2; exit 2; }
+    a=$(cat "$4") b=$(cat "$5") rel=0.05 n=6412
+    [ "$a" != "$b" ] || rel=0.98
+    case "$a $b" in *THIN*) n=412 ;; esac
+    printf '#sample_a\tsample_b\trelatedness\tibs0\tibs2\tconcordance\thets_a\thets_b\thets_ab\tshared_hets\thom_alts_a\thom_alts_b\tshared_hom_alts\tn\tx_ibs0\tx_ibs2\texpected_relatedness\n' > "${3}pairs.tsv"
+    printf 'new\tanchor\t%s\t0\t5000\t0.9\t2000\t2000\t4000\t1900\t900\t900\t890\t%s\t0\t200\t-1\n' "$rel" "$n" >> "${3}pairs.tsv" ;;
+  *) echo "fake somalier: unexpected call: $*" >&2; exit 2 ;;
+esac
+FAKE
+chmod +x "${WORK}/bin/somalier"
+export PATH="${WORK}/bin:${PATH}"
+export RELATE_LOG="${WORK}/relate.log"
+: > "$RELATE_LOG"
+: > "${WORK}/sites.vcf.gz"
+: > "${WORK}/ref.fa"
+
+# vcf FILE LABEL PERSON: a one-sample VCF named LABEL, of PERSON.
+vcf() {
+  printf '##fileformat=VCFv4.2\n##test_person=%s\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t%s\nchr1\t1\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n' "$3" "$2" > "$1"
+}
+# bam FILE SM...: a BAM (gzip, as og reads BGZF) whose read groups name SM.
+bam() {
+  local f=$1 text n
+  shift
+  text=$(printf '@HD\tVN:1.6\n'; for sm in "$@"; do printf '@RG\tID:%s\tSM:%s\n' "$sm" "$sm"; done)
+  text="${text}"$'\n'
+  n=${#text}
+  { printf 'BAM\001'; printf '%b' "\\0$(printf '%03o' $((n % 256)))\\0$(printf '%03o' $((n / 256)))\\0000\\0000"; printf '%s' "$text"; } | gzip -c > "$f"
+}
+
+# row NAME SAMPLE [ROSTER_LINES] -- ROLE=FILE...: identity_row in a fresh
+# task folder over the genome folder G; sets OUT, RC and TASK.
+G="${WORK}/genome"
+mkdir -p "$G"
+row() {
+  local sample=$1 roster=$2
+  shift 3
+  TASK=$(mktemp -d "${WORK}/task.XXXXXX")
+  printf '%s\n' "$roster" > "${TASK}/roster.txt"
+  set +e
+  OUT=$(cd "$TASK" && IDENTITY_SITES=${SITES-"${WORK}/sites.vcf.gz"} IDENTITY_REF="${WORK}/ref.fa" IDENTITY_RUN=test \
+    bash -c '. "$1"; shift; identity_row "$@"' _ "${REPO}/scripts/lib/identity.sh" \
+    "$sample" "$G" "${TASK}/work" "${TASK}/roster.txt" "${TASK}/no-prior" "${TASK}/status.tsv" "$@" 2>&1)
+  RC=$?
+  set -e
+}
+status_of() { awk -F'\t' '$1 == "identity" { print $2 }' "${TASK}/status.tsv"; }
+ALL_OUT=""
+note() { ALL_OUT="${ALL_OUT}${OUT}"$'\n'; }
+
+# --- a BAM+VCF row of one person, then another person's VCF -------------------
+bam "${WORK}/s1.bam" HG002
+vcf "${WORK}/s1.vcf" HG002 P1
+# The BAM's sketch: the fake reads the person from the gzip text.
+{ gzip -dc "${WORK}/s1.bam"; printf '##test_person=P1\n'; } | gzip -c > "${WORK}/s1p.bam"
+row S1 "S1" -- "bam=${WORK}/s1p.bam" "vcf=${WORK}/s1.vcf"; note
+if [ "$RC" -eq 0 ] && [ "$(status_of)" = checked ] &&
+   grep -q "NOTICE: sample 'S1': binding input label 'HG002' as an alias of 'S1'" <<<"$OUT"; then
+  pass "a BAM+VCF row of one person is bound, its vendor label logged as an alias"
+else
+  fail "BAM+VCF of one person: rc=${RC}: ${OUT}"
+fi
+# owner_only DIR: DIR's mode is exactly 0700.
+owner_only() { [ -n "$(find "$1" -maxdepth 0 -type d -perm 700)" ]; }
+if owner_only "${G}/.owngenome-identity" && [ -f "${G}/.owngenome-identity/S1/binding.json" ] &&
+   ls "${G}/.owngenome-identity/S1/"bam-*.somalier >/dev/null 2>&1; then
+  pass "the record and the anchor's sketch sit in a folder only the owner can read"
+else
+  fail "the private folder: $(ls -la "${G}/.owngenome-identity/S1" 2>&1)"
+fi
+vcf "${WORK}/s1-other.vcf" HG002 P9
+row S1 "S1" -- "vcf=${WORK}/s1-other.vcf"; note
+if [ "$RC" -ne 0 ] && grep -q "ERROR: sample 'S1': .*s1-other.vcf is not the same person as the sample's first input (relatedness 0.05 over 6,412 sites; 0.9 needed)" <<<"$OUT"; then
+  pass "another person's VCF under the sample's own label is refused"
+else
+  fail "another person's VCF: rc=${RC}: ${OUT}"
+fi
+
+# --- the metric per pair type ---------------------------------------------------
+if [ "$(cat "$RELATE_LOG")" = $'relate unknown\nrelate unknown' ]; then
+  pass "a VCF is related to the BAM's anchor with --unknown"
+else
+  fail "relate flags for BAM then VCF: $(cat "$RELATE_LOG")"
+fi
+: > "$RELATE_LOG"
+vcf "${WORK}/s1.g.vcf" HG002 P1
+row S1 "S1" -- "gvcf=${WORK}/s1.g.vcf"; note
+if [ "$RC" -eq 0 ] && [ "$(cat "$RELATE_LOG")" = 'relate plain' ]; then
+  pass "a gVCF is related to the BAM's anchor as it is"
+else
+  fail "gVCF against the BAM: rc=${RC}, relate $(cat "$RELATE_LOG"): ${OUT}"
+fi
+: > "$RELATE_LOG"
+vcf "${WORK}/s1.exome.vcf" HG002 P1
+printf 'chr2\t1\t.\tA\tG\t50\tPASS\t.\tGT\t1/1\n' >> "${WORK}/s1.exome.vcf"  # a file not bound yet
+IDENTITY_ASSAY=exome row S1 "S1" -- "vcf=${WORK}/s1.exome.vcf"; note
+if [ "$RC" -ne 0 ] && [ ! -s "$RELATE_LOG" ] &&
+   grep -q "an exome or chip VCF leaves out the sites it did not cover" <<<"$OUT"; then
+  pass "an exome VCF is not compared, and the pairing is refused without the override"
+else
+  fail "exome VCF: rc=${RC}, relate $(cat "$RELATE_LOG"): ${OUT}"
+fi
+
+# --- read groups of two samples (DeepVariant would call them as one) ----------
+bam "${WORK}/two.bam" HG002 HG003
+row S2 "S2" -- "bam=${WORK}/two.bam"; note
+if [ "$RC" -ne 0 ] && grep -q "has read groups for 2 samples (HG002, HG003)" <<<"$OUT" &&
+   [ ! -e "${G}/.owngenome-identity/S2" ]; then
+  pass "a BAM whose read groups name two samples is refused, and nothing is recorded"
+else
+  fail "two-sample BAM: rc=${RC}: ${OUT}"
+fi
+
+# --- transposed rows -----------------------------------------------------------
+vcf "${WORK}/b.vcf" A P2
+row B "$(printf 'A\nB')" -- "vcf=${WORK}/b.vcf"; note
+if [ "$RC" -ne 0 ] && grep -q "names sample 'A', which is another sample here" <<<"$OUT"; then
+  pass "a VCF naming another row's declared sample is refused"
+else
+  fail "transposed VCF: rc=${RC}: ${OUT}"
+fi
+
+# --- one vendor placeholder on two people's kits -------------------------------
+vcf "${WORK}/v1.vcf" sample1 PV1
+row V1 "V1" -- "vcf=${WORK}/v1.vcf"; note
+vcf "${WORK}/v2.vcf" sample1 PV2
+row V2 "V2" -- "vcf=${WORK}/v2.vcf"; note
+if [ "$RC" -eq 0 ] && grep -q "input label 'sample1' is also a label of 'V1'; the genotypes show two people" <<<"$OUT"; then
+  pass "two people with the same vendor label are both accepted"
+else
+  fail "shared vendor label, two people: rc=${RC}: ${OUT}"
+fi
+vcf "${WORK}/v3.vcf" sample1 PV1
+row V3 "V3" -- "vcf=${WORK}/v3.vcf"; note
+if [ "$RC" -ne 0 ] && grep -q "is the same person as sample 'V1'" <<<"$OUT"; then
+  pass "the same person under another sample's vendor label is refused"
+else
+  fail "shared vendor label, same person: rc=${RC}: ${OUT}"
+fi
+
+# chip VCF FILE LABEL PERSON: a chip-to-vcf output named LABEL.
+chip() { vcf "$1" "$2" "$3"; sed -i.bak '1a\
+##source=OwnGenome-chip-to-vcf
+' "$1"; rm -f "$1.bak"; }
+chip "${WORK}/c1.vcf" chip1 PC1
+row C1 "C1" -- "vcf=${WORK}/c1.vcf"; note
+chip "${WORK}/c2.vcf" chip1 PC2
+: > "$RELATE_LOG"
+row C2 "C2" -- "vcf=${WORK}/c2.vcf"; note
+if [ "$RC" -eq 0 ] && [ ! -s "$RELATE_LOG" ] && grep -q "both are chips" <<<"$OUT"; then
+  pass "two chips with one placeholder share it with no comparison"
+else
+  fail "two chips: rc=${RC}, relate $(cat "$RELATE_LOG"): ${OUT}"
+fi
+
+# --- too few sites, and the override --------------------------------------------
+vcf "${WORK}/t1.vcf" T T
+vcf "${WORK}/t2.vcf" T THIN
+row T "T" -- "vcf=${WORK}/t1.vcf" "gvcf=${WORK}/t2.vcf"; note
+if [ "$RC" -ne 0 ] && grep -q "too few shared sites (412 of 1,000 needed)" <<<"$OUT"; then
+  pass "too few shared sites is refused"
+else
+  fail "thin pair: rc=${RC}: ${OUT}"
+fi
+OG_IDENTITY_UNVERIFIED=accept row T "T" -- "gvcf=${WORK}/t2.vcf"; note
+if [ "$RC" -eq 0 ] && [ "$(status_of)" = override ] && grep -q 'identity override' <<<"$OUT"; then
+  pass "the override accepts it, and the status names the override"
+else
+  fail "thin pair with the override: rc=${RC}: ${OUT}"
+fi
+
+# --- no sites file: labels only ----------------------------------------------------
+vcf "${WORK}/n1.vcf" N P5
+SITES="" row N "N" -- "vcf=${WORK}/n1.vcf"; note
+first_rc=$RC first_status=$(status_of)
+vcf "${WORK}/n2.vcf" N P5
+SITES="" row N "N" -- "gvcf=${WORK}/n2.vcf"; note
+if [ "$first_rc" -eq 0 ] && [ "$first_status" = not_checked ] && [ "$RC" -ne 0 ] &&
+   grep -q "somalier's sites file is missing" <<<"$OUT"; then
+  pass "without a sites file one input is not_checked and a pairing is refused"
+else
+  fail "no sites file: first ${first_rc}/${first_status}, then rc=${RC}: ${OUT}"
+fi
+
+# --- IDENTITY_BIND's script: block --------------------------------------------------
+# Rendered with the values Nextflow would give it; the Groovy specs list is
+# what the module builds from roles, inputs and indexes.
+awk '
+  /^process IDENTITY_BIND / { p = 1 }
+  p && /^    script:/ { s = 1; next }
+  s && /^    """/ { if (++q == 2) exit; next }
+  s && q == 1 { print }' "${REPO}/modules/local/identity/main.nf" > "${WORK}/block.groovy"
+sed -e "s|\${identity_lib}|identity.sh|g" -e "s|\${sites_path}|sites.vcf.gz|g" -e "s|\${reference}|ref.fa|g" \
+    -e "s|\${workflow.runName}|test_run|g" -e "s|\${allow}||g" -e "s|\${assay}|wgs|g" -e "s|\${meta.id}|M|g" -e "s|\${roster}|roster.txt|g" \
+    -e "s|\${specs}|'vcf=in1/m.vcf.gz=ix1/m.vcf.gz.tbi'|g" -e "s|\${task.process}|IDENTITY_BIND|g" \
+    -e "s|\${task.container.replaceFirst(/^\[^:@\]+\[:@\]/, '')}|test|g" \
+    -e 's|\\\\|\\|g' -e 's|\\\$|$|g' "${WORK}/block.groovy" > "${WORK}/block.sh"
+if grep -n "[$]{" "${WORK}/block.sh"; then
+  fail "IDENTITY_BIND's block has a Groovy value this test does not render"
+fi
+T2=$(mktemp -d "${WORK}/nf.XXXXXX")
+mkdir -p "${T2}/in1" "${T2}/ix1" "${T2}/prior"
+vcf "${T2}/m.vcf" KITM PM
+gzip -c "${T2}/m.vcf" > "${T2}/in1/m.vcf.gz"
+: > "${T2}/ix1/m.vcf.gz.tbi"
+cp "${REPO}/scripts/lib/identity.sh" "${T2}/identity.sh"
+: > "${T2}/sites.vcf.gz"; : > "${T2}/ref.fa"; printf 'M\n' > "${T2}/roster.txt"
+set +e
+OUT=$(cd "$T2" && bash -euo pipefail "${WORK}/block.sh" 2>&1)
+RC=$?
+set -e
+note
+if [ "$RC" -eq 0 ] && grep -qx $'identity\tsingle_source' "${T2}/M.identity.tsv" &&
+   [ -f "${T2}/record/binding.json" ] && owner_only "${T2}/record" &&
+   [ -L "${T2}/in1/m.vcf.gz.tbi" ] && grep -q 'somalier: test' "${T2}/versions.yml" &&
+   ! grep -q 'KITM' "${T2}/M.identity.tsv"; then
+  pass "IDENTITY_BIND's block binds the row, writes the status without a label, and keeps the record private"
+else
+  fail "IDENTITY_BIND's block: rc=${RC}: ${OUT} $(cat "${T2}/M.identity.tsv" 2>&1)"
+fi
+
+# --- what the lines may print -----------------------------------------------------
+if grep -nE '\.somalier|\.owngenome-identity|0/1' <<<"$ALL_OUT"; then
+  fail "an output line names a sketch, the record folder or a genotype"
+else
+  pass "no output line names a sketch, the record folder or a genotype"
+fi
+
+echo ""
+if [ "$FAILS" -gt 0 ]; then
+  echo "${FAILS} check(s) failed"
+  exit 1
+fi
+echo "All checks passed"

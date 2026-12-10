@@ -1,0 +1,276 @@
+//! The sample binding: the one place that decides whether an input or a
+//! tool output belongs to the person a step is working for
+//! (docs/design/sample-identity.md).
+//!
+//! - [`label`] reads the sample an input names (a BAM's `@RG SM`, a VCF's
+//!   `#CHROM` columns) and decides what that name means for this sample.
+//! - [`record`] keeps each sample's private record:
+//!   `GENOME_DIR/.owngenome-identity/<sample>/binding.json`.
+//! - [`genotype`] turns somalier's pairs table into same, different or
+//!   inconclusive.
+//! - [`bind`] applies the rules to one input and writes the record.
+//! - [`cohort`] settles labels the rows of one Nextflow run share.
+//! - [`header`] reads a BAM's or a VCF's header text without htslib.
+//! - [`output`] checks the sample a pipeline-made file names.
+//! - [`cli`] is `og identity plan|bind|cohort|compare`.
+//!
+//! No message here prints a genotype or a sketch: only labels, counts and
+//! relatedness.
+
+pub mod bind;
+pub mod cli;
+pub mod cohort;
+pub mod genotype;
+pub mod header;
+pub mod label;
+pub mod output;
+pub mod record;
+
+use std::fmt;
+
+/// somalier relatedness at or above this: the same person. The sample QC
+/// section reads this constant (og-summary re-exports it).
+pub const SAME_PERSON: f64 = 0.9;
+
+/// Informative sites (genotyped by somalier, or shared by a pair) below
+/// which identity is `uncertain`: about one in 18 of somalier's 17,766
+/// sites. A whole genome at 30x genotypes most of them; a sliced, targeted
+/// or very shallow BAM falls below the floor.
+pub const MIN_IDENTITY_SITES: i128 = 1000;
+
+/// Heterozygous genotypes each side of a pair must hold for the genotype
+/// rule to decide. `somalier relate --unknown` gives every site a genotype,
+/// so its `n` is the full site count and [`MIN_IDENTITY_SITES`] never
+/// fires; it never makes a het up (relate.nim:411-416 in 0.3.7), so the
+/// hets are what was observed. An empty VCF, one that names `1` for `chr1`,
+/// or an exome VCF read as a whole genome falls below. A whole genome holds
+/// thousands at somalier's sites: this is a floor, not a fit.
+pub const MIN_IDENTITY_HETS: i128 = 500;
+
+/// Why an input or an output was refused. `Display` is the message the user
+/// reads: what was found, by label and count only, and what to do.
+#[derive(Debug, Clone, PartialEq)]
+pub enum IdentityError {
+    /// A BAM or CRAM whose read groups name more than one sample.
+    TwoSamples {
+        sample: String,
+        input: String,
+        labels: Vec<String>,
+    },
+    /// Read groups that mix a named and an unnamed `SM`.
+    MixedReadGroups { sample: String, input: String },
+    /// A single-sample VCF with no or several sample columns.
+    Columns {
+        sample: String,
+        input: String,
+        count: usize,
+    },
+    /// A joint VCF that lacks a roster member or names one twice.
+    Members {
+        sample: String,
+        input: String,
+        member: String,
+        count: usize,
+    },
+    /// The input names another sample's declared name.
+    Transposed {
+        sample: String,
+        input: String,
+        other: String,
+    },
+    /// The genotypes say the input is another person.
+    NotOnePerson {
+        sample: String,
+        input: String,
+        relatedness: f64,
+        sites: i128,
+    },
+    /// A shared vendor label whose genotypes match the other sample.
+    SameAsOther {
+        sample: String,
+        input: String,
+        other: String,
+        relatedness: f64,
+        sites: i128,
+    },
+    /// The genotypes could not decide, and no override was given. `other`
+    /// names the sample a shared label was compared with.
+    Unverified {
+        sample: String,
+        input: String,
+        other: Option<String>,
+        why: Unsure,
+    },
+    /// A pipeline-made file that names a sample outside this sample's labels.
+    ForeignOutput {
+        sample: String,
+        file: String,
+        label: String,
+    },
+    /// The record or a table could not be read or written.
+    Io(String),
+}
+
+impl fmt::Display for IdentityError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            IdentityError::TwoSamples {
+                sample,
+                input,
+                labels,
+            } => write!(
+                f,
+                "sample '{sample}': {input} has read groups for {} samples ({}). Split it with 'samtools split' and give each sample its own row or folder.",
+                labels.len(),
+                labels.join(", ")
+            ),
+            IdentityError::MixedReadGroups { sample, input } => write!(
+                f,
+                "sample '{sample}': some read groups of {input} name a sample (SM) and some do not, so the unnamed reads cannot be placed. Give every read group the same SM, or split the file by read group."
+            ),
+            IdentityError::Columns {
+                sample,
+                input,
+                count,
+            } => write!(
+                f,
+                "sample '{sample}': {input} has {count} sample columns; a single-sample input needs exactly 1. {}",
+                if *count == 0 {
+                    "A sites-only VCF has no genotypes: give the sample's own VCF."
+                } else {
+                    "Give one sample's VCF, or split it with 'bcftools view -s NAME'."
+                }
+            ),
+            IdentityError::Members {
+                sample,
+                input,
+                member,
+                count,
+            } => write!(
+                f,
+                "sample '{sample}': {input} names member '{member}' {count} times; a joint VCF must name each member exactly once."
+            ),
+            IdentityError::Transposed {
+                sample,
+                input,
+                other,
+            } => write!(
+                f,
+                "sample '{sample}': {input} names sample '{other}', which is another sample here. Check that the two samples' files are not swapped."
+            ),
+            IdentityError::NotOnePerson {
+                sample,
+                input,
+                relatedness,
+                sites,
+            } => write!(
+                f,
+                "sample '{sample}': {input} is not the same person as the sample's first input (relatedness {relatedness:.2} over {} sites; {SAME_PERSON} needed). Give {sample}'s own file.",
+                thousands(*sites)
+            ),
+            IdentityError::SameAsOther {
+                sample,
+                input,
+                other,
+                relatedness,
+                sites,
+            } => write!(
+                f,
+                "sample '{sample}': {input} is the same person as sample '{other}' (relatedness {relatedness:.2} over {} sites). Check that the file is not {other}'s.",
+                thousands(*sites)
+            ),
+            IdentityError::Unverified {
+                sample,
+                input,
+                other,
+                why,
+            } => {
+                let whom = match other {
+                    Some(o) => format!("sample '{o}', which carries the same label"),
+                    None => "the sample's other input".to_owned(),
+                };
+                match why {
+                    Unsure::Sites(n) => write!(
+                        f,
+                        "sample '{sample}': too few shared sites ({} of {} needed) to tell whether {input} is the same person as {whom}.",
+                        thousands(*n),
+                        thousands(MIN_IDENTITY_SITES)
+                    )?,
+                    Unsure::Hets(n) => write!(
+                        f,
+                        "sample '{sample}': too few genotypes were read ({} heterozygous sites on one side, {} needed) to tell whether {input} is the same person as {whom}. An empty VCF, contigs named 1 rather than chr1, or an exome VCF in a whole-genome run reads so; an exome run needs --model_type WES (IDENTITY_ASSAY=exome for the scripts).",
+                        thousands(*n),
+                        thousands(MIN_IDENTITY_HETS)
+                    )?,
+                    Unsure::NoSites => write!(
+                        f,
+                        "sample '{sample}': no genotype check could run for {input} against {whom} (somalier's sites file is missing; ./scripts/setup.sh installs it as reference/somalier/sites.hg38.vcf.gz). Install the sites file."
+                    )?,
+                    Unsure::NoAnchor => write!(
+                        f,
+                        "sample '{sample}': {input} carries a label of {whom}, and that sample has no genotype record to compare with (its folder is from before this check). Check that the file is not that sample's, then rename the label with 'bcftools reheader' or 'samtools reheader'."
+                    )?,
+                    Unsure::Sparse => write!(
+                        f,
+                        "sample '{sample}': {input} cannot be compared with {whom} by genotypes: an exome or chip VCF leaves out the sites it did not cover, so somalier cannot tell one person from two. Give a BAM, a gVCF or a whole-genome VCF."
+                    )?,
+                }
+                f.write_str(" Or rerun with the override (--allow_unverified_identity in Nextflow, OG_IDENTITY_UNVERIFIED=accept for the scripts); every report surface then names the override.")
+            }
+            IdentityError::ForeignOutput {
+                sample,
+                file,
+                label,
+            } => write!(
+                f,
+                "sample '{sample}': {file} names sample '{label}', which is not one of this sample's labels. The file is not used."
+            ),
+            IdentityError::Io(msg) => f.write_str(msg),
+        }
+    }
+}
+
+impl std::error::Error for IdentityError {}
+
+/// Why the genotypes could not decide.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unsure {
+    /// Fewer shared sites than [`MIN_IDENTITY_SITES`].
+    Sites(i128),
+    /// Fewer hets on one side than [`MIN_IDENTITY_HETS`].
+    Hets(i128),
+    /// No sketch: the sites file was missing when one side was bound.
+    NoSites,
+    /// An exome or chip VCF on one side.
+    Sparse,
+    /// The other sample has no genotype record: its folder predates the
+    /// check.
+    NoAnchor,
+}
+
+/// `12345` as `12,345`.
+pub fn thousands(n: i128) -> String {
+    let digits = n.unsigned_abs().to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    if n < 0 { format!("-{out}") } else { out }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::thousands;
+
+    #[test]
+    fn thousands_groups_digits() {
+        assert_eq!(thousands(0), "0");
+        assert_eq!(thousands(412), "412");
+        assert_eq!(thousands(1000), "1,000");
+        assert_eq!(thousands(6412), "6,412");
+        assert_eq!(thousands(1234567), "1,234,567");
+    }
+}

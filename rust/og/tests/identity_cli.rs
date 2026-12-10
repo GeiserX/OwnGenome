@@ -1,0 +1,283 @@
+//! `og identity plan|bind|cohort|compare` as scripts/lib/identity.sh calls it: the
+//! lines it prints, its exit codes, and the header it reads itself.
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn og(args: &[&str]) -> (i32, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_og"))
+        .args(args)
+        .output()
+        .expect("og runs");
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8(out.stdout).unwrap(),
+        String::from_utf8(out.stderr).unwrap(),
+    )
+}
+
+fn tmp(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("og-identity-cli-{tag}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn gz_vcf(path: &Path, sample: &str) {
+    let mut e =
+        flate2::write::GzEncoder::new(fs::File::create(path).unwrap(), flate2::Compression::fast());
+    write!(
+        e,
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{sample}\nchr1\t1\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n"
+    )
+    .unwrap();
+    e.finish().unwrap();
+}
+
+const PAIRS: &str = "#sample_a\tsample_b\trelatedness\tibs0\tibs2\tconcordance\thets_a\thets_b\thets_ab\tshared_hets\thom_alts_a\thom_alts_b\tshared_hom_alts\tn\tx_ibs0\tx_ibs2\texpected_relatedness\n";
+
+#[test]
+fn help_and_usage_errors() {
+    let (code, out, _) = og(&["identity", "--help"]);
+    assert_eq!(code, 0);
+    assert!(out.starts_with("usage: og identity plan"), "{out}");
+    let (code, _, err) = og(&["identity", "nope"]);
+    assert_eq!(code, 2);
+    assert!(err.contains("unknown verb 'nope'"), "{err}");
+    let (code, _, err) = og(&["identity", "plan", "--sample", "S"]);
+    assert_eq!(code, 2);
+    assert!(err.contains("--genome-dir is required"), "{err}");
+}
+
+#[test]
+fn plan_then_bind_a_vcf_read_by_og_itself() {
+    let g = tmp("plan-bind");
+    let vcf = g.join("in.vcf.gz");
+    gz_vcf(&vcf, "KIT7");
+    let gd = g.join("genome");
+    fs::create_dir_all(&gd).unwrap();
+    let common = |verb: &str| -> Vec<String> {
+        [
+            "identity",
+            verb,
+            "--genome-dir",
+            gd.to_str().unwrap(),
+            "--sample",
+            "S",
+            "--role",
+            "vcf",
+            "--input",
+            vcf.to_str().unwrap(),
+            "--run",
+            "r1",
+        ]
+        .map(String::from)
+        .to_vec()
+    };
+    let args = common("plan");
+    let (code, out, err) = og(&args.iter().map(String::as_str).collect::<Vec<_>>());
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        out,
+        "label\tKIT7\nverdict\tnew-alias\nkind\twgs-vcf\naction\tsketch\n"
+    );
+    let sketch = g.join("x.somalier");
+    fs::write(&sketch, "s").unwrap();
+    let mut args = common("bind");
+    args.extend(["--sketch".into(), sketch.to_str().unwrap().into()]);
+    let (code, out, err) = og(&args.iter().map(String::as_str).collect::<Vec<_>>());
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        out,
+        "label\tKIT7\nverdict\tnew-alias\nkind\twgs-vcf\nstatus\tsingle_source\n"
+    );
+    assert_eq!(
+        err,
+        "NOTICE: sample 'S': binding input label 'KIT7' as an alias of 'S'\n"
+    );
+    // Bound: the same file again needs nothing.
+    let args = common("plan");
+    let (_, out, _) = og(&args.iter().map(String::as_str).collect::<Vec<_>>());
+    assert_eq!(
+        out,
+        "label\tKIT7\nverdict\tknown-alias\nkind\twgs-vcf\naction\tnone\n"
+    );
+    // A new file names the anchor to compare with.
+    let vcf2 = g.join("in2.vcf.gz");
+    gz_vcf(&vcf2, "S");
+    let args = [
+        "identity",
+        "plan",
+        "--genome-dir",
+        gd.to_str().unwrap(),
+        "--sample",
+        "S",
+        "--role",
+        "gvcf",
+        "--input",
+        vcf2.to_str().unwrap(),
+    ];
+    let (_, out, _) = og(&args);
+    let compare: Vec<&str> = out.lines().filter(|l| l.starts_with("compare\t")).collect();
+    assert_eq!(compare.len(), 1, "{out}");
+    // A gVCF against the variants-only anchor: relate --unknown.
+    assert!(
+        compare[0].starts_with("compare\tS\t") && compare[0].ends_with(".somalier\tunknown"),
+        "{out}"
+    );
+    // Another person: refused with exit 1 and og's ERROR line.
+    let pairs = g.join("p.pairs.tsv");
+    fs::write(
+        &pairs,
+        format!("{PAIRS}a\tb\t0.04\t300\t900\t0.4\t2000\t2000\t1\t1\t1\t1\t1\t5000\t0\t0\t-1\n"),
+    )
+    .unwrap();
+    let pairs_arg = format!("S={}", pairs.display());
+    let mut args = args.to_vec();
+    args[1] = "bind";
+    args.extend(["--pairs", &pairs_arg]);
+    let (code, out, err) = og(&args);
+    assert_eq!(code, 1);
+    assert!(out.is_empty());
+    assert!(
+        err.starts_with("ERROR: sample 'S': ") && err.contains("is not the same person"),
+        "{err}"
+    );
+    let _ = fs::remove_dir_all(&g);
+}
+
+#[test]
+fn a_transposed_label_is_refused_at_plan() {
+    let g = tmp("transposed");
+    let vcf = g.join("b.vcf.gz");
+    gz_vcf(&vcf, "A");
+    let roster = g.join("roster.txt");
+    fs::write(&roster, "A\nB\n").unwrap();
+    let (code, _, err) = og(&[
+        "identity",
+        "plan",
+        "--genome-dir",
+        g.join("genome").to_str().unwrap(),
+        "--sample",
+        "B",
+        "--role",
+        "vcf",
+        "--input",
+        vcf.to_str().unwrap(),
+        "--roster",
+        roster.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 1);
+    assert!(
+        err.contains("names sample 'A', which is another sample here"),
+        "{err}"
+    );
+    let _ = fs::remove_dir_all(&g);
+}
+
+#[test]
+fn compare_prints_the_verdict() {
+    let g = tmp("compare");
+    let p = g.join("p.tsv");
+    fs::write(
+        &p,
+        format!("{PAIRS}a\tb\t0.97\t0\t900\t0.9\t2000\t2000\t1\t1\t1\t1\t1\t6412\t0\t0\t-1\n"),
+    )
+    .unwrap();
+    let (code, out, _) = og(&["identity", "compare", p.to_str().unwrap()]);
+    assert_eq!(code, 0);
+    assert_eq!(out, "verdict\tsame\nrelatedness\t0.9700\nsites\t6412\n");
+    fs::write(
+        &p,
+        format!("{PAIRS}a\tb\t0.97\t0\t900\t0.9\t2000\t2000\t1\t1\t1\t1\t1\t412\t0\t0\t-1\n"),
+    )
+    .unwrap();
+    let (_, out, _) = og(&["identity", "compare", p.to_str().unwrap()]);
+    assert_eq!(out, "verdict\tinconclusive\nrelatedness\tNA\nsites\t412\n");
+    let _ = fs::remove_dir_all(&g);
+}
+
+#[test]
+fn cohort_settles_two_rows_that_share_a_placeholder() {
+    let g = tmp("cohort");
+    let gd = g.join("genome");
+    fs::create_dir_all(&gd).unwrap();
+    // Nextflow binds each row in its own task, against its own record only;
+    // the cohort step then reads all of the run's records together.
+    for (s, f) in [("A", "a.vcf.gz"), ("B", "b.vcf.gz")] {
+        let own = g.join(format!("task-{s}"));
+        fs::create_dir_all(&own).unwrap();
+        let vcf = g.join(f);
+        gz_vcf(&vcf, "sample1");
+        let sketch = g.join(format!("{s}.somalier"));
+        fs::write(&sketch, s).unwrap();
+        let (code, _, err) = og(&[
+            "identity",
+            "bind",
+            "--genome-dir",
+            own.to_str().unwrap(),
+            "--sample",
+            s,
+            "--role",
+            "vcf",
+            "--input",
+            vcf.to_str().unwrap(),
+            "--sketch",
+            sketch.to_str().unwrap(),
+        ]);
+        assert_eq!(code, 0, "{err}");
+        let to = gd.join(".owngenome-identity");
+        fs::create_dir_all(&to).unwrap();
+        fs::rename(own.join(".owngenome-identity").join(s), to.join(s)).unwrap();
+    }
+    let roster = g.join("roster.txt");
+    fs::write(&roster, "A\nB\n").unwrap();
+    let base = [
+        "identity",
+        "cohort",
+        "plan",
+        "--genome-dir",
+        gd.to_str().unwrap(),
+        "--roster",
+        roster.to_str().unwrap(),
+    ];
+    let (code, out, err) = og(&base);
+    assert_eq!(code, 0, "{err}");
+    let f: Vec<&str> = out.trim_end().split('\t').collect();
+    assert_eq!(
+        (f[0], f[1], f[2], f[5]),
+        ("pair", "A", "B", "unknown"),
+        "{out}"
+    );
+    assert!(
+        f[3].ends_with(".somalier") && f[4].ends_with(".somalier"),
+        "{out}"
+    );
+    let pairs = g.join("ab.tsv");
+    let decide = |rel: &str| {
+        fs::write(
+            &pairs,
+            format!("{PAIRS}a\tb\t{rel}\t0\t900\t0.9\t2000\t2000\t1\t1\t1\t1\t1\t6412\t0\t0\t-1\n"),
+        )
+        .unwrap();
+        let mut args = base.to_vec();
+        args[2] = "decide";
+        let p = format!("A:B={}", pairs.display());
+        args.extend(["--pairs", &p]);
+        og(&args)
+    };
+    let (code, out, err) = decide("0.05");
+    assert_eq!((code, out.as_str()), (0, "pairs\t1\n"), "{err}");
+    assert!(err.contains("the genotypes show two people"), "{err}");
+    let (code, _, err) = decide("0.99");
+    assert_eq!(code, 1);
+    assert!(
+        err.starts_with(
+            "ERROR: sample 'B': its input labelled 'sample1' is the same person as sample 'A'"
+        ),
+        "{err}"
+    );
+    let _ = fs::remove_dir_all(&g);
+}

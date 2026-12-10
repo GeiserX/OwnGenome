@@ -1,0 +1,781 @@
+//! The sample binding end to end, on temporary genome folders: the label
+//! rules, the genotype rule on somalier pairs tables (tests/data, in the
+//! layout somalier 0.3.7's `relate` writes), shared vendor labels, the
+//! record and its stamps, and what the messages may print.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use og_identity::bind::{self, Assay, Evidence, Request, Status};
+use og_identity::genotype::{self, Kind, Method, Verdict as Gt};
+use og_identity::label::{Role, Verdict};
+use og_identity::record::{self, Binding, PRIVATE_DIR};
+use og_identity::{IdentityError, Unsure};
+
+fn data(name: &str) -> String {
+    fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data")
+            .join(name),
+    )
+    .unwrap()
+}
+
+struct Genome {
+    dir: PathBuf,
+}
+
+impl Genome {
+    fn new(tag: &str) -> Genome {
+        let dir =
+            std::env::temp_dir().join(format!("og-identity-bind-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Genome { dir }
+    }
+
+    /// A file standing for an input; its size is part of the stamp.
+    fn input(&self, name: &str, body: &str) -> PathBuf {
+        let p = self.dir.join("inputs").join(name);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(&p, body).unwrap();
+        p
+    }
+
+    fn sketch(&self, name: &str) -> PathBuf {
+        let p = self.dir.join("work").join(name);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(&p, b"sketch bytes").unwrap();
+        p
+    }
+}
+
+impl Drop for Genome {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn vcf_header(sample: &str) -> String {
+    format!(
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{sample}\n"
+    )
+}
+
+fn bam_header(rg: &[&str]) -> String {
+    let mut h = "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:248956422\n".to_string();
+    for (i, sm) in rg.iter().enumerate() {
+        if sm.is_empty() {
+            h.push_str(&format!("@RG\tID:rg{i}\tPL:ILLUMINA\n"));
+        } else {
+            h.push_str(&format!("@RG\tID:rg{i}\tSM:{sm}\n"));
+        }
+    }
+    h
+}
+
+fn req<'a>(
+    g: &'a Genome,
+    sample: &'a str,
+    role: Role,
+    input: &'a Path,
+    header: &'a str,
+) -> Request<'a> {
+    Request {
+        genome_dir: &g.dir,
+        sample,
+        role,
+        input,
+        header,
+        roster: None,
+        run: "run1",
+        assay: Assay::Wgs,
+    }
+}
+
+fn ev(sketch: Option<PathBuf>, pairs: &[(&str, &str)]) -> Evidence {
+    Evidence {
+        sketch,
+        pairs: pairs
+            .iter()
+            .map(|(s, f)| (s.to_string(), data(f)))
+            .collect::<BTreeMap<_, _>>(),
+        allow_unverified: false,
+    }
+}
+
+/// Binds `sample`'s first input, a VCF labelled `label`, with a sketch.
+fn anchor(g: &Genome, sample: &str, label: &str) {
+    let h = vcf_header(label);
+    let f = g.input(&format!("{sample}-anchor.vcf"), &h);
+    let o = bind::bind(
+        &req(g, sample, Role::Vcf, &f, &h),
+        &ev(Some(g.sketch("a.somalier")), &[]),
+    )
+    .unwrap();
+    assert_eq!(o.status, Status::SingleSource);
+}
+
+// --- the label rules --------------------------------------------------------
+
+#[test]
+fn a_bam_with_two_samples_in_its_read_groups_is_refused() {
+    let g = Genome::new("two-sm");
+    let h = bam_header(&["HG002", "HG003"]);
+    let f = g.input("s.bam", "x");
+    let e = bind::plan(&req(&g, "S", Role::Bam, &f, &h)).unwrap_err();
+    assert!(matches!(e, IdentityError::TwoSamples { .. }));
+    assert!(
+        e.to_string().contains(
+            "has read groups for 2 samples (HG002, HG003). Split it with 'samtools split'"
+        ),
+        "{e}"
+    );
+    // Nothing is written on a refusal.
+    assert!(!g.dir.join(PRIVATE_DIR).exists());
+}
+
+#[test]
+fn read_groups_that_mix_a_named_and_an_unnamed_sample_are_refused() {
+    let g = Genome::new("mixed-sm");
+    let h = bam_header(&["HG002", ""]);
+    let f = g.input("s.bam", "x");
+    let e = bind::plan(&req(&g, "S", Role::Bam, &f, &h)).unwrap_err();
+    assert!(matches!(e, IdentityError::MixedReadGroups { .. }), "{e}");
+}
+
+#[test]
+fn several_read_groups_of_one_sample_and_a_bam_without_sm_pass() {
+    let g = Genome::new("one-sm");
+    let h = bam_header(&["KIT1", "KIT1"]);
+    let f = g.input("s.bam", "x");
+    let p = bind::plan(&req(&g, "S", Role::Bam, &f, &h)).unwrap();
+    assert_eq!(p.label.as_deref(), Some("KIT1"));
+    assert_eq!(p.verdict, Verdict::NewAlias);
+    let h = bam_header(&[""]);
+    let p = bind::plan(&req(&g, "S", Role::Bam, &f, &h)).unwrap();
+    assert_eq!((p.label, p.verdict), (None, Verdict::Unlabelled));
+}
+
+#[test]
+fn a_single_sample_vcf_needs_exactly_one_column() {
+    let g = Genome::new("columns");
+    let f = g.input("s.vcf", "x");
+    let none = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n";
+    let e = bind::plan(&req(&g, "S", Role::Vcf, &f, none)).unwrap_err();
+    assert!(matches!(e, IdentityError::Columns { count: 0, .. }));
+    assert!(e.to_string().contains("has 0 sample columns"), "{e}");
+    let two = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tA\tB\n";
+    let e = bind::plan(&req(&g, "S", Role::Gvcf, &f, two)).unwrap_err();
+    assert!(matches!(e, IdentityError::Columns { count: 2, .. }));
+}
+
+#[test]
+fn a_label_that_is_another_rows_declared_name_is_refused() {
+    // Row B's VCF names A, another row of the same samplesheet.
+    let g = Genome::new("transposed");
+    let h = vcf_header("A");
+    let f = g.input("b.vcf", &h);
+    let mut r = req(&g, "B", Role::Vcf, &f, &h);
+    r.roster = Some("sample\nA\nB\n");
+    let e = bind::plan(&r).unwrap_err();
+    assert!(matches!(e, IdentityError::Transposed { ref other, .. } if other == "A"));
+    assert!(e.to_string().contains("names sample 'A', which is another sample here. Check that the two samples' files are not swapped."), "{e}");
+}
+
+#[test]
+fn a_declared_name_from_an_earlier_run_is_settled_by_genotypes() {
+    // docs/vcf-first.md suggests LABEL=sample1, so an old folder may be
+    // called sample1 while a new vendor VCF carries that placeholder.
+    let g = Genome::new("historical");
+    anchor(&g, "sample1", "sample1");
+    let h = vcf_header("sample1");
+    let f = g.input("b.vcf", &format!("{h}B"));
+    let p = bind::plan(&req(&g, "B", Role::Vcf, &f, &h)).unwrap();
+    assert_eq!(p.verdict, Verdict::Shared(vec!["sample1".into()]));
+    assert!(!p.compare[0].own && p.compare[0].method == Method::Unknown);
+    let o = bind::bind(
+        &req(&g, "B", Role::Vcf, &f, &h),
+        &ev(
+            Some(g.sketch("b.somalier")),
+            &[("sample1", "unrelated.pairs.tsv")],
+        ),
+    )
+    .unwrap();
+    assert_eq!(o.status, Status::Checked);
+    let e = bind::bind(
+        &req(&g, "C", Role::Vcf, &f, &h),
+        &ev(
+            Some(g.sketch("c.somalier")),
+            &[("sample1", "same.pairs.tsv"), ("B", "unrelated.pairs.tsv")],
+        ),
+    )
+    .unwrap_err();
+    assert!(matches!(e, IdentityError::SameAsOther { .. }), "{e}");
+    // A folder from before the check has no anchor: it cannot be settled.
+    let g2 = Genome::new("historical-folder");
+    fs::create_dir_all(g2.dir.join("A/vcf")).unwrap();
+    let h2 = vcf_header("A");
+    let f2 = g2.input("b.vcf", &h2);
+    let e = bind::bind(
+        &req(&g2, "B", Role::Vcf, &f2, &h2),
+        &ev(Some(g2.sketch("b.somalier")), &[]),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            e,
+            IdentityError::Unverified {
+                why: Unsure::NoAnchor,
+                ..
+            }
+        ),
+        "{e}"
+    );
+    assert!(
+        e.to_string().contains("no genotype record to compare with"),
+        "{e}"
+    );
+}
+
+#[test]
+fn a_new_vendor_label_becomes_a_logged_alias() {
+    let g = Genome::new("new-alias");
+    let h = vcf_header("KIT123");
+    let f = g.input("b.vcf", &h);
+    let o = bind::bind(
+        &req(&g, "B", Role::Vcf, &f, &h),
+        &ev(Some(g.sketch("b.somalier")), &[]),
+    )
+    .unwrap();
+    assert_eq!(o.verdict, Verdict::NewAlias);
+    assert_eq!(
+        o.notices,
+        ["NOTICE: sample 'B': binding input label 'KIT123' as an alias of 'B'"]
+    );
+    let b = Binding::load(&g.dir, "B").unwrap();
+    assert_eq!(b.alias_labels().into_iter().collect::<Vec<_>>(), ["KIT123"]);
+    assert_eq!(b.anchor, Some(0));
+    assert_eq!(b.inputs[0].verdict, "anchor");
+    // The declared name itself passes with no alias.
+    let g2 = Genome::new("declared");
+    let h2 = vcf_header("B");
+    let f2 = g2.input("b.vcf", &h2);
+    let o = bind::bind(&req(&g2, "B", Role::Vcf, &f2, &h2), &ev(None, &[])).unwrap();
+    assert_eq!(
+        (o.verdict, o.status),
+        (Verdict::Declared, Status::NotChecked)
+    );
+    assert!(o.notices.is_empty());
+}
+
+// --- the genotype rule ------------------------------------------------------
+
+#[test]
+fn compare_reads_one_person_a_relative_a_stranger_and_too_few_sites() {
+    assert!(matches!(
+        genotype::from_pairs(&data("same.pairs.tsv")).unwrap(),
+        Gt::Same { sites: 6412, .. }
+    ));
+    // A parent is about 0.5: a different person.
+    assert!(matches!(
+        genotype::from_pairs(&data("parent.pairs.tsv")).unwrap(),
+        Gt::Different { .. }
+    ));
+    assert!(matches!(
+        genotype::from_pairs(&data("unrelated.pairs.tsv")).unwrap(),
+        Gt::Different { .. }
+    ));
+    // 412 shared sites cannot tell, however high the relatedness.
+    assert_eq!(
+        genotype::from_pairs(&data("thin.pairs.tsv")).unwrap(),
+        Gt::Inconclusive {
+            sites: 412,
+            hets: 158
+        }
+    );
+}
+
+#[test]
+fn a_second_input_of_the_same_person_is_bound_and_another_person_is_refused() {
+    let g = Genome::new("second");
+    let bam = bam_header(&["HG002"]);
+    let fb = g.input("s.bam", &bam);
+    bind::bind(
+        &req(&g, "S", Role::Bam, &fb, &bam),
+        &ev(Some(g.sketch("s.somalier")), &[]),
+    )
+    .unwrap();
+
+    let vcf = vcf_header("HG002");
+    let fv = g.input("s.vcf", &vcf);
+    let p = bind::plan(&req(&g, "S", Role::Vcf, &fv, &vcf)).unwrap();
+    assert!(p.wants_sketch() && !p.first);
+    assert_eq!(p.compare.len(), 1);
+    assert!(p.compare[0].own && p.compare[0].sketch.as_ref().unwrap().is_file());
+
+    // Another person's VCF under the sample's own label.
+    let e = bind::bind(
+        &req(&g, "S", Role::Vcf, &fv, &vcf),
+        &ev(
+            Some(g.sketch("v.somalier")),
+            &[("S", "unrelated.pairs.tsv")],
+        ),
+    )
+    .unwrap_err();
+    assert_eq!(
+        e.to_string(),
+        "sample 'S': ".to_string()
+            + &fv.display().to_string()
+            + " is not the same person as the sample's first input (relatedness 0.08 over 6,412 sites; 0.9 needed). Give S's own file."
+    );
+    // A relative is refused too.
+    assert!(matches!(
+        bind::bind(
+            &req(&g, "S", Role::Vcf, &fv, &vcf),
+            &ev(Some(g.sketch("v.somalier")), &[("S", "parent.pairs.tsv")])
+        ),
+        Err(IdentityError::NotOnePerson { .. })
+    ));
+    // Too few sites is refused unless the operator overrides it.
+    let e = bind::bind(
+        &req(&g, "S", Role::Vcf, &fv, &vcf),
+        &ev(None, &[("S", "thin.pairs.tsv")]),
+    )
+    .unwrap_err();
+    assert!(
+        e.to_string()
+            .contains("too few shared sites (412 of 1,000 needed)"),
+        "{e}"
+    );
+    assert!(e.to_string().contains("--allow_unverified_identity"), "{e}");
+    assert_eq!(
+        Binding::load(&g.dir, "S").unwrap().inputs.len(),
+        1,
+        "a refusal writes nothing"
+    );
+
+    let o = bind::bind(
+        &req(&g, "S", Role::Vcf, &fv, &vcf),
+        &ev(None, &[("S", "same.pairs.tsv")]),
+    )
+    .unwrap();
+    assert_eq!(o.status, Status::Checked);
+    let b = Binding::load(&g.dir, "S").unwrap();
+    assert_eq!(b.inputs[1].verdict, "same");
+    assert_eq!(b.inputs[1].sketch, None, "only the anchor's sketch is kept");
+}
+
+#[test]
+fn an_empty_vcf_under_unknown_is_not_called_another_person() {
+    // relate --unknown fills every site in, so n is the full site count;
+    // the empty side has no het, and the het floor makes it inconclusive.
+    let g = Genome::new("empty");
+    anchor(&g, "S", "S");
+    let vcf = vcf_header("S");
+    let fv = g.input("empty.vcf", &format!("{vcf}empty"));
+    let e = bind::bind(
+        &req(&g, "S", Role::Vcf, &fv, &vcf),
+        &ev(Some(g.sketch("e.somalier")), &[("S", "empty.pairs.tsv")]),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            e,
+            IdentityError::Unverified {
+                why: Unsure::Hets(0),
+                ..
+            }
+        ),
+        "{e}"
+    );
+    assert!(
+        e.to_string()
+            .contains("0 heterozygous sites on one side, 500 needed"),
+        "{e}"
+    );
+}
+
+#[test]
+fn the_override_accepts_a_pairing_that_cannot_be_settled_and_says_so() {
+    let g = Genome::new("override");
+    anchor(&g, "S", "S");
+    let vcf = vcf_header("S");
+    let fv = g.input("s2.vcf", &format!("{vcf}more"));
+    let mut e = ev(None, &[("S", "thin.pairs.tsv")]);
+    e.allow_unverified = true;
+    let o = bind::bind(&req(&g, "S", Role::Gvcf, &fv, &vcf), &e).unwrap();
+    assert_eq!(o.status, Status::Override);
+    assert!(
+        o.notices.iter().any(|n| n.contains("identity override")),
+        "{:?}",
+        o.notices
+    );
+}
+
+#[test]
+fn without_a_sites_file_a_pairing_is_refused_unless_overridden() {
+    let g = Genome::new("no-sites");
+    let bam = bam_header(&["S"]);
+    let fb = g.input("s.bam", &bam);
+    let o = bind::bind(&req(&g, "S", Role::Bam, &fb, &bam), &ev(None, &[])).unwrap();
+    assert_eq!(o.status, Status::NotChecked);
+    let vcf = vcf_header("S");
+    let fv = g.input("s.vcf", &vcf);
+    let p = bind::plan(&req(&g, "S", Role::Vcf, &fv, &vcf)).unwrap();
+    assert_eq!(p.compare[0].sketch, None);
+    let e = bind::bind(&req(&g, "S", Role::Vcf, &fv, &vcf), &ev(None, &[])).unwrap_err();
+    assert!(
+        e.to_string().contains("somalier's sites file is missing"),
+        "{e}"
+    );
+}
+
+// --- shared vendor labels -----------------------------------------------------
+
+#[test]
+fn two_people_with_the_same_vendor_label_are_both_accepted() {
+    // A and B came from one vendor, which stamps every kit "sample1".
+    let g = Genome::new("shared-two-people");
+    anchor(&g, "A", "sample1");
+    let h = vcf_header("sample1");
+    let f = g.input("b.vcf", &format!("{h} B's own file"));
+    let p = bind::plan(&req(&g, "B", Role::Vcf, &f, &h)).unwrap();
+    assert_eq!(p.verdict, Verdict::Shared(vec!["A".into()]));
+    assert!(p.first && p.wants_sketch());
+    assert_eq!(p.compare.len(), 1);
+    assert!(!p.compare[0].own && p.compare[0].with == "A");
+    let o = bind::bind(
+        &req(&g, "B", Role::Vcf, &f, &h),
+        &ev(
+            Some(g.sketch("b.somalier")),
+            &[("A", "unrelated.pairs.tsv")],
+        ),
+    )
+    .unwrap();
+    assert_eq!(o.status, Status::Checked);
+    assert!(
+        o.notices[0].contains(
+            "input label 'sample1' is also a label of 'A'; the genotypes show two people"
+        ),
+        "{:?}",
+        o.notices
+    );
+    let b = Binding::load(&g.dir, "B").unwrap();
+    assert!(b.aliases[0].shared && b.anchor == Some(0));
+    // A relative with the same vendor label is a different person too.
+    let g2 = Genome::new("shared-relative");
+    anchor(&g2, "A", "sample1");
+    let f2 = g2.input("b.vcf", &format!("{h} B"));
+    assert!(
+        bind::bind(
+            &req(&g2, "B", Role::Vcf, &f2, &h),
+            &ev(Some(g2.sketch("b.somalier")), &[("A", "parent.pairs.tsv")])
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn a_shared_label_on_the_same_person_as_the_other_sample_is_refused() {
+    let g = Genome::new("shared-same-person");
+    anchor(&g, "A", "sample1");
+    let h = vcf_header("sample1");
+    let f = g.input("b.vcf", &format!("{h} A's file again"));
+    let e = bind::bind(
+        &req(&g, "B", Role::Vcf, &f, &h),
+        &ev(Some(g.sketch("b.somalier")), &[("A", "same.pairs.tsv")]),
+    )
+    .unwrap_err();
+    assert!(matches!(e, IdentityError::SameAsOther { ref other, .. } if other == "A"));
+    assert!(
+        e.to_string()
+            .contains("is the same person as sample 'A' (relatedness 0.98 over 6,412 sites)"),
+        "{e}"
+    );
+    // Cannot tell: refused unless overridden (question 1).
+    let e = bind::bind(
+        &req(&g, "B", Role::Vcf, &f, &h),
+        &ev(Some(g.sketch("b.somalier")), &[("A", "thin.pairs.tsv")]),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            e,
+            IdentityError::Unverified {
+                why: Unsure::Sites(412),
+                ..
+            }
+        ),
+        "{e}"
+    );
+    assert!(!record::dir(&g.dir, "B").join("binding.json").exists());
+}
+
+#[test]
+fn a_roster_collision_is_refused_even_with_genotypes_that_differ() {
+    // Only a label of another sample is settled by genotypes; another row's
+    // declared name in this run is a transposition, whatever the pairs say.
+    let g = Genome::new("declared-collision");
+    anchor(&g, "A", "sample1");
+    let h = vcf_header("A");
+    let f = g.input("b.vcf", &h);
+    let mut r = req(&g, "B", Role::Vcf, &f, &h);
+    r.roster = Some("A\nB\n");
+    let e = bind::bind(
+        &r,
+        &ev(
+            Some(g.sketch("b.somalier")),
+            &[("A", "unrelated.pairs.tsv")],
+        ),
+    )
+    .unwrap_err();
+    assert!(matches!(e, IdentityError::Transposed { .. }), "{e}");
+}
+
+// --- the metric per pair type ------------------------------------------------
+
+#[test]
+fn each_pair_type_gets_the_comparison_its_inputs_support() {
+    let g = Genome::new("methods");
+    let bam = bam_header(&["S"]);
+    let fb = g.input("s.bam", &bam);
+    bind::bind(
+        &req(&g, "S", Role::Bam, &fb, &bam),
+        &ev(Some(g.sketch("s.somalier")), &[]),
+    )
+    .unwrap();
+    let method = |role: Role, header: &str, assay: Assay| {
+        let f = g.input("n", &format!("{header}{role:?}{assay:?}"));
+        let mut r = req(&g, "S", role, &f, header);
+        r.assay = assay;
+        let p = bind::plan(&r).unwrap();
+        (p.kind, p.compare[0].method)
+    };
+    // BAM against BAM or gVCF: relatedness as it is.
+    assert_eq!(
+        method(Role::Bam, &bam, Assay::Wgs),
+        (Kind::Dense, Method::Plain)
+    );
+    assert_eq!(
+        method(Role::Gvcf, &vcf_header("S"), Assay::Wgs),
+        (Kind::Dense, Method::Plain)
+    );
+    // A whole-genome variants-only VCF: relate --unknown.
+    assert_eq!(
+        method(Role::Vcf, &vcf_header("S"), Assay::Wgs),
+        (Kind::WgsVcf, Method::Unknown)
+    );
+    // An exome or chip VCF: no comparison.
+    assert_eq!(
+        method(Role::Vcf, &vcf_header("S"), Assay::Exome),
+        (Kind::ExomeVcf, Method::Cannot)
+    );
+    let chip = "##fileformat=VCFv4.2\n##source=OwnGenome-chip-to-vcf\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+    assert_eq!(
+        method(Role::Vcf, chip, Assay::Wgs),
+        (Kind::Chip, Method::Cannot)
+    );
+    // Paired with the BAM, a chip cannot be settled: refused unless overridden.
+    let fc = g.input("chip.vcf", chip);
+    let p = bind::plan(&req(&g, "S", Role::Vcf, &fc, chip)).unwrap();
+    assert!(!p.wants_sketch(), "nothing to relate");
+    let e = bind::bind(&req(&g, "S", Role::Vcf, &fc, chip), &ev(None, &[])).unwrap_err();
+    assert!(
+        matches!(
+            e,
+            IdentityError::Unverified {
+                why: Unsure::Sparse,
+                ..
+            }
+        ),
+        "{e}"
+    );
+    assert!(
+        e.to_string()
+            .contains("an exome or chip VCF leaves out the sites it did not cover"),
+        "{e}"
+    );
+    // Two VCFs are compared with --unknown and the dense cutoffs.
+    let g2 = Genome::new("methods-vcf");
+    anchor(&g2, "V", "V");
+    let f2 = g2.input("v2.vcf", "other file");
+    let p = bind::plan(&req(&g2, "V", Role::Vcf, &f2, &vcf_header("V"))).unwrap();
+    assert_eq!(p.compare[0].method, Method::Unknown);
+}
+
+#[test]
+fn two_chips_sharing_a_placeholder_share_it_without_a_comparison() {
+    let g = Genome::new("chips");
+    let chip = |s: &str| {
+        format!(
+            "##fileformat=VCFv4.2\n##source=OwnGenome-chip-to-vcf\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{s}\n"
+        )
+    };
+    let h = chip("sample1");
+    let fa = g.input("a.vcf", &format!("{h}a"));
+    bind::bind(
+        &req(&g, "A", Role::Vcf, &fa, &h),
+        &ev(Some(g.sketch("a.somalier")), &[]),
+    )
+    .unwrap();
+    let fb = g.input("b.vcf", &format!("{h}b"));
+    let o = bind::bind(
+        &req(&g, "B", Role::Vcf, &fb, &h),
+        &ev(Some(g.sketch("b.somalier")), &[]),
+    )
+    .unwrap();
+    assert!(o.notices[0].contains("both are chips"), "{:?}", o.notices);
+    // A genome VCF under a chip's placeholder cannot be settled.
+    let fc = g.input("c.vcf", "c");
+    let e = bind::bind(
+        &req(&g, "C", Role::Vcf, &fc, &vcf_header("sample1")),
+        &ev(Some(g.sketch("c.somalier")), &[]),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            e,
+            IdentityError::Unverified {
+                why: Unsure::Sparse,
+                ..
+            }
+        ),
+        "{e}"
+    );
+}
+
+// --- the record and its stamps -------------------------------------------------
+
+#[test]
+fn a_bound_input_with_the_same_stamp_needs_nothing_and_a_changed_one_is_bound_again() {
+    let g = Genome::new("stamps");
+    let h = vcf_header("KIT1");
+    let f = g.input("s.vcf", &format!("{h}chr1\t1\n"));
+    bind::bind(
+        &req(&g, "S", Role::Vcf, &f, &h),
+        &ev(Some(g.sketch("s.somalier")), &[]),
+    )
+    .unwrap();
+    let p = bind::plan(&req(&g, "S", Role::Vcf, &f, &h)).unwrap();
+    assert!(p.already && !p.wants_sketch() && p.compare.is_empty());
+    let o = bind::bind(&req(&g, "S", Role::Vcf, &f, &h), &ev(None, &[])).unwrap();
+    assert_eq!(o.verdict, Verdict::KnownAlias);
+    assert_eq!(Binding::load(&g.dir, "S").unwrap().inputs.len(), 1);
+    // The file was replaced: another size, so it is bound again and compared.
+    fs::write(&f, format!("{h}chr1\t1\nchr1\t2\n")).unwrap();
+    let p = bind::plan(&req(&g, "S", Role::Vcf, &f, &h)).unwrap();
+    assert!(!p.already && p.compare.len() == 1 && p.compare[0].own);
+    // The same size with another header is bound again too.
+    let g2 = Genome::new("stamps-header");
+    let f2 = g2.input("s.vcf", "same size");
+    bind::bind(
+        &req(&g2, "S", Role::Vcf, &f2, &vcf_header("KIT1")),
+        &ev(None, &[]),
+    )
+    .unwrap();
+    assert!(
+        !bind::plan(&req(&g2, "S", Role::Vcf, &f2, &vcf_header("KIT2")))
+            .unwrap()
+            .already
+    );
+}
+
+#[test]
+fn the_record_round_trips_keeps_its_sketch_privately_and_holds_no_genotype() {
+    let g = Genome::new("record");
+    let h = bam_header(&["KIT1"]);
+    let f = g.input("s.bam", &h);
+    bind::bind(
+        &req(&g, "S", Role::Bam, &f, &h),
+        &ev(Some(g.sketch("s.somalier")), &[]),
+    )
+    .unwrap();
+    let b = Binding::load(&g.dir, "S").unwrap();
+    assert_eq!(
+        Binding::from_json(&b.to_json().to_string(), "S").unwrap(),
+        b
+    );
+    let name = b.inputs[0].sketch.clone().unwrap();
+    assert!(
+        name.starts_with("bam-") && name.ends_with(".somalier"),
+        "{name}"
+    );
+    let kept = record::dir(&g.dir, "S").join(&name);
+    assert_eq!(fs::read(kept).unwrap(), b"sketch bytes");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for d in [g.dir.join(PRIVATE_DIR), record::dir(&g.dir, "S")] {
+            let mode = fs::metadata(&d).unwrap().permissions().mode();
+            assert_eq!(
+                mode & 0o077,
+                0,
+                "{} is open to others: {mode:o}",
+                d.display()
+            );
+        }
+    }
+    let text = fs::read_to_string(record::dir(&g.dir, "S").join("binding.json")).unwrap();
+    for key in [
+        "\"declared\"",
+        "\"aliases\"",
+        "\"anchor\"",
+        "\"inputs\"",
+        "\"header_sha256\"",
+    ] {
+        assert!(text.contains(key), "{key} missing: {text}");
+    }
+    for word in ["GT", "0/1", "1/1", "genotype"] {
+        assert!(!text.contains(word), "the record holds '{word}': {text}");
+    }
+}
+
+// --- messages ------------------------------------------------------------------
+
+#[test]
+fn no_message_names_a_sketch_the_private_folder_or_a_genotype() {
+    let g = Genome::new("messages");
+    anchor(&g, "A", "sample1");
+    anchor(&g, "S", "S");
+    let mut messages = Vec::new();
+    let vcf = vcf_header("S");
+    let fv = g.input("s2.vcf", "other");
+    for (pairs, allow) in [
+        ("unrelated.pairs.tsv", false),
+        ("parent.pairs.tsv", false),
+        ("thin.pairs.tsv", false),
+        ("thin.pairs.tsv", true),
+    ] {
+        let mut e = ev(Some(g.sketch("n.somalier")), &[("S", pairs)]);
+        e.allow_unverified = allow;
+        match bind::bind(&req(&g, "S", Role::Vcf, &fv, &vcf), &e) {
+            Ok(o) => messages.extend(o.notices),
+            Err(e) => messages.push(e.to_string()),
+        }
+    }
+    let shared = vcf_header("sample1");
+    let fb = g.input("b.vcf", "b");
+    for pairs in ["same.pairs.tsv", "unrelated.pairs.tsv"] {
+        match bind::bind(
+            &req(&g, "B", Role::Vcf, &fb, &shared),
+            &ev(Some(g.sketch("b.somalier")), &[("A", pairs)]),
+        ) {
+            Ok(o) => messages.extend(o.notices),
+            Err(e) => messages.push(e.to_string()),
+        }
+    }
+    let fn_ = g.input("n.bam", "n");
+    let _ = bind::bind(
+        &req(&g, "N", Role::Bam, &fn_, &bam_header(&["X", "Y"])),
+        &ev(None, &[]),
+    )
+    .map_err(|e| messages.push(e.to_string()));
+    assert!(messages.len() >= 7, "{messages:?}");
+    for m in &messages {
+        for bad in [".somalier", PRIVATE_DIR, "0/1", "1/1", "GT:"] {
+            assert!(!m.contains(bad), "a message names '{bad}': {m}");
+        }
+    }
+}

@@ -97,6 +97,8 @@ Pipeline helpers (the steps run these):
   og live demo [args]
   og couple screen [args]
   og couple genes [args]
+  og identity plan|bind|cohort|compare [args]
+                       tie an input to its sample: its label, then somalier's genotypes (docs/design/sample-identity.md)
   og facts --sample S --sample-dir DIR --reference FASTA [--assets DIR] [--out FILE]
   og roh summary --sample SAMPLE --roh ROH [--out OUT]
   og roh af-file --panel PANEL --group GROUP --out OUT
@@ -201,6 +203,7 @@ const OWN_HELP: &[&str] = &[
     "report render",
     "report publish",
     "couple screen|genes",
+    "identity",
     "ancestry-fine panel-map|check-map|freqs|project|chroms|report|simulate",
     "archaic table|strict|genotypes|report",
     "vntyper report",
@@ -636,6 +639,7 @@ fn main() -> ExitCode {
         },
         "facts" => io(og_facts::cli, rest),
         "mcp" => og_mcp::run(rest, tree_hash()),
+        "identity" => io(og_identity::cli::cli, rest),
         "couple" => match rest.first().map(String::as_str) {
             Some("screen") => io(og_couple::screen::cli, &rest[1..]),
             Some("genes") => io(og_couple::genes::cli, &rest[1..]),
