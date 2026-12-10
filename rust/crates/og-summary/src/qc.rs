@@ -11,8 +11,10 @@
 //!   0.4 female, and under 6% of sites with a middling allele balance.
 //! - With the declared sex as its pedigree, somalier starts its sex column
 //!   from that sex; a pedigree sex the reads did not confirm is not a call.
-//! - `-2` (chrX looks female, chrY has reads) is reported even with no
-//!   declared sex.
+//! - `-2` (chrX looks female and chrY depth is above 0.4 copies, somalier's
+//!   rule: `2 * Y_depth_mean / gt_depth_mean > 0.4`, the `y_depth_ratio` row
+//!   over 0.2) is reported even with no declared sex. Less chrY than that
+//!   leaves somalier's sex at 2, so a little chrY signal is not flagged.
 //! - FREEMIX above `--freemix-warn` (default 0.03) warns.
 //! - A relatedness of 0.9 or more is the same person (a duplicate or a swap),
 //!   listed in `same_person_as`. A pair that shares fewer than
@@ -250,7 +252,7 @@ pub fn table(i: &Inputs) -> Result<Vec<(&'static str, String)>, String> {
     let (check, why) = if x_and_y {
         (
             SexCheck::NotChecked,
-            "chrX is heterozygous like a female sample but chrY has reads: a sex-chromosome aneuploidy or a mixed sample".to_owned(),
+            "chrX is heterozygous like a female sample and chrY depth is above 0.4 copies, somalier's rule: a sex-chromosome aneuploidy or a mixed sample".to_owned(),
         )
     } else if let Some(declared) = i.declared {
         match inferred {

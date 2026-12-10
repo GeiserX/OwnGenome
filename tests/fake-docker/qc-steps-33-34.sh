@@ -204,11 +204,11 @@ for t in samples pairs; do
   [ -s "${GENOME_DIR}/sample2./qc/somalier/sample2..${t}.tsv" ] || fail "a sample named sample2. has no sample2..${t}.tsv"
 done
 
-# somalier's -2: chrX heterozygous like a female, yet chrY has reads
+# somalier's -2: chrX heterozygous like a female, yet chrY depth over 0.4 copies
 FAKE_SOMALIER_SEX=-2 FAKE_X_HET=150 run_expect 0 qc-x-and-y "${SCRIPTS}/33-sample-qc.sh" sample1 female
-output_has qc-x-and-y 'Sex check: not done \(chrX is heterozygous like a female sample but chrY has reads'
+output_has qc-x-and-y 'Sex check: not done \(chrX is heterozygous like a female sample and chrY depth is above 0\.4 copies'
 FAKE_SOMALIER_SEX=-2 FAKE_X_HET=150 run_expect 0 qc-x-and-y-undeclared "${SCRIPTS}/33-sample-qc.sh" sample1
-output_has qc-x-and-y-undeclared 'Sex check: not done \(chrX is heterozygous like a female sample but chrY has reads'
+output_has qc-x-and-y-undeclared 'Sex check: not done \(chrX is heterozygous like a female sample and chrY depth is above 0\.4 copies'
 
 FAKE_SOMALIER_SEX=2 FAKE_FREEMIX=0.12 run_expect 0 qc-contaminated "${SCRIPTS}/33-sample-qc.sh" sample1 female
 output_has qc-contaminated 'FREEMIX 0\.1200 is above 0\.03: about 12% of the reads may come'

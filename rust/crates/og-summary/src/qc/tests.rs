@@ -115,7 +115,9 @@ fn x_and_y_disagree() {
     let t = verdict(&c, Some(Sex::Female));
     assert_eq!(t["sex_check"], "not_checked");
     assert!(t["sex_check_reason"].contains("could not tell"), "{t:?}");
-    // chrX heterozygous and chrY reads: the aneuploidy line, declared or not.
+    // chrX heterozygous and chrY depth over somalier's 0.4-copy rule: the
+    // aneuploidy line, declared or not. The reason names the threshold, not
+    // "chrY has reads": less chrY than that leaves somalier's sex at 2.
     let c = Case {
         sex: "-2",
         ped: "female",
@@ -127,10 +129,14 @@ fn x_and_y_disagree() {
     for declared in [Some(Sex::Female), None] {
         let t = verdict(&c, declared);
         assert_eq!(t["sex_check"], "not_checked");
-        assert!(t["sex_check_reason"].contains("chrY has reads"), "{t:?}");
+        assert_eq!(
+            t["sex_check_reason"],
+            "chrX is heterozygous like a female sample and chrY depth is above 0.4 copies, somalier's rule: a sex-chromosome aneuploidy or a mixed sample",
+            "{t:?}"
+        );
     }
     let c = Case { sex: "-2", ..MALE };
-    assert!(verdict(&c, None)["sex_check_reason"].contains("chrY has reads"));
+    assert!(verdict(&c, None)["sex_check_reason"].contains("chrY depth is above 0.4 copies"));
 }
 
 #[test]
