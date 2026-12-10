@@ -2312,6 +2312,33 @@ fn secondary_findings_opt_out_keeps_primary_cpsr_and_other_clinvar_results() {
 }
 
 #[test]
+fn secondary_findings_opt_out_counts_the_clinvar_hits_it_withholds() {
+    let d = Sample::new("sf-opt-out-withheld", "S");
+    d.put(
+        CLINVAR,
+        format!(
+            "{VCF}chr13\t51944145\t.\tC\tT\t.\tPASS\tGENEINFO=ATP7B:540;CLNSIG=Pathogenic\tGT:GQ:DP\t0/1:60:40\n\
+             chr7\t117559590\t.\tA\tG\t.\tPASS\tGENEINFO=CFTR:1080;CLNSIG=Pathogenic\tGT:GQ:DP\t0/1:60:40\n"
+        ),
+    );
+    let before = d.collect();
+    let clinvar = data(&before, "clinvar");
+    expect(clinvar, "count", "2");
+    let Value::Object(fields) = clinvar else {
+        panic!("no ClinVar data")
+    };
+    assert!(!fields.contains_key("withheld_secondary"));
+
+    d.put(RUN, "meta\tcpsr_secondary_findings\tfalse\n");
+    let after = d.collect();
+    let clinvar = data(&after, "clinvar");
+    expect(clinvar, "count", "1");
+    expect(clinvar, "hits.0.gene", r#""CFTR""#);
+    expect(clinvar, "withheld_secondary.hits", "1");
+    expect(clinvar, "withheld_secondary.genes", "1");
+}
+
+#[test]
 fn secondary_findings_opt_out_keeps_pgx_and_filters_result_counts() {
     let d = Sample::new("sf-opt-out-sections", "S");
     let header = VCF.replace(

@@ -395,19 +395,39 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
             })
     });
     let hide = !folder.secondary_findings;
+    // The hits the opt-out removes are counted, so the screen can say that
+    // its list leaves them out (carrier hits in recessive genes too).
+    let mut withheld: Option<(usize, usize)> = None;
     if hide
         && let Some(HitsVcf {
             read: Ok((_, records)),
             ..
         }) = &mut hits
     {
+        let (mut n, mut genes) = (0, Vec::new());
         records.retain(|row| {
-            !row.get(7).is_some_and(|info| {
-                super::text::info_map(info)
-                    .get("GENEINFO")
-                    .is_some_and(|gene| crate::secondary_findings::hides(gene))
-            })
+            let hidden = row
+                .get(7)
+                .and_then(|info| {
+                    super::text::info_map(info)
+                        .get("GENEINFO")
+                        .map(|gene| crate::secondary_findings::hidden_genes(gene))
+                })
+                .unwrap_or_default();
+            if hidden.is_empty() {
+                return true;
+            }
+            n += 1;
+            for g in hidden {
+                if !genes.contains(&g) {
+                    genes.push(g);
+                }
+            }
+            false
         });
+        if n > 0 {
+            withheld = Some((n, genes.len()));
+        }
     }
     if hits.is_some() {
         let sample_vcf = format!("clinvar/{s}_pass.vcf.gz");
@@ -519,8 +539,10 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
     // One section at a time, so the peak memory is the biggest section's.
     let clinvar: Read = match &hits {
         None => Ok(None),
-        Some(h) => ClinVar::read_with_visibility(h, &side, &s, hide, index)
-            .and_then(|data| with_mtime(&h.path, h.rel.clone(), Data::ClinVar(data))),
+        Some(h) => ClinVar::read_with_visibility(h, &side, &s, hide, index).and_then(|mut data| {
+            data.withheld = withheld;
+            with_mtime(&h.path, h.rel.clone(), Data::ClinVar(data))
+        }),
     };
     let clinical_vcf = clinical_vcf_at
         .as_ref()

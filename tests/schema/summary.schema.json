@@ -464,6 +464,23 @@
            "type": "integer",
            "minimum": 0
           },
+          "withheld_secondary": {
+           "type": "object",
+           "required": [
+            "hits",
+            "genes"
+           ],
+           "properties": {
+            "hits": {
+             "type": "integer",
+             "minimum": 1
+            },
+            "genes": {
+             "type": "integer",
+             "minimum": 1
+            }
+           }
+          },
           "conflicting": {
            "type": "object",
            "required": [

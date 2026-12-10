@@ -1,0 +1,1 @@
+- ClinVar screen: with secondary findings off, the screen now says how many hits in ACMG secondary-findings genes it left out, and the live card no longer says "No P/LP match" when it left hits out.

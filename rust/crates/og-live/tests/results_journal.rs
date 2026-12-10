@@ -36,6 +36,8 @@ const JOURNAL: &str = r#"{"sample":"JOURNAL","sections":{
 
 const CLINVAR_EMPTY: &str =
     r#"{"sections":{"clinvar":{"state":"ok","data":{"hits":[],"count":0}}}}"#;
+const CLINVAR_WITHHELD: &str = r#"{"sections":{"clinvar":{"state":"ok","data":{"hits":[],"count":0,
+"withheld_secondary":{"hits":1,"genes":1}}}}}"#;
 const NO_SCREENS: &str = r#"{"sections":{"clinvar":{"state":"missing","data":{}}}}"#;
 const LPA: &str = r#"{"sections":{"lpa":{"state":"ok","data":{"status":"estimated",
     "kiv2_copies":"36.9","ci95_low":"36.2","ci95_high":"37.6","class":"typical","flag":"."}}}}"#;
@@ -405,6 +407,18 @@ fn clinvar_has_a_table_for_hits_and_a_caveat_for_no_hits() {
     assert_eq!(
         text(field(clinvar, "empty_text")),
         "No P/LP match in this ClinVar file at the call floor. ClinVar lists only part of what can cause disease, so this is information, and the caveats below still apply."
+    );
+}
+
+#[test]
+fn clinvar_with_hits_withheld_by_the_opt_out_never_says_no_match() {
+    let work = Work::new("journal-clinvar-withheld");
+    let doc = results(&summary(&work, CLINVAR_WITHHELD), &[]);
+    let clinvar = card(&doc, "clinvar");
+    assert_eq!(field(clinvar, "table"), &Value::Null);
+    assert_eq!(
+        text(field(clinvar, "empty_text")),
+        "Secondary findings are off: 1 hit in 1 ACMG secondary-findings gene is left out of this list and its counts, carrier hits in recessive genes too. No match here does not mean none in those genes."
     );
 }
 

@@ -380,7 +380,14 @@ fn card(section: &Sec, chapter: &str, summary: &Summary, files: Option<&BTreeSet
         (
             "empty_text".into(),
             if section.id == "clinvar" {
-                s(EMPTY_CLINVAR)
+                // Never "no match" when the opt-out left hits out.
+                let sec = summary.section("clinvar");
+                let withheld = og_render::sections::clinvar::withheld_line(
+                    &og_render::sections::clinvar::D::of(&sec),
+                )
+                .ok()
+                .flatten();
+                s(withheld.as_deref().unwrap_or(EMPTY_CLINVAR))
             } else {
                 Value::Null
             },

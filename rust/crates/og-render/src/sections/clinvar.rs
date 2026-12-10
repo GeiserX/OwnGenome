@@ -548,6 +548,24 @@ fn conflicting_card(c: &D<'_>) -> Result<Card, Malformed> {
     })
 }
 
+/// The line that says the secondary-findings opt-out left hits out of the
+/// screen, when it did.
+pub fn withheld_line(d: &D<'_>) -> Result<Option<String>, Malformed> {
+    let Some(w) = d.opt("withheld_secondary")? else {
+        return Ok(None);
+    };
+    let (hits, genes) = (w.s("hits")?, w.s("genes")?);
+    let (hit, verb) = if hits == "1" {
+        ("hit", "is")
+    } else {
+        ("hits", "are")
+    };
+    let gene = if genes == "1" { "gene" } else { "genes" };
+    Ok(Some(format!(
+        "Secondary findings are off: {hits} {hit} in {genes} ACMG secondary-findings {gene} {verb} left out of this list and its counts, carrier hits in recessive genes too. No match here does not mean none in those genes."
+    )))
+}
+
 // --- the text report ------------------------------------------------------------------
 
 /// The text report's block.
@@ -564,6 +582,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         "  Pathogenic/Likely Pathogenic hits: {}",
         d.s("count")?
     ));
+    if let Some(line) = withheld_line(&d)? {
+        w.push(format!("  {line}"));
+    }
     w.extend(floor_lines(&d)?.into_iter().map(|line| format!("  {line}")));
     w.push(format!("  ClinVar file date: {}", clinvar_release(s)?));
     let hits = d.at("hits")?;
@@ -740,6 +761,9 @@ fn screen_card(s: &Summary, d: &D<'_>) -> Result<Card, Malformed> {
                 Inline::Badge(held.to_string(), Colour::Yellow),
             ),
         );
+    }
+    if let Some(line) = withheld_line(d)? {
+        body.push(Line::Note(line));
     }
     if let Some(freq) = freq_line(d)? {
         body.push(Line::Note(freq));

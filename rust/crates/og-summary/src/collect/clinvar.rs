@@ -897,6 +897,9 @@ pub struct ClinVar {
     /// Step 06's conflicting records some labs call pathogenic, when it
     /// wrote their table.
     pub conflicting: Option<Value>,
+    /// The hits the secondary-findings opt-out removed, and their genes:
+    /// `(hits, genes)`, set only when it removed any.
+    pub withheld: Option<(usize, usize)>,
 }
 
 impl ClinVar {
@@ -966,6 +969,7 @@ impl ClinVar {
             cdna_scan,
             deep_intronic,
             conflicting,
+            withheld: None,
         })
     }
 
@@ -1024,6 +1028,15 @@ impl ClinVar {
         }
         if let Some(v) = &self.conflicting {
             m.insert("conflicting".into(), v.clone());
+        }
+        if let Some((hits, genes)) = self.withheld {
+            m.insert(
+                "withheld_secondary".into(),
+                obj([
+                    ("hits", Value::Int(hits as i128)),
+                    ("genes", Value::Int(genes as i128)),
+                ]),
+            );
         }
         Value::Object(m)
     }

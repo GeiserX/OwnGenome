@@ -129,6 +129,12 @@ pub(super) fn card(summary: &Summary) -> Read<Adapter> {
         table,
     );
     out.extra("viewer", strings(viewer));
+    // With no hit shown the card's empty text carries this line instead.
+    if !hits.is_empty()
+        && let Some(line) = clinvar::withheld_line(&D::of(&sec))?
+    {
+        out.lines.push(line);
+    }
     if let Some(line) = clinvar::freq_line(&D::of(&sec))? {
         out.lines.push(line);
     }

@@ -63,6 +63,21 @@ pub fn hides(genes: &str) -> bool {
     })
 }
 
+/// The secondary-only genes `genes` names, upper case, each once.
+pub fn hidden_genes(genes: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for gene in genes.split(GENE_SEPARATORS) {
+        let symbol = gene.split(':').next().unwrap_or_default();
+        if !symbol.is_empty() && hides(symbol) {
+            let symbol = symbol.to_ascii_uppercase();
+            if !out.contains(&symbol) {
+                out.push(symbol);
+            }
+        }
+    }
+    out
+}
+
 // Prefer the pipeline's GENCODE spans where available. The OwnHealth
 // catalog supplies the remaining spans it knows, without promoter padding.
 const SENSITIVE_SPANS: &str = include_str!("../../../../assets/ownhealth/sensitive_genes.tsv");

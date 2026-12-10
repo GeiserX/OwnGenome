@@ -325,3 +325,18 @@ fn saved_callability_cutoff_accepts_supported_precision_and_rejects_extra_digits
         );
     }
 }
+
+#[test]
+fn hits_the_secondary_findings_opt_out_withheld_are_named_as_left_out() {
+    let line = "Secondary findings are off: 2 hits in 1 ACMG secondary-findings gene are left out of this list and its counts, carrier hits in recessive genes too. No match here does not mean none in those genes.";
+    let [text, html] = reports(&clinvar(None));
+    assert!(!text.contains("Secondary findings are off"), "{text}");
+    assert!(!html.contains("Secondary findings are off"));
+    let withheld = clinvar(Some("null")).replace(
+        r#", "conflicting": null"#,
+        r#", "withheld_secondary": {"hits": 2, "genes": 1}"#,
+    );
+    let [text, html] = reports(&withheld);
+    assert!(text.contains(&format!("  {line}")), "{text}");
+    assert!(html.contains(line), "{html}");
+}
