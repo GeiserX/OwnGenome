@@ -542,36 +542,52 @@ pub fn psv_assess(row: &Locus, mut b: Block, counts: &HashMap<String, SiteCounts
     // on both chromosomes, not the one-copy (carrier) reading of the
     // finding; it names only the sites estimated at 0, not a low site at 1.
     let no_copy = copies == 0 && matches!(finding, Finding::Deletion | Finding::Conversion);
-    let named: Vec<&String> = if no_copy {
-        conv.iter()
+    if no_copy {
+        let zero: Vec<&str> = conv
+            .iter()
             .filter(|s| s.copies == Some(0))
-            .map(|s| &s.name)
-            .collect()
-    } else {
-        conv_names.iter().collect()
-    };
-    let sites = named
+            .map(|s| s.name.as_str())
+            .collect();
+        b.reading = psv_no_copy_reading(Some(row), &zero);
+        return b;
+    }
+    let sites = conv_names
         .iter()
         .map(|n| {
             let text = row
                 .psv
                 .iter()
-                .find(|p| &p.name == *n)
+                .find(|p| &p.name == n)
                 .map_or("", |p| p.text.as_str());
             format!("{n} ({text})")
         })
         .collect::<Vec<_>>()
         .join(", ");
-    let word = if no_copy {
-        row.readings
-            .get(crate::catalog::PSV_NO_COPY)
-            .map_or(crate::catalog::PSV_NO_COPY_FALLBACK, String::as_str)
-            .to_owned()
-    } else {
-        row.reading_word(finding.as_str())
-    };
-    b.reading = word.replace("{sites}", &sites);
+    b.reading = row
+        .reading_word(finding.as_str())
+        .replace("{sites}", &sites);
     b
+}
+
+/// The reading of a `deletion` or `conversion` that leaves an estimate of no
+/// copy with the gene's base at `sites`: the row's `no_copy` reading, or the
+/// built-in one when the row has none or no row is at hand (the summary
+/// rereading a table written before this reading existed). A site the row
+/// knows is named with its text.
+pub fn psv_no_copy_reading(row: Option<&Locus>, sites: &[&str]) -> String {
+    let named = sites
+        .iter()
+        .map(
+            |n| match row.and_then(|r| r.psv.iter().find(|p| p.name == *n)) {
+                Some(p) => format!("{n} ({})", p.text),
+                None => (*n).to_owned(),
+            },
+        )
+        .collect::<Vec<_>>()
+        .join(", ");
+    row.and_then(|r| r.readings.get(crate::catalog::PSV_NO_COPY))
+        .map_or(crate::catalog::PSV_NO_COPY_FALLBACK, String::as_str)
+        .replace("{sites}", &named)
 }
 
 #[cfg(test)]

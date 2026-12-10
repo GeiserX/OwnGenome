@@ -48,7 +48,8 @@ pub const PSV_NO_COPY: &str = "no_copy";
 pub const PSV_NO_COPY_FALLBACK: &str = "an estimate of 0 copies with the gene's own base at {sites}, \
      from read depth: a possible change on both chromosomes, not a carrier pattern; not established, \
      since a depth estimate rounds and short reads do not tell which chromosome carries a change; \
-     it needs clinical confirmation";
+     it needs clinical confirmation of copy number and phase with a locus-specific test \
+     (MLPA, long-range PCR or targeted sequencing)";
 
 /// What a row counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

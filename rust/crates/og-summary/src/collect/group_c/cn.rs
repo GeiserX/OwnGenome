@@ -441,7 +441,14 @@ pub fn parascopy(c: &Ctx<'_>) -> Out {
         .set("rows", count(nrows))
         .set("hba", opt(&hp, read_hba)?)
         .set("cn_intervals", opt(&ip, read_cn_intervals)?)
-        .set("cyp21a2", opt(&cp, read_hba)?)
+        .set(
+            "cyp21a2",
+            if c.index.is_file(&cp.path) {
+                read_cyp21a2(&cp.path, &[c.tables, c.assets])?
+            } else {
+                Value::Null
+            },
+        )
         .set("dosage", opt(&dp, read_cn_dosage)?)
         .set("reading", s(&reading))
         .set("loci", Value::Array(loci));
@@ -664,6 +671,53 @@ fn read_hba(path: &str) -> Result<Value, String> {
     Ok(Value::Object(out))
 }
 
+/// Step 35's CYP21A2 table, read as `read_hba` reads it. A table written
+/// before the `no_copy` reading existed can report a `deletion` or a
+/// `conversion` with 0 copies beside the one-copy (carrier) reading; such a
+/// table gets the no-copy reading here, naming the sites at 0 copies, from
+/// the `cn_loci.tsv` of the first of `catalogs` that loads, or the built-in
+/// one. A table already holding it gets the same text again.
+fn read_cyp21a2(path: &str, catalogs: &[&str]) -> Result<Value, String> {
+    let v = read_hba(path)?;
+    let Value::Object(mut t) = v else {
+        return Ok(v);
+    };
+    let get = |t: &indexmap::IndexMap<String, Value>, k: &str| match t.get(k) {
+        Some(Value::Str(v)) => v.clone(),
+        _ => String::new(),
+    };
+    if get(&t, "status") != "called"
+        || !matches!(get(&t, "finding").as_str(), "deletion" | "conversion")
+        || get(&t, "cyp21a2_copies") != "0"
+    {
+        return Ok(Value::Object(t));
+    }
+    let zero: Vec<String> = t
+        .iter()
+        .filter_map(|(k, v)| match v {
+            Value::Str(v) if v.contains("; copies 0 (") => {
+                k.strip_prefix("psv_").map(str::to_owned)
+            }
+            _ => None,
+        })
+        .collect();
+    let zero: Vec<&str> = if zero.is_empty() {
+        vec!["the low sites"]
+    } else {
+        zero.iter().map(String::as_str).collect()
+    };
+    let row = catalogs.iter().find_map(|d| {
+        let p = crate::join(d, "cn_loci.tsv");
+        crate::is_file(&p)
+            .then(|| og_cn::catalog::Catalog::load(&p).ok())
+            .flatten()
+            .and_then(|cat| cat.loci.get("CYP21A2").cloned())
+    });
+    let reading = og_cn::engine::psv_no_copy_reading(row.as_ref(), &zero);
+    t.insert("reading".into(), s(&reading));
+    Ok(Value::Object(t))
+}
+
 /// The Paraphase regions shown gene by gene, in the order of
 /// assets/paraphase_genes.tsv.
 fn paralog_regions(assets: &str) -> Result<Vec<String>, String> {
@@ -781,4 +835,64 @@ pub fn paralogs(c: &Ctx<'_>) -> Out {
         );
     let _ = strs::<[&str; 0], &str>;
     Ok(Some((p, data.val())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reading(v: &Value) -> String {
+        match v {
+            Value::Object(t) => match t.get("reading") {
+                Some(Value::Str(r)) => r.clone(),
+                other => panic!("no reading: {other:?}"),
+            },
+            other => panic!("not a table: {other:?}"),
+        }
+    }
+
+    /// A stored 0-copy table with no catalog at hand still loses its
+    /// one-copy (carrier) reading: the built-in no-copy reading names the
+    /// sites at 0 copies and keeps the locus-specific confirmation. A 1-copy
+    /// table keeps its own reading.
+    #[test]
+    fn a_stored_zero_copy_cyp21a2_table_without_a_catalog_gets_the_built_in_reading() {
+        let dir = std::env::temp_dir().join(format!("og-cyp21a2-zero-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("S_cyp21a2_psv.tsv");
+        let carrier = "one RCCX module fewer and one CYP21A2 copy fewer at the differing sites: \
+            a common cause of carrier status; unconfirmed: a clinical test (MLPA or long-range PCR) confirms it";
+        let table = |copies: u8, finding: &str| {
+            format!(
+                "metric\tvalue\nstatus\tcalled\ncyp21a2_copies\t{copies}\nmodule_total\t2\n\
+                 expected_total\t4\nfinding\t{finding}\nconversion_sites\t.\n\
+                 psv_PSV_In2G\t0 gene, 45 pseudogene, 0 other reads; copies {copies} ({copies}.00); ratio 0.00\n\
+                 psv_PSV_I172N\t15 gene, 30 pseudogene, 0 other reads; copies 1 (1.00); ratio 0.50\n\
+                 psv_PSV_V281L\t30 gene, 15 pseudogene, 0 other reads; copies 2 (2.00); ratio 1.00\n\
+                 reason\t.\nreading\t{carrier}\n"
+            )
+        };
+        let none = dir.join("none").display().to_string();
+        let path_s = path.display().to_string();
+        for finding in ["deletion", "conversion"] {
+            std::fs::write(&path, table(0, finding)).unwrap();
+            let r = reading(&read_cyp21a2(&path_s, &[&none]).unwrap());
+            assert!(
+                !r.contains("carrier status") && !r.contains("one CYP21A2 copy fewer"),
+                "{r}"
+            );
+            for want in [
+                "at PSV_In2G,",
+                "not a carrier pattern",
+                "both chromosomes",
+                "(MLPA, long-range PCR or targeted sequencing)",
+            ] {
+                assert!(r.contains(want), "{want:?} not in {r}");
+            }
+            assert!(!r.contains("PSV_I172N") && !r.contains("PSV_V281L"), "{r}");
+        }
+        std::fs::write(&path, table(1, "deletion")).unwrap();
+        assert_eq!(reading(&read_cyp21a2(&path_s, &[&none]).unwrap()), carrier);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

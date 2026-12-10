@@ -1222,6 +1222,130 @@ fn copy_number_reports_distinguish_dosage_interval_and_missing_tables() {
     });
 }
 
+/// Step 35's CYP21A2 table as a run before the `no_copy` reading wrote it:
+/// 0 copies with the gene's base at a low site, beside the one-copy
+/// (carrier) reading of the finding.
+fn stored_zero_copy_cyp21a2(module_total: u8, finding: &str, sites: &[(&str, u8)]) -> String {
+    let old = if finding == "deletion" {
+        "one RCCX module fewer and one CYP21A2 copy fewer at the differing sites: the pattern of the 30 kb CYP21A1P/CYP21A2 chimeric deletion, a common cause of carrier status for 21-hydroxylase deficiency (congenital adrenal hyperplasia); unconfirmed: a clinical test (MLPA or long-range PCR) confirms it"
+    } else {
+        "fewer CYP21A2 copies carry the gene's own base at PSV_In2G (c.293-13A/C>G (In2G, intron 2)) than at the other sites: a possible conversion of one CYP21A2 copy to the pseudogene sequence there, a carrier pattern for 21-hydroxylase deficiency (congenital adrenal hyperplasia) when it sits on one chromosome; which chromosome carries it is not known; unconfirmed: a clinical test confirms it"
+    };
+    let conv = if finding == "conversion" {
+        sites
+            .iter()
+            .filter(|(_, n)| *n < 2)
+            .map(|(s, _)| *s)
+            .collect::<Vec<_>>()
+            .join(",")
+    } else {
+        ".".into()
+    };
+    let mut t = format!(
+        "metric\tvalue\nstatus\tcalled\ncyp21a2_copies\t0\nmodule_total\t{module_total}\nexpected_total\t4\nestimate\t{module_total}.00\nfinding\t{finding}\nconversion_sites\t{conv}\n"
+    );
+    for (site, n) in sites {
+        t += &format!(
+            "psv_{site}\t0 gene, 45 pseudogene, 0 other reads; copies {n} ({n}.00); ratio 0.50\n"
+        );
+    }
+    t + &format!(
+        "target_depth\t45.00\ncontrol_depth\t30.00\nreason\t.\nreading\t{old}\nmapq0_share\t0.100\nmessage\t.\n"
+    )
+}
+
+/// A summary collected again from a run whose CYP21A2 table holds 0 copies
+/// beside the old one-copy reading never shows that carrier reading: both
+/// reports give the no-copy reading, name only the sites at 0 copies and keep
+/// the locus-specific confirmation (MLPA, long-range PCR or sequencing).
+#[test]
+fn a_stored_zero_copy_cyp21a2_table_is_not_reported_as_a_carrier() {
+    let d = Sample::new("report-cyp21a2-zero", "S");
+    for (total, finding, sites, named, not_named) in [
+        (
+            2,
+            "deletion",
+            &[("PSV_In2G", 0), ("PSV_I172N", 0), ("PSV_V281L", 2)][..],
+            &[
+                "PSV_In2G (c.293-13A/C>G (In2G, intron 2))",
+                "PSV_I172N (c.518T>A (p.I172N, exon 4))",
+            ][..],
+            "PSV_V281L",
+        ),
+        (
+            3,
+            "deletion",
+            &[("PSV_In2G", 0), ("PSV_I172N", 1), ("PSV_V281L", 2)][..],
+            &["PSV_In2G (c.293-13A/C>G (In2G, intron 2))"][..],
+            "PSV_I172N",
+        ),
+        (
+            4,
+            "conversion",
+            &[("PSV_In2G", 0), ("PSV_V281L", 1), ("PSV_I172N", 2)][..],
+            &["PSV_In2G (c.293-13A/C>G (In2G, intron 2))"][..],
+            "PSV_V281L",
+        ),
+    ] {
+        d.put(CYP21A2, stored_zero_copy_cyp21a2(total, finding, sites));
+        with_reports(&d, |txt, html| {
+            let line = txt
+                .lines()
+                .find(|l| l.contains("CYP21A2 (RCCX module, from depth and six PSV sites)"))
+                .unwrap_or_else(|| panic!("no CYP21A2 line in {txt}"));
+            let reading = line
+                .split_once(". Reading: ")
+                .unwrap_or_else(|| panic!("no reading in {line}"))
+                .1;
+            let html = card(html, "SMN1/SMN2 Copy Number (Parascopy)");
+            for report in [reading, html] {
+                for gone in [
+                    "carrier status",
+                    "one CYP21A2 copy fewer",
+                    "conversion of one CYP21A2 copy",
+                ] {
+                    assert!(
+                        !report.contains(gone),
+                        "{total} {finding}: {gone:?} in {report}"
+                    );
+                }
+                has(
+                    report,
+                    &[
+                        "not a carrier pattern",
+                        "both chromosomes",
+                        "clinical confirmation of copy number and phase",
+                        "(MLPA, long-range PCR or targeted sequencing)",
+                    ],
+                );
+            }
+            has(reading, named);
+            let escaped: Vec<String> = named.iter().map(|n| n.replace('>', "&gt;")).collect();
+            has(
+                html,
+                &escaped.iter().map(String::as_str).collect::<Vec<_>>(),
+            );
+            assert!(!reading.contains(not_named), "{total} {finding}: {reading}");
+            has(
+                line,
+                &[&format!(
+                    ": 0 CYP21A2 copies, module total {total} of 4, finding {finding}"
+                )],
+            );
+        });
+    }
+    // One copy left keeps its carrier reading.
+    d.put(CYP21A2, CYP_DELETION);
+    with_reports(&d, |txt, _| {
+        has(
+            txt,
+            &[
+                "1 CYP21A2 copies, module total 3 of 4, finding deletion. Reading: one RCCX module fewer and one CYP21A2 copy fewer",
+            ],
+        );
+    });
+}
+
 #[test]
 fn combined_alleles_are_reported_beside_their_clinvar_stars() {
     let d = Sample::new("report-combined-alleles", "S");

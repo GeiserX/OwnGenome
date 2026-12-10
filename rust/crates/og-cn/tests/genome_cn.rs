@@ -2064,6 +2064,12 @@ fn a_cyp21a2_catalog_without_a_no_copy_reading_still_calls() {
                 !reading.contains("carrier status") && reading.contains("PSV_In2G"),
                 "{reading}"
             );
+            // The built-in reading keeps the locus-specific confirmation the
+            // one-copy readings gave.
+            assert!(
+                reading.contains("(MLPA, long-range PCR or targeted sequencing)"),
+                "{reading}"
+            );
         }
     }
 }
