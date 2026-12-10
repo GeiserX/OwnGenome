@@ -353,6 +353,50 @@ fn clinvar_hits_are_carrier_acmg_sf_or_monogenic() {
     );
 }
 
+/// The evidence levels docs/ownhealth.md names: a ClinVar hit with 0
+/// review stars (no assertion criteria) is E3, and a PharmCAT call in a
+/// gene with no CPIC guideline (CYP3A4) is E2.
+#[test]
+fn a_zero_star_hit_is_e3_and_a_non_cpic_pgx_call_is_e2() {
+    let one_star = hit(
+        "chr7",
+        117_300_004,
+        "CFTR",
+        "hom",
+        "Likely pathogenic",
+        1,
+        None,
+    );
+    let zero_star = hit(
+        "chr7",
+        117_300_004,
+        "CFTR",
+        "hom",
+        "Likely pathogenic",
+        0,
+        None,
+    );
+    let raw = full_sections().replacen(&one_star, &zero_star, 1);
+    assert_ne!(raw, full_sections());
+    let (b, _) = run("levels", &raw);
+    let hom = fact(&b, "monogenic_pathogenic", "CFTR");
+    assert_eq!(hom.len(), 1);
+    assert_eq!(st(hom[0], &["evidence", "level"]), "E3", "0 stars");
+    let cyp3a4 = fact(&b, "pgx", "CYP3A4");
+    assert_eq!(cyp3a4.len(), 1);
+    assert_eq!(
+        st(cyp3a4[0], &["evidence", "level"]),
+        "E2",
+        "no CPIC guideline"
+    );
+    let doc = std::fs::read_to_string(repo().join("docs/ownhealth.md")).unwrap();
+    assert!(
+        doc.contains("E3 is a ClinVar hit with 0 review stars")
+            && doc.contains("E2 also covers a PharmCAT call in a gene without a CPIC guideline"),
+        "docs/ownhealth.md names both cases"
+    );
+}
+
 #[test]
 fn clinvar_condition_mismatches_are_held_with_a_review_reason() {
     let het = hit("chr7", 117_300_000, "CFTR", "het", "Pathogenic", 3, None);
