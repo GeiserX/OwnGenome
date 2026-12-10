@@ -80,7 +80,7 @@ HPO=HP:0001156,HP:0001363 EXOMISER_FAMILY=my_family EXOMISER_UNAFFECTED=mother,f
 |---|---|
 | `exomiser/${SAMPLE}_exomiser_top.tsv` | the top 10 ranks, one row per contributing variant: `rank`, `gene`, `moi` (AD, AR, XD, XR, MT), `exomiser_score`, `phenotype_score`, `variant_score`, `p_value`, `variant` (contig:position REF>ALT), `genotype`, `consequence`, `hgvs`, `acmg`, `acmg_evidence`, `disease`, `clinvar`, `max_frequency` |
 | `exomiser/${SAMPLE}_exomiser.txt` | the same in words, with the terms searched and the note on what the ranking is; in the family mode each variant's genotype is given per member, by name (the `genotype` column of the table keeps Exomiser's value, one genotype per member joined by `:` in the order of `family.vcf.gz`) |
-| `exomiser/${SAMPLE}_exomiser_terms.tsv` | the terms searched: `hpo_id`, `label`, `given_as` |
+| `exomiser/${SAMPLE}_exomiser_terms.tsv` | the terms searched: `hpo_id`, `label`, `given_as`, and `proband_sex`, the sex Exomiser was given |
 | `exomiser/${SAMPLE}_exomiser.variants.tsv`, `.genes.tsv`, `.html` | Exomiser's own files, for the top 50 genes |
 
 The scores run from 0 to 1. The phenotype score is how well the gene's known diseases and models match the terms; the variant score is how rare and damaging its variants look; the Exomiser score combines both with a model trained on solved cases of the 100,000 Genomes Project ([Exomiser 15.1.0, Interpreting the Results](https://exomiser.readthedocs.io/en/15.1.0/result_interpretation.html)). A gene can appear once per mode of inheritance. The p-value is Exomiser's estimate against random scores it draws afresh on every run ([CombinedScorePvalueCalculator](https://github.com/exomiser/Exomiser/blob/15.1.0/exomiser-core/src/main/java/org/monarchinitiative/exomiser/core/analysis/score/CombinedScorePvalueCalculator.java)), so it changes slightly between two runs of the same VCF and terms; the scores and the ranks do not.
@@ -95,6 +95,7 @@ Not measured on a whole genome here. In CI (a 4-core GitHub runner, `EXOMISER_ME
 
 ## Notes
 
+- Exomiser gets the person's sex in a one-line PED file (`${SAMPLE}_exomiser.ped`): the second argument of the step, else the sex `run-all.sh` was given, else the sex step 33 infers from the reads; in Nextflow, the samplesheet's `sex`. Without a sex, Exomiser's X-linked recessive check takes a heterozygous chrX call as if it were a man's one copy, so a woman's single carrier variant in a gene such as DMD or F8 could rank as an X-linked recessive cause; when no sex is known, the text says so beside each X-linked recessive rank.
 - What it does not see: structural variants, repeat expansions, mitochondrial heteroplasmy, and variants outside coding and splice regions. Steps 4, 9 and 20 cover the first three.
 - The result depends on the terms. Different terms give a different ranking; try a second set if the first is unsure.
 - The bash step runs Exomiser with no network: the terms and the results stay on your computer.

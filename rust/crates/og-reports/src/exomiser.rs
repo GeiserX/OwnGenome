@@ -5,6 +5,7 @@
 //! og exomiser prepare --hpo HP:0001156,HP:0001363 --sample S --vcf S.vcf.gz
 //!                     --assembly hg38 --out-dir DIR --analysis S_analysis.yml
 //!                     --terms S_exomiser_terms.tsv [--obo hp.obo]
+//!                     [--sex male|female|unknown --ped S_exomiser.ped]
 //!                     [--pedigree pedigree.tsv --ped S_exomiser.ped
 //!                      --affected a,b --unaffected c,d]
 //! og exomiser report  --sample S --variants S_exomiser.variants.tsv
@@ -20,7 +21,11 @@
 //! `--pedigree` (step 38's pedigree.tsv) the VCF is the family's joint call
 //! and `--ped` gets the PED file of its members: the proband and the
 //! `--affected` are affected, the `--unaffected` are not, everyone else is
-//! unknown.
+//! unknown. Without `--pedigree`, `--ped` gets a one-line PED of the VCF's
+//! one sample with the `--sex` given (unknown when left out): Exomiser
+//! otherwise has no sex for the proband, and its X-linked recessive check
+//! then accepts a heterozygous chrX call as if hemizygous. The terms file
+//! records the proband's sex for `report`.
 //!
 //! `report` writes the top `--top` ranks (a gene under one mode of
 //! inheritance is one rank) with each variant that contributes to the
@@ -43,6 +48,14 @@ use std::io::Write;
 use std::path::Path;
 
 pub const TERMS_HEADER: [&str; 3] = ["hpo_id", "label", "given_as"];
+/// The column `prepare` adds to the terms TSV: the proband's sex as
+/// Exomiser was given it (`male`, `female` or `unknown`).
+pub const PROBAND_SEX: &str = "proband_sex";
+/// Said beside an X-linked recessive rank with a heterozygous call when the
+/// proband's sex is not known: Exomiser (Jannovar's X-recessive check) then
+/// takes a heterozygous chrX call as compatible, as if it were a man's one
+/// copy.
+pub const XR_SEX_UNKNOWN: &str = "The sex was not given, so a heterozygous chrX call was scored as if hemizygous (a man's one copy); in a woman one such variant is usually a carrier state, not an X-linked recessive cause.";
 pub const OUT_HEADER: [&str; 16] = [
     "rank",
     "gene",
@@ -434,6 +447,20 @@ pub struct Prepare<'a> {
     pub ped: Option<&'a str>,
     pub affected: &'a str,
     pub unaffected: &'a str,
+    /// `--sex` of a single-sample run: `male`, `female` or `unknown`.
+    pub sex: Option<&'a str>,
+}
+
+/// The sex of `sample`'s line in a PED text: `male`, `female` or `unknown`.
+fn ped_sex(text: &str, sample: &str) -> &'static str {
+    text.lines()
+        .map(|l| l.split('\t').collect::<Vec<_>>())
+        .find(|c| c.get(1) == Some(&sample))
+        .map_or("unknown", |c| match c.get(4) {
+            Some(&"1") => "male",
+            Some(&"2") => "female",
+            _ => "unknown",
+        })
 }
 
 /// `og exomiser prepare`: writes the files; the stdout line.
@@ -486,12 +513,18 @@ pub fn prepare(a: &Prepare<'_>) -> Result<String, Error> {
     ];
     let (affected, unaffected) = (split_list(a.affected), split_list(a.unaffected));
     let mut ped = None;
+    let sex;
     if let Some(pedigree) = a.pedigree {
         let Some(out) = a.ped else {
             return Err(Error(
                 "--pedigree needs --ped, the PED file to write".into(),
             ));
         };
+        if a.sex.is_some() {
+            return Err(Error(
+                "--sex is for one person's VCF: a family's sexes come from --pedigree".into(),
+            ));
+        }
         let text = ped_text(
             pedigree,
             &vcf_samples(a.vcf)?,
@@ -499,18 +532,42 @@ pub fn prepare(a: &Prepare<'_>) -> Result<String, Error> {
             &affected,
             &unaffected,
         )?;
+        sex = ped_sex(&text, a.sample);
         ped = Some((out, text));
         analysis.push(("ped", s(out)));
         analysis.push(("proband", s(a.sample)));
     } else if !affected.is_empty() || !unaffected.is_empty() {
         return Err(Error("--affected and --unaffected name family members: they need --pedigree and the family VCF".into()));
     } else {
-        let n = vcf_samples(a.vcf)?.len();
+        let members = vcf_samples(a.vcf)?;
+        let n = members.len();
         if n != 1 {
             return Err(Error(format!(
                 "{} has {n} samples; one person's VCF has one (a family VCF goes with --pedigree)",
                 a.vcf
             )));
+        }
+        sex = match a.sex {
+            Some("male") => "male",
+            Some("female") => "female",
+            _ => "unknown",
+        };
+        if let Some(out) = a.ped {
+            // Exomiser matches the PED to the VCF's sample name, which may
+            // differ from --sample.
+            let id = &members[0];
+            let code = match sex {
+                "male" => "1",
+                "female" => "2",
+                _ => "0",
+            };
+            ped = Some((out, format!("{id}\t{id}\t0\t0\t{code}\t2\n")));
+            analysis.push(("ped", s(out)));
+            analysis.push(("proband", s(id)));
+        } else if sex != "unknown" {
+            return Err(Error(
+                "--sex needs --ped, the PED file that gives Exomiser the sex".into(),
+            ));
         }
     }
     let doc = obj(vec![
@@ -531,9 +588,11 @@ pub fn prepare(a: &Prepare<'_>) -> Result<String, Error> {
         ..Dump::default()
     };
     let json = pycompat::json::dumps(&doc, &dump).map_err(|e| Error(e.to_string()))? + "\n";
-    let mut tsv = TERMS_HEADER.join("\t") + "\n";
+    let mut tsv = format!("{}\t{PROBAND_SEX}\n", TERMS_HEADER.join("\t"));
     for t in &terms {
         tsv.push_str(&t.join("\t"));
+        tsv.push('\t');
+        tsv.push_str(sex);
         tsv.push('\n');
     }
     if let Some((path, text)) = &ped {
@@ -554,9 +613,14 @@ pub fn prepare(a: &Prepare<'_>) -> Result<String, Error> {
     Ok(format!("HPO terms: {}\n", shown.join(", ")))
 }
 
+/// The terms of the TSV `prepare` wrote.
+type Terms = Vec<(String, Option<String>)>;
+
 /// `(hpo_id, label)` of the terms TSV `prepare` wrote; the label is `None`
-/// on a row that ends before it.
-fn read_terms(path: &str) -> Result<Vec<(String, Option<String>)>, Error> {
+/// on a row that ends before it. Also whether Exomiser was given the
+/// proband's sex (`proband_sex` is `male` or `female`; a terms file without
+/// the column is from a run that gave none).
+fn read_terms(path: &str) -> Result<(Terms, bool), Error> {
     let (header, rows) = crate::read_table(path, Options::default().quoting(Quoting::None))?;
     if rows.is_empty() || TERMS_HEADER.iter().any(|k| !header.iter().any(|h| h == k)) {
         return Err(Error(format!(
@@ -564,7 +628,10 @@ fn read_terms(path: &str) -> Result<Vec<(String, Option<String>)>, Error> {
             TERMS_HEADER.join(", ")
         )));
     }
-    Ok(rows
+    let sex_known = rows
+        .iter()
+        .any(|r| matches!(r.get(PROBAND_SEX), Some("male" | "female")));
+    let terms = rows
         .iter()
         .map(|r| {
             (
@@ -572,7 +639,8 @@ fn read_terms(path: &str) -> Result<Vec<(String, Option<String>)>, Error> {
                 r.get("label").map(str::to_owned),
             )
         })
-        .collect())
+        .collect();
+    Ok((terms, sex_known))
 }
 
 /// `"%.3f" % float(v)`, "." when it is no number.
@@ -734,11 +802,14 @@ fn top_rows(rows: &[og_tsv::Row], top: i64) -> Result<Vec<TopRow>, Error> {
 }
 
 /// The text file's lines: what was searched, each rank in a sentence, then
-/// the note. Also the number of rank lines.
+/// the note. An X-linked recessive rank with a heterozygous call, of a
+/// proband whose sex Exomiser was not given, says so. Also the number of
+/// rank lines.
 fn words(
     rows: &[TopRow],
     terms: &[(String, Option<String>)],
     members: &[String],
+    sex_known: bool,
 ) -> (Vec<String>, usize) {
     let named: Vec<String> = terms
         .iter()
@@ -795,7 +866,16 @@ fn words(
                 p
             })
             .collect();
-        lines.push(format!("{head} {}.", parts.join("; ")));
+        let mut line = format!("{head} {}.", parts.join("; "));
+        let het = vs.iter().any(|v| {
+            v[8].split(':')
+                .any(|gt| matches!(gt.replace('|', "/").as_str(), "0/1" | "1/0"))
+        });
+        if g[2] == "XR" && !sex_known && het {
+            line.push(' ');
+            line.push_str(XR_SEX_UNKNOWN);
+        }
+        lines.push(line);
     }
     lines.push(NOTE.into());
     (lines, by_rank.len())
@@ -813,7 +893,7 @@ pub struct Report<'a> {
 
 /// `og exomiser report`: writes the table and the text; the stdout lines.
 pub fn report(a: &Report<'_>) -> Result<String, Error> {
-    let terms = read_terms(a.terms)?;
+    let (terms, sex_known) = read_terms(a.terms)?;
     let rows = top_rows(&read_variants(a.variants)?, a.top)?;
     let mut tsv = OUT_HEADER.join("\t") + "\n";
     for r in &rows {
@@ -831,7 +911,7 @@ pub fn report(a: &Report<'_>) -> Result<String, Error> {
         .and_then(|p| p.parent().map(Path::to_path_buf))
         .unwrap_or_default();
     let members = ped_members(&dir.join(format!("{}_exomiser.ped", a.sample)));
-    let (text, ranks) = words(&rows, &terms, &members);
+    let (text, ranks) = words(&rows, &terms, &members, sex_known);
     crate::write_atomic(a.text, (text.join("\n") + "\n").as_bytes())?;
     // The searched line and one line per rank kept.
     let shown = if rows.is_empty() { 1 } else { 1 + ranks };
@@ -840,7 +920,7 @@ pub fn report(a: &Report<'_>) -> Result<String, Error> {
 
 const PREPARE: Spec = Spec {
     prog: "og exomiser prepare",
-    usage: "usage: og exomiser prepare [-h] --hpo HPO [--obo OBO] --sample SAMPLE --vcf VCF [--assembly {hg38,hg19}] --out-dir OUT_DIR --analysis ANALYSIS --terms TERMS [--pedigree PEDIGREE] [--ped PED] [--affected AFFECTED] [--unaffected UNAFFECTED]\n",
+    usage: "usage: og exomiser prepare [-h] --hpo HPO [--obo OBO] --sample SAMPLE --vcf VCF [--assembly {hg38,hg19}] --out-dir OUT_DIR --analysis ANALYSIS --terms TERMS [--pedigree PEDIGREE] [--ped PED] [--affected AFFECTED] [--unaffected UNAFFECTED] [--sex {male,female,unknown}]\n",
     options: &[
         "--hpo",
         "--obo",
@@ -854,6 +934,7 @@ const PREPARE: Spec = Spec {
         "--ped",
         "--affected",
         "--unaffected",
+        "--sex",
     ],
     positionals: &[],
     required: &[
@@ -894,6 +975,15 @@ pub fn cli(verb: Option<&str>, rest: &[String], out: &mut dyn Write, err: &mut d
                     og_filters::py_repr(assembly)
                 )));
             }
+            let sex = a.get("--sex");
+            if let Some(x) = sex
+                && !matches!(x, "male" | "female" | "unknown")
+            {
+                return Err(og_filters::args::ArgError::Usage(format!(
+                    "argument --sex: invalid choice: {} (choose from 'male', 'female', 'unknown')",
+                    og_filters::py_repr(x)
+                )));
+            }
             Ok(fail(prepare(&Prepare {
                 hpo: crate::opt(a, "--hpo"),
                 obo: a.get("--obo"),
@@ -907,6 +997,7 @@ pub fn cli(verb: Option<&str>, rest: &[String], out: &mut dyn Write, err: &mut d
                 ped: a.get("--ped").filter(|p| !p.is_empty()),
                 affected: a.get("--affected").unwrap_or(""),
                 unaffected: a.get("--unaffected").unwrap_or(""),
+                sex,
             })))
         }),
         Some("report") => crate::run(&REPORT, rest, out, err, |a| {
@@ -989,7 +1080,12 @@ mod tests {
         assert_eq!(rows[0][15], "GNOMAD_E_NFE 0.01%");
         let rows1 = top_rows(&read_variants(&p).unwrap(), 1).unwrap();
         assert_eq!(rows1.len(), 2);
-        let (text, ranks) = words(&rows, &[("HP:0001250".into(), Some("Seizure".into()))], &[]);
+        let (text, ranks) = words(
+            &rows,
+            &[("HP:0001250".into(), Some("Seizure".into()))],
+            &[],
+            true,
+        );
         assert_eq!(ranks, 2);
         assert_eq!(text[0], "Symptoms searched: Seizure (HP:0001250).");
         assert!(text[1].starts_with("1. A (autosomal dominant): Exomiser score 0.900 (symptom match 0.800, variant 0.700). 1:10 A>G heterozygous, missense_variant A:c.1A>G, ACMG likely pathogenic (PM2), linked disease A disease (OMIM:1), ClinVar pathogenic (2 stars), highest population frequency GNOMAD_E_NFE 0.01%; 1:20"));

@@ -60,7 +60,7 @@ PROCS='MOCHA_PHASE|mocha|channel.of([meta, a, b, c]), d
 ANCESTRY_FINE_PHASE|ancestry_fine|channel.of([meta, a, b, c]), d
 FAMILY_IBD_PHASE|ibd|a, b
 FAMILY_IBD_SEGMENTS|ibd|a, b, c
-EXOMISER|exomiser|channel.of([meta, a, b]), c
+EXOMISER|exomiser|channel.of([meta, a, b, d]), c
 PHARMCAT|pharmcat|channel.of([meta, a, [], [], [], []])
 MITO_HAPLOGROUP|mito_haplogroup|channel.of([meta, a, b])
 HAPLOCHECK|mito_haplogroup|channel.of([meta, a, b])

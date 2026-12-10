@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 48-exomiser.sh — Rank the variants that could explain a person's symptoms (Exomiser and HPO terms)
-# Usage: HPO=HP:0001250,HP:0001263 ./scripts/48-exomiser.sh <sample_name>
+# Usage: HPO=HP:0001250,HP:0001263 ./scripts/48-exomiser.sh <sample_name> [male|female]
 #
 # Opt-in: runs only with HPO terms, the person's symptoms written as Human
 # Phenotype Ontology ids (find them at https://hpo.jax.org; docs/48-exomiser.md
@@ -14,6 +14,11 @@
 # EXOMISER_* Nextflow processes run the same code. A ranking to bring to a
 # clinical geneticist, not a diagnosis.
 #
+# Sex:    the second argument, else the sex run-all.sh was given
+#         (logs/run_status.tsv), else step 33's inferred_sex. Exomiser gets it
+#         in a one-line PED: with no sex its X-linked recessive check takes a
+#         heterozygous chrX call as if hemizygous. With none known, the text
+#         says so beside each X-linked recessive rank.
 # Input:  vcf/<sample>.vcf.gz (one sample), and Exomiser's data
 #         (setup.sh --exomiser-data: reference/exomiser-<EXOMISER_DATA_VERSION>/
 #         with <version>_hg38 and <version>_phenotype: 37 GB to download, 58 GB unpacked).
@@ -37,7 +42,7 @@
 #         exomiser/<sample>_exomiser.{variants.tsv,genes.tsv,html}  Exomiser's own files (top 50 genes)
 set -euo pipefail
 
-SAMPLE=${1:?Usage: HPO=HP:0001250,... $0 <sample_name>}
+SAMPLE=${1:?Usage: HPO=HP:0001250,... $0 <sample_name> [male|female]}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
@@ -89,6 +94,14 @@ else
     || { echo "ERROR: EXOMISER_AFFECTED and EXOMISER_UNAFFECTED name family members: set EXOMISER_FAMILY too." >&2; exit 2; }
   VCF="${S}/vcf/${SAMPLE}.vcf.gz"
   [ -f "$VCF" ] || { echo "ERROR: File not found: ${VCF}" >&2; exit 1; }
+  SEX=$(sample_sex "${2:-}")
+  QC="${S}/qc/${SAMPLE}_sample_qc.tsv"
+  if [ -z "$SEX" ] && [ -f "$QC" ]; then
+    SEX=$(awk -F'\t' '$1 == "inferred_sex" && ($2 == "male" || $2 == "female") { print $2; exit }' "$QC")
+    [ -z "$SEX" ] || echo "NOTE: sex ${SEX}, as step 33 infers it from the reads (${QC})" >&2
+  fi
+  ARGS+=(--sex "${SEX:-unknown}" --ped "$(cpath "${P}.ped")")
+  echo "Sex: ${SEX:-unknown (X-linked recessive ranks will say so)}"
 fi
 echo "VCF: ${VCF}"
 echo "Exomiser data: ${DATA} (release ${VERSION}, ${ASSEMBLY})"

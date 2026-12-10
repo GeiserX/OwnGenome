@@ -793,3 +793,8 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+exomiser	prepare-terms	terms.tsv	the terms file records the proband's sex Exomiser was given (proband_sex), unknown with no --sex
+exomiser	prepare-no-obo	terms.tsv	the terms file records the proband's sex Exomiser was given (proband_sex), unknown with no --sex
+exomiser	prepare-hg19	terms.tsv	the terms file records the proband's sex Exomiser was given (proband_sex), unknown with no --sex
+exomiser	prepare-family	terms.tsv	the terms file records the proband's sex, from the pedigree in the family mode
+exomiser	prepare-bad-assembly	stderr	the usage line names the new --sex option

@@ -13,7 +13,9 @@
       EXOMISER_REPORT   og exomiser report (bin/og): the top ten ranks with
                         their variants, and the same in words
 
-    The family mode of step 48 (EXOMISER_FAMILY) is bash-only.
+    The family mode of step 48 (EXOMISER_FAMILY) is bash-only. The sample's
+    sex (meta.sex, unknown when the samplesheet has none) goes to Exomiser in
+    a one-line PED, as in step 48.
 
     Equivalent to: scripts/48-exomiser.sh
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -35,7 +37,7 @@ process EXOMISER_PREPARE {
     path(exomiser_data)   // --exomiser_data: reference/exomiser-<release> (setup.sh --exomiser-data)
 
     output:
-    tuple val(meta), path(vcf), path("${meta.id}_analysis.yml"), emit: analysis
+    tuple val(meta), path(vcf), path("${meta.id}_analysis.yml"), path("${meta.id}_exomiser.ped"), emit: analysis
     tuple val(meta), path("${meta.id}_exomiser_terms.tsv"),      emit: terms
     path "versions.yml",                                         emit: versions
 
@@ -45,7 +47,9 @@ process EXOMISER_PREPARE {
     script:
     // The HPO ontology of the phenotype data: hp.obo, or phenix/hp.obo in the
     // releases that keep it there. Without one the terms are checked for their
-    // form only, as in step 48.
+    // form only, as in step 48. Without the sex in a PED, Exomiser's
+    // X-linked recessive check takes a heterozygous chrX call as hemizygous.
+    def sex = meta.sex in ['male', 'female'] ? meta.sex : 'unknown'
     """
     obo=""
     for o in ${exomiser_data}/*_phenotype/hp.obo ${exomiser_data}/*_phenotype/phenix/hp.obo; do
@@ -53,7 +57,7 @@ process EXOMISER_PREPARE {
     done
     og exomiser prepare --hpo '${hpo}' \${obo:+--obo "\$obo"} --sample ${meta.id} --vcf "${vcf}" \\
         --assembly ${params.exomiser_assembly} --out-dir results --analysis ${meta.id}_analysis.yml \\
-        --terms ${meta.id}_exomiser_terms.tsv
+        --terms ${meta.id}_exomiser_terms.tsv --sex ${sex} --ped ${meta.id}_exomiser.ped
 
     og_tree=\$(og --tree-hash)
     cat <<-END_VERSIONS > versions.yml
@@ -66,6 +70,7 @@ process EXOMISER_PREPARE {
     stub:
     """
     printf '{}\\n' > ${meta.id}_analysis.yml
+    touch ${meta.id}_exomiser.ped
     printf 'hpo_id\\tlabel\\tgiven_as\\nHP:0001250\\t\\tHP:0001250\\n' > ${meta.id}_exomiser_terms.tsv
 
     cat <<-END_VERSIONS > versions.yml
@@ -97,7 +102,7 @@ process EXOMISER {
         saveAs: { f -> f.startsWith('results/') ? f.substring(8) : null }
 
     input:
-    tuple val(meta), path(vcf), path(analysis)
+    tuple val(meta), path(vcf), path(analysis), path(ped)   // ped: read by Exomiser through the analysis
     path(exomiser_data)
 
     output:
