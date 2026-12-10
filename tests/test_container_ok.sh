@@ -56,8 +56,10 @@ gate red   "an image picked, manifest failed"                       success fail
 
 # The job itself is gated on plan's answer, so the skip container-ok accepts
 # is the one plan asked for.
-if awk '/^  pinned-images:$/ { j = 1; next } j && /^  [a-z]/ { j = 0 } j' "$WF" |
-   grep -qxF "    if: needs.plan.outputs.pinned != 'false'"; then
+# No pipe into grep -q: under pipefail, awk killed by SIGPIPE when grep
+# exits at the match would read as a missing gate (it did on a batch tip).
+job=$(awk '/^  pinned-images:$/ { j = 1; next } j && /^  [a-z]/ { j = 0 } j' "$WF")
+if grep -qxF "    if: needs.plan.outputs.pinned != 'false'" <<< "$job"; then
   echo "PASS pinned-images runs unless plan said pinned=false"
 else
   echo "FAIL pinned-images is not gated on needs.plan.outputs.pinned != 'false'"; fails=$((fails + 1))
