@@ -800,7 +800,7 @@ fn repeat_reports_show_the_sizing_limits_and_extra_tract_readings() {
         has(
             report_row(txt, "HTT"),
             &[
-                "27-35: intermediate (not disease-causing; may expand in offspring)",
+                "27-35: intermediate (not disease-causing; can expand into the HD range in children, mostly when passed on by the father)",
                 "https://www.ncbi.nlm.nih.gov/books/NBK1305/",
             ],
         );
