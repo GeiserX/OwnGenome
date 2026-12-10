@@ -298,6 +298,17 @@ fn the_second_y_placement_and_haplocheck_have_their_own_lines() {
             card(html, "Y-Chromosome Haplogroup"),
             &["<span class=\"label\">Haplogroup</span><span class=\"value\">R-M269</span>"],
         );
+        // With two lineages in the reads the haplogroup is marked
+        // unreliable, with haplocheck's two lineages, and has no links.
+        let warned = "H1a (unreliable: two mtDNA lineages in the reads; \
+            haplocheck: major lineage H1a1, minor U5a1)";
+        has(txt, &[&format!("Haplogroup: {warned}")]);
+        let mt = card(html, "Mitochondrial Haplogroup");
+        has(mt, &[warned]);
+        for report in [txt, mt] {
+            assert!(!report.contains("mtdna/"), "{report}");
+            assert!(!report.contains("yfull.com/mtree"), "{report}");
+        }
     });
     put_unplaced_y(&d);
     with_reports(&d, |txt, _| {

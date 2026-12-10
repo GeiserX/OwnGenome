@@ -565,8 +565,31 @@ pub fn haplogroup(c: &Ctx<'_>) -> Out {
         let (status, level) = haplocheck(&hc.path)?;
         out.put("contamination_status", s(&status));
         out.put("contamination_level", s(&level));
+        // The two lineages haplocheck found, when its report names them: with
+        // two lineages in the reads the haplogroup above may be neither.
+        for (key, col) in [
+            ("major_haplogroup", "Major Haplogroup"),
+            ("minor_haplogroup", "Minor Haplogroup"),
+        ] {
+            if let Some(v) = haplocheck_column(&hc.path, col)? {
+                out.put(key, s(&v));
+            }
+        }
     }
     Ok(Some((p, out.val())))
+}
+
+/// One column of haplocheck's first row, unquoted, or `None` when the
+/// report has no such column or leaves it empty.
+fn haplocheck_column(path: &str, col: &str) -> Result<Option<String>, String> {
+    let t = table(path, false)?;
+    Ok(t.rows.first().and_then(|r| {
+        r.iter()
+            .find(|(k, _)| k.trim_matches('"') == col)
+            .and_then(|(_, v)| v)
+            .map(|v| v.trim_matches('"').to_owned())
+            .filter(|v| !v.is_empty())
+    }))
 }
 
 /// Haplocheck's status and level for the mitochondrial sample.

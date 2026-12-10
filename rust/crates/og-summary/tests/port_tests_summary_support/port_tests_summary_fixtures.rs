@@ -261,7 +261,7 @@ pub fn put_lineage(d: &Sample) {
         "mito/S_haplogroup.txt",
         "\"SampleID\"\t\"Haplogroup\"\t\"Rank\"\n\"S\"\t\"H1a\"\t\"0.95\"\n",
     );
-    d.put("mito/S_haplocheck.txt", "\"Sample\"\t\"Contamination Status\"\t\"Contamination Level\"\t\"Distance\"\n\"S\"\t\"YES\"\t\"0.12\"\t\"5\"\n");
+    d.put("mito/S_haplocheck.txt", "\"Sample\"\t\"Contamination Status\"\t\"Contamination Level\"\t\"Distance\"\t\"Major Haplogroup\"\t\"Minor Haplogroup\"\n\"S\"\t\"YES\"\t\"0.12\"\t\"5\"\t\"H1a1\"\t\"U5a1\"\n");
     d.put("y_haplogroup/S_y_haplogroup.txt", "Sample_name\tHg\tHg_marker\tTotal_reads\tValid_markers\tQC-score\tQC-1\tQC-2\tQC-3\nS_sorted\tR-M269\tM269\t100\t42\t0.97\t1\t1\t0.97\n");
     d.put("y_haplogroup/S_y_tree.txt", "Sample_name\tHg\tLevel\tPath_derived\tPath_ancestral\tPath_no_call\tAncestral_in_terminal\tSNPs_called\tMin_depth\tTree\tPositions\tOutvoted_ancestral\nS\tR-FT12345\t24\t61\t2\t310\tFT999\t4210\t10\tYFull YTree 14.06.0\tYleaf 4.1.6 tables\tFT777\n");
     d.put("y_haplogroup/S_y_tree_path.tsv", "Level\tBranch\tSNPs\tOn_tables\tDerived\tAncestral\tNo_call\tAncestral_SNPs\n1\tA0-T\t4\t4\t3\t0\t1\t.\n24\tR-FT12345\t6\t5\t2\t1\t2\tFT999\n");

@@ -300,12 +300,8 @@
 
 ## Mitochondrial Haplogroup
 ---
-  Haplogroup: H<b>&"x'
+  Haplogroup: H<b>&"x' (unreliable: two mtDNA lineages in the reads)
   Contamination (haplocheck): YES, two mtDNA haplogroups in the reads (another person's DNA?) (level 0.4<)
-  FamilyTreeDNA Discover (free, no upload): https://discover.familytreedna.com/mtdna/"><script>alert(1)</script>
-  <i>YFull</i> & co: https://www.yfull.com/mtree/H5a1/
-  More routes, and the files to share: https://github.com/GeiserX/OwnGenome/blob/main/docs/12-mito-haplogroup.md#explore-your-branch-further
-  Nothing is uploaded by this pipeline. The docs link lists the files each service reads, which steps 12 and 37 write when they run, and what an upload shares.
 
 ## Y-Chromosome Haplogroup (Yleaf)
 ---
