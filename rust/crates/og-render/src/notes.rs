@@ -88,7 +88,9 @@ pub const MOSAIC_NOTE: &str = "Loss of chrY in a share of the blood cells of men
     more common with age. Population studies link loss of Y with smoking and with higher \
     rates of heart disease and some cancers; loss of X is less studied. That is a \
     population-level association, not a diagnosis for one person. Below about 10% of the \
-    cells nothing can be told at 30x (docs/33-sample-qc.md).";
+    cells nothing can be told at 30x (docs/33-sample-qc.md). This reads the DNA as blood \
+    DNA: saliva or cheek-swab DNA holds fewer blood cells, so a loss shows in a smaller \
+    share and is missed more often.";
 pub const COMPHET_NOTE: &str = "A pair can hit both copies of the gene only in trans. cis: one copy carries both \
     variants. unknown: fewer than 2 reads or read pairs cover both positions, the reads \
     disagree, or there is no BAM; the pairs table gives the reason. A parent's genome or \
