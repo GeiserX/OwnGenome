@@ -1,0 +1,1 @@
+- The quality guide no longer says that callability shows how much of each chromosome was read well, or counts it among the whole-genome results. Callability covers only the 1,572 hard-to-map genes of `assets/callability_genes.tsv`; step 16b's other depth figures count reads of any mapping quality, so no result shows how well the rest of the genome was read.
