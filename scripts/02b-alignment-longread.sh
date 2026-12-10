@@ -8,6 +8,8 @@
 # Long reads are single-end (no R1/R2 pairs). Set PLATFORM to select the minimap2 preset:
 #   PLATFORM=ont   -> Oxford Nanopore (minimap2 preset: map-ont)
 #   PLATFORM=hifi  -> PacBio HiFi/CCS (minimap2 preset: map-hifi)
+# An unaligned BAM whose read groups name the other platform stops the step
+# (og longread platform-check).
 #
 # ONT: the basecaller model goes into the BAM's @RG DS field
 # (DS:basecall_model=...), where step 03e reads it to pick the Clair3 model.
@@ -102,6 +104,17 @@ if [ -z "$INPUT_FILE" ] || [ ! -f "$INPUT_FILE" ]; then
   echo "  ${SAMPLE_DIR}/fastq/${SAMPLE}.bam" >&2
   echo "Set INPUT=/path/to/reads to override." >&2
   exit 1
+fi
+
+# An unaligned BAM names its own platform in its read groups (Dorado writes
+# PL:ONT and basecall_model=, PacBio PL:PACBIO and READTYPE=). Stop when they
+# name the other platform than PLATFORM: map-hifi on nanopore reads, or
+# map-ont on HiFi reads, still aligns, and step 03e then calls with the wrong
+# model. A FASTQ names no platform, so it is not checked.
+if [[ "$REAL_INPUT" == *.bam ]]; then
+  run_in --cpus 1 --memory 1g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$SAMTOOLS_IMAGE" \
+    /pgp-bin/og longread platform-check --platform "$PLATFORM" --bam "/genome/${REAL_INPUT#"${REAL_GENOME}/"}" \
+    || { echo "ERROR: the reads' platform does not match PLATFORM=${PLATFORM} (see above); nothing was aligned." >&2; exit 1; }
 fi
 
 # The basecaller model, for step 03e. Read only for ONT: HiFi has one Clair3

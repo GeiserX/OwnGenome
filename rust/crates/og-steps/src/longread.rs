@@ -15,6 +15,12 @@
 //!
 //! `--basecaller-only` prints the basecaller model of a BAM's header (step
 //! 02b reads an unaligned BAM's this way) and maps nothing.
+//!
+//! `og longread platform-check` compares `PLATFORM` with what the BAM's own
+//! read groups say. Dorado writes `PL:ONT` and `basecall_model=`; PacBio
+//! writes `PL:PACBIO` and `READTYPE=` in `DS`. Steps 02b and 03e stop when
+//! they disagree, because a HiFi preset and model given nanopore reads (or
+//! the other way round) still run and still write a VCF.
 
 use std::collections::BTreeSet;
 use std::io::Write;
@@ -283,6 +289,127 @@ fn run(o: &Opts) -> Result<Option<String>, String> {
     Ok(Some(path))
 }
 
+const PLATFORM_USAGE: &str = "usage: og longread platform-check --platform {hifi,ont} --bam BAM
+  Checks PLATFORM against the BAM's @RG lines: PL:ONT or a DS basecall_model=
+  marks Oxford Nanopore reads, PL:PACBIO or a DS READTYPE= marks PacBio reads.
+  Exit 1 when a read group names the other platform. A header that names no
+  platform passes with a warning.
+";
+
+/// What a read group says about the platform of its reads: the tags that
+/// mark nanopore reads and those that mark PacBio reads.
+fn platform_signs(line: &str) -> (String, Vec<String>, Vec<String>) {
+    let (mut id, mut ont, mut pacbio) = (String::from("?"), Vec::new(), Vec::new());
+    for tag in line.trim_end_matches('\r').split('\t').skip(1) {
+        if let Some(v) = tag.strip_prefix("ID:") {
+            v.clone_into(&mut id);
+        } else if let Some(v) = tag.strip_prefix("PL:") {
+            if v.eq_ignore_ascii_case("ONT") {
+                ont.push(format!("PL:{v}"));
+            } else if v.eq_ignore_ascii_case("PACBIO") {
+                pacbio.push(format!("PL:{v}"));
+            }
+        } else if let Some(ds) = tag.strip_prefix("DS:") {
+            for word in ds.split([' ', ';']) {
+                if word
+                    .strip_prefix("basecall_model=")
+                    .is_some_and(|v| !v.is_empty())
+                {
+                    ont.push(word.to_owned());
+                } else if word
+                    .strip_prefix("READTYPE=")
+                    .is_some_and(|v| !v.is_empty())
+                {
+                    pacbio.push(word.to_owned());
+                }
+            }
+        }
+    }
+    (id, ont, pacbio)
+}
+
+/// Checks `platform` (`hifi` or `ont`) against the header's read groups.
+/// `Ok(None)` when they agree, `Ok(Some(warning))` when no read group names
+/// a platform, and the read group that names the other platform as the
+/// error.
+pub fn platform_check(header: &str, platform: &str) -> Result<Option<String>, String> {
+    let mut named = false;
+    for line in header.split('\n').filter(|l| l.starts_with("@RG\t")) {
+        let (id, ont, pacbio) = platform_signs(line);
+        named |= !ont.is_empty() || !pacbio.is_empty();
+        let (wrong, reads, want) = match platform {
+            "hifi" => (ont, "Oxford Nanopore", "ont"),
+            _ => (pacbio, "PacBio", "hifi"),
+        };
+        if !wrong.is_empty() {
+            return Err(format!(
+                "PLATFORM is {platform}, but read group {id} says {}: these are {reads} reads. A {platform} aligner preset and Clair3 model do not fit them, and the calls would be wrong without any sign in the VCF. Set PLATFORM={want} (and rerun step 02b with it if it aligned these reads)",
+                wrong.join(" and ")
+            ));
+        }
+    }
+    Ok((!named).then(|| {
+        format!(
+            "no read group names its platform (no @RG PL:ONT or PL:PACBIO, basecall_model= or READTYPE=), so PLATFORM={platform} is taken as given"
+        )
+    }))
+}
+
+/// `og longread platform-check ARGS`: nothing on stdout; a warning, or the
+/// mismatch and exit 1, on stderr (2 for a usage error).
+pub fn platform_check_cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+    if args.iter().any(|a| a == "-h" || a == "--help") {
+        let _ = out.write_all(PLATFORM_USAGE.as_bytes());
+        return 0;
+    }
+    let (mut platform, mut bam) = (None, None);
+    let mut it = args.iter();
+    let usage = |err: &mut dyn Write, msg: String| {
+        let _ = write!(err, "{PLATFORM_USAGE}");
+        let _ = writeln!(err, "og longread platform-check: error: {msg}");
+        2
+    };
+    while let Some(a) = it.next() {
+        let (key, inline) = match a.split_once('=') {
+            Some((k, v)) if k.starts_with("--") => (k, Some(v.to_owned())),
+            _ => (a.as_str(), None),
+        };
+        let slot = match key {
+            "--platform" => &mut platform,
+            "--bam" => &mut bam,
+            _ => return usage(err, format!("unrecognized arguments: {a}")),
+        };
+        match inline.or_else(|| it.next().cloned()) {
+            Some(v) => *slot = Some(v),
+            None => return usage(err, format!("argument {key}: expected one argument")),
+        }
+    }
+    let Some(platform) = platform.filter(|p| p == "hifi" || p == "ont") else {
+        return usage(err, "--platform must be hifi or ont".to_owned());
+    };
+    let Some(bam) = bam else {
+        return usage(err, "--bam is required".to_owned());
+    };
+    let header = match bam_header(&bam) {
+        Ok(h) => h,
+        Err(e) => {
+            let _ = writeln!(err, "ERROR: {}", e.0);
+            return 1;
+        }
+    };
+    match platform_check(&header, &platform) {
+        Ok(None) => 0,
+        Ok(Some(warning)) => {
+            let _ = writeln!(err, "WARNING: {bam}: {warning}.");
+            0
+        }
+        Err(msg) => {
+            let _ = writeln!(err, "ERROR: {bam}: {msg}.");
+            1
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -546,6 +673,97 @@ mod tests {
         let (code, _, err) = cli(&["--og-scaffold-probe"]);
         assert_eq!(code, 2);
         assert!(err.contains("unrecognized arguments"), "{err}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    const DORADO: &str = "@HD\tVN:1.6\n@RG\tID:run1\tPL:ONT\tDS:runid=r1 basecall_model=dna_r10.4.1_e8.2_400bps_sup@v5.0.0\n";
+    const REVIO: &str = "@HD\tVN:1.6\n@RG\tID:m84\tPL:PACBIO\tDS:READTYPE=CCS;BINDINGKIT=102-739-100;FRAMERATEHZ=100.000000\tPU:m84\n";
+
+    #[test]
+    fn the_platform_must_match_the_read_groups() {
+        // HiFi asked for, nanopore reads: by PL, by basecall_model, by both.
+        let e = platform_check(DORADO, "hifi").unwrap_err();
+        assert!(
+            e.contains(
+                "read group run1 says PL:ONT and basecall_model=dna_r10.4.1_e8.2_400bps_sup@v5.0.0"
+            ) && e.contains("Oxford Nanopore")
+                && e.contains("PLATFORM=ont"),
+            "{e}"
+        );
+        assert!(platform_check("@RG\tID:a\tDS:basecall_model=x@v1.0.0\n", "hifi").is_err());
+        assert!(platform_check("@RG\tID:a\tPL:ont\n", "hifi").is_err());
+        // ONT asked for, PacBio reads: by PL or by READTYPE.
+        let e = platform_check(REVIO, "ont").unwrap_err();
+        assert!(
+            e.contains("read group m84 says PL:PACBIO and READTYPE=CCS")
+                && e.contains("PacBio")
+                && e.contains("PLATFORM=hifi"),
+            "{e}"
+        );
+        assert!(platform_check("@RG\tID:a\tDS:READTYPE=CCS\n", "ont").is_err());
+        // One read group of the other platform among matching ones.
+        let mixed = format!("{REVIO}@RG\tID:b\tPL:ONT\n");
+        assert!(platform_check(&mixed, "hifi").is_err());
+        // Matching headers pass with nothing to say.
+        assert_eq!(platform_check(DORADO, "ont"), Ok(None));
+        assert_eq!(platform_check(REVIO, "hifi"), Ok(None));
+        // No platform named anywhere: pass, with a warning.
+        for header in [
+            "@HD\tVN:1.6\n",
+            "@RG\tID:a\tSM:s\n",
+            "@RG\tID:a\tPL:ILLUMINA\n",
+        ] {
+            for p in ["hifi", "ont"] {
+                let w = platform_check(header, p).unwrap().unwrap();
+                assert!(w.contains("no read group names its platform"), "{w}");
+            }
+        }
+        // Tags outside @RG say nothing.
+        let other = "@PG\tID:p\tPL:ONT\tDS:basecall_model=x\n@CO\tPL:ONT\n@RG\tID:a\tPL:PACBIO\n";
+        assert_eq!(platform_check(other, "hifi"), Ok(None));
+    }
+
+    #[test]
+    fn the_platform_check_cli() {
+        let d = scratch("platform");
+        let ont = bam(&d, "ont.bam", DORADO);
+        let hifi = bam(&d, "hifi.bam", REVIO);
+        let bare = bam(&d, "bare.bam", "@HD\tVN:1.6\n");
+        let run = |args: &[&str]| {
+            let args: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let code = platform_check_cli(&args, &mut out, &mut err);
+            (
+                code,
+                String::from_utf8(out).unwrap(),
+                String::from_utf8(err).unwrap(),
+            )
+        };
+        let (code, out, err) = run(&["--platform", "hifi", "--bam", &ont]);
+        assert_eq!((code, out.as_str()), (1, ""));
+        assert!(
+            err.starts_with(&format!("ERROR: {ont}: PLATFORM is hifi")),
+            "{err}"
+        );
+        let (code, _, err) = run(&["--platform=ont", "--bam", &hifi]);
+        assert_eq!(code, 1, "{err}");
+        assert_eq!(
+            run(&["--platform", "ont", "--bam", &ont]),
+            (0, String::new(), String::new())
+        );
+        assert_eq!(
+            run(&["--platform", "hifi", "--bam", &hifi]),
+            (0, String::new(), String::new())
+        );
+        let (code, _, err) = run(&["--platform", "hifi", "--bam", &bare]);
+        assert_eq!(code, 0);
+        assert!(
+            err.starts_with("WARNING: ") && err.contains("taken as given"),
+            "{err}"
+        );
+        assert_eq!(run(&["--platform", "clr", "--bam", &hifi]).0, 2);
+        assert_eq!(run(&["--platform", "hifi"]).0, 2);
+        assert_eq!(run(&["--platform", "hifi", "--bam", "/no/such.bam"]).0, 1);
         let _ = std::fs::remove_dir_all(&d);
     }
 }
