@@ -129,12 +129,22 @@ CNVpytor detects **copy number variants** using read depth analysis — compleme
 # Significant CNVs only (e-value < 0.01)
 awk '$5 < 0.01' ${SAMPLE}_cnvs.txt
 
-# Large deletions (>100kb, potentially clinically relevant)
+# Deletions over 100 kb (an example size cut: a smaller deletion can be
+# pathogenic when it removes exons of a disease gene)
 awk '$1 == "deletion" && $3 > 100000 && $5 < 0.01' ${SAMPLE}_cnvs.txt
 
-# Large duplications
+# Duplications over 100 kb (the same example cut)
 awk '$1 == "duplication" && $3 > 100000 && $5 < 0.01' ${SAMPLE}_cnvs.txt
+
+# Significant calls of any size that overlap a gene list. exons.bed holds
+# chrom, start, end, gene (BED, 0-based start), for example the coding exons
+# of the ACMG secondary-finding genes; the gene is added as the last column.
+awk -F'\t' 'NR == FNR {c[NR] = $1; s[NR] = $2; e[NR] = $3; g[NR] = $4; n = NR; next}
+  $5 < 0.01 {split($2, r, /[:-]/)
+    for (i = 1; i <= n; i++) if (r[1] == c[i] && r[2] <= e[i] && r[3] > s[i]) print $0 "\t" g[i]}' \
+  exons.bed ${SAMPLE}_cnvs.txt
 ```
+Whether a CNV matters depends on the genes and exons it changes, not on its size. The ACMG/ClinGen CNV standard scores a call by its overlap with dosage-sensitive genes, and many pathogenic CNVs are a single exon or a few kilobases. A size cut is only a way to shorten the list.
 
 **Multi-caller overlap:** CNVs found by both Manta AND CNVpytor have lower false-positive rates. Cross-reference by checking if the same genomic region appears in both output files.
 
