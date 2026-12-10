@@ -793,3 +793,26 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+couple-screen	benign-common	out/couple_A_B.md	the couple report says, for each partner, that the pedigree's sex was not checked against the sex the reads show when no step 33 or step 16 table is given
+couple-screen	benign-none	out/couple_A_B.md	the couple report says, for each partner, that the pedigree's sex was not checked against the sex the reads show when no step 33 or step 16 table is given
+couple-screen	benign-rare-only	out/couple_A_B.md	the couple report says, for each partner, that the pedigree's sex was not checked against the sex the reads show when no step 33 or step 16 table is given
+couple-screen	cn-intervals-one-side	out/couple_A_B.md	the couple report says, for each partner, that the pedigree's sex was not checked against the sex the reads show when no step 33 or step 16 table is given
+couple-screen	cn-intervals	out/couple_A_B.md	the couple report says, for each partner, that the pedigree's sex was not checked against the sex the reads show when no step 33 or step 16 table is given
+couple-screen	cn-shared-dfnb1	out/couple_C_D.md	the couple report says, for each partner, that the pedigree's sex was not checked against the sex the reads show when no step 33 or step 16 table is given
+couple-screen	cn-shared	out/couple_C_D.md	the couple report says, for each partner, that the pedigree's sex was not checked against the sex the reads show when no step 33 or step 16 table is given
+couple-screen	cyp21a2-called	out/couple_A_B.md	the couple report says, for each partner, that the pedigree's sex was not checked against the sex the reads show when no step 33 or step 16 table is given
+couple-screen	cyp21a2-not-assessed	out/couple_A_B.md	the couple report says, for each partner, that the pedigree's sex was not checked against the sex the reads show when no step 33 or step 16 table is given
+couple-screen	declared-sex-two-couples	out/couple_A_B.md	the couple report says, for each partner, that the pedigree's sex was not checked against the sex the reads show when no step 33 or step 16 table is given
+couple-screen	delly-depth	out/couple_A_B.md	the couple report says, for each partner, that the pedigree's sex was not checked against the sex the reads show when no step 33 or step 16 table is given
+couple-screen	half-call	out/couple_A_B.md	the couple report says, for each partner, that the pedigree's sex was not checked against the sex the reads show when no step 33 or step 16 table is given
+couple-screen	hom-two	out/couple_A_B.md	the couple report says, for each partner, that the pedigree's sex was not checked against the sex the reads show when no step 33 or step 16 table is given
+couple-screen	hypomorph-beside-null	out/couple_A_B.md	the couple report says, for each partner, that the pedigree's sex was not checked against the sex the reads show when no step 33 or step 16 table is given
+couple-screen	no-exons	out/couple_A_B.md	the couple report says, for each partner, that the pedigree's sex was not checked against the sex the reads show when no step 33 or step 16 table is given
+couple-screen	par-and-haploid	out/couple_A_B.md	the couple report says, for each partner, that the pedigree's sex was not checked against the sex the reads show when no step 33 or step 16 table is given
+couple-screen	severity-alleles	out/couple_A_B.md	the couple report says, for each partner, that the pedigree's sex was not checked against the sex the reads show when no step 33 or step 16 table is given
+couple-screen	shared-delly	out/couple_A_B.md	the couple report says, for each partner, that the pedigree's sex was not checked against the sex the reads show when no step 33 or step 16 table is given
+couple-screen	smn-not-assessed	out/couple_A_B.md	the couple report says, for each partner, that the pedigree's sex was not checked against the sex the reads show when no step 33 or step 16 table is given
+couple-screen	smn-shared	out/couple_A_B.md	the couple report says, for each partner, that the pedigree's sex was not checked against the sex the reads show when no step 33 or step 16 table is given
+couple-screen	smn-unresolved	out/couple_A_B.md	the couple report says, for each partner, that the pedigree's sex was not checked against the sex the reads show when no step 33 or step 16 table is given
+couple-screen	x-linked-female-hom	out/couple_A_B.md	the couple report says, for each partner, that the pedigree's sex was not checked against the sex the reads show when no step 33 or step 16 table is given
+couple-screen	x-linked-repeats	out/couple_A_B.md	the couple report says, for each partner, that the pedigree's sex was not checked against the sex the reads show when no step 33 or step 16 table is given

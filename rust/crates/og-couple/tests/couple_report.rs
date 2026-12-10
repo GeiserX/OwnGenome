@@ -410,6 +410,192 @@ fn x_linked_genes_and_repeats() {
     assert_eq!(cell(&r5, "FXN", "result"), "shared", "FXN expanded in both");
 }
 
+/// A step 33 table: the sex somalier infers and its chrX and chrY depth
+/// ratios (one copy reads 0.5).
+fn sample_qc(inferred: &str, x_ratio: &str, y_ratio: &str) -> String {
+    format!(
+        "key\tvalue\nsample\tS\ninferred_sex\t{inferred}\nx_sites\t40\nx_depth_ratio\t{x_ratio}\n\
+         y_sites\t5\ny_depth_ratio\t{y_ratio}\n"
+    )
+}
+
+#[test]
+fn x_linked_lines_wait_for_the_genetic_sex_to_match_the_label() {
+    let f = Fixture::new();
+    let t = Dir::new("measured-sex");
+    let ped = t.put("pedigree.tsv", PED);
+    let a_dmd = t.put("A_dmd.vcf", &format!("{HEAD}{}", f.hit("DMD", "0/1", 0)));
+    let b_dmd = t.put("B_dmd.vcf", &format!("{HEAD}{}", f.hit("DMD", "1", 0)));
+    let screen = |name: &str, a_qc: Option<&str>| {
+        let out = t.path(name);
+        let mut args: Vec<String> = [
+            "--pedigree",
+            &ped,
+            "--genes",
+            &f.genes,
+            "--par-bed",
+            &f.par,
+            "--clinvar",
+            &format!("A={a_dmd}"),
+            "--clinvar",
+            &format!("B={b_dmd}"),
+            "--sample-qc",
+            &format!(
+                "B={}",
+                t.put(
+                    &format!("{name}_B_qc.tsv"),
+                    &sample_qc("male", "0.50", "0.48")
+                )
+            ),
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+        if let Some(qc) = a_qc {
+            args.push("--sample-qc".to_owned());
+            args.push(format!("A={}", t.put(&format!("{name}_A_qc.tsv"), qc)));
+        }
+        args.extend(["--out-dir".to_owned(), out.clone()]);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let (rc, log) = og("screen", &args);
+        assert_eq!(rc, 0, "{log}");
+        (
+            log,
+            by_gene(&format!("{out}/couple_A_B.tsv")),
+            read(&format!("{out}/couple_A_B.md")),
+        )
+    };
+
+    // The reads agree with the pedigree: the X-linked lines as before.
+    let (log, r, md) = screen("agree", Some(&sample_qc("female", "1.00", "0.00")));
+    assert_eq!(
+        cell(&r, "DMD", "offspring_risk"),
+        "A: each child 1 in 2 to inherit; B: every daughter inherits; daughters 1 in 2, can be affected"
+    );
+    assert!(!log.contains("WARNING"), "{log}");
+    assert!(!md.contains("Genetic sex of"), "{md}");
+
+    // A is labelled female, but her DNA reads male: no X-linked line rests
+    // on the label, and the screen says why.
+    let (log, r, md) = screen("swap", Some(&sample_qc("male", "0.50", "0.48")));
+    let risk = cell(&r, "DMD", "offspring_risk");
+    assert_eq!(
+        risk,
+        "A: transmission unresolved; B: every daughter inherits"
+    );
+    assert!(!risk.contains("daughters 1 in 2"), "{risk}");
+    assert!(
+        cell(&r, "DMD", "explanation")
+            .contains("the pedigree says female, but step 33 (somalier) reads male"),
+        "{:?}",
+        r["DMD"]
+    );
+    assert!(
+        log.contains("WARNING: X-linked transmission from A unresolved: the pedigree says female"),
+        "{log}"
+    );
+    assert!(
+        md.contains("- X-linked transmission from A: unresolved"),
+        "{md}"
+    );
+    assert_eq!(cell(&r, "DMD", "result"), "x_linked");
+
+    // A 47,XXY partner labelled male: the reads say male, but an XY model
+    // of transmission does not hold.
+    let ped_m = t.put(
+        "pedigree_m.tsv",
+        "sample\tsex\tfather\tmother\tpartner\nA\tmale\t.\t.\tB\nB\tfemale\t.\t.\tA\n",
+    );
+    let out = t.path("xxy");
+    let qc_a = t.put("xxy_A_qc.tsv", &sample_qc("male", "1.00", "0.50"));
+    let qc_b = t.put("xxy_B_qc.tsv", &sample_qc("female", "1.00", "0.00"));
+    let (ca, cb, sa, sb) = (
+        format!("A={a_dmd}"),
+        format!("B={a_dmd}"),
+        format!("A={qc_a}"),
+        format!("B={qc_b}"),
+    );
+    let (rc, log) = og(
+        "screen",
+        &[
+            "--pedigree",
+            &ped_m,
+            "--genes",
+            &f.genes,
+            "--par-bed",
+            &f.par,
+            "--clinvar",
+            &ca,
+            "--clinvar",
+            &cb,
+            "--sample-qc",
+            &sa,
+            "--sample-qc",
+            &sb,
+            "--out-dir",
+            &out,
+        ],
+    );
+    assert_eq!(rc, 0, "{log}");
+    let r = by_gene(&format!("{out}/couple_A_B.tsv"));
+    assert_eq!(
+        cell(&r, "DMD", "offspring_risk"),
+        "A: transmission unresolved; B: each child 1 in 2 to inherit"
+    );
+    assert!(log.contains("reads 47,XXY from A's DNA"), "{log}");
+
+    // A hemizygous call of a partner whose sex is unresolved is not modelled
+    // at all, and the row says why.
+    let out = t.path("swap-hemi");
+    let sa = format!(
+        "A={}",
+        t.put("swap_hemi_A_qc.tsv", &sample_qc("female", "1.00", "0.00"))
+    );
+    let (ca, cb) = (format!("A={b_dmd}"), format!("B={a_dmd}"));
+    let (rc, log) = og(
+        "screen",
+        &[
+            "--pedigree",
+            &ped_m,
+            "--genes",
+            &f.genes,
+            "--par-bed",
+            &f.par,
+            "--clinvar",
+            &ca,
+            "--clinvar",
+            &cb,
+            "--sample-qc",
+            &sa,
+            "--out-dir",
+            &out,
+        ],
+    );
+    assert_eq!(rc, 0, "{log}");
+    let r = by_gene(&format!("{out}/couple_A_B.tsv"));
+    assert_eq!(
+        cell(&r, "DMD", "offspring_risk"),
+        "condition-specific review"
+    );
+    assert!(
+        cell(&r, "DMD", "explanation").contains(
+            "X-linked transmission from A is unresolved: the pedigree says male, but step 33 (somalier) reads female"
+        ),
+        "{:?}",
+        r["DMD"]
+    );
+
+    // No table for A: the lines as before, and the report says the sex was
+    // not checked.
+    let (_, r, md) = screen("unchecked", None);
+    assert_eq!(
+        cell(&r, "DMD", "offspring_risk"),
+        "A: each child 1 in 2 to inherit; B: every daughter inherits; daughters 1 in 2, can be affected"
+    );
+    assert!(md.contains("- Genetic sex of A: not checked"), "{md}");
+    assert!(!md.contains("Genetic sex of B"), "{md}");
+}
+
 /// Runs a screen of A and B with no ClinVar hit plus `extra`: the table by
 /// gene and the report.
 fn empty_screen(

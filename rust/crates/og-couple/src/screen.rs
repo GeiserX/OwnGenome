@@ -8,6 +8,7 @@
 //!                  [--exons EXONS.bed] [--benign-sv BENIGN_LOSS.bed]
 //!                  [--cn-intervals ID=CN_INTERVALS.tsv ...] [--cnvpytor ID=CNVS.vcf.gz ...]
 //!                  [--cyp21a2 ID=CYP21A2_PSV.tsv ...] [--par-bed PAR.bed]
+//!                  [--sample-qc ID=SAMPLE_QC.tsv ...] [--sex-check ID=INDEXCOV.ped ...]
 //!                  [--declared-sex ID=SEX ...] --out-dir D
 //! ```
 //!
@@ -20,6 +21,14 @@
 //! `D/B_couple_carrier.tsv`.
 //!
 //! Without `--par-bed` the PARs are GRCh38's, the rows of `assets/par_grch38.bed`.
+//!
+//! The X-linked lines rest on each partner's sex in the pedigree. The sex the
+//! reads show checks it: step 33's table (`--sample-qc`), else step 16's
+//! indexcov sex check (`--sex-check`). When the reads show another sex, no
+//! XX or XY sex, or a karyotype other than 46,XX or 46,XY, that partner's
+//! X-linked transmission is unresolved and the report and stdout say why;
+//! the autosomal results stay. Without either table the report says the sex
+//! was not checked.
 //!
 //! A rerun discards prior outputs for the named pairs before checking the
 //! screen inputs. Every couple is computed before any new report is written.
@@ -39,6 +48,7 @@ const USAGE: &str =
     "usage: og couple screen --pedigree PEDIGREE --genes GENES [--clinvar ID=VCF] [--delly ID=VCF]
                         [--eh ID=VCF] [--smn ID=TSV] [--cn-intervals ID=TSV] [--cyp21a2 ID=TSV]
                         [--cnvpytor ID=VCF] [--exons BED] [--benign-sv BED] [--par-bed BED]
+                        [--sample-qc ID=TSV] [--sex-check ID=PED]
                         [--declared-sex ID=SEX] --out-dir OUT_DIR
 ";
 
@@ -55,6 +65,8 @@ const SPEC: Spec = Spec {
         ("--cn-intervals", Kind::Append),
         ("--cyp21a2", Kind::Append),
         ("--cnvpytor", Kind::Append),
+        ("--sample-qc", Kind::Append),
+        ("--sex-check", Kind::Append),
         ("--exons", Kind::One),
         ("--benign-sv", Kind::One),
         ("--par-bed", Kind::One),
@@ -65,7 +77,7 @@ const SPEC: Spec = Spec {
 };
 
 /// The per-sample inputs, in the order they are checked.
-const INPUTS: [&str; 7] = [
+const INPUTS: [&str; 9] = [
     "clinvar",
     "delly",
     "eh",
@@ -73,6 +85,8 @@ const INPUTS: [&str; 7] = [
     "cn-intervals",
     "cnvpytor",
     "cyp21a2",
+    "sample-qc",
+    "sex-check",
 ];
 
 /// `og couple screen ARGS`.
@@ -115,6 +129,64 @@ fn kv(values: &[String], what: &str) -> Result<Vec<(String, String)>, Die> {
         out.push((k.to_owned(), p.to_owned()));
     }
     Ok(out)
+}
+
+/// What the reads say of a partner's sex, against the pedigree's.
+enum SexGate {
+    /// No table to check it with: the label is taken on trust.
+    Unchecked,
+    /// The reads show the label's sex, and 46,XX or 46,XY.
+    Agrees,
+    /// Why X-linked transmission cannot be modelled for this partner.
+    Unresolved(String),
+}
+
+/// Checks partner `s`'s pedigree sex `label` with step 33's table, else
+/// step 16's indexcov ped. The karyotype is the one the report names from
+/// the same table, by the same rule.
+fn sex_gate(
+    s: &str,
+    label: Option<&str>,
+    sample_qc: Option<&str>,
+    sex_check: Option<&str>,
+) -> Result<SexGate, Die> {
+    use og_summary::collect::sections::{SampleQc, SexCheck, read_tsv};
+    let Some(label) = label else {
+        // No label: the X-linked lines already say transmission is unresolved.
+        return Ok(SexGate::Agrees);
+    };
+    let (inferred, karyotype, source) = if let Some(p) = sample_qc {
+        let qc = read_tsv(p)
+            .and_then(|rows| SampleQc::read(p, &rows))
+            .map_err(|e| Die::one(format!("--sample-qc {s}: {e}")))?;
+        let inferred = qc
+            .rows
+            .get("inferred_sex")
+            .and_then(|v| v.as_deref())
+            .unwrap_or("unknown")
+            .to_owned();
+        (inferred, qc.karyotype, "step 33 (somalier)")
+    } else if let Some(p) = sex_check {
+        let c = SexCheck::read(p).map_err(|e| Die::one(format!("--sex-check {s}: {e}")))?;
+        (c.inferred_sex.to_owned(), c.karyotype, "step 16 (indexcov)")
+    } else {
+        return Ok(SexGate::Unchecked);
+    };
+    Ok(if let Some(k) = karyotype {
+        SexGate::Unresolved(format!(
+            "{source} reads {k} from {s}'s DNA, not 46,XX or 46,XY"
+        ))
+    } else if !matches!(inferred.as_str(), "male" | "female") {
+        SexGate::Unresolved(format!(
+            "{source} reads no XX or XY sex from {s}'s DNA ({inferred})"
+        ))
+    } else if inferred != label {
+        SexGate::Unresolved(format!(
+            "the pedigree says {label}, but {source} reads {inferred} from {s}'s DNA"
+        ))
+    } else {
+        SexGate::Agrees
+    })
 }
 
 /// The files of one couple, ready to write.
@@ -263,8 +335,27 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
         let mut gaps: Vec<String> = Vec::new();
         let mut cn_lines: Vec<String> = Vec::new();
         let mut ivs: HashMap<String, Intervals> = HashMap::new();
+        let mut unresolved: HashMap<String, String> = HashMap::new();
         for s in [x, y] {
-            let sex = sexes.get(s).and_then(|v| v.as_deref());
+            let label = sexes.get(s).and_then(|v| v.as_deref());
+            let sex = match sex_gate(s, label, of("sample-qc", s), of("sex-check", s))? {
+                SexGate::Agrees => label,
+                SexGate::Unchecked => {
+                    gaps.push(format!(
+                        "Genetic sex of {s}: not checked (no step 33 sample QC table, --sample-qc, and no step 16 \
+                         sex check, --sex-check): the X-linked lines take the pedigree's sex on trust."
+                    ));
+                    label
+                }
+                SexGate::Unresolved(why) => {
+                    gaps.push(format!(
+                        "X-linked transmission from {s}: unresolved, {why}. Check for a sample swap or a \
+                         sex-chromosome difference before reading any X-linked line."
+                    ));
+                    unresolved.insert(s.clone(), why);
+                    None
+                }
+            };
             if let Some(p) = of("cn-intervals", s) {
                 let iv = cn::read_intervals(p)?;
                 let dels = of("cnvpytor", s).map(cn::cnvpytor_deletions).transpose()?;
@@ -391,7 +482,7 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
             found.insert(s.clone(), f);
             assessed.insert(s.clone(), info);
         }
-        let rows = prose::screen_couple(x, y, &sexes, &found, &list);
+        let rows = prose::screen_couple(x, y, &sexes, &unresolved, &found, &list);
         let shared_cn = cn::shared(x, y, &ivs, &found, &list);
         let base = Path::new(out_dir)
             .join(format!("couple_{x}_{y}"))
@@ -418,6 +509,11 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
             count(Outcome::XLinked),
             count(Outcome::OnePartner)
         )];
+        lines.extend([x, y].into_iter().filter_map(|s| {
+            unresolved
+                .get(s)
+                .map(|why| format!("  WARNING: X-linked transmission from {s} unresolved: {why}"))
+        }));
         lines.extend(
             rows.iter()
                 .filter(|r| r.outcome == Outcome::Shared)
