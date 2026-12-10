@@ -1,0 +1,1 @@
+- CPIC lookup (step 27) no longer prints "all genes were successfully called" under Uncallable Genes while a gene above is ambiguous, incomplete or unclassified; it says none is in that category and that those genes get no drug guidance either.

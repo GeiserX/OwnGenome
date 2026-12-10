@@ -793,3 +793,9 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+pgx-parse	ambiguous	out/AMBIGUOUS_cpic_recommendations.txt	With an ambiguous, incomplete or unclassified gene above, the empty Uncallable Genes section no longer says every gene was successfully called.
+pgx-parse	indeterminate-none	out/INDETERMINATE_NONE_cpic_recommendations.txt	With an ambiguous, incomplete or unclassified gene above, the empty Uncallable Genes section no longer says every gene was successfully called.
+pgx-parse	indeterminate-disagree	out/INDETERMINATE_DISAGREE_cpic_recommendations.txt	With an ambiguous, incomplete or unclassified gene above, the empty Uncallable Genes section no longer says every gene was successfully called.
+pgx-parse	indeterminate-mixed	out/INDETERMINATE_MIXED_cpic_recommendations.txt	With an ambiguous, incomplete or unclassified gene above, the empty Uncallable Genes section no longer says every gene was successfully called.
+pgx-parse	indeterminate-two-differ	out/INDETERMINATE_TWO_DIFFER_cpic_recommendations.txt	With an ambiguous, incomplete or unclassified gene above, the empty Uncallable Genes section no longer says every gene was successfully called.
+pgx-parse	labels	out/LABELS_cpic_recommendations.txt	With an ambiguous, incomplete or unclassified gene above, the empty Uncallable Genes section no longer says every gene was successfully called.
