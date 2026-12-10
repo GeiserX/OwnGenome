@@ -892,6 +892,14 @@ fn the_report_merges_segments_and_both_reports_read_it() {
         "a Denisova stretch inside a Neanderthal one is not Denisovan; one apart is"
     );
     assert_eq!(body[0][7], "GENEA", "protein-coding genes only");
+    // The IBDmix chain test reads the file past its comment line too.
+    assert_eq!(
+        segment_rows(&std::fs::read_to_string(p(&d, "out/S1_archaic_segments.tsv")).unwrap()),
+        [
+            (1_000_000, 1_500_000, 500_000, "Neanderthal".to_owned()),
+            (6_000_000, 6_200_000, 200_000, "Denisovan".to_owned())
+        ]
+    );
     let summ: BTreeMap<String, String> = std::fs::read_to_string(p(&d, "out/S1_archaic.tsv"))
         .unwrap()
         .lines()
@@ -996,6 +1004,24 @@ fn the_fixture_generator_draws_what_python_drew() {
             0.023_969_502_102_993_2
         ]
     );
+}
+
+/// The rows of a step 43 segments TSV as (start, end, length, ancestry),
+/// past the `#` comment lines and the header.
+fn segment_rows(text: &str) -> Vec<(u32, u32, u32, String)> {
+    text.lines()
+        .filter(|l| !l.starts_with('#'))
+        .skip(1)
+        .map(|l| {
+            let c: Vec<&str> = l.split('\t').collect();
+            (
+                c[1].parse().unwrap(),
+                c[2].parse().unwrap(),
+                c[3].parse().unwrap(),
+                c[4].to_owned(),
+            )
+        })
+        .collect()
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -1157,21 +1183,8 @@ mod ibdmix {
             &p(d, "out"),
         ]);
         assert_eq!(code, 0, "{err}");
-        let body: Vec<(u32, u32, u32, String)> =
-            std::fs::read_to_string(p(d, "out/S_archaic_segments.tsv"))
-                .unwrap()
-                .lines()
-                .skip(1)
-                .map(|l| {
-                    let c: Vec<&str> = l.split('\t').collect();
-                    (
-                        c[1].parse().unwrap(),
-                        c[2].parse().unwrap(),
-                        c[3].parse().unwrap(),
-                        c[4].to_owned(),
-                    )
-                })
-                .collect();
+        let body =
+            segment_rows(&std::fs::read_to_string(p(d, "out/S_archaic_segments.tsv")).unwrap());
         eprintln!("segments in {}: {body:?}", d.display());
         body
     }
