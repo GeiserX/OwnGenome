@@ -3,9 +3,11 @@
 # Usage: ./scripts/41-bloodtype.sh <sample_name>
 #
 # Opt-in. Reads the sample's genotype at the defining variants of ABO (A1, A2,
-# B, O), RhCE, Kell, Duffy (with the GATA box), Kidd, MNS, Lutheran, Diego,
-# Dombrock, Colton, the platelet antigens HPA-1 to -6 and -15 and the
-# neutrophil antigens HNA-1, -3, -4 and -5 (assets/bloodtype_markers.tsv),
+# B, O), RhCE, Kell (with the Kell-null K0), Duffy (with the GATA box), Kidd
+# (with the Kidd-null Jk(a-b-)), MNS, Lutheran, Diego, Dombrock, Colton, Vel,
+# Langereis, Junior, H (with Bombay and para-Bombay), secretor status, the
+# platelet antigens HPA-1 to -35 and the neutrophil antigens HNA-1, -3, -4
+# and -5 (assets/bloodtype_markers.tsv; docs/41-bloodtype.md lists them),
 # and RhD from read depth (the RHD row of bin/cn_loci.tsv): the common
 # RhD-negative allele deletes the whole RHD gene, which a VCF does not show.
 # The VCF's records around the marker sites are left-aligned against the
