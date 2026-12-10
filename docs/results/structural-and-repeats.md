@@ -25,11 +25,11 @@ If you run Manta or Delly, you will see many **BND** calls — often hundreds or
 
 ### How Many Is Normal?
 
-These are rough guides for a short-read genome, not ranges OwnGenome measured. The counts depend on the callers you ran, read depth and your ancestry. A typical human genome has:
-- ~5,000-10,000 structural variants total
-- Most are in non-coding regions and harmless
-- ~5-20 may affect genes
-- 0-2 may be clinically significant
+These figures come from gnomAD's short-read SV calls, not from ranges OwnGenome measured. The counts depend on the callers you ran, read depth and your ancestry. A typical human genome has:
+- About 7,000-12,000 structural variants in total. gnomAD v4 found a median of 11,844 per genome ([gnomAD v4 SVs](https://gnomad.broadinstitute.org/news/2023-11-v4-structural-variants/)).
+- About 180-220 genes altered by an SV: about 180 in gnomAD-SV v2.1, and in v4 an average of 188 genes with a predicted loss of function plus 34 whole-gene duplications. Most of these are common SVs that healthy people also carry ([Collins et al. 2020](https://doi.org/10.1038/s41586-020-2287-8)).
+- About 10 genes altered by a rare SV (below 1% in the population) ([Collins et al. 2020](https://doi.org/10.1038/s41586-020-2287-8)).
+- Read the AnnotSV class 4 and 5 rows ([step 5](../05-annotsv.md)), not the totals: a count alone says nothing about your health.
 
 ### Which Callers to Trust?
 
