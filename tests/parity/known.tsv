@@ -793,3 +793,31 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+bloodtype	abo-ab-duffy-gata-kell-null	stdout	A call with neither GQ nor DP (or from a genotyping array) reads low, with a note to confirm it by serology or a clinical genotyping lab.
+bloodtype	abo-ab-duffy-gata-kell-null	t.tsv	A call with neither GQ nor DP (or from a genotyping array) reads low, with a note to confirm it by serology or a clinical genotyping lab.
+bloodtype	abo-ab-no-bam	stdout	A call with neither GQ nor DP (or from a genotyping array) reads low, with a note to confirm it by serology or a clinical genotyping lab.
+bloodtype	abo-ab-no-bam	t.tsv	A call with neither GQ nor DP (or from a genotyping array) reads low, with a note to confirm it by serology or a clinical genotyping lab.
+bloodtype	abo-bad-para-bombay-lan	stdout	A call with neither GQ nor DP (or from a genotyping array) reads low, with a note to confirm it by serology or a clinical genotyping lab.
+bloodtype	abo-bad-para-bombay-lan	t.tsv	A call with neither GQ nor DP (or from a genotyping array) reads low, with a note to confirm it by serology or a clinical genotyping lab.
+bloodtype	abo-odd-fyx-kidd-two-nulls	t.tsv	A call with neither GQ nor DP (or from a genotyping array) reads low, with a note to confirm it by serology or a clinical genotyping lab.
+bloodtype	bgzip-no-index-abo	stdout	A call with neither GQ nor DP (or from a genotyping array) reads low, with a note to confirm it by serology or a clinical genotyping lab.
+bloodtype	bgzip-no-index-abo	t.tsv	A call with neither GQ nor DP (or from a genotyping array) reads low, with a note to confirm it by serology or a clinical genotyping lab.
+bloodtype	bombay-null-null	stdout	A call with neither GQ nor DP (or from a genotyping array) reads low, with a note to confirm it by serology or a clinical genotyping lab.
+bloodtype	bombay-null-null	t.tsv	A call with neither GQ nor DP (or from a genotyping array) reads low, with a note to confirm it by serology or a clinical genotyping lab.
+bloodtype	hna1c	t.tsv	A call with neither GQ nor DP (or from a genotyping array) reads low, with a note to confirm it by serology or a clinical genotyping lab.
+bloodtype	indexed-abo	stdout	A call with neither GQ nor DP (or from a genotyping array) reads low, with a note to confirm it by serology or a clinical genotyping lab.
+bloodtype	indexed-abo	t.tsv	A call with neither GQ nor DP (or from a genotyping array) reads low, with a note to confirm it by serology or a clinical genotyping lab.
+bloodtype	indexed-blocks	t.tsv	A call with neither GQ nor DP (or from a genotyping array) reads low, with a note to confirm it by serology or a clinical genotyping lab.
+bloodtype	indexed-bombay	stdout	A call with neither GQ nor DP (or from a genotyping array) reads low, with a note to confirm it by serology or a clinical genotyping lab.
+bloodtype	indexed-bombay	t.tsv	A call with neither GQ nor DP (or from a genotyping array) reads low, with a note to confirm it by serology or a clinical genotyping lab.
+bloodtype	indexed-nochr	stdout	A call with neither GQ nor DP (or from a genotyping array) reads low, with a note to confirm it by serology or a clinical genotyping lab.
+bloodtype	indexed-nochr	t.tsv	A call with neither GQ nor DP (or from a genotyping array) reads low, with a note to confirm it by serology or a clinical genotyping lab.
+bloodtype	indexed-vcf-quirks	stdout	A call with neither GQ nor DP (or from a genotyping array) reads low, with a note to confirm it by serology or a clinical genotyping lab.
+bloodtype	indexed-vcf-quirks	t.tsv	A call with neither GQ nor DP (or from a genotyping array) reads low, with a note to confirm it by serology or a clinical genotyping lab.
+bloodtype	plain-nochr	stdout	A call with neither GQ nor DP (or from a genotyping array) reads low, with a note to confirm it by serology or a clinical genotyping lab.
+bloodtype	plain-nochr	t.tsv	A call with neither GQ nor DP (or from a genotyping array) reads low, with a note to confirm it by serology or a clinical genotyping lab.
+bloodtype	pseudogene-one-copy	stdout	A call with neither GQ nor DP (or from a genotyping array) reads low, with a note to confirm it by serology or a clinical genotyping lab.
+bloodtype	pseudogene-one-copy	t.tsv	A call with neither GQ nor DP (or from a genotyping array) reads low, with a note to confirm it by serology or a clinical genotyping lab.
+bloodtype	ref-blocks-second-record	t.tsv	A call with neither GQ nor DP (or from a genotyping array) reads low, with a note to confirm it by serology or a clinical genotyping lab.
+bloodtype	vcf-quirks	stdout	A call with neither GQ nor DP (or from a genotyping array) reads low, with a note to confirm it by serology or a clinical genotyping lab.
+bloodtype	vcf-quirks	t.tsv	A call with neither GQ nor DP (or from a genotyping array) reads low, with a note to confirm it by serology or a clinical genotyping lab.

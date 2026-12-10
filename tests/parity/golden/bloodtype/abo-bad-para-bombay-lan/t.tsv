@@ -1,5 +1,5 @@
 system	phenotype	genotype	confidence	note
-H	H-	h/h	high	null allele: FUT1 c.695G>A x2; 33 null rows not determined (FUT1 c.1051G>T: covered; FUT1 c.1047G>C: covered; FUT1 c.980A>C: covered; ...); lacks H, carried by most people (high prevalence)
+H	H-	h/h	low	null allele: FUT1 c.695G>A x2; 33 null rows not determined (FUT1 c.1051G>T: covered; FUT1 c.1047G>C: covered; FUT1 c.980A>C: covered; ...); no read quality (no GQ or DP): confirm by serology or a clinical genotyping lab; lacks H, carried by most people (high prevalence)
 ABO	H-deficient (Bombay subtype not determined)	.	not determined	the markers do not add up to two ABO alleles (c.261 insertion x1, c.802G>A x1, c.803G>C x2); H deficiency affects red-cell A and B expression; secretor status is unresolved
 RhD	not determined	RHD copies by read depth 2.00	not determined	RHD pseudogene (RHD*08N.01) not checked: RHD c.487-19_504dup: covered; RHD c.609G>A: covered
 RhCE	not determined	.	not determined	RHCE c.307C>T: covered (no VCF genotype; BAM depth alone gives no allele call); RHCE c.676G>C: covered (no VCF genotype; BAM depth alone gives no allele call)
@@ -11,7 +11,7 @@ Lutheran	not determined	.	not determined	BCAM c.230G>A: covered (no VCF genotype
 Diego	not determined	.	not determined	SLC4A1 c.2561C>T: covered (no VCF genotype; BAM depth alone gives no allele call)
 Dombrock	not determined	.	not determined	ART4 c.793G>A: covered (no VCF genotype; BAM depth alone gives no allele call)
 Colton	not determined	.	not determined	AQP1 c.134C>T: covered (no VCF genotype; BAM depth alone gives no allele call)
-Vel	Vel+	Vel/null	high	null allele: SMIM1 c.64_80delAGCCTAGGGGCTGTGTC x1; a null allele the table does not hold (one of two or more variants, or a large deletion) goes unseen
+Vel	Vel+	Vel/null	low	null allele: SMIM1 c.64_80delAGCCTAGGGGCTGTGTC x1; a null allele the table does not hold (one of two or more variants, or a large deletion) goes unseen; no read quality (no GQ or DP): confirm by serology or a clinical genotyping lab
 Langereis	not determined	.	not determined	null alleles: ABCB6 c.717G>A x1, ABCB6 c.574C>T x1; possible loss of the antigen: phase does not resolve whether null variants affect one chromosome or both; 34 null rows not determined (ABCB6 c.2383_2385delCTC: covered; ABCB6 c.2351+1G>A: covered; ABCB6 c.2256+2T>G: covered; ...)
 Junior	not determined	.	not determined	no null row of Junior was determined; ABCG2 c.1820+1G>A: covered (no VCF genotype; BAM depth alone gives no allele call); ABCG2 c.1789_1790insT: covered (no VCF genotype; BAM depth alone gives no allele call); ABCG2 c.1723C>T: covered (no VCF genotype; BAM depth alone gives no allele call)
 Secretor	not determined	.	not determined	no null row of Secretor was determined; FUT2 c.445G>A: covered (no VCF genotype; BAM depth alone gives no allele call); FUT2 c.461G>A: covered (no VCF genotype; BAM depth alone gives no allele call); FUT2 c.602G>A: covered (no VCF genotype; BAM depth alone gives no allele call)
