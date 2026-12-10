@@ -471,6 +471,8 @@ fn fxn_reads_filter_and_interval_and_says_when_it_was_not_called() {
             read(&format!("{out}/couple_A_B.md")),
         )
     };
+    // The partner copy (B_couple_carrier.tsv) is the table og-summary reads.
+    let partner_copy = |name: &str| by_gene(&t.path(&format!("{name}/B_couple_carrier.tsv")));
     // A failed call (LowDepth) is unresolved, not a second expanded allele.
     let (rows, report) = screen(
         "lowdepth",
@@ -516,6 +518,46 @@ fn fxn_reads_filter_and_interval_and_says_when_it_was_not_called() {
     // Both copies read, PASS, under 66 with their intervals: a negative.
     let (_, report) = screen("short", &eh_call("FXN", "PASS", "12/20", "12-12/19-21"));
     assert!(!report.contains("1 unresolved"), "{report}");
+    // FXN is autosomal: one copy read, even a clean 12 (12-12), is not a
+    // negative. It is unresolved in the pair table, the partner copy and the
+    // report, and no transmission is modelled.
+    let (rows, report) = screen("sole", &eh_call("FXN", "PASS", "12", "12-12"));
+    for table in [&rows, &partner_copy("sole")] {
+        assert!(
+            cell(table, "FXN", "findings_b").contains("second copy not reported"),
+            "{table:?}"
+        );
+        assert_eq!(
+            cell(table, "FXN", "offspring_risk"),
+            "condition-specific review"
+        );
+        assert!(
+            cell(table, "FXN", "explanation").contains("A low-confidence call needs confirmation."),
+            "{table:?}"
+        );
+    }
+    assert_eq!(cell(&rows, "FXN", "genotype_model"), ".");
+    assert!(report.contains("0 expanded, 1 unresolved"), "{report}");
+    // An expanded allele whose interval lies past 66 on a PASS call stays
+    // expanded beside an unread copy; the finding stays unresolved and no
+    // transmission is modelled.
+    let (rows, report) = screen("one_expanded", &eh_call("FXN", "PASS", "80/.", "78-82/."));
+    assert!(
+        cell(&rows, "FXN", "findings_b").contains("80 GAA (78–82, expanded range)"),
+        "{rows:?}"
+    );
+    assert_eq!(
+        cell(&rows, "FXN", "offspring_risk"),
+        "condition-specific review"
+    );
+    assert_eq!(cell(&rows, "FXN", "genotype_model"), ".");
+    assert!(report.contains("| 1 expanded, 1 unresolved |"), "{report}");
+    // A failed call does not count its expansion as supported.
+    let (_, report) = screen(
+        "one_expanded_lowdepth",
+        &eh_call("FXN", "LowDepth", "80/.", "78-82/."),
+    );
+    assert!(report.contains("| 0 expanded, 1 unresolved |"), "{report}");
     // No FXN record: not called, and listed as not assessed.
     let (_, report) = screen("uncalled", "");
     assert!(report.contains("0 expanded; FXN not called"), "{report}");
@@ -523,6 +565,31 @@ fn fxn_reads_filter_and_interval_and_says_when_it_was_not_called() {
         report.contains("FXN repeat of B: ExpansionHunter wrote no repeat estimate for it."),
         "{report}"
     );
+}
+
+/// The assessed count keeps an FMR1 expansion the interval supports beside
+/// an unread second copy, while the finding stays unresolved and unmodelled.
+#[test]
+fn fmr1_supported_expansion_beside_an_unread_copy_counts_as_expanded() {
+    let f = Fixture::new();
+    let t = Dir::new("fmr1-one-unread");
+    let a_eh = t.put(
+        "A_eh.vcf",
+        &format!(
+            "{}{}",
+            HEAD.replace("\tS\n", "\tA\n"),
+            eh_call("FMR1", "PASS", "80/.", "78-82/.")
+        ),
+    );
+    let a = format!("A={a_eh}");
+    let (rc, log, rows, report) = empty_screen(&f, &t, "one", &["--eh", &a]);
+    assert_eq!(rc, 0, "{log}");
+    assert!(
+        cell(&rows, "FMR1", "findings_a").contains("80 CGG (78–82, premutation range)"),
+        "{rows:?}"
+    );
+    assert_eq!(cell(&rows, "FMR1", "genotype_model"), ".");
+    assert!(report.contains("| 1 expanded, 1 unresolved;"), "{report}");
 }
 
 /// Runs a screen of A and B with no ClinVar hit plus `extra`: the table by

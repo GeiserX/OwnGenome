@@ -374,7 +374,10 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
             }
             if let Some(p) = of("eh", s) {
                 let (r, uncalled) = findings::repeats(p, s, &list)?;
-                let expanded = r.iter().filter(|f| f.copies > 0 && !f.low).count();
+                // An allele the interval places in the expanded range on a
+                // passing call counts as expanded also beside an unresolved
+                // copy; the finding stays unresolved, unmodelled.
+                let expanded = r.iter().filter(|f| f.repeat_expanded > 0).count();
                 let unresolved = r.iter().filter(|f| f.low).count();
                 info.eh = if unresolved == 0 {
                     format!("{expanded} expanded")
