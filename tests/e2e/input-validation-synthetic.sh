@@ -157,6 +157,19 @@ reject 'chr1 length 249250621 is incompatible' bash "$checker" alignment grch37.
 printf '@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr7\tLN:159345973\n' | samtools view -b -o subset.bam
 bash "$checker" alignment subset.bam ref.fa ref.fa.fai ""
 
+# A row without a VCF is called with DeepVariant's short-read model (the fifth
+# argument): a PacBio or ONT read group is refused; with a VCF it passes.
+printf '@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr7\tLN:159345973\n@RG\tID:hifi\tSM:S\tPL:PACBIO\n' |
+  samtools view -b -o hifi.bam
+reject 'a read group says PL:PACBIO' bash "$checker" alignment hifi.bam ref.fa ref.fa.fai "" WGS
+bash "$checker" alignment hifi.bam ref.fa ref.fa.fai "" ""
+printf '@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr7\tLN:159345973\n@RG\tID:a\tSM:S\tPL:ILLUMINA\n@RG\tID:b\tSM:S\tPL:ont\n' |
+  samtools view -b -o ont.bam
+reject 'a read group says PL:ONT' bash "$checker" alignment ont.bam ref.fa ref.fa.fai "" WES
+printf '@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr7\tLN:159345973\n@RG\tID:a\tSM:S\tPL:ILLUMINA\n' |
+  samtools view -b -o illumina.bam
+bash "$checker" alignment illumina.bam ref.fa ref.fa.fai "" WGS
+
 printf '>chr1\nACGT\n' > tiny.fa
 samtools faidx tiny.fa
 samtools dict tiny.fa > tiny.dict

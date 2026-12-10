@@ -335,7 +335,7 @@ PLATFORM=hifi ./scripts/02b-alignment-longread.sh your_name   # writes aligned_l
 | `ALIGN_DIR` | `aligned_longread` | The folder of `<sample>_sorted.bam`. |
 | `PARAPHASE_REGIONS` | all regions | Paraphase region names, comma separated, for example `smn1,hba,rccx,GBA,pms2,strc,ncf1,OTOA`. |
 
-With Nextflow: `--tools ...,paraphase` on a samplesheet row whose BAM is PacBio HiFi, and `--paraphase_regions` for the variable. Its three processes are report-only: on a BAM that is not PacBio HiFi, `PARAPHASE_CHECK` fails, the rest of the run goes on, and `run-all.sh` marks step 35b failed.
+With Nextflow: `--tools ...,paraphase` on a samplesheet row whose BAM is PacBio HiFi and that also gives a VCF from a long-read caller (Clair3, or DeepVariant's PACBIO model), and `--paraphase_regions` for the variable. A HiFi BAM row without a VCF is refused before calling: Nextflow would call it with DeepVariant's short-read model. Its three processes are report-only: on a BAM that is not PacBio HiFi, `PARAPHASE_CHECK` fails, the rest of the run goes on, and `run-all.sh` marks step 35b failed.
 
 ### What the Script Does Internally
 
