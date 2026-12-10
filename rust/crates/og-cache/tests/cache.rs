@@ -1,0 +1,574 @@
+//! og cache: a change of content, recipe or settings misses; nothing else
+//! does (docs/design/cache-keys.md, "No false refusals in normal use").
+
+use og_cache::digest::cache_dir_with;
+use og_cache::{Action, Hit, Kind, Memo, Refused, Sealed, digest, identify, receipt_path};
+use std::ffi::OsString;
+use std::fs::{self, File};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+fn scratch(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("og-cache-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn write(p: &Path, body: &[u8]) {
+    fs::write(p, body).unwrap();
+}
+
+/// Sets `p`'s modification time, as `touch -d` or a copy that keeps times would.
+fn set_mtime(p: &Path, t: SystemTime) {
+    File::options()
+        .write(true)
+        .open(p)
+        .unwrap()
+        .set_modified(t)
+        .unwrap();
+}
+
+fn mtime(p: &Path) -> SystemTime {
+    fs::metadata(p).unwrap().modified().unwrap()
+}
+
+/// Step 29 in small: an alignment, an optional panel, one output.
+fn step29(dir: &Path, memo: Option<Memo>) -> Action {
+    Action::new("29", "1")
+        .memo(memo)
+        .image("broadinstitute/gatk:4.6@sha256:00")
+        .param("intervals", "chip")
+        .input(
+            Kind::Input,
+            "alignment",
+            None,
+            Some(&dir.join("S1.bam")),
+            false,
+        )
+        .input(
+            Kind::Resource,
+            "pon",
+            None,
+            Some(&dir.join("pon.vcf.gz")),
+            true,
+        )
+        .output("vcf", &dir.join("S1_somatic.vcf.gz"))
+}
+
+fn made(dir: &Path) {
+    write(&dir.join("S1.bam"), b"reads of S1");
+    write(&dir.join("S1_somatic.vcf.gz"), b"calls");
+}
+
+#[test]
+fn a_sealed_output_hits_until_an_input_changes() {
+    let d = scratch("seal");
+    made(&d);
+    let a = step29(&d, None);
+    assert!(matches!(a.hit(), Ok(Hit::Miss(_))), "no receipt yet");
+    assert_eq!(a.seal(false), Ok(Sealed::Sealed));
+    assert_eq!(a.hit(), Ok(Hit::Hit));
+    // A new panel where there was none misses.
+    write(&d.join("pon.vcf.gz"), b"panel");
+    assert!(matches!(step29(&d, None).hit(), Ok(Hit::Miss(_))));
+    // So do another setting and another recipe number.
+    let a = step29(&d, None);
+    a.seal(false).unwrap();
+    assert!(matches!(
+        a.clone().param("intervals", "genome").hit(),
+        Ok(Hit::Miss(_))
+    ));
+    let raised = Action::new("29", "2")
+        .image("broadinstitute/gatk:4.6@sha256:00")
+        .param("intervals", "chip")
+        .input(
+            Kind::Input,
+            "alignment",
+            None,
+            Some(&d.join("S1.bam")),
+            false,
+        )
+        .input(
+            Kind::Resource,
+            "pon",
+            None,
+            Some(&d.join("pon.vcf.gz")),
+            true,
+        )
+        .output("vcf", &d.join("S1_somatic.vcf.gz"));
+    assert!(matches!(raised.hit(), Ok(Hit::Miss(_))));
+}
+
+#[test]
+fn an_absent_optional_input_differs_from_an_empty_one() {
+    let d = scratch("absent");
+    made(&d);
+    step29(&d, None).seal(false).unwrap();
+    write(&d.join("pon.vcf.gz"), b"");
+    assert!(matches!(step29(&d, None).hit(), Ok(Hit::Miss(_))));
+}
+
+#[test]
+fn a_same_size_same_mtime_edit_misses_even_with_a_settled_memo() {
+    let d = scratch("same-size");
+    let memo = Memo::at(d.join("memo"));
+    made(&d);
+    let bam = d.join("S1.bam");
+    let old = SystemTime::now() - Duration::from_secs(3600);
+    set_mtime(&bam, old);
+    // ctime is now: wait until it has settled, so the memo keeps an entry.
+    std::thread::sleep(Duration::from_millis(2200));
+    let before = digest(&bam, Some(&memo)).unwrap();
+    assert_eq!(
+        fs::read_dir(d.join("memo")).unwrap().count(),
+        1,
+        "settled: memoised"
+    );
+    let a = step29(&d, Some(memo.clone()));
+    a.seal(false).unwrap();
+    assert_eq!(a.hit(), Ok(Hit::Hit));
+    // Same size, same mtime, other bytes.
+    write(&bam, b"reads of S2");
+    set_mtime(&bam, old);
+    assert_eq!(fs::metadata(&bam).unwrap().len(), before.size);
+    assert_ne!(digest(&bam, Some(&memo)).unwrap(), before);
+    assert!(matches!(step29(&d, Some(memo)).hit(), Ok(Hit::Miss(_))));
+}
+
+#[test]
+fn a_middle_byte_edit_of_a_large_file_misses() {
+    let d = scratch("middle");
+    let big = d.join("big.bam");
+    let mut body = vec![7u8; 6 << 20];
+    write(&big, &body);
+    let t = mtime(&big);
+    let before = digest(&big, None).unwrap();
+    body[3 << 20] = 8;
+    write(&big, &body);
+    set_mtime(&big, t);
+    assert_ne!(digest(&big, None).unwrap().sha256, before.sha256);
+}
+
+#[test]
+fn a_file_changed_within_the_settle_time_is_not_memoised() {
+    let d = scratch("fresh");
+    let memo = Memo::at(d.join("memo"));
+    let f = d.join("new.vcf");
+    write(&f, b"just written");
+    digest(&f, Some(&memo)).unwrap();
+    assert!(!d.join("memo").exists() || fs::read_dir(d.join("memo")).unwrap().count() == 0);
+}
+
+#[test]
+fn a_copied_receipt_does_not_match_another_output() {
+    let d = scratch("copied");
+    made(&d);
+    step29(&d, None).seal(false).unwrap();
+    let e = d.join("other");
+    fs::create_dir_all(&e).unwrap();
+    write(&e.join("S1.bam"), b"reads of S2");
+    write(&e.join("S1_somatic.vcf.gz"), b"calls of S2");
+    fs::copy(
+        receipt_path(&d.join("S1_somatic.vcf.gz")),
+        receipt_path(&e.join("S1_somatic.vcf.gz")),
+    )
+    .unwrap();
+    assert!(matches!(step29(&e, None).hit(), Ok(Hit::Miss(_))));
+    // Even with the same input bytes, other output bytes do not match.
+    write(&e.join("S1.bam"), b"reads of S1");
+    assert!(matches!(step29(&e, None).hit(), Ok(Hit::Miss(_))));
+}
+
+#[test]
+fn a_byte_identical_copy_a_moved_folder_and_links_all_hit() {
+    let d = scratch("move");
+    let g = d.join("genome");
+    fs::create_dir_all(&g).unwrap();
+    made(&g);
+    write(&g.join("pon.vcf.gz"), b"panel");
+    let memo = Memo::at(d.join("memo"));
+    step29(&g, Some(memo.clone())).seal(false).unwrap();
+    // A byte-identical copy (a new inode and time) of the input and the panel.
+    for f in ["S1.bam", "pon.vcf.gz"] {
+        let p = g.join(f);
+        let body = fs::read(&p).unwrap();
+        fs::remove_file(&p).unwrap();
+        write(&p, &body);
+    }
+    assert_eq!(step29(&g, Some(memo.clone())).hit(), Ok(Hit::Hit));
+    // The whole folder moved: receipts and the memo hold no path.
+    let moved = d.join("elsewhere");
+    fs::rename(&g, &moved).unwrap();
+    assert_eq!(step29(&moved, Some(memo.clone())).hit(), Ok(Hit::Hit));
+    // The input reached through a symlink.
+    let l = d.join("linked");
+    fs::create_dir_all(&l).unwrap();
+    std::os::unix::fs::symlink(moved.join("S1.bam"), l.join("S1.bam")).unwrap();
+    let via_link = Action::new("29", "1")
+        .image("broadinstitute/gatk:4.6@sha256:00")
+        .param("intervals", "chip")
+        .input(
+            Kind::Input,
+            "alignment",
+            None,
+            Some(&l.join("S1.bam")),
+            false,
+        )
+        .input(
+            Kind::Resource,
+            "pon",
+            None,
+            Some(&moved.join("pon.vcf.gz")),
+            true,
+        )
+        .output("vcf", &moved.join("S1_somatic.vcf.gz"));
+    assert_eq!(via_link.hit(), Ok(Hit::Hit));
+}
+
+#[test]
+fn a_hit_writes_nothing_into_the_genome_folder() {
+    let d = scratch("readonly");
+    made(&d);
+    step29(&d, None).seal(false).unwrap();
+    let list = |p: &Path| {
+        let mut v: Vec<(OsString, SystemTime)> = fs::read_dir(p)
+            .unwrap()
+            .map(|e| {
+                let e = e.unwrap();
+                (e.file_name(), e.metadata().unwrap().modified().unwrap())
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    let before = list(&d);
+    let memo = Memo::at(scratch("readonly-memo"));
+    assert_eq!(step29(&d, Some(memo)).hit(), Ok(Hit::Hit));
+    assert_eq!(list(&d), before);
+}
+
+#[test]
+fn the_cache_folder_falls_back_when_the_genome_folder_cannot_take_it() {
+    let d = scratch("fallback");
+    let g = d.join("genome");
+    fs::create_dir_all(&g).unwrap();
+    let home = d.join("home");
+    let env = |g: PathBuf, home: PathBuf| {
+        move |k: &str| match k {
+            "GENOME_DIR" => Some(g.clone().into_os_string()),
+            "HOME" => Some(home.clone().into_os_string()),
+            _ => None,
+        }
+    };
+    assert_eq!(
+        cache_dir_with(env(g.clone(), home.clone())),
+        Some(g.join(".owngenome-cache"))
+    );
+    // A genome folder where the cache folder cannot be made (here a file is
+    // in its way; a read-only mount refuses it the same way).
+    let ro = d.join("ro");
+    fs::create_dir_all(&ro).unwrap();
+    write(&ro.join(".owngenome-cache"), b"");
+    let got = cache_dir_with(env(ro, home.clone())).unwrap();
+    assert!(got.starts_with(&home), "{got:?}");
+}
+
+/// Step 36 seals outside calls made from an alignment; step 07 reads them
+/// with the alignment it has now.
+fn step36(dir: &Path, bam: &str) -> Action {
+    Action::new("36", "1")
+        .input(Kind::Input, "alignment", None, Some(&dir.join(bam)), false)
+        .output("outside_calls", &dir.join("S1_outside_calls.tsv"))
+}
+
+fn step07(dir: &Path, bam: &str) -> Action {
+    Action::new("07", "1")
+        .input(Kind::Input, "alignment", None, Some(&dir.join(bam)), false)
+        .input(
+            Kind::Require,
+            "outside_calls",
+            None,
+            Some(&dir.join("S1_outside_calls.tsv")),
+            false,
+        )
+        .hint("outside_calls", "scripts/36-pgx-consensus.sh S1")
+        .output("report", &dir.join("S1_pharmcat.json"))
+}
+
+#[test]
+fn a_prerequisite_from_another_alignment_is_refused() {
+    let d = scratch("prereq");
+    write(&d.join("a.bam"), b"bam A");
+    write(&d.join("b.bam"), b"bam B");
+    write(&d.join("S1_outside_calls.tsv"), b"CYP2D6\t*1/*4\n");
+    step36(&d, "a.bam").seal(false).unwrap();
+    write(&d.join("S1_pharmcat.json"), b"{}");
+    assert!(step07(&d, "a.bam").seal(false).is_ok());
+    let Err(Refused(msg)) = step07(&d, "b.bam").hit() else {
+        panic!("outside calls from BAM A must refuse with BAM B");
+    };
+    assert!(
+        msg.contains("S1_outside_calls.tsv") && msg.contains("b.bam"),
+        "{msg}"
+    );
+    assert!(msg.contains("scripts/36-pgx-consensus.sh S1"), "{msg}");
+    assert!(
+        !msg.contains("sha256"),
+        "messages name files, never digests: {msg}"
+    );
+}
+
+#[test]
+fn a_required_input_with_no_receipt_or_edited_after_it_is_refused() {
+    let d = scratch("require");
+    write(&d.join("a.bam"), b"bam A");
+    write(&d.join("S1_outside_calls.tsv"), b"x");
+    let Err(Refused(msg)) = step07(&d, "a.bam").hit() else {
+        panic!("no receipt")
+    };
+    assert!(msg.contains("has no record"), "{msg}");
+    step36(&d, "a.bam").seal(false).unwrap();
+    write(&d.join("S1_outside_calls.tsv"), b"y");
+    let Err(Refused(msg)) = step07(&d, "a.bam").hit() else {
+        panic!("edited")
+    };
+    assert!(msg.contains("changed after"), "{msg}");
+}
+
+#[test]
+fn a_producer_run_again_on_the_same_inputs_does_not_disturb_its_consumer() {
+    let d = scratch("rerun");
+    write(&d.join("a.bam"), b"bam A");
+    write(
+        &d.join("S1_outside_calls.tsv"),
+        b"##date=Monday\nCYP2D6\t*1/*4\n",
+    );
+    step36(&d, "a.bam").seal(false).unwrap();
+    write(&d.join("S1_pharmcat.json"), b"{}");
+    step07(&d, "a.bam").seal(false).unwrap();
+    // The tool stamps another date: other bytes, the same inputs.
+    write(
+        &d.join("S1_outside_calls.tsv"),
+        b"##date=Tuesday\nCYP2D6\t*1/*4\n",
+    );
+    step36(&d, "a.bam").seal(false).unwrap();
+    assert_eq!(step07(&d, "a.bam").hit(), Ok(Hit::Hit));
+}
+
+#[test]
+fn two_partners_may_differ_but_one_persons_inputs_may_not() {
+    let d = scratch("couple");
+    for (p, bam) in [("p1", "bam of P1"), ("p2", "bam of P2")] {
+        let pd = d.join(p);
+        fs::create_dir_all(&pd).unwrap();
+        write(&pd.join("a.bam"), bam.as_bytes());
+        write(&pd.join("S1_outside_calls.tsv"), bam.as_bytes());
+        step36(&pd, "a.bam").seal(false).unwrap();
+    }
+    write(&d.join("couple.tsv"), b"risk");
+    let couple = |second: &str| {
+        Action::new("39", "1")
+            .input(
+                Kind::Require,
+                "hits",
+                Some("p1"),
+                Some(&d.join("p1/S1_outside_calls.tsv")),
+                false,
+            )
+            .input(
+                Kind::Input,
+                "alignment",
+                Some("p1"),
+                Some(&d.join("p1/a.bam")),
+                false,
+            )
+            .input(
+                Kind::Require,
+                "hits",
+                Some("p2"),
+                Some(&d.join("p2/S1_outside_calls.tsv")),
+                false,
+            )
+            .input(
+                Kind::Input,
+                "alignment",
+                Some("p2"),
+                Some(&d.join(second)),
+                false,
+            )
+            .output("risk", &d.join("couple.tsv"))
+    };
+    assert_eq!(couple("p2/a.bam").seal(false), Ok(Sealed::Sealed));
+    assert!(couple("p1/a.bam").hit().is_err(), "P2's hits with P1's BAM");
+    // A resource is shared: two partners on two references are refused.
+    write(&d.join("ref1.fa"), b">chr1\nA\n");
+    write(&d.join("ref2.fa"), b">chr1\nC\n");
+    let refs = Action::new("39", "1")
+        .input(
+            Kind::Resource,
+            "reference",
+            Some("p1"),
+            Some(&d.join("ref1.fa")),
+            false,
+        )
+        .input(
+            Kind::Resource,
+            "reference",
+            Some("p2"),
+            Some(&d.join("ref2.fa")),
+            false,
+        )
+        .output("risk", &d.join("couple.tsv"));
+    assert!(refs.hit().is_err());
+}
+
+#[test]
+fn an_old_output_is_adopted_once_and_then_keyed_like_any_other() {
+    let d = scratch("adopt");
+    made(&d);
+    let a = step29(&d, None);
+    assert_eq!(a.seal(true), Ok(Sealed::Sealed));
+    let r = og_cache::Receipt::read(&d.join("S1_somatic.vcf.gz"))
+        .unwrap()
+        .unwrap();
+    assert!(r.adopted);
+    assert_eq!(
+        step29(&d, None).hit(),
+        Ok(Hit::Hit),
+        "nothing reruns after adoption"
+    );
+    // A real change after adoption misses, and is never adopted again.
+    write(&d.join("S1.bam"), b"reads of S1, realigned");
+    assert!(matches!(step29(&d, None).hit(), Ok(Hit::Miss(_))));
+    assert!(matches!(
+        step29(&d, None).seal(true),
+        Ok(Sealed::NotAdopted(_))
+    ));
+    // An output that is missing is not adopted.
+    let e = scratch("adopt-missing");
+    write(&e.join("S1.bam"), b"x");
+    assert!(matches!(
+        step29(&e, None).seal(true),
+        Ok(Sealed::NotAdopted(_))
+    ));
+}
+
+#[test]
+fn an_id_is_the_digest_for_a_source_and_the_key_for_a_sealed_output() {
+    let d = scratch("id");
+    made(&d);
+    let (id, r) = identify(&d.join("S1.bam"), None).unwrap();
+    assert!(id.starts_with("sha256:") && r.is_none());
+    step29(&d, None).seal(false).unwrap();
+    let (id, r) = identify(&d.join("S1_somatic.vcf.gz"), None).unwrap();
+    assert!(id.starts_with("out:") && r.is_some());
+}
+
+/// Step 07 in a genome folder, with the alignment as the person's input.
+fn step07_in(g: &Path, bam: &str) -> Action {
+    Action::new("07", "1")
+        .genome_dir(Some(g))
+        .input(
+            Kind::Input,
+            "alignment",
+            None,
+            Some(&g.join("S1").join(bam)),
+            false,
+        )
+        .input(
+            Kind::Require,
+            "outside_calls",
+            None,
+            Some(&g.join("S1/S1_outside_calls.tsv")),
+            false,
+        )
+        .hint("outside_calls", "scripts/36-pgx-consensus.sh S1")
+        .output("report", &g.join("S1/S1_pharmcat.json"))
+}
+
+#[test]
+fn a_prerequisite_from_before_receipts_passes_until_a_source_changes() {
+    let g = scratch("snapshot");
+    fs::create_dir_all(g.join("S1")).unwrap();
+    write(&g.join("S1/a.bam"), b"bam A");
+    write(
+        &g.join("S1/S1_outside_calls.tsv"),
+        b"made before the upgrade",
+    );
+    write(&g.join("S1/S1_pharmcat.json"), b"{}");
+    // The first call takes the snapshot and vouches for what is there.
+    assert!(matches!(step07_in(&g, "a.bam").hit(), Ok(Hit::Miss(_))));
+    assert!(g.join("S1").join(og_cache::action::SNAPSHOT).is_file());
+    step07_in(&g, "a.bam").seal(false).unwrap();
+    assert_eq!(step07_in(&g, "a.bam").hit(), Ok(Hit::Hit));
+    // The alignment replaced after the upgrade: the old outside calls are refused.
+    write(&g.join("S1/a.bam"), b"bam B");
+    let Err(Refused(msg)) = step07_in(&g, "a.bam").hit() else {
+        panic!("outside calls from before the upgrade must not pass with a new BAM");
+    };
+    assert!(
+        msg.contains("S1/S1_outside_calls.tsv") && msg.contains("36-pgx-consensus"),
+        "{msg}"
+    );
+}
+
+#[test]
+fn a_prerequisite_from_before_receipts_is_refused_when_its_source_was_made_again_first() {
+    let g = scratch("snapshot-remade");
+    fs::create_dir_all(g.join("S1")).unwrap();
+    write(&g.join("S1/reads.fq"), b"reads");
+    write(&g.join("S1/a.bam"), b"bam realigned after the upgrade");
+    write(
+        &g.join("S1/S1_outside_calls.tsv"),
+        b"made before the upgrade",
+    );
+    // Alignment ran again after the upgrade, so the BAM has a receipt.
+    Action::new("02", "1")
+        .genome_dir(Some(&g))
+        .input(
+            Kind::Input,
+            "reads",
+            None,
+            Some(&g.join("S1/reads.fq")),
+            false,
+        )
+        .output("alignment", &g.join("S1/a.bam"))
+        .seal(false)
+        .unwrap();
+    let Err(Refused(msg)) = step07_in(&g, "a.bam").hit() else {
+        panic!("nothing shows which BAM the old outside calls came from");
+    };
+    assert!(msg.contains("made again since"), "{msg}");
+}
+
+#[test]
+fn a_folder_digest_changes_with_any_file_in_it() {
+    let d = scratch("folder");
+    let v = d.join("vep");
+    fs::create_dir_all(v.join("homo_sapiens/115")).unwrap();
+    write(&v.join("homo_sapiens/115/info.txt"), b"a");
+    write(&v.join("homo_sapiens/115/chr1.gz"), b"b");
+    let a = digest(&v, None).unwrap();
+    assert_eq!(
+        digest(&v, None).unwrap(),
+        a,
+        "the same folder, the same digest"
+    );
+    write(&v.join("homo_sapiens/115/chr1.gz"), b"c");
+    let b = digest(&v, None).unwrap();
+    assert_ne!(a, b);
+    write(&v.join("homo_sapiens/115/chr2.gz"), b"");
+    assert_ne!(digest(&v, None).unwrap(), b, "a new empty file counts");
+    // A copy elsewhere has the same digest.
+    let w = d.join("copy");
+    fs::create_dir_all(w.join("homo_sapiens/115")).unwrap();
+    for f in ["info.txt", "chr1.gz", "chr2.gz"] {
+        fs::copy(
+            v.join("homo_sapiens/115").join(f),
+            w.join("homo_sapiens/115").join(f),
+        )
+        .unwrap();
+    }
+    assert_eq!(digest(&w, None).unwrap(), digest(&v, None).unwrap());
+}

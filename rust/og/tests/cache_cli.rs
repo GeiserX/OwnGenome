@@ -1,0 +1,374 @@
+//! `og cache` as a step calls it (docs/design/cache-keys.md): the real og
+//! binary, a small step's inputs and output in a planted genome folder.
+//!
+//! - A second run hits; a new setting, a new panel and a raised recipe each
+//!   miss; a byte-identical copy of the input, a moved GENOME_DIR and a
+//!   read-only GENOME_DIR hit, and the read-only hit writes nothing there.
+//! - An output made before receipts is adopted once, then hits, and a
+//!   changed input after that misses.
+//! - A prerequisite made before receipts passes while its sample's
+//!   alignment is unchanged; after it changed, exit 2 names the file and the
+//!   step to run again, and no digest.
+//! - `--og` keys on og's identity; `digest` and `id` print what they say;
+//!   a bad call exits 2 with the usage.
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+struct Dir(PathBuf);
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = chmod_r(&self.0, true);
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn scratch(tag: &str) -> Dir {
+    let d = std::env::temp_dir().join(format!("og-cache-cli-{}-{tag}", std::process::id()));
+    let _ = chmod_r(&d, true);
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).unwrap();
+    Dir(d)
+}
+
+fn chmod_r(p: &Path, writable: bool) -> std::io::Result<()> {
+    let m = fs::symlink_metadata(p)?;
+    if m.is_dir() {
+        let mode = if writable { 0o755 } else { 0o555 };
+        if writable {
+            fs::set_permissions(p, fs::Permissions::from_mode(mode))?;
+        }
+        for e in fs::read_dir(p)? {
+            chmod_r(&e?.path(), writable)?;
+        }
+        if !writable {
+            fs::set_permissions(p, fs::Permissions::from_mode(mode))?;
+        }
+    } else if m.is_file() {
+        let mode = if writable { 0o644 } else { 0o444 };
+        fs::set_permissions(p, fs::Permissions::from_mode(mode))?;
+    }
+    Ok(())
+}
+
+/// og cache ARGS with GENOME_DIR and the cache folder set: (exit, stdout, stderr).
+fn og(genome: &Path, cache: Option<&Path>, args: &[&str]) -> (i32, String, String) {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_og"));
+    c.arg("cache").args(args).env("GENOME_DIR", genome);
+    match cache {
+        Some(d) => c.env("OG_CACHE_DIR", d),
+        None => c.env_remove("OG_CACHE_DIR"),
+    };
+    let o = c.output().unwrap();
+    (
+        o.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&o.stdout).into_owned(),
+        String::from_utf8_lossy(&o.stderr).into_owned(),
+    )
+}
+
+/// Step 99: one input, an optional panel, a setting, one output.
+fn step(g: &Path, verb: &str, mode: &str, recipe: &str) -> Vec<String> {
+    let mut a: Vec<String> = vec![verb.into()];
+    a.extend(
+        [
+            "--step",
+            "99",
+            "--recipe",
+            recipe,
+            "--param",
+            &format!("mode={mode}"),
+            "--in",
+            &format!("reads={}", g.join("S1/reads.txt").display()),
+            "--res-opt",
+            &format!("panel={}", g.join("panel.txt").display()),
+            "--out",
+            &format!("result={}", g.join("S1/out.txt").display()),
+        ]
+        .map(str::to_owned),
+    );
+    a
+}
+
+fn run(g: &Path, cache: &Path, verb: &str, mode: &str, recipe: &str) -> i32 {
+    let a = step(g, verb, mode, recipe);
+    let a: Vec<&str> = a.iter().map(String::as_str).collect();
+    og(g, Some(cache), &a).0
+}
+
+fn genome(root: &Path) -> PathBuf {
+    let g = root.join("g");
+    fs::create_dir_all(g.join("S1")).unwrap();
+    fs::write(g.join("S1/reads.txt"), "ACGT\n").unwrap();
+    g
+}
+
+#[test]
+fn a_change_of_content_setting_or_recipe_misses_and_nothing_else_does() {
+    let d = scratch("keys");
+    let cache = d.0.join("cache");
+    let g = genome(&d.0);
+    assert_eq!(run(&g, &cache, "hit", "a", "1"), 1, "no output yet");
+    fs::write(g.join("S1/out.txt"), "result 1\n").unwrap();
+    assert_eq!(run(&g, &cache, "seal", "a", "1"), 0);
+    assert_eq!(run(&g, &cache, "hit", "a", "1"), 0, "a second run hits");
+    assert_eq!(run(&g, &cache, "hit", "b", "1"), 1, "another setting");
+    assert_eq!(run(&g, &cache, "hit", "a", "2"), 1, "CACHE_RECIPE raised");
+    fs::write(g.join("panel.txt"), "panel\n").unwrap();
+    assert_eq!(
+        run(&g, &cache, "hit", "a", "1"),
+        1,
+        "a panel where there was none"
+    );
+    fs::remove_file(g.join("panel.txt")).unwrap();
+    assert_eq!(run(&g, &cache, "hit", "a", "1"), 0, "the panel gone again");
+    // A byte-identical copy of the input.
+    let copy = d.0.join("copy");
+    fs::copy(g.join("S1/reads.txt"), &copy).unwrap();
+    fs::remove_file(g.join("S1/reads.txt")).unwrap();
+    fs::rename(&copy, g.join("S1/reads.txt")).unwrap();
+    assert_eq!(run(&g, &cache, "hit", "a", "1"), 0, "a byte-identical copy");
+    // A moved GENOME_DIR.
+    let moved = d.0.join("moved");
+    fs::rename(&g, &moved).unwrap();
+    assert_eq!(run(&moved, &cache, "hit", "a", "1"), 0, "GENOME_DIR moved");
+    // The miss says why, on stderr.
+    let a = step(&moved, "hit", "b", "1");
+    let a: Vec<&str> = a.iter().map(String::as_str).collect();
+    let (rc, _, err) = og(&moved, Some(&cache), &a);
+    assert_eq!(rc, 1);
+    assert!(
+        err.contains("og cache: run:") && err.contains("other inputs or settings"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_read_only_genome_folder_hits_and_stays_untouched() {
+    // root writes through a read-only mode.
+    if is_root() {
+        eprintln!("skip: root ignores a read-only mode");
+        return;
+    }
+    let d = scratch("ro");
+    let g = genome(&d.0);
+    fs::write(g.join("S1/out.txt"), "result\n").unwrap();
+    // Sealed with the default cache folder, inside GENOME_DIR.
+    let a = step(&g, "seal", "a", "1");
+    let a: Vec<&str> = a.iter().map(String::as_str).collect();
+    assert_eq!(og(&g, None, &a).0, 0);
+    chmod_r(&g, false).unwrap();
+    let before = listing(&g);
+    let a = step(&g, "hit", "a", "1");
+    let a: Vec<&str> = a.iter().map(String::as_str).collect();
+    let mut c = Command::new(env!("CARGO_BIN_EXE_og"));
+    c.arg("cache")
+        .args(&a)
+        .env("GENOME_DIR", &g)
+        .env_remove("OG_CACHE_DIR")
+        .env("XDG_CACHE_HOME", d.0.join("xdg"));
+    let rc = c.status().unwrap().code();
+    let after = listing(&g);
+    chmod_r(&g, true).unwrap();
+    assert_eq!(rc, Some(0), "a read-only GENOME_DIR hits");
+    assert_eq!(after, before, "a hit wrote nothing in GENOME_DIR");
+}
+
+fn is_root() -> bool {
+    Command::new("id")
+        .arg("-u")
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "0")
+        .unwrap_or(false)
+}
+
+/// Every path under `p` with its size and modification time.
+fn listing(p: &Path) -> Vec<(PathBuf, u64, std::time::SystemTime)> {
+    let mut out = Vec::new();
+    let mut stack = vec![p.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in fs::read_dir(&d).unwrap() {
+            let e = e.unwrap();
+            let m = fs::symlink_metadata(e.path()).unwrap();
+            if m.is_dir() {
+                stack.push(e.path());
+            }
+            out.push((e.path(), m.len(), m.modified().unwrap()));
+        }
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn an_old_output_is_adopted_once_and_a_changed_input_then_misses() {
+    let d = scratch("adopt");
+    let cache = d.0.join("cache");
+    let g = genome(&d.0);
+    fs::write(g.join("S1/out.txt"), "made before the upgrade\n").unwrap();
+    assert_eq!(run(&g, &cache, "hit", "a", "1"), 1, "no receipt yet");
+    let a = step(&g, "seal", "a", "1");
+    let mut a: Vec<&str> = a.iter().map(String::as_str).collect();
+    a.insert(1, "--adopted");
+    assert_eq!(og(&g, Some(&cache), &a).0, 0, "adopted");
+    let receipt = fs::read_to_string(g.join("S1/out.txt.ogkey")).unwrap();
+    assert!(receipt.contains("\"adopted\": true"), "{receipt}");
+    assert_eq!(
+        run(&g, &cache, "hit", "a", "1"),
+        0,
+        "the adopted output hits"
+    );
+    let (rc, _, err) = og(&g, Some(&cache), &a);
+    assert_eq!(rc, 1, "adopted only once");
+    assert!(err.contains("already has a receipt"), "{err}");
+    assert_eq!(
+        fs::read_to_string(g.join("S1/out.txt")).unwrap(),
+        "made before the upgrade\n"
+    );
+    fs::write(g.join("S1/reads.txt"), "TTTT\n").unwrap();
+    assert_eq!(
+        run(&g, &cache, "hit", "a", "1"),
+        1,
+        "a changed input after adoption"
+    );
+}
+
+#[test]
+fn a_prerequisite_from_before_receipts_passes_until_the_alignment_changes() {
+    let d = scratch("require");
+    let cache = d.0.join("cache");
+    let g = d.0.join("g");
+    fs::create_dir_all(g.join("S1")).unwrap();
+    fs::write(g.join("S1/a.bam"), "bam A\n").unwrap();
+    fs::write(g.join("S1/out.txt"), "made before the upgrade\n").unwrap();
+    let args = |g: &Path| -> Vec<String> {
+        [
+            "hit".to_owned(),
+            "--step".into(),
+            "98".into(),
+            "--recipe".into(),
+            "1".into(),
+            "--in".into(),
+            format!("alignment={}", g.join("S1/a.bam").display()),
+            "--require".into(),
+            format!("result={}", g.join("S1/out.txt").display()),
+            "--hint".into(),
+            "result=scripts/99-step.sh S1".into(),
+            "--out".into(),
+            format!("report={}", g.join("S1/report.txt").display()),
+        ]
+        .to_vec()
+    };
+    let a = args(&g);
+    let a: Vec<&str> = a.iter().map(String::as_str).collect();
+    let (rc, _, err) = og(&g, Some(&cache), &a);
+    assert_eq!(rc, 1, "it runs: {err}");
+    fs::write(g.join("S1/a.bam"), "bam B\n").unwrap();
+    let (rc, _, err) = og(&g, Some(&cache), &a);
+    assert_eq!(rc, 2, "{err}");
+    assert!(
+        err.contains("S1/out.txt") && err.contains("Run scripts/99-step.sh S1 again"),
+        "{err}"
+    );
+    assert!(
+        !err.contains("sha256"),
+        "messages name files, never digests: {err}"
+    );
+}
+
+#[test]
+fn og_counts_only_when_asked_and_digest_and_id_print_what_they_say() {
+    let d = scratch("misc");
+    let cache = d.0.join("cache");
+    let g = genome(&d.0);
+    fs::write(g.join("S1/out.txt"), "result\n").unwrap();
+    assert_eq!(run(&g, &cache, "seal", "a", "1"), 0);
+    let a = step(&g, "hit", "a", "1");
+    let mut a: Vec<&str> = a.iter().map(String::as_str).collect();
+    a.push("--og");
+    assert_eq!(og(&g, Some(&cache), &a).0, 1, "--og changes the key");
+    let reads = g.join("S1/reads.txt");
+    let out = g.join("S1/out.txt");
+    let (rc, text, _) = og(&g, Some(&cache), &["digest", reads.to_str().unwrap()]);
+    assert_eq!(rc, 0);
+    // The SHA-256 of "ACGT\n", its size and the path.
+    assert_eq!(
+        text,
+        format!(
+            "a4b0723993d3751f3d530e3c20da4c24ccdd32e65820fba897cc5f119e85ca55\t5\t{}\n",
+            reads.display()
+        )
+    );
+    let (rc, text, _) = og(
+        &g,
+        Some(&cache),
+        &["id", reads.to_str().unwrap(), out.to_str().unwrap()],
+    );
+    assert_eq!(rc, 0);
+    let ids: Vec<&str> = text
+        .lines()
+        .map(|l| l.split('\t').next().unwrap())
+        .collect();
+    assert!(
+        ids[0].starts_with("sha256:") && ids[1].starts_with("out:"),
+        "{text}"
+    );
+    let missing = g.join("S1/none");
+    assert_eq!(
+        og(&g, Some(&cache), &["id", missing.to_str().unwrap()]).0,
+        2
+    );
+}
+
+#[test]
+fn a_bad_call_exits_2_with_the_usage() {
+    let d = scratch("usage");
+    let g = &d.0;
+    for (args, want) in [
+        (&[][..], "a verb is required"),
+        (&["fetch"][..], "unknown verb"),
+        (
+            &["hit", "--step", "1", "--recipe", "x", "--out", "r=/x"][..],
+            "CACHE_RECIPE number",
+        ),
+        (
+            &["hit", "--step", "1", "--recipe", "1"][..],
+            "at least one --out",
+        ),
+        (
+            &["hit", "--step", "1", "--recipe", "1", "--out", "R=/x"][..],
+            "a role of a-z",
+        ),
+        (
+            &["hit", "--step", "1", "--recipe", "1", "--bogus", "x"][..],
+            "unknown option",
+        ),
+        (
+            &[
+                "hit",
+                "--adopted",
+                "--step",
+                "1",
+                "--recipe",
+                "1",
+                "--out",
+                "r=/x",
+            ][..],
+            "--adopted is for seal",
+        ),
+        (&["digest"][..], "needs a FILE"),
+    ] {
+        let (rc, _, err) = og(g, None, args);
+        assert_eq!(rc, 2, "{args:?}: {err}");
+        assert!(
+            err.contains("usage: og cache") && err.contains(want),
+            "{args:?}: {err}"
+        );
+    }
+    let (rc, out, _) = og(g, None, &["--help"]);
+    assert_eq!(rc, 0);
+    assert!(out.starts_with("usage: og cache"));
+}

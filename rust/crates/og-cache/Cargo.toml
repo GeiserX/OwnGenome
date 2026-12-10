@@ -1,0 +1,16 @@
+[package]
+name = "og-cache"
+description = "og cache: one receipt and one check for every reuse of earlier work (docs/design/cache-keys.md)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+og-io.workspace = true
+sha2.workspace = true
+serde_json.workspace = true
+rustix.workspace = true
+
+[lints]
+workspace = true

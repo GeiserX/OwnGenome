@@ -1,0 +1,19 @@
+//! `og cache`: one receipt and one check for every place OwnGenome reuses
+//! earlier work (docs/design/cache-keys.md).
+//!
+//! - [`digest`]: a file's SHA-256 over all its bytes, with a memo keyed on
+//!   (device, inode, size, mtime, ctime) and no path.
+//! - [`receipt`]: `<output>.ogkey`, the record of what an output was made
+//!   from, and the key.
+//! - [`action`]: a step run by role; `hit` says whether its outputs are
+//!   current, `seal` records them, and both refuse inputs that disagree.
+//! - [`cli`]: `og cache hit|seal|digest|id`, for the step scripts and Nextflow.
+
+pub mod action;
+pub mod cli;
+pub mod digest;
+pub mod receipt;
+
+pub use action::{Action, Hit, Kind, Refused, Sealed, identify};
+pub use digest::{FileDigest, Memo, cache_dir, digest};
+pub use receipt::{Receipt, receipt_path};

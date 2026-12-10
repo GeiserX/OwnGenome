@@ -47,6 +47,8 @@ Run a genome (docs/getting-started.md):
                        experimental: a local, read-only MCP server over a run and its report, for an AI client (docs/mcp.md)
 
 Pipeline helpers (the steps run these):
+  og cache hit|seal|digest|id [args]
+                       reuse a step's outputs only when they are the ones its inputs make (docs/design/cache-keys.md)
   og map build --root DIR --run RUN --assets DIR --cache-dir DIR [--predicate-table]
   og map genes --root DIR --cache-dir DIR (--chrom CHROM | --names)
   og map svg [args]
@@ -169,6 +171,7 @@ const DEV_USAGE: &str = "  og dev parity-compare|contract|schema|report-only [ar
   og dev docs-check [args]
   og dev stub-http [args]
   og dev steps-check [args]
+  og dev reuse check [--root DIR] [--base REV] [--write-baseline] [--self-test]
   og dev traits-sources [args]
   og dev pictures take|live|check|same-sample [args]
   og dev freshness [--out FILE] [--sections a,b] | --update-issue BODY --repo O/N | --self-test
@@ -181,6 +184,7 @@ const DEV_USAGE: &str = "  og dev parity-compare|contract|schema|report-only [ar
 /// change here.
 const OWN_HELP: &[&str] = &[
     "run",
+    "cache",
     "recheck",
     "clinvar",
     "lookup",
@@ -394,6 +398,10 @@ fn main() -> ExitCode {
         }
         "map" if rest.first().is_some_and(|v| v == "svg") => io(og_map::svg::cli, &rest[1..]),
         "map" => map::run(rest, tree_hash()),
+        "cache" => {
+            og_cache::cli::set_og_id(tree_hash());
+            io(og_cache::cli::cli, rest)
+        }
         "setup" => match rest.first().map(String::as_str) {
             Some("check") => io(og_setup::check::cli, &rest[1..]),
             // Not io(): an installer runs containers and downloads whose

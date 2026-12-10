@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 pycompat.workspace = true
 og-io.workspace = true
+og-cache.workspace = true
 og-bam = { workspace = true, optional = true }
 og-map.workspace = true
 og-intervals.workspace = true

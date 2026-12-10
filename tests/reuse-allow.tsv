@@ -1,0 +1,15 @@
+# tests/reuse-allow.tsv: reuse sites og dev reuse check lets stand, each with its reason
+# (docs/design/cache-keys.md, "Enforcement"): a check that a tool finished, a log
+# liveness test, a lock, a staged link followed, or a date that only names a kept
+# copy. A site that reuses an earlier output never belongs here.
+file	function	pattern	count	reason
+modules/local/html_report/main.nf	report_layout	readlink-f	5	follows a staged task input to link it into the report's layout folder; Nextflow stages a new input when its content changes
+modules/local/somalier/main.nf	FAMILY_RELATE	readlink-f	2	follows a staged gVCF and its index to link them under a per-person name; no earlier output is read
+scripts/25-prs.sh	main	mtime-read	3	the date of the last results file names its kept copy; it decides nothing about reuse
+scripts/04a-tiddit.sh	check_publish_lock	presence-skip	1	a lock: returns when no other publisher holds it
+scripts/lib/common.sh	clear_incomplete_pipeline_outputs	presence-skip	1	a marker of an interrupted Nextflow run: nothing to clear when it is absent
+scripts/lib/secondary-findings.sh	write_legacy_secondary_findings_opt_out	presence-skip	1	keeps the person's existing secondary-findings preference file; not a step output
+scripts/owngenome-view.sh	first_file	presence-skip	1	picks the first existing file to open in the viewer; no step runs
+scripts/lib/nextflow-watchdog.sh	run_nextflow	nt	1	a log liveness test: whether this launch has written its Nextflow log yet
+scripts/lib/nextflow-watchdog.sh	stop_nextflow	nt	1	a log liveness test: whether this launch has written its Nextflow log yet
+scripts/lib/nextflow-watchdog.sh	watch_nextflow	nt	1	a log liveness test: whether this launch has written its Nextflow log yet
