@@ -13,6 +13,39 @@ use pycompat::json::Value;
 
 const TITLE: &str = "Carrier List (this sample)";
 
+/// Said under the heterozygous calls in X-linked dominant genes, which are
+/// not counted as carrier findings.
+pub const X_DOMINANT_NOTE: &str = "X-linked dominant (XLD): one changed copy of an X-linked dominant gene \
+    can cause the condition in a female, so these are not counted as carrier findings and what \
+    the list says about carriers being usually healthy does not apply to them. How much depends \
+    on the variant and the condition: review with a clinician.";
+
+/// The row's inheritance, with the list's X-linked dominant mark when its
+/// dominant column has one.
+fn inheritance(x: &D<'_>) -> Result<String, Malformed> {
+    let mut out = x.s("inheritance")?;
+    if let Some(d) = x.opt("dominant")?
+        && d.text()? == "XLD"
+        && out != "XLD"
+    {
+        out += ", XLD";
+    }
+    Ok(out)
+}
+
+fn row(x: &D<'_>) -> Result<String, Malformed> {
+    Ok(format!(
+        "{} ({}; {}): {} {}, ClinVar {}{}",
+        x.s("gene")?,
+        x.s("condition")?,
+        inheritance(x)?,
+        x.s("variant")?,
+        x.s("genotype")?,
+        x.s("significance")?,
+        marks(x)?
+    ))
+}
+
 /// A condition mismatch requires review independently of the genotype and phase.
 pub fn interpretation(row: &Value) -> Option<(&'static str, Vec<&str>)> {
     if matches!(row, Value::Object(fields) if fields.get("carrier_condition_mismatch") == Some(&Value::Bool(true)))
@@ -70,12 +103,19 @@ pub fn lines(c: &D<'_>) -> Result<Vec<String>, Malformed> {
         Some(rows) => rows.items()?,
         None => Vec::new(),
     };
+    let x_dominant = match c.opt("x_dominant_het")? {
+        Some(rows) => rows.items()?,
+        None => Vec::new(),
+    };
     let set_aside = c.at("set_aside")?;
     let mut head = format!(
         "Carrier list ({} genes): {} finding(s)",
         c.s("genes_on_list")?,
         carriers.len()
     );
+    if !x_dominant.is_empty() {
+        head += &format!(", {} in an X-linked dominant gene", x_dominant.len());
+    }
     if !both.is_empty() {
         head += &format!(", {} listed separately", both.len());
     }
@@ -87,16 +127,13 @@ pub fn lines(c: &D<'_>) -> Result<Vec<String>, Malformed> {
     }
     let mut out = vec![head];
     for x in carriers.iter().chain(&uncertain).chain(&both) {
-        out.push(format!(
-            "{} ({}; {}): {} {}, ClinVar {}{}",
-            x.s("gene")?,
-            x.s("condition")?,
-            x.s("inheritance")?,
-            x.s("variant")?,
-            x.s("genotype")?,
-            x.s("significance")?,
-            marks(x)?
-        ));
+        out.push(row(x)?);
+    }
+    for x in &x_dominant {
+        out.push(row(x)?);
+    }
+    if !x_dominant.is_empty() {
+        out.push(X_DOMINANT_NOTE.to_owned());
     }
     for x in set_aside.items()? {
         out.push(format!(

@@ -264,9 +264,14 @@ fn carrier_condition<'a>(
 
 fn carrier_rows(summary: &Value) -> impl Iterator<Item = &Value> {
     section(summary, "carrier").into_iter().flat_map(|data| {
-        ["carriers", "hom_or_hemizygous", "uncertain"]
-            .into_iter()
-            .flat_map(move |k| list(data, &[k]))
+        [
+            "carriers",
+            "x_dominant_het",
+            "hom_or_hemizygous",
+            "uncertain",
+        ]
+        .into_iter()
+        .flat_map(move |k| list(data, &[k]))
     })
 }
 

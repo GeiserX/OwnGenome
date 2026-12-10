@@ -1,0 +1,1 @@
+- The carrier list no longer counts a heterozygous call in an X-linked dominant gene (such as PHEX, or GLA marked `XLD`) as a "usually healthy" carrier finding: the call is listed apart with the `XLD` mark and a note that one changed copy can cause the condition in a female.

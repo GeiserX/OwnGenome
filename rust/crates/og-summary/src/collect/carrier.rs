@@ -242,8 +242,8 @@ impl Carrier {
             rows.extend(indexes.iter().copied().zip(result.rows));
         }
         rows.sort_by_key(|(i, _)| *i);
-        let (mut carriers, mut both, mut set_aside, mut uncertain) =
-            (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let (mut carriers, mut both, mut set_aside, mut uncertain, mut x_dominant) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for (raw, (_, mut row)) in items.into_iter().zip(rows) {
             if !raw.aside
                 && row.genotype == Genotype::Het
@@ -262,6 +262,7 @@ impl Carrier {
             if mismatch {
                 item.insert("carrier_condition_mismatch".into(), Value::Bool(true));
             }
+            let dominant_x = x_dominant_gene(&item);
             let item = Value::Object(item);
             if raw.aside {
                 set_aside.push(item);
@@ -274,6 +275,9 @@ impl Carrier {
             } else {
                 match row.genotype {
                     Genotype::Hom | Genotype::Hemi => both.push(item),
+                    // One changed copy of an X-linked dominant gene can
+                    // cause the condition: not a carrier result.
+                    Genotype::Het if dominant_x => x_dominant.push(item),
                     Genotype::Het => carriers.push(item),
                     Genotype::Unknown | Genotype::Reference => {}
                 }
@@ -300,6 +304,11 @@ impl Carrier {
         {
             fields.insert("uncertain".into(), Value::Array(uncertain));
         }
+        if !x_dominant.is_empty()
+            && let Value::Object(fields) = &mut card
+        {
+            fields.insert("x_dominant_het".into(), Value::Array(x_dominant));
+        }
         Ok(Carrier(card))
     }
 
@@ -308,10 +317,90 @@ impl Carrier {
     }
 }
 
+/// A gene the list marks X-linked dominant, by its inheritance or its
+/// dominant column: one changed copy can cause the condition in a female.
+fn x_dominant_gene(item: &IndexMap<String, Value>) -> bool {
+    ["inheritance", "dominant"]
+        .iter()
+        .any(|k| matches!(item.get(*k), Some(Value::Str(v)) if v == "XLD"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testutil::Dir;
+
+    fn genes_in(card: &Value, key: &str) -> Vec<String> {
+        let Value::Object(fields) = card else {
+            panic!("{card:?}")
+        };
+        match fields.get(key) {
+            Some(Value::Array(rows)) => rows
+                .iter()
+                .map(|r| match r {
+                    Value::Object(r) => match r.get("gene") {
+                        Some(Value::Str(g)) => g.clone(),
+                        other => panic!("{other:?}"),
+                    },
+                    other => panic!("{other:?}"),
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_heterozygous_call_in_an_x_linked_dominant_gene_is_not_counted_as_a_carrier() {
+        let assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets");
+        // Two X copies measured: a female sample.
+        let mut context = Context::production(assets);
+        context.source = phase::SourceSites::Supplied;
+        context.copies = (Some(2.0), Some(0.0));
+        // PHEX is XLD by its inheritance column, GLA by its dominant column;
+        // F8 is X-linked recessive, so its heterozygous call stays a carrier.
+        let hits = Ok((
+            Floor::default(),
+            [
+                ("22100000", "A", "T", "PHEX"),
+                ("101400000", "G", "A", "GLA"),
+                ("154900000", "C", "T", "F8"),
+            ]
+            .map(|(pos, reference, alternate, gene)| {
+                let info = format!(
+                    "GENEINFO={gene}:1;CLNSIG=Pathogenic;CLNREVSTAT=criteria_provided,_multiple_submitters,_no_conflicts"
+                );
+                [
+                    "chrX",
+                    pos,
+                    ".",
+                    reference,
+                    alternate,
+                    ".",
+                    "PASS",
+                    &info,
+                    "GT:GQ:DP:AD",
+                    "0/1:60:30:15,15",
+                ]
+                .map(str::to_owned)
+                .to_vec()
+            })
+            .to_vec(),
+        ));
+        let deletions = DeletionInputs {
+            annotsv: Ok(None),
+            step35: Ok(None),
+        };
+        let card = Carrier::read_with_context(assets, &hits, &deletions, &context)
+            .unwrap()
+            .to_json();
+        assert_eq!(genes_in(&card, "carriers"), ["F8"], "{card:?}");
+        assert_eq!(
+            genes_in(&card, "x_dominant_het"),
+            ["PHEX", "GLA"],
+            "{card:?}"
+        );
+        assert!(genes_in(&card, "uncertain").is_empty(), "{card:?}");
+    }
 
     #[test]
     fn gjb2_recessive_alias_passes_a_read_backed_trans_assessment() {

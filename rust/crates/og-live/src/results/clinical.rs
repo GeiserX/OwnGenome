@@ -14,6 +14,7 @@ fn sf_rows(summary: &Summary, sf: &Value) -> Read<Vec<acmg_sf::Row>> {
 fn carrier_rows(carrier: &Value) -> impl Iterator<Item = &Value> {
     rows(val(carrier, "carriers"))
         .iter()
+        .chain(rows(val(carrier, "x_dominant_het")))
         .chain(rows(val(carrier, "hom_or_hemizygous")))
         .chain(rows(val(carrier, "uncertain")))
 }
@@ -205,6 +206,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             } else {
                 let calls = array(d, "carriers")?
                     .iter()
+                    .chain(rows(val(d, "x_dominant_het")))
                     .chain(array(d, "hom_or_hemizygous")?)
                     .chain(rows(val(d, "uncertain")));
                 let rows: Vec<_> = calls
@@ -272,7 +274,9 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 );
                 let two = D::new(two, "carrier.two_hits");
                 out.lines = two_hits::lines(Some(&two))?;
-                out.attention = !genes.is_empty() || truthy(val(d, "uncertain"));
+                out.attention = !genes.is_empty()
+                    || truthy(val(d, "uncertain"))
+                    || truthy(val(d, "x_dominant_het"));
             }
         }
         "couple" => {
