@@ -62,6 +62,40 @@ The rule runs only when it can decide something: a second primary input of a sam
 
 **Evidence is bound to what produced it.** `plan` prints a token: a sha256 over the input's stamp, the run's panel digest, override and assay, the input's kind, the sha256 of each index htslib opens beside the input (`.bai`, `.crai`, `.csi`, `.tbi`) and of the reference extraction reads, the label decision, and for each comparison the holder, the content digest of the holder's anchor, the sha256 of its sketch, the sketch's panel and the method. `bind` takes the token, plans again and refuses on any difference, before it reads a pairs table: nothing is bound, and the run is told to run again. So a same-label file replaced at any point between `plan` and `bind` (before `extract`, or between `extract` and `bind`), a sites file changed, or an anchor another run sketched again in between, never pairs a sketch or a table with other bytes. `og identity cohort plan` and `decide` do the same over their pairs, and both take the run's sites file: a pair is related only when both anchors were sketched on the active panel, otherwise it is inconclusive (question 1). The evidence carries the token it was made under: `extract` gets `--sample-prefix og-<first 32 hex of the token>-`, so somalier writes the token into the name the sketch stores (its header: a version byte, the name's length, the name; `common.nim:158-164`), and `relate` writes the two sketches' names into each pairs table. `bind` reads the names itself: the input's sketch must carry the current token, and each pairs or joint table must hold exactly one row, naming the input's sketch and the planned anchor's sketch. A table from another run or another input, or a sketch made under another plan, is refused even beside a current token; so is evidence made with another index or reference, as the token covers them. The cohort checks its tables against the two anchors' sketches the same way. The token is a check, not a lock: a file changed and restored between the two reads is not caught, and the next run's stamp still reads it.
 
+### Threat model: what we detect, what we assume
+
+The check guards against mistakes: a wrong file, a stale result or a misleading label. It does not guard against a person who forges its records. An event on neither list below is out of scope until we add it here.
+
+The check detects these inputs and events:
+
+1. Two people in one input. A BAM or CRAM with read groups for two samples, or with named and unnamed `SM` mixed, is refused. So is a VCF with no sample column or several, and a joint VCF that does not name each roster member exactly once.
+2. Swapped rows. An input that names another row of this run's roster is refused.
+3. Another person's file under a label. A second primary input of a sample is compared with an anchor. So is an unlabelled input once an anchor exists, and an input whose label another sample holds. That label can be an alias, a vendor placeholder, an earlier run's declared name, or this sample's declared name when another sample holds it.
+4. One person under two rows of one run that share a label. The cohort step refuses them.
+5. Relabels. A label alone never accepts an input or an output. A reheadered file that replaces its anchor drops the old label, and the cohort pairs rows on current labels only.
+6. Bytes that change between `plan` and `bind`. The token covers the input, its assay and kind, its index, the reference, the sites panel, the anchors and their sketches. A change to any of them, before or after `extract`, refuses the bind.
+7. Stale evidence. A sketch made under another plan is refused even beside a current token. So is a pairs or joint table from another run or another input.
+8. A saved decision that no longer holds. An input is compared again when its size, header or content changed, or when its assay or kind changed. The same happens when its anchor changed or is of another kind, and when a holder of its label came or changed. A decision made without sites, under the override or on another panel is made again when this run differs.
+9. Sketches on two panels. They are not related, and the pair is inconclusive.
+10. Misleading statistics. One person's files with uneven coverage or reciprocal dropout are inconclusive, never two people. An empty VCF is inconclusive. Every `relate` call gets `--sites`, so somalier reads the flipped sites correctly.
+11. Copied outputs. The collector opens an output only at the exact path built from the declared name. It withholds an output that names another sample, and an output under a label two samples hold when its producer left no record.
+12. A weaker check shown as a stronger one. The override and a run without the sites file each show in the status on every surface. Neither reads as "verified".
+
+The check assumes these:
+
+1. No concurrent writer inside one bind. Nothing changes a file and puts it back between the read in `plan` and the read in `bind`. One process at a time binds a sample and writes its record.
+2. No forger. A person who can write the private folder can forge a record, a sketch, a pairs table or a `produced.tsv` row. The token and the sketch prefix catch stale and mixed-up evidence, not crafted evidence. The `og` and somalier binaries and their images are trusted.
+3. The first input of a new sample belongs to that person. A file that arrives already swapped, with a plausible label, is not detectable on its first run.
+4. Whole files, not mixed reads. A BAM with one `SM` and reads of two people (contamination) is outside this check. VerifyBamID2 covers it.
+5. Genotypes can tell the people apart. Identical twins look like one person. Twins who share a placeholder are refused, the override does not apply, and they reheader one file. First-degree relatives count as different persons.
+6. The run's exome flag and chip-to-vcf's `##source` line mark exome and chip VCFs. An exome VCF without the flag lands in inconclusive only through the het floor.
+7. The sites file is somalier's panel. Its digest proves which panel a sketch used, not that the panel is a good one.
+8. sha256 has no collisions. Stamps read whole files and never use a modification time.
+9. Producers record what they read. A step writes a `produced.tsv` row only for the bound input that it read.
+10. Every reader goes through the check. The CI checks in §8 keep relabels, intakes, channels and collectors on it. Code on their ALLOW list is trusted for the reason that the list gives.
+11. The override is the operator's choice. The check shows it on every surface and does not prevent it.
+12. The cutoffs (relatedness 0.9, 1,000 sites, 500 hets, 10% joint mismatch) are local gates set on GIAB and fixture data, not published thresholds.
+
 ## 4. API and call sites
 
 **Rust (`og_identity`).** `bind::plan(&Request) -> Plan` (label rules, stamp, the comparisons needed); `bind::bind(&Request, &Evidence) -> Outcome` (genotype rule, record); `label::{vcf_label, member_columns, alignment_label}`; `genotype::from_pairs`; `output::check_label`. `SampleFiles` is the only way a collector opens a per-sample output: it builds the exact path from the declared name, runs that kind's content check and returns a `Bound<File>`. `FolderIndex` (`og-summary/src/collect/scan.rs:30`), the `read_dir` scans of `pharmcat_at`, `prs.rs`, `two_hits.rs` and `paraphase.rs`, and the `#CHROM` parsers of `og-bloodtype`, `og-couple`, `og-lookup`, `og-ancestry`, consumer export and family prepare move behind it.
