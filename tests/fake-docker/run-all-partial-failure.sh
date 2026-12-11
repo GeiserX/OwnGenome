@@ -222,6 +222,15 @@ fresh
 rm -f "$SFM"   # back to the run status, which records no opt-out: on
 run_expect 0 sf-removed "${SCRIPTS}/generate-report.sh" sample1
 ! rendered_from sf-removed || miss "generate-report.sh rendered from a summary.json collected with secondary findings off, but the marker was removed, so they are on"
+# The summary collected again replaces the published one: the HTML report is
+# published with it, rendered from it, as is the text report.
+t_sum=$(sed -n 's/^ "generated_utc": "\([^"]*\)",\{0,1\}$/\1/p' "${S}/summary.json")
+t_txt=$(sed -n 's/^  Generated: //p' "$TXT" | head -1)
+t_html=$(grep -o 'Generated: [^<&]*' "$HTML" 2> /dev/null | head -1 | sed 's/^Generated: //; s/ *$//')
+[ -n "$t_sum" ] || fail "summary.json has no generated_utc, so the HTML check would prove nothing"
+[ "$t_txt" = "$t_sum" ] || miss "after the setting changed, the text report says generated '${t_txt}', the summary '${t_sum}'"
+[ "$t_html" = "$t_sum" ] || miss "after the setting changed, the HTML report says generated '${t_html}', the summary '${t_sum}': it was not rendered from the summary collected again"
+grep -q '"html"' "${S}/logs/run_snapshot.json" || miss "after the setting changed, the published run has no HTML report, so the live report has none"
 printf 'false\n' > "$SFM"
 run_expect 0 sf-off-again "${SCRIPTS}/generate-report.sh" sample1
 sf_off || fail "generate-report.sh did not collect a filtered summary after the setting was turned off again"
