@@ -317,6 +317,9 @@ plan() {
     END {
       # A level with fewer units than shards leaves a shard with no case, and
       # e2e.yml fails that job; count sizes N from the last level.
+      # Enough units is not enough: units of 0 seconds all go to the same
+      # least loaded shard, so a level can still leave a shard empty. Such a
+      # level is kept only when no level fills every shard.
       L0 = top
       for (L = top; L >= 0; L--) if (nu[L] >= n) L0 = L
       bestL = -1
@@ -335,15 +338,21 @@ plan() {
             else if (!f) kind[key] = "canon"
           }
         }
-        for (s = 1; s <= n; s++) real[s] = 0
+        for (s = 1; s <= n; s++) { real[s] = 0; occ[s] = 0 }
         for (i = 1; i <= nc[L]; i++) {
           split(cases[i], p, SUBSEP)
           real[p[1]] += (p[2] in secs) ? secs[p[2]] : def
+          occ[p[1]]++
           out[L, i] = p[1] "\t" p[2] (kind[cases[i]] == "feed" ? "\tfeed" : "")
         }
+        # A shard is filled when it got a case, not when its load is above
+        # zero: a case of 0 seconds fills it too. A level that fills every
+        # shard wins over one that does not, whatever their spans.
+        full = 1
+        for (s = 1; s <= n; s++) if (occ[s] == 0) full = 0
         span = 0
         for (s = 1; s <= n; s++) if (real[s] > span) span = real[s]
-        if (bestL < 0 || span < bestspan) { bestL = L; bestspan = span }
+        if (bestL < 0 || full > bestfull || (full == bestfull && span < bestspan)) { bestL = L; bestspan = span; bestfull = full }
       }
       for (i = 1; i <= nc[bestL]; i++) print out[bestL, i]
     }' <(rows) - \
