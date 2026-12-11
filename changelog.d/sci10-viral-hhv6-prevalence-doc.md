@@ -1,0 +1,1 @@
+- docs/47-viral.md now gives the UK cohort figures for inherited integrated HHV-6 (about 1% to 3%, highest in Scotland) in place of "under 1%", and says that one viral copy per cell and a one-in-two chance for each child hold for the usual single inherited copy; some people carry two.
