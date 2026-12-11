@@ -473,11 +473,11 @@ couple-screen	x-linked-repeats	stdout	same-gene findings now call for condition-
 
 # Intentional blood group expectations after requiring genotype evidence.
 bloodtype	abo-ab-duffy-gata-kell-null	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
-bloodtype	abo-ab-duffy-gata-kell-null	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. Duffy has medium confidence and reports the alternative when GATA phase is unresolved.
-bloodtype	abo-ab-duffy-gata-kell-null	stdout	The displayed blood group states retain unknown or unresolved phenotype results. The displayed Duffy prediction has medium confidence when phase is unresolved.
+bloodtype	abo-ab-duffy-gata-kell-null	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. Duffy names the opposite antigen pattern in the phenotype and has low confidence when GATA phase is unresolved.
+bloodtype	abo-ab-duffy-gata-kell-null	stdout	The displayed blood group states retain unknown or unresolved phenotype results. The displayed Duffy prediction names the opposite antigen pattern and has low confidence when phase is unresolved.
 bloodtype	abo-ab-no-bam	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
-bloodtype	abo-ab-no-bam	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. Duffy has medium confidence and reports the alternative when GATA phase is unresolved.
-bloodtype	abo-ab-no-bam	stdout	The displayed blood group states retain unknown or unresolved phenotype results. The displayed Duffy prediction has medium confidence when phase is unresolved.
+bloodtype	abo-ab-no-bam	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. Duffy names the opposite antigen pattern in the phenotype and has low confidence when GATA phase is unresolved.
+bloodtype	abo-ab-no-bam	stdout	The displayed blood group states retain unknown or unresolved phenotype results. The displayed Duffy prediction names the opposite antigen pattern and has low confidence when phase is unresolved.
 bloodtype	abo-bad-para-bombay-lan	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
 bloodtype	abo-bad-para-bombay-lan	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
 bloodtype	abo-bad-para-bombay-lan	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
@@ -488,8 +488,8 @@ bloodtype	bam-without-chr1-chr9	e.tsv	BAM coverage is evidence of depth only and
 bloodtype	bam-without-chr1-chr9	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
 bloodtype	bam-without-chr1-chr9	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
 bloodtype	bgzip-no-index-abo	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
-bloodtype	bgzip-no-index-abo	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. Duffy has medium confidence and reports the alternative when GATA phase is unresolved.
-bloodtype	bgzip-no-index-abo	stdout	The displayed blood group states retain unknown or unresolved phenotype results. The displayed Duffy prediction has medium confidence when phase is unresolved.
+bloodtype	bgzip-no-index-abo	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. Duffy names the opposite antigen pattern in the phenotype and has low confidence when GATA phase is unresolved.
+bloodtype	bgzip-no-index-abo	stdout	The displayed blood group states retain unknown or unresolved phenotype results. The displayed Duffy prediction names the opposite antigen pattern and has low confidence when phase is unresolved.
 bloodtype	bombay-null-null	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
 bloodtype	bombay-null-null	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
 bloodtype	bombay-null-null	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
@@ -500,8 +500,8 @@ bloodtype	hna1c	e.tsv	BAM coverage is evidence of depth only and an untyped mark
 bloodtype	hna1c	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
 bloodtype	hna1c	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
 bloodtype	indexed-abo	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
-bloodtype	indexed-abo	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. Duffy has medium confidence and reports the alternative when GATA phase is unresolved.
-bloodtype	indexed-abo	stdout	The displayed blood group states retain unknown or unresolved phenotype results. The displayed Duffy prediction has medium confidence when phase is unresolved.
+bloodtype	indexed-abo	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. Duffy names the opposite antigen pattern in the phenotype and has low confidence when GATA phase is unresolved.
+bloodtype	indexed-abo	stdout	The displayed blood group states retain unknown or unresolved phenotype results. The displayed Duffy prediction names the opposite antigen pattern and has low confidence when phase is unresolved.
 bloodtype	indexed-blocks	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
 bloodtype	indexed-blocks	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
 bloodtype	indexed-blocks	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
@@ -524,8 +524,8 @@ bloodtype	plain-nochr	e.tsv	BAM coverage is evidence of depth only and an untype
 bloodtype	plain-nochr	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
 bloodtype	plain-nochr	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
 bloodtype	pseudogene-one-copy	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
-bloodtype	pseudogene-one-copy	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. Duffy has medium confidence and reports the alternative when GATA phase is unresolved.
-bloodtype	pseudogene-one-copy	stdout	The displayed blood group states retain unknown or unresolved phenotype results. The displayed Duffy prediction has medium confidence when phase is unresolved.
+bloodtype	pseudogene-one-copy	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. Duffy names the opposite antigen pattern in the phenotype and has low confidence when GATA phase is unresolved.
+bloodtype	pseudogene-one-copy	stdout	The displayed blood group states retain unknown or unresolved phenotype results. The displayed Duffy prediction names the opposite antigen pattern and has low confidence when phase is unresolved.
 bloodtype	ref-blocks-second-record	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
 bloodtype	ref-blocks-second-record	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
 bloodtype	ref-blocks-second-record	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
