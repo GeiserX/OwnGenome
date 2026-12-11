@@ -1320,3 +1320,89 @@ fn the_built_in_required_loci_match_the_score_list() {
         assert_eq!(labels.required(pid), want.as_slice(), "{pid}");
     }
 }
+
+/// pgsc_calc's own score file keeps a percentile and Z-scores for a score
+/// whose required locus has no called genotype. `--held-out` writes the
+/// hold beside it, naming that score only: another score whose percentile
+/// stands is not listed, and with no score held the list is empty.
+#[test]
+fn the_held_list_names_each_withheld_percentile_beside_pgsc_calcs_scores() {
+    let d = Dir::new("prs-held-out");
+    let pgs = two_scores(&d);
+    d.put(
+        "pgs/score_required.tsv",
+        "pgs_id\tlocus\tchrom\tpos\nPGS000001\trsA\t1\t2\nPGS000001\trsB\t1\t3\n",
+    );
+    results(&d, "adj", true);
+    d.put(
+        "adj/sample/match/sample_summary.csv",
+        "dataset,accession,match_status,count\nsample,PGS000001,matched,3\n\
+         sample,PGS000001,unmatched,1\nsample,PGS000002,matched,5\n",
+    );
+    d.put_gz(
+        "adj/sample/score/sample_pgs.txt.gz",
+        "sampleset\tFID\tIID\tPGS\tSUM\tZ_MostSimilarPop\tpercentile_MostSimilarPop\tZ_norm1\tZ_norm2\n\
+         sample\tHG\tHG\tPGS000001\t1.25\t1.6\t94.44\t1.5\t1.4\n\
+         sample\tHG\tHG\tPGS000002\t0.5\t-0.2\t40.0\t-0.2\t-0.1\n",
+    );
+    d.put_gz(
+        "adj/sample/match/sample_log.csv.gz",
+        &format!(
+            "row_nr,accession,chr_name,chr_position,effect_allele,other_allele,REF,ALT,match_status,dataset\n{BOTH_MATCHED}"
+        ),
+    );
+    let res = d.path("adj");
+    let held = format!("{res}/sample/score/sample_pgs_withheld.tsv");
+    let run_with = |gts: &[&str]| {
+        let _ = std::fs::remove_file(&held);
+        let t = target(&d, "target.vcf.gz", gts);
+        let a = [
+            "--results",
+            &res,
+            "--scores",
+            &pgs,
+            "--panel",
+            "p",
+            "--target",
+            &t,
+            "--held-out",
+            &held,
+        ];
+        let (code, _, stderr, rows) = go(&d, &a);
+        assert_eq!((code, stderr.as_str()), (0, ""));
+        rows
+    };
+    // rsB (1:3) has no called genotype: PGS000001 is held, PGS000002 is not.
+    let rows = run_with(&["0/0", "0/1", "./.", "0/0", "0/0"]);
+    assert_eq!(cell(&rows, 1, "Percentile"), "NA");
+    assert_eq!(cell(&rows, 2, "Percentile"), "40.0");
+    let text = std::fs::read_to_string(&held).expect("the held list");
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(
+        lines[0].starts_with("# sample_pgs.txt.gz: values og prs table withholds"),
+        "{text}"
+    );
+    assert_eq!(lines[1], "PGS_ID\tWithheld\tReason");
+    assert_eq!(lines.len(), 3, "{text}");
+    assert_eq!(
+        lines[2],
+        format!(
+            "PGS000001\t{HELD_VALUES}\t{WITHHELD_LOCI} rsB; the score without them is not the published model"
+        )
+    );
+    // Both required loci called: nothing is held, and the list says so.
+    let rows = run_with(&["0/0", "0/1", "1/1", "0/0", "0/0"]);
+    assert_eq!(cell(&rows, 1, "Percentile"), "94.4");
+    let text = std::fs::read_to_string(&held).expect("the held list");
+    assert_eq!(text.lines().count(), 2, "{text}");
+    // Without the panel's score file, there is nothing to hold beside.
+    let raw = d.path("raw");
+    results(&d, "raw", false);
+    let none = format!("{raw}/sample/score/sample_pgs_withheld.tsv");
+    let (code, _, _, _) = go(
+        &d,
+        &["--results", &raw, "--scores", &pgs, "--held-out", &none],
+    );
+    assert_eq!(code, 0);
+    assert!(!std::path::Path::new(&none).exists());
+}

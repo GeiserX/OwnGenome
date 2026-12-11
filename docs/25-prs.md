@@ -143,7 +143,8 @@ Which docker flags pgsc_calc's own containers get: they run as you (`-u` with yo
 | `${SAMPLE}_prs_summary.<YYYYMMDD-HHMM>.tsv` | The same table under the time it was written, one per run, so a rerun keeps the earlier ones |
 | `pgsc_calc.<YYYYMMDD-HHMM>/` | Step 25 only: the previous run's `pgsc_calc/` folder, moved aside by the rerun |
 | `pgsc_calc/target.vcf.gz` | The genotypes pgsc_calc scored: the score (and panel) positions, from the gVCF or the VCF |
-| `pgsc_calc/results/sample/score/` | pgsc_calc's scores, its HTML report `report.html`, and with the panel the ancestry-adjusted scores and the principal components |
+| `pgsc_calc/results/sample/score/` | pgsc_calc's scores, its HTML report `report.html`, and with the panel the ancestry-adjusted scores and the principal components. pgsc_calc's `sample_pgs.txt.gz` keeps its own percentile and Z-scores for every score, also for one whose percentile `${SAMPLE}_prs_summary.tsv` withholds |
+| `pgsc_calc/results/sample/score/sample_pgs_withheld.tsv` | With the panel, both runners: the scores whose percentile `${SAMPLE}_prs_summary.tsv` withholds, such as PGS000334 when an APOE site has no called genotype, with the reason (`PGS_ID`, `Withheld`, `Reason`). Their percentile and Z-scores in `sample_pgs.txt.gz` are not to be read. The file is written on every panel run, with no row when nothing is withheld |
 | `pgsc_calc/results/sample/match/` | pgsc_calc's match log and summary |
 | `pgsc_calc/pgsc_calc.log` | pgsc_calc's console output |
 | `pgsc_calc/pipeline_info/` | pgsc_calc's own Nextflow trace (`execution_trace.txt`: each of its tasks with its time, CPU and `peak_rss`), report and timeline. The trace holds task names, ids and figures only; the report and the timeline hold paths of your machine, as the pipeline's own `pipeline_info/` does ([Before you share outputs](nextflow.md#before-you-share-outputs)) |

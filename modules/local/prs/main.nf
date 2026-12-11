@@ -358,6 +358,10 @@ process PRS_SUMMARY {
 
     publishDir { "${params.outdir}/${meta.id}/prs" }, mode: params.publish_dir_mode, pattern: '*_prs_summary*.tsv'
     publishDir { "${params.outdir}/${meta.id}/ancestry" }, mode: params.publish_dir_mode, pattern: '*_ancestry.tsv'
+    // The percentiles og prs table withholds, beside pgsc_calc's own score
+    // file that still holds them (PRS publishes that file), as step 25 writes it.
+    publishDir { "${params.outdir}/${meta.id}/prs" }, mode: params.publish_dir_mode, pattern: 'sample_pgs_withheld.tsv',
+        saveAs: { f -> "pgsc_calc/results/sample/score/${f}" }
 
     input:
     // target: PRS_SCORE_SITES' genotypes, which pgsc_calc scored; og prs
@@ -371,6 +375,7 @@ process PRS_SUMMARY {
     // its own beside it and the earlier one stays, as step 25 keeps it.
     path "${meta.id}_prs_summary.*.tsv",                              emit: dated
     tuple val(meta), path("${meta.id}_ancestry.tsv"), optional: true, emit: ancestry
+    path "sample_pgs_withheld.tsv", optional: true,                   emit: held
     path "versions.yml",                                              emit: versions
 
     when:
@@ -384,7 +389,8 @@ process PRS_SUMMARY {
     if [ -f ${results}/ZERO_MATCHES ]; then FLAGS=(--zero-matches); fi
     if [ -f ${results}/BELOW_THRESHOLD ]; then FLAGS=(--below-threshold ${results}/pgsc_calc.log); fi
     og prs table --sample ${meta.id} --results ${results} --sampleset sample \\
-        --scores pgs --input-kind ${input_kind} --sex '${sex}' --target ${target} \${FLAGS[@]+"\${FLAGS[@]}"} ${anc} --out ${meta.id}_prs_summary.tsv
+        --scores pgs --input-kind ${input_kind} --sex '${sex}' --target ${target} \${FLAGS[@]+"\${FLAGS[@]}"} ${anc} --out ${meta.id}_prs_summary.tsv \\
+        --held-out sample_pgs_withheld.tsv
     cp -p ${meta.id}_prs_summary.tsv ${meta.id}_prs_summary.\$(date -r ${meta.id}_prs_summary.tsv +%Y%m%d-%H%M).tsv
 
     og_tree=\$(og --tree-hash)

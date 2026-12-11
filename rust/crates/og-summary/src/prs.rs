@@ -70,6 +70,12 @@ pub const EFFECT_COLUMNS: [&str; 2] = ["Evaluated_In", "Effect"];
 pub const NOTE_COLUMN: &str = "Percentile_Note";
 /// The note of a percentile withheld for an input that lists variants only.
 pub const WITHHELD: &str = "percentile withheld: the input lists variants only";
+/// The start of every note of a withheld percentile.
+const WITHHELD_START: &str = "percentile withheld";
+/// What `--held-out` says is withheld in pgsc_calc's own score file.
+const HELD_VALUES: &str =
+    "percentile and Z-scores (percentile_MostSimilarPop, Z_MostSimilarPop, Z_norm1, Z_norm2)";
+
 /// The start of the note of a percentile withheld because a locus the score
 /// cannot do without has no called genotype that pgsc_calc's match logs show
 /// it scored; the loci follow.
@@ -88,7 +94,7 @@ pub const SEX_NOT_DECLARED: &str = "no sex declared";
 
 const USAGE: &str = "usage: og prs table --sample S --results DIR --sampleset NAME --scores DIR --input-kind {gvcf,vcf}
                     [--panel NAME] [--zero-matches] [--below-threshold LOG] [--sex {,male,female}]
-                    [--target VCF] --out F [--ancestry-out F]
+                    [--target VCF] --out F [--ancestry-out F] [--held-out F]
 ";
 
 const OPTS: &[Opt] = &[
@@ -104,6 +110,7 @@ const OPTS: &[Opt] = &[
     Opt("--target", Kind::Value, false),
     Opt("--out", Kind::Value, true),
     Opt("--ancestry-out", Kind::Value, false),
+    Opt("--held-out", Kind::Value, false),
 ];
 
 /// How pgsc_calc ended.
@@ -1064,6 +1071,32 @@ pub fn cli(argv: &[String], out: &mut impl Write, err: &mut impl Write) -> u8 {
             body.push('\n');
         }
         write_file(a.text("--out"), body.as_bytes())?;
+        // pgsc_calc's own score file keeps its percentile and Z-scores for a
+        // score this table withholds them from: the hold goes beside it. The
+        // list is written whenever that file is, so a rerun with nothing
+        // held replaces an earlier list.
+        let adjusted = join(
+            &join(&join(inputs.results, inputs.sampleset), "score"),
+            &format!("{}_pgs.txt.gz", inputs.sampleset),
+        );
+        if let Some(held) = a.get("--held-out").filter(|p| !p.is_empty()) {
+            let withheld: Vec<&TableRow> = rows
+                .iter()
+                .filter(|r| r[14].starts_with(WITHHELD_START))
+                .collect();
+            if is_file(&adjusted) {
+                let mut b = format!(
+                    "# {}: values og prs table withholds for this sample; read the score's row in \
+                     {}_prs_summary.tsv, not these values\nPGS_ID\tWithheld\tReason\n",
+                    basename(&adjusted),
+                    a.text("--sample")
+                );
+                for r in withheld {
+                    b.push_str(&format!("{}\t{HELD_VALUES}\t{}\n", r[1], r[14]));
+                }
+                write_file(held, b.as_bytes())?;
+            }
+        }
         if let Some(anc) = a
             .get("--ancestry-out")
             .filter(|p| !p.is_empty() && !ancestry.is_empty())

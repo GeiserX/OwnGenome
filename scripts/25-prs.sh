@@ -449,7 +449,8 @@ run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$OG_IMAGE" \
   /pgp-bin/og prs table \
     --sample "$SAMPLE" --results "$(cpath "${WORK}/results")" --sampleset "$SAMPLESET" \
     --scores "$(cpath "${WORK}/scores")" --input-kind "$INPUT_KIND" --sex "$SEX" \
-    --target "$(cpath "$TARGET")" ${ZERO[@]+"${ZERO[@]}"} ${ANC_ARGS[@]+"${ANC_ARGS[@]}"} --out "$(cpath "$RESULTS_FILE")"
+    --target "$(cpath "$TARGET")" ${ZERO[@]+"${ZERO[@]}"} ${ANC_ARGS[@]+"${ANC_ARGS[@]}"} --out "$(cpath "$RESULTS_FILE")" \
+    --held-out "$(cpath "${WORK}/results/${SAMPLESET}/score/${SAMPLESET}_pgs_withheld.tsv")"
 # This run's summary under its time too, so the next run keeps it; an earlier
 # summary of the same minute keeps its name and this one gets -2, -3...
 STAMP=$(date -r "$RESULTS_FILE" +%Y%m%d-%H%M)

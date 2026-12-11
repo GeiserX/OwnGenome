@@ -81,6 +81,8 @@ FIRST_DATED=$(find "$D" -maxdepth 1 -name 'sample1_prs_summary.*.tsv' | head -n 
 [ -n "$FIRST_DATED" ] || fail "the first run kept no dated copy of its summary"
 [[ "$FIRST_DATED" =~ sample1_prs_summary\.[0-9]{8}-[0-9]{4}\.tsv$ ]] || fail "dated name is not <sample>_prs_summary.YYYYMMDD-HHMM.tsv: ${FIRST_DATED}"
 docker_log_has 'og prs table .*--sex female' "the declared sex did not reach og prs table"
+docker_log_has 'og prs table .*--held-out [^ ]*/pgsc_calc/results/sample/score/sample_pgs_withheld\.tsv' \
+  "og prs table did not get --held-out beside pgsc_calc's score file"
 awk '/og prs format/ && /keep-ambiguous/ {f = 1} END {exit f}' "$FAKE_DOCKER_LOG" || fail "og prs format got --keep-ambiguous without PRS_KEEP_AMBIGUOUS"
 awk '/^nextflow / && /keep_ambiguous/ {f = 1} END {exit f}' "$FAKE_DOCKER_LOG" || fail "pgsc_calc got --keep_ambiguous without PRS_KEEP_AMBIGUOUS"
 docker_log_has '^nextflow .*run .*pgsc_calc' "step 25 did not start pgsc_calc"
