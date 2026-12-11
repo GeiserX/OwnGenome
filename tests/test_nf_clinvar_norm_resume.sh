@@ -11,9 +11,24 @@
 #   3. so does the reference's .fai;
 #   4. a byte-identical copy put back with its time keeps the task cached.
 #
-# It runs CLINVAR_NORM's stub in a small workflow, with the real Nextflow and
-# og (og cache digest) on the host. Without nextflow it skips, unless
-# NF_RESUME_REQUIRE=1 (the Nextflow CI job sets it).
+# Cases 1-4 run CLINVAR_NORM's stub in a small workflow, with the real
+# Nextflow and og (og cache digest) on the host. Cases 5-7 run the real
+# scripts of CLINVAR_NORM and CLINVAR_SCREEN, with no container, a fake
+# bcftools and og's clinvar tools in the workflow's bin/ (Nextflow puts it on
+# the task PATH) and the real og cache. A screen's hits then carry the text
+# of the ClinVar release the tasks read:
+#
+#   5. ClinVar replaced after the launch digest, before the task starts,
+#      fails CLINVAR_NORM (og cache verify), and the next -resume with the
+#      launch's release back in place runs it and publishes that release's
+#      hits, never the replacement's cached under the launch's digest;
+#   6. the same for a replacement while the task runs (og cache verify
+#      --unchanged);
+#   7. A, then B, then A again under -resume publishes A's hits again
+#      (publishDir overwrite: true), not B's.
+#
+# Without nextflow it skips, unless NF_RESUME_REQUIRE=1 (the Nextflow CI job
+# sets it).
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -113,6 +128,192 @@ if [ "$s" = CACHED ]; then
 else
   fail "a byte-identical copy put back with its time ran CLINVAR_NORM again (status '${s}')"
 fi
+
+# --- 5-7: the real scripts ------------------------------------------------------
+REAL="${WORK}/real"
+mkdir -p "${REAL}/bin" "${REAL}/data"
+ln -s "$REPO" "${REAL}/repo"
+ln -s "$OG" "${REAL}/bin/og-real"
+# bcftools over plain text: a command with -o writes, and one without prints,
+# the text of every file it names (option values aside) and of stdin when it
+# names none, so a hits file carries the release text its inputs held.
+# index -s names chr1, -n counts 1, -t and -c write an index. The first
+# index -s of ClinVar replaces it with swap-during when that file exists.
+cat > "${REAL}/bin/bcftools" <<FAKE
+#!/usr/bin/env bash
+set -euo pipefail
+SWAP="${REAL}/swap-during"
+FAKE
+cat >> "${REAL}/bin/bcftools" <<'FAKE'
+sub=$1; shift
+out='' files=() h=false H=false n=false s=false t=false c=false
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out=$2; shift 2; continue ;;
+    -T|-R|-f|-i|-c|-a|-m|-d|-s|--pair-logic|--multi-overlaps)
+      [ "$sub $1" = "index -s" ] && s=true && { shift; continue; }
+      [ "$sub $1" = "index -c" ] && c=true && { shift; continue; }
+      shift 2; continue ;;
+    -h) h=true ;; -H) H=true ;; -n) n=true ;; -t) t=true ;;
+    -*) ;;
+    *) files+=("$1") ;;
+  esac
+  shift
+done
+case "$sub" in
+  index)
+    f=${files[0]}
+    if $s; then
+      printf 'chr1\t4\t3\n'
+      case "$f" in *clinvar.vcf.gz) if [ -f "$SWAP" ]; then cp "$SWAP" "$f"; rm -f "$SWAP"; fi ;; esac
+    elif $n; then echo 1
+    elif $c; then : > "${f}.csi"
+    else : > "${f}.tbi"
+    fi
+    exit 0 ;;
+esac
+if $h; then printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n'; exit 0; fi
+if $H; then printf 'chr1\t1\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n'; exit 0; fi
+body() { if [ ${#files[@]} -eq 0 ] || [ "${files[0]}" = - ]; then cat; else cat "${files[@]}"; fi; }
+if [ -n "$out" ]; then body > "$out"; else body; fi
+FAKE
+# og: the real og cache; og clinvar's tools pass their text through.
+cat > "${REAL}/bin/og" <<'FAKE'
+#!/usr/bin/env bash
+here=$(cd "$(dirname "$0")" && pwd)
+case "$1 ${2:-}" in
+  "cache "*) exec "${here}/og-real" "$@" ;;
+  "clinvar join-adjacent") if [ "$4" = tag ]; then cat "$5"; else cat; fi ;;
+  "clinvar conflicting-hits") case " $* " in *" --skip "*) ;; *) cat > /dev/null ;; esac; printf 'chrom\tpos\n' ;;
+  "clinvar deep-intronic") printf 'chrom\tpos\tref\talt\tgenotype\tid\tgene\tcall\n' ;;
+  "clinvar hits") : ;;
+  *) echo "fake og: unexpected call: $*" >&2; exit 2 ;;
+esac
+FAKE
+chmod +x "${REAL}/bin/bcftools" "${REAL}/bin/og"
+cat > "${REAL}/main.nf" <<'NF'
+include { CLINVAR_NORM   } from './repo/modules/local/clinvar_norm/main'
+include { CLINVAR_SCREEN } from './repo/modules/local/clinvar_screen/main'
+include { content_id     } from './repo/workflows/pgx'
+
+workflow {
+    def cv = file(params.clinvar)
+    CLINVAR_NORM(
+        Channel.value(cv).map { f -> content_id(f) },
+        Channel.value(file("${params.clinvar}.tbi")).map { f -> content_id(f) },
+        Channel.value(file(params.reference)).map { f -> content_id(f) },
+        Channel.value(file("${params.reference}.fai")).map { f -> content_id(f) }
+    )
+    CLINVAR_SCREEN(
+        Channel.of(tuple([id: 'S1'], file(params.vcf), file("${params.vcf}.tbi"), [], [])),
+        Channel.value(cv),
+        Channel.value(file("${params.clinvar}.tbi")),
+        CLINVAR_NORM.out.norm,
+        Channel.value([[], []]),
+        Channel.value(file(params.reference)),
+        Channel.value(file("${params.reference}.fai")),
+        Channel.value(file(params.sites))
+    )
+}
+NF
+# The engine is off, so no container runs; the module reads the name.
+cat > "${REAL}/real.config" <<CONF
+process.container = 'stub/bcftools:1'
+params.publish_dir_mode = 'copy'
+params.outdir = '${REAL}/out'
+process.beforeScript = 'if [ -f ${REAL}/swap-before ]; then cp ${REAL}/swap-before ${REAL}/data/clinvar.vcf.gz; rm -f ${REAL}/swap-before; fi'
+CONF
+cd "$REAL"
+printf 'clinvar release A\n' > data/clinvar.vcf.gz
+: > data/clinvar.vcf.gz.tbi
+printf '>chr1\nACGT\n' > data/ref.fa
+printf 'chr1\t4\t6\t4\t5\n' > data/ref.fa.fai
+printf 'chr1\t1\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n' > data/s1.vcf.gz
+: > data/s1.vcf.gz.tbi
+printf 'chrom\tpos\tref\talt\tgene\tid\tnote\n' > data/sites.tsv
+cp -p data/clinvar.vcf.gz release-a.vcf.gz
+printf 'clinvar release B\n' > release-b.vcf.gz
+HITS="${REAL}/out/S1/clinvar/S1_clinvar_hits.vcf"
+
+# real NAME [ARGS]: run the workflow; RC is its exit code, ST the status of
+# CLINVAR_NORM and CLINVAR_SCREEN in this run's trace.
+real() {
+  local name=$1
+  shift
+  RC=0
+  nextflow -q run main.nf -c real.config "$@" --clinvar data/clinvar.vcf.gz --reference data/ref.fa \
+    --vcf data/s1.vcf.gz --sites data/sites.tsv -with-trace "trace-${name}.txt" > "run-${name}.log" 2>&1 || RC=$?
+  ST=$(awk -F'\t' 'NR == 1 { for (i = 1; i <= NF; i++) c[$i] = i; next }
+    $c["name"] ~ /^CLINVAR_(NORM|SCREEN)/ { sub(/ .*/, "", $c["name"]); print $c["name"] "=" $c["status"] }' \
+    "trace-${name}.txt" 2>/dev/null | sort | paste -sd' ' -)
+}
+# hits_of RELEASE CASE: the published hits carry RELEASE's text and no other.
+hits_of() {
+  local other=B
+  [ "$1" = A ] || other=A
+  if grep -q "clinvar release $1" "$HITS" 2>/dev/null && ! grep -q "clinvar release ${other}" "$HITS"; then
+    pass "$2"
+  else
+    fail "$2: the published hits hold: $(tr '\n' '|' < "$HITS" 2>/dev/null)"
+  fi
+}
+
+real a-first
+[ "$RC" -eq 0 ] || { cat run-a-first.log; fail "the first real run failed"; }
+hits_of A "the first run with release A publishes A's hits (the control)"
+
+# 5. B lands after the launch digest, before CLINVAR_NORM starts.
+cp release-b.vcf.gz swap-before
+rm -rf work .nextflow* out
+cp -p release-a.vcf.gz data/clinvar.vcf.gz
+real swap-before
+if [ "$RC" -ne 0 ] && grep -q 'is not the file the run digested' "run-swap-before.log"; then
+  pass "ClinVar replaced after the launch digest fails CLINVAR_NORM"
+else
+  fail "ClinVar replaced after the launch digest: exit ${RC}, ${ST}"
+fi
+cp -p release-a.vcf.gz data/clinvar.vcf.gz
+real swap-before-resume -resume
+if [ "$RC" -eq 0 ] && [[ " $ST " == *" CLINVAR_NORM=COMPLETED "* ]]; then
+  pass "the -resume after it runs CLINVAR_NORM again"
+else
+  fail "the -resume after a replacement before the task: exit ${RC}, ${ST}"
+fi
+hits_of A "the -resume with A back publishes A's hits, not B's cached under A's digest"
+
+# 6. B lands while CLINVAR_NORM runs.
+cp release-b.vcf.gz swap-during
+rm -rf work .nextflow* out
+cp -p release-a.vcf.gz data/clinvar.vcf.gz
+real swap-during
+if [ "$RC" -ne 0 ] && grep -q 'changed while this task ran' "run-swap-during.log"; then
+  pass "ClinVar replaced while CLINVAR_NORM runs fails it"
+else
+  fail "ClinVar replaced while CLINVAR_NORM runs: exit ${RC}, ${ST}"
+fi
+cp -p release-a.vcf.gz data/clinvar.vcf.gz
+real swap-during-resume -resume
+if [ "$RC" -eq 0 ] && [[ " $ST " == *" CLINVAR_NORM=COMPLETED "* ]]; then
+  pass "the -resume after it runs CLINVAR_NORM again"
+else
+  fail "the -resume after a replacement during the task: exit ${RC}, ${ST}"
+fi
+hits_of A "the -resume with A back publishes A's hits"
+
+# 7. A, then B, then A again: the cached tasks of A publish again.
+cp -p release-b.vcf.gz data/clinvar.vcf.gz
+real b -resume
+[ "$RC" -eq 0 ] || fail "the run with release B failed: ${ST}"
+hits_of B "a -resume with release B publishes B's hits"
+cp -p release-a.vcf.gz data/clinvar.vcf.gz
+real a-again -resume
+if [ "$RC" -eq 0 ] && [ "$ST" = "CLINVAR_NORM=CACHED CLINVAR_SCREEN=CACHED" ]; then
+  pass "A again under -resume reuses A's tasks"
+else
+  fail "A again under -resume: exit ${RC}, ${ST} (want both CACHED, or the case below proves nothing)"
+fi
+hits_of A "A, then B, then A again publishes A's hits, not B's"
+cd "$WORK"
 
 echo ""
 if [ "$FAILS" -gt 0 ]; then

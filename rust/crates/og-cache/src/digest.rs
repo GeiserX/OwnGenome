@@ -58,6 +58,11 @@ impl Stamp {
         )
     }
 
+    /// The whole stamp on one line, device and inode first.
+    fn full(&self) -> String {
+        format!("{:x} {:x} {}", self.dev, self.ino, self.line())
+    }
+
     /// Whether both times lie at least [`SETTLE`] before `start`.
     fn settled_before(&self, start: SystemTime) -> bool {
         let Some(limit) = start
@@ -191,15 +196,22 @@ pub fn apple_keeps_ctime(name: &[u8]) -> bool {
     matches!(name, b"apfs" | b"hfs" | b"zfs")
 }
 
+/// The stamp of the file at `path` (a symlink is followed) on one line:
+/// device, inode, size, mtime and ctime. Any write or rename changes it on a
+/// file system that keeps a real ctime ([`ctime_reliable`]).
+pub fn stamp(path: &Path) -> io::Result<String> {
+    Ok(Stamp::of(&fs::metadata(path)?).full())
+}
+
 /// Whether the file system holding `path` keeps a real ctime.
 #[cfg(target_os = "linux")]
-fn ctime_reliable(path: &Path) -> bool {
+pub fn ctime_reliable(path: &Path) -> bool {
     #[allow(clippy::unnecessary_cast)]
     rustix::fs::statfs(path).is_ok_and(|s| linux_keeps_ctime(s.f_type as i64))
 }
 
 #[cfg(target_vendor = "apple")]
-fn ctime_reliable(path: &Path) -> bool {
+pub fn ctime_reliable(path: &Path) -> bool {
     rustix::fs::statfs(path).is_ok_and(|s| {
         let name: Vec<u8> = s
             .f_fstypename
@@ -212,7 +224,7 @@ fn ctime_reliable(path: &Path) -> bool {
 }
 
 #[cfg(not(any(target_os = "linux", target_vendor = "apple")))]
-fn ctime_reliable(_path: &Path) -> bool {
+pub fn ctime_reliable(_path: &Path) -> bool {
     false
 }
 

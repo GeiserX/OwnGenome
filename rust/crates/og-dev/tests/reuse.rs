@@ -493,6 +493,55 @@ fn a_require_covers_a_read_only_before_it_in_its_function_and_as_a_command() {
             format!("f() {{\n  cache_require outside_calls {path}\n  cat {path}\n}}\n"),
             false,
         ),
+        (
+            "in a branch at the same indent",
+            format!(
+                "f() {{\n  OUTSIDE={path}\n  if false; then\n  {req}\n  fi\n  cat \"$OUTSIDE\"\n}}\n"
+            ),
+            true,
+        ),
+        (
+            "in the other branch",
+            format!(
+                "f() {{\n  OUTSIDE={path}\n  if [ -n \"$X\" ]; then\n    {req}\n  else\n    cat \"$OUTSIDE\"\n  fi\n}}\n"
+            ),
+            true,
+        ),
+        (
+            "in a loop the read is after",
+            format!(
+                "f() {{\n  OUTSIDE={path}\n  for x in $LIST; do\n    {req}\n  done\n  cat \"$OUTSIDE\"\n}}\n"
+            ),
+            true,
+        ),
+        (
+            "in a case arm",
+            format!(
+                "f() {{\n  OUTSIDE={path}\n  case \"$X\" in\n    a) {req} ;;\n  esac\n  cat \"$OUTSIDE\"\n}}\n"
+            ),
+            true,
+        ),
+        (
+            "before an if, read inside it",
+            format!(
+                "f() {{\n  OUTSIDE={path}\n  {req}\n  if [ -n \"$X\" ]; then\n    cat \"$OUTSIDE\"\n  fi\n}}\n"
+            ),
+            false,
+        ),
+        (
+            "in the same branch as the read",
+            format!(
+                "f() {{\n  OUTSIDE={path}\n  if [ -n \"$X\" ]; then\n    {req}\n    cat \"$OUTSIDE\"\n  fi\n}}\n"
+            ),
+            false,
+        ),
+        (
+            "a here-document and a quote that say fi",
+            format!(
+                "f() {{\n  OUTSIDE={path}\n  if [ -n \"$X\" ]; then\n    cat <<EOF\nfi\nEOF\n    awk '\n      {{ if ($1) print }}\n      fi'\n    {req}\n  fi\n  cat \"$OUTSIDE\"\n}}\n"
+            ),
+            true,
+        ),
     ];
     for (name, text, site) in cases {
         let mut found = reuse::Counts::new();

@@ -65,7 +65,8 @@ fn og(genome: &Path, cache: Option<&Path>, args: &[&str]) -> (i32, String, Strin
         if rc == 2 {
             return (rc, token, err);
         }
-        let token = token.trim().to_owned();
+        // The key is the first line; a legacy hit adds a second.
+        let token = token.lines().next().unwrap_or("").to_owned();
         let mut a = args.to_vec();
         a.insert(1, &token);
         a.insert(1, "--token");
@@ -518,4 +519,56 @@ fn a_prerequisite_from_another_producer_recipe_exits_2() {
     let none = reader("result=99:result:1:x".into());
     let none: Vec<&str> = none.iter().map(String::as_str).collect();
     assert_eq!(og_raw(&g, Some(&cache), &none).0, 2);
+}
+
+#[test]
+fn a_hit_says_legacy_for_an_adopted_output_and_nothing_for_a_verified_one() {
+    let d = scratch("legacy-line");
+    let cache = d.0.join("cache");
+    let g = genome(&d.0);
+    fs::write(g.join("S1/out.txt"), "made before the upgrade\n").unwrap();
+    let a = step(&g, "seal", "a", "1");
+    let mut a: Vec<&str> = a.iter().map(String::as_str).collect();
+    a.insert(1, "--adopted");
+    assert_eq!(og(&g, Some(&cache), &a).0, 0, "adopted");
+    let h = step(&g, "hit", "a", "1");
+    let h: Vec<&str> = h.iter().map(String::as_str).collect();
+    let (rc, out, _) = og(&g, Some(&cache), &h);
+    assert_eq!((rc, out.lines().nth(1)), (0, Some("legacy")), "{out}");
+    // Made again: a verified hit prints the key alone.
+    fs::write(g.join("S1/out.txt"), "made now\n").unwrap();
+    fs::remove_file(g.join("S1/out.txt.ogkey")).unwrap();
+    assert_eq!(run(&g, &cache, "seal", "a", "1"), 0);
+    let (rc, out, _) = og(&g, Some(&cache), &h);
+    assert_eq!((rc, out.lines().count()), (0, 1), "{out}");
+}
+
+#[test]
+fn verify_exits_2_for_a_staged_file_that_is_not_the_launchs() {
+    let d = scratch("verify");
+    let g = genome(&d.0);
+    let f = g.join("S1/reads.txt");
+    let (_, line, _) = og_raw(&g, None, &["digest", f.to_str().unwrap()]);
+    let sha = line.split('\t').next().unwrap().to_owned();
+    let work = d.0.join("work");
+    fs::create_dir_all(&work).unwrap();
+    let verify = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_og"))
+            .current_dir(&work)
+            .arg("cache")
+            .arg("verify")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    assert_eq!(verify(&[&sha, f.to_str().unwrap()]).status.code(), Some(0));
+    assert!(work.join(".og-verify").is_file());
+    assert_eq!(verify(&["--unchanged"]).status.code(), Some(0));
+    fs::write(&f, "TTTT\n").unwrap();
+    let o = verify(&["--unchanged"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("changed while this task ran"));
+    let o = verify(&[&sha, f.to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("replaced"));
 }

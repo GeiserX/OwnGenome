@@ -69,7 +69,9 @@ process CLINVAR_SCREEN {
     tag "$meta.id"
     label 'process_low'
 
-    publishDir { "${params.outdir}/${meta.id}/clinvar" }, mode: params.publish_dir_mode
+    // overwrite: a task cached on -resume publishes again, so A, then B,
+    // then A again leaves A's results, not B's (docs/design/cache-keys.md).
+    publishDir { "${params.outdir}/${meta.id}/clinvar" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     // Fixed names for the gVCF: [] stages nothing for a sample without one.
@@ -344,8 +346,8 @@ process CLINVAR_CDNA_CHECK {
     label 'process_single'
 
     // The tables only: CLINVAR_SCREEN's (CPSR's) versions.yml is the one in clinvar/ (cpsr/).
-    publishDir { "${params.outdir}/${meta.id}/clinvar" }, mode: params.publish_dir_mode, pattern: '*_clinvar_cdna_*.tsv'
-    publishDir { "${params.outdir}/${meta.id}/cpsr" }, mode: params.publish_dir_mode, pattern: '*_cpsr_cdna_check.tsv'
+    publishDir { "${params.outdir}/${meta.id}/clinvar" }, mode: params.publish_dir_mode, overwrite: true, pattern: '*_clinvar_cdna_*.tsv'
+    publishDir { "${params.outdir}/${meta.id}/cpsr" }, mode: params.publish_dir_mode, overwrite: true, pattern: '*_cpsr_cdna_check.tsv'
 
     input:
     // Fixed names: a samplesheet path may hold any character, and these go on a command line.

@@ -18,6 +18,14 @@
     resumed run reuses it only for the same content. Nothing is read from beside the source file: a copy
     kept there can be older than the release it sits next to
     (docs/design/cache-keys.md, listed case 2).
+
+    A digest names the bytes at launch, and a staged file is a link to the
+    file as it is when the task reads it. So the task starts with og cache
+    verify, which fails when a staged file is no longer the one its digest
+    names, and ends with og cache verify --unchanged, which fails when one
+    changed while it ran. A failed task is never cached: the next -resume
+    runs it again on the file then on disk (docs/design/cache-keys.md,
+    "Operating assumptions", rule 3).
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
 
@@ -44,6 +52,8 @@ process CLINVAR_NORM {
     script:
     """
     set -euo pipefail
+    og cache verify ${clinvar_id} ${clinvar} ${clinvar_index_id} ${clinvar_index} \\
+        ${reference_id} ${reference} ${reference_fai_id} ${reference_fai}
     cut -f1 ${reference_fai} | sort -u > ref_contigs.txt
     bcftools index -s ${clinvar} | awk '\$3 > 0 { print \$1 }' | sort -u > clinvar_contigs.txt
     # Targets with a constant end: a header without contig lengths cannot shorten them
@@ -51,6 +61,7 @@ process CLINVAR_NORM {
     bcftools view -T clinvar_targets.tsv -Ou ${clinvar} \\
         | bcftools norm -m -any -c w -f ${reference} -Oz -o clinvar_norm.vcf.gz -
     bcftools index -t clinvar_norm.vcf.gz
+    og cache verify --unchanged
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":

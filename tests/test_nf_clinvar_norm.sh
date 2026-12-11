@@ -20,7 +20,11 @@
 #   3. ClinVar, the reference and their indexes are inputs of CLINVAR_NORM,
 #      each with its digest from content_id, so a resumed run with another
 #      release runs it again, and workflows/pgx.nf hands its output to
-#      CLINVAR_SCREEN.
+#      CLINVAR_SCREEN;
+#   4. CLINVAR_NORM checks its staged bytes: og cache verify with each
+#      input's digest before its first read, og cache verify --unchanged
+#      after its last (tests/test_nf_clinvar_norm_resume.sh runs both on
+#      files replaced after the launch).
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -79,10 +83,12 @@ render() {
 
 # --- a fake bcftools over plain-text "VCFs" ------------------------------------
 mkdir -p "${WORK}/bin"
+export CALL_LOG="${WORK}/calls.log"
 cat > "${WORK}/bin/bcftools" <<'FAKE'
 #!/usr/bin/env bash
 # The calls CLINVAR_NORM makes, over plain text: a header line per release,
 # then CHROM POS REF ALT records.
+printf 'bcftools %s\n' "$*" >> "$CALL_LOG"
 case "$1 ${2:-}" in
   "index -s") awk -F'\t' '!/^#/ { n[$1]++ } END { for (c in n) printf "%s\t.\t%d\n", c, n[c] }' "$3" ;;
   "index -t") : > "$3.tbi" ;;
@@ -96,7 +102,13 @@ case "$1 ${2:-}" in
   *) echo "fake bcftools: unexpected call: $*" >&2; exit 2 ;;
 esac
 FAKE
-chmod +x "${WORK}/bin/bcftools"
+# og: the task's og cache verify calls, logged in order with bcftools's.
+cat > "${WORK}/bin/og" <<'FAKE'
+#!/usr/bin/env bash
+printf 'og %s\n' "$*" >> "$CALL_LOG"
+[ "$1 $2" = "cache verify" ] || { echo "fake og: unexpected call: $*" >&2; exit 2; }
+FAKE
+chmod +x "${WORK}/bin/bcftools" "${WORK}/bin/og"
 
 # Literal dollar signs must survive Groovy before the rendered bash runs.
 # shellcheck disable=SC2016  # Match literal dollar signs in the Groovy source.
@@ -114,7 +126,8 @@ printf 'chr1\t1000\t6\t1000\t1001\n' > "${NT}/ref.fa.fai"
 ln -s "${WORK}/release/clinvar.vcf.gz" "${NT}/clinvar.vcf.gz"
 ln -s "${WORK}/release/clinvar.vcf.gz.tbi" "${NT}/clinvar.vcf.gz.tbi"
 if render "$NORM_NF" CLINVAR_NORM '' '' clinvar=clinvar.vcf.gz reference=ref.fa reference_fai=ref.fa.fai \
-     task.process=CLINVAR_NORM > "${WORK}/norm.sh" &&
+     clinvar_index=clinvar.vcf.gz.tbi clinvar_id=ID_CV clinvar_index_id=ID_TBI reference_id=ID_REF \
+     reference_fai_id=ID_FAI task.process=CLINVAR_NORM > "${WORK}/norm.sh" &&
    (cd "$NT" && PATH="${WORK}/bin:${PATH}" bash -euo pipefail "${WORK}/norm.sh") > "${WORK}/norm.out" 2>&1; then
   if grep -q '##normalised' "${NT}/clinvar_norm.vcf.gz" && grep -q 'release=NEW' "${NT}/clinvar_norm.vcf.gz" &&
      grep -q $'^chr1\t100' "${NT}/clinvar_norm.vcf.gz" && ! grep -q chrUn_NT_1 "${NT}/clinvar_norm.vcf.gz" &&
@@ -125,6 +138,16 @@ if render "$NORM_NF" CLINVAR_NORM '' '' clinvar=clinvar.vcf.gz reference=ref.fa 
   fi
 else
   fail "CLINVAR_NORM did not run: $(tr '\n' '|' < "${WORK}/norm.out" 2>/dev/null)"
+fi
+
+# --- 4. the task checks its staged bytes, before its first read and after its last --
+first=$(sed -n 1p "$CALL_LOG" 2>/dev/null)
+last=$(sed -n '$p' "$CALL_LOG" 2>/dev/null)
+if [ "$first" = 'og cache verify ID_CV clinvar.vcf.gz ID_TBI clinvar.vcf.gz.tbi ID_REF ref.fa ID_FAI ref.fa.fai' ] &&
+   [ "$last" = 'og cache verify --unchanged' ]; then
+  pass "CLINVAR_NORM verifies each staged input's digest before it reads one, and that none changed after"
+else
+  fail "CLINVAR_NORM's calls: $(tr '\n' '|' < "$CALL_LOG" 2>/dev/null)"
 fi
 
 # --- 2. CLINVAR_SCREEN's step 1 beside an older release's newer copy --------------

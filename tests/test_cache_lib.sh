@@ -14,6 +14,10 @@
 # - a step that sets no CACHE_RECIPE stops with exit 2;
 # - a resource replaced while the tool runs stops the seal with exit 2, and
 #   the next run runs again;
+# - a resource replaced between the first cache_hit and a second one (step
+#   06 checks again under its lock) stops the step with exit 2 before the
+#   tool runs, and one replaced after the seal stops cache_unchanged before
+#   the step writes a result it does not seal;
 # - common.sh sources cache.sh, and cache.sh parses under bash 3.2.
 
 set -euo pipefail
@@ -51,10 +55,16 @@ cache_image "${IMAGE:-example/tool:1@sha256:00}"
 cache_res reads "${GENOME_DIR}/S1/reads.txt"
 cache_out result "$OUT"
 if cache_hit 2>/dev/null; then echo SKIP; exit 0; fi
+[ -z "${REPLACE_BEFORE_RECHECK:-}" ] || printf '%s\n' "$REPLACE_BEFORE_RECHECK" > "${GENOME_DIR}/S1/reads.txt"
+# The check again, as step 06 makes it under its lock; its stop message shows.
+if cache_hit 2> >(grep -v '^og cache: run:' >&2); then echo SKIP; exit 0; fi
 echo RUN
 { cat "${GENOME_DIR}/S1/reads.txt"; date +%s.%N; } > "$OUT"
 [ -z "${REPLACE_DURING:-}" ] || printf '%s\n' "$REPLACE_DURING" > "${GENOME_DIR}/S1/reads.txt"
 cache_seal
+[ -z "${REPLACE_AFTER_SEAL:-}" ] || printf '%s\n' "$REPLACE_AFTER_SEAL" > "${GENOME_DIR}/S1/reads.txt"
+cache_unchanged
+cp "$OUT" "${GENOME_DIR}/S1/unsealed.txt"
 EOF
 
 # expect WHAT WANT [VAR=VALUE...]: the step prints WANT.
@@ -115,6 +125,32 @@ else
   fail "a resource replaced while the tool ran: exit ${rc}: ${msg}"
 fi
 expect "the run after it" RUN GENOME_DIR="$G" RECIPE=3
+
+# The same between two checks, and after the seal: the step stops before the
+# tool, and before a result it does not seal.
+# expect_stop WHAT VAR=VALUE: the step exits 2, says an input changed, and
+# writes no unsealed result.
+expect_stop() {
+  local rc=0 msg
+  rm -f "${G}/S1/unsealed.txt"
+  msg=$(env GENOME_DIR="$G" RECIPE=4 "$2" bash "$STEP" 2>&1) || rc=$?
+  if [ "$rc" -eq 2 ] && grep -q 'changed while it ran' <<< "$msg" && [ ! -e "${G}/S1/unsealed.txt" ] \
+    && ! grep -q '^RUN$' <<< "$msg"; then
+    pass "$1 stops the step with exit 2"
+  else
+    fail "$1: exit ${rc}, unsealed result $([ -e "${G}/S1/unsealed.txt" ] && echo written || echo absent): ${msg}"
+  fi
+}
+expect_stop "a resource replaced between two checks" REPLACE_BEFORE_RECHECK=CCCC
+rc=0
+msg=$(GENOME_DIR="$G" RECIPE=5 REPLACE_AFTER_SEAL=AAAA bash "$STEP" 2>&1) || rc=$?
+if [ "$rc" -eq 2 ] && grep -q 'changed while it ran' <<< "$msg" && [ ! -e "${G}/S1/unsealed.txt" ]; then
+  pass "a resource replaced after the seal stops cache_unchanged with exit 2"
+else
+  fail "a resource replaced after the seal: exit ${rc}, unsealed result $([ -e "${G}/S1/unsealed.txt" ] && echo written || echo absent): ${msg}"
+fi
+expect "the run after them" RUN GENOME_DIR="$G" RECIPE=5
+if [ -e "${G}/S1/unsealed.txt" ]; then pass "a clean run writes its unsealed result"; else fail "a clean run wrote no unsealed result"; fi
 
 # A step that sets no CACHE_RECIPE cannot declare a run.
 rc=0

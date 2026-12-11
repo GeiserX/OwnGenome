@@ -259,10 +259,12 @@ jobs:
 
       # CLINVAR_NORM under -resume, with the real Nextflow: a ClinVar file
       # or reference .fai replaced at the same path, size and time runs it
-      # again, and a byte-identical copy does not.
+      # again, and a byte-identical copy does not; a file replaced after the
+      # launch digest fails the task, and A, then B, then A again publishes
+      # A's hits.
       - name: CLINVAR_NORM runs again for a file replaced at the same size and time
         if: steps.scope.outputs.run == 'true'
-        timeout-minutes: 5
+        timeout-minutes: 10
         env:
           NF_RESUME_REQUIRE: '1'
           OG: ${{ github.workspace }}/rust/target/release/og
