@@ -257,9 +257,12 @@ pub fn call_check(
         if tot != 0 {
             let ab = n[1..].iter().sum::<i128>() as f64 / tot as f64;
             let (lo, hi) = floor.het_ab;
-            let call = match genotype.as_ref().map(|g| g.alleles.len()) {
-                Some(1) => "haploid call",
-                _ => "homozygous call",
+            // Name the call as written: one allele, two equal alleles, or two
+            // different alternate alleles (1/2), which is no homozygote.
+            let call = match genotype.as_ref().map(|g| g.alleles.as_slice()) {
+                Some([_]) => "a haploid call",
+                Some([a, b]) if a != b => "an all-alternate call",
+                _ => "a homozygous call",
             };
             match balance {
                 Balance::Het if !(lo <= ab && ab <= hi) => why.push(format!(
@@ -267,7 +270,7 @@ pub fn call_check(
                     pycompat::fmt::fixed(ab, 2)
                 )),
                 Balance::AllAlt if ab < floor.hom_ab => why.push(format!(
-                    "alt reads {} of the depth on a {call}",
+                    "alt reads {} of the depth on {call}",
                     pycompat::fmt::fixed(ab, 2)
                 )),
                 _ => {}
@@ -1912,6 +1915,22 @@ mod tests {
         assert_eq!(why, ["alt reads 0.20 of the depth on a haploid call"]);
         let (weak, why, ..) = call_check("GT:GQ:DP:AD", "1:60:30:2,28", &f);
         assert!(!weak, "{why:?}");
+    }
+
+    #[test]
+    fn a_two_alt_call_is_not_named_homozygous() {
+        // 1/2 carries two different alternate alleles: weak on balance, as
+        // PGP_CALL says, but the reason must not call it a homozygote.
+        let f = ClinicalFloor::default();
+        let (weak, why, ..) = call_check("GT:GQ:DP:AD", "1/2:60:100:90,5,5", &f);
+        assert!(weak);
+        assert_eq!(
+            why,
+            ["alt reads 0.10 of the depth on an all-alternate call"]
+        );
+        let (weak, why, ..) = call_check("GT:AD", "1|1:5,15", &f);
+        assert!(weak);
+        assert_eq!(why, ["alt reads 0.75 of the depth on a homozygous call"]);
     }
 
     #[test]
