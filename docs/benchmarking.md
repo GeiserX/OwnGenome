@@ -43,7 +43,7 @@ export GENOME_DIR=/path/to/your/data
 ./scripts/03d-octopus.sh your_sample male
 ```
 
-GATK and FreeBayes also accept an `INTERVALS` environment variable to restrict calling to a specific region (see the chr22 example below). Strelka2 and TIDDIT always process the full genome.
+GATK and FreeBayes also accept an `INTERVALS` environment variable to restrict calling to a specific region (see the chr22 example below). Strelka2 and TIDDIT process the full genome; on an exome (`MODEL_TYPE=WES` with `CAPTURE_BED`, which `run-all.sh --model_type WES` passes), Strelka2 runs in its exome mode on the capture regions ([WES guide](wes-guide.md#needs-adjustment)).
 
 An alternative aligner is also available:
 
