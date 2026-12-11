@@ -135,8 +135,11 @@ process PYPGX {
       echo "--- Computing control statistics (VDR) ---"
       if ! pypgx compute-control-statistics \\
         VDR "\$CTRL" ${bam} --assembly GRCh38 2>&1; then
-        echo "WARNING: compute-control-statistics failed"
-        CTRL=""
+        # pypgx stops a copy-number call that has no control statistics, so
+        # no BAM-based gene can be called: mark them failed, run none.
+        echo "ERROR: compute-control-statistics failed: pypgx cannot call copy number without it, so the BAM-based genes are not called"
+        for GENE in \$BAM_GENES; do FAILED="\${FAILED} \${GENE}"; done
+        DOC_OK=false
       fi
     fi
 

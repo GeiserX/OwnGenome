@@ -1,0 +1,1 @@
+- pypgx (step 32): when `compute-control-statistics` fails, the step no longer says copy-number calling goes on without normalization. pypgx cannot call copy number without those statistics, so the step now says so, skips the BAM-based genes and lists them as failed. The Nextflow module does the same.
