@@ -210,7 +210,6 @@ file	{sample}/qc/{sample}.identity.tsv	03	IDENTITY_BIND	nextflow	tsv	experimenta
 file	{sample}/qc/somalier/{sample}.html	33	SOMALIER_RELATE	both	html	experimental	-	-
 file	{sample}/qc/somalier/{sample}.pairs.tsv	33	SOMALIER_RELATE	both	tsv	experimental	-	-
 file	{sample}/qc/somalier/{sample}.samples.tsv	33	SOMALIER_RELATE	both	tsv	experimental	-	-
-file	{sample}/qc/somalier/{sample}.somalier	33	SOMALIER	nextflow	bin	experimental	-	-
 file	{sample}/qc/somalier/{sample}.somalier_id	33	SOMALIER	nextflow	bin	internal	-	-
 file	{sample}/qc/verifybamid2/{sample}.Ancestry	33	VERIFYBAMID2	nextflow	bin	experimental	-	-
 file	{sample}/qc/verifybamid2/{sample}.log	33	VERIFYBAMID2	both	text	experimental	-	-
@@ -287,6 +286,7 @@ file	{sample}/{sample}_sex_check.tsv	16	INDEXCOV	nextflow	tsv	stable	nextflow	-
 param	input	-	-	-	-	stable	-	-
 param	outdir	-	-	-	-	stable	-	-
 param	allow_unfiltered	-	-	-	-	stable	-	-
+param	allow_unverified_identity	-	-	-	-	experimental	-	-
 param	publish_dir_mode	-	-	-	-	stable	-	-
 param	skip_trim	-	-	-	-	stable	-	-
 param	minimap2_index	-	-	-	-	stable	-	-

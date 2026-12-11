@@ -318,6 +318,7 @@ The pipeline does not anonymise anything: the outputs carry whatever identified 
 - **The input file name** is in the `##bcftools_viewCommand` and `##bcftools_normCommand` lines of the ClinVar VCFs, and can be in the command lines other tools print into their outputs.
 - **`pipeline_info/`** (report, timeline, trace) holds absolute paths of your machine, and the trace names each sample in its `name` and `tag` columns. `step_history/` holds neither, but it does say what ran on your box and when.
 - **The samplesheet's `sample` label** names every output folder and file.
+- **`.owngenome-identity/`** in the output folder holds each sample's identity record: the labels its inputs carried, digests of their headers, and the somalier sketch of its first input, a genotype fingerprint at about 17,000 sites. The pipeline makes the folder readable by you only and never puts it in a report or an export. Never share it.
 
 A neutral input removes the metadata that names you. Use a label that does not name you, name the file after it, and keep only the header lines the tools read. The recipe below lists the lines to keep and renames the sample column. A list of keys to delete would miss lines, because callers name them differently.
 
@@ -434,7 +435,30 @@ Before any analysis, `VCF_PRECHECK` counts the FILTER values of each sample. The
 
 ### One sample per VCF
 
-One samplesheet row is one sample, so a VCF given on a row must hold one sample column. `VCF_PRECHECK` stops the run, before any analysis, on a VCF with more than one (a joint-called family file, for example): the message names the sample count and the first five sample names, and prints the `bcftools view -s <name> -a -c 1` command that keeps one sample's column. That command writes a variant-only VCF, which is what the `vcf` column takes. A `gvcf` for the same row is split with `-s <name>` alone, so its reference blocks stay. `validate-setup.sh <sample>` applies the same rule to `vcf/<sample>.vcf.gz`, and fails when it cannot read that file's header.
+One samplesheet row is one sample, so a VCF given on a row must hold one sample column. `VCF_PRECHECK` stops the run, before any analysis, on a VCF with none (a sites-only file says nothing about a person), and on a VCF with more than one (a joint-called family file, for example): the message names the sample count and the first five sample names, and prints the `bcftools view -s <name> -a -c 1` command that keeps one sample's column. That command writes a variant-only VCF, which is what the `vcf` column takes. A `gvcf` for the same row is split with `-s <name>` alone, so its reference blocks stay. `validate-setup.sh <sample>` applies the same rule to `vcf/<sample>.vcf.gz`, and fails when it cannot read that file's header.
+
+### Which person each input is
+
+Before any step reads a supplied BAM, CRAM, VCF or gVCF, `IDENTITY_BIND` ties it to its row ([the design note](https://github.com/GeiserX/OwnGenome/blob/main/docs/design/sample-identity.md)):
+
+- by its label: a BAM or CRAM whose read groups name two samples, a VCF with no sample column, and a label that is another row's `sample` stop the run. Any other label, such as a vendor's `sample1` or kit number, is kept and logged as an alias of the row's sample;
+- with `--somalier_sites`, by somalier's genotypes: the first input of a sample is its anchor, and every later one (the VCF of a BAM+VCF row, a new file in a later run into the same `--outdir`) must be the same person. A whole-genome VCF is compared with `somalier relate --unknown`; an exome (`--model_type WES`) or chip VCF cannot be compared. When rows share a label, `IDENTITY_COHORT` compares them once every row is bound: two people keep the label, one person under two rows stops the run.
+
+Only a check that ran can stop the run:
+
+- With `--somalier_sites`, an input that is another person stops it. So does a pairing the genotypes cannot settle (too few shared sites or heterozygous sites, or an exome or chip VCF), unless you add `--allow_unverified_identity`.
+- Without `--somalier_sites`, nothing is compared. The label rules still apply, and a second input of a sample is accepted as not checked. The run log gives a WARNING that says how to turn the check on: install the sites file (`./scripts/setup.sh --sample-qc-data`) and pass it with `--somalier_sites`. `run-all.sh` passes it when step 33 (sample QC) runs.
+
+Each sample's status goes to `<sample>/qc/<sample>.identity.tsv`, in a code and in words, and to the head of both reports, og-live's QC card and the OwnHealth file's `qc.identity`:
+
+| Code | Head | Meaning |
+|---|---|---|
+| `verified` | verified | somalier's genotypes show the inputs are one person |
+| `single_source` | one input | one input: its label was read, and there was nothing to compare it with |
+| `not_checked` | NOT CHECKED | the genotypes were not compared, because the sites file was missing |
+| `inconclusive_override` | INCONCLUSIVE, accepted under the override | the check could not decide, and `--allow_unverified_identity` accepted the inputs |
+
+The last two are caveats: og-live flags them, and no report shows them as verified. The records go to `.owngenome-identity/` (see [Before you share outputs](#before-you-share-outputs)).
 
 ### Contig names and gVCF input
 

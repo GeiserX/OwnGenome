@@ -199,6 +199,8 @@ fn collect_folder(input: &Input, folder: Folder) -> Result<Value, String> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64());
+    let input_identity =
+        super::input_identity(Path::new(&input.sample_dir), &folder.index, &input.sample)?;
     let summary = Summary {
         sample: input.sample.clone(),
         generated_utc: time::utc_minute(now).unwrap_or_default(),
@@ -214,6 +216,10 @@ fn collect_folder(input: &Input, folder: Folder) -> Result<Value, String> {
     let Value::Object(m) = &mut v else {
         return Err("internal error: the summary is not an object".into());
     };
+    // Only when IDENTITY_BIND ran, so a folder without it keeps its summary.
+    if let (Some(status), Some(Value::Object(run))) = (input_identity, m.get_mut("run")) {
+        run.insert("input_identity".into(), Value::Str(status));
+    }
     m.insert(
         "not_run".into(),
         Value::Array(not_run.into_iter().map(Value::Str).collect()),

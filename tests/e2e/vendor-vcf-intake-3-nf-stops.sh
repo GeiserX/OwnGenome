@@ -21,13 +21,19 @@
 
 command -v nextflow >/dev/null || { fail "nextflow is not on PATH"; finish; }
 
-# only_precheck: true when VCF_PRECHECK is the only task the run started.
-only_precheck() {
+# only_checks PROCESS: true when the run started no task but the input checks
+# (VCF_PRECHECK and the sample identity binding, IDENTITY_*, which every
+# supplied VCF passes first: docs/design/sample-identity.md), and PROCESS
+# among them: no analysis task started.
+# shellcheck disable=SC2329  # called through check
+only_checks() {
   local others
-  others=$(trace_names | grep -v 'VCF_PRECHECK' | paste -sd' ' -)
-  [ -z "$others" ] || { echo "    tasks besides VCF_PRECHECK: ${others}"; return 1; }
-  trace_names | grep -q VCF_PRECHECK
+  others=$(trace_names | grep -vE 'VCF_PRECHECK|IDENTITY_(ROSTER|BIND|COHORT)' | paste -sd' ' -)
+  [ -z "$others" ] || { echo "    tasks besides the input checks: ${others}"; return 1; }
+  trace_names | grep -q "$1"
 }
+# shellcheck disable=SC2329  # called through check
+only_precheck() { only_checks VCF_PRECHECK; }
 
 # --- Ensembl contig names --------------------------------------------------------
 mkdir -p "${INTAKE}/ensembl"
@@ -112,11 +118,13 @@ sheet "${CASE_TMP}/joint.csv" "${INTAKE}/joint/${SAMPLE}.vcf.gz"
 nf_run joint "${CASE_TMP}/joint.csv" roh,mito_haplogroup
 LOG=$(cat "$NF_LOG")
 check "two samples: the run fails" test "$NF_RC" -ne 0
+# The sample identity binding reads the VCF's sample column before
+# VCF_PRECHECK does, and stops it in the same words.
 check "two samples: the message names the sample, the count and both names" \
-  has "Sample '${SAMPLE}': ${SAMPLE}\.vcf\.gz holds 2 samples \(${FIRST}, ${SAMPLE}_B\)" "$LOG"
+  has "sample '${SAMPLE}': (in[0-9]+/)?${SAMPLE}\.vcf\.gz holds 2 samples \(${FIRST}, ${SAMPLE}_B\)" "$LOG"
 check "two samples: the message prints the bcftools command that keeps one" \
   has "bcftools view -s ${FIRST} -a -c 1 -Oz -o ${FIRST}\.vcf\.gz ${SAMPLE}\.vcf\.gz" "$LOG"
-check "two samples: no analysis task started" only_precheck
+check "two samples: no analysis task started" only_checks IDENTITY_BIND
 
 # --- A GRCh37 chr1 length in the header ------------------------------------------------
 # The fixture call with only its chr1 ##contig line changed to GRCh37's length.

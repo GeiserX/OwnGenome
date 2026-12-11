@@ -28,8 +28,13 @@
 #     reads as another status's;
 #   - the record folder is the owner's only, and no output line names a
 #     sketch or the record folder;
-#   - IDENTITY_BIND's script: block, rendered as Nextflow would, runs the
-#     same and writes the status and the record.
+#   - a row is bound without the records this run's other rows published,
+#     and identity_cohort then keeps a placeholder two people's rows share
+#     and refuses one person under two rows; without a sites file it
+#     compares nothing and keeps the shared label with a WARNING;
+#   - IDENTITY_BIND's and IDENTITY_COHORT's script: blocks, rendered as
+#     Nextflow would, run the same and write the status, the record and the
+#     cohort's verdict.
 #
 # Needs og built for this machine (scripts/setup.sh --og, or OG=path/to/og).
 # Without og the test is skipped with a note; with OG_REQUIRED set, the skip
@@ -286,6 +291,69 @@ else
   fail "no sites file, roster collision: rc=${RC}: ${OUT}"
 fi
 
+# --- rows of one run: their own records only, then the cohort -----------------------
+# bind_alone NAME SAMPLE LABEL PERSON: SAMPLE's VCF bound in a genome folder
+# of its own, as a Nextflow task binds a row; sets OUT and RC.
+bind_alone() {
+  local d="${WORK}/alone-$1"
+  mkdir -p "$d"
+  vcf "${d}/in.vcf" "$3" "$4"
+  set +e
+  OUT=$(cd "$d" && IDENTITY_SITES="${WORK}/sites.vcf.gz" IDENTITY_REF="${WORK}/ref.fa" \
+    bash -c '. "$1"; shift; identity_row "$@"' _ "${REPO}/scripts/lib/identity.sh" \
+    "$2" "${d}/genome" "${d}/work" "${WORK}/cohort-roster.txt" "${PRIOR:-${d}/no-prior}" "${d}/status.tsv" \
+    "vcf=${d}/in.vcf" 2>&1)
+  RC=$?
+  set -e
+}
+printf 'CA\nCB\n' > "${WORK}/cohort-roster.txt"
+bind_alone a CA kit1 PCA
+# CB's task sees a run folder that already holds CA's record of this run:
+# it is left out, so CB's binding does not depend on which row finished first.
+PRIOR="${WORK}/alone-a/genome/.owngenome-identity" bind_alone b CB kit1 PCB; note
+if [ "$RC" -eq 0 ] && grep -q "binding input label 'kit1' as an alias of 'CB'" <<<"$OUT" &&
+   ! grep -q "also a label of 'CA'" <<<"$OUT" && [ ! -e "${WORK}/alone-b/genome/.owngenome-identity/CA" ]; then
+  pass "a row is bound without the records of the run's other rows"
+else
+  fail "row with the run's other records in the prior folder: rc=${RC}: ${OUT}"
+fi
+# cohort NAME: identity_cohort over the records of rows a and NAME; sets OUT, RC.
+cohort() {
+  local c="${WORK}/cohort-$1"
+  rm -rf "$c"
+  mkdir -p "${c}/genome/.owngenome-identity"
+  cp -R "${WORK}/alone-a/genome/.owngenome-identity/CA" "${WORK}/alone-$1/genome/.owngenome-identity/CB" \
+    "${c}/genome/.owngenome-identity/"
+  : > "$RELATE_LOG"
+  set +e
+  OUT=$(IDENTITY_SITES=${SITES-"${WORK}/sites.vcf.gz"} bash -c '. "$1"; shift; identity_cohort "$@"' _ \
+    "${REPO}/scripts/lib/identity.sh" "${c}/genome" "${c}/work" "${WORK}/cohort-roster.txt" 2>&1)
+  RC=$?
+  set -e
+}
+cohort b; note
+if [ "$RC" -eq 0 ] && grep -qx $'pairs\t1' <<<"$OUT" && [ "$(cat "$RELATE_LOG")" = 'relate unknown' ] &&
+   grep -q "samples 'CA' and 'CB' share the label 'kit1'; the genotypes show two people" <<<"$OUT"; then
+  pass "the cohort keeps a placeholder two people's rows share, relating their VCFs with --unknown"
+else
+  fail "cohort, two people: rc=${RC}, relate $(cat "$RELATE_LOG"): ${OUT}"
+fi
+bind_alone c CB kit1 PCA
+cohort c; note
+if [ "$RC" -ne 0 ] && grep -q "ERROR: sample 'CB': its input labelled 'kit1' is the same person as sample 'CA'" <<<"$OUT"; then
+  pass "the cohort refuses one person under two rows that share a placeholder"
+else
+  fail "cohort, one person: rc=${RC}: ${OUT}"
+fi
+SITES="" cohort c; note
+if [ "$RC" -eq 0 ] && [ ! -s "$RELATE_LOG" ] && grep -qx $'pairs\t1' <<<"$OUT" &&
+   grep -q "WARNING: samples 'CA' and 'CB' share the label 'kit1'; their genotypes were not compared (the run has no somalier sites file)" <<<"$OUT" &&
+   grep -q 'setup.sh --sample-qc-data' <<<"$OUT"; then
+  pass "without a sites file the cohort compares nothing and keeps the shared label as not checked"
+else
+  fail "cohort without sites: rc=${RC}, relate $(cat "$RELATE_LOG"): ${OUT}"
+fi
+
 # --- IDENTITY_BIND's script: block --------------------------------------------------
 # Rendered with the values Nextflow would give it; the Groovy specs list is
 # what the module builds from roles, inputs and indexes.
@@ -322,6 +390,38 @@ if [ "$RC" -eq 0 ] && grep -qx $'identity\tsingle_source' "${T2}/M.identity.tsv"
   pass "IDENTITY_BIND's block binds the row, writes the status without a label, and keeps the record private"
 else
   fail "IDENTITY_BIND's block: rc=${RC}: ${OUT} $(cat "${T2}/M.identity.tsv" 2>&1)"
+fi
+
+# --- IDENTITY_COHORT's script: block ------------------------------------------------
+# Rendered the same way, over the records of rows CA and CB (two people) as
+# Nextflow stages them: one folder per sample under records/.
+awk '
+  /^process IDENTITY_COHORT / { p = 1 }
+  p && /^    script:/ { s = 1; next }
+  s && /^    """/ { if (++q == 2) exit; next }
+  s && q == 1 { print }' "${REPO}/modules/local/identity/main.nf" > "${WORK}/cohort.groovy"
+sed -e "s|\${identity_lib}|identity.sh|g" -e "s|\${sites_path}|sites.vcf.gz|g" -e "s|\${allow}||g" \
+    -e "s|\${roster}|roster.txt|g" -e "s|\${task.process}|IDENTITY_COHORT|g" \
+    -e "s|\${task.container.replaceFirst(/^\[^:@\]+\[:@\]/, '')}|test|g" \
+    -e 's|\\\\|\\|g' -e 's|\\\$|$|g' "${WORK}/cohort.groovy" > "${WORK}/cohort.sh"
+if grep -n "[$]{" "${WORK}/cohort.sh" | grep -v '[$]{\(r\|og_tree\)}'; then
+  fail "IDENTITY_COHORT's block has a Groovy value this test does not render"
+fi
+T3=$(mktemp -d "${WORK}/nf.XXXXXX")
+mkdir -p "${T3}/records"
+cp -R "${WORK}/alone-a/genome/.owngenome-identity/CA" "${WORK}/alone-b/genome/.owngenome-identity/CB" "${T3}/records/"
+cp "${REPO}/scripts/lib/identity.sh" "${T3}/identity.sh"
+: > "${T3}/sites.vcf.gz"; printf 'CA\nCB\n' > "${T3}/roster.txt"
+set +e
+OUT=$(cd "$T3" && bash -euo pipefail "${WORK}/cohort.sh" 2>&1)
+RC=$?
+set -e
+note
+if [ "$RC" -eq 0 ] && grep -qx $'pairs\t1' "${T3}/cohort.tsv" && grep -q 'somalier: test' "${T3}/versions.yml" &&
+   grep -q "the genotypes show two people" <<<"$OUT"; then
+  pass "IDENTITY_COHORT's block settles the rows' shared label and writes its verdict"
+else
+  fail "IDENTITY_COHORT's block: rc=${RC}: ${OUT} $(cat "${T3}/cohort.tsv" 2>&1)"
 fi
 
 # --- what the lines may print -----------------------------------------------------

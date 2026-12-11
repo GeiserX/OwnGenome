@@ -34,6 +34,7 @@ include { REPORTING    } from './workflows/reporting'
 include { FAMILY       } from './workflows/family'
 include { ALIGNMENT_PRECHECK; GVCF_PRECHECK } from './modules/local/input_validation/main'
 include { VCF_PRECHECK } from './modules/local/vcf_precheck/main'
+include { IDENTITY_ROSTER; IDENTITY_BIND; IDENTITY_COHORT; identity_private } from './modules/local/identity/main'
 include { CRAM_TO_BAM  } from './modules/local/cram_archive/main'
 include { CRAM_ARCHIVE } from './modules/local/cram_archive/main'
 include { TRAITS_SITES } from './modules/local/traits/main'
@@ -676,6 +677,78 @@ workflow {
     ch_bam_call = ch_supplied_bam.filter { meta, bam, bai -> !alignment_vcf_ids.contains(meta.id) }
     ch_bam_given = ch_supplied_bam.filter { meta, bam, bai -> alignment_vcf_ids.contains(meta.id) }
 
+    // ─── Sample identity ────────────────────────────────────────────────
+    // docs/design/sample-identity.md. IDENTITY_BIND ties each input a row
+    // supplies (its BAM, or the BAM CRAM_TO_BAM wrote, then its VCF and
+    // gVCF) to the row's sample: by the label in its header, and with
+    // --somalier_sites by somalier's genotypes against the sample's first
+    // input. Its record goes to <outdir>/.owngenome-identity, a folder only
+    // the owner can read, created here before any task publishes into it.
+    // IDENTITY_COHORT then settles labels that rows of this run share, once
+    // every row is bound. Every supplied BAM, VCF and gVCF waits for it, so
+    // no step reads an input of the wrong person. FASTQ rows supply no
+    // labelled input: their BAM and VCF are named by the run. Without
+    // --somalier_sites nothing is compared: the label rules still apply, a
+    // row's second input is bound as not checked, and the log says so.
+    // A row's gVCF is checked first (GVCF_PRECHECK only reads it): a gVCF
+    // it refuses stops the run with its own message, before the row is
+    // bound. VCF_PRECHECK reads every VCF after the binding, as the called
+    // ones only exist then.
+    def identity_root = file("${params.outdir}/.owngenome-identity")
+    if (!workflow.preview) {
+        identity_private(identity_root, samplesheet_rows.collect { row -> row.sample }, file(params.outdir))
+    }
+    def identity_count = samplesheet_rows.collectEntries { row ->
+        [(row.sample): [row.bam || row.cram, row.vcf, row.gvcf].count { it }]
+    }
+    ch_identity_lib   = Channel.value(file("${projectDir}/scripts/lib/identity.sh", checkIfExists: true))
+    ch_identity_sites = Channel.value(params.somalier_sites ? file(params.somalier_sites, checkIfExists: true) : [])
+    IDENTITY_ROSTER(Channel.value(samplesheet_rows.collect { row -> row.sample }))
+    GVCF_PRECHECK(ch_gvcf_given, ch_reference_fai, ch_input_validator)
+    ch_gvcf_rows = ch_rows.filter { meta, row -> row.gvcf }
+        .map { meta, row -> [meta.id, meta, row] }
+        .join(GVCF_PRECHECK.out.gvcf.map { meta, gvcf, idx -> [meta.id] })
+        .flatMap { id, meta, row ->
+            [[meta, 1, 'vcf', file(row.vcf, checkIfExists: true), file(row.vcf_index, checkIfExists: true)],
+             [meta, 2, 'gvcf', file(row.gvcf, checkIfExists: true), file(row.gvcf_index, checkIfExists: true)]]
+        }
+    ch_identity_rows = ch_supplied_bam
+        .map { meta, bam, bai -> [meta, 0, 'bam', bam, bai] }
+        .mix(
+            ch_rows.filter { meta, row -> row.vcf && !row.gvcf }
+                .map { meta, row -> [meta, 1, 'vcf', file(row.vcf, checkIfExists: true), file(row.vcf_index, checkIfExists: true)] },
+            ch_gvcf_rows
+        )
+        .map { meta, order, role, f, index -> [groupKey(meta.id, identity_count[meta.id]), meta, order, role, f, index] }
+        .groupTuple()
+        .map { id, metas, orders, roles, files, indexes ->
+            // The alignment first: the first input of a new sample is its anchor.
+            def at = (0..<orders.size()).sort { i -> orders[i] }
+            [metas[0], at.collect { i -> roles[i] }, at.collect { i -> files[i] }, at.collect { i -> indexes[i] }]
+        }
+    IDENTITY_BIND(ch_identity_rows, IDENTITY_ROSTER.out.roster,
+        identity_root.exists() ? identity_root : [], ch_identity_sites,
+        ch_reference, ch_reference_fai, ch_identity_lib)
+    // The run log names a row whose inputs were not shown to be one person:
+    // paired but not compared (no sites file), or accepted under the
+    // override. The status file holds the same words for the reports.
+    IDENTITY_BIND.out.binding.subscribe { meta, status ->
+        def kv = status.readLines().collectEntries { l ->
+            def p = l.split('\t', 2)
+            p.size() == 2 ? [(p[0]): p[1]] : [:]
+        }
+        if (kv.identity == 'inconclusive_override' || (kv.identity == 'not_checked' && (kv.inputs ?: '0').toInteger() > 1)) {
+            log.warn "Sample '${meta.id}': input identity ${kv.note}"
+        }
+    }
+    IDENTITY_COHORT(IDENTITY_BIND.out.record.collect(), IDENTITY_ROSTER.out.roster, ch_identity_sites, ch_identity_lib)
+    ch_identity_ok = IDENTITY_COHORT.out.done.first()
+    ch_bam_call   = ch_bam_call.combine(ch_identity_ok).map { meta, bam, bai, ok -> [meta, bam, bai] }
+    ch_bam_given  = ch_bam_given.combine(ch_identity_ok).map { meta, bam, bai, ok -> [meta, bam, bai] }
+    ch_vcf_given  = ch_vcf_given.combine(ch_identity_ok).map { meta, vcf, idx, ok -> [meta, vcf, idx] }
+    ch_gvcf_row_vcf = GVCF_PRECHECK.out.vcf.combine(ch_identity_ok).map { meta, vcf, idx, ok -> [meta, vcf, idx] }
+    ch_gvcf_given_checked = GVCF_PRECHECK.out.gvcf.combine(ch_identity_ok).map { meta, gvcf, idx, ok -> [meta, gvcf, idx] }
+
     // ═══════════════════════════════════════════════════════════════════
     // WORKFLOW 0: UPSTREAM — FASTQ to BAM, sex check, BAM to VCF and gVCF
     // ═══════════════════════════════════════════════════════════════════
@@ -690,9 +763,9 @@ workflow {
 
     // Every sample's VCF: the one given, or the one DeepVariant called; and
     // its gVCF, when the samplesheet gives one or DeepVariant wrote one
-    GVCF_PRECHECK(ch_gvcf_given, ch_reference_fai, ch_input_validator)
-    ch_vcf_input = ch_vcf_given.mix(GVCF_PRECHECK.out.vcf, UPSTREAM.out.vcf)
-    ch_gvcf = GVCF_PRECHECK.out.gvcf.mix(UPSTREAM.out.gvcf)
+    // (GVCF_PRECHECK ran before the binding, in Sample identity above.)
+    ch_vcf_input = ch_vcf_given.mix(ch_gvcf_row_vcf, UPSTREAM.out.vcf)
+    ch_gvcf = ch_gvcf_given_checked.mix(UPSTREAM.out.gvcf)
 
     // ─── Input check ────────────────────────────────────────────────────
     // VCF_PRECHECK reads each VCF once before any analysis. Three problems
@@ -1555,6 +1628,8 @@ workflow {
         .join(ch_mocha_summary.map                { meta, f -> [meta.id, f] }, remainder: true)
         .join(ch_locityper.map                    { meta, f -> [meta.id, f] }, remainder: true)
         .join(ch_couple_tables.map                { meta, f -> [meta.id, f] }, remainder: true)
+        // the input identity status (IDENTITY_BIND): the report head shows it
+        .join(IDENTITY_BIND.out.binding.map       { meta, f -> [meta.id, f] }, remainder: true)
         .filter { items -> items[1] != null }
         .map { items -> [items[1], items[2], items[3..-1].collectMany { f -> (f instanceof List ? f : [f]) }.findAll { f -> f != null } + report_assets] }
         // The sample's gVCF and its index (DEEPVARIANT's, or the samplesheet's
@@ -1598,6 +1673,9 @@ workflow {
             VCF_PRECHECK.out.versions,
             GVCF_PRECHECK.out.versions,
             ALIGNMENT_PRECHECK.out.versions,
+            IDENTITY_ROSTER.out.versions,
+            IDENTITY_BIND.out.versions,
+            IDENTITY_COHORT.out.versions,
             PGX.out.versions,
             ANNOTATION.out.versions,
             CLINICAL.out.versions,

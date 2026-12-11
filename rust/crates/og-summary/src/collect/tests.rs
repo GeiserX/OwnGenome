@@ -583,3 +583,50 @@ fn run_all_steps_are_the_recorded_rows_of_steps_tsv() {
     got.sort_unstable();
     assert_eq!(got, want);
 }
+
+#[test]
+fn the_input_identity_status_comes_from_the_samples_own_file_only() {
+    let d = Dir::new("input-identity");
+    let dir = d.0.join("S");
+    std::fs::create_dir_all(&dir).unwrap();
+    let status = || input_identity(&dir, &scan::FolderIndex::walk(&dir), "S");
+    // No IDENTITY_BIND: no status.
+    assert_eq!(status(), Ok(None));
+    d.put(
+        "S/qc/S.identity.tsv",
+        "key\tvalue\nsample\tS\nidentity\tinconclusive_override\ninputs\t2\n",
+    );
+    assert_eq!(status(), Ok(Some("inconclusive_override".to_owned())));
+    for code in ["verified", "single_source", "not_checked"] {
+        d.put(
+            "S/qc/S.identity.tsv",
+            format!("key\tvalue\nsample\tS\nidentity\t{code}\ninputs\t2\n"),
+        );
+        assert_eq!(status(), Ok(Some(code.to_owned())));
+    }
+    // Another sample's status file is refused, never shown as this one's.
+    d.put(
+        "S/qc/S.identity.tsv",
+        "key\tvalue\nsample\tT\nidentity\tverified\n",
+    );
+    assert!(status().unwrap_err().contains("names sample 'T', not 'S'"));
+    d.put(
+        "S/qc/S.identity.tsv",
+        "key\tvalue\nsample\tS\nidentity\tmaybe\n",
+    );
+    assert!(
+        status()
+            .unwrap_err()
+            .contains("unknown identity status 'maybe'")
+    );
+    // A code of an older draft is unknown too, never read as verified.
+    d.put(
+        "S/qc/S.identity.tsv",
+        "key\tvalue\nsample\tS\nidentity\tchecked\n",
+    );
+    assert!(
+        status()
+            .unwrap_err()
+            .contains("unknown identity status 'checked'")
+    );
+}

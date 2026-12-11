@@ -17,11 +17,13 @@ command -v nextflow >/dev/null || { fail "nextflow is not on PATH"; finish; }
 SPOT="${G}/spotcheck"
 mkdir -p "$SPOT"
 
-# only_precheck: true when VCF_PRECHECK is the only task the run started.
+# only_precheck: true when VCF_PRECHECK started and no task but the input
+# checks did (VCF_PRECHECK and the sample identity binding, IDENTITY_*,
+# which every supplied VCF passes first: docs/design/sample-identity.md).
 only_precheck() {
   local others
-  others=$(trace_names | grep -v 'VCF_PRECHECK' | paste -sd' ' -)
-  [ -z "$others" ] || { echo "    tasks besides VCF_PRECHECK: ${others}"; return 1; }
+  others=$(trace_names | grep -vE 'VCF_PRECHECK|IDENTITY_(ROSTER|BIND|COHORT)' | paste -sd' ' -)
+  [ -z "$others" ] || { echo "    tasks besides the input checks: ${others}"; return 1; }
   trace_names | grep -q VCF_PRECHECK
 }
 

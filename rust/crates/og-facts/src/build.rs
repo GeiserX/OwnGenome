@@ -2613,6 +2613,15 @@ pub fn build(
         ("coverage", Value::Array(cover)),
         ("facts", Value::Array(std::mem::take(&mut ctx.facts))),
     ]);
+    let mut doc = doc;
+    // The input identity status of og identity (docs/design/sample-identity.md),
+    // when the run bound the inputs. Only `verified` says the genotypes tie
+    // the inputs to one person; `not_checked` (no sites file, nothing was
+    // compared) and `inconclusive_override` (the check could not decide, and
+    // the run was told to accept) are caveats the importer must show.
+    if let Some(status) = text(&summary, &["run", "input_identity"]) {
+        put(&mut doc, "qc", obj([("identity", s(status))]));
+    }
     Ok(Built {
         doc,
         warnings: ctx.warnings,

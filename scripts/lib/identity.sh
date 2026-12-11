@@ -2,7 +2,7 @@
 # identity.sh: tie an input to the sample a step works for
 # (docs/design/sample-identity.md). og identity decides; this file runs the
 # tools it needs around it. Nextflow's IDENTITY_BIND (modules/local/identity)
-# sources it; it parses under bash 3.2.
+# and IDENTITY_COHORT source it; it parses under bash 3.2.
 #
 #   identity_check SAMPLE ROLE INPUT GENOME_DIR WORK [ROSTER] [HEADER]
 #     og identity plan reads INPUT's label (ROLE bam, cram, vcf or gvcf) and
@@ -28,7 +28,19 @@
 #     .owngenome-identity folder, or a missing path), and writes STATUS: the
 #     sample's identity status for the report (verified, single_source,
 #     not_checked or inconclusive_override) and its note, the status in
-#     words, with no label or genotype.
+#     words, with no label or genotype. PRIOR's records of the other
+#     samples in ROSTER are left out: rows of one run do not wait for each
+#     other, and identity_cohort settles them.
+#   identity_cohort GENOME_DIR WORK ROSTER
+#     Once every row of a Nextflow run is bound: og identity cohort plan
+#     names each pair of ROSTER's samples whose records share a label,
+#     somalier relate compares their anchors' sketches (one call per pair,
+#     with --sites, --unknown when og says so), and og identity cohort
+#     decide keeps a label two people share and refuses one person under
+#     two rows. Without IDENTITY_SITES nothing is compared: decide gets
+#     --no-sites and keeps each shared label as not checked, with a
+#     WARNING. Prints "pairs<TAB>N"; a refusal is og's ERROR line and
+#     return 1.
 #
 # The tools run through two hooks a caller may define again: identity_og ARGS
 # runs `og ARGS`, identity_somalier CMD... runs CMD where somalier is. Paths
@@ -81,11 +93,21 @@ identity_check() {
 }
 
 identity_row() {
-  local sample=$1 genome=$2 work=$3 roster=$4 prior=$5 status_file=$6 spec role file index out status="" note=""
+  local sample=$1 genome=$2 work=$3 roster=$4 prior=$5 status_file=$6 spec role file index out status="" note="" dir other
   shift 6
   mkdir -p "${genome}/.owngenome-identity" "$work"
   chmod 700 "${genome}/.owngenome-identity" "$work"
-  if [ -d "$prior" ]; then cp -R "${prior}/." "${genome}/.owngenome-identity/"; fi
+  # Earlier runs' records, but not those of this run's other rows: a row
+  # never waits for another, so what it would see of them depends on which
+  # finished first. IDENTITY_COHORT settles the labels the rows share.
+  if [ -d "$prior" ]; then
+    for dir in "$prior"/*; do
+      [ -d "$dir" ] || continue
+      other=${dir##*/}
+      if [ "$other" != "$sample" ] && [ -n "$roster" ] && grep -qxF -- "$other" "$roster"; then continue; fi
+      cp -R "$dir" "${genome}/.owngenome-identity/"
+    done
+  fi
   for spec in "$@"; do
     role=${spec%%=*}
     file=${spec#*=}
@@ -102,4 +124,32 @@ identity_row() {
   done
   printf 'key\tvalue\nsample\t%s\nidentity\t%s\ninputs\t%s\nnote\t%s\n' "$sample" "${status:-not_checked}" "$#" \
     "${note:-NOT CHECKED: no input was bound}" > "$status_file"
+}
+
+identity_cohort() {
+  local genome=$1 work=$2 roster=$3 key a b ska skb method n=0 log plan
+  local -a pairs unknown
+  pairs=()
+  log="${work}/cohort.log"
+  mkdir -p "$work"
+  chmod 700 "$work"
+  : > "$log"
+  plan=$(identity_og identity cohort plan --genome-dir "$genome" --roster "$roster") || return 1
+  while IFS=$'\t' read -r key a b ska skb method; do
+    [ "$key" = pair ] && [ "$ska" != - ] && [ "$skb" != - ] && [ "$method" != none ] &&
+      [ -n "${IDENTITY_SITES:-}" ] || continue
+    n=$((n + 1))
+    unknown=()
+    [ "$method" != unknown ] || unknown=(--unknown)
+    # One call per pair, with --sites: as in identity_check.
+    if ! identity_somalier somalier relate ${unknown[@]+"${unknown[@]}"} --sites "$IDENTITY_SITES" -o "${work}/cohort-${n}." \
+        "$ska" "$skb" >> "$log" 2>&1; then
+      echo "ERROR: samples '${a}' and '${b}': somalier relate failed; their inputs could not be compared" >&2
+      return 1
+    fi
+    pairs+=(--pairs "${a}:${b}=${work}/cohort-${n}.pairs.tsv")
+  done <<<"$plan"
+  [ -n "${IDENTITY_SITES:-}" ] || pairs+=(--no-sites)
+  if [ "${OG_IDENTITY_UNVERIFIED:-}" = accept ]; then pairs+=(--allow-unverified); fi
+  identity_og identity cohort decide --genome-dir "$genome" --roster "$roster" ${pairs[@]+"${pairs[@]}"}
 }

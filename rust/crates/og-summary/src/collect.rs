@@ -539,6 +539,44 @@ fn with_mtime(path: &str, rel: String, data: Data) -> Read {
     Ok(Some((rel, t, data)))
 }
 
+/// The input identity status `IDENTITY_BIND` wrote to
+/// `qc/<sample>.identity.tsv` (docs/design/sample-identity.md): `verified`,
+/// `single_source`, `not_checked` or `inconclusive_override`, the codes of
+/// og identity's `Status`. None when the run did not bind the sample's
+/// inputs. A file that names another sample, or a status
+/// this reader does not know, is an error: the summary is not written.
+pub fn input_identity(
+    dir: &Path,
+    index: &FolderIndex,
+    sample: &str,
+) -> Result<Option<String>, String> {
+    let p = dir.join(format!("qc/{sample}.identity.tsv"));
+    let Some(text) = read_optional(index, &p)? else {
+        return Ok(None);
+    };
+    let field = |key: &str| {
+        text.lines()
+            .filter_map(|l| l.split_once('\t'))
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| v.trim_end_matches('\r'))
+    };
+    if field("sample") != Some(sample) {
+        return Err(format!(
+            "{}: names sample '{}', not '{sample}'",
+            p.display(),
+            field("sample").unwrap_or("")
+        ));
+    }
+    match field("identity").and_then(og_identity::bind::Status::parse) {
+        Some(status) => Ok(Some(status.as_str().to_owned())),
+        None => Err(format!(
+            "{}: unknown identity status '{}'",
+            p.display(),
+            field("identity").unwrap_or("")
+        )),
+    }
+}
+
 /// The text of a file that may not be there: `None` when it is no file,
 /// an error when it is one and cannot be read.
 fn read_optional(index: &FolderIndex, p: &Path) -> Result<Option<String>, String> {

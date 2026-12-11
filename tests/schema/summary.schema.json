@@ -240,6 +240,14 @@
       "string",
       "null"
      ]
+    },
+    "input_identity": {
+     "enum": [
+      "verified",
+      "single_source",
+      "not_checked",
+      "inconclusive_override"
+     ]
     }
    }
   },

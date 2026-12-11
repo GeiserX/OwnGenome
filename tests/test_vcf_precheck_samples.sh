@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One samplesheet row is one sample: a VCF with more than one sample column
-# is refused at intake, with the count and the names, and a single-sample VCF
-# goes on. The same block refuses a VCF whose ##contig lengths are not
+# is refused at intake, with the count and the names, a sites-only VCF (no
+# sample column) is refused too, and a single-sample VCF goes on. The same block refuses a VCF whose ##contig lengths are not
 # GRCh38's (a GRCh37 file named the chr way or the Ensembl way), and lets a
 # GRCh38 header through. A header without contig lengths gets its REF bases
 # compared with the reference instead: more than 5% of the first 1000
@@ -308,10 +308,12 @@ for format in GT GT:DP:GQ DP:GQ . XGT:DP; do
     fail "VCF_PRECHECK on FORMAT $format: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
   fi
 done
+# A sites-only VCF holds no one's genotypes and no label to tie to the row
+# (docs/design/sample-identity.md): refused, naming the sample.
 cut -f1-8 "${FIX}/one_sample.vcf" > "${WORK}/sites-only.vcf"
 run_precheck "${WORK}/sites-only.vcf"
-if [ "$RC" -eq 0 ] && grep -q 'FILTER counts PASS=3' <<<"$OUT"; then
-  pass "VCF_PRECHECK preserves a sites-only VCF"
+if [ "$RC" -ne 0 ] && grep -q "has no sample column" <<<"$OUT" && ! grep -q 'FILTER counts' <<<"$OUT"; then
+  pass "VCF_PRECHECK refuses a VCF with no sample column"
 else
   fail "VCF_PRECHECK on sites-only VCF: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
 fi

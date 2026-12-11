@@ -35,7 +35,9 @@
     and the other steps read every column, so the results would mix people
     or cover one of them without saying so. A VCF with more than one
     sample stops here, with the sample count, the first five names and the
-    bcftools command that keeps one of them.
+    bcftools command that keeps one of them. So does a VCF with no sample
+    column: a sites-only file has no genotype of anyone, and no label to
+    tie to the row (docs/design/sample-identity.md).
 
     Genotype order. If GT is present, it must be the first FORMAT key.
     Several readers take the first sample value as the genotype, so a
@@ -103,6 +105,14 @@ process VCF_PRECHECK {
     # One sample per row: the #CHROM columns after FORMAT are the samples
     awk -F'\\t' '/^#CHROM/ { for (i = 10; i <= NF; i++) print \$i }' header.txt > samples.txt
     N_SAMPLES=\$(wc -l < samples.txt | tr -d ' ')
+    if [ "\${N_SAMPLES}" -eq 0 ]; then
+        {
+            echo "ERROR: Sample '${meta.id}': ${vcf.name} has no sample column: its #CHROM line ends at INFO"
+            echo "or FORMAT, so it holds no genotype of anyone. Give the VCF your caller wrote for this"
+            echo "sample, with its genotype column."
+        } >&2
+        exit 1
+    fi
     if [ "\${N_SAMPLES}" -gt 1 ]; then
         NAMES=\$(awk 'NR <= 5' samples.txt | paste -sd, - | sed 's/,/, /g')
         if [ "\${N_SAMPLES}" -gt 5 ]; then NAMES="\${NAMES}, ..."; fi

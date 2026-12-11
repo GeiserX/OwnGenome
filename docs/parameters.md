@@ -13,6 +13,7 @@ Define where the pipeline should find input data and save output data.
 | `--input` | none | Path to comma-separated samplesheet: sample, then fastq_1,fastq_2 (aligned and called), or bam,bam_index (called), or vcf,vcf_index (a VCF with one sample) with an optional bam,bam_index; sex (male or female) is required on every row that is called and when expansion_hunter is enabled. A row can also give cram,crai instead of the BAM, and gvcf,gvcf_index beside the VCF; every column: [Samplesheet Format](nextflow.md#samplesheet-format). |
 | `--outdir` | `./results` | The output directory where results will be saved. |
 | `--allow_unfiltered` | `false` | Treat FILTER `.` as PASS in a working copy of a VCF with no PASS records. Unfiltered `chip-to-vcf.sh` exports get an automatic PASS copy for clinical filter and slivar. Nextflow PGx on these exports requires this option. |
+| `--allow_unverified_identity` | `false` | Accept an input whose genotypes somalier compared but could not tie to its sample: too few shared sites or hets, an exome or chip VCF paired with another input, or a shared label whose other sample has no record. Every report then shows the status "INCONCLUSIVE, accepted under the override". Without `--somalier_sites` nothing is compared and this is not needed: the inputs are accepted as not checked. A label that names another row, or an input that is another person, still stops the run. [Which person each input is](nextflow.md#which-person-each-input-is). |
 | `--publish_dir_mode` | `copy` | Method used to save pipeline results to output directory. One of: `symlink`, `rellink`, `link`, `copy`, `copyNoFollow`, `move`. |
 
 ## Reads to VCF
@@ -127,7 +128,7 @@ Paths to clinical and population genetics reference data.
 | `--delly_exclude` | none | Optional Delly exclude map, passed as `delly sr -x` (for example Delly's excludeTemplates/human.hg38.excl.tsv). |
 | `--manta_call_regions` | none | Optional bgzipped BED of the regions Manta calls on, passed as `configManta.py --callRegions`; its .tbi must sit beside it. For example chr1-22, X and Y, which keeps Manta off the ALT, decoy and unplaced contigs. |
 | `--cytoband` | none | UCSC GRCh38 chromosome bands (cytoBand.hg38.txt, chr1-22, X and Y), passed as `telomerehunter2 -b`. Without it the run passes the copy the repository ships, `assets/reference/cytoBand.hg38.txt` (the file scripts/setup.sh installs). |
-| `--somalier_sites` | none | somalier's GRCh38 sites VCF (sites.hg38.vcf.gz; scripts/setup.sh installs it under reference/somalier/). Required by sample_qc. |
+| `--somalier_sites` | none | somalier's GRCh38 sites VCF (sites.hg38.vcf.gz; scripts/setup.sh installs it under reference/somalier/). Required by sample_qc. With it, the input identity check compares the genotypes of each sample's inputs; without it, a sample's second input is accepted as not checked. |
 | `--verifybamid2_panel` | none | Folder holding VerifyBamID2's marker panel, the .UD, .mu and .bed files of one prefix (scripts/setup.sh installs the 1000 Genomes 100k GRCh38 panel under reference/verifybamid2/). Required by sample_qc. |
 | `--freemix_warn` | `0.03` | VerifyBamID2's FREEMIX (estimated share of reads from another person) above which sample_qc reports possible contamination. A warning only; it never stops the run. |
 
