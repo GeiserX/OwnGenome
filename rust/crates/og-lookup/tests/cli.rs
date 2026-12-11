@@ -116,6 +116,14 @@ fn a_site_reads_the_gvcf_as_the_python_did() {
         "{out}"
     );
     assert!(
+        out.contains(
+            "genotype: A/A (homozygous reference, inside the reference block chr7:100-200)\n  \
+             copy number: not checked; the genotype is read from the small-variant calls with \
+             two copies assumed"
+        ),
+        "{out}"
+    );
+    assert!(
         out.contains("lowest depth in the block 31") && out.contains("genotype quality 50"),
         "{out}"
     );

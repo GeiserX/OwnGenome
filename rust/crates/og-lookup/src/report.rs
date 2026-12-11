@@ -172,6 +172,12 @@ fn biologically_haploid(chrom: &str, pos: u64, summary: Option<&Summary>) -> boo
     !matches!(summary::inferred_sex(summary), Some("female"))
 }
 
+/// Said under a homozygous or homozygous-reference genotype: the gVCF holds
+/// only small-variant calls, and og lookup reads no copy-number or SV output.
+const TWO_COPIES_ASSUMED: &str = "copy number: not checked; the genotype is read from \
+     the small-variant calls with two copies assumed, and a deletion of one copy would read the \
+     same (see the structural-variant and copy-number sections of the report)";
+
 /// The genotype lines of one position of the gVCF.
 fn site_genotype(
     gvcf: &Region,
@@ -220,6 +226,9 @@ fn site_genotype(
         .unwrap_or(&cover[0]);
     let (bases, phased) = r.bases()?;
     let mut lines = Vec::new();
+    // A homozygous or homozygous-reference line from the small-variant calls
+    // alone: a deletion of one copy reads the same.
+    let mut two_copies_assumed = false;
     let at = format!("{}:{}-{}", contig_name(&r.chrom), r.pos, r.end);
     if let Some(problem) = call_problem(r)
         && bases.iter().any(Option::is_some)
@@ -255,6 +264,7 @@ fn site_genotype(
                 if idx.len() == 1 && biologically_haploid(chrom, pos, summary) {
                     "hemizygous reference"
                 } else {
+                    two_copies_assumed = true;
                     "homozygous reference"
                 }
             } else {
@@ -266,6 +276,7 @@ fn site_genotype(
             ));
         }
     } else if r.pos != pos {
+        two_copies_assumed = zygosity(&bases) == "homozygous";
         lines.push(format!(
             "genotype: this position lies inside the variant called at {}:{} {}>{}, genotype {} ({})",
             contig_name(&r.chrom),
@@ -276,6 +287,7 @@ fn site_genotype(
             zygosity(&bases)
         ));
     } else {
+        two_copies_assumed = zygosity(&bases) == "homozygous";
         let alts = r.real_alts().join(",");
         lines.push(format!(
             "genotype: {} ({}; REF {}, ALT {})",
@@ -284,6 +296,9 @@ fn site_genotype(
             r.ref_,
             if alts.is_empty() { "." } else { &alts }
         ));
+    }
+    if two_copies_assumed && !biologically_haploid(chrom, pos, summary) {
+        lines.push(TWO_COPIES_ASSUMED.into());
     }
     lines.push(format!("evidence: {}", depth_text(r)));
     if filtered(r) {
@@ -762,6 +777,45 @@ mod tests {
         assert_eq!(
             dip[0],
             "genotype: A/A (homozygous reference, inside the reference block chr1:100-200)"
+        );
+    }
+
+    #[test]
+    fn homozygous_lines_say_a_one_copy_deletion_is_not_checked() {
+        let rec = |l: &str| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap();
+        let g = Region {
+            csq: Csq::default(),
+            records: vec![
+                rec("chr1\t100\t.\tA\t<*>\t0\t.\tEND=200\tGT:GQ:MIN_DP\t0/0:50:25"),
+                rec("chr1\t300\t.\tC\tT\t50\tPASS\t.\tGT:DP:GQ\t1/1:30:50"),
+                rec("chr1\t400\t.\tC\tT\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50"),
+                rec("chrM\t500\t.\tA\tG\t50\tPASS\t.\tGT:DP:GQ\t1/1:900:50"),
+                rec("chrX\t101399700\t.\tC\t<*>\t0\t.\tEND=101399800\tGT:GQ:MIN_DP\t0:50:25"),
+            ],
+        };
+        let caveat = "copy number: not checked; the genotype is read from the small-variant calls \
+                      with two copies assumed, and a deletion of one copy would read the same";
+        let hom_ref = site_genotype(&g, "1", 150, "A", None).unwrap();
+        assert!(hom_ref[0].contains("(homozygous reference"), "{hom_ref:?}");
+        assert!(hom_ref[1].starts_with(caveat), "{hom_ref:?}");
+        assert!(hom_ref[2].starts_with("evidence: "), "{hom_ref:?}");
+        let hom_alt = site_genotype(&g, "1", 300, "C", None).unwrap();
+        assert!(hom_alt[0].contains("(homozygous;"), "{hom_alt:?}");
+        assert!(hom_alt[1].starts_with(caveat), "{hom_alt:?}");
+        let het = site_genotype(&g, "1", 400, "C", None).unwrap();
+        assert!(!het.iter().any(|l| l.starts_with("copy number")), "{het:?}");
+        let mt = site_genotype(&g, "M", 500, "A", None).unwrap();
+        assert!(!mt.iter().any(|l| l.starts_with("copy number")), "{mt:?}");
+        let hemi = site_genotype(&g, "X", 101_399_747, "C", None).unwrap();
+        assert!(hemi[0].contains("(hemizygous reference"), "{hemi:?}");
+        assert!(
+            !hemi.iter().any(|l| l.starts_with("copy number")),
+            "{hemi:?}"
+        );
+        let none = site_genotype(&g, "1", 250, "A", None).unwrap();
+        assert!(
+            !none.iter().any(|l| l.starts_with("copy number")),
+            "{none:?}"
         );
     }
 
