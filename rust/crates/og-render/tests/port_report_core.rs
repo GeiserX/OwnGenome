@@ -175,6 +175,18 @@ fn the_release_stands_next_to_the_commit_in_both_reports() {
 }
 
 #[test]
+fn an_empty_commit_is_unknown_in_both_reports() {
+    for manifest in [
+        r#"["run", "git_commit", ""]"#,
+        r#"["run", "git_commit", null]"#,
+    ] {
+        let (txt, page) = render_both(&summary("", manifest, ""));
+        assert!(txt.contains("(pipeline commit unknown, 0 images)"), "{txt}");
+        assert!(page.contains("Pipeline commit: unknown"));
+    }
+}
+
+#[test]
 fn every_summary_key_is_in_exactly_one_section() {
     let keys: Vec<&str> = summary_keys().map(|s| s.key).collect();
     assert_eq!(keys.len(), 49);
