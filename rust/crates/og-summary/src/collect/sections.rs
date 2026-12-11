@@ -141,6 +141,14 @@ fn kv_json(rows: &IndexMap<String, Option<String>>) -> IndexMap<String, Value> {
 
 // --- coverage (step 16b, mosdepth) -----------------------------------------------------
 
+/// What may make an exome read under 10x over its capture regions, and what
+/// to check. Low depth alone does not tell which cause it is. The reports,
+/// the live page and og facts say it; step 16b prints the same words.
+pub const THIN_EXOME_CAUSES: &str = "Low depth there has more than one cause: too little \
+sequencing, a capture that did not work, or a capture BED from another build than the reads \
+(a GRCh37/hg19 BED on this GRCh38 run). Check the build of the BED, and if it is not GRCh38, \
+call the exome again with the kit's GRCh38 BED (docs/wes-guide.md).";
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Coverage {
     /// The `mean` of the `total` row, the last one when there are several;

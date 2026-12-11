@@ -20,7 +20,9 @@
 #      unknown model, WES without sample_qc, WES with --intervals, a capture
 #      BED whose contigs are not the reference's (plain and bgzipped), and a
 #      chr-named BED of another build: an interval past the end of its
-#      contig in the reference, or a header that names hg19.
+#      contig in the reference (also served over HTTP, as a BED in object
+#      storage is read), a header that names hg19, or a track line that
+#      declares db=hg19 while its description names hg38.
 # The options checked in 1 and 3 are built by one function per module that
 # both the script and the stub call, so a change to what runs shows here.
 # The stubs only touch files; nothing here needs a database or an image.
@@ -38,6 +40,9 @@ printf 'chr1\t1000\t2000\tEXON1\nchr2\t5000\t5300\tEXON2\n' > "$PAST"
 # chr names and intervals that fit, under a track line that names hg19
 TAGGED="${CASE_TMP}/capture_hg19_tag.bed"
 printf 'track name=kit db=hg19\nchr1\t2\t8\tEXON1\n' > "$TAGGED"
+# a track line that declares hg19, with hg38 named only in its description
+DECLARED="${CASE_TMP}/capture_db_hg19.bed"
+printf 'track name=kit db=hg19 description="convert to hg38"\nchr1\t2\t8\tEXON1\n' > "$DECLARED"
 # The same regions named as b37 names them ('1', not 'chr1')
 NOCHR="${CASE_TMP}/capture_nochr.bed"
 printf '1\t1000\t2000\tEXON1\n2\t5000\t5300\tEXON2\n' > "$NOCHR"
@@ -169,9 +174,35 @@ check "WES, a chr-named BED past chr1's end: the message names liftOver" has "hg
 
 stub_run hg19-tag --model_type WES --capture_bed "$TAGGED" --tools mosdepth,sample_qc,hla_typing
 check "WES, a BED whose header names hg19: the run stops (exit ${RC})" test "$RC" -ne 0
-check "WES, a BED whose header names hg19: the message says so" has "its header names another build" "$LOG"
+check "WES, a BED whose header names hg19: the message says so" has "its header declares another build" "$LOG"
 
-for n in no-bed bed-only bad-model no-qc intervals nochr nochr-gz past-end hg19-tag; do
+stub_run db-hg19 --model_type WES --capture_bed "$DECLARED" --tools mosdepth,sample_qc,hla_typing
+check "WES, db=hg19 with hg38 in the description: the run stops (exit ${RC})" test "$RC" -ne 0
+check "WES, db=hg19 with hg38 in the description: the message names the line" \
+  has 'its header declares another build than the reference \(GRCh38\): "track name=kit db=hg19' "$LOG"
+
+# A BED that is not a local file (object storage, here HTTP) is checked too.
+PORT_FILE="${CASE_TMP}/http.port"
+rm -f "$PORT_FILE"
+python3 -c '
+import http.server, socketserver, sys, functools
+handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=sys.argv[1])
+handler.log_message = lambda *a: None
+with socketserver.TCPServer(("127.0.0.1", 0), handler) as httpd:
+    open(sys.argv[2], "w").write(str(httpd.server_address[1]))
+    httpd.serve_forever()
+' "$CASE_TMP" "$PORT_FILE" &
+HTTP_PID=$!
+for _ in $(seq 50); do [ -s "$PORT_FILE" ] && break; sleep 0.1; done
+stub_run past-end-http --model_type WES --capture_bed "http://127.0.0.1:$(cat "$PORT_FILE")/capture_past_end.bed" \
+  --tools mosdepth,sample_qc,hla_typing
+kill "$HTTP_PID" 2>/dev/null || true
+wait "$HTTP_PID" 2>/dev/null || true
+check "WES, a BED past chr1's end over HTTP: the run stops (exit ${RC})" test "$RC" -ne 0
+check "WES, a BED past chr1's end over HTTP: the message names the interval" \
+  has "end past the end of their contig in the reference, the first chr1:1000-2000" "$LOG"
+
+for n in no-bed bed-only bad-model no-qc intervals nochr nochr-gz past-end hg19-tag db-hg19 past-end-http; do
   check_eq "${n}: no task ran" "$(find "${CASE_TMP}/${n}/work" -name .command.run 2>/dev/null | wc -l | tr -d ' ')" 0
 done
 

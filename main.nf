@@ -245,14 +245,25 @@ workflow {
             // Names do not tell the build: a GRCh37/hg19 kit BED has chr names
             // too. scripts/lib/capture-bed-check.sh, which step 16b also runs,
             // stops a BED with an interval past its contig's end in the
-            // reference, or a header naming an older build. A BED in object
-            // storage is not checked here.
-            def build_check = capture.scheme != 'file' ? null :
-                ['bash', "${projectDir}/scripts/lib/capture-bed-check.sh", capture.toString(), ref_fai.toString()].execute()
+            // reference, or a header declaring or naming an older build. It
+            // reads the text read above on stdin and the .fai from a local
+            // copy, so a BED or a reference in object storage is checked too.
+            def fai_copy = java.nio.file.Files.createTempFile('capture-bed-check', '.fai')
+            fai_copy.toFile().deleteOnExit()
+            java.nio.file.Files.write(fai_copy, ref_fai.text.getBytes('UTF-8'))
+            def build_check = ['bash', "${projectDir}/scripts/lib/capture-bed-check.sh", '-',
+                               fai_copy.toString(), params.capture_bed.toString()].execute()
             def build_out = new StringBuilder()
             def build_err = new StringBuilder()
-            build_check?.waitForProcessOutput(build_out, build_err)
-            if (build_check && build_check.exitValue() != 0) {
+            // The check prints one line at its end, so writing all of stdin
+            // first cannot block on its output.
+            try {
+                build_check.outputStream.withWriter('UTF-8') { w -> w << bed_text }
+            } catch (IOException ignored) {
+                // it stopped before reading all of it; its exit status says why
+            }
+            build_check.waitForProcessOutput(build_out, build_err)
+            if (build_check.exitValue() != 0) {
                 error "--capture_bed: " + (build_out.toString().trim() ?:
                       "${params.capture_bed}: ${build_err.toString().trim()}")
             }

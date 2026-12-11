@@ -8,8 +8,11 @@
 # main.nf (--capture_bed) and step 16b (CAPTURE_BED) both run it.
 #   1. the check itself, on synthetic BEDs and a GRCh38 .fai;
 #   2. step 16b stops before mosdepth on an hg19 BED and runs on a GRCh38 one
-#      (a fake `docker` on PATH logs every call);
-#   3. main.nf runs the check (the stub run is in tests/e2e/nf-exome-1-stub.sh).
+#      (a fake `docker` on PATH logs every call), and warns, without naming
+#      one cause, when an exome reads under 10x over its capture regions;
+#   3. main.nf runs the check on the BED text it read, so a BED in object
+#      storage is checked too (the stub runs are in
+#      tests/e2e/nf-exome-1-stub.sh).
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -38,6 +41,12 @@ printf 'track name=panel description="kit targets" db=hg19\nchr1\t65564\t65573\t
 # A GRCh38 BED whose header also mentions hg19
 LIFTED="${WORK}/panel_lifted.bed"
 printf '# lifted from hg19 to hg38\nchr1\t65564\t65573\tT1\n' > "$LIFTED"
+# A track line that declares hg19, with hg38 named only in its description
+DECLARED="${WORK}/panel_db_hg19.bed"
+printf 'track name=panel db=hg19 description="convert to hg38"\nchr1\t65564\t65573\tT1\n' > "$DECLARED"
+# A track line that declares hg38, with hg19 named in its description
+DECLARED38="${WORK}/panel_db_hg38.bed"
+printf 'track name=panel db=hg38 description="lifted from hg19"\nchr1\t65564\t65573\tT1\n' > "$DECLARED38"
 # An alt contig the reference does not have is not checked
 ALT="${WORK}/kit_alt.bed"
 printf 'chr1\t65564\t65573\tT1\nchr6_GL000250v2_alt\t1\t9999999\tALT\n' > "$ALT"
@@ -67,9 +76,28 @@ else
     "chr21:47401600-47401800 (chr21 is 46709983 bp in the reference)"
   expect_check "the stop names the conversion" 1 "$HG19" "liftOver or CrossMap and the hg19ToHg38 chain"
   expect_check "a bgzipped hg19 BED stops" 1 "${HG19}.gz" "end past the end of their contig"
-  expect_check "a BED whose header says db=hg19 stops" 1 "$TAGGED" "its header names another build"
+  expect_check "a BED whose header says db=hg19 stops" 1 "$TAGGED" "its header declares another build"
+  expect_check "db=hg19 stops even when the description names hg38" 1 "$DECLARED" \
+    'declares another build than the reference (GRCh38): "track name=panel db=hg19'
+  expect_check "db=hg38 passes even when the description names hg19" 0 "$DECLARED38"
   expect_check "a header naming hg38 too passes" 0 "$LIFTED"
   expect_check "a contig the reference lacks is not checked" 0 "$ALT"
+  # BED - reads the text on stdin (main.nf passes the text it read), and
+  # NAME names it in the message.
+  set +e
+  out=$(bash "$CHECK" - "$FAI" s3://bucket/kit_hg19.bed < "$HG19" 2>&1)
+  rc=$?
+  set -e
+  if [ "$rc" -eq 1 ] && grep -qF "capture BED s3://bucket/kit_hg19.bed: 1 interval(s) end past" <<<"$out"; then
+    pass "a BED read on stdin is checked, under the name given"
+  else
+    fail "a BED read on stdin: exit ${rc}: ${out}"
+  fi
+  set +e
+  out=$(bash "$CHECK" - "$FAI" kit_hg38.bed < "$HG38" 2>&1)
+  rc=$?
+  set -e
+  if [ "$rc" -eq 0 ]; then pass "a GRCh38 BED read on stdin passes"; else fail "a GRCh38 BED on stdin: exit ${rc}: ${out}"; fi
 fi
 
 # --- 2. step 16b ------------------------------------------------------------------------
@@ -77,6 +105,14 @@ mkdir -p "${WORK}/bin"
 cat > "${WORK}/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FAKE_DOCKER_LOG"
+# mosdepth's depth pass writes its summary: FAKE_MEAN over the whole genome
+# and over the regions (the capture, or 500 bp windows)
+case "$*" in
+  *--fast-mode*)
+    mkdir -p "${GENOME_DIR}/S1/mosdepth"
+    printf 'chrom\tlength\tbases\tmean\tmin\tmax\ntotal\t3000000000\t1\t%s\t0\t9\ntotal_region\t60000000\t1\t%s\t0\t9\n' \
+      "$FAKE_MEAN" "$FAKE_MEAN" > "${GENOME_DIR}/S1/mosdepth/S1.mosdepth.summary.txt" ;;
+esac
 FAKE
 chmod +x "${WORK}/bin/docker"
 GD="${WORK}/genome"
@@ -88,12 +124,13 @@ cp "$FAI" "${GD}/reference/GRCh38_no_alt_analysis_set.fasta.fai"
 cp "$HG19" "$HG38" "${GD}/reference/"
 LOG="${WORK}/docker.log"
 
-# run_16b BED: sets OUT, RC and MOSDEPTH (the mosdepth --by call with the BED, or empty)
+# run_16b BED [MEAN]: sets OUT, RC and MOSDEPTH (the mosdepth --by call with
+# the BED, or empty); mosdepth reports MEAN (default 80) as the mean depth
 run_16b() {
   : > "$LOG"
   rm -rf "${GD}/S1/mosdepth"
   set +e
-  OUT=$(PATH="${WORK}/bin:${PATH}" GENOME_DIR="$GD" FAKE_DOCKER_LOG="$LOG" CAPTURE_BED="$1" \
+  OUT=$(PATH="${WORK}/bin:${PATH}" GENOME_DIR="$GD" FAKE_DOCKER_LOG="$LOG" CAPTURE_BED="$1" FAKE_MEAN="${2:-80}" \
     bash "${REPO}/scripts/16b-mosdepth.sh" S1 2>&1)
   RC=$?
   set -e
@@ -117,9 +154,35 @@ if [ -z "$MOSDEPTH" ]; then
 else
   pass "16b runs mosdepth on a GRCh38 BED"
 fi
+THIN="the mean depth over the capture regions is"
+if grep -qF "$THIN" <<<"$OUT"; then
+  fail "16b, a GRCh38 BED read at 80x: the step warns of low depth"
+else
+  pass "16b does not warn of an exome read at 80x"
+fi
+
+# An exome of the right build read thinly: the warning names the possible
+# causes, never one as the cause.
+run_16b "${GD}/reference/kit_hg38.bed" 1.2
+if ! grep -qF "WARNING: ${THIN} 1.2x, under 10x" <<<"$OUT"; then
+  fail "16b, an exome at 1.2x: no low-depth warning: $(tail -3 <<<"$OUT" | tr '\n' '|')"
+elif ! grep -qF "Low depth there has more than one cause" <<<"$OUT" || grep -qiF "most likely" <<<"$OUT"; then
+  fail "16b, an exome at 1.2x: the warning names one cause: $(grep -F "$THIN" <<<"$OUT")"
+else
+  pass "16b warns of an exome at 1.2x and names the possible causes"
+fi
+
+# A whole genome (no CAPTURE_BED) at 9.9x is no capture problem.
+run_16b "" 9.9
+if grep -qF "$THIN" <<<"$OUT"; then
+  fail "16b, a genome at 9.9x: the step warns of the capture regions"
+else
+  pass "16b does not warn of a genome at 9.9x"
+fi
 
 # --- 3. main.nf -------------------------------------------------------------------------
-if grep -qF 'scripts/lib/capture-bed-check.sh", capture.toString(), ref_fai.toString()' "${REPO}/main.nf"; then
+if grep -qF "scripts/lib/capture-bed-check.sh\", '-'," "${REPO}/main.nf" &&
+  grep -qF "w -> w << bed_text" "${REPO}/main.nf"; then
   pass "main.nf runs the build check on --capture_bed"
 else
   fail "main.nf does not run scripts/lib/capture-bed-check.sh on --capture_bed"

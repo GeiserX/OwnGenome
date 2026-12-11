@@ -3174,3 +3174,54 @@ fn unread_step36_leaves_an_untyped_hla_locus_not_assessed() {
     assert_eq!(st(coverage(&b, "HLA-B")[0], &["state"]), "partial");
     assert!(fact(&b, "hla", "HLA-B").is_empty());
 }
+
+/// An exome read under 10x over its capture regions: the coverage rows say
+/// calls there are uncertain and name the possible causes, never one of
+/// them as the cause. A whole genome read as thinly keeps its own words, and
+/// a well-read exome has no low-depth row.
+#[test]
+fn a_thin_exome_names_the_possible_causes_of_its_low_depth() {
+    use og_summary::collect::sections::THIN_EXOME_CAUSES;
+    let low_depth_notes = |name: &str, coverage: &str| -> Vec<String> {
+        let (b, _) = run(name, &swap("coverage", coverage));
+        arr(&b.doc, "coverage")
+            .iter()
+            .filter(|row| st(row, &["reason"]) == "low_depth")
+            .map(|row| st(row, &["note"]).to_owned())
+            .collect()
+    };
+    // An exome of the right build read thinly looks the same as one whose
+    // BED is from another build: the note does not tell them apart.
+    let exome = low_depth_notes(
+        "thin-exome",
+        r#""coverage":{"state":"ok","data":{"mean_depth":1.2,"on_target":true}}"#,
+    );
+    assert!(!exome.is_empty());
+    for note in &exome {
+        assert!(
+            note.contains("the mean depth over the capture regions is 1.2, below the 10 reads a gene needs, so calls there are uncertain")
+                && note.contains(THIN_EXOME_CAUSES)
+                && !note.contains("the genome's mean depth")
+                && !note.contains("most likely"),
+            "{note}"
+        );
+    }
+    let genome = low_depth_notes(
+        "thin-genome",
+        r#""coverage":{"state":"ok","data":{"mean_depth":4.2}}"#,
+    );
+    assert!(!genome.is_empty());
+    for note in &genome {
+        assert!(
+            note.contains("the genome's mean depth is 4.2") && !note.contains("capture"),
+            "{note}"
+        );
+    }
+    assert!(
+        low_depth_notes(
+            "read-exome",
+            r#""coverage":{"state":"ok","data":{"mean_depth":80.0,"on_target":true}}"#,
+        )
+        .is_empty()
+    );
+}

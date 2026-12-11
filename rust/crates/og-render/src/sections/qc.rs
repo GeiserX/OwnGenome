@@ -587,7 +587,13 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
             "{txt}"
         );
         assert!(txt.contains(super::THIN_EXOME_NOTE), "{txt}");
+        // Low depth alone does not tell the cause: the note names the
+        // possible ones, a capture BED of another build among them, and
+        // calls none of them the likely one.
+        assert!(super::THIN_EXOME_NOTE.ends_with(og_summary::collect::sections::THIN_EXOME_CAUSES));
         assert!(super::THIN_EXOME_NOTE.contains("GRCh37/hg19"));
+        assert!(!super::THIN_EXOME_NOTE.contains("most likely"));
+        assert!(txt.contains("so calls there are uncertain"), "{txt}");
         assert!(page.contains(&stat("Mean depth", "red", "1.2x")), "{page}");
         assert!(
             page.contains("a GRCh37/hg19 BED on this GRCh38 run"),

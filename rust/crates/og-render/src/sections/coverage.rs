@@ -18,12 +18,16 @@ pub fn mean_depth(s: &Summary) -> Result<Option<String>, Malformed> {
 /// there; og facts holds 10 reads as the depth a gene needs.
 pub const THIN_EXOME_DEPTH: f64 = 10.0;
 
-/// What the reports say of such an exome.
+/// What the reports say of such an exome. It ends with
+/// [`THIN_EXOME_CAUSES`]: low depth alone does not tell the cause.
+///
+/// [`THIN_EXOME_CAUSES`]: og_summary::collect::sections::THIN_EXOME_CAUSES
 pub const THIN_EXOME_NOTE: &str = "The mean depth over the capture regions is under 10x, where an exome \
-usually reads 50x or more. Near zero, the capture BED is most likely from another build than the reads \
-(a GRCh37/hg19 BED on this GRCh38 run): DeepVariant then called regions that are not the kit's targets, \
-and a variant this report does not list may never have been read. Check the build of the BED and call \
-the exome again with the kit's GRCh38 BED (docs/wes-guide.md).";
+usually reads 50x or more, so calls there are uncertain and a variant this report does not list may \
+never have been read. Low depth there has more than one cause: too little sequencing, a capture that \
+did not work, or a capture BED from another build than the reads (a GRCh37/hg19 BED on this GRCh38 \
+run). Check the build of the BED, and if it is not GRCh38, call the exome again with the kit's GRCh38 \
+BED (docs/wes-guide.md).";
 
 /// The run is an exome (og summary marked its coverage `on_target`) whose
 /// mean depth over the capture regions is under [`THIN_EXOME_DEPTH`].

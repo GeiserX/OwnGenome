@@ -171,6 +171,17 @@ run_in --cpus "${THREADS}" --memory 4g \
     "/genome/${SAMPLE}/mosdepth/${SAMPLE}" \
     "/genome/${SAMPLE}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
 
+# An exome read under 10x over its capture regions: calls there are
+# uncertain. Say so here, as the reports and og facts do; low depth alone does
+# not tell the cause.
+if [ -n "${CAPTURE_BED:-}" ]; then
+  on_target=$(awk -F'\t' '$1 == "total_region" {m = $4} END {print m}' \
+    "${OUTPUT_DIR}/${SAMPLE}.mosdepth.summary.txt" 2>/dev/null || true)
+  if [ -n "$on_target" ] && awk -v m="$on_target" 'BEGIN {exit !(m + 0 < 10)}'; then
+    echo "WARNING: the mean depth over the capture regions is ${on_target}x, under 10x, where an exome usually reads 50x or more, so calls there are uncertain. Low depth there has more than one cause: too little sequencing, a capture that did not work, or a capture BED from another build than the reads (a GRCh37/hg19 BED on this GRCh38 run). Check the build of the BED, and if it is not GRCh38, call the exome again with the kit's GRCh38 BED (docs/wes-guide.md)." >&2
+  fi
+fi
+
 rm -f "$CALLABLE" "$CALLABLE_EXONS"
 callability_pass
 

@@ -21,6 +21,7 @@ use pycompat::json::{self, Value};
 use crate::panels::{Carrier, Panels, Site};
 use crate::rules::{MAX_TEXT, clean_text, drug_ok, fact_id, gene_ok, hex, sha256_hex, term_ok};
 use crate::vrs::{self, Bases};
+use og_summary::collect::sections::THIN_EXOME_CAUSES;
 use og_summary::collect::{
     acmg::{Phenotype, explicit_disease_name},
     carrier::{condition_key, matches_condition},
@@ -2070,7 +2071,12 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
     let min_depth = call
         .and_then(|c| number(get(c, &["min_depth"])))
         .unwrap_or(10.0);
-    let depth = section(summary, "coverage").and_then(|c| number(get(c, &["mean_depth"])));
+    let coverage = section(summary, "coverage");
+    let depth = coverage.and_then(|c| number(get(c, &["mean_depth"])));
+    // An exome's mean depth is over its capture regions; low depth there
+    // does not tell its cause, so the note names the possible ones.
+    let on_target =
+        coverage.is_some_and(|c| matches!(get(c, &["on_target"]), Some(Value::Bool(true))));
     let unproven: Option<(&str, String)> = match (call, depth) {
         (None, _) => Some((
             "not_run",
@@ -2081,6 +2087,12 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
             "not_run",
             "the coverage step (16) did not report a mean depth, so whether this gene was read is not known"
                 .to_owned(),
+        )),
+        (_, Some(d)) if d < min_depth && on_target => Some((
+            "low_depth",
+            format!(
+                "the mean depth over the capture regions is {d}, below the {min_depth} reads a gene needs, so calls there are uncertain. {THIN_EXOME_CAUSES}"
+            ),
         )),
         (_, Some(d)) if d < min_depth => Some((
             "low_depth",
