@@ -1378,6 +1378,35 @@ fn an_x_linked_secondary_finding_keeps_the_health_guidance() {
     );
 }
 
+/// summary.json words a no-reference call on chrX outside the
+/// pseudoautosomal regions by the measured copies, with the GT as called
+/// beside it: one measured copy exports `hemi` with that GT; a call it
+/// could not count exports `unknown` with the GT, and its caveat reaches
+/// the summary text.
+#[test]
+fn a_one_copy_x_call_keeps_its_resolved_word_or_its_caveat_and_its_gt() {
+    let pos = 38_340_000;
+    let (reference, alternate) = snv(pos);
+    let unknown = "no reference allele called (GT 1/1; copies of chrX not known)";
+    for (word, zygosity) in [("hemizygous", "hemi"), (unknown, "unknown")] {
+        let record = hit("chrX", pos, "OTC", word, "Pathogenic", 2, None)
+            .replace(r#""genotype":"#, r#""gt":"1/1","genotype":"#);
+        let sections = format!(
+            r#""clinvar":{{"state":"ok","data":{{"hits":[{record}]}}}},
+            "clinical":{{"state":"ok","data":{{"acmg_sf":{{"clinvar_hits":[
+              {{"gene":"OTC","variant":"chrX:{pos} {reference}>{alternate}"}}
+            ]}}}}}}"#,
+        );
+        let (built, _) = run(&format!("one-copy-x-{zygosity}"), &sections);
+        let rows = fact(&built, "acmg_sf", "OTC");
+        assert_eq!(rows.len(), 1, "{word}: {rows:?}");
+        let variant = &arr(rows[0], "variants")[0];
+        assert_eq!(st(variant, &["genotype", "zygosity"]), zygosity, "{word}");
+        assert_eq!(st(variant, &["genotype", "gt"]), "1/1", "{word}");
+        assert!(st(rows[0], &["summary"]).contains(word), "{word}");
+    }
+}
+
 #[test]
 fn a_named_hit_outside_the_panel_does_not_inherit_the_panel_mode() {
     let record = hit("chr13", 20_200_000, "GJB2", "het", "Pathogenic", 2, None).replace(

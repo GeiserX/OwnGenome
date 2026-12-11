@@ -158,6 +158,9 @@ pub struct Hit {
     pub reference: String,
     pub alt: String,
     pub genotype: String,
+    /// The GT as called, kept beside a genotype word that a measure of the
+    /// copies on chrX or chrY outside the pseudoautosomal regions chose.
+    pub gt: Option<String>,
     pub gene: String,
     pub significance: String,
     pub review_status: String,
@@ -319,6 +322,7 @@ impl Hit {
             reference: r[3].clone(),
             alt: r[4].clone(),
             genotype: String::from_utf8_lossy(&zygosity(gt.as_bytes())).into_owned(),
+            gt: None,
             gene: or_dot(genes.join(",")),
             significance: or_dot(s(get("CLNSIG"))),
             review_status: or_dot(s(rev)),
@@ -369,6 +373,9 @@ impl Hit {
         put(&mut m, "ref", Value::Str(self.reference.clone()));
         put(&mut m, "alt", Value::Str(self.alt.clone()));
         put(&mut m, "genotype", Value::Str(self.genotype.clone()));
+        if let Some(gt) = &self.gt {
+            put(&mut m, "gt", Value::Str(gt.clone()));
+        }
         put(&mut m, "gene", Value::Str(self.gene.clone()));
         put(
             &mut m,
@@ -560,28 +567,40 @@ fn cdna_scan(path: &str) -> Result<Value, String> {
 }
 
 /// A table's genotype word (`column`) for its row's locus and the
-/// measured copies of that chromosome: see [`sex_chrom_words`]. `given`
-/// when nothing changes.
+/// measured copies of that chromosome, and the GT as called when the word
+/// carried one: see [`sex_chrom_words`]. `given` when nothing changes.
 fn sex_chrom_value(
     r: &pycompat::csv::DictRow,
     column: &str,
     pos: i128,
     copies: SexCopies,
     given: Value,
-) -> Value {
+) -> (Value, Option<String>) {
     let (Some(chrom), Some(word), Ok(pos)) = (
         text::cell(r, "chrom"),
         text::cell(r, column),
         u64::try_from(pos),
     ) else {
-        return given;
+        return (given, None);
     };
-    let worded = sex_chrom_words(chrom.as_bytes(), pos, word.as_bytes(), copies);
+    let (worded, gt) = sex_chrom_words(chrom.as_bytes(), pos, word.as_bytes(), copies);
+    let gt = gt.map(|g| String::from_utf8_lossy(&g).into_owned());
     if worded == word.as_bytes() {
-        given
+        (given, gt)
     } else {
-        Value::Str(String::from_utf8_lossy(&worded).into_owned())
+        (
+            Value::Str(String::from_utf8_lossy(&worded).into_owned()),
+            gt,
+        )
     }
+}
+
+/// Adds the GT as called to a table row, when [`sex_chrom_value`] kept one.
+fn with_gt(mut row: Value, gt: Option<String>) -> Value {
+    if let (Value::Object(m), Some(gt)) = (&mut row, gt) {
+        m.insert("gt".to_owned(), Value::Str(gt));
+    }
+    row
 }
 
 /// `clinvar_deep_intronic`: one row per always-report site.
@@ -606,20 +625,21 @@ fn deep_intronic(path: &str, hide: bool, copies: SexCopies) -> Result<Value, Str
                     .to_owned(),
             )
         };
-        out.push(obj([
-            ("chrom", opt_s(text::cell(r, "chrom"))),
-            ("pos", Value::Int(pos)),
-            ("ref", opt_s(text::cell(r, "ref"))),
-            ("alt", opt_s(text::cell(r, "alt"))),
-            ("gene", or("gene", ".")),
-            ("hgvs", or("hgvs", "")),
-            ("clinvar_id", or("clinvar_id", "")),
-            (
-                "call",
-                sex_chrom_value(r, "call", pos, copies, or("call", "no call")),
-            ),
-            ("detail", or("detail", "")),
-        ]));
+        let (call, gt) = sex_chrom_value(r, "call", pos, copies, or("call", "no call"));
+        out.push(with_gt(
+            obj([
+                ("chrom", opt_s(text::cell(r, "chrom"))),
+                ("pos", Value::Int(pos)),
+                ("ref", opt_s(text::cell(r, "ref"))),
+                ("alt", opt_s(text::cell(r, "alt"))),
+                ("gene", or("gene", ".")),
+                ("hgvs", or("hgvs", "")),
+                ("clinvar_id", or("clinvar_id", "")),
+                ("call", call),
+                ("detail", or("detail", "")),
+            ]),
+            gt,
+        ));
     }
     Ok(Value::Array(out))
 }
@@ -654,30 +674,31 @@ fn conflicting(path: &str, hide: bool, copies: SexCopies) -> Result<Value, Strin
         let ids = dot("condition_ids")
             .map(|v| v.split(',').map(|x| Value::Str(x.to_owned())).collect())
             .unwrap_or_default();
-        rows.push(obj([
-            ("chrom", s("chrom")),
-            ("pos", Value::Int(pos)),
-            ("ref", s("ref")),
-            ("alt", s("alt")),
-            (
-                "genotype",
-                sex_chrom_value(&r, "genotype", pos, copies, s("genotype")),
-            ),
-            ("gene", s("gene")),
-            ("clinvar_id", s("clinvar_id")),
-            ("stars", n("stars")),
-            ("review_status", s("review_status")),
-            ("submissions", s("submissions")),
-            ("plp_submissions", n("plp_submissions")),
-            ("clinvar_condition", opt_s(dot("condition"))),
-            ("clinvar_condition_ids", Value::Array(ids)),
-            ("dp", n("dp")),
-            ("gq", n("gq")),
-            (
-                "low_confidence",
-                Value::Bool(text::cell(&r, "low_confidence") == Some("yes")),
-            ),
-        ]));
+        let (genotype, gt) = sex_chrom_value(&r, "genotype", pos, copies, s("genotype"));
+        rows.push(with_gt(
+            obj([
+                ("chrom", s("chrom")),
+                ("pos", Value::Int(pos)),
+                ("ref", s("ref")),
+                ("alt", s("alt")),
+                ("genotype", genotype),
+                ("gene", s("gene")),
+                ("clinvar_id", s("clinvar_id")),
+                ("stars", n("stars")),
+                ("review_status", s("review_status")),
+                ("submissions", s("submissions")),
+                ("plp_submissions", n("plp_submissions")),
+                ("clinvar_condition", opt_s(dot("condition"))),
+                ("clinvar_condition_ids", Value::Array(ids)),
+                ("dp", n("dp")),
+                ("gq", n("gq")),
+                (
+                    "low_confidence",
+                    Value::Bool(text::cell(&r, "low_confidence") == Some("yes")),
+                ),
+            ]),
+            gt,
+        ));
     }
     let checked = note.is_none();
     Ok(obj([
@@ -970,8 +991,10 @@ impl ClinVar {
             // pseudoautosomal regions by the measured copies of that chromosome.
             let gt = gt_of(r);
             let at = zygosity_at(hit.chrom.as_bytes(), r[1].as_bytes(), gt.as_bytes());
-            let worded = sex_chrom_words(hit.chrom.as_bytes(), hit.pos as u64, &at, copies);
+            let (worded, called) =
+                sex_chrom_words(hit.chrom.as_bytes(), hit.pos as u64, &at, copies);
             hit.genotype = String::from_utf8_lossy(&worded).into_owned();
+            hit.gt = called.map(|g| String::from_utf8_lossy(&g).into_owned());
             rows.push(hit);
         }
         rows.sort_by(|a, b| {

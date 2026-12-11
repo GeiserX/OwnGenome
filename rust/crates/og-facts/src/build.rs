@@ -222,6 +222,18 @@ fn inheritance(t: &str) -> Option<&'static str> {
     }
 }
 
+/// The facts zygosity of a summary genotype word. summary.json says
+/// `hemizygous` for one measured copy of chrX or chrY; a call it could not
+/// count (`no reference allele called (...)`) has none.
+fn facts_zygosity(word: &str) -> Option<&'static str> {
+    match word {
+        "het" => Some("het"),
+        "hom" => Some("hom"),
+        "hemi" | "hemizygous" => Some("hemi"),
+        _ => None,
+    }
+}
+
 fn gt_of(zygosity: &str) -> Option<&'static str> {
     match zygosity {
         "het" => Some("0/1"),
@@ -528,8 +540,8 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             .as_ref()
             .is_some_and(|(meaning, _)| *meaning == phase::UNCLEAR);
         let assessed_genotype = carrier_row.and_then(|(_, row)| text(row, &["genotype"]));
-        let genotype_unclear =
-            phase_unresolved && (gt_of(zygosity).is_none() || assessed_genotype != Some(zygosity));
+        let genotype_unclear = phase_unresolved
+            && (facts_zygosity(zygosity).is_none() || assessed_genotype != Some(zygosity));
         let x_het = in_panel
             && zygosity == "het"
             && carrier.is_some_and(|c| matches!(c.inheritance.as_str(), "XL" | "XLR" | "XLD"));
@@ -601,18 +613,19 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                 "no depth or genotype quality on the call".to_owned(),
             ),
         };
+        let resolved = facts_zygosity(zygosity).filter(|_| !genotype_unclear);
         let mut genotype = obj([
             ("call_state", s("alt")),
-            (
-                "zygosity",
-                s(if !genotype_unclear && gt_of(zygosity).is_some() {
-                    zygosity
-                } else {
-                    "unknown"
-                }),
-            ),
+            ("zygosity", s(resolved.unwrap_or("unknown"))),
         ]);
-        if !genotype_unclear && let Some(g) = gt_of(zygosity) {
+        // The GT as called, which summary.json keeps beside a word chosen
+        // by the measured copies of chrX or chrY (and beside a call it
+        // could not count, whose words carry the caveat into the summary
+        // text); else the GT the resolved word stands for.
+        if let Some(g) = text(h, &["gt"])
+            .filter(|g| !g.is_empty())
+            .or_else(|| resolved.and_then(gt_of))
+        {
             put(&mut genotype, "gt", s(g));
         }
         if let Some(d) = dp {

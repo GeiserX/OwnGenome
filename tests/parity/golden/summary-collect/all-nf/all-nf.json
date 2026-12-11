@@ -12556,6 +12556,7 @@
       "ref": "C",
       "alt": "T",
       "genotype": "no reference allele called (GT 1; copies of chrX not known)",
+      "gt": "1",
       "gene": "GLA",
       "significance": "Pathogenic",
       "review_status": "no assertion criteria provided",

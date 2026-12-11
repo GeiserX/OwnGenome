@@ -213,9 +213,12 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
 }
 
 /// What the genotype word says of the copies that carry the change. A
-/// mitochondrial call has no diploid copy count. A `hom` on chrX or chrY
-/// outside the pseudoautosomal regions comes from a summary that did not
-/// measure the copies of that chromosome, so it gives no copy count.
+/// mitochondrial call has no diploid copy count. On chrX or chrY outside
+/// the pseudoautosomal regions a summary says `hemizygous` only on one
+/// measured copy, keeping the GT as called beside it (`gt`), and never
+/// `hom`: a `hom` there is from an older summary that measured no copies,
+/// so it gives no copy count. A call it could not count says so in its
+/// own words, which are shown as they are.
 fn copies(h: &Value, genotype: &Value) -> String {
     let chrom = text(val(h, "chrom"));
     let mito = matches!(chrom.strip_prefix("chr").unwrap_or(&chrom), "M" | "MT");
@@ -229,11 +232,16 @@ fn copies(h: &Value, genotype: &Value) -> String {
             "it in its mitochondrial DNA (a copy count does not apply there)".into()
         }
         "hom" if sex_chrom => {
-            "no reference allele called (copies of this chromosome not known)".into()
+            "no reference allele called (an older summary that did not measure the copies of this chromosome)".into()
         }
         "hom" => "two copies".into(),
         "het" => "one copy".into(),
-        "hemizygous" => "one copy (hemizygous: the only copy this genome has)".into(),
+        "hemizygous" => match val(h, "gt") {
+            Value::Str(gt) if !gt.is_empty() => format!(
+                "one copy (hemizygous: one copy of this chromosome measured; GT {gt} as called)"
+            ),
+            _ => "one copy (hemizygous: one copy of this chromosome measured)".into(),
+        },
         _ => text_or(genotype, "genotype not given"),
     }
 }
@@ -339,9 +347,12 @@ mod tests {
     fn copies_follow_the_locus_and_never_say_two_on_one_x() {
         let summary = Summary::parse(
             r#"{"sections":{"clinvar":{"state":"ok","data":{
-              "count":5, "by_stars":{}, "low_confidence":0, "call_floor":{"GQ":20,"DP":8},
+              "count":6, "by_stars":{}, "low_confidence":0, "call_floor":{"GQ":20,"DP":8},
               "hits":[
-                {"chrom":"chrX","pos":101000000,"ref":"C","alt":"T","genotype":"hemizygous","gene":"DEMOX",
+                {"chrom":"chrX","pos":101000000,"ref":"C","alt":"T","genotype":"hemizygous","gt":"1/1","gene":"DEMOX",
+                 "significance":"Pathogenic","stars":2,"gq":50,"dp":30},
+                {"chrom":"chrX","pos":101000200,"ref":"C","alt":"T","gene":"DEMOU","gt":"1/1",
+                 "genotype":"no reference allele called (GT 1/1; two copies of chrX measured, but how the file was called there is not recorded)",
                  "significance":"Pathogenic","stars":2,"gq":50,"dp":30},
                 {"chrom":"chrX","pos":101000100,"ref":"C","alt":"T","genotype":"hom","gene":"DEMOL",
                  "significance":"Pathogenic","stars":2,"gq":50,"dp":30},
@@ -364,21 +375,38 @@ mod tests {
                 .text
                 .clone()
         };
+        // The measured basis and the GT as called.
         assert!(
-            text("DEMOX")
-                .contains("this genome has one copy (hemizygous: the only copy this genome has)"),
+            text("DEMOX").contains(
+                "this genome has one copy (hemizygous: one copy of this chromosome measured; GT 1/1 as called)"
+            ),
             "{}",
             text("DEMOX")
         );
-        // A hom on one-copy X from a summary that did not know the X copies.
+        // Two measured copies with no record of how the file was called:
+        // the summary's own words, never two copies.
+        assert!(
+            text("DEMOU").contains(
+                "no reference allele called (GT 1/1; two copies of chrX measured, but how the file was called there is not recorded)"
+            ),
+            "{}",
+            text("DEMOU")
+        );
+        assert!(
+            !text("DEMOU").contains("two copies (") && !text("DEMOU").contains("has two copies"),
+            "{}",
+            text("DEMOU")
+        );
+        // A hom on one-copy X is from an older summary that measured none.
         assert!(
             !text("DEMOL").contains("has two copies"),
             "{}",
             text("DEMOL")
         );
         assert!(
-            text("DEMOL")
-                .contains("no reference allele called (copies of this chromosome not known)"),
+            text("DEMOL").contains(
+                "no reference allele called (an older summary that did not measure the copies of this chromosome)"
+            ),
             "{}",
             text("DEMOL")
         );

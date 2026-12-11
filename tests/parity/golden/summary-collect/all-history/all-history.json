@@ -12688,6 +12688,7 @@
       "ref": "C",
       "alt": "T",
       "genotype": "hemizygous",
+      "gt": "1",
       "gene": "GLA",
       "significance": "Pathogenic",
       "review_status": "no assertion criteria provided",

@@ -1,12 +1,14 @@
 //! A ClinVar hit on chrX or chrY outside the pseudoautosomal regions is
 //! worded by the measured copies of that chromosome (indexcov), each read
 //! on its own. A call with no reference allele is hemizygous on one
-//! measured copy, hom for a diploid call on two measured copies of a run
-//! declared female (called with two copies), and otherwise keeps its GT
-//! with no copy count: a declared sex alone, or a measure of the other
-//! sex chromosome, is not a count. A PAR, chrM and an autosome keep their
-//! words. The same rule covers the always-report and the conflicting
-//! tables. Synthetic genes and positions.
+//! measured copy. Otherwise it keeps its GT and says what is known of the
+//! copies: two measured copies are not two called copies (how the file
+//! was called is not recorded, and an imported VCF could be either), and
+//! a declared sex alone, or a measure of the other sex chromosome, is not
+//! a count. The GT as called stays beside the word (`gt`). A PAR, chrM
+//! and an autosome keep their words. The same rule covers the
+//! always-report and the conflicting tables. Synthetic genes and
+//! positions.
 
 use og_summary::collect::{Group, Input, group_b};
 use pycompat::json::Value;
@@ -79,9 +81,13 @@ chr2\t1000\tG\tA\tDEMOE\tc.1-100G>A\t2\thom\tGQ 50, DP 30\n";
 const CONFLICTING: &str = "chrom\tpos\tref\talt\tgenotype\tgene\tclinvar_id\tstars\treview_status\tsubmissions\tplp_submissions\tcondition\tcondition_ids\tdp\tgq\tlow_confidence\n\
 chrX\t101000300\tC\tT\thom\tDEMOC\t3\t1\tcriteria provided, conflicting classifications\tPathogenic(2), Uncertain_significance(1)\t2\tDemo condition\t.\t30\t50\tno\n";
 
-/// The ClinVar section's genotype words, by gene, for one declared sex and
-/// the measured (X, Y) copies, if any.
-fn words(name: &str, sex: Option<&str>, measured: Option<(&str, &str)>) -> Vec<(String, String)> {
+/// The ClinVar section's genotype words and the GT kept beside them, by
+/// gene, for one declared sex and the measured (X, Y) copies, if any.
+fn called(
+    name: &str,
+    sex: Option<&str>,
+    measured: Option<(&str, &str)>,
+) -> Vec<(String, String, Option<String>)> {
     let dir = scratch(name);
     if let Some((x, y)) = measured {
         put(
@@ -104,28 +110,35 @@ fn words(name: &str, sex: Option<&str>, measured: Option<(&str, &str)>) -> Vec<(
     };
     let v = group_b::collect(&input).unwrap().to_json();
     let data = at(&v, &["sections", "clinvar", "data"]);
+    let gt = |h: &Value| match h {
+        Value::Object(m) => m.get("gt").map(|g| s(g).to_owned()),
+        _ => None,
+    };
     let mut out = Vec::new();
-    for h in items(at(data, &["hits"])) {
-        out.push((
-            s(at(h, &["gene"])).to_owned(),
-            s(at(h, &["genotype"])).to_owned(),
-        ));
-    }
-    for h in items(at(data, &["deep_intronic"])) {
-        out.push((
-            s(at(h, &["gene"])).to_owned(),
-            s(at(h, &["call"])).to_owned(),
-        ));
-    }
-    for h in items(at(data, &["conflicting", "hits"])) {
-        out.push((
-            s(at(h, &["gene"])).to_owned(),
-            s(at(h, &["genotype"])).to_owned(),
-        ));
+    for (path, key) in [
+        (&["hits"][..], "genotype"),
+        (&["deep_intronic"][..], "call"),
+        (&["conflicting", "hits"][..], "genotype"),
+    ] {
+        for h in items(at(data, path)) {
+            out.push((
+                s(at(h, &["gene"])).to_owned(),
+                s(at(h, &[key])).to_owned(),
+                gt(h),
+            ));
+        }
     }
     let _ = std::fs::remove_dir_all(&dir);
     out.sort();
     out
+}
+
+/// The genotype words alone, by gene.
+fn words(name: &str, sex: Option<&str>, measured: Option<(&str, &str)>) -> Vec<(String, String)> {
+    called(name, sex, measured)
+        .into_iter()
+        .map(|(g, w, _)| (g, w))
+        .collect()
 }
 
 fn expect(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -153,6 +166,18 @@ fn unknown(gt: &str, chrom: &str) -> String {
     format!("no reference allele called ({gt}copies of {chrom} not known)")
 }
 
+/// Two measured copies: no copy count from the GT, and the GT kept.
+fn two(gt: &str, chrom: &str) -> String {
+    let gt = if gt.is_empty() {
+        String::new()
+    } else {
+        format!("GT {gt}; ")
+    };
+    format!(
+        "no reference allele called ({gt}two copies of {chrom} measured, but how the file was called there is not recorded)"
+    )
+}
+
 fn check(got: Vec<(String, String)>, pairs: Vec<(&str, String)>) {
     let mut want: Vec<(&str, String)> = pairs;
     want.extend(UNCHANGED.map(|(g, w)| (g, w.to_owned())));
@@ -161,10 +186,11 @@ fn check(got: Vec<(String, String)>, pairs: Vec<(&str, String)>) {
 }
 
 #[test]
-fn one_measured_copy_of_x_and_y_is_hemizygous() {
+fn one_measured_copy_of_x_and_y_is_hemizygous_with_its_gt_kept() {
     let hemi = || "hemizygous".to_owned();
+    let got = called("male", Some("male"), Some(("1.02", "0.97")));
     check(
-        words("male", Some("male"), Some(("1.02", "0.97"))),
+        got.iter().map(|(g, w, _)| (g.clone(), w.clone())).collect(),
         vec![
             ("DEMOX", hemi()),
             ("DEMOH", hemi()),
@@ -173,22 +199,48 @@ fn one_measured_copy_of_x_and_y_is_hemizygous() {
             ("DEMOC", hemi()),
         ],
     );
+    let gt = |gene: &str| {
+        got.iter()
+            .find(|(g, _, _)| g == gene)
+            .and_then(|(_, _, gt)| gt.clone())
+    };
+    assert_eq!(gt("DEMOX").as_deref(), Some("1/1"));
+    assert_eq!(gt("DEMOH").as_deref(), Some("1"));
+    assert_eq!(gt("DEMOY").as_deref(), Some("1/1"));
+    assert_eq!(gt("DEMOD").as_deref(), Some("1/1"));
+    // An older step 06's `hom` carried no GT, and the PAR, chrM and
+    // autosome rows need none beside their word.
+    for gene in ["DEMOC", "DEMOP", "DEMOM", "DEMOA", "DEMOE"] {
+        assert_eq!(gt(gene), None, "{gene}");
+    }
 }
 
+/// An imported VCF, or one called before the declared sex changed, may
+/// have been called with one copy of X even where two are measured: a
+/// declared female is no record of how the file was called, so two
+/// measured X never turn a no-reference call into `hom`.
 #[test]
-fn two_measured_x_in_a_female_run_stay_hom_and_her_y_gets_no_count() {
-    check(
-        words("female", Some("female"), Some(("1.98", "0.01"))),
-        vec![
-            ("DEMOX", "hom".to_owned()),
-            // A one-allele GT does not say two copies.
-            ("DEMOH", unknown("1", "chrX")),
-            // No Y measured: a declared female does not make two Y.
-            ("DEMOY", unknown("1/1", "chrY")),
-            ("DEMOD", "hom".to_owned()),
-            ("DEMOC", "hom".to_owned()),
-        ],
-    );
+fn two_measured_x_are_not_two_called_copies_whatever_the_declared_sex() {
+    for (name, sex) in [
+        ("female", Some("female")),
+        ("imported", None),
+        ("male-xx", Some("male")),
+    ] {
+        let got = called(name, sex, Some(("1.98", "0.01")));
+        check(
+            got.iter().map(|(g, w, _)| (g.clone(), w.clone())).collect(),
+            vec![
+                ("DEMOX", two("1/1", "chrX")),
+                ("DEMOH", two("1", "chrX")),
+                // No Y measured: a declared female does not make two Y.
+                ("DEMOY", unknown("1/1", "chrY")),
+                ("DEMOD", two("1/1", "chrX")),
+                ("DEMOC", two("", "chrX")),
+            ],
+        );
+        let x = got.iter().find(|(g, _, _)| g == "DEMOX").unwrap();
+        assert_eq!(x.2.as_deref(), Some("1/1"), "{name}");
+    }
 }
 
 #[test]
@@ -215,7 +267,7 @@ fn x_and_y_counts_are_read_apart() {
         vec![
             ("DEMOX", "hemizygous".to_owned()),
             ("DEMOH", "hemizygous".to_owned()),
-            ("DEMOY", unknown("1/1", "chrY")),
+            ("DEMOY", two("1/1", "chrY")),
             ("DEMOD", "hemizygous".to_owned()),
             ("DEMOC", "hemizygous".to_owned()),
         ],
@@ -224,11 +276,11 @@ fn x_and_y_counts_are_read_apart() {
     check(
         words("xxy", Some("male"), Some(("2.0", "1.0"))),
         vec![
-            ("DEMOX", unknown("1/1", "chrX")),
-            ("DEMOH", unknown("1", "chrX")),
+            ("DEMOX", two("1/1", "chrX")),
+            ("DEMOH", two("1", "chrX")),
             ("DEMOY", "hemizygous".to_owned()),
-            ("DEMOD", unknown("1/1", "chrX")),
-            ("DEMOC", unknown("", "chrX")),
+            ("DEMOD", two("1/1", "chrX")),
+            ("DEMOC", two("", "chrX")),
         ],
     );
 }
