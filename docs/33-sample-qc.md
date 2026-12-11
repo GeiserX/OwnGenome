@@ -44,7 +44,7 @@ Pinned in `versions.env`; [Image versions](versions.md) lists the current tags.
 | `SEX_CHECK` | `fail` | `warn` prints a mismatch and exits 0, as in step 16 |
 | `FREEMIX_WARN` | `0.03` | FREEMIX above this is reported as possible contamination |
 | `SOMALIER_SITES` | `reference/somalier/sites.hg38.vcf.gz` | Another sites VCF, inside `GENOME_DIR` |
-| `VERIFYBAMID2_PANEL` | `reference/verifybamid2/1000g.phase3.100k.b38.vcf.gz.dat` | Another panel, as its prefix (the path without `.UD`) |
+| `VERIFYBAMID2_PANEL` | `reference/verifybamid2/1000g.phase3.100k.b38.vcf.gz.dat` | Another panel, as its prefix (the path without `.UD`). For an exome (`MODEL_TYPE=WES` or `CAPTURE_BED` set), the default is VerifyBamID2's exome panel in `reference/verifybamid2/exome/` when it is there ([WES guide](wes-guide.md)) |
 
 The script runs, in its containers:
 ```bash

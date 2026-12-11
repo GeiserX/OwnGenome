@@ -553,7 +553,7 @@
                 "verifybamid2_panel": {
                     "type": "string",
                     "format": "directory-path",
-                    "description": "Folder holding VerifyBamID2's marker panel, the .UD, .mu and .bed files of one prefix (scripts/setup.sh installs the 1000 Genomes 100k GRCh38 panel under reference/verifybamid2/). Required by sample_qc.",
+                    "description": "Folder holding VerifyBamID2's marker panel, the .UD, .mu and .bed files of one prefix (scripts/setup.sh installs the 1000 Genomes 100k GRCh38 panel under reference/verifybamid2/). With --model_type WES, VerifyBamID2's exome panel in its exome/ subfolder is used when it is there (docs/wes-guide.md). Required by sample_qc.",
                     "fa_icon": "fas fa-folder"
                 },
                 "freemix_warn": {
