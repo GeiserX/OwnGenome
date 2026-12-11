@@ -159,6 +159,8 @@ The step wrote 13 MB. `setup.sh --ancestry-fine-panel` took 73 minutes. It store
 
 The benchmark simulates genomes in five scenarios on chromosomes 9, 15, 16 and 21. It builds them from a fixed set of 19 held-out people who each project at least 99% to their own continental group. Three are Karitiana or Surui references for the Americas, and each other group gives four. The held-out people are removed from the phasing panel, the painting map and the frequency model. Both engines paint the same phased genomes with the same references, from a panel capped at 200 per group. The painter was tuned on genomes 1 to 30. The painter and the original floors were fixed before genomes 31 to 40 were generated for the judge run. The table reports the judge results.
 
+These are best-case figures. Every simulated genome, tuning and judge alike, copies haplotypes from the same 19 people. They were chosen because each projects at least 99% to one group, and the other people of their populations stay in the references. The judge seeds are new seeds over those same 19 people, so they are not fully independent of the tuning. Real genomes will do worse, most of all genomes from populations between the groups or missing from the panel. A benchmark that removes whole populations from the panel has not been run.
+
 | Scenario | og accuracy | RFMix accuracy | og dosage R² | RFMix dosage R² | og seconds | RFMix seconds | og peak MiB | RFMix peak MiB |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | S0 | 0.9938 | 0.9948 | 0.9954 | 0.9967 | 10 | 508 | 114 | 1269 |
@@ -181,7 +183,7 @@ The painter as first shipped painted one copy of an unadmixed Native American ge
 ## Limitations
 
 - A label such as Iberia is a cluster we name after the reference populations in it, not a nationality or an ethnicity.
-- Continental-level similarity is well supported. Country-level similarity is supported only where the panel has that country and its neighbours are genetically apart. Below that the step says little.
+- Continental-level similarity is well supported for a genome close to one of the modelled groups: the benchmark tests only such genomes ([Painting accuracy and runtime](#painting-accuracy-and-runtime)). A genome from a population between the groups or missing from the panel is estimated less well. Country-level similarity is supported only where the panel has that country and its neighbours are genetically apart. Below that the step says little.
 - Splits within Iberia are weak for every method; the panel has IBS (Spanish) and Basque only.
 - Greek and Southern Italian ancestry overlap, and the panel has no Greek population at all: a Greek genome is described with Italy, the Levant and the Caucasus.
 - Groups the panel samples poorly (Native American, North African) are estimated less well. The painting has 70 Native American reference haplotypes, fewer than any other group. Each group is measured on about equal reference counts. But a Native American population with no reference of its own is still painted from more distant ones. In the benchmark, the six unadmixed Native American genomes scored 0.984 to 0.995 on four chromosomes, where RFMix scored 0.994 to 1.000. Oceania is not modelled at all on the default panel (see [The groups](#the-groups)).
