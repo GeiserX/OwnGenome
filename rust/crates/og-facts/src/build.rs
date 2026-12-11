@@ -2440,20 +2440,28 @@ fn db_versions(summary: &Value, dir: &Path) -> Value {
     m
 }
 
-/// The calls VCF and gVCF with their tabix indexes, by hash. The gVCF is
-/// listed only beside the calls VCF, when its call-pair record binds these
-/// exact four files and both name the same one sample: OwnHealth reads its
-/// reference blocks as the calls VCF's. Otherwise a warning says why it is
-/// left out.
-fn files(sample: &str, dir: &Path, warnings: &mut Vec<String>) -> Result<Vec<Value>, String> {
+/// The calls VCF and gVCF with their tabix indexes, by hash, and why a
+/// gVCF that is there (or its index) was left out. The gVCF is listed only
+/// beside the calls VCF, when its call-pair record binds these exact four
+/// files and the two headers agree: OwnHealth reads its reference blocks
+/// as the calls VCF's.
+fn files(sample: &str, dir: &Path) -> Result<(Vec<Value>, Option<String>), String> {
     let mut out = Vec::new();
     let mut hashes: Vec<String> = Vec::new();
+    let mut left_out = None;
     for (role, rel) in [
         ("calls_vcf", format!("vcf/{sample}.vcf.gz")),
         ("gvcf", format!("vcf/{sample}.g.vcf.gz")),
     ] {
         let (path, index) = (dir.join(&rel), dir.join(format!("{rel}.tbi")));
         if !path.is_file() || !index.is_file() {
+            if role == "gvcf" && (path.is_file() || index.is_file()) {
+                left_out = Some(if path.is_file() {
+                    "its tabix index (.g.vcf.gz.tbi) is missing".to_owned()
+                } else {
+                    "its index is there but the gVCF itself is missing".to_owned()
+                });
+            }
             continue;
         }
         let (sha, bytes) = file_sha256(&path)?;
@@ -2462,7 +2470,7 @@ fn files(sample: &str, dir: &Path, warnings: &mut Vec<String>) -> Result<Vec<Val
             let calls = dir.join(format!("vcf/{sample}.vcf.gz"));
             let bound = [hashes.as_slice(), &[sha.clone(), isha.clone()]].concat();
             if let Err(why) = verified_pair(dir, &rel, &bound, &calls, &path) {
-                warnings.push(format!("{rel}: not listed as the companion gVCF, {why}"));
+                left_out = Some(why);
                 continue;
             }
         }
@@ -2476,7 +2484,26 @@ fn files(sample: &str, dir: &Path, warnings: &mut Vec<String>) -> Result<Vec<Val
             ("bytes", Value::Int(i128::from(bytes))),
         ]));
     }
-    Ok(out)
+    Ok((out, left_out))
+}
+
+/// The coverage row that says the facts file lists no gVCF and why, so a
+/// reader of the file (not only of the log) knows a lookup cannot tell a
+/// reference match from a position that was not read.
+fn gvcf_left_out(why: &str) -> Value {
+    obj([
+        ("scope", s("panel")),
+        ("id", s("gvcf")),
+        ("panel", s("other")),
+        ("state", s("not_assessed")),
+        ("reason", s("other")),
+        (
+            "note",
+            s(&clean_text(&format!(
+                "The companion gVCF is not listed: {why}. Without it, a lookup at a position with no variant call cannot tell a reference match from a position that was not read."
+            ))),
+        ),
+    ])
 }
 
 /// Checks the gVCF's call-pair record (`<gvcf>.pair.tsv`, as step 03 and
@@ -2499,9 +2526,7 @@ fn verified_pair(
         .ok()
         .filter(|r| !r.is_empty())
         .ok_or_else(|| {
-            format!(
-                "it has no call-pair record ({record_rel}): step 03 writes one, and docs/nextflow.md says how to record a verified pair"
-            )
+            "it has no call-pair record (.g.vcf.gz.pair.tsv): step 03 writes one, and docs/nextflow.md says how to record a verified pair".to_owned()
         })?;
     let lines: Vec<&str> = record.split('\n').collect();
     let named = |l: &str| !l.trim().is_empty() && !l.contains(['\t', '\r']);
@@ -2511,29 +2536,38 @@ fn verified_pair(
         && lines[4..8] == hashes.iter().map(String::as_str).collect::<Vec<_>>()[..]
         && lines[8].is_empty();
     if !bound {
-        return Err(format!(
-            "its call-pair record ({record_rel}) does not bind these exact VCF, gVCF and index files"
-        ));
+        return Err(
+            "its call-pair record (.g.vcf.gz.pair.tsv) does not bind these exact VCF, gVCF and index files"
+                .into(),
+        );
     }
-    compatible_headers(&Header::read(calls)?, &Header::read(gvcf)?)
+    compatible_headers(
+        &Header::read(calls, "the calls VCF")?,
+        &Header::read(gvcf, "the gVCF")?,
+    )
 }
 
 /// What `input-validation.sh check-pair` reads from a VCF header: the one
 /// sample, the callers it names and its contig dictionary.
 struct Header {
-    name: String,
+    name: &'static str,
     sample: String,
     callers: std::collections::BTreeSet<&'static str>,
-    /// `(canonical name, declared length)`, sorted; `None` for a contig
-    /// declared without a length.
-    contigs: Vec<(String, Option<u64>)>,
+    /// Each declared contig ID with its declared length (`None` when it
+    /// has none), the last declaration of a repeated ID winning, as in
+    /// `contig_map`.
+    contigs: BTreeMap<String, Option<u64>>,
     /// A `##reference`, `##assembly` or `##contig` line names GRCh37/hg19.
     grch37: bool,
 }
 
-/// `canonical_contig_awk`: only primary chromosomes get an alias.
+/// `canonical_contig_awk`: only primary chromosomes get an alias, by
+/// exactly its pattern `^([1-9]|1[0-9]|2[0-2]|X|Y)$`.
 fn canonical_contig(id: &str) -> String {
-    let primary = matches!(id.parse::<u8>(), Ok(1..=22)) && !id.starts_with('0');
+    let primary = (1..=2).contains(&id.len())
+        && id.bytes().all(|b| b.is_ascii_digit())
+        && !id.starts_with('0')
+        && matches!(id.parse::<u8>(), Ok(1..=22));
     if primary || id == "X" || id == "Y" {
         format!("chr{id}")
     } else if matches!(id, "M" | "MT" | "chrMT") {
@@ -2565,15 +2599,16 @@ fn header_caller(line: &str) -> Option<&'static str> {
 }
 
 impl Header {
-    fn read(path: &Path) -> Result<Header, String> {
+    /// Reads the header of `path`; `name` says which file it is in a
+    /// message (never its path, which holds the sample's name).
+    fn read(path: &Path, name: &'static str) -> Result<Header, String> {
         use std::io::BufRead;
-        let name = path.display().to_string();
         let mut input = og_io::open(path).map_err(|e| format!("{name}: {e}"))?;
         let mut h = Header {
-            name: name.clone(),
+            name,
             sample: String::new(),
             callers: Default::default(),
-            contigs: Vec::new(),
+            contigs: BTreeMap::new(),
             grch37: false,
         };
         let mut line = String::new();
@@ -2594,7 +2629,6 @@ impl Header {
                     [one] if !one.is_empty() => (*one).to_owned(),
                     _ => return Err(format!("{name} does not hold exactly one sample")),
                 };
-                h.contigs.sort();
                 return Ok(h);
             }
             h.callers.extend(header_caller(l));
@@ -2620,7 +2654,7 @@ impl Header {
                 };
                 if let Some(id) = field("ID").filter(|v| !v.is_empty()) {
                     let length = field("length").and_then(|v| v.parse::<u64>().ok());
-                    h.contigs.push((canonical_contig(id), length));
+                    h.contigs.insert(id.to_owned(), length);
                 }
             }
         }
@@ -2630,15 +2664,16 @@ impl Header {
 /// The header checks of `input-validation.sh check-pair`
 /// (`compatible_pair`): the same one sample, no two different callers,
 /// and the same contig names and lengths, declared in both, with no
-/// GRCh37/hg19 gVCF. Its checks against the reference FASTA index need the
-/// reference, which this step is not given; a record written by step 03
-/// or `bind-pair` passed them.
+/// GRCh37/hg19 gVCF; two different IDs that alias one contig (`chr1` and
+/// `1`) are refused as `contig_map` refuses them, and a repeated ID is one
+/// contig. What it cannot check without the reference FASTA index and the
+/// tabix indexes (reference lengths, indexed contigs) rests on the call-pair
+/// record: `bind-pair` runs `check-pair` against the reference before it
+/// writes one, and step 03's `record-pair` binds two outputs of one
+/// DeepVariant run.
 fn compatible_headers(calls: &Header, gvcf: &Header) -> Result<(), String> {
     if calls.sample != gvcf.sample {
-        return Err(format!(
-            "the calls VCF and the gVCF name different samples ({} and {})",
-            calls.sample, gvcf.sample
-        ));
+        return Err("the calls VCF and the gVCF name different samples".into());
     }
     if !calls.callers.is_empty() && !gvcf.callers.is_empty() && calls.callers != gvcf.callers {
         let names = |h: &Header| h.callers.iter().copied().collect::<Vec<_>>().join(", ");
@@ -2651,18 +2686,32 @@ fn compatible_headers(calls: &Header, gvcf: &Header) -> Result<(), String> {
     if gvcf.grch37 {
         return Err(format!("{} declares GRCh37/hg19", gvcf.name));
     }
+    let mut dictionaries = Vec::new();
     for h in [calls, gvcf] {
-        if h.contigs.is_empty() || h.contigs.iter().any(|(_, l)| l.is_none()) {
+        if h.contigs.is_empty() || h.contigs.values().any(Option::is_none) {
             return Err(format!(
                 "{} does not declare every contig with its length",
                 h.name
             ));
         }
-        if h.contigs.windows(2).any(|w| w[0].0 == w[1].0) {
-            return Err(format!("{} declares one contig under two names", h.name));
+        let mut named: BTreeMap<String, (&str, Option<u64>)> = BTreeMap::new();
+        for (id, length) in &h.contigs {
+            let key = canonical_contig(id);
+            if let Some((other, _)) = named.insert(key.clone(), (id, *length)) {
+                return Err(format!(
+                    "{} declares a contig alias collision: {other} and {id} both name {key}",
+                    h.name
+                ));
+            }
         }
+        dictionaries.push(
+            named
+                .into_iter()
+                .map(|(k, (_, l))| (k, l))
+                .collect::<Vec<_>>(),
+        );
     }
-    if calls.contigs != gvcf.contigs {
+    if dictionaries[0] != dictionaries[1] {
         return Err("the calls VCF and the gVCF declare different contig names or lengths".into());
     }
     Ok(())
@@ -2745,6 +2794,17 @@ pub fn build(
             ("note", s("polygenic scores (step 25) did not run")),
         ]));
     }
+    let (listed, left_out) = if hide {
+        (Vec::new(), None)
+    } else {
+        files(sample, dir)?
+    };
+    if let Some(why) = left_out {
+        ctx.warnings.push(format!(
+            "the companion gVCF is not listed in the facts file: {why}"
+        ));
+        cover.push(gvcf_left_out(&why));
+    }
     let generated = text(&summary, &["generated_utc"])
         .and_then(iso_utc)
         .ok_or_else(|| {
@@ -2805,14 +2865,7 @@ pub fn build(
         ),
         ("assay", assay),
         ("provenance", provenance),
-        (
-            "files",
-            Value::Array(if hide {
-                Vec::new()
-            } else {
-                files(sample, dir, &mut ctx.warnings)?
-            }),
-        ),
+        ("files", Value::Array(listed)),
         ("coverage", Value::Array(cover)),
         ("facts", Value::Array(std::mem::take(&mut ctx.facts))),
     ]);

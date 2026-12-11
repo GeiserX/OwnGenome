@@ -673,6 +673,35 @@ fn pair_record(hashes: &[String]) -> String {
     )
 }
 
+/// The facts file's coverage row for a gVCF it does not list.
+fn gvcf_row(b: &Built) -> Option<&Value> {
+    arr(&b.doc, "coverage")
+        .iter()
+        .find(|c| get(c, &["id"]) == Some(&Value::Str("gvcf".into())))
+}
+
+/// The gVCF is left out, and both the log and the facts file say why; no
+/// sample name or path reaches either.
+fn left_out(b: &Built, why: &str) {
+    assert_eq!(roles(b), ["calls_vcf"], "{why}");
+    assert!(
+        b.warnings
+            .iter()
+            .any(|w| w.contains("companion gVCF is not listed") && w.contains(why)),
+        "{why}: {:?}",
+        b.warnings
+    );
+    let row = gvcf_row(b).unwrap_or_else(|| panic!("{why}: no gvcf coverage row"));
+    assert_eq!(st(row, &["state"]), "not_assessed");
+    assert_eq!(st(row, &["scope"]), "panel");
+    let note = st(row, &["note"]);
+    assert!(note.contains(why), "{why}: {note}");
+    assert!(note.contains("cannot tell a reference match"), "{note}");
+    for text in b.warnings.iter().map(String::as_str).chain([note]) {
+        assert!(!text.contains(SAMPLE) && !text.contains("SYN-02"), "{text}");
+    }
+}
+
 fn roles(b: &Built) -> Vec<&str> {
     arr(&b.doc, "files")
         .iter()
@@ -689,17 +718,9 @@ fn a_gvcf_is_listed_only_with_a_call_pair_record_that_binds_it() {
         "{:?}",
         b.warnings
     );
+    assert!(gvcf_row(&b).is_none(), "{:?}", arr(&b.doc, "coverage"));
 
-    let gone = |b: &Built, why: &str| {
-        assert_eq!(roles(b), ["calls_vcf"]);
-        assert!(
-            b.warnings
-                .iter()
-                .any(|w| w.contains("not listed as the companion gVCF") && w.contains(why)),
-            "{:?}",
-            b.warnings
-        );
-    };
+    let gone = |b: &Built, why: &str| left_out(b, why);
     gone(
         &paired("pair-none", SAMPLE, None),
         "has no call-pair record",
@@ -718,6 +739,19 @@ fn a_gvcf_is_listed_only_with_a_call_pair_record_that_binds_it() {
         &paired("pair-sample", "SYN-02", Some(&pair_record)),
         "name different samples",
     );
+    // A gVCF there without its index is a companion candidate too.
+    let (b, _) = run("pair-no-index", &full_sections());
+    gone(&b, "its tabix index (.g.vcf.gz.tbi) is missing");
+    // No gVCF at all: nothing to say.
+    let dir = folder("pair-no-gvcf", &full_sections());
+    std::fs::remove_file(dir.join(format!("vcf/{SAMPLE}.g.vcf.gz"))).unwrap();
+    let b = build(SAMPLE, &dir, &panels(), &mut genome()).expect("builds");
+    assert!(gvcf_row(&b).is_none(), "{:?}", arr(&b.doc, "coverage"));
+    assert!(
+        !b.warnings.iter().any(|w| w.contains("companion gVCF")),
+        "{:?}",
+        b.warnings
+    );
 }
 
 /// A record that binds the files is not enough: the two headers must pass
@@ -726,14 +760,7 @@ fn a_gvcf_is_listed_only_with_a_call_pair_record_that_binds_it() {
 fn a_bound_gvcf_with_an_incompatible_header_is_left_out() {
     let gone = |name: &str, meta: &str, why: &str| {
         let b = paired_headers(name, &header_with(meta, SAMPLE), Some(&pair_record));
-        assert_eq!(roles(&b), ["calls_vcf"], "{name}");
-        assert!(
-            b.warnings
-                .iter()
-                .any(|w| w.contains("not listed as the companion gVCF") && w.contains(why)),
-            "{name}: {:?}",
-            b.warnings
-        );
+        left_out(&b, why);
     };
     let contigs = "##contig=<ID=chr1,length=248956422>\n##contig=<ID=chrX,length=156040895>\n";
     gone(
@@ -762,6 +789,23 @@ fn a_bound_gvcf_with_an_incompatible_header_is_left_out() {
         &format!("##source=DeepVariant\n##reference=file:///ref/hg19.fa\n{contigs}"),
         "GRCh37/hg19",
     );
+    // Two IDs for one contig, with equal lengths and a record whose hashes
+    // match: contig_map refuses the file, and so does this check.
+    gone(
+        "pair-alias-collision",
+        "##source=DeepVariant\n##contig=<ID=chr1,length=248956422>\n##contig=<ID=1,length=248956422>\n##contig=<ID=chrX,length=156040895>\n",
+        "contig alias collision: 1 and chr1 both name chr1",
+    );
+    // A repeated ID is one contig, as contig_map reads it.
+    let b = paired_headers(
+        "pair-repeated-id",
+        &header_with(
+            "##source=DeepVariant\n##contig=<ID=chr1,length=248956422>\n##contig=<ID=chr1,length=248956422>\n##contig=<ID=chrX,length=156040895>\n",
+            SAMPLE,
+        ),
+        Some(&pair_record),
+    );
+    assert_eq!(roles(&b), ["calls_vcf", "gvcf"], "{:?}", b.warnings);
     // A primary-chromosome alias is the same contig, as in check-pair.
     let b = paired_headers(
         "pair-alias",
