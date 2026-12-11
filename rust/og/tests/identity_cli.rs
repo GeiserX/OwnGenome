@@ -894,18 +894,18 @@ fn a_cohort_retry_on_another_panel_is_not_related_on_the_old_sketches() {
     // both labelled sample1, of two people. Run 2 gives only the VCFs,
     // already bound, with one site of the panel moved (P'). Both anchors
     // still hold sketches made on P; relate on P' would read other loci.
-    // (Sites only reordered are the same panel: somalier sorts them.)
+    // (Sites only moved are the same panel: somalier sorts them.)
     let g = tmp("cohort-panel");
     let gd = g.join("genome");
     fs::create_dir_all(&gd).unwrap();
     let sites = sites(&g);
-    let reordered = g.join("sites-moved.vcf");
+    let moved = g.join("sites-moved.vcf");
     fs::write(
-        &reordered,
+        &moved,
         "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t5\t.\tA\tG\t.\t.\t.\nchr2\t9\t.\tC\tT\t.\t.\t.\n",
     )
     .unwrap();
-    let reordered = reordered.display().to_string();
+    let moved = moved.display().to_string();
     let same = g.join("same.tsv");
     fs::write(&same, table(0.98)).unwrap();
     let to = gd.join(".owngenome-identity");
@@ -957,7 +957,7 @@ fn a_cohort_retry_on_another_panel_is_not_related_on_the_old_sketches() {
             "--input",
             f.to_str().unwrap(),
             "--sites",
-            reordered.as_str(),
+            moved.as_str(),
         ]);
         assert_eq!(code, 0, "{err}");
         assert!(out.contains("action\tnone\n"), "{out}");
@@ -982,13 +982,13 @@ fn a_cohort_retry_on_another_panel_is_not_related_on_the_old_sketches() {
     let two = g.join("two.tsv");
     let two_arg = format!("A:B={}", two.display());
     // P': the pair is not related, and cannot be settled.
-    let (code, out, err) = cohort("plan", &reordered, &[]);
+    let (code, out, err) = cohort("plan", &moved, &[]);
     assert_eq!(code, 0, "{err}");
     let (rest, token) = token_of(&out);
     let f: Vec<&str> = rest.trim_end().split('\t').collect();
     fs::write(&two, named(&table(0.05), &stored(f[3]), &stored(f[4]))).unwrap();
     assert!(rest.trim_end().ends_with("\tnone"), "{rest}");
-    let (code, _, err) = cohort("decide", &reordered, &["--token", &token]);
+    let (code, _, err) = cohort("decide", &moved, &["--token", &token]);
     assert_eq!(code, 1, "{err}");
     assert!(err.contains("another somalier sites file"), "{err}");
     // The refusal names the rows whose first input to give again.
@@ -1001,7 +1001,7 @@ fn a_cohort_retry_on_another_panel_is_not_related_on_the_old_sketches() {
     // A table made anyway on P' does not change that.
     let (code, _, err) = cohort(
         "decide",
-        &reordered,
+        &moved,
         &["--token", &token, "--pairs", &two_arg, "--joint", &two_arg],
     );
     assert_eq!(code, 1, "{err}");
