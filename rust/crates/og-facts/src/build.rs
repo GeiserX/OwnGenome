@@ -279,7 +279,7 @@ fn clinvar_review_stars(stars: i128) -> String {
 }
 
 /// Combine two distinct, export-checked variants from a saved trans witness.
-fn trans_fact(gene: &str, left: &Value, right: &Value) -> Option<Value> {
+fn trans_fact(gene: &str, left: &Value, right: &Value, notes: Vec<&str>) -> Option<Value> {
     let variants = [left, right].map(|f| list(f, &["variants"])[0].clone());
     if text(&variants[0], &["vrs_id"]) == text(&variants[1], &["vrs_id"]) {
         return None;
@@ -316,9 +316,12 @@ fn trans_fact(gene: &str, left: &Value, right: &Value) -> Option<Value> {
     put(
         &mut combined,
         "summary",
-        s(&format!(
+        s(&std::iter::once(format!(
             "The carrier assessment supports two {gene} variants on separate copies. Confirm both variants and their phase with clinical testing, and review the result with a clinician."
-        )),
+        ))
+        .chain(notes.iter().map(|n| (*n).to_owned()))
+        .collect::<Vec<_>>()
+        .join(" ")),
     );
     put(&mut combined, "evidence", evidence);
     put(
@@ -430,6 +433,9 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         }
     }
     let mut trans_facts = BTreeMap::<&str, (BTreeMap<String, Value>, BTreeSet<[&str; 2]>)>::new();
+    // A grouped allele's note (CFTR 5T) by its fact id: the pair's summary
+    // replaces the allele's own, so it carries the note on.
+    let mut allele_notes = HashMap::<String, &str>::new();
     let floor_gq = int(get(data, &["call_floor", "GQ"])).unwrap_or(30);
     let floor_dp = int(get(data, &["call_floor", "DP"])).unwrap_or(10);
     for h in list(data, &["hits"]) {
@@ -768,6 +774,9 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         {
             let mut keys = [*a, *b];
             keys.sort_unstable();
+            if let (Some(id), Some(note)) = (text(&fact, &["id"]), text(h, &["allele_note"])) {
+                allele_notes.insert(id.to_owned(), note);
+            }
             let (by_allele, witnesses) = trans_facts.entry(assessed_gene).or_default();
             by_allele.insert(at, fact);
             witnesses.insert(keys);
@@ -795,7 +804,14 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             let mut key = [left_vrs, right_vrs];
             key.sort_unstable();
             if seen.insert(key)
-                && let Some(combined) = trans_fact(gene, left, right)
+                && let Some(combined) = trans_fact(gene, left, right, {
+                    let mut notes: Vec<&str> = [left_id, right_id]
+                        .iter()
+                        .filter_map(|id| allele_notes.get(*id).copied())
+                        .collect();
+                    notes.dedup();
+                    notes
+                })
             {
                 candidates.push(combined);
                 endpoints.push([left_id, right_id]);

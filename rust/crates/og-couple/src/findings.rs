@@ -9,7 +9,7 @@ use og_pedigree::{Die, Par};
 use og_steps::sv::{
     DEPTH_MIN_SIZE, Rdcn, Sex, SvKind, delly_par, depth_contradicts, sample_call_holds,
 };
-use og_summary::collect::clinvar::{Condition, Floor, Hit, floor_values};
+use og_summary::collect::clinvar::{CFTR_5T_ID, CFTR_5T_NOTE, Condition, Floor, Hit, floor_values};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
@@ -349,6 +349,30 @@ pub fn clinvar(
             if let Some(reason) = h.call_evidence {
                 out.aside
                     .push(format!("{variant} {} in {g}: {reason}", z.word()));
+                continue;
+            }
+            // ClinVar lists CFTR 5T as P/LP, but it is a variable-penetrance
+            // allele whose effect depends on the TG repeat on its copy: it is
+            // a hypomorph here, never an ordinary CF-causing allele in the
+            // transmission model, and it keeps its TG note.
+            if g == "CFTR" && r[2].split(';').any(|id| id == CFTR_5T_ID) {
+                const NAME: &str = "CFTR 5T (c.1210-12T[5])";
+                let note = CFTR_5T_NOTE.trim_end_matches('.');
+                out.aside.push(format!(
+                    "{variant} {} in {g}: {NAME}, a hypomorph allele; {note}",
+                    z.word()
+                ));
+                let mut f = Finding::new(
+                    g,
+                    format!(
+                        "{variant} {}, {NAME}, a hypomorph allele{low}; {note}",
+                        z.word()
+                    ),
+                    z.copies(),
+                );
+                f.hypomorph = Some(NAME.to_owned());
+                f.low = h.low_confidence;
+                out.findings.push(f);
                 continue;
             }
             if let Some(sev) = gene.alleles.get(&h.key()) {

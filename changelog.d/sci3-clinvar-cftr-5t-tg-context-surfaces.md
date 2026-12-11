@@ -1,1 +1,3 @@
 - The CFTR 5T note now also appears on the carrier list of both reports, in the live carrier card and its finding, under the live ClinVar table, and in the OwnHealth genome facts export: 5T is a variable-penetrance allele whose effect depends on the TG repeat on the same copy.
+- The couple screen (step 39) treats a CFTR 5T hit as a low-function (hypomorph) allele, not an ordinary CF-causing one: alone it is set aside, and opposite a partner's CF-causing allele the gene goes to condition-specific review instead of a 1-in-4 estimate. Both carry the TG note, in the couple section of both reports and on the live couple card.
+- The facts export keeps the 5T note when it joins a 5T and a second CFTR variant on the other copy into one pair fact.

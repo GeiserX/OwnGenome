@@ -3203,3 +3203,62 @@ fn a_cftr_5t_fact_carries_the_tg_repeat_note() {
         at(pos + 50)
     );
 }
+
+#[test]
+fn a_cftr_5t_in_a_trans_pair_keeps_its_tg_repeat_note() {
+    // A phased 5T plus a CF-causing allele become one pair fact, whose
+    // summary replaces each allele's own: the 5T note must stay on it.
+    let note = og_summary::collect::clinvar::CFTR_5T_NOTE;
+    let sites = [117_300_200, 117_300_204];
+    let keys = sites.map(|pos| {
+        let (reference, alternate) = snv(pos);
+        format!("chr7:{pos} {reference}>{alternate}")
+    });
+    let rows = keys
+        .iter()
+        .map(|key| {
+            format!(
+                r#"{{"gene":"CFTR","variant":"{key}","genotype":"het",
+                "clinical_assessment":{{"version":7,"outcome":"trans","witness":["{}","{}"]}}}}"#,
+                keys[0], keys[1]
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    for (five_t, label) in [(true, "cftr-5t-trans"), (false, "cftr-plain-trans")] {
+        let hits = sites
+            .iter()
+            .enumerate()
+            .map(|(i, &pos)| {
+                let h = hit("chr7", pos, "CFTR", "het", "Pathogenic", 2, None).replace(
+                    r#""clinvar_condition":"""#,
+                    r#""clinvar_condition":"Cystic fibrosis""#,
+                );
+                if five_t && i == 0 {
+                    h.replacen(
+                        "\"clinvar_condition\"",
+                        &format!("\"allele_note\":\"{note}\",\"clinvar_condition\""),
+                        1,
+                    )
+                } else {
+                    h
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let (b, _) = run(
+            label,
+            &format!(
+                r#""clinvar":{{"state":"ok","data":{{"hits":[{hits}]}}}},
+                "carrier":{{"state":"ok","data":{{"carriers":[{rows}]}}}}"#
+            ),
+        );
+        let facts = fact(&b, "monogenic_pathogenic", "CFTR");
+        assert_eq!(facts.len(), 1, "{facts:?}");
+        assert_eq!(arr(facts[0], "variants").len(), 2);
+        let summary = st(facts[0], &["summary"]);
+        assert!(summary.contains("separate copies"), "{summary}");
+        assert_eq!(summary.ends_with(note), five_t, "{summary}");
+        assert_eq!(summary.contains("5T"), five_t, "{summary}");
+    }
+}

@@ -193,6 +193,49 @@ fn a3_only_supported_calls_enable_the_genotype_chart() {
     assert_eq!(cell(&rows, "GALT", "genotype_model"), ".");
     assert!(cell(&rows, "GALT", "explanation").contains("low-function allele"));
 
+    // CFTR 5T (ClinVar 242535) is listed P/LP, but its effect depends on the
+    // TG repeat on its copy: opposite a partner's CF-causing allele it is a
+    // low-function allele for review, with its TG note, not a 1-in-4 model.
+    let five_t = hit(
+        "chr7\t117548628\t242535\tGTTTTTTT\tGTTTTT",
+        "CFTR",
+        "Cystic_fibrosis",
+        "0/1:60:30",
+    );
+    let cf = hit(
+        "chr7\t117500000\t.\tA\tG",
+        "CFTR",
+        "Cystic_fibrosis",
+        "0/1:60:30",
+    );
+    let (rc, log) = run(&t, &vcf("A", &five_t), &vcf("B", &cf), &[]);
+    assert_eq!(rc, 0, "{log}");
+    let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+    assert_eq!(cell(&rows, "CFTR", "genotype_model"), ".");
+    assert!(cell(&rows, "CFTR", "explanation").contains("low-function allele"));
+    assert!(
+        cell(&rows, "CFTR", "findings_a").contains("CFTR 5T (c.1210-12T[5]), a hypomorph allele")
+            && cell(&rows, "CFTR", "findings_a")
+                .contains("depends on the TG repeat on the same copy"),
+        "{}",
+        cell(&rows, "CFTR", "findings_a")
+    );
+    // control: an ordinary CF-causing allele in each partner keeps the model
+    let (rc, log) = run(&t, &vcf("A", &cf), &vcf("B", &cf), &[]);
+    assert_eq!(rc, 0, "{log}");
+    let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+    assert_eq!(cell(&rows, "CFTR", "genotype_model"), "ar_het_cross");
+    // 5T alone is set aside with its note, not a carrier finding
+    let (rc, log) = run(&t, &vcf("A", &five_t), &vcf("B", ""), &[]);
+    assert_eq!(rc, 0, "{log}");
+    let md = read(&t.path("out/couple_A_B.md"));
+    assert!(
+        md.contains(
+            "Set aside for A, not a carrier finding on its own: chr7:117548628 GTTTTTTT>GTTTTT"
+        ) && md.contains("TG repeat on the same copy"),
+        "{md}"
+    );
+
     // The live consumer must not infer the chart from an older numeric risk string.
     let js = read(&repo("assets/live/family-page.js"));
     assert!(js.contains("fourChildren(r.genotype_model)"));
