@@ -17,11 +17,15 @@
 //!    covers the read of its own path, not another path in its function.
 //! 6. A message line that also runs a command needs a raise; a dropped
 //!    CACHE_RECIPE fails; a require after the read, in another function, in
-//!    a message or one that does not stop covers nothing; a new bypass in
-//!    an old site's place is a new site.
+//!    a message, in a here-document or a quote, or one that does not stop
+//!    covers nothing; a new bypass in an old site's place is a new site.
 //! 7. `assets/cache_recipes.tsv` follows the step scripts: a step raised
 //!    above 1 must be listed at its number, `--write-baseline` writes it,
 //!    and a row left behind when the step goes back to 1 fails.
+//! 8. A step that reads a file it declares before it takes its key fails:
+//!    directly, through a variable that holds the same path, or through a
+//!    function of the step or of scripts/lib; a test of whether the file is
+//!    there, a message, and a read after the key pass.
 
 use og_dev::reuse;
 use std::fs;
@@ -59,7 +63,7 @@ fn every_listed_case_is_caught() {
     let (rc, out) = check(&["check", "--self-test", "--root", root.to_str().unwrap()]);
     assert_eq!(rc, 0, "{out}");
     assert!(
-        out.contains("each of the 5 planted cases was caught"),
+        out.contains("each of the 7 planted cases was caught"),
         "{out}"
     );
 }
@@ -553,5 +557,186 @@ fn a_require_covers_a_read_only_before_it_in_its_function_and_as_a_command() {
         );
         let reads = found.keys().filter(|k| k.2 == "contract-read:36").count();
         assert_eq!(reads > 0, site, "{name}: {found:?}");
+    }
+}
+
+#[test]
+fn a_require_in_a_here_document_or_a_quote_covers_nothing() {
+    let contract = reuse::contract_paths(&repo());
+    let path = "\"${GENOME_DIR}/${SAMPLE}/pgx_consensus/${SAMPLE}_outside_calls.tsv\"";
+    let req = "cache_require outside_calls \"$OUTSIDE\" \"scripts/36-pgx-consensus.sh ${SAMPLE}\"";
+    let cases = [
+        (
+            "here-document",
+            format!(
+                "f() {{\n  OUTSIDE={path}\n  cat <<'EOF'\n{req}\nEOF\n  cat \"$OUTSIDE\"\n}}\n"
+            ),
+            true,
+        ),
+        (
+            "here-document with a dash",
+            format!(
+                "f() {{\n  OUTSIDE={path}\n  cat <<-EOF\n\t{req}\n\tEOF\n  cat \"$OUTSIDE\"\n}}\n"
+            ),
+            true,
+        ),
+        (
+            "a quote over several lines",
+            format!(
+                "f() {{\n  OUTSIDE={path}\n  echo \"note:\n{req}\n\"\n  cat \"$OUTSIDE\"\n}}\n"
+            ),
+            true,
+        ),
+        (
+            "control: the same require as a command",
+            format!(
+                "f() {{\n  OUTSIDE={path}\n  cat <<'EOF'\ntext\nEOF\n  {req}\n  cat \"$OUTSIDE\"\n}}\n"
+            ),
+            false,
+        ),
+    ];
+    for (name, text, site) in cases {
+        let mut found = reuse::Counts::new();
+        reuse::scan_text(
+            "scripts/07-pharmacogenomics.sh",
+            &text,
+            &contract,
+            &mut found,
+        );
+        let reads = found.keys().filter(|k| k.2 == "contract-read:36").count();
+        assert_eq!(reads > 0, site, "{name}: {found:?}");
+    }
+}
+
+#[test]
+fn a_read_of_a_declared_input_before_the_key_fails() {
+    let contract = reuse::contract_paths(&repo());
+    let head = "REF=\"$REF_FASTA\"\nOUT=\"${GENOME_DIR}/${SAMPLE}/x.vcf\"\nCACHE_RECIPE=1\n";
+    let decl = "cache_step 29\ncache_res reference \"$REF\"\ncache_out vcf \"$OUT\"\n";
+    let cases = [
+        (
+            "a direct read",
+            format!("{head}{decl}cut -f1 \"${{REF}}.fai\" > c.txt\ncache_hit && exit 0\n"),
+            true,
+        ),
+        (
+            "through the variable it was set from",
+            format!("{head}{decl}cut -f1 \"${{REF_FASTA}}.fai\" > c.txt\ncache_hit && exit 0\n"),
+            true,
+        ),
+        (
+            "through a variable made from it",
+            format!(
+                "{head}FAI=\"${{REF}}.fai\"\n{decl}awk '{{print $1}}' \"$FAI\" > c.txt\ncache_hit && exit 0\n"
+            ),
+            true,
+        ),
+        (
+            "through a function of the step",
+            format!(
+                "{head}contigs() {{\n  cut -f1 \"${{REF}}.fai\"\n}}\n{decl}C=$(contigs)\ncache_hit && exit 0\n"
+            ),
+            true,
+        ),
+        (
+            "through a function given it as an argument",
+            format!(
+                "{head}firstcol() {{\n  cut -f1 \"$1\"\n}}\n{decl}firstcol \"${{REF}}.fai\" > c.txt\ncache_hit && exit 0\n"
+            ),
+            true,
+        ),
+        (
+            "through a local of a function, set from the library's copy of the path",
+            format!(
+                "{head}intake() {{\n  local a b fai=\"${{REF_FASTA_C}}.fai\"\n  tool normalize \"$fai\"\n}}\n{decl}intake\ncache_hit && exit 0\n"
+            ),
+            true,
+        ),
+        (
+            "a command with a variable set for it",
+            format!("{head}{decl}LC_ALL=C sort \"$REF\" > /dev/null\ncache_hit && exit 0\n"),
+            true,
+        ),
+        (
+            "through stdin",
+            format!(
+                "{head}{decl}while read -r c _; do :; done < \"${{REF}}.fai\"\ncache_hit && exit 0\n"
+            ),
+            true,
+        ),
+        (
+            "in a branch before the key",
+            format!(
+                "{head}{decl}if [ -n \"$X\" ]; then\n  cut -f1 \"${{REF}}.fai\" > c.txt\nfi\ncache_hit && exit 0\n"
+            ),
+            true,
+        ),
+        (
+            "before a key taken in a branch only",
+            format!(
+                "{head}{decl}if [ -n \"$X\" ]; then\n  cache_hit && exit 0\nfi\ncut -f1 \"${{REF}}.fai\" > c.txt\ncache_hit && exit 0\n"
+            ),
+            true,
+        ),
+        (
+            "after the key",
+            format!("{head}{decl}cache_hit && exit 0\ncut -f1 \"${{REF}}.fai\" > c.txt\n"),
+            false,
+        ),
+        (
+            "a test that the file is there",
+            format!("{head}[ -s \"${{REF}}.fai\" ] || exit 1\n{decl}cache_hit && exit 0\n"),
+            false,
+        ),
+        (
+            "a list of files to test",
+            format!(
+                "{head}for f in \"$REF\" \"${{REF}}.fai\"; do\n  [ -f \"$f\" ] || exit 1\ndone\n{decl}cache_hit && exit 0\n"
+            ),
+            false,
+        ),
+        (
+            "a message",
+            format!("{head}echo \"Reference: ${{REF}}\"\n{decl}cache_hit && exit 0\n"),
+            false,
+        ),
+        (
+            "a key taken in a function before the read",
+            format!(
+                "{head}declare_run() {{\n  {}\n  cache_start\n}}\ndeclare_run\ncut -f1 \"${{REF}}.fai\" > c.txt\ncache_hit && exit 0\n",
+                decl.replace('\n', "\n  ")
+            ),
+            false,
+        ),
+        (
+            "a lock in the genome folder, with the folder set for a call that names an input",
+            format!(
+                "{head}part() {{\n  GENOME_DIR=\"${{GENOME_DIR:?}}\" og_setup install \"$REF\"\n}}\nLOCK=\"${{GENOME_DIR}}/.lock\"\nexec 7<\"$LOCK\"\n{decl}cache_hit && exit 0\n"
+            ),
+            false,
+        ),
+        (
+            "an array of the paths",
+            format!(
+                "{head}{decl}PATHS=(\"$REF\" \"$OUT\")\nPATHS+=(\"$REF\")\nARGS=(--ref \"$(cpath \"$REF\")\")\ncache_hit && exit 0\n"
+            ),
+            false,
+        ),
+        (
+            "a read in a substitution inside an array",
+            format!("{head}{decl}FIRST=(\"$(head -1 \"$REF\")\")\ncache_hit && exit 0\n"),
+            true,
+        ),
+        (
+            "an awk program's own $1",
+            format!("{head}{decl}awk '{{print $1}}' other.txt\ncache_hit && exit 0\n"),
+            false,
+        ),
+    ];
+    for (name, text, site) in cases {
+        let mut found = reuse::Counts::new();
+        reuse::scan_text("scripts/29-step.sh", &text, &contract, &mut found);
+        let reads = found.keys().filter(|k| k.2 == "read-before-key").count();
+        assert_eq!(reads > 0, site, "{name}: {found:?}\n{text}");
     }
 }

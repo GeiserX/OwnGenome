@@ -105,9 +105,6 @@ for f in "$VCF" "${VCF}.tbi" "$CLINVAR" "${CLINVAR}.tbi" "$REF" "${REF}.fai" "$S
 done
 
 mkdir -p "$OUTPUT_DIR"
-prepare_variant_inputs "$VCF" "$GVCF" optional "$OUTPUT_DIR"
-VCF=$CHECKED_VCF
-GVCF=$CHECKED_GVCF
 
 # bcftools_run [--rw DIR] ARGS...: bcftools in its container.
 bcftools_run() {
@@ -117,9 +114,10 @@ bcftools_run() {
 }
 
 # The normalised ClinVar's key (Step 1), taken before this step reads anything
-# from ClinVar or the reference: every later check compares the files with it,
-# so the contigs below, the normalised copy and the screen all come from one
-# release and one reference (docs/design/cache-keys.md, "Operating
+# from ClinVar or the reference, the sample's intake below included (it reads
+# the reference's .fai): every later check compares the files with it, so the
+# intake, the contigs below, the normalised copy and the screen all come from
+# one release and one reference (docs/design/cache-keys.md, "Operating
 # assumptions", rule 2). og cache also keys every index beside them (a .csi
 # bcftools may read before the .tbi, a .gzi).
 cache_step 06
@@ -143,6 +141,10 @@ screen_unchanged() {
   done
   exit 2
 }
+
+prepare_variant_inputs "$VCF" "$GVCF" optional "$OUTPUT_DIR"
+VCF=$CHECKED_VCF
+GVCF=$CHECKED_GVCF
 
 # Step 0: the contigs both files hold records on, that the reference has too.
 # bcftools norm stops at the first record whose contig the reference lacks (a

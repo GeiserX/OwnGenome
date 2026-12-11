@@ -114,16 +114,6 @@ impl Receipt {
         self.adopted || self.legacy
     }
 
-    /// The id of the output this receipt sits beside: one per step run and
-    /// output role, whatever bytes a run wrote (a tool that stamps a date
-    /// gives new bytes but the same id).
-    pub fn output_id(&self) -> String {
-        format!(
-            "out:{}",
-            sha256_hex(format!("{}\t{}", self.key, self.this).as_bytes())
-        )
-    }
-
     pub fn to_json(&self) -> String {
         let strings = |m: &BTreeMap<String, String>| {
             Value::Object(

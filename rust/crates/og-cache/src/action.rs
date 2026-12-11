@@ -266,8 +266,9 @@ fn record_snapshot(d: &Path, role: &str, value: &str) -> Result<Option<String>, 
     }
 }
 
-/// An input as found on disk: its path, id, receipt and `sha256:` digest.
-type Found = (PathBuf, String, Option<Receipt>, String);
+/// An input as found on disk: its path, id (`sha256:` and its digest) and
+/// the receipt that records these bytes.
+type Found = (PathBuf, String, Option<Receipt>);
 
 /// The files a tool may open beside the data file `p`, or instead of a
 /// sibling: its `.fai`, `.gzi`, `.tbi`, `.csi`, `.bai` or `.crai`, a
@@ -277,15 +278,20 @@ type Found = (PathBuf, String, Option<Receipt>, String);
 /// appears beside a keyed `.tbi` is a change (docs/design/cache-keys.md,
 /// "Operating assumptions", rule 1).
 pub fn sidecars(p: &Path) -> Vec<(String, PathBuf)> {
+    sidecar_names(p)
+        .into_iter()
+        .filter(|(_, s)| s.is_file())
+        .collect()
+}
+
+/// Every name [`sidecars`] looks for beside `p`, there or not.
+fn sidecar_names(p: &Path) -> Vec<(String, PathBuf)> {
     let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
         return Vec::new();
     };
     let mut out = Vec::new();
     for ext in [".fai", ".gzi", ".tbi", ".csi", ".bai", ".crai"] {
-        let s = p.with_file_name(format!("{name}{ext}"));
-        if s.is_file() {
-            out.push((ext.to_owned(), s));
-        }
+        out.push((ext.to_owned(), p.with_file_name(format!("{name}{ext}"))));
     }
     for (data, side) in [
         (".fa.gz", ".dict"),
@@ -298,10 +304,10 @@ pub fn sidecars(p: &Path) -> Vec<(String, PathBuf)> {
         (".cram", ".crai"),
     ] {
         if let Some(stem) = name.strip_suffix(data) {
-            let s = p.with_file_name(format!("{stem}{side}"));
-            if s.is_file() {
-                out.push((format!("~{side}"), s));
-            }
+            out.push((
+                format!("~{side}"),
+                p.with_file_name(format!("{stem}{side}")),
+            ));
             break;
         }
     }
@@ -342,25 +348,18 @@ pub fn shown(p: &Path) -> String {
     p.display().to_string()
 }
 
-/// The id of a file: its receipt's output id when a receipt beside it
-/// records these bytes, else `sha256:` and its digest. The receipt comes too.
+/// The id of a file: `sha256:` and the digest of its bytes, for a source and
+/// for another step's output alike, so a key names the bytes a step read
+/// (docs/design/cache-keys.md, "Receipt"). The receipt beside it comes too
+/// when it records these bytes: what the output was made from, its lineage,
+/// is kept apart from its id.
 pub fn identify(path: &Path, memo: Option<&Memo>) -> std::io::Result<(String, Option<Receipt>)> {
-    identify_digest(path, memo).map(|(id, r, _)| (id, r))
-}
-
-/// [`identify`], and `sha256:` with the file's digest whatever its receipt.
-fn identify_digest(
-    path: &Path,
-    memo: Option<&Memo>,
-) -> std::io::Result<(String, Option<Receipt>, String)> {
     let d = digest(path, memo)?;
-    let content = format!("sha256:{}", d.sha256);
-    if let Some(r) = Receipt::read(path)?
-        && r.outputs.get(&r.this) == Some(&d)
-    {
-        return Ok((r.output_id(), Some(r), content));
+    let id = format!("sha256:{}", d.sha256);
+    match Receipt::read(path)? {
+        Some(r) if r.outputs.get(&r.this) == Some(&d) => Ok((id, Some(r))),
+        _ => Ok((id, None)),
     }
-    Ok((content.clone(), None, content))
 }
 
 impl Action {
@@ -526,14 +525,14 @@ impl Action {
                     continue;
                 }
             };
-            let (id, receipt, content) = identify_digest(path, memo).map_err(|e| {
+            let (id, receipt) = identify(path, memo).map_err(|e| {
                 Refused(format!(
                     "ERROR: cannot read {} ({}): {e}",
                     shown(path),
                     i.role
                 ))
             })?;
-            found.push(Some((path.clone(), id, receipt, content)));
+            found.push(Some((path.clone(), id, receipt)));
         }
         // The upgrade snapshot: per sample folder, the first digest seen of
         // each of the person's inputs that no run has made since the
@@ -550,7 +549,7 @@ impl Action {
             None => None,
         };
         for (i, f) in self.inputs.iter().zip(&found) {
-            let Some((p, _, r, content)) = f else {
+            let Some((p, content, r)) = f else {
                 // An optional file that was there at the upgrade and is gone:
                 // an old output may have been made with it.
                 if let (Some(p), Some(st)) = (&i.path, &stamps)
@@ -589,24 +588,79 @@ impl Action {
                     record_snapshot(&d, &role, &value).map_err(Refused)?
                 }
             };
-            let Some(held) = held else { continue };
-            if held != *content && changed_since_upgrade.is_none() {
-                changed_since_upgrade = Some(if held == UNKNOWN {
-                    format!(
-                        "{} ({}) was not there, or was another file, when OwnGenome was upgraded",
-                        shown(p),
-                        i.role
-                    )
-                } else {
-                    format!(
-                        "{} ({}) changed since the first upgraded run saw it",
-                        shown(p),
-                        i.role
-                    )
-                });
+            if let Some(held) = held {
+                if held != *content && changed_since_upgrade.is_none() {
+                    changed_since_upgrade = Some(if held == UNKNOWN {
+                        format!(
+                            "{} ({}) was not there, or was another file, when OwnGenome was upgraded",
+                            shown(p),
+                            i.role
+                        )
+                    } else {
+                        format!(
+                            "{} ({}) changed since the first upgraded run saw it",
+                            shown(p),
+                            i.role
+                        )
+                    });
+                }
+                if let Some(m) = snaps.get_mut(&d) {
+                    m.insert(role.clone(), held);
+                }
             }
-            if let Some(m) = snaps.get_mut(&d) {
-                m.insert(role, held);
+            // Each index beside it has the same evidence as the file: the
+            // one of the upgrade only while it keeps the stamp the upgrade
+            // recorded, and one that appeared, was replaced or is gone since
+            // leaves nothing to show what an old output was made with.
+            for (label, side) in sidecar_names(p) {
+                let srole = format!("{role}#{label}");
+                let now = if side.is_file() {
+                    let d = digest(&side, memo).map_err(|e| {
+                        Refused(format!(
+                            "ERROR: cannot read {} (beside {}): {e}",
+                            shown(&side),
+                            i.role
+                        ))
+                    })?;
+                    Some(format!("sha256:{}", d.sha256))
+                } else {
+                    None
+                };
+                let held = match (snaps.get(&d).and_then(|m| m.get(&srole)), &now) {
+                    (Some(v), _) => Some(v.clone()),
+                    (None, None) => None,
+                    (None, Some(c)) => {
+                        let value = match &stamps {
+                            Some(st) if !st.kept(&side) => UNKNOWN.to_owned(),
+                            _ => c.clone(),
+                        };
+                        record_snapshot(&d, &srole, &value).map_err(Refused)?
+                    }
+                };
+                let why = match (&now, &held) {
+                    (Some(_), Some(h)) if h == UNKNOWN => {
+                        Some("was not there, or was another file, when OwnGenome was upgraded")
+                    }
+                    (Some(c), Some(h)) if h != c => {
+                        Some("changed since the first upgraded run saw it")
+                    }
+                    (None, Some(_)) => {
+                        Some("was there when the first upgraded run saw it, and is gone")
+                    }
+                    (None, None) if stamps.as_ref().is_some_and(|st| st.had(&side)) => {
+                        Some("was there when OwnGenome was upgraded, and is gone")
+                    }
+                    _ => None,
+                };
+                if let Some(why) = why
+                    && changed_since_upgrade.is_none()
+                {
+                    changed_since_upgrade =
+                        Some(format!("{} (beside {}) {why}", shown(&side), i.role));
+                }
+                if let (Some(h), Some(m)) = (held, snaps.get_mut(&d)) {
+                    m.insert(srole, h);
+                }
             }
         }
         let mut inputs = BTreeMap::new();
@@ -633,7 +687,7 @@ impl Action {
         };
         for (i, f) in self.inputs.iter().zip(&found) {
             let q = Self::qualified(i);
-            let Some((path, id, receipt, _)) = f else {
+            let Some((path, id, receipt)) = f else {
                 // Declared and absent: in the key, and in the lineage, so a
                 // reader with the file and one without it never agree.
                 inputs.insert(q.clone(), None);
@@ -719,15 +773,32 @@ impl Action {
                         "was made before OwnGenome kept receipts, and its step has changed since (other images or another og)",
                     ));
                 }
+                // The indexes beside the sources (`role#.bai`) are evidence,
+                // checked with their file below, not lineage.
                 let mut snap: BTreeMap<String, String> = snaps
                     .get(&d)
                     .into_iter()
                     .flatten()
-                    .filter(|(k, _)| !k.starts_with("recipe/"))
+                    .filter(|(k, _)| !k.starts_with("recipe/") && !k.contains('#'))
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect();
+                let side_snap: BTreeMap<String, String> = snaps
+                    .get(&d)
+                    .into_iter()
+                    .flatten()
+                    .filter(|(k, _)| k.contains('#'))
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect();
+                let side_now = |jp: &Path, label: &str| -> Option<String> {
+                    sidecar_names(jp)
+                        .into_iter()
+                        .find(|(l, _)| l == label)
+                        .filter(|(_, s)| s.is_file())
+                        .and_then(|(_, s)| digest(&s, memo).ok())
+                        .map(|d| format!("sha256:{}", d.sha256))
+                };
                 for (j, g) in self.inputs.iter().zip(&found) {
-                    let Some((jp, jid, _, jcontent)) = g else {
+                    let Some((jp, jcontent, _)) = g else {
                         continue;
                     };
                     // The resources the consumer reads now must be the ones
@@ -747,6 +818,23 @@ impl Action {
                                 shown(jp),
                                 j.role
                             )));
+                        }
+                        let res = resource_role(&j.role, jp);
+                        if let Some(g) = &self.genome
+                            && let Some(m) = snaps.get(g)
+                        {
+                            for (label, side) in sidecar_names(jp) {
+                                if let Some(v) = m.get(&format!("{res}#{label}"))
+                                    && side_now(jp, &label).as_ref() != Some(v)
+                                {
+                                    return Err(refuse(&format!(
+                                        "was made before OwnGenome kept receipts, and {} beside {} ({}) is not the file it was when OwnGenome was upgraded",
+                                        shown(&side),
+                                        shown(jp),
+                                        j.role
+                                    )));
+                                }
+                            }
                         }
                         continue;
                     }
@@ -768,11 +856,22 @@ impl Action {
                                 j.role
                             )));
                         }
-                        // The same bytes as at the upgrade: the input as
-                        // this run knows it, whether adopted or made again
-                        // byte for byte. Other bytes conflict below.
-                        Some(v) if v == jcontent => *v = jid.clone(),
+                        // The same bytes as at the upgrade, whether adopted
+                        // or made again byte for byte; other bytes conflict
+                        // below.
                         Some(_) => {}
+                    }
+                    for (label, side) in sidecar_names(jp) {
+                        if let Some(v) = side_snap.get(&format!("{}#{label}", j.role))
+                            && side_now(jp, &label).as_ref() != Some(v)
+                        {
+                            return Err(refuse(&format!(
+                                "was made before OwnGenome kept receipts, and {} beside {} ({}) is not the file it was when OwnGenome was upgraded",
+                                shown(&side),
+                                shown(jp),
+                                j.role
+                            )));
+                        }
                     }
                 }
                 for (k, v) in &snap {

@@ -354,7 +354,7 @@ fn a_required_input_with_no_receipt_or_edited_after_it_is_refused() {
 }
 
 #[test]
-fn a_producer_run_again_on_the_same_inputs_does_not_disturb_its_consumer() {
+fn a_producer_run_again_on_the_same_inputs_makes_its_consumer_run_again_never_refuse() {
     let d = scratch("rerun");
     write(&d.join("a.bam"), b"bam A");
     write(
@@ -364,11 +364,37 @@ fn a_producer_run_again_on_the_same_inputs_does_not_disturb_its_consumer() {
     step36(&d, "a.bam").seal_now(false).unwrap();
     write(&d.join("S1_pharmcat.json"), b"{}");
     step07(&d, "a.bam").seal_now(false).unwrap();
-    // The tool stamps another date: other bytes, the same inputs.
+    // The tool stamps another date: other bytes, the same inputs. The
+    // consumer runs again on the bytes it reads now, and is not refused.
     write(
         &d.join("S1_outside_calls.tsv"),
         b"##date=Tuesday\nCYP2D6\t*1/*4\n",
     );
+    step36(&d, "a.bam").seal_now(false).unwrap();
+    assert!(matches!(step07(&d, "a.bam").hit(), Ok(Hit::Miss(_))));
+    step07(&d, "a.bam").seal_now(false).unwrap();
+    assert_eq!(step07(&d, "a.bam").hit(), Ok(Hit::Hit));
+}
+
+#[test]
+fn a_consumer_misses_when_its_input_is_sealed_again_with_other_bytes_under_the_same_key() {
+    let d = scratch("reseal");
+    write(&d.join("a.bam"), b"bam A");
+    write(&d.join("S1_outside_calls.tsv"), b"CYP2D6\t*1/*4\n");
+    step36(&d, "a.bam").seal_now(false).unwrap();
+    write(&d.join("S1_pharmcat.json"), b"report from *1/*4");
+    step07(&d, "a.bam").seal_now(false).unwrap();
+    assert_eq!(step07(&d, "a.bam").hit(), Ok(Hit::Hit));
+    // The same producer and inputs seal other bytes (allele B): the
+    // producer's key is the same, the bytes step 07 read are not.
+    write(&d.join("S1_outside_calls.tsv"), b"CYP2D6\t*1/*1\n");
+    step36(&d, "a.bam").seal_now(false).unwrap();
+    assert!(
+        matches!(step07(&d, "a.bam").hit(), Ok(Hit::Miss(_))),
+        "a report made from allele A must not stand for allele B"
+    );
+    // Control: sealed again with the very bytes step 07 was made from.
+    write(&d.join("S1_outside_calls.tsv"), b"CYP2D6\t*1/*4\n");
     step36(&d, "a.bam").seal_now(false).unwrap();
     assert_eq!(step07(&d, "a.bam").hit(), Ok(Hit::Hit));
 }
@@ -473,14 +499,19 @@ fn an_old_output_is_adopted_once_and_then_keyed_like_any_other() {
 }
 
 #[test]
-fn an_id_is_the_digest_for_a_source_and_the_key_for_a_sealed_output() {
+fn an_id_is_the_digest_of_the_bytes_for_a_source_and_a_sealed_output_alike() {
     let d = scratch("id");
     made(&d);
     let (id, r) = identify(&d.join("S1.bam"), None).unwrap();
     assert!(id.starts_with("sha256:") && r.is_none());
     step29(&d, None).seal_now(false).unwrap();
-    let (id, r) = identify(&d.join("S1_somatic.vcf.gz"), None).unwrap();
-    assert!(id.starts_with("out:") && r.is_some());
+    let out = d.join("S1_somatic.vcf.gz");
+    let (id, r) = identify(&out, None).unwrap();
+    assert_eq!(id, format!("sha256:{}", digest(&out, None).unwrap().sha256));
+    assert!(
+        r.is_some(),
+        "the receipt that records these bytes comes too"
+    );
 }
 
 /// Step 07 in a genome folder, with the alignment as the person's input.
@@ -1314,4 +1345,71 @@ fn verify_fails_on_a_staged_file_replaced_before_or_during_the_task() {
     assert!(msg.contains("replaced"), "{msg}");
     // A digest that is not one.
     assert!(matches!(cli(&args("abc"), &state), Err(Failed::Usage(_))));
+}
+
+#[test]
+fn an_index_beside_an_input_replaced_appeared_or_removed_since_the_upgrade_adopts_nothing() {
+    // Control: the BAM's index unchanged since the first call: adopted.
+    let g = upgraded_sample("side-kept");
+    write(&g.join("S1/a.bam.bai"), b"bai A");
+    first_call(&g);
+    assert_eq!(step04(&g).seal_now(true), Ok(Sealed::Sealed));
+    // Replaced after the first call, the BAM unchanged.
+    let g = upgraded_sample("side-replaced");
+    write(&g.join("S1/a.bam.bai"), b"bai A");
+    first_call(&g);
+    write(&g.join("S1/a.bam.bai"), b"bai B");
+    let Ok(Sealed::NotAdopted(why)) = step04(&g).seal_now(true) else {
+        panic!("the old calls may come through the index of before");
+    };
+    assert!(why.contains("a.bam.bai (beside alignment)"), "{why}");
+    // Appeared after the first call.
+    let g = upgraded_sample("side-appeared");
+    first_call(&g);
+    write(&g.join("S1/a.bai"), b"bai C");
+    let Ok(Sealed::NotAdopted(why)) = step04(&g).seal_now(true) else {
+        panic!("an index that was not there at the upgrade vouches for nothing");
+    };
+    assert!(why.contains("when OwnGenome was upgraded"), "{why}");
+    // Removed after the first call.
+    let g = upgraded_sample("side-removed");
+    write(&g.join("S1/a.bam.bai"), b"bai A");
+    first_call(&g);
+    fs::remove_file(g.join("S1/a.bam.bai")).unwrap();
+    let Ok(Sealed::NotAdopted(why)) = step04(&g).seal_now(true) else {
+        panic!("the old calls may come through the index that is gone");
+    };
+    assert!(why.contains("is gone"), "{why}");
+    // A resource's .fai replaced, the FASTA unchanged.
+    let g = upgraded_sample("side-resource");
+    write(&g.join("ref.fa"), b">chr1\nACGT\n");
+    write(&g.join("ref.fa.fai"), b"chr1\t4\t6\t4\t5\n");
+    first_call(&g);
+    write(&g.join("ref.fa.fai"), b"chr1\t4\t6\t4\t9\n");
+    let with_ref = step04(&g).input(
+        Kind::Resource,
+        "reference",
+        None,
+        Some(&g.join("ref.fa")),
+        false,
+    );
+    assert!(matches!(with_ref.seal_now(true), Ok(Sealed::NotAdopted(_))));
+    // A step that does not read the reference still adopts.
+    assert!(matches!(step04(&g).seal_now(true), Ok(Sealed::Sealed)));
+}
+
+#[test]
+fn a_prerequisite_from_before_receipts_is_refused_once_an_index_beside_its_source_changed() {
+    let g = upgraded_sample("side-prerequisite");
+    write(&g.join("S1/a.bam.bai"), b"bai A");
+    write(&g.join("S1/S1_pharmcat.json"), b"{}");
+    // The first call: the snapshot vouches for the BAM and its index.
+    assert!(matches!(step07_in(&g, "a.bam").hit(), Ok(Hit::Miss(_))));
+    assert!(step07_in(&g, "a.bam").seal_now(false).is_ok());
+    // The index repaired, the BAM unchanged.
+    write(&g.join("S1/a.bam.bai"), b"bai B");
+    let Err(Refused(msg)) = step07_in(&g, "a.bam").hit() else {
+        panic!("outside calls from before the upgrade may come through the old index");
+    };
+    assert!(msg.contains("a.bam.bai beside"), "{msg}");
 }
