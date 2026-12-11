@@ -565,11 +565,23 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 .filter(|n| n.is_finite())
                 .unwrap_or(0.0)
                 .abs() as i128;
+            // Class 4 or 5 sets no minimum size: an SV can be 50 bases in
+            // one exon, so the title gives the size, not "Large".
+            let size = if length > 0 {
+                format!(" ({} bp)", pycompat::fmt::int_grouped(length))
+            } else {
+                String::new()
+            };
             let length = pycompat::fmt::int_grouped(length);
             let summary_genes = if genes.is_empty() { "no gene" } else { &genes };
+            let mut first = kind.chars();
+            let title_kind: String = first
+                .next()
+                .map(|c| c.to_uppercase().chain(first).collect())
+                .unwrap_or_default();
             Ok(Some(Finding::new(if text(class) == "5" && !depth_only { Level::Act } else { Level::Review },
-                "structural-variants", &["sv", &text_or_null(sv)], format!("Large {kind} over {summary_genes}"),
-                format!("A {kind} of {length} bases that AnnotSV ranks class {}. Short reads can misplace large changes: confirm it.", text(class)))
+                "structural-variants", &["sv", &text_or_null(sv)], format!("{title_kind} over {summary_genes}{size}"),
+                format!("A {kind} of {length} bases that AnnotSV ranks class {}. Short-read calls can misplace the ends of a structural change or misjudge its size: confirm it.", text(class)))
                 .gene(gene)
                 .genes(&all)
                 .detail(text_or(sv, ""))
@@ -1075,6 +1087,25 @@ mod tests {
             .iter()
             .map(|e| list(e).iter().map(text).collect::<Vec<_>>().join(": "))
             .collect()
+    }
+
+    /// Class 4 or 5 sets no minimum size, so a 120-base class 5 deletion
+    /// in one gene is not titled "Large": the title gives its size. A row
+    /// with no length keeps a title without one. The rows are invented.
+    #[test]
+    fn a_class_five_sv_title_gives_its_size_not_large() {
+        let summary = parse(
+            r#""annotsv": {"state": "ok", "data": {"count": 2, "consensus": null, "rows": [
+                {"type": "DEL", "sv": "chr1:1000-1120", "acmg_class": "5", "length": -120,
+                 "genes": ["G1"], "caller": "manta", "support": 1, "gt": "0/1"},
+                {"type": "DUP", "sv": "chr2:1000-5000", "acmg_class": "4",
+                 "genes": [], "caller": "manta", "support": 1, "gt": "0/1"}]}}"#,
+        );
+        let found = findings_of(&summary);
+        assert_eq!(found[0].title, "DEL over G1 (120 bp)");
+        assert!(!found[0].text.contains("arge"), "{}", found[0].text);
+        assert!(found[0].text.contains("120 bases"), "{}", found[0].text);
+        assert_eq!(found[1].title, "DUP over no gene");
     }
 
     #[test]
