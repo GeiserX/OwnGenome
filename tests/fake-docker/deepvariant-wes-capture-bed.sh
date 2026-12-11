@@ -4,9 +4,10 @@
 #   CAPTURE_BED set     the BED is mounted read-only by its absolute path (a
 #                       relative name too) and passed to --regions (a .bed.gz
 #                       keeps its suffix, which DeepVariant reads)
-#   CAPTURE_BED unset   the whole BAM is called, with a warning
+#   CAPTURE_BED unset   refused (exit 2) before DeepVariant runs, with or
+#                       without INTERVALS, as main.nf refuses WES without
+#                       --capture_bed
 #   with INTERVALS      refused (exit 2): both set the regions
-#   INTERVALS, no BED   those intervals, with a warning that names them
 #   missing BED         refused (exit 1) before DeepVariant runs
 #   MODEL_TYPE=WGS      CAPTURE_BED is not read
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
@@ -73,18 +74,19 @@ run_expect 0 wes-bedgz env MODEL_TYPE=WES CAPTURE_BED="${BED}.gz" "${SCRIPTS}/03
 L=$(dv_line)
 grep -qF -- '--regions /pgp/capture.bed.gz ' <<<"$L" || fail "a .bed.gz is not passed as one: ${L}"
 
-# --- WES without a BED: the whole BAM, with a warning ----------------------------
-: > "$FAKE_DOCKER_LOG"
-run_expect 0 wes-nobed env MODEL_TYPE=WES "${SCRIPTS}/03-deepvariant.sh" sample1 female
-L=$(dv_line)
-if grep -q -- '--regions' <<<"$L"; then fail "WES without CAPTURE_BED got --regions: ${L}"; fi
-output_has wes-nobed 'WARNING: MODEL_TYPE=WES without CAPTURE_BED'
-
-# --- WES with INTERVALS and no BED: those intervals, said so --------------------
-: > "$FAKE_DOCKER_LOG"
-run_expect 0 wes-intervals env MODEL_TYPE=WES INTERVALS=chr1:1-5000 "${SCRIPTS}/03-deepvariant.sh" sample1 female
-output_has wes-intervals 'WARNING: MODEL_TYPE=WES with INTERVALS: DeepVariant calls those intervals, not restricted to a capture kit'
-output_lacks wes-intervals 'calls the whole BAM'
+# --- WES without a BED, with or without INTERVALS: refused, nothing called ------
+for c in nobed intervals; do
+  : > "$FAKE_DOCKER_LOG"
+  rm -f "${GENOME_DIR}/sample1/vcf/sample1.vcf.gz"
+  if [ "$c" = nobed ]; then
+    run_expect 2 "wes-$c" env MODEL_TYPE=WES "${SCRIPTS}/03-deepvariant.sh" sample1 female
+  else
+    run_expect 2 "wes-$c" env MODEL_TYPE=WES INTERVALS=chr1:1-5000 "${SCRIPTS}/03-deepvariant.sh" sample1 female
+  fi
+  output_has "wes-$c" 'MODEL_TYPE=WES needs CAPTURE_BED'
+  [ -z "$(dv_line)" ] || fail "DeepVariant ran for WES without CAPTURE_BED ($c): $(dv_line)"
+  [ ! -e "${GENOME_DIR}/sample1/vcf/sample1.vcf.gz" ] || fail "WES without CAPTURE_BED ($c) left a VCF"
+done
 
 # --- refused: INTERVALS with CAPTURE_BED, a missing BED --------------------------
 : > "$FAKE_DOCKER_LOG"
