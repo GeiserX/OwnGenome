@@ -5,8 +5,10 @@
 #     ended with exit 0, an empty haplogroup file and a wrong ROH summary. The
 #     printed rename command, run as printed, gives the chr slice's ROH and
 #     haplogroup outputs (case 2) exactly;
-#   - a gVCF (reference blocks, ALT <*> or <NON_REF> with INFO/END) with
-#     pharmcat selected: it used to die inside PHARMCAT_PREPROCESS;
+#   - a gVCF (reference blocks, ALT <*> or <NON_REF> with INFO/END) in the
+#     vcf column: INTAKE_FORMAT, the intake gate, reads a block among its
+#     first records and stops it there, before VCF_PRECHECK or PharmCAT
+#     reads it (it used to die inside PHARMCAT_PREPROCESS);
 #   - a plain VCF named *.g.vcf.gz with pharmcat selected: PharmCAT refuses the
 #     name, so the message says to rename the file;
 #   - a VCF in the companion gVCF column: INTAKE_FORMAT, the intake gate,
@@ -66,30 +68,36 @@ check_eq "Ensembl names: haplogroup matches the chr slice's" \
   "$(md5sum < "$chr_haplogroup" 2>/dev/null)"
 
 # --- gVCF with pharmcat --------------------------------------------------------------
-# The chr slice plus two reference blocks, one per common style.
+# The chr slice plus three reference blocks: one before its first record, so
+# the file opens with a block as a real gVCF does, and one per common style.
 mkdir -p "${INTAKE}/gvcf"
+read -r FIRST_CHROM FIRST_POS <<<"$(bcf view -H "${SAMPLE}/vcf/${SAMPLE}.vcf.gz" | awk -F'\t' 'NR == 1 { print $1, $2; exit }')"
+check "the slice's first record is past position 100" test "${FIRST_POS:-0}" -gt 100
 {
   bcf view -h "${SAMPLE}/vcf/${SAMPLE}.vcf.gz" | grep '^##' | grep -v '^##INFO=<ID=END,'
   echo '##INFO=<ID=END,Number=1,Type=Integer,Description="End position of the reference block">'
   bcf view -h "${SAMPLE}/vcf/${SAMPLE}.vcf.gz" | grep '^#CHROM'
   bcf view -H "${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
+  printf '%s\t%s\t.\tN\t<*>\t0\t.\tEND=%s\tGT\t0/0\n' "$FIRST_CHROM" "$((FIRST_POS - 100))" "$((FIRST_POS - 1))"
   printf 'chr20\t10000001\t.\tN\t<*>\t0\t.\tEND=10000050\tGT\t0/0\n'
   printf 'chr10\t94700001\t.\tN\t<NON_REF>\t.\t.\tEND=94700100\tGT\t0/0\n'
 } > "${INTAKE}/gvcf/unsorted.vcf"
 in_genome "$BCFTOOLS_IMAGE" sh -c "set -e
   bcftools sort -Oz -o intake/gvcf/${SAMPLE}.g.vcf.gz intake/gvcf/unsorted.vcf
   bcftools index -f -t intake/gvcf/${SAMPLE}.g.vcf.gz"
-check_eq "the gVCF has two reference blocks" \
-  "$(vcf_count -i 'INFO/END!="."' "intake/gvcf/${SAMPLE}.g.vcf.gz")" 2
+check_eq "the gVCF has three reference blocks" \
+  "$(vcf_count -i 'INFO/END!="."' "intake/gvcf/${SAMPLE}.g.vcf.gz")" 3
+check "and opens with one" has $'\tEND=' "$(bcf view -H "intake/gvcf/${SAMPLE}.g.vcf.gz" | head -n 1)"
 
 sheet "${CASE_TMP}/gvcf.csv" "${INTAKE}/gvcf/${SAMPLE}.g.vcf.gz"
 nf_run gvcf "${CASE_TMP}/gvcf.csv" pharmcat,roh
 LOG=$(cat "$NF_LOG")
 check "gVCF: the run fails" test "$NF_RC" -ne 0
-check "gVCF: the message names the row and says PharmCAT refuses a gVCF" \
-  has "samplesheet row 1: the row's VCF is a gVCF .*PharmCAT refuses a gVCF" "$LOG"
-check "gVCF: the message says what to do" has 'Remove the reference blocks' "$LOG"
-check "gVCF: stopped in the precheck, before PHARMCAT_PREPROCESS" only_precheck
+check "gVCF: the message names the row and the column, and says the bytes are a gVCF" \
+  has "samplesheet row 1, column vcf: the file was given as a VCF, but its bytes are a gVCF; nothing was bound" "$LOG"
+check "gVCF: not the precheck's later words" lacks "the row's VCF is a gVCF" "$LOG"
+check "gVCF: stopped in INTAKE_FORMAT, before VCF_PRECHECK and PHARMCAT_PREPROCESS" only_checks INTAKE_FORMAT
+check "gVCF: VCF_PRECHECK never ran" lacks 'VCF_PRECHECK' "$(trace_names)"
 
 # --- A plain VCF named like a gVCF ---------------------------------------------------
 mkdir -p "${INTAKE}/named"

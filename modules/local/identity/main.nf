@@ -1,7 +1,3 @@
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
-import java.nio.file.attribute.PosixFilePermissions
-
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     IDENTITY_ROSTER, IDENTITY_BIND, IDENTITY_COHORT — Is each input the person of its row?
@@ -95,15 +91,19 @@ process IDENTITY_ROSTER {
 }
 
 process IDENTITY_BIND {
-    tag "$meta.id"
+    // The row, never the sample: Nextflow prints the tag in the run log.
+    tag "row ${row}"
     label 'process_low'
 
     // Nothing is published here: IDENTITY_COHORT publishes the record and
     // the status once it accepts the run's rows.
 
     input:
-    // roles: bam, cram, vcf or gvcf, one per input, the anchor first
-    tuple val(meta), val(roles), path(inputs, stageAs: 'in?/*'), path(indexes, stageAs: 'ix?/*')
+    // The sample reaches the task as OG_SAMPLE, in its environment, so the
+    // command Nextflow prints when a task fails does not name it.
+    // roles: bam, cram, vcf or gvcf, one per input, the anchor first;
+    // bam:cram for the BAM CRAM_TO_BAM wrote, so a message names column cram.
+    tuple val(meta), val(row), env('OG_SAMPLE'), val(roles), path(inputs, stageAs: 'in?/*'), path(indexes, stageAs: 'ix?/*')
     path(roster)
     path(prior, stageAs: 'prior')   // the run's .owngenome-identity folder, or an empty one
     path(sites)                     // somalier's sites, or [] for label rules only
@@ -112,8 +112,8 @@ process IDENTITY_BIND {
     path(identity_lib)
 
     output:
-    tuple val(meta), path("${meta.id}.identity.tsv"), emit: binding
-    path "rec/${meta.id}",                            emit: record
+    tuple val(meta), path("*.identity.tsv"), emit: binding
+    path "rec/*",                            emit: record
     path "versions.yml",                              emit: versions
 
     when:
@@ -126,7 +126,7 @@ process IDENTITY_BIND {
     // index by the folder each is staged in (in1/*, ix1/*), so no file name
     // is written into the script or parsed.
     def staged = { p -> "${p}".tokenize('/')[0] + '/*' }
-    def specs = [roles, il, xl].transpose().collect { r, f, x -> "${r} ${staged(f)} ${staged(x)}" }.join(' ')
+    def specs = [roles, il, xl].transpose().collect { r, f, x -> "${r} ${staged.call(f)} ${staged.call(x)}" }.join(' ')
     def allow = params.allow_unverified_identity?.toString() == 'true' ? 'accept' : ''
     def sites_path = sites ? "${sites}" : ''
     def assay = params.model_type == 'WES' ? 'exome' : 'wgs'
@@ -134,19 +134,20 @@ process IDENTITY_BIND {
     . ./${identity_lib}
     IDENTITY_SITES='${sites_path}' IDENTITY_REF='${reference}' IDENTITY_RUN='${workflow.runName}' \\
         IDENTITY_ASSAY='${assay}' OG_IDENTITY_UNVERIFIED='${allow}' \\
-        identity_row '${meta.id}' genome work '${roster}' prior '${meta.id}.identity.tsv' ${specs}
+        identity_row "\$OG_SAMPLE" genome work '${roster}' prior "\$OG_SAMPLE.identity.tsv" ${specs}
     mkdir -m 700 rec
-    cp -R 'genome/.owngenome-identity/${meta.id}' 'rec/${meta.id}'
-    chmod 700 'rec/${meta.id}'
+    cp -R "genome/.owngenome-identity/\$OG_SAMPLE" "rec/\$OG_SAMPLE"
+    chmod 700 "rec/\$OG_SAMPLE"
 
     og_tree=\$(og --tree-hash)
     printf '"%s":\\n    somalier: %s\\n    owngenome: %s\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" "\$og_tree" > versions.yml
     """
 
     stub:
+    // roles: the roles the row was bound with, for the stub run's checks.
     """
-    mkdir -p 'rec/${meta.id}'
-    printf 'key\\tvalue\\nsample\\t%s\\nidentity\\tnot_checked\\ninputs\\t0\\nnote\\tNOT CHECKED: a stub run\\n' '${meta.id}' > '${meta.id}.identity.tsv'
+    mkdir -p "rec/\$OG_SAMPLE"
+    printf 'key\\tvalue\\nsample\\t%s\\nidentity\\tnot_checked\\ninputs\\t0\\nnote\\tNOT CHECKED: a stub run\\nroles\\t%s\\n' "\$OG_SAMPLE" '${roles.join(' ')}' > "\$OG_SAMPLE.identity.tsv"
     printf '"%s":\\n    somalier: %s\\n    owngenome: stub\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" > versions.yml
     """
 }
@@ -228,21 +229,21 @@ process IDENTITY_COHORT {
 // sketches to <sample>/qc/somalier; they move into the sample's record
 // folder (docs/design/sample-identity.md, question 5).
 def identity_private(root, List samples, outdir) {
-    def owner = PosixFilePermissions.fromString('rwx------')
+    def owner = java.nio.file.attribute.PosixFilePermissions.fromString('rwx------')
     def make = { dir ->
-        Files.createDirectories(dir)
+        java.nio.file.Files.createDirectories(dir)
         try {
-            Files.setPosixFilePermissions(dir, owner)
+            java.nio.file.Files.setPosixFilePermissions(dir, owner)
         } catch (UnsupportedOperationException ignored) {
             // A file system with no POSIX modes: nothing to set.
         }
     }
-    make(root)
+    make.call(root)
     def moved = 0
     def rows = 0
     samples.each { sample ->
         def old = outdir.resolve("${sample}/qc/somalier")
-        if (!Files.isDirectory(old)) {
+        if (!java.nio.file.Files.isDirectory(old)) {
             return
         }
         def sketches = old.listFiles().findAll { f -> f.name.endsWith('.somalier') }
@@ -250,10 +251,10 @@ def identity_private(root, List samples, outdir) {
             return
         }
         def keep = root.resolve("${sample}/qc-somalier")
-        make(root.resolve("${sample}"))
-        make(keep)
+        make.call(root.resolve("${sample}"))
+        make.call(keep)
         sketches.each { f ->
-            Files.move(f, keep.resolve(f.name), StandardCopyOption.REPLACE_EXISTING)
+            java.nio.file.Files.move(f, keep.resolve(f.name), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
         }
         moved += sketches.size()
         rows += 1

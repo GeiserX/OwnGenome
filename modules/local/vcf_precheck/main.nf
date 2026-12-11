@@ -27,8 +27,9 @@
 
     gVCF. PharmCAT refuses a gVCF, and it decides by the file name too
     (.g.vcf, .genomic.vcf). GVCF:
-      blocks  — a ##GVCFBlock header line, or a reference-only record (ALT
-                <*>, <NON_REF> or '.') that carries INFO/END
+      blocks  — a reference-only record (ALT <*>, <NON_REF> or '.') that
+                carries INFO/END. A ##GVCFBlock header line alone is not
+                one: a VCF cut from a gVCF keeps that line with no block.
       name    — no blocks, but the file name contains .g.vcf or .genomic.vcf
       none    — neither
 
@@ -203,9 +204,6 @@ process VCF_PRECHECK {
         fi
     fi
 
-    if grep -q '^##GVCFBlock' header.txt; then
-        GVCF=blocks
-    fi
     # Keep the header rule for INFO/END, as in the former bcftools query.
     HAS_END=0
     if grep -q '^##INFO=<ID=END,' header.txt; then

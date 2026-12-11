@@ -4,12 +4,12 @@
  */
 
 process INTAKE_FORMAT {
-    // The intake gate (main.nf): every BAM, CRAM, VCF and gVCF a
-    // samplesheet row gives comes here once, before any other task reads
-    // it. og reads the file's bytes and refuses a file whose bytes are
-    // another format than its column claims; a refusal names the
+    // The intake gate (workflows/intake.nf): every BAM, CRAM, VCF and
+    // gVCF a samplesheet row gives comes here once, before any other task
+    // reads it. og reads the file's bytes and refuses a file whose bytes
+    // are another format than its column claims; a refusal names the
     // samplesheet row and column only. It emits the role it read, which
-    // every later step routes on, never the column.
+    // every later step routes on, with the row and column for messages.
     tag "row ${row}"
     label 'process_single'
 
@@ -17,7 +17,7 @@ process INTAKE_FORMAT {
     tuple val(meta), val(row), val(column), path(input, stageAs: 'intake/*'), path(index, stageAs: 'intake/*')
 
     output:
-    tuple val(meta), env(ROLE), path(input, includeInputs: true), path(index, includeInputs: true), emit: input
+    tuple val(meta), val(row), val(column), env('ROLE'), path(input, includeInputs: true), path(index, includeInputs: true), emit: input
     path "versions.yml", emit: versions
 
     script:

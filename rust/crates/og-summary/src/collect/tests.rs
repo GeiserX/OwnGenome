@@ -587,46 +587,50 @@ fn run_all_steps_are_the_recorded_rows_of_steps_tsv() {
 #[test]
 fn the_input_identity_status_comes_from_the_samples_own_file_only() {
     let d = Dir::new("input-identity");
-    let dir = d.0.join("S");
+    let dir = d.0.join("SAMPLE_Q7");
     std::fs::create_dir_all(&dir).unwrap();
-    let status = || input_identity(&dir, &scan::FolderIndex::walk(&dir), "S");
+    let status = || input_identity(&dir, &scan::FolderIndex::walk(&dir), "SAMPLE_Q7");
+    let file = "SAMPLE_Q7/qc/SAMPLE_Q7.identity.tsv";
     // No IDENTITY_BIND: no status.
     assert_eq!(status(), Ok(None));
     d.put(
-        "S/qc/S.identity.tsv",
-        "key\tvalue\nsample\tS\nidentity\tinconclusive_override\ninputs\t2\n",
+        file,
+        "key\tvalue\nsample\tSAMPLE_Q7\nidentity\tinconclusive_override\ninputs\t2\n",
     );
     assert_eq!(status(), Ok(Some("inconclusive_override".to_owned())));
     for code in ["verified", "single_source", "not_checked"] {
         d.put(
-            "S/qc/S.identity.tsv",
-            format!("key\tvalue\nsample\tS\nidentity\t{code}\ninputs\t2\n"),
+            file,
+            format!("key\tvalue\nsample\tSAMPLE_Q7\nidentity\t{code}\ninputs\t2\n"),
         );
         assert_eq!(status(), Ok(Some(code.to_owned())));
     }
+    // Each refusal says which file by its place in the folder: never a
+    // sample's name, the status read, or a path.
+    let refused = |want: &str| {
+        let e = status().unwrap_err();
+        assert!(e.contains(want), "{e}");
+        assert!(e.contains("qc/<sample>.identity.tsv"), "{e}");
+        for leak in [
+            "SAMPLE_Q7",
+            "OTHER_Z9",
+            "maybe",
+            "checked",
+            "input-identity",
+            "/",
+        ] {
+            assert!(
+                !e.replace("qc/<sample>.identity.tsv", "").contains(leak),
+                "the refusal holds {leak}: {e}"
+            );
+        }
+    };
     // Another sample's status file is refused, never shown as this one's.
-    d.put(
-        "S/qc/S.identity.tsv",
-        "key\tvalue\nsample\tT\nidentity\tverified\n",
-    );
-    assert!(status().unwrap_err().contains("names sample 'T', not 'S'"));
-    d.put(
-        "S/qc/S.identity.tsv",
-        "key\tvalue\nsample\tS\nidentity\tmaybe\n",
-    );
-    assert!(
-        status()
-            .unwrap_err()
-            .contains("unknown identity status 'maybe'")
-    );
+    d.put(file, "key\tvalue\nsample\tOTHER_Z9\nidentity\tverified\n");
+    refused("names another sample");
+    d.put(file, "key\tvalue\nsample\tSAMPLE_Q7\nidentity\tmaybe\n");
+    refused("an identity status this summary does not know");
     // A code of an older draft is unknown too, never read as verified.
-    d.put(
-        "S/qc/S.identity.tsv",
-        "key\tvalue\nsample\tS\nidentity\tchecked\n",
-    );
-    assert!(
-        status()
-            .unwrap_err()
-            .contains("unknown identity status 'checked'")
-    );
+    d.put(file, "key\tvalue\nsample\tSAMPLE_Q7\nidentity\tchecked\n");
+    refused("an identity status this summary does not know");
 }

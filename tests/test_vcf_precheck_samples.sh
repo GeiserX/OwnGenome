@@ -351,6 +351,20 @@ else
   fail "VCF_PRECHECK on reference blocks: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
 fi
 
+# A VCF cut from a gVCF keeps the ##GVCFBlock lines and INFO/END in its
+# header, with no block left. Only a record decides: the header alone is
+# not a gVCF, so PharmCAT is not refused on it.
+awk '
+  /^#CHROM/ { print "##GVCFBlock0-20=minGQ=0(inclusive),maxGQ=20(exclusive)"
+              print "##INFO=<ID=END,Number=1,Type=Integer,Description=\"End\">" }
+  { print }' "${FIX}/one_sample.vcf" > "${WORK}/stale-gvcf-header.vcf"
+run_precheck "${WORK}/stale-gvcf-header.vcf"
+if [ "$RC" -eq 0 ] && grep -q 'gVCF none, reference-block records 0' <<<"$OUT"; then
+  pass "VCF_PRECHECK reads a stale ##GVCFBlock header with no block as no gVCF"
+else
+  fail "VCF_PRECHECK on a stale ##GVCFBlock header: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+fi
+
 # --- build: ##contig lengths that are not GRCh38's --------------------------------------
 # GRCh37's chr1 under the chr name: the stop names the contig, both lengths and GRCh37.
 sed 's/^##contig=<ID=chr1,length=248956422>/##contig=<ID=chr1,length=249250621>/' \

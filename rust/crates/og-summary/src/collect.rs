@@ -545,11 +545,16 @@ fn with_mtime(path: &str, rel: String, data: Data) -> Read {
 /// og identity's `Status`. None when the run did not bind the sample's
 /// inputs. A file that names another sample, or a status
 /// this reader does not know, is an error: the summary is not written.
+/// The error says which file by its place in the sample's folder, never by
+/// a name or a path: the summary runs on one sample's folder, with no
+/// samplesheet row to name.
 pub fn input_identity(
     dir: &Path,
     index: &FolderIndex,
     sample: &str,
 ) -> Result<Option<String>, String> {
+    const FILE: &str =
+        "the sample's input identity status (qc/<sample>.identity.tsv, written by IDENTITY_COHORT)";
     let p = dir.join(format!("qc/{sample}.identity.tsv"));
     let Some(text) = read_optional(index, &p)? else {
         return Ok(None);
@@ -562,17 +567,13 @@ pub fn input_identity(
     };
     if field("sample") != Some(sample) {
         return Err(format!(
-            "{}: names sample '{}', not '{sample}'",
-            p.display(),
-            field("sample").unwrap_or("")
+            "{FILE} names another sample, so it is not this sample's status. Run the pipeline for the sample again."
         ));
     }
     match field("identity").and_then(og_identity::bind::Status::parse) {
         Some(status) => Ok(Some(status.as_str().to_owned())),
         None => Err(format!(
-            "{}: unknown identity status '{}'",
-            p.display(),
-            field("identity").unwrap_or("")
+            "{FILE} holds an identity status this summary does not know. Run the pipeline for the sample again."
         )),
     }
 }

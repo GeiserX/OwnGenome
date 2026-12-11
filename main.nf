@@ -32,7 +32,8 @@ include { BAM_ANALYSIS } from './workflows/bam_analysis'
 include { SV           } from './workflows/sv'
 include { REPORTING    } from './workflows/reporting'
 include { FAMILY       } from './workflows/family'
-include { ALIGNMENT_PRECHECK; GVCF_PRECHECK; INTAKE_FORMAT } from './modules/local/input_validation/main'
+include { INTAKE; intake_rows } from './workflows/intake'
+include { ALIGNMENT_PRECHECK; GVCF_PRECHECK } from './modules/local/input_validation/main'
 include { VCF_PRECHECK } from './modules/local/vcf_precheck/main'
 include { IDENTITY_ROSTER; IDENTITY_BIND; IDENTITY_COHORT; identity_private } from './modules/local/identity/main'
 include { CRAM_TO_BAM  } from './modules/local/cram_archive/main'
@@ -101,10 +102,6 @@ workflow {
         error "Invalid --max_time. Use a Nextflow duration such as 48.h or '30 min'."
     }
     log.debug "OwnGenome max_time milliseconds: ${task_time_ms}"
-
-    if (!params.input) {
-        error "Please provide a samplesheet with --input <samplesheet.csv>"
-    }
 
     if (!params.reference) {
         error "Please provide a reference FASTA with --reference <path/to/GRCh38.fasta>"
@@ -364,98 +361,15 @@ workflow {
         error "When --clinvar_index is provided, --clinvar must also be provided."
     }
 
-    // ─── Parse samplesheet ──────────────────────────────────────────────
-    // Columns: sample, then one starting point per row:
-    //   fastq_1,fastq_2  reads: trimmed, aligned and called here
-    //   bam,bam_index    a BAM without a VCF: called here
-    //   cram,crai        a CRAM instead of the BAM (read with --reference,
-    //                    which must be the FASTA it was written with)
-    //   vcf,vcf_index    a VCF from any caller, with bam,bam_index or
-    //                    cram,crai optional, and gvcf,gvcf_index optional:
-    //                    the gVCF of the same calls (step 03 writes one), read
-    //                    by PharmCAT and PRS as DEEPVARIANT's would be
-    // and sex (male or female), required on every row that is called.
-    // Rows are read and checked here, before any task starts, so a bad row
-    // stops the run at once.
-    def samplesheet_rows = file(params.input, checkIfExists: true).splitCsv(header: true, strip: true)
-    def prs_requires_gvcf = tools_list.contains('prs') && params.pgs_scoring &&
-                            params.prs_keep_ambiguous.toString() == 'true'
-    def seen_samples = [] as Set
-    // A message names the row by its place in the samplesheet (and its
-    // column), never by the sample's name, a label or a path.
-    def row_number = [:]
-    samplesheet_rows.eachWithIndex { row, i ->
-        def at = "samplesheet row ${i + 1}"
-        if (!row.sample) {
-            error "${at} has no 'sample' value. Columns found: ${row.keySet()}"
-        }
-        // Sanitize sample ID — used in shell commands, file paths, and HTML output
-        if (!(row.sample ==~ /^[a-zA-Z0-9._-]+$/) || row.sample in ['.', '..']) {
-            error "${at}: the sample name contains invalid characters. Use only a-z, A-Z, 0-9, '.', '_', '-'"
-        }
-        // CPSR and og take the id as an argument value, where '-x' would
-        // read as an option. (CPSR's 3 to 40 characters are handled by
-        // bin/cpsr_sample_id.)
-        if (row.sample.startsWith('-')) {
-            error "${at}: the sample name starts with '-', which tools read as an option. Start it with a letter or digit."
-        }
-        // Sample ids name the output directory and key every per-sample join
-        if (!seen_samples.add(row.sample)) {
-            error "samplesheet rows ${row_number[row.sample]} and ${i + 1} name the same sample. Each sample needs exactly one row."
-        }
-        row_number[row.sample] = i + 1
-        // Pairs go together
-        [['fastq_1', 'fastq_2'], ['bam', 'bam_index'], ['cram', 'crai'], ['vcf', 'vcf_index'], ['gvcf', 'gvcf_index']].each { a, b ->
-            if (row[a] && !row[b]) {
-                error "${at}: column '${a}' is given without '${b}'. Both are required together."
-            }
-            if (!row[a] && row[b]) {
-                error "${at}: column '${b}' is given without '${a}'. Both are required together."
-            }
-        }
-        if (row.fastq_1 && (row.bam || row.cram || row.vcf)) {
-            error "${at}: a row starts from FASTQ or from a BAM, CRAM or VCF, not both. " +
-                  "Remove the fastq columns to use the BAM, CRAM or VCF, or the other columns to align the reads."
-        }
-        if (row.gvcf && !row.vcf) {
-            error "${at}: a gvcf goes with the vcf it belongs to. A row without a VCF is " +
-                  "called here, and DEEPVARIANT writes its own gVCF: remove the gvcf columns, or add the vcf."
-        }
-        if (row.gvcf_provenance && !row.gvcf) {
-            error "${at}: gvcf_provenance requires gvcf and gvcf_index."
-        }
-        // A supplied VCF bypasses DeepVariant. Refuse an invalid PRS option
-        // here, before report-only task handling can turn it into a skipped result.
-        if (prs_requires_gvcf && row.vcf && !row.gvcf) {
-            error "${at}: --prs_keep_ambiguous needs the sample's gVCF (WGS). " +
-                  "Add the 'gvcf' and 'gvcf_index' columns for this VCF, or leave --prs_keep_ambiguous out."
-        }
-        if (row.bam && row.cram) {
-            error "${at}: the row has both a BAM and a CRAM. Keep one of them."
-        }
-        if (row.cram && !(row.cram ==~ /.*\.cram$/)) {
-            error "${at}, column cram: the file name does not end in .cram. " +
-                  "A BAM goes in the bam column."
-        }
-        if (!row.fastq_1 && !row.bam && !row.cram && !row.vcf) {
-            error "${at}: the row has no input. Give fastq_1 and fastq_2, or bam and bam_index, " +
-                  "or cram and crai, or vcf and vcf_index (with an optional bam and bam_index, or cram and crai)."
-        }
-        // Sex sets the chrX/chrY ploidy of DeepVariant and of ExpansionHunter
-        // (whose default is female), and INDEXCOV checks it against the BAM
-        if (row.sex && !(row.sex.toLowerCase() in ['male', 'female'])) {
-            error "${at}, column sex: the value is not recognised. Use 'male' or 'female'."
-        }
-        if ((row.fastq_1 || ((row.bam || row.cram) && !row.vcf)) && !row.sex) {
-            error "${at}: DeepVariant calls this row and needs the sample's sex: a male sample " +
-                  "is called haploid on chrX and chrY outside the pseudoautosomal regions. Add a 'sex' column " +
-                  "(male or female)."
-        }
-        if (tools_list.contains('expansion_hunter') && (row.bam || row.cram) && !row.sex) {
-            error "${at}: expansion_hunter needs the sample's sex to genotype chrX loci. " +
-                  "Add a 'sex' column (male or female) to the samplesheet, or remove 'expansion_hunter' from --tools."
-        }
-    }
+    // ─── Samplesheet ────────────────────────────────────────────────────
+    // workflows/intake.nf reads and checks it, the one place that does
+    // (tests/test_intake_gate.sh holds it). main.nf knows only each row's
+    // facts: its sample, row number, sex and the columns it fills, never a
+    // path. A message names the row by its number (and its column), never
+    // by the sample's name, a label or a path.
+    def sheet_facts = intake_rows(tools_list)
+    def seen_samples = sheet_facts.collect { r -> r.sample } as Set
+    def row_number = sheet_facts.collectEntries { r -> [(r.sample): r.row] }
 
     // ─── Pedigree (opt-in: --pedigree) ──────────────────────────────────
     // The family workflow runs only when --pedigree is given, and only on
@@ -514,9 +428,9 @@ workflow {
             .unique()
             .sort()
         if (family_ids.size() < 2) {
-            error "--pedigree ${pedigree} names ${family_ids.size()} sample${family_ids.size() == 1 ? '' : 's'} of " +
-                  "${params.input} (${family_ids ? family_ids.join(', ') : 'none'}): the family analysis needs two " +
-                  "or more. Add the other members' rows to the samplesheet, or leave --pedigree out."
+            error "--pedigree names ${family_ids.size()} sample${family_ids.size() == 1 ? '' : 's'} of the " +
+                  "samplesheet: the family analysis needs two or more. Add the other members' rows to the " +
+                  "samplesheet, or leave --pedigree out."
         }
         if (seen_samples.contains(family_dir)) {
             error "samplesheet row ${row_number[family_dir]}: the sample has the name of the folder of <outdir> where --pedigree writes the family " +
@@ -525,7 +439,7 @@ workflow {
         if (glnexus_preset != null && !(glnexus_preset in ['DeepVariantWGS', 'DeepVariantWES'])) {
             error "--glnexus_preset must be DeepVariantWGS or DeepVariantWES, got '${glnexus_preset}'."
         }
-        def supplied_gvcfs = samplesheet_rows.any { row -> family_ids.contains(row.sample) && row.gvcf }
+        def supplied_gvcfs = sheet_facts.any { r -> family_ids.contains(r.sample) && 'gvcf' in r.given }
         if (supplied_gvcfs || params.intervals) {
             if (!glnexus_preset) {
                 error "--pedigree with supplied gVCFs or --intervals requires --glnexus_preset. " +
@@ -542,8 +456,8 @@ workflow {
             error "--pedigree checks the declared relationships with somalier and needs --somalier_sites " +
                   "(scripts/setup.sh --sample-qc-data installs reference/somalier/sites.hg38.vcf.gz)."
         }
-        samplesheet_rows.findAll { row -> family_ids.contains(row.sample) && row.vcf && !row.gvcf }.each { row ->
-            error "samplesheet row ${row_number[row.sample]} is in --pedigree, and the family joint call reads each member's gVCF, but " +
+        sheet_facts.findAll { r -> family_ids.contains(r.sample) && 'vcf' in r.given && !('gvcf' in r.given) }.each { r ->
+            error "samplesheet row ${r.row} is in --pedigree, and the family joint call reads each member's gVCF, but " +
                   "the row gives a vcf without a gvcf. Add the gvcf and gvcf_index columns (step 03 and DEEPVARIANT " +
                   "write <sample>.g.vcf.gz), or give the row's BAM or FASTQ instead so DeepVariant calls it here."
         }
@@ -558,7 +472,7 @@ workflow {
     if (sf_choice != null && !(sf_choice in ["true", "false"])) {
         error "--cpsr_secondary_findings must be true or false, got '${sf_choice}'"
     }
-    def sf_by_sample = samplesheet_rows.collectEntries { row ->
+    def sf_by_sample = sheet_facts.collectEntries { row ->
         def dir = file("${params.outdir}/${row.sample}")
         def preference = dir.resolve(".owngenome-secondary-findings")
         def saved = sf_choice == null && preference.exists() ? preference.text.trim() : null
@@ -601,7 +515,7 @@ workflow {
     // run-all.sh already recorded its attempt. Standalone Nextflow gets a
     // fresh id even with -resume, before tasks can publish anything.
     def publisher = file("${projectDir}/scripts/publish-run.sh")
-    def report_destinations = samplesheet_rows.collectEntries { row ->
+    def report_destinations = sheet_facts.collectEntries { row ->
         [(row.sample): file("${params.outdir}/${row.sample}")]
     }
     def standalone_report = !report_run_id && !workflow.stubRun && !workflow.preview
@@ -614,83 +528,55 @@ workflow {
         }
     }
 
-    ch_rows = Channel
-        .fromList(samplesheet_rows)
-        .map { row ->
-            def meta = [id: row.sample, sex: row.sex ? row.sex.toLowerCase() : null]
-            [meta, row]
-        }
-
     // The PRS score sets the run needs, from the samplesheet alone: with_x for
     // a row that gives the sex, autosomes for one that does not (the rule
     // CLINICAL applies to each sample's meta.sex). Known at launch, so
     // PRS_PREPARE formats the scores while the samples are still aligned and
     // called, instead of waiting for the first VCF.
-    ch_prs_score_sets = ch_rows
-        .map { meta, _row -> meta.sex ? 'with_x' : 'autosomes' }
+    ch_prs_score_sets = Channel.fromList(sheet_facts)
+        .map { r -> r.sex ? 'with_x' : 'autosomes' }
         .unique()
 
-    // >>> intake gate ─────────────────────────────────────────────────
-    // The one place the samplesheet's file columns are read
-    // (tests/test_intake_gate.sh holds it). Each BAM, CRAM, VCF and gVCF a
-    // row gives goes through INTAKE_FORMAT once, before any task reads it:
-    // og identity format checks the column's role against the file's bytes
-    // and stops the run on a mismatch, naming the row and column. Every
-    // step after the gate gets the file with the role INTAKE_FORMAT read,
-    // never the column, so a VCF in the gvcf column stops here, before
-    // GVCF_PRECHECK reads or normalizes it. FASTQ files make no format claim
-    // og can check: the aligners read them. A row's call-pair provenance
-    // is a table GVCF_PRECHECK checks against the pair.
-    def intake_index = [bam: 'bam_index', cram: 'crai', vcf: 'vcf_index', gvcf: 'gvcf_index']
-    ch_intake = ch_rows.flatMap { meta, row ->
-        intake_index.findAll { column, index -> row[column] }.collect { column, index ->
-            [meta, row_number[meta.id], column, file(row[column], checkIfExists: true), file(row[index], checkIfExists: true)]
-        }
-    }
-    ch_fastq = ch_rows
-        .filter { meta, row -> row.fastq_1 }
-        .map { meta, row -> [meta, file(row.fastq_1, checkIfExists: true), file(row.fastq_2, checkIfExists: true)] }
-    ch_gvcf_proof = ch_rows
-        .filter { meta, row -> row.gvcf }
-        .map { meta, row ->
-            def proof = file(row.gvcf_provenance ?: "${row.gvcf}.pair.tsv")
-            if (!proof.exists()) {
-                error "samplesheet row ${row_number[meta.id]}, column gvcf_provenance: the companion gVCF has no " +
-                      "call-pair provenance. Supply gvcf_provenance (docs/nextflow.md) or remove the companion gVCF columns."
-            }
-            [meta.id, proof]
-        }
-    // What each row gives, read once here for the routing below.
-    def gvcf_ids = samplesheet_rows.findAll { row -> row.gvcf }.collect { row -> row.sample } as Set
-    def cram_ids = samplesheet_rows.findAll { row -> row.cram }.collect { row -> row.sample } as Set
-    def alignment_vcf_ids = samplesheet_rows.findAll { row -> (row.bam || row.cram) && row.vcf }
-        .collect { row -> row.sample } as Set
-    def identity_count = samplesheet_rows.collectEntries { row ->
-        [(row.sample): [row.bam || row.cram, row.vcf, row.gvcf].count { it }]
+    // ─── Intake gate ────────────────────────────────────────────────────
+    // workflows/intake.nf. Each BAM, CRAM, VCF and gVCF a row gives goes
+    // through INTAKE_FORMAT once, before any other task reads it: og
+    // identity format checks the column's role against the file's bytes and
+    // stops the run on a mismatch, naming the row and column. Every step
+    // here gets the file with the role INTAKE_FORMAT read, never the
+    // column, so a VCF in the gvcf column stops there, before GVCF_PRECHECK
+    // reads or normalizes it.
+    INTAKE(sheet_facts, tools_list)
+    ch_fastq = INTAKE.out.fastq
+    ch_gvcf_proof = INTAKE.out.proof
+    // What each row gives, from its facts, for the routing below.
+    def gvcf_ids = sheet_facts.findAll { r -> 'gvcf' in r.given }.collect { r -> r.sample } as Set
+    def cram_ids = sheet_facts.findAll { r -> 'cram' in r.given }.collect { r -> r.sample } as Set
+    def alignment_vcf_ids = sheet_facts.findAll { r -> ('bam' in r.given || 'cram' in r.given) && 'vcf' in r.given }
+        .collect { r -> r.sample } as Set
+    def identity_count = sheet_facts.collectEntries { r ->
+        [(r.sample): [r.given.any { c -> c in ['bam', 'cram'] }, 'vcf' in r.given, 'gvcf' in r.given].count { it }]
     }
     // Where each row's VCF comes from, for VCF_PRECHECK's messages: the
     // row and column, never the sample.
-    def vcf_at = samplesheet_rows.collectEntries { row ->
+    def vcf_at = sheet_facts.collectEntries { r ->
         def source = 'columns fastq_1 and fastq_2 (the VCF called from them)'
-        if (row.cram) source = 'column cram (the VCF called from it)'
-        if (row.bam) source = 'column bam (the VCF called from it)'
-        if (row.vcf) source = 'column vcf'
-        [(row.sample): "samplesheet row ${row_number[row.sample]}, ${source}".toString()]
+        if ('cram' in r.given) source = 'column cram (the VCF called from it)'
+        if ('bam' in r.given) source = 'column bam (the VCF called from it)'
+        if ('vcf' in r.given) source = 'column vcf'
+        [(r.sample): "samplesheet row ${r.row}, ${source}".toString()]
     }
-    // <<< intake gate ─────────────────────────────────────────────────
-    INTAKE_FORMAT(ch_intake)
-    ch_intake_checked = INTAKE_FORMAT.out.input.branch { meta, role, f, index ->
+    ch_intake_checked = INTAKE.out.checked.branch { meta, row, column, role, f, index ->
         alignment: role in ['bam', 'cram']
         vcf:       role == 'vcf'
         gvcf:      role == 'gvcf'
     }
     ch_vcf_given = ch_intake_checked.vcf
-        .filter { meta, role, vcf, idx -> !gvcf_ids.contains(meta.id) }
-        .map { meta, role, vcf, idx -> [meta, vcf, idx] }
+        .filter { meta, row, column, role, vcf, idx -> !gvcf_ids.contains(meta.id) }
+        .map { meta, row, column, role, vcf, idx -> [meta, vcf, idx] }
     ch_gvcf_given = ch_intake_checked.vcf
-        .filter { meta, role, vcf, idx -> gvcf_ids.contains(meta.id) }
-        .map { meta, role, vcf, idx -> [meta.id, meta, vcf, idx] }
-        .join(ch_intake_checked.gvcf.map { meta, role, gvcf, idx -> [meta.id, gvcf, idx] })
+        .filter { meta, row, column, role, vcf, idx -> gvcf_ids.contains(meta.id) }
+        .map { meta, row, column, role, vcf, idx -> [meta.id, meta, vcf, idx] }
+        .join(ch_intake_checked.gvcf.map { meta, row, column, role, gvcf, idx -> [meta.id, gvcf, idx] })
         .join(ch_gvcf_proof)
         .map { id, meta, vcf, vcf_idx, gvcf, gvcf_idx, proof -> [meta, vcf, vcf_idx, gvcf, gvcf_idx, proof] }
 
@@ -713,8 +599,8 @@ workflow {
     // in the CRAM column stopped the run there, never reaching CRAM_TO_BAM,
     // whose samtools would read any format. The branch follows that role.
     ALIGNMENT_PRECHECK(
-        ch_intake_checked.alignment.map { meta, role, alignment, index ->
-            [meta, "samplesheet row ${row_number[meta.id]}, column ${role}".toString(), role, alignment, index]
+        ch_intake_checked.alignment.map { meta, row, column, role, alignment, index ->
+            [meta, "samplesheet row ${row}, column ${column}".toString(), role, alignment, index]
         },
         ch_reference, ch_reference_fai, ch_input_dict, ch_input_validator)
     ch_checked_alignment = ALIGNMENT_PRECHECK.out.alignment.branch { meta, role, alignment, index ->
@@ -747,11 +633,11 @@ workflow {
     // the binding, as the called ones only exist then.
     def identity_root = file("${params.outdir}/.owngenome-identity")
     if (!workflow.preview) {
-        identity_private(identity_root, samplesheet_rows.collect { row -> row.sample }, file(params.outdir))
+        identity_private(identity_root, sheet_facts.collect { r -> r.sample }, file(params.outdir))
     }
     ch_identity_lib   = Channel.value(file("${projectDir}/scripts/lib/identity.sh", checkIfExists: true))
     ch_identity_sites = Channel.value(params.somalier_sites ? file(params.somalier_sites, checkIfExists: true) : [])
-    IDENTITY_ROSTER(Channel.value(samplesheet_rows.collect { row -> row.sample }))
+    IDENTITY_ROSTER(Channel.value(sheet_facts.collect { r -> r.sample }))
     GVCF_PRECHECK(
         ch_gvcf_given.map { meta, vcf, vcf_idx, gvcf, gvcf_idx, proof ->
             [meta, "samplesheet row ${row_number[meta.id]}, columns vcf and gvcf".toString(), vcf, vcf_idx, gvcf, gvcf_idx, proof]
@@ -763,8 +649,9 @@ workflow {
         .flatMap { id, meta, vcf, vcf_idx, gvcf, gvcf_idx ->
             [[meta, 1, 'vcf', vcf, vcf_idx], [meta, 2, 'gvcf', gvcf, gvcf_idx]]
         }
+    // A CRAM row's BAM is bound as a BAM and named as its column, cram.
     ch_identity_rows = ch_supplied_bam
-        .map { meta, bam, bai -> [meta, 0, 'bam', bam, bai] }
+        .map { meta, bam, bai -> [meta, 0, cram_ids.contains(meta.id) ? 'bam:cram' : 'bam', bam, bai] }
         .mix(
             ch_vcf_given.map { meta, vcf, idx -> [meta, 1, 'vcf', vcf, idx] },
             ch_gvcf_rows
@@ -773,8 +660,9 @@ workflow {
         .groupTuple()
         .map { id, metas, orders, roles, files, indexes ->
             // The alignment first: the first input of a new sample is its anchor.
-            def at = (0..<orders.size()).sort { i -> orders[i] }
-            [metas[0], at.collect { i -> roles[i] }, at.collect { i -> files[i] }, at.collect { i -> indexes[i] }]
+            def at = (0..<orders.size()).toSorted { i -> orders[i] }
+            [metas[0], row_number[metas[0].id], metas[0].id,
+             at.collect { i -> roles[i] }, at.collect { i -> files[i] }, at.collect { i -> indexes[i] }]
         }
     IDENTITY_BIND(ch_identity_rows, IDENTITY_ROSTER.out.roster,
         identity_root.exists() ? identity_root : [], ch_identity_sites,
@@ -859,7 +747,7 @@ workflow {
         .map { id, meta, vcf, idx, status, counts, gvcf ->
             if (gvcf == 'blocks' && tools_list.contains('pharmcat')) {
                 error "samplesheet row ${row_number[id]}: the row's VCF is a gVCF (it has reference blocks: ALT <*>, <NON_REF> or '.' " +
-                      "with INFO/END, or a ##GVCFBlock header line), and PharmCAT refuses a gVCF. Remove the " +
+                      "with INFO/END), and PharmCAT refuses a gVCF. Remove the " +
                       "reference blocks and give the file a name without .g.vcf or .genomic.vcf (docs/vcf-first.md " +
                       "has the commands), or run without pharmcat and cpic."
             }
@@ -1449,10 +1337,11 @@ workflow {
         def proband = params.exomiser_proband ?: (seen_samples.size() == 1 ? seen_samples.first() : null)
         if (!proband) {
             error "--hpo describes one person and the samplesheet has ${seen_samples.size()} samples: name the one " +
-                  "with --exomiser_proband (${seen_samples.join(', ')})."
+                  "with --exomiser_proband, the sample column of its row."
         }
         if (!seen_samples.contains(proband)) {
-            error "--exomiser_proband ${proband} is not a sample of ${params.input} (${seen_samples.join(', ')})."
+            error "--exomiser_proband is not a sample of the samplesheet: give the sample column of one of its " +
+                  "${seen_samples.size()} rows."
         }
         ch_exomiser_data = Channel.value(file(params.exomiser_data, checkIfExists: true))
         EXOMISER_PREPARE(
@@ -1738,7 +1627,7 @@ workflow {
             VCF_PRECHECK.out.versions,
             GVCF_PRECHECK.out.versions,
             ALIGNMENT_PRECHECK.out.versions,
-            INTAKE_FORMAT.out.versions,
+            INTAKE.out.versions,
             IDENTITY_ROSTER.out.versions,
             IDENTITY_BIND.out.versions,
             IDENTITY_COHORT.out.versions,
@@ -1814,7 +1703,7 @@ workflow {
     // sample.bai or sample.crai belongs to sample.bam or sample.cram when
     // there is no sample.bai's data file.
     def index_ext   = ['.bai', '.crai', '.csi', '.tbi']
-    def index_roots = (samplesheet_rows.collect { row -> row.sample } + [params.family_name ?: 'family']).unique()
+    def index_roots = (sheet_facts.collect { r -> r.sample } + [params.family_name ?: 'family']).unique()
         .collect { d -> file("${params.outdir}/${d}") }
     def index_skip  = workflow.workDir.toAbsolutePath().normalize().toString() + '/'
     run_info.onComplete {

@@ -6,9 +6,10 @@
 # GIAB's benchmark calls give HG002 834 and HG003 850 heterozygous genotypes,
 # over the 500 the check needs on each side):
 #   - with HG003's VCF (his father, called by case family-joint-1): the run
-#     stops before any analysis, naming the sample, the VCF and a relatedness
-#     below 0.9 (a first-degree relative is another person), and writes no
-#     ROH file. The refusal names no genotype and no sketch;
+#     stops before any analysis, naming the samplesheet row, the vcf column
+#     and a relatedness below 0.9 (a first-degree relative is another
+#     person), and writes no ROH file. The refusal names no genotype and no
+#     sketch, and the whole run log never names the sample;
 #   - with HG002's own VCF: the run goes on; the status file says verified,
 #     in its words, and the record sits in a folder only the owner can read;
 #   - the same row without --somalier_sites: nothing is compared, the row is
@@ -61,13 +62,19 @@ bind_err() {
 # --- HG003's VCF under HG002's BAM ------------------------------------------------------
 nf_id father "${H}/HG003.vcf.gz" --somalier_sites "$SITES"
 check "HG003's VCF with HG002's BAM: the run stops (exit ${RC})" test "$RC" -ne 0
-REL=$(grep -oE "is not the same person as the sample's first input \(relatedness [0-9.-]+" "$LOG" | head -n 1 | awk '{print $NF}')
+REL=$(grep -oE "is not the same person as the row's first input \(relatedness [0-9.-]+" "$LOG" | head -n 1 | awk '{print $NF}')
 echo "relatedness of HG002's BAM and HG003's VCF: ${REL:-none}"
-check "the message names the sample, the VCF and the relatedness" \
-  has "sample '${SAMPLE}': [^ ]*HG003\\.vcf\\.gz is not the same person as the sample's first input \\(relatedness" "$(cat "$LOG")"
+check "the message names the row, the column and the relatedness" \
+  has "samplesheet row 1, column vcf: the file is not the same person as the row's first input \\(relatedness" "$(cat "$LOG")"
 check "a parent is another person: relatedness ${REL:-none} is below 0.9" \
   awk -v r="${REL:-1}" 'BEGIN { exit !(r < 0.9) }'
-check "the message says what to do" has "Give ${SAMPLE}'s own file" "$(cat "$LOG")"
+check "the message says what to do" has "Give the row's own file" "$(cat "$LOG")"
+check "no longer in the old words that named the sample" \
+  lacks "sample '${SAMPLE}':|Give ${SAMPLE}'s own file|the sample's first input" "$(cat "$LOG")"
+# The run log in full: the tags (IDENTITY_BIND (row 1)), the refusal, and
+# the command Nextflow prints for the failed task (OG_SAMPLE, never the name).
+check "the whole run log never names the sample" lacks "${SAMPLE}" "$(cat "$LOG")"
+check "the failed task's command reads the sample from OG_SAMPLE" has 'identity_row "\$OG_SAMPLE"' "$(cat "$LOG")"
 check_eq "no analysis task ran: ROH" "$(ran ROH)" 0
 check "no ROH file was written" test ! -e "${OUT}/${SAMPLE}/roh"
 check "the refusal names no sketch, no record folder and no genotype" \
@@ -94,8 +101,9 @@ check "the run log says the inputs were not checked" \
   has "Samplesheet row 1: input identity NOT CHECKED: the genotypes were not compared" "$(cat "$LOG")"
 check "and never names the sample" lacks "'${SAMPLE}': input identity" "$(cat "$LOG")"
 check "and how to turn the check on" has 'setup.sh --sample-qc-data\) and pass --somalier_sites' "$(cat "$LOG")"
-check "IDENTITY_BIND's WARNING names the pairing" \
-  has "WARNING: sample '${SAMPLE}': .*was not checked against the sample's first input: the run has no somalier sites file" "$(bind_err nosites)"
+check "IDENTITY_BIND's WARNING names the row and column" \
+  has "WARNING: samplesheet row 1, column vcf: the file was not checked against the row's first input: the run has no somalier sites file" "$(bind_err nosites)"
+check "and never names the sample" lacks "WARNING: sample '${SAMPLE}'|${SAMPLE}" "$(bind_err nosites)"
 
 rm -rf "$H"
 finish

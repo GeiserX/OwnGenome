@@ -302,6 +302,15 @@ if [ "$RC" -ne 0 ] && grep -q "samplesheet row 1, column bam: the file has read 
 else
   fail "two-sample BAM: rc=${RC}: ${OUT}"
 fi
+# A CRAM row's BAM (CRAM_TO_BAM's) is bound as a BAM, as bam:cram: the
+# message names the column the row filled, cram, never bam.
+row S2 "S2" -- bam:cram "${WORK}/two.bam" ""; note
+if [ "$RC" -ne 0 ] && grep -q "samplesheet row 1, column cram: the file has read groups for 2 samples" <<<"$OUT" &&
+   ! grep -q "column bam" <<<"$OUT" && ! grep -q HG00 <<<"$OUT"; then
+  pass "a CRAM row's BAM is refused under column cram"
+else
+  fail "a CRAM row's BAM: rc=${RC}: ${OUT}"
+fi
 
 # --- transposed rows -----------------------------------------------------------
 vcf "${WORK}/b.vcf" A P2
@@ -844,6 +853,13 @@ sed -e "s|\${identity_lib}|identity.sh|g" -e "s|\${sites_path}|sites.vcf.gz|g" -
 if grep -n "[$]{" "${WORK}/block.sh"; then
   fail "IDENTITY_BIND's block has a Groovy value this test does not render"
 fi
+# The command Nextflow prints when the task fails is this block: the sample
+# reaches it as OG_SAMPLE, in the task's environment, never in the text.
+if grep -n 'meta\.id\|meta\.sample' "${WORK}/block.groovy"; then
+  fail "IDENTITY_BIND's command names the sample: it must read OG_SAMPLE"
+else
+  pass "IDENTITY_BIND's command does not hold the sample's name"
+fi
 T2=$(mktemp -d "${WORK}/nf.XXXXXX")
 mkdir -p "${T2}/in1" "${T2}/ix1" "${T2}/prior"
 vcf "${T2}/m.vcf" KITM PM
@@ -852,7 +868,7 @@ gzip -c "${T2}/m.vcf" > "${T2}/in1/s=lab.vcf.gz"
 cp "${REPO}/scripts/lib/identity.sh" "${T2}/identity.sh"
 : > "${T2}/sites.vcf.gz"; : > "${T2}/ref.fa"; printf 'M\n' > "${T2}/roster.txt"
 set +e
-OUT=$(cd "$T2" && bash -euo pipefail "${WORK}/block.sh" 2>&1)
+OUT=$(cd "$T2" && OG_SAMPLE=M bash -euo pipefail "${WORK}/block.sh" 2>&1)
 RC=$?
 set -e
 note
