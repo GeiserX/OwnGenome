@@ -1018,3 +1018,67 @@ fn a_weak_subgroup_call_is_named_and_h_deficiency_is_reported_without_abo_marker
         ["H-deficient (Bombay subtype not determined)", "."]
     );
 }
+
+/// A `|` genotype without a phase set (PS) is a statistical phaser's or an
+/// imputation server's guess, not read-backed phase: it reads as unphased.
+/// Two rare nulls on "opposite" copies give no null phenotype, and the Duffy
+/// GATA box and the A2 marker are not placed. The same calls with one PS
+/// keep their phased reading.
+#[test]
+fn phase_without_a_phase_set_reads_as_unphased() {
+    let d = dir("phase-needs-ps");
+    let markers = read_markers(&markers()).unwrap();
+    let h = |gt1: &str, gt2: &str, fmt: &str| {
+        let records: Vec<_> = markers
+            .values()
+            .filter(|m| m.system == "H")
+            .map(|m| match m.name.as_str() {
+                "FUT1_01N01" => recf(&m.name, fmt, gt1),
+                "FUT1_01N02" => recf(&m.name, fmt, gt2),
+                _ => rec(&m.name, "0/0"),
+            })
+            .collect();
+        run(&d, &records, None)
+    };
+    for (gt1, gt2, fmt) in [("1|0:.", "0|1:.", "GT:PS"), ("1|0", "0|1", "GT")] {
+        let result = h(gt1, gt2, fmt);
+        assert_eq!(result["H"][0], "not determined", "{gt1} and {gt2}");
+        assert!(result["H"][3].contains("phase does not resolve"));
+        assert_ne!(result["ABO"][0], "Oh (Bombay)");
+    }
+    assert_eq!(h("1|0:50", "0|1:50", "GT:PS")["H"][0], "H-");
+
+    let duffy = |fy: &str, gata: &str| {
+        run(
+            &d,
+            &[recf("FY_GATA", "GT:PS", gata), recf("FY_125", "GT:PS", fy)],
+            Some(depth(&d, 2.0, &HashMap::new())),
+        )["Duffy"]
+            .clone()
+    };
+    let r = duffy("0|1:.", "1|0:.");
+    assert_eq!(r[..3], ["Fy(a+b-)", "FY*A/FY*B GATA", "medium"], "{r:?}");
+    assert!(r[3].contains("possible alternative: Fy(a-b+) (FY*A GATA/FY*B)"));
+    assert_eq!(
+        duffy("0|1:7", "1|0:7")[..3],
+        ["Fy(a-b+)", "FY*A GATA/FY*B", "high"]
+    );
+
+    let abo = |a261: &str, a1061: &str| {
+        run(
+            &d,
+            &[
+                recf("ABO_261", "GT:PS", a261),
+                rec("ABO_802", "0/0"),
+                rec("ABO_803", "0/0"),
+                recf("ABO_1061", "GT:PS", a1061),
+            ],
+            None,
+        )["ABO"]
+            .clone()
+    };
+    let unresolved = abo("0|1:.", "0|1:.");
+    assert_eq!(unresolved[..3], ["A", "A/O.01", "low"], "{unresolved:?}");
+    assert!(unresolved[3].contains("ABO*O.01.22"));
+    assert_eq!(abo("0|1:7", "0|1:7")[..3], ["A2", "A2/O.01", "low"]);
+}

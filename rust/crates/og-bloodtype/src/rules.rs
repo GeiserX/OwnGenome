@@ -969,7 +969,7 @@ fn system_abo(sites: &Genotyped) -> Row {
 }
 
 /// True for orientations that agree with every pair of heterozygous calls in
-/// a shared phase set. Two phased calls without PS share the chromosome set.
+/// a shared phase set. A call without PS has no phase (see `genotypes`).
 fn duffy_orientation(sites: [&Site; 3], alleles: [[bool; 2]; 3]) -> bool {
     [(0, 1), (0, 2), (1, 2)]
         .into_iter()

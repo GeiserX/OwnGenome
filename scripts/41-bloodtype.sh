@@ -127,9 +127,9 @@ NORM_PROG='
         break
       fi
     done
-    bcftools query -u "$region_flag" "$W/bt_windows.bed" -f "[%GT\n]" "$VCF" > "$W/bt_primary_gt.txt"
-    if awk -F "[|]" -v phased=0 "/^[0-9]+[|][0-9]+\$/ && \$1 != \$2 {phased = 1} END {exit !phased}" "$W/bt_primary_gt.txt"; then
-      echo "Using the primary VCF to preserve phased blood-group genotypes."
+    bcftools query -u "$region_flag" "$W/bt_windows.bed" -f "[%GT\t%PS\n]" "$VCF" > "$W/bt_primary_gt.txt"
+    if awk -F "\t" -v phased=0 "\$1 ~ /^[0-9]+[|][0-9]+\$/ && \$2 != \".\" && \$2 != \"\" {split(\$1, a, \"|\"); if (a[1] != a[2]) phased = 1} END {exit !phased}" "$W/bt_primary_gt.txt"; then
+      echo "Using the primary VCF to preserve read-backed phased blood-group genotypes (PS)."
     else
       echo "Using the companion gVCF for blood-group genotype evidence."
       VCF=$COMPANION
