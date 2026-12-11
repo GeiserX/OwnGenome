@@ -137,8 +137,9 @@ Manta is the primary SV caller because:
 
 1. **Speed.** 22-41 minutes, measured, against up to 3 h 19 min for Delly; CNVpytor (14-20 minutes) is quicker but reads depth only ([runtime](hardware-requirements.md#runtime-per-step)).
 2. **Balanced accuracy.** Good detection of deletions, duplications, inversions, and insertions with reasonable false positive rates.
-3. **Indel bonus.** Manta's `candidateSmallIndels.vcf.gz` captures indels in the 20-50 bp range that DeepVariant sometimes misses and that are below the size threshold of other SV callers.
-4. **Well-maintained.** Illumina's Manta is widely used in clinical SV pipelines.
+3. **Well-maintained.** Illumina's Manta is widely used in clinical SV pipelines.
+
+Manta also writes `candidateSmallIndels.vcf.gz`. It holds unscored, ungenotyped indel candidates (8-49 bp at Manta's default settings), meant as input to a small-variant caller such as Strelka2 (`--indelCandidates`). They are not variant calls, and no step of this pipeline reads them.
 
 ### Delly: strengths and role
 
