@@ -214,15 +214,16 @@ fn a_change_counts_from_the_familytreedna_reference() {
     assert_eq!(t["DYS449"][0], "31");
 }
 
-/// DYS449's count is the two TTTC blocks: a flank deletion a lab counts (the
-/// 28.2 allele) is outside them, and the row says so.
+/// DYS449's count covers both regions, not only the two TTTC blocks: a
+/// deletion a lab counts (the 28.2 allele) can fall outside them, and the
+/// row says so.
 #[test]
 fn dys449_says_its_count_leaves_out_the_flank_a_lab_counts() {
     let d = tmp("dys449");
     let t = reference_table(&d.0, "0");
     let note = &t["DYS449"][2];
     assert!(
-        note.contains("the count covers the two TTTC blocks only")
+        note.contains("the count covers both regions, 36 reference units with a fixed -7 offset")
             && note.contains("a lab's 28.2 can read 29 here"),
         "{note}"
     );
