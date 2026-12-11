@@ -65,7 +65,13 @@ done
 # other's VCF.
 OUT="${OUTPUT_DIR}/${SAMPLE}.vcf.gz"
 RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
-RUN_DESC="INTERVALS=${INTERVALS:-}$(case "$SEX" in male | female) echo " sex=${SEX}" ;; esac) bam=${BAM} reference=${REF_FASTA} image=${OCTOPUS_IMAGE}"
+# The sex tag is set before RUN_DESC: macOS's bash 3.2 cannot parse a case
+# pattern without its opening parenthesis inside $(...).
+SEX_TAG=""
+case "$SEX" in
+  male | female) SEX_TAG=" sex=${SEX}" ;;
+esac
+RUN_DESC="INTERVALS=${INTERVALS:-}${SEX_TAG} bam=${BAM} reference=${REF_FASTA} image=${OCTOPUS_IMAGE}"
 # Recall bounded non-male runs made before both paths used the same coordinates.
 if [[ "$SEX" != male && "${INTERVALS:-}" == *:* ]]; then
   RUN_DESC+=" interval_coordinates=1-based-inclusive"
