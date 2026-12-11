@@ -499,3 +499,21 @@ fn one_owner_per_locus() {
         "control: owner '.' is refused"
     );
 }
+
+/// Both CEL-CELP hybrids lower the CEL agCN the same way, but only CEL-HYB1
+/// goes with chronic pancreatitis, in European cohorts (Fjeld 2015, PMID
+/// 25774637); CEL-HYB2 has no such link (Zou 2016, PMID 26946345). The
+/// reading must not tie any low count to the disease.
+#[test]
+fn the_cel_reading_does_not_name_one_hybrid_from_the_count() {
+    let rows = table_rows(&fix().catalog);
+    let cel = rows.iter().find(|r| r["table"] == "cel").unwrap();
+    let reading = &cel["reading"];
+    assert!(
+        !reading.contains("a CEL-CELP hybrid allele goes with chronic pancreatitis"),
+        "{reading}"
+    );
+    assert!(reading.contains("cannot tell which hybrid"), "{reading}");
+    assert!(reading.contains("CEL-HYB1"), "{reading}");
+    assert!(reading.contains("CEL-HYB2"), "{reading}");
+}
