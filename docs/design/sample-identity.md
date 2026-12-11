@@ -48,7 +48,7 @@ A new crate, `rust/crates/og-identity`, owns every identity decision. Its caller
 - `--unknown` gives every site a genotype, so `n` is always the full site count and its floor never fires. The floor that counts is what was observed: hets, which `--unknown` never imputes: it sets an unknown site to hom-ref or hom-alt only (`relate.nim:411-416`). Both verdicts also need at least 500 hets on each side (`hets_a`, `hets_b`), under either method. An empty VCF, one that names `1` for `chr1`, or an exome VCF the run did not flag as exome lands in inconclusive. A whole genome has thousands of hets at these sites; 500 is a floor, not a fit, and the e2e case checks HG002 to HG004 clear it.
 - `--unknown` applies to a whole `relate` call, so each pair gets its own call with its own flag, in `identity_check` and in `IDENTITY_COHORT`.
 
-The tests use pairs tables of one person, a parent, an unrelated person and a thin pair; the e2e test compares HG002 with HG003 and HG004 (GIAB), dense and `--unknown`.
+The tests use pairs tables of one person, a parent, an unrelated person and a thin pair; the e2e tests refuse HG002's BAM with HG003's VCF, accept it with HG002's own, and verify each GIAB trio member's own BAM and VCF, under `--unknown`.
 
 The rule runs only when it can decide something: a second primary input of a sample (the VCF of a BAM+VCF row, a new file in a later run), an unlabelled input when an anchor exists, and a shared label. The first input sets the anchor: a file that arrived already swapped, with a plausible label, is not detectable on its first run.
 
