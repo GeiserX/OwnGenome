@@ -157,6 +157,40 @@ const DHBFC_DEL_MAX: f64 = 0.8;
 /// the 11 HG002 deletions of 1 kb to 1 Mb it would have moved, 6 overlap a
 /// deletion in the VCF of GIAB's T2T-Q100 V1.1 benchmark.
 const DHBFC_DEL_MIN_LEN: i64 = 1_000_000;
+/// duphold's DHBFC and DHFC take their reference from the call's own
+/// chromosome, the call's bases included. A real heterozygous deletion over
+/// about half of a chromosome's read positions pulls that reference down to
+/// its own depth and reads about 1 in both, so the whole-call check leaves
+/// out a call longer than this share of its chromosome (chr21: 11.7 Mb).
+const WHOLE_CALL_MAX_SHARE: i64 = 4;
+/// GRCh38's primary chromosomes and their lengths, the names `chrom_key`
+/// gives.
+const MAIN_CHROMS: [(&str, i64); 24] = [
+    ("1", 248_956_422),
+    ("2", 242_193_529),
+    ("3", 198_295_559),
+    ("4", 190_214_555),
+    ("5", 181_538_259),
+    ("6", 170_805_979),
+    ("7", 159_345_973),
+    ("8", 145_138_636),
+    ("9", 138_394_717),
+    ("10", 133_797_422),
+    ("11", 135_086_622),
+    ("12", 133_275_309),
+    ("13", 114_364_328),
+    ("14", 107_043_718),
+    ("15", 101_991_189),
+    ("16", 90_338_345),
+    ("17", 83_257_441),
+    ("18", 80_373_285),
+    ("19", 58_617_616),
+    ("20", 64_444_167),
+    ("21", 46_709_983),
+    ("22", 50_818_468),
+    ("X", 156_040_895),
+    ("Y", 57_227_415),
+];
 const REPEAT_SLACK_BP: i64 = 10;
 const LOCUS_FRACTION: f64 = 0.5;
 const REQUIRED: [&str; 5] = ["SV_chrom", "SV_start", "SV_end", "SV_type", "ACMG_class"];
@@ -744,8 +778,9 @@ fn duphold_reading(fmt: &HashMap<&str, &str>, key: &str) -> Option<f64> {
 }
 
 /// `(DHBFC, DHFC)` when both say the depth across a whole Manta deletion is
-/// normal, for a call this reading applies to: 1 Mb or longer, on a main
-/// chromosome, and on chrX or chrY clear of the PARs, which a known PAR file
+/// normal, for a call this reading applies to: 1 Mb or longer but no longer
+/// than a quarter of its chromosome, on chr1-22, X or Y, and on chrX or chrY
+/// clear of the PARs, which a known PAR file
 /// must say. DHBFC compares the call with positions of the same chromosome
 /// that have a similar GC content, and DHFC with the chromosome's median, so
 /// both take the chromosome as the reference; a PAR is diploid on a male's
@@ -758,29 +793,27 @@ fn whole_call_depth_normal(
     par: &Par,
 ) -> Option<(f64, f64)> {
     let (start, end) = row.start_end()?;
-    if caller != "manta" || end <= start || call_len(row) < DHBFC_DEL_MIN_LEN {
+    let key = chrom_key(row.get("SV_chrom"));
+    let &(name, chrom_len) = MAIN_CHROMS
+        .iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case(key))?;
+    let len = call_len(row);
+    if caller != "manta"
+        || end <= start
+        || len < DHBFC_DEL_MIN_LEN
+        || len.saturating_mul(WHOLE_CALL_MAX_SHARE) > chrom_len
+    {
         return None;
     }
     let bfc = duphold_reading(fmt, "DHBFC").filter(|v| *v >= DHBFC_DEL_MAX)?;
     let fc = duphold_reading(fmt, "DHFC").filter(|v| *v >= DHBFC_DEL_MAX)?;
-    let chrom = row.get("SV_chrom");
-    let key = chrom_key(chrom);
-    let sex_chrom = if key.eq_ignore_ascii_case("X") {
-        Some("chrX")
-    } else if key.eq_ignore_ascii_case("Y") {
-        Some("chrY")
-    } else {
-        None
-    };
-    match sex_chrom {
+    match name {
         // SV_start is a 1-based position, as the PAR lookup takes it.
-        Some(canonical) => {
+        "X" | "Y" => {
+            let canonical = if name == "X" { "chrX" } else { "chrY" };
             (!par.is_empty() && !par.overlaps(canonical, start, end)).then_some((bfc, fc))
         }
-        None => {
-            let autosome = key.parse::<u8>().is_ok_and(|n| (1..=22).contains(&n));
-            autosome.then_some((bfc, fc))
-        }
+        _ => Some((bfc, fc)),
     }
 }
 
