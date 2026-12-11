@@ -265,6 +265,115 @@ pub fn penetrance_text(l: &Value) -> Result<Option<String>, Malformed> {
     }))
 }
 
+/// What the 95% intervals establish of Stranger's full-mutation grade at a
+/// locus without its own clinical rule: the estimate alone, or an interval
+/// that reaches down into the normal range, does not establish an
+/// expansion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FullGrade {
+    /// An allele's interval starts at or above the cutoff.
+    Established,
+    /// No allele's interval starts at or above the cutoff.
+    SizeNotResolved,
+    /// The intervals clear the cutoff but reach down into the range of
+    /// reduced penetrance, with a count above it (HTT 42 in 37-45).
+    PenetranceNotResolved,
+}
+
+/// The (lower bound, count) of each called allele whose 95% interval starts
+/// at or above the catalog's pathologic cutoff. An allele counts only with
+/// its own sizing entry (not `no_call`), a numeric count, and its own
+/// interval `lo-hi` with lo <= count <= hi (ExpansionHunter's REPCI, one
+/// per allele): a bare number, a reversed or a missing interval, or one
+/// interval for several alleles establishes nothing.
+pub fn lows_over_cutoff(l: &Value) -> Result<Vec<(u64, u64)>, Malformed> {
+    let Ok(min) = text_or_empty(l, "pathologic_min")?.parse::<u64>() else {
+        return Ok(Vec::new());
+    };
+    let (counts, sizing, cis) = (
+        text_or_empty(l, "repeat_count")?,
+        text_or_empty(l, "allele_sizing")?,
+        text_or_empty(l, "ci")?,
+    );
+    let cis: Vec<&str> = cis.split('/').collect();
+    if cis.len() != counts.split('/').count() {
+        return Ok(Vec::new());
+    }
+    Ok(counts
+        .split('/')
+        .zip(sizing.split('/'))
+        .zip(cis)
+        .filter_map(|((count, sizing), ci)| {
+            if sizing.is_empty() || sizing == "no_call" {
+                return None;
+            }
+            let (lo, hi) = ci.split_once('-')?;
+            let (lo, hi) = (lo.parse::<u64>().ok()?, hi.parse::<u64>().ok()?);
+            let n = count.parse::<u64>().ok()?;
+            (lo >= min && lo <= n && n <= hi).then_some((lo, n))
+        })
+        .collect())
+}
+
+/// What the intervals establish of a full-mutation grade from Stranger
+/// alone; `None` for any other grade, a no-call, or a locus with its own
+/// clinical rule or note.
+pub fn full_grade(l: &Value) -> Result<Option<FullGrade>, Malformed> {
+    if is_str(at(l, "sizing")?, "no_call")
+        || !clinical_status(l)?.is_empty()
+        || clinical_text(l)?.is_some()
+        || !text_or_empty(l, "status")?
+            .split(',')
+            .any(|s| s.contains("full"))
+    {
+        return Ok(None);
+    }
+    let lows = lows_over_cutoff(l)?;
+    let top = text_or_empty(l, "penetrance")?
+        .split_once('-')
+        .and_then(|(_, b)| b.trim().parse::<u64>().ok());
+    Ok(Some(if lows.is_empty() {
+        FullGrade::SizeNotResolved
+    } else if top.is_some_and(|top| {
+        lows.iter().all(|&(lo, _)| lo <= top) && lows.iter().any(|&(_, n)| n > top)
+    }) {
+        FullGrade::PenetranceNotResolved
+    } else {
+        FullGrade::Established
+    }))
+}
+
+/// Why the intervals leave a full-mutation grade's size unresolved: no
+/// allele's interval above the cutoff, no cutoff, or no interval.
+pub fn size_not_resolved_reason(l: &Value) -> Result<String, Malformed> {
+    let (ci, min) = (text_or_empty(l, "ci")?, text_or_empty(l, "pathologic_min")?);
+    Ok(if min.parse::<u64>().is_err() {
+        "the catalog gives no cutoff to compare its 95% interval with".to_owned()
+    } else if ci.is_empty() {
+        "no 95% interval is given".to_owned()
+    } else {
+        format!("no allele's 95% interval ({ci}) lies wholly above the cutoff of {min}")
+    })
+}
+
+/// The sentence the displays add to a full-mutation grade the intervals do
+/// not establish.
+pub fn full_grade_text(l: &Value) -> Result<Option<String>, Malformed> {
+    Ok(match full_grade(l)? {
+        Some(FullGrade::SizeNotResolved) => Some(format!(
+            "size not resolved: {}, so short reads do not establish the expansion; a targeted repeat test can settle the size",
+            size_not_resolved_reason(l)?
+        )),
+        Some(FullGrade::PenetranceNotResolved) => Some(format!(
+            "penetrance not resolved: the 95% interval ({}) lies above the cutoff of {} but reaches down into the range of reduced penetrance ({}); a targeted repeat test can settle the size",
+            text_or_empty(l, "ci")?,
+            text_or_empty(l, "pathologic_min")?,
+            text_or_empty(l, "penetrance")?
+        )),
+        _ => None,
+    })
+}
+
 fn shown_flags(d: &Value) -> Result<Vec<&Value>, Malformed> {
     let mut shown = Vec::new();
     for row in list(d, "flagged")? {
@@ -492,6 +601,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
             if let Some(p) = penetrance_text(full)? {
                 w.push(format!("      {p}"));
             }
+            if let Some(r) = full_grade_text(full)? {
+                w.push(format!("      {r}"));
+            }
             if let Some(m) = get(l, "rfc1_motif", &path)?.filter(|v| truthy(v)) {
                 w.push(format!("      {}", rfc1_text(m)?));
             }
@@ -667,6 +779,9 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             let full = full_row(loci, l, locus);
             if let Some(p) = penetrance_text(full)? {
                 body.push(Line::Note(format!("{} {p}", py(locus)?)));
+            }
+            if let Some(r) = full_grade_text(full)? {
+                body.push(Line::Note(format!("{} {r}", py(locus)?)));
             }
             if let Some(m) = get(l, "rfc1_motif", &path)?.filter(|v| truthy(v)) {
                 body.push(Line::Note(rfc1_text(m)?));

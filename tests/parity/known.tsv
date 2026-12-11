@@ -793,3 +793,11 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+# The reports qualify a full-mutation grade from Stranger alone that the 95% intervals do not establish
+# (size or penetrance not resolved), as the live card and finding do.
+report-render	c-bad2	c-bad2.txt	A full-mutation grade whose intervals do not establish the size now says so.
+report-render	c-bad2	c-bad2.html	A full-mutation grade whose intervals do not establish the size now says so.
+report-render	m-genome-ok	m-genome-ok.txt	A full-mutation grade whose intervals do not establish the size now says so.
+report-render	m-genome-ok	m-genome-ok.html	A full-mutation grade whose intervals do not establish the size now says so.
+report-render	m-genome-stale	m-genome-stale.txt	A full-mutation grade whose intervals do not establish the size now says so.
+report-render	m-genome-stale	m-genome-stale.html	A full-mutation grade whose intervals do not establish the size now says so.

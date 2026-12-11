@@ -328,6 +328,60 @@ fn an_htt_count_of_reduced_penetrance_says_so() {
     assert!(!page.contains("reduced penetrance"), "{page}");
 }
 
+/// [`htt`] with each allele's 95% interval given (`ci`).
+fn htt_ci(count: &str, ci: &str, extra: &str) -> Summary {
+    let locus = format!(
+        r#"{{"locus": "HTT", "repeat_count": "{count}", "status": "full_mutation", "normal_max": "26",
+            "pathologic_min": "36", "support": "SPANNING/SPANNING", "adsp": "12/9", "ci": "{ci}",
+            "sizing": "sized", "allele_sizing": "sized/sized", "zone": "", "zone_label": "",
+            "zone_citation": ""{extra}}}"#
+    );
+    summary(&section(
+        "expansions",
+        "Repeat expansions (ExpansionHunter)",
+        "09",
+        &format!(
+            r#"{{"records": 1, "key_loci": [], "loci": [{locus}], "stranger": true,
+                "stranger_outdated": false, "unsized": [], "intermediate": [], "readings": [],
+                "flagged": [{locus}], "no_status": 0}}"#
+        ),
+    ))
+}
+
+/// Both reports read a full-mutation grade as the live site does: a 25-60
+/// interval leaves the size unresolved, one from 37 that crosses 39/40
+/// leaves penetrance unresolved, one from 40 needs no word.
+#[test]
+fn both_reports_qualify_a_grade_the_intervals_do_not_establish() {
+    for (ci, said) in [
+        (
+            "17-17/25-60",
+            "size not resolved: no allele's 95% interval (17-17/25-60) lies wholly above the \
+             cutoff of 36, so short reads do not establish the expansion; a targeted repeat test \
+             can settle the size",
+        ),
+        (
+            "17-17/37-45",
+            "penetrance not resolved: the 95% interval (17-17/37-45) lies above the cutoff of 36 \
+             but reaches down into the range of reduced penetrance (36-39); a targeted repeat \
+             test can settle the size",
+        ),
+    ] {
+        let (txt, page) = reports(&htt_ci("17/42", ci, HTT_PENETRANCE));
+        assert!(txt.contains(&format!("\n      {said}\n")), "{txt}");
+        let card = frame(&page, "expansions");
+        assert!(
+            card.contains(&format!("<p class=\"note\">HTT {}</p>", e(said))),
+            "{card}"
+        );
+    }
+    // The control: an interval from 40 establishes the grade.
+    let (txt, page) = reports(&htt_ci("17/42", "17-17/40-45", HTT_PENETRANCE));
+    for shown in [&txt, &page] {
+        assert!(!shown.contains("not resolved"), "{shown}");
+    }
+}
+
 /// The invented counts of a mixed HTT pair: one allele in the range of
 /// reduced penetrance, the other above it, a full mutation.
 const MIXED: &str = "38/42";

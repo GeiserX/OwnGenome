@@ -24,6 +24,7 @@
   Loci in output: 1
   Outside the normal range (Stranger): 1
     RFC1     >=400/>=500  full_mutation
+      size not resolved: the catalog gives no cutoff to compare its 95% interval with, so short reads do not establish the expansion; a targeted repeat test can settle the size
       RFC1 motif count: not_checked: no motif count beside Stranger's output (step 9b runs it with the sample's BAM): confirm the flag with repeat-primed PCR
   CFTR intron 9 (legacy IVS8) TG and poly-T tract: not sized
     not in step 09's output: STR_EXTRA_LOCI=yes ./scripts/setup.sh --strchive-data <genome_dir> adds the tract to the catalog (docs/09-str-expansions.md). (Deignan et al. 2020, PMID 32404922)

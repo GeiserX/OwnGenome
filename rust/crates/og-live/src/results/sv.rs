@@ -93,45 +93,6 @@ fn supported_expansions(locus: &Value) -> usize {
         .count()
 }
 
-/// The (lower bound, count) of each called allele whose 95% interval starts at or
-/// above the catalog's pathologic cutoff: the estimate alone, or an
-/// interval that reaches down into the normal range, does not establish an
-/// expansion. An allele counts only with its own sizing entry (not
-/// `no_call`), a numeric count, and an interval `lo-hi` with lo <= count <=
-/// hi (ExpansionHunter's REPCI); a bare number, a reversed or a missing
-/// interval establishes nothing. One interval may stand for every allele.
-fn lows_over_cutoff(locus: &Value) -> Vec<(u64, u64)> {
-    let Ok(min) = string(locus, "pathologic_min").parse::<u64>() else {
-        return Vec::new();
-    };
-    let intervals: Vec<_> = string(locus, "ci").split('/').collect();
-    string(locus, "repeat_count")
-        .split('/')
-        .zip(string(locus, "allele_sizing").split('/'))
-        .enumerate()
-        .filter_map(|(i, (count, sizing))| {
-            if sizing.is_empty() || sizing == "no_call" {
-                return None;
-            }
-            let ci = if intervals.len() == 1 {
-                intervals[0]
-            } else {
-                intervals.get(i).copied()?
-            };
-            let (lo, hi) = ci.split_once('-')?;
-            let (lo, hi) = (lo.parse::<u64>().ok()?, hi.parse::<u64>().ok()?);
-            let n = count.parse::<u64>().ok()?;
-            (lo >= min && lo <= n && n <= hi).then_some((lo, n))
-        })
-        .collect()
-}
-
-/// The locus's range of reduced penetrance (`36-39` for HTT), when given.
-fn penetrance_range(locus: &Value) -> Option<(u64, u64)> {
-    let (a, b) = string(locus, "penetrance").split_once('-')?;
-    Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
-}
-
 pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
     let mut out = Adapter::default();
     match id {
@@ -308,6 +269,11 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                         "Motif evidence does not support the RFC1 size flag".to_owned()
                     }
                     None => shown,
+                };
+                // A full-mutation grade the intervals do not establish.
+                let shown = match repeats::full_grade_text(l)? {
+                    Some(r) if !withheld => format!("{shown}; {r}"),
+                    _ => shown,
                 };
                 let count = if matches!(val(l, "repeat_count"), Value::Str(_)) {
                     repeats::count(l)?
@@ -666,24 +632,18 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             // Without a locus policy, Stranger's full-mutation grade acts
             // only when an allele's interval clears the cutoff: a flanking,
             // single-read or wide estimate leaves the size unresolved.
-            let lows = lows_over_cutoff(l);
-            let unresolved = clinical.is_empty()
-                && note.is_none()
-                && full.is_some()
-                && !needs_second
-                && lows.is_empty();
             // A count above the range of reduced penetrance whose interval
             // still reaches down into it (HTT 42 in 36-45) establishes an
             // expansion, not full penetrance: no full-mutation headline. A
             // count inside the range is named below as reduced penetrance.
-            let pen_unresolved = clinical.is_empty()
-                && note.is_none()
-                && full.is_some()
-                && !needs_second
-                && !lows.is_empty()
-                && penetrance_range(l).is_some_and(|(_, top)| {
-                    lows.iter().all(|&(lo, _)| lo <= top) && lows.iter().any(|&(_, n)| n > top)
-                });
+            // The card and both reports read the grade the same way.
+            let grade = if needs_second {
+                None
+            } else {
+                repeats::full_grade(l)?
+            };
+            let unresolved = grade == Some(repeats::FullGrade::SizeNotResolved);
+            let pen_unresolved = grade == Some(repeats::FullGrade::PenetranceNotResolved);
             let act = (clinical == "action"
                 || clinical.is_empty() && note.is_none() && full.is_some())
                 && !needs_second
@@ -723,12 +683,11 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                     ),
                 )
             } else if unresolved {
-                let ci = text_or(val(l, "ci"), "not given");
                 (
                     format!("{name} repeat size not resolved"),
                     format!(
-                        "{name} has {count} estimated repeats: Stranger reads it as \"{what}\", but no allele's 95% interval ({ci}) lies wholly above the cutoff of {}, so short reads do not establish the expansion. A targeted repeat test can settle the size. {next}",
-                        text(val(l, "pathologic_min"))
+                        "{name} has {count} estimated repeats: Stranger reads it as \"{what}\", but {}, so short reads do not establish the expansion. A targeted repeat test can settle the size. {next}",
+                        repeats::size_not_resolved_reason(l)?
                     ),
                 )
             } else if pen_unresolved {
@@ -1442,6 +1401,67 @@ mod tests {
         let found = findings_of(&htt_ci("17/42", "17-17/40-45", "sized/sized", PEN));
         assert_eq!(found[0].level, Level::Act);
         assert_eq!(found[0].title, "HTT repeat in the full-mutation range");
+    }
+
+    /// One REPCI interval for two unequal counts is no allele's own
+    /// interval: it does not let the grade act, even when it holds both
+    /// counts above the cutoff.
+    #[test]
+    fn one_interval_for_two_unequal_counts_does_not_act() {
+        let found = findings_of(&htt_ci("40/45", "40-50", "sized/sized", ""));
+        assert_eq!(found[0].level, Level::Review);
+        assert_eq!(found[0].title, "HTT repeat size not resolved");
+        // Without any interval, the finding says so.
+        let found = findings_of(&htt_ci("40/45", "", "sized/sized", ""));
+        assert_eq!(found[0].level, Level::Review);
+        assert!(
+            found[0]
+                .text
+                .contains("but no 95% interval is given, so short reads do not establish"),
+            "{}",
+            found[0].text
+        );
+        // The control: each allele with its own interval acts.
+        let found = findings_of(&htt_ci("40/45", "40-44/43-50", "sized/sized", ""));
+        assert_eq!(found[0].level, Level::Act);
+        assert_eq!(found[0].title, "HTT repeat in the full-mutation range");
+    }
+
+    /// The card's interpretation reads a full-mutation grade as the finding
+    /// does: a 25-60 interval leaves the size unresolved, one from 37 up
+    /// that crosses 39/40 leaves penetrance unresolved, one from 40 needs no
+    /// word.
+    #[test]
+    fn the_repeat_card_qualifies_a_grade_the_intervals_do_not_establish() {
+        let shown = |ci: &str| {
+            let table = card("expansions", &htt_ci("17/42", ci, "sized/sized", PEN))
+                .unwrap()
+                .table
+                .unwrap();
+            let Value::Array(rows) = val(&table, "rows") else {
+                panic!("{table:?}")
+            };
+            text(&list(&rows[0])[2])
+        };
+        assert_eq!(
+            shown("17-17/25-60"),
+            "\"full_mutation\"; 36-39: reduced penetrance (may or may not cause Huntington \
+             disease; full penetrance from 40); size not resolved: no allele's 95% interval \
+             (17-17/25-60) lies wholly above the cutoff of 36, so short reads do not establish \
+             the expansion; a targeted repeat test can settle the size"
+        );
+        assert_eq!(
+            shown("17-17/37-45"),
+            "\"full_mutation\"; 36-39: reduced penetrance (may or may not cause Huntington \
+             disease; full penetrance from 40); penetrance not resolved: the 95% interval \
+             (17-17/37-45) lies above the cutoff of 36 but reaches down into the range of \
+             reduced penetrance (36-39); a targeted repeat test can settle the size"
+        );
+        assert_eq!(
+            shown("17-17/40-45"),
+            "\"full_mutation\"; 36-39: reduced penetrance (may or may not cause Huntington \
+             disease; full penetrance from 40)"
+        );
     }
 
     #[test]
