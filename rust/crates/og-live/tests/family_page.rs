@@ -313,6 +313,36 @@ fn family_a_state_is_what_the_steps_wrote() {
     );
 }
 
+/// A compound-het pair whose origin step 38 left unknown (a weak 0/0
+/// parent call, `.` for that variant) reaches the family page with its
+/// phase unknown and its origins as written, never in trans, and after a
+/// pair in trans.
+#[test]
+fn a_pair_of_unknown_phase_stays_unknown_on_the_page() {
+    let root = genome();
+    fs::write(
+        root.join("family_a/compound_het.tsv"),
+        "child\tgene\tvariant_a\tvariant_b\ta_from\tb_from\tphase\n\
+         child_a\tG4\tchr1:4000000:A>G\tchr1:4000500:C>T\t.\tfather\tunknown\n\
+         child_a\tG5\tchr2:5000000:G>A\tchr2:5000700:T>C\tmother\tfather\tin trans\n",
+    )
+    .unwrap();
+    let page = family_page("family_a", &root.join("family_a")).unwrap();
+    let rows: Vec<[&str; 4]> = list(at(&page, &["compound_het"]))
+        .iter()
+        .map(|r| ["gene", "a_from", "b_from", "phase"].map(|k| st(at(r, &[k]))))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ["G5", "mother", "father", "in trans"],
+            ["G4", ".", "father", "unknown"],
+        ],
+        "{}",
+        show(at(&page, &["compound_het"]))
+    );
+}
+
 #[test]
 fn control_a_swapped_parent_in_the_state() {
     let root = genome();

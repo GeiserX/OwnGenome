@@ -413,7 +413,8 @@
       var ch = (f.compound_het || []).filter(function (r) { return r.child === c.child; });
       add(d, el('h3', {}, 'Compound-het pairs'));
       if (ch.length) {
-        add(d, el('p', { 'class': 'dim' }, 'Two candidate variants in one gene, in trans first: one from each parent.'));
+        add(d, el('p', { 'class': 'dim' }, 'Two candidate variants in one gene. Pairs in trans (one from each parent) come first. ' +
+          'A pair whose phase is unknown may sit on one copy of the gene, and a pair in cis does.'));
         add(d, U.table({ columns: ['Gene', 'Phase', 'Variant A', 'From', 'Variant B', 'From'],
           rows: ch.map(function (r) { return [r.gene, r.phase, r.variant_a, r.a_from, r.variant_b, r.b_from]; }) }, 8));
       } else {

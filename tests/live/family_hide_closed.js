@@ -8,7 +8,10 @@
 //      the family view or the page, and the page is the same with or without those rows: no count, no heading.
 //   2. Opened on the page with its button, both children's rows show.
 //   3. With no result to act on, every row shows.
-// Controls: the same checks on a core.js with the trio rule cut out must fail.
+//   4. A compound-het pair whose origin step 38 left unknown (a weak 0/0 parent call) shows its phase as unknown,
+//      its unread origin as '.', and is never said to be in trans: the page says such a pair may sit on one copy.
+// Controls: the same checks on a core.js with the trio rule cut out must fail, and the phase checks on a
+// family-page.js that shows every pair as in trans must fail.
 //
 // Run: node tests/live/family_hide_closed.js [DIR], DIR holding assets/live (default: this repo).
 'use strict';
@@ -54,7 +57,7 @@ class Node {
 }
 
 // --- one page load: the window, the server's answers, core.js then family-page.js --------------------------
-function load(core, files) {
+function load(core, files, page) {
   const html = new Node('html'), body = new Node('body'), main = new Node('main');
   main.attrs.id = 'family';
   body.classList = { contains: (c) => c === 'page-family', add() {} };
@@ -79,7 +82,7 @@ function load(core, files) {
   win.window = win; win.self = win;
   vm.createContext(win);
   vm.runInContext(core, win, { filename: 'core.js' });
-  vm.runInContext(PAGE, win, { filename: 'family-page.js' });
+  vm.runInContext(page || PAGE, win, { filename: 'family-page.js' });
   return win;
 }
 function tick() { return new Promise((r) => setTimeout(r, 5)); }
@@ -184,7 +187,31 @@ async function noActChecks(core) {
     p.headings.filter((h) => /De novo|Compound-het/.test(h)).length === 4, p.headings]];
 }
 
+// Step 38's row for a pair whose first variant's origin rests on a GQ 5 0/0 father: origin '.', phase unknown.
+const WEAK = { child: 'DEMO-003', gene: 'G0004', variant_a: 'chr1:4000000:A>G', variant_b: 'chr1:4000500:C>T',
+  a_from: '.', b_from: 'father', phase: 'unknown' };
+async function phaseChecks(core, page) {
+  const win = load(core, files({ de_novo: [], compound_het: [WEAK] }, false), page);
+  if (!(await settle(win))) { return [['phase: the page loads', false]]; }
+  const p = pageOf(win);
+  const rows = p.main.querySelectorAll('tr').map((r) => r.kids.map((c) => c.textContent)).filter((t) => t[0] === 'G0004');
+  return [
+    ['phase: the pair shows phase unknown, its unread origin as . and the father\'s',
+      rows.length === 1 && rows[0][1] === 'unknown' && rows[0][3] === '.' && rows[0][5] === 'father', JSON.stringify(rows)],
+    ['phase: the pair is never said to be in trans', rows.length === 1 && rows[0].indexOf('in trans') < 0, JSON.stringify(rows)],
+    ['phase: the page says a pair of unknown phase may sit on one copy',
+      p.text.indexOf('A pair whose phase is unknown may sit on one copy of the gene') >= 0, p.text.slice(-600)]
+  ];
+}
+
 (async () => {
+  for (const c of await phaseChecks(CORE, PAGE)) { check(c[0], c[1], c[2]); }
+  const PHASE = 'return [r.gene, r.phase, r.variant_a';
+  check('control: family-page.js holds the phase cell the control replaces, once', PAGE.split(PHASE).length === 2);
+  if (PAGE.split(PHASE).length === 2) {
+    const res = await phaseChecks(CORE, PAGE.replace(PHASE, "return [r.gene, 'in trans', r.variant_a"));
+    check('control: a page that shows every pair in trans fails the phase checks', res.some((c) => !c[1]));
+  }
   for (const c of await closedChecks(CORE, 'core.js')) { check(c[0], c[1], c[2]); }
   for (const c of await openedChecks(CORE)) { check(c[0], c[1], c[2]); }
   for (const c of await noActChecks(CORE)) { check(c[0], c[1], c[2]); }
