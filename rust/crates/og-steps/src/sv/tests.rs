@@ -1963,9 +1963,10 @@ fn corrected_rdcn_rejects_chr9_heterochromatin_copy_neutral_del() {
 
 #[test]
 fn corrected_rdcn_brings_acrocentric_chr21_copy_neutral_dup_to_two() {
-    // chr21:13,000,000-40,000,000 copy-neutral DUP whose left control sits
-    // on the mostly read-free acrocentric p-arm: Delly writes 5, raw-length
-    // scaling leaves 4, and read-bearing length brings it to 2.
+    // chr21:13,000,000-40,000,000 copy-neutral DUP in a model with uniform
+    // reads on every unmasked base (its left control sits on the acrocentric
+    // p-arm): Delly writes 5, raw-length scaling leaves 4, and read-bearing
+    // length brings it to 2.
     assert_eq!(
         corrected(
             "chr21",
@@ -1998,8 +1999,8 @@ fn corrected_rdcn_corrects_an_unclipped_call_whose_control_holds_a_centromere() 
 
 #[test]
 fn corrected_rdcn_returns_no_evidence_when_controls_or_call_lack_read_bearing_bases() {
-    // Read-bearing controls under 10% of read-bearing call (4.6% here): no
-    // reliable estimate.
+    // Read-bearing controls under the 10% rule of thumb (4.6% here): treated
+    // as no estimate.
     assert_eq!(
         corrected(
             "chr1",
@@ -2321,17 +2322,40 @@ fn clipped_rdcn_with_no_reads_in_the_call() {
 
 #[test]
 fn clipped_rdcn_reads_a_male_chry_with_one_copy() {
-    // A male's chrY (one copy, Delly's ploidy 1), no change in depth: a
-    // 9 Mb DUP at 1..10 Mb on the 57.2 Mb contig. The left control is cut
-    // to 1 Mb and the right control [10, 14.5 Mb) holds the 327 kb chrY
-    // centromere gap, giving 5.17 Mb of read-bearing controls against 8.82 Mb
-    // of read-bearing call (ratio 1.70). Ploidy 1 writes 2 (ploidy 2 would
-    // write 3), and the read-bearing correction brings it back to 1.
+    // Guards ploidy-1 correction on a clipped chrY call (without depending on
+    // the mask; `corrected_rdcn_accounts_for_hard_masked_chry_par1` exercises
+    // the chrY PAR1 mask). With PAR1 [10 kb, 2.78 Mb) and the centromere
+    // masked, the 9 Mb call at 1..10 Mb has 7.22 Mb of read-bearing call and
+    // 4.18 Mb of read-bearing controls; ploidy 1 writes 2 (ploidy 2 would
+    // write 3) and the correction brings it back to 1.
     const CHRY: i64 = 57_227_415;
     let c = [100_000, 881_635, 417_291, 2];
     assert_eq!(
         corrected("chrY", 1_000_000, 10_000_000, Some(CHRY), c),
         Rdcn::Copies(1)
+    );
+}
+
+#[test]
+fn corrected_rdcn_accounts_for_hard_masked_chry_par1() {
+    // NCBI's GRCh38 no-ALT analysis set hard-masks chrY PAR1 (10,001-2,781,479)
+    // with N, so reads from PAR1 map to chrX. A copy-neutral male chrY:3-6 Mb
+    // DUP in a uniform-depth model over read-bearing bases has 0.22 Mb of
+    // read-bearing left control (1.5-3.0 Mb minus PAR1) and 1.5 Mb right
+    // control: Delly writes 2 (a gain for a male), and accounting for the
+    // masked PAR brings it back to 1 (set aside).
+    const CHRY: i64 = 57_227_415;
+    let rdcn = corrected(
+        "chrY",
+        3_000_000,
+        6_000_000,
+        Some(CHRY),
+        [15_843, 217_500, 108_750, 2],
+    );
+    assert_eq!(rdcn, Rdcn::Copies(1));
+    assert!(
+        depth_contradicts(SvKind::Dup, "chrY", 3_000_000, rdcn, Sex::Male, false),
+        "copy-neutral male chrY DUP must be contradicted by depth"
     );
 }
 

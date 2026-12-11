@@ -689,13 +689,15 @@ fn read_depth_counts_the_controls_the_contig_end_cut_short() {
         "clip_exons.bed",
         &format!("{gc}\t{}\t{}\tGBA1\n", gp - 50, gp + 50),
     );
-    let mb = 25_000_000;
+    let mb = 5_000_000;
     let (s, e) = (gp - mb, gp + mb);
-    // A real one-copy loss of 50 Mb, 5 Mb from the end of its contig: Delly's
-    // controls are 25 and 5 Mb, so its ratio of 2 * 2.5 M / 3 M writes
-    // RDCN 2, "no loss", although the read density is half the controls'.
+    // A real one-copy loss of 10 Mb around GBA1 (150..160 Mb, with its 5 Mb
+    // left control at 145..150 Mb, all clear of chr1's masked heterochromatin)
+    // and 1 Mb from the end of its contig, modelling uniform reads on unmasked
+    // bases: Delly's controls are 5 and 1 Mb, so its ratio of 2 * 500k / 600k
+    // writes RDCN 2, "no loss", although the read density is half the controls'.
     let rec = format!(
-        "{gc}\t{s}\tDEL1\tN\t<DEL>\t.\tPASS\tIMPRECISE;SVTYPE=DEL;END={e}\tGT:FT:RCL:RC:RCR:RDCN\t0/1:PASS:2500000:2500000:500000:2\n"
+        "{gc}\t{s}\tDEL1\tN\t<DEL>\t.\tPASS\tIMPRECISE;SVTYPE=DEL;END={e}\tGT:FT:RCL:RC:RCR:RDCN\t0/1:PASS:500000:500000:100000:2\n"
     );
     let head = |contig: &str| {
         format!(
@@ -712,16 +714,16 @@ fn read_depth_counts_the_controls_the_contig_end_cut_short() {
     let without = run("noncontig", "");
     assert!(
         !without.contains_key("GBA1"),
-        "control: with no contig length RDCN 2 sets the 50 Mb deletion aside, as it always did"
+        "control: with no contig length RDCN 2 sets the 10 Mb deletion aside, as it always did"
     );
     let with = run(
         "withcontig",
-        &format!("##contig=<ID={gc},length={}>\n", e + 5_000_000),
+        &format!("##contig=<ID={gc},length={}>\n", e + 1_000_000),
     );
     assert_eq!(
         cell(&with, "GBA1", "result"),
         "one_partner",
-        "the controls are 25 and 5 Mb: the corrected RDCN is 1 and the loss is reported"
+        "the controls are 5 and 1 Mb: the corrected RDCN is 1 and the loss is reported"
     );
 }
 
