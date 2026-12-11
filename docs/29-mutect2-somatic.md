@@ -24,7 +24,7 @@ The gnomAD resource and Panel of Normals help reduce false positives significant
 
 ## When Is This Useful?
 
-- **CHIP screening**: Looking for large age-related clonal hematopoiesis clones (DNMT3A, TET2, ASXL1, TP53, etc.). Only clones of roughly 10% allele fraction or more are visible at 30X; see [Allele Fraction](#allele-fraction-af-interpretation)
+- **CHIP screening**: Looking for large age-related clonal hematopoiesis clones (DNMT3A, TET2, ASXL1, TP53, etc.). At 30X a clone needs an allele fraction of about 14% to show 3 supporting reads 8 times in 10 (step 49's [read-support limit](49-chip.md#the-read-support-limit)), and Mutect2's filters find fewer; see [Allele Fraction](#allele-fraction-af-interpretation)
 - **Mosaicism**: Detecting mosaic variants that germline callers miss because they expect 50%/100% allele fractions
 - **Research**: Exploring somatic mutation burden, mutational signatures, or clonal dynamics
 - **Complement to germline**: Some pathogenic variants in cancer genes may be somatic rather than germline
@@ -144,7 +144,7 @@ In tumor-only mode from 30X WGS:
 | 0.10-0.40 | Could be a large somatic clone, mosaic, or germline with noise |
 | below 0.10 | One to three supporting reads at 30X: mostly noise |
 
-**Detection floor**: at 30X, a variant carried by 2% of the reads (the usual CHIP threshold) has 0.6 supporting reads on average, one at 5% has 1.5 and one at 10% about 3. Mutect2 cannot separate one or two reads from sequencing errors, so only clones of roughly **10% allele fraction or more** are detectable. Most CHIP is smaller than that and is invisible to this step; a clean result does not rule it out. A consumer saliva or cheek-swab sample dilutes blood clones further, because part of its DNA comes from cheek cells.
+**Detection floor**: at 30X, a variant carried by 2% of the reads (the usual CHIP threshold) has 0.6 supporting reads on average, one at 5% has 1.5 and one at 10% about 3 on average, and fewer than 3 about 4 times in 10. As an illustration at a fixed depth of 30X, a clone needs about **14% allele fraction** to show 3 supporting reads 8 times in 10 (step 49's [read-support limit](49-chip.md#the-read-support-limit)). Mutect2 cannot separate one or two reads from sequencing errors, and its filters can reject a change that 3 reads carry, so what the step finds also depends on the read evidence and the filters. Most CHIP is smaller than that and is invisible to this step; a clean result does not rule it out. A consumer saliva or cheek-swab sample dilutes blood clones further, because part of its DNA comes from cheek cells.
 
 **Key insight**: In a healthy individual's WGS, the vast majority of PASS calls will be germline variants that escaped filtering. True somatic variants large enough to see at 30X are rare.
 

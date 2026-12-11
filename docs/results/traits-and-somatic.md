@@ -41,7 +41,7 @@ Mutect2 in tumor-only mode looks for somatic mutations -- variants acquired duri
 
 **What to expect:**
 - Thousands of PASS calls in a healthy individual -- the vast majority are germline false positives
-- At 30X a variant in 2% of the reads has less than one supporting read on average, and one in 10% about three. Only variants at roughly 10% allele fraction or more can be told apart from noise. That is an approximate rule about reads, not a clone size: a heterozygous variant at 10% allele fraction sits in about 20% of the sampled cells, and copy number and the mix of cell types in the sample shift it. Most CHIP (defined from 2% allele fraction) is invisible here, and a clean result does not rule it out
+- At 30X a variant in 2% of the reads has less than one supporting read on average, and one in 10% about three on average. As an illustration at a fixed depth of 30X, a variant needs about 14% allele fraction to show 3 supporting reads 8 times in 10 (step 49's [read-support limit](../49-chip.md#the-read-support-limit)), and Mutect2's filters find fewer. That is an approximate rule about reads, not a clone size: a heterozygous variant at 10% allele fraction sits in about 20% of the sampled cells, and copy number and the mix of cell types in the sample shift it. Most CHIP (defined from 2% allele fraction) is invisible here, and a clean result does not rule it out
 - Without a matched normal sample, germline variants that are rare in gnomAD will often pass all filters
 
 **CHIP genes to check:** DNMT3A, TET2, ASXL1, TP53, JAK2, SF3B1, SRSF2, PPM1D, CBL. CHIP prevalence increases with age and is associated with elevated cardiovascular risk and risk of hematologic malignancies.
