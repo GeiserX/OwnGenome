@@ -558,7 +558,7 @@ pub fn psv_assess(row: &Locus, mut b: Block, counts: &HashMap<String, SiteCounts
         .collect::<Vec<_>>()
         .join(", ");
     b.reading = match finding {
-        Finding::ModuleLoss => MODULE_LOSS_READING.to_owned(),
+        Finding::ModuleLoss => module_loss_reading(expected - module_total),
         f => row.reading_word(f.as_str()),
     }
     .replace("{sites}", &sites);
@@ -572,16 +572,42 @@ pub fn psv_assess(row: &Locus, mut b: Block, counts: &HashMap<String, SiteCounts
         .map(|(p, s)| format!("{} ({})", s.name, p.text))
         .collect();
     b.reading = name_unread_sites(&b.reading, &unread);
+    // A custom catalog with another number of sites: an older `none` text's
+    // "six sites" would count sites this call never had.
+    if row.psv.len() != 6 {
+        b.reading = b.reading.replace(SIX_SITES_READ, "at the sites read");
+    }
     b
 }
 
-/// The `module_loss` reading. The catalog has none for it: an older
-/// catalog would leave the finding without one.
-pub const MODULE_LOSS_READING: &str = "one RCCX module fewer with CYP21A2 kept at the sites read, \
-     but the deletion type is not resolved: it may be a CYP21A1P (pseudogene) deletion, common and \
-     not a carrier finding, or the 30 kb chimeric deletion, a carrier pattern for 21-hydroxylase \
-     deficiency (congenital adrenal hyperplasia); the two can differ at the sites not read, and a \
-     clinical test (MLPA or long-range PCR) tells them apart";
+/// The `module_loss` reading for a module total `fewer` under the usual.
+/// The catalog has none for it: an older catalog would leave the finding
+/// without one. One module fewer is one deletion of either type; more than
+/// one can be several deletions, of either type and on one or both
+/// chromosomes.
+pub fn module_loss_reading(fewer: i64) -> String {
+    let (head, what) = if fewer == 1 {
+        (
+            "one RCCX module fewer".to_owned(),
+            "the deletion type is not resolved: it may be a CYP21A1P (pseudogene) deletion, \
+             common and not a carrier finding, or the 30 kb chimeric deletion, a carrier pattern \
+             for 21-hydroxylase deficiency (congenital adrenal hyperplasia); the two can differ at \
+             the sites not read",
+        )
+    } else {
+        (
+            format!("{fewer} RCCX modules fewer than usual"),
+            "what was lost is not resolved: it may be more than one deletion, each a CYP21A1P \
+             (pseudogene) deletion, common and not a carrier finding, or the 30 kb chimeric \
+             deletion, a carrier pattern for 21-hydroxylase deficiency (congenital adrenal \
+             hyperplasia), on one chromosome or on both; they can differ at the sites not read",
+        )
+    };
+    format!(
+        "{head} with CYP21A2 kept at the sites read, but {what}, and a clinical test (MLPA or \
+         long-range PCR) tells them apart"
+    )
+}
 
 /// The claim an older catalog's CYP21A2 `none` reading makes, true only
 /// when every site was read.

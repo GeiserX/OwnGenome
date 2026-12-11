@@ -400,8 +400,9 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
         }
         let mut rows = prose::screen_couple(x, y, &sexes, &found, &list);
         // A partner with a CYP21A2 gap may carry a change this screen did not
-        // see, so a one-partner CYP21A2 row says so in every partner's copy.
-        let partial = prose::note_partner_gaps(&mut rows, "CYP21A2", &cyp21a2_gaps);
+        // see, so each CYP21A2 row says so in every partner's copy.
+        let noted = prose::note_partner_gaps(&mut rows, "CYP21A2", &cyp21a2_gaps);
+        let partial = &noted.other;
         let shared_cn = cn::shared(x, y, &ivs, &found, &list);
         let base = Path::new(out_dir)
             .join(format!("couple_{x}_{y}"))
@@ -446,6 +447,12 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
             partial
                 .iter()
                 .map(|l| format!("  one partner, the other not fully assessed: {l}")),
+        );
+        lines.extend(
+            noted
+                .finding
+                .iter()
+                .map(|l| format!("  finding kept, not fully assessed: {l}")),
         );
         lines.extend(shared_cn.iter().map(|l| {
             let head = l.split(':').next().unwrap_or("");

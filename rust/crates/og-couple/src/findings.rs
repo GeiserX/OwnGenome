@@ -997,6 +997,15 @@ pub fn cyp21a2(path: &str, list: &CarrierList) -> Result<Cyp21a2, Die> {
             py_repr(kind)
         )));
     }
+    // Each site tests its own change, so a site under the read count is
+    // not assessed, whatever the others show.
+    let unread = unread_psv_sites(&t);
+    let not_read = (!unread.is_empty()).then(|| {
+        format!(
+            "PSV sites not read (too few reads), so not assessed there: {}",
+            unread.join(", ")
+        )
+    });
     let mut findings = Vec::new();
     if matches!(kind, Some("deletion" | "conversion")) && list.contains("CYP21A2") {
         let sites = get("conversion_sites");
@@ -1021,6 +1030,9 @@ pub fn cyp21a2(path: &str, list: &CarrierList) -> Result<Cyp21a2, Die> {
                 gap.push_str(&format!(" Q318X site evidence: {site}."));
             }
             gap.push_str(" Clinical testing with MLPA and copy-specific sequencing can help resolve the copy arrangement");
+            if let Some(n) = &not_read {
+                gap.push_str(&format!(". CYP21A2 {n}"));
+            }
             return Ok(Cyp21a2 {
                 findings,
                 gap: Some(gap),
@@ -1043,25 +1055,28 @@ pub fn cyp21a2(path: &str, list: &CarrierList) -> Result<Cyp21a2, Die> {
             if two { 2 } else { 1 },
         ));
     }
-    // Each site tests its own change, so a site under the read count is
-    // not assessed, whatever the others show.
-    // One module fewer with sites unread: the deletion type is open, and the
-    // 30 kb chimeric deletion would be a carrier finding.
-    let unread = unread_psv_sites(&t);
-    let gap = (!unread.is_empty()).then(|| {
-        let open = if kind == Some("module_loss") {
-            format!(
+    // A module total under the usual with sites unread: what was lost is
+    // open, and a 30 kb chimeric deletion would be a carrier finding.
+    let gap = not_read.map(|n| {
+        let fewer = get("expected_total")
+            .parse::<u64>()
+            .ok()
+            .zip(get("module_total").parse::<u64>().ok())
+            .map(|(e, m)| e.saturating_sub(m));
+        let open = match (kind, fewer) {
+            (Some("module_loss"), Some(1)) => format!(
                 "one RCCX module fewer (module total {} of {}) with the deletion type not resolved (a pseudogene deletion or the 30 kb chimeric deletion); ",
                 get("module_total"),
                 get("expected_total")
-            )
-        } else {
-            String::new()
+            ),
+            (Some("module_loss"), _) => format!(
+                "an RCCX module total of {} where {} is usual, with what was lost not resolved (it may be more than one deletion, each a pseudogene deletion or the 30 kb chimeric deletion, on one chromosome or both); ",
+                get("module_total"),
+                get("expected_total")
+            ),
+            _ => String::new(),
         };
-        format!(
-            "CYP21A2 {open}PSV sites not read (too few reads), so not assessed there: {}",
-            unread.join(", ")
-        )
+        format!("CYP21A2 {open}{n}")
     });
     Ok(Cyp21a2 { findings, gap })
 }

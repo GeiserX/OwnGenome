@@ -484,6 +484,53 @@ fn q318x_with_extra_rccx_modules_is_unresolved() {
     assert_eq!(rc, 0, "{log}");
     assert_eq!(cell(&rows, "CYP21A2", "result"), "shared");
     assert!(!report.contains("CYP21A2 carrier status unresolved"));
+
+    // I172N unread beside the isolated Q318X deficit: the warning keeps the
+    // unread site, in the report and in the other partner's one-partner
+    // caveat (row and step output).
+    let thin = t.put(
+        "duplicated-thin.tsv",
+        &(q318x(5, 2, site)
+            + "psv_PSV_I172N\t1 gene, 0 pseudogene, 0 other reads; copies . (.); ratio .\n"),
+    );
+    let a = format!("A={thin}");
+    let (rc, log, rows, report) = empty_screen(
+        &f,
+        &t,
+        "duplication-thin",
+        &["--cyp21a2", &a, "--cyp21a2", &b],
+    );
+    assert_eq!(rc, 0, "{log}");
+    assert_eq!(cell(&rows, "CYP21A2", "result"), "one_partner");
+    let gap = "can help resolve the copy arrangement. CYP21A2 PSV sites not read (too few reads), so \
+               not assessed there: I172N";
+    assert!(
+        report.contains("CYP21A2 carrier status unresolved"),
+        "{report}"
+    );
+    assert!(report.contains(&format!("{gap}.")), "{report}");
+    assert!(
+        cell(&rows, "CYP21A2", "offspring_risk")
+            .ends_with("; the other partner not fully assessed"),
+        "{rows:?}"
+    );
+    assert!(
+        cell(&rows, "CYP21A2", "explanation").contains(gap),
+        "{rows:?}"
+    );
+    assert!(
+        log.contains("the first partner not fully assessed: CYP21A2 carrier status unresolved")
+            && log.contains(gap),
+        "{log}"
+    );
+    // The same table with I172N read: no unread note.
+    let (_, _, _, report) = empty_screen(
+        &f,
+        &t,
+        "duplication-read",
+        &["--cyp21a2", &format!("A={duplicated}"), "--cyp21a2", &b],
+    );
+    assert!(!report.contains("I172N"), "{report}");
 }
 
 /// A called CYP21A2 table whose sites fell under step 35's read count gives
@@ -548,6 +595,28 @@ fn unread_cyp21a2_sites_are_a_gap() {
         ),
         "{report}"
     );
+    // Two modules fewer: the measured difference, and more than one
+    // deletion left open, never "one RCCX module fewer".
+    let two = t.put(
+        "two.tsv",
+        &table(&["In2G"])
+            .replace("module_total\t4", "module_total\t2")
+            .replace("finding\tnone", "finding\tmodule_loss"),
+    );
+    let a = format!("A={two}");
+    let (rc, log, _, report) =
+        empty_screen(&f, &t, "two-modules", &["--cyp21a2", &a, "--cyp21a2", &b]);
+    assert_eq!(rc, 0, "{log}");
+    assert!(
+        report.contains(
+            "CYP21A2 deletion and conversions of A: CYP21A2 an RCCX module total of 2 where 4 is usual, \
+             with what was lost not resolved (it may be more than one deletion, each a pseudogene deletion \
+             or the 30 kb chimeric deletion, on one chromosome or both); PSV sites not read (too few \
+             reads), so not assessed there: I172N, V237E, V281L, Q318X, R356W."
+        ),
+        "{report}"
+    );
+    assert!(!report.contains("one RCCX module fewer"), "{report}");
 }
 
 /// A CYP21A2 finding in one partner and unread sites in the other is not a
@@ -609,10 +678,19 @@ fn a_one_partner_cyp21a2_row_names_the_other_partners_unread_sites() {
     );
     assert!(
         log.contains(&format!(
-            "  one partner, the other not fully assessed: CYP21A2 ({}): B not fully assessed: CYP21A2 PSV \
-             sites not read (too few reads), so not assessed there: I172N, V237E, V281L, Q318X, R356W",
+            "  one partner, the other not fully assessed: CYP21A2 ({}): the second partner not fully \
+             assessed: CYP21A2 PSV sites not read (too few reads), so not assessed there: I172N, V237E, \
+             V281L, Q318X, R356W",
             cell(&rows, "CYP21A2", "condition")
         )),
+        "{log}"
+    );
+    // The detail names the partner by role: the sample ID is only in the
+    // pair's own header line.
+    assert!(!log.contains("B not fully assessed"), "{log}");
+    assert_eq!(
+        log.matches(" B").count(),
+        log.matches("A and B").count(),
         "{log}"
     );
     let out = t.path("partner-unread");
@@ -639,6 +717,125 @@ fn a_one_partner_cyp21a2_row_names_the_other_partners_unread_sites() {
             && !log.contains("not fully assessed"),
         "{log}"
     );
+}
+
+/// A partner with a CYP21A2 finding and an unread site keeps the finding,
+/// and the row (explanation and step output, by role) says what was not
+/// assessed for them: on a shared row, and on a one-partner row whose
+/// other partner was read in full.
+#[test]
+fn a_cyp21a2_finding_partner_with_unread_sites_is_named_on_the_row() {
+    let f = Fixture::new();
+    let t = Dir::new("cyp21a2-finding-unread");
+    let table = |finding: &str, unread: &[&str]| {
+        let (copies, modules, ratio) = if finding == "deletion" {
+            (
+                "1",
+                "3",
+                "15 gene, 30 pseudogene, 0 other reads; copies 1 (1.00); ratio 0.50",
+            )
+        } else {
+            (
+                "2",
+                "4",
+                "30 gene, 30 pseudogene, 0 other reads; copies 2 (2.00); ratio 1.00",
+            )
+        };
+        let mut s = format!(
+            "metric\tvalue\nstatus\tcalled\ncyp21a2_copies\t{copies}\nmodule_total\t{modules}\n\
+             expected_total\t4\nfinding\t{finding}\nconversion_sites\t.\n"
+        );
+        for site in ["In2G", "I172N", "V237E", "V281L", "Q318X", "R356W"] {
+            s += &if unread.contains(&site) {
+                format!(
+                    "psv_PSV_{site}\t1 gene, 0 pseudogene, 0 other reads; copies . (.); ratio .\n"
+                )
+            } else {
+                format!("psv_PSV_{site}\t{ratio}\n")
+            };
+        }
+        s
+    };
+    let gap = "CYP21A2 PSV sites not read (too few reads), so not assessed there: I172N";
+    let del = t.put("del.tsv", &table("deletion", &[]));
+    let del_thin = t.put("del_thin.tsv", &table("deletion", &["I172N"]));
+    let none = t.put("none.tsv", &table("none", &[]));
+
+    // Shared: both partners have the deletion, B with I172N unread.
+    let (a, b) = (format!("A={del}"), format!("B={del_thin}"));
+    let (rc, log, rows, report) =
+        empty_screen(&f, &t, "shared", &["--cyp21a2", &a, "--cyp21a2", &b]);
+    assert_eq!(rc, 0, "{log}");
+    assert_eq!(cell(&rows, "CYP21A2", "result"), "shared", "{rows:?}");
+    assert!(
+        cell(&rows, "CYP21A2", "findings_b").contains("deletion"),
+        "{rows:?}"
+    );
+    assert!(
+        !cell(&rows, "CYP21A2", "offspring_risk").contains("not fully assessed"),
+        "{rows:?}"
+    );
+    let why = cell(&rows, "CYP21A2", "explanation");
+    assert!(
+        why.contains(&format!(
+            "CYP21A2 was not fully assessed for B: {gap}. The CYP21A2 finding listed for B stands"
+        )),
+        "{why}"
+    );
+    assert!(!why.contains("not fully assessed for A"), "{why}");
+    assert!(
+        report.contains(&format!("conversions of B: {gap}.")),
+        "{report}"
+    );
+    assert!(log.contains("A and B: 1 shared gene, "), "{log}");
+    assert!(
+        log.contains(&format!(
+            "  finding kept, not fully assessed: CYP21A2 ({}): the second partner, with a finding, not \
+             fully assessed: {gap}",
+            cell(&rows, "CYP21A2", "condition")
+        )),
+        "{log}"
+    );
+    assert_eq!(
+        log.matches(" B").count(),
+        log.matches("A and B").count(),
+        "{log}"
+    );
+
+    // One partner: only A, the partner with the finding, has I172N unread;
+    // B was read in full, so the row stays a one-partner-only result.
+    let (a, b) = (format!("A={del_thin}"), format!("B={none}"));
+    let (rc, log, rows, _) =
+        empty_screen(&f, &t, "one-partner", &["--cyp21a2", &a, "--cyp21a2", &b]);
+    assert_eq!(rc, 0, "{log}");
+    assert_eq!(cell(&rows, "CYP21A2", "result"), "one_partner", "{rows:?}");
+    assert_eq!(
+        cell(&rows, "CYP21A2", "offspring_risk"),
+        "condition-specific review"
+    );
+    assert!(
+        cell(&rows, "CYP21A2", "findings_a").contains("deletion"),
+        "{rows:?}"
+    );
+    assert!(
+        cell(&rows, "CYP21A2", "explanation").contains(&format!(
+            "CYP21A2 was not fully assessed for A: {gap}. The CYP21A2 finding listed for A stands"
+        )),
+        "{rows:?}"
+    );
+    assert!(
+        log.contains("A and B: 0 shared genes, 0 X-linked, 1 with one partner only (")
+            && log.contains(&format!(
+                "the first partner, with a finding, not fully assessed: {gap}"
+            ))
+            && !log.contains("one partner, the other not fully assessed"),
+        "{log}"
+    );
+    // Both read in full: no such note.
+    let (a, b) = (format!("A={del}"), format!("B={none}"));
+    let (_, log, rows, _) = empty_screen(&f, &t, "read", &["--cyp21a2", &a, "--cyp21a2", &b]);
+    assert!(!cell(&rows, "CYP21A2", "explanation").contains("not fully assessed"));
+    assert!(!log.contains("not fully assessed"), "{log}");
 }
 
 #[test]

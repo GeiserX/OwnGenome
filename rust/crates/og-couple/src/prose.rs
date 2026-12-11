@@ -501,37 +501,67 @@ pub fn screen_couple(
     rows
 }
 
-/// Qualifies each one-partner row of `gene` whose partner without a finding
-/// has a gap there (`gaps` by sample): that partner was not fully assessed,
-/// so the row cannot say only one partner carries a change. The risk ends
-/// with [`ONE_PARTNER_NOT_ASSESSED`] and the explanation names the gap.
-/// Returns, for the step's own output, one line per row so qualified: the
-/// gene, the condition, the partner and the gap.
+/// What [`note_partner_gaps`] tells the step's own output: one line per
+/// gap it noted, naming each partner by role ("the first partner" for
+/// `partner_a`, "the second partner" for `partner_b`), never by sample ID.
+#[derive(Debug, Default)]
+pub struct PartnerGaps {
+    /// One-partner rows whose partner without a finding was not fully
+    /// assessed: not "one partner only" results.
+    pub other: Vec<String>,
+    /// Rows where a partner with a finding was not fully assessed: the
+    /// finding stands, but a further change there was not seen.
+    pub finding: Vec<String>,
+}
+
+/// Qualifies each row of `gene` for the partners with a gap there (`gaps`
+/// by sample). A one-partner row whose partner without a finding has a gap
+/// cannot say only one partner carries a change: its risk ends with
+/// [`ONE_PARTNER_NOT_ASSESSED`]. A partner with a finding and a gap keeps
+/// the finding, and the row says what was not assessed for them. The
+/// explanation names each gap.
 pub fn note_partner_gaps(
     rows: &mut [Row],
     gene: &str,
     gaps: &HashMap<String, String>,
-) -> Vec<String> {
-    let mut said = Vec::new();
-    for r in rows
-        .iter_mut()
-        .filter(|r| r.outcome == Outcome::OnePartner && r.gene == gene)
-    {
-        let other = if r.findings_a == "." {
-            &r.partner_a
-        } else {
-            &r.partner_b
-        };
-        let Some(gap) = gaps.get(other) else { continue };
-        r.risk.push_str(ONE_PARTNER_NOT_ASSESSED);
-        r.explanation.push_str(&format!(
-            " {gene} was not fully assessed for {other}: {gap}. This is not evidence that {other} carries no \
-             {gene} change; a change there could make this a shared gene."
-        ));
-        said.push(format!(
-            "{} ({}): {other} not fully assessed: {gap}",
-            r.gene, r.condition
-        ));
+) -> PartnerGaps {
+    let mut said = PartnerGaps::default();
+    for r in rows.iter_mut().filter(|r| r.gene == gene) {
+        let partners = [
+            (
+                r.partner_a.clone(),
+                r.findings_a != ".",
+                "the first partner",
+            ),
+            (
+                r.partner_b.clone(),
+                r.findings_b != ".",
+                "the second partner",
+            ),
+        ];
+        for (who, found, role) in partners {
+            let Some(gap) = gaps.get(&who) else { continue };
+            if found {
+                r.explanation.push_str(&format!(
+                    " {gene} was not fully assessed for {who}: {gap}. The {gene} finding listed for {who} \
+                     stands; a further {gene} change there was not seen."
+                ));
+                said.finding.push(format!(
+                    "{} ({}): {role}, with a finding, not fully assessed: {gap}",
+                    r.gene, r.condition
+                ));
+            } else if r.outcome == Outcome::OnePartner {
+                r.risk.push_str(ONE_PARTNER_NOT_ASSESSED);
+                r.explanation.push_str(&format!(
+                    " {gene} was not fully assessed for {who}: {gap}. This is not evidence that {who} carries no \
+                     {gene} change; a change there could make this a shared gene."
+                ));
+                said.other.push(format!(
+                    "{} ({}): {role} not fully assessed: {gap}",
+                    r.gene, r.condition
+                ));
+            }
+        }
     }
     said
 }

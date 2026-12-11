@@ -2119,6 +2119,110 @@ fn an_older_catalog_six_site_negative_is_qualified_when_sites_are_unread() {
     assert!(!b.line.contains("not read"), "{}", b.line);
 }
 
+/// A custom catalog whose CYP21A2 row keeps one PSV site and whose `none`
+/// text still says "at the six sites read": with that one site read, no
+/// site is unread, but the reading must not claim six sites.
+#[test]
+fn a_one_site_catalog_never_claims_six_sites_read() {
+    let text = read(&catalog_path());
+    let row = text
+        .lines()
+        .find(|l| l.starts_with("CYP21A2\t"))
+        .expect("the CYP21A2 row");
+    let mut cols: Vec<String> = row.split('\t').map(str::to_owned).collect();
+    let first = cols[5].split(';').next().unwrap().to_owned();
+    assert!(first.starts_with("PSV_In2G:"), "{first}");
+    cols[5] = first;
+    let new = "conversion at the sites read;";
+    assert!(row.contains(new), "the catalog's none text moved");
+    let one = cols
+        .join("\t")
+        .replace(new, "conversion at the six sites read;");
+    let w = Scratch::new("cyp-one-site-catalog");
+    let custom = w.put("cn_loci.tsv", &text.replace(row, &one));
+    // The bedcov and pileup of that row: its one site only.
+    let r = Catalog::load(&custom)
+        .expect("the one-site catalog loads")
+        .loci["CYP21A2"]
+        .clone();
+    assert_eq!(r.psv.len(), 1);
+    let (bed, pile) = cyp_fixture(&r, 4.0, &[]);
+    let b = cyp_call_with(&custom, &bed, &pile, 0.1);
+    assert_eq!(
+        (b.v("status"), b.v("finding")),
+        (Some("called"), Some("none")),
+        "{b:?}"
+    );
+    let reading = b.v("reading").unwrap_or_default();
+    assert!(!reading.contains("six sites"), "{reading}");
+    assert!(
+        reading.contains("conversion at the sites read"),
+        "{reading}"
+    );
+    assert!(!b.line.contains("six sites"), "{}", b.line);
+    // The shipped six sites, all read: the older text is true and kept.
+    let older = w.put(
+        "six.tsv",
+        &text.replace(row, &row.replace(new, "conversion at the six sites read;")),
+    );
+    let (bed, pile) = cyp_fixture(&cyp_row(), 4.0, &[]);
+    let b = cyp_call_with(&older, &bed, &pile, 0.1);
+    assert!(
+        b.v("reading")
+            .unwrap_or_default()
+            .contains("at the six sites read"),
+        "{b:?}"
+    );
+}
+
+/// Two RCCX modules fewer (module total 2 of 4), the one read site at the
+/// usual two CYP21A2 copies and five unread: the call gives the measured
+/// difference and leaves more than one deletion open, never "one RCCX
+/// module fewer".
+#[test]
+fn two_modules_fewer_with_unread_sites_name_the_difference() {
+    let r = cyp_row();
+    let (bed, pile) = cyp_fixture(&r, 2.0, &[]);
+    let keep: Vec<String> = [r.psv[0].gene_pos, r.psv[0].pseudo_pos]
+        .iter()
+        .map(|p| (p + 1).to_string())
+        .collect();
+    let thin: String = pile
+        .lines()
+        .map(|l| {
+            let c: Vec<&str> = l.split('\t').collect();
+            if keep.iter().any(|k| k == c[1]) {
+                format!("{l}\n")
+            } else {
+                format!("{}\t{}\tN\t1\tC\tI\n", c[0], c[1])
+            }
+        })
+        .collect();
+    let b = cyp_call(&bed, &thin, 0.1);
+    assert_eq!(
+        (b.v("status"), b.v("finding"), b.copies(), b.total()),
+        (Some("called"), Some("module_loss"), Some(2), Some(2)),
+        "{b:?}"
+    );
+    let reading = b.v("reading").unwrap_or_default();
+    assert!(
+        reading.starts_with(
+            "2 RCCX modules fewer than usual with CYP21A2 kept at the sites read, but what was lost \
+             is not resolved: it may be more than one deletion"
+        ),
+        "{reading}"
+    );
+    assert!(
+        reading.contains("on one chromosome or on both"),
+        "{reading}"
+    );
+    assert!(!reading.contains("one RCCX module fewer"), "{reading}");
+    assert!(!b.line.contains("one RCCX module fewer"), "{}", b.line);
+    for s in &r.psv[1..] {
+        assert!(reading.contains(&s.name), "{} in {reading}", s.name);
+    }
+}
+
 /// One RCCX module fewer, one site read at the usual two CYP21A2 copies and
 /// five unread: the read site keeps CYP21A2, but the five are where the 30
 /// kb chimeric deletion could differ from a pseudogene deletion. The call

@@ -119,6 +119,37 @@ fn the_live_couple_card_lists_a_one_partner_cyp21a2_row_with_the_partners_unread
     );
 }
 
+/// Step 39's shared CYP21A2 row (og-couple's couple_report test writes this
+/// text) whose partner B has the finding and I172N unread: the live finding
+/// keeps the shared result and names B's gap.
+#[test]
+fn a_shared_cyp21a2_row_names_the_finding_partners_unread_site() {
+    let gap = "CYP21A2 was not fully assessed for B: CYP21A2 PSV sites not read (too few reads), so not \
+               assessed there: I172N. The CYP21A2 finding listed for B stands; a further CYP21A2 change \
+               there was not seen.";
+    let del = "CYP21A2 deletion from depth and PSV sites (CYP21A2 1 copies, RCCX module total 3 of 4): the \
+               30 kb chimeric deletion pattern; unconfirmed, short reads";
+    let table = format!(
+        "gene\tinheritance\tlists\tcondition\tresult\toffspring_risk\tpartner_a\tfindings_a\tpartner_b\tfindings_b\texplanation\tgenotype_model\n\
+         CYP21A2\t.\tACMG\tCondition-specific review\tshared\tcondition-specific review\tA\t{del}\tB\t{del}\t\
+         Review the CYP21A2 findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk. {gap}\t.\n"
+    );
+    let live = live(
+        "B",
+        "cyp21a2-shared-gap",
+        &[("couple/B_couple_carrier.tsv", table)],
+    );
+    let card = dumps(couple_card(&live), &Dump::default()).unwrap();
+    assert!(card.contains(r#"["Shared-gene findings", "1"]"#), "{card}");
+    let findings = dumps(field(&live, "findings").unwrap(), &Dump::default()).unwrap();
+    for want in [gap, "Both partners have findings in CYP21A2"] {
+        assert!(
+            findings.contains(want),
+            "{want:?} not in the findings {findings}"
+        );
+    }
+}
+
 /// One RCCX module fewer with five sites unread: the Paralogs card gives a
 /// module loss of unresolved type with the five sites, never a pseudogene
 /// deletion.

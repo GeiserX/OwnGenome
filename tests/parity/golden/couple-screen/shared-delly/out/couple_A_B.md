@@ -9,7 +9,7 @@ This is a screen, not a diagnosis, and not medical advice. Before acting on a re
 - **CYP21A2** (Condition-specific review; ACMG): condition-specific review
   - A: deletion chr6:32039310-32041309 (2.0 kb) het, 1 exon of the gene (Delly candidate)
   - B: chr6:32040309 A>G het, Pathogenic, 2 stars, ClinVar 90000
-  - Review the CYP21A2 findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
+  - Review the CYP21A2 findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk. CYP21A2 was not fully assessed for A: step 35's CYP21A2 table was not passed to the couple screen (--cyp21a2). The CYP21A2 finding listed for A stands; a further CYP21A2 change there was not seen. CYP21A2 was not fully assessed for B: step 35's CYP21A2 table was not passed to the couple screen (--cyp21a2). The CYP21A2 finding listed for B stands; a further CYP21A2 change there was not seen.
 - **NAGA** (Condition-specific review; ACMG): condition-specific review
   - A: chr22:42051896 A>G het, Pathogenic, 2 stars, ClinVar 90000
   - B: chr22:42051903 A>G het, Pathogenic, 2 stars, ClinVar 90007
