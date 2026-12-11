@@ -625,6 +625,45 @@ mod tests {
         assert!(can_mark_annotsv_spans_filtered(&saved));
     }
 
+    /// A kept row's non-moving rule reaches the summary with its reason,
+    /// and the row stays among the class 4 and 5 rows.
+    #[test]
+    fn annotsv_depth_baseline_reason_reaches_the_summary() {
+        use crate::collect::{Group, Input, collect};
+        use crate::testutil::Dir;
+
+        let dir = Dir::new("annotsv-depth-baseline");
+        dir.put(
+            "S/annotsv/S_sv_class4_5_checked.tsv",
+            format!(
+                "{REPORT_HEADER}NO_GT\tX\t50000000\t50005000\tDEL\t4\tdelly\tG1\tno\t\t\t\tno\t4\tdepth_baseline_unknown\tread depth not checked (Delly RDCN 1: with no sex and no Delly GT, 1 or 2 copies may be normal here)\n"
+            ),
+        );
+        let summary = collect(&Input {
+            sample: "S".into(),
+            sample_dir: dir.path("S"),
+            declared_sex: None,
+            assets: dir.path("assets"),
+            group: Group::C,
+            tables: dir.path("bin"),
+        })
+        .unwrap()
+        .to_json();
+        let data = report_field(
+            report_field(report_field(&summary, "sections"), "annotsv"),
+            "data",
+        );
+        let row = &report_rows(data, "rows")[0];
+        assert_eq!(report_field(row, "rule"), &s("depth_baseline_unknown"));
+        assert_eq!(
+            report_field(row, "rule_detail"),
+            &s(
+                "read depth not checked (Delly RDCN 1: with no sex and no Delly GT, 1 or 2 copies may be normal here)"
+            )
+        );
+        assert!(report_rows(data, "downgraded").is_empty());
+    }
+
     #[test]
     fn annotsv_report_payload_tracks_membership_and_rule_downgrades() {
         use crate::collect::{Group, Input, collect};

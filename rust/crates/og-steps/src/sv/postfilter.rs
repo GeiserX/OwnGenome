@@ -36,7 +36,9 @@
 //!   call it adds. A Delly call over 1,000 bp with no RDCN value (a VCF not
 //!   written by Delly 2.x) reads `unknown`. `no` moves the call to class 3;
 //! - `Rule`, `Rule_detail`: the region rules of `--rules`
-//!   (`assets/sv_rule_regions.tsv`) and the depth rule that fired.
+//!   (`assets/sv_rule_regions.tsv`) and the depth rule that fired. A Delly
+//!   RDCN that neither the sex nor a Delly GT can judge adds
+//!   `depth_baseline_unknown` with the reason; that rule moves no call.
 //!
 //! With `--consensus` (step 22's VCF), `Support` and `Support_callers`
 //! follow, both empty when the consensus cannot tell ([`Membership`]);
@@ -711,6 +713,11 @@ fn clinical_common(row: &Row, beds: &HashMap<&str, BenignBed>, exact: bool) -> &
 
 /// `(yes|no|unknown|not checked|., detail)` of the read depth of a deletion or
 /// duplication.
+/// Why a Delly RDCN is not checked when neither the sex nor a Delly GT
+/// says whether 1 or 2 copies are normal at the call. The row keeps it as
+/// the rule `depth_baseline_unknown`, which does not move the call.
+const BASELINE_UNKNOWN: &str = "with no sex and no Delly GT, 1 or 2 copies may be normal here";
+
 fn depth_support(
     row: &Row,
     caller: &str,
@@ -807,10 +814,7 @@ fn depth_support(
             // here: the value shows the change against one and not the other.
             return (
                 "not checked",
-                format!(
-                    "Delly RDCN {}: with no sex and no Delly GT, 1 or 2 copies may be normal here",
-                    general(v, 6)
-                ),
+                format!("Delly RDCN {}: {BASELINE_UNKNOWN}", general(v, 6)),
             );
         }
         let no = depth_contradicts(kind, chrom, len, Rdcn::Copies(n), sex, in_par, gt);
@@ -1281,6 +1285,14 @@ fn run_with_benign(o: &Opts, benign_dir: Option<&str>) -> Result<String, Error> 
                 ),
             );
             downgrade = true;
+        }
+        if depth == "not checked" && depth_detail.ends_with(BASELINE_UNKNOWN) {
+            // The value fits a change against one normal and not the other:
+            // say so on the row, without moving the call.
+            hits.push((
+                "depth_baseline_unknown",
+                format!("read depth not checked ({depth_detail})"),
+            ));
         }
         if let Some(g) = new_genes {
             o_row.insert("Gene_name".to_owned(), g);

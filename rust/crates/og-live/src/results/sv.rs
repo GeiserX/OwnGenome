@@ -535,6 +535,16 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
     Ok(out)
 }
 
+/// A kept row's step 05 rule and its reason, as both reports show them
+/// ("rule R: detail"); none when the row has no reason.
+fn rule_evidence(x: &Value) -> Value {
+    let detail = string(x, "rule_detail");
+    if detail.is_empty() {
+        return Value::Null;
+    }
+    s(&format!("{}: {detail}", string(x, "rule")))
+}
+
 pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) {
     for x in rows(val(data(summary, "annotsv"), "rows")) {
         add_row(found, "structural-variants", Level::Act, || {
@@ -579,6 +589,7 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 .evidence("Benign records", &benign_records(x)?)
                 .evidence_fields(x, &[("Same-size benign record at 1% or more", "clinical_common")])
                 .evidence("Benign-set AF", &frequency(x)?)
+                .evidence("Step 05 rule", &rule_evidence(x))
                 .viewer(text_or(sv, "").replace(' ', ""))))
         });
     }
@@ -1075,6 +1086,35 @@ mod tests {
             .iter()
             .map(|e| list(e).iter().map(text).collect::<Vec<_>>().join(": "))
             .collect()
+    }
+
+    /// A Delly call whose RDCN no sex or GT can judge keeps step 05's
+    /// reason on the card's checks and in its finding; a row with no rule
+    /// shows none.
+    #[test]
+    fn a_delly_depth_baseline_reason_shows_on_the_card_and_the_finding() {
+        let summary = parse(
+            r#""annotsv": {"state": "ok", "data": {"count": 2, "consensus": null, "rows": [
+                {"type": "DEL", "sv": "chrX:50000000-50005000", "acmg_class": "4", "genes": ["G1"],
+                 "caller": "delly", "support": 1, "exon_edge": "no", "population_af": null,
+                 "rule": "depth_baseline_unknown", "rule_detail": "read depth not checked (Delly RDCN 1: with no sex and no Delly GT, 1 or 2 copies may be normal here)"},
+                {"type": "DEL", "sv": "chrX:60000000-60005000", "acmg_class": "4", "genes": ["G2"],
+                 "caller": "delly", "support": 1, "exon_edge": "no", "population_af": null,
+                 "rule": "", "rule_detail": ""}]}}"#,
+        );
+        let reason = "depth_baseline_unknown: read depth not checked (Delly RDCN 1: with no sex and no Delly GT, 1 or 2 copies may be normal here)";
+        let shown = card("structural-variants", &summary).unwrap();
+        let table = format!("{:?}", shown.table.unwrap());
+        assert_eq!(table.matches(reason).count(), 1, "{table}");
+        let found = findings_of(&summary);
+        let rule = |i: usize| {
+            evidence_of(&found[i])
+                .into_iter()
+                .filter(|l| l.starts_with("Step 05 rule"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(rule(0), [format!("Step 05 rule: {reason}")]);
+        assert!(rule(1).is_empty(), "{:?}", found[1].evidence);
     }
 
     #[test]

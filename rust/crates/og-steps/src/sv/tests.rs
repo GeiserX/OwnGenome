@@ -372,6 +372,53 @@ fn with_no_sex_a_delly_haploid_call_is_judged_against_one_copy() {
     std::fs::remove_dir_all(d).unwrap();
 }
 
+/// A Delly RDCN that fits a change against one normal and not the other,
+/// with no sex and no Delly GT, keeps its reason on the row as the rule
+/// `depth_baseline_unknown`, and the call keeps its class. A value that
+/// shows the change against either normal gets no such rule.
+#[test]
+fn an_ambiguous_delly_rdcn_keeps_its_reason_without_moving_the_call() {
+    let d = scratch("delly-baseline-reason");
+    let x = |id: &str, fmt: &str, s: &str| {
+        c45_row(id, 50_000_000, 50_005_000, "DEL", "delly", fmt, s).replacen("a\t20\t", "a\tX\t", 1)
+    };
+    let rows = postfilter_rows(
+        &d,
+        &[
+            x("NO_GT", "RDCN", "1"),
+            x("NO_GT_LOSS", "RDCN", "0"),
+            x("DIP_LOSS", "GT:RDCN", "0/1:1"),
+        ]
+        .concat(),
+        None,
+    );
+    let got: Vec<(&str, &str, &str, &str)> = rows
+        .iter()
+        .map(|r| {
+            (
+                r["ID"].as_str(),
+                r["ACMG_class"].as_str(),
+                r["Rule"].as_str(),
+                r["Rule_detail"].as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (
+                "NO_GT",
+                "4",
+                "depth_baseline_unknown",
+                "read depth not checked (Delly RDCN 1: with no sex and no Delly GT, 1 or 2 copies may be normal here)"
+            ),
+            ("NO_GT_LOSS", "4", "", ""),
+            ("DIP_LOSS", "4", "", "")
+        ]
+    );
+    std::fs::remove_dir_all(d).unwrap();
+}
+
 #[test]
 fn cnvpytor_admission_uses_native_gaps_masks_and_declared_sex() {
     let d = scratch("cnvpytor-eligibility");
