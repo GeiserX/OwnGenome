@@ -377,6 +377,10 @@ pub fn recessive_text(l: &Value) -> Result<Option<String>, Malformed> {
         format!(
             "Autosomal recessive: the disease association depends on the repeat motif, not its size alone, and {why}, so the size does not show a disease-associated allele or carrier status. (Stranger grade: {raw})"
         )
+    } else if alleles.len() == 2 && expanded == 1 && normal == 1 && motif_pooled(l)? {
+        format!(
+            "Autosomal recessive: one supported expanded allele and a second allele of normal size. The motif count found the pathogenic motif, but it pools reads from both alleles, so it does not show that the expanded allele carries it, and without that this is not shown to be carrier status. Confirm with an allele-aware clinical test. Short reads cannot rule out another disease-causing change on the second copy. (Stranger grade: {raw})"
+        )
     } else if alleles.len() == 2 && expanded == 1 && normal == 1 {
         format!(
             "Autosomal recessive: one supported expanded allele and a second allele of normal size are consistent with carrier status. Short reads cannot rule out another disease-causing change on the second copy. (Stranger grade: {raw})"

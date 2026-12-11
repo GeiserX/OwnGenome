@@ -365,6 +365,15 @@ const RECESSIVE_LINE: &str = "Autosomal recessive: one supported expanded allele
      allele of normal size are consistent with carrier status. Short reads cannot rule out another \
      disease-causing change on the second copy. (Stranger grade: full_mutation)";
 
+/// The one-expansion line of RFC1 beside a pathogenic motif count, which
+/// pools reads from both alleles.
+const RECESSIVE_POOLED_LINE: &str = "Autosomal recessive: one supported expanded allele and a \
+     second allele of normal size. The motif count found the pathogenic motif, but it pools reads \
+     from both alleles, so it does not show that the expanded allele carries it, and without that \
+     this is not shown to be carrier status. Confirm with an allele-aware clinical test. Short \
+     reads cannot rule out another disease-causing change on the second copy. (Stranger grade: \
+     full_mutation)";
+
 const UNRESOLVED: &str = "Autosomal recessive: the allele evidence is unresolved (an allele is \
      not sized, its call did not pass the caller's filter, or its interval is not clearly in the \
      normal or the expanded range), so it is not known whether one or both copies are expanded. \
@@ -448,7 +457,7 @@ fn the_rfc1_recessive_line_needs_a_pathogenic_motif() {
         ),
         (
             r#", "rfc1_motif": {"verdict": "pathogenic_motif", "note": "Synthetic"}"#,
-            RECESSIVE_LINE,
+            RECESSIVE_POOLED_LINE,
         ),
     ] {
         let (txt, page) = reports(&recessive_locus("RFC1", motif));
@@ -477,9 +486,8 @@ fn the_rfc1_recessive_line_needs_a_pathogenic_motif() {
             frame(&page, "expansions").contains(e(want).as_ref()),
             "{motif}\n{page}"
         );
-        assert_eq!(
-            txt.contains("consistent with carrier status"),
-            want == RECESSIVE_LINE,
+        assert!(
+            !txt.contains("are consistent with carrier status"),
             "{motif}\n{txt}"
         );
     }

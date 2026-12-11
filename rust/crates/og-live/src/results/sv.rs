@@ -265,6 +265,12 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 } else {
                     repeats::clinical_text(l)?.or(repeats::penetrance_text(l)?)
                 };
+                // A recessive locus's allele-by-allele reading, as both
+                // reports give it beside the locus.
+                let note = match note {
+                    None if !benign_rfc1(l) && (!withheld || taf1) => repeats::recessive_text(l)?,
+                    n => n,
+                };
                 let shown = match note {
                     Some(p) => format!("{shown}; {p}"),
                     None if benign_rfc1(l) => {
@@ -689,15 +695,23 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                     ),
                 )
             } else if needs_second {
-                let result = if expansion_count == 1 {
-                    "This screen supports one expansion-sized allele"
-                } else {
-                    "This screen cannot establish how many alleles are expanded"
+                // The reports' allele-by-allele reading: a normal-sized
+                // second allele reads as consistent with carrier status, an
+                // unsized one leaves the evidence unresolved, and a pooled
+                // RFC1 motif count asks for allele-aware testing.
+                let reading = match repeats::recessive_text(l)? {
+                    Some(r) => r,
+                    None if expansion_count == 1 => {
+                        "This screen supports one expansion-sized allele.".to_owned()
+                    }
+                    None => {
+                        "This screen cannot establish how many alleles are expanded.".to_owned()
+                    }
                 };
                 (
                     format!("{name} repeat evidence to review"),
                     format!(
-                        "{name} has {count} estimated repeats. {result}. The associated recessive condition requires a disease-causing change on both copies."
+                        "{name} has {count} estimated repeats. {reading} The associated recessive condition requires a disease-causing change on both copies."
                     ),
                 )
             } else {
@@ -1329,7 +1343,10 @@ mod tests {
         assert_eq!(ar.len(), 1);
         assert!(matches!(ar[0].level, Level::Review), "{:?}", ar[0].level);
         assert!(
-            ar[0].text.contains("one expansion-sized allele"),
+            ar[0].text.contains(
+                "one supported expanded allele and a second allele of normal size are consistent \
+                 with carrier status"
+            ),
             "{}",
             ar[0].text
         );
@@ -1370,7 +1387,7 @@ mod tests {
             assert!(
                 found[0]
                     .text
-                    .contains("cannot establish how many alleles are expanded"),
+                    .contains("it is not known whether one or both copies are expanded"),
                 "{}",
                 found[0].text
             );
@@ -1479,11 +1496,77 @@ mod tests {
         assert!(
             found[0]
                 .text
-                .contains("cannot establish how many alleles are expanded"),
+                .contains("it is not known whether one or both copies are expanded"),
             "{}",
             found[0].text
         );
         assert_eq!(findings_of(&cstb("34-36/39-41"))[0].level, Level::Act);
+    }
+
+    /// One supported expansion of a recessive locus reads on live as both
+    /// reports read it: beside a second allele of normal size it is
+    /// consistent with carrier status; beside an unsized second allele the
+    /// evidence is unresolved, never "one expansion-sized allele"; and an
+    /// RFC1 pathogenic motif count, which pools both alleles, asks for
+    /// allele-aware testing. The finding and the card's row both say so.
+    #[test]
+    fn one_recessive_expansion_reads_allele_by_allele_on_live() {
+        let repeat = |locus: &str, counts: &str, ci: &str, sizing: &str, extra: &str| {
+            parse(&format!(
+                r#""expansions": {{"state": "ok", "data": {{"records": 1, "stranger": true,
+                    "loci": [{{"locus": "{locus}", "repeat_count": "{counts}", "status": "full_mutation",
+                    "normal_max": "3", "pathologic_min": "30", "ci": "{ci}",
+                    "sizing": "sized", "allele_sizing": "{sizing}", "zone": ""{extra}}}],
+                    "unsized": [], "intermediate": [], "withheld_by_source": true}}}}"#
+            ))
+        };
+        let row_note = |summary: &Summary| -> String {
+            let shown = card("expansions", summary).unwrap();
+            let table = shown.table.unwrap();
+            match val(&table, "rows") {
+                Value::Array(r) => text(&list(&r[0])[2]),
+                _ => String::new(),
+            }
+        };
+        let ar = r#", "inheritance": "AR""#;
+        let pathogenic = r#", "rfc1_motif": {"verdict": "pathogenic_motif", "note": "Synthetic"}"#;
+        for (summary, want, not) in [
+            (
+                repeat("CSTB", "2/35", "2-2/34-36", "sized/sized", ar),
+                "one supported expanded allele and a second allele of normal size are consistent \
+                 with carrier status",
+                "allele evidence is unresolved",
+            ),
+            (
+                repeat("CSTB", "35/2", "34-36/2-2", "sized/flanking", ar),
+                "the allele evidence is unresolved",
+                "consistent with carrier status",
+            ),
+            (
+                repeat("RFC1", "2/35", "2-2/34-36", "sized/sized", pathogenic),
+                "it pools reads from both alleles, so it does not show that the expanded allele \
+                 carries it",
+                "are consistent with carrier status",
+            ),
+        ] {
+            let found = findings_of(&summary);
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].level, Level::Review);
+            assert!(
+                found[0].text.contains(want) && !found[0].text.contains(not),
+                "{}",
+                found[0].text
+            );
+            assert!(
+                !found[0]
+                    .text
+                    .contains("supports one expansion-sized allele"),
+                "{}",
+                found[0].text
+            );
+            let note = row_note(&summary);
+            assert!(note.contains(want) && !note.contains(not), "{note}");
+        }
     }
 
     #[test]
@@ -1559,7 +1642,7 @@ mod tests {
         assert_eq!(fxn.len(), 1);
         assert!(matches!(fxn[0].level, Level::Review));
         assert!(
-            fxn[0].text.contains("one expansion-sized allele"),
+            fxn[0].text.contains("consistent with carrier status"),
             "{}",
             fxn[0].text
         );
