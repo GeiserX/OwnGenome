@@ -8,7 +8,10 @@
 # Replaced beside an older or a same-time compressed copy, it is compressed
 # and copied again. The first run after the upgrade over an earlier version's
 # files (a plain output, its compressed copy and the annotated output, newer
-# in that order, no receipts) adopts both and runs nothing. A track whose
+# in that order, no receipts) adopts both and runs nothing. An index from
+# before the upgrade that is newer than its VCF but was made from other bytes
+# is adopted as legacy, as today's check takes it, and the copy made through
+# it is legacy too: no skip calls it verified. A track whose
 # index appears right after the key is not used: the tracks are chosen once.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
@@ -97,6 +100,27 @@ output_has upgrade 'Kept from before the upgrade, not verified'
 if grep -q -e 'bcftools view -Oz' -e 'bcftools index' "$FAKE_DOCKER_LOG"; then
   fail "the first run after the upgrade compressed or indexed the VEP output again"
 fi
+
+# The first run after the upgrade over a stale index from before it: newer
+# than the VCF, made from other bytes. Today's check takes it, so it is
+# adopted, and everything made through it is legacy.
+export GENOME_DIR="${CASE_WORK}/genome-stale-index"
+seed_reference "$GENOME_DIR"
+seed_sample "$GENOME_DIR" sample1
+S="${GENOME_DIR}/sample1/vep"
+mkdir -p "$S"
+printf 'vep new\n' > "${S}/sample1_vep.vcf.gz"
+printf 'index of vep old\n' > "${S}/sample1_vep.vcf.gz.tbi"
+touch -t 202001010000 "${S}/sample1_vep.vcf.gz"
+touch -t 202001010100 "${S}/sample1_vep.vcf.gz.tbi"
+run_expect 0 stale-index "${SCRIPTS}/30-vcfanno.sh" sample1
+output_has stale-index 'Copying VEP output as-is'
+[ "$(cat "${S}/sample1_annotated.vcf.gz.tbi")" = 'index of vep old' ] \
+  || fail "the adopted index was not the one copied: $(cat "${S}/sample1_annotated.vcf.gz.tbi")"
+run_expect 0 stale-index-next "${SCRIPTS}/30-vcfanno.sh" sample1
+output_has stale-index-next 'Output already exists'
+output_has stale-index-next 'Kept from before the upgrade, not verified'
+output_lacks stale-index-next 'Verified: made from these inputs'
 
 # A track whose index appears right after the key is not used: the tracks are
 # chosen once, before the key, so the output holds the tracks its receipt names.

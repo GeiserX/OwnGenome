@@ -98,6 +98,10 @@ pub struct Action {
     memo: Option<Memo>,
     genome: Option<PathBuf>,
     downloads: Option<PathBuf>,
+    /// The workspace a run resumes (a configured workflow): its receipt,
+    /// sealed with the same key, decides with the inputs whether the
+    /// outputs are legacy.
+    continues: Option<PathBuf>,
 }
 
 /// Where the upgrade snapshot lives: in a sample folder, one file per source
@@ -271,7 +275,7 @@ fn record_snapshot(d: &Path, role: &str, value: &str) -> Result<Option<String>, 
 type Found = (PathBuf, String, Option<Receipt>);
 
 /// The files a tool may open beside the data file `p`, or instead of a
-/// sibling: each [`sidecar_names`] entry that is there, with its label in
+/// sibling: each `sidecar_names` entry that is there, with its label in
 /// the key (`.fai`, `~.csi`). A key holds them all, so a repaired `.fai` or
 /// a `.csi` that appears beside a keyed `.tbi` is a change
 /// (docs/design/cache-keys.md, "Operating assumptions", rule 1).
@@ -288,7 +292,8 @@ pub fn sidecars(p: &Path) -> Vec<(String, PathBuf)> {
 /// then the format's index the same two ways (`.bai`, `.tbi` or `.crai`);
 /// the format comes from the bytes, so every one is a candidate. faidx
 /// opens `<name>.fai` and `<name>.gzi`. htsjdk finds a FASTA's dictionary
-/// as `<stem>.dict` (`.fa.gz` counts as one extension), then `<name>.dict`.
+/// as `<stem>.dict` (for each of its FASTA extensions, `.fa.gz` counting
+/// as one), then `<name>.dict`.
 /// A label starting with `~` names the stem form.
 fn sidecar_names(p: &Path) -> Vec<(String, PathBuf)> {
     let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
@@ -305,7 +310,19 @@ fn sidecar_names(p: &Path) -> Vec<(String, PathBuf)> {
     for ext in [".fai", ".gzi"] {
         out.push((ext.to_owned(), p.with_file_name(format!("{name}{ext}"))));
     }
-    for data in [".fa.gz", ".fasta.gz", ".fna.gz", ".fa", ".fasta", ".fna"] {
+    // htsjdk's FileExtensions.FASTA, compressed names first.
+    for data in [
+        ".fasta.gz",
+        ".fas.gz",
+        ".fa.gz",
+        ".fna.gz",
+        ".txt.gz",
+        ".fasta",
+        ".fas",
+        ".fa",
+        ".fna",
+        ".txt",
+    ] {
         if let Some(stem) = name.strip_suffix(data) {
             out.push((
                 "~.dict".to_owned(),
@@ -316,6 +333,22 @@ fn sidecar_names(p: &Path) -> Vec<(String, PathBuf)> {
         }
     }
     out
+}
+
+/// What happened since the upgrade to an index beside a tracked input, or
+/// None when it is the one of the upgrade (or there was none): `held` its
+/// snapshot entry, `now` its digest, `had` whether the upgrade stamps saw
+/// it. Adoption and a prerequisite from before receipts both decide by it.
+fn side_since_upgrade(held: Option<&str>, now: Option<&str>, had: bool) -> Option<&'static str> {
+    match (now, held) {
+        (Some(_), Some(h)) if h == UNKNOWN => {
+            Some("was not there, or was another file, when OwnGenome was upgraded")
+        }
+        (Some(c), Some(h)) if h != c => Some("changed since the first upgraded run saw it"),
+        (None, Some(_)) => Some("was there when the first upgraded run saw it, and is gone"),
+        (None, None) if had => Some("was there when OwnGenome was upgraded, and is gone"),
+        _ => None,
+    }
 }
 
 /// The inputs as found on disk: the key's inputs and the lineage.
@@ -391,6 +424,13 @@ impl Action {
     /// `OG_DOWNLOADS`, whose files the upgrade stamps cover too.
     pub fn downloads_dir(mut self, dir: Option<&Path>) -> Self {
         self.downloads = dir.map(Path::to_path_buf);
+        self
+    }
+
+    /// The run resumes `workspace`, configured by a run of the same key:
+    /// [`Action::seal`] seals legacy when the workspace's receipt is.
+    pub fn continues(mut self, workspace: Option<&Path>) -> Self {
+        self.continues = workspace.map(Path::to_path_buf);
         self
     }
 
@@ -539,10 +579,9 @@ impl Action {
             found.push(Some((path.clone(), id, receipt)));
         }
         // The upgrade snapshot: per sample folder, the first digest seen of
-        // each of the person's inputs that no run has made since the
-        // upgrade (one with no receipt, or one only adopted, which is still
-        // the file from before the upgrade); in GENOME_DIR, the first digest
-        // seen of each resource. A folder that cannot be written has none.
+        // each of the sample's inputs (the file of the upgrade only while it
+        // keeps its stamp); in GENOME_DIR, the first digest seen of each
+        // resource. A folder that cannot be written has none.
         let mut snaps: BTreeMap<PathBuf, BTreeMap<String, String>> = BTreeMap::new();
         let mut changed_since_upgrade = None;
         // The upgrade stamps, taken by the first call on this GENOME_DIR.
@@ -553,7 +592,7 @@ impl Action {
             None => None,
         };
         for (i, f) in self.inputs.iter().zip(&found) {
-            let Some((p, content, r)) = f else {
+            let Some((p, content, _)) = f else {
                 // An optional file that was there at the upgrade and is gone:
                 // an old output may have been made with it.
                 if let (Some(p), Some(st)) = (&i.path, &stamps)
@@ -569,10 +608,11 @@ impl Action {
                 }
                 continue;
             };
+            // An input a run sealed since the upgrade is evidence too: an
+            // old output was made from the bytes of the upgrade, not from
+            // the ones made since.
             let (dir, role) = match i.kind {
-                Kind::Input if r.as_ref().is_none_or(|r| r.adopted) => {
-                    (self.sample_dir(p), i.role.clone())
-                }
+                Kind::Input => (self.sample_dir(p), i.role.clone()),
                 Kind::Resource => (self.genome.clone(), resource_role(&i.role, p)),
                 _ => continue,
             };
@@ -641,21 +681,11 @@ impl Action {
                         record_snapshot(&d, &srole, &value).map_err(Refused)?
                     }
                 };
-                let why = match (&now, &held) {
-                    (Some(_), Some(h)) if h == UNKNOWN => {
-                        Some("was not there, or was another file, when OwnGenome was upgraded")
-                    }
-                    (Some(c), Some(h)) if h != c => {
-                        Some("changed since the first upgraded run saw it")
-                    }
-                    (None, Some(_)) => {
-                        Some("was there when the first upgraded run saw it, and is gone")
-                    }
-                    (None, None) if stamps.as_ref().is_some_and(|st| st.had(&side)) => {
-                        Some("was there when OwnGenome was upgraded, and is gone")
-                    }
-                    _ => None,
-                };
+                let why = side_since_upgrade(
+                    held.as_deref(),
+                    now.as_deref(),
+                    stamps.as_ref().is_some_and(|st| st.had(&side)),
+                );
                 if let Some(why) = why
                     && changed_since_upgrade.is_none()
                 {
@@ -828,8 +858,12 @@ impl Action {
                             && let Some(m) = snaps.get(g)
                         {
                             for (label, side) in sidecar_names(jp) {
-                                if let Some(v) = m.get(&format!("{res}#{label}"))
-                                    && side_now(jp, &label).as_ref() != Some(v)
+                                if side_since_upgrade(
+                                    m.get(&format!("{res}#{label}")).map(String::as_str),
+                                    side_now(jp, &label).as_deref(),
+                                    stamps.as_ref().is_some_and(|st| st.had(&side)),
+                                )
+                                .is_some()
                                 {
                                     return Err(refuse(&format!(
                                         "was made before OwnGenome kept receipts, and {} beside {} ({}) is not the file it was when OwnGenome was upgraded",
@@ -866,8 +900,14 @@ impl Action {
                         Some(_) => {}
                     }
                     for (label, side) in sidecar_names(jp) {
-                        if let Some(v) = side_snap.get(&format!("{}#{label}", j.role))
-                            && side_now(jp, &label).as_ref() != Some(v)
+                        if side_since_upgrade(
+                            side_snap
+                                .get(&format!("{}#{label}", j.role))
+                                .map(String::as_str),
+                            side_now(jp, &label).as_deref(),
+                            stamps.as_ref().is_some_and(|st| st.had(&side)),
+                        )
+                        .is_some()
                         {
                             return Err(refuse(&format!(
                                 "was made before OwnGenome kept receipts, and {} beside {} ({}) is not the file it was when OwnGenome was upgraded",
@@ -892,18 +932,21 @@ impl Action {
             }
             // An index the run writes itself (`bcftools index` of its
             // input) is its output, not its input.
+            // An index adopted from before the upgrade is legacy, and so is
+            // what is read through it.
             for (label, side) in sidecars(path)
                 .into_iter()
                 .filter(|(_, s)| !self.outputs.iter().any(|(_, o)| o == s))
             {
-                let d = digest(&side, memo).map_err(|e| {
+                let (sid, sreceipt) = identify(&side, memo).map_err(|e| {
                     Refused(format!(
                         "ERROR: cannot read {} (beside {}): {e}",
                         shown(&side),
                         i.role
                     ))
                 })?;
-                inputs.insert(format!("{q}#{label}"), Some(format!("sha256:{}", d.sha256)));
+                legacy |= sreceipt.is_some_and(|r| r.is_legacy());
+                inputs.insert(format!("{q}#{label}"), Some(sid));
             }
             inputs.insert(q, Some(id.clone()));
         }
@@ -1058,6 +1101,34 @@ impl Action {
                 }
             }
         }
+        // Legacy or verified is the seal's to decide, from the receipts of
+        // what the outputs were made from: the inputs, and the workspace a
+        // run resumed. No caller can make a result verified. A run of a
+        // workspace kept from before the upgrade made its outputs partly
+        // before it too: they count as adopted, so they stay legacy hits.
+        let mut legacy = r.legacy;
+        let mut adopted = adopted;
+        if let Some(ws) = &self.continues {
+            let (_, rec) = identify(ws, self.memo.as_ref()).map_err(|e| {
+                Refused(format!(
+                    "ERROR: cannot read the workspace {}: {e}",
+                    shown(ws)
+                ))
+            })?;
+            match rec {
+                Some(rec) if rec.key == r.key => {
+                    legacy |= rec.legacy;
+                    adopted |= rec.adopted;
+                }
+                _ => {
+                    return Err(Refused(format!(
+                        "ERROR: step {}: the workspace {} has no receipt of these inputs, so nothing shows what it was configured from.\n  Delete it and run the step again.",
+                        self.step,
+                        shown(ws)
+                    )));
+                }
+            }
+        }
         let mut outputs = BTreeMap::new();
         for (role, path) in &self.outputs {
             let d: FileDigest = digest(path, self.memo.as_ref()).map_err(|e| {
@@ -1082,7 +1153,7 @@ impl Action {
                 key: r.key.clone(),
                 this: role.clone(),
                 adopted,
-                legacy: r.legacy,
+                legacy,
             };
             rec.write(path).map_err(|e| {
                 Refused(format!(

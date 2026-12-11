@@ -97,13 +97,13 @@ genome genome
 old_run
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 strelka-upgrade "$STEP" sample1
-output_has strelka-upgrade 'Strelka2 already done for sample1'
+output_has strelka-upgrade 'Strelka2 already done: '
 if grep -q '^run ' "$FAKE_DOCKER_LOG"; then fail "the first run after the upgrade ran a container over a run its record vouched for"; fi
 [ -s "${VCF}.ogkey" ] || fail "step 03c did not write the receipt of the VCF it adopted"
 [ ! -e "${SD}/sample1.run" ] || fail "step 03c kept the record from before receipts after adopting its run"
 output_has strelka-upgrade 'Kept from before the upgrade, not verified'
 run_expect 0 strelka-upgrade-hit "$STEP" sample1
-output_has strelka-upgrade-hit 'Strelka2 already done for sample1'
+output_has strelka-upgrade-hit 'Strelka2 already done: '
 output_has strelka-upgrade-hit 'Kept from before the upgrade, not verified'
 output_lacks strelka-upgrade-hit 'Verified: made from these inputs'
 new_bcftools 9.99
@@ -111,7 +111,7 @@ new_bcftools 9.99
 run_expect 0 strelka-new-image "$STEP" sample1
 called_again strelka-new-image "a bcftools image changed after the adoption"
 run_expect 0 strelka-verified "$STEP" sample1
-output_has strelka-verified 'Strelka2 already done for sample1'
+output_has strelka-verified 'Strelka2 already done: '
 output_has strelka-verified 'Verified: made from these inputs'
 output_lacks strelka-verified 'Kept from before the upgrade'
 
@@ -120,7 +120,7 @@ genome genome-ref
 old_run
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 strelka-upgrade-ref "$STEP" sample1
-output_has strelka-upgrade-ref 'Strelka2 already done for sample1'
+output_has strelka-upgrade-ref 'Strelka2 already done: '
 new_reference X
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 strelka-new-reference "$STEP" sample1
@@ -131,7 +131,7 @@ genome genome2
 old_run
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 strelka-upgrade-2 "$STEP" sample1
-output_has strelka-upgrade-2 'Strelka2 already done for sample1'
+output_has strelka-upgrade-2 'Strelka2 already done: '
 old_record
 new_bcftools 9.98
 : > "$FAKE_DOCKER_LOG"

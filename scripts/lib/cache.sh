@@ -23,9 +23,10 @@
 #
 # cache_kept says whether the outputs kept are verified (made from these
 # inputs, by content) or kept from before the upgrade (adopted, or made from
-# such a file), which nothing verified: CACHE_LEGACY is yes for those. A step
-# configured in one run and run in another carries the first run's key with
-# cache_continue.
+# such a file), which nothing verified: CACHE_LEGACY is yes for those. og
+# cache decides it from the receipts; no step sets it. A step configured in
+# one run and run in another carries the first run's key and its workspace
+# with cache_continue.
 #
 # cache_hit is true only when every output is the one these inputs make, by
 # content. It writes nothing, so it works on a read-only GENOME_DIR. The first
@@ -41,6 +42,7 @@
 CACHE_ARGS=()
 CACHE_TOKEN=
 CACHE_LEGACY=no
+CACHE_CONTINUES=
 _CACHE_KEY=
 
 # cache_step STEP: start the run of STEP, with its CACHE_RECIPE.
@@ -52,6 +54,7 @@ cache_step() {
   CACHE_ARGS=(--step "$1" --recipe "$CACHE_RECIPE")
   CACHE_TOKEN=
   CACHE_LEGACY=no
+  CACHE_CONTINUES=
 }
 # cache_image REF: a pinned image the step runs.
 cache_image() { CACHE_ARGS+=(--image "$1"); }
@@ -125,25 +128,29 @@ cache_unchanged() {
   _cache_same
 }
 # cache_seal: record that the outputs on disk are the ones the inputs of the
-# first cache_hit make; og cache refuses when they changed since.
+# first cache_hit make; og cache refuses when they changed since. After
+# cache_continue, og cache seals the outputs legacy when the workspace's
+# receipt is.
 cache_seal() {
   if [ -z "$CACHE_TOKEN" ]; then
     echo "ERROR: $(basename "$0") calls cache_seal with no cache_hit before it" >&2
     exit 2
   fi
-  _cache seal --token "$CACHE_TOKEN" || exit 2
+  _cache seal --token "$CACHE_TOKEN" ${CACHE_CONTINUES:+--continues "$CACHE_CONTINUES"} || exit 2
 }
 # cache_start: for a run declared again after its check (an input the step
 # downloads or makes itself), take the key of its inputs right before its
 # tool runs, for cache_seal.
 cache_start() { cache_hit || true; }
-# cache_continue TOKEN: for the second part of a run whose first part (a
-# configured workspace) was checked with TOKEN: stop with exit 2 when the
-# inputs changed since, and seal with TOKEN, never with a key taken later.
+# cache_continue TOKEN WORKSPACE: for the second part of a run whose first
+# part (a configured workspace, sealed in WORKSPACE) was checked with TOKEN:
+# stop with exit 2 when the inputs changed since, and seal with TOKEN, never
+# with a key taken later. og cache seals legacy when WORKSPACE's receipt is,
+# and refuses a WORKSPACE with no receipt of TOKEN.
 cache_continue() {
-  CACHE_TOKEN=$1
-  if [ -z "$CACHE_TOKEN" ]; then
-    echo "ERROR: $(basename "$0") calls cache_continue with no key" >&2
+  CACHE_TOKEN=$1 CACHE_CONTINUES=${2:-}
+  if [ -z "$CACHE_TOKEN" ] || [ -z "$CACHE_CONTINUES" ]; then
+    echo "ERROR: $(basename "$0") calls cache_continue with no key or no workspace" >&2
     exit 2
   fi
   _cache_key || true
@@ -213,27 +220,12 @@ report_key_record() {
   [ -n "$sum" ] || return 0
   mkdir -p "$dir/logs" && printf '%s\t%s\n' "$now" "$sum" > "$f.tmp" && mv -f "$f.tmp" "$f"
 }
-# cache_seal_kept LEGACY: cache_seal for a run that resumed a workspace. With
-# LEGACY yes (the workspace was kept from before the upgrade, or made from a
-# legacy input) the outputs are sealed as kept from before the upgrade too, so
-# no later skip calls them verified; og cache seals them as legacy anyway when
-# it cannot (an output that already has a receipt).
-cache_seal_kept() {
-  if [ "$1" = yes ]; then
-    if [ -z "$CACHE_TOKEN" ]; then
-      echo "ERROR: $(basename "$0") calls cache_seal_kept with no cache_hit before it" >&2
-      exit 2
-    fi
-    _cache seal --adopted --token "$CACHE_TOKEN" && return 0
-  fi
-  cache_seal
-}
 # cache_kept: after a skip, say whether the outputs kept are verified or kept
 # from before the upgrade, which no check verified.
 cache_kept() {
   if [ "$CACHE_LEGACY" = yes ]; then
     echo "  Kept from before the upgrade, not verified against its inputs: delete it and run the step again to verify it."
   else
-    echo "  Verified: made from these inputs, by content."
+    echo "  Verified: made from these inputs and settings, by content."
   fi
 }

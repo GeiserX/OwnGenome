@@ -146,7 +146,7 @@ if ! cache_current old_vep_indexed; then
 fi
 vcfanno_run "$VEP_VCF"
 if cache_current old_vcfanno_done; then
-  echo "Output already exists, made from ${VEP_SRC} with these tracks: ${OUTPUT_FILE}"
+  echo "Output already exists: ${OUTPUT_FILE}"
   cache_kept
   echo "Skipping. Delete the file to re-run."
   exit 0
@@ -166,15 +166,15 @@ APPLIED_NAMES=()  # Human-readable names for summary
 for track in "${TRACKS[@]}"; do
   role=${track%%=*} file=${track#*=}
   case "$role" in
-    cadd_snv) name="CADD SNVs" found="CADD SNVs (whole_genome_SNVs.tsv.gz)" path=$CADD_SNV ;;
-    cadd_indel) name="CADD indels" found="CADD indels (gnomad.genomes.r4.0.indel.tsv.gz)" path=$CADD_INDEL ;;
-    spliceai_snv) name="SpliceAI SNVs ($(basename "$SPLICEAI_SNV"))" found=$name path=$SPLICEAI_SNV ;;
-    spliceai_indel) name="SpliceAI indels ($(basename "$SPLICEAI_INDEL"))" found=$name path=$SPLICEAI_INDEL ;;
-    revel) name="REVEL" found=$name path=$REVEL ;;
-    alphamissense) name="AlphaMissense" found=$name path=$ALPHAMISSENSE ;;
+    cadd_snv) label="CADD SNVs" found="CADD SNVs (whole_genome_SNVs.tsv.gz)" path=$CADD_SNV ;;
+    cadd_indel) label="CADD indels" found="CADD indels (gnomad.genomes.r4.0.indel.tsv.gz)" path=$CADD_INDEL ;;
+    spliceai_snv) label="SpliceAI SNVs ($(basename "$SPLICEAI_SNV"))" found=$label path=$SPLICEAI_SNV ;;
+    spliceai_indel) label="SpliceAI indels ($(basename "$SPLICEAI_INDEL"))" found=$label path=$SPLICEAI_INDEL ;;
+    revel) label="REVEL" found=$label path=$REVEL ;;
+    alphamissense) label="AlphaMissense" found=$label path=$ALPHAMISSENSE ;;
   esac
   if [ -z "$file" ]; then
-    echo "  Skipping: ${name%% (*} (not found at ${path})"
+    echo "  Skipping: ${label%% (*} (not found at ${path})"
     continue
   fi
   [ "$role" != revel ] || "${PGP_ROOT}/bin/check_revel_header.sh" "$REVEL"
@@ -182,7 +182,7 @@ for track in "${TRACKS[@]}"; do
     cadd_*) NOCHR_TRACKS+=("$role") ;;
     *) CHR_TRACKS+=("$role") ;;
   esac
-  APPLIED_NAMES+=("$name")
+  APPLIED_NAMES+=("$label")
   echo "  Found: ${found}"
 done
 

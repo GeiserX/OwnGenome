@@ -102,7 +102,7 @@ if cache_current old_run_finished; then
   # The receipts carry the run from here, so the record from before them
   # cannot vouch for the workspace once an input changes.
   rm -f "${OUTPUT_DIR}/${SAMPLE}.run"
-  echo "Strelka2 already done for ${SAMPLE}: ${VARIANTS}"
+  echo "Strelka2 already done: ${VARIANTS}"
   cache_kept
   echo "To run it again, delete ${OUTPUT_DIR}/ first."
   exit 0
@@ -182,10 +182,10 @@ fi
 # adopt the results of an interrupted run.
 rm -f "${OUTPUT_DIR}/${SAMPLE}.run"
 # The key of the inputs the workspace was configured from (the BAM, the
-# reference and the ploidy cut): the run below is sealed with it. A workspace
-# kept from before the upgrade makes results kept from before it too.
+# reference and the ploidy cut): the run below is sealed with it, and og
+# cache seals its results legacy when the workspace's receipt is.
 # shellcheck disable=SC2154  # set by cache_hit (scripts/lib/cache.sh)
-WORKSPACE_TOKEN=$CACHE_TOKEN WORKSPACE_LEGACY=$CACHE_LEGACY
+WORKSPACE_TOKEN=$CACHE_TOKEN
 
 # Step 2: Run the workflow, as the run of the results from here. It runs the
 # configured workspace, so it stops when an input changed since the check
@@ -193,7 +193,7 @@ WORKSPACE_TOKEN=$CACHE_TOKEN WORKSPACE_LEGACY=$CACHE_LEGACY
 strelka_run
 cache_out vcf "$VARIANTS"
 cache_out vcf_index "${VARIANTS}.tbi"
-cache_continue "$WORKSPACE_TOKEN"
+cache_continue "$WORKSPACE_TOKEN" "${OUTPUT_DIR}/runWorkflow.py"
 echo "[2/2] Running Strelka2 (this takes 1-2 hours for 30X WGS)..."
 run_in --cpus "$THREADS" --memory 16g \
   "$STRELKA_IMAGE" \
@@ -206,7 +206,7 @@ if [ ! -f "${OUTPUT_DIR}/results/variants/variants.vcf.gz" ] || [ ! -f "${OUTPUT
   echo "  Delete ${OUTPUT_DIR}/ and run this step again." >&2
   exit 1
 fi
-cache_seal_kept "$WORKSPACE_LEGACY"
+cache_seal
 
 VARIANT_COUNT=$(run_in \
   "$BCFTOOLS_IMAGE" \
