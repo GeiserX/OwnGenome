@@ -886,6 +886,21 @@ mod tests {
         assert!(json_load("[1]").is_ok());
     }
 
+    /// Step 27's pointer for a withheld HLA gene with a T1K drug-risk
+    /// allele is a `WARNING:` line in the recommendations, so it reaches the
+    /// CPIC summary beside the withheld result.
+    #[test]
+    fn a_withheld_hla_risk_pointer_reaches_the_cpic_warnings() {
+        let pointer = "T1K reported HLA-B*57:01, which CPIC links to a reaction to abacavir. The HLA-B result is withheld (T1K reports one allele: homozygous or a missing second copy). Before starting any of these drugs, discuss clinical HLA typing with the prescriber. Do not stop a drug you already take without medical advice. See the HLA Typing section of the main genome report.";
+        let lines = [
+            "  HLA-B    indeterminate            not passed to PharmCAT: T1K reports one allele: homozygous or a missing second copy.".to_owned(),
+            "           No drug guidance is given for HLA-B here.".to_owned(),
+            format!("  WARNING: {pointer}"),
+        ];
+        let cpic = Cpic::from_outputs(&[], &lines);
+        assert_eq!(cpic.warnings, [pointer]);
+    }
+
     /// The checks of step 32's probable CYP2D6 call, from
     /// tests/test_pgx_outside_calls.py, which tested the Python rule before
     /// this port replaced it.

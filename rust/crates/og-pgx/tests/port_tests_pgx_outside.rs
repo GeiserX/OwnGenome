@@ -272,8 +272,8 @@ fn case11_withheld_hla_names_a_reported_risk_allele() {
              HLA-B\tindeterminate\tno\t{one}\t{evidence}\n{NO_CYP2D6}"
         )
     };
-    let pointer = "T1K reported HLA-B*57:01, which CPIC links to a reaction to abacavir. \
-                   The HLA-B result is withheld for the reason above. \
+    let pointer = "  WARNING: T1K reported HLA-B*57:01, which CPIC links to a reaction to abacavir. \
+                   The HLA-B result is withheld (T1K reports one allele: homozygous or a missing second copy). \
                    Before starting any of these drugs, discuss clinical HLA typing with the prescriber. \
                    Do not stop a drug you already take without medical advice. \
                    See the HLA Typing section of the main genome report.";

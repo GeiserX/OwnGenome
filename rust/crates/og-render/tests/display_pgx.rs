@@ -32,6 +32,27 @@ fn html_shows_a_cpic_warning_even_when_every_call_is_normal() {
     assert!(!page.contains("<th>Diplotype</th>"));
 }
 
+/// The pointer step 27 writes for a withheld HLA gene with a T1K drug-risk
+/// allele is a CPIC warning: both reports show it in full.
+#[test]
+fn both_reports_show_a_withheld_hla_risk_pointer() {
+    let pointer = "T1K reported HLA-B*57:01, which CPIC links to a reaction to abacavir. The HLA-B result is withheld (T1K reports one allele: homozygous or a missing second copy). Before starting any of these drugs, discuss clinical HLA typing with the prescriber. Do not stop a drug you already take without medical advice. See the HLA Typing section of the main genome report.";
+    let s = summary(
+        &format!(
+            r#""cpic": {{"state": "ok", "source": "cpic/TEST_cpic_summary.tsv", "data": {{
+        "parse_failed": false, "non_normal": 0, "ambiguous": 0, "not_called": 0,
+        "genes": [{{"gene": "CYP2C19", "diplotype": "*1/*1", "phenotype": "Normal Metabolizer", "status": "normal"}}],
+        "warnings": ["{pointer}"]}}}}"#
+        ),
+        "null",
+    );
+    let txt = text::report(&s).expect("text report");
+    let page = html::report(&s).expect("HTML report");
+    let warning = format!("WARNING: {pointer}");
+    assert!(txt.contains(&warning), "{txt}");
+    assert!(page.contains(&warning), "{page}");
+}
+
 #[test]
 fn reports_count_and_name_a_cpic_call_with_unread_positions() {
     let s = summary(

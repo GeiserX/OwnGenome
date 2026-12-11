@@ -426,8 +426,10 @@ const HLA_RISK_ALLELES: [(&str, &str); 4] = [
 /// A line for each CPIC drug-risk allele of `gene` that T1K alone reported
 /// in a withheld HLA row's evidence (`NAME (quality Q)` items) with a
 /// quality above 0, one candidate and no expression suffix. The gene stays
-/// withheld; the line asks for clinical typing before the drug.
-fn withheld_hla_risk_lines(gene: &str, evidence: &str) -> Vec<String> {
+/// withheld; the line asks for clinical typing before the drug. It is a
+/// `WARNING:` line, which names the withholding `reason`, so it reaches the
+/// summary and every report beside the withheld result.
+fn withheld_hla_risk_lines(gene: &str, evidence: &str, reason: &str) -> Vec<String> {
     // OptiType's evidence (`T1K: ..; OptiType: ..`) is left to the HLA section.
     if !gene.starts_with("HLA-") || evidence.starts_with("T1K: ") {
         return Vec::new();
@@ -456,7 +458,7 @@ fn withheld_hla_risk_lines(gene: &str, evidence: &str) -> Vec<String> {
                     .is_some_and(|tail| tail.starts_with(':'));
             if allele.starts_with(gene) && allele[gene.len()..].starts_with('*') && matches {
                 lines.push(format!(
-                    "           T1K reported {allele}, which CPIC links to a reaction to {drugs}. The {gene} result is withheld for the reason above. Before starting any of these drugs, discuss clinical HLA typing with the prescriber. Do not stop a drug you already take without medical advice. See the HLA Typing section of the main genome report."
+                    "  WARNING: T1K reported {allele}, which CPIC links to a reaction to {drugs}. The {gene} result is withheld ({reason}). Before starting any of these drugs, discuss clinical HLA typing with the prescriber. Do not stop a drug you already take without medical advice. See the HLA Typing section of the main genome report."
                 ));
             }
         }
@@ -509,6 +511,7 @@ pub fn consensus_lines(
             lines.extend(withheld_hla_risk_lines(
                 gene,
                 r.evidence.as_deref().unwrap_or(""),
+                &r.reason,
             ));
         }
     }

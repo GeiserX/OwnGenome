@@ -174,6 +174,24 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
 mod tests {
     use super::*;
 
+    /// The pointer step 27 writes for a withheld HLA gene with a T1K
+    /// drug-risk allele is a CPIC warning: the card shows it in full.
+    #[test]
+    fn a_withheld_hla_risk_pointer_is_on_the_cpic_card() {
+        let pointer = "T1K reported HLA-B*57:01, which CPIC links to a reaction to abacavir. The HLA-B result is withheld (T1K reports one allele: homozygous or a missing second copy). Before starting any of these drugs, discuss clinical HLA typing with the prescriber. Do not stop a drug you already take without medical advice. See the HLA Typing section of the main genome report.";
+        let summary = Summary::parse(&format!(
+            r#"{{"sections":{{"cpic":{{"state":"ok","data":{{"warnings":["{pointer}"],
+            "genes":[{{"gene":"CYP2C19","diplotype":"*1/*1","status":"normal","phenotype":"Normal Metabolizer"}}]}}}}}}}}"#
+        ))
+        .expect("summary");
+        let out = card("cpic", &summary).expect("CPIC card");
+        assert!(
+            out.lines.contains(&format!("WARNING: {pointer}")),
+            "{:?}",
+            out.lines
+        );
+    }
+
     #[test]
     fn incomplete_cpic_calls_set_attention_and_are_counted_and_named() {
         let summary = Summary::parse(
