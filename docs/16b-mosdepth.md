@@ -73,9 +73,8 @@ total   3088286401  91784821430    29.72   0    312
 ### Threshold report
 
 Shows what fraction of each region is covered at key depths:
-- **>95% at 10x**: Adequate for most germline variant callers
-- **>90% at 20x**: Good quality WGS
-- **>80% at 30x**: High-quality WGS
+- **Breadth at a depth** is the share of bases with at least that many reads, and its denominator matters. The `total` rows of `<sample>.mosdepth.global.dist.txt` count every base of the reference, its N gaps and the stretches no short read maps to uniquely included, so no genome reaches 100% there.
+- **Read it against the depth that was ordered.** No breadth makes a run good or poor on its own. An illustration, not a target: if reads fell at random (a Poisson model), a genome with a mean of 30x would have more than 99.9% of its bases at 10x or more, about 98% at 20x and about 52% at 30x. About half the bases sit below the mean, so about half at 30x is what a well-delivered 30x genome gives. Real libraries cover less evenly (GC bias, duplicates, the reference's gaps), so observed shares are lower and depend on the assay and the library.
 
 ### Gene callability
 
