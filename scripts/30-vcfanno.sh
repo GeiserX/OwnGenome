@@ -150,59 +150,31 @@ NOCHR_TRACKS=()   # Tracks that use bare chromosome names (1, 2, 3)
 CHR_TRACKS=()     # Tracks that use chr-prefixed names (chr1, chr2, chr3)
 APPLIED_NAMES=()  # Human-readable names for summary
 
-# Check CADD SNVs
-if [ -f "$CADD_SNV" ] && [ -f "${CADD_SNV}.tbi" ]; then
-  NOCHR_TRACKS+=("cadd_snv")
-  APPLIED_NAMES+=("CADD SNVs")
-  echo "  Found: CADD SNVs (whole_genome_SNVs.tsv.gz)"
-else
-  echo "  Skipping: CADD SNVs (not found at ${CADD_SNV})"
-fi
-
-# Check CADD indels
-if [ -f "$CADD_INDEL" ] && [ -f "${CADD_INDEL}.tbi" ]; then
-  NOCHR_TRACKS+=("cadd_indel")
-  APPLIED_NAMES+=("CADD indels")
-  echo "  Found: CADD indels (gnomad.genomes.r4.0.indel.tsv.gz)"
-else
-  echo "  Skipping: CADD indels (not found at ${CADD_INDEL})"
-fi
-
-# Check SpliceAI SNVs
-if [ -f "$SPLICEAI_SNV" ] && [ -f "${SPLICEAI_SNV}.tbi" ]; then
-  CHR_TRACKS+=("spliceai_snv")
-  APPLIED_NAMES+=("SpliceAI SNVs ($(basename "$SPLICEAI_SNV"))")
-  echo "  Found: SpliceAI SNVs ($(basename "$SPLICEAI_SNV"))"
-else
-  echo "  Skipping: SpliceAI SNVs (not found at ${SPLICEAI_SNV})"
-fi
-
-# Check SpliceAI indels
-if [ -f "$SPLICEAI_INDEL" ] && [ -f "${SPLICEAI_INDEL}.tbi" ]; then
-  CHR_TRACKS+=("spliceai_indel")
-  APPLIED_NAMES+=("SpliceAI indels ($(basename "$SPLICEAI_INDEL"))")
-  echo "  Found: SpliceAI indels ($(basename "$SPLICEAI_INDEL"))"
-else
-  echo "  Skipping: SpliceAI indels (not found at ${SPLICEAI_INDEL})"
-fi
-
-if [ -f "$REVEL" ] && [ -f "${REVEL}.tbi" ]; then
-  "${PGP_ROOT}/bin/check_revel_header.sh" "$REVEL"
-  CHR_TRACKS+=("revel")
-  APPLIED_NAMES+=("REVEL")
-  echo "  Found: REVEL"
-else
-  echo "  Skipping: REVEL (not found at ${REVEL})"
-fi
-
-# Check AlphaMissense
-if [ -f "$ALPHAMISSENSE" ] && [ -f "${ALPHAMISSENSE}.tbi" ]; then
-  CHR_TRACKS+=("alphamissense")
-  APPLIED_NAMES+=("AlphaMissense")
-  echo "  Found: AlphaMissense"
-else
-  echo "  Skipping: AlphaMissense (not found at ${ALPHAMISSENSE})"
-fi
+# The tracks are the ones TRACKS chose before the key, never chosen again: a
+# track or index that appears after the key is not used, so the output holds
+# exactly the tracks its receipt names (docs/design/cache-keys.md, rule 2).
+for track in "${TRACKS[@]}"; do
+  role=${track%%=*} file=${track#*=}
+  case "$role" in
+    cadd_snv) name="CADD SNVs" found="CADD SNVs (whole_genome_SNVs.tsv.gz)" path=$CADD_SNV ;;
+    cadd_indel) name="CADD indels" found="CADD indels (gnomad.genomes.r4.0.indel.tsv.gz)" path=$CADD_INDEL ;;
+    spliceai_snv) name="SpliceAI SNVs ($(basename "$SPLICEAI_SNV"))" found=$name path=$SPLICEAI_SNV ;;
+    spliceai_indel) name="SpliceAI indels ($(basename "$SPLICEAI_INDEL"))" found=$name path=$SPLICEAI_INDEL ;;
+    revel) name="REVEL" found=$name path=$REVEL ;;
+    alphamissense) name="AlphaMissense" found=$name path=$ALPHAMISSENSE ;;
+  esac
+  if [ -z "$file" ]; then
+    echo "  Skipping: ${name%% (*} (not found at ${path})"
+    continue
+  fi
+  [ "$role" != revel ] || "${PGP_ROOT}/bin/check_revel_header.sh" "$REVEL"
+  case "$role" in
+    cadd_*) NOCHR_TRACKS+=("$role") ;;
+    *) CHR_TRACKS+=("$role") ;;
+  esac
+  APPLIED_NAMES+=("$name")
+  echo "  Found: ${found}"
+done
 
 # Exit gracefully if nothing to annotate
 if [ ${#NOCHR_TRACKS[@]} -eq 0 ] && [ ${#CHR_TRACKS[@]} -eq 0 ]; then

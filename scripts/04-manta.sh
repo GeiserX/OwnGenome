@@ -84,14 +84,14 @@ manta_call
 cache_out raw "$RAW"
 cache_out raw_index "${RAW}.tbi"
 if cache_current old_manta_called; then
-  echo "Manta calls found in ${VARIANTS}/, made from this BAM."
+  echo "Manta calls found in ${VARIANTS}/."
   cache_kept
 else
   # Step 1: Configure Manta (skipped when an interrupted run of this BAM can be resumed)
   manta_call
   cache_out workflow "${MANTA_DIR}/runWorkflow.py"
   if cache_current old_manta_configured; then
-    echo "Found an unfinished Manta run of this BAM in ${MANTA_DIR}/; resuming it."
+    echo "Found an unfinished Manta run in ${MANTA_DIR}/; resuming it."
     cache_kept
   else
     if [ -d "$MANTA_DIR" ]; then
@@ -114,9 +114,10 @@ else
     cache_seal
   fi
   # The key of the inputs the workspace was configured from: the run below is
-  # sealed with it.
+  # sealed with it. A workspace kept from before the upgrade makes calls kept
+  # from before it too.
   # shellcheck disable=SC2154  # set by cache_hit (scripts/lib/cache.sh)
-  WORKSPACE_TOKEN=$CACHE_TOKEN
+  WORKSPACE_TOKEN=$CACHE_TOKEN WORKSPACE_LEGACY=$CACHE_LEGACY
 
   # Step 2: Run Manta workflow, as the run of the calls from here. It runs the
   # configured workspace, so it stops when an input changed since the check
@@ -140,7 +141,7 @@ else
   # later steps read (step 3).
   mv -f "$DIPLOID" "$RAW"
   mv -f "${DIPLOID}.tbi" "${RAW}.tbi"
-  cache_seal
+  cache_seal_kept "$WORKSPACE_LEGACY"
 fi
 
 manta_inversions

@@ -182,9 +182,10 @@ fi
 # adopt the results of an interrupted run.
 rm -f "${OUTPUT_DIR}/${SAMPLE}.run"
 # The key of the inputs the workspace was configured from (the BAM, the
-# reference and the ploidy cut): the run below is sealed with it.
+# reference and the ploidy cut): the run below is sealed with it. A workspace
+# kept from before the upgrade makes results kept from before it too.
 # shellcheck disable=SC2154  # set by cache_hit (scripts/lib/cache.sh)
-WORKSPACE_TOKEN=$CACHE_TOKEN
+WORKSPACE_TOKEN=$CACHE_TOKEN WORKSPACE_LEGACY=$CACHE_LEGACY
 
 # Step 2: Run the workflow, as the run of the results from here. It runs the
 # configured workspace, so it stops when an input changed since the check
@@ -205,7 +206,7 @@ if [ ! -f "${OUTPUT_DIR}/results/variants/variants.vcf.gz" ] || [ ! -f "${OUTPUT
   echo "  Delete ${OUTPUT_DIR}/ and run this step again." >&2
   exit 1
 fi
-cache_seal
+cache_seal_kept "$WORKSPACE_LEGACY"
 
 VARIANT_COUNT=$(run_in \
   "$BCFTOOLS_IMAGE" \

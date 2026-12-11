@@ -137,8 +137,11 @@ callability_run() {
   cache_image "$MOSDEPTH_IMAGE"
   cache_in alignment "$BAM"
   cache_res genes "$CALLABILITY_GENES"
-  cache_res_opt exons "$([ ! -s "$CALLABILITY_EXONS" ] || echo "$CALLABILITY_EXONS")"
+  cache_res_opt exons "$CALLABILITY_EXONS"
   cache_out genes "$CALLABLE"
+  # The key, before exon_bed reads the two tables: a table changed from now on
+  # stops the step at the next check (docs/design/cache-keys.md, rule 2).
+  cache_start
   # No exon of these genes in the exon table: the pass writes no exon table.
   [ -z "$(exon_bed | head -1)" ] || cache_out exons "$CALLABLE_EXONS"
 }

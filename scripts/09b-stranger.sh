@@ -41,20 +41,15 @@ if [ ! -f "$EH_VCF" ]; then
   exit 0
 fi
 
-# The catalog Stranger grades with: STRANGER_REPEATS, else the one step 09
-# ran on when it carries Stranger's thresholds (NormalMax), else none (the
-# bundled GRCh38 one below).
-REPEATS=""
+# The catalog that may be used, by path: STRANGER_REPEATS, else the one step 09
+# ran on when it is there, else none. The key below covers it before any read
+# of it chooses how it is used.
+CAT_PATH=""
 case "${STRANGER_REPEATS:-}" in
   bundled) ;;
-  "") if [ -s "$EH_CAT" ] && grep -q '"NormalMax"' "$EH_CAT"; then REPEATS=$EH_CAT; fi ;;
-  *) REPEATS=$STRANGER_REPEATS ;;
+  "") [ ! -e "$EH_CAT" ] || CAT_PATH=$EH_CAT ;;
+  *) CAT_PATH=$STRANGER_REPEATS ;;
 esac
-# The motif count reads its motifs and loci from that catalog when it names them.
-CAT_ARGS=()
-if [ -n "$REPEATS" ] && [ -f "$REPEATS" ] && grep -q '"PathogenicMotifs"' "$REPEATS"; then
-  CAT_ARGS=(--catalog "$(cpath "$REPEATS")")
-fi
 
 stranger_run() {
   echo "Input:  ${EH_VCF}"
@@ -115,8 +110,25 @@ catalog_input() {
 cache_step 09b
 cache_image "$STRANGER_IMAGE"
 cache_in eh_vcf "$EH_VCF"
-catalog_input "$REPEATS"
+catalog_input "$CAT_PATH"
 cache_out vcf "$OUT_VCF"
+# The key, before the catalog is read: a catalog changed from now on stops the
+# step at the next check (docs/design/cache-keys.md, rule 2).
+cache_start
+# The catalog Stranger grades with: STRANGER_REPEATS, else the one step 09
+# ran on when it carries Stranger's thresholds (NormalMax), else none (the
+# bundled GRCh38 one below).
+REPEATS=""
+case "${STRANGER_REPEATS:-}" in
+  bundled) ;;
+  "") if [ -s "$EH_CAT" ] && grep -q '"NormalMax"' "$EH_CAT"; then REPEATS=$EH_CAT; fi ;;
+  *) REPEATS=$STRANGER_REPEATS ;;
+esac
+# The motif count reads its motifs and loci from that catalog when it names them.
+CAT_ARGS=()
+if [ -n "$REPEATS" ] && [ -f "$REPEATS" ] && grep -q '"PathogenicMotifs"' "$REPEATS"; then
+  CAT_ARGS=(--catalog "$(cpath "$REPEATS")")
+fi
 if cache_hit; then
   echo "Stranger output already exists: ${OUT_VCF}"
   cache_kept

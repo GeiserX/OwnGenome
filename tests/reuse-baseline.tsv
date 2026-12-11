@@ -192,12 +192,6 @@ scripts/30-vcfanno.sh	main	contract-read:13	bash -c "bcftools view -Oz -o /genom
 scripts/30-vcfanno.sh	main	contract-read:13	bcftools index -f -t "/genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz"
 scripts/30-vcfanno.sh	main	contract-read:13	mv /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz.tmp /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz"
 scripts/30-vcfanno.sh	main	index-guard	if [ ! -f "${VEP_VCF}.tbi" ] || [ "$VEP_VCF" -nt "${VEP_VCF}.tbi" ]; then
-scripts/30-vcfanno.sh	main	index-guard	if [ -f "$ALPHAMISSENSE" ] && [ -f "${ALPHAMISSENSE}.tbi" ]; then
-scripts/30-vcfanno.sh	main	index-guard	if [ -f "$CADD_INDEL" ] && [ -f "${CADD_INDEL}.tbi" ]; then
-scripts/30-vcfanno.sh	main	index-guard	if [ -f "$CADD_SNV" ] && [ -f "${CADD_SNV}.tbi" ]; then
-scripts/30-vcfanno.sh	main	index-guard	if [ -f "$REVEL" ] && [ -f "${REVEL}.tbi" ]; then
-scripts/30-vcfanno.sh	main	index-guard	if [ -f "$SPLICEAI_INDEL" ] && [ -f "${SPLICEAI_INDEL}.tbi" ]; then
-scripts/30-vcfanno.sh	main	index-guard	if [ -f "$SPLICEAI_SNV" ] && [ -f "${SPLICEAI_SNV}.tbi" ]; then
 scripts/30-vcfanno.sh	main	nt	if [ ! -f "${VEP_VCF}.tbi" ] || [ "$VEP_VCF" -nt "${VEP_VCF}.tbi" ]; then
 scripts/31-slivar.sh	main	contract-read:13	-o /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz.tmp && \
 scripts/31-slivar.sh	main	contract-read:13	CONTAINER_INPUT="/genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz"
