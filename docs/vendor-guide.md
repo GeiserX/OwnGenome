@@ -9,7 +9,7 @@ Your genomics data can come from many different providers. This guide explains w
 | Vendor | Data Type | Typical Format | Genome Build | Pipeline Entry | Price (2025-2026) |
 |---|---|---|---|---|---|
 | Nebula / DNA Complete | 30X WGS | FASTQ + VCF | GRCh38 | Path A or C | $495 (30X) |
-| [Dante Labs](https://dantelabs.com?via=owngenome) | 30X WGS | FASTQ + BAM + VCF | GRCh38 | Any | $300-600 |
+| [Dante Labs](https://dantelabs.com?via=owngenome) | 30X WGS | FASTQ + BAM + VCF | GRCh38 or GRCh37 (older deliveries): check the header | Path A unless the BAM/VCF is GRCh38 | $300-600 |
 | Sequencing.com | 30X WGS | FASTQ + BAM + VCF | GRCh38 | Any | $399-799 |
 | Novogene / BGI | 30X WGS | FASTQ | GRCh38 | Path A | $200-400 |
 | Illumina DRAGEN (clinical) | 30X WGS | ORA / BAM + VCF | GRCh38 | Path D / B / C | $300-1000 |
@@ -36,7 +36,7 @@ Most consumer WGS vendors use Illumina sequencing platforms (NovaSeq 6000, NovaS
 
 1. **If you have FASTQ:** Copy R1 and R2 files to `${GENOME_DIR}/${SAMPLE}/fastq/`. Start with step 2 (alignment).
 2. **If you have BAM:** Copy to `${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam`. Make sure the BAM index (`.bai`) is present. A vendor BAM is usually aligned to another GRCh38 file (with ALT contigs, decoys or a different contig list), and `validate-setup.sh` then stops with "this BAM was aligned to a different reference". Turn it back into FASTQ and start with step 2, as [Realigning after a reference change](realignment.md#from-an-existing-bam) shows. Only a BAM aligned to the GRCh38 no-ALT analysis set starts at step 3 (variant calling).
-3. **If you have VCF:** Copy to `${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz`. Make sure the index (`.tbi`) is present. Start with step 6 (ClinVar screen).
+3. **If you have VCF:** Copy to `${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz`. Make sure the index (`.tbi`) is present. Start with step 6 (ClinVar screen). Check its build first: `zcat your.vcf.gz | grep -m1 -E '^##contig=<ID=(chr)?1,'` should show `length=248956422` (GRCh38). `249250621` is GRCh37 (hg19), and every position in that file would be read on the wrong build: start from the FASTQ instead. With no `##contig` length, see [Genome Build](#genome-build-grch37-hg19-vs-grch38-hg38).
 
 A provider's VCF often needs fixing before the pipeline can read it: contigs named the Ensembl way (`1`, `MT` instead of `chr1`, `chrM`), gVCF reference blocks (PharmCAT refuses a gVCF, and any file named `.g.vcf`), and header lines that name you. The Nextflow pipeline checks the first two before any analysis and stops with the fix. Bash steps 06, 07, 14, 25, 26b, 38, 40, 42, 43 and 44 rename the primary aliases in a working copy and stop when two names for one chromosome collide. Step 41 does so only when it reads the sample's indexed VCF with its companion gVCF. Given a VCF as its second argument, or a VCF with no companion gVCF or no index, it reads the file as it is, as step 11 (ROH) and the other bash steps always do. On those paths, give the step a copy with one chr-named contig per chromosome ([step 2 of Starting from a Vendor VCF](vcf-first.md#2-rename-contigs-manually-optional)). A gVCF is the better PharmCAT input: when the provider sends a VCF and a gVCF from the same call run, give the gVCF in the samplesheet's `gvcf` column with a call-pair record, and the pipeline expands its blocks. A variants-only VCF leaves about half of PharmCAT's genes Unknown. [Starting from a Vendor VCF](vcf-first.md) has the commands for all three.
 
@@ -78,7 +78,7 @@ Use Path A (FASTQ) for the most complete analysis, or Path C (VCF) if you only w
 
 ### Entry Point
 
-All three formats (FASTQ, BAM, VCF) are typically provided. Use whichever entry point matches your goals.
+All three formats (FASTQ, BAM, VCF) are typically provided. Older Dante deliveries are often aligned and called on GRCh37 (hg19), newer ones on GRCh38, so check the build of the BAM and the VCF before you use them ([Genome Build](#genome-build-grch37-hg19-vs-grch38-hg38): chr1 is 248,956,422 bases on GRCh38 and 249,250,621 on GRCh37). Start from the FASTQ (Path A) unless the file is on GRCh38. A GRCh37 BAM or VCF cannot be used as it is: realign its reads to GRCh38.
 
 ---
 
