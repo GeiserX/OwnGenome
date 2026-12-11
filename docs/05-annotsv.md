@@ -155,16 +155,18 @@ Both reports list every class 4 and 5 SV in a section of their own, with its sup
 The test data cannot show a real class 4 or 5 call: the checks run on made-up AnnotSV tables and on AnnotSV run over a made-up annotation set. A real call needs the full annotation data and a real genome.
 
 ## ACMG Classification
-| Class | Meaning | Action |
+The class is AnnotSV's automatic score category, not a clinical classification. AnnotSV scores each deletion and duplication with the ACMG/ClinGen CNV points ([Riggs et al. 2020](https://doi.org/10.1038/s41436-019-0686-8)) and bins the total: 0.99 or more is class 5, 0.90 to 0.98 class 4. It scores only what it can read from the call and its annotation data (gene and region overlap, dosage scores, population data). The points for de novo status, segregation and a match to a person's symptoms need clinical and family data, which this pipeline does not give it ([Geoffroy et al. 2021](https://doi.org/10.1093/nar/gkab402)). A class 5 can come from a call that covers a known dosage-sensitive region; some of these regions have reduced penetrance, so many carriers have no symptoms. Penetrance is a separate question from the class.
+
+| Class | AnnotSV's automatic score category | What to do |
 |---|---|---|
-| 1 | Benign | Ignore |
-| 2 | Likely benign | Ignore |
+| 1 | Benign | Usually lower review priority |
+| 2 | Likely benign | Usually lower review priority |
 | 3 | Variant of uncertain significance (VUS) | Review if in known disease gene |
-| 4 | Likely pathogenic | Investigate — check gene, inheritance, phenotype |
-| 5 | Pathogenic | Investigate — known disease-causing SV |
+| 4 | Likely pathogenic | Review the call's quality and the clinical context (gene, inheritance, symptoms); confirm with a clinical test |
+| 5 | Pathogenic | Review the call's quality and the clinical context (gene, inheritance, symptoms); confirm with a clinical test |
 
 ## Important Notes
-- **Class 4-5 = pathogenic/likely pathogenic** — these require manual review
+- **Class 4-5 = pathogenic/likely pathogenic by AnnotSV's automatic score** — these require manual review; the score alone does not say the SV causes disease in this person
 - SVs >5MB in short-read WGS are usually artifacts from segmental duplications — do not trust large calls blindly
 - Most SVs will be class 2-3 (benign/VUS) — this is normal for a healthy genome
 - Input: step 15's `duphold/<sample>_sv_filtered.vcf.gz`, Manta's calls after duphold's depth filter, the file the Nextflow `ANNOTSV` reads, with the Delly and CNVpytor calls Manta lacks. Without it (or when Manta's `diploidSV.vcf.gz` is newer), the script annotates Manta's calls and says so. `SV_VCF=<path>` picks another file, for example Sniffles2's. Do not point it at Manta's `candidateSV.vcf.gz`: those are unfiltered candidates, not calls
