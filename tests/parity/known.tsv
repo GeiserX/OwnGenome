@@ -797,4 +797,4 @@ couple-screen	x-linked-repeats	out/A_couple_carrier.tsv	FXN calls that are only 
 couple-screen	x-linked-repeats	out/B_couple_carrier.tsv	FXN calls that are only unresolved (no allele with a usable interval in the expanded range) are listed as unresolved for review, not counted as a shared gene
 couple-screen	x-linked-repeats	out/couple_A_B.tsv	FXN calls that are only unresolved (no allele with a usable interval in the expanded range) are listed as unresolved for review, not counted as a shared gene
 couple-screen	x-linked-repeats	out/couple_A_B.md	FXN calls that are only unresolved (no allele with a usable interval in the expanded range) are listed as unresolved for review, not counted as a shared gene
-couple-screen	x-linked-repeats	stdout	FXN calls that are only unresolved (no allele with a usable interval in the expanded range) are listed as unresolved for review, not counted as a shared gene
+couple-screen	x-linked-repeats	stdout	FXN calls that are only unresolved (no allele with a usable interval in the expanded range) are listed as unresolved for review, not counted as a shared gene; the step's output names each unresolved gene on its own line

@@ -2390,3 +2390,26 @@ fn secondary_findings_opt_out_keeps_pgx_and_filters_result_counts() {
     assert!(!json.contains("MYH7"));
     assert!(!json.contains("ACMG SF"));
 }
+
+/// Step 39's table with a one-partner FXN row whose other partner was not
+/// fully assessed, and a plain one-partner GJB2 row: the summary lists the
+/// first under `one_partner_not_assessed` and counts only the second as one
+/// partner only.
+#[test]
+fn a_one_partner_row_whose_partner_was_not_fully_assessed_is_not_counted_as_one_partner_only() {
+    let d = Sample::new("couple-partial", "B");
+    let gap = "FXN was not fully assessed for B: ExpansionHunter wrote no FXN repeat estimate.";
+    d.put(
+        COUPLE,
+        format!(
+            "gene\tinheritance\tlists\tcondition\tresult\toffspring_risk\tpartner_a\tfindings_a\tpartner_b\tfindings_b\texplanation\tgenotype_model\n\
+             FXN\tAR\tACMG\tFriedreich ataxia\tone_partner\tone partner with a finding; the other partner not fully assessed\tA\ta-expansion\tB\t.\tA has a finding for Friedreich ataxia. {gap}\t.\n\
+             GJB2\tAR\tACMG\tGJB2 disease\tone_partner\tone partner with a finding\tA\ta-only\tB\t.\tA has a finding for GJB2 disease.\t.\n"
+        ),
+    );
+    let summary = d.collect();
+    let couple = data(&summary, "couple");
+    expect(couple, "one_partner", "1");
+    assert_eq!(array(couple, "one_partner_not_assessed").len(), 1);
+    expect(couple, "one_partner_not_assessed.0.gene", r#""FXN""#);
+}

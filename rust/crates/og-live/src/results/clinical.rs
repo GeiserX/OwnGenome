@@ -288,6 +288,36 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             );
             let unassessed = array(d, "one_partner_not_assessed")?;
             let unresolved = array(d, "unresolved")?;
+            if !unassessed.is_empty() {
+                out.fact(
+                    "Genes with findings in one partner, the other not fully assessed",
+                    unassessed.len().to_string(),
+                );
+            }
+            if !unresolved.is_empty() {
+                out.fact(
+                    "Genes with unresolved findings, not counted as a change",
+                    unresolved.len().to_string(),
+                );
+            }
+            // The row's explanation says why it is not counted, and names
+            // what was not assessed in the other partner: the card says it,
+            // not only the finding page.
+            out.lines = [
+                ("one partner, the other not fully assessed", unassessed),
+                ("unresolved, not counted as a change", unresolved),
+            ]
+            .into_iter()
+            .flat_map(|(label, items)| {
+                items.iter().map(move |x| {
+                    format!(
+                        "{}, {label}: {}",
+                        cell(val(x, "gene")),
+                        cell(val(x, "explanation"))
+                    )
+                })
+            })
+            .collect();
             let rows = [
                 ("Both have findings", shared),
                 ("X-linked", x_linked),

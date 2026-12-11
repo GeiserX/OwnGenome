@@ -1793,11 +1793,46 @@ fn both_reports_list_unresolved_only_fxn_calls_without_counting_them_as_shared()
                 report,
                 &[
                     "Genes where both carry a change: 0",
+                    "genes with unresolved findings, not counted as a change: 1",
                     "Unresolved, not counted as a change: FXN (Condition-specific review): condition-specific review",
                     "so it is neither counted as a change nor ruled out",
                 ],
             );
             assert!(!report.contains("Shared: FXN"), "{report}");
+            assert!(!report.contains("not fully assessed"), "{report}");
+        }
+    });
+}
+
+/// Step 39's row for an unresolved FXN call in A beside a B with no FXN
+/// estimate: both of B's reports give the gap with the unresolved row, so
+/// its empty partner cell does not read as an assessed negative.
+#[test]
+fn both_reports_give_the_partner_gap_of_an_unresolved_fxn_row() {
+    let d = Sample::new("report-couple-fxn-unresolved-gap", "B");
+    let gap = "FXN was not fully assessed for B: ExpansionHunter wrote no FXN repeat estimate. This is not \
+               evidence that B carries no FXN change; a change there could make this a shared gene.";
+    d.put(
+        COUPLE,
+        format!(
+            "{COUPLE_HEADER_12}FXN\t.\tACMG\tCondition-specific review\tunresolved\tcondition-specific review; the \
+             other partner not fully assessed\tA\tFXN 12 GAA (12–12, under the expanded range) / 60 GAA (58–62, \
+             under the expanded range)\tB\t.\tThe FXN call of A is unresolved: no allele has the evidence to count \
+             as changed, so it is neither counted as a change nor ruled out; a clinical test resolves it. {gap}\t.\n"
+        ),
+    );
+    with_reports(&d, |txt, html| {
+        for report in [txt, html] {
+            has(
+                report,
+                &[
+                    "genes where only one partner carries a change: 0",
+                    "genes with unresolved findings, not counted as a change: 1",
+                    "Unresolved, not counted as a change: FXN (Condition-specific review): condition-specific \
+                     review; the other partner not fully assessed",
+                    gap,
+                ],
+            );
         }
     });
 }
@@ -1822,7 +1857,8 @@ fn both_reports_list_a_one_partner_fxn_row_whose_partner_was_not_called() {
             has(
                 report,
                 &[
-                    "genes where only one partner carries a change: 2",
+                    "genes where only one partner carries a change: 1; genes where one partner carries a \
+                     change and the other was not fully assessed: 1",
                     "One partner, the other not fully assessed: FXN (Friedreich ataxia): one partner with a \
                      finding; the other partner not fully assessed. This sample: .. A: a-expansion",
                     gap,

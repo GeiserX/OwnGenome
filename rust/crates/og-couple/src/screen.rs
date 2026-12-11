@@ -31,6 +31,7 @@ use crate::findings::{self, Benign, DEPTH_MIN, Exons, Finding, Pars, SV_MIN_SIZE
 use crate::list::{CarrierList, GeneIndex};
 use crate::prose::{self, Assessed, Outcome, Report};
 use og_pedigree::Die;
+use og_summary::collect::group_c::ONE_PARTNER_NOT_ASSESSED;
 use std::collections::{BTreeSet, HashMap};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
@@ -413,7 +414,7 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
         let mut rows = prose::screen_couple(x, y, &sexes, &found, &list);
         // A partner with no FXN estimate may carry an expansion this screen
         // did not see, so a one-partner FXN row says so in every partner's copy.
-        prose::note_partner_gaps(&mut rows, "FXN", &fxn_gaps);
+        let partial = prose::note_partner_gaps(&mut rows, "FXN", &fxn_gaps);
         let shared_cn = cn::shared(x, y, &ivs, &found, &list);
         let base = Path::new(out_dir)
             .join(format!("couple_{x}_{y}"))
@@ -434,16 +435,44 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
         .markdown();
         let count = |k: Outcome| rows.iter().filter(|r| r.outcome == k).count();
         let shared = count(Outcome::Shared);
-        let unresolved = match count(Outcome::Unresolved) {
-            0 => String::new(),
-            n => format!(", {n} unresolved"),
-        };
-        let mut lines = vec![format!(
-            "{x} and {y}: {shared} shared gene{}, {} X-linked, {} with one partner only{unresolved} ({base}.tsv)",
+        // A one-partner row whose other partner was not fully assessed is not
+        // a "one partner only" result: it is counted and named on its own.
+        let partial_one = rows
+            .iter()
+            .filter(|r| {
+                r.outcome == Outcome::OnePartner && r.risk.ends_with(ONE_PARTNER_NOT_ASSESSED)
+            })
+            .count();
+        let only = count(Outcome::OnePartner) - partial_one;
+        let mut head = format!(
+            "{x} and {y}: {shared} shared gene{}, {} X-linked, {only} with one partner only",
             if shared == 1 { "" } else { "s" },
             count(Outcome::XLinked),
-            count(Outcome::OnePartner)
-        )];
+        );
+        if partial_one > 0 {
+            head += &format!(", {partial_one} with one partner and the other not fully assessed");
+        }
+        match count(Outcome::Unresolved) {
+            0 => {}
+            n => head += &format!(", {n} unresolved"),
+        }
+        let mut lines = vec![format!("{head} ({base}.tsv)")];
+        // Each unresolved gene by name, and each gap by gene and partner.
+        lines.extend(
+            rows.iter()
+                .filter(|r| r.outcome == Outcome::Unresolved)
+                .map(|r| {
+                    format!(
+                        "  unresolved, not counted as a change: {} ({})",
+                        r.gene, r.condition
+                    )
+                }),
+        );
+        lines.extend(
+            partial
+                .iter()
+                .map(|l| format!("  the other partner not fully assessed: {l}")),
+        );
         lines.extend(
             rows.iter()
                 .filter(|r| r.outcome == Outcome::Shared)

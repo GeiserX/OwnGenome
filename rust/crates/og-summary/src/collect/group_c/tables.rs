@@ -177,11 +177,16 @@ pub fn couple(c: &Ctx<'_>) -> Out {
         .filter(|r| cell(r, "offspring_risk").ends_with(ONE_PARTNER_NOT_ASSESSED))
         .map(side)
         .collect();
+    // `one_partner` counts the rows whose other partner was fully assessed;
+    // the others are listed under `one_partner_not_assessed`.
     let mut v = Obj::new()
         .set("partner", opt_s(partner.as_deref()))
         .set("shared", of("shared"))
         .set("x_linked", of("x_linked"))
-        .set("one_partner", count(visible("one_partner").count()));
+        .set(
+            "one_partner",
+            count(visible("one_partner").count() - unassessed.len()),
+        );
     // Rows a reader must see that the counts would hide, kept only when any.
     if visible("unresolved").next().is_some() {
         v = v.set("unresolved", of("unresolved"));

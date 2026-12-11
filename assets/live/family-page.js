@@ -192,11 +192,13 @@
         return;
       }
       var rows = (f.couples || {})[c.a + ' ' + c.b] || [];
-      var one = rows.filter(function (r) { return r.result === 'one_partner'; }).length;
+      var partial = rows.filter(function (r) { return r.partner_not_assessed === 'yes'; }).length;
+      var one = rows.filter(function (r) { return r.result === 'one_partner'; }).length - partial;
       var unresolved = rows.filter(function (r) { return r.result === 'unresolved'; }).length;
       // A count of zero is not a clean result: the screen sees only what it lists as assessed.
       p.textContent = c.a + ' and ' + c.b + ': ' + c.shared + ' shared-gene findings, ' + c.x_linked +
         ' X-linked, ' + one + ' with findings in one partner' +
+        (partial ? ', ' + partial + ' with findings in one partner and the other not fully assessed' : '') +
         (unresolved ? ', ' + unresolved + ' unresolved, not counted as a change' : '') + '. ';
       if (c.report) { add(p, el('a', { href: c.report }, 'What the screen does not see')); }
       add(s, p);
@@ -215,7 +217,8 @@
       add(s, U.table({ columns: ['Result', 'Gene', 'Condition', 'Chance for a child', c.a, c.b, 'Why'],
         rows: rows.map(function (r) {
           var aFirst = r.partner_a === c.a;
-          return [RESULT[r.result] || r.result, r.gene, r.condition, r.genotype_model ? r.offspring_risk : 'Assessment needs update',
+          var result = r.partner_not_assessed === 'yes' ? 'One partner, the other not fully assessed' : RESULT[r.result] || r.result;
+          return [result, r.gene, r.condition, r.genotype_model ? r.offspring_risk : 'Assessment needs update',
             aFirst ? r.findings_a : r.findings_b, aFirst ? r.findings_b : r.findings_a,
             r.genotype_model ? r.explanation : 'Rerun step 39 for a condition-specific assessment.'];
         }) }, 12));

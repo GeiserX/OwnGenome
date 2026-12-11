@@ -295,3 +295,70 @@ fn repeat_gauges_flag_review_and_action_rows() {
     let errors = b.page_errors();
     assert!(errors.is_empty(), "{errors:?}");
 }
+
+/// The family page's couple table for step 39's two FXN rows that a count
+/// alone would hide: a one-partner row whose other partner has no FXN
+/// estimate (beside a plain one-partner GJB2 row), and an unresolved row
+/// beside such a partner. Each is counted apart, labelled so, and its Why
+/// cell gives the gap. Invented findings, no real data.
+#[test]
+fn the_family_couple_table_counts_and_names_the_fxn_gaps() {
+    let Some(chrome) = chrome_or_skip("draw the family couple table") else {
+        return;
+    };
+    let gap =
+        "FXN was not fully assessed for DEMO-002: ExpansionHunter wrote no FXN repeat estimate.";
+    let head = "gene\tinheritance\tlists\tcondition\tresult\toffspring_risk\tpartner_a\tfindings_a\tpartner_b\tfindings_b\texplanation\tgenotype_model\n";
+    let one = format!(
+        "{head}FXN\tAR\tACMG\tFriedreich ataxia\tone_partner\tone partner with a finding; the other partner not fully assessed\t\
+         DEMO-001\ta-expansion\tDEMO-002\t.\tDEMO-001 has a finding for Friedreich ataxia. {gap}\t.\n\
+         GJB2\tAR\tACMG\tGJB2 disease\tone_partner\tone partner with a finding\tDEMO-001\ta-only\tDEMO-002\t.\tDEMO-001 has a finding for GJB2 disease.\t.\n"
+    );
+    let unresolved = format!(
+        "{head}FXN\t.\tACMG\tCondition-specific review\tunresolved\tcondition-specific review; the other partner not fully assessed\t\
+         DEMO-001\ta-unresolved\tDEMO-002\t.\tThe FXN call of DEMO-001 is unresolved. {gap}\t.\n"
+    );
+    let page = |name: &str, table: &str| -> String {
+        let w = Work::new(name);
+        make_root(&w);
+        let fam = "DEMO-FAMILY";
+        let fd = w.root().join(fam);
+        std::fs::create_dir_all(&fd).unwrap();
+        for e in std::fs::read_dir(repo().join("tests/fixtures/live/demo").join(fam)).unwrap() {
+            let e = e.unwrap();
+            std::fs::copy(e.path(), fd.join(e.file_name())).unwrap();
+        }
+        write(&fd.join("couple_DEMO-001_DEMO-002.tsv"), table);
+        let srv = start(config(&w));
+        let mut b = Browser::launch(&chrome, &w.dir.join("chrome")).unwrap();
+        b.go(&format!("http://127.0.0.1:{}/runs/{fam}/", srv.port()))
+            .unwrap();
+        let got = text(b.wait(
+            "document.documentElement.dataset.pgpStatus === 'ready' && document.getElementById('ch-couples') && \
+             JSON.stringify({line: document.querySelector('[data-couple]').textContent, \
+               rows: Array.prototype.map.call(document.querySelectorAll('#ch-couples tbody tr'), function (tr) { \
+                 return Array.prototype.map.call(tr.cells, function (c) { return c.textContent; }); })})",
+            Duration::from_secs(30),
+        ));
+        let errors = b.page_errors();
+        assert!(errors.is_empty(), "{errors:?}");
+        got
+    };
+    let got = page("browser-family-fxn-one", &one);
+    for want in [
+        "1 with findings in one partner, 1 with findings in one partner and the other not fully assessed.",
+        r#"["One partner, the other not fully assessed","FXN","#,
+        r#"["One partner","GJB2","#,
+        gap,
+    ] {
+        assert!(got.contains(want), "{want:?} not in {got}");
+    }
+    let got = page("browser-family-fxn-unresolved", &unresolved);
+    for want in [
+        "0 with findings in one partner, 1 unresolved, not counted as a change.",
+        r#"["Unresolved, not counted as a change","FXN","#,
+        gap,
+    ] {
+        assert!(got.contains(want), "{want:?} not in {got}");
+    }
+}

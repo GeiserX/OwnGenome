@@ -538,11 +538,27 @@ fn a_one_partner_fxn_row_says_the_other_partner_was_not_called() {
         ),
         ("no-eh", None, "no ExpansionHunter (step 09)"),
     ] {
-        let (rows, _, _) = fxn_screen(&f, &t, name, &expanded, b);
+        let (rows, _, log) = fxn_screen(&f, &t, name, &expanded, b);
         assert_eq!(
             cell(&rows, "FXN", "result"),
             "one_partner",
             "{name}: {rows:?}"
+        );
+        // The step's own output (and the Nextflow COUPLE log) counts it apart
+        // from one partner only and names the gap by gene and partner.
+        assert!(
+            log.contains(
+                "A and B: 0 shared genes, 0 X-linked, 0 with one partner only, 1 with one partner and the \
+                 other not fully assessed ("
+            ),
+            "{name}: {log}"
+        );
+        assert!(
+            log.contains(&format!(
+                "  the other partner not fully assessed: FXN ({}): B not fully assessed: {gap}",
+                cell(&rows, "FXN", "condition")
+            )),
+            "{name}: {log}"
         );
         assert!(
             cell(&rows, "FXN", "offspring_risk")
@@ -558,10 +574,65 @@ fn a_one_partner_fxn_row_says_the_other_partner_was_not_called() {
     }
     // B's FXN read short on both copies: a plain one-partner row.
     let short = eh_call("FXN", "PASS", "12/20", "12-12/19-21");
-    let (rows, _, _) = fxn_screen(&f, &t, "called", &expanded, Some(&short));
+    let (rows, _, log) = fxn_screen(&f, &t, "called", &expanded, Some(&short));
     assert!(
         !cell(&rows, "FXN", "offspring_risk").contains("not fully assessed"),
         "{rows:?}"
+    );
+    assert!(
+        log.contains("A and B: 0 shared genes, 0 X-linked, 1 with one partner only (")
+            && !log.contains("not fully assessed"),
+        "{log}"
+    );
+}
+
+/// An unresolved FXN call in A beside a B with no FXN estimate: the row
+/// stays unresolved, and it says B was not fully assessed, as a one-partner
+/// row does; the step's output names FXN and the gap. Beside a B whose FXN
+/// was read (the control), the row carries no gap.
+#[test]
+fn an_unresolved_fxn_row_says_the_other_partner_was_not_called() {
+    let f = Fixture::new();
+    let t = Dir::new("fxn-unresolved-gap");
+    let failed = eh_call("FXN", "LowDepth", "12/60", "12-12/58-62");
+    let fmr1_only = eh("FMR1", &[29]);
+    let (rows, _, log) = fxn_screen(&f, &t, "uncalled", &failed, Some(&fmr1_only));
+    assert_eq!(cell(&rows, "FXN", "result"), "unresolved", "{rows:?}");
+    assert_eq!(
+        cell(&rows, "FXN", "offspring_risk"),
+        "condition-specific review; the other partner not fully assessed"
+    );
+    assert!(
+        cell(&rows, "FXN", "explanation").contains(
+            "FXN was not fully assessed for B: ExpansionHunter wrote no FXN repeat estimate. This is not \
+             evidence that B carries no FXN change"
+        ),
+        "{rows:?}"
+    );
+    let condition = cell(&rows, "FXN", "condition");
+    for want in [
+        "A and B: 0 shared genes, 0 X-linked, 0 with one partner only, 1 unresolved (".to_owned(),
+        format!("  unresolved, not counted as a change: FXN ({condition})"),
+        format!(
+            "  the other partner not fully assessed: FXN ({condition}): B not fully assessed: \
+             ExpansionHunter wrote no FXN repeat estimate"
+        ),
+    ] {
+        assert!(log.contains(&want), "{want:?} not in {log}");
+    }
+    let short = eh_call("FXN", "PASS", "12/20", "12-12/19-21");
+    let (rows, _, log) = fxn_screen(&f, &t, "called", &failed, Some(&short));
+    assert_eq!(cell(&rows, "FXN", "result"), "unresolved", "{rows:?}");
+    assert_eq!(
+        cell(&rows, "FXN", "offspring_risk"),
+        "condition-specific review"
+    );
+    assert!(!cell(&rows, "FXN", "explanation").contains("not fully assessed"));
+    assert!(
+        log.contains(&format!(
+            "  unresolved, not counted as a change: FXN ({condition})"
+        )) && !log.contains("not fully assessed"),
+        "{log}"
     );
 }
 

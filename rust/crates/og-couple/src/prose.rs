@@ -526,24 +526,39 @@ pub fn screen_couple(
 /// Qualifies each one-partner row of `gene` whose partner without a finding
 /// has a gap there (`gaps` by sample): that partner was not fully assessed,
 /// so the row cannot say only one partner carries a change. The risk ends
-/// with [`ONE_PARTNER_NOT_ASSESSED`] and the explanation names the gap.
-pub fn note_partner_gaps(rows: &mut [Row], gene: &str, gaps: &HashMap<String, String>) {
-    for r in rows
-        .iter_mut()
-        .filter(|r| r.outcome == Outcome::OnePartner && r.gene == gene)
-    {
-        let other = if r.findings_a == "." {
-            &r.partner_a
-        } else {
-            &r.partner_b
+/// with [`ONE_PARTNER_NOT_ASSESSED`] and the explanation names the gap. An
+/// unresolved row beside a partner with no finding and such a gap is
+/// qualified the same way: its empty partner cell is no assessed negative.
+/// Returns, for the step's own output, one line per row so qualified: the
+/// gene, the condition, the partner and the gap.
+pub fn note_partner_gaps(
+    rows: &mut [Row],
+    gene: &str,
+    gaps: &HashMap<String, String>,
+) -> Vec<String> {
+    let mut said = Vec::new();
+    for r in rows.iter_mut().filter(|r| {
+        matches!(r.outcome, Outcome::OnePartner | Outcome::Unresolved) && r.gene == gene
+    }) {
+        let other = match (r.findings_a.as_str(), r.findings_b.as_str()) {
+            (".", _) => r.partner_a.clone(),
+            (_, ".") => r.partner_b.clone(),
+            _ => continue,
         };
-        let Some(gap) = gaps.get(other) else { continue };
+        let Some(gap) = gaps.get(&other) else {
+            continue;
+        };
         r.risk.push_str(ONE_PARTNER_NOT_ASSESSED);
         r.explanation.push_str(&format!(
             " {gene} was not fully assessed for {other}: {gap}. This is not evidence that {other} carries no \
              {gene} change; a change there could make this a shared gene."
         ));
+        said.push(format!(
+            "{} ({}): {other} not fully assessed: {gap}",
+            r.gene, r.condition
+        ));
     }
+    said
 }
 
 /// The couple table as text: a header, then a line per row. A tab or a
