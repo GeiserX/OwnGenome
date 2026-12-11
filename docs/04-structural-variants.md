@@ -4,7 +4,7 @@
 Detects large DNA changes (>50bp) that DeepVariant misses: deletions, duplications, inversions, translocations, and insertions.
 
 ## Why
-Structural variants cause ~25% of all genetic disease but are invisible to standard SNP/indel callers.
+Structural variants make up about a quarter of the rare gene-truncating variants in a typical genome ([gnomAD-SV, Collins et al. 2020](https://doi.org/10.1038/s41586-020-2287-8)), and many of them need a dedicated caller: standard SNP and indel callers miss them.
 
 ## Tool
 - **Manta** (Illumina) — structural variant and indel caller
