@@ -7,7 +7,8 @@
 //   1. While DEMO-003's result is closed, neither his trio rows nor DEMO-005's (read against his genome) reach
 //      the family view or the page, and the page is the same with or without those rows: no count, no heading.
 //   2. Opened on the page with its button, both children's rows show.
-//   3. With no result to act on, every row shows.
+//   3. With no result to act on, every row shows, and the couple's line names the partners' measured relatedness
+//      (third degree here) and the broader (tier 4) carrier testing ACMG suggests for related partners.
 // Controls: the same checks on a core.js with the trio rule cut out must fail.
 //
 // Run: node tests/live/family_hide_closed.js [DIR], DIR holding assets/live (default: this repo).
@@ -116,7 +117,8 @@ function family(rows) {
   return {
     state: { kind: 'family', name: 'DEMO-FAMILY', pedigree: null, members,
       children: [{ child: 'DEMO-003', father: 'DEMO-001', mother: 'DEMO-002' }, { child: 'DEMO-005', father: 'DEMO-003', mother: 'DEMO-004' }],
-      couples: [], plan: [], reports: [] },
+      couples: [{ a: 'DEMO-003', b: 'DEMO-004', relatedness: '0.13', related_degree: 'third degree', report: null, table: null,
+        screened: true, shared: 0, x_linked: 0 }], plan: [], reports: [] },
     layout: null, relationships: [], ibd_pairs: [], couples: {}, segments: {},
     de_novo: rows.de_novo, compound_het: rows.compound_het,
     trio_files: { 'de_novo.tsv': true, 'compound_het.tsv': true }, trio_file_state: { 'de_novo.tsv': 'here', 'compound_het.tsv': 'here' },
@@ -180,8 +182,12 @@ async function noActChecks(core) {
   const win = load(core, files(ROWS, false));
   await settle(win);
   const p = pageOf(win);
+  const line = (p.main.querySelectorAll('[data-couple]')[0] || { textContent: '' }).textContent;
   return [['no result to act on: every row shows', shows(p.text, 'DEMO-003').length === 3 && shows(p.text, 'DEMO-005').length === 3 &&
-    p.headings.filter((h) => /De novo|Compound-het/.test(h)).length === 4, p.headings]];
+    p.headings.filter((h) => /De novo|Compound-het/.test(h)).length === 4, p.headings],
+  // Related partners: the couple's line names the measured relatedness and the broader (tier 4) testing.
+  ['open couple: its line names the measured relatedness, the degree and tier 4 testing',
+    /Measured relatedness 0\.13 \(third degree\): related partners/.test(line) && /tier 4/.test(line), line]];
 }
 
 (async () => {

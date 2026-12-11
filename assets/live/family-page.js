@@ -173,6 +173,17 @@
     return p;
   }
 
+  // The partners' relatedness as somalier measured it (step 38). Related partners can share a variant from a
+  // common ancestor that the screen does not count, and ACMG suggests broader (tier 4) testing for them.
+  function relatedness(c) {
+    if (!c.relatedness) { return ''; }
+    if (c.related_degree) {
+      return 'Measured relatedness ' + c.relatedness + ' (' + c.related_degree + '): related partners, who can share a ' +
+        'variant from a common ancestor that this screen does not count; ACMG suggests broader (tier 4) carrier testing. ';
+    }
+    return 'Measured relatedness ' + c.relatedness + ' (below third degree; more distant relatives such as second ' +
+      'cousins cannot be told apart from unrelated partners). ';
+  }
   function couples(f) {
     var s = section('Couple carrier screen', 'couples');
     add(s, el('p', { 'class': 'caveat-lead' }, f.couple_note));
@@ -194,7 +205,7 @@
       var one = rows.filter(function (r) { return r.result === 'one_partner'; }).length;
       // A count of zero is not a clean result: the screen sees only what it lists as assessed.
       p.textContent = c.a + ' and ' + c.b + ': ' + c.shared + ' shared-gene findings, ' + c.x_linked +
-        ' X-linked, ' + one + ' with findings in one partner. ';
+        ' X-linked, ' + one + ' with findings in one partner. ' + relatedness(c);
       if (c.report) { add(p, el('a', { href: c.report }, 'What the screen does not see')); }
       add(s, p);
       rows.filter(function (r) { return r.result === 'shared'; }).forEach(function (r) {

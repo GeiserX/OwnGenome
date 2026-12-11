@@ -227,6 +227,63 @@ fn an_absent_unsequenced_member_keeps_the_family_report() {
     );
 }
 
+/// Related partners can share a variant from a common ancestor that the
+/// couple screen does not count: the family page carries the partners'
+/// measured relatedness (step 38) beside the couple, names its degree at
+/// third degree or closer, and its couple note says ACMG suggests broader
+/// (tier 4) carrier testing for them. An unchecked pair has none.
+#[test]
+fn a_couple_carries_the_partners_measured_relatedness() {
+    let couple = |relatedness: &str, verdict: &str| {
+        let root = tmp(&format!("couple-related-{relatedness}-{verdict}"));
+        let family = root.join("family");
+        fs::create_dir(&family).unwrap();
+        fs::write(
+            family.join("members.tsv"),
+            "sample\tsex\tfather\tmother\tpartner\tin_pedigree\tsequenced\n\
+             pa\tmale\t\t\tpb\tyes\tyes\npb\tfemale\t\t\tpa\tyes\tyes\n",
+        )
+        .unwrap();
+        fs::write(
+            family.join("relationships.tsv"),
+            format!(
+                "sample_a\tsample_b\tdeclared\texpected_relatedness\trelatedness\tverdict\treason\n\
+                 pb\tpa\tunrelated\t0\t{relatedness}\t{verdict}\tfixture\n"
+            ),
+        )
+        .unwrap();
+        let page = family_state("family", &family).unwrap();
+        let c = list(at(&page, &["couples"]))[0].clone();
+        (
+            at(&c, &["relatedness"]).clone(),
+            at(&c, &["related_degree"]).clone(),
+        )
+    };
+    assert_eq!(
+        couple("0.13", "warn"),
+        (j(r#""0.13""#), j(r#""third degree""#)),
+        "first cousins: measured, and named related"
+    );
+    assert_eq!(
+        couple("0.02", "ok"),
+        (j(r#""0.02""#), Value::Null),
+        "below third degree: measured, not named related"
+    );
+    assert_eq!(
+        couple("0.13", "not_checked"),
+        (Value::Null, Value::Null),
+        "a pair step 38 did not check has no measured relatedness"
+    );
+    let note = st(at(
+        &family_page("family_a", &genome().join("family_a")).unwrap(),
+        &["couple_note"],
+    ))
+    .to_owned();
+    for want in ["Partners who are related", "second cousins", "tier 4"] {
+        assert!(note.contains(want), "{want} not in the couple note: {note}");
+    }
+}
+
 #[test]
 fn a_refused_existing_member_preference_hides_the_family_report() {
     let root = tmp("refused-member-preference");
@@ -286,9 +343,9 @@ fn family_a_state_is_what_the_steps_wrote() {
     assert_eq!(
         *at(&s, &["couples"]),
         j(
-            r#"[{"a": "father_a", "b": "mother_a", "report": "/family/family_a/couple_father_a_mother_a.md",
+            r#"[{"a": "father_a", "b": "mother_a", "relatedness": null, "related_degree": null, "report": "/family/family_a/couple_father_a_mother_a.md",
                "table": "/family/family_a/couple_father_a_mother_a.tsv", "screened": true, "shared": 1, "x_linked": 1},
-              {"a": "gf_a", "b": "gm_a", "report": null, "table": null, "screened": false, "shared": 0, "x_linked": 0}]"#
+              {"a": "gf_a", "b": "gm_a", "relatedness": null, "related_degree": null, "report": null, "table": null, "screened": false, "shared": 0, "x_linked": 0}]"#
         ),
         "the couple screen counted from step 39's table, the grandparents not screened"
     );
@@ -307,7 +364,7 @@ fn family_a_state_is_what_the_steps_wrote() {
     assert_eq!(
         *at(&b, &["couples"]),
         j(
-            r#"[{"a": "partner_x", "b": "partner_y", "report": null, "table": null, "screened": false, "shared": 0, "x_linked": 0}]"#
+            r#"[{"a": "partner_x", "b": "partner_y", "relatedness": null, "related_degree": null, "report": null, "table": null, "screened": false, "shared": 0, "x_linked": 0}]"#
         ),
         "family_b (pedigree.tsv only): a couple not screened yet"
     );
