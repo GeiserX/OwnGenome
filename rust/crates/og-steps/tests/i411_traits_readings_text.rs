@@ -64,6 +64,26 @@ fn row(rows: &[HashMap<String, String>], rsid: &str) -> HashMap<String, String> 
         .clone()
 }
 
+/// The CYP1A2 caffeine study found no significant difference in one urinary
+/// measure in its non-smokers (Sachse 1999): a null result, not proof that
+/// the genotypes act the same there.
+#[test]
+fn the_caffeine_readings_do_not_turn_a_null_result_into_no_difference() {
+    let r = row(&traits(), "rs762551");
+    for g in ["hom_ref", "het", "hom_alt"] {
+        let text = &r[g];
+        assert!(
+            !text.contains("the genotypes did not differ"),
+            "{g}: a null result reads as no difference: {text}"
+        );
+        assert!(
+            text.contains("in the study's non-smokers")
+                && text.contains("one urinary caffeine measure showed no clear difference"),
+            "{g}: the reading names the study and its measure: {text}"
+        );
+    }
+}
+
 struct Scratch(PathBuf);
 
 impl Scratch {
