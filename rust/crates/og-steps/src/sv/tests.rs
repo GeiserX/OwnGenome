@@ -705,6 +705,186 @@ fn duphold_thresholds_move_the_class() {
     std::fs::remove_dir_all(d).unwrap();
 }
 
+/// A deletion that passes DHFFC, with duphold's other two readings, over
+/// `end - 1000` bases.
+fn dh_row(id: &str, end: i64, caller: &str, vals: &str) -> String {
+    c45_row(id, 1000, end, "DEL", caller, "GT:DHFFC:DHBFC:DHFC", vals)
+}
+
+#[test]
+fn a_large_manta_deletion_with_normal_depth_across_the_call_is_class_3() {
+    let d = scratch("duphold-whole");
+    let big = 5_001_000;
+    // (id, end, caller, "GT:DHFFC:DHBFC:DHFC" values, Depth_support)
+    let cases: [(&str, i64, &str, &str, &str); 23] = [
+        // HG002 chr1 and chrY: DHFFC passes, the whole call reads normal.
+        ("WHOLE", big, "manta", "0/1:0.58:0.98:1.0", "no"),
+        // Heterozygous and homozygous deletions keep their support.
+        ("HET", big, "manta", "0/1:0.58:0.5:0.5", "yes"),
+        ("HOM", big, "manta", "1/1:0.02:0.0:0.0", "yes"),
+        // The edge of the rule: 0.79 stays, 0.8 goes, in either reading.
+        ("B079", big, "manta", "0/1:0.58:0.79:1.0", "yes"),
+        ("B080", big, "manta", "0/1:0.58:0.8:1.0", "no"),
+        ("C079", big, "manta", "0/1:0.58:1.0:0.79", "yes"),
+        // The two readings disagree: not demoted.
+        ("DISAGREE", big, "manta", "0/1:0.58:0.98:0.55", "yes"),
+        // DHFFC itself must be a reading: infinite or negative is none, and
+        // the call is not checked rather than supported or not.
+        ("FFCINF", big, "manta", "0/1:inf:0.5:0.5", "not checked"),
+        ("FFCNEG", big, "manta", "0/1:-1:0.5:0.5", "not checked"),
+        (
+            "FFCNEGINF",
+            big,
+            "manta",
+            "0/1:-inf:0.98:1.0",
+            "not checked",
+        ),
+        ("FFCNAN", big, "manta", "0/1:nan:0.98:1.0", "not checked"),
+        // A reading that is absent, not a number, infinite or negative.
+        ("NOFC", big, "manta", "0/1:0.58:0.98:.", "yes"),
+        ("NAN", big, "manta", "0/1:0.58:nan:1.0", "yes"),
+        ("INF", big, "manta", "0/1:0.58:inf:1.0", "yes"),
+        ("BIG", big, "manta", "0/1:0.58:1e400:1.0", "yes"),
+        ("NEG", big, "manta", "0/1:0.58:-1:1.0", "yes"),
+        ("NEGINF", big, "manta", "0/1:0.58:-inf:1.0", "yes"),
+        // 1 Mb exactly, and one base less.
+        ("MB", 1_001_000, "manta", "0/1:0.58:0.98:1.0", "no"),
+        ("MBLESS", 1_000_999, "manta", "0/1:0.58:0.98:1.0", "yes"),
+        // DHFFC fails: no, whatever the others say.
+        ("FFCNO", big, "manta", "0/1:0.75:0.5:0.5", "no"),
+        // Another caller's record with these fields is not Manta's.
+        ("DELLY", big, "delly", "0/1:0.58:0.98:1.0", "yes"),
+        ("NOCALLER", big, ".", "0/1:0.58:0.98:1.0", "yes"),
+        // Under 1 Mb: DHFFC decides alone.
+        ("SMALL", 900_000, "manta", "0/1:0.58:0.98:1.0", "yes"),
+    ];
+    let body: String = cases
+        .iter()
+        .map(|(id, end, caller, vals, _)| dh_row(id, *end, caller, vals))
+        .collect();
+    let rows = postfilter_rows(&d, &body, None);
+    for (id, _, _, vals, want) in cases {
+        let r = rows.iter().find(|r| r["ID"] == id).unwrap();
+        assert_eq!(r["Depth_support"], want, "{id} {vals}");
+        assert_eq!(
+            r["ACMG_class"],
+            if want == "no" { "3" } else { "4" },
+            "{id} {vals}"
+        );
+    }
+    let whole = rows.iter().find(|r| r["ID"] == "WHOLE").unwrap();
+    assert_eq!(whole["Rule"], "no_depth_support");
+    assert!(
+        whole["Rule_detail"].contains("DHFFC 0.58 passes, but DHBFC 0.98 and DHFC 1"),
+        "{}",
+        whole["Rule_detail"]
+    );
+    // A duplication is judged by DHBFC alone, as before.
+    let dup = postfilter_rows(
+        &d,
+        &c45_row(
+            "DUPOK",
+            1000,
+            big,
+            "DUP",
+            "manta",
+            "GT:DHFFC:DHBFC:DHFC",
+            "0/1:0.5:1.5:1.5",
+        ),
+        None,
+    );
+    assert_eq!(dup[0]["Depth_support"], "yes");
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn whole_call_depth_on_the_sex_chromosomes_needs_the_pars() {
+    let d = scratch("duphold-par");
+    let par = put(
+        &d,
+        "par.bed",
+        "chrX\t10000\t2781479\nchrX\t155701382\t156030895\nchrY\t10000\t2781479\nchrY\t56887902\t57217415\n",
+    );
+    let row = |id: &str, chrom: &str, start: i64, end: i64| {
+        format!(
+            "a\t{chrom}\t{start}\t{end}\t{}\tDEL\t{id}\tSVTYPE=DEL;SVCALLER=manta\tGT:DHFFC:DHBFC:DHFC\t0/1:0.58:0.98:1.0\tfull\tG\t\t4\t0.9\n",
+            start - end
+        )
+    };
+    let body = [
+        // Outside the PARs: DHBFC 0.98 across 12 Mb says no (HG002 chrY).
+        row("YOUT", "Y", 9_111_855, 21_753_283),
+        // A male's PAR is diploid, so DHBFC there is no reading of a loss:
+        // a call inside PAR1, and one that starts in it and ends outside.
+        row("XIN", "X", 1_000_000, 2_500_000),
+        row("XPAR", "X", 1_000_000, 3_500_000),
+        row("XOUT", "X", 20_000_000, 25_000_000),
+        row("CHR1", "1", 33_010_871, 58_630_760),
+        // Crossing PAR2 with both ends outside it.
+        row("XCROSS", "X", 150_000_000, 156_035_000),
+        // PAR1 of chrY, crossed by a call with both ends outside it.
+        row("YPAR", "Y", 5_000, 3_500_000),
+    ]
+    .concat();
+    let run = |par_bed: Option<String>| {
+        let c45 = put(&d, "c45.tsv", &format!("{C45_HEAD}{body}"));
+        let out = d.join("checked.tsv").to_string_lossy().into_owned();
+        postfilter::run(&postfilter::Opts {
+            class45: c45,
+            genes: None,
+            rules: None,
+            consensus: None,
+            sex: Sex::Unknown,
+            par_bed,
+            out: out.clone(),
+        })
+        .unwrap();
+        let head = postfilter::header_of(&out);
+        std::fs::read_to_string(&out)
+            .unwrap()
+            .lines()
+            .skip(1)
+            .map(|l| {
+                let m: std::collections::HashMap<String, String> = head
+                    .iter()
+                    .cloned()
+                    .zip(l.split('\t').map(str::to_owned))
+                    .collect();
+                (m["ID"].clone(), m["Depth_support"].clone())
+            })
+            .collect::<Vec<_>>()
+    };
+    let sup = |v: &[(String, String)], id: &str| {
+        v.iter()
+            .find(|(i, _)| i == id)
+            .map(|(_, s)| s.clone())
+            .unwrap()
+    };
+    let with_par = run(Some(par));
+    assert_eq!(sup(&with_par, "YOUT"), "no");
+    assert_eq!(
+        sup(&with_par, "XIN"),
+        "yes",
+        "a call inside the PAR keeps DHFFC's reading"
+    );
+    assert_eq!(
+        sup(&with_par, "XPAR"),
+        "yes",
+        "a call that starts in the PAR keeps DHFFC's reading"
+    );
+    assert_eq!(sup(&with_par, "XOUT"), "no");
+    assert_eq!(sup(&with_par, "CHR1"), "no");
+    assert_eq!(sup(&with_par, "XCROSS"), "yes", "a call crossing a PAR");
+    assert_eq!(sup(&with_par, "YPAR"), "yes");
+    // With no PAR file a sex chromosome keeps DHFFC's reading; an autosome
+    // does not depend on it.
+    let without = run(None);
+    assert_eq!(sup(&without, "YOUT"), "yes");
+    assert_eq!(sup(&without, "XOUT"), "yes");
+    assert_eq!(sup(&without, "CHR1"), "no");
+    std::fs::remove_dir_all(d).unwrap();
+}
+
 #[test]
 fn a_delly_call_without_rdcn_has_unknown_depth_support() {
     let d = scratch("missing-rdcn");
