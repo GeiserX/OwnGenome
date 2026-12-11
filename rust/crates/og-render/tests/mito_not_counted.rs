@@ -19,3 +19,22 @@ fn a_row_left_out_of_the_clinvar_count_says_why() {
         "{line}"
     );
 }
+
+#[test]
+fn a_row_without_a_recognized_status_does_not_claim_missing_criteria() {
+    let v = pycompat::json::loads(
+        r#"{"pos": "5001", "ref": "C", "alt": "T", "af": "0.4",
+            "clinvar_significance": "Likely_pathogenic",
+            "clinvar_review": "no_classification_for_the_single_variant",
+            "clinvar_condition": "Tetralogy_of_Fallot", "gnomad_af_hom": "0", "gnomad_af_het": "0",
+            "polyc": false, "origin_edge": false, "low_af": false,
+            "clinvar_not_counted": "no recognized nonzero ClinVar review status: not counted"}"#,
+    )
+    .unwrap();
+    let line = mito_variant_text(&v).unwrap();
+    assert!(
+        line.ends_with("no recognized nonzero ClinVar review status: not counted")
+            && !line.contains("no assertion criteria"),
+        "{line}"
+    );
+}
