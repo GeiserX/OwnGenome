@@ -220,6 +220,15 @@ fn roh_upd_flag_lists_imprinted_region_without_syndromes_and_shows_note() {
             out.contains("Sites on all 22 autosomes; marker presence does not establish callable breadth or copy neutrality."),
             "{out}"
         );
+        // The UPD note does not say a heterodisomy leaves no runs at all: a
+        // mixed UPD can leave runs over its isodisomic parts only.
+        assert!(!out.contains("leaves no runs at all"), "{out}");
+        assert!(
+            out.contains(
+                "may leave runs only over its isodisomic parts, so no runs does not rule out a UPD"
+            ),
+            "{out}"
+        );
     }
 }
 
