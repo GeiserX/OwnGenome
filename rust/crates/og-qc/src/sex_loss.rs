@@ -504,7 +504,7 @@ pub fn depth_estimate(path: &str, sex: Sex) -> Result<Result<Depth, String>, Rea
 }
 
 /// The depth estimate and, for a woman, the same estimate on each stretch
-/// of [`X_BINS`] that has [`MIN_BLOCKS`] blocks.
+/// of [`X_BINS`] that has `MIN_BLOCKS` blocks.
 pub fn depth_estimate_bins(
     path: &str,
     sex: Sex,
@@ -729,7 +729,7 @@ pub fn af_estimate(path: &str) -> Result<Result<Af, String>, ReadError> {
 }
 
 /// The allele-fraction estimate and the same estimate on each stretch of
-/// [`X_BINS`] that has [`MIN_BIN_HETS`] sites.
+/// [`X_BINS`] that has `MIN_BIN_HETS` sites.
 pub fn af_estimate_bins(path: &str) -> Result<Result<(Af, [BinRange; 3]), String>, ReadError> {
     let h = het_sites(path)?;
     if h.auto_n.len() < MIN_AUTO_HETS {
