@@ -58,6 +58,7 @@ awk '
     v["allow_unfiltered"] = "${TEST_ALLOW_UNFILTERED:-false}"; v["task.process"] = "VCF_PRECHECK"
     v["reference"] = "ref.fa"; v["reference_fai"] = "ref.fa.fai"
     v["validator"] = "validator.sh"; v["vcf_index"] = "input.vcf.gz.tbi"; v["index_type"] = "tbi"
+    v["declared_sex"] = ""; v["sex_check"] = "fail"
     esc["\\"] = "\\"; esc["$"] = "$"; esc["n"] = "\n"; esc["t"] = "\t"; esc["\""] = "\""; esc["\047"] = "\047"
     out = ""; n = length(body)
     for (i = 1; i <= n; i++) {

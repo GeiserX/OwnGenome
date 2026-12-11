@@ -1,0 +1,1 @@
+- A VCF row that declares a sex now has it read against the VCF: VCF_PRECHECK counts the heterozygous share of the ALT SNV calls on chrX outside the pseudoautosomal regions and stops on a disagreement (or logs it with `--sex_check warn`), because the declared sex picks the sex-specific PRS percentiles and the consumer export's chrX and chrY ploidy.
