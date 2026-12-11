@@ -114,15 +114,22 @@ process PRS_SCORE_SITES {
         exit 1
     fi
 
+    cat > prs-reference-alleles.awk <<'OG_PRS_REFERENCE_ALLELES'
+${reference_alleles}
+OG_PRS_REFERENCE_ALLELES
     if [ "${input_kind}" = vcf ]; then
-        bcftools view -f PASS,. -T sites.tsv -Ov ${gvcf} | gzip -c > ${meta.id}_score_sites.vcf.gz
+        # A chip VCF writes a 0/0 probe with ALT '.': give it the score's (or
+        # panel's) other allele, as the gVCF path does. A variant-only VCF
+        # has no such record. Without reference windows an unoriented
+        # insertion is not filled.
+        bcftools view -f PASS,. -T sites.tsv -Ov ${gvcf} \
+            | awk -v pairs=alleles.tsv -v reference_windows= \
+                -v with_panel=${with_panel} -f prs-reference-alleles.awk \
+            | gzip -c > ${meta.id}_score_sites.vcf.gz
     else
         cat > gvcf-panel-sites.sh <<'OG_GVCF_PANEL_SITES'
 ${panel_extract}
 OG_GVCF_PANEL_SITES
-        cat > prs-reference-alleles.awk <<'OG_PRS_REFERENCE_ALLELES'
-${reference_alleles}
-OG_PRS_REFERENCE_ALLELES
         # Read the reference span for each score insertion candidate. Keep the
         # probe coordinates fixed and let bcftools supply the FASTA bases.
         awk -F'\\t' -v OFS='\\t' '
