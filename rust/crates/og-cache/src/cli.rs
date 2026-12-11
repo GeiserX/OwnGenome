@@ -6,7 +6,7 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::OnceLock;
 
-pub const USAGE: &str = "usage: og cache hit|token|seal [--token KEY] [--adopted] [--continues PATH] --step STEP --recipe N [--image REF]... [--og] [--param KEY=VALUE]...
+pub const USAGE: &str = "usage: og cache hit|token|seal [--token KEY] [--adopted] [--continues PATH] [--presence] --step STEP --recipe N [--image REF]... [--og] [--param KEY=VALUE]...
          [--group NAME|-] [--in ROLE=PATH] [--in-opt ROLE=[PATH]] [--res ROLE=PATH] [--res-opt ROLE=[PATH]]
          [--require ROLE=PATH --producer ROLE=STEP:OUTPUT:NUMBER:RECIPE] [--hint ROLE=TEXT]... --out ROLE=PATH...
        og cache recipe --recipe N [--image REF]... [--og]
@@ -18,7 +18,9 @@ hit: exit 0 when every output is the one these inputs make, 1 when the step must
      prints the token of the inputs as they are now (each file, each index beside it and each declared
      absence, with its bytes and its receipt), for seal's --token, and on a hit of legacy outputs
      (adopted, or made from a legacy input) a second line, legacy.
-token: print hit's token alone, exit 0; a step takes it before it reads anything.
+token: print hit's token alone, exit 0; a step takes it before it reads anything. --presence adds one
+     line per declared file and per index beside one (ROLE#LABEL), \"present ROLE\" or \"absent ROLE\", as
+     the token saw them: a step builds its arguments from these and never looks at the disk again.
 seal: record the outputs; --token is the token hit printed before the tool ran, and seal refuses when an
      input's bytes or receipt changed since. --adopted only when no output has a receipt yet (exit 1 when one has).
      --continues: the run resumes the workspace PATH, sealed with the same key; hit, token and seal read
@@ -80,11 +82,13 @@ struct Built {
     act: Action,
     adopted: bool,
     token: Option<String>,
+    presence: bool,
 }
 
 fn build(args: &[String]) -> Result<Built, String> {
     let (mut step, mut recipe) = (None, None);
     let mut adopted = false;
+    let mut presence = false;
     let mut token = None;
     let mut continues: Option<String> = None;
     let mut group: Option<String> = None;
@@ -93,6 +97,10 @@ fn build(args: &[String]) -> Result<Built, String> {
     while let Some(flag) = it.next() {
         if flag == "--adopted" {
             adopted = true;
+            continue;
+        }
+        if flag == "--presence" {
+            presence = true;
             continue;
         }
         if flag == "--og" {
@@ -199,6 +207,7 @@ fn build(args: &[String]) -> Result<Built, String> {
         act,
         adopted,
         token,
+        presence,
     })
 }
 
@@ -269,6 +278,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 act,
                 adopted,
                 token,
+                presence,
             } = match build(rest) {
                 Ok(x) => x,
                 Err(e) => return usage_error(err, &e),
@@ -276,10 +286,20 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             if verb != Some("seal") && (adopted || token.is_some()) {
                 return usage_error(err, "--adopted and --token are for seal");
             }
+            if presence && verb != Some("token") {
+                return usage_error(err, "--presence is for token");
+            }
             if verb == Some("token") {
-                return match act.token() {
-                    Ok(t) => {
-                        if writeln!(out, "{t}").is_err() {
+                return match act.token_presence() {
+                    Ok((t, seen)) => {
+                        let mut text = format!("{t}\n");
+                        if presence {
+                            for (role, there) in seen {
+                                let word = if there { "present" } else { "absent" };
+                                text.push_str(&format!("{word} {role}\n"));
+                            }
+                        }
+                        if out.write_all(text.as_bytes()).is_err() {
                             return 2;
                         }
                         0

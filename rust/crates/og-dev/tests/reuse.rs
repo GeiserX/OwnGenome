@@ -728,7 +728,9 @@ fn a_read_of_an_input_the_run_does_not_declare_is_reported() {
         (
             "through the environment of the step's own function",
             "29",
-            format!("read_env() {{\n  cat \"$IN_FILE\"\n}}\n{head}IN_FILE=\"$PON_USED\" read_env\n"),
+            format!(
+                "read_env() {{\n  cat \"$IN_FILE\"\n}}\n{head}IN_FILE=\"$PON_USED\" read_env\n"
+            ),
             true,
         ),
         (
@@ -740,7 +742,9 @@ fn a_read_of_an_input_the_run_does_not_declare_is_reported() {
         (
             "a file beside a declared one, by dirname",
             "29",
-            format!("{head}REF_DIR=$(dirname \"$REF_FASTA\")\nPON_USED=\"${{REF_DIR}}/pon.vcf.gz\"\nbcftools view \"$PON_USED\"\n"),
+            format!(
+                "{head}REF_DIR=$(dirname \"$REF_FASTA\")\nPON_USED=\"${{REF_DIR}}/pon.vcf.gz\"\nbcftools view \"$PON_USED\"\n"
+            ),
             true,
         ),
         (

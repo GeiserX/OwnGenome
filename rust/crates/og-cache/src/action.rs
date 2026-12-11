@@ -417,6 +417,9 @@ struct Resolved {
     /// The workspace the run resumes was adopted from before the upgrade:
     /// its outputs were made partly before it, so they count as adopted.
     adopted: bool,
+    /// What the token saw of each declared file (by its qualified role) and
+    /// of each index beside one (`ROLE#LABEL`): there or not.
+    presence: Vec<(String, bool)>,
 }
 
 /// Where a lineage entry came from, for the message of a conflict: the
@@ -928,6 +931,11 @@ impl Action {
             .collect();
         lines.sort();
         let token = sha256_hex(lines.concat().as_bytes());
+        let presence = facts
+            .iter()
+            .filter(|f| !decls[f.of].workspace)
+            .map(|f| (f.role.clone(), f.id.is_some()))
+            .collect();
         Ok(Resolved {
             key,
             token,
@@ -938,6 +946,7 @@ impl Action {
             changed_since_upgrade,
             legacy,
             adopted,
+            presence,
         })
     }
 
@@ -1016,6 +1025,15 @@ impl Action {
     /// tool ran is never recorded as what the output was made from.
     pub fn token(&self) -> Result<String, Refused> {
         Ok(self.resolve()?.token)
+    }
+
+    /// [`Action::token`], and what it saw of each declared file and each
+    /// index beside one: its role (`ROLE#LABEL` for an index) and whether it
+    /// was there. A step builds its arguments from this, so they and the key
+    /// come from one look at the disk.
+    pub fn token_presence(&self) -> Result<(String, Vec<(String, bool)>), Refused> {
+        let r = self.resolve()?;
+        Ok((r.token, r.presence))
     }
 
     /// Whether every output on disk is the one these inputs make. A refusal

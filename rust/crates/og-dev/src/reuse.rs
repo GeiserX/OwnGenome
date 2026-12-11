@@ -915,7 +915,10 @@ fn baseline_text(found: &Counts, allow: &Counts) -> String {
          # og dev reuse check --write-baseline.\n\
          file\tfunction\tpattern\tsite\n",
     );
-    for (k, f) in found.iter().filter(|(k, _)| !WARN_ONLY.contains(&k.2.as_str())) {
+    for (k, f) in found
+        .iter()
+        .filter(|(k, _)| !WARN_ONLY.contains(&k.2.as_str()))
+    {
         let n = f.saturating_sub(allow.get(k).copied().unwrap_or(0));
         for _ in 0..n {
             s.push_str(&format!("{}\t{}\t{}\t{}\n", k.0, k.1, k.2, k.3));
