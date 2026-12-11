@@ -309,6 +309,19 @@ fn unknown(value: &str) -> bool {
 /// while NUDT15 is incomplete, unresolved, not called or another genotype.
 /// An empty list means every other gene matches.
 pub fn unresolved_co_genes(entry: &Guidance, calls: &[GeneCall]) -> Vec<String> {
+    unresolved_co_genes_held(entry, calls, &HashMap::new())
+}
+
+/// As [`unresolved_co_genes`], with `held` naming the other genes whose
+/// call the caller cannot currently stand behind (for an outside call, a
+/// saved consensus that is stale or withheld), each with why. Such a gene
+/// does not establish any genotype, so a recommendation that names one for
+/// it does not hold, whatever this report's saved call of it says.
+pub fn unresolved_co_genes_held(
+    entry: &Guidance,
+    calls: &[GeneCall],
+    held: &HashMap<String, String>,
+) -> Vec<String> {
     let mut out = Vec::new();
     for co in &entry.co_genes {
         let labels: BTreeSet<&str> = co
@@ -323,6 +336,10 @@ pub fn unresolved_co_genes(entry: &Guidance, calls: &[GeneCall]) -> Vec<String> 
             continue;
         }
         let gene = &co.gene;
+        if let Some(why) = held.get(gene) {
+            out.push(format!("{gene}, whose outside call {why}"));
+            continue;
+        }
         let Some(call) = calls.iter().find(|c| c.gene == *gene) else {
             out.push(format!("{gene}, which this report does not call"));
             continue;

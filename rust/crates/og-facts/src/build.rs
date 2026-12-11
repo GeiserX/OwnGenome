@@ -890,6 +890,12 @@ fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             c.called = false;
         }
     }
+    // An outside call of another gene in a combined recommendation gets the
+    // same current step 36 checks as that gene's own fact (the CYP2D6 block
+    // above, hla_facts): step 36 still passes it on with this genotype, and
+    // the saved summary still stands behind it. A recommendation that names
+    // a genotype for a gene that fails them does not hold here.
+    let co_held = outside_calls_held(sample, dir, summary, &calls);
     for row in list(cpic, &["genes"]) {
         let Some(gene) = text(row, &["gene"]) else {
             continue;
@@ -1131,7 +1137,8 @@ fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                 {
                     continue;
                 }
-                let unresolved = og_pgx::guidance::unresolved_co_genes(g, &step27_calls);
+                let unresolved =
+                    og_pgx::guidance::unresolved_co_genes_held(g, &step27_calls, &co_held);
                 if !unresolved.is_empty() {
                     if omitted.insert((drug.clone(), src)) {
                         let note = format!(
@@ -1304,6 +1311,91 @@ fn single_site(diplotype: &str) -> String {
 
 /// The drug-relevant HLA alleles, subject to the run's outside-call
 /// decision and the second caller when it ran.
+/// Each outside call (step 36) in `calls` that the current step 36 table or
+/// the saved summary does not support, with why.
+fn outside_calls_held(
+    sample: &str,
+    dir: &Path,
+    summary: &Value,
+    calls: &[og_pgx::report::GeneCall],
+) -> HashMap<String, String> {
+    let mut held = HashMap::new();
+    let outside: Vec<&og_pgx::report::GeneCall> =
+        calls.iter().filter(|c| c.step36_outside()).collect();
+    if outside.is_empty() {
+        return held;
+    }
+    let path = dir.join(format!("pgx_consensus/{sample}_pgx_consensus.tsv"));
+    let table = std::fs::read_to_string(&path).ok().and_then(|contents| {
+        og_pgx::tables::parse_consensus(&contents)
+            .ok()
+            .map(|rows| (rows, sha256_hex(contents.as_bytes())))
+    });
+    let Some((rows, digest)) = table else {
+        for c in outside {
+            held.insert(
+                c.gene.clone(),
+                "cannot be checked: step 36's consensus table is missing or unreadable".to_owned(),
+            );
+        }
+        return held;
+    };
+    let mut current = calls.to_vec();
+    for i in og_pgx::sections::unconfirm_outside(&mut current, &rows) {
+        held.insert(
+            calls[i].gene.clone(),
+            "is not the one step 36 now passes on. Rerun step 07, then regenerate the summary"
+                .to_owned(),
+        );
+    }
+    let hla = section(summary, "hla");
+    for c in outside {
+        if held.contains_key(&c.gene) {
+            continue;
+        }
+        let why = if c.gene == "CYP2D6" {
+            let cyp = get(summary, &["cyp2d6"]);
+            let agreed = cyp.and_then(|c| get(c, &["agree"])) == Some(&Value::Bool(true))
+                && cyp.and_then(|c| get(c, &["consensus", "passed_to_pharmcat"]))
+                    == Some(&Value::Bool(true))
+                && cyp
+                    .and_then(|c| text(c, &["consensus", "result"]))
+                    .is_some_and(|r| c.labels.iter().any(|l| same_diplotype(l, r)));
+            (!agreed).then_some(
+                "is not the agreed, passed-on call the saved summary holds. Regenerate the summary",
+            )
+        } else if let Some(hla) = hla {
+            let locus = list(hla, &["loci"])
+                .iter()
+                .find(|l| text(l, &["gene"]) == Some(c.gene.as_str()));
+            if text(hla, &["step36_sha256"]).is_some_and(|saved| saved != digest) {
+                Some(
+                    "comes from a step 36 run other than the one the saved HLA summary read. Regenerate the summary",
+                )
+            } else if og_summary::collect::group_c::saved_t1k_rows_conflict(
+                list(hla, &["loci"]),
+                &c.gene,
+            ) {
+                Some("rests on saved T1K rows that conflict")
+            } else if locus.and_then(|l| get(l, &["withheld_from_pharmcat"]))
+                == Some(&Value::Bool(true))
+            {
+                Some("rests on a T1K result the saved summary withheld from PharmCAT")
+            } else if locus.and_then(|l| get(l, &["low_confidence"])) == Some(&Value::Bool(true)) {
+                Some("rests on a low-confidence T1K result")
+            } else {
+                None
+            }
+        } else {
+            Some("has no saved HLA summary to check it against. Regenerate the summary")
+        };
+        if let Some(why) = why {
+            held.insert(c.gene.clone(), why.to_owned());
+        }
+    }
+    held
+}
+
 fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
     let Some(hla) = section(summary, "hla") else {
         return;
