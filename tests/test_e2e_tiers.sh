@@ -76,8 +76,8 @@ scope() {
   fi
 }
 export EVENT=pull_request LABEL='' TIP=true CHANGED=main.nf
-scope "run=true select=$core"
-CHANGED=tests/e2e/other.sh scope "run=true select=$core"
+scope "core=true run=true select=$core"
+CHANGED=tests/e2e/other.sh scope "core=true run=true select=$core"
 CHANGED=docs/testing.md scope run=false
 LABEL=e2e-full scope 'run=true select=all'
 LABEL=error scope 'run=true select=all'
@@ -86,7 +86,7 @@ TIP=false CHANGED=bin/og scope "run=true select=$core other"
 TIP=unknown scope error
 E2E_TIERS="$tmp/missing" scope error
 export EVENT=workflow_dispatch DISPATCH_JOB=e2e-core GITHUB_REF=refs/heads/topic TRACE=false
-scope "run=true select=$core"
+scope "run=true select=$core core=true"
 TRACE=true scope error
 for ref in refs/heads/main refs/tags/v1.0.0 refs/pull/2/merge ''; do
   GITHUB_REF="$ref" scope error
