@@ -249,7 +249,7 @@ identity_row() {
 }
 
 identity_cohort() {
-  local genome=$1 work=$2 roster=$3 status=${4:-} key a b ska skb method n=0 log plan
+  local genome=$1 work=$2 roster=$3 status=${4:-} key a b ska skb method n=0 log plan rows
   local -a pairs policy
   pairs=()
   log="${work}/cohort.log"
@@ -267,7 +267,11 @@ identity_cohort() {
     # identity_check.
     if ! identity_somalier somalier relate --sites "$IDENTITY_SITES" -o "${work}/cohort-${n}." \
         "$ska" "$skb" >> "$log" 2>&1; then
-      echo "ERROR: samples '${a}' and '${b}': somalier relate failed; their inputs could not be compared" >&2
+      # The rows by their position in the roster (the samplesheet's order):
+      # the log never names a sample.
+      rows=$(identity_og identity roster "$roster" |
+        awk -v a="$a" -v b="$b" '$0 == a { ra = NR } $0 == b { rb = NR } END { print ra " and " rb }')
+      echo "ERROR: samplesheet rows ${rows}: somalier relate failed, so their inputs could not be compared" >&2
       return 1
     fi
     pairs+=(--pairs "${a}:${b}=${work}/cohort-${n}.pairs.tsv")

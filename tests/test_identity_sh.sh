@@ -134,6 +134,7 @@ case "$1" in
     shift
     # og never asks for --unknown: an absent call is not hom-ref.
     [ "$1" != --unknown ] || { echo "fake somalier: relate --unknown: $*" >&2; exit 2; }
+    [ -z "${FAIL_RELATE:-}" ] || { echo "fake somalier: relate failed" >&2; exit 3; }
     # relate needs the sites file, which says which sites store REF as B.
     [ "$1" = --sites ] && [ -e "$2" ] || { echo "fake somalier: relate without --sites: $*" >&2; exit 2; }
     shift 2
@@ -498,6 +499,15 @@ if [ "$RC" -eq 0 ] && grep -qx $'pairs\t1' <<<"$OUT" && [ "$(cat "$RELATE_LOG")"
   pass "the cohort keeps a placeholder two people's rows share, relating their VCFs once, as they are"
 else
   fail "cohort, two people: rc=${RC}, relate $(cat "$RELATE_LOG"): ${OUT}"
+fi
+# A relate call that fails stops the cohort, naming the two rows by their
+# samplesheet position, never by their sample names.
+FAIL_RELATE=1 cohort b; note
+if [ "$RC" -ne 0 ] && grep -q "^ERROR: samplesheet rows 1 and 2: somalier relate failed" <<<"$OUT" &&
+   ! grep -q "'C[AB]'" <<<"$OUT"; then
+  pass "a failed relate in the cohort names the rows by position, not their samples"
+else
+  fail "cohort, failed relate: rc=${RC}: ${OUT}"
 fi
 # A retry with each row's file reheadered to its own name: the newer file
 # replaces the row's anchor, so no current input carries kit1 and the rows
