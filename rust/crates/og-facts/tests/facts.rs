@@ -3174,3 +3174,73 @@ fn unread_step36_leaves_an_untyped_hla_locus_not_assessed() {
     assert_eq!(st(coverage(&b, "HLA-B")[0], &["state"]), "partial");
     assert!(fact(&b, "hla", "HLA-B").is_empty());
 }
+
+/// PharmCAT's drug-level note on phenytoin and fosphenytoin (the CYP2C9 dose
+/// holds only without HLA-B*15:02) goes with each exported recommendation of
+/// those drugs; a recommendation too long to carry it keeps it as a
+/// limitation; a note PharmCAT ties to another gene stays out.
+#[test]
+fn the_phenytoin_hla_b_note_goes_with_its_exported_recommendation() {
+    let hla = "The displayed recommendation for CYP2C9 and phenytoin is ONLY valid for non-carriers of the HLA-B*15:02 high-risk allele.";
+    let hemi = "Some VCF files do not specify hemizygous (one X chromosome).";
+    let export = |name: &str, fos_rec: &str| {
+        let row = r#"{"gene":"CYP2C9","diplotype":"*1/*3","phenotype":"Intermediate Metabolizer","status":"non-normal"},"#;
+        let sections = full_sections().replacen("\"genes\":[", &format!("\"genes\":[{row}"), 1);
+        let dir = folder(name, &sections);
+        let drug = |rec: &str| {
+            format!(
+                r#"{{"messages":[
+                    {{"rule_name":"Phenytoin_HLA-B warning","exception_type":"note","matches":{{"gene":null}},"message":"{hla}"}},
+                    {{"rule_name":"G6PD hemizygous samples","exception_type":"note","matches":{{"gene":"G6PD"}},"message":"{hemi}"}}],
+                  "guidelines":[{{"annotations":[{{"classification":"Moderate","drugRecommendation":"{rec}",
+                    "genotypes":[{{"diplotypes":[{{"gene":"CYP2C9","label":"*1/*3"}}]}}]}}]}}]}}"#
+            )
+        };
+        let report = format!(
+            r#"{{"genes":{{"CYP2C9":{{"sourceDiplotypes":[
+                {{"label":"*1/*3","phenotypes":["Intermediate Metabolizer"]}}]}}}},
+              "drugs":{{"CPIC Guideline Annotation":{{
+                "phenytoin":{},"fosphenytoin":{}}}}}}}"#,
+            drug("Use approximately 25% less than typical maintenance dose."),
+            drug(fos_rec)
+        );
+        std::fs::write(dir.join(format!("pharmcat/{SAMPLE}.report.json")), report).unwrap();
+        build(SAMPLE, &dir, &panels(), &mut genome()).unwrap()
+    };
+    let b = export(
+        "pgx-drug-note",
+        "Use approximately 25% less than typical maintenance dose.",
+    );
+    let c9 = fact(&b, "pgx", "CYP2C9")[0];
+    let rows: Vec<(&str, &str)> = arr(c9, "drug_guidance")
+        .iter()
+        .map(|g| (st(g, &["drug"]), st(g, &["recommendation"])))
+        .collect();
+    let want =
+        format!("Use approximately 25% less than typical maintenance dose. PharmCAT note: {hla}");
+    assert_eq!(
+        rows,
+        [
+            ("fosphenytoin", want.as_str()),
+            ("phenytoin", want.as_str())
+        ],
+        "{c9:?}"
+    );
+    assert!(!format!("{c9:?}").contains("hemizygous"), "{c9:?}");
+    // A recommendation that fills the text limit keeps the note as a limitation.
+    let long = "x ".repeat(990);
+    let b = export("pgx-drug-note-long", long.trim());
+    let c9 = fact(&b, "pgx", "CYP2C9")[0];
+    let fos = arr(c9, "drug_guidance")
+        .iter()
+        .find(|g| st(g, &["drug"]) == "fosphenytoin")
+        .expect("fosphenytoin exported");
+    assert!(!st(fos, &["recommendation"]).contains("HLA-B"), "{fos:?}");
+    let limits = arr(c9, "limitations");
+    assert!(
+        limits.iter().any(
+            |l| matches!(l, Value::Str(t) if *t == format!("fosphenytoin: PharmCAT note: {hla}"))
+        ),
+        "{limits:?}"
+    );
+}

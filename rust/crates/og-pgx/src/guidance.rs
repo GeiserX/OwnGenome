@@ -458,16 +458,27 @@ pub fn varying_guidance_note(entry: &Guidance) -> String {
 }
 
 /// PharmCAT's caveats on `drug` from every source of the gene's guidance,
-/// best source first, leaving out those already in `shown`.
-fn message_lines<'g>(
-    all: &'g [Guidance],
-    drug: &str,
-    shown: &mut BTreeSet<&'g str>,
-) -> Vec<String> {
+/// best source first, each once.
+pub fn drug_notes<'g>(all: &'g [Guidance], drug: &str) -> Vec<&'g str> {
+    let mut seen = BTreeSet::new();
     all.iter()
         .filter(|e| e.drug.eq_ignore_ascii_case(drug))
         .flat_map(|e| &e.messages)
-        .filter(|m| shown.insert(m.as_str()))
+        .map(String::as_str)
+        .filter(|m| seen.insert(*m))
+        .collect()
+}
+
+/// The note lines of `drug`, leaving out a note already shown under the same
+/// drug: the same caveat on two drugs shows under each.
+fn message_lines<'g>(
+    all: &'g [Guidance],
+    drug: &str,
+    shown: &mut BTreeSet<(String, &'g str)>,
+) -> Vec<String> {
+    drug_notes(all, drug)
+        .into_iter()
+        .filter(|m| shown.insert((drug.to_lowercase(), m)))
         .map(|m| format!("        PharmCAT note: {m}"))
         .collect()
 }
@@ -485,8 +496,8 @@ pub fn drug_lines(
     if !matched.common.is_empty() || !matched.varying.is_empty() {
         let entries = &matched.common;
         let mut lines = vec!["    Drugs with guidance in this PharmCAT report:".to_owned()];
-        // PharmCAT's caveats on a drug, from every source, each once per gene.
-        let mut shown_messages: BTreeSet<&str> = BTreeSet::new();
+        // PharmCAT's caveats on a drug, from every source, each once per drug.
+        let mut shown_messages: BTreeSet<(String, &str)> = BTreeSet::new();
         let mut shown_drugs = BTreeSet::new();
         let mut shown_rows = BTreeSet::new();
         let mut unscoped_drugs = BTreeSet::new();

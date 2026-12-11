@@ -1090,6 +1090,18 @@ fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         let mut seen = HashSet::new();
         let mut omitted = HashSet::new();
         let mut guidance_limits = Vec::new();
+        // PharmCAT's notes on a drug (the HLA-B*15:02 prerequisite of the
+        // CYP2C9 phenytoin dose) go with its recommendation; one that does not
+        // fit there, or a drug whose guidance is left out, keeps them here,
+        // each once per drug.
+        let mut noted = HashSet::new();
+        let mut note_limits = |limits: &mut Vec<Value>, drug: &str, notes: &[&str]| {
+            for n in notes {
+                if noted.insert((drug.to_owned(), (*n).to_owned())) {
+                    limits.push(s(&clean_text(&format!("{drug}: PharmCAT note: {n}"))));
+                }
+            }
+        };
         let held = diplotype.split(" (1 of ").next().unwrap_or_default();
         if let Some(call) = calls.iter().find(|c| {
             c.gene == gene
@@ -1118,6 +1130,7 @@ fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                 {
                     continue;
                 }
+                let notes = og_pgx::guidance::drug_notes(entries, &g.drug);
                 if matching.unscoped_conflict(g) {
                     if omitted.insert((drug.clone(), src)) {
                         let note = format!(
@@ -1125,6 +1138,7 @@ fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                         );
                         ctx.warn(format!("{gene}: {note}"));
                         guidance_limits.push(s(&note));
+                        note_limits(&mut guidance_limits, &drug, &notes);
                     }
                     continue;
                 }
@@ -1142,17 +1156,24 @@ fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                     (scope, "") => format!("Population or indication: {scope}."),
                     (scope, rec) => format!("{scope}: {rec}"),
                 };
-                if !recommendation.is_empty() {
-                    if recommendation.chars().count() <= MAX_TEXT {
-                        put(&mut o, "recommendation", s(&clean_text(&recommendation)));
-                    } else {
-                        let note = format!(
-                            "{src} guidance for {drug} exceeds the export's text limit. See the PharmCAT report for the full recommendation."
-                        );
-                        ctx.warn(format!("{gene}: {note}"));
-                        guidance_limits.push(s(&note));
-                        continue;
+                let with_notes = notes.iter().fold(recommendation.clone(), |r, n| {
+                    format!("{r} PharmCAT note: {n}").trim_start().to_owned()
+                });
+                if with_notes.chars().count() <= MAX_TEXT {
+                    if !with_notes.is_empty() {
+                        put(&mut o, "recommendation", s(&clean_text(&with_notes)));
                     }
+                } else if recommendation.chars().count() <= MAX_TEXT {
+                    put(&mut o, "recommendation", s(&clean_text(&recommendation)));
+                    note_limits(&mut guidance_limits, &drug, &notes);
+                } else {
+                    let note = format!(
+                        "{src} guidance for {drug} exceeds the export's text limit. See the PharmCAT report for the full recommendation."
+                    );
+                    ctx.warn(format!("{gene}: {note}"));
+                    guidance_limits.push(s(&note));
+                    note_limits(&mut guidance_limits, &drug, &notes);
+                    continue;
                 }
                 dg.push(o);
             }
