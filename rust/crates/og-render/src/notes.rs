@@ -85,9 +85,9 @@ pub const HLA_DERIVED_NOTE: &str = "Information about alleles, not a diagnosis: 
 pub const MT_HAPLOGROUP_NOTE: &str = "The mitochondrial haplogroup follows one line only, the direct maternal line (your \
     mother, her mother and so on back): one line among the many ancestors you descend from. \
     It does not give your ethnicity or your overall ancestry.";
-pub const Y_HAPLOGROUP_NOTE: &str = "The Y haplogroup follows one line only, the direct paternal line (your father, his \
-    father and so on back): one line among the many ancestors you descend from. It does not \
-    give your ethnicity or your overall ancestry.";
+/// The Y haplogroup note: `og y tree-place` prints it under a placement, so
+/// its text lives in og-reports.
+pub use og_reports::ytree::Y_HAPLOGROUP_NOTE;
 pub const KIR_NOTE: &str = "KIR genotypes as T1K typed them. No step interprets them: they matter for transplant \
     matching and some immune conditions, not for drug guidance.";
 pub const MOSAIC_NOTE: &str = "Loss of chrY in a share of the blood cells of men, and of one chrX in women, becomes \

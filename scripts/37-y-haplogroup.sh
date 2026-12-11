@@ -163,9 +163,10 @@ else
 fi
 echo "  (Yleaf ${YLEAF_DATA_VERSION}, on its own tree, YFull v14.01)"
 echo "$TREE_LINE"
-# A Yleaf call or a placement on the current tree gets the report's note
-# (og-render notes.rs Y_HAPLOGROUP_NOTE), word for word.
-if [ "$HG" != NA ] || [[ "$TREE_LINE" == *" (level "* ]]; then
+# A Yleaf call gets the report's note (og-reports ytree.rs
+# Y_HAPLOGROUP_NOTE), word for word. A placement on the current tree prints
+# it already (og y tree-place), so it shows once.
+if [ "$HG" != NA ] && [[ "$TREE_LINE" != *" (level "* ]]; then
   echo "The Y haplogroup follows one line only, the direct paternal line (your father, his father and so on back): one line among the many ancestors you descend from. It does not give your ethnicity or your overall ancestry."
 fi
 echo "Results: ${OUT}"

@@ -793,3 +793,23 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# Intentional y-tree-place expectations: a placement on the current Y tree prints the one-line Y haplogroup note under it; a sample with no derived call (none, empty-pileup, depth-0) gets none.
+y-tree-place	big-0	stdout	a placement on the current Y tree prints the one-line Y haplogroup note under it
+y-tree-place	big-1	stdout	a placement on the current Y tree prints the one-line Y haplogroup note under it
+y-tree-place	big-2	stdout	a placement on the current Y tree prints the one-line Y haplogroup note under it
+y-tree-place	big-3	stdout	a placement on the current Y tree prints the one-line Y haplogroup note under it
+y-tree-place	big-deep	stdout	a placement on the current Y tree prints the one-line Y haplogroup note under it
+y-tree-place	blocked	stdout	a placement on the current Y tree prints the one-line Y haplogroup note under it
+y-tree-place	contigs	stdout	a placement on the current Y tree prints the one-line Y haplogroup note under it
+y-tree-place	deep	stdout	a placement on the current Y tree prints the one-line Y haplogroup note under it
+y-tree-place	marks	stdout	a placement on the current Y tree prints the one-line Y haplogroup note under it
+y-tree-place	marks-depth-1	stdout	a placement on the current Y tree prints the one-line Y haplogroup note under it
+y-tree-place	nocall	stdout	a placement on the current Y tree prints the one-line Y haplogroup note under it
+y-tree-place	nocall-depth-5	stdout	a placement on the current Y tree prints the one-line Y haplogroup note under it
+y-tree-place	odd	stdout	a placement on the current Y tree prints the one-line Y haplogroup note under it
+y-tree-place	onesite	stdout	a placement on the current Y tree prints the one-line Y haplogroup note under it
+y-tree-place	outvoted	stdout	a placement on the current Y tree prints the one-line Y haplogroup note under it
+y-tree-place	split	stdout	a placement on the current Y tree prints the one-line Y haplogroup note under it
+y-tree-place	twosingles	stdout	a placement on the current Y tree prints the one-line Y haplogroup note under it
+y-tree-place	unblocked	stdout	a placement on the current Y tree prints the one-line Y haplogroup note under it

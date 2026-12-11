@@ -109,6 +109,13 @@ process MITO_HAPLOGROUP {
         --input "${chrm_vcf}" \\
         --output "${meta.id}_haplogroup.txt" \\
         --extend-report
+    # The haplogroup and the reports' note under it (og-render notes.rs
+    # MT_HAPLOGROUP_NOTE), word for word, as step 12 prints them.
+    if [ -s "${meta.id}_haplogroup.txt" ]; then
+        echo "Haplogroup:"
+        head -5 "${meta.id}_haplogroup.txt"
+        echo "The mitochondrial haplogroup follows one line only, the direct maternal line (your mother, her mother and so on back): one line among the many ancestors you descend from. It does not give your ethnicity or your overall ancestry."
+    fi
     REPORTED=\$( { haplogrep3 --version 2>&1 || true; } | awk '!v && match(\$0, /[0-9]+\\.[0-9]+(\\.[0-9]+)*/) { v = substr(\$0, RSTART, RLENGTH) } END { print (v != "" ? v : "unknown") }')
 
     cat <<-END_VERSIONS > versions.yml
