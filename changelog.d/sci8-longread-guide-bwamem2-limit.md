@@ -1,0 +1,1 @@
+- Correct the long-read guide: step 2a (BWA-MEM2) does not work with long reads because it expects paired-end short reads, not because of a 500 bp read-length limit. Use step 2b (minimap2 with `map-ont` or `map-hifi`) instead.
