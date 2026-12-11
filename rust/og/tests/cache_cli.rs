@@ -811,3 +811,32 @@ fn token_presence_prints_what_the_token_saw_of_each_declared_file() {
     assert_eq!(rc, 2, "{err}");
     assert!(err.contains("--presence is for token"), "{err}");
 }
+
+#[test]
+fn a_token_needs_no_output_and_sees_a_missing_required_input_absent() {
+    let d = scratch("token-no-out");
+    let g = genome(&d.0);
+    let reads = format!("reads={}", g.join("S1/reads.txt").display());
+    let gone = format!("gone={}", g.join("S1/gone.txt").display());
+    let (rc, out, err) = og_raw(
+        &g,
+        None,
+        &[
+            "token",
+            "--presence",
+            "--step",
+            "99",
+            "--recipe",
+            "1",
+            "--in",
+            &reads,
+            "--in",
+            &gone,
+        ],
+    );
+    assert_eq!(rc, 0, "{err}");
+    assert!(
+        out.contains("present reads\n") && out.contains("absent gone\n"),
+        "{out}"
+    );
+}

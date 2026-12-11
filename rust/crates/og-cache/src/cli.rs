@@ -19,7 +19,8 @@ hit: exit 0 when every output is the one these inputs make, 1 when the step must
      prints the token of the inputs as they are now (each file, each index beside it and each declared
      absence, with its bytes and its receipt), for seal's --token, and on a hit of legacy outputs
      (adopted, or made from a legacy input) a second line, legacy.
-token: print hit's token alone, exit 0; a step takes it before it reads anything. --presence adds one
+token: print hit's token alone, exit 0; a step takes it before it reads anything. It needs no --out: a run
+     may only bind what a later part of the step reads. --presence adds one
      line per declared file and per index beside one (ROLE#LABEL), \"present ROLE\" or \"absent ROLE\", as
      the token saw them: a step builds its arguments from these and never looks at the disk again.
      A required input that is absent is printed absent by token; hit and seal refuse it (exit 2).
@@ -91,6 +92,9 @@ struct Built {
     token: Option<String>,
     presence: bool,
     stage: bool,
+    /// How many outputs: a token needs none (a run that only binds what a
+    /// later part reads), a hit and a seal at least one.
+    outs: usize,
 }
 
 fn build(args: &[String]) -> Result<Built, String> {
@@ -222,15 +226,13 @@ fn build(args: &[String]) -> Result<Built, String> {
             }
         };
     }
-    if outs == 0 {
-        return Err("at least one --out is required".into());
-    }
     Ok(Built {
         act,
         adopted,
         token,
         presence,
         stage: stage.is_some(),
+        outs,
     })
 }
 
@@ -303,10 +305,14 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 token,
                 presence,
                 stage,
+                outs,
             } = match build(rest) {
                 Ok(x) => x,
                 Err(e) => return usage_error(err, &e),
             };
+            if verb != Some("token") && outs == 0 {
+                return usage_error(err, "at least one --out is required");
+            }
             if verb != Some("seal") && (adopted || token.is_some()) {
                 return usage_error(err, "--adopted and --token are for seal");
             }
