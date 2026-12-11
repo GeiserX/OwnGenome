@@ -3174,3 +3174,48 @@ fn unread_step36_leaves_an_untyped_hla_locus_not_assessed() {
     assert_eq!(st(coverage(&b, "HLA-B")[0], &["state"]), "partial");
     assert!(fact(&b, "hla", "HLA-B").is_empty());
 }
+
+/// PharmCAT called CYP2C19 *38/*38 and pypgx (step 32) *1/*2 with a
+/// duplication: the export's CYP2C19 fact and every drug guidance it carries
+/// say the call is not confirmed, at medium confidence.
+#[test]
+fn a_gene_the_two_pgx_callers_disagree_on_is_exported_as_not_confirmed() {
+    let (plain, _) = run("pgx-agree", &full_sections());
+    let c19 = fact(&plain, "pgx", "CYP2C19")[0];
+    assert_eq!(st(c19, &["confidence", "level"]), "high", "{c19:?}");
+    let conflict = full_sections().replacen(
+        r#""depth_check":{"status":"ok"}"#,
+        r#""depth_check":{"status":"ok"},
+            "comparison":{"conflicts":1,"one_tool_only":0,"concordant":0,
+                "conflict_genes":[{"gene":"CYP2C19","pharmcat":"*38/*38","pypgx":"*1/*2"}]},
+            "cnv_call":{"CYP2C19":"WholeDup1"}"#,
+        1,
+    );
+    assert_ne!(conflict, full_sections(), "the pypgx section changed");
+    let (b, _) = run("pgx-disagree", &conflict);
+    let c19 = fact(&b, "pgx", "CYP2C19")[0];
+    assert_eq!(st(c19, &["value", "diplotype"]), "*38/*38");
+    assert_eq!(st(c19, &["confidence", "level"]), "medium", "{c19:?}");
+    let said = "pypgx (step 32) called CYP2C19 *1/*2 (copy-number call WholeDup1)";
+    assert!(st(c19, &["confidence", "basis"]).contains(said), "{c19:?}");
+    let limits = arr(c19, "limitations");
+    assert!(
+        limits.first().is_some_and(
+            |l| matches!(l, Value::Str(t) if t.contains(said) && t.contains("not confirmed"))
+        ),
+        "{limits:?}"
+    );
+    let guidance = arr(c19, "drug_guidance");
+    assert!(!guidance.is_empty(), "{c19:?}");
+    for g in guidance {
+        assert!(
+            st(g, &["recommendation"]).starts_with(&format!("Not confirmed: {said}")),
+            "{g:?}"
+        );
+    }
+    // Another gene keeps its confidence.
+    assert_eq!(
+        st(fact(&b, "pgx", "CYP3A4")[0], &["confidence", "level"]),
+        st(fact(&plain, "pgx", "CYP3A4")[0], &["confidence", "level"])
+    );
+}

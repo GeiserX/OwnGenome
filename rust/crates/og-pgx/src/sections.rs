@@ -192,6 +192,8 @@ pub struct Comparison {
     pub called_by: &'static str,
     pub pharmcat_phenotype: String,
     pub pypgx_phenotype: String,
+    /// pypgx's non-normal copy-number call ([`PypgxCall::structural`]).
+    pub pypgx_structural: Option<String>,
 }
 
 impl Comparison {
@@ -275,6 +277,7 @@ pub(crate) fn compare_with_core_hold(
             called_by,
             pharmcat_phenotype: c.map(GeneCall::shown).unwrap_or_default(),
             pypgx_phenotype: pg_phen,
+            pypgx_structural: pg.and_then(|p| p.structural()).map(str::to_owned),
         });
     }
     rows
@@ -282,8 +285,10 @@ pub(crate) fn compare_with_core_hold(
 
 /// The line for a gene both tools called with different diplotypes (a
 /// comparison row `No`). PharmCAT's guidance stays PharmCAT's, marked as not
-/// confirmed. A WARNING unless both phenotypes are normal; the whole warning
-/// sits on one line, the one the summary keeps.
+/// confirmed. A WARNING unless both phenotypes are normal and pypgx saw no
+/// copy-number change (a deletion, duplication or hybrid can sit under a
+/// normal-looking phenotype); the whole warning sits on one line, the one
+/// the summary keeps.
 fn conflict_line(r: &Comparison, guidance: &GuidanceMap, related: &Related) -> String {
     let gene = &r.gene;
     let phen = |p: &str| {
@@ -295,7 +300,14 @@ fn conflict_line(r: &Comparison, guidance: &GuidanceMap, related: &Related) -> S
     };
     let (pc, pc_phen) = (&r.pharmcat, phen(&r.pharmcat_phenotype));
     let (pg, pg_phen) = (&r.pypgx, phen(&r.pypgx_phenotype));
-    if is_normal(&r.pharmcat_phenotype) && is_normal(&r.pypgx_phenotype) {
+    let structural = r
+        .pypgx_structural
+        .as_deref()
+        .map_or(String::new(), |c| format!(", copy-number call {c}"));
+    if is_normal(&r.pharmcat_phenotype)
+        && is_normal(&r.pypgx_phenotype)
+        && r.pypgx_structural.is_none()
+    {
         return format!(
             "  NOTE: PharmCAT called {gene} {pc} ({pc_phen}) and pypgx (step 32) called {pg} ({pg_phen}): the diplotypes differ, both phenotypes are normal."
         );
@@ -307,7 +319,7 @@ fn conflict_line(r: &Comparison, guidance: &GuidanceMap, related: &Related) -> S
         format!("PharmCAT's guidance for {}", names.join(", "))
     };
     format!(
-        "  WARNING: PharmCAT and pypgx (step 32) disagree on {gene}: PharmCAT called {pc} ({pc_phen}), pypgx called {pg} ({pg_phen}). {what} is not confirmed by pypgx: confirm {gene} with a clinical test before acting on it."
+        "  WARNING: PharmCAT and pypgx (step 32) disagree on {gene}: PharmCAT called {pc} ({pc_phen}), pypgx called {pg} ({pg_phen}{structural}). {what} is not confirmed by pypgx: confirm {gene} with a clinical test before acting on it."
     )
 }
 
@@ -955,6 +967,7 @@ mod tests {
             PypgxCall {
                 diplotype: "*38/*38".to_owned(),
                 phenotype: "Normal Metabolizer".to_owned(),
+                cnv: String::new(),
             },
         )]);
         let calls = [call];
@@ -989,6 +1002,7 @@ mod tests {
             PypgxCall {
                 diplotype: "*1/*2".to_owned(),
                 phenotype: "Intermediate Metabolizer".to_owned(),
+                cnv: String::new(),
             },
         );
         let rows = compare(std::slice::from_ref(&call), &pypgx);
