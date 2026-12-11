@@ -129,6 +129,48 @@ fn stale_and_failed_inputs_are_visible_in_both_reports() {
     });
 }
 
+/// Step 05's AnnotSV status reaches the summary: with no classification the
+/// class 4-5 count is null and both reports say unavailable; with SVs AnnotSV
+/// left without a class both reports say how many. Each summary validates
+/// against tests/schema/summary.schema.json (with_reports checks it).
+#[test]
+fn an_annotsv_status_summary_validates_and_both_reports_read_it() {
+    const HEADER: &str = "AnnotSV_ID\tSV_chrom\tSV_start\tSV_end\tSV_length\tSV_type\tGene_name\tACMG_class\tCaller\tExon_edge\tPopulation_AF\tCommon\n";
+    for (case, checked, status, want) in [
+        (
+            "annotsv-unavailable",
+            HEADER,
+            Some("unavailable\t12\t0\t12"),
+            "unavailable (AnnotSV produced no classification of 12 SVs)",
+        ),
+        (
+            "annotsv-empty-no-status",
+            "",
+            None,
+            "unavailable (AnnotSV produced no classification table)",
+        ),
+        (
+            "annotsv-unannotated",
+            HEADER,
+            Some("classified\t12\t10\t2"),
+            "AnnotSV left 2 of 12 SVs unannotated",
+        ),
+    ] {
+        let sample = Sample::new(case, "S");
+        sample.put("annotsv/S_sv_class4_5_checked.tsv", checked);
+        if let Some(row) = status {
+            sample.put(
+                "annotsv/S_annotsv_status.tsv",
+                format!("status\tinput_svs\tannotated_svs\tunannotated_svs\n{row}\n"),
+            );
+        }
+        with_reports(&sample, |txt, html| {
+            has(txt, &[want]);
+            has(html, &[want]);
+        });
+    }
+}
+
 #[test]
 fn both_reports_give_the_couple_the_same_findings_and_risk() {
     let couple = Sample::new("report-couple", "B");

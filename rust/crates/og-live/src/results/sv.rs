@@ -130,6 +130,13 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     _ => cell(val(a, "count")),
                 },
             );
+            // The SVs AnnotSV left without a class are not in that count:
+            // the card says how many, as both reports do.
+            if truthy(a)
+                && let Some(line) = annotsv::unannotated_line(&D::new(a, "sections.annotsv.data"))?
+            {
+                out.lines.push(line);
+            }
             let mut rows = Vec::new();
             for x in array(a, "rows")? {
                 object_row(x)?;
@@ -1600,5 +1607,40 @@ mod tests {
         );
         assert!(!shown.attention);
         assert!(findings_of(&summary).is_empty());
+    }
+
+    /// AnnotSV classified the SVs but left some without a class: those are
+    /// not in the class 4-5 count, and the live card says how many, as both
+    /// reports do; none left, no line.
+    #[test]
+    fn live_sv_card_says_how_many_svs_annotsv_left_unannotated() {
+        let data = |left: u32| {
+            parse(&format!(
+                r#""annotsv": {{"state": "ok", "data": {{"count": 0, "consensus": null, "rows": [], "downgraded": [],
+                "single_caller": 0, "exon_edge": 0, "exon_edge_checked": true, "common": 0,
+                "annotsv_status": "classified", "input_svs": 12, "unannotated_svs": {left},
+                "unavailable": null}}}}"#
+            ))
+        };
+        let shown = card("structural-variants", &data(2)).unwrap();
+        assert!(
+            shown.lines.contains(
+                &"AnnotSV left 2 of 12 SVs unannotated: they have no class, so they are not in this count"
+                    .to_owned()
+            ),
+            "{:?}",
+            shown.lines
+        );
+        assert!(
+            shown
+                .facts
+                .contains(&strings(["AnnotSV class 4 and 5", "0"]))
+        );
+        let none = card("structural-variants", &data(0)).unwrap();
+        assert!(
+            !none.lines.iter().any(|l| l.contains("unannotated")),
+            "{:?}",
+            none.lines
+        );
     }
 }

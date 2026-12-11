@@ -261,8 +261,8 @@ pub fn unavailable(d: &D<'_>) -> Result<Option<String>, Malformed> {
 }
 
 /// The input SVs AnnotSV left unannotated, as a line, when step 05's
-/// status counts any.
-fn unannotated_line(d: &D<'_>) -> Result<Option<String>, Malformed> {
+/// status counts any. Both reports and the live SV card show it.
+pub fn unannotated_line(d: &D<'_>) -> Result<Option<String>, Malformed> {
     let (Some(left), Some(input)) = (d.opt("unannotated_svs")?, d.opt("input_svs")?) else {
         return Ok(None);
     };
