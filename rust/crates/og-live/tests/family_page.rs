@@ -525,6 +525,35 @@ fn pair_problems(page: &Value) -> Vec<String> {
     out
 }
 
+/// Step 38's compound-het table for a `1/2` child with no parent call
+/// (tests/live/compound_het_no_parent_call.tsv, which
+/// rust/crates/og-steps/tests/rv_family_trio_calls.rs checks is what the
+/// step writes) reaches family.json with no origin and phase in trans;
+/// tests/live/family_comphet_origin.js draws it.
+#[test]
+fn family_json_keeps_a_pair_with_no_parent_origin() {
+    let root = genome();
+    let d = root.join("family_a");
+    fs::copy(
+        repo().join("tests/live/compound_het_no_parent_call.tsv"),
+        d.join("compound_het.tsv"),
+    )
+    .unwrap();
+    let page = family_page("family_a", &d).unwrap();
+    let kid: Vec<(&str, &str, &str)> = list(at(&page, &["compound_het"]))
+        .iter()
+        .filter(|r| st(at(r, &["child"])) == "kid")
+        .map(|r| {
+            (
+                st(at(r, &["a_from"])),
+                st(at(r, &["b_from"])),
+                st(at(r, &["phase"])),
+            )
+        })
+        .collect();
+    assert_eq!(kid, [(".", ".", "in trans")], "{}", show(&page));
+}
+
 #[test]
 fn stretches_and_trio_tables_as_the_steps_wrote_them() {
     let page = family_page("DEMO-FAMILY", &demo()).unwrap();

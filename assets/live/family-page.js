@@ -413,9 +413,12 @@
       var ch = (f.compound_het || []).filter(function (r) { return r.child === c.child; });
       add(d, el('h3', {}, 'Compound-het pairs'));
       if (ch.length) {
-        add(d, el('p', { 'class': 'dim' }, 'Two candidate variants in one gene, in trans first: one from each parent.'));
+        add(d, el('p', { 'class': 'dim' }, 'Two candidate variants in one gene, in trans first: in trans, the two sit on different ' +
+          'copies of the gene (one from each parent, or the two ALTs of one call); in cis, both on the copy from one parent. ' +
+          'From is unknown where no sequenced parent has a call at the variant.'));
+        var origin = function (v) { return !v || v === '.' ? 'unknown' : v; };
         add(d, U.table({ columns: ['Gene', 'Phase', 'Variant A', 'From', 'Variant B', 'From'],
-          rows: ch.map(function (r) { return [r.gene, r.phase, r.variant_a, r.a_from, r.variant_b, r.b_from]; }) }, 8));
+          rows: ch.map(function (r) { return [r.gene, r.phase, r.variant_a, origin(r.a_from), r.variant_b, origin(r.b_from)]; }) }, 8));
       } else {
         add(d, el('p', { 'class': 'dim', 'data-trio': 'compound_het' }, empty(c.child, 'compound_het', 'compound_het.tsv')));
       }

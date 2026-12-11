@@ -702,6 +702,15 @@ fn a_two_alt_call_is_in_trans_when_the_parents_have_no_call() {
         ]],
         "a 1/2 child with no parent call: one pair in trans"
     );
+    // The live family page's test draws this very table
+    // (tests/live/family_comphet_origin.js).
+    let live = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../tests/live/compound_het_no_parent_call.tsv");
+    assert_eq!(
+        fs::read_to_string(out.join("compound_het.tsv")).unwrap(),
+        fs::read_to_string(live).unwrap(),
+        "tests/live/compound_het_no_parent_call.tsv is what step 38 writes"
+    );
     // The summary defines in trans by the copies, not by the parents: no
     // parent is known to have passed either ALT on here.
     let md = fs::read_to_string(out.join("family_report.md")).unwrap();
