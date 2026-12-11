@@ -291,6 +291,7 @@ param	minimap2_index	-	-	-	-	stable	-	-
 param	intervals	-	-	-	-	stable	-	-
 param	model_type	-	-	-	-	stable	-	-
 param	capture_bed	-	-	-	-	stable	-	-
+param	capture_bed_panel	-	-	-	-	stable	-	-
 param	sex_check	-	-	-	-	stable	-	-
 param	reference	-	-	-	-	stable	-	-
 param	clinvar	-	-	-	-	stable	-	-

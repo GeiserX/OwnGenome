@@ -532,6 +532,36 @@ data_file() {
   [ -s "$out" ]
 }
 
+# check_capture_bed BED: does an exome's capture BED fit the GRCh38 reference?
+# Steps 03 and 16b run it before their caller reads the BED, as main.nf does
+# for --capture_bed. Contig names do not tell the build (hg19 and hg38 both
+# name chr1..chrX), so it stops (exit 1, ERROR on stderr) a BED with an
+# interval past its contig's end in REF_FASTA's .fai, or a header that names
+# an older build (scripts/lib/capture-bed-check.sh). A GRCh37/hg19 BED with
+# neither still passes that: it then warns, and goes on, when fewer than a
+# quarter of the BED's bases lie on GENCODE's GRCh38 exons
+# (scripts/lib/capture-bed-exons.sh; data file gencode_exons). CAPTURE_BED_PANEL=1
+# skips that warning for a panel of non-coding regions.
+check_capture_bed() {
+  local bed=$1 why exons note
+  if [ ! -s "${REF_FASTA}.fai" ]; then
+    echo "WARNING: ${REF_FASTA}.fai not found: the build of CAPTURE_BED is checked from its header only." >&2
+  fi
+  if ! why=$(bash "${PGP_ROOT}/scripts/lib/capture-bed-check.sh" "$bed" "${REF_FASTA}.fai"); then
+    echo "ERROR: ${why:-cannot read CAPTURE_BED ${bed}}" >&2
+    return 1
+  fi
+  [ "${CAPTURE_BED_PANEL:-0}" != 1 ] || return 0
+  if ! exons=$(data_file gencode_exons); then
+    echo "NOTE: GENCODE's exons (${exons}) are not installed, so the share of CAPTURE_BED on exons, which flags a BED of another build that fits GRCh38's contigs, is not checked. ./scripts/setup.sh installs them." >&2
+    return 0
+  fi
+  if note=$(bash "${PGP_ROOT}/scripts/lib/capture-bed-exons.sh" "$bed" "$exons") && [ -n "$note" ]; then
+    echo "WARNING: ${note}" >&2
+  fi
+  return 0
+}
+
 # install_data_file NAME: download and check (or, for cytoband, copy from
 # assets/reference) and store data file NAME unless it is installed. Progress
 # goes to stderr. Returns 1 when it cannot.

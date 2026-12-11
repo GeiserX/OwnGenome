@@ -267,6 +267,45 @@ workflow {
                 error "--capture_bed: " + (build_out.toString().trim() ?:
                       "${params.capture_bed}: ${build_err.toString().trim()}")
             }
+            // A GRCh37/hg19 BED whose intervals all fit GRCh38's contigs, under
+            // a header that names no build, passes that check. Its targets
+            // then sit where GRCh37 has the exons. With --gencode_exons,
+            // scripts/lib/capture-bed-exons.sh, which steps 03 and 16b also
+            // run, warns when fewer than a quarter of its bases lie on
+            // GENCODE's exons. The run goes on: --capture_bed_panel names a
+            // panel of non-coding regions, which skips the warning.
+            if (!params.capture_bed_panel && !params.gencode_exons) {
+                log.info "NOTE: --capture_bed: without --gencode_exons the share of its bases on GENCODE's exons, " +
+                         "which flags a BED of another build that fits GRCh38's contigs, is not checked."
+            }
+            if (!params.capture_bed_panel && params.gencode_exons) {
+                def exons = file(params.gencode_exons, checkIfExists: true)
+                def exons_copy = java.nio.file.Files.createTempFile('capture-bed-exons',
+                    exons.name.endsWith('.gz') ? '.bed.gz' : '.bed')
+                exons_copy.toFile().deleteOnExit()
+                exons.withInputStream { s ->
+                    java.nio.file.Files.copy(s, exons_copy, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                }
+                def overlap = ['bash', "${projectDir}/scripts/lib/capture-bed-exons.sh", '-',
+                               exons_copy.toString(), params.capture_bed.toString()].execute()
+                def overlap_out = new StringBuilder()
+                def overlap_err = new StringBuilder()
+                // It prints at its end only, so writing all of stdin first
+                // cannot block on its output.
+                try {
+                    overlap.outputStream.withWriter('UTF-8') { w -> w << bed_text }
+                } catch (IOException ignored) {
+                    // it stopped before reading all of it; its exit status says why
+                }
+                overlap.waitForProcessOutput(overlap_out, overlap_err)
+                java.nio.file.Files.deleteIfExists(exons_copy)
+                if (overlap.exitValue() != 0) {
+                    log.warn "--capture_bed: the share of its bases on GENCODE's exons is not checked: " +
+                             overlap_err.toString().trim()
+                } else if (overlap_out.toString().trim()) {
+                    log.warn "--capture_bed: " + overlap_out.toString().trim()
+                }
+            }
         }
         def dropped = exome_dropped(tools_list)
         if (dropped) {

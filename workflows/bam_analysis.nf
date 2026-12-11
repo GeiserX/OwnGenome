@@ -25,6 +25,7 @@ include { STRANGER         } from '../modules/local/stranger/main'
 include { STRANGER_RFC1    } from '../modules/local/stranger/main'
 include { TELOMERE_HUNTER  } from '../modules/local/telomere_hunter/main'
 include { MOSDEPTH         } from '../modules/local/mosdepth/main'
+include { thin_exome_warning } from '../modules/local/mosdepth/main'
 include { MITO_VARIANTS    } from '../modules/local/mito_variants/main'
 include { MITO_VARIANTS_ANNOTATE } from '../modules/local/mito_variants/main'
 include { MITO_DELETIONS   } from '../modules/local/mito_variants/main'
@@ -208,6 +209,17 @@ workflow BAM_ANALYSIS {
         ch_mosdepth_depth = MOSDEPTH.out.summary.join(MOSDEPTH.out.global_dist)
         ch_mosdepth_regions = MOSDEPTH.out.regions_bed
         ch_versions       = ch_versions.mix(MOSDEPTH.out.versions)
+        // An exome under 10x over its capture regions: calls there are
+        // uncertain. The run's log says so, as step 16b's output does; the
+        // task's own stderr is not shown for a task that succeeds.
+        if (params.capture_bed) {
+            MOSDEPTH.out.summary.subscribe { meta, summary ->
+                def thin = thin_exome_warning(summary)
+                if (thin) {
+                    log.warn "${meta.id}: mosdepth: ${thin}"
+                }
+            }
+        }
     }
 
     //

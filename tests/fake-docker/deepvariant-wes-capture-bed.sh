@@ -9,6 +9,14 @@
 #                       --capture_bed
 #   with INTERVALS      refused (exit 2): both set the regions
 #   missing BED         refused (exit 1) before DeepVariant runs
+#   another build       a chr-named BED with an interval past chr1's end in
+#                       the reference, or a track line declaring db=hg19:
+#                       refused (exit 1) before any container starts
+#   few bases on exons  with GENCODE's exons installed, a BED that fits the
+#                       contigs but lies off the exons (an hg19 BED) gets a
+#                       WARNING and is still called; CAPTURE_BED_PANEL=1 (a
+#                       non-coding panel) skips the warning; a BED on the
+#                       exons gets none
 #   MODEL_TYPE=WGS      CAPTURE_BED is not read
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
@@ -95,6 +103,50 @@ output_has wes-both 'INTERVALS and CAPTURE_BED both set'
 run_expect 1 wes-missing env MODEL_TYPE=WES CAPTURE_BED="${GENOME_DIR}/reference/none.bed" "${SCRIPTS}/03-deepvariant.sh" sample1 female
 output_has wes-missing 'CAPTURE_BED not found'
 [ -z "$(dv_line)" ] || fail "DeepVariant ran after a refused CAPTURE_BED: $(dv_line)"
+
+# --- a BED of another build: refused before any container starts --------------
+# chr-named, as hg19 kit BEDs are: an interval past chr1's end in the reference,
+# or a track line that declares hg19
+HG19="${GENOME_DIR}/reference/kit_hg19.bed"
+printf 'chr1\t1000\t2000\nchr1\t249200000\t249200200\n' > "$HG19"
+TAGGED="${GENOME_DIR}/reference/kit_db_hg19.bed"
+printf 'track name=kit db=hg19\nchr1\t1000\t2000\n' > "$TAGGED"
+for c in hg19 db-hg19; do
+  : > "$FAKE_DOCKER_LOG"
+  rm -f "${GENOME_DIR}/sample1/vcf/sample1.vcf.gz"
+  if [ "$c" = hg19 ]; then
+    run_expect 1 "wes-$c" env MODEL_TYPE=WES CAPTURE_BED="$HG19" "${SCRIPTS}/03-deepvariant.sh" sample1 female
+    output_has "wes-$c" 'ERROR: capture BED .*end past the end of their contig in the reference, the first chr1:249200000-249200200'
+  else
+    run_expect 1 "wes-$c" env MODEL_TYPE=WES CAPTURE_BED_PANEL=1 CAPTURE_BED="$TAGGED" "${SCRIPTS}/03-deepvariant.sh" sample1 female
+    output_has "wes-$c" 'ERROR: capture BED .*its header declares another build'
+  fi
+  if grep -q '^run ' "$FAKE_DOCKER_LOG"; then
+    fail "a container started for a CAPTURE_BED of another build ($c): $(grep '^run ' "$FAKE_DOCKER_LOG" | head -2)"
+  fi
+  [ ! -e "${GENOME_DIR}/sample1/vcf/sample1.vcf.gz" ] || fail "a CAPTURE_BED of another build ($c) left a VCF"
+done
+
+# --- the share of the BED on GENCODE's exons ------------------------------------
+# Not installed (the runs above): a NOTE says it is not checked.
+output_has wes-bed "NOTE: GENCODE's exons .* are not installed"
+GENCODE_RELEASE=$(sed -n 's/^GENCODE_RELEASE=//p' "${REPO_ROOT}/versions.env" | tr -d '"')
+printf 'chr1\t900\t2100\tEXON1\n' > "${GENOME_DIR}/reference/gencode.v${GENCODE_RELEASE}.basic.exons.bed"
+# Inside chr1 in GRCh38, header without a build, but off the exons: warned of,
+# and still called on its regions
+FITS="${GENOME_DIR}/reference/kit_hg19_fits.bed"
+printf 'chr1\t5000000\t5001000\n' > "$FITS"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 wes-fits env MODEL_TYPE=WES CAPTURE_BED="$FITS" "${SCRIPTS}/03-deepvariant.sh" sample1 female
+output_has wes-fits "WARNING: capture BED ${FITS}: only 0.0% of its bases \(0 of 1000 bp"
+grep -qF -- '--regions /pgp/capture.bed ' <<<"$(dv_line)" || fail "a BED off the exons was not called on its regions: $(dv_line)"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 wes-panel env MODEL_TYPE=WES CAPTURE_BED_PANEL=1 CAPTURE_BED="$FITS" "${SCRIPTS}/03-deepvariant.sh" sample1 female
+output_lacks wes-panel "GENCODE"
+[ -n "$(dv_line)" ] || fail "CAPTURE_BED_PANEL=1: DeepVariant did not run"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 wes-on-exons env MODEL_TYPE=WES CAPTURE_BED="$BED" "${SCRIPTS}/03-deepvariant.sh" sample1 female
+output_lacks wes-on-exons 'WARNING|NOTE: GENCODE'
 
 # --- a whole genome does not read CAPTURE_BED ------------------------------------
 : > "$FAKE_DOCKER_LOG"

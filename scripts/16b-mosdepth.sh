@@ -143,14 +143,9 @@ if [ -n "${CAPTURE_BED:-}" ]; then
     exit 1
   fi
   # A GRCh37/hg19 kit BED has chr names too: stop one whose intervals run
-  # past the reference's contig ends or whose header names an older build.
-  if [ ! -s "${REF_FASTA}.fai" ]; then
-    echo "WARNING: ${REF_FASTA}.fai not found: the build of CAPTURE_BED is checked from its header only." >&2
-  fi
-  if ! why=$(bash "${PGP_ROOT}/scripts/lib/capture-bed-check.sh" "$CAPTURE_BED" "${REF_FASTA}.fai"); then
-    echo "ERROR: ${why:-cannot read CAPTURE_BED ${CAPTURE_BED}}" >&2
-    exit 1
-  fi
+  # past the reference's contig ends or whose header names an older build,
+  # and warn when few of its bases lie on GENCODE's exons (common.sh).
+  check_capture_bed "$CAPTURE_BED" || exit 1
   # Compute container-relative path for the BED file
   CAPTURE_BED_REL="${CAPTURE_BED#"${GENOME_DIR}/"}"
   BY_FLAG="/genome/${CAPTURE_BED_REL}"
@@ -173,13 +168,11 @@ run_in --cpus "${THREADS}" --memory 4g \
 
 # An exome read under 10x over its capture regions: calls there are
 # uncertain. Say so here, as the reports and og facts do; low depth alone does
-# not tell the cause.
+# not tell the cause. bin/thin-exome-warning holds the text the Nextflow
+# workflow logs for MOSDEPTH too.
 if [ -n "${CAPTURE_BED:-}" ]; then
-  on_target=$(awk -F'\t' '$1 == "total_region" {m = $4} END {print m}' \
-    "${OUTPUT_DIR}/${SAMPLE}.mosdepth.summary.txt" 2>/dev/null || true)
-  if [ -n "$on_target" ] && awk -v m="$on_target" 'BEGIN {exit !(m + 0 < 10)}'; then
-    echo "WARNING: the mean depth over the capture regions is ${on_target}x, under 10x, where an exome usually reads 50x or more, so calls there are uncertain. Low depth there has more than one cause: too little sequencing, a capture that did not work, or a capture BED from another build than the reads (a GRCh37/hg19 BED on this GRCh38 run). Check the build of the BED, and if it is not GRCh38, call the exome again with the kit's GRCh38 BED (docs/wes-guide.md)." >&2
-  fi
+  thin=$(bash "${PGP_ROOT}/bin/thin-exome-warning" "${OUTPUT_DIR}/${SAMPLE}.mosdepth.summary.txt")
+  [ -z "$thin" ] || echo "WARNING: ${thin}" >&2
 fi
 
 rm -f "$CALLABLE" "$CALLABLE_EXONS"

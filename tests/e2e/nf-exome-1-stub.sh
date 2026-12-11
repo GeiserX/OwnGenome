@@ -22,7 +22,13 @@
 #      chr-named BED of another build: an interval past the end of its
 #      contig in the reference (also served over HTTP, as a BED in object
 #      storage is read), a header that names hg19, or a track line that
-#      declares db=hg19 while its description names hg38.
+#      declares db=hg19 while its description names hg38;
+#   5. the exome's thin-depth warning in the run's log (the stub's summary
+#      reads 0x over the capture regions), not for a whole genome;
+#   6. with --gencode_exons, a capture BED that fits the reference's contigs
+#      but lies off the exons (as an hg19 BED does) is warned of and the run
+#      goes on; --capture_bed_panel skips the warning; a BED on the exons gets
+#      none.
 # The options checked in 1 and 3 are built by one function per module that
 # both the script and the stub call, so a change to what runs shows here.
 # The stubs only touch files; nothing here needs a database or an image.
@@ -108,6 +114,11 @@ done
 check "WES: MITO_VARIANTS still runs" test -n "$(grep -E '[ :>]MITO_VARIANTS ' "${DIR}/run.log")"
 check "WES: SURVIVOR_MERGE still runs" test -n "$(grep -E '[ :>]SURVIVOR_MERGE ' "${DIR}/run.log")"
 check "WES: the mito line says what is not run" has 'mito_variants: not run: exome: the mtDNA copy number' "$LOG"
+check "WES: the log warns of the thin exome from MOSDEPTH's summary" \
+  has 'ex1: mosdepth: the mean depth over the capture regions is 0.00x, under 10x' "$LOG"
+check "WES: the thin-exome warning names the possible causes" has 'Low depth there has more than one cause' "$LOG"
+check "WES: without --gencode_exons the share of exons is not checked" \
+  has "without --gencode_exons the share of its bases on GENCODE's exons" "$LOG"
 check "WES: no mtDNA copy number is published" test -z "$(find "${DIR}/out/ex1" -name '*_mtdna_copies.tsv' 2>/dev/null)"
 
 # --- 2. an exome where CNVpytor was one of survivor_merge's two callers ------------------
@@ -132,6 +143,7 @@ check "WGS: indexcov runs" test -e "${DIR}/out/ex1/ex1_sex_check.tsv"
 QC_SH=$(task_sh 'sex_check_reason')
 check "WGS: SAMPLE_QC gets mosdepth's regions" test -n "$QC_SH" -a -e "$(dirname "${QC_SH:-/x}")/ex1.regions.bed.gz"
 check "WGS: no not-run line" test -z "$(exome_line)"
+check "WGS: no thin-exome warning" lacks 'mean depth over the capture regions' "$LOG"
 for p in CNVPYTOR ROH TELOMERE_HUNTER ARCHAIC_GENOTYPES MOCHA_PREP VIRAL_READS MITO_DELETIONS \
          CYRIUS PARASCOPY LOCITYPER MEI_DEPTH; do
   check "WGS: ${p} runs" test -n "$(grep -E "[ :>]${p} " "${DIR}/run.log")"
@@ -201,6 +213,28 @@ wait "$HTTP_PID" 2>/dev/null || true
 check "WES, a BED past chr1's end over HTTP: the run stops (exit ${RC})" test "$RC" -ne 0
 check "WES, a BED past chr1's end over HTTP: the message names the interval" \
   has "end past the end of their contig in the reference, the first chr1:1000-2000" "$LOG"
+
+# --- 6. the share of the capture BED on GENCODE's exons (--gencode_exons) ----------------
+# The stub reference's chr1 has 10 bp; the BED's chr1:2-8 fits it.
+EXONS_ON="${CASE_TMP}/exons_on.bed"
+printf 'chr1\t0\t9\tEXON1\n' > "$EXONS_ON"
+EXONS_OFF="${CASE_TMP}/exons_off.bed"
+printf 'chr1\t8\t10\tEXON1\n' > "$EXONS_OFF"
+SHARE_TOOLS=mosdepth,sample_qc,hla_typing
+stub_run exons-off --model_type WES --capture_bed "$BED" --gencode_exons "$EXONS_OFF" --tools "$SHARE_TOOLS"
+check_eq "WES, a BED off the exons: the run exits 0 (a warning, not a stop)" "$RC" 0
+check "WES, a BED off the exons: the log warns of its share of exons" \
+  has "capture BED ${BED}: only 0.0% of its bases \\(0 of 6 bp on contigs with GENCODE exons\\)" "$LOG"
+check "WES, a BED off the exons: the warning names --capture_bed_panel" has 'Nextflow: --capture_bed_panel' "$LOG"
+check "WES, a BED off the exons: mosdepth still measures it" \
+  grep -q -- 'mosdepth options: --by capture_regions.bed' "$(task_sh 'mosdepth options:' || echo /dev/null)"
+stub_run exons-panel --model_type WES --capture_bed "$BED" --gencode_exons "$EXONS_OFF" --capture_bed_panel \
+  --tools "$SHARE_TOOLS"
+check_eq "WES, --capture_bed_panel: the run exits 0" "$RC" 0
+check "WES, --capture_bed_panel: no warning on the share of exons" lacks "GENCODE" "$LOG"
+stub_run exons-on --model_type WES --capture_bed "$BED" --gencode_exons "$EXONS_ON" --tools "$SHARE_TOOLS"
+check_eq "WES, a BED on the exons: the run exits 0" "$RC" 0
+check "WES, a BED on the exons: no warning on the share of exons" lacks "GENCODE" "$LOG"
 
 for n in no-bed bed-only bad-model no-qc intervals nochr nochr-gz past-end hg19-tag db-hg19 past-end-http; do
   check_eq "${n}: no task ran" "$(find "${CASE_TMP}/${n}/work" -name .command.run 2>/dev/null | wc -l | tr -d ' ')" 0

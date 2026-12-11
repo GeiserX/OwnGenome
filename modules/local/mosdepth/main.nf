@@ -27,6 +27,34 @@ def mosdepth_by(capture_bed) {
     return "--by ${capture_bed ?: 500}"
 }
 
+// An exome's stub summary: 0x over its capture regions, since the stub reads
+// no BAM, so an exome's stub run logs the thin-exome warning
+// (tests/e2e/nf-exome-1-stub.sh checks it).
+def stub_exome_summary(prefix) {
+    return "printf 'chrom\\tlength\\tbases\\tmean\\tmin\\tmax\\ntotal_region\\t6\\t0\\t0.00\\t0\\t0\\n' > ${prefix}.mosdepth.summary.txt"
+}
+
+// The warning for an exome read under 10x over its capture regions, from
+// MOSDEPTH's summary, or '' when it reads 10x or more: bin/thin-exome-warning,
+// which step 16b prints too, so both runners say the same. A task that
+// succeeds has its stderr shown nowhere, so the workflow logs it
+// (workflows/bam_analysis.nf). The summary's text goes to the script on
+// stdin, so a work folder in object storage is read too.
+def thin_exome_warning(summary) {
+    def run = ['bash', "${projectDir}/bin/thin-exome-warning", '-'].execute()
+    def out = new StringBuilder()
+    def err = new StringBuilder()
+    // The script prints at its end only, so writing all of stdin first
+    // cannot block on its output.
+    try {
+        run.outputStream.withWriter('UTF-8') { w -> w << summary.text }
+    } catch (IOException ignored) {
+        // it stopped before reading all of it
+    }
+    run.waitForProcessOutput(out, err)
+    return out.toString().trim()
+}
+
 process MOSDEPTH {
     tag "$meta.id"
     label 'process_medium'
@@ -116,7 +144,7 @@ process MOSDEPTH {
     def prefix = task.ext.prefix ?: "${meta.id}"
     """
     echo "mosdepth options: ${mosdepth_by(capture_bed)}"
-    touch ${prefix}.mosdepth.summary.txt
+    ${capture_bed ? stub_exome_summary(prefix) : "touch ${prefix}.mosdepth.summary.txt"}
     touch ${prefix}.mosdepth.global.dist.txt
     echo | gzip > ${prefix}.regions.bed.gz
     echo | gzip > ${prefix}_callability.bed.gz

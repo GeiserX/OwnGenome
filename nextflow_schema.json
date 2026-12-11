@@ -72,7 +72,13 @@
                 "capture_bed": {
                     "type": "string",
                     "format": "file-path",
-                    "description": "BED of the exome capture kit's target regions, on GRCh38 (CAPTURE_BED in scripts/16b-mosdepth.sh). Required with --model_type WES, refused without it: DeepVariant calls these regions and mosdepth reports the depth over them. Its contigs must be named as the reference names them (chr1, not 1), or the run stops before it starts.",
+                    "description": "BED of the exome capture kit's target regions, on GRCh38 (CAPTURE_BED in scripts/16b-mosdepth.sh). Required with --model_type WES, refused without it: DeepVariant calls these regions and mosdepth reports the depth over them. Its contigs must be named as the reference names them (chr1, not 1), or the run stops before it starts. A BED of another build than the reference also stops it: an interval past the end of its contig, or a header that names hg19. With --gencode_exons, the run warns when fewer than a quarter of the BED's bases lie on GENCODE's exons, as a GRCh37/hg19 BED that fits GRCh38's contigs does (--capture_bed_panel skips that warning).",
+                    "fa_icon": "fas fa-crosshairs"
+                },
+                "capture_bed_panel": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "true for a capture BED that is a GRCh38 panel of non-coding regions (CAPTURE_BED_PANEL=1 in scripts/03-deepvariant.sh and scripts/16b-mosdepth.sh): the run then does not warn when fewer than a quarter of the BED's bases lie on GENCODE's exons (--gencode_exons). That warning flags a GRCh37/hg19 kit BED whose intervals all fit GRCh38's contigs; the checks that stop a BED of another build still run.",
                     "fa_icon": "fas fa-crosshairs"
                 },
                 "sex_check": {

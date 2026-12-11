@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# thin-exome-warning SUMMARY: the warning for an exome read under 10x over its
+# capture regions, from mosdepth's summary (<sample>.mosdepth.summary.txt of a
+# run with --by <capture BED>; its total_region row holds the mean depth over
+# those regions). Step 16b prints it, and the Nextflow workflow logs it for
+# MOSDEPTH's summary (modules/local/mosdepth/main.nf, thin_exome_warning), so
+# both runners say the same. The reports and og facts carry the same causes
+# (og-summary THIN_EXOME_CAUSES).
+#
+# Prints the warning on stdout, or nothing at 10x or more or without a
+# total_region row. SUMMARY `-` reads the summary from stdin. Exit 0.
+set -euo pipefail
+
+SUMMARY=${1:?Usage: $0 <sample.mosdepth.summary.txt|->}
+case "$SUMMARY" in
+  -) cat ;;
+  *) cat -- "$SUMMARY" 2>/dev/null || true ;;
+esac | awk -F'\t' '
+  $1 == "total_region" { m = $4; seen = 1 }
+  END {
+    if (seen && m != "" && m + 0 < 10)
+      printf "the mean depth over the capture regions is %sx, under 10x, where an exome usually reads 50x or more, so calls there are uncertain. Low depth there has more than one cause: too little sequencing, a capture that did not work, or a capture BED from another build than the reads (a GRCh37/hg19 BED on this GRCh38 run). Check the build of the BED, and if it is not GRCh38, call the exome again with the kit'"'"'s GRCh38 BED (docs/wes-guide.md).\n", m
+  }'

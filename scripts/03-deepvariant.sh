@@ -26,7 +26,11 @@
 #     strays, and the exome model is trained on the targets. Not with
 #     INTERVALS (cut the BED to your regions instead). Required with WES:
 #     unset, the step stops before DeepVariant runs, as the Nextflow route
-#     does. Read only with WES.
+#     does. Read only with WES. A BED of another build than the reference
+#     stops the step (an interval past its contig's end, or a header naming
+#     hg19); one with few bases on GENCODE's exons gets a WARNING.
+#   CAPTURE_BED_PANEL  1 for a GRCh38 panel of non-coding regions: no
+#     warning on its share of bases on exons
 #   THREADS      CPUs and DeepVariant shards (default 8)
 #   DV_MEM       container memory (default 32g)
 set -euo pipefail
@@ -89,6 +93,11 @@ if [ "$MODEL_TYPE" = WES ]; then
     echo "ERROR: CAPTURE_BED not found: ${CAPTURE_BED}" >&2
     exit 1
   fi
+  # A GRCh37/hg19 kit BED has chr names too: stop one whose intervals run past
+  # the reference's contig ends or whose header names an older build before
+  # DeepVariant calls its regions, and warn when few of its bases lie on
+  # GENCODE's exons (common.sh; step 16b and main.nf run the same checks).
+  check_capture_bed "$CAPTURE_BED" || exit 1
   # docker run -v takes a source without a slash as a named volume, so a
   # relative path (targets.bed) is made absolute first.
   case "$CAPTURE_BED" in
