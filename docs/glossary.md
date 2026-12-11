@@ -48,7 +48,7 @@ Terms used throughout this pipeline's documentation, explained for people who ar
 
 **gnomAD** — Genome Aggregation Database. Contains allele frequencies from ~140,000 exomes and ~76,000 genomes. The standard reference for how common a variant is in healthy populations.
 
-**GRCh37 / hg19** — The older human genome reference assembly (2009). Some vendors still deliver data aligned to this build.
+**GRCh37 / hg19** — The older human genome reference assembly (2009). Some vendors still deliver data aligned to this build. Their nuclear chromosomes match, but hg19's original chrM is a different mitochondrial sequence (16,571 bp), so its positions are one or two bases off the rCRS (16,569 bp) used by GRCh37's MT and GRCh38's chrM; see the [chip data guide](chip-data-guide.md#step-2-convert-raw-data-to-grch38-vcf).
 
 **GRCh38 / hg38** — The current human genome reference assembly (2013, with updates). This pipeline uses GRCh38 exclusively.
 
