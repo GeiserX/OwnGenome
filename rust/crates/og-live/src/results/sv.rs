@@ -909,6 +909,49 @@ mod tests {
         }
     }
 
+    /// Red first (review): the live finding of an FMR1 premutation, from a
+    /// summary og summary collect wrote, gives each risk the note names.
+    #[test]
+    fn the_fmr1_premutation_finding_gives_each_risk() {
+        let d = std::env::temp_dir().join(format!("og-live-fmr1-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("S/expansion_hunter")).unwrap();
+        std::fs::write(
+            d.join("S/expansion_hunter/S_eh_stranger.vcf"),
+            "chr1\t100\t.\tA\t<STR80>\t.\tPASS\tREPID=FMR1;STR_STATUS=pre_mutation;STR_NORMAL_MAX=44;STR_PATHOLOGIC_MIN=201\tGT:REPCN:REPCI:SO:ADSP\t1/1:80/80:80-80/80-80:SPANNING/SPANNING:8/8\n",
+        )
+        .unwrap();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let input = og_summary::collect::Input {
+            sample: "S".into(),
+            sample_dir: d.join("S").display().to_string(),
+            declared_sex: None,
+            assets: root.join("assets").display().to_string(),
+            group: og_summary::collect::Group::All,
+            tables: root.join("bin").display().to_string(),
+        };
+        let v = og_summary::collect::post::collect(&input).unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+        let summary =
+            Summary::parse(&pycompat::json::dumps(&v, &Default::default()).unwrap()).unwrap();
+        let found = findings_of(&summary);
+        let fmr1 = found
+            .iter()
+            .find(|f| f.card == "expansions" && f.title.contains("FMR1"))
+            .unwrap_or_else(|| {
+                let titles: Vec<_> = found.iter().map(|f| (f.card, &f.title)).collect();
+                panic!("{titles:?}")
+            });
+        for part in [
+            "FXTAS in men and, less often, in women",
+            "FXPOI (fragile X-associated primary ovarian insufficiency) in women",
+            "full mutation when a mother passes it on",
+            "a father passes it to all his daughters and none of his sons",
+        ] {
+            assert!(fmr1.text.contains(part), "{part}: {}", fmr1.text);
+        }
+    }
+
     fn mito_review_card(fields: &str) -> (Adapter, (String, &'static str)) {
         let raw = format!(r#"{{"state":"ok","data":{{{fields}}}}}"#);
         let summary = parse(&format!(r#""mito":{raw}"#));

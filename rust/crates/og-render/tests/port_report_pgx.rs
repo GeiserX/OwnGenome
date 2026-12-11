@@ -516,6 +516,53 @@ fn both_reports_show_the_hla_rows_the_derived_lines_and_the_note() {
     let _ = fs::remove_dir_all(work);
 }
 
+/// A sample folder whose Stranger VCF has one FMR1 call of `n` repeats.
+fn fmr1_summary(work: &Path, n: u32) -> String {
+    let d = work.join(format!("fmr1-{n}")).join("S");
+    fs::create_dir_all(d.join("expansion_hunter")).expect("folder");
+    fs::write(
+        d.join("expansion_hunter/S_eh_stranger.vcf"),
+        format!("chr1\t100\t.\tA\t<STR{n}>\t.\tPASS\tREPID=FMR1;STR_STATUS=pre_mutation;STR_NORMAL_MAX=44;STR_PATHOLOGIC_MIN=201\tGT:REPCN:REPCI:SO:ADSP\t1/1:{n}/{n}:{n}-{n}/{n}-{n}:SPANNING/SPANNING:8/8\n"),
+    )
+    .expect("vcf");
+    collect("S", &d)
+}
+
+/// Red first (review): the FMR1 premutation and intermediate notes reach
+/// both reports with each risk: FXTAS, FXPOI, a mother's expansion and a
+/// father's transmission, and the intermediate allele's one-generation limit.
+#[test]
+fn both_reports_give_the_fmr1_risks_by_sex_and_parent_of_origin() {
+    let work = scratch("fmr1-notes");
+    for (n, parts) in [
+        (
+            80,
+            &[
+                "FXTAS in men and, less often, in women",
+                "FXPOI (fragile X-associated primary ovarian insufficiency) in women",
+                "full mutation when a mother passes it on, with a chance that depends on the repeat count and AGG interruptions",
+                "a father passes it to all his daughters and none of his sons",
+            ][..],
+        ),
+        (
+            50,
+            &[
+                "an intermediate allele has not been seen to expand to a full mutation in one generation",
+            ][..],
+        ),
+    ] {
+        let (txt, page) = reports(&fmr1_summary(&work, n));
+        for part in parts {
+            assert!(txt.contains(part), "text {n}: {part}");
+            assert!(
+                page.contains(&og_render::escape::e(part).into_owned()),
+                "HTML {n}: {part}"
+            );
+        }
+    }
+    let _ = fs::remove_dir_all(work);
+}
+
 /// The KIR block of the text report, as one string.
 fn kir_block(txt: &str) -> String {
     let start = txt

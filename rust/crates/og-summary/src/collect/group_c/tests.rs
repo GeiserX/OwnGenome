@@ -317,7 +317,9 @@ fn fmr1_notes_give_the_sex_and_parent_of_origin_of_each_risk() {
     let pre = note(80);
     for part in [
         "FXTAS in men and, less often, in women",
+        "FXPOI (fragile X-associated primary ovarian insufficiency) in women",
         "full mutation when a mother passes it on",
+        "depends on the repeat count and AGG interruptions",
         "a father passes it to all his daughters and none of his sons",
     ] {
         assert!(pre.contains(part), "{pre}");
