@@ -525,6 +525,33 @@ fn pair_problems(page: &Value) -> Vec<String> {
     out
 }
 
+/// Step 38's shared-segment table for the related-parent case (the
+/// family-ibd parity case `one`: one copy shared everywhere and both copies
+/// over a quarter of the map) reaches family.json with its open subtype,
+/// under the keys family-page.js reads. tests/live/family_ibd_subtype.js
+/// draws the same rows.
+#[test]
+fn family_json_keeps_step_38s_open_first_degree_subtype() {
+    let root = genome();
+    let d = root.join("family_a");
+    fs::copy(
+        repo().join("tests/parity/golden/family-ibd/one/out/ibd_pairs.tsv"),
+        d.join("ibd_pairs.tsv"),
+    )
+    .unwrap();
+    let page = family_page("family_a", &d).unwrap();
+    let ac: Vec<&Value> = list(at(&page, &["ibd_pairs"]))
+        .iter()
+        .filter(|r| st(at(r, &["sample_a"])) == "A" && st(at(r, &["sample_b"])) == "C")
+        .collect();
+    assert_eq!(ac.len(), 1, "{}", show(&page));
+    assert_eq!(
+        st(at(ac[0], &["degree"])),
+        "first degree (subtype not resolved: near-complete sharing with both copies shared)"
+    );
+    assert_eq!(st(at(ac[0], &["declared"])), "full siblings");
+}
+
 #[test]
 fn stretches_and_trio_tables_as_the_steps_wrote_them() {
     let page = family_page("DEMO-FAMILY", &demo()).unwrap();
