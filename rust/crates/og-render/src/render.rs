@@ -256,6 +256,18 @@ fn render(
         Ok(s) => s,
         Err(why) => return fail(err, format!("{path}: {why}")),
     };
+    if a.summary.is_some()
+        && let Some(dir) = a.sample_dir.as_deref()
+    {
+        match setting_differs(&path, dir, s.root()) {
+            Ok(None) => {}
+            Ok(Some(why)) => {
+                let _ = writeln!(err, "og report render: {why}");
+                return 3;
+            }
+            Err(why) => return fail(err, why),
+        }
+    }
     if let Err(why) = apply_visibility(&path, a.sample_dir.as_deref(), s.root_mut()) {
         return fail(err, why);
     }
@@ -367,6 +379,25 @@ fn render(
     }
     let _ = writeln!(out, "{}", state_counts(&s));
     0
+}
+
+/// A saved summary rendered for its sample folder must have been collected
+/// under the folder's secondary-findings setting, in both directions. The
+/// setting is read by the reader og summary collect uses, here, so a symlink
+/// or a recorded command reads as it would to a collect in this place. Exit 3
+/// tells the caller (generate-report.sh) to collect again.
+fn setting_differs(path: &str, sample_dir: &str, data: &Value) -> Result<Option<String>, String> {
+    use og_summary::secondary_findings::{enabled, filtered};
+    let on = enabled(std::path::Path::new(sample_dir))
+        .map_err(|e| format!("cannot read the secondary-findings preference: {e}"))?;
+    Ok((on == filtered(data)).then(|| {
+        format!(
+            "{path} was collected with secondary findings {}, but the sample now {} them. \
+             Collect the summary again.",
+            if on { "withheld" } else { "shown" },
+            if on { "shows" } else { "withholds" },
+        )
+    }))
 }
 
 /// A saved summary associated with a sample must agree with its opt-out
