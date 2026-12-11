@@ -456,6 +456,62 @@ fn pgx_calls_carry_terms_and_guidance_and_cyp2d6_its_caller() {
     }
 }
 
+/// A PGx call step 27 marked as genotyping array data (or of unknown
+/// source) is exported at low confidence with the array note as its basis
+/// and first limitation, beside its drug guidance; the file still
+/// validates, and the same call without the mark keeps high confidence.
+#[test]
+fn pgx_calls_from_array_data_are_low_confidence_with_the_array_note() {
+    let plain_row = r#"{"gene":"CYP2C19","diplotype":"*38/*38","phenotype":"Normal Metabolizer","status":"normal"}"#;
+    let review = "Genotyping array call. Confirm with clinical testing";
+    for (name, source, note) in [
+        ("pgx-array", "genotyping array", review),
+        (
+            "pgx-unknown",
+            "unknown",
+            og_summary::collect::pgx::UNKNOWN_SOURCE_REVIEW,
+        ),
+    ] {
+        let all = full_sections();
+        assert!(all.contains(plain_row), "the fixture has the CYP2C19 row");
+        let marked = all.replace(
+            plain_row,
+            &plain_row.replace(
+                r#""status":"normal"}"#,
+                &format!(r#""status":"normal","call_source":"{source}"}}"#),
+            ),
+        );
+        let (b, _) = run(name, &marked);
+        let c19 = fact(&b, "pgx", "CYP2C19")[0];
+        assert_eq!(st(c19, &["confidence", "level"]), "low", "{name}");
+        assert_eq!(st(c19, &["confidence", "basis"]), note, "{name}");
+        assert_eq!(
+            arr(c19, "limitations").first(),
+            Some(&Value::Str(format!("{note}."))),
+            "{name}: the first limitation is the note"
+        );
+        assert!(
+            !arr(c19, "drug_guidance").is_empty(),
+            "{name}: the guidance stays, with the note beside it"
+        );
+        let schema_text =
+            std::fs::read_to_string(repo().join("assets/ownhealth/genome-facts.v1.json")).unwrap();
+        let schema = json::loads(&schema_text).unwrap();
+        let errors = og_dev::schema::validate(&schema, &b.doc).unwrap();
+        assert!(errors.is_empty(), "{name}: {errors:?}");
+    }
+    // Control: the unmarked call.
+    let (b, _) = run("pgx-unmarked", &full_sections());
+    let c19 = fact(&b, "pgx", "CYP2C19")[0];
+    assert_eq!(st(c19, &["confidence", "level"]), "high");
+    assert!(
+        !arr(c19, "limitations")
+            .iter()
+            .any(|l| matches!(l, Value::Str(t) if t.contains(review))),
+        "control: no array note without the mark"
+    );
+}
+
 #[test]
 fn hla_prs_and_lpa() {
     let (b, _) = run("other", &full_sections());

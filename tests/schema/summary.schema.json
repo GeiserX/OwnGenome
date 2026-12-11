@@ -636,6 +636,11 @@
                "incomplete",
                ""
               ]
+             },
+             "call_source": {
+              "description": "Step 27's Call_source: genotyping array, or unknown when PharmCAT's input VCF header could not be read; written only then.",
+              "type": "string",
+              "minLength": 1
              }
             }
            }

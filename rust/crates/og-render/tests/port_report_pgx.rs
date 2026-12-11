@@ -1039,3 +1039,89 @@ fn the_report_withholds_an_allele_exactly_when_collect_cut_its_candidates() {
     }
     assert_eq!(seen, (true, true), "1 to 6 candidates must cross the cap");
 }
+
+// --- CPIC call source -----------------------------------------------------------------
+
+/// A summary collected from a saved step 27 phenotypes table alone.
+fn cpic_summary(work: &Path, name: &str, table: &str) -> String {
+    let dir = work.join(name);
+    fs::create_dir_all(dir.join("cpic")).expect("cpic folder");
+    fs::write(dir.join("cpic/S_phenotypes.tsv"), table).expect("phenotypes table");
+    collect("S", &dir)
+}
+
+/// Step 27's Call_source column (genotyping array data) reaches the summary
+/// rebuilt from the saved table, with no recommendations text to carry a
+/// WARNING, and both reports then mark every non-normal row and the section
+/// as array calls; a table without the column shows neither.
+#[test]
+fn both_reports_mark_cpic_calls_from_array_data_from_the_saved_table() {
+    let work = scratch("cpic-call-source");
+    let review = "Genotyping array call. Confirm with clinical testing";
+    let chip = cpic_summary(
+        &work,
+        "chip",
+        "Gene\tDiplotype\tPhenotype\tStatus\tCall_source\n\
+         DPYD\t*1/*2A\tIntermediate Metabolizer\tnon-normal\tgenotyping array\n\
+         CYP3A5\t*1/*1\tNormal Metabolizer\tnormal\tgenotyping array\n",
+    );
+    let v = loads(&chip).expect("json");
+    let Value::Array(genes) = at(&v, &["sections", "cpic", "data", "genes"]) else {
+        panic!("no CPIC genes: {chip}");
+    };
+    assert!(
+        genes
+            .iter()
+            .all(|g| s(at(g, &["call_source"])) == "genotyping array"),
+        "every gene keeps the array source: {genes:?}"
+    );
+    assert_eq!(schema_errors(&chip), Vec::<String>::new());
+    let (txt, page) = reports(&chip);
+    assert!(
+        txt.lines().any(|l| l == format!("  {review}.")),
+        "the text report marks the section: {txt}"
+    );
+    assert!(
+        txt.lines()
+            .any(|l| l.contains("DPYD")
+                && l.ends_with(&format!("Intermediate Metabolizer [{review}]"))),
+        "the text report marks the DPYD row: {txt}"
+    );
+    assert!(
+        page.contains(&format!(
+            "<td>DPYD</td><td>*1/*2A</td><td>Intermediate Metabolizer [{review}]</td>"
+        )),
+        "the HTML report marks the DPYD row"
+    );
+    assert!(
+        page.contains("Call source</span>") && page.contains(review),
+        "the HTML report's CPIC card names the call source"
+    );
+
+    let unknown = cpic_summary(
+        &work,
+        "unknown",
+        "Gene\tDiplotype\tPhenotype\tStatus\tCall_source\n\
+         DPYD\t*1/*2A\tIntermediate Metabolizer\tnon-normal\tunknown\n",
+    );
+    let (txt, page) = reports(&unknown);
+    let unknown_review = og_summary::collect::pgx::UNKNOWN_SOURCE_REVIEW;
+    assert!(
+        txt.contains(&format!("Intermediate Metabolizer [{unknown_review}]"))
+            && page.contains(&format!("Intermediate Metabolizer [{unknown_review}]")),
+        "both reports mark a call of unknown source: {txt}"
+    );
+
+    let plain = cpic_summary(
+        &work,
+        "plain",
+        "Gene\tDiplotype\tPhenotype\tStatus\n\
+         DPYD\t*1/*2A\tIntermediate Metabolizer\tnon-normal\n",
+    );
+    assert!(!plain.contains("call_source"), "no column, no key");
+    let (txt, page) = reports(&plain);
+    assert!(
+        !txt.contains(review) && !page.contains(review) && !page.contains("Call source</span>"),
+        "control: a table without the column gives no array note"
+    );
+}

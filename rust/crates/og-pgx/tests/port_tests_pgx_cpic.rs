@@ -201,6 +201,8 @@ struct Opts<'a> {
     hits: Option<String>,
     /// The header of PharmCAT's input VCF, given with --vcf.
     vcf: Option<&'a str>,
+    /// A --vcf path given as it is (a missing or corrupt file).
+    vcf_path: Option<String>,
 }
 
 /// What one run wrote: exit code, recommendations text, phenotypes rows,
@@ -280,6 +282,9 @@ fn run_report(work: &Scratch, name: &str, data: &Value, o: &Opts) -> Report {
     if let Some(v) = o.vcf {
         fs::write(p("input.vcf"), v).unwrap();
         opt("--vcf", p("input.vcf"));
+    }
+    if let Some(v) = &o.vcf_path {
+        opt("--vcf", v.clone());
     }
     let comp = p("comparison.tsv");
     if let Some(rows) = &o.pypgx {
@@ -2487,6 +2492,19 @@ fn array_input_labels_every_call_as_an_array_call() {
             && b.contains("Reduce the starting dose by 50%."),
         "the DPYD drug lines say the call is unverified and keep the guidance: {b}"
     );
+    // The phenotypes table says it too, in a last column a summary rebuilt
+    // from the saved table reads.
+    assert_eq!(
+        table_head(&work, "CHIP"),
+        strs(&["Gene", "Diplotype", "Phenotype", "Status", "Call_source"])
+    );
+    for gene in ["DPYD", "CYP3A5"] {
+        assert_eq!(
+            cell(&chip.rows, gene, 4),
+            "genotyping array",
+            "the {gene} row records the array source"
+        );
+    }
 
     let wgs = run_report(
         &work,
@@ -2497,10 +2515,101 @@ fn array_input_labels_every_call_as_an_array_call() {
             ..Opts::default()
         },
     );
+    let wgs_head = table_head(&work, "SEQ");
     let none = plain(&work, "SEQ", &data);
     assert!(
         wgs.rec == none.rec && !wgs.rec.contains("genotyping array"),
         "a sequencing VCF changes nothing: {}",
         wgs.rec
     );
+    assert!(
+        wgs.rows == none.rows && wgs_head == table_head(&work, "SEQ"),
+        "a sequencing VCF leaves the phenotypes table as it was"
+    );
+    assert_eq!(
+        wgs_head,
+        strs(&["Gene", "Diplotype", "Phenotype", "Status"])
+    );
+}
+
+/// The header row of a run's phenotypes table.
+fn table_head(work: &Scratch, name: &str) -> Vec<String> {
+    let path = work.0.join(name).join(format!("{name}_phenotypes.tsv"));
+    fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .split('\t')
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A --vcf whose header cannot be read (a missing file, a corrupt gzip, a
+/// header that ends before #CHROM) never gives an unqualified report: every
+/// call is marked as of unknown source, in the text and in the table.
+#[test]
+fn unreadable_input_vcf_marks_every_call_of_unknown_source() {
+    let work = Scratch::new("array-unknown");
+    let data = genes(vec![
+        ("DPYD", dip("*1", "*2A", "Intermediate Metabolizer")),
+        ("CYP3A5", dip("*1", "*1", "Normal Metabolizer")),
+    ]);
+    let corrupt = work.0.join("corrupt.vcf.gz");
+    fs::create_dir_all(&work.0).unwrap();
+    fs::write(&corrupt, b"\x1f\x8b\x08\x00not a gzip stream at all").unwrap();
+    let cases = [
+        (
+            "MISSING",
+            Opts {
+                vcf_path: Some(work.0.join("absent.vcf.gz").to_string_lossy().into_owned()),
+                ..Opts::default()
+            },
+        ),
+        (
+            "CORRUPT",
+            Opts {
+                vcf_path: Some(corrupt.to_string_lossy().into_owned()),
+                ..Opts::default()
+            },
+        ),
+        (
+            "CUT",
+            Opts {
+                vcf: Some("##fileformat=VCFv4.2\n##source=DeepVariant\n"),
+                ..Opts::default()
+            },
+        ),
+    ];
+    for (name, opts) in &cases {
+        let r = run_report(&work, name, &data, opts);
+        assert_eq!(r.rc, 0, "{name}: {}", r.rec);
+        assert!(
+            r.rec.lines().any(|l| l.starts_with(
+                "WARNING: The header of the input VCF could not be read, so this report cannot tell whether its calls come from a genotyping array (chip)."
+            )),
+            "{name}: a WARNING the summary keeps says the source is unknown: {}",
+            r.rec
+        );
+        for gene in ["DPYD", "CYP3A5"] {
+            let row = between(&r.rec, "Gene Results:", "Affected Medications:")
+                .lines()
+                .find(|l| l.starts_with(gene))
+                .unwrap_or_default();
+            assert!(
+                row.ends_with(&format!("[{}]", og_clinvar::UNKNOWN_SOURCE_REVIEW)),
+                "{name}: the {gene} result is marked of unknown source: {row:?}"
+            );
+            assert_eq!(cell(&r.rows, gene, 4), "unknown", "{name}: {gene} row");
+        }
+        assert!(
+            block(&r.rec, "DPYD").contains("Unverified: the call source is not known."),
+            "{name}: the DPYD drug lines say the call is unverified: {}",
+            r.rec
+        );
+        assert_eq!(
+            table_head(&work, name),
+            strs(&["Gene", "Diplotype", "Phenotype", "Status", "Call_source"])
+        );
+    }
 }

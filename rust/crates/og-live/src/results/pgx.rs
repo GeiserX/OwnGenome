@@ -40,18 +40,28 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     out.fact(pgx::CPIC_INCOMPLETE_LABEL, cell(incomplete));
                     out.attention = true;
                 }
-                let rows = array(d, "genes")?
+                let genes = array(d, "genes")?;
+                // Calls step 27 marked as array data or of unknown source.
+                if let Some(review) = pgx::cpic_source_review(genes) {
+                    out.fact("Call source", review);
+                    out.attention = true;
+                }
+                let rows = genes
                     .iter()
                     .map(|g| {
                         let phenotype = val(g, "phenotype");
+                        let mut shown = if truthy(phenotype) {
+                            format!("\"{}\"", text(phenotype))
+                        } else {
+                            ".".into()
+                        };
+                        if let Some(review) = pgx::cpic_gene_review(g) {
+                            shown.push_str(&format!(" [{review}]"));
+                        }
                         vec![
                             cell(val(g, "gene")),
                             cell(val(g, "diplotype")),
-                            if truthy(phenotype) {
-                                format!("\"{}\"", text(phenotype))
-                            } else {
-                                ".".into()
-                            },
+                            shown,
                             cell(val(g, "status")),
                         ]
                     })
@@ -162,8 +172,11 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
             } else {
                 format!("{name}: {phenotype}")
             };
+            // A call step 27 marked as array data or of unknown source says
+            // so, before anyone acts on it.
+            let review = pgx::cpic_gene_review(g).map_or_else(String::new, |r| format!(" {r}."));
             Ok(Some(Finding::new(Level::Medicine, "cpic", &["pgx", &text_or_null(gene)], title,
-                format!("{name} {diplotype} reads as \"{phenotype}\" in CPIC's words. The drugs it bears on are in the CPIC report; tell whoever prescribes."))
+                format!("{name} {diplotype} reads as \"{phenotype}\" in CPIC's words. The drugs it bears on are in the CPIC report; tell whoever prescribes.{review}"))
                 .gene(gene).detail(format!("{name} {diplotype}"))
                 .evidence_fields(g, &[("Diplotype", "diplotype"), ("Phenotype", "phenotype"), ("Status", "status")])))
         });
@@ -198,6 +211,69 @@ mod tests {
                 "\"Normal Metabolizer [incomplete: positions not read: rs4244285]\"",
                 "incomplete",
             ])]
+        );
+    }
+
+    /// A CPIC summary whose genes step 27 marked with this call source.
+    fn sourced(source: &str) -> Summary {
+        Summary::parse(&format!(
+            r#"{{"sections":{{"cpic":{{"state":"ok","data":{{"non_normal":1,"warnings":[],
+            "genes":[{{"gene":"DPYD","diplotype":"*1/*2A","status":"non-normal",
+            "phenotype":"Intermediate Metabolizer"{source}}}]}}}}}}}}"#
+        ))
+        .expect("summary")
+    }
+
+    /// Array data (or an unknown source) on the live page: the CPIC card
+    /// names it and marks the row, and the gene's finding says it before
+    /// anyone acts on it; a summary without call_source shows neither.
+    #[test]
+    fn cpic_calls_from_array_data_are_marked_on_the_card_and_the_finding() {
+        let review = "Genotyping array call. Confirm with clinical testing";
+        let chip = sourced(r#","call_source":"genotyping array""#);
+        let out = card("cpic", &chip).expect("CPIC card");
+        assert!(out.attention, "the card asks for attention");
+        assert!(out.facts.contains(&strings(["Call source", review])));
+        let table = out.table.expect("CPIC rows");
+        let rows = array(&table, "rows").expect("CPIC rows");
+        assert_eq!(
+            rows,
+            &[strings([
+                "DPYD",
+                "*1/*2A",
+                &format!("\"Intermediate Metabolizer\" [{review}]"),
+                "non-normal",
+            ])]
+        );
+        let mut found = Vec::new();
+        findings(&chip, &mut found);
+        assert_eq!(found.len(), 1);
+        assert!(
+            found[0].text.ends_with(&format!(" {review}.")),
+            "the finding says it: {}",
+            found[0].text
+        );
+
+        let unknown = sourced(r#","call_source":"unknown""#);
+        let mut found = Vec::new();
+        findings(&unknown, &mut found);
+        assert!(
+            found[0].text.ends_with(&format!(
+                " {}.",
+                og_summary::collect::pgx::UNKNOWN_SOURCE_REVIEW
+            )),
+            "a call of unknown source says it: {}",
+            found[0].text
+        );
+
+        let plain = sourced("");
+        let out = card("cpic", &plain).expect("CPIC card");
+        assert!(!out.facts.contains(&strings(["Call source", review])));
+        let mut found = Vec::new();
+        findings(&plain, &mut found);
+        assert!(
+            !found[0].text.contains(review),
+            "control: no call source, no note"
         );
     }
 }

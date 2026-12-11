@@ -1111,11 +1111,14 @@ fn side_values(summary: Option<&Value>) -> Got<Vec<Cell>> {
         } else {
             String::new()
         };
+        // A call step 27 marked as array data or of unknown source says so.
+        let review = og_render::sections::pgx::cpic_gene_review(&g)
+            .map_or_else(String::new, |r| format!(" [{r}]"));
         let label = at(&g, "gene")?.clone();
         out.push((
             "Medicines".into(),
             label,
-            Value::Str(dip + &ph),
+            Value::Str(dip + &ph + &review),
             stale(summary, "cpic")?,
         ));
     }

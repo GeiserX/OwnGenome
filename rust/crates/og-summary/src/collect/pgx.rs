@@ -9,6 +9,7 @@ use super::scan::FolderIndex;
 use super::sections::Data;
 use super::text::{self, cell, stripped};
 use indexmap::IndexMap;
+pub use og_clinvar::{ARRAY_REVIEW, UNKNOWN_SOURCE_REVIEW, call_source_review};
 use og_steps::pgx_rules::{CYP2D6_GT_OK, is_call, same_diplotype};
 use og_steps::pypgx_summary::{LOW_GQ, NOT_CALLABLE, cyp2d6_phenotype};
 use pycompat::csv::DictRow;
@@ -197,6 +198,9 @@ pub struct CpicGene {
     pub diplotype: Value,
     pub phenotype: Value,
     pub status: Value,
+    /// Step 27's `Call_source`: `genotyping array`, `unknown`, or empty for
+    /// an input VCF not marked as array data.
+    pub call_source: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -276,6 +280,15 @@ impl Cpic {
                 diplotype: get_default(r, "Diplotype"),
                 phenotype: get_default(r, "Phenotype"),
                 status: get_default(r, "Status"),
+                // A Call_source column with an empty or missing cell is
+                // read as unknown, never as sequencing data.
+                call_source: match r.get("Call_source") {
+                    None => String::new(),
+                    Some(v) => match v.map(str::trim) {
+                        Some(v) if !v.is_empty() => v.to_owned(),
+                        _ => og_clinvar::UNKNOWN_CALL_SOURCE.to_owned(),
+                    },
+                },
             })
             .collect();
         let (mut warnings, mut failed) = (Vec::new(), false);
@@ -320,12 +333,18 @@ impl Cpic {
                     self.genes
                         .iter()
                         .map(|g| {
-                            obj([
+                            let mut row = vec![
                                 ("gene", g.gene.clone()),
                                 ("diplotype", g.diplotype.clone()),
                                 ("phenotype", g.phenotype.clone()),
                                 ("status", g.status.clone()),
-                            ])
+                            ];
+                            // Written only for array or unknown-source
+                            // input, so other summaries stay as they were.
+                            if !g.call_source.is_empty() {
+                                row.push(("call_source", Value::Str(g.call_source.clone())));
+                            }
+                            obj(row)
                         })
                         .collect(),
                 ),
@@ -964,6 +983,73 @@ mod tests {
         let c = Cpic::read(&tsv.to_string_lossy(), "S").unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         c.to_json()
+    }
+
+    /// Step 27's phenotypes table, header included, read as the summary
+    /// reads it.
+    fn cpic_table(table: &str) -> Value {
+        let dir = std::env::temp_dir().join(format!(
+            "og-summary-pgx-source-{}-{}",
+            std::process::id(),
+            table.len()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let tsv = dir.join("S_phenotypes.tsv");
+        std::fs::write(&tsv, table).unwrap();
+        let c = Cpic::read(&tsv.to_string_lossy(), "S").unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        c.to_json()
+    }
+
+    /// The `call_source` of each gene of a summary read from this table.
+    fn call_sources(table: &str) -> Vec<Option<Value>> {
+        let Value::Object(j) = cpic_table(table) else {
+            panic!("not an object")
+        };
+        let Some(Value::Array(genes)) = j.get("genes") else {
+            panic!("no genes")
+        };
+        genes
+            .iter()
+            .map(|g| match g {
+                Value::Object(g) => g.get("call_source").cloned(),
+                _ => panic!("not an object"),
+            })
+            .collect()
+    }
+
+    /// Step 27's Call_source column (array or unknown-source input) reaches
+    /// every gene of the summary, so a summary rebuilt from the saved table
+    /// keeps it; an empty cell reads as unknown; a table without the column
+    /// writes no key, as before.
+    #[test]
+    fn the_call_source_column_reaches_every_gene() {
+        let array = call_sources(
+            "Gene\tDiplotype\tPhenotype\tStatus\tCall_source\n\
+             DPYD\t*1/*2A\tIntermediate Metabolizer\tnon-normal\tgenotyping array\n\
+             CYP3A5\t*1/*1\tNormal Metabolizer\tnormal\tgenotyping array\n",
+        );
+        assert_eq!(
+            array,
+            vec![Some(Value::Str("genotyping array".into())); 2],
+            "array input"
+        );
+        let unknown = call_sources(
+            "Gene\tDiplotype\tPhenotype\tStatus\tCall_source\n\
+             DPYD\t*1/*2A\tIntermediate Metabolizer\tnon-normal\tunknown\n\
+             CYP3A5\t*1/*1\tNormal Metabolizer\tnormal\t\n",
+        );
+        assert_eq!(
+            unknown,
+            vec![Some(Value::Str("unknown".into())); 2],
+            "unknown source, and an empty cell read as unknown"
+        );
+        let plain = call_sources(
+            "Gene\tDiplotype\tPhenotype\tStatus\n\
+             DPYD\t*1/*2A\tIntermediate Metabolizer\tnon-normal\n",
+        );
+        assert_eq!(plain, vec![None], "no column, no key");
     }
 
     /// Issue #411, plat-49: a gene step 27 marks `incomplete` (its call rests
