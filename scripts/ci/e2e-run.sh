@@ -33,6 +33,9 @@
 #      E2E_JOB   the job name written beside each result (default local)
 #      E2E_MIN_FREE_GB  fail before the first case when less is free under
 #                E2E_WORK (default 0)
+#      E2E_LAZY_KEEP_GB  after a case, remove the lazy images only when less
+#                is free under E2E_WORK or Docker's data root (default 45,
+#                lazy_drop)
 #      E2E_BASE_OUT  after the cases, pack every file they wrote or changed
 #                (under E2E_WORK and the checkout) into this .tar.zst, except
 #                the Cyrius install (tools/cyrius-*) and the pypgx bundle,
@@ -579,6 +582,34 @@ disk_check() {
   fi
 }
 
+# lazy_drop: after a case, removes the lazy images when less than
+# E2E_LAZY_KEEP_GB (default 45) is free under E2E_WORK or under Docker's
+# data root (on /mnt when a leg has a spare disk), and keeps them otherwise,
+# so a later case that runs one does not pull it again: shard 1 pulled
+# DeepVariant 3 times and PharmCAT 6 times while it never had less than 60 GB
+# free (run 48823670079). No case needs more than the heaviest leg used during
+# all its cases, 26 to 33 GB (docs/testing.md; shard 1 of run 48823670079 went
+# from 87 to 60 GB). So with 45 GB free after a case, the next one still ends
+# with 12 GB, over the 10 GB of E2E_MIN_FREE_GB; under 45 GB the images go
+# as they always did (DeepVariant's and PharmCAT's took 15 GB together in
+# the base leg of run 41960912641).
+lazy_drop() {
+  local free root f i
+  free=$(df --output=avail -k "$E2E_WORK" | tail -1)
+  root=$(docker info -f '{{.DockerRootDir}}' 2> /dev/null) || root=
+  if [ -n "$root" ]; then
+    f=$(df --output=avail -k "$root" 2> /dev/null | tail -1) || f=
+    [ -n "$f" ] && [ "$f" -lt "$free" ] && free=$f
+  fi
+  free=$((free / 1048576))
+  [ "$free" -lt "${E2E_LAZY_KEEP_GB:-45}" ] || return 0
+  echo "${free} GB free for the work area or Docker's images, under ${E2E_LAZY_KEEP_GB:-45} GB: removing the lazy images"
+  for i in ${E2E_LAZY_IMAGES:-}; do
+    docker image inspect "$i" > /dev/null 2>&1 && { docker image rm -f "$i" > /dev/null || true; }
+  done
+  return 0
+}
+
 # Read the finished archive, not the find input: a future packing change must
 # not publish either install. Read the whole stream so pipefail also catches
 # a broken archive, without grep -q closing the pipe before tar finishes.
@@ -1044,12 +1075,7 @@ for c in "${CASES[@]}"; do
   fi
   data_drop "$c"
   bash "${REPO}/scripts/ci/mirror.sh" drop "$name" "${RUN[@]:$ri}" || true
-  # A lazy image goes when its case ends, so a leg holds one at a time; a
-  # later case that runs it pulls it again (DeepVariant's and PharmCAT's images
-  # took 15 GB together in the base leg of run 41960912641).
-  for i in ${E2E_LAZY_IMAGES:-}; do
-    docker image inspect "$i" > /dev/null 2>&1 && { docker image rm -f "$i" > /dev/null || true; }
-  done
+  lazy_drop
   echo "::endgroup::"
   # A case whose network block could not be shown to hold proves nothing offline.
   [ "$rc" -eq 0 ] && $CASE_CONTROL_FAILED && rc=-1
