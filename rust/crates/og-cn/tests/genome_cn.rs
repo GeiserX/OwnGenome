@@ -432,8 +432,8 @@ fn broken_rows_are_refused_by_the_reader_and_by_og_cn_bed() {
 // 2. one owner per locus
 
 /// The only rows allowed to overlap a Parascopy model, each for a stated
-/// reason: step 41 runs by default and Parascopy is opt-in, so the RhD
-/// deletion stays a depth row; RHCE's model holds RHD as a paralog copy and
+/// reason: step 41 (opt-in) reads RHD from depth, and Parascopy is opt-in
+/// too, so the RhD deletion stays a depth row; RHCE's model holds RHD as a paralog copy and
 /// is its cross-check. A cross_check in the catalog does not exempt a row.
 const EXEMPT: [(&str, &str); 1] = [("RHD", "RHCE")];
 

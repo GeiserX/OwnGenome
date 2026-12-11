@@ -1,0 +1,1 @@
+- The copy-number guide no longer says step 41 runs by default: the blood-group step is opt-in (`TOOLS=...,bloodtype`, or `bloodtype` in `--tools`), as its own page says.
