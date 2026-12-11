@@ -1,11 +1,12 @@
 # assets/cache_inputs.tsv: what each keyed run of a step reads and writes
 # (docs/design/cache-keys.md). `cache_step STEP RUN` (scripts/lib/cache.sh)
 # declares the run's rows and takes its token before the step reads
-# anything; og dev reuse check fails a read of an input the step's rows do
-# not name. KIND is in (a person's file), in-opt, res (a shared resource),
-# res-opt or out; an -opt row whose variable is empty is left out, and an
-# -opt file that is not there is a declared absence. PATH is $VAR or
-# ${VAR}.suffix, from the step's own variables.
+# anything; og dev reuse check warns about a read of an input the run's rows
+# do not name. KIND is in (a person's file), in-opt, res (a shared
+# resource), res-opt or out; an -opt row whose variable is empty, or whose
+# file is not there, is a declared absence, and `cache_has ROLE` tells the
+# step what the token saw. PATH is $VAR or ${VAR}.suffix, from the step's
+# own variables.
 step	run	kind	role	path
 06	norm	res	clinvar	$CLINVAR
 06	norm	res	clinvar_index	${CLINVAR}.tbi

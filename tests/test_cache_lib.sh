@@ -21,6 +21,11 @@
 #   cache_unchanged before the step writes a result it does not seal;
 # - a run the table lacks, or a required path whose variable is empty,
 #   stops the step with exit 2 before og runs;
+# - cache_has answers what the token saw of an optional resource and of the
+#   index beside the input: an empty variable is declared absent, a file
+#   that appears after cache_step stays absent for the step and stops
+#   cache_hit with exit 2, and a role the run does not declare stops the
+#   step;
 # - common.sh sources cache.sh, and cache.sh parses under bash 3.2.
 
 set -euo pipefail
@@ -46,7 +51,8 @@ export OG_CACHE_DIR="${WORK}/cache"
 mkdir -p "${WORK}/root/scripts/lib" "${WORK}/root/assets"
 cp "${REPO}/scripts/lib/cache.sh" "${WORK}/root/scripts/lib/cache.sh"
 # shellcheck disable=SC2016  # the paths in the table are literal
-printf 'step\trun\tkind\trole\tpath\n99\ttool\tres\treads\t$READS\n99\ttool\tout\tresult\t$OUT\n' \
+printf 'step\trun\tkind\trole\tpath\n99\ttool\tres\treads\t$READS\n99\ttool\tout\tresult\t$OUT\n%s\n%s\n%s\n' \
+  '99	opt	in	reads	$READS' '99	opt	res-opt	panel	${PANEL}.bed' '99	opt	out	result	$OUT' \
   > "${WORK}/root/assets/cache_inputs.tsv"
 export CACHE_LIB="${WORK}/root/scripts/lib/cache.sh"
 
@@ -74,6 +80,27 @@ cache_seal
 [ -z "${REPLACE_AFTER_SEAL:-}" ] || printf '%s\n' "$REPLACE_AFTER_SEAL" > "${GENOME_DIR}/S1/reads.txt"
 cache_unchanged
 cp "$OUT" "${GENOME_DIR}/S1/unsealed.txt"
+EOF
+
+# The run with an optional panel: it prints what cache_has says of the panel
+# and of the input's index, then checks.
+OPT="${WORK}/opt.sh"
+cat > "$OPT" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+og_bin() { printf '%s' "$OG"; }
+# shellcheck source=/dev/null
+. "$CACHE_LIB"
+CACHE_RECIPE=1
+OUT="${GENOME_DIR}/S1/opt.txt"
+READS="${GENOME_DIR}/S1/reads.txt"
+PANEL=${EMPTY_PANEL-"${GENOME_DIR}/panel"}
+cache_step 99 opt
+[ -z "${PLANT_AFTER_STEP:-}" ] || printf 'chr1\t0\t9\n' > "${GENOME_DIR}/panel.bed"
+if cache_has res/panel; then printf 'panel '; else printf 'no-panel '; fi
+if cache_has 'reads#.tbi'; then echo index; else echo no-index; fi
+[ -z "${ASK:-}" ] || cache_has "$ASK"
+cache_hit 2> >(grep -v '^og cache: ' >&2) || [ "$?" -eq 1 ]
 EOF
 
 # expect WHAT WANT [VAR=VALUE...]: the step prints WANT.
@@ -172,6 +199,36 @@ for c in "RUN=other:names no run of assets/cache_inputs.tsv" "EMPTY_READS=:which
     fail "${c%%:*}: exit ${rc}: ${msg}"
   fi
 done
+
+# cache_has: what the token saw, never the disk after it.
+expect_opt() {
+  local what=$1 want=$2 got rc=0
+  shift 2
+  got=$(env GENOME_DIR="$G" "$@" bash "$OPT" 2>&1) || rc=$?
+  if [ "$rc" -eq 0 ] && [ "$got" = "$want" ]; then pass "${what}: ${want}"; else fail "${what}: wanted ${want}, got ${got} (exit ${rc})"; fi
+}
+rm -f "${G}/panel.bed" "${G}/S1/reads.txt.tbi"
+expect_opt "no panel and no index" "no-panel no-index"
+expect_opt "an empty panel variable is declared absent" "no-panel no-index" EMPTY_PANEL=
+printf 'chr1\t0\t9\n' > "${G}/panel.bed"
+printf 'index\n' > "${G}/S1/reads.txt.tbi"
+expect_opt "a panel and an index" "panel index"
+rm -f "${G}/panel.bed"
+rc=0
+msg=$(GENOME_DIR="$G" PLANT_AFTER_STEP=yes bash "$OPT" 2>&1) || rc=$?
+if [ "$rc" -eq 2 ] && grep -q '^no-panel index$' <<< "$msg" && grep -q 'changed while it ran' <<< "$msg"; then
+  pass "a panel planted after cache_step stays absent and stops cache_hit with exit 2"
+else
+  fail "a panel planted after cache_step: exit ${rc}: ${msg}"
+fi
+rm -f "${G}/panel.bed" "${G}/S1/reads.txt.tbi"
+rc=0
+msg=$(GENOME_DIR="$G" ASK=res/other bash "$OPT" 2>&1) || rc=$?
+if [ "$rc" -eq 2 ] && grep -q 'calls cache_has res/other, which step 99 does not declare' <<< "$msg"; then
+  pass "cache_has of a role the run does not declare stops the step with exit 2"
+else
+  fail "cache_has of an undeclared role: exit ${rc}: ${msg}"
+fi
 
 # A step that sets no CACHE_RECIPE cannot declare a run.
 rc=0
