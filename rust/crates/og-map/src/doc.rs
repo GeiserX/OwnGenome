@@ -79,6 +79,19 @@ fn layer(l: &Layer) -> Value {
     if let Some(e) = &l.empty {
         m.insert("empty".into(), str(e));
     }
+    if let Some(iv) = &l.intervals {
+        m.insert(
+            "intervals".into(),
+            Value::Array(
+                iv.iter()
+                    .map(|&(c, s, e)| Value::Array(vec![str(CHROMS[c]), int(s), int(e)]))
+                    .collect(),
+            ),
+        );
+    }
+    if let Some(o) = &l.outside {
+        m.insert("outside".into(), str(o));
+    }
     Value::Object(m)
 }
 
