@@ -522,8 +522,10 @@ fn apply_record(
             }
             continue;
         }
+        // A genotype the caller failed in FORMAT/FT is a no call, and a no
+        // call upstream changes nothing.
         let offset = usize::try_from(at - p).unwrap_or(0);
-        if changes_base(rf, &alts, &alleles, offset) {
+        if quality.failed_ft().is_none() && changes_base(rf, &alts, &alleles, offset) {
             for &i in names {
                 ev[i].span.get_or_insert_with(|| {
                     format!(

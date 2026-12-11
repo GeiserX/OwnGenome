@@ -598,6 +598,29 @@ fn a_record_that_spans_a_marker_with_another_base_there_is_no_call() {
     }
 }
 
+#[test]
+fn an_upstream_deletion_the_caller_failed_in_ft_leaves_the_marker_called() {
+    let d = dir("kel578ft");
+    // KEL c.578C>T (K) is chr7:142957921 G>A: a deletion one base upstream
+    // spans it, beside a high-quality call at the marker itself.
+    let del =
+        |ft: &str| format!("chr7\t142957920\t.\tCG\tC\t50\tPASS\t.\tGT:GQ:DP:FT\t0/1:5:30:{ft}\n");
+    let snv = "chr7\t142957921\t.\tG\tA\t50\tPASS\t.\tGT:GQ:DP:FT\t0/1:60:30:PASS\n".to_owned();
+    // The caller failed the deletion's genotype: a no call, which changes nothing.
+    let (status, n, note) = site_both_ways(&d, &[del("LowGQ"), snv.clone()], "KEL_578");
+    assert_eq!((status.as_str(), n, note.as_str()), ("called", Some(1), ""));
+    // A passing deletion still makes the copy count unknown.
+    let (status, n, note) = site_both_ways(&d, &[del("PASS"), snv], "KEL_578");
+    assert_eq!(
+        (status.as_str(), n, note.as_str()),
+        (
+            "no call",
+            None,
+            "a record at chr7:142957920 (CG>C, genotype 0/1) spans this site"
+        )
+    );
+}
+
 /// The complete table and evidence must agree through both VCF readers.
 fn report_both_ways(d: &Path, records: &[String]) -> (String, String) {
     let (plain, gz) = both_ways(d, records);
