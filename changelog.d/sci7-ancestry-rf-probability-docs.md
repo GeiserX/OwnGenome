@@ -1,0 +1,1 @@
+- Docs: the ancestry probabilities are the random forest's split vote, not a distance, so a genome unlike every panel group can read as a confident match; step 26 and step 25 now say that the low-confidence flag does not catch it.
