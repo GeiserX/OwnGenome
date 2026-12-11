@@ -212,7 +212,7 @@ fn a_declared_name_from_an_earlier_run_is_settled_by_genotypes() {
         ),
     )
     .unwrap();
-    assert_eq!(o.status, Status::Verified);
+    assert_eq!(o.status, Status::SingleSource);
     let e = bind::bind(
         &req(&g, "C", Role::Vcf, &f, &h),
         &ev(
@@ -578,7 +578,7 @@ fn two_people_with_the_same_vendor_label_are_both_accepted() {
         ),
     )
     .unwrap();
-    assert_eq!(o.status, Status::Verified);
+    assert_eq!(o.status, Status::SingleSource);
     assert!(
         o.notices[0].contains(
             "input label 'sample1' is also a label of 'A'; the genotypes show two people"
@@ -751,6 +751,9 @@ fn two_chips_sharing_a_placeholder_share_it_without_a_comparison() {
     )
     .unwrap();
     assert!(o.notices[0].contains("both are chips"), "{:?}", o.notices);
+    // Nothing was compared: the shared placeholder never reads as verified.
+    assert_eq!(o.status, Status::SingleSource);
+    assert!(Binding::load(&g.dir, "B").unwrap().aliases[0].shared);
     // A genome VCF under a chip's placeholder cannot be settled.
     let fc = g.input("c.vcf", "c");
     let e = bind::bind(

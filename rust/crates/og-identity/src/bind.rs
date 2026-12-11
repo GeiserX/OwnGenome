@@ -209,8 +209,11 @@ impl Status {
             || b.inputs.iter().any(|i| i.verdict == "not-checked")
         {
             Status::NotChecked
-        } else if b.inputs.iter().any(|i| i.verdict == "same") || b.aliases.iter().any(|a| a.shared)
-        {
+        } else if b.inputs.iter().any(|i| i.verdict == "same") {
+            // Only a comparison of the sample's own inputs that ran and
+            // passed. A shared label settled against another sample, or two
+            // chips sharing one with no comparison, says nothing about this
+            // sample's inputs being one person.
             Status::Verified
         } else {
             Status::SingleSource
