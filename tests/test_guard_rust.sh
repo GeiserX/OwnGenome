@@ -54,8 +54,8 @@ for fault in '.kind = ["bin"]' '."required-features" = ["optional"]'; do
   grep -q 'update og-browser shard selection' error
 done
 
-# Both paths must install twice and check both binaries. A batch tip leaves
-# the source timestamp alone, all other runs force a changed-crate rebuild.
+# The standalone benchmark always forces the second link. Batch tips reuse
+# the checked Guard binaries instead of scheduling that build.
 yq -er '.jobs.images.steps[] | select(.name == "Build og with scripts/setup.sh --og, cold and cached") | .run' \
   "$repo/.github/workflows/rust.yml" > build.sh
 mkdir -p scripts rust/og/src
@@ -67,16 +67,40 @@ SH
 cp -f docker scripts/setup.sh
 cp -f docker rust/og.sh
 chmod +x docker scripts/setup.sh rust/og.sh
-for batch in true false; do
-  : > log
-  rm -f rust/og/src/main.rs
-  BATCH=$batch GITHUB_STEP_SUMMARY=summary bash -e build.sh > /dev/null
-  diff -u - log <<'CALLS'
+: > log
+GITHUB_STEP_SUMMARY=summary bash -e build.sh > /dev/null
+diff -u - log <<'CALLS'
 docker pull -q fixture
 setup.sh --og
 setup.sh --og
 og.sh check --required
 CALLS
-  if [ "$batch" = true ]; then test ! -e rust/og/src/main.rs; else test -f rust/og/src/main.rs; fi
+test -f rust/og/src/main.rs
+action=./.github/actions/rust-images
+jq -e --arg action "$action" '
+  .["og-musl"].steps |
+  (map(.uses) | index($action)) as $i |
+  ($i != null and (.[$i-1].run | contains("./og.sh check --required")) and
+    (.[$i].if | contains("lander/") and contains("review/") and contains("rust_images")))
+' jobs.json > /dev/null
+yq -o=json '.jobs.images' "$repo/.github/workflows/rust.yml" | jq -e --arg action "$action" '
+  (.steps[-1].uses == $action) and (.if | contains("dependabot/") and (contains("lander/") | not))
+' > /dev/null
+yq -o=json '.runs.steps' "$repo/$action/action.yml" | jq -e '
+  ([.[] | select(.run) | .shell] == ["bash","bash","bash"]) and
+  (.[-1].with | .["include-hidden-files"] == true and .["if-no-files-found"] == "error" and
+    .path == "bin/.og/og-linux-*")
+' > /dev/null
+
+scope() { "$repo/scripts/ci/guard-scope.sh" rust-images 2>/dev/null; }
+for path in rust/og/src/main.rs rust/Cargo.lock tests/rust/og-in-images.sh versions.env scripts/setup.sh \
+  .github/workflows/guard.yml .github/actions/rust-images/action.yml bin/og '"quoted"' ''; do
+  test "$(scope <<< "$path")" = true
 done
+# Every embedded input contributes to the tree stamp.
+sed -n '/^EMBEDDED_ASSETS=(/,/^)/s/^  //p' "$repo/rust/og.sh" > embedded
+test -s embedded
+while read -r path; do test "$(scope <<< "$path")" = true; done < embedded
+test "$(printf '%s\n' docs/index.md modules/local/example/main.nf | scope)" = false
+test "$(printf '%s\n' docs/index.md rust/Cargo.lock | scope)" = true
 echo "Guard Rust and Chrome checks passed."

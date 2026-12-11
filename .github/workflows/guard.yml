@@ -39,6 +39,7 @@ jobs:
     outputs:
       code: ${{ steps.scope.outputs.code }}
       helpers: ${{ steps.scope.outputs.helpers }}
+      rust_images: ${{ steps.scope.outputs.rust_images }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'pull_request'
@@ -64,6 +65,8 @@ jobs:
           cat "${RUNNER_TEMP}/changed.txt"
           code=$(scripts/ci/guard-scope.sh code < "${RUNNER_TEMP}/changed.txt")
           helpers=$(scripts/ci/guard-scope.sh helpers < "${RUNNER_TEMP}/changed.txt")
+          rust_images=$(scripts/ci/guard-scope.sh rust-images < "${RUNNER_TEMP}/changed.txt")
+          echo "rust_images=$rust_images" >> "$GITHUB_OUTPUT"
           printf 'code=%s\nhelpers=%s\n' "$code" "$helpers" >> "$GITHUB_OUTPUT"
 
   # The one image check: no file names an image outside versions.env, and the
@@ -1133,13 +1136,13 @@ jobs:
   # them needs what the rust job builds or tests, so
   # they run beside it and build og here, in the builder image. It took 17
   # minutes on a cold fork runner on 2026-11-24, 14.5 of them in the musl
-  # builds, so the limit is 35. A pull request that changes only docs pages
+  # builds. Allow 40 minutes including the image checks. A pull request that changes only docs pages
   # skips it (guard-scope).
   og-musl:
     needs: guard-scope
     if: ${{ !cancelled() && needs.guard-scope.outputs.code != 'false' }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
-    timeout-minutes: 35
+    timeout-minutes: 40
     # On a pull request that is not a batch tip, x86_64 Linux only: the build
     # took 15 of the job's 17.6 minutes, and the class it alone catches (a
     # Docker build context that misses an asset) shows on x86_64 too. Batch
@@ -1160,6 +1163,11 @@ jobs:
           ./og.sh check --required
           file ../bin/.og/og-linux-*
           ../bin/og version
+
+      # Use the pair checked above before any tests change the tree. The
+      # standalone Rust workflow still builds and times dependency updates.
+      - uses: ./.github/actions/rust-images
+        if: ${{ github.event_name == 'workflow_dispatch' || ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/'))) && needs.guard-scope.outputs.rust_images != 'false') }}
 
       - name: The stale-binary guard refuses the real binaries once rust/ changes
         run: |
