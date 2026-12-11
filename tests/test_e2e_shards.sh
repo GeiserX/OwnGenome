@@ -4,7 +4,8 @@
 # case runs twice, never runs or fails. Each check here is run against a
 # planted fault first: a duplicate and a missing case in a split, a stale or
 # malformed table row, a result missing, failed or reported twice, a trace that
-# saw nothing, a split that gains less than the floor, a feeder copy in the
+# saw nothing, results with no passing row for a median,
+# a split that gains less than the floor, a feeder copy in the
 # shard of its canonical copy, a feeder result counted as a run. Then the real
 # table must split the real cases with one canonical row each.
 set -euo pipefail
@@ -346,6 +347,26 @@ else ok "a trace that saw no read is refused"; fi
 printf '%s\n' "c1${TAB}5${TAB}setup${TAB}7" "c2${TAB}5${TAB}setup${TAB}3" > "${WORK}/setup-only.tsv"
 if "$S" times "${WORK}/setup-only.tsv" > /dev/null 2>&1; then bad "times accepted a trace whose reads were all of layout files"
 else ok "a trace with reads of layout files only is refused"; fi
+
+# --- medians: the median passing time of each case over several runs ---------
+# c1 passed in 10, 30 and 20 s: 20. c2 in 11 and 14: the mean of the middle
+# two, 12.5, rounds to 13. e1's failed 999 s does not count: 7. c3 only
+# failed and d1 never ran: both keep their table time.
+{ res c1 pass 10 "shard 1"; res c2 pass 11 "shard 1"; res e1 "FAIL (exit 1)" 999 "shard 2"; } > "${WORK}/m-run1.tsv"
+{ res c1 pass 30 "shard 2"; res c2 pass 14 "shard 2"; res e1 pass 7 "shard 1"; res c3 "FAIL (exit 1)" 5 "shard 2"; } > "${WORK}/m-run2.tsv"
+res c1 pass 20 "shard 1" > "${WORK}/m-run3.tsv"
+if "$S" medians "${WORK}"/m-run*.tsv > "${WORK}/m-new.tsv"; then
+  if grep -qx "c1${TAB}shard${TAB}20${TAB}-" "${WORK}/m-new.tsv" && grep -qx "c2${TAB}shard${TAB}13${TAB}c1" "${WORK}/m-new.tsv" \
+     && grep -qx "e1${TAB}shard${TAB}7${TAB}-" "${WORK}/m-new.tsv" && grep -qx "c3${TAB}shard${TAB}100${TAB}c2" "${WORK}/m-new.tsv" \
+     && grep -qx "d1${TAB}shard${TAB}150${TAB}-" "${WORK}/m-new.tsv" && grep -qx "01-base${TAB}base${TAB}10${TAB}-" "${WORK}/m-new.tsv" \
+     && grep -qx '# a comment' "${WORK}/m-new.tsv" \
+     && E2E_TIMES="${WORK}/m-new.tsv" "$S" plan 3 > /dev/null; then
+    ok "medians takes each case's median passing time, keeps stages, needs and the header, and its table splits"
+  else bad "medians gave: $(cat "${WORK}/m-new.tsv")"; fi
+else bad "medians failed on good results"; fi
+res c1 "FAIL (exit 1)" 10 "shard 1" > "${WORK}/m-fail.tsv"
+if "$S" medians "${WORK}/m-fail.tsv" > /dev/null 2>&1; then bad "medians accepted results with no passing row"
+else ok "results with no passing row are refused"; fi
 
 # --- the real table splits the real cases once each --------------------------
 unset E2E_CASE_DIR E2E_TIMES
