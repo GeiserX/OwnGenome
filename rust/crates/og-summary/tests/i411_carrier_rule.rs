@@ -75,6 +75,7 @@ fn deletion(sv: &str, gt: &str, ps: &str, gene: &str) -> SvRow {
         support: None,
         common: false,
         clinical_common: None,
+        projected: None,
     }
 }
 

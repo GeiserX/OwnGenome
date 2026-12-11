@@ -625,10 +625,24 @@ const EPCAM_TSS: i128 = 47_369_311;
 /// deletion of EPCAM's 3' end silences MSH2 by transcription from EPCAM's
 /// own promoter running on into MSH2 (Ligtenberg et al., Nat Genet 2009), so
 /// the deletion counts only when its first deleted base is after this one
-/// (AnnotSV's SV_start, the base before the deleted ones, on this base or
-/// after): EPCAM's promoter, start and first exon are kept. One that may
+/// (the base before the deleted ones, AnnotSV's SV_start unless the row is
+/// projected, on this base or after): EPCAM's promoter, start and first
+/// exon are kept. One that may
 /// reach it is held.
 const EPCAM_EXON1_END: i128 = 47_369_581;
+
+/// The range of the base before a deletion's first deleted base, from the
+/// range of its `SV_start`. AnnotSV writes that base (the VCF padding
+/// base), but the AnnotSV adapter writes a projected deletion's start as
+/// its first deleted base (`OG_Projected_deletion` yes). A table without
+/// the column may hold either, so its range holds both.
+fn padding_bounds((s0, s1): (i128, i128), projected: Option<bool>) -> (i128, i128) {
+    match projected {
+        Some(true) => (s0 - 1, s1 - 1),
+        Some(false) => (s0, s1),
+        None => (s0 - 1, s1),
+    }
+}
 
 /// The range each breakpoint of a deletion at `start`-`end` (AnnotSV's
 /// `SV_start` and `SV_end`) can lie in, from the source INFO's `CIPOS`,
@@ -740,8 +754,8 @@ fn sf_structural(
                     && x.disrupted_genes.iter().any(|gene| gene == "EPCAM")
                     && *c == chrom
                     && !hits.contains_key(g)
-                    && let ((s0, s1), (e0, e1), known) =
-                        breakpoint_bounds(an, bn, x.info.as_deref())
+                    && let (start, (e0, e1), known) = breakpoint_bounds(an, bn, x.info.as_deref())
+                    && let (s0, s1) = padding_bounds(start, x.projected)
                     && s0 < *re
                     && e1 >= EPCAM_TSS
                 {
@@ -751,11 +765,12 @@ fn sf_structural(
                     // and first exon silences MSH2, by read-through from
                     // EPCAM's own promoter. Each breakpoint is judged on the
                     // whole range it can lie in: a deletion that may fall
-                    // short of either is held for review. AnnotSV's
-                    // SV_start is the base before the deleted ones, so the
-                    // deletion removes the region's first base only when it
-                    // starts before it, and keeps exon 1 when it starts on
-                    // its last base or after.
+                    // short of either is held for review. The start is
+                    // judged as the base before the deleted ones
+                    // (`padding_bounds`), so the deletion removes the
+                    // region's first base only when that base is before
+                    // it, and keeps exon 1 when it is exon 1's last base or
+                    // after.
                     let may_remove = s0 < *rs && e1 >= *re;
                     let may_keep = s1 >= EPCAM_EXON1_END;
                     let why = if !may_remove {
@@ -774,7 +789,8 @@ fn sf_structural(
                     } else if !known || s1 >= *rs || e0 < *re || s0 < EPCAM_EXON1_END {
                         Some(format!(
                             "The breakpoints of this deletion are not exact, or not shown to be (no source \
-                             INFO, IMPRECISE, CIPOS or CIEND): it may not remove all of EPCAM's last exon, or may reach EPCAM's first exon and \
+                             INFO, IMPRECISE, CIPOS or CIEND, or a table that does not say whether its start \
+                             is a deleted base): it may not remove all of EPCAM's last exon, or may reach EPCAM's first exon and \
                              promoter. Only a deletion of EPCAM's last exon that keeps its promoter is \
                              known to silence {g}: check the breakpoints before reading it as a {g} \
                              finding."
@@ -1673,6 +1689,7 @@ mod tests {
             support: None,
             common: false,
             clinical_common: Some("no".into()),
+            projected: Some(false),
         };
         let del_in = |start: i128, stop: i128, genes: &[&str]| {
             del_ci(start, stop, genes, Some("SVTYPE=DEL"))
@@ -1733,6 +1750,37 @@ mod tests {
         // A start on exon 1's last base deletes from the base after it.
         assert_eq!(run(del(47_369_581, 47_390_000)), vec![None]);
         assert_eq!(run(del(47_369_582, 47_390_000)), vec![None]);
+        // The AnnotSV adapter writes a projected deletion's start as its
+        // first deleted base: from the last exon's first base all of it
+        // goes, and from exon 1's last base exon 1 loses that base.
+        let projected = |start: i128, stop: i128, on: Option<bool>| {
+            let mut row = del(start, stop);
+            row.projected = on;
+            row
+        };
+        assert_eq!(run(projected(first, end, Some(true))), vec![None]);
+        held(
+            projected(first + 1, end, Some(true)),
+            "does not remove all of its last exon",
+        );
+        held(
+            projected(47_369_581, 47_390_000, Some(true)),
+            "first exon and promoter",
+        );
+        assert_eq!(
+            run(projected(47_369_582, 47_390_000, Some(true))),
+            vec![None]
+        );
+        // A table without the column may use either start: a start on a
+        // boundary base is held, one clear of both readings counts.
+        for start in [first, 47_369_581] {
+            held(
+                projected(start, end, None),
+                "does not say whether its start is a deleted base",
+            );
+        }
+        assert_eq!(run(projected(first - 1, end, None)), vec![None]);
+        assert_eq!(run(projected(47_369_582, end, None)), vec![None]);
         // AnnotSV widens a Delly interval by CIPOS and CIEND. An end widened
         // past the last exon from an END inside it, or a start widened to
         // before it from one inside it, may keep part of it: review.

@@ -51,6 +51,10 @@ pub struct SvRow {
     /// BED record at identical boundaries.
     pub common: bool,
     pub clinical_common: Option<String>,
+    /// AnnotSV adapter's `OG_Projected_deletion`: `Some(true)` when `sv`'s
+    /// start is the first deleted base, `Some(false)` when it is the base
+    /// before the deleted ones, `None` without the column.
+    pub projected: Option<bool>,
 }
 
 impl SvRow {
@@ -180,6 +184,11 @@ pub(super) fn read_annotsv_with_rows(
                 support,
                 common: evidence(CLINICAL_COMMON_EXACT).flatten() == Some("yes"),
                 clinical_common: evidence(CLINICAL_COMMON).flatten().map(str::to_owned),
+                projected: match cell(r, "OG_Projected_deletion") {
+                    Some("yes") => Some(true),
+                    Some("no") => Some(false),
+                    _ => None,
+                },
             }
         })
         .filter(|x| matches!(x.class(), "4" | "5"))

@@ -757,6 +757,65 @@ fn an_epcam_deletion_without_exact_breakpoints_is_held_in_both_reports() {
     }
 }
 
+/// The AnnotSV adapter writes a projected deletion's start as its first
+/// deleted base (`OG_Projected_deletion` yes), other rows as the base
+/// before. The EPCAM rule reads each start by its own convention at both
+/// boundaries, and both reports give the hold's reason.
+#[test]
+fn an_epcam_deletion_start_is_read_by_its_projection_flag_in_both_reports() {
+    let t = Dir::new("sf-epcam-projected");
+    let row = |a: i64, b: i64, projected: &str| {
+        format!(
+            "2\t{a}\t{b}\t{}\tDEL\tEPCAM\t5\tmanta\tno\t.\t\t\tno\tSVTYPE=DEL;END={b}\tPASS\tEPCAM\tno\tno\tGT\t0/1\t{projected}\n",
+            b - a
+        )
+    };
+    // The last exon's first base, 47386572, and exon 1's last, 47369581.
+    let table = format!(
+        "{ANNOTSV_COLS}\tINFO\tSource_filter\tDisrupted_genes\tClinical_common\tClinical_common_exact\tFORMAT\tS\tOG_Projected_deletion\n{}{}{}{}",
+        row(47386572, 47390000, "yes"),
+        row(47386572, 47390001, "no"),
+        row(47369581, 47390002, "yes"),
+        row(47369581, 47390003, "no"),
+    );
+    let d = sample(&t, "epcam", &[], Some(&table));
+    sf(&t, &d);
+    let summ = collect(&d);
+    let sfv = at(&summ, &["sections", "clinical", "data", "acmg_sf"]);
+    let variants = |key: &str| -> Vec<String> {
+        genes_of(sfv, key, "MSH2")
+            .iter()
+            .map(|x| s(at(x, &["variant"])).to_owned())
+            .collect()
+    };
+    assert_eq!(
+        variants("structural"),
+        ["DEL chr2:47386572-47390000", "DEL chr2:47369581-47390003"]
+    );
+    assert_eq!(
+        variants("not_reported"),
+        ["DEL chr2:47386572-47390001", "DEL chr2:47369581-47390002"]
+    );
+    let disp = og_render::sections::clinvar::D::new(sfv, "acmg_sf");
+    let lines = og_render::sections::acmg_sf::apart_lines(&disp).unwrap();
+    let (txt, html) = reports(&summ);
+    for (span, why) in [
+        (
+            "chr2:47386572-47390001",
+            "does not remove all of its last exon",
+        ),
+        ("chr2:47369581-47390002", "first exon and promoter"),
+    ] {
+        let line = lines
+            .iter()
+            .find(|l| l.contains(span))
+            .expect("listed apart");
+        assert!(line.contains(why), "{line}");
+        assert!(txt.contains(line.as_str()), "text: {line}");
+        assert!(html.contains(&*og_render::escape::e(line)), "HTML: {line}");
+    }
+}
+
 #[test]
 fn the_carrier_list_of_one_sample_sets_aside_a_pseudodeficiency_allele() {
     let t = Dir::new("carrier");
