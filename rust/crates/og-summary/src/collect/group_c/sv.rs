@@ -230,7 +230,11 @@ fn deletion_start_is_inclusive(projected: Option<bool>, kind: &str) -> bool {
 pub struct AnnotsvStatus {
     pub status: String,
     pub input_svs: Option<i128>,
+    pub annotated_svs: Option<i128>,
     pub unannotated_svs: Option<i128>,
+    /// The full rows with a class 1 to 5; `None` in a status file written
+    /// before the column existed.
+    pub classified_svs: Option<i128>,
 }
 
 impl AnnotsvStatus {
@@ -242,9 +246,14 @@ impl AnnotsvStatus {
 
     /// Why there is no class 4 and 5 count.
     pub fn why_unavailable(status: Option<&Self>) -> String {
-        match status.and_then(|st| st.input_svs) {
-            Some(n) => format!("AnnotSV produced no classification of {n} SVs"),
-            None => "AnnotSV produced no classification table".to_owned(),
+        let annotated = status.and_then(|st| st.annotated_svs).filter(|a| *a > 0);
+        match (status.and_then(|st| st.input_svs), annotated) {
+            // AnnotSV wrote full rows, all with ACMG_class NA (unranked)
+            (Some(n), Some(a)) => format!(
+                "AnnotSV produced no classification of {n} SVs: it annotated {a} but gave none a class"
+            ),
+            (Some(n), None) => format!("AnnotSV produced no classification of {n} SVs"),
+            (None, _) => "AnnotSV produced no classification table".to_owned(),
         }
     }
 }
@@ -268,7 +277,9 @@ pub fn annotsv_status(path: &str) -> Result<AnnotsvStatus, String> {
     Ok(AnnotsvStatus {
         status: status.to_owned(),
         input_svs: number("input_svs"),
+        annotated_svs: number("annotated_svs"),
         unannotated_svs: number("unannotated_svs"),
+        classified_svs: number("classified_svs"),
     })
 }
 
@@ -471,7 +482,8 @@ pub fn annotsv(c: &Ctx<'_>) -> Out {
         data = data
             .set("annotsv_status", s(&st.status))
             .set("input_svs", n(st.input_svs))
-            .set("unannotated_svs", n(st.unannotated_svs));
+            .set("unannotated_svs", n(st.unannotated_svs))
+            .set("classified_svs", n(st.classified_svs));
     }
     if unavailable {
         data = data.set(

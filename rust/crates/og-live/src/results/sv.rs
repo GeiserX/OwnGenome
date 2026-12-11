@@ -1643,4 +1643,35 @@ mod tests {
             none.lines
         );
     }
+
+    /// SVs AnnotSV annotated without a class (ACMG_class NA) are not in the
+    /// class 4-5 count either: the live card counts them with the ones it
+    /// left out, as both reports do; every SV with a class, no line.
+    #[test]
+    fn live_sv_card_counts_svs_annotated_without_a_class() {
+        let data = |classified: u32| {
+            parse(&format!(
+                r#""annotsv": {{"state": "ok", "data": {{"count": 0, "consensus": null, "rows": [], "downgraded": [],
+                "single_caller": 0, "exon_edge": 0, "exon_edge_checked": true, "common": 0,
+                "annotsv_status": "classified", "input_svs": 5, "unannotated_svs": 1,
+                "classified_svs": {classified}, "unavailable": null}}}}"#
+            ))
+        };
+        let shown = card("structural-variants", &data(2)).unwrap();
+        assert!(
+            shown.lines.contains(
+                &"AnnotSV gave no class to 3 of 5 SVs (2 annotated without a class, 1 unannotated): \
+                  they are not in this count"
+                    .to_owned()
+            ),
+            "{:?}",
+            shown.lines
+        );
+        let all = card("structural-variants", &data(5)).unwrap();
+        assert!(
+            !all.lines.iter().any(|l| l.contains("no class")),
+            "{:?}",
+            all.lines
+        );
+    }
 }

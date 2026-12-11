@@ -260,19 +260,38 @@ pub fn unavailable(d: &D<'_>) -> Result<Option<String>, Malformed> {
     }
 }
 
-/// The input SVs AnnotSV left unannotated, as a line, when step 05's
-/// status counts any. Both reports and the live SV card show it.
+/// The input SVs that have no class, as a line, when step 05's status
+/// counts any: those AnnotSV left unannotated and, when the status counts
+/// the classified ones, those it annotated without a class (ACMG_class NA,
+/// unranked). Both reports and the live SV card show it.
 pub fn unannotated_line(d: &D<'_>) -> Result<Option<String>, Malformed> {
-    let (Some(left), Some(input)) = (d.opt("unannotated_svs")?, d.opt("input_svs")?) else {
+    let num = |k: &str| -> Result<Option<i64>, Malformed> {
+        match d.opt(k)? {
+            Some(v) if !v.is_none() => Ok(Some(v.num()? as i64)),
+            _ => Ok(None),
+        }
+    };
+    let Some(input) = num("input_svs")? else {
         return Ok(None);
     };
-    if left.is_none() || input.is_none() || left.num()? <= 0.0 {
+    let left = num("unannotated_svs")?.unwrap_or(0);
+    let Some(classified) = num("classified_svs")? else {
+        // a status written before it counted the classified rows
+        if left <= 0 {
+            return Ok(None);
+        }
+        return Ok(Some(format!(
+            "AnnotSV left {left} of {input} SVs unannotated: they have no class, so they are not in this count"
+        )));
+    };
+    let none = input - classified;
+    if none <= 0 {
         return Ok(None);
     }
+    let unranked = (input - left - classified).max(0);
     Ok(Some(format!(
-        "AnnotSV left {} of {} SVs unannotated: they have no class, so they are not in this count",
-        left.text()?,
-        input.text()?
+        "AnnotSV gave no class to {none} of {input} SVs ({unranked} annotated without a class, \
+         {left} unannotated): they are not in this count"
     )))
 }
 
@@ -626,6 +645,40 @@ mod tests {
             text.contains(line) && !text.contains("Class 4-5 SVs: 0"),
             "{text}"
         );
+    }
+
+    /// A classified run with SVs AnnotSV annotated without a class
+    /// (ACMG_class NA) counts them apart from the class 4-5 count, in both
+    /// reports; a run that classified every SV says nothing.
+    #[test]
+    fn unranked_svs_are_counted_apart_in_both_reports() {
+        let data = |classified: u32| {
+            format!(
+                r#"{{"count": 0, "consensus": null, "rows": [], "downgraded": [],
+                "single_caller": 0, "exon_edge": 0, "exon_edge_checked": true, "common": 0,
+                "annotsv_status": "classified", "input_svs": 5, "unannotated_svs": 1,
+                "classified_svs": {classified}}}"#
+            )
+        };
+        let text_of = |data: &str| {
+            let s = Summary::parse(&format!(
+                r#"{{"sections": {{"annotsv": {{"state": "ok", "data": {data}}}}}}}"#
+            ))
+            .unwrap();
+            super::text(&s).unwrap().join("\n")
+        };
+        let line = "AnnotSV gave no class to 3 of 5 SVs (2 annotated without a class, 1 unannotated): \
+                    they are not in this count";
+        let mixed = data(2);
+        for out in [page(&mixed), text_of(&mixed)] {
+            assert!(out.contains(line), "{out}");
+            assert!(out.contains("Class 4-5 SVs: 0"), "{out}");
+        }
+        // control: every SV has a class
+        let all = data(5);
+        for out in [page(&all), text_of(&all)] {
+            assert!(!out.contains("gave no class"), "{out}");
+        }
     }
 
     /// A classified run that left some input SVs unannotated says so.

@@ -1,6 +1,6 @@
 #!/usr/bin/awk -f
 # Whether AnnotSV classified the SVs it was given, as one header line and one
-# row: status, input_svs, annotated_svs, unannotated_svs.
+# row: status, input_svs, annotated_svs, unannotated_svs, classified_svs.
 #
 #   annotsv-status INPUT.vcf TABLE.tsv
 #
@@ -8,14 +8,18 @@
 # /dev/null when it wrote none. input_svs counts the records of the input,
 # annotated_svs the "full" rows of the table (one per SV it annotated), and
 # unannotated_svs the input records without one (AnnotSV leaves out, for
-# example, a call below its minimum size). The status is
+# example, a call below its minimum size). classified_svs counts the full
+# rows whose ACMG_class is a class, 1 to 5: AnnotSV also writes full rows it
+# could not rank, with ACMG_class NA, and those SVs have no class either.
+# The status is
 #   no_input     the input holds no record, so there was nothing to classify;
 #   classified   the table has the ACMG_class and Annotation_mode columns and
-#                at least one full row;
+#                at least one full row with a class;
 #   unavailable  the input holds records, and the table is missing, empty,
-#                lacks those columns or has no full row: no SV has a class,
-#                so a count of class 4 and 5 SVs would be no result, not 0.
-BEGIN { FS = "\t"; input = 0; annotated = 0; header = 0 }
+#                lacks those columns, or has no full row with a class: no SV
+#                has a class, so a count of class 4 and 5 SVs would be no
+#                result, not 0.
+BEGIN { FS = "\t"; input = 0; annotated = 0; classified = 0; header = 0 }
 
 FILENAME == ARGV[1] {
     if ($0 != "" && $0 !~ /^#/) input++
@@ -28,18 +32,21 @@ FILENAME == ARGV[1] {
     next
 }
 
-("Annotation_mode" in columns) && $columns["Annotation_mode"] == "full" { annotated++ }
+("Annotation_mode" in columns) && $columns["Annotation_mode"] == "full" {
+    annotated++
+    if (("ACMG_class" in columns) && $columns["ACMG_class"] ~ /^[1-5]$/) classified++
+}
 
 END {
     if (input == 0) {
         status = "no_input"
-    } else if (!("ACMG_class" in columns) || !("Annotation_mode" in columns) || annotated == 0) {
+    } else if (!("ACMG_class" in columns) || !("Annotation_mode" in columns) || classified == 0) {
         status = "unavailable"
     } else {
         status = "classified"
     }
     unannotated = input - annotated
     if (unannotated < 0) unannotated = 0
-    print "status\tinput_svs\tannotated_svs\tunannotated_svs"
-    printf "%s\t%d\t%d\t%d\n", status, input, annotated, unannotated
+    print "status\tinput_svs\tannotated_svs\tunannotated_svs\tclassified_svs"
+    printf "%s\t%d\t%d\t%d\t%d\n", status, input, annotated, unannotated, classified
 }
