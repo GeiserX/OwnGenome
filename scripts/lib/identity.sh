@@ -203,13 +203,15 @@ identity_check() {
 
 identity_row() {
   local sample=$1 genome=$2 work=$3 roster=$4 prior=$5 status_file=$6 role file index out status="" note="" shared="" count=0
-  local anchor i
+  local anchor i row_at
   local -a rows
   local IDENTITY_ATTEMPT IDENTITY_COLUMN
   IDENTITY_ATTEMPT="${IDENTITY_RUN:-run}-$(date +%s)-$$-${RANDOM}"
   shift 6
   if [ $(($# % 3)) -ne 0 ] || [ "$#" -eq 0 ]; then
-    echo "ERROR: $(identity_where "$sample" "$roster"): identity_row takes each input as three words: ROLE[:COLUMN] FILE INDEX" >&2
+    # The row's number, never the sample (identity_where).
+    row_at=$(identity_where "$sample" "$roster")
+    echo "ERROR: ${row_at}: identity_row takes each input as three words: ROLE[:COLUMN] FILE INDEX" >&2
     return 1
   fi
   mkdir -p "${genome}/.owngenome-identity" "$work"
