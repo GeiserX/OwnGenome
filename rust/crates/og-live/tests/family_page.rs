@@ -639,6 +639,40 @@ fn a_pair_placed_through_an_unverified_parent_shows_as_unknown() {
 }
 
 #[test]
+fn the_page_names_each_childs_unverified_parents_for_its_map() {
+    // the page marks the stretches and origins read from a parent step 38
+    // did not verify: family.json names that parent and its verdict
+    let d = tmp("unverified-map");
+    copy_tree(&demo(), &d);
+    let rel = fs::read_to_string(d.join("relationships.tsv")).unwrap().replace(
+        "DEMO-001\tDEMO-003\tparent-child\t0.5\t0.497\t2\t0.0001\t7380\t14710\tok\tfirst degree, as declared",
+        "DEMO-001\tDEMO-003\tparent-child\t0.5\t0.497\t2\t0.0001\t7380\t800\tnot_checked\ttoo few sites",
+    );
+    assert!(
+        rel.contains("not_checked"),
+        "the planted verdict is in place"
+    );
+    fs::write(d.join("relationships.tsv"), rel).unwrap();
+    let page = family_page("DEMO-FAMILY", &d).unwrap();
+    assert_eq!(
+        *at(&page, &["unverified"]),
+        j(r#"{"DEMO-003": {"DEMO-001": "not_checked"}}"#)
+    );
+    assert!(
+        !list(at(&page, &["segments", "DEMO-003"])).is_empty(),
+        "the stretches stay on the page"
+    );
+    // control: the demo as shipped, every parent verified
+    assert_eq!(
+        *at(
+            &family_page("DEMO-FAMILY", &demo()).unwrap(),
+            &["unverified"]
+        ),
+        j("{}")
+    );
+}
+
+#[test]
 fn the_two_alts_of_one_call_stay_in_trans_without_a_verified_parent() {
     let d = tmp("one-site-pair");
     copy_tree(&demo(), &d);

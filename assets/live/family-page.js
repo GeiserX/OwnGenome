@@ -311,10 +311,29 @@
     var lengths = f.chrom_lengths || [];
     var longest = Math.max.apply(null, lengths.map(function (x) { return x[1]; }).concat([1]));
     var colours = Object.create(null), next = 1;
+    // The parent-child relationships step 38 did not verify that a stretch rests on: the sequenced parent's
+    // (any, for the other copy), and the parent's own parents' when they tell its two copies apart.
+    var doubt = f.unverified || {};
+    function rests(r) {
+      var out = [];
+      function from(kid, keep) {
+        var mine = doubt[kid] || {};
+        Object.keys(mine).forEach(function (p) {
+          if (keep(p)) { out.push(p + ' (' + mine[p] + ')'); }
+        });
+      }
+      from(child, function (p) { return r.basis === 'other copy' || p === r.parent; });
+      if (r.basis === 'parent and grandparents' && r.parent && r.parent !== '.') { from(r.parent, function () { return true; }); }
+      return out;
+    }
+    var unsure = [];
     function colourOf(r) {
       var who = r.ancestor && r.ancestor !== '.' ? r.ancestor : (r.parent && r.parent !== '.' ? r.parent : r.side + ' side');
       if (!colours[who]) { colours[who] = { n: next > 5 ? 5 : next++, side: r.side, basis: r.basis }; }
-      return { who: who, n: colours[who].n };
+      var why = rests(r);
+      why.forEach(function (w) { if (unsure.indexOf(w) < 0) { unsure.push(w); } });
+      if (why.length) { colours[who].unsure = true; }
+      return { who: who, n: colours[who].n, unsure: why.length > 0 };
     }
     var fig = el('figure', { 'class': 'painting', 'data-painting': child });
     var grid = el('div', { 'class': 'paint-grid', role: 'img', 'aria-label': 'Stretches ' + child + ' got from each parent, ' +
@@ -332,7 +351,7 @@
           var c = colourOf(r);
           var seg = el('span', { 'class': 'paint-seg anc' + c.n + (r.basis === 'other copy' ? ' other' : ''),
             title: SIDE[side] + '’s copy, ' + chrom + ':' + a + '-' + b + ', from ' + c.who + ' (' + r.sites + ' sites, ' +
-              r.discordant + ' discordant)' });
+              r.discordant + ' discordant)' + (c.unsure ? ', not verified' : '') });
           seg.style.setProperty('--a', (100 * a / cl[1]).toFixed(3) + '%');
           seg.style.setProperty('--w', Math.max(0.4, 100 * (b - a) / cl[1]).toFixed(3) + '%');
           add(track, seg);
@@ -347,16 +366,23 @@
     Object.keys(colours).forEach(function (who) {
       var it = el('span', { 'class': 'paint-key' });
       add(it, el('span', { 'class': 'paint-swatch anc' + colours[who].n + (colours[who].basis === 'other copy' ? ' other' : '') }),
-        who + (colours[who].basis === 'other copy' ? ' (the copy not from the sequenced parent)' : ''));
+        who + (colours[who].basis === 'other copy' ? ' (the copy not from the sequenced parent)' : '') +
+          (colours[who].unsure ? ' (not verified)' : ''));
       add(leg, it);
     });
+    if (unsure.length) {
+      add(leg, el('span', { 'class': 'dim', 'data-unverified': child }, ' Not verified: step 38 did not verify the ' +
+        (unsure.length > 1 ? 'parent-child relationships of ' + unsure.slice(0, -1).join(', ') + ' and ' + unsure[unsure.length - 1]
+          : 'parent-child relationship of ' + unsure[0]) + '. The stretches read from such a parent hold only if that relationship is real.'));
+    }
     add(leg, el('span', { 'class': 'dim' }, ' Grey: no stretch called (no informative site, a gap of the reference).'));
     add(fig, leg);
     var d = el('details', { 'class': 'w-fallback' });
     add(d, el('summary', {}, 'Every stretch (' + rows.length + ')'));
     add(d, U.table({ columns: ['Copy', 'Chromosome', 'Start', 'End', 'From', 'Sites', 'Discordant', 'Basis'],
       rows: rows.map(function (r) { return [SIDE[r.side] || r.side, r.chrom, r.start, r.end,
-        r.ancestor !== '.' ? r.ancestor : r.parent, r.sites, r.discordant, r.basis]; }) }, 12));
+        (r.ancestor !== '.' ? r.ancestor : r.parent) + (colourOf(r).unsure ? ' (not verified)' : ''), r.sites, r.discordant,
+        r.basis]; }) }, 12));
     add(fig, d);
     return fig;
   }
@@ -416,8 +442,14 @@
         add(d, el('p', { 'class': 'dim' }, 'Two candidate variants in one gene, in trans first: one from each parent. ' +
           'The parents place a pair in trans or in cis only when step 38 verified each sequenced parent; ' +
           'otherwise the phase reads unknown, with the reason.'));
+        // An origin read from a parent step 38 did not verify holds only if the relationship is real.
+        var doubt = (f.unverified || {})[c.child] || {};
+        var from = function (v) {
+          var p = v === 'father' ? c.father : v === 'mother' ? c.mother : null;
+          return p && doubt[p] ? v + ' (not verified: ' + doubt[p] + ')' : v;
+        };
         add(d, U.table({ columns: ['Gene', 'Phase', 'Variant A', 'From', 'Variant B', 'From'],
-          rows: ch.map(function (r) { return [r.gene, r.phase, r.variant_a, r.a_from, r.variant_b, r.b_from]; }) }, 8));
+          rows: ch.map(function (r) { return [r.gene, r.phase, r.variant_a, from(r.a_from), r.variant_b, from(r.b_from)]; }) }, 8));
       } else {
         add(d, el('p', { 'class': 'dim', 'data-trio': 'compound_het' }, empty(c.child, 'compound_het', 'compound_het.tsv')));
       }

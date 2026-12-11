@@ -628,6 +628,7 @@ pub fn family_page(name: &str, d: &Path) -> Result<Value, Unreadable> {
         ("couples", Value::Object(IndexMap::new())),
         ("couple_note", s(og_render::notes::COUPLE_NOTE)),
         ("segments", Value::Object(IndexMap::new())),
+        ("unverified", Value::Object(IndexMap::new())),
         ("de_novo", Value::Array(Vec::new())),
         ("compound_het", Value::Array(Vec::new())),
         ("trio_files", Value::Object(IndexMap::new())),
@@ -705,6 +706,40 @@ pub fn file_state(d: &Path, f: &str) -> &'static str {
     if is_file(&p) { "here" } else { "missing" }
 }
 
+/// The sequenced parents of `child` whose parent-child row in
+/// `relationships.tsv` (step 38's check) does not say `ok`, each with its
+/// verdict, or `no check result` when the table has no such row. Origins
+/// that rest on such a parent hold only if the relationship is real.
+fn unverified(child: &str, people: &People, rels: &[Row]) -> Vec<(String, String)> {
+    let Some(m) = people.get(child) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for p in [m.father.as_deref(), m.mother.as_deref()]
+        .into_iter()
+        .flatten()
+    {
+        if !people.get(p).is_some_and(|x| x.sequenced) {
+            continue;
+        }
+        let verdict = rels
+            .iter()
+            .find(|r| {
+                let (a, b) = (cell(r, "sample_a"), cell(r, "sample_b"));
+                (a == Some(child) && b == Some(p)) || (a == Some(p) && b == Some(child))
+            })
+            .and_then(|r| cell(r, "verdict"))
+            .map(str::trim)
+            .filter(|v| !v.is_empty());
+        match verdict {
+            Some(v) if v.eq_ignore_ascii_case("ok") => {}
+            Some(v) => out.push((p.to_owned(), v.to_owned())),
+            None => out.push((p.to_owned(), "no check result".to_owned())),
+        }
+    }
+    out
+}
+
 /// Step 38 places a compound-het pair in trans or in cis from the parents'
 /// genotypes, which holds only when its relationship check verified each
 /// sequenced parent of the child (verdict `ok` in `relationships.tsv`).
@@ -724,38 +759,13 @@ fn hold_unverified_phase(row: &mut Row, people: &People, rels: &[Row]) {
     if site("variant_a").is_some() && site("variant_a") == site("variant_b") {
         return;
     }
-    let Some(child) = cell(row, "child").and_then(|c| people.get_key_value(c)) else {
+    let Some(child) = cell(row, "child") else {
         return;
     };
-    let (child, m) = child;
-    let mut why = Vec::new();
-    for p in [m.father.as_deref(), m.mother.as_deref()]
-        .into_iter()
-        .flatten()
-    {
-        if !people.get(p).is_some_and(|x| x.sequenced) {
-            continue;
-        }
-        let verdict = rels
-            .iter()
-            .find(|r| {
-                let (a, b) = (cell(r, "sample_a"), cell(r, "sample_b"));
-                (a == Some(child.as_str()) && b == Some(p))
-                    || (a == Some(p) && b == Some(child.as_str()))
-            })
-            .and_then(|r| cell(r, "verdict"))
-            .map(str::trim)
-            .filter(|v| !v.is_empty());
-        match verdict {
-            Some(v) if v.eq_ignore_ascii_case("ok") => {}
-            Some(v) => why.push(format!(
-                "parent-child relationship of {p} not verified: {v}"
-            )),
-            None => why.push(format!(
-                "parent-child relationship of {p} not verified: no check result"
-            )),
-        }
-    }
+    let why: Vec<String> = unverified(child, people, rels)
+        .iter()
+        .map(|(p, v)| format!("parent-child relationship of {p} not verified: {v}"))
+        .collect();
     if !why.is_empty() {
         row.insert("phase".into(), format!("unknown ({})", why.join("; ")));
     }
@@ -803,8 +813,23 @@ fn child_depth(d: &Path, people: &People) -> Result<Vec<(String, Value)>, Unread
     });
     let de_novo = read_tsv(&d.join("de_novo.tsv"))?;
     let status = trio_status(d, people, &files)?;
+    // each member's sequenced parents step 38 did not verify: the page marks
+    // the stretches and origins that rest on them as conditional
+    let doubt: IndexMap<String, Value> = people
+        .keys()
+        .filter_map(|c| {
+            let u = unverified(c, people, &rels);
+            (!u.is_empty()).then(|| {
+                (
+                    c.clone(),
+                    Value::Object(u.into_iter().map(|(p, v)| (p, Value::Str(v))).collect()),
+                )
+            })
+        })
+        .collect();
     Ok(vec![
         ("segments".into(), Value::Object(segs)),
+        ("unverified".into(), Value::Object(doubt)),
         (
             "de_novo".into(),
             Value::Array(de_novo.iter().map(|r| keep(r, &DE_NOVO_KEYS)).collect()),

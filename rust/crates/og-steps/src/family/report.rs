@@ -695,6 +695,24 @@ fn unverified_parents(
     out
 }
 
+/// `the parent-child relationship of <p> (<verdict>)`, or `the parent-child
+/// relationships of <p> (<verdict>), ... and <q> (<verdict>)`, for the parents
+/// step 38 did not verify.
+pub(super) fn not_verified(unverified: &[(String, String)]) -> String {
+    let each: Vec<String> = unverified
+        .iter()
+        .map(|(p, v)| format!("{p} ({v})"))
+        .collect();
+    match each.split_last() {
+        Some((last, [])) => format!("the parent-child relationship of {last}"),
+        Some((last, rest)) => format!(
+            "the parent-child relationships of {} and {last}",
+            rest.join(", ")
+        ),
+        None => String::new(),
+    }
+}
+
 /// The phase of a pair whose origins would place it in trans or in cis,
 /// when a parent the origins rest on is not verified as the child's parent.
 fn phase_unverified(unverified: &[(String, String)]) -> String {
@@ -745,6 +763,24 @@ pub fn run(a: &Args) -> Result<()> {
         thread::spawn(move || segments::collect(&m, &v, p))
     });
 
+    // every sequenced member's sequenced parents step 38 did not verify:
+    // the origins and stretches that rest on them are conditional
+    let doubt: HashMap<String, Vec<(String, String)>> = seq
+        .iter()
+        .map(|s| {
+            let m = &members[s];
+            let u = unverified_parents(
+                &rels,
+                s,
+                [
+                    (&m.father, is_seq(&m.father)),
+                    (&m.mother, is_seq(&m.mother)),
+                ],
+            );
+            (s.clone(), u)
+        })
+        .filter(|(_, u)| !u.is_empty())
+        .collect();
     let mut children = Vec::new();
     for s in &seq {
         let m = &members[s];
@@ -758,14 +794,7 @@ pub fn run(a: &Args) -> Result<()> {
             mother: m.mother.clone(),
             f_seq: is_seq(&m.father),
             m_seq: is_seq(&m.mother),
-            unverified: unverified_parents(
-                &rels,
-                s,
-                [
-                    (&m.father, is_seq(&m.father)),
-                    (&m.mother, is_seq(&m.mother)),
-                ],
-            ),
+            unverified: doubt.get(s).cloned().unwrap_or_default(),
             col: 0,
             fcol: 0,
             mcol: 0,
@@ -941,7 +970,7 @@ pub fn run(a: &Args) -> Result<()> {
         f.commit().map_err(|e| ch.out.fail(&e.to_string()))?;
     }
     map.write(&out_dir)?;
-    let seg = map.markdown(&members);
+    let seg = map.markdown(&members, &doubt);
 
     let md = markdown(
         &members,
@@ -1075,6 +1104,17 @@ fn markdown(
                  heterozygous call on a single X or Y): {}",
                 n.skipped_sex
             ));
+        }
+        if !ch.unverified.is_empty() {
+            l.extend([
+                String::new(),
+                format!(
+                    "Conditional origins: step 38 did not verify {}. Each origin read from such a \
+                     parent (here, in `{file}`, in the chromosome map and in the `a_from` and `b_from` \
+                     columns of `compound_het.tsv`) holds only if that relationship is real.",
+                    not_verified(&ch.unverified)
+                ),
+            ]);
         }
         for (who, s, k) in [
             ("father", ch.f_seq, n.father),

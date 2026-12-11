@@ -540,10 +540,14 @@
     f.ibd_pairs = copy((raw.ibd_pairs || []).filter(free));
     f.couples = {};
     Object.keys(raw.couples || {}).forEach(function (key) { if (!key.split(' ').some(gated)) { f.couples[key] = copy(raw.couples[key]); } });
-    ['segments', 'trio_status', 'trio_files', 'trio_file_state'].forEach(function (key) {
+    // unverified: each child's parents whose relationship step 38 did not verify; it names the parent, so it goes
+    // with the child's trio status.
+    ['segments', 'trio_status', 'unverified', 'trio_files', 'trio_file_state'].forEach(function (key) {
       if (!raw[key] || typeof raw[key] !== 'object') { return; }
       f[key] = {};
-      Object.keys(raw[key]).forEach(function (k) { if (!(key === 'trio_status' ? gated(k) || parentGated(k) : gated(k))) { f[key][k] = copy(raw[key][k]); } });
+      Object.keys(raw[key]).forEach(function (k) {
+        if (!(key === 'trio_status' || key === 'unverified' ? gated(k) || parentGated(k) : gated(k))) { f[key][k] = copy(raw[key][k]); }
+      });
     });
     ['de_novo', 'compound_het'].forEach(function (key) { f[key] = copy((raw[key] || []).filter(function (r) { return !gated(r.child); })).filter(function (r) { return !parentGated(r.child); }); });
     Object.keys(raw.runs || {}).forEach(function (k) {

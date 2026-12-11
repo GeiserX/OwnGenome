@@ -922,7 +922,13 @@ impl Map {
     }
 
     /// The "Chromosome map" section of `family_report.md`.
-    pub fn markdown(&self, members: &Members) -> Vec<String> {
+    /// `doubt` holds, for each child, the sequenced parents step 38 did not
+    /// verify with their verdicts: a stretch that rests on one is conditional.
+    pub fn markdown(
+        &self,
+        members: &Members,
+        doubt: &HashMap<String, Vec<(String, String)>>,
+    ) -> Vec<String> {
         let mut l = vec![String::new(), "## Chromosome map".to_owned(), String::new()];
         if self.rows.is_empty() {
             l.push("No sequenced child has a sequenced parent, so there is no map.".to_owned());
@@ -953,12 +959,40 @@ impl Map {
                 }
                 .unwrap_or("not named");
                 let n = mine.len();
-                if mine.iter().any(|r| r.basis == Basis::OtherCopy) {
+                let other = mine.iter().any(|r| r.basis == Basis::OtherCopy);
+                let grand = mine.iter().any(|r| r.basis == Basis::Grandparents);
+                // the relationships this side's stretches rest on: the
+                // sequenced parent's (any, for the other copy), and the
+                // parent's own parents' when they tell its two copies apart
+                let mut rests: Vec<(String, String)> = doubt
+                    .get(child)
+                    .into_iter()
+                    .flatten()
+                    .filter(|(p, _)| other || p == name)
+                    .cloned()
+                    .collect();
+                if grand {
+                    rests.extend(doubt.get(name).into_iter().flatten().cloned());
+                }
+                let cond = if rests.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "; conditional: step 38 did not verify {}, so these stretches hold only if {} real",
+                        super::report::not_verified(&rests),
+                        if rests.len() == 1 {
+                            "it is"
+                        } else {
+                            "they are"
+                        }
+                    )
+                };
+                if other {
                     l.push(format!(
                         "- {child}: from the {who} ({name}, not sequenced): {n} stretches over {mb} Mb, the copy that did not \
-                         come from the sequenced parent"
+                         come from the sequenced parent{cond}"
                     ));
-                } else if mine.iter().any(|r| r.basis == Basis::Grandparents) {
+                } else if grand {
                     let x = crossovers(rows, side);
                     let mut anc: Vec<&str> = mine.iter().map(|r| r.ancestor.as_str()).collect();
                     anc.sort_unstable();
@@ -966,14 +1000,14 @@ impl Map {
                     let disc: usize = mine.iter().map(|r| r.discordant).sum();
                     l.push(format!(
                         "- {child}: from the {who} ({name}): {n} stretches over {mb} Mb, told apart as the copy from {}; \
-                         {x} crossover{}, {disc} discordant sites absorbed",
+                         {x} crossover{}, {disc} discordant sites absorbed{cond}",
                         anc.join(" or "),
                         if x == 1 { "" } else { "s" }
                     ));
                 } else {
                     l.push(format!(
                         "- {child}: from the {who} ({name}): {n} stretches over {mb} Mb; no grandparent on this side is \
-                         sequenced, so the two copies of the {who} are not told apart"
+                         sequenced, so the two copies of the {who} are not told apart{cond}"
                     ));
                 }
             }
@@ -1100,7 +1134,8 @@ pub fn run(a: &Args) -> Result<()> {
     let (col, _) = collect(&members, vcf_path, par)?;
     let map = col.finish(&members);
     map.write(Path::new(a.one("--out-dir").unwrap_or_default()))?;
-    let mut text = map.markdown(&members).join("\n");
+    // `og family segments` reads no relationship check: nothing is conditional
+    let mut text = map.markdown(&members, &HashMap::new()).join("\n");
     text.push('\n');
     print_out(&text);
     Ok(())

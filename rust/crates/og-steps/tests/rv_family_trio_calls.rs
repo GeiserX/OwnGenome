@@ -842,3 +842,70 @@ fn a_two_alt_call_stays_in_trans_with_an_unverified_parent() {
         "the two ALTs of one call are on the two copies whatever the pedigree"
     );
 }
+
+/// 25 sites on chr2 where only the father is heterozygous, then 25 where only
+/// the mother is: the map draws one stretch from each parent.
+fn two_stretches(d: &Path) -> (String, String) {
+    let m = members(d, "female");
+    let mut recs: Vec<(&str, i64, &str, &str, [&str; 3])> = Vec::new();
+    for i in 0..25 {
+        recs.push((
+            "chr2",
+            1_000_000 + i * 10_000,
+            "A",
+            "G",
+            ["0/1:15,15:30:99", "0/1:15,15:30:99", GOOD_REF],
+        ));
+    }
+    for i in 0..25 {
+        recs.push((
+            "chr2",
+            5_000_000 + i * 10_000,
+            "A",
+            "G",
+            ["0/1:15,15:30:99", GOOD_REF, "0/1:15,15:30:99"],
+        ));
+    }
+    let vcf = joint_vcf(d, &recs);
+    (m, vcf)
+}
+
+#[test]
+fn origins_from_an_unverified_father_read_as_conditional() {
+    let d = scratch("conditional-origins");
+    let (m, vcf) = two_stretches(&d);
+    let md = |verdicts| {
+        let out = report_checked(&d, &m, &vcf, None, verdicts);
+        fs::read_to_string(out.join("family_report.md")).unwrap()
+    };
+    let doubt = md(["not_checked", "ok"]);
+    let line = |md: &str, who: &str| {
+        md.lines()
+            .find(|l| l.starts_with(&format!("- kid: from the {who} (")))
+            .unwrap_or_else(|| panic!("no map line for the {who}: {md}"))
+            .to_owned()
+    };
+    assert!(
+        doubt.contains(
+            "Conditional origins: step 38 did not verify the parent-child relationship of dad \
+             (not_checked). Each origin read from such a parent"
+        ),
+        "the child's section says its origins from dad are conditional: {doubt}"
+    );
+    assert!(
+        line(&doubt, "father").ends_with(
+            "; conditional: step 38 did not verify the parent-child relationship of dad \
+             (not_checked), so these stretches hold only if it is real"
+        ),
+        "the father's stretches are kept and marked: {doubt}"
+    );
+    assert!(
+        !line(&doubt, "mother").contains("conditional"),
+        "the verified mother's stretches are not marked: {doubt}"
+    );
+    let sure = md(["ok", "ok"]);
+    assert!(
+        !sure.contains("onditional") && line(&sure, "father").contains("stretches"),
+        "verified parents: nothing is conditional: {sure}"
+    );
+}
