@@ -4,7 +4,7 @@
 //! pass when they ran. The rules are docs/08-hla-typing.md's "What the
 //! report derives".
 
-use super::util::{Obj, at, bin_rows, count, key_error, lines, s, strs, table};
+use super::util::{Obj, at, bin_rows, count, key_error, lines, or, s, strs, table};
 use super::{Ctx, Out};
 use og_steps::pgx_rules::{Allele, HLA_GENES, pharmcat_ambiguity, same_t1k_evidence};
 use pycompat::json::Value;
@@ -551,14 +551,35 @@ pub fn hla(c: &Ctx<'_>) -> Out {
     // Bind any later marker inference to the consensus present when this
     // summary captured the HLA typing and caller comparison.
     let consensus = format!("pgx_consensus/{s_}_pgx_consensus.tsv");
-    if let Some(found) = c.find1(consensus)
-        && let Ok(contents) = std::fs::read(found.path)
-    {
-        let digest: String = Sha256::digest(contents)
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
-        out.put("step36_sha256", s(&digest));
+    if let Some(found) = c.find1(consensus) {
+        if let Ok(contents) = std::fs::read(&found.path) {
+            let digest: String = Sha256::digest(contents)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            out.put("step36_sha256", s(&digest));
+        }
+        // Step 36's own decision for HLA-A and HLA-B, with its reason and
+        // the calls it weighed. It also withholds a gene for what T1K's
+        // rules above cannot see: OptiType needed and without a result, or
+        // with one allele, or disagreeing.
+        if let Ok(t) = super::util::table(&found.path, false) {
+            let rows = t
+                .rows
+                .iter()
+                .filter(|r| HLA_GENES.contains(&or(r, "Gene", "").trim()))
+                .map(|r| {
+                    Obj::new()
+                        .set("gene", s(or(r, "Gene", "").trim()))
+                        .set("passed", Value::Bool(or(r, "Outside_call", "") == "yes"))
+                        .set("result", s(&or(r, "Result", "")))
+                        .set("reason", s(&or(r, "Reason", "")))
+                        .set("evidence", s(&or(r, "Evidence", "")))
+                        .val()
+                })
+                .collect();
+            out.put("step36", Value::Array(rows));
+        }
     }
     let _ = at;
     Ok(Some((p, out.val())))
@@ -661,6 +682,57 @@ mod tests {
             get(row, "state").clone(),
             get(b, "withheld_from_pharmcat").clone(),
         )
+    }
+
+    /// Step 36's table when OptiType was asked for and gave no result, for
+    /// the T1K typing beside it (`tests/fixtures/pgx/step36_hla_no_optitype`;
+    /// og-live's tests read both files).
+    const NO_OPTITYPE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../tests/fixtures/pgx/step36_hla_no_optitype"
+    );
+
+    #[test]
+    fn the_summary_carries_step_36s_decision_when_optitype_never_confirmed() {
+        let genotype = std::fs::read_to_string(format!("{NO_OPTITYPE}/t1k_genotype.tsv")).unwrap();
+        let consensus = std::fs::read_to_string(format!("{NO_OPTITYPE}/consensus.tsv")).unwrap();
+        // The fixture is what step 36 writes for this typing.
+        let d = Dir::new("hla-step36-no-optitype");
+        let t1k = og_steps::pgx_rules::read_t1k(
+            &d.put("t1k.tsv", &genotype),
+            &og_steps::pgx_rules::HLA_GENES,
+        )
+        .unwrap();
+        let mut want = og_steps::pgx_rules::CONSENSUS_HEADER.join("\t") + "\n";
+        for gene in og_steps::pgx_rules::HLA_GENES {
+            let row = og_steps::pgx_rules::hla_row(gene, Some(&t1k), None, true);
+            want += &(row.cells().join("\t") + "\n");
+        }
+        assert_eq!(consensus, want);
+        d.put("S/pgx_consensus/S_pgx_consensus.tsv", &consensus);
+        let sec = hla(&d, &genotype);
+        // T1K's own rules find nothing to withhold...
+        let (b5701, withheld) = state(&sec, "B*57:01");
+        assert_eq!(b5701, Value::Str("present".into()));
+        assert_eq!(withheld, Value::Bool(false));
+        // ...but step 36 withheld both genes, and the summary says why.
+        let step36 = list(get(get(&sec, "data"), "step36"));
+        assert_eq!(step36.len(), 2, "{step36:?}");
+        for row in step36 {
+            assert_eq!(get(row, "passed"), &Value::Bool(false), "{row:?}");
+            let Value::Str(reason) = get(row, "reason") else {
+                panic!("{row:?}")
+            };
+            assert!(reason.contains("there is no OptiType result"), "{reason}");
+        }
+        let b = step36
+            .iter()
+            .find(|r| get(r, "gene") == &super::s("HLA-B"))
+            .unwrap();
+        assert_eq!(
+            get(b, "evidence"),
+            &super::s("HLA-B*57:01:01 (quality 60); HLA-B*07:02:01 (quality 48)")
+        );
     }
 
     #[test]

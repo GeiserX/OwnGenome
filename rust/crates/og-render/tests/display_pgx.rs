@@ -146,3 +146,69 @@ fn conflicting_t1k_rows_have_their_own_withhold_reason() {
     assert!(line.contains("not passed to PharmCAT"), "{line}");
     assert!(!line.contains("tied candidates"), "{line}");
 }
+
+/// Step 36's table when OptiType was asked for and gave no result
+/// (`tests/fixtures/pgx/step36_hla_no_optitype`, which og-summary's tests
+/// hold to step 36 and collect into these `step36` rows): T1K's rules pass
+/// both genes, so the locus lines say nothing, and the text and HTML
+/// reports show step 36's hold with its reason and the calls it weighed.
+#[test]
+fn reports_show_a_step_36_hold_the_locus_line_misses() {
+    let consensus = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../tests/fixtures/pgx/step36_hla_no_optitype/consensus.tsv"
+    ))
+    .unwrap();
+    let rows: Vec<String> = consensus
+        .lines()
+        .skip(1)
+        .map(|l| {
+            let c: Vec<&str> = l.split('\t').collect();
+            format!(
+                r#"{{"gene": {:?}, "passed": {}, "result": {:?}, "reason": {:?}, "evidence": {:?}}}"#,
+                c[0],
+                c[2] == "yes",
+                c[1],
+                c[3],
+                c[4]
+            )
+        })
+        .collect();
+    let hla = |rows: &str, withheld: bool| {
+        summary(
+            &format!(
+                r#""hla": {{"state": "ok", "source": "hla_t1k/TEST_hla_genotype.tsv", "data": {{
+            "loci": [{{"gene": "HLA-B", "alleles": ["B*57:01", "B*07:02"], "quality": ["60", "48"],
+                "candidates": [1, 1], "low_confidence": false, "withheld_from_pharmcat": {withheld}}}],
+            "step36": [{rows}]}}}}"#
+            ),
+            "null",
+        )
+    };
+    let s = hla(&rows.join(", "), false);
+    let txt = text::report(&s).expect("text report");
+    let page = html::report(&s).expect("HTML report");
+    let reason = "not passed to PharmCAT (step 36: the second caller was asked for (HLA_QC), but there is no OptiType result: step 08 did not finish it)";
+    let calls = "calls weighed: HLA-B*57:01:01 (quality 60); HLA-B*07:02:01 (quality 48)";
+    for gene in ["HLA-A", "HLA-B"] {
+        assert!(
+            txt.lines().any(|l| l.contains(gene) && l.contains(reason)),
+            "{gene}: {txt}"
+        );
+    }
+    assert!(txt.contains(calls), "{txt}");
+    assert!(page.contains(reason) && page.contains(calls), "{page}");
+    // A gene T1K's rules already withhold says so on its locus line: no
+    // second line for HLA-B. A gene step 36 passed has none either.
+    let s = hla(&rows.join(", "), true);
+    let txt = text::report(&s).expect("text report");
+    assert!(
+        !txt.lines()
+            .any(|l| l.contains("HLA-B") && l.contains("step 36:")),
+        "{txt}"
+    );
+    let passed = rows[1].replace(r#""passed": false"#, r#""passed": true"#);
+    let s = hla(&passed, false);
+    let txt = text::report(&s).expect("text report");
+    assert!(!txt.contains("step 36:"), "{txt}");
+}

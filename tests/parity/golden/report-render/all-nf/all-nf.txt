@@ -310,6 +310,7 @@
     HLA-DQA1 DQA1*03:01 (quality 0) / DQA1*01:01 (quality 30); low confidence (T1K quality 0 or below)
     HLA-DQB1 DQB1*02:01 (quality 40)
     HLA-DRB1 DRB1*04:01 (quality 40) / DRB1*07:01 (quality 40)
+    HLA-A    not passed to PharmCAT (step 36 gave no reason)
   Coeliac DQ: not determined (HLA-DQA1 low confidence)
   DQB1*02 copies: not determined
   DRB1*04:01 present: rheumatoid arthritis, shared epitope allele (Gregersen 1987, Arthritis Rheum)

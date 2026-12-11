@@ -231,6 +231,47 @@ pub fn kir_lines(kir: &Value) -> Result<Vec<(String, String)>, Malformed> {
     Ok(out)
 }
 
+/// Step 36's holds of HLA-A and HLA-B that the locus line does not show:
+/// T1K's own rules passed the gene, but step 36 kept it from PharmCAT (it
+/// needed OptiType and had no result, one allele, or a disagreement).
+/// (gene, line) with step 36's reason and the calls it weighed.
+pub fn step36_hold_lines(
+    step36: Option<&Value>,
+    loci: Option<&Value>,
+) -> Result<Vec<(String, String)>, Malformed> {
+    let p = "sections.hla.data.step36[]";
+    let lp = "sections.hla.data.loci[]";
+    let loci = items(loci, "sections.hla.data.loci")?;
+    let mut out = Vec::new();
+    for r in items(step36, "sections.hla.data.step36")? {
+        if truthy(need(r, "passed", p)?) {
+            continue;
+        }
+        let gene = py(need(r, "gene", p)?)?;
+        let mut shown = false;
+        for l in loci {
+            if py(need(l, "gene", lp)?)? == gene {
+                shown = get(l, "withheld_from_pharmcat", lp)?.is_some_and(truthy);
+            }
+        }
+        if shown {
+            continue;
+        }
+        let reason = py(need(r, "reason", p)?)?;
+        let mut line = if reason.is_empty() {
+            "not passed to PharmCAT (step 36 gave no reason)".to_owned()
+        } else {
+            format!("not passed to PharmCAT (step 36: {reason})")
+        };
+        let calls = need(r, "evidence", p)?;
+        if !(is_str(Some(calls), "") || is_str(Some(calls), "-")) {
+            line += &format!("; calls weighed: {}", py(calls)?);
+        }
+        out.push((gene, line));
+    }
+    Ok(out)
+}
+
 /// `    GENE     line`, or the line alone without a gene.
 fn gene_line(g: &str, line: &str) -> String {
     if g.is_empty() {
@@ -262,6 +303,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
                 )?,
                 hla_text(l)?
             ));
+        }
+        for (g, line) in step36_hold_lines(sec.get("step36")?, sec.get("loci")?)? {
+            w.push(gene_line(&g, &line));
         }
         let derived = sec.get("derived")?;
         w.extend(
@@ -306,6 +350,9 @@ pub fn html(s: &Summary) -> Result<crate::model::HtmlPart, Malformed> {
             &py(need(l, "gene", "sections.hla.data.loci[]")?)?,
             hla_text(l)?,
         ));
+    }
+    for (g, line) in step36_hold_lines(sec.get("step36")?, sec.get("loci")?)? {
+        body.push(stat(&g, line));
     }
     let derived = sec.get("derived")?.filter(|v| truthy(v));
     if derived.is_some() {

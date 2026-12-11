@@ -440,6 +440,7 @@
     HLA-DQB1 DQB1*02:01:01 (quality 40) / DQB1*02:02:01 (quality 30)
     HLA-DRB1 DRB1*03:01:01 (quality 40) / DRB1*07:01:01 (quality nan)
     HFE      HFE*001 (quality 20) [T1K sequence allele, not the HFE C282Y/H63D genotype: that genotype comes from the variant calls (ClinVar section)]
+    HLA-A    not passed to PharmCAT (step 36 gave no reason)
   Coeliac DQ: DQ2.5 present, likely cis (DRB1*03 present); DQ2.2 present; DQ8 absent
   DQB1*02 copies: 2
   C*06:02 uncertain: psoriasis (Nair 2006, Am J Hum Genet)

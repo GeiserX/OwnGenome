@@ -153,12 +153,40 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
 /// The HLA genes step 36 passes to PharmCAT as outside calls.
 const PHARMCAT_HLA: [&str; 2] = ["HLA-A", "HLA-B"];
 
-/// HLA-A and HLA-B loci step 36 did not pass to PharmCAT.
-fn hla_withheld(d: &Value) -> Vec<&Value> {
+/// An HLA gene step 36 did not pass to PharmCAT: why, and the research
+/// calls it weighed (`None` without its table).
+struct Withheld<'a> {
+    gene: &'a str,
+    reason: &'a str,
+    calls: Option<&'a str>,
+}
+
+/// HLA-A and HLA-B step 36 did not pass to PharmCAT: its own decision when
+/// the summary carries its table, which also withholds a gene OptiType was
+/// needed for and did not confirm; else T1K's rules alone.
+fn hla_withheld(d: &Value) -> Vec<Withheld<'_>> {
+    if let Value::Array(step36) = val(d, "step36") {
+        return step36
+            .iter()
+            .filter(|r| PHARMCAT_HLA.contains(&string(r, "gene")) && !truthy(val(r, "passed")))
+            .map(|r| Withheld {
+                gene: string(r, "gene"),
+                reason: Some(string(r, "reason"))
+                    .filter(|r| !r.is_empty())
+                    .unwrap_or("step 36 gave no reason"),
+                calls: Some(string(r, "evidence")).filter(|e| !e.is_empty() && *e != "-"),
+            })
+            .collect();
+    }
     rows(val(d, "loci"))
         .iter()
         .filter(|l| {
             PHARMCAT_HLA.contains(&string(l, "gene")) && truthy(val(l, "withheld_from_pharmcat"))
+        })
+        .map(|l| Withheld {
+            gene: string(l, "gene"),
+            reason: withheld_reason(l),
+            calls: None,
         })
         .collect()
 }
@@ -226,7 +254,7 @@ fn hla_findings(summary: &Summary, found: &mut Vec<Finding>) {
     let withheld = hla_withheld(d);
     for locus in &withheld {
         add_row(found, "hla", Level::Review, || {
-            let gene = string(locus, "gene");
+            let gene = locus.gene;
             let alleles: Vec<String> = hla_drug_alleles(d)
                 .filter(|a| hla_gene(string(a, "allele")) == gene)
                 .map(|a| {
@@ -242,7 +270,7 @@ fn hla_findings(summary: &Summary, found: &mut Vec<Finding>) {
                     }
                 })
                 .collect();
-            let bears = if alleles.is_empty() {
+            let mut bears = if alleles.is_empty() {
                 String::new()
             } else {
                 format!(
@@ -250,6 +278,9 @@ fn hla_findings(summary: &Summary, found: &mut Vec<Finding>) {
                     alleles.join("; ")
                 )
             };
+            if let Some(calls) = locus.calls {
+                bears.push_str(&format!(" The research calls step 36 weighed: {calls}."));
+            }
             Ok(Some(
                 Finding::new(
                     Level::Review,
@@ -258,7 +289,7 @@ fn hla_findings(summary: &Summary, found: &mut Vec<Finding>) {
                     format!("{gene}: not passed to PharmCAT"),
                     format!(
                         "Step 36 did not pass the HLA typing of {gene} to PharmCAT ({}), so the CPIC report gives no drug guidance for {gene}.{bears} Before one of these drugs, ask for a clinical HLA test.",
-                        withheld_reason(locus)
+                        locus.reason
                     ),
                 )
                 .gene(&s(gene)),
@@ -270,7 +301,7 @@ fn hla_findings(summary: &Summary, found: &mut Vec<Finding>) {
         let gene = hla_gene(allele);
         let state = string(a, "state");
         let association = string(a, "association");
-        let is_withheld = withheld.iter().any(|l| string(l, "gene") == gene);
+        let is_withheld = withheld.iter().any(|l| l.gene == gene);
         let finding = match (state, optitype_disagrees(&gene)) {
             // Step 36 kept the gene from PharmCAT: the withheld finding
             // names this allele.
@@ -485,6 +516,111 @@ mod tests {
             f.text.contains("B*57:01 (a drug reaction; T1K: present)"),
             "{}",
             f.text
+        );
+    }
+
+    /// The summary `og summary collect` writes for the T1K typing and step
+    /// 36's table in `tests/fixtures/pgx/step36_hla_no_optitype` (og-summary's
+    /// tests hold that table to step 36), without the table when `step36`
+    /// is false.
+    fn collected(name: &str, step36: bool) -> Summary {
+        let fixture = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/fixtures/pgx/step36_hla_no_optitype"
+        );
+        let root = env!("CARGO_MANIFEST_DIR");
+        let d = std::env::temp_dir().join(format!("og-live-hla-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let put = |rel: &str, from: &str| {
+            let p = d.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::copy(from, p).unwrap();
+        };
+        put(
+            "bin/hla_alleles.tsv",
+            &format!("{root}/../../../bin/hla_alleles.tsv"),
+        );
+        put("assets/.keep", &format!("{root}/Cargo.toml"));
+        put(
+            "S/hla_t1k/S_hla_genotype.tsv",
+            &format!("{fixture}/t1k_genotype.tsv"),
+        );
+        if step36 {
+            put(
+                "S/pgx_consensus/S_pgx_consensus.tsv",
+                &format!("{fixture}/consensus.tsv"),
+            );
+        }
+        let path = |rel: &str| d.join(rel).to_string_lossy().into_owned();
+        let input = og_summary::collect::Input {
+            sample: "S".into(),
+            sample_dir: path("S"),
+            declared_sex: None,
+            assets: path("assets"),
+            group: og_summary::collect::Group::C,
+            tables: path("bin"),
+        };
+        let json = og_summary::collect::collect(&input).unwrap().to_json();
+        let _ = std::fs::remove_dir_all(&d);
+        Summary::parse(&dumps(&json, &Dump::default()).unwrap()).expect("summary")
+    }
+
+    #[test]
+    fn a_gene_step_36_withheld_for_want_of_optitype_is_reviewed_with_its_reason() {
+        // T1K alone: B*57:01 is found and nothing is withheld.
+        let sm = collected("t1k", false);
+        assert_eq!(
+            hla_rows(&sm),
+            [(
+                Level::Medicine,
+                "HLA-B*57:01: abacavir hypersensitivity; flucloxacillin liver injury".to_owned()
+            )]
+        );
+        // Step 36 needed OptiType and had no result: both genes are kept
+        // from PharmCAT, B*57:01 is no medicine finding, and the findings
+        // give step 36's reason and the calls it weighed.
+        let sm = collected("step36", true);
+        assert!(card("hla", &sm).expect("HLA card").attention);
+        assert_eq!(
+            hla_rows(&sm),
+            [
+                (Level::Review, "HLA-A: not passed to PharmCAT".to_owned()),
+                (Level::Review, "HLA-B: not passed to PharmCAT".to_owned()),
+            ]
+        );
+        let mut found = Vec::new();
+        findings(&sm, &mut found);
+        let b = found
+            .iter()
+            .find(|f| f.title == "HLA-B: not passed to PharmCAT")
+            .expect("finding");
+        for part in [
+            "there is no OptiType result",
+            "B*57:01 (",
+            "T1K: present)",
+            "HLA-B*57:01:01 (quality 60); HLA-B*07:02:01 (quality 48)",
+            "ask for a clinical HLA test",
+        ] {
+            assert!(b.text.contains(part), "{part}: {}", b.text);
+        }
+        assert!(!b.text.contains("tied candidates"), "{}", b.text);
+    }
+
+    #[test]
+    fn a_gene_step_36_passed_is_not_withheld_by_t1ks_rules() {
+        // T1K's rules withhold HLA-B (tied candidates); step 36's own table,
+        // which passed it, decides.
+        let passed = Summary::parse(
+            r#"{"sections":{"hla":{"state":"ok","data":{"loci":[
+            {"gene":"HLA-B","alleles":["B*57:01,B*57:03","B*27:05"],"quality":["10","10"],"low_confidence":false,"withheld_from_pharmcat":true,"candidates":[2,1]}],
+            "step36":[{"gene":"HLA-B","passed":true,"result":"*57:01/*27:05","reason":"T1K and OptiType (step 08), which agree at two fields","evidence":"-"}],
+            "derived":{"coeliac":{"status":"not_determined","reason":"HLA-DQA1 not typed"},"alleles":[
+            {"allele":"B*57:01","kind":"drug","association":"a drug reaction","pmids":"1","citation":"Study 2000, J","state":"present","reason":""}]}}}}}"#,
+        )
+        .expect("summary");
+        assert_eq!(
+            hla_rows(&passed),
+            [(Level::Medicine, "HLA-B*57:01: a drug reaction".to_owned())]
         );
     }
 

@@ -793,3 +793,10 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+summary-collect	all	all.json	step 36 withheld HLA-A, and the HLA section now carries step 36's own HLA-A and HLA-B decision, which the reports show when T1K's rules alone would pass the gene
+summary-collect	all-nf	all-nf.json	step 36 withheld HLA-A, and the HLA section now carries step 36's own HLA-A and HLA-B decision, which the reports show when T1K's rules alone would pass the gene
+summary-collect	all-history	all-history.json	step 36 withheld HLA-A, and the HLA section now carries step 36's own HLA-A and HLA-B decision, which the reports show when T1K's rules alone would pass the gene
+report-render	all	all.txt	step 36 withheld HLA-A, and the HLA section now carries step 36's own HLA-A and HLA-B decision, which the reports show when T1K's rules alone would pass the gene
+report-render	all-nf	all-nf.txt	step 36 withheld HLA-A, and the HLA section now carries step 36's own HLA-A and HLA-B decision, which the reports show when T1K's rules alone would pass the gene
+report-render	all-nf	all-nf.html	step 36 withheld HLA-A, and the HLA section now carries step 36's own HLA-A and HLA-B decision, which the reports show when T1K's rules alone would pass the gene
+report-render	all-history	all-history.txt	step 36 withheld HLA-A, and the HLA section now carries step 36's own HLA-A and HLA-B decision, which the reports show when T1K's rules alone would pass the gene
