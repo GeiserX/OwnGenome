@@ -88,7 +88,7 @@ output_has strelka 'Total variants called: 4242$'
 
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 strelka-again "${SCRIPTS}/03c-strelka2-germline.sh" sample1
-output_has strelka-again 'Strelka2 already done for sample1'
+output_has strelka-again 'Strelka2 already done: '
 if grep -q '^run ' "$FAKE_DOCKER_LOG"; then fail "step 03c ran a container again over a finished result"; fi
 
 # An interrupted run (the workflow, no results) is resumed, not configured again.

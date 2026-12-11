@@ -101,7 +101,7 @@ output_lacks gatk-new-reference 'Output already exists'
 for side in "${REF}.fai" "${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.dict"; do
   run_expect 0 gatk-before-repair "${SCRIPTS}/03a-gatk-haplotypecaller.sh" sample1
   output_has gatk-before-repair 'Output already exists'
-  output_has gatk-before-repair 'Verified: made from these inputs'
+  output_has gatk-before-repair 'Verified: made from these inputs and settings, by content'
   printf 'chr2\t1\n' >> "$side"
   : > "$FAKE_DOCKER_LOG"
   run_expect 0 gatk-repaired "${SCRIPTS}/03a-gatk-haplotypecaller.sh" sample1
@@ -143,6 +143,9 @@ run_expect 0 gatk-upgrade "${SCRIPTS}/03a-gatk-haplotypecaller.sh" sample1
 output_has gatk-upgrade 'Output already exists'
 output_has gatk-upgrade 'Kept from before the upgrade, not verified'
 output_lacks gatk-upgrade 'Verified: made from these inputs'
+# The skip claims nothing about the BAM and settings beyond the legacy line.
+output_lacks gatk-upgrade 'from this BAM'
+output_lacks gatk-upgrade 'with these settings'
 [ "$(count ' HaplotypeCaller ')" -eq 0 ] || fail "the first run after the upgrade called again a VCF its run record vouched for"
 [ -s "${G}/sample1.vcf.gz.ogkey" ] || fail "03a did not write the receipt of the VCF it adopted"
 : > "$FAKE_DOCKER_LOG"

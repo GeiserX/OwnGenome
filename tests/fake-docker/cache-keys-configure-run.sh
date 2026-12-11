@@ -76,4 +76,3 @@ stops() {
 }
 stops strelka 03c-strelka2-germline.sh
 stops manta 04-manta.sh
-

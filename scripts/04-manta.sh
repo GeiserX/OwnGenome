@@ -114,10 +114,10 @@ else
     cache_seal
   fi
   # The key of the inputs the workspace was configured from: the run below is
-  # sealed with it. A workspace kept from before the upgrade makes calls kept
-  # from before it too.
+  # sealed with it, and og cache seals the calls legacy when the workspace's
+  # receipt is.
   # shellcheck disable=SC2154  # set by cache_hit (scripts/lib/cache.sh)
-  WORKSPACE_TOKEN=$CACHE_TOKEN WORKSPACE_LEGACY=$CACHE_LEGACY
+  WORKSPACE_TOKEN=$CACHE_TOKEN
 
   # Step 2: Run Manta workflow, as the run of the calls from here. It runs the
   # configured workspace, so it stops when an input changed since the check
@@ -125,7 +125,7 @@ else
   manta_call
   cache_out raw "$RAW"
   cache_out raw_index "${RAW}.tbi"
-  cache_continue "$WORKSPACE_TOKEN"
+  cache_continue "$WORKSPACE_TOKEN" "${MANTA_DIR}/runWorkflow.py"
   echo "Running Manta (this takes 1-3 hours for 30X WGS)..."
   run_in \
     --cpus "$THREADS" --memory 16g \
@@ -141,12 +141,12 @@ else
   # later steps read (step 3).
   mv -f "$DIPLOID" "$RAW"
   mv -f "${DIPLOID}.tbi" "${RAW}.tbi"
-  cache_seal_kept "$WORKSPACE_LEGACY"
+  cache_seal
 fi
 
 manta_inversions
 if cache_current old_manta_done; then
-  echo "Manta already done for ${SAMPLE}: ${DIPLOID}"
+  echo "Manta already done: ${DIPLOID}"
   cache_kept
   echo "To run it again, delete ${MANTA_DIR}/ first."
   exit 0
