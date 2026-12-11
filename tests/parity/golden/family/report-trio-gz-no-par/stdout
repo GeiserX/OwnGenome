@@ -20,7 +20,7 @@ Sites of the joint VCF where kid has a genotype and a sequenced parent does too:
 
 - the allele from the father is known at 7 (41.2%)
 - the allele from the mother is known at 8 (47.1%)
-- both parents heterozygous like the child, so no origin from the genotypes: 2 (11.8%)
+- parental origin not determined by the available genotypes (both parents heterozygous like the child, or one parent heterozygous and the other not sequenced or not called): 2 (11.8%)
 - inconsistent with the declared parents (a genotype error, a deletion, or a new mutation): 6 (35.3%)
 - left out on chrX or chrY outside the pseudoautosomal regions (sex unknown, or a heterozygous call on a single X or Y): 2
 
