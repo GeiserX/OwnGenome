@@ -1,0 +1,1 @@
+- The results guide no longer says short reads cannot cover deep intronic variants. WGS reads them; their effect on splicing is what is hard to tell, and step 6 checks a short list of known deep intronic sites. The places short reads cannot reach are now named apart: segmental duplications, long repeat expansions and some large structural variants.
