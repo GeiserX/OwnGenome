@@ -5,6 +5,8 @@
 #   1. step 12 on HG002 (step 20's Mutect2 calls, case 36): mito/<s>_chrM.fasta
 #      is one record of about 16.6 kb, A/C/G/T/N only, and carries the ALT of a
 #      kept call. Control: the same check on the reference chrM fails.
+#      Without a BAM (a copy with step 20's calls only), the FASTA record is
+#      named <s>_chrM_reference_filled and says the depth is unknown.
 #   2. step 37 on a male copy of HG002 (as in sv-mito-telomere-steps-3):
 #      y_haplogroup/<s>_chrY.bam (+ .bai) holds chrY reads and no other contig,
 #      and is smaller than the BAM it came from. Control: the same contig
@@ -49,6 +51,21 @@ alt_at() {  # alt_at FASTA [SNVS]: OK when every listed SNV's ALT is the base at
 }
 check "the FASTA carries the ALT of each kept SNV" alt_at "$FA"
 check "control: the reference chrM does not" eval '! alt_at "${CASE_TMP}/ref_chrM.fa"'
+
+# Without a BAM the depth is unknown: the record itself says the sequence is
+# reference-filled. A copy with step 20's calls only, removed afterwards.
+NB="${SAMPLE}nobam"
+mkdir -p "${G}/${NB}/mito"
+cp "${M}/${SAMPLE}_chrM_filtered.vcf.gz" "${G}/${NB}/mito/${NB}_chrM_filtered.vcf.gz"
+run_step 12-mito-haplogroup.sh "$NB"
+check_step_exit 12-mito-haplogroup.sh
+NBFA="${G}/${NB}/mito/${NB}_chrM.fasta"
+check "no BAM: the step log says the record is labelled" has "the record is named ${NB}_chrM_reference_filled" "$(cat "$STEP_LOG")"
+check "no BAM: the FASTA record is named reference-filled" \
+  has "^>${NB}_chrM_reference_filled read depth unknown \(no BAM\): " "$(head -n 1 "$NBFA" 2>/dev/null)"
+check_eq "no BAM: one record" "$(grep -c '^>' "$NBFA" 2>/dev/null || true)" 1
+check "control: the FASTA with the BAM is not" lacks 'reference_filled' "$(head -n 1 "$FA" 2>/dev/null)"
+rm -rf "${G:?}/${NB}"
 
 # --- 2. the chrY BAM -----------------------------------------------------------------------
 PED_HEAD=$'#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY'
