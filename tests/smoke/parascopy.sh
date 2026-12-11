@@ -14,11 +14,13 @@
 # Then the SMN1/SMN2 locus (chr5 slice) gets its copy number from the EUR model.
 set -e
 : "${PARASCOPY_DATA_VERSION:?versions.env sets it}"
-Z=https://zenodo.org/records/15019940/files
+# The two archives of https://zenodo.org/records/15019940, as image-smoke.sh
+# put them in /in/mirror from the fixture release (tests/fixtures/mirrors.tsv,
+# held to their sha256), checked against Zenodo's md5 again here.
 for f in "GRCh38_v${PARASCOPY_DATA_VERSION}.tar.gz a95bf674f43317d3a4c1b8ddbb140945" \
          "models_GRCh38_1KGP_v${PARASCOPY_DATA_VERSION}.tar.gz 244110d8fa883cf11334527ec2383498"; do
   set -- $f
-  wget -q -O "$1" "${Z}/$1"
+  cp "/in/mirror/smoke/parascopy/$1" "$1"
   echo "$2  $1" | md5sum -c -
   tar -xzf "$1"
 done

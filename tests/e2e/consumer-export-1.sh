@@ -213,12 +213,8 @@ rm -rf "${G:?}/${K}"
 # tests/fixtures/consumer_export/README.md) and UCSC's chain.
 mkdir -p "${G}/reference_hg19" "${G}/liftover"
 "$OG" dev fixture sites-fasta "$SITES" "${G}/reference_hg19/human_g1k_v37.fasta"
-if curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 -o "${G}/liftover/hg19ToHg38.over.chain.gz" "$CHAIN_URL"; then
-  check_eq "UCSC's hg19ToHg38 chain has the pinned sha256" \
-    "$(sha256sum "${G}/liftover/hg19ToHg38.over.chain.gz" | cut -d' ' -f1)" "$CHAIN_SHA256"
-else
-  fail "could not download ${CHAIN_URL}"
-fi
+# From the runner's mirror folder first (tests/fixtures/mirrors.tsv), else UCSC.
+check "UCSC's hg19ToHg38 chain, with the pinned sha256" pinned_get "$CHAIN_URL" "$CHAIN_SHA256" "${G}/liftover/hg19ToHg38.over.chain.gz"
 
 # roundtrip NAME TXT FORMAT: chip-to-vcf.sh on TXT as sample NAME; prints
 # "lifted moved compared nonref mismatches" against case 21's calls.
