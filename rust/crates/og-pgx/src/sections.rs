@@ -36,6 +36,8 @@ pub struct SinglePosition {
     /// The genotype in words, from the number of variant alleles.
     pub spell: fn(usize) -> String,
     pub rule: &'static str,
+    /// What a genotype with no variant allele means for the rule.
+    pub no_variant: &'static str,
 }
 
 /// CYP4F2 *3 and VKORC1 -1639. rs9923231 is VKORC1 -1639G>A; the gene is on
@@ -51,6 +53,7 @@ pub const SINGLE_POSITION: [SinglePosition; 2] = [
             format!("{copies} of the *3 variant (T, p.V433M)")
         },
         rule: "the CPIC warfarin dosing algorithm for patients not of African ancestry adds 5-10% to the dose of a CYP4F2 *3 carrier.",
+        no_variant: "The CPIC warfarin rule for this position does not apply.",
     },
     SinglePosition {
         gene: "VKORC1",
@@ -59,6 +62,8 @@ pub const SINGLE_POSITION: [SinglePosition; 2] = [
         variant: "T",
         spell: |n| format!("-1639 {}{}", "G".repeat(2 - n), "A".repeat(n)),
         rule: "the CPIC warfarin guideline doses by a pharmacogenetic algorithm that takes VKORC1 -1639G>A with CYP2C9; each A allele lowers the expected dose.",
+        // GG is an input to the dosing algorithm, not a genotype it skips.
+        no_variant: "This is the reference input to the CPIC warfarin dosing algorithm: no VKORC1 dose reduction, and the algorithm still uses it with CYP2C9.",
     },
 ];
 
@@ -125,9 +130,7 @@ pub fn fallback_lines(calls: &[GeneCall], data: &Value) -> Vec<String> {
             lines.push(format!("    Warfarin (CPIC): {}", sp.rule));
             lines.push(format!("    {WARFARIN_GUIDELINE}"));
         } else {
-            lines.push(format!(
-                "  {head} The CPIC warfarin rule for this position does not apply."
-            ));
+            lines.push(format!("  {head} {}", sp.no_variant));
         }
     }
     lines

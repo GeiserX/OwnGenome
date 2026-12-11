@@ -1397,6 +1397,20 @@ fn cyp4f2_and_vkorc1_single_position_fallback() {
         ),
         "VKORC1 No Result with C/T at rs9923231: a WARNING reads -1639 GA, with the VKORC1 warfarin rule"
     );
+    let r = plain(
+        &work,
+        "VKORC1REF",
+        &genes(vec![("VKORC1", variants(Some("C/C"), "rs9923231"))]),
+    );
+    assert!(
+        r.rec.contains(
+            "rs9923231 reads C/C, -1639 GG. This is the reference input to the CPIC warfarin \
+             dosing algorithm: no VKORC1 dose reduction, and the algorithm still uses it with CYP2C9."
+        ) && !r.rec.contains("-1639 GG. The CPIC warfarin rule for this position does not apply")
+            && !r.rec.contains("WARNING: PharmCAT has no result for VKORC1"),
+        "VKORC1 C/C: GG is an input to the dosing algorithm, not a rule that does not apply, and no WARNING: {}",
+        r.rec
+    );
     let called = genes(vec![(
         "CYP4F2",
         with(
