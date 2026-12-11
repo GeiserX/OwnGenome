@@ -1244,6 +1244,23 @@ fn no_ccl3l1_reading_names_a_disease() {
     );
 }
 
+/// The LCE3C_LCE3B deletion is common and its psoriasis link is modest, so
+/// the zero-copy reading gives the size of the effect and says it cannot
+/// predict who develops psoriasis.
+#[test]
+fn the_lce3bc_zero_copy_reading_gives_the_size_of_its_psoriasis_link() {
+    let c = cat();
+    let zero = &c.loci["LCE3BC"].readings["0"];
+    for want in [
+        "psoriasis",
+        "odds ratio of about 1.2",
+        "most people with it never develop psoriasis",
+        "cannot predict",
+    ] {
+        assert!(zero.contains(want), "{want}: {zero}");
+    }
+}
+
 #[test]
 fn a_dosage_row_shifted_by_1_kb_refuses_its_fixture() {
     let w = Scratch::new("shift");

@@ -1,0 +1,1 @@
+- The LCE3B/LCE3C zero-copy reading now gives the size of its psoriasis link: a common susceptibility allele of modest effect (a European per-allele odds ratio of about 1.2), so most people with it never develop psoriasis and it cannot predict who will.
