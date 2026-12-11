@@ -503,7 +503,7 @@ bloodtype	indexed-abo	e.tsv	BAM coverage is evidence of depth only and an untype
 bloodtype	indexed-abo	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. Duffy has medium confidence and reports the alternative when GATA phase is unresolved.
 bloodtype	indexed-abo	stdout	The displayed blood group states retain unknown or unresolved phenotype results. The displayed Duffy prediction has medium confidence when phase is unresolved.
 bloodtype	indexed-blocks	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
-bloodtype	indexed-blocks	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
+bloodtype	indexed-blocks	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. A pair system with no null rows in the table says its null and variant alleles are not read.
 bloodtype	indexed-blocks	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
 bloodtype	indexed-bombay	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
 bloodtype	indexed-bombay	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
@@ -515,7 +515,7 @@ bloodtype	indexed-nochr	e.tsv	BAM coverage is evidence of depth only and an unty
 bloodtype	indexed-nochr	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
 bloodtype	indexed-nochr	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
 bloodtype	indexed-vcf-quirks	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
-bloodtype	indexed-vcf-quirks	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
+bloodtype	indexed-vcf-quirks	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. A pair system with no null rows in the table says its null and variant alleles are not read.
 bloodtype	indexed-vcf-quirks	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
 bloodtype	low-site-depth	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
 bloodtype	low-site-depth	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
@@ -527,7 +527,7 @@ bloodtype	pseudogene-one-copy	e.tsv	BAM coverage is evidence of depth only and a
 bloodtype	pseudogene-one-copy	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. Duffy has medium confidence and reports the alternative when GATA phase is unresolved.
 bloodtype	pseudogene-one-copy	stdout	The displayed blood group states retain unknown or unresolved phenotype results. The displayed Duffy prediction has medium confidence when phase is unresolved.
 bloodtype	ref-blocks-second-record	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
-bloodtype	ref-blocks-second-record	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
+bloodtype	ref-blocks-second-record	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. A pair system with no null rows in the table says its null and variant alleles are not read.
 bloodtype	ref-blocks-second-record	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
 bloodtype	ref-no-bam	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
 bloodtype	ref-no-bam	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
@@ -556,7 +556,7 @@ bloodtype	rhd-three	e.tsv	BAM coverage is evidence of depth only and an untyped 
 bloodtype	rhd-three	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
 bloodtype	rhd-three	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
 bloodtype	vcf-quirks	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
-bloodtype	vcf-quirks	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
+bloodtype	vcf-quirks	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. A pair system with no null rows in the table says its null and variant alleles are not read.
 bloodtype	vcf-quirks	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
 cn-engine	full	evidence.rhd.tsv	Read depth over the marker does not supply a genotype.
 cn-engine	full	bloodtype.rhd.tsv	Missing pseudogene genotypes leave RhD undetermined while preserving the observed 1.92-copy depth estimate.
