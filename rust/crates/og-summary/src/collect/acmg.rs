@@ -1034,6 +1034,9 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                         Value::Str(row.combined_allele.clone()),
                     );
                 }
+                if let Some(n) = &row.neighbour {
+                    f.insert("neighbour".into(), Value::Str(n.clone()));
+                }
                 // The condition ClinVar names, and whether it is another
                 // disease than the one ACMG lists the gene for: GENEINFO
                 // alone would put a RET Hirschsprung hit in the MEN2 slot.

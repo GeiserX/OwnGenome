@@ -1320,3 +1320,70 @@ fn a_rule_condition_keeps_a_saved_severity_reason_visible_in_the_apart_lines() {
         ]
     );
 }
+
+/// Step 06's `PGP_NEIGHBOUR` on a hit (a called variant one base away in
+/// the same gene, phase unknown) reaches the ACMG SF row and the carrier
+/// list in both reports, as it reaches the ClinVar table.
+#[test]
+fn a_called_neighbour_reaches_the_sf_row_and_the_carrier_list() {
+    let tag = |hit: String, near: &str| {
+        hit.replacen(
+            "\tGT:",
+            &format!(";PGP_NEIGHBOUR={near}:1:unknown:same_gene\tGT:"),
+            1,
+        )
+    };
+    let t = Dir::new("neighbour");
+    let d = sample(
+        &t,
+        "n",
+        &[
+            tag(
+                h("chr7", 117559590, "ATCT", "A", "CFTR", "0/1"),
+                "chr7:117559594:G:T",
+            ),
+            tag(
+                h("chr13", 32338000, "G", "A", "BRCA2", "0/1"),
+                "chr13:32338001:C:G",
+            ),
+        ],
+        None,
+    );
+    // The SF tier needs a clinical VCF; sf() writes an empty one.
+    let sf_hits = sf(&t, &d);
+    let summ = collect(&d);
+    let note = |v: &str| {
+        format!(
+            "a called variant {v} sits 1 bp away (phase unknown, in the hit's gene); no ClinVar \
+             record of the combined change matched, and it may alter the same codon or reading \
+             frame, so this single-record classification may not apply"
+        )
+    };
+    let (cftr, brca2) = (note("chr7:117559594 G>T"), note("chr13:32338001 C>G"));
+    let car = at(&summ, &["sections", "carrier", "data", "carriers"]);
+    assert!(
+        list(car)
+            .iter()
+            .any(|x| s(at(x, &["gene"])) == "CFTR" && s(at(x, &["neighbour"])) == cftr),
+        "{car:?}"
+    );
+    let sf = at(&sf_hits, &["clinvar_hits"]);
+    assert!(
+        list(sf)
+            .iter()
+            .any(|x| s(at(x, &["gene"])) == "BRCA2" && s(at(x, &["neighbour"])) == brca2),
+        "{sf:?}"
+    );
+    let (text, html) = reports(&summ);
+    let esc = |n: &str| n.replace('>', "&gt;").replace('\'', "&#x27;");
+    for (gene, n) in [("CFTR", &cftr), ("BRCA2", &brca2)] {
+        // The ClinVar table names it once; the carrier list or SF card once more.
+        assert!(text.matches(n.as_str()).count() >= 2, "{gene}: {text}");
+        assert!(html.matches(&esc(n)).count() >= 2, "{gene}: {html}");
+    }
+    let sf_line = text
+        .lines()
+        .find(|l| l.contains("BRCA2") && l.contains("ClinVar Pathogenic"))
+        .unwrap_or_else(|| panic!("{text}"));
+    assert!(sf_line.contains(&brca2), "{sf_line}");
+}

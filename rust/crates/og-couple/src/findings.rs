@@ -400,8 +400,14 @@ pub fn clinvar(
             } else {
                 format!(", {names}")
             };
+            // Step 06's PGP_NEIGHBOUR: a called variant that may share this
+            // allele, so the single record may not describe it.
+            let near = h
+                .neighbour
+                .as_deref()
+                .map_or(String::new(), |n| format!("; {n}"));
             let text = format!(
-                "{variant} {words}, {}, {}{ident}{cond}{low}",
+                "{variant} {words}, {}, {}{ident}{cond}{low}{near}",
                 h.significance,
                 stars_text(h.stars)
             );
@@ -414,6 +420,8 @@ pub fn clinvar(
                 && sample_field("FT").is_none_or(|ft| matches!(ft, "" | "PASS" | "."))
                 && info_get(r[7], "PGP_PART_OF").is_none()
                 && info_get(r[7], "PGP_ONE_ALLELE").is_none()
+                // A neighbour may change the allele the record classifies.
+                && h.neighbour.is_none()
                 // The joined row does not verify that its parts are in cis.
                 && info_get(r[7], "PGP_JOINED_FROM").is_none();
             // VCV 17011 includes both dominant and recessive assertions.

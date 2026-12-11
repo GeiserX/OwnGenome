@@ -25,6 +25,15 @@ pub fn interpretation(row: &Value) -> Option<(&'static str, Vec<&str>)> {
     og_summary::collect::phase::interpretation(row)
 }
 
+/// Step 06's note on a called variant a few bases away that may share the
+/// hit's allele (the summary's `neighbour`), `""` without one.
+pub fn neighbour(x: &D<'_>) -> Result<String, Malformed> {
+    Ok(match x.opt("neighbour")? {
+        Some(n) => format!("; {}", n.text()?),
+        None => String::new(),
+    })
+}
+
 fn marks(x: &D<'_>) -> Result<String, Malformed> {
     if let Some(reason) = x.opt("call_evidence")? {
         let mut out = format!(" ({})", reason.text()?);
@@ -32,12 +41,14 @@ fn marks(x: &D<'_>) -> Result<String, Malformed> {
         if let Some((meaning, _)) = interpretation(x.v) {
             out += &format!("; {meaning}");
         }
+        out += &neighbour(x)?;
         return Ok(out);
     }
     let mut out = String::new();
     if x.flag("low_confidence")? {
         out += "; low-confidence call: check the reads";
     }
+    out += &neighbour(x)?;
     if let Some((meaning, witness)) = interpretation(x.v) {
         out += &format!("; {meaning}");
         if !witness.is_empty() {

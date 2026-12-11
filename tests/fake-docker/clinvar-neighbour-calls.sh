@@ -6,6 +6,10 @@
 #     with --calls on its split, left-aligned PASS copy (<sample>_pass.vcf.gz),
 #     the file the combined alleles are built from;
 #   - modules/local/clinvar_screen/main.nf passes its own ${meta.id}_pass.vcf.gz.
+# Both also hand it GENCODE's gene lines (--genes), so a neighbour outside the
+# hit's gene is left out: step 06 from data_file gencode_genes when setup.sh
+# installed it (a NOTICE when not), Nextflow from --hla_genes through
+# main.nf -> PGX -> CLINVAR_SCREEN ([] when unset, a NOTICE in the task).
 # What the tag writes is checked in cargo test (og-clinvar tests/neighbour_tag.rs).
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
@@ -44,9 +48,40 @@ TAG=$(awk '/^run / && /og clinvar join-adjacent --mode tag /' "$FAKE_DOCKER_LOG"
 [ -n "$TAG" ] || fail "step 06 runs no og clinvar join-adjacent --mode tag"
 grep -qE -- 'og clinvar join-adjacent --mode tag --calls [^ ]*/genome/sample1/clinvar/sample1_pass\.vcf\.gz[^ ]* ' <<<"$TAG" \
   || fail "step 06's tag pass does not read the split PASS calls (--calls .../sample1_pass.vcf.gz): ${TAG}"
+# No gene annotation installed: no --genes, and the step says so.
+! grep -qF -- '--genes' <<<"$TAG" || fail "step 06 passes --genes with no gene annotation: ${TAG}"
+grep -qF 'NOTICE: GENCODE'"'"'s gene annotation is not installed' "${CASE_WORK}/step06.out" \
+  || fail "step 06 does not say the neighbours go unchecked against the gene"
+
+# With GENCODE's gene lines installed, the tag pass reads them.
+GC=$(sed -n 's/^GENCODE_RELEASE="\(.*\)"$/\1/p' "${REPO_ROOT}/versions.env")
+[ -n "$GC" ] || fail "no GENCODE_RELEASE in versions.env"
+printf 'chr1\tHAVANA\tgene\t1\t100\t.\t+\t.\tgene_id "G"; gene_name "G";\n' \
+  > "${GENOME_DIR}/reference/gencode.v${GC}.basic.genes.gtf"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 step06-genes "${SCRIPTS}/06-clinvar-screen.sh" sample1
+TAG=$(awk '/^run / && /og clinvar join-adjacent --mode tag /' "$FAKE_DOCKER_LOG")
+grep -qE -- "--calls [^ ]*sample1_pass\\.vcf\\.gz[^ ]* --genes [^ ]*/genome/reference/gencode\\.v${GC}\\.basic\\.genes\\.gtf[^ ]* " <<<"$TAG" \
+  || fail "step 06's tag pass does not read GENCODE's gene lines (--genes): ${TAG}"
+! grep -q 'NOTICE: GENCODE' "${CASE_WORK}/step06-genes.out" || fail "step 06 warns with the gene lines installed"
 
 MOD="${REPO_ROOT}/modules/local/clinvar_screen/main.nf"
 # shellcheck disable=SC2016  # the module's own text
-grep -qF -- 'og clinvar join-adjacent --mode tag --calls ${meta.id}_pass.vcf.gz hits_untagged.vcf' "$MOD" \
-  || fail "the ClinVar screen module's tag pass does not read its split PASS calls (--calls \${meta.id}_pass.vcf.gz)"
-echo "both mirrors hand the tag pass the split PASS calls: PASS"
+grep -qF -- 'og clinvar join-adjacent --mode tag --calls ${meta.id}_pass.vcf.gz ${genes_arg} hits_untagged.vcf' "$MOD" \
+  || fail "the ClinVar screen module's tag pass does not read its split PASS calls and gene lines"
+# shellcheck disable=SC2016  # the module's own text
+for want in "path(genes, stageAs: 'gencode_genes.gtf')" \
+  "def genes_arg = genes ? '--genes gencode_genes.gtf' : ''" \
+  'def genes_notice = genes ? '"''"' : '"'"'echo "NOTICE: no GENCODE gene annotation (--hla_genes)'; do
+  grep -qF -- "$want" "$MOD" || fail "the ClinVar screen module lacks: ${want}"
+done
+# The channel reaches the module: main.nf hands PGX ch_hla_genes last, and
+# PGX hands its last take (ch_genes_gtf) to CLINVAR_SCREEN last.
+PGX_NF="${REPO_ROOT}/workflows/pgx.nf"
+awk '/^    take:/ { f = 1; next } /^    main:/ { f = 0 } f && NF && $1 !~ /^\/\// { last = $1 } END { exit last != "ch_genes_gtf" }' "$PGX_NF" \
+  || fail "PGX's last take is not ch_genes_gtf"
+awk '/CLINVAR_SCREEN\(/,/^        \)/' "$PGX_NF" | grep -qE '^ *ch_genes_gtf$' \
+  || fail "PGX does not hand ch_genes_gtf to CLINVAR_SCREEN"
+awk '/^    PGX\(/,/^    \)/' "${REPO_ROOT}/main.nf" | grep -vE '^ *(PGX\(|\))' | tail -1 | grep -qE '^ *ch_hla_genes$' \
+  || fail "main.nf does not hand ch_hla_genes to PGX last"
+echo "both mirrors hand the tag pass the split PASS calls and GENCODE's gene lines: PASS"

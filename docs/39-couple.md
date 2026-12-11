@@ -93,7 +93,7 @@ In the Nextflow pipeline the screen runs inside the family workflow, as the proc
 
 | File | Contents |
 |---|---|
-| `<family>/couple_<a>_<b>.tsv` (Nextflow: `<outdir>/family/`, or `<outdir>/<name>/` with `--family_name`) | one row per gene where either partner has a finding: `gene`, `inheritance` (`AR`, `XL`, `XLD`, `X-repeat`, or `.` for unresolved inheritance), `lists` (ACMG, ACOG, Orphanet), `condition`, `result` (`shared`, `x_linked` or `one_partner`), `offspring_risk`, `partner_a`, `findings_a`, `partner_b`, `findings_b`, `explanation`, and `genotype_model`. The live chart requires the explicit two-heterozygote model. A and B are sorted by name |
+| `<family>/couple_<a>_<b>.tsv` (Nextflow: `<outdir>/family/`, or `<outdir>/<name>/` with `--family_name`) | one row per gene where either partner has a finding: `gene`, `inheritance` (`AR`, `XL`, `XLD`, `X-repeat`, or `.` for unresolved inheritance), `lists` (ACMG, ACOG, Orphanet), `condition`, `result` (`shared`, `x_linked` or `one_partner`), `offspring_risk`, `partner_a`, `findings_a`, `partner_b`, `findings_b`, `explanation`, and `genotype_model`. The live chart requires the explicit two-heterozygote model. A hit with a called neighbour of step 6 (`PGP_NEIGHBOUR`) carries its note in the findings column and gets no genotype model, since the record may not describe the allele. A and B are sorted by name |
 | `<family>/couple_<a>_<b>.md` | the same in words, a table of what was assessed for each partner, and the residual-risk list |
 | `<sample>/couple/<sample>_couple_carrier.tsv` | the same table, for each partner's own reports: the HTML report (step 24) and the text report get a Couple Carrier Screen section with the shared and X-linked genes |
 

@@ -156,6 +156,9 @@ impl Carrier {
                         Value::Str(row.combined_allele.clone()),
                     );
                 }
+                if let Some(n) = &row.neighbour {
+                    item.insert("neighbour".into(), Value::Str(n.clone()));
+                }
                 let sev = x.severity.get(&key);
                 if let Some(s) = sev {
                     item.insert(

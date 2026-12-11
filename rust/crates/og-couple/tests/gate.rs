@@ -161,10 +161,32 @@ fn a3_only_supported_calls_enable_the_genotype_chart() {
         "PGP_JOINED_FROM=chr7:117500000:A:G|chr7:117500003:T:C;GENEINFO=",
         1,
     );
+    // A called variant one base away in CFTR, phase unknown (step 06's
+    // PGP_NEIGHBOUR): the record may not describe the allele.
+    let near = good.replacen(
+        "GENEINFO=",
+        "PGP_NEIGHBOUR=chr7:117500001:C:T:1:unknown:same_gene;GENEINFO=",
+        1,
+    );
+    let (rc, log) = run(&t, &vcf("A", &near), &vcf("B", &good), &[]);
+    assert_eq!(rc, 0, "{log}");
+    let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+    assert!(
+        cell(&rows, "CFTR", "findings_a").contains(
+            "a called variant chr7:117500001 C>T sits 1 bp away (phase unknown, in the hit's gene)"
+        ),
+        "{}",
+        cell(&rows, "CFTR", "findings_a")
+    );
+    assert!(
+        read(&t.path("out/couple_A_B.md")).contains("may not apply"),
+        "the Markdown report carries the note too"
+    );
     for (variants, model) in [
         (good.clone(), "ar_het_cross"),
         (weak, "."),
         (joined, "."),
+        (near, "."),
         (good.clone() + &good, "."),
     ] {
         let (rc, log) = run(&t, &vcf("A", &variants), &vcf("B", &good), &[]);

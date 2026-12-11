@@ -248,8 +248,9 @@ pub fn rows(sf: &D<'_>, consensus: bool) -> Result<Vec<Row>, Malformed> {
             x.s("variant")?,
             x.s("genotype")?,
             format!(
-                "ClinVar {}{low}{}{}",
+                "ClinVar {}{low}{}{}{}",
                 x.at("significance")?.string()?,
+                super::carrier::neighbour(&x)?,
                 condition(&x)?,
                 extra(&x, true)?
             ),
