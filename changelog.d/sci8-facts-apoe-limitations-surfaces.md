@@ -1,2 +1,1 @@
-- The text report and the live results now give the APOE genotype line its note, as the HTML report does: the odds ratios come from case-control studies of people of European descent and are not a lifetime risk.
-- Step 42 now prints the APOE line's note right under its odds ratio when it lists the traits: which studies and people the ratio comes from, and that it is not a lifetime risk.
+- The APOE genotype line's odds ratio now comes with its note in the text report, the live results and step 42's own output, as in the HTML report: the ratios come from case-control studies of people of European descent and are not a lifetime risk. A summary saved before 2026-11-21, whose note does not say that, gets the lifetime-risk limit added in both reports and the live results.
