@@ -131,9 +131,12 @@ workflow {
     // reference have the same contig names and lengths, so no later check sees
     // it. setup.sh and step 02 keep _maskedGRC in both the FASTA's and the
     // index's name, and validate-setup.sh reads a BAM's @PG by that rule.
+    // One rule reads both names, so GRCh38_maskedGRC_v2.fasta and its
+    // GRCh38_maskedGRC_v2.sr.mmi agree.
     if (params.minimap2_index) {
-        def masked_ref = file(params.reference).name.contains('_maskedGRC.')
-        def masked_mmi = file(params.minimap2_index.toString()).name.contains('_maskedGRC')
+        def masked_name = { String name -> name.contains('_maskedGRC') }
+        def masked_ref = masked_name(file(params.reference).name)
+        def masked_mmi = masked_name(file(params.minimap2_index.toString()).name)
         if (masked_ref != masked_mmi) {
             error "--minimap2_index ${params.minimap2_index} is named for the ${masked_mmi ? 'masked' : 'default'} reference (_maskedGRC), " +
                   "but --reference ${params.reference} is the ${masked_ref ? 'masked' : 'default'} one. Reads aligned with that index " +
