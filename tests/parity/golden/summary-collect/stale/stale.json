@@ -12378,7 +12378,8 @@
     "total": 1,
     "pass": 1,
     "snps": 1,
-    "indels": 0
+    "indels": 0,
+    "pass_alt_gt": null
    }
   }
  }

@@ -147,4 +147,7 @@ echo "VCF:  ${VCF}"
 echo "gVCF: ${GVCF}"
 echo ""
 echo "Quick stats:"
-echo "  Total variants: $(run_in "${BCFTOOLS_IMAGE}" bcftools stats "${OUT_C}/${SAMPLE}.vcf.gz" | grep '^SN' | grep 'number of records' | awk '{print $NF}' 2>/dev/null || echo 'run bcftools stats manually')"
+echo "  VCF records (PASS and filtered): $(run_in "${BCFTOOLS_IMAGE}" bcftools stats "${OUT_C}/${SAMPLE}.vcf.gz" | grep '^SN' | grep 'number of records' | awk '{print $NF}' 2>/dev/null || echo 'run bcftools stats manually')"
+# What the count holds, as the report's note says it (og-render notes.rs
+# VARIANTS_NOTE), word for word: RefCall (0/0) and filtered records too.
+echo "  The record counts hold every record of the caller's VCF, also RefCall records (a site that looks like the reference, 0/0) and other filtered ones, and SNP and indel records are counted by shape. The variants the sample has are the PASS records whose genotype carries an ALT allele: a whole genome usually holds 4 to 5 million, most of them common. A count says nothing about health on its own."

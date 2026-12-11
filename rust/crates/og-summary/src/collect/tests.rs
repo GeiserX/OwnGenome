@@ -409,7 +409,9 @@ chr1\t7\t.\tA\t\u{e9}\t50\tPASS\rchr1\t8\t.\tA\tGT,C\t50\t.\n";
             total: 7,
             pass: 5,
             snps: 4,
-            indels: 2
+            indels: 2,
+            pass_alt_gt: 0,
+            has_gt: false,
         }
     );
     // Two gzip members, as BGZF writes them.
@@ -423,6 +425,27 @@ chr1\t7\t.\tA\t\u{e9}\t50\tPASS\rchr1\t8\t.\tA\tGT,C\t50\t.\n";
         Variants::read(&cut).unwrap_err(),
         "cut.vcf.gz: Compressed file ended before the end-of-stream marker was reached"
     );
+}
+
+#[test]
+fn variant_counts_keep_refcall_and_filtered_records_out_of_the_variants() {
+    // DeepVariant writes RefCall (0/0) and LowQual records too: they are VCF
+    // records, and SNP or indel records by shape, but not variants the
+    // sample has. Those are the PASS records whose GT carries an ALT allele.
+    let d = Dir::new("collect-variants-gt");
+    let vcf = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+chr1\t1\t.\tA\tG\t50\tPASS\t.\tGT:GQ\t0/1:50\n\
+chr1\t2\t.\tC\tT\t5\tRefCall\t.\tGT:GQ\t0/0:20\n\
+chr1\t3\t.\tAT\tA\t3\tLowQual\t.\tGT:GQ\t0/1:3\n\
+chr1\t4\t.\tG\tC\t50\tPASS\t.\tGT:GQ\t1|1:50\n\
+chr1\t5\t.\tT\tA\t50\tPASS\t.\tGT:GQ\t0/0:50\n\
+chr1\t6\t.\tG\tA,GC\t50\tPASS\t.\tGT\t1/2\n\
+chr1\t7\t.\tA\tC\t50\tPASS\t.\tGT\t./.\n";
+    let p = d.put_gz("v.vcf.gz", vcf);
+    let v = Variants::read(&p).unwrap();
+    assert_eq!((v.total, v.pass, v.snps, v.indels), (7, 5, 6, 2));
+    assert_eq!(v.pass_alt_gt, 3, "{v:?}");
+    assert!(v.has_gt);
 }
 
 #[test]
