@@ -19,10 +19,15 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Keep line numbers in test backtraces without linking full debug information
+# into hundreds of test binaries. Local development and release builds are unchanged.
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
 jobs:
   # Says whether a pull request changes anything besides docs pages
   # (scripts/ci/guard-scope.sh). code=false only when every changed file is
-  # under docs/ or a .md file at the top of the repository, and no test of
+  # under docs/, a top-level .md file or a changelog fragment, and no test of
   # a skipped job reads it; then the jobs whose `if:` reads this output
   # skip (fake-docker, helper-binaries, chrome, og-musl, parity: about 50 of
   # a run's 80 job-minutes). The rest read the pages and always run.
@@ -38,7 +43,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'pull_request'
         with:
+          # Keep the history for the merge base. Only the current checkout
+          # needs file contents because the diff disables rename detection.
           fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
 
       # Three dots: what the branch changed since it left main, as a paths
@@ -215,7 +223,7 @@ jobs:
     needs: [guard-scope, og]
     if: ${{ !cancelled() && needs.guard-scope.outputs.code != 'false' && needs.og.result == 'success' }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
-    # The cases take 15 to 18 minutes on a hosted runner; 20 left too little room and timed out.
+    # Keep the margin for slow runners. Serial runs took 15 to 18 minutes.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -243,7 +251,35 @@ jobs:
         run: scripts/ci/run-fake-docker-suite.sh --self-test
 
       - name: setup.sh, validate-setup.sh and run-all.sh against a fake docker
-        run: scripts/ci/run-fake-docker-suite.sh
+        id: fake-cases
+        shell: bash
+        run: |
+          # Each case has its own HOME and temp dir. Give the second worker
+          # its own checkout too, including the stamped binary and Git index.
+          # Buffer one log so the Actions groups cannot interleave.
+          set -euo pipefail
+          shopt -s failglob
+          left=() right=()
+          for path in tests/fake-docker/*.sh; do
+            if [ "${#left[@]}" -eq "${#right[@]}" ]; then
+              left+=("${path##*/}")
+            else
+              right+=("${path##*/}")
+            fi
+          done
+          if [ "${#right[@]}" -eq 0 ]; then
+            exec scripts/ci/run-fake-docker-suite.sh "${left[@]}"
+          fi
+          tmp=$(mktemp -d "$RUNNER_TEMP/fake-cases.XXXXXX")
+          trap 'rm -rf "$tmp"' EXIT
+          cp -a . "$tmp/repo"
+          (cd "$tmp/repo" && scripts/ci/run-fake-docker-suite.sh "${right[@]}") > "$tmp/right.log" 2>&1 &
+          pid=$!
+          rc=0
+          scripts/ci/run-fake-docker-suite.sh "${left[@]}" || rc=1
+          wait "$pid" || rc=1
+          cat "$tmp/right.log"
+          exit "$rc"
 
   # The helper table is og dev helpers (scripts/ci/check-container-helpers.sh
   # runs it), so this job takes the og the og job builds.
@@ -287,7 +323,7 @@ jobs:
 
   # og for the unit tests (OG): the shell tests of a ported tool run og as a
   # subprocess. Built once here and shared with the jobs that run og: the
-  # unit tests, rust, parity, fake-docker, helper-binaries and the images
+  # unit tests, parity, fake-docker, helper-binaries and the images
   # job's og dev scans.
   og:
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
@@ -408,7 +444,6 @@ jobs:
   # cold on 2026-11-24, and the slower runners run its tests about twice as
   # long, so the limit is 40: it stops a hung job, not a slow one.
   rust:
-    needs: og
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 40
     env:
@@ -424,16 +459,6 @@ jobs:
         working-directory: rust
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: og-unit-tests
-          path: ${{ runner.temp }}/og
-
-      - name: og for the tests (OG)
-        run: |
-          chmod 755 "$RUNNER_TEMP/og/og"
-          echo "OG=${RUNNER_TEMP}/og/og" >> "$GITHUB_ENV"
 
       - name: Install the toolchain rust/rust-toolchain.toml pins, with rustfmt and clippy
         run: |
@@ -470,7 +495,7 @@ jobs:
         if: env.CONTROLS == 'true'
         run: |
           log="${RUNNER_TEMP}/planted.log"
-          if cargo test --locked -p pycompat --features planted-failure planted_failure > "$log" 2>&1; then
+          if cargo test --lib --locked -p pycompat --features planted-failure planted_failure > "$log" 2>&1; then
             cat "$log"
             echo "ERROR: the planted failing test passed: the test run would report a broken test as green"
             exit 1
@@ -488,7 +513,7 @@ jobs:
           sed 's/r.pos == kept.pos/r.pos < kept.pos/' "$saved" > "$source"
           grep -q 'r.pos < kept.pos' "$source"
           log="${RUNNER_TEMP}/archaic-window-red.log"
-          if cargo test --locked --no-fail-fast -p og-ancestry duplicate_window_keeps_only_one_record_of_lookahead > "$log" 2>&1; then
+          if cargo test --lib --locked --no-fail-fast -p og-ancestry duplicate_window_keeps_only_one_record_of_lookahead > "$log" 2>&1; then
             cat "$log"
             echo "ERROR: splitting a duplicate-position window passed"
             exit 1
@@ -591,7 +616,7 @@ jobs:
           trap 'cp -f "$saved" "$src"' EXIT
           perl -0pi -e 's/(fn allowed\b.*?)(\n    out\n)/$1\n    out.reverse();$2/s; s/if c\[2\]\.chars\(\)\.next\(\) != s\.row\["ref"\]\.chars\(\)\.next\(\)/if c[2].is_empty()/; s/(fn phase_vcf\b.*?)(    let mut out = AtomicFile::create\(path\))/$1    sites.clear();\n$2/s' "$src"
           cmp -s "$saved" "$src" && { echo "ERROR: no traits control was planted"; exit 1; }
-          if cargo test --locked -p og-steps traits::tests --no-fail-fast > "$log" 2>&1; then
+          if cargo test --lib --locked -p og-steps traits::tests --no-fail-fast > "$log" 2>&1; then
             cat "$log"
             echo "ERROR: traits accepted the planted faults"
             exit 1
@@ -675,6 +700,14 @@ jobs:
           grep -E 'test result: FAILED\. [0-9]+ passed; 5 failed;' "$log"
           restore_roh
           trap - EXIT
+
+      # Build the same debug og needed by the workspace integration tests
+      # and cargo run below. Rust can start alongside the release build.
+      - &debug_og
+        name: Build og for the Cargo tests
+        run: |
+          cargo build --locked -p og
+          echo "OG=${PWD}/target/debug/og" >> "$GITHUB_ENV"
 
       - name: cargo test (workspace except the two crates with Chrome tests)
         run: cargo test --workspace --locked --no-fail-fast --exclude og-browser --exclude og-live
@@ -787,6 +820,8 @@ jobs:
           echo "Control: dropping og sv survivor-prep failed the planned-verb test."
 
       # Each pinned test-only commit still contains the scanner it attacks.
+      # These controls live in the library. Avoid relinking the integration
+      # tests on every source swap. The workspace run covers them above.
       - name: Scanner controls (both rounds must fail against their pre-fix code)
         if: env.CONTROLS == 'true'
         run: |
@@ -818,7 +853,7 @@ jobs:
             git show "$before:rust/$matcher" > "$matcher"
             log="${RUNNER_TEMP}/scanner-red-controls-${round}.log"
             rc=0
-            cargo test -p og-dev --locked --no-fail-fast "$filter" > "$log" 2>&1 || rc=$?
+            cargo test --lib -p og-dev --locked --no-fail-fast "$filter" > "$log" 2>&1 || rc=$?
             cat "$log"
             [ "$rc" -ne 0 ] || { echo "ERROR: the pre-fix scanner passed"; exit 1; }
             for test in $tests; do
@@ -841,7 +876,7 @@ jobs:
           git show "$before:rust/$matcher" > "$matcher"
           log="${RUNNER_TEMP}/scanner-round3-red.log"
           rc=0
-          cargo test -p og-dev --locked --no-fail-fast round3_ > "$log" 2>&1 || rc=$?
+          cargo test --lib -p og-dev --locked --no-fail-fast round3_ > "$log" 2>&1 || rc=$?
           cat "$log"
           [ "$rc" -ne 0 ]
           for test in nullable_atoms_are_refused nullable_repetitions_fail_closed raw_byte_paths_fail_closed; do
@@ -866,7 +901,7 @@ jobs:
           git show "$before:rust/$matcher" > "$matcher"
           log="${RUNNER_TEMP}/scanner-round4-red.log"
           rc=0
-          cargo test -p og-dev --locked --no-fail-fast round4_ > "$log" 2>&1 || rc=$?
+          cargo test --lib -p og-dev --locked --no-fail-fast round4_ > "$log" 2>&1 || rc=$?
           cat "$log"
           [ "$rc" -ne 0 ]
           for test in unicode_versions_fail_closed symlink_targets_fail_closed; do
@@ -888,7 +923,7 @@ jobs:
           git show "$before:rust/$matcher" > "$matcher"
           log="${RUNNER_TEMP}/scanner-round5-red.log"
           rc=0
-          cargo test -p og-dev --locked --no-fail-fast round5_ > "$log" 2>&1 || rc=$?
+          cargo test --lib -p og-dev --locked --no-fail-fast round5_ > "$log" 2>&1 || rc=$?
           cat "$log"
           [ "$rc" -ne 0 ]
           for test in regex_case_relations stable_case_scalars_pass gitlinks_fail_closed guard_filenames every_symlink_hop; do
@@ -910,7 +945,7 @@ jobs:
           git show "$before:rust/$matcher" > "$matcher"
           log="${RUNNER_TEMP}/scanner-round6-red.log"
           rc=0
-          cargo test -p og-dev --locked --no-fail-fast round6_ > "$log" 2>&1 || rc=$?
+          cargo test --lib -p og-dev --locked --no-fail-fast round6_ > "$log" 2>&1 || rc=$?
           cat "$log"
           [ "$rc" -ne 0 ]
           for test in astral_composite_cases guarded_range_interiors symlink_unicode_names; do
@@ -933,7 +968,7 @@ jobs:
           git show "$before:rust/$matcher" > "$matcher"
           log="${RUNNER_TEMP}/scanner-round7-red.log"
           rc=0
-          cargo test -p og-dev --locked --no-fail-fast round7_ > "$log" 2>&1 || rc=$?
+          cargo test --lib -p og-dev --locked --no-fail-fast round7_ > "$log" 2>&1 || rc=$?
           cat "$log"
           [ "$rc" -ne 0 ]
           for test in ordinary_cyrillic pattern_case_scope cached_target_before_skip required_interpreters_fail_closed; do
@@ -951,7 +986,7 @@ jobs:
                !drop { print }' "${RUNNER_TEMP}/regex-case-fixed.rs" > "$source"
           log="${RUNNER_TEMP}/regex-table-red.log"
           rc=0
-          cargo test -p og-dev --locked --no-fail-fast round5_regex_case_table_matches_interpreters > "$log" 2>&1 || rc=$?
+          cargo test --lib -p og-dev --locked --no-fail-fast round5_regex_case_table_matches_interpreters > "$log" 2>&1 || rc=$?
           cat "$log"
           [ "$rc" -ne 0 ]
           grep 'checked-in regex table misses a differing pair' "$log"
@@ -976,7 +1011,7 @@ jobs:
           sed 's/Some(Err(()))/None/' "$saved" > "$source"
           log="${RUNNER_TEMP}/matcher-error-control.log"
           rc=0
-          cargo test -p og-dev --locked --no-fail-fast round2_unsupported > "$log" 2>&1 || rc=$?
+          cargo test --lib -p og-dev --locked --no-fail-fast round2_unsupported > "$log" 2>&1 || rc=$?
           cat "$log"
           [ "$rc" -ne 0 ]
           grep -E 'round2_unsupported_and_exhausted_patterns_fail_closed .*FAILED' "$log"
@@ -985,12 +1020,14 @@ jobs:
       # A name filter that matches no test passes with 0 tests, so a renamed
       # or deleted test would drop this check without a sound. The step
       # passes only when that exact test ran in release mode and passed.
+      # Only the library contains this test. Other targets would each do
+      # a release link with LTO just to run zero matching tests.
       - name: Evidence offset regression in release mode
         run: |
           name=fai_offsets_reject_overflow_and_out_of_file_before_publication
           log="${RUNNER_TEMP}/evidence-offsets-release.log"
           rc=0
-          cargo test --release --locked -p og-dev --no-fail-fast "$name" > "$log" 2>&1 || rc=$?
+          cargo test --release --locked -p og-dev --lib --no-fail-fast "$name" > "$log" 2>&1 || rc=$?
           cat "$log"
           [ "$rc" -eq 0 ] || { echo "ERROR: cargo test exited ${rc}"; exit 1; }
           grep -E "^test evidence::tests::${name} \.\.\. ok$" "$log" \
@@ -1023,10 +1060,7 @@ jobs:
           rustup toolchain install "$channel" --profile minimal
           rustc --version
 
-      - name: Build og for the browser tests
-        run: |
-          cargo build --locked -p og
-          echo "OG=${PWD}/target/debug/og" >> "$GITHUB_ENV"
+      - *debug_og
 
       - name: cargo test (og-browser)
         run: cargo test --locked --no-fail-fast -p og-browser
