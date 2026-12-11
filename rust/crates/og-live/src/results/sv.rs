@@ -1468,11 +1468,13 @@ mod tests {
     }
 
     /// HTT 42 with no usable interval (REPCI `.`): nothing bounds the
-    /// estimate, so the finding keeps Stranger's flag at act and claims
-    /// neither band, for a current summary, for an older one without the
-    /// penetrance keys, and for an older one whose stored band of the 42 is
-    /// `.`. 42 with 41-44 lies wholly above the range: the full-mutation
-    /// title stays.
+    /// estimate, so it may be under the disease range. With no other allele
+    /// placed in a disease range, the finding asks to confirm the size, at
+    /// review, with Stranger's grade kept as evidence, for a current summary
+    /// and for an older one without the penetrance keys. Beside a 37 that
+    /// its interval places in 36-39 (an older row whose stored band of the
+    /// 42 is `.`), the finding stays at act and claims neither band. 42 with
+    /// 41-44 lies wholly above the range: the full-mutation title stays.
     #[test]
     fn an_htt_estimate_above_the_range_without_an_interval_is_not_placed() {
         let row = |count: &str, ci: &str, extra: &str| {
@@ -1489,32 +1491,44 @@ mod tests {
             r#", "penetrance_unresolved": "36-39", "penetrance_interval": "missing",
             "penetrance_band": "./unresolved", {label}"#
         );
-        let banded =
-            format!(r#", "penetrance": "36-39", "penetrance_band": "resolved/.", {label}"#);
         for summary in [
             row("20/42", "20-20/.", &current),
             row("20/42", "20-20/.", ""),
-            row("37/42", "36-38/.", &banded),
         ] {
             let found = findings_of(&summary);
             assert_eq!(found.len(), 1);
-            assert_eq!(found[0].level, Level::Act);
-            assert_eq!(
-                found[0].title,
-                "HTT repeat with its penetrance band not resolved"
-            );
+            assert_eq!(found[0].level, Level::Review);
+            assert_eq!(found[0].title, "HTT repeat estimate to confirm");
             assert!(
                 found[0]
                     .text
-                    .contains("42 repeats, but there is no interval, so the band is not resolved")
-                    && found[0].text.contains("is not settled")
+                    .contains("The estimate has no usable interval")
+                    && found[0].text.contains("Confirm the size")
                     && found[0]
                         .text
                         .contains("Stranger reads it as \"full-mutation range\""),
                 "{}",
                 found[0].text
             );
+            let evidence = cell(&Value::Array(found[0].evidence.clone()));
+            assert!(evidence.contains("normal,full_mutation"), "{evidence}");
         }
+        let banded =
+            format!(r#", "penetrance": "36-39", "penetrance_band": "resolved/.", {label}"#);
+        let found = findings_of(&row("37/42", "36-38/.", &banded));
+        assert_eq!(found[0].level, Level::Act);
+        assert_eq!(
+            found[0].title,
+            "HTT repeat with its penetrance band not resolved"
+        );
+        assert!(
+            found[0]
+                .text
+                .contains("42 repeats, but there is no interval, so the band is not resolved")
+                && found[0].text.contains("is not settled"),
+            "{}",
+            found[0].text
+        );
         let found = findings_of(&row("20/42", "20-20/41-44", ""));
         assert_eq!(found[0].level, Level::Act);
         assert_eq!(found[0].title, "HTT repeat in the full-mutation range");

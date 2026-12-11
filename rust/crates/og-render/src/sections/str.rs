@@ -472,8 +472,10 @@ fn unresolved_reason(c: &str, ci: &str, range: &str) -> String {
 /// of reduced penetrance (HTT 36, interval 34-38): every sized count at or
 /// above the range's start is unresolved, with an interval that reaches
 /// below the start or no usable interval, and no allele went unsized. An
-/// estimate above the range with no usable interval may be in either band,
-/// so it is not below-range-only.
+/// estimate above the range with no usable interval (HTT 42, REPCI `.`) is
+/// unbounded too: nothing shows it is not below the range, so it needs its
+/// size confirmed as well, unless another allele is placed in a disease
+/// range by its own interval.
 pub fn below_range_only(l: &Value) -> Result<bool, Malformed> {
     Ok(below_range(l)?.is_some())
 }
@@ -486,7 +488,7 @@ pub fn below_range(l: &Value) -> Result<Option<bool>, Malformed> {
     let Some(range) = unresolved_range(l)? else {
         return Ok(None);
     };
-    let Some((min, max)) = range_bounds(&range) else {
+    let Some((min, _)) = range_bounds(&range) else {
         return Ok(None);
     };
     let bands = bands(l)?;
@@ -512,11 +514,6 @@ pub fn below_range(l: &Value) -> Result<Option<bool>, Malformed> {
         let lo = holding_interval(n, &ci).map(|(lo, _)| lo);
         if bands.get(i).map(String::as_str) != Some("unresolved") || lo.is_some_and(|lo| lo >= min)
         {
-            return Ok(None);
-        }
-        // An estimate above the range with no usable interval may be in
-        // either band, not only below it.
-        if n > max && lo.is_none() {
             return Ok(None);
         }
         verified &= lo.is_some();
