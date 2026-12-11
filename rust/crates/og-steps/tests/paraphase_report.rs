@@ -541,6 +541,50 @@ fn gba1_fusion_haplotypes_are_not_gba1_copies() {
             && row[4].contains("fusion copies 2"),
         "{row:?}"
     );
+    // A fusion and a haplotype Paraphase could not place, with no gene1
+    // haplotype: the unplaced one may be an intact GBA1, so the GBA1 count
+    // is not settled, while the fusion copy is still given apart.
+    set(
+        &mut data,
+        &["GBA"],
+        json(
+            r#"{"total_cn": 2, "genes_in_region": "GBA1",
+                "final_haplotypes": {"1": "GBA_fusionhap1", "2": "GBA_unknownhap1"},
+                "two_copy_haplotypes": [], "region_specific_info": {"fusions_called": {}}}"#,
+        ),
+    );
+    let row = gba(&cn_table(&data, &genes));
+    assert_eq!(
+        (row[1].as_str(), row[2].as_str(), row[3].as_str()),
+        ("GBA1", ".", "no call"),
+        "an unplaced haplotype beside a fusion leaves GBA1 open: {row:?}"
+    );
+    assert!(
+        row[4].contains("fusion copies 1 (fusion haplotypes, not counted as GBA1)")
+            && row[4].contains("1 haplotype(s) not placed on either, and one may be an intact GBA1 copy, so the number of GBA1 copies is not settled"),
+        "{row:?}"
+    );
+    // Control: a gene1 haplotype beside the unplaced one keeps its count,
+    // as before the fusion was admitted.
+    set(
+        &mut data,
+        &["GBA"],
+        json(
+            r#"{"total_cn": 3, "genes_in_region": "GBA1",
+                "final_haplotypes": {"1": "GBA_gene1hap1", "2": "GBA_fusionhap1", "3": "GBA_unknownhap1"},
+                "two_copy_haplotypes": [], "region_specific_info": {"fusions_called": {}}}"#,
+        ),
+    );
+    let row = gba(&cn_table(&data, &genes));
+    assert_eq!(
+        (row[2].as_str(), row[3].as_str()),
+        ("1", "called"),
+        "{row:?}"
+    );
+    assert!(
+        row[4].contains("1 haplotype(s) not placed on either") && !row[4].contains("not settled"),
+        "{row:?}"
+    );
 }
 
 #[test]

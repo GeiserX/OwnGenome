@@ -576,11 +576,24 @@ fn generic_row(r: &Region) -> Result<GeneRow, Error> {
                 "; {gene}/{other} fusion copies {fusion} (fusion haplotypes, not counted as {gene})"
             );
         }
-        if unknown > 0 {
-            let _ = write!(d, "; {unknown} haplotype(s) not placed on either");
+        // With no gene1 or gene2 haplotype, only fusion copies were placed:
+        // a haplotype not placed may be an intact copy of the gene, so the
+        // count is left open rather than read as none.
+        let fusion_only = count("_gene1hap") == 0 && count("_gene2hap") == 0;
+        if unknown > 0 && fusion_only {
+            let _ = write!(
+                d,
+                "; {unknown} haplotype(s) not placed on either, and one may be an intact {gene} copy, so the number of {gene} copies is not settled"
+            );
+            detail.insert(0, d);
+            Cn::none()
+        } else {
+            if unknown > 0 {
+                let _ = write!(d, "; {unknown} haplotype(s) not placed on either");
+            }
+            detail.insert(0, d);
+            Cn::count(count("_gene1hap"))
         }
-        detail.insert(0, d);
-        Cn::count(count("_gene1hap"))
     } else {
         detail.insert(0, WHOLE_FAMILY.to_owned());
         r.cn("total_cn")?

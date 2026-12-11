@@ -290,7 +290,7 @@ For a PacBio HiFi BAM, [Paraphase](https://github.com/PacificBiosciences/parapha
 | SMN1, SMN2 | spinal muscular atrophy | copies of SMN1, of SMN2, and of SMN with exons 7-8 deleted |
 | HBA1, HBA2 | alpha-thalassaemia | the alpha-globin genotype (`aa/aa`, `-a/aa`, `--/aa`...), the total copy number, and the 3.7 kb and 4.2 kb deletions or duplications by name. The 4.2 kb duplication adds HBA2. When a 3.7 kb hybrid is present, the detail lists its copies separately and the individual gene copy-number cells remain unresolved. [Paraphase HBA1/HBA2 documentation](https://github.com/PacificBiosciences/paraphase/blob/v4.1.0/docs/HBA1_HBA2.md) |
 | CYP21A2 | congenital adrenal hyperplasia | copies of the RCCX module (each holds CYP21A2 or its pseudogene CYP21A1P), and Paraphase's annotation of each CYP21A2 allele |
-| GBA1 | Gaucher disease, Parkinson's risk | copies of GBA1 apart from GBAP1 and from GBA1/GBAP1 fusion copies when Paraphase tells them apart, else of the family; the detail says which, gives the number of fusion copies and names the fusion |
+| GBA1 | Gaucher disease, Parkinson's risk | copies of GBA1 apart from GBAP1 and from GBA1/GBAP1 fusion copies when Paraphase tells them apart, else of the family; the detail says which, gives the number of fusion copies and names the fusion. When Paraphase placed only fusion copies and could not place another haplotype, that one may be an intact GBA1, so the row is `no call` with the fusion copies in its detail |
 | PMS2 | Lynch syndrome | copies of PMS2, apart from PMS2CL |
 | STRC | hearing loss | copies of STRC, apart from STRCP1 |
 | NCF1 | chronic granulomatous disease | copies of NCF1, apart from NCF1B and NCF1C |
