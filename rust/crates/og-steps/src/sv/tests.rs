@@ -2189,16 +2189,46 @@ fn clipped_rdcn_with_no_reads_in_the_call() {
 
 #[test]
 fn clipped_rdcn_reads_a_male_chry_with_one_copy() {
-    // A male chrY duplication with no gain, near the contig end: ploidy 1
-    // reproduces the RDCN written, ploidy 2 does not, so the correction is
-    // the ploidy-1 one. 20 Mb call on a 57 Mb contig starting at 25 Mb:
-    // controls 10 and 12 Mb, shrink 22/20 > 1 is cut to the contig, so
-    // use a call that does reach the end.
+    // A male's chrY (one copy, Delly's ploidy 1), no change in depth: a
+    // 40 Mb DUP that runs to the end of the 57.2 Mb contig. The controls
+    // are 17.2 Mb on the left and none on the right, so the call is 2.32
+    // times its controls in length and, at the same density, in reads.
     const CHRY: i64 = 57_227_415;
-    // 40 Mb call (17.2-57.2 Mb): controls 17.2 and 0 Mb, shrink 0.43.
     let (s, e) = (17_227_415, CHRY);
-    // density equal to the control's: ratio 40/17.2 = 2.32 -> Delly writes 2.
+    // Ploidy 1 writes round(2.32) = 2, ploidy 2 would write 5: only ploidy
+    // 1 reproduces the 2, and 2.32 * 17.2 / 40 corrects it to 1.
     let c = [1_000_000, 2_320_000, 0, 2];
-    // With RCR 0 only RCL counts: ratio 2.32, ploidy 1 writes 2, ploidy 2 writes 5.
     assert_eq!(clipped(s, e, Some(CHRY), c), Rdcn::Copies(1));
+}
+
+#[test]
+fn contig_lengths_splits_fields_outside_quotes_only() {
+    let m = contig_lengths([
+        // A quoted value may hold commas and `=`: neither is a field.
+        "##contig=<ID=chr1,length=248956422,description=\"GRCh38,length=500\">",
+        "##contig=<ID=chr2,length=242193529,URL=\"https://x.org/?a=1,length=bad\">",
+        // An escaped quote does not end the value.
+        "##contig=<ID=chr3,note=\"say \\\",length=7\",length=198295559>",
+        // A line read with its CRLF ending.
+        "##contig=<ID=chr4,length=190214555>\r",
+    ]);
+    assert_eq!(m.get("chr1"), Some(&248_956_422), "{m:?}");
+    assert_eq!(m.get("chr2"), Some(&242_193_529), "{m:?}");
+    assert_eq!(m.get("chr3"), Some(&198_295_559), "{m:?}");
+    assert_eq!(m.get("chr4"), Some(&190_214_555), "{m:?}");
+}
+
+#[test]
+fn clipped_rdcn_never_overflows_on_extreme_coordinates() {
+    // A call that runs almost to i64::MAX: the right control is 10 bases,
+    // and computing it must not add END and half the call.
+    assert!(matches!(
+        clipped(0, i64::MAX - 10, Some(i64::MAX), [1, 10, 1, 5]),
+        Rdcn::Copies(_)
+    ));
+    // A negative POS is no call to correct: it is checked before END - POS.
+    assert_eq!(
+        clipped(-10, i64::MAX, Some(i64::MAX), [1, 10, 1, 5]),
+        Rdcn::Copies(5)
+    );
 }

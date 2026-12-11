@@ -1159,3 +1159,117 @@ fn add_callers_corrects_delly_rdcn_where_the_contig_end_cut_the_controls() {
         "no contig lengths: nothing is corrected"
     );
 }
+
+/// Set in a child run of this test binary: the base VCF and the Delly VCF
+/// is read from stdin (`--delly -`).
+const STDIN_CHILD: &str = "OG_SV_INPUTS_STDIN_CHILD";
+
+/// `og sv add-callers --delly -` in a child process, so its stdin is the
+/// Delly VCF. In a normal test run it does nothing.
+#[test]
+fn stdin_child_entry() {
+    let Ok(base) = std::env::var(STDIN_CHILD) else {
+        return;
+    };
+    let mut out = std::io::stdout().lock();
+    let o = Opts {
+        delly: Some("-".to_owned()),
+        ..opts(&base)
+    };
+    if let Err(e) = add_callers::run(&o, &mut out) {
+        eprintln!("ERROR: {e}");
+        std::process::exit(1);
+    }
+    out.flush().unwrap();
+    std::process::exit(0);
+}
+
+#[test]
+fn add_callers_corrects_delly_rdcn_read_from_stdin() {
+    let w = Scratch::new("clipped-stdin");
+    let base = w.put("base.vcf", BASE);
+    let delly = std::fs::File::open(w.put("delly.vcf", &delly_clipped(true))).unwrap();
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "stdin_child_entry",
+            "--exact",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(STDIN_CHILD, &base)
+        .stdin(delly)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let ids: BTreeSet<&str> = text
+        .lines()
+        .filter(|l| !l.starts_with('#') && l.contains("SVCALLER=delly"))
+        .filter_map(|l| l.split('\t').nth(2))
+        .collect();
+    assert!(
+        ids.contains("DEL_real"),
+        "the contig lengths come from the one pass over stdin: {ids:?}"
+    );
+    assert!(
+        !ids.contains("DUP_chr1"),
+        "and the chr1 duplication is set aside: {ids:?}"
+    );
+}
+
+#[test]
+fn add_callers_marks_rdcn_delly_only_on_a_corrected_value() {
+    let w = Scratch::new("rdcn-delly-mark");
+    let base = w.put("base.vcf", BASE);
+    // Whole controls on chr17, RDCN written as "04": 4 copies, nothing to
+    // correct, so no RDCN_DELLY however the value was spelt.
+    let vcf = format!(
+        "##fileformat=VCFv4.2\n##contig=<ID=chr17,length=83257441>\n\
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\ts1\n\
+chr17\t45578415\tDUP_chr17\tN\t<DUP>\t60\tPASS\tIMPRECISE;SVTYPE=DUP;END=46289349\t{DELLY_FMT}\t\
+0/1:-10,0,-10:40:PASS:40080:107737:12926:04:10:10:0:0\n"
+    );
+    let (out, _) = add(&Opts {
+        delly: Some(w.put("delly.vcf", &vcf)),
+        ..opts(&base)
+    });
+    assert!(
+        out.contains("DUP_chr17"),
+        "control: the call is added: {out}"
+    );
+    assert!(
+        !out.contains("RDCN_DELLY"),
+        "an RDCN no correction changed is not marked: {out}"
+    );
+}
+
+#[test]
+fn add_callers_note_does_not_promise_rdcn_delly_it_did_not_write() {
+    let w = Scratch::new("rdcn-note");
+    let base = w.put("base.vcf", BASE);
+    let (out, note) = add(&Opts {
+        delly: Some(w.put("delly.vcf", &delly_clipped(true))),
+        sex: Sex::Male,
+        ..opts(&base)
+    });
+    assert!(
+        note.contains("RDCN corrected for"),
+        "control: calls were corrected: {note}"
+    );
+    assert!(
+        note.contains("an added one keeps the value Delly wrote in INFO RDCN_DELLY"),
+        "the note says only the added calls carry RDCN_DELLY: {note}"
+    );
+    assert!(
+        !note.contains("(INFO RDCN_DELLY keeps the value Delly wrote)"),
+        "{note}"
+    );
+    assert!(
+        out.contains("RDCN_DELLY="),
+        "control: DEL_real is added and marked"
+    );
+}
