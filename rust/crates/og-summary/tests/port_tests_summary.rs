@@ -819,6 +819,32 @@ fn a_mane_plus_clinical_stop_gain_is_high_with_its_accession() {
     expect(scn5a, "consequence", r#""stop_gained""#);
 }
 
+/// Two genes on one record, each HIGH on a transcript of its own MANE set:
+/// each row names the set of the transcript its consequence and accession
+/// come from, not the record's most severe MANE entry.
+#[test]
+fn overlapping_genes_keep_the_mane_set_of_their_own_transcript() {
+    let d = Sample::new("clinical-mane-two-genes", "S");
+    let head = VCF.replacen("#CHROM", "##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Consequence annotations from Ensembl VEP. Format: Allele|Consequence|IMPACT|SYMBOL|Feature|CANONICAL|MANE_SELECT|MANE_PLUS_CLINICAL|MAX_AF\">\n#CHROM", 1);
+    d.gzip(CLINICAL_VCF, &format!(
+        "{head}chr3\t100\t.\tC\tT\t50\tPASS\tCSQ=T|stop_gained|HIGH|KCNQ1|ENST10|YES|NM_10||0.0001,T|intron_variant|MODIFIER|SCN5A|ENST1|YES|NM_1||0.0001,T|stop_gained|HIGH|SCN5A|ENST2|||NM_2|0.0001\tGT:GQ:DP:AD\t0/1:50:30:15,15\n"
+    ));
+    let summary = d.collect();
+    let sf = at(data(&summary, "clinical"), "acmg_sf");
+    let Value::Array(rows) = at(sf, "high_impact") else {
+        panic!("missing high impact rows")
+    };
+    let row = |gene: &str| {
+        rows.iter()
+            .find(|row| matches!(at(row, "gene"), Value::Str(g) if g == gene))
+            .unwrap_or_else(|| panic!("{gene} is a HIGH entry"))
+    };
+    expect(row("KCNQ1"), "transcript", r#""MANE""#);
+    expect(row("KCNQ1"), "transcript_id", r#""ENST10""#);
+    expect(row("SCN5A"), "transcript", r#""MANE_PLUS_CLINICAL""#);
+    expect(row("SCN5A"), "transcript_id", r#""ENST2""#);
+}
+
 #[test]
 fn annotsv_postfilter_preserves_the_phase_used_by_two_hits() {
     const INPUT: &str = "annotsv/S_sv_class4_5.tsv";

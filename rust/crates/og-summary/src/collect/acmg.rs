@@ -144,6 +144,9 @@ pub struct CsqEntry {
     pub consequence: String,
     /// `Feature`: the transcript accession (empty when the CSQ has none).
     pub feature: String,
+    /// The set this entry's own transcript belongs to: `MANE` or
+    /// `MANE_PLUS_CLINICAL` for an entry of the MANE set, else the class.
+    pub transcript: &'static str,
 }
 
 /// `csq_rank`: the transcript class (MANE, MANE_PLUS_CLINICAL, CANONICAL or
@@ -238,6 +241,13 @@ pub fn csq_rank(fmt: &[String], csq: &str) -> (&'static str, Vec<CsqEntry>, &'st
             gene: get(v, "SYMBOL"),
             consequence: get(v, "Consequence").replace('&', ","),
             feature: get(v, "Feature"),
+            transcript: match cls {
+                "MANE" | "MANE_PLUS_CLINICAL" if get(v, "MANE_SELECT").is_empty() => {
+                    "MANE_PLUS_CLINICAL"
+                }
+                "MANE" | "MANE_PLUS_CLINICAL" => "MANE",
+                c => c,
+            },
         })
         .collect();
     (cls, out, freq)
@@ -316,6 +326,10 @@ pub struct HighRecord {
     /// Gene to the transcript accession (`Feature`) of that consequence,
     /// when the CSQ names one.
     pub tx_ids: IndexMap<String, String>,
+    /// Gene to the set of that transcript (`MANE`, `MANE_PLUS_CLINICAL`, ...):
+    /// with overlapping genes it can differ from `transcript`, which names
+    /// the record's most severe MANE entry.
+    pub tx_sets: IndexMap<String, &'static str>,
     pub transcript: &'static str,
     pub frequency: &'static str,
     pub weak: bool,
@@ -568,8 +582,10 @@ fn high_record(
     let (cls, entries, freq) = csq_rank(fm, info_map(&r[7]).get("CSQ").copied().unwrap_or(""));
     let mut genes: IndexMap<String, String> = IndexMap::new();
     let mut tx_ids: IndexMap<String, String> = IndexMap::new();
+    let mut tx_sets: IndexMap<String, &'static str> = IndexMap::new();
     for e in entries.into_iter().filter(|e| e.impact == "HIGH") {
         if !genes.contains_key(&e.gene) {
+            tx_sets.insert(e.gene.clone(), e.transcript);
             if !e.feature.is_empty() {
                 tx_ids.insert(e.gene.clone(), e.feature);
             }
@@ -596,6 +612,7 @@ fn high_record(
             ps: gt_field(&r, "PS"),
             genes,
             tx_ids,
+            tx_sets,
             transcript: cls,
             frequency: freq,
             weak,
@@ -1139,7 +1156,10 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 f.insert("gene".into(), Value::Str(g.clone()));
                 f.insert("variant".into(), Value::Str(format!("{ch}:{pos} {r}>{a}")));
                 f.insert("consequence".into(), Value::Str(cons.clone()));
-                f.insert("transcript".into(), Value::Str(x.transcript.into()));
+                // the set of the transcript the consequence was read on, which
+                // for an overlapping gene can differ from the record's class
+                let set = x.tx_sets.get(g).copied().unwrap_or(x.transcript);
+                f.insert("transcript".into(), Value::Str(set.into()));
                 // the accession of the transcript the consequence was read on
                 f.insert(
                     "transcript_id".into(),
@@ -1932,6 +1952,15 @@ mod tests {
             "T|HIGH|SCN5A|stop_gained|ENST1|YES|NM_1||,T|HIGH|SCN5A|stop_gained|ENST2|||NM_2|",
         );
         assert_eq!(c, "MANE");
+        // Each entry keeps its own set: a Plus Clinical entry of another
+        // gene is not named by the record's MANE Select class.
+        let (c, e, _) = csq_rank(
+            &f,
+            "T|HIGH|KCNQ1|stop_gained|ENST10|YES|NM_10||,T|HIGH|SCN5A|stop_gained|ENST2|||NM_2|",
+        );
+        assert_eq!(c, "MANE");
+        let sets: Vec<(&str, &str)> = e.iter().map(|x| (x.gene.as_str(), x.transcript)).collect();
+        assert_eq!(sets, [("KCNQ1", "MANE"), ("SCN5A", "MANE_PLUS_CLINICAL")]);
     }
 
     #[test]
@@ -2026,6 +2055,7 @@ mod tests {
             ps: None,
             genes: IndexMap::new(),
             tx_ids: IndexMap::new(),
+            tx_sets: IndexMap::new(),
             transcript: "MANE",
             frequency: "rare",
             weak: false,
