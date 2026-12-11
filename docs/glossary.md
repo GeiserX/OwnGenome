@@ -98,7 +98,7 @@ Terms used throughout this pipeline's documentation, explained for people who ar
 
 **Star Allele** — A standardized naming system for pharmacogene variants (e.g., CYP2C19\*2, CYP2D6\*4). Used by PharmCAT and pharmacogenomics databases.
 
-**STR** — Short Tandem Repeat. A DNA sequence of 2-6 bases repeated many times in a row (e.g., CAGCAGCAG...). Pathogenic expansions cause diseases like Huntington's.
+**STR** — Short Tandem Repeat. A short DNA motif, usually 1-6 bases, repeated many times in a row (e.g., CAGCAGCAG...). Pathogenic expansions cause diseases like Huntington's. The STRchive catalog that step 9 reads also includes some longer disease-related tandem repeats, such as the 12-base CSTB repeat.
 
 **SV** — Structural Variant. A large-scale genomic rearrangement (>50 bp): deletion, duplication, inversion, insertion, or translocation.
 

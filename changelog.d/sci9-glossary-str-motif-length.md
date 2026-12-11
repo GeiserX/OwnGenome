@@ -1,0 +1,1 @@
+- The glossary now defines an STR motif as usually 1-6 bases and says the STRchive catalog of step 9 also includes longer disease repeats, such as the 12-base CSTB repeat.
