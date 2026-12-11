@@ -833,6 +833,47 @@ fn the_records_own_duphold_reading_keeps_inf_and_negative_values() {
 }
 
 #[test]
+fn whole_call_depth_leaves_out_a_call_over_a_quarter_of_its_chromosome() {
+    // duphold takes DHBFC's and DHFC's reference from the call's chromosome,
+    // the call included: a real heterozygous 20 Mb deletion over most of
+    // chr21's read positions reads about 1 in both.
+    let d = scratch("duphold-share");
+    let row = |id: &str, chrom: &str, start: i64, end: i64| {
+        format!(
+            "a\t{chrom}\t{start}\t{end}\t{}\tDEL\t{id}\tSVTYPE=DEL;SVCALLER=manta\tGT:DHFFC:DHBFC:DHFC\t0/1:0.5:0.83:0.83\tfull\tG\t\t4\t0.9\n",
+            start - end
+        )
+    };
+    let body = [
+        row("CHR21", "21", 20_000_000, 40_000_000),
+        // A quarter of chr21 (46,709,983 bp) still goes; one base more stays.
+        row("QUARTER", "chr21", 20_000_000, 31_677_495),
+        row("OVER", "chr21", 20_000_000, 31_677_496),
+        // HG002's false chr1 call is a tenth of chr1.
+        row("CHR1", "1", 33_010_871, 58_630_760),
+        // Only GRCh38's primary names count.
+        row("CHR01", "chr01", 33_010_871, 58_630_760),
+        row("ALT", "chr1_KI270706v1_random", 1_000, 2_001_000),
+        row("MT", "chrM", 1_000, 2_001_000),
+    ]
+    .concat();
+    let rows = postfilter_rows(&d, &body, None);
+    for (id, want) in [
+        ("CHR21", "yes"),
+        ("QUARTER", "no"),
+        ("OVER", "yes"),
+        ("CHR1", "no"),
+        ("CHR01", "yes"),
+        ("ALT", "yes"),
+        ("MT", "yes"),
+    ] {
+        let r = rows.iter().find(|r| r["ID"] == id).unwrap();
+        assert_eq!(r["Depth_support"], want, "{id}");
+    }
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
 fn whole_call_depth_on_the_sex_chromosomes_needs_the_pars() {
     let d = scratch("duphold-par");
     let par = put(
