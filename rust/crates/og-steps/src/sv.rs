@@ -111,6 +111,116 @@ impl Rdcn {
     }
 }
 
+/// The length of each contig in a VCF header's `##contig=<ID=..,length=..>`
+/// lines. A contig with no usable length is left out.
+pub fn contig_lengths<'a>(header: impl IntoIterator<Item = &'a str>) -> HashMap<String, i64> {
+    let mut out = HashMap::new();
+    for h in header {
+        let Some(body) = h
+            .strip_prefix("##contig=<")
+            .and_then(|b| b.strip_suffix('>'))
+        else {
+            continue;
+        };
+        let mut id = None;
+        let mut length = None;
+        for kv in body.split(',') {
+            match kv.split_once('=') {
+                Some(("ID", v)) => id = Some(v),
+                Some(("length", v)) => length = v.parse::<i64>().ok(),
+                _ => {}
+            }
+        }
+        if let (Some(id), Some(length)) = (id, length)
+            && length > 0
+        {
+            out.insert(id.to_owned(), length);
+        }
+    }
+    out
+}
+
+impl Rdcn {
+    /// RDCN of a Delly record's first sample, corrected for control regions
+    /// that the end of the chromosome cut short.
+    ///
+    /// Delly (2.8.2, `src/coverage.h`, `src/genotype.h` and `src/modvcf.h`)
+    /// counts the call, `RC`, and a control region on each side, `RCL` and
+    /// `RCR`, each as long as half the call and clipped at the contig ends.
+    /// The counts are fragment midpoints for a long call and bases for a
+    /// short one, so they scale with length either way. It writes
+    /// `RDCN = round(ploidy * RC / (RCL + RCR))`, which takes the two
+    /// controls to be as long as the call together. When the call reaches
+    /// within half its length of a chromosome end they are shorter, and the
+    /// ratio reads high by `call length / control length`: a 223 Mb
+    /// duplication on chr1 with controls of 0.79 and 24.9 Mb gets an RDCN
+    /// of 16 from reads that show two copies. The same inflation hides a
+    /// real long deletion, whose RDCN comes out above 1.
+    ///
+    /// This divides that factor out, from the contig's `chrom_len` and the
+    /// record's own `RC`, `RCL` and `RCR`, which this reads as Delly cut
+    /// them: from `POS` (its `svStart`) and `END`, with no shift for `CIPOS`
+    /// or `CIEND`. Where the controls are whole, or
+    /// `chrom_len` or a count is missing, or the counts do not reproduce the
+    /// RDCN Delly wrote under either ploidy, or the two ploidies disagree on
+    /// the corrected copies, the result is [`Rdcn::from_format`]'s, so the
+    /// correction only ever lowers an RDCN, and only where the geometry
+    /// proves it high. `start` and `end` are the call's POS and END.
+    pub fn from_format_clipped(
+        keys: &[&str],
+        vals: &[&str],
+        start: i64,
+        end: i64,
+        chrom_len: Option<i64>,
+    ) -> Rdcn {
+        let base = Rdcn::from_format(keys, vals);
+        let (Rdcn::Copies(written), Some(chrom_len)) = (base, chrom_len) else {
+            return base;
+        };
+        let count = |key: &str| -> Option<f64> {
+            let i = keys.iter().position(|&k| k == key)?;
+            let v = vals.get(i)?;
+            if v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            v.parse::<u64>().ok().map(|n| n as f64)
+        };
+        let (Some(rc), Some(left_rc), Some(right_rc)) = (count("RC"), count("RCL"), count("RCR"))
+        else {
+            return base;
+        };
+        let len = end - start;
+        if len <= 0 || start < 0 || end > chrom_len || left_rc + right_rc <= 0.0 {
+            return base;
+        }
+        // The controls as Delly cuts them: half the call's length (a whole
+        // number of bases) to the left of POS and to the right of END.
+        let half = len / 2;
+        let left = start.min(half);
+        let right = (end + half).min(chrom_len) - end;
+        let controls = left + right;
+        if controls >= 2 * half || controls <= 0 {
+            return base;
+        }
+        let ratio = rc / (left_rc + right_rc);
+        let shrink = controls as f64 / len as f64;
+        let mut corrected: Option<u64> = None;
+        for ploidy in [1.0_f64, 2.0] {
+            let raw = ploidy * ratio;
+            if raw.round() != written as f64 {
+                continue;
+            }
+            let copies = (raw * shrink).round() as u64;
+            match corrected {
+                None => corrected = Some(copies),
+                Some(c) if c == copies => {}
+                Some(_) => return base,
+            }
+        }
+        corrected.map_or(base, Rdcn::Copies)
+    }
+}
+
 /// Whether a Delly DEL or DUP of `len` bp has a read depth that does not
 /// show the change: not below the normal copies for a DEL, not above them
 /// for a DUP. The normal is 1 on a male's chrX or chrY when both breakpoints

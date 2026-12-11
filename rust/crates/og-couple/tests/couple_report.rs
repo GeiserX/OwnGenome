@@ -681,6 +681,51 @@ fn read_depth_decides_long_deletions() {
 }
 
 #[test]
+fn read_depth_counts_the_controls_the_contig_end_cut_short() {
+    let f = Fixture::new();
+    let t = Dir::new("clipdepth");
+    let (gc, gp) = f.mid("GBA1", 0);
+    let exons = t.put(
+        "clip_exons.bed",
+        &format!("{gc}\t{}\t{}\tGBA1\n", gp - 50, gp + 50),
+    );
+    let mb = 25_000_000;
+    let (s, e) = (gp - mb, gp + mb);
+    // A real one-copy loss of 50 Mb, 5 Mb from the end of its contig: Delly's
+    // controls are 25 and 5 Mb, so its ratio of 2 * 2.5 M / 3 M writes
+    // RDCN 2, "no loss", although the read density is half the controls'.
+    let rec = format!(
+        "{gc}\t{s}\tDEL1\tN\t<DEL>\t.\tPASS\tIMPRECISE;SVTYPE=DEL;END={e}\tGT:FT:RCL:RC:RCR:RDCN\t0/1:PASS:2500000:2500000:500000:2\n"
+    );
+    let head = |contig: &str| {
+        format!(
+            "##fileformat=VCFv4.2\n{contig}#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        )
+    };
+    let run = |name: &str, contig: &str| {
+        let a = t.put(&format!("{name}.vcf"), &format!("{}{rec}", head(contig)));
+        let da = format!("A={a}");
+        let (rc, log, rd, _) = empty_screen(&f, &t, name, &["--delly", &da, "--exons", &exons]);
+        assert_eq!(rc, 0, "{log}");
+        rd
+    };
+    let without = run("noncontig", "");
+    assert!(
+        !without.contains_key("GBA1"),
+        "control: with no contig length RDCN 2 sets the 50 Mb deletion aside, as it always did"
+    );
+    let with = run(
+        "withcontig",
+        &format!("##contig=<ID={gc},length={}>\n", e + 5_000_000),
+    );
+    assert_eq!(
+        cell(&with, "GBA1", "result"),
+        "one_partner",
+        "the controls are 25 and 5 Mb: the corrected RDCN is 1 and the loss is reported"
+    );
+}
+
+#[test]
 fn length_and_common_deletions() {
     let f = Fixture::new();
     let t = Dir::new("common");

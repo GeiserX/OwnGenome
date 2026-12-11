@@ -33,6 +33,7 @@
 //! POS is not a whole number, a record of fewer than 8 columns and a
 //! missing file are an `ERROR:` line and exit 1, not a traceback.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
 use std::io::BufRead;
@@ -45,7 +46,7 @@ use og_pedigree::Par;
 
 use super::{
     DEPTH_MIN_SIZE, OverlapIndex, Rdcn, Sex, SvKind, call_holds, chrom_key, cnvpytor_exclusion,
-    delly_par, depth_contradicts, first_gt,
+    contig_lengths, delly_par, depth_contradicts, first_gt,
 };
 
 const USAGE: &str = "usage: og sv add-callers --base BASE.vcf[.gz]|- [--base-name NAME]
@@ -120,21 +121,48 @@ const KEPT: [&str; 4] = ["END", "SVTYPE", "CIPOS", "CIEND"];
 /// keeps it and the base header has none.
 const RDCN_FORMAT: &str = "##FORMAT=<ID=RDCN,Number=1,Type=Integer,Description=\"Read-depth based copy-number estimate for autosomal sites\">";
 
-/// RDCN of a record's first sample when it is a whole number (Delly
-/// writes an integer, `-1` with no reads in the flanks), else `.` so the
-/// field stays an Integer; `None` when FORMAT has no RDCN.
-fn rdcn_cell<'a>(fields: &[&'a str]) -> Option<&'a str> {
+/// The header line of the INFO key a Delly record gets when its RDCN was
+/// corrected for control regions a contig end cut short.
+const RDCN_DELLY_INFO: &str = "##INFO=<ID=RDCN_DELLY,Number=1,Type=Integer,Description=\"The RDCN Delly wrote, before og sv add-callers corrected FORMAT/RDCN for control regions a contig end cut short\">";
+
+/// The RDCN Delly wrote in a record's first sample, as written; `None`
+/// without one.
+fn rdcn_written<'a>(fields: &[&'a str]) -> Option<&'a str> {
     if fields.len() < 10 {
         return None;
     }
     let i = fields[8].split(':').position(|k| k == "RDCN")?;
-    let v = fields[9].split(':').nth(i).unwrap_or(".");
-    let digits = v.strip_prefix('-').unwrap_or(v);
-    if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
-        Some(v)
-    } else {
-        Some(".")
+    fields[9].split(':').nth(i)
+}
+
+/// RDCN of a record's first sample when it is a whole number (Delly
+/// writes an integer, `-1` with no reads in the flanks), else `.` so the
+/// field stays an Integer; `None` when FORMAT has no RDCN. A call whose
+/// control regions the end of the contig cut short gets the RDCN corrected
+/// for their length ([`Rdcn::from_format_clipped`]), so step 05 judges the
+/// value the keep rule judged.
+fn rdcn_cell<'a>(
+    fields: &[&'a str],
+    span: (i64, i64),
+    chrom_len: Option<i64>,
+) -> Option<Cow<'a, str>> {
+    if fields.len() < 10 {
+        return None;
     }
+    let keys: Vec<&str> = fields[8].split(':').collect();
+    let vals: Vec<&str> = fields[9].split(':').collect();
+    let i = keys.iter().position(|&k| k == "RDCN")?;
+    let v = vals.get(i).copied().unwrap_or(".");
+    let digits = v.strip_prefix('-').unwrap_or(v);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Some(Cow::Borrowed("."));
+    }
+    if let Rdcn::Copies(n) = Rdcn::from_format_clipped(&keys, &vals, span.0, span.1, chrom_len)
+        && n.to_string() != v
+    {
+        return Some(Cow::Owned(n.to_string()));
+    }
+    Some(Cow::Borrowed(v))
 }
 
 /// What the command line asks for.
@@ -300,6 +328,30 @@ fn read_vcf(
     Ok(())
 }
 
+/// The header lines of a VCF, read up to its first record.
+fn read_header(path: &str) -> Result<Vec<String>, Error> {
+    let read = |e| Error::Read(path.to_owned(), e);
+    let input = og_io::open(path).map_err(read)?;
+    let mut lines = if path == "-" {
+        TextLines::stdin(input)
+    } else {
+        TextLines::file(input)
+    };
+    let mut line = String::new();
+    let mut header = Vec::new();
+    while lines.read_line(&mut line).map_err(read)? {
+        let body = line.trim_end_matches('\n');
+        if body.is_empty() {
+            continue;
+        }
+        if !body.starts_with('#') {
+            break;
+        }
+        header.push(body.to_owned());
+    }
+    Ok(header)
+}
+
 /// The fields of a record, at least 8.
 fn fields<'a>(line: &'a str, path: &str, n: u64) -> Result<Vec<&'a str>, Error> {
     let f: Vec<&str> = line.split('\t').collect();
@@ -429,6 +481,17 @@ pub fn run(o: &Opts, out: impl Write) -> Result<String, Error> {
     let mut summary = Vec::new();
     let mut added_any = false;
     let mut added_rdcn = false;
+    let mut added_rdcn_delly = false;
+    // The Delly VCF's contig lengths: they say where its control regions
+    // were cut short ([`Rdcn::from_format_clipped`]). Stdin has none to
+    // read twice, and a VCF without `##contig` lines is read as before.
+    let delly_len = match o.delly.as_deref() {
+        Some(path) if path != "-" => {
+            let header = read_header(path)?;
+            contig_lengths(header.iter().map(String::as_str))
+        }
+        _ => std::collections::HashMap::new(),
+    };
     let mut take = |caller: &str,
                     path: &str,
                     keep: &mut Keep,
@@ -463,6 +526,20 @@ pub fn run(o: &Opts, out: impl Write) -> Result<String, Error> {
             if info.get("IMPRECISE").is_some() {
                 items.push("IMPRECISE".to_owned());
             }
+            // Delly's RDCN goes along, so step 05's depth check reads the
+            // value the keep rule above judged. A corrected one keeps
+            // Delly's own value beside it in INFO, so the change shows.
+            let rdcn = if caller == "delly" && n_samples > 0 {
+                rdcn_cell(&f, sp, delly_len.get(f[0]).copied())
+            } else {
+                None
+            };
+            if let Some(Cow::Owned(_)) = &rdcn
+                && let Some(written) = rdcn_written(&f)
+            {
+                items.push(format!("RDCN_DELLY={written}"));
+                added_rdcn_delly = true;
+            }
             items.push(format!("SVCALLER={caller}"));
             let mut row = [
                 f[0],
@@ -476,13 +553,6 @@ pub fn run(o: &Opts, out: impl Write) -> Result<String, Error> {
             ]
             .join("\t");
             if n_samples > 0 {
-                // Delly's RDCN goes along, so step 05's depth check reads
-                // the value the keep rule above judged.
-                let rdcn = if caller == "delly" {
-                    rdcn_cell(&f)
-                } else {
-                    None
-                };
                 row.push_str(if rdcn.is_some() {
                     "\tGT:RDCN\t"
                 } else {
@@ -491,7 +561,7 @@ pub fn run(o: &Opts, out: impl Write) -> Result<String, Error> {
                 row.push_str(first_gt(&f));
                 if let Some(cn) = rdcn {
                     row.push(':');
-                    row.push_str(cn);
+                    row.push_str(&cn);
                     added_rdcn = true;
                 }
                 for _ in 1..n_samples {
@@ -512,6 +582,7 @@ pub fn run(o: &Opts, out: impl Write) -> Result<String, Error> {
     if let Some(delly) = o.delly.as_deref() {
         let par = Par::read(o.par_bed.as_deref()).map_err(|d| Error::Par(d.lines.join("\n")))?;
         let mut no_depth = 0usize;
+        let mut corrected = 0usize;
         let mut keep = |f: &[&str], _: &Info, kind: SvKind, (s, e): (i64, i64)| {
             if f[6] != "PASS" || !call_holds(f, usize::from(f.len() > 9)) {
                 return false;
@@ -521,7 +592,10 @@ pub fn run(o: &Opts, out: impl Write) -> Result<String, Error> {
             } else {
                 (Vec::new(), Vec::new())
             };
-            let rdcn = Rdcn::from_format(&keys, &vals);
+            let rdcn = Rdcn::from_format_clipped(&keys, &vals, s, e, delly_len.get(f[0]).copied());
+            if rdcn != Rdcn::from_format(&keys, &vals) {
+                corrected += 1;
+            }
             let in_par = delly_par(f[0], s, e, |chrom, pos| par.contains(chrom, pos));
             if depth_contradicts(kind, f[0], e - s, rdcn, o.sex, in_par) {
                 no_depth += 1;
@@ -535,6 +609,11 @@ pub fn run(o: &Opts, out: impl Write) -> Result<String, Error> {
             "delly: {} PASS DEL/DUP calls, {} added, and {no_depth} PASS calls longer than {DEPTH_MIN_SIZE} bp set aside because read depth (RDCN) does not show the change",
             t.kept, t.added
         ));
+        if corrected > 0 {
+            summary.push(format!(
+                "delly: RDCN corrected for {corrected} PASS calls whose control regions a contig end cut short (INFO RDCN_DELLY keeps the value Delly wrote)"
+            ));
+        }
     }
     if let Some(cnvpytor) = o.cnvpytor.as_deref() {
         let native = cnvpytor_gaps(cnvpytor)?;
@@ -632,6 +711,9 @@ pub fn run(o: &Opts, out: impl Write) -> Result<String, Error> {
                 }
                 if added_rdcn && !has_rdcn {
                     writeln!(out, "{RDCN_FORMAT}")?;
+                }
+                if added_rdcn_delly && !present.contains(&"RDCN_DELLY") {
+                    writeln!(out, "{RDCN_DELLY_INFO}")?;
                 }
             }
             writeln!(out, "{h}")?;

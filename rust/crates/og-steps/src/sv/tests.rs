@@ -1833,3 +1833,372 @@ fn consensus_check_does_not_follow_part_symlink() {
     assert_eq!(victim_after, "keep");
     assert!(!is_sym, "output must be a regular file, not a symlink");
 }
+
+// --- Delly RDCN with control regions cut short by the contig end -------------
+
+/// The FORMAT of a Delly 2.8 record, in the order it writes the counts.
+const DELLY_KEYS: [&str; 5] = ["GT", "RCL", "RC", "RCR", "RDCN"];
+
+/// `Rdcn::from_format_clipped` on a record with these counts.
+fn clipped(start: i64, end: i64, chrom_len: Option<i64>, counts: [u64; 4]) -> Rdcn {
+    let [rcl, rc, rcr, rdcn] = counts;
+    let vals = [
+        "0/1".to_owned(),
+        rcl.to_string(),
+        rc.to_string(),
+        rcr.to_string(),
+        rdcn.to_string(),
+    ];
+    let vals: Vec<&str> = vals.iter().map(String::as_str).collect();
+    Rdcn::from_format_clipped(&DELLY_KEYS, &vals, start, end, chrom_len)
+}
+
+const CHR1: i64 = 248_956_422;
+const CHR3: i64 = 198_295_559;
+const CHR4: i64 = 190_214_555;
+const CHR10: i64 = 133_797_422;
+const CHR16: i64 = 90_338_345;
+const CHR17: i64 = 83_257_441;
+const CHR18: i64 = 80_373_285;
+
+/// Calls of HG002 (GIAB, public; 40.5x; GRCh38; Delly 2.8.2) with the counts
+/// Delly wrote: `(chrom length, POS, END, [RCL, RC, RCR, RDCN])`. The
+/// mosdepth depth inside each is the genome's (42x against 42x), so none
+/// has a copy gain.
+const HG002_FALSE_DUPS: [(i64, i64, i64, [u64; 4]); 5] = [
+    (
+        CHR1,
+        789_356,
+        224_014_703,
+        [23_717, 28_414_248, 3_489_672, 16],
+    ),
+    (
+        CHR3,
+        2_238_785,
+        77_030_407,
+        [329_270, 10_804_664, 5_190_188, 4],
+    ),
+    (
+        CHR3,
+        114_262_548,
+        191_390_412,
+        [5_357_135, 11_219_844, 959_827, 4],
+    ),
+    (
+        CHR4,
+        25_808_787,
+        183_405_249,
+        [3_566_035, 22_539_098, 920_208, 10],
+    ),
+    (
+        CHR16,
+        29_227_330,
+        88_193_005,
+        [3_757_011, 6_935_450, 225_606, 3],
+    ),
+];
+
+#[test]
+fn clipped_rdcn_reads_two_copies_where_hg002_has_no_duplication() {
+    for (len, s, e, c) in HG002_FALSE_DUPS {
+        let written = c[3];
+        assert_eq!(
+            clipped(s, e, Some(len), c),
+            Rdcn::Copies(2),
+            "the duplication {s}-{e} that Delly writes as RDCN {written} has two copies"
+        );
+        // Control: without the contig length it reads as Delly wrote it.
+        assert_eq!(
+            clipped(s, e, None, c),
+            Rdcn::Copies(written),
+            "no contig length: {s}-{e} keeps RDCN {written}"
+        );
+    }
+}
+
+#[test]
+fn clipped_rdcn_keeps_the_benefit_of_the_doubt_at_two_and_a_half_copies() {
+    // chr18:29,997,107-69,940,523 is 2.51 copies once corrected: it rounds
+    // up, as Delly rounds, and the call is not set aside.
+    assert_eq!(
+        clipped(
+            29_997_107,
+            69_940_523,
+            Some(CHR18),
+            [2_095_807, 5_797_325, 1_420_530, 3]
+        ),
+        Rdcn::Copies(3)
+    );
+}
+
+#[test]
+fn clipped_rdcn_leaves_calls_with_whole_controls_as_delly_wrote_them() {
+    // HG002 calls far from a contig end: the controls are whole.
+    for (len, s, e, c) in [
+        (CHR17, 45_578_415, 46_289_349, [40_080, 107_737, 12_926, 4]),
+        (CHR17, 46_210_485, 47_098_386, [65_373, 82_956, 61_704, 1]),
+        (CHR10, 133_291_111, 133_292_703, [72, 11, 57, 0]),
+    ] {
+        assert_eq!(
+            clipped(s, e, Some(len), c),
+            Rdcn::Copies(c[3]),
+            "{s}-{e} is unchanged"
+        );
+    }
+}
+
+#[test]
+fn clipped_rdcn_finds_a_long_deletion_that_the_cut_controls_hid() {
+    // A 30 Mb deletion 1 Mb from the start of a 100 Mb contig: a read
+    // density of half the controls' (one copy). The controls are 1 and 15
+    // Mb, so Delly's ratio reads 1.875 and writes 2, "no loss".
+    let c = [100_000, 1_500_000, 1_500_000, 2];
+    assert_eq!(
+        clipped(1_000_000, 31_000_000, Some(100_000_000), c),
+        Rdcn::Copies(1)
+    );
+    assert!(
+        depth_contradicts(
+            SvKind::Del,
+            "chr1",
+            30_000_000,
+            Rdcn::Copies(2),
+            Sex::Unknown,
+            false
+        ),
+        "control: RDCN 2 sets the real deletion aside"
+    );
+    assert!(
+        !depth_contradicts(
+            SvKind::Del,
+            "chr1",
+            30_000_000,
+            Rdcn::Copies(1),
+            Sex::Unknown,
+            false
+        ),
+        "RDCN 1 keeps it"
+    );
+}
+
+#[test]
+fn clipped_rdcn_keeps_a_real_duplication_at_the_contig_end() {
+    // The same geometry with a heterozygous duplication: density 1.5 times
+    // the controls', so Delly writes 3 / 0.533 = 5.6 -> 6 and the
+    // correction brings it back to 3.
+    let c = [100_000, 4_500_000, 1_500_000, 6];
+    assert_eq!(
+        clipped(1_000_000, 31_000_000, Some(100_000_000), c),
+        Rdcn::Copies(3)
+    );
+    assert!(!depth_contradicts(
+        SvKind::Dup,
+        "chr1",
+        30_000_000,
+        Rdcn::Copies(3),
+        Sex::Unknown,
+        false
+    ));
+}
+
+#[test]
+fn clipped_rdcn_reads_a_male_chrx_with_one_copy() {
+    // A male's chrX (one copy, Delly's ploidy 1), no change in depth: a
+    // 50 Mb DUP 6 Mb from the end of the 156 Mb contig. The controls are 25
+    // and 6.04 Mb, so Delly's ratio is 1.61 and it writes 2, a gain for a
+    // male; only ploidy 1 reproduces that 2, and the correction gives 1.
+    const CHRX: i64 = 156_040_895;
+    let c = [2_500_000, 5_000_000, 604_089, 2];
+    assert_eq!(
+        clipped(100_000_000, 150_000_000, Some(CHRX), c),
+        Rdcn::Copies(1)
+    );
+    assert!(
+        !depth_contradicts(
+            SvKind::Dup,
+            "chrX",
+            50_000_000,
+            Rdcn::Copies(2),
+            Sex::Male,
+            false
+        ),
+        "control: Delly's 2 passes as a gain on a male's chrX"
+    );
+    assert!(
+        depth_contradicts(
+            SvKind::Dup,
+            "chrX",
+            50_000_000,
+            Rdcn::Copies(1),
+            Sex::Male,
+            false
+        ),
+        "the corrected 1 is his normal: set aside"
+    );
+}
+
+#[test]
+fn clipped_rdcn_changes_nothing_it_cannot_prove() {
+    let c = [23_717, 28_414_248, 3_489_672, 16];
+    let (s, e) = (789_356, 224_014_703);
+    // No contig length, or a call that runs past it.
+    assert_eq!(clipped(s, e, None, c), Rdcn::Copies(16));
+    assert_eq!(clipped(s, e, Some(e - 1), c), Rdcn::Copies(16));
+    // A missing count: FORMAT without RC.
+    let keys = ["GT", "RCL", "RCR", "RDCN"];
+    let vals = ["0/1", "23717", "3489672", "16"];
+    assert_eq!(
+        Rdcn::from_format_clipped(&keys, &vals, s, e, Some(CHR1)),
+        Rdcn::Copies(16)
+    );
+    // Counts that do not reproduce the RDCN written (the made-up 100/100/100
+    // of the other tests): neither ploidy fits, so it stays.
+    assert_eq!(
+        clipped(s, e, Some(CHR1), [100, 100, 100, 16]),
+        Rdcn::Copies(16)
+    );
+    // No counts at all in the controls.
+    assert_eq!(
+        clipped(s, e, Some(CHR1), [0, 28_414_248, 0, 16]),
+        Rdcn::Copies(16)
+    );
+    // A value that says nothing stays that way, and so does a field absent.
+    let vals = ["0/1", "23717", "28414248", "3489672", "."];
+    assert_eq!(
+        Rdcn::from_format_clipped(&DELLY_KEYS, &vals, s, e, Some(CHR1)),
+        Rdcn::NoEvidence
+    );
+    assert_eq!(
+        Rdcn::from_format_clipped(&["GT"], &["0/1"], s, e, Some(CHR1)),
+        Rdcn::Absent
+    );
+    // A call with no length.
+    assert_eq!(clipped(5, 5, Some(CHR1), [1, 1, 1, 2]), Rdcn::Copies(2));
+}
+
+#[test]
+fn clipped_rdcn_never_raises_the_estimate() {
+    // For any geometry and counts the corrected copies are at most the ones
+    // Delly wrote: the correction can only lower an RDCN.
+    let chrom = 100_000_000_i64;
+    for start in [0, 1, 500_000, 20_000_000, 50_000_000, 70_000_000] {
+        for len in [1_001, 10_000, 3_000_000, 30_000_000, 60_000_000] {
+            let end = start + len;
+            if end > chrom {
+                continue;
+            }
+            for (rcl, rc, rcr) in [
+                (1_000, 4_000, 1_000),
+                (5_000, 1_000, 5_000),
+                (900, 2_700, 1_100),
+                (123_456, 654_321, 100_001),
+            ] {
+                for ploidy in [1.0_f64, 2.0] {
+                    let written = (ploidy * rc as f64 / (rcl + rcr) as f64).round() as u64;
+                    let got = clipped(start, end, Some(chrom), [rcl, rc, rcr, written]);
+                    let Rdcn::Copies(n) = got else {
+                        panic!("{start}-{end}: a whole RDCN stays whole copies, got {got:?}");
+                    };
+                    assert!(
+                        n <= written,
+                        "{start}-{end} ({rcl},{rc},{rcr}): {n} > {written}"
+                    );
+                    let whole = start >= len / 2 && end + len / 2 <= chrom;
+                    if whole {
+                        assert_eq!(n, written, "{start}-{end}: whole controls, unchanged");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn contig_lengths_reads_the_header() {
+    let m = contig_lengths([
+        "##fileformat=VCFv4.2",
+        "##contig=<ID=chr1,length=248956422>",
+        "##contig=<ID=chrM,length=16569,assembly=GRCh38>",
+        "##contig=<ID=chrUn>",
+        "##contig=<ID=bad,length=-5>",
+        "##contig=<ID=text,length=abc>",
+        "#CHROM\tPOS",
+    ]);
+    assert_eq!(m.get("chr1"), Some(&248_956_422));
+    assert_eq!(m.get("chrM"), Some(&16_569));
+    assert_eq!(
+        m.len(),
+        2,
+        "a contig without a usable length is left out: {m:?}"
+    );
+}
+
+#[test]
+fn clipped_rdcn_keeps_delly_value_when_the_ploidy_is_ambiguous() {
+    // 30 Mb call, 1 Mb from the start of a 100 Mb contig: controls 1 and 15
+    // Mb, so the correction shrinks by 16/30. With ratio 0.5 both ploidies
+    // reproduce the RDCN 1 Delly wrote (1 * 0.5 and 2 * 0.5 round to 1), but
+    // they correct it to 0 and 1: the call is not corrected.
+    let c = [100_000, 450_000, 800_000, 1];
+    assert_eq!(
+        clipped(1_000_000, 31_000_000, Some(100_000_000), c),
+        Rdcn::Copies(1),
+        "an ambiguous ploidy leaves Delly's own value"
+    );
+}
+
+#[test]
+fn clipped_rdcn_when_both_ends_cut_the_controls() {
+    // 80 Mb of a 100 Mb contig: the controls are 10 and 10 Mb, a quarter of
+    // the call. Two copies read 8 in Delly's ratio and come back to 2.
+    assert_eq!(
+        clipped(
+            10_000_000,
+            90_000_000,
+            Some(100_000_000),
+            [1_000_000, 8_000_000, 1_000_000, 8]
+        ),
+        Rdcn::Copies(2)
+    );
+    // A real duplication of the same shape: density 1.5 times the controls',
+    // so 12 written and 3 corrected.
+    assert_eq!(
+        clipped(
+            10_000_000,
+            90_000_000,
+            Some(100_000_000),
+            [1_000_000, 12_000_000, 1_000_000, 12]
+        ),
+        Rdcn::Copies(3)
+    );
+}
+
+#[test]
+fn clipped_rdcn_with_no_reads_in_the_call() {
+    // RC 0: a whole loss. Delly writes 0, and 0 stays 0.
+    assert_eq!(
+        clipped(
+            1_000_000,
+            31_000_000,
+            Some(100_000_000),
+            [100_000, 0, 1_500_000, 0]
+        ),
+        Rdcn::Copies(0)
+    );
+}
+
+#[test]
+fn clipped_rdcn_reads_a_male_chry_with_one_copy() {
+    // A male chrY duplication with no gain, near the contig end: ploidy 1
+    // reproduces the RDCN written, ploidy 2 does not, so the correction is
+    // the ploidy-1 one. 20 Mb call on a 57 Mb contig starting at 25 Mb:
+    // controls 10 and 12 Mb, shrink 22/20 > 1 is cut to the contig, so
+    // use a call that does reach the end.
+    const CHRY: i64 = 57_227_415;
+    // 40 Mb call (17.2-57.2 Mb): controls 17.2 and 0 Mb, shrink 0.43.
+    let (s, e) = (17_227_415, CHRY);
+    // density equal to the control's: ratio 40/17.2 = 2.32 -> Delly writes 2.
+    let c = [1_000_000, 2_320_000, 0, 2];
+    // With RCR 0 only RCL counts: ratio 2.32, ploidy 1 writes 2, ploidy 2 writes 5.
+    assert_eq!(clipped(s, e, Some(CHRY), c), Rdcn::Copies(1));
+}
