@@ -890,7 +890,8 @@ pub fn run(a: &Args) -> Result<()> {
             }
         }
     }
-    let mut ct = String::from("child\tgene\tvariant_a\tvariant_b\ta_from\tb_from\tphase\tunfiltered\n");
+    let mut ct =
+        String::from("child\tgene\tvariant_a\tvariant_b\ta_from\tb_from\tphase\tunfiltered\n");
     for row in &comp {
         ct.push_str(&row.join("\t"));
         ct.push('\n');
