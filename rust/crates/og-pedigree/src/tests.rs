@@ -168,6 +168,7 @@ fn par_is_bed() {
     assert!(par.overlaps("chrX", 20, 30) && !par.overlaps("chrX", 21, 30));
     assert!(par.overlaps("chrX", 1, 100), "a span that crosses it");
     assert!(!par.overlaps("chrY", 1, 100));
+    assert!(par.lists("chrX") && !par.lists("chrY") && !par.lists("X"));
     assert!(Par::read(None).unwrap().is_empty());
     std::fs::write(&p, "chrX\tten\t20\n").unwrap();
     assert!(Par::read(p.to_str()).is_err());

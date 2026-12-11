@@ -853,6 +853,11 @@ impl Par {
         self.0.is_empty()
     }
 
+    /// Whether the file names at least one region on `chrom`.
+    pub fn lists(&self, chrom: &str) -> bool {
+        self.0.get(chrom).is_some_and(|v| !v.is_empty())
+    }
+
     /// Whether the 1-based `pos` on `chrom` is in a region (BED: 0-based
     /// start, end exclusive).
     pub fn contains(&self, chrom: &str, pos: i64) -> bool {

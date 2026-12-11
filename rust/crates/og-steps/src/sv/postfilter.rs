@@ -811,7 +811,9 @@ fn whole_call_depth_normal(
         // SV_start is a 1-based position, as the PAR lookup takes it.
         "X" | "Y" => {
             let canonical = if name == "X" { "chrX" } else { "chrY" };
-            (!par.is_empty() && !par.overlaps(canonical, start, end)).then_some((bfc, fc))
+            // A PAR file that names no region on this chromosome (an
+            // X-only file, or bare `X` and `Y` names) says nothing here.
+            (par.lists(canonical) && !par.overlaps(canonical, start, end)).then_some((bfc, fc))
         }
         _ => Some((bfc, fc)),
     }
