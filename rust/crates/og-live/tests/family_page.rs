@@ -313,6 +313,50 @@ fn family_a_state_is_what_the_steps_wrote() {
     );
 }
 
+/// Step 38's reason for declared full siblings at 0 of 12,000 opposite
+/// homozygotes (og family check).
+const SIBLING_WARNING: &str = "first degree, but opposite homozygotes at only 0.0% of sites, the \
+    pattern of a parent and child, who share an allele at every site (full siblings usually do \
+    not). The 1% cut is not validated for siblings across ancestry, marker coverage and related \
+    parents: check this pedigree line";
+
+/// Declared full siblings with a parent and child's opposite homozygotes:
+/// step 38's `warn` keeps its reason, the cut not validated for siblings,
+/// in the state (the results' family card) and on the family page (its
+/// rows and its state).
+#[test]
+fn a_sibling_warning_keeps_its_reason_in_the_state_and_the_page() {
+    let root = genome();
+    let p = root.join("family_a/relationships.tsv");
+    let text = fs::read_to_string(&p).unwrap();
+    let ok = "child_a\tchild_b\tfull siblings\t0.5\t0.51\t200\t0.04\t2600\t5000\tok\tsame degree as declared";
+    assert!(text.contains(ok));
+    fs::write(
+        &p,
+        text.replace(
+            ok,
+            &format!("child_a\tchild_b\tfull siblings\t0.5\t0.50\t0\t0\t6000\t12000\twarn\t{SIBLING_WARNING}"),
+        ),
+    )
+    .unwrap();
+    let pair = |rows: &Value, b: &str| -> (String, String) {
+        let row = list(rows)
+            .iter()
+            .find(|r| st(at(r, &[b])) == "child_b")
+            .unwrap_or_else(|| panic!("no child_b row: {}", show(rows)));
+        (
+            st(at(row, &["verdict"])).to_owned(),
+            st(at(row, &["reason"])).to_owned(),
+        )
+    };
+    let want = ("warn".to_owned(), SIBLING_WARNING.to_owned());
+    let s = state(&root, "family_a");
+    assert_eq!(pair(at(&s, &["relationships"]), "b"), want);
+    let page = family_page("family_a", &root.join("family_a")).unwrap();
+    assert_eq!(pair(at(&page, &["relationships"]), "sample_b"), want);
+    assert_eq!(pair(at(&page, &["state", "relationships"]), "b"), want);
+}
+
 #[test]
 fn control_a_swapped_parent_in_the_state() {
     let root = genome();
