@@ -104,7 +104,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let owned = array(d, "not_read_owned")?;
             let counts = OwnerCounts::from_rows(owned);
             out.fact(
-                "Not read here, called by a step of their own",
+                "Not read for small variants, their own step called star alleles at their defining sites only",
                 counts.ran.to_string(),
             );
             if counts.copy_number > 0 {
@@ -148,10 +148,12 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     cell(&s(&reasons))
                 } else {
                     let st = OwnerStatus::from_row(g);
-                    let status = if st == OwnerStatus::Usable && copy_number_only(owner) {
-                        "copy number and named markers only"
-                    } else {
-                        st.word()
+                    let status = match st {
+                        OwnerStatus::Usable if copy_number_only(owner) => {
+                            "copy number and named markers only"
+                        }
+                        OwnerStatus::Usable => "star alleles at their defining sites only",
+                        _ => st.word(),
                     };
                     match string(g, "owner_step") {
                         "" => format!("{owner} ({status})"),
@@ -336,6 +338,54 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
     }
 
     #[test]
+    fn live_callability_card_keeps_each_owner_at_its_assay_scope() {
+        // Parascopy measured PMS2's copy number; pypgx called CYP2D6's star
+        // alleles. Neither called other small variants in the unread bases.
+        let summary = Summary::parse(
+            r#"{"sections":{"callability":{"state":"ok","data":{
+                "min_share":0.9,"catalog_genes":120,"read":118,"not_read":[],
+                "not_read_owned":[
+                    {"gene":"PMS2","owner":"parascopy","owner_step":"35","owner_status":"usable result","share":0.828,"status":"not read"},
+                    {"gene":"CYP2D6","owner":"pypgx","owner_step":"32","owner_status":"usable result","share":0.8,"status":"not read"}]
+            }}}}"#,
+        )
+        .unwrap();
+        let card = card("callability", &summary).unwrap();
+        assert_eq!(
+            card.facts[2..],
+            [
+                strings([
+                    "Not read for small variants, their own step called star alleles at their defining sites only",
+                    "1"
+                ]),
+                strings([
+                    "Not read for small variants, their own step measured copy number and named markers only",
+                    "1"
+                ]),
+                strings(["Not read here, their own step gave no result", "0"]),
+            ]
+        );
+        let table = card.table.unwrap();
+        assert_eq!(
+            val(&table, "rows"),
+            &Value::Array(vec![
+                strings([
+                    "PMS2",
+                    "not read",
+                    "82.8%",
+                    "parascopy (step 35 copy number and named markers only)"
+                ]),
+                strings([
+                    "CYP2D6",
+                    "not read",
+                    "80.0%",
+                    "pypgx (step 32 star alleles at their defining sites only)"
+                ]),
+            ])
+        );
+    }
+
+    #[test]
     fn live_callability_card_matches_the_report() {
         // GENEA reads 89.9%, under the 90% bar; GENEB passed on its body but
         // not on an exon; GENEC's own step did not run, GENED's did.
@@ -358,7 +408,10 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
             shown.facts[1..],
             [
                 strings(["Not read, no other step calls them", "2"]),
-                strings(["Not read here, called by a step of their own", "1"]),
+                strings([
+                    "Not read for small variants, their own step called star alleles at their defining sites only",
+                    "1"
+                ]),
                 strings(["Not read here, their own step gave no result", "1"]),
             ]
         );
@@ -371,7 +424,7 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
                     "GENED",
                     "not read",
                     "80.0%",
-                    "pypgx (step 32 usable result)"
+                    "pypgx (step 32 star alleles at their defining sites only)"
                 ]),
                 strings(["GENEA", "not read", "89.9%", "paralog"]),
                 strings([
@@ -396,7 +449,10 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
             assert_eq!(
                 card("callability", &summary).unwrap().facts[2..],
                 [
-                    strings(["Not read here, called by a step of their own", "0"]),
+                    strings([
+                        "Not read for small variants, their own step called star alleles at their defining sites only",
+                        "0"
+                    ]),
                     strings(["Not read here, dedicated caller status unknown", "1"]),
                 ],
                 "{status}"
@@ -473,7 +529,7 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
                     "RAN",
                     "exon RAN:exon2 not read, 42.9%",
                     "89.9%",
-                    "pypgx (step 32 usable result)"
+                    "pypgx (step 32 star alleles at their defining sites only)"
                 ]),
                 strings([
                     "NOTRUN",

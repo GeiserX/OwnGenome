@@ -4,8 +4,8 @@
 //! decimal, so 0.8988 reads 89.9%, never the 90% a gene needs; a gene whose
 //! body passed names the coding exon that did not; an owned gene says when
 //! its own step did not run or gave no result for it, and a gene whose own
-//! step measures copy number only stays listed as not read for small
-//! variants.
+//! step measures copy number or calls star alleles only stays listed as not
+//! read for other small variants.
 
 use og_summary::callability::{
     OwnerCounts, OwnerStatus, format_cutoff, format_percent, row_copy_number_only,
@@ -47,6 +47,10 @@ fn owned_gene(g: &D<'_>, min: f64, status: OwnerStatus) -> Result<String, Malfor
     if status == OwnerStatus::Usable && row_copy_number_only(g.v) {
         if let Some(step) = g.opt("owner_step")? {
             out += &format!(", copy number from step {}", step.text()?);
+        }
+    } else if status == OwnerStatus::Usable {
+        if let Some(step) = g.opt("owner_step")? {
+            out += &format!(", star alleles from step {}", step.text()?);
         }
     } else if status != OwnerStatus::Usable {
         let status = status.word();
@@ -142,7 +146,9 @@ pub fn lines(d: &D<'_>) -> Result<Vec<String>, Malformed> {
     }
     if !ran.is_empty() {
         out.push(format!(
-            "Not read here, called by a step of their own ({}): {}",
+            "Not read for small variants outside the star-allele sites: their own step called star \
+             alleles from their defining variants, so no other SNV or indel was called in what was \
+             not read ({}): {}",
             ran.len(),
             ran.join(", ")
         ));

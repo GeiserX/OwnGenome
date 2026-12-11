@@ -86,7 +86,9 @@ fn an_owned_gene_whose_step_did_not_run_says_so() {
     let gave_none = "Not read here, and the step that calls them gave no result in this run (2): \
         SMN1 (37.1%) by parascopy, owner step 35 not run, \
         LPA (50.0%) by cn_loci:LPA_KIV2, owner step 46 from an earlier run";
-    let called = "Not read here, called by a step of their own (1): CYP2D6 (80.0%) by pypgx";
+    let called = "Not read for small variants outside the star-allele sites: their own step \
+        called star alleles from their defining variants, so no other SNV or indel was called in \
+        what was not read (1): CYP2D6 (80.0%) by pypgx, star alleles from step 32";
     for report in [&text, &html] {
         assert!(report.contains(gave_none), "{report}");
         assert!(report.contains(called), "{report}");
@@ -107,7 +109,7 @@ fn an_owned_gene_whose_step_did_not_run_says_so() {
                 report.contains("dedicated caller status unknown (1): SMN1 (37.1%) by parascopy"),
                 "{report}"
             );
-            assert!(!report.contains("called by a step of their own"));
+            assert!(!report.contains("star alleles from step"), "{report}");
             assert!(!report.contains("copy number from step"), "{report}");
         }
         assert!(!text.contains("gave no result"));
@@ -119,7 +121,7 @@ fn an_owned_gene_whose_step_did_not_run_says_so() {
 fn a_gene_whose_own_step_measures_copy_number_stays_not_read_for_small_variants() {
     // Step 35 ran for PMS2 and HBA1, but it gives a copy number only: no SNV
     // or indel was called in the bases the reads did not cover. pypgx calls
-    // CYP2D6 from its sequence. A step that wrote a table without a result
+    // CYP2D6's star alleles from their defining variants only. A step that wrote a table without a result
     // for the gene gave none.
     let owned = r#"
         {"gene": "PMS2", "owner": "parascopy", "owner_step": "35", "owner_status": "usable result",
@@ -138,7 +140,9 @@ fn a_gene_whose_own_step_measures_copy_number_stays_not_read_for_small_variants(
         HBA1 (40.0%) by cn_loci:HBA, copy number from step 35";
     let gave_none = "Not read here, and the step that calls them gave no result in this run (1): \
         GBA1 (50.0%) by parascopy, owner step 35 no result";
-    let called = "Not read here, called by a step of their own (1): CYP2D6 (80.0%) by pypgx";
+    let called = "Not read for small variants outside the star-allele sites: their own step \
+        called star alleles from their defining variants, so no other SNV or indel was called in \
+        what was not read (1): CYP2D6 (80.0%) by pypgx, star alleles from step 32";
     for report in [&text, &html] {
         assert!(report.contains(copy_number), "{report}");
         assert!(report.contains(gave_none), "{report}");

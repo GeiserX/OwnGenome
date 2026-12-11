@@ -1987,7 +1987,10 @@ fn dedicated_caller_note(e: &Value) -> Option<String> {
             "the dedicated caller (",
             ") measured copy number and at most a few named marker sites, not small variants across the gene",
         ),
-        OwnerStatus::Usable => ("the dedicated caller (", ") gave a result for it"),
+        OwnerStatus::Usable => (
+            "the dedicated caller (",
+            ") called star alleles from their defining variants, not other small variants across the gene",
+        ),
         OwnerStatus::NotRun => ("the dedicated caller (", ") did not run"),
         OwnerStatus::NoResult => ("the dedicated caller (", ") gave no result for it"),
         OwnerStatus::Earlier => (
@@ -2012,9 +2015,9 @@ fn callability_row(id: &str, panel: &str, e: &Value, min_share: f64) -> Value {
             _ => None,
         })
         .collect();
-    let current_owner_run =
-        text(e, &["owner"]).is_some() && OwnerStatus::from_row(e) == OwnerStatus::Usable;
-    let state = if share.is_some_and(has_callable_bases) || current_owner_run {
+    // Only bases the reads covered assess the gene for small variants: an
+    // owner's copy number or star-allele call stays in the note.
+    let state = if share.is_some_and(has_callable_bases) {
         "partial"
     } else {
         "not_assessed"

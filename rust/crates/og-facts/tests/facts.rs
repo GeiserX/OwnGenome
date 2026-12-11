@@ -2731,7 +2731,7 @@ fn ownhealth_distinguishes_dedicated_caller_run_states() {
         (
             "usable",
             r#","owner_status":"usable result""#,
-            "the dedicated caller (pypgx, step 32) gave a result for it",
+            "the dedicated caller (pypgx, step 32) called star alleles from their defining variants, not other small variants across the gene",
         ),
         (
             "legacy-ran",
@@ -2766,11 +2766,8 @@ fn ownhealth_distinguishes_dedicated_caller_run_states() {
             let sections = full_sections().replacen(r#""not_read_owned":[]"#, &owned, 1);
             let (bundle, _) = run(&format!("owner-{tag}-{positive}"), &sections);
             let row = coverage(&bundle, "TESTGENE")[0];
-            let state = if positive || tag == "usable" {
-                "partial"
-            } else {
-                "not_assessed"
-            };
+            // Only callable bases assess the gene; the caller stays in the note.
+            let state = if positive { "partial" } else { "not_assessed" };
             if st(row, &["state"]) != state || !st(row, &["note"]).contains(expected_note) {
                 failures.push(format!(
                     "{tag}, {share}: expected {state} and {expected_note}, got {row:?}"
@@ -2779,6 +2776,36 @@ fn ownhealth_distinguishes_dedicated_caller_run_states() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn ownhealth_keeps_copy_number_and_star_allele_owners_at_their_assay_scope() {
+    // Parascopy measured PMS2's copy number and pypgx called CYP2D6's star
+    // alleles, but no base of either gene had callable reads: neither result
+    // assesses the gene for other small variants.
+    let owned = r#""not_read_owned":[
+        {"gene":"PMS2","owner":"parascopy","owner_step":"35","owner_status":"usable result","share":0.0,"status":"not read"},
+        {"gene":"CYP2D6","owner":"pypgx","owner_step":"32","owner_status":"usable result","share":0.0,"status":"not read"}]"#;
+    let sections = full_sections().replacen(r#""not_read_owned":[]"#, owned, 1);
+    let (bundle, _) = run("owner-scope-side-by-side", &sections);
+    let pms2 = coverage(&bundle, "PMS2")[0];
+    assert_eq!(st(pms2, &["state"]), "not_assessed", "{pms2:?}");
+    assert!(
+        st(pms2, &["note"]).contains(
+            "the dedicated caller (parascopy, step 35) measured copy number and at most a few named marker sites, not small variants across the gene"
+        ),
+        "{pms2:?}"
+    );
+    let cyp = coverage(&bundle, "CYP2D6")
+        .into_iter()
+        .find(|r| st(r, &["note"]).contains("dedicated caller"))
+        .expect("CYP2D6 row with the caller note");
+    assert!(
+        st(cyp, &["note"]).contains(
+            "the dedicated caller (pypgx, step 32) called star alleles from their defining variants, not other small variants across the gene"
+        ),
+        "{cyp:?}"
+    );
 }
 
 #[test]
