@@ -11,7 +11,7 @@ A caller votes only with the calls it makes (see [Which records vote](#which-rec
 Individual SV callers each have distinct biases and false-positive profiles:
 
 - **Manta**: fast, sensitive for smaller SVs (paired-end and split reads)
-- **Delly**: strongest for inversions and balanced translocations (paired-end, split reads and depth)
+- **Delly**: also calls inversions and translocations (paired-end, split reads and depth)
 - **CNVpytor**: best for large CNVs (read depth only)
 
 An SV that two callers report is less likely to be one caller's artefact. Agreement is not independent proof, though. Manta and Delly both read split and paired reads from the same alignment, so a misaligned read cluster both of them see can reach the consensus. Only CNVpytor reads a different signal, depth, and its breakpoints are coarse (see Limitations).

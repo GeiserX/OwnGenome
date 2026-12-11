@@ -7,7 +7,7 @@ Third structural variant caller — combines paired-end, split-read, and read-de
 Using multiple SV callers and intersecting their results dramatically reduces false positives:
 - **Manta** (step 4): Fast, sensitive for smaller SVs and indels
 - **CNVpytor** (step 18): Best for large CNVs via read-depth only
-- **Delly**: Most balanced — uses all three signal types, especially strong for inversions and translocations
+- **Delly**: uses all three signal types (paired-end, split reads and depth) and calls inversions and translocations (BND) as well as deletions and duplications
 
 SVs called by 2+ callers have lower false-positive rates than single-caller calls. Multi-caller intersection is a common strategy in WGS pipelines, though dedicated tools like SURVIVOR or Jasmine provide more precise breakpoint-aware merging than simple position overlap.
 
@@ -98,6 +98,6 @@ bcftools view -i 'INFO/SVTYPE="INV"' ${SAMPLE}_sv.vcf.gz
 ## Notes
 - Delly outputs BCF by default (not VCF). Convert with `bcftools view` for compatibility.
 - For consensus SV calling, use SURVIVOR or bcftools to merge calls from Manta + Delly + CNVpytor.
-- Delly is the most accurate caller for inversions and balanced translocations.
+- Delly calls inversions and translocations (BND) from paired-end, split-read and depth signals. The pipeline runs it alongside Manta and TIDDIT (and GRIDSS, opt-in). No benchmark here ranks it as the most accurate caller for these types: in published comparisons the order depends on the metric, the truth set, the event sizes and the caller versions.
 - The `delly cnv` mode is optional if you already run CNVpytor — it provides similar depth-based CNV calls.
 - Can be run in parallel with Manta and CNVpytor (all independent after alignment).

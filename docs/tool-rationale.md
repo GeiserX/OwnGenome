@@ -142,7 +142,7 @@ Manta is the primary SV caller because:
 
 ### Delly: strengths and role
 
-- **Best for inversions and balanced translocations.** Delly combines all three signal types (paired-end, split-read, read-depth) and is the most accurate caller for inversions (INV) and breakend events (BND).
+- **Calls inversions and translocations.** Delly combines all three signal types (paired-end, split-read, read-depth) and calls inversions (INV) and breakend events (BND) as well as deletions and duplications. The pipeline uses it alongside Manta and TIDDIT (and GRIDSS, opt-in); no benchmark here ranks it first for these types.
 - **Higher sensitivity overall.** Delly calls more SVs than Manta (5,000-15,000 vs 3,000-5,000), catching events that Manta's more conservative filters miss.
 - **Higher false positive rate.** The extra sensitivity comes with more false calls. Step 22 marks the calls that two or more callers agree on, and the reports show that support. Agreement with Manta is not independent proof: both callers read split and paired reads.
 
@@ -168,7 +168,7 @@ Manta is the primary SV caller because:
 | Balanced analysis | Manta + Delly with consensus merge (the pipeline runs them side by side: up to 3 h 19 min, Delly's time, measured) |
 | Maximum sensitivity | All three callers + consensus merge (side by side, so about the same as Manta + Delly; the merge takes seconds, measured) |
 | Large CNV focus | CNVpytor alone or CNVpytor + Manta |
-| Inversions / translocations | Delly (strongest for these SV types) |
+| Inversions / translocations | Manta + Delly (both call INV and BND; neither alone is ranked best here) |
 
 The consensus merge (step 22) keeps only SVs called by two or more callers, which removes many single-caller artefacts at the cost of losing some real single-caller-only events. It reports caller agreement, not validation. AnnotSV (step 5) annotates the callers' own calls, and the reports join the consensus support onto them; never run AnnotSV on the consensus VCF, whose sample columns are the callers.
 
