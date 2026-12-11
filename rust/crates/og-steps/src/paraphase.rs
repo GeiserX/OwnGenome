@@ -515,12 +515,54 @@ fn rccx_row(r: &Region, gene: &str) -> Result<GeneRow, Error> {
     let mut detail =
         vec!["RCCX module copies (each carries CYP21A2 or its pseudogene CYP21A1P)".to_owned()];
     if !alleles.is_empty() {
+        let alleles: Vec<String> = alleles.iter().map(|a| cyp21a2_allele(a)).collect();
         detail.push(format!("CYP21A2 alleles: {}", alleles.join(" / ")));
+        detail.push(
+            "Paraphase checks only RCCX copy number and 10 common pseudogene-derived \
+             CYP21A2 variants, not rare CYP21A2 variants"
+                .to_owned(),
+        );
     }
     if matches!(r.rsi_get("phasing_success")?, Some(Value::Bool(false))) {
         detail.push("the copies could not be phased into two alleles".to_owned());
     }
     Ok(GeneRow::new(gene, r.cn("total_cn")?, detail.join("; ")))
+}
+
+/// Paraphase's CYP21A2 sites in HGVS numbering (from the initiator Met)
+/// with their traditional names, one lower, which the CAH literature and
+/// step 35 use.
+const CYP21A2_TRADITIONAL: [(&str, &str); 8] = [
+    ("P31L", "P30L"),
+    ("I173N", "I172N"),
+    ("I237N", "I236N"),
+    ("V238E", "V237E"),
+    ("M240K", "M239K"),
+    ("V282L", "V281L"),
+    ("Q319X", "Q318X"),
+    ("R357W", "R356W"),
+];
+
+/// One of Paraphase's `annotated_alleles` labels in words: `WT` says what
+/// it covers, and each known site gets its traditional name beside it.
+/// Other labels pass through.
+fn cyp21a2_allele(label: &str) -> String {
+    if label == "WT" {
+        return "no copy-number change or common pseudogene-derived variant".to_owned();
+    }
+    let mut out = String::new();
+    for piece in label.split_inclusive(['_', ',']) {
+        let (site, sep) = match piece.strip_suffix(['_', ',']) {
+            Some(site) => (site, &piece[site.len()..]),
+            None => (piece, ""),
+        };
+        out.push_str(site);
+        if let Some((_, old)) = CYP21A2_TRADITIONAL.iter().find(|(h, _)| *h == site) {
+            out.push_str(&format!(" (traditional {old})"));
+        }
+        out.push_str(sep);
+    }
+    out
 }
 
 fn generic_row(r: &Region) -> Result<GeneRow, Error> {
