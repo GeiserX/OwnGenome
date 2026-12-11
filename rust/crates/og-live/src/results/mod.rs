@@ -285,10 +285,20 @@ fn card(section: &Sec, chapter: &str, summary: &Summary, files: Option<&BTreeSet
     let mut state_notes = Vec::new();
     let mut headline = None;
     let mut flagged = false;
+    // A chip file or a vendor VCF is no DeepVariant call set: the report's
+    // title for it, and its own caveat in place of VARIANTS_NOTE.
+    let input = (section.id == "variants")
+        .then(|| {
+            og_render::sections::variants::input(&summary.section("variants"))
+                .ok()
+                .flatten()
+        })
+        .flatten();
     let caveats: Vec<_> = notes::section_notes(section.id)
         .iter()
         .filter_map(|name| {
             let name = match *name {
+                "VARIANTS_NOTE" if input.is_some() => "ARRAY_VARIANTS_NOTE",
                 "ACMG_NOTE" if og_summary::secondary_findings::filtered(summary.root()) => {
                     return None;
                 }
@@ -363,7 +373,10 @@ fn card(section: &Sec, chapter: &str, summary: &Summary, files: Option<&BTreeSet
     });
     let mut card = Obj::from([
         ("id".into(), s(section.id)),
-        ("title".into(), s(section.title)),
+        (
+            "title".into(),
+            s(input.map_or(section.title, |(title, _)| title)),
+        ),
         ("keys".into(), strings(keys)),
         ("steps".into(), Value::Array(steps)),
         ("state".into(), s(state)),

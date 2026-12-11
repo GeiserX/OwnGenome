@@ -317,8 +317,8 @@ pub fn read_a(input: &Input, folder: &Folder) -> Vec<Section> {
     let find = |pats: &[String]| folder.index.first(pats).map(str::to_owned);
     let file = |rel: String| -> (String, String) { (crate::join(&input.sample_dir, &rel), rel) };
     let variants_at = find(&[format!("vcf/{s}.vcf.gz")]);
-    // Nextflow's HTML_REPORT writes `run input vcf` for a run that started
-    // from the samplesheet's VCF: the vendor's calls, not step 03's.
+    // Nextflow's HTML_REPORT and run-all.sh (bin/write_manifest.sh) write
+    // `run input vcf` for a run that started from the samplesheet's VCF.
     let vcf_input = folder
         .manifest
         .as_ref()

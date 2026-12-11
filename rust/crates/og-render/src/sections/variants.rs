@@ -8,9 +8,11 @@ use crate::model::{Card, HtmlPart, Inline, Line, Malformed, Section, Summary, py
 use crate::notes::{ARRAY_VARIANTS_NOTE, VARIANTS_NOTE};
 use crate::{html, text};
 
-/// The input's kind when it is not this pipeline's calls: the card's title
-/// for it, and whether its records were filtered.
-fn input(sec: &Section<'_>) -> Result<Option<(&'static str, bool)>, Malformed> {
+/// The input's kind when it is not this pipeline's calls (the summary's
+/// `source` is `array` or `vendor_vcf`): the card's title for it, and
+/// whether its records were filtered. `None` for step 03's own calls. The
+/// live site's card reads it too, so both name the input the same way.
+pub fn input(sec: &Section<'_>) -> Result<Option<(&'static str, bool)>, Malformed> {
     let title = match sec.get("source")?.map(py).transpose()?.as_deref() {
         Some("array") => "Input genotypes (genotyping array)",
         Some("vendor_vcf") => "Input genotypes (vendor VCF)",
@@ -18,6 +20,34 @@ fn input(sec: &Section<'_>) -> Result<Option<(&'static str, bool)>, Malformed> {
     };
     let filtered = sec.get("filtered")?.is_some_and(crate::model::truthy);
     Ok(Some((title, filtered)))
+}
+
+/// The card's rows, `(label, summary key)`, for what [`input`] returned:
+/// step 03's four counts, or the input's records and non-reference
+/// genotypes, with a PASS count only when the file was filtered. The live
+/// site's card shows the same rows.
+pub fn rows(given: Option<(&str, bool)>) -> &'static [(&'static str, &'static str)] {
+    match given {
+        None => &[
+            ("Total variants", "total"),
+            ("PASS variants", "pass"),
+            ("SNPs", "snps"),
+            ("Indels", "indels"),
+        ],
+        Some((_, true)) => &[
+            ("Records in the file", "total"),
+            ("Non-reference genotypes", "variant_genotypes"),
+            ("PASS records", "pass"),
+            ("SNPs", "snps"),
+            ("Indels", "indels"),
+        ],
+        Some((_, false)) => &[
+            ("Records in the file", "total"),
+            ("Non-reference genotypes", "variant_genotypes"),
+            ("SNPs", "snps"),
+            ("Indels", "indels"),
+        ],
+    }
 }
 
 /// The text report's block.
@@ -61,29 +91,8 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
 pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     let sec = s.section("variants");
     let given = input(&sec)?;
-    let rows: &[(&str, &str)] = match given {
-        None => &[
-            ("Total variants", "total"),
-            ("PASS variants", "pass"),
-            ("SNPs", "snps"),
-            ("Indels", "indels"),
-        ],
-        Some((_, true)) => &[
-            ("Records in the file", "total"),
-            ("Non-reference genotypes", "variant_genotypes"),
-            ("PASS records", "pass"),
-            ("SNPs", "snps"),
-            ("Indels", "indels"),
-        ],
-        Some((_, false)) => &[
-            ("Records in the file", "total"),
-            ("Non-reference genotypes", "variant_genotypes"),
-            ("SNPs", "snps"),
-            ("Indels", "indels"),
-        ],
-    };
     let mut body = Vec::new();
-    for (label, k) in rows {
+    for (label, k) in rows(given) {
         let v = sec.get(k)?.map_or(Ok("None".to_owned()), py)?;
         body.push(Line::Stat((*label).to_owned(), Inline::Text(v)));
     }

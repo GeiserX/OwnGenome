@@ -87,7 +87,7 @@ The cards, by chapter (cards not listed here are named in the chapter table abov
 **Quality**
 
 - **Quality Control** — mean depth (mosdepth), sex inferred from X/Y coverage (indexcov) against the declared sex, and from step 33: the sex somalier infers from the reads, FREEMIX (VerifyBamID2's estimate of reads from another person) against its warning threshold, and any other sample that is the same person
-- **Variant Calling** — total variants, PASS count, SNPs, indels (one pass over the VCF). A chip file converted by `chip-to-vcf.sh` (its `##source=OwnGenome-chip-to-vcf` header), or a VCF that a Nextflow run started from (the `run input vcf` row of `run_manifest.tsv`) or whose header names another caller (DRAGEN, Clair3, GATK HaplotypeCaller), when its header does not name DeepVariant, is shown as **Input genotypes (genotyping array)** or **(vendor VCF)** instead: its records, its non-reference genotypes, a PASS count only when some record has a FILTER, and no claim that DeepVariant made the calls
+- **Variant Calling** — total variants, PASS count, SNPs, indels (one pass over the VCF). A chip file converted by `chip-to-vcf.sh` (its `##source=OwnGenome-chip-to-vcf` header), or a VCF that a run started from (the `run input vcf` row of `run_manifest.tsv`, which Nextflow and `run-all.sh` write when the samplesheet row names a VCF) or whose header names another caller (DRAGEN, Clair3, GATK HaplotypeCaller), when its header does not name DeepVariant, is shown as **Input genotypes (genotyping array)** or **(vendor VCF)** instead: its records, its non-reference genotypes, a PASS count only when some record has a FILTER, and no claim that DeepVariant made the calls. The live site's card shows the same title, rows and note
 
 **Clinical**
 
