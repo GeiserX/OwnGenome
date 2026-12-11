@@ -75,7 +75,10 @@ pinned_get() {
 # in DEST: GitHub's archive of the tag, held to its sha256 (pinned_get: the
 # runner's mirror folder first, tests/fixtures/mirrors.tsv). VERSION must be
 # PYPGX_BUNDLE_VERSION: a new one needs its archive's sha256 here and a
-# mirror row.
+# mirror row. The archive has no .git, and step 32 accepts only a bundle whose
+# `git describe --tags` is PYPGX_BUNDLE_VERSION, so the checked files are
+# committed into a fresh repository tagged VERSION: the tag stands for the
+# sha256 just checked.
 PYPGX_BUNDLE_SHA256=77de07c3da491fe1606491bc1b649201ace3b299c864df5df67c087c1aeb36b4
 pypgx_bundle() {
   local v=$1 dest=$2 tgz
@@ -83,7 +86,13 @@ pypgx_bundle() {
   tgz="${dest}.tar.gz"
   mkdir -p "$(dirname "$dest")" && rm -rf "$dest" "${dest}.part" || return 1
   pinned_get "https://github.com/sbslee/pypgx-bundle/archive/refs/tags/${v}.tar.gz" "$PYPGX_BUNDLE_SHA256" "$tgz" || return 1
-  mkdir -p "${dest}.part" && tar -xzf "$tgz" -C "${dest}.part" --strip-components 1 && rm -f "$tgz" && mv "${dest}.part" "$dest"
+  mkdir -p "${dest}.part" && tar -xzf "$tgz" -C "${dest}.part" --strip-components 1 && rm -f "$tgz" || return 1
+  git -C "${dest}.part" -c init.defaultBranch=main init -q \
+    && git -C "${dest}.part" -c core.compression=1 add -A \
+    && git -C "${dest}.part" -c user.name=og-e2e -c user.email=og-e2e@localhost -c commit.gpgsign=false \
+      commit -q -m "pypgx-bundle ${v}, archive sha256 ${PYPGX_BUNDLE_SHA256}" \
+    && git -C "${dest}.part" -c tag.gpgsign=false tag "$v" \
+    && mv "${dest}.part" "$dest"
 }
 
 # run_step <script> [args...]: runs scripts/<script>, output to the case log and
