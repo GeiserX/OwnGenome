@@ -1407,16 +1407,25 @@ fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                 && row.result == "indeterminate"
                 && row.reason == "T1K reports one allele: homozygous or a missing second copy"
         });
+        // A T1K allele (each of its tied candidates) carries the marker,
+        // with no expression suffix.
+        let carries = |called: &Value| {
+            text(called, &[]).is_some_and(|called| {
+                called.split(',').all(|name| {
+                    let name = name.trim();
+                    let name = name.strip_prefix("HLA-").unwrap_or(name);
+                    !name.ends_with(['N', 'Q'])
+                        && (name == allele
+                            || name
+                                .strip_prefix(allele)
+                                .is_some_and(|tail| tail.starts_with(':')))
+                })
+            })
+        };
         // A matching legacy T1K-only call preserves the observed marker,
         // with no evidence about the second copy.
         let legacy_positive = optitype.is_none()
-            && matches!(alleles.as_slice(), [Value::Str(called)] if called.split(',').all(|name| {
-                let name = name.trim();
-                let name = name.strip_prefix("HLA-").unwrap_or(name);
-                !name.ends_with(['N', 'Q'])
-                    && (name == allele
-                        || name.strip_prefix(allele).is_some_and(|tail| tail.starts_with(':')))
-            }))
+            && matches!(alleles.as_slice(), [called] if carries(called))
             && step36.is_some_and(|row| {
                 row.passed
                     && row.reason == "T1K (step 08): one allele, read as homozygous"
@@ -1429,6 +1438,48 @@ fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             && number(locus.and_then(|l| list(l, &["quality"]).first())).is_some_and(|q| q > 0.0)
             && (optitype.is_none() || agrees)
             && (unresolved || legacy_positive);
+        // T1K typed the marker with quality above 0 beside a partner of
+        // quality 0 or below, which T1K says to ignore: the observed copy
+        // stands and the partner stays unresolved, as for a lone positive.
+        // Step 36 withholds the gene from PharmCAT for the weak partner, so
+        // no drug guidance comes from it. OptiType, when it ran, must call
+        // the marker too.
+        let good: Vec<bool> = locus
+            .map(|l| {
+                list(l, &["quality"])
+                    .iter()
+                    .map(|q| number(Some(q)).is_some_and(|q| q > 0.0))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let kept: Vec<Value> = alleles
+            .iter()
+            .zip(&good)
+            .filter(|(_, good)| **good)
+            .map(|(a, _)| a.clone())
+            .collect();
+        let weak_partner_positive = state == "present"
+            && alleles.len() == 2
+            && good.len() == 2
+            && kept.len() == 1
+            && carries(&kept[0])
+            && step36.is_none_or(|row| {
+                !row.passed
+                    && row.result == "indeterminate"
+                    && row.reason == og_steps::pgx_rules::UNUSABLE_T1K_ALLELE
+            })
+            && (optitype.is_none()
+                || comparison
+                    .and_then(|row| text(row, &["optitype"]))
+                    .is_some_and(|pair| {
+                        pair.split('/').any(|called| {
+                            called
+                                .rsplit_once('*')
+                                .is_some_and(|(_, fields)| format!("*{fields}") == risk)
+                        })
+                    }));
+        let alleles = if weak_partner_positive { kept } else { alleles };
+        let lone_positive = lone_positive || weak_partner_positive;
         let gap = if let Some(row) = step36.filter(|row| !row.passed && !lone_positive) {
             Some(format!("step 36 withheld the gene ({})", row.reason))
         } else if consensus.is_some() && step36.is_none() && !lone_positive {
@@ -1447,16 +1498,18 @@ fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             })
         {
             Some("step 36 disagrees with the saved T1K alleles. Regenerate the summary".to_owned())
-        } else if optitype.is_some() && !agrees && !suffix_agrees {
+        } else if optitype.is_some() && !agrees && !suffix_agrees && !weak_partner_positive {
             Some(match comparison.and_then(|row| text(row, &["agree"])) {
                 Some("no") => "T1K and OptiType disagree".to_owned(),
                 _ => "OptiType did not corroborate the T1K call".to_owned(),
             })
-        } else if locus.and_then(|l| get(l, &["withheld_from_pharmcat"]))
-            == Some(&Value::Bool(true))
+        } else if !weak_partner_positive
+            && locus.and_then(|l| get(l, &["withheld_from_pharmcat"])) == Some(&Value::Bool(true))
         {
             Some("T1K's result was withheld from PharmCAT".to_owned())
-        } else if locus.and_then(|l| get(l, &["low_confidence"])) == Some(&Value::Bool(true)) {
+        } else if !weak_partner_positive
+            && locus.and_then(|l| get(l, &["low_confidence"])) == Some(&Value::Bool(true))
+        {
             Some("T1K's result is low confidence".to_owned())
         } else if alleles.len() == 1 && agrees && agreement.is_some() && !corroborated {
             Some("step 36 lacks proof of two OptiType calls. Rerun step 36 and regenerate the summary".to_owned())
@@ -1495,7 +1548,13 @@ fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                 continue;
             }
         };
-        if lone_positive {
+        if weak_partner_positive {
+            ctx.leave_out(
+                &gene,
+                &format!("{gene} second allele"),
+                "T1K typed the second allele with quality 0 or below (T1K says to ignore it)",
+            );
+        } else if lone_positive {
             ctx.leave_out(
                 &gene,
                 &format!("{gene} second allele"),
@@ -1551,7 +1610,9 @@ fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                     ("level", s("medium")),
                     (
                         "basis",
-                        s(if lone_positive {
+                        s(if weak_partner_positive {
+                            "T1K observed this marker on an allele of quality above 0. The other allele has T1K quality 0 or below and is unresolved."
+                        } else if lone_positive {
                             "T1K observed this marker on one reported allele. The second allele is unresolved."
                         } else if corroborated {
                             "T1K typing corroborated by OptiType and accepted by step 36"

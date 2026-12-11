@@ -281,6 +281,11 @@ pub fn pharmcat_ambiguity(gene: &str, alleles: &[&str]) -> Option<String> {
         .then(|| format!("ambiguous: {} ({})", possible.join(", "), causes.join("; ")))
 }
 
+/// Step 36's reason for withholding an HLA gene one of whose T1K alleles
+/// has quality 0 or below.
+pub const UNUSABLE_T1K_ALLELE: &str =
+    "T1K gives an allele quality 0 or below (T1K says to ignore it)";
+
 /// One T1K allele: its name and quality (-1 when the quality is not a number).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Allele {
@@ -642,8 +647,7 @@ pub fn hla_row(
         evidence = format!("T1K: {evidence}; OptiType: {said}");
     }
     if alleles.iter().any(Allele::unusable) {
-        let why = "T1K gives an allele quality 0 or below (T1K says to ignore it)";
-        return Row::withheld(gene, "indeterminate", why, &evidence);
+        return Row::withheld(gene, "indeterminate", UNUSABLE_T1K_ALLELE, &evidence);
     }
     // Before OptiType: its agreement with one tied candidate must not
     // decide what PharmCAT reads.

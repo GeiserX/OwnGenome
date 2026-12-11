@@ -462,6 +462,17 @@ fn a_good_risk_allele_stays_present_beside_a_low_confidence_partner() {
         reason_of(&weak, "B*58:01"),
         "other HLA-B allele low confidence (T1K quality 0)"
     );
+    // The reason gives the weak partner's own quality, here below 0.
+    let negative = hla_summary(
+        &work,
+        "weak-negative",
+        &[("HLA-B", "B*57:01:01", 60, Some(("B*07:02:01", -1)))],
+    );
+    assert_eq!(state_of(&negative, "B*57:01"), "present");
+    assert_eq!(
+        reason_of(&negative, "B*57:01"),
+        "other HLA-B allele low confidence (T1K quality -1)"
+    );
     // Both alleles weak: nothing to judge on, still not determined.
     let none = hla_summary(
         &work,

@@ -3174,3 +3174,117 @@ fn unread_step36_leaves_an_untyped_hla_locus_not_assessed() {
     assert_eq!(st(coverage(&b, "HLA-B")[0], &["state"]), "partial");
     assert!(fact(&b, "hla", "HLA-B").is_empty());
 }
+
+#[test]
+fn hla_facts_keep_a_risk_allele_typed_beside_a_quality_0_partner() {
+    // T1K types B*57:01 with quality 60 and its partner with quality 0,
+    // which T1K says to ignore. The summary reads B*57:01 present; step 36
+    // withholds HLA-B from PharmCAT for the weak partner. The export keeps
+    // the observed copy with its partner unresolved, never as absent.
+    let weak = "indeterminate\tno\tT1K gives an allele quality 0 or below (T1K says to ignore it)";
+    for (name, quality, optitype, step36, keep) in [
+        ("weak-partner-positive", ["60", "0"], None, Some(weak), true),
+        (
+            "weak-partner-without-consensus",
+            ["60", "0"],
+            None,
+            None,
+            true,
+        ),
+        (
+            "weak-partner-optitype-calls-marker",
+            ["60", "0"],
+            Some("*57:01/*07:02"),
+            Some(weak),
+            true,
+        ),
+        (
+            "weak-partner-optitype-calls-other",
+            ["60", "0"],
+            Some("*07:02/*08:01"),
+            Some(weak),
+            false,
+        ),
+        (
+            "marker-on-the-weak-allele",
+            ["0", "60"],
+            None,
+            Some(weak),
+            false,
+        ),
+        ("both-alleles-weak", ["0", "0"], None, Some(weak), false),
+        (
+            "weak-partner-withheld-for-another-reason",
+            ["60", "0"],
+            None,
+            Some("indeterminate\tno\tT1K and OptiType disagree at two fields"),
+            false,
+        ),
+    ] {
+        let optitype = optitype.map_or(String::new(), |pair| {
+            format!(
+                r#", "optitype":{{"genes":[{{"gene":"HLA-B","agree":"not compared","optitype":"{pair}"}}]}}"#
+            )
+        });
+        let contents = step36.map(|row| {
+            format!("Gene\tResult\tOutside_call\tReason\tEvidence\nHLA-B\t{row}\tT1K\n")
+        });
+        let snapshot = contents.as_ref().map_or(String::new(), |text| {
+            format!(r#","step36_sha256":"{}""#, sha256_hex(text.as_bytes()))
+        });
+        let [q1, q2] = quality;
+        let sections = format!(
+            r#""hla":{{"state":"ok","data":{{
+                "loci":[{{"gene":"HLA-B","alleles":["HLA-B*57:01:01","HLA-B*07:02:01"],"quality":["{q1}","{q2}"],
+                    "low_confidence":true,"withheld_from_pharmcat":true}}],
+                "derived":{{"alleles":[
+                    {{"allele":"B*57:01","kind":"drug","state":"present"}},
+                    {{"allele":"B*58:01","kind":"drug","state":"uncertain"}}
+                ]}}
+                {optitype}{snapshot}
+            }}}}"#
+        );
+        let dir = folder(name, &sections);
+        if let Some(contents) = contents {
+            std::fs::create_dir_all(dir.join("pgx_consensus")).unwrap();
+            std::fs::write(
+                dir.join(format!("pgx_consensus/{SAMPLE}_pgx_consensus.tsv")),
+                contents,
+            )
+            .unwrap();
+        }
+        let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+        let hla = fact(&b, "hla", "HLA-B");
+        assert_eq!(hla.len(), if keep { 1 } else { 0 }, "{name}: {hla:?}");
+        // The partner is unresolved either way: HLA-B is never assessed.
+        assert!(
+            coverage(&b, "HLA-B")
+                .iter()
+                .all(|c| st(c, &["state"]) != "assessed"),
+            "{name}"
+        );
+        if let Some(f) = hla.first() {
+            assert_eq!(st(f, &["value", "marker"]), "HLA-B*57:01", "{name}");
+            assert_eq!(st(f, &["value", "call_state"]), "alt", "{name}");
+            assert_eq!(
+                get(f, &["value", "alleles"]),
+                Some(&Value::Array(vec![Value::Str("HLA-B*57:01:01".into())])),
+                "{name}"
+            );
+            assert!(st(f, &["summary"]).contains("second allele is unresolved"));
+            assert!(
+                st(f, &["confidence", "basis"]).contains("quality 0 or below"),
+                "{name}"
+            );
+            assert!(arr(f, "drug_guidance").is_empty(), "{name}");
+            assert!(
+                coverage(&b, "HLA-B")
+                    .iter()
+                    .any(|c| st(c, &["state"]) == "partial"
+                        && st(c, &["note"]).contains("quality 0 or below")),
+                "{name}: {:?}",
+                coverage(&b, "HLA-B")
+            );
+        }
+    }
+}
