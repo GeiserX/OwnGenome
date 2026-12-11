@@ -1006,7 +1006,11 @@ done
 # from its source first on a scheduled run (E2E_FETCH_ORDER).
 MIRROR_OWNED=false
 if [ -z "${E2E_MIRROR_CACHE:-}" ]; then E2E_MIRROR_CACHE="${E2E_WORK}/mirror" MIRROR_OWNED=true; fi
-export E2E_MIRROR_CACHE
+# The fetch/ rows: og setup takes a pinned download from there (a copy named
+# KIND-CHECKSUM that passes its check) before it asks the URL, whatever
+# GENOME_DIR the case gives the installer.
+OG_FETCH_CACHE="${E2E_MIRROR_CACHE}/fetch"
+export E2E_MIRROR_CACHE OG_FETCH_CACHE
 names=() results=() times=()
 failed=0
 ri=0

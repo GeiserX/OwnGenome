@@ -582,9 +582,17 @@ need_dels() {
     printf 'chr20\t%s\tplanted\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=%s;SVLEN=-%s\tGT\t1/1\n' "$PLANT_POS" $((PLANT_POS + PLANT_LEN)) "$PLANT_LEN"
   } > "${IN}/dels.vcf"
 }
+# PyPGx's bundle at PYPGX_BUNDLE_VERSION: GitHub's archive of the tag, which
+# mirror.sh seeded for the row (tests/fixtures/mirrors.tsv, held to the
+# sha256 tests/e2e/lib.sh pins as PYPGX_BUNDLE_SHA256).
 need_bundle() {
-  rm -rf "${IN}/pypgx-bundle"
-  git clone -q --branch "$PYPGX_BUNDLE_VERSION" --depth 1 https://github.com/sbslee/pypgx-bundle.git "${IN}/pypgx-bundle"
+  local sha
+  sha=$(sed -n 's/^PYPGX_BUNDLE_SHA256=\([0-9a-f]\{64\}\)$/\1/p' "${REPO}/tests/e2e/lib.sh")
+  rm -rf "${IN}/pypgx-bundle" "${IN}/pypgx-bundle.part"
+  [ -s "${IN}/mirror/fetch/sha256-${sha}" ] || { echo "no checked copy of the pypgx bundle in ${IN}/mirror/fetch (sha256 ${sha:-none})"; return 1; }
+  mkdir -p "${IN}/pypgx-bundle.part" \
+    && tar -xzf "${IN}/mirror/fetch/sha256-${sha}" -C "${IN}/pypgx-bundle.part" --strip-components 1 \
+    && mv "${IN}/pypgx-bundle.part" "${IN}/pypgx-bundle"
 }
 need_cyrius() {
   fx_link HG002_cyrius.bam HG002_cyrius.bam.bai || return 1

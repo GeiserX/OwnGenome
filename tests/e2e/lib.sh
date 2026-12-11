@@ -50,20 +50,40 @@ check_ge() {
 has()   { grep -Eq -- "$1" <<< "$2"; }
 lacks() { ! grep -Eq -- "$1" <<< "$2"; }
 
-# The destination must be absent. Keep failed clones from seeding later cases.
-clone_shallow_with_retry() {
-  local branch=$1 url=$2 dest=$3 attempt
-  for attempt in 1 2 3; do
-    if GIT_HTTP_LOW_SPEED_LIMIT=1 GIT_HTTP_LOW_SPEED_TIME=60 \
-      git clone -q --branch "$branch" --depth 1 "$url" "$dest"; then
-      return 0
-    fi
-    rm -rf -- "$dest" || return 1
-    if [ "$attempt" -lt 3 ]; then
-      sleep 10
-    fi
-  done
+# pinned_get URL SHA256 OUT: OUT is the file at URL, held to SHA256. On the
+# e2e runner the copy in the mirror folder comes first (a fetch/sha256-SHA256
+# row of tests/fixtures/mirrors.tsv, which scripts/ci/mirror.sh checked and put
+# there for this case), so an outage at URL cannot fail the case; with no
+# copy there URL is downloaded, with retries. Either way a file that does not
+# match SHA256 is removed and the call fails.
+pinned_get() {
+  local url=$1 sha=$2 out=$3 m="${E2E_MIRROR_CACHE:-}/fetch/sha256-${2}" got
+  rm -f "$out"
+  if [ -n "${E2E_MIRROR_CACHE:-}" ] && [ -s "$m" ]; then
+    cp "$m" "$out" && echo "  ${url##*/}: from the mirror folder (sha256 ${sha:0:12})" >&2
+  else
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 -o "$out" "$url"
+  fi
+  got=$( (sha256sum "$out" 2> /dev/null || shasum -a 256 "$out" 2> /dev/null) | cut -d' ' -f1)
+  [ "$got" = "$sha" ] && return 0
+  echo "  ${url}: sha256 ${got:-none}, pinned ${sha}" >&2
+  rm -f "$out"
   return 1
+}
+
+# pypgx_bundle VERSION DEST: PyPGx's resource bundle at tag VERSION, unpacked
+# in DEST: GitHub's archive of the tag, held to its sha256 (pinned_get: the
+# runner's mirror folder first, tests/fixtures/mirrors.tsv). VERSION must be
+# PYPGX_BUNDLE_VERSION: a new one needs its archive's sha256 here and a
+# mirror row.
+PYPGX_BUNDLE_SHA256=77de07c3da491fe1606491bc1b649201ace3b299c864df5df67c087c1aeb36b4
+pypgx_bundle() {
+  local v=$1 dest=$2 tgz
+  [ "$v" = "$PYPGX_BUNDLE_VERSION" ] || { echo "  the pypgx image wants bundle ${v}, versions.env pins ${PYPGX_BUNDLE_VERSION}: move PYPGX_BUNDLE_VERSION and PYPGX_BUNDLE_SHA256 (tests/e2e/lib.sh)" >&2; return 1; }
+  tgz="${dest}.tar.gz"
+  mkdir -p "$(dirname "$dest")" && rm -rf "$dest" "${dest}.part" || return 1
+  pinned_get "https://github.com/sbslee/pypgx-bundle/archive/refs/tags/${v}.tar.gz" "$PYPGX_BUNDLE_SHA256" "$tgz" || return 1
+  mkdir -p "${dest}.part" && tar -xzf "$tgz" -C "${dest}.part" --strip-components 1 && rm -f "$tgz" && mv "${dest}.part" "$dest"
 }
 
 # run_step <script> [args...]: runs scripts/<script>, output to the case log and

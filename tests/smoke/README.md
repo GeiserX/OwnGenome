@@ -85,7 +85,7 @@ at the planted deletion), `vcf_field`, `tsv_cell`, `tsv_count`, `csv_cell`,
 | pgxvcf | Every site of chr10:94.7-95.0 Mb (CYP2C19, CYP2C9) called from `slice` with bcftools, reference sites included: PharmCAT counts a missing position as missing, not as reference. |
 | revel, sv, cyrius | Fixture files: synthetic REVEL scores, the ten-record SV VCF, the Cyrius BAM. |
 | dels | Two deletions for duphold: the planted one and a control. |
-| bundle | The pypgx-bundle tag `PYPGX_BUNDLE_VERSION` names. |
+| bundle | The pypgx-bundle tag `PYPGX_BUNDLE_VERSION` names, unpacked from its checked archive in the fixture release. |
 | mito | chrM calls from the slice BAM. |
 | hlareads | Read pairs of the HLA slice (chr6:29.9-33.1 Mb). |
 | qc | samtools flagstat and stats of `mini.bam`. |
@@ -116,8 +116,14 @@ release, listed in `tests/fixtures/mirrors.tsv` with its sha256 and
   same ones `t1k-build.pl --download IPD-IMGT/HLA` took from EBI for 3.66.0.
   It runs without network.
 
+Four more rows take a fixed download from the release the same way, so
+they run without network: `YLEAF_IMAGE` (the Yleaf data archive),
+`PARASCOPY_IMAGE` (its two GRCh38 data files), `PARAPHASE_IMAGE` (the HG002
+SMN BAM and its index) and `PYPGX_IMAGE` (the `bundle` input).
+
 Before a row runs, `image-smoke.sh` calls `scripts/ci/mirror.sh seed
-smoke:VAR`. The file goes to `/in/mirror/smoke/`, checked against its sha256.
+smoke:VAR`. The file goes to `/in/mirror/smoke/`, or to
+`/in/mirror/fetch/sha256-HEX` for a `fetch/` row, checked against its sha256.
 A copy that matches in neither the fixture release nor its source fails the
 row before its image starts. A file made by a recipe (`build:` source) comes
 from the release only. The container gets `SMOKE_MIRROR`, the folder URL of
