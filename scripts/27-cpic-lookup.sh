@@ -70,15 +70,13 @@ if [ -n "$CONFLICT" ]; then
   exit 1
 fi
 VCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
-# Step 07 reads the companion gVCF in place of the VCF when it has one, so
-# a gVCF (or its selected index) added or replaced since also makes the report stale.
+# Step 07 reads the companion gVCF in place of the VCF only when
+# select_companion_gvcf selects it, so a usable gVCF (or its selected index)
+# added or replaced since also makes the report stale.
 GVCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.g.vcf.gz"
 PHARMCAT_INPUTS=("$VCF")
-if [ "${COMPANION_GVCF:-}" != none ] && [ -f "$GVCF" ]; then
-  PHARMCAT_INPUTS+=("$GVCF")
-  if GVCF_INDEX=$(variant_input_index "$GVCF"); then
-    PHARMCAT_INPUTS+=("$GVCF_INDEX")
-  fi
+if select_companion_gvcf "$GVCF"; then
+  PHARMCAT_INPUTS+=("$SELECTED_GVCF" "$SELECTED_GVCF_INDEX")
 fi
 for INPUT in "${PHARMCAT_INPUTS[@]}"; do
   if [[ -f "$INPUT" && "$INPUT" -nt "$PHARMCAT_JSON" ]]; then
