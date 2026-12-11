@@ -3174,3 +3174,19 @@ fn unread_step36_leaves_an_untyped_hla_locus_not_assessed() {
     assert_eq!(st(coverage(&b, "HLA-B")[0], &["state"]), "partial");
     assert!(fact(&b, "hla", "HLA-B").is_empty());
 }
+
+#[test]
+fn a_prs_percentile_held_for_a_required_locus_is_no_fact() {
+    // og prs table clears PGS000334's percentile and effect when an APOE
+    // site was not shown scored; the verified PGS000018 percentile stays.
+    let held = r#""prs":{"state":"ok","source":"prs/SYN-01_prs_summary.tsv","data":{"scores":[
+        {"condition":"Coronary artery disease","pgs_id":"PGS000018","matched":"1900","total":"2000","percentile":"86.0","group":"EUR","evaluated_in":["EUR"],"effect":"","percentile_note":""},
+        {"condition":"Alzheimer's disease","pgs_id":"PGS000334","matched":"20","total":"22","percentile":"","group":"EUR","evaluated_in":["EUR"],"effect":"","percentile_note":"percentile withheld: no called genotype that pgsc_calc matched at rs429358, rs7412; the score without them is not the published model"}]}}"#;
+    let (b, _) = run("prs-held-locus", &swap("prs", held));
+    let prs: Vec<&str> = facts(&b)
+        .iter()
+        .filter(|f| st(f, &["category"]) == "prs")
+        .map(|f| st(f, &["value", "pgs_id"]))
+        .collect();
+    assert_eq!(prs, ["PGS000018"], "the held percentile is left out");
+}

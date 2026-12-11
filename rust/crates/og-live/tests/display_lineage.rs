@@ -187,3 +187,43 @@ fn live_mito_table_has_no_flags_column_when_nothing_is_flagged() {
     assert!(!mito.contains(r#""Flags""#), "{mito}");
     assert!(mito.contains(r#"["m.11778G>A", "42.0%"]"#), "{mito}");
 }
+
+/// The `percentile_note` og prs table writes when PGS000334's APOE sites
+/// were not shown scored.
+const HELD: &str = "percentile withheld: no called genotype that pgsc_calc matched at rs429358, rs7412; the score without them is not the published model";
+
+#[test]
+fn live_prs_row_shows_a_required_locus_hold_beside_a_verified_percentile() {
+    let card = card_json(
+        &format!(
+            r#""prs": {{"state": "ok", "source": "prs/TEST_prs_summary.tsv", "data": {{
+            "adjusted": true,
+            "scores": [{{
+                "condition": "Coronary artery disease", "pgs_id": "PGS000018",
+                "score": "0.42", "matched": "1900", "total": "2000",
+                "chrx": "", "ambiguous": "", "applies_to": "both", "sex_check": "",
+                "percentile": "86.0", "group": "EUR", "evaluated_in": ["EUR"], "effect": "",
+                "percentile_note": ""
+            }}, {{
+                "condition": "Alzheimer's disease", "pgs_id": "PGS000334",
+                "score": "0.10", "matched": "20", "total": "22",
+                "chrx": "", "ambiguous": "", "applies_to": "both", "sex_check": "",
+                "percentile": "", "group": "EUR", "evaluated_in": ["EUR"], "effect": "",
+                "percentile_note": "{HELD}"
+            }}],
+            "skipped": []
+        }}}}"#
+        ),
+        "prs",
+    );
+    assert!(
+        card.contains(&format!(
+            r#"["Alzheimer's disease", "PGS000334", "{HELD}", "20/22", "."]"#
+        )),
+        "the held score's row names the hold: {card}"
+    );
+    assert!(
+        card.contains(r#"["Coronary artery disease", "PGS000018", "86.0 (EUR)", "1900/2000""#),
+        "a verified percentile stays: {card}"
+    );
+}
