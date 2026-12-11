@@ -86,6 +86,7 @@ sources() {
   # chrome: the og-browser crate and its test targets in tests/browser (with
   # the gate script one of them includes), og-live's targets that call
   # chrome_or_skip
+  echo scripts/ci/og-browser-shard.sh
   echo scripts/ci/og-live-test-targets.sh
   tracked rust/crates/og-browser
   tracked tests/browser

@@ -60,18 +60,27 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Build og with scripts/setup.sh --og, cold and cached
+        # A batch tip already builds the release binaries from scratch here
+        # and in Guard. Exercise a warm install without forcing two more LTO
+        # links. Keep the changed-crate benchmark on every other run.
+        env:
+          BATCH: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')) }}
         run: |
           . versions.env
           docker pull -q "$OG_BUILDER" > /dev/null
           t0=$(date +%s); scripts/setup.sh --og; t1=$(date +%s)
-          touch rust/og/src/main.rs
+          cached="unchanged sources"
+          if [ "$BATCH" != true ]; then
+            touch rust/og/src/main.rs
+            cached="one crate touched"
+          fi
           scripts/setup.sh --og; t2=$(date +%s)
           rust/og.sh check --required
           {
             echo "| Linux build (amd64 and arm64) | seconds |"
             echo "|---|---|"
             echo "| cold (empty cargo cache, image pulled) | $((t1 - t0)) |"
-            echo "| cached (one crate changed) | $((t2 - t1)) |"
+            echo "| cached ($cached) | $((t2 - t1)) |"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
