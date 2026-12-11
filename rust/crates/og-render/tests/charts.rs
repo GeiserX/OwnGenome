@@ -792,8 +792,8 @@ const ORACLE: [(&str, u64); 6] = [
     ("no-hit", 0x97e4_dae4_149c_3c39),
     ("no-panel", 0xd855_b5d4_785b_2c3a),
     ("no-sites", 0xa570_9eae_3ca9_1850),
-    ("sv-mca", 0x003a_8f9c_2441_ba65),
-    ("edge", 0xca4a_fec8_1f14_13d8),
+    ("sv-mca", 0xeb6d_f07e_c88a_3d09),
+    ("edge", 0x997a_b33b_ed8a_7cde),
 ];
 
 #[test]
@@ -901,4 +901,44 @@ fn both_report_paths_write_the_charts_beside_the_report() {
     );
     assert!(sh.contains("--charts-json \"${destination}/${SAMPLE}_charts.json\""));
     assert!(sh.contains("publish-run.sh\" report \"$SAMPLE_DIR\" \"$run_id\" \"$stage\""));
+}
+
+#[test]
+fn a_called_sv_genotype_in_the_genome_tooltip_carries_its_caveat() {
+    use og_render::sections::annotsv::SV_GENOTYPE_NOTE;
+    let s = with_sv_mca(
+        r#"[{"sv": "chr7:117480000-117530000", "type": "DEL", "gt": "0/1", "length": "50000", "acmg_class": "5", "genes": ["CFTR"]},
+            {"sv": "chr17:7660000-7690000", "type": "DUP", "gt": "./.", "length": "30000", "acmg_class": "4", "genes": ["TP53"]},
+            {"sv": "chr2:1000000-1100000", "type": "DEL", "length": "100000", "acmg_class": "4", "genes": []}]"#,
+        "[]",
+    );
+    let gm = chart(&s, "genome");
+    let sv = |locus: &str| {
+        gm.marks
+            .iter()
+            .find(|m| m.locus.as_deref() == Some(locus))
+            .unwrap_or_else(|| panic!("no mark at {locus}"))
+    };
+    let called = sv("chr7:117480000-117530000");
+    assert!(called.detail.contains("genotype 0/1"), "{}", called.detail);
+    assert!(
+        called
+            .caveat
+            .as_deref()
+            .is_some_and(|c| c.contains(SV_GENOTYPE_NOTE)),
+        "{:?}",
+        called.caveat
+    );
+    // controls: no call (./.) and no genotype at all carry only the SV caveat
+    for locus in ["chr17:7660000-7690000", "chr2:1000000-1100000"] {
+        let m = sv(locus);
+        assert!(
+            m.caveat
+                .as_deref()
+                .is_some_and(|c| !c.contains(SV_GENOTYPE_NOTE)
+                    && c.contains("A class 4 or 5 SV made by one caller")),
+            "{locus}: {:?}",
+            m.caveat
+        );
+    }
 }

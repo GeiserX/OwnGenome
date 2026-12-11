@@ -611,12 +611,20 @@ fn genome(s: &Summary) -> Result<Option<Spec>, Malformed> {
             m.tone = Tone::Attention;
             m.anchor = Some("structural-variants".into());
             m.kind = Some(MarkKind::Sv);
-            m.caveat = Some(caveat("ANNOTSV_NOTE")?.to_owned());
+            let gt = s_truthy(r, "gt", ".", rp)?;
+            // a called genotype in the tooltip carries the reports' genotype
+            // caveat; "." or "./." shows no call and needs none
+            let called = gt.split(['/', '|']).any(|a| !a.is_empty() && a != ".");
+            let note = caveat("ANNOTSV_NOTE")?;
+            m.caveat = Some(if called {
+                format!("{note} {}", crate::sections::annotsv::SV_GENOTYPE_NOTE)
+            } else {
+                note.to_owned()
+            });
             m.detail = format!(
-                "AnnotSV class {} {kind}, {} bp, genotype {}, genes: {genes}",
+                "AnnotSV class {} {kind}, {} bp, genotype {gt}, genes: {genes}",
                 py(&class)?,
-                s_truthy(r, "length", ".", rp)?,
-                s_truthy(r, "gt", ".", rp)?
+                s_truthy(r, "length", ".", rp)?
             );
             marks.push(m);
         }
