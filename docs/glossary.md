@@ -18,7 +18,7 @@ Terms used throughout this pipeline's documentation, explained for people who ar
 
 **Benign** — A variant classification meaning the variant is not disease-causing. The opposite of pathogenic.
 
-**BND** — Breakend. A structural variant type where read pairs map to unexpected locations (different chromosomes or distant positions). Most are artifacts.
+**BND** — Breakend. VCF notation for one side of a junction between two genome positions that are not adjacent in the reference, with the partner position and orientation in ALT. It can encode a deletion, duplication, inversion or translocation; GRIDSS writes every call this way. The supporting evidence (split reads, read pairs, assembly) and the call quality are separate: judge each call by its FILTER and caller support, not by its BND notation.
 
 **Carrier** — A person who has one copy of a recessive disease variant (heterozygous). Carriers are typically unaffected but can pass the variant to children.
 
