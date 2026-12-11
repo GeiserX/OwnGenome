@@ -64,16 +64,26 @@ impl fmt::Display for Refused {
 
 /// The build a `##reference=` value names when it is not GRCh38: GRCh37 and
 /// its other names. `None` for GRCh38, hg38 or a value that names no build.
+///
+/// Only the file name counts, never a folder: `/refs/hg19-and-hg38/GRCh38.fa`
+/// is GRCh38. A build is a whole word of that name (`hg19.fa`, `hs37d5.fa`,
+/// `human_g1k_v37.fasta`, `Homo_sapiens.GRCh37.dna.fa`), not a part of one.
 pub fn other_build(value: &str) -> Option<&'static str> {
     let v = value.to_ascii_lowercase();
-    // A file name counts too: hg19.fa, hs37d5.fa, human_g1k_v37.fasta.
-    let word = |w: &str| {
-        v.split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|x| x == w)
-    };
-    if v.contains("grch37") || v.contains("ncbi37") {
+    let name = v.rsplit(['/', '\\']).next().unwrap_or(&v);
+    let words: Vec<&str> = name
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let word = |w: &str| words.contains(&w);
+    if word("grch37") || word("ncbi37") {
         Some("GRCh37")
-    } else if v.contains("hg19") || v.contains("hs37") || v.contains("g1k_v37") || word("b37") {
+    } else if word("hg19")
+        || word("hs37")
+        || word("hs37d5")
+        || word("b37")
+        || words.windows(2).any(|p| p == ["g1k", "v37"])
+    {
         Some("GRCh37 (hg19)")
     } else {
         None
@@ -175,6 +185,35 @@ mod tests {
                 matches!(check(Some(r), 200, 0), Err(Refused::OtherBuild(_))),
                 "{r} was not refused"
             );
+        }
+    }
+
+    #[test]
+    fn a_grch37_file_name_is_refused_in_any_folder() {
+        for r in [
+            "file:///refs/grch38/hg19.fa",
+            "file:///refs/Homo_sapiens.GRCh37.dna.primary_assembly.fa",
+            "/data/GRCh37.p13.fa",
+            "C:\\refs\\hs37d5.fa",
+            "human_b37.fasta",
+        ] {
+            assert!(
+                matches!(check(Some(r), 200, 0), Err(Refused::OtherBuild(_))),
+                "{r} was not refused"
+            );
+        }
+    }
+
+    #[test]
+    fn a_grch37_folder_name_does_not_refuse_a_grch38_file() {
+        for r in [
+            "file:///refs/hg19-and-hg38/GRCh38.fa",
+            "/data/grch37_backup/GRCh38_no_alt_analysis_set.fasta",
+            "/old/hs37d5/b37/hg38.fa",
+            // A part of a word is not the word.
+            "file:///refs/GRCh38_not_hg19x.fa",
+        ] {
+            assert_eq!(check(Some(r), 200, 0), Ok(()), "{r} was refused");
         }
     }
 
