@@ -1320,3 +1320,41 @@ fn a_rule_condition_keeps_a_saved_severity_reason_visible_in_the_apart_lines() {
         ]
     );
 }
+
+#[test]
+fn an_exome_clinvar_screen_without_its_sample_vcf_shows_the_capture_scope_in_both_reports() {
+    // Only the run manifest (an exome) and the ClinVar hits file: no sample
+    // VCF, so the contigs are not known, but the capture scope is.
+    let d = Dir::new("exome-clinvar-no-vcf");
+    d.put("run_manifest.tsv", "run\tmodel_type\tWES\n");
+    d.put(
+        "clinvar/S_clinvar_hits.vcf",
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n",
+    );
+    let mark = "partial: exome, limited to the capture targets";
+    let (text, html) = reports(&collect(&d.path("")));
+    let lines: Vec<&str> = text.lines().collect();
+    let heading = lines
+        .iter()
+        .position(|l| l.starts_with("## ") && l.contains("ClinVar"))
+        .unwrap_or_else(|| panic!("no ClinVar section:\n{text}"));
+    let end = lines[heading + 1..]
+        .iter()
+        .position(|l| l.starts_with("## "))
+        .map_or(lines.len(), |i| heading + 1 + i);
+    assert!(
+        lines[heading..end].contains(&format!("  [{mark}]").as_str()),
+        "{}",
+        lines[heading..end].join("\n")
+    );
+    assert!(text.contains(&format!("ClinVar screen: {mark}")), "{text}");
+    assert!(
+        html.contains(&format!("<div class=\"meta\">ClinVar screen: {mark}</div>")),
+        "{html}"
+    );
+    // The control: the same folder as a whole genome has no mark.
+    d.put("run_manifest.tsv", "run\tmodel_type\tWGS\n");
+    let (text, html) = reports(&collect(&d.path("")));
+    assert!(!text.contains(mark), "{text}");
+    assert!(!html.contains(mark), "{html}");
+}

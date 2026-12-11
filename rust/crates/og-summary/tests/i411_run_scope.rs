@@ -265,6 +265,61 @@ fn an_exome_run_is_partial_and_its_clinvar_screen_says_so() {
     assert_eq!(st(at(clinvar, &["partial"])), mark);
 }
 
+/// Without the sample VCF the contigs are not known, but the run manifest
+/// still records an exome: the run is partial from the manifest alone, and
+/// the ClinVar screen collected from its hits file still says so. A run
+/// limited to intervals is partial the same way (the ClinVar screen
+/// unmarked); a whole-genome run without the VCF has no scope at all.
+#[test]
+fn an_exome_without_its_sample_vcf_still_marks_its_clinvar_screen() {
+    let names = autosomes();
+    let contigs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mark = "partial: exome, limited to the capture targets";
+    for (tag, manifest, expect) in [
+        ("novcf-exome", &b"run\tmodel_type\tWES\n"[..], Some(mark)),
+        (
+            "novcf-intervals",
+            &b"run\tintervals\tchr1:1-1000000\n"[..],
+            Some("partial: limited to the run's intervals (chr1:1-1000000)"),
+        ),
+        ("novcf-wgs", &b"run\tmodel_type\tWGS\n"[..], None),
+    ] {
+        let d = folder(tag, &contigs);
+        fs::remove_file(d.0.join("vcf/S.vcf.gz")).unwrap();
+        d.put("run_manifest.tsv", manifest);
+        d.put(
+            "clinvar/S_clinvar_hits.vcf",
+            b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n",
+        );
+        let v = collect(&d);
+        let clinvar = at(&v, &["sections", "clinvar"]);
+        assert_eq!(st(at(clinvar, &["state"])), "ok", "{tag}: {clinvar:?}");
+        let Some(expect) = expect else {
+            assert!(get(&v, "scope").is_none(), "{tag}");
+            assert!(get(clinvar, "partial").is_none(), "{tag}: {clinvar:?}");
+            continue;
+        };
+        let scope = at(&v, &["scope"]);
+        assert_eq!(at(scope, &["partial"]), &Value::Bool(true), "{tag}");
+        assert_eq!(at(scope, &["autosomes_covered"]), &Value::Null, "{tag}");
+        assert_eq!(st(at(scope, &["mark"])), expect, "{tag}");
+        let mut marked = 0;
+        for key in GENOME_WIDE {
+            let sec = at(&v, &["sections", key]);
+            if st(at(sec, &["state"])) == "ok" {
+                assert_eq!(st(at(sec, &["partial"])), expect, "{tag}: {key}");
+                marked += 1;
+            }
+        }
+        assert!(marked > 0, "{tag}: no genome-wide section ran");
+        if expect == mark {
+            assert_eq!(st(at(clinvar, &["partial"])), mark, "{tag}");
+        } else {
+            assert!(get(clinvar, "partial").is_none(), "{tag}: {clinvar:?}");
+        }
+    }
+}
+
 /// A run limited to intervals marks the genome-wide sections only: the
 /// ClinVar screen is marked on an exome alone.
 #[test]

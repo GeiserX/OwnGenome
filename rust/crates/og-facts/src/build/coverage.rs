@@ -134,6 +134,17 @@ fn callability_row(id: &str, panel: &str, e: &Value, min_share: f64, on_exons: b
     cov(id, panel, state, Some(reason), Some(share), Some(note))
 }
 
+/// The limit the summary marks on the ClinVar screen (an exome: only the
+/// capture targets were screened), as a note for its facts and coverage.
+pub(super) fn clinvar_scope_note(summary: &Value) -> Option<String> {
+    let mark = text(summary, &["sections", "clinvar", "partial"])?.trim();
+    (!mark.is_empty()).then(|| {
+        format!(
+            "the ClinVar screen covered only part of the genome ({mark}): a variant outside it was not screened"
+        )
+    })
+}
+
 /// Every gene of the fixed panels once (ACMG SF, then CPIC, then carrier),
 /// then every catalogue gene the run could not read.
 pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
@@ -180,9 +191,10 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
         )),
         _ => None,
     };
+    let scope_note = clinvar_scope_note(summary);
     let mut rows = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
-    let screen = |gene: &str, panel: &str| -> Value {
+    let screen_row = |gene: &str, panel: &str| -> Value {
         if !clinvar {
             return cov(
                 gene,
@@ -205,6 +217,21 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
             ),
             (None, None) => cov(gene, panel, "assessed", None, None, None),
         }
+    };
+    let screen = |gene: &str, panel: &str| -> Value {
+        let mut row = screen_row(gene, panel);
+        // A screen limited to part of the genome (an exome's capture)
+        // assessed no gene in full, whatever its depth.
+        if clinvar && let Some(note) = &scope_note {
+            let old = text(&row, &["note"]).map(str::to_owned);
+            if text(&row, &["state"]) == Some("assessed") {
+                put(&mut row, "state", s("partial"));
+                put(&mut row, "reason", s("assay_cannot_detect"));
+            }
+            let note = old.map_or_else(|| note.clone(), |old| format!("{old}; {note}"));
+            put(&mut row, "note", s(&clean_text(&note)));
+        }
+        row
     };
     let hide = secondary_findings::filtered(summary);
     for (gene, _) in &ctx.panels.acmg {
