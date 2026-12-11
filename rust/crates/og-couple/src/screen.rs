@@ -261,6 +261,7 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
         let mut found: HashMap<String, Vec<Finding>> = HashMap::new();
         let mut assessed: HashMap<String, Assessed> = HashMap::new();
         let mut gaps: Vec<String> = Vec::new();
+        let mut intermediate: Vec<String> = Vec::new();
         let mut cn_lines: Vec<String> = Vec::new();
         let mut ivs: HashMap<String, Intervals> = HashMap::new();
         for s in [x, y] {
@@ -373,7 +374,7 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
                 ));
             }
             if let Some(p) = of("eh", s) {
-                let r = findings::repeats(p, s, &list)?;
+                let (r, middle) = findings::repeats(p, s, &list)?;
                 let expanded = r.iter().filter(|f| f.copies > 0 && !f.low).count();
                 let unresolved = r.iter().filter(|f| f.low).count();
                 info.eh = if unresolved == 0 {
@@ -381,6 +382,12 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
                 } else {
                     format!("{expanded} expanded, {unresolved} unresolved")
                 };
+                if !middle.is_empty() {
+                    info.eh.push_str(
+                        " (FMR1 55 CGG or more); FMR1 in the intermediate range (45–54 CGG), not counted",
+                    );
+                }
+                intermediate.extend(middle.iter().map(|t| prose::fmr1_intermediate(s, sex, t)));
                 f.extend(r);
             } else {
                 info.eh = "not assessed (no ExpansionHunter, step 09)".to_owned();
@@ -408,6 +415,7 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
             common: &common,
             cn: &cn_lines,
             shared_cn: &shared_cn,
+            fmr1_intermediate: &intermediate,
         }
         .markdown();
         let count = |k: Outcome| rows.iter().filter(|r| r.outcome == k).count();

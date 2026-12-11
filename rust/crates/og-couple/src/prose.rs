@@ -178,6 +178,21 @@ fn pcdh19_lines(who: &str, sex: Option<&str>, f: &[&Finding]) -> (String, String
     )
 }
 
+/// The report's line for an FMR1 allele in the intermediate range (45–54
+/// CGG): an observation, outside the transmission model.
+pub fn fmr1_intermediate(who: &str, sex: Option<&str>, text: &str) -> String {
+    let mother = if sex == Some("female") {
+        " Passed on by a mother it can, rarely, grow into the premutation range in a child; it does not \
+         become a full mutation in one generation. A clinical FMR1 test with AGG analysis gives the exact size."
+    } else {
+        " A clinical FMR1 test gives the exact size."
+    };
+    format!(
+        "{who}: {text}. An allele of 45–54 CGG is in the intermediate (gray zone) range: not a premutation, so it \
+         is not counted as expanded and no risk is modelled.{mother}"
+    )
+}
+
 fn fmr1_lines(who: &str, sex: Option<&str>, f: &[&Finding]) -> (String, String) {
     let (risk, why) = match (sex, f) {
         (Some("female"), [r]) if r.fmr1_repeat == Some(2) && r.modelable_gt && r.copies > 0 => {
@@ -575,6 +590,8 @@ pub struct Report<'a> {
     pub common: &'a str,
     pub cn: &'a [String],
     pub shared_cn: &'a [String],
+    /// One line per partner with an FMR1 allele in the intermediate range.
+    pub fmr1_intermediate: &'a [String],
 }
 
 impl Report<'_> {
@@ -653,6 +670,15 @@ impl Report<'_> {
             Outcome::XLinked,
             "No change in an X-linked gene of the list.",
         );
+        if !self.fmr1_intermediate.is_empty() {
+            out.push(
+                "FMR1 repeats in the intermediate range (45–54 CGG), not counted as findings:"
+                    .to_owned(),
+            );
+            out.push(String::new());
+            out.extend(self.fmr1_intermediate.iter().map(|x| format!("- {x}")));
+            out.push(String::new());
+        }
         self.section(
             &mut out,
             "Genes with findings in one partner",

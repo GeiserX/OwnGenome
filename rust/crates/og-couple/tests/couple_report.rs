@@ -410,6 +410,51 @@ fn x_linked_genes_and_repeats() {
     assert_eq!(cell(&r5, "FXN", "result"), "shared", "FXN expanded in both");
 }
 
+#[test]
+fn an_intermediate_fmr1_allele_is_shown_but_not_counted() {
+    let f = Fixture::new();
+    let t = Dir::new("fmr1-mid");
+    // A (female): 30 and 50 CGG, the 50 with its interval 47-53: the
+    // intermediate range. B (male): 30 CGG, normal.
+    let a_eh = t.put(
+        "A_eh.vcf",
+        &format!(
+            "{}chrX\t1\t.\tC\t<STR>\t.\tPASS\tVARID=FMR1;REPID=FMR1\tGT:REPCN:REPCI\t1/1:30/50:30-30/47-53\n",
+            HEAD.replace("\tS\n", "\tA\n")
+        ),
+    );
+    let b_eh = t.put("B_eh.vcf", &format!("{HEAD}{}", eh("FMR1", &[30])));
+    let (ea, eb) = (format!("A={a_eh}"), format!("B={b_eh}"));
+    let (rc, log, rows, md) = empty_screen(&f, &t, "mid", &["--eh", &ea, "--eh", &eb]);
+    assert_eq!(rc, 0, "{log}");
+    assert!(
+        !rows.contains_key("FMR1"),
+        "an intermediate allele is no finding and enters no risk model: {rows:?}"
+    );
+    assert!(
+        md.contains(
+            "- A: FMR1 30 CGG (30–30, normal range) / 50 CGG (47–53, intermediate range) \
+             (ExpansionHunter estimate, FILTER PASS). An allele of 45–54 CGG is in the intermediate"
+        ),
+        "the report shows A's intermediate allele: {md}"
+    );
+    assert!(
+        md.contains("Passed on by a mother it can, rarely, grow into the premutation range"),
+        "{md}"
+    );
+    assert!(
+        md.lines().any(|l| l.starts_with("| A |")
+            && l.ends_with(
+                "| 0 expanded (FMR1 55 CGG or more); FMR1 in the intermediate range (45–54 CGG), not counted |"
+            )),
+        "the table gives the cutoff and the intermediate allele: {md}"
+    );
+    assert!(
+        !md.contains("- B: FMR1"),
+        "B's 30 CGG is normal and gets no line: {md}"
+    );
+}
+
 /// Runs a screen of A and B with no ClinVar hit plus `extra`: the table by
 /// gene and the report.
 fn empty_screen(
