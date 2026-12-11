@@ -18,7 +18,12 @@
 //! reference blocks ([`crate::header::Format::Vcf`]). It keeps the counts
 //! of a panel site only when the record somalier reads there is an exact
 //! call (`exact_call`), zeroes every other site, and marks the name the
-//! sketch stores ([`MARK`] after the plan's prefix). The rule is positive:
+//! sketch stores: its fixed head [`RAW`] becomes [`MARKED`]. somalier
+//! names a VCF's sketch after the plan's prefix and the VCF's own sample
+//! column, so a mark placed after the prefix could be the start of a label
+//! (a VCF whose sample is `exact-1`); the head comes before the plan's
+//! token, where no label reaches, so a raw sketch's name never starts with
+//! the marked prefix. The rule is positive:
 //! a site counts for what its record holds, never for what somalier
 //! filled in. `bind` refuses a VCF's sketch without the mark, and a pairs
 //! table whose input name lacks it, so a comparison made on the raw
@@ -29,12 +34,24 @@ use std::fs;
 use std::io::BufRead;
 use std::path::Path;
 
-use crate::IdentityError;
 use crate::record;
+use crate::{IdentityError, Refusal};
 
-/// What the name of a VCF's sketch carries after the plan's prefix once
-/// [`exact_sketch`] has made it.
-pub const MARK: &str = "exact-";
+/// The fixed head of the name `somalier extract --sample-prefix` gives a
+/// sketch: the prefix is `og-<token>-` ([`crate::bind::Plan::sketch_prefix`]).
+pub const RAW: &str = "og-";
+
+/// The head [`exact_sketch`] puts in place of [`RAW`]: a sketch kept to the
+/// VCF's exact calls stores `og.exact-<token>-...`. The two heads differ at
+/// their third byte, so neither form can be the other.
+pub const MARKED: &str = "og.exact-";
+
+/// The marked form of a sketch prefix `og-<token>-`.
+pub fn marked_prefix(prefix: &str) -> Option<String> {
+    prefix
+        .strip_prefix(RAW)
+        .map(|token| format!("{MARKED}{token}"))
+}
 
 /// The contig names somalier counts as X and as Y (`common.nim`
 /// `isAutosomal`, `somalier.nim` `get_ref_alt_counts`): their sites go to
@@ -42,8 +59,8 @@ pub const MARK: &str = "exact-";
 const X: [&str; 4] = ["X", "chrX", "NC_000023.10", "NC_000023.11"];
 const Y: [&str; 4] = ["Y", "chrY", "NC_000024.9", "NC_000024.10"];
 
-fn bad(what: &str) -> IdentityError {
-    IdentityError::Io(format!("a somalier sketch could not be made exact: {what}"))
+fn bad(what: &'static str) -> IdentityError {
+    IdentityError::Failed(Refusal::new(what))
 }
 
 /// The sketch's bytes split: the head up to the name, the name, the three
@@ -169,7 +186,8 @@ fn records_at(
     vcf: &Path,
     loci: &BTreeSet<Locus>,
 ) -> Result<BTreeMap<Locus, Vec<Rec>>, IdentityError> {
-    let fail = |e: std::io::Error| IdentityError::Io(format!("cannot read the VCF: {e}"));
+    let fail =
+        |e: std::io::Error| IdentityError::Failed(Refusal::new("cannot read the VCF").cause(&e));
     let r = og_io::open(vcf).map_err(fail)?;
     let mut out: BTreeMap<Locus, Vec<Rec>> = BTreeMap::new();
     for line in r.lines() {
@@ -213,13 +231,16 @@ pub fn exact_sketch(
     sketch: &Path,
     prefix: &str,
 ) -> Result<usize, IdentityError> {
-    let bytes = fs::read(sketch).map_err(|e| bad(&e.to_string()))?;
+    let bytes = fs::read(sketch)
+        .map_err(|e| IdentityError::Failed(Refusal::new("cannot read the sketch").cause(&e)))?;
     let mut s = read(&bytes)?;
-    let Some(rest) = s.name.strip_prefix(prefix) else {
+    let marked = marked_prefix(prefix).ok_or_else(|| bad("the prefix is not a plan's"))?;
+    // A sketch made exact already keeps its name; a raw one takes the
+    // marked head.
+    if let Some(rest) = s.name.strip_prefix(prefix) {
+        s.name = format!("{marked}{rest}");
+    } else if !s.name.starts_with(&marked) {
         return Err(bad("the sketch was made under another plan"));
-    };
-    if !rest.starts_with(MARK) {
-        s.name = format!("{prefix}{MARK}{rest}");
     }
     // The sketch's order: somalier's sorted sites, the autosomes first,
     // then X, then Y.
@@ -250,7 +271,8 @@ pub fn exact_sketch(
             zeroed += 1;
         }
     }
-    og_io::write_atomic(sketch, &write(&s)?).map_err(|e| bad(&format!("cannot write it: {e}")))?;
+    og_io::write_atomic(sketch, &write(&s)?)
+        .map_err(|e| IdentityError::Failed(Refusal::new("cannot write the sketch").cause(&e)))?;
     Ok(zeroed)
 }
 
@@ -305,7 +327,7 @@ mod tests {
         let n = exact_sketch(&d.join("in.vcf"), &d.join("sites.vcf"), &k, "og-p-").unwrap();
         assert_eq!(n, 3);
         let s = read(&fs::read(&k).unwrap()).unwrap();
-        assert_eq!(s.name, "og-p-exact-S");
+        assert_eq!(s.name, "og.exact-p-S");
         assert_eq!(
             s.counts,
             [[10, 10, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]],
@@ -316,7 +338,19 @@ mod tests {
             exact_sketch(&d.join("in.vcf"), &d.join("sites.vcf"), &k, "og-p-").unwrap(),
             0
         );
-        assert_eq!(read(&fs::read(&k).unwrap()).unwrap().name, "og-p-exact-S");
+        assert_eq!(read(&fs::read(&k).unwrap()).unwrap().name, "og.exact-p-S");
+        // A VCF whose sample is named like a mark: its raw sketch still
+        // has the raw head, and making it exact still moves only the head.
+        for label in ["exact-S", "og.exact-p-S", "og-p-S"] {
+            let raw = format!("og-p-{label}");
+            assert!(!raw.starts_with(&marked_prefix("og-p-").unwrap()), "{raw}");
+            fs::write(&k, sketch_bytes(&raw, [3, 1, 0], &counts)).unwrap();
+            exact_sketch(&d.join("in.vcf"), &d.join("sites.vcf"), &k, "og-p-").unwrap();
+            assert_eq!(
+                read(&fs::read(&k).unwrap()).unwrap().name,
+                format!("og.exact-p-{label}")
+            );
+        }
         // Another plan's sketch, or another layout, is refused.
         assert!(exact_sketch(&d.join("in.vcf"), &d.join("sites.vcf"), &k, "og-q-").is_err());
         fs::write(&k, sketch_bytes("og-p-S", [4, 0, 0], &counts)).unwrap();

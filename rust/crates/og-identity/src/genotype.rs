@@ -21,7 +21,7 @@
 //! check. The verdict code lives in `pair.rs`, private to it, so only
 //! `pair_status` turns a pairs table into a status.
 
-use crate::{IdentityError, Unsure, Whose};
+use crate::{IdentityError, Refusal, Unsure, Whose};
 
 /// What an input's sketch knows of the sites it did not call, read from
 /// its bytes ([`crate::header::detect`]), never from what a run claims.
@@ -182,27 +182,28 @@ pub fn pair_names(text: &str) -> Result<(String, String), IdentityError> {
     let mut lines = text.lines().filter(|l| !l.trim().is_empty());
     let header = lines
         .next()
-        .ok_or_else(|| IdentityError::Io("the somalier pairs table is empty".into()))?;
+        .ok_or_else(|| IdentityError::Failed(Refusal::new("the somalier pairs table is empty")))?;
     let cols: Vec<&str> = header.trim_start_matches('#').split('\t').collect();
     let at = |name: &str| {
         cols.iter().position(|c| *c == name).ok_or_else(|| {
-            IdentityError::Io(format!("the somalier pairs table has no '{name}' column"))
+            IdentityError::Failed(Refusal::new(
+                "the somalier pairs table lacks a column og reads (sample_a, sample_b)",
+            ))
         })
     };
     let (a_at, b_at) = (at("sample_a")?, at("sample_b")?);
     let rows: Vec<&str> = lines.collect();
     if rows.len() != 1 {
-        return Err(IdentityError::Io(format!(
-            "the somalier pairs table has {} pairs; one was expected",
-            rows.len()
+        return Err(IdentityError::Failed(Refusal::new(
+            "the somalier pairs table does not hold exactly one pair",
         )));
     }
     let cells: Vec<&str> = rows[0].split('\t').collect();
     match (cells.get(a_at), cells.get(b_at)) {
         (Some(a), Some(b)) => Ok(((*a).to_owned(), (*b).to_owned())),
-        _ => Err(IdentityError::Io(
-            "a short row in the somalier pairs table".into(),
-        )),
+        _ => Err(IdentityError::Failed(Refusal::new(
+            "a short row in the somalier pairs table",
+        ))),
     }
 }
 

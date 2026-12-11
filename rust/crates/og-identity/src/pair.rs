@@ -39,8 +39,8 @@
 
 use crate::genotype::{self, Kind, Pairing};
 use crate::{
-    IdentityError, MIN_IDENTITY_HETS, MIN_IDENTITY_SITES, MIN_JOINT_DISCORDANCE, SAME_PERSON,
-    Unsure, thousands,
+    IdentityError, MIN_IDENTITY_HETS, MIN_IDENTITY_SITES, MIN_JOINT_DISCORDANCE, Refusal,
+    SAME_PERSON, Unsure, thousands,
 };
 
 /// What a pair's status rests on.
@@ -127,9 +127,9 @@ pub fn pair_status(e: Evidence) -> Result<PairStatus, IdentityError> {
         Pairing::NoSites => return outcome(Outcome::NotChecked(Caveat::NoSites)),
         Pairing::Cannot(why) => return outcome(Outcome::Unsure { why, sites: None }),
         Pairing::Relate => e.table.ok_or_else(|| {
-            IdentityError::Io(
-                "no somalier pairs table was given for a pair the run compares".to_owned(),
-            )
+            IdentityError::Failed(Refusal::new(
+                "no somalier pairs table was given for a pair the run compares",
+            ))
         })?,
     };
     let v = from_pairs(table)?;
@@ -236,41 +236,43 @@ fn read_row(text: &str) -> Result<Row, IdentityError> {
     let mut lines = text.lines().filter(|l| !l.trim().is_empty());
     let header = lines
         .next()
-        .ok_or_else(|| IdentityError::Io("the somalier pairs table is empty".into()))?;
+        .ok_or_else(|| IdentityError::Failed(Refusal::new("the somalier pairs table is empty")))?;
     let cols: Vec<&str> = header.trim_start_matches('#').split('\t').collect();
     let at = |name: &str| {
         cols.iter().position(|c| *c == name).ok_or_else(|| {
-            IdentityError::Io(format!("the somalier pairs table has no '{name}' column"))
+            IdentityError::Failed(Refusal::new("the somalier pairs table lacks a column og reads (relatedness, n, ibs2, hets_a, hets_b)"))
         })
     };
     let (rel_at, n_at, ibs2_at) = (at("relatedness")?, at("n")?, at("ibs2")?);
     let (ha_at, hb_at) = (at("hets_a")?, at("hets_b")?);
     let rows: Vec<&str> = lines.collect();
     if rows.len() != 1 {
-        return Err(IdentityError::Io(format!(
-            "the somalier pairs table has {} pairs; one was expected",
-            rows.len()
+        return Err(IdentityError::Failed(Refusal::new(
+            "the somalier pairs table does not hold exactly one pair",
         )));
     }
     let cells: Vec<&str> = rows[0].split('\t').collect();
     let cell = |i: usize| {
-        cells
-            .get(i)
-            .copied()
-            .ok_or_else(|| IdentityError::Io("a short row in the somalier pairs table".into()))
+        cells.get(i).copied().ok_or_else(|| {
+            IdentityError::Failed(Refusal::new("a short row in the somalier pairs table"))
+        })
     };
-    let count = |i: usize, what: &str| -> Result<i128, IdentityError> {
+    let count = |i: usize| -> Result<i128, IdentityError> {
         cell(i)?.trim().parse().map_err(|_| {
-            IdentityError::Io(format!("an unreadable {what} in the somalier pairs table"))
+            IdentityError::Failed(Refusal::new(
+                "an unreadable count in the somalier pairs table",
+            ))
         })
     };
     Ok(Row {
         relatedness: cell(rel_at)?.trim().parse().map_err(|_| {
-            IdentityError::Io("an unreadable relatedness in the somalier pairs table".into())
+            IdentityError::Failed(Refusal::new(
+                "an unreadable relatedness in the somalier pairs table",
+            ))
         })?,
-        n: count(n_at, "site count")?,
-        ibs2: count(ibs2_at, "ibs2 count")?,
-        hets: count(ha_at, "het count")?.min(count(hb_at, "het count")?),
+        n: count(n_at)?,
+        ibs2: count(ibs2_at)?,
+        hets: count(ha_at)?.min(count(hb_at)?),
     })
 }
 

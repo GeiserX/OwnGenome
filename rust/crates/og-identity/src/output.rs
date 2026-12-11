@@ -22,7 +22,7 @@ use std::path::Path;
 use crate::evidence;
 pub use crate::evidence::{Form, cpsr_id};
 use crate::record::{self, Binding};
-use crate::{At, IdentityError};
+use crate::{At, IdentityError, Refusal};
 
 /// The provenance file in a sample's private folder.
 const PRODUCED: &str = "produced.tsv";
@@ -43,9 +43,9 @@ pub fn produced(
 ) -> Result<(), IdentityError> {
     let path = output.display().to_string();
     if path.contains(['\t', '\n']) {
-        return Err(IdentityError::Io(
-            "an output path with a tab or a line break cannot be recorded".into(),
-        ));
+        return Err(IdentityError::Failed(Refusal::new(
+            "an output path with a tab or a line break cannot be recorded",
+        )));
     }
     let sha = record::file_sha256(output)?;
     let file = record::dir(genome_dir, sample).join(PRODUCED);
@@ -56,8 +56,9 @@ pub fn produced(
         .collect();
     body.push_str(&format!("{path}\t{sha}\t{input_content}\n"));
     Binding::load(genome_dir, sample)?.save(genome_dir)?;
-    og_io::write_atomic(&file, body.as_bytes())
-        .map_err(|e| IdentityError::Io(format!("cannot write the provenance record: {e}")))
+    og_io::write_atomic(&file, body.as_bytes()).map_err(|e| {
+        IdentityError::Failed(Refusal::new("cannot write the provenance record").cause(&e))
+    })
 }
 
 /// The rows of a provenance file: path, output sha256, input content sha256.
@@ -66,9 +67,9 @@ fn rows(file: &Path) -> Result<Vec<(String, String, String)>, IdentityError> {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => {
-            return Err(IdentityError::Io(format!(
-                "cannot read the provenance record: {e}"
-            )));
+            return Err(IdentityError::Failed(
+                Refusal::new("cannot read the provenance record").cause(&e),
+            ));
         }
     };
     Ok(text

@@ -22,7 +22,10 @@
 //!
 //! No message here prints a genotype, a sketch, a sample's name, a label or
 //! a path: an input is named by its samplesheet row and column ([`At`]),
-//! with counts and relatedness only.
+//! with counts and relatedness only. The types hold it: a column is one of
+//! the four input columns ([`label::Role`]), and a failure that is not one
+//! of [`IdentityError`]'s named refusals is a [`Refusal`], whose reason is
+//! text fixed in the code.
 
 pub mod bind;
 pub mod cli;
@@ -37,6 +40,9 @@ pub mod pair;
 pub mod record;
 
 use std::fmt;
+use std::io;
+
+use label::Role;
 
 /// somalier relatedness at or above this: the same person. The sample QC
 /// section reads this constant (og-summary re-exports it).
@@ -81,18 +87,19 @@ pub struct At {
     /// The row's position in the samplesheet, from 1 (the roster's order);
     /// `None` when the run gave no roster that holds the row.
     pub row: Option<usize>,
-    /// The samplesheet column the input came from; `None` for a message
-    /// about the whole row.
-    pub column: Option<String>,
+    /// The samplesheet column the input came from, one of the four input
+    /// columns (`bam`, `cram`, `vcf`, `gvcf`); `None` for a message about
+    /// the whole row.
+    pub column: Option<Role>,
 }
 
 impl At {
     /// `sample`'s row in `roster` (one declared sample per line, as
     /// [`evidence::roster`] reads it), and `column`.
-    pub fn new(roster: Option<&str>, sample: &str, column: Option<&str>) -> At {
+    pub fn new(roster: Option<&str>, sample: &str, column: Option<Role>) -> At {
         At {
             row: row_of(roster, sample),
-            column: column.map(str::to_owned),
+            column,
         }
     }
 
@@ -115,10 +122,10 @@ pub fn row_of(roster: Option<&str>, sample: &str) -> Option<usize> {
 
 impl fmt::Display for At {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match (self.row, &self.column) {
-            (Some(r), Some(c)) => write!(f, "samplesheet row {r}, column {c}"),
+        match (self.row, self.column) {
+            (Some(r), Some(c)) => write!(f, "samplesheet row {r}, column {}", c.as_str()),
             (Some(r), None) => write!(f, "samplesheet row {r}"),
-            (None, Some(c)) => write!(f, "a samplesheet row, column {c}"),
+            (None, Some(c)) => write!(f, "a samplesheet row, column {}", c.as_str()),
             (None, None) => f.write_str("a samplesheet row"),
         }
     }
@@ -150,6 +157,119 @@ impl fmt::Display for Other {
         }
     }
 }
+
+/// A failure that names only where it happened and why: the samplesheet
+/// rows and columns it concerns, the position of a command-line argument,
+/// a reason fixed in the code and, for an I/O failure, its kind. Every
+/// field is private and typed so that no path, sample name or label fits:
+/// the reason is a `&'static str`, so text built at run time (`format!`)
+/// cannot be one, and a column is one of the four input columns. A file a
+/// failure is about is named in the reason by what it is ("the sites
+/// file"), never by its path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    /// About an input of a row, even one whose position is not known.
+    in_row: bool,
+    rows: Vec<usize>,
+    columns: Vec<Role>,
+    argument: Option<usize>,
+    reason: &'static str,
+    cause: Option<io::ErrorKind>,
+}
+
+impl Refusal {
+    /// A failure for `reason`, about no row yet.
+    pub fn new(reason: &'static str) -> Refusal {
+        Refusal {
+            in_row: false,
+            rows: Vec::new(),
+            columns: Vec::new(),
+            argument: None,
+            reason,
+            cause: None,
+        }
+    }
+
+    /// About the input at `at`.
+    pub fn at(mut self, at: &At) -> Refusal {
+        self.in_row = true;
+        self.rows = at.row.into_iter().collect();
+        self.columns = at.column.into_iter().collect();
+        self
+    }
+
+    /// About these samplesheet rows (one, or a pair).
+    pub fn rows(mut self, rows: &[usize]) -> Refusal {
+        self.in_row = true;
+        self.rows = rows.to_vec();
+        self
+    }
+
+    /// About these columns of the row.
+    pub fn columns(mut self, columns: &[Role]) -> Refusal {
+        self.in_row = true;
+        self.columns = columns.to_vec();
+        self
+    }
+
+    /// About the command-line argument at `position`, from 1.
+    pub fn argument(mut self, position: usize) -> Refusal {
+        self.argument = Some(position);
+        self
+    }
+
+    /// Caused by `e`: its kind only, never its text, which may hold a path.
+    pub fn cause(mut self, e: &io::Error) -> Refusal {
+        self.cause = Some(e.kind());
+        self
+    }
+
+    pub fn reason(&self) -> &'static str {
+        self.reason
+    }
+
+    /// About `at`, unless it names a place already.
+    pub fn or_at(self, at: &At) -> Refusal {
+        if !self.in_row { self.at(at) } else { self }
+    }
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let list = |items: Vec<String>| match items.as_slice() {
+            [] => String::new(),
+            [one] => one.clone(),
+            [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        };
+        let columns = list(self.columns.iter().map(|c| c.as_str().to_owned()).collect());
+        let rows = list(self.rows.iter().map(usize::to_string).collect());
+        let place = match (self.rows.len(), self.columns.len()) {
+            (0, 0) if self.in_row => "a samplesheet row".to_owned(),
+            (0, 0) => String::new(),
+            (0, 1) => format!("a samplesheet row, column {columns}"),
+            (0, _) => format!("a samplesheet row, columns {columns}"),
+            (1, 0) => format!("samplesheet row {rows}"),
+            (1, 1) => format!("samplesheet row {rows}, column {columns}"),
+            (1, _) => format!("samplesheet row {rows}, columns {columns}"),
+            (_, _) => format!("samplesheet rows {rows}"),
+        };
+        let place = match (place.is_empty(), self.argument) {
+            (true, Some(a)) => format!("argument {a}"),
+            (false, Some(a)) => format!("{place}, argument {a}"),
+            (_, None) => place,
+        };
+        if !place.is_empty() {
+            write!(f, "{place}: ")?;
+        }
+        f.write_str(self.reason)?;
+        if let Some(k) = self.cause {
+            write!(f, " ({k})")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for Refusal {}
 
 /// Why an input or an output was refused. `Display` is the message the user
 /// reads: where the input sits ([`At`]), what was found by count only, and
@@ -216,11 +336,15 @@ pub enum IdentityError {
         found: &'static str,
     },
     /// A variants-only VCF's sketch could not be kept to its exact calls
-    /// (`og identity exact-sketch`): `why` names what failed, never the
-    /// file.
-    NotExact { at: At, why: String },
-    /// The record or a table could not be read or written.
-    Io(String),
+    /// (`og identity exact-sketch`): `why` says what failed, in text fixed
+    /// in the code, never the file.
+    NotExact { at: At, why: Refusal },
+    /// A comparison the plan names was not given: no somalier pairs table
+    /// of the file with `with`.
+    NoPairs { at: At, with: Other },
+    /// Any other failure: a record or a table that could not be read or
+    /// written, a malformed input or a usage error ([`Refusal`]).
+    Failed(Refusal),
 }
 
 impl fmt::Display for IdentityError {
@@ -385,12 +509,33 @@ impl fmt::Display for IdentityError {
                 f,
                 "{at}: the sketch of the VCF could not be kept to its exact calls ({why}); nothing was compared. Run the step again."
             ),
-            IdentityError::Io(msg) => f.write_str(msg),
+            IdentityError::NoPairs { at, with } => {
+                let whom = match with {
+                    Other::Own => with.to_string(),
+                    _ => format!("{with}, which carries the same label"),
+                };
+                write!(
+                    f,
+                    "{at}: no somalier comparison of the file with {whom} was given (og identity bind needs --pairs SAMPLE=PAIRS.tsv for each sample plan names, or --no-sites when the run has no sites file)"
+                )
+            }
+            IdentityError::Failed(r) => write!(f, "{r}"),
         }
     }
 }
 
 impl std::error::Error for IdentityError {}
+
+impl IdentityError {
+    /// The same error, a [`Refusal`] that names no place placed at `at`:
+    /// the caller's samplesheet row and column.
+    pub fn placed(self, at: &At) -> IdentityError {
+        match self {
+            IdentityError::Failed(r) => IdentityError::Failed(r.or_at(at)),
+            other => other,
+        }
+    }
+}
 
 /// Why the genotypes could not decide.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -485,8 +630,8 @@ mod tests {
         // The roster's text, as plan and bind read it.
         let text = format!("{SENT}A\n{SENT}B\n");
         let r = Some(text.as_str());
-        let at = At::new(r, &format!("{SENT}B"), Some("vcf"));
-        let out = At::new(r, &format!("{SENT}C"), Some("gvcf"));
+        let at = At::new(r, &format!("{SENT}B"), Some(Role::Vcf));
+        let out = At::new(r, &format!("{SENT}C"), Some(Role::Gvcf));
         let row = Other::of(r, &format!("{SENT}A"));
         let earlier = Other::of(r, &format!("{SENT}Z"));
         assert_eq!(row, Other::Row(1));
@@ -558,8 +703,12 @@ mod tests {
                     IdentityError::Unprovenanced { at: a.clone() },
                     IdentityError::NotExact {
                         at: a.clone(),
-                        why: "a somalier sketch could not be made exact: the sketch is short"
-                            .into(),
+                        why: Refusal::new("the sketch is short"),
+                    },
+                    IdentityError::Failed(Refusal::new("cannot read the file").at(&a)),
+                    IdentityError::NoPairs {
+                        at: a.clone(),
+                        with: other,
                     },
                     IdentityError::WrongFormat {
                         at: a.clone(),
@@ -605,12 +754,11 @@ mod tests {
                 | IdentityError::Stale { .. }
                 | IdentityError::Unprovenanced { .. }
                 | IdentityError::WrongFormat { .. }
-                | IdentityError::NotExact { .. } => {
+                | IdentityError::NotExact { .. }
+                | IdentityError::NoPairs { .. }
+                | IdentityError::Failed(_) => {
                     text.starts_with("samplesheet row ") || text.starts_with("a samplesheet row")
                 }
-                // No exemption: an I/O failure names no row, so no refusal
-                // in this list may be one.
-                IdentityError::Io(_) => false,
             };
             assert!(named_row, "a refusal that does not name its row: {text}");
         }
@@ -622,6 +770,40 @@ mod tests {
         for c in [pair::Caveat::NoSites, pair::Caveat::Thin(412)] {
             assert!(!c.message().contains(SENT));
         }
+    }
+
+    #[test]
+    fn a_refusal_names_its_place_and_its_fixed_reason_only() {
+        let at = At {
+            row: Some(2),
+            column: Some(Role::Cram),
+        };
+        let e = io::Error::new(io::ErrorKind::NotFound, "/data/QZSENT7/QZSENT7.cram");
+        let r = Refusal::new("cannot read the file").at(&at).cause(&e);
+        assert_eq!(
+            r.to_string(),
+            "samplesheet row 2, column cram: cannot read the file (entity not found)"
+        );
+        assert_eq!(
+            Refusal::new("no comparison was given")
+                .rows(&[2, 1])
+                .to_string(),
+            "samplesheet rows 2 and 1: no comparison was given"
+        );
+        assert_eq!(
+            Refusal::new("the status is unknown")
+                .rows(&[3])
+                .columns(&[Role::Bam, Role::Vcf])
+                .to_string(),
+            "samplesheet row 3, columns bam and vcf: the status is unknown"
+        );
+        assert_eq!(
+            Refusal::new("unrecognized argument")
+                .argument(7)
+                .to_string(),
+            "argument 7: unrecognized argument"
+        );
+        assert_eq!(Refusal::new("a reason").to_string(), "a reason");
     }
 
     #[test]

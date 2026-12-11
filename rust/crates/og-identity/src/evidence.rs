@@ -23,11 +23,11 @@ use std::fs;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
-use crate::IdentityError;
 use crate::bind::Policy;
 use crate::genotype::{self, Kind, Method};
 use crate::header::{self, Magic};
 use crate::record::{self, Binding, Input};
+use crate::{IdentityError, Refusal};
 
 /// A tool that rewrites the sample's label in its own output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -231,10 +231,9 @@ pub fn reads(
         .windows(IDX_DELIM.len())
         .any(|w| w == IDX_DELIM)
     {
-        return Err(IdentityError::Io(
-            "htslib reads a file name with ##idx## as a file and its index; rename the file"
-                .to_owned(),
-        ));
+        return Err(IdentityError::Failed(Refusal::new(
+            "htslib reads a file name with ##idx## as a file and its index; rename the file",
+        )));
     }
     let read = |what, form: &str, path: Option<PathBuf>, digest: String| Opened {
         what,

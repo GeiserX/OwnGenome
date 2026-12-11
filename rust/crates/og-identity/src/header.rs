@@ -14,7 +14,7 @@ use std::io::{self, BufRead, Read};
 use std::path::Path;
 
 use crate::label::Role;
-use crate::{At, IdentityError};
+use crate::{At, IdentityError, Refusal};
 
 /// A header longer than this is refused: no real BAM or VCF header comes
 /// near it, and the check reads the header into memory.
@@ -67,10 +67,29 @@ impl Format {
 }
 
 /// A file whose header cannot be read. The message names no path: a file
-/// name is often the sample's name.
+/// name is often the sample's name. A header og reads but refuses gives
+/// its fixed reason ([`Unreadable`]); any other failure gives its kind.
 fn cannot(_path: &Path) -> impl Fn(io::Error) -> IdentityError {
-    move |e| IdentityError::Io(format!("cannot read the file's header: {e}"))
+    move |e| {
+        let refusal = match e.get_ref().and_then(|x| x.downcast_ref::<Unreadable>()) {
+            Some(Unreadable(why)) => Refusal::new(why),
+            None => Refusal::new("cannot read the file's header").cause(&e),
+        };
+        IdentityError::Failed(refusal)
+    }
 }
+
+/// Why a header og read is refused: text fixed in the code.
+#[derive(Debug)]
+struct Unreadable(&'static str);
+
+impl std::fmt::Display for Unreadable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for Unreadable {}
 
 /// What the first bytes of a file are, as htslib tells its formats apart
 /// (`hts_detect_format`): a CRAM starts with `CRAM`, a BAM is BGZF holding
@@ -122,9 +141,9 @@ pub fn detect(path: &Path) -> Result<(Format, String), IdentityError> {
         };
         return Ok((f, text));
     }
-    Err(IdentityError::Io(
-        "the file's bytes are not a BAM, a CRAM or a VCF".to_owned(),
-    ))
+    Err(IdentityError::Failed(Refusal::new(
+        "the file's bytes are not a BAM, a CRAM or a VCF",
+    )))
 }
 
 /// A gVCF reference block among the next [`GVCF_RECORDS`] records.
@@ -171,13 +190,12 @@ pub fn of(
         });
     }
     match cram_header {
-        Some(_) if format != Format::Cram => Err(IdentityError::Io(format!(
-            "{at}: --header is read for a CRAM only; og reads the header of this {} itself",
-            format.as_str()
-        ))),
-        Some(h) if read_groups(h) != read_groups(&text) => Err(IdentityError::Io(format!(
-            "{at}: the --header given for this CRAM names other read-group samples than the CRAM's own header; nothing was bound. og reads a CRAM's header itself: leave --header out, or make it again with samtools view -H"
-        ))),
+        Some(_) if format != Format::Cram => Err(IdentityError::Failed(
+            Refusal::new("--header is read for a CRAM only; og reads the header of any other file itself").at(at),
+        )),
+        Some(h) if read_groups(h) != read_groups(&text) => Err(IdentityError::Failed(
+            Refusal::new("the --header given for this CRAM names other read-group samples than the CRAM's own header; nothing was bound. og reads a CRAM's header itself: leave --header out, or make it again with samtools view -H").at(at),
+        )),
         _ => Ok((format, text)),
     }
 }
@@ -190,8 +208,8 @@ fn read_groups(header: &str) -> Vec<Option<&str>> {
     v
 }
 
-fn bad(what: impl Into<String>) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, what.into())
+fn bad(what: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, Unreadable(what))
 }
 
 fn byte(r: &mut dyn Read) -> io::Result<u8> {
@@ -236,11 +254,11 @@ fn ltf8(r: &mut dyn Read) -> io::Result<()> {
 fn cram(r: &mut dyn Read) -> io::Result<String> {
     let mut def = [0u8; 26];
     r.read_exact(&mut def)?;
-    let (major, minor) = (def[4], def[5]);
+    let major = def[4];
     if !(2..=3).contains(&major) {
-        return Err(bad(format!(
-            "a CRAM {major}.{minor} file; og reads the header of CRAM 2 and 3"
-        )));
+        return Err(bad(
+            "a CRAM version og does not read; og reads the header of CRAM 2 and 3",
+        ));
     }
     // The container header: its length, then reference, start, span and
     // record count (ITF8), record counter and bases (LTF8), block count and
@@ -279,10 +297,10 @@ fn cram(r: &mut dyn Read) -> io::Result<String> {
             og_io::reader(io::Cursor::new(data))?.read_to_end(&mut out)?;
             out
         }
-        m => {
-            return Err(bad(format!(
-                "its header block is compressed with CRAM method {m}; og reads raw and gzip"
-            )));
+        _ => {
+            return Err(bad(
+                "the CRAM's header block is compressed with a method og does not read; og reads raw and gzip",
+            ));
         }
     };
     let n = body
@@ -304,23 +322,14 @@ fn vcf(r: &mut dyn BufRead) -> io::Result<String> {
     loop {
         line.clear();
         if r.read_until(b'\n', &mut line)? == 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "no #CHROM header line",
-            ));
+            return Err(bad("no #CHROM header line"));
         }
         if !line.starts_with(b"#") {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "a record before the #CHROM header line",
-            ));
+            return Err(bad("a record before the #CHROM header line"));
         }
         out.extend_from_slice(&line);
         if out.len() > MAX_HEADER {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "the header is too long",
-            ));
+            return Err(bad("the header is too long"));
         }
         if line.starts_with(b"#CHROM") {
             if !out.ends_with(b"\n") {
@@ -336,14 +345,11 @@ fn bam(r: &mut dyn BufRead) -> io::Result<String> {
     let mut head = [0u8; 8];
     r.read_exact(&mut head)?;
     if &head[..4] != b"BAM\x01" {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "not a BAM file"));
+        return Err(bad("not a BAM file"));
     }
     let n = u32::from_le_bytes([head[4], head[5], head[6], head[7]]) as usize;
     if n > MAX_HEADER {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "the header is too long",
-        ));
+        return Err(bad("the header is too long"));
     }
     let mut text = vec![0u8; n];
     r.read_exact(&mut text)?;

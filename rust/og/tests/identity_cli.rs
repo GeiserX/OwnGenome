@@ -82,6 +82,11 @@ fn prefix_of(token: &str) -> String {
     format!("og-{}-", &token[..32])
 }
 
+/// The prefix once og identity exact-sketch has made a VCF's sketch exact.
+fn exact_prefix_of(token: &str) -> String {
+    format!("og.exact-{}-", &token[..32])
+}
+
 /// A sketch in somalier 0.3.7's layout: a version byte, the stored name's
 /// length, the name, then bytes standing for the counts.
 fn write_sketch(path: &Path, name: &str) {
@@ -134,12 +139,12 @@ fn plan_bind(common: &[&str], sketch: &Path, extra: &[&str]) -> (i32, String, St
     assert_eq!(code, 0, "{err}");
     let (rest, token) = token_of(&out);
     // A VCF's sketch is the one og identity exact-sketch marked.
-    let mark = if rest.contains("kind\tvcf\n") || rest.contains("kind\tchip\n") {
-        og_identity::exact::MARK
+    let head = if rest.contains("kind\tvcf\n") || rest.contains("kind\tchip\n") {
+        exact_prefix_of(&token)
     } else {
-        ""
+        prefix_of(&token)
     };
-    let id = format!("{}{mark}input", prefix_of(&token));
+    let id = format!("{head}input");
     args[1] = "bind";
     args.extend(["--token", token.as_str()]);
     if rest.contains("action\tsketch\n") {
@@ -197,6 +202,168 @@ fn help_and_usage_errors() {
     let _ = fs::remove_dir_all(&g);
 }
 
+/// rv64: no failure prints a path or an argument's text. Every file sits in
+/// a folder named after a sentinel, and every argument og cannot use holds
+/// it; the messages name the samplesheet row and column, or the argument's
+/// position.
+#[test]
+fn no_failure_prints_a_path_or_an_argument() {
+    const SENT: &str = "QZSENT7";
+    let g = tmp("no-path");
+    let d = g.join(SENT);
+    fs::create_dir_all(&d).unwrap();
+    let vcf = d.join(format!("{SENT}.vcf.gz"));
+    gz_vcf(&vcf, SENT);
+    let (v, dd) = (vcf.to_str().unwrap(), d.to_str().unwrap());
+    let bad_sites = d.join(format!("{SENT}.sites.vcf"));
+    fs::write(&bad_sites, "##fileformat=VCFv4.2\nchr1\t5\n").unwrap();
+    // A well-formed sketch of no sites, so exact-sketch reaches the sites
+    // file.
+    let sketch = d.join(format!("{SENT}.somalier"));
+    let mut b = vec![2u8, 9];
+    b.extend_from_slice(b"og-0123-x");
+    b.extend_from_slice(&[0; 6]);
+    fs::write(&sketch, b).unwrap();
+    let odd = d.join(format!("{SENT}.cram"));
+    fs::write(&odd, "not a genome file\n").unwrap();
+    let cases: Vec<(&str, Vec<String>, i32, &str)> = vec![
+        // exact-sketch on a malformed sites file: the file is named by
+        // what it is, the place by the caller's row and column.
+        (
+            "malformed sites file",
+            [
+                "exact-sketch",
+                "--input",
+                v,
+                "--sites",
+                bad_sites.to_str().unwrap(),
+                "--sketch",
+                sketch.to_str().unwrap(),
+                "--prefix",
+                "og-0123-",
+                "--row",
+                "3",
+                "--column",
+                "vcf",
+            ]
+            .map(String::from)
+            .to_vec(),
+            1,
+            "samplesheet row 3, column vcf: the sketch of the VCF could not be kept to its exact calls (the somalier sites file has a short or malformed line)",
+        ),
+        // format on bytes that are no genome format.
+        (
+            "unrecognized bytes",
+            [
+                "format",
+                "--input",
+                odd.to_str().unwrap(),
+                "--role",
+                "cram",
+                "--row",
+                "4",
+                "--column",
+                "cram",
+            ]
+            .map(String::from)
+            .to_vec(),
+            1,
+            "samplesheet row 4, column cram: the file's bytes are not a BAM, a CRAM or a VCF",
+        ),
+        (
+            "unrecognized bytes, no role",
+            [
+                "format",
+                "--input",
+                odd.to_str().unwrap(),
+                "--row",
+                "4",
+                "--column",
+                "cram",
+            ]
+            .map(String::from)
+            .to_vec(),
+            1,
+            "samplesheet row 4, column cram: ",
+        ),
+        // A trailing argument og does not know, as a path and as a flag.
+        (
+            "trailing path",
+            [
+                "plan",
+                "--genome-dir",
+                dd,
+                "--sample",
+                "S",
+                "--role",
+                "vcf",
+                "--input",
+                v,
+                "--no-sites",
+                v,
+            ]
+            .map(String::from)
+            .to_vec(),
+            2,
+            "argument 10: unrecognized argument",
+        ),
+        (
+            "trailing flag",
+            ["format", "--input", v, &format!("--{SENT}")]
+                .map(String::from)
+                .to_vec(),
+            2,
+            "argument 3: unrecognized argument",
+        ),
+        (
+            "a flag without its value",
+            ["format", "--input"].map(String::from).to_vec(),
+            2,
+            "argument 1: the last flag needs a value",
+        ),
+        (
+            "unknown role",
+            ["format", "--input", v, "--role", SENT]
+                .map(String::from)
+                .to_vec(),
+            2,
+            "argument 4: unknown role",
+        ),
+        (
+            "unknown column",
+            ["format", "--input", v, "--column", v]
+                .map(String::from)
+                .to_vec(),
+            2,
+            "argument 4: unknown column",
+        ),
+        (
+            "malformed --pairs",
+            ["bind", "--pairs", v].map(String::from).to_vec(),
+            2,
+            "argument 2: --pairs needs SAMPLE=FILE",
+        ),
+        // A roster og cannot read.
+        (
+            "unreadable roster",
+            ["roster", &format!("{dd}/{SENT}.missing")]
+                .map(String::from)
+                .to_vec(),
+            1,
+            "cannot read the roster (entity not found)",
+        ),
+    ];
+    for (what, args, want, text) in cases {
+        let mut all = vec!["identity".to_owned()];
+        all.extend(args);
+        let (code, out, err) = og(&all.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(code, want, "{what}: {err}");
+        assert!(err.contains(text), "{what}: {err}");
+        assert!(!err.contains(SENT) && !out.contains(SENT), "{what}: {err}");
+    }
+    let _ = fs::remove_dir_all(&g);
+}
+
 #[test]
 fn plan_then_bind_a_vcf_read_by_og_itself() {
     let g = tmp("plan-bind");
@@ -248,10 +415,7 @@ fn plan_then_bind_a_vcf_read_by_og_itself() {
     assert_eq!(code, 1, "{err}");
     assert!(err.contains("was not made exact"), "{err}");
     assert!(!gd.join(".owngenome-identity").join("S").exists());
-    write_sketch(
-        &sketch,
-        &format!("{}{}x", prefix_of(&token), og_identity::exact::MARK),
-    );
+    write_sketch(&sketch, &format!("{}x", exact_prefix_of(&token)));
     // bind needs the plan's token.
     let mut args = common("bind");
     args.extend(["--sketch".into(), sketch.to_str().unwrap().into()]);
@@ -1056,7 +1220,11 @@ fn the_assay_claim_never_changes_the_plan_or_its_token() {
     }
     let (code, _, err) = plan(&["--assay", "rna"]);
     assert_eq!(code, 2);
-    assert!(err.contains("unknown assay 'rna'"), "{err}");
+    assert!(
+        err.contains("unknown assay: --assay takes wgs or exome"),
+        "{err}"
+    );
+    assert!(!err.contains("rna"), "{err}");
     let _ = fs::remove_dir_all(&g);
 }
 
@@ -1220,10 +1388,7 @@ fn a_sites_copy_whose_renamed_contigs_move_a_site_is_another_panel() {
         token.as_str(),
     ];
     let sketch = g.join("m.somalier");
-    write_sketch(
-        &sketch,
-        &format!("{}{}m", prefix_of(&token), og_identity::exact::MARK),
-    );
+    write_sketch(&sketch, &format!("{}m", exact_prefix_of(&token)));
     args.extend(["--sketch", sketch.to_str().unwrap()]);
     let (code, _, err) = og(&args);
     assert_eq!(code, 1, "{err}");
