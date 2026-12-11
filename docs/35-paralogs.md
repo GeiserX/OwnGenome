@@ -138,6 +138,8 @@ On the CI fixture with the one-row catalog the step took 8 seconds: one thread, 
 | `table` | the name in `${SAMPLE}_<table>_copy_number.tsv` and `${SAMPLE}_parascopy/<table>/` |
 | `source` | where the reading comes from |
 
+The PMS2 row covers only the 3' part of PMS2 that PMS2CL copies: exons 12 to 15 and the 3' end of exon 11 (its region, chr7:5,896,086-5,986,844, ends inside exon 11). A deletion of exons 1 to 11, a common kind of PMS2 Lynch syndrome allele, is not assessed there, so an agCN of 4 does not rule out a PMS2 deletion; the SV callers (steps 04 and 19) may call one.
+
 The SMN1 row (`SMN1.gz`, region chr5:70,951,946, SMN1 exon 7, table `smn`) is read for psCN, as above. The other 36 rows each cover their model's whole main region (from `assets/parascopy_models_v1.7.txt`), with `pscn_reliable` `no`: the reports read their agCN only.
 
 | Model | Genes | Tag | Table |
