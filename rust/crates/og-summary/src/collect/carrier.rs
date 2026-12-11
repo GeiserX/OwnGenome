@@ -371,6 +371,7 @@ mod tests {
         ));
         let deletions = DeletionInputs {
             annotsv: Ok(None),
+            annotsv_unclassified: None,
             step35: Ok(None),
         };
         let result = Carrier::read_with_context(assets, &hits, &deletions, &context)

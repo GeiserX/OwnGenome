@@ -122,17 +122,24 @@ fn wrap(s: &str, n: usize) -> Vec<String> {
     lines
 }
 
-/// The "Not drawn:" lines under a chart, from `y`, and the y after them.
+/// The "Not drawn:" lines under a chart, then its limits, from `y`, and the
+/// y after them.
 fn footer(sp: &Spec, y: f64) -> Result<(String, f64), Malformed> {
-    if sp.not_drawn.is_empty() {
+    let mut lines = Vec::new();
+    if !sp.not_drawn.is_empty() {
+        let parts: Vec<String> = sp
+            .not_drawn
+            .iter()
+            .map(|x| format!("{} {}", x.count, x.what))
+            .collect();
+        lines = wrap(&format!("Not drawn: {}.", parts.join("; ")), 100);
+    }
+    for limit in &sp.limits {
+        lines.extend(wrap(&format!("{limit}."), 100));
+    }
+    if lines.is_empty() {
         return Ok((String::new(), y));
     }
-    let parts: Vec<String> = sp
-        .not_drawn
-        .iter()
-        .map(|x| format!("{} {}", x.count, x.what))
-        .collect();
-    let lines = wrap(&format!("Not drawn: {}.", parts.join("; ")), 100);
     let t = Text {
         size: 11,
         anchor: "start",

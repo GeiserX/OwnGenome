@@ -326,3 +326,47 @@ fn the_two_hit_evidence_reads_an_unresolved_legacy_table_as_not_read() {
         "{json:?}"
     );
 }
+
+/// A mixed run, AnnotSV gave a class to 2 of 5 SVs and none is in class 4 or
+/// 5: the secondary-findings screen keeps the checked count and says beside
+/// it which SVs it does not cover, and the two-hit evidence lists those SVs
+/// as not read, not as zero deletions. Control: every SV classified, the
+/// same zero with no note.
+#[test]
+fn a_mixed_annotsv_zero_carries_its_unclassified_svs_into_group_b() {
+    let collect = |tag: &str, status: &str| {
+        let d = Dir::new(tag);
+        d.put("annotsv/S_sv_class4_5_checked.tsv", HISTORICAL_HEADER);
+        d.put(
+            "annotsv/S_annotsv_status.tsv",
+            &format!(
+                "status\tinput_svs\tannotated_svs\tunannotated_svs\tclassified_svs\n{status}\n"
+            ),
+        );
+        d.put("clinvar/S_clinvar_hits.vcf", HITS);
+        let json = og_summary::collect::group_b::collect(&input(&d, Group::B))
+            .unwrap()
+            .to_json();
+        format!("{json:?}")
+    };
+    let why = "AnnotSV gave no class to 3 of 5 SVs (2 annotated without a class, 1 unannotated)";
+    let dump = collect("mixed-b", "classified\t5\t4\t1\t2");
+    assert!(
+        dump.contains(&format!("{why}: they are not in the class 4/5 SV count")),
+        "{dump}"
+    );
+    assert!(
+        dump.contains(&format!("AnnotSV (step 05): {why}")),
+        "{dump}"
+    );
+    assert!(
+        dump.contains("AnnotSV class 4 and 5 deletions (step 05)"),
+        "{dump}"
+    );
+    let dump = collect("all-b", "classified\t5\t5\t0\t5");
+    assert!(!dump.contains("gave no class"), "{dump}");
+    assert!(
+        dump.contains("AnnotSV class 4 and 5 deletions (step 05)"),
+        "{dump}"
+    );
+}
