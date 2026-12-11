@@ -506,8 +506,9 @@ fn the_rfc1_recessive_line_needs_a_pathogenic_motif() {
 fn one_expanded_allele_of_a_recessive_locus_reads_as_a_carrier_result() {
     for (locus, extra, said) in [
         ("CSTB", r#", "inheritance": "AR""#, true),
-        // A saved summary without the inheritance knows RFC1 and FXN.
-        ("FXN", "", true),
+        // A saved summary collected before the inheritance was stored reads
+        // CSTB against the catalogs' recessive loci.
+        ("CSTB", "", true),
         ("CSTB", r#", "inheritance": "AD""#, false),
         ("CSTB", r#", "inheritance": "AD/AR""#, false),
     ] {
@@ -527,6 +528,49 @@ fn one_expanded_allele_of_a_recessive_locus_reads_as_a_carrier_result() {
             "{locus}{extra}\n{card}"
         );
     }
+}
+
+/// A saved FXN summary from the older collector: no clinical reading and no
+/// inheritance, Stranger's band (normal up to 33, expanded from 56), and
+/// two sized alleles with intervals of their own.
+fn legacy_fxn(counts: &str, ci: &str) -> Summary {
+    let row = format!(
+        r#"{{"locus": "FXN", "repeat_count": "{counts}", "status": "full_mutation", "normal_max": "33",
+            "pathologic_min": "56", "support": "SPANNING/SPANNING", "adsp": "9/8", "ci": "{ci}",
+            "sizing": "sized", "allele_sizing": "sized/sized", "zone": "", "zone_label": "",
+            "zone_citation": ""}}"#
+    );
+    summary(&section(
+        "expansions",
+        "Repeat expansions (ExpansionHunter)",
+        "09",
+        &format!(
+            r#"{{"records": 1, "key_loci": [], "loci": [{row}], "stranger": true,
+                "stranger_outdated": false, "unsized": [], "intermediate": [], "readings": [],
+                "flagged": [{row}], "no_status": 0, "withheld_by_source": true}}"#
+        ),
+    ))
+}
+
+/// An FXN pair of 60 and 62 repeats from a saved summary without the
+/// clinical reading: both
+/// alleles sit above Stranger's 56 but in the borderline 44-65 GAA range
+/// (GeneReviews, NBK1281), so the reports never say both are expanded and
+/// call the allele evidence unresolved. Sized alleles of 66 or more (the
+/// control) still read as both expanded.
+#[test]
+fn a_saved_borderline_fxn_pair_is_not_both_alleles_expanded() {
+    let both = "Autosomal recessive: both alleles are sized in the expanded range.";
+    let (txt, page) = reports(&legacy_fxn("60/62", "59-61/61-63"));
+    let card = frame(&page, "expansions");
+    assert!(txt.contains(UNRESOLVED) && !txt.contains(both), "{txt}");
+    assert!(
+        card.contains(e(UNRESOLVED).as_ref()) && !card.contains(both),
+        "{card}"
+    );
+    let (txt, page) = reports(&legacy_fxn("70/80", "68-72/78-82"));
+    assert!(txt.contains(both), "{txt}");
+    assert!(frame(&page, "expansions").contains(both), "{page}");
 }
 
 /// The invented counts of a mixed HTT pair: one allele in the range of

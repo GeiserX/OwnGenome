@@ -776,7 +776,10 @@ pub fn repeats(path: &str, sample: &str, list: &CarrierList) -> Result<Vec<Findi
         // spanning reads and its own interval starts at 66 or more. A point
         // estimate of 66 or more without that (in-repeat reads, which pool
         // both copies; no interval of its own; a call that did not pass) is
-        // unresolved, and the finding is marked low so no row counts it.
+        // unresolved, and the finding is marked low so its row stays a
+        // condition-specific review. `copies` counts the supported alleles
+        // only, so the screen still counts a supported one beside an
+        // unresolved estimate.
         let field = |k: &str| {
             fmt.iter()
                 .position(|f| *f == k)
@@ -809,10 +812,14 @@ pub fn repeats(path: &str, sample: &str, list: &CarrierList) -> Result<Vec<Findi
             ));
         }
         if unresolved > 0 {
+            let filter = if r[6] == "PASS" {
+                String::new()
+            } else {
+                format!(", or FILTER {}", r[6])
+            };
             said.push(format!(
-                "{} of 66 or more not resolved (not sized from spanning reads, no interval of its own at 66 or more, or FILTER {})",
+                "{} of 66 or more not resolved (not sized from spanning reads, or no interval of its own at 66 or more{filter})",
                 count(unresolved, "estimate", "estimates"),
-                r[6]
             ));
         }
         let mut f = Finding::new(

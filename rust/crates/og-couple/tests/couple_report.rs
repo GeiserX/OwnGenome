@@ -476,6 +476,54 @@ fn in_repeat_only_fxn_estimates_are_unresolved_in_the_couple_screen() {
     assert!(!md.contains("1 unresolved"), "{md}");
 }
 
+/// A mixed FXN call in A: the first allele sized from spanning reads with
+/// its own interval at 66 or more, the second resting on in-repeat reads
+/// only. The supported copy and the unresolved estimate are counted apart:
+/// the row and "What was assessed" both say one expanded allele and one
+/// unresolved estimate, and the row stays a condition-specific review. The
+/// wording names FILTER only when the call did not pass.
+#[test]
+fn a_mixed_fxn_call_counts_its_supported_copy_and_its_unresolved_estimate() {
+    let f = Fixture::new();
+    let t = Dir::new("fxn-mixed");
+    // The locus id apart from the counts, for the personal-data scan.
+    let id = "FXN";
+    let mixed = t.put(
+        "A_eh.vcf",
+        &format!(
+            "{}chr9\t69037286\t.\tA\t<STR80>,<STR90>\t.\tPASS\tVARID={id};REPID={id}\t\
+             GT:REPCN:REPCI:SO:ADSP:ADFL:ADIR\t1/2:80/90:78-82/75-210:SPANNING/INREPEAT:8/0:0/0:0/14\n",
+            HEAD.replace("\tS\n", "\tA\n")
+        ),
+    );
+    let sized = t.put(
+        "B_eh.vcf",
+        &format!(
+            "{HEAD}chr9\t69037286\t.\tA\t<STR80>,<STR90>\t.\tPASS\tVARID={id};REPID={id}\t\
+             GT:REPCN:REPCI:SO:ADSP\t1/2:80/90:78-82/88-92:SPANNING/SPANNING:8/8\n"
+        ),
+    );
+    let (a, b) = (format!("A={mixed}"), format!("B={sized}"));
+    let (rc, log, rows, md) = empty_screen(&f, &t, "fxn-mixed", &["--eh", &a, "--eh", &b]);
+    assert_eq!(rc, 0, "{log}");
+    let fa = cell(&rows, "FXN", "findings_a");
+    assert!(
+        fa.contains("one allele expanded (66 or more, sized with its own interval)")
+            && fa.contains("one estimate of 66 or more not resolved")
+            && !fa.contains("FILTER"),
+        "{fa}"
+    );
+    assert_eq!(
+        cell(&rows, "FXN", "offspring_risk"),
+        "condition-specific review"
+    );
+    assert!(
+        md.contains("| A | ") && md.contains("1 expanded, 1 unresolved |"),
+        "{md}"
+    );
+    assert!(!md.contains("0 expanded, 1 unresolved"), "{md}");
+}
+
 /// Runs a screen of A and B with no ClinVar hit plus `extra`: the table by
 /// gene and the report.
 fn empty_screen(

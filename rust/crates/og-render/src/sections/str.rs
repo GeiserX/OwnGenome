@@ -267,8 +267,7 @@ pub fn penetrance_text(l: &Value) -> Result<Option<String>, Malformed> {
 
 /// Stranger grades a locus by its longest allele, so one expanded allele of
 /// a recessive locus reads as a full mutation. A locus the catalog marks
-/// autosomal recessive (`inheritance`; RFC1 and FXN in a summary without
-/// it) says what the allele evidence supports, unless a clinical reading
+/// autosomal recessive ([`recessive`]) says what the allele evidence supports, unless a clinical reading
 /// already speaks for it. Only a sized allele counts as evidence: one
 /// supported expansion beside a sized allele of normal size is consistent
 /// with carrier status, two are both expanded, and anything else is
@@ -315,6 +314,30 @@ pub fn holding_interval(ci: &str, n: i64) -> Option<(i64, i64)> {
     (lo <= n && n <= hi).then_some((lo, hi))
 }
 
+/// The smallest FXN GAA repeat that causes Friedreich ataxia (GeneReviews,
+/// https://www.ncbi.nlm.nih.gov/books/NBK1281/): 44-65 is borderline.
+pub const FXN_EXPANDED_MIN: i64 = 66;
+
+/// The loci the pipeline's repeat catalogs mark autosomal recessive only:
+/// Stranger 0.10.2's bundled GRCh38 catalog, STRchive v2.28.0 (named by
+/// gene, as `og str catalog` names them) and `assets/str_extra_loci.json`.
+/// A saved summary collected before `inheritance` was stored is read
+/// against this list.
+pub const RECESSIVE_LOCI: [&str; 11] = [
+    "CFTR", "CSTB", "EIF4A3", "FXN", "GLS", "NAXE", "PRDM12", "RFC1", "TYMS", "VWA1", "XYLT1",
+];
+
+/// Whether a locus is autosomal recessive: the catalog's `inheritance`
+/// when the summary stored it (every mode AR), else [`RECESSIVE_LOCI`].
+pub fn recessive(l: &Value) -> Result<bool, Malformed> {
+    let inheritance = text_or_empty(l, "inheritance")?;
+    Ok(if inheritance.is_empty() {
+        RECESSIVE_LOCI.contains(&text_or_empty(l, "locus")?.as_str())
+    } else {
+        inheritance.split('/').all(|m| m.trim() == "AR")
+    })
+}
+
 /// Each allele of a recessive repeat, from its whole interval against
 /// both catalog boundaries: `Some(true)` a sized allele whose interval
 /// starts at the pathologic minimum or above, `Some(false)` one whose
@@ -333,7 +356,14 @@ pub fn allele_evidence(l: &Value) -> Result<Vec<Option<bool>>, Malformed> {
     let bound = |k: &str| -> Result<Option<i64>, Malformed> {
         Ok(text_or_empty(l, k)?.trim().parse::<i64>().ok())
     };
-    let (normal_max, path_min) = (bound("normal_max")?, bound("pathologic_min")?);
+    let (normal_max, mut path_min) = (bound("normal_max")?, bound("pathologic_min")?);
+    // FXN: the catalogs' expanded band starts at 51 or 56, but 44-65 GAA
+    // repeats are borderline and an allele causes Friedreich ataxia from 66
+    // (GeneReviews, NBK1281), the bound the summary's clinical reading uses.
+    // A saved summary without that reading is held to it too.
+    if is_str(at(l, "locus")?, "FXN") {
+        path_min = Some(path_min.map_or(FXN_EXPANDED_MIN, |m| m.max(FXN_EXPANDED_MIN)));
+    }
     // A record the caller did not pass (or never filtered) sizes nothing.
     let filtered = !text_or_empty(l, "filter")?.is_empty();
     Ok(counts
@@ -376,13 +406,7 @@ pub fn recessive_text(l: &Value) -> Result<Option<String>, Malformed> {
     if !clinical_status(l)?.is_empty() || !raw.split(',').any(|s| s == "full_mutation") {
         return Ok(None);
     }
-    let inheritance = text_or_empty(l, "inheritance")?;
-    let recessive = if inheritance.is_empty() {
-        matches!(text_or_empty(l, "locus")?.as_str(), "RFC1" | "FXN")
-    } else {
-        inheritance.split('/').all(|m| m.trim() == "AR")
-    };
-    if !recessive {
+    if !recessive(l)? {
         return Ok(None);
     }
     let alleles = allele_evidence(l)?;

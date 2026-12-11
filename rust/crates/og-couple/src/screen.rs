@@ -374,7 +374,14 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
             }
             if let Some(p) = of("eh", s) {
                 let r = findings::repeats(p, s, &list)?;
-                let expanded = r.iter().filter(|f| f.copies > 0 && !f.low).count();
+                // An FXN finding counts only its supported alleles in
+                // `copies`, so one beside an unresolved estimate is counted
+                // both ways; an FMR1 finding's copies can rest on an estimate
+                // without a usable interval, so a low one is unresolved only.
+                let expanded = r
+                    .iter()
+                    .filter(|f| f.copies > 0 && (!f.low || f.fmr1_repeat.is_none()))
+                    .count();
                 let unresolved = r.iter().filter(|f| f.low).count();
                 info.eh = if unresolved == 0 {
                     format!("{expanded} expanded")

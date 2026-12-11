@@ -594,15 +594,9 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             };
             let locus = val(l, "locus");
             let name = text(locus);
-            // The catalog's inheritance decides; a summary without it knows
-            // RFC1 and FXN only.
-            let inheritance = string(l, "inheritance");
-            let recessive = full.is_some()
-                && if inheritance.is_empty() {
-                    matches!(name.as_str(), "RFC1" | "FXN")
-                } else {
-                    inheritance.split('/').all(|m| m.trim() == "AR")
-                };
+            // The catalog's inheritance decides; a summary without it is
+            // read against the catalogs' recessive loci, as the reports do.
+            let recessive = full.is_some() && repeats::recessive(l)?;
             // The reports' rule, allele by allele: only a sized allele of a
             // passing call whose own interval starts at the pathologic
             // minimum supports an expansion.
@@ -1310,24 +1304,66 @@ mod tests {
                     "unsized": [], "intermediate": [], "withheld_by_source": true}}}}"#
             ))
         };
-        let ar = findings_of(&repeat(r#", "inheritance": "AR""#));
-        assert_eq!(ar.len(), 1);
-        assert!(matches!(ar[0].level, Level::Review), "{:?}", ar[0].level);
-        assert!(
-            ar[0].text.contains(
-                "one supported expanded allele and a second allele of normal size are consistent \
-                 with carrier status"
-            ),
-            "{}",
-            ar[0].text
-        );
-        assert!(ar[0].text.contains("both copies"), "{}", ar[0].text);
-        // A dominant locus, or a summary without the field, keeps Stranger's reading.
-        for inheritance in [r#", "inheritance": "AD""#, ""] {
-            let found = findings_of(&repeat(inheritance));
-            assert_eq!(found.len(), 1);
-            assert!(matches!(found[0].level, Level::Act), "{inheritance}");
+        // A saved summary collected before the inheritance was stored reads
+        // CSTB against the catalogs' recessive loci.
+        for inheritance in [r#", "inheritance": "AR""#, ""] {
+            let ar = findings_of(&repeat(inheritance));
+            assert_eq!(ar.len(), 1);
+            assert!(
+                matches!(ar[0].level, Level::Review),
+                "{inheritance} {:?}",
+                ar[0].level
+            );
+            assert!(
+                ar[0].text.contains(
+                    "one supported expanded allele and a second allele of normal size are \
+                     consistent with carrier status"
+                ),
+                "{}",
+                ar[0].text
+            );
+            assert!(ar[0].text.contains("both copies"), "{}", ar[0].text);
         }
+        // A dominant locus keeps Stranger's reading.
+        let found = findings_of(&repeat(r#", "inheritance": "AD""#));
+        assert_eq!(found.len(), 1);
+        assert!(matches!(found[0].level, Level::Act));
+    }
+
+    /// A saved FXN summary from the older collector (no clinical reading,
+    /// no inheritance, Stranger's band from 56): two sized alleles of 60
+    /// and 62 are borderline (44-65 GAA, GeneReviews NBK1281), so the page
+    /// asks for review and never says both copies are expanded. Two sized
+    /// alleles of 66 or more (the control) still reach action.
+    #[test]
+    fn a_saved_borderline_fxn_pair_never_reaches_action() {
+        let repeat = |counts: &str, ci: &str| {
+            parse(&format!(
+                r#""expansions": {{"state": "ok", "data": {{"records": 1, "stranger": true,
+                    "loci": [{{"locus": "FXN", "repeat_count": "{counts}", "status": "full_mutation",
+                    "normal_max": "33", "pathologic_min": "56", "ci": "{ci}",
+                    "sizing": "sized", "allele_sizing": "sized/sized", "zone": ""}}],
+                    "unsized": [], "intermediate": [], "withheld_by_source": true}}}}"#
+            ))
+        };
+        let found = findings_of(&repeat("60/62", "59-61/61-63"));
+        assert_eq!(found.len(), 1);
+        assert!(
+            matches!(found[0].level, Level::Review),
+            "{:?}",
+            found[0].level
+        );
+        assert!(
+            found[0].text.contains("the allele evidence is unresolved")
+                && !found[0]
+                    .text
+                    .contains("both alleles are sized in the expanded range"),
+            "{}",
+            found[0].text
+        );
+        let found = findings_of(&repeat("70/80", "68-72/78-82"));
+        assert_eq!(found.len(), 1);
+        assert!(matches!(found[0].level, Level::Act), "{:?}", found[0].level);
     }
 
     /// Two expansion-sized estimates from a call the caller did not pass
