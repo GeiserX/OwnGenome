@@ -4,62 +4,87 @@
 # docs/design/cache-keys.md). og dev reuse check, in Guard, fails on any
 # other reuse.
 #
-# A step declares the run once, checks, runs its tool, then seals:
+# A step names its run; assets/cache_inputs.tsv declares what the run reads
+# and writes, each a role and a path made from one of the step's variables:
+#
+#   06  norm  res  clinvar  $CLINVAR
+#   06  norm  out  norm     $CLINVAR_NORM
+#
+# The step sets those variables, names the run, checks, runs its tool, then
+# seals:
 #
 #   CACHE_RECIPE=1          # raise it when the command or the output's meaning changes
-#   cache_step 06
+#   cache_step 06 norm      # declares the rows, takes the token
 #   cache_image "$BCFTOOLS_IMAGE"
-#   cache_res clinvar "$CLINVAR"          # a resource shared by every person
-#   cache_out norm "$CLINVAR_NORM"
 #   if cache_hit; then echo "Up to date: ${CLINVAR_NORM}"; else ... run the tool ...; cache_seal; fi
 #
-# cache_hit is true only when every output is the one these inputs make, by
-# content. It writes nothing, so it works on a read-only GENOME_DIR. The first
-# cache_hit after cache_step keeps the key of the inputs in CACHE_TOKEN, so it
-# comes before the step reads anything it derives from its inputs (contigs,
-# targets). A later cache_hit, cache_seal and cache_unchanged stop the step
-# with exit 2 when the inputs no longer have that key: a step never records
-# or writes a result from inputs that changed while it ran
-# (docs/design/cache-keys.md, "Operating assumptions", rule 2). The other
-# declarations of the design (settings, a person's inputs, another step's
-# output, adoption) come with the first step that uses them.
+# cache_step takes the token of the inputs (CACHE_TOKEN: each file, each
+# index beside it, each declared absence, by content and receipt) at once,
+# before the step's own code reads anything. cache_hit is true only when
+# every output is the one these inputs make, by content. It writes nothing,
+# so it works on a read-only GENOME_DIR. cache_hit, cache_seal and
+# cache_unchanged stop the step with exit 2 when the inputs no longer have
+# that token: a step never records or writes a result from inputs that
+# changed while it ran (docs/design/cache-keys.md, "Operating assumptions",
+# rule 2). og dev reuse check fails a read of a known input that the step's
+# rows do not declare. The other declarations of the design (settings,
+# another step's output, adoption) come with the first step that uses them.
 
 CACHE_ARGS=()
 CACHE_TOKEN=
 _CACHE_KEY=
+_CACHE_TABLE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/assets/cache_inputs.tsv"
 
-# cache_step STEP: start the run of STEP, with its CACHE_RECIPE.
+# _cache_stop MESSAGE: stop the step with exit 2.
+_cache_stop() {
+  echo "ERROR: $(basename "$0"): $1" >&2
+  exit 2
+}
+# cache_step STEP RUN: start RUN of STEP with its CACHE_RECIPE, declare its
+# rows of assets/cache_inputs.tsv and take the token. A required input or
+# output whose variable is empty stops the step; an optional one is left
+# out.
 cache_step() {
-  if [ -z "${CACHE_RECIPE:-}" ]; then
-    echo "ERROR: $(basename "$0") sets no CACHE_RECIPE before cache_step" >&2
-    exit 2
-  fi
+  [ -n "${CACHE_RECIPE:-}" ] || _cache_stop "sets no CACHE_RECIPE before cache_step"
+  [ "$#" -eq 2 ] || _cache_stop "cache_step wants STEP and RUN: cache_step $*"
   CACHE_ARGS=(--step "$1" --recipe "$CACHE_RECIPE")
   CACHE_TOKEN=
+  local step run kind role path var suffix value rows=0
+  while IFS=$'\t' read -r step run kind role path || [ -n "$step" ]; do
+    [ "$step" = "$1" ] && [ "$run" = "$2" ] || continue
+    case "$path" in
+      \$\{*\}*) var=${path#??}; suffix=${var#*\}}; var=${var%%\}*} ;;
+      '$'*) var=${path#?}; suffix= ;;
+      *) var= ;;
+    esac
+    case "$var" in
+      '' | [0-9]* | *[!A-Za-z0-9_]*) _cache_stop "assets/cache_inputs.tsv: step $1 run $2: a path wants \$VAR or \${VAR}.suffix: ${path}" ;;
+    esac
+    value=${!var-}
+    case "$kind" in
+      in | res | out) [ -n "$value" ] || _cache_stop "step $1 run $2 names ${role} by \$${var}, which is empty" ;;
+      in-opt | res-opt) [ -n "$value" ] || continue ;;
+      *) _cache_stop "assets/cache_inputs.tsv: step $1 run $2: unknown kind ${kind}" ;;
+    esac
+    CACHE_ARGS+=("--${kind}" "${role}=${value}${suffix}")
+    rows=$((rows + 1))
+  done < "$_CACHE_TABLE"
+  [ "$rows" -gt 0 ] || _cache_stop "cache_step $1 $2 names no run of assets/cache_inputs.tsv"
+  CACHE_TOKEN=$(_cache_og token) || exit 2
 }
 # cache_image REF: a pinned image the step runs.
 cache_image() { CACHE_ARGS+=(--image "$1"); }
-# cache_res ROLE FILE: a resource every person shares (ClinVar, the
-# reference), keyed by its content.
-cache_res() { CACHE_ARGS+=(--res "$1=$2"); }
-# cache_out ROLE FILE: a file the step writes.
-cache_out() { CACHE_ARGS+=(--out "$1=$2"); }
 
-# _cache VERB [ARGS]: og cache VERB with the declared run; exit 2 on a refusal.
-_cache() {
-  local rc=0
-  GENOME_DIR=${GENOME_DIR:-} "$(og_bin)" cache "$@" ${CACHE_ARGS[@]+"${CACHE_ARGS[@]}"} || rc=$?
-  case "$rc" in
-    0|1) return "$rc" ;;
-    *) exit 2 ;;
-  esac
+# _cache_og VERB [ARGS]: og cache VERB with the declared run.
+_cache_og() {
+  GENOME_DIR=${GENOME_DIR:-} "$(og_bin)" cache "$@" ${CACHE_ARGS[@]+"${CACHE_ARGS[@]}"}
 }
 # _cache_key: og cache hit with the declared run. It sets _CACHE_KEY, the
 # first line og prints, and returns 0 or 1; a refusal stops the step with
 # exit 2.
 _cache_key() {
   local rc=0 out
-  out=$(GENOME_DIR=${GENOME_DIR:-} "$(og_bin)" cache hit ${CACHE_ARGS[@]+"${CACHE_ARGS[@]}"}) || rc=$?
+  out=$(_cache_og hit) || rc=$?
   case "$rc" in
     0|1) ;;
     *) exit 2 ;;
@@ -67,40 +92,37 @@ _cache_key() {
   _CACHE_KEY=${out%%$'\n'*}
   return "$rc"
 }
-# _cache_same: stop with exit 2 unless the inputs still have the key of the
-# first cache_hit.
+# _cache_same: stop with exit 2 unless the inputs still have the token
+# cache_step took.
 _cache_same() {
   [ "$_CACHE_KEY" != "$CACHE_TOKEN" ] || return 0
   echo "ERROR: an input of step ${CACHE_ARGS[1]} ($(basename "$0")) changed while it ran." >&2
   echo "  Nothing was recorded from it. Run the step again: it reads the files as they are then." >&2
   exit 2
 }
-# cache_hit: true when every output is the one these inputs make. The first
-# call after cache_step sets CACHE_TOKEN; a later one also stops the step
-# when the inputs changed since. A refusal stops the step with exit 2.
+# _cache_started VERB: stop with exit 2 when no cache_step came before VERB.
+_cache_started() {
+  [ -n "$CACHE_TOKEN" ] || _cache_stop "calls $1 with no cache_step before it"
+}
+# cache_hit: true when every output is the one these inputs make; stops the
+# step when the inputs changed since cache_step, or on a refusal (exit 2).
 cache_hit() {
   local rc=0
+  _cache_started cache_hit
   _cache_key || rc=$?
-  if [ -z "$CACHE_TOKEN" ]; then CACHE_TOKEN=$_CACHE_KEY; else _cache_same; fi
+  _cache_same
   return "$rc"
 }
 # cache_unchanged: stop the step with exit 2 when the inputs changed since
-# the first cache_hit. A step calls it before it writes a result it does not
-# seal.
+# cache_step. A step calls it before it writes a result it does not seal.
 cache_unchanged() {
-  if [ -z "$CACHE_TOKEN" ]; then
-    echo "ERROR: $(basename "$0") calls cache_unchanged with no cache_hit before it" >&2
-    exit 2
-  fi
+  _cache_started cache_unchanged
   _cache_key || true
   _cache_same
 }
-# cache_seal: record that the outputs on disk are the ones the inputs of the
-# first cache_hit make; og cache refuses when they changed since.
+# cache_seal: record that the outputs on disk are the ones the inputs of
+# cache_step make; og cache refuses when they changed since.
 cache_seal() {
-  if [ -z "$CACHE_TOKEN" ]; then
-    echo "ERROR: $(basename "$0") calls cache_seal with no cache_hit before it" >&2
-    exit 2
-  fi
-  _cache seal --token "$CACHE_TOKEN" || exit 2
+  _cache_started cache_seal
+  _cache_og seal --token "$CACHE_TOKEN" || exit 2
 }
