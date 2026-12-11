@@ -59,7 +59,7 @@ docker run --rm \
     "$L/tabix" -f -p vcf diploidSV.vcf.gz' \
   _ "/genome/${REF_FASTA}" "/genome/${SAMPLE}/manta/results/variants"
 
-# Output: diploidSV.vcf.gz (~7-9K structural variants)
+# Output: diploidSV.vcf.gz (the structural variant calls)
 ```
 
 `scripts/04-manta.sh` runs the same three steps. It reads the CPU count from `THREADS` (default 8) and the BAM from `${SAMPLE}/${ALIGN_DIR}/` (default `aligned`). With `MANTA_CALL_REGIONS` set to a bgzipped BED under `GENOME_DIR` (its `.tbi` beside it), Manta calls only those regions (`configManta.py --callRegions`), for example chr1-22, X and Y without the unplaced scaffolds and `chrEBV`. When Manta reported no inversion, the script copies `diploidSV.raw.vcf.gz` to `diploidSV.vcf.gz` instead of starting a container, and says so. Run on a folder that holds Manta's results from before the inversion step, it converts them without calling again.
@@ -84,4 +84,3 @@ The step prints one line with the count of each kind (`Inversion check: ...`). A
 - Raw Manta output is UNFILTERED — most calls are benign
 - **Must run AnnotSV (step 5)** to classify pathogenicity
 - SVs >5MB in short-read WGS are usually artifacts from segmental duplications
-- Typical results: 7,000-9,000 SVs per 30X WGS sample

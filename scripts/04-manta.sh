@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Manta — Structural variant calling (deletions, duplications, inversions, translocations)
 # Input: sorted BAM + GRCh38 reference
-# Output: diploidSV.vcf.gz (~7-9K structural variants per 30X WGS), with
+# Output: diploidSV.vcf.gz (the structural variant calls), with
 #         inversions as SVTYPE=INV records, except a single inversion
 #         junction of 1 Mb or more, which stays a pair of breakend (BND)
 #         records; diploidSV.raw.vcf.gz is Manta's own file, where every
