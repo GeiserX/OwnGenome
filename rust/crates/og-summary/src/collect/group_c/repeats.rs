@@ -247,10 +247,14 @@ fn motif_row(r: &pycompat::csv::DictRow) -> Value {
 /// The entries of the catalog step 09 ran on, from the copy beside its
 /// VCF; none for the catalog inside the image, which step 09 does not copy.
 fn eh_catalog(c: &Ctx<'_>) -> Vec<Value> {
-    let Some(p) = c.find1(format!("expansion_hunter/{}_eh_catalog.json", c.s())) else {
-        return Vec::new();
-    };
-    let Ok(text) = std::fs::read(&p.path).map(String::from_utf8) else {
+    c.find1(format!("expansion_hunter/{}_eh_catalog.json", c.s()))
+        .map_or_else(Vec::new, |p| catalog_entries(std::path::Path::new(&p.path)))
+}
+
+/// The entries of an ExpansionHunter catalog file; none when it is
+/// missing or is not a JSON list.
+pub fn catalog_entries(path: &std::path::Path) -> Vec<Value> {
+    let Ok(text) = std::fs::read(path).map(String::from_utf8) else {
         return Vec::new();
     };
     match text.map(|t| pycompat::json::loads(&t)) {
@@ -281,14 +285,18 @@ fn not_graded(cat: &[Value]) -> IndexMap<String, String> {
 /// The loci that ExpansionHunter sizes past the fragment length only as a
 /// `RareRepeat` with off-target regions, as its bundled catalog has them.
 const RARE_REPEAT_LOCI: [&str; 2] = ["FMR1", "C9ORF72"];
-const FRAGMENT_LIMIT_NOTE: &str = "The repeat catalog step 09 used cannot size an expansion longer than the sequencing fragment, so this estimate is a lower bound: a full mutation can read as premutation or intermediate. Rebuild the catalog with setup.sh --strchive-data and re-run steps 09 and 9b, or confirm with a clinical test.";
+// The pipeline measures no fragment length, so it cannot tell whether an
+// estimate sits at the cap: the note says what cannot be excluded, never
+// that the estimate is a lower bound.
+const FRAGMENT_LIMIT_NOTE: &str = "The repeat catalog step 09 used has no off-target regions for this locus, so ExpansionHunter cannot size an expansion longer than the sequencing fragment. No read spanned this allele, so a larger expansion cannot be excluded: a full mutation can read as premutation or intermediate. Rebuild the catalog with setup.sh --strchive-data and re-run steps 09 and 9b, or confirm with a clinical test.";
 const FRAGMENT_LIMIT_CITATION: &str =
     "https://github.com/Illumina/ExpansionHunter/blob/v5.0.0/docs/04_VariantCatalogFiles.md";
 
-/// Of [`RARE_REPEAT_LOCI`], those the catalog step 09 ran on lists as a
-/// plain repeat or without off-target regions (STRchive catalogs that older
-/// versions of og str catalog wrote, or an EH_CATALOG of the user's).
-fn fragment_limited(cat: &[Value]) -> Vec<String> {
+/// Of FMR1 and C9ORF72, those the catalog step 09 ran on lists as a plain
+/// repeat or without off-target regions (STRchive catalogs that older
+/// versions of og str catalog wrote, or an EH_CATALOG of the user's):
+/// ExpansionHunter sizes them only up to the sequencing fragment.
+pub fn fragment_limited(cat: &[Value]) -> Vec<String> {
     let mut out = Vec::new();
     for e in cat {
         let Value::Object(m) = e else { continue };
@@ -781,11 +789,7 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
             }
         }
     }
-    let catalog = if st.is_some() {
-        eh_catalog(c)
-    } else {
-        Vec::new()
-    };
+    let catalog = eh_catalog(c);
     let ungraded = not_graded(&catalog);
     let limited = fragment_limited(&catalog);
     let mut records = Vec::new();
@@ -1067,6 +1071,17 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                     }
                 }
             }
+        }
+        // Without Stranger the row grades nothing, but its estimate has the
+        // same limit: the raw row carries the note.
+        if st.is_none()
+            && limited.contains(&rep)
+            && sized_against(None)
+                .iter()
+                .any(|z| matches!(z, Sizing::InRepeat | Sizing::FlankingOnly))
+        {
+            item.put("clinical_note", s(FRAGMENT_LIMIT_NOTE));
+            item.put("clinical_citation", s(FRAGMENT_LIMIT_CITATION));
         }
         // The motif keys follow the clinical keys, in the order of the flagged list.
         if rep == "RFC1" && st.is_some() && abnormal {

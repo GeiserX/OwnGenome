@@ -678,7 +678,7 @@ fn clinical_repeat_policy_preserves_unresolved_size_and_excludes_old_refuted_gra
 }
 
 #[test]
-fn a_fragment_capped_fmr1_or_c9orf72_estimate_says_it_is_a_lower_bound() {
+fn a_fragment_capped_fmr1_or_c9orf72_estimate_says_a_larger_expansion_cannot_be_excluded() {
     // A female FMR1 full-mutation carrier on a catalog where FMR1 is a plain
     // Repeat: the expanded allele stops near the fragment length (in-repeat
     // reads only), in the premutation range.
@@ -688,7 +688,10 @@ fn a_fragment_capped_fmr1_or_c9orf72_estimate_says_it_is_a_lower_bound() {
         {"LocusId": "C9ORF72", "LocusStructure": "(CCCCGG)*", "ReferenceRegion": "chr9:27573484-27573546", "VariantType": "Repeat"}]"#;
     const RARE: &str = r#"[{"LocusId": "FMR1", "LocusStructure": "(CGG)*", "ReferenceRegion": "chrX:147912049-147912111", "VariantType": "RareRepeat", "OfftargetRegions": ["chr1:1-100"]},
         {"LocusId": "C9ORF72", "LocusStructure": "(CCCCGG)*", "ReferenceRegion": "chr9:27573484-27573546", "VariantType": "RareRepeat", "OfftargetRegions": ["chr2:1-100"]}]"#;
-    let limit = "cannot size an expansion longer than the sequencing fragment";
+    let limit = "a larger expansion cannot be excluded";
+    // The pipeline measures no fragment length: no estimate is called a
+    // lower bound, at the cap or away from it.
+    let unproven = "lower bound";
     for (catalog, capped) in [(Some(PLAIN), true), (Some(RARE), false), (None, false)] {
         let d = Dir::new("repeat-fragment-capped");
         d.put(
@@ -704,16 +707,64 @@ fn a_fragment_capped_fmr1_or_c9orf72_estimate_says_it_is_a_lower_bound() {
             let row = at(data, &["loci", &i.to_string()]);
             assert_eq!(text(at(row, &["locus"])), *locus);
             assert_eq!(text(at(row, &["clinical_status"])), "uncertain");
+            let note = text(at(row, &["clinical_note"]));
             assert_eq!(
-                text(at(row, &["clinical_note"])).contains(limit),
+                note.contains(limit),
                 capped,
                 "{locus} with catalog {catalog:?}"
             );
+            assert!(!note.contains(unproven), "{note}");
             let flagged = at(data, &["flagged", &i.to_string()]);
             assert_eq!(
                 text(at(flagged, &["clinical_note"])).contains(limit),
                 capped
             );
+        }
+    }
+
+    // A flanking-only estimate far below the cap (40 CGG): nothing shows it
+    // is capped, but no read spanned it, so the same note, still no lower
+    // bound.
+    let d = Dir::new("repeat-fragment-flanking");
+    d.put(
+        "S/expansion_hunter/S_eh_stranger.vcf",
+        "chrX\t147912049\t.\tC\t<STR30>,<STR40>\t.\tPASS\tREPID=FMR1;STR_STATUS=normal,normal\tGT:REPCN:REPCI:SO:ADSP:ADFL:ADIR\t1/2:30/40:30-30/35-45:SPANNING/FLANKING:12/0:0/9:0/0\n",
+    );
+    d.put("S/expansion_hunter/S_eh_catalog.json", PLAIN);
+    let v = summary(&d, None);
+    let row = at(&v, &["sections", "expansions", "data", "loci", "0"]);
+    let note = text(at(row, &["clinical_note"]));
+    assert!(note.contains(limit), "{note}");
+    assert!(!note.contains(unproven), "{note}");
+
+    // Without Stranger (step 9b) the raw rows grade nothing, but carry the
+    // same note on a plain catalog, and none on a RareRepeat one or none.
+    let raw = FMR1.replace(";STR_STATUS=normal,pre_mutation", "")
+        + &C9.replace(";STR_STATUS=normal,full_mutation", "");
+    for (catalog, capped) in [(Some(PLAIN), true), (Some(RARE), false), (None, false)] {
+        let d = Dir::new("repeat-fragment-capped-eh-only");
+        d.put("S/expansion_hunter/S_eh.vcf", &raw);
+        if let Some(cat) = catalog {
+            d.put("S/expansion_hunter/S_eh_catalog.json", cat);
+        }
+        let v = summary(&d, None);
+        let data = at(&v, &["sections", "expansions", "data"]);
+        assert_eq!(at(data, &["stranger"]), &Value::Bool(false));
+        for (i, locus) in ["FMR1", "C9ORF72"].iter().enumerate() {
+            let row = at(data, &["loci", &i.to_string()]);
+            assert_eq!(text(at(row, &["locus"])), *locus);
+            let field = |k: &str| match row {
+                Value::Object(m) => m.get(k).map_or("", text),
+                _ => panic!("not a row: {row:?}"),
+            };
+            assert_eq!(field("clinical_status"), "");
+            let note = field("clinical_note");
+            assert_eq!(
+                note.contains(limit),
+                capped,
+                "{locus} with catalog {catalog:?}"
+            );
+            assert!(!note.contains(unproven), "{note}");
         }
     }
 

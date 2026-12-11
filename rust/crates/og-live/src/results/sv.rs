@@ -1572,4 +1572,79 @@ mod tests {
         );
         assert!(get(shown.extra.get("widget").unwrap(), "interval").is_none());
     }
+
+    /// An FMR1 allele no read spanned, on a catalog where FMR1 is a plain
+    /// Repeat, shows in the live table that a larger expansion cannot be
+    /// excluded: with Stranger and when only ExpansionHunter ran. A
+    /// RareRepeat catalog gives no note. Collected from step 09's files.
+    #[test]
+    fn a_live_unspanned_fmr1_allele_on_a_plain_catalog_says_a_larger_expansion_cannot_be_excluded()
+    {
+        const FMR1: &str = "chrX\t147912049\t.\tC\t<STR30>,<STR150>\t.\tPASS\tREPID=FMR1{status}\tGT:REPCN:REPCI:SO:ADSP:ADFL:ADIR\t1/2:30/150:30-30/140-160:SPANNING/INREPEAT:12/0:4/0:0/30\n";
+        const CATALOG: &str = r#"[{"LocusId": "FMR1", "LocusStructure": "(CGG)*", "ReferenceRegion": "chrX:147912049-147912111", "VariantType": "{kind}"{regions}}]"#;
+        const NOTE: &str = "a larger expansion cannot be excluded";
+        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        for stranger in [true, false] {
+            for (kind, regions, noted) in [
+                ("Repeat", "", true),
+                (
+                    "RareRepeat",
+                    r#", "OfftargetRegions": ["chr1:1-100"]"#,
+                    false,
+                ),
+            ] {
+                let nanos = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos();
+                let d = std::env::temp_dir().join(format!(
+                    "og-live-str-fragment-{}-{nanos}",
+                    std::process::id()
+                ));
+                let eh = d.join("expansion_hunter");
+                std::fs::create_dir_all(&eh).unwrap();
+                let (name, status) = if stranger {
+                    ("S_eh_stranger.vcf", ";STR_STATUS=normal,pre_mutation")
+                } else {
+                    ("S_eh.vcf", "")
+                };
+                std::fs::write(eh.join(name), FMR1.replace("{status}", status)).unwrap();
+                std::fs::write(
+                    eh.join("S_eh_catalog.json"),
+                    CATALOG
+                        .replace("{kind}", kind)
+                        .replace("{regions}", regions),
+                )
+                .unwrap();
+                let input = og_summary::collect::Input {
+                    sample: "S".to_owned(),
+                    sample_dir: d.display().to_string(),
+                    declared_sex: None,
+                    assets: repo.join("assets").display().to_string(),
+                    group: og_summary::collect::Group::All,
+                    tables: repo.join("bin").display().to_string(),
+                };
+                let collected = og_summary::collect::post::collect(&input);
+                let _ = std::fs::remove_dir_all(&d);
+                let json =
+                    pycompat::json::dumps(&collected.unwrap(), &pycompat::json::Dump::default())
+                        .unwrap();
+                let summary = Summary::parse(&json).unwrap();
+                let shown = card("expansions", &summary).unwrap();
+                let table = shown.table.unwrap();
+                let Value::Array(rows) = val(&table, "rows") else {
+                    panic!("{table:?}")
+                };
+                let row = list(&rows[0]);
+                assert_eq!(text(&row[0]), "FMR1");
+                let interpretation = text(&row[2]);
+                assert_eq!(
+                    interpretation.contains(NOTE),
+                    noted,
+                    "stranger {stranger}, {kind}: {interpretation}"
+                );
+                assert!(!interpretation.contains("lower bound"), "{interpretation}");
+            }
+        }
+    }
 }

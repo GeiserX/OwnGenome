@@ -733,6 +733,18 @@ pub fn delly(
 /// FMR1 and FXN alleles in their expanded range (ExpansionHunter).
 pub fn repeats(path: &str, sample: &str, list: &CarrierList) -> Result<Vec<Finding>, Die> {
     let mut out = Vec::new();
+    // Step 09 copies the catalog it ran on beside the VCF
+    // (<id>_eh_catalog.json; the Nextflow couple task stages it beside
+    // <id>_eh.vcf). One that lists FMR1 as a plain repeat sizes it only up
+    // to the sequencing fragment.
+    let capped = path.strip_suffix("_eh.vcf").is_some_and(|stem| {
+        let catalog = og_summary::collect::group_c::catalog_entries(std::path::Path::new(
+            &format!("{stem}_eh_catalog.json"),
+        ));
+        og_summary::collect::group_c::fragment_limited(&catalog)
+            .iter()
+            .any(|l| l == "FMR1")
+    });
     let record = |r: &[&str], column: usize| {
         let locus = info_get(r[7], "VARID")
             .filter(|v| !v.is_empty())
@@ -755,7 +767,18 @@ pub fn repeats(path: &str, sample: &str, list: &CarrierList) -> Result<Vec<Findi
                 .iter()
                 .position(|k| *k == "REPCI")
                 .and_then(|i| vals.get(i));
-            if let Some(finding) = fmr1(cn.copied().unwrap_or("."), ci.copied(), r[6]) {
+            // Which alleles no read spanned, on such a catalog.
+            let unspanned: Vec<bool> = fmt
+                .iter()
+                .position(|k| *k == "SO")
+                .and_then(|i| vals.get(i))
+                .map(|so| {
+                    so.split('/')
+                        .map(|x| capped && matches!(x, "INREPEAT" | "FLANKING"))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Some(finding) = fmr1(cn.copied().unwrap_or("."), ci.copied(), r[6], &unspanned) {
                 out.push(finding);
             }
             return Ok(());
@@ -789,7 +812,10 @@ pub fn repeats(path: &str, sample: &str, list: &CarrierList) -> Result<Vec<Findi
 
 /// Each FMR1 repeat estimate and its own interval, including a repeat
 /// whose interval reaches the expanded range even if its estimate does not.
-fn fmr1(cn: &str, ci: Option<&str>, filter: &str) -> Option<Finding> {
+/// An allele marked in `unspanned` (no read spanned it, on a catalog that
+/// sizes FMR1 only up to the fragment) says so and leaves the call
+/// unresolved: its band is not established.
+fn fmr1(cn: &str, ci: Option<&str>, filter: &str, unspanned: &[bool]) -> Option<Finding> {
     let band = |n: i64| match n {
         0..=44 => "normal range",
         45..=54 => "intermediate range",
@@ -825,9 +851,10 @@ fn fmr1(cn: &str, ci: Option<&str>, filter: &str) -> Option<Finding> {
             continue;
         };
         let interval = reported_interval.filter(|&(lo, hi)| lo <= n && n <= hi);
-        let label = if let Some((lo, hi)) = interval {
+        let capped = unspanned.get(i).copied().unwrap_or(false);
+        let mut label = if let Some((lo, hi)) = interval {
             expanded += u8::from(lo >= 55);
-            premutations += u8::from(lo >= 55 && hi <= 200);
+            premutations += u8::from(lo >= 55 && hi <= 200 && !capped);
             unresolved |= band(lo) != band(hi);
             if band(lo) == band(hi) {
                 format!("{n} CGG ({lo}–{hi}, {})", band(n))
@@ -846,6 +873,13 @@ fn fmr1(cn: &str, ci: Option<&str>, filter: &str) -> Option<Finding> {
                 format!("{n} CGG ({}, no usable interval)", band(n))
             }
         };
+        if capped {
+            unresolved = true;
+            label.push_str(
+                ", not spanned by reads on a catalog that sizes FMR1 only up to the sequencing \
+                 fragment: a larger expansion cannot be excluded",
+            );
+        }
         alleles.push(label);
     }
     if !candidate {
