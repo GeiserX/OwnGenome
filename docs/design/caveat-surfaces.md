@@ -7,8 +7,8 @@ A caveat is an honest limit on one result: "short-read genotype", "construct sit
 The surfaces are:
 - the step report on stdout (`scripts/NN-*.sh`) and the Nextflow task logs and `log.warn` lines;
 - the og-render text and HTML report, and the charts JSON with its tooltips;
-- og-live: the individual, family and couple views, in `og-live/src/results`, `og-live/src/family.rs` and `assets/live/**/*.js`;
-- og-facts, the couple and family outputs (`og-couple`, `og-steps/src/family`), og-mcp's findings tool, `og lookup` and the chromosome map (`og-map`, `assets/live/map.js`).
+- og-live: the individual, family and couple views, in `og-live/src/results`, `og-live/src/family.rs` and `assets/live/**/*.js`, including the home page's "Needs attention" list (`home.js:179-203`), search (`plugins/search.js:66-93`) and the couple summary (`plugins/family.js:67-76`);
+- og-facts, the couple and family outputs (`og-couple`, `og-steps/src/family`), og-mcp's findings tool, `og lookup`, `og report index` (`og-render/src/index.rs`) and the chromosome map (`og-map`, `assets/live/map.js`).
 
 In the review of the science fixes, at least 96 of 379 change requests named this one defect: a caveat on some surfaces and missing on another. Of the 136 fix branches whose last review asked for changes, 44 had at least one such item, and about 21 had only such items. An item counts when it says a surface omits, drops, lacks or shows without something, and names that surface by crate, file or output. The 104 items found named HTML 43 times, og-live 41, stdout 24, Nextflow 23, couple and family 20, og-facts 18 and charts 3. Each fixup added the caveat to one more surface by hand, and the next round found the next gap. One branch needed 12 rounds. The defects have four shapes.
 
@@ -35,13 +35,19 @@ In the review of the science fixes, at least 96 of 379 change requests named thi
 - its `scope`: run, section (a card of `og-render/src/notes.rs:366`), finding, or view (a limit on how one surface draws, such as the map's long-run rule, checked on that surface only);
 - the finding `kinds` it may attach to (`clinvar.hit`, `cpsr.row`, `str.locus`, `cn.locus`, `couple.gene`, `family.segment`, ...);
 - the evidence fields and context keys its function reads, and for a section caveat the `owner` step that prints it;
-- `stdout`: yes, or report-only when its function needs a context that exists only at report time (the secondary-findings preference, `og-summary/src/secondary_findings.rs:5`);
+- `stdout`: yes, or report-only. A row is report-only exactly when its function reads a key of the closed report-time set, today only the secondary-findings preference (`og-summary/src/secondary_findings.rs:5`). Report-only drops the caveat from step stdout and Nextflow logs only, never from og-live or any other reader of summary.json;
 - its text, with named fields such as `{sites}` and `{partner}`.
 
-**The crate.** `rust/crates/og-caveat` depends on `pycompat` only. For each registry row it holds one function from the evidence to `Option<Caveat>`. Its API:
-- `caveats(kind, &dyn Row, &Context) -> Caveats`, where `Row` reads a field by name from a TSV row or a summary.json object, and `Context` holds the run keys (assay, chip, intervals, sex, the secondary-findings preference);
-- `section_caveats(card, &Section, &Context)` and `run_caveats(&Context)`;
+**The crate.** `rust/crates/og-caveat` depends on `pycompat` only. Its API:
+- one typed evidence struct per kind (`ClinvarHit { construct_site, cdna_check, origin, ... }`, `CpsrRow`, `StrLocus`, `RohSection`, ...), and one function per registry row from that struct to `Option<Caveat>`;
+- `caveats(&Evidence, &Context) -> Caveats`, `section_caveats(card, ...)` and `run_caveats(&Context)`. `Context` holds the run keys: assay, chip, intervals, sex and the secondary-findings preference;
+- one rule for the assay, moved here from `og-summary/src/collect/sections.rs:148-174`. A run is an exome when its model type is WES or a capture BED is set. Otherwise the mosdepth summary decides: a `total_region` under half of `total` is a capture. That fallback serves re-renders that have no manifest;
 - `merge(&[&Caveats])` for derived results, and `text(&Caveat)`.
+
+Each kind has two adapters to its evidence struct. The summary.json adapter reads the object the collector wrote. The step-file adapter is the collector's own parse of the step's files, joins included, so no second parser exists. These adapters live in og-summary, beside the parsers:
+- `clinvar.hit`: the hits VCF joined with `*_clinvar_cdna_check.tsv` (`collect/clinvar.rs:284-340,464-465`);
+- `cpsr.row`: the classification table, the cDNA check and the input VCF (`collect/cpsr.rs:274-357`);
+- `str.locus`: the ExpansionHunter and Stranger VCFs; ROH: the `bcftools roh` text.
 
 No crate besides og-caveat holds caveat text or tests a caveat's condition.
 
@@ -55,9 +61,10 @@ No crate besides og-caveat holds caveat text or tests a caveat's condition.
 
 ## 4. Stdout and Nextflow logs
 
-- `og caveat lines --kind K TABLE [--ctx key=value]...` prints `  Caveat: <text>` under each row of TABLE that has caveats. `og caveat section CARD --kind K TABLE [--ctx ...]` prints a card's caveats. `og caveat text ID [--arg k=v]` prints one text for a `log.warn` in `main.nf`. All three read only the files and flags they get, never GENOME_DIR, so a Nextflow task runs them on its staged inputs. A module passes its params as `--ctx` (for example `assay=exome` from `--model_type`).
-- A step that prints a result runs `og caveat lines` on the table it just wrote, or prints through a subcommand that calls the same function. The bash step and its module run the same command, so the two runners print the same lines.
-- The registry names the owner step of each section caveat, whatever `assets/steps.tsv` says. Steps with no `sections` there (09b, 26, 36, 38) own the caveats the registry gives them. The owner prints run caveats, the finding caveats of the results it prints, and the section caveats it owns. A report-only caveat appears in the report surfaces only. A caveat that a step prints today cannot be report-only.
+- `og caveat lines --kind K --file ROLE=PATH... [--ctx key=value]...` prints `  Caveat: <text>` under each result of the kind's step files, read by the kind's step-file adapter: a VCF, a sidecar table or `bcftools roh` text, as the collector reads them (`--file hits=S_clinvar_hits.vcf --file cdna=S_clinvar_cdna_check.tsv`). `og caveat section CARD --file ...` prints a card's caveats. `og caveat text ID [--arg k=v]` prints one text. All three read only the files and flags they get, never GENOME_DIR, so a Nextflow task runs them on its staged inputs. A step passes the run's model type and capture BED as `--ctx`, and the shared assay rule decides.
+- A step that prints a result runs `og caveat lines` on the files it just wrote, or prints through a subcommand that calls the same function. The bash step and its module run the same command, so the two runners print the same lines.
+- The registry names the owner step of each section caveat, whatever `assets/steps.tsv` says. Steps with no `sections` there (09b, 26, 36, 38) own the caveats the registry gives them. The owner prints run caveats, the finding caveats of the results it prints, and the section caveats it owns. A caveat that a step prints today cannot be report-only.
+- A `log.warn` in `main.nf` or `workflows/*.nf` runs on the host, so it takes its text from `og caveat text` through one Groovy helper, as `main.nf:134` already runs `og` on the host. Rule 5 fails a registry text written into a `.nf` file, and the Nextflow e2e cases check the warning lines in the run log.
 
 ## 5. Conformance
 
@@ -69,25 +76,24 @@ No crate besides og-caveat holds caveat text or tests a caveat's condition.
 - JSON (live, facts, charts, og-mcp): the object whose finding key matches. Each live card, finding, table row and gauge is a region;
 - text, HTML and `og lookup`: the result's row or card. The HTML marks each with `data-finding`;
 - stdout and logs: the lines between the result's line and the next result, and for a section caveat the owner step's stdout;
-- `assets/live/**/*.js`: the result's DOM subtree. A harness grown from `tests/live/family_hide_closed.js` adds `DOMParser`, `importNode`, `classList` and click events. It opens each mark panel and `<details>`, and renders each fixture with 1, 3, 4 and 6 findings per section, so the article and list paths both run.
+- `assets/live/**/*.js`: the result's DOM subtree. A harness grown from `tests/live/family_hide_closed.js` adds `DOMParser`, `importNode`, `classList` and click events. It opens each mark panel and `<details>`, and renders each fixture with 1, 3 and 4 findings per section, so every branch of `person.js:635-639` runs (a large article, a small article, the list).
 
 A caveat elsewhere on the page does not count. A fixture serves every caveat of its kind, so a new caveat needs no new fixture.
 
-**The drivers.** Guard's rust job runs the Rust surfaces, `og caveat`, and the node harness. Guard's fake-docker job runs each bash step on fixture tool outputs and checks its stdout. The same job runs each module's script block, rendered with its inputs, with fake tools on PATH, as `tests/test_cpsr_sample_id.sh` does. A drift test compares, for every fixture, the caveats from the step table at step time with those from the collected summary.json.
+**The drivers.** Guard's rust job runs the Rust surfaces, `og caveat`, and the node harness. Guard's fake-docker job runs each bash step on fixture tool outputs and checks its stdout. The same job runs each module's script block, rendered with its inputs, with fake tools on PATH, as `tests/test_cpsr_sample_id.sh` does. A drift test feeds each fixture's raw step files, joins and the capture-BED case included, through the step-file adapter and through og-summary's real collector, then compares the caveats from both.
 
 **It fails when:**
 1. a surface shows a result without one of its caveats, or a derived result without its members' caveats;
 2. a kind has no fixture, or a kind or surface has no row in the surface table, or a row says no and the surface prints that kind;
 3. a JS file under `assets/live/`, an og-live results builder, an og-mcp tool or an `og` subcommand that prints results has no surface;
-4. the step-time and report-time caveats of a fixture differ for a caveat that is not report-only;
+4. the step-time and report-time caveats of a fixture differ for a caveat that is not report-only, or a row is report-only without reading a key of the closed report-time set, or reads such a key without being report-only;
 5. a `&str` constant or literal outside og-caveat names a caveat (`*_NOTE`, `*_CAVEAT`, `*_HOLD`, `*_LIMIT`, `NOTICE`), or is pushed into `limitations`, a `caveat` field or a caveat evidence line, or repeats a registry text. Numbers are out of scope. Page instructions sit on an allowlist with a reason, which stays after the rollout.
 
-**Self-test.** It plants each fault in an archived copy of the tree and requires a failure:
-- the caveat call removed from the og-live CPSR card;
-- a new `FOO_NOTE` text constant, and a caveat echoed in a module;
-- a new kind without surface rows;
-- a trans pair built without `merge`;
-- a `findingLine` that drops caveats.
+**Self-test.** It plants each fault in an archived copy of the tree and requires a failure. `-2-core` plants only faults its own checks can see:
+- a new `FOO_NOTE` text constant, a new kind without surface rows, a new `assets/live` file without a row, and a report-only row without a report-time key;
+- on a synthetic kind and surface with an empty baseline: a dropped caveat, a caveat outside its region, a preview without the full text, and a derived result without `merge`.
+
+Each later PR adds the plants of the surfaces it moves. `-3b` adds the og-live CPSR card and a `findingLine` that drops caveats, `-4` a facts trans pair without `merge`, and `-7` a caveat echoed in a module.
 
 **Baseline.** `tests/caveat-baseline.tsv` lists every site and cell that fails on the day the check lands. A site is a constant or literal (file, item, name). A cell is a red (caveat, kind, surface) triple. The baseline holds no counts and no line numbers. A new failure that is not in the baseline fails at once. A baseline row that now passes, or whose site is gone, also fails, so the list only shrinks. Each rollout PR removes its own rows.
 
@@ -113,13 +119,13 @@ A defect is an instance of this family when its only cause is a caveat present o
 The PRs stack in landing order, each under 90 reviewable files. Goldens under `tests/parity/golden/` and `known.tsv` rows do not count.
 
 1. **`prim-caveat-surfaces-1-design`**: this note.
-2. **`-2-core`** (about 40 files): og-caveat with the registry of every caveat on main, `og caveat`, and `og dev caveat check` with the Rust drivers and the node harness. Also the fixtures of the kinds on main, the wording list, the allowlist, the generated baseline, the Guard wiring and the self-test. Stdout cells start in the baseline.
-3. **`-3a-section-report`** (about 60): section, run and view functions, and og-render's sections calling them.
-4. **`-3b-section-readers`** (about 40): og-live, charts, og-mcp, `og lookup`, og-map, `person.js` and `charts.js` on the same functions. The extra decisions in og-live and charts go. One wording per limit, and a shared caveat shown once per card.
+2. **`-2-core`** (about 40 files): og-caveat with the registry of every caveat on main, `og caveat`, and `og dev caveat check` with the Rust drivers and the node harness. Also one compact fixture for each kind whose surfaces it checks (later kinds land with their area), the wording list, the allowlist, the generated baseline, the Guard wiring and the self-test. Stdout cells start in the baseline.
+3. **`-3a-section-report`** (about 60): section, run and view functions, and og-render's sections calling them. `og-render/src/notes.rs` keeps its constants, so og-live and the charts still build until `-3b` removes them.
+4. **`-3b-section-readers`** (about 45): og-live, charts, og-mcp, `og lookup`, `og report index`, og-map, `person.js`, `home.js`, `plugins/search.js` and `plugins/charts.js` on the same functions. The extra decisions in og-live and charts go. One wording per limit, and a shared caveat shown once per card.
 5. **`-4-clinical`** (about 60): ClinVar, CPSR, ACMG, carrier and phase rows, with facts, chart marks and live cards. Instances `construct_site`, `somatic_origin` and `cftr_5t_tg`.
 6. **`-5-genome`** (about 70): repeats, copy number, SV, PGx, HLA, lineage and ancestry. Instances `htt_interval`, `archaic.unread_runs` and the report side of `cyp21a2_unread_sites`.
-7. **`-6-couple-family`** (about 60): og-couple, the family steps and SVG, live family and couple JSON, and `family-page.js`. Instances `cyp21a2_unread_sites` (live), `partner_not_assessed` and `unverified_parent`.
-8. **`-7-stdout-nextflow`** (about 70, split by step range past 90): `og caveat` in every step and module that prints a result, and the fake-docker and module-script drivers. Instances `small_variant_scope`, `paternal_line` and the stdout side of the couple and CYP21A2 rows.
+7. **`-6-couple-family`** (about 60): og-couple, the family steps and SVG, live family and couple JSON, `family-page.js` and `plugins/family.js`. Instances `cyp21a2_unread_sites` (live), `partner_not_assessed` and `unverified_parent`.
+8. **`-7-stdout-nextflow`** (about 70, split by step range past 90): `og caveat` in every step and module that prints a result, the Groovy helper for `log.warn`, and the fake-docker and module-script drivers. Instances `small_variant_scope`, `paternal_line` and the stdout side of the couple and CYP21A2 rows.
 9. **`-8-close`** (about 10): remove the empty baseline.
 
 ## 8. Branches in flight
