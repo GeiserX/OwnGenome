@@ -240,26 +240,10 @@ jobs:
           echo "tasks: ${total}, CYRIUS tasks: ${cyrius}, option errors: ${bad}"
           [ "$total" -gt 1 ] && [ "$cyrius" -eq 0 ] && [ "$bad" -eq 0 ]
 
-      # Every tool with no container engine: the stubs only touch files. Each
-      # process writes the tag of the image Nextflow gave it (task.container)
-      # into its versions.yml. --pedigree adds the family workflow over the
-      # FASTQ and BAM-only rows (the two DEEPVARIANT gives a gVCF). It is given
-      # here and not in conf/test_all.config, because other runs of the profile
-      # bring their own samplesheet, which the stub pedigree does not name.
-      # --hpo turns on exomiser (step 48) for the one sample it names, for the
-      # same reason here too.
-      - name: Stub run of every tool (test_all profile)
-        if: steps.scope.outputs.run == 'true'
-        timeout-minutes: 10
-        run: |
-          nextflow run main.nf -profile test_all -stub -ansi-log false --outdir "${RUNNER_TEMP}/all-tools" \
-            -work-dir "${RUNNER_TEMP}/all-tools-work" --pedigree assets/stub/pedigree.tsv \
-            --hpo HP:0001250 --exomiser_proband stub_sample --exomiser_data assets/stub/db \
-            --mito_clinvar assets/stub/db/clinvar.vcf.gz
-
-      # og run tasks (rust/crates/og-runlog) reads the traces below: the
-      # toolchain rust/rust-toolchain.toml pins, and og built as guard.yml
-      # builds it.
+      # og on the host: workflows/pgx.nf runs og cache digest at launch for
+      # the inputs of CLINVAR_NORM (OG names it below), and og run tasks
+      # (rust/crates/og-runlog) reads the traces. The toolchain
+      # rust/rust-toolchain.toml pins, and og built as guard.yml builds it.
       - name: Install the toolchain rust/rust-toolchain.toml pins
         if: steps.scope.outputs.run == 'true'
         working-directory: rust
@@ -272,6 +256,36 @@ jobs:
         if: steps.scope.outputs.run == 'true'
         working-directory: rust
         run: OG_TREE_HASH=$(./og.sh tree-hash) cargo build --release --locked -p og
+
+      # CLINVAR_NORM under -resume, with the real Nextflow: a ClinVar file
+      # or reference .fai replaced at the same path, size and time runs it
+      # again, and a byte-identical copy does not.
+      - name: CLINVAR_NORM runs again for a file replaced at the same size and time
+        if: steps.scope.outputs.run == 'true'
+        timeout-minutes: 5
+        env:
+          NF_RESUME_REQUIRE: '1'
+          OG: ${{ github.workspace }}/rust/target/release/og
+        run: bash tests/test_nf_clinvar_norm_resume.sh
+
+      # Every tool with no container engine: the stubs only touch files. Each
+      # process writes the tag of the image Nextflow gave it (task.container)
+      # into its versions.yml. --pedigree adds the family workflow over the
+      # FASTQ and BAM-only rows (the two DEEPVARIANT gives a gVCF). It is given
+      # here and not in conf/test_all.config, because other runs of the profile
+      # bring their own samplesheet, which the stub pedigree does not name.
+      # --hpo turns on exomiser (step 48) for the one sample it names, for the
+      # same reason here too.
+      - name: Stub run of every tool (test_all profile)
+        if: steps.scope.outputs.run == 'true'
+        timeout-minutes: 10
+        env:
+          OG: ${{ github.workspace }}/rust/target/release/og
+        run: |
+          nextflow run main.nf -profile test_all -stub -ansi-log false --outdir "${RUNNER_TEMP}/all-tools" \
+            -work-dir "${RUNNER_TEMP}/all-tools-work" --pedigree assets/stub/pedigree.tsv \
+            --hpo HP:0001250 --exomiser_proband stub_sample --exomiser_data assets/stub/db \
+            --mito_clinvar assets/stub/db/clinvar.vcf.gz
 
       # og recheck --affected names the steps a new ClinVar release changes, from the
       # reads and upstream columns of assets/steps.tsv. The all-tools run again
@@ -286,6 +300,8 @@ jobs:
       - name: A new ClinVar file redoes exactly the steps og recheck names
         if: steps.scope.outputs.run == 'true'
         timeout-minutes: 10
+        env:
+          OG: ${{ github.workspace }}/rust/target/release/og
         run: |
           d="${RUNNER_TEMP}/clinvar-new"; mkdir -p "$d"
           printf '##fileformat=VCFv4.1\n##fileDate=20991231\n' | gzip -c > "${d}/clinvar.vcf.gz"

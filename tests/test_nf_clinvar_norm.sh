@@ -17,9 +17,10 @@
 #      folder that also holds an older release's normalised copy with a newer
 #      time, uses the staged copy of this release (on main it took the old
 #      copy);
-#   3. ClinVar and the reference are inputs of CLINVAR_NORM, so a resumed run
-#      with another release runs it again, and workflows/pgx.nf hands its
-#      output to CLINVAR_SCREEN.
+#   3. ClinVar, the reference and their indexes are inputs of CLINVAR_NORM,
+#      each with its digest from content_id, so a resumed run with another
+#      release runs it again, and workflows/pgx.nf hands its output to
+#      CLINVAR_SCREEN.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -158,6 +159,17 @@ if grep -q 'path(clinvar)' <<<"$inputs" && grep -q 'path(reference)' <<<"$inputs
 else
   fail "CLINVAR_NORM does not take ClinVar and the reference as inputs: ${inputs}"
 fi
+# Each input with its digest, and workflows/pgx.nf gives each one from
+# content_id: a file replaced at the same path, size and time is a new task
+# (tests/test_nf_clinvar_norm_resume.sh runs it under -resume).
+for f in clinvar clinvar_index reference reference_fai; do
+  grep -q "tuple val(${f}_id), path(${f})" <<<"$inputs" || fail "CLINVAR_NORM takes ${f} without its digest: ${inputs}"
+done
+call=$(awk '/CLINVAR_NORM\(/ { c = 1 } c { print } c && /^        \)/ { exit }' "${REPO}/workflows/pgx.nf")
+for ch in ch_clinvar ch_clinvar_index ch_reference ch_reference_fai; do
+  grep -q "^ *${ch}\.map { f -> content_id(f) }" <<<"$call" || fail "workflows/pgx.nf gives CLINVAR_NORM ${ch} without content_id: ${call}"
+done
+[ "$FAILS" -gt 0 ] || pass "every input of CLINVAR_NORM carries its digest, from content_id"
 if awk '/CLINVAR_SCREEN\(/ { s = 1 } s && /CLINVAR_NORM\.out\.norm/ { ok = 1 } s && /^        \)/ { s = 0 } END { exit !ok }' "${REPO}/workflows/pgx.nf"; then
   pass "workflows/pgx.nf hands CLINVAR_NORM's output to CLINVAR_SCREEN"
 else
