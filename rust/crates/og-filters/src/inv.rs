@@ -187,9 +187,13 @@ struct Inv {
     event: Option<Value>,
 }
 
-/// The records (by index) that have their opposite junction: an INV3 and
-/// an INV5 record on one chromosome with POS and END each within
-/// `pair_bp`, or with the same EVENT.
+/// The records (by index) that have their opposite junction. An INV3 and
+/// an INV5 record on one chromosome with the same EVENT pair first: Manta
+/// gives the two junctions of a reciprocal inversion one EVENT. Then each
+/// junction still without a partner pairs with at most one opposite
+/// junction whose POS and END are each within `pair_bp`, nearest first,
+/// unless both carry an EVENT and the two differ: those belong to other
+/// events. A junction left over stays single.
 fn paired(invs: &[Inv], chroms: &[&[u8]], pair_bp: i128) -> Vec<bool> {
     let mut out = vec![false; chroms.len()];
     // INV5 records per chromosome, sorted by POS, for the window search;
@@ -205,28 +209,40 @@ fn paired(invs: &[Inv], chroms: &[&[u8]], pair_bp: i128) -> Vec<bool> {
     for v in fives.values_mut() {
         v.sort_by_key(|b| b.pos);
     }
-    for a in invs.iter().filter(|a| a.side == Side::Three) {
-        let chrom = chroms[a.n];
-        let mark = |b: &Inv, out: &mut Vec<bool>| {
-            out[a.n] = true;
-            out[b.n] = true;
-        };
-        if let Some(v) = fives.get(chrom)
-            && pair_bp >= 0
-        {
-            let from = v.partition_point(|b| b.pos < a.pos - pair_bp);
-            for b in v[from..].iter().take_while(|b| b.pos <= a.pos + pair_bp) {
-                if (a.end - b.end).abs() <= pair_bp {
-                    mark(b, &mut out);
-                }
-            }
-        }
+    let threes = || invs.iter().filter(|a| a.side == Side::Three);
+    for a in threes() {
         if let Some(e) = &a.event
-            && let Some(v) = by_event.get(&(chrom, e))
+            && let Some(v) = by_event.get(&(chroms[a.n], e))
         {
             for b in v {
-                mark(b, &mut out);
+                out[a.n] = true;
+                out[b.n] = true;
             }
+        }
+    }
+    if pair_bp < 0 {
+        return out;
+    }
+    // Every near pair of two junctions still single, then one-to-one,
+    // nearest first (ties in file order).
+    let mut near: Vec<(i128, usize, usize)> = Vec::new();
+    for a in threes().filter(|a| !out[a.n]) {
+        let Some(v) = fives.get(chroms[a.n]) else {
+            continue;
+        };
+        let from = v.partition_point(|b| b.pos < a.pos - pair_bp);
+        for b in v[from..].iter().take_while(|b| b.pos <= a.pos + pair_bp) {
+            let conflict = matches!((&a.event, &b.event), (Some(x), Some(y)) if x != y);
+            if !out[b.n] && !conflict && (a.end - b.end).abs() <= pair_bp {
+                near.push(((a.pos - b.pos).abs() + (a.end - b.end).abs(), a.n, b.n));
+            }
+        }
+    }
+    near.sort_unstable();
+    for (_, a, b) in near {
+        if !out[a] && !out[b] {
+            out[a] = true;
+            out[b] = true;
         }
     }
     out
@@ -548,6 +564,66 @@ mod tests {
         );
         let (_, c) = filter(HEAD, &conv, Bounds::default());
         assert_eq!(c.paired, 2);
+    }
+
+    /// The INV_JUNCTIONS value of each record, by POS.
+    fn junctions(out: &str) -> Vec<(String, String)> {
+        out.lines()
+            .filter(|l| !l.starts_with('#'))
+            .map(|l| {
+                let f: Vec<&str> = l.split('\t').collect();
+                let j = f[7]
+                    .split(';')
+                    .find_map(|k| k.strip_prefix("INV_JUNCTIONS="))
+                    .unwrap_or(".");
+                (f[1].to_owned(), j.to_owned())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_junction_with_its_event_partner_is_not_lent_to_another_event() {
+        // INV5 and the first INV3 share EVENT A; the second INV3, of EVENT B,
+        // lies within 1 kb of the same INV5 and stays one junction.
+        let conv = format!(
+            "{HEAD}{}{}{}",
+            inv("chr1", 1000, 50_000, ":1:0:1:0:0:0", 5, Some("A")),
+            inv("chr1", 1100, 50_100, ":2:0:1:0:0:0", 3, Some("A")),
+            inv("chr1", 1200, 50_200, ":3:0:1:0:0:0", 3, Some("B")),
+        );
+        let (out, c) = filter(HEAD, &conv, Bounds::default());
+        assert_eq!((c.paired, c.single), (2, 1));
+        let s = |p: &str, j: &str| (p.to_owned(), j.to_owned());
+        assert_eq!(
+            junctions(&out),
+            [s("1000", "2"), s("1100", "2"), s("1200", "1")]
+        );
+    }
+
+    #[test]
+    fn near_junctions_pair_one_to_one_nearest_first() {
+        // Two EVENT-less INV3 near one EVENT-less INV5: the nearer pairs.
+        let conv = format!(
+            "{HEAD}{}{}{}",
+            inv("chr1", 1000, 50_000, ":1:0:1:0:0:0", 5, None),
+            inv("chr1", 1500, 50_500, ":2:0:1:0:0:0", 3, None),
+            inv("chr1", 1100, 50_100, ":3:0:1:0:0:0", 3, None),
+        );
+        let (out, c) = filter(HEAD, &conv, Bounds::default());
+        assert_eq!((c.paired, c.single), (2, 1));
+        let s = |p: &str, j: &str| (p.to_owned(), j.to_owned());
+        assert_eq!(
+            junctions(&out),
+            [s("1000", "2"), s("1100", "2"), s("1500", "1")]
+        );
+        // Two different EVENTs never pair by position.
+        let conv = format!(
+            "{HEAD}{}{}",
+            inv("chr1", 1000, 50_000, ":1:0:1:0:0:0", 5, Some("C")),
+            inv("chr1", 1100, 50_100, ":2:0:1:0:0:0", 3, Some("D")),
+        );
+        let (_, c) = filter(HEAD, &conv, Bounds::default());
+        assert_eq!((c.paired, c.single), (0, 2));
     }
 
     #[test]
