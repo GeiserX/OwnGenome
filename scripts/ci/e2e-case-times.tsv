@@ -78,6 +78,7 @@ clinvar-clip-check-1	shard	8	-
 clinvar-combined-allele-1	shard	22	-
 clinvar-conflicting-1	shard	41	-
 clinvar-cpsr-quality-1	shard	5	clinvar-clip-check-1
+clinvar-join-fill-terminal-1	shard	5	-
 clinvar-tier-allele-match	shard	18	-
 cn-engine-1-parity	shard	12	-
 cn-guard-1-mapq0	shard	6	-

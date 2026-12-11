@@ -25,6 +25,7 @@ use og_intervals::fasta::Indexed;
 const SEQ: &str = "GCCTGTAATCCCAGCACTTTGGGAGGCTGAG";
 
 const HEAD: &str = "##fileformat=VCFv4.2\n\
+##contig=<ID=t,length=31>\n\
 ##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n\
 ##FORMAT=<ID=PS,Number=1,Type=Integer,Description=\"Phase set\">\n\
 #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
@@ -273,28 +274,119 @@ fn positions(out: &[String]) -> Vec<u32> {
 
 #[test]
 fn records_from_pairs_at_one_position_stay_sorted_by_the_pos_they_get() {
-    // At 16 on one copy, A>G with AC>A gives the delins AC>G at 16, and AC>A
-    // with AC>C deletes the whole AC, written from the C at 15. Both pairs
-    // start at 16 and the first is found first, so writing them in the
-    // order found put 16 before 15: a VCF that cannot be indexed. (A part
-    // on both copies, 1/1, makes no pair with a part on one, so the pairs
-    // of one POS all come from calls on one copy.) `combined` checks that
-    // prepare, fill and finish write the same records in the same order.
-    let phased = ("GT:PS", "0|1:100");
+    // At 16, in one phase set: on the second copy A>G with AC>ACT gives
+    // AC>GCT at 16, and on the first copy AC>C with AC>A deletes the whole
+    // AC, written from the C at 15. Both pairs start at 16 and the first is
+    // found first, so writing them in the order found put 16 before 15: a
+    // VCF that cannot be indexed. The calls of one copy change nothing of
+    // the other copy's pair, so both pairs are written. `combined` checks
+    // that prepare, fill and finish write the same records in the same
+    // order.
+    let (one, two) = (("GT:PS", "1|0:100"), ("GT:PS", "0|1:100"));
     let out = combined(
         "one-pos",
         &[
-            call((16, "A", "G"), phased.0, phased.1),
-            call((16, "AC", "A"), phased.0, phased.1),
-            call((16, "AC", "C"), phased.0, phased.1),
+            call((16, "A", "G"), two.0, two.1),
+            call((16, "AC", "ACT"), two.0, two.1),
+            call((16, "AC", "C"), one.0, one.1),
+            call((16, "AC", "A"), one.0, one.1),
         ],
     );
     let alleles: Vec<Vec<&str>> = out.iter().map(|r| allele(r)).collect();
     assert_eq!(
         alleles,
-        [["t", "15", "CAC", "C"], ["t", "16", "AC", "G"]],
+        [["t", "15", "CAC", "C"], ["t", "16", "AC", "GCT"]],
         "both records, lowest POS first: {out:?}"
     );
     let pos = positions(&out);
     assert!(pos.windows(2).all(|w| w[0] <= w[1]), "{pos:?}");
+}
+
+/// A third call on the copy inside a pair's span: at 16 on one copy, A>G,
+/// A>AT and AC>A read GT where the reference reads AC, so neither AC>G
+/// (A>G with AC>A) nor AC>AT (A>AT with AC>A) is an allele the copy
+/// carries, and neither is written, in any order of the three records, by
+/// `build` or by prepare, fill and finish. A>G with A>AT, whose span is the
+/// A alone, still gives A>GT: the deleted C is past it. Controls: the third
+/// call on the other copy leaves AC>G; in another phase set it may be on
+/// the same copy, so AC>G is not written.
+#[test]
+fn a_third_call_on_the_copy_inside_the_span_drops_the_pair() {
+    let calls = [(16, "A", "G"), (16, "A", "AT"), (16, "AC", "A")];
+    let orders = [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ];
+    for order in orders {
+        let tag = format!("third-{}{}{}", order[0], order[1], order[2]);
+        let out = combined(&tag, &order.map(|i| call(calls[i], "GT:PS", "0|1:100")));
+        let alleles: Vec<Vec<&str>> = out.iter().map(|r| allele(r)).collect();
+        assert_eq!(alleles, [["t", "16", "A", "GT"]], "{tag}: {out:?}");
+    }
+    // control: the insertion on the other copy
+    let out = combined(
+        "third-other-copy",
+        &[
+            call(SNV, "GT:PS", "0|1:100"),
+            call((16, "A", "AT"), "GT:PS", "1|0:100"),
+            call(DEL, "GT:PS", "0|1:100"),
+        ],
+    );
+    let alleles: Vec<Vec<&str>> = out.iter().map(|r| allele(r)).collect();
+    assert_eq!(alleles, [["t", "16", "AC", "G"]], "{out:?}");
+    // another phase set: it may be the same copy
+    let out = combined(
+        "third-other-set",
+        &[
+            call(SNV, "GT:PS", "0|1:100"),
+            call((16, "A", "AT"), "GT:PS", "0|1:200"),
+            call(DEL, "GT:PS", "0|1:100"),
+        ],
+    );
+    assert!(out.is_empty(), "{out:?}");
+}
+
+/// A pair whose span ends at the last base of the sequence (31 bases): A>T
+/// and AG>A at 30 are AG>T. `prepare` asks the fill for the base before the
+/// span and the span only, as no base follows it: asking one past the end
+/// makes `bcftools +fill-from-fasta` stop (htslib fetches fewer bases than
+/// asked for). The fill here takes the bases as the plugin does and fails
+/// the same way on a request past the end.
+#[test]
+fn a_pair_that_ends_at_the_last_base_asks_for_no_base_past_it() {
+    let calls = [
+        call((30, "A", "T"), "GT:PS", "0|1:100"),
+        call((30, "AG", "A"), "GT:PS", "0|1:100"),
+    ];
+    let out = combined("terminal", &calls);
+    let alleles: Vec<Vec<&str>> = out.iter().map(|r| allele(r)).collect();
+    assert_eq!(alleles, [["t", "30", "AG", "T"]], "{out:?}");
+    let mut prep = Vec::new();
+    join::join(
+        Mode::Prepare,
+        WINDOW,
+        (HEAD.to_owned() + &calls.concat()).as_bytes(),
+        &mut prep,
+    )
+    .unwrap();
+    let cand = records(&String::from_utf8(prep).unwrap());
+    assert_eq!(cand.len(), 1, "{cand:?}");
+    let f: Vec<&str> = cand[0].split('\t').collect();
+    assert_eq!((f[1], f[3]), ("29", "NNN"), "{cand:?}");
+    // A sequence whose length the header does not declare: prepare cannot
+    // bound the request, so it writes no candidate for such a pair.
+    let bare = HEAD.replace("##contig=<ID=t,length=31>\n", "");
+    let mut prep = Vec::new();
+    join::join(
+        Mode::Prepare,
+        WINDOW,
+        (bare + &calls.concat()).as_bytes(),
+        &mut prep,
+    )
+    .unwrap();
+    assert!(records(&String::from_utf8(prep).unwrap()).is_empty());
 }

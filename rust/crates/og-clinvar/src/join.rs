@@ -20,6 +20,10 @@
 //! pair can sit on the two copies) and their changes neither overlap nor
 //! touch any place an indel in a repeat could also be written at. The
 //! combined allele then spans both REFs, trimmed to its shortest VCF form.
+//! It is not written when a third call that can be on the same copy
+//! changes a base of that span or inserts inside it (A>G, A>AT and AC>A
+//! on one copy read GT, not the G of the pair AC>G): the pair alone would
+//! name an allele the copy does not carry.
 //!
 //! The combined record carries the GT (and PS) of the pair and, for each of
 //! GQ and DP, the weaker part's value ([`crate::hap::weakest`]): `0` when a
@@ -112,6 +116,8 @@ pub enum Mode<'a> {
 
 /// One record that can still pair with a later one.
 struct Part {
+    /// The call's place in the input, to tell it from a [`Seen`] call.
+    id: u64,
     pos: i64,
     end: i64,
     ref_: Vec<u8>,
@@ -130,6 +136,10 @@ struct Pair {
     second: (i64, Vec<u8>, Vec<u8>),
     /// Bases from the first part's end to the second's start.
     d: i64,
+    /// For parts whose REF spans overlap, whether a base follows the span
+    /// on its sequence: the candidate `prepare` writes reads it only then,
+    /// so the fill never asks for a base past the end of the sequence.
+    after: bool,
     fmt: Vec<u8>,
     smp: Vec<u8>,
 }
@@ -180,13 +190,13 @@ impl Pair {
     }
 
     /// The candidate line `prepare` writes. For parts whose REF spans
-    /// overlap, REF is `N` over both spans and one base on each side (see
-    /// [`Pair::lead`]) and ALT a lone `N`: `finish` builds the allele from
-    /// the parts and the filled bases.
+    /// overlap, REF is `N` over both spans and one base on each side that
+    /// the sequence has (see [`Pair::lead`] and `after`) and ALT a lone `N`:
+    /// `finish` builds the allele from the parts and the filled bases.
     fn prepare(&self) -> Vec<u8> {
         let info = [&b"PGP_JOIN_SEQ=.;PGP_JOINED_FROM="[..], &self.joined_from()].concat();
         if self.d < 1 {
-            let ref_ = vec![b'N'; (self.lead() + self.span() + 1) as usize];
+            let ref_ = vec![b'N'; (self.lead() + self.span() + i64::from(self.after)) as usize];
             return self.line(self.first.0 - self.lead(), &ref_, b"N", &info);
         }
         let n = vec![b'N'; (self.d - 1) as usize];
@@ -448,6 +458,69 @@ fn joinable_overlap(hap: &Hap, first: (i64, &[u8], &[u8]), second: (i64, &[u8], 
     one_copy && apart(&Edit::of(0, &r1, &a1), &Edit::of(off, &r2, &a2), None)
 }
 
+/// A call already read, for the check of a pair whose REF spans overlap:
+/// its change to the reference ([`Edit`], in sequence positions) and its
+/// signature.
+struct Seen {
+    id: u64,
+    end: i64,
+    start: i64,
+    stop: i64,
+    insertion: bool,
+    hap: Hap,
+}
+
+impl Seen {
+    /// Whether the call changes a base of the span `lo..hi` or inserts
+    /// strictly inside it. A change that only touches an edge leaves the
+    /// span's bases as the pair says.
+    fn changes(&self, lo: i64, hi: i64) -> bool {
+        if self.insertion {
+            lo < self.start && self.start < hi
+        } else {
+            self.start < hi && self.stop > lo
+        }
+    }
+}
+
+/// Whether a call with signature `other` can be on a copy that carries the
+/// pair with signature `pair`: always, unless both are phased in one phase
+/// set and no haplotype carries an ALT of both.
+fn may_share_copy(pair: &Hap, other: &Hap) -> bool {
+    match (pair, other) {
+        (Hap::Phased { ps: p, alleles: a }, Hap::Phased { ps: q, alleles: b }) if p == q => {
+            split(a, b'|')
+                .into_iter()
+                .zip(split(b, b'|'))
+                .any(|(x, y)| x != b"0" && y != b"0")
+        }
+        _ => true,
+    }
+}
+
+/// A written pair whose REF spans overlap, still open to a later call
+/// that changes its span (see [`Seen`]).
+struct Open {
+    key: (i64, u64),
+    lo: i64,
+    hi: i64,
+    hap: Hap,
+}
+
+/// The length `##contig=<ID=…,length=…>` declares, with the contig's name.
+fn contig_length(line: &[u8]) -> Option<(Vec<u8>, i64)> {
+    let inner = line.strip_prefix(b"##contig=<")?.strip_suffix(b">")?;
+    let (mut id, mut length) = (None, None);
+    for field in split(inner, b',') {
+        if let Some(v) = field.strip_prefix(b"ID=") {
+            id = Some(v.to_vec());
+        } else if let Some(v) = field.strip_prefix(b"length=") {
+            length = whole(v).map(|n| n as i64);
+        }
+    }
+    Some((id?, length?))
+}
+
 /// Only these bases can be joined: no symbolic allele, no `*`, no `.`.
 fn plain(allele: &[u8]) -> bool {
     !allele.is_empty() && allele.iter().all(|c| b"ACGTNacgtn".contains(c))
@@ -536,7 +609,15 @@ fn flush(
 /// bases starts after them. A pair is never written before its first part's
 /// POS less one, and every later pair starts at or after the first part a
 /// later record can still pair with, so the records before that part's POS
-/// are written as soon as it is known.
+/// are written as soon as it is known. A pair whose REF spans overlap is
+/// held until the input passes its span, as a later call can still change
+/// it; one that such a call changes is dropped.
+///
+/// With `prepare`, the candidate of a pair whose REF spans overlap reads
+/// the base after the span only when the `##contig` line of its sequence
+/// declares a length past it; a sequence with no declared length gives no
+/// such candidate, as the fill would fail on a base past its end. `build`
+/// reads the lengths from the FASTA.
 pub fn join(
     mut mode: Mode<'_>,
     window: u64,
@@ -552,6 +633,9 @@ pub fn join(
     let mut parts: Vec<Part> = Vec::new();
     let mut pending: BTreeMap<(i64, u64), Vec<u8>> = BTreeMap::new();
     let mut found = 0u64;
+    let mut lengths: HashMap<Vec<u8>, i64> = HashMap::new();
+    let (mut seen, mut open): (Vec<Seen>, Vec<Open>) = (Vec::new(), Vec::new());
+    let mut id = 0u64;
     // How the header defines FORMAT/GQ and FORMAT/DP.
     let (mut has_gq, mut has_dp) = (Declared::Absent, Declared::Absent);
     let mut line = Vec::new();
@@ -559,6 +643,9 @@ pub fn join(
         if line.starts_with(b"##") {
             has_gq = Declared::of_line(&line, b"GQ").unwrap_or(has_gq);
             has_dp = Declared::of_line(&line, b"DP").unwrap_or(has_dp);
+            if let Some((name, n)) = contig_length(&line) {
+                lengths.insert(name, n);
+            }
             if !is_pgp_info(&line) {
                 if in_header {
                     header.push(line.clone())
@@ -598,6 +685,8 @@ pub fn join(
         if chrom.as_deref().is_none_or(|x| !same(x, c)) {
             flush(&mut pending, None, out)?;
             parts.clear();
+            seen.clear();
+            open.clear();
             chrom = Some(c.to_vec());
         }
         let (ref_, alt) = (nth(&f, 4), nth(&f, 5));
@@ -620,6 +709,25 @@ pub fn join(
             .filter(|value| !matches!(*value, b"" | b"." | b"PASS"));
         let end = pos + ref_.len() as i64 - 1;
         let chrom_now = chrom.clone().unwrap_or_default();
+        id += 1;
+        let edit = Edit::of(pos as usize, &upper(ref_), &upper(alt));
+        let call = Seen {
+            id,
+            end,
+            start: edit.start as i64,
+            stop: edit.end as i64,
+            insertion: edit.insertion(),
+            hap: hap.clone(),
+        };
+        // A pair written before this call whose span it changes is no
+        // allele of the copy; a pair this call starts past is settled.
+        open.retain(|o| {
+            if call.changes(o.lo, o.hi) && may_share_copy(&o.hap, &call.hap) {
+                pending.remove(&o.key);
+                return false;
+            }
+            o.hi > pos
+        });
         for b in &parts {
             let d = pos - b.end;
             if d > window || b.hap != hap {
@@ -640,16 +748,43 @@ pub fn join(
                 smp.push(b':');
                 smp.extend_from_slice(filter);
             }
-            let pair = Pair {
+            let mut pair = Pair {
                 chrom: chrom_now.clone(),
                 first: (b.pos, b.ref_.clone(), b.alt.clone()),
                 second: (pos, ref_.to_vec(), alt.to_vec()),
                 d,
+                after: true,
                 fmt,
                 smp,
             };
+            let (lo, hi) = (b.pos, b.pos + pair.span());
+            if d < 1 {
+                // A third call on the copy inside the span: the copy does
+                // not read the pair's allele there.
+                if seen
+                    .iter()
+                    .any(|x| x.id != b.id && x.changes(lo, hi) && may_share_copy(&hap, &x.hap))
+                {
+                    continue;
+                }
+                if !build {
+                    match lengths.get(&chrom_now) {
+                        Some(&n) if hi - 1 <= n => pair.after = hi - 1 < n,
+                        _ => continue,
+                    }
+                }
+            }
             if let Some(rec) = record(&pair, &mut mode, samples)? {
-                pending.insert((pos_of(&rec), found), rec);
+                let key = (pos_of(&rec), found);
+                pending.insert(key, rec);
+                if d < 1 {
+                    open.push(Open {
+                        key,
+                        lo,
+                        hi,
+                        hap: hap.clone(),
+                    });
+                }
             }
             found += 1;
         }
@@ -658,6 +793,7 @@ pub fn join(
         // a later pair is written at that part's POS less one or after it.
         parts.retain(|b| b.end >= pos - window);
         parts.push(Part {
+            id,
             pos,
             end,
             ref_: ref_.to_vec(),
@@ -668,7 +804,18 @@ pub fn join(
             dp: dp.map(<[u8]>::to_vec),
             failed_filter: failed_filter.map(<[u8]>::to_vec),
         });
-        flush(&mut pending, Some(parts[0].pos), out)?;
+        seen.push(call);
+        // A call can still change a later pair's span, which starts at a
+        // kept part, or an open pair's span.
+        let from = open
+            .iter()
+            .map(|o| o.lo)
+            .chain(parts.iter().map(|b| b.pos))
+            .min()
+            .unwrap_or(pos);
+        seen.retain(|x| x.end + 1 >= from);
+        let held = open.iter().map(|o| o.key.0).min().unwrap_or(i64::MAX);
+        flush(&mut pending, Some(parts[0].pos.min(held)), out)?;
     }
     for h in header.drain(..) {
         put(out, &h)?;
