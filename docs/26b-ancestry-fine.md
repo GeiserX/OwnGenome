@@ -12,7 +12,7 @@ Step 26b skipped: no fine-grained ancestry panel at <genome_dir>/reference/ances
 
 ## Why
 
-[Step 26](26-ancestry.md) names the most similar of five continental groups of the 1000 Genomes Project. It gives no fractions and cannot tell a mix of two groups from a person between them. The methods behind the fractions and the painting of commercial ancestry tests are open; what differs is the reference panel. This step uses an open panel of 80 populations and open tools, so you can see the result and also where it stops being supported.
+[Step 26](26-ancestry.md) names the most similar of the five 1000 Genomes super-populations (one of them, AMR, is admixed American, not continental). It gives no fractions and cannot tell a mix of two groups from a person between them. The methods behind the fractions and the painting of commercial ancestry tests are open; what differs is the reference panel. This step uses an open panel of 80 populations and open tools, so you can see the result and also where it stops being supported.
 
 ## Tools
 

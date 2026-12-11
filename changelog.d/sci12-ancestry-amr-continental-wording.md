@@ -1,0 +1,1 @@
+- The ancestry guide now calls the five reference groups 1000 Genomes super-populations, says AMR is admixed American rather than continental, and names the populations the panel lacks.
