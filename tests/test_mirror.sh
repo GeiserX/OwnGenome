@@ -644,4 +644,59 @@ pg none
 if [ "$RC" -ne 0 ] && [ ! -e "${T}/pg/out" ]; then ok "pinned_get: a source whose bytes moved off the pin: red"
 else cat "${T}/pg-none.out"; no "pinned_get: a source off its pin must be red"; fi
 
+# --- pypgx_bundle (tests/e2e/lib.sh): step 32 accepts the unpacked archive -----
+# The archive of the tag has no .git; step 32 runs `git describe --tags` on the
+# bundle and refuses anything but PYPGX_BUNDLE_VERSION. Red control: before
+# pypgx_bundle tagged its unpacked copy, the describe came back empty.
+mkdir -p "${T}/pb/src/pypgx-bundle-x/1kgp" "${T}/pb/mirror/fetch" "${T}/pb/work" "${T}/pb/genome/reference"
+printf 'panel\n' > "${T}/pb/src/pypgx-bundle-x/1kgp/panel.txt"
+tar -czf "${T}/pb/b.tar.gz" -C "${T}/pb/src" pypgx-bundle-x
+SPB=$(sha "${T}/pb/b.tar.gz")
+cp "${T}/pb/b.tar.gz" "${T}/pb/mirror/fetch/sha256-${SPB}"
+RC=0
+# shellcheck disable=SC2016  # the inner bash expands its own variables
+env REPO="$REPO" GENOME_DIR="${T}/pb/genome" SAMPLE=s FIXTURE_DIR="${T}/pb" E2E_WORK="${T}/pb/work" E2E_NOTES="${T}/pb/notes" \
+  E2E_MIRROR_CACHE="${T}/pb/mirror" FAKE_LOG="${T}/pb.urls" SPB="$SPB" bash -c '
+  . "${REPO}/tests/e2e/lib.sh"
+  PYPGX_BUNDLE_SHA256=$SPB
+  pypgx_bundle "$PYPGX_BUNDLE_VERSION" "${GENOME_DIR}/reference/pypgx-bundle"' > "${T}/pb.out" 2>&1 || RC=$?
+B="${T}/pb/genome/reference/pypgx-bundle"
+PBV=$(sed -n 's/^PYPGX_BUNDLE_VERSION=//p' "${REPO}/versions.env" | tr -d "\"'")
+TAG=$(git -c safe.directory="$B" -C "$B" describe --tags 2> /dev/null || true)
+# shellcheck disable=SC2016  # the grep pattern is step 32's literal line
+if [ "$RC" -eq 0 ] && [ -s "${B}/1kgp/panel.txt" ] && [ -n "$PBV" ] && [ "$TAG" = "$PBV" ] && [ ! -s "${T}/pb.urls" ] \
+  && grep -q 'BUNDLE_TAG=$(git -c safe.directory="$PYPGX_BUNDLE" -C "$PYPGX_BUNDLE" describe --tags' "${REPO}/scripts/32-pypgx.sh"; then
+  ok "pypgx_bundle: the checked archive from the mirror folder unpacks to a bundle whose git describe --tags is ${PBV}, as step 32 checks"
+else cat "${T}/pb.out"; no "pypgx_bundle: step 32's tag check must accept the unpacked bundle (describe '${TAG}', want '${PBV}')"; fi
+
+# --- get of tests/e2e/exomiser-1.sh: a partial file left in place -------------
+# A partial download left at the destination must not hide the checked copy
+# in the mirror folder: with the source down, get still finishes from the
+# mirror. Red control: before the fix get skipped the mirror copy whenever
+# the destination was non-empty, then failed against the dead source.
+mkdir -p "${T}/xg/mirror/fetch"
+printf 'exomiser test release\n' > "${T}/xg/rel.zip"
+SXG=$(sha "${T}/xg/rel.zip")
+cp "${T}/xg/rel.zip" "${T}/xg/mirror/fetch/sha256-${SXG}"
+head -c 5 "${T}/xg/rel.zip" > "${T}/xg/dest.zip"
+awk '/^get\(\) \{/, /^}/' "${REPO}/tests/e2e/exomiser-1.sh" > "${T}/xg/get.sh"
+# get checks with GNU `sha256sum -c --status` (the runner's); a stand-in
+# keeps the test running where sha256sum lacks --status (macOS).
+mkdir -p "${T}/xg/bin"
+cat > "${T}/xg/bin/sha256sum" <<'EOF'
+#!/usr/bin/env bash
+[ "$*" = "-c --status" ] || exit 2
+read -r want f
+[ "$(shasum -a 256 "$f" 2> /dev/null | cut -d' ' -f1)" = "$want" ]
+EOF
+chmod +x "${T}/xg/bin/sha256sum"
+RC=0
+# shellcheck disable=SC2016  # the inner bash expands its own variables
+env E2E_MIRROR_CACHE="${T}/xg/mirror" FAKE_DOWN=live.test PATH="${T}/xg/bin:${PATH}" XG="${T}/xg" SXG="$SXG" bash -c '
+  . "${XG}/get.sh"
+  get https://live.test/rel.zip "$SXG" "${XG}/dest.zip"' > "${T}/xg.out" 2>&1 || RC=$?
+if [ -s "${T}/xg/get.sh" ] && [ "$RC" -eq 0 ] && [ "$(sha "${T}/xg/dest.zip")" = "$SXG" ]; then
+  ok "exomiser-1 get: a partial file at the destination is replaced by the mirror folder's checked copy, the source down"
+else cat "${T}/xg.out"; no "exomiser-1 get: a partial file at the destination must be replaced from the mirror folder"; fi
+
 exit "$failed"
