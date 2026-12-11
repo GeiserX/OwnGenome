@@ -121,7 +121,7 @@ So at the depth of a usual 30x genome, a clone has to hold about 14% of the alle
 | `chip/${SAMPLE}_chip.gff3`, `chip/${SAMPLE}_chip.bed` | the transcripts and exons it called on (the bash step) |
 | `chip/${SAMPLE}_chip_contamination.table` | CalculateContamination's estimate, with the common-sites VCF (the bash step) |
 
-Both reports show a "Clonal Haematopoiesis (CHIP)" section: the calls, the stated read-support limit, the genes that are not covered, and how many other changes were listed.
+Both reports show a "Clonal Haematopoiesis (CHIP)" section: the calls, the `same_codon` changes held for review (their count, then each one with its note), the stated read-support limit, the genes that are not covered, and how many other changes were listed. A sample whose only candidates are held reads "No CHIP call counted, but the changes below are held for review." instead of "No CHIP call.". The live view shows the held changes on the CHIP card, with a review finding for each.
 
 ## Runtime
 

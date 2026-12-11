@@ -959,6 +959,7 @@
    "note": null,
    "data": {
     "calls": [],
+    "same_codon": [],
     "other": 0,
     "genes": [
      {

@@ -12,11 +12,36 @@ use crate::{html, text};
 const PATH: &str = "sections.chip.data";
 
 fn calls<'a>(d: &Section<'a>) -> Result<&'a [Value], Malformed> {
-    match d.get("calls")? {
+    list(d, "calls")
+}
+
+/// The changes held for review because another passing change shares
+/// their codon; a summary from before the key has none.
+pub fn held<'a>(d: &Section<'a>) -> Result<&'a [Value], Malformed> {
+    list(d, "same_codon")
+}
+
+fn list<'a>(d: &Section<'a>, key: &str) -> Result<&'a [Value], Malformed> {
+    match d.get(key)? {
         None => Ok(&[]),
         Some(Value::Array(a)) => Ok(a),
-        Some(_) => Err(Malformed(format!("{PATH}.calls is not a list"))),
+        Some(_) => Err(Malformed(format!("{PATH}.{key} is not a list"))),
     }
+}
+
+/// One call's line: the gene, the change, its reads and its note.
+fn call_line(c: &Value, key: &str) -> Result<String, Malformed> {
+    let p = format!("{PATH}.{key}[]");
+    let f = |k: &str| need(c, k, &p).and_then(py);
+    Ok(format!(
+        "{} {}: VAF {} ({} of {} reads), {}",
+        f("gene")?,
+        f("protein_change")?,
+        f("vaf")?,
+        f("alt_reads")?,
+        f("depth")?,
+        f("note")?
+    ))
 }
 
 /// `f"{x:.0f}"` of a number of the summary.
@@ -75,26 +100,29 @@ fn assessable_shares(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
 }
 
 /// The CHIP section's lines, the same in both reports, without the caveat:
-/// the calls, the detection limit, the genes too shallow to read and the
+/// the calls, the changes held for review, the detection limit, the genes too shallow to read and the
 /// table of the other changes.
 pub fn lines(d: &Section<'_>, sample: &str) -> Result<Vec<String>, Malformed> {
     let mut out = Vec::new();
     let calls = calls(d)?;
     for c in calls {
-        let p = format!("{PATH}.calls[]");
-        let f = |k: &str| need(c, k, &p).and_then(py);
-        out.push(format!(
-            "{} {}: VAF {} ({} of {} reads), {}",
-            f("gene")?,
-            f("protein_change")?,
-            f("vaf")?,
-            f("alt_reads")?,
-            f("depth")?,
-            f("note")?
-        ));
+        out.push(call_line(c, "calls")?);
     }
-    if calls.is_empty() {
+    let held = held(d)?;
+    if calls.is_empty() && held.is_empty() {
         out.push("No CHIP call.".to_owned());
+    } else if calls.is_empty() {
+        out.push("No CHIP call counted, but the changes below are held for review.".to_owned());
+    }
+    if !held.is_empty() {
+        out.push(format!(
+            "Held for review, not counted: {} change{} sharing a codon with another change. What the reads carry depends on whether the changes sit on the same copy.",
+            held.len(),
+            if held.len() == 1 { "" } else { "s" }
+        ));
+        for c in held {
+            out.push(format!("Held for review: {}", call_line(c, "same_codon")?));
+        }
     }
     let shares = assessable_shares(d)?;
     out.push(read_support_line(d, !shares.is_empty())?);
@@ -163,6 +191,13 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             "CHIP calls".to_owned(),
             Inline::Text(calls(&d)?.len().to_string()),
         ));
+        let held = held(&d)?;
+        if !held.is_empty() {
+            card.body.push(Line::Stat(
+                "Held for review (same codon)".to_owned(),
+                Inline::Text(held.len().to_string()),
+            ));
+        }
         card.body
             .extend(lines(&d, &sample)?.into_iter().map(Line::Para));
     }

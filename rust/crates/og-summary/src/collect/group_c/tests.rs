@@ -53,6 +53,32 @@ fn chip_nan_depth_is_unreadable() {
     assert_eq!(at(chip, &["data"]), &Value::Object(Default::default()));
 }
 
+/// A same_codon row is held for review apart from the calls and from the
+/// other changes, with the note that names its codon.
+#[test]
+fn chip_same_codon_rows_are_held_not_counted_as_other() {
+    let d = Dir::new("c-chip-held");
+    d.put(
+        "S/chip/S_chip.tsv",
+        "gene\tprotein_change\tvaf\talt_reads\tdepth\tstatus\tnote\n\
+         JAK2\tV617F\t0.080\t4\t50\tsame_codon\tfall in codon 617\n\
+         TET2\tQ1200H\t0.100\t5\t50\tother_change\toutside\n",
+    );
+    d.put(
+        "S/chip/S_chip_depth.tsv",
+        "gene\tmean_depth\tdetection_limit_vaf\tstatus\nJAK2\t50\t0.08\tcovered\n",
+    );
+    let v = summary(&d, None);
+    let chip = at(&v, &["sections", "chip", "data"]);
+    assert_eq!(at(chip, &["calls"]), &Value::Array(Vec::new()));
+    assert_eq!(text(at(chip, &["same_codon", "0", "gene"])), "JAK2");
+    assert_eq!(
+        text(at(chip, &["same_codon", "0", "note"])),
+        "fall in codon 617"
+    );
+    assert_eq!(at(chip, &["other"]), &Value::Int(1));
+}
+
 #[test]
 fn chip_infinity_only_fails_when_the_median_is_nonfinite() {
     let d = Dir::new("c-chip-inf");

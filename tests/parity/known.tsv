@@ -799,3 +799,12 @@ chip	report-table	S_chip.tsv	two changes that passed the filters in one codon ar
 chip	report-table	stdout	two changes that passed the filters in one codon are listed as same_codon for review, not counted from either record alone
 chip	report-overlap	S_chip.tsv	two changes that passed the filters in one codon are listed as same_codon for review, not counted from either record alone
 chip	report-overlap	stdout	two changes that passed the filters in one codon are listed as same_codon for review, not counted from either record alone
+# CHIP: the summary keeps same_codon rows as their own list, held for review;
+# a run without such a row now writes "same_codon": [].
+summary-collect	c-full	full.json	the summary carries the CHIP changes held for review (same_codon) on their own, apart from the other changes
+summary-collect	c-float-inf	float-inf.json	the summary carries the CHIP changes held for review (same_codon) on their own, apart from the other changes
+summary-collect	c-float--inf	float--inf.json	the summary carries the CHIP changes held for review (same_codon) on their own, apart from the other changes
+summary-collect	c-nf	nf.json	the summary carries the CHIP changes held for review (same_codon) on their own, apart from the other changes
+summary-collect	all	all.json	the summary carries the CHIP changes held for review (same_codon) on their own, apart from the other changes
+summary-collect	all-nf	all-nf.json	the summary carries the CHIP changes held for review (same_codon) on their own, apart from the other changes
+summary-collect	all-history	all-history.json	the summary carries the CHIP changes held for review (same_codon) on their own, apart from the other changes

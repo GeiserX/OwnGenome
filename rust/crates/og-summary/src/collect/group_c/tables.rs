@@ -1309,6 +1309,15 @@ pub fn chip(c: &Ctx<'_>) -> Out {
         .filter(|r| r.get("status").flatten() == Some("chip"))
         .map(|r| dots(r, &need))
         .collect();
+    // A change that shares its codon with another passing change: not
+    // counted, but held for review with its note, which names the codon's
+    // positions and why the reads decide what it encodes.
+    let held: Vec<Value> = calls
+        .rows
+        .iter()
+        .filter(|r| r.get("status").flatten() == Some("same_codon"))
+        .map(|r| dots(r, &need))
+        .collect();
     let mut covered = Vec::new();
     let mut limits = Vec::new();
     for r in &depth.rows {
@@ -1363,7 +1372,8 @@ pub fn chip(c: &Ctx<'_>) -> Out {
         .collect();
     let v = Obj::new()
         .set("calls", Value::Array(chip.clone()))
-        .set("other", count(calls.rows.len() - chip.len()))
+        .set("same_codon", Value::Array(held.clone()))
+        .set("other", count(calls.rows.len() - chip.len() - held.len()))
         .set(
             "genes",
             Value::Array(depth.rows.iter().map(|r| dots(r, &gene_keys)).collect()),

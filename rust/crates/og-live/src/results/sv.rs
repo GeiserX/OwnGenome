@@ -459,14 +459,19 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let sec = summary.section("chip");
             let d = sec.data;
             let calls = array(d, "calls")?;
+            let held = array(d, "same_codon")?;
             out.fact("CHIP calls", calls.len().to_string());
+            if !held.is_empty() {
+                out.fact("Held for review (same codon)", held.len().to_string());
+            }
             out.fact(
                 "Typical detection limit at this depth (VAF)",
                 cell(val(d, "median_limit")),
             );
+            let rows: Vec<Value> = calls.iter().chain(held).cloned().collect();
             out.fields_table(
                 &["Gene", "Change", "VAF", "Alt reads", "Depth", "Status"],
-                calls,
+                &rows,
                 &[
                     "gene",
                     "protein_change",
@@ -477,7 +482,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 ],
             );
             out.lines = chip::lines(&sec, &text(val(summary.root(), "sample")))?;
-            out.attention = !calls.is_empty();
+            out.attention = !calls.is_empty() || !held.is_empty();
             out.extra("widget", widgets::chip(array(d, "genes")?, calls));
         }
         "mosaic" => {
@@ -773,6 +778,30 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             ))
         });
     }
+    for c in rows(val(data(summary, "chip"), "same_codon")) {
+        add_row(found, "chip", Level::Review, || {
+            object_row(c)?;
+            let gene = val(c, "gene");
+            let change = val(c, "protein_change");
+            Ok(Some(
+                Finding::new(
+                    Level::Review,
+                    "chip",
+                    &["chip-held", &text_or_null(gene), &text_or_null(change)],
+                    format!("A {} change held for review", text(gene)),
+                    format!(
+                        "The {} {} change shares its codon with another change. On the same copy the combined codon can encode another amino acid than either change alone. It is not counted as CHIP until the reads show whether the changes share a copy.",
+                        text(gene),
+                        text_or(change, "")
+                    ),
+                )
+                .gene(gene)
+                .evidence("VAF", val(c, "vaf"))
+                .evidence("Reads", &s(&format!("{} of {}", text(val(c, "alt_reads")), text(val(c, "depth")))))
+                .evidence("Interpretation", val(c, "note")),
+            ))
+        });
+    }
     for c in rows(val(data(summary, "mosaic"), "calls")) {
         add_row(found, "mosaic-mca", Level::Review, || {
             object_row(c)?;
@@ -980,6 +1009,45 @@ mod tests {
                 .iter()
                 .any(|line| line
                     .contains("9 of 30 reads also fit an inherited heterozygous variant"))
+        );
+    }
+
+    /// A change held because another passing change shares its codon:
+    /// the card counts it, lists it, needs attention and does not read "No
+    /// CHIP call."; a review finding names it with its codon note.
+    #[test]
+    fn a_chip_change_held_for_its_codon_shows_on_the_card_and_in_findings() {
+        let summary = parse(
+            r#""chip":{"state":"ok","data":{"calls":[],"same_codon":[
+              {"gene":"JAK2","protein_change":"V617F","vaf":"0.080","alt_reads":"4","depth":"50",
+               "status":"same_codon","note":"2 changes fall in codon 617 of JAK2 (positions 5073770, 5073771)"}
+            ],"other":0,"median_depth":30.0,"median_limit":0.137,"not_covered":[],"genes":[]}}"#,
+        );
+        let shown = card("chip", &summary).unwrap();
+        assert!(shown.attention);
+        assert!(
+            shown
+                .facts
+                .contains(&strings(["Held for review (same codon)", "1"]))
+        );
+        assert!(!shown.lines.iter().any(|l| l == "No CHIP call."));
+        assert!(
+            shown
+                .lines
+                .iter()
+                .any(|l| l.contains("Held for review: JAK2 V617F")
+                    && l.contains("codon 617 of JAK2 (positions 5073770, 5073771)"))
+        );
+        let table = shown.table.unwrap();
+        assert!(format!("{:?}", val(&table, "rows")).contains("same_codon"));
+        let found = findings_of(&summary);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].title, "A JAK2 change held for review");
+        assert!(found[0].text.contains("not counted as CHIP"));
+        assert!(
+            evidence_of(&found[0])
+                .iter()
+                .any(|line| line.contains("codon 617 of JAK2"))
         );
     }
 

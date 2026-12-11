@@ -114,6 +114,34 @@ fn the_chip_lines_show_the_call_the_limit_and_the_uncovered_gene() {
     assert!(frame_of(&page, "chip").contains("<h2>Clonal Haematopoiesis (CHIP)</h2>"));
 }
 
+/// A change that shares its codon with another passing change is held for
+/// review: a sample whose only candidate is held does not read "No CHIP
+/// call.", and both reports name the held change, its codon note and the
+/// count of held changes.
+#[test]
+fn both_reports_carry_a_change_held_for_its_codon() {
+    let data = r#"{"calls": [], "same_codon": [{"gene": "JAK2", "protein_change": "V617F", "vaf": "0.080",
+      "alt_reads": "4", "depth": "50", "status": "same_codon",
+      "note": "2 changes not filtered out fall in codon 617 of JAK2 (positions 5073770, 5073771): read alone this one gives V617F; not counted until the reads show whether they share a copy"}],
+      "other": 1, "median_depth": 30.0, "median_limit": 0.137, "not_covered": []}"#;
+    let s = parse(&chip_summary(data));
+    let lines = chip::lines(&s.section("chip"), "S1").unwrap();
+    assert!(!lines.iter().any(|l| l == "No CHIP call."), "{lines:?}");
+    let (txt, page) = both(&chip_summary(data));
+    let frame = frame_of(&page, "chip");
+    for want in [
+        "No CHIP call counted, but the changes below are held for review.",
+        "Held for review, not counted: 1 change sharing a codon with another change.",
+        "on the same copy",
+        "Held for review: JAK2 V617F: VAF 0.080 (4 of 50 reads), 2 changes not filtered out fall in codon 617 of JAK2 (positions 5073770, 5073771)",
+        "1 other protein changes listed",
+    ] {
+        assert!(txt.contains(want), "text lacks {want}");
+        assert!(frame.contains(want), "HTML lacks {want}");
+    }
+    assert!(frame.contains("Held for review (same codon)"), "{frame}");
+}
+
 // --- step 47, viral -----------------------------------------------------------------
 
 fn viral_summary(data: &str) -> String {
