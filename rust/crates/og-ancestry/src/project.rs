@@ -44,7 +44,7 @@ use std::path::{Path, PathBuf};
 
 pub(crate) const SPEC: Spec = Spec {
     verb: "project",
-    usage: "usage: og ancestry-fine project --model DIR --vcf genotypes.vcf.gz --sample S --out-dir DIR [--maps DIR] [--bootstrap B] [--seed N] [--threads N] [--min-sites N] [--max-iterations N]\n",
+    usage: "usage: og ancestry-fine project --model DIR --vcf genotypes.vcf.gz --sample S --out-dir DIR [--maps DIR] [--bootstrap B] [--seed N] [--threads N] [--min-sites N] [--min-autosomes N] [--min-blocks N] [--max-iterations N]\n",
     options: &[
         "--model",
         "--vcf",
@@ -55,6 +55,8 @@ pub(crate) const SPEC: Spec = Spec {
         "--seed",
         "--threads",
         "--min-sites",
+        "--min-autosomes",
+        "--min-blocks",
         "--max-iterations",
     ],
     required: &["--model", "--vcf", "--sample", "--out-dir"],
@@ -68,6 +70,8 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             "--seed",
             "--threads",
             "--min-sites",
+            "--min-autosomes",
+            "--min-blocks",
             "--max-iterations",
         ] {
             a.int(name, 0)?;
@@ -471,6 +475,11 @@ pub(crate) fn main(a: &Args, out: &mut dyn Write) -> Result<()> {
     let seed = nonneg("--seed", 1)? as u64;
     let threads = nonneg("--threads", 1)?.max(1) as usize;
     let min_sites = nonneg("--min-sites", 100)? as usize;
+    // Genome-wide fractions need SNVs spread over the genome: SNVs packed
+    // into one region can carry one ancestry the rest of the genome lacks,
+    // and a bootstrap that redraws the same few blocks cannot show it.
+    let min_autosomes = nonneg("--min-autosomes", 3)? as usize;
+    let min_blocks = nonneg("--min-blocks", 5)? as usize;
     let max_iterations = nonneg("--max-iterations", project::MAX_ITERATIONS as i64)? as usize;
     let opts = Options {
         max_iterations,
@@ -496,6 +505,19 @@ pub(crate) fn main(a: &Args, out: &mut dyn Write) -> Result<()> {
             keep.len(),
             bim.rows.len(),
             vcf.display()
+        )));
+    }
+    let autosomes = {
+        let mut seen: Vec<&str> = keep.iter().map(|&i| bim.at(bim.rows[i].chrom)).collect();
+        seen.sort_unstable();
+        seen.dedup();
+        seen.len()
+    };
+    if autosomes < min_autosomes {
+        return Err(Fail(format!(
+            "the {} genotyped reference SNVs lie on {autosomes} chromosome(s) (at least {min_autosomes} needed): \
+             too few for genome-wide fractions",
+            keep.len()
         )));
     }
     let mut levels = Vec::new();
@@ -570,6 +592,11 @@ pub(crate) fn main(a: &Args, out: &mut dyn Write) -> Result<()> {
                 )));
             }
         }
+    }
+    // The 5 cM blocks: the bootstrap's units, and the spread check, which
+    // applies whenever the genetic maps are given, with the bootstrap or
+    // without it (--bootstrap 0).
+    if boot > 0 || a.get("--maps").is_some() {
         let maps = Path::new(a.get("--maps").ok_or_else(|| {
             Fail(
                 "the bootstrap cuts blocks on the genetic map: give --maps (or --bootstrap 0)"
@@ -588,7 +615,7 @@ pub(crate) fn main(a: &Args, out: &mut dyn Write) -> Result<()> {
                 let path = maps.join(format!("chr{c}.map"));
                 if !path.is_file() {
                     return Err(Fail(format!(
-                        "{} is missing: the bootstrap cuts blocks on the genetic map; run scripts/setup.sh --ancestry-fine-panel again",
+                        "{} is missing: the blocks are cut on the genetic map; run scripts/setup.sh --ancestry-fine-panel again",
                         path.display()
                     )));
                 }
@@ -601,6 +628,14 @@ pub(crate) fn main(a: &Args, out: &mut dyn Write) -> Result<()> {
             cm.push(map.cm_at(r.pos));
         }
         blocks = project::blocks(&chrom, &cm, BLOCK_CM);
+        if blocks.len() < min_blocks {
+            return Err(Fail(format!(
+                "the {} genotyped reference SNVs fall in {} blocks of {BLOCK_CM} cM (at least {min_blocks} needed): \
+                 too few for genome-wide fractions",
+                keep.len(),
+                blocks.len()
+            )));
+        }
     }
 
     // The fractions, then the replicates on `threads` threads.
@@ -657,7 +692,7 @@ pub(crate) fn main(a: &Args, out: &mut dyn Write) -> Result<()> {
         let boot_q: String = reps.iter().map(|r| q_line(&r[l])).collect();
         pending.put(dir.join(format!("{base}.boot.Q")), boot_q.as_bytes())?;
         let fit_tsv = format!(
-            "key\tvalue\nlevel\t{}\ngroups\t{}\nsnvs\t{}\npasses\t{}\nloglik\t{:.6}\nkkt_slack\t{:e}\nkkt_gain\t{:e}\nblock_cm\t{BLOCK_CM}\nblocks\t{}\nreplicates\t{boot}\nreference_resampling\t{}\nseed\t{seed}\n",
+            "key\tvalue\nlevel\t{}\ngroups\t{}\nsnvs\t{}\nautosomes\t{autosomes}\npasses\t{}\nloglik\t{:.6}\nkkt_slack\t{:e}\nkkt_gain\t{:e}\nblock_cm\t{BLOCK_CM}\nblocks\t{}\nreplicates\t{boot}\nreference_resampling\t{}\nseed\t{seed}\n",
             lm.row.name,
             lm.k,
             keep.len(),
@@ -874,7 +909,15 @@ mod tests {
     }
 
     impl World {
+        /// The command with coverage floors this small world meets (2
+        /// chromosomes, 2 blocks with 400 SNVs).
         fn project(&self, extra: &[&str]) -> (u8, String, String) {
+            let mut args = vec!["--min-autosomes", "2", "--min-blocks", "2"];
+            args.extend_from_slice(extra);
+            self.project_default(&args)
+        }
+
+        fn project_default(&self, extra: &[&str]) -> (u8, String, String) {
             let (model, vcf, maps, out) = (
                 self.d.path("panel/model"),
                 self.d.path("g.vcf"),
@@ -936,7 +979,9 @@ mod tests {
         let fit = w.d.read("out/S_continent.fit.tsv");
         // 2 chromosomes of 20 Mb at 1 cM per Mb: 4 blocks of 5 cM each, 8 in all.
         assert!(
-            fit.contains("\nblocks\t8\n") && fit.contains("\nreplicates\t20\n"),
+            fit.contains("\nblocks\t8\n")
+                && fit.contains("\nreplicates\t20\n")
+                && fit.contains("\nautosomes\t2\n"),
             "{fit}"
         );
         assert_eq!(
@@ -1032,6 +1077,42 @@ mod tests {
             err.contains("continent level: the projection stopped after 3 passes"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn snvs_in_one_region_give_no_genome_wide_fractions() {
+        // 200 SNVs, enough by count, but on two chromosomes, each within
+        // 2 Mb (one block of 5 cM): the default floors refuse them, and
+        // write nothing.
+        let w = world("proj-region", 200, 10, [0.6, 0.3, 0.1], 7);
+        let (rc, _, err) = w.project_default(&["--bootstrap", "5"]);
+        assert_eq!(rc, 1);
+        assert!(
+            err.contains("lie on 2 chromosome(s) (at least 3 needed)"),
+            "{err}"
+        );
+        assert!(!w.d.0.join("out").exists(), "a refusal writes nothing");
+        let (rc, _, err) = w.project_default(&["--bootstrap", "5", "--min-autosomes", "2"]);
+        assert_eq!(rc, 1);
+        assert!(
+            err.contains("fall in 2 blocks of 5 cM (at least 5 needed)"),
+            "{err}"
+        );
+        assert!(!w.d.0.join("out").exists(), "a refusal writes nothing");
+    }
+
+    #[test]
+    fn the_block_spread_is_checked_without_the_bootstrap_too() {
+        // --bootstrap 0 with the genetic maps: the same SNVs in 2 blocks are
+        // refused, as with the bootstrap on.
+        let w = world("proj-region-noboot", 200, 10, [0.6, 0.3, 0.1], 7);
+        let (rc, _, err) = w.project_default(&["--bootstrap", "0", "--min-autosomes", "2"]);
+        assert_eq!(rc, 1, "{err}");
+        assert!(
+            err.contains("fall in 2 blocks of 5 cM (at least 5 needed)"),
+            "{err}"
+        );
+        assert!(!w.d.0.join("out").exists(), "a refusal writes nothing");
     }
 
     #[test]

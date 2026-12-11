@@ -419,6 +419,55 @@ const LIMITS: [&str; 6] = [
     "fraction with its range, never as one exact percentage. See docs/26b-ancestry-fine.md.",
 ];
 
+/// How far the projection's evidence reaches over the genome, from the
+/// continental level's `.fit.tsv` of `og ancestry-fine project`: the
+/// genotyped model SNVs, the autosomes they lie on, and the blocks of
+/// `block_cm` they fall in (0 blocks: no genetic map was given).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Coverage {
+    pub snvs: String,
+    pub autosomes: String,
+    pub blocks: String,
+    pub block_cm: String,
+}
+
+/// [`Coverage`] from `<S>_<level>.fit.tsv`; `None` without the file or
+/// with a key missing (a fit written before the autosomes were counted).
+pub fn coverage(adm_dir: &str, sample: &str, level: &str) -> Result<Option<Coverage>> {
+    let path = Path::new(adm_dir).join(format!("{sample}_{level}.fit.tsv"));
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let rows = tsv_rows(&path)?;
+    let get = |k: &str| {
+        rows.iter()
+            .find(|r| r.len() >= 2 && r[0] == k)
+            .map(|r| r[1].clone())
+            .filter(|v| v.parse::<u64>().is_ok())
+    };
+    Ok((|| {
+        Some(Coverage {
+            snvs: get("snvs")?,
+            autosomes: get("autosomes")?,
+            blocks: get("blocks")?,
+            block_cm: get("block_cm")?,
+        })
+    })())
+}
+
+/// The line that says how far the fractions' evidence reaches.
+pub fn coverage_line(c: &Coverage) -> String {
+    let blocks = if c.blocks == "0" {
+        "no genetic map, so no blocks counted".to_owned()
+    } else {
+        format!("in {} blocks of {} cM", c.blocks, c.block_cm)
+    };
+    format!(
+        "Coverage of the fractions: {} genotyped model SNVs on {} autosomes, {blocks}",
+        c.snvs, c.autosomes
+    )
+}
+
 /// What the plain-text summary says.
 pub struct Summary<'a> {
     pub sample: &'a str,
@@ -431,6 +480,7 @@ pub struct Summary<'a> {
     pub painted_chroms: &'a [String],
     pub gone: &'a [(Level, String)],
     pub failed: &'a [String],
+    pub coverage: Option<&'a Coverage>,
 }
 
 /// Shares largest first, ties in order of first appearance.
@@ -444,8 +494,11 @@ pub fn text_block(s: &Summary<'_>) -> String {
     let mut out: Vec<String> = vec![
         format!("Fine-grained ancestry of {} (step 26b)", s.sample),
         format!("Reference panel: {}; {}", s.panel, s.n_sites),
-        String::new(),
     ];
+    if let Some(c) = s.coverage {
+        out.push(coverage_line(c));
+    }
+    out.push(String::new());
     if !s.gone.is_empty() {
         out.push(format!(
             "Left out of the model: {}. The panel has fewer than {MIN_REFERENCES} unrelated",
@@ -624,6 +677,11 @@ pub(crate) fn main(a: &Args, out: &mut dyn Write) -> Result<()> {
         ".".to_owned()
     };
 
+    let cover = match levels.first() {
+        Some(row) => coverage(adm, sample, &row.name)?,
+        None => None,
+    };
+
     let mut table = String::from("level\tcode\tgroup\tfraction\tse\tlow\thigh\n");
     for r in &fr {
         let (se, lo, hi) = r
@@ -656,6 +714,20 @@ pub(crate) fn main(a: &Args, out: &mut dyn Write) -> Result<()> {
     for c in &failed {
         table.push_str(&format!("not_painted\t{c}\tpainting failed\t.\t.\t.\t.\n"));
     }
+    // The coverage, a count in the fraction column of each row.
+    if let Some(c) = &cover {
+        for (code, what, n) in [
+            ("snvs", "genotyped model SNVs", &c.snvs),
+            ("autosomes", "autosomes with a genotyped SNV", &c.autosomes),
+            (
+                "blocks",
+                &*format!("blocks of {} cM", c.block_cm),
+                &c.blocks,
+            ),
+        ] {
+            table.push_str(&format!("coverage\t{code}\t{what}\t{n}\t.\t.\t.\n"));
+        }
+    }
     let mut bed = String::from("#chrom\tstart\tend\thaplotype\tgroup\n");
     for r in &rows {
         bed.push_str(&format!(
@@ -674,6 +746,7 @@ pub(crate) fn main(a: &Args, out: &mut dyn Write) -> Result<()> {
         painted_chroms: &painted_chroms,
         gone: &gone,
         failed: &failed,
+        coverage: cover.as_ref(),
     });
     let png = painting_png(&rows);
 
@@ -748,6 +821,61 @@ mod tests {
         );
         d.put("paint/failed.txt", "chr19\n");
         (model, d.path("fractions"), d.path("paint"))
+    }
+
+    #[test]
+    fn the_report_says_how_far_the_fractions_reach() {
+        // The projection's fit names the genotyped SNVs, their autosomes and
+        // blocks: the table and the text carry them beside the fractions.
+        let d = Dir::new("report-coverage");
+        let (model, adm, _) = sample(&d);
+        d.put(
+            "fractions/S_continent.fit.tsv",
+            "key\tvalue\nlevel\tcontinent\ngroups\t3\nsnvs\t812\nautosomes\t3\npasses\t9\nblock_cm\t5\nblocks\t6\nreplicates\t11\n",
+        );
+        let out = d.path("out");
+        let (rc, stdout, err) = run(&[
+            "report",
+            "--sample",
+            "S",
+            "--model",
+            &model,
+            "--fractions",
+            &adm,
+            "--out",
+            &out,
+        ]);
+        assert_eq!((rc, err.as_str()), (0, ""));
+        let table = d.read("out/S_ancestry_fine.tsv");
+        for row in [
+            "coverage\tsnvs\tgenotyped model SNVs\t812\t.\t.\t.",
+            "coverage\tautosomes\tautosomes with a genotyped SNV\t3\t.\t.\t.",
+            "coverage\tblocks\tblocks of 5 cM\t6\t.\t.\t.",
+        ] {
+            assert!(table.lines().any(|l| l == row), "{row}\n{table}");
+        }
+        let line = "Coverage of the fractions: 812 genotyped model SNVs on 3 autosomes, in 6 blocks of 5 cM";
+        assert!(stdout.contains(line), "{stdout}");
+        assert!(d.read("out/S_ancestry_fine.txt").contains(line));
+        // A fit from before the autosomes were counted gives no coverage.
+        d.put(
+            "fractions/S_continent.fit.tsv",
+            "key\tvalue\nsnvs\t812\nblock_cm\t5\nblocks\t6\n",
+        );
+        let (rc, stdout, _) = run(&[
+            "report",
+            "--sample",
+            "S",
+            "--model",
+            &model,
+            "--fractions",
+            &adm,
+            "--out",
+            &out,
+        ]);
+        assert_eq!(rc, 0);
+        assert!(!stdout.contains("Coverage of the fractions"), "{stdout}");
+        assert!(!d.read("out/S_ancestry_fine.tsv").contains("coverage\t"));
     }
 
     #[test]

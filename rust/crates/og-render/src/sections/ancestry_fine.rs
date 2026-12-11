@@ -152,6 +152,37 @@ pub fn painted(d: &Value) -> Result<String, Malformed> {
     Ok(text)
 }
 
+/// How far the fractions' evidence reaches (`coverage`, from the
+/// projection of step 26b), as one line; `None` for a result without it.
+fn coverage(d: &Value) -> Result<Option<String>, Malformed> {
+    let Some(c) = get(d, "coverage", PATH)? else {
+        return Ok(None);
+    };
+    let at = format!("{PATH}.coverage");
+    let int = |k: &str| -> Result<Option<i128>, Malformed> {
+        Ok(match get(c, k, &at)? {
+            Some(Value::Int(n)) => Some(*n),
+            _ => None,
+        })
+    };
+    let (Some(snvs), Some(autosomes), Some(blocks)) =
+        (int("snvs")?, int("autosomes")?, int("blocks")?)
+    else {
+        return Ok(None);
+    };
+    let blocks = if blocks == 0 {
+        "no genetic map, so no blocks counted".to_owned()
+    } else {
+        format!(
+            "in {blocks} {}",
+            get_text(c, "blocks_label", "blocks", &at)?
+        )
+    };
+    Ok(Some(format!(
+        "Coverage of the fractions: {snvs} genotyped model SNVs on {autosomes} autosomes, {blocks}"
+    )))
+}
+
 /// The text report's block.
 pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     let Some(head) = text::head(s, "ancestry_fine", Some("Fine-Grained Ancestry"))? else {
@@ -184,6 +215,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
                 spread(r, &at)?
             ));
         }
+    }
+    if let Some(line) = coverage(d)? {
+        w.push(format!("  {line}"));
     }
     let lo = left_out(d)?;
     if !lo.is_empty() {
@@ -239,6 +273,9 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                     }),
                 ]);
             }
+        }
+        if let Some(line) = coverage(d)? {
+            c.body.push(Line::Para(line));
         }
         let lo = left_out(d)?;
         if !lo.is_empty() {

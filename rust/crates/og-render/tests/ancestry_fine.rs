@@ -195,3 +195,25 @@ fn without_a_picture_the_card_has_no_image() {
         "no legend without the painting"
     );
 }
+
+#[test]
+fn both_reports_say_how_far_the_fractions_reach() {
+    // The coverage rows og ancestry-fine report writes reach summary.json
+    // and both reports, beside the fractions and their bootstrap ranges.
+    let d = sample("coverage", false);
+    let table = format!(
+        "{TABLE}coverage\tsnvs\tgenotyped model SNVs\t812\t.\t.\t.\n\
+         coverage\tautosomes\tautosomes with a genotyped SNV\t3\t.\t.\t.\n\
+         coverage\tblocks\tblocks of 5 cM\t6\t.\t.\t.\n"
+    );
+    std::fs::write(d.join("ancestry_fine/S_ancestry_fine.tsv"), table).unwrap();
+    let (txt, html) = reports(&d);
+    let line =
+        "Coverage of the fractions: 812 genotyped model SNVs on 3 autosomes, in 6 blocks of 5 cM";
+    assert!(txt.contains(line), "{txt}");
+    assert!(html.contains(line), "{html}");
+    // A table without the rows (a result from before) prints no line.
+    let (txt, html) = reports(&sample("no-coverage", false));
+    assert!(!txt.contains("Coverage of the fractions"));
+    assert!(!html.contains("Coverage of the fractions"));
+}
