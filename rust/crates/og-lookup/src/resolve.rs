@@ -432,6 +432,16 @@ struct Spans {
     genes: Vec<(String, String, u64, u64)>,
 }
 
+/// Whether a gene line is the chrY copy of a pseudoautosomal gene: a chrY
+/// span inside GRCh38's chrY PARs. GENCODE 25 to 43 marked these copies
+/// with a `_PAR_Y` gene id; later releases give them their own id, so the
+/// check goes by position. The pipeline's reference masks the chrY PARs,
+/// so every read of the region maps to chrX and the copy can never hold a
+/// call.
+fn par_y_copy(chrom: &str, start: u64, end: u64) -> bool {
+    norm_chrom(chrom) == "Y" && !og_io::one_copy(b"Y", start) && !og_io::one_copy(b"Y", end)
+}
+
 impl Spans {
     /// The spans of `gene`: its exact name, else a case-insensitive match.
     fn for_gene(&self, gene: &str) -> Vec<Row> {
@@ -443,16 +453,30 @@ impl Spans {
             ref_: ".".into(),
             source: format!("{} ({n})", self.source),
         };
-        let exact: Vec<Row> = self.genes.iter().filter(|g| g.0 == gene).map(row).collect();
+        // A pseudoautosomal gene answers on chrX only: its chrY copy is
+        // dropped when the gene has another span.
+        let without_par_y = |found: Vec<&(String, String, u64, u64)>| -> Vec<Row> {
+            let kept: Vec<_> = found
+                .iter()
+                .copied()
+                .filter(|(_, c, s, e)| !par_y_copy(c, *s, *e))
+                .collect();
+            if kept.is_empty() { found } else { kept }
+                .into_iter()
+                .map(row)
+                .collect()
+        };
+        let exact: Vec<_> = self.genes.iter().filter(|g| g.0 == gene).collect();
         if !exact.is_empty() {
-            return exact;
+            return without_par_y(exact);
         }
         let up = text::upper(gene);
-        self.genes
-            .iter()
-            .filter(|g| text::upper(&g.0) == up)
-            .map(row)
-            .collect()
+        without_par_y(
+            self.genes
+                .iter()
+                .filter(|g| text::upper(&g.0) == up)
+                .collect(),
+        )
     }
 }
 
@@ -549,6 +573,40 @@ mod tests {
         assert!(got[0].is_err(), "rs1 names the bad line: {:?}", got[0]);
         let rows = got[1].as_ref().expect("rs2 is not on the bad line");
         assert_eq!((rows.len(), rows[0].start), (1, 20));
+    }
+
+    #[test]
+    fn a_pseudoautosomal_gene_answers_on_chrx_only() {
+        let spans = |genes: &[(&str, &str, u64, u64)]| Spans {
+            source: "GENCODE 50".into(),
+            genes: genes
+                .iter()
+                .map(|(n, c, s, e)| ((*n).to_owned(), norm_chrom(c), *s, *e))
+                .collect(),
+        };
+        // SHOX in PAR1 and SPRY3 in PAR2, with their chrY copies (GRCh38).
+        let g = spans(&[
+            ("SHOX", "chrX", 624_344, 659_411),
+            ("SHOX", "chrY", 624_344, 659_411),
+            ("SPRY3", "chrX", 155_777_580, 155_782_459),
+            ("SPRY3", "chrY", 56_954_255, 56_968_979),
+            ("SRY", "chrY", 2_786_855, 2_787_699),
+        ]);
+        let at = |gene: &str| -> Vec<(String, u64)> {
+            g.for_gene(gene)
+                .into_iter()
+                .map(|r| (r.chrom, r.start))
+                .collect()
+        };
+        assert_eq!(at("SHOX"), [("X".to_owned(), 624_344)]);
+        assert_eq!(at("shox"), [("X".to_owned(), 624_344)]);
+        // PAR2 too.
+        assert_eq!(at("SPRY3"), [("X".to_owned(), 155_777_580)]);
+        // A chrY gene outside the PARs keeps its span.
+        assert_eq!(at("SRY"), [("Y".to_owned(), 2_786_855)]);
+        // A chrY PAR span alone is still an answer.
+        let only_y = spans(&[("SHOX", "chrY", 624_344, 659_411)]);
+        assert_eq!(only_y.for_gene("SHOX").len(), 1);
     }
 
     #[test]
