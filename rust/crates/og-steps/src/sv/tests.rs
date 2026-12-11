@@ -728,17 +728,11 @@ fn a_large_manta_deletion_with_normal_depth_across_the_call_is_class_3() {
         ("C079", big, "manta", "0/1:0.58:1.0:0.79", "yes"),
         // The two readings disagree: not demoted.
         ("DISAGREE", big, "manta", "0/1:0.58:0.98:0.55", "yes"),
-        // DHFFC itself must be a reading: infinite or negative is none, and
-        // the call is not checked rather than supported or not.
-        ("FFCINF", big, "manta", "0/1:inf:0.5:0.5", "not checked"),
-        ("FFCNEG", big, "manta", "0/1:-1:0.5:0.5", "not checked"),
-        (
-            "FFCNEGINF",
-            big,
-            "manta",
-            "0/1:-inf:0.98:1.0",
-            "not checked",
-        ),
+        // DHFFC keeps its old meaning: `inf` fails, a negative value passes
+        // and the whole-call readings then decide, NaN is no reading.
+        ("FFCINF", big, "manta", "0/1:inf:0.5:0.5", "no"),
+        ("FFCNEG", big, "manta", "0/1:-1:0.5:0.5", "yes"),
+        ("FFCNEGINF", big, "manta", "0/1:-inf:0.98:1.0", "no"),
         ("FFCNAN", big, "manta", "0/1:nan:0.98:1.0", "not checked"),
         // A reading that is absent, not a number, infinite or negative.
         ("NOFC", big, "manta", "0/1:0.58:0.98:.", "yes"),
@@ -794,6 +788,47 @@ fn a_large_manta_deletion_with_normal_depth_across_the_call_is_class_3() {
         None,
     );
     assert_eq!(dup[0]["Depth_support"], "yes");
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn the_records_own_duphold_reading_keeps_inf_and_negative_values() {
+    // The goldens of sv-postfilter/traps pin these: only the readings of the
+    // whole-call check drop `inf` and negative values.
+    let d = scratch("duphold-own-reading");
+    let body = [
+        c45_row(
+            "DUP_INF", 1000, 50000, "DUP", "manta", "GT:DHBFC", "0/1:inf",
+        ),
+        c45_row("DUP_NEG", 1000, 50000, "DUP", "manta", "GT:DHBFC", "0/1:-1"),
+        c45_row(
+            "DEL_INF", 1000, 50000, "DEL", "manta", "GT:DHFFC", "0/1:inf",
+        ),
+        c45_row(
+            "DELLY_INF",
+            1000,
+            50000,
+            "DEL",
+            "delly",
+            "GT:DHFFC:RDCN",
+            "0/1:inf:1",
+        ),
+    ]
+    .concat();
+    let rows = postfilter_rows(&d, &body, None);
+    for (id, depth, class) in [
+        ("DUP_INF", "yes", "4"),
+        ("DUP_NEG", "no", "3"),
+        ("DEL_INF", "no", "3"),
+        ("DELLY_INF", "no", "3"),
+    ] {
+        let r = rows.iter().find(|r| r["ID"] == id).unwrap();
+        assert_eq!(
+            (r["Depth_support"].as_str(), r["ACMG_class"].as_str()),
+            (depth, class),
+            "{id}"
+        );
+    }
     std::fs::remove_dir_all(d).unwrap();
 }
 
