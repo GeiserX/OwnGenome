@@ -34,6 +34,7 @@
 //! missing file are an `ERROR:` line and exit 1, not a traceback.
 
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt;
 use std::io::BufRead;
@@ -46,7 +47,7 @@ use og_pedigree::Par;
 
 use super::{
     DEPTH_MIN_SIZE, OverlapIndex, Rdcn, Sex, SvKind, call_holds, chrom_key, cnvpytor_exclusion,
-    contig_lengths, delly_par, depth_contradicts, first_gt,
+    contig_length, delly_par, depth_contradicts, first_gt,
 };
 
 const USAGE: &str = "usage: og sv add-callers --base BASE.vcf[.gz]|- [--base-name NAME]
@@ -140,7 +141,8 @@ fn rdcn_written<'a>(fields: &[&'a str]) -> Option<&'a str> {
 /// field stays an Integer; `None` when FORMAT has no RDCN. A call whose
 /// control regions the end of the contig cut short gets the RDCN corrected
 /// for their length ([`Rdcn::from_format_clipped`]), so step 05 judges the
-/// value the keep rule judged.
+/// value the keep rule judged. The cell is owned only when it was
+/// corrected, never for a value merely written another way (`02`).
 fn rdcn_cell<'a>(
     fields: &[&'a str],
     span: (i64, i64),
@@ -157,8 +159,9 @@ fn rdcn_cell<'a>(
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return Some(Cow::Borrowed("."));
     }
-    if let Rdcn::Copies(n) = Rdcn::from_format_clipped(&keys, &vals, span.0, span.1, chrom_len)
-        && n.to_string() != v
+    let clipped = Rdcn::from_format_clipped(&keys, &vals, span.0, span.1, chrom_len);
+    if let Rdcn::Copies(n) = clipped
+        && clipped != Rdcn::from_format(&keys, &vals)
     {
         return Some(Cow::Owned(n.to_string()));
     }
@@ -296,10 +299,11 @@ fn span(fields: &[&str], info: &Info) -> Option<(i64, i64)> {
 }
 
 /// The records of a VCF, one call of `each` per record with its number
-/// (blank lines skipped); the header lines go to `header` when given.
+/// (blank lines skipped), in one pass; each header line goes to `header`
+/// first, so `each` sees every one of them.
 fn read_vcf(
     path: &str,
-    mut header: Option<&mut Vec<String>>,
+    mut header: impl FnMut(&str),
     mut each: impl FnMut(&str, u64) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let read = |e| Error::Read(path.to_owned(), e);
@@ -317,39 +321,13 @@ fn read_vcf(
             continue;
         }
         if body.starts_with('#') {
-            if let Some(h) = header.as_deref_mut() {
-                h.push(body.to_owned());
-            }
+            header(body);
             continue;
         }
         n += 1;
         each(body, n)?;
     }
     Ok(())
-}
-
-/// The header lines of a VCF, read up to its first record.
-fn read_header(path: &str) -> Result<Vec<String>, Error> {
-    let read = |e| Error::Read(path.to_owned(), e);
-    let input = og_io::open(path).map_err(read)?;
-    let mut lines = if path == "-" {
-        TextLines::stdin(input)
-    } else {
-        TextLines::file(input)
-    };
-    let mut line = String::new();
-    let mut header = Vec::new();
-    while lines.read_line(&mut line).map_err(read)? {
-        let body = line.trim_end_matches('\n');
-        if body.is_empty() {
-            continue;
-        }
-        if !body.starts_with('#') {
-            break;
-        }
-        header.push(body.to_owned());
-    }
-    Ok(header)
 }
 
 /// The fields of a record, at least 8.
@@ -372,7 +350,9 @@ struct Out {
 
 /// Whether a record of another caller is one to add: its fields, INFO,
 /// type and span.
-type Keep<'k> = dyn FnMut(&[&str], &Info, SvKind, (i64, i64)) -> bool + 'k;
+/// The keep rule of a caller: the record's fields, INFO, kind, span and
+/// its contig's length from the file's `##contig` lines.
+type Keep<'k> = dyn FnMut(&[&str], &Info, SvKind, (i64, i64), Option<i64>) -> bool + 'k;
 
 /// Counts of one other caller, for the summary.
 #[derive(Default)]
@@ -444,11 +424,15 @@ pub fn run(o: &Opts, out: impl Write) -> Result<String, Error> {
     let mut records: Vec<Out> = Vec::new();
     let mut known = OverlapIndex::default();
     let mut base_lines = Vec::new();
-    read_vcf(&o.base, Some(&mut header), |line, n| {
-        fields(line, &o.base, n)?;
-        base_lines.push((line.to_owned(), n));
-        Ok(())
-    })?;
+    read_vcf(
+        &o.base,
+        |h| header.push(h.to_owned()),
+        |line, n| {
+            fields(line, &o.base, n)?;
+            base_lines.push((line.to_owned(), n));
+            Ok(())
+        },
+    )?;
     let n_samples = header
         .iter()
         .rfind(|h| h.starts_with("#CHROM"))
@@ -482,24 +466,25 @@ pub fn run(o: &Opts, out: impl Write) -> Result<String, Error> {
     let mut added_any = false;
     let mut added_rdcn = false;
     let mut added_rdcn_delly = false;
-    // The Delly VCF's contig lengths: they say where its control regions
-    // were cut short ([`Rdcn::from_format_clipped`]). Stdin has none to
-    // read twice, and a VCF without `##contig` lines is read as before.
-    let delly_len = match o.delly.as_deref() {
-        Some(path) if path != "-" => {
-            let header = read_header(path)?;
-            contig_lengths(header.iter().map(String::as_str))
-        }
-        _ => std::collections::HashMap::new(),
-    };
     let mut take = |caller: &str,
                     path: &str,
                     keep: &mut Keep,
                     records: &mut Vec<Out>|
      -> Result<Taken, Error> {
         let mut t = Taken::default();
-        read_vcf(path, None, |line, n| {
+        // The file's contig lengths, read in the same pass: they say where
+        // Delly's control regions were cut short
+        // ([`Rdcn::from_format_clipped`]). Without them a call is read as
+        // before.
+        let lens = RefCell::new(HashMap::<String, i64>::new());
+        let on_header = |h: &str| {
+            if let Some((id, len)) = contig_length(h) {
+                lens.borrow_mut().insert(id.to_owned(), len);
+            }
+        };
+        read_vcf(path, on_header, |line, n| {
             let f = fields(line, path, n)?;
+            let chrom_len = lens.borrow().get(f[0]).copied();
             let info = Info::parse(f[7]);
             let kind = sv_kind(&f, &info);
             if kind == SvKind::Other {
@@ -508,7 +493,7 @@ pub fn run(o: &Opts, out: impl Write) -> Result<String, Error> {
             let Some(sp) = span(&f, &info) else {
                 return Ok(());
             };
-            if !keep(&f, &info, kind, sp) {
+            if !keep(&f, &info, kind, sp, chrom_len) {
                 return Ok(());
             }
             t.kept += 1;
@@ -530,7 +515,7 @@ pub fn run(o: &Opts, out: impl Write) -> Result<String, Error> {
             // value the keep rule above judged. A corrected one keeps
             // Delly's own value beside it in INFO, so the change shows.
             let rdcn = if caller == "delly" && n_samples > 0 {
-                rdcn_cell(&f, sp, delly_len.get(f[0]).copied())
+                rdcn_cell(&f, sp, chrom_len)
             } else {
                 None
             };
@@ -583,26 +568,27 @@ pub fn run(o: &Opts, out: impl Write) -> Result<String, Error> {
         let par = Par::read(o.par_bed.as_deref()).map_err(|d| Error::Par(d.lines.join("\n")))?;
         let mut no_depth = 0usize;
         let mut corrected = 0usize;
-        let mut keep = |f: &[&str], _: &Info, kind: SvKind, (s, e): (i64, i64)| {
-            if f[6] != "PASS" || !call_holds(f, usize::from(f.len() > 9)) {
-                return false;
-            }
-            let (keys, vals): (Vec<&str>, Vec<&str>) = if f.len() > 9 {
-                (f[8].split(':').collect(), f[9].split(':').collect())
-            } else {
-                (Vec::new(), Vec::new())
+        let mut keep =
+            |f: &[&str], _: &Info, kind: SvKind, (s, e): (i64, i64), chrom_len: Option<i64>| {
+                if f[6] != "PASS" || !call_holds(f, usize::from(f.len() > 9)) {
+                    return false;
+                }
+                let (keys, vals): (Vec<&str>, Vec<&str>) = if f.len() > 9 {
+                    (f[8].split(':').collect(), f[9].split(':').collect())
+                } else {
+                    (Vec::new(), Vec::new())
+                };
+                let rdcn = Rdcn::from_format_clipped(&keys, &vals, s, e, chrom_len);
+                if rdcn != Rdcn::from_format(&keys, &vals) {
+                    corrected += 1;
+                }
+                let in_par = delly_par(f[0], s, e, |chrom, pos| par.contains(chrom, pos));
+                if depth_contradicts(kind, f[0], e - s, rdcn, o.sex, in_par) {
+                    no_depth += 1;
+                    return false;
+                }
+                true
             };
-            let rdcn = Rdcn::from_format_clipped(&keys, &vals, s, e, delly_len.get(f[0]).copied());
-            if rdcn != Rdcn::from_format(&keys, &vals) {
-                corrected += 1;
-            }
-            let in_par = delly_par(f[0], s, e, |chrom, pos| par.contains(chrom, pos));
-            if depth_contradicts(kind, f[0], e - s, rdcn, o.sex, in_par) {
-                no_depth += 1;
-                return false;
-            }
-            true
-        };
         let t = take("delly", delly, &mut keep, &mut records)?;
         added_any |= t.added > 0;
         summary.push(format!(
@@ -611,7 +597,7 @@ pub fn run(o: &Opts, out: impl Write) -> Result<String, Error> {
         ));
         if corrected > 0 {
             summary.push(format!(
-                "delly: RDCN corrected for {corrected} PASS calls whose control regions a contig end cut short (INFO RDCN_DELLY keeps the value Delly wrote)"
+                "delly: RDCN corrected for {corrected} PASS calls whose control regions a contig end cut short (an added one keeps the value Delly wrote in INFO RDCN_DELLY)"
             ));
         }
     }
@@ -619,21 +605,22 @@ pub fn run(o: &Opts, out: impl Write) -> Result<String, Error> {
         let native = cnvpytor_gaps(cnvpytor)?;
         let mut unavailable = 0;
         let mut excluded = 0;
-        let mut keep = |f: &[&str], info: &Info, kind: SvKind, (start, end): (i64, i64)| {
-            if !(info.float("pytorP1") < o.max_eval && info.float("pytorQ0") < o.max_q0) {
-                return false;
-            }
-            let key = (chrom_key(f[0]).to_ascii_uppercase(), kind, start, end);
-            let Some(&pn) = native.as_ref().and_then(|native| native.get(&key)) else {
-                unavailable += 1;
-                return false;
+        let mut keep =
+            |f: &[&str], info: &Info, kind: SvKind, (start, end): (i64, i64), _: Option<i64>| {
+                if !(info.float("pytorP1") < o.max_eval && info.float("pytorQ0") < o.max_q0) {
+                    return false;
+                }
+                let key = (chrom_key(f[0]).to_ascii_uppercase(), kind, start, end);
+                let Some(&pn) = native.as_ref().and_then(|native| native.get(&key)) else {
+                    unavailable += 1;
+                    return false;
+                };
+                if cnvpytor_exclusion(f[0], start.into(), end.into(), Some(pn), o.sex).is_some() {
+                    excluded += 1;
+                    return false;
+                }
+                true
             };
-            if cnvpytor_exclusion(f[0], start.into(), end.into(), Some(pn), o.sex).is_some() {
-                excluded += 1;
-                return false;
-            }
-            true
-        };
         let t = take("cnvpytor", cnvpytor, &mut keep, &mut records)?;
         added_any |= t.added > 0;
         summary.push(format!(
