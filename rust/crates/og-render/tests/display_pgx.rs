@@ -146,3 +146,31 @@ fn conflicting_t1k_rows_have_their_own_withhold_reason() {
     assert!(line.contains("not passed to PharmCAT"), "{line}");
     assert!(!line.contains("tied candidates"), "{line}");
 }
+
+/// PharmCAT 3.4.0 names no VKORC1 phenotype; step 27 derives the -1639
+/// genotype and marks it (tests/fixtures/pharmcat/pharmcat-3.4.0-vkorc1-cyp4f2.json
+/// is rs9923231 C/T). Both reports show the genotype with its derivation.
+#[test]
+fn reports_show_a_derived_vkorc1_genotype_with_its_derivation() {
+    let derived = "-1639 GA [derived from the called rs9923231 genotype; \
+                   PharmCAT 3.3 and later assign VKORC1 no phenotype]";
+    let s = summary(
+        &format!(
+            r#""cpic": {{"state": "ok", "source": "cpic/TEST_cpic_summary.tsv", "data": {{
+        "parse_failed": false, "non_normal": 1, "ambiguous": 0, "not_called": 0,
+        "genes": [{{"gene": "VKORC1", "diplotype": "rs9923231 reference (C)/rs9923231 variant (T)",
+            "phenotype": "{derived}", "status": "non-normal"}}], "warnings": []}}}}"#
+        ),
+        "null",
+    );
+    let txt = text::report(&s).expect("text report");
+    let page = html::report(&s).expect("HTML report");
+    assert!(
+        txt.lines()
+            .any(|line| line.contains("VKORC1") && line.contains(derived)),
+        "{txt}"
+    );
+    assert!(page.contains(&format!(
+        "<td>VKORC1</td><td>rs9923231 reference (C)/rs9923231 variant (T)</td><td>{derived}</td>"
+    )));
+}

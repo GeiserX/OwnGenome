@@ -1031,6 +1031,21 @@ fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                 format!("PharmCAT never read {unread}, which defines an allele of {gene}, so the call may hide that allele"),
             ));
         }
+        // Step 27 derives VKORC1's -1639 genotype itself when PharmCAT
+        // names no phenotype (3.3 and later), and marks the phenotype. The
+        // fact keeps the genotype as a term the importer reads and says in
+        // its limitations that step 27 derived it.
+        let derived = phenotype
+            .strip_suffix(&format!(" [{}]", og_pgx::report::VKORC1_DERIVED_NOTE))
+            .map(str::to_owned);
+        if let Some(base) = &derived {
+            phenotype.clone_from(base);
+        }
+        if gene == "VKORC1"
+            && let Some(term) = vkorc1_term(&phenotype)
+        {
+            phenotype = term;
+        }
         if let Some((_, weakest)) = low_gq.iter().find(|(g, _)| g == gene)
             && conf == "high"
         {
@@ -1090,6 +1105,9 @@ fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         let mut seen = HashSet::new();
         let mut omitted = HashSet::new();
         let mut guidance_limits = Vec::new();
+        if derived.is_some() {
+            guidance_limits.push(s(VKORC1_DERIVED_LIMIT));
+        }
         let held = diplotype.split(" (1 of ").next().unwrap_or_default();
         if let Some(call) = calls.iter().find(|c| {
             c.gene == gene
@@ -1219,6 +1237,20 @@ fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         put(&mut fact, "sensitivity", obj([("level", s("normal"))]));
         put(&mut fact, "origin", origin(summary, "cpic", "27"));
         ctx.push(fact);
+    }
+}
+
+/// The limitation of a VKORC1 fact whose genotype step 27 derived.
+const VKORC1_DERIVED_LIMIT: &str = "PharmCAT 3.3 and later assign VKORC1 no phenotype. Step 27 derived the -1639 genotype from the called rs9923231 genotype.";
+
+/// A VKORC1 `-1639 GG`, `GA` or `AA` phenotype spelled as a term the
+/// importer reads: `-1639 G/G`, `-1639 G/A` or `-1639 A/A`.
+fn vkorc1_term(phenotype: &str) -> Option<String> {
+    match phenotype.strip_prefix("-1639 ")?.as_bytes() {
+        [a @ (b'G' | b'A'), b @ (b'G' | b'A')] => {
+            Some(format!("-1639 {}/{}", char::from(*a), char::from(*b)))
+        }
+        _ => None,
     }
 }
 

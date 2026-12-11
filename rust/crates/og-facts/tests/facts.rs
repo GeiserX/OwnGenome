@@ -440,7 +440,8 @@ fn pgx_calls_carry_terms_and_guidance_and_cyp2d6_its_caller() {
     );
     let vk = fact(&b, "pgx", "VKORC1")[0];
     assert_eq!(st(vk, &["value", "diplotype"]), "rs9923231 C/C");
-    assert!(get(vk, &["value", "phenotype"]).is_none());
+    // "-1639 GG" is spelled as the term the importer reads.
+    assert_eq!(st(vk, &["value", "phenotype"]), "-1639 G/G");
     let d6 = fact(&b, "pgx", "CYP2D6")[0];
     assert_eq!(st(d6, &["value", "diplotype"]), "*4/*5");
     assert_eq!(st(d6, &["confidence", "level"]), "medium", "one caller");
@@ -3173,4 +3174,60 @@ fn unread_step36_leaves_an_untyped_hla_locus_not_assessed() {
     assert_eq!(st(coverage(&b, "HLA-A")[0], &["state"]), "not_assessed");
     assert_eq!(st(coverage(&b, "HLA-B")[0], &["state"]), "partial");
     assert!(fact(&b, "hla", "HLA-B").is_empty());
+}
+
+/// PharmCAT 3.4.0 names no VKORC1 phenotype, so step 27 derives the -1639
+/// genotype from the called rs9923231 alleles and marks it. The export
+/// keeps the genotype as a term the importer reads, and its derivation as
+/// a limitation, never as part of the term.
+#[test]
+fn a_derived_vkorc1_genotype_is_exported_with_its_derivation() {
+    let shown = format!("-1639 GA [{}]", og_pgx::report::VKORC1_DERIVED_NOTE);
+    let sections = full_sections().replace(
+        r#""gene":"VKORC1","diplotype":"rs9923231 reference (C)/rs9923231 reference (C)","phenotype":"-1639 GG","status":"normal""#,
+        &format!(
+            r#""gene":"VKORC1","diplotype":"rs9923231 reference (C)/rs9923231 variant (T)","phenotype":"{shown}","status":"non-normal""#
+        ),
+    );
+    assert!(sections.contains(&shown), "the VKORC1 row was replaced");
+    let dir = folder("vkorc1-derived", &sections);
+    std::fs::copy(
+        repo().join("tests/fixtures/pharmcat/pharmcat-3.4.0-vkorc1-cyp4f2.json"),
+        dir.join(format!("pharmcat/{SAMPLE}.report.json")),
+    )
+    .unwrap();
+    let b = build(SAMPLE, &dir, &panels(), &mut genome()).expect("builds");
+    let vk = fact(&b, "pgx", "VKORC1")[0];
+    assert_eq!(st(vk, &["value", "diplotype"]), "rs9923231 C/T");
+    assert_eq!(st(vk, &["value", "phenotype"]), "-1639 G/A");
+    assert!(term_ok("-1639 G/A", Some("VKORC1")));
+    let limits: Vec<&str> = arr(vk, "limitations")
+        .iter()
+        .map(|l| match l {
+            Value::Str(t) => t.as_str(),
+            _ => "",
+        })
+        .collect();
+    assert!(
+        limits
+            .iter()
+            .any(|l| l.contains("Step 27 derived the -1639 genotype")),
+        "{limits:?}"
+    );
+    // The warfarin guidance names the same term. PharmCAT wrote no
+    // recommendation (CYP2C9 is not called in the fixture), so none is
+    // made up.
+    let warfarin: Vec<_> = arr(vk, "drug_guidance")
+        .iter()
+        .filter(|g| st(g, &["drug"]) == "warfarin")
+        .collect();
+    assert_eq!(warfarin.len(), 1, "{vk:?}");
+    assert_eq!(st(warfarin[0], &["source"]), "CPIC");
+    assert_eq!(st(warfarin[0], &["phenotype"]), "-1639 G/A");
+    assert!(get(warfarin[0], &["recommendation"]).is_none());
+    assert!(
+        !b.warnings.iter().any(|w| w.starts_with("VKORC1")),
+        "{:?}",
+        b.warnings
+    );
 }
