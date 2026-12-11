@@ -313,6 +313,23 @@ mod tests {
         assert!(facts.contains(&strings([numeric, "1"])), "{facts:?}");
     }
 
+    /// A weak, half-called other allele at an always-report site keeps its
+    /// low-confidence mark, allele, metrics and reasons on the card.
+    #[test]
+    fn a_weak_other_allele_at_a_deep_intronic_site_stays_qualified_on_the_card() {
+        let call = "other allele (low confidence)";
+        let detail = "A>T one copy, other copy not called ref (1/.), GQ 5, DP 4, below the call floor of GQ 30, below the depth floor of DP 10, one copy not called (GT 1/.): confirm the genotype";
+        let shown = card(&summary(&format!(
+            r#", "deep_intronic": [{{"gene": "DEMOE", "hgvs": "c.100+500A>G", "chrom": "chr1",
+                "pos": 100, "ref": "A", "alt": "G", "call": "{call}", "detail": "{detail}"}}]"#
+        )))
+        .unwrap();
+        let line = format!(
+            "Known deep intronic site (always reported): DEMOE c.100+500A>G chr1:100 A>G: {call}, {detail}"
+        );
+        assert!(shown.lines.contains(&line), "{:?}", shown.lines);
+    }
+
     #[test]
     fn an_unchecked_list_says_why() {
         let shown = card(&summary(

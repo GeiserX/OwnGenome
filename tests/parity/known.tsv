@@ -291,6 +291,9 @@ clinvar-deep-intronic	min-gq-45	stdout	A deep-intronic call is judged on its low
 clinvar-deep-intronic	gvcf	stdout	a call with one copy not called names its GT in the note
 clinvar-deep-intronic	no-gvcf	stdout	a call with one copy not called names its GT in the note
 clinvar-deep-intronic	min-gq-45	stdout	a call with one copy not called names its GT in the note
+clinvar-deep-intronic	gvcf	stdout	another allele carried at a site keeps its GQ and DP and is low confidence by the same floors as a carried call of the site allele
+clinvar-deep-intronic	no-gvcf	stdout	another allele carried at a site keeps its GQ and DP and is low confidence by the same floors as a carried call of the site allele
+clinvar-deep-intronic	min-gq-45	stdout	another allele carried at a site keeps its GQ and DP and is low confidence by the same floors as a carried call of the site allele
 
 # CYP2D6 one-caller evidence must verify the defining ALT genotype.
 summary-collect	all-nf	all-nf.json	Legacy PyPGx output does not verify the reference allele or ALT genotypes and no longer produces a probable call. Only rs10455872 G contributes to the LPA marker signal; rs3798220 is retained as a genotype.

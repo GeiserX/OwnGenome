@@ -22,7 +22,8 @@
 //!   floor, or not given at all. The depth of a reference call is the lower
 //!   of its DP and its MIN_DP (a gVCF block's DP can be the block's median,
 //!   its MIN_DP the lowest depth in it). `other allele` when the sample
-//!   carries another allele there; `no call` otherwise.
+//!   carries another allele there, followed by ` (low confidence)` by the
+//!   same rules as a carried call of the site's allele; `no call` otherwise.
 //! - `detail`: the call's `GQ n, DP n` (`GQ n (gVCF block)` for a block,
 //!   with its depth when that is below the depth floor), each reason a call
 //!   is not plain, the other allele, or what the record at the site holds
@@ -333,7 +334,7 @@ fn lines(text: &[u8]) -> Vec<&[u8]> {
 fn call(st: &[&[u8]], vcf: &[Vec<&[u8]>], gvcf: &[Vec<&[u8]>], o: &Options) -> (Vec<u8>, Vec<u8>) {
     let pos = leading_number(nth(st, 2));
     let haploid = og_io::one_copy(nth(st, 1), pos as u64);
-    let (mut found, mut other, mut why, mut why_other) = (None, Vec::new(), None, None);
+    let (mut found, mut other, mut why, mut why_other) = (None, None, None, None);
     for vr in vcf {
         if !same(nth(vr, 1), nth(st, 1)) || !same(nth(vr, 2), nth(st, 2)) {
             continue;
@@ -351,9 +352,29 @@ fn call(st: &[&[u8]], vcf: &[Vec<&[u8]>], gvcf: &[Vec<&[u8]>], o: &Options) -> (
                 }
             }
         } else if state == Gt::Carries {
-            if other.is_empty() {
-                other = [nth(vr, 4), b">", nth(vr, 5), b" ", &words(gt)].concat();
-            }
+            // Held to the same floors as a carried call of the site's own
+            // allele: a weak, unmeasured or half-called genotype is low
+            // confidence, with its metrics and reasons.
+            other.get_or_insert_with(|| {
+                let (genotype, detail) = o.carried(gt, gq, dp);
+                let (genotype, low) = match genotype.strip_suffix(b" (low confidence)") {
+                    Some(g) => (g.to_vec(), true),
+                    None => (genotype, false),
+                };
+                let call: &[u8] = if low {
+                    b"other allele (low confidence)"
+                } else {
+                    b"other allele"
+                };
+                let what = [nth(vr, 4), b">", nth(vr, 5), b" ", &genotype].concat();
+                (
+                    call.to_vec(),
+                    with_notes(
+                        what,
+                        vec![detail].into_iter().filter(|d| !d.is_empty()).collect(),
+                    ),
+                )
+            });
         } else {
             // A record for another allele that carries nothing readable:
             // it is still a record, so the no-call text says what it holds.
@@ -383,8 +404,8 @@ fn call(st: &[&[u8]], vcf: &[Vec<&[u8]>], gvcf: &[Vec<&[u8]>], o: &Options) -> (
     if let Some(f) = found {
         return f;
     }
-    if !other.is_empty() {
-        return (b"other allele".to_vec(), other);
+    if let Some(got) = other {
+        return got;
     }
     let ref_len = nth(st, 3).len() as u64;
     let site_pos = pos as u64;
@@ -606,7 +627,7 @@ mod tests {
         );
         assert_eq!(
             run("chr1\t100\t100\tA\tT\t1/1\t40\t30\n", "", true),
-            "other allele|A>T hom"
+            "other allele|A>T hom, GQ 40, DP 30"
         );
         assert_eq!(
             run("", "chr1\t90\t120\tA\t<*>\t0/0\t50\t.\tPASS\t30\n", true),
@@ -812,6 +833,30 @@ mod tests {
         );
     }
 
+    /// Another allele carried at the site is held to the same floors: a
+    /// weak or half-called genotype is low confidence, with the allele, its
+    /// genotype, its metrics and each reason kept.
+    #[test]
+    fn a_weak_other_allele_is_low_confidence() {
+        assert_eq!(
+            run("chr1\t100\t100\tA\tT\t0/1\t5\t4\n", "", true),
+            "other allele (low confidence)|A>T het, GQ 5, DP 4, below the call floor of GQ 30, below the depth floor of DP 10"
+        );
+        let got = run("chr1\t100\t100\tA\tT\t1/.\t5\t4\n", "", true);
+        assert!(
+            got.starts_with("other allele (low confidence)|A>T ")
+                && got.contains("not called ref (1/.)")
+                && got.contains(
+                    "GQ 5, DP 4, below the call floor of GQ 30, below the depth floor of DP 10, one copy not called (GT 1/.): confirm the genotype"
+                ),
+            "{got}"
+        );
+        assert_eq!(
+            run("chr1\t100\t100\tA\tT\t1/1\t.\t.\n", "", true),
+            "other allele (low confidence)|A>T hom, no GQ or DP to check against the floors"
+        );
+    }
+
     /// A reference call with no GQ was never checked against the floor.
     #[test]
     fn a_reference_call_without_gq_is_low_confidence() {
@@ -896,7 +941,7 @@ mod tests {
                 "",
                 true
             ),
-            "other allele|C>G hemizygous"
+            "other allele|C>G hemizygous, GQ 99, DP 30"
         );
         assert_eq!(
             run_at(
