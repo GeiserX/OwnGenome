@@ -694,6 +694,27 @@ fn a_read_of_a_declared_input_before_the_key_fails() {
             true,
         ),
         (
+            "a read before the key of the next run",
+            format!(
+                "{head}{decl}cache_start\ncache_seal\nnext_run() {{\n  cache_step 29\n  cache_in vcf \"$OUT\"\n}}\nFLAG=$(awk '/x/' \"$OUT\")\nif [ -n \"$FLAG\" ] && next_run && cache_hit; then exit 0; fi\n"
+            ),
+            true,
+        ),
+        (
+            "a read after the key of the next run",
+            format!(
+                "{head}{decl}cache_start\ncache_seal\nnext_run() {{\n  cache_step 29\n  cache_in vcf \"$OUT\"\n}}\nnext_run\ncache_start\nFLAG=$(awk '/x/' \"$OUT\")\nif [ -n \"$FLAG\" ] && cache_hit; then exit 0; fi\n"
+            ),
+            false,
+        ),
+        (
+            "a move of the run's own output before its seal",
+            format!(
+                "{head}{decl}cache_start\nmv -f \"${{OUT}}.part\" \"$OUT\"\ncache_seal\nnext_run() {{\n  cache_step 29\n  cache_in vcf \"$OUT\"\n}}\nnext_run\ncache_start\n"
+            ),
+            false,
+        ),
+        (
             "an awk program's own $1",
             format!("{head}{decl}awk '{{print $1}}' other.txt\ncache_hit && exit 0\n"),
             false,
@@ -704,5 +725,18 @@ fn a_read_of_a_declared_input_before_the_key_fails() {
         reuse::scan_text("scripts/29-step.sh", &text, &contract, &mut found);
         let reads = found.keys().filter(|k| k.2 == "read-before-key").count();
         assert_eq!(reads > 0, site, "{name}: {found:?}\n{text}");
+    }
+}
+
+/// A Nextflow task's script is bash too: an mtime decision there is a site,
+/// as it is in a step.
+#[test]
+fn an_mtime_decision_in_a_nextflow_script_is_a_site() {
+    let contract = reuse::contract_paths(&repo());
+    let text = "process X {\n    script:\n    \"\"\"\n    if [ a -ot b ]; then :; fi\n    find . -newer b -print\n    T=\\$(stat -c %Y b)\n    \"\"\"\n}\n";
+    let mut found = reuse::Counts::new();
+    reuse::scan_text("modules/local/x/main.nf", text, &contract, &mut found);
+    for kind in ["ot", "newer", "mtime-read"] {
+        assert!(found.keys().any(|k| k.2 == kind), "{kind}: {found:?}");
     }
 }
