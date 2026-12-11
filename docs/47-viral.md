@@ -38,7 +38,7 @@ Pinned in `versions.env`; [Image versions](versions.md) lists the current tags. 
 | Others | adenovirus 5 (AC_000008.1), Torque teno virus 1 (NC_002076.2), parvovirus B19 (NC_000883.2) |
 | Lab control | phiX174 (NC_001422.1), which Illumina adds to sequencing runs |
 
-HCV is an RNA virus with no DNA stage; its row stays because Moustafa et al. 2017 saw HCV DNA once, which they read as an integration.
+HCV is an RNA virus with no DNA stage; its row stays because Moustafa et al. 2017 found HCV-matching DNA reads in one person (18 reads, all within about 2 kb of the genome) and proposed an integration, without a read across a human-virus junction. An HCV call here is HCV-matching sequence in your reads, most likely from contamination; it shows neither an integration nor an infection, which needs an HCV RNA test.
 
 ## Input
 
