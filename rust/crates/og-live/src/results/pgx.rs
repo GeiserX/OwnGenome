@@ -200,4 +200,36 @@ mod tests {
             ])]
         );
     }
+
+    /// PharmCAT 3.4.0 names no VKORC1 phenotype; step 27 derives the -1639
+    /// genotype and marks it (the 3.4.0 fixture is rs9923231 C/T). The
+    /// card row and the finding show the genotype with its derivation.
+    #[test]
+    fn a_derived_vkorc1_genotype_keeps_its_derivation_on_the_live_page() {
+        let derived = "-1639 GA [derived from the called rs9923231 genotype; \
+                       PharmCAT 3.3 and later assign VKORC1 no phenotype]";
+        let summary = Summary::parse(&format!(
+            r#"{{"sections":{{"cpic":{{"state":"ok","data":{{"non_normal":1,"warnings":[],
+            "genes":[{{"gene":"VKORC1","diplotype":"rs9923231 reference (C)/rs9923231 variant (T)",
+            "status":"non-normal","phenotype":"{derived}"}}]}}}}}}}}"#
+        ))
+        .expect("summary");
+        let out = card("cpic", &summary).expect("CPIC card");
+        let table = out.table.expect("CPIC rows");
+        let rows = array(&table, "rows").expect("CPIC rows");
+        assert_eq!(
+            rows,
+            &[strings([
+                "VKORC1",
+                "rs9923231 reference (C)/rs9923231 variant (T)",
+                &format!("\"{derived}\""),
+                "non-normal",
+            ])]
+        );
+        let mut found = Vec::new();
+        findings(&summary, &mut found);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].title, format!("VKORC1: {derived}"));
+        assert!(found[0].text.contains(derived), "{}", found[0].text);
+    }
 }
