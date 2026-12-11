@@ -959,3 +959,20 @@ pub fn put_blood_groups(d: &Sample) {
         Kell\tK-k+ Kp(a-b+) Js(a-b+)\tk/k Kpb/Kpb Jsb/Jsb\tmedium\tx\n",
     );
 }
+
+/// Step 27's row of an unphased DPYD call: the diplotype as PharmCAT
+/// observed it, and the phenotype of the recommendation diplotype it looked
+/// up by presuming the variants on different gene copies (the row og-pgx's
+/// `an_unphased_dpyd_lookup_says_the_copies_were_presumed` writes).
+pub const DPYD_PRESUMED: [&str; 2] = [
+    "c.1905+1G>A (*2A)/c.1679T>G (*13)",
+    "Poor Metabolizer [unphased: the variants were presumed to be on different gene copies]",
+];
+
+pub fn put_cpic_unphased_dpyd(d: &Sample) {
+    let [diplotype, phenotype] = DPYD_PRESUMED;
+    d.put(
+        CPIC,
+        format!("Gene\tDiplotype\tPhenotype\tStatus\nDPYD\t{diplotype}\t{phenotype}\tnon-normal\n"),
+    );
+}

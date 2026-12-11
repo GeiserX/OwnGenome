@@ -1769,3 +1769,25 @@ fn rendering_an_opted_out_report_requires_a_filtered_summary_and_marks_the_outpu
         assert!(!report.contains(hidden), "{hidden}");
     }
 }
+
+/// An unphased DPYD call: both reports show the observed diplotype with the
+/// recommendation-derived phenotype and its phase caveat.
+#[test]
+fn both_reports_keep_the_phase_caveat_of_an_unphased_dpyd_phenotype() {
+    let d = Sample::new("report-dpyd-presumed", "S");
+    put_cpic_unphased_dpyd(&d);
+    let [diplotype, phenotype] = DPYD_PRESUMED;
+    with_reports(&d, |txt, html| {
+        let row = report_row(txt, "DPYD");
+        assert!(row.contains(diplotype) && row.contains(phenotype), "{row}");
+        let escaped = |t: &str| t.replace('>', "&gt;");
+        has(
+            html,
+            &[&format!(
+                "<td>{}</td><td>{}</td>",
+                escaped(diplotype),
+                escaped(phenotype)
+            )],
+        );
+    });
+}

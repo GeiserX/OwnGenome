@@ -2390,3 +2390,17 @@ fn secondary_findings_opt_out_keeps_pgx_and_filters_result_counts() {
     assert!(!json.contains("MYH7"));
     assert!(!json.contains("ACMG SF"));
 }
+
+/// Step 27's row of an unphased DPYD call keeps its observed diplotype and
+/// the phase caveat on its phenotype in the summary every report reads.
+#[test]
+fn the_cpic_section_keeps_the_phase_caveat_of_an_unphased_dpyd_phenotype() {
+    let d = Sample::new("cpic-dpyd-presumed", "S");
+    put_cpic_unphased_dpyd(&d);
+    let [diplotype, phenotype] = DPYD_PRESUMED;
+    let summary = d.collect();
+    let dpyd = row(data(&summary, "cpic"), "genes", "gene", "DPYD");
+    expect(dpyd, "diplotype", &format!("\"{diplotype}\""));
+    expect(dpyd, "phenotype", &format!("\"{phenotype}\""));
+    expect(dpyd, "status", "\"non-normal\"");
+}

@@ -2132,6 +2132,41 @@ fn a_pgx_phenotype_presumed_from_unphased_variants_keeps_the_caveat() {
 }
 
 #[test]
+fn an_incomplete_and_unphased_dpyd_fact_keeps_both_caveats() {
+    // Step 27 marks a DPYD phenotype both with the positions PharmCAT never
+    // read and with the phase PharmCAT presumed. The summary alone (no
+    // matching PharmCAT report entry) carries both into the fact: its
+    // basis and its limitations name each.
+    let dpyd = r#"{"gene":"DPYD","diplotype":"c.1905+1G>A (*2A)/c.1679T>G (*13)","phenotype":"Poor Metabolizer [incomplete: positions not read: rs75017182] [unphased: the variants were presumed to be on different gene copies]","status":"non-normal"},"#;
+    let (b, _) = run(
+        "pgx-unread-and-presumed",
+        &full_sections().replacen("\"genes\":[", &format!("\"genes\":[{dpyd}"), 1),
+    );
+    let found = fact(&b, "pgx", "DPYD");
+    assert_eq!(found.len(), 1, "{:?}", facts(&b));
+    let f = found[0];
+    assert_eq!(st(f, &["value", "phenotype"]), "Poor Metabolizer", "{f:?}");
+    assert_eq!(st(f, &["confidence", "level"]), "medium", "{f:?}");
+    let basis = st(f, &["confidence", "basis"]);
+    assert!(
+        basis.contains("rs75017182") && basis.contains("not phased"),
+        "{basis}"
+    );
+    let limits: Vec<&str> = arr(f, "limitations")
+        .iter()
+        .map(|v| match v {
+            Value::Str(t) => t.as_str(),
+            _ => "",
+        })
+        .collect();
+    assert!(
+        limits.iter().any(|t| t.starts_with("DPYD is not phased"))
+            && limits.iter().any(|t| t.contains("never read rs75017182")),
+        "{limits:?}"
+    );
+}
+
+#[test]
 fn guidance_belongs_to_the_call_the_fact_holds() {
     // PharmCAT's report holds an outside CYP2D6 call (*1/*3) that step 27
     // did not confirm; the fact holds pypgx's probable *4/*5, so none of

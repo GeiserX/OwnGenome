@@ -1018,13 +1018,19 @@ fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         // fact keeps the phenotype without the mark, at medium confidence,
         // and its limitations say what was presumed.
         let presumed_mark = format!(" [{}]", og_pgx::report::PRESUMED);
-        if let Some(base) = phenotype.strip_suffix(presumed_mark.as_str()) {
-            phenotype = base.to_owned();
-            (conf, basis) = (
-                "medium",
-                "not phased: PharmCAT presumed the variants are on different gene copies"
-                    .to_owned(),
-            );
+        let presumed = match phenotype.strip_suffix(presumed_mark.as_str()) {
+            Some(base) => {
+                phenotype = base.to_owned();
+                (conf, basis) = ("medium", NOT_PHASED.to_owned());
+                true
+            }
+            None => false,
+        };
+        // The fact's limitations: what was presumed, and the positions never
+        // read, whichever report surface the call came from.
+        let mut guidance_limits = Vec::new();
+        if presumed {
+            guidance_limits.push(s(&not_phased_note(gene)));
         }
         // A non-normal call keeps step 27's mark of the positions PharmCAT
         // never read on its phenotype. The fact keeps the phenotype without
@@ -1032,10 +1038,19 @@ fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         if let Some((base, rest)) = phenotype.split_once(" [incomplete: positions not read: ") {
             let unread = rest.trim_end_matches(']').to_owned();
             phenotype = base.to_owned();
+            // A call that is also unphased keeps that caveat beside this one.
+            let phase = if presumed {
+                format!("; {NOT_PHASED}")
+            } else {
+                String::new()
+            };
             (conf, basis) = (
                 "medium",
-                format!("PharmCAT never read a defining position: {unread}"),
+                format!("PharmCAT never read a defining position: {unread}{phase}"),
             );
+            guidance_limits.push(s(&format!(
+                "PharmCAT never read {unread}, which defines an allele of {gene}, so the call may hide that allele."
+            )));
             // The call stays in the file, so its coverage note names the
             // position, not a call left out.
             ctx.warn(format!("{gene}: PharmCAT never read {unread}"));
@@ -1102,7 +1117,6 @@ fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         let mut dg = Vec::new();
         let mut seen = HashSet::new();
         let mut omitted = HashSet::new();
-        let mut guidance_limits = Vec::new();
         let held = diplotype.split(" (1 of ").next().unwrap_or_default();
         if let Some(call) = calls.iter().find(|c| {
             c.gene == gene
@@ -1112,11 +1126,9 @@ fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                 && same_diplotype(&c.labels[0], held)
         }) && let Some(entries) = guidance.get(gene)
         {
-            if call.presumed {
-                let note = format!(
-                    "{gene} is not phased: PharmCAT presumed the variants are on different gene copies to look up this phenotype and guidance. If they are on one copy, both can differ."
-                );
-                guidance_limits.push(s(&note));
+            // A summary written before step 27 marked the phenotype.
+            if call.presumed && !presumed {
+                guidance_limits.push(s(&not_phased_note(gene)));
             }
             let matching = og_pgx::guidance::matching(call, entries);
             for g in &matching.common {
@@ -1239,6 +1251,17 @@ fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         put(&mut fact, "origin", origin(summary, "cpic", "27"));
         ctx.push(fact);
     }
+}
+
+/// The basis of a phenotype PharmCAT gave an unphased DPYD or RYR1 call.
+const NOT_PHASED: &str = "not phased: PharmCAT presumed the variants are on different gene copies";
+
+/// The limitation of an unphased DPYD or RYR1 call PharmCAT looked up by
+/// presuming its variants lie on different gene copies.
+fn not_phased_note(gene: &str) -> String {
+    format!(
+        "{gene} is not phased: PharmCAT presumed the variants are on different gene copies to look up this phenotype and guidance. If they are on one copy, both can differ."
+    )
 }
 
 /// The phenotypes PharmCAT writes when it names none.
