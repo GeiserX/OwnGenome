@@ -592,18 +592,41 @@ fn journal_adapters_keep_the_report_details_and_unavailable_states() {
 }
 
 /// A blood group table step 41 wrote before it read a Kell or Kidd null
-/// copy's phase is unreadable in the summary: the live page says to rerun
+/// copy's phase, as the summary collects it: the live page shows ABO, RhD
+/// and Duffy, and for Kidd and Kell no phenotype but the note to rerun
 /// step 41.
 #[test]
-fn a_blood_group_table_placed_without_phase_asks_to_rerun_step_41() {
+fn a_legacy_blood_group_table_holds_only_its_unphased_null_rows() {
     let work = Work::new("journal-blood-legacy-phase");
-    let note = "S_bloodtype.tsv placed a Kell or Kidd null copy before step 41 read its phase: rerun step 41";
-    let input = format!(
-        r#"{{"sections":{{"bloodtype":{{"state":"unreadable","note":"{note}","data":{{}}}}}}}}"#
-    );
+    let dir = work.dir.join("S");
+    fs::create_dir_all(dir.join("bloodtype")).unwrap();
+    fs::write(dir.join("bloodtype/S_bloodtype.tsv"), "system\tphenotype\tgenotype\tconfidence\tnote\nABO\tA1\tA1/O.01\thigh\t\nRhD\tRhD+\tRHD/RHD\thigh\t\nKidd\tJk(a+b-)\tJK*01/JK*02N.01\thigh\teach null copy is placed with Jkb, Jka first, the alleles the ISBT table finds it with (phase relative to antigen markers is not read)\nKell\tK+k- Kp(a-b+) Js(a-b+)\tK/null\thigh\teach null copy is placed with k, Kpb, Jsb first, the alleles the ISBT table finds it with (phase relative to antigen markers is not read)\nDuffy\tFy(a+b-)\tFY*01/FY*01\thigh\t\n").unwrap();
+    let v = og_summary::collect::post::collect(&og_summary::collect::Input {
+        sample: "S".to_owned(),
+        sample_dir: dir.display().to_string(),
+        declared_sex: None,
+        assets: repo().join("assets").display().to_string(),
+        group: og_summary::collect::Group::All,
+        tables: repo().join("bin").display().to_string(),
+    })
+    .expect("the summary");
+    let input = dumps(&v, &Default::default()).unwrap();
     let doc = results(&summary(&work, &input), &[]);
     let shown = dumps(&doc, &Default::default()).unwrap();
-    assert!(shown.contains(note), "{shown}");
+    for want in ["A1/O.01", "RhD+", "Fy(a+b-)"] {
+        assert!(shown.contains(want), "{want:?} not in {shown}");
+    }
+    for system in ["Kidd", "Kell"] {
+        assert!(
+            shown.contains(&format!(
+                "{system}: step 41 placed a null copy before it read"
+            )),
+            "{system}: {shown}"
+        );
+    }
+    for gone in ["Jk(a+b-)", "JK*02N.01", "K/null"] {
+        assert!(!shown.contains(gone), "{gone:?} in {shown}");
+    }
 }
 
 #[test]

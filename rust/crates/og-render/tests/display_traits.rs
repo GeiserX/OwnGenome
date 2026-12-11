@@ -1,5 +1,8 @@
 use og_render::model::Summary;
 use og_render::{html, text};
+use og_summary::collect::{Group, Input};
+use pycompat::json::{Dump, dumps};
+use std::path::Path;
 
 fn reports(section: &str, data: &str) -> [String; 2] {
     let summary = Summary::parse(&format!(
@@ -104,6 +107,38 @@ fn blood_group_reports_show_the_other_kidd_phase() {
         );
         assert!(!report.contains("Kell study note"), "{report}");
     }
+}
+
+/// A step 41 table from before it read a Kell or Kidd null copy's phase,
+/// as the summary collects it: both reports show ABO, RhD and Duffy, and
+/// for Kidd and Kell no phenotype but the note to rerun step 41.
+#[test]
+fn a_legacy_blood_group_table_holds_only_its_unphased_null_rows() {
+    let dir = std::env::temp_dir().join(format!("og-render-blood-legacy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("bloodtype")).unwrap();
+    std::fs::write(dir.join("bloodtype/S_bloodtype.tsv"), "system\tphenotype\tgenotype\tconfidence\tnote\nABO\tA1\tA1/O.01\thigh\t\nRhD\tRhD+\tRHD/RHD\thigh\t\nKidd\tJk(a+b-)\tJK*01/JK*02N.01\thigh\teach null copy is placed with Jkb, Jka first, the alleles the ISBT table finds it with (phase relative to antigen markers is not read)\nKell\tK+k- Kp(a-b+) Js(a-b+)\tK/null\thigh\teach null copy is placed with k, Kpb, Jsb first, the alleles the ISBT table finds it with (phase relative to antigen markers is not read)\nDuffy\tFy(a+b-)\tFY*01/FY*01\thigh\t\n").unwrap();
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let v = og_summary::collect::post::collect(&Input {
+        sample: "S".to_owned(),
+        sample_dir: dir.display().to_string(),
+        declared_sex: None,
+        assets: repo.join("assets").display().to_string(),
+        group: Group::All,
+        tables: repo.join("bin").display().to_string(),
+    })
+    .expect("the summary");
+    let s = Summary::parse(&dumps(&v, &Dump::default()).unwrap()).expect("a summary");
+    for report in [text::report(&s).unwrap(), html::report(&s).unwrap()] {
+        for want in ["A1/O.01", "RhD+", "Fy(a+b-)", "Kidd", "Kell"] {
+            assert!(report.contains(want), "{want:?} not in {report}");
+        }
+        assert_eq!(report.matches("rerun step 41").count(), 2, "{report}");
+        for gone in ["Jk(a+b-)", "JK*02N.01", "K/null", "K+k-"] {
+            assert!(!report.contains(gone), "{gone:?} in {report}");
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

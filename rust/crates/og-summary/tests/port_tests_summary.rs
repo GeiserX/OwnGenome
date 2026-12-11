@@ -854,23 +854,39 @@ fn blood_groups_require_the_phenotype_column_and_follow_step_41() {
 
 /// A step 41 table from before it read the phase of a Kell or Kidd null
 /// copy can hold the guess an unresolved phase leaves at high confidence:
-/// the summary asks to rerun step 41 instead of carrying it. Two null
-/// copies, and the current wording, are read as before.
+/// that row is held (no phenotype, genotype or confidence, a note to rerun
+/// step 41) and the other systems are read as they are. Two null copies,
+/// and the current wording, are read as before.
 #[test]
-fn a_kidd_null_placed_before_step_41_read_phase_asks_to_rerun_it() {
+fn a_kidd_null_placed_before_step_41_read_phase_holds_only_its_row() {
     let d = Sample::new("blood-groups-legacy-phase", "S");
-    let head = "system\tphenotype\tgenotype\tconfidence\tnote\nABO\tA1\tA1/O.01\thigh\t\n";
-    d.put(
-        BLOODTYPE,
-        format!("{head}Kidd\tJk(a+b-)\tJK*01/JK*02N.01\thigh\teach null copy is placed with Jkb, Jka first, the alleles the ISBT table finds it with (phase relative to antigen markers is not read)\n"),
-    );
+    d.put(BLOODTYPE, "system\tphenotype\tgenotype\tconfidence\tnote\nABO\tA1\tA1/O.01\thigh\t\nRhD\tRhD+\tRHD/RHD\thigh\t\nKidd\tJk(a+b-)\tJK*01/JK*02N.01\thigh\teach null copy is placed with Jkb, Jka first, the alleles the ISBT table finds it with (phase relative to antigen markers is not read)\nKell\tK+k- Kp(a-b+) Js(a-b+)\tK/null\thigh\teach null copy is placed with k, Kpb, Jsb first, the alleles the ISBT table finds it with (phase relative to antigen markers is not read)\nDuffy\tFy(a+b-)\tFY*01/FY*01\thigh\t\n");
     let summary = d.collect();
-    expect(section(&summary, "bloodtype"), "state", r#""unreadable""#);
-    assert!(
-        matches!(at(section(&summary, "bloodtype"), "note"), Value::Str(s) if s.contains("before step 41 read its phase: rerun step 41")),
-        "{:?}",
-        at(section(&summary, "bloodtype"), "note")
-    );
+    let sec = section(&summary, "bloodtype");
+    expect(sec, "state", r#""ok""#);
+    let data = at(sec, "data");
+    expect(data, "abo", r#""A1""#);
+    expect(data, "rhd", r#""RhD+""#);
+    let Value::Array(rows) = at(data, "systems") else {
+        panic!("no systems")
+    };
+    let row = |system: &str| {
+        rows.iter()
+            .find(|r| matches!(at(r, "system"), Value::Str(x) if x == system))
+            .unwrap_or_else(|| panic!("no {system} row"))
+    };
+    for system in ["Kidd", "Kell"] {
+        expect(row(system), "phenotype", r#""not determined""#);
+        expect(row(system), "genotype", r#"".""#);
+        expect(row(system), "confidence", r#""not determined""#);
+        assert!(
+            matches!(at(row(system), "note"), Value::Str(n) if n.ends_with("rerun step 41")),
+            "{system}"
+        );
+    }
+    expect(row("Duffy"), "phenotype", r#""Fy(a+b-)""#);
+    expect(row("ABO"), "genotype", r#""A1/O.01""#);
+    let head = "system\tphenotype\tgenotype\tconfidence\tnote\nABO\tA1\tA1/O.01\thigh\t\n";
     for note in [
         "two null copies: no Kidd antigen on the red cells (Jk3-); each null copy is placed with Jkb, Jka first, the alleles the ISBT table finds it with (phase relative to antigen markers is not read)",
         "each null copy is placed with Jkb, Jka first, the alleles the ISBT table finds it with (no phase set it shares with the antigen markers places it)",
@@ -879,7 +895,13 @@ fn a_kidd_null_placed_before_step_41_read_phase_asks_to_rerun_it() {
             BLOODTYPE,
             format!("{head}Kidd\tJk(a-b-)\tnull/null\thigh\t{note}\n"),
         );
-        expect(section(&d.collect(), "bloodtype"), "state", r#""ok""#);
+        let summary = d.collect();
+        let sec = section(&summary, "bloodtype");
+        expect(sec, "state", r#""ok""#);
+        let Value::Array(rows) = at(at(sec, "data"), "systems") else {
+            panic!("no systems")
+        };
+        expect(&rows[1], "phenotype", r#""Jk(a-b-)""#);
     }
 }
 

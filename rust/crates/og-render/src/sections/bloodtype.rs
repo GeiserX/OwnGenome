@@ -13,6 +13,7 @@ use crate::model::{
 use crate::notes::BLOODTYPE_NOTE;
 use crate::sections::paralogs::shows_body;
 use crate::text;
+use og_summary::collect::group_c::RERUN_STEP_41;
 
 const PATH: &str = "sections.bloodtype.data.systems[]";
 
@@ -31,8 +32,9 @@ fn systems(v: &Value) -> Result<&[Value], Malformed> {
 const OTHER_PHASE: &str = "the phenotype would be";
 
 /// The call's note for a system whose limits or phase affect the prediction:
-/// ABO, RhD, Duffy and Kidd, and any system whose unresolved phase leaves
-/// another possible phenotype.
+/// ABO, RhD, Duffy and Kidd, any system whose unresolved phase leaves
+/// another possible phenotype, and a Kell or Kidd row the summary holds
+/// until step 41 is rerun.
 pub fn system_note(row: &Value) -> Result<Option<(&str, &str)>, Malformed> {
     let Value::Str(system) = need(row, "system", PATH)? else {
         return Ok(None);
@@ -40,7 +42,8 @@ pub fn system_note(row: &Value) -> Result<Option<(&str, &str)>, Malformed> {
     let always = matches!(system.as_str(), "ABO" | "RhD" | "Duffy" | "Kidd");
     Ok(match get(row, "note", PATH)? {
         Some(Value::Str(note))
-            if !matches!(note.trim(), "" | ".") && (always || note.contains(OTHER_PHASE)) =>
+            if !matches!(note.trim(), "" | ".")
+                && (always || note.contains(OTHER_PHASE) || note == RERUN_STEP_41) =>
         {
             Some((system, note))
         }

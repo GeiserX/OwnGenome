@@ -819,8 +819,15 @@ pub fn consumer_export(c: &Ctx<'_>) -> Out {
 /// How step 41 worded a Kell or Kidd null copy it placed before it read
 /// phase. Such a row can hold the guess an unresolved phase leaves (a
 /// single null copy beside a heterozygous antigen site) at high
-/// confidence; two null copies need no placement.
+/// confidence; two null copies need no placement. The saved row cannot
+/// tell a heterozygous antigen site from a homozygous one (both write
+/// `K/null`), so every such row is held.
 const PLACED_WITHOUT_PHASE: &str = "phase relative to antigen markers is not read";
+
+/// The note of a Kell or Kidd row whose null copy was placed that way: its
+/// phenotype, genotype and confidence are not shown, the other systems are.
+pub const RERUN_STEP_41: &str = "step 41 placed a null copy before it read the phase of the antigen \
+     sites, so this prediction may be wrong and is not shown: rerun step 41";
 
 pub fn bloodtype(c: &Ctx<'_>) -> Out {
     let Some(p) = c.find1(format!("bloodtype/{}_bloodtype.tsv", c.s())) else {
@@ -833,30 +840,37 @@ pub fn bloodtype(c: &Ctx<'_>) -> Out {
             base(&p.path)
         ));
     }
-    let placed_without_phase = t.rows.iter().any(|r| {
-        matches!(r.get("system").flatten(), Some("Kell" | "Kidd"))
-            && r.get("note")
-                .flatten()
-                .is_some_and(|n| n.contains(PLACED_WITHOUT_PHASE) && !n.contains("two null copies"))
-    });
-    if placed_without_phase {
-        return unreadable(format!(
-            "{} placed a Kell or Kidd null copy before step 41 read its phase: rerun step 41",
-            base(&p.path)
-        ));
-    }
     let mut by: IndexMap<Option<String>, String> = IndexMap::new();
     let mut systems = Vec::new();
     for r in &t.rows {
         let system = r.get("system").flatten();
-        let pheno = or_dot(r, "phenotype");
+        let note = r.get("note").flatten();
+        let held = matches!(system, Some("Kell" | "Kidd"))
+            && note.is_some_and(|n| {
+                n.contains(PLACED_WITHOUT_PHASE) && !n.contains("two null copies")
+            });
+        let (pheno, genotype, confidence) = if held {
+            (
+                "not determined".to_owned(),
+                ".".to_owned(),
+                "not determined".to_owned(),
+            )
+        } else {
+            (
+                or_dot(r, "phenotype"),
+                or_dot(r, "genotype"),
+                or_dot(r, "confidence"),
+            )
+        };
         by.insert(system.map(str::to_owned), pheno.clone());
         let mut row = Obj::new()
             .set("system", opt_s(system))
             .set("phenotype", s(&pheno))
-            .set("genotype", s(&or_dot(r, "genotype")))
-            .set("confidence", s(&or_dot(r, "confidence")));
-        if let Some(note) = r.get("note").flatten()
+            .set("genotype", s(&genotype))
+            .set("confidence", s(&confidence));
+        if held {
+            row.put("note", s(RERUN_STEP_41));
+        } else if let Some(note) = note
             && !matches!(note.trim(), "" | ".")
         {
             row.put("note", s(note));
