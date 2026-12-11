@@ -42,7 +42,7 @@ use super::phase::{self, Call, Context, Decision, Disease, Genotype, Quality, Ru
 use super::text::{self, digits, format_map, gt_field, info_map};
 use super::two_hits::{DeletionInputs, locus_records};
 use indexmap::IndexMap;
-use og_vcf::Gt;
+use og_vcf::{Balance, Gt};
 use pycompat::json::Value;
 use pycompat::text::isdigit;
 use std::collections::{HashMap, HashSet};
@@ -245,12 +245,10 @@ pub fn call_check(
     {
         why.push(format!("DP {d} < {}", floor.call.dp));
     }
-    let alleles = f
-        .get("GT")
-        .and_then(|gt| Gt::parse(gt.as_bytes()))
-        .and_then(|gt| gt.called_diploid());
+    let genotype = f.get("GT").and_then(|gt| Gt::parse(gt.as_bytes()));
+    let balance = genotype.as_ref().and_then(Gt::balance);
     let depths: Vec<&str> = ad.split(',').collect();
-    if let Some([a, b]) = alleles
+    if let Some(balance) = balance
         && depths.len() > 1
         && depths.iter().all(|x| isdigit(x))
     {
@@ -259,16 +257,20 @@ pub fn call_check(
         if tot != 0 {
             let ab = n[1..].iter().sum::<i128>() as f64 / tot as f64;
             let (lo, hi) = floor.het_ab;
-            if (a == 0) != (b == 0) && !(lo <= ab && ab <= hi) {
-                why.push(format!(
+            let call = match genotype.as_ref().map(|g| g.alleles.len()) {
+                Some(1) => "haploid call",
+                _ => "homozygous call",
+            };
+            match balance {
+                Balance::Het if !(lo <= ab && ab <= hi) => why.push(format!(
                     "alt reads {} of the depth on a heterozygote",
                     pycompat::fmt::fixed(ab, 2)
-                ));
-            } else if a == b && b != 0 && ab < floor.hom_ab {
-                why.push(format!(
-                    "alt reads {} of the depth on a homozygous call",
+                )),
+                Balance::AllAlt if ab < floor.hom_ab => why.push(format!(
+                    "alt reads {} of the depth on a {call}",
                     pycompat::fmt::fixed(ab, 2)
-                ));
+                )),
+                _ => {}
             }
         }
     }
@@ -1891,6 +1893,18 @@ mod tests {
         assert_eq!(why, ["alt reads 0.75 of the depth on a homozygous call"]);
         let (weak, ..) = call_check("GT:GQ:DP:AD", "0/1:40:30:15,15", &f);
         assert!(!weak);
+    }
+
+    #[test]
+    fn a_haploid_alt_call_gets_the_same_balance_check_as_pgp_call() {
+        // A male chrX call (ABCD1) from a ploidy-1 caller: GT is a lone `1`.
+        // csq-rank marks AD=24,6 PGP_CALL=weak (AB0.20); the report must too.
+        let f = ClinicalFloor::default();
+        let (weak, why, ..) = call_check("GT:GQ:DP:AD", "1:60:30:24,6", &f);
+        assert!(weak);
+        assert_eq!(why, ["alt reads 0.20 of the depth on a haploid call"]);
+        let (weak, why, ..) = call_check("GT:GQ:DP:AD", "1:60:30:2,28", &f);
+        assert!(!weak, "{why:?}");
     }
 
     #[test]

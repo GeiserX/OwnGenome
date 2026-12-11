@@ -39,7 +39,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, BufRead, Write};
 
-use crate::Gt;
+use crate::{Balance, Gt};
 use memchr::{memchr, memchr_iter, memmem};
 use smallvec::SmallVec;
 
@@ -602,17 +602,13 @@ impl Ranker {
                 }
             }
         }
-        // Phase punctuation does not change the two alleles used for balance.
+        // Phase punctuation does not change the alleles used for balance.
         let genotype = Gt::parse(gt);
-        let pair = genotype.as_ref().and_then(Gt::called_diploid);
-        // A haploid alternate call (chrX or chrY of a male from a caller run
-        // with ploidy 1) is checked like a homozygous alternate one: nearly
-        // all of its reads should carry an alternate allele.
-        let haploid_alt = genotype
-            .as_ref()
-            .is_some_and(|g| matches!(g.alleles.as_slice(), [Some(a)] if *a != 0));
+        let balance = genotype.as_ref().and_then(Gt::balance);
+        // A called `0/0` has no balance rule but its AD still counts as judged.
+        let diploid = genotype.as_ref().and_then(Gt::called_diploid).is_some();
         let ad_ok = memchr(b',', ad).is_some() && split(ad, b',').all(is_digits);
-        if (pair.is_some() || haploid_alt) && ad_ok {
+        if (diploid || balance.is_some()) && ad_ok {
             let (mut total, mut alt) = (0.0f64, 0.0f64);
             for (i, v) in split(ad, b',').enumerate() {
                 let x = number(v);
@@ -624,12 +620,10 @@ impl Ranker {
             if total > 0.0 {
                 judged = true;
                 let ab = alt / total;
-                let weak = match pair {
-                    Some([a, b]) if (a == 0) != (b == 0) => {
-                        ab < f.het_lo.value || ab > f.het_hi.value
-                    }
-                    Some([a, b]) => a != 0 && b != 0 && ab < f.hom_lo.value,
-                    None => ab < f.hom_lo.value,
+                let weak = match balance {
+                    Some(Balance::Het) => ab < f.het_lo.value || ab > f.het_hi.value,
+                    Some(Balance::AllAlt) => ab < f.hom_lo.value,
+                    None => false,
                 };
                 if weak {
                     let text = pycompat::fmt::fixed(ab, 2);
