@@ -736,3 +736,31 @@ fn shifts_of_different_sizes_along_chrx_leave_the_extent_open() {
     );
     assert!(r.num("mosaic_loss_depth_low") > FLOOR, "{r:?}");
 }
+
+#[test]
+fn imprecise_stretches_that_read_no_shift_do_not_make_a_whole_x_loss() {
+    // Xp and proximal Xq read 0% with ranges so wide (-17% to 17%) that they
+    // overlap the pooled 12% to 33%; only distal Xq shows a shift. Nothing
+    // shows the change runs along all of chrX, and nothing shows Xp or
+    // proximal Xq unshifted (their high ends lie above the floor).
+    let pooled = (0.12, 0.33);
+    let wide = Some((0.0, -0.17, 0.17));
+    let distal = Some((0.29, 0.21, 0.37));
+    let e = extent(&[wide, wide, distal], pooled.0, pooled.1);
+    let Extent::Unresolved(each) = e else {
+        panic!("{e:?}")
+    };
+    assert!(each.contains("Xp 0% (-17% to 17%)"), "{each}");
+    assert!(each.contains("distal Xq 29% (21% to 37%)"), "{each}");
+    // A stretch whose low end only touches zero shows no shift either.
+    let zero = Some((0.2, 0.0, 0.4));
+    assert!(matches!(
+        extent(&[zero, distal, distal], pooled.0, pooled.1),
+        Extent::Unresolved(_)
+    ));
+    // Control: every stretch shifted, each inside the pooled range.
+    assert!(matches!(
+        extent(&[distal, distal, distal], pooled.0, pooled.1),
+        Extent::Whole
+    ));
+}
