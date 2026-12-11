@@ -127,9 +127,10 @@ The pipeline checks a VCF and gVCF pair before it reads the gVCF. Both files mus
     bcftools index -t "$LABEL.g.vcf.gz"
     ```
 
-3. Check the pair and write its record from the four final files. Put in the caller, the run identifier and the evidence from your provider's records: sample names and file dates do not prove that two files came from one call run. If you change a file or an index after this, write the record again.
+3. Check the pair and write its record from the four final files. Put in the caller, the run identifier and the evidence from your provider's records: sample names and file dates do not prove that two files came from one call run. If you change a file or an index after this, write the record again. The validator runs in its own shell, so the block exports the Setup block's `bcftools` function and the `BCFTOOLS_IMAGE` it uses.
 
     ```text
+    export BCFTOOLS_IMAGE
     export -f bcftools
     bash "$OWNGENOME/scripts/lib/input-validation.sh" bind-pair "$REF.fai" DeepVariant RUN_ID \
       'Provider manifest RUN_ID lists both outputs from the same GRCh38 calling job' \
