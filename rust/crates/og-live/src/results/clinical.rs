@@ -1459,6 +1459,26 @@ mod tests {
             ev("GENE3")
         );
     }
+    /// A Paraphase `no call` row reaches the live card with the reason its
+    /// detail gives: a GBA1 row with a fusion copy and an unplaced haplotype.
+    #[test]
+    fn a_paraphase_no_call_row_keeps_its_reason_on_the_card() {
+        let summary = parse(
+            r#""paralogs": {"state": "ok", "data": {"genes": [
+                {"gene": "GBA1", "copy_number": ".", "status": "no call",
+                 "detail": "GBA1/pseudogene fusion copies 1 (fusion haplotypes, not counted as GBA1); 1 haplotype(s) not placed on either, and one may be an intact GBA1 copy, so the number of GBA1 copies is not settled"}]}}"#,
+        );
+        let table = card("paralogs", &summary).unwrap().table.unwrap();
+        let items = rows(val(&table, "rows"));
+        let row = list(&items[0]);
+        assert_eq!(row[0], s("GBA1"));
+        assert_eq!(row[2], s("no call"));
+        assert!(
+            str_val(&row[3]).contains("the number of GBA1 copies is not settled"),
+            "{row:?}"
+        );
+    }
+
     /// Carrier rows of one recessive gene, as the carrier list writes them:
     /// `pair` and `phase` given as `(pair, phase)`, either one `None`.
     fn carriers(rows: &[(&str, Option<&str>, Option<&str>)]) -> Summary {

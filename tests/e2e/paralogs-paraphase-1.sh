@@ -115,6 +115,8 @@ check "the stand-in reference has chr7 and chr15 of GRCh38's lengths" \
 # --- 2. Step 35b on the HiFi slice --------------------------------------------
 REF_FASTA="$REF" PARAPHASE_REGIONS="$REGIONS" run_step 35b-paraphase.sh "$P"
 check_step_exit 35b-paraphase.sh
+check "the step says a 'no call' row gives its reason in the detail column" \
+  grep -q "A 'no call' means Paraphase did not settle that copy number; the detail column of the copy-number table says why" "$STEP_LOG"
 CN="${GENOME_DIR}/${P}/paralogs/${P}_paraphase_copy_number.tsv"
 cat "$CN" 2>/dev/null
 head -c 3000 "${GENOME_DIR}/${P}/paralogs/${P}_paraphase/${P}.paraphase.json" 2>/dev/null; echo

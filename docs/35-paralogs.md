@@ -355,7 +355,7 @@ All output is written to `${GENOME_DIR}/${SAMPLE}/paralogs/`.
 
 ### Interpreting Results
 
-- **no call** means Paraphase saw one haplotype and the depth did not settle whether it is one copy or two identical ones.
+- **no call** means Paraphase did not settle that copy number, and the row's detail says why. Most often it saw one haplotype and the depth did not settle whether it is one copy or two identical ones; a GBA1 row with only fusion copies and a haplotype Paraphase could not place is also `no call`, since that haplotype may be an intact GBA1.
 - **HBA1 and HBA2:** most people have four alpha-globin genes (`aa/aa`). `-a` is an allele with one gene lost, `--` one with both lost. The 3.7 kb deletion (`-a3.7`, HBA2 and HBA1 fused into one gene) and the 4.2 kb deletion (`-a4.2`, HBA2 lost) are named, and so are the matching duplications. A `--` allele is a large deletion such as `--SEA`; its breakpoints lie outside the region Paraphase reads, so which large deletion it is cannot be told.
 - **CYP21A2:** most people have four RCCX copies, two per chromosome. The allele annotation names a CYP21A2 deletion or duplication and the common pseudogene-derived variants on each allele.
 - **SMN1 by both tools:** when step 35 (Parascopy) ran on the same BAM, the report shows both SMN1 values and says whether they agree. Parascopy's value counts only with filter `PASS` and quality 20 or more.
