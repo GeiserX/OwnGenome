@@ -958,6 +958,20 @@ fn whole_call_depth_on_the_sex_chromosomes_needs_the_pars() {
     assert_eq!(sup(&without, "YOUT"), "yes");
     assert_eq!(sup(&without, "XOUT"), "yes");
     assert_eq!(sup(&without, "CHR1"), "no");
+    // A PAR file must name the chromosome checked: an X-only file says
+    // nothing of chrY, and bare `X` and `Y` names nothing of chrX or chrY.
+    let x_only = run(Some(put(&d, "x-only.bed", "chrX\t10000\t2781479\n")));
+    assert_eq!(sup(&x_only, "YOUT"), "yes");
+    assert_eq!(sup(&x_only, "YPAR"), "yes");
+    assert_eq!(sup(&x_only, "XOUT"), "no");
+    let bare = run(Some(put(
+        &d,
+        "bare.bed",
+        "X\t10000\t2781479\nY\t10000\t2781479\n",
+    )));
+    assert_eq!(sup(&bare, "XIN"), "yes");
+    assert_eq!(sup(&bare, "XOUT"), "yes");
+    assert_eq!(sup(&bare, "CHR1"), "no");
     std::fs::remove_dir_all(d).unwrap();
 }
 
