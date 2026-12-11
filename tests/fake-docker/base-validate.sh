@@ -185,6 +185,18 @@ output_lacks build-ensembl-38 'likely GRCh37'
 spot_wrong chr1
 run_expect 1 build-ensembl-38-wrong "${SCRIPTS}/validate-setup.sh" sample1
 output_has build-ensembl-38-wrong '1 of 2 contig\(s\): chr1 \(100 of 100\)\.'
+# Records under both names of chr1, 100 on chr1 that match and then 3 on 1
+# that do not: the REF check stops on the alias collision, as the run's
+# normalize does, before its 100-record cap could merge them and never
+# sample the 1 records.
+vcf_header '##contig=<ID=chr1,length=248956422>' '##contig=<ID=1,length=248956422>'
+awk 'BEGIN { OFS = "\t"
+  for (i = 1; i <= 100; i++) print "chr1", 1000 + i, ".", "A", "G", 50, "PASS", ".", "GT", "0/1"
+  for (i = 1; i <= 3; i++) print "1", 5000 + i, ".", "C", "G", 50, "PASS", ".", "GT", "0/1" }' > "${CASE_WORK}/spot-records.txt"
+spot_wrong 1:5001 1:5002 1:5003 chr1:5001 chr1:5002 chr1:5003
+run_expect 1 build-alias-collision "${SCRIPTS}/validate-setup.sh" sample1
+output_has build-alias-collision '\[FAIL\].*VCF REF bases: contig alias collision: chr1 and 1 both name chr1'
+output_lacks build-alias-collision 'VCF REF bases match the reference'
 spot_records 1000; spot_wrong ''
 vcf_header '##contig=<ID=1,length=249250621>'
 run_expect 1 build-ensembl-37 "${SCRIPTS}/validate-setup.sh" sample1

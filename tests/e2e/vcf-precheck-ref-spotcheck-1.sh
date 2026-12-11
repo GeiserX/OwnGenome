@@ -38,8 +38,8 @@ sheet "${CASE_TMP}/grch37.csv" "${SPOT}/${SAMPLE}.vcf.gz"
 nf_run spot-grch37 "${CASE_TMP}/grch37.csv" roh
 LOG=$(cat "$NF_LOG")
 check "GRCh37 without contig lengths: the run fails" test "$NF_RC" -ne 0
-check "GRCh37 without contig lengths: the message names the sample and what was measured" \
-  has "Sample '${SAMPLE}': ${SAMPLE}\.vcf\.gz: its REF bases differ from the reference in more than 5% of the records sampled on" "$LOG"
+check "GRCh37 without contig lengths: the message says what was measured, under the generic label VCF" \
+  has "VCF: its REF bases differ from the reference in more than 5% of the records sampled on" "$LOG"
 check "GRCh37 without contig lengths: the message gives the count and the rate" \
   has 'differ from the reference in 45 of 60 records' "$LOG"
 check "GRCh37 without contig lengths: the message gives the rate" has 'contig\(s\) \(75\.0%\)' "$LOG"
@@ -68,7 +68,7 @@ check "GRCh38 without contig lengths: no build stop" lacks 'is not on GRCh38' "$
 check_ge "GRCh38 without contig lengths: ROH file has segments" \
   "$(grep -c '^RG' "${NF_OUT}/${SAMPLE}/roh/${SAMPLE}_roh.txt" 2>/dev/null || true)" 1
 # The task log of this run's VCF_PRECHECK: the spot-check ran and found no difference.
-TASK_OUT=$(grep -rl --include=.command.err "^Sample '${SAMPLE}': ${SAMPLE}.vcf.gz: REF bases differ" \
+TASK_OUT=$(grep -rl --include=.command.err "^VCF: REF bases differ" \
   "${E2E_WORK}/nf-work-intake" 2>/dev/null | xargs -r grep -h "REF bases differ" | sort -u)
 echo "    VCF_PRECHECK said: ${TASK_OUT}"
 check "GRCh38 without contig lengths: VCF_PRECHECK compared records and none differ" \

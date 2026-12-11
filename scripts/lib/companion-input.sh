@@ -127,9 +127,9 @@ prepare_variant_inputs() {
   # build is unverified.
   local -a refcheck=()
   if [ "$ref_index_c" = "${REF_FASTA_C}.fai" ] && [ -f "$REF_FASTA" ]; then
-    refcheck=("$REF_FASTA_C" "$vcf")
+    refcheck=("$REF_FASTA_C" VCF)
   else
-    printf 'WARNING: the genome build of %s is unverified: there is no reference FASTA to compare its REF bases with.\n' "$vcf" >&2
+    printf 'WARNING: the genome build of the VCF is unverified: there is no reference FASTA to compare its REF bases with.\n' >&2
   fi
   "${checker[@]}" normalize "$vcf_c" "$ref_index_c" VCF "$dir_c/normalized/vcf/${vcf##*/}" "$vcf_index_kind" \
     ${refcheck[@]+"${refcheck[@]}"} || return

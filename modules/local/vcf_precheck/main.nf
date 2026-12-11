@@ -155,7 +155,7 @@ process VCF_PRECHECK {
     # reference, whatever the header lengths say (a GRCh37 file given GRCh38
     # lengths by bcftools reheader --fai keeps GRCh37 positions). More than
     # 5% different, or no comparison it can make, stops here.
-    bash "${validator}" refcheck "checked/${vcf.name}" "${reference}" "${reference_fai}" "Sample '${meta.id}': ${vcf.name}"
+    bash "${validator}" refcheck "checked/${vcf.name}" "${reference}" "${reference_fai}" VCF
 
     if grep -q '^##GVCFBlock' header.txt; then
         GVCF=blocks

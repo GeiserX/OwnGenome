@@ -149,7 +149,10 @@ normalize_variant() {
 # record. A primary chromosome alias (1, X, MT) the reference lacks is read
 # as its reference name (chr1, chrX, chrM), as normalize maps it, so a file
 # not yet normalized (validate-setup.sh runs this same check on the user's
-# VCF) is decided as the run decides it.
+# VCF) is decided as the run decides it. Records under two names of one
+# chromosome (1 and chr1, MT and chrM) stop as normalize stops them, before
+# the 100-record cap could merge them. LABEL is printed on success and
+# failure: callers pass a generic one (VCF), never a sample ID or a path.
 ref_check() {
   local input=$1 fasta=$2 fai=$3 label=${4:-$1} n_all n_contigs n_spot n_kept n_diff pct n_bad bad
   bcftools view -h "$input" |
@@ -157,14 +160,23 @@ ref_check() {
       /^##contig=/ { next }
       /^#CHROM/ { while ((getline line < fai) > 0) { split(line, f, "\t"); printf "##contig=<ID=%s,length=%s>\n", f[1], f[2] } }
       { print }' > "$work/spot.vcf"
+  : > "$work/spot-collision"
   bcftools view -H "$input" |
-    awk -F '\t' -v OFS='\t' -v counts="$work/spot-counts" "$canonical_contig_awk"'
+    awk -F '\t' -v OFS='\t' -v counts="$work/spot-counts" -v collision="$work/spot-collision" "$canonical_contig_awk"'
       NR == FNR { ref[$1] = 1; next }
-      { all++ }
+      { all++; key = canonical($1) }
+      (key in name) && name[key] != $1 && !clash { clash = 1; print name[key], $1, key > collision }
+      { name[key] = $1 }
       !($1 in ref) && (canonical($1) in ref) { $1 = canonical($1) }
       ($1 in ref) && n[$1] < 100 { if (!n[$1]) contigs++; n[$1]++; print }
       END { print all + 0, contigs + 0 > counts }' "$fai" - > "$work/spot-records"
   read -r n_all n_contigs < "$work/spot-counts"
+  if [ -s "$work/spot-collision" ]; then
+    local first second key
+    read -r first second key < "$work/spot-collision"
+    printf 'ERROR: %s: contig alias collision: %s and %s both name %s\n' "$label" "$first" "$second" "$key" >&2
+    exit 1
+  fi
   n_spot=$(wc -l < "$work/spot-records" | tr -d ' ')
   if [ "$n_all" -eq 0 ]; then
     printf '%s: no record, so no REF base to compare with the reference\n' "$label" >&2
