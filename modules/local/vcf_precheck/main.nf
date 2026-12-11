@@ -19,6 +19,11 @@
     values and the source tag.
     The fallback applies only when the file has no PASS record at all, and
     the log says so. A file with some PASS records is never relaxed.
+    For unfiltered and array_review, main.nf tags the annotation copy's meta
+    with the reason (meta.unfiltered), and CLINICAL_FILTER and
+    SLIVAR_PRIORITIZE publish it beside their tables. The stub reports pass,
+    or ext.stub_filter_status (unfiltered or array_review, with an empty
+    working copy), so a stub run can follow either path.
 
     Contig names. Harmonize supported primary aliases with the GRCh38
     reference. A canonical name and one of its aliases cannot coexist.
@@ -256,8 +261,15 @@ process VCF_PRECHECK {
     """
 
     stub:
+    def stub_status = task.ext.stub_filter_status ?: 'pass'
+    if (!(stub_status in ['pass', 'unfiltered', 'array_review'])) {
+        error "VCF_PRECHECK: ext.stub_filter_status must be pass, unfiltered or array_review, got '${stub_status}'"
+    }
     """
-    FILTER_STATUS=pass
+    FILTER_STATUS=${stub_status}
+    if [ "\${FILTER_STATUS}" != pass ]; then
+        touch ${meta.id}.unfiltered_as_pass.vcf.gz ${meta.id}.unfiltered_as_pass.vcf.gz.tbi
+    fi
     FILTER_COUNTS="stub"
     GVCF=none
     mkdir checked

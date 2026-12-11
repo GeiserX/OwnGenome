@@ -77,9 +77,9 @@ pub fn unfiltered_text(d: &D<'_>) -> Result<Option<String>, Malformed> {
             .to_owned(),
         _ => {
             "Unfiltered input: the VCF has no PASS record, and its records with no FILTER (.) were \
-            read as PASS because ALLOW_UNFILTERED was set. Every result here comes from a record \
-            without a caller quality filter (FILTER . in the step's VCFs): confirm any finding \
-            before acting on it."
+            read as PASS because ALLOW_UNFILTERED (--allow_unfiltered) was set. Every result here \
+            comes from a record without a caller quality filter: confirm any finding before \
+            acting on it."
                 .to_owned()
         }
     }))

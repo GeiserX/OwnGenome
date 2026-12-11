@@ -127,6 +127,7 @@ workflow ANNOTATION {
     ch_slivar_vcf    = Channel.empty()
     ch_slivar_summary = Channel.empty()
     ch_comphet_pairs = Channel.empty()   // [meta, <id>_compound_het_pairs.tsv]
+    ch_slivar_unfiltered = Channel.empty() // [meta, <id>_unfiltered.tsv]
     if (params.tools && params.tools.split(',').collect{it.trim()}.contains('slivar')) {
         if (!params.tools.split(',').collect{it.trim()}.contains('vep')) {
             error "slivar requires VEP-annotated input (IMPACT/CSQ fields). Add 'vep' to --tools or remove 'slivar'."
@@ -149,6 +150,7 @@ workflow ANNOTATION {
         ch_slivar_vcf    = SLIVAR_PRIORITIZE.out.vcf
         ch_slivar_summary = SLIVAR_PRIORITIZE.out.summary_tsv
         ch_comphet_pairs = COMPHET_PHASE.out.pairs
+        ch_slivar_unfiltered = SLIVAR_PRIORITIZE.out.unfiltered
     }
 
     //
@@ -157,6 +159,7 @@ workflow ANNOTATION {
     //
     ch_clinical_vcf     = Channel.empty()
     ch_clinical_summary = Channel.empty()
+    ch_clinical_unfiltered = Channel.empty()
     if (params.tools && params.tools.split(',').collect{it.trim()}.contains('clinical_filter')) {
         if (!params.tools.split(',').collect{it.trim()}.contains('vep')) {
             error "clinical_filter requires VEP-annotated input (IMPACT field). Add 'vep' to --tools or remove 'clinical_filter'."
@@ -167,6 +170,7 @@ workflow ANNOTATION {
         ch_versions     = ch_versions.mix(CLINICAL_FILTER.out.versions)
         ch_clinical_vcf = CLINICAL_FILTER.out.vcf
         ch_clinical_summary = CLINICAL_FILTER.out.summary_tsv
+        ch_clinical_unfiltered = CLINICAL_FILTER.out.unfiltered
     }
 
     emit:
@@ -176,7 +180,10 @@ workflow ANNOTATION {
     slivar_vcf    = ch_slivar_vcf       // channel: [meta, vcf]
     slivar_summary = ch_slivar_summary  // channel: [meta, <id>_slivar_summary.tsv]
     comphet_pairs = ch_comphet_pairs    // channel: [meta, <id>_compound_het_pairs.tsv]
+    // why the input's FILTER '.' records were read as PASS, or none (meta.unfiltered)
+    slivar_unfiltered = ch_slivar_unfiltered // channel: [meta, <id>_unfiltered.tsv]
     clinical_vcf  = ch_clinical_vcf     // channel: [meta, vcf]
     clinical_summary = ch_clinical_summary // channel: [meta, <id>_clinical_summary.tsv]
+    clinical_unfiltered = ch_clinical_unfiltered // channel: [meta, <id>_unfiltered.tsv]
     versions      = ch_versions         // channel: versions.yml
 }

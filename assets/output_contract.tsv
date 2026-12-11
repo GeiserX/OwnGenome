@@ -85,6 +85,7 @@ file	{sample}/chip/{sample}_chip_filtered.vcf.gz	49	CHIP_MUTECT2	both	vcf	experi
 file	{sample}/clinical/{sample}_clinical.vcf.gz	23	CLINICAL_FILTER	both	vcf	stable	bash	-
 file	{sample}/clinical/{sample}_clinical.vcf.gz.tbi	23	CLINICAL_FILTER	both	index	stable	bash	-
 file	{sample}/clinical/{sample}_clinical_summary.tsv	23	CLINICAL_FILTER	both	tsv	stable	bash	-
+file	{sample}/clinical/{sample}_unfiltered.tsv	23	CLINICAL_FILTER	both	tsv	stable	-	reason
 file	{sample}/clinvar/{sample}_clinvar_cdna_check.tsv	06	CLINVAR_CDNA_CHECK	both	tsv	stable	both	-
 file	{sample}/clinvar/{sample}_clinvar_cdna_scan.tsv	06	CLINVAR_CDNA_CHECK	both	tsv	stable	both	-
 file	{sample}/clinvar/{sample}_clinvar_conflicting.tsv	06	CLINVAR_SCREEN	both	tsv	stable	both	chrom,pos,ref,alt,genotype,gene,clinvar_id,stars,review_status,submissions,plp_submissions,condition,condition_ids,dp,gq,low_confidence
@@ -225,6 +226,7 @@ file	{sample}/slivar/{sample}_compound_hets.vcf.gz	31	SLIVAR	both	vcf	stable	bas
 file	{sample}/slivar/{sample}_prioritized.vcf.gz	31	SLIVAR_PRIORITIZE	both	vcf	stable	bash	-
 file	{sample}/slivar/{sample}_prioritized.vcf.gz.tbi	31	SLIVAR_PRIORITIZE	both	index	stable	bash	-
 file	{sample}/slivar/{sample}_slivar_summary.tsv	31	SLIVAR_PRIORITIZE	both	tsv	stable	bash	-
+file	{sample}/slivar/{sample}_unfiltered.tsv	31	SLIVAR_PRIORITIZE	both	tsv	stable	-	reason
 file	{sample}/summary.json	24	HTML_REPORT	both	json	stable	bash	schema_version,sample,generated_utc,run,databases,manifest,sections,cyp2d6,not_run,not_assessed
 file	{sample}/sv_duphold/{sample}_sv_duphold.vcf	15	DUPHOLD	nextflow	vcf	stable	-	-
 file	{sample}/sv_filtered/{sample}_sv_filtered.log	15	DUPHOLD_FILTER	nextflow	text	stable	-	-

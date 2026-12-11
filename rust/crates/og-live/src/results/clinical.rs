@@ -990,7 +990,10 @@ mod tests {
                  "unfiltered":{"reason":"array_export"}}}"#,
         );
         for (id, says) in [
-            ("clinical-filter", "ALLOW_UNFILTERED was set"),
+            (
+                "clinical-filter",
+                "ALLOW_UNFILTERED (--allow_unfiltered) was set",
+            ),
             ("slivar", "array (chip) export"),
         ] {
             let out = card(id, &noted).unwrap();

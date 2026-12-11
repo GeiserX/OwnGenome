@@ -772,12 +772,25 @@ workflow {
                 [meta, vcf, idx]
             }
     )
-    ch_review_vcf = ch_pgx_vcf.mix(
-        ch_vcf_checked.array_review
-            .map { id, meta, vcf, idx, status, counts -> [id, meta] }
-            .join(VCF_PRECHECK.out.relaxed.map { meta, vcf, idx -> [meta.id, vcf, idx] })
-            .map { id, meta, vcf, idx -> [meta, vcf, idx] }
-    )
+    // The annotation workflow's copy. A working copy that read FILTER '.'
+    // as PASS carries the reason in meta.unfiltered (allow_unfiltered, or
+    // array_export for a chip export), the reason scripts/lib/common.sh
+    // writes: CLINICAL_FILTER and SLIVAR_PRIORITIZE publish it as
+    // <id>_unfiltered.tsv beside their tables, so the reports and Live say
+    // that no caller filter stands behind those results.
+    ch_review_vcf = ch_pgx_vcf
+        .map { meta, vcf, idx -> [meta.id, meta, vcf, idx] }
+        .join(ch_vcf_checked.pass.mix(ch_vcf_checked.unfiltered)
+            .map { id, meta, vcf, idx, status, counts -> [id, status] })
+        .map { id, meta, vcf, idx, status ->
+            [status == 'unfiltered' ? meta + [unfiltered: 'allow_unfiltered'] : meta, vcf, idx]
+        }
+        .mix(
+            ch_vcf_checked.array_review
+                .map { id, meta, vcf, idx, status, counts -> [id, meta] }
+                .join(VCF_PRECHECK.out.relaxed.map { meta, vcf, idx -> [meta.id, vcf, idx] })
+                .map { id, meta, vcf, idx -> [meta + [unfiltered: 'array_export'], vcf, idx] }
+        )
 
     // Every BAM, given or aligned here, once INDEXCOV has checked its sex
     // (an exome's: SAMPLE_QC's somalier check, in BAM_ANALYSIS)
@@ -1475,6 +1488,11 @@ workflow {
         .join(ANNOTATION.out.clinical_summary.map { meta, f -> [meta.id, f] }, remainder: true)
         .join(ANNOTATION.out.slivar_vcf.map       { meta, f -> [meta.id, f] }, remainder: true)
         .join(ANNOTATION.out.slivar_summary.map   { meta, f -> [meta.id, f] }, remainder: true)
+        // Steps 23 and 31 read the same working copy, so their notes (why
+        // FILTER '.' was read as PASS, or none) are the same: the first one
+        // goes in, and HTML_REPORT places it beside both tables
+        .join(ANNOTATION.out.clinical_unfiltered.mix(ANNOTATION.out.slivar_unfiltered)
+            .map { meta, f -> [meta.id, f] }.unique { row -> row[0] }, remainder: true)
         .join(ANNOTATION.out.comphet_pairs.map    { meta, f -> [meta.id, f] }, remainder: true)
         .join(CLINICAL.out.cpsr_html.map          { meta, f -> [meta.id, f] }, remainder: true)
         .join(CLINICAL.out.cpsr_tsv.map           { meta, f -> [meta.id, f] }, remainder: true)

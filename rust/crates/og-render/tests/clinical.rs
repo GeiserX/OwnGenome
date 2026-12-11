@@ -1338,7 +1338,7 @@ fn an_unfiltered_note_puts_its_caveat_in_both_reports() {
         &format!("{d}/slivar/S_slivar_summary.tsv"),
         "SYMBOL\nBRCA2\n",
     );
-    let optin = "ALLOW_UNFILTERED was set";
+    let optin = "ALLOW_UNFILTERED (--allow_unfiltered) was set";
     let chip = "this array (chip) export has no FILTER";
 
     let v = collect(&d);
@@ -1380,6 +1380,19 @@ fn an_unfiltered_note_puts_its_caveat_in_both_reports() {
         slivar_at < chip_at && chip_at.abs_diff(slivar_at) < 400,
         "{text}"
     );
+
+    // Nextflow's note for an input with PASS records (it replaces an
+    // earlier unfiltered run's note in the same --outdir): no caveat.
+    t.put(&format!("{d}/clinical/S_unfiltered.tsv"), "reason\nnone\n");
+    t.put(&format!("{d}/slivar/S_unfiltered.tsv"), "reason\nnone\n");
+    let v = collect(&d);
+    for sec in ["clinical", "slivar"] {
+        assert_eq!(s(at(&v, &["sections", sec, "state"])), "ok", "{sec}");
+        assert_eq!(at(&v, &["sections", sec, "data", "unfiltered"]), &NULL);
+    }
+    let (text, html) = reports(&v);
+    assert!(!text.contains("Unfiltered input"), "{text}");
+    assert!(!html.contains("Unfiltered input"));
 
     for bad in [
         "reason\n",

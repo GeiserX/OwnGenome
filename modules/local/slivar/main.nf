@@ -31,7 +31,7 @@ process SLIVAR_PRIORITIZE {
     label 'process_medium'
 
     publishDir { "${params.outdir}/${meta.id}/slivar" }, mode: params.publish_dir_mode,
-        pattern: "*_{prioritized.vcf.gz,prioritized.vcf.gz.tbi,slivar_summary.tsv}"
+        pattern: "*_{prioritized.vcf.gz,prioritized.vcf.gz.tbi,slivar_summary.tsv,unfiltered.tsv}"
 
     input:
     tuple val(meta), path(vcf), path(vcf_index)
@@ -42,6 +42,7 @@ process SLIVAR_PRIORITIZE {
     tuple val(meta), path("*_prioritized.vcf.gz.tbi"), emit: vcf_index
     tuple val(meta), path("${meta.id}.ped"),           emit: ped
     tuple val(meta), path("*_slivar_summary.tsv"),     emit: summary_tsv
+    tuple val(meta), path("${meta.id}_unfiltered.tsv"), emit: unfiltered
     path "versions.yml",                               emit: versions
 
     when:
@@ -49,7 +50,13 @@ process SLIVAR_PRIORITIZE {
 
     script:
     def has_constraint = gnomad_constraint ? true : false
+    def unfiltered = meta.unfiltered ?: 'none'
     """
+    # Why the input's FILTER '.' records were read as PASS (main.nf's
+    # meta.unfiltered), beside the summary as CLINICAL_FILTER writes it;
+    # 'none' replaces the note of an earlier unfiltered run.
+    printf 'reason\\n%s\\n' '${unfiltered}' > ${meta.id}_unfiltered.tsv
+
     # --- Generate PED file for single sample (SLIVAR reads it) ---
     SAMPLE_NAME=\$(bcftools query -l ${vcf} | awk 'NR == 1')
     echo -e "\${SAMPLE_NAME}\\t\${SAMPLE_NAME}\\t0\\t0\\t0\\t-9" > ${meta.id}.ped
@@ -187,6 +194,7 @@ process SLIVAR_PRIORITIZE {
 
     stub:
     """
+    printf 'reason\\n%s\\n' '${meta.unfiltered ?: 'none'}' > ${meta.id}_unfiltered.tsv
     touch ${meta.id}_prioritized.vcf.gz
     touch ${meta.id}_prioritized.vcf.gz.tbi
     touch ${meta.id}.ped

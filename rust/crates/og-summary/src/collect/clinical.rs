@@ -43,10 +43,12 @@ fn int(n: usize) -> Value {
 /// Step 23's or 31's note beside its summary table (`<s>_unfiltered.tsv`,
 /// for the table `<s><suffix>`): the VCF had no PASS record, and its FILTER
 /// `.` records were read as PASS, so every result of the step comes from a
-/// record without a caller's quality filter (it keeps FILTER `.` in the
-/// step's VCFs). The note's reason: `allow_unfiltered`, or `array_export`
-/// for a chip export. A note that cannot be read is an error, never a
-/// caveat dropped.
+/// record without a caller's quality filter (Nextflow's working copy
+/// shows those records as PASS, so the note is the only sign). The note's
+/// reason: `allow_unfiltered`, or `array_export`
+/// for a chip export; `none` (Nextflow's note for an input with PASS
+/// records, which replaces an earlier run's note) is no caveat. A note that
+/// cannot be read is an error, never a caveat dropped.
 fn unfiltered(table: &str, suffix: &str) -> Result<Option<Value>, String> {
     let Some(stem) = table.strip_suffix(suffix) else {
         return Ok(None);
@@ -60,8 +62,11 @@ fn unfiltered(table: &str, suffix: &str) -> Result<Option<Value>, String> {
         .first()
         .ok_or_else(|| format!("{path}: no row under the header"))?;
     let reason = cell(row, "reason")
-        .filter(|r| matches!(*r, "allow_unfiltered" | "array_export"))
-        .ok_or_else(|| format!("{path}: reason is not allow_unfiltered or array_export"))?;
+        .filter(|r| matches!(*r, "allow_unfiltered" | "array_export" | "none"))
+        .ok_or_else(|| format!("{path}: reason is not allow_unfiltered, array_export or none"))?;
+    if reason == "none" {
+        return Ok(None);
+    }
     Ok(Some(Value::Object(IndexMap::from([(
         "reason".to_owned(),
         Value::Str(reason.to_owned()),

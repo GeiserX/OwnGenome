@@ -39,6 +39,7 @@ process CLINICAL_FILTER {
     tuple val(meta), path("*_clinical.vcf.gz"),         emit: vcf
     tuple val(meta), path("*_clinical.vcf.gz.tbi"),     emit: vcf_index
     tuple val(meta), path("*_clinical_summary.tsv"),    emit: summary_tsv
+    tuple val(meta), path("${meta.id}_unfiltered.tsv"), emit: unfiltered
     path "versions.yml",                                emit: versions
 
     when:
@@ -58,7 +59,14 @@ process CLINICAL_FILTER {
             error "CLINICAL_FILTER: ext.het_ab_min, ext.het_ab_max and ext.hom_ab_min must be fractions from 0 to 1, got '${ab}'"
         }
     }
+    def unfiltered = meta.unfiltered ?: 'none'
     """
+    # Why the input's FILTER '.' records were read as PASS (main.nf's
+    # meta.unfiltered: allow_unfiltered, or array_export for a chip export),
+    # as scripts/lib/common.sh writes it beside the summary. 'none' for an input with PASS records replaces the
+    # note of an earlier unfiltered run in the same --outdir.
+    printf 'reason\\n%s\\n' '${unfiltered}' > ${meta.id}_unfiltered.tsv
+
     # --- Detect available annotation fields ---
     bcftools +split-vep -l ${vcf} | cut -f2 > csq_fields.txt
     for f in IMPACT SYMBOL Consequence; do
@@ -219,6 +227,7 @@ process CLINICAL_FILTER {
 
     stub:
     """
+    printf 'reason\\n%s\\n' '${meta.unfiltered ?: 'none'}' > ${meta.id}_unfiltered.tsv
     touch ${meta.id}_clinical.vcf.gz
     touch ${meta.id}_clinical.vcf.gz.tbi
     printf 'CHROM\\tPOS\\tREF\\tALT\\tGT\\tIMPACT\\tGENE\\tConsequence\\tMAX_AF\\tCADD_PHRED\\tREVEL\\tAM_CLASS\\tTRANSCRIPT\\tWORST_IMPACT\\tWORST_Consequence\\tFREQ_TIER\\tGQ\\tDP\\tAD\\tCALL_CHECK\\tCALL_WHY\\n' > ${meta.id}_clinical_summary.tsv

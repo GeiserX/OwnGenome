@@ -31,7 +31,9 @@
     <id>_<table>_copy_number.tsv of step 35 goes to paralogs/, and so
     do step 35's <id>_cn_intervals.tsv, <id>_cn_dosage.tsv,
     <id>_cyp21a2_psv.tsv and <id>_smn1_marker.tsv; step 46's <id>_lpa_kiv2.tsv
-    and <id>_lpa_kiv2_4925.tsv go to lpa/. The sample's gVCF and its index, named in
+    and <id>_lpa_kiv2_4925.tsv go to lpa/. The note of steps 23 and 31 (<id>_unfiltered.tsv:
+    why they read FILTER '.' as PASS, or none; main.nf passes one, as both
+    read the same working copy) goes beside each of their tables that came. The sample's gVCF and its index, named in
     meta.gvcf because a samplesheet gVCF keeps the user's name, become
     vcf/<id>.g.vcf.gz and its .tbi (or .csi), where the bash report finds
     step 03's gVCF. A run_manifest.tsv in the sample folder records the
@@ -76,6 +78,7 @@ def report_layout(meta) {
         ln -s "\$(readlink -f "input/\$gvcf")" "\$S/vcf/${id}.g.vcf.gz"
         ln -s "\$(readlink -f "input/\$gvcf_index")" "\$S/vcf/${id}.g.vcf.gz.${gvcf_suffix}"
     fi
+    note=''
     for f in input/*; do
         n=\$(basename "\$f")
         if [ -n "\$gvcf" ] && { [ "\$n" = "\$gvcf" ] || [ "\$n" = "\$gvcf_index" ]; }; then continue; fi
@@ -86,6 +89,7 @@ def report_layout(meta) {
             ${id}_phenotypes.tsv|${id}_cpic_recommendations.txt) place cpic "\$f" ;;
             ${id}_vep.vcf.gz|${id}_vep.vcf.gz.tbi)        place vep "\$f" ;;
             ${id}_clinical.vcf.gz|${id}_clinical_summary.tsv) place clinical "\$f" ;;
+            ${id}_unfiltered.tsv)                         note="\$f" ;;
             ${id}.cpsr.grch38.html|${id}.cpsr.grch38.classification.tsv.gz|${id}_cpsr_cdna_check.tsv) place cpsr "\$f" ;;
             ${id}_prioritized.vcf.gz|${id}_compound_het_pairs.tsv|${id}_slivar_summary.tsv) place slivar "\$f" ;;
             ${id}_roh.txt)                                place roh "\$f" ;;
@@ -136,6 +140,13 @@ def report_layout(meta) {
             *) echo "ERROR: HTML_REPORT got an input it has no place for: \$(basename "\$f")" >&2; exit 1 ;;
         esac
     done
+    # Why steps 23 and 31 read FILTER '.' as PASS, or none: one note for both
+    # (main.nf), beside each of their tables that came
+    if [ -n "\$note" ]; then
+        for d in clinical slivar; do
+            if [ -e "\$S/\$d/${id}_\${d}_summary.tsv" ]; then place "\$d" "\$note"; fi
+        done
+    fi
     """
 }
 
