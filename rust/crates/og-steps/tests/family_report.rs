@@ -492,6 +492,65 @@ fn check_against_somalier() {
     );
 }
 
+/// Two children of the same parents, declared full siblings, whose
+/// somalier row has a parent and child's opposite homozygotes (1% or
+/// fewer): a parent in a sibling's line of the pedigree, or a swap. The 1%
+/// cut is not validated for siblings, so it is a warning and the step goes
+/// on. Full siblings above 1% pass.
+#[test]
+fn check_declared_siblings_with_parent_child_ibs0() {
+    let d = Tmp::new("check-sibs");
+    let ped = "sample\tsex\tfather\tmother\tpartner\n\
+               kid\tmale\tdad\tmum\t.\n\
+               sis\tfemale\tdad\tmum\t.\n\
+               dad\tmale\t.\t.\tmum\n\
+               mum\tfemale\t.\t.\tdad\n";
+    let (rc, out) = prepare(&d, ped, &["kid", "sis"], &[]);
+    assert!(rc == 0, "prepare: two siblings pass (exit {rc}): {out}");
+    let members = d.j("out/members.tsv");
+    let out_tsv = d.j("rel.tsv");
+    let check = |name: &str, ibs0: u32| {
+        let pairs = pairs_file(&d.j(name), &[("kid", "sis", "0.50", ibs0, 12000)]);
+        run(&[
+            "check",
+            "--members",
+            &members,
+            "--pairs",
+            &pairs,
+            "--out",
+            &out_tsv,
+        ])
+    };
+    let (rc, out) = check("sib-ok.tsv", 360);
+    let rows = tsv(&out_tsv);
+    assert!(
+        rc == 0 && get(&rows[0], "declared") == "full siblings" && get(&rows[0], "verdict") == "ok",
+        "check: full siblings with 3% opposite homozygotes pass (exit {rc}): {out} {rows:?}"
+    );
+    // 120 of 12,000 is 1.0%, at the cut: a warning, as with none. 121 is
+    // above it and passes.
+    for (name, ibs0) in [("sib-pc.tsv", 0), ("sib-cut.tsv", 120)] {
+        let (rc, out) = check(name, ibs0);
+        let rows = tsv(&out_tsv);
+        assert!(
+            rc == 0
+                && get(&rows[0], "verdict") == "warn"
+                && out.contains("WARNING: kid and sis")
+                && out.contains("full siblings usually do not")
+                && out.contains("not validated for siblings"),
+            "check: declared full siblings with {ibs0} opposite homozygotes at 12,000 sites warn \
+             and go on (exit {rc}): {out} {rows:?}"
+        );
+    }
+    let (rc, out) = check("sib-above.tsv", 121);
+    let rows = tsv(&out_tsv);
+    assert!(
+        rc == 0 && get(&rows[0], "verdict") == "ok",
+        "check: declared full siblings with 121 of 12,000 opposite homozygotes pass (exit {rc}): \
+         {out} {rows:?}"
+    );
+}
+
 const HEAD: &str = "##fileformat=VCFv4.2\n\
                     ##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Consequence annotations from Ensembl VEP. \
                     Format: Allele|Consequence|IMPACT|SYMBOL\">\n";

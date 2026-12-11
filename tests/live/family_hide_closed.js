@@ -9,7 +9,11 @@
 //   2. Opened on the page with its button, both children's rows show.
 //   3. With no result to act on, every row shows.
 //   4. The gate's text never says the closed results are to act on in adult life.
-// Controls: the same checks on a core.js with the trio rule cut out must fail.
+//   5. Step 38's warning for DEMO-003 and his sister DEMO-006, declared full siblings with a parent and child's
+//      opposite homozygotes, shows with its reason (the 1% cut is not validated for siblings) in the grid cell,
+//      the list of pairs and the table, and the summary sends the reader to chapter II.
+// Controls: the same checks on a core.js with the trio rule cut out must fail, and the sibling checks on a
+// family-page.js that drops the reason from the list of pairs must fail.
 //
 // Run: node tests/live/family_hide_closed.js [DIR], DIR holding assets/live (default: this repo).
 'use strict';
@@ -55,7 +59,7 @@ class Node {
 }
 
 // --- one page load: the window, the server's answers, core.js then family-page.js --------------------------
-function load(core, files) {
+function load(core, files, page) {
   const html = new Node('html'), body = new Node('body'), main = new Node('main');
   main.attrs.id = 'family';
   body.classList = { contains: (c) => c === 'page-family', add() {} };
@@ -80,7 +84,7 @@ function load(core, files) {
   win.window = win; win.self = win;
   vm.createContext(win);
   vm.runInContext(core, win, { filename: 'core.js' });
-  vm.runInContext(PAGE, win, { filename: 'family-page.js' });
+  vm.runInContext(page || PAGE, win, { filename: 'family-page.js' });
   return win;
 }
 function tick() { return new Promise((r) => setTimeout(r, 5)); }
@@ -189,7 +193,42 @@ async function noActChecks(core) {
     p.headings.filter((h) => /De novo|Compound-het/.test(h)).length === 4, p.headings]];
 }
 
+// Step 38's reason for declared full siblings at 0 of 12,000 opposite homozygotes (og family check).
+const SIB_REASON = 'first degree, but opposite homozygotes at only 0.0% of sites, the pattern of a parent and child, who ' +
+  'share an allele at every site (full siblings usually do not). The 1% cut is not validated for siblings across ' +
+  'ancestry, marker coverage and related parents: check this pedigree line';
+async function siblingChecks(core, page) {
+  const fam = family(NONE);
+  fam.state.members.push({ sample: 'DEMO-006', sex: 'female', father: 'DEMO-001', mother: 'DEMO-002', partner: '', sequenced: true });
+  fam.relationships = [{ sample_a: 'DEMO-003', sample_b: 'DEMO-006', declared: 'full siblings', expected_relatedness: '0.5',
+    relatedness: '0.50', ibs0: '0', ibs2: '6000', sites: '12000', verdict: 'warn', reason: SIB_REASON }];
+  const all = files(NONE, false);
+  all['/runs/DEMO-FAMILY/family.json'] = fam;
+  const win = load(core, all, page);
+  if (!(await settle(win))) { return [['siblings: the page loads', false]]; }
+  const p = pageOf(win);
+  const cells = p.main.querySelectorAll('td').filter((t) => /\bflag\b/.test(t.attrs.class || ''));
+  const items = p.main.querySelectorAll('li').filter((l) => /\bflag\b/.test(l.attrs.class || ''));
+  return [
+    ['siblings: the summary sends the reader to chapter II', /A measured relationship differs from the family tree/.test(p.text), p.text.slice(0, 400)],
+    // The grid has the pair twice, one cell each way.
+    ['siblings: both grid cells of the pair are flagged warn with the reason as their title',
+      cells.length === 2 && cells.every((c) => /⚑ warn/.test(c.textContent) && c.attrs.title === SIB_REASON), cells.map((c) => c.attrs.title)],
+    ['siblings: the list of pairs gives the warning and its reason together',
+      items.length === 1 && items[0].textContent.indexOf('⚑ warn: ' + SIB_REASON) >= 0, items.map((l) => l.textContent)],
+    ['siblings: the table row keeps the verdict and the reason',
+      p.main.querySelectorAll('tr').some((r) => { const t = r.kids.map((c) => c.textContent); return t.indexOf('warn') >= 0 && t.indexOf(SIB_REASON) >= 0; }), '']
+  ];
+}
+
 (async () => {
+  for (const c of await siblingChecks(CORE, PAGE)) { check(c[0], c[1], c[2]); }
+  const CHIP = "(c.reason ? ': ' + c.reason : '')";
+  check('control: family-page.js holds the reason the sibling control cuts out, once', PAGE.split(CHIP).length === 2);
+  if (PAGE.split(CHIP).length === 2) {
+    const res = await siblingChecks(CORE, PAGE.replace(CHIP, "''"));
+    check('control: a list of pairs without the reason fails the sibling checks', res.some((c) => !c[1]));
+  }
   for (const c of await closedChecks(CORE, 'core.js')) { check(c[0], c[1], c[2]); }
   for (const c of await openedChecks(CORE)) { check(c[0], c[1], c[2]); }
   for (const c of await noActChecks(CORE)) { check(c[0], c[1], c[2]); }

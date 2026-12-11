@@ -26,7 +26,11 @@ pub const SPEC: Spec = Spec {
 /// before its relatedness is read as a verdict.
 const MIN_SITES: i128 = 1000;
 /// A parent and child share an allele at every site: the share of sites
-/// where they are opposite homozygotes (IBS0) stays near 0.
+/// where they are opposite homozygotes (IBS0) stays near 0. Full siblings
+/// share no allele by descent at about a quarter of the genome, so they are
+/// opposite homozygotes at a few percent of common sites. A declared parent
+/// and child above it is a mismatch; declared full siblings at or below it
+/// are a warning (see [`verdict`]).
 const PARENT_CHILD_MAX_IBS0: f64 = 0.01;
 
 /// (verdict, reason) for one pair.
@@ -60,6 +64,21 @@ fn verdict(
                 format!(
                     "first degree, but opposite homozygotes at {}% of sites: a parent and \
                      child share an allele at every site (siblings do not)",
+                    fixed(100.0 * ibs0_rate, 1)
+                ),
+            );
+        }
+        // A warning, not a stop: the 1% cut is not validated for siblings
+        // on somalier's panel across ancestry, marker coverage and related
+        // parents (who lower siblings' IBS0).
+        if declared == "full siblings" && ibs0_rate <= PARENT_CHILD_MAX_IBS0 {
+            return (
+                "warn",
+                format!(
+                    "first degree, but opposite homozygotes at only {}% of sites, the pattern of a \
+                     parent and child, who share an allele at every site (full siblings usually \
+                     do not). The 1% cut is not validated for siblings across ancestry, marker \
+                     coverage and related parents: check this pedigree line",
                     fixed(100.0 * ibs0_rate, 1)
                 ),
             );
