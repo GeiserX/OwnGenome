@@ -520,6 +520,13 @@ pub fn drug_lines(
 pub const INDETERMINATE_NOTE: &str =
     "gene level Indeterminate; phenotype from PharmCAT's drug annotations";
 
+/// The mark on an MT-RNR1 outside call that is not increased risk
+/// (`Reference`, or a normal-risk or uncertain-risk allele): step 07 passes
+/// it from the chrM calls only where the depth samples a change, yet a
+/// heteroplasmic change below the AF its log gives can still be missed.
+/// No `;`: the phenotype's parts are split on it.
+pub const MTRNR1_NOTE: &str = "from the chrM calls: a heteroplasmic change below the detection limit in step 07's log is not ruled out";
+
 /// The phenotype PharmCAT's drug annotations give a called gene whose only
 /// gene-level phenotype is Indeterminate, when they all give the same one.
 ///

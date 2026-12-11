@@ -21,8 +21,12 @@
 //! only when `--depth` shows `--min-depth` reads at the other named
 //! positions: it does not rule out an increased-risk allele there.
 //! `--min-depth` defaults to [`depth_floor`] of `--min-af`: the depth at
-//! which a change at that AF gives [`MIN_ALT_READS`] alternate reads 95% of
-//! the time. The log gives the AF the lowest depth can detect that way.
+//! which read sampling gives a change at that AF [`MIN_ALT_READS`] alternate
+//! reads 95% of the time. That is not a detection limit at that AF: a call
+//! also needs its AF at `--min-af`, which a change at exactly that AF reaches
+//! only about half the time. The log gives the AF the lowest depth detects
+//! under both rules ([`detection_limit`]; AF 0.094 at 124 reads), by read
+//! sampling alone: the caller's own filters can miss more.
 //! With none, `Reference`, but only when `--depth` shows `--min-depth`
 //! reads or more at every named position. Anything else that makes the answer
 //! unsure holds every call back, with a line saying why ([`Held`]).
@@ -64,9 +68,11 @@ pub const HOMOPLASMIC: f64 = 0.95;
 pub const MIN_ALT_READS: u32 = 3;
 /// The read depth `Reference` and a normal-risk or uncertain-risk allele
 /// need at every other named position, at the default floor:
-/// [`depth_floor`]`(MIN_AF, MIN_ALT_READS)`, the lowest depth at which a
-/// change at AF 0.05 gives three alternate reads 95% of the time (binomial
-/// sampling; 59 reads give one read 95% of the time but three only 57%).
+/// [`depth_floor`]`(MIN_AF, MIN_ALT_READS)`, the lowest depth at which read
+/// sampling gives a change at AF 0.05 three alternate reads 95% of the time
+/// (59 reads give one read 95% of the time but three only 57%). A call also
+/// needs AF 0.05, seven of 124 reads, so at this depth a change is detected
+/// 95% of the time from AF 0.094 ([`detection_limit`]), not from AF 0.05.
 pub const MIN_DEPTH: i128 = 124;
 /// The chance of seeing the change that `depth_floor` asks for.
 const DETECT: f64 = 0.95;
@@ -107,24 +113,37 @@ pub fn depth_floor(min_af: f64, alt_reads: u32) -> i128 {
         .unwrap_or(MAX_FLOOR)
 }
 
-/// The lowest AF (to 0.001) that `depth` reads detect with [`MIN_ALT_READS`]
-/// alternate reads 95% of the time; `None` when no AF does.
-pub fn detection_limit(depth: i128) -> Option<f64> {
+/// The alternate reads a call at `depth` reads needs: [`MIN_ALT_READS`],
+/// and enough for an AF (alternate reads over depth) of `min_af` or more.
+pub fn alt_reads_needed(depth: i128, min_af: f64) -> u32 {
+    // `as` saturates, and reads a NaN as 0.
+    MIN_ALT_READS.max((min_af * depth as f64 - 1e-9).ceil() as u32)
+}
+
+/// The lowest AF (to 0.001) that `depth` reads detect 95% of the time under
+/// the call's rules, [`alt_reads_needed`]; `None` when no AF does. Read
+/// sampling only: it takes the AF as alternate reads over depth, and the
+/// caller's own filters can miss more.
+pub fn detection_limit(depth: i128, min_af: f64) -> Option<f64> {
+    let k = alt_reads_needed(depth, min_af);
     (1..=1000)
         .map(|m| f64::from(m) / 1000.0)
-        .find(|&f| sampled(depth, f, MIN_ALT_READS) >= DETECT)
+        .find(|&f| sampled(depth, f, k) >= DETECT)
 }
 
 /// The log's words for the detection limit at `depth` reads.
-fn limit_words(depth: i128) -> String {
-    match detection_limit(depth) {
+fn limit_words(depth: i128, min_af: f64) -> String {
+    let k = alt_reads_needed(depth, min_af);
+    let rules = format!(
+        "the {k} alternate reads a call needs ({MIN_ALT_READS} or more, at AF {} or more) 95% of the time",
+        general(min_af, 6)
+    );
+    match detection_limit(depth, min_af) {
         Some(f) => format!(
-            "at {depth} reads a change at AF {} or more gives {MIN_ALT_READS} alternate reads 95% of the time",
+            "at {depth} reads a change at AF {} or more gives {rules}, by read sampling alone; the caller's own filters can miss more",
             fixed(f, 3)
         ),
-        None => {
-            format!("{depth} reads cannot give {MIN_ALT_READS} alternate reads 95% of the time")
-        }
+        None => format!("{depth} reads cannot give {rules}"),
     }
 }
 const GENE: &str = "MT-RNR1";
@@ -662,7 +681,7 @@ pub fn decide(
                 "{} is called ({}; {})",
                 best.name, best.shown, best.function
             );
-            match covered(a, depth, min_depth, Some(best.pos)) {
+            match covered(a, depth, min_depth, min_af, Some(best.pos)) {
                 Err(why) => {
                     lines.push(format!(
                         "{seen}, but {why}: not passed, {GENE} stays No Result"
@@ -683,7 +702,7 @@ pub fn decide(
         if let Some(lowest) = limit {
             line.push_str(&format!(
                 "; the other named positions have depth {min_depth} or more ({})",
-                limit_words(lowest)
+                limit_words(lowest, min_af)
             ));
         }
         if best.af < HOMOPLASMIC {
@@ -710,7 +729,7 @@ pub fn decide(
         ));
         return (None, lines);
     }
-    let (positions, lowest) = match covered(a, depth, min_depth, None) {
+    let (positions, lowest) = match covered(a, depth, min_depth, min_af, None) {
         Ok(read) => read,
         Err(why) => {
             lines.push(format!(
@@ -722,7 +741,7 @@ pub fn decide(
     lines.push(format!(
         "{GENE} Reference passed to PharmCAT as an outside call: none of PharmCAT's {} named single-base alleles is called, and all {positions} named positions have depth {min_depth} or more (lowest {lowest}; {}); {n_pass} PASS chrM records read",
         a.snv.len(),
-        limit_words(lowest),
+        limit_words(lowest, min_af),
     ));
     (Some("Reference".to_owned()), lines)
 }
@@ -733,6 +752,7 @@ fn covered(
     a: &Alleles,
     depth: Option<&HashMap<i128, i128>>,
     min_depth: i128,
+    min_af: f64,
     skip: Option<i128>,
 ) -> Result<(usize, i128), String> {
     let Some(depth) = depth else {
@@ -768,7 +788,7 @@ fn covered(
             "{} of its {} positions have depth below {min_depth} ({shown}; {})",
             low.len(),
             positions.len(),
-            limit_words(lowest)
+            limit_words(lowest, min_af)
         ));
     }
     Ok((positions.len(), positions.iter().map(at).min().unwrap_or(0)))
@@ -1018,7 +1038,7 @@ mod tests {
         assert_eq!(call, None, "{lines:?}");
         assert!(
             lines.iter().any(|l| l.contains(
-                "at 123 reads a change at AF 0.051 or more gives 3 alternate reads 95% of the time"
+                "at 123 reads a change at AF 0.095 or more gives the 7 alternate reads a call needs (3 or more, at AF 0.05 or more) 95% of the time"
             )),
             "{lines:?}"
         );
@@ -1028,7 +1048,57 @@ mod tests {
         assert!(
             lines
                 .iter()
-                .any(|l| l.contains("at 124 reads a change at AF 0.050 or more")),
+                .any(|l| l.contains("at 124 reads a change at AF 0.094 or more")),
+            "{lines:?}"
+        );
+    }
+
+    /// Red first (review): the logged limit counted three alternate reads
+    /// alone, though a call also needs AF 0.05. At 124 reads a change at
+    /// AF 0.05 gives three reads 95% of the time but the seven an AF of 0.05
+    /// needs only 43% of the time; 95% takes AF 0.094.
+    #[test]
+    fn the_logged_limit_counts_the_af_floor_as_well_as_three_reads() {
+        assert_eq!(alt_reads_needed(124, MIN_AF), 7);
+        assert!((sampled(124, MIN_AF, 7) - 0.42658).abs() < 0.00001);
+        assert_eq!(detection_limit(124, MIN_AF), Some(0.094));
+        assert_eq!(detection_limit(500, MIN_AF), Some(0.067));
+        // An AF of exactly the floor counts: 5 of 100 reads is AF 0.05.
+        assert_eq!(alt_reads_needed(100, MIN_AF), 5);
+        // Where the AF asks for fewer, three reads still bind.
+        assert_eq!(alt_reads_needed(5, MIN_AF), MIN_ALT_READS);
+        assert_eq!(detection_limit(5, MIN_AF), Some(0.811));
+        assert_eq!(alt_reads_needed(124, f64::NAN), MIN_ALT_READS);
+        assert_eq!(detection_limit(0, MIN_AF), None);
+    }
+
+    /// Red first (review): a named allele read deep enough but below the AF
+    /// floor is not called and holds `Reference` back; without its record,
+    /// the same depth passes `Reference`.
+    #[test]
+    fn a_deep_site_below_the_af_floor_holds_reference_back() {
+        let a = alleles();
+        let d: HashMap<i128, i128> = [827, 961, 1095, 1555]
+            .into_iter()
+            .map(|p| (p, 500))
+            .collect();
+        let r = [
+            rec(263, "A", "G", Some(1.0)),
+            rec(1555, "A", "G", Some(0.04)),
+        ];
+        let (call, lines) = decide(&r, 2, &a, MIN_AF, Some(&d), MIN_DEPTH);
+        assert_eq!(call, None, "{lines:?}");
+        assert_eq!(
+            lines,
+            [
+                "held back: m.1555A>G (chrM:1555 A>G AF 0.040) is below the detection floor (AF below 0.05): not called, and not absent either",
+                "no MT-RNR1 call passed to PharmCAT: it stays No Result; read the records above in the chrM call set",
+            ]
+        );
+        let (call, lines) = decide(&r[..1], 1, &a, MIN_AF, Some(&d), MIN_DEPTH);
+        assert_eq!(call.as_deref(), Some("Reference"), "{lines:?}");
+        assert!(
+            lines[0].contains("(lowest 500; at 500 reads a change at AF 0.067 or more gives the 25 alternate reads a call needs (3 or more, at AF 0.05 or more) 95% of the time, by read sampling alone; the caller's own filters can miss more)"),
             "{lines:?}"
         );
     }

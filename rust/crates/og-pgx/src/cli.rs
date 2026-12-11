@@ -1,6 +1,8 @@
 //! `og pgx cpic-report` and `og pgx step36-outside`.
 
-use crate::guidance::{INDETERMINATE_NOTE, drug_guidance, drug_level_phenotype, drug_lines};
+use crate::guidance::{
+    INDETERMINATE_NOTE, MTRNR1_NOTE, drug_guidance, drug_level_phenotype, drug_lines,
+};
 use crate::pyio::{PyErr, basename, load_json};
 use crate::report::{
     CYP2C19_REVIEW, GeneCall, Parsed, cyp2c19_core_matches, cyp2c19_review_call, parse_genes,
@@ -487,6 +489,14 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
         if let Some(p) = drug_level_phenotype(c, &guidance) {
             c.phenotype = p;
             c.note = Some(INDETERMINATE_NOTE);
+        }
+        if c.gene == "MT-RNR1"
+            && c.outside
+            && c.called
+            && c.note.is_none()
+            && c.status() != Status::NonNormal
+        {
+            c.note = Some(MTRNR1_NOTE);
         }
     }
 

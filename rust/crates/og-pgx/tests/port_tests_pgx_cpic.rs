@@ -1557,6 +1557,60 @@ fn an_mt_rnr1_outside_call_is_not_checked_against_step36() {
     );
 }
 
+/// Red first (review): an MT-RNR1 `Reference`, normal-risk or uncertain-risk
+/// outside call from the chrM calls rests on a depth floor and an AF floor,
+/// so step 27's table and text mark it: a heteroplasmic change below the
+/// detection limit is not ruled out. An increased-risk call has no mark.
+#[test]
+fn an_mt_rnr1_reference_or_normal_risk_call_carries_the_detection_caveat() {
+    let work = Scratch::new("mtrnr1-note");
+    let mt = |allele: &str, phen: &str| {
+        let g = o(vec![(
+            "sourceDiplotypes",
+            a(vec![o(vec![
+                ("allele1", o(vec![("name", s(allele))])),
+                ("allele2", Value::Null),
+                ("label", s(allele)),
+                ("phenotypes", a(vec![s(phen)])),
+            ])]),
+        )]);
+        genes(vec![("MT-RNR1", with(g, "callSource", s("OUTSIDE")))])
+    };
+    let normal = "normal risk of aminoglycoside-induced hearing loss";
+    let uncertain = "uncertain risk of aminoglycoside-induced hearing loss";
+    for (name, allele, phen, status) in [
+        ("MTREF", "Reference", normal, "normal"),
+        ("MTNORM", "m.827A>G", normal, "normal"),
+        ("MTUNC", "m.961T>del", uncertain, "unclassified"),
+    ] {
+        let r = plain(&work, name, &mt(allele, phen));
+        assert_eq!(r.rc, 0, "{name}");
+        let shown = format!("{phen} [{}]", og_pgx::guidance::MTRNR1_NOTE);
+        assert_eq!(
+            row(&r.rows, "MT-RNR1"),
+            Some(&strs(&["MT-RNR1", allele, &shown, status])),
+            "{name}: the phenotypes table marks the call and keeps it normal"
+        );
+        let line = r
+            .rec
+            .lines()
+            .find(|l| l.starts_with("MT-RNR1 "))
+            .unwrap_or_default();
+        assert!(
+            line.contains(&shown) && line.ends_with("[outside call]"),
+            "{name}: the gene results line carries the mark: {line}"
+        );
+    }
+    let increased = "increased risk of aminoglycoside-induced hearing loss";
+    let r = plain(&work, "MTINC", &mt("m.1555A>G", increased));
+    assert_eq!(
+        row(&r.rows, "MT-RNR1"),
+        Some(&strs(&["MT-RNR1", "m.1555A>G", increased, "non-normal"])),
+        "control: an increased-risk call is not marked"
+    );
+    assert!(!r.rec.contains(og_pgx::guidance::MTRNR1_NOTE));
+}
+
 // --- 8. phenoconversion --------------------------------------------------------------
 
 /// A synthetic report: CYP2D6 *1/*2 normal metabolizer (activity score

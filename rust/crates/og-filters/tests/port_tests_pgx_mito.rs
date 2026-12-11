@@ -18,8 +18,9 @@
 //!    PharmCAT does not name and a PASS deletion near m.961; a filtered one,
 //!    or a low-AF unnamed change, does not;
 //! 4. PASS chrM records with no named allele give Reference when samtools
-//!    depth shows 124 reads or more at every named position (a change at AF
-//!    0.05 then gives three alternate reads 95% of the time); without a depth
+//!    depth shows 124 reads or more at every named position (read sampling
+//!    then gives a change at AF 0.05 three alternate reads 95% of the time;
+//!    the log gives the AF detected under the AF floor too); without a depth
 //!    file, with one position below 124 (`--min-depth` moves the bound) or
 //!    absent from it, no call; an increased-risk named allele needs no depth; a
 //!    file with no PASS chrM record gives no call; records on other contigs
@@ -538,7 +539,7 @@ fn case4_reference_and_no_pass_record() {
     );
     assert!(
         r.log.contains(
-            "all 6 named positions have depth 124 or more (lowest 500; at 500 reads a change at AF 0.013 or more gives 3 alternate reads 95% of the time); 3 PASS chrM records read"
+            "all 6 named positions have depth 124 or more (lowest 500; at 500 reads a change at AF 0.067 or more gives the 25 alternate reads a call needs (3 or more, at AF 0.05 or more) 95% of the time, by read sampling alone; the caller's own filters can miss more); 3 PASS chrM records read"
         ),
         "4: the log says all 6 named positions are covered and counts the PASS records: {}",
         r.log
@@ -577,7 +578,7 @@ fn case4_reference_and_no_pass_record() {
     );
     assert!(
         r.log
-            .contains("1 of its 6 positions have depth below 124 (chrM:1555 depth 5; at 5 reads a change at AF 0.811 or more gives 3 alternate reads 95% of the time)"),
+            .contains("1 of its 6 positions have depth below 124 (chrM:1555 depth 5; at 5 reads a change at AF 0.811 or more gives the 3 alternate reads a call needs (3 or more, at AF 0.05 or more) 95% of the time"),
         "4: chrM:1555 at depth 5: the log names it: {}",
         r.log
     );
