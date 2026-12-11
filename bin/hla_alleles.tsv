@@ -2,7 +2,8 @@
 # Read by og summary collect. It sits in bin/ because bin/ is the only repository folder the report
 # containers mount (scripts/24-html-report.sh and the Nextflow HTML_REPORT process).
 # allele: an allele group at a field boundary: B*27 matches B*27:05:02, B*57:01 matches B*57:01:01.
-# kind: drug (a drug reaction) or disease (a condition). association: what the study in pmids reports.
+# kind: drug (a drug reaction), drug-limited (a drug reaction on limited evidence, listed only when
+# present or uncertain) or disease (a condition). association: what the study in pmids reports.
 # pmids: the primary papers, comma-separated PubMed ids. citation: first author, year, journal.
 # rust/crates/og-render/tests/port_report_pgx.rs checks the schema.
 allele	kind	association	pmids	citation
@@ -10,6 +11,9 @@ A*31:01	drug	carbamazepine hypersensitivity reactions in Europeans	21428769	McCo
 B*15:02	drug	carbamazepine Stevens-Johnson syndrome in Han Chinese	15057820	Chung 2004, Nature
 B*57:01	drug	abacavir hypersensitivity; flucloxacillin liver injury	18256392,19483685	Mallal 2008, N Engl J Med; Daly 2009, Nat Genet
 B*58:01	drug	allopurinol severe skin reactions	15743917	Hung 2005, Proc Natl Acad Sci U S A
+B*15:08	drug-limited	carbamazepine Stevens-Johnson syndrome reported (HLA-B75 group with B*15:02); limited evidence, no CPIC prescribing recommendation	29392710	Phillips 2018, Clin Pharmacol Ther
+B*15:11	drug-limited	carbamazepine Stevens-Johnson syndrome reported (HLA-B75 group with B*15:02); limited evidence, no CPIC prescribing recommendation	21204807,29392710	Kaniwa 2010, Epilepsia; Phillips 2018, Clin Pharmacol Ther
+B*15:21	drug-limited	carbamazepine Stevens-Johnson syndrome reported (HLA-B75 group with B*15:02); limited evidence, no CPIC prescribing recommendation	28358139,29392710	Jaruthamsophon 2017, Sci Rep; Phillips 2018, Clin Pharmacol Ther
 B*27	disease	ankylosing spondylitis	4123836,4688372	Brewerton 1973, Lancet; Schlosstein 1973, N Engl J Med
 C*06:02	disease	psoriasis	16642438	Nair 2006, Am J Hum Genet
 DQB1*06:02	disease	narcolepsy with cataplexy	11179016	Mignot 2001, Am J Hum Genet
