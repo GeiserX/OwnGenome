@@ -236,14 +236,26 @@ samtools view -H your_file.bam | grep "^@SQ" | head -3
 
 ### Converting from GRCh37 to GRCh38
 
-**Best approach (recommended):** Extract FASTQ from BAM and re-align to GRCh38:
+**Best approach (recommended):** Extract FASTQ from BAM and re-align to GRCh38. `samtools collate` groups the two reads of each pair, and `samtools fastq` writes them, skipping secondary and supplementary records; reads whose mate is missing go to `/dev/null`, so R1 and R2 stay in step ([Realigning from an existing BAM](realignment.md#from-an-existing-bam) has the details):
 ```bash
 source versions.env   # from the repository root
 # Extract paired-end FASTQ from BAM
-docker run --rm -v ${GENOME_DIR}:/genome "${SAMTOOLS_IMAGE}" \
-  bash -c "samtools sort -n /genome/${SAMPLE}/old_hg19.bam | \
-           samtools fastq -1 /genome/${SAMPLE}/fastq/${SAMPLE}_R1.fastq.gz \
-                          -2 /genome/${SAMPLE}/fastq/${SAMPLE}_R2.fastq.gz -"
+docker run --rm --user "$(id -u):$(id -g)" --cpus 4 --memory 8g \
+  -v "${GENOME_DIR}:/genome" \
+  "${SAMTOOLS_IMAGE}" \
+  bash -c "set -euo pipefail
+    samtools collate -u -O -@ 4 /genome/${SAMPLE}/old_hg19.bam /genome/${SAMPLE}/fastq/collate \
+    | samtools fastq -n -@ 4 \
+        -1 /genome/${SAMPLE}/fastq/${SAMPLE}_R1.fastq.gz \
+        -2 /genome/${SAMPLE}/fastq/${SAMPLE}_R2.fastq.gz \
+        -0 /dev/null -s /dev/null -"
+
+# Check that no pair was lost: the two numbers must be equal (read pairs in
+# the BAM, then reads in R1). A filtered BAM can give a slightly smaller second
+# number: a read whose mate is not in the BAM is left out.
+docker run --rm --user "$(id -u):$(id -g)" -v "${GENOME_DIR}:/genome" "${SAMTOOLS_IMAGE}" \
+  samtools view -c -f 0x40 -F 0x900 /genome/${SAMPLE}/old_hg19.bam
+echo $(( $(gzip -dc "${GENOME_DIR}/${SAMPLE}/fastq/${SAMPLE}_R1.fastq.gz" | wc -l) / 4 ))
 
 # Then run the pipeline from step 2 (alignment to GRCh38)
 ./scripts/02-alignment.sh $SAMPLE
