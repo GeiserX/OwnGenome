@@ -17,6 +17,11 @@
 //! 4. A compound-het origin read from a weak genotype (GQ under 20, depth
 //!    under 10 or no GQ, in the child or a parent read there) is no origin:
 //!    the pair's phase is unknown, not in trans.
+//! 5. The chromosome map holds a parent's call to the same floors: a
+//!    stretch a weak 0/0 father alone would give the mother is not drawn
+//!    (TSV, DNA Painter CSV, SVG, report), and the inheritance table marks
+//!    those origins tentative; a VCF with genotypes only keeps its map and
+//!    says its calls were not checked.
 
 use std::collections::HashMap;
 use std::fs;
@@ -511,6 +516,110 @@ fn a_weak_genotype_origin_is_tentative_in_the_inheritance_table() {
     // the child's own call is weak
     let (_, out) = pair_and_out("inh-origin-weak-kid", "0/1:3,3:6:12", GOOD_REF);
     assert_eq!(inheritance_row(&out, 4_000_000)[5], "tentative");
+}
+
+/// A daughter, her 0/0 father (`dad`) and her 0/1 mother at 24 sites of
+/// chr1 50 kb apart: each tells the mother passed on G, but only through
+/// the father's 0/0. Returns the step's output folder.
+fn weak_father_map(name: &str, dad: &str, gt_only: bool) -> PathBuf {
+    let d = scratch(name);
+    let m = members(&d, "female");
+    let het = "0/1:15,15:30:99";
+    let recs: Vec<(&str, i64, &str, &str, [&str; 3])> = (0..24)
+        .map(|i| ("chr1", 1_000_000 + i * 50_000, "A", "G", [het, dad, het]))
+        .collect();
+    let vcf = joint_vcf(&d, &recs);
+    if gt_only {
+        let text = fs::read_to_string(&vcf).unwrap();
+        let out: String = text
+            .lines()
+            .map(|l| {
+                if l.starts_with('#') {
+                    return format!("{l}\n");
+                }
+                let mut c: Vec<&str> = l.split('\t').collect();
+                c[8] = "GT";
+                for x in &mut c[9..] {
+                    *x = x.split(':').next().unwrap();
+                }
+                format!("{}\n", c.join("\t"))
+            })
+            .collect();
+        fs::write(&vcf, out).unwrap();
+    }
+    report(&d, &m, &vcf, None)
+}
+
+/// The child's maternal map rows as (chrom, start, end), its DNA Painter
+/// rows, its SVG bars and the report's map lines for her.
+fn map_of_kid(out: &Path) -> (Vec<(String, String, String)>, usize, usize, String) {
+    let rows = read_tsv(&out.join("kid_segments.tsv"))
+        .into_iter()
+        .filter(|r| r["side"] == "maternal")
+        .map(|r| (r["chrom"].clone(), r["start"].clone(), r["end"].clone()))
+        .collect();
+    let csv = fs::read_to_string(out.join("kid_dnapainter.csv")).unwrap();
+    let svg = fs::read_to_string(out.join("kid_segments.svg")).unwrap();
+    let md = fs::read_to_string(out.join("family_report.md")).unwrap();
+    let map = md
+        .split("## Chromosome map")
+        .nth(1)
+        .unwrap_or_default()
+        .to_owned();
+    (
+        rows,
+        csv.lines().count() - 1,
+        svg.matches("class=\"seg\"").count(),
+        map,
+    )
+}
+
+#[test]
+fn a_weak_parent_call_does_not_draw_the_chromosome_map() {
+    let want = vec![(
+        "chr1".to_owned(),
+        "1000000".to_owned(),
+        "2150000".to_owned(),
+    )];
+    // control: a solid 0/0 father, so the mother's stretch is drawn
+    let out = weak_father_map("map-solid", GOOD_REF, false);
+    let (rows, csv, bars, map) = map_of_kid(&out);
+    assert_eq!(rows, want, "control: {map}");
+    assert_eq!((csv, bars), (1, 1), "control: one DNA Painter row, one bar");
+    assert!(
+        map.contains("- kid: from the mother (mum): 1 stretches"),
+        "{map}"
+    );
+    assert!(!map.contains("neither GQ nor depth"), "{map}");
+    assert_eq!(inheritance_row(&out, 1_000_000)[5], "genotype");
+    for (tag, dad) in [
+        ("map-low-gq", "0/0:30,0:30:5"),
+        ("map-low-dp", "0/0:4,0:4:99"),
+        ("map-no-gq", "0/0:30,0:30:."),
+    ] {
+        let out = weak_father_map(tag, dad, false);
+        let (rows, csv, bars, map) = map_of_kid(&out);
+        assert!(
+            rows.is_empty(),
+            "{tag}: no maternal stretch from a weak 0/0: {rows:?}"
+        );
+        assert_eq!((csv, bars), (0, 0), "{tag}: no DNA Painter row, no bar");
+        assert!(
+            map.contains("- kid: no stretch: fewer than 20 sites"),
+            "{tag}: {map}"
+        );
+        assert!(!map.contains("from the mother (mum)"), "{tag}: {map}");
+        assert_eq!(inheritance_row(&out, 1_000_000)[5], "tentative", "{tag}");
+    }
+    // genotypes only: nothing to check, the map stays and says so
+    let out = weak_father_map("map-gt-only", GOOD_REF, true);
+    let (rows, _, bars, map) = map_of_kid(&out);
+    assert_eq!(rows, want, "gt only: {map}");
+    assert_eq!(bars, 1);
+    assert!(
+        map.contains("The VCF gives neither GQ nor depth, so the calls behind this map were not held to GQ 20"),
+        "{map}"
+    );
 }
 
 #[test]

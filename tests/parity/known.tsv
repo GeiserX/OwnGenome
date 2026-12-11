@@ -799,3 +799,23 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+family	report-3gen-duo	out/family_report.md	The chromosome map section says this genotype-only VCF gives neither GQ nor depth, so its calls were not held to the GQ 20 and depth 10 floors the map now applies.
+family	report-3gen-duo	stdout	The chromosome map section says this genotype-only VCF gives neither GQ nor depth, so its calls were not held to the GQ 20 and depth 10 floors the map now applies.
+family	report-3gen	out/family_report.md	The chromosome map section says this genotype-only VCF gives neither GQ nor depth, so its calls were not held to the GQ 20 and depth 10 floors the map now applies.
+family	report-3gen	stdout	The chromosome map section says this genotype-only VCF gives neither GQ nor depth, so its calls were not held to the GQ 20 and depth 10 floors the map now applies.
+family	report-daughter-x	out/family_report.md	The chromosome map section names a child with a sequenced parent but no stretch (too few informative sites), instead of leaving it out.
+family	report-daughter-x	stdout	The chromosome map section names a child with a sequenced parent but no stretch (too few informative sites), instead of leaving it out.
+family	report-duo	out/family_report.md	The chromosome map section names a child with a sequenced parent but no stretch (too few informative sites), instead of leaving it out.
+family	report-duo	stdout	The chromosome map section names a child with a sequenced parent but no stretch (too few informative sites), instead of leaving it out.
+family	report-low	out/family_report.md	The chromosome map section names a child with a sequenced parent but no stretch (too few informative sites), instead of leaving it out.
+family	report-low	stdout	The chromosome map section names a child with a sequenced parent but no stretch (too few informative sites), instead of leaving it out.
+family	report-phased	out/family_report.md	The chromosome map section names a child with a sequenced parent but no stretch (too few informative sites), instead of leaving it out.
+family	report-phased	stdout	The chromosome map section names a child with a sequenced parent but no stretch (too few informative sites), instead of leaving it out.
+family	report-trio-gz-no-par	out/family_report.md	The chromosome map section names a child with a sequenced parent but no stretch (too few informative sites), instead of leaving it out.
+family	report-trio-gz-no-par	stdout	The chromosome map section names a child with a sequenced parent but no stretch (too few informative sites), instead of leaving it out.
+family	report-trio	out/family_report.md	The chromosome map section names a child with a sequenced parent but no stretch (too few informative sites), instead of leaving it out.
+family	report-trio	stdout	The chromosome map section names a child with a sequenced parent but no stretch (too few informative sites), instead of leaving it out.
+family	segments-3gen-no-par	stdout	The chromosome map section says this genotype-only VCF gives neither GQ nor depth, so its calls were not held to the GQ 20 and depth 10 floors the map now applies.
+family	segments-3gen	stdout	The chromosome map section says this genotype-only VCF gives neither GQ nor depth, so its calls were not held to the GQ 20 and depth 10 floors the map now applies.
+family	segments-no-child	stdout	The chromosome map section names a child with a sequenced parent but no stretch (too few informative sites), instead of leaving it out.
+family	segments-ties	stdout	The chromosome map section names a child with no stretch, and says this genotype-only VCF gives neither GQ nor depth to check.

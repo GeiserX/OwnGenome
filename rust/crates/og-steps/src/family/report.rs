@@ -47,8 +47,8 @@ pub const SPEC: Spec = Spec {
 /// De novo candidates: the child and each parent who passes the site on
 /// must have these. A compound-het candidate's parental origin also needs
 /// them in the child and in each parent whose genotype decided it.
-const MIN_GQ: i128 = 20;
-const MIN_DP: i128 = 10;
+pub(super) const MIN_GQ: i128 = 20;
+pub(super) const MIN_DP: i128 = 10;
 const HET_AB: (f64, f64) = (0.25, 0.75);
 /// De novo candidates: a parent who passes the site on with this many reads,
 /// or this share of its reads, on the new allele keeps the row from `pass`.
@@ -310,7 +310,7 @@ fn allele<'a>(
 }
 
 /// `int(v)` of a FORMAT value, `None` when it is missing or not a number.
-fn to_int(v: Option<&[u8]>) -> Option<i128> {
+pub(super) fn to_int(v: Option<&[u8]>) -> Option<i128> {
     let v = v.filter(|v| !v.is_empty() && *v != b".")?;
     pycompat::num::parse_int(std::str::from_utf8(v).ok()?).ok()
 }

@@ -24,6 +24,7 @@ use og_pedigree::{Die, Members, Par, read_members};
 use pycompat::fmt::fixed;
 
 use super::args::{Args, Kind, Spec};
+use super::report::{MIN_DP, MIN_GQ, to_int};
 use super::vcf::{self, Alleles, Calls, resolve, set};
 use super::{Result, print_out, write_file};
 
@@ -158,6 +159,9 @@ pub struct Collector {
     sorted: vcf::Sorted,
     /// `##contig` lengths of the VCF's header.
     pub lengths: HashMap<String, i64>,
+    /// Whether a record gave neither GQ nor DP, so its calls were not held
+    /// to the floors.
+    unchecked: bool,
 }
 
 /// Whether a sequenced child has a sequenced parent: without one there
@@ -253,6 +257,7 @@ impl Collector {
             par,
             sorted: vcf::Sorted::default(),
             lengths: HashMap::new(),
+            unchecked: false,
         }
     }
 
@@ -292,12 +297,20 @@ impl Collector {
         if gi.is_none() {
             return Ok(());
         }
+        let format = cols.get(8).copied().unwrap_or_default();
+        let q = Floors {
+            gq: vcf::format_index(format, b"GQ"),
+            dp: vcf::format_index(format, b"DP"),
+        };
+        if q.gq.is_none() && q.dp.is_none() {
+            self.unchecked = true;
+        }
         for ch in &mut self.children {
-            let Some(cg) = calls.gt(ch.col)? else {
+            let Some(cg) = q.gt(calls, ch.col)? else {
                 continue;
             };
             for ln in &mut ch.links {
-                let Some(pg) = calls.gt(ln.pcol)? else {
+                let Some(pg) = q.gt(calls, ln.pcol)? else {
                     continue;
                 };
                 if pg.len() != 2 || pg[0] == pg[1] {
@@ -314,7 +327,7 @@ impl Collector {
                         Some(cg[0])
                     } else {
                         let fg = match ch.fcol {
-                            Some(c) => calls.gt(c)?,
+                            Some(c) => q.gt(calls, c)?,
                             None => None,
                         };
                         let Some(fg) = fg else { continue };
@@ -329,7 +342,7 @@ impl Collector {
                     }
                     let k = usize::from(ln.side == Side::Maternal);
                     let other = match ch.other[k] {
-                        Some(c) => calls.gt(c)?,
+                        Some(c) => q.gt(calls, c)?,
                         None => None,
                     };
                     passed_on(&cg, Some(&pg), other.as_deref(), ln.side == Side::Paternal)
@@ -345,7 +358,7 @@ impl Collector {
                              calls: &mut Calls<'_>|
                  -> std::result::Result<Option<Alleles>, Die> {
                     match c {
-                        Some(c) => calls.gt(c),
+                        Some(c) => q.gt(calls, c),
                         None => Ok(None),
                     }
                 };
@@ -380,6 +393,35 @@ impl Collector {
             }
         }
         Ok(())
+    }
+}
+
+/// Where a record's GQ and DP are, for the floors a call must reach to
+/// count on the map: the same GQ 20 and depth 10 the report holds an
+/// origin to.
+#[derive(Clone, Copy)]
+struct Floors {
+    gq: Option<usize>,
+    dp: Option<usize>,
+}
+
+impl Floors {
+    /// The genotype of the sample in `col`, or `None` when its call is under
+    /// a floor: a field the FORMAT carries must reach its floor, and a
+    /// missing value there reads as weak. A FORMAT with neither field
+    /// (genotypes only) gives the genotype as it is.
+    fn gt(self, calls: &mut Calls<'_>, col: usize) -> std::result::Result<Option<Alleles>, Die> {
+        let Some(g) = calls.gt(col)? else {
+            return Ok(None);
+        };
+        for (i, floor) in [(self.gq, MIN_GQ), (self.dp, MIN_DP)] {
+            if let Some(i) = i
+                && to_int(calls.val(col, i)?).is_none_or(|v| v < floor)
+            {
+                return Ok(None);
+            }
+        }
+        Ok(Some(g))
     }
 }
 
@@ -594,12 +636,15 @@ pub struct Map {
     rows: Vec<(String, Vec<Row>)>,
     /// `##contig` lengths of the VCF the map was read from.
     lengths: HashMap<String, i64>,
+    /// Whether some calls had neither GQ nor DP to check.
+    unchecked: bool,
 }
 
 impl Collector {
     /// The rows of every child, from the sites collected.
     pub fn finish(self, members: &Members) -> Map {
         let lengths = self.lengths;
+        let unchecked = self.unchecked;
         let mut out = Vec::new();
         for ch in self.children {
             let mut rows = Vec::new();
@@ -681,7 +726,11 @@ impl Collector {
             rows.sort_by_key(|r| (r.chrom, r.side != Side::Paternal, r.start));
             out.push((ch.name, rows));
         }
-        Map { rows: out, lengths }
+        Map {
+            rows: out,
+            lengths,
+            unchecked,
+        }
     }
 }
 
@@ -940,6 +989,13 @@ impl Map {
         l.push(String::new());
         for (child, rows) in &self.rows {
             let m = &members[child];
+            if rows.is_empty() {
+                l.push(format!(
+                    "- {child}: no stretch: fewer than {MIN_SITES} sites in a row where a sequenced parent is \
+                     heterozygous and the calls give the allele passed on"
+                ));
+                continue;
+            }
             for (side, who) in [(Side::Paternal, "father"), (Side::Maternal, "mother")] {
                 let mine: Vec<&Row> = rows.iter().filter(|r| r.side == side).collect();
                 if mine.is_empty() {
@@ -985,6 +1041,13 @@ impl Map {
              grandparent the map says only which parent a stretch came from."
                 .to_owned(),
         );
+        if self.unchecked {
+            l.push(String::new());
+            l.push(format!(
+                "The VCF gives neither GQ nor depth, so the calls behind this map were not held to GQ {MIN_GQ} and \
+                 depth {MIN_DP}: a stretch can rest on weak calls. A VCF with them leaves a weaker call out of the map."
+            ));
+        }
         l
     }
 }

@@ -53,3 +53,5 @@ For each child, the stretches of each chromosome that came from each parent, fro
 - kid: from the mother (mum, not sequenced): 3 stretches over 59.9 Mb, the copy that did not come from the sequenced parent
 
 A stretch starts and ends at its first and last informative site: a crossover lies somewhere between two stretches, not at a base. Short reads give no long-range phase, so without a sequenced grandparent the map says only which parent a stretch came from.
+
+The VCF gives neither GQ nor depth, so the calls behind this map were not held to GQ 20 and depth 10: a stretch can rest on weak calls. A VCF with them leaves a weaker call out of the map.
