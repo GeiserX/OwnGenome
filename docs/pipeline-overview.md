@@ -7,7 +7,7 @@
 | **Variant Calling** | SNPs, indels, structural variants, copy number variants | 3, 4, 4b, 18, 19 |
 | **Clinical Screening** | Pathogenic variants, carrier status, cancer predisposition (CPSR panels), SMN1/SMN2 copy number and the alpha-globin gene count (opt-in), a couple's shared carrier risk (opt-in), the variants that could explain a list of symptoms (HPO terms, opt-in) | 6, 17, 35, 35b, 39, 48 |
 | **Pharmacogenomics** | Drug-gene interactions (23+ genes, CYP2C19, CYP2D6 SV, DPYD, etc.), with HLA-A/B from T1K (and, with `HLA_QC=true`, only when OptiType agrees) and CYP2D6 only when two callers agree | 7, 21, 27, 32, 36 |
-| **Structural Variants** | Deletions, duplications, inversions, translocations (4 callers + consensus) | 4, 4b, 5, 15, 18, 19, 22 |
+| **Structural Variants** | Deletions, duplications, inversions, translocations from Manta, Delly and CNVpytor, with a consensus of the calls 2 or more of them agree on; GRIDSS is opt-in and reported on its own, outside the consensus | 4, 4b, 5, 15, 18, 19, 22 |
 | **Functional Annotation** | Impact prediction for every variant (VEP + CADD, SpliceAI, REVEL, AlphaMissense) | 13, 30 |
 | **Variant Prioritization** | Rare deleterious variants, compound hets, gene constraint filtering | 31 |
 | **Repeat Expansions** | Huntington's, Fragile X, ALS and the other disorders at STRchive's 82 disease loci | 9, 9b |
