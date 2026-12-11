@@ -1,0 +1,1 @@
+- The ABO blood group row now says Bombay or para-Bombay is not excluded when the H (FUT1) status is not determined, and names unresolved FUT1 null phase when that is the cause.
