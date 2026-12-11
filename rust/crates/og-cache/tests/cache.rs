@@ -1170,6 +1170,68 @@ fn a_changed_or_new_index_beside_an_input_misses() {
     );
 }
 
+/// htslib tries `<stem>.csi` before `<name>.bai` (sample.csi beside
+/// sample.bam), and htsjdk falls back to `<name>.dict` (ref.fa.dict) when
+/// `<stem>.dict` is not there: either appearing is a change.
+#[test]
+fn an_index_under_the_other_names_the_tools_look_for_misses() {
+    let d = scratch("sidecar-names");
+    made(&d);
+    write(&d.join("S1.bam.bai"), b"bai A");
+    step29(&d, None).seal_now(false).unwrap();
+    assert_eq!(step29(&d, None).hit(), Ok(Hit::Hit));
+    write(&d.join("S1.csi"), b"csi");
+    assert!(matches!(step29(&d, None).hit(), Ok(Hit::Miss(_))));
+    step29(&d, None).seal_now(false).unwrap();
+    assert_eq!(step29(&d, None).hit(), Ok(Hit::Hit));
+    write(&d.join("ref.fa"), b">chr1\nACGT\n");
+    let with_ref = || {
+        step29(&d, None).input(
+            Kind::Resource,
+            "reference",
+            None,
+            Some(&d.join("ref.fa")),
+            false,
+        )
+    };
+    with_ref().seal_now(false).unwrap();
+    assert_eq!(with_ref().hit(), Ok(Hit::Hit));
+    write(&d.join("ref.fa.dict"), b"@SQ\tSN:chr1\tLN:4\n");
+    assert!(matches!(with_ref().hit(), Ok(Hit::Miss(_))));
+    with_ref().seal_now(false).unwrap();
+    let r = og_cache::Receipt::read(&d.join("S1_somatic.vcf.gz"))
+        .unwrap()
+        .unwrap();
+    assert!(r.inputs.contains_key("alignment#~.csi"), "{:?}", r.inputs);
+    assert!(
+        r.inputs.contains_key("res/reference#.dict"),
+        "{:?}",
+        r.inputs
+    );
+}
+
+/// An index the run writes beside its input (`bcftools index`) is its
+/// output, not its input: the key taken before the run still holds after
+/// it, and another VCF misses whatever the times of the two files say.
+#[test]
+fn an_index_a_run_writes_beside_its_input_is_its_output() {
+    let d = scratch("own-index");
+    write(&d.join("v.vcf.gz"), b"vep A");
+    let index = || {
+        Action::new("30", "1")
+            .memo(None)
+            .image("bcftools@sha256:00")
+            .input(Kind::Input, "vep", None, Some(&d.join("v.vcf.gz")), false)
+            .output("vep_index", &d.join("v.vcf.gz.tbi"))
+    };
+    let before = index().token().unwrap();
+    write(&d.join("v.vcf.gz.tbi"), b"index of A");
+    assert_eq!(index().seal(&before, false), Ok(Sealed::Sealed));
+    assert_eq!(index().hit(), Ok(Hit::Hit));
+    write(&d.join("v.vcf.gz"), b"vep B");
+    assert!(matches!(index().hit(), Ok(Hit::Miss(_))));
+}
+
 #[test]
 fn a_writable_sample_whose_snapshot_folder_cannot_be_written_adopts_nothing() {
     use std::os::unix::fs::PermissionsExt;
