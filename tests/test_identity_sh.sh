@@ -61,12 +61,18 @@ set -euo pipefail
 person() { gzip -dcf "$1" | awk -F= '/^##test_person=/ { print $2; exit }'; }
 case "$1" in
   extract)
-    shift; dir="" input=""
+    shift; dir="" input="" prefix=""
     while [ $# -gt 0 ]; do
-      case "$1" in -d) dir=$2; shift 2 ;; --sites|-f) shift 2 ;; *) input=$1; shift ;; esac
+      case "$1" in -d) dir=$2; shift 2 ;; --sample-prefix) prefix=$2; shift 2 ;; --sites|-f) shift 2 ;; *) input=$1; shift ;; esac
     done
     mkdir -p "$dir"
-    person "$input" > "${dir}/${SOMALIER_SAMPLE_NAME:?}.somalier" ;;
+    # As somalier 0.3.7 does: SOMALIER_SAMPLE_NAME names a BAM's sketch; a
+    # VCF's is named after its sample column, and the prefix goes only
+    # inside the sketch.
+    sm=$(gzip -dcf "$input" | awk -F'\t' '/^#CHROM/ { print $10; exit }')
+    [ -n "$sm" ] || sm=${SOMALIER_SAMPLE_NAME:?}
+    [ -n "$prefix" ] || { echo "fake somalier: extract without --sample-prefix" >&2; exit 2; }
+    person "$input" > "${dir}/${sm}.somalier" ;;
   relate)
     shift; flags=""
     if [ "$1" = --unknown ]; then flags=unknown; shift; fi
