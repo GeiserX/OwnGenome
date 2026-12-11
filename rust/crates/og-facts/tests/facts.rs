@@ -3174,3 +3174,39 @@ fn unread_step36_leaves_an_untyped_hla_locus_not_assessed() {
     assert_eq!(st(coverage(&b, "HLA-B")[0], &["state"]), "partial");
     assert!(fact(&b, "hla", "HLA-B").is_empty());
 }
+
+#[test]
+fn a_clinvar_screen_of_array_calls_leaves_its_genes_partly_assessed() {
+    let mark = og_summary::collect::post::ARRAY_MARK;
+    let all = full_sections();
+    let key = "\"clinvar\":{\"state\":\"ok\",";
+    assert!(all.contains(key));
+    let chip = all.replacen(
+        key,
+        &format!("\"clinvar\":{{\"state\":\"ok\",\"partial\":\"{mark}\","),
+        1,
+    );
+    let (b, _) = run("array-screen", &chip);
+    // BRCA1 (ACMG SF) and a carrier gene the screen read: callability ran and
+    // the mean depth passed, yet only the array's sites were typed.
+    for g in ["BRCA1", "HBB"] {
+        let row = coverage(&b, g)[0];
+        assert_eq!(
+            (st(row, &["state"]), st(row, &["reason"])),
+            ("partial", "not_on_array"),
+            "{g}: {row:?}"
+        );
+        assert!(st(row, &["note"]).contains("genotyping array"), "{row:?}");
+    }
+    // The document still validates: not_on_array is one of OwnHealth's reasons.
+    let schema_text =
+        std::fs::read_to_string(repo().join("assets/ownhealth/genome-facts.v1.json")).unwrap();
+    let schema = json::loads(&schema_text).unwrap();
+    let errors = og_dev::schema::validate(&schema, &b.doc).unwrap();
+    assert!(errors.is_empty(), "{errors:?}");
+    // Control: the same sections without the mark read the genes assessed.
+    let (b, _) = run("array-screen-control", &all);
+    for g in ["BRCA1", "HBB"] {
+        assert_eq!(st(coverage(&b, g)[0], &["state"]), "assessed", "{g}");
+    }
+}

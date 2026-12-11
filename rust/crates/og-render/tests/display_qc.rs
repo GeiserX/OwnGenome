@@ -155,3 +155,31 @@ fn partial_scope_is_visible_inside_the_prs_section() {
         prs_card.contains(r#"<div class="stale">partial: not known, from an earlier run</div>"#);
     assert_eq!((text.contains(prs_head), marked), (true, true));
 }
+
+#[test]
+fn an_array_run_marks_its_screens_and_says_what_was_not_typed() {
+    let mark = "partial: genotyping array, only its preselected sites were typed";
+    let untyped = "Variants at positions the genotyping array does not type: only the array's \
+preselected sites were tested, so a missing finding is not a negative result";
+    let summary = Summary::parse(&format!(
+        r#"{{"sample": "S", "generated_utc": "2026-01-02 03:04 UTC",
+            "run": {{"started_utc": null, "declared_sex": "male"}},
+            "databases": {{"clinvar_release": null, "cpsr_clinvar_release": null, "hla_database": null}},
+            "cyp2d6": null, "manifest": [], "not_run": [], "not_assessed": ["{untyped}"],
+            "sections": {{"clinvar": {{"title": "ClinVar screen", "state": "ok", "partial": "{mark}"}},
+              "carrier": {{"title": "Carrier screen", "state": "ok", "partial": "{mark}"}}}},
+            "scope": {{"partial": true, "mark": "{mark}"}}}}"#
+    ))
+    .unwrap();
+    let text = text::report(&summary).unwrap();
+    let html = html::report(&summary).unwrap();
+    for title in ["ClinVar screen", "Carrier screen"] {
+        assert!(text.contains(&format!("{title}: {mark}")), "{text}");
+        assert!(html.contains(&format!("{title}: {mark}")), "{title}");
+    }
+    assert!(text.contains(untyped), "{text}");
+    assert!(
+        html.contains(&untyped.replace('\'', "&#x27;")),
+        "the HTML report lists the untyped positions"
+    );
+}

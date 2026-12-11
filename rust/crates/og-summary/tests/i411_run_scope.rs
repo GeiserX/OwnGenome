@@ -391,3 +391,43 @@ fn the_same_vcf_without_the_array_header_reads_as_a_whole_genome() {
     assert_eq!(st(at(clinvar, &["state"])), "ok", "{clinvar:?}");
     assert!(get(clinvar, "partial").is_none());
 }
+
+#[test]
+fn a_chip_vcf_cut_off_after_its_header_still_marks_its_screens() {
+    let d = chip_folder(
+        "chip-cut",
+        "##source=OwnGenome-chip-to-vcf\n",
+        "vcf/S.vcf.gz",
+    );
+    // A whole gzip member with the header, then a member cut off mid-stream:
+    // the header reads, the records do not.
+    let gz = |text: &str| {
+        let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        e.write_all(text.as_bytes()).unwrap();
+        e.finish().unwrap()
+    };
+    let mut body = gz("##fileformat=VCFv4.2\n##source=OwnGenome-chip-to-vcf\n\
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n");
+    let records: String = autosomes()
+        .iter()
+        .map(|c| format!("{c}\t1000000\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n"))
+        .collect();
+    let cut = gz(&records);
+    body.extend_from_slice(&cut[..cut.len() / 2]);
+    d.put("vcf/S.vcf.gz", &body);
+    let v = collect(&d);
+    // The records were not read to their end, so the scope is not known...
+    assert!(get(&v, "scope").is_none(), "{:?}", get(&v, "scope"));
+    // ...but the array header was, so the empty screen is still not a
+    // whole-genome negative.
+    assert!(says_array(at(&v, &["not_assessed"])));
+    let clinvar = at(&v, &["sections", "clinvar"]);
+    assert_eq!(st(at(clinvar, &["state"])), "ok", "{clinvar:?}");
+    assert_eq!(st(at(clinvar, &["partial"])), ARRAY_MARK);
+    for key in GENOME_WIDE {
+        let sec = at(&v, &["sections", key]);
+        if st(at(sec, &["state"])) == "ok" {
+            assert_eq!(st(at(sec, &["partial"])), ARRAY_MARK, "{key}");
+        }
+    }
+}

@@ -141,7 +141,7 @@ const ARRAY_NOT_ASSESSED: &str = "Variants at positions the genotyping array doe
 preselected sites were tested, so a missing finding is not a negative result";
 
 /// The scope mark of a run on a genotyping array's calls.
-const ARRAY_MARK: &str = "partial: genotyping array, only its preselected sites were typed";
+pub const ARRAY_MARK: &str = "partial: genotyping array, only its preselected sites were typed";
 
 /// The sections that list findings at sites, whose zero count reads as a
 /// negative screen. On array input they take [`ARRAY_MARK`] too.
@@ -251,8 +251,11 @@ fn collect_folder(input: &Input, folder: Folder) -> Result<Value, String> {
                 .collect(),
         ),
     );
-    if let Some(scope) = scope(contigs.as_deref(), intervals.as_deref(), array) {
-        mark_partial(m, &scope, array);
+    // The array header is read on its own, so a chip VCF whose records
+    // cannot be read to their end still marks its sections.
+    let scope = scope(contigs.as_deref(), intervals.as_deref(), array);
+    mark_partial(m, scope.as_ref(), array);
+    if let Some(scope) = scope {
         m.insert("scope".into(), scope);
     }
     let dir = Path::new(&input.sample_dir);
@@ -337,10 +340,23 @@ const STALE_MARK: &str = "partial: not known, from an earlier run";
 /// On array input (`array`) the sections of [`ARRAY_SCOPED`] that are a
 /// result of this run take the mark too; a stale one is from an earlier
 /// run, whose input this run's VCF does not tell, and is left as it is.
-fn mark_partial(summary: &mut indexmap::IndexMap<String, Value>, scope: &Value, array: bool) {
-    let mark = match at(Some(scope), "mark") {
-        Some(Value::Str(m)) => Some(m.clone()),
-        _ => None,
+/// Without a `scope` (a sample VCF not read to its end) nothing is marked,
+/// except on array input: the array header alone says what was typed.
+fn mark_partial(
+    summary: &mut indexmap::IndexMap<String, Value>,
+    scope: Option<&Value>,
+    array: bool,
+) {
+    if scope.is_none() && !array {
+        return;
+    }
+    let mark = if array {
+        Some(ARRAY_MARK.to_owned())
+    } else {
+        match at(scope, "mark") {
+            Some(Value::Str(m)) => Some(m.clone()),
+            _ => None,
+        }
     };
     let Some(Value::Object(sections)) = summary.get_mut("sections") else {
         return;

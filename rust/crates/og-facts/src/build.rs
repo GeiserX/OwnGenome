@@ -2062,6 +2062,13 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
         .and_then(|c| number(get(c, &["min_share"])))
         .unwrap_or(CALLABLE_SHARE);
     let clinvar = section(summary, "clinvar").is_some();
+    // A ClinVar screen of a genotyping array's calls (og-summary marks it)
+    // looked only at the array's preselected sites: a gene it read is
+    // partly assessed, never assessed with no finding.
+    let array = matches!(
+        get(summary, &["sections", "clinvar", "partial"]),
+        Some(Value::Str(m)) if m == og_summary::collect::post::ARRAY_MARK
+    );
     let cpic = section(summary, "cpic");
     let hla = section(summary, "hla");
     // A gene counts as assessed by the ClinVar screen only with evidence
@@ -2110,6 +2117,14 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
                 Some(reason),
                 None,
                 Some(note.clone()),
+            ),
+            (None, None) if array => cov(
+                gene,
+                panel,
+                "partial",
+                Some("not_on_array"),
+                None,
+                Some("the sample VCF is a genotyping array's calls: only the array's preselected sites in this gene were typed".to_owned()),
             ),
             (None, None) => cov(gene, panel, "assessed", None, None, None),
         }
