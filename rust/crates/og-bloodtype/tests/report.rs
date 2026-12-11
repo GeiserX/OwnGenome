@@ -1018,3 +1018,144 @@ fn a_weak_subgroup_call_is_named_and_h_deficiency_is_reported_without_abo_marker
         ["H-deficient (Bombay subtype not determined)", "."]
     );
 }
+
+/// A called copy of an ALT that is not the marker's (KEL c.578C>G, Kmod) is
+/// neither k's reference allele nor K's: K/k is not determined, never a k
+/// made up from the copies the marker ALT left. Whole and split records,
+/// through both readers; 0/1 and 1/1 of the marker ALT stay called.
+#[test]
+fn another_alt_at_a_two_antigen_marker_is_not_a_reference_copy() {
+    let m = &read_markers(&markers()).unwrap()["KEL_578"];
+    let (chrom, pos, r) = (m.chrom.as_str(), m.pos, m.ref_.as_str());
+    assert_eq!((r, m.alt.as_str()), ("G", "A"));
+    let with = |kel: Vec<String>| -> Vec<String> {
+        let mut recs: Vec<String> = reference_records()
+            .into_iter()
+            .filter(|l| !l.starts_with(&format!("{chrom}\t{pos}\t")))
+            .collect();
+        recs.extend(kel);
+        recs.sort_by_key(|l| {
+            let c: Vec<&str> = l.split('\t').collect();
+            (c[0].to_owned(), c[1].parse::<i64>().unwrap())
+        });
+        recs
+    };
+    let kell = |name: &str, kel: Vec<String>| -> (String, String) {
+        let d = dir(name);
+        let (table, _) = report_both_ways(&d, &with(kel));
+        let row: Vec<String> = table
+            .lines()
+            .find(|l| l.starts_with("Kell\t"))
+            .unwrap()
+            .split('\t')
+            .map(str::to_owned)
+            .collect();
+        (row[1].clone(), row[4].clone())
+    };
+    for (name, kel) in [
+        ("kel-0-2", vec![line(chrom, pos, r, "A,C", "PASS", "0/2")]),
+        ("kel-1-2", vec![line(chrom, pos, r, "C,A", "PASS", "1/2")]),
+        ("kel-2-2", vec![line(chrom, pos, r, "A,C", "PASS", "2/2")]),
+        (
+            "kel-split",
+            vec![
+                line(chrom, pos, r, "A", "PASS", "0/1"),
+                line(chrom, pos, r, "C", "PASS", "0/1"),
+            ],
+        ),
+    ] {
+        let (pheno, note) = kell(name, kel);
+        assert!(pheno.starts_with("K/k not determined"), "{name}: {pheno}");
+        assert!(!pheno.contains("k+"), "{name}: {pheno}");
+        if name == "kel-0-2" {
+            // The called REF copy is kept in the note; only the other copy
+            // is not determined.
+            assert!(
+                note.contains("K x0, k x1 and another allele"),
+                "{name}: {note}"
+            );
+            assert!(
+                note.contains("so the other copy is not determined"),
+                "{name}: {note}"
+            );
+        } else {
+            assert!(note.contains("so k is not determined"), "{name}: {note}");
+        }
+    }
+    // Controls: the marker ALT alone is read as before.
+    let (pheno, _) = kell("kel-0-1", vec![line(chrom, pos, r, "A", "PASS", "0/1")]);
+    assert!(pheno.starts_with("K+k+"), "{pheno}");
+    let (pheno, _) = kell("kel-1-1", vec![line(chrom, pos, r, "A", "PASS", "1/1")]);
+    assert!(pheno.starts_with("K+k-"), "{pheno}");
+    // A listed but uncalled other ALT changes nothing.
+    let (pheno, _) = kell(
+        "kel-listed",
+        vec![line(chrom, pos, r, "C,A", "PASS", "0/2")],
+    );
+    assert!(pheno.starts_with("K+k+"), "{pheno}");
+}
+
+/// A copy of another ALT at an ABO marker (here a spanning deletion `*` at
+/// c.803) is none of the alleles the rule counts. With one c.803G>C copy the
+/// group is not determined and the note keeps the B copy seen, never an
+/// A1/B made up from the copy the B left. At c.1061 such a copy leaves A1 or
+/// A2 not determined. The marker ALT alone reads as before.
+#[test]
+fn another_alt_at_an_abo_marker_keeps_the_copies_seen_without_completing_the_group() {
+    let stray = |name: &str, alt: &str, gt: &str| -> String {
+        let m = &read_markers(&markers()).unwrap()[name];
+        line(
+            &m.chrom,
+            m.pos,
+            &m.ref_,
+            &format!("{},{alt}", m.alt),
+            "PASS",
+            gt,
+        )
+    };
+    let abo = |name: &str, s803: String, s1061: String| -> Vec<String> {
+        let d = dir(name);
+        let recs = [
+            rec("ABO_261", "1/1"),
+            rec("ABO_802", "0/0"),
+            s803,
+            rec("ABO_796", "0/0"),
+            s1061,
+        ];
+        run(&d, &recs, None)["ABO"].clone()
+    };
+    let t = abo(
+        "abo-803-1-2",
+        stray("ABO_803", "*", "1/2"),
+        rec("ABO_1061", "0/0"),
+    );
+    assert_eq!(t[..2], ["not determined", "."], "{t:?}");
+    assert!(
+        t[3].contains("ABO c.803G>C: B x1 and another allele"),
+        "{t:?}"
+    );
+    assert!(t[3].contains("so A is not determined"), "{t:?}");
+    let t = abo(
+        "abo-803-0-2",
+        stray("ABO_803", "*", "0/2"),
+        rec("ABO_1061", "0/0"),
+    );
+    assert_eq!(t[..2], ["not determined", "."], "{t:?}");
+    assert!(
+        t[3].contains("ABO c.803G>C: B x0, A x1 and another allele"),
+        "{t:?}"
+    );
+    let t = abo(
+        "abo-1061-0-2",
+        rec("ABO_803", "0/0"),
+        stray("ABO_1061", "CGG", "0/2"),
+    );
+    assert_eq!(t[..2], ["A", "A/A"], "{t:?}");
+    assert!(
+        t[3].contains("A1 or A2 not determined (ABO c.1061delC: A2 x0, A1 x1 and another allele"),
+        "{t:?}"
+    );
+    // Control: one c.803G>C copy and the reference read A1/B.
+    let t = abo("abo-803-0-1", rec("ABO_803", "0/1"), rec("ABO_1061", "0/0"));
+    assert_eq!(t[..2], ["A1B", "A1/B"], "{t:?}");
+}
