@@ -876,6 +876,18 @@ impl Walk {
         Ok(())
     }
 
+    /// A call read past its record's start (`pos`) projects a reference
+    /// block, which needs the contig's GRCh38 length in the header.
+    fn check_projection(&self, pos: i64, p: i64, chrom: u8) -> Result<(), String> {
+        if pos != p && !self.grch38_length {
+            return Err(format!(
+                "{} has no GRCh38 contig length in the gVCF header; cannot project reference blocks. Nothing was written.",
+                gvcf_contig(chrom)
+            ));
+        }
+        Ok(())
+    }
+
     /// `resolve(upto)`: gives each site before `upto` (None: every one) its
     /// call from the pending records. It runs once per site, so it keeps
     /// what it needs of each record in [`Walk::recs`] and allocates nothing.
@@ -925,6 +937,7 @@ impl Walk {
                         parse_record(&self.carry, self.col, true)?.expect("parsed once already");
                     s.call = call_from_record(&r, p, s.ref38, tally)?;
                     if matches!(s.call, Call::Bases { .. } | Call::Many(_)) {
+                        self.check_projection(self.carry_span.0, p, s.chrom)?;
                         tally.from_blocks += 1;
                     }
                 } else {
@@ -948,12 +961,7 @@ impl Walk {
             }
             if matches!(s.call, Call::Bases { .. } | Call::Many(_)) {
                 if r.block || r.pos != p {
-                    if r.pos != p && !self.grch38_length {
-                        return Err(format!(
-                            "{} has no GRCh38 contig length in the gVCF header; cannot project reference blocks. Nothing was written.",
-                            gvcf_contig(s.chrom)
-                        ));
-                    }
+                    self.check_projection(r.pos, p, s.chrom)?;
                     tally.from_blocks += 1;
                 } else {
                     tally.from_variants += 1;
@@ -2121,6 +2129,11 @@ mod tests {
         };
         assert_eq!(sites("A"), ["AA", "CC", "GG"]);
         assert_eq!(sites("B"), ["AA", "CT", "GG"]);
+        // Without a declared chr20 length A's carried block cannot be
+        // projected past its start, as a block with no row between.
+        let undeclared = text.replace(",length=64444167", "");
+        let e = run_text("interleaved-unverified", &undeclared, "A").unwrap_err();
+        assert!(e.msg.contains("cannot project reference blocks"), "{e:?}");
     }
 
     #[test]
