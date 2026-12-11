@@ -9,7 +9,8 @@
 #            the og binary in bin/.og was built from, or "not built"),
 #            pipeline_version (the OwnGenome release: the version in
 #            nextflow.config's manifest block), declared_sex,
-#            model_type (WES for an exome), intervals (the regions the run
+#            model_type (WES for an exome), input (vcf when the run started
+#            from a VCF), intervals (the regions the run
 #            called, INTERVALS as run-all.sh passes it to --intervals; no
 #            row for a whole-genome run, nor for step 29's
 #            genome and chip)
@@ -28,6 +29,10 @@
 #
 # MODEL_TYPE: WES records the exome model; WGS clears it. If unset, preserve
 # a WES row from the existing manifest when refreshing its other rows.
+# RUN_INPUT: vcf records a run that started from a VCF (run-all.sh's
+# samplesheet row names one), so og summary collect calls a VCF whose header
+# does not name DeepVariant a vendor VCF, as Nextflow's HTML_REPORT row does;
+# any other value clears it. If unset, preserve the row as MODEL_TYPE does.
 # HLA_DAT: the hla.dat the run used (run-all.sh passes it). Without it the
 # script reads the one setup.sh installs (data_file hla_dat), then an older
 # t1k_idx/hlaidx/hla.dat, then the release in the name of the T1K index folder
@@ -241,23 +246,26 @@ done
 perl -MFcntl=LOCK_EX,O_RDONLY -e '
   use strict;
   use warnings;
-  my ($dir, $out, $tmp, $model) = @ARGV;
+  my ($dir, $out, $tmp, $model, $input) = @ARGV;
   sysopen my $lock, $dir, O_RDONLY or die "open $dir: $!\n";
   flock $lock, LOCK_EX or die "lock $dir: $!\n";
-  if ($model eq "" && -e $out) {
+  if (($model eq "" || $input eq "") && -e $out) {
     open my $previous, "<", $out or die "read $out: $!\n";
     while (<$previous>) {
-      if ($_ eq "run\tmodel_type\tWES\n") {
-        $model = "WES";
-        last;
-      }
+      $model = "WES" if $model eq "" && $_ eq "run\tmodel_type\tWES\n";
+      $input = "vcf" if $input eq "" && $_ eq "run\tinput\tvcf\n";
     }
   }
-  if ($model eq "WES") {
+  if ($model eq "WES" || $input eq "vcf") {
     open my $manifest, ">>", $tmp or die "open $tmp: $!\n";
-    print {$manifest} "run\tmodel_type\tWES\n" or die "write $tmp: $!\n";
+    if ($model eq "WES") {
+      print {$manifest} "run\tmodel_type\tWES\n" or die "write $tmp: $!\n";
+    }
+    if ($input eq "vcf") {
+      print {$manifest} "run\tinput\tvcf\n" or die "write $tmp: $!\n";
+    }
     close $manifest or die "close $tmp: $!\n";
   }
   rename $tmp, $out or die "publish $out: $!\n";
-' "${GENOME_DIR}/${SAMPLE}" "$OUT" "$TMP" "${MODEL_TYPE:-}"
+' "${GENOME_DIR}/${SAMPLE}" "$OUT" "$TMP" "${MODEL_TYPE:-}" "${RUN_INPUT:-}"
 echo "Run manifest: ${OUT} ($(grep -c '^image' "$OUT" || true) images)"

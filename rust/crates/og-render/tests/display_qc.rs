@@ -155,3 +155,42 @@ fn partial_scope_is_visible_inside_the_prs_section() {
         prs_card.contains(r#"<div class="stale">partial: not known, from an earlier run</div>"#);
     assert_eq!((text.contains(prs_head), marked), (true, true));
 }
+
+#[test]
+fn a_chip_or_vendor_vcf_is_not_shown_as_deepvariant_calls() {
+    let chip = r#""variants": {"title": "Variant calling", "state": "ok", "data": {
+        "total": 600000, "pass": 0, "snps": 190000, "indels": 1000,
+        "source": "array", "variant_genotypes": 200000, "filtered": false}}"#;
+    let [text, html] = reports("", chip);
+    for report in [&text, &html] {
+        assert!(!report.contains("DeepVariant"), "{report}");
+        assert!(!report.contains("PASS variants"), "{report}");
+        assert!(!report.contains("PASS records"), "{report}");
+        assert!(
+            report.contains("Input genotypes (genotyping array)"),
+            "{report}"
+        );
+        assert!(
+            report.contains("not calls this pipeline made from"),
+            "{report}"
+        );
+    }
+    assert!(text.contains("  Records in the file: 600000\n  Non-reference genotypes: 200000\n"));
+    let vendor = r#""variants": {"title": "Variant calling", "state": "ok", "data": {
+        "total": 4000000, "pass": 3900000, "snps": 3500000, "indels": 500000,
+        "source": "vendor_vcf", "variant_genotypes": 4000000, "filtered": true}}"#;
+    let [text, html] = reports("", vendor);
+    for report in [&text, &html] {
+        assert!(!report.contains("DeepVariant"), "{report}");
+        assert!(report.contains("Input genotypes (vendor VCF)"), "{report}");
+        assert!(report.contains("PASS records"), "{report}");
+    }
+    // Step 03's own calls are shown as before.
+    let calls = r#""variants": {"title": "Variant calling", "state": "ok", "data": {
+        "total": 4800000, "pass": 4700000, "snps": 4000000, "indels": 800000}}"#;
+    let [text, html] = reports("", calls);
+    assert!(text.contains("Variant Calling (DeepVariant)"));
+    assert!(text.contains("  PASS variants:  4700000"));
+    assert!(html.contains("Counts of the calls DeepVariant made"));
+    assert!(!html.contains("Input genotypes"));
+}

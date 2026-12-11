@@ -1,5 +1,5 @@
 use super::model::{RUN_ALL_STEPS, RunStatus, State, is_stale};
-use super::sections::{Variants, karyotype};
+use super::sections::{Variants, VcfSource, karyotype};
 use super::*;
 use crate::testutil::{Dir, run};
 use pycompat::json::{Value, loads};
@@ -403,26 +403,86 @@ chr1\t5\t.\tA\t*,C\t50\tPASS\n\
 chr1\t6\t.\tA\tG\n\
 chr1\t7\t.\tA\t\u{e9}\t50\tPASS\rchr1\t8\t.\tA\tGT,C\t50\t.\n";
     let p = d.put_gz("v.vcf.gz", vcf);
+    let v = Variants::read(&p, false).unwrap();
     assert_eq!(
-        Variants::read(&p).unwrap(),
-        Variants {
-            total: 7,
-            pass: 5,
-            snps: 4,
-            indels: 2
-        }
+        (v.total, v.pass, v.snps, v.indels, v.source),
+        (7, 5, 4, 2, VcfSource::Calls)
     );
     // Two gzip members, as BGZF writes them.
     let mut two = std::fs::read(&p).unwrap();
     two.extend(std::fs::read(&p).unwrap());
     let p2 = d.put("two.vcf.gz", two);
-    assert_eq!(Variants::read(&p2).unwrap().total, 14);
+    assert_eq!(Variants::read(&p2, false).unwrap().total, 14);
     let full = std::fs::read(&p).unwrap();
     let cut = d.put("cut.vcf.gz", &full[..full.len() - 12]);
     assert_eq!(
-        Variants::read(&cut).unwrap_err(),
+        Variants::read(&cut, false).unwrap_err(),
         "cut.vcf.gz: Compressed file ended before the end-of-stream marker was reached"
     );
+}
+
+/// A chip-to-vcf file: one record per probe, most of them the reference,
+/// some no-calls, FILTER `.` on all.
+const CHIP_VCF: &str = "##fileformat=VCFv4.2\n##source=OwnGenome-chip-to-vcf\n\
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+chr1\t10\trs1\tA\t.\t.\t.\t.\tGT\t0/0\n\
+chr1\t20\trs2\tC\t.\t.\t.\t.\tGT\t0/0\n\
+chr1\t30\trs3\tG\tA\t.\t.\t.\tGT\t0/1\n\
+chr1\t40\trs4\tT\tC\t.\t.\t.\tGT\t1/1\n\
+chr1\t50\trs5\tA\t.\t.\t.\t.\tGT\t./.\n";
+
+#[test]
+fn a_chip_or_vendor_vcf_is_counted_as_input_genotypes() {
+    let d = Dir::new("collect-variants-input");
+    let chip = Variants::read(&d.put_gz("chip.vcf.gz", CHIP_VCF), false).unwrap();
+    assert_eq!(chip.source, VcfSource::Array);
+    assert_eq!(
+        (chip.total, chip.variant_genotypes, chip.pass, chip.filtered),
+        (5, 2, 0, false)
+    );
+    // In the summary: the source, the non-reference count, no filter.
+    d.put_gz("S/vcf/S.vcf.gz", CHIP_VCF);
+    let v = summary(&d, "S");
+    let sec = section(&v, "variants");
+    assert_eq!(get(sec, "data.source"), &s("array"));
+    assert_eq!(get(sec, "data.variant_genotypes"), &Value::Int(2));
+    assert_eq!(get(sec, "data.filtered"), &Value::Bool(false));
+    assert_eq!(get(sec, "data.total"), &Value::Int(5));
+    // A run that started from a VCF: the vendor's calls.
+    let calls = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+chr1\t30\t.\tG\tA\t50\tPASS\t.\tGT:GQ\t0/1:40\n";
+    d.put_gz("V/vcf/S.vcf.gz", calls);
+    d.put("V/run_manifest.tsv", "run\tinput\tvcf\n");
+    let v = summary(&d, "V");
+    let sec = section(&v, "variants");
+    assert_eq!(get(sec, "data.source"), &s("vendor_vcf"));
+    assert_eq!(get(sec, "data.filtered"), &Value::Bool(true));
+    // A header naming DRAGEN, with no run manifest row, is one too.
+    let dragen = calls.replacen("\n", "\n##DRAGENCommandLine=<ID=dragen>\n", 1);
+    let p = d.put_gz("dragen.vcf.gz", &dragen);
+    assert_eq!(
+        Variants::read(&p, false).unwrap().source,
+        VcfSource::VendorVcf
+    );
+    // Step 03's calls keep the four counts and nothing else.
+    let dv = calls.replacen("\n", "\n##DeepVariant_version=1.10.0\n", 1);
+    d.put_gz("D/vcf/S.vcf.gz", &dv);
+    let v = summary(&d, "D");
+    let Value::Object(data) = get(section(&v, "variants"), "data") else {
+        panic!()
+    };
+    assert_eq!(
+        data.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["total", "pass", "snps", "indels"]
+    );
+    // And so does a run started from DeepVariant's own VCF (run-all.sh's
+    // INPUT=auto rerun from the published VCF).
+    d.put("D/run_manifest.tsv", "run\tinput\tvcf\n");
+    let v = summary(&d, "D");
+    let Value::Object(data) = get(section(&v, "variants"), "data") else {
+        panic!()
+    };
+    assert!(!data.contains_key("source"), "{data:?}");
 }
 
 #[test]

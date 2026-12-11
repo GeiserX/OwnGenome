@@ -317,10 +317,17 @@ pub fn read_a(input: &Input, folder: &Folder) -> Vec<Section> {
     let find = |pats: &[String]| folder.index.first(pats).map(str::to_owned);
     let file = |rel: String| -> (String, String) { (crate::join(&input.sample_dir, &rel), rel) };
     let variants_at = find(&[format!("vcf/{s}.vcf.gz")]);
+    // Nextflow's HTML_REPORT and run-all.sh (bin/write_manifest.sh) write
+    // `run input vcf` for a run that started from the samplesheet's VCF.
+    let vcf_input = folder
+        .manifest
+        .as_ref()
+        .and_then(|m| m.value("run", "input"))
+        == Some("vcf");
     let (variants, rest) = std::thread::scope(|scope| {
         let v = scope.spawn(|| {
             read_at(variants_at.map(file), |p| {
-                Variants::read(p).map(Data::Variants)
+                Variants::read(p, vcf_input).map(Data::Variants)
             })
         });
         let rest = read_rest(input, &folder.index, &find, &file, exome(folder));

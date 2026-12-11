@@ -1054,12 +1054,37 @@ impl ReadCount {
 
 // --- variant counts (step 03) --------------------------------------------------------------
 
+/// What wrote the sample VCF the variants card counts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum VcfSource {
+    /// This pipeline's own calls (step 03, DeepVariant).
+    #[default]
+    Calls,
+    /// A genotyping chip's probes, converted by `chip-to-vcf.sh`: every probe
+    /// is a record, most of them matching the reference.
+    Array,
+    /// A VCF the run started from, or one whose header names another
+    /// caller: the vendor's calls, not this pipeline's.
+    VendorVcf,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Variants {
     pub total: u64,
     pub pass: u64,
     pub snps: u64,
     pub indels: u64,
+    pub source: VcfSource,
+    /// Records whose genotype holds an allele other than the reference (or,
+    /// without a GT, a real ALT allele): hom-ref probes and no-calls are not.
+    pub variant_genotypes: u64,
+    /// Whether any record has a FILTER other than `.`: a file nobody
+    /// filtered has no PASS count to show.
+    pub filtered: bool,
+    /// The header names DeepVariant.
+    deepvariant: bool,
+    /// The header names another caller.
+    other_caller: bool,
 }
 
 impl Variants {
@@ -1068,7 +1093,14 @@ impl Variants {
     /// is no allele; a record is a SNP when one ALT and the REF are one
     /// base each, an indel when one ALT that is no symbolic allele differs
     /// in length from the REF. Lengths are in characters, as Python's are.
-    pub fn read(path: &str) -> Result<Variants, String> {
+    ///
+    /// `vcf_input` is the run manifest's `run input vcf` row: the run
+    /// started from this VCF. A chip-to-vcf header makes it an array. A
+    /// header that names DeepVariant keeps it DeepVariant's calls, even as
+    /// an input (run-all.sh's INPUT=auto reruns from the VCF step 03
+    /// published); otherwise a run started from a VCF, or a header that
+    /// names another caller, makes it a vendor VCF.
+    pub fn read(path: &str, vcf_input: bool) -> Result<Variants, String> {
         let fail = |e: std::io::Error| format!("{}: {}", basename(path), gzip_message(&e));
         let mut r = og_io::bgzf::open(path, og_io::bgzf::workers()).map_err(fail)?;
         let mut v = Variants::default();
@@ -1087,10 +1119,45 @@ impl Variants {
                 line.split(|&c| c == b'\r').for_each(|l| v.record(l));
             }
         }
+        if v.source != VcfSource::Array && !v.deepvariant && (vcf_input || v.other_caller) {
+            v.source = VcfSource::VendorVcf;
+        }
         Ok(v)
     }
 
+    /// A `##` header line: the chip-to-vcf mark, and the callers it names
+    /// (as `scripts/lib/input-validation.sh` reads them, plus DRAGEN).
+    fn header(&mut self, line: &[u8]) {
+        let l = String::from_utf8_lossy(line);
+        if og_clinvar::array_source(&l) {
+            self.source = VcfSource::Array;
+        }
+        let l = l.to_ascii_lowercase();
+        let source_is = |name: &str| {
+            l.strip_prefix("##source=")
+                .map(|s| s.trim_start_matches('"'))
+                .and_then(|s| s.strip_prefix(name))
+                .is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_lowercase()))
+        };
+        if l.starts_with("##deepvariant_version=") || source_is("deepvariant") {
+            self.deepvariant = true;
+        }
+        if l.starts_with("##clair3_version=")
+            || source_is("clair3")
+            || l.starts_with("##gatkcommandline=<id=haplotypecaller,")
+            || source_is("haplotypecaller")
+            || l.starts_with("##dragencommandline=")
+            || l.starts_with("##dragenversion=")
+        {
+            self.other_caller = true;
+        }
+    }
+
     fn record(&mut self, line: &[u8]) {
+        if line.starts_with(b"##") {
+            self.header(line);
+            return;
+        }
         if line.first() == Some(&b'#') {
             return;
         }
@@ -1107,11 +1174,34 @@ impl Variants {
             return;
         };
         // The seventh cell ends at the next tab, which splitn left in the rest.
-        let filter = filter.split(|&c| c == b'\t').next().unwrap_or(filter);
+        let mut rest = filter.split(|&c| c == b'\t');
+        let filter = rest.next().unwrap_or(filter);
         self.total += 1;
         if filter == b"PASS" {
             self.pass += 1;
         }
+        if !matches!(filter, b"." | b"") {
+            self.filtered = true;
+        }
+        // INFO, FORMAT and the sample's cell, in what splitn left after FILTER.
+        let mut tail = cells
+            .next()
+            .into_iter()
+            .flat_map(|t| t.split(|&c| c == b'\t'));
+        let (format, sample) = (tail.nth(1), tail.next());
+        let gt = format
+            .filter(|f| f.split(|&c| c == b':').next() == Some(b"GT"))
+            .and(sample)
+            .map(|s| s.split(|&c| c == b':').next().unwrap_or(s));
+        let non_ref = match gt {
+            Some(gt) => gt
+                .split(|&c| c == b'/' || c == b'|')
+                .any(|a| !matches!(a, b"0" | b"." | b"")),
+            None => alt
+                .split(|&c| c == b',')
+                .any(|a| !matches!(a, b"." | b"*" | b"<NON_REF>" | b"<*>")),
+        };
+        self.variant_genotypes += u64::from(non_ref);
         let ref_len = chars(reference);
         let (mut snp, mut indel) = (false, false);
         for a in alt.split(|&c| c == b',') {
@@ -1126,13 +1216,31 @@ impl Variants {
         self.indels += u64::from(indel);
     }
 
+    /// This pipeline's own calls keep the four counts; an array or a vendor
+    /// VCF adds its source, its non-reference genotypes and whether any
+    /// record was filtered.
     fn to_json(self) -> Value {
-        obj([
-            ("total", Value::Int(self.total.into())),
-            ("pass", Value::Int(self.pass.into())),
-            ("snps", Value::Int(self.snps.into())),
-            ("indels", Value::Int(self.indels.into())),
-        ])
+        let mut m = IndexMap::new();
+        for (k, v) in [
+            ("total", self.total),
+            ("pass", self.pass),
+            ("snps", self.snps),
+            ("indels", self.indels),
+        ] {
+            m.insert(k.to_owned(), Value::Int(v.into()));
+        }
+        let source = match self.source {
+            VcfSource::Calls => return Value::Object(m),
+            VcfSource::Array => "array",
+            VcfSource::VendorVcf => "vendor_vcf",
+        };
+        m.insert("source".into(), Value::Str(source.into()));
+        m.insert(
+            "variant_genotypes".into(),
+            Value::Int(self.variant_genotypes.into()),
+        );
+        m.insert("filtered".into(), Value::Bool(self.filtered));
+        Value::Object(m)
     }
 }
 
