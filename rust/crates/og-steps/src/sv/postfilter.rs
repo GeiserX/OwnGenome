@@ -736,8 +736,9 @@ fn call_len(row: &Row) -> i64 {
     }
 }
 
-/// A duphold reading that is a finite, non-negative number; an absent, `.`,
-/// NaN, infinite or negative value is no reading.
+/// A DHBFC or DHFC reading of the whole-call check that is a finite,
+/// non-negative number; an absent, `.`, NaN, infinite or negative value is no
+/// reading.
 fn duphold_reading(fmt: &HashMap<&str, &str>, key: &str) -> Option<f64> {
     number(fmt.get(key).copied()).filter(|v| v.is_finite() && *v >= 0.0)
 }
@@ -815,7 +816,10 @@ fn depth_support(
     } else {
         ("DHBFC", |v| v > DHBFC_MIN)
     };
-    if let Some(v) = duphold_reading(fmt, key) {
+    // The record's own reading keeps its old meaning: `inf` and negative
+    // values compare as numbers, as the parity goldens pin. Only the two
+    // readings of the whole-call check below drop them.
+    if let Some(v) = number(fmt.get(key).copied()) {
         if kind == SvKind::Del
             && ok(v)
             && let Some((whole, chrom_fc)) = whole_call_depth_normal(row, caller, fmt, par)
