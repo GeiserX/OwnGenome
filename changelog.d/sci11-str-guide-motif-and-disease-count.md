@@ -1,0 +1,1 @@
+- The step 9 guide no longer says the repeated unit is 3-6 bases and that expansions cause about 40 neurological diseases: it says 3 to 6 bases is the usual unit, names the catalog loci with 12- to 60-base units (CSTB, VWA1, PRNP, MUC1), and says the several dozen known repeat diseases are mostly, not all, neurological or neuromuscular.

@@ -1,10 +1,10 @@
 # Step 9: Short Tandem Repeat (STR) Expansion Screening
 
 ## What This Does
-Screens for pathogenic repeat expansions — a class of mutations invisible to both DeepVariant and Manta. In these diseases, a short DNA sequence (3-6 bases) gets repeated too many times.
+Screens for pathogenic repeat expansions — a class of mutations invisible to both DeepVariant and Manta. In these diseases, a short DNA sequence gets repeated too many times. The repeated unit is most often 3 to 6 bases, but some loci of the catalog below have longer units: 12 bases at CSTB and VWA1, 24 at PRNP and 60 at MUC1.
 
 ## Why
-STR expansions cause ~40 known neurological/neuromuscular diseases including Huntington's, Fragile X, Friedreich's ataxia, ALS/FTD, myotonic dystrophy, and multiple spinocerebellar ataxias.
+Tandem-repeat expansions cause several dozen known diseases ([Hiatt et al. 2025](https://pubmed.ncbi.nlm.nih.gov/40140942/)), among them Huntington's, Fragile X, Friedreich's ataxia, ALS/FTD, myotonic dystrophy, and multiple spinocerebellar ataxias. Most are neurological or neuromuscular, but some affect the kidney (MUC1), the eye (TCF4, Fuchs corneal dystrophy) or the hands, feet and genital tract (HOXA13).
 
 ## Tool
 - **ExpansionHunter** v5.0.0 (Illumina): multithreaded, with a bundled GRCh38 variant catalog of 31 pathogenic loci
