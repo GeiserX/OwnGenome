@@ -795,6 +795,14 @@ jobs:
           cp "$source" "${RUNNER_TEMP}/personal-data-fixed.rs"
           cp "$matcher" "${RUNNER_TEMP}/matcher-fixed.rs"
           trap 'cp "${RUNNER_TEMP}/personal-data-fixed.rs" "$source"; cp "${RUNNER_TEMP}/matcher-fixed.rs" "$matcher"' EXIT
+          # The pre-fix tests of both rounds read their oracle scanner from
+          # this commit and fetch it when it is missing. Five tests fetching
+          # into one shallow clone at once race on .git/shallow.lock, so four
+          # of them fail on the fetch, not on the planted fault, and git's
+          # stderr can land inside a "... FAILED" line the grep below reads.
+          # Fetch it once, before any test runs.
+          oracle=4104a93f2121b457413336574b8563fe85291fd7
+          git cat-file -e "$oracle^{commit}" 2>/dev/null || git fetch --quiet --depth=1 origin "$oracle"
           for round in 1 2; do
             if [ "$round" = 1 ]; then
               before=80a675eadf73640c2a0f2d63fcfe30e6fdd0deef
