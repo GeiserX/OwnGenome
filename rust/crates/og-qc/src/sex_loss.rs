@@ -32,13 +32,15 @@
 //! distal Xq), each a shift read as the share of the cells it would be if
 //! one X were lost there ([`extent`]). The estimate that made the call is
 //! `detected`, a loss of one X, only when all three stretches have the data
-//! to read and none of their 95% ranges lies wholly outside the
-//! whole-chromosome range. When one stretch reads a shift above the floor
+//! to read, each reads a shift of its own (its 95% range lies above zero),
+//! and none of their 95% ranges lies wholly outside the whole-chromosome
+//! range. When one stretch reads a shift above the floor
 //! and another reads none, the call is `regional`: a change in part of
 //! chrX, not a whole-X loss above the floor, and the share of the cells is
 //! not given. Otherwise (a stretch with too little data, as in a sliced or
-//! targeted input, or every stretch shifted by different amounts, as a
-//! whole-X loss with a change in part would also give) the call is
+//! targeted input, a stretch whose range is too wide to show a shift or its
+//! absence, or every stretch shifted by different amounts, as a whole-X
+//! loss with a change in part would also give) the call is
 //! `extent_unresolved`: the pooled shares stay, as what the shift would be
 //! if it were a whole-X loss. The reason names each stretch's shift.
 //!
@@ -811,14 +813,16 @@ pub fn af_estimate_bins(path: &str) -> Result<Result<(Af, [BinRange; 3]), String
 /// [`X_BINS`] stretches.
 #[derive(Debug)]
 enum Extent {
-    /// Every stretch has the data to read, and none of their 95% ranges lies
-    /// wholly outside the pooled `[low, high]`: a loss of one X.
+    /// Every stretch has the data to read, each reads a shift of its own (its
+    /// 95% range lies above zero), and none of their 95% ranges lies wholly
+    /// outside the pooled `[low, high]`: a loss of one X.
     Whole,
     /// One stretch reads a shift whose low end is above [`FLOOR`] and
     /// another one whose high end is below it: a change in part of chrX.
     Part(String),
-    /// Neither: a stretch has too little data, or the stretches are shifted
-    /// by different amounts with none clearly unshifted. The extent is not
+    /// Neither: a stretch has too little data, a stretch's range is too wide
+    /// to show a shift or its absence, or the stretches are shifted by
+    /// different amounts with none clearly unshifted. The extent is not
     /// known. Each holds each stretch's shift in words, for the reason.
     Unresolved(String),
 }
@@ -846,8 +850,14 @@ fn extent(bins: &[BinRange; 3], low: f64, high: f64) -> Extent {
     };
     if shifted && flat {
         Extent::Part(each())
-    } else if read.len() == X_BINS.len() && read.iter().all(|&(_, lo, hi)| hi >= low && lo <= high)
+    } else if read.len() == X_BINS.len()
+        && read
+            .iter()
+            .all(|&(_, lo, hi)| lo > 0.0 && hi >= low && lo <= high)
     {
+        // A stretch whose range reaches zero shows no shift of its own: a
+        // wide range overlaps the pooled one without showing the change runs
+        // there.
         Extent::Whole
     } else {
         Extent::Unresolved(each())
