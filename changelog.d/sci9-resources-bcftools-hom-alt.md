@@ -1,0 +1,1 @@
+- The resources cheat sheet now filters homozygous ALT calls with `bcftools view -i 'GT="AA"'`; `-g hom` also keeps 0/0 calls.
