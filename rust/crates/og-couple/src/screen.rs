@@ -339,6 +339,12 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
                     if skip.common > 0 {
                         info.delly += &format!("; {} set aside as common deletions", skip.common);
                     }
+                    if skip.intron > 0 {
+                        info.delly += &format!(
+                            "; {} matching one intron exactly, flagged as a possible processed-pseudogene or cDNA artefact",
+                            skip.intron
+                        );
+                    }
                     if benign.is_none() {
                         gaps.push(format!("Common deletions of {s}: {common}."));
                     }

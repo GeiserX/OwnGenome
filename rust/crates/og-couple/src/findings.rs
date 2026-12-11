@@ -26,6 +26,11 @@ pub const COMMON_OVERLAP_PERCENT: i64 = 50;
 /// A Delly deletion longer than this needs read depth to show the loss
 /// (`og_steps::sv::depth_contradicts`).
 pub const DEPTH_MIN: i64 = DEPTH_MIN_SIZE;
+
+/// How far, in bases, a short deletion's ends may sit from an exon end and
+/// the next exon start and still match that intron: the exon BED's padding
+/// and a few bases of breakpoint uncertainty.
+pub const INTRON_SLACK: i64 = 10;
 /// The repeat loci of the list: the smallest repeat count counted as a
 /// carrier finding, and the repeat unit.
 const REPEATS: [(&str, i64, &str); 2] = [("FMR1", 55, "CGG"), ("FXN", 66, "GAA")];
@@ -514,6 +519,22 @@ impl Exons {
         !self.spans.is_empty()
     }
 
+    /// Whether the half-open [s0, e0) is one intron of this gene: it starts
+    /// within `slack` bases of the end of one merged exon and ends within
+    /// `slack` bases of the start of the next.
+    pub fn intron_match(&self, chrom: &str, gene: &str, s0: i64, e0: i64, slack: i64) -> bool {
+        let Some((starts, ends)) = self
+            .spans
+            .get(plain_chrom(chrom))
+            .and_then(|by| by.get(gene))
+        else {
+            return false;
+        };
+        ends.iter()
+            .zip(starts.iter().skip(1))
+            .any(|(&e, &s)| (s0 - e).abs() <= slack && (e0 - s).abs() <= slack)
+    }
+
     /// How many merged exons for this gene overlap the half-open [s0, e0).
     pub fn hit(&self, chrom: &str, gene: &str, s0: i64, e0: i64) -> usize {
         let Some((starts, ends)) = self
@@ -603,6 +624,9 @@ pub struct DellySkips {
     pub no_loss: usize,
     /// Matching a common deletion of the benign set.
     pub common: usize,
+    /// Counted but flagged: a short deletion that matches one intron of the
+    /// gene, the signature of a processed pseudogene or cDNA.
+    pub intron: usize,
 }
 
 /// `re.search(r"(?:^|;)KEY=(VALUE)", info)`: the first `KEY=` segment
@@ -716,13 +740,31 @@ pub fn delly(
             } else {
                 format!("{size} bp")
             };
+            // Reads of an intronless copy of the gene (a processed
+            // pseudogene, or cDNA) split at each exon junction, and Delly
+            // calls the intron they skip a deletion (ten Berk de Boer 2023).
+            // Read depth does not check one this short. Kept, but flagged
+            // and never modeled.
+            let intron =
+                size <= DEPTH_MIN_SIZE && exons.intron_match(chrom, g, pos, end, INTRON_SLACK);
             let text = format!(
-                "deletion {chrom}:{}-{end} ({span}) {}, {n} exon{} of the gene (Delly candidate)",
+                "deletion {chrom}:{}-{end} ({span}) {}, {n} exon{} of the gene (Delly candidate){}",
                 pos + 1,
                 z.word(),
-                if n == 1 { "" } else { "s" }
+                if n == 1 { "" } else { "s" },
+                if intron {
+                    "; it matches one intron of the gene exactly: possible processed-pseudogene \
+                     or cDNA artefact, review"
+                } else {
+                    ""
+                }
             );
-            out.push(Finding::new(g, text, z.copies()));
+            let mut f = Finding::new(g, text, z.copies());
+            if intron {
+                f.low = true;
+                skip.intron += 1;
+            }
+            out.push(f);
         }
         Ok(())
     };
