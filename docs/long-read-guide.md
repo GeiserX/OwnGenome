@@ -89,7 +89,7 @@ These tools are specifically designed for short-read data and will produce incor
 | 4b | GRIDSS | Assembly-based, short-read specific | Sniffles2 |
 | 9 | ExpansionHunter | Illumina short-read graph model; expects paired-end data | TRGT (PacBio) or Straglr (ONT), outside this pipeline (vendor workflows) |
 | 15 | duphold | Adds depth fold-change tags (DHFFC, DHBFC) to Manta's calls and filters on them; reads Manta's VCF and the short-read BAM only | Not needed: Sniffles2 writes its own QUAL and GQ |
-| 18 | CNVpytor | Read-depth model calibrated for short reads | Sniffles2 detects CNVs natively |
+| 18 | CNVpytor | Read-depth model calibrated for short reads | None in this pipeline: genome-wide copy number is not assessed on long reads. Sniffles2 can report some deletions and duplications from split and spanning reads, but it is not a read-depth CNV caller. A depth caller such as Spectre or QDNAseq runs outside the pipeline (vendor workflows) |
 | 19 | Delly | Paired-end and split-read model | Sniffles2 |
 | 21 | Cyrius (CYP2D6) | Short-read depth-based star allele caller | Paraphase (long-read CYP2D6 resolver), outside this pipeline (vendor workflows) |
 
