@@ -76,7 +76,7 @@ How to read the genotype line:
 | Genotype line | Meaning |
 |---|---|
 | `A/A (homozygous reference, inside the reference block ...)` | you match the reference here; the base is shown when the site table or a pipeline table knows it, else `ref/ref` |
-| `C/T (heterozygous ...)`, `T/T (homozygous ...)` | a variant call, the alleles in the order of the gVCF's GT field |
+| `C/T (heterozygous ...)`, `T/T (homozygous ...)` | a variant call, the alleles in the order of the gVCF's GT field. A VCF 4.4 or later GT can open with a phase mark (`/0/1`, `\|0\|1`); it names no allele. A leading `/` marks the first allele unphased |
 | `no call (no gVCF record covers this position)` | the file gives no genotype evidence here |
 | `no call (reference block ... has no genotype)` | the block supplies no called allele |
 | `no usable call (...; VCF GT ...)` | zero read depth, genotype quality below 20, or a failed caller filter. The original GT and available depth and quality are shown |
