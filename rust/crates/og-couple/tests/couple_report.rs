@@ -101,12 +101,16 @@ fn deldepth(c: &str, s: i64, e: i64, rdcn: &str, gt: &str, precise: &str) -> Str
 }
 
 /// An ExpansionHunter record; alleles: the repeat count of each allele.
+/// A passing ExpansionHunter record whose alleles are each sized from
+/// eight spanning reads, with an interval of their own.
 fn eh(locus: &str, alleles: &[u32]) -> String {
     let gt = vec!["1"; alleles.len()].join("/");
     let sizes: Vec<String> = alleles.iter().map(u32::to_string).collect();
     let ci: Vec<String> = alleles.iter().map(|x| format!("{x}-{x}")).collect();
+    let so = vec!["SPANNING"; alleles.len()].join("/");
+    let adsp = vec!["8"; alleles.len()].join("/");
     format!(
-        "chrX\t1\t.\tC\t<STR>\t.\tPASS\tVARID={locus};REPID={locus}\tGT:REPCN:REPCI\t{gt}:{}:{}\n",
+        "chrX\t1\t.\tC\t<STR>\t.\tPASS\tVARID={locus};REPID={locus}\tGT:REPCN:REPCI:SO:ADSP\t{gt}:{}:{}:{so}:{adsp}\n",
         sizes.join("/"),
         ci.join("/")
     )
@@ -408,6 +412,68 @@ fn x_linked_genes_and_repeats() {
     );
     assert!(cell(&r5, "DMD", "findings_b").contains("hemizygous"));
     assert_eq!(cell(&r5, "FXN", "result"), "shared", "FXN expanded in both");
+}
+
+/// FXN 80/90 in both partners, from each partner's ExpansionHunter VCF. A's
+/// two estimates rest on in-repeat reads only, each with its own interval
+/// at 66 or more: those reads pool both copies, so the screen counts no
+/// expanded allele for A, says the estimates are not resolved and asks for
+/// confirmation, as the reports do. B's two sized alleles with their own
+/// intervals (the control) are two expanded alleles.
+#[test]
+fn in_repeat_only_fxn_estimates_are_unresolved_in_the_couple_screen() {
+    let f = Fixture::new();
+    let t = Dir::new("fxn-in-repeat");
+    let in_repeat = t.put(
+        "A_eh.vcf",
+        &format!(
+            "{}chr9\t69037286\t.\tA\t<STR80>,<STR90>\t.\tPASS\tVARID=FXN;REPID=FXN\t\
+             GT:REPCN:REPCI:SO:ADSP:ADFL:ADIR\t1/2:80/90:70-200/75-210:INREPEAT/INREPEAT:0/0:0/0:12/14\n",
+            HEAD.replace("\tS\n", "\tA\n")
+        ),
+    );
+    let sized = t.put(
+        "B_eh.vcf",
+        &format!(
+            "{HEAD}chr9\t69037286\t.\tA\t<STR80>,<STR90>\t.\tPASS\tVARID=FXN;REPID=FXN\t\
+             GT:REPCN:REPCI:SO:ADSP\t1/2:80/90:78-82/88-92:SPANNING/SPANNING:8/8\n"
+        ),
+    );
+    let (a, b) = (format!("A={in_repeat}"), format!("B={sized}"));
+    let (rc, log, rows, md) = empty_screen(&f, &t, "fxn-in-repeat", &["--eh", &a, "--eh", &b]);
+    assert_eq!(rc, 0, "{log}");
+    let fa = cell(&rows, "FXN", "findings_a");
+    assert!(
+        fa.contains("two estimates of 66 or more not resolved") && !fa.contains("expanded ("),
+        "{fa}"
+    );
+    let fb = cell(&rows, "FXN", "findings_b");
+    assert!(
+        fb.contains("two alleles expanded (66 or more, sized with its own interval)")
+            && !fb.contains("not resolved"),
+        "{fb}"
+    );
+    assert_eq!(
+        cell(&rows, "FXN", "offspring_risk"),
+        "condition-specific review"
+    );
+    assert!(
+        cell(&rows, "FXN", "explanation").contains("A low-confidence call needs confirmation"),
+        "{rows:?}"
+    );
+    assert!(md.contains("0 expanded, 1 unresolved"), "{md}");
+    assert!(md.contains("1 expanded"), "{md}");
+
+    // The control on both sides: sized alleles, no unresolved estimate.
+    let b2 = format!("A={sized}");
+    let (rc, log, rows, md) = empty_screen(&f, &t, "fxn-sized", &["--eh", &b2, "--eh", &b]);
+    assert_eq!(rc, 0, "{log}");
+    assert_eq!(cell(&rows, "FXN", "result"), "shared");
+    assert!(
+        !cell(&rows, "FXN", "explanation").contains("low-confidence"),
+        "{rows:?}"
+    );
+    assert!(!md.contains("1 unresolved"), "{md}");
 }
 
 /// Runs a screen of A and B with no ClinVar hit plus `extra`: the table by

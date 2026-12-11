@@ -1412,6 +1412,66 @@ mod tests {
         );
     }
 
+    /// The summary `og summary collect` writes for one repeat record.
+    fn collected(name: &str, record: &str) -> Summary {
+        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let d = std::env::temp_dir().join(format!("og-live-str-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("expansion_hunter")).unwrap();
+        std::fs::write(d.join("expansion_hunter/S_eh_stranger.vcf"), record).unwrap();
+        let input = og_summary::collect::Input {
+            sample: "S".to_owned(),
+            sample_dir: d.display().to_string(),
+            declared_sex: None,
+            assets: repo.join("assets").display().to_string(),
+            group: og_summary::collect::Group::All,
+            tables: repo.join("bin").display().to_string(),
+        };
+        let json = pycompat::json::dumps(
+            &og_summary::collect::post::collect(&input).unwrap(),
+            &pycompat::json::Dump::default(),
+        )
+        .unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+        Summary::parse(&json).unwrap()
+    }
+
+    /// FXN from the VCF: two estimates on in-repeat reads only, each with
+    /// its own interval in the disease range, pool both copies, so the live
+    /// page gives a review that does not say both copies are expanded; two
+    /// sized alleles with their own intervals (the control) stay act.
+    #[test]
+    fn two_in_repeat_only_fxn_estimates_are_a_review_on_the_live_page() {
+        let record = |sample: &str| {
+            format!(
+                "chr9\t69037286\t.\tA\t<STR80>,<STR90>\t.\tPASS\tREPID=FXN;STR_STATUS=full_mutation,full_mutation;STR_NORMAL_MAX=33;STR_PATHOLOGIC_MIN=56;InheritanceMode=AR\t{sample}\n"
+            )
+        };
+        let pooled = findings_of(&collected(
+            "fxn-in-repeat",
+            &record(
+                "GT:REPCN:REPCI:SO:ADSP:ADFL:ADIR\t1/2:80/90:70-200/75-210:INREPEAT/INREPEAT:0/0:0/0:12/14",
+            ),
+        ));
+        assert_eq!(pooled.len(), 1);
+        assert_eq!(pooled[0].level, Level::Review, "{}", pooled[0].text);
+        assert!(
+            !pooled[0].text.contains("Both copies")
+                && pooled[0]
+                    .text
+                    .contains("cannot show how many copies are expanded"),
+            "{}",
+            pooled[0].text
+        );
+        let sized = findings_of(&collected(
+            "fxn-sized",
+            &record("GT:REPCN:REPCI:SO:ADSP\t1/2:80/90:78-82/88-92:SPANNING/SPANNING:8/8"),
+        ));
+        assert_eq!(sized.len(), 1);
+        assert_eq!(sized[0].level, Level::Act, "{}", sized[0].text);
+        assert!(sized[0].text.contains("Both copies"), "{}", sized[0].text);
+    }
+
     #[test]
     fn only_an_alleles_own_interval_supports_it() {
         // ExpansionHunter writes one REPCI interval per allele: one interval

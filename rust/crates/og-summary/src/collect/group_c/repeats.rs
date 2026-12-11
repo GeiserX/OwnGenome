@@ -37,6 +37,7 @@ const FXN_CITATION: &str = "https://www.ncbi.nlm.nih.gov/books/NBK1281/";
 const FXN_RECESSIVE: &str = "Friedreich ataxia is autosomal recessive: one supported expanded allele with a second allele of normal size is consistent with carrier status. Short reads cannot rule out another disease-causing change on the second copy.";
 const FXN_BORDERLINE_PAIR: &str = "One allele is in the size range that causes Friedreich ataxia and the other is borderline (44–65 GAA). This combination can cause Friedreich ataxia, often with a later onset. Confirm both sizes with a clinical test.";
 const FXN_SECOND_UNRESOLVED: &str = "One allele is in the size range that causes Friedreich ataxia, but the size of the second allele is not resolved, so it is not known whether both copies are expanded. Confirm with a clinical test.";
+const FXN_IN_REPEAT: &str = "These FXN estimates rest on reads made only of repeat. Those reads pool both copies, so they cannot show how many copies are expanded. Confirm both sizes with a clinical test.";
 const FXN_BIALLELIC: &str = "Both copies are in the size range that causes Friedreich ataxia. Confirm with a clinical test.";
 const TAF1_REFERENCE_NOTE: &str = "This reference repeat is outside the disease-associated TAF1 SVA insertion. Step 50 screens the insertion site if it was assessed. A nearby SVA call needs targeted clinical confirmation of the insertion.";
 const CFTR_R117H: &str = "rs78655421";
@@ -140,6 +141,66 @@ fn allele_sizing(
     } else {
         Sizing::Sized
     }
+}
+
+/// One allele of an ExpansionHunter genotype, read as the repeats section
+/// reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EhAllele {
+    /// REPCN of the allele.
+    pub count: i128,
+    /// Its own REPCI interval, when REPCI gives one per allele and the
+    /// count lies inside it.
+    pub interval: Option<(i128, i128)>,
+    /// Sized from spanning reads (not in-repeat only, not flanking only,
+    /// not low confidence).
+    pub sized: bool,
+}
+
+/// The alleles of one sample's ExpansionHunter genotype, with each one's
+/// sizing as the repeats section gives it; `field` returns a FORMAT value
+/// ("" when absent), `path_min` is the locus's pathologic minimum. Empty
+/// when the genotype is not called. The couple screen reads FXN with it.
+pub fn eh_alleles<'a>(field: impl Fn(&str) -> &'a str, path_min: Option<i128>) -> Vec<EhAllele> {
+    let counts: Vec<&str> = field("REPCN").split('/').collect();
+    let n = counts.len();
+    if !called_genotype(field("GT"), n)
+        || !counts.iter().all(|c| str_int(c).is_some_and(|v| v >= 0))
+    {
+        return Vec::new();
+    }
+    let (sp, fl, ir) = (
+        split_n(field("ADSP"), n),
+        split_n(field("ADFL"), n),
+        split_n(field("ADIR"), n),
+    );
+    let sources = split_n(field("SO"), n);
+    let intervals = split_n(field("REPCI"), n);
+    let own = field("REPCI").split('/').count() == n;
+    counts
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| {
+            let count = str_int(c)?;
+            let reads = Reads {
+                spanning: &sp[i],
+                flanking: &fl[i],
+                in_repeat: &ir[i],
+            };
+            let interval = own
+                .then(|| intervals[i].split_once('-'))
+                .flatten()
+                .and_then(|(lo, hi)| Some((str_int(lo)?, str_int(hi)?)))
+                .filter(|&(lo, hi)| lo <= count && count <= hi);
+            let sized =
+                allele_sizing(&sources[i], &reads, &intervals[i], c, path_min) == Sizing::Sized;
+            Some(EhAllele {
+                count,
+                interval,
+                sized,
+            })
+        })
+        .collect()
 }
 
 /// A per-allele FORMAT value as `n` parts; one value serves every allele.
@@ -499,6 +560,7 @@ fn apply_clinical_policy(
     let mut notes = Vec::new();
     let mut higher_notes = Vec::new();
     let mut higher_citation = None;
+    let mut fxn_in_repeat = false;
     for ((allele, interval), size) in alleles.iter().zip(intervals).zip(sizing) {
         let limits = interval.split_once('-').and_then(|(lo, hi)| {
             let (lo, hi) = (str_int(lo)?, str_int(hi)?);
@@ -515,17 +577,35 @@ fn apply_clinical_policy(
             && n <= hi
             && let Some(higher) = higher_range(locus, lo)
         {
-            let measure = if *size == Sizing::InRepeat {
-                format!("In-repeat reads support at least {lo} repeats.")
+            let fxn_pooled = locus == "FXN" && *size == Sizing::InRepeat;
+            let note = if fxn_pooled {
+                format!(
+                    "In-repeat reads give a lower bound of {lo} repeats. They pool both copies, so they do not size this allele."
+                )
+            } else if *size == Sizing::InRepeat {
+                format!(
+                    "In-repeat reads support at least {lo} repeats. {}",
+                    higher.note
+                )
             } else {
-                format!("A sized allele has {n} repeats (estimated interval {lo}–{hi}).")
+                format!(
+                    "A sized allele has {n} repeats (estimated interval {lo}–{hi}). {}",
+                    higher.note
+                )
             };
-            let note = format!("{measure} {}", higher.note);
             if !higher_notes.contains(&note) {
                 higher_notes.push(note);
             }
             higher_citation = Some(higher.citation);
-            allele_status.push(higher.status);
+            // Friedreich ataxia needs both copies: in-repeat reads pool
+            // both alleles, so their lower bound cannot count an FXN allele
+            // as expanded. It stays uncertain for the allele count.
+            if fxn_pooled {
+                fxn_in_repeat = true;
+                allele_status.push("uncertain");
+            } else {
+                allele_status.push(higher.status);
+            }
             continue;
         }
         let only_uncertain = "The repeat count or its interval does not resolve a clinical size range. Confirm with a clinical test.";
@@ -605,6 +685,9 @@ fn apply_clinical_policy(
         if supported >= 2 {
             notes.push(FXN_BIALLELIC);
         } else {
+            if supported == 0 && fxn_in_repeat {
+                notes.push(FXN_IN_REPEAT);
+            }
             if supported == 1 {
                 let other = allele_status.iter().position(|s| *s != "action");
                 let other_n = other.and_then(|i| alleles.get(i)).and_then(|a| str_int(a));

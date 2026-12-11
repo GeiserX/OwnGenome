@@ -10,6 +10,7 @@ use og_steps::sv::{
     DEPTH_MIN_SIZE, Rdcn, Sex, SvKind, delly_par, depth_contradicts, sample_call_holds,
 };
 use og_summary::collect::clinvar::{Condition, Floor, Hit, floor_values};
+use og_summary::collect::group_c::eh_alleles;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
@@ -761,26 +762,69 @@ pub fn repeats(path: &str, sample: &str, list: &CarrierList) -> Result<Vec<Findi
             return Ok(());
         }
         let Some(cn) = cn else { return Ok(()) };
-        let big: Vec<i64> = cn
+        let big = cn
             .split('/')
             .filter(|x| is_digits(x))
-            .filter_map(|x| x.parse().ok())
+            .filter_map(|x| x.parse::<i64>().ok())
             .filter(|&x| x >= least)
-            .collect();
-        if big.is_empty() {
+            .count();
+        if big == 0 {
             return Ok(());
         }
-        let two = big.len() > 1;
-        let text = format!(
-            "{locus} {unit} repeat {cn}, {} allele{} expanded (66 or more) (ExpansionHunter estimate)",
-            if two { "two" } else { "one" },
-            if two { "s" } else { "" }
-        );
-        out.push(Finding::new(
+        // The reports' own allele rule (og_summary's eh_alleles): an allele
+        // is expanded only when the call passed, the allele was sized from
+        // spanning reads and its own interval starts at 66 or more. A point
+        // estimate of 66 or more without that (in-repeat reads, which pool
+        // both copies; no interval of its own; a call that did not pass) is
+        // unresolved, and the finding is marked low so no row counts it.
+        let field = |k: &str| {
+            fmt.iter()
+                .position(|f| *f == k)
+                .and_then(|i| vals.get(i))
+                .copied()
+                .unwrap_or("")
+        };
+        let floor = i128::from(least);
+        let expanded = if r[6] == "PASS" {
+            eh_alleles(field, Some(floor))
+                .iter()
+                .filter(|a| a.sized && a.interval.is_some_and(|(lo, _)| lo >= floor))
+                .count()
+        } else {
+            0
+        };
+        let unresolved = big.saturating_sub(expanded);
+        let count = |n: usize, one: &str, many: &str| {
+            format!(
+                "{} {}",
+                if n == 1 { "one" } else { "two" },
+                if n == 1 { one } else { many }
+            )
+        };
+        let mut said = Vec::new();
+        if expanded > 0 {
+            said.push(format!(
+                "{} expanded (66 or more, sized with its own interval)",
+                count(expanded, "allele", "alleles")
+            ));
+        }
+        if unresolved > 0 {
+            said.push(format!(
+                "{} of 66 or more not resolved (not sized from spanning reads, no interval of its own at 66 or more, or FILTER {})",
+                count(unresolved, "estimate", "estimates"),
+                r[6]
+            ));
+        }
+        let mut f = Finding::new(
             locus,
-            text,
-            u8::try_from(big.len()).unwrap_or(u8::MAX),
-        ));
+            format!(
+                "{locus} {unit} repeat {cn}, {} (ExpansionHunter estimate)",
+                said.join(", ")
+            ),
+            u8::try_from(expanded).unwrap_or(u8::MAX),
+        );
+        f.low = unresolved > 0;
+        out.push(f);
         Ok(())
     };
     sample_vcf(path, sample, true, |_| {}, record)?;
