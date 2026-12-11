@@ -95,6 +95,6 @@ For a recorded pair, the launcher runs validation containers before the query co
 ## Notes
 
 - Positions are GRCh38, the pipeline's reference. A position from a GRCh37 (hg19) source points elsewhere: convert it first, or ask by rsID.
-- The command reads the gVCF's first sample. It changes nothing in your results.
+- The command reads one sample, the one you name. It stops on a genotype or annotation VCF with more than one sample column, so it never shows another person's genotype under your name. Extract yours first with `bcftools view -s NAME`. It also stops on a file with no sample column (a sites-only VCF) or with no valid `#CHROM` header line, which cannot say whose genotypes it holds. The one sample column must carry your sample name, and the annotation VCF must name the same sample. A provider's VCF often uses its own id for you. Then set `LOOKUP_VCF_SAMPLE` to that id, for example `LOOKUP_VCF_SAMPLE=VENDOR123 ./scripts/owngenome-lookup.sh your_name CFTR`. It changes nothing in your results.
 - The reports part reads `summary.json` as it is. After rerunning a step, rerun `generate-report.sh` so the lookup sees the new result. Sections that did not run are not read; a section from an earlier run is marked stale.
 - An answer here is a reading of your own files, not a clinical result. A finding that matters goes to a genetic counsellor or physician and is confirmed by a clinical test.

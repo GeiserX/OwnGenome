@@ -5,7 +5,9 @@
 #   - benchmark-variants.sh normalises each caller's VCF once: five callers,
 #     five normalisations (it ran two per pair, twenty, before);
 #   - MultiQC (script and module) does not ask its server for a new version;
-#   - CPSR passes --secondary_findings unless CPSR_SECONDARY_FINDINGS=false.
+#   - CPSR passes --secondary_findings unless CPSR_SECONDARY_FINDINGS=false;
+#   - the lookup names the sample whose genotype og reads, and a provider's id
+#     only from LOOKUP_VCF_SAMPLE.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 # shellcheck source=../../versions.env
@@ -60,6 +62,13 @@ cp "${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta.fai" "$external_ref
 REF_DIR="$external_ref" run_expect 0 lookup-external-reference "${SCRIPTS}/owngenome-lookup.sh" sample1 chr1:100
 docker_log_has ':/pgp-reference[.]fai:ro .*normalize .* /pgp-reference[.]fai VCF ' \
   'lookup validation did not mount the external reference index'
+# og lookup reads the genotype file's one sample and must know whose it is:
+# the launcher names the sample, and a provider's id only when it is given.
+docker_log_has ' lookup query .* --sample sample1 -- chr1:100' 'lookup did not name the sample whose genotype it reads'
+if grep -q -- '--sample-alias' "$FAKE_DOCKER_LOG"; then fail 'lookup accepted another sample id nobody gave'; fi
+: > "$FAKE_DOCKER_LOG"
+LOOKUP_VCF_SAMPLE=VENDOR-1 run_expect 0 lookup-vendor-id "${SCRIPTS}/owngenome-lookup.sh" sample1 chr1:100
+docker_log_has ' lookup query .* --sample sample1 --sample-alias VENDOR-1 -- chr1:100' 'lookup did not pass the provider sample id'
 
 index="${GENOME_DIR}/sample1/vcf/sample1.vcf.gz.tbi"
 mv "$index" "${CASE_WORK}/saved-call-index"

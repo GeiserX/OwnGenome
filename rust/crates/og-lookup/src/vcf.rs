@@ -329,6 +329,54 @@ pub fn read(path: &str, span: Span, note: &mut dyn Write) -> Result<Region, Erro
     read_stream(path, span)
 }
 
+/// The VCF header line's fixed column names (VCF v4.5, section 1.5), then
+/// FORMAT before the sample columns.
+const HEADER: [&str; 9] = [
+    "#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO", "FORMAT",
+];
+
+/// The one sample the `#CHROM` header line of `path` names. A record's
+/// genotype is read from the first sample column only, so the lookup must
+/// know whose it is. It refuses a file whose `#CHROM` line is missing or
+/// malformed (a headerless file cannot say whose genotypes it holds), a
+/// sites-only file with no sample column, and a joint VCF with more than
+/// one sample, whose first column may be another person.
+pub fn sole_sample(path: &str) -> Result<String, Error> {
+    let file = og_io::open(path).map_err(|e| Error::io(&e, path))?;
+    let mut header = None;
+    for line in Lines::new(file, Utf8::Replace) {
+        let line = line.map_err(|e| Error::io(&e, path))?;
+        if !line.starts_with("##") {
+            header = Some(line);
+            break;
+        }
+    }
+    let line = header.unwrap_or_default();
+    let line = line.trim_end_matches(['\r', '\n']);
+    let cols: Vec<&str> = line.split('\t').collect();
+    let fixed = cols.len().min(HEADER.len());
+    if fixed < 8 || cols[..fixed] != HEADER[..fixed] {
+        return Err(Error::other(format!(
+            "{path} has no VCF header line (#CHROM POS ID REF ALT QUAL FILTER INFO FORMAT SAMPLE) before its records, so it does not say whose genotypes it holds; a lookup reads one named sample's genotypes"
+        )));
+    }
+    let samples = &cols[fixed..];
+    match samples {
+        [] => Err(Error::other(format!(
+            "{path} has no sample column (a sites-only VCF), so it holds no genotype of anyone; a lookup reads one named sample's genotypes, so give it that sample's VCF"
+        ))),
+        [one] if !one.is_empty() => Ok((*one).to_owned()),
+        [_] => Err(Error::other(format!(
+            "{path} names an empty sample on its #CHROM line; a lookup reads one named sample's genotypes"
+        ))),
+        _ => Err(Error::other(format!(
+            "{path} holds {} samples ({}); a lookup reads one person's genotypes, so give it a VCF with one sample (bcftools view -s NAME)",
+            samples.len(),
+            samples.join(", ")
+        ))),
+    }
+}
+
 /// Whether `index` was last written before `path`, the way og-bloodtype
 /// judges an index. A time that cannot be read counts as not older.
 fn older(index: &str, path: &str) -> bool {

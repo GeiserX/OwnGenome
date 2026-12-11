@@ -33,6 +33,10 @@
 # the tables do not place is looked for in the annotated VCF in one pass for
 # all such rsIDs.
 #
+# The genotype file must hold one sample column named <sample_name>: the
+# answer is printed under that name. A provider's VCF often names the sample
+# with its own id; set LOOKUP_VCF_SAMPLE to that id to accept it too.
+#
 # Read-only: it prints the answer and writes nothing.
 #
 # Input:  vcf/<sample>.vcf.gz and, when verified, its companion gVCF,
@@ -120,6 +124,8 @@ ARGS=(--gvcf "$gvcf_c" --table /pgp-assets/traits.tsv --table /pgp-assets/bloodt
 [ -z "$SUMMARY" ] || ARGS+=(--summary "$(cpath "$SUMMARY")")
 [ -z "$SITES" ] || ARGS+=(--sites "$(ref_c "$SITES")")
 [ -z "$GENES" ] || ARGS+=(--genes "$(ref_c "$GENES")")
+ARGS+=(--sample "$SAMPLE")
+[ -z "${LOOKUP_VCF_SAMPLE:-}" ] || ARGS+=(--sample-alias "$LOOKUP_VCF_SAMPLE")
 
 # Each answer ends with a blank line. The exit code is the last failing
 # query's: 3 for one found nowhere, 2 for one that is not a query.
