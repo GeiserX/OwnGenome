@@ -291,7 +291,7 @@ impl Archive {
         if e.flags & 1 != 0 {
             return Err(bad(format!(
                 "File {} is encrypted, password required for extraction",
-                pycompat::text::py_repr(&e.name)
+                py_repr(&e.name)
             )));
         }
         let head = read_at(&mut self.file, e.local, 30)?;
@@ -308,8 +308,8 @@ impl Archive {
         if decode_name(&local_name, e.flags)? != e.name {
             return Err(bad(format!(
                 "File name in directory {} and header {} differ.",
-                pycompat::text::py_repr(&e.name),
-                pycompat::text::py_repr(&String::from_utf8_lossy(&local_name))
+                py_repr(&e.name),
+                py_repr(&String::from_utf8_lossy(&local_name))
             )));
         }
         let data_at = name_at
@@ -324,7 +324,7 @@ impl Archive {
             m => {
                 return Err(bad(format!(
                     "That compression method is not supported ({m}): {}",
-                    pycompat::text::py_repr(&e.name)
+                    py_repr(&e.name)
                 )));
             }
         };
@@ -344,7 +344,7 @@ impl Archive {
                 {
                     return Err(bad(format!(
                         "Error -3 while decompressing data: {err}: {}",
-                        pycompat::text::py_repr(&e.name)
+                        py_repr(&e.name)
                     )));
                 }
                 Err(err) => return Err(err.into()),
@@ -354,7 +354,7 @@ impl Archive {
             if n + k as u64 > e.size {
                 return Err(bad(format!(
                     "Bad CRC-32 for file {}",
-                    pycompat::text::py_repr(&e.name)
+                    py_repr(&e.name)
                 )));
             }
             crc.update(&buf[..k]);
@@ -364,11 +364,43 @@ impl Archive {
         if n != e.size || crc.sum() != e.crc {
             return Err(bad(format!(
                 "Bad CRC-32 for file {}",
-                pycompat::text::py_repr(&e.name)
+                py_repr(&e.name)
             )));
         }
         Ok(n)
     }
+}
+
+/// Python's `repr()` of a str, as `zipfile` quotes a member name in its
+/// errors: single quotes unless the name holds one and no double. The same
+/// body as `og_filters::py_repr`, which og-io cannot use because og-filters
+/// depends on og-io.
+fn py_repr(s: &str) -> String {
+    let quote = if s.contains('\'') && !s.contains('"') {
+        '"'
+    } else {
+        '\''
+    };
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push(quote);
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c == quote => {
+                out.push('\\');
+                out.push(c);
+            }
+            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
+                out.push_str(&format!("\\x{:02x}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push(quote);
+    out
 }
 
 /// A zip built by hand for the tests of the crates that read zips. Only
