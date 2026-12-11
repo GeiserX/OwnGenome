@@ -1,0 +1,1 @@
+- Gene callability: an exon table from step 16b that lacks a coding exon of `assets/callability_exons.tsv` (or holds it at another interval) now makes the section unreadable with a note to delete the table and run step 16b again, as a gene table from another catalog already does. Before, the unmeasured exon was skipped and its gene could read as read.
