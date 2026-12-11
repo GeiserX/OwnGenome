@@ -1,0 +1,1 @@
+- The CYP2D6 consensus docs no longer call pypgx and Cyrius independent callers. Both read copy number from the depth of the same alignment, so an alignment artefact can make them agree; the docs now say so, as they already did for HLA.
