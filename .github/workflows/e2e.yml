@@ -281,13 +281,15 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       # Checked copies of the downloads that failed e2e legs at their source
-      # (Zenodo, EBI, MPI-EVA, Harvard Dataverse, Exomiser's data server),
+      # (GitHub, Zenodo, EBI, UCSC, GIAB, Harvard Dataverse and the rest),
       # kept as assets of the same release: each row of
       # tests/fixtures/mirrors.tsv whose asset the release lacks is
       # downloaded from its source, held to its sha256 and uploaded. The
       # data of the fixture itself does not change, so VERSION does not
-      # either. A source that is down only warns (the legs then use the
-      # source, and the next run tries again); a sha256 that differs is red.
+      # either. Every listed asset is required: a source that is down
+      # leaves its asset missing and the step red once the other rows are
+      # done (run it again once the source answers); a sha256 that differs
+      # is red at once.
       # Not on a fork's pull request, whose token cannot upload.
       - name: Publish the mirrored downloads
         if: >-
@@ -300,7 +302,7 @@ jobs:
           MIRROR_TRIES: 2
           MIRROR_TRANSFER_BUDGET: 1200
           # 70 of the step's 90 minutes for downloads: the uploads and the
-          # warnings for the rows left still fit before the timeout.
+          # errors for the rows left still fit before the timeout.
           MIRROR_PUBLISH_BUDGET: 4200
         run: scripts/ci/mirror.sh publish "$TAG"
 
@@ -344,6 +346,13 @@ jobs:
 
       - name: The mirror list is well formed
         run: scripts/ci/mirror.sh check
+
+      # A new download from outside the fixture release (a URL, or an
+      # `og setup install --FLAG`) in the cases, the smoke test or this
+      # workflow is red until tests/fixtures/outside-urls.tsv says how it is
+      # had: mirrored, or live, a range read or text, with the reason.
+      - name: Every outside download is mirrored or named
+        run: scripts/ci/check-outside-urls.sh
 
       # Three dots: what the branch changed since it left main, whatever
       # main did meanwhile. The label is read now, not from the event, so a
