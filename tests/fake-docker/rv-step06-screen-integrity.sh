@@ -19,10 +19,14 @@
 #   - a .norm.lock the user can read but not write does not stop a rebuild,
 #     and one they cannot read stops it with an error that names the file;
 #   - a stale copy in a clinvar/ folder the user cannot write stops the step;
-#   - the copy is keyed on ClinVar, the reference and the image by content
-#     (og cache, docs/design/cache-keys.md): a second screen reuses it, an
-#     older time on it changes nothing, and a ClinVar file replaced by another
-#     release with the same size and time has it rebuilt.
+#   - the copy is keyed on ClinVar, the reference, their two indexes and the
+#     image by content (og cache, docs/design/cache-keys.md): a second screen
+#     reuses it, an older time on it changes nothing, a ClinVar file replaced
+#     by another release with the same size and time has it rebuilt, and so
+#     does a repaired ClinVar index or reference .fai;
+#   - the copy keeps the contigs of the ClinVar file it is made from: a
+#     release that arrives after the step first read the contigs, and before
+#     the build, is normalised on its own contigs.
 # The docker run hook runs each container command for real, with /genome
 # mapped to GENOME_DIR and a fake bcftools and og first on PATH. The fake
 # tools write plain text and stamp every write with an id, which an index
@@ -44,7 +48,10 @@ export FAKE_TOOL_LOG="${CASE_WORK}/tools.log"
 
 # bcftools: writes a header and a write id to -o (or stdout), indexes by
 # copying the data file's id into FILE.tbi, and fails like the real one on a
-# missing input. FAKE_FAIL (a regex over the arguments) makes the matching
+# missing input. index -s lists the contigs a file's ##contigs= line names
+# (chr1 without one); after it lists ClinVar's, FAKE_SWAP_TO, when that file
+# exists, replaces the ClinVar file and its index and is removed. A view -T
+# logs the contigs of its targets file. FAKE_FAIL (a regex over the arguments) makes the matching
 # call write a header and exit 1. FAKE_NORM_SLEEP slows the norm that
 # writes the normalised ClinVar, to hold two runs in that window together.
 # That norm also fails unless the run holds the build lock: the folder
@@ -62,10 +69,11 @@ if [ -n "${FAKE_FAIL:-}" ] && [[ "$args" =~ $FAKE_FAIL ]]; then
 fi
 sub=$1
 shift
-out="" last="" h=false n=false s=false
+out="" last="" targets="" h=false n=false s=false
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) out=$2; shift 2; continue ;;
+    -T) targets=$2; shift 2; continue ;;
     -h) h=true ;;
     -n) n=true ;;
     -s) s=true ;;
@@ -78,7 +86,14 @@ case "$last" in -*|"") last=-; cat > /dev/null ;; esac
 if [ "$last" != - ] && [ ! -e "$last" ]; then echo "fake bcftools: ${last}: No such file" >&2; exit 1; fi
 case "$sub" in
   index)
-    if $s; then printf 'chr1\t248956422\t3\n'
+    if $s; then
+      contigs=$(sed -n 's/^##contigs=//p' "$last" | head -1)
+      printf '%s\n' "${contigs:-chr1}" | tr ',' '\n' | awk -v OFS='\t' '{ print $1, 248956422, 3 }'
+      if [[ "$last" == *clinvar_pathogenic_chr.vcf.gz ]] && [ -n "${FAKE_SWAP_TO:-}" ] && [ -f "$FAKE_SWAP_TO" ]; then
+        cp "$FAKE_SWAP_TO" "$last"
+        printf 'swapped\n' > "${last}.tbi"
+        rm -f "$FAKE_SWAP_TO"
+      fi
     elif $n; then echo 3
     else grep -m1 '^##write=' "$last" > "${last}.tbi" || { echo "fake bcftools: ${last} has no write id" >&2; exit 1; }
     fi
@@ -88,6 +103,7 @@ case "$sub" in
     case " ${args} " in *" -H "*) printf 'chr1\t100\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n'; exit 0 ;; esac ;;
   query) [ -z "$out" ] || : > "$out"; exit 0 ;;
 esac
+[ -z "$targets" ] || printf 'targets %s\n' "$(cut -f1 "$targets" | paste -sd, -)" >> "$FAKE_TOOL_LOG"
 if [ "$sub" = norm ] && [[ "$out" == *clinvar_pathogenic_chr.norm* ]]; then
   lock="${GENOME_DIR}/clinvar/.norm.lock"
   [ -f "${lock}.d/pid" ] || { echo "fake bcftools: building without the folder lock ${lock}.d" >&2; exit 1; }
@@ -211,6 +227,31 @@ expect_rc same-size-and-time 0
 grep -q '^bcftools norm .*clinvar_pathogenic_chr\.norm' "$FAKE_TOOL_LOG" \
   || fail "ClinVar replaced with the same size and time kept the old release's normalised copy"
 [ "$(write_id "$NORM")" = "$(write_id "${NORM}.tbi")" ] || fail "the rebuilt copy has a .tbi of another write"
+
+# --- The two indexes are part of the copy's key ----------------------------------------
+# rebuilt NAME: run step 06 and check that it built the copy again.
+rebuilt() {
+  : > "$FAKE_TOOL_LOG"
+  run_rc "$1" "${SCRIPTS}/06-clinvar-screen.sh" sample1
+  expect_rc "$1" 0
+  grep -q '^bcftools norm .*clinvar_pathogenic_chr\.norm' "$FAKE_TOOL_LOG" || fail "$2"
+}
+# A ClinVar index repaired over the same data.
+printf 'repaired\n' > "${CV}.tbi"
+rebuilt repaired-clinvar-index "a repaired ClinVar index kept the copy whose contigs the old index named"
+# A reference .fai repaired over the same FASTA, now with chr2.
+FAI="${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta.fai"
+printf 'chr1\t248956422\t6\t60\t61\nchr2\t242193529\t253105753\t60\t61\n' > "$FAI"
+rebuilt repaired-fai "a repaired reference .fai kept the copy whose contigs the old .fai named"
+
+# --- A release that arrives between Step 0 and the build ---------------------------------
+# Step 0 reads chr1 from the old release; the new one, on chr1 and chr2, is in
+# place before the build takes its key. The copy must keep chr2.
+printf 'placeholder\n##contigs=chr1,chr2\n' > "${CASE_WORK}/release2"
+FAKE_SWAP_TO="${CASE_WORK}/release2" rebuilt swap-after-targets "a release that arrived before the build was not normalised"
+[ ! -e "${CASE_WORK}/release2" ] || fail "swap-after-targets: the planted swap never ran"
+grep -q '^targets chr1,chr2$' "$FAKE_TOOL_LOG" \
+  || fail "the copy of a release on chr1 and chr2 was built on the contigs of the release before it: $(grep '^targets' "$FAKE_TOOL_LOG" | paste -sd' ' -)"
 
 # The callset may be read-only even when the screen can write its output.
 if [ "$(id -u)" -ne 0 ]; then
