@@ -1,0 +1,1 @@
+- The glossary now defines compound heterozygosity as two different variants in the same gene, one on each copy (in trans), says one can be de novo, and no longer requires both to be pathogenic.
