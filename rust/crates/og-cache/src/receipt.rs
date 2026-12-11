@@ -44,6 +44,9 @@ pub struct Receipt {
     pub this: String,
     /// Written for an output made before receipts existed (docs/design/cache-keys.md).
     pub adopted: bool,
+    /// Made from a legacy input: an adopted output, one made from one, or a
+    /// prerequisite from before receipts. No better proven than that input.
+    pub legacy: bool,
 }
 
 /// Where the receipt of `output` lives: the same path with [`SUFFIX`].
@@ -106,6 +109,11 @@ pub fn sorted_images(images: &[String]) -> Vec<String> {
 }
 
 impl Receipt {
+    /// Whether the output is legacy: adopted, or made from a legacy input.
+    pub fn is_legacy(&self) -> bool {
+        self.adopted || self.legacy
+    }
+
     /// The id of the output this receipt sits beside: one per step run and
     /// output role, whatever bytes a run wrote (a tool that stamps a date
     /// gives new bytes but the same id).
@@ -164,6 +172,9 @@ impl Receipt {
         o.insert("self".into(), Value::String(self.this.clone()));
         if self.adopted {
             o.insert("adopted".into(), Value::Bool(true));
+        }
+        if self.legacy {
+            o.insert("legacy".into(), Value::Bool(true));
         }
         o.insert("key".into(), Value::String(self.key.clone()));
         let mut text = serde_json::to_string_pretty(&Value::Object(o)).unwrap_or_default();
@@ -229,6 +240,7 @@ impl Receipt {
             key: s("key")?,
             this: s("self")?,
             adopted: o.get("adopted").and_then(Value::as_bool).unwrap_or(false),
+            legacy: o.get("legacy").and_then(Value::as_bool).unwrap_or(false),
         };
         // The key must be the key of what the receipt says, and the recipe
         // the hash of its number, images and og; a receipt edited by hand is
@@ -288,6 +300,7 @@ mod tests {
             key,
             this: "vcf".into(),
             adopted: false,
+            legacy: false,
         }
     }
 

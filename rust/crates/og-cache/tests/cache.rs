@@ -1076,3 +1076,242 @@ fn an_old_output_is_not_adopted_once_a_source_or_resource_changed_since_the_upgr
     write(&g.join("ref.fa"), b"reference 1");
     assert_eq!(with_ref().seal_now(true), Ok(Sealed::Sealed));
 }
+
+#[test]
+fn a_changed_or_new_index_beside_an_input_misses() {
+    let d = scratch("sidecars");
+    made(&d);
+    write(&d.join("S1.bam.bai"), b"bai A");
+    write(&d.join("pon.vcf.gz"), b"panel");
+    write(&d.join("pon.vcf.gz.tbi"), b"tbi A");
+    step29(&d, None).seal_now(false).unwrap();
+    assert_eq!(step29(&d, None).hit(), Ok(Hit::Hit));
+    // The BAM's index repaired, the data unchanged.
+    write(&d.join("S1.bam.bai"), b"bai B");
+    assert!(matches!(step29(&d, None).hit(), Ok(Hit::Miss(_))));
+    step29(&d, None).seal_now(false).unwrap();
+    // A .csi beside the panel's .tbi: a tool may open it instead.
+    write(&d.join("pon.vcf.gz.csi"), b"csi");
+    assert!(matches!(step29(&d, None).hit(), Ok(Hit::Miss(_))));
+    step29(&d, None).seal_now(false).unwrap();
+    // An index named without the data's extension (S1.bai).
+    write(&d.join("S1.bai"), b"bai C");
+    assert!(matches!(step29(&d, None).hit(), Ok(Hit::Miss(_))));
+    step29(&d, None).seal_now(false).unwrap();
+    assert_eq!(step29(&d, None).hit(), Ok(Hit::Hit));
+    // A reference's .fai and .dict.
+    write(&d.join("ref.fa"), b">chr1\nACGT\n");
+    write(&d.join("ref.fa.fai"), b"chr1\t4\t6\t4\t5\n");
+    write(&d.join("ref.dict"), b"@SQ\tSN:chr1\tLN:4\n");
+    let with_ref = || {
+        step29(&d, None).input(
+            Kind::Resource,
+            "reference",
+            None,
+            Some(&d.join("ref.fa")),
+            false,
+        )
+    };
+    with_ref().seal_now(false).unwrap();
+    assert_eq!(with_ref().hit(), Ok(Hit::Hit));
+    write(&d.join("ref.fa.fai"), b"chr1\t4\t6\t4\t9\n");
+    assert!(matches!(with_ref().hit(), Ok(Hit::Miss(_))));
+    with_ref().seal_now(false).unwrap();
+    write(&d.join("ref.dict"), b"@SQ\tSN:chr1\tLN:5\n");
+    assert!(matches!(with_ref().hit(), Ok(Hit::Miss(_))));
+    let r = og_cache::Receipt::read(&d.join("S1_somatic.vcf.gz"))
+        .unwrap()
+        .unwrap();
+    assert!(
+        r.inputs.contains_key("res/reference#.fai"),
+        "{:?}",
+        r.inputs
+    );
+    assert!(
+        r.inputs.contains_key("res/reference#~.dict"),
+        "{:?}",
+        r.inputs
+    );
+    assert!(
+        !r.lineage.keys().any(|k| k.contains('#')),
+        "{:?}",
+        r.lineage
+    );
+}
+
+#[test]
+fn a_writable_sample_whose_snapshot_folder_cannot_be_written_adopts_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let g = upgraded_sample("snapshot-unwritable");
+    let snap = g.join("S1").join(og_cache::action::SNAPSHOT);
+    fs::create_dir_all(&snap).unwrap();
+    fs::set_permissions(&snap, fs::Permissions::from_mode(0o555)).unwrap();
+    let adopted = step04(&g).seal_now(true);
+    fs::set_permissions(&snap, fs::Permissions::from_mode(0o755)).unwrap();
+    let Err(Refused(msg)) = adopted else {
+        panic!(
+            "a sample that can be written but whose snapshot cannot must not adopt: {adopted:?}"
+        );
+    };
+    assert!(msg.contains("cannot record"), "{msg}");
+    assert!(!receipt_path(&g.join("S1/S1.vcf.gz")).exists());
+}
+
+/// Any first call on GENOME_DIR: it takes the upgrade stamps, and reads
+/// nothing of sample S1.
+fn first_call(g: &Path) {
+    write(&g.join("other.txt"), b"x");
+    let _ = Action::new("00", "1")
+        .genome_dir(Some(g))
+        .input(
+            Kind::Resource,
+            "other",
+            None,
+            Some(&g.join("other.txt")),
+            false,
+        )
+        .output("o", &g.join("o.txt"))
+        .hit();
+    assert!(
+        g.join(og_cache::action::SNAPSHOT)
+            .join(og_cache::upgrade::STAMPS)
+            .is_file()
+    );
+}
+
+#[test]
+fn a_file_first_seen_after_the_upgrade_stamps_is_not_adopted() {
+    // Control: unchanged since the first call, so adopted.
+    let g = upgraded_sample("stamps-kept");
+    first_call(&g);
+    assert_eq!(step04(&g).seal_now(true), Ok(Sealed::Sealed));
+    // The BAM replaced after the first call, before step 04 first read it.
+    let g = upgraded_sample("stamps-replaced");
+    first_call(&g);
+    write(&g.join("S1/a.bam"), b"bam B");
+    let Ok(Sealed::NotAdopted(why)) = step04(&g).seal_now(true) else {
+        panic!("the old calls may come from the BAM of before");
+    };
+    assert!(why.contains("when OwnGenome was upgraded"), "{why}");
+    // A resource that appeared after the first call.
+    let g = upgraded_sample("stamps-new-resource");
+    first_call(&g);
+    write(&g.join("ref.fa"), b"reference");
+    let with_ref = step04(&g).input(
+        Kind::Resource,
+        "reference",
+        None,
+        Some(&g.join("ref.fa")),
+        false,
+    );
+    assert!(matches!(with_ref.seal_now(true), Ok(Sealed::NotAdopted(_))));
+    // An optional resource that was there and is gone.
+    let g = upgraded_sample("stamps-gone");
+    write(&g.join("pon.vcf.gz"), b"panel");
+    first_call(&g);
+    fs::remove_file(g.join("pon.vcf.gz")).unwrap();
+    let with_pon = step04(&g).input(
+        Kind::Resource,
+        "pon",
+        None,
+        Some(&g.join("pon.vcf.gz")),
+        true,
+    );
+    assert!(matches!(with_pon.seal_now(true), Ok(Sealed::NotAdopted(_))));
+}
+
+/// Step 07 reading ClinVar too: a resource the outside calls may depend on.
+fn step07_clinvar(g: &Path) -> Action {
+    step07_in(g, "a.bam").input(
+        Kind::Resource,
+        "clinvar",
+        None,
+        Some(&g.join("clinvar.vcf.gz")),
+        false,
+    )
+}
+
+#[test]
+fn a_prerequisite_from_before_receipts_is_refused_once_a_resource_changed_and_makes_legacy_results()
+{
+    let g = upgraded_sample("legacy-resource");
+    write(&g.join("clinvar.vcf.gz"), b"clinvar A");
+    write(&g.join("S1/S1_pharmcat.json"), b"{}");
+    // Unchanged: passes, and what is made from it is legacy.
+    assert!(matches!(step07_clinvar(&g).hit(), Ok(Hit::Miss(_))));
+    step07_clinvar(&g).seal_now(false).unwrap();
+    let r = og_cache::Receipt::read(&g.join("S1/S1_pharmcat.json"))
+        .unwrap()
+        .unwrap();
+    assert!(r.legacy && !r.adopted);
+    let (hit, _, legacy) = step07_clinvar(&g).hit_detail().unwrap();
+    assert_eq!((hit, legacy), (Hit::Hit, true));
+    // One step further: still legacy.
+    let after = || {
+        Action::new("24", "1")
+            .genome_dir(Some(&g))
+            .input(
+                Kind::Input,
+                "pharmcat",
+                None,
+                Some(&g.join("S1/S1_pharmcat.json")),
+                false,
+            )
+            .output("report", &g.join("S1/report.html"))
+    };
+    write(&g.join("S1/report.html"), b"<html>");
+    after().seal_now(false).unwrap();
+    let r = og_cache::Receipt::read(&g.join("S1/report.html"))
+        .unwrap()
+        .unwrap();
+    assert!(r.legacy);
+    // ClinVar B now: the outside calls may come from A.
+    write(&g.join("clinvar.vcf.gz"), b"clinvar B");
+    let Err(Refused(msg)) = step07_clinvar(&g).hit() else {
+        panic!("a legacy prerequisite must not pass with another ClinVar");
+    };
+    assert!(msg.contains("clinvar") && msg.contains("upgraded"), "{msg}");
+}
+
+#[test]
+fn a_verified_hit_is_not_legacy() {
+    let d = scratch("verified-hit");
+    made(&d);
+    step29(&d, None).seal_now(false).unwrap();
+    let (hit, _, legacy) = step29(&d, None).hit_detail().unwrap();
+    assert_eq!((hit, legacy), (Hit::Hit, false));
+    // Adopted: a legacy hit.
+    let g = upgraded_sample("adopted-hit");
+    step04(&g).seal_now(true).unwrap();
+    let (hit, _, legacy) = step04(&g).hit_detail().unwrap();
+    assert_eq!((hit, legacy), (Hit::Hit, true));
+}
+
+#[test]
+fn verify_fails_on_a_staged_file_replaced_before_or_during_the_task() {
+    use og_cache::verify::{Failed, cli};
+    let d = scratch("verify");
+    let f = d.join("clinvar.vcf.gz");
+    write(&f, b"release A");
+    let a = digest(&f, None).unwrap().sha256;
+    let state = d.join(".og-verify");
+    let args = |dg: &str| vec![dg.to_owned(), f.display().to_string()];
+    // The launch's bytes: passes at the start and at the end.
+    assert_eq!(cli(&args(&a), &state), Ok(()));
+    assert_eq!(cli(&["--unchanged".to_owned()], &state), Ok(()));
+    // Replaced during the task, same size and time.
+    let t = mtime(&f);
+    write(&f, b"release B");
+    set_mtime(&f, t);
+    assert!(matches!(
+        cli(&["--unchanged".to_owned()], &state),
+        Err(Failed::Changed(_))
+    ));
+    // Replaced before the task started.
+    let Err(Failed::Changed(msg)) = cli(&args(&a), &state) else {
+        panic!("a file replaced after the launch digest must fail the task");
+    };
+    assert!(msg.contains("replaced"), "{msg}");
+    // A digest that is not one.
+    assert!(matches!(cli(&args("abc"), &state), Err(Failed::Usage(_))));
+}

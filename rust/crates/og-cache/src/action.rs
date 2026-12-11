@@ -2,8 +2,9 @@
 //! writes. [`Action::hit`] says whether the outputs on disk are the ones
 //! these inputs make; [`Action::seal`] records that they are.
 
-use crate::digest::{FileDigest, Memo, digest, is_sha256, sha256_hex};
+use crate::digest::{FileDigest, Memo, digest, is_sha256, sha256_hex, writable_dir};
 use crate::receipt::{Receipt, compute_key, receipt_path, recipe_hash, sorted_images};
+use crate::upgrade::Stamps;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
@@ -13,6 +14,11 @@ use std::path::{Path, PathBuf};
 /// step that read no panel differs from one that read a panel, and from one
 /// that never said (no entry at all).
 pub const ABSENT: &str = "-";
+
+/// The snapshot value of a file og first saw after the upgrade stamps were
+/// taken, or with another stamp than they recorded: nothing shows what it
+/// was at the upgrade.
+pub const UNKNOWN: &str = "?";
 
 /// How an input counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,6 +97,7 @@ pub struct Action {
     outputs: Vec<(String, PathBuf)>,
     memo: Option<Memo>,
     genome: Option<PathBuf>,
+    downloads: Option<PathBuf>,
 }
 
 /// Where the upgrade snapshot lives: in a sample folder, one file per source
@@ -141,12 +148,11 @@ fn resource_role(role: &str, path: &Path) -> String {
     format!("res/{role}/{}", &h[..16])
 }
 
-/// What a snapshot entry holds: `sha256:` and a digest, alone on its line.
+/// What a snapshot entry holds: `sha256:` and a digest, or [`UNKNOWN`],
+/// alone on its line.
 fn snapshot_value(text: &str) -> Option<String> {
     let v = text.strip_suffix('\n')?;
-    v.strip_prefix("sha256:")
-        .is_some_and(is_sha256)
-        .then(|| v.to_owned())
+    (v == UNKNOWN || v.strip_prefix("sha256:").is_some_and(is_sha256)).then(|| v.to_owned())
 }
 
 /// A recorded snapshot entry, None when there is none. An entry that is
@@ -209,8 +215,9 @@ fn read_only(e: &io::Error) -> bool {
 /// Records `value` for `role` in folder `d` unless a record is there, and
 /// returns the one that holds: a record is written once, by linking a
 /// finished file into place, and read back, so two runs that start together
-/// cannot undo each other's. None when the folder cannot be written at all
-/// (a read-only GENOME_DIR): there is no snapshot. Any other failure is an
+/// cannot undo each other's. None when `d` itself cannot be written (a
+/// read-only GENOME_DIR): there is no snapshot. Any other failure, also a
+/// snapshot folder that cannot be written inside a writable `d`, is an
 /// error, never the value as it is now.
 fn record_snapshot(d: &Path, role: &str, value: &str) -> Result<Option<String>, String> {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -222,7 +229,7 @@ fn record_snapshot(d: &Path, role: &str, value: &str) -> Result<Option<String>, 
     }
     let fail = |e: io::Error| format!("ERROR: cannot record {}: {e}", shown(&dest));
     if let Err(e) = std::fs::create_dir_all(&dir) {
-        return if read_only(&e) {
+        return if read_only(&e) && !writable_dir(d) {
             Ok(None)
         } else {
             Err(fail(e))
@@ -237,7 +244,7 @@ fn record_snapshot(d: &Path, role: &str, value: &str) -> Result<Option<String>, 
         .and_then(|()| std::fs::File::open(&tmp)?.sync_all());
     if let Err(e) = written {
         let _ = std::fs::remove_file(&tmp);
-        return if read_only(&e) {
+        return if read_only(&e) && !writable_dir(d) {
             Ok(None)
         } else {
             Err(fail(e))
@@ -262,6 +269,45 @@ fn record_snapshot(d: &Path, role: &str, value: &str) -> Result<Option<String>, 
 /// An input as found on disk: its path, id, receipt and `sha256:` digest.
 type Found = (PathBuf, String, Option<Receipt>, String);
 
+/// The files a tool may open beside the data file `p`, or instead of a
+/// sibling: its `.fai`, `.gzi`, `.tbi`, `.csi`, `.bai` or `.crai`, a
+/// FASTA's `.dict` and a BAM's or CRAM's index named without the data's
+/// extension; each that is there, with its label in the key (`.fai`,
+/// `~.dict`). A key holds them all, so a repaired `.fai` or a `.csi` that
+/// appears beside a keyed `.tbi` is a change (docs/design/cache-keys.md,
+/// "Operating assumptions", rule 1).
+pub fn sidecars(p: &Path) -> Vec<(String, PathBuf)> {
+    let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for ext in [".fai", ".gzi", ".tbi", ".csi", ".bai", ".crai"] {
+        let s = p.with_file_name(format!("{name}{ext}"));
+        if s.is_file() {
+            out.push((ext.to_owned(), s));
+        }
+    }
+    for (data, side) in [
+        (".fa.gz", ".dict"),
+        (".fasta.gz", ".dict"),
+        (".fna.gz", ".dict"),
+        (".fa", ".dict"),
+        (".fasta", ".dict"),
+        (".fna", ".dict"),
+        (".bam", ".bai"),
+        (".cram", ".crai"),
+    ] {
+        if let Some(stem) = name.strip_suffix(data) {
+            let s = p.with_file_name(format!("{stem}{side}"));
+            if s.is_file() {
+                out.push((format!("~{side}"), s));
+            }
+            break;
+        }
+    }
+    out
+}
+
 /// The inputs as found on disk: the key's inputs and the lineage.
 struct Resolved {
     key: String,
@@ -272,6 +318,9 @@ struct Resolved {
     /// The first source or resource that differs from the upgrade snapshot,
     /// for adoption's message: nothing shows an old output was made from it.
     changed_since_upgrade: Option<String>,
+    /// An input is legacy (adopted, made from a legacy file, or a
+    /// prerequisite from before receipts): what is made from it is too.
+    legacy: bool,
 }
 
 /// Where a lineage entry came from, for the message of a conflict: the
@@ -333,6 +382,12 @@ impl Action {
     /// upgrade snapshot is kept in.
     pub fn genome_dir(mut self, dir: Option<&Path>) -> Self {
         self.genome = dir.map(Path::to_path_buf);
+        self
+    }
+
+    /// `OG_DOWNLOADS`, whose files the upgrade stamps cover too.
+    pub fn downloads_dir(mut self, dir: Option<&Path>) -> Self {
+        self.downloads = dir.map(Path::to_path_buf);
         self
     }
 
@@ -487,8 +542,28 @@ impl Action {
         // seen of each resource. A folder that cannot be written has none.
         let mut snaps: BTreeMap<PathBuf, BTreeMap<String, String>> = BTreeMap::new();
         let mut changed_since_upgrade = None;
+        // The upgrade stamps, taken by the first call on this GENOME_DIR.
+        let stamps: Option<Stamps> = match &self.genome {
+            Some(g) => {
+                crate::upgrade::load_or_record(g, self.downloads.as_deref()).map_err(Refused)?
+            }
+            None => None,
+        };
         for (i, f) in self.inputs.iter().zip(&found) {
             let Some((p, _, r, content)) = f else {
+                // An optional file that was there at the upgrade and is gone:
+                // an old output may have been made with it.
+                if let (Some(p), Some(st)) = (&i.path, &stamps)
+                    && i.kind != Kind::Require
+                    && st.had(p)
+                    && changed_since_upgrade.is_none()
+                {
+                    changed_since_upgrade = Some(format!(
+                        "{} ({}) was there when OwnGenome was upgraded and is gone",
+                        shown(p),
+                        i.role
+                    ));
+                }
                 continue;
             };
             let (dir, role) = match i.kind {
@@ -504,21 +579,38 @@ impl Action {
             }
             let held = match snaps.get(&d).and_then(|m| m.get(&role)) {
                 Some(v) => Some(v.clone()),
-                None => record_snapshot(&d, &role, content).map_err(Refused)?,
+                None => {
+                    // First seen now: the file of the upgrade only while it
+                    // keeps the stamp the upgrade recorded.
+                    let value = match &stamps {
+                        Some(st) if !st.kept(p) => UNKNOWN.to_owned(),
+                        _ => content.clone(),
+                    };
+                    record_snapshot(&d, &role, &value).map_err(Refused)?
+                }
             };
             let Some(held) = held else { continue };
             if held != *content && changed_since_upgrade.is_none() {
-                changed_since_upgrade = Some(format!(
-                    "{} ({}) changed since the first upgraded run saw it",
-                    shown(p),
-                    i.role
-                ));
+                changed_since_upgrade = Some(if held == UNKNOWN {
+                    format!(
+                        "{} ({}) was not there, or was another file, when OwnGenome was upgraded",
+                        shown(p),
+                        i.role
+                    )
+                } else {
+                    format!(
+                        "{} ({}) changed since the first upgraded run saw it",
+                        shown(p),
+                        i.role
+                    )
+                });
             }
             if let Some(m) = snaps.get_mut(&d) {
                 m.insert(role, held);
             }
         }
         let mut inputs = BTreeMap::new();
+        let mut legacy = false;
         let mut lineage: BTreeMap<String, (String, Origin)> = BTreeMap::new();
         let mut add = |k: String, id: String, o: Origin| -> Result<(), Refused> {
             match lineage.get(&k) {
@@ -635,16 +727,43 @@ impl Action {
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect();
                 for (j, g) in self.inputs.iter().zip(&found) {
-                    if j.kind != Kind::Input || j.group != i.group {
-                        continue;
-                    }
                     let Some((jp, jid, _, jcontent)) = g else {
                         continue;
                     };
+                    // The resources the consumer reads now must be the ones
+                    // of the upgrade: ClinVar B does not vouch for a result
+                    // from before receipts made with ClinVar A.
+                    if j.kind == Kind::Resource {
+                        let held = self.genome.as_ref().and_then(|g| {
+                            snaps
+                                .get(g)
+                                .and_then(|m| m.get(&resource_role(&j.role, jp)))
+                        });
+                        if let Some(v) = held
+                            && v != jcontent
+                        {
+                            return Err(refuse(&format!(
+                                "was made before OwnGenome kept receipts, and {} ({}) is not the file it was when OwnGenome was upgraded, so it may have been made from the old one",
+                                shown(jp),
+                                j.role
+                            )));
+                        }
+                        continue;
+                    }
+                    if j.kind != Kind::Input || j.group != i.group {
+                        continue;
+                    }
                     match snap.get_mut(&j.role) {
                         None => {
                             return Err(refuse(&format!(
                                 "was made before OwnGenome kept receipts, and {} ({}) has been made again since, so nothing shows which one it was made from",
+                                shown(jp),
+                                j.role
+                            )));
+                        }
+                        Some(v) if v == UNKNOWN => {
+                            return Err(refuse(&format!(
+                                "was made before OwnGenome kept receipts, and {} ({}) was not there, or was another file, when OwnGenome was upgraded, so nothing shows which one it was made from",
                                 shown(jp),
                                 j.role
                             )));
@@ -659,12 +778,24 @@ impl Action {
                 for (k, v) in &snap {
                     add(qualify(k), v.clone(), origin(false))?;
                 }
+                legacy = true;
             }
             add(q.clone(), id.clone(), origin(true))?;
             if let Some(r) = receipt {
+                legacy |= r.is_legacy();
                 for (k, v) in &r.lineage {
                     add(qualify(k), v.clone(), origin(false))?;
                 }
+            }
+            for (label, side) in sidecars(path) {
+                let d = digest(&side, memo).map_err(|e| {
+                    Refused(format!(
+                        "ERROR: cannot read {} (beside {}): {e}",
+                        shown(&side),
+                        i.role
+                    ))
+                })?;
+                inputs.insert(format!("{q}#{label}"), Some(format!("sha256:{}", d.sha256)));
             }
             inputs.insert(q, Some(id.clone()));
         }
@@ -677,6 +808,7 @@ impl Action {
             inputs,
             lineage: lineage.into_iter().map(|(k, (v, _))| (k, v)).collect(),
             changed_since_upgrade,
+            legacy,
         })
     }
 
@@ -696,9 +828,36 @@ impl Action {
 
     /// [`Action::hit`], and the [`Action::token`] of the inputs it checked.
     pub fn hit_token(&self) -> Result<(Hit, String), Refused> {
+        self.hit_detail().map(|(h, k, _)| (h, k))
+    }
+
+    /// [`Action::hit_token`], and on a hit whether the outputs are legacy:
+    /// adopted, or made from a legacy input. A legacy output whose inputs
+    /// are all verified now misses, so the step runs and its receipt is
+    /// verified too.
+    pub fn hit_detail(&self) -> Result<(Hit, String, bool), Refused> {
         let r = self.resolve()?;
         let hit = self.outputs_match(&r.key);
-        Ok((hit, r.key))
+        if hit != Hit::Hit {
+            return Ok((hit, r.key, false));
+        }
+        let mut legacy = false;
+        for (_, path) in &self.outputs {
+            if let Ok(Some(rec)) = Receipt::read(path) {
+                if rec.legacy && !rec.adopted && !r.legacy {
+                    return Ok((
+                        Hit::Miss(format!(
+                            "{} was made from a legacy input that has been made again since",
+                            shown(path)
+                        )),
+                        r.key,
+                        false,
+                    ));
+                }
+                legacy |= rec.is_legacy();
+            }
+        }
+        Ok((Hit::Hit, r.key, legacy))
     }
 
     /// Whether the outputs on disk are one set that one seal recorded for
@@ -815,6 +974,7 @@ impl Action {
                 key: r.key.clone(),
                 this: role.clone(),
                 adopted,
+                legacy: r.legacy,
             };
             rec.write(path).map_err(|e| {
                 Refused(format!(
