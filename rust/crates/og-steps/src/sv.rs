@@ -111,37 +111,50 @@ impl Rdcn {
     }
 }
 
-/// The length of each contig in a VCF header's `##contig=<ID=..,length=..>`
-/// lines. A contig with no usable length is left out.
-pub fn contig_lengths<'a>(header: impl IntoIterator<Item = &'a str>) -> HashMap<String, i64> {
-    let mut out = HashMap::new();
-    for h in header {
-        let Some(body) = h
-            .strip_prefix("##contig=<")
-            .and_then(|b| b.strip_suffix('>'))
-        else {
-            continue;
-        };
-        let mut id = None;
-        let mut length = None;
-        for kv in body.split(',') {
-            match kv.split_once('=') {
-                Some(("ID", v)) => id = Some(v),
-                Some(("length", v)) => length = v.parse::<i64>().ok(),
-                _ => {}
+/// The ID and length of a VCF header's `##contig=<ID=..,length=..>` line;
+/// `None` for any other line or a contig with no usable length. Values in
+/// double quotes may hold commas and `=`, so the fields are split outside
+/// quotes only.
+pub fn contig_length(line: &str) -> Option<(&str, i64)> {
+    let body = line
+        .trim_end_matches(['\r', '\n'])
+        .strip_prefix("##contig=<")?
+        .strip_suffix('>')?;
+    let mut id = None;
+    let mut length = None;
+    let (mut from, mut quoted, mut escaped) = (0, false, false);
+    for (i, b) in body.bytes().chain([b',']).enumerate() {
+        match b {
+            _ if escaped => escaped = false,
+            b'\\' if quoted => escaped = true,
+            b'"' => quoted = !quoted,
+            b',' if !quoted => {
+                match body[from..i].split_once('=') {
+                    Some(("ID", v)) => id = Some(v),
+                    Some(("length", v)) => length = v.parse::<i64>().ok(),
+                    _ => {}
+                }
+                from = i + 1;
             }
-        }
-        if let (Some(id), Some(length)) = (id, length)
-            && length > 0
-        {
-            out.insert(id.to_owned(), length);
+            _ => {}
         }
     }
-    out
+    let (id, length) = (id?, length?);
+    (!id.is_empty() && length > 0).then_some((id, length))
+}
+
+/// The length of each contig in a VCF header's `##contig` lines
+/// ([`contig_length`]). A contig with no usable length is left out.
+pub fn contig_lengths<'a>(header: impl IntoIterator<Item = &'a str>) -> HashMap<String, i64> {
+    header
+        .into_iter()
+        .filter_map(contig_length)
+        .map(|(id, len)| (id.to_owned(), len))
+        .collect()
 }
 
 impl Rdcn {
-    /// RDCN of a Delly record's first sample, corrected for control regions
+    /// RDCN of one sample of a Delly record, corrected for control regions
     /// that the end of the chromosome cut short.
     ///
     /// Delly (2.8.2, `src/coverage.h`, `src/genotype.h` and `src/modvcf.h`)
@@ -189,15 +202,16 @@ impl Rdcn {
         else {
             return base;
         };
-        let len = end - start;
-        if len <= 0 || start < 0 || end > chrom_len || left_rc + right_rc <= 0.0 {
+        // Checked before any arithmetic, so no coordinate can overflow.
+        if start < 0 || end <= start || end > chrom_len || left_rc + right_rc <= 0.0 {
             return base;
         }
+        let len = end - start;
         // The controls as Delly cuts them: half the call's length (a whole
         // number of bases) to the left of POS and to the right of END.
         let half = len / 2;
         let left = start.min(half);
-        let right = (end + half).min(chrom_len) - end;
+        let right = (chrom_len - end).min(half);
         let controls = left + right;
         if controls >= 2 * half || controls <= 0 {
             return base;
