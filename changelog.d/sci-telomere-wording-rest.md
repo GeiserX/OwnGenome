@@ -1,1 +1,1 @@
-- Every page and nav entry now calls step 10 "Relative Telomere Content": it counts telomeric reads per million GC-matched reads and does not measure a telomere length. The old `#telomere-length-step-10` anchors on the results index still work.
+- Every page, nav entry and the README now call step 10 "Relative Telomere Content": it counts telomeric reads per million GC-matched reads and does not measure a telomere length. Old links to `#telomere-length-step-10`, on the results index and on the telomere results page, still work.
