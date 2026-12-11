@@ -1566,6 +1566,7 @@ jobs:
           SCHEDULE: ${{ github.event.schedule }}
           FIXTURE: ${{ needs.build-fixture.result }}
           E2E: ${{ needs.e2e.result }}
+          LAST_GREEN: ${{ needs.e2e-scope.outputs.base }}
           RUN: ${{ needs.e2e-scope.outputs.run }}
         run: |
           R="$GITHUB_REPOSITORY"
@@ -1604,6 +1605,23 @@ jobs:
             || { echo "::warning::Could not list the run's jobs: the issue says so."; failed="(the job list could not be read: see the run)"; }
           body=$(printf 'The scheduled E2E run (cron "%s") failed on main at %s on %s.\n\nJob e2e: %s. Job build-fixture: %s.\n\nFailed jobs:\n%s\n\nRun: %s\n\nThe job summary of e2e lists each case with its result; the logs are in the e2e-logs-<job> artifacts. The lander stops landing while the newest scheduled E2E run on main is red. The lander lane that landed the newest batch owns this issue; the next green scheduled run closes it.\n' \
                    "$SCHEDULE" "$GITHUB_SHA" "$(date -u +%Y-%m-%d)" "${E2E:-unknown}" "${FIXTURE:-unknown}" "${failed:-(none reported)}" "$RUN_URL")
+          # The scope base is empty after a red night. Look past earlier
+          # failures, and ignore later greens when reporting an old rerun.
+          green=${LAST_GREEN:-}
+          if [ -z "$green" ]; then
+            green=$(gh api --paginate --slurp "repos/${R}/actions/workflows/e2e.yml/runs?branch=main&event=schedule&status=success&per_page=100" |
+              jq -r --argjson id "$RUN_ID" '[.[].workflow_runs[] | select(.id < $id)] | max_by(.id).head_sha // empty') || green=""
+          fi
+          if [[ "$green" =~ ^[0-9a-f]{40}$ ]]; then
+            if [ "$green" = "$GITHUB_SHA" ]; then
+              range="No new commits since the last green scheduled run at $green."
+            else
+              range="Changes since the last green scheduled run: ${GITHUB_SERVER_URL}/${R}/compare/${green}...${GITHUB_SHA}"
+            fi
+          else
+            range="No earlier green scheduled commit could be confirmed. Check the run history before assigning a cause."
+          fi
+          body=$(printf '%s\n\n%s' "$range" "$body")
           gh label create e2e-main -R "$R" --color d93f0b \
             --description "The scheduled E2E run on main failed" 2>/dev/null || true
           if [ -n "$n" ]; then
