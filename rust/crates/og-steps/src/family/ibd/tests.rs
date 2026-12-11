@@ -473,3 +473,57 @@ fn an_end_is_reached_only_across_markers_enough() {
         "dense ends with no opposite homozygote are reached"
     );
 }
+
+/// Red first: a dense cluster at one end of a gap does not stand for a
+/// stretch with no marker both members are genotyped at. Each gap below has
+/// more markers in all than its 3 cM need (60 per cM), but none in its last
+/// 2 cM, or none B is genotyped at there: hap-ibd's ends stay.
+#[test]
+fn a_dense_cluster_does_not_carry_a_markerless_stretch_of_a_gap() {
+    // Markers every 10 bp, every 5 bp from 4,000 to 5,000 (199 there), none
+    // from 5,000 to 7,000.
+    let cluster = |missing: bool| {
+        let mut pos: Vec<i64> = (0..=4_000).step_by(10).collect();
+        pos.extend((4_005..5_000).step_by(5));
+        pos.extend(
+            (5_000..=10_000)
+                .step_by(10)
+                .filter(|p| missing || *p >= 7_000),
+        );
+        let n = pos.len();
+        let dy: Vec<Dosage> = pos
+            .iter()
+            .map(|p| if (5_000..7_000).contains(p) { -1 } else { 0 })
+            .collect();
+        (pos, vec![0; n], dy)
+    };
+    for (label, missing) in [("no marker", false), ("no genotype of B", true)] {
+        let (pos, dx, dy) = cluster(missing);
+        assert!(
+            joint_markers(&pos, &dx, &dy, 4_000, 7_000) as f64 >= MIN_MARKERS_PER_CM * 3.0,
+            "{label}: the gap has markers enough in all"
+        );
+        assert_eq!(
+            stitch(
+                &[(0, 4_000), (7_000, 10_000)],
+                &pos,
+                &dx,
+                &dy,
+                ONE_CM_PER_KB
+            ),
+            [(0, 4_000), (7_000, 10_000)],
+            "{label}: a 2 cM stretch without a joint marker keeps hap-ibd's ends"
+        );
+    }
+    // An end: 200 markers in its first cM, none in the 2 cM before the
+    // stretch.
+    let mut pos: Vec<i64> = (0..1_000).step_by(5).collect();
+    pos.extend((3_000..=10_000).step_by(10));
+    let n = pos.len();
+    let (dx, dy) = (vec![0; n], vec![0; n]);
+    assert_eq!(
+        stitch(&[(3_000, 10_000)], &pos, &dx, &dy, ONE_CM_PER_KB),
+        [(3_000, 10_000)],
+        "an end past a 2 cM stretch without a marker is not reached"
+    );
+}

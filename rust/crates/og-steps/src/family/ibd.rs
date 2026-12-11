@@ -14,9 +14,10 @@
 //! marker on the same test. No opposite homozygote is evidence of sharing
 //! only where there are markers to show one: a gap or an end is crossed
 //! only when both members have a genotype at [`MIN_MARKERS_PER_CM`] or more
-//! markers per cM of it, and at one marker at least when it has any
-//! physical length (a flat genetic map gives it none in cM), else hap-ibd's
-//! ends stay.
+//! markers per cM of it, with no part longer than [`MAX_MARKERLESS_CM`]
+//! without one (a dense cluster at one end does not stand for a hole at the
+//! other), and at one marker at least when it has any physical length (a
+//! flat genetic map gives it none in cM), else hap-ibd's ends stay.
 //!
 //! Those genotypes are read from `CALLED/<chrom>.in.vcf.gz` with `--called`:
 //! the joint call as it went into Beagle. Beagle fills a missing genotype
@@ -79,6 +80,13 @@ pub const MAX_DISCORD: usize = 1;
 /// whole-genome joint call holds about 200 panel SNVs per cM; a centromere,
 /// a gap in the panel or an exome's capture holds far fewer.
 pub const MIN_MARKERS_PER_CM: f64 = 60.0;
+/// The longest part of a gap or an end, in cM, with no marker genotyped in
+/// both members: nothing shows a longer one is shared, whatever the markers
+/// elsewhere in the gap. It is six times the spacing at
+/// [`MIN_MARKERS_PER_CM`]: markers placed at random at that density leave a
+/// stretch this long with chance e^-6 (0.25%), and at the 200 per cM of a
+/// whole-genome call with chance e^-20.
+pub const MAX_MARKERLESS_CM: f64 = 0.1;
 /// Share of a first-degree pair's genome in both copies from which the
 /// pair reads as full siblings (about 25%) rather than parent and child (0%).
 pub const SIBLING_MIN_IBD2: f64 = 0.10;
@@ -412,10 +420,32 @@ fn joint_markers(pos: &[i64], dx: &[Dosage], dy: &[Dosage], a: i64, b: i64) -> u
         .count()
 }
 
+/// The longest part, in cM, of the span from `a` to `b` with no marker
+/// strictly inside it where both members have a genotype.
+fn longest_markerless(
+    pos: &[i64],
+    dx: &[Dosage],
+    dy: &[Dosage],
+    cm: &dyn Fn(i64) -> f64,
+    a: i64,
+    b: i64,
+) -> f64 {
+    let (i, j) = (bisect_right(pos, a), bisect_left(pos, b));
+    let inside = (i..j).filter(|&k| dx[k] >= 0 && dy[k] >= 0).map(|k| pos[k]);
+    let (mut longest, mut last) = (0.0_f64, cm(a));
+    for p in inside.chain([b]) {
+        let here = cm(p);
+        longest = longest.max(here - last);
+        last = here;
+    }
+    longest
+}
+
 /// Whether the span from `a` to `b` (both excluded) can be read as shared:
 /// at most [`MAX_DISCORD`] opposite homozygotes, among at least
-/// [`MIN_MARKERS_PER_CM`] markers per cM genotyped in both, and at least one
-/// when the span has any physical length, whatever the map gives it in cM.
+/// [`MIN_MARKERS_PER_CM`] markers per cM genotyped in both, with no part
+/// longer than [`MAX_MARKERLESS_CM`] without one, and at least one when the
+/// span has any physical length, whatever the map gives it in cM.
 fn crossable(
     pos: &[i64],
     dx: &[Dosage],
@@ -431,6 +461,7 @@ fn crossable(
     }
     opposite_homozygotes(pos, dx, dy, a, b) <= MAX_DISCORD
         && joint_markers(pos, dx, dy, a, b) as f64 >= need
+        && longest_markerless(pos, dx, dy, cm, a, b) <= MAX_MARKERLESS_CM
 }
 
 /// Joins stretches with at most [`MAX_DISCORD`] opposite homozygotes
