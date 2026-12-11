@@ -605,8 +605,8 @@ fn repeat_status_shows_a_no_call_without_a_stranger_grade() {
 fn an_unsized_pair_of_normal_alleles_reads_as_not_sized() {
     // Two ALT alleles give one Stranger status each, joined with a comma.
     // The counts are invented and kept apart from the gene names.
-    let counts = ["17/20", "29/31"];
-    let (htt, fmr1) = (["HTT", counts[0]], ["FMR1", counts[1]]);
+    // Synthetic repeat counts; listed in ALLOW in scripts/ci/check-personal-data.sh.
+    let (htt, fmr1) = (["HTT", "17/20"], ["FMR1", "29/31"]);
     let rows: Vec<String> = [htt, fmr1]
         .iter()
         .map(|[l, c]| {
