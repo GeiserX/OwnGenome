@@ -356,8 +356,8 @@ fn gate(
     if high && rule.lof == Lof::No {
         return Err(format!(
             "a predicted loss-of-function call does not count in {gene}: loss of function is not \
-             how {gene} causes the disease ACMG lists it for (lof no in assets/acmg_sf.tsv, from \
-             ClinGen's haploinsufficiency score); only a ClinVar P/LP variant counts"
+             an established cause of the disease ACMG lists it for (lof no in assets/acmg_sf.tsv, \
+             from ClinGen's haploinsufficiency score); only a ClinVar P/LP variant counts"
         ));
     }
     let trunc = consequence.is_some_and(truncating);
@@ -2012,6 +2012,25 @@ mod tests {
                 Some(true)
             )
             .is_err()
+        );
+        // Little evidence for haploinsufficiency is not evidence against it:
+        // the reason must not say loss of function is not the mechanism.
+        assert_eq!(
+            gate(
+                "PLN",
+                &no,
+                &k("chr6", 5),
+                true,
+                Some("stop_gained"),
+                Some(true)
+            ),
+            Err(
+                "a predicted loss-of-function call does not count in PLN: loss of function is not \
+                 an established cause of the disease ACMG lists it for (lof no in \
+                 assets/acmg_sf.tsv, from ClinGen's haploinsufficiency score); only a ClinVar P/LP \
+                 variant counts"
+                    .to_owned()
+            )
         );
         assert_eq!(
             gate("PCSK9", &no, &k("chr1", 5), false, None, Some(false)),
