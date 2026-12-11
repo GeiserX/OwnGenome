@@ -12,7 +12,7 @@
 //! second thread. Each child's inheritance file is compressed on a thread
 //! of its own.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, hash_map::Entry};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{SyncSender, sync_channel};
@@ -167,7 +167,21 @@ fn candidate_genes(path: &str) -> std::result::Result<HashMap<CandKey, Genes>, D
             let pos = vcf::pos(c[1], path, number)?;
             let genes = Genes::new(genes);
             for alt in c[4].split(|&b| b == b',') {
-                out.insert(minimal_key(c[0], pos, c[3], alt), genes.clone());
+                match out.entry(minimal_key(c[0], pos, c[3], alt)) {
+                    Entry::Vacant(e) => {
+                        e.insert(genes.clone());
+                    }
+                    Entry::Occupied(mut e) => {
+                        if genes.iter().any(|g| !e.get().contains(g)) {
+                            let existing = std::rc::Rc::make_mut(e.get_mut());
+                            for g in genes.iter() {
+                                if !existing.contains(g) {
+                                    existing.push(g.clone());
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
