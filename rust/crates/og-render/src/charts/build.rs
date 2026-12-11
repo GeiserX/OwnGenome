@@ -10,7 +10,7 @@ use pycompat::value::py_repr;
 use super::{Kind, Mark, MarkKind, NotDrawn, ROH_MIN_MB, Spec, Tone, chrom_len, draw};
 use crate::model::{Malformed, Summary, get, need, py, py_eq, truthy};
 use crate::notes;
-use crate::sections::clinvar::{D, HITS_ANCHOR, HITS_SHOWN, call_quality_counts};
+use crate::sections::clinvar::{D, HITS_ANCHOR, HITS_SHOWN, call_quality_counts, origin_text};
 use crate::sections::{ancestry_fine, prs};
 
 /// The specs of the five charts, in report order (ClinVar, genome, mito,
@@ -531,6 +531,9 @@ fn genome(s: &Summary) -> Result<Option<Spec>, Malformed> {
                 continue;
             };
             let low = get(h, "low_confidence", hp)?.is_some_and(truthy);
+            // A record ClinVar reports only a somatic origin for is held for
+            // review like a weak call, and the mark says why.
+            let origin = origin_text(&D::new(h, hp))?;
             let pos = need(h, "pos", hp)?;
             let stars = raw(h, "stars", hp)?;
             let one = if py_eq(&stars, &Value::Int(1)) {
@@ -541,17 +544,26 @@ fn genome(s: &Summary) -> Result<Option<Spec>, Malformed> {
             let mut m = Mark::new(format!("hit-{i}"), hit_label(h, hp)?, stars.clone());
             m.chrom = Some(chrom.to_owned());
             m.pos = Some(py_int(pos, &format!("{hp}.pos"))?);
-            m.tone = if low { Tone::Muted } else { Tone::Attention };
+            m.tone = if low || !origin.is_empty() {
+                Tone::Muted
+            } else {
+                Tone::Attention
+            };
             m.anchor = Some(hit_anchor(i).to_owned());
             m.locus = Some(format!("{chrom}:{}", py(pos)?));
             m.kind = Some(MarkKind::Hit);
             m.caveat = Some(caveat("CLINVAR_FREQ_NOTE")?.to_owned());
             m.detail = format!(
-                "{}, {} star{one}, {}{}",
+                "{}, {} star{one}, {}{}{}",
                 s_truthy(h, "significance", ".", hp)?,
                 py(&stars)?,
                 s_truthy(h, "genotype", ".", hp)?,
-                if low { ", low-confidence call" } else { "" }
+                if low { ", low-confidence call" } else { "" },
+                if origin.is_empty() {
+                    String::new()
+                } else {
+                    format!(", {origin}")
+                }
             );
             marks.push(m);
         }

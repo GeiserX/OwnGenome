@@ -566,10 +566,21 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
         Some(Value::Str(reason)) => Some(reason.as_str()),
         _ => None,
     };
+    // A class that is ClinVar's, from a record ClinVar reports only a
+    // somatic origin for: a fact about the record, apart from the call.
+    let origin = match get(row, "origin_review") {
+        Some(Value::Str(reason)) => Some(reason.trim_end_matches('.')),
+        _ => None,
+    };
     let mut description = if let Some(reason) = held {
         format!(
-            "{gene_name} {variant_label}. {}.",
-            reason.trim_end_matches('.')
+            "{gene_name} {variant_label}. {}.{}",
+            reason.trim_end_matches('.'),
+            origin.map(|o| format!(" {o}.")).unwrap_or_default()
+        )
+    } else if let Some(origin) = origin {
+        format!(
+            "CPSR reports {gene_name} as {final_class}, with {authority} as the classification source. {origin}."
         )
     } else if authority.is_empty() {
         format!("CPSR reports {gene_name} as {final_class}.")
@@ -582,6 +593,11 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
         (
             Level::Review,
             format!("Unconfirmed CPSR match in {gene_name}"),
+        )
+    } else if origin.is_some() {
+        (
+            Level::Review,
+            format!("CPSR class held for its ClinVar record's origin ({gene_name})"),
         )
     } else if disagreement || !final_plp {
         description.push(' ');
@@ -657,6 +673,7 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
             ("CPSR's own class", "cpsr"),
             ("Genotype", "genotype"),
             ("Inheritance", "inheritance"),
+            ("ClinVar record origin", "origin_review"),
         ],
     )
     .evidence(
@@ -1149,6 +1166,59 @@ mod tests {
                 .any(|line| line.contains("VUS"))
         );
         assert!(found[4].level == Level::Act);
+    }
+
+    #[test]
+    fn a_cpsr_class_from_a_somatic_only_clinvar_record_is_review_with_its_reason() {
+        let origin = "ClinVar reports only a somatic allele origin for this record, not a germline one (ORIGIN). Review the ClinVar record before reading it as an inherited finding";
+        let summary = parse(&format!(
+            r#""cpsr":{{"state":"ok","data":{{"plp":[
+              {{"gene":"BRCA2","variant":"13:100 G>A","final":"Pathogenic","authority":"ClinVar",
+               "clinvar":"Pathogenic","cpsr":"Pathogenic","genotype":"heterozygous",
+               "inheritance":"AD","origin_review":"{origin}"}},
+              {{"gene":"BRCA1","variant":"17:100 A>G","final":"Pathogenic","authority":"ClinVar",
+               "clinvar":"Pathogenic","cpsr":"Pathogenic","genotype":"heterozygous","inheritance":"AD"}},
+              {{"gene":"PALB2","variant":"16:100 C>T","final":"Pathogenic","authority":"CPSR",
+               "clinvar":"Pathogenic","cpsr":"Pathogenic","genotype":"heterozygous","inheritance":"AD"}},
+              {{"gene":"MLH1","variant":"3:100 A>G","final":"Pathogenic","authority":"ClinVar",
+               "clinvar":"Pathogenic","cpsr":"Pathogenic","genotype":"heterozygous",
+               "inheritance":"AD","low_confidence":true,"call_evidence":"Confirm the synthetic call",
+               "origin_review":"{origin}"}}
+            ]}}}}"#
+        ));
+        let mut found = Vec::new();
+        clinical_findings(&summary, &mut found);
+        assert_eq!(found.len(), 4);
+        // A somatic-only record behind ClinVar's class: review, with the
+        // reason beside the classification.
+        let somatic = &found[0];
+        assert_eq!(somatic.level, Level::Review);
+        assert_eq!(
+            somatic.title,
+            "CPSR class held for its ClinVar record's origin (BRCA2)"
+        );
+        assert!(
+            somatic
+                .text
+                .contains("as Pathogenic, with ClinVar as the classification source")
+        );
+        assert!(somatic.text.contains(origin), "{}", somatic.text);
+        assert!(evidence_of(somatic).contains(&format!("ClinVar record origin: {origin}")));
+        // A germline or mixed-origin record, and a class CPSR set itself,
+        // carry no origin hold: both stay findings to act on.
+        for control in &found[1..3] {
+            assert_eq!(control.level, Level::Act, "{}", control.title);
+            assert!(!control.text.contains(origin));
+            assert!(
+                !evidence_of(control)
+                    .iter()
+                    .any(|e| e.starts_with("ClinVar record origin"))
+            );
+        }
+        // A held call keeps both reasons.
+        assert_eq!(found[3].level, Level::Review);
+        assert!(found[3].text.contains("Confirm the synthetic call"));
+        assert!(found[3].text.contains(origin));
     }
 
     #[test]

@@ -902,3 +902,49 @@ fn both_report_paths_write_the_charts_beside_the_report() {
     assert!(sh.contains("--charts-json \"${destination}/${SAMPLE}_charts.json\""));
     assert!(sh.contains("publish-run.sh\" report \"$SAMPLE_DIR\" \"$run_id\" \"$stage\""));
 }
+
+/// A ClinVar record reported only as somatic is held for review on the
+/// genome chart, with its reason, however good the call; a record with a
+/// germline origin beside the somatic one is not held.
+#[test]
+fn a_somatic_only_clinvar_record_is_a_held_mark_with_its_reason() {
+    let mut s = fixture();
+    let origin = "ClinVar reports only a somatic allele origin for this record, not a germline one \
+                  (ORIGIN). Review the ClinVar record before reading it as an inherited finding";
+    set(
+        &mut s,
+        &["sections", "clinvar", "data", "hits"],
+        &format!(
+            r#"[
+            {{"chrom":"chr1","pos":100,"ref":"C","alt":"T","stars":2,"significance":"Pathogenic",
+             "genotype":"het","low_confidence":false,"gq":99,"dp":60,"origin_review":"{origin}"}},
+            {{"chrom":"chr2","pos":200,"ref":"C","alt":"T","stars":2,"significance":"Pathogenic",
+             "genotype":"het","low_confidence":false,"gq":99,"dp":60}},
+            {{"chrom":"chr3","pos":300,"ref":"C","alt":"T","stars":2,"significance":"Pathogenic",
+             "genotype":"het","low_confidence":true,"dp":6,"origin_review":"{origin}"}}
+        ]"#
+        ),
+    );
+    let g = chart(&s, "genome");
+    let hit = |locus: &str| {
+        g.marks
+            .iter()
+            .find(|m| m.kind == Some(MarkKind::Hit) && m.locus.as_deref() == Some(locus))
+            .unwrap_or_else(|| panic!("no hit at {locus}"))
+    };
+    let somatic = hit("chr1:100");
+    assert_eq!(
+        somatic.detail,
+        format!("Pathogenic, 2 stars, het, {origin}")
+    );
+    assert_eq!(somatic.tone, charts::Tone::Muted);
+    let mixed = hit("chr2:200");
+    assert_eq!(mixed.detail, "Pathogenic, 2 stars, het");
+    assert_eq!(mixed.tone, charts::Tone::Attention);
+    let both = hit("chr3:300");
+    assert_eq!(
+        both.detail,
+        format!("Pathogenic, 2 stars, het, low-confidence call, {origin}")
+    );
+    assert_eq!(both.tone, charts::Tone::Muted);
+}
