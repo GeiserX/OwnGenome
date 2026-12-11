@@ -29,6 +29,7 @@ fi
 
 if [ ! -d "$ORA_REF" ]; then
   echo "ERROR: ORA reference directory not found: ${ORA_REF}" >&2
+  echo "  Pass the oradata/ folder that came with orad; it holds the human reference. Other species: see docs/01-ora-to-fastq.md." >&2
   exit 1
 fi
 
@@ -69,7 +70,7 @@ for f in "$PART_DIR"/*.fastq.gz; do
 done
 if [ "${#WROTE[@]}" -eq 0 ]; then
   echo "ERROR: orad exited 0 but wrote no .fastq.gz for ${ORA_FILE}." >&2
-  echo "  Check the ORA file, and that the ORA reference (${ORA_REF}) is the one for its run." >&2
+  echo "  Check the ORA file, and that the ORA reference (${ORA_REF}) holds the species reference it was compressed with (human: the oradata/ folder that came with orad)." >&2
   exit 1
 fi
 for f in "${WROTE[@]}"; do

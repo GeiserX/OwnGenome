@@ -135,7 +135,7 @@ If your WGS was done through a clinical lab or hospital, they likely used Illumi
 
 ### ORA Format
 
-Some labs deliver FASTQ files compressed in Illumina's proprietary **ORA format** (~5x smaller than gzipped FASTQ). You need the `orad` decompressor and the ORA reference directory your lab provides. Step 1 decompresses one ORA file per call, so run it once for R1 and once for R2, then give the outputs the names step 1b and step 2 read:
+Some labs deliver FASTQ files compressed in Illumina's proprietary **ORA format** (~5x smaller than gzipped FASTQ). You need the `orad` decompressor and its ORA reference directory, the `oradata/` folder that comes with `orad` (it holds the human reference; your lab does not supply one). Step 1 decompresses one ORA file per call, so run it once for R1 and once for R2, then give the outputs the names step 1b and step 2 read:
 
 ```bash
 export GENOME_DIR=/path/to/your/data

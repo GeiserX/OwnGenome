@@ -1,0 +1,1 @@
+- Step 1 (ORA to FASTQ): the guide and the script's messages no longer say the ORA reference must come with your sequencing run. orad needs Illumina's species reference. The human one ships with orad in its `oradata/` folder, and other species are downloaded from Illumina.
