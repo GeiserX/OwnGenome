@@ -85,6 +85,11 @@ pub struct Finding {
     pub fmr1_premutations: u8,
     /// A complete genotype eligible for a transmission model.
     pub modelable_gt: bool,
+    /// A half of a split 1/2 call (`1/.` or `./1`): its chromosome, its
+    /// position and whether the alt allele is the first of the GT. Two
+    /// halves at one site with the alt in different places are the two
+    /// alleles of one record, one on each copy.
+    pub split_half: Option<(String, i64, bool)>,
 }
 
 impl Finding {
@@ -99,6 +104,7 @@ impl Finding {
             fmr1_repeat: None,
             fmr1_premutations: 0,
             modelable_gt: false,
+            split_half: None,
         }
     }
 }
@@ -407,6 +413,9 @@ pub fn clinvar(
             );
             let mut f = Finding::new(g, text, z.copies());
             f.low = h.low_confidence;
+            if z == Zygosity::Het && half_call(gt) {
+                f.split_half = Some((h.chrom.clone(), pos, !gt.starts_with('.')));
+            }
             f.modelable_gt = modelable_gt
                 && h.gq.is_some()
                 && h.dp.is_some()
