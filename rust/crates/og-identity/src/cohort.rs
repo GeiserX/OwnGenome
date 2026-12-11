@@ -4,36 +4,42 @@
 //! compare with yet. The cohort step reads the run's records once all rows
 //! are bound and settles each such pair by the same rules as [`crate::bind`]:
 //! two people share the label, one person under two rows is refused, two
-//! chips share it with no comparison ([`genotype::chips_share`]), and a pair
-//! the genotypes cannot settle is refused unless the operator overrides it.
-//! Without a sites file nothing is compared, and the label is kept as not
-//! checked, with a WARNING. With one, a pair is related only when the one
-//! rule ([`genotype::pairing`]) says so: both anchors on record and
+//! chips share it with no comparison, and a pair the genotypes cannot
+//! settle is refused unless the operator overrides it. Every pair's status
+//! comes from [`pair_status`], the thin rule first: a pair with a
+//! variants-only VCF that shares too few called sites is kept as not
+//! checked, whether or not the two rows share a label, and both rows show
+//! it. Without a sites file nothing is compared, and a shared label is kept
+//! as not checked, with a WARNING. With one, a pair is related only when
+//! the one rule ([`genotype::pairing`]) says so: both anchors on record and
 //! sketched on the run's panel. An anchor with no sketch, or one sketched
 //! on another panel, makes the pair inconclusive: refused, naming the row
-//! whose first input to give again, or kept under the override. A pair
-//! with a variants-only VCF that shares too few called sites is kept as
-//! not checked ([`genotype::thin`]).
+//! whose first input to give again, or kept under the override.
 //! [`token`] ties `decide` to the records `plan` read.
 //! Rows pair on the labels their current inputs carry, never on an alias a
 //! replaced file once carried, and each pairs table must name the two
-//! anchors' sketches.
+//! anchors' sketches. A message names the two rows by their samplesheet
+//! positions, never by a sample's name or a label.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::path::{Path, PathBuf};
 
-use crate::MIN_IDENTITY_SITES;
-use crate::bind::anchor_side;
+use crate::bind::{Status, anchor_side};
 use crate::evidence::{self, Form};
-use crate::genotype::{self, Kind, Method, Pairing, Verdict as Gt};
+use crate::genotype::{self, Kind, Method, Pairing};
+use crate::pair::{self, PairStatus, pair_status};
 use crate::record::{self, Binding};
-use crate::{IdentityError, Unsure};
+use crate::{At, IdentityError, Other};
 
 /// Two rows of the run: a label they share, or anchors `relate` can compare.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pair {
     pub a: String,
     pub b: String,
+    /// The two rows' positions in the samplesheet, from 1: what a message
+    /// names.
+    pub rows: (usize, usize),
     /// A label both hold ([`evidence::labels`]); `None`: they share none,
     /// and the pair is related only to find one person under two rows.
     pub label: Option<String>,
@@ -53,6 +59,11 @@ impl Pair {
     /// The key of its pairs table: `A:B`.
     pub fn key(&self) -> String {
         format!("{}:{}", self.a, self.b)
+    }
+
+    /// `samplesheet rows A and B`.
+    fn rows(&self) -> String {
+        format!("samplesheet rows {} and {}", self.rows.0, self.rows.1)
     }
 }
 
@@ -86,15 +97,16 @@ pub fn plan(
 ) -> Result<Vec<Pair>, IdentityError> {
     let mut records = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
-    // A row named twice is one sample, never a pair with itself.
-    for s in roster {
+    // A row named twice is one sample, never a pair with itself; it is
+    // named by its first row.
+    for (i, s) in roster.iter().enumerate() {
         if seen.insert(s.as_str()) {
-            records.push(Binding::load(genome_dir, s)?);
+            records.push((i + 1, Binding::load(genome_dir, s)?));
         }
     }
     let mut out = Vec::new();
-    for (i, a) in records.iter().enumerate() {
-        for b in &records[i + 1..] {
+    for (i, (row_a, a)) in records.iter().enumerate() {
+        for (row_b, b) in &records[i + 1..] {
             let label = evidence::labels(a).shared_with(&evidence::labels(b), Form::Plain);
             let (side_a, side_b) = (anchor_side(a), anchor_side(b));
             // The one rule, as bind applies it: `b` is the side a refusal
@@ -108,6 +120,7 @@ pub fn plan(
             out.push(Pair {
                 a: a.declared.clone(),
                 b: b.declared.clone(),
+                rows: (*row_a, *row_b),
                 label,
                 sketch_a,
                 sketch_b,
@@ -152,168 +165,186 @@ pub fn token(pairs: &[Pair], active: Option<&str>) -> String {
     record::sha256_hex(t.as_bytes())
 }
 
-/// A pairs table that names other sketches than the pair's anchors.
-fn stale_table(p: &Pair) -> IdentityError {
-    IdentityError::Io(format!(
-        "samples '{}' and '{}': a somalier pairs table given for them names other sketches (another run or another pair); nothing was settled. Run again.",
-        p.a, p.b
-    ))
+/// A pair the cohort keeps: the notice for the log, and whether it was
+/// kept with a caveat both samples' status must show.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Kept {
+    pub notice: String,
+    /// `inconclusive_override` or `not_checked` for both samples, if so.
+    pub caveat: Option<Status>,
 }
 
-/// What `relate` said of a pair's anchors: the verdict (inconclusive
-/// included), or why it could not be related. The table must name the two
-/// anchors' sketches.
-fn related(
+impl std::ops::Deref for Kept {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.notice
+    }
+}
+
+impl fmt::Display for Kept {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.notice)
+    }
+}
+
+/// The pairs table `relate` wrote for a pair the one rule relates; `None`
+/// for one it does not. The table must name the two anchors' sketches.
+fn table<'a>(
     p: &Pair,
-    tables: &BTreeMap<String, String>,
-) -> Result<Result<Gt, Unsure>, IdentityError> {
+    tables: &'a BTreeMap<String, String>,
+) -> Result<Option<&'a str>, IdentityError> {
     // The one rule decided at plan whether the pair can be related
     // ([`genotype::pairing`]).
-    match p.pairing {
-        Pairing::Cannot(why) => return Ok(Err(why)),
-        Pairing::NoSites => {
-            return Err(IdentityError::Io(format!(
-                "samples '{}' and '{}': the run has no somalier sites file, so nothing can be related",
-                p.a, p.b
-            )));
-        }
-        Pairing::Relate => {}
+    if p.pairing != Pairing::Relate {
+        return Ok(None);
     }
     let Some(t) = tables.get(&p.key()) else {
         return Err(IdentityError::Io(format!(
-            "samples '{}' and '{}': no somalier comparison of their inputs was given (og identity cohort decide needs --pairs {}=PAIRS.tsv, or --no-sites when the run has no sites file)",
-            p.a,
-            p.b,
-            p.key()
+            "{}: no somalier comparison of their inputs was given (og identity cohort decide needs --pairs A:B=PAIRS.tsv for each pair cohort plan prints, or --no-sites when the run has no sites file)",
+            p.rows()
         )));
     };
     let sketch = |s: &Option<PathBuf>| record::sketch_id(s.as_deref().expect("sketched"));
     let (id_a, id_b) = (sketch(&p.sketch_a)?, sketch(&p.sketch_b)?);
     if !genotype::names_pair(t, &id_a, &id_b)? {
-        return Err(stale_table(p));
+        return Err(IdentityError::Io(format!(
+            "{}: a somalier pairs table given for them names other sketches (another run or another pair); nothing was settled. Run again.",
+            p.rows()
+        )));
     }
-    Ok(Ok(genotype::from_pairs(t)?))
+    Ok(Some(t))
 }
 
 /// Two rows that share no label: refused when their anchors are one
-/// person's genotypes, unless the operator overrides it (identical twins);
-/// nothing to say otherwise.
-fn unshared(
-    p: &Pair,
-    tables: &BTreeMap<String, String>,
-    allow_unverified: bool,
-) -> Result<Option<String>, IdentityError> {
-    match related(p, tables)? {
-        Ok(Gt::Same { relatedness, sites }) if allow_unverified => Ok(Some(format!(
-            "WARNING: samples '{}' and '{}' are one person's genotypes (relatedness {relatedness:.2} over {} sites) under two rows, and were kept under the identity override",
-            p.a,
-            p.b,
-            crate::thousands(sites)
-        ))),
-        Ok(Gt::Same { relatedness, sites }) => Err(IdentityError::OneGenomeTwoRows {
-            a: p.a.clone(),
-            b: p.b.clone(),
+/// person's genotypes, unless the operator overrides it (identical twins),
+/// and then both show the override; kept as not checked, with its caveat,
+/// when a variants-only VCF shares too few called sites to tell; nothing to
+/// say otherwise.
+fn unshared(p: &Pair, status: PairStatus, allow_unverified: bool) -> Result<Kept, IdentityError> {
+    match status {
+        PairStatus::Same { relatedness, sites } if allow_unverified => Ok(Kept {
+            notice: format!(
+                "WARNING: {}: their inputs are one person's genotypes (relatedness {relatedness:.2} over {} sites) under two rows, and were kept under the identity override; both show the status {}",
+                p.rows(),
+                crate::thousands(sites),
+                Status::InconclusiveOverride.as_str()
+            ),
+            caveat: Some(Status::InconclusiveOverride),
+        }),
+        PairStatus::Same { relatedness, sites } => Err(IdentityError::OneGenomeTwoRows {
+            a: p.rows.0,
+            b: p.rows.1,
             relatedness,
             sites,
         }),
-        _ => Ok(None),
+        PairStatus::NotChecked(caveat) => Ok(Kept {
+            notice: format!(
+                "WARNING: {}: their inputs were not checked for one person's genotypes under two rows: {} Both show the status {}.",
+                p.rows(),
+                caveat.message(),
+                Status::NotChecked.as_str()
+            ),
+            caveat: Some(Status::NotChecked),
+        }),
+        _ => Ok(Kept {
+            notice: String::new(),
+            caveat: None,
+        }),
     }
 }
 
-/// The verdict of each pair: a notice for the log (empty for two rows that
-/// share no label and are two people), or the refusal. Whether the run
-/// has the sites file, and so whether a pair was related, is the pair's
-/// own [`Pair::pairing`], decided at [`plan`].
+/// The verdict of each pair: what is kept (with an empty notice for two
+/// rows that share no label and are two people), or the refusal. Whether
+/// the run has the sites file, and so whether a pair was related, is the
+/// pair's own [`Pair::pairing`], decided at [`plan`].
 pub fn decide(
     pairs: &[Pair],
     tables: &BTreeMap<String, String>,
     allow_unverified: bool,
-) -> Vec<Result<String, IdentityError>> {
+) -> Vec<Result<Kept, IdentityError>> {
     pairs
         .iter()
-        .map(|p| {
-            let Some(label) = &p.label else {
-                return unshared(p, tables, allow_unverified).map(Option::unwrap_or_default);
-            };
-            let input = format!("its input labelled '{label}'");
-            if genotype::chips_share(false, p.kinds.0, p.kinds.1) {
-                return Ok(format!(
-                    "NOTICE: samples '{}' and '{}' share the label '{}'; both are chips, which no genotype check can compare, so it is kept as a shared label",
-                    p.a, p.b, label
-                ));
-            }
-            // Without a sites file nothing is compared. With one, a pair
-            // the rule cannot relate (an anchor with no sketch among them)
-            // is inconclusive: refused, or kept under the override.
-            if p.pairing == Pairing::NoSites {
-                return Ok(format!(
-                    "WARNING: samples '{}' and '{}' share the label '{}'; their genotypes were not compared (the run has no somalier sites file), so it is kept as a shared label and neither is checked against the other. To turn the check on, install the sites file (./scripts/setup.sh --sample-qc-data) and pass it with --somalier_sites (SOMALIER_SITES for the scripts).",
-                    p.a, p.b, label
-                ));
-            }
-            let verdict = related(p, tables)?;
-            // A variants-only VCF on too few called sites: kept as not
-            // checked, never refused for it.
-            if let Ok(v) = &verdict
-                && let Some(n) = genotype::thin(v, p.kinds.0, p.kinds.1)
-            {
-                return Ok(thin_notice(p, label, n));
-            }
-            let verdict = verdict.and_then(|v| match v {
-                Gt::Inconclusive { .. } => Err(v.unsure().expect("inconclusive")),
-                v => Ok(v),
-            });
-            match verdict {
-                Ok(Gt::Same { relatedness, sites }) => Err(IdentityError::SameAsOther {
-                    sample: p.b.clone(),
-                    input,
-                    other: p.a.clone(),
-                    relatedness,
-                    sites,
-                }),
-                Ok(Gt::Different { relatedness, sites }) => Ok(format!(
-                    "NOTICE: samples '{}' and '{}' share the label '{}'; the genotypes show two people (relatedness {relatedness:.2} over {} sites), so it is kept as a shared label",
-                    p.a,
-                    p.b,
-                    label,
-                    crate::thousands(sites)
-                )),
-                Ok(Gt::Inconclusive { .. }) => unreachable!("mapped to Unsure above"),
-                Err(why) if allow_unverified => Ok(format!(
-                    "WARNING: samples '{}' and '{}' share the label '{}' and were kept under the identity override ({})",
-                    p.a,
-                    p.b,
-                    label,
-                    why.short()
-                )),
-                Err(why) => Err(IdentityError::Unverified {
-                    sample: p.b.clone(),
-                    input,
-                    other: Some(p.a.clone()),
-                    why,
-                }),
-            }
-        })
+        .map(|p| decide_one(p, tables, allow_unverified))
         .collect()
 }
 
-/// The WARNING of two rows sharing `label` whose pair, with a variants-only
-/// VCF, shares only `sites` called sites ([`genotype::thin`]).
-fn thin_notice(p: &Pair, label: &str, sites: i128) -> String {
-    format!(
-        "WARNING: samples '{}' and '{}' share the label '{label}'; a VCF lists only its variant calls, so og compares it only at the sites both inputs called, and they share {} of the {} a check needs. The label is kept as shared, and neither is checked against the other. Give the gVCF, BAM or CRAM for a full check.",
-        p.a,
-        p.b,
-        crate::thousands(sites),
-        crate::thousands(MIN_IDENTITY_SITES)
-    )
+fn decide_one(
+    p: &Pair,
+    tables: &BTreeMap<String, String>,
+    allow_unverified: bool,
+) -> Result<Kept, IdentityError> {
+    let status = pair_status(pair::Evidence {
+        own: false,
+        kinds: p.kinds,
+        pairing: p.pairing,
+        table: table(p, tables)?,
+    })?;
+    if p.label.is_none() {
+        return unshared(p, status, allow_unverified);
+    }
+    let kept = |notice: String| Kept {
+        notice,
+        caveat: None,
+    };
+    // `b` is the row a refusal names, `a` the other.
+    let at = At {
+        row: Some(p.rows.1),
+        column: None,
+    };
+    let other = Other::Row(p.rows.0);
+    match status {
+        PairStatus::Chips => Ok(kept(format!(
+            "NOTICE: {} share a label; both are chips, which no genotype check can compare, so it is kept as a shared label",
+            p.rows()
+        ))),
+        // Without a sites file nothing is compared; a variants-only VCF on
+        // too few called sites is not checked either. Kept, never refused
+        // for it, and both rows show it.
+        PairStatus::NotChecked(caveat) => Ok(Kept {
+            notice: format!(
+                "WARNING: {} share a label, and were not checked against each other: {} The label is kept as shared; both show the status {}.",
+                p.rows(),
+                caveat.message(),
+                Status::NotChecked.as_str()
+            ),
+            caveat: Some(Status::NotChecked),
+        }),
+        PairStatus::Same { relatedness, sites } => Err(IdentityError::SameAsOther {
+            at,
+            other,
+            relatedness,
+            sites,
+        }),
+        PairStatus::Different { relatedness, sites } => Ok(kept(format!(
+            "NOTICE: {} share a label; the genotypes show two people (relatedness {relatedness:.2} over {} sites), so it is kept as a shared label",
+            p.rows(),
+            crate::thousands(sites)
+        ))),
+        // A pair the rule cannot relate (an anchor with no sketch on this
+        // run's panel among them), or one relate could not settle:
+        // refused, or kept under the override.
+        PairStatus::Unsure { why, .. } if allow_unverified => Ok(Kept {
+            notice: format!(
+                "WARNING: {} share a label and were kept under the identity override ({}); both show the status {}",
+                p.rows(),
+                why.short(),
+                Status::InconclusiveOverride.as_str()
+            ),
+            caveat: Some(Status::InconclusiveOverride),
+        }),
+        PairStatus::Unsure { why, .. } => Err(IdentityError::Unverified {
+            at,
+            other: Some(other),
+            why,
+        }),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Whose;
     use crate::record::Input;
+    use crate::{Unsure, Whose};
 
     fn tmp(tag: &str) -> PathBuf {
         let d =
@@ -391,9 +422,8 @@ mod tests {
         let one = BTreeMap::from([("A:B".to_owned(), table("0.99", "6000"))]);
         let e = decide(&pairs, &one, false).remove(0).unwrap_err();
         assert!(
-            e.to_string().contains(
-                "sample 'B': its input labelled 'sample1' is the same person as sample 'A'"
-            ),
+            e.to_string()
+                .starts_with("samplesheet row 2: the file is the same person as samplesheet row 1"),
             "{e}"
         );
         // B's VCF shares too few called sites with A's anchor: kept as not
@@ -401,6 +431,7 @@ mod tests {
         let thin = BTreeMap::from([("A:B".to_owned(), table("0.99", "300"))]);
         for allow in [false, true] {
             let w = decide(&pairs, &thin, allow).remove(0).unwrap();
+            assert_eq!(w.caveat, Some(Status::NotChecked));
             assert!(
                 w.contains("they share 300 of the 1,000 a check needs"),
                 "{w}"
@@ -410,6 +441,8 @@ mod tests {
                 "{w}"
             );
         }
+        // Two people carry no caveat.
+        assert_eq!(decide(&pairs, &two, true)[0].as_ref().unwrap().caveat, None);
         let _ = std::fs::remove_dir_all(&g);
     }
 
@@ -485,12 +518,9 @@ mod tests {
                 ..
             })
         ));
-        assert!(
-            decide(&pairs, &few, true)[0]
-                .as_ref()
-                .unwrap()
-                .contains("identity override")
-        );
+        let kept = decide(&pairs, &few, true).remove(0).unwrap();
+        assert!(kept.contains("identity override"), "{kept}");
+        assert_eq!(kept.caveat, Some(Status::InconclusiveOverride));
         let _ = std::fs::remove_dir_all(&g);
     }
 
@@ -613,13 +643,81 @@ mod tests {
             w.starts_with("WARNING:") && w.contains("identity override"),
             "{w}"
         );
+        assert_eq!(w.caveat, Some(Status::InconclusiveOverride));
         // Two people: nothing to say.
         let two = BTreeMap::from([("A:B".to_owned(), table("0.05", "6000"))]);
-        assert_eq!(decide(&pairs, &two, false)[0], Ok(String::new()));
-        // Too few sites to tell: nothing to say either; no label is shared.
-        let thin = BTreeMap::from([("A:B".to_owned(), table("0.99", "300"))]);
-        assert_eq!(decide(&pairs, &thin, false)[0], Ok(String::new()));
+        let nothing = Kept {
+            notice: String::new(),
+            caveat: None,
+        };
+        assert_eq!(decide(&pairs, &two, false)[0], Ok(nothing.clone()));
+        // Two dense anchors on too few sites to tell: nothing to say; no
+        // label is shared.
+        let few = BTreeMap::from([("A:B".to_owned(), table("0.99", "300"))]);
+        assert_eq!(decide(&pairs, &few, false)[0], Ok(nothing));
         let _ = std::fs::remove_dir_all(&g);
+    }
+
+    #[test]
+    fn a_thin_pair_is_not_checked_with_or_without_a_shared_label() {
+        // rv54: two rows with a variants-only VCF, whether or not they
+        // share a label, at 999 called sites both called and at 1,000. The
+        // thin rule comes first on every path: at 999 the pair is kept as
+        // not checked, both rows show it, with or without the override; at
+        // 1,000 the genotypes decide. One VCF beside a gVCF (dense) is the
+        // same pair.
+        let nothing = Kept {
+            notice: String::new(),
+            caveat: None,
+        };
+        for (b_label, b_kind) in [
+            ("KB", Kind::Vcf),
+            ("KA", Kind::Vcf),
+            ("KB", Kind::Dense),
+            ("KA", Kind::Dense),
+        ] {
+            let g = tmp("thin-pairs");
+            row(&g, "A", "KA", Kind::Vcf);
+            row(&g, "B", b_label, b_kind);
+            let roster: Vec<String> = ["A", "B"].map(String::from).to_vec();
+            let pairs = plan(&g, &roster, P).unwrap();
+            assert_eq!(pairs.len(), 1);
+            let shared = pairs[0].label.is_some();
+            assert_eq!(shared, b_label == "KA");
+            for allow in [false, true] {
+                // One person's genotypes at 999 sites: not checked.
+                let thin = BTreeMap::from([("A:B".to_owned(), table("0.99", "999"))]);
+                let w = decide(&pairs, &thin, allow).remove(0).unwrap();
+                assert_eq!(w.caveat, Some(Status::NotChecked), "{w}");
+                assert!(w.starts_with("WARNING: samplesheet rows 1 and 2"), "{w}");
+                assert!(
+                    w.contains("they share 999 of the 1,000 a check needs")
+                        && w.contains("Give the gVCF, BAM or CRAM for a full check")
+                        && (w.contains("both show the status not_checked")
+                            || w.contains("Both show the status not_checked")),
+                    "{w}"
+                );
+                // At 1,000 the genotypes decide: one person under a shared
+                // label is refused; under two rows with none, refused unless
+                // overridden (identical twins).
+                let one = BTreeMap::from([("A:B".to_owned(), table("0.99", "1000"))]);
+                match decide(&pairs, &one, allow).remove(0) {
+                    Err(e) => assert!(shared || !allow, "{e}"),
+                    Ok(k) => {
+                        assert!(!shared && allow, "{k}");
+                        assert_eq!(k.caveat, Some(Status::InconclusiveOverride));
+                    }
+                }
+                // Two people at 1,000: no caveat.
+                let two = BTreeMap::from([("A:B".to_owned(), table("0.05", "1000"))]);
+                let k = decide(&pairs, &two, allow).remove(0).unwrap();
+                assert_eq!(k.caveat, None, "{k}");
+                if !shared {
+                    assert_eq!(k, nothing);
+                }
+            }
+            let _ = std::fs::remove_dir_all(&g);
+        }
     }
 
     #[test]
@@ -693,9 +791,10 @@ mod tests {
         let v = decide(&pairs, NONE, false);
         let w = v[0].as_ref().unwrap();
         assert!(
-            w.starts_with("WARNING: samples 'A' and 'B' share the label 'sample1'"),
+            w.starts_with("WARNING: samplesheet rows 1 and 2 share a label, and were not checked"),
             "{w}"
         );
+        assert_eq!(w.caveat, Some(Status::NotChecked));
         assert!(w.contains("the run has no somalier sites file"), "{w}");
         assert!(
             w.contains("setup.sh --sample-qc-data") && w.contains("--somalier_sites"),
@@ -721,9 +820,12 @@ mod tests {
         );
         let w = decide(&pairs, NONE, true).remove(0).unwrap();
         assert!(
-            w.starts_with("WARNING: samples 'A' and 'B' share the label 'sample1' and were kept under the identity override"),
+            w.starts_with(
+                "WARNING: samplesheet rows 1 and 2 share a label and were kept under the identity override"
+            ),
             "{w}"
         );
+        assert_eq!(w.caveat, Some(Status::InconclusiveOverride));
         // With the sites file and both sketches, a missing table is the
         // caller's error, never a silent pass.
         row(&g, "B", "sample1", Kind::Vcf);
@@ -752,15 +854,15 @@ mod tests {
         for (missing, give) in [
             (
                 vec!["A"],
-                "Give the first input of sample 'A' again on its row",
+                "Give the first input of samplesheet row 1 again on its row",
             ),
             (
                 vec!["B"],
-                "Give the first input of sample 'B' again on its row",
+                "Give the first input of samplesheet row 2 again on its row",
             ),
             (
                 vec!["A", "B"],
-                "Give the first inputs of sample 'B' and sample 'A' again on their rows",
+                "Give the first inputs of samplesheet row 2 and samplesheet row 1 again on their rows",
             ),
         ] {
             row(&g, "A", "sample1", Kind::Dense);
@@ -771,8 +873,10 @@ mod tests {
             let e = refusal();
             assert!(e.contains(give), "{missing:?}: {e}");
             // The row with its sketch is never the one named.
-            for s in ["A", "B"].iter().filter(|s| !missing.contains(s)) {
-                assert!(!e.contains(&format!("of sample '{s}'")), "{e}");
+            for (s, r) in [("A", 1), ("B", 2)] {
+                if !missing.contains(&s) {
+                    assert!(!e.contains(&format!("input of samplesheet row {r}")), "{e}");
+                }
             }
         }
         let _ = std::fs::remove_dir_all(&g);

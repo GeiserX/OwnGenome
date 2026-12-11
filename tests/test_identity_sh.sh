@@ -78,6 +78,8 @@ cat > "${WORK}/bin/somalier" <<'FAKE'
 #!/usr/bin/env bash
 set -euo pipefail
 person() { gzip -dcf "$1" | awk -F= '/^##test_person=/ { print $2; exit }'; }
+# FAKE_FAIL=extract or relate: that call fails, as a broken input would.
+[ "${FAKE_FAIL:-}" != "$1" ] || { echo "fake somalier: ${1} failed" >&2; exit 1; }
 case "$1" in
   extract)
     shift; dir="" input="" prefix="" sites="" ref=""
@@ -103,7 +105,18 @@ case "$1" in
       body=$(person "$input")
     fi
     stored="${prefix}${sm}"
-    { printf '\002'; printf "\\$(printf '%03o' "${#stored}")"; printf '%s%s\n' "$stored" "$body"; } > "${dir}/${sm}.somalier"
+    # somalier 0.3.7's layout, so og identity exact-sketch can read it: the
+    # header, the sites file's autosome, X and Y counts (every test site is
+    # on an autosome), and 12 bytes of counts per site. The first site's
+    # counts carry the person, as text; exact-sketch zeroes them when the
+    # VCF holds no exact call there.
+    nsites=$(gzip -dcf "$sites" | grep -vc '^#' || true)
+    {
+      printf '\002'; printf "\\$(printf '%03o' "${#stored}")"; printf '%s' "$stored"
+      printf "\\$(printf '%03o' "$nsites")\\000\\000\\000\\000\\000"
+      if [ "$nsites" -gt 0 ]; then printf '%-12.12s' "$body"; fi
+      for ((i = 1; i < nsites; i++)); do printf '%-12s' ''; done
+    } > "${dir}/${sm}.somalier"
     # Another file put in the input's place, or another reference in the
     # reference's, once it was read.
     [ -z "${SWAP_AFTER_EXTRACT:-}" ] || cp "$SWAP_AFTER_EXTRACT" "$input"
@@ -120,7 +133,7 @@ case "$1" in
     [ "$2" = -o ] || { echo "fake somalier: unexpected relate call: $*" >&2; exit 2; }
     # The name a sketch stores, and what follows it.
     stored() { dd if="$1" bs=1 skip=2 count="$(od -An -tu1 -j1 -N1 "$1" | tr -d ' ')" 2>/dev/null; }
-    body() { tail -c +"$(( $(od -An -tu1 -j1 -N1 "$1" | tr -d ' ') + 3 ))" "$1"; }
+    body() { tail -c +"$(( $(od -An -tu1 -j1 -N1 "$1" | tr -d ' ') + 9 ))" "$1" | tr -d ' \000'; }
     a=$(body "$4") b=$(body "$5") na=$(stored "$4") nb=$(stored "$5") rel=0.05 n=6412 hets=2000 shared=1000 ibs2=2000
     [ "$a" != "$b" ] || { rel=0.98; shared=1990; ibs2=6318; }
     case "$a $b" in *THIN*) n=412 ibs2=405 ;; esac
@@ -193,7 +206,7 @@ vcf "${WORK}/s1.vcf" HG002 P1
 { gzip -dc "${WORK}/s1.bam"; printf '##test_person=P1\n'; } | gzip -c > "${WORK}/s1p.bam"
 row S1 "S1" -- bam "${WORK}/s1p.bam" "" vcf "${WORK}/s1.vcf" ""; note
 if [ "$RC" -eq 0 ] && [ "$(status_of)" = verified ] && [ "$(note_of)" = "$(words verified)" ] &&
-   grep -q "NOTICE: sample 'S1': binding input label 'HG002' as an alias of 'S1'" <<<"$OUT"; then
+   grep -q "NOTICE: samplesheet row 1, column bam: the file's label is new; it is kept as an alias of the row's sample" <<<"$OUT"; then
   pass "a BAM+VCF row of one person is bound, its vendor label logged as an alias"
 else
   fail "BAM+VCF of one person: rc=${RC}: ${OUT}"
@@ -208,7 +221,7 @@ else
 fi
 vcf "${WORK}/s1-other.vcf" HG002 P9
 row S1 "S1" -- vcf "${WORK}/s1-other.vcf" ""; note
-if [ "$RC" -ne 0 ] && grep -q "ERROR: sample 'S1': .*s1-other.vcf is not the same person as the sample's first input (relatedness 0.05 over 6,412 sites; 0.9 needed)" <<<"$OUT"; then
+if [ "$RC" -ne 0 ] && grep -q "ERROR: samplesheet row 1, column vcf: the file is not the same person as the row's first input (relatedness 0.05 over 6,412 sites; 0.9 needed)" <<<"$OUT"; then
   pass "another person's VCF under the sample's own label is refused"
 else
   fail "another person's VCF: rc=${RC}: ${OUT}"
@@ -243,7 +256,7 @@ fi
 cp "${WORK}/s1p.bam" "${WORK}/s1-as.cram"
 row S1 "S1" -- cram "${WORK}/s1-as.cram" ""; note
 if [ "$RC" -ne 0 ] && [ ! -s "$RELATE_LOG" ] && [ -z "$(find "${TASK}" -name 'og-identity-*.log')" ] &&
-   grep -q "s1-as.cram was given as a CRAM, but its bytes are a BAM; nothing was bound" <<<"$OUT"; then
+   grep -q "samplesheet row 1, column cram: the file was given as a CRAM, but its bytes are a BAM; nothing was bound" <<<"$OUT"; then
   pass "a BAM given as a CRAM is refused before anything reads it"
 else
   fail "a BAM given as a CRAM: rc=${RC}, relate $(cat "$RELATE_LOG"): ${OUT}"
@@ -252,7 +265,8 @@ fi
 # --- read groups of two samples (DeepVariant would call them as one) ----------
 bam "${WORK}/two.bam" HG002 HG003
 row S2 "S2" -- bam "${WORK}/two.bam" ""; note
-if [ "$RC" -ne 0 ] && grep -q "has read groups for 2 samples (HG002, HG003)" <<<"$OUT" &&
+if [ "$RC" -ne 0 ] && grep -q "samplesheet row 1, column bam: the file has read groups for 2 samples" <<<"$OUT" &&
+   ! grep -q HG00 <<<"$OUT" &&
    [ ! -e "${G}/.owngenome-identity/S2" ]; then
   pass "a BAM whose read groups name two samples is refused, and nothing is recorded"
 else
@@ -262,7 +276,7 @@ fi
 # --- transposed rows -----------------------------------------------------------
 vcf "${WORK}/b.vcf" A P2
 row B "$(printf 'A\nB')" -- vcf "${WORK}/b.vcf" ""; note
-if [ "$RC" -ne 0 ] && grep -q "names sample 'A', which is another sample here" <<<"$OUT"; then
+if [ "$RC" -ne 0 ] && grep -q "ERROR: samplesheet row 2, column vcf: the file names the sample of samplesheet row 1, another row here" <<<"$OUT"; then
   pass "a VCF naming another row's declared sample is refused"
 else
   fail "transposed VCF: rc=${RC}: ${OUT}"
@@ -273,14 +287,14 @@ vcf "${WORK}/v1.vcf" sample1 PV1
 row V1 "V1" -- vcf "${WORK}/v1.vcf" ""; note
 vcf "${WORK}/v2.vcf" sample1 PV2
 row V2 "V2" -- vcf "${WORK}/v2.vcf" ""; note
-if [ "$RC" -eq 0 ] && grep -q "input label 'sample1' is also a label of 'V1'; the genotypes show two people" <<<"$OUT"; then
+if [ "$RC" -eq 0 ] && grep -q "the file's label is also a label of a sample bound in an earlier run, which carries the same label; the genotypes show two people" <<<"$OUT"; then
   pass "two people with the same vendor label are both accepted"
 else
   fail "shared vendor label, two people: rc=${RC}: ${OUT}"
 fi
 vcf "${WORK}/v3.vcf" sample1 PV1
 row V3 "V3" -- vcf "${WORK}/v3.vcf" ""; note
-if [ "$RC" -ne 0 ] && grep -q "is the same person as sample 'V1'" <<<"$OUT"; then
+if [ "$RC" -ne 0 ] && grep -q "the file is the same person as a sample bound in an earlier run" <<<"$OUT"; then
   pass "the same person under another sample's vendor label is refused"
 else
   fail "shared vendor label, same person: rc=${RC}: ${OUT}"
@@ -307,8 +321,8 @@ vcf "${WORK}/t2v.vcf" T THIN
 printf '##x=1\n' >> "${WORK}/t2v.vcf"
 row T "T" -- vcf "${WORK}/t1.vcf" "" vcf "${WORK}/t2v.vcf" ""; note
 if [ "$RC" -eq 0 ] && [ "$(status_of)" = not_checked ] && [ "$(note_of)" = "$(words not_checked)" ] &&
-   grep -q "WARNING: sample 'T': .*t2v.vcf was not checked against the sample's first input: a VCF lists only its variant calls, so og compares it only at the sites both inputs called, and they share 412 of the 1,000 a check needs" <<<"$OUT" &&
-   grep -q "Give the sample's gVCF, BAM or CRAM for a full check." <<<"$OUT"; then
+   grep -q "WARNING: samplesheet row 1, column vcf: the file was not checked against the row's first input: a VCF lists only its variant calls, so og compares it only at the sites both inputs called, and they share 412 of the 1,000 a check needs" <<<"$OUT" &&
+   grep -q "Give the gVCF, BAM or CRAM for a full check." <<<"$OUT"; then
   pass "a VCF on too few sites both inputs called is not_checked with the WARNING, never verified"
 else
   fail "thin VCF pair: rc=${RC}/$(status_of): ${OUT}"
@@ -377,7 +391,7 @@ gvcf "${WORK}/n2.vcf" N P5
 SITES="" row N "N" -- gvcf "${WORK}/n2.vcf" ""; note
 if [ "$first_rc" -eq 0 ] && [ "$first_status" = not_checked ] && [ "$first_note" = "$(words not_checked)" ] &&
    [ "$RC" -eq 0 ] && [ "$(status_of)" = not_checked ] && [ "$(note_of)" = "$(words not_checked)" ] &&
-   grep -q "WARNING: sample 'N': .* was not checked against the sample's first input: the run has no somalier sites file" <<<"$OUT" &&
+   grep -q "WARNING: samplesheet row 1, column gvcf: the file was not checked against the row's first input: the run has no somalier sites file" <<<"$OUT" &&
    grep -q -- "--sample-qc-data) and pass it with --somalier_sites (SOMALIER_SITES for the scripts)" <<<"$OUT"; then
   pass "without a sites file one input is not_checked, and a pairing is accepted as not_checked with the WARNING"
 else
@@ -398,14 +412,14 @@ vcf "${WORK}/v5.vcf" sample1 PV3
 SITES="" row V5 "V5" -- vcf "${WORK}/v5.vcf" ""; note
 if [ "$RC" -eq 0 ] && [ "$(status_of)" = not_checked ] && grep -qx $'inputs\t1' "${TASK}/status.tsv" &&
    grep -qx $'shared\tyes' "${TASK}/status.tsv" && ! grep -q '^shared' <<<"$first_file" &&
-   grep -q "WARNING: sample 'V5': .* was not checked against sample 'V1', which carries the same label" <<<"$OUT"; then
+   grep -q "WARNING: samplesheet row 1, column vcf: the file was not checked against a sample bound in an earlier run, which carries the same label" <<<"$OUT"; then
   pass "without a sites file a one-input row under another sample's label is not_checked and marked shared"
 else
   fail "no sites file, shared label: rc=${RC}: $(cat "${TASK}/status.tsv" 2>&1) ${OUT}"
 fi
 vcf "${WORK}/n4.vcf" M P5
 SITES="" row N "$(printf 'N\nM')" -- vcf "${WORK}/n4.vcf" ""; note
-if [ "$RC" -ne 0 ] && grep -q "names sample 'M', which is another sample here" <<<"$OUT"; then
+if [ "$RC" -ne 0 ] && grep -q "ERROR: samplesheet row 1, column vcf: the file names the sample of samplesheet row 2, another row here" <<<"$OUT"; then
   pass "without a sites file the label rules still refuse a roster collision"
 else
   fail "no sites file, roster collision: rc=${RC}: ${OUT}"
@@ -419,7 +433,7 @@ vcf "${WORK}/u1.vcf" U P10
 SITES="" row U "U" -- vcf "${WORK}/u1.vcf" ""; note
 gvcf "${WORK}/u2.vcf" U P10
 row U "U" -- gvcf "${WORK}/u2.vcf" ""; note
-if [ "$RC" -ne 0 ] && grep -qF "the first input of sample 'U' was bound in a run without somalier's sites file, so it has no sketch. Give the first input of sample 'U' again on its row" <<<"$OUT" &&
+if [ "$RC" -ne 0 ] && grep -qF "the first input of samplesheet row 1 was bound in a run without somalier's sites file, so it has no sketch. Give the first input of samplesheet row 1 again on its row" <<<"$OUT" &&
    ! grep -q 'u2.vcf' "${G}/.owngenome-identity/U/binding.json"; then
   pass "with the sites file, an input paired with an anchor that has no sketch is refused"
 else
@@ -448,7 +462,7 @@ printf '##x=1\n' >> "${WORK}/sw2.vcf"
 vcf "${WORK}/sw-other.vcf" SW P6
 printf '##x=1\n' >> "${WORK}/sw-other.vcf"
 SWAP_AFTER_EXTRACT="${WORK}/sw-other.vcf" row SW "SW" -- vcf "${WORK}/sw2.vcf" ""; note
-if [ "$RC" -ne 0 ] && grep -q "ERROR: sample 'SW': .*sw2.vcf, the somalier sites file or a record it is compared with changed while it was being checked; nothing was bound" <<<"$OUT" &&
+if [ "$RC" -ne 0 ] && grep -q "ERROR: samplesheet row 1, column vcf: the file, the somalier sites file or a record it is compared with changed while it was being checked; nothing was bound" <<<"$OUT" &&
    ! grep -q 'sw2.vcf' "${G}/.owngenome-identity/SW/binding.json"; then
   pass "a same-label file replaced between somalier and the binding is refused, and nothing is bound"
 else
@@ -474,7 +488,7 @@ printf '>chr1\nACGT\n' > "${WORK}/ref-other.fa"
 cp "${WORK}/ref.fa" "${WORK}/ref-kept.fa"
 SWAP_REF_AFTER_EXTRACT="${WORK}/ref-other.fa" row RF "RF" -- vcf "${WORK}/rf2.vcf" ""; note
 cp "${WORK}/ref-kept.fa" "${WORK}/ref.fa"
-if [ "$RC" -ne 0 ] && grep -q "ERROR: sample 'RF': .*rf2.vcf, the somalier sites file or a record it is compared with changed while it was being checked; nothing was bound" <<<"$OUT" &&
+if [ "$RC" -ne 0 ] && grep -q "ERROR: samplesheet row 1, column vcf: the file, the somalier sites file or a record it is compared with changed while it was being checked; nothing was bound" <<<"$OUT" &&
    ! grep -q 'rf2.vcf' "${G}/.owngenome-identity/RF/binding.json"; then
   pass "a reference replaced between somalier and the binding is refused, and nothing is bound"
 else
@@ -531,6 +545,99 @@ if [ "$RC" -eq 0 ] && grep -qx $'identity\tsingle_source' "${T2}/M.identity.tsv"
   pass "IDENTITY_BIND's block binds the row, writes the status without a label, and keeps the record private"
 else
   fail "IDENTITY_BIND's block: rc=${RC}: ${OUT} $(cat "${T2}/M.identity.tsv" 2>&1)"
+fi
+
+# --- the sentinel: no line and no log names the sample or its label -------------
+# Every refusal and notice of og identity and identity.sh that a row can
+# reach, run with samples and labels that all carry one token. Nothing they
+# print, and no log they write in the task folder, may hold it: a message
+# names the samplesheet row and column. SENT_OUT gathers what each prints and
+# the logs it leaves.
+SENT=QZSENT7
+SENT_OUT=""
+sent() {
+  local f
+  SENT_OUT="${SENT_OUT}${OUT}"$'\n'
+  for f in "${TASK}"/work/*.log; do
+    if [ -e "$f" ]; then SENT_OUT="${SENT_OUT}$(cat "$f")"$'\n'; fi
+  done
+}
+bam "${WORK}/q1.bam" "${SENT}K"
+{ gzip -dc "${WORK}/q1.bam"; printf '##test_person=Q1\n'; } | gzip -c > "${WORK}/q1p.bam"
+vcf "${WORK}/q1.vcf" "${SENT}K" Q1
+row "${SENT}S" "${SENT}S" -- bam "${WORK}/q1p.bam" "" vcf "${WORK}/q1.vcf" ""; sent
+vcf "${WORK}/q1-other.vcf" "${SENT}K" Q9
+row "${SENT}S" "${SENT}S" -- vcf "${WORK}/q1-other.vcf" ""; sent
+cp "${WORK}/q1p.bam" "${WORK}/q1-as.cram"
+row "${SENT}S" "${SENT}S" -- cram "${WORK}/q1-as.cram" ""; sent
+bam "${WORK}/q2.bam" "${SENT}A" "${SENT}B"
+row "${SENT}2" "${SENT}2" -- bam "${WORK}/q2.bam" ""; sent
+printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t%sA\t%sB\nchr1\t1\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\t0/1\n' \
+  "$SENT" "$SENT" > "${WORK}/q-two.vcf"
+row "${SENT}3" "${SENT}3" -- vcf "${WORK}/q-two.vcf" ""; sent
+vcf "${WORK}/q-swap.vcf" "${SENT}A" Q2
+row "${SENT}B" "$(printf '%sA\n%sB' "$SENT" "$SENT")" -- vcf "${WORK}/q-swap.vcf" ""; sent
+vcf "${WORK}/qv1.vcf" "${SENT}L" QV1
+row "${SENT}V1" "${SENT}V1" -- vcf "${WORK}/qv1.vcf" ""; sent
+vcf "${WORK}/qv2.vcf" "${SENT}L" QV2
+row "${SENT}V2" "${SENT}V2" -- vcf "${WORK}/qv2.vcf" ""; sent
+vcf "${WORK}/qv3.vcf" "${SENT}L" QV1
+row "${SENT}V3" "${SENT}V3" -- vcf "${WORK}/qv3.vcf" ""; sent
+chip "${WORK}/qc1.vcf" "${SENT}C" QC1
+row "${SENT}C1" "${SENT}C1" -- vcf "${WORK}/qc1.vcf" ""; sent
+chip "${WORK}/qc2.vcf" "${SENT}C" QC2
+row "${SENT}C2" "${SENT}C2" -- vcf "${WORK}/qc2.vcf" ""; sent
+vcf "${WORK}/qt1.vcf" "${SENT}T" QT
+vcf "${WORK}/qt2.vcf" "${SENT}T" THIN
+printf '##x=1\n' >> "${WORK}/qt2.vcf"
+row "${SENT}T" "${SENT}T" -- vcf "${WORK}/qt1.vcf" "" vcf "${WORK}/qt2.vcf" ""; sent
+bam "${WORK}/qtb.bam" "${SENT}TB"
+{ gzip -dc "${WORK}/qtb.bam"; printf '##test_person=QTB\n'; } | gzip -c > "${WORK}/qtbp.bam"
+gvcf "${WORK}/qt3.vcf" "${SENT}TB" THIN
+row "${SENT}TB" "${SENT}TB" -- bam "${WORK}/qtbp.bam" "" gvcf "${WORK}/qt3.vcf" ""; sent
+OG_IDENTITY_UNVERIFIED=accept row "${SENT}TB" "${SENT}TB" -- gvcf "${WORK}/qt3.vcf" ""; sent
+vcf "${WORK}/qn1.vcf" "${SENT}N" QN
+SITES="" row "${SENT}N" "${SENT}N" -- vcf "${WORK}/qn1.vcf" ""; sent
+gvcf "${WORK}/qn2.vcf" "${SENT}N" QN
+SITES="" row "${SENT}N" "${SENT}N" -- gvcf "${WORK}/qn2.vcf" ""; sent
+vcf "${WORK}/qv5.vcf" "${SENT}L" QV5
+SITES="" row "${SENT}V5" "${SENT}V5" -- vcf "${WORK}/qv5.vcf" ""; sent
+row "${SENT}N" "${SENT}N" -- gvcf "${WORK}/qn2.vcf" ""; sent
+vcf "${WORK}/qw.vcf" "${SENT}W" QW
+row "${SENT}W" "${SENT}W" -- vcf "${WORK}/qw.vcf" ""; sent
+vcf "${WORK}/qw2.vcf" "${SENT}W" QW
+printf '##x=1\n' >> "${WORK}/qw2.vcf"
+vcf "${WORK}/qw-other.vcf" "${SENT}W" QX
+printf '##x=1\n' >> "${WORK}/qw-other.vcf"
+SWAP_AFTER_EXTRACT="${WORK}/qw-other.vcf" row "${SENT}W" "${SENT}W" -- vcf "${WORK}/qw2.vcf" ""; sent
+vcf "${WORK}/qf.vcf" "${SENT}F" QF
+FAKE_FAIL=extract row "${SENT}F" "${SENT}F" -- vcf "${WORK}/qf.vcf" ""; sent
+row "${SENT}F" "${SENT}F" -- vcf "${WORK}/qf.vcf" ""; sent
+vcf "${WORK}/qf2.vcf" "${SENT}F" QF
+printf '##x=1\n' >> "${WORK}/qf2.vcf"
+FAKE_FAIL=relate row "${SENT}F" "${SENT}F" -- vcf "${WORK}/qf2.vcf" ""; sent
+row "${SENT}F" "${SENT}F" -- vcf "${WORK}/qf2.vcf"; sent
+# Each path ran: the refusals and notices the rows above reach.
+missing=""
+for m in "the file's label is new" "is not the same person as the row's first input" \
+    "was given as a CRAM, but its bytes are a BAM" "has read groups for 2 samples" "holds 2 samples" \
+    "the file names the sample of samplesheet row 1" "the genotypes show two people" \
+    "the file is the same person as a sample bound in an earlier run" "both are chips" \
+    "they share 412 of the 1,000" "too few shared sites" "bound under the identity override" \
+    "the run has no somalier sites file" "which carries the same label" \
+    "was bound in a run without somalier's sites file" "changed while it was being checked" \
+    "somalier extract failed" "somalier relate failed" "takes each input as three words"; do
+  grep -qF "$m" <<<"$SENT_OUT" || missing="${missing} [${m}]"
+done
+if [ -z "$missing" ]; then
+  pass "the sentinel rows reach every refusal and notice they are meant to"
+else
+  fail "the sentinel rows never printed:${missing}"
+fi
+if grep -n "$SENT" <<<"$SENT_OUT"; then
+  fail "a line or a log names a sample or a label (the token ${SENT} above)"
+else
+  pass "no refusal, notice or log names a sample or a label: each names its samplesheet row and column"
 fi
 
 # --- what the lines may print -----------------------------------------------------

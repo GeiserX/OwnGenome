@@ -13,8 +13,8 @@
 use std::io::{self, BufRead, Read};
 use std::path::Path;
 
-use crate::IdentityError;
 use crate::label::Role;
+use crate::{At, IdentityError};
 
 /// A header longer than this is refused: no real BAM or VCF header comes
 /// near it, and the check reads the header into memory.
@@ -31,10 +31,13 @@ pub enum Format {
     Cram,
     /// A VCF with no gVCF reference blocks.
     Vcf,
-    /// A VCF with reference blocks: a `##GVCFBlock` header line, or a record
-    /// whose ALT is `<*>`, `<NON_REF>` or `.` and whose INFO has `END=`
-    /// (the rule `GVCF_PRECHECK` applies), among its first
-    /// [`GVCF_RECORDS`] records.
+    /// A VCF with reference blocks: a record whose ALT is `<*>`, `<NON_REF>`
+    /// or `.` and whose INFO has `END=` (the rule `GVCF_PRECHECK` applies),
+    /// among its first [`GVCF_RECORDS`] records. Only records count: a
+    /// `##GVCFBlock` header line is a claim a file can keep after its
+    /// blocks were removed, so it never makes a file a gVCF here. (The
+    /// PharmCAT check in `VCF_PRECHECK` still reads it, as a hint that
+    /// refuses; it never gives a file a coverage it lacks.)
     Gvcf,
 }
 
@@ -63,8 +66,10 @@ impl Format {
     }
 }
 
-fn cannot(path: &Path) -> impl Fn(io::Error) -> IdentityError + '_ {
-    move |e| IdentityError::Io(format!("cannot read the header of {}: {e}", path.display()))
+/// A file whose header cannot be read. The message names no path: a file
+/// name is often the sample's name.
+fn cannot(_path: &Path) -> impl Fn(io::Error) -> IdentityError {
+    move |e| IdentityError::Io(format!("cannot read the file's header: {e}"))
 }
 
 /// What the first bytes of a file are, as htslib tells its formats apart
@@ -110,15 +115,16 @@ pub fn detect(path: &Path) -> Result<(Format, String), IdentityError> {
     let head = r.fill_buf().map_err(&fail)?;
     if head.starts_with(b"#") {
         let text = vcf(&mut r).map_err(&fail)?;
-        let blocks = text.lines().any(|l| l.starts_with("##GVCFBlock"))
-            || reference_blocks(&mut r).map_err(&fail)?;
-        let f = if blocks { Format::Gvcf } else { Format::Vcf };
+        let f = if reference_blocks(&mut r).map_err(&fail)? {
+            Format::Gvcf
+        } else {
+            Format::Vcf
+        };
         return Ok((f, text));
     }
-    Err(IdentityError::Io(format!(
-        "{}: its bytes are not a BAM, a CRAM or a VCF",
-        path.display()
-    )))
+    Err(IdentityError::Io(
+        "the file's bytes are not a BAM, a CRAM or a VCF".to_owned(),
+    ))
 }
 
 /// A gVCF reference block among the next [`GVCF_RECORDS`] records.
@@ -151,7 +157,7 @@ fn reference_blocks(r: &mut dyn BufRead) -> io::Result<bool> {
 /// or it is refused as stale; for any other file it is refused. Either way
 /// the header returned is the file's own.
 pub fn of(
-    sample: &str,
+    at: &At,
     path: &Path,
     role: Role,
     cram_header: Option<&str>,
@@ -159,21 +165,18 @@ pub fn of(
     let (format, text) = detect(path)?;
     if format != Format::of_role(role) {
         return Err(IdentityError::WrongFormat {
-            sample: sample.to_owned(),
-            input: path.display().to_string(),
+            at: at.clone(),
             given: Format::of_role(role).as_str(),
             found: format.as_str(),
         });
     }
     match cram_header {
         Some(_) if format != Format::Cram => Err(IdentityError::Io(format!(
-            "sample '{sample}': {}: --header is read for a CRAM only; og reads the header of this {} itself",
-            path.display(),
+            "{at}: --header is read for a CRAM only; og reads the header of this {} itself",
             format.as_str()
         ))),
         Some(h) if read_groups(h) != read_groups(&text) => Err(IdentityError::Io(format!(
-            "sample '{sample}': {}: the --header given for this CRAM names other read-group samples than the CRAM's own header; nothing was bound. og reads a CRAM's header itself: leave --header out, or make it again with samtools view -H",
-            path.display()
+            "{at}: the --header given for this CRAM names other read-group samples than the CRAM's own header; nothing was bound. og reads a CRAM's header itself: leave --header out, or make it again with samtools view -H"
         ))),
         _ => Ok((format, text)),
     }
@@ -371,7 +374,7 @@ mod tests {
     fn a_gzipped_vcf_header_stops_at_chrom() {
         let text = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tKIT1\nchr1\t1\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\n";
         let p = tmp("a.vcf.gz", &gz(text.as_bytes()));
-        let (f, h) = of("S", &p, Role::Vcf, None).unwrap();
+        let (f, h) = of(&At::default(), &p, Role::Vcf, None).unwrap();
         assert_eq!(f, Format::Vcf);
         assert_eq!(
             h,
@@ -390,12 +393,12 @@ mod tests {
         raw.extend_from_slice(&0u32.to_le_bytes());
         let p = tmp("a.bam", &gz(&raw));
         assert_eq!(
-            of("S", &p, Role::Bam, None).unwrap(),
+            of(&At::default(), &p, Role::Bam, None).unwrap(),
             (Format::Bam, sam.to_owned())
         );
         let not_bam = tmp("b.bam", &gz(b"##fileformat=VCFv4.2\n#CHROM\n"));
         assert!(matches!(
-            of("S", &not_bam, Role::Bam, None),
+            of(&At::default(), &not_bam, Role::Bam, None),
             Err(IdentityError::WrongFormat { found: "VCF", .. })
         ));
         let _ = std::fs::remove_file(p);
@@ -420,9 +423,12 @@ mod tests {
         // pass (an added @PG line, as samtools view -H writes, is no
         // read group), others are refused as stale.
         let pg = format!("{sam}@PG\tID:samtools\n");
-        assert_eq!(of("S", &p, Role::Cram, Some(&pg)).unwrap().1, sam);
+        assert_eq!(
+            of(&At::default(), &p, Role::Cram, Some(&pg)).unwrap().1,
+            sam
+        );
         let stale = "@HD\tVN:1.6\n@RG\tID:a\tSM:OTHER\n";
-        let e = of("S", &p, Role::Cram, Some(stale))
+        let e = of(&At::default(), &p, Role::Cram, Some(stale))
             .unwrap_err()
             .to_string();
         assert!(e.contains("names other read-group samples"), "{e}");
@@ -482,8 +488,14 @@ mod tests {
             kind("block.vcf.gz", format!("{head}{call}{block}")),
             Format::Gvcf
         );
+        // A ##GVCFBlock header line with no block record is a claim, not a
+        // block: the file is a variants-only VCF.
         let named = head.replacen("#CHROM", "##GVCFBlock0-1=minGQ=0\n#CHROM", 1);
-        assert_eq!(kind("named.vcf.gz", format!("{named}{call}")), Format::Gvcf);
+        assert_eq!(kind("named.vcf.gz", format!("{named}{call}")), Format::Vcf);
+        assert_eq!(
+            kind("named-block.vcf.gz", format!("{named}{call}{block}")),
+            Format::Gvcf
+        );
         // A block with no END is a call, not a block.
         let no_end = block.replace("END=9", ".");
         assert_eq!(kind("noend.vcf.gz", format!("{head}{no_end}")), Format::Vcf);

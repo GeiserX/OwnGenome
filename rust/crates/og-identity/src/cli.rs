@@ -36,7 +36,13 @@
 //!   one person's genotypes under two rows. Then a
 //!   `token<TAB>T` line; `decide` takes the token and reads their pairs
 //!   tables (`--pairs A:B=FILE`).
-//! - `compare` prints the verdict of one `somalier relate` pairs table.
+//! - `compare` prints the verdict of one `somalier relate` pairs table, as
+//!   [`crate::pair::pair_status`] gives it for two dense inputs.
+//! - `exact-sketch --input VCF --sites FILE --sketch FILE --prefix P` keeps
+//!   a variants-only VCF's sketch to the VCF's exact panel calls and marks
+//!   its name ([`crate::exact`]): `scripts/lib/identity.sh` runs it after
+//!   `somalier extract`, and `bind` refuses a VCF's sketch without it.
+//!   Prints `zeroed<TAB>N`.
 //! - `cpsr-id NAME` prints the `--sample_id` CPSR gets for a sample
 //!   ([`evidence::cpsr_id`]): `bin/cpsr_sample_id` prints it, so the
 //!   producer and the output check use one rule.
@@ -50,10 +56,14 @@
 //!   `WHAT<TAB>FORM<TAB>PATH<TAB>DIGEST` line each, then the fingerprint:
 //!   the index htslib opens, the reference and its `.fai`, the sites query.
 //!   `tests/test_identity_somalier_index.sh` holds it to the pinned somalier.
-//! - `format --input FILE [--role R] [--sample S]` prints `format<TAB>R`,
-//!   the role the input's bytes are (`bam`, `cram`, `vcf` or `gvcf`), and
-//!   with `--role` refuses a role the bytes contradict: Nextflow asks it of
-//!   each samplesheet file before it routes or converts the file.
+//! - `format --input FILE [--role R] [--row N] [--column C]` prints
+//!   `format<TAB>R`, the role the input's bytes are (`bam`, `cram`, `vcf`
+//!   or `gvcf`), and with `--role` refuses a role the bytes contradict,
+//!   naming the samplesheet row and column: Nextflow asks it of each
+//!   samplesheet file before it routes or converts the file.
+//! - `plan` and `bind` take `--column C`, the samplesheet column the input
+//!   came from (else its role), and name the row by its place in
+//!   `--roster`: no message names a sample, a label or a path.
 //! - `--assay wgs|exome` is a claim og cannot check, and it changes
 //!   nothing: what a sketch knows of the sites an input did not call is
 //!   read from the bytes (a BAM's or CRAM's reads, a gVCF's reference
@@ -75,9 +85,11 @@ use crate::IdentityError;
 use crate::bind::{self, Evidence, Policy, Request};
 use crate::cohort;
 use crate::evidence;
-use crate::genotype::{self, Verdict as Gt};
+use crate::exact;
+use crate::genotype::{Kind, Pairing};
 use crate::header;
 use crate::label::{Role, Verdict};
+use crate::pair::{self, PairStatus, pair_status};
 use crate::record;
 
 pub const USAGE: &str = "usage: og identity plan --genome-dir DIR --sample S --role bam|cram|vcf|gvcf --input FILE [--header FILE] [--roster FILE]
@@ -89,17 +101,20 @@ pub const USAGE: &str = "usage: og identity plan --genome-dir DIR --sample S --r
        og identity cohort decide --genome-dir DIR --roster FILE --sites FILE|--no-sites --token T [--pairs A:B=PAIRS.tsv]...
                         [--allow-unverified]
        og identity compare PAIRS.tsv
+       og identity exact-sketch --input VCF --sites FILE --sketch FILE --prefix P
        og identity cpsr-id NAME
        og identity roster FILE
        og identity anchor-role --genome-dir DIR --sample S
        og identity evidence --input FILE [--reference FASTA] [--sites FILE]
-       og identity format --input FILE [--role bam|cram|vcf|gvcf] [--sample S]
+       og identity format --input FILE [--role bam|cram|vcf|gvcf] [--row N] [--column C]
 ";
 
 #[derive(Default)]
 struct Args {
     genome_dir: Option<PathBuf>,
     sample: Option<String>,
+    row: Option<usize>,
+    column: Option<String>,
     role: Option<Role>,
     input: Option<PathBuf>,
     header: Option<PathBuf>,
@@ -107,6 +122,7 @@ struct Args {
     run: Option<String>,
     reference: Option<PathBuf>,
     sketch: Option<PathBuf>,
+    prefix: Option<String>,
     pairs: Vec<(String, PathBuf)>,
     token: Option<String>,
     allow_unverified: bool,
@@ -136,6 +152,15 @@ fn parse(verb: &str, args: &[String]) -> Result<Args, String> {
         match flag {
             "--genome-dir" => a.genome_dir = Some(v.into()),
             "--sample" => a.sample = Some(v),
+            // Where the input sits, for the messages: the samplesheet row
+            // (else its place in --roster) and column (else the role).
+            "--row" if verb == "format" => {
+                a.row = Some(
+                    v.parse()
+                        .map_err(|_| format!("--row needs a number, not '{v}'"))?,
+                );
+            }
+            "--column" if matches!(verb, "plan" | "bind" | "format") => a.column = Some(v),
             "--role" => {
                 a.role = Some(Role::parse(&v).ok_or_else(|| format!("unknown role '{v}'"))?);
             }
@@ -149,7 +174,8 @@ fn parse(verb: &str, args: &[String]) -> Result<Args, String> {
             "--reference" if matches!(verb, "plan" | "bind" | "evidence") => {
                 a.reference = Some(v.into())
             }
-            "--sketch" if verb == "bind" => a.sketch = Some(v.into()),
+            "--sketch" if verb == "bind" || verb == "exact-sketch" => a.sketch = Some(v.into()),
+            "--prefix" if verb == "exact-sketch" => a.prefix = Some(v),
             "--extract-sites" if verb == "plan" || verb == "bind" => {
                 a.extract_sites = Some(v.into())
             }
@@ -171,9 +197,11 @@ fn parse(verb: &str, args: &[String]) -> Result<Args, String> {
     Ok(a)
 }
 
-fn read_text(p: &Path) -> Result<String, IdentityError> {
+/// The text of `p`. A failure names what the file is (`what`), never its
+/// path: a path often holds the sample's name.
+fn read_text(p: &Path, what: &str) -> Result<String, IdentityError> {
     std::fs::read_to_string(p)
-        .map_err(|e| IdentityError::Io(format!("cannot read {}: {e}", p.display())))
+        .map_err(|e| IdentityError::Io(format!("cannot read the {what}: {e}")))
 }
 
 /// The run's panel digest: `--sites FILE` or `--no-sites`, one of them.
@@ -189,7 +217,7 @@ fn active_panel(a: &Args) -> Result<Option<String>, Result<IdentityError, String
 fn tables(list: &[(String, PathBuf)]) -> Result<BTreeMap<String, String>, IdentityError> {
     let mut out = BTreeMap::new();
     for (k, f) in list {
-        out.insert(k.clone(), read_text(f)?);
+        out.insert(k.clone(), read_text(f, "somalier pairs table")?);
     }
     Ok(out)
 }
@@ -222,11 +250,11 @@ fn request_parts(
     need(a.role.is_some(), "--role")?;
     need(a.input.is_some(), "--input")?;
     let header = match &a.header {
-        Some(h) => Some(read_text(h).map_err(Ok)?),
+        Some(h) => Some(read_text(h, "header given with --header").map_err(Ok)?),
         None => None,
     };
     let roster = match &a.roster {
-        Some(r) => Some(read_text(r).map_err(Ok)?),
+        Some(r) => Some(read_text(r, "roster").map_err(Ok)?),
         None => None,
     };
     Ok((header, roster))
@@ -248,7 +276,7 @@ fn run(
         let [file] = args else {
             return Err(Err("roster takes one file".into()));
         };
-        let text = read_text(Path::new(file)).map_err(Ok)?;
+        let text = read_text(Path::new(file), "roster").map_err(Ok)?;
         for name in evidence::roster(&text) {
             let _ = writeln!(out, "{name}");
         }
@@ -295,31 +323,61 @@ fn run(
         };
         let format = match a.role {
             Some(role) => {
-                let sample = a.sample.as_deref().unwrap_or("-");
-                header::of(sample, input, role, None).map_err(Ok)?.0
+                let at = crate::At {
+                    row: a.row,
+                    column: Some(a.column.clone().unwrap_or_else(|| role.as_str().to_owned())),
+                };
+                header::of(&at, input, role, None).map_err(Ok)?.0
             }
             None => header::detect(input).map_err(Ok)?.0,
         };
         let _ = writeln!(out, "format\t{}", Role::of_format(format).as_str());
         return Ok(());
     }
+    if verb == "exact-sketch" {
+        let a = parse(verb, args).map_err(Err)?;
+        let (Some(input), Some(sites), Some(sketch), Some(prefix)) =
+            (&a.input, &a.sites, &a.sketch, &a.prefix)
+        else {
+            return Err(Err(
+                "exact-sketch takes --input VCF --sites FILE --sketch FILE --prefix P".into(),
+            ));
+        };
+        if header::detect(input).map_err(Ok)?.0 != header::Format::Vcf {
+            return Err(Err(
+                "exact-sketch reads a VCF without reference blocks only".into(),
+            ));
+        }
+        let n = exact::exact_sketch(input, sites, sketch, prefix).map_err(Ok)?;
+        let _ = writeln!(out, "zeroed\t{n}");
+        return Ok(());
+    }
     if verb == "compare" {
         let [file] = args else {
             return Err(Err("compare takes one pairs table".into()));
         };
-        let v = genotype::from_pairs(&read_text(Path::new(file)).map_err(Ok)?).map_err(Ok)?;
-        let rel = match v {
-            Gt::Same { relatedness, .. } | Gt::Different { relatedness, .. } => {
-                format!("{relatedness:.4}")
+        // The status of the table's pair as two dense inputs: the verb
+        // knows no kinds, so the thin rule of a variants-only VCF never
+        // applies here.
+        let text = read_text(Path::new(file), "somalier pairs table").map_err(Ok)?;
+        let status = pair_status(pair::Evidence {
+            own: true,
+            kinds: (Kind::Dense, Kind::Dense),
+            pairing: Pairing::Relate,
+            table: Some(&text),
+        })
+        .map_err(Ok)?;
+        let (word, rel, sites) = match status {
+            PairStatus::Same { relatedness, sites } => ("same", format!("{relatedness:.4}"), sites),
+            PairStatus::Different { relatedness, sites } => {
+                ("different", format!("{relatedness:.4}"), sites)
             }
-            Gt::Inconclusive { .. } => "NA".into(),
+            PairStatus::Unsure { sites, .. } => ("inconclusive", "NA".into(), sites.unwrap_or(0)),
+            PairStatus::Chips | PairStatus::NotChecked(_) => {
+                unreachable!("two dense inputs, related")
+            }
         };
-        let _ = writeln!(
-            out,
-            "verdict\t{}\nrelatedness\t{rel}\nsites\t{}",
-            v.word(),
-            v.sites()
-        );
+        let _ = writeln!(out, "verdict\t{word}\nrelatedness\t{rel}\nsites\t{sites}");
         return Ok(());
     }
     if verb == "cohort" {
@@ -336,6 +394,7 @@ fn run(
         input: a.input.as_deref().expect("checked"),
         cram_header: header_text.as_deref(),
         roster: roster.as_deref(),
+        column: a.column.as_deref(),
         run: &run_id,
         reference: a.reference.as_deref(),
         sites: a.extract_sites.as_deref().or(a.sites.as_deref()),
@@ -401,7 +460,7 @@ fn run_cohort(args: &[String], out: &mut dyn Write) -> Result<(), Result<Identit
     let (Some(genome), Some(roster)) = (&a.genome_dir, &a.roster) else {
         return Err(Err("--genome-dir and --roster are required".into()));
     };
-    let roster = evidence::roster(&read_text(roster).map_err(Ok)?);
+    let roster = evidence::roster(&read_text(roster, "roster").map_err(Ok)?);
     let active = active_panel(&a)?;
     let pairs = cohort::plan(genome, &roster, active.as_deref()).map_err(Ok)?;
     let token = cohort::token(&pairs, active.as_deref());
@@ -461,7 +520,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let Some(verb) = args.first().map(String::as_str) else {
         let _ = writeln!(
             err,
-            "{USAGE}og identity: error: a verb is required (plan, bind, cohort, compare, cpsr-id, roster, anchor-role, evidence or format)"
+            "{USAGE}og identity: error: a verb is required (plan, bind, cohort, compare, exact-sketch, cpsr-id, roster, anchor-role, evidence or format)"
         );
         return 2;
     };
@@ -475,6 +534,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             | "bind"
             | "cohort"
             | "compare"
+            | "exact-sketch"
             | "cpsr-id"
             | "roster"
             | "anchor-role"

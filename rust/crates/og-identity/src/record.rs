@@ -112,8 +112,7 @@ pub struct Stamp {
 
 impl Stamp {
     pub fn of(path: &Path, header: &[u8]) -> Result<Stamp, IdentityError> {
-        let fail =
-            |e: std::io::Error| IdentityError::Io(format!("cannot read {}: {e}", path.display()));
+        let fail = |e: std::io::Error| IdentityError::Io(format!("cannot read the file: {e}"));
         let mut f = fs::File::open(path).map_err(fail)?;
         let mut h = Sha256::new();
         let mut buf = vec![0u8; 1 << 20];
@@ -213,6 +212,13 @@ fn sites(path: &Path, strip: bool) -> Result<Vec<(String, u64, String, String)>,
     Ok(out)
 }
 
+/// The sites of a sites file in the order somalier keeps them, each
+/// contig named as written: the order of a sketch's counts
+/// ([`crate::exact`]).
+pub fn sites_in_order(path: &Path) -> Result<Vec<(String, u64, String, String)>, IdentityError> {
+    sites(path, false)
+}
+
 fn digest_sites(tag: &str, sites: &[(String, u64, String, String)]) -> String {
     let mut h = Sha256::new();
     h.update(format!("{tag}\n").as_bytes());
@@ -262,12 +268,12 @@ impl Binding {
     pub fn load(genome_dir: &Path, sample: &str) -> Result<Binding, IdentityError> {
         let path = dir(genome_dir, sample).join("binding.json");
         match fs::read_to_string(&path) {
+            // The record's path carries the sample's name: never printed.
             Ok(text) => Binding::from_json(&text, sample)
-                .map_err(|e| IdentityError::Io(format!("{}: {e}", path.display()))),
+                .map_err(|e| IdentityError::Io(format!("an unreadable identity record: {e}"))),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Binding::new(sample)),
             Err(e) => Err(IdentityError::Io(format!(
-                "cannot read {}: {e}",
-                path.display()
+                "cannot read an identity record: {e}"
             ))),
         }
     }
@@ -392,7 +398,7 @@ impl Binding {
         }
         let declared = text_of(o, "declared")?;
         if declared != sample {
-            return Err(format!("the record is for '{declared}', not '{sample}'"));
+            return Err("the record is another sample's".to_owned());
         }
         let list = |k: &str| -> Result<Vec<Map<String, Value>>, String> {
             o.get(k)
@@ -515,9 +521,9 @@ fn make_private_dir(d: &Path) -> Result<(), IdentityError> {
     match b.create(d) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        // The folder's path carries the sample's name: never printed.
         Err(e) => Err(IdentityError::Io(format!(
-            "cannot create {}: {e}",
-            d.display()
+            "cannot create the identity record's folder: {e}"
         ))),
     }
 }

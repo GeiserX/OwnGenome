@@ -99,11 +99,17 @@ fn renamed(text: &str, a: &str, b: &str) -> String {
 }
 
 /// `e` made under `p`, as `identity_check` makes it: the sketch stores a
-/// name that starts with the plan's prefix, and each table names that
-/// sketch and the planned anchor's.
+/// name that starts with the plan's prefix (and, for a VCF without
+/// reference blocks, the mark `og identity exact-sketch` adds), and each
+/// table names that sketch and the planned anchor's.
 fn made_under(p: &bind::Plan, e: &mut Evidence) {
     e.token = p.token.clone();
-    let id = format!("{}input", p.sketch_prefix());
+    let mark = if matches!(p.kind, Kind::Vcf | Kind::Chip) {
+        og_identity::exact::MARK
+    } else {
+        ""
+    };
+    let id = format!("{}{mark}input", p.sketch_prefix());
     if let Some(s) = &e.sketch {
         fs::write(s, sketch_bytes(&id)).unwrap();
     }
@@ -228,6 +234,7 @@ fn req<'a>(
         input,
         cram_header: (role == Role::Cram).then_some(header),
         roster: None,
+        column: None,
         run: "run1",
         reference: None,
         sites: Some(&g.sites[0]),
@@ -307,8 +314,8 @@ fn a_bam_with_two_samples_in_its_read_groups_is_refused() {
     assert!(matches!(e, IdentityError::TwoSamples { .. }));
     assert!(
         e.to_string().contains(
-            "has read groups for 2 samples (HG002, HG003). Split it with 'samtools split'"
-        ),
+            "column bam: the file has read groups for 2 samples. Split it with 'samtools split'"
+        ) && !e.to_string().contains("HG00"),
         "{e}"
     );
     // Nothing is written on a refusal.
@@ -361,8 +368,14 @@ fn a_label_that_is_another_rows_declared_name_is_refused() {
     let mut r = req(&g, "B", Role::Vcf, &f, &h);
     r.roster = Some("sample\nA\nB\n");
     let e = bind::plan(&r).unwrap_err();
-    assert!(matches!(e, IdentityError::Transposed { ref other, .. } if other == "A"));
-    assert!(e.to_string().contains("names sample 'A', which is another sample here. Check that the two samples' files are not swapped."), "{e}");
+    assert!(matches!(
+        e,
+        IdentityError::Transposed {
+            other: og_identity::Other::Row(_),
+            ..
+        }
+    ));
+    assert!(e.to_string().contains("the file names the sample of samplesheet row 2, another row here. Check that the two rows' files are not swapped."), "{e}");
 }
 
 #[test]
@@ -433,7 +446,9 @@ fn a_new_vendor_label_becomes_a_logged_alias() {
     assert_eq!(o.verdict, Verdict::NewAlias);
     assert_eq!(
         o.notices,
-        ["NOTICE: sample 'B': binding input label 'KIT123' as an alias of 'B'"]
+        [
+            "NOTICE: a samplesheet row, column vcf: the file's label is new; it is kept as an alias of the row's sample"
+        ]
     );
     let b = Binding::load(&g.dir, "B").unwrap();
     assert_eq!(
@@ -513,9 +528,7 @@ fn a_second_input_of_the_same_person_is_bound_and_another_person_is_refused() {
     .unwrap_err();
     assert_eq!(
         e.to_string(),
-        "sample 'S': ".to_string()
-            + &fv.display().to_string()
-            + " is not the same person as the sample's first input (relatedness 0.08 over 6,412 sites; 0.9 needed). Give S's own file."
+        "a samplesheet row, column vcf: the file is not the same person as the row's first input (relatedness 0.08 over 6,412 sites; 0.9 needed). Give the row's own file."
     );
     // A relative is refused too.
     assert!(matches!(
@@ -621,7 +634,7 @@ fn a_variants_only_vcf_under_the_minimum_of_called_sites_is_not_checked() {
         "{w}"
     );
     assert!(
-        w.contains("Give the sample's gVCF, BAM or CRAM for a full check"),
+        w.contains("Give the gVCF, BAM or CRAM for a full check"),
         "{w}"
     );
     // Another person's genotypes under the minimum: still not refused.
@@ -683,11 +696,11 @@ fn without_a_sites_file_a_pairing_is_accepted_as_not_checked() {
     let w = o
         .notices
         .iter()
-        .find(|n| n.starts_with("WARNING: sample 'S': "))
+        .find(|n| n.starts_with("WARNING: a samplesheet row, column vcf: "))
         .unwrap_or_else(|| panic!("{:?}", o.notices));
     assert!(
         w.contains(
-            "was not checked against the sample's first input: the run has no somalier sites file"
+            "was not checked against the row's first input: the run has no somalier sites file"
         ),
         "{w}"
     );
@@ -768,7 +781,7 @@ fn an_anchor_bound_without_sites_file_is_never_paired_unchecked() {
     assert!(unsketched(&e), "{e}");
     assert!(
         e.to_string()
-            .contains("Give the first input of sample 'S' again on its row in this run"),
+            .contains("Give the first input of a samplesheet row again on its row in this run"),
         "{e}"
     );
     assert_eq!(Binding::load(&g.dir, "S").unwrap().inputs.len(), 1);
@@ -863,7 +876,7 @@ fn two_people_with_the_same_vendor_label_are_both_accepted() {
     assert_eq!(o.status, Status::SingleSource);
     assert!(
         o.notices[0].contains(
-            "input label 'sample1' is also a label of 'A'; the genotypes show two people"
+            "the file's label is also a label of a sample bound in an earlier run, which carries the same label; the genotypes show two people"
         ),
         "{:?}",
         o.notices
@@ -894,10 +907,10 @@ fn a_shared_label_on_the_same_person_as_the_other_sample_is_refused() {
         &ev(Some(g.sketch("b.somalier")), &[("A", "same.pairs.tsv")]),
     )
     .unwrap_err();
-    assert!(matches!(e, IdentityError::SameAsOther { ref other, .. } if other == "A"));
+    assert!(matches!(e, IdentityError::SameAsOther { .. }));
     assert!(
         e.to_string()
-            .contains("is the same person as sample 'A' (relatedness 0.98 over 6,412 sites)"),
+            .contains("is the same person as a sample bound in an earlier run (relatedness 0.98 over 6,412 sites)"),
         "{e}"
     );
     // Cannot tell: refused unless overridden (question 1).
@@ -1206,7 +1219,13 @@ fn a_saved_alias_does_not_beat_a_row_of_this_run() {
     r.roster = Some("A\nB\n");
     let e = bind::plan(&r).unwrap_err();
     assert!(
-        matches!(e, IdentityError::Transposed { ref other, .. } if other == "B"),
+        matches!(
+            e,
+            IdentityError::Transposed {
+                other: og_identity::Other::Row(_),
+                ..
+            }
+        ),
         "{e}"
     );
     assert!(bind_now(&r, &ev(None, &[])).is_err());
@@ -1472,10 +1491,7 @@ fn one_person_with_reciprocal_dropout_is_one_person_to_the_binding() {
         ),
     )
     .unwrap_err();
-    assert!(
-        matches!(e, IdentityError::SameAsOther { ref other, .. } if other == "A"),
-        "{e}"
-    );
+    assert!(matches!(e, IdentityError::SameAsOther { .. }), "{e}");
     assert!(!record::dir(&g.dir, "B").join("binding.json").exists());
     // Two people on the same partly covered files: the sites both called
     // differ, so both rows keep the label.
@@ -1638,10 +1654,7 @@ fn a_label_shared_without_sites_is_refused_once_the_run_shows_one_person() {
         &ev(Some(g.sketch("b.somalier")), &[("A", "same.pairs.tsv")]),
     )
     .unwrap_err();
-    assert!(
-        matches!(e, IdentityError::SameAsOther { ref other, .. } if other == "A"),
-        "{e}"
-    );
+    assert!(matches!(e, IdentityError::SameAsOther { .. }), "{e}");
     // The same under the override: a pairing kept under it settles nothing,
     // so a run without it compares again.
     let (g, f, h) = shared_without_sites("shared-override-one");
@@ -1712,10 +1725,7 @@ fn a_settlement_covers_only_the_input_it_was_made_for() {
         ),
     )
     .unwrap_err();
-    assert!(
-        matches!(e, IdentityError::SameAsOther { ref other, .. } if other == "A"),
-        "{e}"
-    );
+    assert!(matches!(e, IdentityError::SameAsOther { .. }), "{e}");
 }
 
 /// A and B share the vendor label "sample1" and were settled as two
@@ -1770,10 +1780,7 @@ fn a_bound_input_is_compared_again_once_the_holders_anchor_changes() {
         &ev(Some(g.sketch("b.somalier")), &[("A", "same.pairs.tsv")]),
     )
     .unwrap_err();
-    assert!(
-        matches!(e, IdentityError::SameAsOther { ref other, .. } if other == "A"),
-        "{e}"
-    );
+    assert!(matches!(e, IdentityError::SameAsOther { .. }), "{e}");
     // Two people: settled against A's new anchor, then reused.
     let (g, f, h) = settled_pair("reuse-anchor-two");
     replace_anchor(&g, "A");
@@ -1832,10 +1839,7 @@ fn a_bound_input_is_compared_with_a_holder_that_came_since() {
         &ev(Some(g.sketch("b.somalier")), &[("C", "same.pairs.tsv")]),
     )
     .unwrap_err();
-    assert!(
-        matches!(e, IdentityError::SameAsOther { ref other, .. } if other == "C"),
-        "{e}"
-    );
+    assert!(matches!(e, IdentityError::SameAsOther { .. }), "{e}");
     // C is another person: B settles with C as well, and is reused after.
     let (g, f, h) = settled_pair("reuse-new-holder-two");
     let fc = g.input("c.vcf", &format!("{h} C's kit"));
@@ -1878,7 +1882,7 @@ fn without_sites_a_bound_input_shows_a_holder_that_came_since_as_not_checked() {
     assert!(
         o.notices
             .iter()
-            .any(|n| n.contains("was not checked against sample 'C'")),
+            .any(|n| n.contains("was not checked against a sample bound in an earlier run")),
         "{:?}",
         o.notices
     );
@@ -1918,7 +1922,7 @@ fn a_stale_pairs_table_with_a_current_token_is_refused() {
     assert!(matches!(err, IdentityError::Stale { .. }), "{err}");
     assert!(
         err.to_string()
-            .contains("the somalier pairs table for sample 'S' given for"),
+            .contains("the somalier pairs table for the row's first input given for"),
         "{err}"
     );
     // The input's sketch, but another anchor's.
@@ -1951,7 +1955,7 @@ fn a_sketch_made_under_another_plan_is_refused() {
     stale.sketch = Some(other);
     let err = bind::bind(&r, &stale).unwrap_err();
     assert!(
-        matches!(err, IdentityError::Stale { ref what, .. } if what == "sketch"),
+        matches!(err, IdentityError::Stale { with: None, .. }),
         "{err}"
     );
     // A first input's sketch from another plan never becomes the anchor.
@@ -2075,10 +2079,7 @@ fn a_declared_name_another_sample_holds_is_compared_and_the_same_person_refused(
         &ev(Some(g.sketch("k.somalier")), &[("A", "same.pairs.tsv")]),
     )
     .unwrap_err();
-    assert!(
-        matches!(err, IdentityError::SameAsOther { ref other, .. } if other == "A"),
-        "{err}"
-    );
+    assert!(matches!(err, IdentityError::SameAsOther { .. }), "{err}");
 }
 
 #[test]
@@ -2171,7 +2172,13 @@ fn a_roster_row_named_sample_is_another_rows_name() {
     r.roster = Some("A\nsample\n");
     let e = bind::plan(&r).unwrap_err();
     assert!(
-        matches!(e, IdentityError::Transposed { ref other, .. } if other == "sample"),
+        matches!(
+            e,
+            IdentityError::Transposed {
+                other: og_identity::Other::Row(_),
+                ..
+            }
+        ),
         "{e}"
     );
 }
@@ -2427,4 +2434,122 @@ fn a_file_is_bound_as_what_its_bytes_are() {
         })
     ));
     assert!(!g.dir.join(PRIVATE_DIR).join("S").exists());
+}
+
+#[test]
+fn a_gvcfblock_header_line_alone_never_makes_a_file_dense() {
+    // rv54: identical call rows, one file with a stale ##GVCFBlock header
+    // line and no reference block. Its bytes are a variants-only VCF: at
+    // 412 called sites it is not checked. Given as a gVCF it is refused
+    // (the bytes are a VCF). An authentic gVCF, with a reference block,
+    // is dense: at 412 sites it is inconclusive, refused.
+    let thin = data("thin.pairs.tsv");
+    assert!(thin.contains("\t412\t"), "the thin table holds 412 sites");
+    let bind_second = |tag: &str, role: Role, header: &str| {
+        let g = Genome::new(tag);
+        let bam = bam_header(&["S"]);
+        let fb = g.input("s.bam", &bam);
+        bind_now(
+            &req(&g, "S", Role::Bam, &fb, &bam),
+            &ev(Some(g.sketch("s.somalier")), &[]),
+        )
+        .unwrap();
+        let f = g.input("s.vcf", "chr1\t5\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n");
+        let r = req(&g, "S", role, &f, header);
+        let fmt = og_identity::header::detect(&f).unwrap().0;
+        let out = bind_now(
+            &r,
+            &ev(Some(g.sketch("v.somalier")), &[("S", "thin.pairs.tsv")]),
+        );
+        (fmt, out)
+    };
+    let stale = vcf_header("S").replacen(
+        "#CHROM",
+        "##GVCFBlock0-20=minGQ=0(inclusive),maxGQ=20(exclusive)\n#CHROM",
+        1,
+    );
+    let (fmt, o) = bind_second("stale-gvcfblock", Role::Vcf, &stale);
+    assert_eq!(fmt, og_identity::header::Format::Vcf);
+    let o = o.unwrap();
+    assert_eq!(o.status, Status::NotChecked);
+    assert!(
+        o.notices.join("\n").contains("they share 412 of the 1,000"),
+        "{:?}",
+        o.notices
+    );
+    // The same file given as a gVCF: its bytes say otherwise.
+    let g = Genome::new("stale-gvcfblock-role");
+    let f = g.input(
+        "s.vcf",
+        &format!("{stale}chr1\t5\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n"),
+    );
+    let e = og_identity::header::of(&og_identity::At::default(), &f, Role::Gvcf, None).unwrap_err();
+    assert!(
+        matches!(e, IdentityError::WrongFormat { found: "VCF", .. }),
+        "{e}"
+    );
+    // The control: the same rows behind a reference block.
+    let (fmt, o) = bind_second("authentic-gvcf", Role::Gvcf, &vcf_header("S"));
+    assert_eq!(fmt, og_identity::header::Format::Gvcf);
+    assert!(
+        matches!(
+            o,
+            Err(IdentityError::Unverified {
+                why: Unsure::Sites(412),
+                ..
+            })
+        ),
+        "{o:?}"
+    );
+}
+
+#[test]
+fn an_anchor_bound_again_on_a_new_panel_leaves_no_old_verdict_standing() {
+    // rv54: a VCF anchor and its gVCF bound on panel P, verified. Then only
+    // the anchor is bound again, on panel Q, with no attempt: its sketch is
+    // remade on Q, and the gVCF's verdict, made against the anchor's P
+    // sketch, says nothing now. The sample is not checked until the gVCF is
+    // compared again. The control: the anchor again on P, reused.
+    let setup = |tag: &str| {
+        let g = Genome::new(tag);
+        let h = vcf_header("S");
+        let fa = g.input("a.vcf", &h);
+        bind_now(
+            &req(&g, "S", Role::Vcf, &fa, &h),
+            &ev(Some(g.sketch("a.somalier")), &[]),
+        )
+        .unwrap();
+        let fg = g.input("a.g.vcf", &format!("{h}g"));
+        let o = bind_now(
+            &req(&g, "S", Role::Gvcf, &fg, &h),
+            &ev(Some(g.sketch("g.somalier")), &[("S", "same.pairs.tsv")]),
+        )
+        .unwrap();
+        assert_eq!(o.status, Status::Verified);
+        (g, fa, fg, h)
+    };
+    // The control: the same panel, nothing changed.
+    let (g, fa, _, h) = setup("resketch-same");
+    let r = req(&g, "S", Role::Vcf, &fa, &h);
+    assert!(bind::plan(&r).unwrap().already);
+    assert_eq!(bind_now(&r, &no_sites()).unwrap().status, Status::Verified);
+    // The anchor alone on panel Q (sites file 1).
+    let (g, fa, fg, h) = setup("resketch-new-panel");
+    let r = on_panel(req(&g, "S", Role::Vcf, &fa, &h), &g, 1);
+    let p = bind::plan(&r).unwrap();
+    assert!(p.first && p.wants_sketch(), "{p:?}");
+    let o = bind_now(&r, &ev(Some(g.sketch("a2.somalier")), &[])).unwrap();
+    assert_eq!(o.status, Status::NotChecked, "{:?}", o.notices);
+    let b = Binding::load(&g.dir, "S").unwrap();
+    assert_eq!(Status::of(&b), Status::NotChecked);
+    // The gVCF given again on Q is compared again, and verified.
+    let r = on_panel(req(&g, "S", Role::Gvcf, &fg, &h), &g, 1);
+    let p = bind::plan(&r).unwrap();
+    assert!(!p.already && p.compare[0].runs(), "{p:?}");
+    let o = bind_now(
+        &r,
+        &ev(Some(g.sketch("g2.somalier")), &[("S", "same.pairs.tsv")]),
+    )
+    .unwrap();
+    assert_eq!(o.status, Status::Verified);
 }

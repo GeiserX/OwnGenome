@@ -19,7 +19,12 @@
 #     nothing to run). The sketch is made
 #     under plan's token: --sample-prefix og-<first 32 hex of it>- puts the
 #     token into the name the sketch stores, and relate writes that name
-#     into each pairs table. og identity bind gets the token plan printed,
+#     into each pairs table. For a VCF without reference blocks og identity
+#     exact-sketch then keeps the sketch to the VCF's exact panel calls
+#     (somalier reads a symbolic record spanning a site, a <DEL>, as a
+#     hom-ref call there) and marks its name; bind refuses a VCF's sketch
+#     without the mark. Messages name the row by its samplesheet position
+#     (ROSTER) and IDENTITY_COLUMN, the column, never by the sample's name. og identity bind gets the token plan printed,
 #     refuses if anything plan read has changed since (the input, an index
 #     beside it, the reference, the sites file or an anchor), refuses a
 #     sketch or a table not made under it, then decides and writes the
@@ -44,9 +49,10 @@
 #     wgs (the default) or exome (a claim og checks for its spelling only:
 #     coverage comes from the bytes, so it changes nothing), and
 #     OG_IDENTITY_UNVERIFIED=accept the operator's override.
-#   identity_row SAMPLE GENOME_DIR WORK ROSTER PRIOR STATUS ROLE FILE INDEX...
+#   identity_row SAMPLE GENOME_DIR WORK ROSTER PRIOR STATUS ROLE[:COLUMN] FILE INDEX...
 #     Binds a samplesheet row's inputs, each as three words (INDEX may be
-#     empty, and no word is parsed, so any file name passes), starting from
+#     empty, and no word is parsed, so any file name passes; COLUMN names
+#     the samplesheet column when it is not the role's own), starting from
 #     the records in PRIOR (a run's .owngenome-identity folder, or a missing
 #     path). The input of the role the sample's anchor was bound from goes
 #     first (og identity anchor-role), so an anchor bound without a sketch is
@@ -64,11 +70,26 @@
 #
 # The tools run through two hooks a caller may define again: identity_og ARGS
 # runs `og ARGS`, identity_somalier CMD... runs CMD where somalier is. Paths
-# are the ones those tools see. No line here prints a sketch, a genotype or
-# the record's path: only labels, counts and relatedness, from og.
+# are the ones those tools see. No line here prints a sketch, a genotype,
+# the record's path, a sample's name or a label: a message names the
+# samplesheet row and column (identity_where), with counts and relatedness
+# from og.
 
 identity_og() { og "$@"; }
 identity_somalier() { "$@"; }
+
+# identity_where SAMPLE ROSTER [COLUMN]: how a message names a row: its
+# position in the samplesheet (ROSTER, as og identity roster reads it) and
+# the column, never the sample's name.
+identity_where() {
+  local sample=$1 roster=$2 column=${3:-} row=""
+  if [ -n "$roster" ] && [ -f "$roster" ]; then
+    row=$(identity_og identity roster "$roster" | awk -v s="$sample" '$0 == s { print NR; exit }')
+  fi
+  if [ -n "$row" ]; then printf 'samplesheet row %s' "$row"; else printf 'a samplesheet row'; fi
+  if [ -n "$column" ]; then printf ', column %s' "$column"; fi
+  printf '\n'
+}
 
 # identity_sites_for ROLE INPUT WORK: the sites file somalier extract reads
 # (ROLE: the role INPUT's bytes show, from og identity format)
@@ -99,14 +120,19 @@ identity_sites_for() {
 
 identity_check() {
   local sample=$1 role=$2 input=$3 genome=$4 work=$5 roster=${6:-} header=${7:-}
-  local plan prefix name key with path method n=0 log dir sketch f count=0 sites seen
+  local plan prefix name key with path method n=0 log dir sketch f count=0 sites seen where column row
   local -a common extra
-  common=(--genome-dir "$genome" --sample "$sample" --role "$role" --input "$input" --run "${IDENTITY_RUN:-}"
-    --assay "${IDENTITY_ASSAY:-wgs}")
+  # The samplesheet column the input came from (IDENTITY_COLUMN, set by
+  # identity_row), else the role: every message names the row and column.
+  column=${IDENTITY_COLUMN:-$role}
+  where=$(identity_where "$sample" "$roster" "$column")
+  row=$(printf '%s\n' "$where" | awk '$1 == "samplesheet" && $2 == "row" { sub(",", "", $3); print $3 }')
+  common=(--genome-dir "$genome" --sample "$sample" --role "$role" --column "$column" --input "$input"
+    --run "${IDENTITY_RUN:-}" --assay "${IDENTITY_ASSAY:-wgs}")
   extra=()
   # The role the bytes show, checked before anything reads the input as
   # the role it claims.
-  seen=$(identity_og identity format --role "$role" --sample "$sample" --input "$input") || return 1
+  seen=$(identity_og identity format --role "$role" ${row:+--row "$row"} --column "$column" --input "$input") || return 1
   seen=$(printf '%s\n' "$seen" | awk -F'\t' '$1 == "format" { print $2 }')
   [ -z "${IDENTITY_REF:-}" ] || common+=(--reference "$IDENTITY_REF")
   [ -z "$roster" ] || common+=(--roster "$roster")
@@ -138,7 +164,7 @@ identity_check() {
     mkdir -p "$dir"
     if ! identity_somalier env SOMALIER_SAMPLE_NAME="$role" somalier extract -d "$dir" --sample-prefix "$prefix" \
         --sites "$sites" -f "${IDENTITY_REF:?identity_check needs IDENTITY_REF}" "$input" > "$log" 2>&1; then
-      echo "ERROR: sample '${sample}': somalier extract failed on the ${role} input; its genotypes could not be read" >&2
+      echo "ERROR: ${where}: somalier extract failed on the file; its genotypes could not be read" >&2
       return 1
     fi
     for f in "$dir"/*.somalier; do
@@ -147,8 +173,16 @@ identity_check() {
       sketch=$f
     done
     if [ "$count" -ne 1 ]; then
-      echo "ERROR: sample '${sample}': somalier extract wrote ${count} sketches for the ${role} input; one was expected" >&2
+      echo "ERROR: ${where}: somalier extract wrote ${count} sketches for the file; one was expected" >&2
       return 1
+    fi
+    # A VCF without reference blocks is compared at its exact panel calls
+    # only: somalier reads a symbolic record spanning a site (a <DEL>) as a
+    # hom-ref call there. og keeps the sketch to the exact calls and marks
+    # it; bind refuses a VCF's sketch without the mark.
+    if [ "$seen" = vcf ]; then
+      identity_og identity exact-sketch --input "$input" --sites "$sites" --sketch "$sketch" \
+        --prefix "$prefix" > /dev/null || return 1
     fi
     extra+=(--sketch "$sketch")
     while IFS=$'\t' read -r key with path method; do
@@ -158,7 +192,7 @@ identity_check() {
       # REF as the B allele. Never --unknown: an absent call is not hom-ref.
       if ! identity_somalier somalier relate --sites "$IDENTITY_SITES" -o "${work}/pairs-${n}." \
           "$sketch" "$path" >> "$log" 2>&1; then
-        echo "ERROR: sample '${sample}': somalier relate failed; the ${role} input could not be compared with sample '${with}'" >&2
+        echo "ERROR: ${where}: somalier relate failed; the file could not be compared with the first input it is checked against" >&2
         return 1
       fi
       extra+=(--pairs "${with}=${work}/pairs-${n}.pairs.tsv")
@@ -171,11 +205,11 @@ identity_row() {
   local sample=$1 genome=$2 work=$3 roster=$4 prior=$5 status_file=$6 role file index out status="" note="" shared="" count=0
   local anchor i
   local -a rows
-  local IDENTITY_ATTEMPT
+  local IDENTITY_ATTEMPT IDENTITY_COLUMN
   IDENTITY_ATTEMPT="${IDENTITY_RUN:-run}-$(date +%s)-$$-${RANDOM}"
   shift 6
   if [ $(($# % 3)) -ne 0 ] || [ "$#" -eq 0 ]; then
-    echo "ERROR: sample '${sample}': identity_row takes each input as three words: ROLE FILE INDEX" >&2
+    echo "ERROR: $(identity_where "$sample" "$roster"): identity_row takes each input as three words: ROLE[:COLUMN] FILE INDEX" >&2
     return 1
   fi
   mkdir -p "${genome}/.owngenome-identity" "$work"
@@ -185,14 +219,17 @@ identity_row() {
   if [ -n "$anchor" ]; then
     rows=("$@")
     for ((i = 3; i < ${#rows[@]}; i += 3)); do
-      if [ "${rows[i]}" = "$anchor" ]; then
+      if [ "${rows[i]%%:*}" = "$anchor" ]; then
         set -- "${rows[@]:i:3}" "${rows[@]:0:i}" "${rows[@]:i+3}"
         break
       fi
     done
   fi
   while [ "$#" -gt 0 ]; do
-    role=$1 file=$2 index=$3
+    role=${1%%:*} file=$2 index=$3
+    # ROLE:COLUMN: the samplesheet column the file came from, when it is
+    # not the role's own (a CRAM row's BAM is bound as a BAM).
+    case "$1" in *:*) IDENTITY_COLUMN=${1#*:} ;; *) IDENTITY_COLUMN=$role ;; esac
     shift 3
     count=$((count + 1))
     # htslib finds an index beside its file under the name it expects.
@@ -200,7 +237,8 @@ identity_row() {
       ln -s "$(cd "$(dirname "$index")" && pwd)/$(basename "$index")" "${file}.${index##*.}"
     fi
     out=$(identity_check "$sample" "$role" "$file" "$genome" "$work" "$roster") || return 1
-    printf '%s\n' "$out" | awk -F'\t' '$1 != "status" && $1 != "note"' >&2
+    # Never the label line: a label is often the sample's name.
+    printf '%s\n' "$out" | awk -F'\t' '$1 != "status" && $1 != "note" && $1 != "label"' >&2
     status=$(printf '%s\n' "$out" | awk -F'\t' '$1 == "status" { print $2 }')
     note=$(printf '%s\n' "$out" | awk -F'\t' '$1 == "note" { print $2 }')
     if printf '%s\n' "$out" | grep -qx $'verdict\tshared-label'; then shared=yes; fi

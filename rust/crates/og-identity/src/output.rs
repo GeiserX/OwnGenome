@@ -19,10 +19,10 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
-use crate::IdentityError;
 use crate::evidence;
 pub use crate::evidence::{Form, cpsr_id};
 use crate::record::{self, Binding};
+use crate::{At, IdentityError};
 
 /// The provenance file in a sample's private folder.
 const PRODUCED: &str = "produced.tsv";
@@ -84,23 +84,21 @@ fn rows(file: &Path) -> Result<Vec<(String, String, String)>, IdentityError> {
         .collect())
 }
 
-/// Refuses `observed`, the label `file` names, unless it is one of this
+/// Refuses `observed`, the label `file` names (the refusal names `at`,
+/// never the file or the label), unless it is one of this
 /// sample's labels in `form` and, when another sample holds it in that form
 /// too, a provenance row ties the file to one of this sample's current
 /// inputs.
 pub fn check_label(
     genome_dir: &Path,
+    at: &At,
     binding: &Binding,
     file: &Path,
     observed: &str,
     form: Form,
 ) -> Result<(), IdentityError> {
     if !evidence::labels(binding).names(observed, form) {
-        return Err(IdentityError::ForeignOutput {
-            sample: binding.declared.clone(),
-            file: file.display().to_string(),
-            label: observed.to_owned(),
-        });
+        return Err(IdentityError::ForeignOutput { at: at.clone() });
     }
     let others = record::others(genome_dir, &binding.declared, None)?;
     let shared = others
@@ -123,11 +121,7 @@ pub fn check_label(
     {
         Ok(())
     } else {
-        Err(IdentityError::Unprovenanced {
-            sample: binding.declared.clone(),
-            file: path,
-            label: observed.to_owned(),
-        })
+        Err(IdentityError::Unprovenanced { at: at.clone() })
     }
 }
 
@@ -183,22 +177,19 @@ mod tests {
         let mut b = sample(&g, "S1", "KIT1", "a");
         let f = g.join("out.vcf");
         fs::write(&f, "x").unwrap();
-        assert!(check_label(&g, &b, &f, "S1", Form::Plain).is_ok());
-        assert!(check_label(&g, &b, &f, "KIT1", Form::Plain).is_ok());
-        assert!(check_label(&g, &b, &f, "S1_cpsr", Form::Cpsr).is_ok());
+        assert!(check_label(&g, &At::default(), &b, &f, "S1", Form::Plain).is_ok());
+        assert!(check_label(&g, &At::default(), &b, &f, "KIT1", Form::Plain).is_ok());
+        assert!(check_label(&g, &At::default(), &b, &f, "S1_cpsr", Form::Cpsr).is_ok());
         let t = g.join("cpsr/T.cpsr.tsv.gz");
-        let e = check_label(&g, &b, &t, "T", Form::Cpsr).unwrap_err();
+        let e = check_label(&g, &At::default(), &b, &t, "T", Form::Cpsr).unwrap_err();
         assert_eq!(
             e.to_string(),
-            format!(
-                "sample 'S1': {} names sample 'T', which is not one of this sample's labels. The file is not used.",
-                t.display()
-            )
+            "a samplesheet row: a file a step wrote names a sample that is not one of the row's labels. The file is not used."
         );
-        assert!(check_label(&g, &b, &f, "S1_cpsr", Form::Plain).is_err());
+        assert!(check_label(&g, &At::default(), &b, &f, "S1_cpsr", Form::Plain).is_err());
         // An alias whose file was replaced is no longer the sample's.
         b.add_alias("OLD", "vcf", "r0");
-        assert!(check_label(&g, &b, &f, "OLD", Form::Plain).is_err());
+        assert!(check_label(&g, &At::default(), &b, &f, "OLD", Form::Plain).is_err());
         let _ = fs::remove_dir_all(&g);
     }
 
@@ -212,7 +203,7 @@ mod tests {
         let a_path = g.join("A/clinvar/A.clinvar.vcf");
         fs::create_dir_all(a_path.parent().unwrap()).unwrap();
         fs::write(&a_path, "B's calls").unwrap();
-        let e = check_label(&g, &a, &a_path, "sample1", Form::Plain).unwrap_err();
+        let e = check_label(&g, &At::default(), &a, &a_path, "sample1", Form::Plain).unwrap_err();
         assert!(matches!(e, IdentityError::Unprovenanced { .. }), "{e}");
         assert!(
             e.to_string()
@@ -222,23 +213,23 @@ mod tests {
         // A's own output, recorded by the step that wrote it from A's input.
         fs::write(&a_path, "A's calls").unwrap();
         produced(&g, "A", &a_path, &"a".repeat(64)).unwrap();
-        assert!(check_label(&g, &a, &a_path, "sample1", Form::Plain).is_ok());
+        assert!(check_label(&g, &At::default(), &a, &a_path, "sample1", Form::Plain).is_ok());
         // B's file put in its place afterwards: the row names other bytes.
         fs::write(&a_path, "B's calls").unwrap();
-        assert!(check_label(&g, &a, &a_path, "sample1", Form::Plain).is_err());
+        assert!(check_label(&g, &At::default(), &a, &a_path, "sample1", Form::Plain).is_err());
         // A row made from an input the sample no longer has settles nothing.
         fs::write(&a_path, "A's calls").unwrap();
         produced(&g, "A", &a_path, &"c".repeat(64)).unwrap();
-        assert!(check_label(&g, &a, &a_path, "sample1", Form::Plain).is_err());
+        assert!(check_label(&g, &At::default(), &a, &a_path, "sample1", Form::Plain).is_err());
         // A label only A holds needs no row: an output from an old folder,
         // which adoption gives none, passes on it.
         let b2 = sample(&g, "A", "KITA", "a");
         let old = g.join("A/old.vcf");
         fs::write(&old, "old").unwrap();
-        assert!(check_label(&g, &b2, &old, "KITA", Form::Plain).is_ok());
+        assert!(check_label(&g, &At::default(), &b2, &old, "KITA", Form::Plain).is_ok());
         // An old output under the shared label, with no row, is refused.
         let a3 = sample(&g, "A", "sample1", "a");
-        assert!(check_label(&g, &a3, &old, "sample1", Form::Plain).is_err());
+        assert!(check_label(&g, &At::default(), &a3, &old, "sample1", Form::Plain).is_err());
         let _ = fs::remove_dir_all(&g);
     }
 
@@ -252,10 +243,10 @@ mod tests {
         let path = g.join("S1/cpsr/S1.cpsr.tsv.gz");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, "S1_cpsr's findings").unwrap();
-        let e = check_label(&g, &s1, &path, "S1_cpsr", Form::Cpsr).unwrap_err();
+        let e = check_label(&g, &At::default(), &s1, &path, "S1_cpsr", Form::Cpsr).unwrap_err();
         assert!(matches!(e, IdentityError::Unprovenanced { .. }), "{e}");
         produced(&g, "S1", &path, &"a".repeat(64)).unwrap();
-        assert!(check_label(&g, &s1, &path, "S1_cpsr", Form::Cpsr).is_ok());
+        assert!(check_label(&g, &At::default(), &s1, &path, "S1_cpsr", Form::Cpsr).is_ok());
         let _ = fs::remove_dir_all(&g);
     }
 
@@ -274,10 +265,10 @@ mod tests {
         fs::write(&path, "the other's findings").unwrap();
         let id = cpsr_id(&one);
         assert_eq!(id, cpsr_id(&two));
-        let e = check_label(&g, &a, &path, &id, Form::Cpsr).unwrap_err();
+        let e = check_label(&g, &At::default(), &a, &path, &id, Form::Cpsr).unwrap_err();
         assert!(matches!(e, IdentityError::Unprovenanced { .. }), "{e}");
         // Each name as it is still tells them apart.
-        assert!(check_label(&g, &a, &path, &one, Form::Plain).is_ok());
+        assert!(check_label(&g, &At::default(), &a, &path, &one, Form::Plain).is_ok());
         let _ = fs::remove_dir_all(&g);
     }
 }

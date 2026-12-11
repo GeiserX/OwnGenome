@@ -203,6 +203,7 @@ fn req<'a>(
         input,
         cram_header: (role == Role::Cram).then_some(header),
         roster,
+        column: None,
         run: "run1",
         reference: None,
         sites: None,
@@ -642,7 +643,8 @@ fn labels_property(worlds: usize, control: Control) -> Report {
                     let shared = others_of(s.name.clone()).any(|o| {
                         spec_forms(&spec_labels(o, Try::Latest), form, control).contains(y)
                     });
-                    let got = output::check_label(&g, &b, &file, y, form);
+                    let got =
+                        output::check_label(&g, &og_identity::At::default(), &b, &file, y, form);
                     let ok = match &got {
                         Err(IdentityError::ForeignOutput { .. }) => !mine.contains(y),
                         Err(IdentityError::Unprovenanced { .. }) => mine.contains(y) && shared,
@@ -699,7 +701,17 @@ fn bind_sketched(r: &Request, g: &Path, tag: &str) {
     let p = bind::plan(r).unwrap();
     let sketch = g.join(format!("work/{tag}.somalier"));
     fs::create_dir_all(sketch.parent().unwrap()).unwrap();
-    let id = format!("{}input", p.sketch_prefix());
+    // A VCF without reference blocks: the name `og identity exact-sketch`
+    // gives its sketch.
+    let mark = if matches!(
+        p.kind,
+        og_identity::genotype::Kind::Vcf | og_identity::genotype::Kind::Chip
+    ) {
+        og_identity::exact::MARK
+    } else {
+        ""
+    };
+    let id = format!("{}{mark}input", p.sketch_prefix());
     fs::write(&sketch, sketch_bytes(&id)).unwrap();
     let mut tables = BTreeMap::new();
     for c in &p.compare {
@@ -1469,12 +1481,24 @@ fn rule(
     )
 }
 
-/// The rule's status of a sample, over both its inputs.
+/// The rule's status of a sample, over both its inputs. A second input's
+/// `same` counts only while it was decided against the current anchor, on
+/// the anchor's panel: an anchor bound again on another panel leaves it
+/// standing for nothing (rv54).
 fn status_of(h: &Held) -> bind::Status {
     let words: Vec<&str> = h.anchor.iter().chain(&h.second).map(|r| r.word).collect();
+    let stale = h.second.as_ref().is_some_and(|s| {
+        s.word == "same"
+            && h.anchor.as_ref().is_some_and(|a| {
+                s.panel != a.panel || !s.key.contains(&format!(" | {} | ", a.print))
+            })
+    });
     if words.contains(&"unverified-override") {
         bind::Status::InconclusiveOverride
-    } else if !h.anchor.as_ref().is_some_and(|a| a.sketched) || words.contains(&"not-checked") {
+    } else if !h.anchor.as_ref().is_some_and(|a| a.sketched)
+        || words.contains(&"not-checked")
+        || stale
+    {
         bind::Status::NotChecked
     } else if words.contains(&"same") {
         bind::Status::Verified
@@ -1503,7 +1527,17 @@ fn table(name: &str, a: &str, b: &str) -> String {
 fn sketched(p: &bind::Plan, g: &Path, tag: &str, own: &str) -> Evidence {
     let sketch = g.join(format!("work/{tag}.somalier"));
     fs::create_dir_all(sketch.parent().unwrap()).unwrap();
-    let id = format!("{}input", p.sketch_prefix());
+    // A VCF without reference blocks: the name `og identity exact-sketch`
+    // gives its sketch.
+    let mark = if matches!(
+        p.kind,
+        og_identity::genotype::Kind::Vcf | og_identity::genotype::Kind::Chip
+    ) {
+        og_identity::exact::MARK
+    } else {
+        ""
+    };
+    let id = format!("{}{mark}input", p.sketch_prefix());
     fs::write(&sketch, sketch_bytes(&id)).unwrap();
     let mut pairs = BTreeMap::new();
     for c in p.compare.iter().filter(|c| c.runs()) {
