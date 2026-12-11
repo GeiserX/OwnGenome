@@ -1,0 +1,1 @@
+- `og recheck` now marks step 05 (AnnotSV), what reads it and the reports when `ANNOTSV_ANNOTATIONS_VERSION` or `ANNOTSV_IMAGE` moves, the run manifest records the AnnotSV bundle, and the re-analysis guide lists the bundle: it grades every SV class, including the class 4 and 5 SVs that reach the secondary findings.
