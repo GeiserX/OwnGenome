@@ -57,6 +57,39 @@ fn reports_count_and_name_a_cpic_call_with_unread_positions() {
     )));
 }
 
+/// Step 27's TPMT row for a position step 07 held because the VCF and the
+/// gVCF disagree (the fixture og-pgx's tests hold the step to): the text and
+/// HTML reports show the reason beside the position.
+#[test]
+fn reports_show_why_a_held_position_was_not_read() {
+    let row = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../tests/fixtures/pgx/held_phenotype_tpmt.tsv"
+    ))
+    .unwrap();
+    let f: Vec<&str> = row.trim_end().split('\t').collect();
+    let s = summary(
+        &format!(
+            r#""cpic": {{"state": "ok", "source": "cpic/TEST_cpic_summary.tsv", "data": {{
+        "parse_failed": false, "non_normal": 0, "ambiguous": 0, "not_called": 0, "incomplete": 1,
+        "genes": [{{"gene": {:?}, "diplotype": {:?}, "phenotype": {:?}, "status": {:?}}}],
+        "warnings": []}}}}"#,
+            f[0], f[1], f[2], f[3]
+        ),
+        "null",
+    );
+    let txt = text::report(&s).expect("text report");
+    let page = html::report(&s).expect("HTML report");
+    let reason = "rs1800460 (the VCF and the gVCF disagree)";
+    assert!(f[2].contains(reason), "{row}");
+    assert!(
+        txt.lines()
+            .any(|line| line.contains("TPMT") && line.contains(f[2])),
+        "{txt}"
+    );
+    assert!(page.contains(&format!("<td>TPMT</td><td>*1/*1</td><td>{}</td>", f[2])));
+}
+
 fn depth_line(shares: &str) -> String {
     let s = summary(
         &format!(

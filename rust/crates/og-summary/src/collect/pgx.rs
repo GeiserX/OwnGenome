@@ -969,6 +969,33 @@ mod tests {
     /// Issue #411, plat-49: a gene step 27 marks `incomplete` (its call rests
     /// on positions PharmCAT never read) is counted apart, never as normal or
     /// unclassified; a table with none writes no count, as before.
+    /// Step 27's TPMT row for a position step 07 held because the VCF and
+    /// the gVCF disagree (og-pgx's tests hold the step to this fixture): the
+    /// summary keeps the reason in the phenotype.
+    #[test]
+    fn a_held_positions_reason_reaches_the_summary() {
+        let row = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/fixtures/pgx/held_phenotype_tpmt.tsv"
+        ))
+        .unwrap();
+        let Value::Object(j) = cpic(&row) else {
+            panic!("not an object")
+        };
+        assert_eq!(j.get("incomplete"), Some(&Value::Int(1)), "{j:?}");
+        let Some(Value::Array(genes)) = j.get("genes") else {
+            panic!("no genes")
+        };
+        let Some(Value::Object(g)) = genes.first() else {
+            panic!("no gene")
+        };
+        assert_eq!(
+            g.get("phenotype"),
+            Some(&Value::Str(row.split('\t').nth(2).unwrap().to_owned()))
+        );
+        assert!(row.contains("rs1800460 (the VCF and the gVCF disagree)"));
+    }
+
     #[test]
     fn a_gene_whose_call_rests_on_unread_positions_is_counted_as_incomplete() {
         let Value::Object(j) = cpic(

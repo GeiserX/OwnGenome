@@ -174,6 +174,38 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
 mod tests {
     use super::*;
 
+    /// Step 27's TPMT row for a position step 07 held because the VCF and
+    /// the gVCF disagree (the fixture og-pgx's tests hold the step to): the
+    /// CPIC card shows the reason beside the position.
+    #[test]
+    fn the_cpic_card_shows_why_a_held_position_was_not_read() {
+        let row = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/fixtures/pgx/held_phenotype_tpmt.tsv"
+        ))
+        .unwrap();
+        let f: Vec<&str> = row.trim_end().split('\t').collect();
+        let summary = Summary::parse(&format!(
+            r#"{{"sections":{{"cpic":{{"state":"ok","data":{{"incomplete":1,"warnings":[],
+            "genes":[{{"gene":{:?},"diplotype":{:?},"phenotype":{:?},"status":{:?}}}]}}}}}}}}"#,
+            f[0], f[1], f[2], f[3]
+        ))
+        .expect("summary");
+        let out = card("cpic", &summary).expect("CPIC card");
+        let table = out.table.expect("CPIC rows");
+        let rows = array(&table, "rows").expect("CPIC rows");
+        assert_eq!(
+            rows,
+            &[strings([
+                "TPMT",
+                "*1/*1",
+                &format!("{:?}", f[2]),
+                "incomplete"
+            ])]
+        );
+        assert!(f[2].contains("rs1800460 (the VCF and the gVCF disagree)"));
+    }
+
     #[test]
     fn incomplete_cpic_calls_set_attention_and_are_counted_and_named() {
         let summary = Summary::parse(

@@ -72,10 +72,23 @@ fn run(name: &str, held: Option<&str>) -> (u8, String, String) {
     got
 }
 
+/// TPMT's row of the phenotypes table for that report and held file, which
+/// the summary and the text, HTML and live reports are tested on.
+const ROW: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../../tests/fixtures/pgx/held_phenotype_tpmt.tsv"
+);
+
 #[test]
 fn a_held_position_says_why_it_was_not_read() {
     let (rc, text, table) = run("held", Some(HELD));
     assert_eq!(rc, 0, "{text}");
+    let row = fs::read_to_string(ROW).unwrap();
+    assert_eq!(
+        table.lines().find(|l| l.starts_with("TPMT\t")),
+        Some(row.trim_end()),
+        "the row the readers are tested on"
+    );
     let mark = "Normal Metabolizer [incomplete: positions not read: rs1800460 (the VCF and the gVCF disagree)]";
     assert!(
         table
