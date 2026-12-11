@@ -34,7 +34,9 @@
 //!   RDCN by the same rule `og sv add-callers` applies
 //!   ([`depth_contradicts`]); `og sv add-callers` keeps RDCN on each Delly
 //!   call it adds. A Delly call over 1,000 bp with no RDCN value (a VCF not
-//!   written by Delly 2.x) reads `unknown`. `no` moves the call to class 3;
+//!   written by Delly 2.x) reads `unknown`. A Manta deletion of 1 Mb or
+//!   more whose DHFFC passes reads `no` when DHBFC and DHFC both read at
+//!   least 0.8 (`whole_call_depth_normal`). `no` moves the call to class 3;
 //! - `Rule`, `Rule_detail`: the region rules of `--rules`
 //!   (`assets/sv_rule_regions.tsv`) and the depth rule that fired.
 //!
@@ -144,19 +146,20 @@ const BENIGN_TYPES: [(&str, &str); 4] = [
 ];
 const DHFFC_MAX: f64 = 0.7;
 const DHBFC_MIN: f64 = 1.3;
-/// A Manta deletion of at least [`DHBFC_DEL_MIN_LEN`] bp has no depth support
-/// when duphold's DHBFC (against positions of the chromosome with a similar GC
-/// content) and DHFC (against the chromosome's median) both read at least
-/// this: DHFFC compares the call with short flanks only, so a large call can pass it with normal depth
-/// across the whole call (HG002 chr1, 25.6 Mb: DHFFC 0.58, DHBFC 0.98, DHFC
+/// A Manta deletion of at least [`WHOLE_CALL_MIN_LEN`] bp has no depth
+/// support when duphold's DHBFC (against positions of the chromosome with a
+/// similar GC content) and DHFC (against the chromosome's median) both read
+/// at least this: DHFFC compares the call with short flanks only, so a large
+/// call can pass it with normal depth across the whole call (HG002 chr1, 25.6 Mb: DHFFC 0.58, DHBFC 0.98, DHFC
 /// 1.0). A heterozygous deletion reads about 0.5 and a homozygous one about 0.
-/// A mosaic one in under 40% of the cells reads above this too.
-const DHBFC_DEL_MAX: f64 = 0.8;
+/// A mosaic one in 40% of the cells or fewer (20% on a male's X or Y) reads
+/// this or more too.
+const WHOLE_CALL_FC_MIN: f64 = 0.8;
 /// The rule above is for large calls only. In a small one DHBFC can sit high
 /// on a real deletion, in a collapsed repeat or a segmental duplication: of
 /// the 11 HG002 deletions of 1 kb to 1 Mb it would have moved, 6 overlap a
 /// deletion in the VCF of GIAB's T2T-Q100 V1.1 benchmark.
-const DHBFC_DEL_MIN_LEN: i64 = 1_000_000;
+const WHOLE_CALL_MIN_LEN: i64 = 1_000_000;
 /// duphold's DHBFC and DHFC take their reference from the call's own
 /// chromosome, the call's bases included. A real heterozygous deletion over
 /// about half of a chromosome's read positions pulls that reference down to
@@ -801,13 +804,13 @@ fn whole_call_depth_normal(
     let len = call_len(row);
     if caller != "manta"
         || end <= start
-        || len < DHBFC_DEL_MIN_LEN
+        || len < WHOLE_CALL_MIN_LEN
         || len.saturating_mul(WHOLE_CALL_MAX_SHARE) > chrom_len
     {
         return None;
     }
-    let bfc = duphold_reading(fmt, "DHBFC").filter(|v| *v >= DHBFC_DEL_MAX)?;
-    let fc = duphold_reading(fmt, "DHFC").filter(|v| *v >= DHBFC_DEL_MAX)?;
+    let bfc = duphold_reading(fmt, "DHBFC").filter(|v| *v >= WHOLE_CALL_FC_MIN)?;
+    let fc = duphold_reading(fmt, "DHFC").filter(|v| *v >= WHOLE_CALL_FC_MIN)?;
     match name {
         // SV_start is a 1-based position, as the PAR lookup takes it.
         "X" | "Y" => {
