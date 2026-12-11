@@ -2,7 +2,8 @@
 # Step 29 reuses a finished result only while the panel of normals it was
 # filtered with is the one on disk now, by content. A new panel saved at the
 # same path, with the same size and modification time, calls again: the size
-# and time of a file do not say what it holds.
+# and time of a file do not say what it holds. A repaired index of the panel,
+# the panel unchanged, calls again too: GATK reads the panel through it.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 
@@ -56,3 +57,14 @@ run_expect 0 pon-replaced "${SCRIPTS}/29-mutect2-somatic.sh" sample1
 output_lacks pon-replaced 'Output already exists'
 docker_log_has '^run image=[^ ]*gatk.* Mutect2 .* -pon ' \
   "step 29 reused a result filtered with the panel that was replaced"
+
+# The panel's index repaired, the panel unchanged.
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 pon-before-index "${SCRIPTS}/29-mutect2-somatic.sh" sample1
+output_has pon-before-index 'Output already exists'
+printf 'repaired\n' > "${PON}.tbi"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 pon-index-repaired "${SCRIPTS}/29-mutect2-somatic.sh" sample1
+output_lacks pon-index-repaired 'Output already exists'
+docker_log_has '^run image=[^ ]*gatk.* Mutect2 .* -pon ' \
+  "step 29 reused a result filtered through the panel's old index"

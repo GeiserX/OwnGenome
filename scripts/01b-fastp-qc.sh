@@ -70,6 +70,7 @@ old_trim_matches() {
 }
 if cache_current old_trim_matches; then
   echo "Trimmed FASTQs of these raw reads already exist in ${OUTPUT_DIR}/, skipping."
+  cache_kept
   echo "Delete them to re-run: rm -rf ${OUTPUT_DIR}"
   exit 0
 fi

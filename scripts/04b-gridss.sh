@@ -110,6 +110,7 @@ old_gridss_done() { have_output "$RAW"; }
 gridss_run "$([ ! -s "$BLACKLIST" ] || echo "$BLACKLIST")"
 if cache_current old_gridss_done; then
   echo "GRIDSS output already exists, skipping GRIDSS."
+  cache_kept
   echo "Delete to re-run: rm -rf ${OUTPUT_DIR}"
   write_high
   say_consensus

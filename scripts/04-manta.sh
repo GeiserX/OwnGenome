@@ -85,12 +85,14 @@ cache_out raw "$RAW"
 cache_out raw_index "${RAW}.tbi"
 if cache_current old_manta_called; then
   echo "Manta calls found in ${VARIANTS}/, made from this BAM."
+  cache_kept
 else
   # Step 1: Configure Manta (skipped when an interrupted run of this BAM can be resumed)
   manta_call
   cache_out workflow "${MANTA_DIR}/runWorkflow.py"
   if cache_current old_manta_configured; then
     echo "Found an unfinished Manta run of this BAM in ${MANTA_DIR}/; resuming it."
+    cache_kept
   else
     if [ -d "$MANTA_DIR" ]; then
       # Files written by the container belong to root, so remove them from a container
@@ -111,12 +113,18 @@ else
         --runDir "/genome/${SAMPLE}/manta"
     cache_seal
   fi
+  # The key of the inputs the workspace was configured from: the run below is
+  # sealed with it.
+  # shellcheck disable=SC2154  # set by cache_hit (scripts/lib/cache.sh)
+  WORKSPACE_TOKEN=$CACHE_TOKEN
 
-  # Step 2: Run Manta workflow, as the run of the calls from here
+  # Step 2: Run Manta workflow, as the run of the calls from here. It runs the
+  # configured workspace, so it stops when an input changed since the check
+  # above (docs/design/cache-keys.md, "Operating assumptions", rule 2).
   manta_call
   cache_out raw "$RAW"
   cache_out raw_index "${RAW}.tbi"
-  cache_start
+  cache_continue "$WORKSPACE_TOKEN"
   echo "Running Manta (this takes 1-3 hours for 30X WGS)..."
   run_in \
     --cpus "$THREADS" --memory 16g \
@@ -138,6 +146,7 @@ fi
 manta_inversions
 if cache_current old_manta_done; then
   echo "Manta already done for ${SAMPLE}: ${DIPLOID}"
+  cache_kept
   echo "To run it again, delete ${MANTA_DIR}/ first."
   exit 0
 fi

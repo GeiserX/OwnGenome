@@ -85,6 +85,7 @@ $(input_stamp "$BAM")" ]
 }
 if cache_current old_run_matches; then
   echo "Octopus output already exists: ${OUT} (called from this BAM with these settings), skipping."
+  cache_kept
   echo "Delete to re-run: rm -rf ${OUTPUT_DIR}"
   exit 0
 fi

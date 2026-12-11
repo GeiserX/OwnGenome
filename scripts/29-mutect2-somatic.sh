@@ -112,6 +112,7 @@ $(input_stamp "$BAM")" ]
 RUN_DESC="INTERVALS=${INTERVALS} germline_resource=${HAVE_GNOMAD} panel_of_normals=${HAVE_PON} common_sites=${HAVE_COMMON}"
 if cache_current old_run_matches; then
   echo "Output already exists: ${FINAL_OUTPUT} (${RUN_DESC}, the same BAM and resources)"
+  cache_kept
   echo "Skipping. Delete the file to re-run."
   exit 0
 fi

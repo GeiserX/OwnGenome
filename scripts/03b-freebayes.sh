@@ -96,6 +96,7 @@ $(input_stamp "$BAM")" ]
 }
 if cache_current old_run_matches; then
   echo "Output already exists: ${OUT} (called from this BAM with these settings)"
+  cache_kept
   echo "Skipping. Delete the file to re-run."
   exit 0
 fi

@@ -106,6 +106,9 @@ bgzf_vcf() {
 }
 BAM1="${GENOME_DIR}/sample1/aligned/sample1_sorted.bam"
 rm -f "${F}.ogkey"
+# As the upgrade finds a GENOME_DIR: no stamps yet, so the resources moved
+# above count as the ones there at the upgrade.
+rm -rf "${GENOME_DIR}/.owngenome-upgrade" "${GENOME_DIR}/sample1/.owngenome-upgrade"
 printf 'INTERVALS=genome germline_resource=no panel_of_normals=no common_sites=yes\nbam=%s reference=%s image=%s\n%s\n' \
   "$BAM1" "${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta" "$GATK_IMAGE" "$(input_stamp "$BAM1")" \
   > "${SO}/sample1_somatic_filtered.run"

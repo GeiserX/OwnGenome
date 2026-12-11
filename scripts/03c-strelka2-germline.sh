@@ -103,6 +103,7 @@ if cache_current old_run_finished; then
   # cannot vouch for the workspace once an input changes.
   rm -f "${OUTPUT_DIR}/${SAMPLE}.run"
   echo "Strelka2 already done for ${SAMPLE}: ${VARIANTS}"
+  cache_kept
   echo "To run it again, delete ${OUTPUT_DIR}/ first."
   exit 0
 fi
@@ -113,6 +114,7 @@ strelka_run
 cache_out workflow "${OUTPUT_DIR}/runWorkflow.py"
 if cache_current old_run_configured; then
   echo "[1/2] Found an unfinished Strelka2 run in ${OUTPUT_DIR}/; resuming it."
+  cache_kept
 else
   if [ -d "$OUTPUT_DIR" ]; then
     # --root: a directory left by an earlier version of this script belongs to root.
@@ -179,12 +181,18 @@ fi
 # The receipts carry the run from here: a record from before them must not
 # adopt the results of an interrupted run.
 rm -f "${OUTPUT_DIR}/${SAMPLE}.run"
+# The key of the inputs the workspace was configured from (the BAM, the
+# reference and the ploidy cut): the run below is sealed with it.
+# shellcheck disable=SC2154  # set by cache_hit (scripts/lib/cache.sh)
+WORKSPACE_TOKEN=$CACHE_TOKEN
 
-# Step 2: Run the workflow, as the run of the results from here
+# Step 2: Run the workflow, as the run of the results from here. It runs the
+# configured workspace, so it stops when an input changed since the check
+# above (docs/design/cache-keys.md, "Operating assumptions", rule 2).
 strelka_run
 cache_out vcf "$VARIANTS"
 cache_out vcf_index "${VARIANTS}.tbi"
-cache_start
+cache_continue "$WORKSPACE_TOKEN"
 echo "[2/2] Running Strelka2 (this takes 1-2 hours for 30X WGS)..."
 run_in --cpus "$THREADS" --memory 16g \
   "$STRELKA_IMAGE" \

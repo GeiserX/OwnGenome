@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
 # Step 30 with no annotation tracks copies the VEP output as it is, and seals
 # the copy with the run it declared before copying. A second run reuses it;
-# a VEP output replaced at the same path, size and time copies again.
+# a VEP output replaced at the same path, size and time copies again. A plain
+# _vep.vcf beside the compressed one is the input whatever its time: step 13
+# removes it when it writes the compressed one, so one on disk came after.
+# Replaced beside an older or a same-time compressed copy, it is compressed
+# and copied again. The first run after the upgrade over an earlier version's
+# files (a plain output, its compressed copy and the annotated output, newer
+# in that order, no receipts) adopts both and runs nothing.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 
@@ -14,6 +20,26 @@ mkdir -p "$(dirname "$VEP")"
 printf 'vep A\n' > "$VEP"
 printf 'index\n' > "${VEP}.tbi"
 touch -d '2020-01-01 00:00:00' "$VEP" 2>/dev/null || touch -t 202001010000 "$VEP"
+# The compression of a plain _vep.vcf is a copy (bash -c "bcftools view -Oz
+# -o TMP PLAIN && mv TMP GZ"), and an index names the bytes it indexes.
+use_output_hook
+cat > "${CASE_WORK}/vep-hook" <<'HOOK'
+#!/usr/bin/env bash
+set -euo pipefail
+. "${CASE_WORK:?}/host-path.sh"
+case " ${*:2} " in
+  *" bcftools view -Oz -o "*"_vep.vcf.gz.tmp "*)
+    cp "$(host_path /genome/sample1/vep/sample1_vep.vcf)" "$(host_path /genome/sample1/vep/sample1_vep.vcf.gz)"
+    exit 0 ;;
+  *" bcftools index -f -t "*)
+    f=$(host_path "${*: -1}")
+    printf 'index of %s\n' "$(cat "$f")" > "${f}.tbi"
+    exit 0 ;;
+esac
+exec "${CASE_WORK}/hook-outputs" "$@"
+HOOK
+chmod +x "${CASE_WORK}/vep-hook"
+export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/vep-hook"
 
 run_expect 0 copy-first "${SCRIPTS}/30-vcfanno.sh" sample1
 output_has copy-first 'Copying VEP output as-is'
@@ -28,3 +54,42 @@ touch -r "${CASE_WORK}/vep-time" "$VEP"
 run_expect 0 copy-replaced "${SCRIPTS}/30-vcfanno.sh" sample1
 output_has copy-replaced 'Copying VEP output as-is'
 cmp -s "$VEP" "$OUT" || fail "step 30 kept the copy of the VEP output that was replaced"
+
+# A plain VEP output beside the compressed one, at the same time, then at an
+# older time than it: each is the input.
+PLAIN="${GENOME_DIR}/sample1/vep/sample1_vep.vcf"
+printf 'vep C\n' > "$PLAIN"
+touch -r "$VEP" "$PLAIN"
+run_expect 0 plain-same-time "${SCRIPTS}/30-vcfanno.sh" sample1
+output_lacks plain-same-time 'Output already exists'
+cmp -s "$PLAIN" "$OUT" || fail "step 30 kept the compressed VEP output over a plain one written at the same time"
+run_expect 0 plain-again "${SCRIPTS}/30-vcfanno.sh" sample1
+output_has plain-again 'Output already exists'
+printf 'vep D\n' > "$PLAIN"
+touch -t 201001010000 "$PLAIN"
+run_expect 0 plain-older "${SCRIPTS}/30-vcfanno.sh" sample1
+output_lacks plain-older 'Output already exists'
+cmp -s "$PLAIN" "$OUT" || fail "step 30 kept the compressed VEP output over a plain one replaced at an older time"
+
+# The first run after the upgrade over an earlier version's files.
+export GENOME_DIR="${CASE_WORK}/genome-upgrade"
+seed_reference "$GENOME_DIR"
+seed_sample "$GENOME_DIR" sample1
+U="${GENOME_DIR}/sample1/vep"
+mkdir -p "$U"
+printf 'vep old\n' > "${U}/sample1_vep.vcf"
+cp "${U}/sample1_vep.vcf" "${U}/sample1_vep.vcf.gz"
+printf 'index of vep old\n' > "${U}/sample1_vep.vcf.gz.tbi"
+cp "${U}/sample1_vep.vcf" "${U}/sample1_annotated.vcf.gz"
+printf 'index\n' > "${U}/sample1_annotated.vcf.gz.tbi"
+touch -t 202001010000 "${U}/sample1_vep.vcf"
+touch -t 202001010100 "${U}/sample1_vep.vcf.gz" "${U}/sample1_vep.vcf.gz.tbi"
+touch -t 202001010200 "${U}/sample1_annotated.vcf.gz" "${U}/sample1_annotated.vcf.gz.tbi"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 upgrade "${SCRIPTS}/30-vcfanno.sh" sample1
+output_has upgrade 'Compressed copy already made from it'
+output_has upgrade 'Output already exists'
+output_has upgrade 'Kept from before the upgrade, not verified'
+if grep -q -e 'bcftools view -Oz' -e 'bcftools index' "$FAKE_DOCKER_LOG"; then
+  fail "the first run after the upgrade compressed or indexed the VEP output again"
+fi

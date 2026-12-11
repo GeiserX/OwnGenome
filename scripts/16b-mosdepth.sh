@@ -165,6 +165,7 @@ callability() {
 mosdepth_run
 if cache_current old_mosdepth_done; then
   echo "mosdepth output already exists in ${OUTPUT_DIR}/, skipping."
+  cache_kept
   callability
   echo "Delete to re-run: rm -rf ${OUTPUT_DIR}"
   exit 0

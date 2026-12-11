@@ -119,6 +119,7 @@ catalog_input "$REPEATS"
 cache_out vcf "$OUT_VCF"
 if cache_hit; then
   echo "Stranger output already exists: ${OUT_VCF}"
+  cache_kept
   echo "Delete to re-run: rm ${OUT_VCF}"
 else
   stranger_run
@@ -154,6 +155,7 @@ if [ -z "$RFC1_FLAG" ]; then
   rm -f "$MOTIF_TSV" "${MOTIF_TSV}.ogkey"
 elif motif_run "$MOTIF_TSV" && cache_hit; then
   echo "RFC1 motif count already exists: ${MOTIF_TSV}"
+  cache_kept
   echo "Delete to re-run: rm ${MOTIF_TSV}"
 else
   echo "RFC1 is flagged: counting the repeat motif of its reads (og str motif)"

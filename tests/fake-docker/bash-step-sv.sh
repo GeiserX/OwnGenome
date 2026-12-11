@@ -156,6 +156,10 @@ output_has gridss 'High confidence: .*sample1_gridss\.high\.vcf\.gz'
 { printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n' | gzip -c
   printf '\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00\x42\x43\x02\x00\x1b\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00'; } > "${H}.vcf.gz"
 rm -f "${H}.vcf.gz.ogkey"
+# As the upgrade finds a GENOME_DIR: no stamps yet, so the blacklist the first
+# run downloaded counts as there at the upgrade (a file first seen after the
+# stamps vouches for no adoption).
+rm -rf "${GENOME_DIR}/.owngenome-upgrade" "${GENOME_DIR}/sample1/.owngenome-upgrade"
 : > "$FAKE_DOCKER_LOG"
 rm -f "${H}.high.vcf.gz" "${H}.high.vcf.gz.tbi"
 GRIDSS_MIN_MEM_GB=8 run_expect 0 gridss-skip "${SCRIPTS}/04b-gridss.sh" sample1

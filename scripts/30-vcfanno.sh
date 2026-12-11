@@ -27,15 +27,18 @@ echo "=== vcfanno Annotation: ${SAMPLE} ==="
 # compression below is `bcftools view -Oz` and every index `bcftools index -t`.
 
 # --- Find VEP input (compressed or uncompressed) ---
-# _vep.vcf.gz is used only when it is not older than _vep.vcf, so a re-run of
-# step 13 is never hidden behind an older compressed copy. An empty
-# _vep.vcf.gz (left by an older version of this step) is rebuilt too.
+# The file step 13's run wrote is the input, whatever the times say
+# (docs/design/cache-keys.md, "Operating assumptions", rule 1). Step 13 writes
+# _vep.vcf.gz and removes _vep.vcf, so a _vep.vcf on disk was written after
+# its last run (by an earlier version of step 13, or put there): it is the
+# input, and this step makes _vep.vcf.gz from it (below). An empty
+# _vep.vcf.gz (left by an older version of this step) is no input.
 VEP_VCF_PLAIN="${VEP_DIR}/${SAMPLE}_vep.vcf"
 VEP_VCF_GZ="${VEP_DIR}/${SAMPLE}_vep.vcf.gz"
-if [ -s "$VEP_VCF_GZ" ] && { [ ! -f "$VEP_VCF_PLAIN" ] || [ ! "$VEP_VCF_PLAIN" -nt "$VEP_VCF_GZ" ]; }; then
-  VEP_SRC="$VEP_VCF_GZ"
-elif [ -f "$VEP_VCF_PLAIN" ]; then
+if [ -f "$VEP_VCF_PLAIN" ]; then
   VEP_SRC="$VEP_VCF_PLAIN"
+elif [ -s "$VEP_VCF_GZ" ]; then
+  VEP_SRC="$VEP_VCF_GZ"
 else
   echo "ERROR: VEP-annotated VCF not found." >&2
   echo "  Expected: ${VEP_DIR}/${SAMPLE}_vep.vcf[.gz]" >&2
@@ -98,40 +101,49 @@ old_vcfanno_done() {
   [ -s "$OUTPUT_FILE" ] && [ -f "${OUTPUT_FILE}.tbi" ] && [ "$OUTPUT_FILE" -nt "$VEP_SRC" ] &&
     run_in "${BCFTOOLS_IMAGE}" bcftools view -h "/genome/${SAMPLE}/vep/${SAMPLE}_annotated.vcf.gz" > /dev/null 2>&1
 }
-vcfanno_run "$VEP_SRC"
-if cache_current old_vcfanno_done; then
-  echo "Output already exists, made from ${VEP_SRC} with these tracks: ${OUTPUT_FILE}"
-  echo "Skipping. Delete the file to re-run."
-  exit 0
-fi
-rm -f "$OUTPUT_FILE" "${OUTPUT_FILE}.tbi"
-
-if [ "$VEP_SRC" = "$VEP_VCF_GZ" ]; then
-  VEP_VCF="$VEP_VCF_GZ"
-  echo "Input VCF: ${VEP_VCF}"
-else
+# A plain VEP output is compressed once, keyed on it by content: the
+# compressed copy is remade only when the plain file changed, whatever the
+# times say. Its check from before receipts (the copy is there and not older
+# than the plain file) adopts a copy made by an earlier version once.
+old_vep_compressed() { [ -s "$VEP_VCF_GZ" ] && [ ! "$VEP_VCF_PLAIN" -nt "$VEP_VCF_GZ" ]; }
+if [ "$VEP_SRC" = "$VEP_VCF_PLAIN" ]; then
+  cache_step 30
+  cache_image "$BCFTOOLS_IMAGE"
+  cache_in vep_plain "$VEP_VCF_PLAIN"
+  cache_out vep_gz "$VEP_VCF_GZ"
   echo "Input VCF: ${VEP_VCF_PLAIN}"
-  echo "Compressing VEP output..."
-  rm -f "$VEP_VCF_GZ" "${VEP_VCF_GZ}.tbi"
-  run_in --cpus 2 --memory 2g \
-    "${BCFTOOLS_IMAGE}" \
-    bash -c "bcftools view -Oz -o /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz.tmp \
-        /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf && \
-      mv /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz.tmp /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz"
-  VEP_VCF="$VEP_VCF_GZ"
+  if cache_current old_vep_compressed; then
+    echo "Compressed copy already made from it: ${VEP_VCF_GZ}"
+  else
+    echo "Compressing VEP output..."
+    rm -f "$VEP_VCF_GZ" "${VEP_VCF_GZ}.tbi"
+    run_in --cpus 2 --memory 2g \
+      "${BCFTOOLS_IMAGE}" \
+      bash -c "bcftools view -Oz -o /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz.tmp \
+          /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf && \
+        mv /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz.tmp /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz"
+    cache_seal
+  fi
 fi
-
+# The run reads the compressed copy, through its index, so both are made
+# before the check takes the key (which covers the index beside each input).
+VEP_VCF="$VEP_VCF_GZ"
 if [ ! -f "${VEP_VCF}.tbi" ] || [ "$VEP_VCF" -nt "${VEP_VCF}.tbi" ]; then
   echo "Indexing VEP VCF..."
   run_in --cpus 2 --memory 2g \
     "${BCFTOOLS_IMAGE}" \
     bcftools index -f -t "/genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz"
 fi
+vcfanno_run "$VEP_VCF"
+if cache_current old_vcfanno_done; then
+  echo "Output already exists, made from ${VEP_SRC} with these tracks: ${OUTPUT_FILE}"
+  cache_kept
+  echo "Skipping. Delete the file to re-run."
+  exit 0
+fi
+rm -f "$OUTPUT_FILE" "${OUTPUT_FILE}.tbi"
 
 echo "Input VCF (indexed): ${VEP_VCF}"
-# The run from the compressed VEP output this step may just have made.
-vcfanno_run "$VEP_VCF"
-cache_start
 
 
 NOCHR_TRACKS=()   # Tracks that use bare chromosome names (1, 2, 3)

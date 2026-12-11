@@ -199,7 +199,6 @@ scripts/30-vcfanno.sh	main	index-guard	if [ -f "$REVEL" ] && [ -f "${REVEL}.tbi"
 scripts/30-vcfanno.sh	main	index-guard	if [ -f "$SPLICEAI_INDEL" ] && [ -f "${SPLICEAI_INDEL}.tbi" ]; then
 scripts/30-vcfanno.sh	main	index-guard	if [ -f "$SPLICEAI_SNV" ] && [ -f "${SPLICEAI_SNV}.tbi" ]; then
 scripts/30-vcfanno.sh	main	nt	if [ ! -f "${VEP_VCF}.tbi" ] || [ "$VEP_VCF" -nt "${VEP_VCF}.tbi" ]; then
-scripts/30-vcfanno.sh	main	nt	if [ -s "$VEP_VCF_GZ" ] && { [ ! -f "$VEP_VCF_PLAIN" ] || [ ! "$VEP_VCF_PLAIN" -nt "$VEP_VCF_GZ" ]; }; then
 scripts/31-slivar.sh	main	contract-read:13	-o /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz.tmp && \
 scripts/31-slivar.sh	main	contract-read:13	CONTAINER_INPUT="/genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz"
 scripts/31-slivar.sh	main	contract-read:13	VEP_VCF_GZ="${SAMPLE_DIR}/vep/${SAMPLE}_vep.vcf.gz"

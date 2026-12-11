@@ -19,7 +19,13 @@
 #   cache_param intervals "$INTERVALS"
 #   cache_in alignment "$BAM"             # the person's data, or another step's output
 #   cache_res_opt pon "$PON_VCF"          # absent counts as none, not as empty
-#   if cache_current old_run_matches; then echo "Up to date: ${OUT}"; exit 0; fi
+#   if cache_current old_run_matches; then echo "Up to date: ${OUT}"; cache_kept; exit 0; fi
+#
+# cache_kept says whether the outputs kept are verified (made from these
+# inputs, by content) or kept from before the upgrade (adopted, or made from
+# such a file), which nothing verified: CACHE_LEGACY is yes for those. A step
+# configured in one run and run in another carries the first run's key with
+# cache_continue.
 #
 # cache_hit is true only when every output is the one these inputs make, by
 # content. It writes nothing, so it works on a read-only GENOME_DIR. The first
@@ -34,6 +40,7 @@
 
 CACHE_ARGS=()
 CACHE_TOKEN=
+CACHE_LEGACY=no
 _CACHE_KEY=
 
 # cache_step STEP: start the run of STEP, with its CACHE_RECIPE.
@@ -44,6 +51,7 @@ cache_step() {
   fi
   CACHE_ARGS=(--step "$1" --recipe "$CACHE_RECIPE")
   CACHE_TOKEN=
+  CACHE_LEGACY=no
 }
 # cache_image REF: a pinned image the step runs.
 cache_image() { CACHE_ARGS+=(--image "$1"); }
@@ -73,8 +81,9 @@ _cache() {
   esac
 }
 # _cache_key: og cache hit with the declared run. It sets _CACHE_KEY, the
-# first line og prints, and returns 0 or 1; a refusal stops the step with
-# exit 2.
+# first line og prints, and CACHE_LEGACY (yes on a hit of outputs og marks
+# legacy on its second line), and returns 0 or 1; a refusal stops the step
+# with exit 2.
 _cache_key() {
   local rc=0 out
   out=$(GENOME_DIR=${GENOME_DIR:-} "$(og_bin)" cache hit ${CACHE_ARGS[@]+"${CACHE_ARGS[@]}"}) || rc=$?
@@ -83,6 +92,8 @@ _cache_key() {
     *) exit 2 ;;
   esac
   _CACHE_KEY=${out%%$'\n'*}
+  CACHE_LEGACY=no
+  if [ "$rc" -eq 0 ] && [ "${out#*$'\n'}" = legacy ]; then CACHE_LEGACY=yes; fi
   return "$rc"
 }
 # _cache_same: stop with exit 2 unless the inputs still have the key of the
@@ -123,9 +134,21 @@ cache_seal() {
   _cache seal --token "$CACHE_TOKEN" || exit 2
 }
 # cache_start: for a run declared again after its check (an input the step
-# downloads or makes itself, or a second run in one step), take the key of
-# its inputs right before its tool runs, for cache_seal.
+# downloads or makes itself), take the key of its inputs right before its
+# tool runs, for cache_seal.
 cache_start() { cache_hit || true; }
+# cache_continue TOKEN: for the second part of a run whose first part (a
+# configured workspace) was checked with TOKEN: stop with exit 2 when the
+# inputs changed since, and seal with TOKEN, never with a key taken later.
+cache_continue() {
+  CACHE_TOKEN=$1
+  if [ -z "$CACHE_TOKEN" ]; then
+    echo "ERROR: $(basename "$0") calls cache_continue with no key" >&2
+    exit 2
+  fi
+  _cache_key || true
+  _cache_same
+}
 # cache_current GATE [ARGS]: true when the step may skip. Either its outputs
 # are the ones these inputs make (cache_hit), or none of them has a receipt
 # yet (made before receipts existed) and GATE, the step's check from before
@@ -136,5 +159,15 @@ cache_start() { cache_hit || true; }
 cache_current() {
   cache_hit && return 0
   "$@" || return 1
-  _cache seal --adopted --token "$CACHE_TOKEN"
+  _cache seal --adopted --token "$CACHE_TOKEN" || return 1
+  CACHE_LEGACY=yes
+}
+# cache_kept: after a skip, say whether the outputs kept are verified or kept
+# from before the upgrade, which no check verified.
+cache_kept() {
+  if [ "$CACHE_LEGACY" = yes ]; then
+    echo "  Kept from before the upgrade, not verified against its inputs: delete it and run the step again to verify it."
+  else
+    echo "  Verified: made from these inputs, by content."
+  fi
 }

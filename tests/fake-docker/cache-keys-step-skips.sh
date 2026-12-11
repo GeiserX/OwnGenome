@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # A step skips its own finished output only while its receipt matches what the
 # inputs hold now (scripts/lib/cache.sh):
-# - a reference changed under the same path, size and time calls 03a again;
+# - a reference changed under the same path, size and time calls 03a again,
+#   and so does a repaired .fai or .dict beside it (the reference unchanged);
+# - a skip says whether it kept a verified output or one adopted from
+#   before the upgrade, also on the hits after the adoption;
 # - a GENOME_DIR moved to another path keeps 03a's VCF;
 # - the first run after the upgrade adopts a VCF its old run record vouches
 #   for, and calls nothing again;
@@ -82,6 +85,18 @@ run_expect 0 gatk-new-reference "${SCRIPTS}/03a-gatk-haplotypecaller.sh" sample1
 output_lacks gatk-new-reference 'Output already exists'
 [ "$(count ' HaplotypeCaller ')" -gt 0 ] || fail "03a reused a VCF called on a reference changed under the same size and time"
 
+# An index or dictionary repaired beside the reference, the FASTA unchanged.
+for side in "${REF}.fai" "${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.dict"; do
+  run_expect 0 gatk-before-repair "${SCRIPTS}/03a-gatk-haplotypecaller.sh" sample1
+  output_has gatk-before-repair 'Output already exists'
+  output_has gatk-before-repair 'Verified: made from these inputs'
+  printf 'chr2\t1\n' >> "$side"
+  : > "$FAKE_DOCKER_LOG"
+  run_expect 0 gatk-repaired "${SCRIPTS}/03a-gatk-haplotypecaller.sh" sample1
+  output_lacks gatk-repaired 'Output already exists'
+  [ "$(count ' HaplotypeCaller ')" -gt 0 ] || fail "03a reused a VCF called before ${side##*/} was repaired"
+done
+
 # --- 03a: a moved GENOME_DIR ---------------------------------------------------------------
 mv "$GENOME_DIR" "${CASE_WORK}/moved"
 export GENOME_DIR="${CASE_WORK}/moved"
@@ -91,6 +106,15 @@ output_has gatk-moved 'Output already exists'
 [ "$(count ' HaplotypeCaller ')" -eq 0 ] || fail "03a called again after GENOME_DIR moved"
 
 # --- 03a: the first run after the upgrade ---------------------------------------------------
+# A GENOME_DIR no upgraded step has seen yet: its first og cache call takes
+# the upgrade stamps, so the files changed above (the reference, its .fai and
+# .dict) would rightly block an adoption here.
+MOVED=$GENOME_DIR
+export GENOME_DIR="${CASE_WORK}/genome-upgrade"
+seed_reference "$GENOME_DIR"
+seed_sample "$GENOME_DIR" sample1
+printf '@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:248956422\n' > "${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.dict"
+mkdir -p "${GENOME_DIR}/sample1/vcf_gatk"
 # A VCF from before receipts, with the run record 03a wrote then.
 eval "$(awk '/^(_digest|input_stamp)\(\)/,/^}/' "${SCRIPTS}/lib/common.sh")"
 G="${GENOME_DIR}/sample1/vcf_gatk"
@@ -99,16 +123,23 @@ rm -f "${G}/sample1.vcf.gz.ogkey" "${G}/sample1.vcf.gz.tbi.ogkey"
 # A finished VCF, ending with the BGZF end-of-file block, as 03a wrote then.
 { printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n' | gzip -c
   printf '\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00\x42\x43\x02\x00\x1b\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00'; } > "${G}/sample1.vcf.gz"
+printf 'TBI\001' > "${G}/sample1.vcf.gz.tbi"
 printf 'INTERVALS= scatter=true bam=%s reference=%s image=%s\n%s\n' \
   "$BAM" "${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta" "$GATK_IMAGE" "$(input_stamp "$BAM")" > "${G}/sample1.run"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 gatk-upgrade "${SCRIPTS}/03a-gatk-haplotypecaller.sh" sample1
 output_has gatk-upgrade 'Output already exists'
+output_has gatk-upgrade 'Kept from before the upgrade, not verified'
+output_lacks gatk-upgrade 'Verified: made from these inputs'
 [ "$(count ' HaplotypeCaller ')" -eq 0 ] || fail "the first run after the upgrade called again a VCF its run record vouched for"
 [ -s "${G}/sample1.vcf.gz.ogkey" ] || fail "03a did not write the receipt of the VCF it adopted"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 gatk-upgrade-again "${SCRIPTS}/03a-gatk-haplotypecaller.sh" sample1
 output_has gatk-upgrade-again 'Output already exists'
+output_has gatk-upgrade-again 'Kept from before the upgrade, not verified'
+output_lacks gatk-upgrade-again 'Verified: made from these inputs'
+
+export GENOME_DIR=$MOVED
 
 # --- 16b: the capture BED -------------------------------------------------------------------
 : > "$FAKE_DOCKER_LOG"
