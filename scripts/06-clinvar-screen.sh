@@ -125,7 +125,8 @@ REF_CONTIGS=$(cut -f1 "${REF}.fai" | sort -u)
 SAMPLE_CONTIGS=$(bcftools_run bcftools index -s "$(cpath "$VCF")" | awk '$3 > 0 {print $1}' | sort -u)
 CLINVAR_CONTIGS=$(bcftools_run bcftools index -s "$(cpath "$CLINVAR")" | awk '$3 > 0 {print $1}' | sort -u)
 # ClinVar's side depends on the reference only, so the normalised copy below
-# stays valid for every sample.
+# stays valid for every sample. The copy reads its contigs again once its key is
+# taken (Step 1): these are the sample's and the conflicting list's.
 CLINVAR_KEEP=$(comm -12 <(printf '%s\n' "$CLINVAR_CONTIGS") <(printf '%s\n' "$REF_CONTIGS") | grep . || true)
 SAMPLE_KEEP=$(comm -12 <(printf '%s\n' "$SAMPLE_CONTIGS") <(printf '%s\n' "$CLINVAR_KEEP") | grep . || true)
 if [ -z "$SAMPLE_KEEP" ]; then
@@ -149,9 +150,10 @@ SAMPLE_DROPPED=$(comm -23 <(printf '%s\n' "$SAMPLE_CONTIGS") <(printf '%s\n' "$S
 # Step 1: normalise ClinVar once (split multiallelics, left-align). isec matches on
 # identical REF/ALT, so both sides must be split and left-aligned the same way.
 # The copy is current only when its receipt says it was made from this ClinVar
-# file, this reference and this bcftools image, by content (og cache,
-# docs/design/cache-keys.md): a copy newer than its source can still be an older
-# release's, so its time decides nothing.
+# file and its index, this reference and its .fai, and this bcftools image, by
+# content (og cache, docs/design/cache-keys.md): a copy newer than its source can
+# still be an older release's, so its time decides nothing. The two indexes name
+# the contigs the copy keeps, so a repaired index makes it again.
 # Every sample shares the normalised copy, so one run builds it while the others
 # wait, then test it again and find it built. Every run that builds takes the same
 # lock, lock_acquire's folder clinvar/.norm.lock.d, whether flock is on its PATH or
@@ -167,7 +169,9 @@ SAMPLE_DROPPED=$(comm -23 <(printf '%s\n' "$SAMPLE_CONTIGS") <(printf '%s\n' "$S
 cache_step 06
 cache_image "$BCFTOOLS_IMAGE"
 cache_res clinvar "$CLINVAR"
+cache_res clinvar_index "${CLINVAR}.tbi"
 cache_res reference "$REF"
+cache_res reference_index "${REF}.fai"
 cache_out norm "$CLINVAR_NORM"
 cache_out norm_index "${CLINVAR_NORM}.tbi"
 norm_stale() { ! cache_hit; }
@@ -194,15 +198,28 @@ if norm_stale; then
   trap 'lock_release "${NORM_LOCK}.d"; cleanup_input_validation' EXIT
   if norm_stale; then
     echo "Normalising ClinVar into ${CLINVAR_NORM} ..."
+    # The contigs to keep, read after the check above took the key the seal
+    # compares: ClinVar or the reference replaced since Step 0 is read here, and
+    # one replaced from now on is refused at the seal.
+    NORM_CONTIGS=$(bcftools_run bcftools index -s "$(cpath "$CLINVAR")" | awk '$3 > 0 {print $1}' | sort -u)
+    NORM_REF_CONTIGS=$(cut -f1 "${REF}.fai" | sort -u)
+    NORM_KEEP=$(comm -12 <(printf '%s\n' "$NORM_CONTIGS") <(printf '%s\n' "$NORM_REF_CONTIGS") | grep . || true)
+    if [ -z "$NORM_KEEP" ]; then
+      echo "ERROR: ${CLINVAR} and ${REF} have no contig name in common." >&2
+      exit 1
+    fi
+    NORM_TARGETS="${OUTPUT_DIR}/${SAMPLE}_clinvar_norm_targets.tsv"
+    printf '%s\n' "$NORM_KEEP" | awk -v OFS='\t' '{print $1, 1, 2147483647}' > "$NORM_TARGETS"
     rm -f "${CLINVAR_NORM}.part.vcf.gz" "${CLINVAR_NORM}.part.vcf.gz.tbi"
     # The normalised copy is shared by every sample, so clinvar/ is writable here.
     run_in --rw "$(dirname "$CLINVAR_NORM")" --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
-      bash -o pipefail -c "set -e; bcftools view -T '$(cpath "$CLINVAR_TARGETS")' -Ou '$(cpath "$CLINVAR")' \
+      bash -o pipefail -c "set -e; bcftools view -T '$(cpath "$NORM_TARGETS")' -Ou '$(cpath "$CLINVAR")' \
         | bcftools norm -m -any -c w -f '$(cpath "$REF")' -Oz -o '$(cpath "${CLINVAR_NORM}.part.vcf.gz")' -"
     bcftools_run --rw "$(dirname "$CLINVAR_NORM")" bcftools index -t "$(cpath "${CLINVAR_NORM}.part.vcf.gz")"
     rm -f "$CLINVAR_NORM"
     mv "${CLINVAR_NORM}.part.vcf.gz.tbi" "${CLINVAR_NORM}.tbi"
     mv "${CLINVAR_NORM}.part.vcf.gz" "$CLINVAR_NORM"
+    rm -f "$NORM_TARGETS"
     cache_seal
   fi
   lock_release "${NORM_LOCK}.d"
