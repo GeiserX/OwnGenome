@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# VCF_PRECHECK on a VCF whose header gives no contig lengths: it compares the
-# REF bases of the first 1000 records with the reference, with real bcftools
+# VCF_PRECHECK on a VCF whose header gives no contig lengths: the shared
+# intake check (input-validation.sh refcheck) compares the REF bases of up to
+# 100 records of each reference contig with the reference, with real bcftools
 # norm on the fixture reference.
 #   - tests/fixtures/vcf/grch37_no_contigs.vcf: 60 invented SNVs on chr1 and
 #     chr20 at GRCh37 positions, REF from GRCh37, no ##contig lines. 45 of
@@ -38,9 +39,10 @@ nf_run spot-grch37 "${CASE_TMP}/grch37.csv" roh
 LOG=$(cat "$NF_LOG")
 check "GRCh37 without contig lengths: the run fails" test "$NF_RC" -ne 0
 check "GRCh37 without contig lengths: the message names the sample and the build" \
-  has "Sample '${SAMPLE}': ${SAMPLE}\.vcf\.gz is not on GRCh38\. Its header gives no contig lengths" "$LOG"
+  has "Sample '${SAMPLE}': ${SAMPLE}\.vcf\.gz is not on GRCh38: its REF bases differ from the reference" "$LOG"
 check "GRCh37 without contig lengths: the message gives the count and the rate" \
-  has 'they differ in 45 of the first 60 records \(75\.0%\)' "$LOG"
+  has 'differ from the reference in 45 of 60 records' "$LOG"
+check "GRCh37 without contig lengths: the message gives the rate" has 'contig\(s\) \(75\.0%\)' "$LOG"
 check "GRCh37 without contig lengths: the message says what to do" has 'start from the FASTQ' "$LOG"
 check "GRCh37 without contig lengths: no analysis task started" only_precheck
 check "GRCh37 without contig lengths: no ROH file published" test ! -e "${NF_OUT}/${SAMPLE}/roh"
@@ -56,7 +58,6 @@ in_genome "$BCFTOOLS_IMAGE" sh -c "set -e
 check "the GRCh38 copy has no ##contig line" lacks '^##contig' "$(gzip -dc "${SPOT}/grch38/${SAMPLE}.vcf.gz" | grep '^#')"
 N38=$(vcf_count "spotcheck/grch38/${SAMPLE}.vcf.gz")
 check_ge "the GRCh38 copy has records" "$N38" 100
-WANT=$(( N38 < 1000 ? N38 : 1000 ))
 
 sheet "${CASE_TMP}/grch38.csv" "${SPOT}/grch38/${SAMPLE}.vcf.gz"
 nf_run spot-grch38 "${CASE_TMP}/grch38.csv" roh
@@ -65,10 +66,10 @@ check "GRCh38 without contig lengths: no build stop" lacks 'is not on GRCh38' "$
 check_ge "GRCh38 without contig lengths: ROH file has segments" \
   "$(grep -c '^RG' "${NF_OUT}/${SAMPLE}/roh/${SAMPLE}_roh.txt" 2>/dev/null || true)" 1
 # The task log of this run's VCF_PRECHECK: the spot-check ran and found no difference.
-TASK_OUT=$(grep -rl --include=.command.out "^${SAMPLE}: the header gives no contig lengths; REF bases differ" \
+TASK_OUT=$(grep -rl --include=.command.err "^Sample '${SAMPLE}': ${SAMPLE}.vcf.gz: REF bases differ" \
   "${E2E_WORK}/nf-work-intake" 2>/dev/null | xargs -r grep -h "REF bases differ" | sort -u)
 echo "    VCF_PRECHECK said: ${TASK_OUT}"
-check "GRCh38 without contig lengths: VCF_PRECHECK compared ${WANT} records and none differ" \
-  has "REF bases differ from the reference in 0 of the first ${WANT} records \(0\.0%\)" "$TASK_OUT"
+check "GRCh38 without contig lengths: VCF_PRECHECK compared records and none differ" \
+  has "REF bases differ from the reference in 0 of [1-9][0-9]* records sampled across [1-9][0-9]* contig\(s\) \(0\.0%\)" "$TASK_OUT"
 
 finish

@@ -121,6 +121,17 @@ prepare_variant_inputs() {
       "${PGP_ROOT}/assets/ownhealth/grch38_refget.tsv" > "$work/grch38.fai" || return
     ref_index_c="$dir_c/grch38.fai"
   fi
-  "${checker[@]}" normalize "$vcf_c" "$ref_index_c" VCF "$dir_c/normalized/vcf/${vcf##*/}" "$vcf_index_kind" || return
+  # The build, from the records: header lengths can be GRCh38's over GRCh37
+  # positions, so normalize also compares REF bases with the reference
+  # FASTA. Without the FASTA nothing can be compared, and the log says the
+  # build is unverified.
+  local -a refcheck=()
+  if [ "$ref_index_c" = "${REF_FASTA_C}.fai" ] && [ -f "$REF_FASTA" ]; then
+    refcheck=("$REF_FASTA_C" "$vcf")
+  else
+    printf 'WARNING: the genome build of %s is unverified: there is no reference FASTA to compare its REF bases with.\n' "$vcf" >&2
+  fi
+  "${checker[@]}" normalize "$vcf_c" "$ref_index_c" VCF "$dir_c/normalized/vcf/${vcf##*/}" "$vcf_index_kind" \
+    ${refcheck[@]+"${refcheck[@]}"} || return
   if [ -f "$work/normalized/vcf/${vcf##*/}" ]; then CHECKED_VCF="$work/normalized/vcf/${vcf##*/}"; fi
 }

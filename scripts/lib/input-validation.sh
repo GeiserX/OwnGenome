@@ -92,8 +92,11 @@ contig_map() {
     }' "$fai" "$work/header" "$work/index" > "$output"
 }
 
+# normalize INPUT FAI KIND OUTPUT INDEX_TYPE [FASTA [LABEL]]: with FASTA,
+# ref_check the file the steps will read (OUTPUT when the aliases were
+# renamed, else INPUT).
 normalize_variant() {
-  local input=$1 fai=$2 kind=$3 output=$4 index_type=$5
+  local input=$1 fai=$2 kind=$3 output=$4 index_type=$5 fasta=${6:-} label=${7:-$1}
   contig_map "$input" "$fai" "$kind" "$work/rename"
   if [ -s "$work/rename" ]; then
     # bcftools renames CHROM and its declaration, but leaves breakend mates alone.
@@ -118,6 +121,80 @@ normalize_variant() {
       bcftools view --no-version -Oz -o "$output"
     bcftools index "--$index_type" "$output"
     printf 'Normalized chromosome aliases in %s\n' "$input" >&2
+  fi
+  if [ -n "$fasta" ]; then
+    if [ -f "$output" ]; then
+      ref_check "$output" "$fasta" "$fai" "$label"
+    else
+      ref_check "$input" "$fasta" "$fai" "$label"
+    fi
+  fi
+}
+
+# ref_check INPUT FASTA FAI [LABEL]: the build, read from the records. A
+# header can carry GRCh38 lengths over GRCh37 positions (bcftools reheader
+# --fai without a liftover), so its lengths do not decide. Up to 100 records
+# of every reference contig that has records, in file order and 2500 at
+# most, go through bcftools norm -c x, which drops a record whose REF bases
+# are not the reference's. On GRCh38 none or almost none differ; more than 5%
+# stops (a line drawn, not measured). Records of which none is on a
+# reference contig, or a comparison bcftools norm cannot make, leave the
+# build unverified, and that stops too. A file with no record has nothing to
+# compare and nothing to misread. The whole file is read, so nothing dies of
+# SIGPIPE. The spot VCF declares the reference's contigs, which bcftools norm
+# needs to write a record.
+ref_check() {
+  local input=$1 fasta=$2 fai=$3 label=${4:-$1} n_all n_contigs n_spot n_kept n_diff pct
+  bcftools view -h "$input" |
+    awk -F '\t' -v fai="$fai" '
+      /^##contig=/ { next }
+      /^#CHROM/ { while ((getline line < fai) > 0) { split(line, f, "\t"); printf "##contig=<ID=%s,length=%s>\n", f[1], f[2] } }
+      { print }' > "$work/spot.vcf"
+  bcftools view -H "$input" |
+    awk -F '\t' -v counts="$work/spot-counts" '
+      NR == FNR { ref[$1] = 1; next }
+      { all++ }
+      ($1 in ref) && kept < 2500 && n[$1] < 100 { if (!n[$1]) contigs++; n[$1]++; kept++; print }
+      END { print all + 0, contigs + 0 > counts }' "$fai" - > "$work/spot-records"
+  read -r n_all n_contigs < "$work/spot-counts"
+  n_spot=$(wc -l < "$work/spot-records" | tr -d ' ')
+  if [ "$n_all" -eq 0 ]; then
+    printf '%s: no record, so no REF base to compare with the reference\n' "$label" >&2
+    return 0
+  fi
+  if [ "$n_spot" -eq 0 ]; then
+    {
+      printf 'ERROR: %s: none of its %s records is on a reference contig, so its REF bases could not be\n' "$label" "$n_all"
+      printf 'compared with the reference and its genome build is unverified. The pipeline reads GRCh38\n'
+      printf 'positions only. Check the contig names and the build (docs/vendor-guide.md, Genome Build).\n'
+    } >&2
+    exit 1
+  fi
+  cat "$work/spot-records" >> "$work/spot.vcf"
+  if ! bcftools norm -c x -f "$fasta" -o "$work/spot-kept.vcf" "$work/spot.vcf" 2> "$work/spot-norm.log"; then
+    head -n 5 "$work/spot-norm.log" >&2
+    {
+      printf 'ERROR: %s: bcftools norm could not compare its REF bases with the reference, so its genome\n' "$label"
+      printf 'build is unverified. The pipeline reads GRCh38 positions only. Check that the file is on\n'
+      printf 'GRCh38 (docs/vendor-guide.md, Genome Build).\n'
+    } >&2
+    exit 1
+  fi
+  n_kept=$(grep -vc '^#' "$work/spot-kept.vcf" || true)
+  n_diff=$((n_spot - n_kept))
+  pct=$(awk -v d="$n_diff" -v n="$n_spot" 'BEGIN { printf "%.1f", 100 * d / n }')
+  printf '%s: REF bases differ from the reference in %s of %s records sampled across %s contig(s) (%s%%)\n' \
+    "$label" "$n_diff" "$n_spot" "$n_contigs" "$pct" >&2
+  if [ $((n_diff * 20)) -gt "$n_spot" ]; then
+    {
+      printf 'ERROR: %s is not on GRCh38: its REF bases differ from the reference in %s of %s records\n' "$label" "$n_diff" "$n_spot"
+      printf 'sampled across %s contig(s) (%s%%). On GRCh38 none or almost none differ; more than 5%% stops the run.\n' "$n_contigs" "$pct"
+      printf 'The positions are on another build (GRCh37, hg19, for example), whatever the header'"'"'s contig\n'
+      printf 'lengths say, and every position would be read on the wrong one. Renaming the contigs does not\n'
+      printf 'fix that. Get a GRCh38 VCF from your provider, or start from the FASTQ so the pipeline aligns\n'
+      printf 'and calls the reads on GRCh38 (docs/vendor-guide.md, Genome Build).\n'
+    } >&2
+    exit 1
   fi
 }
 
@@ -244,12 +321,13 @@ check_alignment() {
 
 # record-pair is for a producer that received both outputs from one execution.
 # bind-pair is for a verified external run whose evidence the operator records.
-command=${1:?Expected normalize, alignment, check-pair, bind-pair or record-pair}
+command=${1:?Expected normalize, refcheck, alignment, check-pair, bind-pair or record-pair}
 shift
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 case "$command" in
   normalize) normalize_variant "$@" ;;
+  refcheck) ref_check "$@" ;;
   alignment) check_alignment "$@" ;;
   check-pair)
     # FASTA index, proof, variant VCF, variant index, gVCF, gVCF index

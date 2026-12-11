@@ -48,16 +48,16 @@
     contigs: a GRCh37 (hg19) file named the chr way would otherwise run to
     the end with every coordinate wrong. The lengths are those of the
     reference setup.sh installs (NCBI's no-ALT analysis set), the same for
-    every GRCh38 build. A header that gives no length for chr1-22, X or Y
-    (no ##contig lines, or lines without lengths) cannot show the build, so
-    the REF bases of its first 1000 records (less any on a contig the
-    reference lacks) are compared with the reference, as validate-setup.sh
-    does: bcftools norm -c x drops a record whose REF differs, and the
-    records it keeps give the count. On GRCh38 none or almost none differ;
-    on another build most do. More than 5% different stops here, naming the
-    count and the rate (a line drawn, not measured). When no record is left
-    to compare, or bcftools norm fails, the task log says so and the run
-    goes on.
+    every GRCh38 build. Lengths are header lines, so the build is also read
+    from the records, whatever the lengths say: input-validation.sh
+    refcheck compares the REF bases of up to 100 records of every reference
+    contig that has records (2500 at most) with the reference, the same
+    check the standalone Bash steps run. bcftools norm -c x drops a record
+    whose REF differs, and the records it keeps give the count. On GRCh38 none or
+    almost none differ; on another build most do. More than 5% different
+    stops here, naming the count and the rate (a line drawn, not measured).
+    Records of which none is on a reference contig, or a comparison bcftools
+    norm cannot make, leave the build unverified, and that stops here too.
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
 
@@ -131,12 +131,8 @@ process VCF_PRECHECK {
             if (match(\$0, /[<,]ID=[^,>]+/)) id = substr(\$0, RSTART + 4, RLENGTH - 4)
             if (match(\$0, /[<,]length=[0-9]+/)) len = substr(\$0, RSTART + 8, RLENGTH - 8)
             key = id; sub(/^chr/, "", key)
-            if ((key in want) && len != "") {
-                n_len++
-                if (len != want[key]) print id " " len " " want[key]
-            }
-        }
-        END { print n_len + 0 > "build_lengths.txt" }' header.txt > build_mismatch.txt
+            if ((key in want) && len != "" && len != want[key]) print id " " len " " want[key]
+        }' header.txt > build_mismatch.txt
     if [ -s build_mismatch.txt ]; then
         N_WRONG=\$(wc -l < build_mismatch.txt | tr -d ' ')
         {
@@ -153,49 +149,12 @@ process VCF_PRECHECK {
         exit 1
     fi
 
-    # Build, from the records: compare the REF bases of the first 1000
-    # records with the reference, leaving out those on a contig the
-    # reference lacks (bcftools norm stops on one). It runs whatever the
-    # header lengths say: a length is a header line, and a GRCh37 file given
-    # GRCh38 lengths (bcftools reheader --fai without a liftover), or one
-    # GRCh38 length beside contigs without one, keeps GRCh37 positions.
-    # bcftools head stops reading by itself, so nothing dies of SIGPIPE. The
-    # spot VCF declares the reference's contigs, which bcftools norm needs to
-    # write a record.
-    if [ "\$(cat build_lengths.txt)" -eq 0 ]; then
-        LENGTHS="no contig lengths"; SO="so"
-    else
-        LENGTHS="GRCh38 contig lengths"; SO="but"
-    fi
-    bcftools head -h 0 -n 1000 "checked/${vcf.name}" \\
-        | awk -F'\\t' 'NR == FNR { ref[\$1] = 1; next } (\$1 in ref)' ${reference_fai} - \\
-        > spot_records.txt
-    awk -F'\\t' 'NR == FNR { c = c "##contig=<ID=" \$1 ",length=" \$2 ">\\n"; next }
-                 /^##contig=/ { next } /^#CHROM/ { printf "%s", c } { print }' ${reference_fai} header.txt > spot.vcf
-    cat spot_records.txt >> spot.vcf
-    N_SPOT=\$(wc -l < spot_records.txt | tr -d ' ')
-    if [ "\${N_SPOT}" -eq 0 ]; then
-        echo "${meta.id}: the header gives \${LENGTHS} and no record is on a reference contig: REF bases not compared"
-    elif bcftools norm -c x -f ${reference} -o spot_kept.vcf spot.vcf 2> spot_norm.log; then
-        N_KEPT=\$(grep -vc '^#' spot_kept.vcf || true)
-        N_DIFF=\$((N_SPOT - N_KEPT))
-        PCT=\$(awk -v d="\${N_DIFF}" -v n="\${N_SPOT}" 'BEGIN { printf "%.1f", 100 * d / n }')
-        echo "${meta.id}: the header gives \${LENGTHS}; REF bases differ from the reference in \${N_DIFF} of the first \${N_SPOT} records (\${PCT}%)"
-        if [ \$((N_DIFF * 20)) -gt "\${N_SPOT}" ]; then
-            {
-                echo "ERROR: Sample '${meta.id}': ${vcf.name} is not on GRCh38. Its header gives \${LENGTHS}, \${SO} its"
-                echo "REF bases were compared with the reference: they differ in \${N_DIFF} of the first \${N_SPOT} records (\${PCT}%)."
-                echo "On GRCh38 none or almost none differ; more than 5% stops the run. The file is on another build"
-                echo "(GRCh37, hg19, for example), and every position would be read on the wrong one. Renaming the"
-                echo "contigs does not fix that. Get a GRCh38 VCF from your provider, or start from the FASTQ so the"
-                echo "pipeline aligns and calls the reads on GRCh38 (docs/vendor-guide.md, Genome Build)."
-            } >&2
-            exit 1
-        fi
-    else
-        echo "WARNING: ${meta.id}: could not compare the REF bases of ${vcf.name} with the reference (bcftools norm failed):" >&2
-        head -n 5 spot_norm.log >&2
-    fi
+    # Build, from the records: the shared intake check compares the REF
+    # bases of records spread over every reference contig with the
+    # reference, whatever the header lengths say (a GRCh37 file given GRCh38
+    # lengths by bcftools reheader --fai keeps GRCh37 positions). More than
+    # 5% different, or no comparison it can make, stops here.
+    bash "${validator}" refcheck "checked/${vcf.name}" "${reference}" "${reference_fai}" "Sample '${meta.id}': ${vcf.name}"
 
     if grep -q '^##GVCFBlock' header.txt; then
         GVCF=blocks

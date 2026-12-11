@@ -23,6 +23,8 @@ n=$(grep -c '^run ' "$FAKE_DOCKER_LOG" || true)
 [ "$n" -eq 2 ] || fail "step 14 started ${n} containers, want one validator and one chromosome pass"
 docker_log_has '^run .* bash /pgp-input-validation.sh normalize .*/vcf/sample1.vcf.gz .*\.fai VCF .+ tbi ' \
   "step 14 did not validate the VCF against the reference index with tabix output"
+docker_log_has '^run .* bash /pgp-input-validation.sh normalize .*/vcf/sample1.vcf.gz .*\.fai VCF .+ tbi [^ ]*/reference/GRCh38_no_alt_analysis_set[.]fasta ' \
+  "step 14 did not compare the VCF's REF bases with the reference FASTA in the same validation"
 docker_log_has '^run .* chr22 chrX( |$)' "step 14 did not prepare chrX"
 docker_log_has '^run .*bcftools view -f PASS,\. -r ' "step 14 does not select PASS records per chromosome in one bcftools view"
 
@@ -60,6 +62,8 @@ cp "${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta.fai" "$external_ref
 REF_DIR="$external_ref" run_expect 0 lookup-external-reference "${SCRIPTS}/owngenome-lookup.sh" sample1 chr1:100
 docker_log_has ':/pgp-reference[.]fai:ro .*normalize .* /pgp-reference[.]fai VCF ' \
   'lookup validation did not mount the external reference index'
+output_has lookup-external-reference 'WARNING: the genome build of .*sample1[.]vcf[.]gz is unverified: there is no reference FASTA'
+if grep -q 'normalize .*[.]fasta' "$FAKE_DOCKER_LOG"; then fail 'lookup with an external index passed a FASTA it does not mount'; fi
 
 index="${GENOME_DIR}/sample1/vcf/sample1.vcf.gz.tbi"
 mv "$index" "${CASE_WORK}/saved-call-index"

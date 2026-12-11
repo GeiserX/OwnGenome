@@ -121,6 +121,23 @@ reject 'VCF declares GRCh37/hg19 in its header (##assembly=GRCh37)' \
 printf 'chr1\t20\t.\tA\tG\t60\tPASS\t.\tGT\t0/1\n' |
   make_vcf grch38-declared.vcf.gz DeepVariant TEST '##reference=file:///data/GRCh38_no_alt_analysis_set.fasta' "$chr1"
 bash "$checker" normalize grch38-declared.vcf.gz ref.fa.fai VCF grch38-normalized.vcf.gz tbi
+# REF bases against a FASTA, through the real bcftools norm, whatever the
+# header lengths say. A 1000 bp chr1, every base A: matching records pass,
+# and the same records with another REF (positions of another build under
+# lengths that match) are refused by the Bash path (normalize with a FASTA)
+# and by the Nextflow path (refcheck) alike.
+{ printf '>chr1\n'; awk 'BEGIN { s = "A"; while (length(s) < 1000) s = s s; print substr(s, 1, 1000) }'; } > small.fa
+printf 'chr1\t1000\t6\t1000\t1001\n' > small.fa.fai
+awk 'BEGIN { for (i = 1; i <= 40; i++) printf "chr1\t%d\t.\tA\tG\t60\tPASS\t.\tGT\t0/1\n", 10 * i }' |
+  make_vcf ref-match.vcf.gz DeepVariant TEST '##contig=<ID=chr1,length=1000>'
+bash "$checker" normalize ref-match.vcf.gz small.fa.fai VCF ref-match-normalized.vcf.gz tbi small.fa ref-match 2> ref-match.log
+grep -F 'ref-match: REF bases differ from the reference in 0 of 40 records sampled across 1 contig(s) (0.0%)' ref-match.log
+awk 'BEGIN { for (i = 1; i <= 40; i++) printf "chr1\t%d\t.\tC\tG\t60\tPASS\t.\tGT\t0/1\n", 10 * i }' |
+  make_vcf ref-other.vcf.gz DeepVariant TEST '##contig=<ID=chr1,length=1000>'
+reject 'ref-other is not on GRCh38: its REF bases differ from the reference in 40 of 40 records' \
+  bash "$checker" normalize ref-other.vcf.gz small.fa.fai VCF rejected.vcf.gz tbi small.fa ref-other
+reject 'ref-other is not on GRCh38: its REF bases differ from the reference in 40 of 40 records' \
+  bash "$checker" refcheck ref-other.vcf.gz small.fa small.fa.fai ref-other
 printf 'chrM\t20\t.\tA\tT\t60\tPASS\t.\tGT\t0/1\nMT\t25\t.\tA\tT\t60\tPASS\t.\tGT\t0/1\n' |
   make_vcf mito-collision.vcf.gz DeepVariant TEST "$chrM" '##contig=<ID=MT,length=16569>'
 reject 'contig alias collision: chrM and MT' bash "$checker" normalize mito-collision.vcf.gz ref.fa.fai VCF rejected.vcf.gz tbi

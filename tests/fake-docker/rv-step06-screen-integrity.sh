@@ -84,6 +84,8 @@ case "$sub" in
     case " ${args} " in *" -H "*) printf 'chr1\t100\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n'; exit 0 ;; esac ;;
   query) [ -z "$out" ] || : > "$out"; exit 0 ;;
 esac
+# The intake REF check (norm -c x): the reference's bases, every record kept.
+if [ "$sub" = norm ] && [[ " ${args} " == *" -c x "* ]]; then cat "$last" > "$out"; exit 0; fi
 if [ "$sub" = norm ] && [[ "$out" == *clinvar_pathogenic_chr.norm* ]]; then
   lock="${GENOME_DIR}/clinvar/.norm.lock"
   [ -f "${lock}.d/pid" ] || { echo "fake bcftools: building without the folder lock ${lock}.d" >&2; exit 1; }
