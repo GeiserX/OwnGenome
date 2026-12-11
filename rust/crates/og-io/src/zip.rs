@@ -352,20 +352,14 @@ impl Archive {
             // More than the directory says: stop before writing it, as
             // zipfile reads no further than the member's size.
             if n + k as u64 > e.size {
-                return Err(bad(format!(
-                    "Bad CRC-32 for file {}",
-                    py_repr(&e.name)
-                )));
+                return Err(bad(format!("Bad CRC-32 for file {}", py_repr(&e.name))));
             }
             crc.update(&buf[..k]);
             n += k as u64;
             out.write_all(&buf[..k])?;
         }
         if n != e.size || crc.sum() != e.crc {
-            return Err(bad(format!(
-                "Bad CRC-32 for file {}",
-                py_repr(&e.name)
-            )));
+            return Err(bad(format!("Bad CRC-32 for file {}", py_repr(&e.name))));
         }
         Ok(n)
     }
