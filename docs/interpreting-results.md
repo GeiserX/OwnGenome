@@ -213,7 +213,7 @@ Benign:                    <n> variants
 Secondary findings:          0 variants
 ```
 
-No Pathogenic or Likely pathogenic variant, in the cancer panel or in the secondary findings, means nothing actionable was found in those genes. The VUS count varies widely (20-200+) and is not cause for concern.
+No Pathogenic or Likely pathogenic variant, in the cancer panel or in the secondary findings, means CPSR found no actionable small variant (SNV or short indel) among the calls in those genes. It does not rule out a large deletion or duplication, a variant in a region the short reads could not cover, a variant the caller missed, or a risk shown by family history, which can still call for a clinical evaluation. The VUS count varies widely (20-200+) and is not cause for concern.
 
 ### ROH (Step 11)
 

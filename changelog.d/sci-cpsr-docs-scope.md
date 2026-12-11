@@ -1,0 +1,1 @@
+- The CPSR docs now say that step 17 adds the ACMG secondary-findings genes (cardiac, metabolic) by default, and that a negative CPSR result covers only the small variants called in its genes, not deletions, missed regions or family history.
