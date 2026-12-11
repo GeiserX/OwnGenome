@@ -152,6 +152,15 @@ want="1${TAB}k1 1${TAB}k2 1${TAB}ka 1${TAB}kb 2${TAB}m1"
 if [ "$(E2E_SECONDS='m1=2400' E2E_SHARD_FLOOR=500 chain plan 2 | paste -sd' ' -)" = "$want" ]; then
   ok "no split when it does not make the busiest shard shorter"
 else bad "plan 2 with m1 at 2400 seconds gave: $(E2E_SECONDS='m1=2400' E2E_SHARD_FLOOR=500 chain plan 2 | paste -sd' ' -)"; fi
+# A tie between levels must not pick one with fewer units than count asked
+# for: k1 k2 (500 each) before ka and kb (1100 each) beside m1 (3200). count 6
+# says three shards; whole, the group and m1 fill two and the third gets no
+# case, which fails its e2e job.
+tie='k1=500 k2=500 ka=1100 kb=1100 m1=3200'
+n=$(E2E_SECONDS="$tie" chain count 6)
+got=$(E2E_SECONDS="$tie" chain plan "$n" | cut -f1 | sort -u | paste -sd' ' -)
+if [ "$n" = 3 ] && [ "$got" = "1 2 3" ]; then ok "plan gives each of the shards count asks for at least one case"
+else bad "count 6 gave ${n} and plan ${n} filled shards '${got}'"; fi
 printf '%s\n' k1 k2 ka kb > "${WORK}/chain-select.txt"
 want="1${TAB}k1 1${TAB}k2 1${TAB}ka 2${TAB}k1${TAB}feed 2${TAB}k2${TAB}feed 2${TAB}kb"
 if [ "$(E2E_SELECT="${WORK}/chain-select.txt" E2E_SHARD_FLOOR=500 chain plan 2 | paste -sd' ' -)" = "$want" ]; then
