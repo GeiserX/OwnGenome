@@ -654,11 +654,19 @@ fn read_genotypes(path: &str, sites: &[&Site]) -> Result<Genotypes> {
         }
         let mut al: Vec<_> = c[4].split(['/', '|']).map(str::to_owned).collect();
         let snv = c[2].chars().count() == 1 && al.iter().all(|a| a.chars().count() == 1);
+        let gq = c
+            .get(5)
+            .filter(|g| !g.is_empty())
+            .unwrap_or(&".")
+            .to_string();
+        let weak = Weak::of(&gq, c.get(6).copied().unwrap_or("."));
         // Several SNV records at one position (a split multiallelic site, an
         // all-sites file): a record that calls a non-reference allele wins
-        // over a reference record, whatever their order, and two that call
-        // different non-reference genotypes leave the site unread. Each
-        // genotype is compared with its own record's REF.
+        // over a reference record, whatever their order. Among records that
+        // call non-reference alleles, a readable one wins over a filtered or
+        // low-GQ one, whatever their order, and two readable ones that call
+        // different genotypes leave the site unread. Each genotype is
+        // compared with its own record's REF.
         let alt = |v: &[String], r: &str| v.iter().any(|a| a != r);
         if let Some(old) = result.get_mut(&key) {
             let old: &mut SiteGt = old;
@@ -666,15 +674,24 @@ fn read_genotypes(path: &str, sites: &[&Site]) -> Result<Genotypes> {
                 continue;
             }
             if old.snv && alt(&old.alleles, &old.reference) {
-                let mut a = al.clone();
-                let mut b = old.alleles.clone();
-                a.sort();
-                b.sort();
-                if a != b {
-                    old.weak = Some(Weak::Conflict(old.alleles.join("/"), al.join("/")));
-                    old.status = Status::LowGq;
+                match (&old.weak, &weak) {
+                    // Already unread for a disagreement, or this record is
+                    // weak: it changes nothing.
+                    (Some(Weak::Conflict(..)), _) | (_, Some(_)) => continue,
+                    // A readable record replaces a weak one.
+                    (Some(_), None) => {}
+                    (None, None) => {
+                        let mut a = al.clone();
+                        let mut b = old.alleles.clone();
+                        a.sort();
+                        b.sort();
+                        if a != b {
+                            old.weak = Some(Weak::Conflict(old.alleles.join("/"), al.join("/")));
+                            old.status = Status::LowGq;
+                        }
+                        continue;
+                    }
                 }
-                continue;
             }
         }
         al.sort_by_key(|a| {
@@ -689,12 +706,6 @@ fn read_genotypes(path: &str, sites: &[&Site]) -> Result<Genotypes> {
                 a.clone(),
             )
         });
-        let gq = c
-            .get(5)
-            .filter(|g| !g.is_empty())
-            .unwrap_or(&".")
-            .to_string();
-        let weak = Weak::of(&gq, c.get(6).copied().unwrap_or("."));
         let status = if weak.is_some() {
             Status::LowGq
         } else if al.len() == 2
@@ -1839,6 +1850,41 @@ mod tests {
         let line = read(&format!("{s}chr14\t94378610\tC\tG\tC/G\t50\n{z_alt}"));
         assert_eq!((&line["status"][..], &line["result"][..]), ("low_gq", "."));
         assert!(line["reading"].contains("disagree"), "{}", line["reading"]);
+        // The same C/T twice, once filtered or under GQ 20: the readable
+        // record is the call, in either order.
+        for weak in [
+            "chr14\t94378610\tC\tT\tC/T\t5\n",
+            "chr14\t94378610\tC\tT\tC/T\t50\tLowQual\n",
+        ] {
+            for text in [format!("{s}{weak}{z_alt}"), format!("{s}{z_alt}{weak}")] {
+                let line = read(&text);
+                assert_eq!(line["status"], "called", "{text}");
+                assert_eq!(line["result"], unsplit["result"], "{text}");
+                assert_eq!(line["genotypes"], "T/T,C/T", "{text}");
+            }
+            // Alone, the weak record is not read.
+            let line = read(&format!("{s}{weak}"));
+            assert_eq!(line["status"], "low_gq", "{weak}");
+        }
+        // A weak record that disagrees does not hold a readable call, in
+        // either order; two readable records that disagree do, in either
+        // order.
+        let weak_g = "chr14\t94378610\tC\tG\tC/G\t50\tLowQual\n";
+        let pass_g = "chr14\t94378610\tC\tG\tC/G\t50\n";
+        for text in [format!("{s}{weak_g}{z_alt}"), format!("{s}{z_alt}{weak_g}")] {
+            let line = read(&text);
+            assert_eq!(line["status"], "called", "{text}");
+            assert_eq!(line["genotypes"], "T/T,C/T", "{text}");
+        }
+        for text in [format!("{s}{pass_g}{z_alt}"), format!("{s}{z_alt}{pass_g}")] {
+            let line = read(&text);
+            assert_eq!(
+                (&line["status"][..], &line["result"][..]),
+                ("low_gq", "."),
+                "{text}"
+            );
+            assert!(line["reading"].contains("disagree"), "{}", line["reading"]);
+        }
         // A homozygous CA>C deletion at the Z position shows C/C, but it is
         // not an SNV record: in either order it neither conflicts with nor
         // replaces the C/T SNV call.

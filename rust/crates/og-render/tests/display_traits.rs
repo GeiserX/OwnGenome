@@ -1,5 +1,8 @@
 use og_render::model::Summary;
 use og_render::{html, text};
+use og_summary::collect::{Group, Input};
+use pycompat::json::{Dump, dumps};
+use std::path::Path;
 
 fn reports(section: &str, data: &str) -> [String; 2] {
     let summary = Summary::parse(&format!(
@@ -155,4 +158,49 @@ fn ebv_reads_below_threshold_preserve_the_hhv6_headline() {
     for report in [text, html] {
         assert!(report.contains("EBV: 4 counted reads"));
     }
+}
+
+/// The SERPINA1 rule line `og traits table` writes when two readable
+/// records at rs28929474 disagree (C/G and C/T), with a one-row traits
+/// table, in a sample folder.
+fn serpina1_held_sample(dir: &std::path::Path) {
+    std::fs::create_dir_all(dir.join("traits")).unwrap();
+    std::fs::write(dir.join("traits/S_traits.tsv"), "rsid\tgene\tchrom\tpos\ttrait\tgenotype\tstatus\treading\tancestry\tnote\tpmids\nrs78655421\tCFTR\tchr7\t117530975\tCFTR R117H\tG/G\tcalled\tr\tno\tn\t32404922\n").unwrap();
+    std::fs::write(
+        dir.join("traits/S_genotype_rules.tsv"),
+        "rule\tgene\ttrait\trsids\tchrom\tpos\tgenotypes\tgq\tphase\tresult\tstatus\treading\tancestry\tnote\tpmids\nSERPINA1\tSERPINA1\tAlpha-1 antitrypsin Pi type (M, S, Z)\trs17580,rs28929474\tchr14\t94380925,94378610\tT/T,C/G\t50,50\t.\t.\tlow_gq\tA low-quality call at rs28929474 (two records at this position disagree: C/G and C/T): not read; check the reads.\tyes\tThe two common deficiency alleles of SERPINA1.\t14522813\n",
+    )
+    .unwrap();
+}
+
+/// Two records at SERPINA1's Z site that disagree hold the Pi type: as the
+/// summary collects step 42's output, both reports say the rule was not
+/// read and why, and give no Pi type.
+#[test]
+fn a_serpina1_disagreement_is_held_in_both_reports() {
+    let dir = std::env::temp_dir().join(format!("og-render-serpina1-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    serpina1_held_sample(&dir);
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let v = og_summary::collect::post::collect(&Input {
+        sample: "S".to_owned(),
+        sample_dir: dir.display().to_string(),
+        declared_sex: None,
+        assets: repo.join("assets").display().to_string(),
+        group: Group::All,
+        tables: repo.join("bin").display().to_string(),
+    })
+    .expect("the summary");
+    let s = Summary::parse(&dumps(&v, &Dump::default()).unwrap()).expect("a summary");
+    for report in [text::report(&s).unwrap(), html::report(&s).unwrap()] {
+        assert!(
+            report.contains("two records at this position disagree: C/G and C/T"),
+            "{report}"
+        );
+        assert!(report.contains("Alpha-1 antitrypsin Pi type"), "{report}");
+        for pi in ["PiMZ", "PiMM", "PiZZ"] {
+            assert!(!report.contains(pi), "{pi} in {report}");
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
