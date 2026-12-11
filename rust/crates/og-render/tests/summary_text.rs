@@ -1735,11 +1735,18 @@ fn rendering_an_opted_out_report_requires_a_filtered_summary_and_marks_the_outpu
         let value = d.collect();
         d.put("summary.json", dumps(&value, &Dump::default()).unwrap());
     };
-    let args = ["--summary".into(), summary_path, "-o".into(), report_path];
+    let args = [
+        "--summary".into(),
+        summary_path,
+        "--sample-dir".into(),
+        d.path("").display().to_string(),
+        "-o".into(),
+        report_path,
+    ];
     write_summary();
     d.put(".owngenome-secondary-findings", "false\n");
     let mut err = Vec::new();
-    // The summary's own folder holds the preference: collect again.
+    // The sample opted out after the summary was collected: collect again.
     assert_eq!(
         og_render::render::cli(&args, &mut std::io::sink(), &mut err),
         3
@@ -1859,43 +1866,88 @@ fn a_shown_summary_is_refused_once_the_sample_opts_out() {
     );
 }
 
-/// Collect with the marker false, copy the summary to `rel` under the
-/// sample folder, change the folder with `then`, and render that copy with no
-/// `--sample-dir`.
-fn render_in_place(rel: &str, then: impl FnOnce(&Sample)) -> (u8, String) {
-    let d = Sample::new("report-setting-in-place", "S");
+/// Collect with the marker set to `collected_under`, save the summary at
+/// `rel` under the sample folder, change the folder with `then`, and render
+/// that summary with the flags `flags` gives for the sample folder.
+fn render_at(
+    collected_under: &str,
+    rel: &str,
+    then: impl FnOnce(&Sample),
+    flags: impl FnOnce(&Sample) -> Vec<String>,
+) -> (u8, String) {
+    let d = Sample::new("report-setting-flags", "S");
     put_acmg_secondary_findings(&d);
-    d.put(SF_MARKER, "false\n");
+    d.put(SF_MARKER, format!("{collected_under}\n"));
     let value = d.collect();
     d.put(rel, dumps(&value, &Dump::default()).unwrap());
     then(&d);
-    let args: Vec<String> = vec![
-        "--summary".into(),
-        d.path(rel).display().to_string(),
-        "-o".into(),
-        d.path("S_report.txt").display().to_string(),
-    ];
+    let mut args: Vec<String> = vec!["--summary".into(), d.path(rel).display().to_string()];
+    args.extend(flags(&d));
+    args.extend(["-o".into(), d.path("S_report.txt").display().to_string()]);
     let mut err = Vec::new();
     let rc = og_render::render::cli(&args, &mut std::io::sink(), &mut err);
     (rc, String::from_utf8(err).unwrap())
 }
 
-#[test]
-fn a_filtered_summary_in_its_folder_is_refused_once_the_marker_says_true() {
-    assert_withheld_now_shown(render_in_place("summary.json", |d| {
-        d.put(SF_MARKER, "true\n");
-    }));
+fn neither(_: &Sample) -> Vec<String> {
+    Vec::new()
+}
+
+fn sample_dir(d: &Sample) -> Vec<String> {
+    vec!["--sample-dir".into(), d.path("").display().to_string()]
+}
+
+fn detached(_: &Sample) -> Vec<String> {
+    vec!["--detached".into()]
+}
+
+fn assert_needs_a_flag((rc, err): (u8, String)) {
+    assert_eq!(rc, 2, "{err}");
+    assert!(
+        err.contains(
+            "og report render --summary needs one of: --sample-dir DIR (the summary belongs to the \
+             sample in DIR; og checks it still matches that sample's secondary-findings setting) or \
+             --detached (a saved export or fixture, rendered as it is with no sample check)"
+        ),
+        "{err}"
+    );
 }
 
 #[test]
-fn a_filtered_summary_in_a_folder_named_for_its_sample_is_refused_without_a_marker() {
-    // GENOME_DIR/<sample>/summary.json with the marker gone: on by default.
-    assert_withheld_now_shown(render_in_place("S/summary.json", |_| {}));
+fn a_summary_with_neither_sample_dir_nor_detached_exits_2() {
+    // An unchanged, valid summary in its own folder: og does not guess.
+    assert_needs_a_flag(render_at("false", "summary.json", |_| {}, neither));
 }
 
 #[test]
-fn a_detached_filtered_summary_still_renders() {
-    // Not a sample folder: no preference, no run status, another name.
-    let (rc, err) = render_in_place("detached/summary.json", |_| {});
+fn a_summary_in_its_folder_after_the_marker_is_removed_needs_its_sample_dir() {
+    let removed = |d: &Sample| fs::remove_file(d.path(SF_MARKER)).unwrap();
+    assert_needs_a_flag(render_at("false", "summary.json", removed, neither));
+    assert_withheld_now_shown(render_at("false", "summary.json", removed, sample_dir));
+}
+
+#[test]
+fn a_staged_summary_is_checked_against_its_sample_dir_not_its_staging_folder() {
+    // SAMPLE/logs/.report.*/summary.json, collected shown, then an opt-out.
+    let staged = "logs/.report.abc12345/summary.json";
+    let opt_out = |d: &Sample| d.put(SF_MARKER, "false\n");
+    assert_needs_a_flag(render_at("true", staged, opt_out, neither));
+    let (rc, err) = render_at("true", staged, opt_out, sample_dir);
+    assert_eq!(rc, 3, "{err}");
+    assert!(
+        err.contains(
+            "was collected with secondary findings shown, but the sample now withholds them"
+        ),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_detached_export_in_a_folder_named_for_its_sample_renders_with_either_right_flag() {
+    // S/summary.json holds no marker; the sample in the parent still opts out.
+    let export = "S/summary.json";
+    let (rc, err) = render_at("false", export, |_| {}, detached);
+    assert_eq!(rc, 0, "{err}");
+    let (rc, err) = render_at("false", export, |_| {}, sample_dir);
     assert_eq!(rc, 0, "{err}");
 }
