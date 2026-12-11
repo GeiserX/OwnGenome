@@ -530,7 +530,14 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
                     held_comparison_call = Some(source);
                 }
             }
-            None if zero_only => {}
+            // No PharmCAT entry: add an ordinary no-call, so pypgx's call
+            // still gets its warning and drug list.
+            None if zero_only => calls.push(GeneCall::single(
+                "CYP2C19".to_owned(),
+                "Unknown/Unknown".to_owned(),
+                "No Result".to_owned(),
+                false,
+            )),
             None => calls.push(cyp2c19_review_call()),
         }
     }
