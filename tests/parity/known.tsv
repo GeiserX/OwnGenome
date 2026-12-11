@@ -397,10 +397,10 @@ couple-screen	cn-shared-dfnb1	out/C_couple_carrier.tsv	the couple report uses co
 couple-screen	cn-shared-dfnb1	out/D_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
 couple-screen	cn-shared-dfnb1	out/couple_C_D.tsv	the couple report uses condition-specific review and records the genotype model when supported
 couple-screen	cn-shared-dfnb1	out/couple_C_D.md	the couple report uses condition-specific review and records the genotype model when supported
-couple-screen	cyp21a2-called	out/A_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
-couple-screen	cyp21a2-called	out/B_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
-couple-screen	cyp21a2-called	out/couple_A_B.tsv	the couple report uses condition-specific review and records the genotype model when supported
-couple-screen	cyp21a2-called	out/couple_A_B.md	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	cyp21a2-called	out/A_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported; a partner with 0 CYP21A2 copies is worded as a possible change on both chromosomes, not a carrier conversion
+couple-screen	cyp21a2-called	out/B_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported; a partner with 0 CYP21A2 copies is worded as a possible change on both chromosomes, not a carrier conversion
+couple-screen	cyp21a2-called	out/couple_A_B.tsv	the couple report uses condition-specific review and records the genotype model when supported; a partner with 0 CYP21A2 copies is worded as a possible change on both chromosomes, not a carrier conversion
+couple-screen	cyp21a2-called	out/couple_A_B.md	the couple report uses condition-specific review and records the genotype model when supported; a partner with 0 CYP21A2 copies is worded as a possible change on both chromosomes, not a carrier conversion
 couple-screen	cyp21a2-called	stdout	same-gene findings now call for condition-specific review when a shared transmission model is unsupported
 couple-screen	cyp21a2-not-assessed	out/A_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
 couple-screen	cyp21a2-not-assessed	out/B_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
