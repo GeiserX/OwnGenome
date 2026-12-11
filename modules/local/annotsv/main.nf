@@ -147,3 +147,31 @@ process ANNOTSV {
     END_VERSIONS
     """
 }
+
+/*
+ * The run-log lines for one ANNOTSV status file (<id>_annotsv_status.tsv,
+ * bin/annotsv-status): AnnotSV classified none of the SVs it was given, or
+ * only some of them, as step 05 says. None when every SV has a class or
+ * there was none. workflows/sv.nf logs them: the task's own NOTE and
+ * WARNING stay in its work folder.
+ */
+def annotsv_status_lines(meta, status_file) {
+    def rows = status_file.readLines()
+    if (rows.size() < 2) {
+        return []
+    }
+    def v = [rows[0].split('\t').toList(), rows[1].split('\t').toList()].transpose().collectEntries { it }
+    def n = { k -> (v[k] ?: '0').toInteger() }
+    if (v.status == 'unavailable') {
+        def why = n('annotated_svs') > 0 ? ": it annotated ${n('annotated_svs')} but gave none a class" : ''
+        return ["Sample '${meta.id}': AnnotSV produced no classification of ${n('input_svs')} SVs${why}. " +
+                "The report shows the class 4-5 screen as unavailable, not as 0 SVs."]
+    }
+    if (v.status == 'classified' && n('classified_svs') < n('input_svs')) {
+        def none = n('input_svs') - n('classified_svs')
+        return ["Sample '${meta.id}': AnnotSV gave a class to ${n('classified_svs')} of ${n('input_svs')} SVs; " +
+                "the other ${none} have no class (${n('annotated_svs') - n('classified_svs')} annotated without a class, " +
+                "${n('unannotated_svs')} unannotated) and are not in the class 4-5 count."]
+    }
+    return []
+}
