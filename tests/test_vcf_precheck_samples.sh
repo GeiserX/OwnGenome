@@ -309,10 +309,12 @@ for format in GT GT:DP:GQ DP:GQ . XGT:DP; do
   fi
 done
 # A sites-only VCF holds no one's genotypes and no label to tie to the row
-# (docs/design/sample-identity.md): refused, naming the sample.
+# (docs/design/sample-identity.md): refused, naming the row, never the
+# sample (S1).
 cut -f1-8 "${FIX}/one_sample.vcf" > "${WORK}/sites-only.vcf"
 run_precheck "${WORK}/sites-only.vcf"
-if [ "$RC" -ne 0 ] && grep -q "has no sample column" <<<"$OUT" && ! grep -q 'FILTER counts' <<<"$OUT"; then
+if [ "$RC" -ne 0 ] && grep -q "^ERROR: this row's VCF has no sample column" <<<"$OUT" && ! grep -q "S1" <<<"$OUT" &&
+   ! grep -q 'FILTER counts' <<<"$OUT"; then
   pass "VCF_PRECHECK refuses a VCF with no sample column"
 else
   fail "VCF_PRECHECK on sites-only VCF: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
