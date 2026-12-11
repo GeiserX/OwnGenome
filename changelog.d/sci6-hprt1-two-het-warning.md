@@ -1,0 +1,1 @@
+- Step 27: two distinct pathogenic HPRT1 variants now give the mycophenolic acid WARNING, which says their phase is not known, instead of two NOTEs. On different X copies they can cause HGPRT deficiency. A combined allele and its step 06 parts count as one variant.

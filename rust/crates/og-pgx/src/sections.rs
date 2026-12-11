@@ -739,7 +739,10 @@ fn both_copies(genotype: &str) -> bool {
 /// rule is met, or a `NOTE:` when the hit leaves the disease unresolved.
 /// A recessive gene warns when a genotype shows both copies changed or
 /// when it holds two distinct variants; their phase is not known here, so
-/// two variants on one copy still warn. A drug whose names hold a name of
+/// two variants on one copy still warn. An X-linked row warns on a hemizygous
+/// or homozygous call, or on two distinct variants in the gene, phase not
+/// known; there a combined allele and the parts step 06 marks as its own
+/// (`PGP_PART_OF`) count once. A drug whose names hold a name of
 /// the medication list is marked as on it. The note paraphrases the linked
 /// drug label. Only `WARNING:` lines reach the summary.
 pub fn contraindication_lines(
@@ -764,6 +767,33 @@ pub fn contraindication_lines(
             ));
         }
     }
+    // The distinct alleles of each gene: a part of a combined record that is
+    // itself a hit of the gene is not counted again.
+    let alleles = |gene: &str| -> usize {
+        let keys: HashSet<String> = plp
+            .iter()
+            .filter(|(_, genes)| genes.contains(gene))
+            .map(|(h, _)| format!("{}:{}:{}:{}", h.chrom, h.pos, h.ref_, h.alt))
+            .collect();
+        plp.iter()
+            .filter(|(h, genes)| {
+                genes.contains(gene)
+                    && !h
+                        .part_of
+                        .as_deref()
+                        .is_some_and(|of| of.split('|').any(|k| keys.contains(k)))
+            })
+            .map(|(h, _)| {
+                (
+                    h.chrom.as_str(),
+                    h.pos.as_str(),
+                    h.ref_.as_str(),
+                    h.alt.as_str(),
+                )
+            })
+            .collect::<HashSet<_>>()
+            .len()
+    };
     let mut lines = Vec::new();
     for (h, genes) in &plp {
         for gene in genes {
@@ -791,8 +821,16 @@ pub fn contraindication_lines(
                     ReportIf::HemiOrHomozygous => {
                         let gt = h.genotype.trim();
                         let gt = gt.strip_prefix(['/', '|']).unwrap_or(gt);
+                        let m = alleles(gene);
                         if gt.parse::<usize>().is_ok_and(|alt| alt > 0) || both_copies(gt) {
                             lines.push(format!("  WARNING: {head}{on}."));
+                        } else if m >= 2 {
+                            lines.push(format!(
+                                "  WARNING: {head}, {m} variants in {gene} (phase not known){on}."
+                            ));
+                            lines.push(format!(
+                                "    {m} pathogenic variants in {gene}: possible HGPRT deficiency if they sit on different X copies, none if they share one. Phase and X inactivation are not known here; confirm with a clinician before acting on it."
+                            ));
                         } else {
                             lines.push(format!("  NOTE: {head}{on}."));
                             lines.push(format!(
