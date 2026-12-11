@@ -783,6 +783,72 @@ fn search_js_answers_each_query_as_the_rust_rule_does() {
     assert_eq!(g.len(), queries.len());
 }
 
+/// A search with no hit is no negative test: search.js says so, and names
+/// the steps of the run whose sections the index cannot hold.
+#[test]
+fn search_js_says_no_hit_is_not_a_negative_test() {
+    if Command::new("node").arg("--version").output().is_err() {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "node is not on the PATH, and CI needs it for this check"
+        );
+        eprintln!("note: node is not on the PATH, so search.js's no-hit text is not checked");
+        return;
+    }
+    let js_path = repo().join("assets/live/plugins/search.js");
+    let steps = r#"[{"step":"06","label":"ClinVar screen","state":"failed"},
+        {"step":"07","label":"Pharmacogenomics","state":"done"},
+        {"step":"17","label":"CPSR","state":"running"},
+        {"step":"03a","label":"GATK HaplotypeCaller","state":"not planned"}]"#;
+    let prog = "const t=require(process.argv[1]).noHit;\
+        console.log(JSON.stringify([t('BRCA1',JSON.parse(process.argv[2])),t('BRCA1',[]),t('BRCA1')]))";
+    let out = Command::new("node")
+        .args(["-e", prog, &js_path.display().to_string(), steps])
+        .output()
+        .expect("node runs");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let got = loads(String::from_utf8(out.stdout).unwrap().trim()).unwrap();
+    let Value::Array(cases) = &got else {
+        panic!("{got:?}")
+    };
+    let lines = |v: &Value| -> Vec<String> {
+        let Value::Array(a) = v else { panic!("{v:?}") };
+        a.iter()
+            .map(|x| match x {
+                Value::Str(s) => s.clone(),
+                _ => panic!("{x:?}"),
+            })
+            .collect()
+    };
+    let with_steps = lines(&cases[0]);
+    assert!(
+        with_steps[0].starts_with("None of the results this page holds mentions BRCA1."),
+        "{with_steps:?}"
+    );
+    assert!(
+        with_steps[0].contains("That is not a negative test"),
+        "{with_steps:?}"
+    );
+    assert!(
+        with_steps[0].contains("scripts/owngenome-lookup.sh"),
+        "{with_steps:?}"
+    );
+    assert_eq!(
+        with_steps[1], "Not searched: ClinVar screen (failed), CPSR (running).",
+        "{with_steps:?}"
+    );
+    assert_eq!(with_steps.len(), 2);
+    // Every step done (or no step list): the caveat alone.
+    for case in &cases[1..] {
+        let l = lines(case);
+        assert_eq!(l, with_steps[..1], "{l:?}");
+    }
+}
+
 #[test]
 fn a_step_6_card_alone_is_indexed_and_a_clinical_card_once() {
     // Step 6's card with no step 23: the clinical section holds no card, so
