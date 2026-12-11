@@ -590,11 +590,19 @@ pub fn phenoconversion(
                 .copied()
                 .filter(|h| systemic.contains(&h.0))
                 .collect();
+            // A WARNING line, so the summary and its readers carry it: the
+            // reading rests on the form the list names.
+            let caveat = |names: &str| {
+                format!(
+                    "  WARNING: CYP2D6 -- {names} not counted, topical route: a skin or nail form puts little of the drug in the blood; taken by mouth it inhibits CYP2D6, so list the tablet if that is how it is taken."
+                )
+            };
             if hits.is_empty() {
                 column.insert(gene, "not converted: topical route".to_owned());
                 lines.push(format!(
                     "  {gene} -- on {on}: not converted, topical route: a skin or nail form puts little of the drug in the blood."
                 ));
+                lines.push(caveat(&topical.join(", ")));
                 continue;
             }
             // CYP2D6 rows always carry a factor (read_inhibitors checks it).
@@ -662,10 +670,7 @@ pub fn phenoconversion(
                 .ok_or_else(|| PyErr::new("KeyError", crate::pyio::repr(strength)))?;
             lines.push(format!("    CPIC: {rule}"));
             if !topical.is_empty() {
-                lines.push(format!(
-                    "    Not counted, topical route: {}.",
-                    topical.join(", ")
-                ));
+                lines.push(caveat(&topical.join(", ")));
             }
         } else {
             let why = if gene == "CYP2C19" {

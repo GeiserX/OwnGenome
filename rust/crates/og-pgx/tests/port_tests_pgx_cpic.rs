@@ -2435,9 +2435,10 @@ fn a_topical_cyp2d6_inhibitor_does_not_phenoconvert() {
         assert!(
             sec.contains(
                 "CYP2D6 -- on terbinafine (strong CYP2D6 inhibitor): not converted, topical route"
-            ) && !sec.contains("WARNING: CYP2D6")
+            ) && sec.contains(TOPICAL_CAVEAT)
+                && !sec.contains("WARNING: CYP2D6 genotype")
                 && !sec.contains("Not in the inhibitor table"),
-            "topical: the drug is listed with the reason: {sec}"
+            "topical: the drug is listed with the reason and a warning the summary carries: {sec}"
         );
     }
     // the tablet, and a line that names no route, still convert
@@ -2445,6 +2446,19 @@ fn a_topical_cyp2d6_inhibitor_does_not_phenoconvert() {
         ("PHENOTAB", "terbinafine 250 mg tablet\n"),
         ("PHENOBARE", "terbinafine\n"),
         ("PHENOORAL", "terbinafine oral spray\n"),
+        // a spray that does not say it is for the skin may be nasal or oral
+        ("PHENOSPRAYBARE", "terbinafine spray\n"),
+        ("PHENONASAL", "terbinafine nasal spray\n"),
+        // a cream and a tablet of the drug: the tablet counts
+        (
+            "PHENOBOTH",
+            "terbinafine cream\nterbinafine 250 mg tablet\n",
+        ),
+        // the cream of another drug in the same part is not terbinafine's
+        (
+            "PHENOOTHERCREAM",
+            "terbinafine 250 mg and clotrimazole cream\n",
+        ),
     ] {
         let r = run_report(&work, name, &pheno_report(Some("2.0")), &meds(list));
         assert_eq!(
@@ -2466,11 +2480,14 @@ fn a_topical_cyp2d6_inhibitor_does_not_phenoconvert() {
         "topical: only the systemic inhibitor converts"
     );
     assert!(
-        section(&r.rec).contains("Not counted, topical route: terbinafine."),
+        section(&r.rec).contains(TOPICAL_CAVEAT),
         "topical: the cream is named as not counted: {}",
         section(&r.rec)
     );
 }
+
+/// The warning that names terbinafine as not counted for its topical form.
+const TOPICAL_CAVEAT: &str = "WARNING: CYP2D6 -- terbinafine not counted, topical route";
 
 /// The route belongs to each medication of a line, not to the whole line:
 /// one line may name several medicines, each with its own form.
@@ -2490,9 +2507,66 @@ fn each_medication_of_a_line_keeps_its_own_route() {
         "route: duloxetine on a line with a cream still converts"
     );
     assert!(
-        section(&r.rec).contains("Not counted, topical route: terbinafine."),
+        section(&r.rec).contains(TOPICAL_CAVEAT),
         "route: the cream is not counted: {}",
         section(&r.rec)
+    );
+    // A form belongs to the drug beside it, not to every drug of its part:
+    // a conjunction, a salt or a leading form word.
+    for (name, list) in [
+        ("ROUTEAND", "terbinafine cream and duloxetine 30 mg\n"),
+        ("ROUTEANDREV", "duloxetine 30 mg and terbinafine 1% cream\n"),
+        ("ROUTELEAD", "topical terbinafine and duloxetine\n"),
+        (
+            "ROUTESALT",
+            "terbinafine hydrochloride 1% cream\nduloxetine 30 mg\n",
+        ),
+    ] {
+        let r = run_report(&work, name, &pheno_report(Some("2.0")), &meds(list));
+        assert_eq!(
+            cell(&r.rows, "CYP2D6", 4),
+            "Intermediate Metabolizer (phenoconverted by duloxetine)",
+            "route: {list:?}: duloxetine has no route and converts"
+        );
+        assert!(
+            section(&r.rec).contains(TOPICAL_CAVEAT),
+            "route: {list:?}: the cream is terbinafine's: {}",
+            section(&r.rec)
+        );
+    }
+    // Only a drug known to stay on the skin is read as topical: another
+    // strong inhibitor named with a cream still converts.
+    let r = run_report(
+        &work,
+        "ROUTEAGENT",
+        &pheno_report(Some("2.0")),
+        &meds("paroxetine cream\n"),
+    );
+    assert_eq!(
+        cell(&r.rows, "CYP2D6", 4),
+        "Poor Metabolizer (phenoconverted by paroxetine)",
+        "route: a topical form of a drug with no evidence of low absorption converts"
+    );
+    // The warnings the summary reads for a cream beside a systemic
+    // inhibitor: the fixture og-summary, og-render and og-live read.
+    let r = run_report(
+        &work,
+        "ROUTEFIXTURE",
+        &pheno_report(Some("2.0")),
+        &meds("terbinafine cream and duloxetine 30 mg\n"),
+    );
+    let warnings: Vec<&str> = r
+        .rec
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("WARNING:"))
+        .collect();
+    let fixture =
+        fs::read_to_string(repo().join("tests/fixtures/pgx/topical_caveat_warnings.txt")).unwrap();
+    assert_eq!(
+        warnings,
+        fixture.lines().collect::<Vec<_>>(),
+        "the step's WARNING lines are tests/fixtures/pgx/topical_caveat_warnings.txt"
     );
     // A tablet of another drug does not make the cream systemic.
     for (name, list) in [

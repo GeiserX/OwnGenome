@@ -273,13 +273,12 @@ pub struct Medication {
     /// The words of the line that can name a drug, lower case, in order,
     /// each once. Never empty.
     pub names: Vec<String>,
-    /// The names whose only medications on the line are a skin, scalp or
-    /// nail form (`cream`, `topical`, ...) with no form taken by mouth
-    /// (`oral`, `tablet`, ...), so little of the drug reaches the blood
-    /// (`topical_route`). The route is read per medication: a line that
-    /// names several medicines (`terbinafine cream, duloxetine 30 mg`)
-    /// gives each the form written beside it, in its part of the line
-    /// between commas, semicolons and pluses.
+    /// The names of `TOPICAL_AGENTS` whose only medications on the line are
+    /// a skin, scalp or nail form (`cream`, `topical`, ...) with no form
+    /// taken by mouth (`oral`, `tablet`, ...), so little of the drug reaches
+    /// the blood. The form belongs to the drug written beside it
+    /// (`topical_names`): in `terbinafine cream and duloxetine 30 mg` the
+    /// cream is terbinafine's, and duloxetine has no route.
     pub topical: Vec<String>,
 }
 
@@ -292,9 +291,9 @@ const DOSE_WORDS: &[&str] = &[
 ];
 
 /// Words of a medication line that name a form put on the skin, scalp or
-/// nails. Terbinafine cream is under 5% absorbed and its label lists no
-/// interactions; the FDA classes terbinafine as a strong CYP2D6 inhibitor
-/// from the tablet. `gel` is not one: an oral gel (miconazole) is absorbed.
+/// nails. `gel` is not one: an oral gel (miconazole) is absorbed. Nor is
+/// `spray` alone, which can be a nasal or oral spray: a `cutaneous spray`
+/// names the skin.
 const TOPICAL_WORDS: &[&str] = &[
     "topical",
     "topically",
@@ -303,8 +302,14 @@ const TOPICAL_WORDS: &[&str] = &[
     "shampoo",
     "lacquer",
     "cutaneous",
-    "spray",
 ];
+
+/// The drugs whose skin, scalp or nail forms are known to put too little in
+/// the blood to inhibit a CYP enzyme: terbinafine cream is under 5%
+/// absorbed and its label lists no interactions, while the FDA classes
+/// terbinafine as a strong CYP2D6 inhibitor from the tablet. Any other drug
+/// named with a topical form counts as taken by mouth.
+const TOPICAL_AGENTS: &[&str] = &["terbinafine"];
 
 /// Words of a medication line that name a form taken by mouth or into a
 /// vein; one of them makes the line systemic whatever else it says.
@@ -326,12 +331,39 @@ const SYSTEMIC_WORDS: &[&str] = &[
     "intravenous",
 ];
 
-/// The words of one medication name a topical form and no systemic one. A
-/// medication that names no route is systemic: the tablet is how the
-/// inhibitor tables were measured.
-fn topical_route(words: &[String]) -> bool {
-    words.iter().any(|w| TOPICAL_WORDS.contains(&w.as_str()))
-        && !words.iter().any(|w| SYSTEMIC_WORDS.contains(&w.as_str()))
+/// The words of `words` (one part of a line) that a topical form word names:
+/// the run of drug words right before it (doses between them and the form
+/// word skipped), else, when it opens the part, the run right after it. A
+/// run stops at a dose, `and`, or another form word, so in `terbinafine
+/// cream and duloxetine 30 mg` the cream names terbinafine only. A part
+/// with a form taken by mouth or injected names none: a medication that
+/// names no route, or a systemic one, is systemic, as the inhibitor tables
+/// were measured.
+fn topical_names(words: &[String]) -> Vec<bool> {
+    let mut on = vec![false; words.len()];
+    if words.iter().any(|w| SYSTEMIC_WORDS.contains(&w.as_str())) {
+        return on;
+    }
+    let route = |w: &str| TOPICAL_WORDS.contains(&w);
+    let drug = |w: &str| w != "and" && !dose_word(w) && !route(w);
+    for (i, w) in words.iter().enumerate() {
+        if !route(w) {
+            continue;
+        }
+        let mut j = i;
+        while j > 0 && dose_word(&words[j - 1]) && !route(&words[j - 1]) {
+            j -= 1;
+        }
+        let before: Vec<usize> = (0..j).rev().take_while(|&k| drug(&words[k])).collect();
+        if !before.is_empty() {
+            before.into_iter().for_each(|k| on[k] = true);
+        } else if (0..i).all(|k| !drug(&words[k])) {
+            (i + 1..words.len())
+                .take_while(|&k| drug(&words[k]))
+                .for_each(|k| on[k] = true);
+        }
+    }
+    on
 }
 
 /// A word that is a dose, a unit or a frequency, not a drug: it starts with
@@ -388,8 +420,8 @@ pub fn read_medications(path: &str) -> Result<Vec<Medication>, PyErr> {
         let (mut on_skin, mut systemic): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
         for part in t.split([',', ';', '+']) {
             let part_words = split(part);
-            let topical = topical_route(&part_words);
-            for w in &part_words {
+            let on = topical_names(&part_words);
+            for (w, &topical) in part_words.iter().zip(&on) {
                 if w == "and" || dose_word(w) {
                     continue;
                 }
@@ -397,6 +429,7 @@ pub fn read_medications(path: &str) -> Result<Vec<Medication>, PyErr> {
                     if !names.iter().any(|m| m == n) {
                         names.push(n.to_owned());
                     }
+                    let topical = topical && TOPICAL_AGENTS.contains(&n);
                     let to = if topical { &mut on_skin } else { &mut systemic };
                     if !to.iter().any(|m| m == n) {
                         to.push(n.to_owned());

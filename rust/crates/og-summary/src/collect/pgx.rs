@@ -868,6 +868,34 @@ impl Cyp2d6 {
 mod tests {
     use super::*;
 
+    /// Step 27's WARNING lines for a cream of terbinafine beside a tablet of
+    /// duloxetine (og-pgx's tests hold the step to this fixture): the
+    /// summary keeps the topical-route caveat with the phenoconversion.
+    #[test]
+    fn the_topical_route_caveat_reaches_the_summary() {
+        let fixture = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/fixtures/pgx/topical_caveat_warnings.txt"
+        ))
+        .unwrap();
+        let mut lines: Vec<String> = vec!["Medications and Phenoconversion:".into()];
+        lines.extend(fixture.lines().map(|l| format!("  {l}")));
+        lines.push("    CPIC: a note that is no warning".into());
+        let cpic = Cpic::from_outputs(&[], &lines);
+        let want: Vec<String> = fixture
+            .lines()
+            .map(|l| l.strip_prefix("WARNING: ").unwrap().to_owned())
+            .collect();
+        assert_eq!(cpic.warnings, want);
+        assert!(
+            cpic.warnings
+                .iter()
+                .any(|w| w.starts_with("CYP2D6 -- terbinafine not counted, topical route")),
+            "{:?}",
+            cpic.warnings
+        );
+    }
+
     #[test]
     fn json_errors_read_as_python_words_them() {
         assert_eq!(

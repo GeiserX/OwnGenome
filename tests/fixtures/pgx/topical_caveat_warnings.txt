@@ -1,0 +1,2 @@
+WARNING: CYP2D6 genotype phenotype Normal Metabolizer; phenoconverted phenotype Intermediate Metabolizer (phenoconverted by duloxetine), activity score 2 x 0.5 = 1.
+WARNING: CYP2D6 -- terbinafine not counted, topical route: a skin or nail form puts little of the drug in the blood; taken by mouth it inhibits CYP2D6, so list the tablet if that is how it is taken.

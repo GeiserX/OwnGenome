@@ -174,6 +174,31 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
 mod tests {
     use super::*;
 
+    /// The topical-route caveat step 27 writes for a terbinafine cream (the
+    /// fixture og-pgx's tests hold the step to): the CPIC card shows it.
+    #[test]
+    fn the_cpic_card_shows_the_topical_route_caveat() {
+        let fixture = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/fixtures/pgx/topical_caveat_warnings.txt"
+        ))
+        .unwrap();
+        let warnings: Vec<String> = fixture
+            .lines()
+            .map(|l| format!("{:?}", l.strip_prefix("WARNING: ").unwrap()))
+            .collect();
+        let summary = Summary::parse(&format!(
+            r#"{{"sections":{{"cpic":{{"state":"ok","data":{{"warnings":[{}],
+            "genes":[{{"gene":"CYP2D6","diplotype":"*1/*1","status":"normal",
+            "phenotype":"Normal Metabolizer"}}]}}}}}}}}"#,
+            warnings.join(",")
+        ))
+        .expect("summary");
+        let out = card("cpic", &summary).expect("CPIC card");
+        let want: Vec<String> = fixture.lines().map(str::to_owned).collect();
+        assert_eq!(out.lines, want);
+    }
+
     #[test]
     fn incomplete_cpic_calls_set_attention_and_are_counted_and_named() {
         let summary = Summary::parse(

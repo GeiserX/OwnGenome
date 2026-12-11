@@ -146,3 +146,36 @@ fn conflicting_t1k_rows_have_their_own_withhold_reason() {
     assert!(line.contains("not passed to PharmCAT"), "{line}");
     assert!(!line.contains("tied candidates"), "{line}");
 }
+
+/// The topical-route caveat step 27 writes for a terbinafine cream (the
+/// fixture og-pgx's tests hold the step to, as og-summary carries it): the
+/// text and HTML reports show it beside the phenoconversion.
+#[test]
+fn reports_show_the_topical_route_caveat() {
+    let fixture = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../tests/fixtures/pgx/topical_caveat_warnings.txt"
+    ))
+    .unwrap();
+    let warnings: Vec<String> = fixture
+        .lines()
+        .map(|l| format!("{:?}", l.strip_prefix("WARNING: ").unwrap()))
+        .collect();
+    let s = summary(
+        &format!(
+            r#""cpic": {{"state": "ok", "source": "cpic/TEST_cpic_summary.tsv", "data": {{
+        "parse_failed": false, "non_normal": 0, "ambiguous": 0, "not_called": 0,
+        "genes": [{{"gene": "CYP2D6", "diplotype": "*1/*1", "phenotype": "Normal Metabolizer", "status": "normal"}}],
+        "warnings": [{}]}}}}"#,
+            warnings.join(", ")
+        ),
+        "null",
+    );
+    let txt = text::report(&s).expect("text report");
+    let page = html::report(&s).expect("HTML report");
+    for line in fixture.lines() {
+        assert!(txt.contains(line), "text: {line}");
+        assert!(page.contains(line), "HTML: {line}");
+    }
+    assert!(txt.contains("WARNING: CYP2D6 -- terbinafine not counted, topical route"));
+}
