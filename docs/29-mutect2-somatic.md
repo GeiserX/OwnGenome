@@ -146,7 +146,8 @@ In tumor-only mode from 30X WGS:
 
 These ranges assume two copies of the locus. At a single-copy locus (non-PAR chrX and non-PAR chrY in a typical XY sample) an inherited variant reads near 1.0, and the allele fraction of an acquired change is about the share of cells that carry it. There 0.45-0.55 is not a heterozygous germline call: it fits a clone in about half of the sampled cells. The two pseudoautosomal regions, PAR1 and PAR2, lie on both X and Y, so they keep two copies and the two-copy ranges. This reading also assumes a stable copy number and comparable read sampling; allele fraction alone cannot show that a call is acquired. The default CHIP genes include six such genes on chrX: ZRSR2, BCOR, KDM6A, STAG2, BCORL1 and BRCC3.
 
-**The exception, a known CHIP hotspot:** a call at a known myeloid hotspot (JAK2 V617F, CALR exon 9, MPL W515, DNMT3A R882 and the like) near 0.50 can be a large acquired clone, and loss of heterozygosity of that chromosome arm can push JAK2 V617F towards 1.0. DeepVariant (step 3) reads the same BAM, so its call at about 50% does not show the variant is inherited. A sample that is not blood or saliva is needed to tell: clinical testing of a suitable one (such as cultured skin cells) can help resolve where the variant came from. Ask a doctor before you act on such a call.
+**The exception, a known CHIP hotspot:** a call at a known myeloid hotspot (JAK2 V617F, CALR exon 9, MPL W515, DNMT3A R882 and the like) near 0.50 can be a large acquired clone, and loss of heterozygosity of that chromosome arm can push JAK2 V617F towards 1.0. DeepVariant (step 3) reads the same BAM, so its call at about 50% does not show the variant is inherited. Clinical testing of a suitable specimen that is not blood or saliva (such as cultured skin cells) can help resolve where the variant came from. Ask a doctor before you act on such a call.
+
 
 
 
