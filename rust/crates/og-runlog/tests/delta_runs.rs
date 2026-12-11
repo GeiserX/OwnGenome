@@ -625,3 +625,82 @@ fn deltas_of_two_runs() {
     );
     fs::remove_dir_all(&root).unwrap();
 }
+
+/// A P/LP hit that ClinVar moved to conflicting reads as reclassified, and a
+/// hit missing for another reason never reads "absent" (it may be a downgrade
+/// or a call the run no longer makes).
+#[test]
+fn a_hit_that_moved_to_conflicting_reads_as_reclassified() {
+    let root = std::env::temp_dir().join(format!("og-run-delta-cf-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let w = W(root.clone());
+    let prev = root.join("prev");
+    let cur = root.join("cur");
+    write_run(&prev, &summary("2026-01-01T00:00:00Z"), &manifest());
+
+    // chr1:100 is now conflicting; chr1:200 is gone without a trace.
+    let mut sm = summary(FEB);
+    let moved = hits(&mut sm).remove(0);
+    hits(&mut sm).clear();
+    let mut cf = moved.clone();
+    *at(&mut cf, "significance") = s("Conflicting classifications of pathogenicity");
+    *at(&mut cf, "stars") = Value::Int(1);
+    *at(&mut cf, "plp_submissions") = Value::Int(3);
+    *at(&mut sm, "sections.clinvar.data.conflicting") =
+        json(r#"{"checked": true, "note": "", "count": 1, "hits": []}"#);
+    match at(&mut sm, "sections.clinvar.data.conflicting.hits") {
+        Value::Array(a) => a.push(cf),
+        _ => unreachable!(),
+    }
+    write_run(&cur, &sm, &manifest());
+    let (d, _, _) = w.delta(Some(&prev), &cur, "moved", &[]);
+    assert_eq!(
+        kinds(&d),
+        triples(&[
+            ("ClinVar", "dropped", "chr1:200 A>G (GENEA)"),
+            ("ClinVar", "reclassified", "chr1:100 A>G (GENEA)"),
+        ]),
+        "{d:?}"
+    );
+    let r = find(&d, "kind", "reclassified");
+    assert_eq!(
+        text(get(&r, "after")),
+        "Conflicting classifications (3 P/LP submissions), 1 stars",
+        "{r:?}"
+    );
+    let gone = find(&d, "kind", "dropped");
+    let after = text(get(&gone, "after"));
+    assert!(
+        after.contains("reclassified in ClinVar or not called") && !after.contains("absent"),
+        "a hit missing from the other run is not called absent: {gone:?}"
+    );
+
+    // The reverse: a conflicting record that became P/LP.
+    let (d, _, _) = w.delta(Some(&cur), &prev, "back", &[]);
+    let r = find(&d, "item", "chr1:100 A>G (GENEA)");
+    assert_eq!(text(get(&r, "kind")), "reclassified", "{d:?}");
+    assert_eq!(
+        text(get(&r, "before")),
+        "Conflicting classifications (3 P/LP submissions), 1 stars",
+        "{r:?}"
+    );
+    let added = find(&d, "kind", "added");
+    assert!(
+        text(get(&added, "before")).contains("reclassified in ClinVar or not called"),
+        "{added:?}"
+    );
+
+    // A run that did not check the conflicting records says nothing about them.
+    *at(&mut sm, "sections.clinvar.data.conflicting.checked") = Value::Bool(false);
+    write_run(&cur, &sm, &manifest());
+    let (d, _, _) = w.delta(Some(&prev), &cur, "unchecked", &[]);
+    assert_eq!(
+        kinds(&d),
+        triples(&[
+            ("ClinVar", "dropped", "chr1:100 A>G (GENEA)"),
+            ("ClinVar", "dropped", "chr1:200 A>G (GENEA)"),
+        ]),
+        "{d:?}"
+    );
+    fs::remove_dir_all(&root).unwrap();
+}

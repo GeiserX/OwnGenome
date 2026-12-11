@@ -871,8 +871,16 @@ fn delta_parity(label: &str, d: &Path, args: &[&str]) {
     let (p, o) = (py(label, "run_delta", &pa), og(&oa));
     assert_eq!((p.code, o.code), (0, 0), "{}{}", p.stderr, o.stderr);
     // og words a reason that names inputs as a guess; the oracle states
-    // it as a fact. Map og's wording back so the rest stays byte for byte.
-    let old = |s: &str| s.replace("likely from changed inputs: ", "changed inputs: ");
+    // it as a fact, and og words the missing side of a ClinVar hit as
+    // possibly reclassified or not called where the oracle said "absent".
+    // Map og's wording back so the rest stays byte for byte.
+    let old = |s: &str| {
+        s.replace("likely from changed inputs: ", "changed inputs: ")
+            .replace(
+                "not in the P/LP hits (reclassified in ClinVar or not called: check)",
+                "absent",
+            )
+    };
     same("delta stdout", &p.stdout, &old(&o.stdout));
     for ext in ["txt", "html", "json"] {
         same(
