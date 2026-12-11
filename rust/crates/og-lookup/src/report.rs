@@ -25,6 +25,10 @@ const CSQ_SHOW: [(&str, &str); 12] = [
     ("MAX_AF", "highest population AF"),
 ];
 
+/// The pipeline's ClinVar line for a record its P/LP-only file does not hold.
+const CLINVAR_NOT_PLP: &str = "not listed as pathogenic or likely pathogenic in this release \
+     (the file holds P/LP records only; a benign, uncertain or conflicting class is not shown here)";
+
 /// What one region's answer reads.
 pub struct Ask<'a> {
     /// The query as given.
@@ -344,6 +348,13 @@ fn annotation_lines(
         out.push(format!("{indent}gene: {sym}"));
     }
     for (k, label) in CSQ_SHOW {
+        // The pipeline's ClinVar file holds P/LP records only: no value
+        // there is no current P/LP record, not "ClinVar does not list it",
+        // and the VEP-cache class below may be older than the release.
+        if k == "ClinVar_CLNSIG" && fields.1 && e.is_some() && !hide_clinvar && get(k).is_empty() {
+            out.push(format!("{indent}{label}: {CLINVAR_NOT_PLP}"));
+            continue;
+        }
         let v = get(k);
         let v = if k.starts_with("ClinVar_") || k == "CLIN_SIG" {
             if hide_clinvar {
