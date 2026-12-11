@@ -2066,7 +2066,11 @@ fn roh_upd_and_relationship_depend_on_the_distribution_of_long_runs() {
     let summary = d.collect();
     let roh = data(&summary, "roh");
     expect(roh, "f_roh", "0.0");
-    expect(roh, "relationship", r#""no sign of related parents""#);
+    expect(
+        roh,
+        "relationship",
+        r#""below the second-cousin range (F < 1/128); does not exclude distantly related parents""#,
+    );
 
     put_roh_with_sites(&d, "RG\tS\tchr2\t10000001\t15000000\t5000000\t900\t50\n");
     let summary = d.collect();

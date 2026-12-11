@@ -97,14 +97,21 @@ pub fn autosome_unmasked_bp() -> i128 {
             .sum::<i128>()
 }
 
+/// The band under 1/128. Realized F varies widely around a pedigree's
+/// expectation, so a child of second cousins or more distant relatives can
+/// read this low: it is not a sign that the parents are unrelated.
+pub const ROH_LOWEST_BAND: &str =
+    "below the second-cousin range (F < 1/128); does not exclude distantly related parents";
+
 /// docs/11-roh-analysis.md's table: F of a child of the parents. A value
 /// goes to the row whose F is nearest on a log scale (the boundaries are
 /// the geometric means of neighbouring rows), and under 1/128 (half the
-/// second-cousin F) to "no sign of related parents".
+/// second-cousin F) to [`ROH_LOWEST_BAND`], which does not rule out
+/// distantly related parents.
 pub fn roh_band(f: f64) -> &'static str {
     let gm = |a: f64, b: f64| (a * b).powf(0.5);
     let bands = [
-        (1.0 / 128.0, "no sign of related parents"),
+        (1.0 / 128.0, ROH_LOWEST_BAND),
         (gm(1.0 / 64.0, 1.0 / 32.0), "second cousins (F 1/64)"),
         (
             gm(1.0 / 32.0, 1.0 / 16.0),
