@@ -428,7 +428,19 @@ fn line_of(key: &str, sm: &Summary) -> Result<Option<(Option<String>, bool)>, Ma
             sec::pgx::pypgx_lines(&x)?.into_iter().next(),
             flag("low_gq") || flag("not_callable"),
         ),
-        "annotsv" => (Some(first(sec::annotsv::lines(&d)?)?), flag("count")),
+        "annotsv" => {
+            // The wire shows a headline's first sentence, so the SVs AnnotSV
+            // gave no class join the count in it: a count of the classified
+            // SVs alone must not read as a count of all of them.
+            let head = first(sec::annotsv::lines(&d)?)?;
+            let text = match sec::annotsv::unannotated_line(&d)? {
+                Some(caveat) if sec::annotsv::unavailable(&d)?.is_none() => {
+                    format!("{head}; {caveat}")
+                }
+                _ => head,
+            };
+            (Some(text), flag("count"))
+        }
         "viral" => (
             with_note(&sec::viral::lines(&x)?, VIRAL_NOTE),
             flag("found"),
@@ -1432,5 +1444,35 @@ mod tests {
             Some("Class 4-5 SVs: unavailable (AnnotSV produced no classification of 12 SVs)")
         );
         assert!(!attention);
+    }
+
+    /// The AnnotSV headline of a summary with `count` and the status counts.
+    fn annotsv_headline(count: u32, input: u32, left: u32, classified: u32) -> (String, bool) {
+        let sm = Summary::parse(&format!(
+            r#"{{"sections": {{"annotsv": {{"state": "ok", "data": {{"count": {count}, "consensus": "c.vcf.gz",
+            "rows": [], "downgraded": [], "single_caller": 0, "exon_edge": 0, "exon_edge_checked": true,
+            "common": 0, "annotsv_status": "classified", "input_svs": {input}, "unannotated_svs": {left},
+            "classified_svs": {classified}}}}}}}}}"#
+        ))
+        .unwrap();
+        let (text, attention) = line_of("annotsv", &sm).unwrap().unwrap();
+        (text.unwrap(), attention)
+    }
+
+    /// A mixed run, 2 of 5 SVs classified and none in class 4 or 5: the
+    /// headline says the other 3 have no class, in its first sentence, so
+    /// the wire shows it too. A fully classified zero stays a plain 0.
+    #[test]
+    fn a_mixed_annotsv_zero_heads_with_the_svs_without_a_class() {
+        let (text, attention) = annotsv_headline(0, 5, 1, 2);
+        assert_eq!(
+            text,
+            "Class 4-5 SVs: 0; AnnotSV gave no class to 3 of 5 SVs (2 annotated without a class, \
+             1 unannotated): they are not in this count"
+        );
+        assert!(!attention);
+        // control: every SV classified
+        let (text, _) = annotsv_headline(0, 5, 0, 5);
+        assert_eq!(text, "Class 4-5 SVs: 0");
     }
 }

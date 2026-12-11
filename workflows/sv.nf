@@ -20,7 +20,7 @@ include { MANTA          } from '../modules/local/manta/main'
 include { DELLY; DELLY_BCF2VCF } from '../modules/local/delly/main'
 include { CNVPYTOR; CNVPYTOR_VCF } from '../modules/local/cnvpytor/main'
 include { DUPHOLD; DUPHOLD_FILTER } from '../modules/local/duphold/main'
-include { ANNOTSV        } from '../modules/local/annotsv/main'
+include { ANNOTSV; annotsv_status_lines } from '../modules/local/annotsv/main'
 include { SURVIVOR_PREP; SURVIVOR_MERGE; SURVIVOR_SORT } from '../modules/local/survivor_merge/main'
 include { selected_tools } from './exome'
 
@@ -138,6 +138,8 @@ workflow SV {
         ch_annotsv_tsv     = ANNOTSV.out.annotated_tsv
         ch_annotsv_checked = ANNOTSV.out.class4_5_checked
         ch_annotsv_status  = ANNOTSV.out.status
+        // No classification, or only a part, goes to the run log too.
+        ANNOTSV.out.status.subscribe { meta, f -> annotsv_status_lines(meta, f).each { line -> log.warn line } }
         ch_versions    = ch_versions.mix(ANNOTSV.out.versions)
     }
 

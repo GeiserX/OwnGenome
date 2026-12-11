@@ -52,6 +52,7 @@ alignment-markdup-gvcf-sex-4-bwamem2	shard	69	-
 ancestry-fine-grained-1	shard	227	-
 ancient-similarity-1	shard	115	-
 annotsv-delly-depth-1-chain	shard	20	-
+annotsv-nextflow-status-1	shard	60	-
 annotsv-report-section-1-chain	shard	24	-
 annotsv-sv-inputs-1-manta	shard	2	-
 archaic-ancestry-1	shard	1900	-

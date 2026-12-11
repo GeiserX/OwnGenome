@@ -493,27 +493,17 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
                 rows,
             )
         });
-    // No AnnotSV classification (step 05's status says so, or an empty
-    // checked table without a status) is unread evidence, not zero
-    // deletions.
+    // No AnnotSV classification, or none that can be shown
+    // (group_c::annotsv_screen), is unread evidence, not zero deletions.
     let annotsv = match annotsv {
-        Ok(Some(rows)) => {
-            let status = one(format!("annotsv/{s}_annotsv_status.tsv"))
-                .map(|(path, _)| group_c::annotsv_status(&path))
-                .transpose();
-            let empty = || {
-                one(checked_file.clone())
-                    .is_some_and(|(path, _)| std::fs::metadata(path).is_ok_and(|m| m.len() == 0))
-            };
-            match status {
-                Err(e) => Err(e),
-                Ok(Some(st)) if !st.classified() => {
-                    Err(group_c::AnnotsvStatus::why_unavailable(Some(&st)))
-                }
-                Ok(None) if empty() => Err(group_c::AnnotsvStatus::why_unavailable(None)),
-                Ok(_) => Ok(Some(rows)),
-            }
-        }
+        Ok(Some(rows)) => match one(checked_file.clone())
+            .map(|(path, _)| group_c::annotsv_screen(&path, &input.sample))
+            .transpose()
+        {
+            Err(e) => Err(e),
+            Ok(Some((_, Some(why)))) => Err(why),
+            Ok(_) => Ok(Some(rows)),
+        },
         other => other,
     };
     let deletions = DeletionInputs {
