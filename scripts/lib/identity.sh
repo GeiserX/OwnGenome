@@ -37,9 +37,11 @@
 #     .owngenome-identity folder, or a missing path), and writes STATUS: the
 #     sample's identity status for the report (verified, single_source,
 #     not_checked or inconclusive_override) and its note, the status in
-#     words, with no label or genotype. PRIOR's records of the other
-#     samples in ROSTER are left out: rows of one run do not wait for each
-#     other, and identity_cohort settles them.
+#     words, with no label or genotype; and a `shared yes` row when an input
+#     carries a label another sample holds and was not settled against it,
+#     so a one-input row paired that way is told apart from a lone source.
+#     PRIOR's records of the other samples in ROSTER are left out: rows of
+#     one run do not wait for each other, and identity_cohort settles them.
 #   identity_cohort GENOME_DIR WORK ROSTER [STATUS_DIR]
 #     Once every row of a Nextflow run is bound: og identity cohort plan
 #     names each pair of ROSTER's samples whose records share a label (with
@@ -161,7 +163,7 @@ identity_check() {
 }
 
 identity_row() {
-  local sample=$1 genome=$2 work=$3 roster=$4 prior=$5 status_file=$6 spec role file index out status="" note="" dir other
+  local sample=$1 genome=$2 work=$3 roster=$4 prior=$5 status_file=$6 spec role file index out status="" note="" shared="" dir other
   shift 6
   mkdir -p "${genome}/.owngenome-identity" "$work"
   chmod 700 "${genome}/.owngenome-identity" "$work"
@@ -189,9 +191,14 @@ identity_row() {
     printf '%s\n' "$out" | awk -F'\t' '$1 != "status" && $1 != "note"' >&2
     status=$(printf '%s\n' "$out" | awk -F'\t' '$1 == "status" { print $2 }')
     note=$(printf '%s\n' "$out" | awk -F'\t' '$1 == "note" { print $2 }')
+    if printf '%s\n' "$out" | grep -qx $'verdict\tshared-label'; then shared=yes; fi
   done
   printf 'key\tvalue\nsample\t%s\nidentity\t%s\ninputs\t%s\nnote\t%s\n' "$sample" "${status:-not_checked}" "$#" \
     "${note:-NOT CHECKED: no input was bound}" > "$status_file"
+  # A label another sample holds, not settled against it: the row is paired
+  # with that sample even with one input, so a not_checked status is warned
+  # apart from a lone source's.
+  if [ -n "$shared" ]; then printf 'shared\t%s\n' "$shared" >> "$status_file"; fi
 }
 
 identity_cohort() {

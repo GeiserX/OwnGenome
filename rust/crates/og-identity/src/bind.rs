@@ -28,7 +28,8 @@
 //!   another panel is made again when the run can compare, has no override,
 //!   or has another panel. A label shared with another sample is compared
 //!   with it again unless it was settled (two people, or two chips) on the
-//!   files both still hold.
+//!   files both still hold. This holds for an input bound before too: a
+//!   holder that came since, or whose anchor changed, reopens it.
 //! - Two people need a mismatch at sites both inputs genotyped
 //!   ([`crate::genotype`]): a `--unknown` comparison comes with its joint
 //!   table ([`Evidence::joint`]).
@@ -447,6 +448,25 @@ fn plan_record(req: &Request) -> Result<(Plan, Binding), IdentityError> {
         }
         v => v,
     };
+    // A bound input is reused only while every holder of its label is
+    // settled: a holder that came since, or whose anchor changed, is
+    // compared with it again. Without a sites file an input already bound
+    // as not checked stays so, as nothing could run.
+    if already
+        && matches!(verdict, Verdict::Shared(_))
+        && let Some(i) = binding.bound(req.role.as_str(), &stamp)
+        && !(req.policy.panel.is_none()
+            && matches!(
+                binding.inputs[i].verdict.as_str(),
+                "not-checked" | "anchor-unchecked"
+            ))
+    {
+        binding.forget(i);
+        already = false;
+        again = Some(
+            "another sample holds its label, and it was not compared with that sample's current files",
+        );
+    }
     let first = binding.anchor.is_none();
     let mut compare = Vec::new();
     if !already {

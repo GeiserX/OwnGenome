@@ -740,16 +740,17 @@ workflow {
     // The run log names a row whose inputs were not shown to be one person:
     // paired but not compared (no sites file), or accepted under the
     // override, its own or the cohort's. A row of one input is paired when
-    // the cohort kept its label shared with another row: IDENTITY_COHORT
-    // writes a `cohort` row into its status file, so it is warned apart
-    // from a lone source. The status file holds the same words for the
-    // reports.
+    // the cohort kept its label shared with another row (IDENTITY_COHORT
+    // writes a `cohort` row into its status file), or when its label is
+    // held by a sample of an earlier run and was not settled against it
+    // (IDENTITY_BIND writes a `shared` row), so it is warned apart from a
+    // lone source. The status file holds the same words for the reports.
     ch_identity_status.subscribe { id, status ->
         def kv = status.readLines().collectEntries { l ->
             def p = l.split('\t', 2)
             p.size() == 2 ? [(p[0]): p[1]] : [:]
         }
-        def paired = (kv.inputs ?: '0').toInteger() > 1 || kv.cohort
+        def paired = (kv.inputs ?: '0').toInteger() > 1 || kv.cohort || kv.shared
         if (kv.identity == 'inconclusive_override' || (kv.identity == 'not_checked' && paired)) {
             log.warn "Sample '${id}': input identity ${kv.note}"
         }
