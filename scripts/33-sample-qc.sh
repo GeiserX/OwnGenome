@@ -30,7 +30,8 @@
 # sites; with no other sample to compare, identity is not checked.
 # A data problem in the mosaic estimate (og qc sex-loss) never stops the step
 # either (a missing og binary does):
-# below about 10% of the cells nothing can be told at 30x, and above it the
+# below about 10% of the cells its depth estimate cannot tell a loss from
+# noise between libraries, and above it the
 # result is a population-level marker, not a diagnosis (docs/33-sample-qc.md).
 #
 # Env: SEX_CHECK          fail (default) or warn

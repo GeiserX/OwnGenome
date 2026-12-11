@@ -44,7 +44,9 @@ use pycompat::{fmt, json::Value, num, stats, text, value};
 use std::collections::HashMap;
 use std::io::{self, Write};
 
-/// Below this share of the cells nothing can be told at 30x.
+/// Below this share of the cells the depth estimate cannot tell a loss from
+/// depth noise between libraries. The floor belongs to this method, not to
+/// 30x data: phased allele-balance methods can see smaller losses.
 pub const FLOOR: f64 = 0.10;
 /// bp per block of mosdepth windows.
 const BLOCK: i128 = 10_000;
@@ -826,7 +828,7 @@ pub fn estimate(
             0,
             format!(
                 "the 95% range does not put a loss of {what} above {floor}; \
-                 below that nothing can be told at 30x"
+                 below that the depth estimate cannot tell a loss from noise between libraries"
             ),
         );
         "not_detected"
