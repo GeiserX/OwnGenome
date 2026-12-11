@@ -794,3 +794,27 @@ report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondr
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 y-tree-place	onesite	o_y_tree.txt	Two SNP names at one site and allele change give one call, so SNPs_called and Informative_callable count the site once.
+# The Y-tree table marks that it counts each site once (Site_votes once), so og summary collect
+# can tell it from a table of an earlier step 37, which it does not read.
+y-tree-place	big-0	o_y_tree.txt	The Y-tree table has a Site_votes column, once.
+y-tree-place	big-1	o_y_tree.txt	The Y-tree table has a Site_votes column, once.
+y-tree-place	big-2	o_y_tree.txt	The Y-tree table has a Site_votes column, once.
+y-tree-place	big-3	o_y_tree.txt	The Y-tree table has a Site_votes column, once.
+y-tree-place	big-deep	o_y_tree.txt	The Y-tree table has a Site_votes column, once.
+y-tree-place	blocked	o_y_tree.txt	The Y-tree table has a Site_votes column, once.
+y-tree-place	contigs	o_y_tree.txt	The Y-tree table has a Site_votes column, once.
+y-tree-place	deep	o_y_tree.txt	The Y-tree table has a Site_votes column, once.
+y-tree-place	empty-pileup	o_y_tree.txt	The Y-tree table has a Site_votes column, once.
+y-tree-place	marks-depth-1	o_y_tree.txt	The Y-tree table has a Site_votes column, once.
+y-tree-place	marks	o_y_tree.txt	The Y-tree table has a Site_votes column, once.
+y-tree-place	nocall-depth-5	o_y_tree.txt	The Y-tree table has a Site_votes column, once.
+y-tree-place	nocall	o_y_tree.txt	The Y-tree table has a Site_votes column, once.
+y-tree-place	none	o_y_tree.txt	The Y-tree table has a Site_votes column, once.
+y-tree-place	odd-ancestral	o_y_tree.txt	The Y-tree table has a Site_votes column, once.
+y-tree-place	odd	o_y_tree.txt	The Y-tree table has a Site_votes column, once.
+y-tree-place	onesite	o_y_tree.txt	The Y-tree table has a Site_votes column, once.
+y-tree-place	outvoted	o_y_tree.txt	The Y-tree table has a Site_votes column, once.
+y-tree-place	split	o_y_tree.txt	The Y-tree table has a Site_votes column, once.
+y-tree-place	twoanc	o_y_tree.txt	The Y-tree table has a Site_votes column, once.
+y-tree-place	twosingles	o_y_tree.txt	The Y-tree table has a Site_votes column, once.
+y-tree-place	unblocked	o_y_tree.txt	The Y-tree table has a Site_votes column, once.

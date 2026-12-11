@@ -638,6 +638,15 @@ pub fn y_tree(c: &Ctx<'_>) -> Out {
             need.join(", ")
         ));
     };
+    // A table that does not count each site once can place the sample on a
+    // branch a shared site alone supports, with inflated counts: it is not
+    // read, and step 37 recomputes it.
+    if !matches!(r.get("Site_votes").flatten(), Some("once")) {
+        return unreadable(format!(
+            "{} predates counting each Y site once: rerun step 37",
+            base(&p.path)
+        ));
+    }
     let hg = pycompat::num::py_strip(r.get("Hg").flatten().unwrap_or("")).to_owned();
     let mut out = Obj::new().set(
         "haplogroup",
@@ -1750,8 +1759,8 @@ mod tests {
         let d = crate::testutil::Dir::new("ytree-cols");
         d.put(
             "y_haplogroup/S_y_tree.txt",
-            "Sample_name\tHg\tLevel\tPath_derived\tPath_ancestral\tPath_no_call\tAncestral_in_terminal\tSNPs_called\tMin_depth\tTree\tPositions\tOutvoted_ancestral\tInformative_callable\tPath_breadth\tConflict\tConflict_support\tTerminal_support\n\
-S\tN150-115\t9\t18\t0\t5\t.\t6108\t10\tsynthetic\ttables\t.\t6376\t0.783\tN668-51\t1\t10\n",
+            "Sample_name\tHg\tLevel\tPath_derived\tPath_ancestral\tPath_no_call\tAncestral_in_terminal\tSNPs_called\tMin_depth\tTree\tPositions\tOutvoted_ancestral\tInformative_callable\tPath_breadth\tConflict\tConflict_support\tTerminal_support\tSite_votes\n\
+S\tN150-115\t9\t18\t0\t5\t.\t6108\t10\tsynthetic\ttables\t.\t6376\t0.783\tN668-51\t1\t10\tonce\n",
         );
         let index = crate::collect::scan::FolderIndex::walk(&d.0);
         let dir = d.0.display().to_string();
@@ -1773,16 +1782,18 @@ S\tN150-115\t9\t18\t0\t5\t.\t6108\t10\tsynthetic\ttables\t.\t6376\t0.783\tN668-5
         assert_eq!(m.get("conflict"), Some(&Value::Str("N668-51".into())));
         assert_eq!(m.get("conflict_support"), Some(&Value::Str("1".into())));
         assert_eq!(m.get("terminal_support"), Some(&Value::Str("10".into())));
-        // Legacy file without the 5 columns omits those keys for compatibility.
+        // A file of an earlier step 37, with or without the 5 columns,
+        // predates counting each site once: it is not read.
         d.put(
             "y_haplogroup/S_y_tree.txt",
             "Sample_name\tHg\tLevel\tPath_derived\tPath_ancestral\tPath_no_call\tAncestral_in_terminal\tSNPs_called\tMin_depth\tTree\tPositions\tOutvoted_ancestral\n\
 S\tN150-115\t9\t18\t0\t5\t.\t6108\t10\tsynthetic\ttables\t.\n",
         );
-        let (_, v2) = y_tree(&c).unwrap().unwrap();
-        let Value::Object(m2) = v2 else { panic!() };
-        assert!(!m2.contains_key("path_breadth"));
-        assert!(!m2.contains_key("conflict"));
+        let err = y_tree(&c).unwrap_err();
+        assert!(
+            err.ends_with("predates counting each Y site once: rerun step 37"),
+            "{err}"
+        );
     }
 
     #[test]

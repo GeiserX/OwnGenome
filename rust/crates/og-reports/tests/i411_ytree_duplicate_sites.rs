@@ -119,6 +119,9 @@ fn a_site_shared_with_the_parent_does_not_place_the_child() {
     let (row, _) = place(&d, "shared", &["r1", "m1"]);
     assert_eq!(get(&row, "Hg"), "R", "{row:?}");
     assert_eq!(get(&row, "Path_derived"), "2", "{row:?}");
+    // The table says it counts each site once, so og summary collect reads
+    // it; a table without the mark is from before and is recomputed.
+    assert_eq!(get(&row, "Site_votes"), "once", "{row:?}");
     // The control: an R2 site of its own places the sample on R2.
     let (row, _) = place(&d, "own", &["r1", "m1", "r2a"]);
     assert_eq!(get(&row, "Hg"), "R2", "{row:?}");

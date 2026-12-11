@@ -48,6 +48,8 @@
 //! `Conflict_support` and `Terminal_support` (the other-lineage candidate
 //! with the most support of its own from the common branch, above 0, and
 //! both supports from there; `.` when there is none).
+//! `Site_votes` is `once`: each site counts once (a table from before has
+//! no such column and is recomputed by running step 37 again).
 //!
 //! How it is built: the tree is read as a stream of JSON events straight
 //! into an arena of branches in the order the Python walked them (parents
@@ -977,13 +979,15 @@ fn place(dir: &str, pileup_path: &str, sample: &str, prefix: &str, min_depth: i1
         None => (".", ".".to_owned(), ".".to_owned()),
     };
     // The columns after Outvoted_ancestral are new: a reader that takes the
-    // columns by name reads the file as before.
+    // columns by name reads the file as before. `Site_votes` marks a table
+    // that counts each site once: `og summary collect` reads a table without
+    // it as one to recompute.
     let row = format!(
         "Sample_name\tHg\tLevel\tPath_derived\tPath_ancestral\tPath_no_call\tAncestral_in_terminal\t\
          SNPs_called\tMin_depth\tTree\tPositions\tOutvoted_ancestral\t\
-         Informative_callable\tPath_breadth\tConflict\tConflict_support\tTerminal_support\n\
+         Informative_callable\tPath_breadth\tConflict\tConflict_support\tTerminal_support\tSite_votes\n\
          {sample}\t{hg}\t{level}\t{pd}\t{pa}\t{pn}\t{anc_term}\t{called}\t{min_depth}\t\
-         {tree_label}\t{pos_label}\t{outvoted}\t{informative}\t{breadth}\t{c_id}\t{c_support}\t{t_support}\n"
+         {tree_label}\t{pos_label}\t{outvoted}\t{informative}\t{breadth}\t{c_id}\t{c_support}\t{t_support}\tonce\n"
     );
     crate::write_atomic(&format!("{prefix}_y_tree_path.tsv"), body.as_bytes()).map_err(fail)?;
     crate::write_atomic(&format!("{prefix}_y_tree.txt"), row.as_bytes()).map_err(fail)?;

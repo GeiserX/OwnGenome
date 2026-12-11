@@ -625,6 +625,27 @@ fn lineage_reads_both_y_placements_and_the_contamination_check() {
     expect(y, "path", "[]");
     d.put("y_haplogroup/S_y_tree_path.tsv", "Level\tSNPs\n");
     expect(section(&d.collect(), "y_tree"), "state", r#""unreadable""#);
+    // A table from before each site counted once (no Site_votes): M741, on
+    // R and on R2, placed the sample on R2 by itself. It is not read.
+    let head = "Sample_name\tHg\tLevel\tPath_derived\tTree";
+    let row = "S\tR2\t2\t3\tYFull YTree test";
+    d.put(
+        "y_haplogroup/S_y_tree_path.tsv",
+        "Level\tBranch\tSNPs\tDerived\n1\tR\t2\t2\n2\tR2\t1\t1\n",
+    );
+    d.put("y_haplogroup/S_y_tree.txt", format!("{head}\n{row}\n"));
+    let y = d.collect();
+    expect(section(&y, "y_tree"), "state", r#""unreadable""#);
+    expect(
+        section(&y, "y_tree"),
+        "note",
+        r#""S_y_tree.txt predates counting each Y site once: rerun step 37""#,
+    );
+    d.put(
+        "y_haplogroup/S_y_tree.txt",
+        format!("{head}\tSite_votes\n{row}\tonce\n"),
+    );
+    expect(data(&d.collect(), "y_tree"), "haplogroup", r#""R2""#);
 }
 
 #[test]
