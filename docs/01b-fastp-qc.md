@@ -109,7 +109,7 @@ Open `<sample>_fastp.html` in a browser to see:
 - **Base content** — A/T/G/C/N proportions (should be ~25% each, flat across positions)
 - **Adapter content** — fraction of reads with detected adapters
 - **Insert size distribution** — fragment length peak (typically 300-500bp for WGS)
-- **Duplication rate** — estimated from the first 1M reads
+- **Duplication rate** — fastp's sequence-based estimate of exact duplicate pairs over all the pairs it reads (before trimming); not the same as samtools markdup's position-based rate on the BAM, which is the one that matters for calling
 
 ### What to look for
 
