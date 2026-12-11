@@ -643,3 +643,62 @@ fn a_broken_table_is_refused_and_a_missing_one_labels_nothing() {
         other => panic!("{other:?}"),
     }
 }
+
+/// ATXN10 280-850 ATTCT is a range of reduced penetrance (GeneReviews:
+/// SCA10). Under STRchive's thresholds (normal 32, pathogenic 800) Stranger
+/// reads it as plain `pre_mutation`. A sized allele there carries the range
+/// from `assets/str_penetrance_ranges.tsv` and a review note; an in-repeat
+/// estimate, a lower bound, gets the locus note at `uncertain` and no range
+/// label; a normal count gets neither.
+#[test]
+fn atxn10_names_its_reduced_penetrance_range_and_the_lower_bound() {
+    let atxn10 = |so: &str, cn: &str, ci: &str, ad: [&str; 3], st: &str| {
+        rec("ATXN10", so, cn, ci, ad, st).replace(
+            "STR_NORMAL_MAX=26;STR_PATHOLOGIC_MIN=36",
+            "STR_NORMAL_MAX=32;STR_PATHOLOGIC_MIN=800",
+        )
+    };
+    let sized = atxn10(
+        "SPANNING/SPANNING",
+        "14/400",
+        "14-14/400-400",
+        ["12/6", "0/0", "0/0"],
+        "pre_mutation",
+    );
+    let ls = loci("atxn10-sized", &sized);
+    let row = locus(&ls, "ATXN10");
+    assert_eq!(text(at(row, &["penetrance"])), "280-850");
+    assert!(text(at(row, &["penetrance_citation"])).contains("NBK1175"));
+    assert_eq!(text(at(row, &["clinical_status"])), "review");
+    let note = text(at(row, &["clinical_note"]));
+    assert!(note.contains("reduced penetrance"), "{note}");
+    assert!(note.contains("lower bound"), "{note}");
+    assert!(note.contains("interruptions"), "{note}");
+
+    let in_repeat = atxn10(
+        "SPANNING/INREPEAT",
+        "14/400",
+        "14-14/400-900",
+        ["12/0", "0/0", "0/25"],
+        "pre_mutation",
+    );
+    let ls = loci("atxn10-in-repeat", &in_repeat);
+    let row = locus(&ls, "ATXN10");
+    assert!(get(row, "penetrance").is_none(), "{row:?}");
+    assert_eq!(text(at(row, &["clinical_status"])), "uncertain");
+    let note = text(at(row, &["clinical_note"]));
+    assert!(note.contains("lower bound"), "{note}");
+    assert!(note.contains("280–850"), "{note}");
+
+    let normal = atxn10(
+        "SPANNING/SPANNING",
+        "14/30",
+        "14-14/30-30",
+        ["12/10", "0/0", "0/0"],
+        "normal",
+    );
+    let ls = loci("atxn10-normal", &normal);
+    let row = locus(&ls, "ATXN10");
+    assert!(get(row, "penetrance").is_none(), "{row:?}");
+    assert!(get(row, "clinical_status").is_none(), "{row:?}");
+}

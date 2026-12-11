@@ -11,3 +11,4 @@
 # label: what the summary says beside a count in the range. citation: the GeneReviews chapter that defines the range.
 locus	min	max	label	citation
 HTT	36	39	reduced penetrance (may or may not cause Huntington disease; full penetrance from 40)	GeneReviews: Huntington Disease, https://www.ncbi.nlm.nih.gov/books/NBK1305/
+ATXN10	280	850	reduced penetrance (spinocerebellar ataxia type 10; short reads give at best a lower bound and do not assess ATCCT or ATTCC interruptions, which change the risk)	GeneReviews: Spinocerebellar Ataxia Type 10, https://www.ncbi.nlm.nih.gov/books/NBK1175/

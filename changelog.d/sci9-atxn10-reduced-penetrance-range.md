@@ -1,0 +1,1 @@
+- ATXN10 alleles sized at 280 to 799 ATTCT repeats are now marked for review with the reduced-penetrance range of 280 to 850 (GeneReviews), with a note that a short-read size of so long an allele is at best a lower bound and that ATCCT or ATTCC interruptions are not assessed; before, they read only as a catalog pre-mutation.
