@@ -1,0 +1,1 @@
+- Ancient populations (step 44): a date of 1950 BP now reads `1950 BP` instead of `1 BCE`, so it no longer shares a label with 1951 BP; other dates keep the AADR's reading (BCE = BP - 1950, CE = 1950 - BP).

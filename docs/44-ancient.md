@@ -63,7 +63,7 @@ UCSC allows free non-commercial use of its hg19ToHg38 chain by independent resea
 | `ancient/${SAMPLE}_ancient.txt` | the same in words, with the caveat |
 | `ancient/${SAMPLE}_ancient_pca.svg` | PC1 against PC2 on a dark background: present-day people in grey, ancient people coloured by age, the five nearest groups named, you as a ring |
 
-Dates follow the AADR: years before present count from 1950, so 4250 BP is 2300 BCE, and 1950 BP is 1 BCE.
+Dates follow the AADR: years before present count from 1950, so 4250 BP is 2300 BCE, 1951 BP is 1 BCE and 1949 BP is 1 CE. 1950 BP is the year 0 of this reading, which the calendar does not have, so it is shown as `1950 BP`.
 
 Both reports have an Ancient Populations section: the ten nearest groups, the caveat, and in the HTML report the plot.
 
