@@ -4,6 +4,8 @@
 //!
 //! - [`label`] reads the sample an input names (a BAM's `@RG SM`, a VCF's
 //!   `#CHROM` columns) and decides what that name means for this sample.
+//! - [`evidence`] computes what every decision rests on, in one place: a
+//!   sample's labels, an input's evidence fingerprint and a decision's key.
 //! - [`record`] keeps each sample's private record:
 //!   `GENOME_DIR/.owngenome-identity/<sample>/binding.json`.
 //! - [`genotype`] turns somalier's pairs table into same, different or
@@ -20,6 +22,7 @@
 pub mod bind;
 pub mod cli;
 pub mod cohort;
+pub mod evidence;
 pub mod genotype;
 pub mod header;
 pub mod label;
@@ -79,6 +82,16 @@ pub enum IdentityError {
         input: String,
         count: usize,
         names: Vec<String>,
+    },
+    /// A single-sample VCF whose one sample column has no name.
+    EmptyLabel { sample: String, input: String },
+    /// Two rows of one run whose anchors are one person's genotypes, under
+    /// labels they do not share.
+    OneGenomeTwoRows {
+        a: String,
+        b: String,
+        relatedness: f64,
+        sites: i128,
     },
     /// A joint VCF that lacks a roster member or names one twice.
     Members {
@@ -300,6 +313,20 @@ impl fmt::Display for IdentityError {
             } => write!(
                 f,
                 "sample '{sample}': {file} names '{label}', a label another sample's files also carry, and no step of this sample is recorded as writing it, so the label cannot tell whose it is. The file is not used; produce it again."
+            ),
+            IdentityError::EmptyLabel { sample, input } => write!(
+                f,
+                "sample '{sample}': {input} has a sample column with no name, so it names no one. Name the column (bcftools reheader -s) and run again."
+            ),
+            IdentityError::OneGenomeTwoRows {
+                a,
+                b,
+                relatedness,
+                sites,
+            } => write!(
+                f,
+                "samples '{a}' and '{b}': their inputs are one person's genotypes (relatedness {relatedness:.2} over {} sites), under two rows. Give each row its own person's files. Identical twins look like one person: for them, rerun with --allow_unverified_identity (OG_IDENTITY_UNVERIFIED=accept for the scripts), and both show the override.",
+                thousands(*sites)
             ),
             IdentityError::Io(msg) => f.write_str(msg),
         }

@@ -31,7 +31,12 @@
 #     whose contigs are named 1, 2 ... rather than chr1, chr2 ... (the
 #     pipeline's input checks rename them later) is sketched against a copy
 #     of the sites with chr dropped: the same sites in the same order, so
-#     its sketch compares with one made on the original. Prints bind's label, verdict, kind, status and note lines; a
+#     its sketch compares with one made on the original. The copy is made
+#     once per sites file (its name carries the file's cksum), and plan and
+#     bind get it as --extract-sites, so og checks its panel against the
+#     run's before anything is bound. IDENTITY_ATTEMPT, when set, names this
+#     try of the row (--attempt): the inputs bound under the latest one are
+#     the sample's current inputs. Prints bind's label, verdict, kind, status and note lines; a
 #     refusal is og's ERROR line and return 1. IDENTITY_REF
 #     is the reference FASTA, IDENTITY_RUN the run's name, IDENTITY_ASSAY
 #     wgs (the default) or exome, and OG_IDENTITY_UNVERIFIED=accept the
@@ -47,6 +52,9 @@
 #     words, with no label or genotype; and a `shared yes` row when an input
 #     carries a label another sample holds and was not settled against it,
 #     so a one-input row paired that way is told apart from a lone source.
+#     Each call is a new attempt (IDENTITY_ATTEMPT): an input of an earlier
+#     try that this one does not stage keeps its record but no longer
+#     counts as the sample's.
 #
 # The tools run through two hooks a caller may define again: identity_og ARGS
 # runs `og ARGS`, identity_somalier CMD... runs CMD where somalier is. Paths
@@ -59,19 +67,24 @@ identity_somalier() { "$@"; }
 # identity_sites_for ROLE INPUT WORK: the sites file somalier extract reads
 # for INPUT: IDENTITY_SITES, or a copy in WORK with chr dropped from its
 # contigs when INPUT is a VCF or gVCF whose first record names 1 ... 22, X
-# or Y and the sites name chr1 ... chr22.
+# or Y and the sites name chr1 ... chr22. The copy's name carries the
+# cksum of IDENTITY_SITES, so a copy made from another sites file is never
+# read; og checks its panel too (--extract-sites).
 identity_sites_for() {
-  local role=$1 input=$2 work=$3 chrom site
+  local role=$1 input=$2 work=$3 chrom site key copy
   case "$role" in vcf | gvcf) ;; *) printf '%s\n' "$IDENTITY_SITES"; return 0 ;; esac
   # Each reader stops at the first record; its writer may end on SIGPIPE.
   chrom=$(gzip -dcf "$input" 2>/dev/null | awk -F'\t' '!/^#/ { print $1; exit }' || true)
   site=$(gzip -dcf "$IDENTITY_SITES" 2>/dev/null | awk -F'\t' '!/^#/ { print $1; exit }' || true)
   case "$site" in chr*) ;; *) printf '%s\n' "$IDENTITY_SITES"; return 0 ;; esac
   if printf '%s\n' "$chrom" | grep -qxE '[1-9]|1[0-9]|2[0-2]|X|Y'; then
-    if [ ! -s "${work}/sites-nochr.vcf" ]; then
-      gzip -dcf "$IDENTITY_SITES" | sed -e 's/^chr//' -e 's/ID=chr/ID=/' > "${work}/sites-nochr.vcf"
+    key=$(cksum < "$IDENTITY_SITES" | awk '{ print $1 "-" $2 }')
+    copy="${work}/sites-nochr-${key}.vcf"
+    if [ ! -s "$copy" ]; then
+      gzip -dcf "$IDENTITY_SITES" | sed -e 's/^chr//' -e 's/ID=chr/ID=/' > "${copy}.$$" || return 1
+      mv -f "${copy}.$$" "$copy"
     fi
-    printf '%s\n' "${work}/sites-nochr.vcf"
+    printf '%s\n' "$copy"
   else
     printf '%s\n' "$IDENTITY_SITES"
   fi
@@ -87,7 +100,15 @@ identity_check() {
   [ -z "${IDENTITY_REF:-}" ] || common+=(--reference "$IDENTITY_REF")
   [ -z "$roster" ] || common+=(--roster "$roster")
   [ -z "$header" ] || common+=(--header "$header")
-  if [ -n "${IDENTITY_SITES:-}" ]; then common+=(--sites "$IDENTITY_SITES"); else common+=(--no-sites); fi
+  if [ -n "${IDENTITY_SITES:-}" ]; then
+    # The sites file extraction will read, made before plan, so plan and
+    # bind check it against the run's panel.
+    sites=$(identity_sites_for "$role" "$input" "$work") || return 1
+    common+=(--sites "$IDENTITY_SITES" --extract-sites "$sites")
+  else
+    common+=(--no-sites)
+  fi
+  [ -z "${IDENTITY_ATTEMPT:-}" ] || common+=(--attempt "$IDENTITY_ATTEMPT")
   if [ "${OG_IDENTITY_UNVERIFIED:-}" = accept ]; then common+=(--allow-unverified); fi
   plan=$(identity_og identity plan "${common[@]}") || return 1
   extra+=(--token "$(printf '%s\n' "$plan" | awk -F'\t' '$1 == "token" { print $2 }')")
@@ -104,7 +125,6 @@ identity_check() {
     log="${work}/${name}.log"
     dir="${work}/${name}"
     mkdir -p "$dir"
-    sites=$(identity_sites_for "$role" "$input" "$work")
     if ! identity_somalier env SOMALIER_SAMPLE_NAME="$role" somalier extract -d "$dir" --sample-prefix "$prefix" \
         --sites "$sites" -f "${IDENTITY_REF:?identity_check needs IDENTITY_REF}" "$input" > "$log" 2>&1; then
       echo "ERROR: sample '${sample}': somalier extract failed on the ${role} input; its genotypes could not be read" >&2
@@ -151,6 +171,8 @@ identity_check() {
 
 identity_row() {
   local sample=$1 genome=$2 work=$3 roster=$4 prior=$5 status_file=$6 role file index out status="" note="" shared="" count=0
+  local IDENTITY_ATTEMPT
+  IDENTITY_ATTEMPT="${IDENTITY_RUN:-run}-$(date +%s)-$$-${RANDOM}"
   shift 6
   if [ $(($# % 3)) -ne 0 ] || [ "$#" -eq 0 ]; then
     echo "ERROR: sample '${sample}': identity_row takes each input as three words: ROLE FILE INDEX" >&2

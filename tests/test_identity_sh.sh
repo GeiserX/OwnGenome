@@ -41,6 +41,8 @@
 #     sketch or the record folder;
 #   - another reference put in place between somalier and the binding is
 #     refused, as the token covers the reference;
+#   - each sites file gets its own copy without chr in a shared work folder,
+#     and og refuses a copy made from another panel than the run's;
 #   - identity_row takes each input as three words, so an input or an index
 #     whose name holds '=' is bound whole;
 #   - IDENTITY_BIND's script: block, rendered as Nextflow would, runs the
@@ -305,10 +307,35 @@ bam "${WORK}/k.bam" K
 vcf "${WORK}/k.vcf" K PK
 sed -i.bak $'s/^chr1\t/1\t/' "${WORK}/k.vcf"; rm -f "${WORK}/k.vcf.bak"
 row K "K" -- bam "${WORK}/kp.bam" "" vcf "${WORK}/k.vcf" ""; note
-if [ "$RC" -eq 0 ] && [ "$(status_of)" = verified ] && grep -q $'^1\t1\t' "${TASK}/work/sites-nochr.vcf"; then
+if [ "$RC" -eq 0 ] && [ "$(status_of)" = verified ] && cat "${TASK}"/work/sites-nochr-*.vcf | grep -q $'^1\t1\t'; then
   pass "a VCF with contigs named 1 rather than chr1 is sketched on the sites without chr, and verified"
 else
   fail "chr-less VCF: rc=${RC}, $(status_of): ${OUT}"
+fi
+# rv41: a second sites file in the same work folder gets its own copy; the
+# first one's copy is never read for it. og refuses a copy of another panel.
+printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t2\t.\tC\tT\t.\t.\t.\n' > "${WORK}/sites2.vcf.gz"
+W2=$(mktemp -d "${WORK}/w2.XXXXXX")
+set +e
+OUT=$(bash -c '. "$1"; shift; IDENTITY_SITES=$1 identity_sites_for vcf "$3" "$4" > /dev/null &&
+  IDENTITY_SITES=$2 identity_sites_for vcf "$3" "$4"' _ "${REPO}/scripts/lib/identity.sh" \
+  "${WORK}/sites.vcf.gz" "${WORK}/sites2.vcf.gz" "${WORK}/k.vcf" "$W2" 2>&1)
+RC=$?
+set -e
+if [ "$RC" -eq 0 ] && grep -q $'^1\t2\t' "$OUT" && [ "$(find "$W2" -name 'sites-nochr-*.vcf' | wc -l | tr -d ' ')" -eq 2 ]; then
+  pass "each sites file gets its own copy without chr in a shared work folder"
+else
+  fail "the normalized sites copy of a second panel: rc=${RC}: ${OUT}"
+fi
+set +e
+OUT=$(og identity plan --genome-dir "$G" --sample K --role vcf --input "${WORK}/k.vcf" \
+  --sites "${WORK}/sites2.vcf.gz" --extract-sites "$(grep -l $'^1\t1\t' "$W2"/sites-nochr-*.vcf)" 2>&1)
+RC=$?
+set -e
+if [ "$RC" -ne 0 ] && grep -q "is not the run's sites file" <<<"$OUT"; then
+  pass "og refuses a sites copy made from another panel than the run's"
+else
+  fail "a sites copy of another panel: rc=${RC}: ${OUT}"
 fi
 
 # --- no sites file: labels only, nothing refused that never ran ------------------

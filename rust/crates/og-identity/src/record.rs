@@ -15,6 +15,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::IdentityError;
+use crate::evidence::{self, Labels};
 use crate::label::Others;
 
 /// The private folder under a genome folder.
@@ -26,26 +27,32 @@ const SCHEMA: &str = "owngenome-identity-v1";
 pub struct Alias {
     pub label: String,
     pub role: String,
-    /// Each other sample the label was settled against: while a settlement
-    /// stands, that sample need not be compared again.
-    pub settled: Vec<Settled>,
     pub run: String,
 }
 
-/// How a label shared with another sample was settled: on which files.
-/// Only a decision that needs no rerun is kept (two people by a comparison
-/// that ran, or two chips); a pairing kept without sites or under the
-/// override settles nothing.
+/// How a pairing with another sample that holds one of this sample's labels
+/// was settled. Only a decision that needs no rerun is kept (two people by a
+/// comparison that ran, or two chips); a pairing kept without sites or under
+/// the override settles nothing. It stands only while its key
+/// ([`evidence::key`]) is the current one: the same input of this sample,
+/// the same anchor of the other, the same sites panel and method.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settled {
     /// The other sample.
     pub with: String,
-    /// The content sha256 of that sample's anchor when it was settled.
-    pub theirs: String,
-    /// The content sha256 of this sample's input that was compared.
-    pub ours: String,
     /// `different` or `chips`.
     pub how: String,
+    /// The digest of the sites panel it was settled on; `None` for chips.
+    pub panel: Option<String>,
+    pub key: String,
+}
+
+/// The inputs one attempt (one `identity_row`, one Nextflow task) bound or
+/// reused: their content sha256. [`evidence::current`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Attempt {
+    pub id: String,
+    pub inputs: BTreeSet<String>,
 }
 
 /// One bound primary input.
@@ -64,18 +71,18 @@ pub struct Input {
     /// `anchor`, `anchor-unchecked` (no sketch: no sites file), `same`,
     /// `not-checked` (a comparison could not run: no sites file, or an
     /// anchor with no sketch) or `unverified-override`. A label alone never
-    /// settles an input; a record from before may still say `known`, and a
-    /// run that can compare makes that decision again.
+    /// settles an input.
     pub verdict: String,
     /// The sketch's file name in the record's folder, when one was made.
     pub sketch: Option<String>,
     /// The digest of the sites panel ([`panel_digest`]) the run that bound
     /// it had, if any.
     pub panel: Option<String>,
-    /// For an input compared with the sample's own anchor: that anchor's
-    /// content sha256 and the method, as `CONTENT:METHOD`. A decision made
-    /// against another anchor, or by another method, is made again.
-    pub against: Option<String>,
+    /// Its [`evidence::fingerprint`] when it was bound.
+    pub evidence: Option<String>,
+    /// The [`evidence::key`] its verdict was decided on. A verdict is
+    /// reused only while the key is the current one.
+    pub key: Option<String>,
     pub run: String,
 }
 
@@ -84,9 +91,13 @@ pub struct Input {
 pub struct Binding {
     pub declared: String,
     pub aliases: Vec<Alias>,
+    /// Each pairing with another sample that was settled.
+    pub settled: Vec<Settled>,
     /// The index in `inputs` of the input that first established the person.
     pub anchor: Option<usize>,
     pub inputs: Vec<Input>,
+    /// The latest attempt, if the caller names its attempts.
+    pub attempt: Option<Attempt>,
 }
 
 /// A file's stamp: its size, the sha256 of its header text and the sha256
@@ -224,24 +235,28 @@ impl Binding {
             .map_err(|e| IdentityError::Io(format!("cannot write the identity record: {e}")))
     }
 
-    /// Every label other than the declared name that this sample's current
-    /// inputs carry. A label is held only through a current input: an
-    /// alias whose file was replaced (reheadered and bound again) is held
-    /// by nobody, so it pairs this sample with no one.
-    pub fn alias_labels(&self) -> BTreeSet<String> {
-        self.inputs
-            .iter()
-            .filter_map(|i| i.label.clone())
-            .filter(|l| *l != self.declared)
-            .collect()
+    /// Starts attempt `id`, unless it is the latest already: the inputs it
+    /// binds or reuses become the sample's current ones. `None` (a caller
+    /// that names no attempts): every input is current.
+    pub fn begin(&mut self, id: Option<&str>) {
+        match id {
+            Some(id) if self.attempt.as_ref().is_some_and(|a| a.id == id) => {}
+            Some(id) => {
+                self.attempt = Some(Attempt {
+                    id: id.to_owned(),
+                    inputs: BTreeSet::new(),
+                });
+            }
+            None => self.attempt = None,
+        }
     }
 
-    /// Every label this sample's current inputs carry, the declared name
-    /// included.
-    pub fn labels(&self) -> BTreeSet<String> {
-        let mut out = self.alias_labels();
-        out.insert(self.declared.clone());
-        out
+    /// The input whose content sha256 is `content` was bound or reused in
+    /// the latest attempt.
+    pub fn in_attempt(&mut self, content: &str) {
+        if let Some(a) = &mut self.attempt {
+            a.inputs.insert(content.to_owned());
+        }
     }
 
     /// The input already bound with this stamp and role, if any.
@@ -278,36 +293,23 @@ impl Binding {
         self.aliases.push(Alias {
             label: label.to_owned(),
             role: role.to_owned(),
-            settled: Vec::new(),
             run: run.to_owned(),
         });
     }
 
-    /// Keeps how `label`, an alias of this sample, was settled against
-    /// `s.with`, in place of an earlier settlement with that sample.
-    pub fn settle(&mut self, label: &str, s: Settled) {
-        if let Some(a) = self.aliases.iter_mut().find(|a| a.label == label) {
-            a.settled.retain(|x| x.with != s.with);
-            a.settled.push(s);
-        }
+    /// Keeps how the pairing with `s.with` was settled, in place of an
+    /// earlier settlement with that sample under the same key.
+    pub fn settle(&mut self, s: Settled) {
+        self.settled
+            .retain(|x| !(x.with == s.with && x.key == s.key));
+        self.settled.push(s);
     }
 
-    /// `label` was settled against the sample whose record is `holder`, on
-    /// files both still hold: the holder's anchor is the one compared, and
-    /// this sample still has the input compared with it.
-    pub fn settled_with(&self, label: &str, holder: &Binding) -> bool {
-        let Some(anchor) = holder.anchor_input() else {
-            return false;
-        };
-        self.aliases
+    /// The pairing with `holder` was settled under `key`: the current one.
+    pub fn settled_with(&self, holder: &str, key: &str) -> bool {
+        self.settled
             .iter()
-            .filter(|a| a.label == label)
-            .flat_map(|a| &a.settled)
-            .any(|s| {
-                s.with == holder.declared
-                    && s.theirs == anchor.content_sha256
-                    && self.inputs.iter().any(|i| i.content_sha256 == s.ours)
-            })
+            .any(|s| s.with == holder && s.key == key)
     }
 
     pub fn to_json(&self) -> Value {
@@ -316,17 +318,20 @@ impl Binding {
             "declared": self.declared,
             "aliases": self.aliases.iter().map(|a| json!({
                 "label": a.label, "role": a.role, "run": a.run,
-                "settled": a.settled.iter().map(|s| json!({
-                    "with": s.with, "theirs": s.theirs, "ours": s.ours, "how": s.how,
-                })).collect::<Vec<_>>(),
+            })).collect::<Vec<_>>(),
+            "settled": self.settled.iter().map(|s| json!({
+                "with": s.with, "how": s.how, "panel": s.panel, "key": s.key,
             })).collect::<Vec<_>>(),
             "anchor": self.anchor,
             "inputs": self.inputs.iter().map(|i| json!({
                 "role": i.role, "kind": i.kind, "path": i.path, "size": i.size,
                 "header_sha256": i.header_sha256, "content_sha256": i.content_sha256,
                 "label": i.label, "verdict": i.verdict, "sketch": i.sketch,
-                "panel": i.panel, "against": i.against, "run": i.run,
+                "panel": i.panel, "evidence": i.evidence, "key": i.key, "run": i.run,
             })).collect::<Vec<_>>(),
+            "attempt": self.attempt.as_ref().map(|a| json!({
+                "id": a.id, "inputs": a.inputs,
+            })),
         })
     }
 
@@ -355,31 +360,28 @@ impl Binding {
         let aliases = list("aliases")?
             .iter()
             .map(|a| {
-                let settled = match a.get("settled") {
-                    None | Some(Value::Null) => Vec::new(),
-                    Some(v) => v
-                        .as_array()
-                        .ok_or("an alias's 'settled' is not a list")?
-                        .iter()
-                        .map(|x| {
-                            let x = x.as_object().ok_or("a settlement is not an object")?;
-                            Ok(Settled {
-                                with: text_of(x, "with")?,
-                                theirs: text_of(x, "theirs")?,
-                                ours: text_of(x, "ours")?,
-                                how: text_of(x, "how")?,
-                            })
-                        })
-                        .collect::<Result<_, String>>()?,
-                };
                 Ok(Alias {
                     label: text_of(a, "label")?,
                     role: text_of(a, "role")?,
-                    settled,
                     run: text_of(a, "run").unwrap_or_default(),
                 })
             })
             .collect::<Result<_, String>>()?;
+        // A record from before keys were kept has no settlements to reuse.
+        let settled = match o.get("settled") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(_) => list("settled")?
+                .iter()
+                .map(|x| {
+                    Ok(Settled {
+                        with: text_of(x, "with")?,
+                        how: text_of(x, "how")?,
+                        panel: x.get("panel").and_then(Value::as_str).map(str::to_owned),
+                        key: text_of(x, "key")?,
+                    })
+                })
+                .collect::<Result<_, String>>()?,
+        };
         let inputs: Vec<Input> = list("inputs")?
             .iter()
             .map(|i| {
@@ -397,7 +399,8 @@ impl Binding {
                     verdict: text_of(i, "verdict")?,
                     sketch: i.get("sketch").and_then(Value::as_str).map(str::to_owned),
                     panel: i.get("panel").and_then(Value::as_str).map(str::to_owned),
-                    against: i.get("against").and_then(Value::as_str).map(str::to_owned),
+                    evidence: i.get("evidence").and_then(Value::as_str).map(str::to_owned),
+                    key: i.get("key").and_then(Value::as_str).map(str::to_owned),
                     run: text_of(i, "run").unwrap_or_default(),
                 })
             })
@@ -412,11 +415,33 @@ impl Binding {
                 Some(i)
             }
         };
+        let attempt = match o.get("attempt") {
+            None | Some(Value::Null) => None,
+            Some(a) => {
+                let a = a.as_object().ok_or("the attempt is not an object")?;
+                Some(Attempt {
+                    id: text_of(a, "id")?,
+                    inputs: a
+                        .get("inputs")
+                        .and_then(Value::as_array)
+                        .ok_or("the attempt has no inputs list")?
+                        .iter()
+                        .map(|v| {
+                            v.as_str()
+                                .map(str::to_owned)
+                                .ok_or("an attempt input is not text")
+                        })
+                        .collect::<Result<_, _>>()?,
+                })
+            }
+        };
         Ok(Binding {
             declared,
             aliases,
+            settled,
             anchor,
             inputs,
+            attempt,
         })
     }
 }
@@ -449,13 +474,12 @@ fn make_private_dir(d: &Path) -> Result<(), IdentityError> {
 }
 
 /// Every other sample a label could belong to:
-/// - the records under the private folder, with the labels their current
-///   inputs carry;
+/// - the records under the private folder, with the labels they hold now
+///   ([`evidence::labels`]);
 /// - the sample folders of the genome folder (a folder with `vcf/` or
 ///   `aligned/`);
-/// - the roster of this run: one sample per line, first column, `#` lines
-///   and a `sample` header skipped. Only these are refused outright on a
-///   label collision; the others go to the genotype rule.
+/// - the roster of this run ([`evidence::roster`]). Only these are refused
+///   outright on a label collision; the others go to the genotype rule.
 pub fn others(
     genome_dir: &Path,
     sample: &str,
@@ -469,11 +493,7 @@ pub fn others(
             if name == sample || name.starts_with('.') || !e.path().join("binding.json").is_file() {
                 continue;
             }
-            let b = Binding::load(genome_dir, &name)?;
-            out.add_declared(&b.declared);
-            for l in b.alias_labels() {
-                out.add_alias(&b.declared, &l);
-            }
+            out.add(evidence::labels(&Binding::load(genome_dir, &name)?));
         }
     }
     if let Ok(rd) = fs::read_dir(genome_dir) {
@@ -484,16 +504,14 @@ pub fn others(
                 continue;
             }
             if p.join("vcf").is_dir() || p.join("aligned").is_dir() {
-                out.add_declared(&name);
+                out.add(Labels::declared_only(&name));
             }
         }
     }
-    for line in roster.unwrap_or_default().lines() {
-        let first = line.split('\t').next().unwrap_or("").trim();
-        if first.is_empty() || first.starts_with('#') || first == "sample" || first == sample {
-            continue;
+    for name in evidence::roster(roster.unwrap_or_default()) {
+        if name != sample {
+            out.add_roster(&name);
         }
-        out.add_roster(first);
     }
     Ok(out)
 }
@@ -526,20 +544,20 @@ mod tests {
             verdict: "anchor".into(),
             sketch: None,
             panel: Some("p".into()),
-            against: None,
+            evidence: Some("e".into()),
+            key: Some("k".into()),
             run: "r1".into(),
         });
         b.anchor = Some(0);
-        b.settle(
-            "KIT1",
-            Settled {
-                with: "A".into(),
-                theirs: "a".repeat(64),
-                ours: sha256_hex(b"#CHROM\n"),
-                how: "different".into(),
-            },
-        );
-        assert_eq!(b.aliases[0].settled.len(), 1);
+        b.settle(Settled {
+            with: "A".into(),
+            how: "different".into(),
+            panel: Some("p".into()),
+            key: "k1".into(),
+        });
+        assert!(b.settled_with("A", "k1") && !b.settled_with("A", "k2"));
+        b.begin(Some("attempt-1"));
+        b.in_attempt(&sha256_hex(b"#CHROM\n"));
         b.save(&g).unwrap();
         assert_eq!(Binding::load(&g, "B").unwrap(), b);
         #[cfg(unix)]
@@ -598,7 +616,8 @@ mod tests {
             verdict: "anchor".into(),
             sketch: Some("k.somalier".into()),
             panel: None,
-            against: Some("c:plain".into()),
+            evidence: None,
+            key: None,
             run: "r".into(),
         });
         rec.anchor = Some(0);
@@ -656,7 +675,8 @@ mod tests {
             verdict: "anchor".into(),
             sketch: None,
             panel: None,
-            against: None,
+            evidence: None,
+            key: None,
             run: "r1".into(),
         });
         a.save(&g).unwrap();
@@ -671,9 +691,9 @@ mod tests {
         .unwrap();
         let names: Vec<&str> = o.samples.keys().map(String::as_str).collect();
         assert_eq!(names, ["A", "C", "D"]);
-        assert!(o.samples["A"].contains("sample1"));
+        assert!(o.samples["A"].observed.contains("sample1"));
         // An alias no current input carries is held by nobody.
-        assert!(!o.samples["A"].contains("old1"));
+        assert!(!o.samples["A"].observed.contains("old1"));
         assert_eq!(
             o.roster.iter().map(String::as_str).collect::<Vec<_>>(),
             ["D"]

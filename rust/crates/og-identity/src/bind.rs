@@ -37,6 +37,12 @@
 //!   again and refuses when the token differs, so a file, a sites file, an
 //!   index, the reference or an anchor that changed in between is never
 //!   paired with a sketch or a table made from other bytes.
+//! - Every input rests on three things computed in [`crate::evidence`]
+//!   only: the labels each sample holds, the input's evidence fingerprint,
+//!   and the key of each decision. A saved verdict or settlement is reused
+//!   only while its key is the current one, so a changed file, index,
+//!   reference, sites panel, anchor or method, or a run without the sites
+//!   file, makes the decision again.
 //! - The evidence carries the token it was made under: the caller passes
 //!   [`Plan::sketch_prefix`] to `somalier extract --sample-prefix`, so the
 //!   name the sketch stores starts with it, and `relate` writes that name
@@ -52,6 +58,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::evidence;
 use crate::genotype::{self, Kind, Method, Verdict as Gt};
 use crate::label::{self, Role, Verdict};
 use crate::record::{self, Binding, Input, Settled, Stamp};
@@ -122,8 +129,15 @@ pub struct Request<'a> {
     pub run: &'a str,
     pub assay: Assay,
     /// The reference FASTA `somalier extract` reads, if any: part of the
-    /// token whenever a sketch is made.
+    /// input's evidence fingerprint.
     pub reference: Option<&'a Path>,
+    /// The sites file `somalier extract` reads for this input (the run's,
+    /// or a copy with `chr` dropped), if any: its panel must be the run's.
+    pub sites: Option<&'a Path>,
+    /// The attempt that binds it (one `identity_row`), if the caller names
+    /// its attempts: the inputs one attempt binds are the sample's current
+    /// ones ([`evidence::current`]).
+    pub attempt: Option<&'a str>,
     pub policy: Policy,
 }
 
@@ -144,8 +158,10 @@ pub struct Compare {
     pub anchored: bool,
     /// The anchor's sketch, if any, was made on the run's sites panel.
     pub same_panel: bool,
-    /// The content sha256 of the anchor's file, if any.
-    pub anchor_content: Option<String>,
+    /// The anchor's evidence fingerprint, if that sample has an anchor.
+    pub anchor_evidence: Option<String>,
+    /// The key a decision of this pair is kept under ([`evidence::key`]).
+    pub key: String,
 }
 
 impl Compare {
@@ -162,6 +178,11 @@ pub struct Plan {
     pub verdict: Verdict,
     pub kind: Kind,
     pub stamp: Stamp,
+    /// The input's evidence fingerprint ([`evidence::fingerprint`]).
+    pub evidence: String,
+    /// The key its own verdict is decided on: as the sample's anchor, or
+    /// compared with it.
+    pub key: String,
     /// Bound already, with the same stamp, by a decision that still stands:
     /// nothing more to do.
     pub already: bool,
@@ -171,9 +192,9 @@ pub struct Plan {
     /// The sample has no anchor yet: this input sets it.
     pub first: bool,
     pub compare: Vec<Compare>,
-    /// A sha256 over what the plan read: the input's stamp, the policy, the
-    /// label decision and each comparison's anchor and sketch. [`bind`]
-    /// takes it back in [`Evidence::token`].
+    /// A sha256 over what the plan read: the input's stamp and evidence
+    /// fingerprint, the policy, the label decision and each comparison's
+    /// key and sketch. [`bind`] takes it back in [`Evidence::token`].
     pub token: String,
 }
 
@@ -271,15 +292,18 @@ impl Status {
         matches!(self, Status::NotChecked | Status::InconclusiveOverride)
     }
 
-    /// The status of a sample's record.
+    /// The status of a sample's record, over its current inputs
+    /// ([`evidence::current`]): an input the latest attempt left out shows
+    /// nothing about this run.
     pub fn of(b: &Binding) -> Status {
-        if b.inputs.iter().any(|i| i.verdict == "unverified-override") {
+        let current = evidence::current(b);
+        if current.iter().any(|i| i.verdict == "unverified-override") {
             Status::InconclusiveOverride
         } else if b.anchor_input().is_none_or(|a| a.sketch.is_none())
-            || b.inputs.iter().any(|i| i.verdict == "not-checked")
+            || current.iter().any(|i| i.verdict == "not-checked")
         {
             Status::NotChecked
-        } else if b.inputs.iter().any(|i| i.verdict == "same") {
+        } else if current.iter().any(|i| i.verdict == "same") {
             // Only a comparison of the sample's own inputs that ran and
             // passed. A shared label settled against another sample, or two
             // chips sharing one with no comparison, says nothing about this
@@ -333,53 +357,22 @@ fn sketch_name(role: Role, stamp: &Stamp) -> String {
     )
 }
 
-/// Why the decision kept for `i` does not stand under `policy`, if so.
-/// `kind`: what the run now says the input is (its role, header and the
-/// run's assay). `against`: for an input that is not the anchor, the
-/// sample's current anchor and the method to compare with it, as
-/// [`Input::against`] keeps them.
-fn stale(
-    i: &Input,
-    policy: &Policy,
-    kind: Kind,
-    is_anchor: bool,
-    against: Option<&str>,
-) -> Option<&'static str> {
-    if i.kind != kind.as_str() {
-        return Some(
-            "the run gives it as another kind of input (its assay or header changed), so the comparison made for the old kind does not hold",
-        );
-    }
-    match i.verdict.as_str() {
-        "anchor-unchecked" | "not-checked" if policy.panel.is_some() => {
-            return Some("it was bound without a genotype comparison, and this run can compare");
-        }
-        "unverified-override" if !policy.allow_unverified => {
-            return Some("it was accepted under the identity override, and this run has none");
-        }
-        "anchor" | "same" if is_anchor && policy.panel.is_some() && i.panel != policy.panel => {
-            return Some("its sketch was made with another somalier sites file");
-        }
-        _ => {}
-    }
-    if !is_anchor && policy.panel.is_some() && i.against.as_deref() != against {
-        return Some(
-            "the sample's anchor, or the method to compare with it, is not the one it was compared with",
-        );
-    }
-    None
-}
-
-/// The anchor of `b` as a comparison for an input of kind `kind`.
+/// The anchor of `b` as a comparison for an input of kind `kind` whose
+/// evidence fingerprint is `ev`.
 fn anchor_compare(
     genome_dir: &Path,
     b: &Binding,
     own: bool,
     kind: Kind,
+    ev: &str,
     policy: &Policy,
 ) -> Option<Compare> {
     let a = b.anchor_input()?;
     let anchor_kind = Kind::parse(&a.kind).unwrap_or(Kind::Dense);
+    let anchor_ev = a
+        .evidence
+        .clone()
+        .unwrap_or_else(|| a.content_sha256.clone());
     Some(Compare {
         with: b.declared.clone(),
         own,
@@ -391,49 +384,26 @@ fn anchor_compare(
         method: Method::of(kind, anchor_kind),
         anchored: true,
         same_panel: a.sketch.is_none() || policy.panel.is_none() || a.panel == policy.panel,
-        anchor_content: Some(a.content_sha256.clone()),
+        key: evidence::compare_key(ev, kind, &anchor_ev, anchor_kind, policy),
+        anchor_evidence: Some(anchor_ev),
     })
 }
 
-/// The sha256 of a sketch file's bytes, or `-` when it cannot be read.
-fn file_digest(p: &Path) -> String {
-    fs::read(p).map_or_else(|_| "-".to_owned(), |b| record::sha256_hex(&b))
-}
-
-/// The sha256 of each index htslib may open beside `input`: `INPUT.bai`,
-/// `.crai`, `.csi` and `.tbi`, and a BAM's `.bai` or a CRAM's `.crai` in
-/// place of its extension. One line per index found.
-fn index_digests(input: &Path) -> Vec<String> {
-    let mut found = Vec::new();
-    for ext in [".bai", ".crai", ".csi", ".tbi"] {
-        let mut p = input.as_os_str().to_owned();
-        p.push(ext);
-        found.push((format!("+{ext}"), PathBuf::from(p)));
-    }
-    for (ext, idx) in [("bam", "bai"), ("cram", "crai")] {
-        if input.extension().is_some_and(|e| e == ext) {
-            found.push((format!("~.{idx}"), input.with_extension(idx)));
-        }
-    }
-    found
-        .into_iter()
-        .filter(|(_, p)| p.is_file())
-        .map(|(k, p)| format!("index\t{k}\t{}\n", file_digest(&p)))
-        .collect()
-}
-
 /// [`Plan::token`]: a sha256 over every fact the plan's comparisons rest
-/// on. When a sketch is to be made, that includes each index beside the
-/// input and the reference `somalier extract` reads.
-fn token(req: &Request, p: &Plan) -> Result<String, IdentityError> {
+/// on: the input's evidence fingerprint (its index, the reference and the
+/// sites file extraction reads among them), each comparison's key and the
+/// anchor sketch's bytes.
+fn token(req: &Request, p: &Plan) -> String {
     let mut t = format!(
-        "og-identity-plan-v2\nsample\t{}\nrole\t{}\nassay\t{}\nstamp\t{}\t{}\t{}\nlabel\t{:?}\nverdict\t{:?}\nkind\t{}\npanel\t{:?}\nallow\t{}\nalready\t{}\nagain\t{:?}\nfirst\t{}\n",
+        "og-identity-plan-v3\nsample\t{}\nrole\t{}\nassay\t{}\nstamp\t{}\t{}\t{}\nevidence\t{}\nkey\t{}\nlabel\t{:?}\nverdict\t{:?}\nkind\t{}\npanel\t{:?}\nallow\t{}\nalready\t{}\nagain\t{:?}\nfirst\t{}\n",
         req.sample,
         req.role.as_str(),
         req.assay.as_str(),
         p.stamp.size,
         p.stamp.header_sha256,
         p.stamp.content_sha256,
+        p.evidence,
+        p.key,
         p.label,
         p.verdict,
         p.kind.as_str(),
@@ -443,32 +413,22 @@ fn token(req: &Request, p: &Plan) -> Result<String, IdentityError> {
         p.again,
         p.first,
     );
-    if p.wants_sketch() {
-        for line in index_digests(req.input) {
-            t.push_str(&line);
-        }
-        let reference = match req.reference {
-            Some(r) => record::file_sha256(r)?,
-            None => "-".to_owned(),
-        };
-        t.push_str(&format!("reference\t{reference}\n"));
-    }
     for c in &p.compare {
         t.push_str(&format!(
-            "compare\t{}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{}\n",
+            "compare\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
             c.with,
             c.own,
             c.anchored,
             c.kind.as_str(),
             c.method.as_str(),
             c.same_panel,
-            c.anchor_content,
+            c.key,
             c.sketch
                 .as_deref()
-                .map_or_else(|| "-".to_owned(), file_digest),
+                .map_or_else(|| "-".to_owned(), evidence::file_digest),
         ));
     }
-    Ok(record::sha256_hex(t.as_bytes()))
+    record::sha256_hex(t.as_bytes())
 }
 
 /// Reads the label, applies the label rules and says what the genotype rule
@@ -487,37 +447,47 @@ fn plan_record(req: &Request) -> Result<(Plan, Binding), IdentityError> {
         Some(label::vcf_label(req.sample, &input, req.header)?)
     };
     let mut binding = Binding::load(req.genome_dir, req.sample)?;
+    binding.begin(req.attempt);
     let others = record::others(req.genome_dir, req.sample, req.roster)?;
-    let verdict = label::decide(
-        req.sample,
-        &input,
-        label.as_deref(),
-        &binding.alias_labels(),
-        &others,
-    )?;
     let kind = kind(req.role, req.header, req.assay);
     let stamp = Stamp::of(req.input, req.header.as_bytes())?;
+    // The sites file extraction reads must be the run's panel: a copy made
+    // for another panel would sketch other loci under this one's name.
+    if let (Some(panel), Some(sites)) = (&req.policy.panel, req.sites)
+        && record::panel_digest(sites)? != *panel
+    {
+        return Err(IdentityError::Io(format!(
+            "sample '{}': the somalier sites file read for {input} is not the run's sites file; nothing was bound. Run again.",
+            req.sample
+        )));
+    }
+    let ev = evidence::fingerprint(
+        req.input,
+        &stamp.content_sha256,
+        req.reference,
+        req.policy.panel.as_deref(),
+    )?;
+    // The key this input's own verdict rests on: as the anchor, or compared
+    // with the sample's anchor.
+    let own_key = |b: &Binding| match b.anchor_input() {
+        Some(a) => evidence::compare_key(
+            &ev,
+            kind,
+            a.evidence.as_deref().unwrap_or(&a.content_sha256),
+            Kind::parse(&a.kind).unwrap_or(Kind::Dense),
+            &req.policy,
+        ),
+        None => evidence::anchor_key(&ev, kind, &req.policy),
+    };
     let mut already = false;
     let mut again = None;
-    // The anchor and method an input that is not the anchor is compared
-    // with now.
-    let against = binding.anchor_input().map(|a| {
-        let anchor_kind = Kind::parse(&a.kind).unwrap_or(Kind::Dense);
-        format!(
-            "{}:{}",
-            a.content_sha256,
-            Method::of(kind, anchor_kind).as_str()
-        )
-    });
     if let Some(i) = binding.bound(req.role.as_str(), &stamp) {
-        let is_anchor = binding.anchor == Some(i);
-        match stale(
-            &binding.inputs[i],
-            &req.policy,
-            kind,
-            is_anchor,
-            against.as_deref(),
-        ) {
+        let current = if binding.anchor == Some(i) {
+            evidence::anchor_key(&ev, kind, &req.policy)
+        } else {
+            own_key(&binding)
+        };
+        match evidence::still_holds(&binding.inputs[i], &current, kind, &req.policy) {
             None => already = true,
             Some(why) => {
                 binding.forget(i);
@@ -525,47 +495,43 @@ fn plan_record(req: &Request) -> Result<(Plan, Binding), IdentityError> {
             }
         }
     }
-    // A holder of a label this sample shares is compared again unless the
-    // label was settled against it on the files both still hold.
-    let verdict = match verdict {
-        Verdict::Shared(holders) => {
-            let mut open = Vec::new();
-            for h in holders {
-                let theirs = Binding::load(req.genome_dir, &h)?;
-                if !label
-                    .as_deref()
-                    .is_some_and(|l| binding.settled_with(l, &theirs))
-                {
-                    open.push(h);
-                }
-            }
-            if open.is_empty() && label.as_deref() == Some(req.sample) {
-                Verdict::Declared
-            } else if open.is_empty() {
-                Verdict::KnownAlias
-            } else {
-                Verdict::Shared(open)
-            }
+    let (base, holders) = label::decide(
+        req.sample,
+        &input,
+        label.as_deref(),
+        &evidence::labels(&binding),
+        &others,
+    )?;
+    // A holder of a label this sample holds is compared again unless the
+    // pairing was settled under the current key: this input, the holder's
+    // current anchor, the run's panel and method.
+    let mut open = Vec::new();
+    for h in holders {
+        let theirs = Binding::load(req.genome_dir, &h)?;
+        let settled = anchor_compare(req.genome_dir, &theirs, false, kind, &ev, &req.policy)
+            .is_some_and(|c| binding.settled_with(&h, &c.key));
+        if !settled {
+            open.push(h);
         }
-        v => v,
+    }
+    let verdict = if open.is_empty() {
+        base
+    } else {
+        Verdict::Shared(open)
     };
-    // A bound input is reused only while every holder of its label is
-    // settled: a holder that came since, or whose anchor changed, is
-    // compared with it again. Without a sites file an input already bound
-    // as not checked stays so, as nothing could run.
+    // A bound input is reused only while every holder is settled: a holder
+    // that came since, or whose anchor changed, is compared with it again.
+    // A run with no sites file can compare nothing: an input it bound as
+    // not checked, under the same key, stays not checked.
     if already
         && matches!(verdict, Verdict::Shared(_))
         && let Some(i) = binding.bound(req.role.as_str(), &stamp)
-        && !(req.policy.panel.is_none()
-            && matches!(
-                binding.inputs[i].verdict.as_str(),
-                "not-checked" | "anchor-unchecked"
-            ))
+        && !(req.policy.panel.is_none() && binding.inputs[i].verdict == "not-checked")
     {
         binding.forget(i);
         already = false;
         again = Some(
-            "another sample holds its label, and it was not compared with that sample's current files",
+            "another sample holds one of its labels, and it was not compared with that sample's current files",
         );
     }
     let first = binding.anchor.is_none();
@@ -576,6 +542,7 @@ fn plan_record(req: &Request) -> Result<(Plan, Binding), IdentityError> {
             &binding,
             true,
             kind,
+            &ev,
             &req.policy,
         ));
         if let Verdict::Shared(holders) = &verdict {
@@ -583,7 +550,7 @@ fn plan_record(req: &Request) -> Result<(Plan, Binding), IdentityError> {
                 let b = Binding::load(req.genome_dir, other)?;
                 // A sample known only by its folder has no anchor yet.
                 compare.push(
-                    anchor_compare(req.genome_dir, &b, false, kind, &req.policy).unwrap_or(
+                    anchor_compare(req.genome_dir, &b, false, kind, &ev, &req.policy).unwrap_or(
                         Compare {
                             with: other.clone(),
                             own: false,
@@ -592,25 +559,29 @@ fn plan_record(req: &Request) -> Result<(Plan, Binding), IdentityError> {
                             method: Method::of(kind, Kind::Dense),
                             anchored: false,
                             same_panel: true,
-                            anchor_content: None,
+                            anchor_evidence: None,
+                            key: evidence::compare_key(&ev, kind, "-", Kind::Dense, &req.policy),
                         },
                     ),
                 );
             }
         }
     }
+    let key = own_key(&binding);
     let mut plan = Plan {
         label,
         verdict,
         kind,
         stamp,
+        evidence: ev,
+        key,
         already,
         again,
         first,
         compare,
         token: String::new(),
     };
-    plan.token = token(req, &plan)?;
+    plan.token = token(req, &plan);
     Ok((plan, binding))
 }
 
@@ -676,6 +647,11 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
     }
     let mut notices = Vec::new();
     if p.already {
+        // Reused: it is one of the inputs this attempt holds.
+        if binding.attempt.is_some() {
+            binding.in_attempt(&p.stamp.content_sha256);
+            binding.save(req.genome_dir)?;
+        }
         return Ok(Outcome {
             label: p.label,
             verdict: p.verdict,
@@ -698,9 +674,9 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
     let mut settled = Vec::new();
     let settlement = |c: &Compare, how: &str| Settled {
         with: c.with.clone(),
-        theirs: c.anchor_content.clone().unwrap_or_default(),
-        ours: p.stamp.content_sha256.clone(),
         how: how.to_owned(),
+        panel: (how != "chips").then(|| req.policy.panel.clone()).flatten(),
+        key: c.key.clone(),
     };
     for c in &p.compare {
         let other = (!c.own).then(|| c.with.clone());
@@ -867,14 +843,14 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
                 ));
                 binding.add_alias(l, req.role.as_str(), req.run);
             }
-            Verdict::Shared(_) => {
+            Verdict::Shared(_) if l != req.sample => {
                 binding.add_alias(l, req.role.as_str(), req.run);
-                for s in settled {
-                    binding.settle(l, s);
-                }
             }
             _ => {}
         }
+    }
+    for s in settled {
+        binding.settle(s);
     }
     // One current file per role: the older ones of this role go, the anchor
     // only when this file replaces it. Their labels and settlements go
@@ -890,16 +866,12 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
             i += 1;
         }
     }
-    let against = if replaces_anchor {
-        None
+    // The key its verdict rests on: as the anchor it now is, or compared
+    // with the sample's anchor.
+    let key = if p.first || replaces_anchor {
+        evidence::anchor_key(&p.evidence, p.kind, &req.policy)
     } else {
-        p.compare.iter().find(|c| c.own).map(|c| {
-            format!(
-                "{}:{}",
-                c.anchor_content.as_deref().unwrap_or_default(),
-                c.method.as_str()
-            )
-        })
+        p.key.clone()
     };
     binding.inputs.push(Input {
         role: role.to_owned(),
@@ -912,12 +884,14 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
         verdict: verdict_word.to_owned(),
         sketch: sketch.clone(),
         panel: req.policy.panel.clone(),
-        against,
+        evidence: Some(p.evidence.clone()),
+        key: Some(key),
         run: req.run.to_owned(),
     });
     if p.first || replaces_anchor {
         binding.anchor = Some(binding.inputs.len() - 1);
     }
+    binding.in_attempt(&p.stamp.content_sha256);
     binding.save(req.genome_dir)?;
     // The replaced anchor's sketch is no longer anyone's.
     if let Some(old) = gone_sketch

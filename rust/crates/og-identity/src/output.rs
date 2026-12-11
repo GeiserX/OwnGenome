@@ -1,13 +1,14 @@
 //! The output rule's label check: a file the pipeline wrote into a
-//! sample's folder may name only one of that sample's labels. Those are the
-//! declared name, the labels its current inputs carry (a vendor name passes
-//! through tools, docs/nextflow.md "Before you share outputs"), and the
-//! forms a tool makes of them, such as CPSR's id (`bin/cpsr_sample_id`).
+//! sample's folder may name only one of that sample's labels
+//! ([`evidence::labels`]): the declared name, the labels its current inputs
+//! carry (a vendor name passes through tools, docs/nextflow.md "Before you
+//! share outputs"), and the forms a tool makes of them, such as CPSR's id
+//! (`bin/cpsr_sample_id`).
 //!
 //! A label alone never settles whose a file is. When another sample also
-//! holds the label (its name, or a label its current inputs carry), two
-//! people's outputs read alike: B's file copied to A's exact path passes
-//! both the path and the label. Such a file is accepted only with producer
+//! holds the label in the file's form (CPSR cuts two long names to one id,
+//! and `S1`'s id is the name `S1_cpsr`), two people's outputs read alike:
+//! B's file copied to A's exact path passes both the path and the label. Such a file is accepted only with producer
 //! provenance: the step that wrote it records, in the sample's private
 //! folder (`produced.tsv`), the output's path and sha256 and the content
 //! sha256 of the bound input it read ([`produced`]). The file must match
@@ -19,48 +20,16 @@ use std::fs;
 use std::path::Path;
 
 use crate::IdentityError;
+use crate::evidence;
+pub use crate::evidence::{Form, cpsr_id};
 use crate::record::{self, Binding};
 
 /// The provenance file in a sample's private folder.
 const PRODUCED: &str = "produced.tsv";
 
-/// A tool that rewrites the sample's label in its own output.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Form {
-    /// The label as it is.
-    Plain,
-    /// CPSR's `--sample_id`: 3 to 40 characters; a shorter id gets `_cpsr`
-    /// added, a longer one is cut to 40 (`bin/cpsr_sample_id`).
-    Cpsr,
-}
-
-/// CPSR's id for `label`, as `bin/cpsr_sample_id` prints it.
-pub fn cpsr_id(label: &str) -> String {
-    let n = label.chars().count();
-    if n < 3 {
-        format!("{label}_cpsr")
-    } else if n > 40 {
-        label.chars().take(40).collect()
-    } else {
-        label.to_owned()
-    }
-}
-
-/// The forms a file may name `label` in.
-fn forms(label: &str, form: Form) -> Vec<String> {
-    match form {
-        Form::Plain => vec![label.to_owned()],
-        Form::Cpsr => vec![cpsr_id(label), label.to_owned()],
-    }
-}
-
 /// Every label a file of this sample may name, in `form`.
 pub fn allowed(binding: &Binding, form: Form) -> BTreeSet<String> {
-    binding
-        .labels()
-        .iter()
-        .flat_map(|l| forms(l, form))
-        .collect()
+    evidence::labels(binding).in_form(form)
 }
 
 /// Records that a step of `sample` wrote `output` from the bound input whose
@@ -116,7 +85,7 @@ fn rows(file: &Path) -> Result<Vec<(String, String, String)>, IdentityError> {
 }
 
 /// Refuses `observed`, the label `file` names, unless it is one of this
-/// sample's labels in `form` and, when another sample holds that label
+/// sample's labels in `form` and, when another sample holds it in that form
 /// too, a provenance row ties the file to one of this sample's current
 /// inputs.
 pub fn check_label(
@@ -126,12 +95,7 @@ pub fn check_label(
     observed: &str,
     form: Form,
 ) -> Result<(), IdentityError> {
-    let mine: Vec<String> = binding
-        .labels()
-        .into_iter()
-        .filter(|l| forms(l, form).iter().any(|f| f == observed))
-        .collect();
-    if mine.is_empty() {
+    if !evidence::labels(binding).names(observed, form) {
         return Err(IdentityError::ForeignOutput {
             sample: binding.declared.clone(),
             file: file.display().to_string(),
@@ -139,20 +103,17 @@ pub fn check_label(
         });
     }
     let others = record::others(genome_dir, &binding.declared, None)?;
-    let shared = mine.iter().any(|l| {
-        others
-            .samples
-            .iter()
-            .any(|(o, labels)| o == l || labels.contains(l))
-    });
+    let shared = others
+        .samples
+        .values()
+        .any(|labels| labels.names(observed, form));
     if !shared {
         return Ok(());
     }
     let path = file.display().to_string();
     let sha = record::file_sha256(file)?;
-    let current: BTreeSet<&str> = binding
-        .inputs
-        .iter()
+    let current: BTreeSet<&str> = evidence::current(binding)
+        .into_iter()
         .map(|i| i.content_sha256.as_str())
         .collect();
     let file_rows = rows(&record::dir(genome_dir, &binding.declared).join(PRODUCED))?;
@@ -200,7 +161,8 @@ mod tests {
             verdict: "anchor".into(),
             sketch: None,
             panel: None,
-            against: None,
+            evidence: None,
+            key: None,
             run: "r1".into(),
         });
         b.anchor = Some(0);
@@ -277,6 +239,45 @@ mod tests {
         // An old output under the shared label, with no row, is refused.
         let a3 = sample(&g, "A", "sample1", "a");
         assert!(check_label(&g, &a3, &old, "sample1", Form::Plain).is_err());
+        let _ = fs::remove_dir_all(&g);
+    }
+
+    #[test]
+    fn a_cpsr_id_another_sample_holds_needs_the_producers_record() {
+        // S1's CPSR id is S1_cpsr, which is another sample's name: S1_cpsr's
+        // output copied to S1's path names a label of both.
+        let g = tmp("cpsr-short");
+        let s1 = sample(&g, "S1", "KIT_S1", "a");
+        sample(&g, "S1_cpsr", "KIT_X", "b");
+        let path = g.join("S1/cpsr/S1.cpsr.tsv.gz");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "S1_cpsr's findings").unwrap();
+        let e = check_label(&g, &s1, &path, "S1_cpsr", Form::Cpsr).unwrap_err();
+        assert!(matches!(e, IdentityError::Unprovenanced { .. }), "{e}");
+        produced(&g, "S1", &path, &"a".repeat(64)).unwrap();
+        assert!(check_label(&g, &s1, &path, "S1_cpsr", Form::Cpsr).is_ok());
+        let _ = fs::remove_dir_all(&g);
+    }
+
+    #[test]
+    fn two_long_names_with_one_cpsr_id_need_the_producers_record() {
+        // CPSR cuts both names to their 40 shared characters.
+        let g = tmp("cpsr-long");
+        let (one, two) = (
+            format!("{}one", "x".repeat(40)),
+            format!("{}two", "x".repeat(40)),
+        );
+        let a = sample(&g, &one, "KIT_A", "a");
+        sample(&g, &two, "KIT_B", "b");
+        let path = g.join("A/cpsr/A.cpsr.tsv.gz");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "the other's findings").unwrap();
+        let id = cpsr_id(&one);
+        assert_eq!(id, cpsr_id(&two));
+        let e = check_label(&g, &a, &path, &id, Form::Cpsr).unwrap_err();
+        assert!(matches!(e, IdentityError::Unprovenanced { .. }), "{e}");
+        // Each name as it is still tells them apart.
+        assert!(check_label(&g, &a, &path, &one, Form::Plain).is_ok());
         let _ = fs::remove_dir_all(&g);
     }
 }
