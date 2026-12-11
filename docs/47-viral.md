@@ -66,7 +66,7 @@ With `run-all.sh`: `TOOLS=...,viral`; a run lists step 47 only when `TOOLS` name
 - it is the read's primary alignment, not a supplementary, secondary or QC-failed one;
 - its mapping quality is 20 or more, so it does not sit equally well on two genomes, such as the segments HHV-6A and HHV-6B share, or on a repeat;
 - it is not low complexity: its DUST score is 7 or less. The score is PRINSEQ's ([Schmieder and Edwards 2011](https://doi.org/10.1093/bioinformatics/btr026)): the DUST score of [Morgulis et al. 2006](https://doi.org/10.1089/cmb.2006.13.1028) over 64-base windows every 32 bases, scaled from 0 to 100. A random sequence scores about 1.5, a dinucleotide repeat about 49 and a run of one base 100; 7 is the cut-off PRINSEQ's authors suggest. Poly-A tails, telomere repeats (TTAGGG) and other simple repeats do not count;
-- it is not a duplicate: no counted read on the same genome and strand starts at the same unclipped 5' position. Copies of one DNA molecule made by PCR count once.
+- it is not a duplicate: no counted read on the same genome and strand starts at the same unclipped 5' position. This check looks at each read on its own, so PCR copies of one read count once. The two reads of a pair are aligned as single reads (step 2), lie on opposite strands and start at different places, so both reads of one DNA fragment can count: 10 counted reads can be as few as 5 fragments.
 
 A supplementary record of counted quality adds to the breadth, not to the reads, so a read across the joining point of a circular genome counts once and still covers both ends. The integration call does not use this selection: it reads the depth of every primary alignment, as the human depth does.
 
@@ -91,7 +91,7 @@ The calls:
 - **below threshold**: 1 to 9 counted reads. The note gives the count. Too few to tell the virus from contamination at this depth.
 - **not found**: no counted read. When the genome has aligned records that did not count, the note says how many.
 
-The 10 reads and 10% are this pipeline's choices, not published values. The 10% is a share of each genome's own length, so the reads it takes grow with the genome. With 150-base reads that do not overlap, 10 reads cover 10% of a genome up to 15 kb: HPV, HBV, HIV-1, the polyomaviruses, parvovirus B19 and TTV need only the 10 reads. Adenovirus 5 (36 kb) needs about 24, and the herpesviruses (125 to 236 kb) about 84 (VZV) to 158 (CMV). On a herpesvirus, "a few reads" can therefore stand for over a hundred reads; its `reads` and `breadth` columns say how many.
+The 10 reads and 10% are this pipeline's choices, not published values. They count reads, not DNA fragments: on paired-end data, 10 counted reads can be 5 fragments read from both ends. The breadth counts each covered base once, so the two reads of a short fragment that overlap add no breadth twice. The 10% is a share of each genome's own length, so the reads it takes grow with the genome. With 150-base reads that do not overlap, 10 reads cover 10% of a genome up to 15 kb: HPV, HBV, HIV-1, the polyomaviruses, parvovirus B19 and TTV need only the 10 reads. Adenovirus 5 (36 kb) needs about 24, and the herpesviruses (125 to 236 kb) about 84 (VZV) to 158 (CMV). On a herpesvirus, "a few reads" can therefore stand for over a hundred reads; its `reads` and `breadth` columns say how many.
 
 The step prints one line per sample: each genome with a call other than not found, with its count when it is below the threshold, or "no reads above the threshold at this depth".
 
