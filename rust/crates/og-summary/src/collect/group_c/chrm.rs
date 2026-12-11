@@ -41,6 +41,8 @@ const CLINVAR_BENIGN: [&str; 4] = [
     "Benign/Likely_benign",
     "not_provided",
 ];
+/// A deletion whose deleted bases start and end this close to a listed
+/// one's, but that is not the same deletion, is near it.
 const MITO_DEL_TOLERANCE: i128 = 50;
 const MITO_DEL_LIST_PCT: f64 = 1.0;
 const HET_LOW: f64 = 0.05;
@@ -215,28 +217,61 @@ fn mito_extended(
                     x => Value::Int(py_int(x)?),
                 };
                 let level = py_float(col(r, "level_pct")?)?;
-                let mut known = None;
+                let (mut known, mut near) = (None, None);
                 for k in &dels {
                     let kp = py_int(col(k, "pos")?)?;
-                    if (bkp5 + 1 - kp).abs() <= MITO_DEL_TOLERANCE {
-                        let ke = py_int(col(k, "end")?)?;
-                        if (bkp3 - 1 - ke).abs() <= MITO_DEL_TOLERANCE {
-                            known = Some(k);
-                            break;
-                        }
+                    let ke = py_int(col(k, "end")?)?;
+                    // The deleted bases, first and last.
+                    let (ds, de) = (bkp5 + 1, bkp3 - 1);
+                    if (ds - kp).abs() > MITO_DEL_TOLERANCE || (de - ke).abs() > MITO_DEL_TOLERANCE
+                    {
+                        continue;
                     }
+                    // Between direct repeats one deletion can be written at
+                    // any shift along the repeat, both ends moving together:
+                    // from the left-aligned bases (pos, end) to the
+                    // right-aligned ones ClinVar's HGVS names. Only the
+                    // same length (4,977 bp for the common deletion, not
+                    // one base more or less) at a shift inside that range is
+                    // the same deletion; any other, however close, is near.
+                    let repeat = col(k, "hgvs")?
+                        .and_then(|h| h.strip_prefix("m."))
+                        .and_then(|h| h.split('_').next())
+                        .and_then(|x| x.parse::<i128>().ok())
+                        .map_or(0, |right| (right - kp).max(0));
+                    let shift = ds - kp;
+                    if de - ds == ke - kp && (0..=repeat).contains(&shift) {
+                        known = Some(k);
+                        break;
+                    }
+                    near.get_or_insert(k);
                 }
-                if known.is_some() || level >= MITO_DEL_LIST_PCT {
+                if known.is_some() || near.is_some() || level >= MITO_DEL_LIST_PCT {
                     let mut row = Obj::new()
                         .set("bkp5", Value::Int(bkp5))
                         .set("bkp3", Value::Int(bkp3))
                         .set("length", length)
                         .set("level_pct", Value::Float(level));
                     if let Some(k) = known {
-                        row.put("known", confirmed_fields(k)?.val());
-                        if origin_unresolved {
-                            row.put("origin_unresolved", Value::Bool(true));
-                        }
+                        // `pos` is the left-aligned first deleted base: with
+                        // the right-aligned start of `hgvs` it bounds the
+                        // shifts that are the same deletion, so the reports
+                        // apply this same test to the row.
+                        row.put(
+                            "known",
+                            confirmed_fields(k)?
+                                .set("pos", Value::Int(py_int(col(k, "pos")?)?))
+                                .val(),
+                        );
+                    } else if let Some(k) = near {
+                        // Near a listed deletion but not it: no ClinVar
+                        // record, no confirmed name.
+                        row.put("near_known", opt_s(col(k, "hgvs")?));
+                    }
+                    // Whose deletion it is (the sample's, or contamination)
+                    // does not depend on whether its breakpoints match.
+                    if (known.is_some() || near.is_some()) && origin_unresolved {
+                        row.put("origin_unresolved", Value::Bool(true));
                     }
                     listed.push(row.val());
                 }
