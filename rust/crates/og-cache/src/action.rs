@@ -270,24 +270,11 @@ fn record_snapshot(d: &Path, role: &str, value: &str) -> Result<Option<String>, 
     }
 }
 
-/// An input as found on disk: its path, id (`sha256:` and its digest) and
-/// the receipt that records these bytes.
-type Found = (PathBuf, String, Option<Receipt>);
-
 /// The files a tool may open beside the data file `p`, or instead of a
-/// sibling: each `sidecar_names` entry that is there, with its label in
-/// the key (`.fai`, `~.csi`). A key holds them all, so a repaired `.fai` or
-/// a `.csi` that appears beside a keyed `.tbi` is a change
-/// (docs/design/cache-keys.md, "Operating assumptions", rule 1).
-pub fn sidecars(p: &Path) -> Vec<(String, PathBuf)> {
-    sidecar_names(p)
-        .into_iter()
-        .filter(|(_, s)| s.is_file())
-        .collect()
-}
-
-/// Every name [`sidecars`] looks for beside `p`, there or not, in the
-/// tools' own lookup order. htslib (`hts_idx_check_local`) tries
+/// sibling, there or not, in the tools' own lookup order, each with its
+/// label in the key (`.fai`, `~.csi`). A run's facts hold them all, so a
+/// repaired `.fai` or a `.csi` that appears beside a keyed `.tbi` is a
+/// change (docs/design/cache-keys.md, "Operating assumptions", rule 1). htslib (`hts_idx_check_local`) tries
 /// `<name>.csi`, then `<stem>.csi` (the name without its last extension),
 /// then the format's index the same two ways (`.bai`, `.tbi` or `.crai`);
 /// the format comes from the bytes, so every one is a candidate. faidx
@@ -351,15 +338,59 @@ fn side_since_upgrade(held: Option<&str>, now: Option<&str>, had: bool) -> Optio
     }
 }
 
+/// One thing a run reads, as its token sees it: a declared file, the
+/// absence of an optional one, or an index beside a declared file (there or
+/// not). Every kind of input becomes facts the same way, and one decision
+/// over the list serves the hit, adoption, a prerequisite from before
+/// receipts and the seal.
+struct Fact {
+    /// The declaration it comes from.
+    of: usize,
+    /// The role in the key: the qualified role, with `#` and the label for
+    /// an index beside the file.
+    role: String,
+    /// For an index: its label and the file it is beside.
+    beside: Option<PathBuf>,
+    path: Option<PathBuf>,
+    /// `sha256:` and the digest; None when it is not there.
+    id: Option<String>,
+    /// The receipt that records these bytes.
+    receipt: Option<Receipt>,
+    /// Its entry in the upgrade snapshot: the folder and the entry's name.
+    at: Option<(PathBuf, String)>,
+    /// What the snapshot holds for it (recorded now when it is first seen).
+    held: Option<String>,
+    /// What happened to it since the upgrade; None when it is the file of
+    /// the upgrade, or was not there then and is not now.
+    since: Option<&'static str>,
+}
+
+impl Fact {
+    /// How the token sees where the bytes come from: no receipt, or a
+    /// receipt that is adopted, legacy or verified, with its key.
+    fn provenance(&self) -> String {
+        match &self.receipt {
+            None => "-\t-".to_owned(),
+            Some(r) if r.adopted => format!("adopted\t{}", r.key),
+            Some(r) if r.legacy => format!("legacy\t{}", r.key),
+            Some(r) => format!("verified\t{}", r.key),
+        }
+    }
+}
+
 /// The inputs as found on disk: the key's inputs and the lineage.
 struct Resolved {
     key: String,
+    /// The key of what the run reads, as it reads it: every fact's role,
+    /// bytes and provenance. A seal refuses when it differs from the one
+    /// taken before the tool ran.
+    token: String,
     number: u64,
     recipe: String,
     inputs: BTreeMap<String, Option<String>>,
     lineage: BTreeMap<String, String>,
-    /// The first source or resource that differs from the upgrade snapshot,
-    /// for adoption's message: nothing shows an old output was made from it.
+    /// The first fact that is not the file of the upgrade, for adoption's
+    /// message: nothing shows an old output was made from it.
     changed_since_upgrade: Option<String>,
     /// An input is legacy (adopted, made from a legacy file, or a
     /// prerequisite from before receipts): what is made from it is too.
@@ -535,6 +566,28 @@ impl Action {
         }
     }
 
+    /// Where a declared file's upgrade evidence lives: in the sample folder
+    /// for a person's file (a required input under `req/`, apart from the
+    /// sources a prerequisite from before receipts counts as made from), in
+    /// GENOME_DIR for a resource, by role and hashed path.
+    fn snapshot_at(&self, i: &In, p: &Path) -> Option<(PathBuf, String)> {
+        match i.kind {
+            Kind::Input => Some((self.sample_dir(p)?, i.role.clone())),
+            Kind::Require => Some((self.sample_dir(p)?, format!("req/{}", i.role))),
+            Kind::Resource => Some((self.genome.clone()?, resource_role(&i.role, p))),
+        }
+    }
+
+    /// A fact as the user knows it: its file, and the role it is read in.
+    fn fact_shown(&self, f: &Fact) -> String {
+        let role = &self.inputs[f.of].role;
+        let p = f.path.as_deref().map(shown).unwrap_or_default();
+        match &f.beside {
+            Some(b) => format!("{p} beside {} ({role})", shown(b)),
+            None => format!("{p} ({role})"),
+        }
+    }
+
     fn resolve(&self) -> Result<Resolved, Refused> {
         let number: u64 = self.recipe.parse().map_err(|_| {
             Refused(format!(
@@ -551,11 +604,21 @@ impl Action {
             }
         }
         let memo = self.memo.as_ref();
-        // What each input is on disk: None for an absent optional one.
-        let mut found: Vec<Option<Found>> = Vec::new();
-        for i in &self.inputs {
-            let path = match &i.path {
-                Some(p) if p.exists() => p,
+        let read = |p: &Path, what: &str| {
+            identify(p, memo)
+                .map_err(|e| Refused(format!("ERROR: cannot read {} ({what}): {e}", shown(p))))
+        };
+        // Every declared input as facts, taken at once: the file (or its
+        // absence) and each index a tool may open beside it (there or not).
+        // An index the run writes itself (`bcftools index` of its input) is
+        // its output, not what it reads.
+        let mut facts: Vec<Fact> = Vec::new();
+        for (n, i) in self.inputs.iter().enumerate() {
+            let (id, receipt) = match &i.path {
+                Some(p) if p.exists() => {
+                    let (id, r) = read(p, &i.role)?;
+                    (Some(id), r)
+                }
                 Some(p) if !i.optional => {
                     return Err(Refused(format!(
                         "ERROR: {} ({}) does not exist.{}",
@@ -564,139 +627,89 @@ impl Action {
                         self.redo(&i.role)
                     )));
                 }
-                _ => {
-                    found.push(None);
-                    continue;
-                }
+                _ => (None, None),
             };
-            let (id, receipt) = identify(path, memo).map_err(|e| {
-                Refused(format!(
-                    "ERROR: cannot read {} ({}): {e}",
-                    shown(path),
-                    i.role
-                ))
-            })?;
-            found.push(Some((path.clone(), id, receipt)));
+            let at = i.path.as_deref().and_then(|p| self.snapshot_at(i, p));
+            let q = Self::qualified(i);
+            facts.push(Fact {
+                of: n,
+                role: q.clone(),
+                beside: None,
+                path: i.path.clone(),
+                id,
+                receipt,
+                at: at.clone(),
+                held: None,
+                since: None,
+            });
+            let Some(p) = &i.path else { continue };
+            for (label, side) in sidecar_names(p)
+                .into_iter()
+                .filter(|(_, s)| !self.outputs.iter().any(|(_, o)| o == s))
+            {
+                let (id, receipt) = if side.is_file() {
+                    let (id, r) = read(&side, &format!("beside {}", i.role))?;
+                    (Some(id), r)
+                } else {
+                    (None, None)
+                };
+                facts.push(Fact {
+                    of: n,
+                    role: format!("{q}#{label}"),
+                    beside: Some(p.clone()),
+                    path: Some(side),
+                    id,
+                    receipt,
+                    at: at
+                        .as_ref()
+                        .map(|(d, e)| (d.clone(), format!("{e}#{label}"))),
+                    held: None,
+                    since: None,
+                });
+            }
         }
-        // The upgrade snapshot: per sample folder, the first digest seen of
-        // each of the sample's inputs (the file of the upgrade only while it
-        // keeps its stamp); in GENOME_DIR, the first digest seen of each
-        // resource. A folder that cannot be written has none.
-        let mut snaps: BTreeMap<PathBuf, BTreeMap<String, String>> = BTreeMap::new();
-        let mut changed_since_upgrade = None;
-        // The upgrade stamps, taken by the first call on this GENOME_DIR.
+        // The upgrade evidence of every fact, one way for all: the snapshot
+        // entry holds the first digest og saw (the file of the upgrade only
+        // while it keeps the stamp the upgrade recorded), and a file that
+        // appeared, was replaced or is gone since leaves nothing to show
+        // what an old output was made from. A folder that cannot be written
+        // has no snapshot.
         let stamps: Option<Stamps> = match &self.genome {
             Some(g) => {
                 crate::upgrade::load_or_record(g, self.downloads.as_deref()).map_err(Refused)?
             }
             None => None,
         };
-        for (i, f) in self.inputs.iter().zip(&found) {
-            let Some((p, content, _)) = f else {
-                // An optional file that was there at the upgrade and is gone:
-                // an old output may have been made with it.
-                if let (Some(p), Some(st)) = (&i.path, &stamps)
-                    && i.kind != Kind::Require
-                    && st.had(p)
-                    && changed_since_upgrade.is_none()
-                {
-                    changed_since_upgrade = Some(format!(
-                        "{} ({}) was there when OwnGenome was upgraded and is gone",
-                        shown(p),
-                        i.role
-                    ));
-                }
-                continue;
-            };
-            // An input a run sealed since the upgrade is evidence too: an
-            // old output was made from the bytes of the upgrade, not from
-            // the ones made since.
-            let (dir, role) = match i.kind {
-                Kind::Input => (self.sample_dir(p), i.role.clone()),
-                Kind::Resource => (self.genome.clone(), resource_role(&i.role, p)),
-                _ => continue,
-            };
-            let Some(d) = dir else { continue };
-            if !snaps.contains_key(&d) {
-                snaps.insert(d.clone(), read_snapshot(&d).map_err(Refused)?);
+        let mut snaps: BTreeMap<PathBuf, BTreeMap<String, String>> = BTreeMap::new();
+        for f in &mut facts {
+            let Some((d, entry)) = &f.at else { continue };
+            if !snaps.contains_key(d) {
+                snaps.insert(d.clone(), read_snapshot(d).map_err(Refused)?);
             }
-            let held = match snaps.get(&d).and_then(|m| m.get(&role)) {
-                Some(v) => Some(v.clone()),
-                None => {
-                    // First seen now: the file of the upgrade only while it
-                    // keeps the stamp the upgrade recorded.
+            let held = match (snaps.get(d).and_then(|m| m.get(entry)), &f.id, &f.path) {
+                (Some(v), _, _) => Some(v.clone()),
+                (None, Some(c), Some(p)) => {
                     let value = match &stamps {
                         Some(st) if !st.kept(p) => UNKNOWN.to_owned(),
-                        _ => content.clone(),
+                        _ => c.clone(),
                     };
-                    record_snapshot(&d, &role, &value).map_err(Refused)?
+                    record_snapshot(d, entry, &value).map_err(Refused)?
                 }
+                _ => None,
             };
-            if let Some(held) = held {
-                if held != *content && changed_since_upgrade.is_none() {
-                    changed_since_upgrade = Some(if held == UNKNOWN {
-                        format!(
-                            "{} ({}) was not there, or was another file, when OwnGenome was upgraded",
-                            shown(p),
-                            i.role
-                        )
-                    } else {
-                        format!(
-                            "{} ({}) changed since the first upgraded run saw it",
-                            shown(p),
-                            i.role
-                        )
-                    });
-                }
-                if let Some(m) = snaps.get_mut(&d) {
-                    m.insert(role.clone(), held);
-                }
+            if let (Some(h), Some(m)) = (&held, snaps.get_mut(d)) {
+                m.insert(entry.clone(), h.clone());
             }
-            // Each index beside it has the same evidence as the file: the
-            // one of the upgrade only while it keeps the stamp the upgrade
-            // recorded, and one that appeared, was replaced or is gone since
-            // leaves nothing to show what an old output was made with.
-            for (label, side) in sidecar_names(p) {
-                let srole = format!("{role}#{label}");
-                let now = if side.is_file() {
-                    let d = digest(&side, memo).map_err(|e| {
-                        Refused(format!(
-                            "ERROR: cannot read {} (beside {}): {e}",
-                            shown(&side),
-                            i.role
-                        ))
-                    })?;
-                    Some(format!("sha256:{}", d.sha256))
-                } else {
-                    None
-                };
-                let held = match (snaps.get(&d).and_then(|m| m.get(&srole)), &now) {
-                    (Some(v), _) => Some(v.clone()),
-                    (None, None) => None,
-                    (None, Some(c)) => {
-                        let value = match &stamps {
-                            Some(st) if !st.kept(&side) => UNKNOWN.to_owned(),
-                            _ => c.clone(),
-                        };
-                        record_snapshot(&d, &srole, &value).map_err(Refused)?
-                    }
-                };
-                let why = side_since_upgrade(
-                    held.as_deref(),
-                    now.as_deref(),
-                    stamps.as_ref().is_some_and(|st| st.had(&side)),
-                );
-                if let Some(why) = why
-                    && changed_since_upgrade.is_none()
-                {
-                    changed_since_upgrade =
-                        Some(format!("{} (beside {}) {why}", shown(&side), i.role));
-                }
-                if let (Some(h), Some(m)) = (held, snaps.get_mut(&d)) {
-                    m.insert(srole, h);
-                }
-            }
+            let had = match (&stamps, &f.path) {
+                (Some(st), Some(p)) => st.had(p),
+                _ => false,
+            };
+            f.since = side_since_upgrade(held.as_deref(), f.id.as_deref(), had);
+            f.held = held;
         }
+        let changed_since_upgrade = facts
+            .iter()
+            .find_map(|f| f.since.map(|why| format!("{} {why}", self.fact_shown(f))));
         let mut inputs = BTreeMap::new();
         let mut legacy = false;
         let mut lineage: BTreeMap<String, (String, Origin)> = BTreeMap::new();
@@ -719,25 +732,31 @@ impl Action {
                 }
             }
         };
-        for (i, f) in self.inputs.iter().zip(&found) {
-            let q = Self::qualified(i);
-            let Some((path, id, receipt)) = f else {
+        for f in &facts {
+            let i = &self.inputs[f.of];
+            let Some(id) = &f.id else {
                 // Declared and absent: in the key, and in the lineage, so a
-                // reader with the file and one without it never agree.
-                inputs.insert(q.clone(), None);
-                add(
-                    q,
-                    ABSENT.to_owned(),
-                    Origin {
-                        path: None,
-                        role: i.role.clone(),
-                        direct: true,
-                    },
-                )?;
+                // reader with the file and one without it never agree. An
+                // index that is not there is in neither.
+                if f.beside.is_none() {
+                    inputs.insert(f.role.clone(), None);
+                    add(
+                        f.role.clone(),
+                        ABSENT.to_owned(),
+                        Origin {
+                            path: None,
+                            role: i.role.clone(),
+                            direct: true,
+                        },
+                    )?;
+                }
+                continue;
+            };
+            let Some(path) = f.path.as_deref() else {
                 continue;
             };
             let origin = |direct| Origin {
-                path: Some(path.clone()),
+                path: Some(path.to_path_buf()),
                 role: i.role.clone(),
                 direct,
             };
@@ -753,207 +772,167 @@ impl Action {
                     self.redo(&i.role)
                 ))
             };
-            if i.kind == Kind::Require {
+            if f.beside.is_none() && i.kind == Kind::Require {
                 let p = &self.producers[&i.role];
-                if let Some(r) = receipt {
-                    if r.step != p.step || r.this != p.output {
-                        return Err(refuse(&format!(
-                            "was recorded by step {} as {}, not by step {} as {}",
-                            r.step, r.this, p.step, p.output
-                        )));
-                    }
-                    if r.cache_recipe != p.number {
-                        return Err(refuse(&format!(
-                            "was made by an older version of its step (recipe {}, now {})",
-                            r.cache_recipe, p.number
-                        )));
-                    }
-                    if r.recipe != p.recipe {
-                        return Err(refuse(
-                            "was made with other images or another og than its step uses now",
-                        ));
-                    }
-                }
-            }
-            if i.kind == Kind::Require && receipt.is_none() {
-                let p = &self.producers[&i.role];
-                if receipt_path(path).exists() {
-                    return Err(refuse(
-                        "was changed after the step that wrote it recorded it",
-                    ));
-                }
-                if p.number != 1 {
-                    return Err(refuse(
-                        "was made before OwnGenome kept receipts, by an older version of its step",
-                    ));
-                }
-                // Made before receipts existed: it counts as made from its
-                // sample's sources as the upgrade snapshot holds them, by
-                // the producer recipe the snapshot recorded.
-                let Some(d) = self.sample_dir(path) else {
-                    return Err(refuse("has no record of what it was made from"));
-                };
-                if !snaps.contains_key(&d) {
-                    snaps.insert(d.clone(), read_snapshot(&d).map_err(Refused)?);
-                }
-                let recipe_key = recipe_role(&p.step, &p.output);
-                let want = format!("sha256:{}", p.recipe);
-                let held = match snaps.get(&d).and_then(|m| m.get(&recipe_key)) {
-                    Some(v) => Some(v.clone()),
-                    None => record_snapshot(&d, &recipe_key, &want).map_err(Refused)?,
-                };
-                if held.is_some_and(|h| h != want) {
-                    return Err(refuse(
-                        "was made before OwnGenome kept receipts, and its step has changed since (other images or another og)",
-                    ));
-                }
-                // The indexes beside the sources (`role#.bai`) are evidence,
-                // checked with their file below, not lineage.
-                let mut snap: BTreeMap<String, String> = snaps
-                    .get(&d)
-                    .into_iter()
-                    .flatten()
-                    .filter(|(k, _)| !k.starts_with("recipe/") && !k.contains('#'))
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect();
-                let side_snap: BTreeMap<String, String> = snaps
-                    .get(&d)
-                    .into_iter()
-                    .flatten()
-                    .filter(|(k, _)| k.contains('#'))
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect();
-                let side_now = |jp: &Path, label: &str| -> Option<String> {
-                    sidecar_names(jp)
-                        .into_iter()
-                        .find(|(l, _)| l == label)
-                        .filter(|(_, s)| s.is_file())
-                        .and_then(|(_, s)| digest(&s, memo).ok())
-                        .map(|d| format!("sha256:{}", d.sha256))
-                };
-                for (j, g) in self.inputs.iter().zip(&found) {
-                    let Some((jp, jcontent, _)) = g else {
-                        continue;
-                    };
-                    // The resources the consumer reads now must be the ones
-                    // of the upgrade: ClinVar B does not vouch for a result
-                    // from before receipts made with ClinVar A.
-                    if j.kind == Kind::Resource {
-                        let held = self.genome.as_ref().and_then(|g| {
-                            snaps
-                                .get(g)
-                                .and_then(|m| m.get(&resource_role(&j.role, jp)))
-                        });
-                        if let Some(v) = held
-                            && v != jcontent
-                        {
+                match &f.receipt {
+                    Some(r) => {
+                        if r.step != p.step || r.this != p.output {
                             return Err(refuse(&format!(
-                                "was made before OwnGenome kept receipts, and {} ({}) is not the file it was when OwnGenome was upgraded, so it may have been made from the old one",
-                                shown(jp),
-                                j.role
+                                "was recorded by step {} as {}, not by step {} as {}",
+                                r.step, r.this, p.step, p.output
                             )));
                         }
-                        let res = resource_role(&j.role, jp);
-                        if let Some(g) = &self.genome
-                            && let Some(m) = snaps.get(g)
-                        {
-                            for (label, side) in sidecar_names(jp) {
-                                if side_since_upgrade(
-                                    m.get(&format!("{res}#{label}")).map(String::as_str),
-                                    side_now(jp, &label).as_deref(),
-                                    stamps.as_ref().is_some_and(|st| st.had(&side)),
-                                )
-                                .is_some()
-                                {
-                                    return Err(refuse(&format!(
-                                        "was made before OwnGenome kept receipts, and {} beside {} ({}) is not the file it was when OwnGenome was upgraded",
-                                        shown(&side),
-                                        shown(jp),
-                                        j.role
-                                    )));
-                                }
+                        if r.cache_recipe != p.number {
+                            return Err(refuse(&format!(
+                                "was made by an older version of its step (recipe {}, now {})",
+                                r.cache_recipe, p.number
+                            )));
+                        }
+                        if r.recipe != p.recipe {
+                            return Err(refuse(
+                                "was made with other images or another og than its step uses now",
+                            ));
+                        }
+                    }
+                    None => {
+                        if receipt_path(path).exists() {
+                            return Err(refuse(
+                                "was changed after the step that wrote it recorded it",
+                            ));
+                        }
+                        if p.number != 1 {
+                            return Err(refuse(
+                                "was made before OwnGenome kept receipts, by an older version of its step",
+                            ));
+                        }
+                        // Made before receipts existed: it counts as made
+                        // from its sample's sources as the upgrade snapshot
+                        // holds them, with the resources of the upgrade, by
+                        // the producer recipe the snapshot recorded.
+                        let Some(d) = self.sample_dir(path) else {
+                            return Err(refuse("has no record of what it was made from"));
+                        };
+                        if !snaps.contains_key(&d) {
+                            snaps.insert(d.clone(), read_snapshot(&d).map_err(Refused)?);
+                        }
+                        let recipe_key = recipe_role(&p.step, &p.output);
+                        let want = format!("sha256:{}", p.recipe);
+                        let held = match snaps.get(&d).and_then(|m| m.get(&recipe_key)) {
+                            Some(v) => Some(v.clone()),
+                            None => record_snapshot(&d, &recipe_key, &want).map_err(Refused)?,
+                        };
+                        if held.is_some_and(|h| h != want) {
+                            return Err(refuse(
+                                "was made before OwnGenome kept receipts, and its step has changed since (other images or another og)",
+                            ));
+                        }
+                        // The facts that lineage rests on: the sample's
+                        // sources and the resources, each with its indexes,
+                        // and the prerequisite itself. Each must be the file
+                        // of the upgrade, or there when nothing was there.
+                        for g in &facts {
+                            let Some((gd, e)) = &g.at else { continue };
+                            let rests = self.genome.as_ref() == Some(gd)
+                                || (*gd == d && (g.of == f.of || !e.starts_with("req/")));
+                            if !rests {
+                                continue;
                             }
-                        }
-                        continue;
-                    }
-                    if j.kind != Kind::Input || j.group != i.group {
-                        continue;
-                    }
-                    match snap.get_mut(&j.role) {
-                        None => {
+                            let why = match (g.since, &g.id, &g.held) {
+                                (Some(why), _, _) => why,
+                                (None, Some(_), None) => {
+                                    "has no record of what it was when OwnGenome was upgraded"
+                                }
+                                _ => continue,
+                            };
                             return Err(refuse(&format!(
-                                "was made before OwnGenome kept receipts, and {} ({}) has been made again since, so nothing shows which one it was made from",
-                                shown(jp),
-                                j.role
+                                "was made before OwnGenome kept receipts, and {} {why}, so nothing shows which one it was made from",
+                                self.fact_shown(g)
                             )));
                         }
-                        Some(v) if v == UNKNOWN => {
-                            return Err(refuse(&format!(
-                                "was made before OwnGenome kept receipts, and {} ({}) was not there, or was another file, when OwnGenome was upgraded, so nothing shows which one it was made from",
-                                shown(jp),
-                                j.role
-                            )));
+                        let snap: Vec<(String, String)> = snaps
+                            .get(&d)
+                            .into_iter()
+                            .flatten()
+                            .filter(|(k, _)| {
+                                !k.starts_with("recipe/")
+                                    && !k.starts_with("req/")
+                                    && !k.contains('#')
+                            })
+                            .map(|(k, v)| (k.clone(), v.clone()))
+                            .collect();
+                        for (k, v) in snap {
+                            add(qualify(&k), v, origin(false))?;
                         }
-                        // The same bytes as at the upgrade, whether adopted
-                        // or made again byte for byte; other bytes conflict
-                        // below.
-                        Some(_) => {}
-                    }
-                    for (label, side) in sidecar_names(jp) {
-                        if side_since_upgrade(
-                            side_snap
-                                .get(&format!("{}#{label}", j.role))
-                                .map(String::as_str),
-                            side_now(jp, &label).as_deref(),
-                            stamps.as_ref().is_some_and(|st| st.had(&side)),
-                        )
-                        .is_some()
-                        {
-                            return Err(refuse(&format!(
-                                "was made before OwnGenome kept receipts, and {} beside {} ({}) is not the file it was when OwnGenome was upgraded",
-                                shown(&side),
-                                shown(jp),
-                                j.role
-                            )));
-                        }
+                        legacy = true;
                     }
                 }
-                for (k, v) in &snap {
-                    add(qualify(k), v.clone(), origin(false))?;
-                }
-                legacy = true;
             }
-            add(q.clone(), id.clone(), origin(true))?;
-            if let Some(r) = receipt {
+            add(f.role.clone(), id.clone(), origin(true))?;
+            if let Some(r) = &f.receipt {
                 legacy |= r.is_legacy();
-                for (k, v) in &r.lineage {
-                    add(qualify(k), v.clone(), origin(false))?;
+                if f.beside.is_none() {
+                    for (k, v) in &r.lineage {
+                        add(qualify(k), v.clone(), origin(false))?;
+                    }
                 }
             }
-            // An index the run writes itself (`bcftools index` of its
-            // input) is its output, not its input.
-            // An index adopted from before the upgrade is legacy, and so is
-            // what is read through it.
-            for (label, side) in sidecars(path)
-                .into_iter()
-                .filter(|(_, s)| !self.outputs.iter().any(|(_, o)| o == s))
-            {
-                let (sid, sreceipt) = identify(&side, memo).map_err(|e| {
-                    Refused(format!(
-                        "ERROR: cannot read {} (beside {}): {e}",
-                        shown(&side),
-                        i.role
-                    ))
-                })?;
-                legacy |= sreceipt.is_some_and(|r| r.is_legacy());
-                inputs.insert(format!("{q}#{label}"), Some(sid));
-            }
-            inputs.insert(q, Some(id.clone()));
+            inputs.insert(f.role.clone(), Some(id.clone()));
         }
+        // An index a lineage names beside a file this step reads, and that
+        // is not there now: what was made through it may differ from what
+        // this step reads.
+        for (k, (had, first)) in &lineage {
+            let Some((base, label)) = k.split_once('#') else {
+                continue;
+            };
+            if had == ABSENT || inputs.contains_key(k) {
+                continue;
+            }
+            let Some(f) = facts
+                .iter()
+                .find(|f| f.beside.is_none() && f.id.is_some() && f.role == base)
+            else {
+                continue;
+            };
+            let Some(p) = &f.path else { continue };
+            let written = sidecar_names(p)
+                .iter()
+                .any(|(l, s)| l == label && self.outputs.iter().any(|(_, o)| o == s));
+            if written {
+                continue;
+            }
+            let role = &self.inputs[f.of].role;
+            let none = Origin {
+                path: None,
+                role: role.clone(),
+                direct: true,
+            };
+            return Err(Refused(format!(
+                "{}{}",
+                conflict(k, first, had, &none, ABSENT).0,
+                self.redo(&first.role)
+            )));
+        }
+        // The token: every fact's role, bytes and provenance, in one order.
+        let mut lines: Vec<String> = facts
+            .iter()
+            .filter(|f| f.id.is_some() || f.beside.is_none())
+            .map(|f| {
+                format!(
+                    "{}\t{}\t{}\n",
+                    f.role,
+                    f.id.as_deref().unwrap_or(ABSENT),
+                    f.provenance()
+                )
+            })
+            .collect();
+        lines.sort();
+        let token = sha256_hex(lines.concat().as_bytes());
         let recipe = recipe_hash(number, &self.images, self.og.as_deref());
         let key = compute_key(&self.step, &recipe, &self.params, &inputs);
         Ok(Resolved {
             key,
+            token,
             number,
             recipe,
             inputs,
@@ -967,7 +946,7 @@ impl Action {
     /// and give it to [`Action::seal`] after, so an input replaced while the
     /// tool ran is never recorded as what the output was made from.
     pub fn token(&self) -> Result<String, Refused> {
-        Ok(self.resolve()?.key)
+        Ok(self.resolve()?.token)
     }
 
     /// Whether every output on disk is the one these inputs make. A refusal
@@ -990,7 +969,7 @@ impl Action {
         let r = self.resolve()?;
         let hit = self.outputs_match(&r.key);
         if hit != Hit::Hit {
-            return Ok((hit, r.key, false));
+            return Ok((hit, r.token, false));
         }
         let mut legacy = false;
         for (_, path) in &self.outputs {
@@ -1001,14 +980,14 @@ impl Action {
                             "{} was made from a legacy input that has been made again since",
                             shown(path)
                         )),
-                        r.key,
+                        r.token,
                         false,
                     ));
                 }
                 legacy |= rec.is_legacy();
             }
         }
-        Ok((Hit::Hit, r.key, legacy))
+        Ok((Hit::Hit, r.token, legacy))
     }
 
     /// Whether the outputs on disk are one set that one seal recorded for
@@ -1066,9 +1045,9 @@ impl Action {
     /// resources are the ones the upgrade snapshot holds.
     pub fn seal(&self, before: &str, adopted: bool) -> Result<Sealed, Refused> {
         let r = self.resolve()?;
-        if r.key != before {
+        if r.token != before {
             return Err(Refused(format!(
-                "ERROR: step {}: an input changed while the step ran, so its output may come from the file as it was before.\n  Run the step again.",
+                "ERROR: step {}: an input changed while the step ran (its bytes, or the receipt that vouches for them), so its output may come from the file as it was before.\n  Run the step again.",
                 self.step
             )));
         }
@@ -1177,7 +1156,20 @@ fn sorted<'a>(roles: &[&'a String]) -> impl Iterator<Item = &'a String> {
 /// role, or that disagree on whether there was one (`a_id` and `b_id` are
 /// the ids each brought; [`ABSENT`] when an optional input was absent).
 fn conflict(key: &str, a: &Origin, a_id: &str, b: &Origin, b_id: &str) -> Refused {
-    let what = key.rsplit('/').next().unwrap_or(key);
+    let last = key.rsplit('/').next().unwrap_or(key);
+    // An index beside a file: `.bai index beside the alignment`.
+    let (what, a_what, whats) = match last.split_once('#') {
+        Some((base, label)) => (
+            last.to_owned(),
+            format!("{label} index beside the {base}"),
+            format!("{label} indexes beside the {base}"),
+        ),
+        None => (
+            last.to_owned(),
+            format!("{last} file"),
+            format!("{last} files"),
+        ),
+    };
     let name = |o: &Origin| {
         o.path
             .as_deref()
@@ -1188,16 +1180,16 @@ fn conflict(key: &str, a: &Origin, a_id: &str, b: &Origin, b_id: &str) -> Refuse
         let (without, with) = if a_id == ABSENT { (a, b) } else { (b, a) };
         return Refused(match (without.direct, with.direct) {
             (true, _) => format!(
-                "ERROR: {} was made with a {what} file, but this step has none.",
+                "ERROR: {} was made with a {a_what}, but this step has none.",
                 name(with)
             ),
             (_, true) => format!(
-                "ERROR: {} was made without a {what} file, but this step has {}.",
+                "ERROR: {} was made without a {a_what}, but this step has {}.",
                 name(without),
                 name(with)
             ),
             _ => format!(
-                "ERROR: {} ({}) was made without a {what} file, and {} ({}) with one.",
+                "ERROR: {} ({}) was made without a {a_what}, and {} ({}) with one.",
                 name(without),
                 without.role,
                 name(with),
@@ -1218,7 +1210,7 @@ fn conflict(key: &str, a: &Origin, a_id: &str, b: &Origin, b_id: &str) -> Refuse
         ));
     }
     Refused(format!(
-        "ERROR: {} ({}) and {} ({}) were made from different {what} files.",
+        "ERROR: {} ({}) and {} ({}) were made from different {whats}.",
         name(a),
         a.role,
         name(b),

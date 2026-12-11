@@ -113,21 +113,17 @@ bcftools_run() {
   run_in ${opt[@]+"${opt[@]}"} --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" "$@"
 }
 
-# The normalised ClinVar's key (Step 1), taken before this step reads anything
-# from ClinVar or the reference, the sample's intake below included (it reads
-# the reference's .fai): every later check compares the files with it, so the
-# intake, the contigs below, the normalised copy and the screen all come from
-# one release and one reference (docs/design/cache-keys.md, "Operating
-# assumptions", rule 2). og cache also keys every index beside them (a .csi
-# bcftools may read before the .tbi, a .gzi).
-cache_step 06
+# The normalised ClinVar's run (Step 1): assets/cache_inputs.tsv declares
+# what it reads and writes, and cache_step takes its token before this step
+# reads anything from ClinVar or the reference, the sample's intake below
+# included (it reads the reference's .fai): every later check compares the
+# files with it, so the intake, the contigs below, the normalised copy and
+# the screen all come from one release and one reference
+# (docs/design/cache-keys.md, "Operating assumptions", rule 2). og cache also
+# keys every index beside them (a .csi bcftools may read before the .tbi, a
+# .gzi).
+cache_step 06 norm
 cache_image "$BCFTOOLS_IMAGE"
-cache_res clinvar "$CLINVAR"
-cache_res clinvar_index "${CLINVAR}.tbi"
-cache_res reference "$REF"
-cache_res reference_index "${REF}.fai"
-cache_out norm "$CLINVAR_NORM"
-cache_out norm_index "${CLINVAR_NORM}.tbi"
 NORM_CURRENT=yes
 cache_hit || NORM_CURRENT=no
 # screen_unchanged: before a result is published, stop with exit 2 when ClinVar,
