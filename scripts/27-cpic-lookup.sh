@@ -34,6 +34,8 @@ SAMPLE=${1:?Usage: $0 <sample_name>}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
+# shellcheck source=lib/companion-input.sh
+. "$(dirname "$0")/lib/companion-input.sh"
 validate_sample "$SAMPLE"
 OUTDIR="${GENOME_DIR}/${SAMPLE}/cpic"
 OUTPUT="${OUTDIR}/${SAMPLE}_cpic_recommendations.txt"
@@ -69,9 +71,16 @@ if [ -n "$CONFLICT" ]; then
 fi
 VCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
 # Step 07 reads the companion gVCF in place of the VCF when it has one, so
-# a gVCF (or its index) added or replaced since also makes the report stale.
+# a gVCF (or its selected index) added or replaced since also makes the report stale.
 GVCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.g.vcf.gz"
-for INPUT in "$VCF" "$GVCF" "${GVCF}.tbi"; do
+PHARMCAT_INPUTS=("$VCF")
+if [ "${COMPANION_GVCF:-}" != none ] && [ -f "$GVCF" ]; then
+  PHARMCAT_INPUTS+=("$GVCF")
+  if GVCF_INDEX=$(variant_input_index "$GVCF"); then
+    PHARMCAT_INPUTS+=("$GVCF_INDEX")
+  fi
+fi
+for INPUT in "${PHARMCAT_INPUTS[@]}"; do
   if [[ -f "$INPUT" && "$INPUT" -nt "$PHARMCAT_JSON" ]]; then
     rm -f "$OUTPUT" "${OUTDIR}/${SAMPLE}_phenotypes.tsv" "$COMPARISON"
     echo "ERROR: the PharmCAT report ${PHARMCAT_JSON} is older than its input ${INPUT}." >&2
