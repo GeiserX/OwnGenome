@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 use crate::bind::{Status, anchor_side};
 use crate::evidence::{self, Form};
 use crate::genotype::{self, Kind, Method, Pairing};
-use crate::pair::{self, PairStatus, pair_status};
+use crate::pair::{self, Outcome, PairStatus, pair_status};
 use crate::record::{self, Binding};
 use crate::{At, IdentityError, Other};
 
@@ -221,8 +221,8 @@ fn table<'a>(
 /// when a variants-only VCF shares too few called sites to tell; nothing to
 /// say otherwise.
 fn unshared(p: &Pair, status: PairStatus, allow_unverified: bool) -> Result<Kept, IdentityError> {
-    match status {
-        PairStatus::Same { relatedness, sites } if allow_unverified => Ok(Kept {
+    match status.outcome() {
+        Outcome::Same { relatedness, sites } if allow_unverified => Ok(Kept {
             notice: format!(
                 "WARNING: {}: their inputs are one person's genotypes (relatedness {relatedness:.2} over {} sites) under two rows, and were kept under the identity override; both show the status {}",
                 p.rows(),
@@ -231,13 +231,13 @@ fn unshared(p: &Pair, status: PairStatus, allow_unverified: bool) -> Result<Kept
             ),
             caveat: Some(Status::InconclusiveOverride),
         }),
-        PairStatus::Same { relatedness, sites } => Err(IdentityError::OneGenomeTwoRows {
+        Outcome::Same { relatedness, sites } => Err(IdentityError::OneGenomeTwoRows {
             a: p.rows.0,
             b: p.rows.1,
             relatedness,
             sites,
         }),
-        PairStatus::NotChecked(caveat) => Ok(Kept {
+        Outcome::NotChecked(caveat) => Ok(Kept {
             notice: format!(
                 "WARNING: {}: their inputs were not checked for one person's genotypes under two rows: {} Both show the status {}.",
                 p.rows(),
@@ -292,15 +292,15 @@ fn decide_one(
         column: None,
     };
     let other = Other::Row(p.rows.0);
-    match status {
-        PairStatus::Chips => Ok(kept(format!(
+    match status.outcome() {
+        Outcome::Chips => Ok(kept(format!(
             "NOTICE: {} share a label; both are chips, which no genotype check can compare, so it is kept as a shared label",
             p.rows()
         ))),
         // Without a sites file nothing is compared; a variants-only VCF on
         // too few called sites is not checked either. Kept, never refused
         // for it, and both rows show it.
-        PairStatus::NotChecked(caveat) => Ok(Kept {
+        Outcome::NotChecked(caveat) => Ok(Kept {
             notice: format!(
                 "WARNING: {} share a label, and were not checked against each other: {} The label is kept as shared; both show the status {}.",
                 p.rows(),
@@ -309,13 +309,13 @@ fn decide_one(
             ),
             caveat: Some(Status::NotChecked),
         }),
-        PairStatus::Same { relatedness, sites } => Err(IdentityError::SameAsOther {
+        Outcome::Same { relatedness, sites } => Err(IdentityError::SameAsOther {
             at,
             other,
             relatedness,
             sites,
         }),
-        PairStatus::Different { relatedness, sites } => Ok(kept(format!(
+        Outcome::Different { relatedness, sites } => Ok(kept(format!(
             "NOTICE: {} share a label; the genotypes show two people (relatedness {relatedness:.2} over {} sites), so it is kept as a shared label",
             p.rows(),
             crate::thousands(sites)
@@ -323,7 +323,7 @@ fn decide_one(
         // A pair the rule cannot relate (an anchor with no sketch on this
         // run's panel among them), or one relate could not settle:
         // refused, or kept under the override.
-        PairStatus::Unsure { why, .. } if allow_unverified => Ok(Kept {
+        Outcome::Unsure { why, .. } if allow_unverified => Ok(Kept {
             notice: format!(
                 "WARNING: {} share a label and were kept under the identity override ({}); both show the status {}",
                 p.rows(),
@@ -332,7 +332,7 @@ fn decide_one(
             ),
             caveat: Some(Status::InconclusiveOverride),
         }),
-        PairStatus::Unsure { why, .. } => Err(IdentityError::Unverified {
+        Outcome::Unsure { why, .. } => Err(IdentityError::Unverified {
             at,
             other: Some(other),
             why,

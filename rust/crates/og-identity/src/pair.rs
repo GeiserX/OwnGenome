@@ -2,21 +2,46 @@
 //! same, different, not checked or unsure. [`pair_status`] is its only
 //! producer: `bind` (an input against its own anchor or another sample's),
 //! the cohort (two rows, with a shared label or none) and `og identity
-//! compare` all read a pair's status from it, and the status files are
-//! written from what they read. It applies the thin rule
-//! ([`genotype::thin`]) before any verdict, so a pair with a variants-only
-//! VCF on too few called sites is not checked on every path, whatever its
-//! labels and whatever the override says. A pair kept as not checked
-//! carries its [`Caveat`], and every consumer prints the caveat's message:
-//! why the pair was not checked and how to get a full check.
+//! compare` all take a pair's status from it, and the status files are
+//! written from what they take. It applies the thin rule before any
+//! verdict, so a pair with a variants-only VCF on too few called sites is
+//! not checked on every path, whatever its labels and whatever the
+//! override says. A pair kept as not checked carries its [`Caveat`], and
+//! every consumer prints the caveat's message: why the pair was not
+//! checked and how to get a full check.
 //!
-//! The test `every_pair_status_comes_from_pair_status` holds the rule: no
-//! other file of the crate reads a pairs table into a verdict, applies the
-//! thin rule or matches a verdict, and each consumer calls
-//! [`pair_status`].
+//! The compiler holds the rule. A [`PairStatus`] has a private field, so
+//! no code outside this module can build one: every consumer takes the
+//! value [`pair_status`] returned and reads it with
+//! [`PairStatus::outcome`]. Reading a pairs table into a verdict and the
+//! thin rule are private to this module too. Code that builds a status
+//! does not compile:
+//!
+//! ```compile_fail,E0451
+//! use og_identity::pair::{Outcome, PairStatus};
+//! let forged = PairStatus { outcome: Outcome::Chips };
+//! ```
+//!
+//! The same code with the status `pair_status` returns does:
+//!
+//! ```
+//! use og_identity::genotype::{Kind, Pairing};
+//! use og_identity::pair::{Evidence, Outcome, pair_status};
+//! let status = pair_status(Evidence {
+//!     own: false,
+//!     kinds: (Kind::Chip, Kind::Chip),
+//!     pairing: Pairing::Relate,
+//!     table: None,
+//! })
+//! .unwrap();
+//! assert_eq!(status.outcome(), Outcome::Chips);
+//! ```
 
-use crate::genotype::{self, Kind, Pairing, Verdict};
-use crate::{IdentityError, MIN_IDENTITY_SITES, Unsure, thousands};
+use crate::genotype::{self, Kind, Pairing};
+use crate::{
+    IdentityError, MIN_IDENTITY_HETS, MIN_IDENTITY_SITES, MIN_JOINT_DISCORDANCE, SAME_PERSON,
+    Unsure, thousands,
+};
 
 /// What a pair's status rests on.
 #[derive(Debug, Clone, Copy)]
@@ -58,9 +83,23 @@ impl Caveat {
     }
 }
 
-/// The status of a pair.
+/// The status of a pair. Only [`pair_status`] builds one: its field is
+/// private to this module.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum PairStatus {
+pub struct PairStatus {
+    outcome: Outcome,
+}
+
+impl PairStatus {
+    /// What the pair's status says.
+    pub fn outcome(self) -> Outcome {
+        self.outcome
+    }
+}
+
+/// What a pair's status says, read from a [`PairStatus`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Outcome {
     /// Two samples' chips: no genotype check can compare them
     /// ([`genotype::chips_share`]).
     Chips,
@@ -79,37 +118,195 @@ pub enum PairStatus {
 /// The status of the pair `e` describes. The thin rule comes first: a pair
 /// it applies to is not checked, whatever its verdict would say.
 pub fn pair_status(e: Evidence) -> Result<PairStatus, IdentityError> {
+    let outcome = |outcome| Ok(PairStatus { outcome });
     let (a, b) = e.kinds;
     if genotype::chips_share(e.own, a, b) {
-        return Ok(PairStatus::Chips);
+        return outcome(Outcome::Chips);
     }
     let table = match e.pairing {
-        Pairing::NoSites => return Ok(PairStatus::NotChecked(Caveat::NoSites)),
-        Pairing::Cannot(why) => return Ok(PairStatus::Unsure { why, sites: None }),
+        Pairing::NoSites => return outcome(Outcome::NotChecked(Caveat::NoSites)),
+        Pairing::Cannot(why) => return outcome(Outcome::Unsure { why, sites: None }),
         Pairing::Relate => e.table.ok_or_else(|| {
             IdentityError::Io(
                 "no somalier pairs table was given for a pair the run compares".to_owned(),
             )
         })?,
     };
-    let v = genotype::from_pairs(table)?;
-    if let Some(n) = genotype::thin(&v, a, b) {
-        return Ok(PairStatus::NotChecked(Caveat::Thin(n)));
+    let v = from_pairs(table)?;
+    if let Some(n) = thin(&v, a, b) {
+        return outcome(Outcome::NotChecked(Caveat::Thin(n)));
     }
-    Ok(match v {
-        Verdict::Same { relatedness, sites } => PairStatus::Same { relatedness, sites },
-        Verdict::Different { relatedness, sites } => PairStatus::Different { relatedness, sites },
-        Verdict::Inconclusive { why, sites } => PairStatus::Unsure {
+    outcome(match v {
+        Verdict::Same { relatedness, sites } => Outcome::Same { relatedness, sites },
+        Verdict::Different { relatedness, sites } => Outcome::Different { relatedness, sites },
+        Verdict::Inconclusive { why, sites } => Outcome::Unsure {
             why,
             sites: Some(sites),
         },
     })
 }
 
+// --- the genotype rule: somalier's verdict on two sketches (genotype.rs
+// tells the rule). Private: only pair_status reads a verdict.
+
+/// What two sketches say.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Verdict {
+    Same {
+        relatedness: f64,
+        sites: i128,
+    },
+    Different {
+        relatedness: f64,
+        sites: i128,
+    },
+    /// `why`: too few sites or hets, or the coverage differs.
+    Inconclusive {
+        sites: i128,
+        why: Unsure,
+    },
+}
+
+/// What the sites both inputs called say: `n` and `n - ibs2` of the pair's
+/// table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Joint {
+    sites: i128,
+    /// Sites whose two genotypes differ.
+    differ: i128,
+}
+
+impl Joint {
+    /// At least [`MIN_JOINT_DISCORDANCE`] of the sites differ.
+    fn mismatch(self) -> bool {
+        self.differ as f64 >= MIN_JOINT_DISCORDANCE * self.sites as f64
+    }
+
+    fn unsure(self) -> Unsure {
+        Unsure::Joint {
+            sites: i64::try_from(self.sites).unwrap_or(i64::MAX),
+            differ: i64::try_from(self.differ).unwrap_or(i64::MAX),
+        }
+    }
+}
+
+impl Verdict {
+    /// `relatedness` from the pair's table, `hets` the fewer of its two
+    /// sides' het counts, `joint` the sites both inputs called and how many
+    /// of them differ ([`from_pairs`] reads them from one table: `relate`
+    /// runs without `--unknown`, so its `n` is the joint count, and the
+    /// verdict's sites are those).
+    fn from_values(relatedness: f64, hets: i128, joint: Joint) -> Verdict {
+        let sites = joint.sites;
+        let unsure = |why| Verdict::Inconclusive { sites, why };
+        if sites < MIN_IDENTITY_SITES || !relatedness.is_finite() {
+            unsure(Unsure::Sites(sites))
+        } else if hets < MIN_IDENTITY_HETS {
+            unsure(Unsure::Hets(hets))
+        } else if relatedness >= SAME_PERSON && !joint.mismatch() {
+            Verdict::Same { relatedness, sites }
+        } else if relatedness < SAME_PERSON && joint.mismatch() {
+            Verdict::Different { relatedness, sites }
+        } else {
+            // A low score with no mismatch at the sites both called (one
+            // person's files with dropout), or a high one with a mismatch.
+            unsure(joint.unsure())
+        }
+    }
+
+    /// Why an inconclusive verdict could not decide; none for the others.
+    #[cfg(test)]
+    fn unsure(&self) -> Option<Unsure> {
+        match *self {
+            Verdict::Inconclusive { why, .. } => Some(why),
+            _ => None,
+        }
+    }
+}
+
+/// The figures of the one pair in a `somalier relate` pairs table.
+struct Row {
+    relatedness: f64,
+    n: i128,
+    ibs2: i128,
+    hets: i128,
+}
+
+fn read_row(text: &str) -> Result<Row, IdentityError> {
+    let mut lines = text.lines().filter(|l| !l.trim().is_empty());
+    let header = lines
+        .next()
+        .ok_or_else(|| IdentityError::Io("the somalier pairs table is empty".into()))?;
+    let cols: Vec<&str> = header.trim_start_matches('#').split('\t').collect();
+    let at = |name: &str| {
+        cols.iter().position(|c| *c == name).ok_or_else(|| {
+            IdentityError::Io(format!("the somalier pairs table has no '{name}' column"))
+        })
+    };
+    let (rel_at, n_at, ibs2_at) = (at("relatedness")?, at("n")?, at("ibs2")?);
+    let (ha_at, hb_at) = (at("hets_a")?, at("hets_b")?);
+    let rows: Vec<&str> = lines.collect();
+    if rows.len() != 1 {
+        return Err(IdentityError::Io(format!(
+            "the somalier pairs table has {} pairs; one was expected",
+            rows.len()
+        )));
+    }
+    let cells: Vec<&str> = rows[0].split('\t').collect();
+    let cell = |i: usize| {
+        cells
+            .get(i)
+            .copied()
+            .ok_or_else(|| IdentityError::Io("a short row in the somalier pairs table".into()))
+    };
+    let count = |i: usize, what: &str| -> Result<i128, IdentityError> {
+        cell(i)?.trim().parse().map_err(|_| {
+            IdentityError::Io(format!("an unreadable {what} in the somalier pairs table"))
+        })
+    };
+    Ok(Row {
+        relatedness: cell(rel_at)?.trim().parse().map_err(|_| {
+            IdentityError::Io("an unreadable relatedness in the somalier pairs table".into())
+        })?,
+        n: count(n_at, "site count")?,
+        ibs2: count(ibs2_at, "ibs2 count")?,
+        hets: count(ha_at, "het count")?.min(count(hb_at, "het count")?),
+    })
+}
+
+/// The verdict of the one pair in a `somalier relate` pairs table, made
+/// without `--unknown`: `n` counts the sites both inputs called.
+fn from_pairs(text: &str) -> Result<Verdict, IdentityError> {
+    let row = read_row(text)?;
+    Ok(Verdict::from_values(
+        row.relatedness,
+        row.hets,
+        Joint {
+            sites: row.n,
+            differ: row.n - row.ibs2,
+        },
+    ))
+}
+
+/// A pair of kinds `a` and `b` with a variants-only VCF among them whose
+/// verdict found fewer called sites than [`MIN_IDENTITY_SITES`]: the count.
+/// Such a pair is not checked, never verified on thin evidence and never
+/// refused for it. The minimum is og's: somalier 0.3.7 sets none (its
+/// README and `relate.nim` give only the per-site `--min-depth` 7 and
+/// `--min-ab` 0.3).
+fn thin(v: &Verdict, a: Kind, b: Kind) -> Option<i128> {
+    match v {
+        Verdict::Inconclusive {
+            why: Unsure::Sites(n),
+            ..
+        } if (a == Kind::Vcf || b == Kind::Vcf) && *n < MIN_IDENTITY_SITES => Some(*n),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     const HEAD: &str = "#sample_a\tsample_b\trelatedness\tibs0\tibs2\tconcordance\thets_a\thets_b\thets_ab\tshared_hets\thom_alts_a\thom_alts_b\tshared_hom_alts\tn\tx_ibs0\tx_ibs2\texpected_relatedness\n";
 
@@ -118,7 +315,7 @@ mod tests {
         format!("{HEAD}a\tb\t{rel}\t0\t{n}\t1\t2000\t2000\t1\t1\t1\t1\t1\t{n}\t0\t0\t-1\n")
     }
 
-    fn of(kinds: (Kind, Kind), t: &str) -> PairStatus {
+    fn of(kinds: (Kind, Kind), t: &str) -> Outcome {
         pair_status(Evidence {
             own: false,
             kinds,
@@ -126,6 +323,7 @@ mod tests {
             table: Some(t),
         })
         .unwrap()
+        .outcome()
     }
 
     #[test]
@@ -136,17 +334,17 @@ mod tests {
         for kinds in [(Vcf, Vcf), (Vcf, Dense), (Dense, Vcf)] {
             assert_eq!(
                 of(kinds, &table(1.0, 999)),
-                PairStatus::NotChecked(Caveat::Thin(999))
+                Outcome::NotChecked(Caveat::Thin(999))
             );
             assert!(matches!(
                 of(kinds, &table(1.0, 1000)),
-                PairStatus::Same { sites: 1000, .. }
+                Outcome::Same { sites: 1000, .. }
             ));
         }
         // Two dense inputs at 999: unsure, never not checked.
         assert_eq!(
             of((Dense, Dense), &table(1.0, 999)),
-            PairStatus::Unsure {
+            Outcome::Unsure {
                 why: Unsure::Sites(999),
                 sites: Some(999)
             }
@@ -166,14 +364,15 @@ mod tests {
                 table: None,
             })
             .unwrap()
+            .outcome()
         };
         assert_eq!(
             e(false, (Kind::Chip, Kind::Chip), Pairing::Relate),
-            PairStatus::Chips
+            Outcome::Chips
         );
         assert_eq!(
             e(true, (Kind::Vcf, Kind::Dense), Pairing::NoSites),
-            PairStatus::NotChecked(Caveat::NoSites)
+            Outcome::NotChecked(Caveat::NoSites)
         );
         assert_eq!(
             e(
@@ -181,7 +380,7 @@ mod tests {
                 (Kind::Vcf, Kind::Dense),
                 Pairing::Cannot(Unsure::NoAnchor)
             ),
-            PairStatus::Unsure {
+            Outcome::Unsure {
                 why: Unsure::NoAnchor,
                 sites: None
             }
@@ -196,170 +395,233 @@ mod tests {
             .is_err()
         );
     }
+}
 
-    /// The source of a function: from its `fn NAME(` line to the next line
-    /// that closes it at the same indent.
-    fn body<'a>(src: &'a str, name: &str) -> &'a str {
-        let open = format!("fn {name}(");
-        let at = src
-            .find(&open)
-            .unwrap_or_else(|| panic!("no fn {name} in the source"));
-        let line_start = src[..at].rfind('\n').map_or(0, |i| i + 1);
-        let indent = &src[line_start..at];
-        let indent = &indent[..indent.len() - indent.trim_start().len()];
-        let close = format!("\n{indent}}}\n");
-        let end = src[at..].find(&close).map_or(src.len(), |i| at + i);
-        &src[at..end]
+/// The verdict a pairs table gives, before the thin rule.
+#[cfg(test)]
+mod verdict_tests {
+    use super::*;
+    use crate::genotype::Kind;
+
+    /// A pairs table as somalier 0.3.7 writes it (relate.nim:177), of
+    /// files that cover the same sites: the share of sites with equal
+    /// genotypes follows the relatedness.
+    fn pairs(rel: &str, n: &str) -> String {
+        let r = rel.parse::<f64>().map_or(0.0, |r| r.clamp(0.0, 1.0));
+        let n_sites = n.parse::<f64>().unwrap_or(0.0);
+        let ibs2 = (n_sites * (0.5 + 0.5 * r)).round() as i64;
+        table(rel, n, 2000, 2010, ibs2)
     }
 
-    /// What only this file (and `genotype.rs`, which defines them) may
-    /// do: read a pairs table into a verdict, apply the thin rule, or
-    /// match a verdict. `chips_share` keys a decision too, so evidence.rs
-    /// may call it for the key, never for a status.
-    const ONLY_HERE: [&str; 9] = [
-        "from_pairs(",
-        "genotype::thin(",
-        "from_values(",
-        "Gt::Same",
-        "Gt::Different",
-        "Gt::Inconclusive",
-        "Verdict::Same",
-        "Verdict::Different",
-        "Verdict::Inconclusive",
-    ];
-
-    /// The code paths that write a pair status, and what each must hold:
-    /// a call of [`pair_status`], or (`unshared`, the cohort's path for two
-    /// rows with no shared label) the status `decide_one` read from it, as
-    /// its parameter.
-    const CONSUMERS: [(&str, &str, &str); 4] = [
-        ("bind.rs", "bind", "pair_status("),
-        ("cohort.rs", "decide_one", "pair_status("),
-        ("cohort.rs", "unshared", "status: PairStatus"),
-        ("cli.rs", "compare", "pair_status("),
-    ];
-
-    /// Code lines only: comment lines and each `#[cfg(test)] mod` block
-    /// are blanked, so a finding keeps its line number and code after a
-    /// test module is still read. A `#[cfg(test)]` on anything but a
-    /// module stays in: the guard reads it as code.
-    fn code(text: &str) -> String {
-        const TEST: &str = "#[cfg(test)]";
-        let mut kept = String::new();
-        let mut rest = text;
-        while let Some(at) = rest.find(TEST) {
-            let after = &rest[at..];
-            let item = after[TEST.len()..].trim_start();
-            let open = after.find('{');
-            if !item.starts_with("mod ") || open.is_none() {
-                kept.push_str(&rest[..at + TEST.len()]);
-                rest = &rest[at + TEST.len()..];
-                continue;
-            }
-            let open = open.unwrap_or(0);
-            let mut depth = 0usize;
-            let mut end = after.len();
-            for (i, c) in after[open..].char_indices() {
-                match c {
-                    '{' => depth += 1,
-                    '}' => {
-                        depth -= 1;
-                        if depth == 0 {
-                            end = open + i + 1;
-                            break;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            kept.push_str(&rest[..at]);
-            kept.push_str(&"\n".repeat(after[..end].matches('\n').count()));
-            rest = &after[end..];
-        }
-        kept.push_str(rest);
-        kept.lines()
-            .map(|l| {
-                if l.trim_start().starts_with("//") {
-                    ""
-                } else {
-                    l
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-
-    /// Every finding of the guard over `dir`: a line outside this file and
-    /// genotype.rs that does what only this file may, and a consumer that
-    /// does not call [`pair_status`].
-    fn guard(dir: &Path) -> Vec<String> {
-        let mut found = Vec::new();
-        let mut files: Vec<_> = std::fs::read_dir(dir)
-            .unwrap()
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|x| x == "rs"))
-            .collect();
-        files.sort();
-        for p in &files {
-            let name = p.file_name().unwrap().to_string_lossy().into_owned();
-            if name == "pair.rs" || name == "genotype.rs" {
-                continue;
-            }
-            let text = code(&std::fs::read_to_string(p).unwrap());
-            for (n, line) in text.lines().enumerate() {
-                for t in ONLY_HERE {
-                    if line.contains(t) {
-                        found.push(format!("{name}:{}: {t} outside pair_status", n + 1));
-                    }
-                }
-                if line.contains("chips_share(") && name != "evidence.rs" {
-                    found.push(format!(
-                        "{name}:{}: chips_share( outside pair_status",
-                        n + 1
-                    ));
-                }
-            }
-        }
-        for (file, f, needle) in CONSUMERS {
-            let text = code(&std::fs::read_to_string(dir.join(file)).unwrap());
-            let part = if f == "compare" {
-                // The verb's branch in `run`.
-                let at = text.find("verb == \"compare\"").expect("the compare verb");
-                let end = text[at..]
-                    .find("return Ok(());")
-                    .map_or(text.len(), |i| at + i);
-                &text[at..end]
-            } else {
-                body(&text, f)
-            };
-            if !part.contains(needle) {
-                found.push(format!(
-                    "{file}: {f} does not read its status from pair_status"
-                ));
-            }
-        }
-        found
+    fn table(rel: &str, n: &str, hets_a: i64, hets_b: i64, ibs2: i64) -> String {
+        format!(
+            "#sample_a\tsample_b\trelatedness\tibs0\tibs2\tconcordance\thets_a\thets_b\thets_ab\tshared_hets\thom_alts_a\thom_alts_b\tshared_hom_alts\tn\tx_ibs0\tx_ibs2\texpected_relatedness\n\
+             a\tb\t{rel}\t0\t{ibs2}\t0.99\t{hets_a}\t{hets_b}\t{}\t{}\t900\t905\t899\t{n}\t0\t200\t-1\n",
+            hets_a + hets_b,
+            hets_a.min(hets_b)
+        )
     }
 
     #[test]
-    fn the_guard_skips_test_modules_only() {
-        let t = "fn a() {}\n#[cfg(test)]\nmod tests {\n    fn b() { from_pairs(x) }\n}\nfn c() { from_pairs(y) }\n// from_pairs(z)\n";
-        let c = code(t);
-        assert!(!c.contains("from_pairs(x)") && !c.contains("from_pairs(z)"));
-        // Line 6 is still line 6: findings keep the file's numbers.
-        assert_eq!(c.lines().nth(5), Some("fn c() { from_pairs(y) }"));
-        // A test attribute on anything but a module is read as code.
-        assert!(code("#[cfg(test)]\nfn d() { from_pairs(w) }\n").contains("from_pairs(w)"));
-    }
-
-    #[test]
-    fn every_pair_status_comes_from_pair_status() {
-        let found = guard(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
-        assert!(
-            found.is_empty(),
-            "a pair status written without pair_status:\n{}",
-            found.join("\n")
+    fn a_mismatch_needs_sites_both_inputs_called() {
+        // One person: the sites both inputs called agree.
+        let one = table("0.99", "1400", 700, 700, 1386);
+        assert!(matches!(from_pairs(&one).unwrap(), Verdict::Same { .. }));
+        // Two unrelated people: the sites both called disagree.
+        let distinct = table("0.1", "5000", 1600, 1700, 2900);
+        assert!(matches!(
+            from_pairs(&distinct).unwrap(),
+            Verdict::Different { .. }
+        ));
+        // Siblings differ at about 30% of them: still two people.
+        let sib = table("0.5", "6000", 2400, 2380, 4200);
+        assert!(matches!(
+            from_pairs(&sib).unwrap(),
+            Verdict::Different { .. }
+        ));
+        // Too few sites both called: cannot tell, whatever they say.
+        let few = table("0.1", "900", 1600, 1700, 400);
+        assert_eq!(from_pairs(&few).unwrap().unsure(), Some(Unsure::Sites(900)));
+        // A score of one person over sites that differ: cannot tell.
+        let high = table("0.95", "5000", 2000, 2000, 2900);
+        assert!(matches!(
+            from_pairs(&high).unwrap().unsure(),
+            Some(Unsure::Joint { .. })
+        ));
+        // The line: 10% of at least 1,000 sites both called.
+        let j = |sites, differ| Joint { sites, differ };
+        assert!(matches!(
+            Verdict::from_values(0.5, 1000, j(1000, 100)),
+            Verdict::Different { .. }
+        ));
+        assert!(matches!(
+            Verdict::from_values(0.5, 1000, j(1000, 99)),
+            Verdict::Inconclusive { .. }
+        ));
+        assert_eq!(
+            Verdict::from_values(0.5, 1000, j(999, 500)).unsure(),
+            Some(Unsure::Sites(999))
         );
+        // A score that is not a number never decides, at any count.
+        assert_eq!(
+            Verdict::from_values(f64::NAN, 1000, j(5000, 0)).unsure(),
+            Some(Unsure::Sites(5000))
+        );
+        assert!(matches!(
+            Verdict::from_values(0.95, 1000, j(1000, 99)),
+            Verdict::Same { .. }
+        ));
+        assert_eq!(MIN_JOINT_DISCORDANCE, 0.1);
+    }
+
+    #[test]
+    fn the_fixtures_are_one_person_a_parent_and_a_stranger() {
+        // One person differs at 1.5%
+        // of the sites, a parent at 53%, an unrelated person at 71%.
+        let read = |f: &str| {
+            std::fs::read_to_string(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/data")
+                    .join(f),
+            )
+            .unwrap()
+        };
+        assert!(matches!(
+            from_pairs(&read("same.pairs.tsv")).unwrap(),
+            Verdict::Same { .. }
+        ));
+        for f in ["parent.pairs.tsv", "unrelated.pairs.tsv"] {
+            assert!(
+                matches!(from_pairs(&read(f)).unwrap(), Verdict::Different { .. }),
+                "{f}"
+            );
+        }
+    }
+
+    fn from_pairs_one(t: &str) -> Result<Verdict, IdentityError> {
+        from_pairs(t)
+    }
+
+    #[test]
+    fn one_person_relatives_and_strangers() {
+        assert!(matches!(
+            from_pairs_one(&pairs("0.98", "6412")).unwrap(),
+            Verdict::Same { .. }
+        ));
+        // First-degree relatives are different persons.
+        assert!(matches!(
+            from_pairs_one(&pairs("0.49", "6412")).unwrap(),
+            Verdict::Different { .. }
+        ));
+        assert!(matches!(
+            from_pairs_one(&pairs("0.02", "6412")).unwrap(),
+            Verdict::Different { .. }
+        ));
+    }
+
+    #[test]
+    fn under_a_thousand_sites_cannot_tell() {
+        assert_eq!(
+            from_pairs_one(&pairs("1.0", "412")).unwrap(),
+            Verdict::Inconclusive {
+                sites: 412,
+                why: Unsure::Sites(412)
+            }
+        );
+        assert!(matches!(
+            from_pairs_one(&pairs("0.95", "1000")).unwrap(),
+            Verdict::Same { .. }
+        ));
+        assert!(matches!(
+            from_pairs_one(&pairs("nan", "5000")).unwrap(),
+            Verdict::Inconclusive { .. }
+        ));
+    }
+
+    #[test]
+    fn the_het_floor_decides_what_n_cannot() {
+        // Enough sites both called, but one side holds no het there.
+        let t = |hets_b: &str| {
+            format!(
+                "#sample_a\tsample_b\trelatedness\tibs0\tibs2\tconcordance\thets_a\thets_b\thets_ab\tshared_hets\thom_alts_a\thom_alts_b\tshared_hom_alts\tn\tx_ibs0\tx_ibs2\texpected_relatedness\n\
+                 a\tb\t0.05\t3000\t9000\t0.5\t6100\t{hets_b}\t6100\t0\t3000\t0\t0\t17766\t0\t0\t-1\n"
+            )
+        };
+        let v = from_pairs_one(&t("0")).unwrap();
+        assert_eq!(
+            v,
+            Verdict::Inconclusive {
+                sites: 17766,
+                why: Unsure::Hets(0)
+            }
+        );
+        assert_eq!(v.unsure(), Some(Unsure::Hets(0)));
+        assert_eq!(MIN_IDENTITY_HETS, 500);
+        assert_eq!(
+            from_pairs_one(&t("499")).unwrap().unsure(),
+            Some(Unsure::Hets(499))
+        );
+        assert!(matches!(
+            from_pairs_one(&t("500")).unwrap(),
+            Verdict::Different { .. }
+        ));
+        assert_eq!(
+            from_pairs_one(&pairs("1.0", "412")).unwrap().unsure(),
+            Some(Unsure::Sites(412))
+        );
+    }
+
+    /// The minimum of called sites, at its edge: one fewer leaves a pair
+    /// with a variants-only VCF not checked, the minimum checks it. A dense
+    /// pair is never thin: it is inconclusive, as before.
+    #[test]
+    fn a_vcf_pair_under_the_minimum_of_called_sites_is_thin() {
+        use Kind::*;
+        let at =
+            |n: i64| from_pairs(&table("0.99", &n.to_string(), 600, 600, n - n / 100)).unwrap();
+        let under = at(999);
+        let edge = at(1000);
+        assert_eq!(MIN_IDENTITY_SITES, 1000);
+        for (a, b) in [(Vcf, Dense), (Dense, Vcf), (Vcf, Vcf)] {
+            assert_eq!(thin(&under, a, b), Some(999), "{a:?} {b:?}");
+            assert_eq!(thin(&edge, a, b), None, "{a:?} {b:?}");
+        }
+        assert!(matches!(edge, Verdict::Same { .. }), "{edge:?}");
+        assert_eq!(thin(&under, Dense, Dense), None);
+        assert_eq!(under.unsure(), Some(Unsure::Sites(999)));
+        // Too few hets is not thin: the sites were there.
+        let hets = from_pairs(&table("0.99", "2000", 100, 100, 1990)).unwrap();
+        assert_eq!(thin(&hets, Vcf, Dense), None);
+    }
+
+    #[test]
+    fn the_cutoffs_are_the_sample_qc_ones() {
+        assert_eq!(SAME_PERSON, 0.9);
+        assert_eq!(MIN_IDENTITY_SITES, 1000);
+        let joint = Joint {
+            sites: 1000,
+            differ: 300,
+        };
+        let agree = Joint {
+            sites: 1000,
+            differ: 10,
+        };
+        assert!(matches!(
+            Verdict::from_values(0.9, 500, agree),
+            Verdict::Same { .. }
+        ));
+        assert!(matches!(
+            Verdict::from_values(0.8999, 500, joint),
+            Verdict::Different { .. }
+        ));
+    }
+
+    #[test]
+    fn a_table_without_one_pair_is_an_error() {
+        let head = pairs("1", "2000");
+        let only_header = head.lines().next().unwrap();
+        assert!(from_pairs(only_header).is_err());
+        assert!(from_pairs("").is_err());
+        assert!(from_pairs("#sample_a\tsample_b\nx\ty\n").is_err());
     }
 }

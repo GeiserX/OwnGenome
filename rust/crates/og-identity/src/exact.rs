@@ -5,21 +5,24 @@
 //! that starts at the site with REF and the first ALT equal to the site's
 //! two alleles in either order, and otherwise keeps the first "gVCF-like"
 //! record it met (one allele, or an ALT that is `.` or symbolic, `<...>`).
-//! When the header declares AD and that record gives none, `MIN_DP` or `DP`
-//! becomes the reference depth: a hom-ref genotype. In a gVCF that record
-//! is a reference block, and the genotype is right. In a VCF that lists
-//! only its variant calls it is not: a PASS `<DEL>` spanning panel sites
-//! turns each of them into a hom-ref call the file never made, and two
-//! such files share sites neither called.
+//! When the header declares AD and the record it took gives none, it reads
+//! `MIN_DP` or `DP` as the reference depth of a gVCF-like record: a
+//! hom-ref genotype. In a gVCF that record is a reference block, and the
+//! genotype is right. In a VCF that lists only its variant calls it is
+//! not: a PASS `<DEL>` spanning panel sites, or a record whose second ALT
+//! is symbolic and whose sample has no GT and no AD, turns into a hom-ref
+//! call the file never made, and two such files share sites neither
+//! called.
 //!
 //! [`exact_sketch`] runs after `somalier extract` on every VCF without
-//! reference blocks ([`crate::header::Format::Vcf`]): it zeroes each site of
-//! the sketch for which the VCF holds no exact record, by somalier's own
-//! rule, and marks the name the sketch stores ([`MARK`] after the plan's
-//! prefix). `bind` refuses a VCF's sketch without the mark, and a pairs
-//! table that names another sketch, so a comparison made on the raw
-//! sketch never decides anything. Counts at exact records stay as
-//! somalier read them.
+//! reference blocks ([`crate::header::Format::Vcf`]). It keeps the counts
+//! of a panel site only when the record somalier reads there is an exact
+//! call (`exact_call`), zeroes every other site, and marks the name the
+//! sketch stores ([`MARK`] after the plan's prefix). The rule is positive:
+//! a site counts for what its record holds, never for what somalier
+//! filled in. `bind` refuses a VCF's sketch without the mark, and a pairs
+//! table whose input name lacks it, so a comparison made on the raw
+//! sketch never decides anything.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -99,15 +102,76 @@ fn write(s: &Sketch) -> Result<Vec<u8>, IdentityError> {
 /// A locus: contig and 1-based position.
 type Locus = (String, u64);
 
-/// The loci of `vcf` at panel sites, each with the `(REF, first ALT)` of
-/// every record that starts there.
+/// One record of the VCF that starts at a panel site: what [`exact_call`]
+/// reads of it.
+struct Rec {
+    re: String,
+    alts: Vec<String>,
+    filter: String,
+    /// The sample's GT has every allele called.
+    called: bool,
+}
+
+/// An allele written out as bases: never symbolic (`<DEL>`), a spanning
+/// deletion (`*`), a missing allele (`.`) or a breakend.
+fn bases(allele: &str) -> bool {
+    !allele.is_empty()
+        && allele
+            .bytes()
+            .all(|c| matches!(c.to_ascii_uppercase(), b'A' | b'C' | b'G' | b'T' | b'N'))
+}
+
+/// Whether the records starting at a panel site whose alleles are `re` and
+/// `alt` (the sites file's REF and ALT) hold its exact call. The record
+/// somalier reads is the first whose REF and first ALT are the site's
+/// alleles in either order (`get_variant`). It is the exact call when its
+/// FILTER is `PASS` or `.`, its REF and first ALT are the site's REF and
+/// ALT in that order, every allele it lists is written out as bases, and
+/// the sample's GT has no missing allele. A record with more ALTs counts
+/// when its first ALT is the site's: somalier reads that one.
+fn exact_call(recs: &[Rec], re: &str, alt: &str) -> bool {
+    let read = recs.iter().find(|r| {
+        r.alts
+            .first()
+            .is_some_and(|first| (r.re == re && first == alt) || (r.re == alt && first == re))
+    });
+    read.is_some_and(|r| {
+        (r.filter == "PASS" || r.filter == ".")
+            && r.re == re
+            && r.alts[0] == alt
+            && bases(&r.re)
+            && r.alts.iter().all(|a| bases(a))
+            && r.called
+    })
+}
+
+/// Whether the GT of the first sample of a record, by its FORMAT, has
+/// every allele called.
+fn gt_called(format: Option<&str>, sample: Option<&str>) -> bool {
+    let (Some(format), Some(sample)) = (format, sample) else {
+        return false;
+    };
+    let Some(at) = format.split(':').position(|k| k == "GT") else {
+        return false;
+    };
+    let Some(gt) = sample.split(':').nth(at) else {
+        return false;
+    };
+    !gt.is_empty()
+        && gt
+            .split(['/', '|'])
+            .all(|a| !a.is_empty() && a.bytes().all(|c| c.is_ascii_digit()))
+}
+
+/// The records of `vcf` that start at panel sites, by locus, in file
+/// order.
 fn records_at(
     vcf: &Path,
     loci: &BTreeSet<Locus>,
-) -> Result<BTreeMap<Locus, Vec<(String, String)>>, IdentityError> {
+) -> Result<BTreeMap<Locus, Vec<Rec>>, IdentityError> {
     let fail = |e: std::io::Error| IdentityError::Io(format!("cannot read the VCF: {e}"));
     let r = og_io::open(vcf).map_err(fail)?;
-    let mut out: BTreeMap<Locus, Vec<(String, String)>> = BTreeMap::new();
+    let mut out: BTreeMap<Locus, Vec<Rec>> = BTreeMap::new();
     for line in r.lines() {
         let line = line.map_err(fail)?;
         if line.starts_with('#') || line.is_empty() {
@@ -123,17 +187,24 @@ fn records_at(
             continue;
         };
         let key = (chrom.to_owned(), pos);
-        if loci.contains(&key) {
-            let first = alt.split(',').next().unwrap_or("").to_owned();
-            out.entry(key).or_default().push((re.to_owned(), first));
+        if !loci.contains(&key) {
+            continue;
         }
+        let (_qual, filter, _info, format, sample) =
+            (f.next(), f.next(), f.next(), f.next(), f.next());
+        out.entry(key).or_default().push(Rec {
+            re: re.to_owned(),
+            alts: alt.split(',').map(str::to_owned).collect(),
+            filter: filter.unwrap_or("").to_owned(),
+            called: gt_called(format, sample),
+        });
     }
     Ok(out)
 }
 
 /// Zeroes each site of `sketch` (made by `somalier extract` from `vcf` with
-/// the sites file `sites`) at which `vcf` holds no record somalier would
-/// take as the site's exact call, and marks its stored name after
+/// the sites file `sites`) at which the record somalier reads is not an
+/// exact call (`exact_call`), and marks its stored name after
 /// `prefix`. Returns how many sites held counts and were zeroed. A sketch
 /// marked already is made again the same way.
 pub fn exact_sketch(
@@ -171,10 +242,9 @@ pub fn exact_sketch(
     let found = records_at(vcf, &loci)?;
     let mut zeroed = 0;
     for ((chrom, pos, a, b), count) in ordered.iter().zip(s.counts.iter_mut()) {
-        let exact = found.get(&(chrom.clone(), *pos)).is_some_and(|recs| {
-            recs.iter()
-                .any(|(re, alt)| (re == a && alt == b) || (re == b && alt == a))
-        });
+        let exact = found
+            .get(&(chrom.clone(), *pos))
+            .is_some_and(|recs| exact_call(recs, a, b));
         if !exact && *count != [0, 0, 0] {
             *count = [0, 0, 0];
             zeroed += 1;
@@ -233,13 +303,13 @@ mod tests {
         let counts = [[10, 10, 0], [20, 0, 0], [0, 20, 0], [10, 10, 0]];
         fs::write(&k, sketch_bytes("og-p-S", [3, 1, 0], &counts)).unwrap();
         let n = exact_sketch(&d.join("in.vcf"), &d.join("sites.vcf"), &k, "og-p-").unwrap();
-        assert_eq!(n, 2);
+        assert_eq!(n, 3);
         let s = read(&fs::read(&k).unwrap()).unwrap();
         assert_eq!(s.name, "og-p-exact-S");
         assert_eq!(
             s.counts,
-            [[10, 10, 0], [0, 0, 0], [0, 20, 0], [0, 0, 0]],
-            "chr1:200 (the deletion) and chrX:10 (another allele) are zeroed"
+            [[10, 10, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]],
+            "chr1:200 (the deletion), chr2:50 (REF and ALT swapped) and chrX:10 (another allele) are zeroed"
         );
         // Again: the same bytes, one mark.
         assert_eq!(
@@ -252,5 +322,58 @@ mod tests {
         fs::write(&k, sketch_bytes("og-p-S", [4, 0, 0], &counts)).unwrap();
         assert!(exact_sketch(&d.join("in.vcf"), &d.join("sites.vcf"), &k, "og-p-").is_err());
         let _ = fs::remove_dir_all(&d);
+    }
+
+    /// One record shape at a panel site C>T, and whether its counts stay.
+    fn kept(records: &[&str]) -> bool {
+        let recs: Vec<Rec> = records
+            .iter()
+            .map(|l| {
+                let f: Vec<&str> = l.split('\t').collect();
+                Rec {
+                    re: f[0].to_owned(),
+                    alts: f[1].split(',').map(str::to_owned).collect(),
+                    filter: f[2].to_owned(),
+                    called: gt_called(f.get(3).copied(), f.get(4).copied()),
+                }
+            })
+            .collect();
+        exact_call(&recs, "C", "T")
+    }
+
+    /// The positive rule, one condition at a time: a site counts only when
+    /// the record somalier reads passes, is called, lists the panel's REF
+    /// and ALT in order, and holds no allele that is not bases.
+    #[test]
+    fn a_site_counts_only_for_an_exact_called_record() {
+        // Counts: an exact called record, with FILTER PASS or '.'.
+        assert!(kept(&["C\tT\tPASS\tGT:AD\t0/1:10,10"]));
+        assert!(kept(&["C\tT\t.\tGT\t1|1"]));
+        assert!(kept(&["C\tT\tPASS\tGT\t1"]), "a haploid call is called");
+        // Counts: more ALTs written out as bases, the panel's ALT first,
+        // as somalier reads it.
+        assert!(kept(&["C\tT,G\tPASS\tGT\t1/2"]));
+        // Zeroed: a FILTERed record, even when a PASS one comes after it
+        // (somalier reads the first).
+        assert!(!kept(&["C\tT\tLowQual\tGT\t0/1"]));
+        assert!(!kept(&["C\tT\tLowQual\tGT\t0/1", "C\tT\tPASS\tGT\t0/1"]));
+        // Zeroed: no called GT (rv61's depth fallback has neither GT nor
+        // AD), a half-called GT, or no GT at all.
+        assert!(!kept(&["C\tT\tPASS\tGT\t./."]));
+        assert!(!kept(&["C\tT\tPASS\tGT\t0/."]));
+        assert!(!kept(&["C\tT\tPASS\tDP\t30"]));
+        assert!(!kept(&["C\tT\tPASS"]));
+        // Zeroed: a symbolic, spanning or missing allele anywhere in the
+        // record, even after the panel's ALT.
+        assert!(!kept(&["C\tT,<DEL>\tPASS\tGT:DP\t./.:30"]));
+        assert!(!kept(&["C\tT,<DEL>\tPASS\tGT\t0/1"]));
+        assert!(!kept(&["C\tT,*\tPASS\tGT\t0/1"]));
+        assert!(!kept(&["C\t<NON_REF>\tPASS\tGT\t0/0"]));
+        // Zeroed: the panel's ALT second (somalier reads no exact call),
+        // REF and ALT swapped, another allele, or nothing at the site.
+        assert!(!kept(&["C\tG,T\tPASS\tGT\t1/2"]));
+        assert!(!kept(&["T\tC\tPASS\tGT\t0/1"]));
+        assert!(!kept(&["C\tG\tPASS\tGT\t0/1"]));
+        assert!(!kept(&[]));
     }
 }

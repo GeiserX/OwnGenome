@@ -9,8 +9,9 @@ use std::path::{Path, PathBuf};
 
 use og_identity::bind::{self, Evidence, Policy, Request, Status};
 use og_identity::evidence;
-use og_identity::genotype::{self, Kind, Method, Verdict as Gt};
+use og_identity::genotype::{self, Kind, Method};
 use og_identity::label::{Role, Verdict};
+use og_identity::pair::{self, Outcome, pair_status};
 use og_identity::record::{self, Binding, PRIVATE_DIR};
 use og_identity::{IdentityError, Unsure};
 
@@ -476,25 +477,35 @@ fn a_new_vendor_label_becomes_a_logged_alias() {
 
 #[test]
 fn compare_reads_one_person_a_relative_a_stranger_and_too_few_sites() {
+    // The status of two dense inputs, as `og identity compare` reads it:
+    // only pair_status turns a pairs table into a status.
+    let of = |f: &str| {
+        let t = data(f);
+        pair_status(pair::Evidence {
+            own: true,
+            kinds: (Kind::Dense, Kind::Dense),
+            pairing: genotype::Pairing::Relate,
+            table: Some(&t),
+        })
+        .unwrap()
+        .outcome()
+    };
     assert!(matches!(
-        genotype::from_pairs(&data("same.pairs.tsv")).unwrap(),
-        Gt::Same { sites: 6412, .. }
+        of("same.pairs.tsv"),
+        Outcome::Same { sites: 6412, .. }
     ));
     // A parent is about 0.5: a different person.
+    assert!(matches!(of("parent.pairs.tsv"), Outcome::Different { .. }));
     assert!(matches!(
-        genotype::from_pairs(&data("parent.pairs.tsv")).unwrap(),
-        Gt::Different { .. }
-    ));
-    assert!(matches!(
-        genotype::from_pairs(&data("unrelated.pairs.tsv")).unwrap(),
-        Gt::Different { .. }
+        of("unrelated.pairs.tsv"),
+        Outcome::Different { .. }
     ));
     // 412 shared sites cannot tell, however high the relatedness.
     assert_eq!(
-        genotype::from_pairs(&data("thin.pairs.tsv")).unwrap(),
-        Gt::Inconclusive {
-            sites: 412,
-            why: Unsure::Sites(412)
+        of("thin.pairs.tsv"),
+        Outcome::Unsure {
+            why: Unsure::Sites(412),
+            sites: Some(412)
         }
     );
 }
@@ -2202,6 +2213,49 @@ fn bam_and_vcf(tag: &str) -> (Genome, PathBuf, String, PathBuf, String) {
     .unwrap();
     assert_eq!(o.status, Status::Verified);
     (g, fb, bh, fv, vh)
+}
+
+/// rvg93: a VCF compared on its raw sketch is refused whether or not the
+/// sketch itself is given: the input's name in every pairs table must carry
+/// the mark `og identity exact-sketch` adds.
+#[test]
+fn a_vcf_compared_on_its_raw_sketch_is_refused_with_or_without_the_sketch() {
+    let g = Genome::new("raw-vcf-sketch");
+    let bh = bam_header(&["S"]);
+    let fb = g.input("s.bam", &format!("{bh}reads"));
+    bind_now(
+        &req(&g, "S", Role::Bam, &fb, &bh),
+        &ev(Some(g.sketch("b.somalier")), &[]),
+    )
+    .unwrap();
+    let vh = vcf_header("S");
+    let fv = g.input("s.vcf", &format!("{vh}calls"));
+    let r = req(&g, "S", Role::Vcf, &fv, &vh);
+    let p = bind::plan(&r).unwrap();
+    // The raw sketch's name: the plan's prefix, no mark.
+    let raw = format!("{}input", p.sketch_prefix());
+    for given in [None, Some(g.sketch("v.somalier"))] {
+        let mut e = ev(given.clone(), &[("S", "same.pairs.tsv")]);
+        e.token = p.token.clone();
+        if let Some(s) = &given {
+            fs::write(s, sketch_bytes(&raw)).unwrap();
+        }
+        for c in &p.compare {
+            let anchor = record::sketch_id(c.sketch.as_ref().unwrap()).unwrap();
+            let text = e.pairs.get_mut(&c.with).unwrap();
+            *text = renamed(text, &raw, &anchor);
+        }
+        let err = bind::bind(&r, &e).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("the sketch of the VCF was not made exact"),
+            "sketch given: {}: {err}",
+            given.is_some()
+        );
+    }
+    // The same comparison on the marked sketch binds, sketch given or not.
+    let o = bind_now(&r, &ev(None, &[("S", "same.pairs.tsv")])).unwrap();
+    assert_eq!(o.status, Status::Verified);
 }
 
 #[test]

@@ -89,7 +89,7 @@ use crate::exact;
 use crate::genotype::{Kind, Pairing};
 use crate::header;
 use crate::label::{Role, Verdict};
-use crate::pair::{self, PairStatus, pair_status};
+use crate::pair::{self, Outcome, pair_status};
 use crate::record;
 
 pub const USAGE: &str = "usage: og identity plan --genome-dir DIR --sample S --role bam|cram|vcf|gvcf --input FILE [--header FILE] [--roster FILE]
@@ -101,7 +101,7 @@ pub const USAGE: &str = "usage: og identity plan --genome-dir DIR --sample S --r
        og identity cohort decide --genome-dir DIR --roster FILE --sites FILE|--no-sites --token T [--pairs A:B=PAIRS.tsv]...
                         [--allow-unverified]
        og identity compare PAIRS.tsv
-       og identity exact-sketch --input VCF --sites FILE --sketch FILE --prefix P
+       og identity exact-sketch --input VCF --sites FILE --sketch FILE --prefix P [--row N] [--column C]
        og identity cpsr-id NAME
        og identity roster FILE
        og identity anchor-role --genome-dir DIR --sample S
@@ -154,13 +154,12 @@ fn parse(verb: &str, args: &[String]) -> Result<Args, String> {
             "--sample" => a.sample = Some(v),
             // Where the input sits, for the messages: the samplesheet row
             // (else its place in --roster) and column (else the role).
-            "--row" if verb == "format" => {
-                a.row = Some(
-                    v.parse()
-                        .map_err(|_| format!("--row needs a number, not '{v}'"))?,
-                );
+            "--row" if matches!(verb, "format" | "exact-sketch") => {
+                a.row = Some(v.parse().map_err(|_| "--row needs a number".to_owned())?);
             }
-            "--column" if matches!(verb, "plan" | "bind" | "format") => a.column = Some(v),
+            "--column" if matches!(verb, "plan" | "bind" | "format" | "exact-sketch") => {
+                a.column = Some(v)
+            }
             "--role" => {
                 a.role = Some(Role::parse(&v).ok_or_else(|| format!("unknown role '{v}'"))?);
             }
@@ -183,14 +182,16 @@ fn parse(verb: &str, args: &[String]) -> Result<Args, String> {
             "--pairs" if verb == "bind" || verb == "cohort decide" => {
                 let (s, f) = v
                     .split_once('=')
-                    .ok_or_else(|| format!("{flag} needs SAMPLE=FILE, not '{v}'"))?;
+                    .ok_or_else(|| format!("{flag} needs SAMPLE=FILE"))?;
                 a.pairs.push((s.to_owned(), f.into()));
             }
             "--token" if verb == "bind" || verb == "cohort decide" => a.token = Some(v),
             "--allow-unverified" if verb != "cohort plan" => a.allow_unverified = true,
             "--no-sites" => a.no_sites = true,
             "--sites" => a.sites = Some(v.into()),
-            other => return Err(format!("unrecognized argument '{other}'")),
+            // The argument itself is never echoed: it may be a sample's name
+            // or a path.
+            _ => return Err(format!("unrecognized argument (argument {})", i + 1)),
         }
         i += 1;
     }
@@ -343,12 +344,25 @@ fn run(
                 "exact-sketch takes --input VCF --sites FILE --sketch FILE --prefix P".into(),
             ));
         };
-        if header::detect(input).map_err(Ok)?.0 != header::Format::Vcf {
-            return Err(Err(
-                "exact-sketch reads a VCF without reference blocks only".into(),
-            ));
+        // Every failure names the caller's row and column (--row,
+        // --column), never the file.
+        let at = crate::At {
+            row: a.row,
+            column: Some(a.column.clone().unwrap_or_else(|| "vcf".to_owned())),
+        };
+        let not_exact = |why: String| {
+            Ok(IdentityError::NotExact {
+                at: at.clone(),
+                why,
+            })
+        };
+        match header::detect(input) {
+            Ok((header::Format::Vcf, ..)) => {}
+            Ok(_) => return Err(not_exact("the file has reference blocks".into())),
+            Err(e) => return Err(not_exact(e.to_string())),
         }
-        let n = exact::exact_sketch(input, sites, sketch, prefix).map_err(Ok)?;
+        let n = exact::exact_sketch(input, sites, sketch, prefix)
+            .map_err(|e| not_exact(e.to_string()))?;
         let _ = writeln!(out, "zeroed\t{n}");
         return Ok(());
     }
@@ -367,13 +381,13 @@ fn run(
             table: Some(&text),
         })
         .map_err(Ok)?;
-        let (word, rel, sites) = match status {
-            PairStatus::Same { relatedness, sites } => ("same", format!("{relatedness:.4}"), sites),
-            PairStatus::Different { relatedness, sites } => {
+        let (word, rel, sites) = match status.outcome() {
+            Outcome::Same { relatedness, sites } => ("same", format!("{relatedness:.4}"), sites),
+            Outcome::Different { relatedness, sites } => {
                 ("different", format!("{relatedness:.4}"), sites)
             }
-            PairStatus::Unsure { sites, .. } => ("inconclusive", "NA".into(), sites.unwrap_or(0)),
-            PairStatus::Chips | PairStatus::NotChecked(_) => {
+            Outcome::Unsure { sites, .. } => ("inconclusive", "NA".into(), sites.unwrap_or(0)),
+            Outcome::Chips | Outcome::NotChecked(_) => {
                 unreachable!("two dense inputs, related")
             }
         };

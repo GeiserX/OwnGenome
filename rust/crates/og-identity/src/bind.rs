@@ -19,7 +19,7 @@
 //! - A comparison that ran and could not decide (too few sites or hets, a
 //!   chip VCF, a holder with no record) is refused unless the operator
 //!   overrides it. A variants-only VCF that shares too few called sites is
-//!   the exception: it is kept as not checked ([`genotype::thin`]).
+//!   the exception: it is kept as not checked ([`pair::pair_status`]).
 //! - Without somalier's sites file no comparison runs: the label rules
 //!   still apply, the input is accepted as not checked, and a WARNING says
 //!   how to turn the check on. A refusal needs a check that ran.
@@ -65,7 +65,7 @@ use crate::exact;
 use crate::genotype::{self, Kind, Method, Pairing, Side};
 use crate::header::{self, Format};
 use crate::label::{self, Role, Verdict};
-use crate::pair::{self, Caveat, PairStatus, pair_status};
+use crate::pair::{self, Caveat, pair_status};
 use crate::record::{self, Binding, Input, Settled, Stamp};
 
 /// What the run compares with and allows.
@@ -672,27 +672,30 @@ fn plan_record(req: &Request) -> Result<(Plan, Binding), IdentityError> {
 /// Refuses evidence not made under `p`: a sketch whose stored name does
 /// not carry the plan's token, and a pairs table that does not name the
 /// input's sketch and the planned anchor's. Only a comparison
-/// that runs reads a table.
+/// that runs reads a table. A VCF without reference blocks is compared at
+/// its exact panel calls only: its sketch must come from `og identity
+/// exact-sketch` ([`crate::exact`]), so the name it stores carries
+/// [`exact::MARK`], and so must the input's name in every table, whether
+/// or not the sketch itself was given.
 fn check_evidence(req: &Request, p: &Plan, ev: &Evidence) -> Result<(), IdentityError> {
     let prefix = p.sketch_prefix();
     let stale = |with: Option<Other>| IdentityError::Stale { at: req.at(), with };
+    let exact_only = matches!(p.kind, Kind::Vcf | Kind::Chip);
+    let marked = |id: &str| id[prefix.len()..].starts_with(exact::MARK);
+    let not_exact = || {
+        IdentityError::Io(format!(
+            "{}: the sketch of the VCF was not made exact (og identity exact-sketch after somalier extract), so somalier may have read genotypes the file never called; nothing was bound. Run the step again.",
+            req.at()
+        ))
+    };
     let input_id = match &ev.sketch {
         Some(s) => {
             let id = record::sketch_id(s)?;
             if !id.starts_with(&prefix) {
                 return Err(stale(None));
             }
-            // A VCF without reference blocks is compared at its exact
-            // panel calls only: its sketch must come from
-            // `og identity exact-sketch` ([`crate::exact`]), and every
-            // table must name that sketch, never the raw one.
-            if matches!(p.kind, Kind::Vcf | Kind::Chip)
-                && !id[prefix.len()..].starts_with(exact::MARK)
-            {
-                return Err(IdentityError::Io(format!(
-                    "{}: the sketch of the VCF was not made exact (og identity exact-sketch after somalier extract), so somalier may have read genotypes the file never called; nothing was bound. Run the step again.",
-                    req.at()
-                )));
+            if exact_only && !marked(&id) {
+                return Err(not_exact());
             }
             Some(id)
         }
@@ -711,12 +714,19 @@ fn check_evidence(req: &Request, p: &Plan, ev: &Evidence) -> Result<(), Identity
             continue;
         };
         let (a, b) = genotype::pair_names(text)?;
-        if !((is_input(&a) && b == anchor_id) || (is_input(&b) && a == anchor_id)) {
+        let input = if is_input(&a) && b == anchor_id {
+            a
+        } else if is_input(&b) && a == anchor_id {
+            b
+        } else {
             return Err(stale(Some(if c.own {
                 Other::Own
             } else {
                 req.other(&c.with)
             })));
+        };
+        if exact_only && !marked(&input) {
+            return Err(not_exact());
         }
     }
     Ok(())
@@ -785,10 +795,10 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
             pairing: c.pairing,
             table: table.map(String::as_str),
         })?;
-        match (c.own, status) {
+        match (c.own, status.outcome()) {
             // Two samples' chips share a placeholder with no comparison:
             // the one exception ([`genotype::chips_share`]).
-            (_, PairStatus::Chips) => {
+            (_, pair::Outcome::Chips) => {
                 notices.push(format!(
                     "NOTICE: {at}: the file's label is also a label of {whom}; both are chips, which no genotype check can compare, so it is kept as a shared label"
                 ));
@@ -796,16 +806,16 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
             }
             // Not checked: no sites file, or a variants-only VCF on too
             // few called sites. Never verified, never refused for it.
-            (_, PairStatus::NotChecked(caveat)) => kept.push((whom, caveat)),
-            (true, PairStatus::Same { .. }) => same_as_anchor = true,
-            (true, PairStatus::Different { relatedness, sites }) => {
+            (_, pair::Outcome::NotChecked(caveat)) => kept.push((whom, caveat)),
+            (true, pair::Outcome::Same { .. }) => same_as_anchor = true,
+            (true, pair::Outcome::Different { relatedness, sites }) => {
                 return Err(IdentityError::NotOnePerson {
                     at,
                     relatedness,
                     sites,
                 });
             }
-            (false, PairStatus::Same { relatedness, sites }) => {
+            (false, pair::Outcome::Same { relatedness, sites }) => {
                 return Err(IdentityError::SameAsOther {
                     at,
                     other: req.other(&c.with),
@@ -813,14 +823,14 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
                     sites,
                 });
             }
-            (false, PairStatus::Different { relatedness, sites }) => {
+            (false, pair::Outcome::Different { relatedness, sites }) => {
                 notices.push(format!(
                     "NOTICE: {at}: the file's label is also a label of {whom}; the genotypes show two people (relatedness {relatedness:.2} over {} sites), so it is kept as a shared label",
                     crate::thousands(sites)
                 ));
                 settled.push(settlement(c, "different"));
             }
-            (_, PairStatus::Unsure { why, .. }) => {
+            (_, pair::Outcome::Unsure { why, .. }) => {
                 if !req.policy.allow_unverified {
                     return Err(IdentityError::Unverified { at, other, why });
                 }

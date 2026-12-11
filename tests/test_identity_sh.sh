@@ -117,6 +117,9 @@ case "$1" in
       if [ "$nsites" -gt 0 ]; then printf '%-12.12s' "$body"; fi
       for ((i = 1; i < nsites; i++)); do printf '%-12s' ''; done
     } > "${dir}/${sm}.somalier"
+    # FAKE_SHORT=1: the sketch ends inside its header, as a broken write
+    # would leave it; og identity exact-sketch cannot read it.
+    if [ -n "${FAKE_SHORT:-}" ]; then head -c 5 "${dir}/${sm}.somalier" > "${dir}/x" && mv "${dir}/x" "${dir}/${sm}.somalier"; fi
     # Another file put in the input's place, or another reference in the
     # reference's, once it was read.
     [ -z "${SWAP_AFTER_EXTRACT:-}" ] || cp "$SWAP_AFTER_EXTRACT" "$input"
@@ -617,6 +620,15 @@ vcf "${WORK}/qf2.vcf" "${SENT}F" QF
 printf '##x=1\n' >> "${WORK}/qf2.vcf"
 FAKE_FAIL=relate row "${SENT}F" "${SENT}F" -- vcf "${WORK}/qf2.vcf" ""; sent
 row "${SENT}F" "${SENT}F" -- vcf "${WORK}/qf2.vcf"; sent
+# A sketch exact-sketch cannot read: the failure names the row and column
+# identity_check was given, never the file.
+vcf "${WORK}/qe.vcf" "${SENT}E" QE
+FAKE_SHORT=1 row "${SENT}E" "$(printf '%sA\n%sE' "$SENT" "$SENT")" -- vcf "${WORK}/qe.vcf" ""; sent
+if [ "$RC" -ne 0 ] && grep -qF "samplesheet row 2, column vcf: the sketch of the VCF could not be kept to its exact calls (" <<<"$OUT"; then
+  pass "a sketch exact-sketch cannot read is refused with the row and column"
+else
+  fail "a short sketch: rc=${RC}: ${OUT}"
+fi
 # Each path ran: the refusals and notices the rows above reach.
 missing=""
 for m in "the file's label is new" "is not the same person as the row's first input" \
@@ -626,7 +638,8 @@ for m in "the file's label is new" "is not the same person as the row's first in
     "they share 412 of the 1,000" "too few shared sites" "bound under the identity override" \
     "the run has no somalier sites file" "which carries the same label" \
     "was bound in a run without somalier's sites file" "changed while it was being checked" \
-    "somalier extract failed" "somalier relate failed" "takes each input as three words"; do
+    "somalier extract failed" "somalier relate failed" "takes each input as three words" \
+    "could not be kept to its exact calls"; do
   grep -qF "$m" <<<"$SENT_OUT" || missing="${missing} [${m}]"
 done
 if [ -z "$missing" ]; then
