@@ -4,7 +4,7 @@ setup:--strchive-data	mirrored	STRchive's two release files: fetch/ rows
 setup:--masked-reference	mirrored	GIAB's GRC exclusions BED: a fetch/ row
 setup:--viral-data	mirrored	the NCBI E-utilities FASTA of the pinned accessions: a fetch/ row
 setup:--chip-data	mirrored	Ensembl 116's GFF3: a fetch/ row
-setup:--sample-qc-data	mirrored	somalier's sites and VerifyBamID2's three panel files: fetch/ rows (their pins are constants of og-setup)
+setup:--sample-qc-data	mirrored	somalier's sites and VerifyBamID2's three panel files: fetch/ rows (their pins are constants of og-setup, which this check cannot read: somalier's row counts for nothing here and VerifyBamID2's count by URL, so a moved constant with no new fetch/ row stays green and og setup downloads that file from GitHub, still held to its sha256)
 setup:--mocha-data	mirrored	the panel manifest (a fetch/ row) and the genetic map (a fetch/ row); the chr20 panel is in the data cache too
 setup:--parascopy-data	mirrored	Parascopy's two Zenodo archives: genome/ rows at the downloads path setup reads
 setup:--archaic	mirrored	the chr22 VCFs, masks, md5 lists, chain, strict mask and segmental duplications: genome/ rows; the 1000 Genomes sites VCF is in the data cache

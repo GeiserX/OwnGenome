@@ -24,8 +24,9 @@
 #                     begin a mirrors.tsv source; for setup:--FLAG, every
 #                     row of assets/data-sources.tsv that FLAG installs and
 #                     whose check is a sha256 pin of versions.env must have
-#                     a mirrors.tsv row of that sha256 (a fetch/sha256-PIN
-#                     row: og setup takes it from OG_FETCH_CACHE), so a moved
+#                     a mirrors.tsv row of that sha256 at fetch/sha256-PIN
+#                     (og setup takes it from OG_FETCH_CACHE) or at genome/
+#                     and the row's path (the file in place), so a moved
 #                     pin with no new mirror row is red; the other rows count
 #                     by their genome/ path or their source URL
 #           data-cache  a copy in our e2e-data-1 release (E2E_DATA_MIRROR),
@@ -85,7 +86,10 @@ pins() {
 }
 SOURCES_OF_MIRROR=$(awk -F'\t' 'NR > 1 && !/^#/ && NF { print $4 }' "$MIRRORS")
 PATHS_OF_MIRROR=$(awk -F'\t' 'NR > 1 && !/^#/ && NF { print $1 }' "$MIRRORS")
-SHAS_OF_MIRROR=$(awk -F'\t' 'NR > 1 && !/^#/ && NF { print $2 }' "$MIRRORS")
+# PATH<TAB>SHA256 of each row: a pin counts only at a path og setup reads,
+# fetch/sha256-PIN (through OG_FETCH_CACHE) or genome/ at the row's own path
+# (the file in place, which setup checks and keeps).
+FETCH_OF_MIRROR=$(awk -F'\t' 'NR > 1 && !/^#/ && NF { print $1 "\t" $2 }' "$MIRRORS")
 
 # The rows.
 declare -a M=() C=() W=()
@@ -146,12 +150,14 @@ for i in "${!M[@]}"; do
     while IFS=$'\t' read -r id inst path parts url check value; do
       [[ ",${inst}," == *",${flag},"* ]] || continue
       # A sha256 pin of versions.env: some mirrors.tsv row must hold that
-      # very file (a fetch/sha256-PIN row, which og setup takes through
-      # OG_FETCH_CACHE), so a moved pin with no new row is red even when
-      # an old row still names the same URL.
+      # very file where og setup reads it (a fetch/sha256-PIN row, which it
+      # takes through OG_FETCH_CACHE, or a genome/ row at this row's path),
+      # so a moved pin with no new row is red even when an old row still
+      # names the same URL, and a row of that sha256 at another path counts
+      # for nothing.
       if [ "$check" = sha256 ] && [[ "$value" =~ ^\$\{([A-Z][A-Z0-9_]*)\}$ ]]; then
         sha=${PIN[${BASH_REMATCH[1]}]-}
-        if [ -n "$sha" ] && grep -qxF "$sha" <<< "$SHAS_OF_MIRROR"; then covered=$((covered + 1))
+        if [ -n "$sha" ] && grep -qxF -e "fetch/sha256-${sha}"$'\t'"${sha}" -e "genome/$(pins "$path")"$'\t'"${sha}" <<< "$FETCH_OF_MIRROR"; then covered=$((covered + 1))
         else err "setup:--${flag} is mirrored, but ${id} (sha256 ${BASH_REMATCH[1]}=${sha:-unset}) has no fetch/sha256-${sha} row in ${MIRRORS#"${REPO}"/}"; fi
         continue
       fi
