@@ -361,11 +361,13 @@ The converter writes `##source=OwnGenome-chip-to-vcf`. For older conversions, th
 
 4. **Imputed genotypes are predictions, not observations.** Imputation accuracy varies by ancestry and local linkage disequilibrium. Common variants (MAF > 5%) impute well. Rare variants (MAF < 1%) impute poorly and should not be used for clinical decisions.
 
-5. **If you find something concerning, get WGS.** Chip data is a screening tool. Any significant finding should be confirmed with either WGS or targeted Sanger sequencing through a clinical lab.
+5. **If you find something concerning, get a clinical confirmatory test.** Chip data is a screening tool. Any significant finding must be confirmed by a clinically accredited laboratory (CLIA/CAP or ISO 15189), usually targeted sequencing of that variant, ordered through a doctor or genetic counsellor. Consumer WGS run through this pipeline is a research result and does not confirm or rule out a chip finding.
 
 ---
 
 ## Cost Comparison: Getting More from Your Data
+
+These options are for broader personal exploration, not clinical confirmation: none of them confirms a chip finding (see limitation 5 above).
 
 | Approach | Cost | Variants | Best For |
 |---|---|---|---|

@@ -1,0 +1,1 @@
+- Chip guide: a concerning chip finding now points to a clinical confirmatory test in an accredited laboratory, ordered through a doctor or genetic counsellor, not to "get WGS". Consumer WGS run through this pipeline is a research result and does not confirm or rule out a chip finding, and the cost table says it compares options for personal exploration only.
