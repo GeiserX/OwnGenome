@@ -23,8 +23,8 @@ fn step_06_prints_the_clinvar_scope_note_with_its_count() {
 
 #[test]
 fn the_nextflow_clinvar_screen_prints_the_scope_note_with_its_count() {
-    let p = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../modules/local/clinvar_screen/main.nf");
+    let p =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../modules/local/clinvar_screen/main.nf");
     let s = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
     let count = s
         .find("echo \"ClinVar pathogenic hits: \\${HITS}\"")
