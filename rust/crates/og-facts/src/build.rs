@@ -485,10 +485,16 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             continue;
         }
         let lacks_read_quality = int(get(h, &["gq"])).is_none() && int(get(h, &["dp"])).is_none();
-        if let Some(reason) = text(h, &["call_evidence"])
-            .or_else(|| lacks_read_quality.then_some("No genotype quality or read depth"))
-        {
-            ctx.leave_out(&gene, &format!("{sig} {gene} {at}"), reason);
+        let call_reason = text(h, &["call_evidence"])
+            .or_else(|| lacks_read_quality.then_some("No genotype quality or read depth"));
+        // A record ClinVar reports only as somatic is held whatever the
+        // call's quality: its reason is the record's, beside the call's.
+        let reason = match (call_reason, text(h, &["origin_review"])) {
+            (Some(call), Some(origin)) => Some(format!("{call}. {origin}")),
+            (call, origin) => call.or(origin).map(str::to_owned),
+        };
+        if let Some(reason) = reason {
+            ctx.leave_out(&gene, &format!("{sig} {gene} {at}"), &reason);
             continue;
         }
         let zygosity = text(h, &["genotype"]).unwrap_or("unknown");

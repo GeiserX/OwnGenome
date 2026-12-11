@@ -44,6 +44,10 @@ fn call(h: &D<'_>) -> Read<String> {
     if !call.is_empty() {
         parts.push(call);
     }
+    let origin = clinvar::origin_text(h)?;
+    if !origin.is_empty() {
+        parts.push(origin);
+    }
     if h.has("cdna") {
         parts.push(format!("reads: {}", cdna::cdna_text(h)?));
     }
@@ -333,6 +337,30 @@ mod tests {
         assert!(!facts.contains(&strings([held, "2"])), "{facts:?}");
         assert!(facts.contains(&strings([held, "1"])), "{facts:?}");
         assert!(facts.contains(&strings([numeric, "1"])), "{facts:?}");
+    }
+
+    /// The table row of a read-supported hit whose ClinVar record reports
+    /// only a somatic origin gives the hold in its Call cell; a germline
+    /// record's row of the same call stays ".".
+    #[test]
+    fn a_somatic_only_origin_is_on_its_table_row() {
+        let origin = "ClinVar reports only a somatic allele origin for this record, not a germline one (ORIGIN). Review the ClinVar record before reading it as an inherited finding";
+        let summary = Summary::parse(&format!(
+            r#"{{"sections":{{"clinvar":{{"state":"ok","data":{{
+              "count":1, "by_stars":{{}}, "low_confidence":0, "origin_review":1,
+              "call_floor":{{"GQ":30,"DP":10}},
+              "hits":[{{"chrom":"chr1","pos":100,"ref":"C","alt":"T","genotype":"het","gene":"GENEA",
+                 "significance":"Pathogenic","stars":1,"gq":60,"dp":35,"low_confidence":false,
+                 "origin_review":"{origin}"}},
+                {{"chrom":"chr1","pos":200,"ref":"G","alt":"A","genotype":"het","gene":"GENEB",
+                 "significance":"Pathogenic","stars":1,"gq":60,"dp":35,"low_confidence":false}}]}}}}}}}}"#
+        ))
+        .unwrap();
+        let table = card(&summary).unwrap().table.unwrap();
+        let items = rows(val(&table, "rows"));
+        let call = |i: usize| str_val(&list(&items[i])[6]).to_owned();
+        assert_eq!(call(0), origin);
+        assert_eq!(call(1), ".");
     }
 
     /// A read-supported hit whose ClinVar record reports only a somatic

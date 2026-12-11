@@ -382,6 +382,48 @@ fn clinvar_condition_mismatches_are_held_with_a_review_reason() {
     assert_eq!(fact(&b, "acmg_sf", "BRCA2").len(), 1);
 }
 
+/// A ClinVar record reported only as somatic (ORIGIN=2, `origin_review`)
+/// is held out of the facts even with a strong call, and the warning names
+/// the origin; the same call on a germline record (ORIGIN=1, no
+/// `origin_review`) is a fact, in the carrier list and in the ACMG SF list.
+#[test]
+fn a_somatic_only_clinvar_origin_is_left_out_whatever_the_call() {
+    let origin = "ClinVar reports only a somatic allele origin for this record, not a germline \
+                  one (ORIGIN). Review the ClinVar record before reading it as an inherited finding";
+    let carrier = hit("chr7", 117_300_000, "CFTR", "het", "Pathogenic", 3, None);
+    let sf = hit("chr13", 32_320_000, "BRCA2", "het", "Pathogenic", 2, None);
+    let (b, _) = run("origin-germline", &full_sections());
+    assert_eq!(fact(&b, "carrier", "CFTR").len(), 1);
+    assert_eq!(fact(&b, "acmg_sf", "BRCA2").len(), 1);
+    let monogenic = |b: &Built| ["CFTR", "BRCA2"].map(|g| fact(b, "monogenic_pathogenic", g).len());
+    let other = monogenic(&b);
+    let mut sections = full_sections();
+    for h in [&carrier, &sf] {
+        assert!(h.contains(r#""dp":35,"gq":60,"low_confidence":false"#));
+        let held = h.replacen(
+            r#""low_confidence":false"#,
+            &format!(r#""low_confidence":false,"origin_review":"{origin}""#),
+            1,
+        );
+        assert!(sections.contains(h.as_str()));
+        sections = sections.replacen(h.as_str(), &held, 1);
+    }
+    let (b, _) = run("origin-somatic", &sections);
+    assert!(fact(&b, "carrier", "CFTR").is_empty());
+    assert!(fact(&b, "acmg_sf", "BRCA2").is_empty());
+    // Held, not moved to another list.
+    assert_eq!(monogenic(&b), other);
+    for pos in ["117300000", "32320000"] {
+        assert!(
+            b.warnings
+                .iter()
+                .any(|w| w.contains(pos) && w.contains("left out") && w.contains(origin)),
+            "{pos}: {:?}",
+            b.warnings
+        );
+    }
+}
+
 #[test]
 fn sensitive_and_adult_onset_follow_ownhealth_and_stay_in_its_spans() {
     let (b, _) = run("sensitivity", &full_sections());
