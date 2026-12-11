@@ -248,6 +248,13 @@ fn readings_that_said_more_than_their_studies_are_gone() {
     for want in ["83.4", "74.7", "winter", "comparable", "discovery cohorts"] {
         assert!(vd.contains(want), "{want}: {vd}");
     }
+    // LPA rs10455872: one copy quotes the replicated odds ratio of Clarke
+    // 2009 (1.51 for one risk allele), not the discovery-stage 1.70.
+    let lpa = &row(&rows, "rs10455872")["het"];
+    assert!(!lpa.contains("1.70"), "{lpa}");
+    for want in ["1.51", "1.38 to 1.66", "rs3798220"] {
+        assert!(lpa.contains(want), "{want}: {lpa}");
+    }
     // UGT1A1: the *80 tag of *28, European ancestry.
     let ugt = row(&rows, "rs887829");
     assert_eq!(ugt["ancestry"], "yes");
