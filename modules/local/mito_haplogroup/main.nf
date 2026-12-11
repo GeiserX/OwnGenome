@@ -49,7 +49,8 @@ process MITO_EXTRACT_CHRM {
     // the majority alleles (Mutect2 AF >= 0.5, or a haploid or homozygous ALT call of the VCF); -H A
     // writes the ALT of a kept call, never an IUPAC code. With the BAM, a
     // position with fewer than 10 reads is N; without it, a position without
-    // a call reads as the reference. No kept call (no record, or no-calls
+    // a call reads as the reference, and the record is named
+    // <id>_chrM_reference_filled with why. No kept call (no record, or no-calls
     // only): no FASTA. A chip (array) VCF from chip-to-vcf.sh types too few
     // chrM positions for a haplogroup (docs/chip-data-guide.md), so the step
     // writes nothing for it and haplogrep3 does not run.
@@ -74,16 +75,18 @@ process MITO_EXTRACT_CHRM {
         echo "mtDNA FASTA: not written (no chrM call to apply: no record, only no-calls, or no majority allele)" >&2
     else
         mask=()
+        FASTA_ID="${meta.id}_chrM"
         if [ -n "${has_bam}" ]; then
             bcftools mpileup -f ${reference} -r chrM -q 20 -Q 10 -B -a FORMAT/DP -Ou ${bam} \
                 | bcftools query -f '%POS\\t[%DP]\\n' \
                 | awk -v len="\$LEN" -v min=10 -v chrom=chrM -f ${depth_mask} > chrM_mask.bed
             mask=(--mask chrM_mask.bed)
         else
-            echo "mtDNA FASTA: no BAM, so a position without a call reads as the reference, read or not" >&2
+            echo "mtDNA FASTA: no BAM, so a position without a call reads as the reference, read or not; the record is named ${meta.id}_chrM_reference_filled" >&2
+            FASTA_ID="${meta.id}_chrM_reference_filled read depth unknown (no BAM): a position without a call is the reference base, whether reads covered it or not"
         fi
         bcftools consensus -f chrM_ref.fa \${mask[@]+"\${mask[@]}"} -H A -i '${keep}' ${meta.id}_chrM.vcf.gz \
-            | awk -v n="${meta.id}_chrM" 'NR == 1 { print ">" n; next } 1' > ${meta.id}_chrM.fasta
+            | awk -v n="\$FASTA_ID" 'NR == 1 { print ">" n; next } 1' > ${meta.id}_chrM.fasta
     fi
     rm -f chrM_ref.fa chrM_mask.bed
     fi
