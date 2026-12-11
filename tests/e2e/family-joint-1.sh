@@ -298,7 +298,8 @@ bcf view -Oz -o "${PLANTED}/HG004.g.vcf.gz" "${PLANTED}/HG004.g.vcf"
 bcf index -t "${PLANTED}/HG004.g.vcf.gz"
 bcf view -e "CHROM=\"${P_CHR}\" && POS=${P_POS}" -Oz -o "${PLANTED}/HG004.vcf.gz" HG004/vcf/HG004.vcf.gz
 bcf index -t "${PLANTED}/HG004.vcf.gz"
-GENOME_DIR="${F}/planted" bind_fixture_pair HG004 "This case plants the same change in both members of the synthetic call pair."
+# HG004's own DeepVariant gVCF: the family joint call takes DeepVariant's only.
+GENOME_DIR="${F}/planted" PAIR_CALLER=DeepVariant bind_fixture_pair HG004 "This case plants the same change in both members of the synthetic call pair."
 nf_family planted "${F}/pedigree.tsv" "${F}/${PLANTED}/HG004.g.vcf.gz" "${F}/${PLANTED}/HG004.vcf.gz"
 check_eq "pipeline, the planted trio: exit" "$RC" 0
 DN=$(awk -F'\t' -v c="$P_CHR" -v p="$P_POS" '$1 == "HG002" && $2 == c && $3 == p' "${OUT}/family/de_novo.tsv" 2>/dev/null)

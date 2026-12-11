@@ -100,7 +100,7 @@ GVCF="${CASE_TMP}/stub_sample.g.vcf.gz"
 # The stub precheck does not open the contents or index. Record the
 # deliberately small pair so the launcher's provenance check can run.
 touch "${GVCF}.tbi"
-if bash "${REPO}/scripts/lib/input-validation.sh" record-pair synthetic \
+if bash "${REPO}/scripts/lib/input-validation.sh" record-pair DeepVariant \
     "families-file-1/stub_sample" "Stub reference block and the same alternate as the stub variant file" \
     "${REPO}/assets/stub/sample.vcf.gz" "${REPO}/assets/stub/sample.vcf.gz.tbi" "$GVCF" "${GVCF}.tbi" \
     > "${GVCF}.pair.tsv"; then
@@ -128,4 +128,24 @@ STUB_TOOLS=mosdepth stub "$REPO" targeted --input "$MIXED_SHEET" --pedigree "$MI
   --intervals chr1:1-5 --glnexus_preset DeepVariantWES
 check_eq "explicit targeted preset: exit" "$?" 0
 check "explicit targeted preset reaches GLnexus" has 'glnexus_cli --config DeepVariantWES' "$(glnexus_options targeted)"
+
+# --- 6. a supplied family gVCF from another caller stops before the joint call -------------
+# The same pair recorded as HaplotypeCaller's: GLnexus's DeepVariant preset
+# would read its fields on DeepVariant's scale.
+HC_DIR="${CASE_TMP}/hc"
+mkdir -p "$HC_DIR"
+cp "$GVCF" "${GVCF}.tbi" "$HC_DIR/"
+HC_GVCF="${HC_DIR}/stub_sample.g.vcf.gz"
+bash "${REPO}/scripts/lib/input-validation.sh" record-pair HaplotypeCaller \
+  "families-file-1/stub_sample-hc" "Stub reference block and the same alternate as the stub variant file" \
+  "${REPO}/assets/stub/sample.vcf.gz" "${REPO}/assets/stub/sample.vcf.gz.tbi" "$HC_GVCF" "${HC_GVCF}.tbi" \
+  > "${HC_GVCF}.pair.tsv"
+sed "s#${GVCF}#${HC_GVCF}#g" "$MIXED_SHEET" > "${CASE_TMP}/hc-samplesheet.csv"
+STUB_TOOLS=mosdepth stub "$REPO" hc --input "${CASE_TMP}/hc-samplesheet.csv" --pedigree "$MIXED_PED" \
+  --intervals chr1:1-5 --glnexus_preset DeepVariantWES
+RC=$?
+check "a HaplotypeCaller family gVCF stops the run (exit ${RC})" test "$RC" -ne 0
+check "the error names the member and the caller" \
+  grep -q "Sample 'stub_sample' is in --pedigree, and its gVCF's call-pair record .* names the caller 'HaplotypeCaller'" "${CASE_TMP}/hc.log"
+check "it stops before any joint call" test -z "$(glnexus_options hc)"
 finish

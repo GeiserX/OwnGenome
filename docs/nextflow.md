@@ -136,7 +136,7 @@ One exception, once: Nextflow 26.04 hashes a map input by its keys and values wh
 | `bam`, `bam_index` | One of three* | Aligned BAM and its index (`.bam.bai`): called when the row has no VCF |
 | `cram`, `crai` | Instead of a BAM | Aligned CRAM and its index, read with `--reference` (the FASTA it was written with). `CRAM_TO_BAM` writes it out as a BAM in the work directory, checked against it, and the row goes on as a BAM row |
 | `vcf`, `vcf_index` | One of three* | Bgzipped VCF (`.vcf.gz`) and its tabix index from any caller; a BAM on the same row is optional |
-| `gvcf`, `gvcf_index` | No | Single-sample companion gVCF and index from the VCF's call run. Both files must name the same sample and use compatible GRCh38 contigs. Requires `vcf` on the row. |
+| `gvcf`, `gvcf_index` | No | Single-sample companion gVCF and index from the VCF's call run. Both files must name the same sample and use compatible GRCh38 contigs. Requires `vcf` on the row. For a `--pedigree` family member it must be DeepVariant's: the run stops when its call-pair record names another caller. |
 | `gvcf_provenance` | No | Call-pair record for a supplied gVCF. The default is `<gvcf>.pair.tsv`. |
 | `sex` | On called rows** | `male` or `female` |
 

@@ -545,6 +545,24 @@ workflow {
                   "its row gives a vcf without a gvcf. Add the gvcf and gvcf_index columns (step 03 and DEEPVARIANT " +
                   "write <sample>.g.vcf.gz), or give the row's BAM or FASTQ instead so DeepVariant calls it here."
         }
+        // GLnexus's DeepVariant presets read DeepVariant's fields and are tuned on
+        // its gVCFs only. A supplied gVCF names its caller on line 2 of its
+        // call-pair record (step 03, DEEPVARIANT or bind-pair write it). A missing
+        // record stops the run later with its own message.
+        samplesheet_rows.findAll { row -> family_ids.contains(row.sample) && row.gvcf }.each { row ->
+            def proof = file(row.gvcf_provenance ?: "${row.gvcf}.pair.tsv")
+            if (proof.exists()) {
+                def pair_lines = proof.readLines()
+                def caller = pair_lines.size() > 1 ? pair_lines[1].trim() : ''
+                if (!caller.equalsIgnoreCase('DeepVariant')) {
+                    def named = caller ? "the caller '${caller}'" : 'no caller'
+                    error "Sample '${row.sample}' is in --pedigree, and its gVCF's call-pair record (${proof}) names " +
+                          "${named}. Family joint calling uses GLnexus's " +
+                          "DeepVariant preset, which reads DeepVariant's fields: supply DeepVariant gVCFs, or give " +
+                          "the row's BAM or FASTQ instead so DeepVariant calls it here."
+                }
+            }
+        }
     }
 
     def report_run_id = System.getenv('OWNGENOME_RUN_ID')
