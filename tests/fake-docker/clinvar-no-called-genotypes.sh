@@ -8,7 +8,8 @@
 #     container's answer to the called-genotype count set by CALLED_ANSWER;
 #   - modules/local/clinvar_screen/main.nf, its check run as bash with a fake
 #     bcftools that answers from small files.
-# A VCF with a called genotype (0/0 counts) goes on in both.
+# A VCF with a called genotype (0/0 counts) goes on in both. A sample list
+# that cannot be read stops both, never a skip that reads as a sites-only VCF.
 # A rerun that ends this way removes the hits an earlier screen left. With
 # bin/og, as the Guard fake-docker job builds it, og summary collect and
 # og live results must read the screen as not assessed, with the reason,
@@ -25,7 +26,8 @@ seed_sample "$GENOME_DIR" sample1
 use_output_hook
 
 # The answers step 06 reads from bcftools: one contig with records on both
-# sides, a PASS record, record counts, headers, and the called-genotype count.
+# sides, a PASS record, record counts, headers (with GT), the sample list
+# (QUERY_FAIL makes its read fail), and the called-genotype count.
 cat > "${CASE_WORK}/hook-step06" <<'HOOK'
 #!/usr/bin/env bash
 "${CASE_WORK:?}/hook-outputs" "$@" || exit $?
@@ -35,7 +37,8 @@ case "$*" in
   *"index -s "*) printf 'chr1\t248956422\t3\n' ;;
   *"index -n "*) echo 3 ;;
   *"view -H -f PASS "*) echo 1 ;;
-  *"view -h "*) printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n' ;;
+  *"query -l "*) [ -z "${QUERY_FAIL:-}" ] || exit 1; echo sample1 ;;
+  *"view -h "*) printf '##fileformat=VCFv4.2\n##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n' ;;
 esac
 exit 0
 HOOK
@@ -106,6 +109,16 @@ if awk '/^run / && /bcftools annotate / && /pair-logic exact/ { f = 1 } END { ex
   fail "step 06 matched ClinVar alleles after it found no called genotype"
 fi
 
+# --- scripts/06: a sample list that cannot be read stops the step ---------------
+# Without its exit status the failed read would look like a sites-only VCF:
+# the same exit 0 and "not assessed" status as above.
+rm -f "$STATUS"
+: > "$FAKE_DOCKER_LOG"
+QUERY_FAIL=1 CALLED_ANSWER=0 run_rc step06-query-fails "${SCRIPTS}/06-clinvar-screen.sh" sample1
+[ "$RC" -ne 0 ] || fail "step 06 ended with exit 0 although the VCF's sample list could not be read"
+output_lacks step06-query-fails "$MSG"
+[ ! -e "$STATUS" ] || fail "step 06 wrote a status although the VCF's sample list could not be read"
+
 # --- scripts/06: a called genotype goes on ---------------------------------------
 # The step stops later, at an output the fake docker does not write, so its
 # exit code is not checked: the annotate call comes before it.
@@ -150,8 +163,8 @@ BLOCK=$(awk '/^process CLINVAR_SCREEN \{/ { on = 1 }
 BLOCK=$(sed -e 's/\\\\/\\/g' -e 's/\\\$/$/g' -e 's/\${meta\.id}/S1/g' -e 's/\${vcf}/input.vcf.gz/g' \
   -e 's/\${task\.process}/CLINVAR_SCREEN/g' -e 's/\${task\.container[^}]*}/1.24/g' <<<"$BLOCK")
 GT_LINE='##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">'
-# module_check HEADER SAMPLES CALLED_LINES: runs the check in a fresh folder;
-# sets MRC and MOUT.
+# module_check HEADER SAMPLES CALLED_LINES [query-fails]: runs the check in a
+# fresh folder, with a sample-list read that fails when asked; sets MRC and MOUT.
 module_check() {
   local d
   d=$(mktemp -d "${CASE_WORK}/module.XXXXXX")
@@ -159,13 +172,14 @@ module_check() {
   printf '%s' "$1" > "${d}/header"
   printf '%s' "$2" > "${d}/samples"
   printf '%s' "$3" > "${d}/called"
+  [ -z "${4:-}" ] || : > "${d}/query_fails"
   MRC=0
   # shellcheck disable=SC2016  # the fake bcftools' own variables
   MOUT=$(cd "$d" && bash -euo pipefail -c '
     bcftools() {
       case "$1 $2" in
         "view -h") cat header ;;
-        "query -l") cat samples ;;
+        "query -l") [ ! -e query_fails ] || return 1; cat samples ;;
         "view -H") cat called ;;
         *) echo "fake bcftools: no answer for: $*" >&2; return 1 ;;
       esac
@@ -187,6 +201,9 @@ module_reads "a sites-only VCF"
 module_check "${GT_LINE}"$'\n' $'S1\n' $'chr1\t100\t.\tA\tG\t50\tPASS\t.\tGT\t0/0\n'
 [ "$MRC" -eq 0 ] || fail "the module stops on a VCF with a called 0/0 genotype (exit ${MRC}): ${MOUT}"
 [ ! -e "${MDIR}/S1_clinvar_screen_status.txt" ] || fail "the module wrote a status before it screened a VCF with a called 0/0 genotype"
+module_check "${GT_LINE}"$'\n' '' '' query-fails
+[ "$MRC" -ne 0 ] || fail "the module ends with exit 0 although the VCF's sample list could not be read: ${MOUT}"
+[ ! -e "${MDIR}/S1_clinvar_screen_status.txt" ] || fail "the module wrote a status although the VCF's sample list could not be read"
 # Every run publishes its status, over an earlier one: the output is not
 # optional, publishDir overwrites (its default under -resume does not), and
 # the screen and the stub write "assessed".

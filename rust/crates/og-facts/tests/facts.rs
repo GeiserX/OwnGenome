@@ -3174,3 +3174,36 @@ fn unread_step36_leaves_an_untyped_hla_locus_not_assessed() {
     assert_eq!(st(coverage(&b, "HLA-B")[0], &["state"]), "partial");
     assert!(fact(&b, "hla", "HLA-B").is_empty());
 }
+
+#[test]
+fn a_clinvar_screen_that_ran_but_could_not_assess_gives_its_own_reason() {
+    // Step 06 on a VCF with no called genotype: og summary collect keeps the
+    // section missing, with the screen's status line as its note.
+    let reason = "not assessed: the VCF has no called genotype on the contigs it shares with ClinVar (no GT, or GT ./. throughout)";
+    let (b, _) = run(
+        "clinvar-not-assessed",
+        &format!(
+            r#""read_count":{{"state":"ok","data":{{}}}},"clinvar":{{"state":"missing","note":"{reason}","data":{{}}}}"#
+        ),
+    );
+    let brca1 = coverage(&b, "BRCA1")[0];
+    assert_eq!(
+        (st(brca1, &["state"]), st(brca1, &["reason"])),
+        ("not_assessed", "other")
+    );
+    assert_eq!(
+        st(brca1, &["note"]),
+        format!("the ClinVar screen (step 06) ran, {reason}")
+    );
+    // Control: no screen at all still says it did not run.
+    let (b, _) = run(
+        "clinvar-absent",
+        r#""read_count":{"state":"ok","data":{}},"clinvar":{"state":"missing","data":{}}"#,
+    );
+    let brca1 = coverage(&b, "BRCA1")[0];
+    assert_eq!(st(brca1, &["reason"]), "not_run");
+    assert_eq!(
+        st(brca1, &["note"]),
+        "the ClinVar screen (step 06) did not run"
+    );
+}

@@ -2062,6 +2062,13 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
         .and_then(|c| number(get(c, &["min_share"])))
         .unwrap_or(CALLABLE_SHARE);
     let clinvar = section(summary, "clinvar").is_some();
+    // Step 06 ran but could not assess the sample (a VCF with no called
+    // genotype): og summary collect keeps the section missing with the
+    // screen's own reason as its note.
+    let clinvar_not_assessed = get(summary, &["sections", "clinvar"])
+        .filter(|sec| text(sec, &["state"]) == Some("missing"))
+        .and_then(|sec| text(sec, &["note"]))
+        .filter(|n| n.starts_with("not assessed"));
     let cpic = section(summary, "cpic");
     let hla = section(summary, "hla");
     // A gene counts as assessed by the ClinVar screen only with evidence
@@ -2092,14 +2099,14 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
     let mut seen: HashSet<String> = HashSet::new();
     let screen = |gene: &str, panel: &str| -> Value {
         if !clinvar {
-            return cov(
-                gene,
-                panel,
-                "not_assessed",
-                Some("not_run"),
-                None,
-                Some("the ClinVar screen (step 06) did not run".to_owned()),
-            );
+            let (reason, note) = match clinvar_not_assessed {
+                Some(n) => ("other", format!("the ClinVar screen (step 06) ran, {n}")),
+                None => (
+                    "not_run",
+                    "the ClinVar screen (step 06) did not run".to_owned(),
+                ),
+            };
+            return cov(gene, panel, "not_assessed", Some(reason), None, Some(note));
         }
         match (unread.get(gene), &unproven) {
             (Some(e), _) => callability_row(gene, panel, e, min_share),

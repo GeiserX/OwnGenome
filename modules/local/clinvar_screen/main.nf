@@ -188,9 +188,12 @@ process CLINVAR_SCREEN {
     # report zero hits. So it writes the reason in the status file instead of
     # the hits and ends there, and the report reads the screen as not
     # assessed (as scripts/06 does).
+    # A failed sample-list read stops the task (set -e) instead of reading
+    # as a sites-only VCF.
     bcftools view -h ${meta.id}_pass.vcf.gz > pass_header.txt
+    PASS_SAMPLES=\$(bcftools query -l ${meta.id}_pass.vcf.gz)
     CALLED=0
-    if grep -q '^##FORMAT=<ID=GT,' pass_header.txt && [ -n "\$(bcftools query -l ${meta.id}_pass.vcf.gz)" ]; then
+    if grep -q '^##FORMAT=<ID=GT,' pass_header.txt && [ -n "\${PASS_SAMPLES}" ]; then
         CALLED=\$(bcftools view -H -i 'GT~"[0-9]"' ${meta.id}_pass.vcf.gz | wc -l | tr -d ' ')
     fi
     if [ "\${CALLED}" -eq 0 ]; then

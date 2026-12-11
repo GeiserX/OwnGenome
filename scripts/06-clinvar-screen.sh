@@ -254,14 +254,16 @@ fi
 # ends there (exit 0). A sites-only VCF (no sample or no GT) has none.
 # The reason the reports show; the Nextflow module writes the same line.
 CLINVAR_NOT_ASSESSED_REASON="not assessed: the VCF has no called genotype on the contigs it shares with ClinVar (no GT, or GT ./. throughout)"
-# shellcheck disable=SC2016  # the container's bash expands $1 and $h
-CALLED=$(bcftools_run bash -o pipefail -c '
-  h=$(bcftools view -h "$1")
-  if grep -q "^##FORMAT=<ID=GT," <<<"$h" && [ -n "$(bcftools query -l "$1")" ]; then
-    bcftools view -H -i "GT~\"[0-9]\"" "$1" | wc -l
-  else
-    echo 0
-  fi' _ "$(cpath "$PASS_VCF")" | tr -d ' ')
+# Each read is its own command, so a failed header or sample-list read stops
+# the step (set -e) instead of reading as a sites-only VCF.
+PASS_HEADER=$(bcftools_run bcftools view -h "$(cpath "$PASS_VCF")")
+PASS_SAMPLES=$(bcftools_run bcftools query -l "$(cpath "$PASS_VCF")")
+CALLED=0
+if grep -q '^##FORMAT=<ID=GT,' <<<"$PASS_HEADER" && [ -n "$PASS_SAMPLES" ]; then
+  # shellcheck disable=SC2016  # the container's bash expands $1
+  CALLED=$(bcftools_run bash -o pipefail -c 'bcftools view -H -i "GT~\"[0-9]\"" "$1" | wc -l' \
+    _ "$(cpath "$PASS_VCF")" | tr -d ' ')
+fi
 if [ "$CALLED" -eq 0 ]; then
   # An earlier run's results would read as this sample's current screen:
   # the reports take the hits file as assessed. They go, and the status file
