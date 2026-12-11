@@ -643,3 +643,56 @@ fn a_broken_table_is_refused_and_a_missing_one_labels_nothing() {
         other => panic!("{other:?}"),
     }
 }
+
+/// AR 36-37 CAG is a range of reduced penetrance for SBMA (GeneReviews:
+/// Spinal and Bulbar Muscular Atrophy); full penetrance starts at 38. Under
+/// STRchive's thresholds (normal 34, pathogenic 38) Stranger reads it as
+/// plain `pre_mutation`. AR is on the X, so ExpansionHunter sizes one copy
+/// for a male and two for a female: one copy of 36 reads as a possible
+/// cause of SBMA, two copies with a 36 read as a carried allele. A count of
+/// 35 keeps Stranger's grade alone. The counts are invented.
+#[test]
+fn ar_names_its_reduced_penetrance_range_by_copy_count() {
+    let ar = |gt: &str, so: &str, cn: &str, ci: &str, ad: [&str; 3]| {
+        rec("AR", so, cn, ci, ad, "pre_mutation")
+            .replace(
+                "STR_NORMAL_MAX=26;STR_PATHOLOGIC_MIN=36",
+                "STR_NORMAL_MAX=34;STR_PATHOLOGIC_MIN=38",
+            )
+            .replace("\t0/1:", &format!("\t{gt}:"))
+    };
+    let one = ar("1", "SPANNING", "36", "36-36", ["12", "0", "0"]);
+    let ls = loci("ar-one-copy", &one);
+    let row = locus(&ls, "AR");
+    assert_eq!(text(at(row, &["penetrance"])), "36-37");
+    assert!(text(at(row, &["penetrance_citation"])).contains("NBK1333"));
+    assert_eq!(text(at(row, &["clinical_status"])), "review");
+    let note = text(at(row, &["clinical_note"]));
+    assert!(note.contains("one AR copy (as in a male)"), "{note}");
+    assert!(note.contains("may or may not cause"), "{note}");
+    assert!(note.contains("full penetrance starts at 38"), "{note}");
+    assert!(text(at(row, &["clinical_citation"])).contains("NBK1333"));
+
+    let two = ar(
+        "0/1",
+        "SPANNING/SPANNING",
+        "22/36",
+        "22-22/36-36",
+        ["12/12", "0/0", "0/0"],
+    );
+    let ls = loci("ar-two-copies", &two);
+    let row = locus(&ls, "AR");
+    assert_eq!(text(at(row, &["penetrance"])), "36-37");
+    assert_eq!(text(at(row, &["clinical_status"])), "review");
+    let note = text(at(row, &["clinical_note"]));
+    assert!(note.contains("two AR copies (as in a female)"), "{note}");
+    assert!(note.contains("usually not affected"), "{note}");
+    assert!(!note.contains("as in a male"), "{note}");
+
+    let below = ar("1", "SPANNING", "35", "35-35", ["12", "0", "0"]);
+    let ls = loci("ar-35", &below);
+    let row = locus(&ls, "AR");
+    assert!(get(row, "penetrance").is_none(), "{row:?}");
+    assert!(get(row, "clinical_status").is_none(), "{row:?}");
+    assert_eq!(text(at(row, &["status"])), "pre_mutation");
+}
