@@ -74,6 +74,7 @@ check "no longer in the old words that named the sample" \
 # The run log in full: the tags (IDENTITY_BIND (row 1)), the refusal, and
 # the command Nextflow prints for the failed task (OG_SAMPLE, never the name).
 check "the whole run log never names the sample" lacks "${SAMPLE}" "$(cat "$LOG")"
+# shellcheck disable=SC2016  # the command text Nextflow prints, matched literally
 check "the failed task's command reads the sample from OG_SAMPLE" has 'identity_row "\$OG_SAMPLE"' "$(cat "$LOG")"
 check_eq "no analysis task ran: ROH" "$(ran ROH)" 0
 check "no ROH file was written" test ! -e "${OUT}/${SAMPLE}/roh"
