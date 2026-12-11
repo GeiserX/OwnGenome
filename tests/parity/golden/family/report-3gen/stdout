@@ -15,8 +15,9 @@ Father: gpa (sequenced). Mother: gma (sequenced).
 
 Sites of the joint VCF where dad has a genotype and a sequenced parent does too: 35000. `dad_inheritance.tsv.gz` lists them.
 
-- the allele from the father is known at 26293 (75.1%)
-- the allele from the mother is known at 31293 (89.4%)
+- the allele from the father is known at 0 (0.0%)
+- the allele from the mother is known at 0 (0.0%)
+- an origin the genotypes give, but from a call under GQ 20 or depth 10, or with no GQ or depth (the child's, or a parent's that decided it), so tentative and not counted above: 31293 (89.4%)
 - both parents heterozygous like the child, so no origin from the genotypes: 3707 (10.6%)
 - inconsistent with the declared parents (a genotype error, a deletion, or a new mutation): 0 (0.0%)
 
@@ -28,8 +29,9 @@ Father: dad (sequenced). Mother: mum (sequenced).
 
 Sites of the joint VCF where kid has a genotype and a sequenced parent does too: 35000. `kid_inheritance.tsv.gz` lists them.
 
-- the allele from the father is known at 26192 (74.8%)
-- the allele from the mother is known at 31192 (89.1%)
+- the allele from the father is known at 0 (0.0%)
+- the allele from the mother is known at 0 (0.0%)
+- an origin the genotypes give, but from a call under GQ 20 or depth 10, or with no GQ or depth (the child's, or a parent's that decided it), so tentative and not counted above: 31192 (89.1%)
 - both parents heterozygous like the child, so no origin from the genotypes: 3808 (10.9%)
 - inconsistent with the declared parents (a genotype error, a deletion, or a new mutation): 0 (0.0%)
 

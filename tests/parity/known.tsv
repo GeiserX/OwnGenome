@@ -15,12 +15,18 @@ summary-collect	no-assets	no-assets.json	the missing-assets message names og rep
 summary-collect	cb-no-assets	cb-no-assets.json	the missing-assets message names og report render --assets, the option that exists now, not the retired Python renderer
 
 # Intentional family report expectations after the fixture refresh.
-family	report-3gen	stdout	#478 explains de novo checks for transmitting parents. #622 refreshes counts and segment totals from the portable fixture stream.
-family	report-3gen	out/family_report.md	#478 explains de novo checks for transmitting parents. #622 refreshes counts and segment totals from the portable fixture stream.
-family	report-3gen-duo	stdout	#478 explains de novo checks for transmitting parents. #622 refreshes counts and segment totals from the portable fixture stream.
-family	report-3gen-duo	out/family_report.md	#478 explains de novo checks for transmitting parents. #622 refreshes counts and segment totals from the portable fixture stream.
+family	report-3gen	stdout	#478 explains de novo checks for transmitting parents. #622 refreshes counts and segment totals from the portable fixture stream. The inheritance table marks an origin from a call with no GQ or depth (this fixture is genotype-only) as tentative and leaves it out of the known-origin counts.
+family	report-3gen	out/family_report.md	#478 explains de novo checks for transmitting parents. #622 refreshes counts and segment totals from the portable fixture stream. The inheritance table marks an origin from a call with no GQ or depth (this fixture is genotype-only) as tentative and leaves it out of the known-origin counts.
+family	report-3gen-duo	stdout	#478 explains de novo checks for transmitting parents. #622 refreshes counts and segment totals from the portable fixture stream. The inheritance table marks an origin from a call with no GQ or depth (this fixture is genotype-only) as tentative and leaves it out of the known-origin counts.
+family	report-3gen-duo	out/family_report.md	#478 explains de novo checks for transmitting parents. #622 refreshes counts and segment totals from the portable fixture stream. The inheritance table marks an origin from a call with no GQ or depth (this fixture is genotype-only) as tentative and leaves it out of the known-origin counts.
 family	report-bench	stdout	#478 explains de novo checks for transmitting parents. #622 refreshes counts and segment totals from the portable fixture stream.
 family	report-bench	out/family_report.md	#478 explains de novo checks for transmitting parents. #622 refreshes counts and segment totals from the portable fixture stream.
+family	report-3gen	out/kid_inheritance.tsv.gz	The inheritance table marks an origin from a call with no GQ or depth (this fixture is genotype-only) as tentative and leaves it out of the known-origin counts.
+family	report-3gen	out/dad_inheritance.tsv.gz	The inheritance table marks an origin from a call with no GQ or depth (this fixture is genotype-only) as tentative and leaves it out of the known-origin counts.
+family	report-3gen-duo	out/kid_inheritance.tsv.gz	The inheritance table marks an origin from a call with no GQ or depth (this fixture is genotype-only) as tentative and leaves it out of the known-origin counts.
+family	report-3gen-duo	out/dad_inheritance.tsv.gz	The inheritance table marks an origin from a call with no GQ or depth (this fixture is genotype-only) as tentative and leaves it out of the known-origin counts.
+family	report-duo	stdout	The unsequenced-parent sentence says its count covers only calls at GQ 20 and depth 10 or more.
+family	report-duo	out/family_report.md	The unsequenced-parent sentence says its count covers only calls at GQ 20 and depth 10 or more.
 
 # Intentional report-render expectations after the PRS mixed-ancestry caveat change.
 report-render	a-escape	a-escape.html	the PRS caveat of a mixed ancestry match names the two groups the sample sits between and says the percentile ranks it among one group only

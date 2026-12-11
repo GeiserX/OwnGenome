@@ -161,6 +161,10 @@ fn candidate_genes(path: &str) -> std::result::Result<HashMap<CandKey, Genes>, D
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum How {
     Genotype,
+    /// The genotypes give an origin, but the child's call or a parent call
+    /// that decided it is under the GQ and depth floors, or has no GQ or
+    /// depth: it is written, and left out of the counts of known origins.
+    Tentative,
     Ambiguous,
     Inconsistent,
 }
@@ -169,6 +173,7 @@ impl How {
     fn as_bytes(self) -> &'static [u8] {
         match self {
             How::Genotype => b"genotype",
+            How::Tentative => b"tentative",
             How::Ambiguous => b"ambiguous",
             How::Inconsistent => b"inconsistent",
         }
@@ -181,6 +186,7 @@ struct Counts {
     father: u64,
     mother: u64,
     both: u64,
+    tentative: u64,
     ambiguous: u64,
     inconsistent: u64,
     skipped_sex: u64,
@@ -404,6 +410,21 @@ impl Pass<'_> {
                 }
             }
         };
+        // an origin read from a weak genotype is not an origin: a
+        // low-quality 0/0 parent may carry the allele (only the mother's call
+        // is read on a son's X, only the father's on his Y)
+        let male = sexchr && ch.sex.as_deref() == Some("male");
+        let read = Need {
+            father: f_known && (!male || !is_x),
+            mother: m_known && (!male || is_x),
+        };
+        let kid_solid = call_is_solid(ch.col, format, calls)?;
+        let solid = kid_solid && origin_is_solid(ch, format, read, calls)?;
+        let how = if how == How::Genotype && !solid {
+            How::Tentative
+        } else {
+            how
+        };
         ch.n.sites += 1;
         match how {
             How::Genotype => {
@@ -411,6 +432,7 @@ impl Pass<'_> {
                 ch.n.father += u64::from(frm_f.is_some());
                 ch.n.mother += u64::from(frm_m.is_some());
             }
+            How::Tentative => ch.n.tentative += 1,
             How::Ambiguous => ch.n.ambiguous += 1,
             How::Inconsistent => ch.n.inconsistent += 1,
         }
@@ -545,21 +567,9 @@ impl Pass<'_> {
                 } else {
                     None
                 };
-                // an origin read from a weak genotype is not an origin: a
-                // low-quality 0/0 parent may carry the allele, and the pair
-                // could sit on one copy
-                // (only the mother's call is read on a son's X, only the
-                // father's on his Y)
-                let male = sexchr && ch.sex.as_deref() == Some("male");
-                let read = Need {
-                    father: f_known && (!male || !is_x),
-                    mother: m_known && (!male || is_x),
-                };
-                let kid_solid = call_is_solid(ch.col, format, calls)?;
-                let origin = match origin {
-                    Some(o) if kid_solid && origin_is_solid(ch, format, read, calls)? => Some(o),
-                    _ => None,
-                };
+                // an origin read from a weak genotype is not an origin (the
+                // site's `solid` above): the pair could sit on one copy
+                let origin = origin.filter(|_| solid);
                 ch.cands.push((
                     genes.clone(),
                     format!("{}:{pos}:{}>{}", text(chrom), text(cols[3]), text(alt)),
@@ -1051,6 +1061,15 @@ fn markdown(
             n.mother,
             pct(n.mother as f64, sites)
         ));
+        if n.tentative > 0 {
+            l.push(format!(
+                "- an origin the genotypes give, but from a call under GQ {MIN_GQ} or depth {MIN_DP}, or with \
+                 no GQ or depth (the child's, or a parent's that decided it), so tentative and not counted \
+                 above: {} ({})",
+                n.tentative,
+                pct(n.tentative as f64, sites)
+            ));
+        }
         l.push(format!(
             "- both parents heterozygous like the child, so no origin from the genotypes: {} ({})",
             n.ambiguous,
@@ -1076,8 +1095,8 @@ fn markdown(
                 l.extend([
                     String::new(),
                     format!(
-                        "The {who} is not sequenced. At {k} of these sites ({}) the genotypes give the allele \
-                         the {who} passed on to {}: that is the half of the {who}'s genome {} carries. The other \
+                        "The {who} is not sequenced. At {k} of these sites ({}) the genotypes, from calls at GQ \
+                         {MIN_GQ} and depth {MIN_DP} or more, give the allele the {who} passed on to {}: that is the half of the {who}'s genome {} carries. The other \
                          half was not passed on and is not seen here.",
                         pct(k as f64, sites),
                         ch.name,

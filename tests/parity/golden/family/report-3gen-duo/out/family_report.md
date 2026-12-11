@@ -15,8 +15,9 @@ Father: gpa (sequenced). Mother: gma (sequenced).
 
 Sites of the joint VCF where dad has a genotype and a sequenced parent does too: 35000. `dad_inheritance.tsv.gz` lists them.
 
-- the allele from the father is known at 26293 (75.1%)
-- the allele from the mother is known at 31293 (89.4%)
+- the allele from the father is known at 0 (0.0%)
+- the allele from the mother is known at 0 (0.0%)
+- an origin the genotypes give, but from a call under GQ 20 or depth 10, or with no GQ or depth (the child's, or a parent's that decided it), so tentative and not counted above: 31293 (89.4%)
 - both parents heterozygous like the child, so no origin from the genotypes: 3707 (10.6%)
 - inconsistent with the declared parents (a genotype error, a deletion, or a new mutation): 0 (0.0%)
 
@@ -28,12 +29,13 @@ Father: dad (sequenced). Mother: mum (not sequenced).
 
 Sites of the joint VCF where kid has a genotype and a sequenced parent does too: 30000. `kid_inheritance.tsv.gz` lists them.
 
-- the allele from the father is known at 22455 (74.8%)
-- the allele from the mother is known at 22455 (74.8%)
+- the allele from the father is known at 0 (0.0%)
+- the allele from the mother is known at 0 (0.0%)
+- an origin the genotypes give, but from a call under GQ 20 or depth 10, or with no GQ or depth (the child's, or a parent's that decided it), so tentative and not counted above: 22455 (74.8%)
 - both parents heterozygous like the child, so no origin from the genotypes: 7545 (25.1%)
 - inconsistent with the declared parents (a genotype error, a deletion, or a new mutation): 0 (0.0%)
 
-The mother is not sequenced. At 22455 of these sites (74.8%) the genotypes give the allele the mother passed on to kid: that is the half of the mother's genome kid carries. The other half was not passed on and is not seen here.
+The mother is not sequenced. At 0 of these sites (0.0%) the genotypes, from calls at GQ 20 and depth 10 or more, give the allele the mother passed on to kid: that is the half of the mother's genome kid carries. The other half was not passed on and is not seen here.
 
 No de novo candidates are called: that needs both parents sequenced.
 

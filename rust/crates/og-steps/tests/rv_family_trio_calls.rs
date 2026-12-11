@@ -422,6 +422,11 @@ fn ref_alt_calls_pair_as_before() {
 /// Two candidates in one gene: the first from the mother because the father
 /// is 0/0 there (`dad_first`), the second from the father. Returns the pair.
 fn pair_with_father_at_first_site(name: &str, kid_first: &str, dad_first: &str) -> Vec<String> {
+    pair_and_out(name, kid_first, dad_first).0
+}
+
+/// [`pair_with_father_at_first_site`], with the step's output folder.
+fn pair_and_out(name: &str, kid_first: &str, dad_first: &str) -> (Vec<String>, PathBuf) {
     let d = scratch(name);
     let m = members(&d, "female");
     let vcf = joint_vcf(
@@ -453,7 +458,59 @@ fn pair_with_father_at_first_site(name: &str, kid_first: &str, dad_first: &str) 
     let out = report(&d, &m, &vcf, Some(&c));
     let mut p = pairs(&out);
     assert_eq!(p.len(), 1, "one pair in G4: {p:?}");
-    p.remove(0)
+    (p.remove(0), out)
+}
+
+/// The child's inheritance row at `pos`: the child, father and mother
+/// genotypes, the alleles from each parent, and how.
+fn inheritance_row(out: &Path, pos: u64) -> Vec<String> {
+    use std::io::Read;
+    let mut text = String::new();
+    flate2::read::GzDecoder::new(fs::File::open(out.join("kid_inheritance.tsv.gz")).unwrap())
+        .read_to_string(&mut text)
+        .unwrap();
+    text.lines()
+        .map(|l| l.split('\t').map(str::to_owned).collect::<Vec<_>>())
+        .find(|r| r.get(1).is_some_and(|p| *p == pos.to_string()))
+        .map(|r| r[4..].to_vec())
+        .unwrap_or_else(|| panic!("no row at {pos} in {text}"))
+}
+
+/// The same weak father through the per-child inheritance table: the origin
+/// his weak 0/0 gives is written as tentative, and the report's counts of
+/// known origins leave it out. A solid 0/0 father (the control) gives a
+/// genotype origin, counted.
+#[test]
+fn a_weak_genotype_origin_is_tentative_in_the_inheritance_table() {
+    let het = "0/1:15,15:30:99";
+    let (_, out) = pair_and_out("inh-origin-solid", het, GOOD_REF);
+    let row = inheritance_row(&out, 4_000_000);
+    assert_eq!(row[3..], ["A", "G", "genotype"], "{row:?}");
+    let md = fs::read_to_string(out.join("family_report.md")).unwrap();
+    assert!(
+        md.contains("- the allele from the mother is known at 2 (100.0%)"),
+        "{md}"
+    );
+    assert!(!md.contains("tentative"), "{md}");
+    for (tag, dad) in [
+        ("inh-origin-low-gq", "0/0:30,0:30:5"),
+        ("inh-origin-low-dp", "0/0:4,0:4:99"),
+    ] {
+        let (_, out) = pair_and_out(tag, het, dad);
+        let row = inheritance_row(&out, 4_000_000);
+        assert_eq!(row[5], "tentative", "{tag}: {row:?}");
+        let md = fs::read_to_string(out.join("family_report.md")).unwrap();
+        for want in [
+            "- the allele from the mother is known at 1 (50.0%)",
+            "- the allele from the father is known at 1 (50.0%)",
+            "so tentative and not counted above: 1 (50.0%)",
+        ] {
+            assert!(md.contains(want), "{tag}: {want:?} not in {md}");
+        }
+    }
+    // the child's own call is weak
+    let (_, out) = pair_and_out("inh-origin-weak-kid", "0/1:3,3:6:12", GOOD_REF);
+    assert_eq!(inheritance_row(&out, 4_000_000)[5], "tentative");
 }
 
 #[test]

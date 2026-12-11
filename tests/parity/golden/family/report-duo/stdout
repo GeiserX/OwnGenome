@@ -21,7 +21,7 @@ Sites of the joint VCF where kid has a genotype and a sequenced parent does too:
 - both parents heterozygous like the child, so no origin from the genotypes: 1 (33.3%)
 - inconsistent with the declared parents (a genotype error, a deletion, or a new mutation): 0 (0.0%)
 
-The father is not sequenced. At 2 of these sites (66.7%) the genotypes give the allele the father passed on to kid: that is the half of the father's genome kid carries. The other half was not passed on and is not seen here.
+The father is not sequenced. At 2 of these sites (66.7%) the genotypes, from calls at GQ 20 and depth 10 or more, give the allele the father passed on to kid: that is the half of the father's genome kid carries. The other half was not passed on and is not seen here.
 
 No de novo candidates are called: that needs both parents sequenced.
 
