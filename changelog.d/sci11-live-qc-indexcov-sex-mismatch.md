@@ -1,0 +1,1 @@
+- The live site's Quality Control card now draws attention, and raises the "Declared and measured sex differ" finding, when indexcov's inferred sex differs from the declared sex and step 33 did not check the sex. Before, only step 33's somalier check could flag it, and step 33 is opt-in.
