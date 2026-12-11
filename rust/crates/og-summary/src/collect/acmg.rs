@@ -1303,6 +1303,15 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 }
             }
         }
+        // A heterozygous call outside the PARs of a sample with one
+        // measured X copy cannot be a germline het, as on the carrier card:
+        // its genotype is unknown and the result unclear.
+        for (call, row) in calls.iter().zip(&mut result.rows) {
+            if row.genotype == Genotype::Het && context.verified_one_copy_x_het(call.key) {
+                row.genotype = Genotype::Unknown;
+                row.decision = Some(Decision::Unclear);
+            }
+        }
         rows.extend(indexes.into_iter().zip(result.rows));
     }
     rows.sort_by_key(|(i, _)| *i);
