@@ -12,9 +12,10 @@
 //!
 //! Reads that count: mapped, primary, not duplicates, not QC-failed, mapping
 //! quality of at least 20 ([`Filter::PHASE`]) and base quality of at least
-//! 20 for each base supporting the allele. The two mates of a pair are one
-//! fragment; mates that disagree at a position are left out there. Each
-//! variant's reads are fetched once.
+//! 20 for each base supporting the allele. The two mates of a proper pair
+//! (SAM flags 0x1 and 0x2) are one fragment; mates that disagree at a
+//! position are left out there. The mates of a discordant pair each count
+//! alone. Each variant's reads are fetched once.
 
 use std::collections::{BTreeSet, HashMap};
 use std::io::Write;
@@ -35,6 +36,11 @@ pub const MIN_READS: u64 = 2;
 pub const MIN_SHARE: f64 = 0.8;
 /// The lowest Phred quality for each base supporting a phase allele.
 const MIN_BASEQ: u8 = 20;
+/// SAM flag 0x1: the template has more than one segment (a read pair).
+const PAIRED: u16 = 0x1;
+/// SAM flag 0x2: the aligner found each segment properly aligned (expected
+/// orientation and insert size).
+const PROPER_PAIR: u16 = 0x2;
 /// Provenance of phase assessed with the current read filters.
 pub const PROVENANCE_COLUMN: &str = "PGP_READ_PHASE_V2";
 /// The columns of the pairs table.
@@ -133,9 +139,9 @@ pub fn read_pairs(path: &str, warn: &mut dyn Write) -> Result<Vec<Pair>, String>
     Ok(pairs.into_iter().collect())
 }
 
-/// The allele each fragment shows at a variant, by fragment name: a read
-/// pair is one fragment (`join_mates`), or each read alone. A fragment whose
-/// reads disagree is left out.
+/// The allele each fragment shows at a variant, by fragment name: a proper
+/// read pair is one fragment (`join_mates`), or each read alone. A fragment
+/// whose reads disagree is left out.
 pub fn site_alleles<R: crate::reads::ReadView>(
     reads: impl IntoIterator<Item = Result<R, String>>,
     site: &Site,
@@ -151,9 +157,13 @@ pub fn site_alleles<R: crate::reads::ReadView>(
         let Some(a) = allele_at_with_quality(&r, site, MIN_BASEQ) else {
             continue;
         };
+        // Only a proper pair (0x1 and 0x2) joins its mates: a discordant or
+        // chimeric pair need not come from one molecule, so each of its
+        // mates stands alone, as a single or unpaired read does.
+        let joined = join_mates && r.flags() & (PAIRED | PROPER_PAIR) == PAIRED | PROPER_PAIR;
         let key = (
             r.qname().to_vec(),
-            !join_mates && r.has(crate::reads::flag::READ1),
+            !joined && r.has(crate::reads::flag::READ1),
         );
         if out.insert(key.clone(), a).is_some_and(|before| before != a) {
             bad.push(key);
@@ -522,7 +532,7 @@ mod tests {
 
     fn mate(name: &str, read1: bool, seq: &[u8]) -> SamRead {
         let mut r = read(name, 99, "3M", seq);
-        r.flags = if read1 { flag::READ1 } else { flag::READ2 };
+        r.flags = PAIRED | PROPER_PAIR | if read1 { flag::READ1 } else { flag::READ2 };
         r
     }
 
@@ -557,6 +567,47 @@ mod tests {
         // No stored sequence: skipped, the rest still counted.
         let got = alleles(vec![mate("a", true, b""), mate("b", true, b"AGA")], true);
         assert_eq!(got, vec![("b".to_owned(), Seen::Alt)]);
+    }
+
+    #[test]
+    fn only_proper_pairs_join_their_mates() {
+        // Two sites 10 kb apart: no proper pair spans them, so a mate on each
+        // links them only when the aligner flagged the pair discordant.
+        let left = Site::new(100, "C", "G");
+        let right = Site::new(10_100, "C", "G");
+        let pair = |name: &str, bits: u16, l: &[u8], r: &[u8]| {
+            let mut a = read(name, 99, "3M", l);
+            a.flags = bits | flag::READ1;
+            let mut b = read(name, 10_099, "3M", r);
+            b.flags = bits | flag::READ2;
+            [a, b]
+        };
+        let counts = |reads: Vec<SamRead>| {
+            let at = |site| site_alleles(reads.iter().cloned().map(Ok), site, true).unwrap();
+            phase_counts(&at(&left), &at(&right))
+        };
+        // 0x1 PAIRED without 0x2 PROPER_PAIR: each mate stands alone.
+        let discordant: Vec<SamRead> = [
+            pair("d1", PAIRED, b"AGA", b"ACA"),
+            pair("d2", PAIRED, b"ACA", b"AGA"),
+        ]
+        .concat();
+        assert_eq!(counts(discordant), (0, 0));
+        // A proper pair is one fragment, as before.
+        let proper: Vec<SamRead> = [
+            pair("p1", PAIRED | PROPER_PAIR, b"AGA", b"ACA"),
+            pair("p2", PAIRED | PROPER_PAIR, b"ACA", b"AGA"),
+        ]
+        .concat();
+        assert_eq!(counts(proper), (0, 2));
+        // One alignment that covers both sites still counts, paired or not.
+        let (l, r) = (Site::new(99, "A", "T"), Site::new(100, "C", "G"));
+        let mut mate = read("discordant-mate", 99, "2M", b"TG");
+        mate.flags = PAIRED | flag::READ1;
+        let single = read("unpaired", 99, "2M", b"TC");
+        let reads = [mate, single];
+        let at = |site| site_alleles(reads.iter().cloned().map(Ok), site, true).unwrap();
+        assert_eq!(phase_counts(&at(&l), &at(&r)), (1, 1));
     }
 
     #[test]
