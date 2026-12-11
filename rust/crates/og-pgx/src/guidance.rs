@@ -133,8 +133,8 @@ pub struct Guidance {
     pub labels: BTreeSet<String>,
     /// The phenotype the annotation gives the gene, or "".
     pub phenotype: String,
-    /// Every gene the annotation's genotype names (phenytoin: CYP2C9 and
-    /// HLA-B), this one included.
+    /// Genes the recommendation depends on, including this one when it
+    /// contributed to the recommendation.
     pub genes: BTreeSet<String>,
 }
 
@@ -243,7 +243,16 @@ fn add_annotation(out: &mut GuidanceMap, ann: &Value, drug: &str, source: &Sourc
             genes.push(g);
         }
     }
-    let all: BTreeSet<String> = genes.iter().map(|g| (*g).to_owned()).collect();
+    let mut dependencies: BTreeSet<String> = genes.iter().map(|g| (*g).to_owned()).collect();
+    // PharmCAT can list an undetermined diplotype for a gene that has no
+    // implication for this recommendation (HLA-A in some carbamazepine rows).
+    for (gene, diplotypes) in &labels {
+        if diplotypes.iter().all(|label| undetermined_diplotype(label))
+            && !has_implication(ann, gene)
+        {
+            dependencies.remove(gene);
+        }
+    }
     for gene in genes {
         let entry = Guidance {
             drug: drug.to_owned(),
@@ -261,7 +270,7 @@ fn add_annotation(out: &mut GuidanceMap, ann: &Value, drug: &str, source: &Sourc
                 .filter(|v| pycompat::value::truthy(v))
                 .map(text)
                 .unwrap_or_default(),
-            genes: all.clone(),
+            genes: dependencies.clone(),
         };
         let entries = out.entry(gene.to_owned()).or_default();
         if !entries.contains(&entry) {
@@ -270,11 +279,35 @@ fn add_annotation(out: &mut GuidanceMap, ann: &Value, drug: &str, source: &Sourc
     }
 }
 
-/// Drops, from every other gene, the guidance whose genotype also names one
-/// of `withdrawn`. PharmCAT chose such a recommendation with that gene's call
-/// (phenytoin: HLA-B*15:02 before CYP2C9 dosing), so it no longer holds once
-/// the call is withdrawn. The withdrawn genes keep their own entries, so the
-/// drugs they affect can still be named.
+fn undetermined_diplotype(label: &str) -> bool {
+    let label = label.trim();
+    label.eq_ignore_ascii_case("n/a")
+        || label.split('/').all(|allele| {
+            matches!(
+                lower(allele.trim()).as_str(),
+                "unknown" | "undetermined" | "indeterminate" | "no result" | "?"
+            )
+        })
+}
+
+fn has_implication(ann: &Value, gene: &str) -> bool {
+    list(ann, "implications").iter().any(|item| {
+        let Value::Str(item) = item else {
+            return false;
+        };
+        item.split_once(':').is_some_and(|(name, implication)| {
+            let implication = implication.trim();
+            name.trim() == gene
+                && !implication.is_empty()
+                && !implication.eq_ignore_ascii_case("n/a")
+        })
+    })
+}
+
+/// Drops guidance that depends on a withdrawn call from every other gene.
+/// For example, CPIC phenytoin guidance under CYP2C9 depends on HLA-B.
+/// The withdrawn genes keep their own entries so the report can still name
+/// the drugs they affect.
 pub fn withdraw_dependent(guidance: &mut GuidanceMap, withdrawn: &BTreeSet<String>) {
     for (gene, entries) in guidance.iter_mut() {
         if withdrawn.contains(gene) {
