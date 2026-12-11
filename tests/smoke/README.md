@@ -118,7 +118,7 @@ release, listed in `tests/fixtures/mirrors.tsv` with its sha256 and
 
 Four more rows take a fixed download from the release the same way, so
 they run without network: `YLEAF_IMAGE` (the Yleaf data archive),
-`PARASCOPY_IMAGE` (its two GRCh38 data files), `PARAPHASE_IMAGE` (the HG002
+`PARASCOPY_IMAGE` (its two GRCh38 data files), `PARAPHASE_IMAGE` (the HG01175
 SMN BAM and its index) and `PYPGX_IMAGE` (the `bundle` input).
 
 Before a row runs, `image-smoke.sh` calls `scripts/ci/mirror.sh seed
