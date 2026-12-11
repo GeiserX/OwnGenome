@@ -246,6 +246,41 @@ if [ "$PASS_COUNT" -eq 0 ]; then
   echo "ERROR: no records left in ${VCF} after the '${FILTER}' filter; nothing to screen." >&2
   exit 1
 fi
+# always_report RECORDS: the always-report list. Every site of the list gets
+# the sample's call: its record in RECORDS (the split PASS records of step 3,
+# or the gVCF's own split records when the VCF has no called genotype), else
+# the gVCF record over it (a reference block gives "ref" with the block's
+# GQ), else no call, with why. og clinvar deep-intronic words the genotype as the hits are, and reads
+# the FILTER, GQ and DP of a reference call against the floors above.
+# query_format FILE: the bcftools query format og clinvar deep-intronic reads,
+# with '.' for a GQ or DP the file's header does not define.
+query_format() {
+  local h gq=. dp=.
+  h=$(bcftools_run bcftools view -h "$(cpath "$1")")
+  grep -q '^##FORMAT=<ID=GQ,' <<< "$h" && gq='[%GQ]'
+  grep -q '^##FORMAT=<ID=DP,' <<< "$h" && dp='[%DP]'
+  printf '%%CHROM\\t%%POS\\t%%END\\t%%REF\\t%%ALT\\t[%%GT]\\t%s\\t%s\\t%%FILTER\\n' "$gq" "$dp"
+}
+always_report() {
+  SITES_POS="${OUTPUT_DIR}/${SAMPLE}_sites_pos.tsv"
+  awk -F'\t' -v OFS='\t' '!/^#/ && $1 != "chrom" && NF >= 7 {print $1, $2}' "$SITES" | sort -k1,1 -k2,2n -u > "$SITES_POS"
+  bcftools_run bcftools query -T "$(cpath "$SITES_POS")" -f "$(query_format "$1")" \
+    -o "$(cpath "${DEEP_TSV}.vcf")" "$(cpath "$1")"
+  : > "${DEEP_TSV}.gvcf"
+  local HAS_GVCF=no
+  if [ -n "$GVCF" ]; then
+    HAS_GVCF=yes
+    bcftools_run bcftools query -R "$(cpath "$SITES_POS")" -f "$(query_format "$GVCF")" \
+      -o "$(cpath "${DEEP_TSV}.gvcf")" "$(cpath "$GVCF")"
+  fi
+  local -a NO_GVCF=(); [ "$HAS_GVCF" = yes ] || NO_GVCF=(--no-gvcf)
+  # The list can live outside GENOME_DIR (CLINVAR_ALWAYS_REPORT), so it goes in on stdin.
+  run_in -i -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$BCFTOOLS_IMAGE" /pgp-bin/og clinvar deep-intronic ${NO_GVCF[@]+"${NO_GVCF[@]}"} \
+    --min-gq "$MIN_GQ" --min-dp "$MIN_DP" - "$(cpath "${DEEP_TSV}.vcf")" "$(cpath "${DEEP_TSV}.gvcf")" < "$SITES" > "${DEEP_TSV}.part"
+  mv "${DEEP_TSV}.part" "$DEEP_TSV"
+  rm -f "$SITES_POS" "${DEEP_TSV}.vcf" "${DEEP_TSV}.gvcf"
+}
+
 # The hits need genotype calls: a record counts when its GT holds an allele
 # index (0/0, ./1 and a haploid 1 do; ./. and . do not). The check runs on the
 # records of the contigs the VCF shares with ClinVar, before any position is
@@ -254,6 +289,9 @@ fi
 # ends there (exit 0). A sites-only VCF (no sample or no GT) has none.
 # The reason the reports show; the Nextflow module writes the same line.
 CLINVAR_NOT_ASSESSED_REASON="not assessed: the VCF has no called genotype on the contigs it shares with ClinVar (no GT, or GT ./. throughout)"
+# The status file's second line when the always-report list was read from the
+# gVCF alone; the summary reads that list only then.
+ALWAYS_REPORT_FROM_GVCF="always-report list: read from the gVCF"
 # Each read is its own command, so a failed header or sample-list read stops
 # the step (set -e) instead of reading as a sites-only VCF.
 PASS_HEADER=$(bcftools_run bcftools view -h "$(cpath "$PASS_VCF")")
@@ -269,11 +307,31 @@ if [ "$CALLED" -eq 0 ]; then
   # the reports take the hits file as assessed. They go, and the status file
   # says why the screen is not assessed, never zero hits or the old answer.
   rm -f "$HITS" "$HITS_TSV" "$CONFLICTING_TSV" "$CDNA_TSV" "$DEEP_TSV" "$SCAN_TSV"
-  echo "${CLINVAR_NOT_ASSESSED_REASON}" > "$SCREEN_STATUS"
   echo "WARNING: ${VCF} has no called genotype on the contigs it shares with ClinVar (no GT, or GT ./. throughout)." >&2
   echo "  The ClinVar screen cannot tell which alleles this sample carries, so it reports the screen as not assessed instead of zero hits." >&2
   echo "  The results of an earlier screen of ${SAMPLE} were removed, and ${SCREEN_STATUS} says why." >&2
   echo "  Use a VCF with this sample's genotype calls." >&2
+  if [ -n "$GVCF" ]; then
+    # The verified gVCF of the same sample still calls each listed site on
+    # its own: its records at the sites, split and left-aligned as the VCF's
+    # are, give an ALT call, and its reference blocks a reference call. A gVCF
+    # writes FILTER '.' on most records, so '.' and PASS are kept. The status
+    # file's second line says the list was read so, and nothing else.
+    GVCF_SITES="${OUTPUT_DIR}/${SAMPLE}_gvcf_sites.vcf.gz"
+    GVCF_POS="${OUTPUT_DIR}/${SAMPLE}_gvcf_pos.tsv"
+    awk -F'\t' -v OFS='\t' '!/^#/ && $1 != "chrom" && NF >= 7 {print $1, $2}' "$SITES" | sort -k1,1 -k2,2n -u > "$GVCF_POS"
+    run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
+      bash -o pipefail -c "set -e; bcftools view -f '.,PASS' -T '$(cpath "$GVCF_POS")' -Ou '$(cpath "$GVCF")' \
+        | bcftools norm -m -any --multi-overlaps . -c w -f '$(cpath "$REF")' -Oz -o '$(cpath "$GVCF_SITES")' -
+        bcftools index -f -t '$(cpath "$GVCF_SITES")'"
+    always_report "$GVCF_SITES"
+    rm -f "$GVCF_SITES" "${GVCF_SITES}.tbi" "$GVCF_POS"
+    printf '%s\n%s\n' "${CLINVAR_NOT_ASSESSED_REASON}" "${ALWAYS_REPORT_FROM_GVCF}" > "$SCREEN_STATUS"
+    echo "  The always-report list was read from the gVCF alone: ${DEEP_TSV}" >&2
+    awk -F'\t' 'NR > 1 {printf "  %s %s %s:%s %s>%s: %s%s\n", $5, $6, $1, $2, $3, $4, $8, ($9 != "" ? ", " $9 : "")}' "$DEEP_TSV"
+  else
+    echo "${CLINVAR_NOT_ASSESSED_REASON}" > "$SCREEN_STATUS"
+  fi
   exit 0
 fi
 # An earlier outcome no longer holds; this run writes "assessed" when it ends
@@ -383,37 +441,8 @@ mv "${CONFLICTING_TSV}.part" "$CONFLICTING_TSV"
 rm -f "$SHARED" "${SHARED}.tbi" "${HITS_TSV}.body" "$CLINVAR_TARGETS" "$SAMPLE_TARGETS" \
   "$JOINED" "${JOINED}.tbi" "$CANDIDATES" "${CANDIDATES}.tbi"
 
-# Step 3b: the always-report list. Every site of the list gets the sample's
-# call: its record in the split PASS records above, else the gVCF record over
-# it (a reference block gives "ref" with the block's GQ), else no call, with
-# why. og clinvar deep-intronic words the genotype as the hits are, and reads
-# the FILTER, GQ and DP of a reference call against the floors above.
-# query_format FILE: the bcftools query format og clinvar deep-intronic reads,
-# with '.' for a GQ or DP the file's header does not define.
-query_format() {
-  local h gq=. dp=.
-  h=$(bcftools_run bcftools view -h "$(cpath "$1")")
-  grep -q '^##FORMAT=<ID=GQ,' <<< "$h" && gq='[%GQ]'
-  grep -q '^##FORMAT=<ID=DP,' <<< "$h" && dp='[%DP]'
-  printf '%%CHROM\\t%%POS\\t%%END\\t%%REF\\t%%ALT\\t[%%GT]\\t%s\\t%s\\t%%FILTER\\n' "$gq" "$dp"
-}
-SITES_POS="${OUTPUT_DIR}/${SAMPLE}_sites_pos.tsv"
-awk -F'\t' -v OFS='\t' '!/^#/ && $1 != "chrom" && NF >= 7 {print $1, $2}' "$SITES" | sort -k1,1 -k2,2n -u > "$SITES_POS"
-bcftools_run bcftools query -T "$(cpath "$SITES_POS")" -f "$(query_format "$PASS_VCF")" \
-  -o "$(cpath "${DEEP_TSV}.vcf")" "$(cpath "$PASS_VCF")"
-: > "${DEEP_TSV}.gvcf"
-HAS_GVCF=no
-if [ -n "$GVCF" ]; then
-  HAS_GVCF=yes
-  bcftools_run bcftools query -R "$(cpath "$SITES_POS")" -f "$(query_format "$GVCF")" \
-    -o "$(cpath "${DEEP_TSV}.gvcf")" "$(cpath "$GVCF")"
-fi
-NO_GVCF=(); [ "$HAS_GVCF" = yes ] || NO_GVCF=(--no-gvcf)
-# The list can live outside GENOME_DIR (CLINVAR_ALWAYS_REPORT), so it goes in on stdin.
-run_in -i -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$BCFTOOLS_IMAGE" /pgp-bin/og clinvar deep-intronic ${NO_GVCF[@]+"${NO_GVCF[@]}"} \
-  --min-gq "$MIN_GQ" --min-dp "$MIN_DP" - "$(cpath "${DEEP_TSV}.vcf")" "$(cpath "${DEEP_TSV}.gvcf")" < "$SITES" > "${DEEP_TSV}.part"
-mv "${DEEP_TSV}.part" "$DEEP_TSV"
-rm -f "$SITES_POS" "${DEEP_TSV}.vcf" "${DEEP_TSV}.gvcf"
+# Step 3b: the always-report list (always_report, above).
+always_report "$PASS_VCF"
 
 # Step 4: the cDNA read check. Spliced cDNA or expression-vector DNA (a lab
 # contaminant) gives reads clipped exactly at an exon edge, with the rest of

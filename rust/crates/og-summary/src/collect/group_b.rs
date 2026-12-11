@@ -361,6 +361,11 @@ fn read_structural_evidence(
     }
 }
 
+/// The second line of step 06's status file when the VCF had no called
+/// genotype and the always-report list was read from the verified gVCF
+/// alone (`scripts/06-clinvar-screen.sh` and the Nextflow module write it).
+pub const ALWAYS_REPORT_FROM_GVCF: &str = "always-report list: read from the gVCF";
+
 /// Reads the sections of group b, in [`GROUP_B`] order.
 pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
     let d = input.sample_dir.as_str();
@@ -392,10 +397,20 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
     // the outcome but never removes the hits an earlier screen published, so
     // the outcome decides: a screen that could not assess the sample has no
     // hits, and its sections give the reason.
-    let not_assessed = one(format!("clinvar/{s}_clinvar_screen_status.txt"))
+    // Its second line says when the always-report list was still read from
+    // the sample's verified gVCF; that list is then the section's only data.
+    let status = one(format!("clinvar/{s}_clinvar_screen_status.txt"))
         .and_then(|(p, _)| fs::read_to_string(p).ok())
-        .and_then(|t| t.lines().next().map(|l| l.trim().to_owned()))
-        .filter(|l| l.starts_with(super::sections::NOT_ASSESSED));
+        .unwrap_or_default();
+    let mut status_lines = status.lines().map(str::trim);
+    let not_assessed = status_lines
+        .next()
+        .filter(|l| l.starts_with(super::sections::NOT_ASSESSED))
+        .map(str::to_owned);
+    let from_gvcf = not_assessed
+        .as_ref()
+        .filter(|_| status_lines.next() == Some(ALWAYS_REPORT_FROM_GVCF))
+        .and_then(|_| one(format!("clinvar/{s}_clinvar_deep_intronic.tsv")));
     let hits_file = one(format!("clinvar/{s}_clinvar_hits.vcf")).filter(|_| not_assessed.is_none());
     let mut hits = hits_file.map(|(p, rel)| {
         context
@@ -621,6 +636,24 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
             let mut sec = Section::new(*spec, r, folder.run.as_ref());
             if sec.state == State::Missing && spec.step == "06" && sec.note.is_none() {
                 sec.note.clone_from(&not_assessed);
+                if spec.key == "clinvar"
+                    && let Some((path, _)) = &from_gvcf
+                {
+                    match super::clinvar::deep_intronic(path, hide) {
+                        Ok(v) => {
+                            sec.data = Some(Data::Json(pycompat::json::Value::Object(
+                                [("deep_intronic".to_owned(), v)].into_iter().collect(),
+                            )));
+                        }
+                        Err(e) => {
+                            if let Some(n) = &mut sec.note {
+                                n.push_str(&format!(
+                                    "; the always-report list read from the gVCF is unreadable: {e}"
+                                ));
+                            }
+                        }
+                    }
+                }
             }
             sec
         })

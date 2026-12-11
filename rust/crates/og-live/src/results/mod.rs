@@ -340,7 +340,15 @@ fn card(section: &Sec, chapter: &str, summary: &Summary, files: Option<&BTreeSet
         line.truncate(line.len() - stripped.len());
         line.truncate(line.trim_end().len());
     }
-    let adapter = if matches!(state, "missing" | "failed") {
+    let adapter = if state == "missing" && section.id == "clinvar" {
+        // A screen not assessed can still carry the always-report list read
+        // from the gVCF; any other missing card has nothing to show.
+        Adapter {
+            lines: og_render::chapters::guarded(|| clinvar::not_assessed_lines(summary))
+                .unwrap_or_default(),
+            ..Adapter::default()
+        }
+    } else if matches!(state, "missing" | "failed") {
         Adapter::default()
     } else {
         og_render::chapters::guarded(|| adapter(section.id, summary)).unwrap_or_else(|err| {

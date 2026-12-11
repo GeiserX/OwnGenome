@@ -90,7 +90,10 @@ process CLINVAR_SCREEN {
     // The hits and their tables are optional: a VCF with no called genotype
     // on the shared contigs writes none of them. Every run writes
     // <id>_clinvar_screen_status.txt: "assessed", or "not assessed: <why>",
-    // the reason the report shows. publishDir never removes the hits an
+    // the reason the report shows. When that VCF comes with a verified gVCF,
+    // the always-report list is still read from the gVCF alone, and the
+    // status file's second line says "always-report list: read from the gVCF".
+    // publishDir never removes the hits an
     // earlier run published, so og summary collect reads this file first:
     // the latest run's outcome replaces the earlier one either way.
     tuple val(meta), path("${meta.id}_clinvar_hits.vcf"), optional: true, emit: isec_dir
@@ -182,6 +185,33 @@ process CLINVAR_SCREEN {
         echo "ERROR: no records left after the '\${FILTER}' filter on the shared contigs" >&2
         exit 1
     fi
+    # always_report RECORDS: the always-report list, as scripts/06 builds it:
+    # each site's record among RECORDS (the split PASS records, or the gVCF's
+    # own split records when the VCF has no called genotype), else the gVCF
+    # record over it (a reference block gives "ref" with its GQ), else no
+    # call, with why; the FILTER, GQ and DP of a reference call are read
+    # against the floors.
+    # query_format FILE: '.' for a GQ or DP its header does not define.
+    query_format() {
+        gq=.; dp=.
+        bcftools view -h "\$1" > query_header.txt
+        if grep -q '^##FORMAT=<ID=GQ,' query_header.txt; then gq='[%GQ]'; fi
+        if grep -q '^##FORMAT=<ID=DP,' query_header.txt; then dp='[%DP]'; fi
+        printf '%%CHROM\\\\t%%POS\\\\t%%END\\\\t%%REF\\\\t%%ALT\\\\t[%%GT]\\\\t%s\\\\t%s\\\\t%%FILTER\\\\n' "\$gq" "\$dp"
+    }
+    always_report() {
+        bcftools query -T sites_pos.tsv -f "\$(query_format "\$1")" -o sites_vcf.txt "\$1"
+        : > sites_gvcf.txt
+        if [ "${has_gvcf}" = yes ]; then
+            bcftools query -R sites_pos.tsv -f "\$(query_format sample.g.vcf.gz)" -o sites_gvcf.txt sample.g.vcf.gz
+        fi
+        og clinvar deep-intronic ${has_gvcf == 'yes' ? '' : '--no-gvcf '}--min-gq ${min_gq} --min-dp ${min_dp} ${sites} sites_vcf.txt sites_gvcf.txt \\
+            > ${meta.id}_clinvar_deep_intronic.tsv
+        echo "Known deep intronic sites, always reported:"
+        awk -F'\\t' 'NR > 1 { printf "  %s %s %s:%s %s>%s: %s%s\\n", \$5, \$6, \$1, \$2, \$3, \$4, \$8, (\$9 != "" ? ", " \$9 : "") }' \\
+            ${meta.id}_clinvar_deep_intronic.tsv
+    }
+    awk -F'\\t' -v OFS='\\t' '!/^#/ && \$1 != "chrom" && NF >= 7 { print \$1, \$2 }' ${sites} | sort -k1,1 -k2,2n -u > sites_pos.tsv
     # The hits need genotype calls: a record counts when its GT holds an
     # allele index (0/0, ./1 and a haploid 1 do; ./. and . do not). With none,
     # every ClinVar allele would read as not carried and the screen would
@@ -201,6 +231,18 @@ process CLINVAR_SCREEN {
         echo "WARNING: ${vcf} has no called genotype on the contigs it shares with ClinVar (no GT, or GT ./. throughout)." >&2
         echo "The ClinVar screen cannot tell which alleles this sample carries, so the report reads it as not assessed instead of zero hits." >&2
         echo "Use a VCF with this sample's genotype calls." >&2
+        if [ "${has_gvcf}" = yes ]; then
+            # The verified gVCF of the same sample still calls each listed site
+            # on its own: its records at the sites, split as the VCF's are, give
+            # an ALT call, and its reference blocks a reference call. A gVCF
+            # writes FILTER '.' on most records, so '.' and PASS are kept. The
+            # status file's second line says the list was read so.
+            bcftools view -f .,PASS -T sites_pos.tsv -Ou sample.g.vcf.gz \\
+                | bcftools norm -m -any --multi-overlaps . -c w -f ${reference} -Oz -o gvcf_sites.vcf.gz -
+            bcftools index -t gvcf_sites.vcf.gz
+            always_report gvcf_sites.vcf.gz
+            echo "always-report list: read from the gVCF" >> ${meta.id}_clinvar_screen_status.txt
+        fi
         printf '"%s":\\n    bcftools: %s\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" > versions.yml
         exit 0
     fi
@@ -286,29 +328,8 @@ process CLINVAR_SCREEN {
         echo "Conflicting records some labs call pathogenic (review with a clinician; not hits): \$(awk 'NR > 1' ${meta.id}_clinvar_conflicting.tsv | grep -c . || true) in ${meta.id}_clinvar_conflicting.tsv"
     fi
 
-    # Step 3b: the always-report list, as scripts/06 builds it: each site's
-    # record among the split PASS records, else the gVCF record over it (a
-    # reference block gives "ref" with its GQ), else no call, with why; the
-    # FILTER, GQ and DP of a reference call are read against the floors.
-    # query_format FILE: '.' for a GQ or DP its header does not define.
-    query_format() {
-        gq=.; dp=.
-        bcftools view -h "\$1" > query_header.txt
-        if grep -q '^##FORMAT=<ID=GQ,' query_header.txt; then gq='[%GQ]'; fi
-        if grep -q '^##FORMAT=<ID=DP,' query_header.txt; then dp='[%DP]'; fi
-        printf '%%CHROM\\\\t%%POS\\\\t%%END\\\\t%%REF\\\\t%%ALT\\\\t[%%GT]\\\\t%s\\\\t%s\\\\t%%FILTER\\\\n' "\$gq" "\$dp"
-    }
-    awk -F'\\t' -v OFS='\\t' '!/^#/ && \$1 != "chrom" && NF >= 7 { print \$1, \$2 }' ${sites} | sort -k1,1 -k2,2n -u > sites_pos.tsv
-    bcftools query -T sites_pos.tsv -f "\$(query_format ${meta.id}_pass.vcf.gz)" -o sites_vcf.txt ${meta.id}_pass.vcf.gz
-    : > sites_gvcf.txt
-    if [ "${has_gvcf}" = yes ]; then
-        bcftools query -R sites_pos.tsv -f "\$(query_format sample.g.vcf.gz)" -o sites_gvcf.txt sample.g.vcf.gz
-    fi
-    og clinvar deep-intronic ${has_gvcf == 'yes' ? '' : '--no-gvcf '}--min-gq ${min_gq} --min-dp ${min_dp} ${sites} sites_vcf.txt sites_gvcf.txt \\
-        > ${meta.id}_clinvar_deep_intronic.tsv
-    echo "Known deep intronic sites, always reported:"
-    awk -F'\\t' 'NR > 1 { printf "  %s %s %s:%s %s>%s: %s%s\\n", \$5, \$6, \$1, \$2, \$3, \$4, \$8, (\$9 != "" ? ", " \$9 : "") }' \\
-        ${meta.id}_clinvar_deep_intronic.tsv
+    # Step 3b: the always-report list (always_report, above).
+    always_report ${meta.id}_pass.vcf.gz
 
     HITS=\$(grep -c -v '^#' ${meta.id}_clinvar_hits.vcf || true)
     echo "ClinVar pathogenic hits: \${HITS}"

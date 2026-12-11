@@ -16,8 +16,15 @@
 # and a screen of a 0/0 VCF (a hits file with no record) as an assessed zero.
 # A Nextflow rerun publishes the new status but never removes the hits an
 # earlier run published: the status decides, in both directions.
+# With a verified gVCF of the same sample, both mirrors still read the
+# always-report list from the gVCF alone (an ALT call and a confident
+# reference block, read by the real og clinvar deep-intronic) and say so on
+# the status file's second line; og summary collect and og live results
+# show that list beside the reason.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
+# shellcheck source=variant-pair-fixture.bash
+. "${REPO_ROOT}/tests/fake-docker/variant-pair-fixture.bash"
 
 export GENOME_DIR="${CASE_WORK}/genome"
 seed_reference "$GENOME_DIR"
@@ -149,19 +156,114 @@ if $HAVE_OG; then
   og_reads nf-assessed-again ok true
 fi
 
+# --- scripts/06: no called genotype, with a verified gVCF ------------------------
+# The always-report list: two sites, one the gVCF calls ALT, one inside a
+# confident reference block of the gVCF. The queries answer from the gVCF's
+# records; og clinvar deep-intronic is the real one.
+ALWAYS="${CASE_WORK}/always-report.tsv"
+printf 'chrom\tpos\tref\talt\tgene\thgvs\tclinvar_id\nchr1\t100\tA\tG\tGENE1\tNM_1:c.1-500A>G\t1\nchr1\t200\tC\tT\tGENE2\tNM_2:c.2-600C>T\t2\n' > "$ALWAYS"
+# What bcftools query gives: the gVCF's split records at the sites (-T), and
+# its records over them (-R), the block 150-300 with GQ 50 among them.
+printf 'chr1\t100\t100\tA\tG\t0/1\t45\t28\tPASS\n' > "${CASE_WORK}/gvcf-split.txt"
+printf 'chr1\t100\t100\tA\tG,<NON_REF>\t0/1\t45\t28\tPASS\nchr1\t150\t300\tC\t<NON_REF>\t0/0\t50\t30\t.\n' > "${CASE_WORK}/gvcf-over.txt"
+cat > "${CASE_WORK}/hook-step06-gvcf" <<'HOOK'
+#!/usr/bin/env bash
+. "${CASE_WORK:?}/host-path.sh"
+# shellcheck source=variant-pair-fixture.bash
+. "${REPO_ROOT}/tests/fake-docker/variant-pair-fixture.bash"
+if [ "${2:-}" = bash ] && [ "${3:-}" = /pgp-input-validation.sh ]; then
+  shift 3
+  fake_input_check "$@"
+  exit
+fi
+"${CASE_WORK:?}/hook-outputs" "$@" || exit $?
+shift
+map() {
+  case "$1" in
+    /pgp-bin/*) printf '%s' "${REPO_ROOT}/bin/${1#/pgp-bin/}" ;;
+    /*) host_path "$1" || printf '%s' "$1" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+# out_of ARGS...: the host path of the -o argument.
+out_of() {
+  local prev=
+  for a in "$@"; do
+    if [ "$prev" = -o ]; then host_path "$a"; return; fi
+    prev=$a
+  done
+  return 1
+}
+case "$*" in
+  "/pgp-bin/og "*) args=(); for a in "$@"; do args+=("$(map "$a")"); done; exec "${args[@]}" ;;
+  *'GT~'*'[0-9]'*) echo 0 ;;
+  *"index -s "*) printf 'chr1\t248956422\t3\n' ;;
+  *"index -n "*) echo 3 ;;
+  *"view -H -f PASS "*) echo 1 ;;
+  *"query -l "*) echo sample2 ;;
+  *"view -h "*) printf '##fileformat=VCFv4.2\n##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="GQ">\n##FORMAT=<ID=DP,Number=1,Type=Integer,Description="DP">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample2\n' ;;
+  *"query -T "*) cat "${CASE_WORK}/gvcf-split.txt" > "$(out_of "$@")" ;;
+  *"query -R "*) cat "${CASE_WORK}/gvcf-over.txt" > "$(out_of "$@")" ;;
+esac
+exit 0
+HOOK
+chmod +x "${CASE_WORK}/hook-step06-gvcf"
+GVCF_LINE="always-report list: read from the gVCF"
+if $HAVE_OG; then
+  seed_fixture_pair "$GENOME_DIR" sample2
+  OUT2="${GENOME_DIR}/sample2/clinvar"
+  STATUS2="${OUT2}/sample2_clinvar_screen_status.txt"
+  DEEP2="${OUT2}/sample2_clinvar_deep_intronic.tsv"
+  : > "$FAKE_DOCKER_LOG"
+  FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/hook-step06-gvcf" CLINVAR_ALWAYS_REPORT="$ALWAYS" \
+    run_rc step06-gvcf "${SCRIPTS}/06-clinvar-screen.sh" sample2
+  expect_rc step06-gvcf 0
+  output_has step06-gvcf "$MSG"
+  output_has step06-gvcf "read from the gVCF alone"
+  [ ! -e "${OUT2}/sample2_clinvar_hits.vcf" ] || fail "step 06 wrote hits for a VCF with no called genotype"
+  [ "$(cat "$STATUS2" 2>/dev/null)" = "$(printf '%s\n%s' "$REASON" "$GVCF_LINE")" ] \
+    || fail "step 06 did not say the list was read from the gVCF: $(cat "$STATUS2" 2>/dev/null)"
+  docker_log_has "bcftools view -f [^ ]*\.,PASS[^ ]* -T .*sample2_gvcf_pos\.tsv.* -Ou .*sample2\.g\.vcf\.gz.*bcftools norm -m -any --multi-overlaps \. -c w" \
+    "step 06 did not split the gVCF's records at the sites as it splits the VCF's"
+  awk '/^run / && /og clinvar deep-intronic / && !/--no-gvcf/ { f = 1 } END { exit !f }' "$FAKE_DOCKER_LOG" \
+    || fail "step 06 did not read the always-report list with the gVCF"
+  [ "$(awk -F'\t' '$5 == "GENE1" { print $8 }' "$DEEP2")" = het ] \
+    || fail "the gVCF's ALT call is not het in the list: $(cat "$DEEP2")"
+  [ "$(awk -F'\t' '$5 == "GENE2" { print $8 "|" $9 }' "$DEEP2")" = "ref|GQ 50 (gVCF block)" ] \
+    || fail "the gVCF's confident block is not a reference call in the list: $(cat "$DEEP2")"
+  for f in "${OUT2}/sample2_gvcf_sites.vcf.gz" "${OUT2}/sample2_gvcf_pos.tsv" "${OUT2}/sample2_sites_pos.tsv"; do
+    [ ! -e "$f" ] || fail "step 06 left its scratch file ${f##*/}"
+  done
+  SUM2="${CASE_WORK}/gvcf-summary.json"
+  "${REPO_ROOT}/bin/og" summary collect --sample sample2 --sample-dir "${GENOME_DIR}/sample2" \
+    --out "$SUM2" > /dev/null 2>&1 || fail "gvcf: og summary collect failed"
+  grep -q '"deep_intronic": *\[' <<<"$(tr -d '\n' < "$SUM2")" || fail "gvcf: the summary has no always-report list"
+  "${REPO_ROOT}/bin/og" live results "$SUM2" > "${CASE_WORK}/gvcf-live.json" 2>&1 || fail "gvcf: og live results failed"
+  grep -qF 'Known deep intronic site (always reported): GENE2' "${CASE_WORK}/gvcf-live.json" \
+    || fail "gvcf: Live does not show the list"
+  grep -qF "gVCF alone" "${CASE_WORK}/gvcf-live.json" || fail "gvcf: Live does not say where the list came from"
+  grep -qF "$REASON" "${CASE_WORK}/gvcf-live.json" || fail "gvcf: Live does not give the reason"
+fi
+
 # --- the Nextflow module ----------------------------------------------------------
-# Its check, from the pass_header.txt line to the fi after its exit 0, with the
-# Groovy escapes and the values it interpolates filled in.
+# Its check, from the always-report functions before it to the fi after its
+# exit 0, with the Groovy escapes and the values it interpolates filled in.
 MOD="${REPO_ROOT}/modules/local/clinvar_screen/main.nf"
 BLOCK=$(awk '/^process CLINVAR_SCREEN \{/ { on = 1 }
-  on && /> pass_header\.txt$/ { take = 1 }
+  on && /^    query_format\(\) \{$/ { take = 1 }
   take { print }
   take && /exit 0$/ { stop = 1 }
   take && stop && /^    fi$/ { exit }' "$MOD")
 [ -n "$BLOCK" ] || fail "the ClinVar screen module has no called-genotype check"
 # shellcheck disable=SC2016  # the module's text, Groovy escapes included
 BLOCK=$(sed -e 's/\\\\/\\/g' -e 's/\\\$/$/g' -e 's/\${meta\.id}/S1/g' -e 's/\${vcf}/input.vcf.gz/g' \
-  -e 's/\${task\.process}/CLINVAR_SCREEN/g' -e 's/\${task\.container[^}]*}/1.24/g' <<<"$BLOCK")
+  -e 's/\${task\.process}/CLINVAR_SCREEN/g' -e 's/\${task\.container[^}]*}/1.24/g' \
+  -e 's/\${sites}/sites.tsv/g' -e 's/\${reference}/ref.fa/g' -e 's/\${min_gq}/30/g' -e 's/\${min_dp}/10/g' <<<"$BLOCK")
+# The module with and without a gVCF (has_gvcf and the --no-gvcf it adds).
+# shellcheck disable=SC2016  # the module's text
+BLOCK_GVCF=$(sed -e "s/\${has_gvcf == 'yes' ? '' : '--no-gvcf '}//g" -e 's/\${has_gvcf}/yes/g' <<<"$BLOCK")
+# shellcheck disable=SC2016  # the module's text
+BLOCK=$(sed -e "s/\${has_gvcf == 'yes' ? '' : '--no-gvcf '}/--no-gvcf /g" -e 's/\${has_gvcf}/no/g' <<<"$BLOCK")
 GT_LINE='##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">'
 # module_check HEADER SAMPLES CALLED_LINES [query-fails]: runs the check in a
 # fresh folder, with a sample-list read that fails when asked; sets MRC and MOUT.
@@ -173,18 +275,36 @@ module_check() {
   printf '%s' "$2" > "${d}/samples"
   printf '%s' "$3" > "${d}/called"
   [ -z "${4:-}" ] || : > "${d}/query_fails"
+  cp "$ALWAYS" "${d}/sites.tsv"
   MRC=0
   # shellcheck disable=SC2016  # the fake bcftools' own variables
-  MOUT=$(cd "$d" && bash -euo pipefail -c '
+  MOUT=$(cd "$d" && CASE_WORK=$CASE_WORK OG="${REPO_ROOT}/bin/og" HAVE_OG=$HAVE_OG bash -euo pipefail -c '
+    # out_of ARGS...: the -o argument.
+    out_of() {
+      local prev=
+      for a in "$@"; do
+        if [ "$prev" = -o ]; then printf "%s" "$a"; return; fi
+        prev=$a
+      done
+    }
     bcftools() {
       case "$1 $2" in
         "view -h") cat header ;;
         "query -l") [ ! -e query_fails ] || return 1; cat samples ;;
         "view -H") cat called ;;
+        "view -f") echo "split $*" >> calls.log ;;
+        "norm -m") echo "split $*" >> calls.log; cat > /dev/null; : > "$(out_of "$@")" ;;
+        "index -t") : ;;
+        "query -T") cat "${CASE_WORK}/gvcf-split.txt" > "$(out_of "$@")" ;;
+        "query -R") cat "${CASE_WORK}/gvcf-over.txt" > "$(out_of "$@")" ;;
         *) echo "fake bcftools: no answer for: $*" >&2; return 1 ;;
       esac
     }
-    eval "$1"' _ "$BLOCK" 2>&1) || MRC=$?
+    og() {
+      echo "og $*" >> calls.log
+      if $HAVE_OG; then "$OG" "$@"; else printf "chrom\tpos\tref\talt\tgene\thgvs\tclinvar_id\tcall\tdetail\n"; fi
+    }
+    eval "$1"' _ "${MBLOCK:-$BLOCK}" 2>&1) || MRC=$?
 }
 # module_reads NAME: the last module_check ended with exit 0, wrote the
 # reason in the status file and versions.yml, and said why.
@@ -198,6 +318,26 @@ module_check "${GT_LINE}"$'\n' $'S1\n' ''
 module_reads "GT ./. throughout"
 module_check '##fileformat=VCFv4.2'$'\n' '' ''
 module_reads "a sites-only VCF"
+[ ! -e "${MDIR}/S1_clinvar_deep_intronic.tsv" ] || fail "the module wrote an always-report list with no gVCF"
+# With a verified gVCF: the list is read from the gVCF alone, and the status
+# file's second line says so.
+GVCF_HEADER="${GT_LINE}"$'\n''##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="GQ">'$'\n''##FORMAT=<ID=DP,Number=1,Type=Integer,Description="DP">'$'\n'
+MBLOCK=$BLOCK_GVCF module_check "$GVCF_HEADER" $'S1\n' ''
+[ "$MRC" -eq 0 ] || fail "with a gVCF: the module stops (exit ${MRC}): ${MOUT}"
+[ "$(cat "${MDIR}/S1_clinvar_screen_status.txt" 2>/dev/null)" = "$(printf '%s\n%s' "$REASON" "$GVCF_LINE")" ] \
+  || fail "with a gVCF: the module did not say the list was read from the gVCF: $(cat "${MDIR}/S1_clinvar_screen_status.txt" 2>/dev/null)"
+if ! grep -q '^split view -f .,PASS -T sites_pos.tsv -Ou sample.g.vcf.gz$' "${MDIR}/calls.log" \
+  || ! grep -q '^split norm -m -any --multi-overlaps . -c w -f ref.fa ' "${MDIR}/calls.log"; then
+  fail "with a gVCF: the module did not split the gVCF's records at the sites: $(cat "${MDIR}/calls.log")"
+fi
+grep -q '^og clinvar deep-intronic --min-gq 30 --min-dp 10 sites.tsv sites_vcf.txt sites_gvcf.txt$' "${MDIR}/calls.log" \
+  || fail "with a gVCF: the module did not read the list with the gVCF: $(cat "${MDIR}/calls.log")"
+if $HAVE_OG; then
+  [ "$(awk -F'\t' '$5 == "GENE1" { print $8 }' "${MDIR}/S1_clinvar_deep_intronic.tsv")" = het ] \
+    || fail "with a gVCF: the module's list does not give the ALT call: $(cat "${MDIR}/S1_clinvar_deep_intronic.tsv")"
+  [ "$(awk -F'\t' '$5 == "GENE2" { print $8 "|" $9 }' "${MDIR}/S1_clinvar_deep_intronic.tsv")" = "ref|GQ 50 (gVCF block)" ] \
+    || fail "with a gVCF: the module's list does not give the confident block: $(cat "${MDIR}/S1_clinvar_deep_intronic.tsv")"
+fi
 module_check "${GT_LINE}"$'\n' $'S1\n' $'chr1\t100\t.\tA\tG\t50\tPASS\t.\tGT\t0/0\n'
 [ "$MRC" -eq 0 ] || fail "the module stops on a VCF with a called 0/0 genotype (exit ${MRC}): ${MOUT}"
 [ ! -e "${MDIR}/S1_clinvar_screen_status.txt" ] || fail "the module wrote a status before it screened a VCF with a called 0/0 genotype"

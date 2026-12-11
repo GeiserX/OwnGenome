@@ -109,7 +109,8 @@ pub struct Section {
     pub source: Option<String>,
     pub file_date: Option<String>,
     pub note: Option<String>,
-    /// Present for `ok` and `stale` only.
+    /// Present for `ok` and `stale`, and for a `missing` ClinVar section
+    /// whose always-report list was still read from the sample's gVCF.
     pub data: Option<Data>,
 }
 

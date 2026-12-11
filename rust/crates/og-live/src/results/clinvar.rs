@@ -134,8 +134,14 @@ pub(super) fn card(summary: &Summary) -> Read<Adapter> {
     }
     out.lines.extend(cdna_scan::lines(&sec)?);
     conflicting(&D::of(&sec), &mut out)?;
+    out.lines.extend(deep_lines(d)?);
+    Ok(out)
+}
+
+fn deep_lines(d: &Value) -> Read<Vec<String>> {
+    let mut lines = Vec::new();
     for x in array(d, "deep_intronic")? {
-        out.lines.push(format!(
+        lines.push(format!(
             "Known deep intronic site (always reported): {} {} {}: {}",
             text(val(x, "gene")),
             text(val(x, "hgvs")),
@@ -143,7 +149,20 @@ pub(super) fn card(summary: &Summary) -> Read<Adapter> {
             deep_intronic::call(&D::new(x, "deep intronic site"))?
         ));
     }
-    Ok(out)
+    Ok(lines)
+}
+
+/// The lines of a ClinVar card whose screen was not assessed (the VCF has
+/// no called genotype) when step 06 still read the always-report list from
+/// the sample's verified gVCF; none otherwise.
+pub(super) fn not_assessed_lines(summary: &Summary) -> Read<Vec<String>> {
+    let d = summary.section("clinvar").data;
+    if !truthy(val(d, "deep_intronic")) {
+        return Ok(Vec::new());
+    }
+    let mut lines = vec![clinvar::DEEP_INTRONIC_GVCF_NOTE.to_owned()];
+    lines.extend(deep_lines(d)?);
+    Ok(lines)
 }
 
 pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) {

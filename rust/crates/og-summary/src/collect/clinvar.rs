@@ -558,7 +558,7 @@ fn cdna_scan(path: &str) -> Result<Value, String> {
 }
 
 /// `clinvar_deep_intronic`: one row per always-report site.
-fn deep_intronic(path: &str, hide: bool) -> Result<Value, String> {
+pub(super) fn deep_intronic(path: &str, hide: bool) -> Result<Value, String> {
     let rows = text::rows(path).map_err(|e| match e {
         ReadError::Os(_) => e.unreadable(path),
         ReadError::Other(n) => n,

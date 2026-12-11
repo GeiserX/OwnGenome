@@ -462,3 +462,44 @@ fn a_screen_that_could_not_assess_the_sample_gives_its_reason() {
         "{v:?}"
     );
 }
+
+#[test]
+fn a_screen_not_assessed_keeps_the_always_report_list_it_read_from_the_gvcf() {
+    // Step 06 on a VCF with no called genotype but a verified gVCF: the
+    // screen stays not assessed, and the always-report list it read from the
+    // gVCF alone (its status file's second line says so) is the section's
+    // only data: an ALT call and a confident reference block.
+    let d = Dir::new("post-not-assessed-gvcf");
+    let reason = "not assessed: the VCF has no called genotype on the contigs it shares with ClinVar (no GT, or GT ./. throughout)";
+    let deep = "chrom\tpos\tref\talt\tgene\thgvs\tclinvar_id\tcall\tdetail\n\
+        chr1\t100\tA\tG\tGENE1\tNM_1:c.1-500A>G\t1\thet\tGQ 45, DP 28\n\
+        chr1\t200\tC\tT\tGENE2\tNM_2:c.2-600C>T\t2\tref\tGQ 50 (gVCF block)\n";
+    d.put("S/clinvar/S_clinvar_deep_intronic.tsv", deep);
+    d.put(
+        "S/clinvar/S_clinvar_screen_status.txt",
+        format!("{reason}\nalways-report list: read from the gVCF\n"),
+    );
+    let v = summary(&d);
+    assert_eq!(word(at(&v, &["sections", "clinvar", "state"])), "missing");
+    assert_eq!(
+        at(&v, &["sections", "clinvar", "note"]),
+        &Value::Str(reason.into())
+    );
+    let Value::Array(rows) = at(&v, &["sections", "clinvar", "data", "deep_intronic"]) else {
+        panic!("no always-report list: {v:?}");
+    };
+    assert_eq!(rows.len(), 2);
+    assert_eq!(word(at(&rows[0], &["call"])), "het");
+    assert_eq!(word(at(&rows[1], &["call"])), "ref");
+    assert_eq!(word(at(&rows[1], &["detail"])), "GQ 50 (gVCF block)");
+    // Without the second line the list is an earlier run's: never shown.
+    d.put(
+        "S/clinvar/S_clinvar_screen_status.txt",
+        format!("{reason}\n"),
+    );
+    let v = summary(&d);
+    assert_eq!(
+        at(&v, &["sections", "clinvar", "data"]),
+        &Value::Object(Default::default())
+    );
+}

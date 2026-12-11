@@ -13,7 +13,7 @@ use pycompat::fmt::{general, ljust, percent};
 use pycompat::json::Value;
 
 use crate::model::{
-    Card, Cell, Colour, HtmlPart, Inline, Layout, Line, Malformed, Section, Summary, Table,
+    Card, Cell, Colour, HtmlPart, Inline, Layout, Line, Malformed, Section, State, Summary, Table,
     contains, num, py, py_eq, truthy,
 };
 use crate::notes::{CLINVAR_FREQ_NOTE, DEEP_INTRONIC_NOTE};
@@ -552,6 +552,20 @@ fn conflicting_card(c: &D<'_>) -> Result<Card, Malformed> {
 
 /// The text report's block.
 pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
+    let sec = s.section("clinvar");
+    let d = D::of(&sec);
+    if sec.state == State::Missing && d.has("deep_intronic") {
+        // A screen not assessed can still carry the always-report list,
+        // read from the sample's verified gVCF alone; its block says so.
+        let mut w = vec!["## ClinVar Pathogenic Screen".to_owned(), "---".to_owned()];
+        if let Value::Str(n) = sec.note {
+            w.push(format!("  [{n}]"));
+        }
+        w.extend(deep_text(&d)?);
+        w.push(format!("  {DEEP_INTRONIC_GVCF_NOTE}"));
+        w.push(String::new());
+        return Ok(w);
+    }
     let Some(head) = text::head(s, "clinvar", Some("ClinVar Pathogenic Screen"))? else {
         return Ok(Vec::new());
     };
@@ -559,7 +573,6 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     if !head.ran {
         return Ok(w);
     }
-    let d = D::of(&s.section("clinvar"));
     w.push(format!(
         "  Pathogenic/Likely Pathogenic hits: {}",
         d.s("count")?
@@ -631,25 +644,37 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     w.extend(conflicting_text(&d)?);
     w.extend(cdna_scan::text_lines(&s.section("clinvar"))?);
     if d.has("deep_intronic") {
-        w.push("  Known deep intronic sites (always reported): gene, variant, call".to_owned());
-        for x in d.at("deep_intronic")?.items()? {
-            w.push(format!(
-                "    {} {} {}:{} {}>{}  {}",
-                lj(&x.at("gene")?, 10)?,
-                x.s("hgvs")?,
-                x.s("chrom")?,
-                x.s("pos")?,
-                x.s("ref")?,
-                x.s("alt")?,
-                deep_intronic::call(&x)?
-            ));
-        }
-        w.push(format!("  {DEEP_INTRONIC_NOTE}"));
+        w.extend(deep_text(&d)?);
     }
     w.push(format!("  {CLINVAR_FREQ_NOTE}"));
     w.push(String::new());
     Ok(w)
 }
+
+/// The text report's always-report lines, with their caveat.
+fn deep_text(d: &D<'_>) -> Result<Vec<String>, Malformed> {
+    let mut w =
+        vec!["  Known deep intronic sites (always reported): gene, variant, call".to_owned()];
+    for x in d.at("deep_intronic")?.items()? {
+        w.push(format!(
+            "    {} {} {}:{} {}>{}  {}",
+            lj(&x.at("gene")?, 10)?,
+            x.s("hgvs")?,
+            x.s("chrom")?,
+            x.s("pos")?,
+            x.s("ref")?,
+            x.s("alt")?,
+            deep_intronic::call(&x)?
+        ));
+    }
+    w.push(format!("  {DEEP_INTRONIC_NOTE}"));
+    Ok(w)
+}
+
+/// What the reports say of an always-report list that step 06 read from the
+/// sample's verified gVCF alone, when the VCF had no called genotype.
+pub const DEEP_INTRONIC_GVCF_NOTE: &str = "The VCF has no called genotype, so the ClinVar screen was not \
+    assessed; these known deep intronic sites were read from the sample's gVCF alone.";
 
 /// `s['databases'][key] or 'unknown'`.
 pub fn database(s: &Summary, key: &str) -> Result<String, Malformed> {
@@ -876,6 +901,13 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     }
     if sec.state.ran() && (d.has("deep_intronic") || d.opt("cdna_scan")?.is_some()) {
         cards.push(html::card(&sec, sites_card(&sec, &d)?)?);
+    } else if sec.state == State::Missing && d.has("deep_intronic") {
+        // A screen not assessed whose always-report list was read from the
+        // gVCF: the list stands on its own card, which says so (html::card
+        // would replace a missing section's body with its status).
+        let mut c = sites_card(&sec, &d)?;
+        c.caveats.insert(0, DEEP_INTRONIC_GVCF_NOTE);
+        cards.push(c);
     }
     Ok(HtmlPart {
         cards,
