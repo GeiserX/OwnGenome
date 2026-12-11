@@ -1,0 +1,1 @@
+- DYS389II on the GRCh38 reference now reads 29 on FamilyTreeDNA's scale, as its sequence [TAGA]9 [CAGA]3 N48 [TAGA]12 [CAGA]5 counts; an offset of +1 in the Y-STR panel made every DYS389II count one repeat too high.
