@@ -57,12 +57,17 @@ These steps take a VCF or BAM and work identically regardless of read technology
 | 13 | VEP Annotation | VCF-only |
 | 14 | Imputation Prep | VCF-only |
 | 17 | CPSR | VCF-only |
-| 22 | SURVIVOR Merge | Takes any SV VCF set |
 | 23 | Clinical Filter | VCF-only |
 | 24 | HTML Report | Aggregates existing outputs |
 | 25 | PRS | VCF-only via pgsc_calc |
 | 26 | Ancestry | VCF-only via pgsc_calc (with the ancestry panel) |
 | 27 | CPIC Lookup | Reads PharmCAT JSON output |
+
+### Needs Short-Read SV Calls Too
+
+| Step | Tool | Notes |
+|---|---|---|
+| 22 | SURVIVOR Merge | Reads only the calls of Manta (4), Delly (19), CNVpytor (18), TIDDIT (4a) and Sniffles2 (4c), and needs at least two of them. On long reads alone only Sniffles2 runs, so the step stops with "the consensus needs at least 2 SV callers". With short reads of the same sample, merge Sniffles2 with Manta (see Hybrid Analysis below). GRIDSS calls are never part of the merge. |
 
 ### Needs Long-Read Specific Scripts
 
