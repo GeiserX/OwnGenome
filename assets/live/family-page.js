@@ -88,7 +88,8 @@
       var url = memberUrl(f, p.sample);
       var g = U.svg(url ? 'a' : 'g', url ? { href: url, 'class': 'ped-person link', 'aria-label': p.sample + ': open their page' }
         : { 'class': 'ped-person', 'aria-label': p.sample + (p.sequenced ? ': no run on this server' : ': not sequenced') });
-      var cls = 'ped-shape' + (p.sequenced ? ' filled' : '');
+      // No shading: in a clinical pedigree a shaded symbol is an affected person.
+      var cls = 'ped-shape';
       var shape = p.sex === 'male' ? U.svg('rect', { x: p.x - h, y: p.y - h, width: L.size, height: L.size, 'class': cls })
         : p.sex === 'female' ? U.svg('circle', { cx: p.x, cy: p.y, r: h, 'class': cls })
           : U.svg('polygon', { points: [p.x, p.y - h, p.x + h, p.y, p.x, p.y + h, p.x - h, p.y].join(' '), 'class': cls });
@@ -111,7 +112,8 @@
       s.appendChild(g);
     });
     add(box, s);
-    add(box, el('figcaption', { 'class': 'dim' }, 'Square: male. Circle: female. Diamond: sex not known. Filled: sequenced. ' +
+    add(box, el('figcaption', { 'class': 'dim' }, 'Square: male. Circle: female. Diamond: sex not known. Dashed outline: not sequenced. ' +
+      'No symbol is shaded: this drawing records no affected status. ' +
       'A person with a run on this server opens their page; ▲ counts the cards their report flags.'));
     var d = el('details', { 'class': 'pedigree-image' });
     add(d, el('summary', {}, 'The drawing as an image'));

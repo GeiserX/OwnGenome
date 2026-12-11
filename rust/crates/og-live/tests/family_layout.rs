@@ -9,7 +9,8 @@
 //!    partner line) and ends on top of each child it names, and the parents
 //!    it names are the ones this test expects (written here, not read from
 //!    the fixture);
-//! 3. family_b (pedigree.tsv only): the couple is drawn joined, both filled;
+//! 3. family_b (pedigree.tsv only): the couple is drawn joined, both
+//!    sequenced; no symbol is shaded, a sequenced person is labelled;
 //! 4. a person whose sex is not known is a diamond; the command line writes
 //!    the same SVG and exits 2 on a folder without a pedigree.
 //!
@@ -319,7 +320,7 @@ fn control_child_drawn_under_its_grandparents() {
 }
 
 #[test]
-fn family_b_from_its_pedigree_is_a_joined_filled_couple() {
+fn family_b_from_its_pedigree_is_a_joined_sequenced_couple() {
     let svg = parse(&drawing(&fix("family_b"), "family_b"));
     let couples: Vec<(&str, &str)> = svg
         .couples
@@ -335,6 +336,42 @@ fn family_b_from_its_pedigree_is_a_joined_filled_couple() {
         "{:?}",
         svg.people
     );
+}
+
+/// Each person's `<g>`: its sample, sequenced state, the shape's fill and
+/// whether it carries the `sequenced` label.
+fn marks(svg: &str) -> Vec<(String, String, String, bool)> {
+    let g = Regex::new(
+        r#"<g class="person" data-sample="([^"]*)" data-sex="[^"]*" data-gen="\d+" data-sequenced="([a-z]+)">.*?\sfill="([^"]*)" stroke=.*?</g>"#,
+    )
+    .unwrap();
+    g.captures_iter(svg)
+        .map(|c| {
+            (
+                c[1].to_owned(),
+                c[2].to_owned(),
+                c[3].to_owned(),
+                c[0].contains(r#"<text class="sequenced" "#),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn sequenced_people_are_labelled_not_shaded() {
+    // A shaded symbol means affected in a clinical pedigree, so no symbol
+    // is shaded; a sequenced person is labelled instead (gm_m is not
+    // sequenced in family_a).
+    let svg = drawing(&fix("family_a"), "family_a");
+    let got = marks(&svg);
+    assert_eq!(got.len(), 7, "{svg}");
+    for (sample, seq, fill, label) in &got {
+        assert_eq!(fill, "#16181c", "{sample} is shaded: {svg}");
+        assert_eq!(*label, seq == "yes", "{sample}: the sequenced label: {svg}");
+    }
+    assert!(got.iter().any(|(s, q, _, _)| s == "gm_m" && q == "no"));
+    assert!(!svg.contains("Filled"), "{svg}");
+    assert!(svg.contains("No symbol is shaded"), "{svg}");
 }
 
 #[test]

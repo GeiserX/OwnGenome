@@ -559,7 +559,6 @@ ul.runs li { padding: 6px 0; border-bottom: 1px solid var(--hair); }
 .pedigree-svg { width: 100%; height: auto; max-height: 340px; display: block; margin: 0 auto; }
 .ped-lines line { stroke: var(--ink-3); stroke-width: 1.5; }
 .ped-shape { fill: var(--paper-2); stroke: var(--ink-2); stroke-width: 2; }
-.ped-shape.filled { fill: rgba(200, 171, 120, .18); }
 .ped-person.link .ped-shape { stroke: var(--brass); }
 .ped-person.link:hover .ped-shape, .ped-person.link:focus .ped-shape { stroke-width: 3.5; }
 .ped-name { fill: var(--ink-2); font: 13px var(--sans); }
