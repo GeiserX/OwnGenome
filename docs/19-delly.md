@@ -97,7 +97,7 @@ bcftools view -i 'INFO/SVTYPE="INV"' ${SAMPLE}_sv.vcf.gz
 
 ## Notes
 - Delly outputs BCF by default (not VCF). Convert with `bcftools view` for compatibility.
-- For consensus SV calling, use SURVIVOR or bcftools to merge calls from Manta + Delly + CNVpytor.
+- Step 22 merges the Manta, Delly and CNVpytor calls with SURVIVOR and keeps only the calls two callers agree on ([step 22](22-survivor-merge.md)). That set favours calls with support from a second caller over sensitivity: a real SV that only Delly finds is left out. To miss less, review Delly's own VCF and AnnotSV's table from [step 5](05-annotsv.md) as well.
 - Delly is the most accurate caller for inversions and balanced translocations.
 - The `delly cnv` mode is optional if you already run CNVpytor — it provides similar depth-based CNV calls.
 - Can be run in parallel with Manta and CNVpytor (all independent after alignment).
