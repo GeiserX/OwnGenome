@@ -193,8 +193,10 @@ mkdir -p "${U}/fastq"
 head -c 3145728 /dev/urandom > "${U}/fastq/s1_R1.fastq.gz"
 fastq 3 ACGT | gzip -c > "${U}/fastq/s1_R2.fastq.gz"
 run_expect 0 trim-upgrade-first "${SCRIPTS}/01b-fastp-qc.sh" s1
-# As an earlier version left it: no receipts, no upgrade snapshot.
+# As an earlier version left it: no receipts, no upgrade snapshot, and a
+# fastp HTML report with something in it (the fake fastp writes an empty one).
 rm -f "${U}/fastq_trimmed/"*.ogkey
+printf '<html></html>\n' > "${U}/fastq_trimmed/s1_fastp.html"
 rm -rf "${GENOME_DIR}/.owngenome-upgrade" "${U}/.owngenome-upgrade"
 touch -r "${U}/fastq/s1_R1.fastq.gz" "${CASE_WORK}/r1-time"
 printf 'CHANGED' | dd of="${U}/fastq/s1_R1.fastq.gz" bs=1 seek=1572864 conv=notrunc 2>/dev/null
