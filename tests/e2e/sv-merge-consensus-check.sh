@@ -124,4 +124,37 @@ check_eq "explicit INV and TRA cannot agree" "$(review 6)" ""
 check_eq "the split translocation keeps the retained mate, QUAL, and callers" \
   "$(cut -f1,2,3,4,5 <<<"$(review 7)")" $'7000000\tkept-bnd\tN]chr21:7005000]\t55\t110'
 check_eq "consensus records across the review probes" "$(vcf_count "$VCF")" 5
+# CNVpytor's breakend votes (its Float pN of 0 is the gap fraction), so
+# SURVIVOR merges three callers at 7 Mb and the check above splits them.
+check "CNVpytor's breakend votes" has 'og sv survivor-prep cnvpytor: 1 records, 1 vote' "$(cat "$STEP_LOG")"
+survivor_alone() {  # survivor_alone T: SURVIVOR's records of T's voting calls at 7 Mb, as SUPP and SUPP_VEC
+  local in="${1}/sv_merged/inputs"
+  printf '/genome/%s/%s.vcf\n' "$in" manta "$in" delly "$in" cnvpytor > "${GENOME_DIR}/${in}/raw_files.txt"
+  docker run --rm --user "$(id -u):$(id -g)" -v "${GENOME_DIR}:/genome" "$SURVIVOR_IMAGE" \
+    SURVIVOR merge "/genome/${in}/raw_files.txt" 1000 2 1 1 0 50 "/genome/${in}/raw.vcf" >/dev/null 2>&1 || true
+  grep -v '^#' "${GENOME_DIR}/${in}/raw.vcf" 2>/dev/null | awk -F'\t' 'int($2 / 1000000) == 7 {
+    n = split($8, i, ";"); s = v = "."
+    for (k = 1; k <= n; k++) {
+      if (i[k] ~ /^SUPP=/) s = substr(i[k], 6)
+      if (i[k] ~ /^SUPP_VEC=/) v = substr(i[k], 10)
+    }
+    print s "\t" v }'
+}
+check_eq "SURVIVOR alone: the three breakends at 7 Mb are one record" "$(survivor_alone "$T")" $'3\t111'
+
+# Control: the same breakend with neither a Float pN nor CNVpytor's table
+# has no gap fraction, so it does not vote and SURVIVOR merges two callers.
+T="${SAMPLE}svccg"
+rm -rf "${GENOME_DIR:?}/${T}"
+mkdir -p "${GENOME_DIR}/${T}/manta/results/variants" "${GENOME_DIR}/${T}/delly" "${GENOME_DIR}/${T}/cnvpytor"
+grep -v '^##INFO=<ID=pytorPN,' "${FIX}/consensus-review-cnvpytor.vcf.in" | sed 's/;pytorPN=0//' > "${CASE_TMP}/in/consensus-gap-cnvpytor.vcf.in"
+check "the control has no pN" lacks 'pytorPN' "$(cat "${CASE_TMP}/in/consensus-gap-cnvpytor.vcf.in")"
+bgz consensus-review-manta.vcf.in "${T}/manta/results/variants/diploidSV.vcf.gz"
+bgz consensus-review-delly.vcf.in "${T}/delly/${T}_sv.vcf.gz"
+bgz consensus-gap-cnvpytor.vcf.in "${T}/cnvpytor/${T}_cnvs.vcf.gz"
+run_step 22-survivor-merge.sh "$T"
+check_step_exit 22-survivor-merge.sh
+check "a breakend without gap data does not vote" has \
+  'og sv survivor-prep cnvpytor: 1 records, 0 vote; .*1 on reference gaps or a masked band, or without gap data' "$(cat "$STEP_LOG")"
+check_eq "SURVIVOR alone: two callers at 7 Mb" "$(survivor_alone "$T")" $'2\t110'
 finish

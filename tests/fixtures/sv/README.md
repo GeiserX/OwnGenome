@@ -29,7 +29,9 @@ a difference in mate contig or orientation, explicit INV and TRA, and split
 records with missing or discarded IDs. The pinned VCF captures SURVIVOR
 1.0.7 output from those three synthetic inputs in Manta, Delly, CNVpytor
 order. The Rust tests read that capture. The end-to-end case runs the pinned
-merge and checker through step 22.
+merge and checker through step 22. The CNVpytor breakend declares pytorPN as a Float of 0,
+as a VCF step 22 makes from CNVpytor's table does, so it votes; the
+end-to-end case strips that pN as the control that does not vote.
 
 The consensus-ends input rows use fabricated values. The CNVpytor deletion
 and the Manta insertion preserve the INFO order emitted by the pinned

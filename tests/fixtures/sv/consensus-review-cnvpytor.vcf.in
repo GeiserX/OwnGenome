@@ -10,6 +10,7 @@
 ##INFO=<ID=STRANDS,Number=1,Type=String,Description="Orientation">
 ##INFO=<ID=pytorP1,Number=1,Type=Float,Description="E-value">
 ##INFO=<ID=pytorQ0,Number=1,Type=Float,Description="Fraction of zero mapping quality reads">
+##INFO=<ID=pytorPN,Number=1,Type=Float,Description="Fraction of N bases">
 ##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
 #CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	cnvpytor
-chr20	7000900	discarded-bnd	N	[chr21:7005000[N	90	PASS	SVTYPE=BND;CT=5to5;pytorP1=1e-8;pytorQ0=0	GT	0/1
+chr20	7000900	discarded-bnd	N	[chr21:7005000[N	90	PASS	SVTYPE=BND;CT=5to5;pytorP1=1e-8;pytorQ0=0;pytorPN=0	GT	0/1

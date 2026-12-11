@@ -1707,6 +1707,23 @@ fn cc_review(pos: i64) -> &'static str {
         .unwrap()
 }
 
+/// Red first: the review breakend of CNVpytor reaches SURVIVOR only with a
+/// gap fraction, so its Float pN of 0 makes it vote, and the same record with
+/// neither that pN nor CNVpytor's table does not.
+#[test]
+fn cc_review_cnvpytor_breakend_votes_with_its_float_pn() {
+    let (out, c) = prep_text(CC_SOURCES[2], "cnvpytor");
+    assert_eq!((c.records, c.kept, c.region), (1, 1, 0), "{out}");
+    assert!(out.contains("\tdiscarded-bnd\t"), "{out}");
+    let bare: String = CC_SOURCES[2]
+        .lines()
+        .filter(|l| !l.starts_with("##INFO=<ID=pytorPN,"))
+        .map(|l| format!("{}\n", l.replace(";pytorPN=0", "")))
+        .collect();
+    let (out, c) = prep_text(&bare, "cnvpytor");
+    assert_eq!((c.records, c.kept, c.region), (1, 0, 1), "{out}");
+}
+
 #[test]
 fn cc_review_member_lengths() {
     let (out, _) = cc_text(&[cc_review(1)]);
