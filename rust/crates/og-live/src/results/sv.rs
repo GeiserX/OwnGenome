@@ -6,6 +6,12 @@ use og_render::sections::{
 };
 use pycompat::fmt::fixed;
 
+/// What `og chip report` starts each counted call's note with, and the
+/// sentence it adds when the reads also fit an inherited heterozygous
+/// variant (og-chip `CHIP_LABEL` and `fits_inherited`).
+const CHIP_NOTE_LABEL: &str = "possible clonal haematopoiesis (not a diagnosis)";
+const CHIP_GERMLINE_FIT: &str = "also fit an inherited heterozygous variant";
+
 /// A class 4-5 row's benign-set AF for its finding: "no frequency data"
 /// when step 05 says AnnotSV gave none, never blank, which would read as
 /// rare. Null (no evidence line) for a row from before step 05 wrote its
@@ -754,6 +760,18 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             object_row(c)?;
             let gene = val(c, "gene");
             let change = val(c, "protein_change");
+            // og chip report adds the germline-fit sentence to the note of
+            // each call whose reads fit an inherited heterozygous variant.
+            // A note in that format without it rules the fit out; a note
+            // from before has no answer, so it keeps the neutral sentence.
+            let note = string(c, "note");
+            let origin = if note.contains(CHIP_GERMLINE_FIT) {
+                "Its read counts also fit an inherited variant. A test of another tissue or of a parent tells them apart."
+            } else if note.starts_with(CHIP_NOTE_LABEL) {
+                "Its allele fraction is below what an inherited heterozygous variant gives, so it is more likely acquired. Confirmation still needs a clinical test."
+            } else {
+                "An inherited variant and an acquired clone can produce similar read counts."
+            };
             Ok(Some(
                 Finding::new(
                     Level::Review,
@@ -761,7 +779,7 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                     &["chip", &text_or_null(gene), &text_or_null(change)],
                     format!("Possible CHIP finding in {}", text(gene)),
                     format!(
-                        "The {} {} variant was detected in the sampled DNA. An inherited variant and an acquired clone can produce similar read counts. A CHIP diagnosis requires clinical assessment.",
+                        "The {} {} variant was detected in the sampled DNA. {origin} A CHIP diagnosis requires clinical assessment.",
                         text(gene),
                         text_or(change, "")
                     ),
@@ -981,6 +999,47 @@ mod tests {
                 .any(|line| line
                     .contains("9 of 30 reads also fit an inherited heterozygous variant"))
         );
+    }
+
+    /// The sentence on where a CHIP call comes from follows og chip
+    /// report's germline-fit test, as its note records it.
+    #[test]
+    fn possible_chip_origin_sentence_follows_the_germline_fit() {
+        let call = |alt: &str, depth: &str, note: &str| {
+            parse(&format!(
+                r#""chip":{{"state":"ok","data":{{"calls":[
+                  {{"gene":"DNMT3A","protein_change":"R882H","vaf":"0.050","alt_reads":"{alt}","depth":"{depth}",
+                   "note":"{note}"}}
+                ]}}}}"#
+            ))
+        };
+        let low = findings_of(&call(
+            "4",
+            "80",
+            "possible clonal haematopoiesis (not a diagnosis): hotspot R882",
+        ));
+        assert!(
+            low[0].text.contains("more likely acquired"),
+            "{}",
+            low[0].text
+        );
+        assert!(!low[0].text.contains("similar read counts"));
+        assert!(
+            low[0]
+                .text
+                .contains("A CHIP diagnosis requires clinical assessment.")
+        );
+        let fits = findings_of(&call(
+            "13",
+            "40",
+            "possible clonal haematopoiesis (not a diagnosis): hotspot R882; 13 of 40 reads also fit an inherited heterozygous variant",
+        ));
+        assert!(fits[0].text.contains("also fit an inherited variant"));
+        assert!(!fits[0].text.contains("more likely acquired"));
+        // A note from before the fit test says nothing either way.
+        let old = findings_of(&call("4", "80", "hotspot R882"));
+        assert!(old[0].text.contains("similar read counts"));
+        assert!(!old[0].text.contains("more likely acquired"));
     }
 
     /// The live card and finding say "no frequency data", tell the
