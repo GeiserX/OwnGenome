@@ -482,6 +482,13 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
                 "no depth or genotype quality on the call".to_owned(),
             ),
         };
+        // A called neighbour on the hit's allele (step 06's PGP_NEIGHBOUR):
+        // the person's allele may hold a combined change ClinVar did not
+        // classify, so the single record's call is not high confidence.
+        if let Some(n) = text(h, &["neighbour"]) {
+            conf = "medium";
+            basis = format!("{basis}; {n}");
+        }
         if cdna_flagged {
             conf = "low";
             basis = format!(

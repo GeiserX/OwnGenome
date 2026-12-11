@@ -41,15 +41,45 @@ fn vcf(records: &[String]) -> String {
 
 /// The tag pass with `calls`: the whole output.
 fn tag(hits: &[String], calls: &[String]) -> String {
+    tag_genes(hits, calls, None)
+}
+
+/// The tag pass with `calls` and, when given, a GENCODE gene GTF.
+fn tag_genes(hits: &[String], calls: &[String], gtf: Option<&str>) -> String {
+    let genes = gtf.map(|g| join::Genes::read(Cursor::new(g)).expect("genes"));
     let mut out = Vec::new();
     join::tag_near(
         Cursor::new(vcf(hits)),
         WINDOW,
         Some(Cursor::new(vcf(calls))),
+        genes.as_ref(),
         &mut out,
     )
     .expect("tag");
     String::from_utf8(out).unwrap()
+}
+
+/// A GENCODE gene line for `name` over `start..=end` on chr22.
+fn gene_line(name: &str, start: u64, end: u64) -> String {
+    format!(
+        "chr22\tHAVANA\tgene\t{start}\t{end}\t.\t+\t.\tgene_id \"ENSG0\"; gene_type \"protein_coding\"; gene_name \"{name}\"; level 2;\n"
+    )
+}
+
+/// The hit's `PGP_NEIGHBOUR` with the gene GTF `gtf`, one het neighbour.
+fn neighbour_in(gtf: &str, n: (u64, &str, &str)) -> String {
+    let hit = rec(30000210, "C", "T", CV, "0/1", None);
+    let calls = [
+        rec(30000210, "C", "T", ".", "0/1", None),
+        rec(n.0, n.1, n.2, ".", "0/1", None),
+    ];
+    let mut calls = calls.to_vec();
+    calls.sort_by_key(|l| l.split('\t').nth(1).unwrap().parse::<u64>().unwrap());
+    let info = info_at(&tag_genes(&[hit], &calls, Some(gtf)), 30000210);
+    info.split(';')
+        .find_map(|kv| kv.strip_prefix("PGP_NEIGHBOUR="))
+        .unwrap_or("")
+        .to_owned()
 }
 
 /// The INFO of the record at `pos`.
@@ -84,27 +114,85 @@ fn a_neighbour_in_the_same_codon_is_named_with_its_phase() {
     // One phase set, both ALTs on the second haplotype: cis.
     assert_eq!(
         neighbour("0|1", Some(100), (30000211, "C", "G", "0|1", Some(100))),
-        "chr22:30000211:C:G:1:cis"
+        "chr22:30000211:C:G:1:cis:gene_unchecked"
     );
     // Two unphased hets: the genotypes cannot tell.
     assert_eq!(
         neighbour("0/1", None, (30000211, "C", "G", "0/1", None)),
-        "chr22:30000211:C:G:1:unknown"
+        "chr22:30000211:C:G:1:unknown:gene_unchecked"
     );
     // A hom neighbour sits on both haplotypes, so on the hit's too.
     assert_eq!(
         neighbour("0/1", None, (30000211, "C", "G", "1/1", None)),
-        "chr22:30000211:C:G:1:cis"
+        "chr22:30000211:C:G:1:cis:gene_unchecked"
     );
     // Phased in another phase set: unknown.
     assert_eq!(
         neighbour("0|1", Some(100), (30000211, "C", "G", "0|1", Some(200))),
-        "chr22:30000211:C:G:1:unknown"
+        "chr22:30000211:C:G:1:unknown:gene_unchecked"
     );
     // A deletion that ends two bases before the hit (TAAT at 30000205-208).
     assert_eq!(
         neighbour("0/1", None, (30000205, "TAAT", "T", "0/1", None)),
-        "chr22:30000205:TAAT:T:2:unknown"
+        "chr22:30000205:TAAT:T:2:unknown:gene_unchecked"
+    );
+}
+
+#[test]
+fn a_missing_allele_keeps_cis_possible() {
+    // 1|. and .|1 in one phase set: the hit's second copy and the
+    // neighbour's first are unknown, so both ALTs may share a haplotype.
+    assert_eq!(
+        neighbour("1|.", Some(100), (30000211, "C", "G", ".|1", Some(100))),
+        "chr22:30000211:C:G:1:unknown:gene_unchecked"
+    );
+    // 1|. against 0|1: the hit's unknown second copy may be the ALT too.
+    assert_eq!(
+        neighbour("1|.", Some(100), (30000211, "C", "G", "0|1", Some(100))),
+        "chr22:30000211:C:G:1:unknown:gene_unchecked"
+    );
+    // 1|0 against .|1: the neighbour's uncalled first copy may be the ALT
+    // on the hit's haplotype.
+    assert_eq!(
+        neighbour("1|0", Some(100), (30000211, "C", "G", ".|1", Some(100))),
+        "chr22:30000211:C:G:1:unknown:gene_unchecked"
+    );
+    // 1|0 against 0|1, every allele called: trans, left out.
+    assert_eq!(
+        neighbour("1|0", Some(100), (30000211, "C", "G", "0|1", Some(100))),
+        ""
+    );
+}
+
+#[test]
+fn with_the_gene_annotation_only_a_neighbour_in_the_hits_gene_is_named() {
+    // SYNTH2 ends at 30000212; another gene starts at 30000214.
+    let gtf = format!(
+        "##description: synthetic\n{}{}",
+        gene_line("SYNTH2", 30000100, 30000212),
+        gene_line("OTHER", 30000214, 30000400)
+    );
+    // The same codon, inside SYNTH2.
+    assert_eq!(
+        neighbour_in(&gtf, (30000211, "C", "G")),
+        "chr22:30000211:C:G:1:unknown:same_gene"
+    );
+    // Four bases away, in the window, but past SYNTH2's end: it cannot
+    // change SYNTH2's codon or frame, so it is left out.
+    assert_eq!(neighbour_in(&gtf, (30000214, "A", "G")), "");
+    // A deletion that reaches into SYNTH2 from outside it still counts.
+    let gtf_late = gene_line("SYNTH2", 30000207, 30000300);
+    assert_eq!(
+        neighbour_in(&gtf_late, (30000205, "TAAT", "T")),
+        "chr22:30000205:TAAT:T:2:unknown:same_gene"
+    );
+    // An annotation without the hit's gene checks nothing.
+    assert_eq!(
+        neighbour_in(
+            &gene_line("OTHER", 30000214, 30000400),
+            (30000214, "A", "G")
+        ),
+        "chr22:30000214:A:G:4:unknown:gene_unchecked"
     );
 }
 
@@ -207,8 +295,8 @@ fn og_clinvar_hits_words_the_neighbour_in_the_combined_allele_column() {
     let combined = row.split('\t').nth(9).unwrap();
     assert_eq!(
         combined,
-        "a called variant chr22:30000211 C>G sits 1 bp away (same haplotype); \
-         no ClinVar record of the combined change matched, and it may alter the same codon or \
+        "a called variant chr22:30000211 C>G sits 1 bp away (same haplotype; whether it lies \
+         in the hit's gene was not checked); no ClinVar record of the combined change matched, and it may alter the same codon or \
          reading frame, so this single-record classification may not apply"
     );
 }
@@ -265,6 +353,44 @@ fn the_command_line_reads_the_calls_and_refuses_them_elsewhere() {
         ])),
         1,
         "an unreadable calls file is a read error"
+    );
+    let genes_path = dir.join("genes.gtf");
+    std::fs::write(&genes_path, gene_line("SYNTH2", 30000100, 30000300)).unwrap();
+    assert_eq!(
+        og_clinvar::cli::main(&args(&[
+            "--mode",
+            "tag",
+            "--calls",
+            &s(&calls_path),
+            "--genes",
+            &s(&genes_path),
+            &s(&hits_path)
+        ])),
+        0
+    );
+    assert_eq!(
+        og_clinvar::cli::main(&args(&[
+            "--mode",
+            "tag",
+            "--genes",
+            &s(&genes_path),
+            &s(&hits_path)
+        ])),
+        2,
+        "--genes goes with --calls only"
+    );
+    assert_eq!(
+        og_clinvar::cli::main(&args(&[
+            "--mode",
+            "tag",
+            "--calls",
+            &s(&calls_path),
+            "--genes",
+            &s(&dir.join("absent.gtf")),
+            &s(&hits_path)
+        ])),
+        1,
+        "an unreadable gene file is a read error"
     );
     std::fs::remove_dir_all(&dir).ok();
 }

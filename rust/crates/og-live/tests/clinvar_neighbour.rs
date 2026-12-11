@@ -1,0 +1,81 @@
+//! The live ClinVar finding carries step 06's neighbour caveat: a called
+//! variant a few bases away that may share the hit's copy.
+
+use og_live::results::build;
+use pycompat::json::{Value, loads};
+
+/// Step 06's neighbour note on the synthetic hit chr22:30000210 C>T
+/// (SYNTH2) with a called C>G one base away in the same gene; the same
+/// hit and neighbour as the og-clinvar, og-render and og-facts regressions.
+const NEIGHBOUR: &str = "a called variant chr22:30000211 C>G sits 1 bp away (phase unknown, in the hit's gene); no ClinVar record of the combined change matched, and it may alter the same codon or reading frame, so this single-record classification may not apply";
+
+fn field<'a>(v: &'a Value, key: &str) -> &'a Value {
+    match v {
+        Value::Object(map) => map.get(key).unwrap_or(&Value::Null),
+        _ => &Value::Null,
+    }
+}
+
+fn list(v: &Value) -> &[Value] {
+    match v {
+        Value::Array(items) => items,
+        _ => &[],
+    }
+}
+
+fn text(v: &Value) -> &str {
+    match v {
+        Value::Str(s) => s,
+        _ => "",
+    }
+}
+
+/// The one live finding of a summary holding the synthetic hit, with
+/// `extra` fields added to it.
+fn finding(extra: &str) -> Value {
+    let summary = format!(
+        r#"{{"sections":{{"clinvar":{{"state":"ok","data":{{"count":1,"hits":[{{
+            "chrom":"chr22","pos":30000210,"ref":"C","alt":"T","genotype":"het",
+            "gene":"SYNTH2","significance":"Pathogenic","stars":1,"dp":35,"gq":60,
+            "low_confidence":false{extra}}}]}}}}}}}}"#
+    );
+    let doc = build("S", &loads(&summary).expect("summary"), None).expect("build");
+    let found = list(field(&doc, "findings"));
+    let [one] = found else { panic!("{found:?}") };
+    one.clone()
+}
+
+fn evidence(f: &Value) -> Vec<(String, String)> {
+    list(field(f, "evidence"))
+        .iter()
+        .map(|r| {
+            let r = list(r);
+            (text(&r[0]).to_owned(), text(&r[1]).to_owned())
+        })
+        .collect()
+}
+
+#[test]
+fn the_live_clinvar_finding_names_a_called_neighbour() {
+    let plain = finding("");
+    assert!(
+        !evidence(&plain).iter().any(|(k, _)| k == "Nearby call"),
+        "{plain:?}"
+    );
+    assert!(!format!("{plain:?}").contains("a few bases away"));
+    let f = finding(&format!(
+        r#","combined_allele":"{NEIGHBOUR}","neighbour":"{NEIGHBOUR}""#
+    ));
+    assert!(
+        evidence(&f)
+            .iter()
+            .any(|(k, v)| k == "Nearby call" && v == NEIGHBOUR),
+        "{f:?}"
+    );
+    assert!(
+        format!("{f:?}").contains(
+            "A called variant a few bases away may sit on the same copy and change the same codon or reading frame"
+        ),
+        "{f:?}"
+    );
+}
