@@ -183,11 +183,18 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             } else if str_val(val(val(h, "cdna"), "check")) == "flagged" {
                 // The cDNA read check flagged the reads (alt reads clipped
                 // at an exon edge, as reads of construct DNA are): a match
-                // to confirm, not a copy this genome is known to carry.
+                // to confirm, not a copy this genome is known to carry. og
+                // flags at half the alt reads too, so the text gives the
+                // counts, or "at least half" without them.
+                let c = d.at("cdna")?;
+                let clipped = match (c.s_or_none("alt_clipped")?, c.s_or_none("alt_reads")?) {
+                    (a, n) if a != "None" && n != "None" => format!("{a} of {n} alt reads are"),
+                    _ => "at least half of its alt reads are".to_owned(),
+                };
                 (
                     format!("Unconfirmed ClinVar match in {}", text(gene)),
                     format!(
-                        "ClinVar lists this change in {} as {}. The cDNA read check flagged its reads: most alt reads are clipped at an exon edge, as reads of construct DNA are, so this genome may not carry it. Confirm the call before reading it as {copies}.",
+                        "ClinVar lists this change in {} as {}. The cDNA read check flagged its reads: {clipped} clipped at an exon edge, as reads of construct DNA are, so this genome may not carry it. Confirm the call before reading it as {copies}.",
                         text(gene),
                         text_or(significance, "").to_lowercase()
                     ),
@@ -406,6 +413,35 @@ mod tests {
                 "{construct}: {text}"
             );
         }
+        // og flags at exactly half the alt reads too (ALT_SHARE_MIN): the
+        // text gives the counts, never "most"; without counts, "at least half".
+        let half = Summary::parse(
+            r#"{"sections":{"clinvar":{"state":"ok","data":{"count":1,"by_stars":{},
+              "hits":[{"chrom":"chr21","pos":1151,"ref":"A","alt":"C","genotype":"het","gene":"GENEX",
+                "significance":"Pathogenic","stars":2,
+                "cdna":{"check":"flagged","note":"possible cDNA/transgene contamination: check the reads",
+                  "alt_reads":12,"alt_clipped":6,"ref_reads":10,"ref_clipped":0,"construct":null}}]}}}}"#,
+        )
+        .unwrap();
+        let (_, text) = words(&half);
+        assert!(
+            text.contains("6 of 12 alt reads are clipped at an exon edge")
+                && !text.contains("most"),
+            "{text}"
+        );
+        let uncounted = Summary::parse(
+            r#"{"sections":{"clinvar":{"state":"ok","data":{"count":1,"by_stars":{},
+              "hits":[{"chrom":"chr21","pos":1151,"ref":"A","alt":"C","genotype":"het","gene":"GENEX",
+                "significance":"Pathogenic","stars":2,
+                "cdna":{"check":"flagged","note":"possible cDNA/transgene contamination: check the reads",
+                  "alt_reads":null,"alt_clipped":null,"ref_reads":null,"ref_clipped":null,"construct":null}}]}}}}"#,
+        )
+        .unwrap();
+        let (_, text) = words(&uncounted);
+        assert!(
+            text.contains("at least half of its alt reads are clipped") && !text.contains("most"),
+            "{text}"
+        );
         // Flagged reads at no construct site: no site text.
         let off_site = checked("flagged", "null");
         assert!(!card(&off_site).unwrap().lines.iter().any(|l| {

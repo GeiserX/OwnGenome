@@ -3264,10 +3264,12 @@ fn a_flagged_allele_never_joins_a_supported_trans_pair() {
         })
         .collect::<Vec<_>>()
         .join(",");
+    let construct = std::cell::Cell::new(r#""GJB2 test construct""#);
     let cdna = |check: &str| {
         format!(
             r#","cdna":{{"check":"{check}","note":"possible cDNA/transgene contamination: check the reads",
-            "alt_reads":8,"alt_clipped":7,"ref_reads":6,"ref_clipped":0,"construct":"GJB2 test construct"}}}}"#
+            "alt_reads":8,"alt_clipped":7,"ref_reads":6,"ref_clipped":0,"construct":{}}}}}"#,
+            construct.get()
         )
     };
     let hits = |first: &str| {
@@ -3325,4 +3327,18 @@ fn a_flagged_allele_never_joins_a_supported_trans_pair() {
     assert_eq!(facts.len(), 1, "{facts:?}");
     assert_eq!(arr(facts[0], "variants").len(), 2);
     assert!(st(facts[0], &["summary"]).contains("separate copies"));
+    // Clear alleles at a known construct site: the pair keeps the site
+    // caveat its alleles carry alone, and no hold.
+    let pair = st(facts[0], &["summary"]);
+    assert!(
+        pair.contains(og_summary::CONSTRUCT_CAVEAT)
+            && !pair.contains(og_summary::CONSTRUCT_FLAGGED_HOLD),
+        "{pair}"
+    );
+    // Control: clear alleles at no construct site, no site caveat.
+    construct.set("null");
+    let (b, _) = run("trans-clear-off-site", &sections("clear"));
+    let facts = fact(&b, "monogenic_pathogenic", "GJB2");
+    assert_eq!(facts.len(), 1, "{facts:?}");
+    assert!(!st(facts[0], &["summary"]).contains(og_summary::CONSTRUCT_CAVEAT));
 }

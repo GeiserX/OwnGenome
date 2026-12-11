@@ -313,13 +313,19 @@ fn trans_fact(gene: &str, left: &Value, right: &Value) -> Option<Value> {
     };
     let evidence = obj([("level", s(weaker_evidence)), ("native", s(&native))]);
     put(&mut combined, "variants", Value::Array(variants.into()));
-    put(
-        &mut combined,
-        "summary",
-        s(&format!(
-            "The carrier assessment supports two {gene} variants on separate copies. Confirm both variants and their phase with clinical testing, and review the result with a clinician."
-        )),
+    let mut summary = format!(
+        "The carrier assessment supports two {gene} variants on separate copies. Confirm both variants and their phase with clinical testing, and review the result with a clinician."
     );
+    // An allele at a known lab-construct site keeps the site caveat in the
+    // pair. A flagged allele never joins one, so the hold never applies here.
+    if [left, right]
+        .iter()
+        .any(|f| text(f, &["summary"]).is_some_and(|t| t.contains(og_summary::CONSTRUCT_CAVEAT)))
+    {
+        summary.push(' ');
+        summary.push_str(og_summary::CONSTRUCT_CAVEAT);
+    }
+    put(&mut combined, "summary", s(&summary));
     put(&mut combined, "evidence", evidence);
     put(
         &mut combined,

@@ -19,6 +19,7 @@ include { CPSR               } from '../modules/local/cpsr/main'
 // Step 17's call of step 06's read check, under its own name, so the run's
 // process table and run_state.py count it under step 17 (assets/steps.tsv)
 include { CLINVAR_CDNA_CHECK as CPSR_CDNA_CHECK } from '../modules/local/clinvar_screen/main'
+include { cdna_run_log       } from '../modules/local/clinvar_screen/main'
 include { ROH                } from '../modules/local/roh/main'
 include { PRS_PREPARE        } from '../modules/local/prs/main'
 include { PRS_SCORE_SITES    } from '../modules/local/prs/main'
@@ -101,11 +102,11 @@ workflow CLINICAL {
         )
         ch_cpsr_cdna = CPSR_CDNA_CHECK.out.cpsr_cdna_check
         ch_versions  = ch_versions.mix(CPSR_CDNA_CHECK.out.versions)
-        // The check's own summary in the run log, as the bash step prints
-        // it: the counts, each flagged hit, each hit at a known construct
-        // site, and the site caveat and the hold.
+        // The check's summary in the run log, as for step 06's hits: the
+        // counts, how many rows are at a known construct site, and the site
+        // caveat and the hold, with no sample id and no variant.
         CPSR_CDNA_CHECK.out.cdna_log.subscribe { meta, f ->
-            f.readLines().findAll { it.trim() }.each { log.info "Sample '${meta.id}' (CPSR P/LP rows): ${it.trim()}" }
+            cdna_run_log(f.readLines(), 'CPSR P/LP rows').each { log.info it }
         }
     }
 

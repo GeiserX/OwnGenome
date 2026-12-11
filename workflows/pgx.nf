@@ -19,6 +19,7 @@ include { PHARMCAT_PREPROCESS } from '../modules/local/pharmcat/main'
 include { PHARMCAT            } from '../modules/local/pharmcat/main'
 include { CLINVAR_SCREEN      } from '../modules/local/clinvar_screen/main'
 include { CLINVAR_CDNA_CHECK  } from '../modules/local/clinvar_screen/main'
+include { cdna_run_log        } from '../modules/local/clinvar_screen/main'
 include { CYP2D6_DEPTH        } from '../modules/local/pgx_consensus/main'
 include { PGX_CONSENSUS       } from '../modules/local/pgx_consensus/main'
 include { PYPGX               } from '../modules/local/pypgx/main'
@@ -102,11 +103,11 @@ workflow PGX {
         ch_clinvar_cdna = CLINVAR_CDNA_CHECK.out.cdna_check
         ch_clinvar_scan = CLINVAR_CDNA_CHECK.out.cdna_scan
         ch_versions     = ch_versions.mix(CLINVAR_CDNA_CHECK.out.versions)
-        // The check's own summary in the run log, as the bash step prints
-        // it: the counts, each flagged hit, each hit at a known construct
-        // site, and the site caveat and the hold.
+        // The check's summary in the run log: the counts, how many hits are
+        // at a known construct site, and the site caveat and the hold. No
+        // sample id and no variant: the hits stay in the sample's table.
         CLINVAR_CDNA_CHECK.out.cdna_log.subscribe { meta, f ->
-            f.readLines().findAll { it.trim() }.each { log.info "Sample '${meta.id}': ${it.trim()}" }
+            cdna_run_log(f.readLines(), 'ClinVar hits').each { log.info it }
         }
     }
 

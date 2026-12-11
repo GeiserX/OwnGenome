@@ -10,11 +10,14 @@
 #   1. <sample>cdnanf: the VCF with the merged BAM. The planted hit gets the
 #      verdict and the read counts step 06 gave it (flagged, 12 of 12 alt
 #      reads, 0 of 10 ref reads clipped), and no other hit is flagged. The
-#      run log carries og's summary of the check, each line with the sample.
+#      run log carries the check's counts with no sample id and no variant.
 #   2. <sample>nobam: the VCF alone. The module still writes the table, every
 #      hit not checked with the reason "no BAM", instead of passing silently.
 # Then a control: the same run with -resume and no --gencode_exons. The planted
 # hit is then not checked, so the "flagged" check above can go red.
+# Last, the run-log lines both workflows print (cdna_run_log of the module)
+# for og's summaries of a flagged and a clear known construct site: the
+# caveat for both, the hold for the flagged one, and no variant.
 . "$(dirname "$0")/lib.sh"
 
 command -v nextflow >/dev/null || { fail "nextflow is not on PATH"; finish; }
@@ -92,21 +95,15 @@ check_eq "12 of 12 alt reads and 0 of 10 ref reads clipped at the exon edge" "$(
 check_eq "no other hit is flagged" \
   "$(awk_count "$T1" -F'\t' -v c="$CHR" -v p="$POS" 'NR > 1 && $9 == "flagged" && !($1 == c && $2 == p)')" 0
 check "the task log names the flagged hit" grep -rqs "FLAGGED ${CHR}:${POS} " "${E2E_WORK}/nf-work-cdna" --include=.command.out
-# The run log carries that summary too, line by line with the sample's name,
-# as step 06 prints it to its log: the counts, the flagged hit, and any known
-# construct site with its caveat and hold (og cdna check prints those lines;
-# og-bam's stdout fixtures check-spliced-construct and check-both-construct
-# cover a flagged and a clear catalogue match).
+# The run log carries the check's counts, as og printed them in the task's
+# output, with no sample id and no variant: the flagged hit stays in the
+# table and the task output (section 4 covers the construct caveat and hold).
 OUT=$(grep -rls --include=.command.out "FLAGGED ${CHR}:${POS} " "${E2E_WORK}/nf-work-cdna" | head -n 1)
 check "the check's task output was found" test -n "$OUT"
-missing=0
-while IFS= read -r line; do
-  line="${line#"${line%%[![:space:]]*}"}"
-  [ -n "$line" ] || continue
-  grep -qF -- "Sample '${N}': ${line}" "$STEP_LOG" || { echo "    not in the run log: ${line}"; missing=$((missing + 1)); }
-done < "${OUT:-/dev/null}"
-check_eq "every line of the check's summary is in the run log" "$missing" 0
-check "the run log names the flagged hit" grep -qF "Sample '${N}': FLAGGED ${CHR}:${POS} " "$STEP_LOG"
+COUNTS=$(grep -m 1 '^cDNA read check: ' "${OUT:-/dev/null}")
+check "the run log carries the check's counts" grep -qF "cDNA read check of the ClinVar hits: ${COUNTS#cDNA read check: }" "$STEP_LOG"
+check_eq "no run-log line of the check names the sample" "$(grep -F 'cDNA read check' "$STEP_LOG" | grep -cF "$N" || true)" 0
+check_eq "the run log does not name the flagged hit" "$(grep -cF "${CHR}:${POS} " "$STEP_LOG" || true)" 0
 
 # --- 2. no BAM: every hit not checked, with the reason ---------------------------------
 T2="${NF_OUT}/${SAMPLE}nobam/clinvar/${SAMPLE}nobam_clinvar_cdna_check.tsv"
@@ -138,9 +135,36 @@ echo "control planted row:  ${OFF_ROW}"
 check_eq "control: without --gencode_exons the planted hit is not checked, so the flagged check can fail" \
   "$(cut -f9 <<< "$OFF_ROW")" not_checked
 check_eq "control: the reason names the missing exon file" "$(cut -f10 <<< "$OFF_ROW")" "no GENCODE exons (--gencode_exons)"
-check_eq "control: without --gencode_exons the run log names no flagged hit, so its check above can fail" \
-  "$(grep -cF "Sample '${N}': FLAGGED" "${CASE_TMP}/no-exons.log" || true)" 0
-check "control: the run log still carries the check's summary" grep -qF "Sample '${N}': cDNA read check: 0 flagged" "${CASE_TMP}/no-exons.log"
+check "control: the run log counts no flagged hit, so the counts check above can fail" \
+  grep -qF "cDNA read check of the ClinVar hits: 0 flagged" "${CASE_TMP}/no-exons.log"
+
+# --- 4. the run-log lines of a known construct site, flagged and clear -------------------
+# og's own summaries (og-bam's stdout fixtures, which og cdna check prints for
+# a catalogue match) through the function pgx.nf and clinical.nf call.
+FX="${REPO}/rust/crates/og-bam/tests/data/reads/og"
+cp "${REPO}/modules/local/clinvar_screen/main.nf" "${CASE_TMP}/clinvar_screen.nf"
+cat > "${CASE_TMP}/run_log.nf" <<'NF'
+include { cdna_run_log } from './clinvar_screen'
+
+workflow {
+    cdna_run_log(file(params.flagged).readLines(), 'ClinVar hits').each { l -> log.info "flagged| ${l}" }
+    cdna_run_log(file(params.clear).readLines(), 'CPSR P/LP rows').each { l -> log.info "clear| ${l}" }
+}
+NF
+( cd "$CASE_TMP" && nextflow run run_log.nf -ansi-log false -work-dir "${CASE_TMP}/run-log-work" \
+    --flagged "${FX}/check-spliced-construct/stdout" --clear "${FX}/check-both-construct/stdout" ) > "${CASE_TMP}/run-log.log" 2>&1
+check_eq "construct run-log lines: the script runs" "$?" 0
+RL=$(cat "${CASE_TMP}/run-log.log")
+echo "$RL"
+CAVEAT="Lab constructs carry these alleles, and so do real carriers, so a call at such a site can be real."
+HOLD="is held: it can be real or come from construct DNA, so confirm it with a clinical test on a new sample before acting on it."
+check "flagged construct site: the counts and the sites" has "flagged\\| cDNA read check of the ClinVar hits: 2 flagged, 0 clear, 3 not checked; 3 at a known lab-construct site" "$RL"
+check "flagged construct site: the caveat" has "flagged\\| ${CAVEAT}" "$RL"
+check "flagged construct site: the hold" has "flagged\\| A hit here that the cDNA read check flagged.*${HOLD}" "$RL"
+check "clear construct site: the counts and the sites" has "clear\\| cDNA read check of the CPSR P/LP rows: 0 flagged, 2 clear, 3 not checked; 3 at a known lab-construct site" "$RL"
+check "clear construct site: the caveat" has "clear\\| ${CAVEAT}" "$RL"
+check "clear construct site: no hold" lacks "clear\\| A hit here that the cDNA read check flagged" "$RL"
+check "neither names a variant or a construct" lacks "chrT:1151|T:1151|GENET|X1Y|FLAGGED |KNOWN CONSTRUCT SITE" "$RL"
 
 rm -rf "${GENOME_DIR:?}/${N}"
 finish

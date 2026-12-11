@@ -280,8 +280,8 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
             }
             // Step 06's cDNA read check: a flagged hit stays a finding,
             // marked low-confidence and kept out of the transmission model.
-            let flagged = of("cdna", s)
-                .map(findings::cdna_flagged)
+            let cdna = of("cdna", s)
+                .map(findings::cdna_checks)
                 .transpose()?
                 .unwrap_or_default();
             let cv = findings::clinvar(
@@ -290,7 +290,7 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
                 &list,
                 sex,
                 &par,
-                &flagged,
+                &cdna,
             )?;
             let mut f = cv.findings;
             // Flagged hits among the findings and among those set aside.

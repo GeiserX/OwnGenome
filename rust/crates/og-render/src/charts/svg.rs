@@ -75,13 +75,20 @@ fn sized(size: u32, anchor: &str) -> Text<'_> {
     }
 }
 
-/// A mark: a link to its anchor in the report, with its title and id.
+/// A mark: a link to its anchor in the report, with its title and id. The
+/// title is the hover tooltip, so it carries the mark's caveat (a genome
+/// mark of another section: its section's caveat, and a ClinVar hit at a
+/// known construct site the site caveat and the hold) on a line of its own.
 fn a(m: &Mark, inner: &str) -> String {
-    let title = if m.detail.is_empty() {
+    let mut title = if m.detail.is_empty() {
         m.label.clone()
     } else {
         format!("{}: {}", m.label, m.detail)
     };
+    if let Some(c) = m.caveat.as_deref().filter(|c| !c.is_empty()) {
+        title.push('\n');
+        title.push_str(c);
+    }
     format!(
         "<a href=\"#{}\" data-mark=\"{}\"><title>{}</title>{inner}</a>",
         e(m.anchor.as_deref().unwrap_or("")),

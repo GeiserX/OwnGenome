@@ -383,7 +383,8 @@ rm -f "$SITES_POS" "${DEEP_TSV}.vcf" "${DEEP_TSV}.gvcf"
 # contaminant) gives reads clipped exactly at an exon edge, with the rest of
 # the read on the next exon; a variant it carries is called like any other.
 # For each hit, og cdna check counts the alt and ref reads clipped at an
-# exon edge and flags the hit when most alt reads are and few ref reads are.
+# exon edge and flags the hit when at least half of its alt reads are and
+# few ref reads are.
 # It reads only the reads at the hits. Then og cdna scan reads the reads over
 # every exon and lists the loci with reads across two or more exon junctions
 # (the same contamination, or a processed retrocopy, where no ClinVar hit

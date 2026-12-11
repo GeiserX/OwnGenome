@@ -786,14 +786,16 @@ fn frozen() -> Vec<(&'static str, Value)> {
 
 /// The FNV-1a of the charts JSON `bin/report_charts.py` wrote at commit
 /// 65095e97 for each frozen summary (render_report.py --charts-json). A
-/// deliberate change to a chart changes its vector: say so in the PR.
+/// deliberate change to a chart changes its vector: say so in the PR. Five
+/// changed when a mark's SVG tooltip took its caveat (genome marks of
+/// ClinVar, AnnotSV and MCA); "no-hit" has no such mark.
 const ORACLE: [(&str, u64); 6] = [
-    ("fixture", 0x0fb8_e455_9f1d_5688),
+    ("fixture", 0x5db1_1fd1_9634_7642),
     ("no-hit", 0x97e4_dae4_149c_3c39),
-    ("no-panel", 0xd855_b5d4_785b_2c3a),
-    ("no-sites", 0xa570_9eae_3ca9_1850),
-    ("sv-mca", 0x003a_8f9c_2441_ba65),
-    ("edge", 0xca4a_fec8_1f14_13d8),
+    ("no-panel", 0x8332_4106_18dd_668c),
+    ("no-sites", 0xf770_0339_36ef_0fe6),
+    ("sv-mca", 0x0a21_5728_d172_9fb3),
+    ("edge", 0x8d4a_9dc7_8f72_e96c),
 ];
 
 #[test]
@@ -927,6 +929,22 @@ fn a_genome_hit_mark_carries_the_read_check_and_the_construct_site_notes() {
         let g = chart(&v, "genome");
         g.marks.into_iter().find(|m| m.id == first.id).unwrap()
     };
+    // The mark's hover tooltip: the <title> of its link in the drawn SVG.
+    let tooltip = |check: &str, construct: &str| {
+        let mut v = s.clone();
+        set(
+            &mut v,
+            &["sections", "clinvar", "data", "hits", &i, "cdna"],
+            &format!(
+                r#"{{"check":"{check}","note":"possible cDNA/transgene contamination: check the reads",
+                "alt_reads":12,"alt_clipped":9,"ref_reads":20,"ref_clipped":1,"construct":{construct}}}"#
+            ),
+        );
+        let svg = draw(&chart(&v, "genome")).unwrap();
+        let at = format!("data-mark=\"{}\"><title>", first.id);
+        let from = svg.find(&at).expect("the mark's link") + at.len();
+        svg[from..from + svg[from..].find("</title>").unwrap()].to_owned()
+    };
     let site = r#""CFTR F508del (pcDNA3-CFTR)""#;
     // Flagged at a construct site: muted, the reads, the caveat and the hold.
     let m = tagged("flagged", site);
@@ -957,4 +975,23 @@ fn a_genome_hit_mark_carries_the_read_check_and_the_construct_site_notes() {
     // No read check: the frequency caveat alone, as before.
     assert_eq!(first.caveat.as_deref(), notes::text("CLINVAR_FREQ_NOTE"));
     assert!(!first.detail.contains("cDNA"));
+    // The SVG tooltip says the same as the mark: the hold on a flagged mark
+    // at the site, the site caveat alone on a clear one, neither elsewhere.
+    let t = tooltip("flagged", site);
+    assert!(
+        t.contains("9 of 12 alt reads")
+            && t.contains(CONSTRUCT_CAVEAT)
+            && t.contains(CONSTRUCT_FLAGGED_HOLD),
+        "{t}"
+    );
+    let t = tooltip("clear", site);
+    assert!(
+        t.contains(CONSTRUCT_CAVEAT) && !t.contains(CONSTRUCT_FLAGGED_HOLD),
+        "{t}"
+    );
+    let t = tooltip("flagged", "null");
+    assert!(
+        !t.contains(CONSTRUCT_CAVEAT) && !t.contains(CONSTRUCT_FLAGGED_HOLD),
+        "{t}"
+    );
 }

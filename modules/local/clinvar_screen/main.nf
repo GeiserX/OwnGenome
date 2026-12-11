@@ -321,6 +321,31 @@ process CLINVAR_SCREEN {
 }
 
 /*
+    The run-log lines of og cdna check's summary (`lines`, the task's
+    <id>_<source>_cdna_check.log): the counts, how many hits are at a known
+    lab-construct site, and the site caveat and the hold as og wrote them.
+    No sample id and no variant: a flagged hit or a construct site with its
+    allele stays in the sample's table (<source>/<id>_<source>_cdna_check.tsv)
+    and the task's output. `rows` names what was checked ('ClinVar hits',
+    'CPSR P/LP rows').
+*/
+def cdna_run_log(List lines, String rows) {
+    def said = lines.collect { l -> l.toString().trim() }.findAll { l -> l }
+    def head = said.find { l -> l.startsWith('cDNA read check:') }
+    if (!head) {
+        return []
+    }
+    def sites = said.findAll { l -> l.startsWith('KNOWN CONSTRUCT SITE ') }.size()
+    def counts = head.substring('cDNA read check:'.length()).trim()
+    def at_sites = sites ? "; ${sites} at a known lab-construct site" : ''
+    def out = ["cDNA read check of the ${rows}: ${counts}${at_sites}. Each hit is in the sample's cdna_check table.".toString()]
+    out.addAll(said.findAll { l ->
+        l != head && !l.startsWith('FLAGGED ') && !l.startsWith('KNOWN CONSTRUCT SITE ')
+    })
+    return out
+}
+
+/*
     CLINVAR_CDNA_CHECK — step 06's cDNA read check of each ClinVar hit
     Spliced cDNA or expression-vector DNA (a lab contaminant) gives alt reads
     clipped exactly at an exon edge, with the rest of the read on the next
@@ -334,8 +359,10 @@ process CLINVAR_SCREEN {
     construct_site column and printed with its counts, whatever the verdict.
     og's own summary (the counts, each flagged hit, each hit at a known
     construct site, and the site caveat and hold) is also written to
-    <id>_<source>_cdna_check.log, which the workflow prints to the run log,
-    as step 06 prints it to its log.
+    <id>_<source>_cdna_check.log. The workflow prints cdna_run_log()'s lines
+    of it to the run log: the counts, how many hits are at a known construct
+    site, and the caveat and the hold, with no sample id and no variant. The
+    hits themselves stay in the sample's table and the task's output.
     Then og cdna scan reads the reads over every exon and writes
     <id>_clinvar_cdna_scan.tsv, the loci with reads across two or more exon
     junctions; ext.cdna_scan = false skips it (the table then says so).

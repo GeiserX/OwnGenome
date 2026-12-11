@@ -1464,6 +1464,111 @@ fn a_cdna_flagged_hit_is_shown_but_not_modelled() {
 }
 
 #[test]
+fn a_hit_at_a_shipped_construct_site_carries_the_caveat_and_a_flagged_one_the_hold() {
+    use og_summary::{CONSTRUCT_CAVEAT, CONSTRUCT_FLAGGED_HOLD};
+    // SOD1 G93A, a row of the shipped construct catalog, in a gene of the
+    // shipped carrier list.
+    let catalog = read(&repo("assets/construct_variants.tsv"));
+    let row: Vec<&str> = catalog
+        .lines()
+        .map(|l| l.split('\t').collect::<Vec<_>>())
+        .find(|c| c.len() > 5 && c[4] == "SOD1" && c[5] == "G93A")
+        .expect("SOD1 G93A in assets/construct_variants.tsv");
+    let (chrom, pos, reference, alt) = (row[0], row[1], row[2], row[3]);
+    let t = Dir::new("construct");
+    let v = t.put(
+        "hit.vcf",
+        &format!(
+            "{HEAD}{chrom}\t{pos}\t14760\t{reference}\t{alt}\t.\tPASS\tGENEINFO=SOD1:6647;CLNSIG=Pathogenic;CLNREVSTAT={REVIEWED};CLNDN=Amyotrophic_lateral_sclerosis\tGT:GQ:DP\t0/1:60:30\n"
+        ),
+    );
+    let ped = t.put("pedigree.tsv", PED);
+    let check = |name: &str, verdict: &str, site: &str| {
+        t.put(
+            name,
+            &format!(
+                "chrom\tpos\tref\talt\talt_reads\talt_clipped\tref_reads\tref_clipped\tcdna_check\tcdna_note\tconstruct_site\n\
+                 {chrom}\t{pos}\t{reference}\t{alt}\t9\t9\t6\t0\t{verdict}\t.\t{site}\n"
+            ),
+        )
+    };
+    let f = Fixture::new();
+    let a_check = check("a.tsv", "clear", "SOD1 G93A");
+    let screen = |name: &str, b_check: &str| {
+        let out = t.path(name);
+        let (a, b) = (format!("A={v}"), format!("B={v}"));
+        let (ca, cb) = (format!("A={a_check}"), format!("B={b_check}"));
+        let (rc, log) = og(
+            "screen",
+            &[
+                "--pedigree",
+                &ped,
+                "--genes",
+                &f.genes,
+                "--par-bed",
+                &f.par,
+                "--clinvar",
+                &a,
+                "--clinvar",
+                &b,
+                "--cdna",
+                &ca,
+                "--cdna",
+                &cb,
+                "--out-dir",
+                &out,
+            ],
+        );
+        assert_eq!(rc, 0, "{log}");
+        (
+            by_gene(&format!("{out}/couple_A_B.tsv")),
+            read(&format!("{out}/couple_A_B.md")),
+        )
+    };
+    // B's reads flagged at the site: the caveat and the hold, and the pair
+    // is not modelled. A's clear reads there: the caveat alone.
+    let (r, md) = screen("flagged", &check("b-flagged.tsv", "flagged", "SOD1 G93A"));
+    let (a, b) = (
+        cell(&r, "SOD1", "findings_a"),
+        cell(&r, "SOD1", "findings_b"),
+    );
+    assert!(
+        b.contains("Known lab-construct site (SOD1 G93A)")
+            && b.contains(CONSTRUCT_CAVEAT)
+            && b.contains(CONSTRUCT_FLAGGED_HOLD),
+        "{b}"
+    );
+    assert!(
+        a.contains(CONSTRUCT_CAVEAT) && !a.contains(CONSTRUCT_FLAGGED_HOLD),
+        "{a}"
+    );
+    assert_eq!(cell(&r, "SOD1", "genotype_model"), ".");
+    assert!(md.contains(CONSTRUCT_FLAGGED_HOLD), "{md}");
+    // Both clear at the site: the caveat on both, no hold, and the pair is
+    // modelled as before.
+    let (r, md) = screen("clear", &check("b-clear.tsv", "clear", "SOD1 G93A"));
+    for side in ["findings_a", "findings_b"] {
+        let x = cell(&r, "SOD1", side);
+        assert!(
+            x.contains(CONSTRUCT_CAVEAT) && !x.contains(CONSTRUCT_FLAGGED_HOLD),
+            "{x}"
+        );
+    }
+    assert_eq!(cell(&r, "SOD1", "genotype_model"), "ar_het_cross");
+    assert!(
+        md.contains(CONSTRUCT_CAVEAT) && !md.contains(CONSTRUCT_FLAGGED_HOLD),
+        "{md}"
+    );
+    // Control: the same hit with no site in the table gets neither.
+    let (r, _) = screen("no-site", &check("b-none.tsv", "flagged", ""));
+    let b = cell(&r, "SOD1", "findings_b");
+    assert!(
+        b.contains("flagged by step 06's cDNA read check") && !b.contains(CONSTRUCT_FLAGGED_HOLD),
+        "{b}"
+    );
+}
+
+#[test]
 fn genes_rebuilds_the_list() {
     let t = Dir::new("genes");
     let par = repo("assets/par_grch38.bed");

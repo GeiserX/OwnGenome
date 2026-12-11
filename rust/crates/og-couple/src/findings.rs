@@ -248,11 +248,39 @@ pub const CDNA_FLAG: &str = ", flagged by step 06's cDNA read check: possible cD
 /// A variant of step 06's hits: chromosome, position, ref and alt.
 pub type VariantKey = (String, i128, String, String);
 
-/// The variants step 06's cDNA read check flagged (`cdna_check` is
-/// `flagged`) in `<sample>_clinvar_cdna_check.tsv`.
-pub fn cdna_flagged(path: &str) -> Result<HashSet<VariantKey>, Die> {
+/// Step 06's cDNA read check of one person's hits
+/// (`<sample>_clinvar_cdna_check.tsv`): the variants it flagged
+/// (`cdna_check` is `flagged`), and the hits at a known lab-construct site
+/// (`construct_site`, such as `SOD1 G93A`), whatever the verdict.
+#[derive(Default)]
+pub struct CdnaChecks {
+    pub flagged: HashSet<VariantKey>,
+    pub sites: HashMap<VariantKey, String>,
+}
+
+impl CdnaChecks {
+    /// The words a hit at a known construct site carries: the site caveat,
+    /// and the hold when the read check flagged it. Empty for any other hit.
+    fn site_words(&self, key: &VariantKey) -> String {
+        let Some(site) = self.sites.get(key) else {
+            return String::new();
+        };
+        let mut words = format!(
+            ". Known lab-construct site ({site}): {}",
+            og_summary::CONSTRUCT_CAVEAT
+        );
+        if self.flagged.contains(key) {
+            words.push(' ');
+            words.push_str(og_summary::CONSTRUCT_FLAGGED_HOLD);
+        }
+        words
+    }
+}
+
+/// Read step 06's cDNA read check table (see [`CdnaChecks`]).
+pub fn cdna_checks(path: &str) -> Result<CdnaChecks, Die> {
     let mut header: Option<Vec<String>> = None;
-    let mut out = HashSet::new();
+    let mut out = CdnaChecks::default();
     each_line(path, Utf8::Replace, |line| {
         let cells: Vec<&str> = line.split('\t').collect();
         let Some(h) = &header else {
@@ -264,15 +292,23 @@ pub fn cdna_flagged(path: &str) -> Result<HashSet<VariantKey>, Die> {
                 .position(|c| c == k)
                 .and_then(|i| cells.get(i).copied())
         };
-        if at("cdna_check") == Some("flagged")
-            && let (Some(chrom), Some(pos), Some(r), Some(a)) = (
-                at("chrom"),
-                at("pos").and_then(|p| p.parse().ok()),
-                at("ref"),
-                at("alt"),
-            )
-        {
-            out.insert((chrom.to_owned(), pos, r.to_owned(), a.to_owned()));
+        if let (Some(chrom), Some(pos), Some(r), Some(a)) = (
+            at("chrom"),
+            at("pos").and_then(|p| p.parse().ok()),
+            at("ref"),
+            at("alt"),
+        ) {
+            let key: VariantKey = (chrom.to_owned(), pos, r.to_owned(), a.to_owned());
+            // An older table has no construct_site column: no site is named.
+            if let Some(site) = at("construct_site")
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && *s != ".")
+            {
+                out.sites.insert(key.clone(), site.to_owned());
+            }
+            if at("cdna_check") == Some("flagged") {
+                out.flagged.insert(key);
+            }
         }
         Ok(())
     })?;
@@ -294,16 +330,17 @@ pub fn cdna_flagged(path: &str) -> Result<HashSet<VariantKey>, Die> {
 
 /// Step 06's hits in listed genes. Preserve uncertain and low-function
 /// alleles for review without using them in a transmission model. A hit
-/// the cDNA read check flagged (`cdna_flagged`) stays a finding, marked
+/// the cDNA read check flagged (`cdna.flagged`) stays a finding, marked
 /// low-confidence and not modelled: its reads may come from contaminating
-/// cDNA or vector DNA, not from the genome.
+/// cDNA or vector DNA, not from the genome. A hit at a known lab-construct
+/// site (`cdna.sites`) carries the site caveat, and the hold when flagged.
 pub fn clinvar(
     path: &str,
     sample: &str,
     list: &CarrierList,
     sex: Option<&str>,
     par: &Pars,
-    cdna_flagged: &HashSet<VariantKey>,
+    cdna: &CdnaChecks,
 ) -> Result<Clinvar, Die> {
     let mut out = Clinvar {
         findings: Vec::new(),
@@ -376,8 +413,9 @@ pub fn clinvar(
                 Zygosity::Hemizygous => sex == Some("male") && matches!(gt, "1" | "1/1" | "1|1"),
             };
         let variant = format!("{}:{} {}>{}", h.chrom, h.pos, h.reference, h.alt);
-        let flagged =
-            cdna_flagged.contains(&(h.chrom.clone(), h.pos, h.reference.clone(), h.alt.clone()));
+        let key: VariantKey = (h.chrom.clone(), h.pos, h.reference.clone(), h.alt.clone());
+        let flagged = cdna.flagged.contains(&key);
+        let site = cdna.site_words(&key);
         let mut low = if h.low_confidence {
             format!(", {}", low_text(&h))
         } else {
@@ -386,8 +424,11 @@ pub fn clinvar(
         if flagged {
             low.push_str(CDNA_FLAG);
         }
-        // A hit set aside for another reason keeps the cDNA flag too.
-        let cdna = if flagged { CDNA_FLAG } else { "" };
+        low.push_str(&site);
+        // A hit set aside for another reason keeps the cDNA flag and the
+        // construct-site words too.
+        let cdna = format!("{}{site}", if flagged { CDNA_FLAG } else { "" });
+        let cdna = cdna.as_str();
         for g in h.gene.split(',') {
             let Some(gene) = list.get(g) else { continue };
             if h.call_evidence.is_some() {
