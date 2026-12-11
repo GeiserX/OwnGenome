@@ -1,7 +1,7 @@
-//! HBV, HIV-1 and HTLV-1 do not stay silent in most people as
-//! herpesviruses do. A row of theirs with reads enough for a call had an
-//! empty note, and the report's caveat explained viral DNA away by
-//! herpesvirus latency and reagents. Each now says the DNA is not a
+//! An HBV, HIV-1 or HTLV-1 infection can pass to others, also without
+//! symptoms, unlike the herpesviruses most adults carry. A row of theirs
+//! with reads enough for a call had an empty note, and the report's caveat
+//! explained viral DNA away by herpesvirus latency and reagents. Each now says the DNA is not a
 //! diagnosis either way and names the clinical test to ask for.
 
 use og_reports::viral::{Files, report};

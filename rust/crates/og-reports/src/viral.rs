@@ -116,11 +116,12 @@ const PHIX: &str = "NC_001422";
 /// HCV: an RNA virus with no DNA stage.
 const RNA_VIRUS: &str = "NC_004102";
 
-/// The note of a blood-borne virus with reads enough for a call: HBV,
-/// HIV-1 and HTLV-1 do not stay silent in most people as herpesviruses do,
-/// and an infection is treatable and can pass to others, so the reads ask
-/// for a clinical test. Reagents and other samples of the run can carry
-/// their DNA too (Moustafa et al. 2017), so they are not a diagnosis.
+/// The note of a blood-borne virus with reads enough for a call: an HBV,
+/// HIV-1 or HTLV-1 infection can pass to others, also without symptoms
+/// (most HTLV-1 infections have none), and HBV and HIV-1 can be treated,
+/// so the reads ask for a clinical test. Reagents and other samples of the
+/// run can carry their DNA too (Moustafa et al. 2017), so they are not a
+/// diagnosis.
 fn blood_borne(base: &str) -> Option<&'static str> {
     match base {
         "NC_003977" => Some(
