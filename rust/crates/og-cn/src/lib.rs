@@ -34,6 +34,7 @@ pub mod engine;
 mod input;
 mod layout;
 pub mod markers;
+pub mod nested;
 pub mod smn;
 
 use std::fmt;
