@@ -163,6 +163,11 @@ fn par_is_bed() {
     let par = Par::read(p.to_str()).unwrap();
     assert!(!par.contains("chrX", 10) && par.contains("chrX", 11) && par.contains("chrX", 20));
     assert!(!par.contains("chrX", 21) && !par.contains("chrY", 15));
+    // A span shares a base with it when it touches positions 11 to 20.
+    assert!(!par.overlaps("chrX", 1, 10) && par.overlaps("chrX", 1, 11));
+    assert!(par.overlaps("chrX", 20, 30) && !par.overlaps("chrX", 21, 30));
+    assert!(par.overlaps("chrX", 1, 100), "a span that crosses it");
+    assert!(!par.overlaps("chrY", 1, 100));
     assert!(Par::read(None).unwrap().is_empty());
     std::fs::write(&p, "chrX\tten\t20\n").unwrap();
     assert!(Par::read(p.to_str()).is_err());
