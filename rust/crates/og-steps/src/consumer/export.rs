@@ -1126,10 +1126,10 @@ fn finalise(table: &mut Table, sex: &str, par: &Par) -> Result<(), Fail> {
             )));
         }
         if let Call::Bases { n, b } = call {
-            let haploid = s.chrom == MT
-                || (sex == "male"
-                    && (s.chrom == X || s.chrom == Y)
-                    && !in_par(par, &gvcf_contig(s.chrom), s.pos38));
+            let par_site =
+                (s.chrom == X || s.chrom == Y) && in_par(par, &gvcf_contig(s.chrom), s.pos38);
+            let haploid =
+                s.chrom == MT || (sex == "male" && (s.chrom == X || s.chrom == Y) && !par_site);
             let (mut n, mut b) = (n, b);
             if haploid && n == 2 {
                 if b[0] == b[1] {
@@ -1138,12 +1138,14 @@ fn finalise(table: &mut Table, sex: &str, par: &Par) -> Result<(), Fail> {
                     call = Call::No(Why::HaploidHet);
                 }
             }
-            // A one-value GT holds one allele. On an autosome, or on chrX or
-            // chrY where the given sex makes the site two-copy, writing it
-            // would claim a second copy (the AncestryDNA layout repeats the
-            // letter), so it is '--'. Without a sex, chrX and chrY keep the
-            // ploidy of the call.
-            let two_copy = s.chrom < X || (!sex.is_empty() && !haploid && s.chrom != MT);
+            // A one-value GT holds one allele. On an autosome, in the PAR
+            // (two copies for either sex, with or without a given sex), or on
+            // chrX or chrY where the given sex makes the site two-copy,
+            // writing it would claim a second copy (the AncestryDNA layout
+            // repeats the letter), so it is '--'. Without a sex, chrX and chrY
+            // outside the PAR keep the ploidy of the call.
+            let two_copy =
+                s.chrom < X || par_site || (!sex.is_empty() && !haploid && s.chrom != MT);
             if two_copy && n == 1 {
                 call = Call::No(Why::OneAllele);
             }
@@ -1667,17 +1669,19 @@ mod tests {
              #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
              chr7\t100\t.\tA\tG,<*>\t30\tPASS\t.\tGT:GQ\t1:30\n\
              chr7\t200\t.\tC\tT,<*>\t30\tPASS\t.\tGT:GQ\t0/1:30\n\
+             chrX\t2000000\t.\tG\tA,<*>\t30\tPASS\t.\tGT:GQ\t1:30\n\
              chrX\t5000000\t.\tC\tT,<*>\t30\tPASS\t.\tGT:GQ\t1:30\n",
         )
         .expect("a gVCF");
         let sites = dir.join("one-sites.tsv");
         std::fs::write(
             &sites,
-            "## table_format: 2\n## template_sites: 3\n## dropped: 0\n\
+            "## table_format: 2\n## template_sites: 4\n## dropped: 0\n\
              #rsid\tchrom\tpos37\tref37\tpos38\tref38\tstrand\n\
              rs1\t7\t1100\tA\t100\tA\t+\n\
              rs2\t7\t1200\tC\t200\tC\t+\n\
-             rs3\tX\t5100000\tC\t5000000\tC\t+\n",
+             rs3\tX\t1900000\tG\t2000000\tG\t+\n\
+             rs4\tX\t5100000\tC\t5000000\tC\t+\n",
         )
         .expect("a table");
         let par = input("par_grch38.bed");
@@ -1711,17 +1715,21 @@ mod tests {
             (t23, anc, tsv)
         };
         let reason = "no_call: one allele at a two-copy site";
+        // rs3 is one allele in the chrX PAR: two copies for either sex, so
+        // '--' with or without a sex, never a repeated homozygote. The
+        // AncestryDNA layout files the PAR under its own code, after chrX.
         let (t23, anc, tsv) = run("male");
-        assert_eq!(t23, ["--", "CT", "T"], "male 23andMe");
-        assert_eq!(anc, ["00", "CT", "TT"], "male AncestryDNA");
-        assert!(tsv.lines().any(|l| l == format!("{reason}\t1")), "{tsv}");
-        let (t23, anc, tsv) = run("female");
-        assert_eq!(t23, ["--", "CT", "--"], "female 23andMe");
-        assert_eq!(anc, ["00", "CT", "00"], "female AncestryDNA");
+        assert_eq!(t23, ["--", "CT", "--", "T"], "male 23andMe");
+        assert_eq!(anc, ["00", "CT", "TT", "00"], "male AncestryDNA");
         assert!(tsv.lines().any(|l| l == format!("{reason}\t2")), "{tsv}");
-        let (t23, _, tsv) = run("");
-        assert_eq!(t23, ["--", "CT", "T"], "no sex 23andMe");
-        assert!(tsv.lines().any(|l| l == format!("{reason}\t1")), "{tsv}");
+        let (t23, anc, tsv) = run("female");
+        assert_eq!(t23, ["--", "CT", "--", "--"], "female 23andMe");
+        assert_eq!(anc, ["00", "CT", "00", "00"], "female AncestryDNA");
+        assert!(tsv.lines().any(|l| l == format!("{reason}\t3")), "{tsv}");
+        let (t23, anc, tsv) = run("");
+        assert_eq!(t23, ["--", "CT", "--", "T"], "no sex 23andMe");
+        assert_eq!(anc, ["00", "CT", "TT", "00"], "no sex AncestryDNA");
+        assert!(tsv.lines().any(|l| l == format!("{reason}\t2")), "{tsv}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

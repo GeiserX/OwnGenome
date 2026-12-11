@@ -378,7 +378,8 @@ mod tests {
     /// A gVCF and site table covering every branch of the reading: a SNV,
     /// a filtered and a missing call, a reference block, a deletion over a
     /// site, chrX outside and inside the PAR, chrM, a minus-strand site, a
-    /// one-allele call on an autosome and a site no record covers.
+    /// one-allele call on an autosome and in the PAR (two copies for either
+    /// sex, so '--' as the export writes it) and a site no record covers.
     fn inputs(d: &std::path::Path) {
         let mut g = String::from(HEAD);
         for l in [
@@ -393,6 +394,7 @@ mod tests {
             "chrX\t1000\t.\tG\tA,<*>\t30\tPASS\t.\tGT:GQ\t1/1:30",
             "chrX\t1001\t.\tG\t<*>\t.\t.\tEND=1100\tGT:GQ\t0/0:30",
             "chrX\t3000\t.\tT\tC,<*>\t30\tPASS\t.\tGT:GQ\t0/1:30",
+            "chrX\t3500\t.\tC\tA,<*>\t30\tPASS\t.\tGT:GQ\t1:30",
             "chrM\t50\t.\tA\tG\t30\tPASS\t.\tGT\t1",
         ] {
             g.push_str(l);
@@ -416,6 +418,7 @@ mod tests {
             "rs13\tMT\t9\tA\t50\tA\t+",
             "rs14\t1\t9\tA\t100\tT\t+",
             "rs15\t1\t9\tA\t300\tA\t+",
+            "rs16\tX\t9\tC\t3500\tC\t+",
         ] {
             s.push_str(l);
             s.push('\n');
@@ -440,7 +443,7 @@ mod tests {
         assert_eq!(
             out,
             "rs1\tAG\nrs2\tCC\nrs3\tGG\nrs4\t--\nrs5\t--\nrs6\t--\nrs7\tGG\nrs8\t--\n\
-rs9\t--\nrs10\tA\nrs11\tG\nrs12\tCT\nrs13\tG\nrs14\t--\nrs15\t--\n"
+rs9\t--\nrs10\tA\nrs11\tG\nrs12\tCT\nrs13\tG\nrs14\t--\nrs15\t--\nrs16\t--\n"
         );
     }
 
