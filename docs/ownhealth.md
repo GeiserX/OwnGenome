@@ -40,7 +40,7 @@ When you run the pipeline again on the same sample, import the new file. It repl
 
 Every finding carries where it came from (the tool and the database version), an evidence level and a confidence level:
 
-- **Evidence:** E1 is a CPIC guideline gene or a ClinVar hit with 2 or more review stars. E2 is a ClinVar hit with 1 star or a replicated association. E3 is a single study or a polygenic score.
+- **Evidence:** E1 is a CPIC guideline gene or a ClinVar hit with 2 or more review stars. E2 is a ClinVar hit with 1 star or a replicated association. E2 also covers a PharmCAT call in a gene without a CPIC guideline (CYP3A4, for example). E3 is a ClinVar hit with 0 review stars (no assertion criteria provided, ClinVar's weakest review status), a single study, or a polygenic score.
 - **Confidence:** high when the call passed its quality checks, medium or low when it did not, with the reason. A PGx call drops to medium when a site that defines it has a low genotype quality. CYP2D6 is high only when two callers agree. A run that started from a VCF, with no reads, caps a ClinVar hit at medium and CYP2D6 at low.
 - **Call state:** a variant finding, a PGx call and an HLA result say whether they rest on the reference (`ref`) or on a variant (`alt`). A PGx call with an allele PharmCAT could not call, such as `*1/Unknown`, is `no_call`. A polygenic score has no call state. A PGx call is `ref` when both alleles are the gene's reference allele as PharmCAT names it (`*1`, `Reference`, CYP2C19 `*38`, CFTR `No CPIC variants found`). ABCG2, IFNL3 and VKORC1 also cite their one site with its genotype.
 
