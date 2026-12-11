@@ -35,6 +35,8 @@ docker_log_has '^run image=[^ ]*gatk.* LearnReadOrientationModel -I /genome/samp
 docker_log_has '^run image=[^ ]*gatk.* FilterMutectCalls .*--ob-priors /genome/sample1/somatic/sample1_read-orientation-model\.tar\.gz ' \
   "FilterMutectCalls did not get the orientation priors"
 output_has somatic 'Skipped: no common-sites VCF'
+# The step's own advice names the CHIP hotspot exception to its low-AF rule.
+output_has somatic 'Exception: at a known CHIP hotspot \(JAK2 V617F'
 if grep -q 'GetPileupSummaries' "$FAKE_DOCKER_LOG"; then fail "step 29 ran GetPileupSummaries without a common-sites VCF"; fi
 
 # Whole genome on request, with the contamination estimate once its VCF is there.
