@@ -1263,15 +1263,35 @@ fn add_callers_note_does_not_promise_rdcn_delly_it_did_not_write() {
         "control: calls were corrected: {note}"
     );
     assert!(
-        note.contains("an added one keeps the value Delly wrote in INFO RDCN_DELLY"),
-        "the note says only the added calls carry RDCN_DELLY: {note}"
-    );
-    assert!(
-        !note.contains("(INFO RDCN_DELLY keeps the value Delly wrote)"),
-        "{note}"
+        note.contains("; 1 of them added, with the value Delly wrote in INFO RDCN_DELLY"),
+        "the note counts the added calls that carry RDCN_DELLY: {note}"
     );
     assert!(
         out.contains("RDCN_DELLY="),
         "control: DEL_real is added and marked"
+    );
+
+    // Only the HG002 chr1 duplication: corrected and set aside, so nothing
+    // in the output carries RDCN_DELLY and the note says none was added.
+    let only_dup: String = delly_clipped(true)
+        .lines()
+        .filter(|l| l.starts_with('#') || l.contains("\tDUP_chr1\t"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let (out, note) = add(&Opts {
+        delly: Some(w.put("only_dup.vcf", &only_dup)),
+        ..opts(&base)
+    });
+    assert!(
+        note.contains("RDCN corrected for 1 PASS calls"),
+        "control: the duplication was corrected: {note}"
+    );
+    assert!(
+        note.contains("; 0 of them added"),
+        "the note does not promise RDCN_DELLY it did not write: {note}"
+    );
+    assert!(
+        !out.contains("##INFO=<ID=RDCN_DELLY") && !out.contains("RDCN_DELLY="),
+        "no record or header line carries RDCN_DELLY: {out}"
     );
 }
