@@ -860,6 +860,14 @@ impl Par {
             .get(chrom)
             .is_some_and(|v| v.iter().any(|&(s, e)| s < pos && pos <= e))
     }
+
+    /// Whether the 1-based, inclusive interval `start..=end` on `chrom`
+    /// overlaps at least one base of a region.
+    pub fn overlaps(&self, chrom: &str, start: i64, end: i64) -> bool {
+        self.0
+            .get(chrom)
+            .is_some_and(|v| v.iter().any(|&(s, e)| s < end && start <= e))
+    }
 }
 
 #[cfg(test)]
