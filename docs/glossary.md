@@ -54,7 +54,7 @@ Terms used throughout this pipeline's documentation, explained for people who ar
 
 **Haplogroup** — A group of similar genetic variants inherited together, used to trace ancestry through maternal (mitochondrial) or paternal (Y-chromosome) lineages.
 
-**Heteroplasmy** — Having a mixture of different mitochondrial DNA sequences within the same cell. Low-level heteroplasmy (<5%) is normal and increases with age.
+**Heteroplasmy** — Having more than one mitochondrial DNA sequence in a cell or tissue. OwnGenome reports the share of mtDNA reads carrying the variant in the sequenced sample (usually blood), averaged over many cells, not the mixture inside any one cell. Low-level heteroplasmy (<5%) is normal and increases with age.
 
 **Heterozygous (het, 0/1)** — Having two different alleles at a position (one reference, one alternate). Written as `0/1` in VCF genotype fields.
 
