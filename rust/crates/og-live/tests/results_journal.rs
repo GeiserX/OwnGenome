@@ -559,6 +559,24 @@ fn journal_adapters_keep_the_report_details_and_unavailable_states() {
     }}"#;
     let doc = results(&summary(&work, input), &[]);
     let image = field(card(&doc, "ancient"), "image");
+    let dated = r#"{"sections":{"ancient":{"state":"ok","data":{"nearest":[
+        {"rank":1,"group":"Group_A","dates":"2300 BCE","country":"Nowhere","distance":"0.0100"}],
+        "sites_used":1,"panel_sites":2}}}}"#;
+    let dated = results(&summary(&work, dated), &[]);
+    let columns: Vec<_> = list(field(field(card(&dated, "ancient"), "table"), "columns"))
+        .iter()
+        .map(text)
+        .collect();
+    assert_eq!(
+        columns,
+        [
+            "Rank",
+            "Group",
+            "Dates (range of sample estimates)",
+            "Country",
+            "Distance"
+        ]
+    );
     assert_eq!(
         text(field(image, "src")),
         "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="

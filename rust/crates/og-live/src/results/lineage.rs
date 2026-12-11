@@ -136,7 +136,13 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let d = summary.section("ancient").data;
             let nearest = array(d, "nearest")?;
             out.fields_table(
-                &["Rank", "Group", "Dates", "Country", "Distance"],
+                &[
+                    "Rank",
+                    "Group",
+                    "Dates (range of sample estimates)",
+                    "Country",
+                    "Distance",
+                ],
                 &nearest[..nearest.len().min(10)],
                 &["rank", "group", "dates", "country", "distance"],
             );
