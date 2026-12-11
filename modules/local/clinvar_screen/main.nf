@@ -110,9 +110,11 @@ process CLINVAR_SCREEN {
 
     # Step 0: the contigs both files hold records on, that the reference has too.
     # No contig in common would give zero hits that look clean, so stop and say
-    # which file is named the other way.
+    # which file is named the other way. The sample's contigs come from its
+    # records, not its index: an index older than the file can leave a contig
+    # out, and the screen would skip it without a word.
     cut -f1 ${reference_fai} | sort -u > ref_contigs.txt
-    bcftools index -s ${vcf} | awk '\$3 > 0 { print \$1 }' | sort -u > sample_contigs.txt
+    bcftools query -f '%CHROM\\n' ${vcf} | uniq | sort -u > sample_contigs.txt
     bcftools index -s ${clinvar} | awk '\$3 > 0 { print \$1 }' | sort -u > clinvar_contigs.txt
     comm -12 clinvar_contigs.txt ref_contigs.txt > clinvar_keep.txt
     comm -12 sample_contigs.txt clinvar_keep.txt > sample_keep.txt

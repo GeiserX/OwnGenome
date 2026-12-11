@@ -144,7 +144,7 @@ One exception, once: Nextflow 26.04 hashes a map input by its keys and values wh
 
 With `INPUT=vcf`, `run-all.sh` writes a VCF-only row and leaves both gVCF columns out. With `INPUT=bam`, it writes a BAM-only row, so DeepVariant produces the VCF and gVCF. When you write your own samplesheet, a VCF row can include its indexed gVCF even when the row has no BAM.
 
-The pipeline normalizes primary aliases such as `1`, `X` and `MT` to `chr1`, `chrX` and `chrM` in an indexed working copy. A file containing both names for the same chromosome stops at precheck. A gVCF in the `vcf` column still cannot be used with PharmCAT. [Starting from a Vendor VCF](vcf-first.md) covers input preparation.
+The pipeline normalizes primary aliases such as `1`, `X` and `MT` to `chr1`, `chrX` and `chrM` in an indexed working copy. Precheck does not trust the index you supply: it indexes the VCF again in its task folder and uses only that index, so an index older than the file cannot hide a chromosome from the steps. A file containing both names for the same chromosome stops at precheck. A gVCF in the `vcf` column still cannot be used with PharmCAT. [Starting from a Vendor VCF](vcf-first.md) covers input preparation.
 
 Step 03 and Nextflow's DeepVariant task write a `<gvcf>.pair.tsv` record with the caller, run identity and SHA-256 digests of the VCF, gVCF and both indexes. For externally generated or older callsets, review the original run manifest or provider records. Verify that both files are from the same sample and compatible caller run, use the same GRCh38 reference and preserve the original calls. Then create the record using a shell with `bcftools` available:
 

@@ -117,8 +117,10 @@ bcftools_run() {
 # vendor scaffold, ClinVar's NT_ contigs), and a record on a contig the other
 # file lacks cannot match anyway. No contig in common would give zero hits that
 # look clean, so the step stops and says which file is named the other way.
+# The sample's contigs come from its records, not its index: an index older
+# than the file can leave a contig out, and the screen would skip it unseen.
 REF_CONTIGS=$(cut -f1 "${REF}.fai" | sort -u)
-SAMPLE_CONTIGS=$(bcftools_run bcftools index -s "$(cpath "$VCF")" | awk '$3 > 0 {print $1}' | sort -u)
+SAMPLE_CONTIGS=$(bcftools_run bash -o pipefail -c "bcftools query -f '%CHROM\n' '$(cpath "$VCF")' | uniq" | sort -u)
 CLINVAR_CONTIGS=$(bcftools_run bcftools index -s "$(cpath "$CLINVAR")" | awk '$3 > 0 {print $1}' | sort -u)
 # ClinVar's side depends on the reference only, so the normalised copy below
 # stays valid for every sample.

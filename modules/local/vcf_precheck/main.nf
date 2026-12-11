@@ -20,6 +20,11 @@
     The fallback applies only when the file has no PASS record at all, and
     the log says so. A file with some PASS records is never relaxed.
 
+    Index. The supplied index can be older than the VCF, and a step that
+    picks contigs or regions from it would skip what it does not list. The
+    input is indexed afresh in the task folder and only that index goes on;
+    the records of each contig must match what it lists.
+
     Contig names. Harmonize supported primary aliases with the GRCh38
     reference. A canonical name and one of its aliases cannot coexist.
 
@@ -87,10 +92,16 @@ process VCF_PRECHECK {
     def index_type = vcf_index.name.endsWith('.csi') ? 'csi' : 'tbi'
     """
     mkdir checked
+    # The supplied index can be older than the VCF (a re-export that kept the
+    # old .tbi), and a reader that trusts it skips every contig it does not
+    # list. Index the input afresh here and use only that index. The staged
+    # index link goes first, so nothing is written into the user's folder.
+    rm -f "${vcf_index}"
+    bcftools index -f --${index_type} "${vcf}"
     bash "${validator}" normalize "${vcf}" "${reference_fai}" VCF "checked/${vcf.name}" ${index_type}
     if [ ! -e "checked/${vcf.name}" ]; then
         ln -s "\$PWD/${vcf}" "checked/${vcf.name}"
-        ln -s "\$PWD/${vcf_index}" "checked/${vcf.name}.${index_type}"
+        ln -s "\$PWD/${vcf}.${index_type}" "checked/${vcf.name}.${index_type}"
     fi
 
     # gVCF: by name (PharmCAT's own rule), by header, or by reference blocks
@@ -200,12 +211,13 @@ process VCF_PRECHECK {
         HAS_END=1
     fi
 
-    # One streaming pass: FILTER counts, reference blocks and FORMAT order.
-    # Consume every record even on error, so pipefail returns exit 2 instead
-    # of an upstream SIGPIPE. Keep only the first offending locus, not rows.
+    # One streaming pass: FILTER counts, reference blocks, FORMAT order and
+    # the records of each contig. Consume every record even on error, so
+    # pipefail returns exit 2 instead of an upstream SIGPIPE. Keep only the
+    # first offending locus, not rows.
     bcftools view -H "checked/${vcf.name}" \\
         | awk -F'\\t' -v has_end="\${HAS_END}" -v sample='${meta.id}' -v file='${vcf.name}' '
-            { if (\$7 == "PASS") p++; else if (\$7 == ".") d++; else o++ }
+            { if (\$7 == "PASS") p++; else if (\$7 == ".") d++; else o++; per_contig[\$1]++ }
             has_end && \$8 ~ /(^|;)END=[0-9]+(;|\$)/ && (\$5 == "<*>" || \$5 == "<NON_REF>" || \$5 == ".") { b++ }
             NF >= 9 && \$9 ~ /(^|:)GT(:|\$)/ && \$9 !~ /^GT(:|\$)/ && bad == "" {
                 bad = \$1 ":" \$2; format = \$9
@@ -220,8 +232,27 @@ process VCF_PRECHECK {
                     exit 2
                 }
                 printf "%d %d %d %d\\n", p, d, o, b
+                for (c in per_contig) printf "%s\\t%d\\n", c, per_contig[c] > "record_counts.txt"
             }' > filter_counts.txt
     read -r N_PASS N_DOT N_OTHER N_BLOCKS < filter_counts.txt
+    # The index the steps read must list the records the file holds, contig
+    # by contig: the steps pick contigs and regions from it. After the fresh
+    # index above this holds; the check keeps it so.
+    touch record_counts.txt
+    LC_ALL=C sort record_counts.txt > records_by_contig.txt
+    bcftools index -s "checked/${vcf.name}" | awk -F'\\t' -v OFS='\\t' '\$3 > 0 { print \$1, \$3 }' \\
+        | LC_ALL=C sort > index_by_contig.txt
+    if ! cmp -s records_by_contig.txt index_by_contig.txt; then
+        {
+            echo "ERROR: Sample '${meta.id}': the index of ${vcf.name} does not list the records the file holds."
+            awk -F'\\t' 'FILENAME == ARGV[1] { r[\$1] = \$2; next } { x[\$1] = \$2 }
+                END {
+                    for (c in r) if (r[c] != x[c] + 0 && n++ < 5) printf "    %s: %d records, the index lists %d\\n", c, r[c], x[c]
+                    for (c in x) if (!(c in r) && n++ < 5) printf "    %s: 0 records, the index lists %d\\n", c, x[c]
+                }' records_by_contig.txt index_by_contig.txt
+        } >&2
+        exit 1
+    fi
     FILTER_COUNTS="PASS=\${N_PASS} .=\${N_DOT} other=\${N_OTHER}"
     echo "${meta.id}: FILTER counts \${FILTER_COUNTS}"
     if [ "\${N_BLOCKS}" -gt 0 ]; then
