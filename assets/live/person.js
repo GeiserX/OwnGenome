@@ -385,11 +385,13 @@
         (g === 'running' ? ' is running now.' : '.')));
     } else if (g === 'notrun') {
       add(text, el('p', { 'class': 'notassessed' }, 'Not assessed: no step of this run made this section (step ' + (c.steps || []).join(', ') + ').'));
+      add(text, missingLines(c));
     } else if (g === 'failed') {
       add(text, add(el('p', { 'class': 'notassessed' }), el('b', {}, 'Not assessed. '),
         'Step ' + (c.steps || []).join(', ') + ' failed: the step timeline says why, and a rerun of the step fills this section.'));
     } else if (g === 'empty') {
       add(text, el('p', { 'class': 'notassessed' }, 'Not assessed: its step ended without a result for this section.'));
+      add(text, missingLines(c));
     } else {
       (c.notes || []).forEach(function (n) { add(text, el('p', { 'class': 'note-stale' }, n)); });
       if (c.headline) { add(text, el('p', { 'class': 'headline' }, c.headline)); }
@@ -441,6 +443,9 @@
   // every line stays in the page, so a search or a reader still finds it.
   var LINES_SHOWN = 6;
   var QUIET_LINE = /\b(absent|not determined|not typed|not called|not found)\b/i;
+  // A section not assessed can still carry what its step read anyway (step 06's always-report list
+  // from the gVCF, with its note): those lines go under the notice, never an empty text.
+  function missingLines(c) { return c.state === 'missing' ? lineList(c.lines || []) : null; }
   function lineList(lines) {
     if (!lines || !lines.length) { return null; }
     var keep = lines, rest = [];

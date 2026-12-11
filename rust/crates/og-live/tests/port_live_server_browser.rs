@@ -295,3 +295,76 @@ fn repeat_gauges_flag_review_and_action_rows() {
     let errors = b.page_errors();
     assert!(errors.is_empty(), "{errors:?}");
 }
+
+/// Step 06 on a VCF with no called genotype leaves the ClinVar card not
+/// assessed, but og live still gives it the always-report list read from
+/// the verified gVCF alone (card lines, with the gVCF note). The page draws
+/// those lines under the not-assessed notice; without the list (the
+/// control) the card holds the notice only. Invented genes, no real data.
+#[test]
+fn a_not_assessed_clinvar_card_shows_its_gvcf_lines() {
+    let Some(chrome) = chrome_or_skip("draw a not-assessed ClinVar card") else {
+        return;
+    };
+    const REASON: &str = "not assessed: the VCF has no called genotype on the contigs it shares with ClinVar (no GT, or GT ./. throughout)";
+    let card_text = |name: &str, data: &str| -> String {
+        let w = Work::new(name);
+        make_root(&w);
+        write(
+            &w.root().join(RUN).join("summary.json"),
+            &format!(
+                r#"{{"databases": {{}}, "sections": {{
+                  "clinvar": {{"title": "ClinVar screen", "state": "missing", "step": "06",
+                    "note": "{REASON}", "data": {data}}}}}}}"#
+            ),
+        );
+        let ev = fixture_events();
+        store(&w, RUN, &ev.iter().map(String::as_str).collect::<Vec<_>>());
+        store(
+            &w,
+            RUN,
+            &[
+                r#"{"event": "process_completed", "utcTime": "2026-01-02T10:06:30Z", "trace": {"task_id": 9, "name": "CLINICAL:CLINVAR_SCREEN (DEMO-001)", "process": "CLINICAL:CLINVAR_SCREEN", "tag": "DEMO-001", "status": "COMPLETED", "exit": 0, "start": 1767348360000, "complete": 1767348390000}}"#,
+                r#"{"event": "pgp_step", "step": "06", "state": "ok", "utcTime": "2026-01-02T10:06:40Z"}"#,
+            ],
+        );
+        let mut c = config(&w);
+        c.results = Some(og_live::results::FNS);
+        let srv = start(c);
+        let mut b = Browser::launch(&chrome, &w.dir.join("chrome")).unwrap();
+        b.go(&format!("http://127.0.0.1:{}/runs/{RUN}/", srv.port()))
+            .unwrap();
+        let got = text(b.wait(
+            "document.documentElement.dataset.pgpStatus === 'ready' && \
+             document.getElementById('card-clinvar') && \
+             /Not assessed/.test(document.getElementById('card-clinvar').textContent) && \
+             document.getElementById('card-clinvar').textContent",
+            Duration::from_secs(30),
+        ));
+        let errors = b.page_errors();
+        assert!(errors.is_empty(), "{errors:?}");
+        got
+    };
+    let listed = card_text(
+        "browser-clinvar-gvcf",
+        r#"{"deep_intronic": [
+          {"chrom": "chr1", "pos": 100, "ref": "A", "alt": "G", "gene": "GENE1", "hgvs": "NM_1:c.1-500A>G",
+           "clinvar_id": "1", "call": "het", "detail": "GQ 45, DP 28"},
+          {"chrom": "chr1", "pos": 200, "ref": "C", "alt": "T", "gene": "GENE2", "hgvs": "NM_2:c.2-600C>T",
+           "clinvar_id": "2", "call": "ref", "detail": "GQ 50 (gVCF block)"}]}"#,
+    );
+    assert!(listed.contains("Not assessed"), "{listed}");
+    assert!(
+        listed.contains("Known deep intronic site (always reported): GENE1"),
+        "{listed}"
+    );
+    assert!(
+        listed.contains("GENE2") && listed.contains("GQ 50"),
+        "{listed}"
+    );
+    assert!(listed.contains("gVCF alone"), "{listed}");
+    let plain = card_text("browser-clinvar-plain", "{}");
+    assert!(plain.contains("Not assessed"), "{plain}");
+    assert!(!plain.contains("Known deep intronic site"), "{plain}");
+    assert!(!plain.contains("gVCF alone"), "{plain}");
+}
