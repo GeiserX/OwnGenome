@@ -417,35 +417,57 @@ fn float_int(x: f64, what: &str) -> Result<i128, Error> {
 /// between the filters of one allele, `SITE` for an allele that failed no
 /// allele filter. Step 49 splits the site into one line per allele (`bcftools
 /// norm -m -any`), so every line carries the site's PASS; `--old-rec-tag
-/// OG_SPLIT` names the allele's index, the last `|` field. A passing site
-/// gives an allele its own entry: `SITE` keeps the site's FILTER, a filter
+/// OG_SPLIT` writes five `|` fields (`CHROM|POS|REF|ALT|INDEX`) on split
+/// multi-allelic records, and four `|` fields (`CHROM|POS|REF|ALT`, no allele
+/// index) when `bcftools norm` realigns an unsplit biallelic record. A passing
+/// site gives an allele its own entry: `SITE` keeps the site's FILTER, a filter
 /// list replaces it, and an allele whose entry cannot be found (no index on a
-/// split site, or an index past the list) reads as not passed. An entry that
-/// is neither (`PASS`, or a list with an empty, `.`, `PASS` or `SITE` item)
-/// reads `allele_status_unknown:<entry>`: not passed, the entry kept. A split line
-/// without the status reads as not passed too: its site's PASS may come from
-/// the other allele. A line that was not split and has no status (a calls
-/// table of nine columns, or a VCF without the field) keeps the site's FILTER.
+/// split site, a malformed tag, or an index past the list) reads as not passed.
+/// An entry that is neither (`PASS`, or a list with an empty, `.`, `PASS` or
+/// `SITE` item) reads `allele_status_unknown:<entry>`: not passed, the entry
+/// kept. A split line without the status reads as not passed too: its site's
+/// PASS may come from the other allele. A line that was not split and has no
+/// status (a calls table of nine columns, or a VCF without the field) keeps the
+/// site's FILTER.
 pub fn allele_filter(flt: &str, as_status: &str, split: &str) -> String {
     let missing = |v: &str| v.is_empty() || v == ".";
     if flt != "PASS" && flt != "." {
         return flt.to_owned();
     }
+    let parts: Vec<&str> = split.split('|').collect();
+    let valid_pos = |p: &str| p.parse::<u64>().is_ok_and(|n| n > 0);
+    // bcftools norm --old-rec-tag writes CHROM|POS|REF|ALT (4 fields, no allele
+    // index) when it realigns an unsplit biallelic record, and appends |INDEX
+    // (5 fields) when it splits a multi-allelic record.
+    let unsplit = missing(split)
+        || matches!(
+            parts.as_slice(),
+            [chrom, pos, ref_, alt]
+                if !chrom.is_empty()
+                    && valid_pos(pos)
+                    && !ref_.is_empty()
+                    && !alt.is_empty()
+                    && !alt.contains(',')
+        );
     if missing(as_status) {
-        return if missing(split) {
+        return if unsplit {
             flt.to_owned()
         } else {
             "allele_status_unknown".to_owned()
         };
     }
     let entries: Vec<&str> = as_status.split('|').collect();
-    let index = if split.is_empty() || split == "." {
+    let index = if unsplit {
         (entries.len() == 1).then_some(1)
+    } else if let [chrom, pos, ref_, alt, idx] = parts.as_slice()
+        && !chrom.is_empty()
+        && valid_pos(pos)
+        && !ref_.is_empty()
+        && !alt.is_empty()
+    {
+        idx.parse::<usize>().ok()
     } else {
-        split
-            .rsplit('|')
-            .next()
-            .and_then(|i| i.parse::<usize>().ok())
+        None
     };
     match index
         .and_then(|i| i.checked_sub(1))

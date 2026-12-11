@@ -158,3 +158,70 @@ fn only_site_passes_an_allele_and_a_malformed_entry_is_kept_as_evidence() {
     // The same entry on a site that was not split is held as well.
     assert_eq!(status(call("T", "882R>882H", "PASS", ".")).0, "filtered");
 }
+
+#[test]
+fn a_realigned_biallelic_four_field_tag_passes_like_missing() {
+    // bcftools norm -m -any --old-rec-tag OG_SPLIT -f writes CHROM|POS|REF|ALT
+    // (4 fields, no allele index) when it left-aligns an unsplit biallelic indel.
+    let (st, flt, note) = status(call("C", "882R>882H", "SITE", "chr2|150|CA|C"));
+    assert_eq!((st.as_str(), flt.as_str()), ("chip", "PASS"), "{note}");
+
+    // Single-entry rejection still filters the allele.
+    let (st, flt, _) = status(call("C", "882R>882H", "strand_bias", "chr2|150|CA|C"));
+    assert_eq!((st.as_str(), flt.as_str()), ("filtered", "strand_bias"));
+
+    // Multi-entry and malformed status stay non-passing on a 4-field tag.
+    let (st, flt, _) = status(call("C", "882R>882H", "SITE|strand_bias", "chr2|150|CA|C"));
+    assert_eq!(
+        (st.as_str(), flt.as_str()),
+        ("filtered", "allele_status_unknown")
+    );
+    let (st, flt, _) = status(call("C", "882R>882H", "PASS", "chr2|150|CA|C"));
+    assert_eq!(
+        (st.as_str(), flt.as_str()),
+        ("filtered", "allele_status_unknown:PASS")
+    );
+
+    // An unsplit realigned biallelic line without AS_FilterStatus keeps PASS.
+    let (st, flt, _) = status(call("C", "882R>882H", ".", "chr2|150|CA|C"));
+    assert_eq!((st.as_str(), flt.as_str()), ("chip", "PASS"));
+}
+
+#[test]
+fn five_field_split_tag_uses_index_and_malformed_tags_stay_filtered() {
+    // A 5-field split tag still indexes into AS_FilterStatus.
+    let (st, flt, _) = status(call(
+        "T",
+        "882R>882H",
+        "strand_bias|SITE",
+        "chr2|150|C|T,A|1",
+    ));
+    assert_eq!((st.as_str(), flt.as_str()), ("filtered", "strand_bias"));
+    let (st, flt, _) = status(call(
+        "A",
+        "882R>882C",
+        "strand_bias|SITE",
+        "chr2|150|C|T,A|2",
+    ));
+    assert_eq!((st.as_str(), flt.as_str()), ("chip", "PASS"));
+
+    // Malformed OG_SPLIT tags stay non-passing even when AS_FilterStatus is SITE.
+    for bad_tag in [
+        "chr2|150|CA",
+        "chr2|150|C|T,A",
+        "|||",
+        "chr2|notapos|CA|C",
+        "chr2|150|C|T,A|bad",
+        "chr2|150|C|T,A|0",
+        "chr2|150|C|T,A|1|extra",
+        "chr2|150|C|T,A|extra|1",
+        "garbage",
+    ] {
+        let (st, flt, note) = status(call("T", "882R>882H", "SITE", bad_tag));
+        assert_eq!(
+            (st.as_str(), flt.as_str()),
+            ("filtered", "allele_status_unknown"),
+            "tag {bad_tag:?}: {note}"
+        );
+    }
+}
