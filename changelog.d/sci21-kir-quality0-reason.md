@@ -1,0 +1,1 @@
+- Step 08's KIR typing (`KIR=true`, and `--kir` in Nextflow) no longer reports "too few reads at the KIR genes" when T1K named KIR alleles but could resolve none (every allele at quality 0 or below). The genotype file, and both reports, now say T1K could not resolve any KIR allele; "too few reads" stays for a run where T1K named no allele at all.

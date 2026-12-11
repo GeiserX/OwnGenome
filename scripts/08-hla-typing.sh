@@ -296,9 +296,17 @@ KIR_RELEASE=$(grep -m 1 'IPD-KIR Release Version' "$KIR_DAT" | sed 's/^CC *//') 
   echo "coordinates: GENCODE ${GENCODE_RELEASE} basic annotation"
 } > "${KIR_DIR}/database_release.txt"
 T1K_OUT="${KIR_DIR}/${SAMPLE}_kir_t1k_genotype.tsv"
+# T1K writes ". 0 -1" for a missing allele and a quality of 0 or below for an
+# allele it named but could not resolve (its README: ignore those). A table
+# that names alleles, all at quality 0 or below, had reads to type: it says
+# T1K could not resolve them, not that the reads were too few.
 if [ -s "$T1K_OUT" ] && awk -F'\t' '$5 > 0 || $8 > 0 {found = 1} END {exit !found}' "$T1K_OUT"; then
   cp "$T1K_OUT" "${KIR_DIR}/${SAMPLE}_kir_genotype.tsv"
   echo "KIR genotypes: ${KIR_DIR}/${SAMPLE}_kir_genotype.tsv"
+elif [ -s "$T1K_OUT" ] && awk -F'\t' '($3 != "" && $3 != ".") || ($6 != "" && $6 != ".") {found = 1} END {exit !found}' "$T1K_OUT"; then
+  printf '# KIR not typed: T1K could not resolve any KIR allele (every allele has quality 0 or below)\n' \
+    > "${KIR_DIR}/${SAMPLE}_kir_genotype.tsv"
+  echo "KIR: T1K named KIR alleles but resolved none (every quality is 0 or below; ${KIR_DIR}/${SAMPLE}_kir_genotype.tsv says so, T1K's table is ${T1K_OUT})."
 else
   printf '# KIR not typed: T1K found too few reads at the KIR genes (chr19 leukocyte receptor complex) in this BAM\n' \
     > "${KIR_DIR}/${SAMPLE}_kir_genotype.tsv"
