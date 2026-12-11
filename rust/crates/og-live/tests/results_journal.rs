@@ -591,6 +591,21 @@ fn journal_adapters_keep_the_report_details_and_unavailable_states() {
     }
 }
 
+/// A blood group table step 41 wrote before it read a Kell or Kidd null
+/// copy's phase is unreadable in the summary: the live page says to rerun
+/// step 41.
+#[test]
+fn a_blood_group_table_placed_without_phase_asks_to_rerun_step_41() {
+    let work = Work::new("journal-blood-legacy-phase");
+    let note = "S_bloodtype.tsv placed a Kell or Kidd null copy before step 41 read its phase: rerun step 41";
+    let input = format!(
+        r#"{{"sections":{{"bloodtype":{{"state":"unreadable","note":"{note}","data":{{}}}}}}}}"#
+    );
+    let doc = results(&summary(&work, &input), &[]);
+    let shown = dumps(&doc, &Default::default()).unwrap();
+    assert!(shown.contains(note), "{shown}");
+}
+
 #[test]
 fn apoe_text_stays_behind_its_warning() {
     let work = Work::new("journal-apoe");

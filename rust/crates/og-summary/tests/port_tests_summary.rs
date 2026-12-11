@@ -852,6 +852,37 @@ fn blood_groups_require_the_phenotype_column_and_follow_step_41() {
     );
 }
 
+/// A step 41 table from before it read the phase of a Kell or Kidd null
+/// copy can hold the guess an unresolved phase leaves at high confidence:
+/// the summary asks to rerun step 41 instead of carrying it. Two null
+/// copies, and the current wording, are read as before.
+#[test]
+fn a_kidd_null_placed_before_step_41_read_phase_asks_to_rerun_it() {
+    let d = Sample::new("blood-groups-legacy-phase", "S");
+    let head = "system\tphenotype\tgenotype\tconfidence\tnote\nABO\tA1\tA1/O.01\thigh\t\n";
+    d.put(
+        BLOODTYPE,
+        format!("{head}Kidd\tJk(a+b-)\tJK*01/JK*02N.01\thigh\teach null copy is placed with Jkb, Jka first, the alleles the ISBT table finds it with (phase relative to antigen markers is not read)\n"),
+    );
+    let summary = d.collect();
+    expect(section(&summary, "bloodtype"), "state", r#""unreadable""#);
+    assert!(
+        matches!(at(section(&summary, "bloodtype"), "note"), Value::Str(s) if s.contains("before step 41 read its phase: rerun step 41")),
+        "{:?}",
+        at(section(&summary, "bloodtype"), "note")
+    );
+    for note in [
+        "two null copies: no Kidd antigen on the red cells (Jk3-); each null copy is placed with Jkb, Jka first, the alleles the ISBT table finds it with (phase relative to antigen markers is not read)",
+        "each null copy is placed with Jkb, Jka first, the alleles the ISBT table finds it with (no phase set it shares with the antigen markers places it)",
+    ] {
+        d.put(
+            BLOODTYPE,
+            format!("{head}Kidd\tJk(a-b-)\tnull/null\thigh\t{note}\n"),
+        );
+        expect(section(&d.collect(), "bloodtype"), "state", r#""ok""#);
+    }
+}
+
 #[test]
 fn roh_excludes_sex_chromosomes_and_masked_bands() {
     let d = Sample::new("masked-roh", "S");

@@ -419,6 +419,24 @@ fn export_and_mosaic_sections_validate_with_the_same_summary_schema() {
     });
 }
 
+/// A step 41 table from before it read a Kidd null copy's phase: both
+/// reports ask to rerun step 41 and show none of its guessed phenotypes.
+#[test]
+fn both_reports_ask_to_rerun_step_41_for_a_kidd_null_placed_without_phase() {
+    let d = Sample::new("report-blood-legacy-phase", "S");
+    d.put(
+        BLOODTYPE,
+        "system\tphenotype\tgenotype\tconfidence\tnote\n\
+         Kidd\tJk(a+b-)\tJK*01/JK*02N.01\thigh\teach null copy is placed with Jkb, Jka first, the alleles the ISBT table finds it with (phase relative to antigen markers is not read)\n",
+    );
+    with_reports(&d, |txt, html| {
+        for report in [txt, html] {
+            assert!(report.contains("rerun step 41"), "{report}");
+            assert!(!report.contains("Jk(a+b-)"), "{report}");
+        }
+    });
+}
+
 #[test]
 fn both_reports_explain_construct_reads_and_always_report_calls() {
     let d = Sample::new("report-construct", "S");

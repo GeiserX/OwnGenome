@@ -87,7 +87,7 @@ fn blood_groups_display_the_supplied_notes() {
 fn blood_group_reports_show_the_other_kidd_phase() {
     let data = r#"{"systems": [
         {"system": "Kidd", "phenotype": "Jk(a+b-)", "genotype": "JK*01/JK*02N.01", "confidence": "medium",
-         "note": "phase not resolved: c.342-1G>A is placed with Jka but is also found with Jkb; placed with Jkb, the phenotype would be Jk(a-b+)"},
+         "note": "phase not resolved: SLC14A1 c.342-1G>A, c.342-1G>C is placed with Jkb but is also found with Jka; placed with Jka, the phenotype would be Jk(a-b+)"},
         {"system": "Kell", "phenotype": "K-k+", "genotype": "k/k", "confidence": "high",
          "note": "Kell study note"},
         {"system": "Lutheran", "phenotype": "Lu(a-b+)", "genotype": "LU*02/LU*02N", "confidence": "medium",
@@ -95,7 +95,7 @@ fn blood_group_reports_show_the_other_kidd_phase() {
     for report in reports("bloodtype", data) {
         assert!(report.contains("Jk(a+b-)"), "{report}");
         assert!(
-            report.contains("placed with Jkb, the phenotype would be Jk(a-b+)"),
+            report.contains("placed with Jka, the phenotype would be Jk(a-b+)"),
             "{report}"
         );
         assert!(

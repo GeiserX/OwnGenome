@@ -758,7 +758,7 @@ fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
         // Placed by phase: the note above says where.
     } else if placed.len() == 1 {
         extra.push(format!(
-            "each null copy is placed with {} first, the alleles the ISBT table finds it with (phase relative to antigen markers is not read)",
+            "each null copy is placed with {} first, the alleles the ISBT table finds it with (no phase set it shares with the antigen markers places it)",
             on(placed[0])
         ));
     } else if !placed.is_empty() {
@@ -767,7 +767,7 @@ fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
             .map(|s| format!("{}: {}", s.row.hgvs, on(s)))
             .collect();
         extra.push(format!(
-            "each null copy is placed with the alleles the ISBT table finds it with first ({}; phase relative to antigen markers is not read)",
+            "each null copy is placed with the alleles the ISBT table finds it with first ({}; no phase set it shares with the antigen markers places it)",
             each.join("; ")
         ));
     }

@@ -202,7 +202,7 @@ mod tests {
                     {{"system": "RhD", "note": "RhD needs read depth"}},
                     {{"system": "Duffy", "note": "Duffy phase was unknown"}},
                     {{"system": "Kell", "note": "Kell study note"}},
-                    {{"system": "Kidd", "note": "phase not resolved: c.342-1G>A is placed with Jka but is also found with Jkb; placed with Jkb, the phenotype would be Jk(a-b+)"}}
+                    {{"system": "Kidd", "note": "phase not resolved: SLC14A1 c.342-1G>A, c.342-1G>C is placed with Jkb but is also found with Jka; placed with Jka, the phenotype would be Jk(a-b+)"}}
                 ]}}}},
                 "viral": {{"data": {{"hhv6": "no integrated HHV-6", "genomes": 24, "found": [
                     {{"virus": "HHV-6B", "call": "below threshold", "reads": "7",
@@ -245,7 +245,7 @@ mod tests {
                 "ABO: Rare ABO alleles are outside this panel",
                 "RhD: RhD needs read depth",
                 "Duffy: Duffy phase was unknown",
-                "Kidd: phase not resolved: c.342-1G>A is placed with Jka but is also found with Jkb; placed with Jkb, the phenotype would be Jk(a-b+)",
+                "Kidd: phase not resolved: SLC14A1 c.342-1G>A, c.342-1G>C is placed with Jkb but is also found with Jka; placed with Jka, the phenotype would be Jk(a-b+)",
             ]
         );
     }

@@ -816,6 +816,12 @@ pub fn consumer_export(c: &Ctx<'_>) -> Out {
 
 // --- step 41 --------------------------------------------------------------------
 
+/// How step 41 worded a Kell or Kidd null copy it placed before it read
+/// phase. Such a row can hold the guess an unresolved phase leaves (a
+/// single null copy beside a heterozygous antigen site) at high
+/// confidence; two null copies need no placement.
+const PLACED_WITHOUT_PHASE: &str = "phase relative to antigen markers is not read";
+
 pub fn bloodtype(c: &Ctx<'_>) -> Out {
     let Some(p) = c.find1(format!("bloodtype/{}_bloodtype.tsv", c.s())) else {
         return Ok(None);
@@ -824,6 +830,18 @@ pub fn bloodtype(c: &Ctx<'_>) -> Out {
     if !t.first_has(&["system", "phenotype", "confidence"]) {
         return unreadable(format!(
             "{} has no system, phenotype and confidence columns, or no row",
+            base(&p.path)
+        ));
+    }
+    let placed_without_phase = t.rows.iter().any(|r| {
+        matches!(r.get("system").flatten(), Some("Kell" | "Kidd"))
+            && r.get("note")
+                .flatten()
+                .is_some_and(|n| n.contains(PLACED_WITHOUT_PHASE) && !n.contains("two null copies"))
+    });
+    if placed_without_phase {
+        return unreadable(format!(
+            "{} placed a Kell or Kidd null copy before step 41 read its phase: rerun step 41",
             base(&p.path)
         ));
     }
