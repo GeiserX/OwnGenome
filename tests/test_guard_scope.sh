@@ -3,9 +3,8 @@
 # skip five Guard jobs, and ci-ok trusts it. So a wrong answer would let a
 # change merge with checks that never ran. This test plants each way it
 # could go wrong:
-#   - a Rust, script or workflow change, a Markdown file outside docs/ and
-#     the top, or no change at all must run every job (code=true); only
-#     files under docs/ and .md files at the top give code=false;
+#   - only files under docs/, top-level Markdown and changelog fragments
+#     can give code=false; an empty diff must still give code=true;
 #   - a page a skipped job's test file names, and every page once such a
 #     file names the docs directory itself, must run every job;
 #   - jobs must list exactly the jobs whose if: reads the scope output, each
@@ -58,6 +57,14 @@ git -C "$T" init -q && git -C "$T" add -A
 expect_code false 'a docs page' "$T" docs/a.md
 expect_code false 'a nested docs page and the top README' "$T" docs/results/b.md README.md
 expect_code false 'a deleted docs page (only its path is left)' "$T" docs/gone.md
+expect_code false 'a docs page and its fragment' "$T" docs/a.md changelog.d/docs-update.md
+expect_code false 'a fragment by itself' "$T" changelog.d/issue-1.2.md
+expect_code true  'a fragment and a Rust change' "$T" changelog.d/update.md rust/og/src/main.rs
+expect_code true  'a fragment and a page a case reads' "$T" changelog.d/update.md docs/read.md
+expect_code true  'a nested fragment path' "$T" changelog.d/subdir/file.md
+expect_code true  'fragment instructions' "$T" changelog.d/README.md
+expect_code true  'a non-Markdown file in changelog.d' "$T" changelog.d/file.sh
+expect_code true  'a quoted fragment name' "$T" '"changelog.d/quoted.md"'
 expect_code true  'control: a Rust change' "$T" rust/og/src/main.rs
 expect_code true  'control: a docs page with a Rust change' "$T" docs/a.md rust/og/src/main.rs
 expect_code true  'a script' "$T" scripts/ci/oracle-diff.sh
@@ -76,6 +83,16 @@ expect_code true 'any page, when a skipped job walks docs/' "$T" docs/a.md
 rm "${T}/tests/fake-docker/walk.sh"
 git -C "$T" add -A
 expect_code false 'the same page once the walker is gone' "$T" docs/a.md
+
+# A reader in the fake commands used by the suite counts too, including
+# when a fragment is deleted and only its name is left in the diff.
+mkdir -p "$T/scripts/ci/fake-docker"
+echo 'cat changelog.d/*.md' > "$T/scripts/ci/fake-docker/docker"
+git -C "$T" add -A
+expect_code true 'a deleted fragment a fake command reads' "$T" changelog.d/gone.md
+rm -f "$T/scripts/ci/fake-docker/docker"
+git -C "$T" add -A
+expect_code false 'a fragment once the reader is gone' "$T" changelog.d/gone.md
 
 # A page a skipped job reads still counts when the pull request deletes or
 # renames it, so the checkout no longer lists it.
@@ -97,7 +114,9 @@ expect_code true  'a deleted page, when a skipped job walks docs/' "$T" docs/gon
 rm "${T}/tests/fake-docker/walk.sh" "${T}/tests/fake-docker/up.sh"
 git -C "$T" add -A
 
-# A test file guard-scope expects that is gone must fail, not pass.
+# Keep the test files in place but make the Git index inaccessible, then
+# restore Git and remove a required source. Neither can allow a skip.
+if out=$(GIT_DIR="$WORK/missing" code "$T" changelog.d/docs.md); then bad "a failed file listing gave code=$out"; else ok "a failed file listing blocks a skip"; fi
 git -C "$T" rm -q --cached scripts/ci/oracle-diff.sh && rm "${T}/scripts/ci/oracle-diff.sh"
 if out=$(code "$T" docs/a.md); then bad "a missing test file of a skipped job gave code=${out}"; else ok "a missing test file of a skipped job fails"; fi
 
@@ -134,7 +153,7 @@ for j in $("$S" jobs); do
   while IFS= read -r p; do
     p=${p#../}
     case $p in
-      *'*'*) continue ;;   # the og-leg glob: its files are the og-leg tests
+      *'*'*) continue ;;   # the og-leg and fake-docker globs are in sources
       scripts/ci/*|tests/*) ;;
       scripts/*) continue ;;   # pipeline code
     esac
@@ -161,7 +180,7 @@ done < <(
 
 # No pipeline script, helper or module builds a path into docs/: they only
 # print doc paths in messages. A planted reader must be caught.
-DOCS_PATH='[$}]/docs\b|[$][A-Za-z_]+/docs\b|["'"'"']docs/?["'"'"']|docs/\*|(find|ls-files|ls)[^|;]* docs/?( |$)'
+DOCS_PATH='changelog[.]d|[$}]/docs\b|[$][A-Za-z_]+/docs\b|["'"'"']docs/?["'"'"']|docs/\*|(find|ls-files|ls)[^|;]* docs/?( |$)'
 readers() { grep -nIE "$DOCS_PATH" -- "$@" || [ $? -eq 1 ]; }
 # shellcheck disable=SC2016  # planted text, never expanded here
 printf '%s\n' 'grep -q x "${REPO}/docs/getting-started.md"' > "${WORK}/planted.sh"
@@ -174,7 +193,34 @@ if [ -z "$found" ]; then ok "no pipeline file builds a path into docs/ (${#pipel
 # reads lets them skip, and a page one reads does not.
 expect_code true  'real checkout, control: a Rust change' "$REPO" rust/og/src/main.rs
 expect_code false 'real checkout: docs/index.md and CHANGELOG.md' "$REPO" docs/index.md CHANGELOG.md
+expect_code false 'real checkout: docs/index.md and a fragment' "$REPO" docs/index.md changelog.d/docs-index.md
 expect_code true  'real checkout: docs/getting-started.md (a fake-docker case reads it)' "$REPO" docs/getting-started.md
+
+# Run the workflow's two-worker step against a tiny suite. Both failures
+# must propagate, and every case must finish exactly once even on failure.
+suite="$WORK/suite"
+mkdir -p "$suite/scripts/ci" "$suite/tests/fake-docker"
+cp -f "$REPO/scripts/ci/run-fake-docker-suite.sh" "$suite/scripts/ci/"
+yq -er '.jobs."fake-docker".steps[] | select(.id == "fake-cases") | .run' "$YML" > "$WORK/run-cases.sh"
+run_cases() { (cd "$suite" && RUNNER_TEMP="$WORK" bash "$WORK/run-cases.sh"); }
+if run_cases > /dev/null 2>&1; then bad 'empty fake-docker suite passed'; else ok 'empty fake-docker suite failed'; fi
+for fault in none a b; do
+  for name in a b c; do
+    echo "test $name != $fault" > "$suite/tests/fake-docker/$name.sh"
+  done
+  rc=0
+  run_cases > "$WORK/cases.log" 2>&1 || rc=$?
+  ran=$(awk '/^(PASS|FAIL) / {print $2}' "$WORK/cases.log" | sort | paste -sd' ' -)
+  failed=$(awk '/^FAIL / {print $2}' "$WORK/cases.log")
+  expected_rc=1
+  if [ "$fault" = none ]; then expected_rc=0; fi
+  if [ "$ran" = 'a b c' ] && [ "$rc" = "$expected_rc" ] && [ "${failed:-none}" = "$fault" ]; then
+    ok "fake-docker ran all cases once, fault=$fault"
+  else
+    bad "fake-docker fault=$fault: exit $rc, ran '$ran'"
+    cat "$WORK/cases.log"
+  fi
+done
 
 # helpers: helper-binaries may skip only when none of its inputs changed.
 # A wrong "false" would let a change to a container call merge unchecked, so
