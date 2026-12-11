@@ -400,6 +400,15 @@ fn the_recessive_line_follows_the_allele_evidence() {
         ("2/35", "2-2/36-40", "sized/sized", ar, UNRESOLVED),
         // A call the caller did not pass sizes nothing.
         ("2/35", "2-2/34-36", "sized/sized", filtered, UNRESOLVED),
+        // Alleles longer than a read (in-repeat reads only) are not sized,
+        // whatever their intervals: the live page reads them the same way.
+        (
+            "31/35",
+            "31-32/34-36",
+            "in_repeat/in_repeat",
+            ar,
+            UNRESOLVED,
+        ),
         // One interval for two alleles belongs to neither, even when the
         // counts are equal.
         ("2/35", "34-36", "sized/sized", ar, UNRESOLVED),

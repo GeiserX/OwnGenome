@@ -315,20 +315,15 @@ pub fn holding_interval(ci: &str, n: i64) -> Option<(i64, i64)> {
     (lo <= n && n <= hi).then_some((lo, hi))
 }
 
-pub fn recessive_text(l: &Value) -> Result<Option<String>, Malformed> {
-    let raw = text_or_empty(l, "status")?;
-    if !clinical_status(l)?.is_empty() || !raw.split(',').any(|s| s == "full_mutation") {
-        return Ok(None);
-    }
-    let inheritance = text_or_empty(l, "inheritance")?;
-    let recessive = if inheritance.is_empty() {
-        matches!(text_or_empty(l, "locus")?.as_str(), "RFC1" | "FXN")
-    } else {
-        inheritance.split('/').all(|m| m.trim() == "AR")
-    };
-    if !recessive {
-        return Ok(None);
-    }
+/// Each allele of a recessive repeat, from its whole interval against
+/// both catalog boundaries: `Some(true)` a sized allele whose interval
+/// starts at the pathologic minimum or above, `Some(false)` one whose
+/// interval ends at the normal maximum or below, `None` anything else (not
+/// sized from spanning reads, such as an allele longer than a read; a call
+/// that did not pass the caller's filter; no interval of its own; or an
+/// interval that is intermediate or crosses a boundary). The reports and
+/// the live page read the same alleles with this one rule.
+pub fn allele_evidence(l: &Value) -> Result<Vec<Option<bool>>, Malformed> {
     let raw_counts = text_or_empty(l, "repeat_count")?;
     let counts: Vec<&str> = raw_counts.split('/').map(str::trim).collect();
     let sizing = text_or_empty(l, "allele_sizing")?;
@@ -341,12 +336,7 @@ pub fn recessive_text(l: &Value) -> Result<Option<String>, Malformed> {
     let (normal_max, path_min) = (bound("normal_max")?, bound("pathologic_min")?);
     // A record the caller did not pass (or never filtered) sizes nothing.
     let filtered = !text_or_empty(l, "filter")?.is_empty();
-    // Each allele, from its whole interval against both catalog
-    // boundaries: Some(true) a sized allele whose interval starts at the
-    // pathologic minimum or above, Some(false) one whose interval ends at
-    // the normal maximum or below, None anything else (not sized, filtered,
-    // no interval, intermediate or crossing a boundary).
-    let alleles: Vec<Option<bool>> = counts
+    Ok(counts
         .iter()
         .enumerate()
         .map(|(i, c)| {
@@ -370,7 +360,32 @@ pub fn recessive_text(l: &Value) -> Result<Option<String>, Malformed> {
                 None
             }
         })
-        .collect();
+        .collect())
+}
+
+/// The alleles [`allele_evidence`] supports as expanded.
+pub fn supported_expansions(l: &Value) -> Result<usize, Malformed> {
+    Ok(allele_evidence(l)?
+        .iter()
+        .filter(|a| **a == Some(true))
+        .count())
+}
+
+pub fn recessive_text(l: &Value) -> Result<Option<String>, Malformed> {
+    let raw = text_or_empty(l, "status")?;
+    if !clinical_status(l)?.is_empty() || !raw.split(',').any(|s| s == "full_mutation") {
+        return Ok(None);
+    }
+    let inheritance = text_or_empty(l, "inheritance")?;
+    let recessive = if inheritance.is_empty() {
+        matches!(text_or_empty(l, "locus")?.as_str(), "RFC1" | "FXN")
+    } else {
+        inheritance.split('/').all(|m| m.trim() == "AR")
+    };
+    if !recessive {
+        return Ok(None);
+    }
+    let alleles = allele_evidence(l)?;
     let expanded = alleles.iter().filter(|a| **a == Some(true)).count();
     let normal = alleles.iter().filter(|a| **a == Some(false)).count();
     let line = if let Some(why) = motif_unresolved(l)? {

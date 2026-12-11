@@ -65,36 +65,6 @@ fn benign_rfc1(locus: &Value) -> bool {
         && string(val(locus, "rfc1_motif"), "verdict") == "benign_motif"
 }
 
-/// Count independently supported expansion-sized alleles. An estimated lower
-/// bound can support an expansion without determining its exact size, but
-/// only from the allele's own complete interval: both bounds, in order,
-/// holding the estimate, as the reports read it.
-fn supported_expansions(locus: &Value) -> usize {
-    let Ok(min) = string(locus, "pathologic_min").parse::<i64>() else {
-        return 0;
-    };
-    let intervals: Vec<_> = string(locus, "ci").split('/').collect();
-    let counts: Vec<_> = string(locus, "repeat_count").split('/').collect();
-    counts
-        .iter()
-        .zip(string(locus, "allele_sizing").split('/'))
-        .enumerate()
-        .filter(|&(i, (count, sizing))| {
-            // ExpansionHunter writes one interval per allele; intervals that
-            // do not match the alleles one to one support none of them.
-            let ci = if intervals.len() == counts.len() {
-                intervals[i]
-            } else {
-                ""
-            };
-            matches!(sizing, "sized" | "in_repeat")
-                && count.parse::<i64>().is_ok_and(|n| {
-                    n >= min && repeats::holding_interval(ci, n).is_some_and(|(lo, _)| lo >= min)
-                })
-        })
-        .count()
-}
-
 pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
     let mut out = Adapter::default();
     match id {
@@ -633,10 +603,11 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 } else {
                     inheritance.split('/').all(|m| m.trim() == "AR")
                 };
-            // A call the caller did not pass (or never filtered) supports
-            // no expanded allele.
-            let expansion_count = if recessive && string(l, "filter").is_empty() {
-                supported_expansions(l)
+            // The reports' rule, allele by allele: only a sized allele of a
+            // passing call whose own interval starts at the pathologic
+            // minimum supports an expansion.
+            let expansion_count = if recessive {
+                repeats::supported_expansions(l)?
             } else {
                 0
             };
@@ -1394,6 +1365,53 @@ mod tests {
         }
     }
 
+    /// An AR pair graded full_mutation whose two estimates rest on
+    /// in-repeat reads only is unresolved in the reports, so live reads it
+    /// the same way: review, never act. Two truly sized expansions stay at
+    /// act, and one sized expansion beside a sized normal allele reads as
+    /// one supported expansion.
+    #[test]
+    fn in_repeat_only_recessive_alleles_follow_the_reports_rule() {
+        let repeat = |counts: &str, ci: &str, sizing: &str| {
+            parse(&format!(
+                r#""expansions": {{"state": "ok", "data": {{"records": 1, "stranger": true,
+                    "loci": [{{"locus": "CSTB", "repeat_count": "{counts}", "status": "full_mutation",
+                    "normal_max": "3", "pathologic_min": "30", "ci": "{ci}",
+                    "sizing": "sized", "allele_sizing": "{sizing}", "zone": "",
+                    "inheritance": "AR"}}],
+                    "unsized": [], "intermediate": [], "withheld_by_source": true}}}}"#
+            ))
+        };
+        let in_repeat = repeat("35/40", "34-36/39-41", "in_repeat/in_repeat");
+        let loci = array(in_repeat.section("expansions").data, "loci").unwrap();
+        assert_eq!(repeats::supported_expansions(&loci[0]).unwrap(), 0);
+        let found = findings_of(&in_repeat);
+        assert_eq!(found.len(), 1);
+        assert!(
+            matches!(found[0].level, Level::Review),
+            "{:?}",
+            found[0].level
+        );
+        assert!(
+            found[0]
+                .text
+                .contains("it is not known whether one or both copies are expanded"),
+            "{}",
+            found[0].text
+        );
+
+        let sized = findings_of(&repeat("35/40", "34-36/39-41", "sized/sized"));
+        assert!(matches!(sized[0].level, Level::Act), "{:?}", sized[0].level);
+
+        let one = findings_of(&repeat("2/40", "2-2/39-41", "sized/sized"));
+        assert!(matches!(one[0].level, Level::Review), "{:?}", one[0].level);
+        assert!(
+            one[0].text.contains("one supported expanded allele"),
+            "{}",
+            one[0].text
+        );
+    }
+
     #[test]
     fn only_an_alleles_own_interval_supports_it() {
         // ExpansionHunter writes one REPCI interval per allele: one interval
@@ -1421,7 +1439,11 @@ mod tests {
         ] {
             let summary = loci_of(counts, ci);
             let loci = array(summary.section("expansions").data, "loci").unwrap();
-            assert_eq!(supported_expansions(&loci[0]), want, "{counts} {ci}");
+            assert_eq!(
+                repeats::supported_expansions(&loci[0]).unwrap(),
+                want,
+                "{counts} {ci}"
+            );
         }
     }
 
