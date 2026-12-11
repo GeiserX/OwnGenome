@@ -53,8 +53,11 @@ process ALIGNMENT_PRECHECK {
     tag "$meta.id"
     label 'process_single'
 
+    // call_model: the DeepVariant model that will call a row with no VCF, or
+    // '' for a row that brings its VCF. The checker refuses a long-read BAM
+    // (@RG PL:PACBIO or PL:ONT) that a short-read model would call.
     input:
-    tuple val(meta), path(alignment), path(index)
+    tuple val(meta), path(alignment), path(index), val(call_model)
     path reference
     path reference_fai
     path reference_dict
@@ -67,7 +70,7 @@ process ALIGNMENT_PRECHECK {
     script:
     def dict = reference_dict ?: ''
     """
-    bash "${validator}" alignment "${alignment}" "${reference}" "${reference_fai}" "${dict}"
+    bash "${validator}" alignment "${alignment}" "${reference}" "${reference_fai}" "${dict}" "${call_model}"
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":

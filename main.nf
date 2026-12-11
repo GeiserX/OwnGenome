@@ -670,7 +670,12 @@ workflow {
     ch_cram = ch_rows
         .filter { meta, row -> row.cram }
         .map { meta, row -> [meta, file(row.cram, checkIfExists: true), file(row.crai, checkIfExists: true)] }
-    ALIGNMENT_PRECHECK(ch_bam_input.mix(ch_cram), ch_reference, ch_reference_fai, ch_input_dict, ch_input_validator)
+    // A row without a VCF is called by DeepVariant's short-read model: the
+    // precheck refuses it when its read groups say PacBio or ONT.
+    ch_alignment_rows = ch_bam_input.mix(ch_cram).map { meta, alignment, index ->
+        [meta, alignment, index, alignment_vcf_ids.contains(meta.id) ? '' : params.model_type]
+    }
+    ALIGNMENT_PRECHECK(ch_alignment_rows, ch_reference, ch_reference_fai, ch_input_dict, ch_input_validator)
     ch_checked_alignment = ALIGNMENT_PRECHECK.out.alignment.branch { meta, alignment, index ->
         cram: cram_ids.contains(meta.id)
         bam:  true

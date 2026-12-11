@@ -195,9 +195,22 @@ verify_pair_record() {
   fi
 }
 
+# A fifth argument names the DeepVariant model that will call this file. Those
+# models (WGS, WES) are trained on short reads, so a read group marked as
+# PacBio or Oxford Nanopore is refused: its calls would come from the wrong model.
 check_alignment() {
-  local input=$1 reference=$2 fai=$3 dict=$4
+  local input=$1 reference=$2 fai=$3 dict=$4 call_model=${5:-}
   samtools view -H --no-PG "$input" > "$work/alignment"
+  if [ -n "$call_model" ]; then
+    local long_read
+    long_read=$(awk -F '\t' '$1 == "@RG" {
+        for (i = 2; i <= NF; i++)
+          if ($i ~ /^PL:/ && toupper(substr($i, 4)) ~ /^(PACBIO|ONT)$/) { print toupper(substr($i, 4)); exit }
+      }' "$work/alignment")
+    if [ -n "$long_read" ]; then
+      fail "$input: a read group says PL:${long_read}, long reads, but this row has no VCF, so DeepVariant's ${call_model} model would call it. That model is trained on short reads. Give the row a VCF from a long-read caller (Clair3, or DeepVariant with its PACBIO or ONT model) beside the BAM, for example from scripts/03e-clair3.sh (docs/long-read-guide.md)."
+    fi
+  fi
   if grep -Eq $'^@SQ(\t[^\t]*)*\tM5:' "$work/alignment"; then
     if [ -n "$dict" ]; then
       cat "$dict" > "$work/dict"
