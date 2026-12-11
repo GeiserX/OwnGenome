@@ -929,6 +929,7 @@ mod tests {
         );
         assert_eq!((shown.attention, tone), (true, "attention"));
         assert!(headline.contains("origin is unresolved"), "{headline}");
+        assert!(headline.starts_with("Disease-associated"), "{headline}");
 
         let (shown, (_, tone)) = mito_review_card(
             r#""deletions":{"total":1,"list_floor_pct":1.0,"listed":[{
@@ -936,6 +937,34 @@ mod tests {
             }]}"#,
         );
         assert_eq!((shown.attention, tone), (false, "info"));
+    }
+
+    /// A deletion near a listed one (another junction, no ClinVar ID) whose
+    /// origin is unresolved stays a review, but neither the headline nor the
+    /// card calls it disease-associated or names it: the card says its
+    /// breakpoints do not match the listed deletion, and the headline says so.
+    #[test]
+    fn a_near_deletion_of_unresolved_origin_is_not_called_disease_associated() {
+        let (shown, (headline, tone)) = mito_review_card(
+            r#""deletions":{"total":1,"list_floor_pct":1.0,"listed":[{
+                "bkp5":8467,"bkp3":13447,"length":4979,"level_pct":0.4,
+                "near_known":"m.8470_13446del","origin_unresolved":true
+            }]}"#,
+        );
+        assert_eq!((shown.attention, tone), (true, "attention"));
+        assert!(!headline.contains("Disease-associated"), "{headline}");
+        assert!(
+            headline.contains("origin is unresolved")
+                && headline.contains("do not match the listed deletion"),
+            "{headline}"
+        );
+        let lines = shown.lines.join("\n");
+        assert!(
+            lines.contains("near the listed deletion m.8470_13446del")
+                && lines.contains("the catalog assigns it no ClinVar ID")
+                && lines.contains("unnamed ones near a listed deletion (no ClinVar ID)"),
+            "{lines}"
+        );
     }
 
     #[test]

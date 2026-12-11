@@ -177,4 +177,4 @@ In the Nextflow pipeline `MITO_DELETIONS` runs stages 7 and 8 on the same BAM, b
 
 
 
-If Haplocheck reports mixed mitochondrial lineages, the reports retain disease-associated observations and their measured allele fractions with an unresolved-origin warning. These observations do not count as disease alleles attributable to the sample. Haplocheck cannot determine which lineage carries a particular allele from its fraction alone.
+If Haplocheck reports mixed mitochondrial lineages, the reports retain disease-associated observations and their measured allele fractions with an unresolved-origin warning. These observations do not count as disease alleles attributable to the sample. Haplocheck cannot determine which lineage carries a particular allele from its fraction alone. A large deletion near a listed one, whose breakpoints do not match it, keeps the same warning but is not named or called disease-associated.

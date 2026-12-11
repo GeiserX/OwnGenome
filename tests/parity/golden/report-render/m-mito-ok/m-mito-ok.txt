@@ -46,7 +46,7 @@
     chrM:0 C>T  AF .  not in ClinVar  not in gnomAD
   Confirmed disease variants (assets/mito_confirmed.tsv): 1
     m.3243A>G (MT-TL1)  AF 0.40  filter .  MELAS; ClinVar 9589; PMID 2102678, 123. Heteroplasmic.
-  Large deletions (eKLIPse): 3, of them 1 named in assets/mito_confirmed.tsv; listed: named ones and any at 1.0% or more
+  Large deletions (eKLIPse): 3, of them 1 named in assets/mito_confirmed.tsv; listed: named ones, unnamed ones near a listed deletion (no ClinVar ID) and any at 1.0% or more
     m.8470_13446del (4977 bp)  level 10.2%  The common deletion; ClinVar 430680 (m.8483_13459del); PMID 2711184, 2541333
     m.16001 to m.499 across the origin (1068 bp)  level 2.0%
     m.101.0_199del (99 bp)  level 1.5%

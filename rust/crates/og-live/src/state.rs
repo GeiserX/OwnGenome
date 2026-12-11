@@ -366,17 +366,38 @@ fn or_zero(v: Option<&Value>) -> Value {
     v.filter(|v| truthy(v)).cloned().unwrap_or(Value::Int(0))
 }
 
-/// Review disease-associated observations whose origin is unresolved.
-/// The collector marks retained ClinVar P/LP rows and catalog-matching deletions.
+/// Review observations whose origin is unresolved. The collector marks
+/// retained ClinVar P/LP rows, catalog-matching deletions and deletions near
+/// a catalog one.
 pub(crate) fn mito_origin_needs_review(data: &Value) -> bool {
+    mito_origin_review(data, false)
+}
+
+/// [`mito_origin_needs_review`] for disease-associated observations only:
+/// a deletion counts when its junction is the catalog deletion's
+/// (`known`, with breakpoints that match it), never one that is only near
+/// a listed deletion, which has no ClinVar ID.
+fn mito_disease_origin_needs_review(data: &Value) -> bool {
+    mito_origin_review(data, true)
+}
+
+fn mito_origin_review(data: &Value, disease_only: bool) -> bool {
     let unresolved = |row| get(row, "origin_unresolved").is_some_and(truthy);
     let annotated = get(data, "annotation").and_then(|a| get(a, "variants"));
     let deletions = get(data, "deletions").and_then(|d| get(d, "listed"));
+    let named = |row: &Value| {
+        !disease_only
+            || get(row, "known")
+                .filter(|k| truthy(k))
+                .is_some_and(|k| og_render::sections::mito::same_deletion(row, k))
+    };
     matches!(annotated, Some(Value::Array(rows)) if rows.iter().any(unresolved))
         || matches!(get(data, "confirmed"), Some(Value::Array(rows)) if rows.iter().any(|row| {
             unresolved(row) && get_str(row, "filter") == Some("PASS")
         }))
-        || matches!(deletions, Some(Value::Array(rows)) if rows.iter().any(unresolved))
+        || matches!(deletions, Some(Value::Array(rows)) if rows.iter().any(|row| {
+            unresolved(row) && named(row)
+        }))
 }
 
 /// `(text, attention)` of section `key` from its helper, `None` for a key
@@ -460,11 +481,19 @@ fn line_of(key: &str, sm: &Summary) -> Result<Option<(Option<String>, bool)>, Ma
             let a = get(data, "annotation").filter(|v| truthy(v));
             let plp = or_zero(a.and_then(|a| get(a, "clinvar_plp")));
             let origin_review = mito_origin_needs_review(data);
+            let disease_origin_review = mito_disease_origin_needs_review(data);
             let filter_review = num(a.and_then(|a| get(a, "clinvar_plp_unresolved_filter")))
                 .is_some_and(|n| n > 0.0);
-            let f = if origin_review {
+            let f = if disease_origin_review {
                 Some(
                     "Disease-associated mitochondrial observations need review because their origin is unresolved."
+                        .into(),
+                )
+            } else if origin_review {
+                // Only a deletion near a listed one: its junction is not the
+                // listed deletion's, and the catalog gives it no ClinVar ID.
+                Some(
+                    "A mitochondrial deletion near a listed one needs review because its origin is unresolved; its breakpoints do not match the listed deletion, so it is not named."
                         .into(),
                 )
             } else if filter_review {

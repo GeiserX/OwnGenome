@@ -323,7 +323,7 @@ const COMMON_DELETION: (&str, &str, i64) = ("430680", "m.8483_13459del", 8470);
 /// START alone for any other, so only the exact HGVS coordinates match. A
 /// summary written before that test may carry `known` for a deletion that
 /// fails it.
-fn same_deletion(r: &Value, k: &Value) -> bool {
+pub fn same_deletion(r: &Value, k: &Value) -> bool {
     fn field<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
         match v {
             Value::Object(m) => m.get(key),
@@ -409,7 +409,7 @@ pub fn mito_extended_lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
         let dp = "sections.mito.data.deletions";
         lines.push(format!(
             "Large deletions (eKLIPse): {}, of them {named} named in assets/mito_confirmed.tsv; listed: named \
-             ones and any at {}% or more",
+             ones, unnamed ones near a listed deletion (no ClinVar ID) and any at {}% or more",
             py(need(dl, "total", dp)?)?,
             py(need(dl, "list_floor_pct", dp)?)?
         ));
