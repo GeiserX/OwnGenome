@@ -13,7 +13,7 @@ mCAs in blood become more common with age. [Loh et al. 2018](https://pubmed.ncbi
 ## Tool
 
 - [MoChA](https://github.com/freeseek/mocha) (`bcftools +mocha` and `bcftools +mochatools`, MIT licence), the authors' implementation of that method, version `MOCHA_VERSION` (2025-08-19, commit `MOCHA_COMMIT`)
-- Beagle to phase the VCF against the 1000 Genomes high-coverage panel, as the MoChA README does
+- Beagle to phase the VCF against the 1000 Genomes high-coverage panel. The MoChA README phases with SHAPEIT5 `phase_common`, plus `phase_rare` for WGS; this step uses Beagle with the panel's SNVs seen twice or more only, so rare heterozygous sites stay unphased
 - `og mocha report` (OwnGenome's Rust binary, [og](rust.md)) for the floor and the calls reported
 
 ## Docker Image
@@ -65,7 +65,7 @@ A call is reported when all of these hold:
 - 0.05. This one is our choice: below a cell fraction of 0.05 the pipeline reports nothing, whatever the depth.
 - the read-sampling floor at the sample's depth, `6 / sqrt(D x H)`, with `D` MoChA's median depth and `H` the heterozygous sites per 10 Mb. This is the cell fraction at which a 10 Mb loss or gain of one copy moves the allele balance by three standard errors of read sampling alone. A loss or gain of one copy in a fraction `c` of the cells moves the balance by about `c / 4`; CN-LOH moves it by `c / 2`, so its signal shows at half that floor. A CN-LOH is still reported only at or above the same floor as a loss or gain.
 
-At 30x with about 3,000 heterozygous sites per 10 Mb the read-sampling floor is about 0.02, so the floor is 0.05. At 5x with 300 sites per 10 Mb it is about 0.15. The floor is a lower bound: phasing errors and read bias are not in it, so an event above it is not always found.
+At 30x with about 3,000 heterozygous sites per 10 Mb the read-sampling floor is about 0.02, so the floor is 0.05. At 5x with 300 sites per 10 Mb it is about 0.15. The floor is a lower bound: phasing errors and read bias are not in it, so an event above it is not always found. Rare heterozygous sites the panel lacks stay unphased here and add nothing to MoChA's phased model, while the README's WGS recipe phases them too (`phase_rare`). The step therefore sees fewer phased sites than that recipe, and finds less at a low cell fraction.
 
 The sample is **not assessed** when MoChA's sample filter of the same README fails (a call rate under 0.97, or a phased BAF autocorrelation over 0.03), when MoChA gives no value for one of the two, when MoChA gives no median depth (so no floor can be set), when no heterozygous site on chr1 to chr22 reached MoChA, or when an autosome has under 0.80 of its heterozygous sites phased. Then no call is reported, and the reports say why. The message names each autosome under the minimum, with its phased and heterozygous sites.
 
