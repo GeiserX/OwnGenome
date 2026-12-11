@@ -222,8 +222,21 @@ pub fn count_reads<R: ReadView>(
     contig: &str,
     site: &Site,
 ) -> Result<Counts, String> {
+    tally(reads, ex, contig, site).map(|(n, _)| n)
+}
+
+/// [`count_reads`], and the longest read it counted, in bases: its query
+/// with the clips, or its reference span with the clips when that is longer
+/// (a deletion).
+fn tally<R: ReadView>(
+    reads: impl IntoIterator<Item = Result<R, String>>,
+    ex: &Exons,
+    contig: &str,
+    site: &Site,
+) -> Result<(Counts, i64), String> {
     let mut seen: FxHashSet<(Vec<u8>, u16)> = FxHashSet::default();
     let mut n = Counts::default();
+    let mut longest = 0;
     for r in reads {
         let r = r?;
         if !Filter::CDNA.keeps(&r) {
@@ -244,8 +257,66 @@ pub fn count_reads<R: ReadView>(
         };
         *reads += 1;
         *clip += u64::from(clipped);
+        longest = longest.max(read_length(r.pos(), r.raw_cigar()));
     }
-    Ok(n)
+    Ok((n, longest))
+}
+
+/// The length of a read from its alignment: the query with its hard clips,
+/// or the reference span with both clips when a deletion makes that longer.
+fn read_length(start: i64, raw_cigar: &[u32]) -> i64 {
+    let cigar: Vec<(u8, i64)> = ops(raw_cigar).collect();
+    let query: i64 = cigar
+        .iter()
+        .filter(|(c, _)| {
+            matches!(
+                *c,
+                op::M | op::INS | op::SOFT | op::HARD | op::EQ | op::DIFF
+            )
+        })
+        .map(|(_, n)| n)
+        .sum();
+    let s = segment(start, cigar.iter().copied());
+    query.max(s.end - s.start + s.left_clip + s.right_clip)
+}
+
+/// How far the 0-based position `q`, inside an exon, lies from the nearest
+/// exon edge a read through it could be clipped at (an exon start at or
+/// before it, an exon end after it), when that is too far for a read of
+/// `longest` bases: such a read covers `q` and still leaves [`MIN_CLIP`]
+/// bases past the edge only within `longest - MIN_CLIP` aligned bases of
+/// it, give or take [`EDGE_SLACK`]. There no read, cDNA or not, can be
+/// clipped at an edge, so no clip is no evidence. `None` when a read could
+/// reach an edge, or when `q` is in no exon (a cDNA read cannot carry an
+/// intronic allele).
+pub fn out_of_reach(ex: &Exons, contig: &str, q: i64, longest: i64) -> Option<i64> {
+    let regions = ex.regions.get(contig).map_or(&[][..], Vec::as_slice);
+    let i = regions.partition_point(|r| r.1 <= q);
+    if regions.get(i).is_none_or(|r| r.0 > q) {
+        return None;
+    }
+    let starts = ex.starts(contig);
+    let ends = ex.ends(contig);
+    let i = starts.partition_point(|&s| s <= q + EDGE_SLACK);
+    let from_start = i.checked_sub(1).map(|i| (q - starts[i]).max(0));
+    let j = ends.partition_point(|&e| e < q + 1 - EDGE_SLACK);
+    let to_end = ends.get(j).map(|&e| (e - 1 - q).max(0));
+    let d = from_start.into_iter().chain(to_end).min()?;
+    (d > longest - MIN_CLIP + EDGE_SLACK - 1).then_some(d)
+}
+
+/// [`verdict`], with a `clear` at a hit [`out_of_reach`] of every exon edge
+/// made `not_checked`: the clip test has no power there.
+pub fn verdict_at(n: Counts, far: Option<i64>) -> (&'static str, String) {
+    match (verdict(n), far) {
+        (("clear", _), Some(d)) => (
+            "not_checked",
+            format!(
+                "{d} bp from the nearest exon edge, too far for a read through the hit to show a junction"
+            ),
+        ),
+        (v, _) => v,
+    }
 }
 
 /// (cdna_check, cdna_note) from the counts.
@@ -552,8 +623,9 @@ pub fn check(
                     let reads = reader
                         .records()
                         .map(|r| r.map_err(|e| format!("{contig}:{lo}-{hi}: {e}")));
-                    let n = count_reads(reads, ex, &contig, &site)?;
-                    let (check, note) = verdict(n);
+                    let (n, longest) = tally(reads, ex, &contig, &site)?;
+                    let far = out_of_reach(ex, &contig, hit.pos - 1, longest);
+                    let (check, note) = verdict_at(n, far);
                     row(Some(n), check, &note)
                 } else {
                     row(
@@ -1255,6 +1327,63 @@ mod tests {
         reads.push(sam("dup", 1110, "100M", flag::DUPLICATE, "", &seq));
         reads.push(sam("sec", 1110, "100M", flag::SECONDARY, "", &seq));
         assert_eq!(counts(reads), c(9, 9, 6, 0));
+    }
+
+    #[test]
+    fn a_hit_no_read_can_carry_to_an_exon_edge_is_not_checked() {
+        // One 2,000 bp exon, a hit in its middle and 100 bp reads: no read
+        // through the hit reaches either edge, so none can be clipped there,
+        // cDNA or not, and no clip is no evidence.
+        let g = genome(10_000);
+        let ex = exons_of(&[(1000, 3000)], "far");
+        let q = 2000usize;
+        let alt = b"ACGT"[(b"ACGT".iter().position(|&b| b == g[q]).unwrap() + 1) % 4];
+        let site = Site::new(
+            q as i64,
+            &(g[q] as char).to_string(),
+            &(alt as char).to_string(),
+        );
+        let reads: Vec<SamRead> = (0..6)
+            .map(|i| {
+                let start = q - 40 - 5 * i;
+                let mut seq = g[start..start + 100].to_vec();
+                seq[q - start] = alt;
+                sam(&format!("alt{i}"), start as i64, "100M", 0, "", &seq)
+            })
+            .collect();
+        let (n, longest) = tally(reads.into_iter().map(Ok), &ex, "chrT", &site).unwrap();
+        assert_eq!((n, longest), (c(6, 0, 0, 0), 100));
+        assert_eq!(verdict(n).0, "clear");
+        let far = out_of_reach(&ex, "chrT", q as i64, longest);
+        assert_eq!(far, Some(999));
+        assert_eq!(
+            verdict_at(n, far),
+            (
+                "not_checked",
+                "999 bp from the nearest exon edge, too far for a read through the hit to show a junction"
+                    .to_owned()
+            )
+        );
+        // 50 bp from the exon start a read could be clipped there: no clip is clear.
+        assert_eq!(
+            verdict_at(n, out_of_reach(&ex, "chrT", 1050, 100)).0,
+            "clear"
+        );
+        // The limit: 90 aligned bases from 3 past the edge, then a 10-base clip.
+        assert_eq!(out_of_reach(&ex, "chrT", 1092, 100), None);
+        assert_eq!(out_of_reach(&ex, "chrT", 1093, 100), Some(93));
+        assert_eq!(out_of_reach(&ex, "chrT", 2907, 100), None);
+        assert_eq!(out_of_reach(&ex, "chrT", 2906, 100), Some(93));
+        // Outside every exon no cDNA read carries the allele: as before.
+        assert_eq!(out_of_reach(&ex, "chrT", 5000, 100), None);
+        // A flagged hit stays flagged.
+        assert_eq!(verdict_at(c(9, 9, 6, 0), Some(999)).0, "flagged");
+        // The clip fixture's hit, 49 bp before its exon's end, is in reach.
+        let ex = exons_of(&[EXON_A, EXON_B], "near");
+        assert_eq!(out_of_reach(&ex, "chrT", POS0 as i64, 100), None);
+        // A deletion makes the reference span the longer length.
+        assert_eq!(read_length(0, &[(50 << 4), (20 << 4) | 2, (50 << 4)]), 120);
+        assert_eq!(read_length(0, &[(5 << 4) | 5, (95 << 4)]), 100);
     }
 
     #[test]
