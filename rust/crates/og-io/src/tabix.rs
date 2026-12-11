@@ -330,11 +330,14 @@ fn bin_first(level: u32) -> u32 {
 }
 
 /// The `[beg, end)` of a data line, by the rules of htslib's `tbx_parse1`;
-/// `None` for a line it cannot place.
+/// `None` for a line it cannot place. A VCF reference block (an ALT `<*>`
+/// or `<NON_REF>`) reaches at least as far as its largest sample LEN (VCF
+/// 4.5), as htslib 1.24 and [`crate::tabix_write`] place it.
 pub fn interval<'a>(conf: &Conf, line: &'a [u8]) -> Option<(&'a [u8], u64, u64)> {
     let mut seq = None;
     let mut beg = None;
     let mut end = None;
+    let (mut block, mut lenpos, mut fmtlen) = (false, None, 0u64);
     for (i, field) in line.split(|&c| c == b'\t').enumerate() {
         let col = i + 1;
         if col == conf.col_seq {
@@ -350,6 +353,11 @@ pub fn interval<'a>(conf: &Conf, line: &'a [u8]) -> Option<(&'a [u8], u64, u64)>
             match conf.preset {
                 Preset::Generic if col == conf.col_end => end = Some(int(field)?.max(0) as u64),
                 Preset::Vcf if col == 4 && !field.is_empty() => end = Some(b + field.len() as u64),
+                Preset::Vcf if col == 5 => {
+                    block = field
+                        .split(|&c| c == b',')
+                        .any(|a| a == b"<*>" || a == b"<NON_REF>");
+                }
                 Preset::Vcf if col == 8 => {
                     if let Some(e) = info_end(field)
                         && e > b
@@ -357,11 +365,23 @@ pub fn interval<'a>(conf: &Conf, line: &'a [u8]) -> Option<(&'a [u8], u64, u64)>
                         end = Some(e);
                     }
                 }
+                Preset::Vcf if col == 9 && block => {
+                    lenpos = field.split(|&c| c == b':').position(|k| k == b"LEN");
+                }
+                Preset::Vcf if col > 9 => {
+                    if let Some(p) = lenpos
+                        && let Some(v) = field.split(|&c| c == b':').nth(p)
+                        && let Some(n) = int(v)
+                    {
+                        fmtlen = fmtlen.max(n.max(0) as u64);
+                    }
+                }
                 _ => {}
             }
         }
     }
-    Some((seq?, beg?, end?))
+    let (beg, end) = (beg?, end?);
+    Some((seq?, beg, end.max(beg + fmtlen)))
 }
 
 /// `INFO/END` as htslib finds it: the key at the start or after a `;`, its
@@ -1058,6 +1078,15 @@ mod tests {
         );
         assert_eq!(
             iv(&v, "c\t10\t.\tA\tT\t.\t.\tEND=."),
+            Some((s.clone(), 9, 10))
+        );
+        // A VCF 4.5 reference block reaches its largest sample LEN.
+        assert_eq!(
+            iv(&v, "c\t10\t.\tA\t<*>\t.\t.\t.\tGT:LEN\t0/0:91\t0/0:5"),
+            Some((s.clone(), 9, 100))
+        );
+        assert_eq!(
+            iv(&v, "c\t10\t.\tA\tT\t.\t.\t.\tGT:LEN\t0/1:91"),
             Some((s.clone(), 9, 10))
         );
         assert_eq!(iv(&v, "c\tx\t.\tA\tT"), None);
