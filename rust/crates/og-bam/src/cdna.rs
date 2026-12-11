@@ -57,6 +57,12 @@ pub const ALT_SHARE_MIN: f64 = 0.5;
 pub const REF_SHARE_MAX: f64 = 0.2;
 /// The note of a flagged hit.
 pub const FLAG_NOTE: &str = "possible cDNA/transgene contamination: check the reads";
+/// The note of each locus `og cdna scan` prints to the step's log. It
+/// carries the limit of og-render's `CDNA_SCAN_NOTE` word for word
+/// (`tests/cdna_scan_caveat.rs` ties the two).
+pub const SCAN_NOTE: &str = "suggests cDNA or plasmid contamination, or a processed copy of \
+    the gene; the scan does not tie the junctions to one transcript, so a deletion or an \
+    alignment artifact can look the same: check the reads";
 /// The columns of the check's table.
 pub const CHECK_COLUMNS: [&str; 11] = [
     "chrom",
@@ -1029,8 +1035,7 @@ pub fn scan_cli(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8
     );
     for r in &rows {
         said += &format!(
-            "  SPLICED READS {}:{}-{}: {} exon junctions, {} reads \
-             (cDNA or plasmid contamination, or a processed retrocopy: check the reads)\n",
+            "  SPLICED READS {}:{}-{}: {} exon junctions, {} reads ({SCAN_NOTE})\n",
             r.contig,
             r.start,
             r.end,
