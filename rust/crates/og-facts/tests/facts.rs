@@ -496,8 +496,49 @@ fn hla_prs_and_lpa() {
     );
     assert_eq!(st(cad, &["confidence", "level"]), "medium");
     assert_eq!(
+        st(cad, &["confidence", "basis"]),
+        "matched 95% of the score's variants; EUR: a published OR/HR for this group is shown"
+    );
+    assert_eq!(
+        get(cad, &["value", "effect_evaluated_in"]),
+        get(cad, &["value", "evaluated_in"])
+    );
+    assert_eq!(
         st(fact(&b, "risk_marker", "LPA")[0], &["evidence", "level"]),
         "E2"
+    );
+}
+
+/// Step 25's `evaluated_in` lists only the groups with a published OR/HR
+/// the report prints. A score with none for the person's group (one the
+/// PGS Catalog evaluated by R2 or AUC alone) is no score that was never
+/// evaluated there: the basis says what was tested.
+#[test]
+fn a_score_with_no_published_or_hr_is_not_called_unevaluated() {
+    let row = r#""percentile":"40.2","group":"EUR","evaluated_in":["EUR"]"#;
+    let sections = full_sections();
+    assert_eq!(sections.matches(row).count(), 1);
+    let (b, _) = run(
+        "prs-effect",
+        &sections.replace(
+            row,
+            r#""percentile":"40.2","group":"EUR","evaluated_in":[]"#,
+        ),
+    );
+    let ad = facts(&b)
+        .iter()
+        .find(|f| st(f, &["value", "pgs_id"]) == "PGS000334")
+        .unwrap();
+    let basis = st(ad, &["confidence", "basis"]);
+    assert_eq!(
+        basis,
+        "matched 80% of the score's variants; EUR: a published OR/HR for this group is not shown"
+    );
+    assert!(!basis.contains("evaluated in"), "{basis}");
+    assert_eq!(st(ad, &["confidence", "level"]), "low");
+    assert_eq!(
+        get(ad, &["value", "effect_evaluated_in"]),
+        Some(&Value::Array(Vec::new()))
     );
 }
 
