@@ -221,16 +221,18 @@ run_rc longread-bad-bam env PLATFORM=ont FAKE_TAG=second FAKE_QC=fail "${SCRIPTS
 
 # An ONT unaligned BAM: a simplex parent of a Dorado duplex read (dx:i:-1)
 # is left out before alignment only when its duplex read (named
-# <template>;<complement>) is in the file, so a molecule counts once. A
+# <template>;<complement>) is in the file, so that molecule counts once. A
 # parent whose duplex read is not in the file (a filtered delivery) stays,
-# as do reads with dx:i:0 and reads with no dx tag. A file of parents only
-# is converted whole. A HiFi BAM is converted whole.
+# as do reads with dx:i:0 and reads with no dx tag. Both parents of a
+# missing duplex read (tpl2, cmp2) stay, and a WARNING says the molecule can
+# count twice; so does a file of parents only. A HiFi BAM is converted whole.
 printf 'BAM\001\n' > "${GENOME_DIR}/sample1/fastq/sample1_ubam.bam"
 UBAM="${CASE_WORK}/ubam.sam"
 {
   printf '@HD\tVN:1.6\tSO:unknown\n'
   printf '%s\t4\t*\t0\t0\t*\t*\t0\t0\tACGT\tIIII\t%s\n' \
-    'tpl1;cmp1' 'dx:i:1' tpl1 'dx:i:-1' cmp1 'dx:i:-1' orphan1 'dx:i:-1' simplex1 'dx:i:0'
+    'tpl1;cmp1' 'dx:i:1' tpl1 'dx:i:-1' cmp1 'dx:i:-1' orphan1 'dx:i:-1' simplex1 'dx:i:0' \
+    tpl2 'dx:i:-1' cmp2 'dx:i:-1'
   printf '%s\t4\t*\t0\t0\t*\t*\t0\t0\tACGT\tIIII\n' untagged1
 } > "$UBAM"
 ont_ubam() {
@@ -242,18 +244,22 @@ ont_ubam() {
 ont_ubam longread-ubam-ont
 # The reads that reached samtools fastq, by name.
 reads_in() { awk -F'\t' '!/^@/ { print $1 }' "${CASE_WORK}/fastq_in.sam" | LC_ALL=C sort | tr '\n' ' '; }
-[ "$(reads_in)" = "orphan1 simplex1 tpl1;cmp1 untagged1 " ] \
+[ "$(reads_in)" = "cmp2 orphan1 simplex1 tpl1;cmp1 tpl2 untagged1 " ] \
   || fail "step 02b sent the wrong reads of an ONT duplex BAM to alignment: $(reads_in)"
 output_has longread-ubam-ont 'left out 2 simplex reads \(dx:i:-1\) whose duplex read is in the file'
-output_has longread-ubam-ont 'kept 1 simplex reads marked as duplex parents \(dx:i:-1\) whose duplex read is not in the file'
+output_has longread-ubam-ont 'WARNING: kept 3 simplex reads marked as duplex parents \(dx:i:-1\) whose duplex read is not in the file: both strands of such a molecule can stay, so it can count twice'
 [ -z "$(leftovers)" ] || fail "temporary files left after the ONT duplex filter: $(leftovers)"
-if find "${GENOME_DIR}/sample1/aligned_longread" -name "*dx_*" | grep -q .; then fail "step 02b left its duplex read lists in aligned_longread/"; fi
-# Parents only (the duplex reads were delivered apart): nothing is left out.
+[ -z "$(find "${GENOME_DIR}/sample1/aligned_longread" -name "*dx_*")" ] \
+  || fail "step 02b left its duplex read lists in aligned_longread/"
+# Parents only (the duplex reads were delivered apart): nothing is left out,
+# and the WARNING still counts every parent kept.
 awk -F'\t' '/^@/ || /\tdx:i:-1(\t|$)/' "$UBAM" > "${UBAM}.parents" && mv "${UBAM}.parents" "$UBAM"
 ont_ubam longread-ubam-parents-only
-docker_log_has 'samtools fastq -T MM\\?,ML /genome/sample1/fastq/sample1_ubam\.bam' \
-  "step 02b did not convert an ONT BAM of duplex parents only whole"
+[ "$(reads_in)" = "cmp1 cmp2 orphan1 tpl1 tpl2 " ] \
+  || fail "step 02b dropped reads of an ONT BAM of duplex parents only: $(reads_in)"
 output_lacks longread-ubam-parents-only 'left out'
+output_has longread-ubam-parents-only 'WARNING: kept 5 simplex reads marked as duplex parents'
+[ -z "$(leftovers)" ] || fail "temporary files left after the ONT duplex filter of parents only: $(leftovers)"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 longread-ubam-hifi env PLATFORM=hifi \
   INPUT="${GENOME_DIR}/sample1/fastq/sample1_ubam.bam" "${SCRIPTS}/02b-alignment-longread.sh" sample1

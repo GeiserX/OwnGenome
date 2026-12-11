@@ -212,14 +212,17 @@ if [[ "$INPUT_RELPATH" == *.bam ]]; then
     # a parent is left out only when its duplex read is here: Dorado names a
     # duplex read <template read id>;<complement read id>. A parent whose
     # duplex read is not here stays, as do simplex reads without a duplex
-    # (dx:i:0) and reads with no dx tag.
+    # (dx:i:0) and reads with no dx tag. The tag does not link the two
+    # parents of a missing duplex read, so both stay and that molecule can
+    # count twice: every ONT BAM goes through the count, and a WARNING says
+    # how many such parents stayed.
     run_in \
       --cpus 2 --memory 1g \
       "$SAMTOOLS_IMAGE" \
       samtools view -e '[dx]==1' "/genome/${INPUT_RELPATH}" \
     | awk -F'\t' '{ n = split($1, id, ";"); if (n == 2) { print id[1]; print id[2] } }' > "$DX_PARENTS"
   fi
-  if [ -s "$DX_PARENTS" ]; then
+  if [ "$PLATFORM" = ont ]; then
     run_in \
       --cpus 2 --memory 1g \
       "$SAMTOOLS_IMAGE" \
@@ -241,9 +244,11 @@ if [[ "$INPUT_RELPATH" == *.bam ]]; then
       samtools fastq -T MM,ML - \
     | _align_and_sort - -y
     read -r DX_LEFT DX_KEPT < "$DX_COUNTS"
-    echo "       Dorado duplex BAM: left out ${DX_LEFT} simplex reads (dx:i:-1) whose duplex read is in the file."
+    if [ "${DX_LEFT:-0}" != 0 ]; then
+      echo "       Dorado duplex BAM: left out ${DX_LEFT} simplex reads (dx:i:-1) whose duplex read is in the file."
+    fi
     if [ "${DX_KEPT:-0}" != 0 ]; then
-      echo "       NOTE: kept ${DX_KEPT} simplex reads marked as duplex parents (dx:i:-1) whose duplex read is not in the file."
+      echo "WARNING: kept ${DX_KEPT} simplex reads marked as duplex parents (dx:i:-1) whose duplex read is not in the file: both strands of such a molecule can stay, so it can count twice in the depth and in the read support for a call." >&2
     fi
   else
     run_in \
