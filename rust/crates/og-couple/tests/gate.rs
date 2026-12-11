@@ -291,6 +291,65 @@ fn a5_fmr1_reports_repeat_bands_and_transmission_separately() {
 }
 
 #[test]
+fn an_fmr1_premutation_names_the_daughters_and_the_carriers_own_risks() {
+    // Every daughter of a father with a premutation inherits it: she has a
+    // risk of FXPOI, and her children a risk of expansion. A carrier of
+    // either sex has an adult-onset risk of FXTAS.
+    let t = Dir::new("gate-fmr1-daughters");
+    let repeats = |sample, call| {
+        vcf(
+            sample,
+            &format!("chrX\t147912050\t.\tC\t<STR>\t.\tPASS\tVARID=FMR1\tREPCN:REPCI\t{call}\n"),
+        )
+    };
+    let (a, b) = (vcf("A", ""), vcf("B", ""));
+    let own = "A premutation carrier has an adult-onset risk of fragile X-associated tremor/ataxia \
+               syndrome (FXTAS), and a woman also of FXPOI";
+    let father = format!("B={}", t.put("father.vcf", &repeats("B", "60:59-61")));
+    let mother = format!(
+        "A={}",
+        t.put("mother.vcf", &repeats("A", "30/31:29-31/30-32"))
+    );
+    let (rc, log) = run(&t, &a, &b, &["--eh", &mother, "--eh", &father]);
+    assert_eq!(rc, 0, "{log}");
+    let why = cell(
+        &by_gene(&t.path("out/couple_A_B.tsv")),
+        "FMR1",
+        "explanation",
+    )
+    .to_owned();
+    for part in [
+        "every daughter inherits the premutation",
+        "Sons inherit the paternal Y and do not inherit it",
+        "A paternal premutation usually stays in the premutation range",
+        "fragile X-associated primary ovarian insufficiency (FXPOI)",
+        "her own children have a risk of expansion to a full mutation",
+        own,
+    ] {
+        assert!(why.contains(part), "{part}: {why}");
+    }
+    // A mother with a premutation: her own risks too.
+    let mother = format!(
+        "A={}",
+        t.put("mother2.vcf", &repeats("A", "30/55:29-31/55-57"))
+    );
+    let father = format!("B={}", t.put("father2.vcf", &repeats("B", "30:29-31")));
+    let (rc, log) = run(&t, &a, &b, &["--eh", &mother, "--eh", &father]);
+    assert_eq!(rc, 0, "{log}");
+    let why = cell(
+        &by_gene(&t.path("out/couple_A_B.tsv")),
+        "FMR1",
+        "explanation",
+    )
+    .to_owned();
+    assert!(why.contains(own), "{why}");
+    assert!(
+        !why.contains("every daughter inherits the premutation"),
+        "{why}"
+    );
+}
+
+#[test]
 fn cyp21a2_q318x_clinvar_signal_needs_copy_assignment() {
     let t = Dir::new("gate-cyp21a2");
     let condition = "Congenital_adrenal_hyperplasia_due_to_21-hydroxylase_deficiency";
