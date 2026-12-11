@@ -1,0 +1,1 @@
+- The vcfanno docs now give AlphaMissense's real class names (likely_benign, not benign) and describe how step 30 matches CADD's bare chromosome names, instead of a TOML column mapping that does not exist.
