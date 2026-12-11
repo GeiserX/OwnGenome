@@ -237,6 +237,24 @@ check_alignment() {
     }
     END { if (!n) error("no @SQ sequences in the alignment header"); exit bad }' \
     "$fai" "$work/dict" "$work/alignment"
+  # The caller reads every read of the file and writes them under one output
+  # name, so the read groups (SAM @RG SM) must name one sample at most.
+  # Several read groups of one sample, or none with SM, are fine.
+  awk -F '\t' -v file="$input" '
+    $1 == "@RG" {
+      for (i = 2; i <= NF; i++)
+        if ($i ~ /^SM:./ && !(substr($i, 4) in seen)) {
+          seen[substr($i, 4)] = 1
+          list = list (n++ ? ", " : "") substr($i, 4)
+        }
+    }
+    END {
+      if (n > 1) {
+        print "ERROR: " file ": read groups name " n " samples (" list "); OwnGenome calls one person per BAM or CRAM, so give it one file per sample (samtools split writes one file per read group)" > "/dev/stderr"
+        exit 1
+      }
+      if (n) print "Alignment " file ": its read groups name sample " list
+    }' "$work/alignment"
 }
 
 # record-pair is for a producer that received both outputs from one execution.
