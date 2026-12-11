@@ -20,6 +20,32 @@ pub const X_DOMINANT_NOTE: &str = "X-linked dominant (XLD): one changed copy of 
     the list says about carriers being usually healthy does not apply to them. How much depends \
     on the variant and the condition: review with a clinician.";
 
+/// Whether `row` is a heterozygous call in a gene the list marks X-linked
+/// dominant, by its inheritance or its dominant column. The collector files
+/// such a call under `x_dominant_het`. A summary written before that group
+/// holds it in `carriers`, so every reader takes it out with this test.
+pub fn x_dominant_het(row: &Value) -> bool {
+    let is = |key: &str, word: &str| matches!(row, Value::Object(f) if matches!(f.get(key), Some(Value::Str(v)) if v == word));
+    (is("inheritance", "XLD") || is("dominant", "XLD")) && is("genotype", "het")
+}
+
+/// The list's carrier rows, then its heterozygous calls in X-linked dominant
+/// genes: the `x_dominant_het` group, plus any such call a summary written
+/// before that group still holds in `carriers`.
+pub fn split<'a>(c: &D<'a>) -> Result<(Vec<D<'a>>, Vec<D<'a>>), Malformed> {
+    let (old, carriers): (Vec<_>, Vec<_>) = c
+        .at("carriers")?
+        .items()?
+        .into_iter()
+        .partition(|x| x_dominant_het(x.v));
+    let mut x_dominant = match c.opt("x_dominant_het")? {
+        Some(rows) => rows.items()?,
+        None => Vec::new(),
+    };
+    x_dominant.extend(old);
+    Ok((carriers, x_dominant))
+}
+
 /// The row's inheritance, with the list's X-linked dominant mark when its
 /// dominant column has one.
 fn inheritance(x: &D<'_>) -> Result<String, Malformed> {
@@ -92,7 +118,7 @@ pub fn lines(c: &D<'_>) -> Result<Vec<String>, Malformed> {
             c.s("unavailable")?
         )]);
     }
-    let carriers = c.at("carriers")?.items()?;
+    let (carriers, x_dominant) = split(c)?;
     // Homozygous or hemizygous: no unchanged copy, so listed apart and never
     // counted as a carrier. A summary written before the list has none.
     let both = match c.opt("hom_or_hemizygous")? {
@@ -100,10 +126,6 @@ pub fn lines(c: &D<'_>) -> Result<Vec<String>, Malformed> {
         None => Vec::new(),
     };
     let uncertain = match c.opt("uncertain")? {
-        Some(rows) => rows.items()?,
-        None => Vec::new(),
-    };
-    let x_dominant = match c.opt("x_dominant_het")? {
         Some(rows) => rows.items()?,
         None => Vec::new(),
     };

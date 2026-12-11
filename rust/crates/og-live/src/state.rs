@@ -1410,6 +1410,24 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_x_linked_dominant_row_in_carriers_is_not_counted_in_the_headline() {
+        // A summary written before `x_dominant_het` holds the heterozygous
+        // PHEX call in `carriers`: the headline counts it apart.
+        let phex = r#"{"gene": "PHEX", "condition": "Hypophosphatemic rickets", "inheritance": "XLD",
+            "variant": "chrX:22100000 A>T", "genotype": "het", "significance": "Pathogenic",
+            "gq": 50, "dp": 30, "low_confidence": false}"#;
+        let h = carrier_headline(&format!(
+            r#"{{"genes_on_list": 3, "carriers": [{phex}], "hom_or_hemizygous": [], "set_aside": []}}"#
+        ));
+        assert_eq!(h.1, "attention", "{}", h.0);
+        assert!(
+            h.0.contains("0 finding(s), 1 in an X-linked dominant gene"),
+            "{}",
+            h.0
+        );
+    }
+
+    #[test]
     fn a_note_joined_as_two_sentences() {
         let l = |a: &[&str]| a.iter().map(|x| (*x).to_owned()).collect::<Vec<_>>();
         assert_eq!(with_note(&l(&["A", "N."]), "N.").unwrap(), "A. N.");
