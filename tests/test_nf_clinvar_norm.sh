@@ -1,0 +1,172 @@
+#!/usr/bin/env bash
+# Listed case 2 of docs/design/cache-keys.md: the Nextflow ClinVar screen
+# must not reuse a normalised ClinVar copy because it is newer than the file
+# beside it. A ClinVar file replaced by one with an older modification time
+# (a copy that kept its times, an older download put back) was screened with
+# the previous release's copy.
+#
+# CLINVAR_NORM (modules/local/clinvar_norm/main.nf) now normalises the run's
+# ClinVar file, and CLINVAR_SCREEN takes its output as a staged input. As in
+# tests/test_vcf_precheck_samples.sh, each script: block is rendered as
+# Nextflow would (Groovy escapes, the few ${...} it uses) and run under bash
+# with a fake bcftools on PATH:
+#
+#   1. CLINVAR_NORM normalises the staged ClinVar file, on the contigs the
+#      reference has;
+#   2. CLINVAR_SCREEN's step 1, in a task whose ClinVar link points into a
+#      folder that also holds an older release's normalised copy with a newer
+#      time, uses the staged copy of this release (on main it took the old
+#      copy);
+#   3. ClinVar and the reference are inputs of CLINVAR_NORM, so a resumed run
+#      with another release runs it again, and workflows/pgx.nf hands its
+#      output to CLINVAR_SCREEN.
+set -euo pipefail
+
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+FAILS=0
+fail() { echo "FAIL: $*"; FAILS=$((FAILS + 1)); }
+pass() { echo "ok:   $*"; }
+
+NORM_NF="${REPO}/modules/local/clinvar_norm/main.nf"
+SCREEN_NF="${REPO}/modules/local/clinvar_screen/main.nf"
+
+# render FILE PROCESS FROM TO VAR=VALUE...: the lines of PROCESS's script:
+# block from the first line matching FROM up to the line before the first
+# matching TO (an empty FROM or TO: the block's start or end), with Groovy's
+# escapes and the ${...} given resolved. An unknown ${...} fails, so a new
+# value in the block updates this test instead of running a script with a
+# hole in it.
+render() {
+  local file=$1 proc=$2 from=$3 to=$4
+  shift 4
+  awk -v proc="$proc" -v from="$from" -v to="$to" -v vars="$*" '
+    function die(m) { print m > "/dev/stderr"; bad = 1; exit 1 }
+    BEGIN { n = split(vars, kv, " "); for (i = 1; i <= n; i++) { e = index(kv[i], "="); v[substr(kv[i], 1, e - 1)] = substr(kv[i], e + 1) } }
+    $0 ~ "^process " proc " \\{" { inproc = 1; next }
+    inproc && /^}/ { inproc = 0 }
+    inproc && /^    script:/ { inscript = 1; next }
+    inscript && /^    """/ { if (open) { inscript = 0; open = 0 } else open = 1; next }
+    inscript && open {
+      if (from != "" && !started) { if ($0 ~ from) started = 1; else next }
+      if (to != "" && $0 ~ to) { inscript = 0; next }
+      body = body $0 "\n"
+    }
+    END {
+      if (bad) exit 1
+      if (body == "") die("could not find the script: block of " proc)
+      esc["\\"] = "\\"; esc["$"] = "$"; esc["n"] = "\n"; esc["t"] = "\t"; esc["\""] = "\""; esc["\047"] = "\047"
+      out = ""; m = length(body)
+      for (i = 1; i <= m; i++) {
+        ch = substr(body, i, 1)
+        if (ch == "\\" && i < m && substr(body, i + 1, 1) != "\n") {
+          nx = substr(body, i + 1, 1)
+          if (!(nx in esc)) die("unexpected Groovy escape \\" nx " in " proc)
+          out = out esc[nx]; i++
+        } else if (substr(body, i, 2) == "${" && (j = index(substr(body, i + 2), "}"))) {
+          e = substr(body, i + 2, j - 1)
+          if (e ~ /^task\.container/) out = out "test"
+          else if (e in v) out = out v[e]
+          else die("unknown Groovy value in " proc ": ${" e "}")
+          i += j + 1
+        } else out = out ch
+      }
+      printf "%s", out
+    }' "$file"
+}
+
+# --- a fake bcftools over plain-text "VCFs" ------------------------------------
+mkdir -p "${WORK}/bin"
+cat > "${WORK}/bin/bcftools" <<'FAKE'
+#!/usr/bin/env bash
+# The calls CLINVAR_NORM makes, over plain text: a header line per release,
+# then CHROM POS REF ALT records.
+case "$1 ${2:-}" in
+  "index -s") awk -F'\t' '!/^#/ { n[$1]++ } END { for (c in n) printf "%s\t.\t%d\n", c, n[c] }' "$3" ;;
+  "index -t") : > "$3.tbi" ;;
+  "view -T")
+    # view -T TARGETS -Ou FILE: the records on the targets' contigs
+    awk -F'\t' 'FNR == NR { keep[$1] = 1; next } /^#/ || ($1 in keep)' "$3" "$5" ;;
+  "norm -m")
+    # norm -m -any -c w -f REF -Oz -o OUT -: marks what it normalised
+    [ "$3 $4 $5 $6 $8 $9 ${11}" = "-any -c w -f -Oz -o -" ] || { echo "fake bcftools: unexpected norm call: $*" >&2; exit 2; }
+    { echo "##normalised"; cat; } > "${10}" ;;
+  *) echo "fake bcftools: unexpected call: $*" >&2; exit 2 ;;
+esac
+FAKE
+chmod +x "${WORK}/bin/bcftools"
+
+# Literal dollar signs must survive Groovy before the rendered bash runs.
+# shellcheck disable=SC2016  # Match literal dollar signs in the Groovy source.
+if sed -n '/^    script:/,/^    stub:/p' "$NORM_NF" | grep -nE '(^|[^\\])\$([^[:alpha:]_{]|$)'; then
+  fail "CLINVAR_NORM has an unescaped literal dollar in its Groovy script block"
+fi
+
+# --- 1. CLINVAR_NORM over this release -------------------------------------------
+NT="${WORK}/norm-task"
+mkdir -p "$NT" "${WORK}/release"
+printf '##release=NEW\nchr1\t100\tA\tG\nchrUn_NT_1\t5\tC\tT\n' > "${WORK}/release/clinvar.vcf.gz"
+: > "${WORK}/release/clinvar.vcf.gz.tbi"
+printf 'chr1\t1000\t6\t1000\t1001\n' > "${NT}/ref.fa.fai"
+: > "${NT}/ref.fa"
+ln -s "${WORK}/release/clinvar.vcf.gz" "${NT}/clinvar.vcf.gz"
+ln -s "${WORK}/release/clinvar.vcf.gz.tbi" "${NT}/clinvar.vcf.gz.tbi"
+if render "$NORM_NF" CLINVAR_NORM '' '' clinvar=clinvar.vcf.gz reference=ref.fa reference_fai=ref.fa.fai \
+     task.process=CLINVAR_NORM > "${WORK}/norm.sh" &&
+   (cd "$NT" && PATH="${WORK}/bin:${PATH}" bash -euo pipefail "${WORK}/norm.sh") > "${WORK}/norm.out" 2>&1; then
+  if grep -q '##normalised' "${NT}/clinvar_norm.vcf.gz" && grep -q 'release=NEW' "${NT}/clinvar_norm.vcf.gz" &&
+     grep -q $'^chr1\t100' "${NT}/clinvar_norm.vcf.gz" && ! grep -q chrUn_NT_1 "${NT}/clinvar_norm.vcf.gz" &&
+     [ -e "${NT}/clinvar_norm.vcf.gz.tbi" ]; then
+    pass "CLINVAR_NORM normalises the staged ClinVar file on the reference's contigs"
+  else
+    fail "CLINVAR_NORM wrote: $(tr '\n' '|' < "${NT}/clinvar_norm.vcf.gz")"
+  fi
+else
+  fail "CLINVAR_NORM did not run: $(tr '\n' '|' < "${WORK}/norm.out" 2>/dev/null)"
+fi
+
+# --- 2. CLINVAR_SCREEN's step 1 beside an older release's newer copy --------------
+# The ClinVar link points into a folder that also holds the previous release's
+# normalised copy, written after this release's file (its time is newer).
+ST="${WORK}/screen-task"
+mkdir -p "$ST"
+printf '##normalised\n##release=OLD\nchr1\t200\tC\tT\n' > "${WORK}/release/clinvar.norm.vcf.gz"
+: > "${WORK}/release/clinvar.norm.vcf.gz.tbi"
+touch -t 202001010000 "${WORK}/release/clinvar.vcf.gz"
+ln -s "${WORK}/release/clinvar.vcf.gz" "${ST}/clinvar.vcf.gz"
+ln -s "${WORK}/release/clinvar.vcf.gz.tbi" "${ST}/clinvar.vcf.gz.tbi"
+cp "${NT}/clinvar_norm.vcf.gz" "${ST}/clinvar_norm.vcf.gz" 2>/dev/null || : > "${ST}/clinvar_norm.vcf.gz"
+: > "${ST}/clinvar_norm.vcf.gz.tbi"
+: > "${ST}/ref.fa"
+if render "$SCREEN_NF" CLINVAR_SCREEN '# Step 1' '# Step 2' clinvar=clinvar.vcf.gz reference=ref.fa \
+     clinvar_norm=clinvar_norm.vcf.gz > "${WORK}/step1.sh"; then
+  used=$(cd "$ST" && PATH="${WORK}/bin:${PATH}" bash -euo pipefail -c 'source "$1"; cat "$CLINVAR_NORM"' _ "${WORK}/step1.sh" 2>&1) || true
+  if grep -q 'release=NEW' <<<"$used" && ! grep -q 'release=OLD' <<<"$used"; then
+    pass "case 2: the screen uses this run's normalised ClinVar, not an older release's copy with a newer time"
+  else
+    fail "case 2: the screen used: $(tr '\n' '|' <<<"$used")"
+  fi
+else
+  fail "could not render CLINVAR_SCREEN's step 1"
+fi
+
+# --- 3. what Nextflow keys the copy on, and the wiring ------------------------------
+inputs=$(awk '/^process CLINVAR_NORM/ { p = 1 } p && /^    input:/ { i = 1; next } p && i && /^    output:/ { exit } p && i' "$NORM_NF")
+if grep -q 'path(clinvar)' <<<"$inputs" && grep -q 'path(reference)' <<<"$inputs"; then
+  pass "ClinVar and the reference are CLINVAR_NORM's inputs, so a resumed run with another release normalises again"
+else
+  fail "CLINVAR_NORM does not take ClinVar and the reference as inputs: ${inputs}"
+fi
+if awk '/CLINVAR_SCREEN\(/ { s = 1 } s && /CLINVAR_NORM\.out\.norm/ { ok = 1 } s && /^        \)/ { s = 0 } END { exit !ok }' "${REPO}/workflows/pgx.nf"; then
+  pass "workflows/pgx.nf hands CLINVAR_NORM's output to CLINVAR_SCREEN"
+else
+  fail "workflows/pgx.nf does not hand CLINVAR_NORM.out.norm to CLINVAR_SCREEN"
+fi
+
+echo ""
+if [ "$FAILS" -gt 0 ]; then
+  echo "${FAILS} check(s) failed"
+  exit 1
+fi
+echo "All checks passed"

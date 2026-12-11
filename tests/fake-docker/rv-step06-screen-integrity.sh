@@ -7,7 +7,7 @@
 #     container's sh has no pipefail, so each pipeline must run in bash with
 #     pipefail;
 #   - two samples screened at the same time against a normalised ClinVar
-#     older than its source build it once, and the published VCF and its
+#     from an earlier write build it once, and the published VCF and its
 #     .tbi come from that one write (with flock, which every Linux runner
 #     has; a mkdir lock is not exclusive with the uutils mkdir of Ubuntu
 #     26.04);
@@ -18,7 +18,11 @@
 #     rebuilds, never an old VCF beside a new .tbi;
 #   - a .norm.lock the user can read but not write does not stop a rebuild,
 #     and one they cannot read stops it with an error that names the file;
-#   - a stale copy in a clinvar/ folder the user cannot write stops the step.
+#   - a stale copy in a clinvar/ folder the user cannot write stops the step;
+#   - the copy is keyed on ClinVar, the reference and the image by content
+#     (og cache, docs/design/cache-keys.md): a second screen reuses it, an
+#     older time on it changes nothing, and a ClinVar file replaced by another
+#     release with the same size and time has it rebuilt.
 # The docker run hook runs each container command for real, with /genome
 # mapped to GENOME_DIR and a fake bcftools and og first on PATH. The fake
 # tools write plain text and stamp every write with an id, which an index
@@ -157,11 +161,17 @@ wait_for() {
   for _ in $(seq 60); do [ -e "$1" ] && return 0; /bin/sleep 0.5; done
   return 1
 }
-# stale_norm: a normalised ClinVar older than its source, and no screen yet.
-stale_norm() {
+# old_norm: a normalised ClinVar from an earlier write, other bytes than its
+# receipt records, so it must be rebuilt. Its old time alone would not make it
+# stale: the copy is keyed by content (og cache, docs/design/cache-keys.md).
+old_norm() {
   printf '##write=old\n' > "$NORM"
   printf '##write=old\n' > "${NORM}.tbi"
   touch -t 202001010000 "$NORM" "${NORM}.tbi"
+}
+# stale_norm: such a copy, and no screen yet.
+stale_norm() {
+  old_norm
   rm -rf "${GENOME_DIR}"/sample[12]/clinvar
   : > "$FAKE_TOOL_LOG"
 }
@@ -173,6 +183,34 @@ expect_rc clean 0
 [ -f "${GENOME_DIR}/sample1/clinvar/sample1_clinvar_hits.vcf" ] || fail "a clean screen wrote no hits file"
 [ "$(write_id "$NORM")" = "$(write_id "${NORM}.tbi")" ] || fail "a clean screen published a .tbi of another write than the normalised ClinVar"
 [ ! -e "${C}/.norm.lock.d" ] || fail "a clean screen left the lock folder clinvar/.norm.lock.d behind"
+
+# --- The copy is reused while ClinVar's content is the same, by content -----------
+CV="${C}/clinvar_pathogenic_chr.vcf.gz"
+: > "$FAKE_TOOL_LOG"
+run_rc reuse "${SCRIPTS}/06-clinvar-screen.sh" sample1
+expect_rc reuse 0
+if grep -q '^bcftools norm .*clinvar_pathogenic_chr\.norm' "$FAKE_TOOL_LOG"; then
+  fail "a second screen rebuilt a normalised ClinVar made from the same files"
+fi
+# An older time on the same copy decides nothing.
+touch -t 202001010000 "$NORM" "${NORM}.tbi"
+: > "$FAKE_TOOL_LOG"
+run_rc old-time "${SCRIPTS}/06-clinvar-screen.sh" sample1
+expect_rc old-time 0
+if grep -q '^bcftools norm .*clinvar_pathogenic_chr\.norm' "$FAKE_TOOL_LOG"; then
+  fail "a copy made from the same files was rebuilt because its time is older than ClinVar's"
+fi
+# Another release, the same size and the same modification time: only the
+# content tells them apart.
+touch -r "$CV" "${CASE_WORK}/clinvar.time"
+printf 'placeholdeR\n' > "$CV"
+touch -r "${CASE_WORK}/clinvar.time" "$CV"
+: > "$FAKE_TOOL_LOG"
+run_rc same-size-and-time "${SCRIPTS}/06-clinvar-screen.sh" sample1
+expect_rc same-size-and-time 0
+grep -q '^bcftools norm .*clinvar_pathogenic_chr\.norm' "$FAKE_TOOL_LOG" \
+  || fail "ClinVar replaced with the same size and time kept the old release's normalised copy"
+[ "$(write_id "$NORM")" = "$(write_id "${NORM}.tbi")" ] || fail "the rebuilt copy has a .tbi of another write"
 
 # The callset may be read-only even when the screen can write its output.
 if [ "$(id -u)" -ne 0 ]; then
@@ -202,10 +240,8 @@ for stage in \
   echo "${name}: a failed first bcftools fails the step and leaves no hits: PASS"
 done
 
-# --- Two samples at once against a normalised ClinVar older than its source ----------
-printf '##write=old\n' > "$NORM"
-printf '##write=old\n' > "${NORM}.tbi"
-touch -t 202001010000 "$NORM" "${NORM}.tbi"
+# --- Two samples at once against a normalised ClinVar from an earlier write ----------
+old_norm
 rm -rf "${GENOME_DIR}"/sample[12]/clinvar
 : > "$FAKE_TOOL_LOG"
 export FAKE_NORM_SLEEP=2
@@ -237,7 +273,7 @@ echo "two screens at once build the normalised ClinVar once, VCF and .tbi of one
 # One run only: the folder lock is exclusive with a POSIX mkdir (macOS, GNU),
 # but not with the uutils mkdir of Ubuntu 26.04, so two runs here would test
 # the runner's mkdir, not the step.
-touch -t 202001010000 "$NORM" "${NORM}.tbi"
+old_norm
 rm -rf "${GENOME_DIR}/sample1/clinvar"
 : > "$FAKE_TOOL_LOG"
 (
@@ -327,7 +363,7 @@ echo "a build that stops between its moves leaves a copy the next run rebuilds: 
 if [ "$(id -u)" -eq 0 ] || ! command -v flock >/dev/null 2>&1; then
   echo "read-only .norm.lock: not checked as root or without flock"
 else
-  touch -t 202001010000 "$NORM" "${NORM}.tbi"
+  old_norm
   rm -rf "${GENOME_DIR}/sample1/clinvar"
   : > "$FAKE_TOOL_LOG"
   : >> "${C}/.norm.lock"
@@ -341,7 +377,7 @@ else
 
   # The step makes the lock readable by everyone, though the library's umask is 077.
   rm -f "${C}/.norm.lock"
-  touch -t 202001010000 "$NORM" "${NORM}.tbi"
+  old_norm
   rm -rf "${GENOME_DIR}/sample1/clinvar"
   run_rc new-lock "${SCRIPTS}/06-clinvar-screen.sh" sample1
   expect_rc new-lock 0
@@ -349,7 +385,7 @@ else
   echo "step 06 makes clinvar/.norm.lock readable by every user: PASS"
 
   # A lock the user cannot read: an error that names it, not a bare shell error.
-  touch -t 202001010000 "$NORM" "${NORM}.tbi"
+  old_norm
   rm -rf "${GENOME_DIR}/sample1/clinvar"
   chmod a-r "${C}/.norm.lock"
   run_rc unreadable-lock timeout 60 "${SCRIPTS}/06-clinvar-screen.sh" sample1
@@ -367,7 +403,7 @@ fi
 if [ "$(id -u)" -eq 0 ]; then
   echo "read-only clinvar/: not checked as root, which can write any folder"
 else
-  touch -t 202001010000 "$NORM" "${NORM}.tbi"
+  old_norm
   rm -rf "${GENOME_DIR}/sample1/clinvar"
   chmod a-w "$C"
   rc=0

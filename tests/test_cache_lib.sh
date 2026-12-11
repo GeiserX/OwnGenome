@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# og-leg: OG_REQUIRED
+# scripts/lib/cache.sh as step 06 uses it for its normalised ClinVar
+# (docs/design/cache-keys.md). A small step reads one resource with one
+# image and writes one output with a timestamp in it, so a rerun is
+# visible. Each case runs it:
+#
+# - a second run skips; another image, a raised CACHE_RECIPE and a
+#   same-size, same-mtime edit of the resource each run it again, a new time
+#   alone does not;
+# - a byte-identical copy of the resource, a moved GENOME_DIR and a
+#   read-only GENOME_DIR each skip, and the read-only skip writes nothing
+#   there;
+# - a step that sets no CACHE_RECIPE stops with exit 2;
+# - common.sh sources cache.sh, and cache.sh parses under bash 3.2.
+
+set -euo pipefail
+
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+WORK=$(mktemp -d)
+trap 'chmod -R u+w "$WORK" 2>/dev/null || true; rm -rf "$WORK"' EXIT
+FAILS=0
+fail() { echo "FAIL: $*"; FAILS=$((FAILS + 1)); }
+pass() { echo "ok:   $*"; }
+
+OG=${OG:-${REPO}/bin/og}
+export OG
+# Without og the test is skipped with a note; with OG_REQUIRED set (the og
+# leg of guard.yml), the skip is a failure.
+if ! "$OG" cache --help > /dev/null 2>&1; then
+  if [ -n "${OG_REQUIRED:-}" ]; then echo "FAIL: og with og cache is not built (OG, or bin/og: scripts/setup.sh --og)"; exit 1; fi
+  echo "skip: og with og cache is not built for this machine (scripts/setup.sh --og)"
+  exit 0
+fi
+export OG_CACHE_DIR="${WORK}/cache"
+export CACHE_LIB="${REPO}/scripts/lib/cache.sh"
+
+STEP="${WORK}/step.sh"
+cat > "$STEP" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+og_bin() { printf '%s' "$OG"; }
+# shellcheck source=/dev/null
+. "$CACHE_LIB"
+[ "${NO_RECIPE:-}" = yes ] || CACHE_RECIPE=${RECIPE:-1}
+OUT="${GENOME_DIR}/S1/out.txt"
+cache_step 99
+cache_image "${IMAGE:-example/tool:1@sha256:00}"
+cache_res reads "${GENOME_DIR}/S1/reads.txt"
+cache_out result "$OUT"
+if cache_hit 2>/dev/null; then echo SKIP; exit 0; fi
+echo RUN
+{ cat "${GENOME_DIR}/S1/reads.txt"; date +%s.%N; } > "$OUT"
+cache_seal
+EOF
+
+# expect WHAT WANT [VAR=VALUE...]: the step prints WANT.
+expect() {
+  local what=$1 want=$2 got
+  shift 2
+  got=$(env "$@" bash "$STEP") || { fail "${what}: the step failed"; return; }
+  if [ "$got" = "$want" ]; then pass "${what}: ${want}"; else fail "${what}: wanted ${want}, got ${got}"; fi
+}
+
+G="${WORK}/g"
+mkdir -p "${G}/S1"
+printf 'ACGT\n' > "${G}/S1/reads.txt"
+export GENOME_DIR=$G
+
+expect "first run" RUN
+expect "second run" SKIP
+expect "another image" RUN IMAGE=example/tool:2@sha256:11
+expect "back to the first image" RUN
+expect "CACHE_RECIPE raised" RUN RECIPE=2
+expect "CACHE_RECIPE back" RUN
+
+cp "${G}/S1/reads.txt" "${WORK}/copy" && rm "${G}/S1/reads.txt" && mv "${WORK}/copy" "${G}/S1/reads.txt"
+expect "a byte-identical copy of the input" SKIP
+
+# Same size, same mtime, other bytes, after the memo has settled on the old ones.
+touch -t 202001010000 "${G}/S1/reads.txt"
+sleep 2.2
+expect "a new time alone (no new content)" SKIP
+expect "the same, again (memoised now)" SKIP
+printf 'TGCA\n' > "${G}/S1/reads.txt"
+touch -t 202001010000 "${G}/S1/reads.txt"
+expect "a same-size, same-mtime edit" RUN
+
+mv "$G" "${WORK}/moved"
+G="${WORK}/moved"
+expect "GENOME_DIR moved" SKIP GENOME_DIR="$G"
+
+if [ "$(id -u)" -eq 0 ]; then
+  # root writes through a read-only mode; the Rust test plants an unwritable cache folder instead.
+  echo "skip: a read-only GENOME_DIR (root ignores the mode)"
+else
+  chmod -R a-w "$G"
+  before=$(ls -AlR "$G")
+  expect "GENOME_DIR read-only, no OG_CACHE_DIR" SKIP GENOME_DIR="$G" OG_CACHE_DIR= XDG_CACHE_HOME="${WORK}/xdg"
+  after=$(ls -AlR "$G")
+  chmod -R u+w "$G"
+  if [ "$after" = "$before" ]; then pass "a skip wrote nothing in GENOME_DIR"; else fail "a skip changed GENOME_DIR"; fi
+fi
+
+# A step that sets no CACHE_RECIPE cannot declare a run.
+rc=0
+msg=$(NO_RECIPE=yes bash "$STEP" 2>&1) || rc=$?
+if [ "$rc" -eq 2 ] && grep -q 'sets no CACHE_RECIPE' <<< "$msg"; then
+  pass "a step without CACHE_RECIPE stops with exit 2"
+else
+  fail "a step without CACHE_RECIPE: exit ${rc}: ${msg}"
+fi
+
+# common.sh sources cache.sh; cache.sh parses under the oldest bash scripts must.
+if (GENOME_DIR="${WORK}/moved" . "${REPO}/scripts/lib/common.sh" && type cache_hit > /dev/null); then
+  pass "common.sh sources cache.sh"
+else
+  fail "common.sh does not give cache_hit"
+fi
+if [ -x /bin/bash ] && /bin/bash -n "${REPO}/scripts/lib/cache.sh"; then pass "cache.sh parses under /bin/bash"; else fail "cache.sh does not parse under /bin/bash"; fi
+
+if [ "$FAILS" -gt 0 ]; then echo "${FAILS} case(s) failed"; exit 1; fi
+echo "All cache.sh cases passed."

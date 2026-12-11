@@ -28,8 +28,9 @@ process GVCF_PRECHECK {
     mkdir checked
     bash "${validator}" normalize "${gvcf}" "${reference_fai}" gVCF "checked/${gvcf.name.tokenize('/').last()}" ${index_type}
     if [ ! -e "checked/${gvcf.name.tokenize('/').last()}" ]; then
+        # The user's index is never read (VCF_PRECHECK says why): built here.
         ln -s "\$PWD/${gvcf}" "checked/${gvcf.name.tokenize('/').last()}"
-        ln -s "\$PWD/${gvcf_index}" "checked/${gvcf.name.tokenize('/').last()}.${index_type}"
+        if [ "${index_type}" = csi ]; then bcftools index -c "checked/${gvcf.name.tokenize('/').last()}"; else bcftools index -t "checked/${gvcf.name.tokenize('/').last()}"; fi
     fi
 
     cat <<-END_VERSIONS > versions.yml

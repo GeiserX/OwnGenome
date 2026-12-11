@@ -17,6 +17,7 @@
 
 include { PHARMCAT_PREPROCESS } from '../modules/local/pharmcat/main'
 include { PHARMCAT            } from '../modules/local/pharmcat/main'
+include { CLINVAR_NORM        } from '../modules/local/clinvar_norm/main'
 include { CLINVAR_SCREEN      } from '../modules/local/clinvar_screen/main'
 include { CLINVAR_CDNA_CHECK  } from '../modules/local/clinvar_screen/main'
 include { CYP2D6_DEPTH        } from '../modules/local/pgx_consensus/main'
@@ -65,6 +66,9 @@ workflow PGX {
     // Requires both --clinvar database AND 'clinvar' in --tools
     //
     if (tools.contains('clinvar') && params.clinvar) {
+        // ClinVar normalised once for every sample, from this run's files.
+        CLINVAR_NORM(ch_clinvar, ch_clinvar_index, ch_reference, ch_reference_fai)
+        ch_versions = ch_versions.mix(CLINVAR_NORM.out.versions)
         // Each sample's VCF with its gVCF, or [] without one: the always-report
         // list reads a reference block's GQ from it.
         CLINVAR_SCREEN(
@@ -75,6 +79,7 @@ workflow PGX {
                 .map { row -> tuple(row[1], row[2], row[3], row[4] ? row[4][0] : [], row[4] ? row[4][1] : []) },
             ch_clinvar,
             ch_clinvar_index,
+            CLINVAR_NORM.out.norm,
             ch_clinvar_conflicting,
             ch_reference,
             ch_reference_fai,

@@ -89,8 +89,12 @@ process VCF_PRECHECK {
     mkdir checked
     bash "${validator}" normalize "${vcf}" "${reference_fai}" VCF "checked/${vcf.name}" ${index_type}
     if [ ! -e "checked/${vcf.name}" ]; then
+        # The user's index is never read: a stale one, or one made for another
+        # file, hides a contig from every reader (bcftools index -s reads the
+        # contigs from the index). The index is built here from the data, once,
+        # since Nextflow caches the task (docs/design/cache-keys.md).
         ln -s "\$PWD/${vcf}" "checked/${vcf.name}"
-        ln -s "\$PWD/${vcf_index}" "checked/${vcf.name}.${index_type}"
+        if [ "${index_type}" = csi ]; then bcftools index -c "checked/${vcf.name}"; else bcftools index -t "checked/${vcf.name}"; fi
     fi
 
     # gVCF: by name (PharmCAT's own rule), by header, or by reference blocks

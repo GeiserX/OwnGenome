@@ -76,6 +76,8 @@ process CLINVAR_SCREEN {
     tuple val(meta), path(vcf), path(vcf_index), path(gvcf, stageAs: 'sample.g.vcf.gz'), path(gvcf_index, stageAs: 'sample.g.vcf.gz.tbi')
     path(clinvar)
     path(clinvar_index)
+    // ClinVar split and left-aligned by CLINVAR_NORM, once per run.
+    tuple path(clinvar_norm, stageAs: 'clinvar_norm.vcf.gz'), path(clinvar_norm_index, stageAs: 'clinvar_norm.vcf.gz.tbi')
     // [] and [] without --clinvar_conflicting: the table then says "not checked".
     tuple path(conflicting, stageAs: 'clinvar_conflicting_plp.vcf.gz'), path(conflicting_index, stageAs: 'clinvar_conflicting_plp.vcf.gz.tbi')
     path(reference)
@@ -132,18 +134,10 @@ process CLINVAR_SCREEN {
     awk -v OFS='\\t' '{ print \$1, 1, 2147483647 }' sample_keep.txt > sample_targets.tsv
     comm -23 sample_contigs.txt sample_keep.txt > sample_dropped.txt
 
-    # Step 1: ClinVar split and left-aligned. Reuse the copy step 06 (bash) keeps beside
-    # the source file when it is newer than the source; otherwise normalise here.
-    SRC=\$(readlink -f ${clinvar})
-    NORM_BESIDE="\${SRC%.vcf.gz}.norm.vcf.gz"
-    if [ -f "\${NORM_BESIDE}" ] && [ -f "\${NORM_BESIDE}.tbi" ] && [ "\${NORM_BESIDE}" -nt "\${SRC}" ]; then
-        CLINVAR_NORM="\${NORM_BESIDE}"
-    else
-        bcftools view -T clinvar_targets.tsv -Ou ${clinvar} \\
-            | bcftools norm -m -any -c w -f ${reference} -Oz -o clinvar_norm.vcf.gz -
-        bcftools index -t clinvar_norm.vcf.gz
-        CLINVAR_NORM=clinvar_norm.vcf.gz
-    fi
+    # Step 1: ClinVar split and left-aligned, by CLINVAR_NORM from this run's ClinVar
+    # file and reference. Nothing beside the source file is read: a copy kept there
+    # can be older than the release it sits next to (docs/design/cache-keys.md).
+    CLINVAR_NORM=${clinvar_norm}
 
     # Step 2: PASS records, or '.,PASS' when the caller never writes PASS
     HAS_PASS=\$( (bcftools view -H -f PASS ${vcf} || true) | head -n 1 | wc -l)

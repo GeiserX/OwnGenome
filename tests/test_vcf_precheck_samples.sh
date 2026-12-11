@@ -93,9 +93,16 @@ cat > "${WORK}/bin/bcftools" <<'FAKE'
 # Answers the calls VCF_PRECHECK makes. The input is gzip-compressed text.
 case "$1 ${2:-}" in
   "index -s")
-    gzip -dc "$3" | awk -F'\t' '!/^#/ { n[$1]++ } END { for (c in n) printf "%s\t.\t%d\n", c, n[c] }' ;;
-  "index -t")
-    : > "$3.tbi" ;;
+    # Like the real one, the contigs come from the index: a staged index
+    # with content lists what it lists, whatever the data holds. An empty
+    # one (the other cases') stands for an index that matches the data.
+    idx="$3.tbi"; [ -s "$idx" ] || idx="$3.csi"
+    if [ -s "$idx" ]; then cat "$idx"
+    else gzip -dc "$3" | awk -F'\t' '!/^#/ { n[$1]++ } END { for (c in n) printf "%s\t.\t%d\n", c, n[c] }'; fi ;;
+  "index -t"|"index -c")
+    # An index built from the data: its contigs and record counts.
+    ext=tbi; [ "$2" = -c ] && ext=csi
+    gzip -dc "$3" | awk -F'\t' '!/^#/ { n[$1]++ } END { for (c in n) printf "%s\t.\t%d\n", c, n[c] }' > "$3.$ext" ;;
   "view -H")
     gzip -dc "$3" | grep -v '^#' ;;
   "view -h")
@@ -167,11 +174,13 @@ awk -v fa="${WORK}/ref.fa" -v fai="${WORK}/ref.fa.fai" '
     base[100] = "T"; seq("chrM", 16569)
   }'
 
-# run_precheck VCF_TEXT_FILE [ALLOW_UNFILTERED]: sets TASK_DIR, OUT and RC.
+# run_precheck VCF_TEXT_FILE [ALLOW_UNFILTERED [USER_INDEX_TEXT]]: sets
+# TASK_DIR, OUT and RC. USER_INDEX_TEXT is the staged user's index, as the
+# fake reads it (contig, ., count per line); empty by default.
 run_precheck() {
   TASK_DIR=$(mktemp -d "${WORK}/task.XXXXXX")
   gzip -c "$1" > "${TASK_DIR}/input.vcf.gz"
-  : > "${TASK_DIR}/input.vcf.gz.tbi"
+  printf '%s' "${3:-}" > "${TASK_DIR}/input.vcf.gz.tbi"
   ln -s "${WORK}/validator.sh" "${TASK_DIR}/validator.sh"
   ln -s "${WORK}/ref.fa" "${TASK_DIR}/ref.fa"
   ln -s "${WORK}/ref.fa.fai" "${TASK_DIR}/ref.fa.fai"
@@ -216,7 +225,8 @@ fi
 
 run_precheck "${FIX}/one_sample.vcf"
 if [ "$RC" -eq 0 ] && [ -L "${TASK_DIR}/checked/input.vcf.gz" ] &&
-   [ -L "${TASK_DIR}/checked/input.vcf.gz.tbi" ] && ! grep -q 'samples (' <<<"$OUT" &&
+   [ -f "${TASK_DIR}/checked/input.vcf.gz.tbi" ] && [ ! -L "${TASK_DIR}/checked/input.vcf.gz.tbi" ] &&
+   ! grep -q 'samples (' <<<"$OUT" &&
    grep -q 'FILTER counts PASS=3' <<<"$OUT" && grep -qx 'FILTER_STATUS=pass' <<<"$OUT" &&
    [ ! -e "${TASK_DIR}/S1.unfiltered_as_pass.vcf.gz" ]; then
   pass "VCF_PRECHECK accepts a one-sample VCF and goes on to count FILTER values"
@@ -458,6 +468,25 @@ if [ "$RC" -eq 0 ] && grep -q 'no record is on a reference contig: REF bases not
   pass "VCF_PRECHECK leaves out records on contigs the reference lacks"
 else
   fail "VCF_PRECHECK on records off the reference: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+fi
+
+# Listed case 1 (docs/design/cache-keys.md): the user's index is not the
+# data's. Made before the chrM record was added, it lists chr1 only, so a
+# reader that trusts it (bcftools index -s, then the ClinVar screen's
+# targets) never looks at chrM. The prepared index must come from the data.
+run_precheck "${FIX}/one_sample.vcf" false "$(printf 'chr1\t.\t2')"
+if [ "$RC" -eq 0 ]; then
+  contigs=$(cd "$TASK_DIR" && PATH="${WORK}/bin:${PATH}" bcftools index -s checked/input.vcf.gz | cut -f1 | sort | paste -sd, -)
+  if [ "$contigs" = "chr1,chrM" ]; then
+    pass "case 1: a stale user index without chrM cannot hide the chrM record (the prepared index is built from the data)"
+  else
+    fail "case 1: the prepared index lists ${contigs:-nothing}, not chr1,chrM: the user's stale index was passed on"
+  fi
+  if [ -L "${TASK_DIR}/checked/input.vcf.gz.tbi" ]; then
+    fail "case 1: the prepared index is a link to the user's index"
+  fi
+else
+  fail "VCF_PRECHECK on a VCF with a stale index: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
 fi
 
 echo ""

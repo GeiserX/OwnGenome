@@ -59,6 +59,10 @@ REF="$REF_FASTA"
 # Source file built by setup.sh; the normalised copy beside it is built from it.
 CLINVAR="${GENOME_DIR}/clinvar/clinvar_pathogenic_chr.vcf.gz"
 CLINVAR_NORM="${GENOME_DIR}/clinvar/clinvar_pathogenic_chr.norm.vcf.gz"
+# Raise it when this step's command or the meaning of what it writes changes
+# (docs/design/cache-keys.md); og dev reuse check fails a change without it.
+# shellcheck disable=SC2034  # read by cache_step (scripts/lib/cache.sh)
+CACHE_RECIPE=1
 CONFLICTING="${GENOME_DIR}/clinvar/clinvar_conflicting_plp_chr.vcf.gz"
 OUTPUT_DIR="${GENOME_DIR}/${SAMPLE}/clinvar"
 HITS="${OUTPUT_DIR}/${SAMPLE}_clinvar_hits.vcf"
@@ -142,9 +146,12 @@ printf '%s\n' "$CLINVAR_KEEP" | awk -v OFS='\t' '{print $1, 1, 2147483647}' > "$
 printf '%s\n' "$SAMPLE_KEEP" | awk -v OFS='\t' '{print $1, 1, 2147483647}' > "$SAMPLE_TARGETS"
 SAMPLE_DROPPED=$(comm -23 <(printf '%s\n' "$SAMPLE_CONTIGS") <(printf '%s\n' "$SAMPLE_KEEP") | grep . || true)
 
-# Step 1: normalise ClinVar once (split multiallelics, left-align), rebuilt when the
-# source is newer. isec matches on identical REF/ALT, so both sides must be split
-# and left-aligned the same way.
+# Step 1: normalise ClinVar once (split multiallelics, left-align). isec matches on
+# identical REF/ALT, so both sides must be split and left-aligned the same way.
+# The copy is current only when its receipt says it was made from this ClinVar
+# file, this reference and this bcftools image, by content (og cache,
+# docs/design/cache-keys.md): a copy newer than its source can still be an older
+# release's, so its time decides nothing.
 # Every sample shares the normalised copy, so one run builds it while the others
 # wait, then test it again and find it built. Every run that builds takes the same
 # lock, lock_acquire's folder clinvar/.norm.lock.d, whether flock is on its PATH or
@@ -157,7 +164,13 @@ SAMPLE_DROPPED=$(comm -23 <(printf '%s\n' "$SAMPLE_CONTIGS") <(printf '%s\n' "$S
 # beside it, even when a run stops halfway.
 # Each pipeline below runs in bash with pipefail: under sh a failed first
 # bcftools would go unnoticed when the second one exits 0.
-norm_stale() { [ ! -f "$CLINVAR_NORM" ] || [ ! -f "${CLINVAR_NORM}.tbi" ] || [ "$CLINVAR" -nt "$CLINVAR_NORM" ]; }
+cache_step 06
+cache_image "$BCFTOOLS_IMAGE"
+cache_res clinvar "$CLINVAR"
+cache_res reference "$REF"
+cache_out norm "$CLINVAR_NORM"
+cache_out norm_index "${CLINVAR_NORM}.tbi"
+norm_stale() { ! cache_hit; }
 if norm_stale; then
   if [ ! -w "${GENOME_DIR}/clinvar" ]; then
     echo "ERROR: ${CLINVAR_NORM} must be rebuilt, but ${GENOME_DIR}/clinvar is not writable by you." >&2
@@ -190,6 +203,7 @@ if norm_stale; then
     rm -f "$CLINVAR_NORM"
     mv "${CLINVAR_NORM}.part.vcf.gz.tbi" "${CLINVAR_NORM}.tbi"
     mv "${CLINVAR_NORM}.part.vcf.gz" "$CLINVAR_NORM"
+    cache_seal
   fi
   lock_release "${NORM_LOCK}.d"
   trap cleanup_input_validation EXIT

@@ -5,17 +5,13 @@ file	function	pattern	count
 main.nf	workflow	exists	15
 main.nf	workflow	store-dir	1
 modules/local/bloodtype/main.nf	BLOODTYPE	nt	2
-modules/local/clinvar_screen/main.nf	CLINVAR_SCREEN	nt	1
-modules/local/clinvar_screen/main.nf	CLINVAR_SCREEN	readlink-f	1
 modules/local/exomiser/main.nf	EXOMISER	readlink-f	1
 modules/local/glnexus/main.nf	GLNEXUS	readlink-f	1
 modules/local/html_report/main.nf	report_layout	index-link	1
-modules/local/input_validation/main.nf	GVCF_PRECHECK	index-link	1
 modules/local/manta/main.nf	MANTA	readlink-f	1
 modules/local/mei/main.nf	MEI	readlink-f	1
 modules/local/mito_haplogroup/main.nf	MITO_EXTRACT_CHRM	readlink-f	1
 modules/local/prs/main.nf	PRS	readlink-f	3
-modules/local/vcf_precheck/main.nf	VCF_PRECHECK	index-link	1
 modules/local/vntyper/main.nf	VNTYPER	index-link	1
 modules/local/y_haplogroup/main.nf	Y_HAPLOGROUP	readlink-f	1
 rust/crates/og-bam/src/cdna.rs	check	index-open	1
@@ -95,8 +91,6 @@ scripts/05-annotsv.sh	main	contract-read:19	1
 scripts/05-annotsv.sh	main	index-guard	1
 scripts/05-annotsv.sh	main	nt	1
 scripts/06-clinvar-screen.sh	main	index-guard	2
-scripts/06-clinvar-screen.sh	norm_stale	index-guard	1
-scripts/06-clinvar-screen.sh	norm_stale	nt	1
 scripts/07-pharmacogenomics.sh	main	contract-read:02	4
 scripts/07-pharmacogenomics.sh	main	contract-read:03	2
 scripts/07-pharmacogenomics.sh	main	contract-read:20	2
