@@ -1,0 +1,1 @@
+- `docs/multi-sample.md`: the carrier inheritance recipe now looks at both parents and says it is a site inspection. Match the parent's `REF` and genotype-selected `ALT` to the child's on the same build, read a missing row or `./.` as unknown, and use step 38's trio or phased genotypes for parental origin.
