@@ -624,8 +624,10 @@ const EPCAM_TSS: i128 = 47_369_311;
 /// The last base of EPCAM's first exon (ENST00000263735.9, GRCh38). A
 /// deletion of EPCAM's 3' end silences MSH2 by transcription from EPCAM's
 /// own promoter running on into MSH2 (Ligtenberg et al., Nat Genet 2009), so
-/// the deletion counts only when it starts after this base: EPCAM's
-/// promoter, start and first exon are kept. One that may reach it is held.
+/// the deletion counts only when its first deleted base is after this one
+/// (AnnotSV's SV_start, the base before the deleted ones, on this base or
+/// after): EPCAM's promoter, start and first exon are kept. One that may
+/// reach it is held.
 const EPCAM_EXON1_END: i128 = 47_369_581;
 
 /// The range each breakpoint of a deletion at `start`-`end` (AnnotSV's
@@ -740,7 +742,7 @@ fn sf_structural(
                     && !hits.contains_key(g)
                     && let ((s0, s1), (e0, e1), known) =
                         breakpoint_bounds(an, bn, x.info.as_deref())
-                    && s0 <= *re
+                    && s0 < *re
                     && e1 >= EPCAM_TSS
                 {
                     hits.insert(g.clone(), Some(name.clone()));
@@ -749,9 +751,13 @@ fn sf_structural(
                     // and first exon silences MSH2, by read-through from
                     // EPCAM's own promoter. Each breakpoint is judged on the
                     // whole range it can lie in: a deletion that may fall
-                    // short of either is held for review.
-                    let may_remove = s0 <= *rs && e1 >= *re;
-                    let may_keep = s1 > EPCAM_EXON1_END;
+                    // short of either is held for review. AnnotSV's
+                    // SV_start is the base before the deleted ones, so the
+                    // deletion removes the region's first base only when it
+                    // starts before it, and keeps exon 1 when it starts on
+                    // its last base or after.
+                    let may_remove = s0 < *rs && e1 >= *re;
+                    let may_keep = s1 >= EPCAM_EXON1_END;
                     let why = if !may_remove {
                         Some(format!(
                             "This deletion overlaps EPCAM but does not remove all of its last exon, with the \
@@ -765,7 +771,7 @@ fn sf_structural(
                              3' deletion silences it. Check the breakpoints and {g} itself before \
                              reading it as a {g} finding."
                         ))
-                    } else if !known || s1 > *rs || e0 < *re || s0 <= EPCAM_EXON1_END {
+                    } else if !known || s1 >= *rs || e0 < *re || s0 < EPCAM_EXON1_END {
                         Some(format!(
                             "The breakpoints of this deletion are not exact, or not shown to be (no source \
                              INFO, IMPRECISE, CIPOS or CIEND): it may not remove all of EPCAM's last exon, or may reach EPCAM's first exon and \
@@ -1695,7 +1701,11 @@ mod tests {
         // whole last exon: an MSH2 finding. So is one from inside exon 8.
         assert_eq!(run(del(47_370_000, 47_388_000)), vec![None]);
         assert_eq!(run(del(47_385_180, end)), vec![None]);
-        assert_eq!(run(del(first, end)), vec![None]);
+        // SV_start is the base before the deleted ones: from the base
+        // before the last exon, all of it goes; from its first base, that
+        // base stays.
+        assert_eq!(run(del(first - 1, end)), vec![None]);
+        held(del(first, end), "does not remove all of its last exon");
         // A deletion that starts inside the last exon keeps part of it, and
         // one of exon 8 alone keeps all of it: review only.
         held(
@@ -1717,9 +1727,11 @@ mod tests {
         // The whole of EPCAM, its promoter too, with MSH2 intact; or from
         // just after EPCAM's first base, inside exon 1: EPCAM is not shown
         // to be transcribed into MSH2, so review only.
-        for start in [47_300_000, 47_369_311, 47_369_312, 47_369_581] {
+        for start in [47_300_000, 47_369_310, 47_369_311, 47_369_312, 47_369_580] {
             held(del(start, 47_390_000), "first exon and promoter");
         }
+        // A start on exon 1's last base deletes from the base after it.
+        assert_eq!(run(del(47_369_581, 47_390_000)), vec![None]);
         assert_eq!(run(del(47_369_582, 47_390_000)), vec![None]);
         // AnnotSV widens a Delly interval by CIPOS and CIEND. An end widened
         // past the last exon from an END inside it, or a start widened to
