@@ -236,6 +236,42 @@ fn read_row(text: &str) -> Result<Row, IdentityError> {
     })
 }
 
+/// The two sketch names (`sample_a`, `sample_b`) of the one pair in a
+/// `somalier relate` pairs table: the names the sketches store.
+pub fn pair_names(text: &str) -> Result<(String, String), IdentityError> {
+    let mut lines = text.lines().filter(|l| !l.trim().is_empty());
+    let header = lines
+        .next()
+        .ok_or_else(|| IdentityError::Io("the somalier pairs table is empty".into()))?;
+    let cols: Vec<&str> = header.trim_start_matches('#').split('\t').collect();
+    let at = |name: &str| {
+        cols.iter().position(|c| *c == name).ok_or_else(|| {
+            IdentityError::Io(format!("the somalier pairs table has no '{name}' column"))
+        })
+    };
+    let (a_at, b_at) = (at("sample_a")?, at("sample_b")?);
+    let rows: Vec<&str> = lines.collect();
+    if rows.len() != 1 {
+        return Err(IdentityError::Io(format!(
+            "the somalier pairs table has {} pairs; one was expected",
+            rows.len()
+        )));
+    }
+    let cells: Vec<&str> = rows[0].split('\t').collect();
+    match (cells.get(a_at), cells.get(b_at)) {
+        (Some(a), Some(b)) => Ok(((*a).to_owned(), (*b).to_owned())),
+        _ => Err(IdentityError::Io(
+            "a short row in the somalier pairs table".into(),
+        )),
+    }
+}
+
+/// The table names exactly the sketches `a` and `b`, in either order.
+pub fn names_pair(text: &str, a: &str, b: &str) -> Result<bool, IdentityError> {
+    let (x, y) = pair_names(text)?;
+    Ok((x == a && y == b) || (x == b && y == a))
+}
+
 /// The verdict of the one pair in a `somalier relate` pairs table, with
 /// `joint` the same pair related without `--unknown`. `None`: the table is
 /// its own joint table (a dense pair, related without `--unknown`). A

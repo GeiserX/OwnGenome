@@ -13,6 +13,9 @@
 //! cohort's verdict is final before any status file is published.
 //! A pair is related only when both anchors were sketched on the run's
 //! sites panel, and [`token`] ties `decide` to the records `plan` read.
+//! Rows pair on the labels their current inputs carry, never on an alias a
+//! replaced file once carried, and each pairs table must name the two
+//! anchors' sketches.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -144,6 +147,14 @@ pub fn token(pairs: &[Pair], active: Option<&str>) -> String {
     record::sha256_hex(t.as_bytes())
 }
 
+/// A pairs table that names other sketches than the pair's anchors.
+fn stale_table(p: &Pair) -> IdentityError {
+    IdentityError::Io(format!(
+        "samples '{}' and '{}': a somalier pairs table given for them names other sketches (another run or another pair); nothing was settled. Run again.",
+        p.a, p.b
+    ))
+}
+
 /// A pair the cohort keeps: the notice for the log, and whether it was
 /// kept with a caveat both samples' status must show.
 #[derive(Debug, Clone, PartialEq)]
@@ -235,6 +246,19 @@ fn decide_one(
             (Method::Unknown, Some(j)) => Some(j.as_str()),
             _ => None,
         };
+        // Each table must be of these two anchors' sketches.
+        let sketch = |s: &Option<PathBuf>| record::sketch_id(s.as_deref().expect("sketched"));
+        let (id_a, id_b) = (sketch(&p.sketch_a)?, sketch(&p.sketch_b)?);
+        for t in tables
+            .get(&p.key())
+            .map(String::as_str)
+            .into_iter()
+            .chain(j)
+        {
+            if !genotype::names_pair(t, &id_a, &id_b)? {
+                return Err(stale_table(p));
+            }
+        }
         match tables.get(&p.key()) {
             Some(t) => match genotype::from_pairs(t, j)? {
                 v @ Gt::Inconclusive { .. } => Err(v.unsure().expect("inconclusive")),
@@ -393,11 +417,17 @@ mod tests {
             verdict: "anchor".into(),
             sketch: Some("s.somalier".into()),
             panel: Some("p".into()),
+            against: None,
             run: "r".into(),
         });
         b.anchor = Some(0);
         b.save(g).unwrap();
-        std::fs::write(record::dir(g, sample).join("s.somalier"), "s").unwrap();
+        // A sketch in somalier's layout, storing the sample's name in lower
+        // case, as the tables below name it.
+        let name = sample.to_lowercase();
+        let mut bytes = vec![2u8, name.len() as u8];
+        bytes.extend_from_slice(name.as_bytes());
+        std::fs::write(record::dir(g, sample).join("s.somalier"), bytes).unwrap();
     }
 
     const HEAD: &str = "#sample_a\tsample_b\trelatedness\tibs0\tibs2\tconcordance\thets_a\thets_b\thets_ab\tshared_hets\thom_alts_a\thom_alts_b\tshared_hom_alts\tn\tx_ibs0\tx_ibs2\texpected_relatedness\n";
@@ -637,6 +667,52 @@ mod tests {
                 .unwrap()
                 .contains("the genotypes show two people")
         );
+        let _ = std::fs::remove_dir_all(&g);
+    }
+
+    #[test]
+    fn a_table_of_other_sketches_is_refused() {
+        let g = tmp("stale-table");
+        row(&g, "A", "sample1", Kind::Dense);
+        row(&g, "B", "sample1", Kind::Dense);
+        let roster: Vec<String> = ["A", "B"].map(String::from).to_vec();
+        let pairs = plan(&g, &roster, P).unwrap();
+        // A table that says two people, but of A and another sample's
+        // anchor: it settles nothing about B.
+        let other = BTreeMap::from([(
+            "A:B".to_owned(),
+            table("0.05", "6000").replace("a\tb\t", "a\tc\t"),
+        )]);
+        let e = decide(&pairs, &other, &other, false, false)
+            .remove(0)
+            .unwrap_err();
+        assert!(e.to_string().contains("names other sketches"), "{e}");
+        // The pair's own table, in either order, is read.
+        let own = BTreeMap::from([(
+            "A:B".to_owned(),
+            table("0.05", "6000").replace("a\tb\t", "b\ta\t"),
+        )]);
+        assert!(decide(&pairs, &own, &own, false, false)[0].is_ok());
+        let _ = std::fs::remove_dir_all(&g);
+    }
+
+    #[test]
+    fn rows_pair_on_current_labels_only() {
+        let g = tmp("current");
+        row(&g, "A", "sample1", Kind::Dense);
+        row(&g, "B", "sample1", Kind::Dense);
+        let roster: Vec<String> = ["A", "B"].map(String::from).to_vec();
+        // The unchanged retry is paired again.
+        assert_eq!(plan(&g, &roster, P).unwrap().len(), 1);
+        // Each row's file reheadered and bound again: the old alias stays
+        // in each record's history, but no current input carries it.
+        for s in ["A", "B"] {
+            let mut b = Binding::load(&g, s).unwrap();
+            b.inputs[0].label = Some(s.into());
+            b.save(&g).unwrap();
+            assert!(b.aliases.iter().any(|a| a.label == "sample1"));
+        }
+        assert!(plan(&g, &roster, P).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&g);
     }
 

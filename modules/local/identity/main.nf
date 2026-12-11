@@ -114,7 +114,11 @@ process IDENTITY_BIND {
     script:
     def il = inputs instanceof List ? inputs : [inputs]
     def xl = indexes instanceof List ? indexes : [indexes]
-    def specs = [roles, il, xl].transpose().collect { r, f, x -> "'${r}=${f}=${x}'" }.join(' ')
+    // Each input as three words, role, file and index: the file and the
+    // index by the folder each is staged in (in1/*, ix1/*), so no file name
+    // is written into the script or parsed.
+    def staged = { p -> "${p}".tokenize('/')[0] + '/*' }
+    def specs = [roles, il, xl].transpose().collect { r, f, x -> "${r} ${staged(f)} ${staged(x)}" }.join(' ')
     def allow = params.allow_unverified_identity?.toString() == 'true' ? 'accept' : ''
     def sites_path = sites ? "${sites}" : ''
     def assay = params.model_type == 'WES' ? 'exome' : 'wgs'

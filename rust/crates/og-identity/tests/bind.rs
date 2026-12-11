@@ -43,10 +43,11 @@ impl Genome {
         p
     }
 
+    /// A sketch file; [`bind_now`] names it for the plan.
     fn sketch(&self, name: &str) -> PathBuf {
         let p = self.dir.join("work").join(name);
         fs::create_dir_all(p.parent().unwrap()).unwrap();
-        fs::write(&p, b"sketch bytes").unwrap();
+        fs::write(&p, sketch_bytes("unnamed")).unwrap();
         p
     }
 }
@@ -54,6 +55,49 @@ impl Genome {
 impl Drop for Genome {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// A sketch in somalier 0.3.7's layout: a version byte, the stored name's
+/// length, the name, then (here) a few bytes standing for the counts.
+fn sketch_bytes(name: &str) -> Vec<u8> {
+    let mut b = vec![2u8, name.len() as u8];
+    b.extend_from_slice(name.as_bytes());
+    b.extend_from_slice(b"counts");
+    b
+}
+
+/// `text` with its one pair renamed `a` and `b`, as `somalier relate`
+/// names a pair by its sketches' stored names.
+fn renamed(text: &str, a: &str, b: &str) -> String {
+    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    let row = lines
+        .iter()
+        .position(|l| !l.starts_with('#') && !l.trim().is_empty())
+        .unwrap();
+    let rest: Vec<&str> = lines[row].split('\t').skip(2).collect();
+    lines[row] = format!("{a}\t{b}\t{}", rest.join("\t"));
+    lines.join("\n") + "\n"
+}
+
+/// `e` made under `p`, as `identity_check` makes it: the sketch stores a
+/// name that starts with the plan's prefix, and each table names that
+/// sketch and the planned anchor's.
+fn made_under(p: &bind::Plan, e: &mut Evidence) {
+    e.token = p.token.clone();
+    let id = format!("{}input", p.sketch_prefix());
+    if let Some(s) = &e.sketch {
+        fs::write(s, sketch_bytes(&id)).unwrap();
+    }
+    for c in &p.compare {
+        let Some(anchor) = c.sketch.as_ref().and_then(|s| record::sketch_id(s).ok()) else {
+            continue;
+        };
+        for t in [&mut e.pairs, &mut e.joint] {
+            if let Some(text) = t.get_mut(&c.with) {
+                *text = renamed(text, &id, &anchor);
+            }
+        }
     }
 }
 
@@ -91,6 +135,7 @@ fn req<'a>(
         roster: None,
         run: "run1",
         assay: Assay::Wgs,
+        reference: None,
         policy: Policy {
             panel: Some(PANEL.into()),
             allow_unverified: false,
@@ -145,11 +190,11 @@ fn ev_joint(sketch: Option<PathBuf>, pairs: &[(&str, &str, &str)]) -> Evidence {
     }
 }
 
-/// Plans `r` and binds `e` with the plan's token, as `identity_check` does
+/// Plans `r` and binds `e` made under the plan, as `identity_check` does
 /// when nothing changes in between.
 fn bind_now(r: &Request, e: &Evidence) -> Result<bind::Outcome, IdentityError> {
     let mut e = e.clone();
-    e.token = bind::plan(r)?.token;
+    made_under(&bind::plan(r)?, &mut e);
     bind::bind(r, &e)
 }
 
@@ -876,7 +921,10 @@ fn the_record_round_trips_keeps_its_sketch_privately_and_holds_no_genotype() {
         "{name}"
     );
     let kept = record::dir(&g.dir, "S").join(&name);
-    assert_eq!(fs::read(kept).unwrap(), b"sketch bytes");
+    assert_eq!(
+        fs::read(kept).unwrap(),
+        fs::read(g.dir.join("work/s.somalier")).unwrap()
+    );
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -1282,7 +1330,7 @@ fn a_same_label_file_replaced_between_plan_and_bind_is_refused() {
     assert_eq!(Binding::load(&g.dir, "S").unwrap().inputs.len(), 1);
     // Left alone, the file is bound with the plan's token.
     fs::write(&f, format!("{h}chr1\t1\t0/1\n")).unwrap();
-    e.token = bind::plan(&r).unwrap().token;
+    made_under(&bind::plan(&r).unwrap(), &mut e);
     assert_eq!(e.token, token);
     assert_eq!(bind::bind(&r, &e).unwrap().status, Status::Verified);
     // No token, no binding.
@@ -1305,7 +1353,7 @@ fn an_anchor_or_sites_file_changed_between_plan_and_bind_is_refused() {
     let r = req(&g, "S", Role::Vcf, &f, &h);
     let p = bind::plan(&r).unwrap();
     let mut e = ev(Some(g.sketch("s2.somalier")), &[("S", "same.pairs.tsv")]);
-    e.token = p.token.clone();
+    made_under(&p, &mut e);
     // The anchor was sketched again by another run: the pairs table was
     // made from the old sketch.
     let kept = p.compare[0].sketch.clone().unwrap();
@@ -1601,4 +1649,323 @@ fn without_sites_a_bound_input_shows_a_holder_that_came_since_as_not_checked() {
     // Nothing more can run without sites: the next such run reuses it.
     let p = bind::plan(&r).unwrap();
     assert!(p.already && p.compare.is_empty(), "{p:?}");
+}
+
+// --- evidence carries the token it was made under ---------------------------
+
+/// S's anchor, and a second VCF of S with its plan and evidence made under
+/// that plan.
+fn second_input(tag: &str) -> (Genome, PathBuf, String, bind::Plan, Evidence) {
+    let g = Genome::new(tag);
+    anchor(&g, "S", "S");
+    let h = vcf_header("S");
+    let f = g.input("s2.vcf", &format!("{h}second"));
+    let p = bind::plan(&req(&g, "S", Role::Vcf, &f, &h)).unwrap();
+    let mut e = ev(Some(g.sketch("s2.somalier")), &[("S", "same.pairs.tsv")]);
+    made_under(&p, &mut e);
+    (g, f, h, p, e)
+}
+
+#[test]
+fn a_stale_pairs_or_joint_table_with_a_current_token_is_refused() {
+    let (g, f, h, p, e) = second_input("stale-table");
+    let r = req(&g, "S", Role::Vcf, &f, &h);
+    let input_id = format!("{}input", p.sketch_prefix());
+    // A table from another check of this sample: the current token, a
+    // table that says one person, but of another sketch of the input.
+    let mut stale = e.clone();
+    stale.pairs.insert(
+        "S".into(),
+        renamed(&data("same.pairs.tsv"), "og-0000-input", "anchor"),
+    );
+    let err = bind::bind(&r, &stale).unwrap_err();
+    assert!(matches!(err, IdentityError::Stale { .. }), "{err}");
+    assert!(
+        err.to_string()
+            .contains("the somalier pairs table for sample 'S' given for"),
+        "{err}"
+    );
+    // The input's sketch, but another anchor's.
+    stale.pairs.insert(
+        "S".into(),
+        renamed(&data("same.pairs.tsv"), &input_id, "og-0000-other"),
+    );
+    assert!(matches!(
+        bind::bind(&r, &stale),
+        Err(IdentityError::Stale { .. })
+    ));
+    // A stale joint table beside a current pairs table.
+    let mut joint = e.clone();
+    joint.joint.insert(
+        "S".into(),
+        renamed(&data("same.pairs.tsv"), "og-0000-input", "x"),
+    );
+    let err = bind::bind(&r, &joint).unwrap_err();
+    assert!(
+        err.to_string().contains("the somalier joint table"),
+        "{err}"
+    );
+    // Nothing was bound; the tables made under the plan are.
+    assert_eq!(Binding::load(&g.dir, "S").unwrap().inputs.len(), 1);
+    assert_eq!(bind::bind(&r, &e).unwrap().status, Status::Verified);
+}
+
+#[test]
+fn a_sketch_made_under_another_plan_is_refused() {
+    let (g, f, h, _, e) = second_input("stale-sketch");
+    let r = req(&g, "S", Role::Vcf, &f, &h);
+    // The tables name this plan's sketch, but the sketch given stores
+    // another plan's prefix.
+    let other = g.sketch("other.somalier");
+    fs::write(
+        &other,
+        sketch_bytes("og-ffffffffffffffffffffffffffffffff-input"),
+    )
+    .unwrap();
+    let mut stale = e.clone();
+    stale.sketch = Some(other);
+    let err = bind::bind(&r, &stale).unwrap_err();
+    assert!(
+        matches!(err, IdentityError::Stale { ref what, .. } if what == "sketch"),
+        "{err}"
+    );
+    // A first input's sketch from another plan never becomes the anchor.
+    let g2 = Genome::new("stale-first");
+    let h2 = vcf_header("T");
+    let f2 = g2.input("t.vcf", &h2);
+    let r2 = req(&g2, "T", Role::Vcf, &f2, &h2);
+    let s2 = g2.sketch("t.somalier");
+    fs::write(&s2, sketch_bytes("og-ffffffffffffffffffffffffffffffff-t")).unwrap();
+    let mut e2 = ev(Some(s2), &[]);
+    e2.token = bind::plan(&r2).unwrap().token;
+    assert!(matches!(
+        bind::bind(&r2, &e2),
+        Err(IdentityError::Stale { .. })
+    ));
+    assert!(!record::dir(&g2.dir, "T").join("binding.json").exists());
+}
+
+#[test]
+fn an_index_replaced_on_its_own_between_plan_and_bind_is_refused() {
+    let (g, f, h, _, e) = second_input("index");
+    let r = req(&g, "S", Role::Vcf, &f, &h);
+    let tbi = PathBuf::from(format!("{}.tbi", f.display()));
+    fs::write(&tbi, "index one").unwrap();
+    let mut e = e.clone();
+    made_under(&bind::plan(&r).unwrap(), &mut e);
+    // Only the index changes: the input, its header and the anchor do not.
+    fs::write(&tbi, "index two").unwrap();
+    let err = bind::bind(&r, &e).unwrap_err();
+    assert!(matches!(err, IdentityError::Changed { .. }), "{err}");
+    // A BAM's index in place of its extension counts too.
+    let g2 = Genome::new("index-bam");
+    let hb = bam_header(&["KIT1"]);
+    let bam = g2.input("t.bam", "bam bytes");
+    let bai = g2.dir.join("inputs/t.bai");
+    fs::write(&bai, "bai one").unwrap();
+    let rb = req(&g2, "T", Role::Bam, &bam, &hb);
+    let t1 = bind::plan(&rb).unwrap().token;
+    fs::write(&bai, "bai two").unwrap();
+    assert_ne!(bind::plan(&rb).unwrap().token, t1);
+    // Left alone, bound.
+    fs::write(&tbi, "index one").unwrap();
+    assert_eq!(bind::bind(&r, &e).unwrap().status, Status::Verified);
+}
+
+#[test]
+fn a_reference_swapped_between_extract_and_bind_is_refused() {
+    let (g, f, h, _, e) = second_input("reference");
+    let fasta = g.input("ref.fa", ">chr1\nACGT\n");
+    let mut r = req(&g, "S", Role::Vcf, &f, &h);
+    r.reference = Some(&fasta);
+    let mut e = e.clone();
+    made_under(&bind::plan(&r).unwrap(), &mut e);
+    // somalier read the reference; another took its place before bind.
+    fs::write(&fasta, ">chr1\nTTTT\n").unwrap();
+    let err = bind::bind(&r, &e).unwrap_err();
+    assert!(matches!(err, IdentityError::Changed { .. }), "{err}");
+    fs::write(&fasta, ">chr1\nACGT\n").unwrap();
+    assert_eq!(bind::bind(&r, &e).unwrap().status, Status::Verified);
+}
+
+// --- a decision stands only for the kind and anchor it was made on ----------
+
+#[test]
+fn a_vcf_bound_as_whole_genome_then_given_as_exome_is_compared_again() {
+    // S's anchor is its gVCF; its VCF, read as whole-genome, was verified
+    // against it.
+    let g = Genome::new("assay");
+    let h = vcf_header("S");
+    let gv = g.input("s.g.vcf", &format!("{h}gvcf"));
+    bind_now(
+        &req(&g, "S", Role::Gvcf, &gv, &h),
+        &ev(Some(g.sketch("g.somalier")), &[]),
+    )
+    .unwrap();
+    let f = g.input("s.vcf", &format!("{h}calls"));
+    let r = req(&g, "S", Role::Vcf, &f, &h);
+    let o = bind_now(
+        &r,
+        &ev_joint(
+            Some(g.sketch("s.somalier")),
+            &[("S", "same.pairs.tsv", "same.pairs.tsv")],
+        ),
+    )
+    .unwrap();
+    assert_eq!(o.status, Status::Verified);
+    assert!(bind::plan(&r).unwrap().already);
+    // The retry says the run is an exome: the whole-genome comparison
+    // does not hold for an exome VCF, and an exome VCF cannot be compared.
+    let mut rx = r.clone();
+    rx.assay = Assay::Exome;
+    let p = bind::plan(&rx).unwrap();
+    assert!(!p.already && p.again.is_some(), "{p:?}");
+    assert_eq!(p.kind, Kind::ExomeVcf);
+    let err = bind_now(&rx, &ev(Some(g.sketch("s.somalier")), &[])).unwrap_err();
+    assert!(
+        matches!(
+            err,
+            IdentityError::Unverified {
+                why: Unsure::Sparse,
+                ..
+            }
+        ),
+        "{err}"
+    );
+}
+
+#[test]
+fn an_input_compared_with_an_anchor_of_another_kind_is_compared_again() {
+    // S's anchor is a VCF; its gVCF is related to it with --unknown.
+    let g = Genome::new("anchor-kind");
+    anchor(&g, "S", "S");
+    let h = vcf_header("S");
+    let gv = g.input("s.g.vcf", &format!("{h}gvcf"));
+    let rg = req(&g, "S", Role::Gvcf, &gv, &h);
+    bind_now(
+        &rg,
+        &ev_joint(
+            Some(g.sketch("g.somalier")),
+            &[("S", "same.pairs.tsv", "same.pairs.tsv")],
+        ),
+    )
+    .unwrap();
+    assert!(bind::plan(&rg).unwrap().already);
+    // The anchor is given again as an exome VCF: bound again as the anchor
+    // (another kind), so the gVCF's comparison no longer holds.
+    let a = g.dir.join("inputs/S-anchor.vcf");
+    let mut ra = req(&g, "S", Role::Vcf, &a, &h);
+    ra.assay = Assay::Exome;
+    bind_now(&ra, &ev(Some(g.sketch("a.somalier")), &[])).unwrap();
+    let p = bind::plan(&rg).unwrap();
+    assert!(!p.already && p.again.is_some(), "{p:?}");
+    assert_eq!(p.compare[0].method, Method::Cannot);
+}
+
+// --- a label alone never settles identity -----------------------------------
+
+/// A bound a VCF labelled KIT7 as its alias.
+fn kit7_holder(tag: &str) -> Genome {
+    let g = Genome::new(tag);
+    anchor(&g, "A", "KIT7");
+    g
+}
+
+#[test]
+fn a_declared_name_another_sample_holds_is_compared_and_the_same_person_refused() {
+    // A later run declares a sample KIT7 and gives a file under that name:
+    // the label alone does not make it KIT7's, as A holds it.
+    let g = kit7_holder("declared-same");
+    let h = vcf_header("KIT7");
+    let f = g.input("k.vcf", &format!("{h}A's file again"));
+    let r = req(&g, "KIT7", Role::Vcf, &f, &h);
+    let p = bind::plan(&r).unwrap();
+    assert_eq!(p.verdict, Verdict::Shared(vec!["A".into()]), "{p:?}");
+    let err = bind_now(
+        &r,
+        &ev(Some(g.sketch("k.somalier")), &[("A", "same.pairs.tsv")]),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, IdentityError::SameAsOther { ref other, .. } if other == "A"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_declared_name_another_sample_holds_is_kept_for_two_people() {
+    let g = kit7_holder("declared-two");
+    let h = vcf_header("KIT7");
+    let f = g.input("k.vcf", &format!("{h}KIT7's own file"));
+    let r = req(&g, "KIT7", Role::Vcf, &f, &h);
+    let o = bind_now(
+        &r,
+        &ev(
+            Some(g.sketch("k.somalier")),
+            &[("A", "unrelated.pairs.tsv")],
+        ),
+    )
+    .unwrap();
+    assert!(
+        o.notices
+            .iter()
+            .any(|n| n.contains("the genotypes show two people")),
+        "{o:?}"
+    );
+    // Settled on the files both hold: the next run reuses it, as declared.
+    let p = bind::plan(&r).unwrap();
+    assert!(p.already && p.compare.is_empty(), "{p:?}");
+    assert_eq!(p.verdict, Verdict::Declared);
+}
+
+#[test]
+fn a_reheadered_file_replaces_its_anchor_and_drops_the_old_label() {
+    // S's first file came as sample1; S gives it again reheadered to S.
+    let g = Genome::new("reheader");
+    anchor(&g, "S", "sample1");
+    let old_sketch = Binding::load(&g.dir, "S")
+        .unwrap()
+        .anchor_input()
+        .unwrap()
+        .sketch
+        .clone()
+        .unwrap();
+    let h = vcf_header("S");
+    let f = g.input("s-reheadered.vcf", &format!("{h}reheadered"));
+    let o = bind_now(
+        &req(&g, "S", Role::Vcf, &f, &h),
+        &ev(Some(g.sketch("s.somalier")), &[("S", "same.pairs.tsv")]),
+    )
+    .unwrap();
+    assert_eq!(o.status, Status::Verified);
+    let b = Binding::load(&g.dir, "S").unwrap();
+    assert_eq!(b.inputs.len(), 1, "{b:?}");
+    assert_eq!(b.anchor_input().unwrap().path, f.display().to_string());
+    assert!(b.alias_labels().is_empty(), "{b:?}");
+    assert!(!record::dir(&g.dir, "S").join(old_sketch).exists());
+    // Nobody holds sample1 now: another sample's sample1 kit pairs with
+    // no one.
+    let hb = vcf_header("sample1");
+    let fb = g.input("b.vcf", &format!("{hb}B"));
+    let p = bind::plan(&req(&g, "B", Role::Vcf, &fb, &hb)).unwrap();
+    assert_eq!(p.verdict, Verdict::NewAlias);
+    assert!(p.compare.is_empty(), "{p:?}");
+}
+
+#[test]
+fn a_newer_file_that_is_not_shown_to_be_the_person_keeps_the_anchor() {
+    // Under the override a newer file does not replace the anchor, so the
+    // old label stays held.
+    let g = Genome::new("keep-anchor");
+    anchor(&g, "S", "sample1");
+    let h = vcf_header("S");
+    let f = g.input("s2.vcf", &format!("{h}thin"));
+    bind_now(
+        &allow(req(&g, "S", Role::Vcf, &f, &h), true),
+        &ev(Some(g.sketch("s.somalier")), &[("S", "thin.pairs.tsv")]),
+    )
+    .unwrap();
+    let b = Binding::load(&g.dir, "S").unwrap();
+    assert_eq!(b.inputs.len(), 2, "{b:?}");
+    assert!(b.alias_labels().contains("sample1"));
 }

@@ -68,13 +68,13 @@ fn cohort(g: &Path, status: &Path, table: &str, flags: &[&str]) -> (i32, String,
     .unwrap();
     fs::create_dir_all(gd.join(".owngenome-identity")).unwrap();
     fs::create_dir_all(status).unwrap();
+    let mut ids = Vec::new();
     for s in ["A", "B"] {
         let own = g.join(format!("task-{s}"));
         fs::create_dir_all(&own).unwrap();
         let vcf = g.join(format!("{s}.vcf.gz"));
         gz_vcf(&vcf, "sample1");
         let sketch = g.join(format!("{s}.somalier"));
-        fs::write(&sketch, s).unwrap();
         let mut args = vec![
             "identity",
             "plan",
@@ -92,6 +92,13 @@ fn cohort(g: &Path, status: &Path, table: &str, flags: &[&str]) -> (i32, String,
         let (code, plan, err) = og(&args);
         assert_eq!(code, 0, "{err}");
         let token = token_of(&plan);
+        // The sketch stores a name that starts with the plan's prefix, as
+        // `somalier extract --sample-prefix` writes it.
+        let id = format!("og-{}-{s}", &token[..32]);
+        let mut bytes = vec![2u8, id.len() as u8];
+        bytes.extend_from_slice(id.as_bytes());
+        fs::write(&sketch, bytes).unwrap();
+        ids.push(id);
         args[1] = "bind";
         args.extend(["--sketch", sketch.to_str().unwrap(), "--token", &token]);
         let (code, out, err) = og(&args);
@@ -115,7 +122,13 @@ fn cohort(g: &Path, status: &Path, table: &str, flags: &[&str]) -> (i32, String,
     let roster = g.join("roster.txt");
     fs::write(&roster, "A\nB\n").unwrap();
     let pairs = g.join("ab.tsv");
-    fs::write(&pairs, format!("{PAIRS}{table}")).unwrap();
+    // relate names the pair by the two anchors' stored names.
+    let rest: Vec<&str> = table.split('\t').skip(2).collect();
+    fs::write(
+        &pairs,
+        format!("{PAIRS}{}\t{}\t{}", ids[0], ids[1], rest.join("\t")),
+    )
+    .unwrap();
     let p = format!("A:B={}", pairs.display());
     // The run's policy: its sites file, unless the flags say it has none.
     let policy = if flags.contains(&"--no-sites") {

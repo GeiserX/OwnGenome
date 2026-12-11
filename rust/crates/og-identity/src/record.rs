@@ -62,15 +62,20 @@ pub struct Input {
     pub content_sha256: String,
     pub label: Option<String>,
     /// `anchor`, `anchor-unchecked` (no sketch: no sites file), `same`,
-    /// `known` (the label alone settled it), `not-checked` (a comparison
-    /// could not run: no sites file, or an anchor with no sketch) or
-    /// `unverified-override`.
+    /// `not-checked` (a comparison could not run: no sites file, or an
+    /// anchor with no sketch) or `unverified-override`. A label alone never
+    /// settles an input; a record from before may still say `known`, and a
+    /// run that can compare makes that decision again.
     pub verdict: String,
     /// The sketch's file name in the record's folder, when one was made.
     pub sketch: Option<String>,
     /// The digest of the sites panel ([`panel_digest`]) the run that bound
     /// it had, if any.
     pub panel: Option<String>,
+    /// For an input compared with the sample's own anchor: that anchor's
+    /// content sha256 and the method, as `CONTENT:METHOD`. A decision made
+    /// against another anchor, or by another method, is made again.
+    pub against: Option<String>,
     pub run: String,
 }
 
@@ -116,6 +121,26 @@ impl Stamp {
             content_sha256: hex(&h.finalize()),
         })
     }
+}
+
+/// The sha256 of a file's bytes, read in pieces (a reference FASTA is
+/// gigabytes).
+pub fn file_sha256(path: &Path) -> Result<String, IdentityError> {
+    Ok(Stamp::of(path, b"")?.content_sha256)
+}
+
+/// The name a somalier sketch stores: somalier 0.3.7 writes a version
+/// byte, the name's length as one byte, then the name (`common.nim`
+/// `write_counts`). `relate` writes it into the pairs table's `sample_a`
+/// and `sample_b`.
+pub fn sketch_id(path: &Path) -> Result<String, IdentityError> {
+    let bad = || IdentityError::Io("a somalier sketch could not be read".into());
+    let mut f = fs::File::open(path).map_err(|_| bad())?;
+    let mut head = [0u8; 2];
+    f.read_exact(&mut head).map_err(|_| bad())?;
+    let mut name = vec![0u8; usize::from(head[1])];
+    f.read_exact(&mut name).map_err(|_| bad())?;
+    String::from_utf8(name).map_err(|_| bad())
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
@@ -199,9 +224,24 @@ impl Binding {
             .map_err(|e| IdentityError::Io(format!("cannot write the identity record: {e}")))
     }
 
-    /// Every label of this sample's own inputs.
+    /// Every label other than the declared name that this sample's current
+    /// inputs carry. A label is held only through a current input: an
+    /// alias whose file was replaced (reheadered and bound again) is held
+    /// by nobody, so it pairs this sample with no one.
     pub fn alias_labels(&self) -> BTreeSet<String> {
-        self.aliases.iter().map(|a| a.label.clone()).collect()
+        self.inputs
+            .iter()
+            .filter_map(|i| i.label.clone())
+            .filter(|l| *l != self.declared)
+            .collect()
+    }
+
+    /// Every label this sample's current inputs carry, the declared name
+    /// included.
+    pub fn labels(&self) -> BTreeSet<String> {
+        let mut out = self.alias_labels();
+        out.insert(self.declared.clone());
+        out
     }
 
     /// The input already bound with this stamp and role, if any.
@@ -285,7 +325,7 @@ impl Binding {
                 "role": i.role, "kind": i.kind, "path": i.path, "size": i.size,
                 "header_sha256": i.header_sha256, "content_sha256": i.content_sha256,
                 "label": i.label, "verdict": i.verdict, "sketch": i.sketch,
-                "panel": i.panel, "run": i.run,
+                "panel": i.panel, "against": i.against, "run": i.run,
             })).collect::<Vec<_>>(),
         })
     }
@@ -357,6 +397,7 @@ impl Binding {
                     verdict: text_of(i, "verdict")?,
                     sketch: i.get("sketch").and_then(Value::as_str).map(str::to_owned),
                     panel: i.get("panel").and_then(Value::as_str).map(str::to_owned),
+                    against: i.get("against").and_then(Value::as_str).map(str::to_owned),
                     run: text_of(i, "run").unwrap_or_default(),
                 })
             })
@@ -408,7 +449,8 @@ fn make_private_dir(d: &Path) -> Result<(), IdentityError> {
 }
 
 /// Every other sample a label could belong to:
-/// - the records under the private folder, with their aliases;
+/// - the records under the private folder, with the labels their current
+///   inputs carry;
 /// - the sample folders of the genome folder (a folder with `vcf/` or
 ///   `aligned/`);
 /// - the roster of this run: one sample per line, first column, `#` lines
@@ -429,8 +471,8 @@ pub fn others(
             }
             let b = Binding::load(genome_dir, &name)?;
             out.add_declared(&b.declared);
-            for a in &b.aliases {
-                out.add_alias(&b.declared, &a.label);
+            for l in b.alias_labels() {
+                out.add_alias(&b.declared, &l);
             }
         }
     }
@@ -484,6 +526,7 @@ mod tests {
             verdict: "anchor".into(),
             sketch: None,
             panel: Some("p".into()),
+            against: None,
             run: "r1".into(),
         });
         b.anchor = Some(0);
@@ -555,6 +598,7 @@ mod tests {
             verdict: "anchor".into(),
             sketch: Some("k.somalier".into()),
             panel: None,
+            against: Some("c:plain".into()),
             run: "r".into(),
         });
         rec.anchor = Some(0);
@@ -600,6 +644,21 @@ mod tests {
         let g = tmp("others");
         let mut a = Binding::new("A");
         a.add_alias("sample1", "vcf", "r1");
+        a.add_alias("old1", "vcf", "r0");
+        a.inputs.push(Input {
+            role: "vcf".into(),
+            kind: "wgs-vcf".into(),
+            path: "a.vcf".into(),
+            size: 1,
+            header_sha256: "0".repeat(64),
+            content_sha256: "0".repeat(64),
+            label: Some("sample1".into()),
+            verdict: "anchor".into(),
+            sketch: None,
+            panel: None,
+            against: None,
+            run: "r1".into(),
+        });
         a.save(&g).unwrap();
         fs::create_dir_all(g.join("C/vcf")).unwrap();
         fs::create_dir_all(g.join("reference")).unwrap();
@@ -613,6 +672,8 @@ mod tests {
         let names: Vec<&str> = o.samples.keys().map(String::as_str).collect();
         assert_eq!(names, ["A", "C", "D"]);
         assert!(o.samples["A"].contains("sample1"));
+        // An alias no current input carries is held by nobody.
+        assert!(!o.samples["A"].contains("old1"));
         assert_eq!(
             o.roster.iter().map(String::as_str).collect::<Vec<_>>(),
             ["D"]
